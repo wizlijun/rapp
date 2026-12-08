@@ -6,6 +6,7 @@
 //! `when: "prompt"` it is a command for the shell: refused unless the shell is at an empty prompt. The `rapp term`
 //! commands send a [`Say`] instead, always for one state as they see it ([`super::st`]).
 
+use super::ask;
 use super::grid::Modes;
 use super::shell::ShellState;
 use super::Shared;
@@ -25,10 +26,14 @@ pub const NOT_AT_PROMPT: &str = "not at an empty prompt";
 /// The one key of a reply that allows, once, what OpenCode asks (`ps.ask`). No key of any keyboard, so a `rapp-term`
 /// that does not know it refuses it.
 pub const ALLOW_ONCE: &str = "Opencode-Allow-Once";
+/// The start of the one key of a reply that presses the button named behind it.
+pub const PRESS: &str = "Opencode-Press:";
+/// The one key of a reply that goes back from what "Always allow" would allow to the first button.
+pub const BACK: &str = "Opencode-Back";
 /// The one key of a reply that refuses it: Esc, and Enter where OpenCode then asks what to do instead.
 pub const REJECT: &str = "Opencode-Reject";
-/// How long after the Esc that may come, in milliseconds.
-const REFUSAL_MS: u64 = 3000;
+/// How long the second step of a reply may take to become possible, in milliseconds.
+const STEP_MS: u64 = 3000;
 
 /// What must hold, at the moment the bytes go, for a reply to be sent.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -58,14 +63,17 @@ pub struct Reply {
 pub fn apply(shared: &Shared, r: &Reply) -> Result<(), Value> {
     let modes = shared.emu.lock().unwrap_or_else(|e| e.into_inner()).modes();
     let alone = |key: &str| r.seq.is_some() && r.text.is_none() && !r.enter && r.keys == [key];
-    let (allow, refuse) = (alone(ALLOW_ONCE), alone(REJECT));
-    let b = if allow {
-        bytes(None, true, &[], modes)?
-    } else if refuse {
-        bytes(None, false, &["Esc".into()], modes)?
-    } else {
-        bytes(r.text.as_deref(), r.enter, &r.keys, modes)?
+    let button = r.keys.first().filter(|k| alone(k)).and_then(|k| match k.as_str() {
+        ALLOW_ONCE => Some(Button::Press(ask::ALLOW_ONCE)),
+        REJECT => Some(Button::Refuse),
+        BACK => Some(Button::Back),
+        k => k.strip_prefix(PRESS).map(|b| if b == ask::REJECT { Button::Refuse } else { Button::Press(b) }),
+    });
+    let mut b = match button {
+        Some(_) => vec![],
+        None => bytes(r.text.as_deref(), r.enter, &r.keys, modes)?,
     };
+    let mut next = None;
     // Held while the bytes are queued, so the output pump cannot move the snapshot between the check and the send.
     let ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
     // So is the command line, which all other input is queued under: none can come between the checks and the send.
@@ -83,43 +91,114 @@ pub fn apply(shared: &Shared, r: &Reply) -> Result<(), Value> {
         if typed_since(shared) {
             return Err(json!({ "error": "typed", "seq": p.seq }));
         }
-        if (allow && !enter_allows(shared, p)) || (refuse && !p.reads_screen()) {
+        if let Some(button) = button {
             // Not "changed": the phone would offer the button again at once.
-            return Err(json!({ "error": "other screen", "seq": p.seq }));
+            let (keys, then) = push(shared, p, button).ok_or_else(|| json!({ "error": "other screen", "seq": p.seq }))?;
+            b = bytes(None, false, &keys, modes)?;
+            next = then;
         }
     }
     send(shared, &mut line, b)?;
-    if refuse {
-        shared.refusing.store(shared.input_ms.load(Ordering::Relaxed), Ordering::Relaxed);
-    }
+    let at = shared.input_ms.load(Ordering::Relaxed);
+    *shared.next.lock().unwrap_or_else(|e| e.into_inner()) = next.map(|what| Step { at, what });
     Ok(())
 }
 
-/// The second step of a [`REJECT`], once its box is on the screen: a subagent's request is not refused by Esc alone.
-/// Not when anybody typed since.
-pub fn finish_refusal(shared: &Shared) {
-    if shared.refusing.load(Ordering::Relaxed) == 0 {
+/// What a reply does with OpenCode's box.
+enum Button<'a> {
+    Press(&'a str),
+    Back,
+    Refuse,
+}
+
+/// The keys for `button`, and what is to be done once the screen shows what they did. None when the box on the screen
+/// is not the one `ps` shows, or it is not to be pressed there: the mouse moves OpenCode's focus with no typing and no
+/// report, so only the screen can tell what Enter would do.
+fn push(shared: &Shared, ps: &super::ps::Ps, button: Button) -> Option<(Vec<String>, Option<What>)> {
+    if !ps.reads_screen() {
+        return None;
+    }
+    if let Button::Refuse = button {
+        return Some((vec!["Esc".into()], Some(What::Refuse)));
+    }
+    let (now, shown) = (shared.asks()?, ps.ask.as_ref()?);
+    let (mut ask, focus) = (now.ask, now.focus?);
+    if ask.is_scope() {
+        // What the snapshot knows beyond the screen: the command, and whether that was shown whole.
+        ask.of.clone_from(&shown.of);
+        ask.whole &= shown.whole;
+        if (&ask.kind, &ask.text, &ask.buttons) != (&shown.kind, &shown.text, &shown.buttons) {
+            return None;
+        }
+    } else if ask != *shown {
+        return None;
+    }
+    let enter = || Some((vec!["Enter".into()], None));
+    match (button, ask.kind.as_str()) {
+        (Button::Back, "scope") => Some((moves(focus, 0, ask.buttons.len()), None)),
+        // The card shows what this button allows, and offers no other.
+        (Button::Press(b), "scope") if ask.whole && ask.buttons[focus] == b => enter(),
+        (Button::Press(b), "command") if ask.whole => {
+            let to = ask.buttons.iter().position(|have| have == b)?;
+            match (b == ask::ALWAYS_ALLOW, to == focus) {
+                // Never pressed from here: what it would allow is shown first, as another question.
+                (true, true) => None,
+                (true, false) => Some((moves(focus, to, ask.buttons.len()), None)),
+                (false, true) => enter(),
+                (false, false) => Some((moves(focus, to, ask.buttons.len()), Some(What::Press { seq: ps.seq, ask, to }))),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The arrow keys from one button to another of `n`, the shorter way: the focus goes round at both ends.
+fn moves(from: usize, to: usize, n: usize) -> Vec<String> {
+    let (right, left) = ((to + n - from) % n, (from + n - to) % n);
+    let (key, times) = if right <= left { ("Right", right) } else { ("Left", left) };
+    vec![key.into(); times]
+}
+
+/// What is still to be done of a reply, once the screen shows that it can be.
+pub struct Step {
+    /// The `input_ms` of its first key.
+    pub at: u64,
+    what: What,
+}
+
+enum What {
+    /// Enter, where OpenCode asks what to do instead: a subagent's request is not refused by Esc alone.
+    Refuse,
+    /// Enter, when the focus is on button `to` and all else is as it was.
+    Press { seq: u64, ask: ask::Ask, to: usize },
+}
+
+/// The next step of a reply, if the screen is ready for it. Not when anybody typed since.
+pub fn finish(shared: &Shared) {
+    if shared.next.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
         return;
     }
     let ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
     let mut line = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
-    let at = shared.refusing.load(Ordering::Relaxed);
+    let mut next = shared.next.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(step) = next.as_ref() else { return };
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    let over = now > at + REFUSAL_MS || shared.input_ms.load(Ordering::Relaxed) != at || !ps.as_ref().is_some_and(|p| p.reads_screen());
-    let there = !over && shared.on_screen(|s| super::ask::confirms_rejection(&s.lines)) == Some(true);
+    let mut over = now > step.at + STEP_MS || shared.input_ms.load(Ordering::Relaxed) != step.at || !ps.as_ref().is_some_and(|p| p.reads_screen());
+    let there = !over
+        && match &step.what {
+            What::Refuse => shared.on_screen(|s| ask::confirms_rejection(&s.lines)) == Some(true),
+            What::Press { seq, ask, to } => {
+                let seen = shared.asks();
+                over = ps.as_ref().is_none_or(|p| p.seq != *seq) || seen.as_ref().is_some_and(|s| s.ask != *ask);
+                !over && seen.is_some_and(|s| s.focus == Some(*to))
+            }
+        };
     if over || there {
-        shared.refusing.store(0, Ordering::Relaxed);
+        *next = None;
     }
     if there {
         let _ = send(shared, &mut line, b"\r".to_vec());
     }
-}
-
-/// Whether Enter would now allow, once, the very thing `ps` shows. The mouse moves OpenCode's focus to "Always allow"
-/// with no typing and no report, so only the screen can tell.
-fn enter_allows(shared: &Shared, ps: &super::ps::Ps) -> bool {
-    let Some(shown) = ps.ask.as_ref().filter(|a| ps.reads_screen() && a.whole && a.kind == "command") else { return false };
-    shared.asks().is_some_and(|now| now.allow_focused && now.ask == *shown)
 }
 
 /// The bytes of one reply, in their order. The error is the answer line for the client.
@@ -262,7 +341,7 @@ pub(super) mod tests {
             input_at: AtomicU64::new(0),
             input_ms: AtomicU64::new(0),
             seq_ms: AtomicU64::new(0),
-            refusing: AtomicU64::new(0),
+            next: Mutex::new(None),
             ps_seq: AtomicU64::new(0),
             shell_last: AtomicBool::new(false),
             dirty: watch::channel(0).0,
@@ -286,6 +365,7 @@ pub(super) mod tests {
             since,
             stopped: 0,
             seq,
+            asked: None,
             ask: None,
             children: vec![],
             children_more: 0,
@@ -505,9 +585,10 @@ pub(super) mod tests {
             assert!(rx.try_recv().is_err(), "{why}");
         };
         let (sh, mut rx) = opencode("permission-120");
-        let always = crate::pty::ask::tests::sample("permission-always-120").1[37].clone();
-        show(&sh, "permission-120", |l| if l.contains("Always allow") { always.clone() } else { l });
-        refused(&sh, &mut rx, "the mouse went over another button");
+        show(&sh, "permission-always-120", |l| l);
+        refused(&sh, &mut rx, "the mouse went over \"Always allow\", and the phone does not know yet");
+        show(&sh, "permission-120", |l| if l.contains("Always allow") { crate::screen::strip_escapes(&l) } else { l });
+        refused(&sh, &mut rx, "nobody knows where the focus is");
         show(&sh, "permission-120", |l| l.replace("touch", "rm -f"));
         refused(&sh, &mut rx, "another command");
         show(&sh, "permission-120", |l| l.replace("touch 120", "touch 12 0"));
@@ -528,6 +609,146 @@ pub(super) mod tests {
         refused(&sh, &mut rx, "nothing was shown");
     }
 
+    fn press(button: &str) -> Reply {
+        Reply { seq: Some(4), keys: vec![format!("{PRESS}{button}")], ..Default::default() }
+    }
+
+    /// The box of `permission-reject-120` with the focus where it is on the button row of `name`.
+    fn focus(sh: &Shared, name: &str) {
+        let row = crate::pty::ask::tests::sample(name).1[37].clone();
+        show(sh, "permission-reject-120", |l| if l.contains("Always allow") { row.clone() } else { l });
+    }
+
+    const OTHER: &str = "other screen";
+
+    #[test]
+    fn a_button_elsewhere_is_reached_before_it_is_pressed() {
+        for reply in [allow(Some(4)), press("Allow once")] {
+            let (sh, mut rx) = opencode("permission-reject-120");
+            assert_eq!(apply(&sh, &reply), Ok(()));
+            assert_eq!(rx.try_recv().unwrap(), b"\x1b[C", "from the last round to the first");
+            finish(&sh);
+            assert!(rx.try_recv().is_err(), "the focus is not there yet");
+            focus(&sh, "permission-120");
+            finish(&sh);
+            assert_eq!(rx.try_recv().unwrap(), b"\r");
+            finish(&sh);
+            assert!(rx.try_recv().is_err(), "once");
+        }
+        let (sh, mut rx) = opencode("permission-two-120");
+        assert_eq!(apply(&sh, &press("Allow once")), Ok(()));
+        assert_eq!(rx.try_recv().unwrap(), b"\r", "a box of two buttons");
+    }
+
+    #[test]
+    fn a_button_is_not_pressed_when_anything_else_happened() {
+        let typed = |sh: &Shared| {
+            tick();
+            sh.note_input();
+            focus(sh, "permission-120");
+        };
+        let another = |sh: &Shared| show(sh, "permission-120", |l| l);
+        let idle = |sh: &Shared| {
+            focus(sh, "permission-120");
+            sh.set_ps(Some(Ps { app: Some("opencode".into()), ..with_state("idle", 5) }));
+        };
+        let late = |sh: &Shared| {
+            focus(sh, "permission-120");
+            let at = sh.input_ms.load(Ordering::Relaxed) - STEP_MS - 1;
+            sh.input_ms.store(at, Ordering::Relaxed);
+            sh.next.lock().unwrap().as_mut().unwrap().at = at;
+        };
+        for (why, then) in [("typed", &typed as &dyn Fn(&Shared)), ("another command", &another), ("idle", &idle), ("late", &late)] {
+            let (sh, mut rx) = opencode("permission-reject-120");
+            assert_eq!(apply(&sh, &press("Allow once")), Ok(()));
+            rx.try_recv().unwrap();
+            then(&sh);
+            finish(&sh);
+            assert!(rx.try_recv().is_err(), "{why}");
+            focus(&sh, "permission-120");
+            finish(&sh);
+            assert!(rx.try_recv().is_err(), "{why}: it is over");
+        }
+    }
+
+    #[test]
+    fn always_allow_is_pressed_only_where_its_scope_was_shown() {
+        let (sh, mut rx) = opencode("permission-120");
+        assert_eq!(apply(&sh, &press("Always allow")), Ok(()));
+        assert_eq!(rx.try_recv().unwrap(), b"\x1b[C");
+        // The focus is there, whatever the box shows: nothing more goes by itself.
+        let always = crate::pty::ask::tests::sample("permission-always-120").1[37].clone();
+        show(&sh, "permission-120", |l| if l.contains("Always allow") { always.clone() } else { l });
+        finish(&sh);
+        show(&sh, "permission-always-120", |l| l);
+        finish(&sh);
+        assert!(rx.try_recv().is_err());
+        // A box that has the focus there and does not say what it would allow.
+        let (sh, mut rx) = opencode("permission-120");
+        show(&sh, "permission-120", |l| if l.contains("Always allow") { always.clone() } else { l });
+        assert_eq!(apply(&sh, &press("Always allow")).unwrap_err()["error"], OTHER);
+        assert!(rx.try_recv().is_err());
+
+        let (sh, mut rx) = opencode("permission-always-120");
+        assert_eq!(apply(&sh, &press("Allow once")).unwrap_err()["error"], OTHER, "only what the card offers");
+        assert_eq!(apply(&sh, &press("Always allow")), Ok(()));
+        assert_eq!(rx.try_recv().unwrap(), b"\r");
+        for name in ["scope-4-120", "scope-9-120"] {
+            let (sh, mut rx) = opencode(name);
+            assert_eq!(apply(&sh, &press("Always allow")).unwrap_err()["error"], OTHER, "{name}");
+            assert!(rx.try_recv().is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_scope_that_the_phone_may_not_confirm_is_not_pressed() {
+        // Whole on the screen, but its command was never shown whole: the tracker says so.
+        let (sh, mut rx) = opencode("permission-always-120");
+        let set = |whole: bool, of: Option<&str>| {
+            let mut ps = sh.ps.lock().unwrap().clone().unwrap();
+            let ask = ps.ask.as_mut().unwrap();
+            (ask.whole, ask.of) = (whole, of.map(String::from));
+            sh.set_ps(Some(ps));
+        };
+        set(false, Some("touch a <<E"));
+        assert_eq!(apply(&sh, &press("Always allow")).unwrap_err()["error"], OTHER);
+        assert!(rx.try_recv().is_err());
+        set(true, Some("touch a"));
+        assert_eq!(apply(&sh, &press("Always allow")), Ok(()));
+        assert_eq!(rx.try_recv().unwrap(), b"\r");
+        let (sh, mut rx) = opencode("permission-always-120");
+        let mut ps = sh.ps.lock().unwrap().clone().unwrap();
+        ps.ask.as_mut().unwrap().whole = false;
+        sh.set_ps(Some(ps));
+        assert_eq!(apply(&sh, &Reply { seq: Some(4), keys: vec![BACK.into()], ..Default::default() }), Ok(()));
+        assert_eq!(rx.try_recv().unwrap(), b"\x1b[D");
+    }
+
+    #[test]
+    fn back_goes_to_the_first_button_and_presses_nothing() {
+        let back = Reply { seq: Some(4), keys: vec![BACK.into()], ..Default::default() };
+        for name in ["permission-always-120", "scope-9-120"] {
+            let (sh, mut rx) = opencode(name);
+            assert_eq!(apply(&sh, &back), Ok(()), "{name}");
+            assert_eq!(rx.try_recv().unwrap(), b"\x1b[D", "{name}");
+            show(&sh, "permission-120", |l| l);
+            finish(&sh);
+            assert!(rx.try_recv().is_err(), "{name}");
+        }
+        let (sh, mut rx) = opencode("permission-120");
+        assert_eq!(apply(&sh, &back).unwrap_err()["error"], OTHER);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn only_a_button_of_the_box_can_be_pressed() {
+        for (name, button) in [("permission-two-120", "Always allow"), ("permission-120", ""), ("permission-long-120", "Always allow"), ("edit-120", "Allow once"), ("edit-120", "Always allow"), ("question-120", "Allow once")] {
+            let (sh, mut rx) = opencode(name);
+            assert_eq!(apply(&sh, &press(button)).unwrap_err()["error"], OTHER, "{name} {button}");
+            assert!(rx.try_recv().is_err(), "{name} {button}");
+        }
+    }
+
     fn reject() -> Reply {
         Reply { keys: vec![REJECT.into()], ..allow(Some(4)) }
     }
@@ -545,12 +766,12 @@ pub(super) mod tests {
         let (sh, mut rx) = opencode("permission-120");
         assert_eq!(apply(&sh, &reject()), Ok(()));
         assert_eq!(rx.try_recv().unwrap(), b"\x1b");
-        finish_refusal(&sh);
+        finish(&sh);
         assert!(rx.try_recv().is_err(), "the first box is still there");
         show_second_step(&sh);
-        finish_refusal(&sh);
+        finish(&sh);
         assert_eq!(rx.try_recv().unwrap(), b"\r");
-        finish_refusal(&sh);
+        finish(&sh);
         assert!(rx.try_recv().is_err(), "once");
     }
 
@@ -558,7 +779,7 @@ pub(super) mod tests {
     fn the_second_step_is_only_for_a_refusal_nobody_typed_after() {
         let (sh, mut rx) = opencode("permission-120");
         show_second_step(&sh);
-        finish_refusal(&sh);
+        finish(&sh);
         assert!(rx.try_recv().is_err(), "no refusal");
         let typed = |sh: &Shared| {
             tick();
@@ -566,9 +787,9 @@ pub(super) mod tests {
         };
         let idle = |sh: &Shared| sh.set_ps(Some(Ps { app: Some("opencode".into()), ..with_state("idle", 5) }));
         let late = |sh: &Shared| {
-            let at = sh.input_ms.load(Ordering::Relaxed) - REFUSAL_MS - 1;
+            let at = sh.input_ms.load(Ordering::Relaxed) - STEP_MS - 1;
             sh.input_ms.store(at, Ordering::Relaxed);
-            sh.refusing.store(at, Ordering::Relaxed);
+            sh.next.lock().unwrap().as_mut().unwrap().at = at;
         };
         for (why, then) in [("typed", &typed as &dyn Fn(&Shared)), ("idle", &idle), ("late", &late)] {
             let (sh, mut rx) = opencode("permission-120");
@@ -576,7 +797,7 @@ pub(super) mod tests {
             rx.try_recv().unwrap();
             show_second_step(&sh);
             then(&sh);
-            finish_refusal(&sh);
+            finish(&sh);
             assert!(rx.try_recv().is_err(), "{why}");
         }
         let (sh, mut rx) = shared();

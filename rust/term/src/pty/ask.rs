@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 /// What the box asks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Ask {
-    /// `command`, `edit` or `question`.
+    /// `command`, `edit`, `question`, or `scope`: what "Always allow" would allow from now on, a pattern a row.
     pub kind: String,
     /// The command, the file, or the question, in the rows the box has it in.
     pub text: String,
@@ -18,6 +18,12 @@ pub struct Ask {
     pub options: Vec<String>,
     /// Whether `text` is sure to be all of it.
     pub whole: bool,
+    /// The buttons of a request, in the words and the order of the box.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buttons: Vec<String>,
+    /// Of a `scope`: the command it is about, as it was read before. The screen alone does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
 }
 
 /// The box as it is on the screen.
@@ -26,8 +32,8 @@ pub struct Seen {
     pub ask: Ask,
     /// The width it was drawn for.
     pub cols: u16,
-    /// Enter would press "Allow once".
-    pub allow_focused: bool,
+    /// The button that Enter would press.
+    pub focus: Option<usize>,
 }
 
 impl Ask {
@@ -37,6 +43,7 @@ impl Ask {
         use std::cmp::Ordering::*;
         self.kind == new.kind
             && self.options == new.options
+            && self.buttons == new.buttons
             && match unwrap(&self.text, &new.text) {
                 _ if was == cols => self.text == new.text,
                 Some(Equal) => true,
@@ -44,6 +51,27 @@ impl Ask {
                 Some(Greater) => !new.whole,
                 None => false,
             }
+    }
+
+    pub fn is_scope(&self) -> bool {
+        self.kind == "scope"
+    }
+
+    /// Whether every pattern of `scope` begins with words of this command, so that it can be about it. A row may have
+    /// been wrapped between words or inside one.
+    pub fn covered_by(&self, scope: &Ask) -> bool {
+        let part = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_');
+        let texts = [self.text.replace('\n', " "), self.text.replace('\n', "")];
+        let has = |text: &str, words: &str| {
+            text.match_indices(words).any(|(i, _)| {
+                !text[..i].chars().next_back().is_some_and(part) && !text[i + words.len()..].chars().next().is_some_and(part)
+            })
+        };
+        self.kind == "command"
+            && scope.text.lines().all(|p| {
+                let words = p.trim_end_matches('*').trim();
+                !words.is_empty() && texts.iter().any(|t| has(t, words))
+            })
     }
 }
 
@@ -72,12 +100,19 @@ fn unwrap(a: &str, b: &str) -> Option<std::cmp::Ordering> {
 type Raw<'a> = (&'a str, bool);
 
 const BAR: char = '┃';
-const BUTTONS: [&str; 3] = ["Allow once", "Always allow", "Reject"];
+/// The first button of every box, the one that shows first what it would allow, and the last.
+pub const ALLOW_ONCE: &str = "Allow once";
+pub const ALWAYS_ALLOW: &str = "Always allow";
+pub const REJECT: &str = "Reject";
 const OWN_ANSWER: &str = "Type your own answer";
 /// The rows around a command between the title and the buttons: one above, two below.
 const AROUND: usize = 3;
 /// A command of this many rows may go on: the box cuts it at 8 rows (6 when it is narrow), with no mark.
 const CUT: usize = 6;
+/// What is said above the patterns, and the rows between title and buttons that the box has at most: 9 when it is
+/// narrow, else 11. With as many, patterns may be missing; 10 are only in a box that could have more.
+const SCOPE: &str = "This will always allow the following patterns for this project.";
+const FULL: [usize; 2] = [CUT + AROUND, CUT + 2 + AROUND];
 /// The smallest window the box was tried in.
 const MIN_SIZE: (u16, usize) = (40, 24);
 const MAX_TEXT: usize = 2000;
@@ -96,14 +131,23 @@ pub fn opencode(lines: &[String], cols: u16) -> Option<Seen> {
     let edge = cells(raw[title].0);
     // Beside a panel the box is narrower than the window.
     let cols = cols.min(u16::try_from(edge).unwrap_or(u16::MAX));
-    let (mut ask, allow_focused) = match rows[title].trim() {
+    let (mut ask, focus) = match rows[title].trim() {
         PERMISSION => permission(&rows, title, &raw, cols >= MIN_SIZE.0 && lines.len() >= MIN_SIZE.1)?,
-        "Questions" => (question(&rows[title + 1..], usize::from(cols))?, false),
+        "Questions" => (question(&rows[title + 1..], usize::from(cols))?, None),
         _ => return None,
     };
     // A row cut elsewhere than the title was not cut at the panel, and something of it may be missing.
     ask.whole &= raw.iter().all(|&(r, cut)| !cut || cells(r) == edge);
-    Some(Seen { ask, cols, allow_focused })
+    Some(Seen { ask, cols, focus })
+}
+
+/// Whether the box is a request with its buttons, and nothing in it that [`opencode`] reads.
+pub fn unread(lines: &[String]) -> bool {
+    let Some((raw, rows)) = last_box(lines) else { return false };
+    let title = rows.iter().position(|r| !r.trim().is_empty()).filter(|&i| rows[i].trim() == PERMISSION && drawn_to_its_edge(raw[i].0));
+    let row = rows.iter().rposition(|r| r.trim_start().starts_with(ALLOW_ONCE));
+    let focused = row.is_some_and(|i| buttons(&rows[i]).is_some_and(|b| focus(raw[i].0, &b).is_some()));
+    title.is_some() && focused && opencode(lines, u16::MAX).is_none()
 }
 
 /// Whether the box asks what to do instead of what was refused, with nothing typed: a subagent's request is refused
@@ -175,32 +219,91 @@ fn drawn_to_its_edge(raw: &str) -> bool {
     inside.is_some() && left == Some(now.clone()) && inside != Some(now)
 }
 
-fn permission(rows: &[&str], title: usize, raw: &[Raw], tried: bool) -> Option<(Ask, bool)> {
-    // The last such row: one that the command shows is above it. OpenCode leaves "Always allow" out for some commands;
-    // those were not tried.
-    let buttons = rows.iter().rposition(|r| r.trim_start().starts_with(BUTTONS[0]))?;
-    let mut behind = rows[buttons];
-    for b in BUTTONS {
-        behind = behind.split_once(b)?.1;
-    }
-    let content = rows.get(title + 1..buttons)?;
-    let first = content.iter().position(|r| !r.trim().is_empty())?;
-    let lead = content[first].trim_start();
-    let rest = &content[first + 1..];
+fn permission(rows: &[&str], title: usize, raw: &[Raw], tried: bool) -> Option<(Ask, Option<usize>)> {
+    // The last such row: one that the command shows is above it.
+    let row = rows.iter().rposition(|r| r.trim_start().starts_with(ALLOW_ONCE))?;
+    let buttons = buttons(rows[row])?;
+    let focus = focus(raw[row].0, &buttons);
+    let content = rows.get(title + 1..row)?;
+    let first = content.iter().position(|r| !r.trim().is_empty());
+    let lead = first.map_or("", |i| content[i].trim_start());
+    let rest = first.map_or(&[][..], |i| &content[i + 1..]);
     let (kind, text, whole) = if let Some(cmd) = lead.strip_prefix("$ ") {
         let rest = rest.iter().map(|r| r.strip_prefix("  ").unwrap_or(r));
         let text = std::iter::once(cmd).chain(rest).collect::<Vec<_>>().join("\n");
         let whole = content.len() < CUT + AROUND && text.chars().all(sure);
         ("command", text, whole)
-    } else {
+    } else if let Some(file) = lead.strip_prefix("→ Edit ") {
         // One request may change several files, and the box shows the first: never whole.
-        let file = lead.strip_prefix("→ Edit ")?;
         let rest = rest.iter().map(|r| r.trim()).take_while(|r| !r.is_empty());
         ("edit", std::iter::once(file).chain(rest).collect::<Vec<_>>().join("\n"), false)
+    } else {
+        // Another button than the first and the last puts what it would allow in the place of the command.
+        let on = focus.map(|f| buttons[f].as_str()).filter(|b| ![ALLOW_ONCE, REJECT].contains(b))?;
+        let width = raw.get(title).map_or(0, |r| width(&crate::screen::strip_escapes(r.0)));
+        let all = scope(content, width).filter(|t| on == ALWAYS_ALLOW && t.chars().all(sure));
+        let some = || content.iter().filter_map(|r| r.trim().strip_prefix("- ")).collect::<Vec<_>>().join("\n");
+        let whole = all.is_some();
+        ("scope", all.unwrap_or_else(some), whole)
     };
-    let (text, all) = clean(&text)?;
-    let ask = Ask { kind: kind.into(), text, options: vec![], whole: whole && all && tried };
-    Some((ask, allow_focused(raw[buttons].0)))
+    let (text, all) = match clean(&text) {
+        None if kind == "scope" => (String::new(), false),
+        t => t?,
+    };
+    let ask = Ask { kind: kind.into(), text, options: vec![], whole: whole && all && tried, buttons, of: None };
+    Some((ask, focus))
+}
+
+/// The labels on the button row, up to "Reject"; the keys that are explained behind it are none.
+fn buttons(row: &str) -> Option<Vec<String>> {
+    let mut labels: Vec<String> = row.split("  ").map(|b| b.trim().to_string()).filter(|b| !b.is_empty()).collect();
+    labels.truncate(labels.iter().position(|b| b == REJECT)? + 1);
+    labels.iter().all(|b| b.chars().all(sure)).then_some(labels)
+}
+
+/// The one button with another background than the row has; nothing else tells them apart.
+fn focus(raw: &str, buttons: &[String]) -> Option<usize> {
+    // The row as text, and where in it each background begins.
+    let (mut text, mut grounds) = (String::new(), vec![(0, None)]);
+    let mut rest = raw;
+    while let Some(c) = rest.chars().next() {
+        if let Some((sgr, after)) = rest.strip_prefix("\x1b[").and_then(|r| r.split_once('m')) {
+            grounds.push((text.len(), sgr.split_once("48;").map(|(_, bg)| bg)));
+            rest = after;
+            continue;
+        }
+        text.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    let at = |i: usize| grounds.iter().rev().find(|(from, _)| *from <= i).and_then(|g| g.1);
+    let mut from = text.find(BAR)? + BAR.len_utf8();
+    let row = at(from);
+    let mut on = vec![];
+    for (i, b) in buttons.iter().enumerate() {
+        let start = from + text[from..].find(b.as_str())?;
+        from = start + b.len();
+        if at(start) != row {
+            on.push(i);
+        }
+    }
+    (on.len() == 1).then(|| on[0])
+}
+
+/// The patterns that "Always allow" would allow, one a row, when they are sure to be all: the words, then each pattern
+/// in a row of its own with one empty row in front, and two at the end. OpenCode leaves out rows that do not fit, and
+/// what is left then has other gaps or fills the box.
+fn scope(content: &[&str], cols: usize) -> Option<String> {
+    let rows: Vec<&str> = content.iter().map(|r| r.trim()).collect();
+    let rows = rows.strip_prefix(&[""])?.strip_suffix(&["", ""])?;
+    let words = rows.iter().position(|r| r.is_empty())?;
+    if FULL[0] == content.len() || content.len() >= FULL[1] || rows[..words].join(" ") != SCOPE {
+        return None;
+    }
+    let patterns = rows[words..].chunks(2).map(|two| match two {
+        ["", p] if width(p) + 12 <= cols => p.strip_prefix("- "),
+        _ => None,
+    });
+    Some(patterns.collect::<Option<Vec<_>>>()?.join("\n"))
 }
 
 /// Characters that are drawn as themselves, one after the other. Others may be drawn as nothing, over their neighbours
@@ -208,13 +311,6 @@ fn permission(rows: &[&str], title: usize, raw: &[Raw], tried: bool) -> Option<(
 fn sure(c: char) -> bool {
     matches!(c, '\n' | ' '..='~' | 'À'..='ɏ' | '—' | '‘' | '’' | '“' | '”' | '、'..='】' | 'ぁ'..='ゖ' | 'ァ'..='ー'
         | '㐀'..='䶿' | '一'..='鿿' | '가'..='힣' | '！'..='～')
-}
-
-/// The button with the focus has another background, and nothing else tells them apart.
-fn allow_focused(raw: &str) -> bool {
-    let colour = |b: &str| raw.find(b).and_then(|i| Some(&raw[raw[..i].rfind("\x1b[")?..i])).and_then(|s| s.split_once('m')).map(|s| s.0);
-    let [once, always, reject] = BUTTONS.map(colour);
-    once.is_some() && once != always && always.is_some() && always == reject
 }
 
 /// One question with one answer, sent as soon as it is picked. Several questions, several answers, or a list that is
@@ -250,7 +346,7 @@ fn question(rows: &[&str], cols: usize) -> Option<Ask> {
     }
     let text: Vec<&str> = rows[..top].iter().map(|r| r.trim()).filter(|r| !r.is_empty()).collect();
     let (text, whole) = clean(&text.join("\n"))?;
-    Some(Ask { kind: "question".into(), text, options, whole })
+    Some(Ask { kind: "question".into(), text, options, whole, buttons: vec![], of: None })
 }
 
 /// `text` without what cannot be seen and empty ends, cut at [`MAX_TEXT`]; whether nothing was cut; none when nothing
@@ -285,7 +381,8 @@ pub(super) mod tests {
     }
 
     fn ask(kind: &str, text: &str, options: &[&str], whole: bool) -> Ask {
-        Ask { kind: kind.into(), text: text.into(), options: options.iter().map(|o| o.to_string()).collect(), whole }
+        let buttons = if kind == "question" { vec![] } else { [ALLOW_ONCE, ALWAYS_ALLOW, REJECT].map(String::from).to_vec() };
+        Ask { kind: kind.into(), text: text.into(), options: options.iter().map(|o| o.to_string()).collect(), whole, buttons, of: None }
     }
 
     /// The box of `permission-120` with these rows as its command, on a screen of 40 rows.
@@ -303,14 +400,14 @@ pub(super) mod tests {
         for (name, cmd) in [("permission-120", "touch 120.txt"), ("permission-40", "touch 40.txt")] {
             let s = seen(name).expect(name);
             assert_eq!(s.ask, ask("command", cmd, &[], true), "{name}");
-            assert!(s.allow_focused, "{name}");
+            assert_eq!(s.focus, Some(0), "{name}");
         }
     }
 
     #[test]
     fn an_edit_is_its_file_and_never_whole() {
         let s = seen("edit-120").unwrap();
-        assert_eq!((s.ask, s.allow_focused), (ask("edit", "note.txt", &[], false), true));
+        assert_eq!((s.ask, s.focus), (ask("edit", "note.txt", &[], false), Some(0)));
     }
 
     #[test]
@@ -318,15 +415,70 @@ pub(super) mod tests {
         let (cols, mut l) = sample("permission-120");
         // The button row as it is with the focus moved.
         l[37] = sample("permission-always-120").1[37].clone();
-        assert!(!opencode(&l, cols).unwrap().allow_focused);
+        assert_eq!(opencode(&l, cols).unwrap().focus, Some(1));
+        let reject = seen("permission-reject-120").unwrap();
+        assert_eq!((reject.ask, reject.focus), (ask("command", "touch p1.txt", &[], true), Some(2)));
         // No button stands out: nobody knows.
         l[37] = crate::screen::strip_escapes(&l[37]);
-        assert!(!opencode(&l, cols).unwrap().allow_focused);
+        assert_eq!(opencode(&l, cols).unwrap().focus, None);
     }
 
     #[test]
-    fn always_allow_is_not_a_command() {
-        assert_eq!(seen("permission-always-120"), None);
+    fn the_buttons_are_those_of_the_box() {
+        let two = seen("permission-two-120").unwrap();
+        assert_eq!((two.ask.buttons, two.focus), (vec!["Allow once".to_string(), "Reject".into()], Some(0)));
+        assert_eq!(two.ask.kind, "command");
+        // One that nobody knows yet.
+        let (cols, mut l) = sample("permission-120");
+        l[37] = l[37].replace("Always allow", "Allow a day ");
+        assert_eq!(opencode(&l, cols).unwrap().ask.buttons, ["Allow once", "Allow a day", "Reject"]);
+        // Without "Reject" the row is cut, or no row of buttons.
+        l[37] = l[37].replace("Reject", "      ");
+        assert_eq!(opencode(&l, cols), None);
+    }
+
+    #[test]
+    fn always_allow_shows_what_it_would_allow() {
+        for (name, text) in [
+            ("permission-always-120", "touch *"),
+            ("scope-1-40", "touch *"),
+            ("scope-1-141", "touch *"),
+            ("scope-3-120", "touch *\nmkdir *\ncp *"),
+        ] {
+            let s = seen(name).expect(name);
+            assert_eq!((s.ask, s.focus), (ask("scope", text, &[], true), Some(1)), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_box_without_a_command_is_unread() {
+        let (_, l) = sample("permission-120");
+        let pattern: Vec<String> = l.iter().map(|r| r.replace("$ touch", "- touch")).collect();
+        assert!(opencode(&pattern, 120).is_none() && unread(&pattern));
+        for name in ["permission-120", "permission-always-120", "scope-9-120", "question-120", "answer-120"] {
+            assert!(!unread(&sample(name).1), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_scope_that_was_squeezed_is_not_whole() {
+        // OpenCode draws nothing at all of some patterns when there are more than three.
+        for name in ["scope-4-120", "scope-9-120"] {
+            let s = seen(name).expect(name);
+            assert_eq!((s.ask.kind.as_str(), s.ask.whole, s.focus), ("scope", false, Some(1)), "{name}");
+        }
+        let (cols, l) = sample("scope-3-120");
+        let at = |t: &str| l.iter().position(|r| r.contains(t)).unwrap();
+        let without = |i: usize| {
+            let mut l = l.clone();
+            l[i] = l[i + 1].clone();
+            opencode(&l, cols).unwrap().ask.whole
+        };
+        assert!(!without(at("- mkdir *")), "a pattern is missing");
+        assert!(!without(at("This will always allow")), "so are the words");
+        let mut other = l.clone();
+        other[at("This will always allow")] = l[at("This will always allow")].replace("this project", "all projects");
+        assert!(!opencode(&other, cols).unwrap().ask.whole, "other words");
     }
 
     #[test]
@@ -352,14 +504,14 @@ pub(super) mod tests {
     #[test]
     fn the_side_panel_of_a_wide_window_is_not_part_of_the_box() {
         let wrapped = "echo w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22\nw23 w24 w25 w26 w27 w28 w29 > long.txt";
-        for (name, cols, want, focused) in [
-            ("permission-121", 79, ask("command", "touch wide.txt", &[], true), true),
-            ("permission-141", 99, ask("command", "touch wide.txt", &[], true), true),
-            ("permission-wrap-141", 99, ask("command", wrapped, &[], true), true),
-            ("edit-141", 99, ask("edit", "note.txt", &[], false), true),
-            ("question-141", 99, ask("question", "选一个颜色", &["Red", "Blue", "Green"], true), false),
+        for (name, cols, want, focus) in [
+            ("permission-121", 79, ask("command", "touch wide.txt", &[], true), Some(0)),
+            ("permission-141", 99, ask("command", "touch wide.txt", &[], true), Some(0)),
+            ("permission-wrap-141", 99, ask("command", wrapped, &[], true), Some(0)),
+            ("edit-141", 99, ask("edit", "note.txt", &[], false), Some(0)),
+            ("question-141", 99, ask("question", "选一个颜色", &["Red", "Blue", "Green"], true), None),
         ] {
-            assert_eq!(seen(name), Some(Seen { ask: want, cols, allow_focused: focused }), "{name}");
+            assert_eq!(seen(name), Some(Seen { ask: want, cols, focus }), "{name}");
         }
     }
 
@@ -446,7 +598,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_box_with_other_buttons_is_nothing() {
+    fn buttons_that_the_command_shows_are_not_those_of_the_box() {
         let (_, l) = sample("permission-120");
         let mut rows = boxed(&["$ ls", "FAKE", "x"]);
         for r in rows.iter_mut() {
@@ -456,7 +608,9 @@ pub(super) mod tests {
                 *r = r.replace("Always allow", "            ");
             }
         }
-        assert_eq!(opencode(&rows, 120), None);
+        let s = opencode(&rows, 120).unwrap();
+        assert_eq!(s.ask.buttons, ["Allow once", "Reject"]);
+        assert!(s.ask.text.starts_with("ls\n") && s.ask.text.ends_with("\nx"), "{}", s.ask.text);
     }
 
     #[test]

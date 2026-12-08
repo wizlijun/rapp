@@ -1323,7 +1323,7 @@ class MainState extends ChangeNotifier {
   /// at most [hintHistoryMax].
   final List<HintRecord> hintHistory = [];
 
-  /// The last program status seen per text terminal (`device\nterm`): its state, and the ask's seq while blocked.
+  /// The last program status seen per text terminal (`device\nterm`): its state, and the question while blocked.
   final Map<String, (String, int)> _psSeen = {};
 
   /// Devices whose terminal list was read once: what that first list says is the starting point, not news.
@@ -1344,7 +1344,7 @@ class MainState extends ChangeNotifier {
         final k = '$device\n${r.id}';
         if (r.dead || ps == null) continue;
         live.add(k);
-        final now = (ps.state, ps.state == 'blocked' ? ps.seq : 0);
+        final now = (ps.state, ps.state == 'blocked' ? ps.question : 0);
         final was = _psSeen[k];
         _psSeen[k] = now;
         if (first || was == now) continue;
@@ -2579,7 +2579,7 @@ class MainState extends ChangeNotifier {
   /// Dropped devices and when (`_seq`) they dropped. A manual probe never touches it (R16).
   final Map<String, int> _offlineSince = {};
 
-  /// When (`_seq`) each blocked-terminal ask (device, session, ps.seq) was first seen; only orders [needs].
+  /// When (`_seq`) each blocked-terminal ask (device, session, ps.question) was first seen; only orders [needs].
   final Map<String, int> _termNeedSeq = {};
 
   /// When (Unix seconds) each need was first seen, same keys as [_termNeedSeq] plus `sess\n…` and `dev\n…`.
@@ -2671,7 +2671,7 @@ class MainState extends ChangeNotifier {
          for (final r in e.value.terms)
           if (!r.dead && r.ps?.state == 'blocked')
             () {
-              final key = '${e.key}\n${r.id}\n${r.ps!.seq}';
+              final key = '${e.key}\n${r.id}\n${r.ps!.question}';
               seen.add(key);
               final title = termDisplayName(r.shown, r.host);
               return NeedItem(NeedKind.terminal, r.id, '$title @ ${deviceName(e.key)}：${termAskWord(r.ps!)}',

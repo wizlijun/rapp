@@ -578,6 +578,10 @@ pub struct Ps {
     /// `children` or `children_more` do.
     #[serde(default)]
     pub seq: u64,
+    /// The `seq` the question began with, when only what its box shows changed since: OpenCode shows what "Always allow"
+    /// would allow in the place of the command. None when it is `seq`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<u64>,
     /// What a program that only reports that it asks (OpenCode) has on its screen; none until that was read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<super::ask::Ask>,
@@ -634,6 +638,8 @@ pub struct Tracker {
     shell_last: bool,
     /// The width `ps.ask` was read at.
     ask_cols: u16,
+    /// What was read last that is no scope, since `ps.ask` was none, and at which width.
+    read: Option<(super::ask::Ask, u16)>,
 }
 
 fn cut(msg: String, chars: usize) -> String {
@@ -719,6 +725,7 @@ impl Tracker {
             since: now,
             stopped: self.stopped,
             seq: self.seq,
+            asked: None,
             ask: None,
             children,
             children_more,
@@ -759,6 +766,7 @@ impl Tracker {
                 }
                 if same && !new_question {
                     n.ask = old.ask;
+                    n.asked = old.asked;
                 }
                 n.seq = self.seq;
                 Some(n)
@@ -773,24 +781,67 @@ impl Tracker {
     /// The first box after a report is the one it was about. Another box is another question, with a `seq` of its own:
     /// OpenCode shows the next of several without a report. A box the window's new width wrapped or cut is the same.
     /// Two requests alike, one after the other, are one here: OpenCode does not even draw the box again.
-    pub fn saw(&mut self, ask: super::ask::Ask, cols: u16) -> bool {
+    ///
+    /// A scope is another `seq` and the same question (`asked`), and so is its command when it is back. The scope is
+    /// whole only when that command was: who confirms it runs the command, too.
+    pub fn saw(&mut self, mut ask: super::ask::Ask, cols: u16) -> bool {
         let Some(ps) = self.ps.as_mut().filter(|p| p.reads_screen()) else { return false };
         let was = std::mem::replace(&mut self.ask_cols, cols);
+        if ps.ask.is_none() {
+            self.read = None;
+        }
+        let scope = ps.ask.as_ref().filter(|a| a.is_scope());
+        let goes_on = if ask.is_scope() {
+            let other = scope.is_some_and(|s| was == cols && s.text != ask.text);
+            // One that cannot be about the command is of the next request, which was not seen.
+            if other || self.read.as_ref().is_some_and(|(a, _)| a.whole && !a.covered_by(&ask)) {
+                self.read = None;
+                ask.whole = false;
+                scope.is_some_and(|s| s.text == ask.text)
+            } else {
+                let of = self.read.as_ref().map(|(a, _)| a);
+                ask.whole &= of.is_some_and(|a| a.whole);
+                ask.of = of.map(|a| a.text.clone());
+                true
+            }
+        } else {
+            match (scope, &self.read) {
+                (Some(_), Some((a, at))) => a.may_be(*at, &ask, cols),
+                (Some(s), None) => ask.covered_by(s),
+                (None, _) => false,
+            }
+        };
         match &ps.ask {
             Some(old) if *old == ask => return false,
             Some(old) if old.may_be(was, &ask, cols) => {
-                if old.whole && !ask.whole {
+                if old.whole && !ask.whole && !ask.is_scope() {
                     self.ask_cols = was;
                     return false;
                 }
             }
             Some(_) => {
+                ps.asked = goes_on.then(|| ps.asked.unwrap_or(ps.seq));
                 self.seq += 1;
                 ps.seq = self.seq;
             }
             None => {}
         }
+        if !ask.is_scope() {
+            self.read = Some((ask.clone(), cols));
+        }
         ps.ask = Some(ask);
+        true
+    }
+
+    /// The box on the screen is one that cannot be read; whether the snapshot changed.
+    ///
+    /// Only a scope is taken away: it was about that box, and the focus has left "Always allow".
+    pub fn unread(&mut self) -> bool {
+        let Some(ps) = self.ps.as_mut().filter(|p| p.ask.as_ref().is_some_and(|a| a.is_scope())) else { return false };
+        ps.asked = ps.asked.or(Some(ps.seq));
+        self.seq += 1;
+        ps.seq = self.seq;
+        ps.ask = None;
         true
     }
 
@@ -839,7 +890,7 @@ mod tests {
     }
 
     fn cmd(text: &str) -> crate::pty::ask::Ask {
-        crate::pty::ask::Ask { kind: "command".into(), text: text.into(), options: vec![], whole: true }
+        crate::pty::ask::Ask { kind: "command".into(), text: text.into(), options: vec![], whole: true, buttons: vec![], of: None }
     }
 
     const OC_ASKS: &str = "state=blocked:kind=permission:app=opencode";
@@ -893,6 +944,93 @@ mod tests {
         // So is one that differs in a space, at the same width.
         assert!(t.saw(cmd("onetwo"), 40));
         assert_eq!(t.ps().unwrap().seq, seq + 2);
+    }
+
+    fn scope(text: &str) -> crate::pty::ask::Ask {
+        crate::pty::ask::Ask { kind: "scope".into(), ..cmd(text) }
+    }
+
+    /// `seq`, `asked`, whether what is shown is whole, and the command a scope is about.
+    fn looks(t: &Tracker) -> (u64, Option<u64>, bool, Option<&str>) {
+        let p = t.ps().unwrap();
+        let a = p.ask.as_ref().unwrap();
+        (p.seq, p.asked, a.whole, a.of.as_deref())
+    }
+
+    #[test]
+    fn looking_at_always_allow_and_back_is_one_question() {
+        let mut t = Tracker::default();
+        t.feed(&rep(OC_ASKS), 10);
+        let q = t.ps().unwrap().seq;
+        t.saw(cmd("touch a && git push -f"), 80);
+        assert_eq!(looks(&t), (q, None, true, None));
+        assert!(t.saw(scope("touch *\ngit push *"), 80));
+        assert_eq!(looks(&t), (q + 1, Some(q), true, Some("touch a && git push -f")));
+        assert!(!t.saw(scope("touch *\ngit push *"), 80));
+        // Squeezed by a narrower window, and the command wrapped inside a word there.
+        t.saw(crate::pty::ask::Ask { whole: false, ..scope("git push *") }, 40);
+        assert_eq!(t.ps().unwrap().asked, Some(q));
+        assert!(t.saw(cmd("touch a && git pu\nsh -f"), 40));
+        assert_eq!((t.ps().unwrap().asked, t.ps().unwrap().ask.as_ref().unwrap().kind.as_str()), (Some(q), "command"));
+        // Another one, and its own scope.
+        let seq = t.ps().unwrap().seq;
+        assert!(t.saw(cmd("rm x"), 40));
+        assert_eq!(looks(&t), (seq + 1, None, true, None));
+        assert!(t.saw(scope("rm *"), 40));
+        assert_eq!(looks(&t), (seq + 2, Some(seq + 1), true, Some("rm x")));
+        // The program asks again: whatever it asks is new.
+        t.feed(&rep("state=working:app=opencode"), 12);
+        t.feed(&rep(OC_ASKS), 13);
+        assert_eq!((t.ps().unwrap().asked, t.ps().unwrap().ask.clone()), (None, None));
+        t.saw(scope("rm *"), 40);
+        assert_eq!((t.ps().unwrap().asked, looks(&t).2, looks(&t).3), (None, false, None));
+    }
+
+    #[test]
+    fn a_scope_is_whole_only_after_its_command_was() {
+        let begin = |first: Option<crate::pty::ask::Ask>| {
+            let mut t = Tracker::default();
+            t.feed(&rep(OC_ASKS), 10);
+            first.map(|a| t.saw(a, 80));
+            t
+        };
+        let mut unread = begin(None);
+        unread.saw(scope("touch *"), 80);
+        assert_eq!((looks(&unread).2, looks(&unread).3), (false, None));
+        // Then its command is there: still the one question.
+        let q = unread.ps().unwrap().seq;
+        unread.saw(cmd("touch a"), 80);
+        assert_eq!(looks(&unread), (q + 1, Some(q), true, None));
+
+        let mut cut = begin(Some(crate::pty::ask::Ask { whole: false, ..cmd("cat > a <<E\n1") }));
+        cut.saw(scope("cat *"), 80);
+        assert_eq!((looks(&cut).2, looks(&cut).3), (false, Some("cat > a <<E\n1")));
+        assert!(looks(&cut).1.is_some());
+
+        // The scope of a request that took the place of this one unseen.
+        for other in ["rm *", "*", "touch *\nrm *"] {
+            let mut t = begin(Some(cmd("touch firmware")));
+            t.saw(scope(other), 80);
+            assert_eq!((looks(&t).1, looks(&t).2, looks(&t).3), (None, false, None), "{other}");
+        }
+        // One scope after the other, at one width: the second is of a request that was never shown.
+        let mut t = begin(Some(cmd("touch a; mkdir b")));
+        t.saw(scope("touch *\nmkdir *"), 80);
+        t.saw(scope("mkdir *"), 80);
+        assert_eq!((looks(&t).1, looks(&t).2, looks(&t).3), (None, false, None));
+    }
+
+    #[test]
+    fn a_box_that_cannot_be_read_takes_the_scope_away() {
+        let mut t = Tracker::default();
+        t.feed(&rep(OC_ASKS), 10);
+        let q = t.ps().unwrap().seq;
+        assert!(!t.unread(), "nothing was read");
+        t.saw(scope("touch *"), 80);
+        assert!(t.unread());
+        assert_eq!((t.ps().unwrap().seq, t.ps().unwrap().asked, t.ps().unwrap().ask.clone()), (q + 1, Some(q), None));
+        t.saw(cmd("ls"), 80);
+        assert!(!t.unread(), "only a scope");
     }
 
     #[test]

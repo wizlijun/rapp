@@ -246,7 +246,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         input_at: AtomicU64::new(0),
         input_ms: AtomicU64::new(0),
         seq_ms: AtomicU64::new(0),
-        refusing: AtomicU64::new(0),
+        next: Mutex::new(None),
         ps_seq: AtomicU64::new(0),
         shell_last: AtomicBool::new(false),
         dirty: watch::channel(0).0,
@@ -1178,12 +1178,16 @@ pub(super) fn pump_output<W: Write>(
         let reads = shared.ps.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|p| p.reads_screen());
         if reads {
             // The screen first, with neither lock held. If the main loop dropped the question since, `saw` takes nothing.
-            if let Some(s) = shared.asks() {
+            let seen = shared.asks();
+            if seen.is_some() || shared.on_screen(|s| super::ask::unread(&s.lines)) == Some(true) {
                 let mut ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
                 let mut tracker = shared.tracker.lock().unwrap_or_else(|e| e.into_inner());
-                retrack(shared, &mut ps, &mut tracker, |t| t.saw(s.ask, s.cols));
+                retrack(shared, &mut ps, &mut tracker, |t| match seen {
+                    Some(s) => t.saw(s.ask, s.cols),
+                    None => t.unread(),
+                });
             }
-            super::reply::finish_refusal(shared);
+            super::reply::finish(shared);
         }
         shared.activity.store(now(), Ordering::Relaxed);
         shared.rev.send_modify(|r| *r += 1);
@@ -1643,7 +1647,7 @@ mod tests {
             input_at: AtomicU64::new(0),
             input_ms: AtomicU64::new(0),
             seq_ms: AtomicU64::new(0),
-            refusing: AtomicU64::new(0),
+            next: Mutex::new(None),
             ps_seq: AtomicU64::new(0),
             shell_last: AtomicBool::new(false),
             dirty: watch::channel(0).0,

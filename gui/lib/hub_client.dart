@@ -233,7 +233,7 @@ String stripTitleSpinner(String title) {
 /// What a program in a terminal session says it is doing (spec §5.5).
 class TermPs {
   const TermPs(this.state,
-      {this.kind, this.app, this.msg, this.progress, this.since = 0, this.stopped = 0, this.seq = 0, this.ask});
+      {this.kind, this.app, this.msg, this.progress, this.since = 0, this.stopped = 0, this.seq = 0, this.asked, this.ask});
   final String state;
   final String? kind, app, msg;
 
@@ -241,25 +241,43 @@ class TermPs {
   final int? progress;
   final int since, stopped, seq;
 
+  /// The [seq] the question began with, when only what is shown of it changed since; else null.
+  final int? asked;
+
+  /// What tells one question from the next. A reply still goes with [seq].
+  int get question => asked ?? seq;
+
   /// What the device read off the program's screen; null when the program says it in [msg], or it could not be read.
   final TermAsk? ask;
 }
 
-/// What OpenCode asks ([kind] `command`, `edit` or `question`), in the rows its box has it in.
+/// What OpenCode asks ([kind] `command`, `edit` or `question`), in the rows its box has it in; or a `scope`: what
+/// 「总是允许」 would allow from now on, a pattern a row.
 class TermAsk {
-  const TermAsk(this.kind, this.text, {this.options = const [], this.whole = false});
+  const TermAsk(this.kind, this.text, {this.options = const [], this.whole = false, this.buttons = const [], this.of});
   final String kind, text;
+
+  /// Of a `scope`: the command it is about, when that was read.
+  final String? of;
   final List<String> options;
+
+  /// The buttons of a request, in the words and the order of its box; empty from an older device.
+  final List<String> buttons;
 
   /// Whether [text] is sure to be all of it.
   final bool whole;
 
-  static TermAsk? of(Object? v) {
+  static TermAsk? parse(Object? v) {
     if (v is! Map) return null;
-    final kind = _str(v['kind']), text = _str(v['text']), o = v['options'];
-    if (kind == null || text == null || text.trim().isEmpty) return null;
-    return TermAsk(kind, text, options: o is List ? [...o.whereType<String>()] : const [], whole: v['whole'] == true);
+    final kind = _str(v['kind']), text = _str(v['text']) ?? '';
+    // A scope may have lost every pattern: there is still the way back from it.
+    if (kind == null || (text.trim().isEmpty && kind != 'scope')) return null;
+    List<String> list(Object? l) => l is List ? [...l.whereType<String>()] : const [];
+    return TermAsk(kind, text, options: list(v['options']), whole: v['whole'] == true, buttons: list(v['buttons']), of: _str(v['of']));
   }
+
+  /// What is asked, in one row, for where a program's message goes; null when that was not read.
+  String? get line => (kind == 'scope' ? of : text)?.trim().replaceAll(RegExp(r'\s+'), ' ');
 }
 
 /// A program's message, without the fixed words OpenCode reports for every question.
@@ -274,16 +292,17 @@ TermPs? termPs(Object? v) {
   final state = v['state'];
   if (state is! String || !_psStates.contains(state)) return null;
   final p = v['progress'];
-  final ask = TermAsk.of(v['ask']);
+  final ask = TermAsk.parse(v['ask']);
   return TermPs(state,
       kind: _str(v['kind']),
       app: _str(v['app']),
-      msg: ask?.text.trim().replaceAll(RegExp(r'\s+'), ' ') ?? saidMsg(_str(v['app']), _str(v['msg'])),
+      msg: ask?.line ?? saidMsg(_str(v['app']), _str(v['msg'])),
       ask: ask,
       progress: p is int && p >= 0 && p <= 100 ? p : null,
       since: _int(v['since']),
       stopped: _int(v['stopped']),
-      seq: _int(v['seq']));
+      seq: _int(v['seq']),
+      asked: v['asked'] is int ? v['asked'] as int : null);
 }
 
 /// The place sessions are listed from: the device itself (`host` null). An old device may also list SSH hosts; those

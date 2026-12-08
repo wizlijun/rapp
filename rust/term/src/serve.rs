@@ -1925,6 +1925,7 @@ mod tests {
             since: 0,
             stopped: 0,
             seq: 1,
+            asked: None,
             ask: None,
             children: vec![],
             children_more: 0,

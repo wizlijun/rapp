@@ -906,6 +906,8 @@ void main() {
           row('d', {'msg': 'Input needs response', 'ask': 'x'}),
           row('e', {'ask': {'kind': 'command', 'text': ''}}),
           row('f', {'app': 'other'}),
+          row('g', {'seq': 7, 'asked': 5, 'ask': {'kind': 'scope', 'text': 'touch *\nrm *', 'of': 'touch a;\nrm b', 'whole': true, 'buttons': ['Allow once', 'Always allow', 'Reject']}}),
+          row('h', {'ask': {'kind': 'scope', 'text': '', 'whole': false}}),
         ],
         'hosts': [],
       });
@@ -917,6 +919,12 @@ void main() {
         expect((r[i].msg, r[i].ask), (null, null), reason: '$i');
       }
       expect(r[5].msg, 'Permission needs input');
+      // What 「总是允许」 would allow is not what it asks.
+      expect((r[6].msg, r[6].ask!.of, r[6].seq, r[6].question), ('touch a; rm b', 'touch a;\nrm b', 7, 5));
+      expect(r[0].question, r[0].seq);
+      expect(r[6].ask!.buttons, ['Allow once', 'Always allow', 'Reject']);
+      expect((r[7].msg, r[7].ask!.kind, r[7].ask!.whole), (null, 'scope', false));
+      expect(r[0].ask!.buttons, isEmpty);
     });
 
     test('a term row is shown by its title, else its name', () async {

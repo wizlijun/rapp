@@ -6863,8 +6863,11 @@ void main() {
       expect(s.quietNeeds.single.target, 'term:pty:a');
       put([row('term:pty:a', const TermPs('blocked', seq: 3))]);
       expect(s.needs, isEmpty);
-      put([row('term:pty:a', const TermPs('blocked', seq: 4))]);
-      expect(s.needs.single.sit, 'term\n111\nterm:pty:a\n4');
+      // Only what it shows of the same question changed.
+      put([row('term:pty:a', const TermPs('blocked', seq: 4, asked: 3))]);
+      expect(s.needs, isEmpty);
+      put([row('term:pty:a', const TermPs('blocked', seq: 5))]);
+      expect(s.needs.single.sit, 'term\n111\nterm:pty:a\n5');
     });
   });
 
