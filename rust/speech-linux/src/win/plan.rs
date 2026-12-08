@@ -5,6 +5,32 @@
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use windows::Win32::System::Time::{GetDynamicTimeZoneInformation, DYNAMIC_TIME_ZONE_INFORMATION};
+
+/// Whether a Windows time-zone key name or localized standard name is mainland China's.
+/// Distinct from Taipei (`Taipei Standard Time` / `台北标准时间`).
+pub fn is_china_tz_name(key: &str, standard: &str) -> bool {
+    key == "China Standard Time"
+        || standard == "China Standard Time"
+        || standard == "中国标准时间"
+}
+
+fn wide_to_str(buf: &[u16]) -> String {
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..end])
+}
+
+/// Whether this Windows machine's system time zone is mainland China's (`China Standard Time`).
+pub fn on_china_time() -> bool {
+    let mut info = DYNAMIC_TIME_ZONE_INFORMATION::default();
+    let res = unsafe { GetDynamicTimeZoneInformation(&mut info) };
+    if res == u32::MAX {
+        return false;
+    }
+    let key = wide_to_str(&info.TimeZoneKeyName);
+    let standard = wide_to_str(&info.StandardName);
+    is_china_tz_name(&key, &standard)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XasrPackInfo {
@@ -23,12 +49,21 @@ impl XasrPackInfo {
     }
 
     /// Where the `attempt`th try downloads from: after a failure our site starts from another source (`?n=`).
-    pub fn url_for_attempt(&self, attempt: u32) -> String {
-        if attempt == 0 {
+    /// `cn`: this device is on mainland China's time (`on_china_time`), so the copies there come first even behind
+    /// a proxy (`?cn=1`).
+    pub fn url_for_attempt(&self, attempt: u32, cn: bool) -> String {
+        let mut params = Vec::with_capacity(2);
+        if cn {
+            params.push("cn=1".to_string());
+        }
+        if attempt > 0 {
+            params.push(format!("n={}", attempt % 1000));
+        }
+        if params.is_empty() {
             return self.url.clone();
         }
         let sep = if self.url.contains('?') { '&' } else { '?' };
-        format!("{}{}n={}", self.url, sep, attempt % 1000)
+        format!("{}{}{}", self.url, sep, params.join("&"))
     }
 
     /// Free space needed before downloading: `.part` + unpacked ONNX graphs + converted ORT graphs
@@ -265,9 +300,22 @@ mod tests {
         assert!(info.size > 0);
         assert_eq!(info.sha256.len(), 64);
         assert_eq!(info.room_needed(), info.size * 4);
-        assert_eq!(info.url_for_attempt(0), info.url);
-        assert_eq!(info.url_for_attempt(1), format!("{}?n=1", info.url));
-        assert_eq!(info.url_for_attempt(1002), format!("{}?n=2", info.url));
+        assert_eq!(info.url_for_attempt(0, false), info.url);
+        assert_eq!(info.url_for_attempt(0, true), format!("{}?cn=1", info.url));
+        assert_eq!(info.url_for_attempt(1, false), format!("{}?n=1", info.url));
+        assert_eq!(info.url_for_attempt(1, true), format!("{}?cn=1&n=1", info.url));
+        assert_eq!(info.url_for_attempt(1002, true), format!("{}?cn=1&n=2", info.url));
+    }
+
+    #[test]
+    fn china_tz_name_matches_mainland_only() {
+        assert!(is_china_tz_name("China Standard Time", "China Standard Time"));
+        assert!(is_china_tz_name("China Standard Time", "中国标准时间"));
+        assert!(is_china_tz_name("", "中国标准时间"));
+        assert!(!is_china_tz_name("Taipei Standard Time", "Taipei Standard Time"));
+        assert!(!is_china_tz_name("Taipei Standard Time", "台北标准时间"));
+        assert!(!is_china_tz_name("Tokyo Standard Time", "Tokyo Standard Time"));
+        assert!(!is_china_tz_name("UTC", "Coordinated Universal Time"));
     }
 
     #[test]
