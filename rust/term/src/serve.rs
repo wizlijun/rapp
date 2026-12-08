@@ -287,8 +287,8 @@ pub struct Worker {
     /// The unread state of this machine's sessions.
     unread: Arc<Mutex<Unread>>,
     events: UnboundedSender<Value>,
-    /// The terminal apps as last found, and when (`ServeOpts::recheck`).
-    launchers: Mutex<Option<(Instant, Vec<String>)>>,
+    /// The terminal apps as last found (`ServeOpts::recheck`).
+    launchers: Arc<Mutex<Launchers>>,
     /// One window opening at a time (an `open`, or one terminal of a `restore`).
     opening: tokio::sync::Mutex<()>,
     /// Bumped when a rename is done, so every watch hears it and a watch does not wait out its `poll` to show the new name.
@@ -298,6 +298,14 @@ pub struct Worker {
     seen: Seen,
     /// True while an ended-tab sweep runs: one at a time.
     sweeping: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct Launchers {
+    /// When they were looked up, and what was there.
+    found: Option<(Instant, Vec<String>)>,
+    /// A lookup runs in the background: one at a time.
+    looking: bool,
 }
 
 /// Session id (its key, or its name) to holder pid.
@@ -693,18 +701,31 @@ impl Worker {
         config::load(&self.opts.config).map(|c| c.apps).unwrap_or_default()
     }
 
+    /// What is there as last found; past `recheck` that still goes out at once while a lookup runs in the background, and
+    /// the next list has its result. Only the first lookup is waited for, and every one when `recheck` is zero (Linux).
     async fn found_launchers(&self) -> Vec<String> {
-        if let Some((at, found)) = &*lock(&self.launchers) {
-            if at.elapsed() < self.opts.recheck {
-                return found.clone();
+        let (last, wait) = {
+            let mut l = lock(&self.launchers);
+            match &l.found {
+                Some((at, found)) if !self.opts.recheck.is_zero() => {
+                    let found = found.clone();
+                    if l.looking || at.elapsed() < self.opts.recheck {
+                        return found;
+                    }
+                    l.looking = true;
+                    (found, false)
+                }
+                _ => (Vec::new(), true),
             }
-        }
-        let with = self.opts.launchers_with.clone();
+        };
+        let (with, kept, known) = (self.opts.launchers_with.clone(), self.launchers.clone(), last.clone());
         // It starts programs, and on Linux the user bus can be unavailable: kept off the I/O runtime.
-        let look = move || with.map_or_else(launch::launchers, |f| f());
-        let found = tokio::task::spawn_blocking(look).await.unwrap_or_default();
-        *lock(&self.launchers) = Some((Instant::now(), found.clone()));
-        found
+        let look = tokio::task::spawn_blocking(move || {
+            let found = with.map_or_else(|| launch::launchers(&known), |f| f());
+            *lock(&kept) = Launchers { found: Some((Instant::now(), found.clone())), looking: false };
+            found
+        });
+        if wait { look.await.unwrap_or_default() } else { last }
     }
 
     /// Send the session list now and again whenever it changes, until the other end closes; if terminal sessions
@@ -2072,6 +2093,40 @@ mod tests {
         lock(&found).push("iTerm");
         assert_eq!(w.available_launchers().await, ["Terminal", "Ghostty", "iTerm"]);
         assert_eq!(looked.load(Ordering::SeqCst), 2);
+    }
+
+    /// A lookup that hangs holds nobody up: the list as last found goes out at once, and only one lookup runs.
+    #[tokio::test]
+    async fn a_slow_lookup_holds_up_no_list_and_runs_once() {
+        let d = tempfile::tempdir().unwrap();
+        let found = Arc::new(Mutex::new(vec!["Terminal"]));
+        let (w, looked) = worker_finding(d.path(), Duration::from_millis(1), found.clone());
+        assert_eq!(w.available_launchers().await, ["Terminal"]);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        {
+            let mut held = lock(&found);
+            held.push("Ghostty");
+            for _ in 0..3 {
+                // The lookup waits for `found`, which is held here: this answers all the same.
+                let now = futures_now(w.available_launchers()).expect("it waited for the lookup");
+                assert_eq!(now, ["Terminal"]);
+            }
+        }
+        let end = Instant::now() + Duration::from_secs(5);
+        while w.available_launchers().await != ["Terminal", "Ghostty"] {
+            assert!(Instant::now() < end, "the new one never showed");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(looked.load(Ordering::SeqCst) >= 2);
+    }
+
+    /// What `f` gives without waiting for anything; None when it would wait.
+    fn futures_now<T>(f: impl Future<Output = T>) -> Option<T> {
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        match std::pin::pin!(f).poll(&mut cx) {
+            std::task::Poll::Ready(v) => Some(v),
+            std::task::Poll::Pending => None,
+        }
     }
 
     fn snapshot(key: &str, cwd: Option<&str>, saved: u64) -> crate::pty::saved::Snapshot {

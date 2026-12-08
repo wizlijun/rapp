@@ -809,6 +809,26 @@ void main() {
       expect(hub.termLists['d1']!.hosts.single.ordered, isTrue);
     });
 
+    test('setTermApps shows the saved order even when the list cannot be read again', () async {
+      t.emit({
+        'event': 'terms', 'id': 'd1', 'terms': [],
+        'hosts': [
+          {'host': null, 'launchers': ['Terminal', 'Ghostty'], 'ordered': false},
+        ],
+      });
+      await Future<void>.delayed(Duration.zero);
+      final f = hub.setTermApps('d1', ['Ghostty', 'Terminal']);
+      final seen = <List<String>>[];
+      hub.addListener(() => seen.add(hub.termLists['d1']!.own!.launchers));
+      t.emit({'event': 'term_apps_set', 'id': 'd1', 'req': t.sent.last['req']});
+      await Future<void>.delayed(Duration.zero);
+      // Told before the refresh is answered.
+      expect(seen.last, ['Ghostty', 'Terminal']);
+      t.emit({'event': 'error', 'req': t.sent.last['req'], 'error': 'timed out'});
+      await f;
+      expect(hub.termLists['d1']!.own!.launchers, ['Ghostty', 'Terminal']);
+    });
+
     test('a host row without ordered is an old device', () {
       TermHost host(Map<String, dynamic> h) => termListFromJson({'hosts': [{'host': null, ...h}]}, 'd').hosts.single;
       expect(host({}).ordered, isNull);
