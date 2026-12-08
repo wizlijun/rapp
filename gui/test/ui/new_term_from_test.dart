@@ -96,6 +96,19 @@ void main() {
     expect(s.newTermSource('111'), 'term:pty:a');
   });
 
+  test('a terminal that came up in Terminal instead opens, and the hint says why', () async {
+    final answer = t.onSend!;
+    t.onSend = (m) => m['cmd'] == 'open_term'
+        ? t.emit({'event': 'term_created', 'req': m['req'], 'id': '111', 'term': 'term:pty:n', 'instead_of': 'Ghostty'})
+        : answer(m);
+    await listed(['a']);
+    await s.openText('111');
+    await pump();
+    await pump();
+    expect(t.sent.where((m) => m['cmd'] == 'open' && m['app'] == 'term:pty:n'), hasLength(1));
+    expect(s.hint, '不能控制「Ghostty」，这次开在「终端」里。要用 Ghostty，到那台 Mac 的「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「Ghostty」');
+  });
+
   test('new_term_last_viewed_gone_sends_last', () async {
     await listed(['a', 'b']);
     await show('a');

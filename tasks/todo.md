@@ -3421,4 +3421,15 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [x] `Release.entitlements` 加上这一条；`package-macos.sh` 签完后从成品里读回 rapp、rapp-service、rapp-term 三个，缺一个就停；`test-package.sh` 通过
 - [ ] 1 装上正式包，终端 app 选 Ghostty，从另一台设备新建：被控 Mac 上弹出「“rApp”想要控制“Ghostty”」，点「允许」后再新建，开在 Ghostty 里
 - [ ] 2 原来允许过的「终端」不用重新授权
-- [ ] 没做：Ghostty 被拒时改用「终端」开（`open -a Terminal` 不要授权）；机器太忙、`osascript` 10 秒没跑完时别说成授权问题（2026-12-08 23:54 那次「终端」其实已授权）
+- 2026-12-08 23:54 那次「终端」失败是另一个原因：已授权，机器太忙，`osascript` 10 秒没跑完。见下一节
+
+## 打不开 Ghostty 时不卡死（分支 `fix/term-fallback`，2026-12-09）
+
+- Ghostty 被拒：改用 `open -a Terminal` 开窗口（不要授权），回话带 `instead_of`，界面说明原因和去哪里打开。`rapp term open`（不抢前台）只在「终端」已授权时改用它，否则照旧报错
+- 脚本超时但授权都在：说「太忙，等一会再新建」，不再叫用户去授权
+- [x] 实测：账户在后台、屏幕停在登录窗口时，`open -a Terminal x.command` 2 秒开出来
+- [x] clippy（workspace）、`flutter analyze`、rapp-term 单测 577 条、相关的 6 个界面测试文件
+- [x] `cargo test --workspace`：只有 `bare_id_prefers_lan`、`forcing_moves_new_requests_off_the_lan` 失败（这台 Mac 的代理造成，`main` 上也失败）；`flutter test` 6212 条全过
+- [ ] 实机 1 在「自动化」里关掉 rApp 下面的 Ghostty，新建：开在「终端」里，提示说明原因
+- [ ] 实机 2 打开以后再新建：开在 Ghostty 里，没有这条提示
+- 没做：「恢复」改开在「终端」里时没有说明
