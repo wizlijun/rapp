@@ -60,6 +60,9 @@ void main() {
     expect(asked, 1);
     await tester.pumpWidget(wrap(RappTheme.matrix, PhoneCard(item: withFiles(0), onOpen: null, onButton: () {}, onFiles: () {})));
     expect(find.textContaining('交出了'), findsNothing);
+    // Nothing to tap: no line.
+    await tester.pumpWidget(wrap(RappTheme.matrix, PhoneCard(item: withFiles(3), onOpen: null, onButton: () {})));
+    expect(find.textContaining('交出了'), findsNothing);
   });
 
   test('phoneWhen: today the time, yesterday 昨天, earlier the date', () {

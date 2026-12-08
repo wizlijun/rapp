@@ -53,9 +53,10 @@ class _FilesSheetState extends State<_FilesSheet> {
     try {
       final opener = widget.state.fileOpenerFor(widget.device, widget.term);
       if (opener == null) throw const FileError('offline');
-      final list = await opener.list();
+      // Null: the device is too old to say what it has.
+      final list = await opener.list() ?? (throw const FileError('old'));
       if (!mounted) return;
-      final said = [for (final f in list?.items ?? const <TermFile>[]) if (f.how == 'said') f];
+      final said = [for (final f in list.items) if (f.how == 'said' && !f.own) f];
       said.sort((a, b) => (b.at ?? 0).compareTo(a.at ?? 0));
       setState(() => _files = said);
     } catch (_) {
@@ -139,6 +140,13 @@ class _FilesSheetState extends State<_FilesSheet> {
               : files == null
                   ? const SizedBox(height: phoneTap)
                   : Column(mainAxisSize: MainAxisSize.min, children: [
+                      if (files.isEmpty)
+                        Container(
+                          constraints: const BoxConstraints(minHeight: phoneTap),
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          alignment: Alignment.centerLeft,
+                          child: Text('清单里没有文件了', style: style?.copyWith(color: t.muted)),
+                        ),
                       Flexible(child: ListView(shrinkWrap: true, children: [for (final f in files) row(f)])),
                       if (opener != null) note(opener),
                     ]),

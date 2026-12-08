@@ -146,6 +146,20 @@ void main() {
     return n;
   }
 
+  testWidgets('a tap on the files line of a card opens the sheet of its files', (tester) async {
+    await boot(tester, files: _Files());
+    await terms(tester, [
+      {...term('w', 'blocked', kind: 'permission', msg: 'ok?'), 'files': 2},
+    ]);
+    expect(find.text('这个会话交出了 2 个文件'), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+    await tester.tap(find.byKey(const Key('card-files')));
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    expect(find.byType(BottomSheet), findsOneWidget);
+  });
+
   testWidgets('count line', (tester) async {
     await boot(tester);
     expect(find.text('没有等你的。'), findsOneWidget);

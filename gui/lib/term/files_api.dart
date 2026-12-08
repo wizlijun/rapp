@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 /// One file of a session's list.
 @immutable
 class TermFile {
-  const TermFile({required this.addr, required this.path, this.size, this.seen = const [], this.how = '', this.at});
+  const TermFile({required this.addr, required this.path, this.size, this.seen = const [], this.how = '', this.at, this.own = false});
 
   /// `rapp://device/session/path`: what it is got by.
   final String addr;
@@ -25,11 +25,14 @@ class TermFile {
   /// When it was handed over (Unix ms); null when the device did not tell.
   final int? at;
 
+  /// It is in the service's own data (a program handed over one of the service's files): not for a person to be shown.
+  final bool own;
+
   static TermFile? fromJson(Object? v) {
     if (v is! Map) return null;
-    final addr = v['addr'], path = v['path'], size = v['size'], seen = v['seen'], how = v['how'], at = v['at'];
+    final addr = v['addr'], path = v['path'], size = v['size'], seen = v['seen'], how = v['how'], at = v['at'], own = v['own'];
     if (addr is! String || path is! String) return null;
-    return TermFile(addr: addr, path: path, size: size is int ? size : null, how: how is String ? how : '', at: at is int ? at : null, seen: [
+    return TermFile(addr: addr, path: path, size: size is int ? size : null, how: how is String ? how : '', at: at is int ? at : null, own: own == true, seen: [
       if (seen is List)
         for (final s in seen)
           if (s is String && s.isNotEmpty) s,
@@ -44,10 +47,10 @@ class TermFile {
 
   @override
   bool operator ==(Object other) =>
-      other is TermFile && other.addr == addr && other.path == path && other.size == size && other.how == how && other.at == at && listEquals(other.seen, seen);
+      other is TermFile && other.addr == addr && other.path == path && other.size == size && other.how == how && other.at == at && other.own == own && listEquals(other.seen, seen);
 
   @override
-  int get hashCode => Object.hash(addr, path, size, how, at, Object.hashAll(seen));
+  int get hashCode => Object.hash(addr, path, size, how, at, own, Object.hashAll(seen));
 }
 
 /// The files of a session, as one answer told them.

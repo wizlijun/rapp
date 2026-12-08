@@ -315,7 +315,7 @@ class PhoneCard extends StatelessWidget {
                   ),
                 ),
               ),
-              if (item.files > 0)
+              if (item.files > 0 && onFiles != null)
                 InkWell(
                   key: const Key('card-files'),
                   onTap: onFiles,

@@ -192,7 +192,7 @@ impl Grants {
         }
         if v.len() >= MAX_GRANTS {
             let i = v.iter().position(Grant::untapped).unwrap_or(0);
-            v.remove(i);
+            if v.remove(i).how == How::Said { self.wake.fire(); }
         }
         v.push(g);
         if said { self.wake.fire(); }
@@ -202,8 +202,21 @@ impl Grants {
     /// How many files of `term` a program handed over (`Said`), not counting those in the data root `data`: they are
     /// the service's own, and not for a person to be told about.
     pub fn said(&self, term: &str, data: &Path) -> usize {
+        let roots = Grants::roots_of(data);
         let l = self.lists.lock().unwrap();
-        l.of.get(term).map_or(0, |l| l.items.iter().filter(|g| g.how == How::Said && !super::check::under(&g.path, data)).count())
+        l.of.get(term).map_or(0, |l| l.items.iter().filter(|g| g.how == How::Said && !Grants::own(&roots, &g.path)).count())
+    }
+
+    /// The data root as written and as it resolves: paths on a list are resolved ones, and the root may be a link.
+    pub fn roots_of(data: &Path) -> Vec<PathBuf> {
+        let mut roots = vec![data.to_path_buf()];
+        roots.extend(std::fs::canonicalize(data).ok().filter(|c| c != data));
+        roots
+    }
+
+    /// Whether `path` is in the data root (`roots_of`): the service's own, and not counted by `said`.
+    pub fn own(roots: &[PathBuf], path: &Path) -> bool {
+        roots.iter().any(|r| super::check::under(path, r))
     }
 
     /// Changes after each of which `said` may give another number.
@@ -269,6 +282,31 @@ mod tests {
         }
         assert_eq!(s.said("t", Path::new("/data")), 2);
         assert_eq!(s.said("other", Path::new("/data")), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_data_root_is_the_data_root() {
+        let t = tempfile::tempdir().unwrap();
+        let real = std::fs::canonicalize(t.path()).unwrap().join("data");
+        std::fs::create_dir(&real).unwrap();
+        let link = t.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let s = Grants::default();
+        s.add("t", g(real.join("x").to_str().unwrap(), How::Said, 1));
+        s.add("t", g("/elsewhere/y", How::Said, 1));
+        assert_eq!(s.said("t", &link), 1);
+        assert_eq!(s.said("t", &real), 1);
+        assert!(Grants::own(&Grants::roots_of(&link), &real.join("x")));
+    }
+
+    #[test]
+    fn a_put_that_evicts_a_said_item_wakes() {
+        let s = Grants::default();
+        for i in 0..MAX_GRANTS { s.add("t", g(&format!("/s{i}"), How::Said, i as u64)); }
+        let rx = s.said_changes();
+        s.add("t", g("/p", How::Put, 1));
+        assert!(rx.has_changed().unwrap());
     }
 
     #[test]

@@ -20,8 +20,10 @@ class _Gets implements FileGet {
   @override
   Future<GotFile> get done => _done.future;
   void big() => _done.completeError(const FileTooBig(6 * 1024 * 1024));
+  void fail(String why) => _done.completeError(FileError(why));
+  var stopped = false;
   @override
-  void stop() {}
+  void stop() => stopped = true;
 }
 
 class _Files implements FilesApi {
@@ -173,6 +175,68 @@ void main() {
     await tester.pumpAndSettle();
     expect(entered, ['m1/com.x']);
     expect(find.text('go'), findsOneWidget);
+  });
+
+  testWidgets('the opener of a session that is gone is dropped, when nothing runs in it', (tester) async {
+    final t = FakeTransport();
+    s = MainState(hub: HubClient(t), data: DataDir(tmp.path), prefs: UiPrefs(), port: FakeSessionPort(), files: api);
+    t.emit({'event': 'hosts', 'hosts': [{'id': 'm1', 'name': 'mini'}]});
+    Map<String, Object?> row(String id) => {'id': 'term:pty:$id', 'name': id, 'command': 'zsh', 'activity': 1};
+    Future<void> terms(List<String> ids) async {
+      t.emit({'event': 'terms', 'id': 'm1', 'path': 'lan', 'terms': [for (final i in ids) row(i)], 'hosts': []});
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    }
+    await terms(['a', 'b']);
+    final a = s.fileOpenerFor('m1', 'term:pty:a');
+    expect(s.fileOpenerFor('m1', 'term:pty:b'), isNotNull);
+    expect(identical(s.fileOpenerFor('m1', 'term:pty:a'), a), isTrue);
+    await terms(['b']);
+    expect(s.fileOpenerFor('m1', 'term:pty:b'), isNotNull);
+    expect(identical(s.fileOpenerFor('m1', 'term:pty:a'), a), isFalse);
+  });
+
+  testWidgets('a get that fails says why, in the sheet', (tester) async {
+    api.listing = () async => FileList([_f('a.md', 'said', base)]);
+    await show(tester);
+    await tester.tap(find.text('a.md'));
+    await tester.pump();
+    api.gets.single.fail('gone');
+    await tester.pump();
+    expect(find.text('文件已经不在了'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    expect(find.text('文件已经不在了'), findsNothing);
+  });
+
+  testWidgets('a slow get says it is on its way, and a tap on that cancels it', (tester) async {
+    api.listing = () async => FileList([_f('a.md', 'said', base)]);
+    await show(tester);
+    await tester.tap(find.text('a.md'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.textContaining('正在取'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('files-note')));
+    await tester.pump();
+    expect(api.gets.single.stopped, isTrue);
+    expect(find.textContaining('正在取'), findsNothing);
+  });
+
+  testWidgets('files under the data root are not listed', (tester) async {
+    api.listing = () async => FileList([
+          _f('mine.md', 'said', base),
+          const TermFile(addr: 'rapp://m1/t/own', path: '/data/own.md', how: 'said', at: 1, own: true),
+        ]);
+    await show(tester);
+    expect(find.text('mine.md'), findsOneWidget);
+    expect(find.text('own.md'), findsNothing);
+  });
+
+  testWidgets('an old device (no list) counts as failed; an empty list says so', (tester) async {
+    api.listing = () async => null;
+    await show(tester);
+    expect(find.text('没有取到清单'), findsOneWidget);
+    api.listing = () async => const FileList([]);
+    await tester.tap(find.text('再试一次'));
+    await tester.pumpAndSettle();
+    expect(find.text('清单里没有文件了'), findsOneWidget);
   });
 
   testWidgets('a list that fails says so, and 再试一次 asks again', (tester) async {

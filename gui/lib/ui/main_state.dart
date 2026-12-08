@@ -716,6 +716,15 @@ class MainState extends ChangeNotifier {
   FileOpener? fileOpenerFor(String device, String term) {
     final api = _filesApi;
     if (api == null || !isPtyTerm(term)) return null;
+    // Those of sessions that are gone, when nothing is on its way in them; a device that is not listed may only be out of reach.
+    _listedOpeners.removeWhere((key, o) {
+      if (key == '$device/$term' || o.fetching) return false;
+      final at = key.indexOf('/');
+      final rows = hub?.termLists[key.substring(0, at)]?.terms;
+      if (rows == null || rows.any((r) => r.id == key.substring(at + 1) && !r.dead)) return false;
+      o.dispose();
+      return true;
+    });
     bool? opens;
     return _listedOpeners['$device/$term'] ??= FileOpener(
         api: api,

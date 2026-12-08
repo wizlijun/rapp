@@ -229,10 +229,11 @@ pub async fn list(state: &Arc<State>, term: &str) -> Value {
 }
 
 async fn list_on(disk: Disk, state: &Arc<State>, term: &str) -> Value {
-    let (_, device) = match here(state) {
+    let (data, device) = match here(state) {
         Ok(h) => h,
         Err(r) => return r,
     };
+    let roots = super::grants::Grants::roots_of(&data);
     if let Err(r) = alive(state, term).await {
         return r;
     }
@@ -251,6 +252,10 @@ async fn list_on(disk: Disk, state: &Arc<State>, term: &str) -> Value {
             "at": g.at, "size": size, "exists": size.is_some()});
         if let Some(s) = on.filter(|s| !s.seen.is_empty()) {
             item["seen"] = json!(s.seen);
+        }
+        // What `Grants::said` does not count.
+        if g.how == How::Said && super::grants::Grants::own(&roots, &g.path) {
+            item["own"] = json!(true);
         }
         item
     };
