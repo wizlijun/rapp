@@ -123,6 +123,7 @@ mod tests {
         assert_eq!(PipeErr::UnknownName.as_str(), "unknown name");
         assert_eq!(PipeErr::NoKey.as_str(), "no key");
         assert_eq!(PipeErr::Offline.as_str(), "offline");
+        assert_eq!(PipeErr::Unsure.as_str(), "unsure");
         assert_eq!(PipeErr::Refused("not shared".into()).as_str(), "not shared");
     }
 

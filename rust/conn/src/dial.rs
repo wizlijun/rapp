@@ -26,6 +26,7 @@ use rapp_net::quic::bi;
 use rapp_wire::tls::{device_client_config, ALPN_DEVICE, SNI};
 use rapp_wire::{Fp, Identity, Key};
 use serde_json::Value;
+use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::mux::{Mux, MuxStream, Reader, Writer};
 use crate::relay::{Found, RelayConn, RelaySaid, FORWARD_PRIORITY};
@@ -39,6 +40,11 @@ pub const REPLY_WAIT: Duration = Duration::from_secs(20);
 /// Longest reply to `res_list`: 500 items, each with a path of up to 1 KiB and its address, where every byte of the path
 /// may take three.
 pub const RES_LIST_LINE: usize = 4 << 20;
+/// Longest reply to `term_cmd`: a screen with its history.
+pub const TERM_CMD_LINE: usize = 8 << 20;
+/// How long the reply to `term_cmd` may take: an `open` waits for the window, up to 90 s on the other device.
+const TERM_OPEN_WAIT: Duration = Duration::from_secs(100);
+const TERM_CMD_WAIT: Duration = Duration::from_secs(25);
 /// At most this many LAN addresses are tried, from each list.
 const MAX_LAN: usize = 3;
 /// How long the relay's answer about a device (`connect`) serves the relayed requests that
@@ -85,6 +91,19 @@ impl std::fmt::Display for NotReached {
 }
 
 impl std::error::Error for NotReached {}
+
+/// A request that goes out once (`Op::once`) was written, at least in part, and no reply came: the device may have done
+/// it or not. `to_string()` is "unsure".
+#[derive(Debug)]
+pub struct MaybeSent;
+
+impl std::fmt::Display for MaybeSent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("unsure")
+    }
+}
+
+impl std::error::Error for MaybeSent {}
 
 /// A direct connection kept for a device, with what it was trusted by.
 struct Link {
@@ -262,10 +281,11 @@ impl Outbound {
 
     /// Sends `op` on a new stream to the device and returns it with the reply. The way, in order:
     /// the direct connection held, the channel held, the LAN addresses, the relay (opening a
-    /// channel; one relayed stream for a device that is an older version).
+    /// channel; one relayed stream for a device that is an older version). When one way fails the
+    /// next is tried, also after `op` was written; not for an `op.once()`, which is `MaybeSent` then.
     pub async fn request(&self, via: &Via<'_>, to: &Target<'_>, op: &Op) -> Result<Sent> {
         let key_text = via.key.to_string();
-        if let Some(sent) = self.on_held(to, &key_text, op).await {
+        if let Some(sent) = self.on_held(to, &key_text, op).await? {
             return Ok(sent);
         }
         match via.relay {
@@ -286,7 +306,8 @@ impl Outbound {
     /// port-sharing 1b): the slot is locked while a channel is opened, so it is opened once, and
     /// an opening that fails is the answer for the requests that waited for it. A channel held
     /// that worked and is found dead is dropped and the request starts over, once; an older
-    /// version (its answer to `mux`) is noted for `OLD_KEEP` and sent one relayed stream.
+    /// version (its answer to `mux`) is noted for `OLD_KEEP` and sent one relayed stream: it did not
+    /// read what came behind `mux`, so that is no second time for an `op.once()` either.
     async fn on_channel(&self, addr: &str, via: &Via<'_>, to: &Target<'_>, key_text: &str, op: &Op) -> Result<Sent> {
         let slot = self.chans.lock().unwrap().entry(to.id.to_string()).or_default().clone();
         let waited = Instant::now();
@@ -308,7 +329,7 @@ impl Outbound {
                     }
                     // While this one waited, the request before it may have found the device on
                     // the LAN, or found it to be an older version.
-                    if let Some(sent) = self.on_held(to, key_text, op).await {
+                    if let Some(sent) = self.on_held(to, key_text, op).await? {
                         return Ok(sent);
                     }
                     if self.is_old(to.id) {
@@ -322,6 +343,8 @@ impl Outbound {
                             *held = Some(c);
                             got
                         }
+                        // About this request alone: those that waited have not gone out.
+                        Err(e) if e.is::<MaybeSent>() => return Err(e),
                         Err(e) => return Err(fail(&slot.failed, e)),
                     }
                 }
@@ -344,14 +367,14 @@ impl Outbound {
                 // since (the relay or the device went away). Only then once more; dropping a live
                 // channel for one substream's reset or timeout would cut the others on it. An
                 // opening that failed is found on the way round.
-                if kept && again && fp.get().is_some() && !why.as_deref().is_some_and(refuses) {
+                if kept && again && !e.is::<MaybeSent>() && fp.get().is_some() && !why.as_deref().is_some_and(refuses) {
                     again = false;
                     continue;
                 }
             }
             // Whatever failed, the next request asks the relay again.
             self.looked.lock().unwrap().remove(to.id);
-            let e = why.map_or(e, |w| not_reached(anyhow!(w)));
+            let e = channel_failure(e, why);
             return Err(match refused {
                 Some(r) if e.downcast_ref::<NotReached>().is_some() => r,
                 _ => e,
@@ -392,7 +415,7 @@ impl Outbound {
         // when the relay does not reach the device either.
         let mut refused = None;
         let tried: Vec<&String> = dial_order(to.lan).into_iter().take(MAX_LAN).filter(|a| !dead(a)).collect();
-        if let Some(sent) = self.on_lan(via, to, &tried, op, &mut refused).await {
+        if let Some(sent) = self.on_lan(via, to, &tried, op, &mut refused).await? {
             return Ok(Reached::Sent(sent));
         }
         let Some(addr) = via.relay else {
@@ -442,25 +465,26 @@ impl Outbound {
     }
 
     /// Step 1: `op` on the direct connection held for the device, if any. A connection that
-    /// fails is dropped (and the caller dials anew).
-    async fn on_held(&self, to: &Target<'_>, key_text: &str, op: &Op) -> Option<Sent> {
+    /// fails is dropped (and the caller dials anew). The only error is `MaybeSent`.
+    async fn on_held(&self, to: &Target<'_>, key_text: &str, op: &Op) -> Result<Option<Sent>> {
         let (conn, path, fp) = {
             let mut links = self.links.lock().unwrap();
-            let l = links.get(to.id)?;
+            let Some(l) = links.get(to.id) else { return Ok(None) };
             // Trusted by another key, or showing another fingerprint than the caller knows: not reused.
             let stale = l.key_text != key_text || to.known.is_some_and(|k| k != l.fp) || l.conn.close_reason().is_some();
             if stale {
-                let l = links.remove(to.id)?;
-                l.conn.close(0u32.into(), b"stale");
-                return None;
+                if let Some(l) = links.remove(to.id) {
+                    l.conn.close(0u32.into(), b"stale");
+                }
+                return Ok(None);
             }
             (l.conn.clone(), l.path, l.fp)
         };
         match exchange(&conn, op).await {
-            Ok((pipe, reply)) => Some(Sent { pipe, reply, path, fp }),
-            Err(_) => {
+            Ok((pipe, reply)) => Ok(Some(Sent { pipe, reply, path, fp })),
+            Err(e) => {
                 self.forget(to.id, &conn);
-                None
+                another_way(e)
             }
         }
     }
@@ -478,7 +502,7 @@ impl Outbound {
     /// us is kept for the device and carries `op` as in step 1; the other dials are dropped,
     /// which closes them. A link whose request fails is dropped too. None when the device was not
     /// reached this way; when no address welcomed us, the first definite refusal (in the order
-    /// of `addrs`) goes to `refused`.
+    /// of `addrs`) goes to `refused`. The only error is `MaybeSent`.
     async fn on_lan(
         &self,
         via: &Via<'_>,
@@ -486,7 +510,7 @@ impl Outbound {
         addrs: &[&String],
         op: &Op,
         refused: &mut Option<anyhow::Error>,
-    ) -> Option<Sent> {
+    ) -> Result<Option<Sent>> {
         let socks = addrs.iter().filter_map(|a| a.parse::<SocketAddr>().ok());
         let dials = socks.map(|sock| async move {
             let (conn, accepted) = self.dial(sock, via.key, to).await?;
@@ -498,10 +522,10 @@ impl Outbound {
                 let link = Link { conn: conn.clone(), path, fp: accepted.fp, key_text: via.key.to_string() };
                 self.links.lock().unwrap().insert(to.id.to_string(), link);
                 match exchange(&conn, op).await {
-                    Ok((pipe, reply)) => Some(Sent { pipe, reply, path, fp: accepted.fp }),
-                    Err(_) => {
+                    Ok((pipe, reply)) => Ok(Some(Sent { pipe, reply, path, fp: accepted.fp })),
+                    Err(e) => {
                         self.forget(to.id, &conn);
-                        None
+                        another_way(e)
                     }
                 }
             }
@@ -509,7 +533,7 @@ impl Outbound {
                 if refused.is_none() {
                     *refused = errors.into_iter().find(is_refusal);
                 }
-                None
+                Ok(None)
             }
         }
     }
@@ -547,7 +571,7 @@ impl Outbound {
             .take(MAX_LAN)
             .cloned()
             .collect();
-        if let Some(sent) = self.on_lan(via, to, &extra.iter().collect::<Vec<_>>(), op, refused).await {
+        if let Some(sent) = self.on_lan(via, to, &extra.iter().collect::<Vec<_>>(), op, refused).await? {
             return Ok(Reached::Sent(sent));
         }
         let sent = if let Some(failed) = chan {
@@ -596,13 +620,17 @@ impl Outbound {
         let name = self.name();
         // A device's own service: where it has not logged in, the center service still lets it in (center spec §11).
         send_hello_guest(&mut pipe, &facts, &Me { id: &self.id, name: &name, key: Some(key) }).await?;
-        write_json(&mut pipe, op).await?;
-        let wait = async {
-            let accepted = read_welcome(&mut pipe, &facts, Some(key), to.id, to.known.as_ref()).await?;
-            let reply = read_json_max(&mut pipe, reply_limit(op)).await?;
-            anyhow::Ok((accepted, reply))
+        let asked = async {
+            write_json(&mut pipe, op).await?;
+            let wait = async {
+                let accepted = read_welcome(&mut pipe, &facts, Some(key), to.id, to.known.as_ref()).await?;
+                let reply = read_json_max(&mut pipe, reply_limit(op)).await?;
+                anyhow::Ok((accepted, reply))
+            };
+            let got = tokio::time::timeout(reply_wait(op), wait).await.map_err(|_| anyhow!("no reply"))??;
+            anyhow::Ok(got)
         };
-        let (accepted, reply) = tokio::time::timeout(REPLY_WAIT, wait).await.map_err(|_| anyhow!("no reply"))??;
+        let (accepted, reply) = asked.await.map_err(|e| if not_done(&e) { e } else { written(op, e) })?;
         Ok(Sent { pipe, reply, path: "relay", fp: accepted.fp })
     }
 
@@ -716,7 +744,7 @@ async fn drop_chan(slot: &Slot, fp: &Arc<OnceLock<Fp>>) {
 /// fingerprint is there (a changed one vouched for by the key, as on every other path).
 async fn send_on(mux: &Mux, fp: &OnceLock<Fp>, op: &Op) -> Result<Sent> {
     let (s, reply) = on_mux(mux, op).await?;
-    let fp = *fp.get().ok_or_else(|| anyhow!("no reply"))?;
+    let fp = *fp.get().ok_or_else(|| written(op, anyhow!("no reply")))?;
     Ok(Sent { pipe: Box::new(s), reply, path: "relay", fp })
 }
 
@@ -735,20 +763,72 @@ fn is_older(why: Option<&str>) -> bool {
     matches!(why, Some("unknown op" | "bad request"))
 }
 
-/// The longest reply line read for `op` (the hub's `reply_limit`): a session's list is longer than an ordinary reply.
+/// The longest reply line read for `op` (the hub's `reply_limit`): a session's list and what a terminal shows are longer
+/// than an ordinary reply.
 fn reply_limit(op: &Op) -> usize {
     match op {
         Op::ResList { .. } => RES_LIST_LINE,
+        Op::TermCmd { .. } => TERM_CMD_LINE,
         _ => MAX_LINE,
+    }
+}
+
+/// How long a request waits for the reply to `op`.
+pub fn reply_wait(op: &Op) -> Duration {
+    match op {
+        Op::TermCmd { cmd, .. } if cmd == "open" => TERM_OPEN_WAIT,
+        Op::TermCmd { .. } => TERM_CMD_WAIT,
+        _ => REPLY_WAIT,
+    }
+}
+
+/// `e` came after `op` began to be written: `MaybeSent` for one that goes out once.
+fn written(op: &Op, e: anyhow::Error) -> anyhow::Error {
+    if op.once() {
+        MaybeSent.into()
+    } else {
+        e
+    }
+}
+
+/// Whether `e` says that the device did nothing, also when the request was written: it refused us, or was not reached.
+fn not_done(e: &anyhow::Error) -> bool {
+    is_refusal(e) || e.is::<NotReached>()
+}
+
+/// A request that failed with `e` on a direct connection goes another way (None), unless it may have arrived.
+fn another_way(e: anyhow::Error) -> Result<Option<Sent>> {
+    if e.is::<MaybeSent>() {
+        Err(e)
+    } else {
+        Ok(None)
+    }
+}
+
+/// The error of a request that failed with `e` on a channel: `why` that one closed, if it did. A request that may have
+/// arrived stays `MaybeSent`, unless `why` says that the device did nothing.
+fn channel_failure(e: anyhow::Error, why: Option<String>) -> anyhow::Error {
+    match why.map(|w| not_reached(anyhow!(w))) {
+        Some(w) if !e.is::<MaybeSent>() || not_done(&w) => w,
+        _ => e,
     }
 }
 
 /// `op` on a new stream of the channel, and the reply; the stream stays open after it.
 async fn on_mux(mux: &Mux, op: &Op) -> Result<(MuxStream, Value)> {
     let mut s = mux.open()?;
-    write_json(&mut s, op).await?;
-    let reply = tokio::time::timeout(REPLY_WAIT, read_json_max(&mut s, reply_limit(op))).await.map_err(|_| anyhow!("no reply"))??;
+    let reply = ask(&mut s, op).await?;
     Ok((s, reply))
+}
+
+/// Writes `op` on `s`, a stream of its own, and reads the reply.
+async fn ask<S: AsyncRead + AsyncWrite + Unpin>(s: &mut S, op: &Op) -> Result<Value> {
+    let asked = async {
+        write_json(s, op).await?;
+        let reply = tokio::time::timeout(reply_wait(op), read_json_max(s, reply_limit(op))).await.map_err(|_| anyhow!("no reply"))??;
+        anyhow::Ok(reply)
+    };
+    asked.await.map_err(|e| written(op, e))
 }
 
 /// Runs `tries` at the same time. The first that is Ok wins, and the others are dropped where
@@ -780,8 +860,7 @@ where
 /// `op` on a new stream, and the reply; the stream stays open after it.
 async fn exchange(conn: &Connection, op: &Op) -> Result<(Pipe, Value)> {
     let mut s: Pipe = Box::new(bi(conn.open_bi().await?));
-    write_json(&mut s, op).await?;
-    let reply = tokio::time::timeout(REPLY_WAIT, read_json_max(&mut s, reply_limit(op))).await.map_err(|_| anyhow!("no reply"))??;
+    let reply = ask(&mut s, op).await?;
     Ok((s, reply))
 }
 
@@ -845,6 +924,7 @@ mod tests {
     use rapp_net::line::ok;
     use rapp_wire::tls::device_server_config;
     use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::AsyncWriteExt;
 
     const A_ID: &str = "123456789";
@@ -862,6 +942,35 @@ mod tests {
         assert_eq!(reply_limit(&Op::ResList { term: "t".into() }), 4 << 20);
         assert_eq!(reply_limit(&Op::ResGet { term: "t".into(), path: "/p".into(), offset: 0, ui: false }), MAX_LINE);
         assert_eq!(reply_limit(&Op::Ping), MAX_LINE);
+    }
+
+    fn term_cmd(cmd: &str) -> Op {
+        Op::TermCmd { cmd: cmd.into(), caller: None, args: json!({}) }
+    }
+
+    #[test]
+    fn a_term_cmd_may_take_long_and_be_long() {
+        for (cmd, secs) in [("open", 100), ("ls", 25), ("find", 25), ("send", 25), ("read", 25), ("end", 25)] {
+            assert_eq!(reply_wait(&term_cmd(cmd)), Duration::from_secs(secs), "{cmd}");
+            assert_eq!(reply_limit(&term_cmd(cmd)), 8 << 20, "{cmd}");
+        }
+        assert_eq!(reply_wait(&Op::Ping), REPLY_WAIT);
+        assert_eq!(reply_wait(&Op::ResList { term: "t".into() }), REPLY_WAIT);
+    }
+
+    #[test]
+    fn why_a_channel_closed_tells_whether_a_once_request_is_unsure() {
+        let said = |e: anyhow::Error, why: Option<&str>| channel_failure(e, why.map(String::from)).to_string();
+        for why in ["not trusted", "host key mismatch", "password required", "bad password", "offline", "unknown id"] {
+            assert_eq!(said(MaybeSent.into(), Some(why)), why);
+        }
+        for why in [None, Some("eof"), Some("dead"), Some("no reply"), Some("key changed")] {
+            assert!(channel_failure(MaybeSent.into(), why.map(String::from)).is::<MaybeSent>(), "{why:?}");
+        }
+        // Any other request: why it closed, else what failed.
+        assert_eq!(said(anyhow!("closed"), Some("eof")), "eof");
+        assert_eq!(said(anyhow!("no reply"), None), "no reply");
+        assert!(channel_failure(anyhow!("closed"), Some("offline".into())).is::<NotReached>());
     }
 
     /// What the fake device does with a connection.
@@ -956,20 +1065,22 @@ mod tests {
     }
 
     /// A `rapp/2` device on `127.0.0.1` trusting `key` that welcomes every connection and answers
-    /// each request on it with ok; `ended` gets a word whenever one of its connections has ended.
+    /// each request on it with ok, or ends the connection at one that `answers` says no to; `ended`
+    /// gets a word whenever one of its connections has ended.
     fn welcoming_device(
         key: Key,
         ended: tokio::sync::mpsc::UnboundedSender<()>,
+        answers: impl Fn(&Value) -> bool + Send + Sync + 'static,
     ) -> (SocketAddr, quinn::Endpoint, tempfile::TempDir) {
         let home = tempfile::tempdir().unwrap();
         let id = Arc::new(Identity::generate().unwrap());
         let cfg = device_server_config(&id, &[ALPN_DEVICE]).unwrap();
         let ep = quinn::Endpoint::server(cfg, "127.0.0.1:0".parse().unwrap()).unwrap();
         let (addr, server) = (ep.local_addr().unwrap(), ep.clone());
-        let (key, paired) = (Arc::new(key), Arc::new(Paired::broken(home.path())));
+        let (key, paired, answers) = (Arc::new(key), Arc::new(Paired::broken(home.path())), Arc::new(answers));
         tokio::spawn(async move {
             while let Some(incoming) = server.accept().await {
-                let (id, key, paired, ended) = (id.clone(), key.clone(), paired.clone(), ended.clone());
+                let (id, key, paired, ended, answers) = (id.clone(), key.clone(), paired.clone(), ended.clone(), answers.clone());
                 tokio::spawn(async move {
                     if let Ok(conn) = incoming.await {
                         let mut welcomed = false;
@@ -983,7 +1094,7 @@ mod tests {
                                 }
                                 welcomed = true;
                             }
-                            if read_json(&mut pipe).await.is_err() {
+                            if !read_json(&mut pipe).await.is_ok_and(|v| answers(&v)) {
                                 break;
                             }
                             let _ = write_json(&mut pipe, &ok(json!({}))).await;
@@ -1001,8 +1112,8 @@ mod tests {
     async fn the_dials_that_did_not_win_are_closed() {
         let key = Key::new_local();
         let (ended_tx, mut ended) = tokio::sync::mpsc::unbounded_channel();
-        let (one, _ep1, _home1) = welcoming_device(key_copy(&key), ended_tx.clone());
-        let (two, _ep2, _home2) = welcoming_device(key_copy(&key), ended_tx);
+        let (one, _ep1, _home1) = welcoming_device(key_copy(&key), ended_tx.clone(), |_| true);
+        let (two, _ep2, _home2) = welcoming_device(key_copy(&key), ended_tx, |_| true);
         let out = outbound();
         let lan = [one.to_string(), two.to_string()];
         let to = Target { id: A_ID, lan: &lan, known: None };
@@ -1015,6 +1126,60 @@ mod tests {
         // and the next request goes on the link that is held
         let again = out.request(&Via { relay: None, key: &key }, &to, &Op::Ping).await.unwrap();
         assert_eq!((&again.reply["ok"], again.path), (&json!(true), "lan"));
+    }
+
+    /// A `welcoming_device` that counts each `term_cmd` in `seen`, and answers it or hangs up.
+    fn counting_device(key: &Key, seen: &Arc<AtomicUsize>, answers: bool) -> (SocketAddr, quinn::Endpoint, tempfile::TempDir) {
+        let seen = seen.clone();
+        welcoming_device(key_copy(key), tokio::sync::mpsc::unbounded_channel().0, move |v: &Value| {
+            if v["op"] != "term_cmd" {
+                return true;
+            }
+            seen.fetch_add(1, Ordering::SeqCst);
+            answers
+        })
+    }
+
+    #[tokio::test]
+    async fn a_once_request_is_not_sent_again() {
+        for (cmd, once) in [("open", true), ("send", true), ("end", true), ("ls", false)] {
+            let (key, seen) = (Key::new_local(), Arc::new(AtomicUsize::new(0)));
+            let (one, _ep1, _home1) = counting_device(&key, &seen, false);
+            let (two, _ep2, _home2) = counting_device(&key, &seen, true);
+            let (out, via) = (outbound(), Via { relay: None, key: &key });
+            let (first, second) = ([one.to_string()], [two.to_string()]);
+            let (first, second) = (Target { id: A_ID, lan: &first, known: None }, Target { id: A_ID, lan: &second, known: None });
+            // The link held is to the one that hangs up; the other address would answer.
+            out.request(&via, &first, &Op::Ping).await.unwrap();
+            let r = out.request(&via, &second, &term_cmd(cmd)).await;
+            if once {
+                assert!(r.err().expect(cmd).is::<MaybeSent>(), "{cmd}");
+                assert_eq!(seen.load(Ordering::SeqCst), 1, "{cmd}");
+            } else {
+                assert_eq!(r.unwrap().reply["ok"], true, "{cmd}");
+                assert_eq!(seen.load(Ordering::SeqCst), 2, "{cmd}");
+            }
+            // The same on a link dialed for the request itself.
+            out.close();
+            let r = out.request(&via, &first, &term_cmd(cmd)).await;
+            assert_eq!(r.err().expect(cmd).to_string(), if once { "unsure" } else { "offline" }, "{cmd}");
+            assert!(out.links.lock().unwrap().is_empty(), "the dead link is still held");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_dead_link_is_found_before_a_once_request() {
+        let (key, seen) = (Key::new_local(), Arc::new(AtomicUsize::new(0)));
+        let (one, ep1, _home1) = counting_device(&key, &seen, true);
+        let (two, _ep2, _home2) = counting_device(&key, &seen, true);
+        let (out, via) = (outbound(), Via { relay: None, key: &key });
+        let (first, second) = ([one.to_string()], [two.to_string()]);
+        out.request(&via, &Target { id: A_ID, lan: &first, known: None }, &Op::Ping).await.unwrap();
+        let held = out.links.lock().unwrap()[A_ID].conn.clone();
+        ep1.close(0u32.into(), b"gone");
+        tokio::time::timeout(Duration::from_secs(2), held.closed()).await.expect("the link did not end");
+        let sent = out.request(&via, &Target { id: A_ID, lan: &second, known: None }, &term_cmd("open")).await.unwrap();
+        assert_eq!((&sent.reply["ok"], seen.load(Ordering::SeqCst)), (&json!(true), 1));
     }
 
     #[tokio::test]

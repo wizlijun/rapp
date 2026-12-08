@@ -98,6 +98,7 @@ mod tests {
         assert_eq!(unasked(PipeErr::Offline), "offline");
         assert_eq!(unasked(PipeErr::Other("bad key".into())), "bad key");
         assert_eq!(unasked(PipeErr::NoKey), "no key");
+        assert_eq!(unasked(PipeErr::Unsure), "unsure");
         assert_eq!(unasked(PipeErr::Refused("denied".into())), "denied");
     }
 

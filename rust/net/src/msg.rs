@@ -74,6 +74,14 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         keys: Vec<String>,
     },
+    /// `rapp term` from a terminal of another device: `cmd` is `ls`, `find`, `open`, `send`, `read` or `end`, `args` what it
+    /// takes; `caller` is the terminal it was typed in. An older device answers "unknown op" and does nothing.
+    TermCmd {
+        cmd: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caller: Option<FarCaller>,
+        args: Value,
+    },
     /// Restore saved terminals (those of `keys`; none given: all of them), opened with `app`.
     RestoreTerms {
         #[serde(default)]
@@ -210,6 +218,24 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rev: Option<u64>,
     },
+}
+
+impl Op {
+    /// Whether it may go out at most once: done twice, an `open` makes two terminals and a `send` types twice.
+    pub fn once(&self) -> bool {
+        matches!(self, Op::TermCmd { cmd, .. } if matches!(cmd.as_str(), "open" | "send" | "end"))
+    }
+}
+
+/// The terminal a `term_cmd` comes from, as its own device knows it. Which device that is, the hello says.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FarCaller {
+    pub term: String,
+    /// What it is called now.
+    pub name: String,
+    /// A terminal of the same device that is gone: the caller may take over what that one opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone: Option<String>,
 }
 
 #[cfg(test)]
@@ -414,6 +440,28 @@ mod tests {
         let op = Op::ReplyTerm { term: "term:pty:k".into(), seq: None, text: None, enter: false, keys: vec![] };
         assert_eq!(serde_json::to_value(&op).unwrap(), v);
         assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+    }
+
+    #[test]
+    fn term_cmd_wire() {
+        for cmd in ["ls", "find", "open", "send", "read", "end"] {
+            let v = json!({"op":"term_cmd","cmd":cmd,"args":{"name":"w"}});
+            let op = Op::TermCmd { cmd: cmd.into(), caller: None, args: json!({"name":"w"}) };
+            assert_eq!(serde_json::to_value(&op).unwrap(), v);
+            assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+            assert_eq!(op.once(), matches!(cmd, "open" | "send" | "end"), "{cmd}");
+        }
+        let v = json!({"op":"term_cmd","cmd":"end","caller":{"term":"term:pty:a","name":"boss"},"args":{"term":"term:pty:k"}});
+        let caller = FarCaller { term: "term:pty:a".into(), name: "boss".into(), gone: None };
+        let op = Op::TermCmd { cmd: "end".into(), caller: Some(caller.clone()), args: json!({"term":"term:pty:k"}) };
+        assert_eq!(serde_json::to_value(&op).unwrap(), v);
+        assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+        let v = json!({"op":"term_cmd","cmd":"end","caller":{"term":"term:pty:a","name":"boss","gone":"term:pty:z"},"args":{}});
+        let op = Op::TermCmd { cmd: "end".into(), caller: Some(FarCaller { gone: Some("term:pty:z".into()), ..caller }), args: json!({}) };
+        assert_eq!(serde_json::to_value(&op).unwrap(), v);
+        assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+        // What else changes something goes as it did.
+        assert!(!Op::ResPut { term: "t".into(), name: "a".into(), size: 1, offset: 0, mtime: 0, again: false }.once());
     }
 
     #[test]
