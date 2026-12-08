@@ -15,7 +15,7 @@ use super::console::{self, ConsoleEvent};
 use super::fg::LaunchInfo;
 use super::fit::Window;
 use super::grid::Emu;
-use super::ps::{Tracker, MAX_REPLIES, PROBE_REPLY};
+use super::ps::{Ps, Tracker, MAX_REPLIES, PROBE_REPLY};
 use super::saved::{self, Snapshot};
 use super::{local, view, Meta, Shared};
 use crate::id::{clean_name, default_name, session_name, TermId};
@@ -739,13 +739,7 @@ fn drop_stale(shared: &Shared, stale: &mut Stale) {
         return;
     }
     stale.probes = 0;
-    let changed = track(&mut tracker, |t| t.shell_is_back(now()));
-    match tracker.as_ref() {
-        Some(t) if changed == Some(true) => shared.put_ps(&mut ps, t.ps().cloned(), t.shell_last()),
-        Some(_) => {}
-        // It panicked and is gone, as in `pump_output`.
-        None => shared.put_ps(&mut ps, None, false),
-    }
+    retrack(shared, &mut ps, &mut tracker, |t| t.shell_is_back(now()));
 }
 
 /// Why the main loop stopped.
@@ -1093,11 +1087,7 @@ pub(super) fn pump_output<W: Write>(
             if let Some(s) = shared.asks() {
                 let mut ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
                 let mut tracker = shared.tracker.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(t) = tracker.as_mut() {
-                    if t.saw(s.ask, s.cols) {
-                        shared.put_ps(&mut ps, t.ps().cloned(), t.shell_last());
-                    }
-                }
+                retrack(shared, &mut ps, &mut tracker, |t| t.saw(s.ask, s.cols));
             }
             super::reply::finish_refusal(shared);
         }
@@ -1117,6 +1107,17 @@ fn track<T>(tracker: &mut Option<Tracker>, f: impl FnOnce(&mut Tracker) -> T) ->
             *tracker = None;
             None
         }
+    }
+}
+
+/// [`track`] for an `f` that says whether it changed the status: puts the new one. With a tracker that panicked the
+/// status goes too. `ps` and `tracker` are what `shared` holds.
+fn retrack(shared: &Shared, ps: &mut Option<Ps>, tracker: &mut Option<Tracker>, f: impl FnOnce(&mut Tracker) -> bool) {
+    let changed = track(tracker, f);
+    match tracker.as_ref() {
+        Some(t) if changed == Some(true) => shared.put_ps(ps, t.ps().cloned(), t.shell_last()),
+        Some(_) => {}
+        None => shared.put_ps(ps, None, false),
     }
 }
 
@@ -1691,6 +1692,16 @@ mod tests {
     }
 
     #[test]
+    fn a_tracker_that_panics_later_takes_its_status_along() {
+        let (sh, _rx) = shared_with_input(30, 4);
+        print(&sh, ASKING);
+        let seq = sh.status().ps.unwrap().seq;
+        retrack(&sh, &mut sh.ps.lock().unwrap(), &mut sh.tracker.lock().unwrap(), |_| panic!("tracker fell over"));
+        assert!(sh.tracker.lock().unwrap().is_none());
+        assert_eq!((sh.status().ps, sh.ps_seq.load(Ordering::Relaxed)), (None, seq + 1));
+    }
+
+    #[test]
     fn a_report_updates_shared_ps() {
         let (sh, _rx) = shared_with_input(30, 4);
         let window = Mutex::new(Window::new(Vec::new()));
@@ -1720,21 +1731,24 @@ mod tests {
     }
 
     #[test]
-    fn the_shell_back_in_front_twice_ends_a_question() {
-        let (sh, _rx) = super::super::reply::tests::shared();
-        print(&sh, ASKING);
-        let seq = sh.st().unwrap().seq;
-        let mut stale = shell_after_claude(&sh);
-        drop_stale(&sh, &mut stale);
-        assert_eq!(sh.status().ps.unwrap().state, "blocked", "one probe could be the moment the program exits");
-        drop_stale(&sh, &mut stale);
-        assert_eq!((sh.status().ps, sh.st()), (None, None));
-        let after = sh.ps_seq.load(Ordering::Relaxed);
-        assert!(after > seq);
-        // Nothing left to drop.
-        drop_stale(&sh, &mut stale);
-        drop_stale(&sh, &mut stale);
-        assert_eq!((sh.ps_seq.load(Ordering::Relaxed), stale.probes), (after, 0));
+    fn the_shell_back_in_front_twice_ends_what_only_a_running_program_can_be() {
+        let reports = [(ASKING, "blocked"), (b"\x1b]7501;state=working\x07", "working"), (b"\x1b]7501;state=idle\x07", "idle")];
+        for (report, state) in reports {
+            let (sh, _rx) = super::super::reply::tests::shared();
+            print(&sh, report);
+            let seq = sh.st().unwrap().seq;
+            let mut stale = shell_after_claude(&sh);
+            drop_stale(&sh, &mut stale);
+            assert_eq!(sh.status().ps.unwrap().state, state, "one probe could be the moment the program exits");
+            drop_stale(&sh, &mut stale);
+            assert_eq!((sh.status().ps, sh.st()), (None, None), "{state}");
+            let after = sh.ps_seq.load(Ordering::Relaxed);
+            assert!(after > seq, "{state}");
+            // Nothing left to drop.
+            drop_stale(&sh, &mut stale);
+            drop_stale(&sh, &mut stale);
+            assert_eq!((sh.ps_seq.load(Ordering::Relaxed), stale.probes), (after, 0), "{state}");
+        }
     }
 
     #[test]
@@ -1754,17 +1768,23 @@ mod tests {
     fn done_and_error_outlive_the_program() {
         for (root, state) in [(&b"\x1b]7501;state=done:app=codex\x07"[..], "done"), (b"\x1b]7501;state=error:app=codex\x07", "error")] {
             let (sh, _rx) = super::super::reply::tests::shared();
-            print(&sh, root);
-            print(&sh, b"\x1b]7501;state=blocked:id=a:kind=question\x07");
+            // Reported long ago, to tell when the state below the question began anew.
+            let mut t = Tracker::default();
+            t.feed(root, 10);
+            t.feed(b"\x1b]7501;state=blocked:id=a:kind=question\x07", 20);
+            sh.set_ps(t.ps().cloned());
+            *sh.tracker.lock().unwrap() = Some(t);
             let was = sh.status().ps.unwrap();
-            assert_eq!((was.state.as_str(), was.children.len()), ("blocked", 1));
+            assert_eq!((was.state.as_str(), was.children.len(), was.since), ("blocked", 1, 20));
+            let t0 = now();
             let mut stale = shell_after_claude(&sh);
             for _ in 0..4 {
                 drop_stale(&sh, &mut stale);
             }
             let ps = sh.status().ps.unwrap();
             assert_eq!((ps.state.as_str(), ps.children.len(), ps.seq), (state, 0, was.seq + 1));
-            assert_ne!(ps.stopped, 0);
+            assert!((t0..=now()).contains(&ps.since), "{}", ps.since);
+            assert_eq!(ps.stopped, ps.since);
         }
     }
 
