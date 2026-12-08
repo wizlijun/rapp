@@ -222,7 +222,8 @@ fn log_fields(op: &Op) -> Value {
     }
 }
 
-async fn finish<S: AsyncWrite + Unpin>(s: &mut S, v: &Value) -> Result<()> {
+/// `v` as the last line on `s`.
+pub(crate) async fn finish<S: AsyncWrite + Unpin>(s: &mut S, v: &Value) -> Result<()> {
     write_json(s, v).await?;
     s.shutdown().await?;
     Ok(())

@@ -123,12 +123,13 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
     let mut piped: Option<Pipe> = None;
     // Set by `watch_load`: from then on the connection carries the load stream.
     let mut watching = false;
-    let mut watching_terms = false;
+    // Set by `term_watch` to its `device`: from then on the connection carries that one's terminal lists.
+    let mut watching_terms: Option<Value> = None;
     // Set by `watch_components`: from then on the connection carries the component list.
     let mut watching_components = false;
     // Set by `watch_ai_usage`: from then on the connection carries the AI usage snapshots.
     let mut watching_ai = false;
-    while piped.is_none() && !watching && !watching_terms && !watching_components && !watching_ai {
+    while piped.is_none() && !watching && watching_terms.is_none() && !watching_components && !watching_ai {
         tokio::select! {
             line = lines.next_line() => {
                 let Some(line) = line? else { return Ok(()) };
@@ -202,9 +203,9 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                         watching = true;
                         continue;
                     }
-                    // `term::follow_local` writes every line itself.
+                    // `term::follow_local` (`term_cmd::far::follow` for another device) writes every line itself.
                     "term_watch" => {
-                        watching_terms = true;
+                        watching_terms = Some(cmd["device"].clone());
                         continue;
                     }
                     // The `rapp term` commands; `term_open` is the app's.
@@ -279,9 +280,13 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
             }
         }
     }
-    if watching_terms {
+    if let Some(device) = watching_terms {
         let mut near = tokio::io::join(lines.into_inner(), w);
-        return crate::term::follow_local(state, &mut near).await;
+        return match crate::term_cmd::target(state, &device) {
+            Ok(None) => crate::term::follow_local(state, &mut near).await,
+            Ok(Some((id, _))) => crate::term_cmd::far::follow(state, &id, &mut near).await,
+            Err(e) => crate::term::finish(&mut near, &err(e)).await,
+        };
     }
     if watching_ai {
         let mut near = tokio::io::join(lines.into_inner(), w);
@@ -510,7 +515,7 @@ pub(crate) fn device_of(state: &State, name: &str) -> Device {
 }
 
 /// `device_of`, where a device need not be in the list when `name` is its id, which then stands for its name.
-fn device_or_id(state: &State, name: &str) -> Device {
+pub(crate) fn device_or_id(state: &State, name: &str) -> Device {
     match device_of(state, name) {
         Device::Unknown if rapp_net::crypto::is_valid_id(name) => Device::Remote(name.into(), name.into()),
         d => d,

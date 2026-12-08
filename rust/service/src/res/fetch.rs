@@ -67,7 +67,7 @@ pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
 }
 
 /// Why a device could not be asked, as the reply has it.
-fn unasked(e: PipeErr) -> String {
+pub(crate) fn unasked(e: PipeErr) -> String {
     match e {
         PipeErr::Other(why) => fetch::unasked(&why).into(),
         e => e.as_str().into(),
