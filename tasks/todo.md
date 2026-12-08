@@ -3308,7 +3308,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - iPhone 后台下载（feat/model-download，`2026-12-08-rapp-resource-links-design.md`）：
   - [x] 模拟器：强行结束后重开接着下；切到后台 9 分钟从 7 MB 到 59 MB；app 不在时下完，再打开自动解压、加载；解压时内存峰值约 906 MB
   - [x] Mac：同一份代码单独跑过完整下载，和「下完没解压」接着解压
-  - [ ] **iPhone 真机：点「下载」后锁屏几分钟，解锁回来进度往前走了，最后能用**
+  - [x] iPhone 真机（Duo，2026-12-08）：锁屏 3 分 11 秒从 38 MB 到 61 MB；强行结束 app 1 分钟从 63 MB 到 71 MB，重开接上；一次全程 133 MB 约 9 秒（国内源），解压时内存峰值 1139 MB，没被杀
   - [ ] iPhone 真机：下载中自己划掉 app，再打开显示「没下完，点重试接着下」，重试从断点走
   - [ ] iPhone 真机：只有蜂窝时点「下载」，马上提示要 Wi-Fi
 - [ ] 「删除」后回到系统识别，`local/x-asr` 没了
@@ -3334,7 +3334,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
   - [x] iPhone Duo 程序自动按：界面不冻，冷启动约 300 ms（语音突显），待命时 1 ms
   - [ ] iPhone 正在放音乐时说一句，松手约 10 秒后音乐接着放；没放音乐时，橙点约 1 分钟后灭；切走 app 立刻灭
   - [ ] Mac：按住说话、连着按、换耳机后再按
-- 另外看到的旧问题：iPhone 上 rApp 偶尔崩在 `rapp-hub` 线程（`Callback invoked after it has been deleted`，`gui/lib/hub_ffi.dart` 的回调关掉后又被调用）。0.15.115、0.15.133 就有，像是退出 app 时；没修
+- [x] iPhone 上 rApp 偶尔崩在 `rapp-hub` 线程，两个原因都修了（fix/hub-exit-crash，Mac 上都重现过）：退出 app 时 hub 往已删掉的 Dart 回调里送消息（改成和安卓一样走端口）；socket 被关掉读端后 quinn-udp panic（`rust/net/src/udp.rs`；0.15.140 那次的栈和时间对得上，是不是 iOS 关的没有直接证据）
 
 ## 终端里的文件点一下就打开（feat/term-open-files，2026-12-08）
 

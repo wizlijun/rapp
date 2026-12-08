@@ -4,12 +4,17 @@
 //! quinn's tokio socket retries a failed receive at once and forever. iOS leaves a suspended app's
 //! socket readable with every receive failing, so the endpoint driver spun on it, never read the
 //! socket a rebind put in its place, and every dial timed out until the app restarted.
+//!
+//! And a socket shut down for reading is left alone: it gives 0 bytes from nobody, on which quinn-udp panics, and that
+//! panic would end the process (`Socket::recv`).
 
 use quinn::udp::{RecvMeta, Transmit, UdpSocketState};
 use quinn::{AsyncTimer, AsyncUdpSocket, UdpPoller};
 use std::future::Future;
 use std::io;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{ready, Context, Poll};
 use std::time::{Duration, Instant};
@@ -36,6 +41,7 @@ impl quinn::Runtime for Runtime {
             inner: UdpSocketState::new((&sock).into())?,
             io: tokio::net::UdpSocket::from_std(sock)?,
             logged: Mutex::new(None),
+            ended: AtomicBool::new(false),
         }))
     }
 
@@ -49,9 +55,20 @@ struct Socket {
     io: tokio::net::UdpSocket,
     inner: UdpSocketState,
     logged: Mutex<Option<Instant>>,
+    /// Shut down for reading, which is for good: never read again. A rebind brings a new socket and wakes the driver.
+    ended: AtomicBool,
 }
 
 impl Socket {
+    /// One receive. quinn-udp's `unreachable!()` for a message without a sender's address becomes an error: it would
+    /// poison the endpoint's lock, and quinn's driver panics again on that while it is dropped, which aborts.
+    fn recv(&self, bufs: &mut [io::IoSliceMut<'_>], meta: &mut [RecvMeta]) -> io::Result<usize> {
+        catch_unwind(AssertUnwindSafe(|| self.inner.recv((&self.io).into(), bufs, meta))).unwrap_or_else(|_| {
+            self.ended.store(true, Ordering::Relaxed);
+            Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the socket was shut down"))
+        })
+    }
+
     fn log_failure(&self, e: &io::Error) {
         let mut logged = self.logged.lock().unwrap_or_else(|p| p.into_inner());
         if logged.is_none_or(|t| t.elapsed() >= LOG_EVERY) {
@@ -72,6 +89,9 @@ impl AsyncUdpSocket for Socket {
 
     fn poll_recv(&self, cx: &mut Context, bufs: &mut [io::IoSliceMut<'_>], meta: &mut [RecvMeta]) -> Poll<io::Result<usize>> {
         loop {
+            if self.ended.load(Ordering::Relaxed) {
+                return Poll::Pending;
+            }
             ready!(self.io.poll_recv_ready(cx))?;
             let mut failed = None;
             // A failure is handed to tokio as WouldBlock, which clears the readiness: the socket
@@ -81,7 +101,7 @@ impl AsyncUdpSocket for Socket {
             // that arm is compiled out and the loop runs once.
             #[cfg_attr(not(windows), allow(clippy::never_loop))]
             let r =self.io.try_io(Interest::READABLE, || loop {
-                match self.inner.recv((&self.io).into(), bufs, meta) {
+                match self.recv(bufs, meta) {
                     #[cfg(windows)]
                     Err(e) if e.kind() == io::ErrorKind::ConnectionReset => continue,
                     Err(e) if e.kind() != io::ErrorKind::WouldBlock => {
