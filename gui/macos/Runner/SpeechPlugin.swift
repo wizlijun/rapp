@@ -407,6 +407,7 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
       try? session.setPreferredIOBufferDuration(0.02)
       try session.setActive(true)
     } catch {
+      log("voice: no audio session: \(error.localizedDescription)")
       return false
     }
     #endif
@@ -453,6 +454,7 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
     do {
       try engine.start()
     } catch {
+      log("voice: microphone did not start: \(error.localizedDescription)")
       stopAudio()
       return false
     }
