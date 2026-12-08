@@ -17,6 +17,38 @@ static NSDictionary *style(NSNumber *color) {
 static NSDictionary *packet(SumiCandidatesBridge *bridge, NSString *type) {
     NSMutableDictionary *m=[[bridge message:type]mutableCopy];m[@"token"]=bridge.token;return m;
 }
+/// A drag of what is on [board], at the window's origin.
+@interface FakeDrag : NSObject
+@property(nonatomic,strong) NSPasteboard *draggingPasteboard;
+@end
+@implementation FakeDrag
+- (NSPoint)draggingLocation {return NSMakePoint(20,20);}
+- (NSDragOperation)draggingSourceOperationMask {return NSDragOperationCopy|NSDragOperationGeneric;}
+- (id)draggingSource {return nil;}
+- (NSInteger)draggingSequenceNumber {return 1;}
+- (NSInteger)numberOfValidItemsForDrop {return 1;}
+- (void)setNumberOfValidItemsForDrop:(NSInteger)n {}
+@end
+/// Where a terminal's editor passes files on to: the calls it got.
+@interface FakeDrop : NSObject <NSDraggingDestination>
+@property(nonatomic,strong) NSMutableArray<NSString *> *calls;
+@end
+@implementation FakeDrop
+- (NSDragOperation)draggingEntered:(id)s {[self.calls addObject:@"entered"];return NSDragOperationNone;}
+- (NSDragOperation)draggingUpdated:(id)s {[self.calls addObject:@"updated"];return NSDragOperationCopy;}
+- (void)draggingExited:(id)s {[self.calls addObject:@"exited"];}
+- (BOOL)prepareForDragOperation:(id)s {return YES;}
+- (BOOL)performDragOperation:(id)s {[self.calls addObject:@"dropped"];return YES;}
+@end
+/// The whole of a drag and its drop, as AppKit calls it; the operation it ended with.
+static NSDragOperation drop(NSTextView *t, NSPasteboard *board) {
+    FakeDrag *d=[FakeDrag new];d.draggingPasteboard=board;id<NSDraggingInfo> info=(id)d;
+    [t draggingEntered:info];
+    NSDragOperation op=[t draggingUpdated:info];
+    if(op==NSDragOperationNone)[t draggingExited:info];
+    else if([t prepareForDragOperation:info] && [t performDragOperation:info])[t concludeDragOperation:info];
+    return op;
+}
 int main(void) {@autoreleasepool {
     [NSApplication sharedApplication];
     RappComposerView *v=[[RappComposerView alloc]initWithFrame:NSMakeRect(0,0,500,48)];
@@ -141,6 +173,33 @@ int main(void) {@autoreleasepool {
         check(!u.text.undoManager.canUndo,@"set leaves nothing to undo before it");
         [u close];[w close];
     }
+    {   // ✕ on an attachment: its chip goes as one undoable edit, the caret keeps its place in the text.
+        NSWindow *w=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,500,48) styleMask:NSWindowStyleMaskTitled
+                                                 backing:NSBackingStoreBuffered defer:YES];
+        w.releasedWhenClosed=NO;
+        RappComposerView *u=[[RappComposerView alloc]initWithFrame:NSMakeRect(0,0,500,48)];
+        [u configure:style(@0xff7dff9e)];[w.contentView addSubview:u];[w makeFirstResponder:u.text];
+        unichar mark=0xFDD0;NSString *m=[NSString stringWithCharacters:&mark length:1];
+        [u setChips:@{@(mark):@"[a.txt]"}];
+        NSString *full=[NSString stringWithFormat:@"看%@的",m];
+        __block NSString *now=nil;
+        [u perform:@"set" text:full reply:^(id _){}];
+        NSUInteger from[]={1,2,3},to[]={1,1,2};
+        for(int i=0;i<3;i++){
+            [u.text setSelectedRange:NSMakeRange(from[i],0)];
+            [u perform:@"removeMark" text:m reply:^(id _){}];
+            check([u.text.string isEqual:@"看的"] && u.text.selectedRange.location==to[i],@"removeMark: the chip is out, the caret stays");
+            [u.text.undoManager undo];
+            [u perform:@"read" text:nil reply:^(id text){now=text;}];
+            check([now isEqual:full],@"one undo after removeMark gives the chip back");
+        }
+        [u.text setSelectedRange:NSMakeRange(3,0)];
+        [u.text setMarkedText:@"ni" selectedRange:NSMakeRange(2,0) replacementRange:NSMakeRange(NSNotFound,0)];
+        [u perform:@"removeMark" text:m reply:^(id _){}];
+        [u.text insertText:@"你" replacementRange:NSMakeRange(NSNotFound,0)];
+        check([u.text.string isEqual:@"看的你"],@"removeMark waits for the IME commit");
+        [u close];[w close];
+    }
     {   // Zoomed (+1 is 22 × 1.15 = 25.3 per line): whole-point heights, and a pixel-snapped frame never scrolls.
         for(NSNumber *kn in @[@1.15,@1.3,@1.75])for(int reserve=0;reserve<2;reserve++){
             double k=kn.doubleValue;
@@ -157,6 +216,34 @@ int main(void) {@autoreleasepool {
             }
             [z close];
         }
+    }
+    {   // Files dragged onto a terminal's editor are passed on, never text; an app session's editor takes them as before.
+        NSWindow *w=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,500,48) styleMask:NSWindowStyleMaskTitled
+                                                 backing:NSBackingStoreBuffered defer:YES];
+        w.releasedWhenClosed=NO;
+        RappComposerView *u=[[RappComposerView alloc]initWithFrame:NSMakeRect(0,0,500,48)];
+        [u configure:style(@0xff7dff9e)];[w.contentView addSubview:u];
+        NSPasteboard *files=[NSPasteboard pasteboardWithUniqueName],*text=[NSPasteboard pasteboardWithUniqueName],
+            *promise=[NSPasteboard pasteboardWithUniqueName];
+        NSPasteboardItem *item=[NSPasteboardItem new]; // as Finder: the name comes as text too
+        [item setString:@"file:///etc/hosts" forType:NSPasteboardTypeFileURL];[item setString:@"hosts" forType:NSPasteboardTypeString];
+        [files writeObjects:@[item]];
+        [text clearContents];[text setString:@"字" forType:NSPasteboardTypeString];
+        [promise declareTypes:NSFilePromiseReceiver.readableDraggedTypes owner:nil];
+        FakeDrop *to=[FakeDrop new];to.calls=[NSMutableArray new];
+
+        [u perform:@"set" text:@"" reply:^(id _){}];
+        check(drop(u.text,files)!=NSDragOperationNone && [u.text.string containsString:@"hosts"],@"app session: files go in as text");
+        u.fileDrop=to;
+        [u perform:@"set" text:@"看" reply:^(id _){}];
+        check(drop(u.text,files)==NSDragOperationCopy && [u.text.string isEqual:@"看"],@"terminal: no path as text");
+        check([to.calls isEqual:(@[@"entered",@"updated",@"dropped"])],@"terminal: files are passed on");
+        [to.calls removeAllObjects];
+        check(drop(u.text,promise)==NSDragOperationNone && [u.text.string isEqual:@"看"],@"terminal: no promised file");
+        check(drop(u.text,text)!=NSDragOperationNone && [u.text.string containsString:@"字"],@"terminal: text still drops in");
+        check(!to.calls.count,@"terminal: only files are passed on");
+        for(NSPasteboard *b in @[files,text,promise])[b releaseGlobally];
+        [u close];[w close];
     }
     printf("PASS: native composition/FIFO, theme inheritance, bridge handoff, stale/duplicate rejection, timeout, detach (%d changes)\n",changed);
 }return 0;}

@@ -1086,6 +1086,62 @@ class ServiceFiles implements FilesApi {
   /// The address names the device.
   @override
   FileGet get(String device, String addr, {int? askOver}) => _ServiceGet(monitor, addr, askOver);
+
+  @override
+  FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false}) =>
+      _ServicePut(
+          monitor,
+          {'cmd': 'res_put', 'to': '$device/$term', 'file': file, 'ui': true, 'progress': true, if (again) 'again': true},
+          onProgress);
+}
+
+class _ServicePut implements FilePut {
+  _ServicePut(ServiceMonitor monitor, Map<String, dynamic> cmd, void Function(int, int)? onProgress) {
+    done = _run(monitor, cmd, onProgress);
+  }
+
+  ServiceConnection? _c;
+  var _stopped = false;
+
+  @override
+  late final Future<String> done;
+
+  Future<String> _run(ServiceMonitor monitor, Map<String, dynamic> cmd, void Function(int, int)? onProgress) async {
+    final ServiceConnection c;
+    try {
+      c = _c = await monitor.ownConnection();
+    } on ServiceException catch (e) {
+      throw FileError(e.message);
+    }
+    try {
+      if (_stopped) throw const FileError(brokenOff);
+      (int, int)? far;
+      // Lines of how far it is, then the reply; an older service here has only that.
+      await for (final m in c.watch(cmd)) {
+        switch (m) {
+          case {'ok': true, 'path': final String path}:
+            return path;
+          case {'ok': _}:
+            // Only this computer's own service answers `unknown cmd`.
+            throw FileError(m['error'] == 'unknown cmd' ? oldService : '${m['error']}');
+          case {'sent': final int sent, 'size': final int size}:
+            far = (sent, size);
+            onProgress?.call(sent, size);
+        }
+      }
+      // Closed by [stop], or the service went.
+      throw FileError(unanswered(far));
+    } finally {
+      c.close();
+    }
+  }
+
+  /// The service breaks the transfer off when its asker is gone.
+  @override
+  void stop() {
+    _stopped = true;
+    _c?.close();
+  }
 }
 
 class _ServiceGet implements FileGet {

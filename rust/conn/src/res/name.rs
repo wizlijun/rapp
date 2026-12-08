@@ -55,15 +55,27 @@ fn split(name: &str) -> (&str, &str) {
     name.split_at(name.rfind('.').filter(|i| *i > 0).unwrap_or(name.len()))
 }
 
+/// The `n`th file called `name`, from 2 on.
+fn numbered(name: &str, n: u64) -> String {
+    let (stem, ext) = split(name);
+    format!("{stem}-{n}{ext}")
+}
+
 /// `a.png`, then `a-2.png`, `a-3.png`… : the first that `taken` does not hold.
 pub fn unique(name: &str, taken: &dyn Fn(&str) -> bool) -> String {
-    let (stem, ext) = split(name);
     let (mut free, mut n) = (name.to_string(), 1);
     while taken(&free) {
         n += 1;
-        free = format!("{stem}-{n}{ext}");
+        free = numbered(name, n);
     }
     free
+}
+
+/// Whether `unique` may have made `made` of `name`.
+pub fn made_of(made: &str, name: &str) -> bool {
+    let (stem, ext) = split(name);
+    let n = made.strip_prefix(stem).and_then(|m| m.strip_suffix(ext)).and_then(|m| m.strip_prefix('-')).and_then(|n| n.parse().ok());
+    made == name || n.is_some_and(|n| n > 1 && made == numbered(name, n))
 }
 
 #[cfg(test)]
@@ -125,5 +137,15 @@ mod tests {
         assert_eq!(free("a.png", &["a.png"]), "a-2.png");
         assert_eq!(free("a.png", &["a.png", "a-2.png"]), "a-3.png");
         assert_eq!(free("a", &["a"]), "a-2");
+    }
+
+    #[test]
+    fn made_of_table() {
+        for (made, name) in [("a.png", "a.png"), ("a-2.png", "a.png"), ("a-13.png", "a.png"), ("a-2", "a"), ("a-2-2.png", "a-2.png"), ("a.tar-2.gz", "a.tar.gz")] {
+            assert!(made_of(made, name), "{made} {name}");
+        }
+        for (made, name) in [("b.png", "a.png"), ("a-1.png", "a.png"), ("a-02.png", "a.png"), ("a-+2.png", "a.png"), ("a-.png", "a.png"), ("a2.png", "a.png"), ("a-2.jpg", "a.png"), ("a.png", "a-2.png"), ("a-2.png", "a"), ("", "a")] {
+            assert!(!made_of(made, name), "{made} {name}");
+        }
     }
 }

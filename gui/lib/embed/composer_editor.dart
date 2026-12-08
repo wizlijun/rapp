@@ -94,7 +94,12 @@ abstract class ComposerEditor {
   /// voice tidy's result over its original. While composing: applied after the commit.
   void replaceAll(String text);
 
-  /// A copy of the whole text.
+  /// Takes the chip of [mark] out, wherever it stands, in one step that one undo takes back; the caret keeps its place in
+  /// the text. While composing: applied after the commit.
+  void removeMark(int mark);
+
+  /// A copy of the whole text. While composing: the composition as typed so far, with the edits that wait for its end; or,
+  /// on the Mac, the text after the commit.
   Future<String> read();
 
   /// No text, now (with every earlier [setText] and [insert] applied). Only for deciding on a
@@ -111,6 +116,14 @@ abstract class SelectionEditor {
   String get text;
   TextSelection get selection;
   set selection(TextSelection value);
+}
+
+/// Editors that can make a new text out of the one they have once a composition is over: a [ComposerEditor.read] before the
+/// [ComposerEditor.setText] would miss what is typed in between.
+abstract class RewriteEditor {
+  /// [change] on the whole text, caret at the end; with [undo] in one step that one undo takes back. While composing: applied
+  /// after the commit, to the text there is then. [change] can be called more than once.
+  void rewrite(String Function(String text) change, {bool undo = false});
 }
 
 /// Editors whose built-in input method takes type-to-compose letters (Android, hardware keyboard).

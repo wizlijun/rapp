@@ -248,7 +248,20 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                     "res_add" => crate::res::local::add(state, &cmd).await,
                     "res_ls" => res_ls(state, &cmd).await,
                     "res_get" => attended(lines.get_mut(), |asker| crate::res::fetch::get(state, &cmd, asker)).await,
-                    "res_put" => attended(lines.get_mut(), |asker| res_put(state, &cmd, asker)).await,
+                    "res_put" => {
+                        let (far, at) = tokio::sync::watch::channel((0, 0));
+                        let work = attended(lines.get_mut(), |asker| res_put(state, &cmd, far, asker));
+                        if cmd["progress"] == true {
+                            let near = &tokio::sync::Mutex::new(&mut w);
+                            // When this fails, so does the reply.
+                            let tell = |sent, size| async move {
+                                let _ = write_json(&mut **near.lock().await, &json!({"sent": sent, "size": size})).await;
+                            };
+                            rapp_conn::res::send::telling(work, at, tell).await
+                        } else {
+                            work.await
+                        }
+                    }
                     "pipe" => match pipe(state, &cmd).await {
                         Ok((p, path)) => {
                             piped = Some(p);
@@ -525,9 +538,10 @@ async fn res_ls(state: &Arc<State>, cmd: &Value) -> Value {
     r
 }
 
-/// `res_put` `{"to":"<device>/<session>","file"}`: sends a file of this device into a session of another, named as for
-/// `res_ls`.
-async fn res_put(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
+/// `res_put` `{"to":"<device>/<session>","file","ui"?,"again"?,"progress"?}`: sends a file of this device into a session of
+/// another, named as for `res_ls`. `ui`: a person did. `again`: not the first one of it, and none before
+/// succeeded, however it ended: it may be there. With `progress`, lines `{"sent","size"}` come before the reply.
+async fn res_put(state: &Arc<State>, cmd: &Value, far: tokio::sync::watch::Sender<(u64, u64)>, asker: Asker) -> Value {
     let to = cmd["to"].as_str().and_then(|t| t.split_once('/')).filter(|(d, t)| !d.is_empty() && !t.is_empty());
     let Some((name, term)) = to else { return err("bad target") };
     let Some(file) = cmd["file"].as_str() else { return err("file required") };
@@ -536,7 +550,7 @@ async fn res_put(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
         Device::Remote(id, _) => id,
         Device::Unknown => return err("unknown name"),
     };
-    crate::res::send::put(state, &id, term, file, asker).await
+    crate::res::send::put(state, (&id, term), file, (cmd["ui"] == true, cmd["again"] == true), far, asker).await
 }
 
 /// `components` / `set_component` with `device` (`rapp components … <设备>`): this device's own answer, or the

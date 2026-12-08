@@ -74,6 +74,9 @@ class Outgoing {
   /// The blocks among [parts], in order.
   List<BlockChip> get blocks => [for (final p in parts) if (p is BlockChip) p];
 
+  /// It carries attachments of a text terminal.
+  bool get attaches => blocks.any((b) => b.path != null);
+
   /// The text runs joined (a record's text, a row's first line).
   String get text => parts.whereType<String>().join();
 
@@ -99,6 +102,14 @@ const returnKeyCode = 36;
 
 /// macOS virtual key code of Esc.
 const escKeyCode = 53;
+
+/// On the hint line while attachments are being got or copied.
+const attachComing = '正在准备附件…';
+
+/// Why a send that waited for attachments did not go, when nobody says more.
+const attachNone = '附件没能加上';
+const notSentYet = '还没有发';
+const waitCutOff = '连接断过，还没有发，再按一次「发送」';
 
 class ComposerModel extends ChangeNotifier {
   /// [onDrop]: a block left the composer (removed, or sent); the runner forgets what it held.
@@ -143,6 +154,7 @@ class ComposerModel extends ChangeNotifier {
   int _draftEpoch = 0;
   set draft(String v) {
     _draftEpoch++;
+    _came.clear();
     if (v.isEmpty) _clearPending();
     if (_draft == v) return;
     _undoTo = null;
@@ -195,8 +207,38 @@ class ComposerModel extends ChangeNotifier {
   final Map<int, int> _marks = {};
   bool _inlineDetachedDraft = false;
 
+  /// The blocks that came since the last copy of the text was asked for: [_draft] need not have their marks yet.
+  final Set<int> _came = {};
+
+  /// [text], a copy of the editor's, into [draft]. [asked]: [_came] when it was asked for; what came after that is not in it.
+  void _copied(String text, Set<int> asked) {
+    final later = _came.difference(asked);
+    draft = text;
+    _came.addAll(later);
+  }
+
+  /// The attachments of a text terminal in the text now, in its order: what the row above the box shows. One that just came
+  /// is last until the next copy of the text ([_look]); one just deleted or brought back counts with that. Those of a failed
+  /// or sending row, or of the text ↑ stepped away from, are not in it. Empty in an app session.
+  List<BlockChip> get attachments {
+    final there = _attachmentsIn(_draft);
+    return [...there, for (final b in blocks) if (b.path != null && _came.contains(b.n) && !there.contains(b)) b];
+  }
+
+  bool get holdsAttachments => attachments.isNotEmpty;
+
+  List<BlockChip> _attachmentsIn(String text) {
+    final held = {for (final b in blocks) if (b.path != null) _marks[b.n]!: b};
+    return held.isEmpty ? const [] : [for (final u in text.codeUnits) ?held.remove(u)];
+  }
+
+  /// Tells the listeners when [attachments] are no longer [before]: a copy of the text alone tells nobody.
+  void _rowAfter(List<BlockChip> before) {
+    if (!_disposed && !listEquals(before, attachments)) notifyListeners();
+  }
+
   List<BlockChip> get nativeBlocks => [for (final b in blocks)
-    BlockChip(b.n, b.label, mark: _marks[b.n], kind: b.kind, bytes: b.bytes, text: b.text, name: b.name)];
+    BlockChip(b.n, b.label, mark: _marks[b.n], kind: b.kind, bytes: b.bytes, text: b.text, name: b.name, path: b.path)];
 
   /// Holds [b] and gives its mark; null (and [b] dropped) when every mark is in use. [beside] is text
   /// going in with it.
@@ -208,6 +250,7 @@ class ComposerModel extends ChangeNotifier {
     for (final u in blockMarks) {
       if (used.contains(u)) continue;
       blocks.add(b);
+      _came.add(b.n);
       return _marks[b.n] = u;
     }
     onDrop?.call(b.n);
@@ -260,11 +303,12 @@ class ComposerModel extends ChangeNotifier {
     _marks.clear();
   }
 
-  /// Lets go of the held blocks whose mark [text] no longer has (no undo can bring them back now).
+  /// Lets go of the held blocks whose mark [text] no longer has (no undo can bring them back now); not of those that came
+  /// after it was read.
   void _dropMissing(String text) {
     // The text ↑ stepped away from (and records edited on the way) comes back with its marks.
     final units = {...text.codeUnits, for (final t in _kept.values) ...t.codeUnits};
-    final gone = [for (final b in blocks) if (!units.contains(_marks[b.n])) b];
+    final gone = [for (final b in blocks) if (!units.contains(_marks[b.n]) && !_came.contains(b.n)) b];
     for (final b in gone) {
       blocks.remove(b);
       _marks.remove(b.n);
@@ -309,11 +353,13 @@ class ComposerModel extends ChangeNotifier {
         _idleTimer?.cancel();
         // A read that throws (the native view already gone) gives null: the copy is dropped and the [detach]
         // at the fold's end reads again (or keeps the draft); the check waits for that read.
+        final before = attachments;
         final copy = _closeCopy = _readInto(e).then<bool?>((mine) => mine, onError: (Object _) => null);
         copy.then((mine) {
           if (mine == null) {
             if (identical(_closeCopy, copy)) _closeCopy = null;
           } else if (!_disposed) {
+            _rowAfter(before);
             _checkDeclined();
           }
         });
@@ -331,12 +377,12 @@ class ComposerModel extends ChangeNotifier {
   /// [e]'s text into [draft], once [e] is attached, unless the draft was written since. True when it was.
   Future<bool> _readInto(ComposerEditor e) {
     final ready = _attached;
-    final epoch = _draftEpoch;
+    final epoch = _draftEpoch, asked = {..._came};
     Future<bool> copy() async {
       final text = await e.read();
       // Assigning draft bumps the epoch, so decide before the write whether this read is still ours.
       final mine = _draftEpoch == epoch;
-      if (mine) draft = text;
+      if (mine) _copied(text, asked);
       return mine;
     }
     return ready == null ? copy() : ready.then((_) => copy());
@@ -384,6 +430,9 @@ class ComposerModel extends ChangeNotifier {
   /// A short note on the hint line above the box (W11); clears by itself.
   String? status;
 
+  /// The hint line's words: a note, else that attachments are on their way; this first while a send waits for them.
+  String? get hint => _wait != null ? attachComing : status ?? (_comingShown ? attachComing : null);
+
   Outgoing? _inFlight;
   Outgoing? get inFlight => _inFlight;
   final List<Outgoing> _failed = [];
@@ -394,13 +443,26 @@ class ComposerModel extends ChangeNotifier {
   bool _disposed = false;
   bool _taking = false;
 
-  /// A send is waiting for the editor's text (an input method still composing).
-  bool get taking => _taking;
+  /// A send is waiting: for attachments on their way, or for the editor's text (an input method still composing).
+  bool get taking => _taking || _wait != null;
   DateTime? _lastSend;
 
+  /// While the text is being taken no copy of it is made: it would count what comes meanwhile as taken too.
   void _setTaking(bool on) {
     _taking = on;
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    if (!on && _copyDue) editorChanged();
+    _copyDue = false;
+    notifyListeners();
+  }
+
+  /// A copy of the text was left out while [_taking].
+  bool _copyDue = false;
+
+  /// Whether a copy has to wait until the text is taken.
+  bool _copyLater() {
+    _copyDue |= _taking;
+    return _taking;
   }
 
   /// Type-to-compose letters that came before an editor did: the next one takes them ([typeLetters]).
@@ -492,6 +554,9 @@ class ComposerModel extends ChangeNotifier {
     editorFocused = false;
     if (had) onBlur?.call();
     _idleTimer?.cancel();
+    _lookTimer?.cancel();
+    _looking = false;
+    final before = attachments;
     final closed = _open ? null : _closeCopy;
     _closeCopy = null;
     Future<void> copy() async {
@@ -506,6 +571,7 @@ class ComposerModel extends ChangeNotifier {
       }
       if (_disposed) return;
       if (mine) _dropMissing(draft); // the editor's undo goes with it
+      _rowAfter(before);
       _checkDeclined();
     }
     final work = copy();
@@ -524,19 +590,96 @@ class ComposerModel extends ChangeNotifier {
 
   Future<void>? _inserting;
 
+  /// A paste, a pick or a drop has not come in yet.
+  bool get bringing => _inserting != null;
+
   /// Clipboard/file-picker results belong to the draft even across a window handoff.
   /// Preserve request order and let the handoff wait until they are reflected in the editor.
-  Future<void> applyPending(Future<PasteResult> result) {
+  /// [open] as [apply] has it.
+  Future<void> applyPending(Future<PasteResult> result, {bool open = false}) {
     final previous = _inserting;
-    final work = () async {
+    _opens |= open;
+    return _bring(() async {
       if (previous != null) await previous.catchError((Object _) {});
-      apply(await result);
-    }();
+      final PasteResult r;
+      try {
+        r = await result;
+      } catch (_) {
+        _lack = attachNone;
+        rethrow;
+      }
+      // Text of the last editor still on its way into the draft, or from there into the next one, goes first.
+      await _detaching?.catchError((Object _) {});
+      await _attached?.catchError((Object _) {});
+      apply(r, open: open);
+    }());
+  }
+
+  Future<void> _bring(Future<void> work) {
     late final Future<void> pending;
     pending = work.whenComplete(() {
-      if (identical(_inserting, pending)) _inserting = null;
+      if (!identical(_inserting, pending)) return;
+      _inserting = null;
+      _opens = false;
+      _coming.clear();
+      _noneComing();
     });
     return _inserting = pending;
+  }
+
+  /// The pastes, picks and drops whose attachments are on their way ([PasteResult.of]); not those with a picker still up.
+  final _coming = <Object?>{};
+  Timer? _comingTimer;
+  bool _comingShown = false;
+
+  void _noneComing() {
+    _comingTimer?.cancel();
+    _comingTimer = null;
+    if (_wait case final w? when !w.isCompleted) w.complete();
+    if (!_comingShown) return;
+    _comingShown = false;
+    if (!_disposed) notifyListeners();
+  }
+
+  /// A send waits until this completes: [_noneComing], or the session is gone.
+  Completer<void>? _wait;
+
+  /// Since it waits: why some attachment could not be had; whether any came.
+  String? _lack;
+  bool _got = false;
+
+  /// Waits for the attachments on their way; whether they are all in, so that the send can go on. Else it says why not, and
+  /// what is there stays.
+  Future<bool> _allIn() async {
+    final w = _wait = Completer<void>();
+    _lack = null;
+    _got = false;
+    notifyListeners();
+    await w.future;
+    _wait = null;
+    if (_disposed) return false;
+    final why = _lack ?? (_got || holdsAttachments ? null : attachNone);
+    if (why != null) {
+      _show('$why；$notSentYet', const Duration(seconds: 5));
+      open = true;
+    }
+    notifyListeners();
+    return why == null;
+  }
+
+  /// What is on its way opens the panel when it is there ([applyPending]).
+  bool _opens = false;
+
+  /// What is on its way are attachments, and no picker is up (any more): the hint line says so when they take longer than
+  /// 0.5 s, until they are in, and a send waits for them. [of]: the paste, pick or drop they are from ([PasteResult.of]).
+  void attachmentsComing([Object? of]) {
+    if (_disposed || !bringing) return;
+    _coming.add(of);
+    _comingTimer ??= Timer(const Duration(milliseconds: 500), () {
+      _comingShown = true;
+      if (_opens) open = true;
+      notifyListeners();
+    });
   }
 
   /// Flush the current editor before handing the draft to a native detached window.
@@ -548,8 +691,9 @@ class ComposerModel extends ChangeNotifier {
     final e = _editor;
     final epoch = _draftEpoch;
     if (e != null) {
+      final asked = {..._came};
       final text = await e.read();
-      if (identical(_editor, e) && _draftEpoch == epoch && !_disposed) draft = text;
+      if (identical(_editor, e) && _draftEpoch == epoch && !_disposed) _copied(text, asked);
     }
     return inline ? draft : draftText;
   }
@@ -578,6 +722,7 @@ class ComposerModel extends ChangeNotifier {
   /// dropped.
   void setDraft(String s) {
     _inlineDetachedDraft = false;
+    _came.clear();
     _dropMissing(s);
     draft = s;
     _editor?.setText(s);
@@ -586,14 +731,26 @@ class ComposerModel extends ChangeNotifier {
   /// A chip tapped away in a native or detached composer (a draft event's `drop`): that block goes, and
   /// its mark leaves the text. Only that block — [draft] can be a copy behind the attached editor's text,
   /// so the other blocks' marks are never judged by it here (that is [_dropMissing]'s job, on a read).
+  ///
+  /// An attachment of a text terminal (the row's ✕) goes out of the editor here as with Backspace: it stays held while an
+  /// undo can bring it back.
   void removeBlock(int n) {
-    final mark = _marks.remove(n);
+    final mark = _marks[n];
     if (mark == null) return;
+    final e = _editor;
+    final s = String.fromCharCode(mark);
+    if (e != null && blocks.any((b) => b.n == n && b.path != null)) {
+      final came = {..._came}..remove(n);
+      draft = _draft.replaceAll(s, ''); // also when it has none yet: a copy on its way is older than this
+      _came.addAll(came);
+      e.removeMark(mark);
+      notifyListeners();
+      return;
+    }
+    _marks.remove(n);
     blocks.removeWhere((b) => b.n == n);
     onDrop?.call(n); // the other window has no undo: the runner can forget it now
-    final s = String.fromCharCode(mark);
     if (_draft.contains(s)) draft = _draft.replaceAll(s, '');
-    final e = _editor;
     if (e != null) unawaited(_stripMark(e, s));
     notifyListeners();
   }
@@ -613,9 +770,51 @@ class ComposerModel extends ChangeNotifier {
     _idleTimer?.cancel();
     _idleTimer = Timer(const Duration(seconds: 1), () async {
       final e = _editor;
-      if (e == null || _disposed) return;
+      if (e == null || _disposed || _copyLater()) return;
+      final epoch = _draftEpoch, asked = {..._came};
       final t = await e.read();
-      if (identical(_editor, e) && !_disposed) draft = t;
+      // Written since (✕, a send): the editor tells of that change too, and the next copy has it.
+      if (!identical(_editor, e) || _disposed || _draftEpoch != epoch || _copyLater()) return;
+      final before = attachments;
+      _copied(t, asked);
+      _rowAfter(before);
+    });
+    if (blocks.any((b) => b.path != null)) _look();
+  }
+
+  Timer? _lookTimer;
+
+  /// A look at the text is due or waits for its answer; [_lookAgain]: the text changed since it was asked for.
+  bool _looking = false, _lookAgain = false;
+
+  /// While attachments are held (one deleted from the text too: an undo brings it back) the row above the box follows the
+  /// text sooner than the idle copy does: 0.2 s after the first change, also while typing goes on. The text is copied only
+  /// when the row changed. One look at a time: the Mac's editor answers when a composition is over.
+  void _look() {
+    if (_looking) {
+      _lookAgain = true;
+      return;
+    }
+    _looking = true;
+    _lookTimer = Timer(const Duration(milliseconds: 200), () async {
+      _lookAgain = false;
+      final e = _editor;
+      final epoch = _draftEpoch, asked = {..._came};
+      String? t;
+      if (!_taking) {
+        try {
+          t = await e?.read();
+        } catch (_) {} // the idle copy is still to come
+        if (!identical(_editor, e) || _disposed) return; // [detach] ended this look
+      }
+      _looking = false;
+      if (_copyLater()) return;
+      final before = attachments;
+      if (t != null && _draftEpoch == epoch && !listEquals(before, _attachmentsIn(t))) {
+        _copied(t, asked);
+        _rowAfter(before);
+      }
+      if (_lookAgain) _look();
     });
   }
 
@@ -732,7 +931,9 @@ class ComposerModel extends ChangeNotifier {
       onRecalled?.call(to < 0 ? null : round[to], _plain(_kept[-1] ?? ''));
       _idleTimer?.cancel();
       _clearPending();
+      final before = attachments;
       draft = next;
+      _rowAfter(before);
       if (show != null) {
         show(next);
       } else {
@@ -756,17 +957,21 @@ class ComposerModel extends ChangeNotifier {
 
   /// The user pressed send (or Enter): takes the text with its blocks out of the composer. Sent from
   /// a record ↑ brought back, the text being written comes back into the editor afterwards.
+  /// Attachments on their way ([attachmentsComing]) are waited for, and go with it; if one of them cannot be had, nothing does.
   Future<Submit> submit() async {
-    if (sending || _taking) return SubmitNothing();
+    if (sending || taking) return SubmitNothing();
     _letterOpenAt = null; // sent: the panel was wanted
     _toCheck = null;
+    if (_coming.isNotEmpty && !await _allIn()) return SubmitNothing();
     _idleTimer?.cancel();
     _setTaking(true);
     final ai = pendingAi, heard = pendingHeard; // before the take: an editor emptied by it clears them
+    final Set<int> held;
     final String text;
     try {
       if (_steps > 0) await _stepping; // a ↑ still putting its record in: that is what is sent
       final e = _editor;
+      held = {for (final b in blocks) b.n};
       if (e != null) {
         text = await e.take();
       } else {
@@ -786,10 +991,18 @@ class ComposerModel extends ChangeNotifier {
     final parts = _parts(text);
     final live = _endRound();
     final liveMarks = live == null ? const <int>{} : live.codeUnits.toSet();
-    final liveBlocks = {for (final b in blocks) if (liveMarks.contains(_marks[b.n])) b.n};
+    // Behind the take in the editor's line: for the next send. The panel folding meanwhile made a copy that has their marks.
+    final later = {for (final b in blocks) if (!held.contains(b.n)) b.n};
+    final shown = {for (final b in attachments) if (later.contains(b.n)) b.n, ..._came.intersection(later)};
+    void emptied() {
+      draft = '';
+      _came.addAll(shown);
+    }
+
+    final liveBlocks = {...later, for (final b in blocks) if (liveMarks.contains(_marks[b.n])) b.n};
     if (parts.isEmpty) {
       _releaseBut(const {}, liveBlocks);
-      draft = '';
+      emptied();
       _restoreLive(live);
       final last = _lastSend;
       if (last != null && now.difference(last) < const Duration(seconds: 1)) return SubmitNothing();
@@ -810,7 +1023,7 @@ class ComposerModel extends ChangeNotifier {
     } else if (heard != null) {
       onHeardSent?.call(heard, o.text);
     }
-    draft = '';
+    emptied();
     // The row holds them now; the ones deleted from the text leave the runner.
     final liveBack = live == null ? null : _withoutMarksOf(live, o.blocks);
     _releaseBut({for (final b in o.blocks) b.n}, liveBlocks);
@@ -853,7 +1066,7 @@ class ComposerModel extends ChangeNotifier {
   }
 
   /// A round is running or a take is waiting: nothing else may start.
-  bool get busy => sending || _taking || _inFlight != null;
+  bool get busy => sending || taking || _inFlight != null;
 
   /// Sends [text] alone, as its own round: the draft, the editor and the held blocks stay as they
   /// are. Nothing happens while [busy] or when [text] is blank.
@@ -893,6 +1106,19 @@ class ComposerModel extends ChangeNotifier {
       final before = draft;
       keepNow(t);
       if (u != null && u.isNotEmpty) _undoTo = join(before, u);
+      return;
+    }
+    if (e is RewriteEditor) {
+      _showChips(e);
+      final r = e as RewriteEditor;
+      if (u != null && u.isNotEmpty) {
+        r
+          ..rewrite((s) => join(s, u))
+          ..rewrite((s) => s.substring(0, s.length - u.length) + t, undo: true);
+      } else {
+        r.rewrite((s) => join(s, t));
+      }
+      editorChanged();
       return;
     }
     final live = await e.read();
@@ -957,7 +1183,7 @@ class ComposerModel extends ChangeNotifier {
   /// Sends what is left of [o] again: the pieces for the runner, or null while sending or while a
   /// send waits for its take.
   List<Map<String, Object>>? retry(Outgoing o) {
-    if (sending || _taking || !_failed.remove(o)) return null;
+    if (sending || taking || !_failed.remove(o)) return null;
     o.failure = null;
     o.at = _clock();
     _inFlight = o;
@@ -973,23 +1199,36 @@ class ComposerModel extends ChangeNotifier {
   /// row's text runs join up, and a row without text does not come. With [old]'s editor still
   /// attached, its text is read for the draft. Returns each of [old]'s rows that came over with the
   /// row made for it, in order.
-  Map<Outgoing, Outgoing> adoptFrom(ComposerModel old) {
+  ///
+  /// [keepBlocks] (a terminal, whose port holds the blocks on): they come too, in the draft and in the rows, and what is
+  /// still being picked or pasted for [old] comes here. A draft of its own stays in front.
+  Map<Outgoing, Outgoing> adoptFrom(ComposerModel old, {bool keepBlocks = false}) {
+    List<Object> left(Outgoing o) {
+      final parts = o.parts.skip(o.sent);
+      if (keepBlocks) return parts.toList();
+      final t = parts.whereType<String>().join();
+      return [if (t.isNotEmpty) t];
+    }
+
     final made = <Outgoing, Outgoing>{
       for (final o in [...old._failed, ?old._inFlight])
-        if (o.parts.skip(o.sent).whereType<String>().join() case final t when t.isNotEmpty)
-          o: Outgoing([t], voice: o.voice, phrase: o.phrase, command: o.command)..failure = o.failure ?? '没有发出去',
+        if (left(o) case final parts when parts.isNotEmpty)
+          o: Outgoing(parts, voice: o.voice, phrase: o.phrase, command: o.command)..failure = o.failure ?? '没有发出去',
     };
     _failed.insertAll(0, made.values);
     // The AI mark (or the heard words) goes with the draft it belongs to, not onto a draft of this composer's own.
-    if (draft.isEmpty) {
+    final takes = draft.isEmpty;
+    if (keepBlocks) {
+      _takeDraft(old);
+    } else if (takes) {
       draft = old.draftText;
-      if (draft.isNotEmpty && pendingAi == null && pendingHeard == null) {
-        pendingAi = old.pendingAi;
-        pendingHeard ??= old.pendingHeard;
-      }
+    }
+    if (takes && draft.isNotEmpty && pendingAi == null && pendingHeard == null) {
+      pendingAi = old.pendingAi;
+      pendingHeard ??= old.pendingHeard;
     }
     final e = old._editor;
-    if (e != null) {
+    if (e != null && !keepBlocks) {
       final before = draft;
       e.read().then((t) {
         // Only while nothing here moved on (the new panel attaches a frame later).
@@ -999,6 +1238,77 @@ class ComposerModel extends ChangeNotifier {
     notifyListeners();
     return made;
   }
+
+  /// The draft of [old] with its blocks; behind this composer's own, if it has one.
+  void _takeDraft(ComposerModel old) {
+    old._heir = this;
+    final own = draft;
+    final used = {...own.codeUnits, ..._marks.values};
+    // Its marks → those here: another one where that is in use here. Null: left out.
+    final marks = <int, int?>{for (final m in _marks.values) m: null};
+    final beside = [...old._marks.values, ...old._draft.codeUnits, for (final t in old._kept.values) ...t.codeUnits];
+    for (final b in old.blocks) {
+      final m = old._marks[b.n]!;
+      if (used.contains(m)) {
+        marks[m] = _hold(b, String.fromCharCodes(beside));
+      } else {
+        blocks.add(b);
+        _marks[b.n] = m;
+      }
+    }
+    String here(String s) =>
+        String.fromCharCodes([for (final u in s.codeUnits) if (marks.containsKey(u)) ?marks[u] else u]);
+
+    // A record ↑ brought back is shown: the text being written waits behind it, with its blocks.
+    final live = old._kept[-1], round = old._round;
+    String behind(String shown) {
+      if (own.isEmpty) return here(shown);
+      final texts = [?live, if (live == null || !round.contains(shown)) shown]; // a record as it was is no draft
+      return [own, for (final t in texts) if (t.isNotEmpty) here(t)].join('\n');
+    }
+
+    if (own.isEmpty && old._steps == 0) {
+      _round = round;
+      _at = old._at;
+      _kept.addAll(old._kept.map((i, t) => MapEntry(i, here(t))));
+    }
+    draft = behind(old.draft);
+    _came.addAll(old._came); // in the old editor's text, not in the copy yet
+    if (old._inserting case final coming?) {
+      _opens |= old._opens;
+      unawaited(_bring(Future.wait([coming.catchError((Object _) {}), ?_inserting?.catchError((Object _) {})])));
+      old._coming.forEach(attachmentsComing);
+    }
+    if (old._wait != null) note(waitCutOff);
+    _takeLate(old, behind);
+  }
+
+  /// The text of [old]'s editor, which its draft is a copy behind of, as [behind] makes it. The next editor waits for it
+  /// ([attach]): only with it a block deleted from the text is told from one that just came.
+  void _takeLate(ComposerModel old, String Function(String text) behind) {
+    final coming = old._editor?.read().timeout(const Duration(seconds: 1)) ?? old._detaching?.then((_) => old._draft);
+    if (coming == null) return _dropMissing(draft);
+    final epoch = _draftEpoch, asked = {..._came};
+    Future<void> take() async {
+      try {
+        final text = behind(await coming);
+        if (_disposed || _draftEpoch != epoch) return;
+        final before = attachments;
+        _copied(text, asked);
+        _dropMissing(text);
+        _rowAfter(before);
+      } catch (_) {} // the draft stays the copy
+    }
+
+    late final Future<void> pending;
+    pending = take().whenComplete(() {
+      if (identical(_detaching, pending)) _detaching = null;
+    });
+    _detaching = pending;
+  }
+
+  /// Who went on with this one's blocks ([adoptFrom]).
+  ComposerModel? _heir;
 
   /// [o] goes back into the composer: what did not go, at the caret, in its order.
   void putBack(Outgoing o) {
@@ -1014,24 +1324,6 @@ class ComposerModel extends ChangeNotifier {
     }
     if (s.isNotEmpty) insert(s.toString());
     notifyListeners();
-  }
-
-  /// Bumped by [requestPaste]; the panel runs its own paste for each bump it has not taken yet.
-  int pasteTick = 0;
-  int _pasteTaken = 0;
-
-  /// The panel should paste from the clipboard (K4: several lines pasted on a terminal's stage), also when
-  /// it is only about to be shown.
-  void requestPaste() {
-    pasteTick++;
-    notifyListeners();
-  }
-
-  /// For the panel: whether a [requestPaste] waits; it is taken once.
-  bool takePaste() {
-    if (_pasteTaken == pasteTick) return false;
-    _pasteTaken = pasteTick;
-    return true;
   }
 
   /// Bumped when the field should take the caret (a clip's 「插入」); the panel follows it.
@@ -1081,19 +1373,33 @@ class ComposerModel extends ChangeNotifier {
   }
 
   /// A paste, attach or insert result at the caret: its text, then its blocks as chips; a status shown.
-  /// Ignored once the session is gone (a runner answer can come after).
-  void apply(PasteResult r) {
-    if (_disposed) return;
+  /// Once the session is gone (an answer can come after) it goes to the one that went on with the blocks, if any.
+  /// [open]: the panel opens for it, unless there is nothing in it (a pick that was cancelled).
+  void apply(PasteResult r, {bool open = false}) {
+    if (_disposed) {
+      _heir?.apply(r, open: open);
+      return;
+    }
     // Pasted text never carries a held block's mark: it would stand for that block a second time.
     final s = StringBuffer(_plain(r.text ?? ''));
     for (final b in r.blocks) {
       final m = _hold(b, s.toString());
       if (m != null) s.writeCharCode(m);
+      if (m == null) {
+        _lack = status;
+      } else {
+        _got = true;
+      }
     }
     if (s.isNotEmpty) insert(s.toString());
-    final status = r.status;
-    if (status != null) _show(status, const Duration(seconds: 5));
+    final why = r.status;
+    if (why != null) {
+      _show(why, const Duration(seconds: 5));
+      _lack = why;
+    }
+    if (open && (s.isNotEmpty || why != null)) this.open = true;
     notifyListeners();
+    if (_coming.remove(r.of) && _coming.isEmpty) _noneComing();
   }
 
   /// A short note on the hint line above the box for a few seconds.
@@ -1115,8 +1421,10 @@ class ComposerModel extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _noneComing();
     _statusTimer?.cancel();
     _idleTimer?.cancel();
+    _lookTimer?.cancel();
     super.dispose();
   }
 }

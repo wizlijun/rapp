@@ -4,6 +4,7 @@ import 'package:flutter/painting.dart' show Offset, Rect;
 import 'package:flutter/services.dart' show KeyEvent;
 
 import '../platform_caps.dart';
+import '../term/attach_source.dart' show FileDropTarget;
 import 'app_profile.dart';
 import '../hub_client.dart' show TermPs;
 import 'app_state.dart';
@@ -37,6 +38,7 @@ class RemoteSession extends ChangeNotifier {
       void Function(int n)? onDropBlock,
       this.appId = '',
       this.onReturn,
+      this.onSentReturn,
       this.onSelectInput,
       this.onAutoEnglish,
       this.onClick,
@@ -83,6 +85,9 @@ class RemoteSession extends ChangeNotifier {
   /// A terminal stage takes a direct-typing stroke (soft keyboard, 直打) as a hardware key. Null while no stage is mounted.
   void Function(DirectStroke stroke)? termDirect;
 
+  /// A terminal stage takes the files dropped on it or on its writing panel. Null while no stage is mounted.
+  FileDropTarget? termDrop;
+
   /// A terminal's key bar modifiers (⌃ ⌘, sticky); the app's live in [MainState.appLatch].
   final keyLatch = ModifierLatch();
 
@@ -114,6 +119,10 @@ class RemoteSession extends ChangeNotifier {
 
   /// Where the after-send Return goes (the runner presses key [returnKeyCode]).
   final VoidCallback? onReturn;
+
+  /// Where the Return goes that follows what the composer sent; null: [onReturn]. A terminal's goes into the tab that has the
+  /// text, which need not be the one in view.
+  final VoidCallback? onSentReturn;
 
   /// A letter on the picture is about to open the panel (type-to-compose): a voice tidy stops first, so its
   /// original is in the draft before the letter (spec 2026-11-20-rapp-voice-ai-tidy-design.md §8.2).
@@ -180,14 +189,15 @@ class RemoteSession extends ChangeNotifier {
   /// the keyboard goes down and the panel with it; a hardware keyboard keeps typing.
   /// 「直接回车且隐藏」: then the Return goes and the panel hides (the text stays, W6; the picture takes the keys back).
   void _allSent() {
+    final pressReturn = onSentReturn ?? onReturn;
     // A 常用语 always ends with Return and leaves the panel and the keyboard as they were (phrases spec §4).
     if (composer.lastDone?.phrase == true || composer.lastDone?.command == true) {
-      onReturn?.call();
+      pressReturn?.call();
       return;
     }
     if (!hardwareKeyboard()) composer.releaseFocus();
     if (profile.afterSend != AfterSend.pressReturn) return;
-    onReturn?.call();
+    pressReturn?.call();
     composer.collapse();
   }
 
@@ -507,6 +517,8 @@ class RemoteSession extends ChangeNotifier {
         composer.wantFocus();
       case TransferStatusEvent():
         transferStatus = e.status;
+      case AttachComingEvent():
+        composer.attachmentsComing(e.of);
       case TransferProgressEvent():
         break; // MainState's.
       case MenuEvent():

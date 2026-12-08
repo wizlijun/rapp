@@ -11,6 +11,7 @@ import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/embed/session_worker.dart';
 import 'package:rapp/embed/worker_session_port.dart';
 import 'package:rapp/main.dart' show buildSessionPorts;
+import 'package:rapp/paths.dart';
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/term/term_session_port.dart';
 
@@ -90,7 +91,7 @@ void main() {
 
   test('windows_gets_a_worker_port_and_terminals', () {
     final winCaps = PlatformCaps.forOs('windows');
-    final built = buildSessionPorts(platformCaps: winCaps, bin: r'C:\rapp\app-0.1.0', os: 'windows');
+    final built = buildSessionPorts(platformCaps: winCaps, bin: r'C:\rapp\app-0.1.0', os: 'windows', data: () => const DataDir(r'C:\d', os: 'windows'));
     expect(built.port, isA<WorkerSessionPort>());
     final wp = built.port as WorkerSessionPort;
     expect(wp.host, isA<WindowsSessionHost>());

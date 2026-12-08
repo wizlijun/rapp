@@ -119,7 +119,7 @@ class MenuEntry {
 
 /// A composer block held by the runner (pasted image, long text, file…), shown as a chip.
 class BlockChip {
-  const BlockChip(this.n, this.label, {this.kind, this.bytes, this.text, this.name, this.mark});
+  const BlockChip(this.n, this.label, {this.kind, this.bytes, this.text, this.name, this.mark, this.path});
   final int n;
   final String label;
   /// A composer's local UTF-16 marker, used only for native editor handoff.
@@ -132,17 +132,23 @@ class BlockChip {
   /// Full pasted text; only for `kind == 'text'`.
   final String? text;
 
-  /// File name; only for `kind == 'file'`.
+  /// File name; only for `kind == 'file'`, and an image of a text terminal.
   final String? name;
+
+  /// The copy here that is sent; only for an image or a file of a text terminal.
+  final String? path;
 }
 
 /// What a composer paste or attach produced: text to insert, blocks to add, a status to show,
 /// or nothing.
 class PasteResult {
-  const PasteResult({this.text, this.blocks = const [], this.status});
+  const PasteResult({this.text, this.blocks = const [], this.status, this.of});
   final String? text;
   final List<BlockChip> blocks;
   final String? status;
+
+  /// The paste, pick or drop it is the result of, as [AttachComingEvent.of] names it; null: it has no name.
+  final Object? of;
 }
 
 /// A composer send finished: `sent` pieces went out, then `failure` if one failed.
@@ -293,6 +299,14 @@ class ComposerDraftEvent extends SessionEvent {
 class TransferStatusEvent extends SessionEvent {
   const TransferStatusEvent(super.sid, this.status);
   final String? status;
+}
+
+/// Files for a terminal's writing panel are being got or copied; the picker, if there was one, is gone.
+class AttachComingEvent extends SessionEvent {
+  const AttachComingEvent(super.sid, [this.of]);
+
+  /// Which paste, pick or drop: its result has the same ([PasteResult.of]).
+  final Object? of;
 }
 
 enum TransferState { running, done, failed, cancelled }

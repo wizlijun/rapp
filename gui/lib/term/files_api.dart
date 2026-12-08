@@ -1,5 +1,5 @@
-// The files a text terminal hands over (session-resources spec §14): what they are, and how the app asks for them. A
-// computer asks its service (ServiceFiles), a phone or tablet its hub (HubFiles).
+// The files a text terminal hands over (session-resources spec §14): what they are, and how the app asks for them; and
+// how it puts one into a session (§15). A computer asks its service (ServiceFiles), a phone or tablet its hub (HubFiles).
 import 'package:flutter/foundation.dart';
 
 /// One file of a session's list.
@@ -79,7 +79,7 @@ class GotFile {
   final int? at;
 }
 
-/// Why a file was not got, in the device's own words (`gone`, `offline`, …).
+/// Why a file was not got or put, in the device's own words (`gone`, `offline`, …).
 class FileError implements Exception {
   const FileError(this.why);
   final String why;
@@ -98,10 +98,28 @@ class FileTooBig extends FileError {
 /// The transfer was cut: what came is kept, and the next get goes on from there.
 const brokenOff = 'broken off';
 
-/// One file on its way.
+/// A put went without the last word of the other device: the file may be there.
+const noAnswer = 'no answer';
+
+/// The service of this computer is from before it could put a file.
+const oldService = 'old service';
+
+/// How a put ended that nobody answered, by how much of it had gone as last told (null: nothing was).
+String unanswered((int sent, int size)? far) => far == null || far.$1 == far.$2 ? noAnswer : brokenOff;
+
+/// One file on its way here.
 abstract class FileGet {
   /// Fails with a [FileError].
   Future<GotFile> get done;
+
+  /// Breaks it off: [done] fails, unless the file was there already.
+  void stop();
+}
+
+/// One file on its way into a session.
+abstract class FilePut {
+  /// Its path there. Fails with a [FileError].
+  Future<String> get done;
 
   /// Breaks it off: [done] fails, unless the file was there already.
   void stop();
@@ -115,4 +133,8 @@ abstract class FilesApi {
   /// Gets a file for a person who tapped it: nothing else may call this (spec §4.4). When more than [askOver] bytes must
   /// come, it fails with [FileTooBig] instead; null: however many.
   FileGet get(String device, String addr, {int? askOver});
+
+  /// Puts [file] of this device into session [term] of [device], for a person who sends it. [onProgress] is told at most 4
+  /// times a second, or never (an older service). [again]: it was put before and did not succeed, so it may be there.
+  FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false});
 }

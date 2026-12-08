@@ -34,6 +34,7 @@ class MainFlutterWindow: NSWindow {
     ComposerPlugin.register(with: flutterViewController.registrar(forPlugin: "RappComposer"))
     if !SingleInstance.isConnectionManager {
       DictationPlugin.register(with: flutterViewController.registrar(forPlugin: "RappDictation"), window: self)
+      AttachPlugin.register(with: flutterViewController.registrar(forPlugin: "RappAttach"), view: flutterViewController.view)
       DockMenu.register(messenger: flutterViewController.engine.binaryMessenger)
     }
 
