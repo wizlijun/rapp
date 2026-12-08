@@ -32,7 +32,7 @@
 4. **起因跳过光是启动程序的命令。（改规格 §5.2）** 照原文，手敲 `claude` 再说话，起因永远是「claude」。改成：命令的程序在 `resume.rs` 的表里时，取它后面带的提示词；没带就不算，等下一条。`/clear`、`/new` 之后重新取。
 5. **一份时间线最多 20 MB。（规格没写）** 一个每秒乱跳状态的程序，按每条 16 KB 算，一天能写 1 GB 多。到了 20 MB 记一条 `full`，之后只记 `resume` 和 `end`。
 6. **`hist`、`show` 这一段只管本机。（规格 §7.1 的跨设备往后放）** 写别的设备，和现在别的命令一样回 `other device`。跨设备等 `feat/term-commands-p2` 合并后，在它的 `term_cmd` 里加两个词，不另造一条设备间指令。
-7. **「清掉」不写编号时只清恢复提示里的那些，绝不动历史。** 要删某一份历史：`rapp term restore --forget <编号>…`，门牌和时间线一起删。
+7. **「清掉」只是以后不再提示，绝不动历史**：不管带不带编号，只给门牌写 `cleared`（2026-12-09 审查后改：app 里的「全部清掉」是带编号发的，照编号删会删到历史）。Windows 不留历史，照旧删。要删某一份历史：`rapp term restore --forget <编号>…`，门牌和时间线一起删。
 8. 发号从「上一个」的下一个序号试起，不总从 00 试：刚删掉的编号不会再发出去。`hist/` 不能写时终端照样要开出来：在名字锁里挑一个活着的和 `saved/` 里都没有的编号，这个终端不记时间线。
 9. 开关对开着的终端也生效，最多晚 1 秒：写记录的线程每秒看一次 `term.json`。文件坏了就保持原来的开关。
 10. 打码先于截断，并先把折行的两行接起来。否则长密钥折到第二行的那半截、或者截断后剩下的尾巴会漏出来。
@@ -141,14 +141,15 @@
 **Interfaces — Consumes:** `hist::path`
 
 **Produces:**
-- `saved::End { how: String, at: u64, state: Option<String>, by: Option<By> }`；`Snapshot` 加 `end: Option<End>`、`first: Option<String>`，都是 `default`、空的不写
+- `saved::End { how: String, at: u64, state: Option<String>, by: Option<By> }`；`Snapshot` 加 `end: Option<End>`、`first: Option<String>`、`cleared: bool`（用户在恢复提示里清掉过），都是 `default`、空的不写
 - `Shared.first: Mutex<Option<String>>`：恢复时从门牌带过来，`snapshot_of` 带上它。这个任务里还没有人写它，任务 6 写
-- `Snapshot::restorable(&self) -> bool`：没有 `end`，或 `how == "signal"`
+- `Snapshot::restorable(&self) -> bool`：没有 `cleared`，而且没有 `end` 或 `how == "signal"`
 - `holder::finish_record(end: &End, shared: &Shared, dir: &Path, by: Option<By>, state: Option<String>)`，代替 `finish_snapshot`（这里的 `End` 是 holder 自己的枚举）
 - `records::Index`（`Default`），`serve` 的 `Worker` 里放一个：
   - `restorable(&mut self, dir: &Path, live: &HashSet<String>, boot: Option<u64>, now: u64) -> Vec<Snapshot>`：30 天内、最新 50 份，最早开的在前
   - `ended(&mut self, dir: &Path, live: &HashSet<String>, boot: Option<u64>) -> Vec<Snapshot>`：所有不活着的，结束时间新的在前
-  - `forget(&mut self, dir: &Path, live: &HashSet<String>, boot: Option<u64>, now: u64, keys: &[String]) -> usize`
+  - `clear(&mut self, dir: &Path, live: &HashSet<String>, boot: Option<u64>, now: u64, keys: &[String]) -> usize`：恢复提示里的「清掉」。只给现在还可恢复的门牌写 `cleared`，不删文件；`keys` 为空＝提示里的全部
+  - `delete(&mut self, dir: &Path, live: &HashSet<String>, boot: Option<u64>, keys: &[String]) -> usize`：写明编号的删除，门牌和时间线一起删；`keys` 为空什么都不做
 - 本地协议的 `end` 多一个可选的 `by`；`local::end(path: &Path, token: &str, by: Option<&By>)`
 
 - [ ] **Step 1: 写失败的测试**
@@ -156,7 +157,7 @@
   - `tests/pty.rs`：把 `exit_removes_snapshot` 和 `sigterm_keeps_and_end_removes_the_snapshot` 改成新规则：`exit` → `exited`，`end` → `ended`，SIGTERM、SIGHUP、子进程被杀 → `signal`。`end.state` 是动手结束之前的状态。恢复以后门牌上没有 `end`，`first` 还在
   - `records.rs`：`exited`、`ended` 不在 `restorable` 里、在 `ended` 里；60 份断掉的，`restorable` 给最新 50 份，60 个文件都在；31 天前的不提示、文件在；5003 份不活着的，删掉最旧 3 份的门牌和时间线；活着的和 `held` 的不算、不删；读不了的不删
   - `records.rs::unchanged_files_are_not_read_again`：数读文件的次数：目录没变时第二次是 0；改一份只读 1 份
-  - `records.rs::forget_all_leaves_history`：`keys` 为空时只删 `restorable` 给出的，`exited` 的都在；写明编号时，结束了的和它的时间线都删；活着的不删
+  - `records.rs::clearing_leaves_history`：`clear` 之后不再提示，门牌和时间线一份不少，`ended` 里都还有；`delete` 写明编号时，结束了的和它的时间线都删；活着的、正在恢复的不动
   - `tests/serve.rs`：300 份断掉的加 20 个活着的，列表里 20 个活着的都在；用命令收回的，`end.by` 是调用方；人点「结束终端」的没有 `by`
 - [ ] **Step 2: 跑，确认失败**：`nice -n 19 cargo test -p rapp-term -- saved records snapshot`
 - [ ] **Step 3: 实现。** `finish_record` 读回最后一份门牌，补上现在的名字和 `first`，写 `end`，`saved` 改成结束的时间；读不回来就用 `snapshot_of`。有 `end` 的不再看 `held`（pid 会被别的终端重用）。`Index` 先看 `saved/` 的修改时间，没变就用内存里的；变了才逐个 `stat`，修改时间、大小或 inode 变了的才重读。`saved::restorable` 保留签名，里面用一次性的 `Index`。Windows 上 `finish_record` 照旧删门牌，连占号的空文件一起删
@@ -254,11 +255,11 @@
 
 **Files:** Modify `rust/term/src/serve.rs`、`serve/commands.rs`、`rust/service/src/{term_cmd,ipc}.rs`、`rust/cli/src/{args,term,main}.rs`；Test 各自的 `mod tests`、`rust/term/tests/serve.rs`、`rust/cli/tests/term.rs`
 
-**Interfaces — Consumes:** `Index::ended`、`Index::forget`、`hist::page`、`key::typed`
+**Interfaces — Consumes:** `Index::ended`、`Index::clear`、`Index::delete`、`hist::page`、`key::typed`
 
 **Produces:**
-- `serve`：`{"op":"hist"}` → `{"ok":true,"hist":[{key,name,started,saved,prog?,first?,by?,end?}]}`；`{"op":"show","term","from"?}` → `{"ok":true,"term","live":bool,"snap":{…},"lines":[…],"next":<字节>|null}`；`{"op":"forget","keys":[…]}` 用任务 4 的规则
-- IPC：`term_hist`、`term_show` 走 `term_cmd::handle`，不写 `term-log`；`term_forget` 收可选的 `keys`
+- `serve`：`{"op":"hist"}` → `{"ok":true,"hist":[{key,name,started,saved,prog?,first?,by?,end?}]}`；`{"op":"show","term","from"?}` → `{"ok":true,"term","live":bool,"snap":{…},"lines":[…],"next":<字节>|null}`；`{"op":"forget","keys":[…]}` 是「清掉」，走 `Index::clear`；`{"op":"delete","keys":[…]}` 走 `Index::delete`，只有本机命令行发
+- IPC：`term_hist`、`term_show` 走 `term_cmd::handle`，不写 `term-log`；`term_forget` 不变（「清掉」）；新的 `term_delete` 收 `keys`，不能为空，别的设备没有这条
 - `What::Hist { device: Option<String> }`、`What::Show { at: Session }`；`TermRestore` 的 `forget` 可以带编号
 
 - [ ] **Step 1: 写失败的测试**
