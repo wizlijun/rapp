@@ -123,7 +123,7 @@ Linux 0.15.4 includes the macOS 0.15.3 single-row input history, with actions in
 
 ## License
 
-[GNU GPL v3](LICENSE).
+[GNU GPL v3](LICENSE), with an [additional permission](LICENSE-APP-STORE.md) for the App Store and TestFlight.
 
 ## Acknowledgments
 

@@ -395,7 +395,7 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Text(s, style: style.copyWith(color: t.muted)),
       );
 
-  Widget _small(String name, String device, String? key, TextStyle style, RappTokens t, {String? line, Widget? tail}) {
+  Widget _small(String program, String term, String device, String? key, TextStyle style, RappTokens t, {String? line, Widget? tail}) {
     return InkWell(
       onTap: key == null ? null : () => _nav.enter(key),
       child: Container(
@@ -404,7 +404,7 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text([name, device].where((x) => x.isNotEmpty).join(' · '), style: style.copyWith(color: t.text)),
+            Text([program, term, device].where((x) => x.isNotEmpty).join(' · '), style: style.copyWith(color: t.text)),
             if (line != null && line.isNotEmpty) Text(line, style: style.copyWith(color: t.muted)),
             ?tail,
           ],
@@ -424,6 +424,7 @@ class _HomeScreenState extends State<HomeScreen> {
         for (final w in list)
           _small(
             w.program,
+            w.term,
             w.device,
             w.sessionKey,
             style,
@@ -458,7 +459,7 @@ class _HomeScreenState extends State<HomeScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _heading('做完没看的', style, t),
-          for (final d in done) _small(d.program, d.device, d.sessionKey, style, t, line: d.line),
+          for (final d in done) _small(d.program, d.term, d.device, d.sessionKey, style, t, line: d.line),
         ],
       );
 }
