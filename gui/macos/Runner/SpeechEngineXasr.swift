@@ -101,7 +101,7 @@ final class SpeechEngineXasr: SpeechEngine {
     let run = SpeechRun(startedAt: pressedAt)
     let queue = self.queue
     run.recognizer = stream
-    let feed = { (mic: AVAudioFormat) -> ((AVAudioPCMBuffer) -> Void)? in
+    let feed = { [weak self, weak run] (mic: AVAudioFormat) -> ((AVAudioPCMBuffer) -> Void)? in
       guard let converter = AVAudioConverter(from: mic, to: target) else { return nil }
       return { [weak self, weak run] buffer in
         guard let out = SpeechAudio.convert(buffer, with: converter), let samples = out.int16ChannelData?[0] else {
