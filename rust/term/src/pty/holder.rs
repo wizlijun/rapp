@@ -16,10 +16,10 @@ use super::fg::LaunchInfo;
 use super::fit::Window;
 use super::grid::Emu;
 #[cfg(unix)]
-use super::pr;
+use super::{pr, record};
 use super::ps::{Ps, Tracker, MAX_REPLIES, PROBE_REPLY};
 use super::saved::{self, Snapshot};
-use super::{hist, local, view, Meta, Shared};
+use super::{hist, local, view, Heard, Meta, Shared};
 use crate::by::By;
 use crate::id::{clean_name, default_name, session_name, TermId};
 use crate::key;
@@ -251,6 +251,12 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         .as_ref()
         .map_or_else(|| opts.by.clone().or_else(crate::by::from_env), |r| r.by.clone());
     let started = restoring.as_ref().map_or_else(now, |r| r.started);
+    // Whoever opens it again, which `by` does not tell.
+    #[cfg(unix)]
+    let start = match (now(), opts.by.clone().or_else(crate::by::from_env)) {
+        (at, by) if restoring.is_some() => hist::Line::Resume { at, by },
+        (at, by) => hist::Line::Open { at, by },
+    };
     let (input, input_rx) = mpsc::unbounded_channel();
     let shared = Arc::new(Shared {
         emu: Mutex::new(Emu::new(cols, rows)),
@@ -284,6 +290,9 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         end: tokio::sync::Notify::new(),
         end_by: Default::default(),
         prompted: tokio::sync::Notify::new(),
+        asks: AtomicBool::new(false),
+        #[cfg(unix)]
+        tap: std::sync::OnceLock::new(),
     });
     let (listener, path) = local::listen(&opts.dir, pid).await?;
     let bound = Bound(path);
@@ -321,7 +330,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
 
     #[cfg(unix)]
     {
-        run_unix(opts, con, events, shared, bound, cols, rows, hook, prefill_text, reported, start_dir, input_rx).await
+        run_unix(opts, con, events, shared, bound, cols, rows, hook, prefill_text, reported, start_dir, start, input_rx).await
     }
     #[cfg(windows)]
     {
@@ -329,7 +338,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     }
 }
 
-/// `reported`: `prefill_text` is a command the terminal's program reported.
+/// `reported`: `prefill_text` is a command the terminal's program reported. `start`: the line its timeline goes on with.
 #[cfg(unix)]
 #[allow(clippy::too_many_arguments)]
 async fn run_unix(
@@ -344,6 +353,7 @@ async fn run_unix(
     prefill_text: Option<String>,
     reported: bool,
     start_dir: Option<PathBuf>,
+    start: hist::Line,
     input_rx: mpsc::UnboundedReceiver<Vec<u8>>,
 ) -> anyhow::Result<i32> {
     let pair = native_pty_system()
@@ -423,6 +433,10 @@ async fn run_unix(
     if let Some(fd) = fg_fd {
         let _ = shared.pty.set((fd, child_pid.unwrap_or(0)));
     }
+    // Only now that the program runs: what cannot be started leaves an empty timeline, which is cleaned up.
+    if shared.meta.timeline {
+        record::spawn(shared.clone(), opts.dir.clone(), start);
+    }
     std::thread::spawn(move || pump_output(from_pty, &win, &sh, drained_tx, Emu::feed, tracker, fresh_fg));
     let to_window = shared.input.clone();
     // It may stay blocked on a read when run ends; the process exits under it.
@@ -474,6 +488,9 @@ async fn run_unix(
     snapshots.abort();
     // Nor is what the program says of itself then.
     let state = shared.ps.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.state.clone());
+    let by = shared.end_by.get().cloned().flatten();
+    // For the same reason the timeline of a program that is stopped from here ends before that.
+    let closing = end.stop_signal().is_some().then(|| close_timeline(&shared, &end, &by));
     let code = match (&end, end.stop_signal()) {
         (End::Exited { code, .. }, _) => *code,
         (_, stop) => {
@@ -499,17 +516,18 @@ async fn run_unix(
         }
         std::future::pending::<i32>().await
     };
-    let end = settle(end, late).await;
-    let by = shared.end_by.get().cloned().flatten();
+    let end = Arc::new(settle(end, late).await);
     let cut_off = end.cut_off();
     if cut_off {
-        let (sh, dir) = (shared.clone(), opts.dir.clone());
+        let (end, sh, dir, by) = (end.clone(), shared.clone(), opts.dir.clone(), by.clone());
         on_disk(move || finish_record(&end, &sh, &dir, by, state)).await;
     } else {
-        finish_record(&end, &shared, &opts.dir, by, state);
+        finish_record(&end, &shared, &opts.dir, by.clone(), state);
     }
     // The last screen is in before anyone is told it was the last; each viewer sends it before saying so.
     let _ = tokio::time::timeout(DRAIN_WAIT, drained).await;
+    // One that exited by itself may have said how it stopped just before that.
+    let closing = closing.unwrap_or_else(|| close_timeline(&shared, &end, &by));
     shared.ended.send_replace(true);
     let until = Instant::now() + VIEWERS_WAIT;
     while shared.viewers.load(Ordering::Relaxed) > 0 && Instant::now() < until {
@@ -517,10 +535,13 @@ async fn run_unix(
     }
     drop(bound);
     // Only now: it takes a while, and until the endpoint is gone the terminal counts as one that is open.
-    if !cut_off {
-        let (dir, key) = (opts.dir.clone(), shared.meta.key.clone());
-        on_disk(move || saved::sync(&dir, &key)).await;
-    }
+    let synced = async {
+        if !cut_off {
+            let (dir, key) = (opts.dir.clone(), shared.meta.key.clone());
+            on_disk(move || saved::sync(&dir, &key)).await;
+        }
+    };
+    tokio::join!(closing, synced);
     drop(con);
     // Last: the marker tells `serve` the window is left empty and can be closed.
     if opts.ticket.is_some() && console::is_stdout_terminal() {
@@ -719,7 +740,15 @@ fn term_program() -> Option<String> {
 
 /// Reads the foreground group into `shared.fg`; on a change bumps `shared.fg_rev`.
 fn probe_fg(shared: &Shared, pgrp: Option<i32>, child_pid: u32) {
-    let changed = shared.fg.lock().unwrap_or_else(|e| e.into_inner()).update(pgrp, child_pid);
+    let mut fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(unix)]
+    let was = fg.prog.clone();
+    let changed = fg.update(pgrp, child_pid);
+    #[cfg(unix)]
+    if let Some(tap) = shared.tap.get().filter(|_| fg.prog != was) {
+        tap.prog(fg.prog.as_deref());
+    }
+    drop(fg);
     if changed {
         shared.fg_rev.send_modify(|v| *v += 1);
         shared.touch();
@@ -897,6 +926,15 @@ impl End {
     fn cut_off(&self) -> bool {
         matches!(self, End::Exited { signaled: true, .. } | End::Signal(_))
     }
+
+    /// How a record names it, and whose command it was: `by`, when it was one.
+    fn told(&self, by: Option<By>) -> (&'static str, Option<By>) {
+        match self {
+            End::Exited { signaled: false, .. } => ("exited", None),
+            End::Ended => ("ended", by),
+            End::Exited { signaled: true, .. } | End::Signal(_) => ("signal", None),
+        }
+    }
 }
 
 /// The ending for the program's exit status.
@@ -926,15 +964,23 @@ async fn on_disk(f: impl FnOnce() + Send + 'static) {
     let _ = tokio::time::timeout(DISK_WAIT, tokio::task::spawn_blocking(f)).await;
 }
 
+/// Ends the timeline. It is told with the call; the future waits until it is written, up to `DISK_WAIT` from now.
+#[cfg(unix)]
+fn close_timeline(shared: &Shared, end: &End, by: &Option<By>) -> impl std::future::Future<Output = ()> {
+    let (how, by) = end.told(by.clone());
+    let closing = shared.tap.get().map(|t| t.close(hist::Line::End { at: now(), how: how.into(), by }, DISK_WAIT));
+    async {
+        if let Some(c) = closing {
+            c.await;
+        }
+    }
+}
+
 /// The snapshot after a run ended: the last one written, with how it ended, the program's `state` before, and for an `end`
 /// whose command it was. After a signal from outside (a closed window, a logout or shutdown, an upgrade, a program killed by
 /// a signal) the terminal is offered to be restored; one the user ended (the program exited by itself, or `end`) is not.
 fn finish_record(end: &End, shared: &Shared, dir: &Path, by: Option<By>, state: Option<String>) {
-    let (how, by) = match end {
-        End::Exited { signaled: false, .. } => ("exited", None),
-        End::Ended => ("ended", by),
-        End::Exited { signaled: true, .. } | End::Signal(_) => ("signal", None),
-    };
+    let (how, by) = end.told(by);
     // No history is kept there yet: a snapshot that is left is one to restore.
     if cfg!(windows) {
         if !end.cut_off() {
@@ -1194,6 +1240,10 @@ pub(super) fn pump_output<W: Write>(
                             super::shell::Report::State { cwd, .. } => cwd.clone(),
                             _ => None,
                         };
+                        #[cfg(unix)]
+                        if let (Some(tap), super::shell::Report::Run(c)) = (shared.tap.get(), &r) {
+                            tap.cmd(c);
+                        }
                         shared.shell.lock().unwrap_or_else(|e| e.into_inner()).apply(r);
                         #[cfg(windows)]
                         if let Some(d) = new_cwd {
@@ -1307,12 +1357,16 @@ fn retrack(shared: &Shared, ps: &mut Option<Ps>, tracker: &mut Option<Tracker>, 
 
 /// Runs `f` on the emulator; None when it panicked, and the emulator is then a fresh one (in the next history
 /// generation) of size `fresh`, or else of the size it had. No escape sequence may end run (the main loop ticks and resizes it) or stop its output
-/// (`pump_output` is the only thread draining the pty).
+/// (`pump_output` is the only thread draining the pty). All that changes the emulator goes through here, so here it is
+/// noted whether it shows a question for a secret.
 fn guarded<T>(shared: &Shared, fresh: Option<(u16, u16)>, f: impl FnOnce(&mut Emu) -> T) -> Option<T> {
     let mut emu = shared.emu.lock().unwrap_or_else(|e| e.into_inner());
     let (cols, rows) = fresh.unwrap_or_else(|| emu.size());
-    match std::panic::catch_unwind(AssertUnwindSafe(|| f(&mut emu))) {
-        Ok(v) => Some(v),
+    match std::panic::catch_unwind(AssertUnwindSafe(|| (f(&mut emu), emu.asks()))) {
+        Ok((v, asks)) => {
+            shared.asks.store(asks, Ordering::Relaxed);
+            Some(v)
+        }
         Err(_) => {
             // The window is raw: the line ends with its own carriage return. A window that is gone fails quietly.
             let line = b"rapp-term: the emulator failed on the program's output; viewers start from a blank screen\r\n";
@@ -1332,11 +1386,15 @@ fn pump_keyboard(input: mpsc::UnboundedSender<Vec<u8>>, shared: &Shared) {
         match stdin.read(&mut b) {
             Ok(0) => return,
             Ok(n) => {
-                let _line = shared.fill_line(&b[..n]);
+                let typed = !super::reports::only_reports(&b[..n]);
+                let line = shared.fill_line(&b[..n]);
+                if typed {
+                    shared.hear(&line, Heard::Keys);
+                }
                 if input.send(b[..n].to_vec()).is_err() {
                     return;
                 }
-                if !super::reports::only_reports(&b[..n]) {
+                if typed {
                     shared.note_input();
                 }
             }
@@ -1865,6 +1923,9 @@ mod tests {
             end: tokio::sync::Notify::new(),
             end_by: Default::default(),
             prompted: tokio::sync::Notify::new(),
+            asks: AtomicBool::new(false),
+            #[cfg(unix)]
+            tap: std::sync::OnceLock::new(),
         };
         (sh, rx)
     }

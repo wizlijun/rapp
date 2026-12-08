@@ -4,7 +4,7 @@
 #[path = "common/pty.rs"]
 mod pty;
 
-use pty::{process_exists, reporter, short_dir, socket_of, wait_status, Viewer, Window, BIN, STAY, WAIT};
+use pty::{key_of, process_exists, reporter, short_dir, socket_of, wait_dir, wait_status, zsh_setup, zsh_window, Viewer, Window, BIN, SEALED, STAY, WAIT};
 use rapp_term::key;
 use rapp_term::pty::{hist, local};
 use serde_json::json;
@@ -415,28 +415,6 @@ use rapp_term::pty::saved::{self, Snapshot};
 use rapp_term::pty::st::St;
 use std::path::Path;
 
-/// Taken out of the holder's environment, so a ZDOTDIR or hook variable set where the tests run changes nothing.
-const SEALED: [&str; 5] = ["ZDOTDIR", "RAPP_ZDOTDIR", "RAPP_BASH_LOGIN", "RAPP_RESTORE_VENV", "RAPP_RESTORE_CONDA"];
-
-/// A term dir (`<tmp>/t`, so `term.json` beside it is the test's own) and a home with a plain `.zshrc`.
-fn zsh_setup() -> Option<(tempfile::TempDir, std::path::PathBuf, tempfile::TempDir)> {
-    if !Path::new("/bin/zsh").is_file() {
-        eprintln!("note: /bin/zsh is not installed here; the test is skipped");
-        return None;
-    }
-    let d = short_dir();
-    let term = d.path().join("t");
-    let home = tempfile::tempdir().unwrap();
-    std::fs::write(home.path().join(".zshrc"), "PS1='%# '\n").unwrap();
-    Some((d, term, home))
-}
-
-fn zsh_window(term: &Path, home: &Path, args: &[&str]) -> Window {
-    let env = [("HOME", home.display().to_string()), ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".into()), ("TERM", "xterm-256color".into())];
-    let all: Vec<&str> = args.iter().copied().chain(["--", "/bin/zsh", "-l"]).collect();
-    Window::start_env(term, &all, &env, &SEALED)
-}
-
 /// The snapshot of `key`, waiting up to `within` for one that `ok` takes.
 fn wait_snapshot(term: &Path, key: &str, within: Duration, ok: impl Fn(&Snapshot) -> bool) -> Snapshot {
     let end = Instant::now() + within;
@@ -447,20 +425,6 @@ fn wait_snapshot(term: &Path, key: &str, within: Duration, ok: impl Fn(&Snapshot
         }
         assert!(Instant::now() < end, "no such snapshot of {key} within {within:?}: {:?}", saved::read(term, key));
         std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
-async fn key_of(term: &Path, name: &str) -> String {
-    wait_dir(term);
-    wait_status(term, name).await.key.expect("a key")
-}
-
-/// Until the holder made the term dir (the tests' `<tmp>/t` is not there before).
-fn wait_dir(term: &Path) {
-    let end = Instant::now() + WAIT;
-    while !term.join("pty").is_dir() {
-        assert!(Instant::now() < end, "no term dir");
-        std::thread::sleep(Duration::from_millis(20));
     }
 }
 

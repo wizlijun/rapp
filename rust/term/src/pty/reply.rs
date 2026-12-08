@@ -9,7 +9,7 @@
 use super::ask;
 use super::grid::Modes;
 use super::shell::ShellState;
-use super::Shared;
+use super::{Heard, Shared};
 use crate::keys;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -98,6 +98,7 @@ pub fn apply(shared: &Shared, r: &Reply) -> Result<(), Value> {
             next = then;
         }
     }
+    shared.hear(&line, Heard::Text(r.text.as_deref().unwrap_or_default()));
     send(shared, &mut line, b)?;
     let at = shared.input_ms.load(Ordering::Relaxed);
     *shared.next.lock().unwrap_or_else(|e| e.into_inner()) = next.map(|what| Step { at, what });
@@ -295,6 +296,7 @@ pub fn say(shared: &Shared, s: &Say) -> Result<Option<u64>, Value> {
     if s.answer && typed_since(shared) {
         return Err(json!({ "error": "typed", "seq": seq }));
     }
+    shared.hear(&line, Heard::Text(s.text.as_deref().unwrap_or_default()));
     send(shared, &mut line, b)?;
     Ok(seq)
 }
@@ -356,6 +358,9 @@ pub(super) mod tests {
             end: tokio::sync::Notify::new(),
             end_by: Default::default(),
             prompted: tokio::sync::Notify::new(),
+            asks: AtomicBool::new(false),
+            #[cfg(unix)]
+            tap: std::sync::OnceLock::new(),
         };
         (sh, rx)
     }

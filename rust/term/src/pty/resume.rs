@@ -196,13 +196,65 @@ pub fn line(argv: &[String], shell: &str, utf8: &dyn Fn() -> bool) -> Option<Str
     crate::serve::commands::quote_words(argv, name == "fish").filter(|l| arrives(l, shell, utf8))
 }
 
+/// The program in the table that a command with the first word `first` starts.
+fn known(first: &str) -> Option<&'static Resume> {
+    let name = unquote(first);
+    TABLE.iter().find(|r| name.rsplit('/').next() == Some(r.prog))
+}
+
+/// What a command is for.
+#[derive(Debug, PartialEq)]
+pub enum Asked {
+    /// What it says.
+    Other,
+    /// To start a program in the table, which is told the rest there; or with this prompt.
+    Program(Option<String>),
+}
+
+/// The options whose next word is a session, beside the `value_options`: `prefill` leaves a command with one of them alone.
+const SESSION: [&str; 5] = ["-r", "--resume", "-s", "--session", "--session-id"];
+
+/// What the command line `cmd` is for.
+pub fn asked(cmd: &str) -> Asked {
+    let words = split(cmd);
+    let Some((first, args)) = words.split_first() else { return Asked::Other };
+    let Some(r) = known(first) else { return Asked::Other };
+    let prompt = |p: String| Asked::Program(Some(p).filter(|p| !p.trim().is_empty()));
+    // What follows an operator is another command, or a file.
+    let mut args = args.iter().copied().take_while(|w| !has_operator(w));
+    let mut first_word = true;
+    while let Some(w) = args.next() {
+        let bare = unquote(w);
+        match r.words {
+            Words::Prompt if bare == "--" => return prompt(args.map(unquote).collect::<Vec<_>>().join(" ")),
+            Words::Dir { prompt: options, .. } if is_one_of(w, options) => {
+                let value = bare.split_once('=').map(|(_, v)| v.to_string());
+                return prompt(value.or_else(|| args.next().map(unquote)).unwrap_or_default());
+            }
+            _ if bare.starts_with('-') => {
+                if r.value_options.contains(&bare.as_str()) || SESSION.contains(&bare.as_str()) {
+                    args.next();
+                }
+            }
+            Words::Prompt if matches!(r.how, How::Sub(sub) if bare == sub[0]) => return Asked::Program(None),
+            // A subcommand (`codex exec`, `claude mcp`), or the value of an option that is not in the table.
+            Words::Prompt if w.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') => return Asked::Other,
+            Words::Prompt => return prompt(bare),
+            Words::Dir { subs, .. } => {
+                if std::mem::take(&mut first_word) && subs.contains(&bare.as_str()) {
+                    return Asked::Other;
+                }
+            }
+        }
+    }
+    Asked::Program(None)
+}
+
 /// The command as it is to be pre-typed (never with a line end: the user presses Enter).
 pub fn prefill(cmd: &str) -> String {
     let words = split(cmd);
     let Some((first, args)) = words.split_first() else { return cmd.to_string() };
-    let base = unquote(first);
-    let base = base.rsplit('/').next().unwrap_or_default();
-    let Some(r) = TABLE.iter().find(|r| r.prog == base) else { return cmd.to_string() };
+    let Some(r) = known(first) else { return cmd.to_string() };
     match r.how {
         How::Append(_, already) if args.iter().any(|w| is_one_of(w, already)) => return cmd.to_string(),
         How::Sub(sub) if args.first().is_some_and(|w| unquote(w) == sub[0]) => return cmd.to_string(),
@@ -545,6 +597,41 @@ mod tests {
         // All there is.
         s.resume = resume(&["claude"], Some("/w"));
         assert_eq!(got(&s).map(|f| f.text).as_deref(), Some("claude"));
+    }
+
+    #[test]
+    fn a_command_that_only_starts_a_program_asks_nothing() {
+        for c in [
+            "claude", "/usr/local/bin/claude --model opus", "claude -c", "claude --resume 0b5c1d2e-3f4a", "claude -r 'my session'",
+            "claude ''", "claude --", "claude 2>log", "claude && make", "codex", "codex -m o3 -C ~/x", "codex resume --last", "codex resume 0b5c",
+            "opencode", "opencode ~/proj", "opencode -s ses_1 ~/proj", "opencode --prompt", "opencode . && git rebase",
+        ] {
+            assert_eq!(asked(c), Asked::Program(None), "{c}");
+        }
+    }
+
+    #[test]
+    fn a_prompt_behind_the_program_is_what_is_asked() {
+        for (c, prompt) in [
+            ("claude '修崩溃'", "修崩溃"),
+            ("claude 修崩溃", "修崩溃"),
+            ("claude --model opus \"fix the bug\"", "fix the bug"),
+            ("claude -p 'fix it' | tee log", "fix it"),
+            ("claude -c 'go on'", "go on"),
+            ("claude --verbose -- --not-a-flag is 'a flag'", "--not-a-flag is a flag"),
+            ("codex -m o3 'fix it'", "fix it"),
+            ("opencode ~/proj -p 'fix it'", "fix it"),
+            ("opencode --prompt='a = b' ~/proj", "a = b"),
+        ] {
+            assert_eq!(asked(c), Asked::Program(Some(prompt.into())), "{c}");
+        }
+    }
+
+    #[test]
+    fn any_other_command_is_what_it_says() {
+        for c in ["cargo test", "", "cd x && claude", "codex exec 'fix it'", "claude mcp add x", "claude --output-format json 'x'", "opencode run 'x'", "vim claude"] {
+            assert_eq!(asked(c), Asked::Other, "{c}");
+        }
     }
 
     #[test]

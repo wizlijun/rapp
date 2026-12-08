@@ -1,7 +1,7 @@
 //! One viewer of a `rapp-term run`: speaks the session protocol over a local connection, from the emulator.
 
 use super::fit::Conn;
-use super::Shared;
+use super::{Heard, Shared};
 use crate::id::default_name;
 use crate::keys;
 use crate::proto::{self, In, Out, Pane};
@@ -56,6 +56,7 @@ where
         viewing: false,
         sender: Sender::new(PANE),
         pastes: PasteBuf::default(),
+        hidden: false,
     };
     v.put(&Out::Hello { v: proto::PROTO, backend: "pty".into() }).await?;
     v.panes = vec![v.pane()];
@@ -128,6 +129,8 @@ struct Viewer<'a, W> {
     viewing: bool,
     sender: Sender,
     pastes: PasteBuf,
+    /// The program hid its input when some chunk of the paste still coming came.
+    hidden: bool,
 }
 
 impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
@@ -208,14 +211,15 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
         }
     }
 
-    /// Bytes for the pty; false when nobody reads them any more, which means the program is gone. Bytes that went
-    /// in are an operation, which may make this viewer's size the window's.
-    async fn input(&mut self, bytes: Vec<u8>) -> std::io::Result<bool> {
+    /// Bytes for the pty, and what they are; false when nobody reads them any more, which means the program is gone. Bytes
+    /// that went in are an operation, which may make this viewer's size the window's.
+    async fn input(&mut self, bytes: Vec<u8>, what: Heard<'_>) -> std::io::Result<bool> {
         if bytes.is_empty() {
             return Ok(true);
         }
         let sent = {
-            let _line = self.shared.fill_line(&bytes);
+            let line = self.shared.fill_line(&bytes);
+            self.shared.hear(&line, what);
             let sent = self.shared.input.send(bytes).is_ok();
             if sent {
                 self.shared.note_input();
@@ -238,6 +242,9 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
                 self.paste_failed(&pane, more, "no such pane").await?;
                 return Ok(false);
             }
+            // The last chunk is looked at when it is sent.
+            self.hidden |= more && self.shared.hides_input();
+            let hidden = if more { false } else { std::mem::take(&mut self.hidden) };
             if let Some(why) = self.pastes.failure(&pane) {
                 self.paste_failed(&pane, more, why).await?;
                 return Ok(false);
@@ -257,7 +264,7 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
                     if enter {
                         b.push(b'\r');
                     }
-                    if !self.input(b).await? {
+                    if !self.input(b, if hidden { Heard::Hidden } else { Heard::Text(&t) }).await? {
                         return Ok(false);
                     }
                     Out::Pasted { ok: true, error: None }
@@ -310,10 +317,10 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
                         }
                     }
                 }
-                self.input(bytes).await?;
+                self.input(bytes, Heard::Keys).await?;
             }
             In::Type { text, .. } => {
-                self.input(text.into_bytes()).await?;
+                self.input(text.into_bytes(), Heard::Keys).await?;
             }
             In::Text { .. } => {}
             In::Wheel { x, y, lines, .. } => {
@@ -384,6 +391,9 @@ mod tests {
             end: tokio::sync::Notify::new(),
             end_by: Default::default(),
             prompted: tokio::sync::Notify::new(),
+            asks: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(unix)]
+            tap: std::sync::OnceLock::new(),
         };
         (Arc::new(sh), rx)
     }

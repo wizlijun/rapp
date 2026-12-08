@@ -74,13 +74,20 @@ impl Window {
 
     /// `start` with `env` added to the inherited environment and `remove` taken out of it.
     pub fn start_env(dir: &Path, args: &[&str], env: &[(&str, String)], remove: &[&str]) -> Window {
+        Window::start_through(&[], dir, args, env, remove)
+    }
+
+    /// `start_env` through the command `through`, which is to become the program behind it.
+    pub fn start_through(through: &[&str], dir: &Path, args: &[&str], env: &[(&str, String)], remove: &[&str]) -> Window {
         // One at a time: on macOS openpty is not safe to call from two threads at once (ptsname's buffer is shared).
         static OPEN: Mutex<()> = Mutex::new(());
         let pair = {
             let _one = OPEN.lock().unwrap_or_else(|e| e.into_inner());
             native_pty_system().openpty(PtySize { rows: 30, cols: 100, pixel_width: 0, pixel_height: 0 }).unwrap()
         };
-        let mut cmd = CommandBuilder::new(BIN);
+        let mut words = through.iter().chain([&BIN]);
+        let mut cmd = CommandBuilder::new(words.next().unwrap());
+        cmd.args(words);
         cmd.arg("run");
         cmd.arg("--dir");
         cmd.arg(dir);
@@ -347,5 +354,41 @@ impl Viewer {
             return;
         }
         self.until(|v, _| v.count(text) >= n).await;
+    }
+}
+
+/// Taken out of the holder's environment, so a ZDOTDIR or hook variable set where the tests run changes nothing.
+pub const SEALED: [&str; 5] = ["ZDOTDIR", "RAPP_ZDOTDIR", "RAPP_BASH_LOGIN", "RAPP_RESTORE_VENV", "RAPP_RESTORE_CONDA"];
+
+/// A term dir (`<tmp>/t`, so `term.json` beside it is the test's own) and a home with a plain `.zshrc`.
+pub fn zsh_setup() -> Option<(tempfile::TempDir, PathBuf, tempfile::TempDir)> {
+    if !Path::new("/bin/zsh").is_file() {
+        eprintln!("note: /bin/zsh is not installed here; the test is skipped");
+        return None;
+    }
+    let d = short_dir();
+    let term = d.path().join("t");
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join(".zshrc"), "PS1='%# '\n").unwrap();
+    Some((d, term, home))
+}
+
+pub fn zsh_window(term: &Path, home: &Path, args: &[&str]) -> Window {
+    let env = [("HOME", home.display().to_string()), ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".into()), ("TERM", "xterm-256color".into())];
+    let all: Vec<&str> = args.iter().copied().chain(["--", "/bin/zsh", "-l"]).collect();
+    Window::start_env(term, &all, &env, &SEALED)
+}
+
+pub async fn key_of(term: &Path, name: &str) -> String {
+    wait_dir(term);
+    wait_status(term, name).await.key.expect("a key")
+}
+
+/// Until the holder made the term dir (the tests' `<tmp>/t` is not there before).
+pub fn wait_dir(term: &Path) {
+    let end = Instant::now() + WAIT;
+    while !term.join("pty").is_dir() {
+        assert!(Instant::now() < end, "no term dir");
+        std::thread::sleep(Duration::from_millis(20));
     }
 }

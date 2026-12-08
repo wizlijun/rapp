@@ -17,6 +17,9 @@ pub mod saved;
 #[cfg(unix)]
 pub mod pr;
 pub mod ps;
+// No history is kept on Windows yet.
+#[cfg(unix)]
+pub mod record;
 pub mod records;
 pub mod reply;
 pub mod reports;
@@ -118,6 +121,22 @@ pub struct Shared {
     pub end_by: std::sync::OnceLock<Option<crate::by::By>>,
     /// Notified at each shell prompt (`OSC 133;A`); a restored terminal pre-types its command after the first.
     pub prompted: tokio::sync::Notify,
+    /// The line the cursor is in ends as a question for a secret does ([`grid::asks`]). Set whenever `emu` changed, so that
+    /// nobody who types has to wait for that.
+    pub asks: AtomicBool,
+    /// Where what happens is told for the timeline; empty when this terminal has none.
+    #[cfg(unix)]
+    pub tap: std::sync::OnceLock<record::Tap>,
+}
+
+/// What is sent to the program, for the timeline.
+pub enum Heard<'a> {
+    /// A text in one piece; an empty one has only keys with it.
+    Text(&'a str),
+    /// Single keys. Which, is not told.
+    Keys,
+    /// A text, part of which came while the program hid its input.
+    Hidden,
 }
 
 impl Meta {
@@ -146,6 +165,44 @@ impl Shared {
         let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         self.input_at.store(d.as_secs(), Ordering::Relaxed);
         self.input_ms.store(d.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    /// Tells the timeline what is about to be sent to `input`; `line` is what `shell` holds. Not after it was sent: a program that
+    /// has its password may show its input again at once.
+    pub fn hear(&self, line: &shell::ShellState, what: Heard) {
+        #[cfg(unix)]
+        if let Some(tap) = self.tap.get() {
+            match what {
+                Heard::Text(t) if !t.is_empty() => {
+                    // At its prompt the shell reports the command itself, and what may hold a secret is left out of that.
+                    let at_prompt = line.hooked && line.marked && !line.ran && !line.norun;
+                    if tap.is_on() && !at_prompt && !self.hides_input() {
+                        tap.text(t);
+                    }
+                }
+                Heard::Text(_) | Heard::Keys => {
+                    if tap.wants_keys() && !self.hides_input() {
+                        tap.keys();
+                    }
+                }
+                Heard::Hidden => {}
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = (line, what);
+    }
+
+    /// Whether what is typed now may be a password: the terminal driver collects a line and does not show it; or it hands on key
+    /// by key and shows none, as for every full-screen program and every prompt, and the program asks for something. That is how
+    /// a question on the other side of `ssh` looks, and one that shows stars. Also when it cannot be told.
+    pub fn hides_input(&self) -> bool {
+        #[cfg(unix)]
+        return self.termios().is_none_or(|t| {
+            let on = |flag| t.c_lflag & flag != 0;
+            !on(libc::ECHO) && (on(libc::ICANON) || self.asks.load(Ordering::Relaxed))
+        });
+        #[cfg(not(unix))]
+        true
     }
 
     /// Notes that `bytes` are about to be sent to `input`: the command line is not empty any more. Hold the guard
@@ -234,6 +291,14 @@ impl Shared {
     /// began.
     pub fn put_ps(&self, ps: &mut Option<ps::Ps>, new: Option<ps::Ps>, shell_last: bool) {
         self.shell_last.store(shell_last, Ordering::Relaxed);
+        #[cfg(unix)]
+        if let Some(tap) = self.tap.get() {
+            // While it works the number moves with its progress, which is of no interest. No status has the number 0.
+            let turn = |p: &Option<ps::Ps>| p.as_ref().map(|p| if p.state == "working" { 0 } else { p.seq });
+            if turn(&new) != turn(ps) {
+                tap.state(new.as_ref());
+            }
+        }
         match (&new, ps.as_ref()) {
             (Some(n), _) => self.ps_seq.store(n.seq, Ordering::Relaxed),
             // The tracker counts its going away too: the next one's is higher still.

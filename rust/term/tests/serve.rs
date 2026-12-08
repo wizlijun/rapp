@@ -1150,15 +1150,15 @@ async fn forgetting_a_stale_key_leaves_what_became_of_it() {
     assert_eq!(keys, [K1, K2]);
     let mut win = Window::start(&dir, &["--restore", K1, "--", "/bin/cat"]);
     pty::wait_status(&dir, "r1").await;
-    std::fs::create_dir_all(dir.join("hist")).unwrap();
-    std::fs::write(hist::path(&dir, K1), "{}\n").unwrap();
     win.type_in(b"\x04");
     win.wait_exit();
-    let before = saved::read(&dir, K1);
+    let timeline = || std::fs::read_to_string(hist::path(&dir, K1)).unwrap();
+    let (before, told) = (saved::read(&dir, K1), timeline());
+    assert!(told.contains("exited"), "{told}");
     assert_eq!(before.as_ref().unwrap().end.as_ref().unwrap().how, "exited");
     assert_eq!(w.ask(json!({"op": "forget", "keys": keys})).await, [json!({"ok": true, "forgot": 1})]);
     assert_eq!(saved::read(&dir, K1), before);
-    assert_eq!(std::fs::read_to_string(hist::path(&dir, K1)).unwrap(), "{}\n");
+    assert_eq!(timeline(), told);
     assert!(saved::read(&dir, K2).unwrap().cleared);
     w.stop().await;
 }

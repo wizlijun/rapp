@@ -71,7 +71,7 @@ pub enum Line {
         #[serde(skip_serializing_if = "Option::is_none")]
         by: Option<By>,
     },
-    /// So many were not written, as they came too fast.
+    /// So many were not written, as they came too fast or the file could not be written.
     Lost { at: u64, n: u64 },
     /// The timeline is at [`MAX_LOG`].
     Full { at: u64 },
@@ -90,7 +90,7 @@ pub enum Src {
 }
 
 impl Line {
-    fn at(&self) -> u64 {
+    pub fn at(&self) -> u64 {
         match *self {
             Line::Open { at, .. }
             | Line::Resume { at, .. }

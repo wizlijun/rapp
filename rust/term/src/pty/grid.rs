@@ -22,6 +22,19 @@ pub struct Modes {
     pub bracketed_paste: bool,
 }
 
+/// Whether `before`, the text before the cursor, ends as a question does whose answer is not shown: with a colon that has two
+/// characters before it. Blanks and the stars shown for an answer may follow. It is not asked for words: they are in any
+/// language, and may have wrapped.
+pub fn asks(before: &str) -> bool {
+    asks_back(before.chars().rev())
+}
+
+/// [`asks`] for the characters from the cursor back, of which it takes no more than it needs.
+fn asks_back(chars: impl Iterator<Item = char>) -> bool {
+    let mut chars = chars.skip_while(|&c| c == '*' || c.is_whitespace());
+    matches!(chars.next(), Some(':' | '：')) && chars.nth(1).is_some()
+}
+
 /// The screen as plain text, for who reads it once.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page {
@@ -272,6 +285,20 @@ impl Emu {
         };
         let row = |r| plain_row(g, Line(r), cols, from(r));
         (-above..g.screen_lines() as i32).map(row).unzip()
+    }
+
+    /// [`asks`] for the line the cursor is in. Cheap enough to be asked after each piece of output.
+    pub fn asks(&self) -> bool {
+        let g = self.term.grid();
+        let (at, cols) = (g.cursor.point, g.columns());
+        let cells = |r: i32, end: usize| (0..end).rev().map(move |i| &g[Line(r)][Column(i)]);
+        // The rows its line began in, when it wrapped: all that is in this one may be the colon, or stars.
+        let goes_on = |r: &i32| g[Line(*r)][Column(cols - 1)].flags.contains(Flags::WRAPLINE);
+        let above = (0..at.line.0).rev().take_while(goes_on).flat_map(|r| cells(r, cols));
+        // The cursor is on the last cell, not behind it, when the row is full.
+        let row = cells(at.line.0, at.column.0 + usize::from(g.cursor.input_needs_wrap));
+        let spacer = Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
+        asks_back(row.chain(above).filter(|c| !c.flags.intersects(spacer)).map(|c| c.c))
     }
 
     pub fn modes(&self) -> Modes {
@@ -899,6 +926,78 @@ mod tests {
         assert_eq!((e.plain().0.len(), e.plain().1), (2 + ABOVE, ABOVE));
         e.feed(b"\x1b[?1049h\x1b[Ha");
         assert_eq!(e.plain(), (rows(&[("a", false)]), 0));
+    }
+
+    /// The text before the cursor, as seen in real programs (measurements of 2026-12-09, 3.3), and whether it asks for a secret.
+    const BEFORE: &[(&str, bool)] = &[
+        ("Password:", true),
+        ("(bruce@127.0.0.1) Password:", true),
+        ("[sudo] password for bruce: ", true),
+        ("Password for bruce:", true),
+        ("Enter PIN: ", true),
+        ("Enter passphrase for \"k\": ", true),
+        ("…/k\": ", true),
+        ("Enter pass phrase:", true),
+        ("Password:****", true),
+        ("[sudo] password for bruce: ****", true),
+        ("[sudo] bruce 的密码：", true),
+        ("[sudo] bruce のパスワード: ", true),
+        ("[sudo] Passwort für bruce: ", true),
+        ("[sudo] Mot de passe de bruce : ", true),
+        ("[sudo] пароль для bruce: ", true),
+        ("Token: ", true),
+        // Missed: `read -s` without words.
+        ("", false),
+        // No secret is asked for.
+        ("➜  p7 ", false),
+        ("bash-3.2$ ", false),
+        ("host% ", false),
+        ("$ ", false),
+        ("❯ ", false),
+        ("❯", false),
+        ("›", false),
+        ("┃", false),
+        ("/etc/services", false),
+        // `man`.
+        (":", false),
+        // vim with the cursor on the last character of `password:`.
+        ("password", false),
+        // Taken for one, at the price of a line less: vim's insert mode, a command line, a draft.
+        ("password:", true),
+        ("hi http:", true),
+        ("bash-3.2$ echo http:", true),
+        ("❯ reset the password:", true),
+    ];
+
+    #[test]
+    fn a_question_for_a_secret_ends_with_a_colon() {
+        for (before, want) in BEFORE {
+            assert_eq!(asks(before), *want, "{before:?}");
+        }
+        for (before, want) in [("a:", false), ("ab:", true), ("ab: * * ", true), ("ab:c", false), ("***", false)] {
+            assert_eq!(asks(before), want, "{before:?}");
+        }
+    }
+
+    #[test]
+    fn only_what_is_before_the_cursor_asks() {
+        let asks = |cols: u16, text: &str| {
+            let mut e = Emu::new(cols, 4);
+            e.feed(text.as_bytes());
+            e.asks()
+        };
+        for (before, want) in BEFORE {
+            assert_eq!(asks(80, &format!("first: \r\n{before}")), *want, "{before:?}");
+            // Wherever the line wraps.
+            for cols in 10..40 {
+                assert_eq!(asks(cols, before), *want, "{before:?} {cols}");
+            }
+        }
+        assert!(asks(80, "Password: \x1b[2mhidden\x1b[22m\x1b[11G"));
+        assert!(!asks(80, "Password: \r"));
+        // Another line, which the one before did not go on to.
+        assert!(!asks(80, "Password:\r\n"));
+        assert!(!asks(80, "Password:\r\n***"));
     }
 
     #[test]

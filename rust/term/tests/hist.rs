@@ -1,0 +1,361 @@
+#![cfg(unix)]
+//! The timeline (`hist/<key>.jsonl`) that a real `rapp-term run` keeps. The programs are `sh` scripts that report their status (OSC 7501).
+
+#[path = "common/pty.rs"]
+mod pty;
+
+use pty::{key_of, short_dir, socket_of, wait_dir, zsh_setup, zsh_window, Viewer, Window, WAIT};
+use rapp_term::by::By;
+use rapp_term::pty::saved::{self, Snapshot};
+use rapp_term::pty::{hist, local};
+use serde_json::{json, Value};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// Shell functions: `is <state>` reports it, and `take <bytes>` reads so many.
+const FNS: &str = "is() { printf '\\033]7501;state=%s\\007' \"$1\"; }; take() { head -c \"$1\" >/dev/null; }; ";
+
+fn sh(dir: &Path, script: &str) -> Window {
+    Window::start(dir, &["--name", "t", "--", "/bin/sh", "-c", &format!("{FNS}{script}")])
+}
+
+/// The timeline of `key` so far, without the programs in front: when those are seen is up to the probe.
+fn timeline(dir: &Path, key: &str) -> Vec<Value> {
+    let lines = hist::page(dir, key, 0).map(|(l, _)| l).unwrap_or_default();
+    lines.into_iter().filter(|l| l["t"] != "prog").collect()
+}
+
+/// The timeline once `ok` takes it.
+async fn wait_timeline(dir: &Path, key: &str, ok: impl Fn(&[Value]) -> bool) -> Vec<Value> {
+    let end = Instant::now() + WAIT;
+    loop {
+        let lines = timeline(dir, key);
+        if ok(&lines) {
+            return lines;
+        }
+        assert!(Instant::now() < end, "not the timeline that was waited for: {lines:#?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// What the lines are, each in a word; input with its source and text.
+fn short(lines: &[Value]) -> Vec<String> {
+    let word = |l: &Value| match l["t"].as_str().unwrap() {
+        "in" => format!("{} {}", l["src"].as_str().unwrap(), l["text"].as_str().unwrap_or("-")),
+        "stop" => l["state"].as_str().unwrap().into(),
+        "end" => format!("end {}", l["how"].as_str().unwrap()),
+        t => t.into(),
+    };
+    lines.iter().map(word).collect()
+}
+
+/// Sends `data` as one text.
+async fn say(v: &mut Viewer, data: &str, enter: bool) {
+    v.send(json!({"t":"text","pane":"%0","data":data,"enter":enter})).await;
+    v.until(|_, m| m["t"] == "pasted").await;
+}
+
+/// A viewer that has seen `text` on the screen. What the holder knows of the program's question is then up to date as well.
+async fn viewer(dir: &Path, text: &str) -> Viewer {
+    let mut v = Viewer::connect(dir, "t").await;
+    v.open().await;
+    v.wait_text(text, 1).await;
+    v
+}
+
+/// The files of `hist/` and `saved/` that have `word` in them.
+fn holding(dir: &Path, word: &str) -> Vec<String> {
+    let files = ["hist", "saved"].iter().flat_map(|d| std::fs::read_dir(dir.join(d)).unwrap());
+    files
+        .map(|e| e.unwrap().path())
+        .filter(|p| String::from_utf8_lossy(&std::fs::read(p).unwrap_or_default()).contains(word))
+        .map(|p| p.display().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn one_text_and_the_screen_it_led_to() {
+    let d = short_dir();
+    let script = "printf ready; read x; is working; i=1; while [ $i -le 50 ]; do echo \"row $i\"; i=$((i+1)); \
+                  [ $((i%10)) = 0 ] && sleep 0.1; done; echo the result; is done; sleep 60";
+    let _w = sh(d.path(), script);
+    let key = key_of(d.path(), "t").await;
+    let mut v = viewer(d.path(), "ready").await;
+    for (data, more) in [("修一下", true), ("中文程序名", true), ("的崩溃", false)] {
+        v.send(json!({"t":"text","pane":"%0","data":data,"enter":!more,"more":more})).await;
+    }
+    wait_timeline(d.path(), &key, |l| l.iter().any(|l| l["t"] == "stop")).await;
+    // Nothing comes later.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let lines = timeline(d.path(), &key);
+    assert_eq!(short(&lines), ["open", "text 修一下中文程序名的崩溃", "done"]);
+    let screen = lines[2]["text"].as_str().unwrap();
+    assert!(screen.ends_with("row 49\nrow 50\nthe result") && !screen.contains("row 1\n"), "{screen}");
+    assert_eq!((lines[2].get("cut"), lines[2]["seq"].as_u64()), (None, Some(2)));
+    let end = Instant::now() + WAIT;
+    while saved::read(d.path(), &key).and_then(|s| s.first).as_deref() != Some("修一下中文程序名的崩溃") {
+        assert!(Instant::now() < end, "the snapshot does not say what it was for");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_password_is_nowhere() {
+    let d = short_dir();
+    let script = "stty -echo; printf one; read x; printf two; read x; printf three; read x; printf four; read x; stty echo; printf five; read x; \
+                  printf six; sleep 60";
+    let mut w = sh(d.path(), script);
+    let key = key_of(d.path(), "t").await;
+    let mut v = viewer(d.path(), "one").await;
+    say(&mut v, "hunter2", true).await;
+    v.wait_text("two", 1).await;
+    w.type_in(b"hunter3\r");
+    v.wait_text("three", 1).await;
+    v.send(json!({"t":"type","pane":"%0","text":"hunter3\r"})).await;
+    v.wait_text("four", 1).await;
+    let (sock, token) = (socket_of(d.path(), w.pid()), local::token(d.path()).unwrap());
+    local::reply(&sock, &token, &json!({"text":"hunter2","enter":true})).await.unwrap();
+    v.wait_text("five", 1).await;
+    say(&mut v, "shown", true).await;
+    v.wait_text("six", 1).await;
+    let lines = wait_timeline(d.path(), &key, |l| l.len() > 1).await;
+    assert_eq!(short(&lines), ["open", "text shown"]);
+    local::end(&sock, &token, None).await.unwrap();
+    w.wait_exit();
+    assert_eq!(holding(d.path(), "hunter"), [""; 0]);
+    assert_eq!(saved::read(d.path(), &key).unwrap().first.as_deref(), Some("shown"));
+}
+
+/// On the other side of `ssh`, and where the program shows stars, only the words before the cursor tell.
+#[tokio::test]
+async fn nor_is_one_that_only_the_prompt_tells() {
+    let d = short_dir();
+    let script = "stty -echo -icanon min 1; printf '[sudo] password for x: '; take 8; printf '\\r\\nPassword: ***'; take 8; \
+                  printf '\\r\\nuser@host $ '; take 7; printf '\\r\\n❯ '; take 7; printf '\\r\\nover'; sleep 60";
+    let mut w = sh(d.path(), script);
+    let key = key_of(d.path(), "t").await;
+    let mut v = viewer(d.path(), "password for x").await;
+    say(&mut v, "hunter4", true).await;
+    v.wait_text("Password: ***", 1).await;
+    say(&mut v, "hunter5", true).await;
+    v.wait_text("host $", 1).await;
+    say(&mut v, "plain1", true).await;
+    v.wait_text("❯", 1).await;
+    say(&mut v, "plain2", true).await;
+    v.wait_text("over", 1).await;
+    let lines = wait_timeline(d.path(), &key, |l| l.len() > 2).await;
+    assert_eq!(short(&lines), ["open", "text plain1", "text plain2"]);
+    w.close();
+    w.wait_exit();
+    assert_eq!(holding(d.path(), "hunter"), [""; 0]);
+}
+
+/// The program shows its input again before the last piece comes.
+#[tokio::test]
+async fn a_text_that_was_hidden_for_one_piece_is_left_out() {
+    let d = short_dir();
+    let script = format!("stty -echo; printf one; while [ ! -e {}/go ]; do sleep 0.05; done; stty echo; printf two; read x; printf three; read x; sleep 60", d.path().display());
+    let _w = sh(d.path(), &script);
+    let key = key_of(d.path(), "t").await;
+    let mut v = viewer(d.path(), "one").await;
+    v.send(json!({"t":"text","pane":"%0","data":"hunt","enter":false,"more":true})).await;
+    // Answered, so the piece before it was taken.
+    v.send(json!({"t":"keys","pane":"%0","keys":["NoSuchKey"]})).await;
+    v.until(|_, m| m["t"] == "error").await;
+    std::fs::write(d.path().join("go"), "").unwrap();
+    v.wait_text("two", 1).await;
+    say(&mut v, "er6", true).await;
+    v.wait_text("three", 1).await;
+    // That was about the one text.
+    say(&mut v, "shown", true).await;
+    let lines = wait_timeline(d.path(), &key, |l| l.len() > 1).await;
+    assert_eq!(short(&lines), ["open", "text shown"]);
+}
+
+#[tokio::test]
+async fn a_key_is_masked() {
+    let d = short_dir();
+    let _w = sh(d.path(), "printf ready; read x; is working; echo \"with $x\"; is blocked; sleep 60");
+    let key = key_of(d.path(), "t").await;
+    let mut v = viewer(d.path(), "ready").await;
+    say(&mut v, "用 sk-ant-REDACTED 试试", true).await;
+    let lines = wait_timeline(d.path(), &key, |l| l.len() > 2).await;
+    assert_eq!(short(&lines), ["open", "text 用 ‹密钥› 试试", "blocked"]);
+    assert!(lines[2]["text"].as_str().unwrap().ends_with("with 用 ‹密钥› 试试"), "{}", lines[2]);
+    assert_eq!(holding(d.path(), "sk-ant"), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_shell_at_its_prompt_says_the_command_itself() {
+    let Some((_d, term, home)) = zsh_setup() else { return };
+    let w = zsh_window(&term, home.path(), &["--name", "t"]);
+    let key = key_of(&term, "t").await;
+    w.wait_output("\x1b]133;A;rapp=1");
+    let mut v = viewer(&term, "%").await;
+    say(&mut v, "echo hi", true).await;
+    wait_timeline(&term, &key, |l| l.len() > 1).await;
+    v.wait_text("%", 2).await;
+    say(&mut v, "mysql -phunter2", true).await;
+    wait_timeline(&term, &key, |l| l.len() > 2).await;
+    // A program that asks: it is not the shell any more.
+    v.wait_text("%", 3).await;
+    say(&mut v, "cat", true).await;
+    wait_timeline(&term, &key, |l| l.len() > 3).await;
+    say(&mut v, "to cat", true).await;
+    let lines = wait_timeline(&term, &key, |l| l.len() > 4).await;
+    assert_eq!(short(&lines), ["open", "cmd echo hi", "cmd -", "cmd cat", "text to cat"]);
+    drop(w);
+    assert_eq!(holding(&term, "hunter"), [""; 0]);
+    assert_eq!(saved::read(&term, &key).unwrap().first.as_deref(), Some("echo hi"));
+}
+
+#[tokio::test]
+async fn replies_are_texts_or_keys() {
+    let d = short_dir();
+    let w = sh(d.path(), "printf ready; exec cat");
+    let key = key_of(d.path(), "t").await;
+    let mut v = viewer(d.path(), "ready").await;
+    let (sock, token) = (socket_of(d.path(), w.pid()), local::token(d.path()).unwrap());
+    local::reply(&sock, &token, &json!({"text":"one","enter":true,"keys":["x"]})).await.unwrap();
+    local::say(&sock, &token, &json!({"seq":null,"text":"two","enter":true})).await.unwrap();
+    local::reply(&sock, &token, &json!({"keys":["y"]})).await.unwrap();
+    // Only the first key since the program stopped, whoever pressed it.
+    local::say(&sock, &token, &json!({"seq":null,"enter":true})).await.unwrap();
+    v.send(json!({"t":"keys","pane":"%0","keys":["z"]})).await;
+    say(&mut v, "", true).await;
+    say(&mut v, "three", true).await;
+    let lines = wait_timeline(d.path(), &key, |l| l.len() > 4).await;
+    assert_eq!(short(&lines), ["open", "text one", "text two", "keys -", "text three"]);
+    let refused = local::reply(&sock, &token, &json!({"seq":7,"text":"no"})).await;
+    assert!(refused.is_err());
+    say(&mut v, "four", true).await;
+    let lines = wait_timeline(d.path(), &key, |l| l.len() > 5).await;
+    assert_eq!(short(&lines)[5], "text four");
+}
+
+#[tokio::test]
+async fn typing_in_the_window_is_told_after_each_stop() {
+    let d = short_dir();
+    let mut w = sh(d.path(), "printf one; read x; is working; is blocked; printf two; read x; is working; sleep 60");
+    let key = key_of(d.path(), "t").await;
+    w.wait_output("one");
+    // What the window says by itself is no typing.
+    w.type_in(b"\x1b[I");
+    w.wait_output("^[[I");
+    assert_eq!(short(&timeline(d.path(), &key)), ["open"]);
+    w.type_in(b"a");
+    w.type_in(b"b\r");
+    let lines = wait_timeline(d.path(), &key, |l| l.len() > 2).await;
+    assert_eq!(short(&lines), ["open", "keys -", "blocked"]);
+    w.type_in(b"c\r");
+    let lines = wait_timeline(d.path(), &key, |l| l.len() > 3).await;
+    assert_eq!(short(&lines), ["open", "keys -", "blocked", "keys -"]);
+    assert_eq!(saved::read(d.path(), &key).unwrap().first, None);
+}
+
+#[tokio::test]
+async fn a_restored_terminal_goes_on_with_its_timeline() {
+    let Some((_d, term, home)) = zsh_setup() else { return };
+    let k = "00000000000000a1";
+    let snap = Snapshot {
+        v: 1,
+        key: k.into(),
+        name: "t".into(),
+        shell: "/bin/zsh".into(),
+        cmd: Some("echo RAN".into()),
+        prog: Some("echo".into()),
+        started: 1,
+        saved: 2,
+        first: Some("from before".into()),
+        ..Default::default()
+    };
+    saved::write(&term, &snap).unwrap();
+    // It has no timeline yet, as it is of an older version.
+    let mut w = zsh_window(&term, home.path(), &["--restore", k]);
+    wait_dir(&term);
+    let _v = viewer(&term, "echo RAN").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(short(&timeline(&term, k)), ["resume"], "what was typed for the user is not from the user");
+    w.type_in(b"\r");
+    let lines = wait_timeline(&term, k, |l| l.len() > 2).await;
+    assert_eq!(short(&lines), ["resume", "keys -", "cmd echo RAN"]);
+    w.close();
+    w.wait_exit();
+    assert_eq!(saved::read(&term, k).unwrap().first.as_deref(), Some("from before"));
+    let _w = zsh_window(&term, home.path(), &["--restore", k]);
+    let lines = wait_timeline(&term, k, |l| l.len() > 4).await;
+    assert_eq!(short(&lines)[3..], ["end signal", "resume"]);
+}
+
+#[tokio::test]
+async fn the_last_stop_is_kept_though_the_program_exits_at_once() {
+    let d = short_dir();
+    let mut w = sh(d.path(), "printf ready; read x; is working; echo last words; is done; exit 0");
+    let key = key_of(d.path(), "t").await;
+    let mut v = viewer(d.path(), "ready").await;
+    say(&mut v, "go", true).await;
+    assert_eq!(w.wait_exit(), 0);
+    let lines = timeline(d.path(), &key);
+    assert_eq!(short(&lines), ["open", "text go", "done", "end exited"]);
+    assert!(lines[2]["text"].as_str().unwrap().ends_with("last words"), "{}", lines[2]);
+}
+
+/// What the program does on its way out is not what it stopped with.
+#[tokio::test]
+async fn a_terminal_that_is_ended_has_the_screen_from_before() {
+    let d = short_dir();
+    let mut w = sh(d.path(), "trap 'printf \"\\033[2J\"; is done; sleep 0.5; exit 0' HUP; echo my question; is blocked; while :; do sleep 0.1; done");
+    let key = key_of(d.path(), "t").await;
+    viewer(d.path(), "my question").await;
+    let by = By { dev: "d1".into(), term: "term:pty:00000000000000c0".into(), name: "boss".into() };
+    local::end(&socket_of(d.path(), w.pid()), &local::token(d.path()).unwrap(), Some(&by)).await.unwrap();
+    w.wait_exit();
+    w.wait_output("state=done");
+    let lines = timeline(d.path(), &key);
+    assert_eq!(short(&lines), ["open", "blocked", "end ended"]);
+    assert_eq!((&lines[1]["text"], &lines[2]["by"]), (&json!("my question"), &serde_json::to_value(&by).unwrap()));
+}
+
+/// The files it may write are limited to a few KB: the timeline fails once it is as long, the snapshot is shorter.
+#[tokio::test]
+async fn a_timeline_that_cannot_be_written_any_more_holds_up_nothing() {
+    let d = short_dir();
+    let limited = ["/bin/sh", "-c", "trap '' XFSZ; ulimit -f 8; exec \"$0\" \"$@\""];
+    let mut w = Window::start_through(&limited, d.path(), &["--name", "t", "--", "/bin/cat"], &[], &[]);
+    let key = key_of(d.path(), "t").await;
+    let mut v = Viewer::connect(d.path(), "t").await;
+    v.open().await;
+    for i in 0..20 {
+        say(&mut v, &format!("{}n{i}", "x ".repeat(400)), true).await;
+        // Once as it is typed, once from cat.
+        w.wait_output(&format!("n{i}\r\n"));
+    }
+    let size = || std::fs::metadata(hist::path(d.path(), &key)).unwrap().len();
+    let full = size();
+    assert!((1000..=8192).contains(&full), "{full}");
+    w.type_in(b"still here\r");
+    w.wait_output("still here\r\nstill here");
+    let t = Instant::now();
+    w.type_in(b"\x04");
+    assert_eq!(w.wait_exit(), 0);
+    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    assert!(size() <= 8192);
+    assert_eq!(saved::read(d.path(), &key).unwrap().end.unwrap().how, "exited");
+}
+
+/// No key could be claimed, so there is no timeline that is this terminal's.
+#[tokio::test]
+async fn without_a_timeline_of_its_own_none_is_made() {
+    let d = short_dir();
+    let hist_dir = d.path().join("hist");
+    std::fs::write(&hist_dir, "").unwrap();
+    let mut w = sh(d.path(), "printf ready; exec cat");
+    let mut v = viewer(d.path(), "ready").await;
+    std::fs::remove_file(&hist_dir).unwrap();
+    std::fs::create_dir(&hist_dir).unwrap();
+    say(&mut v, "hello", true).await;
+    v.wait_text("hello", 2).await;
+    w.type_in(b"\x04");
+    w.wait_exit();
+    assert_eq!(std::fs::read_dir(&hist_dir).unwrap().count(), 0);
+}

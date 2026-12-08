@@ -414,8 +414,13 @@ async fn the_trace_has_three_lines_and_no_words() {
     };
     assert_eq!((&ended["how"], &ended["by"]), (&json!("ended"), &json!({"dev": ID, "term": a, "name": "a"})));
     r.svc.stop();
-    // Nothing else has any of it.
-    std::fs::remove_file(&saved).unwrap();
+    // So has its timeline, with what was sent to it and what it showed. Nothing else has any of it.
+    let timeline = r.home().join("term/hist").join(format!("{}.jsonl", w.strip_prefix("term:pty:").unwrap()));
+    let text = std::fs::read_to_string(&timeline).unwrap();
+    assert!(text.contains("zqanswer") && text.contains("zqshown"), "{text}");
+    for file in [&saved, &timeline] {
+        std::fs::remove_file(file).unwrap();
+    }
     let mut found = Vec::new();
     for dir in ["l", "devices"] {
         with_words(&r.root.join(dir), &["zqrun", "zqsaid", "zqanswer", "zqshown", "ask.sh"], &mut found);
