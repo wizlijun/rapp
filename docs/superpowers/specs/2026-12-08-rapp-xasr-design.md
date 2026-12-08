@@ -7,9 +7,9 @@
 - macOS（Apple 芯片）、iOS、安卓：微信引擎去掉，不留开关，换成 X-ASR。没有模型时用系统识别。Intel Mac 没有可用的 ONNX Runtime 预编译库，只用系统识别。
 - **按住说话不触发下载。** 只有设置 →「语音识别」→「下载」会下载；先弹框写明大小、来源、许可。手机界面没有「全局设置」，同一行放在「设置」里。
 - 模型就绪后有「删除」，删了回到系统识别。系统识别带热词，专有名词更准（30 条里 17 条对，X-ASR 是 5 条），所以要留回头路。
-- 下载断了从断点接着下。iPhone 和安卓不走蜂窝或计费网络。
+- 下载断了从断点接着下；Mac、iPhone 的断点只在内存里，退出 app 就从头下。iPhone 和安卓不走蜂窝或计费网络。
 - 启动时删掉旧的微信模型（`local/wx-asr` 及 `.part`、`.tmp`）。
-- App Store 版也带引擎，同样不带模型。`store_check`、`apk_no_model_check` 见到 `.onnx`、`.ort`、`.xnet` 就停。
+- App Store 版也带引擎，同样不带模型。隐私清单加了「磁盘空间」（下载前查剩余空间，E174.1）。`store_check`、`apk_no_model_check` 见到 `.onnx`、`.ort`、`.xnet` 就停。
 - Windows 仍是微信模型（`rust/speech-wx`、`rust/speech-linux/src/win`），这次没动。Linux 仍是 Whisper。
 
 ## 模型
@@ -20,6 +20,7 @@
 - 特征、流式状态、贪心解码自己写，对照 sherpa-onnx / icefall 的参考实现；推理用 ONNX Runtime 1.31（MIT）。
 - ONNX Runtime 用 `ort` crate 带的预编译静态库。**它由 pyke 编译，不是微软官方的包**；构建时下载，按 crate 里写的 sha256 核对。
 - 下载后在本机把模型转成 ORT 格式，用 mmap 打开、关掉 prepack：编码器占用从约 309 MB 降到约 88 MB。
+- iOS 不再用 `-force_load` 链 hub 的库：ONNX Runtime 的归档里有重复的目标文件，全拉进来会撞；四个 C 函数用 `-u` 当根。
 - 安卓的 C++ 运行库静态链接（`CXXSTDLIB=c++_static`）；`build-android.sh` 核对 `.so` 不依赖 APK 里没有的库。
 
 ## 量到的（这台 Mac，30 条录音，机器有别的负载）
