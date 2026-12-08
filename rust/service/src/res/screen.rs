@@ -8,7 +8,7 @@ use crate::state::State;
 use rapp_conn::res::fetch::MAX_SEEN;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::{is_separator, Component, Path, PathBuf, Prefix};
+use std::path::{is_separator, Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::{timeout_at, Instant};
@@ -91,20 +91,30 @@ fn by_a_server(path: &Path) -> bool {
         })
 }
 
+/// Whether `path` is a `\\server\…`, `\\.\…` or `\\?\…` of Windows, by its text: even asking whether it is there logs in to a
+/// server that anything on the screen can name.
+fn on_a_share(path: &str, windows: bool) -> bool {
+    windows && path.chars().take_while(|c| matches!(c, '/' | '\\')).count() >= 2
+}
+
 /// The absolute path that `written` means to a program in `cwd`; None for a relative one when that is not known, and for one
 /// on a server.
 pub(super) fn resolve(written: &str, cwd: Option<&Path>, home: &Path) -> Option<PathBuf> {
-    let path = Path::new(written);
-    // Windows `\\server\…`: even asking whether it is there logs in to a server that anything on the screen can name.
-    if matches!(path.components().next(), Some(Component::Prefix(p)) if !matches!(p.kind(), Prefix::Disk(_))) {
+    resolve_on(written, cwd, home, cfg!(windows))
+}
+
+fn resolve_on(written: &str, cwd: Option<&Path>, home: &Path, windows: bool) -> Option<PathBuf> {
+    if on_a_share(written, windows) {
         return None;
     }
+    let path = Path::new(written);
     let path = match written.strip_prefix('~').filter(|rest| rest.starts_with(is_separator)) {
         Some(rest) => home.join(rest.trim_start_matches(is_separator)),
         None if path.is_absolute() => path.to_path_buf(),
         None => cwd?.join(path),
     };
-    Some(path).filter(|p| p.is_absolute() && !by_a_server(p))
+    // Where `cwd` or `home` is on a share, so is what is joined to it.
+    Some(path).filter(|p| p.is_absolute() && !on_a_share(&p.to_string_lossy(), windows) && !by_a_server(p))
 }
 
 #[cfg(test)]
@@ -150,10 +160,43 @@ mod tests {
             }
             assert_eq!(at("net/h/a.md", "/w/d"), Some("/w/d/net/h/a.md".into()));
         }
-        #[cfg(windows)]
-        for far in [r"\\server\share\a.md", r"/\server\share\a.md", r"\\.\pipe\a.md", r"\\?\UNC\server\share\a.md"] {
-            assert_eq!(resolve(far, Some(&cwd), &home), None, "{far}");
+    }
+
+    #[test]
+    fn a_share_of_windows_is_not_asked_for() {
+        let root = if cfg!(windows) { "C:/" } else { "/" };
+        let at = |p: &str| PathBuf::from(format!("{root}{p}"));
+        let (cwd, home) = (at("w/d"), at("home/u"));
+        for (written, far) in [
+            (r"\\server\share\a.md", true),
+            ("//server/share/a.md", true),
+            (r"/\server\share\a.md", true),
+            (r"\/server/share/a.md", true),
+            (r"\\.\pipe\a.md", true),
+            (r"\\?\UNC\server\share\a.md", true),
+            (r"\\?\C:\a.md", true),
+            (r"C:\a\b.md", false),
+            ("C:/a", false),
+            (r"C:\\a\b.md", false),
+            (r"\a.md", false),
+            ("/a.md", false),
+            (r"d\\a.md", false),
+            ("d//a.md", false),
+            ("", false),
+        ] {
+            assert_eq!((on_a_share(written, true), on_a_share(written, false)), (far, false), "{written}");
+            if far {
+                assert_eq!(resolve_on(written, Some(&cwd), &home, true), None, "{written}");
+            }
         }
+        // A shell in a share, and a home on one. Elsewhere two slashes are one.
+        let share = Path::new("//server/share");
+        for (written, cwd, home) in [("d/a.md", share, home.as_path()), ("./a.md", share, &home), ("~/a.md", &cwd, share)] {
+            assert_eq!(resolve_on(written, Some(cwd), home, true), None, "{written}");
+            assert!(resolve_on(written, Some(cwd), home, false).is_some_and(|p| p.starts_with(share)), "{written}");
+        }
+        let abs = at("x/a.md");
+        assert_eq!(resolve_on(abs.to_str().unwrap(), Some(share), &home, true), Some(abs));
     }
 
     #[test]

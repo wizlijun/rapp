@@ -376,7 +376,7 @@ void main() {
         'inetloc fileloc action prefpane mobileconfig '
         'pl iso sparseimage sparsebundle afploc ftploc vncloc jnlp webarchive application appref-ms msix msixbundle appx '
         'appxbundle appinstaller msp sct wsc scf settingcontent-ms library-ms search-ms diagcab rdp xll pyc osascript ipa '
-        'xpi crx vsix';
+        'xpi crx vsix img cdr vhd vhdx';
     for (final e in all.split(' ')) {
       for (final os in ['macos', 'linux', 'windows', 'ios', 'android']) {
         expect(runnable('/w/a.$e', os), isTrue, reason: '$e on $os');
