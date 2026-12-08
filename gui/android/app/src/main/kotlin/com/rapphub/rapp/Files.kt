@@ -367,6 +367,14 @@ object Files {
         }
     }
 
+    /** The share sheet for [file]. */
+    fun shareIntent(ctx: Context, file: File): Intent {
+        val send = Intent(Intent.ACTION_SEND).setType(mime(file))
+            .putExtra(Intent.EXTRA_STREAM, uriFor(ctx, file.absolutePath))
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        return Intent.createChooser(send, null).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
     /** Called from AndroidHost.handle; false: not one of ours. */
     fun handle(ctx: Context, start: (Intent) -> Unit, call: MethodCall, result: MethodChannel.Result): Boolean {
         when (call.method) {
@@ -375,12 +383,7 @@ object Files {
                 if (f.isDirectory && !shareableDir(File(ctx.filesDir, "rapp"), f)) {
                     throw IllegalArgumentException("not a shareable folder")
                 }
-                val file = if (f.isDirectory) zip(ctx, f) else f
-                val uri = uriFor(ctx, file.absolutePath)
-                val send = Intent(Intent.ACTION_SEND).setType(mime(file))
-                    .putExtra(Intent.EXTRA_STREAM, uri)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                val chooser = Intent.createChooser(send, null).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val chooser = shareIntent(ctx, if (f.isDirectory) zip(ctx, f) else f)
                 main.post { finish(result) { start(chooser) } }
             }
             "openFile" -> run(call, result) { path ->

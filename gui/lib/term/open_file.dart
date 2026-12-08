@@ -96,20 +96,30 @@ String _staleWords(GotFile f) {
   return '${_words(f.why)}，${ms == null ? '这是以前取的' : gotWords(DateTime.fromMillisecondsSinceEpoch(ms))}';
 }
 
-/// Shows the copy [f] on this phone or tablet: Markdown, a picture or text with [view], anything else by the system. What
-/// could run is only shared.
+/// Shows the copy [f] on this phone or tablet: Markdown, a picture or text with [view], a web page in the app, anything else
+/// by the system. What could run is only shared.
 Future<void> showCopy(ViewFile f, {required Future<void> Function(ViewFile f) view, String? os}) async {
   if (runnable(f.path, os ?? Platform.operatingSystem)) return mobileChannel.share(f.path);
   switch (viewKindOf(f.path, FileStat.statSync(f.path).size)) {
     case ViewKind.markdown || ViewKind.image || ViewKind.text:
       await view(f);
-    case ViewKind.html || ViewKind.system:
+    case ViewKind.html:
       try {
-        await mobileChannel.openFile(f.path);
-      } on PlatformException catch (e) {
-        if (e.code != 'no_app') rethrow;
-        await mobileChannel.share(f.path);
+        await mobileChannel.openHtml(f.path);
+      } on PlatformException {
+        await _openBySystem(f.path);
       }
+    case ViewKind.system:
+      await _openBySystem(f.path);
+  }
+}
+
+Future<void> _openBySystem(String path) async {
+  try {
+    await mobileChannel.openFile(path);
+  } on PlatformException catch (e) {
+    if (e.code != 'no_app') rethrow;
+    await mobileChannel.share(path);
   }
 }
 

@@ -37,6 +37,61 @@ class RunnerTests: XCTestCase {
 
 }
 
+class WebPreviewTests: XCTestCase {
+
+  private var root: URL!
+  private var dir: URL { root.appendingPathComponent("w") }
+
+  /// `w` is the page's directory, with a link that stays in it and two that lead out.
+  override func setUpWithError() throws {
+    let fm = FileManager.default
+    root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    for dir in ["w/图 1", "w2"] {
+      try fm.createDirectory(at: root.appendingPathComponent(dir), withIntermediateDirectories: true)
+    }
+    for file in ["w/a.html", "w/图 1/b[1].png", "w2/a.html", "key"] {
+      try Data("x".utf8).write(to: root.appendingPathComponent(file))
+    }
+    for (link, to) in [("in", "图 1/b[1].png"), ("out", "../key"), ("up", "..")] {
+      try fm.createSymbolicLink(atPath: root.appendingPathComponent("w/" + link).path, withDestinationPath: to)
+    }
+  }
+
+  override func tearDown() { try? FileManager.default.removeItem(at: root) }
+
+  func testAPageReadsOnlyFilesOfItsOwnDirectory() throws {
+    func allowed(_ text: String) throws -> Bool { WebPreview.allowed(try XCTUnwrap(URL(string: text), text), in: dir) }
+    let at = root.absoluteString + "/w/"
+    for rest in ["a.html", "a.html?x=1#y", "%E5%9B%BE%201/b%5B1%5D.png", "in", "%E5%9B%BE%201/../a.html", "../w/a.html"] {
+      XCTAssertTrue(try allowed(at + rest), rest)
+    }
+    for rest in ["../key", "%2e%2e/key", "..%2Fkey", "../w2/a.html", "out", "up/key", "up/w2/a.html", "", "%E5%9B%BE%201", "none.png"] {
+      XCTAssertFalse(try allowed(at + rest), rest)
+    }
+    for url in ["https://a.cn/b.js", "http://a.cn/b.png", "HTTPS://a.cn", "data:text/plain,x", "blob:null/1-2"] {
+      XCTAssertTrue(try allowed(url), url)
+    }
+    for url in ["file:///etc/hosts", "ftp://a.cn/b", "rapp://x", "javascript:1", "about:blank", "tel:1", "a.html"] {
+      XCTAssertFalse(try allowed(url), url)
+    }
+  }
+
+  /// A hardware key goes up the responders: past the session's controller, but to the end, or it is not typed into a form.
+  func testKeysGoPastTheSessionBelow() throws {
+    let session = try XCTUnwrap(RappViewController.current)
+    let preview = WebPreview(dir.appendingPathComponent("a.html"))
+    let up = expectation(description: "up")
+    session.present(preview, animated: false) { up.fulfill() }
+    wait(for: [up], timeout: 10)
+    let above = Array(sequence(first: preview as UIResponder, next: \.next))
+    XCTAssertFalse(above.contains(session))
+    XCTAssertTrue(above.contains(UIApplication.shared))
+    let gone = expectation(description: "gone")
+    session.dismiss(animated: false) { gone.fulfill() }
+    wait(for: [gone], timeout: 10)
+  }
+}
+
 class AttachPickerTests: XCTestCase {
 
   private var root: URL!

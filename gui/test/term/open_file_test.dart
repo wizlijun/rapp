@@ -661,16 +661,17 @@ void main() {
     const channel = MethodChannel('rapp/android');
     final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     late List<(String, String)> calls;
-    late bool app;
+    late bool app, page;
 
     setUp(() {
       caps = PlatformCaps.forOs('android');
       mobileChannel = AndroidChannel(channel);
       calls = [];
-      app = true;
+      app = page = true;
       m.setMockMethodCallHandler(channel, (c) async {
         calls.add((c.method, '${(c.arguments as Map)['path']}'));
         if (c.method == 'openFile' && !app) throw PlatformException(code: 'no_app');
+        if (c.method == 'openHtml' && !page) throw PlatformException(code: 'failed');
         return null;
       });
       o = make(os: 'android');
@@ -688,16 +689,30 @@ void main() {
     }
 
     test('opens with an app, and shares when there is none', () async {
-      for (final name in ['a.pdf', 'a.html']) {
+      await get('a.pdf');
+      expect(calls, [('openFile', '/c/a.pdf')]);
+      calls.clear();
+      app = false;
+      await get('a.pdf');
+      expect(calls, [('openFile', '/c/a.pdf'), ('share', '/c/a.pdf')]);
+      expect([...opened, ...viewed], isEmpty);
+      expect(o.note.value, isNull);
+    });
+
+    test('a web page opens in the app, and as any other file when it cannot', () async {
+      for (final name in ['a.html', 'b.HTM']) {
         calls.clear();
-        app = true;
         await get(name);
-        expect(calls, [('openFile', '/c/$name')]);
-        calls.clear();
-        app = false;
-        await get(name);
-        expect(calls, [('openFile', '/c/$name'), ('share', '/c/$name')]);
+        expect(calls, [('openHtml', '/c/$name')]);
       }
+      page = false;
+      calls.clear();
+      await get('a.html');
+      expect(calls, [('openHtml', '/c/a.html'), ('openFile', '/c/a.html')]);
+      app = false;
+      calls.clear();
+      await get('a.html');
+      expect(calls, [('openHtml', '/c/a.html'), ('openFile', '/c/a.html'), ('share', '/c/a.html')]);
       expect([...opened, ...viewed], isEmpty);
       expect(o.note.value, isNull);
     });

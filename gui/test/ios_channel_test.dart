@@ -71,8 +71,13 @@ void main() {
     addTearDown(() => m.setMockMethodCallHandler(channel, null));
     final ios = IosChannel(channel);
     await ios.openFile('/s/rapp/files/from/1/w/a.md');
+    await ios.openHtml('/s/rapp/files/from/1/w/a.html');
     await ios.share('/s/rapp/files/from/1/w/a.sh');
-    expect(calls, [('openFile', '/s/rapp/files/from/1/w/a.md'), ('share', '/s/rapp/files/from/1/w/a.sh')]);
+    expect(calls, [
+      ('openFile', '/s/rapp/files/from/1/w/a.md'),
+      ('openHtml', '/s/rapp/files/from/1/w/a.html'),
+      ('share', '/s/rapp/files/from/1/w/a.sh'),
+    ]);
   });
 
   test('idiom: pad or phone from the channel, empty when it says nothing', () async {
