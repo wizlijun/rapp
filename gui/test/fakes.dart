@@ -75,6 +75,15 @@ class FakeEditor implements ComposerEditor {
     }
   }
 
+  @override
+  void removeMark(int mark) {
+    final at = value.indexOf(String.fromCharCode(mark));
+    if (at < 0) return;
+    undoTo = value;
+    value = value.replaceRange(at, at + 1, '');
+    if (caret case final c? when c > at) caret = c - 1;
+  }
+
   /// [value] with each labelled mark shown as `[label]`.
   String get shown => String.fromCharCodes(value.codeUnits.expand((u) {
         final l = labels[u];
@@ -215,6 +224,8 @@ class FakeSessionPort extends SessionPort {
 
 /// A terminal port that never touches the network: records calls, and the test sets the model and panes.
 class FakeTermSessionPort extends TermSessionPort {
+  FakeTermSessionPort({super.source, super.pasted});
+
   final calls = <(String, Map<String, Object?>)>[];
   final models = <Object, TermModel>{};
   final paneLists = <Object, List<TermPane>>{};
@@ -267,8 +278,13 @@ class FakeTermSessionPort extends TermSessionPort {
   /// What [paste] answers (null: it went in).
   String? pasteReply;
 
+  /// The pane in view; null: it is not told.
+  String? inView;
   @override
-  void sendKeys(Object sid, List<String> keys) => calls.add(('keys', {'sid': sid, 'keys': keys}));
+  String? paneInView(Object sid) => inView;
+
+  @override
+  void sendKeys(Object sid, List<String> keys, {String? pane}) => calls.add(('keys', {'sid': sid, 'keys': keys}));
   @override
   void type(Object sid, String text) => calls.add(('type', {'sid': sid, 'text': text}));
   @override
@@ -278,8 +294,8 @@ class FakeTermSessionPort extends TermSessionPort {
   Completer<String?>? pasteWait;
 
   @override
-  Future<String?> paste(Object sid, String data, {bool enter = false}) async {
-    calls.add(('paste', {'sid': sid, 'data': data, 'enter': enter}));
+  Future<String?> paste(Object sid, String data, {bool enter = false, String? pane}) async {
+    calls.add(('paste', {'sid': sid, 'data': data, 'enter': enter, 'pane': ?pane}));
     final w = pasteWait;
     return w == null ? pasteReply : w.future;
   }

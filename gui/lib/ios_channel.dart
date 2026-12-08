@@ -4,7 +4,10 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import 'embed/session_copy.dart';
 import 'mobile_channel.dart';
+import 'term/attach_channel.dart';
+import 'term/attach_source.dart';
 
 /// The app's folders: `support` is Application Support (not backed up), `documents` is what the Files app shows.
 class IosPaths implements MobilePaths {
@@ -69,6 +72,20 @@ class IosChannel with SystemUiScope implements MobileChannel {
   Future<void> openFile(String path) => _channel.invokeMethod<void>('openFile', {'path': path});
   @override
   Future<void> openUrl(String url) => _channel.invokeMethod<void>('openUrl', {'url': url});
+
+  @override
+  Future<List<String>> pickAttachments(AttachKind kind) => askAttachments(_channel, kind);
+
+  @override
+  Future<bool> hasCamera() async => await _channel.invokeMethod<bool>('hasCamera') ?? false;
+
+  @override
+  Future<SessionCopy?> readClipboardCopy() async {
+    final m = await _channel.invokeMethod<Object?>('clipboard');
+    if (m is Map && m['kind'] == 'files') gotFiles(m['files'], m); // throws when there were more
+    // An image comes with the text beside it.
+    return readForTerminal(() async => SessionCopy.fromMap(m), () async => m is Map ? m['text'] as String? : null);
+  }
 
   /// Whether a hardware keyboard is attached now.
   @override

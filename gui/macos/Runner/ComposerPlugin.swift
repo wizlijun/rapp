@@ -17,7 +17,10 @@ final class ComposerPlugin: NSObject, FlutterPlatformViewFactory {
     let view = RappComposerView(frame: .zero)
     let editorId = (args as? [String: Any])?["editorId"] as? Int64 ?? viewId
     let channel = FlutterMethodChannel(name: "rapp/composer/editor-\(editorId)", binaryMessenger: messenger)
-    if let style = args as? [String: Any] { view.configure(style) }
+    if let style = args as? [String: Any] {
+      view.configure(style)
+      if style["passFiles"] as? Bool == true { view.fileDrop = AttachPlugin.drops }
+    }
     // Retain the editor through the final read on detach, even after AppKitView leaves the tree.
     channel.setMethodCallHandler { call, result in
       if call.method == "dispose" {
@@ -36,7 +39,7 @@ final class ComposerPlugin: NSObject, FlutterPlatformViewFactory {
         }
         view.setChips(labels)
         result(nil)
-      } else if ["focus", "unfocus", "set", "insert", "replaceAll", "read", "take"].contains(call.method) {
+      } else if ["focus", "unfocus", "set", "insert", "replaceAll", "removeMark", "read", "take"].contains(call.method) {
         view.perform(call.method, text: call.arguments as? String, reply: result)
       } else {
         result(FlutterMethodNotImplemented)

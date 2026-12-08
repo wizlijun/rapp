@@ -128,6 +128,65 @@ void main() {
         t.emit({'event': 'error', 'error': 'broken off', 'req': req});
         await expectLater(g.done, throwsA(isA<FileError>()));
       });
+
+      Matcher failsWith(String why) => throwsA(isA<FileError>().having((e) => e.why, 'why', why));
+
+      test('puts one into a session, telling how far it is', () async {
+        final far = <(int, int)>[];
+        var heard = 0;
+        final p = files.put('111', 'term:pty:a', '/tmp/a.png', onProgress: (sent, size) => far.add((sent, size)));
+        final q = files.put('111', 'term:pty:a', '/tmp/a.png', again: true);
+        final [first, second] = t.sent.sublist(t.sent.length - 2);
+        expect(first, {'cmd': 'res_put', 'id': '111', 'term': 'term:pty:a', 'file': '/tmp/a.png', 'tag': isA<String>(), 'req': anything});
+        expect(second, {...first, 'again': true, 'tag': isA<String>(), 'req': anything});
+        expect(second['tag'], isNot(first['tag']));
+        await pumpEventQueue();
+        hub.addListener(() => heard++);
+        t.emit({'event': 'res_put_progress', 'tag': first['tag'], 'sent': 5, 'size': 10});
+        t.emit({'event': 'res_put_progress', 'tag': second['tag'], 'sent': 7, 'size': 10});
+        t.emit({'event': 'res_put_progress', 'tag': 'another', 'sent': 8, 'size': 10});
+        await pumpEventQueue();
+        expect(far, [(5, 10)]);
+        expect(heard, 0, reason: 'nothing the app shows of the hub changed');
+        t.emit({'event': 'res_put', 'id': '111', 'tag': second['tag'], 'path': '/far/b.png', 'addr': 'x', 'req': second['req']});
+        t.emit({'event': 'res_put', 'id': '111', 'tag': first['tag'], 'path': '/far/a.png', 'addr': 'x', 'req': first['req']});
+        expect([await p.done, await q.done], ['/far/a.png', '/far/b.png']);
+      });
+
+      test('a put that fails says why; stop names its tag', () async {
+        var p = files.put('111', 't', '/a');
+        answer({'event': 'error', 'error': 'no space'});
+        await expectLater(p.done, failsWith('no space'));
+        p = files.put('111', 't', '/a');
+        final sent = t.sent.last;
+        p.stop();
+        expect(t.sent.last, {'cmd': 'res_stop', 'tag': sent['tag']});
+        t.emit({'event': 'error', 'error': 'broken off', 'req': sent['req']});
+        await expectLater(p.done, failsWith('broken off'));
+        final n = t.sent.length;
+        p.stop();
+        expect(t.sent.length, n, reason: 'it is over');
+        expect(hub.lastError, isNull);
+      });
+
+      test('the hub is gone: a put may have landed unless bytes were missing', () async {
+        final none = files.put('111', 't', '/a');
+        final all = files.put('111', 't', '/b');
+        final allTag = t.sent.last['tag'];
+        final part = files.put('111', 't', '/c');
+        final partTag = t.sent.last['tag'];
+        t.emit({'event': 'res_put_progress', 'tag': allTag, 'sent': 10, 'size': 10});
+        t.emit({'event': 'res_put_progress', 'tag': partTag, 'sent': 9, 'size': 10});
+        final ends = [
+          expectLater(none.done, failsWith('no answer')),
+          expectLater(all.done, failsWith('no answer')),
+          expectLater(part.done, failsWith('broken off')),
+        ];
+        await pumpEventQueue();
+        await t.die();
+        await Future.wait(ends);
+        await expectLater(files.put('111', 't', '/a').done, failsWith('rapp-hub is not running'));
+      });
     });
 
     test('restart moves to a new transport and drops the old one', () async {

@@ -501,6 +501,12 @@ impl Hub {
         Hub::start_full(home, bins, Some(every), Default::default(), log, Some(home.join("logs")), None, true, false)
     }
 
+    /// Both `start_quiet_with_presence` and `start_owning`, as on Android, with no presence probe.
+    pub fn start_quiet_owning(home: &Path, bins: &Path) -> Hub {
+        let log = rapp_net::log::Log::file(&home.join("logs"), "hub.log");
+        Hub::start_full(home, bins, None, Default::default(), log, Some(home.join("logs")), None, true, true)
+    }
+
     /// The hub of an app with no service (iOS, Android): it owns `service.json`'s relay and key, and
     /// registers this device's id with the relay.
     pub fn start_owning(home: &Path, bins: &Path) -> Hub {

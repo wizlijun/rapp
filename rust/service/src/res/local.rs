@@ -307,7 +307,7 @@ pub(super) fn open_file(path: &Path) -> Result<(File, Metadata), &'static str> {
 
 /// The size of the regular file still at `path` (canonical when it was listed). One that a link has taken the place of
 /// is gone: nothing is told about where the link leads.
-fn size_of(path: &Path) -> Option<u64> {
+pub(super) fn size_of(path: &Path) -> Option<u64> {
     let m = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
     (std::fs::canonicalize(path).ok()? == path).then_some(m.len())
 }

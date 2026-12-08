@@ -69,6 +69,19 @@ class _GatedFailEditor extends FakeEditor {
   }
 }
 
+/// Counts its reads; each gives the text as it was asked for, once [gate] opens.
+class _GatedReadEditor extends FakeEditor {
+  int reads = 0;
+  Completer<void>? gate;
+  @override
+  Future<String> read() async {
+    reads++;
+    final t = value;
+    await gate?.future;
+    return t;
+  }
+}
+
 class _LetterEditor extends FakeEditor implements LetterEditor {
   final typed = <String>[];
   @override
@@ -492,6 +505,713 @@ void main() {
     expect(fresh.retry(fresh.failed.first), [
       {'text': 'xw'},
     ]);
+  });
+
+  group('holdsAttachments (a terminal)', () {
+    const image = BlockChip(1, 'a.png', kind: 'image', path: '/p/a.png');
+
+    test('from the moment one is put in, with an editor or without', () async {
+      expect(m.holdsAttachments, isFalse);
+      m.apply(const PasteResult(text: 'x', blocks: [BlockChip(2, 't', kind: 'text', text: 'long')]));
+      expect(m.holdsAttachments, isFalse, reason: 'a long pasted text is none');
+      m.apply(const PasteResult(blocks: [image]));
+      expect(m.holdsAttachments, isTrue, reason: 'before the next copy of the text');
+      await m.readDraft();
+      expect(m.holdsAttachments, isTrue);
+      await m.detach(ed);
+      expect(m.holdsAttachments, isTrue);
+      m.setDraft('');
+      m.apply(const PasteResult(blocks: [image]));
+      expect(m.holdsAttachments, isTrue);
+    });
+
+    test('not one deleted from the text, until an undo brings it back', () async {
+      m.apply(const PasteResult(blocks: [image]));
+      final mark = ed.value;
+      ed.value = 'x';
+      await m.readDraft(); // as the copy 1 s after the last change
+      expect((m.holdsAttachments, m.blocks.length), (false, 1));
+      ed.value = 'x$mark';
+      await m.readDraft();
+      expect(m.holdsAttachments, isTrue);
+    });
+
+    test('not one on its way or in a row that did not go, until that is put back', () async {
+      m.apply(const PasteResult(blocks: [image]));
+      await m.submit();
+      expect(m.holdsAttachments, isFalse);
+      m.done(0, 'boom');
+      expect(m.holdsAttachments, isFalse);
+      m.putBack(m.failed.single);
+      expect(m.holdsAttachments, isTrue);
+    });
+
+    test('not one that waits behind a record ↑ shows', () async {
+      m.recall = () => ['sent before'];
+      m.apply(const PasteResult(blocks: [image]));
+      m.arrow(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(m.holdsAttachments, isFalse);
+      m.arrow(false);
+      await Future<void>.delayed(Duration.zero);
+      expect(m.holdsAttachments, isTrue);
+    });
+  });
+
+  group('attachments (a terminal)', () {
+    const a = BlockChip(1, '[a]', kind: 'file', name: 'a', path: '/p/a');
+    const b = BlockChip(2, '[b]', kind: 'image', name: 'b', path: '/p/b');
+    const long = BlockChip(3, '[t]', kind: 'text', text: 'long');
+    List<String> row() => [for (final x in m.attachments) x.name!];
+    var told = 0;
+    setUp(() {
+      told = 0;
+      m.addListener(() => told++);
+    });
+
+    test('in the order of the text, those just put in last until the next copy; no text, none of an app', () async {
+      m.apply(const PasteResult(blocks: [a, long, BlockChip(4, '[app]', kind: 'image')]));
+      expect(row(), ['a']);
+      await m.readDraft();
+      ed.caret = 0;
+      m.apply(const PasteResult(blocks: [b]));
+      expect(row(), ['a', 'b']);
+      await m.readDraft();
+      expect(row(), ['b', 'a']);
+    });
+
+    test('a deletion is followed 0.2 s after the first edit, and said once; typing alone says nothing', () {
+      fakeAsync((t) {
+        m.apply(const PasteResult(text: 'x', blocks: [a, b]));
+        m.editorChanged();
+        t.elapse(const Duration(seconds: 2));
+        final full = ed.value;
+        told = 0;
+        ed.value = full.replaceRange(1, 2, '');
+        for (var i = 0; i < 4; i++) {
+          m.editorChanged(); // goes on typing
+          t.elapse(const Duration(milliseconds: 70));
+          ed.value += 'y';
+        }
+        expect(row(), ['b']);
+        expect(told, 1);
+        m.editorChanged();
+        t.elapse(const Duration(seconds: 2));
+        expect(told, 1);
+        ed.value = full; // an undo
+        m.editorChanged();
+        t.elapse(const Duration(milliseconds: 300));
+        expect(row(), ['a', 'b']);
+      });
+    });
+
+    test('an app session is read 1 s after the last change only', () {
+      fakeAsync((t) {
+        final counting = _CountingEditor();
+        m.attach(counting);
+        t.flushMicrotasks();
+        m.apply(const PasteResult(blocks: [BlockChip(4, '[app]', kind: 'image')]));
+        final before = counting.reads;
+        m.editorChanged();
+        t.elapse(const Duration(milliseconds: 990));
+        expect(counting.reads, before);
+        t.elapse(const Duration(milliseconds: 20));
+        expect(counting.reads, before + 1);
+      });
+    });
+
+    test('while a read waits (a composition) no other is asked for; what changed meanwhile is looked at after it', () {
+      fakeAsync((t) {
+        final gated = _GatedReadEditor();
+        m.attach(gated);
+        t.flushMicrotasks();
+        m.apply(const PasteResult(blocks: [a]));
+        gated.gate = Completer<void>();
+        final before = gated.reads;
+        for (var i = 0; i < 4; i++) {
+          m.editorChanged();
+          t.elapse(const Duration(milliseconds: 200));
+        }
+        expect(gated.reads, before + 1);
+        gated.value = '';
+        m.editorChanged();
+        gated.gate!.complete();
+        gated.gate = null;
+        t.elapse(const Duration(milliseconds: 300));
+        expect(row(), isEmpty);
+      });
+    });
+
+    test('removeBlock: out of the row and the text at once, kept for an undo, dropped by the next send', () async {
+      m.apply(const PasteResult(text: 'x', blocks: [a]));
+      m.apply(const PasteResult(blocks: [b]));
+      final full = ed.value;
+      ed.caret = 3;
+      told = 0;
+      m.removeBlock(1);
+      expect(row(), ['b'], reason: 'also before the first copy of the text');
+      expect(ed.value, full.replaceRange(1, 2, ''));
+      expect(ed.caret, 2);
+      expect(told, 1);
+      expect(dropped, isEmpty);
+      ed.value = ed.undoTo!;
+      await m.readDraft();
+      expect(row(), ['a', 'b']);
+      m.removeBlock(1);
+      expect((await m.submit() as SubmitPieces).pieces, [
+        {'text': 'x'},
+        {'block': 2},
+      ]);
+      expect(dropped, [1]);
+    });
+
+    test('removeBlock: a copy asked for before it does not bring it back', () {
+      fakeAsync((t) {
+        final gated = _GatedReadEditor();
+        m.attach(gated);
+        t.flushMicrotasks();
+        m.apply(const PasteResult(text: 'x', blocks: [a, b]));
+        gated.gate = Completer<void>();
+        m.editorChanged();
+        t.elapse(const Duration(milliseconds: 250)); // the read is on its way, with both
+        m.removeBlock(1);
+        gated.gate!.complete();
+        t.flushMicrotasks();
+        expect(row(), ['b']);
+      });
+    });
+
+    test('the copy 1 s after the last change, asked for before ✕ or before one came: the row stays right', () {
+      fakeAsync((t) {
+        final gated = _GatedReadEditor();
+        m.attach(gated);
+        t.flushMicrotasks();
+        void asked() {
+          t.elapse(const Duration(seconds: 2));
+          m.editorChanged();
+          t.elapse(const Duration(milliseconds: 500));
+          gated.gate = Completer<void>();
+          t.elapse(const Duration(milliseconds: 600));
+        }
+
+        void answered() {
+          gated.gate!.complete();
+          gated.gate = null;
+          t.flushMicrotasks();
+        }
+
+        gated.value = 'x';
+        asked();
+        m.apply(const PasteResult(blocks: [a]));
+        answered();
+        expect(row(), ['a']);
+        expect(m.draft, 'x');
+        m.apply(const PasteResult(blocks: [b]));
+        asked();
+        m.removeBlock(1);
+        answered();
+        expect(row(), ['b']);
+        t.elapse(const Duration(seconds: 2));
+        expect(row(), ['b']);
+      });
+    });
+
+    test('one that comes while a look waits for its answer stays in the row', () {
+      fakeAsync((t) {
+        final gated = _GatedReadEditor();
+        m.attach(gated);
+        t.flushMicrotasks();
+        m.apply(const PasteResult(blocks: [a]));
+        gated.gate = Completer<void>();
+        m.editorChanged();
+        t.elapse(const Duration(milliseconds: 250));
+        m.apply(const PasteResult(blocks: [b]));
+        gated.gate!.complete();
+        t.flushMicrotasks();
+        expect(row(), ['a', 'b']);
+      });
+    });
+
+    test('one that comes to the next panel while the last one is still read is not dropped', () async {
+      final gated = _GatedReadEditor()..gate = Completer<void>();
+      await m.attach(gated);
+      gated.value = 'x';
+      final gone = m.detach(gated);
+      final next = FakeEditor();
+      final ready = m.attach(next);
+      m.apply(const PasteResult(blocks: [a]));
+      gated.gate!.complete();
+      await gone;
+      await ready;
+      expect(dropped, isEmpty);
+      expect(row(), ['a']);
+      expect(next.shown, 'x[[a]]');
+    });
+
+    test('one that comes while a send waits for its text stays for the next', () async {
+      final slow = _SlowTakeEditor();
+      await m.attach(slow);
+      slow.value = 'x';
+      final sent = m.submit();
+      await pumpEventQueue();
+      final gate = slow.gate!;
+      // The take is ahead of it in the editor's line.
+      m.applyPending(Future.value(const PasteResult(blocks: [a]))).ignore();
+      await pumpEventQueue();
+      final mark = slow.value.substring(1);
+      slow.value = 'x';
+      gate.complete();
+      expect((await sent as SubmitPieces).pieces, [
+        {'text': 'x'},
+      ]);
+      slow.value = mark;
+      expect(dropped, isEmpty);
+      expect(row(), ['a']);
+    });
+
+    test('adopted on a reconnect they are held at once, before the old text is read', () async {
+      final slow = _SlowReadEditor();
+      await m.attach(slow);
+      m.apply(const PasteResult(blocks: [a]));
+      final fresh = ComposerModel(onDrop: dropped.add);
+      addTearDown(fresh.dispose);
+      fresh.adoptFrom(m, keepBlocks: true);
+      expect(fresh.holdsAttachments, isTrue);
+      slow.gate.complete(slow.value);
+      await pumpEventQueue();
+      expect(fresh.attachments.map((x) => x.name), ['a']);
+      expect(dropped, isEmpty);
+    });
+
+    test('a pick that opens the panel: with something in it or to say, not when it was cancelled', () async {
+      m.open = false;
+      await m.applyPending(Future.value(const PasteResult()), open: true);
+      expect(m.open, isFalse);
+      await m.applyPending(Future.value(const PasteResult(status: '没有加上')), open: true);
+      expect(m.open, isTrue);
+      m.open = false;
+      await m.applyPending(Future.value(const PasteResult(blocks: [a])));
+      expect(m.open, isFalse, reason: 'only when asked to');
+      await m.applyPending(Future.value(const PasteResult(blocks: [BlockChip(2, '[b]', kind: 'file', bytes: 1, name: 'b', path: '/b')])),
+          open: true);
+      expect(m.open, isTrue);
+    });
+
+    test('attachments on their way: said after 0.5 s, until they are in; not before it is told', () => fakeAsync((time) {
+          var pick = Completer<PasteResult>();
+          m.open = false;
+          m.applyPending(pick.future, open: true);
+          time.elapse(const Duration(seconds: 5));
+          expect((m.hint, m.open), (null, false), reason: 'the picker may be up');
+          m.attachmentsComing();
+          time.elapse(const Duration(milliseconds: 499));
+          m.attachmentsComing();
+          expect(m.hint, isNull);
+          time.elapse(const Duration(milliseconds: 1));
+          expect((m.hint, m.open), ('正在准备附件…', true));
+          // A note has the line while it is shown.
+          m.note('x');
+          expect(m.hint, 'x');
+          time.elapse(const Duration(seconds: 4));
+          expect(m.hint, '正在准备附件…');
+          pick.complete(const PasteResult(status: '有 1 个没能加上'));
+          time.flushMicrotasks();
+          expect(m.hint, '有 1 个没能加上');
+          time.elapse(const Duration(seconds: 5));
+          expect(m.hint, isNull);
+
+          // Quick, or nothing on its way: never.
+          pick = Completer();
+          m.applyPending(pick.future);
+          m.attachmentsComing();
+          pick.complete(const PasteResult());
+          time.flushMicrotasks();
+          m.attachmentsComing();
+          time.elapse(const Duration(seconds: 1));
+          expect(m.hint, isNull);
+        }));
+
+    test('attachments on their way, over a reconnect: the one that went on says so', () => fakeAsync((time) {
+          final old = ComposerModel();
+          final pick = Completer<PasteResult>();
+          old.applyPending(pick.future, open: true);
+          old.attachmentsComing();
+          final fresh = ComposerModel()..adoptFrom(old, keepBlocks: true);
+          old.dispose();
+          time.elapse(const Duration(milliseconds: 500));
+          expect((fresh.hint, fresh.open), ('正在准备附件…', true));
+          pick.complete(const PasteResult());
+          time.flushMicrotasks();
+          expect(fresh.hint, isNull);
+          fresh.dispose();
+        }));
+
+    test('a pick that opens the panel, over a reconnect: the one that went on opens', () async {
+      final old = ComposerModel();
+      final picked = Completer<PasteResult>();
+      final applied = old.applyPending(picked.future, open: true);
+      final fresh = ComposerModel();
+      addTearDown(fresh.dispose);
+      fresh.adoptFrom(old, keepBlocks: true);
+      old.dispose();
+      picked.complete(const PasteResult(blocks: [a]));
+      await applied;
+      expect(fresh.open, isTrue);
+      expect(fresh.attachments.map((x) => x.name), ['a']);
+    });
+
+    test('removeBlock without an editor: dropped at once', () async {
+      m.apply(const PasteResult(text: 'x', blocks: [a]));
+      await m.detach(ed);
+      m.removeBlock(1);
+      expect(row(), isEmpty);
+      expect(m.draft, 'x');
+      expect(dropped, [1]);
+    });
+
+    test('↑ and ↓ say that the row changed', () async {
+      m.recall = () => ['sent before'];
+      m.apply(const PasteResult(blocks: [a]));
+      await m.readDraft();
+      told = 0;
+      m.arrow(true);
+      await pumpEventQueue();
+      expect(row(), isEmpty);
+      expect(told, 1);
+      m.arrow(false);
+      await pumpEventQueue();
+      expect(row(), ['a']);
+      expect(told, 2);
+    });
+  });
+
+  group('发送 while attachments are on their way', () {
+    const a = BlockChip(1, '[a]', kind: 'file', bytes: 1, name: 'a', path: '/a');
+    late Completer<PasteResult> coming;
+    late List<Submit> answers;
+    void press() => m.submit().then(answers.add);
+    setUp(() {
+      answers = [];
+      coming = Completer();
+      ed.value = '看';
+    });
+    void bring() {
+      m.applyPending(coming.future).ignore();
+      m.attachmentsComing();
+    }
+
+    test('it waits, and says so at once; then all goes together, and once', () async {
+      bring();
+      m.note('别的');
+      press();
+      await pumpEventQueue();
+      expect((answers.length, m.hint, m.busy, ed.value), (0, '正在准备附件…', true, '看'));
+      press();
+      await pumpEventQueue();
+      expect(answers.single, isA<SubmitNothing>());
+      expect(m.submitText('话'), isA<SubmitNothing>());
+      coming.complete(const PasteResult(blocks: [a]));
+      await pumpEventQueue();
+      expect((answers.last as SubmitPieces).pieces, [
+        {'text': '看'},
+        {'block': 1},
+      ]);
+      expect((answers.length, ed.value, m.sending), (2, '', true));
+      m.done(2, null);
+      expect(dropped, [1]);
+      expect(m.busy, isFalse);
+    });
+
+    test('an empty box: the attachments alone, not a bare Return', () async {
+      ed.value = '';
+      bring();
+      press();
+      coming.complete(const PasteResult(blocks: [a]));
+      await pumpEventQueue();
+      expect((answers.single as SubmitPieces).pieces, [
+        {'block': 1},
+      ]);
+    });
+
+    for (final (what, r, held) in [
+      ('none could be had', const PasteResult(status: '太大了'), 0),
+      ('only some could be had', const PasteResult(blocks: [a], status: '太大了'), 1),
+    ]) {
+      test('$what: nothing is sent, all of it stays in the panel with the reason', () async {
+        m.open = true;
+        bring();
+        press();
+        await pumpEventQueue();
+        m.open = false;
+        coming.complete(r);
+        await pumpEventQueue();
+        expect(answers.single, isA<SubmitNothing>());
+        expect((m.hint, m.open, m.busy), ('太大了；还没有发', true, false));
+        expect((m.plainText(ed.value), m.attachments.length, dropped.length), ('看', held, 0));
+        // The next press is an ordinary one.
+        press();
+        await pumpEventQueue();
+        expect((answers.last as SubmitPieces).pieces.length, 1 + held);
+      });
+    }
+
+    test('it fails, or nothing comes of it: it ends all the same, and nothing is sent', () async {
+      for (final fails in [true, false]) {
+        coming = Completer();
+        bring();
+        press();
+        await pumpEventQueue();
+        fails ? coming.completeError(StateError('x')) : coming.complete(const PasteResult());
+        await pumpEventQueue();
+        expect(answers.last, isA<SubmitNothing>());
+        expect((m.busy, m.hint, ed.value), (false, '附件没能加上；还没有发', '看'));
+      }
+    });
+
+    test('a picker that is merely open holds nothing up', () async {
+      m.applyPending(coming.future).ignore();
+      press();
+      await pumpEventQueue();
+      expect((answers.single as SubmitPieces).pieces, [
+        {'text': '看'},
+      ]);
+      coming.complete(const PasteResult());
+      await pumpEventQueue();
+    });
+
+    test('nor does one that is open beside files that are in already', () async {
+      final one = Object(), files = Completer<PasteResult>();
+      m.applyPending(files.future).ignore();
+      m.applyPending(coming.future).ignore(); // the picker
+      m.attachmentsComing(one);
+      press();
+      await pumpEventQueue();
+      expect(answers, isEmpty);
+      files.complete(PasteResult(blocks: const [a], of: one));
+      await pumpEventQueue();
+      expect((answers.single as SubmitPieces).pieces, [
+        {'text': '看'},
+        {'block': 1},
+      ]);
+      expect((m.bringing, m.hint), (true, null));
+      coming.complete(const PasteResult());
+      await pumpEventQueue();
+    });
+
+    test('the session is closed: it ends', () async {
+      final own = ComposerModel()..draft = '看';
+      own.applyPending(coming.future).ignore();
+      own.attachmentsComing();
+      unawaited(own.submit().then(answers.add));
+      await pumpEventQueue();
+      expect(answers, isEmpty);
+      own.dispose();
+      await pumpEventQueue();
+      expect(answers.single, isA<SubmitNothing>());
+      coming.complete(const PasteResult(blocks: [a]));
+      await pumpEventQueue();
+    });
+
+    test('a reconnect: it ends, and the one that goes on has it all and says that it was not sent', () async {
+      final old = ComposerModel()..draft = '看';
+      old.applyPending(coming.future).ignore();
+      old.attachmentsComing();
+      unawaited(old.submit().then(answers.add));
+      final fresh = ComposerModel()..adoptFrom(old, keepBlocks: true);
+      addTearDown(fresh.dispose);
+      old.dispose();
+      await pumpEventQueue();
+      expect(answers.single, isA<SubmitNothing>());
+      expect(fresh.status, '连接断过，还没有发，再按一次「发送」');
+      unawaited(fresh.submit().then(answers.add));
+      await pumpEventQueue();
+      expect(answers.length, 1, reason: 'they are still on their way');
+      coming.complete(const PasteResult(blocks: [a]));
+      await pumpEventQueue();
+      expect((answers.last as SubmitPieces).pieces, [
+        {'text': '看'},
+        {'block': 1},
+      ]);
+    });
+  });
+
+  group('adoptFrom with keepBlocks (a terminal)', () {
+    late ComposerModel fresh;
+    late List<int> dropped;
+    setUp(() {
+      dropped = [];
+      fresh = ComposerModel(onDrop: dropped.add);
+    });
+    tearDown(() => fresh.dispose());
+
+    test('the draft keeps its marks, the rows their blocks', () async {
+      ed.value = 'x';
+      m.apply(const PasteResult(blocks: [BlockChip(1, 'a.png', path: '/p/a.png')]));
+      ed.value += 'w';
+      await m.submit();
+      m.done(0, 'boom');
+      m.apply(const PasteResult(blocks: [BlockChip(2, 'b.png')]));
+      await m.submit(); // in flight: a block only
+      ed.value = '看';
+      m.apply(const PasteResult(blocks: [BlockChip(3, 'c.png')]));
+      ed.value += '改'; // typed after the last idle copy
+      final olds = [...m.failed, m.inFlight!];
+      final made = fresh.adoptFrom(m, keepBlocks: true);
+      m.dispose();
+      m = ComposerModel(); // the tearDown's
+      expect(made.keys, olds);
+      expect(fresh.retry(fresh.failed.first), [
+        {'text': 'x'},
+        {'block': 1},
+        {'text': 'w'},
+      ]);
+      fresh.done(0, 'boom');
+      expect(fresh.failed.map((o) => o.blocks.single.n), [2, 1]);
+      expect(fresh.failed.last.blocks.single.path, '/p/a.png');
+      // The new editor may come before the old one is read: it waits for that.
+      final next = FakeEditor();
+      await fresh.attach(next);
+      expect(next.shown, '看[c.png]改');
+      expect(fresh.draftText, '看改');
+      expect(await fresh.submit(), isA<SubmitPieces>().having((s) => s.pieces, 'pieces', [
+        {'text': '看'},
+        {'block': 3},
+        {'text': '改'},
+      ]));
+      expect(dropped, isEmpty);
+    });
+
+    test('one deleted from the text does not come back', () async {
+      m.apply(const PasteResult(blocks: [BlockChip(1, 'a'), BlockChip(2, 'b')]));
+      ed.value = ed.value.substring(1);
+      fresh.adoptFrom(m, keepBlocks: true);
+      final next = FakeEditor();
+      await fresh.attach(next);
+      expect(next.shown, '[b]');
+      expect(dropped, [1]);
+    });
+
+    test('without an editor too, and the text ↑ stepped away from keeps its own', () async {
+      m.recall = () => ['sent before'];
+      ed.value = 'now';
+      m.apply(const PasteResult(blocks: [BlockChip(1, 'a')]));
+      expect(m.arrow(true), isTrue);
+      await Future<void>.delayed(Duration.zero);
+      expect(ed.value, 'sent before');
+      await m.detach(ed);
+      fresh.adoptFrom(m, keepBlocks: true);
+      final next = FakeEditor();
+      await fresh.attach(next);
+      expect(next.shown, 'sent before');
+      expect(fresh.arrow(false), isTrue);
+      await Future<void>.delayed(Duration.zero);
+      expect(next.shown, 'now[a]');
+      expect(dropped, isEmpty);
+    });
+
+    group('and a draft of its own', () {
+      Future<FakeEditor> shown() async {
+        final next = FakeEditor();
+        await fresh.attach(next);
+        return next;
+      }
+
+      test('the old one goes behind it, each block under a mark that is free', () async {
+        fresh.apply(const PasteResult(text: '新', blocks: [BlockChip(7, 'n')]));
+        ed.value = '看';
+        m.apply(const PasteResult(blocks: [BlockChip(1, 'a'), BlockChip(2, 'b')]));
+        expect(ed.value.codeUnitAt(1), fresh.draft.codeUnitAt(1), reason: 'both begin with the first mark');
+        ed.value += '改'; // typed after the last idle copy
+        fresh.adoptFrom(m, keepBlocks: true);
+        expect((await shown()).shown, '新[n]\n看[a][b]改');
+        expect((await fresh.submit() as SubmitPieces).pieces, [
+          {'text': '新'},
+          {'block': 7},
+          {'text': '\n看'},
+          {'block': 1},
+          {'block': 2},
+          {'text': '改'},
+        ]);
+        expect(dropped, isEmpty);
+      });
+
+      test('without an editor too; one deleted from the old text goes', () async {
+        m.apply(const PasteResult(text: 'x', blocks: [BlockChip(1, 'a')]));
+        await m.detach(ed);
+        fresh
+          ..draft = 'y'
+          ..adoptFrom(m, keepBlocks: true);
+        expect(fresh.draftText, 'y\nx');
+        expect((await shown()).shown, 'y\nx[a]');
+        final third = ComposerModel(onDrop: dropped.add)..draft = 'z';
+        addTearDown(third.dispose);
+        final e = FakeEditor();
+        await fresh.attach(e);
+        e.value = 'y';
+        third.adoptFrom(fresh, keepBlocks: true);
+        final last = FakeEditor();
+        await third.attach(last);
+        expect(last.shown, 'z\ny');
+        expect(dropped, [1]);
+      });
+
+      test('an empty old one adds nothing', () async {
+        fresh
+          ..draft = 'y'
+          ..adoptFrom(m, keepBlocks: true);
+        expect((await shown()).shown, 'y');
+      });
+
+      test('a record ↑ shows stays behind, the text being written comes; an edited record comes too', () async {
+        for (final (typed, want) in [('', 'y\nnow[a]'), ('!', 'y\nnow[a]\nsent before!')]) {
+          final old = ComposerModel()..recall = () => ['sent before'];
+          final to = ComposerModel(onDrop: dropped.add)..draft = 'y';
+          addTearDown(old.dispose);
+          addTearDown(to.dispose);
+          final e = FakeEditor(), next = FakeEditor();
+          await old.attach(e);
+          e.value = 'now';
+          old.apply(const PasteResult(blocks: [BlockChip(1, 'a')]));
+          old.arrow(true);
+          await Future<void>.delayed(Duration.zero);
+          e.value += typed;
+          to.adoptFrom(old, keepBlocks: true);
+          await to.attach(next);
+          expect(next.shown, want);
+        }
+        expect(dropped, isEmpty);
+      });
+    });
+
+    test('what comes while the last editor is still being read goes after its text', () async {
+      for (final reopened in [false, true]) {
+        final c = ComposerModel()..draft = 'old';
+        addTearDown(c.dispose);
+        final e = _SlowReadEditor(), next = FakeEditor();
+        await c.attach(e);
+        unawaited(c.detach(e));
+        final applied = c.applyPending(Future.value(const PasteResult(text: ' new')));
+        if (reopened) unawaited(c.attach(next));
+        await Future<void>.delayed(Duration.zero);
+        e.gate.complete('typed');
+        await applied;
+        if (!reopened) await c.attach(next);
+        expect(next.value, 'typed new', reason: 'reopened first: $reopened');
+      }
+    });
+
+    test('a pick that ends after the swap goes into the new one', () async {
+      final pick = Completer<PasteResult>();
+      final applied = m.applyPending(pick.future);
+      fresh.adoptFrom(m, keepBlocks: true);
+      m.dispose();
+      m = ComposerModel(); // the tearDown's
+      await Future<void>.delayed(Duration.zero);
+      pick.complete(const PasteResult(blocks: [BlockChip(1, 'a')]));
+      await applied;
+      expect(fresh.blocks.single.n, 1);
+      expect(fresh.draft.length, 1);
+    });
   });
 
   test('adoptFrom keeps the phrase and command flags of the rows it rebuilds', () {

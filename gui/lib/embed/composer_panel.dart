@@ -1,6 +1,6 @@
 // The writing panel (spec §3, W1–W16): a 720-wide box at the bottom of the stage, one line to
 // start, growing upward to half the stage. From the top: the outgoing items, the hint line,
-// the box with [＋] [editor] [发送]. The editor owns the text; the model copies it out
+// a terminal's attachments, the box with [＋] [editor] [发送]. The editor owns the text; the model copies it out
 // at send, session switch, 1 s idle and collapse (spec §5). The draft is the session's (R18).
 import 'dart:async';
 import 'dart:math' as math;
@@ -9,7 +9,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../keyboard_attached.dart';
+import '../term/attach_source.dart';
 import '../term/term_session_port.dart';
+import 'attach_strip.dart';
 import 'input_metrics.dart';
 import '../ui/controls.dart';
 import '../ui/main_state.dart';
@@ -117,6 +119,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
     _ed = widget.editor?.call() ??
         (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS
             ? NativeEditor(
+                passFiles: _terminal,
                 onToggleFocus: widget.state.composerKey,
                 onShortcut: (key) {
                   switch (key) {
@@ -162,8 +165,6 @@ class _ComposerPanelState extends State<ComposerPanel> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _takeCaret();
-      // Opened to paste (K4): the paste asked for before the panel was there.
-      if (_m.takePaste()) _paste();
     });
   }
 
@@ -216,7 +217,6 @@ class _ComposerPanelState extends State<ComposerPanel> {
       _releaseSeen = _m.releaseTick;
       _ed.unfocus();
     }
-    if (_m.takePaste()) _paste();
   }
 
   /// The most a held compose letter waits for the input method switch: the runner drops it after 1.5 s,
@@ -258,9 +258,11 @@ class _ComposerPanelState extends State<ComposerPanel> {
   // Text goes after A is set for it (English input, the marked box clicked); an empty send is
   // a Return for A's app. The session outlives the panel: a take that ends after the panel is
   // gone still sends.
+  // What a terminal gets goes into the tab of the press: the take and the attachments it waits for have their time.
   Future<void> _submit() async {
     if (_blocked) return;
     final port = widget.port;
+    final pane = port is TermSessionPort ? port.paneInView(_s.sid) : null;
     switch (await _m.submit()) {
       case SubmitPieces(:final pieces):
         if (_blocked) {
@@ -268,7 +270,11 @@ class _ComposerPanelState extends State<ComposerPanel> {
           return;
         }
         _s.prepareInput();
-        port.composerSend(_s.sid, pieces);
+        if (port is TermSessionPort) {
+          port.composerSend(_s.sid, pieces, pane: pane);
+        } else {
+          port.composerSend(_s.sid, pieces);
+        }
       case SubmitReturn():
         if (!_blocked) _s.pressReturn();
       case SubmitNothing():
@@ -302,10 +308,14 @@ class _ComposerPanelState extends State<ComposerPanel> {
     await _m.applyPending(port.composerAttach(_s.sid));
   }
 
+  /// A terminal's attachments from [kind].
+  Future<void> _attachKind(AttachKind kind) =>
+      _m.applyPending((widget.port as TermSessionPort).composerAttachKind(_s.sid, kind));
+
   /// The line above the box (W11): paste and attach notes, an upload with 取消, and A on an
   /// input method. Not there when none of them is.
   Widget? _hint(RappTokens t) {
-    final status = _m.status, transfer = _s.transferStatus, src = _s.inputSource;
+    final status = _m.hint, transfer = _s.transferStatus, src = _s.inputSource;
     final ime = src != null && !src.ascii;
     if (status == null && transfer == null && !ime) return null;
     const gap = SizedBox(width: 8);
@@ -410,7 +420,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
     return Listener(
       key: const Key('composer-panel'),
       onPointerDown: (_) => widget.state.holdForPanel(_s),
-      child: ListenableBuilder(
+      child: LayoutBuilder(builder: (context, room) => ListenableBuilder(
         listenable: Listenable.merge([_s, _m, widget.state.history, widget.state.composerZoom]),
         builder: (context, _) => MediaQuery(
           data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(_k)),
@@ -431,6 +441,15 @@ class _ComposerPanelState extends State<ComposerPanel> {
           // Inside the border; the editor never gets less than one line.
           final inner = math.max(line + 2 * pad, widget.maxHeight - _border);
           final inFlight = _m.inFlight;
+          final hint = _hint(t);
+          // A terminal's attachments stand over the box in the same room: the box gets what they and the hint line (at most
+          // a button and its margins) leave, and they give way to its one line. The chips in the text still show them.
+          final held = _terminal && _m.attachments.isNotEmpty;
+          final one = line + 2 * pad + _border, left = room.maxHeight - (hint == null ? 0 : _line + 2 * _edge);
+          final strip = held && left - attachStripHeight >= one;
+          final most = held
+              ? math.max(one, math.min(inner + _border, strip ? left - attachStripHeight : left))
+              : inner + _border;
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -450,7 +469,8 @@ class _ComposerPanelState extends State<ComposerPanel> {
                     ),
                   ),
                 ),
-              ?_hint(t), // W11
+              ?hint, // W11
+              if (strip) AttachStrip(model: _m),
               LayoutBuilder(builder: (context, c) {
               // The keys zoom with the text, but give way on a narrow panel so the text keeps [_minText] wide
               // (never under their default 40); the text itself keeps the zoom.
@@ -459,7 +479,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
               return Container(
                 key: const Key('composer-box'),
                 decoration: seeThroughBox(t),
-                constraints: BoxConstraints(maxHeight: inner + _border),
+                constraints: BoxConstraints(maxHeight: most),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
@@ -473,6 +493,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
                         session: _s,
                         port: widget.port,
                         onAttach: _attach,
+                        onAttachKind: _attachKind,
                         history: widget.state.history,
                         historyKey: widget.state.historyKeyOf(_s),
                         onAddPhrase: widget.state.addPhrase,
@@ -547,7 +568,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
           );
           }),
         ),
-      ),
+      )),
     );
   }
 }
@@ -572,7 +593,8 @@ List<Widget> composerLayer(
   final ios = touchPlatform(defaultTargetPlatform);
   return [
     Positioned.fill(
-      child: _InputStage(
+      // Files dropped on it find the session by this (FileDrops).
+      child: MetaData(metaData: session, child: _InputStage(
         key: ValueKey(session.sid),
         state: state,
         session: session,
@@ -603,7 +625,7 @@ List<Widget> composerLayer(
               ? _iosStack(context, state, session, port, hold, bottom, stage, upright)
               : _cornerRow(context, state, session, port, keyboard, rowRight, stage),
         ),
-      ),
+      )),
     ),
     // 长语音先让 AI 整理's card, over everything; only the card takes taps (spec §5.3).
     Positioned.fill(
@@ -689,6 +711,34 @@ Widget _cornerRow(BuildContext context, MainState state, RemoteSession session, 
   );
 }
 
+/// A line over the stage while the text area is folded (an upload, what did not go) and its [button]. Where there is no room
+/// for all of [text] its middle is left out, as the end says how far an upload is; with [wrap] it takes more lines instead.
+Widget stageLine(BuildContext context, String text, Widget button, {bool wrap = false}) {
+  final t = RappTokens.of(context);
+  final style = DefaultTextStyle.of(context).style.merge(TextStyle(color: t.muted));
+  return Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Flexible(
+        child: DecoratedBox(
+          decoration: t.floatBox(),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: wrap
+                ? Text(text, style: style)
+                : LayoutBuilder(
+                    builder: (context, c) => Text(cutToWidth(context, text, style, c.maxWidth),
+                        semanticsLabel: text, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+                  ),
+          ),
+        ),
+      ),
+      const SizedBox(width: 8),
+      button,
+    ],
+  );
+}
+
 /// iOS's stage stack, its bottom [bottom] up off the [stage]'s bottom: 语音, 输入 (收起 while the panel is open: one
 /// element either way, so its icon turns over) and the 快捷区 toggle; closed, 还原 and the upload strip too. [upright] as
 /// [stackUprightOf] has it: a portrait stage, or a column with no room above the block.
@@ -700,7 +750,6 @@ Widget _iosStack(BuildContext context, MainState state, RemoteSession session, S
   final zoomed = session.currentZoomed && !session.composer.open;
   // A disallowed panel hides 输入, so the strip shows here.
   if (transfer == null && !button && !zoomed) return const SizedBox.shrink();
-  final t = RappTokens.of(context);
   // An open panel keeps 语音 (user 2026-11-18: 「输入版打开的时候不要隐藏这个语音输入」), the 快捷区 toggle and 收起.
   final hint = hold == null || hold.hint == null || (open && hold.active)
       ? null
@@ -730,20 +779,8 @@ Widget _iosStack(BuildContext context, MainState state, RemoteSession session, S
         beside: [
           ?hint,
           if (transfer != null && !open)
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DecoratedBox(
-                  decoration: t.floatBox(),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    child: Text(transfer, style: TextStyle(color: t.muted)),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                RappButton.secondary(label: '取消', onPicture: true, onPressed: () => port.cancelTransfer(session.sid)),
-              ],
-            ),
+            stageLine(context, transfer,
+                RappButton.secondary(label: '取消', onPicture: true, onPressed: () => port.cancelTransfer(session.sid))),
         ],
       ),
     ),

@@ -163,10 +163,10 @@ fn repeatable(op: &Op) -> bool {
     !matches!(op, Op::OpenTerm { .. } | Op::RestoreTerms { .. } | Op::EndTerm { .. } | Op::ReplyTerm { .. })
 }
 
-/// Whether the app sends `op` by itself while the user works in a session on the same link: no failure of it may end a
-/// link that is still up.
+/// Whether the app sends `op` by itself, or for a file, while the user works in a session on the same link: no failure of it
+/// may end a link that is still up.
 fn aside(op: &Op) -> bool {
-    matches!(op, Op::ResList { .. } | Op::ResGet { .. })
+    matches!(op, Op::ResList { .. } | Op::ResGet { .. } | Op::ResPut { .. })
 }
 
 /// The host has the request, and its reply did not come in time.
@@ -867,7 +867,7 @@ impl Hub {
     ) -> Result<(Pipe, Value, Accepted)> {
         let since = self.generation(&host.id);
         let known = self.hosts.get(&host.id).map_or(host.fp, |h| h.fp);
-        let stream = relay.relay_to(&host.id).await?;
+        let stream = relay.relay_to_at(&host.id, rapp_conn::dial::priority_of(op)).await?;
         // The relay's refusal (`offline`, `unknown id`, ...) comes back as the failure of this first read.
         let identity = self.at_home().1;
         let tls = tokio::time::timeout(REPLY_WAIT, e2e_connect(stream, &identity));
@@ -1354,7 +1354,8 @@ mod tests {
         let (late, lost) = (super::NoReply.into(), anyhow::anyhow!("offline"));
         assert_eq!(anyhow::Error::to_string(&late), "no reply");
         let get = Op::ResGet { term: "t".into(), path: "/a".into(), offset: 0, ui: true };
-        for op in [Op::ResList { term: "t".into() }, get] {
+        let put = Op::ResPut { term: "t".into(), name: "a".into(), size: 1, offset: 0, mtime: 0, again: false };
+        for op in [Op::ResList { term: "t".into() }, get, put] {
             assert!(spares(&op, &Link::Relay, &late) && !spares(&op, &Link::Relay, &lost), "{op:?}");
         }
         assert!(!spares(&Op::ListApps, &Link::Relay, &late));

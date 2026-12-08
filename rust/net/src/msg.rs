@@ -104,6 +104,8 @@ pub enum Op {
     },
     /// A file for `term`: `size` bytes follow the reply, from `offset` on. `mtime` (ms) is the source file's
     /// modification time, so a resumed upload never continues a different file of the same name and size.
+    /// `again`: not the first one of this file, and none before succeeded for the sender. When one was taken, the reply has
+    /// all of it and its path follows; an older device does not know the field, and takes the file once more.
     ResPut {
         term: String,
         name: String,
@@ -112,6 +114,8 @@ pub enum Op {
         offset: u64,
         #[serde(default, skip_serializing_if = "is_zero")]
         mtime: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        again: bool,
     },
     /// The device's session labels now and whenever they change (the whole table each time), until the stream closes.
     WatchLabels,
@@ -300,14 +304,17 @@ mod tests {
         assert_eq!(serde_json::from_value::<Op>(list.clone()).unwrap(), Op::ResList { term: "t".into() });
         assert_eq!(serde_json::to_value(Op::ResList { term: "t".into() }).unwrap(), list);
         let put = json!({"op":"res_put","term":"t","name":"a.png","size":9});
-        let bare = Op::ResPut { term: "t".into(), name: "a.png".into(), size: 9, offset: 0, mtime: 0 };
+        let bare = Op::ResPut { term: "t".into(), name: "a.png".into(), size: 9, offset: 0, mtime: 0, again: false };
         assert_eq!(serde_json::from_value::<Op>(put.clone()).unwrap(), bare);
         assert_eq!(serde_json::to_value(&bare).unwrap(), put);
-        let resumed = Op::ResPut { term: "t".into(), name: "a.png".into(), size: 9, offset: 4, mtime: 1700 };
-        let v = json!({"op":"res_put","term":"t","name":"a.png","size":9,"offset":4,"mtime":1700});
+        let resumed = Op::ResPut { term: "t".into(), name: "a.png".into(), size: 9, offset: 4, mtime: 1700, again: true };
+        let v = json!({"op":"res_put","term":"t","name":"a.png","size":9,"offset":4,"mtime":1700,"again":true});
         assert_eq!(serde_json::to_value(&resumed).unwrap(), v);
         assert_eq!(serde_json::from_value::<Op>(v).unwrap(), resumed);
         assert!(serde_json::from_value::<Op>(json!({"op":"res_put","term":"t","name":"a.png"})).is_err()); // size is required
+        // A field from a later version is ignored, as `again` is by a device from before it.
+        let later = json!({"op":"res_put","term":"t","name":"a.png","size":9,"later":true});
+        assert_eq!(serde_json::from_value::<Op>(later).unwrap(), bare);
     }
 
     #[test]

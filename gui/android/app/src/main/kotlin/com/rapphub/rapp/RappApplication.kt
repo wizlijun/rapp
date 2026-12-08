@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.net.ConnectivityManager
@@ -115,11 +116,15 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     /** From MainActivity.onDestroy; a newer Activity that attached already stays. */
     fun detach(a: Activity) {
         if (activity === a) activity = null
+        if (a.isFinishing) Files.windowGone()
     }
 
     /** From MainActivity.onActivityResult. */
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == Files.PICK_FILES) Files.onPicked(app, resultCode, data)
+        if (requestCode == Files.PICK_ATTACHMENTS) {
+            Files.onAttachments(app, resultCode, data) { channel.invokeMethod("attachmentsComing", null) }
+        }
     }
 
     /** The system installer's answer (Installer's receiver), as `installResult`. Called on the main thread. */
@@ -183,6 +188,8 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
                 }
             }
             "pickFiles" -> Files.pickFiles(activity, result)
+            "pickAttachments" -> Files.pickAttachments(activity, call.argument<String>("kind") ?: "", result)
+            "hasCamera" -> result.success(app.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))
             "moveToBack" -> {
                 activity?.moveTaskToBack(true)
                 result.success(null)

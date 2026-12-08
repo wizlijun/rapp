@@ -81,14 +81,9 @@ pub(super) async fn ask(state: &State, device: &str, op: &Op, asker: &Asker) -> 
         _ = asker.gone() => return Err(BROKEN.into()),
     };
     if head["ok"] != true {
-        return Err(refusal(&head));
+        return Err(fetch::refusal(&head));
     }
     Ok((s, head))
-}
-
-/// The error of a reply that is not `ok`.
-pub(super) fn refusal(reply: &Value) -> String {
-    reply["error"].as_str().unwrap_or("bad reply").into()
 }
 
 #[cfg(test)]

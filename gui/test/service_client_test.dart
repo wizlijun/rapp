@@ -57,6 +57,9 @@ class FakeService {
 
   /// `res_ls` and `res_get` are not answered; the connections that wait for them, until they are closed.
   bool holdFiles = false;
+
+  /// What `res_put` is answered with, line by line; null: it is not known. Its connection goes into [filesHeld].
+  List<Map<String, dynamic>>? putLines;
   final filesHeld = <Socket>[];
 
   int get port => server.port;
@@ -154,6 +157,12 @@ class FakeService {
         case 'watch_components':
           s.write('{"ok":false,"error":"unknown cmd"}\n');
           s.destroy();
+        case 'res_put' when putLines != null:
+          s.done.then((_) {}, onError: (_) {});
+          filesHeld.add(s);
+          for (final l in putLines!) {
+            s.write('${jsonEncode(l)}\n');
+          }
         case 'res_ls' || 'res_get' when holdFiles:
           s.done.then((_) {}, onError: (_) {});
           filesHeld.add(s);
@@ -1131,6 +1140,67 @@ void main() {
       test('stopped before it is connected: nothing is asked for', () async {
         final g = files.get('111', 'rapp://1')..stop();
         await expectLater(g.done, throwsA(isA<FileError>()));
+        expect(svc.received, isEmpty);
+      });
+
+      Matcher failsWith(String why) => throwsA(isA<FileError>().having((e) => e.why, 'why', why));
+
+      test('puts one as a person, telling how far it is', () async {
+        svc.putLines = [
+          {'sent': 0, 'size': 10},
+          {'sent': 10, 'size': 10},
+          {'ok': true, 'path': '/far/a.png', 'addr': 'x'},
+        ];
+        final far = <(int, int)>[];
+        final p = files.put('111', 'term:pty:a', '/d/a.png', onProgress: (sent, size) => far.add((sent, size)));
+        expect(await p.done, '/far/a.png');
+        expect(far, [(0, 10), (10, 10)]);
+        expect(await files.put('111', 'term:pty:a', '/d/a.png', again: true).done, '/far/a.png');
+        const sent = {'cmd': 'res_put', 'to': '111/term:pty:a', 'file': '/d/a.png', 'ui': true, 'progress': true};
+        expect(svc.received, [
+          sent,
+          {...sent, 'again': true},
+        ]);
+        await until(() => svc.filesHeld.isEmpty);
+      });
+
+      test('an older service here answers one line, or does not know it', () async {
+        svc.putLines = [
+          {'ok': true, 'path': '/far/a.png', 'addr': 'x'},
+        ];
+        var told = 0;
+        expect(await files.put('111', 't', '/a', onProgress: (_, _) => told++).done, '/far/a.png');
+        expect(told, 0);
+        svc.putLines = null;
+        await expectLater(files.put('111', 't', '/a').done, failsWith('old service'));
+        svc.putLines = [
+          {'ok': false, 'error': 'unknown op'},
+        ];
+        await expectLater(files.put('111', 't', '/a').done, failsWith('unknown op'));
+      });
+
+      test('a put without a reply may have landed unless bytes were missing', () async {
+        for (final (lines, why) in [
+          (<Map<String, dynamic>>[], 'no answer'),
+          ([{'sent': 10, 'size': 10}], 'no answer'),
+          ([{'sent': 9, 'size': 10}], 'broken off'),
+        ]) {
+          for (final stops in [true, false]) {
+            svc.putLines = lines;
+            var told = 0;
+            final p = files.put('111', 't', '/a', onProgress: (_, _) => told++);
+            final done = expectLater(p.done, failsWith(why));
+            await until(() => svc.filesHeld.length == 1 && told == lines.length);
+            stops ? p.stop() : svc.filesHeld.single.destroy();
+            await done;
+            svc.filesHeld.clear();
+          }
+        }
+      });
+
+      test('a put stopped before it is connected: nothing is asked for', () async {
+        final p = files.put('111', 't', '/a')..stop();
+        await expectLater(p.done, failsWith('broken off'));
         expect(svc.received, isEmpty);
       });
     });

@@ -8,17 +8,18 @@ import 'dart:ui' show Offset, Size;
 import '../paths.dart';
 import '../platform_caps.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show Clipboard, PlatformException;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, StringCharacters;
 
 import '../embed/composer_hotkey.dart';
 import '../embed/local_ime.dart';
 import '../embed/phrases.dart';
 import '../embed/remote_session.dart';
+import '../embed/session_copy.dart';
 import '../embed/session_port.dart';
 import '../embed/stream_choice.dart';
 import '../embed/voice_input.dart';
-import '../embed/voice_button.dart' show sendVoice, voiceBlocked;
+import '../embed/voice_button.dart' show sendVoice, voiceBlocked, voiceWithAttachments;
 import '../embed/tidy_held.dart';
 import '../embed/voice_tidy.dart';
 import '../embed/linux_speech.dart';
@@ -56,6 +57,7 @@ import '../embed/state_rules.dart';
 import '../embed/strip_tools.dart';
 import '../embed/composer_model.dart';
 import '../embed/modifier_latch.dart';
+import '../term/attach_source.dart' show clipboardText;
 import '../term/open_file.dart';
 import '../term/term_files.dart';
 import '../term/term_id.dart';
@@ -386,6 +388,7 @@ class MainState extends ChangeNotifier {
     if (saveError != null) hint = '快捷区设置没有保存：${_fsReason(saveError)}';
     _portSub = port?.events.listen(_onPortEvent);
     _termSub = termPort?.events.listen(_onPortEvent);
+    termPort?.files = _filesApi;
     if (defaultTargetPlatform == TargetPlatform.macOS ||
         defaultTargetPlatform == TargetPlatform.linux ||
         defaultTargetPlatform == TargetPlatform.windows) {
@@ -490,6 +493,13 @@ class MainState extends ChangeNotifier {
 
   /// The record key (`host/app`) of [rs]'s session, null when no record claims it.
   String? historyKeyOf(RemoteSession rs) => (_recordOfSid(rs.sid) ?? _recordOfLastSid(rs.sid))?.key;
+
+  /// The device of the terminal [rs] is known not to take files. This very device needs no such thing: nothing is put.
+  bool tooOldForFiles(RemoteSession rs) {
+    final r = _recordOfSid(rs.sid) ?? _recordOfLastSid(rs.sid);
+    final caps = probes[r?.id]?.apps?.capabilities;
+    return caps != null && caps['res'] != true && r!.id != data.deviceId();
+  }
 
   /// What ↑ brings back in [rs]'s writing panel, newest first (R2); empty for a session no
   /// record claims. 常用语 sends are left out (phrases spec §4.8).
@@ -859,6 +869,7 @@ class MainState extends ChangeNotifier {
           }
           final hint = sendVoice(state: this, session: rs, port: p, text: text, voice: voice);
           if (hint == null && voice.ai != null) _tidyAside(s, '已用 AI 整理并发出');
+          if (hint == voiceWithAttachments) _tidyAside(s, voiceWithAttachments);
           return hint;
         },
         edit: (s, text, ai) {
@@ -2107,31 +2118,62 @@ class MainState extends ChangeNotifier {
   }
 
   /// ⌘V / Ctrl+Shift+V on [rs]'s terminal stage (K4): one line of clipboard text goes in as a paste (no Return);
-  /// text with line breaks opens the writing panel, which pastes it by its own rules and takes the caret. With the
-  /// writing panel off for this session ([RemoteSession.composerAllowed]) there is no panel to open, so text with
-  /// line breaks goes in as one paste too.
+  /// text with line breaks, an image and files open the writing panel, which gets them by its own rules and takes the
+  /// caret. With the writing panel off for this session ([RemoteSession.composerAllowed]) there is no panel to open, so
+  /// text with line breaks goes in as one paste too. Where no attachment can be taken, an image and files are the text that
+  /// came with them.
   /// [TermPasted.sent] when the text went to the terminal itself (input, as a key is: H3, K6);
   /// [TermPasted.note] says why a paste did not go in.
   Future<TermPasted> termPaste(RemoteSession rs) async {
     final tp = termPort;
     if (tp == null || !tp.owns(rs.sid)) return const TermPasted();
-    String? text;
-    try {
-      text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
-    } catch (_) {
-      return const TermPasted(); // no clipboard to read: nothing to paste
-    }
-    if (text == null || text.isEmpty) return const TermPasted();
-    // A drop during the clipboard read: nothing goes out after it.
-    if (sendBlocked(rs.sid)) return const TermPasted();
-    if (!rs.composerAllowed || (!text.contains('\n') && !text.contains('\r'))) {
-      final why = await tp.paste(rs.sid, text);
-      return why == null ? const TermPasted(sent: true) : TermPasted(note: why);
-    }
     final c = rs.composer;
-    c.open = true;
-    c.requestPaste();
-    c.wantFocus();
+    bool takes() => rs.composerAllowed && tp.attachKinds(rs.sid).isNotEmpty;
+    late final Future<ClipboardRead> read;
+    final of = Object();
+    void intoPanel(Future<ClipboardRead> read) {
+      c.open = true;
+      c.wantFocus();
+      unawaited(c.applyPending(tp.pasteRead(rs.sid, read, of: of)));
+    }
+
+    // Files that are still being got: the panel opens now, and says so.
+    var early = false;
+    read = tp.clipboard(coming: () {
+      if (early || sendBlocked(rs.sid) || !takes()) return;
+      early = true;
+      intoPanel(read);
+      c.attachmentsComing(of);
+    });
+    var (:copy, :why) = await read;
+    if (early) return const TermPasted();
+    // A drop during the clipboard read: nothing goes out after it.
+    if (sendBlocked(rs.sid)) {
+      tp.dropCopies(copy);
+      return const TermPasted();
+    }
+    final attaches = copy != null && (copy.kind == 'image' || copy.files.isNotEmpty);
+    if ((attaches || (copy == null && why != null)) && !takes()) {
+      tp.dropCopies(copy);
+      final text = await clipboardText();
+      if (sendBlocked(rs.sid)) return const TermPasted();
+      if (text == null || text.isEmpty) return TermPasted(note: why ?? termNoText);
+      copy = SessionCopy('text', text: text);
+      why = null;
+    }
+    if (copy == null && why != null) return TermPasted(note: why);
+    switch (copy) {
+      case SessionCopy(kind: 'text', :final text?) when text.isNotEmpty:
+        if (!rs.composerAllowed || (!text.contains('\n') && !text.contains('\r'))) {
+          final why = await tp.paste(rs.sid, text);
+          return why == null ? const TermPasted(sent: true) : TermPasted(note: why);
+        }
+      case SessionCopy(kind: 'image') || SessionCopy(kind: 'files', files: [_, ...]):
+        break;
+      default:
+        return const TermPasted();
+    }
+    intoPanel(Future.value((copy: copy, why: why)));
     return const TermPasted();
   }
 
@@ -3490,7 +3532,8 @@ class MainState extends ChangeNotifier {
       final moving = _recordOfLastSid(e.sid);
       // A reconnect keeps the old native editor visible until the first new frame.
       // Local edits still belong to that draft; they must never be sent to a dead link.
-      if (moving?.frozen == true && (e is ComposerDraftEvent || e is ComposerInsertEvent || e is ComposerStateEvent)) {
+      final local = e is ComposerDraftEvent || e is ComposerInsertEvent || e is ComposerStateEvent || e is AttachComingEvent;
+      if (moving?.frozen == true && local) {
         _applyPortEvent(rs, e);
         if (e is ComposerDraftEvent && e.action != null) _nativeAction(rs, e.action!);
         notifyListeners();
@@ -4241,6 +4284,7 @@ class MainState extends ChangeNotifier {
         if (sid != null) ?_starts.remove(sid),
     });
     _records.remove(r.key);
+    termPort?.release(r.key);
     _remap();
     if (currentKey == r.key) {
       _currentEnded(() => isDesktopScreen(r.app) && _records.containsKey('${r.id}/desktop:')
@@ -4250,7 +4294,7 @@ class MainState extends ChangeNotifier {
   }
 
   /// The old session [old] of a reconnect goes for good and [fresh] stands for the window now:
-  /// what was written in the old composer carries over (text only).
+  /// what was written in the old composer carries over (text only; a terminal's blocks too, its port holds them on).
   void _dropOld(Object old, Object? fresh) {
     final gone = remote.remove(old);
     _forgetAppRules(old);
@@ -4269,7 +4313,7 @@ class MainState extends ChangeNotifier {
         if (original != null) gone.composer.keepNow(original);
       }
     }
-    final moved = to?.composer.adoptFrom(gone.composer);
+    final moved = to?.composer.adoptFrom(gone.composer, keepBlocks: isTermApp(gone.appId));
     to?.adoptZoom(gone);
     recorder.detach(gone, to: to, moved: moved);
     gone.dispose();
@@ -4386,6 +4430,7 @@ class MainState extends ChangeNotifier {
       r.path = s.path;
     }
     r.sid = s.sid;
+    if (term) termPort!.bind(s.sid, key: r.key, device: r.id, term: r.app, here: r.id == data.deviceId());
     _starts[s.sid] = _Start(s.sid);
     _releaseUnlockBusy(r);
     _unlockSeen.remove(s.sid);
@@ -4397,11 +4442,16 @@ class MainState extends ChangeNotifier {
           if (_liveSid(s.sid)) portOf(s.sid)!.selectWindow(s.sid, w);
         },
         onStream: (choice) => _streamChanged(r, choice),
-        onDropBlock: (n) => portOf(s.sid)!.composerDropBlock(s.sid, n),
+        onDropBlock: (n) => (term ? termPort! : port!).composerDropBlock(s.sid, n),
         appId: r.app,
         onReturn: () {
           if (_liveSid(s.sid)) portOf(s.sid)!.key(s.sid, returnKeyCode, 0);
         },
+        onSentReturn: term
+            ? () {
+                if (_liveSid(s.sid)) termPort!.returnAfterSend(s.sid);
+              }
+            : null,
         onSelectInput: (id) {
           if (_liveSid(s.sid)) portOf(s.sid)!.selectInput(s.sid, id);
         },

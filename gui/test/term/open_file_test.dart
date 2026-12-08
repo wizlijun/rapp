@@ -47,6 +47,10 @@ class FakeFiles implements FilesApi {
     gets.add(FakeGet());
     return gets.last;
   }
+
+  @override
+  FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false}) =>
+      throw UnimplementedError();
 }
 
 TermFile file(String name, {int? size = 10}) =>

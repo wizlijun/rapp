@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 
 import 'embed/session_copy.dart';
 import 'mobile_channel.dart';
+import 'term/attach_channel.dart';
+import 'term/attach_source.dart';
 
 /// `files` is the app's private files folder, `cache` its cache folder.
 class AndroidPaths implements MobilePaths {
@@ -117,6 +119,15 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
   Future<List<String>> pickFiles() => withSystemUi(
     () async => List<String>.from(await _channel.invokeMethod<List<Object?>>('pickFiles') ?? const []),
   );
+
+  @override
+  Future<List<String>> pickAttachments(AttachKind kind) => withSystemUi(() => askAttachments(_channel, kind));
+
+  @override
+  Future<bool> hasCamera() async => await _channel.invokeMethod<bool>('hasCamera') ?? false;
+
+  @override
+  Future<SessionCopy?> readClipboardCopy() => readForTerminal(clipboardRead, clipboardText);
 
   /// Whether a hardware keyboard is attached now.
   @override

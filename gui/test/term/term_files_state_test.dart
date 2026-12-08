@@ -1,8 +1,11 @@
 // MainState holds the files of each text terminal: when they are asked for, and who opens one.
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/embed/composer_model.dart';
+import 'package:rapp/embed/session_copy.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
@@ -17,6 +20,7 @@ import 'package:rapp/ui/prefs.dart';
 import '../fakes.dart';
 import 'term_main_test.dart' show tp, windowsOf;
 import 'term_model_test.dart' show scr;
+import 'term_port_attach_test.dart' show FakePut, FakeSource;
 
 const app = 'term:pty:work';
 
@@ -49,13 +53,22 @@ class _Files implements FilesApi {
     gets.add(_Get());
     return gets.last;
   }
+
+  final puts = <FakePut>[];
+  @override
+  FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false}) {
+    puts.add(FakePut(device, term, file, again, onProgress)..land());
+    return puts.last;
+  }
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized(); // a send asks for the keyboard
   late FakeTransport t;
   late Directory tmp;
   late FakeTermSessionPort term;
   late _Files files;
+  late FakeSource source;
   late MainState s;
   var sid = 0;
 
@@ -98,7 +111,8 @@ void main() {
       ],
     });
     await flush();
-    term = FakeTermSessionPort();
+    source = FakeSource();
+    term = FakeTermSessionPort(source: source, pasted: () => '${tmp.path}/pasted');
     files = _Files();
     s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: FakeSessionPort(), termPort: term, files: files);
   });
@@ -194,6 +208,70 @@ void main() {
     expect(s.entryFor('111/$app'), isNull);
     expect((s.termFilesOf(2), s.fileOpenerOf(2)), (null, null));
     expect(files.gets.single.stopped, isTrue);
+  });
+
+  group('attachments', () {
+    int copies() => Directory('${tmp.path}/pasted').listSync(recursive: true).whereType<File>().length;
+    List<Object?> pastes() => [for (final c in term.calls) if (c.$1 == 'paste') c.$2['data']];
+
+    Future<void> pasteImage(Object sid) async {
+      source.copy = SessionCopy('image', bytes: Uint8List(1));
+      await s.remote[sid]!.composer.applyPending(term.composerPaste(sid));
+    }
+
+    Future<void> submit(Object sid) async {
+      final c = await s.remote[sid]!.composer.submit();
+      term.composerSend(sid, (c as SubmitPieces).pieces);
+      await flush();
+    }
+
+    test('stay in the writing panel over a reconnect, are put on the device of the record, and go with it', () async {
+      await open(app);
+      await pasteImage(1);
+      term.pasteReply = 'busy';
+      await submit(1);
+      s.remote[1]!.composer.draft = '看';
+      await pasteImage(1);
+      expect((files.puts.length, s.remote[1]!.composer.failed.single.failure), (1, 'busy'));
+      term.play(const DisconnectedEvent(1, 'connection closed'));
+      await flush();
+      term.paneLists[2] = term.paneLists[1]!;
+      term.models[2] = model();
+      s.reconnectCurrent();
+      await flush();
+      term.play(windowsOf(2, term.paneLists[2]!));
+      await flush();
+      final c = s.remote[2]!.composer;
+      expect((s.remote[1], c.blocks.single.label, c.failed.single.blocks.single.label), (null, '[图片 #2]', '[图片 #1]'));
+      term.pasteReply = null;
+      term.composerSend(2, c.retry(c.failed.single)!);
+      await flush();
+      expect(files.puts.length, 1, reason: 'it is there already');
+      expect(copies(), 1, reason: 'sent: its copy went');
+      await submit(2);
+      expect(pastes(), ['/far/image.png', '/far/image.png', '看 /far/image.png']);
+      expect([for (final p in files.puts) (p.device, p.term)], [('111', app), ('111', app)]);
+      expect(copies(), 0);
+      await pasteImage(2);
+      expect(copies(), 1);
+      s.endSession('111/$app');
+      await flush();
+      term.play(const ClosedEvent(2, 'closed'));
+      t.emit({'event': 'closed', 'sid': 2});
+      await flush();
+      expect(copies(), 0);
+    });
+
+    test('are not put when the terminal is on this device', () async {
+      File('${tmp.path}/local/service.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{"id":"111"}');
+      await open(app);
+      await pasteImage(1);
+      await submit(1);
+      expect(files.puts, isEmpty);
+      expect(File(pastes().single! as String).existsSync(), isTrue);
+    });
   });
 
   test('after a reconnect it is asked at once, whatever failed before', () async {

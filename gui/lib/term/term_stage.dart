@@ -28,6 +28,7 @@ import '../ui/keep_focus.dart';
 import '../ui/main_state.dart';
 import '../ui/scope_keys.dart';
 import '../ui/tokens.dart';
+import 'attach_source.dart' show FileDropTarget;
 import 'end_term_dialog.dart';
 import 'open_file.dart';
 import 'sgr.dart' show TermLine;
@@ -114,7 +115,7 @@ class TermStage extends StatefulWidget {
 
 typedef _View = ({int window, int cols, int rows, bool fit});
 
-class _TermStageState extends State<TermStage> with SingleTickerProviderStateMixin implements TouchSink {
+class _TermStageState extends State<TermStage> with SingleTickerProviderStateMixin implements TouchSink, FileDropTarget {
   final _focus = FocusNode(debugLabel: 'term-stage');
   final _cache = TermRowCache();
   TermModel? _model;
@@ -221,6 +222,9 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   String? _note;
   Timer? _noteTimer;
 
+  // Files are held over the stage or its writing panel.
+  bool _dropOver = false;
+
   // Focus asked for by MainState (`termFocusTick`).
   int _focusSeen = 0;
 
@@ -268,6 +272,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     widget.session.termPage = _page;
     widget.session.termSent = _sentInput;
     widget.session.termDirect = _direct;
+    widget.session.termDrop = this;
     _focus.addListener(_onFocus);
     _focusSeen = widget.state.termFocusTick;
     widget.state.addListener(_onState);
@@ -307,6 +312,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       widget.session.termSent = _sentInput;
       if (old.session.termDirect == _direct) old.session.termDirect = null;
       widget.session.termDirect = _direct;
+      if (old.session.termDrop == this) old.session.termDrop = null;
+      widget.session.termDrop = this;
       _focusIfWanted();
       // The element is reused for the new session: a hold of the hotkey was on the old one, and ends there.
       _gateTimer?.cancel();
@@ -338,6 +345,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     if (widget.session.termPage == _page) widget.session.termPage = null;
     if (widget.session.termSent == _sentInput) widget.session.termSent = null;
     if (widget.session.termDirect == _direct) widget.session.termDirect = null;
+    if (widget.session.termDrop == this) widget.session.termDrop = null;
     widget.state.removeListener(_onState);
     _voiceEnds?.cancel();
     _gateTimer?.cancel();
@@ -1224,6 +1232,30 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     }
   }
 
+  // ---- files dropped (session-resources spec §15) ----
+
+  @override
+  bool get takesDrop =>
+      !widget.frozen &&
+      widget.session.composerAllowed &&
+      !widget.state.sendBlocked(widget.session.sid) &&
+      widget.port.attachKinds(widget.session.sid).isNotEmpty;
+
+  @override
+  void dropOver(bool on) {
+    if (mounted) setState(() => _dropOver = on);
+  }
+
+  /// Into the writing panel, which opens with the caret. A layout shows only the focus cell's: the focus comes here first.
+  @override
+  void dropped(List<String> paths) {
+    final s = widget.session, c = s.composer;
+    if (widget.asleep) widget.onWake?.call();
+    c.open = true;
+    c.wantFocus();
+    unawaited(c.applyPending(widget.port.addDropped(s.sid, paths)));
+  }
+
   // ---- build ----
 
   void _look(BuildContext context) {
@@ -1365,7 +1397,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       );
 
       final note = _note, opener = _opener;
-      return KeepFocus(child: Focus(
+      return MetaData(metaData: widget.session, child: KeepFocus(child: Focus(
         focusNode: _focus,
         canRequestFocus: !widget.asleep,
         onKeyEvent: _onKey,
@@ -1412,9 +1444,22 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
                 ],
               ),
             ),
+            if (_dropOver && takesDrop)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(border: Border.all(color: t.accent, width: 2)),
+                    // Above the middle: the writing panel mostly has the lower half.
+                    child: Align(
+                      alignment: const Alignment(0, -.5),
+                      child: _Pill(key: const Key('term-drop'), tokens: t, text: '松手加为附件'),
+                    ),
+                  ),
+                ),
+              ),
           ]),
         ),
-      ));
+      )));
     });
   }
 }
