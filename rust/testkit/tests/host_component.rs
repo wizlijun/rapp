@@ -341,6 +341,56 @@ async fn a_question_is_told_once_and_never_answered() {
     wait_emits(&a, port, &["clear", "ask", "clear", "ask", "clear", "ask", "clear"]).await;
 }
 
+/// What was typed and is not sent holds the patrols up, and the user is told; once it is deleted they go on, though the
+/// Host has said nothing meanwhile.
+#[tokio::test]
+async fn typing_holds_the_patrols_up_only_while_it_is_in_the_box() {
+    let port = free_port();
+    let opts = HostOpts { waits: Waits { unsent: 2, ..host_opts().waits }, ..host_opts() };
+    let a = Rig::start(opts, |root| {
+        let v = json!({"state": {"on": true, "port": port, "store": "memory"}});
+        std::fs::write(root.join("l/services.json"), v.to_string()).unwrap();
+        // It reads key by key and has an input box like Claude Code's.
+        let at = root.display();
+        script(
+            &root.join("box.sh"),
+            &format!(
+                "stty -echo -icanon\nline=\nprintf '\\033]7501;state=idle\\007'\n\
+                 while [ -t 0 ]; do\n\
+                 printf '\\033[H\\033[J────\\n❯ %s\\n────\\033[2;%dH' \"$line\" $((3 + ${{#line}}))\n\
+                 IFS= read -r -n 1 c || continue\n\
+                 case \"$c\" in\n\
+                 '') printf '%s\\n' \"$line\" >> '{at}/got'\nline=\n\
+                 printf '\\033]7501;state=working\\007\\033]7501;state=idle\\007' ;;\n\
+                 $'\\177') line=${{line%?}} ;;\n\
+                 *) line=$line$c ;;\nesac\ndone\n"
+            ),
+        );
+        saved(root, json!({"start": ["/bin/bash", root.join("box.sh")], "patrol_minutes": 2, "blocked_minutes": 1}));
+    })
+    .await;
+    a.until("a patrol", |a| !a.lines("got").is_empty()).await;
+    wait_emits(&a, port, &["clear"]).await;
+
+    let send = |text: &str, keys: &[&str]| json!({"cmd": "term_send", "term": "host", "text": text, "enter": false, "keys": keys});
+    let r = a.ipc(send("x", &[])).await;
+    assert_eq!(r["ok"], true, "{r}");
+    a.wait_item("degraded", Some("Host 的输入框里有没发出去的字，巡检先停了")).await;
+    let n = a.lines("got").len();
+    let got = wait_emits(&a, port, &["clear", "ask"]).await;
+    let text = "host 的巡检停了，输入框里可能有没发出去的字，请去看一下";
+    assert_eq!((&got[1]["key"], &got[1]["text"]), (&json!("host-blocked"), &json!(text)), "{got:?}");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!((a.lines("got").len(), emits(port).await.len()), (n, 2), "nothing is sent, and it is told once");
+
+    let r = a.ipc(send("", &["Backspace"])).await;
+    assert_eq!(r["ok"], true, "{r}");
+    a.until("patrols again", |a| a.lines("got").len() > n + 1).await;
+    wait_emits(&a, port, &["clear", "ask", "clear"]).await;
+    a.wait_item("running", None).await;
+    assert!(a.lines("got").iter().all(|l| l == "巡检"), "{:?}", a.lines("got"));
+}
+
 // ---- when it does nothing ----
 
 #[tokio::test]

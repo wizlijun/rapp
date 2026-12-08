@@ -1,7 +1,7 @@
 //! Host as a component: looks at the terminals every `HostOpts::tick` and does what `plan` decides. What it sends to a
 //! terminal, the start command and the directory never go to the log; of each action only how it ended does.
 
-use super::plan::{self, Action, HostCfg, Mem, TermRow, Waits};
+use super::plan::{self, About, Action, HostCfg, Mem, TermRow, Waits};
 use crate::components::{Component, Ctx, Run, RunAs, Spec};
 use crate::state::State;
 use crate::term;
@@ -205,14 +205,21 @@ impl Host {
             }
             Action::Push { term, seq } => {
                 let asked = now();
-                let r = self.reply(ctx, json!({"term": term, "text": PATROL, "seq": seq})).await?;
+                let mut r = self.reply(ctx, json!({"term": term, "text": PATROL, "seq": seq})).await?;
+                if r.as_ref().is_err_and(|e| e == plan::TYPED) {
+                    r = self.push_to_empty_box(ctx, &term).await?;
+                }
                 self.ended("host_push", &r);
                 self.mem.pushed(r, asked, now());
             }
-            Action::Remind { term, since } => {
-                let text = format!("{} 停在确认框，等你答复", self.cfg.name);
+            Action::Remind { term, about } => {
+                let what = match about {
+                    About::Question { .. } => "停在确认框，等你答复",
+                    About::Unsent => "的巡检停了，输入框里可能有没发出去的字，请去看一下",
+                };
+                let text = format!("{} {what}", self.cfg.name);
                 if self.emit("host_remind", json!({"level": "ask", "text": text, "session": term})) {
-                    self.mem.reminded(since);
+                    self.mem.reminded(about);
                 }
             }
             Action::Clear => self.clear(),
@@ -240,13 +247,30 @@ impl Host {
         !matches!(tokio::time::timeout(DESKTOP_WAIT, rx).await, Ok(Ok(false)))
     }
 
-    /// `what` and Return, to a terminal. None when the component is to stop: nothing was asked for. One under way
-    /// then still has `LAST_REPLY` to end.
+    /// The patrol, when one was refused for what was typed: typing that was deleted, or a menu that was left, changes
+    /// no status, and would hold the patrols up for ever. So it goes if the screen shows that nothing is in the input
+    /// box. Somebody who types just between the look and the patrol gets both in one line; none did for
+    /// `Waits::others`. Else the refusal stays. None as for `reply`.
+    async fn push_to_empty_box(&self, ctx: &Ctx, term: &str) -> Option<Result<(), String>> {
+        let page = unless_stopped(ctx, self.ask(json!({"op": "read", "term": term}), term::ASK_WAIT)).await?;
+        let Some(seq) = page.ok().and_then(|p| plan::empty_box(&p)) else { return Some(Err(plan::TYPED.into())) };
+        // `here` is for answers only.
+        let say = json!({"op": "say", "here": "", "term": term, "text": PATROL, "enter": true, "seq": seq});
+        Some(self.send(ctx, say).await?.map_err(plan::say_error))
+    }
+
+    /// `what` and Return, to a terminal. None as for `send`.
     async fn reply(&self, ctx: &Ctx, mut what: Value) -> Option<Result<(), String>> {
+        (what["op"], what["enter"]) = (json!("reply"), json!(true));
+        self.send(ctx, what).await
+    }
+
+    /// A request that sends something to a terminal. None when the component is to stop: nothing was asked for. One
+    /// under way then still has `LAST_REPLY` to end.
+    async fn send(&self, ctx: &Ctx, what: Value) -> Option<Result<(), String>> {
         if ctx.is_stopped() {
             return None;
         }
-        (what["op"], what["enter"]) = (json!("reply"), json!(true));
         let ask = self.ask(what, term::ASK_WAIT);
         tokio::pin!(ask);
         let r = match unless_stopped(ctx, &mut ask).await {

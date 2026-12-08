@@ -2401,6 +2401,27 @@ async fn say_stops_at_a_question() {
     assert!(!rest.iter().any(|l| l.contains("hush")) && !err.contains("hush"), "{rest:?} {err}");
 }
 
+/// With a `seq` it is for that state alone, also when it is no answer.
+#[tokio::test]
+async fn say_for_a_state_goes_only_to_that_one() {
+    let w = Worker::start(None).await;
+    let (win, id) = window(&w, "t", &["/bin/sh", "-c", "printf '\\033]7501;state=idle\\007'; exec cat"]).await;
+    let seq = wait_st(&w, &id, "idle").await;
+    let with = |text: &str, seq: u64| {
+        let mut v = say(None, &id, text, None);
+        v["seq"] = json!(seq);
+        v
+    };
+    assert_eq!(one(&w, with("hush-c1", seq + 1)).await, json!({"error": "changed", "term": id}));
+    // Typing at that state does not refuse it.
+    for text in ["said-c2", "said-c3"] {
+        assert_eq!(one(&w, with(text, seq)).await, json!({"ok": true, "term": id, "seq": seq}));
+        win.wait_output(text);
+    }
+    assert!(!win.output().contains("hush"), "{:?}", win.output());
+    w.stop().await;
+}
+
 #[tokio::test]
 async fn an_answer_needs_the_opener_and_the_seq() {
     let w = Worker::start(None).await;
