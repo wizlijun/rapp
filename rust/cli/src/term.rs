@@ -1,6 +1,6 @@
-//! `rapp term ls|open|send|read|wait|end` (term-commands spec §4): a program looks after this device's terminals through
-//! the local service's IPC. The result goes to stdout; a failure is one line on stderr. With `--json` stdout has exactly
-//! one JSON object, either way. What is sent, or run in a new terminal, is in no message.
+//! `rapp term ls|open|send|read|wait|end` (term-commands spec §4): a program looks after the terminals of this device and of
+//! others through the local service's IPC. The result goes to stdout; a failure is one line on stderr. With `--json` stdout
+//! has exactly one JSON object, either way. What is sent, or run in a new terminal, is in no message.
 
 use crate::ipc::{self, Gone};
 use crate::say::plain;
@@ -15,9 +15,10 @@ pub const VERBS: [&str; 6] = ["ls", "open", "send", "read", "wait", "end"];
 const MAX_TEXT: usize = 3000;
 /// The most rows of history one `read` takes: `wire::MAX_HISTORY` of rapp-term.
 const MAX_LINES: u32 = 2000;
-/// How long an answer may take: longer than the service gives rapp-term, with its start (105 s and 35 s).
-const OPEN_CALL: Duration = Duration::from_secs(110);
-const CALL: Duration = Duration::from_secs(40);
+/// How long an answer may take: longer than the service gives a command for another device (146 s and 72 s), and rapp-term
+/// here, with its start (105 s and 35 s).
+const OPEN_CALL: Duration = Duration::from_secs(150);
+const CALL: Duration = Duration::from_secs(75);
 /// How long `wait` waits, in seconds, unless told.
 const TIMEOUT: u64 = 100;
 /// Without `--after`, how long a terminal has to begin.
@@ -37,7 +38,7 @@ const UNKNOWN: &str = "unknown";
 #[derive(Debug, PartialEq)]
 pub enum What {
     Ls { device: Option<String> },
-    /// `cwd` as it was typed; none is the current directory.
+    /// `cwd` as it was typed; none is the current directory, on another device the home there.
     Open { device: Option<String>, name: Option<String>, cwd: Option<String>, argv: Vec<String> },
     Send { at: Session, text: String, enter: bool, keys: Vec<String>, answer: Option<u64> },
     Read { at: Session, lines: u32 },
@@ -165,6 +166,20 @@ fn exit(code: &str) -> i32 {
 
 /// The code and the line for the answer `r` to the command `verb`, which is a refusal.
 fn failure<'a>(verb: &str, r: &'a Value) -> (&'a str, String) {
+    let (code, line) = reason(verb, r, r["device_name"].is_string());
+    (code, named(r, &line))
+}
+
+/// `line` about the device the answer `r` is from, with its name in front when that is another one.
+fn named(r: &Value, line: &str) -> String {
+    match r["device_name"].as_str() {
+        Some(name) => format!("{}：{line}", plain(name)),
+        None => line.into(),
+    }
+}
+
+/// [`failure`] without the device's name; `far`: it is another one.
+fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
     let code = r["error"].as_str().unwrap_or_default();
     let text = |k: &str| plain(r[k].as_str().unwrap_or_default());
     let line = match code {
@@ -207,24 +222,39 @@ fn failure<'a>(verb: &str, r: &'a Value) -> (&'a str, String) {
             "end" => "没有等到回应，终端可能已经结束，也可能过一会才结束；用 rapp term ls 看，还在就再结束一次",
             _ => "没有等到回应，文字可能已经送到；先用 rapp term read 看，再决定要不要重送",
         },
-        "other device" => "这一版只能管本机的终端",
+        "old device" => "版本旧，不支持 rapp term，什么都没做；先在那台设备上更新 rApp",
+        "offline" => "连不上，什么都没做",
+        "no key" => "本机还没有接入，连不上别的设备",
+        "unknown device" if far => "没有这样的设备",
         "unknown device" => "没有这样的设备；管本机的终端不用写设备",
+        // Either of the two may be the one without.
+        "no id yet" if far => "两台设备里有一台还没有编号，等它的 rApp 启动好再试",
         "no id yet" => "本机还没有编号，等 rApp 启动好再试",
+        "unknown cmd" if far => "rApp 服务版本旧，重开 rApp 再试",
         "unknown cmd" => "本机的 rApp 服务版本旧，重开 rApp 再试",
         // The files are those of a service that is gone.
-        NO_SERVICE | "bad token" => return (NO_SERVICE, crate::NOT_RUNNING.into()),
-        _ => return (FAILED, told(code)),
+        NO_SERVICE | "bad token" if !far => return (NO_SERVICE, crate::NOT_RUNNING.into()),
+        _ => return (FAILED, told(code, far)),
     };
-    (code, line.into())
+    // Without the device, that is the list of this one.
+    (code, if far { line.replace("rapp term ls", &format!("rapp term ls {}", text("device"))) } else { line.into() })
 }
 
-/// The line for an error that is no code: the texts of rapp-term and the service, which have no number to go by.
-fn told(error: &str) -> String {
+/// The line for an error that is no code: the texts of rapp-term and the service, which have no number to go by. `far`: those
+/// of another device.
+fn told(error: &str, far: bool) -> String {
+    let there = |line: &str| match far {
+        true => line.replace("这台 Mac", "那台 Mac").replace("在 系统设置", "在那台 Mac 的 系统设置"),
+        false => line.into(),
+    };
     // With what the dialog says behind it, where that could be read.
     if let Some(dialog) = error.strip_prefix("a system dialog is up on that Mac") {
-        return format!("这台 Mac 上有系统弹框，没有开终端；先答复它，再开一次{}", plain(dialog));
+        return there("这台 Mac 上有系统弹框，没有开终端；先答复它，再开一次") + &plain(dialog);
     }
     let line = match error {
+        "password required" | "bad password" => "那台设备要先输密码；在 rApp 里打开它一次，输入它的密码，再试",
+        "terminal sessions are off" if far => "关掉了终端；把那台设备的数据目录里 local/term.json 的 allow 改成 true 再试",
+        "term.json is invalid" if far => "那台设备的数据目录里的 local/term.json 写坏了；改好再试",
         "terminal sessions are off" => "本机关掉了终端；把数据目录里 local/term.json 的 allow 改成 true 再试",
         "term.json is invalid" => "数据目录里的 local/term.json 写坏了；改好再试",
         "the terminal window did not start in 10 s" => "终端窗口 10 秒里没有起来，没有开终端；再试一次",
@@ -255,7 +285,7 @@ fn told(error: &str) -> String {
         }
         _ => return format!("没有成功：{}", plain(error)),
     };
-    line.into()
+    there(line)
 }
 
 /// `text` to stdout. A reader that has seen enough (`| head`) is no failure.
@@ -268,7 +298,7 @@ fn put(text: &str) {
 fn fail(json: bool, code: &str, line: &str, more: &Value) -> ! {
     if json {
         let mut v = json!({"ok": false, "error": code, "message": line});
-        for k in ["device", "term", "ids"] {
+        for k in ["device", "device_name", "term", "ids"] {
             if !more[k].is_null() {
                 v[k] = more[k].clone();
             }
@@ -395,8 +425,10 @@ impl Waiter {
     }
 }
 
-/// The service's terminal lists, one for each change, over as many connections as it takes.
+/// The terminal lists of a device, from the service, one for each change, over as many connections as it takes.
 struct Feed {
+    /// Its id.
+    device: Value,
     /// The sending side too: closed, it ends the stream.
     conn: Option<(Lines<ipc::Reader>, ipc::Writer)>,
     /// Why the last connection was refused or lost, as an answer; none while it works, and before the first.
@@ -413,7 +445,7 @@ impl Feed {
                     if self.down.is_some() {
                         tokio::time::sleep(AGAIN).await;
                     }
-                    match ipc::open(json!({"cmd": "term_watch"})).await {
+                    match ipc::open(json!({"cmd": "term_watch", "device": self.device})).await {
                         Ok((v, r, w)) => {
                             self.conn = Some((r.lines(), w));
                             Some(v)
@@ -432,30 +464,48 @@ impl Feed {
     }
 }
 
-fn gone(json: bool, device: &Value, term: &str) -> ! {
+/// `r` is an answer from the terminal's device.
+fn gone(json: bool, r: &Value, term: &str) -> ! {
     if !json {
         put("gone\n");
     }
-    refuse(json, "wait", &json!({"error": "gone", "device": device, "term": term}))
+    refuse(json, "wait", &json!({"error": "gone", "device": r["device"], "device_name": r["device_name"], "term": term}))
+}
+
+/// `r`, an answer about the terminal `found`, with its device when that is another one and `r` does not say: a line of the
+/// lists, or no answer at all. With none, that device is not reached, which says nothing of the terminal.
+fn from_there(found: &Value, mut r: Value) -> Value {
+    let here = matches!(r["error"].as_str(), None | Some(NO_SERVICE | "bad token"));
+    if found["device_name"].is_null() || !r["device"].is_null() || here {
+        return r;
+    }
+    if r["error"] == "busy" {
+        r["error"] = json!("offline");
+    }
+    for k in ["device", "device_name"] {
+        r[k] = found[k].clone();
+    }
+    r
 }
 
 async fn wait(json: bool, at: Session, after: Option<u64>, timeout: Duration) -> ! {
     let start = Instant::now();
     let left = || timeout.saturating_sub(start.elapsed());
-    let find = |device: &Option<String>, term: &str| ask(json!({"cmd": "term_find", "device": device, "term": term}), left().max(AGAIN));
+    let find = |device: &Value, term: &str| ask(json!({"cmd": "term_find", "device": device, "term": term}), left().max(AGAIN));
+    let device = json!(at.device);
     let found = loop {
-        let r = find(&at.device, &at.term).await;
+        let r = find(&device, &at.term).await;
         match r["error"].as_str() {
             None => break r,
             Some("busy") if !left().is_zero() => tokio::time::sleep(AGAIN.min(left())).await,
             // An id was a terminal's once; a name may never have been.
-            Some("not found") if at.term.starts_with("term:") => gone(json, &r["device"], &at.term),
+            Some("not found") if at.term.starts_with("term:") => gone(json, &r, &at.term),
             Some(_) => refuse(json, "wait", &r),
         }
     };
-    // From here on the one with this id, whatever it is called.
+    // From here on the one with this id on the device with this id, whatever they are called.
     let term = found["term"].as_str().unwrap_or_default().to_string();
-    let (mut waiter, mut feed) = (Waiter::new(after, timeout), Feed { conn: None, down: None });
+    let (mut waiter, mut feed) = (Waiter::new(after, timeout), Feed { device: found["device"].clone(), conn: None, down: None });
     let mut step = waiter.look(&found, start.elapsed());
     // The terminal on the list; none when it is not there or the list is behind, so that no change there says nothing.
     let mut row = Some(found.clone());
@@ -463,17 +513,20 @@ async fn wait(json: bool, at: Session, after: Option<u64>, timeout: Duration) ->
         let mut limit = match step {
             Step::Wait(d) => d,
             Step::Done(state, seq) => {
-                let v = json!({"ok": true, "device": found["device"], "term": term, "state": state, "seq": seq});
+                let mut v = json!({"ok": true, "device": found["device"], "term": term, "state": state, "seq": seq});
+                if !found["device_name"].is_null() {
+                    v["device_name"] = found["device_name"].clone();
+                }
                 done(json, &v, &format!("{state}\n"))
             }
             Step::Check => {
-                let r = find(&None, &term).await;
+                let r = from_there(&found, find(&found["device"], &term).await);
                 step = match r["error"].as_str() {
                     None => {
                         row = row.filter(|l| l["st"] == r["st"]);
                         waiter.look(&r, start.elapsed())
                     }
-                    Some("not found" | "gone") => gone(json, &found["device"], &term),
+                    Some("not found" | "gone") => gone(json, &found, &term),
                     Some(_) if !left().is_zero() => Step::Wait(AGAIN.min(left())),
                     Some("busy") => Step::Done(WORKING.into(), None),
                     Some(_) => refuse(json, "wait", &r),
@@ -487,7 +540,7 @@ async fn wait(json: bool, at: Session, after: Option<u64>, timeout: Duration) ->
         match (tokio::time::timeout(limit, feed.next()).await, &feed.down) {
             (Ok(list), _) => row = list["terms"].as_array().and_then(|l| l.iter().find(|t| t["id"] == *term)).cloned(),
             // What was seen last may be long past.
-            (Err(_), Some(down)) if left().is_zero() => refuse(json, "wait", down),
+            (Err(_), Some(down)) if left().is_zero() => refuse(json, "wait", &from_there(&found, down.clone())),
             (Err(_), Some(_)) => {
                 step = Step::Wait(left());
                 continue;
@@ -498,8 +551,8 @@ async fn wait(json: bool, at: Session, after: Option<u64>, timeout: Duration) ->
     }
 }
 
-/// The directory for a new terminal, from here: the service has another current one.
-fn absolute(cwd: Option<String>) -> Option<String> {
+/// The directory for a new terminal on this device, from here: the service has another current one.
+fn absolute(cwd: Option<&str>) -> Option<String> {
     let dir = match cwd {
         Some(d) => std::path::absolute(d),
         None => std::env::current_dir(),
@@ -515,17 +568,24 @@ pub async fn run(what: What, json: bool) {
             if r["busy"] == true {
                 // None that answered is not none at all.
                 if r["terms"].as_array().is_none_or(Vec::is_empty) {
-                    refuse(json, "ls", &json!({"error": "busy", "device": r["device"]}));
+                    refuse(json, "ls", &json!({"error": "busy", "device": r["device"], "device_name": r["device_name"]}));
                 }
                 if !json {
-                    eprintln!("有终端没有回应，这里可能少了几个");
+                    eprintln!("{}", named(&r, "有终端没有回应，这里可能少了几个"));
                 }
             }
             done(json, &r, &table(&r))
         }
         What::Open { device, name, cwd, argv } => {
-            let Some(cwd) = absolute(cwd) else { refuse(json, "open", &json!({"error": "no such directory"})) };
-            let cmd = json!({"cmd": "term_open_cmd", "device": device, "caller": caller, "name": name, "cwd": cwd, "argv": argv});
+            // Another device goes by what was typed. Which one `device` means, the service knows.
+            let here = absolute(cwd.as_deref());
+            if here.is_none() && device.is_none() {
+                refuse(json, "open", &json!({"error": "no such directory"}));
+            }
+            let cmd = json!({
+                "cmd": "term_open_cmd", "device": device, "caller": caller, "name": name,
+                "cwd": cwd, "cwd_here": here, "argv": argv,
+            });
             let r = must(json, "open", cmd, OPEN_CALL).await;
             done(json, &r, &format!("{}/{}\n", cell(&r["device"]), cell(&r["term"])))
         }
@@ -660,8 +720,8 @@ mod tests {
             (
                 3,
                 &[
-                    "unsure", "left open", "busy", "old window", "changed", "typed", "too many", "no prompt", "unsupported", "other device",
-                    "unknown device", "no id yet", "unknown cmd", "not_running", "failed", "whatever",
+                    "unsure", "left open", "busy", "old window", "changed", "typed", "too many", "no prompt", "unsupported", "old device",
+                    "offline", "no key", "unknown device", "no id yet", "unknown cmd", "not_running", "failed", "whatever",
                 ],
             ),
         ] {
@@ -677,7 +737,9 @@ mod tests {
         let term = include_str!("../../term/src/serve/commands.rs").split_once("pub mod code {").unwrap().1.split_once("\n}").unwrap().0;
         let mut all: Vec<_> = term.lines().filter(|l| l.trim().starts_with("pub const")).map(quoted).collect();
         assert!(all.contains(&"gone"));
-        all.extend(["other device", "unknown device", "no id yet", "unknown cmd", "bad token", NO_SERVICE]);
+        // Settled between the services of two devices: no answer to a command has it.
+        all.retain(|c| *c != "parent?");
+        all.extend(["old device", "offline", "no key", "unknown device", "no id yet", "unknown cmd", "bad token", NO_SERVICE]);
         all
     }
 
@@ -708,8 +770,8 @@ mod tests {
         texts.filter(|(name, _)| !name.contains(char::is_whitespace)).map(|(name, d)| (name, d.split('"').nth(1).unwrap())).collect()
     }
 
-    #[test]
-    fn the_fixed_errors_are_told_in_chinese() {
+    /// The errors of rapp-term that are no code, with the names of their constants.
+    fn fixed() -> Vec<(&'static str, &'static str)> {
         let launch = texts(include_str!("../../term/src/pty/launch.rs"), "pub const ");
         let config = texts(include_str!("../../term/src/config.rs"), "pub const ");
         let mut all: Vec<_> = launch.into_iter().chain(config).filter(|(_, t)| t.contains(' ')).collect();
@@ -717,7 +779,17 @@ mod tests {
         let serve = texts(include_str!("../../term/src/serve.rs"), "const ");
         all.extend(serve.into_iter().filter(|(name, _)| ["NOT_STARTED", "NO_LAUNCHER", "NO_SHELL", "FAILED"].contains(name)));
         assert!(all.iter().any(|(name, _)| *name == "NOT_STARTED") && all.len() >= 14, "{all:?}");
-        for (name, text) in all {
+        all
+    }
+
+    /// What every error about a system dialog begins with.
+    fn dialog() -> &'static str {
+        texts(include_str!("../../term/src/pty/sysdialog.rs"), "pub const ").into_iter().find(|(name, _)| *name == "PREFIX").unwrap().1
+    }
+
+    #[test]
+    fn the_fixed_errors_are_told_in_chinese() {
+        for (name, text) in fixed() {
             let r = json!({"ok": false, "error": text});
             let (code, line) = failure("open", &r);
             assert_eq!(code, FAILED, "{name}");
@@ -725,9 +797,55 @@ mod tests {
             assert_eq!(line.contains("系统设置 › 隐私与安全性 › 自动化"), name.ends_with("DENIED") || name.ends_with("NO_ANSWER"), "{name}: {line}");
             assert_eq!(line.contains("Ghostty"), name.contains("GHOSTTY"), "{name}: {line}");
         }
-        let dialog = texts(include_str!("../../term/src/pty/sysdialog.rs"), "pub const ").into_iter().find(|(name, _)| *name == "PREFIX").unwrap().1;
+        let dialog = dialog();
         let line = failure("open", &json!({"error": format!("{dialog} (SecurityAgent): 要\n密码「好」")})).1;
         assert!(line.contains("系统弹框") && line.ends_with("(SecurityAgent): 要密码「好」") && !line.contains(dialog), "{line}");
+    }
+
+    /// The refusal `error` of the device 987654321, which is called Mac-B here.
+    fn far(error: &str) -> Value {
+        json!({"ok": false, "error": error, "device": "987654321", "device_name": "Mac-B", "term": "term:pty:a", "ids": ["term:pty:a", "term:pty:b"]})
+    }
+
+    #[test]
+    fn far_failures_name_the_device() {
+        for (error, line) in [
+            ("old device", "版本旧，不支持 rapp term，什么都没做；先在那台设备上更新 rApp"),
+            ("offline", "连不上，什么都没做"),
+            ("no key", "本机还没有接入，连不上别的设备"),
+        ] {
+            for verb in VERBS {
+                assert_eq!(failure(verb, &far(error)), (error, format!("Mac-B：{line}")));
+            }
+            assert_eq!(exit(error), 3);
+        }
+        // The name is another's text, like any.
+        let mut r = far("offline");
+        r["device_name"] = json!("Mac\u{1b}[31m-B\n");
+        assert_eq!(failure("ls", &r).1, "Mac[31m-B：连不上，什么都没做");
+        let line = "Mac-B：那台设备要先输密码；在 rApp 里打开它一次，输入它的密码，再试";
+        assert_eq!(failure("ls", &far("password required")), (FAILED, line.into()));
+        // Its own rapp-term's word, not that the service here is gone.
+        assert_eq!(failure("ls", &far("bad token")), (FAILED, "Mac-B：没有成功：bad token".into()));
+    }
+
+    #[test]
+    fn far_words_do_not_say_this_mac() {
+        let dialog = format!("{} (SecurityAgent): x", dialog());
+        let mut all: Vec<&str> = codes();
+        all.extend(fixed().into_iter().map(|(_, text)| text));
+        all.extend([dialog.as_str(), "password required", "whatever"]);
+        for error in all {
+            for verb in VERBS {
+                let line = failure(verb, &far(error)).1;
+                assert!(line.starts_with("Mac-B："), "{error}: {line}");
+                assert!(error == "no key" || !line.contains("本机"), "{error}: {line}");
+                assert!(!line.contains("这台 Mac"), "{error}: {line}");
+                // Where to look, and what to change, is there too.
+                assert_eq!(line.matches("rapp term ls").count(), line.matches("rapp term ls 987654321").count(), "{error}: {line}");
+                assert_eq!(line.contains("系统设置"), line.contains("在那台 Mac 的 系统设置"), "{error}: {line}");
+            }
+        }
     }
 
     #[test]
@@ -744,7 +862,6 @@ mod tests {
         assert!(end.contains("过一会") && end.contains("rapp term ls") && end.contains("再结束一次"), "{end}");
         assert!(line("open", json!({"error": "gone", "term": "term:pty:a"})).contains("新终端"));
         assert_eq!(line("read", json!({"error": "old window"})), "这个终端是旧版本开的，重开后再用");
-        assert_eq!(line("ls", json!({"error": "other device"})), "这一版只能管本机的终端");
         assert_eq!(line("ls", json!({"error": "unknown cmd"})), "本机的 rApp 服务版本旧，重开 rApp 再试");
     }
 

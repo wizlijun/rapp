@@ -9,6 +9,8 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 
 const ID: &str = "123456789";
+/// Another device, called Mac-B here.
+const OTHER: &str = "987654321";
 const ME: &str = "term:pty:00000000000000aa";
 const W: &str = "term:pty:00000000000000bb";
 const SECRET: &str = "zqsecret";
@@ -110,6 +112,12 @@ fn found(state: &str, seq: u64) -> Value {
     json!({"ok": true, "device": ID, "term": W, "name": "w", "st": {"state": state, "seq": seq}})
 }
 
+/// `v`, an answer, from the other device.
+fn far(mut v: Value) -> Value {
+    (v["device"], v["device_name"]) = (json!(OTHER), json!("Mac-B"));
+    v
+}
+
 fn row(state: &str, seq: u64) -> Value {
     json!({"id": W, "name": "renamed", "st": {"state": state, "seq": seq}})
 }
@@ -127,13 +135,16 @@ async fn each_command_asks_and_prints() {
         (
             &["open"],
             &opened,
-            json!({"cmd": "term_open_cmd", "device": null, "caller": ME, "name": null, "cwd": ".", "argv": []}),
+            json!({"cmd": "term_open_cmd", "device": null, "caller": ME, "name": null, "cwd": null, "cwd_here": ".", "argv": []}),
             format!("{ID}/{W}\n"),
         ),
         (
             &["open", "--on", "mini", "--name", "w", "--cwd", "sub", "--", "echo", SECRET],
             &opened,
-            json!({"cmd": "term_open_cmd", "device": "mini", "caller": ME, "name": "w", "cwd": "sub", "argv": ["echo", SECRET]}),
+            json!({
+                "cmd": "term_open_cmd", "device": "mini", "caller": ME, "name": "w",
+                "cwd": "sub", "cwd_here": "sub", "argv": ["echo", SECRET],
+            }),
             format!("{ID}/{W}\n"),
         ),
         (
@@ -161,16 +172,33 @@ async fn each_command_asks_and_prints() {
         let r = f.rapp(&[&[args[0], "--json"], &args[1..]].concat()).await;
         assert_eq!((r.code, object(&r)), (0, again), "{args:?}");
         let mut asked = f.asked();
-        for cmd in asked.iter_mut().filter(|c| c["cwd"].is_string()) {
+        for cmd in asked.iter_mut().filter(|c| c["cwd_here"].is_string()) {
             // From the directory it was run in.
-            let cwd = Path::new(cmd["cwd"].as_str().unwrap()).to_path_buf();
-            let rel = want["cwd"].as_str().unwrap();
+            let cwd = Path::new(cmd["cwd_here"].as_str().unwrap()).to_path_buf();
+            let rel = want["cwd_here"].as_str().unwrap();
             assert!(cwd.is_absolute());
             assert_eq!(cwd.canonicalize().unwrap(), f.dir.path().join(rel).canonicalize().unwrap());
-            cmd["cwd"] = want["cwd"].clone();
+            cmd["cwd_here"] = want["cwd_here"].clone();
         }
         assert_eq!(asked, [want.clone(), want], "{args:?}");
     }
+}
+
+#[tokio::test]
+async fn open_sends_both_directories() {
+    let f = fake(|_, _| vec![far(json!({"ok": true, "term": W, "name": "w"}))]).await;
+    let dir = f.dir.path().canonicalize().unwrap();
+    // It need not be there on this device.
+    for args in [&["open", "--on", "mac-b"][..], &["open", "--on", "mac-b", "--cwd", "x"]] {
+        let r = f.rapp(args).await;
+        assert_eq!((r.code, r.stdout, r.stderr), (0, format!("{OTHER}/{W}\n"), String::new()), "{args:?}");
+    }
+    let asked = f.asked();
+    let here = |n: usize| Path::new(asked[n]["cwd_here"].as_str().unwrap());
+    assert_eq!((&asked[0]["cwd"], here(0).canonicalize().unwrap()), (&Value::Null, dir.clone()));
+    assert_eq!((&asked[1]["cwd"], here(1).file_name().unwrap().to_str()), (&json!("x"), Some("x")));
+    assert!(here(1).is_absolute());
+    assert_eq!(here(1).parent().unwrap().canonicalize().unwrap(), dir);
 }
 
 #[tokio::test]
@@ -199,6 +227,17 @@ async fn a_list_that_may_lack_one_says_so() {
     assert_eq!((r.code, r.stdout.as_str()), (3, ""));
     let r = f.rapp(&["ls", "--json"]).await;
     assert_eq!((r.code, object(&r)["error"].clone()), (3, json!("busy")));
+    // One of another device says which.
+    let f = fake(|n, _| {
+        let terms = if n == 0 { json!([{"id": W, "name": "w"}]) } else { json!([]) };
+        vec![far(json!({"ok": true, "busy": true, "terms": terms}))]
+    })
+    .await;
+    for code in [0, 3] {
+        let r = f.rapp(&["ls", "mac-b"]).await;
+        one_line(&r);
+        assert!(r.code == code && r.stderr.starts_with("Mac-B："), "{} {}", r.code, r.stderr);
+    }
     let f = fake(|_, _| vec![json!({"ok": true, "device": ID, "busy": false, "terms": []})]).await;
     let r = f.rapp(&["ls"]).await;
     assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (0, "", ""));
@@ -215,8 +254,11 @@ async fn a_failure_is_one_line_and_one_object() {
         (&["wait", "w"], json!({"ok": false, "error": "not found", "device": ID}), "not found", 1),
         (&["end", "w"], json!({"ok": false, "error": "not own", "term": W, "device": ID}), "not own", 5),
         (&["end", "w"], json!({"ok": false, "error": "a\nb"}), "failed", 3),
+        (&["read", "mac-b/w"], far(json!({"ok": false, "error": "offline"})), "offline", 3),
+        (&["open", "--on", "mac-b", "--", SECRET], far(json!({"ok": false, "error": "old device"})), "old device", 3),
     ] {
-        let (ids, f) = (reply["ids"].clone(), fake(move |_, _| vec![reply.clone()]).await);
+        let (ids, name) = (reply["ids"].clone(), reply["device_name"].clone());
+        let f = fake(move |_, _| vec![reply.clone()]).await;
         let r = f.rapp(args).await;
         one_line(&r);
         assert_eq!((r.code, r.stdout.as_str()), (n, ""), "{args:?}");
@@ -225,6 +267,7 @@ async fn a_failure_is_one_line_and_one_object() {
         let v = object(&j);
         assert_eq!((j.code, &v["ok"], &v["error"], &v["ids"]), (n, &json!(false), &json!(code), &ids), "{args:?}");
         assert_eq!((v["message"].as_str(), &j.stderr), (Some(r.stderr.trim_end()), &r.stderr));
+        assert_eq!((&v["device_name"], r.stderr.starts_with("Mac-B：")), (&name, !name.is_null()), "{args:?}");
     }
 }
 
@@ -290,7 +333,7 @@ async fn wait_follows_the_one_terminal() {
     .await;
     let r = f.rapp(&["wait", "w", "--after", "5"]).await;
     assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (0, "done\n", ""));
-    assert_eq!(f.asked(), [json!({"cmd": "term_find", "device": null, "term": "w"}), json!({"cmd": "term_watch"})]);
+    assert_eq!(f.asked(), [json!({"cmd": "term_find", "device": null, "term": "w"}), json!({"cmd": "term_watch", "device": ID})]);
     let r = f.rapp(&["wait", "w", "--after", "5", "--json"]).await;
     assert_eq!((r.code, object(&r)), (0, json!({"ok": true, "device": ID, "term": W, "state": "done", "seq": 7})));
 }
@@ -334,7 +377,59 @@ async fn wait_looks_again_before_it_says_stopped() {
     assert_eq!((r.code, object(&r)["state"].clone(), object(&r)["seq"].clone()), (0, json!("done"), json!(7)));
     let asked = f.asked();
     assert_eq!(asked.len(), 5, "{asked:?}");
-    assert!(asked[2..].iter().all(|c| *c == json!({"cmd": "term_find", "device": null, "term": W})), "{asked:?}");
+    assert!(asked[2..].iter().all(|c| *c == json!({"cmd": "term_find", "device": ID, "term": W})), "{asked:?}");
+}
+
+#[tokio::test]
+async fn wait_stays_on_its_device() {
+    // Not reached once, then there again.
+    let f = fake(|n, cmd| match (n, cmd["cmd"] == "term_find") {
+        (0, _) => vec![far(found("idle", 5))],
+        (_, false) => vec![list(json!([row("idle", 5)])), Value::Null],
+        (2, _) => vec![far(json!({"ok": false, "error": "offline"}))],
+        (3, _) => vec![far(found("working", 6))],
+        _ => vec![far(found("done", 7))],
+    })
+    .await;
+    let r = f.rapp(&["wait", "mac-b/w", "--json"]).await;
+    assert_eq!((r.code, object(&r)), (0, far(json!({"ok": true, "term": W, "state": "done", "seq": 7}))), "{}", r.stderr);
+    let again = json!({"cmd": "term_find", "device": OTHER, "term": W});
+    assert_eq!(
+        f.asked(),
+        [
+            json!({"cmd": "term_find", "device": "mac-b", "term": "w"}),
+            json!({"cmd": "term_watch", "device": OTHER}),
+            again.clone(),
+            again.clone(),
+            again,
+        ]
+    );
+}
+
+/// Whatever was seen before: neither `working` nor `gone`.
+#[tokio::test]
+async fn a_device_still_cut_off_at_the_timeout_is_offline() {
+    let offline = || json!({"ok": false, "error": "offline"});
+    // The list breaks off and stays away.
+    let lists = fake(move |n, cmd| match (n, cmd["cmd"] == "term_find") {
+        (_, true) => vec![far(found("working", 5))],
+        (1, _) => vec![list(json!([row("working", 5)])), offline()],
+        _ => vec![offline()],
+    })
+    .await;
+    // The second lookup is refused, or gets no answer.
+    let lookups = |refused: bool| {
+        fake(move |n, cmd| match (n, cmd["cmd"] == "term_find") {
+            (0, _) => vec![far(found("idle", 5))],
+            (_, false) => vec![list(json!([row("idle", 5)])), Value::Null],
+            _ if refused => vec![far(offline())],
+            _ => vec![Value::Null],
+        })
+    };
+    for f in [lists, lookups(true).await, lookups(false).await] {
+        let r = f.rapp(&["wait", "mac-b/w", "--timeout", "1"]).await;
+        assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (3, "", "Mac-B：连不上，什么都没做\n"), "{:?}", f.asked());
+    }
 }
 
 #[tokio::test]
@@ -426,7 +521,7 @@ async fn a_terminal_off_the_list_is_looked_up() {
     assert_eq!((r.code, r.stdout.as_str()), (1, "gone\n"));
     let asked = f.asked();
     assert_eq!(asked.len(), 5, "{asked:?}");
-    assert!(asked[2..].iter().all(|c| *c == json!({"cmd": "term_find", "device": null, "term": W})), "{asked:?}");
+    assert!(asked[2..].iter().all(|c| *c == json!({"cmd": "term_find", "device": ID, "term": W})), "{asked:?}");
     let r = fake(|n, cmd| match (n, cmd["cmd"] == "term_find") {
         (0, _) => vec![found("working", 5)],
         (_, false) => vec![list(json!([])), Value::Null],
