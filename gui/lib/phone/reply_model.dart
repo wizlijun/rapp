@@ -23,12 +23,13 @@ class ReplyTarget {
 
 /// One button of a request as the program shows it: the [word] says that its [keys] went.
 class ReplyButton {
-  const ReplyButton(this.label, this.keys, this.word, {this.primary = false, this.risky = false});
+  const ReplyButton(this.label, this.keys, this.word, {this.primary = false, this.risky = false, this.settles = false});
   final String label, word;
   final List<String> keys;
 
   /// [risky]: needs a second tap.
-  final bool primary, risky;
+  /// [settles]: it comes up where another button was, and takes no tap in its first moment.
+  final bool primary, risky, settles;
 }
 
 /// Which buttons a phone card gets, and the keys behind them.
@@ -124,7 +125,7 @@ const _allowOnce = ['Opencode-Allow-Once'];
 const _reject = ['Opencode-Reject'];
 const _denyNote = '拒绝的话，这个会话里其他在等的请求也会一起拒绝';
 const _cutNote = '命令在这里显示不全。要允许，进去看完再按。';
-const _scopeNote = '以后不再问的范围在这里显示不全。要总是允许，进去看完再按。';
+const _scopeNote = '命令或以后不再问的范围在这里显示不全。要总是允许，进去看完再按。';
 const _editNote = '它可能一次改好几个文件，这里只看得到一个。要允许，进去看完再按。';
 
 /// With the button's own label behind it: the device moves the focus there, looks again, and only then presses Enter.
@@ -160,18 +161,20 @@ CardReply _opencode(ReplyTarget target, TermPs ps) {
           quoteAll: true,
           note: sure ? _denyNote : '${command ? _cutNote : _editNote}\n$_denyNote');
     case 'scope':
+      final of = ask.of;
+      final risk = !ask.whole ? null : [...ask.text.split('\n'), if (of != null) ..._unwrapped(of)].map(_risk).nonNulls.firstOrNull;
       return CardReply(ReplyKind.approve,
           target: target,
           seq: ps.seq,
           buttons: [
             const ReplyButton('返回', ['Opencode-Back'], '已返回'),
-            if (ask.whole) const ReplyButton('确定总是允许', ['$_press$_always'], '已允许', primary: true),
+            if (ask.whole) ReplyButton('确定总是允许', const ['$_press$_always'], '已允许', primary: true, risky: risk != null, settles: true),
           ],
           plain: ask.whole ? '以后这个项目里都不再问：' : null,
-          risk: ask.whole ? ask.text.split('\n').map(_risk).nonNulls.firstOrNull : null,
+          risk: risk,
           quote: ask.whole ? ask.text : null,
           quoteAll: true,
-          note: ask.whole ? null : _scopeNote);
+          note: !ask.whole ? _scopeNote : (of == null ? null : '确定后，这一条马上执行：$of'));
     case 'question' when ask.options.length > 1:
       return CardReply(ReplyKind.options, target: target, seq: ps.seq, options: ask.options);
     default:

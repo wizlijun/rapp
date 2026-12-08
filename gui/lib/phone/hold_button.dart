@@ -9,6 +9,7 @@ import '../ui/tokens.dart';
 import 'widgets.dart';
 
 const holdConfirmLabel = '再点一次确认';
+const holdSettleFor = Duration(milliseconds: 600);
 
 /// Press shows the pressed look; sending happens on release over the button. Sliding off before release cancels,
 /// a different [armKey] under the finger voids the press (C6), and a [risky] reply needs a second release within
@@ -23,6 +24,7 @@ class PhoneHoldButton extends StatefulWidget {
     this.risky = false,
     this.leading,
     this.dense = false,
+    this.settles = false,
     this.confirmFor = const Duration(seconds: 3),
   });
   final String label;
@@ -36,6 +38,9 @@ class PhoneHoldButton extends StatefulWidget {
 
   /// Less room beside the label, for three in a row.
   final bool dense;
+
+  /// No press counts for [holdSettleFor] after the button or its [armKey] is new: the tap was meant for what was there.
+  final bool settles;
   final Duration confirmFor;
 
   @override
@@ -49,9 +54,24 @@ class _PhoneHoldButtonState extends State<PhoneHoldButton> {
   bool _armed = false;
   Timer? _timer;
 
+  /// Runs while a button that [PhoneHoldButton.settles] is new.
+  Timer? _new;
+
+  @override
+  void initState() {
+    super.initState();
+    _settle();
+  }
+
+  void _settle() {
+    _new?.cancel();
+    _new = widget.settles ? Timer(holdSettleFor, () {}) : null;
+  }
+
   @override
   void didUpdateWidget(PhoneHoldButton old) {
     super.didUpdateWidget(old);
+    if (old.armKey != widget.armKey) _settle();
     if (old.armKey != widget.armKey || (old.onSend == null) != (widget.onSend == null)) {
       _endPress();
       _disarm();
@@ -62,6 +82,7 @@ class _PhoneHoldButtonState extends State<PhoneHoldButton> {
   @override
   void dispose() {
     _timer?.cancel();
+    _new?.cancel();
     super.dispose();
   }
 
@@ -92,7 +113,7 @@ class _PhoneHoldButtonState extends State<PhoneHoldButton> {
   }
 
   void _down(PointerDownEvent e) {
-    if (!mounted || _pointer != null || widget.onSend == null) return;
+    if (!mounted || _pointer != null || widget.onSend == null || (_new?.isActive ?? false)) return;
     setState(() {
       _pointer = e.pointer;
       _pressed = true;

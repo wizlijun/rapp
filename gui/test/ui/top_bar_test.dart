@@ -865,14 +865,14 @@ void main() {
         alignment: Alignment.topLeft,
         child: SizedBox(width: 1200, height: 800, child: TopBar(state: es, fullscreen: false, onToggleFullscreen: () {})),
       )));
-      Future<void> ask(int seq, String kind, String text) async {
+      Future<void> ask(int seq, int? asked, String kind, String text) async {
         t.emit({
           'event': 'terms',
           'id': '111',
           'terms': [
             {
               'id': 'term:pty:a', 'name': 'a', 'command': 'opencode', 'activity': 1, 'dead': false,
-              'ps': {'state': 'blocked', 'app': 'opencode', 'kind': 'permission', 'seq': seq, 'ask': {'kind': kind, 'text': text, 'whole': true}},
+              'ps': {'state': 'blocked', 'app': 'opencode', 'kind': 'permission', 'seq': seq, 'asked': ?asked, 'ask': {'kind': kind, 'text': text, 'of': 'rm a', 'whole': true}},
             },
           ],
           'hosts': [],
@@ -881,14 +881,14 @@ void main() {
         await tester.pump();
       }
 
-      await ask(1, 'command', 'touch a');
-      await ask(2, 'scope', 'touch *');
-      await ask(3, 'command', 'touch a');
+      await ask(1, null, 'command', 'touch a');
+      await ask(2, 1, 'scope', 'touch *');
+      await ask(3, 1, 'command', 'touch a');
       expect(es.hintHistory, isEmpty);
-      await ask(4, 'scope', 'touch *');
-      await ask(5, 'command', 'rm a');
+      await ask(5, 4, 'scope', 'rm *'); // the next question, its scope seen first
+      await ask(6, 4, 'command', 'rm a');
       expect([for (final r in es.hintHistory) r.text], ['a @ mini：等确认 · rm a']);
-      await ask(6, 'command', 'rm a');
+      await ask(7, null, 'command', 'rm a');
       expect(es.hintHistory, hasLength(2));
     });
 

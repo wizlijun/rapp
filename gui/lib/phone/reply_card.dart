@@ -175,6 +175,7 @@ class ReplyActions extends StatelessWidget {
           armKey: _arm,
           primary: b.primary,
           risky: b.risky,
+          settles: b.settles,
           dense: buttons.length > 2,
           onSend: () => _keys(b.keys, b.word),
         ),

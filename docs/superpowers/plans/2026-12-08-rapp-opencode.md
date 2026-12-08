@@ -201,10 +201,11 @@ pub fn opencode(lines: &[String]) -> Option<Seen>   // 带 SGR 的屏幕行
 
 ### Task 13: 按下去（`rust/term/src/pty/reply.rs`）
 
+- 范围带着它的命令 `Ask.of`，同一问的起点 `Ps.asked`（评审后加，`ps.rs` 的 `Tracker::saw`、`unread`）
 - 键名 `Opencode-Press:<按钮原文>`、`Opencode-Back`；`Opencode-Allow-Once` 等于按 `Allow once`；`Shared.next` 取代 `refusing`
 - [x] 测试：焦点在别处先移再按；内容变了、有人打字、超时不按；「总是允许」在范围出来之前怎么都不按回车；范围不完整不按
 
-### Task 14: 不重复提醒（`rust/service/src/outbox/diff.rs`）
+### Task 14: 不重复提醒（`rust/service/src/outbox/diff.rs`、`main_state.dart` 按 `asked` 算）
 
 - [x] 测试：命令 → 范围 → 同一条命令，没有新事件；范围之后换了命令，有
 

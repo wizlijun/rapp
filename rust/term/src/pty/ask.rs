@@ -21,6 +21,9 @@ pub struct Ask {
     /// The buttons of a request, in the words and the order of the box.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buttons: Vec<String>,
+    /// Of a `scope`: the command it is about, as it was read before. The screen alone does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
 }
 
 /// The box as it is on the screen.
@@ -48,6 +51,27 @@ impl Ask {
                 Some(Greater) => !new.whole,
                 None => false,
             }
+    }
+
+    pub fn is_scope(&self) -> bool {
+        self.kind == "scope"
+    }
+
+    /// Whether every pattern of `scope` begins with words of this command, so that it can be about it. A row may have
+    /// been wrapped between words or inside one.
+    pub fn covered_by(&self, scope: &Ask) -> bool {
+        let part = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_');
+        let texts = [self.text.replace('\n', " "), self.text.replace('\n', "")];
+        let has = |text: &str, words: &str| {
+            text.match_indices(words).any(|(i, _)| {
+                !text[..i].chars().next_back().is_some_and(part) && !text[i + words.len()..].chars().next().is_some_and(part)
+            })
+        };
+        self.kind == "command"
+            && scope.text.lines().all(|p| {
+                let words = p.trim_end_matches('*').trim();
+                !words.is_empty() && texts.iter().any(|t| has(t, words))
+            })
     }
 }
 
@@ -115,6 +139,15 @@ pub fn opencode(lines: &[String], cols: u16) -> Option<Seen> {
     // A row cut elsewhere than the title was not cut at the panel, and something of it may be missing.
     ask.whole &= raw.iter().all(|&(r, cut)| !cut || cells(r) == edge);
     Some(Seen { ask, cols, focus })
+}
+
+/// Whether the box is a request with its buttons, and nothing in it that [`opencode`] reads.
+pub fn unread(lines: &[String]) -> bool {
+    let Some((raw, rows)) = last_box(lines) else { return false };
+    let title = rows.iter().position(|r| !r.trim().is_empty()).filter(|&i| rows[i].trim() == PERMISSION && drawn_to_its_edge(raw[i].0));
+    let row = rows.iter().rposition(|r| r.trim_start().starts_with(ALLOW_ONCE));
+    let focused = row.is_some_and(|i| buttons(&rows[i]).is_some_and(|b| focus(raw[i].0, &b).is_some()));
+    title.is_some() && focused && opencode(lines, u16::MAX).is_none()
 }
 
 /// Whether the box asks what to do instead of what was refused, with nothing typed: a subagent's request is refused
@@ -217,7 +250,7 @@ fn permission(rows: &[&str], title: usize, raw: &[Raw], tried: bool) -> Option<(
         None if kind == "scope" => (String::new(), false),
         t => t?,
     };
-    let ask = Ask { kind: kind.into(), text, options: vec![], whole: whole && all && tried, buttons };
+    let ask = Ask { kind: kind.into(), text, options: vec![], whole: whole && all && tried, buttons, of: None };
     Some((ask, focus))
 }
 
@@ -313,7 +346,7 @@ fn question(rows: &[&str], cols: usize) -> Option<Ask> {
     }
     let text: Vec<&str> = rows[..top].iter().map(|r| r.trim()).filter(|r| !r.is_empty()).collect();
     let (text, whole) = clean(&text.join("\n"))?;
-    Some(Ask { kind: "question".into(), text, options, whole, buttons: vec![] })
+    Some(Ask { kind: "question".into(), text, options, whole, buttons: vec![], of: None })
 }
 
 /// `text` without what cannot be seen and empty ends, cut at [`MAX_TEXT`]; whether nothing was cut; none when nothing
@@ -349,7 +382,7 @@ pub(super) mod tests {
 
     fn ask(kind: &str, text: &str, options: &[&str], whole: bool) -> Ask {
         let buttons = if kind == "question" { vec![] } else { [ALLOW_ONCE, ALWAYS_ALLOW, REJECT].map(String::from).to_vec() };
-        Ask { kind: kind.into(), text: text.into(), options: options.iter().map(|o| o.to_string()).collect(), whole, buttons }
+        Ask { kind: kind.into(), text: text.into(), options: options.iter().map(|o| o.to_string()).collect(), whole, buttons, of: None }
     }
 
     /// The box of `permission-120` with these rows as its command, on a screen of 40 rows.
@@ -414,6 +447,16 @@ pub(super) mod tests {
         ] {
             let s = seen(name).expect(name);
             assert_eq!((s.ask, s.focus), (ask("scope", text, &[], true), Some(1)), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_box_without_a_command_is_unread() {
+        let (_, l) = sample("permission-120");
+        let pattern: Vec<String> = l.iter().map(|r| r.replace("$ touch", "- touch")).collect();
+        assert!(opencode(&pattern, 120).is_none() && unread(&pattern));
+        for name in ["permission-120", "permission-always-120", "scope-9-120", "question-120", "answer-120"] {
+            assert!(!unread(&sample(name).1), "{name}");
         }
     }
 

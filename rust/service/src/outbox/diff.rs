@@ -8,22 +8,6 @@ const MSG_MAX: usize = 500;
 struct Row {
     key: (String, u64),
     body: Map<String, Value>,
-    /// OpenCode shows what "Always allow" would allow: the question is still the one before.
-    scope: bool,
-}
-
-impl Row {
-    /// Takes over the words of the question that `was` is about, when this row only looks at its "Always allow".
-    /// Whether the two are one question.
-    fn goes_on(&mut self, was: &Row) -> bool {
-        if was.key.0 != "blocked" || self.key.0 != "blocked" {
-            return false;
-        }
-        if self.scope {
-            put(&mut self.body, "msg", was.body.get("msg"));
-        }
-        self.scope || (was.scope && self.body.get("msg") == was.body.get("msg"))
-    }
 }
 
 /// Compares the terminal worker's session lists, one after the other.
@@ -40,16 +24,14 @@ fn put(m: &mut Map<String, Value>, k: &str, v: Option<&Value>) {
 
 /// What the program says. OpenCode reports the same words for every question: what was read off its screen instead.
 fn message(ps: &Map<String, Value>) -> Option<String> {
-    if let Some(text) = ps.get("ask").filter(|a| !is_scope(a)).and_then(|a| a["text"].as_str()) {
-        return Some(text.split_whitespace().collect::<Vec<_>>().join(" "));
+    // What "Always allow" would allow is not what it asks: the command is.
+    if let Some(ask) = ps.get("ask").filter(|a| a.is_object()) {
+        let text = if ask["kind"] == "scope" { &ask["of"] } else { &ask["text"] };
+        return text.as_str().map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "));
     }
     let msg = ps.get("msg")?.as_str()?;
     let fixed = matches!(msg, "Permission needs input" | "Input needs response");
     (!fixed || ps.get("app").and_then(Value::as_str) != Some("opencode")).then(|| msg.to_string())
-}
-
-fn is_scope(ask: &Value) -> bool {
-    ask["kind"] == "scope"
 }
 
 fn rows(list: &Value) -> Vec<(String, Row)> {
@@ -60,7 +42,8 @@ fn rows(list: &Value) -> Vec<(String, Row)> {
         }
         let (Some(id), Some(ps)) = (r["id"].as_str(), r["ps"].as_object()) else { continue };
         let Some(state) = ps.get("state").and_then(Value::as_str) else { continue };
-        let seq = ps.get("seq").and_then(Value::as_u64).unwrap_or(0);
+        // The question's own: `seq` also moves while it only shows something else of the same one.
+        let seq = ps.get("asked").and_then(Value::as_u64).or_else(|| ps.get("seq")?.as_u64()).unwrap_or(0);
         let since = ps.get("since").and_then(Value::as_u64).unwrap_or(0);
         let mut b = Map::new();
         b.insert("session".into(), json!(id));
@@ -77,7 +60,7 @@ fn rows(list: &Value) -> Vec<(String, Row)> {
         b.insert("seq".into(), json!(seq));
         b.insert("since".into(), json!(since));
         let key = (state.to_string(), if state == "blocked" { seq } else { 0 });
-        out.push((id.to_string(), Row { key, body: b, scope: ps.get("ask").is_some_and(is_scope) }));
+        out.push((id.to_string(), Row { key, body: b }));
     }
     out
 }
@@ -85,11 +68,11 @@ fn rows(list: &Value) -> Vec<(String, Row)> {
 impl Diff {
     /// The first list is only remembered (empty answer); after that, the event bodies (`t` and fields).
     pub fn feed(&mut self, list: &Value, _at: u64) -> Vec<Value> {
-        let mut now = rows(list);
+        let now = rows(list);
         let mut events = vec![];
         if let Some(was) = &self.seen {
-            for (id, row) in &mut now {
-                if was.get(id).is_none_or(|w| !row.goes_on(w) && w.key != row.key) {
+            for (id, row) in &now {
+                if was.get(id).is_none_or(|w| w.key != row.key) {
                     let mut m = Map::new();
                     m.insert("t".into(), json!("state"));
                     m.extend(row.body.clone());
@@ -194,23 +177,25 @@ mod tests {
 
     #[test]
     fn looking_at_always_allow_is_no_news() {
-        let ask = |seq: u64, kind: &str, text: &str| {
+        let ask = |seq: u64, asked: Option<u64>, ask: Value| {
             let mut r = row("blocked", seq);
-            r["ps"]["app"] = json!("opencode");
-            r["ps"]["ask"] = json!({"kind": kind, "text": text, "whole": true});
+            r["ps"].as_object_mut().unwrap().extend(json!({"app": "opencode", "asked": asked, "ask": ask}).as_object().unwrap().clone());
             list(vec![r])
         };
+        let touch = json!({"kind": "command", "text": "touch a", "whole": true});
+        let scope = json!({"kind": "scope", "text": "touch *", "whole": true, "of": "touch\na"});
         let mut d = Diff::default();
-        d.feed(&ask(1, "command", "touch a"), 1);
-        assert!(d.feed(&ask(2, "scope", "touch *"), 2).is_empty());
-        assert_eq!(d.snap()[0]["msg"], "touch a");
-        assert!(d.feed(&ask(3, "command", "touch a"), 3).is_empty(), "back");
-        assert_eq!(d.snap()[0]["seq"], 3);
-        assert_eq!(d.feed(&ask(4, "command", "touch a"), 4).len(), 1, "asked again");
-        d.feed(&ask(5, "scope", "touch *"), 5);
-        assert_eq!(d.feed(&ask(6, "command", "rm a"), 6)[0]["msg"], "rm a", "the next request");
-        d.feed(&ask(7, "scope", "rm *"), 7);
-        assert_eq!(d.feed(&list(vec![row("working", 8)]), 8)[0]["state"], "working");
+        d.feed(&ask(1, None, touch.clone()), 1);
+        assert!(d.feed(&ask(2, Some(1), scope.clone()), 2).is_empty());
+        assert_eq!((&d.snap()[0]["msg"], &d.snap()[0]["seq"]), (&json!("touch a"), &json!(1)));
+        assert!(d.feed(&ask(3, Some(1), touch.clone()), 3).is_empty(), "back");
+        assert_eq!(d.feed(&ask(4, None, touch), 4).len(), 1, "asked again");
+        // The next question, its scope seen first.
+        let ev = d.feed(&ask(6, Some(5), scope), 6);
+        assert_eq!((&ev[0]["seq"], &ev[0]["msg"]), (&json!(5), &json!("touch a")));
+        // A scope with nothing known of its command.
+        let ev = d.feed(&ask(7, None, json!({"kind": "scope", "text": "rm *", "whole": false})), 7);
+        assert_eq!(ev[0].get("msg"), None);
     }
 
     #[test]

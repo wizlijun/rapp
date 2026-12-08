@@ -276,7 +276,7 @@ HomeModel buildHome({
             : local != null
                 ? termWord(local.name, program: program, fg: local.fg, host: local.host)
                 : termWord(_s(sr?['name']), program: program, fg: _s(sr?['fg']), host: _s(sr?['host']));
-        final seq = isTerm ? (local?.ps?.seq ?? (sr != null ? _int(sr['seq']) : null)) : null;
+        final seq = isTerm ? (local?.ps?.question ?? (sr != null ? _int(sr['seq']) : null)) : null;
         // The program's own since first: `n.at` is when this app first saw the need, equal for all after a cold start.
         final psSince = local?.ps?.since ?? _int(sr?['since']);
         final since = psSince > 0 ? psSince : n.at;

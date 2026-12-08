@@ -105,14 +105,21 @@ void main() {
       }
     });
     test('a scope is confirmed or left', () {
-      final r = oc(const TermAsk('scope', 'touch *\ngit push *', whole: true, buttons: three));
-      expect((r.kind, r.plain, r.quote, r.quoteAll, r.note, r.risk?.word), (ReplyKind.approve, '以后这个项目里都不再问：', 'touch *\ngit push *', true, null, '撤不回'));
+      final r = oc(const TermAsk('scope', 'touch *\nmkdir *', whole: true, buttons: three, of: 'touch a; mkdir b'));
+      expect((r.kind, r.plain, r.quote, r.quoteAll, r.note, r.risk), (ReplyKind.approve, '以后这个项目里都不再问：', 'touch *\nmkdir *', true, '确定后，这一条马上执行：touch a; mkdir b', null));
       expect(row(r), '返回=Opencode-Back/已返回 确定总是允许=Opencode-Press:Always allow/已允许*');
+      expect((r.buttons.first.settles, r.buttons.last.settles), (false, true));
+    });
+    test('a risky scope, or one of a risky command, asks again', () {
+      for (final (scope, of) in [('git push *', 'git push'), ('git *', 'git\npush origin')]) {
+        final r = oc(TermAsk('scope', scope, whole: true, buttons: three, of: of));
+        expect((r.risk?.word, r.buttons.last.risky, r.buttons.first.risky), ('撤不回', true, false), reason: scope);
+      }
     });
     test('a scope with patterns missing can only be left', () {
       for (final text in ['', 'touch *']) {
         final r = oc(TermAsk('scope', text, buttons: three));
-        expect((r.quote, r.plain, r.note, row(r)), (null, null, '以后不再问的范围在这里显示不全。要总是允许，进去看完再按。', '返回=Opencode-Back/已返回'));
+        expect((r.quote, r.plain, r.note, row(r)), (null, null, '命令或以后不再问的范围在这里显示不全。要总是允许，进去看完再按。', '返回=Opencode-Back/已返回'));
       }
     });
     test('a risky command is seen across wrapped rows', () {

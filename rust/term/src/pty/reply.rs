@@ -121,8 +121,18 @@ fn push(shared: &Shared, ps: &super::ps::Ps, button: Button) -> Option<(Vec<Stri
     if let Button::Refuse = button {
         return Some((vec!["Esc".into()], Some(What::Refuse)));
     }
-    let now = shared.asks().filter(|now| ps.ask.as_ref() == Some(&now.ask))?;
-    let (ask, focus) = (now.ask, now.focus?);
+    let (now, shown) = (shared.asks()?, ps.ask.as_ref()?);
+    let (mut ask, focus) = (now.ask, now.focus?);
+    if ask.is_scope() {
+        // What the snapshot knows beyond the screen: the command, and whether that was shown whole.
+        ask.of.clone_from(&shown.of);
+        ask.whole &= shown.whole;
+        if (&ask.kind, &ask.text, &ask.buttons) != (&shown.kind, &shown.text, &shown.buttons) {
+            return None;
+        }
+    } else if ask != *shown {
+        return None;
+    }
     let enter = || Some((vec!["Enter".into()], None));
     match (button, ask.kind.as_str()) {
         (Button::Back, "scope") => Some((moves(focus, 0, ask.buttons.len()), None)),
@@ -355,6 +365,7 @@ pub(super) mod tests {
             since,
             stopped: 0,
             seq,
+            asked: None,
             ask: None,
             children: vec![],
             children_more: 0,
@@ -687,6 +698,30 @@ pub(super) mod tests {
             assert_eq!(apply(&sh, &press("Always allow")).unwrap_err()["error"], OTHER, "{name}");
             assert!(rx.try_recv().is_err(), "{name}");
         }
+    }
+
+    #[test]
+    fn a_scope_that_the_phone_may_not_confirm_is_not_pressed() {
+        // Whole on the screen, but its command was never shown whole: the tracker says so.
+        let (sh, mut rx) = opencode("permission-always-120");
+        let set = |whole: bool, of: Option<&str>| {
+            let mut ps = sh.ps.lock().unwrap().clone().unwrap();
+            let ask = ps.ask.as_mut().unwrap();
+            (ask.whole, ask.of) = (whole, of.map(String::from));
+            sh.set_ps(Some(ps));
+        };
+        set(false, Some("touch a <<E"));
+        assert_eq!(apply(&sh, &press("Always allow")).unwrap_err()["error"], OTHER);
+        assert!(rx.try_recv().is_err());
+        set(true, Some("touch a"));
+        assert_eq!(apply(&sh, &press("Always allow")), Ok(()));
+        assert_eq!(rx.try_recv().unwrap(), b"\r");
+        let (sh, mut rx) = opencode("permission-always-120");
+        let mut ps = sh.ps.lock().unwrap().clone().unwrap();
+        ps.ask.as_mut().unwrap().whole = false;
+        sh.set_ps(Some(ps));
+        assert_eq!(apply(&sh, &Reply { seq: Some(4), keys: vec![BACK.into()], ..Default::default() }), Ok(()));
+        assert_eq!(rx.try_recv().unwrap(), b"\x1b[D");
     }
 
     #[test]

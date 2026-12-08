@@ -1312,14 +1312,8 @@ class MainState extends ChangeNotifier {
   /// at most [hintHistoryMax].
   final List<HintRecord> hintHistory = [];
 
-  /// The last program status seen per text terminal (`device\nterm`): its state, and the ask's seq while blocked.
+  /// The last program status seen per text terminal (`device\nterm`): its state, and the question while blocked.
   final Map<String, (String, int)> _psSeen = {};
-
-  /// The questions whose 「总是允许」 is being looked at, by the same key, with their message: coming back is not news.
-  final Map<String, String?> _psLooked = {};
-
-  /// The message of the last status in [_psSeen].
-  final Map<String, String?> _psMsg = {};
 
   /// Devices whose terminal list was read once: what that first list says is the starting point, not news.
   final Set<String> _psDevices = {};
@@ -1339,25 +1333,16 @@ class MainState extends ChangeNotifier {
         final k = '$device\n${r.id}';
         if (r.dead || ps == null) continue;
         live.add(k);
-        final now = (ps.state, ps.state == 'blocked' ? ps.seq : 0);
+        final now = (ps.state, ps.state == 'blocked' ? ps.question : 0);
         final was = _psSeen[k];
         _psSeen[k] = now;
-        if (ps.ask?.kind == 'scope' && was?.$1 == 'blocked') {
-          _psLooked.putIfAbsent(k, () => _psMsg[k]);
-          continue;
-        }
-        final back = _psLooked.containsKey(k) && ps.state == 'blocked' && _psLooked[k] == ps.msg;
-        _psLooked.remove(k);
-        _psMsg[k] = ps.msg;
-        if (first || was == now || back) continue;
+        if (first || was == now) continue;
         final title = termDisplayName(r.shown, r.host);
         if (_fromService) continue;
         _queue(HintRecord('$title @ ${deviceName(device)}：${programWord(ps)}', _now(),
             device: device, app: r.id, title: title, lamp: programLamp(ps), term: true));
       }
-      for (final m in [_psSeen, _psLooked, _psMsg]) {
-        m.removeWhere((k, _) => k.startsWith('$device\n') && !live.contains(k));
-      }
+      _psSeen.removeWhere((k, _) => k.startsWith('$device\n') && !live.contains(k));
     }
   }
 
@@ -2552,7 +2537,7 @@ class MainState extends ChangeNotifier {
   /// Dropped devices and when (`_seq`) they dropped. A manual probe never touches it (R16).
   final Map<String, int> _offlineSince = {};
 
-  /// When (`_seq`) each blocked-terminal ask (device, session, ps.seq) was first seen; only orders [needs].
+  /// When (`_seq`) each blocked-terminal ask (device, session, ps.question) was first seen; only orders [needs].
   final Map<String, int> _termNeedSeq = {};
 
   /// When (Unix seconds) each need was first seen, same keys as [_termNeedSeq] plus `sess\n…` and `dev\n…`.
@@ -2644,7 +2629,7 @@ class MainState extends ChangeNotifier {
          for (final r in e.value.terms)
           if (!r.dead && r.ps?.state == 'blocked')
             () {
-              final key = '${e.key}\n${r.id}\n${r.ps!.seq}';
+              final key = '${e.key}\n${r.id}\n${r.ps!.question}';
               seen.add(key);
               final title = termDisplayName(r.shown, r.host);
               return NeedItem(NeedKind.terminal, r.id, '$title @ ${deviceName(e.key)}：${termAskWord(r.ps!)}',

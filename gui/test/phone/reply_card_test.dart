@@ -151,6 +151,24 @@ void main() {
         expect(top('允许一次') < top('Allow for the whole session') && top('Allow for the whole session') < top('拒绝'), isTrue);
       });
 
+      testWidgets('a button that comes up where another was takes no tap at once', (tester) async {
+        CardReply c(int seq) => CardReply(ReplyKind.approve, target: _target, seq: seq, quote: 'x', buttons: const [
+              ReplyButton('返回', ['b'], 'x'),
+              ReplyButton('确定总是允许', ['c'], 'x', primary: true, settles: true),
+            ]);
+        await tester.pumpWidget(host(th, actions(item(), c(1))));
+        await tester.tap(find.text('确定总是允许'));
+        expect(r.calls, isEmpty);
+        await tester.pump(const Duration(milliseconds: 700));
+        // Another scope in its place: again.
+        await tester.pumpWidget(host(th, actions(item(), c(2))));
+        await tester.tap(find.text('确定总是允许'));
+        expect(r.calls, isEmpty);
+        await tester.pump(const Duration(milliseconds: 700));
+        await tester.tap(find.text('确定总是允许'));
+        expect(r.calls.single.seq, 2);
+      });
+
       testWidgets('a card that can only be left has 进去看 beside it', (tester) async {
         const c = CardReply(ReplyKind.approve, target: _target, seq: 1, note: '看不全', buttons: [ReplyButton('返回', ['Back'], '已返回')]);
         await tester.pumpWidget(host(th, actions(item(), c)));

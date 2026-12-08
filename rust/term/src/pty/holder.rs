@@ -1178,10 +1178,14 @@ pub(super) fn pump_output<W: Write>(
         let reads = shared.ps.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|p| p.reads_screen());
         if reads {
             // The screen first, with neither lock held. If the main loop dropped the question since, `saw` takes nothing.
-            if let Some(s) = shared.asks() {
+            let seen = shared.asks();
+            if seen.is_some() || shared.on_screen(|s| super::ask::unread(&s.lines)) == Some(true) {
                 let mut ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
                 let mut tracker = shared.tracker.lock().unwrap_or_else(|e| e.into_inner());
-                retrack(shared, &mut ps, &mut tracker, |t| t.saw(s.ask, s.cols));
+                retrack(shared, &mut ps, &mut tracker, |t| match seen {
+                    Some(s) => t.saw(s.ask, s.cols),
+                    None => t.unread(),
+                });
             }
             super::reply::finish(shared);
         }
