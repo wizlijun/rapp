@@ -180,6 +180,80 @@ void main() {
         expect(s.currentKey, 'm2/b');
       });
 
+      /// Opens m1's terminals [by], in this order; the value is the one that opened it.
+      Future<void> openTerms(WidgetTester tester, Map<String, TermBy?> by) async {
+        await boot(tester, term: true);
+        s.hub!.termLists['m1'] = TermList('m1', terms: [
+          for (final MapEntry(key: n, value: b) in by.entries)
+            TermRow('term:pty:$n', n, 'zsh', null, 1, 0, 1, false, false, by: b),
+        ]);
+        await tester.runAsync(() async {
+          for (final n in by.keys) {
+            s.openOrSwitch('m1', 'term:pty:$n', n);
+            for (var i = 0; i < 4; i++) {
+              await flush();
+            }
+          }
+        });
+      }
+
+      Finder termCard(String n) => find.byKey(Key('block-m1/term:pty:$n'));
+      TermBy opener(String n) => TermBy('m1', 'term:pty:$n', n);
+
+      testWidgets('a terminal a command opened is right under the one that opened it, 16 further in', (tester) async {
+        size(tester);
+        await openTerms(tester, {'kid': null, 'x': null, 'boss': null});
+        await tester.pumpWidget(app(th, DevicesPage(state: s, nav: nav)));
+        await tester.pump();
+        Rect at(String n) => tester.getRect(termCard(n));
+        void follows(String n, String above) => expect(at(n).top, moreOrLessEquals(at(above).bottom + 12), reason: n);
+        final first = at('kid');
+        follows('x', 'kid');
+        follows('boss', 'x');
+        expect({for (final n in ['kid', 'x', 'boss']) at(n).left}, {first.left});
+        s.hub!.termLists['m1'] = TermList('m1', terms: [
+          for (final r in s.hub!.termLists['m1']!.terms)
+            TermRow(r.id, r.name, 'zsh', null, 1, 0, 1, false, false, by: r.name == 'kid' ? opener('boss') : null),
+        ]);
+        s.notifyListeners();
+        await tester.pump();
+        expect(at('x').top, moreOrLessEquals(first.top));
+        follows('boss', 'x');
+        follows('kid', 'boss');
+        expect((at('x').left, at('boss').left), (first.left, first.left));
+        expect((at('kid').left, at('kid').right), (first.left + 16, first.right));
+        expect(find.textContaining(RegExp('由 .+ 开的')), findsNothing);
+        // A tap still enters the one that is tapped.
+        await tester.tap(termCard('kid'));
+        await tester.pump();
+        expect(nav.now, PhoneView.session);
+        expect(s.currentKey, 'm1/term:pty:kid');
+      });
+
+      testWidgets('text x2 on a small phone: nested cards and the words do not overflow', (tester) async {
+        tester.view.physicalSize = const Size(375, 667);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await openTerms(tester, {'grandkid': opener('kid'), 'kid': opener('boss'), 'boss': null, 'lost': opener('gone')});
+        await tester.pumpWidget(app(
+            th,
+            Builder(
+                builder: (c) => MediaQuery(
+                    data: MediaQuery.of(c).copyWith(textScaler: const TextScaler.linear(2)),
+                    child: DevicesPage(state: s, nav: nav)))));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        final boss = tester.getRect(termCard('boss'));
+        for (final (n, depth) in [('kid', 1), ('grandkid', 2)]) {
+          final r = tester.getRect(termCard(n));
+          expect((r.left, r.right), (boss.left + 16 * depth, boss.right), reason: n);
+        }
+        await tester.scrollUntilVisible(termCard('lost'), 100, scrollable: find.byType(Scrollable).first);
+        expect(tester.getTopLeft(termCard('lost')).dx, boss.left);
+        expect(find.descendant(of: termCard('lost'), matching: find.text('原来由 gone 开的')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+
       testWidgets('standby tap enters once open', (tester) async {
         size(tester);
         await boot(tester, apps: ['m1/a']);
