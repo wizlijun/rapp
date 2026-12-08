@@ -17,7 +17,9 @@ import FlutterMacOS
 /// 全局设置's 「语音识别」 row calls `status` (the engine's map and `mic_mode`) and `download`; this side sends
 /// `status` {map} whenever it changes. Its 麦克风模式 calls `mic_mode` (replies `ok` / `asked` / `denied` /
 /// `unavailable`), which opens the system's microphone modes: only the user can pick 语音突显 there.
-/// Everything runs on the main thread except the audio tap, which only hands buffers to the recogniser. On iOS
+/// Everything runs on the main thread except the microphone: turning it on and off takes 100-300 ms, so that has a
+/// queue of its own (`audio`), and its buffers go to the recogniser on another (`buffers`). A start replies `ok`
+/// before the microphone is on: the first `level` says that it is, and `error` `mic` that it did not come on. On iOS
 /// this plugin owns the app's AVAudioSession; macOS has no shared session, so it only owns its audio engine.
 /// The recogniser is the `SpeechEngine` compiled in (SpeechEngine.swift); this file knows none by name.
 final class SpeechPlugin: NSObject, FlutterPlugin {
@@ -27,22 +29,37 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
   var run: SpeechRun?
   /// Bumped by every start, stop, cancel and interruption, so a start still awaiting its setup knows it was overtaken.
   private(set) var generation = 0
+  /// The microphone was asked to be on, and not yet to be off (main thread).
+  private var micOn = false
+  /// Turns the microphone on and off, in the order it was asked to. Owns the five below.
+  private let audio = DispatchQueue(label: "rapp.speech.audio", qos: .userInteractive)
+  /// Takes the microphone's buffers off its realtime thread.
+  private let buffers = DispatchQueue(label: "rapp.speech.buffers", qos: .userInteractive)
   private var engine: AVAudioEngine?
   private var sessionActive = false
   /// The microphone's format while `engine` runs.
   private var micFormat: AVAudioFormat?
+  /// `engine` runs with the system's voice processing, which 语音突显 needs (voice isolation design).
+  private var processed = false
+  /// Another app was playing when the microphone went on: it waits until the microphone is off again (iOS).
+  private var othersWait = false
   /// Where the tap's buffers go: the live recording, or the pre-roll while the microphone waits (design §6).
   private let tap = MicTap(keep: SpeechPlugin.preRoll)
   /// Turns the waiting microphone off.
   private var cool: DispatchWorkItem?
-  /// `engine` runs with the system's voice processing, which 语音突显 needs (voice isolation design).
-  private var processed = false
   /// Runs while the system's microphone modes are open: the microphone is on only so that they can be picked.
   private var choosing: Timer?
 
   /// How long the microphone stays on after a recording no longer needs it, so that the next press records at
   /// once (voice ready design §6), and how much of the audio from just before that press it gets.
+  /// On an iPhone or iPad it stays longer, as the next press often follows a look at the answer (fast microphone,
+  /// design §7), unless another app's music is waiting for it to go off.
   static let warmFor: TimeInterval = 10
+  #if os(iOS)
+  static let warmLong: TimeInterval = 60
+  #else
+  static let warmLong = warmFor
+  #endif
   static let preRoll: TimeInterval = 0.3
   /// The longest the microphone stays on for the system's microphone modes.
   static let chooseFor: TimeInterval = 30
@@ -119,7 +136,7 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
     case "status":
       result(status())
     case "mic_mode":
-      result(chooseMicMode())
+      chooseMicMode(result)
     case "download":
       recognizer.downloadModel()
       result(nil)
@@ -232,21 +249,37 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
 
   /// Opens the system's microphone modes. They are offered only while the app records with voice processing, so
   /// the microphone goes on for it, and what it hears is dropped.
-  private func chooseMicMode() -> String {
+  private func chooseMicMode(_ result: @escaping FlutterResult) {
     generation += 1
+    let gen = generation
     end()
     chosen()
     switch access() {
     case .denied:
-      return "denied"
+      return result("denied")
     case .ask:
       askAccess()
-      return "asked"
+      return result("asked")
     case .granted:
       break
     }
     stopAudio()
-    guard openMic(processed: true, { _ in { _ in } }) else { return "unavailable" }
+    micOn = true
+    audio.async { [weak self] in
+      let ok = self?.openMic(processed: true) ?? false
+      DispatchQueue.main.async {
+        guard let self, gen == self.generation else { return result("ok") }  // A press or leaving the app came first.
+        guard ok else {
+          self.stopAudio()
+          return result("unavailable")
+        }
+        self.showMicModes()
+        result("ok")
+      }
+    }
+  }
+
+  private func showMicModes() {
     var seen = AVCaptureDevice.preferredMicrophoneMode
     let until = Date().addingTimeInterval(Self.chooseFor)
     choosing = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -259,7 +292,6 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
       if Date() >= until { self.chosen() }
     }
     AVCaptureDevice.showSystemUserInterface(.microphoneModes)
-    return "ok"
   }
 
   /// The system's microphone modes are closed, or have had long enough: the microphone goes off.
@@ -294,6 +326,15 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
     channel.invokeMethod("error", arguments: ["code": "failed"])
   }
 
+  /// The microphone did not come on for `run`.
+  private func micFailed(_ run: SpeechRun) {
+    guard run === self.run else { return }
+    let stopped = run.stopped
+    if stopped { final(run, run.text) } else { end() }
+    stopAudio()
+    if !stopped { channel.invokeMethod("error", arguments: ["code": "mic"]) }
+  }
+
   // MARK: - Interruptions
 
   #if os(iOS)
@@ -321,7 +362,7 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
       end()
       channel.invokeMethod("error", arguments: ["code": "interrupted"])
     }
-    if engine != nil { log("voice: microphone off (interrupted)") }
+    if micOn { log("voice: microphone off (interrupted)") }
     stopAudio()
   }
 
@@ -361,38 +402,59 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
 
   // MARK: - Audio
 
-  /// Activates the session and starts the engine, or takes the microphone still on from the last recording
-  /// (design §6). `makeFeed` gets the microphone's format and returns what each tapped buffer is handed to (on the
-  /// audio thread, or here for the audio kept from before the press), or nil to give up.
-  func startAudio(_ makeFeed: (AVAudioFormat) -> ((AVAudioPCMBuffer) -> Void)?) -> Bool {
+  /// Gives `run` (already `self.run`) the microphone: the one still on from the last recording (design §6), or a
+  /// fresh one. Returns at once. `makeFeed` gets the microphone's format and returns what each buffer is handed to,
+  /// or nil to give up; both are called off the main thread, the buffers one at a time and in order.
+  func startAudio(_ run: SpeechRun, _ makeFeed: @escaping (AVAudioFormat) -> ((AVAudioPCMBuffer) -> Void)?) {
     cool?.cancel()
     cool = nil
+    micOn = true
     // Only what the user picked costs its slower start: without 语音突显 the microphone is as it always was.
     let isolate = AVCaptureDevice.preferredMicrophoneMode == .voiceIsolation
-    if let engine, engine.isRunning, let micFormat, !tap.attached, processed == isolate {
-      guard let feed = makeFeed(micFormat) else {
-        stopAudio()
-        return false
+    let claim = tap.claim()
+    audio.async { [weak self] in
+      guard let self else { return }
+      let warm = self.engine?.isRunning == true && self.processed == isolate
+      if !warm {
+        self.closeMic()  // Off, or stopped under us (another input device, the system): start it afresh.
+        if !isolate || !self.openMic(processed: true) { _ = self.openMic(processed: false) }
       }
-      let before = tap.attach(feed)
-      log("voice: microphone already on, \(Int((before * 1000).rounded()))ms from before the press")
-      return true
-    }
-    stopAudio()  // Off, or stopped under us (another input device, the system): start it afresh.
-    if isolate {
-      if openMic(processed: true, makeFeed) {
-        log("voice: microphone on with voice isolation")
-        return true
+      guard let format = self.micFormat, let feed = makeFeed(format) else {
+        DispatchQueue.main.async { self.micFailed(run) }
+        return
       }
-      log("voice: no voice isolation, microphone on without it")
+      let how = (warm ? "already on" : "on") + (self.processed ? " with voice isolation" : isolate ? ", no voice isolation" : "")
+      // Dart's 「正在听…」 waits for the first level; the rest are a tenth of a second apart.
+      let meter = LevelMeter(every: 0.1)
+      var first = true
+      self.tap.attach({ [weak self] buffer in
+        feed(buffer)
+        if first {
+          first = false
+          let ms = Int(((Self.now() - run.startedAt) * 1000).rounded())
+          DispatchQueue.main.async { self?.log("voice: microphone \(how), first audio \(ms)ms after the press") }
+        }
+        guard let rms = meter.add(buffer) else { return }
+        let value = Self.level(rms: rms)
+        DispatchQueue.main.async {
+          guard let self, run === self.run, !run.stopped else { return }
+          self.channel.invokeMethod("level", arguments: ["value": value])
+        }
+      }, for: claim)
     }
-    return openMic(processed: false, makeFeed)
   }
 
-  /// Turns the microphone on, with the system's voice processing or as raw as it comes.
-  private func openMic(processed: Bool, _ makeFeed: (AVAudioFormat) -> ((AVAudioPCMBuffer) -> Void)?) -> Bool {
+  /// Turns the microphone on, with the system's voice processing or as raw as it comes (`audio` queue). What it
+  /// hears goes to `tap`.
+  private func openMic(processed: Bool) -> Bool {
+    func fail(_ why: String) -> Bool {
+      DispatchQueue.main.async { self.log("voice: \(why)") }
+      closeMic()
+      return false
+    }
     #if os(iOS)
     let session = AVAudioSession.sharedInstance()
+    othersWait = session.isOtherAudioPlaying
     do {
       // Voice processing is an input and an output in one, so it needs a category with both.
       if processed {
@@ -402,13 +464,11 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
       }
       // Else iOS mutes haptics while recording: the press and each pick change are felt (spec §5.1).
       try session.setAllowHapticsAndSystemSoundsDuringRecording(true)
-      // Small hardware buffers (~20 ms; iOS otherwise hands the tap ~100 ms at a time): audio reaches the
-      // recogniser sooner. A hint; iOS may round it.
+      // Small hardware buffers (~20 ms): audio reaches the recogniser sooner. A hint; iOS may round it.
       try? session.setPreferredIOBufferDuration(0.02)
       try session.setActive(true)
     } catch {
-      log("voice: no audio session: \(error.localizedDescription)")
-      return false
+      return fail("no audio session: \(error.localizedDescription)")
     }
     #endif
     sessionActive = true
@@ -419,65 +479,61 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
       do {
         try input.setVoiceProcessingEnabled(true)
       } catch {
-        log("voice: voice processing failed: \(error.localizedDescription)")
-        stopAudio()
-        return false
+        return fail("voice processing failed: \(error.localizedDescription)")
       }
       // Whatever else is playing keeps its volume, as far as the system allows.
       input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
     }
-    let tapped = input.outputFormat(forBus: 0)
-    // With voice processing a Mac gives nine channels: the first is the processed voice.
-    let format = processed ? MicTap.mono(tapped) : tapped
-    guard let format, format.sampleRate > 0, format.channelCount > 0, let feed = makeFeed(format) else {
-      stopAudio()
-      return false
+    let native = input.outputFormat(forBus: 0)
+    guard native.sampleRate > 0, native.channelCount > 0, let format = MicTap.mono(native) else {
+      return fail("no microphone")
     }
-    // The level goes to Dart at most every 50 ms, and only while a recording takes the audio; the tap is the
-    // only writer of `lastLevel`.
-    var lastLevel = Date.distantPast
+    // A sink, not a tap on the input: a tap saves up 100 ms before it hands over anything. Its block is on the
+    // realtime thread, so it only copies (with voice processing a Mac gives nine channels: the first is the voice).
     let tap = self.tap
-    tap.attach(feed)
-    input.installTap(onBus: 0, bufferSize: 1024, format: tapped) { [weak self] raw, _ in
-      guard let buffer = processed ? MicTap.first(raw, as: format) : raw, let feed = tap.take(buffer) else { return }
-      feed(buffer)
-      let now = Date()
-      guard now.timeIntervalSince(lastLevel) >= 0.05, let rms = Self.rms(buffer) else { return }
-      lastLevel = now
-      let value = Self.level(rms: rms)
-      DispatchQueue.main.async {
-        guard let self, self.engine != nil, tap.attached else { return }
-        self.channel.invokeMethod("level", arguments: ["value": value])
+    let buffers = self.buffers
+    let sink = AVAudioSinkNode { _, frames, list in
+      if let buffer = MicTap.first(list, frames: frames, as: format) {
+        buffers.async { tap.take(buffer)?(buffer) }
       }
+      return noErr
     }
+    engine.attach(sink)
+    engine.connect(input, to: sink, format: native)
     engine.prepare()
     do {
       try engine.start()
     } catch {
-      log("voice: microphone did not start: \(error.localizedDescription)")
-      stopAudio()
-      return false
+      return fail("microphone did not start: \(error.localizedDescription)")
     }
     micFormat = format
     self.processed = processed
     return true
   }
 
-  /// The recording no longer takes the audio: the microphone stays on `warmFor`, keeping only the pre-roll,
-  /// then goes off unless a press took it (design §6).
+  /// The recording no longer takes the audio: the microphone stays on a while, keeping only the pre-roll, then goes
+  /// off unless a press took it (design §6). One let go before the microphone was on leaves it coming on.
   private func park() {
-    guard engine != nil, tap.detach() else { return }
-    // What the system really did: the microphone in use may not support the mode the user picked.
-    if processed { log("voice: recorded with microphone mode \(Self.micMode(AVCaptureDevice.activeMicrophoneMode))") }
+    guard tap.detach(), micOn else { return }
     cool?.cancel()
-    let item = DispatchWorkItem { [weak self] in
-      guard let self, !self.tap.attached else { return }
-      self.cool = nil
-      self.stopAudio()
-      self.log("voice: microphone off after \(Int(Self.warmFor))s unused")
-    }
+    let item = DispatchWorkItem {}
     cool = item
-    DispatchQueue.main.asyncAfter(deadline: .now() + Self.warmFor, execute: item)
+    audio.async { [weak self] in
+      guard let self else { return }
+      let wait = self.othersWait ? Self.warmFor : Self.warmLong
+      let processed = self.processed
+      DispatchQueue.main.async {
+        // What the system really did: the microphone in use may not support the mode the user picked.
+        if processed {
+          self.log("voice: recorded with microphone mode \(Self.micMode(AVCaptureDevice.activeMicrophoneMode))")
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+          guard !item.isCancelled else { return }
+          self.stopAudio()
+          self.log("voice: microphone off after \(Int(wait))s unused")
+        }
+      }
+    }
   }
 
   /// Microphone loudness 0...1: decibels of `rms`, -50 dB (or less) = 0, 0 dB = 1.
@@ -486,24 +542,23 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
     return min(max((db + 50) / 50, 0), 1)
   }
 
-  /// RMS of channel 0, or nil when the buffer has no float samples.
-  private static func rms(_ buffer: AVAudioPCMBuffer) -> Float? {
-    guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return nil }
-    var sum: Float = 0
-    for i in 0..<Int(buffer.frameLength) { sum += samples[i] * samples[i] }
-    return (sum / Float(buffer.frameLength)).squareRoot()
-  }
-
+  /// Turns the microphone off, after whatever it was asked before.
   private func stopAudio() {
     cool?.cancel()
     cool = nil
-    tap.clear()
+    guard micOn else { return }
+    micOn = false
+    audio.async { [weak self] in self?.closeMic() }
+  }
+
+  /// `audio` queue.
+  private func closeMic() {
+    engine?.stop()
+    engine = nil
     micFormat = nil
-    if let engine {
-      engine.inputNode.removeTap(onBus: 0)
-      engine.stop()
-      self.engine = nil
-    }
+    processed = false
+    buffers.sync {}  // The last buffers are in: the next microphone's may have another format.
+    tap.clear()
     if sessionActive {
       sessionActive = false
       #if os(iOS)

@@ -100,7 +100,8 @@ final class SpeechEngineXasr: SpeechEngine {
     let stream = XasrRecording(handle)
     let run = SpeechRun(startedAt: pressedAt)
     let queue = self.queue
-    let started = plugin?.startAudio { mic in
+    run.recognizer = stream
+    let feed = { [weak self, weak run] (mic: AVAudioFormat) -> ((AVAudioPCMBuffer) -> Void)? in
       guard let converter = AVAudioConverter(from: mic, to: target) else { return nil }
       return { [weak self, weak run] buffer in
         guard let out = SpeechAudio.convert(buffer, with: converter), let samples = out.int16ChannelData?[0] else {
@@ -126,12 +127,7 @@ final class SpeechEngineXasr: SpeechEngine {
           }
         }
       }
-    } ?? false
-    guard started else {
-      queue.async { stream.free() }
-      return "unavailable"
     }
-    run.recognizer = stream
     run.finish = { [weak self, weak run] in
       queue.async {
         guard let handle = stream.handle else { return }
@@ -149,6 +145,7 @@ final class SpeechEngineXasr: SpeechEngine {
     }
     run.abort = { queue.async { stream.free() } }
     plugin?.run = run
+    plugin?.startAudio(run, feed)
     return "ok"
   }
 
