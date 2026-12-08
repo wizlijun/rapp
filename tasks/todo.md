@@ -3311,7 +3311,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [x] Windows：下载地址也带 `?cn=1`（`rust/speech-linux/src/win/plan.rs` 的 `url_for_attempt`，时区 `China Standard Time`），在 Windows 机器上改、过门禁。Mac 上写的 `origin/feat/windows-model-source` 没有合并，用不着了
 - [ ] Windows：实际下一次模型。`China Standard Time` 分不开大陆和香港，香港也会带 `?cn=1`
 - [x] 解压少占内存（feat/xasr-unpack-memory）：Mac 上峰值 838 → 683 MB，30 段录音识别结果不变
-- [ ] 内存小的 iPhone（如 12 mini）下载、解压不被系统关掉：没在真机上试过
+- [x] 内存小的 iPhone：12 mini（2026-12-09，main 419087e3 的代码）约 11 秒下完、32 秒解压，峰值 935 MB，离系统上限最少还剩 1264 MB；按住说话能认，最长一段 92.7 秒，松手后 187 ms 出定稿
 - 安卓模拟器（Android 16 手机，没有系统识别，2026-12-09）：
   - [x] 只有蜂窝时点「下载」，提示「只在 Wi-Fi 下下载」
   - [x] 下载中断网，提示「网络不通」，断点文件留着
