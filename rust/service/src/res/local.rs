@@ -171,7 +171,8 @@ pub async fn add(state: &Arc<State>, cmd: &Value) -> Value {
     tokio::task::spawn_blocking(work).await.unwrap_or_else(|_| err("failed"))
 }
 
-/// What session `term` of this device has handed over, oldest first; `size` is null once the file is gone.
+/// What session `term` of this device has handed over and what files are on its screen, oldest first; `size` is null once
+/// the file is gone. `seen`: the ways it is written on the screen now; not there when it is not.
 pub async fn list(state: &Arc<State>, term: &str) -> Value {
     let (_, device) = match here(state) {
         Ok(h) => h,
@@ -180,6 +181,7 @@ pub async fn list(state: &Arc<State>, term: &str) -> Value {
     if let Err(r) = alive(state, term).await {
         return r;
     }
+    let seen = super::screen::look(state, term).await;
     let (mut grants, term) = (state.res.list(term), term.to_string());
     // One handed over again has a new place but its old time.
     grants.sort_by_key(|g| g.at);
@@ -189,8 +191,12 @@ pub async fn list(state: &Arc<State>, term: &str) -> Value {
             .map(|g| {
                 let path = g.path.to_string_lossy();
                 let size = size_of(&g.path);
-                json!({"addr": rapp_net::res_addr::format(&device, &term, &path), "path": path, "how": g.how.as_str(), "by": g.by,
-                    "at": g.at, "size": size, "exists": size.is_some()})
+                let mut item = json!({"addr": rapp_net::res_addr::format(&device, &term, &path), "path": path, "how": g.how.as_str(), "by": g.by,
+                    "at": g.at, "size": size, "exists": size.is_some()});
+                if let Some(seen) = seen.get(&g.path) {
+                    item["seen"] = json!(seen);
+                }
+                item
             })
             .collect();
         ok(json!({"device": device, "term": term, "items": items}))
@@ -205,6 +211,8 @@ pub struct Open {
     pub path: PathBuf,
     pub size: u64,
     pub mtime: u64,
+    /// This was a person's first tap on a file found on the screen: whoever asked writes it to the trace (`log::tapped`).
+    pub tapped: bool,
 }
 
 /// The only way to the bytes of a file: `may_read`, then the path that gives, never the one asked for. `path` may be as
@@ -219,11 +227,11 @@ pub async fn open(state: &Arc<State>, term: &str, path: &str, ui: bool) -> Resul
         let (home, grants) = (user_home()?, state.res.list(&term));
         let path = may_read(&Ask { alive: true, grants: &grants, path: &path, ui, home: &home, data: &data }).map_err(Refuse::as_str)?;
         let (file, m) = open_file(&path)?;
-        if ui {
-            state.res.mark_ok(&term, &path);
+        let tapped = ui && state.res.mark_ok(&term, &path);
+        if tapped {
             save(&state);
         }
-        Ok(Open { file, path, size: m.len(), mtime: super::store::mtime_ms(&m) })
+        Ok(Open { file, path, size: m.len(), mtime: super::store::mtime_ms(&m), tapped })
     };
     let opened: Result<Open, &str> = tokio::task::spawn_blocking(work).await.map_err(|_| err("failed"))?;
     opened.map_err(err)

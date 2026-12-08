@@ -4,6 +4,7 @@
 use super::fetch::{fill, MAX_MTIME};
 use super::grants::{Grant, How};
 use super::local::{alive, here, in_time, list, now_ms, open, saved};
+use super::screen::MAX_SEEN;
 use super::{name, store, BROKEN, CHUNK, IDLE};
 use crate::activity::Activity;
 use crate::peer::log_request;
@@ -31,6 +32,9 @@ const TAKE_WAIT: Duration = Duration::from_secs(20);
 
 /// The same after the bytes of a file: what is still on its way (1 MiB in a channel) can take minutes through a slow relay.
 const TAKE_FILE_WAIT: Duration = Duration::from_secs(300);
+
+/// Longest way to write a file that is taken from another device, in bytes; the terminal worker finds no longer ones.
+const MAX_SEEN_LEN: usize = 1024;
 
 /// `res_list`, `res_get` or `res_put` from another device, behind the gate of the terminal requests. The access record
 /// has the op and the result only: never a session, path or name.
@@ -78,6 +82,9 @@ async fn give(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, path): (&str,
         Err(r) => r.clone(),
     };
     log_request(state, peer, json!({"op": "res_get"}), &r);
+    if let Some(f) = opened.as_ref().ok().filter(|f| f.tapped) {
+        super::log::tapped(state, ts, ("out", peer.id.as_deref()), term, &f.path).await;
+    }
     let told = write_json(&mut s, &r).await.is_ok();
     let had = matches!(&opened, Ok(f) if f.size == offset && offset > 0);
     let (path, bytes, result, wait) = match opened {
@@ -257,8 +264,14 @@ fn made_anew(reply: &Value, id: &str, term: &str) -> Value {
     let Some(items) = reply["items"].as_array() else { return err("bad reply") };
     let item = |i: &Value| {
         let path = i["path"].as_str().filter(|p| !p.is_empty())?;
-        Some(json!({"addr": rapp_net::res_addr::format(id, term, path), "path": path, "how": i["how"].as_str(), "by": i["by"].as_str(),
-            "at": i["at"].as_u64(), "size": i["size"].as_u64(), "exists": i["exists"] == true}))
+        let mut item = json!({"addr": rapp_net::res_addr::format(id, term, path), "path": path, "how": i["how"].as_str(), "by": i["by"].as_str(),
+            "at": i["at"].as_u64(), "size": i["size"].as_u64(), "exists": i["exists"] == true});
+        let seen = i["seen"].as_array().into_iter().flatten().filter_map(Value::as_str);
+        let seen: Vec<&str> = seen.filter(|s| !s.is_empty() && s.len() <= MAX_SEEN_LEN).take(MAX_SEEN).collect();
+        if !seen.is_empty() {
+            item["seen"] = json!(seen);
+        }
+        Some(item)
     };
     ok(json!({"device": id, "term": term, "items": items.iter().filter_map(item).collect::<Vec<Value>>()}))
 }
@@ -297,6 +310,19 @@ mod tests {
     async fn sent(file: std::fs::File, offset: u64, size: u64) -> ((u64, &'static str), usize) {
         let mtime = time(&file);
         sent_as(file, offset, size, mtime).await
+    }
+
+    #[test]
+    fn made_anew_takes_only_text_as_seen() {
+        let seen = |seen: Value| made_anew(&ok(json!({"items": [{"path": "/a", "seen": seen}]})), "123456789", "t")["items"][0].get("seen").cloned();
+        assert_eq!(seen(json!(["docs/a", 5, null, ["x"], {"a": 1}, "", "./a"])), Some(json!(["docs/a", "./a"])));
+        for none in [json!(null), json!("docs/a"), json!({"a": "b"}), json!([]), json!([5, ""])] {
+            assert_eq!(seen(none.clone()), None, "{none}");
+        }
+        let (fits, long) = ("长".repeat(341) + "a", "长".repeat(342));
+        assert_eq!((fits.len(), seen(json!([long, fits]))), (1024, Some(json!([fits]))));
+        let many: Vec<String> = (0..12).map(|i| format!("./{i}")).collect();
+        assert_eq!(seen(json!(many)), Some(json!(many[..8])));
     }
 
     #[tokio::test]

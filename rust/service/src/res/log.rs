@@ -36,6 +36,15 @@ pub async fn noted(state: &Arc<State>, data: PathBuf, device: String, line: Valu
     let _ = tokio::task::spawn_blocking(move || note(&state, &data, &device, &line)).await;
 }
 
+/// The line (`ok`) of a person's first tap on `path`, a file found on the screen of `term`: on this device (`dir` is
+/// `local`, no `peer`), or on `peer` (`out`).
+pub async fn tapped(state: &Arc<State>, ts: u64, (dir, peer): (&str, Option<&str>), term: &str, path: &Path) {
+    let Ok((data, device)) = super::local::here(state) else { return };
+    let line = json!({"ts": ts, "op": "ok", "dir": dir, "peer": peer, "term": term, "path": path.to_string_lossy(), "bytes": 0,
+        "how": super::grants::How::Screen.as_str(), "ui": true, "result": "ok"});
+    noted(state, data, device, line).await;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

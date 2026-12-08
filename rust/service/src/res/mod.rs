@@ -1,4 +1,4 @@
-//! Files that programs in a terminal session hand over (session-resources spec): each session's list, the one check every read passes, what this device's own programs ask (`local`), what goes between devices (`serve`, `fetch`, `send`), where files from other devices are kept (`store`, `name`) and the trace (`log`).
+//! Files that programs in a terminal session hand over (session-resources spec): each session's list, the one check every read passes, what this device's own programs ask (`local`), what is found on its screen (`screen`), what goes between devices (`serve`, `fetch`, `send`), where files from other devices are kept (`store`, `name`) and the trace (`log`).
 
 pub mod check;
 pub mod fetch;
@@ -6,6 +6,7 @@ pub mod grants;
 pub mod local;
 pub mod log;
 pub mod name;
+mod screen;
 pub mod send;
 pub mod serve;
 pub mod store;

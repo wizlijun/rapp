@@ -103,12 +103,16 @@ impl Rig {
     /// A new session named `name`, and its id once it is listed (one that is not in `old`).
     async fn term(&self, name: &str, old: &[&str]) -> (Win, String) {
         let win = Win::start(&self.home.join("term"), &self.files, name);
+        (win, self.term_id(name, old).await)
+    }
+
+    async fn term_id(&self, name: &str, old: &[&str]) -> String {
         let end = Instant::now() + WAIT;
         loop {
             let r = self.ipc(json!({"cmd":"term_watch"})).await;
             let mut rows = r["terms"].as_array().into_iter().flatten();
             if let Some(t) = rows.find(|t| t["name"] == name && !old.contains(&t["id"].as_str().unwrap())) {
-                return (win, t["id"].as_str().unwrap().to_string());
+                return t["id"].as_str().unwrap().to_string();
             }
             assert!(Instant::now() < end, "no session {name}: {r}");
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -574,6 +578,145 @@ async fn a_full_list_of_long_paths_reaches_another_device() {
     wait_log(&a.home, "request", |v| v["op"] == "res_list" && v["path"] == "relay").await;
     let ways: Vec<Value> = log_events(&a.home).iter().filter(|v| v["op"] == "res_list").map(|v| v["path"].clone()).collect();
     assert_eq!(ways, ["lan", "relay"]);
+}
+
+// ---- files on the screen ----
+
+impl Rig {
+    /// A new session in the scratch dir with `rows` on its screen, its id, and its list once that has `n` items.
+    async fn shows(&self, rows: &[&str], n: usize) -> (Win, String, Vec<Value>) {
+        let script = r#"cd "$0" && printf '%s\n' "$@"; exec cat"#;
+        let cmd = [&["/bin/sh", "-c", script, self.files.to_str().unwrap()], rows].concat();
+        let win = Win::run(&self.home.join("term"), &self.files, "screen", &cmd);
+        let t = self.term_id("screen", &[]).await;
+        let end = Instant::now() + WAIT;
+        loop {
+            let l = self.ipc(json!({"cmd":"res_ls","term":t})).await;
+            let items = l["items"].as_array().cloned().unwrap_or_default();
+            if items.len() >= n {
+                return (win, t, items);
+            }
+            assert!(Instant::now() < end, "{l}: {}", win.output());
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// `docs/<name>` in the scratch dir.
+    fn doc(&self, name: &str) -> String {
+        std::fs::create_dir_all(self.files.join("docs")).unwrap();
+        self.file(&format!("docs/{name}"), "hello")
+    }
+
+    /// A person's tap on `addr`.
+    async fn tap(&self, addr: &Value) -> Value {
+        self.ipc(json!({"cmd":"res_get","addr":addr,"ui":true})).await
+    }
+}
+
+#[tokio::test]
+async fn a_path_on_the_screen_is_listed() {
+    let a = Rig::start().await;
+    let f = a.doc("a.md");
+    let (_win, t, items) = a.shows(&["docs/a.md"], 1).await;
+    let want = json!([{"addr":res_addr::format(&a.id, &t, &f),"path":f,"how":"screen","by":t,"at":items[0]["at"],"size":5,"exists":true,"seen":["docs/a.md"]}]);
+    assert_eq!(json!(items), want);
+    assert!(items[0]["at"].as_u64().unwrap() > 1_700_000_000_000, "{items:?}");
+    // Looking is no change and leaves no trace, however often.
+    assert_eq!(a.ipc(json!({"cmd":"res_ls","term":t})).await["items"], want);
+    assert_eq!((a.kept().as_str(), a.trace().len()), ("", 0));
+    a.log_has_no("a.md");
+}
+
+#[tokio::test]
+async fn a_screen_item_needs_a_person() {
+    let key = Key::new_local();
+    let a = Rig::start_with(bins_real(), json!({"key": key.to_string()})).await;
+    let c = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    c.knows(&a, &key, &[a_addr(&a.svc).to_string()]).await;
+    let (one, two, said) = (a.doc("one.md"), a.doc("two.md"), a.file("said.md", "x"));
+    let (_win, t, items) = a.shows(&["docs/one.md", "docs/two.md"], 2).await;
+    // The other device has the same list.
+    let l = c.ipc(json!({"cmd":"res_ls","device":"mini","term":t})).await;
+    assert_eq!(l["items"], json!(items), "{l}");
+    let addr = |f: &str| json!(res_addr::format(&a.id, &t, f));
+
+    let first = addr(&one);
+    assert_eq!(c.get(first.as_str().unwrap()).await, err("needs a person"));
+    assert!(!a.trace().iter().any(|l| l["op"] == "ok"));
+    let r = c.tap(&first).await;
+    assert_eq!((&r["ok"], &r["fresh"]), (&json!(true), &json!(true)), "{r}");
+    assert_eq!(std::fs::read(c.copy(&a.id, Path::new(&one))).unwrap(), b"hello");
+    assert_eq!(c.get(first.as_str().unwrap()).await["ok"], true);
+    assert_eq!(c.tap(&first).await["ok"], true);
+    let mut line = a.traced("ok", 1).await.remove(0);
+    assert!(line["ts"].take().as_u64().unwrap() > 1_700_000_000_000);
+    assert_eq!(line, json!({"ts":null,"op":"ok","dir":"out","peer":c.id,"term":t,"path":one,"bytes":0,"how":"screen","ui":true,"result":"ok"}));
+    assert!(a.kept().contains("one.md") && !a.kept().contains("two.md"), "{}", a.kept());
+
+    // On the device itself.
+    let second = addr(&two);
+    assert_eq!(a.get(second.as_str().unwrap()).await, err("needs a person"));
+    assert_eq!(a.tap(&second).await["path"], two.as_str());
+    assert_eq!(a.get(second.as_str().unwrap()).await["ok"], true);
+    let mut line = a.traced("ok", 2).await.remove(1);
+    line["ts"] = Value::Null;
+    assert_eq!(line, json!({"ts":null,"op":"ok","dir":"local","peer":null,"term":t,"path":two,"bytes":0,"how":"screen","ui":true,"result":"ok"}));
+
+    // What was handed over needs no tap, so one on it is none.
+    a.ipc(json!({"cmd":"res_add","term":t,"paths":[said]})).await;
+    assert_eq!((&c.tap(&addr(&said)).await["ok"], &a.tap(&addr(&said)).await["ok"]), (&json!(true), &json!(true)));
+    a.traced("ok", 2).await;
+    c.traced("ok", 0).await;
+    a.log_has_no("one.md");
+}
+
+/// The deny list is about places in the home directory: run in a process of its own, with a home of its own.
+#[tokio::test]
+async fn what_is_not_there_or_denied_is_not_listed() {
+    let home = tempfile::tempdir().unwrap();
+    // Built here, where cargo has its own home.
+    common::live_term::real_term();
+    let mut c = tokio::process::Command::new(std::env::current_exe().unwrap());
+    c.args(["--exact", "in_a_process_with_its_own_home", "--ignored"]).env("HOME", home.path()).env("RAPP_TEST_HOME", home.path());
+    let o = c.output().await.unwrap();
+    let said = String::from_utf8_lossy(&o.stdout);
+    assert!(o.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&o.stderr));
+}
+
+#[tokio::test]
+#[ignore = "run by what_is_not_there_or_denied_is_not_listed"]
+async fn in_a_process_with_its_own_home() {
+    // Never in the home of whoever runs the tests.
+    let home = std::env::var_os("RAPP_TEST_HOME").filter(|h| std::env::var_os("HOME").as_ref() == Some(h)).expect("a home for the test");
+    let home = std::fs::canonicalize(home).unwrap();
+    std::fs::create_dir(home.join(".ssh")).unwrap();
+    for f in [".ssh/id.md", "ok.md"] {
+        std::fs::write(home.join(f), "k").unwrap();
+    }
+    let a = Rig::start().await;
+    let f = a.doc("a.md");
+    std::fs::create_dir(a.files.join("docs/dir.d")).unwrap();
+    std::fs::write(a.home.join("secret.md"), "k").unwrap();
+    std::os::unix::fs::symlink(home.join(".ssh"), a.files.join("link")).unwrap();
+    let secret = a.home.join("secret.md");
+    let rows = ["docs/none.md", "docs/dir.d", "./docs", "~/.ssh/id.md", "~/.ssh/none.md", "link/id.md", secret.to_str().unwrap(), "~/ok.md", "docs/a.md"];
+    let (_win, _, items) = a.shows(&rows, 2).await;
+    let got: Vec<_> = items.iter().map(|i| (i["path"].as_str().unwrap(), &i["seen"])).collect();
+    assert_eq!(got, [(home.join("ok.md").to_str().unwrap(), &json!(["~/ok.md"])), (f.as_str(), &json!(["docs/a.md"]))]);
+}
+
+#[tokio::test]
+async fn a_said_file_on_the_screen_has_seen() {
+    let a = Rig::start().await;
+    let (f, off) = (a.doc("a.md"), a.doc("b.md"));
+    let (_win, t, _) = a.shows(&["docs/a.md", "see ./docs/a.md:12."], 1).await;
+    a.ipc(json!({"cmd":"res_add","term":t,"paths":[f, off]})).await;
+    let l = a.ipc(json!({"cmd":"res_ls","term":t})).await;
+    let item = |f: &str| l["items"].as_array().unwrap().iter().find(|i| i["path"] == f).unwrap_or_else(|| panic!("{l}"));
+    assert_eq!(l["items"].as_array().unwrap().len(), 2, "{l}");
+    // The lowest on the screen first.
+    assert_eq!((&item(&f)["how"], &item(&f)["seen"]), (&json!("said"), &json!(["./docs/a.md", "docs/a.md"])), "{l}");
+    assert!(item(&off).get("seen").is_none(), "{l}");
 }
 
 // ---- get ----
