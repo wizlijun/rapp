@@ -83,13 +83,19 @@ class WebPreviewTests: XCTestCase {
   /// A page as the web view shows it: what it uses, fetches and links to.
   @MainActor func testAPageIsServedItsOwnDirectoryAndNothingElse() async throws {
     let png = UIGraphicsImageRenderer(size: CGSize(width: 5, height: 5)).pngData { _ in }
+    let gbk = Data([0xd6, 0xd0, 0xce, 0xc4])  // 中文
     let big = Data((0..<3_000_000).map { UInt8(truncatingIfNeeded: $0 % 251) })
-    for (path, data) in [
-      "w/页 100%.html": Data("<!doctype html><p id=p>start".utf8), "w/图 1/c.html": Data("<p id=q>inner".utf8),
-      "w/图 1/b.png": png, "w/50%.png": png, "w/图 5%.png": png, "key.png": png,
-      "w/s.js": Data("window.beside = 1".utf8), "w/m.mjs": Data("export default 7".utf8), "key.js": Data("window.outside = 1".utf8),
-      "w/d.json": Data("012345".utf8), "w/big.bin": big,
-    ] {
+    let texts: [String: String] = [
+      "w/页 100%.html": "<!doctype html><p id=p>开始", "w/图 1/c.html": "<p id=q>inner", "w/d.json": "012345",
+      "w/s.js": "window.beside = 1", "w/m.mjs": "export default 7", "key.js": "window.outside = 1",
+      "w/u.js": "'中'", "w/u.css": "/* 中 */", "w/u.svg": "<svg/>", "w/ascii.html": "<meta charset='gb2312'>a",
+      "w/8.html": "<META http-equiv=x content='a; charset=UTF-8'>中",
+    ]
+    let others: [String: Data] = [
+      "w/图 1/b.png": png, "w/50%.png": png, "w/图 5%.png": png, "key.png": png, "w/big.bin": big, "w/x.wasm": Data([0, 0x61]),
+      "w/g.html": Data("<meta charset=gbk><p id=g>".utf8) + gbk, "w/g.js": gbk,
+    ]
+    for (path, data) in others.merging(texts.mapValues { Data($0.utf8) }, uniquingKeysWith: { a, _ in a }) {
       try data.write(to: root.appendingPathComponent(path))
     }
     try FileManager.default.createSymbolicLink(
@@ -130,6 +136,8 @@ class WebPreviewTests: XCTestCase {
         """, ["src": src, "range": range ?? ""]) as? [String] ?? []
     }
     try await shows("p")
+    let text = try await js("return document.getElementById('p').textContent") as? String
+    XCTAssertEqual(text, "开始")
 
     for src in ["图 1/b.png", "%E5%9B%BE%201/b.png?v=1#x", "50%25.png", "50%.png", "图 5%.png", "图%205%25.png"] {
       let ok = try await loads("img", src)
@@ -146,11 +154,20 @@ class WebPreviewTests: XCTestCase {
     let ran = try await js("return [window.beside ?? 0, window.outside ?? 0, (await import('./m.mjs')).default]") as? [Int]
     XCTAssertEqual(ran, [1, 0, 7])
 
+    let utf8 = "; charset=utf-8"
+    let types: [String: String] = [
+      "x.wasm": "application/wasm", "50%25.png": "image/png", "g.html": "text/html", "ascii.html": "text/html", "g.js": "text/javascript",
+      "8.html": "text/html" + utf8, "u.js": "text/javascript" + utf8, "u.css": "text/css" + utf8, "u.svg": "image/svg+xml" + utf8,
+    ]
+    for (src, want) in types {
+      let got = try await get(src)
+      XCTAssertEqual(got.dropFirst().first, want, src)
+    }
     for (src, range, want) in [
-      ("d.json", nil, ["200", "application/json", "", "012345"]),
-      ("d.json", "bytes=2-3", ["206", "application/json", "bytes 2-3/6", "23"]),
-      ("d.json", "bytes=4-99", ["206", "application/json", "bytes 4-5/6", "45"]),
-      ("d.json", "bytes=-2", ["206", "application/json", "bytes 4-5/6", "45"]),
+      ("d.json", nil, ["200", "application/json" + utf8, "", "012345"]),
+      ("d.json", "bytes=2-3", ["206", "application/json" + utf8, "bytes 2-3/6", "23"]),
+      ("d.json", "bytes=4-99", ["206", "application/json" + utf8, "bytes 4-5/6", "45"]),
+      ("d.json", "bytes=-2", ["206", "application/json" + utf8, "bytes 4-5/6", "45"]),
       ("d.json", "bytes=6-", ["416", "", "bytes */6", ""]),
       ("none.json", nil, ["404", "", "", ""]), ("out.png", nil, ["403", "", "", ""]), ("..%2Fkey", nil, ["403", "", "", ""]),
       ("..%2Fnone", nil, ["403", "", "", ""]), (outside + "key", nil, ["failed"]),
@@ -177,7 +194,11 @@ class WebPreviewTests: XCTestCase {
     try await shows("q")
     let at = try await js("return location.search + location.hash") as? String
     XCTAssertEqual(at, "?x=1#y")
-    _ = try await js("location.href = '../页 100%25.html'")
+    _ = try await js("location.href = '../g.html'")
+    try await shows("g")
+    let own = try await js("return document.getElementById('g').textContent") as? String
+    XCTAssertEqual(own, "中文")
+    _ = try await js("location.href = '页 100%25.html'")
     try await shows("p")
     var opened = [URL]()
     preview.openInBrowser = { opened.append($0) }
@@ -188,6 +209,35 @@ class WebPreviewTests: XCTestCase {
     try await Task.sleep(nanoseconds: 500_000_000)
     try await shows("p")
     XCTAssertEqual(opened, [], "nobody tapped")
+  }
+
+  private func show(note: String? = nil, over root: UIViewController) -> Bool? {
+    var up: Bool?
+    let said = expectation(description: "said")
+    WebPreview.show(dir.appendingPathComponent("a.html"), note: note, over: root) {
+      up = $0
+      said.fulfill()
+    }
+    wait(for: [said], timeout: 10)
+    return up
+  }
+
+  func testAPageThatUIKitRefusesIsSaid() { XCTAssertEqual(show(over: UIViewController()), false) }
+
+  func testAPageWithANoteIsClosedWhenItsProcessEndsAgain() throws {
+    let session = try XCTUnwrap(RappViewController.current)
+    XCTAssertEqual(show(note: "这是 12月8日 13:20 取的", over: session), true)
+    let preview = try XCTUnwrap(session.presentedViewController as? WebPreview)
+    preview.view.layoutIfNeeded()
+    let label = try XCTUnwrap(preview.web.superview?.subviews.compactMap { $0 as? UILabel }.first)
+    XCTAssertEqual(label.text, "这是 12月8日 13:20 取的")
+    XCTAssertGreaterThanOrEqual(label.frame.minY, preview.navigationBar.frame.maxY)
+    XCTAssertGreaterThanOrEqual(preview.web.frame.minY, label.frame.maxY)
+    preview.webViewWebContentProcessDidTerminate(preview.web)
+    XCTAssertFalse(preview.isBeingDismissed)
+    preview.webViewWebContentProcessDidTerminate(preview.web)
+    let gone = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in session.presentedViewController == nil }, object: nil)
+    wait(for: [gone], timeout: 10)
   }
 
   /// A hardware key goes up the responders: past the session's controller, but to the end, or it is not typed into a form.

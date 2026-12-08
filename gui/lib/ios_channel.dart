@@ -71,7 +71,8 @@ class IosChannel with SystemUiScope implements MobileChannel {
   @override
   Future<void> openFile(String path) => _channel.invokeMethod<void>('openFile', {'path': path});
   @override
-  Future<void> openHtml(String path) => _channel.invokeMethod<void>('openHtml', {'path': path});
+  Future<void> openHtml(String path, {String? note}) =>
+      _channel.invokeMethod<void>('openHtml', {'path': path, 'note': ?note});
   @override
   Future<void> openUrl(String url) => _channel.invokeMethod<void>('openUrl', {'url': url});
 

@@ -89,7 +89,7 @@ class RappApplication : Application() {
  * The `rapp/android` channel (gui/lib/android_channel.dart), bound once to the process's engine. What needs a
  * window goes to the Activity that is alive now ([attach]/[detach]); keepAwake, fullscreen and sessionActive are kept and
  * applied again to a rebuilt Activity, since Dart sends them only when they change. Native-to-Dart:
- * `systemUi`, before a [WebPreview] opens the share sheet or a browser; `memoryWarning`, from the process's trim callbacks; `installResult`, from [Installer]'s receiver; `pathChanged`, from a network callback that lives as long as the process (and so is never unregistered).
+ * `systemUi`, when a [WebPreview] opens the share sheet or a browser; `memoryWarning`, from the process's trim callbacks; `installResult`, from [Installer]'s receiver; `pathChanged`, from a network callback that lives as long as the process (and so is never unregistered).
  */
 class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     private val channel = MethodChannel(messenger, "rapp/android")
@@ -194,7 +194,7 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
                     result.error("no_app", "No app can open $url", null)
                 }
             }
-            "openHtml" -> openHtml(call.argument<String>("path") ?: "", result)
+            "openHtml" -> openHtml(call.argument<String>("path") ?: "", call.argument<String>("note"), result)
             "pickFiles" -> Files.pickFiles(activity, result)
             "pickAttachments" -> Files.pickAttachments(activity, call.argument<String>("kind") ?: "", result)
             "hasCamera" -> result.success(app.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))
@@ -208,15 +208,15 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
         }
     }
 
-    private fun openHtml(path: String, result: MethodChannel.Result) {
+    private fun openHtml(path: String, note: String?, result: MethodChannel.Result) {
         val a = activity ?: return result.error("no_activity", "no window", null)
         val file = fileIn(File(app.filesDir, "rapp/files/from"), path)
             ?: return result.error("bad_path", "not a file from another device", null)
         page?.dismiss()
         page = try {
-            WebPreview(a, file) {
-                channel.invokeMethod("systemUi", null)
+            WebPreview(a, file, note) {
                 start(it)
+                channel.invokeMethod("systemUi", null)
             }.apply { show() }
         } catch (e: Exception) { // no web view on this device, or it is being updated
             Log.w("rapp", "no web view: ${e.javaClass.simpleName}")

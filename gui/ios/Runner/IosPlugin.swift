@@ -102,12 +102,13 @@ final class IosPlugin: NSObject, FlutterPlugin {
       }
     case "openHtml":
       guard let path = args["path"] as? String, let from = Self.fromOthers, let file = Self.fetched(path, in: from),
-        var top: UIViewController = Self.root
+        let top = Self.root
       else {
         return result(FlutterError(code: "openHtml", message: "not a file from another device, or no view controller", details: nil))
       }
-      while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
-      top.present(WebPreview(file), animated: true) { result(true) }
+      WebPreview.show(file, note: args["note"] as? String, over: top) {
+        result($0 ? true : FlutterError(code: "openHtml", message: "not presented", details: nil))
+      }
     case "openUrl":
       guard let text = args["url"] as? String, let url = URL(string: text) else {
         return result(FlutterError(code: "openUrl", message: "bad url", details: nil))

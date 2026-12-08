@@ -101,7 +101,7 @@ Future<void> showCopy(ViewFile f, {required Future<void> Function(ViewFile f) vi
       await view(f);
     case ViewKind.html:
       try {
-        await mobileChannel.openHtml(f.path);
+        await mobileChannel.openHtml(f.path, note: f.staleLine);
       } on PlatformException {
         await _openBySystem(f.path);
       }

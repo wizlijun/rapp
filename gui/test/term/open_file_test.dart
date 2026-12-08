@@ -673,15 +673,18 @@ void main() {
     final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     late List<(String, String)> calls;
     late bool app, page;
+    late List<Object?> notes;
 
     setUp(() {
       caps = PlatformCaps.forOs('android');
       mobileChannel = AndroidChannel(channel);
       calls = [];
       app = page = true;
+      notes = [];
       m.setMockMethodCallHandler(channel, (c) async {
         calls.add((c.method, '${(c.arguments as Map)['path']}'));
         if (c.method == 'openFile' && !app) throw PlatformException(code: 'no_app');
+        if (c.method == 'openHtml') notes.add((c.arguments as Map)['note']);
         if (c.method == 'openHtml' && !page) throw PlatformException(code: 'failed');
         return null;
       });
@@ -716,6 +719,10 @@ void main() {
         await get(name);
         expect(calls, [('openHtml', '/c/$name')]);
       }
+      final at = DateTime(2026, 12, 8, 13, 20).millisecondsSinceEpoch;
+      await get('a.html', got: GotFile('/c/a.html', stale: true, why: 'offline', at: at));
+      expect(notes, [null, null, '连不上对方，这是 12月8日 13:20 取的']);
+      o.stop();
       page = false;
       calls.clear();
       await get('a.html');

@@ -11,10 +11,27 @@ final class WebPreview: UINavigationController {
   let web: WKWebView
   private let taps = Taps()
   var openInBrowser: (URL) -> Void = { UIApplication.shared.open($0) }
+  private let note: String?
+  private var reloaded = false
 
-  /// [file] has its links resolved (`IosPlugin.fetched`).
-  init(_ file: URL) {
+  /// The page [file] over all that is over [root]. [done]: whether it is up; UIKit can refuse, and then does not say so.
+  static func show(_ file: URL, note: String?, over root: UIViewController, done: @escaping (Bool) -> Void) {
+    var top = root, waiting = true
+    while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+    func end(_ up: Bool) {
+      if waiting { done(up) }
+      waiting = false
+    }
+    let page = WebPreview(file, note: note)
+    top.present(page, animated: true) { end(true) }
+    // UIKit may first wait for another one to go.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if page.presentingViewController == nil { end(false) } }
+  }
+
+  /// [file] has its links resolved (`IosPlugin.fetched`). [note] stands under the bar.
+  init(_ file: URL, note: String? = nil) {
     self.file = file
+    self.note = note
     dir = file.deletingLastPathComponent()
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
@@ -41,11 +58,27 @@ final class WebPreview: UINavigationController {
     page.navigationItem.rightBarButtonItem = UIBarButtonItem(
       title: "分享", primaryAction: UIAction(title: "分享") { [weak self] in self?.share(from: $0.sender) })
     page.view.backgroundColor = .systemBackground
+    var top = page.view.safeAreaLayoutGuide.topAnchor
+    if let note {
+      let label = UILabel()
+      label.text = note
+      label.numberOfLines = 0
+      label.font = .preferredFont(forTextStyle: .footnote)
+      label.textColor = .secondaryLabel
+      label.translatesAutoresizingMaskIntoConstraints = false
+      page.view.addSubview(label)
+      NSLayoutConstraint.activate([
+        label.topAnchor.constraint(equalTo: top),
+        label.leadingAnchor.constraint(equalTo: page.view.layoutMarginsGuide.leadingAnchor),
+        label.trailingAnchor.constraint(equalTo: page.view.layoutMarginsGuide.trailingAnchor),
+      ])
+      top = label.bottomAnchor
+    }
     page.view.addSubview(web)
     web.translatesAutoresizingMaskIntoConstraints = false
     NSLayoutConstraint.activate([
       // Not under the bar, whose letters would be lost on a page of their own colour.
-      web.topAnchor.constraint(equalTo: page.view.safeAreaLayoutGuide.topAnchor),
+      web.topAnchor.constraint(equalTo: top, constant: note == nil ? 0 : 8),
       web.bottomAnchor.constraint(equalTo: page.view.bottomAnchor),
       web.leadingAnchor.constraint(equalTo: page.view.leadingAnchor),
       web.trailingAnchor.constraint(equalTo: page.view.trailingAnchor),
@@ -110,8 +143,11 @@ extension WebPreview: WKNavigationDelegate, WKUIDelegate {
     decisionHandler(.deny)
   }
 
-  /// The system ended the page's process, for its memory maybe: without this the page stays white.
-  func webViewWebContentProcessDidTerminate(_ web: WKWebView) { web.reload() }
+  /// The page's process ended, for its memory maybe: without this the page stays white. One that ends again is closed.
+  func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
+    if reloaded { presentingViewController?.dismiss(animated: true) } else { web.reload() }
+    reloaded = true
+  }
 }
 
 /// Knows when the person last tapped, and takes no touch from anybody.
@@ -178,6 +214,21 @@ final class PageFiles: NSObject, WKURLSchemeHandler {
     }
   }
 
+  /// The type of [file]. WebKit takes text for Latin when nobody says what it is in: UTF-8 is said when it is that, and when a
+  /// web page does not say otherwise itself, which this would overrule.
+  private static func type(of file: URL) -> String {
+    let ext = file.pathExtension.lowercased()
+    let type = ext == "wasm" ? "application/wasm" : UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
+    let text = type.hasPrefix("text/") || ["application/json", "application/javascript", "image/svg+xml"].contains(type)
+    guard text, let data = try? Data(contentsOf: file), String(data: data, encoding: .utf8) != nil else { return type }
+    if type == "text/html" {
+      let charset = /<meta[^>]*?charset\s*=\s*["']?\s*([^\s"'\/>;]+)/.ignoresCase()
+      let said = String(decoding: data.prefix(1024), as: UTF8.self).firstMatch(of: charset)?.1.lowercased()
+      if let said, said != "utf-8", said != "utf8" { return type }
+    }
+    return type + "; charset=utf-8"
+  }
+
   private struct Answer {
     var status: Int
     var headers = [String: String]()
@@ -196,7 +247,7 @@ final class PageFiles: NSObject, WKURLSchemeHandler {
     let bytes = part ?? 0..<size
     guard (try? body.seek(toOffset: UInt64(bytes.lowerBound))) != nil else { return Answer(status: 404) }
     var headers = [
-      "Content-Type": UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream",
+      "Content-Type": Self.type(of: file),
       "Content-Length": "\(bytes.count)",
       "Accept-Ranges": "bytes",
     ]

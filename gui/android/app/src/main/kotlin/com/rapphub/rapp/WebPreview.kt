@@ -25,6 +25,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -52,10 +53,14 @@ internal fun allowed(scheme: String?, path: String?, dir: File): Boolean = when 
  * The web page [file] (from [fileIn]), got from another device, over the whole window of [activity]: a Dialog, so the app does
  * not go to the background. It turns with the Activity, which handles its configuration itself (configChanges). The page is not
  * trusted: its scripts run, but it reads no file outside its own directory, leaves nothing behind, and nothing of the app is in
- * its reach (no addJavascriptInterface). [leave] starts another app's screen.
+ * its reach (no addJavascriptInterface). [note] stands under the bar. [leave] starts another app's screen.
  */
-class WebPreview(val activity: Activity, private val file: File, private val leave: (Intent) -> Unit) :
-    Dialog(activity, android.R.style.Theme_DeviceDefault_NoActionBar) {
+class WebPreview(
+    val activity: Activity,
+    private val file: File,
+    private val note: String?,
+    private val leave: (Intent) -> Unit,
+) : Dialog(activity, android.R.style.Theme_DeviceDefault_NoActionBar) {
     private val dir = file.parentFile!!
     private val web = WebView(activity)
 
@@ -78,6 +83,13 @@ class WebPreview(val activity: Activity, private val file: File, private val lea
         val all = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            if (note != null) {
+                addView(TextView(context).apply {
+                    val dp = resources.displayMetrics.density
+                    text = note
+                    setPadding((16 * dp).toInt(), 0, (16 * dp).toInt(), (8 * dp).toInt())
+                })
+            }
             addView(web, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         }
         WindowCompat.setDecorFitsSystemWindows(window!!, false)
@@ -144,7 +156,8 @@ class WebPreview(val activity: Activity, private val file: File, private val lea
     private fun go(intent: Intent) {
         try {
             leave(intent)
-        } catch (_: ActivityNotFoundException) {
+        } catch (_: ActivityNotFoundException) { // the share sheet is always there
+            Toast.makeText(context, "没有能打开网址的应用", Toast.LENGTH_SHORT).show()
         }
     }
 

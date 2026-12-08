@@ -97,7 +97,8 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
 
   /// In the app's own window: not a system screen.
   @override
-  Future<void> openHtml(String path) => _channel.invokeMethod<void>('openHtml', {'path': path});
+  Future<void> openHtml(String path, {String? note}) =>
+      _channel.invokeMethod<void>('openHtml', {'path': path, 'note': ?note});
 
   /// The system Downloads list.
   Future<void> showDownloads() => withSystemUi(() => _channel.invokeMethod<void>('showDownloads'), hold: _held);

@@ -62,16 +62,18 @@ void main() {
 
   test('open_file_asks_ios_to_preview', () async {
     const channel = MethodChannel('test/ios-open');
-    final calls = <(String, Object?)>[];
+    final calls = <(String, Object?)>[], notes = <Object?>[];
     final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     m.setMockMethodCallHandler(channel, (c) async {
       calls.add((c.method, (c.arguments as Map)['path']));
+      if (c.method == 'openHtml') notes.add((c.arguments as Map)['note']);
       return true;
     });
     addTearDown(() => m.setMockMethodCallHandler(channel, null));
     final ios = IosChannel(channel);
     await ios.openFile('/s/rapp/files/from/1/w/a.md');
-    await ios.openHtml('/s/rapp/files/from/1/w/a.html');
+    await ios.openHtml('/s/rapp/files/from/1/w/a.html', note: '以前取的');
+    expect(notes, ['以前取的']);
     await ios.share('/s/rapp/files/from/1/w/a.sh');
     expect(calls, [
       ('openFile', '/s/rapp/files/from/1/w/a.md'),

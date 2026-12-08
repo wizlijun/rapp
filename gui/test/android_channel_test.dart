@@ -121,8 +121,10 @@ void main() {
     final events = <String>[];
     ch.events.listen(events.add);
     await ch.openHtml('/data/f/rapp/files/from/1/w/a.html');
+    await ch.openHtml('/b.html', note: '以前取的');
     expect(calls.map((c) => [c.$1, c.$2]), [
       ['openHtml', {'path': '/data/f/rapp/files/from/1/w/a.html'}],
+      ['openHtml', {'path': '/b.html', 'note': '以前取的'}],
     ]);
     expect(ch.systemUiActive, isFalse);
     await m.handlePlatformMessage(channel.name, channel.codec.encodeMethodCall(const MethodCall('systemUi')), (_) {});
