@@ -74,7 +74,8 @@ pub struct Status {
     pub pid: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ticket: Option<String>,
-    /// The session's stable key: 16 lowercase hex characters made at start. A run of version 1 sends none.
+    /// The session's stable key: 16 lowercase hex characters made at start. A run of version 1 sends none. It can be
+    /// guessed, and every list has it: it says which session is meant, and is never a credential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     /// What the program says about itself; none when it says nothing.
@@ -211,8 +212,13 @@ async fn send_head_with(s: &mut Stream, req: serde_json::Value, token: &str) -> 
     s.write_all(format!("{req}\n{token}\n").as_bytes()).await
 }
 
-/// 16 lowercase hex characters nobody could have guessed: a random hash seed mixed with the clock.
+/// A new session's key ([`Status::key`]). Nothing may rely on it being hard to guess: [`random16`] is for that.
 pub fn new_key() -> String {
+    random16()
+}
+
+/// 16 lowercase hex characters nobody could have guessed: a random hash seed mixed with the clock.
+pub fn random16() -> String {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
     h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));

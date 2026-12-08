@@ -1675,9 +1675,9 @@ fn sweep_launch(launch: &std::path::Path) {
     }
 }
 
-/// 16 hex characters nobody could have guessed.
+/// 16 hex characters nobody could have guessed; not a session's key, which can be.
 fn ticket() -> String {
-    local::new_key()
+    local::random16()
 }
 
 /// Write `body` to a new file only its owner can use.
@@ -2358,10 +2358,12 @@ mod tests {
     }
 
     #[test]
-    fn tickets_differ() {
-        let (a, b) = (ticket(), ticket());
-        assert!(a.len() == 16 && a.bytes().all(|c| c.is_ascii_hexdigit()));
-        assert_ne!(a, b);
+    fn tickets_are_not_keys() {
+        let tickets: HashSet<String> = (0..1000).map(|_| ticket()).collect();
+        assert_eq!(tickets.len(), 1000);
+        for t in &tickets {
+            assert!(t.len() == 16 && t.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')), "{t}");
+        }
     }
 
     #[test]
