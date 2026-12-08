@@ -197,21 +197,22 @@ pub fn opencode(lines: &[String]) -> Option<Seen>   // 带 SGR 的屏幕行
 ### Task 12: 读按钮和范围（`rust/term/src/pty/ask.rs`）
 
 - `Ask.buttons: Vec<String>`（空的不写），`Seen.focus: Option<usize>` 取代 `allow_focused`；新的 `kind: "scope"`，`text` 一行一条范围
-- [ ] 测试：两个、三个按钮；焦点在三处；范围 1、3 条完整，4、9 条不完整；40 列和 141 列
+- [x] 测试：两个、三个按钮；焦点在三处；范围 1、3 条完整，4、9 条不完整；40 列和 141 列
 
 ### Task 13: 按下去（`rust/term/src/pty/reply.rs`）
 
 - 键名 `Opencode-Press:<按钮原文>`、`Opencode-Back`；`Opencode-Allow-Once` 等于按 `Allow once`；`Shared.next` 取代 `refusing`
-- [ ] 测试：焦点在别处先移再按；内容变了、有人打字、超时不按；「总是允许」在范围出来之前怎么都不按回车；范围不完整不按
+- [x] 测试：焦点在别处先移再按；内容变了、有人打字、超时不按；「总是允许」在范围出来之前怎么都不按回车；范围不完整不按
 
 ### Task 14: 不重复提醒（`rust/service/src/outbox/diff.rs`）
 
-- [ ] 测试：命令 → 范围 → 同一条命令，没有新事件；范围之后换了命令，有
+- [x] 测试：命令 → 范围 → 同一条命令，没有新事件；范围之后换了命令，有
 
 ### Task 15: 手机卡片（`hub_client.dart`、`reply_model.dart`、`reply_card.dart`、`reflow.dart`）
 
-- [ ] 测试：按钮数量和顺序、不认识的按钮显示原文、范围卡、范围不全、旧电脑还是两个按钮；320 宽不溢出
+- [x] 测试：按钮数量和顺序、不认识的按钮显示原文、范围卡、范围不全、旧电脑还是两个按钮；320 宽不溢出
 
 ### Task 16: 收尾
 
-- [ ] 真 OpenCode 重跑；评审；README、实机检查项；门禁；合并到本机 `main`
+- [x] 真 OpenCode 重跑；README、实机检查项
+- [ ] 评审；门禁；合并到本机 `main`
