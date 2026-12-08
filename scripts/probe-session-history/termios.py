@@ -9,13 +9,15 @@
 - 「判成密码」＝ ECHO 关而且 ICANON 开。
 - 「末行」是最后一个换行以后的输出，去掉了转义序列。全屏程序移动光标，这一栏对它不作数。
 """
+import os
 import sys
 
-del sys.path[0]  # 本文件和标准库的 termios 同名，别让 import 找到自己
+# 本文件和标准库的 termios 同名，别让 import 找到自己。只去掉本文件所在的目录：python3 -I 时 sys.path 里没有它。
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path[:] = [p for p in sys.path if os.path.realpath(p or ".") != HERE]
 
 import argparse
 import fcntl
-import os
 import pty
 import re
 import select
@@ -107,7 +109,12 @@ def main():
                 seen = state
                 show("变了", now)
             if keys and now - last_out > 1 and now - start > 1:
-                os.write(fd, keys.pop(0))
+                try:
+                    os.write(fd, keys[0])
+                except OSError:  # 命令正好退了；这一段算没送出去
+                    open_ = False
+                    break
+                keys.pop(0)
                 last_out = now
                 show("送字", now)
         if open_ and seen:
