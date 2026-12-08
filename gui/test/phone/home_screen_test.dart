@@ -321,6 +321,24 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('only finished ones left: 做完没看的 says who opened one, too', (tester) async {
+    await boot(tester);
+    await terms(tester, [
+      term('kid', 'done', unread: true, msg: 'built', by: 'boss'),
+      term('x', 'done', unread: true, msg: 'tested'),
+      term('boss', 'idle'),
+    ]);
+    expect(find.text('没有等你的。'), findsOneWidget);
+    expect(find.text('做完没看的'), findsOneWidget);
+    final words = find.text('由 boss 开的');
+    expect(words, findsOneWidget);
+    expect(tester.getTopLeft(words).dy, greaterThanOrEqualTo(tester.getBottomLeft(find.text('built')).dy));
+    expect(tester.getTopLeft(words).dx, tester.getTopLeft(find.text('tested')).dx);
+    await terms(tester, [term('kid', 'done', unread: true, msg: 'built', by: 'boss')]);
+    expect(find.text('原来由 boss 开的'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('等你: one a command opened is in line and says who did, on the card and in a row', (tester) async {
     await boot(tester);
     await terms(tester, [

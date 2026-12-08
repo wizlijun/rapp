@@ -120,7 +120,7 @@ void main() {
           parentLives: (_) => false);
       expect(find.descendant(of: card('kid'), matching: find.text('原来由 boss 开的')), findsOneWidget);
       // Same terminal id as one here, but of another device.
-      expect(find.descendant(of: card('far'), matching: find.text('由 name-M2 的 boss 开的')), findsOneWidget);
+      expect(find.descendant(of: card('far'), matching: find.text('原来由 name-M2 的 boss 开的')), findsOneWidget);
       expect({for (final k in ['kid', 'far', 'boss']) tester.getTopLeft(card(k)).dx}, hasLength(1));
     });
 
@@ -138,6 +138,18 @@ void main() {
         expect(tester.getSize(card('kid')).height, greaterThan(58));
         expect(tester.takeException(), isNull);
       }
+    });
+
+    testWidgets('a long device and terminal name in the words wrap, as the title does', (tester) async {
+      const by = TermBy('mac-studio-in-the-back-room', 'term:pty:boss', 'night build of the release branch');
+      await showBy(tester, [_row('far', by: by), _row('x')]);
+      final words = find.text('由 name-mac-studio-in-the-back-room 的 night build of the release branch 开的');
+      expect(tester.renderObject<RenderParagraph>(words).didExceedMaxLines, isFalse);
+      final text = tester.getRect(words), c = tester.getRect(card('far'));
+      expect(text.height, greaterThan(2 * tester.getSize(find.descendant(of: card('x'), matching: find.text('x')).first).height));
+      expect((text.bottom <= c.bottom, text.right <= c.right), (true, true));
+      expect(tester.getSize(card('x')).height, 58);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('no by, or no id of this machine yet: the list as it was', (tester) async {

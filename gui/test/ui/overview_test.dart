@@ -3209,7 +3209,7 @@ void main() {
       expect(card(8), findsNothing, reason: 'under 还有 2 个');
       expect(says(2, '由 l8 开的'), findsOneWidget);
       expect(says(4, '原来由 old name 开的'), findsOneWidget);
-      expect(says(5, '由 mini 的 old name 开的'), findsOneWidget);
+      expect(says(5, '原来由 mini 的 old name 开的'), findsOneWidget);
       expect({for (var i = 2; i <= 5; i++) tester.getTopLeft(card(i)).dx}, {three.left});
       expect(inside('block-m1/term:pty:far', find.textContaining('由 Studio 的 l3 开的')), findsOneWidget);
       // A label on this machine is its service's.

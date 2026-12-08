@@ -62,9 +62,9 @@ void main() {
         byWord(by, device: device, nested: nested, parentLives: lives, deviceName: (id) => 'name-$id');
     expect(word(null), isNull);
     expect(word(by, nested: true, lives: true), isNull);
-    for (final lives in [true, false, null]) {
-      expect(word(by, device: 'e', lives: lives), '由 name-d 的 boss 开的');
-    }
+    expect(word(by, device: 'e', lives: true), '由 name-d 的 boss 开的');
+    expect(word(by, device: 'e'), '由 name-d 的 boss 开的');
+    expect(word(by, device: 'e', lives: false), '原来由 name-d 的 boss 开的');
     expect(word(by, lives: false), '原来由 boss 开的');
     expect(word(by, lives: true), '由 boss 开的');
     expect(word(by), '由 boss 开的');

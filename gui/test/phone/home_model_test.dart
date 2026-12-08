@@ -355,6 +355,7 @@ void main() {
         ('session\nA/cut', '由 boss 开的'),
         ('session\nA/Safari', null),
       ]);
+      expect([for (final h in [plain, m]) h.recentDone.single.by], [null, '原来由 gone 开的']);
     });
 
     List<(String, int, String?)> working(HomeModel m) => [for (final w in m.working) (w.id.split('\n').last, w.depth, w.by)];

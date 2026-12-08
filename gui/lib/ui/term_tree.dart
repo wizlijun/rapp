@@ -59,6 +59,6 @@ String? byWord(
   required String Function(String) deviceName,
 }) {
   if (by == null || nested) return null;
-  if (by.dev != device) return '由 ${deviceName(by.dev)} 的 ${by.name} 开的';
-  return parentLives == false ? '原来由 ${by.name} 开的' : '由 ${by.name} 开的';
+  final who = by.dev == device ? by.name : '${deviceName(by.dev)} 的 ${by.name}';
+  return parentLives == false ? '原来由 $who 开的' : '由 $who 开的';
 }

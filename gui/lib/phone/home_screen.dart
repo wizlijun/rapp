@@ -467,7 +467,7 @@ class _HomeScreenState extends State<HomeScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _heading('做完没看的', style, t),
-          for (final d in done) _small(d.program, d.term, d.device, d.sessionKey, style, t, line: d.line),
+          for (final d in done) _small(d.program, d.term, d.device, d.sessionKey, style, t, line: d.line, by: d.by),
         ],
       );
 }

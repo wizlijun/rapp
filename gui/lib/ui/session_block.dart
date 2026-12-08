@@ -259,7 +259,8 @@ class SessionCard extends StatelessWidget {
   final String title, note;
   final Widget second;
 
-  /// Who opened the terminal, in words: the last line, for which the card grows.
+  /// Who opened the terminal, in words: the last line, for which the card grows: by that line, and by more where the text needs
+  /// it. It wraps where the title does.
   final String? by;
 
   /// What a screen reader says for the card.
@@ -310,6 +311,12 @@ class SessionCard extends StatelessWidget {
         : (MediaQuery.textScalerOf(context).scale(small?.fontSize ?? 12) * (small?.height ?? 1.4)).ceilToDouble();
     final height = (note.isEmpty ? sessionBlockHeight : sessionBlockNoteHeight) + byHeight;
     const wrapPad = 6.0;
+    // How tall the text's part is at least: in the card's border, or on a wrapping card in its padding.
+    final minText = titleWrap
+        ? height - 2 * wrapPad
+        : by == null
+            ? 0.0
+            : height - (dashed ? 0 : (selected ? 4 : 2));
     // The title has the card's whole width: what the card is about is what is read first. The controls (不锁屏,
     // the verb, the 「#」) sit at the right end of the second line, in a row a little taller than its text.
     final accessories = [?middle, ?trailing, ?mark];
@@ -328,15 +335,16 @@ class SessionCard extends StatelessWidget {
         if (backdrop != null) Positioned.fill(child: DecoratedBox(decoration: backdrop!)),
         Padding(
           padding: EdgeInsets.only(left: 10, right: accessories.isEmpty ? 10 : 2, top: titleWrap ? wrapPad : 0, bottom: titleWrap ? wrapPad : 0),
-          // A wrapping card is at least as tall as the others, its lamp and text centred in it.
+          // A wrapping card is at least as tall as the others, its lamp and text centred in it; so is one with [by].
           child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: titleWrap ? height - 2 * wrapPad : 0),
+            constraints: BoxConstraints(minHeight: minText),
             child: Row(
             children: [
               ExcludeSemantics(child: leading ?? lamp),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
+                  mainAxisSize: by == null ? MainAxisSize.max : MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -356,12 +364,16 @@ class SessionCard extends StatelessWidget {
                       ),
                     ),
                     secondRow,
-                    for (final line in [if (note.isNotEmpty) note, ?by])
+                    for (final (line, wrap) in [
+                      if (note.isNotEmpty) (note, false),
+                      if (by case final words?) (words, titleWrap),
+                    ])
                       ExcludeSemantics(
                         child: Tooltip(
                           message: line,
                           triggerMode: TooltipTriggerMode.manual,
-                          child: Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
+                          child: Text(line,
+                              maxLines: wrap ? null : 1, overflow: wrap ? null : TextOverflow.ellipsis, style: small),
                         ),
                       ),
                   ],
@@ -417,7 +429,7 @@ class SessionCard extends StatelessWidget {
       );
     }
 
-    return titleWrap ? card : SizedBox(height: height, child: card);
+    return titleWrap || by != null ? card : SizedBox(height: height, child: card);
   }
 }
 

@@ -23,7 +23,8 @@
 /// The UI stores `HomeItem.gotItKey`. `recentDone` holds only the unseen done items that are shown.
 ///
 /// Who opened a terminal (rapp term spec §7) comes from its [TermRow] alone: what only the center service knows does
-/// not say. [HomeModel.items] keep their order and have the words; [HomeModel.working] goes under the one that did.
+/// not say. [HomeModel.items] and [HomeModel.recentDone] keep their order and have the words; [HomeModel.working] goes
+/// under the one that did.
 library;
 
 import '../hub_client.dart';
@@ -137,10 +138,13 @@ class WorkRow {
 }
 
 class DoneRow {
-  const DoneRow(this.id, this.program, this.device, this.line, this.at, {this.term = '', this.sessionKey});
+  const DoneRow(this.id, this.program, this.device, this.line, this.at, {this.term = '', this.by, this.sessionKey});
   final String id, program, device, line, term;
   final int at;
   final String? sessionKey;
+
+  /// [HomeItem.by].
+  final String? by;
 }
 
 class HomeModel {
@@ -563,7 +567,8 @@ HomeModel buildHome({
   // 做完没看的 (H7): the unseen done items that show, newest first.
   final doneAll = [
     for (final i in items)
-      if (i.kind == HomeKind.done) DoneRow(i.id, i.program, i.device, i.line, i.since, term: i.term, sessionKey: i.sessionKey),
+      if (i.kind == HomeKind.done)
+        DoneRow(i.id, i.program, i.device, i.line, i.since, term: i.term, by: i.by, sessionKey: i.sessionKey),
   ]..sort((a, b) => b.at.compareTo(a.at));
   return HomeModel(
     items,
