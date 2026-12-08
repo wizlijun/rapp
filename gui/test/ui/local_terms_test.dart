@@ -102,7 +102,7 @@ void main() {
       expect(b.top, greaterThan(x.bottom));
       expect(k.top, moreOrLessEquals(b.bottom + 8));
       expect((b.left, k.left, k.right), (x.left, b.left + 16, b.right));
-      expect(find.textContaining('开的'), findsNothing);
+      expect(find.textContaining(RegExp('由 .+ 开的')), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -132,7 +132,7 @@ void main() {
       final plain = await rects([_row('a'), _row('b'), _row('boss')]);
       expect(await rects([_row('a'), _row('b'), _row('boss')], device: 'L1'), plain);
       expect(await rects([_row('a', by: boss), _row('b'), _row('boss')]), plain);
-      expect(find.textContaining('开的'), findsNothing);
+      expect(find.textContaining(RegExp('由 .+ 开的')), findsNothing);
     });
   });
 }

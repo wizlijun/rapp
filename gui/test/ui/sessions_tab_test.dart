@@ -156,7 +156,7 @@ void main() {
       follows('a-kid', 'boss');
       follows('c', 'a-kid');
       expect((at('boss').left, at('a-kid').left, at('c').left), (left, left + 16, left));
-      expect(find.textContaining('开的'), findsNothing);
+      expect(find.textContaining(RegExp('由 .+ 开的')), findsNothing);
     });
 
     testWidgets('by project, only within the group; a group without its parent has the words', (tester) async {

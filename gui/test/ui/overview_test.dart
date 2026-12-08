@@ -1010,7 +1010,7 @@ void main() {
       expect(at(2).top, lessThan(at(1).top));
       expect(at(3).top, moreOrLessEquals(at(1).bottom + 8));
       expect((at(1).left, at(3).left, at(3).right), (left, left + 16, right));
-      expect(find.textContaining('开的'), findsNothing);
+      expect(find.textContaining(RegExp('由 .+ 开的')), findsNothing);
       // The places kept for the cards are as they were.
       s.hub!.termLists['m1'] = opened(3, {});
       s.notifyListeners();

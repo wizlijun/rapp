@@ -412,24 +412,39 @@ class SessionCard extends StatelessWidget {
   }
 }
 
-/// Who opened [e]'s terminal, in words ([byWord]).
-String? entryByWord(MainState state, SessionEntry e, {bool nested = false}) {
-  final by = state.termByOf(e.id, e.app);
+/// Who opened [term] on [device], in words ([byWord]).
+String? _openedBy(MainState state, String device, String term, {required bool nested}) {
+  final by = state.termByOf(device, term);
   return byWord(by,
-      device: e.id,
+      device: device,
       nested: nested,
       parentLives: by == null ? null : state.parentLives(by),
       deviceName: state.loadDeviceName);
 }
 
-/// One list's [entries] as its [SessionBlock]s show them: a terminal a command opened right under the one that opened
-/// it, `depth` in, or with the words for who did ([nestTerms]). The others keep their order.
-List<({SessionEntry entry, int depth, String? by})> nestEntries(MainState state, List<SessionEntry> entries) => [
-      for (final (:item, :depth) in nestTerms(entries, keyOf: (e) => e.key, byOf: (e) {
-        final by = state.termByOf(e.id, e.app);
-        return by == null ? null : nestBy(by, device: e.id, parentLives: state.parentLives(by));
+/// Who opened [e]'s terminal, in words, for a list that nests nothing.
+String? entryByWord(MainState state, SessionEntry e) => _openedBy(state, e.id, e.app, nested: false);
+
+/// One part of a list as it is shown: a terminal a command opened right under the one that opened it, `depth` in, or
+/// with the words for who did ([nestTerms]). The others keep their order. [device] and [term] are an item's ids.
+List<({T item, int depth, String? by})> nestItems<T>(
+  MainState state,
+  List<T> items, {
+  required String Function(T) device,
+  required String Function(T) term,
+}) =>
+    [
+      for (final (:item, :depth) in nestTerms(items, keyOf: (x) => '${device(x)}/${term(x)}', byOf: (x) {
+        final by = state.termByOf(device(x), term(x));
+        return by == null ? null : nestBy(by, device: device(x), parentLives: state.parentLives(by));
       }))
-        (entry: item, depth: depth, by: entryByWord(state, item, nested: depth > 0)),
+        (item: item, depth: depth, by: _openedBy(state, device(item), term(item), nested: depth > 0)),
+    ];
+
+/// [nestItems] of [SessionBlock]s' [entries].
+List<({SessionEntry entry, int depth, String? by})> nestEntries(MainState state, List<SessionEntry> entries) => [
+      for (final (:item, :depth, :by) in nestItems(state, entries, device: (e) => e.id, term: (e) => e.app))
+        (entry: item, depth: depth, by: by),
     ];
 
 class SessionBlock extends StatelessWidget {
