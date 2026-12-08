@@ -230,7 +230,8 @@
 - [ ] **Step 4: 实现。** 线程里跑一个自己的单线程 tokio 运行时，收 `mpsc::channel(256)`，用 `shared.rev` 看输出停没停，取屏时锁 `emu` 一次、锁里只调 `Emu::plain`。接线：
   - `Tap::state` 在 `Shared::put_ps`；`Tap::prog` 在 `probe_fg` 里程序名变了时；`Tap::cmd` 在 `pump_output` 收到 `Report::Run` 时，`clean_cmd` 在线程里做
   - `Tap::text` 在 `view.rs` 的 `PasteStep::Ready`、`reply.rs` 的 `apply` 和 `say`，**字节送进 pty 之前**看 `hides_input`；先截到 8 KB 再放进队列
-  - 停在提示符的判断（决定 3）：`hooked && marked && !ran && !norun`
+  - 停在提示符的判断（决定 3，2026-12-09 审查后改）：`hooked && marked && !ran && !norun`，而且 `tcgetpgrp` 说前台就是这个终端自己的 shell：bash 的 `ignoreboth` 不报重复的命令，只信钩子会漏掉整段对话
+  - 有钩子的 shell 正在跑一条命令、而且 `ICANON` 开着时送来的文字，是提前敲的下一条命令：过一遍 `clean_cmd`，被丢掉的只记「有输入」，不记文字，也不当起因
   - `Tap::keys` 在调 `note_input` 的地方。先看「这次停下后记过没有」的原子量，记过就返回，不每一下都 `tcgetattr`
   - 主循环退出后、杀程序之前取 `end.state`；`finish_record` 之后 `Tap::close`，最多等 500 毫秒，刷一次盘
 - [ ] **Step 5: 跑，通过。** 再跑 `cargo test -p rapp-term` 全部。提交 `feat(term): 记下用户的输入和程序每次停下的那一屏`
