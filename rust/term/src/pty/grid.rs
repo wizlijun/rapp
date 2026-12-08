@@ -12,6 +12,8 @@ use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Processor};
 
 /// Rows of scrollback the emulator keeps.
 const HISTORY: usize = 10_000;
+/// The most rows of scrollback that [`Emu::plain`] goes back to the beginning of the line at the top of the screen.
+const MAX_ABOVE: usize = 200;
 
 /// What the program asked of the keyboard.
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
@@ -218,30 +220,58 @@ impl Emu {
     /// rows at its end.
     pub fn page(&self, lines: u32) -> Page {
         let g = self.term.grid();
-        let (cols, rows) = (g.columns(), g.screen_lines());
-        let cursor = &g.cursor;
-        let at = cursor.point;
-        // Behind the last cell when the line is full.
-        let from = if cursor.input_needs_wrap { cols } else { at.column.0 };
-        let above = lines.min(MAX_HISTORY).min(g.history_size() as u32) as i32;
-        let mut out = Vec::with_capacity(above as usize + rows);
-        let mut cut = String::new();
-        for r in -above..rows as i32 {
-            let (text, dim) = plain_row(g, Line(r), cols, if at.line == Line(r) { from } else { cols });
-            out.push(text);
-            cut.push_str(&dim);
-        }
-        while out.last().is_some_and(String::is_empty) {
+        let at = g.cursor.point;
+        let (rows, cut) = self.plain_rows(lines.min(MAX_HISTORY).min(g.history_size() as u32) as i32, at.line.0);
+        let mut out: Vec<&str> = rows.iter().map(|r| r.trim_end()).collect();
+        while out.last().is_some_and(|r| r.is_empty()) {
             out.pop();
         }
         Page {
-            cols: cols as u16,
-            rows: rows as u16,
+            cols: g.columns() as u16,
+            rows: g.screen_lines() as u16,
             cx: at.column.0 as u16,
             cy: at.line.0.max(0) as u16,
             text: out.join("\n"),
             cut,
         }
+    }
+
+    /// The rows of [`page(0)`](Emu::page), each with whether the next one goes on with its line. One that does keeps the blanks
+    /// at its end, so that joined rows are the text as it was written. A line that begins above the screen is there from its
+    /// beginning: its rest alone could be that of a secret.
+    pub fn plain(&self) -> Vec<(String, bool)> {
+        let g = self.term.grid();
+        let goes_on = |r: i32| g[Line(r)][Column(g.columns() - 1)].flags.contains(Flags::WRAPLINE);
+        let most = g.history_size().min(MAX_ABOVE) as i32;
+        let above = (1..=most).take_while(|&n| goes_on(-n)).count() as i32;
+        // A suggestion is left out to its end, for the same reason.
+        let (at, bottom) = (g.cursor.point.line.0, g.screen_lines() as i32 - 1);
+        let (mut rows, _) = self.plain_rows(above, (at..bottom).find(|&r| !goes_on(r)).unwrap_or(bottom));
+        while rows.last().is_some_and(|r| r.trim_end().is_empty()) {
+            rows.pop();
+        }
+        let last = rows.len() as i32 - above - 1;
+        let with = |(r, text): (i32, String)| match r < last && goes_on(r) {
+            true => (text, true),
+            false => (text.trim_end().to_string(), false),
+        };
+        (-above..).zip(rows).map(with).collect()
+    }
+
+    /// The screen's rows and `above` rows of scrollback before them as plain text, and the dim text that is not in it
+    /// ([`Page::cut`]): from the cursor to the end of the row `to`.
+    fn plain_rows(&self, above: i32, to: i32) -> (Vec<String>, String) {
+        let g = self.term.grid();
+        let (cols, cursor) = (g.columns(), &g.cursor);
+        let at = cursor.point.line.0;
+        let from = |r| match r {
+            // Behind the last cell when the line is full.
+            _ if r == at && !cursor.input_needs_wrap => cursor.point.column.0,
+            _ if r > at && r <= to => 0,
+            _ => cols,
+        };
+        let row = |r| plain_row(g, Line(r), cols, from(r));
+        (-above..g.screen_lines() as i32).map(row).unzip()
     }
 
     pub fn modes(&self) -> Modes {
@@ -424,7 +454,7 @@ fn is_dim(c: &Cell) -> bool {
     c.flags.contains(Flags::DIM) || matches!(c.fg, Color::Named(NamedColor::BrightBlack) | Color::Indexed(8))
 }
 
-/// One row as plain text without its trailing blanks, and the dim text from column `from` on, which is left out of it:
+/// One row as plain text with its trailing blanks, and the dim text from column `from` on, which is left out of it:
 /// blanks are in its place, so what is behind it keeps its column.
 fn plain_row(g: &alacritty_terminal::grid::Grid<Cell>, line: Line, cols: usize, from: usize) -> (String, String) {
     let row = &g[line];
@@ -446,7 +476,7 @@ fn plain_row(g: &alacritty_terminal::grid::Grid<Cell>, line: Line, cols: usize, 
         to.extend(c.zerowidth().into_iter().flatten());
         other.push(' ');
     }
-    (text.trim_end().to_string(), cut.trim().to_string())
+    (text, cut.trim().to_string())
 }
 
 #[cfg(test)]
@@ -820,6 +850,44 @@ mod tests {
         assert_eq!(page("中文😀e\u{301}x").text, "中文😀e\u{301}x");
         let p = page("中 \x1b[2m试试\x1b[22m|\x1b[4G");
         assert_eq!((p.text.as_str(), p.cut.as_str()), ("中     |", "试试"));
+    }
+
+    fn plain(cols: u16, rows: u16, bytes: &str) -> Vec<(String, bool)> {
+        let mut e = Emu::new(cols, rows);
+        e.feed(bytes.as_bytes());
+        e.plain()
+    }
+
+    fn rows(want: &[(&str, bool)]) -> Vec<(String, bool)> {
+        want.iter().map(|&(s, on)| (s.to_string(), on)).collect()
+    }
+
+    #[test]
+    fn plain_rows_are_those_of_a_page() {
+        let text = "\x1b[31mone\x1b[0m  \r\n\r\n  two\r\n❯ \x1b[2mTry \"x\"\x1b[22m\x1b[3G";
+        assert_eq!(plain(20, 8, text), rows(&[("one", false), ("", false), ("  two", false), ("❯", false)]));
+        assert_eq!(plain(20, 8, text).into_iter().map(|r| r.0).collect::<Vec<_>>().join("\n"), page(text).text);
+        assert!(plain(20, 8, "").is_empty());
+        // Nothing of the scrollback.
+        assert_eq!(plain(20, 2, "a\r\nb\r\nc"), rows(&[("b", false), ("c", false)]));
+    }
+
+    #[test]
+    fn plain_rows_say_which_go_on() {
+        assert_eq!(plain(4, 5, "abcdef\r\ngh"), rows(&[("abcd", true), ("ef", false), ("gh", false)]));
+        // The blank between two words is in the first row.
+        assert_eq!(plain(4, 5, "abc def"), rows(&[("abc ", true), ("def", false)]));
+        // No blank where a wide character did not fit.
+        assert_eq!(plain(4, 5, "abc中"), rows(&[("abc", true), ("中", false)]));
+        // What it went on to was erased.
+        assert_eq!(plain(4, 5, "abc def\r\x1b[2K"), rows(&[("abc", false)]));
+    }
+
+    #[test]
+    fn plain_rows_begin_where_the_top_line_does() {
+        assert_eq!(plain(4, 2, "one\r\nabcdefghij\r\nk"), rows(&[("abcd", true), ("efgh", true), ("ij", false), ("k", false)]));
+        // Not at any price.
+        assert_eq!(plain(4, 2, &"x".repeat(4000)).len(), 2 + MAX_ABOVE);
     }
 
     #[test]

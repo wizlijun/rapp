@@ -12,6 +12,7 @@ pub mod input_box;
 pub mod launch;
 pub mod launch_win;
 pub mod local;
+pub mod mask;
 pub mod saved;
 #[cfg(unix)]
 pub mod pr;

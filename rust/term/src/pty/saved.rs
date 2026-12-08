@@ -140,7 +140,7 @@ const SECRET_NAMES: [&str; 9] = ["key", "token", "secret", "password", "passwd",
 /// Programs whose `-p…` is a password.
 const PASSWORD_P: [&str; 5] = ["mysql", "mysqldump", "mysqladmin", "psql", "sshpass"];
 /// Word prefixes of well-known token formats.
-const SECRET_PREFIXES: [&str; 8] = ["sk-", "ghp_", "gho_", "github_pat_", "xox", "AKIA", "eyJ", "Bearer"];
+pub(super) const SECRET_PREFIXES: [&str; 8] = ["sk-", "ghp_", "gho_", "github_pat_", "xox", "AKIA", "eyJ", "Bearer"];
 
 /// Removes leading `NAME=value` words (values may be quoted or hold `\`-escaped blanks), also after a leading `env`.
 fn strip_assignments(line: &str) -> &str {
