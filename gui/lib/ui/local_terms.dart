@@ -7,8 +7,8 @@ import '../term/term_id.dart' show termDisplayName;
 import 'controls.dart' show RappButton;
 import 'fold_more.dart';
 import 'main_state.dart' show MainState;
+import 'card_lines.dart';
 import 'session_block.dart' show SessionCard;
-import 'term_status.dart' show programWord;
 import 'tokens.dart';
 import 'working_line.dart' show Strain, workingLineFor;
 
@@ -110,21 +110,24 @@ class LocalTerms extends StatelessWidget {
   }
 
   Widget _row(TermRow r, TextStyle? muted) {
-    final name = termDisplayName(r.shown, r.host);
     final ps = r.ps;
-    final second = ps == null ? '在运行' : programWord(ps);
-    final watching = r.attached > 0 ? '${r.attached} 个在看' : null;
+    final lines = cardLines(
+      title: termDisplayName(r.shown, r.host),
+      kind: CardKind.cli,
+      program: r.fg ?? ps?.app,
+      status: r.dead ? const CardPart('已退出') : (ps == null ? lampPart(MainState.localTermLamp(r)) : programPart(ps)),
+      where: termDisplayName(r.name, r.host),
+      others: [if (r.attached > 0) '${r.attached} 个在看'],
+      message: programMessage(ps),
+    );
     final front = onFront;
     return SessionCard(
       frameKey: Key('local-term-${r.id}'),
       lamp: MainState.localTermLamp(r),
-      title: name,
+      title: lines.title,
       titleWrap: true,
-      second: Text(second, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
-      spoken: ['终端 $name', second, ?watching].join('，'),
-      trailing: watching == null
-          ? null
-          : Padding(padding: const EdgeInsets.only(right: 8), child: Text(watching, style: muted)),
+      second: CardSecondLine(lines, style: muted),
+      spoken: lines.spoken,
       onTap: front == null ? null : () => front(r.id),
       working: workingLineFor(ps, up: !r.dead, strain: strain, now: now ?? DateTime.now()),
     );

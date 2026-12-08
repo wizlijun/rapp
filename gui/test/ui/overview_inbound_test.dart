@@ -77,9 +77,11 @@ void main() {
     final m = _Mon()..set([inbound(1, 'm1', 'com.apple.Safari', ago: 200), inbound(2, '1.2.3.4:5', 'term:pty:zsh', name: 'iPad')]);
     await show(tester, monitor: m);
     expect(inside('column-local', find.text('正在被接入 · 2')), findsOneWidget);
-    expect(inside('inbound-1', find.text('com.apple.Safari')), findsOneWidget);
+    expect(inside('inbound-1', find.text('Safari')), findsOneWidget);
     expect(inside('inbound-1', find.text('mini · 3 分钟')), findsOneWidget);
-    expect(inside('inbound-2', find.text('CLI · zsh')), findsOneWidget);
+    expect(inside('inbound-2', find.text('zsh')), findsOneWidget);
+    expect(inside('inbound-2', find.byKey(const Key('card-kind-cli'))), findsOneWidget);
+    expect(inside('inbound-1', find.byKey(const Key('card-kind-gui'))), findsOneWidget);
     expect(inside('inbound-2', find.text('iPad · 12 秒')), findsOneWidget);
     // The first one comes first, as the service lists them.
     expect(tester.getTopLeft(find.byKey(const Key('inbound-1'))).dy,
@@ -168,7 +170,7 @@ void main() {
         inside('inbound-kick-1', find.byType(InkWell)).evaluate().length,
         reason: 'the only ink on the card is the 断开 button');
     final sem = tester.getSemantics(inside('inbound-1', find.byType(Semantics)).first);
-    expect(sem.label, '正在被接入，a，mini', reason: 'app and who, no age: the label must not change every second');
+    expect(sem.label, '正在被接入，a，图形界面，mini', reason: 'app and who, no age: the label must not change every second');
     expect(sem.getSemanticsData().flagsCollection.isButton, isFalse);
   });
 
@@ -186,7 +188,7 @@ void main() {
       ]);
     await show(tester, monitor: m);
     expect(find.text('正在被接入 · 2'), findsOneWidget);
-    expect(inside('inbound-10', find.text('CLI · work')), findsOneWidget);
+    expect(inside('inbound-10', find.text('work')), findsOneWidget);
     expect(inside('inbound-10', find.text('mini · 12 秒')), findsOneWidget);
     expect(inside('inbound-11', find.text('iPad · 12 秒 · 传文件')), findsOneWidget);
     await tester.tap(find.byKey(const Key('inbound-kick-11')));

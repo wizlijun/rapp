@@ -8,6 +8,7 @@ import '../shares.dart';
 import '../state/service_switch.dart';
 import '../term/term_id.dart';
 import 'add_device_form.dart';
+import 'card_lines.dart';
 import 'controls.dart';
 import 'device_apps.dart';
 import 'inline_edit.dart';
@@ -739,8 +740,17 @@ class _TermRow extends StatelessWidget {
                           ),
                   ),
                 ]),
+                CardSecondLine(
+                  cardLines(
+                    title: name,
+                    kind: CardKind.cli,
+                    program: row.fg ?? row.ps?.app,
+                    status: row.ps != null && !row.dead ? programPart(row.ps!) : CardPart(status),
+                    message: programMessage(row.ps),
+                  ),
+                  style: TextStyle(color: t.muted),
+                ),
                 Text(row.command, maxLines: 1, overflow: TextOverflow.ellipsis, style: _mono(t)),
-                Text(status, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.muted)),
               ],
             ),
           ),

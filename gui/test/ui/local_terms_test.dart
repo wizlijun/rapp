@@ -25,7 +25,7 @@ void main() {
     expect(find.text('终端'), findsOneWidget);
     expect(find.text('zsh · ~/git/rapp'), findsOneWidget);
     expect(find.text('claude · rapp'), findsOneWidget);
-    expect(find.text('2 个在看'), findsOneWidget);
+    expect(find.text('活动 · 2 个在看'), findsOneWidget);
     expect(find.textContaining('个在看'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

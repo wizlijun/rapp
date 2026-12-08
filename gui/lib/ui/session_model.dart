@@ -49,11 +49,15 @@ class SessionEntry {
   /// A text terminal's program in front (claude, codex, zsh), from its live row; null when not known.
   final String? fg;
 
-  /// The line under the title starts with [termKindWord]: a text terminal whose title names its program instead.
-  bool get kindNoted => isTermApp(app) && fg != null && fg!.isNotEmpty;
+  /// A text terminal's program, for the line under its title (the title no longer names it); null when not known.
+  String? get program => isTermApp(app) && fg != null && fg!.isNotEmpty ? fg : null;
 
-  /// [line] under the title, with [termKindWord] in front when [kindNoted].
-  String noted(String line) => !kindNoted ? line : (line.isEmpty ? termKindWord : '$termKindWord · $line');
+  /// [line] under the title, with [program] in front when it is known and the title does not say it already.
+  String noted(String line) {
+    final p = program;
+    if (p == null || p == title) return line;
+    return line.isEmpty ? p : '$p · $line';
+  }
 
   /// A text terminal's program status, from its live row; null when it reports none, is gone, or its device is offline.
   final TermPs? ps;
@@ -82,8 +86,9 @@ class SessionEntry {
 
   String get key => '$id/$app';
 
-  /// What the session is called when it has no label: `<program> · <name>` for a text terminal ([termTitle]).
-  String get defaultTitle => isTermApp(app) ? termTitle(appName, fg: fg) : guiAppName(app, appName);
+  /// What the session is called when it has no label (card-lines spec §2): a text terminal's program title, else its
+  /// name ([appName]); an app's name. The program goes on the line under it, after the CLI / GUI glyph.
+  String get defaultTitle => isTermApp(app) ? appName : guiAppName(app, appName);
 
   /// What the session is called wherever it is listed: its label's title, else [defaultTitle].
   String get title => label?.title.isNotEmpty == true ? label!.title : defaultTitle;

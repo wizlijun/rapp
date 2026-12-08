@@ -91,7 +91,7 @@ void main() {
     expect(find.text('Safari'), findsWidgets);
     // By app the group title does not name the device, so the card's second line does; never the route.
     final card = find.byKey(const Key('session-111/Safari'));
-    expect(find.descendant(of: card, matching: find.text('mini · 活动')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('活动 · mini')), findsOneWidget);
     expect(find.textContaining('局域网'), findsNothing);
     await tester.tap(find.byKey(const Key('group-device')));
     await tester.pump();
@@ -102,7 +102,7 @@ void main() {
     await tester.pumpWidget(wrap(panel()));
     await open(tester, 1, 'Safari');
     final h = tester.ensureSemantics();
-    expect(find.bySemanticsLabel('Safari，活动'), findsOneWidget);
+    expect(find.bySemanticsLabel('Safari，图形界面，活动'), findsOneWidget);
     h.dispose();
   });
 
@@ -395,12 +395,12 @@ void main() {
       port.emit(const TrafficEvent(3, 100, 1));
       port.emit(const DisconnectedEvent(3, 'host says: Calculator quit'));
       await tester.pump();
-      expect(textIn('111/a', '48.0 KB/s'), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('session-111/a')), matching: find.textContaining('48.0 KB/s')), findsOneWidget);
       expect(textIn('111/b', '空闲'), findsOneWidget);
       expect(textIn('111/c', '已断开：远端关闭了 app'), findsOneWidget);
       expect(find.bySemanticsLabel(RegExp('已断开：远端关闭了 app')), findsOneWidget);
       // The state word is said once (M-4).
-      expect(find.bySemanticsLabel(RegExp(r'^B，空闲$')), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp(r'^B，图形界面，空闲$')), findsOneWidget);
     });
 
     testWidgets('a session another device opened says where it is in use, not 已断开', (tester) async {
@@ -933,12 +933,13 @@ void main() {
 
       final card = find.byKey(const Key('session-111/term:pty:a'));
       expect(card, findsOneWidget);
-      expect(find.descendant(of: card, matching: find.text('claude · ~/git/rapp')), findsOneWidget);
-      expect(find.descendant(of: card, matching: find.text('CLI · 等确认 · approve Bash: ls')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('~/git/rapp')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.textContaining('claude · 等确认')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.byTooltip('approve Bash: ls')), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('group-app')));
       await tester.pump();
-      expect(find.descendant(of: card, matching: find.text('CLI · mini · 等确认 · approve Bash: ls')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.textContaining(RegExp(r'^claude · 等确认 · .*mini$'))), findsOneWidget);
       expect(find.descendant(of: fav, matching: find.text('新建')), findsOneWidget);
     });
   });
