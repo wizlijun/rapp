@@ -3020,10 +3020,10 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [x] 2026-12-08（分支 `fix/needs-plain`）：负载和 AI 额度行只提醒，没有按钮、不再推荐别的设备；负载点 ✕ 就一直忽略。
 - [ ] **2027-03-03 前后：回顾提醒日志**，定保留策略、要不要同步到中心服务、怎么让助理据此降权（用户 2026-12-03：「一直保留着，等 3 个月后再决策」）。
 - 实机检查：
-  - [ ] 1. 负载告警点 ✕：计数减一，「已忽略 1」出现；重启 app 后仍在「已忽略」里
-  - [ ] 2. 同一台设备负载恢复正常一分钟后再告警，或从注意升到危险：都不再出现，在「已忽略」里点「恢复」才回来（2026-12-08 改，规格 §12）
+  - [ ] 1. 负载告警点 ✕：计数减一，「已忽略 1」出现；重启 app 后仍在「已忽略」里。2026-12-09 看 Mac 的提醒日志：本机内存 00:10 重启后仍是已忽略（`quiet: true`）。还差在界面上点一次 ✕ 看计数
+  - [ ] 2. 同一台设备负载恢复正常一分钟后再告警，或从注意升到危险：都不再出现，在「已忽略」里点「恢复」才回来（2026-12-08 改，规格 §12）。2026-12-09 看 Mac 的提醒日志：本机内存 12-08 22:01 忽略后又告警 6 次（都是注意），全是 `quiet: true`，没有弹提示。还差升到危险和点「恢复」
   - [ ] 3. 终端里的程序问了新问题：被忽略的那一行重新出现
-  - [ ] 4. Mac 上忽略，连着同一个中心服务的 iPhone 上也不见了；iPhone 上「恢复」，Mac 上回来
+  - [ ] 4. Mac 上忽略，连着同一个中心服务的 iPhone 上也不见了；iPhone 上「恢复」，Mac 上回来。2026-12-09：Mac 的 `needs-quiet.json` 里有 3 条一直忽略的负载，Mac 的日志里没有点忽略的记录，应是从别的设备同步来的。还差照这一条两头各点一次
   - [ ] 5. 手机首页资源卡「知道了」后重开 app 仍不出现
   - [ ] 6. 数据目录 `devices/<本机id>/needs-log/` 里有当天的 jsonl，打开、点按钮、忽略都有记录
 
@@ -3309,7 +3309,13 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - 2026-12-08 Duo 上用 0.15.149、0.15.150 试过：GitHub 约 50 KB/s，锁屏后停住，没下完；所以改了下载地址
 - [ ] 下载中断网，再点「重试」，从断点接着下（Mac 退出 app 后从头下）
 - [ ] 时区在中国大陆、开着代理：下载地址带 `?cn=1`，转到 ModelScope（网站部署后先用 curl 看，再在 app 里试）
-- [ ] Windows：下载地址也带 `?cn=1`（`rust/speech-linux/src/win/plan.rs` 的 `url_for_attempt`，时区 `China Standard Time`），在 Windows 机器上改、过门禁
+- [ ] Windows（用户 2026-12-09 定：Windows 机器对齐时处理）：下载地址也带 `?cn=1`。代码在 `origin/feat/windows-model-source`，在 Mac 上写的，过了 windows-msvc 的 clippy 和 `plan.rs` 的测试；要在 Windows 上过 `scripts/check-windows.ps1`、实际下一次，再合并。`China Standard Time` 分不开大陆和香港，香港也会带
+- [x] 解压少占内存（feat/xasr-unpack-memory）：Mac 上峰值 838 → 683 MB，30 段录音识别结果不变
+- [ ] 内存小的 iPhone（如 12 mini）下载、解压不被系统关掉：没在真机上试过
+- 安卓模拟器（Android 16 手机，没有系统识别，2026-12-09）：
+  - [x] 只有蜂窝时点「下载」，提示「只在 Wi-Fi 下下载」
+  - [x] 下载中断网，提示「网络不通」，断点文件留着
+  - [ ] 点「重试」从断点接着下、解压、按住说话能认：没看到结果，模拟器因为降负载停了
 - iPhone 后台下载（feat/model-download，`2026-12-08-rapp-resource-links-design.md`）：
   - [x] 模拟器：强行结束后重开接着下；切到后台 9 分钟从 7 MB 到 59 MB；app 不在时下完，再打开自动解压、加载；解压时内存峰值约 906 MB
   - [x] Mac：同一份代码单独跑过完整下载，和「下完没解压」接着解压
@@ -3411,3 +3417,23 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
   - 终端里的第一个程序，起来不到 1 秒就被强杀，shell 又没有钩子：状态会留着，直到后来跑过别的程序
   - 按 Ctrl-Z 挂起的程序要是报过恢复命令，恢复终端时先填它的，不填前台那个程序的原命令
 - 留给以后：主控台显示子 agent 和「能接回原会话」；`rapp term restore --list` 的表里标出能接回的
+
+## 控制 Ghostty 被直接拒绝、不弹授权框（分支 `fix/app-apple-events`，2026-12-09）
+
+用户：「现在非系统tty都会报权限错误」「这一问题，让创建文本终端不可继续」。原因：11-28 只给 rapp-service、rapp-term 签了 `com.apple.security.automation.apple-events`，但授权记在 app（`com.rapphub.rapp`）名下，macOS 也查主程序 `rapp`，它没有，于是不弹框直接拒（tccd：`AccessRequestIndirect: Policy disallows prompt for com.rapphub.rapp`）。没弹过框，系统设置的「自动化」里也就没有 Ghostty 可开。对照：两个只差主程序这一条的 hardened 测试包，没有的 14 ms 回 -1743，有的弹框。和账户在后台无关（后台账户里测试程序照样弹框）。
+
+- [x] `Release.entitlements` 加上这一条；`package-macos.sh` 签完后从成品里读回 rapp、rapp-service、rapp-term 三个，缺一个就停；`test-package.sh` 通过
+- [ ] 1 装上正式包，终端 app 选 Ghostty，从另一台设备新建：被控 Mac 上弹出「“rApp”想要控制“Ghostty”」，点「允许」后再新建，开在 Ghostty 里
+- [ ] 2 原来允许过的「终端」不用重新授权
+- 2026-12-08 23:54 那次「终端」失败是另一个原因：已授权，机器太忙，`osascript` 10 秒没跑完。见下一节
+
+## 打不开 Ghostty 时不卡死（分支 `fix/term-fallback`，2026-12-09）
+
+- Ghostty 被拒：改用 `open -a Terminal` 开窗口（不要授权），回话带 `instead_of`，界面说明原因和去哪里打开。`rapp term open`（不抢前台）只在「终端」已授权时改用它，否则照旧报错
+- 脚本超时但授权都在：说「太忙，等一会再新建」，不再叫用户去授权
+- [x] 实测：账户在后台、屏幕停在登录窗口时，`open -a Terminal x.command` 2 秒开出来
+- [x] clippy（workspace）、`flutter analyze`、rapp-term 单测 577 条、相关的 6 个界面测试文件
+- [x] `cargo test --workspace`：只有 `bare_id_prefers_lan`、`forcing_moves_new_requests_off_the_lan` 失败（这台 Mac 的代理造成，`main` 上也失败）；`flutter test` 6212 条全过
+- [ ] 实机 1 在「自动化」里关掉 rApp 下面的 Ghostty，新建：开在「终端」里，提示说明原因
+- [ ] 实机 2 打开以后再新建：开在 Ghostty 里，没有这条提示
+- 没做：「恢复」改开在「终端」里时没有说明

@@ -910,6 +910,9 @@ mod tests {
             (launch::GHOSTTY_NO_ANSWER, asking),
             (&dialog, "这台电脑上弹出了系统的询问，请去看一下"),
             (launch::GHOSTTY_DENIED, "系统不让 rApp 控制终端，请在“系统设置 › 隐私与安全性 › 自动化”里允许"),
+            // Allowed, only slow: nothing for the user to click.
+            (launch::TERMINAL_SLOW, "终端窗口没有开出来，1 分钟后再试"),
+            (launch::GHOSTTY_SLOW, "终端窗口没有开出来，1 分钟后再试"),
             (rapp_term::config::OFF, "文字终端没有打开"),
             ("/h: anything else", "终端窗口没有开出来，1 分钟后再试"),
         ] {

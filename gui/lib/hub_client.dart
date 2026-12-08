@@ -742,11 +742,14 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// Opens a text terminal window on device [id] running [shell] (the device's default when null, and an old device
   /// is sent none) in terminal app [app]; answers the new term id. [from]: the terminal it is opened beside (its
   /// directory and shell, its window); an old device ignores it. [labelFrom]: a terminal that is gone, whose label
-  /// the new one takes over.
-  Future<String> openTerm(String id, {String? shell, required String app, String? from, String? labelFrom}) async {
+  /// the new one takes over. [onInstead] is told [app] when the terminal came up in Terminal, as macOS there refuses
+  /// rApp control of [app].
+  Future<String> openTerm(String id,
+      {String? shell, required String app, String? from, String? labelFrom, void Function(String app)? onInstead}) async {
     final m = await _request(
         {'cmd': 'open_term', 'id': id, 'shell': ?shell, 'app': app, 'from': ?from, 'label_from': ?labelFrom},
         'term_created');
+    if (m['instead_of'] case final String refused) onInstead?.call(refused);
     return '${m['term']}';
   }
 

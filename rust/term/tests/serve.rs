@@ -514,6 +514,17 @@ async fn open_refuses_an_unknown_app() {
 /// A Ghostty window is opened through the test launcher as `<launcher> Ghostty <file>`, as any other app.
 #[tokio::test]
 async fn open_in_ghostty_goes_through_the_launcher() {
+    open_ghostty("ghostty", None).await;
+}
+
+/// Its window is in Terminal (macOS refuses rApp control of Ghostty): the answer says so.
+#[tokio::test]
+async fn open_in_ghostty_that_came_up_in_terminal_says_so() {
+    open_ghostty("Apple_Terminal", Some("Ghostty")).await;
+}
+
+/// Opens a terminal in Ghostty whose window has `program` as its `TERM_PROGRAM`.
+async fn open_ghostty(program: &str, instead_of: Option<&str>) {
     let dir = short_dir();
     let script = dir.path().join("launch.sh");
     let args = dir.path().join("args.txt");
@@ -522,14 +533,19 @@ async fn open_in_ghostty_goes_through_the_launcher() {
     } else {
         "sleep 20 | script -q /dev/null sh \"$2\" >/dev/null 2>&1 &\n"
     };
-    std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$#\" \"$@\" > '{}'\n{run}", args.display())).unwrap();
+    let head = format!("#!/bin/sh\nexport TERM_PROGRAM={program}\n");
+    std::fs::write(&script, format!("{head}printf '%s\\n' \"$#\" \"$@\" > '{}'\n{run}", args.display())).unwrap();
     std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     let w = Worker::start_with(dir, None, None, Some(&script)).await;
     let path = default_shell(&w).await;
     let file_name = path.rsplit('/').next().unwrap().to_string();
     let r = w.ask(json!({"op":"open","shell":path,"app":"Ghostty"})).await;
     let st = pty::wait_status(&w.pty_dir(), &file_name).await;
-    assert_eq!(r, [json!({"id": format!("term:pty:{}", st.key.clone().unwrap())})]);
+    let mut want = json!({"id": format!("term:pty:{}", st.key.clone().unwrap())});
+    if let Some(app) = instead_of {
+        want["instead_of"] = json!(app);
+    }
+    assert_eq!(r, [want]);
     let got = std::fs::read_to_string(&args).unwrap();
     let got: Vec<&str> = got.lines().collect();
     assert_eq!(got.len(), 3, "{got:?}");

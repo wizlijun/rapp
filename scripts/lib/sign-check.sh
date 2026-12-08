@@ -29,12 +29,18 @@ pick_identity() {
 }
 
 # apple_events_entitlements <program> <repo root>: the entitlements file that lets <program> send Apple Events under
-# the hardened runtime, or nothing. rapp-term sends them (Terminal tabs) and rapp-service starts it, so macOS checks
-# the entitlement on rapp-service; without it macOS refuses at once, and no prompt ever shows.
+# the hardened runtime, or nothing. rapp-term sends them and rapp-service starts it. The app's main program needs it as
+# well (gui/macos/Runner/Release.entitlements): the prompt is in the app's name, and without the entitlement there macOS
+# refuses at once, and no prompt ever shows.
 apple_events_entitlements() {
     case $1 in
     rapp-service | rapp-term) echo "$2/scripts/apple-events.entitlements" ;;
     esac
+}
+
+# grants_apple_events <codesign -d --entitlements - --xml output>: true when the signed program may send Apple Events.
+grants_apple_events() {
+    [ "$(printf '%s' "${1-}" | plutil -extract 'com\.apple\.security\.automation\.apple-events' raw -o - - 2>/dev/null)" = true ]
 }
 
 # runtime_flags <kind>: hardened runtime + timestamp only for Developer ID.
