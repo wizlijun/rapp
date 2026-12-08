@@ -10,6 +10,7 @@ pub mod far;
 
 use crate::ipc::{device_or_id, Device};
 use crate::state::State;
+use crate::term::Within;
 use rapp_net::line::err;
 use rapp_net::log::Lvl;
 use rapp_term::by::{Caller, Far};
@@ -180,7 +181,7 @@ pub async fn handle(state: &Arc<State>, cmd: &Value, left: impl Future<Output = 
         Ok((verb, request(verb, args, id.as_deref().unwrap_or_default(), caller.as_ref(), None)?))
     });
     let mut v = match asked {
-        Ok((verb, req)) => crate::term::local_watched(state, &req, verb.wait(), left, verb.silent()).await,
+        Ok((verb, req)) => crate::term::local_watched(state, &req, Within::Up(verb.wait()), left, verb.silent()).await,
         Err(e) => err(e),
     };
     if let (Some(op), Some(id)) = (traced, &id) {

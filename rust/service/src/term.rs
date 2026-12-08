@@ -13,6 +13,7 @@ use rapp_net::log::Lvl;
 use rapp_net::msg::Op;
 use rapp_net::quic::{splice_metered, Meter};
 use rapp_term::config::{TermConfig, INVALID, OFF};
+use rapp_term::serve::commands::code;
 use serde_json::{json, Value};
 use std::future::Future;
 use std::path::PathBuf;
@@ -93,13 +94,23 @@ pub(crate) async fn local(state: &Arc<State>, req: &Value, wait: Duration) -> Va
     whole_answer(ask_for(state, req, wait).await)
 }
 
+/// How long serve has to answer.
+#[derive(Clone, Copy)]
+pub(crate) enum Within {
+    /// Once it is up.
+    Up(Duration),
+    /// With its start, and the wait for its turn to start.
+    All(Duration),
+}
+
 /// [`local`] for an asker that may leave. When `left` completes before serve has the request, it never gets it. When it does
 /// later, serve sees the request closed, and what that stops is up to serve; its answer is waited for all the same. A
-/// request it took and did not answer, for whatever reason, is the error `silent`.
+/// request it took and did not answer, for whatever reason, is the error `silent`; one it did not have by the end of
+/// `Within::All`, which it never gets, is `busy`.
 pub(crate) async fn local_watched(
     state: &Arc<State>,
     req: &Value,
-    wait: Duration,
+    within: Within,
     left: impl Future<Output = ()>,
     silent: &str,
 ) -> Value {
@@ -107,16 +118,27 @@ pub(crate) async fn local_watched(
         return err(&e);
     }
     tokio::pin!(left);
+    let began = tokio::time::Instant::now();
+    let late = async {
+        match within {
+            Within::Up(_) => std::future::pending::<()>().await,
+            Within::All(wait) => tokio::time::sleep_until(began + wait).await,
+        }
+    };
     // Given up halfway, serve has no whole request, and takes none that is not.
     let asking = async {
         let (port, token, counted) = start(state).await?;
-        let end = tokio::time::Instant::now() + wait;
+        let end = match within {
+            Within::Up(wait) => tokio::time::Instant::now() + wait,
+            Within::All(wait) => began + wait,
+        };
         let w = tokio::time::timeout_at(end, connect(port, &token, req)).await.context("the terminal worker did not answer")??;
         Ok((w, end, counted))
     };
     let asked = tokio::select! {
         biased;
         () = &mut left => Err(anyhow!("the asker left before this was asked")),
+        () = late => return err(code::BUSY),
         r = asking => r,
     };
     let (mut w, end, _counted) = match asked {

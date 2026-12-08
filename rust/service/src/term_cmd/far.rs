@@ -9,7 +9,8 @@ use crate::peer::log_request;
 use crate::pipe::PipeErr;
 use crate::res::serve::taken;
 use crate::state::{Peer, State};
-use crate::term::finish;
+use crate::term::{finish, Within};
+use rapp_conn::dial::reply_wait;
 use rapp_conn::Pipe;
 use rapp_net::line::{err, ok, read_json, write_json, MAX_LINE};
 use rapp_net::msg::{FarCaller, Op};
@@ -35,6 +36,9 @@ const LOOK_WAIT: Duration = Duration::from_secs(10);
 const PING_WAIT: Duration = Duration::from_secs(33);
 /// How long the other device has to take a reply: it waits no longer for one that can be long.
 const TAKE_WAIT: Duration = Duration::from_secs(25);
+/// How long before the asking device gives up (`reply_wait`) it has an answer, if only that there is none: giving up, it
+/// closes the connection with all that goes over it.
+const SPARE: Duration = Duration::from_secs(4);
 
 const BAD_REPLY: &str = "bad reply";
 const LEFT: &str = "the asker left before this was asked";
@@ -192,9 +196,15 @@ async fn closed(s: &mut (impl AsyncRead + Unpin)) {
     let _ = tokio::io::copy(s, &mut tokio::io::sink()).await;
 }
 
+/// How long this device may take for `op` from another, the start of its rapp-term included.
+fn time_here(op: &Op) -> Duration {
+    reply_wait(op).saturating_sub(SPARE)
+}
+
 /// `term_cmd` from another device, behind the gate of the terminal requests. The access record has the command and what came
 /// of it, and nothing of a list, a lookup or a read that went well.
 pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyhow::Result<()> {
+    let within = Within::All(time_here(&op));
     let Op::TermCmd { cmd, caller, args } = op else { return finish(&mut s, &err("unknown op")).await };
     // One of a newer version.
     let Some(verb) = VERBS.iter().find(|v| v.word == cmd) else { return finish(&mut s, &err("unknown op")).await };
@@ -222,7 +232,7 @@ pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyh
                     closed(&mut s).await;
                     gone = true;
                 };
-                crate::term::local_watched(state, &req, verb.wait(), left, verb.silent()).await
+                crate::term::local_watched(state, &req, within, left, verb.silent()).await
             }
             Err(e) => err(e),
         },
@@ -884,13 +894,66 @@ mod tests {
         assert_eq!(b.results(), [("open".into(), json!(CHILD), "failed".into())]);
     }
 
+    /// `(error, after how many seconds)` of the reply of `b` to `word`, when its serve gives no answer: it is not up, or has the
+    /// request.
+    async fn unanswered(b: &mut Dev, word: &str, up: bool) -> (Value, u64) {
+        let (state, verb) = (b.svc.state.clone(), VERBS.iter().find(|v| v.word == word).unwrap());
+        let starting = if up { None } else { Some(crate::workers::hold_starts(&state).await) };
+        let (near, mut far) = tokio::io::duplex(1000);
+        let op = serde_json::from_value(json!({"op": "term_cmd", "cmd": word, "args": {"term": "w"}})).unwrap();
+        let began = tokio::time::Instant::now();
+        let served = tokio::spawn({
+            let state = state.clone();
+            async move { serve(&state, Box::new(near), &peer(Some(ID)), op).await }
+        });
+        if up {
+            while b.next().await["op"] != verb.op {}
+        } else {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        // From here on the clock jumps to the next thing that waits for it.
+        tokio::time::pause();
+        let r = read_json(&mut far).await.unwrap();
+        let secs = began.elapsed().as_secs();
+        tokio::time::resume();
+        drop(far);
+        served.await.unwrap().unwrap();
+        drop(starting);
+        if up {
+            while b.next().await != "left" {}
+        } else {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert!(all(&mut b.asked).iter().all(|v| v["op"] != verb.op), "{word}: serve was asked after all");
+        }
+        (r["error"].clone(), secs)
+    }
+
+    /// The asking device gives up after 100 s and 25 s.
+    #[tokio::test]
+    async fn the_answer_is_there_before_the_asking_device_gives_up() {
+        let mut b = dev_as(OTHER, "Mac-B", |_| None).await;
+        for (word, secs, silent) in [("open", 96, code::UNSURE), ("send", 21, code::UNSURE), ("end", 21, code::UNSURE), ("read", 21, code::BUSY)] {
+            assert_eq!(unanswered(&mut b, word, false).await, (json!(code::BUSY), secs), "{word}");
+            assert_eq!(unanswered(&mut b, word, true).await, (json!(silent), secs), "{word}");
+        }
+        let line = |op: &str, result: &str| (op.to_string(), Value::Null, result.to_string());
+        let both = |op| [line(op, code::BUSY), line(op, code::UNSURE)];
+        assert_eq!(b.results(), [both("open"), both("end")].concat());
+    }
+
     /// The first try always has its whole time, and the answer is there before the CLI gives up.
     #[test]
     fn the_times_fit_into_each_other() {
         for (word, all, cli) in [("open", OPEN_ALL, 150), ("send", ALL, 75), ("end", ALL, 75)] {
             let op = Op::TermCmd { cmd: word.into(), caller: None, args: json!({}) };
-            let first = LOOK_WAIT + PING_WAIT + rapp_conn::dial::reply_wait(&op);
+            let first = LOOK_WAIT + PING_WAIT + reply_wait(&op);
             assert!(first < all && all < Duration::from_secs(cli), "{word}: {first:?}");
+        }
+        // On the other device: serve, once it is up, has no less than for a command typed there, and the answer has time to come.
+        for verb in &VERBS {
+            let op = Op::TermCmd { cmd: verb.word.into(), caller: None, args: json!({}) };
+            let there = time_here(&op);
+            assert!(verb.wait() < there && there + Duration::from_secs(3) < reply_wait(&op), "{}: {there:?}", verb.word);
         }
         assert!(PING_WAIT > rapp_conn::dial::REPLY_WAIT + Duration::from_secs(10));
     }

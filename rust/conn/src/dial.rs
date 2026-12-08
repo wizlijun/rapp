@@ -42,7 +42,8 @@ pub const REPLY_WAIT: Duration = Duration::from_secs(20);
 pub const RES_LIST_LINE: usize = 4 << 20;
 /// Longest reply to `term_cmd`: a screen with its history.
 pub const TERM_CMD_LINE: usize = 8 << 20;
-/// How long the reply to `term_cmd` may take: an `open` waits for the window, up to 90 s on the other device.
+/// How long the reply to `term_cmd` may take: an `open` waits for the window. The other device
+/// answers 4 s sooner, whatever comes of it.
 const TERM_OPEN_WAIT: Duration = Duration::from_secs(100);
 const TERM_CMD_WAIT: Duration = Duration::from_secs(25);
 /// At most this many LAN addresses are tried, from each list.
