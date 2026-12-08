@@ -568,7 +568,8 @@ class ComposerModel extends ChangeNotifier {
 
   /// Clipboard/file-picker results belong to the draft even across a window handoff.
   /// Preserve request order and let the handoff wait until they are reflected in the editor.
-  Future<void> applyPending(Future<PasteResult> result) {
+  /// [open] as [apply] has it.
+  Future<void> applyPending(Future<PasteResult> result, {bool open = false}) {
     final previous = _inserting;
     return _bring(() async {
       if (previous != null) await previous.catchError((Object _) {});
@@ -576,7 +577,7 @@ class ComposerModel extends ChangeNotifier {
       // Text of the last editor still on its way into the draft, or from there into the next one, goes first.
       await _detaching?.catchError((Object _) {});
       await _attached?.catchError((Object _) {});
-      apply(r);
+      apply(r, open: open);
     }());
   }
 
@@ -1265,9 +1266,10 @@ class ComposerModel extends ChangeNotifier {
 
   /// A paste, attach or insert result at the caret: its text, then its blocks as chips; a status shown.
   /// Once the session is gone (an answer can come after) it goes to the one that went on with the blocks, if any.
-  void apply(PasteResult r) {
+  /// [open]: the panel opens for it, unless there is nothing in it (a pick that was cancelled).
+  void apply(PasteResult r, {bool open = false}) {
     if (_disposed) {
-      _heir?.apply(r);
+      _heir?.apply(r, open: open);
       return;
     }
     // Pasted text never carries a held block's mark: it would stand for that block a second time.
@@ -1279,6 +1281,7 @@ class ComposerModel extends ChangeNotifier {
     if (s.isNotEmpty) insert(s.toString());
     final status = r.status;
     if (status != null) _show(status, const Duration(seconds: 5));
+    if (open && (s.isNotEmpty || status != null)) this.open = true;
     notifyListeners();
   }
 

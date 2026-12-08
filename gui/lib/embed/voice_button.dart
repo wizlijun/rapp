@@ -80,21 +80,26 @@ Future<void> openVoiceSettings(
 
 bool get _touch => touchPlatform(defaultTargetPlatform);
 
+/// What is said waits in [c], the writing panel of [port]'s session: it holds attachments, or is still getting one.
+bool voiceWaits(SessionPort port, ComposerModel c) => c.holdsAttachments || (port is TermSessionPort && c.bringing);
+
 /// Sends [text] the way the writing panel does (spec §5.2). Returns the hint to show, or null when it went.
 /// A blocked or busy session keeps the text at the end of the draft instead; the panel stays as it is. A terminal whose
 /// panel holds attachments, or is still getting one, keeps it there too, and the panel opens: they go together
 /// (session-resources spec §15).
+/// [ownSend] false: not to the key's own destination ([MainState.voiceSends]), which is asking.
 String? sendVoice({
   required MainState state,
   required RemoteSession session,
   required SessionPort port,
   required String text,
   VoiceOrigin voice = const VoiceOrigin(),
+  bool ownSend = true,
 }) {
   final t = text.trim();
   if (t.isEmpty) return voiceBlank;
   // A key with its own destination (a phone card's reply path) takes the words as they are.
-  final own = state.voiceSends[session.sid];
+  final own = ownSend ? state.voiceSends[session.sid] : null;
   if (own != null) return own(t, voice);
   final c = session.composer;
   String keep(String hint) {
@@ -107,7 +112,7 @@ String? sendVoice({
 
   if (state.isDetaching(session.sid) || state.sendBlocked(session.sid)) return keep(voiceBlocked);
   if (c.busy) return keep(voiceBusy);
-  if (c.holdsAttachments || (port is TermSessionPort && c.bringing)) {
+  if (voiceWaits(port, c)) {
     c.open = true;
     return keep(voiceWithAttachments);
   }
@@ -580,15 +585,16 @@ Widget voiceButton(VoiceHold hold) => voiceHoldArea(
 );
 
 /// The pointer handling of a voice button, around [child]: a press starts [hold], a slide moves its pick, a release
-/// or a cancel ends it. Points are taken in the stage's coordinates; the button's own centre is the thumb.
-Widget voiceHoldArea(VoiceHold hold, {required Widget child}) => Builder(
+/// or a cancel ends it. Points are taken in the stage's coordinates; the button's own centre is the thumb, or that of
+/// [around]'s box (the row the button shares, so the ring is the same whatever stands beside it).
+Widget voiceHoldArea(VoiceHold hold, {BuildContext? around, required Widget child}) => Builder(
   builder: (context) {
     RenderBox? stage() => hold.stageKey.currentContext?.findRenderObject() as RenderBox?;
     return Listener(
       onPointerDown: (e) {
         if (hold._pointer != null) return;
         final s = stage();
-        final me = context.findRenderObject() as RenderBox?;
+        final me = (around ?? context).findRenderObject() as RenderBox?;
         if (s == null || me == null || !s.hasSize) return;
         hold._pointer = e.pointer;
         final thumb = s.globalToLocal(me.localToGlobal(me.size.center(Offset.zero)));

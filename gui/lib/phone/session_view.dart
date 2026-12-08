@@ -7,8 +7,9 @@
 /// Phone fit-and-voice (2026-12-04): the session takes the whole screen (no 480 cap, 7a); the status bar and home
 /// indicator hide while it is up ([onImmersive], 7c); 返回 and the other controls float in the top corners. A picture
 /// opens filled ([Picture.fill], 7b), the raw terminal fills the width ([TermStage.widthFit], 7d). No 快捷区 (8a): 按住说话
-/// at the bottom, a small ⌨ in the corner for the text area, Esc, ⌃C and the commands under 「⋯」 (8b). The reading view
-/// and the raw terminal keep their newest line above what covers the bottom (8c, 8d).
+/// at the bottom (in a terminal with ＋ for attachments on its left), a small ⌨ in the corner for the text area, Esc, ⌃C
+/// and the commands under 「⋯」 (8b). The reading view and the raw terminal keep their newest line above what covers the
+/// bottom (8c, 8d).
 library;
 
 import 'dart:async';
@@ -25,6 +26,7 @@ import '../embed/session_port.dart';
 import '../embed/panel_place.dart' show panelPlaceOf;
 import '../embed/stage_buttons.dart' show stageButtonSize;
 import '../embed/voice_button.dart';
+import '../term/attach_source.dart';
 import '../term/open_file.dart';
 import '../term/term_stage.dart';
 import '../ui/disconnected_stage.dart';
@@ -36,6 +38,7 @@ import '../ui/password_prompt.dart' show enterPasswordFor;
 import '../ui/stage.dart' show PixelSnap, keyboardLift, stageOverlays;
 import '../ui/tokens.dart';
 import '../term/term_model.dart';
+import 'attach_sheet.dart';
 import 'card_kit.dart';
 import 'home_model.dart';
 import 'home_screen.dart' show phoneHomeModel;
@@ -382,6 +385,16 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
     rs.composer.open = true;
   }
 
+  /// ＋: attachments for the terminal's writing panel, which opens with them (session-resources spec §15).
+  Future<void> _attach(RemoteSession rs, List<AttachKind> kinds) async {
+    final key = _s.currentKey;
+    final kind = await showAttachSheet(context, kinds: kinds, tooOld: _s.tooOldForFiles(rs));
+    // A reconnect may have put a new session in its place while the sheet was up.
+    final now = _s.currentRemote, port = _s.termPort;
+    if (kind == null || !mounted || now == null || port == null || _s.currentKey != key) return;
+    await now.composer.applyPending(port.composerAttachKind(now.sid, kind), open: true);
+  }
+
   /// What stands over the dock: the pinned card, the outcome line, the reply bar. [bottom] is where the stack of the
   /// Pad would stand (8 above the dock, or above the keyboard).
   Widget _stack(BuildContext context, RemoteSession rs, VoiceHold? hold, double bottom, bool reading, bool isTerm) {
@@ -393,28 +406,85 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
     final barId = 'bar\n$key';
     final replies = _nav.replies;
     final open = rs.composer.open;
-    // 按住说话 alone (8b): typing is the ⌨ in the top corner.
-    Widget bar(VoiceHold? h) => PhoneReplyBar(hold: h, label: isTerm ? replyBarVoiceLabel : replyBarPictureLabel);
-    final Widget barWidget;
-    if (target != null && _s.voice != null) {
-      barWidget = PhoneVoice(
+    final kinds = isTerm && rs.composerAllowed ? _s.termPort!.attachKinds(rs.sid) : const <AttachKind>[];
+    final t = RappTokens.of(context);
+    final style = Theme.of(context).textTheme.bodyMedium!;
+    final outcome = ListenableBuilder(
+      listenable: replies,
+      builder: (context, _) {
+        // With a card pinned its own words are on it; the bar's refusal shows here either way.
+        final o = replies.outcomeOf(barId) ?? (pinned == null ? replies.outcomeOf(itemId) : null);
+        if (o == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(o.word, style: style.copyWith(color: t.muted)),
+              ),
+              if (o.failed) ...[
+                const SizedBox(width: 12),
+                PhoneButton(label: '进去看', tall: true, onPressed: () => setState(() => _raw = true)),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+    // 按住说话, in a terminal with ＋ (8b): typing is the ⌨ in the top corner. The outcome line and the hold's hint stand
+    // over it: so the bar does not move, and no keyboard covers them. They give way where there is no room.
+    Widget bar(VoiceHold? h, bool plus) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Flexible(
+              child: SingleChildScrollView(
+                reverse: true,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  outcome,
+                  if (h != null)
+                    ListenableBuilder(
+                      listenable: h,
+                      builder: (context, _) => h.hint == null || h.active
+                          ? const SizedBox.shrink()
+                          : Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: voiceHint(h, maxWidth: double.infinity),
+                            ),
+                    ),
+                ]),
+              ),
+            ),
+            PhoneReplyBar(
+              hold: h,
+              label: isTerm ? replyBarVoiceLabel : replyBarPictureLabel,
+              onAttach: plus && kinds.isNotEmpty ? () => unawaited(_attach(rs, kinds)) : null,
+            ),
+          ],
+        );
+    Widget barWidget(bool plus) {
+      if (target == null || _s.voice == null) return bar(hold, plus);
+      return PhoneVoice(
         key: ValueKey(('reply-voice', rs.sid)),
         state: _s,
         key2: rs.sid,
         // The composer layer draws this key's tidy card already.
         ownTidyCard: false,
+        ownHint: false,
         send: (text, voice) {
+          final port = _s.portOf(rs.sid);
+          // Attachments wait in the panel: the words go there as the session's own voice has it, not out as a reply.
+          if (port != null && voiceWaits(port, rs.composer)) {
+            return sendVoice(state: _s, session: rs, port: port, text: text, voice: voice, ownSend: false);
+          }
           unawaited(replies.sayFromBar(barId, itemId, target, text));
           return null;
         },
         edit: (text) => _toDraft(rs, text),
-        builder: (context, h) => bar(h),
+        builder: (context, h) => bar(h, plus),
       );
-    } else {
-      barWidget = bar(hold);
     }
-    final t = RappTokens.of(context);
-    final style = Theme.of(context).textTheme.bodyMedium!;
+
     return Align(
       alignment: Alignment.bottomCenter,
       child: ConstrainedBox(
@@ -447,28 +517,6 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
                           ),
                   ),
                 ),
-              ListenableBuilder(
-                listenable: replies,
-                builder: (context, _) {
-                  // With a card pinned its own words are on it; the bar's refusal shows here either way.
-                  final o = replies.outcomeOf(barId) ?? (pinned == null ? replies.outcomeOf(itemId) : null);
-                  if (o == null) return const SizedBox.shrink();
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(o.word, style: style.copyWith(color: t.muted)),
-                        ),
-                        if (o.failed) ...[
-                          const SizedBox(width: 12),
-                          PhoneButton(label: '进去看', tall: true, onPressed: () => setState(() => _raw = true)),
-                        ],
-                      ],
-                    ),
-                  );
-                },
-              ),
               // A picture's zoom goes back by a double tap (7b); a raw terminal's keeps 还原.
               if (!reading && isTerm && rs.currentZoomed) ...[
                 Align(
@@ -483,14 +531,11 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
                 ),
                 const SizedBox(height: 12),
               ],
-              barWidget,
-              if (hold != null && target == null)
-                ListenableBuilder(
-                  listenable: hold,
-                  builder: (context, _) => hold.hint == null
-                      ? const SizedBox.shrink()
-                      : Padding(padding: const EdgeInsets.only(top: 8), child: voiceHint(hold)),
-                ),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: math.max(phonePrimaryTap, box.maxHeight - 8 - lift)),
+                // Up under the floating 返回 (a long text on a small phone) there is no ＋: the panel has its own.
+                child: barWidget(box.maxHeight - lift - phonePrimaryTap >= phoneTap),
+              ),
             ],
           );
             // Its height is how far up it reaches: the reading view and the raw terminal keep clear of it (8c, 8d).

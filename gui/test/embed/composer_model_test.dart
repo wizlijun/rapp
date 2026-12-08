@@ -783,6 +783,34 @@ void main() {
       expect(dropped, isEmpty);
     });
 
+    test('a pick that opens the panel: with something in it or to say, not when it was cancelled', () async {
+      m.open = false;
+      await m.applyPending(Future.value(const PasteResult()), open: true);
+      expect(m.open, isFalse);
+      await m.applyPending(Future.value(const PasteResult(status: '没有加上')), open: true);
+      expect(m.open, isTrue);
+      m.open = false;
+      await m.applyPending(Future.value(const PasteResult(blocks: [a])));
+      expect(m.open, isFalse, reason: 'only when asked to');
+      await m.applyPending(Future.value(const PasteResult(blocks: [BlockChip(2, '[b]', kind: 'file', bytes: 1, name: 'b', path: '/b')])),
+          open: true);
+      expect(m.open, isTrue);
+    });
+
+    test('a pick that opens the panel, over a reconnect: the one that went on opens', () async {
+      final old = ComposerModel();
+      final picked = Completer<PasteResult>();
+      final applied = old.applyPending(picked.future, open: true);
+      final fresh = ComposerModel();
+      addTearDown(fresh.dispose);
+      fresh.adoptFrom(old, keepBlocks: true);
+      old.dispose();
+      picked.complete(const PasteResult(blocks: [a]));
+      await applied;
+      expect(fresh.open, isTrue);
+      expect(fresh.attachments.map((x) => x.name), ['a']);
+    });
+
     test('removeBlock without an editor: dropped at once', () async {
       m.apply(const PasteResult(text: 'x', blocks: [a]));
       await m.detach(ed);

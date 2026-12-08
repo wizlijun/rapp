@@ -32,6 +32,16 @@ void putIntoComposer(RemoteSession s, String text) {
   c.wantFocus();
 }
 
+/// What a place to take attachments from is called on a phone or a tablet.
+String attachKindWord(AttachKind kind) => switch (kind) {
+      AttachKind.photos => '照片',
+      AttachKind.camera => '拍照',
+      AttachKind.files => '文件',
+    };
+
+/// Beside each of them when the device is known to take none ([MainState.tooOldForFiles]).
+const attachTooOld = '对方版本太旧';
+
 class ComposerPlus extends StatefulWidget {
   const ComposerPlus(
       {super.key,
@@ -226,12 +236,8 @@ class _ComposerPlusState extends State<ComposerPlus> {
             if (i > 0) gap,
             _row(
                 t,
-                switch (kind) {
-                  AttachKind.photos => '照片',
-                  AttachKind.camera => '拍照',
-                  AttachKind.files => touch ? '文件' : '附件…',
-                },
-                old ? '对方版本太旧' : (touch ? null : '也可以直接粘贴'),
+                kind == AttachKind.files && !touch ? '附件…' : attachKindWord(kind),
+                old ? attachTooOld : (touch ? null : '也可以直接粘贴'),
                 old
                     ? null
                     : () {
