@@ -264,9 +264,6 @@ const _chinese = r'[\u{2E80}-\u{9FFF}\u{F900}-\u{FAFF}\u{FF00}-\u{FF60}]';
 /// The end of a line in the source. Between two Chinese characters it is no blank.
 final _lineEnd = RegExp('($_chinese)?[ \t]*\n[ \t]*(?=($_chinese)?)', unicode: true);
 
-/// A web address ends here even when no blank follows.
-final _urlEnd = RegExp('[，。；：！？、（）《》「」【】“”]');
-
 final _scheme = RegExp(r'^([A-Za-z0-9+.-]+):');
 
 class _Walk {
@@ -467,8 +464,7 @@ class _Walk {
     var at = 0;
     for (final t in look.link == null ? targetsIn(text) : const <Never>[]) {
       if (t.target is! UrlTarget) continue;
-      final end = text.indexOf(_urlEnd, t.start);
-      final url = text.substring(t.start, end < 0 ? t.end : math.min(end, t.end));
+      final url = text.substring(t.start, t.end);
       if (t.start > at) out.add(look._with(text.substring(at, t.start)));
       out.add(MdRun(url, bold: look.bold, italic: look.italic, strike: look.strike, link: url));
       at = t.start + url.length;

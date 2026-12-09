@@ -98,6 +98,7 @@ void main() {
     expect(links('[a](javascript:x) [b](mailto:a@b.c) [d](tel:1) [e]() [f](file:///etc/hosts)'), isEmpty);
     expect(links('[a](#top) [b](#第-1-节)').map((l) => Uri.decodeComponent(l!)), ['#top', '#第-1-节']);
     expect(links('看https://h.com/x，然后 (https://h.com/y). `https://h.com/z`'), ['https://h.com/x', 'https://h.com/y']);
+    expect(links('https://h.com/x或者https://h.com/y—z'), ['https://h.com/x', 'https://h.com/y']);
     final r = runs('[![p](p.png)](https://h/)').single;
     expect((r.picture, r.text, r.link), ('p.png', 'p', 'https://h/'));
   });
