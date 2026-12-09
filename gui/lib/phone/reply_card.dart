@@ -41,10 +41,10 @@ class ReplyActions extends StatelessWidget {
   /// The card under the finger: a swap voids a press.
   Object get _arm => (item.id, reply.seq);
 
-  Future<void> _keys(List<String> keys, String word, {bool plan = false}) async {
+  Future<void> _keys(List<String> keys, String word, {bool plan = false, String? text}) async {
     final t = reply.target;
     if (t == null) return;
-    final sent = await replies.keys(item.id, t, reply.seq, keys, doneWord: word);
+    final sent = await replies.keys(item.id, t, reply.seq, keys, doneWord: word, text: text);
     final eid = item.pointsEid;
     if (plan && eid != null && sent) replies.markEid(eid);
   }
@@ -109,6 +109,16 @@ class ReplyActions extends StatelessWidget {
       case ReplyKind.approve:
         if (reply.buttons.isNotEmpty) {
           children.add(_own(reply.buttons));
+          break;
+        }
+        if (reply.denySays && reply.allow != null && reply.deny != null) {
+          final (allow, deny) = (reply.allow!, reply.deny!);
+          children.add(_SaysNo(
+            armKey: _arm,
+            risky: reply.risk != null,
+            onDeny: (said) => _keys(deny, '已拒绝', text: said.trim().isEmpty ? null : said.trim()),
+            onAllow: () => _keys(allow, '已允许'),
+          ));
           break;
         }
         final deny = reply.deny;
@@ -214,6 +224,50 @@ class ReplyActions extends StatelessWidget {
       Expanded(child: word),
       const SizedBox(width: 12),
       PhoneButton(label: '进去看', tall: true, onPressed: onGoLook),
+    ]);
+  }
+}
+
+/// 「拒绝」 with a sentence for the one who asked, and 「允许这一次」: a card of rapp (exec-permission spec §4.7).
+class _SaysNo extends StatefulWidget {
+  const _SaysNo({required this.armKey, required this.risky, required this.onDeny, required this.onAllow});
+  final Object armKey;
+  final bool risky;
+  final void Function(String said) onDeny;
+  final VoidCallback onAllow;
+
+  @override
+  State<_SaysNo> createState() => _SaysNoState();
+}
+
+class _SaysNoState extends State<_SaysNo> {
+  final _said = TextEditingController();
+
+  @override
+  void dispose() {
+    _said.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      TextField(
+        key: const Key('rapp-said'),
+        controller: _said,
+        maxLength: 200,
+        decoration: const InputDecoration(hintText: '拒绝时可以说一句（不填也行）', counterText: ''),
+      ),
+      const SizedBox(height: 12),
+      IntrinsicHeight(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(child: PhoneHoldButton(label: '拒绝', armKey: widget.armKey, onSend: () => widget.onDeny(_said.text))),
+          const SizedBox(width: 12),
+          Expanded(
+            child: PhoneHoldButton(label: '允许这一次', armKey: widget.armKey, primary: true, risky: widget.risky, onSend: widget.onAllow),
+          ),
+        ]),
+      ),
     ]);
   }
 }

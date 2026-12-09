@@ -7,6 +7,7 @@ import '../term/term_id.dart' show termDisplayName;
 import 'controls.dart' show RappButton;
 import 'fold_more.dart';
 import 'host_badge.dart';
+import 'rapp_card.dart';
 import 'main_state.dart' show MainState;
 import 'card_detail.dart';
 import 'card_lines.dart';
@@ -34,7 +35,11 @@ class LocalTerms extends StatelessWidget {
     this.byOf,
     this.parentLives,
     this.deviceName,
+    this.onAnswer,
   });
+
+  /// Answers the card of rapp on a row with these keys; null: the card shows without buttons.
+  final void Function(TermRow row, List<String> keys)? onAnswer;
 
   /// This machine's id; null before its service says it: nothing then shows who opened a terminal.
   final String? device;
@@ -161,7 +166,7 @@ class LocalTerms extends StatelessWidget {
       message: programMessage(ps),
     );
     final front = onFront;
-    return SessionCard(
+    final card = SessionCard(
       frameKey: Key('local-term-${r.id}'),
       lamp: MainState.localTermLamp(r),
       title: lines.title,
@@ -174,5 +179,13 @@ class LocalTerms extends StatelessWidget {
       working: workingLineFor(ps, up: !r.dead, strain: strain, now: now ?? DateTime.now()),
       detail: CardDetail(lines: lines, facts: [if (by != null) CardFact(null, by)]),
     );
+    final notes = r.card == null ? noteLines(r.notes) : const <String>[];
+    if (r.card == null && notes.isEmpty) return card;
+    final answer = onAnswer;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      card,
+      if (r.card != null) RappCardPanel(row: r, onAnswer: answer == null ? null : (keys) => answer(r, keys)),
+      for (final l in notes) Padding(padding: const EdgeInsets.only(left: 10, top: 2), child: Text(l, style: muted)),
+    ]);
   }
 }
