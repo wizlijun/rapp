@@ -196,6 +196,17 @@
 - [ ] ⑥ 计数行「只看在忙 / 等你」打开时，常驻卡照旧不显示
 跨 NAT 打洞、VPS 部署、Windows 和 Linux 上的服务（Windows 的服务见 Windows 设计 §7）。
 
+### 终端字形：花式下划线、Powerline、盲文、随包字体（RAPP-261209-07，feat/term-glyphs）
+
+在被控 Mac 的 Ghostty 文本终端里跑测试串（2026-12-09 汇报里那段 printf：下划线 / Powerline / Nerd 图标 / 盲文 / 方框各一行），和主控台并排对比：
+- [ ] ① Mac 主控台：五种下划线（单、双、波浪、点、虚）和红、蓝、黄三种下划线颜色跟 Ghostty 一致；分号式 58 那段也是绿色波浪
+- [ ] ② Powerline：「main ▶ ok ▶」的箭头和左右两边的色块之间没有缝；反显那行两头的箭头方向对
+- [ ] ③ Nerd 图标一行没有豆腐块、宽度没把后面的「|」挤歪；盲文转圈的那串点阵清楚、不糊
+- [ ] ④ iPhone / iPad 主控台同上；终端字体是 JetBrains Mono（不再是 Menlo），等宽文字的其他地方（日志页等）没有变难看
+- [ ] ⑤ Windows 主控台同上
+- [ ] ⑥ 旧主控台（本版之前）连新被控端：花式下划线显示成单线，没有多出变暗、粗体或颜色
+
+
 ## 未来规划
 - **多窗口 / 弹出窗口**：macOS 已做（见上）；Omarchy 端升到 v4 待做；Windows 见 Windows 设计
 - **按区域选编码**（参考 Xpra）：静止的文字区用无损或低色深，正在变的区域用视频编码；见 `docs/superpowers/specs/2026-11-14-rapp-smooth-streaming-design.md`（第二步）
