@@ -1,0 +1,27 @@
+//! The 「放行」 page (exec-permission spec §4.3, §4.9): `{"cmd":"trust","id"}` asks a device for what is open for its
+//! Host Agent terminal and its recent audit lines; `{"cmd":"set_trust","id","kind","open","text"?}` opens or closes a kind.
+//! Both answer a `trust` event with the page. Asked when the page is open, never kept here and never sent elsewhere.
+
+use crate::Hub;
+use anyhow::{Context, Result};
+use rapp_net::msg::Op;
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Value> {
+    let id = v.get("id").and_then(Value::as_str).context("missing id")?;
+    let host = hub.host(id)?;
+    let op = match cmd {
+        "trust" => Op::Trust,
+        _ => Op::SetTrust {
+            kind: v.get("kind").and_then(Value::as_str).context("missing kind")?.to_string(),
+            open: v.get("open").and_then(Value::as_bool).context("missing open")?,
+            text: v.get("text").and_then(Value::as_str).map(String::from),
+        },
+    };
+    match hub.request(&host, &op).await {
+        Ok((_, r, _)) => Ok(json!({"event": "trust", "id": id, "page": r})),
+        Err(e) if e.to_string() == "unknown op" => Ok(json!({"event": "trust", "id": id, "unsupported": true})),
+        Err(e) => Err(e),
+    }
+}
