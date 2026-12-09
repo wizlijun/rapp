@@ -22,13 +22,13 @@
 
 1. **判定放在 rapp-term 的库里**（`rapp_term::gate`）。服务已经依赖 rapp-term；第 ② 份要求「判定和目标终端这一刻的样子在同一把锁里看」，锁在 rapp-term 的 serve 里，判定在同一个 crate 最顺。
 2. **两份记录的格式放在 rapp-net。** 命令行不依赖 rapp-term（它很重），但依赖 rapp-net。rapp-net 加 `chrono`（工作区里已有）算本地日期。
-3. **`rapp trust` 走 IPC，`rapp audit` 直接读文件。** Host 的沙箱只放行 `local/ipc.sock`（规格 §4.11）：收回要在 Host 里也能做，所以走 IPC；审计不该被 Host 看到，直接读文件时沙箱就挡住了，就算 agent 去掉了 `RAPP_TERM` 也读不到。IPC 上不开读审计的口子。
-4. **比规格多拦的 2 处**（往多问的方向）：
+3. **`rapp trust` 走 IPC，`rapp audit` 直接读文件。**（用户 2026-12-09 确认） Host 的沙箱只放行 `local/ipc.sock`（规格 §4.11）：收回要在 Host 里也能做，所以走 IPC；审计不该被 Host 看到，直接读文件时沙箱就挡住了，就算 agent 去掉了 `RAPP_TERM` 也读不到。IPC 上不开读审计的口子。
+4. **比规格多拦的 2 处**（往多问的方向）：（用户 2026-12-09 确认）
    - 查永远要问时，去掉的前缀除了规格写的 `sudo`、`doas`、`env`、`变量=值`，再加 `command`、`builtin`、`nohup`、`nice`、`time`、`timeout <时长>`。不然 `nice rm -rf /` 查不出来。
    - `find` 带 `-delete`、`-exec`、`-execdir`、`-ok`、`-okdir` 时整行算字面类，和规格里 `xargs` 同理。
-5. **写文件的确认框，路径不在终端目录之内**：算字面类（规格只说了「不属于 `write-in-dir`」）。碰到密钥位置、harness 权限配置的，照 §4.2 是永远要问。
+5. **写文件的确认框，路径不在终端目录之内**：算字面类（规格只说了「不属于 `write-in-dir`」）。（用户 2026-12-09 确认）碰到密钥位置、harness 权限配置的，照 §4.2 是永远要问。
 6. **审计里放开、收回两种事的 `decision`** 写 `opened`、`closed`。规格 §4.9 的取值表没列这两种。
-7. **`rapp audit` 不带 `--days` 只列今天**；`--days N` 是含今天在内的 N 天，最大 366。
+7. **`rapp audit` 不带 `--days` 只列今天**；`--days N` 是含今天在内的 N 天，最大 366。（用户 2026-12-09 确认）
 8. **`rapp trust close` 收的是没放开的种类**：退出码 1，「没有放开这一类」，什么都不写。
 9. **确认框里的 `trust-dir`**：这一份只留出 `Prompt::TrustDir` 这一项和它的判定。Claude Code、Codex 会不会把「信任这个目录吗」上报成 `blocked`、上报成什么样，要实测（规格 §11），放第 ② 份；实测之前没有任何确认框会被读成 `TrustDir`。Codex 的 `msg` 格式同样留到第 ② 份实测；这一份里，Codex 的 `msg` 是 `approve <工具>: <内容>` 的样子就照 Claude Code 读，不是就算字面类。
 
