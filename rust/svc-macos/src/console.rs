@@ -190,12 +190,15 @@ mod iokit {
     }
 
     pub(super) fn console_users() -> Option<Vec<ConsoleEntry>> {
+        let key = cfstr(c"IOConsoleUsers");
+        if key.0.is_null() {
+            return None;
+        }
         // SAFETY: no preconditions; the entry is released below.
         let root = unsafe { IORegistryGetRootEntry(MAIN_PORT_DEFAULT) };
         if root == 0 {
             return None;
         }
-        let key = cfstr(c"IOConsoleUsers");
         // SAFETY: root is a live registry entry and key a live CFString; the result is ours.
         let users =
             Owned(unsafe { IORegistryEntryCreateCFProperty(root, key.0, std::ptr::null(), 0) });

@@ -104,7 +104,7 @@ fn agent(hand_only: bool) -> i32 {
             1
         }
         Role::Other if hand_only => {
-            eprintln!("rapp-daemon agent: uid {uid} is the owner; its own rapp-host captures here; exiting");
+            eprintln!("rapp-daemon agent: uid {uid} is the owner or a system account; no hand here; exiting");
             0
         }
         Role::Other => {

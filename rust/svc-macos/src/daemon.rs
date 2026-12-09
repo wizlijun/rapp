@@ -75,6 +75,16 @@ pub struct DaemonOpts {
     pub hand_key: HandKey,
 }
 
+/// The `hands` slot of a hand whose peer is `peer_uid`: root's is the login window (0), anyone
+/// else's is their own uid.
+pub fn hand_slot(peer_uid: u32, root_uid: u32) -> u32 {
+    if peer_uid == root_uid {
+        hand::LOGIN_WINDOW
+    } else {
+        peer_uid
+    }
+}
+
 /// Which `hands` slot a `register-hand` fills.
 #[derive(Clone)]
 pub enum HandKey {
@@ -194,6 +204,7 @@ impl Shared {
             prelogin_pid: st.prelogin.map(|p| p.0),
             root_uid: self.opts.root_uid,
             spawn: self.opts.spawn_auth,
+            screen_only: self.opts.screen_only,
         }
     }
 }
@@ -444,8 +455,7 @@ async fn serve(sh: Arc<Shared>, mut s: UnixStream, pending: tokio::sync::OwnedSe
         Request::Hello => hello(&sh, s, peer.uid).await,
         Request::RegisterHand => {
             let key = match &sh.opts.hand_key {
-                HandKey::PeerUid if peer.uid == sh.opts.root_uid => 0,
-                HandKey::PeerUid => peer.uid,
+                HandKey::PeerUid => hand_slot(peer.uid, sh.opts.root_uid),
                 HandKey::Given(k) => *k.lock().unwrap_or_else(|e| e.into_inner()),
             };
             hand::serve_hand(sh, s, rest, key).await
@@ -724,6 +734,16 @@ async fn hello(sh: &Shared, mut s: UnixStream, uid: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hand_slot_table() {
+        assert_eq!(hand_slot(0, 0), 0);
+        assert_eq!(hand_slot(502, 0), 502);
+        assert_eq!(hand_slot(501, 0), 501);
+        // Tests run the daemon with root_uid = their own uid.
+        assert_eq!(hand_slot(1234, 1234), 0);
+        assert_eq!(hand_slot(0, 1234), 0);
+    }
 
     #[test]
     fn cmd_names_match_the_wire() {

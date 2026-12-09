@@ -4,8 +4,8 @@
 //! - the owner: becomes `rapp-service`.
 //! - anyone else: exits.
 //!
-//! With `--hand-only` (the screen-only daemon's agent): every session but the owner's runs a hand,
-//! and the owner's exits (its `rapp-service` runs as before and talks to the daemon itself).
+//! With `--hand-only` (the screen-only daemon's agent): the login window and every person's
+//! session (uid >= 501) but the owner's runs a hand; the owner's and system accounts' exit (its `rapp-service` runs as before and talks to the daemon itself).
 
 use crate::owner::Owner;
 
@@ -18,10 +18,12 @@ pub enum Role {
 
 pub fn role(uid: u32, owner: Option<&Owner>, hand_only: bool) -> Role {
     let is_owner = owner.is_some_and(|o| o.uid == uid);
+    let person = uid >= crate::owner::FIRST_PERSON_UID;
     match (uid, hand_only, is_owner) {
         (0, _, _) => Role::Hand,
         (_, true, true) => Role::Other,
-        (_, true, false) => Role::Hand,
+        (_, true, false) if person => Role::Hand,
+        (_, true, false) => Role::Other,
         (_, false, true) => Role::Service,
         (_, false, false) => Role::Other,
     }
@@ -582,6 +584,10 @@ mod tests {
         assert_eq!(role(501, Some(&o(501)), true), Role::Other);
         assert_eq!(role(502, Some(&o(501)), true), Role::Hand);
         assert_eq!(role(502, None, true), Role::Hand);
+        for system in [1, 88, 200, 500] {
+            assert_eq!(role(system, Some(&o(501)), true), Role::Other, "{system}");
+            assert_eq!(role(system, None, true), Role::Other, "{system}");
+        }
     }
 
     #[test]

@@ -225,9 +225,17 @@ fn stray_fds_are_closed() {
 
 const RELAY: &[&str] = &["serve", "--app", "desktop:", "--relay-input"];
 
+/// `rapp-daemon daemon --screen-only`.
+fn screen_only() -> Setup {
+    Setup {
+        screen_only: true,
+        ..Setup::default()
+    }
+}
+
 #[test]
 fn screen_host_goes_to_the_hand_on_screen() {
-    let h = H::start(Setup::default());
+    let h = H::start(screen_only());
     let mut login = h.hand();
     let mut other = h.hand_as(502);
     assert_eq!(h.status()["hands"], json!([0, 502]));
@@ -246,15 +254,28 @@ fn screen_host_goes_to_the_hand_on_screen() {
     // The host's exit reaches the requester, as with spawn-host.
     other.send(json!({"exited":id,"code":0}), &[]);
     assert_eq!(rest_lines(s, leftover), [json!({"exited":id,"code":0})]);
-    // spawn-host still goes to the login window's hand only.
-    let (sl2, files2) = Sleeper::new();
-    let (_s, _, _) = spawn_ok(&h, &mut login, &sl2, &files2);
+}
+
+/// Full system mode keeps its old surface: no spawn-screen-host, and spawn-host only ever goes to
+/// the login window's hand, whatever other slots hold.
+#[test]
+fn full_system_mode_unchanged() {
+    let h = H::start(Setup::default());
+    let mut login = h.hand();
+    // (The test peer is `root_uid`, so it may fill another slot here; production refuses that.)
+    let mut other = h.hand_as(502);
+    h.set(|st| st.screen = Some(502));
+    let (v, fds, _) = spawn_reply(&h.screen_spawn_req(502, RELAY));
+    assert!(fds.is_empty());
+    assert_eq!(v, json!({"ok":false,"error":"not the screen daemon"}));
+    let (sl, files) = Sleeper::new();
+    let (_s, _, _) = spawn_ok(&h, &mut login, &sl, &files);
     other.quiet(Duration::from_millis(200));
 }
 
 #[test]
 fn screen_host_on_the_login_window() {
-    let h = H::start(Setup::default());
+    let h = H::start(screen_only());
     let mut login = h.hand();
     let mut other = h.hand_as(502);
     h.set(|st| st.screen = Some(0));
@@ -271,7 +292,7 @@ fn screen_host_on_the_login_window() {
 
 #[test]
 fn screen_host_refused_when_not_on_screen() {
-    let h = H::start(Setup::default());
+    let h = H::start(screen_only());
     let mut login = h.hand();
     let mut other = h.hand_as(502);
     for screen in [Some(0), Some(503), None] {
@@ -293,26 +314,32 @@ fn screen_host_refused_when_not_on_screen() {
 
 #[test]
 fn screen_host_not_ready_without_hand() {
-    let h = H::start(Setup::default());
+    let h = H::start(screen_only());
     let mut login = h.hand();
     h.set(|st| st.screen = Some(502));
     let t = Instant::now();
     let (v, fds, _) = spawn_reply(&h.screen_spawn_req(502, RELAY));
     assert!(t.elapsed() < Duration::from_secs(5));
     assert!(fds.is_empty());
-    assert_eq!(v, json!({"ok":false,"error":"login window not ready"}));
+    assert_eq!(v, json!({"ok":false,"error":"screen session not ready"}));
     login.quiet(Duration::from_millis(100));
     // A hand that left takes its slot with it.
     let other = h.hand_as(502);
     drop(other);
     h.wait_status("without hand 502", |v| v["hands"] == json!([0]));
     let (v, _, _) = spawn_reply(&h.screen_spawn_req(502, RELAY));
+    assert_eq!(v, json!({"ok":false,"error":"screen session not ready"}));
+    // The login window without a hand keeps the text prelogin and the service know.
+    drop(login);
+    h.wait_status("without hand 0", |v| v["hands"] == json!([]));
+    h.set(|st| st.screen = Some(0));
+    let (v, _, _) = spawn_reply(&h.screen_spawn_req(0, RELAY));
     assert_eq!(v, json!({"ok":false,"error":"login window not ready"}));
 }
 
 #[test]
 fn screen_host_needs_relay_input() {
-    let h = H::start(Setup::default());
+    let h = H::start(screen_only());
     let mut other = h.hand_as(502);
     h.set(|st| st.screen = Some(502));
     let (v, _, _) = spawn_reply(&h.screen_spawn_req(502, &["serve", "--app", "desktop:"]));

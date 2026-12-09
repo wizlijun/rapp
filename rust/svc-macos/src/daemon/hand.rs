@@ -24,7 +24,11 @@ use tokio::sync::{mpsc, oneshot};
 
 /// How long the hand gets to answer a `spawn` (production `DaemonOpts::spawn_reply_timeout`).
 pub const SPAWN_REPLY_TIMEOUT: Duration = Duration::from_secs(10);
+/// The login window has no usable hand (`spawn-host`, or `spawn-screen-host` for uid 0).
+/// rapp-service's prelogin tests match this text.
 pub const NOT_READY: &str = "login window not ready";
+/// A person's session on the screen has no usable hand (`spawn-screen-host` for uid > 0).
+pub const SESSION_NOT_READY: &str = "screen session not ready";
 pub const NOT_ON_SCREEN: &str = "not on the screen";
 /// The login window's hand slot.
 pub const LOGIN_WINDOW: u32 = 0;
@@ -265,6 +269,14 @@ pub async fn serve_screen_spawn(sh: Arc<Shared>, mut s: UnixStream, uid: u32, ar
     serve_spawn(sh, s, args, uid).await
 }
 
+fn not_ready(key: u32) -> &'static str {
+    if key == LOGIN_WINDOW {
+        NOT_READY
+    } else {
+        SESSION_NOT_READY
+    }
+}
+
 /// Relay one spawn to the hand of session `key` and hand its stdio back on `s`.
 pub async fn serve_spawn(sh: Arc<Shared>, mut s: UnixStream, args: Vec<String>, key: u32) {
     let (reply_tx, reply_rx) = oneshot::channel();
@@ -273,7 +285,7 @@ pub async fn serve_spawn(sh: Arc<Shared>, mut s: UnixStream, args: Vec<String>, 
         let mut st = sh.st();
         let in_flight = st.spawns.len();
         match st.hands.get(&key).map(|h| (h.gen, h.tx.clone())) {
-            None => Err(NOT_READY),
+            None => Err(not_ready(key)),
             Some(_) if in_flight >= SPAWN_HOST_CONCURRENCY => Err("too many"),
             Some((gen, tx)) => {
                 let id = st.next_spawn;
@@ -288,7 +300,7 @@ pub async fn serve_spawn(sh: Arc<Shared>, mut s: UnixStream, args: Vec<String>, 
                 );
                 if tx.send(HandCmd::Spawn { id, args }).is_err() {
                     st.spawns.remove(&id);
-                    Err(NOT_READY)
+                    Err(not_ready(key))
                 } else {
                     Ok((id, gen))
                 }
@@ -315,13 +327,13 @@ pub async fn serve_spawn(sh: Arc<Shared>, mut s: UnixStream, args: Vec<String>, 
         }
         Ok(Err(_)) => {
             sh.log.line(&format!("spawn {id}: hand went away"));
-            let _ = write_line(&mut s, &Response::err(NOT_READY)).await;
+            let _ = write_line(&mut s, &Response::err(not_ready(key))).await;
             return;
         }
         Err(_) => {
             sh.log.line(&format!("spawn {id}: hand did not answer"));
             to_hand(&sh, gen, HandCmd::Kill { id });
-            let _ = write_line(&mut s, &Response::err(NOT_READY)).await;
+            let _ = write_line(&mut s, &Response::err(not_ready(key))).await;
             return;
         }
     };
