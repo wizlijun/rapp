@@ -6,7 +6,8 @@ const MSG_MAX: usize = 500;
 /// What one live session says now; `key` is what makes a change news.
 #[derive(Clone)]
 struct Row {
-    key: (String, u64),
+    /// What makes a new event: the state, the question's `seq` while blocked, and whether it is the Host Agent terminal.
+    key: (String, u64, bool),
     body: Map<String, Value>,
 }
 
@@ -45,13 +46,14 @@ fn rows(list: &Value) -> Vec<(String, Row)> {
         // The question's own: `seq` also moves while it only shows something else of the same one.
         let seq = ps.get("asked").and_then(Value::as_u64).or_else(|| ps.get("seq")?.as_u64()).unwrap_or(0);
         let since = ps.get("since").and_then(Value::as_u64).unwrap_or(0);
+        let host_agent = r["host_agent"] == true;
         let mut b = Map::new();
         b.insert("session".into(), json!(id));
         b.insert("name".into(), r.get("name").cloned().unwrap_or_else(|| json!("")));
         put(&mut b, "title", r.get("title"));
         put(&mut b, "fg", r.get("fg"));
         put(&mut b, "host", r.get("host"));
-        if r["host_agent"] == true {
+        if host_agent {
             b.insert("host_agent".into(), json!(true));
         }
         b.insert("state".into(), json!(state));
@@ -62,7 +64,7 @@ fn rows(list: &Value) -> Vec<(String, Row)> {
         }
         b.insert("seq".into(), json!(seq));
         b.insert("since".into(), json!(since));
-        let key = (state.to_string(), if state == "blocked" { seq } else { 0 });
+        let key = (state.to_string(), if state == "blocked" { seq } else { 0 }, host_agent);
         out.push((id.to_string(), Row { key, body: b }));
     }
     out
@@ -136,6 +138,15 @@ mod tests {
         let of = |id: &str| snap.iter().find(|r| r["session"] == id).unwrap().clone();
         assert_eq!(of("t1")["host_agent"], true);
         assert!(of("t2").get("host_agent").is_none(), "{snap:?}");
+        // Marked or unmarked with no other change: news at once.
+        let mut host = row("idle", 0);
+        host["host_agent"] = json!(true);
+        let mut d = Diff::default();
+        d.feed(&list(vec![row("idle", 0)]), 1);
+        let got = d.feed(&list(vec![host]), 2);
+        assert_eq!((got.len(), &got[0]["host_agent"]), (1, &json!(true)), "{got:?}");
+        let got = d.feed(&list(vec![row("idle", 0)]), 3);
+        assert!(got.len() == 1 && got[0].get("host_agent").is_none(), "{got:?}");
     }
 
     #[test]
