@@ -37,9 +37,11 @@ pub const SCREEN_CHANGED: &str = "screen changed";
 /// How long `hand_over` waits for `rapp-host screen` to answer.
 const HAND_OVER_WAIT: Duration = Duration::from_secs(5);
 /// How long the screen-only daemon may take to answer `status`.
+#[cfg(target_os = "macos")]
 const STATUS_WAIT: Duration = Duration::from_secs(2);
 /// A watcher, and the `rapp-host screen` child, hear of the system component being installed or removed at most
 /// this late (`ScreenOpts::recheck` of the real service).
+#[cfg(target_os = "macos")]
 const INSTALLED_EVERY: Duration = Duration::from_secs(10);
 /// How long `rapp-host screen` may take to exit after its stdin closes, before it is killed.
 const CHILD_STOP_WAIT: Duration = Duration::from_secs(2);
@@ -439,6 +441,7 @@ async fn component_gone(state: &State) {
 }
 
 /// Whether the owner file at `path` names `me` (the screen-only daemon works for this service).
+#[cfg(target_os = "macos")]
 pub(crate) fn owner_file_names(path: &std::path::Path, me: u32) -> bool {
     owner_is(std::fs::read_to_string(path).ok().as_deref(), me)
 }
