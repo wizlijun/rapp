@@ -83,6 +83,25 @@ void main() {
       'https://a.io/f(1)',
     ]);
   });
+  test('a url ends where Chinese or any other non-ASCII text begins', () {
+    for (final (text, url) in [
+      (' https://github.com/notifications，或者访问各仓库的', 'https://github.com/notifications'),
+      ('打开https://a.io/x。然后', 'https://a.io/x'),
+      ('https://a.io/x中文', 'https://a.io/x'),
+      ('（https://a.io/x）', 'https://a.io/x'),
+      ('“https://a.io/x”', 'https://a.io/x'),
+      ('「https://a.io/x」、', 'https://a.io/x'),
+      ('https://a.io/x—y', 'https://a.io/x'),
+      ('https://a.io/x…', 'https://a.io/x'),
+      ('https://a.io/x\u{3000}下一个', 'https://a.io/x'),
+      ('https://a.io/x👍', 'https://a.io/x'),
+      ('see [https://a.io/x]', 'https://a.io/x'),
+      ('https://a.io/w/A_(b)?q=1&r=[2]#%E4%B8%AD', 'https://a.io/w/A_(b)?q=1&r=[2]#%E4%B8%AD'),
+      ('https://a.io/x.，', 'https://a.io/x'),
+    ]) {
+      expect(found(text, const []), [(url, url)], reason: text);
+    }
+  });
   test('a file is found where its writing stands alone', () {
     final f = [
       file('/w/a/b.md', ['a/b.md']),
