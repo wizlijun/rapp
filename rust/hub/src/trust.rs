@@ -8,10 +8,8 @@ use rapp_net::msg::Op;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Value> {
-    let id = v.get("id").and_then(Value::as_str).context("missing id")?;
-    let host = hub.host(id)?;
-    let op = match cmd {
+fn op_of(cmd: &str, v: &Value) -> Result<Op> {
+    Ok(match cmd {
         "trust" => Op::Trust,
         _ => Op::SetTrust {
             kind: v.get("kind").and_then(Value::as_str).context("missing kind")?.to_string(),
@@ -20,10 +18,31 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Valu
             mark: v.get("mark").and_then(Value::as_str).map(String::from),
             of: v.get("of").and_then(Value::as_u64),
         },
-    };
+    })
+}
+
+pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Value> {
+    let id = v.get("id").and_then(Value::as_str).context("missing id")?;
+    let host = hub.host(id)?;
+    let op = op_of(cmd, v)?;
     match hub.request(&host, &op).await {
         Ok((_, r, _)) => Ok(json!({"event": "trust", "id": id, "page": r})),
         Err(e) if e.to_string() == "unknown op" => Ok(json!({"event": "trust", "id": id, "unsupported": true})),
         Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_trust_carries_mark_and_of() {
+        let v = json!({"id": "d", "kind": "touch", "open": false, "mark": "regret", "of": 7});
+        let Op::SetTrust { mark, of, .. } = op_of("set_trust", &v).unwrap() else { panic!("not set_trust") };
+        assert_eq!((mark.as_deref(), of), (Some("regret"), Some(7)));
+        let v = json!({"id": "d", "kind": "touch", "open": true});
+        let Op::SetTrust { mark, of, .. } = op_of("set_trust", &v).unwrap() else { panic!() };
+        assert_eq!((mark, of), (None, None));
     }
 }
