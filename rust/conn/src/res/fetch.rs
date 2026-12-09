@@ -33,6 +33,8 @@ pub struct Want<'a> {
     pub ui: bool,
     /// Only when no more bytes than this must come; None: however many.
     pub ask_over: Option<u64>,
+    /// Its preview (`res_preview`), not the file.
+    pub preview: bool,
 }
 
 /// The other device, as the one who gets a file from it reaches it.
@@ -43,6 +45,9 @@ pub trait Giver: Sync {
 
     /// Some bytes came.
     fn moves(&self);
+
+    /// `got` bytes of the file of `size` are here.
+    fn progress(&self, _got: u64, _size: u64) {}
 
     /// Once the file is no longer wanted; never, while it is.
     fn unwanted(&self) -> impl Future<Output = ()> + Send;
@@ -55,13 +60,17 @@ struct Head {
     mtime: u64,
 }
 
-/// How `bring` ended, with the size of the file.
+/// How `bring` ended, with the size of the file and the header of the reply.
 enum Brought {
     /// The copy was the same.
-    Same(u64),
-    New(u64),
+    Same(u64, Value),
+    New(u64, Value),
     /// More must come than `Want::ask_over`: nothing did.
     Big(u64),
+    /// The preview is being made: how far (%), and how many files are before it.
+    Making(u8, u32),
+    /// The original is to be got instead of a preview.
+    Original,
 }
 
 /// The error of a get that moved nothing because of `Want::ask_over`.
@@ -70,21 +79,54 @@ pub const BIG: &str = "big";
 /// Makes `dest` (`store::local_path`) the file of `giver` as it is now: `{"ok":true,"path","bytes","fresh"}`. Where that one
 /// cannot be asked, or no longer has the file, the copy from before does (`stale`, with `why` and `at`). The error `BIG` has
 /// the `size` of the file with it. `moved` counts the bytes that came.
+///
+/// With `Want::preview`, `dest` is `store::preview_path`: the reply has `orig`, `w` and `h` as the other device tells them,
+/// a stale one its `bytes`; or it is `{"ok":true,"making":true,"pct","ahead"}` or `{"ok":true,"original":true}`.
 pub async fn fetch(data: &Path, dest: &Path, giver: &impl Giver, want: &Want<'_>, moved: &mut u64) -> Value {
     let Some(_claim) = store::Claim::take(dest) else { return err("busy") };
     let at = dest.to_path_buf();
     let Ok((copy, part)) = tokio::task::spawn_blocking(move || store::look(&at)).await else { return err("failed") };
     let path = dest.to_string_lossy();
+    let got = |bytes, fresh, head: &Value| {
+        let mut r = ok(json!({"path": path, "bytes": bytes, "fresh": fresh}));
+        if want.preview {
+            about_preview(head, &mut r);
+        }
+        r
+    };
     match (bring(data, dest, giver, want, copy, part, moved).await, copy) {
-        (Ok(Brought::Same(bytes)), _) => ok(json!({"path": path, "bytes": bytes, "fresh": false})),
-        (Ok(Brought::New(bytes)), _) => ok(json!({"path": path, "bytes": bytes, "fresh": true})),
+        (Ok(Brought::Same(bytes, head)), _) => got(bytes, false, &head),
+        (Ok(Brought::New(bytes, head)), _) => got(bytes, true, &head),
         (Ok(Brought::Big(size)), _) => {
             let mut r = err(BIG);
             r["size"] = json!(size);
             r
         }
-        (Err(why), Some(c)) if matches!(why.as_str(), "offline" | "gone" | "no session") => ok(json!({"path": path, "stale": true, "why": why, "at": c.at})),
+        (Ok(Brought::Making(pct, ahead)), _) => ok(json!({"making": true, "pct": pct, "ahead": ahead})),
+        (Ok(Brought::Original), _) => ok(json!({"original": true})),
+        (Err(why), Some(c)) if matches!(why.as_str(), "offline" | "gone" | "no session") => {
+            let mut r = ok(json!({"path": path, "stale": true, "why": why, "at": c.at}));
+            if want.preview {
+                r["bytes"] = json!(c.size);
+            }
+            r
+        }
         (Err(why), _) => err(&why),
+    }
+}
+
+/// Most pixels a preview is taken to have on a side.
+const MAX_SIDE: u64 = 100_000;
+
+/// What the header of a preview tells of it into the reply `r`: numbers only, and sides that can be.
+fn about_preview(head: &Value, r: &mut Value) {
+    if let Some(orig) = head["orig"].as_u64() {
+        r["orig"] = json!(orig);
+    }
+    for side in ["w", "h"] {
+        if let Some(n) = head[side].as_u64().filter(|n| *n <= MAX_SIDE) {
+            r[side] = json!(n);
+        }
     }
 }
 
@@ -113,13 +155,21 @@ pub fn refusal(reply: &Value) -> String {
 async fn bring(data: &Path, dest: &Path, giver: &impl Giver, want: &Want<'_>, copy: Option<Held>, part: Option<Held>, moved: &mut u64) -> Result<Brought, String> {
     let mut offset = if want.ask_over.is_some() { u64::MAX } else { copy.or(part).map_or(0, |h| h.size) };
     for _ in 0..ASKS {
-        let op = Op::ResGet { term: want.term.into(), path: want.path.into(), offset, ui: want.ui };
+        let (term, path, ui) = (want.term.into(), want.path.into(), want.ui);
+        let op = if want.preview { Op::ResPreview { term, path, offset, ui } } else { Op::ResGet { term, path, offset, ui } };
         let (s, head) = giver.ask(&op).await?;
+        if want.preview && head["making"] == true {
+            let pct = head["pct"].as_u64().unwrap_or(0).min(100) as u8;
+            return Ok(Brought::Making(pct, head["ahead"].as_u64().unwrap_or(0).try_into().unwrap_or(u32::MAX)));
+        }
+        if want.preview && head["original"] == true {
+            return Ok(Brought::Original);
+        }
         let (Some(size), Some(mtime)) = (head["size"].as_u64(), head["mtime"].as_u64().filter(|t| *t <= MAX_MTIME)) else {
             return Err("bad reply".into());
         };
         if copy.is_some_and(|c| (c.size, c.mtime) == (size, mtime)) {
-            return Ok(Brought::Same(size));
+            return Ok(Brought::Same(size, head));
         }
         let have = store::start_of(part, size, mtime);
         if want.ask_over.is_some_and(|most| size - have > most) {
@@ -127,7 +177,7 @@ async fn bring(data: &Path, dest: &Path, giver: &impl Giver, want: &Want<'_>, co
         }
         if have == offset {
             receive(s, data, dest, Head { have, size, mtime }, giver, moved).await?;
-            return Ok(Brought::New(size));
+            return Ok(Brought::New(size, head));
         }
         offset = have;
     }
@@ -140,16 +190,21 @@ async fn receive(mut s: Pipe, data: &Path, dest: &Path, Head { have, size, mtime
     let (root, at) = (data.to_path_buf(), dest.to_path_buf());
     let opened = tokio::task::spawn_blocking(move || store::open_part(&root, &at, have)).await;
     let f = opened.map_err(|_| "failed")?.map_err(|e| store::why(&e))?;
-    let (f, end) = fill(&mut s, f, size - have, "changed", (|| giver.moves(), giver.unwanted()), moved).await;
+    giver.progress(have, size);
+    let moves = |n| {
+        giver.moves();
+        giver.progress(have + n, size);
+    };
+    let (f, end) = fill(&mut s, f, size - have, "changed", (moves, giver.unwanted()), moved).await;
     let at = dest.to_path_buf();
     tokio::task::spawn_blocking(move || store::settle(f, &at, mtime, end)).await.map_err(|_| "failed")?
 }
 
 /// Writes `left` bytes out of `s` into the part `f`; `moved` counts them. It ends early as `short` when the stream does, as
 /// `BROKEN` when that stands still or is lost, or once `gone` is done, and with the reason when the part cannot be
-/// written. `moves` is called whenever some came.
-pub async fn fill(s: &mut Pipe, f: File, mut left: u64, short: &'static str, (moves, gone): (impl Fn(), impl Future<Output = ()>), moved: &mut u64) -> (File, Result<(), &'static str>) {
-    let (mut f, mut buf, mut end) = (tokio::fs::File::from_std(f), vec![0; CHUNK], Ok(()));
+/// written. `moves` is called whenever some came, with the bytes written so far.
+pub async fn fill(s: &mut Pipe, f: File, mut left: u64, short: &'static str, (moves, gone): (impl Fn(u64), impl Future<Output = ()>), moved: &mut u64) -> (File, Result<(), &'static str>) {
+    let (mut f, mut buf, mut end, mut wrote) = (tokio::fs::File::from_std(f), vec![0; CHUNK], Ok(()), 0);
     let mut gone = std::pin::pin!(gone);
     while left > 0 && end.is_ok() {
         let most = left.min(CHUNK as u64) as usize;
@@ -163,9 +218,13 @@ pub async fn fill(s: &mut Pipe, f: File, mut left: u64, short: &'static str, (mo
         end = match got {
             Ok(Ok(0)) => Err(short),
             Ok(Ok(n)) => {
-                moves();
                 (*moved, left) = (*moved + n as u64, left - n as u64);
-                f.write_all(&buf[..n]).await.map_err(|e| store::why(&e))
+                let written = f.write_all(&buf[..n]).await.map_err(|e| store::why(&e));
+                if written.is_ok() {
+                    wrote += n as u64;
+                    moves(wrote);
+                }
+                written
             }
             Ok(Err(_)) | Err(_) => Err(BROKEN),
         };
@@ -220,7 +279,7 @@ pub async fn fetch_refs(data: &Path, device: &str, giver: &impl Giver, term: &st
         while let Some(path) = next() {
             let Ok(dest) = store::local_path(data, device, &path) else { continue };
             let (ts, mut moved) = (store::now_ms(), 0);
-            let want = Want { term, path: &path, ui: true, ask_over: Some(*giver.left.lock().unwrap()) };
+            let want = Want { term, path: &path, ui: true, ask_over: Some(*giver.left.lock().unwrap()), preview: false };
             let r = fetch(data, &dest, &giver, &want, &mut moved).await;
             if moved > 0 {
                 lines.lock().unwrap().push(log::got(ts, Some(device), (term, &path), true, moved, &r));
@@ -306,6 +365,7 @@ pub fn opened_anew(reply: &Value) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use super::super::preview::{fetch_preview, Kind, MAKING_MOST, NO_PREVIEW, POLL_EVERY};
     use super::*;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -427,12 +487,14 @@ mod tests {
         /// How many questions are open, and how many were at most.
         open: [AtomicUsize; 2],
         stop: watch::Sender<bool>,
+        /// What `progress` was told.
+        told: Mutex<Vec<(u64, u64)>>,
     }
 
     impl Has {
         fn new(files: impl IntoIterator<Item = (String, usize, usize)>) -> Has {
             let files = files.into_iter().map(|(path, size, sends)| (path, (vec![7; size], sends))).collect();
-            Has { files, asked: Mutex::default(), open: Default::default(), stop: watch::Sender::new(false) }
+            Has { files, asked: Mutex::default(), open: Default::default(), stop: watch::Sender::new(false), told: Mutex::default() }
         }
 
         /// What `fetch_refs` gives as (path, bytes, result), sorted, for the document `path` with `text`.
@@ -482,6 +544,10 @@ mod tests {
         }
 
         fn moves(&self) {}
+
+        fn progress(&self, got: u64, size: u64) {
+            self.told.lock().unwrap().push((got, size));
+        }
 
         async fn unwanted(&self) {
             let _ = self.stop.subscribe().wait_for(|on| *on).await;
@@ -565,5 +631,182 @@ mod tests {
         let (got, ()) = timeout(Duration::from_secs(10), async { tokio::join!(has.refs(t.path(), "/d/a.md", &text), stop) }).await.unwrap();
         assert!(got.len() == 4 && got.iter().all(|l| l.2 == BROKEN), "{got:?}");
         assert_eq!(has.asked(), ["/d/0", "/d/1", "/d/2", "/d/3"]);
+    }
+
+    const MTIME: u64 = 1_700_000_000_123;
+
+    fn want(path: &str) -> Want<'_> {
+        Want { term: "t", path, ui: true, ask_over: None, preview: false }
+    }
+
+    #[tokio::test]
+    async fn progress_is_told_as_bytes_come() {
+        let t = tempfile::tempdir().unwrap();
+        let has = Has::new([("/d/big".into(), 300_000, 300_000)]);
+        let dest = store::local_path(t.path(), "123456789", "/d/big").unwrap();
+        let mut part = store::open_part(t.path(), &dest, 0).unwrap();
+        std::io::Write::write_all(&mut part, &[7; 100_000]).unwrap();
+        store::settle(part, &dest, MTIME, Err(BROKEN)).unwrap_err();
+        let mut moved = 0;
+        let r = fetch(t.path(), &dest, &has, &want("/d/big"), &mut moved).await;
+        assert_eq!((r["fresh"].clone(), moved), (json!(true), 200_000), "{r}");
+        let told = has.told.lock().unwrap().clone();
+        assert!(told.len() > 2, "{told:?}");
+        assert_eq!((told[0], told[told.len() - 1]), ((100_000, 300_000), (300_000, 300_000)));
+        assert!(told.windows(2).all(|w| w[0].0 < w[1].0 && w[1].1 == 300_000), "{told:?}");
+        // What comes with a document is not told.
+        let has = Has::new([("/d/a.md".into(), 5, 5), ("/d/b.png".into(), 5, 5)]);
+        assert_eq!(has.refs(t.path(), "/d/a.md", "![](b.png)").await.len(), 1);
+        assert!(has.told.lock().unwrap().is_empty());
+    }
+
+    type Reply = Result<(Value, Vec<u8>), String>;
+
+    /// A device that answers `res_preview` from a script, the bytes of the preview behind a reply with a size. The last
+    /// reply is given for ever.
+    struct Script {
+        replies: Mutex<std::collections::VecDeque<Reply>>,
+        /// What it was asked, and when.
+        asked: Mutex<Vec<(Op, Instant)>>,
+        stop: watch::Sender<bool>,
+    }
+
+    impl Script {
+        fn new(replies: impl IntoIterator<Item = Reply>) -> Script {
+            Script { replies: Mutex::new(replies.into_iter().collect()), asked: Mutex::default(), stop: watch::Sender::new(false) }
+        }
+
+        fn offsets(&self) -> Vec<u64> {
+            self.asked.lock().unwrap().iter().map(|(op, _)| match op {
+                Op::ResPreview { offset, .. } => *offset,
+                _ => unreachable!(),
+            }).collect()
+        }
+    }
+
+    impl Giver for Script {
+        async fn ask(&self, op: &Op) -> Result<(Pipe, Value), String> {
+            self.asked.lock().unwrap().push((op.clone(), Instant::now()));
+            let Op::ResPreview { offset, .. } = op else { return Err("unknown op".into()) };
+            let reply = {
+                let mut replies = self.replies.lock().unwrap();
+                if replies.len() > 1 { replies.pop_front() } else { replies.front().cloned() }.unwrap()
+            };
+            let (head, bytes) = reply?;
+            let (mut far, near) = tokio::io::duplex(1 << 16);
+            let from = (*offset).min(bytes.len() as u64) as usize;
+            tokio::spawn(async move { far.write_all(&bytes[from..]).await });
+            Ok((Box::new(near), head))
+        }
+
+        fn moves(&self) {}
+
+        async fn unwanted(&self) {
+            let _ = self.stop.subscribe().wait_for(|on| *on).await;
+        }
+    }
+
+    fn making(pct: u8, ahead: u32) -> Reply {
+        Ok((ok(json!({"making": true, "pct": pct, "ahead": ahead})), vec![]))
+    }
+
+    fn ready() -> Reply {
+        Ok((ok(json!({"size": 5, "mtime": MTIME, "orig": 6_500_000, "w": 2048, "h": 1536})), vec![3; 5]))
+    }
+
+    /// What `fetch_preview` gives for `/d/a.png`, with what `making` was told.
+    async fn preview(data: &Path, giver: &Script, moved: &mut u64) -> (Value, Vec<(u8, u32)>) {
+        let mut seen = Vec::new();
+        let r = fetch_preview(data, "123456789", giver, &want("/d/a.png"), |pct, ahead| seen.push((pct, ahead)), moved).await;
+        (r, seen)
+    }
+
+    fn the_preview(data: &Path) -> std::path::PathBuf {
+        store::preview_path(data, "123456789", "/d/a.png", Kind::Image).unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_preview_comes_after_it_is_made() {
+        let t = tempfile::tempdir().unwrap();
+        let script = Script::new([making(0, 1), making(40, 0), ready()]);
+        let mut moved = 0;
+        let (r, seen) = preview(t.path(), &script, &mut moved).await;
+        assert_eq!(seen, [(0, 1), (40, 0)]);
+        let dest = the_preview(t.path());
+        let path = dest.to_string_lossy();
+        assert_eq!(r, ok(json!({"path": path, "bytes": 5, "fresh": true, "orig": 6_500_000, "w": 2048, "h": 1536})));
+        assert_eq!((store::look(&dest).0.map(|c| (c.size, c.mtime)), moved), (Some((5, MTIME)), 5));
+        assert_eq!(std::fs::read(&dest).unwrap(), [3; 5]);
+        let asked = script.asked.lock().unwrap().clone();
+        assert!(asked.iter().all(|(op, _)| *op == Op::ResPreview { term: "t".into(), path: "/d/a.png".into(), offset: 0, ui: true }));
+        let gaps: Vec<Duration> = asked.windows(2).map(|w| w[1].1 - w[0].1).collect();
+        assert_eq!(gaps, [POLL_EVERY; 2]);
+    }
+
+    #[tokio::test]
+    async fn the_original_is_wanted() {
+        let t = tempfile::tempdir().unwrap();
+        let mut moved = 0;
+        let original = Script::new([Ok((ok(json!({"original": true})), vec![]))]);
+        assert_eq!(preview(t.path(), &original, &mut moved).await.0, ok(json!({"original": true})));
+        assert!(!t.path().join("files").exists(), "nothing written");
+        for why in [NO_PREVIEW, "unknown op", "not handed over"] {
+            assert_eq!(preview(t.path(), &Script::new([Err(why.into())]), &mut moved).await.0, err(why));
+        }
+        // A file that has none is not asked for.
+        let script = Script::new([ready()]);
+        let r = fetch_preview(t.path(), "123456789", &script, &want("/d/a.txt"), |_, _| {}, &mut moved).await;
+        assert_eq!((r, script.offsets().len(), moved), (err(NO_PREVIEW), 0, 0));
+    }
+
+    #[tokio::test]
+    async fn only_numbers_are_taken_for_the_original_and_the_pixels() {
+        let t = tempfile::tempdir().unwrap();
+        let odd = Ok((ok(json!({"size": 5, "mtime": MTIME, "orig": "6", "w": 100_001, "h": 100_000})), vec![3; 5]));
+        let (r, _) = preview(t.path(), &Script::new([odd]), &mut 0).await;
+        assert_eq!((r.get("orig"), r.get("w"), r["h"].clone()), (None, None, json!(100_000)), "{r}");
+    }
+
+    #[tokio::test]
+    async fn a_preview_that_is_here_is_not_sent_again() {
+        let t = tempfile::tempdir().unwrap();
+        let script = Script::new([ready()]);
+        let mut moved = 0;
+        preview(t.path(), &script, &mut moved).await;
+        let (r, _) = preview(t.path(), &script, &mut moved).await;
+        let path = the_preview(t.path()).to_string_lossy().to_string();
+        assert_eq!(r, ok(json!({"path": path, "bytes": 5, "fresh": false, "orig": 6_500_000, "w": 2048, "h": 1536})));
+        assert_eq!((script.offsets(), moved), (vec![0, 5], 5));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn polling_ends_when_the_device_is_gone() {
+        let t = tempfile::tempdir().unwrap();
+        let gone = || Script::new([making(10, 0), Err("offline".into())]);
+        assert_eq!(preview(t.path(), &gone(), &mut 0).await.0, err("offline"));
+        // The one from before, with its size: the person still sees what it is.
+        preview(t.path(), &Script::new([ready()]), &mut 0).await;
+        let dest = the_preview(t.path());
+        let at = store::look(&dest).0.unwrap().at;
+        let (r, seen) = preview(t.path(), &gone(), &mut 0).await;
+        assert_eq!(seen, [(10, 0)]);
+        assert_eq!(r, ok(json!({"path": dest.to_string_lossy(), "stale": true, "why": "offline", "at": at, "bytes": 5})));
+        // No longer wanted while it waits: no more asks.
+        let script = Script::new([making(10, 2)]);
+        let began = Instant::now();
+        let r = fetch_preview(t.path(), "123456789", &script, &want("/d/b.png"), |_, _| {
+            script.stop.send_replace(true);
+        }, &mut 0).await;
+        assert_eq!((r, script.offsets().len(), began.elapsed()), (err(BROKEN), 1, Duration::ZERO));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn polling_gives_up_after_15_minutes() {
+        let t = tempfile::tempdir().unwrap();
+        let script = Script::new([making(50, 0)]);
+        let began = Instant::now();
+        let (r, seen) = preview(t.path(), &script, &mut 0).await;
+        assert_eq!((r, began.elapsed()), (err(NO_PREVIEW), MAKING_MOST));
+        assert_eq!((seen.len(), script.offsets().len()), (901, 901));
     }
 }

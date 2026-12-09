@@ -716,7 +716,8 @@ class MainState extends ChangeNotifier {
           return told;
         },
         tell: say,
-        ended: copiesChanged);
+        ended: copiesChanged,
+        previews: caps.systemOpen);
   }
 
   /// Counts how often the files of other devices that are kept here (`files/from/` in [data]) may have changed, as far as
@@ -772,7 +773,8 @@ class MainState extends ChangeNotifier {
           return null;
         },
         tell: say,
-        ended: copiesChanged);
+        ended: copiesChanged,
+        previews: caps.systemOpen);
   }
 
   /// Each open text terminal has its files, asked for while it can be seen; those of sessions that went go too.

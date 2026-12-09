@@ -434,7 +434,7 @@ async fn serve_relayed(state: Arc<State>, stream: Pipe, from: String, prio: Prio
             let pipe = state.pacer.wrap(pipe);
             return crate::channel::serve(state, pipe, prio, peer).await;
         }
-        Ok(Op::Forward { .. } | Op::ResGet { .. } | Op::ResPut { .. }) => {
+        Ok(Op::Forward { .. } | Op::ResGet { .. } | Op::ResPreview { .. } | Op::ResPut { .. }) => {
             prio.set(state.forward_priority);
             pipe = state.pacer.wrap(pipe);
         }

@@ -167,6 +167,8 @@ pub struct State {
     pub system_checks: Mutex<Option<Value>>,
     /// The files programs in each terminal session handed over (`res-lists.json`).
     pub res: crate::res::Grants,
+    /// The previews of pictures and videos handed over here, made for other devices (`local/previews/`).
+    pub previews: crate::res::preview::Previews,
     /// The passes to the key vault given to other devices, and the one this device has (`auth/`).
     pub auth: crate::auth::Auth,
     /// The owner's `desktop:` follows the Mac's screen (macOS, `Service::start_with_screen`); None: it never does.

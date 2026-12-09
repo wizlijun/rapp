@@ -125,6 +125,18 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         ui: bool,
     },
+    /// A smaller copy of the picture or video `path`, which `term` has handed over, from `offset` on, made there first.
+    /// The reply is `res_get`'s with `orig` (the original's size) and `w`/`h` (the copy's pixels, when known), `size` the
+    /// copy's and `mtime` the original's; or `making` with `pct` and `ahead` (files before it), to be asked again; or
+    /// `original`: get that one. An older device answers "unknown op".
+    ResPreview {
+        term: String,
+        path: String,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        offset: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ui: bool,
+    },
     /// Open `path`, which `term` has handed over, on the device asked, in its default app, for a person who wants to see
     /// it there: the reply names that `app`. A device that can says `opens` in its `res_list`.
     ResOpen { term: String, path: String },
@@ -359,6 +371,14 @@ mod tests {
         assert_eq!(serde_json::to_value(&get).unwrap(), v);
         let get = Op::ResGet { term: "t".into(), path: "/p".into(), offset: 5, ui: true };
         assert_eq!(serde_json::to_value(&get).unwrap(), json!({"op":"res_get","term":"t","path":"/p","offset":5,"ui":true}));
+        let v = json!({"op":"res_preview","term":"t","path":"/p","offset":5,"ui":true});
+        let preview = Op::ResPreview { term: "t".into(), path: "/p".into(), offset: 5, ui: true };
+        assert_eq!(serde_json::to_value(&preview).unwrap(), v);
+        assert_eq!(serde_json::from_value::<Op>(v).unwrap(), preview);
+        let v = json!({"op":"res_preview","term":"t","path":"/p"});
+        let bare = Op::ResPreview { term: "t".into(), path: "/p".into(), offset: 0, ui: false };
+        assert_eq!(serde_json::to_value(&bare).unwrap(), v);
+        assert_eq!(serde_json::from_value::<Op>(v).unwrap(), bare);
         let list = json!({"op":"res_list","term":"t"});
         assert_eq!(serde_json::from_value::<Op>(list.clone()).unwrap(), Op::ResList { term: "t".into() });
         assert_eq!(serde_json::to_value(Op::ResList { term: "t".into() }).unwrap(), list);

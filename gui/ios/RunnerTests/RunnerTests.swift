@@ -36,6 +36,30 @@ class RunnerTests: XCTestCase {
     XCTAssertNil(IosPlugin.fetched(from.path + "/in", in: root.appendingPathComponent("none")))
   }
 
+  /// A preview is opened like a copy: from `files/previews/`, and not by a way out of it.
+  func testAPreviewIsOpenedButNothingOutsideIt() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? fm.removeItem(at: root) }
+    let previews = root.appendingPathComponent("files/previews")
+    for dir in ["files/previews/1/d", "local"] {
+      try fm.createDirectory(at: root.appendingPathComponent(dir), withIntermediateDirectories: true)
+    }
+    for file in ["files/previews/1/d/a.png.jpg", "local/x"] {
+      try Data("x".utf8).write(to: root.appendingPathComponent(file))
+    }
+    try fm.createSymbolicLink(atPath: previews.appendingPathComponent("out").path, withDestinationPath: "../../local/x")
+    func opened(_ path: String) -> String? { IosPlugin.fetched(root.path + "/" + path, in: previews)?.lastPathComponent }
+
+    // The directories openFile tries: what was got, and its previews.
+    XCTAssertEqual(IosPlugin.gotHere.map { $0.path.hasSuffix("rapp/files/from") || $0.path.hasSuffix("rapp/files/previews") }, [true, true])
+    XCTAssertEqual(IosPlugin.gotHere.last?.lastPathComponent, "previews")
+    XCTAssertEqual(opened("files/previews/1/d/a.png.jpg"), "a.png.jpg")
+    for path in ["files/previews/../x", "files/previews/1/../../../local/x", "files/previews/out", "local/x"] {
+      XCTAssertNil(opened(path), path)
+    }
+  }
+
 }
 
 class WebPreviewTests: XCTestCase {

@@ -34,7 +34,7 @@ const TAKE_WAIT: Duration = Duration::from_secs(20);
 /// The same after the bytes of a file: what is still on its way (1 MiB in a channel) can take minutes through a slow relay.
 const TAKE_FILE_WAIT: Duration = Duration::from_secs(300);
 
-/// `res_list`, `res_get`, `res_put` or `res_open` from another device, behind the gate of the terminal requests. The access record
+/// `res_list`, `res_get`, `res_preview`, `res_put` or `res_open` from another device, behind the gate of the terminal requests. The access record
 /// has the op and the result only: never a session, path or name; of a list only a refusal.
 pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyhow::Result<()> {
     let r = match op {
@@ -58,6 +58,10 @@ pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> an
             give(state, s, peer, (&term, &path), offset, ui).await;
             return Ok(());
         }
+        Op::ResPreview { term, path, offset, ui } => {
+            super::preview::give(state, s, peer, (&term, &path), offset, ui).await;
+            return Ok(());
+        }
         // Its `offset` is only what the sender supposes: the reply says where to begin.
         Op::ResPut { term, name, size, mtime, again, .. } => {
             take(state, s, peer, (&term, &name), (size, mtime), again).await;
@@ -77,9 +81,16 @@ pub(crate) async fn taken(s: &mut Pipe, wait: Duration) {
     let _ = timeout(wait, tokio::io::copy(s, &mut tokio::io::sink())).await;
 }
 
-/// `res_get`: `{"ok":true,"size","mtime"}` and the bytes of the file from `offset` on, or the refusal alone. One line in
-/// the trace, but none when nothing lies behind `offset`: the other device has it all, or only wants to know the size.
-async fn give(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, path): (&str, &str), offset: u64, ui: bool) {
+/// `r` alone, kept until the other side has it.
+pub(super) async fn reply(mut s: Pipe, r: &Value) {
+    if write_json(&mut s, r).await.is_ok() {
+        let _ = timeout(IDLE, s.shutdown()).await;
+        taken(&mut s, TAKE_WAIT).await;
+    }
+}
+
+/// `res_get`: `{"ok":true,"size","mtime"}` and the bytes of the file from `offset` on, or the refusal alone.
+async fn give(state: &Arc<State>, s: Pipe, peer: &Peer, (term, path): (&str, &str), offset: u64, ui: bool) {
     let ts = now_ms();
     let opened = match crate::term::allowed(state) {
         Err(e) => Err(err(&e)),
@@ -90,20 +101,50 @@ async fn give(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, path): (&str,
         Err(r) => r.clone(),
     };
     log_request(state, peer, json!({"op": "res_get"}), &r);
-    let told = write_json(&mut s, &r).await.is_ok();
-    let had = matches!(&opened, Ok(f) if f.size <= offset && offset > 0);
-    let (path, bytes, result, wait) = match opened {
-        Err(_) => (path.to_string(), 0, r["error"].as_str().unwrap_or("failed"), TAKE_WAIT),
-        Ok(f) => {
+    let (path, out) = match opened {
+        Ok(f) => (f.path.to_string_lossy().into_owned(), Ok(Out { file: f.file, size: f.size, mtime: f.mtime })),
+        Err(_) => (path.to_string(), Err(r["error"].as_str().unwrap_or("failed"))),
+    };
+    hand(state, s, peer, Line { op: "get", ts, term, path, ui }, offset, &r, out).await;
+}
+
+/// What a reply to `res_get` or `res_preview` sends behind its head.
+pub(super) struct Out {
+    pub file: File,
+    pub size: u64,
+    /// As the head has it.
+    pub mtime: u64,
+}
+
+/// The line in the trace of a reply: its `op` (`get`, `preview`), when it was asked, and the path, links followed once
+/// the file was opened.
+pub(super) struct Line<'a> {
+    pub op: &'a str,
+    pub ts: u64,
+    pub term: &'a str,
+    pub path: String,
+    pub ui: bool,
+}
+
+/// The rest of a reply to `res_get` or `res_preview` once its access record is written: `head`, then the bytes of `out` from
+/// `offset` on, and `line` in the trace with what went; `Err` is the result when nothing goes behind the head. No line when
+/// nothing lies behind `offset`: the other device has it all, or only wants to know the size.
+pub(super) async fn hand(state: &Arc<State>, mut s: Pipe, peer: &Peer, line: Line<'_>, offset: u64, head: &Value, out: Result<Out, &str>) {
+    let told = write_json(&mut s, head).await.is_ok();
+    let had = matches!(&out, Ok(o) if o.size <= offset && offset > 0);
+    let (bytes, result, wait) = match out {
+        Err(why) => (0, why, TAKE_WAIT),
+        Ok(o) => {
             let mut bytes = 0;
             // No update restarts the service while bytes move.
-            let result = if told { send(&mut s, f.file, (offset, f.size, f.mtime), |_| state.activity.touch(), &mut bytes).await } else { BROKEN };
-            (f.path.to_string_lossy().into_owned(), bytes, result, TAKE_FILE_WAIT)
+            let result = if told { send(&mut s, o.file, (offset, o.size, o.mtime), |_| state.activity.touch(), &mut bytes).await } else { BROKEN };
+            (bytes, result, TAKE_FILE_WAIT)
         }
     };
     if let (false, Ok((data, device))) = (had, here(state)) {
+        let Line { op, ts, term, path, ui } = line;
         let how = state.res.list(term).iter().find(|g| g.path.to_str() == Some(&path)).map(|g| g.how.as_str());
-        let line = json!({"ts": ts, "op": "get", "dir": "out", "peer": peer.id, "term": term, "path": path, "bytes": bytes, "how": how, "ui": ui, "result": result});
+        let line = json!({"ts": ts, "op": op, "dir": "out", "peer": peer.id, "term": term, "path": path, "bytes": bytes, "how": how, "ui": ui, "result": result});
         super::log::noted(state, data, device, line).await;
     }
     // A stream given up here must not end like one whose file changed: it is left open until the other side gives
@@ -256,7 +297,7 @@ async fn tell(s: &mut Pipe, reply: &Value) {
 /// A stream that just ends may be a lost sender's too, so the part stays.
 async fn keep(s: &mut Pipe, i: Inbox, size: u64, mtime: u64, activity: &Activity, moved: &mut u64) -> (bool, Result<(PathBuf, store::Claim), &'static str>) {
     let Inbox { part, have, at, name, claim } = i;
-    let (part, end) = fill(s, part, size - have, BROKEN, (|| activity.touch(), std::future::pending()), moved).await;
+    let (part, end) = fill(s, part, size - have, BROKEN, (|_| activity.touch(), std::future::pending()), moved).await;
     if let Err(e) = end {
         tell(s, &err(e)).await;
     }
@@ -300,6 +341,71 @@ mod tests {
         let ((), got) = tokio::join!(give(state, Box::new(near), &peer, ("t", f.to_str().unwrap()), 0, false), got);
         assert_eq!(got, (json!(5), *b"hello"));
         assert!(!state.activity.quiet_for(long));
+    }
+
+    /// What `res_preview` of `path` from `offset` on, asked with `ui`, gives: the head and the bytes behind it.
+    #[cfg(unix)]
+    async fn preview_of(state: &Arc<State>, peer: &Peer, path: &Path, offset: u64) -> (Value, Vec<u8>) {
+        let (near, mut far) = tokio::io::duplex(1 << 16);
+        let got = async move {
+            let head = rapp_net::line::read_json(&mut far).await.unwrap();
+            let mut bytes = Vec::new();
+            far.read_to_end(&mut bytes).await.unwrap();
+            (head, bytes)
+        };
+        let ((), got) = tokio::join!(super::super::preview::give(state, Box::new(near), peer, ("t", path.to_str().unwrap()), offset, true), got);
+        got
+    }
+
+    /// Only a Mac makes previews: on Windows the paths of temporary directories are not ones a preview is kept for.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_preview_is_given_once_it_is_made() {
+        use super::super::preview::{tests::fake, Limits};
+        use rapp_conn::res::preview::NO_PREVIEW;
+        let d = crate::term_cmd::tests::dev(|req| (req["op"] == "list").then(|| json!({"terms": [{"id": "t"}]}))).await;
+        let state = &d.svc.state;
+        let f = Arc::new(fake(Some(1000)));
+        state.previews.use_for_tests(Some(f.clone()), Limits::default());
+        let dir = std::fs::canonicalize(d.dir.path()).unwrap();
+        let (png, txt, other) = (dir.join("a.png"), dir.join("a.txt"), dir.join("b.png"));
+        for p in [&png, &other] {
+            File::create(p).unwrap().set_len(6_000_000).unwrap();
+        }
+        std::fs::write(&txt, "hello").unwrap();
+        for p in [&png, &txt] {
+            state.res.add("t", Grant { path: p.clone(), how: How::Said, by: "t".into(), at: 1, seen: None, ok: false });
+        }
+        let peer = Peer { addr: String::new(), name: None, id: None, path: "lan", fp: None, guest: false };
+        assert_eq!(preview_of(state, &peer, &png, 0).await, (ok(json!({"making": true, "pct": 0, "ahead": 0})), vec![]));
+        let end = Instant::now() + Duration::from_secs(10);
+        let (head, bytes) = loop {
+            let r = preview_of(state, &peer, &png, 0).await;
+            if r.0["making"] != true || Instant::now() > end {
+                break r;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        let mtime = store::mtime_ms(&std::fs::metadata(&png).unwrap());
+        assert_eq!(head, ok(json!({"size": 1000, "mtime": mtime, "orig": 6_000_000, "w": 2048, "h": 1536})));
+        assert_eq!(bytes.len(), 1000);
+        // The access record: one entry, none for the asks that were told to wait.
+        state.log.flush();
+        let logs: String = std::fs::read_dir(dir.join("logs")).unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap()).collect();
+        let entries: Vec<Value> = logs.lines().map(|l| serde_json::from_str(l).unwrap()).filter(|v: &Value| v["op"] == "res_preview" || v["ev"] == "repeat").collect();
+        assert_eq!(entries.iter().map(|v| (v["ev"].clone(), v["result"].clone())).collect::<Vec<_>>(), [(json!("request"), json!("ok"))]);
+        // At the end: nothing more goes.
+        let (head, bytes) = preview_of(state, &peer, &png, 1000).await;
+        assert_eq!((head["size"].clone(), bytes.len()), (json!(1000), 0));
+        assert_eq!(preview_of(state, &peer, &txt, 0).await, (err(NO_PREVIEW), vec![]));
+        assert_eq!(preview_of(state, &peer, &other, 0).await, (err("not handed over"), vec![]));
+        assert_eq!(f.calls(), 1);
+        let trace = dir.join("devices").join(crate::term_cmd::tests::ID).join("res-log");
+        let lines: Vec<Value> = std::fs::read_dir(trace).unwrap().flat_map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect::<Vec<Value>>()).collect();
+        let of = |p: &Path| lines.iter().filter(|l| l["op"] == "preview" && l["path"] == p.to_str().unwrap()).map(|l| (l["bytes"].clone(), l["result"].clone())).collect::<Vec<_>>();
+        assert_eq!(of(&png), [(json!(1000), json!("ok"))], "{lines:?}");
+        assert_eq!(of(&txt), [(json!(0), json!(NO_PREVIEW))]);
+        assert_eq!(of(&other), [(json!(0), json!("not handed over"))]);
     }
 
     #[test]

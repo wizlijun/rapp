@@ -1,6 +1,7 @@
 // A tap on a file in a terminal: it is got from its device and opened here (session-resources spec §14).
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -13,10 +14,11 @@ import '../view/beside.dart';
 import '../view/show_copy.dart';
 import '../view/reader.dart';
 import 'files_api.dart';
+import 'get_progress.dart';
 import 'term_select.dart' show FileTarget, TermTarget, UrlTarget;
 
-/// A get this short says nothing.
-const _quietFor = Duration(milliseconds: 300);
+/// A get this short says nothing (spec §18 一).
+const _quietFor = Duration(seconds: 1);
 
 /// How long what came of it is shown.
 const _noteFor = Duration(seconds: 5);
@@ -77,6 +79,7 @@ class FileOpener {
     this.openLocal,
     this.reveal,
     this.executable,
+    this.previews = false,
   });
 
   final FilesApi api;
@@ -113,6 +116,10 @@ class FileOpener {
   final String? os;
   final Future<bool> Function(String path)? openLocal, reveal, executable;
 
+  /// A picture or video is got as a preview first, which its page can get the file itself from (spec §18): on a phone or
+  /// tablet.
+  final bool previews;
+
   final _note = ValueNotifier<String?>(null);
   Timer? _noteTimer;
 
@@ -125,6 +132,17 @@ class FileOpener {
   var _stop = Completer<void>();
   bool get _stopped => _stop.isCompleted;
   FileGet? _get;
+  FilePreviewGet? _preview;
+
+  /// Of the get under way: its name, how far it is as last told (null: not yet), how far its preview is made (null: not
+  /// told), and how fast it comes; and whether the quiet time is up, so the note says so.
+  var _name = '';
+  (int, int)? _far, _making;
+  GetRate? _rate;
+  var _slow = false;
+
+  /// While a get tells how far it is: once a second what came so far counts again, so that a get that stands still says so.
+  Timer? _tick;
 
   /// Counts the opens: an earlier one that still shows its file has no say any more.
   var _opens = 0;
@@ -148,35 +166,51 @@ class FileOpener {
     _stop = Completer();
     _say(null);
     Timer? slow;
+    _name = nameOf(t.file.path);
     void sayIfSlow() => slow = Timer(_quietFor, () {
-          if (!_stopped) _say('正在取 ${nameOf(t.file.path)}…（点这里取消）', stays: true);
+          if (_stopped) return;
+          _slow = true;
+          _sayGetting();
         });
     GotFile got;
     var f = t.file;
+    var there = false;
+    Future<bool>? opensThere;
     try {
       sayIfSlow();
       f = await _unlessStopped(meant(t.written)) ?? f;
       if (_stopped) return;
+      GotPreview? preview;
+      if (previews && previewKindOf(f.path) != null) {
+        // Asked meanwhile: the preview's page offers to open the file there when its device can.
+        opensThere = switch (opens()) { final known? => Future.value(known), null => _opensNow() };
+        preview = await _fetch(f, () => _previewOnce(f));
+        if (_stopped) return;
+        if (preview != null) there = await opensThere;
+        if (_stopped) return;
+      }
       try {
-        got = await _fetch(f, over);
+        got = preview ?? await _fetch(f, () => _getOnce(f, over));
       } on FileTooBig catch (e) {
         _get = null;
         if (_stopped) return;
-        final there = opens() ?? await _opensNow();
+        final there = opens() ?? await (opensThere ?? _opensNow());
         if (_stopped) return;
         slow?.cancel();
+        _slow = false;
         _say(null);
         final want = await confirm(TermFile(addr: f.addr, path: f.path, size: e.size), there: there);
         if (_stopped || want == BigFile.cancel) return;
         if (want == BigFile.there) return await _openThere(f, entering, away);
         sayIfSlow();
-        got = await _fetch(f, null);
+        got = await _fetch(f, () => _getOnce(f, null));
       }
     } catch (e) {
       if (!_stopped) _say(_words(e is FileError ? e.why : null));
       return;
     } finally {
       slow?.cancel();
+      _slow = false;
       _get = null;
       _busy = false;
     }
@@ -184,8 +218,25 @@ class FileOpener {
     // Said before it opens: that can take as long as the app is up (xdg-open).
     final stale = got.stale ? _staleWords(got) : null;
     _say(stale);
+    final preview = switch (got) {
+      GotPreview p => PreviewOf(
+          kind: p.kind,
+          bytes: p.bytes,
+          orig: p.orig,
+          width: p.width,
+          height: p.height,
+          opens: there,
+          original: _Original(this, f, entering)),
+      _ => null,
+    };
     final more = await openCopy(
-        ViewFile(path: got.path, source: f.path, device: device, staleLine: stale, beside: beside?.call(f.path)),
+        ViewFile(
+            path: got.path,
+            source: f.path,
+            device: device,
+            staleLine: stale,
+            beside: beside?.call(f.path),
+            preview: preview),
         os: os, openLocal: openLocal, reveal: reveal, executable: executable, view: (f) async {
       if (await view(f)) return;
       final told = '${nameOf(f.source)} 取到了，再点一次就打开';
@@ -224,12 +275,15 @@ class FileOpener {
   /// goes.
   void stop() {
     if (_busy && !_stopped) _stop.complete();
+    _tick?.cancel();
     _get?.stop();
+    _preview?.stop();
     _say(null);
   }
 
   void dispose() {
     stop();
+    _tick?.cancel();
     _disposed = true;
     _note.dispose();
   }
@@ -237,9 +291,10 @@ class FileOpener {
   /// What [f] gives, or null as soon as it is stopped.
   Future<T?> _unlessStopped<T>(Future<T?> f) => Future.any([f, _stop.future.then((_) => null)]);
 
-  Future<GotFile> _fetch(TermFile f, int? askOver) async {
+  /// What [once] gives for [f]; when the device no longer knows [f], once more after it was asked for the list.
+  Future<T> _fetch<T>(TermFile f, Future<T> Function() once) async {
     try {
-      return await _getOnce(f, askOver);
+      return await once();
     } on FileError catch (e) {
       _get = null;
       if (_stopped || e.why != _notHanded) rethrow;
@@ -250,15 +305,72 @@ class FileOpener {
       } catch (_) {}
       if (_stopped || now == null || !now.items.any((x) => x.addr == f.addr)) rethrow;
     }
-    return _getOnce(f, askOver);
+    return once();
   }
 
   Future<GotFile> _getOnce(TermFile f, int? askOver) async {
+    final (:bytes, making: _) = _tracking();
     try {
-      return await (_get = api.get(device, f.addr, askOver: askOver, refs: true)).done;
+      return await (_get = api.get(device, f.addr, askOver: askOver, refs: true, onProgress: bytes)).done;
     } finally {
+      _tick?.cancel();
       ended?.call();
     }
+  }
+
+  /// The preview of [f]; null: get the file itself. Null too when it is stopped.
+  Future<GotPreview?> _previewOnce(TermFile f) async {
+    final (:bytes, :making) = _tracking();
+    try {
+      return await _unlessStopped((_preview = api.preview(device, f.addr, onMaking: making, onProgress: bytes)).done);
+    } finally {
+      _tick?.cancel();
+      _preview = null;
+      ended?.call();
+    }
+  }
+
+  /// A get begins: what is told of how far it is goes into the note from now on. The other device tells only when more
+  /// came, so while it does not, the time does: speed and time left fall to nothing within 3 s.
+  ({void Function(int got, int size) bytes, void Function(int pct, int ahead) making}) _tracking() {
+    final rate = GetRate(), since = clock.stopwatch()..start();
+    _far = _making = null;
+    _rate = rate;
+    // Of a get that is over, or not the one under way.
+    bool gone() => !_busy || _stopped || !identical(_rate, rate);
+    _tick?.cancel();
+    _tick = null;
+    return (
+      bytes: (got, size) {
+        if (gone()) return;
+        _far = (got, size);
+        // From the first line on: only then is there something to count again.
+        _tick ??= Timer.periodic(const Duration(seconds: 1), (_) {
+          final far = _far;
+          if (gone() || far == null) return;
+          rate.add(far.$1, since.elapsed);
+          if (_slow) _sayGetting();
+        });
+        rate.add(got, since.elapsed);
+        if (_slow) _sayGetting();
+      },
+      making: (pct, ahead) {
+        if (gone()) return;
+        _making = (pct, ahead);
+        if (_slow) _sayGetting();
+      },
+    );
+  }
+
+  /// That a file is on its way, or its preview being made, and how far it is once that is told.
+  void _sayGetting() {
+    final far = _far, making = _making;
+    if (far == null && making != null) {
+      final words = makingWords(_name, making.$1, making.$2);
+      // Those of the queue end in brackets of their own.
+      return _say(making.$2 > 0 ? words : '$words（点这里取消）', stays: true);
+    }
+    _say('正在取 ${far == null ? '$_name…' : gettingWords(_name, far.$1, far.$2, _rate?.perSecond)}（点这里取消）', stays: true);
   }
 
   void _say(String? text, {bool stays = false}) {
@@ -266,6 +378,115 @@ class FileOpener {
     _noteTimer?.cancel();
     _noteTimer = text == null || stays ? null : Timer(_noteFor, () => _say(null));
     _note.value = text;
+  }
+}
+
+/// The file a preview is of, got for the person on its page; one get at a time.
+class _Original implements Original {
+  _Original(this._o, this._f, this._entering);
+  final FileOpener _o;
+  final TermFile _f;
+
+  /// Told the key of the session that opens it there.
+  final void Function(String key)? _entering;
+
+  final _note = ValueNotifier<String?>(null);
+  var _stop = Completer<void>();
+  bool get _stopped => _stop.isCompleted;
+  FileGet? _get;
+  var _busy = false;
+
+  /// While the get tells how far it is: as [FileOpener._tick].
+  Timer? _tick;
+
+  @override
+  ValueListenable<String?> get note => _note;
+
+  Future<T?> _unlessStopped<T>(Future<T?> f) => Future.any([f, _stop.future.then((_) => null)]);
+
+  @override
+  Future<String?> fetch({required Future<bool> Function(int size) confirm}) async {
+    if (_busy) return null;
+    _busy = true;
+    _stop = Completer();
+    _note.value = '正在取 ${nameOf(_f.path)}…';
+    try {
+      GotFile got;
+      try {
+        got = await _once(_o.askOver());
+      } on FileTooBig catch (e) {
+        _get = null;
+        _note.value = null;
+        if (_stopped || !await confirm(e.size) || _stopped) return null;
+        _note.value = '正在取 ${nameOf(_f.path)}…';
+        got = await _once(null);
+      }
+      if (_stopped) return null;
+      _note.value = got.stale ? _staleWords(got) : null;
+      return got.path;
+    } catch (e) {
+      if (!_stopped) _note.value = _words(e is FileError ? e.why : null);
+      return null;
+    } finally {
+      _get = null;
+      _busy = false;
+    }
+  }
+
+  /// Nothing of what refers to it comes along: it is a picture or a video.
+  Future<GotFile> _once(int? askOver) async {
+    final rate = GetRate(), since = clock.stopwatch()..start(), name = nameOf(_f.path);
+    var on = true;
+    (int, int)? far;
+    _tick?.cancel();
+    _tick = null;
+    try {
+      return await (_get = _o.api.get(_o.device, _f.addr, askOver: askOver, onProgress: (got, size) {
+        if (!on || _stopped) return;
+        far = (got, size);
+        rate.add(got, since.elapsed);
+        _note.value = gettingWords(name, got, size, rate.perSecond);
+        // As in [FileOpener._tracking]: from the first line on, one that stands still says so.
+        _tick ??= Timer.periodic(const Duration(seconds: 1), (_) {
+          final (got, size) = far!;
+          if (!on || _stopped) return;
+          rate.add(got, since.elapsed);
+          _note.value = gettingWords(name, got, size, rate.perSecond);
+        });
+      })).done;
+    } finally {
+      _tick?.cancel();
+      _tick = null;
+      on = false;
+      _o.ended?.call();
+    }
+  }
+
+  @override
+  void stop() {
+    if (!_stopped) _stop.complete();
+    _tick?.cancel();
+    _get?.stop();
+    _note.value = null;
+  }
+
+  @override
+  Future<String?> openThere() async {
+    _stop = Completer();
+    _note.value = '正在那台设备上打开…';
+    final ({String app, String name})? by;
+    try {
+      by = await _unlessStopped(_o.api.openThere(_o.device, _f.addr));
+    } catch (e) {
+      if (_stopped) return '';
+      _note.value = null;
+      return _thereWords(e is FileError ? e.why : null);
+    }
+    if (_stopped || by == null) return '';
+    _note.value = null;
+    final told = _o.openApp(by.app, by.name);
+    if (told == null) _entering?.call('${_o.device}/${by.app}');
+    return told;
   }
 }
 

@@ -3226,3 +3226,252 @@ async fn a_put_that_fails_leaves_the_session_alone() {
     let conns = conns.lock().unwrap().clone();
     assert!(conns.len() == 5 && conns.iter().all(|c| *c == conns[0]), "{conns:?}");
 }
+
+// ---- how far a get is, and previews ----
+
+/// The lines of `program` up to the reply to the command it sent: the progress lines, and the reply.
+async fn told(program: &mut Ipc) -> (Vec<Value>, Value) {
+    let mut lines = Vec::new();
+    loop {
+        let v = program.next().await;
+        if v.get("got").is_none() {
+            return (lines, v);
+        }
+        lines.push(v);
+    }
+}
+
+#[tokio::test]
+async fn a_get_tells_how_far_it_is() {
+    let (a, c) = pair().await;
+    let (_, addr) = a.hand(WORK, "a.bin", &noise(3 << 20)).await;
+    let mut program = Ipc::open(&c.svc, &c.home).await;
+    program.send(json!({"cmd":"res_get","addr":addr,"progress":true})).await;
+    let (lines, r) = told(&mut program).await;
+    assert_eq!((&r["ok"], &r["bytes"]), (&json!(true), &json!(3 << 20)), "{r}");
+    assert!(!lines.is_empty());
+    let mut last = 0;
+    for l in &lines {
+        assert_eq!((l.as_object().unwrap().len(), &l["size"]), (2, &json!(3_145_728)), "{l}");
+        let got = l["got"].as_u64().unwrap();
+        assert!(last <= got && got <= 3 << 20, "{lines:?}");
+        last = got;
+    }
+    // Without `progress`, the reply alone.
+    let (g, addr) = a.hand(WORK, "b.bin", &noise(3 << 20)).await;
+    let mut program = Ipc::open(&c.svc, &c.home).await;
+    program.send(json!({"cmd":"res_get","addr":addr})).await;
+    assert_eq!(program.next().await["path"], json!(c.copy(&a.id, &g)));
+}
+
+/// A fake device with `/d/a.md` (10 bytes), which refers to `p.png` (12 bytes). Both come in two parts, the picture's a
+/// while apart: long enough for a line about it to go out.
+fn with_slow_picture(key: &Key) -> (String, quinn::Endpoint) {
+    fake_device_with(key, |op, mut s, _| {
+        Box::pin(async move {
+            if op["op"] == "res_list" {
+                let _ = write_json(&mut s, &ok(json!({"items":[{"path":"/d/p.png"}]}))).await;
+                return drop(s.shutdown().await);
+            }
+            let (first, then, wait) = if op["path"] == "/d/a.md" { ("![](p", ".png)", 100) } else { ("half", "and more", 600) };
+            let _ = write_json(&mut s, &ok(json!({"size":first.len() + then.len(),"mtime":1_700_000_000_123u64}))).await;
+            let _ = s.write_all(first.as_bytes()).await;
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            let _ = s.write_all(then.as_bytes()).await;
+            let _ = s.shutdown().await;
+        })
+    })
+}
+
+#[tokio::test]
+async fn a_get_tells_how_far_the_document_is_not_what_it_refers_to() {
+    let key = Key::new_local();
+    let (at, _ep) = with_slow_picture(&key);
+    let c = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    c.lists("123456789", &[at]);
+    let (addr, copy) = (res_addr::format("123456789", WORK, "/d/a.md"), c.copy("123456789", Path::new("/d/a.md")));
+    let mut program = Ipc::open(&c.svc, &c.home).await;
+    program.send(json!({"cmd":"res_get","addr":addr,"ui":true,"refs":true,"progress":true})).await;
+    let (lines, r) = told(&mut program).await;
+    assert_eq!(r, json!({"ok":true,"path":copy,"bytes":10,"fresh":true}));
+    assert!(!lines.is_empty() && lines.iter().all(|l| l["size"] == 10), "{lines:?}");
+    assert_eq!(size(&copy.with_file_name("p.png")), 12);
+}
+
+impl Phone {
+    /// What came before the answer to `req`, and that answer without `req`.
+    async fn with_before(&mut self, req: u64) -> (Vec<Value>, Value) {
+        let mut before = Vec::new();
+        loop {
+            let mut v = self.hub.next().await;
+            if v["req"] == req {
+                v.as_object_mut().unwrap().remove("req");
+                return (before, v);
+            }
+            before.push(v);
+        }
+    }
+}
+
+#[tokio::test]
+async fn hub_tells_how_far_the_document_is_not_what_it_refers_to() {
+    let key = Key::new_local();
+    let (at, _ep) = with_slow_picture(&key);
+    let mut p = Phone::start(&key, "123456789", &at);
+    let (addr, copy) = (res_addr::format("123456789", WORK, "/d/a.md"), p.copy("123456789", Path::new("/d/a.md")));
+    let req = p.send(json!({"cmd":"res_get","id":"123456789","addr":addr,"refs":true})).await;
+    let (before, r) = p.with_before(req).await;
+    assert_eq!(r, json!({"event":"res_get","id":"123456789","path":copy,"bytes":10,"fresh":true}));
+    let told: Vec<&Value> = before.iter().filter(|e| e["event"] == "res_get_progress").collect();
+    assert!(!told.is_empty(), "{before:?}");
+    for e in told {
+        let got = e["got"].as_u64().unwrap();
+        assert!(got <= 10 && *e == json!({"event":"res_get_progress","addr":addr,"got":got,"size":10}), "{before:?}");
+    }
+    assert_eq!(size(&copy.with_file_name("p.png")), 12);
+}
+
+#[tokio::test]
+async fn hub_gets_a_preview() {
+    let key = Key::new_local();
+    let asked = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let (at, _ep) = fake_device_with(&key, {
+        let asked = asked.clone();
+        move |op, mut s, _| {
+            let nth = {
+                let mut a = asked.lock().unwrap();
+                a.push(op.clone());
+                a.iter().filter(|o| **o == op).count()
+            };
+            Box::pin(async move {
+                let head = match (op["op"].as_str().unwrap_or_default(), op["path"].as_str().unwrap_or_default()) {
+                    ("res_get", _) => ok(json!({"size":5,"mtime":1_700_000_000_123u64})),
+                    // The same twice: told once.
+                    ("res_preview", "/d/p.png") if nth <= 2 => ok(json!({"making":true,"pct":40,"ahead":1})),
+                    ("res_preview", "/d/p.png") => ok(json!({"size":4,"mtime":1_700_000_000_123u64,"orig":5,"w":0,"h":10})),
+                    ("res_preview", "/d/s.png") => ok(json!({"making":true,"pct":0,"ahead":3})),
+                    _ => err("unknown op"),
+                };
+                let _ = write_json(&mut s, &head).await;
+                if op["op"] == "res_get" {
+                    let _ = s.write_all(b"hello").await;
+                } else if head.get("size").is_some() {
+                    let _ = s.write_all(b"jp").await;
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    let _ = s.write_all(b"eg").await;
+                }
+                let _ = s.shutdown().await;
+            })
+        }
+    });
+    let mut p = Phone::start(&key, "123456789", &at);
+    let addr = |path: &str| res_addr::format("123456789", WORK, path);
+    let preview = |path: &str| json!({"cmd":"res_preview","id":"123456789","addr":addr(path)});
+    let req = p.send(preview("/d/p.png")).await;
+    let (before, r) = p.with_before(req).await;
+    let pic = p.root.join("files/previews/123456789/d/p.png.jpg");
+    // Sides of 0 are not known.
+    assert_eq!(r, json!({"event":"res_preview","id":"123456789","path":pic,"bytes":4,"fresh":true,"kind":"image","orig":5,"h":10}));
+    assert_eq!(std::fs::read(&pic).unwrap(), b"jpeg");
+    let made: Vec<&Value> = before.iter().filter(|e| e["event"] == "res_preview_progress").collect();
+    assert_eq!(made, [&json!({"event":"res_preview_progress","addr":addr("/d/p.png"),"pct":40,"ahead":1})]);
+    let got: Vec<&Value> = before.iter().filter(|e| e["event"] == "res_get_progress").collect();
+    assert!(!got.is_empty() && got.iter().all(|e| e["addr"] == addr("/d/p.png") && e["size"] == 4), "{before:?}");
+    // There was no copy of the original to look at.
+    assert!(asked.lock().unwrap().iter().all(|o| o["op"] == "res_preview"));
+
+    // With the original here as it is there, that is the answer: no preview is asked for, and there is no line.
+    assert_eq!(p.get("123456789", &addr("/d/o.png")).await["fresh"], true);
+    let original = json!({"event":"res_preview","id":"123456789","original":true});
+    assert_eq!(p.call(preview("/d/o.png")).await, original);
+    let of = |path: &str| asked.lock().unwrap().iter().filter(|o| o["path"] == path).map(|o| o["op"].clone()).collect::<Vec<_>>();
+    assert_eq!(of("/d/o.png"), ["res_get", "res_get"]);
+    // A device that does not know previews, and a file that has none.
+    assert_eq!(p.call(preview("/d/q.png")).await, original);
+    assert_eq!(p.call(preview("/d/a.txt")).await, original);
+    assert_eq!(of("/d/a.txt"), Vec::<Value>::new());
+
+    // A preview is stopped by its address.
+    let req = p.send(preview("/d/s.png")).await;
+    until("asked", || !of("/d/s.png").is_empty()).await;
+    let left = Instant::now();
+    p.send(json!({"cmd":"res_stop","addr":addr("/d/s.png")})).await;
+    assert_eq!(p.answer(req).await, failed("broken off"));
+    assert!(left.elapsed() < Duration::from_secs(5));
+
+    let lines: Vec<_> = p.trace().iter().map(|l| [&l["op"], &l["path"], &l["bytes"], &l["ui"], &l["result"]].map(Value::clone)).collect();
+    assert_eq!(
+        lines,
+        [
+            [json!("preview"), json!("/d/p.png"), json!(4), json!(true), json!("ok")],
+            [json!("get"), json!("/d/o.png"), json!(5), json!(true), json!("ok")],
+            [json!("preview"), json!("/d/s.png"), json!(0), json!(true), json!("broken off")],
+        ]
+    );
+}
+
+
+#[tokio::test]
+async fn hub_shows_the_copy_from_before_of_a_picture_the_device_cannot_be_asked_about() {
+    let key = Key::new_local();
+    let a = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    let (f, addr) = a.hand(WORK, "a.png", b"hello").await;
+    let (g, deleted) = a.hand(WORK, "c.png", b"world").await;
+    let (_, never) = a.hand(WORK, "b.png", b"x").await;
+    let mut p = Phone::of(&a, &key).await;
+    assert_eq!(p.get(&a.id, &addr).await["fresh"], true);
+    assert_eq!(p.get(&a.id, &deleted).await["fresh"], true);
+    let preview = |addr: &str| json!({"cmd":"res_preview","id":a.id,"addr":addr});
+    let original = json!({"event":"res_preview","id":a.id,"original":true});
+
+    // The file is gone there: the copy here is shown, as the copy from before.
+    std::fs::remove_file(&g).unwrap();
+    assert_eq!(p.call(preview(&deleted)).await, original);
+    let r = p.get(&a.id, &deleted).await;
+    assert_eq!((&r["path"], &r["stale"], &r["why"]), (&json!(p.copy(&a.id, &g)), &json!(true), &json!("gone")), "{r}");
+
+    // The device is offline.
+    a.svc.stop();
+    assert_eq!(p.call(preview(&addr)).await, original);
+    let r = p.get(&a.id, &addr).await;
+    assert_eq!((&r["path"], &r["stale"], &r["why"]), (&json!(p.copy(&a.id, &f)), &json!(true), &json!("offline")), "{r}");
+    // Without a copy here, that is what is said.
+    assert_eq!(p.call(preview(&never)).await, failed("offline"));
+    let lines: Vec<_> = p.trace().iter().map(|l| [&l["op"], &l["result"]].map(Value::clone)).collect();
+    assert_eq!(lines, [["get", "ok"], ["get", "ok"], ["get", "gone"], ["get", "offline"], ["preview", "offline"]].map(|l| l.map(|s| json!(s))));
+}
+
+#[tokio::test]
+async fn hub_shows_the_copy_from_before_when_the_preview_cannot_be_got() {
+    let key = Key::new_local();
+    let gets = Arc::new(Mutex::new(0));
+    let (at, _ep) = fake_device_with(&key, {
+        let gets = gets.clone();
+        move |op, mut s, _| {
+            let nth = {
+                let mut n = gets.lock().unwrap();
+                *n += usize::from(op["op"] == "res_get");
+                *n
+            };
+            Box::pin(async move {
+                // Another version after the first get; its preview is gone by the time it is asked for.
+                let head = match (op["op"].as_str().unwrap_or_default(), nth) {
+                    ("res_get", 1) => ok(json!({"size":5,"mtime":1_700_000_000_123u64})),
+                    ("res_get", _) => ok(json!({"size":6,"mtime":1_700_000_000_456u64})),
+                    _ => err("gone"),
+                };
+                let _ = write_json(&mut s, &head).await;
+                if nth == 1 && op["op"] == "res_get" {
+                    let _ = s.write_all(b"hello").await;
+                }
+                let _ = s.shutdown().await;
+            })
+        }
+    });
+    let mut p = Phone::start(&key, "123456789", &at);
+    let addr = |path: &str| res_addr::format("123456789", WORK, path);
+    let preview = |path: &str| json!({"cmd":"res_preview","id":"123456789","addr":addr(path)});
+    assert_eq!(p.get("123456789", &addr("/d/o.png")).await["fresh"], true);
+    assert_eq!(p.call(preview("/d/o.png")).await, json!({"event":"res_preview","id":"123456789","original":true}));
+    assert_eq!(p.call(preview("/d/n.png")).await, failed("gone"));
+}

@@ -1117,7 +1117,15 @@ class ServiceFiles implements FilesApi {
 
   /// The address names the device.
   @override
-  FileGet get(String device, String addr, {int? askOver, bool refs = false}) => _ServiceGet(monitor, addr, askOver, refs);
+  FileGet get(String device, String addr, {int? askOver, bool refs = false, void Function(int got, int size)? onProgress}) =>
+      _ServiceGet(monitor, {'cmd': 'res_get', 'addr': addr, 'ui': true, 'ask_over': ?askOver, if (refs) 'refs': true, 'progress': true},
+          onProgress);
+
+  /// A computer shows originals.
+  @override
+  FilePreviewGet preview(String device, String addr,
+          {void Function(int pct, int ahead)? onMaking, void Function(int got, int size)? onProgress}) =>
+      const _NoPreview();
 
   @override
   Future<({String app, String name})> openThere(String device, String addr) async {
@@ -1190,9 +1198,17 @@ class _ServicePut implements FilePut {
   }
 }
 
+class _NoPreview implements FilePreviewGet {
+  const _NoPreview();
+  @override
+  Future<GotPreview?> get done => Future.value();
+  @override
+  void stop() {}
+}
+
 class _ServiceGet implements FileGet {
-  _ServiceGet(ServiceMonitor monitor, String addr, int? askOver, bool refs) {
-    done = _run(monitor, addr, askOver, refs);
+  _ServiceGet(ServiceMonitor monitor, Map<String, dynamic> cmd, void Function(int, int)? onProgress) {
+    done = _run(monitor, cmd, onProgress);
   }
 
   ServiceConnection? _c;
@@ -1201,20 +1217,32 @@ class _ServiceGet implements FileGet {
   @override
   late final Future<GotFile> done;
 
-  Future<GotFile> _run(ServiceMonitor monitor, String addr, int? askOver, bool refs) async {
-    ServiceConnection? c;
+  Future<GotFile> _run(ServiceMonitor monitor, Map<String, dynamic> cmd, void Function(int, int)? onProgress) async {
+    final ServiceConnection c;
     try {
       c = _c = await monitor.ownConnection();
-      if (_stopped) throw const FileError(brokenOff);
-      final r = await c.requestRaw({'cmd': 'res_get', 'addr': addr, 'ui': true, 'ask_over': ?askOver, if (refs) 'refs': true});
-      if (r case {'error': 'big', 'size': final int size}) throw FileTooBig(size);
-      if (r['ok'] != true) throw FileError('${r['error']}');
-      return GotFile.fromJson(r);
     } on ServiceException catch (e) {
+      throw FileError(e.message);
+    }
+    try {
+      if (_stopped) throw const FileError(brokenOff);
+      // Lines of how far it is, then the reply; an older service here has only that.
+      await for (final m in c.watch(cmd)) {
+        switch (m) {
+          case {'error': 'big', 'size': final int size}:
+            throw FileTooBig(size);
+          case {'ok': true}:
+            return GotFile.fromJson(m);
+          case {'ok': _}:
+            throw FileError('${m['error']}');
+          case {'got': final int got, 'size': final int size}:
+            onProgress?.call(got, size);
+        }
+      }
       // No answer came: closed by [stop], or the service went.
-      throw FileError(c == null ? e.message : brokenOff);
+      throw const FileError(brokenOff);
     } finally {
-      c?.close();
+      c.close();
     }
   }
 

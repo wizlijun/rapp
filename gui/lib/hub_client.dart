@@ -1127,6 +1127,10 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   final _puts = <String, void Function(int sent, int size)>{};
   int _nextPut = 1;
 
+  /// Who is told how far each get and preview comes, and how far each preview is made, by the address.
+  final _gets = <String, void Function(int got, int size)>{};
+  final _previews = <String, void Function(int pct, int ahead)>{};
+
   void _send(Map<String, dynamic> cmd) {
     if (!alive) return;
     try {
@@ -1145,10 +1149,17 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     final m = decodeLine(line);
     if (m == null) return;
     final event = m['event'];
-    if (event == 'res_put_progress') {
-      // Several times a second, and only for the one who puts it: no listener is told.
-      if (m case {'tag': final String tag, 'sent': final int sent, 'size': final int size}) _puts[tag]?.call(sent, size);
-      return;
+    // Several times a second, and only for the one who puts or gets it: no listener is told.
+    switch (m) {
+      case {'event': 'res_put_progress'}:
+        if (m case {'tag': final String tag, 'sent': final int sent, 'size': final int size}) _puts[tag]?.call(sent, size);
+        return;
+      case {'event': 'res_get_progress'}:
+        if (m case {'addr': final String addr, 'got': final int got, 'size': final int size}) _gets[addr]?.call(got, size);
+        return;
+      case {'event': 'res_preview_progress'}:
+        if (m case {'addr': final String addr, 'pct': final int pct, 'ahead': final int ahead}) _previews[addr]?.call(pct, ahead);
+        return;
     }
     switch (event) {
       case 'hosts':
@@ -1331,7 +1342,13 @@ class HubFiles implements FilesApi {
   }
 
   @override
-  FileGet get(String device, String addr, {int? askOver, bool refs = false}) => _HubGet(hub, device, addr, askOver, refs);
+  FileGet get(String device, String addr, {int? askOver, bool refs = false, void Function(int got, int size)? onProgress}) =>
+      _HubGet(hub, device, addr, askOver, refs, onProgress);
+
+  @override
+  FilePreviewGet preview(String device, String addr,
+          {void Function(int pct, int ahead)? onMaking, void Function(int got, int size)? onProgress}) =>
+      _HubPreview(hub, device, addr, onMaking, onProgress);
 
   @override
   Future<({String app, String name})> openThere(String device, String addr) async {
@@ -1383,9 +1400,20 @@ class _HubPut implements FilePut {
   }
 }
 
+/// Tells [told] of what comes for [addr] in [map] while [work] runs; another of the same address that comes after takes it
+/// over.
+Future<T> _telling<T, F extends Function>(Map<String, F> map, String addr, F? told, Future<T> Function() work) async {
+  if (told != null) map[addr] = told;
+  try {
+    return await work();
+  } finally {
+    if (told != null && identical(map[addr], told)) map.remove(addr);
+  }
+}
+
 class _HubGet implements FileGet {
-  _HubGet(this._hub, String device, this._addr, int? askOver, bool refs) {
-    done = _run(device, askOver, refs);
+  _HubGet(this._hub, String device, this._addr, int? askOver, bool refs, void Function(int, int)? onProgress) {
+    done = _telling(_hub._gets, _addr, onProgress, () => _run(device, askOver, refs));
   }
 
   final HubClient _hub;
@@ -1399,6 +1427,30 @@ class _HubGet implements FileGet {
       final m = await _hub._request({'cmd': 'res_get', 'id': device, 'addr': _addr, 'ask_over': ?askOver, if (refs) 'refs': true}, 'res_get');
       if (m['big'] == true) throw FileTooBig(m['size'] as int);
       return GotFile.fromJson(m);
+    } on HubException catch (e) {
+      throw FileError(e.message);
+    }
+  }
+
+  @override
+  void stop() => _hub._send({'cmd': 'res_stop', 'addr': _addr});
+}
+
+class _HubPreview implements FilePreviewGet {
+  _HubPreview(this._hub, String device, this._addr, void Function(int, int)? onMaking, void Function(int, int)? onProgress) {
+    done = _telling(_hub._previews, _addr, onMaking, () => _telling(_hub._gets, _addr, onProgress, () => _run(device)));
+  }
+
+  final HubClient _hub;
+  final String _addr;
+
+  @override
+  late final Future<GotPreview?> done;
+
+  Future<GotPreview?> _run(String device) async {
+    try {
+      final m = await _hub._request({'cmd': 'res_preview', 'id': device, 'addr': _addr}, 'res_preview');
+      return m['original'] == true ? null : GotPreview.fromJson(m);
     } on HubException catch (e) {
       throw FileError(e.message);
     }

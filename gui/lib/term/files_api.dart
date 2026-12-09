@@ -2,6 +2,8 @@
 // how it puts one into a session (§15). A computer asks its service (ServiceFiles), a phone or tablet its hub (HubFiles).
 import 'package:flutter/foundation.dart';
 
+import '../view/show_copy.dart' show PreviewKind;
+
 /// One file of a session's list.
 @immutable
 class TermFile {
@@ -91,6 +93,35 @@ class GotFile {
   final int? at;
 }
 
+/// A preview that is on this device now: a smaller copy of a picture or video, of [bytes]; the original has [orig] bytes
+/// and is [width] × [height] (null: not known).
+class GotPreview extends GotFile {
+  const GotPreview(super.path,
+      {required this.kind, required this.bytes, this.orig, this.width, this.height, super.stale, super.why, super.at});
+
+  /// Of a `res_preview` answer. Fails with a [FileError] (`bad reply`) without a path, its bytes, or a kind it knows.
+  factory GotPreview.fromJson(Map<String, dynamic> m) {
+    final kind = PreviewKind.values.where((k) => k.name == m['kind']).firstOrNull;
+    final f = GotFile.fromJson(m);
+    if (kind == null || m['path'] is! String || m['bytes'] is! int) throw const FileError('bad reply');
+    // A side of 0 is one that is not known.
+    int? side(Object? v) => v is int && v > 0 ? v : null;
+    return GotPreview(f.path,
+        kind: kind,
+        bytes: m['bytes'] as int,
+        orig: m['orig'] is int ? m['orig'] as int : null,
+        width: side(m['w']),
+        height: side(m['h']),
+        stale: f.stale,
+        why: f.why,
+        at: f.at);
+  }
+
+  final PreviewKind kind;
+  final int bytes;
+  final int? orig, width, height;
+}
+
 /// Why a file was not got or put, in the device's own words (`gone`, `offline`, …).
 class FileError implements Exception {
   const FileError(this.why);
@@ -134,6 +165,15 @@ abstract class FileGet {
   void stop();
 }
 
+/// The preview of a file on its way here.
+abstract class FilePreviewGet {
+  /// Null: the file has none, get the original. Fails with a [FileError].
+  Future<GotPreview?> get done;
+
+  /// Breaks it off: [done] fails, unless it was there already.
+  void stop();
+}
+
 /// One file on its way into a session.
 abstract class FilePut {
   /// Its path there. Fails with a [FileError].
@@ -151,8 +191,15 @@ abstract class FilesApi {
   /// Gets a file for a person who tapped it. The card and the outline of a document (`view/beside.dart`) are got with it too: a
   /// person opened the document, so these are asked for as by one. Nothing else may call this (spec §4.4). When more than
   /// [askOver] bytes must come, it fails with [FileTooBig] instead; null: however many. [refs]: what a document refers to
-  /// comes too, as far as it does in about 15 s, before it is done.
-  FileGet get(String device, String addr, {int? askOver, bool refs = false});
+  /// comes too, as far as it does in about 15 s, before it is done. [onProgress] is told how far the file itself is, at most
+  /// 4 times a second, or never (an older service).
+  FileGet get(String device, String addr, {int? askOver, bool refs = false, void Function(int got, int size)? onProgress});
+
+  /// Gets a smaller copy of a picture or video for a person who tapped it on a phone or tablet. While its device makes
+  /// it, [onMaking] is told how far that is ([pct]) or how many are before it ([ahead]); while it comes, [onProgress]. A
+  /// computer shows originals: null at once.
+  FilePreviewGet preview(String device, String addr,
+      {void Function(int pct, int ahead)? onMaking, void Function(int got, int size)? onProgress});
 
   /// Opens a file with the default app of its own device, for a person who asked for that; nothing comes here. That app,
   /// as a session of [device] is opened by. It can take the device 45 s. Fails with a [FileError].

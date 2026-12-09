@@ -11,7 +11,7 @@ pub fn day(t: i64) -> String {
     Local.timestamp_opt(t, 0).single().map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default()
 }
 
-/// Appends `line` to the file of its local day (of its `ts`, ms). Its fields: `ts`, `op` (`add` | `get` | `put` | `open` | `ok`),
+/// Appends `line` to the file of its local day (of its `ts`, ms). Its fields: `ts`, `op` (`add` | `get` | `preview` | `put` | `open` | `ok`),
 /// `dir` (`local` | `in` | `out`), `peer`, `term`, `path`, `bytes`, `how`, `ui`, `result`. Directory and file are this
 /// user's only.
 pub fn write(data: &Path, device: &str, line: &Value) -> Result<()> {

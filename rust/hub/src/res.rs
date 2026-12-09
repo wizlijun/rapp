@@ -1,6 +1,8 @@
 //! Files that terminal sessions of other devices hand over (session-resources spec), for an app with no service (iOS,
 //! Android): `{"cmd":"res_ls","id","term"}` lists those of a session,
-//! `{"cmd":"res_get","id","addr","ask_over"?,"refs"?}` gets one, and `{"cmd":"res_stop","addr"}` breaks that off.
+//! `{"cmd":"res_get","id","addr","ask_over"?,"refs"?}` gets one, with `{"event":"res_get_progress","addr","got","size"}` for
+//! the document at most 4 times a second. `{"cmd":"res_preview","id","addr"}` gets a preview of a picture or video instead,
+//! and tells as well how far the other device is with making it. `{"cmd":"res_stop","addr"}` breaks either off.
 //! `{"cmd":"res_open","id","addr"}` opens one on its device. `{"cmd":"res_put","id","term","file","tag","again"?}`
 //! sends one into a session, with `{"event":"res_put_progress","tag","sent","size"}` at most 4 times a second, and
 //! `{"cmd":"res_stop","tag"}` breaks that off. Where a file goes, how it gets there and the trace are the service's
@@ -11,6 +13,7 @@ use crate::link::Refused;
 use crate::Hub;
 use anyhow::{bail, Context, Result};
 use rapp_conn::res::fetch::{fetch, fetch_refs, made_anew, opened_anew, unasked, Giver, Want, BIG};
+use rapp_conn::res::preview::{fetch_preview, kind_of, Kind, NO_PREVIEW};
 use rapp_conn::res::send::{self, Source, Taker};
 use rapp_conn::res::{log, store, BROKEN};
 use rapp_conn::Pipe;
@@ -23,10 +26,10 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 
-/// What one `res_get` or `res_put` is stopped by: true once it is to end.
+/// What one `res_get`, `res_preview` or `res_put` is stopped by: true once it is to end.
 pub(crate) type Stop = Arc<watch::Sender<bool>>;
 
-/// One transfer: a get is told from others by its `addr`, a put by its `tag`.
+/// One transfer: a get or a preview is told from others by its `addr`, a put by its `tag`.
 struct Run {
     /// `addr` or `tag`.
     by: &'static str,
@@ -39,12 +42,12 @@ struct Run {
 pub(crate) struct Runs(Mutex<Vec<Run>>);
 
 impl Runs {
-    /// For a `res_get` or `res_put` line, what it is stopped by; None for any other line. Called as the line is read: the
+    /// For a `res_get`, `res_preview` or `res_put` line, what it is stopped by; None for any other line. Called as the line is read: the
     /// commands run side by side, and a `res_stop` behind it must find it.
     pub(crate) fn read(&self, line: &str) -> Option<Stop> {
         let v: Value = serde_json::from_str(line).ok()?;
         let by = match v["cmd"].as_str()? {
-            "res_get" => "addr",
+            "res_get" | "res_preview" => "addr",
             "res_put" => "tag",
             _ => return None,
         };
@@ -62,11 +65,13 @@ impl Runs {
     }
 }
 
-/// Another device, until the transfer is stopped or the app is in the background.
+/// Another device, until the transfer is stopped or the app is in the background. `far`: where how much of a file is here
+/// goes, `(got, size)`.
 struct Other<'a> {
     hub: &'a Hub,
     host: Host,
     stop: Stop,
+    far: Option<watch::Sender<(u64, u64)>>,
 }
 
 impl Other<'_> {
@@ -95,6 +100,12 @@ impl Giver for Other<'_> {
 
     /// Nothing here waits for a transfer to end.
     fn moves(&self) {}
+
+    fn progress(&self, got: u64, size: u64) {
+        if let Some(far) = &self.far {
+            far.send_replace((got, size));
+        }
+    }
 
     async fn unwanted(&self) {
         self.unwanted().await
@@ -186,22 +197,44 @@ pub(crate) async fn open(hub: &Hub, v: &Value) -> Result<Value> {
     }
 }
 
-/// Only the app sends this, for a person's tap: so it always asks as one (`ui`). One line in the trace; none when more than
-/// `ask_over` bytes must come: then nothing does, and the answer is `{"event":"res_get","id","big":true,"size"}`.
-/// `refs`: what a document refers to comes too, as far as it does (`fetch_refs`), before the answer, which is about the
-/// document alone.
-pub(crate) async fn get(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
+/// What a `res_get` or `res_preview` is for: device `id` and the `addr` there, the session and the path of that, and the data
+/// root and private directory here.
+struct Asked<'v> {
+    id: &'v str,
+    addr: &'v str,
+    term: String,
+    path: String,
+    host: Host,
+    home: PathBuf,
+    data: PathBuf,
+}
+
+fn asked<'v>(hub: &Hub, v: &'v Value) -> Result<Asked<'v>> {
     let id = v["id"].as_str().context("missing id")?;
     let (term, path) = place(v, id)?;
+    let addr = v["addr"].as_str().unwrap_or_default();
     let host = hub.host(id)?;
     let home = hub.at_home().0;
     let data = data_root(&home).context("no data here")?;
+    Ok(Asked { id, addr, term, path, host, home, data })
+}
+
+/// Only the app sends this, for a person's tap: so it always asks as one (`ui`). One line in the trace; none when more than
+/// `ask_over` bytes must come: then nothing does, and the answer is `{"event":"res_get","id","big":true,"size"}`.
+/// `refs`: what a document refers to comes too, as far as it does (`fetch_refs`), before the answer, which is about the
+/// document alone; so is `res_get_progress`.
+pub(crate) async fn get(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
+    let Asked { id, addr, term, path, host, home, data } = asked(hub, v)?;
     let (ts, mut moved) = (now_ms(), 0);
-    let other = Other { hub, host, stop };
+    let (far, at) = watch::channel((0, 0));
+    let other = Other { hub, host, stop, far: Some(far) };
     let mut copy = None;
     let r = match store::local_path(&data, id, &path) {
         Ok(dest) => {
-            let r = fetch(&data, &dest, &other, &Want { term: &term, path: &path, ui: true, ask_over: v["ask_over"].as_u64() }, &mut moved).await;
+            let want = Want { term: &term, path: &path, ui: true, ask_over: v["ask_over"].as_u64(), preview: false };
+            // Not the answer to the request, so without its `req`.
+            let tell = |got, size| async move { hub.emit(json!({"event":"res_get_progress","addr":addr,"got":got,"size":size}), &None).await };
+            let r = send::telling(fetch(&data, &dest, &other, &want, &mut moved), at, tell).await;
             copy = (r["ok"] == true && r["stale"] != true).then_some(dest);
             r
         }
@@ -229,6 +262,116 @@ pub(crate) async fn get(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
     Ok(ev)
 }
 
+/// A preview of a picture or a video, for a person (`ui`), as `preview_event` has it. The original is to be got as usual
+/// instead when the copy of it here is the file as it is now: that is asked first, and nothing comes for it. So it is when
+/// there is a copy of it here and the other device cannot be asked (`CANNOT_ASK`), and no preview from before: then the app
+/// shows that copy, as `res_get` gives it, with when it is from. While the other
+/// device makes the preview, `{"event":"res_preview_progress","addr","pct","ahead"}` whenever one of them changes; while
+/// it comes, `res_get_progress`. One line in the trace (`preview`) when bytes came or it failed; none for the original.
+pub(crate) async fn preview(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
+    let Asked { id, addr, term, path, host, home, data } = asked(hub, v)?;
+    let Some(kind) = kind_of(&path) else { return Ok(original(id)) };
+    let original_here = match store::local_path(&data, id, &path) {
+        Err("bad address") => bail!("bad address"),
+        dest => dest.ok(),
+    };
+    let (ts, mut moved) = (now_ms(), 0);
+    let mut other = Other { hub, host, stop, far: None };
+    let here = match original_here {
+        Some(dest) => copy_here(&data, &dest, &other, (&term, &path)).await,
+        None => Here::No,
+    };
+    // A copy that the other device cannot be asked about is shown as it was before previews: as the copy from before.
+    if matches!(here, Here::AsItIs | Here::Only) {
+        return Ok(original(id));
+    }
+    let (far, at) = watch::channel((0, 0));
+    other.far = Some(far);
+    let (made, making_at) = watch::channel((0, 0));
+    let mut last = None;
+    let making = move |pct: u8, ahead: u32| {
+        if last.replace((pct, ahead)) != Some((pct, ahead)) {
+            made.send_replace((pct.into(), ahead.into()));
+        }
+    };
+    let want = Want { term: &term, path: &path, ui: true, ask_over: None, preview: true };
+    // Neither is the answer to the request, so without its `req`.
+    let got = |got, size| async move { hub.emit(json!({"event":"res_get_progress","addr":addr,"got":got,"size":size}), &None).await };
+    let far_made = |pct, ahead| async move { hub.emit(json!({"event":"res_preview_progress","addr":addr,"pct":pct,"ahead":ahead}), &None).await };
+    let work = fetch_preview(&data, id, &other, &want, making, &mut moved);
+    let r = send::telling(send::telling(work, at, got), making_at, far_made).await;
+    let ev = match r["error"].as_str() {
+        Some(why) if matches!(here, Here::Older) && CANNOT_ASK.contains(&why) => Ok(original(id)),
+        _ => preview_event(id, kind, &r),
+    };
+    let failed = r["ok"] != true || r["stale"] == true;
+    if ev.as_ref().map_or(true, |e| e["original"] != true) && (moved > 0 || failed) {
+        let mut line = log::got(ts, Some(id), (&term, &path), true, moved, &r);
+        line["op"] = json!("preview");
+        note(hub, home, data, line).await;
+    }
+    ev
+}
+
+/// Why the other device cannot be asked for a file, so that the copy from before is what there is.
+const CANNOT_ASK: [&str; 3] = ["offline", "gone", "no session"];
+
+/// The copy of the original here, next to the file of the other device as it is now.
+enum Here {
+    /// There is none.
+    No,
+    /// It is that file.
+    AsItIs,
+    /// It is another version, or what it is was not found out.
+    Older,
+    /// The other device cannot be asked (`CANNOT_ASK`): it is the file as far as is known.
+    Only,
+}
+
+/// What the copy at `dest` is of the file of `giver`. Nothing comes for it, and nothing is written to the trace.
+async fn copy_here(data: &Path, dest: &Path, giver: &Other<'_>, (term, path): (&str, &str)) -> Here {
+    let at = dest.to_path_buf();
+    if !tokio::task::spawn_blocking(move || store::look(&at).0.is_some()).await.unwrap_or(false) {
+        return Here::No;
+    }
+    let r = fetch(data, dest, giver, &Want { term, path, ui: true, ask_over: Some(0), preview: false }, &mut 0).await;
+    match (&r["ok"], &r["stale"], r["why"].as_str()) {
+        (Value::Bool(true), Value::Bool(true), Some(why)) if CANNOT_ASK.contains(&why) => Here::Only,
+        (Value::Bool(true), Value::Bool(true), _) => Here::Older,
+        (Value::Bool(true), ..) => Here::AsItIs,
+        _ => Here::Older,
+    }
+}
+
+/// The answer that the original of a file of device `id` is to be got instead of a preview.
+fn original(id: &str) -> Value {
+    json!({"event":"res_preview","id":id,"original":true})
+}
+
+/// The answer to `res_preview` from the reply `r` of `fetch_preview` for a file of device `id` that is of `kind`:
+/// `{"event":"res_preview","id","path","bytes","fresh"?,"kind","orig"?,"w"?,"h"?,"stale"?,"why"?,"at"?}`, where a side of 0 is
+/// not known; `original` when the device says so, has no preview of it or knows none; or the error.
+fn preview_event(id: &str, kind: Kind, r: &Value) -> Result<Value> {
+    match r["error"].as_str() {
+        Some(NO_PREVIEW | "unknown op") => return Ok(original(id)),
+        Some(e) => bail!("{e}"),
+        None if r["original"] == true => return Ok(original(id)),
+        None => {}
+    }
+    let mut ev = json!({"event":"res_preview","id":id,"kind":kind.as_str()});
+    for k in ["path", "bytes", "fresh", "orig", "stale", "why", "at"] {
+        if let Some(x) = r.get(k) {
+            ev[k] = x.clone();
+        }
+    }
+    for side in ["w", "h"] {
+        if let Some(n) = r[side].as_u64().filter(|n| *n > 0) {
+            ev[side] = json!(n);
+        }
+    }
+    Ok(ev)
+}
+
 /// Sends a file the app has picked or made, for a person (`ui`), with one line in the trace:
 /// `{"event":"res_put","id","tag","path","addr"}` with its path there. `again`: not the first one of it, and none
 /// before succeeded, however it ended: it may be there. Only where there is no service: on a computer every file that leaves passes that one's check.
@@ -246,7 +389,7 @@ pub(crate) async fn put(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
         Err(e) => (file.to_string(), err(e)),
         Ok((path, src)) => {
             let (far, at) = watch::channel((0, src.size));
-            let to = To { other: Other { hub, host, stop }, size: src.size, far };
+            let to = To { other: Other { hub, host, stop, far: None }, size: src.size, far };
             // Not the answer to the request, so without its `req`.
             let tell = |sent, size| async move { hub.emit(json!({"event":"res_put_progress","tag":tag,"sent":sent,"size":size}), &None).await };
             let sent = send::telling(send::put(&to, id, term, src, v["again"] == true, &mut moved), at, tell).await;
@@ -345,13 +488,36 @@ mod tests {
         let gets = Runs::default();
         let read = |addr: &str| gets.read(&json!({"cmd":"res_get","addr":addr}).to_string()).unwrap();
         let (a, b, again) = (read("a"), read("b"), read("a"));
+        let preview = gets.read(&json!({"cmd":"res_preview","id":"123456789","addr":"a"}).to_string()).unwrap();
         assert!(gets.read(r#"{"cmd":"res_stop","addr":"a"}"#).is_none() && gets.read("{").is_none());
         gets.stop("addr", "a");
-        assert_eq!([&a, &b, &again].map(|s| *s.borrow()), [true, false, true]);
+        assert_eq!([&a, &b, &again, &preview].map(|s| *s.borrow()), [true, false, true, true]);
         // One that ended is forgotten, and the next is another.
-        drop((a, again));
+        drop((a, again, preview));
         assert!(!*read("a").borrow());
         assert_eq!(gets.0.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_preview_is_told_as_the_app_takes_it() {
+        let original = json!({"event":"res_preview","id":"123456789","original":true});
+        for r in [json!({"ok":true,"original":true}), err(NO_PREVIEW), err("unknown op")] {
+            assert_eq!(preview_event("123456789", Kind::Image, &r).unwrap(), original, "{r}");
+        }
+        let r = json!({"ok":true,"path":"/p/a.jpg","bytes":2000,"fresh":true,"orig":9000,"w":1536,"h":2048});
+        assert_eq!(
+            preview_event("123456789", Kind::Image, &r).unwrap(),
+            json!({"event":"res_preview","id":"123456789","path":"/p/a.jpg","bytes":2000,"fresh":true,"kind":"image","orig":9000,"w":1536,"h":2048})
+        );
+        // Sides of 0 are not known; a stale one has no `orig` and keeps why and since when.
+        let r = json!({"ok":true,"path":"/p/v.mp4","bytes":2000,"stale":true,"why":"offline","at":1_700_000_000_000u64,"w":0,"h":0});
+        assert_eq!(
+            preview_event("123456789", Kind::Video, &r).unwrap(),
+            json!({"event":"res_preview","id":"123456789","path":"/p/v.mp4","bytes":2000,"kind":"video","stale":true,"why":"offline","at":1_700_000_000_000u64})
+        );
+        for e in ["offline", BROKEN, "busy", "gone"] {
+            assert_eq!(preview_event("123456789", Kind::Image, &err(e)).unwrap_err().to_string(), e);
+        }
     }
 
     #[test]

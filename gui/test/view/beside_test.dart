@@ -28,10 +28,15 @@ class _Files implements FilesApi {
   }
 
   @override
-  FileGet get(String device, String addr, {int? askOver, bool refs = false}) {
+  FileGet get(String device, String addr, {int? askOver, bool refs = false, void Function(int got, int size)? onProgress}) {
     gets.add((device, addr, askOver, refs));
     return _Get(getting());
   }
+
+@override
+  FilePreviewGet preview(String device, String addr,
+          {void Function(int pct, int ahead)? onMaking, void Function(int got, int size)? onProgress}) =>
+      throw UnimplementedError();
 
   @override
   Future<({String app, String name})> openThere(String device, String addr) => throw UnimplementedError();

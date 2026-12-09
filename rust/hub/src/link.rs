@@ -169,7 +169,7 @@ fn repeatable(op: &Op) -> bool {
 /// Whether the app sends `op` by itself, or for a file, while the user works in a session on the same link: no failure of it
 /// may end a link that is still up.
 fn aside(op: &Op) -> bool {
-    matches!(op, Op::ResList { .. } | Op::ResGet { .. } | Op::ResPut { .. } | Op::ResOpen { .. })
+    matches!(op, Op::ResList { .. } | Op::ResGet { .. } | Op::ResPreview { .. } | Op::ResPut { .. } | Op::ResOpen { .. })
 }
 
 /// The host has the request, and its reply did not come in time.
@@ -1360,7 +1360,9 @@ mod tests {
         let get = Op::ResGet { term: "t".into(), path: "/a".into(), offset: 0, ui: true };
         let put = Op::ResPut { term: "t".into(), name: "a".into(), size: 1, offset: 0, mtime: 0, again: false };
         let open = Op::ResOpen { term: "t".into(), path: "/a".into() };
-        for op in [Op::ResList { term: "t".into() }, get, put, open] {
+        let preview = Op::ResPreview { term: "t".into(), path: "/a.png".into(), offset: 0, ui: true };
+        assert!(super::aside(&preview) && repeatable(&preview));
+        for op in [Op::ResList { term: "t".into() }, get, put, open, preview] {
             assert!(spares(&op, &Link::Relay, &late) && !spares(&op, &Link::Relay, &lost), "{op:?}");
         }
         assert!(!spares(&Op::ListApps, &Link::Relay, &late));

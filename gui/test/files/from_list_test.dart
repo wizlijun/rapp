@@ -333,6 +333,27 @@ void main() {
     expect(find.text('取到本机的文件 · 2 KB'), findsOneWidget);
   });
 
+  testWidgets('settings: the previews count in what they take up', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('from_row_test');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    File('${tmp.path}/files/from/1/d/a.png')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync([1, 2, 3]);
+    File('${tmp.path}/files/previews/1/d/a.png.jpg')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync([1, 2, 3, 4, 5]);
+    await boot(tester);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(MaterialApp(
+        theme: themeDataFor(RappTheme.matrix),
+        home: Scaffold(body: FromSizeRow(state: s, style: const TextStyle(), store: FromStore(tmp.path))),
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await tester.pump();
+    });
+    expect(find.text('取到本机的文件 · 8 B'), findsOneWidget);
+  });
+
   testWidgets('settings: 清空 says when something stayed', (tester) async {
     for (final phone in [false, true]) {
       store.files = store.stay = [];

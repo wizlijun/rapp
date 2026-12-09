@@ -492,6 +492,7 @@ impl Service {
             prelogin_spawner: None,
             system_checks: Default::default(),
             res,
+            previews: Default::default(),
             auth: Default::default(),
             screen: screen.map(|o| Arc::new(screen::Follow::new(o))),
         };
@@ -676,6 +677,7 @@ impl Service {
             prelogin_spawner: effective_spawner,
             system_checks: Default::default(),
             res: Default::default(),
+            previews: Default::default(),
             auth: Default::default(),
             screen: None,
         };

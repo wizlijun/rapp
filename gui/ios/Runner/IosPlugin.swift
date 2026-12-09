@@ -96,7 +96,7 @@ final class IosPlugin: NSObject, FlutterPlugin {
         result(FlutterError(code: "share", message: "no view controller to present from", details: nil))
       }
     case "openFile":
-      guard let path = args["path"] as? String, let from = Self.fromOthers, let file = Self.fetched(path, in: from) else {
+      guard let path = args["path"] as? String, let file = Self.gotHere.lazy.compactMap({ Self.fetched(path, in: $0) }).first else {
         return result(FlutterError(code: "openFile", message: "not a file from another device", details: nil))
       }
       if Self.preview(file) || Self.share(file.path) { result(true) } else {
@@ -234,6 +234,15 @@ final class IosPlugin: NSObject, FlutterPlugin {
     try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
       .appendingPathComponent("rapp/files/from")
   }
+
+  /// The data root's `files/previews/`: the smaller copies of pictures and videos (`preview_path` in the same file).
+  private static var previewsOfOthers: URL? {
+    try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+      .appendingPathComponent("rapp/files/previews")
+  }
+
+  /// Where a file may be opened from: what was got, and its previews. (`openHtml` is for `fromOthers` alone.)
+  static var gotHere: [URL] { [fromOthers, previewsOfOthers].compactMap { $0 } }
 
   /// [path] with its links resolved, when it is a file in the directory [from]: nothing else is opened.
   static func fetched(_ path: String, in from: URL) -> URL? {
