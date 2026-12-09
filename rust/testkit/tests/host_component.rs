@@ -115,14 +115,23 @@ impl Rig {
     }
 }
 
-/// The script as the Host: a patrol every 2 seconds, a reminder after 1.
+/// The script as the Host: a line every 2 seconds.
 fn settings(root: &Path) -> Value {
-    json!({"start": ["/bin/bash", root.join("host.sh"), WORD], "patrol_minutes": 2, "blocked_minutes": 1})
+    json!({"start": ["/bin/bash", root.join("host.sh"), WORD], "say": {"every_minutes": 2, "text": "巡检"}})
 }
 
+/// Settings saved by this version, of a component that is on.
 fn saved(root: &Path, config: Value) {
-    let v = json!({"version": 1, "components": {"host": {"on": true, "rev": 1, "config": config}}});
+    saved_entry(root, json!({"on": true, "rev": 1, "config": config, "config_version": 2}));
+}
+
+fn saved_entry(root: &Path, entry: Value) {
+    let v = json!({"version": 1, "components": {"host": entry}});
     std::fs::write(root.join("l/components.json"), v.to_string()).unwrap();
+}
+
+fn saved_file(root: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(root.join("l/components.json")).unwrap()).unwrap()
 }
 
 #[tokio::test]
@@ -295,8 +304,9 @@ async fn wait_emits(a: &Rig, port: u16, want: &[&str]) -> Vec<Value> {
     }
 }
 
+/// A question is for 需要你, as any terminal's: the component sends no `ask` of its own, and no line goes to it.
 #[tokio::test]
-async fn a_question_is_told_once_and_never_answered() {
+async fn a_question_sends_nothing() {
     let port = free_port();
     let a = Rig::start(host_opts(), |root| {
         let v = json!({"state": {"on": true, "port": port, "store": "memory"}});
@@ -305,43 +315,26 @@ async fn a_question_is_told_once_and_never_answered() {
     })
     .await;
     let ask = a.root.join("ask");
-    a.until("a patrol", |a| !a.lines("got").is_empty()).await;
+    a.until("a line", |a| !a.lines("got").is_empty()).await;
     // A run before this one may have left a reminder.
     wait_emits(&a, port, &["clear"]).await;
 
     std::fs::write(&ask, "").unwrap();
-    let got = wait_emits(&a, port, &["clear", "ask"]).await;
-    let e = &got[1];
-    assert_eq!((&e["key"], &e["text"]), (&json!("host-blocked"), &json!("host 停在确认框，等你答复")), "{e}");
-    assert!(e["session"].as_str().is_some_and(|s| s.starts_with("term:pty:")) && e["src"] == "emit", "{e}");
+    tokio::time::sleep(Duration::from_secs(1)).await;
     let n = a.lines("got").len();
+    // Three of its minutes, and more.
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(a.lines("got").len(), n, "nothing is sent to a question");
-    assert_eq!(emits(port).await.len(), 2, "told once");
+    assert_eq!(emits(port).await.len(), 1, "nothing is told");
 
     std::fs::remove_file(&ask).unwrap();
-    let got = wait_emits(&a, port, &["clear", "ask", "clear"]).await;
-    assert_eq!(got[2]["key"], "host-blocked");
-    a.until("patrols again", |a| a.lines("got").len() > n).await;
-
-    // Other settings at a question: the reminder is taken back and, as the question still stands, sent again. The app
-    // hides one that is not from a later second than the `clear`.
-    std::fs::write(&ask, "").unwrap();
-    wait_emits(&a, port, &["clear", "ask", "clear", "ask"]).await;
-    let mut new = a.settings();
-    new["patrol_minutes"] = json!(3);
-    let r = a.set(json!({"config": new, "rev": 1})).await;
-    assert_eq!(r["ok"], true, "{r}");
-    let got = wait_emits(&a, port, &["clear", "ask", "clear", "ask", "clear", "ask"]).await;
-    let at: Vec<u64> = got.iter().map(|e| e["at"].as_u64().unwrap()).collect();
-    assert!(at[1] > at[0] && at[3] > at[2] && at[5] > at[4], "{at:?}");
-
-    // Switched off at a question: the reminder goes with it.
+    a.until("lines again", |a| a.lines("got").len() > n).await;
     a.set(json!({"on": false})).await;
-    wait_emits(&a, port, &["clear", "ask", "clear", "ask", "clear", "ask", "clear"]).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(emits(port).await.len(), 1);
 }
 
-/// What was typed and is not sent holds the patrols up, and the user is told; once it is deleted they go on, though the
+/// What was typed and is not sent holds the lines up, and the user is told; once it is deleted they go on, though the
 /// Host has said nothing meanwhile.
 #[tokio::test]
 async fn typing_holds_the_patrols_up_only_while_it_is_in_the_box() {
@@ -366,7 +359,7 @@ async fn typing_holds_the_patrols_up_only_while_it_is_in_the_box() {
                  *) line=$line$c ;;\nesac\ndone\n"
             ),
         );
-        saved(root, json!({"start": ["/bin/bash", root.join("box.sh")], "patrol_minutes": 2, "blocked_minutes": 1}));
+        saved(root, json!({"start": ["/bin/bash", root.join("box.sh")], "say": {"every_minutes": 2, "text": "巡检"}}));
     })
     .await;
     a.until("a patrol", |a| !a.lines("got").is_empty()).await;
@@ -375,18 +368,19 @@ async fn typing_holds_the_patrols_up_only_while_it_is_in_the_box() {
     let send = |text: &str, keys: &[&str]| json!({"cmd": "term_send", "term": "host", "text": text, "enter": false, "keys": keys});
     let r = a.ipc(send("x", &[])).await;
     assert_eq!(r["ok"], true, "{r}");
-    a.wait_item("degraded", Some("Host 的输入框里有没发出去的字，巡检先停了")).await;
+    a.wait_item("degraded", Some("Host 的输入框里有没发出去的字，定时送话先停了")).await;
     let n = a.lines("got").len();
     let got = wait_emits(&a, port, &["clear", "ask"]).await;
-    let text = "host 的巡检停了，输入框里可能有没发出去的字，请去看一下";
-    assert_eq!((&got[1]["key"], &got[1]["text"]), (&json!("host-blocked"), &json!(text)), "{got:?}");
+    let text = "host 的定时送话停了，输入框里可能有没发出去的字，请去看一下";
+    assert_eq!((&got[1]["key"], &got[1]["text"]), (&json!("host-say-stuck"), &json!(text)), "{got:?}");
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!((a.lines("got").len(), emits(port).await.len()), (n, 2), "nothing is sent, and it is told once");
 
     let r = a.ipc(send("", &["Backspace"])).await;
     assert_eq!(r["ok"], true, "{r}");
     a.until("patrols again", |a| a.lines("got").len() > n + 1).await;
-    wait_emits(&a, port, &["clear", "ask", "clear"]).await;
+    let got = wait_emits(&a, port, &["clear", "ask", "clear"]).await;
+    assert_eq!(got[2]["key"], "host-say-stuck");
     a.wait_item("running", None).await;
     assert!(a.lines("got").iter().all(|l| l == "巡检"), "{:?}", a.lines("got"));
 }
@@ -485,8 +479,8 @@ async fn it_is_off_by_default_and_takes_no_bad_settings() {
     let a = Rig::start(host_opts(), |_| {}).await;
     let c = a.item().await;
     let want = json!({
-        "id": "host", "name": "Host", "desc": "开机后让这台电脑的 Host 回到岗位，按时巡检，卡住时提醒你",
-        "on": false, "default": false, "status": "off", "supported": true, "config_version": 1, "rev": 0,
+        "id": "host", "name": "Host", "desc": "开机后让这台电脑的 Host 回到岗位，按你写的时间给它送一句话",
+        "on": false, "default": false, "status": "off", "supported": true, "config_version": 2, "rev": 0,
     });
     assert_eq!(c, want);
     for bad in [
@@ -497,13 +491,82 @@ async fn it_is_off_by_default_and_takes_no_bad_settings() {
         json!({"dir": "zqword"}),
         json!({"dir": "/zqword/none"}),
         json!({"name": "zqword:1"}),
-        json!({"patrol_minutes": -1}),
-        json!({"blocked_minutes": 1.5}),
+        json!({"say": {"every_minutes": 0, "text": "zqword"}}),
+        json!({"say": {"every_minutes": 1, "text": "zqword\n"}}),
+        json!({"patrol_minutes": 15}),
+        json!({"blocked_minutes": 2}),
     ] {
         let r = a.set(json!({"on": true, "config": bad, "rev": 0})).await;
         let e = r["error"].as_str().unwrap_or_default();
         assert!(e.starts_with("bad config: ") && !e.contains(WORD), "{bad}: {r}");
     }
+    // Settings of the version before say what to write instead.
+    let r = a.set(json!({"config": {"patrol_minutes": 15}, "rev": 0})).await;
+    assert!(r["error"].as_str().unwrap_or_default().contains("write say"), "{r}");
+    let r = a.set(json!({"config": {"blocked_minutes": 2}, "rev": 0})).await;
+    assert!(r["error"].as_str().unwrap_or_default().contains("removed"), "{r}");
     assert_eq!(a.item().await, want, "nothing was switched or saved");
     assert_eq!(a.lines("launches").len(), 0);
+}
+
+// ---- the settings of version 1 ----
+
+/// Settings saved by the version before are turned once, and the Host goes on as it did; that version's reminder is
+/// taken back once.
+#[tokio::test]
+async fn an_old_config_is_upgraded_and_runs_as_before() {
+    let port = free_port();
+    let a = Rig::start(host_opts(), |root| {
+        let v = json!({"state": {"on": true, "port": port, "store": "memory"}});
+        std::fs::write(root.join("l/services.json"), v.to_string()).unwrap();
+        let old = json!({"start": ["/bin/bash", root.join("host.sh"), WORD], "patrol_minutes": 2, "blocked_minutes": 1});
+        saved_entry(root, json!({"on": true, "rev": 1, "config": old}));
+    })
+    .await;
+    a.until("a line", |a| !a.lines("got").is_empty()).await;
+    assert_eq!(a.lines("got")[0], "巡检");
+    let entry = saved_file(&a.root)["components"]["host"].clone();
+    let start = json!(["/bin/bash", a.root.join("host.sh"), WORD]);
+    let want = json!({"on": true, "rev": 2, "config_version": 2, "config": {"start": start, "say": {"every_minutes": 2, "text": "巡检"}}});
+    assert_eq!(entry, want);
+    let got = wait_emits(&a, port, &["clear", "clear"]).await;
+    let mut keys: Vec<&str> = got.iter().map(|e| e["key"].as_str().unwrap()).collect();
+    keys.sort();
+    assert_eq!(keys, ["host-blocked", "host-say-stuck"]);
+    assert_eq!(a.item().await["status"], "running");
+}
+
+/// Upgraded again after a restart: nothing more is changed, and the old reminder is not taken back again.
+#[tokio::test]
+async fn an_upgraded_config_stays_as_it_is() {
+    let a = Rig::start(host_opts(), |root| {
+        let old = json!({"start": ["/bin/bash", root.join("host.sh"), WORD], "patrol_minutes": 2});
+        saved_entry(root, json!({"on": true, "config": old}));
+    })
+    .await;
+    a.until("a line", |a| !a.lines("got").is_empty()).await;
+    let first = std::fs::read(a.root.join("l/components.json")).unwrap();
+    let Rig { svc, windows } = a;
+    svc.stop();
+    drop(svc);
+    let a = Rig { svc: windows.service(Some(host_opts())).await, windows };
+    let n = a.lines("got").len();
+    a.until("a line from the new service", |a| a.lines("got").len() > n).await;
+    assert_eq!(std::fs::read(a.root.join("l/components.json")).unwrap(), first);
+    assert_eq!(log_events(&a.home()).iter().filter(|v| v["ev"] == "component_upgraded").count(), 1);
+}
+
+/// One that is off with no settings, switched on later: nobody calls it.
+#[tokio::test]
+async fn without_say_nothing_is_sent() {
+    let a = Rig::start(host_opts(), |root| saved_entry(root, json!({"on": false}))).await;
+    let r = a.set(json!({"on": true, "config": {"start": ["/bin/bash", a.root.join("host.sh"), WORD]}, "rev": 0})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(a.lines("got").is_empty(), "{:?}", a.lines("got"));
+    // It is still looked after.
+    assert!(kill("-TERM", &a.lines("pids")[0]));
+    a.until("a second start", |a| a.lines("starts").len() == 2).await;
+    a.wait_item("running", None).await;
 }
