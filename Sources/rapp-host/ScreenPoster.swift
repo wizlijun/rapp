@@ -55,11 +55,26 @@ func gateEvent(_ e: CGEvent) -> GateEvent {
     }
 }
 
+/// What an event presses or lets go of, for the down tracker.
+func inputEdge(_ e: CGEvent) -> InputEdge {
+    let button = { Int(e.getIntegerValueField(.mouseEventButtonNumber)) }
+    let code = { UInt16(truncatingIfNeeded: e.getIntegerValueField(.keyboardEventKeycode)) }
+    switch e.type {
+    case .keyDown: return .keyDown(code())
+    case .keyUp: return .keyUp(code())
+    case .flagsChanged: return .modifiers(e.flags.rawValue)
+    case .leftMouseDown, .rightMouseDown, .otherMouseDown: return .buttonDown(button())
+    case .leftMouseUp, .rightMouseUp, .otherMouseUp: return .buttonUp(button())
+    default: return .other
+    }
+}
+
 /// `rapp-host screen`: tells who is on the screen, posts relayed events there, and hands the screen over.
 final class ScreenPoster {
     private let output: WorkerOutput
     private let queue = DispatchQueue(label: "rapp.screen")
     private var gate = HoldGate()
+    private var downs = DownTracker()
     private var owner = ScreenOwner.unclear
     private var drops = ["held": 0, "not_on_screen": 0]
     private var lastDropLine = -Double.infinity
@@ -99,10 +114,15 @@ final class ScreenPoster {
             // The owner is read again now: the last look may be 100 ms old, and a key sent to the wrong account is worse.
             let on = currentScreenOwner()
             guard let event = CGEvent(withDataAllocator: nil, data: data as CFData) else { return }
-            switch gate.admit(gateEvent(event), on: on, expected: target, now: now()) {
-            case .post: event.post(tap: .cghidEventTap)
-            case .held: drops["held", default: 0] += 1
-            case .notOnScreen: drops["not_on_screen", default: 0] += 1
+            let edge = inputEdge(event)
+            // The gate sees every event (a click's up may start a hold); an up for something that went down on this
+            // screen is posted even when the gate drops it, so nothing stays held down.
+            let verdict = gate.admit(gateEvent(event), on: on, expected: target, now: now())
+            if verdict == .post || downs.releases(edge, on: on, expected: target) {
+                event.post(tap: .cghidEventTap)
+                downs.posted(edge, on: on)
+            } else {
+                drops[verdict == .held ? "held" : "not_on_screen", default: 0] += 1
             }
             flushDrops(force: false)
         case .handOver:
