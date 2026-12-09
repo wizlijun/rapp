@@ -45,7 +45,8 @@ class GlyphRun {
   final GlyphKind kind;
 }
 
-bool _isBox(int r) => r >= 0x2500 && r <= 0x259F;
+/// Drawn by [drawBoxChar], not the font: box drawing and blocks, braille, and the Powerline separators (U+E0B0–E0BF).
+bool _isBox(int r) => (r >= 0x2500 && r <= 0x259F) || (r >= 0x2800 && r <= 0x28FF) || (r >= 0xE0B0 && r <= 0xE0BF);
 
 /// Splits a row into glyph runs placed by column. Only same-style, one-column
 /// ASCII-range cells are merged into a run; wide and other non-ASCII glyphs get
@@ -158,6 +159,14 @@ bool drawBoxChar(Canvas c, int rune, Rect cell, Color color, {double dpr = 1.0})
       fill(cell.left, cell.top, cell.right, cell.bottom, 0.75);
       return true;
   }
+  if (rune >= 0x2800 && rune <= 0x28FF) {
+    _braille(c, rune - 0x2800, cell, paint, dpr);
+    return true;
+  }
+  if (rune >= 0xE0B0 && rune <= 0xE0BF) {
+    _powerline(c, rune, cell, color, dpr);
+    return true;
+  }
   final arms = _arms[rune];
   if (arms == null) return false;
 
@@ -221,4 +230,77 @@ bool drawBoxChar(Canvas c, int rune, Rect cell, Color color, {double dpr = 1.0})
     arm(d);
   }
   return true;
+}
+
+// Braille dots by bit: dots 1-3 down the left column, 4-6 down the right, then 7 and 8 on the bottom row.
+const _dots = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (0, 3), (1, 3)];
+
+/// The braille pattern [bits] (the rune minus U+2800): square dots on a 2 × 4 grid filling the cell.
+void _braille(Canvas c, int bits, Rect cell, Paint paint, double dpr) {
+  final cw = cell.width / 2, rh = cell.height / 4;
+  final d = math.max(1 / dpr, _snap(math.min(cw, rh) * 0.5, dpr));
+  for (var i = 0; i < 8; i++) {
+    if (bits >> i & 1 == 0) continue;
+    final (col, row) = _dots[i];
+    final x = _snap(cell.left + cw * (col + 0.5) - d / 2, dpr), y = _snap(cell.top + rh * (row + 0.5) - d / 2, dpr);
+    c.drawRect(Rect.fromLTWH(x, y, d, d), paint);
+  }
+}
+
+/// The Powerline separators U+E0B0–E0BF, edge to edge so they meet the next cell's background without a seam.
+void _powerline(Canvas c, int rune, Rect r, Color color, double dpr) {
+  final solid = Paint()..color = color;
+  final line = Paint()
+    ..color = color
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = math.max(1 / dpr, _snap(math.max(1.0, r.width / 8), dpr));
+  final l = r.left, t = r.top, rt = r.right, b = r.bottom, cy = r.center.dy;
+  void fill(List<Offset> pts) => c.drawPath(Path()..addPolygon(pts, true), solid);
+  void stroke(List<Offset> pts) => c.drawPath(Path()..addPolygon(pts, false), line);
+  // The half ellipses of U+E0B4–E0B7: centred on the left edge bulging right, or on the right edge bulging left.
+  Path half(bool right, {required bool close}) {
+    final p = Path();
+    if (right) {
+      p
+        ..moveTo(l, t)
+        ..arcTo(Rect.fromLTRB(l - r.width, t, rt, b), -math.pi / 2, math.pi, false);
+    } else {
+      p
+        ..moveTo(rt, b)
+        ..arcTo(Rect.fromLTRB(l, t, rt + r.width, b), math.pi / 2, math.pi, false);
+    }
+    if (close) p.close();
+    return p;
+  }
+
+  switch (rune) {
+    case 0xE0B0:
+      fill([Offset(l, t), Offset(rt, cy), Offset(l, b)]);
+    case 0xE0B1:
+      stroke([Offset(l, t), Offset(rt, cy), Offset(l, b)]);
+    case 0xE0B2:
+      fill([Offset(rt, t), Offset(l, cy), Offset(rt, b)]);
+    case 0xE0B3:
+      stroke([Offset(rt, t), Offset(l, cy), Offset(rt, b)]);
+    case 0xE0B4:
+      c.drawPath(half(true, close: true), solid);
+    case 0xE0B5:
+      c.drawPath(half(true, close: false), line);
+    case 0xE0B6:
+      c.drawPath(half(false, close: true), solid);
+    case 0xE0B7:
+      c.drawPath(half(false, close: false), line);
+    case 0xE0B8:
+      fill([Offset(l, t), Offset(rt, b), Offset(l, b)]);
+    case 0xE0BA:
+      fill([Offset(rt, t), Offset(rt, b), Offset(l, b)]);
+    case 0xE0BC:
+      fill([Offset(l, t), Offset(rt, t), Offset(l, b)]);
+    case 0xE0BE:
+      fill([Offset(l, t), Offset(rt, t), Offset(rt, b)]);
+    case 0xE0B9 || 0xE0BF:
+      stroke([Offset(l, t), Offset(rt, b)]);
+    case 0xE0BB || 0xE0BD:
+      stroke([Offset(rt, t), Offset(l, b)]);
+  }
 }

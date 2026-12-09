@@ -114,6 +114,47 @@ class TermRowCache {
     p.dispose();
   }
 
+  /// The underline of [flags]' kind under [cell] ([cols] columns): single, double, curly, dotted or dashed.
+  void _underline(Canvas c, Rect cell, int cols, int flags, Color color, double thick, double h) {
+    final paint = Paint()..color = color;
+    final y = _snap(math.min(_baseline + thick, h - thick), _dpr);
+    final cw = _metrics!.cellW;
+    // Column i's span; the last ends at the snapped edge, so a pattern never spills into the next run.
+    (double, double) col(int i) => (cell.left + i * cw, i == cols - 1 ? cell.right : cell.left + (i + 1) * cw);
+    void bar(double x, double y, double w) => c.drawRect(Rect.fromLTWH(_snap(x, _dpr), _snap(y, _dpr), w, thick), paint);
+    if (flags & ulDouble != 0) {
+      final y2 = math.min(y + 2 * thick, h - thick);
+      bar(cell.left, y2 - 2 * thick, cell.width);
+      bar(cell.left, y2, cell.width);
+    } else if (flags & ulCurly != 0) {
+      // One wave a cell, as high as two lines.
+      final mid = math.min(y + thick / 2, h - thick * 1.5);
+      final path = Path()..moveTo(cell.left, mid);
+      for (var i = 0; i < cols; i++) {
+        final (x, x1) = col(i);
+        final q = (x1 - x) / 4;
+        path
+          ..quadraticBezierTo(x + q, mid - 2 * thick, x + 2 * q, mid)
+          ..quadraticBezierTo(x + 3 * q, mid + 2 * thick, x1, mid);
+      }
+      c.drawPath(path, Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = thick);
+    } else if (flags & ulDotted != 0) {
+      for (var x = cell.left; x + thick <= cell.right + 0.01; x += 2 * thick) {
+        bar(x, y, thick);
+      }
+    } else if (flags & ulDashed != 0) {
+      for (var i = 0; i < cols; i++) {
+        final (x, x1) = col(i);
+        bar(x + (x1 - x) * 0.2, y, (x1 - x) * 0.6);
+      }
+    } else {
+      bar(cell.left, y, cell.width);
+    }
+  }
+
   ui.Picture _record(TermLine line) {
     recorded++;
     final rec = ui.PictureRecorder();
@@ -134,8 +175,8 @@ class TermRowCache {
         final cell = _cells(r.col, r.cols);
         final paint = Paint()..color = fg;
         if (f & underline != 0) {
-          final y = _snap(math.min(_baseline + thick, h - thick), _dpr);
-          c.drawRect(Rect.fromLTWH(cell.left, y, cell.width, thick), paint);
+          final ul = r.style.ul < 0 ? fg : _palette!.resolve(r.style.ul, foreground: true);
+          _underline(c, cell, r.cols, f, ul, thick, h);
         }
         if (f & strike != 0) {
           final y = _snap(h / 2 - thick / 2, _dpr);

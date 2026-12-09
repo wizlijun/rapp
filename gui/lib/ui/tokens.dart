@@ -164,7 +164,9 @@ const _fontFallback = [
 const topBarHeight = 56.0;
 
 const _mono = 'JetBrains Mono';
-const _monoFallback = ['SF Mono', 'Menlo', 'Cascadia Mono', 'Consolas', 'monospace'];
+/// JetBrains Mono and Symbols Nerd Font Mono ship with the app (pubspec.yaml): the Nerd Font icons and the Powerline
+/// signs the system fonts lack come from the latter, after the system monospace fonts.
+const _monoFallback = ['SF Mono', 'Menlo', 'Cascadia Mono', 'Consolas', 'Symbols Nerd Font Mono', 'monospace'];
 
 List<BoxShadow> _lampGlow(Color c, {double alpha = .6, double blur = 8}) => [
   BoxShadow(color: c.withValues(alpha: alpha), blurRadius: blur),
