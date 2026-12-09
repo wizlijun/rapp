@@ -10,6 +10,7 @@ import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/scope.dart';
 import 'package:rapp/ui/session_block.dart';
+import 'package:rapp/ui/session_model.dart' show Grouping;
 import 'package:rapp/ui/sessions_tab.dart';
 import 'package:rapp/ui/workspace_store.dart';
 
@@ -113,6 +114,70 @@ void main() {
     await boot(tester, [macDesk], status: StateStatus.unreachable);
     expect(find.text('别处开着'), findsNothing);
     expect(find.byKey(const Key('elsewhere-m1/com.x')), findsNothing);
+  });
+
+  group('terminals opened by a command', () {
+    Finder card(String name) => find.byKey(Key('session-m1/term:pty:$name'));
+
+    /// a-kid, boss and c open on mini, a-kid opened by [by].
+    Future<void> opened(WidgetTester tester, TermBy? by) async {
+      await boot(tester, const []);
+      s.hub!.termLists['m1'] = TermList('m1', terms: [
+        for (final n in ['a-kid', 'boss', 'c'])
+          TermRow('term:pty:$n', n, 'zsh', null, 1, 0, 1, false, false, by: n == 'a-kid' ? by : null),
+      ]);
+      await tester.runAsync(() async {
+        for (final (i, n) in ['a-kid', 'boss', 'c'].indexed) {
+          t.emit({'event': 'opened', 'sid': i + 1, 'id': 'm1', 'app': 'term:pty:$n', 'path': 'lan'});
+        }
+        await flush();
+      });
+      await settle(tester);
+    }
+
+    const boss = TermBy('m1', 'term:pty:boss', 'boss');
+
+    testWidgets('one is right under the terminal that opened it, 16 further in; without by, by name as before',
+        (tester) async {
+      await opened(tester, null);
+      Rect at(String n) => tester.getRect(card(n));
+      final left = at('boss').left, top = at('a-kid').top;
+      void follows(String n, String above) => expect(at(n).top, moreOrLessEquals(at(above).bottom + 6), reason: n);
+      follows('boss', 'a-kid');
+      follows('c', 'boss');
+      expect((at('a-kid').left, at('c').left), (left, left));
+      s.hub!.termLists['m1'] = TermList('m1', terms: [
+        for (final r in s.hub!.termLists['m1']!.terms)
+          TermRow(r.id, r.name, 'zsh', null, 1, 0, 1, false, false, by: r.name == 'a-kid' ? boss : null),
+      ]);
+      s.hub!.notifyListeners();
+      await tester.pump();
+      expect(at('boss').top, moreOrLessEquals(top));
+      follows('a-kid', 'boss');
+      follows('c', 'a-kid');
+      expect((at('boss').left, at('a-kid').left, at('c').left), (left, left + 16, left));
+      expect(find.textContaining(RegExp('由 .+ 开的')), findsNothing);
+    });
+
+    testWidgets('by project, only within the group; a group without its parent has the words', (tester) async {
+      await opened(tester, boss);
+      final a = s.createProject('A')!, b = s.createProject('B')!;
+      for (final n in ['a-kid', 'boss']) {
+        s.addMember(a.id, AppRef('m1', 'term:pty:$n', n));
+      }
+      s.addMember(b.id, const AppRef('m1', 'term:pty:a-kid', 'a-kid'));
+      s.setGrouping(Grouping.project);
+      await tester.pump();
+      final kid = card('a-kid');
+      expect(kid, findsNWidgets(2));
+      final parent = tester.getRect(card('boss'));
+      final at = [for (var i = 0; i < 2; i++) tester.getRect(kid.at(i))];
+      expect(at.singleWhere((r) => r.left == parent.left + 16).top, moreOrLessEquals(parent.bottom + 6));
+      final alone = find.ancestor(of: find.textContaining('由 boss 开的'), matching: kid);
+      expect(alone, findsOneWidget);
+      expect(tester.getTopLeft(alone).dx, parent.left);
+      await tester.pump(const Duration(seconds: 10));
+    });
   });
 
   group('scope', () {

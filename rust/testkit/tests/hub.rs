@@ -15,6 +15,8 @@ fn caps(graphical: bool) -> Value {
     }
     // Sessions' handed-over files go with terminals.
     c["res"] = json!(true);
+    // So does `rapp term` from another device.
+    c["term_cmd"] = json!(true);
     // Installed apps: a graphical Mac only (plan 2026-12-04-rapp-installed-apps).
     if graphical && cfg!(target_os = "macos") {
         c["installed"] = json!(true);

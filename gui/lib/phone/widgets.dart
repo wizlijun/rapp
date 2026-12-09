@@ -192,7 +192,7 @@ String _source(HomeItem i) =>
 
 String _spoken(HomeItem i) => i.kind == HomeKind.message
     ? [i.what, if (i.device.isNotEmpty) i.device, ?_sent(i), i.line].join('，')
-    : '${i.what}，${i.program}${i.term.isEmpty ? '' : '，${i.term}'} 在 ${i.device}，${i.line}';
+    : ['${i.what}，${i.program}${i.term.isEmpty ? '' : '，${i.term}'} 在 ${i.device}，${i.line}', ?i.by].join('，');
 
 String buttonLabel(HomeButton b) => switch (b) {
       HomeButton.goLook => '进去看',
@@ -201,7 +201,7 @@ String buttonLabel(HomeButton b) => switch (b) {
       HomeButton.enterPassword => '输入密码',
     };
 
-/// A compact list row: lamp, `what · program · terminal · device`, then the line.
+/// A compact list row: lamp, `what · program · terminal · device`, then the line, then who opened the terminal.
 class PhoneRow extends StatelessWidget {
   const PhoneRow({super.key, required this.item, required this.onTap});
   final HomeItem item;
@@ -236,6 +236,7 @@ class PhoneRow extends StatelessWidget {
                     children: [
                       Text(_source(item), style: style?.copyWith(color: t.text)),
                       if (item.line.isNotEmpty) Text(item.line, style: style?.copyWith(color: t.muted)),
+                      if (item.by case final words?) Text(words, style: style?.copyWith(color: t.muted)),
                     ],
                   ),
                 ),
@@ -248,7 +249,7 @@ class PhoneRow extends StatelessWidget {
   }
 }
 
-/// One thing that needs a look: source line (C1), the line, at most one button (C3).
+/// One thing that needs a look: source line (C1), the line, who opened the terminal, at most one button (C3).
 class PhoneCard extends StatelessWidget {
   const PhoneCard({super.key, required this.item, required this.onOpen, required this.onButton, this.actions, this.onFiles});
   final HomeItem item;
@@ -309,6 +310,11 @@ class PhoneCard extends StatelessWidget {
                           Padding(
                             padding: const EdgeInsets.only(top: 8),
                             child: Text(item.line, style: style?.copyWith(color: t.text)),
+                          ),
+                        if (item.by case final words?)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(words, style: style?.copyWith(color: t.muted)),
                           ),
                       ],
                     ),

@@ -332,6 +332,7 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
             | Op::EndTerm { .. }
             | Op::ReplyTerm { .. }),
         ) => crate::term::request(state, &mut s, &peer, op).await,
+        Ok(op @ Op::TermCmd { .. }) => crate::term_cmd::far::serve(state, s, &peer, op).await,
         Ok(op @ (Op::ResList { .. } | Op::ResGet { .. } | Op::ResPut { .. } | Op::ResOpen { .. })) => {
             crate::res::serve::request(state, s, &peer, op).await
         }

@@ -3526,3 +3526,19 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.162`（`09864dc8` / `ecae847e`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.162](https://github.com/wizlijun/rapp/releases/tag/v0.15.162) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
 - [x] 对齐 `0.15.162`（`feat/res-cards`：`rapp res card` / `rapp res toc` 卡片与大纲写入私有目录 `files/cards/`、查看页卡片与大纲切换、文档修改后提示过期、缺失卡片一键请原会话生成、已取文件列表过滤伴生文件，并在 `scripts/test-linux-launcher.py` 补充 `res card`/`toc` 启动分发检查与更新 `README-LINUX.txt`）：通过 25 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-cli`（237/237）、`rapp-conn`（152/152）、`rapp-service --lib`（434/434）、`rapp-hub --lib`（73/73）、`rapp-testkit --test res`（104/105，含全部 6 项新增 `cli_card_*` 用例，仅上游已知 debug 10s IPC 超时抖动项 `get_through_the_relay_goes_on_after_a_break` 超时）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 `0.15.162` 定向 6 个 Flutter 测试套件（`+126 ~2` 全过）。
 - [x] `v0.15.162`（源码 `fadf9053`）双格式包逐字节对比（56 文件含 13 个许可文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.162` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-09-linux-015162-parity.md`。
+
+## Host 管终端的 6 条命令，第 2 段：跨设备和界面（2026-12-09，feat/term-commands-p2，规格 `docs/superpowers/specs/2026-12-07-rapp-term-commands-design.md` §13）
+
+2026-12-09 编译并跑完门禁：Rust 3636 条过，2 条不过（`bare_id_prefers_lan`、`forcing_moves_new_requests_off_the_lan`，这台 Mac 上一直不过，和这条分支无关）；clippy 0 警告；`flutter analyze` 0 条，`flutter test` 6420 条过；`swift test` 616 条过。
+
+- [x] 编译，跑完门禁：`cargo test --workspace --no-fail-fast`、`cargo clippy --workspace --all-targets -- -D warnings`、`flutter analyze`、`flutter test`
+- [x] 规格 §9 第 2 段的 1–3 有自动测试（`rust/testkit/tests/term_cmds_far.rs`，两个真的服务、`rapp-term`、`rapp-cli`，窗口是测试自己的），8 条都过
+- [x] 合并到本机 main（用户 2026-12-09 同意）
+- 实机检查（两台 Mac：A 和 B，都装同一个新版本）：
+  - [ ] 1 在 A 的 rApp 终端里 `rapp term open --on <B 的名字> --name w -- zsh`：B 上开出终端，B 的终端 app 没有跳到前台。B 上 `rapp term ls` 里“谁开的”是 A 的那个终端。接着 `send`、`wait --after`、`read`、`end` 走一圈。`end` 之前先在 B 的别的终端里 `end` 它：退出码 5，它还在
+  - [ ] 2 对着一台没更新的设备 `rapp term open --on <它> --name w -- ls`：说它版本旧，它没有多出终端
+  - [ ] 3 电脑的全景、会话、设备页和手机的首页、设备页：子终端缩进在上级下面（手机「等你」和「做完没看的」只写字）；上级在别的设备上、上级已经结束时，那句话对，窄卡片上看得全
+  - [ ] 4 A 和 B 不在同一个局域网，经中继再走一圈 1
+- [ ] 给 Windows 的集成会话：改了共用代码（`rapp-net`、`rapp-conn`、`rapp-service`、`rapp-term`、`rapp-cli`），`cfg(windows)` 里的没动，Windows 上什么都没有检查过
+- 命令行和本机服务要一起更新：新命令行配还在跑的旧服务，`open` 不写 `--cwd` 会失败，重开 rApp 就好
+- 第 3 段（换掉 `hostctl`）没有开始，计划另写

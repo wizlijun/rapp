@@ -170,9 +170,11 @@ fn capabilities_base(graphical: bool, terminal: bool, perms: &Value, prelogin: b
     if reply_capable(caps["terminal"] == true) {
         caps["reply"] = json!(true);
     }
-    // Sessions' handed-over files (res_list/res_get/res_put/res_open) go with terminals.
+    // Sessions' handed-over files (res_list/res_get/res_put/res_open) and `rapp term` from another device (term_cmd) go with
+    // terminals.
     if terminal {
         caps["res"] = json!(true);
+        caps["term_cmd"] = json!(true);
     }
     // Additional fields are advertised only by the new Linux desktop worker;
     // older/native workers retain their existing capability contract.
@@ -832,6 +834,15 @@ mod os_tests {
         assert_eq!(capabilities_from(true, true, &json!({}), false)["res"], true);
         assert!(capabilities_from(true, false, &json!({}), false).get("res").is_none());
         assert!(capabilities_from(true, true, &json!({}), true).get("res").is_none());
+    }
+
+    #[test]
+    fn term_cmd_capability_follows_terminal() {
+        use super::capabilities_from;
+        use serde_json::json;
+        assert_eq!(capabilities_from(false, true, &json!({}), false)["term_cmd"], true);
+        assert!(capabilities_from(true, false, &json!({}), false).get("term_cmd").is_none());
+        assert!(capabilities_from(true, true, &json!({}), true).get("term_cmd").is_none());
     }
 
     #[test]

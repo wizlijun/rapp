@@ -11,6 +11,7 @@ HomeItem item({
   String? key = 'k',
   HomeButton button = HomeButton.goLook,
   String term = '',
+  String? by,
 }) =>
     HomeItem(
       kind: kind,
@@ -19,6 +20,7 @@ HomeItem item({
       what: kind == HomeKind.waiting ? '在等确认' : '做完了',
       program: 'Claude',
       term: term,
+      by: by,
       device: 'mac2',
       line: line,
       since: 1,
@@ -99,6 +101,42 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('^在等确认，Claude，taichi-mori 在 mac2，$goLookLine')), findsNWidgets(2));
     expect(tester.takeException(), isNull);
     h.dispose();
+  });
+
+  testWidgets('who opened the terminal is the last line, on the card and in the row, and is spoken', (tester) async {
+    final h = tester.ensureSemantics();
+    await tester.pumpWidget(wrap(RappTheme.values.first, Column(children: [
+      PhoneCard(item: item(line: '要删文件', by: '由 boss 开的'), onOpen: () {}, onButton: () {}),
+      PhoneRow(item: item(line: '要删文件', by: '由 boss 开的'), onTap: () {}),
+    ])));
+    final words = find.text('由 boss 开的'), line = find.text('要删文件');
+    expect(words, findsNWidgets(2));
+    final muted = RappTokens.of(tester.element(words.first)).muted;
+    for (var i = 0; i < 2; i++) {
+      expect(tester.getTopLeft(words.at(i)).dy, greaterThanOrEqualTo(tester.getBottomLeft(line.at(i)).dy));
+      expect(tester.widget<Text>(words.at(i)).style?.color, muted);
+    }
+    expect(find.bySemanticsLabel(RegExp('^在等确认，Claude 在 mac2，要删文件，由 boss 开的')), findsNWidgets(2));
+    h.dispose();
+  });
+
+  testWidgets('a long name in those words wraps on a small phone at text x2', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 568));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final words = '原来由 ${List.filled(8, 'night-build').join(' ')} 开的';
+    await tester.pumpWidget(wrap(
+        RappTheme.matrix,
+        Column(children: [
+          PhoneCard(item: item(by: words), onOpen: () {}, onButton: () {}),
+          PhoneRow(item: item(by: words), onTap: () {}),
+        ]),
+        size: const Size(320, 568),
+        scale: 2));
+    expect(tester.takeException(), isNull);
+    expect(find.text(words), findsNWidgets(2));
+    for (final w in tester.widgetList<Text>(find.text(words))) {
+      expect((w.maxLines, w.overflow), (null, null));
+    }
   });
 
   testWidgets('a message without a time shows none', (tester) async {

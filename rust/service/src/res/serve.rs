@@ -73,7 +73,7 @@ pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> an
 
 /// Until the other side closes, `wait` at most. In a channel through the relay, a stream that is dropped loses what its
 /// window (1 MiB) does not let out yet: it is kept until the other side has it all. What that one still sends is thrown away.
-async fn taken(s: &mut Pipe, wait: Duration) {
+pub(crate) async fn taken(s: &mut Pipe, wait: Duration) {
     let _ = timeout(wait, tokio::io::copy(s, &mut tokio::io::sink())).await;
 }
 

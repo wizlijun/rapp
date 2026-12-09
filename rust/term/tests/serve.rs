@@ -1695,11 +1695,24 @@ async fn window(w: &Worker, name: &str, command: &[&str]) -> (Window, String) {
 
 /// [`window`] as a command run in the terminal `by`, then called `by_name`, opens it.
 async fn child(w: &Worker, name: &str, command: &[&str], by: &str, by_name: &str) -> (Window, String) {
-    let by = json!({"dev": DEV, "term": by, "name": by_name}).to_string();
+    child_of(w, name, command, DEV, by, by_name).await
+}
+
+/// [`child`] of the terminal `by` on the device `dev`.
+async fn child_of(w: &Worker, name: &str, command: &[&str], dev: &str, by: &str, by_name: &str) -> (Window, String) {
+    let by = json!({"dev": dev, "term": by, "name": by_name}).to_string();
     let args = [&["--name", name, "--"], command].concat();
     let win = Window::start_env(&w.pty_dir(), &args, &[(rapp_term::by::ENV, by)], &[]);
     let id = id_of(&w.pty_dir(), name).await;
     (win, id)
+}
+
+/// `req` for a command run in the terminal `term` on the device `dev`, which says that it is called `name` and that the
+/// terminal `gone` is.
+fn far(mut req: Value, dev: &str, term: &str, name: &str, gone: Option<&str>) -> Value {
+    req["caller"] = json!({"dev": dev, "term": term});
+    req["far"] = json!({"name": name, "gone": gone});
+    req
 }
 
 const CAT: &[&str] = &["/bin/cat"];
@@ -2369,6 +2382,110 @@ async fn a_caller_that_is_gone() {
     let v = one(&w, open_cmd(gone, Some("new"), "/tmp", &[])).await;
     assert_eq!((&v["ok"], &v["name"]), (&json!(true), &json!("new")), "{v}");
     assert_eq!(pty::wait_status(&w.pty_dir(), "new").await.by, None);
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn a_caller_on_another_device_owns_what_it_opened() {
+    let w = homed_worker().await;
+    // One here has the caller's id: it is another terminal, and nothing is opened beside it.
+    let args = ["--name", "local", "--", "/bin/cat"];
+    let mut local = Window::start_env(&w.pty_dir(), &args, &[("TERM_PROGRAM", "ghostty".into())], &[]);
+    let id = id_of(&w.pty_dir(), "local").await;
+    let v = one(&w, far(open_cmd(None, Some("kid"), "/tmp", &[]), "dev2", &id, "boss", None)).await;
+    assert_eq!((&v["ok"], &v["name"]), (&json!(true), &json!("kid")), "{v}");
+    let kid = v["term"].as_str().unwrap();
+    let by = pty::wait_status(&w.pty_dir(), "kid").await.by.unwrap();
+    assert_eq!((by.dev.as_str(), by.term.as_str(), by.name.as_str()), ("dev2", id.as_str(), "boss"));
+    let list = &w.ask(json!({"op": "list"})).await[0];
+    let app = list["hosts"][0]["launchers"][0].as_str().unwrap_or("Terminal");
+    let told = std::fs::read_to_string(w.dir.path().join("launched/args.txt")).unwrap();
+    assert_eq!(told, format!("{app}||1"));
+
+    let not_own = json!({"error": "not own", "term": kid});
+    assert_eq!(one(&w, end_own(Some(&id), kid)).await, not_own);
+    assert_eq!(one(&w, far(end_own(None, kid), "dev3", &id, "boss", None)).await, not_own);
+    // What a person opened is not a far one's either.
+    assert_eq!(one(&w, far(end_own(None, &id), "dev2", &id, "boss", None)).await, json!({"error": "not own", "term": id}));
+    assert_eq!(find(&w, kid).await["ok"], true);
+    // Whatever it is called by now.
+    assert_eq!(one(&w, far(end_own(None, kid), "dev2", &id, "renamed", None)).await, json!({"ok": true, "term": kid}));
+    wait_gone(&w, kid).await;
+    assert!(local.alive());
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
+/// Whether a parent on another device is gone, only that device can tell.
+#[tokio::test]
+async fn a_far_parent_is_asked_about() {
+    let w = Worker::start(None).await;
+    let (old, new) = ("term:pty:00000000000000f1", "term:pty:00000000000000f2");
+    let (mut win, kid) = child_of(&w, "kid", ASKS, "dev2", old, "boss").await;
+    let seq = wait_st(&w, &kid, "blocked").await;
+    let parent = json!({"error": "parent?", "term": kid, "parent": old});
+    let not_own = json!({"error": "not own", "term": kid});
+    for (dev, name, gone, want) in [
+        ("dev2", "boss", None, &parent),
+        // Another one is gone.
+        ("dev2", "boss", Some(new), &parent),
+        ("dev2", "boss-2", None, &not_own),
+        ("dev2", "boss-2", Some(old), &not_own),
+        ("dev3", "boss", None, &not_own),
+        ("dev3", "boss", Some(old), &not_own),
+    ] {
+        for req in [end_own(None, &kid), say(None, &kid, "hush-g1", Some(seq))] {
+            let req = far(req, dev, new, name, gone);
+            assert_eq!(one(&w, req.clone()).await, *want, "{req}");
+        }
+    }
+    assert!(win.alive() && !win.output().contains("hush"), "{:?}", win.output());
+    let taken_over = |req| far(req, "dev2", new, "boss", Some(old));
+    // Not in what ASKS prints.
+    assert!(!win.output().contains('|'), "{:?}", win.output());
+    let v = one(&w, taken_over(say(None, &kid, "|", Some(seq)))).await;
+    assert_eq!(v, json!({"ok": true, "term": kid, "seq": seq}));
+    win.wait_output("|");
+    assert_eq!(one(&w, taken_over(end_own(None, &kid))).await, json!({"ok": true, "term": kid}));
+    win.wait_exit();
+    w.stop().await;
+}
+
+/// This device looks up its own terminals itself, and cannot look up another's: anything else is no caller.
+#[tokio::test]
+async fn far_and_here_do_not_mix() {
+    let w = Worker::start(None).await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    for (name, dev, says) in [("near", DEV, json!({"name": "boss"})), ("away", "dev2", Value::Null)] {
+        let (mut win, kid) = child_of(&w, name, CAT, dev, &boss, "boss").await;
+        for mut req in [end_own(Some(&boss), &kid), say(Some(&boss), &kid, "hush-h1", Some(1))] {
+            req["caller"]["dev"] = json!(dev);
+            req["far"] = says.clone();
+            assert_eq!(one(&w, req.clone()).await, json!({"error": "no caller", "term": kid}), "{req}");
+        }
+        assert!(win.alive() && !win.output().contains("hush"), "{:?}", win.output());
+    }
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn the_ninth_far_child_is_refused() {
+    let w = homed_worker().await;
+    let boss = "term:pty:00000000000000f1";
+    let mut kids = Vec::new();
+    for n in 1..=8 {
+        kids.push(child_of(&w, &format!("kid{n}"), CAT, "dev2", boss, "boss").await);
+    }
+    let open = |dev| far(open_cmd(None, None, "/tmp", &[]), dev, boss, "boss", None);
+    assert_eq!(one(&w, open("dev2")).await, json!({"error": "too many"}));
+    assert_eq!(one(&w, json!({"op": "told"})).await["terms"].as_array().unwrap().len(), 8);
+    // The same id on another device is another terminal.
+    assert_eq!(one(&w, open("dev3")).await["ok"], true);
+    let (mut kid, id) = kids.pop().unwrap();
+    assert_eq!(one(&w, far(end_own(None, &id), "dev2", boss, "boss", None)).await, json!({"ok": true, "term": id}));
+    kid.wait_exit();
+    assert_eq!(one(&w, open("dev2")).await["ok"], true);
     end_all(&w.pty_dir()).await;
     w.stop().await;
 }

@@ -71,13 +71,15 @@ class SessionList extends StatelessWidget {
                 keyPrefix: 'recent-block',
                 showDevice: true,
                 outside: recentOutside.contains(e.key),
+                // By time, so never under the one that opened it.
+                by: entryByWord(state, e),
                 onTap: state.closeCorner,
               ),
             ),
         ],
         for (final g in groups) ...[
           SessionGroupTitle(g.title),
-          for (final e in g.entries)
+          for (final (entry: e, :depth, :by) in nestEntries(state, g.entries))
             if (pick == null)
               Padding(
                 key: ValueKey('switch-${e.key}'),
@@ -88,6 +90,8 @@ class SessionList extends StatelessWidget {
                   keyPrefix: 'switch-block',
                   // Picking the current one changes no key, so nothing else closes the list.
                   onTap: state.closeCorner,
+                  depth: depth,
+                  by: by,
                 ),
               )
             else
@@ -98,7 +102,8 @@ class SessionList extends StatelessWidget {
                   key: Key('pick-${e.key}'),
                   behavior: HitTestBehavior.opaque,
                   onTap: () => pick(e.key),
-                  child: AbsorbPointer(child: SessionBlock(state: state, entry: e, keyPrefix: 'pick-block')),
+                  child: AbsorbPointer(
+                      child: SessionBlock(state: state, entry: e, keyPrefix: 'pick-block', depth: depth, by: by)),
                 ),
               ),
         ],
@@ -112,7 +117,7 @@ class SessionList extends StatelessWidget {
   List<Widget> _elsewhere(List<SessionEntry> entries, String prefix, {bool outside = false}) => [
         if (entries.isNotEmpty) ...[
           SessionGroupTitle('别处开着', key: Key('${prefix}group-elsewhere')),
-          for (final e in entries)
+          for (final (entry: e, :depth, :by) in nestEntries(state, entries))
             Padding(
               key: ValueKey('${prefix}elsewhere-${e.key}'),
               padding: const EdgeInsets.only(bottom: 6),
@@ -122,6 +127,8 @@ class SessionList extends StatelessWidget {
                 keyPrefix: '${prefix}elsewhere-block',
                 onTap: state.closeCorner,
                 outside: outside,
+                depth: depth,
+                by: by,
               ),
             ),
         ],
@@ -154,7 +161,7 @@ class SessionList extends StatelessWidget {
           ),
         for (final g in standLast(groupSessions(entries, Grouping.device, projects: state.projects))) ...[
           SessionGroupTitle(g.title),
-          for (final e in g.entries)
+          for (final (entry: e, :depth, :by) in nestEntries(state, g.entries))
             Padding(
               key: ValueKey('other-switch-${e.key}'),
               padding: const EdgeInsets.only(bottom: 6),
@@ -164,6 +171,8 @@ class SessionList extends StatelessWidget {
                 keyPrefix: 'other-switch-block',
                 onTap: state.closeCorner,
                 outside: true,
+                depth: depth,
+                by: by,
               ),
             ),
         ],
