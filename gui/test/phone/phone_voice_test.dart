@@ -289,7 +289,7 @@ void main() {
 
     testWidgets('要改 → 编辑 sends the edit key with the seq, then opens the session with the draft', (tester) async {
       await bootHome(tester);
-      expect(find.byKey(const Key('phone-voice')), findsOneWidget);
+      expect(find.byKey(const Key('card-voice')), findsOneWidget);
       // Sign the session in first, so that the way in is open at once.
       await tester.runAsync(() async {
         s.openOrSwitch('m1', 'term:pty:a', 'a');
@@ -305,6 +305,37 @@ void main() {
       expect(s.currentRemote?.composer.draft, '把第二条删了');
       expect(s.currentRemote?.composer.open, isTrue);
       expect(sync.handled, contains('e1'));
+      await tester.pump(const Duration(seconds: 4));
+    });
+
+    testWidgets('the bottom row: 助理 small on the left, the card\'s 要改 as the wide bar; none on the card', (tester) async {
+      await bootHome(tester);
+      final card = find.byKey(const Key('card-voice'));
+      final assistant = find.byKey(const Key('assistant-voice'));
+      expect(find.text(homeReviseLabel), findsOneWidget);
+      expect(find.text('要改'), findsNothing);
+      expect(find.text('同意'), findsOneWidget);
+      final a = tester.getRect(assistant), c = tester.getRect(card);
+      expect(a.width, a.height);
+      expect(a.right, lessThan(c.left));
+      expect(c.top, a.top);
+      expect(c.bottom, tester.getSize(find.byType(HomeScreen)).height - 12);
+      // The panel of either stands on the whole row.
+      for (final which in [card, assistant]) {
+        final g = await tester.startGesture(tester.getCenter(which));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 240));
+        final send = tester.getRect(find.byKey(const Key('voice-send')));
+        expect(send.left, a.left);
+        expect(send.right, c.right);
+        expect(send.top, c.top);
+        await g.moveTo(tester.getCenter(find.byKey(const Key('voice-cancel'))));
+        await tester.pump();
+        await g.up();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+      expect(homeSent, isEmpty);
       await tester.pump(const Duration(seconds: 4));
     });
 

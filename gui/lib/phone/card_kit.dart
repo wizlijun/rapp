@@ -62,7 +62,7 @@ class PhoneCardKit {
   }
 
   /// 「说一句」 / 「要改」: hold to talk; the words go through the reply path, no view (V4). 「编辑」 goes through
-  /// [editIn].
+  /// [editIn]. [buttonKey] and [around] go to [phoneVoiceButton] (the home page's bottom row).
   Widget voiceFor(
     HomeItem item,
     CardReply reply,
@@ -70,6 +70,8 @@ class PhoneCardKit {
     ReplyVoiceUse use, {
     required void Function(HomeItem item, String text) editIn,
     required bool Function() mounted,
+    Key? buttonKey,
+    BuildContext? around,
   }) {
     final t = reply.target!;
     final seq = reply.seq;
@@ -99,7 +101,7 @@ class PhoneCardKit {
           editIn(item, text);
         }
       },
-      builder: (context, hold) => phoneVoiceButton(hold, label),
+      builder: (context, hold) => phoneVoiceButton(hold, label, key: buttonKey, around: around),
     );
   }
 

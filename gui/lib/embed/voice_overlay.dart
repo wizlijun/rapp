@@ -1,13 +1,11 @@
-// The hold-to-talk screen (voice-input spec §5.1): the scrim, the send disc that grows out of the voice button,
-// the 编辑 / 取消 bands, and the bubble with the words, the level bars and the 「松手 …」 line. Minimal: flat
-// fills and 1 px lines; the only gradient is the bands' outward fade.
+// The hold-to-talk screen (voice-input spec §5.1, voice-bottom design 2026-12-10): a light scrim, and growing up from
+// the pressed control only — the send bar where it was (「松手 …」), 取消 | 编辑 above it, and the bubble with the
+// words and the level bars above those. What lies under the control stays in view. Flat fills and 1 px lines.
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
 import '../ui/tokens.dart';
-import 'stage_buttons.dart';
 import 'voice_button.dart';
 import 'voice_input.dart';
 import 'voice_ring.dart';
@@ -15,7 +13,6 @@ import 'voice_ring.dart';
 const _press = Duration(milliseconds: 240);
 const _release = Duration(milliseconds: 200);
 const _bars = 24;
-const _segmentDeg = 19.0;
 const _tail = 6.0;
 
 /// The height [VoiceBubbleFrame]'s tail adds at the bottom.
@@ -44,8 +41,10 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
   bool _up = false;
   bool _releasing = false;
   VoicePick _released = VoicePick.send;
+  // Where the release began: the controller's value, and the scrim, the panel and the bubble then. They fade out
+  // from there, never jumping back to full.
   double _fromValue = 1;
-  double _fromSweep = 1;
+  (double, double, double) _from = (1, 1, 1);
   bool _reduced = false;
   List<double> _levels = List.filled(_bars, 0);
   // The words as they were when the release began: the bubble keeps them while it fades (a cancel clears them).
@@ -109,9 +108,8 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
       _up = false;
       _releasing = true;
       _released = _hold.pick;
-      // The bands go out from where they are; a release mid-press does not finish their sweep first.
       _fromValue = _c.value;
-      _fromSweep = _pressSweep(_c.value);
+      _from = _pressed(_c.value);
       final box = _bubbleBox.currentContext?.findRenderObject() as RenderBox?;
       _hold.bubbleAt = box != null && box.attached && box.hasSize ? box.localToGlobal(Offset.zero) & box.size : null;
       _handing = _hold.handingOver;
@@ -136,9 +134,6 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
     if (mounted) setState(() {});
   }
 
-  // The bands sweep in over the last 120 ms of the 240 ms press.
-  double _pressSweep(double v) => ((v * _press.inMilliseconds - 120) / 120).clamp(0.0, 1.0);
-
   void _onLevel() {
     // The bars stop while 取消 is picked.
     if (!_up || _hold.pick == VoicePick.cancel) return;
@@ -147,7 +142,7 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
 
   void _onTick() {
     final v = _c.value;
-    // The release ends the moment the disc is back (the controller itself reports it a frame later).
+    // The release ends the moment the panel is gone (the controller itself reports it a frame later).
     if (_releasing && !_up && v == 0) {
       _c.stop();
       _done();
@@ -178,8 +173,8 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
 
   @override
   Widget build(BuildContext context) {
-    final ring = _hold.ring;
-    final shown = (_up || _hold.showing) && ring != null;
+    final panel = _hold.panel;
+    final shown = (_up || _hold.showing) && panel != null;
     return AbsorbPointer(
       absorbing: shown,
       child: SizedBox.expand(
@@ -188,7 +183,7 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
             ? ClipRect(
                 child: AnimatedBuilder(
                   animation: Listenable.merge([_c, widget.voice]),
-                  builder: (context, _) => LayoutBuilder(builder: (context, c) => _frame(context, ring, c.biggest)),
+                  builder: (context, _) => LayoutBuilder(builder: (context, c) => _frame(context, panel, c.biggest)),
                 ),
               )
             : null,
@@ -196,75 +191,101 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
     );
   }
 
-  Widget _frame(BuildContext context, VoiceRing ring, Size stage) {
+  Widget _frame(BuildContext context, VoicePanel panel, Size stage) {
     final t = RappTokens.of(context);
     final v = _c.value;
-    final double morph, scrim, bubble, rise, sweep, bands;
+    final double scrim, shown, bubble, rise;
     if (_releasing) {
-      // Time since the release began (a release mid-press starts below 1).
-      final ms = (_fromValue - v) * _release.inMilliseconds;
-      morph = 1 - Curves.easeInCubic.transform(1 - v);
-      scrim = v;
-      bubble = _handing ? 1 : v;
+      final k = _fromValue <= 0 ? 0.0 : (v / _fromValue).clamp(0.0, 1.0);
+      scrim = _from.$1 * k;
+      shown = _from.$2 * k;
+      bubble = _handing ? 1 : _from.$3 * k;
       // Sent: the bubble rises as it fades, as if sent off; otherwise it fades where it is.
-      rise = _released == VoicePick.send && !_handing ? -8 * (1 - v) : 0;
-      sweep = _fromSweep;
-      bands = _fromSweep * (1 - ms / 100).clamp(0.0, 1.0);
+      rise = _released == VoicePick.send && !_handing ? -8 * (1 - k) : 0;
     } else {
-      final ms = v * _press.inMilliseconds;
-      morph = Curves.easeOutCubic.transform(v);
-      scrim = (ms / 160).clamp(0.0, 1.0);
-      bubble = ((ms - 80) / 160).clamp(0.0, 1.0);
+      (scrim, shown, bubble) = _pressed(v);
       rise = 8 * (1 - bubble);
-      sweep = _pressSweep(v);
-      bands = sweep;
     }
     final pick = _releasing ? _released : _hold.pick;
-    final right = ring.right;
-    // Above the higher of the two full bands: the 编辑 band climbs past the outer edge at the gap axis.
-    final bandTop = math.min(ring.segment(VoicePick.edit).getBounds().top, ring.segment(VoicePick.cancel).getBounds().top);
-    final width = math.min(stage.width - 32, 600.0);
+    // 取消 | 编辑 come up out of the send bar.
+    final lift = _reduced ? 0.0 : 8 * (1 - shown);
+    final width = panel.send.width;
     return Stack(
+      key: const Key('voice-panel'),
       children: [
-        Positioned.fill(
-          child: CustomPaint(
-            key: const Key('voice-ring'),
-            painter: VoiceRingPainter(
-              ring: ring,
-              pick: pick,
-              progress: morph,
-              tokens: t,
-              scrim: scrim,
-              sweep: sweep,
-              bands: bands,
-            ),
-          ),
+        Positioned.fill(child: ColoredBox(color: t.bg.withValues(alpha: .45 * scrim))),
+        Positioned.fromRect(
+          rect: panel.send,
+          child: Opacity(opacity: shown, child: _sendBar(t, pick)),
         ),
+        for (final which in const [VoicePick.cancel, VoicePick.edit])
+          Positioned.fromRect(
+            rect: (which == VoicePick.cancel ? panel.cancel : panel.edit).translate(0, lift),
+            child: Opacity(opacity: shown, child: _pill(t, which, pick == which)),
+          ),
         Positioned(
-          left: right ? null : 16,
-          right: right ? 16 : null,
+          left: panel.send.left,
           width: width,
-          bottom: stage.height - (bandTop - 12),
+          bottom: stage.height - (panel.top - VoicePanel.gap),
           child: Opacity(
             opacity: bubble,
             child: Transform.translate(
               offset: Offset(0, _reduced ? 0 : rise),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: right ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-                children: [
-                  _bubble(context, t, pick, width, right),
-                  const SizedBox(height: 4),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Text(voiceHintLine(pick), style: TextStyle(color: t.text, fontSize: 13, height: 1.4)),
-                  ),
-                ],
-              ),
+              child: _bubble(context, t, pick, width, panel.right),
             ),
           ),
         ),
       ],
+    );
+  }
+
+  // At [v] of the 240 ms press: the scrim (in 160 ms), the panel (in 120 ms), the bubble (80 ms in, over 160 ms).
+  (double, double, double) _pressed(double v) {
+    final ms = v * _press.inMilliseconds;
+    return ((ms / 160).clamp(0.0, 1.0), (ms / 120).clamp(0.0, 1.0), ((ms - 80) / 160).clamp(0.0, 1.0));
+  }
+
+  // The raise colour on the opaque float surface, as the stage buttons: nothing shows through.
+  Color _plain(RappTokens t) => Color.alphaBlend(t.raise.first, t.float.first);
+
+  /// Where the control was: 「松手 …」, outlined while the finger is on it.
+  Widget _sendBar(RappTokens t, VoicePick pick) {
+    final on = pick == VoicePick.send;
+    return DecoratedBox(
+      key: const Key('voice-send'),
+      decoration: BoxDecoration(
+        color: _plain(t),
+        borderRadius: BorderRadius.circular(t.r),
+        border: Border.all(color: on ? t.text : t.line, width: on ? 2 : 1),
+      ),
+      child: Center(
+        child: Text(
+          voiceHintLine(pick),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: on ? t.text : t.muted, fontSize: 15, fontWeight: FontWeight.w600),
+        ),
+      ),
+    );
+  }
+
+  Widget _pill(RappTokens t, VoicePick which, bool on) {
+    final ink = on ? t.accentInk : t.text;
+    return DecoratedBox(
+      key: Key(which == VoicePick.cancel ? 'voice-cancel' : 'voice-edit'),
+      decoration: BoxDecoration(
+        color: on ? t.accent : _plain(t),
+        borderRadius: BorderRadius.circular(t.r),
+        border: Border.all(color: on ? t.accent : t.line),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(which == VoicePick.cancel ? Icons.close : Icons.edit_outlined, size: 18, color: ink),
+          const SizedBox(width: 6),
+          Text(which == VoicePick.cancel ? '取消' : '编辑', style: TextStyle(fontSize: 15, color: ink)),
+        ],
+      ),
     );
   }
 
@@ -280,9 +301,9 @@ class _VoiceOverlayState extends State<VoiceOverlay> with SingleTickerProviderSt
     final words = said.isEmpty ? voiceWaiting(widget.voice) : _tailOf(said, style, width - 32, MediaQuery.textScalerOf(context));
     return CustomPaint(
       key: _bubbleBox,
-      painter: VoiceBubbleFrame(fill: fill, border: border, dashed: pick == VoicePick.edit, right: right, radius: t.r),
+      painter: VoiceBubbleFrame(fill: fill, border: border, dashed: pick == VoicePick.edit, right: right, radius: t.r, tail: false),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12 + _tail),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -359,141 +380,6 @@ String voiceTail(String s, TextStyle style, double width, TextScaler scaler) {
   // Do not start in the middle of a surrogate pair.
   if (lo < s.length && (s.codeUnitAt(lo) & 0xFC00) == 0xDC00) lo++;
   return '…${s.substring(lo)}';
-}
-
-/// The scrim, the send disc ([progress] 0 is the voice button, 1 the full disc) and the two bands.
-class VoiceRingPainter extends CustomPainter {
-  VoiceRingPainter({
-    required this.ring,
-    required this.pick,
-    required this.progress,
-    required this.tokens,
-    this.scrim = 1,
-    this.sweep = 1,
-    this.bands = 1,
-  });
-
-  final VoiceRing ring;
-  final VoicePick pick;
-  final double progress;
-  final RappTokens tokens;
-
-  /// The scrim's share of its 60 %, how far the bands have grown (0–1), and their opacity.
-  final double scrim, sweep, bands;
-
-  /// The band for [which] as drawn: the ring's own segment, so it lies on the side [VoiceRing.pick] gives it.
-  @visibleForTesting
-  Path bandPath(VoicePick which) => ring.segment(which, sweep: sweep);
-
-  /// The disc as drawn: at [progress] 0 the square voice button (its size and the theme corner), at 1 the full
-  /// round disc; the half side and the corner both grow to [VoiceRing.r] on the way.
-  @visibleForTesting
-  RRect get disc {
-    final centre = Offset.lerp(ring.thumb, ring.centre, progress)!;
-    final half = ui.lerpDouble(stageButtonSize / 2, ring.r, progress)!;
-    final corner = ui.lerpDouble(tokens.r, ring.r, progress)!;
-    return RRect.fromRectAndRadius(Rect.fromCircle(center: centre, radius: half), Radius.circular(corner));
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final t = tokens;
-    canvas.drawRect(Offset.zero & size, Paint()..color = t.bg.withValues(alpha: .6 * scrim));
-    final disc = this.disc;
-    final send = pick == VoicePick.send;
-    canvas.drawRRect(disc, Paint()..color = t.raise.first);
-    canvas.drawRRect(
-      disc,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = send ? 1.5 : 1
-        ..color = send ? t.text : t.line,
-    );
-    if (bands <= 0 || sweep <= 0) return;
-    for (final which in const [VoicePick.edit, VoicePick.cancel]) {
-      _band(canvas, which);
-    }
-  }
-
-  // Angle from straight up, clockwise, about the ring's centre.
-  double _angle(Offset p) => math.atan2(p.dx - ring.centre.dx, -(p.dy - ring.centre.dy));
-
-  void _band(Canvas canvas, VoicePick which) {
-    final t = tokens;
-    final path = bandPath(which);
-    final on = pick == which;
-    final paint = Paint();
-    if (on) {
-      paint.color = t.accent.withValues(alpha: t.accent.a * bands);
-    } else {
-      // Solid for 55 % of the segment from its head, then fading to about 8 % at the far end.
-      final metric = path.computeMetrics().first;
-      final root = _angle(metric.getTangentForOffset(0)!.position);
-      final d = (ring.labelTurn(which) - ring.axis).sign;
-      final end = root + d * _segmentDeg * math.pi / 180;
-      var a0 = math.min(root, end) - math.pi / 2;
-      var a1 = math.max(root, end) - math.pi / 2;
-      while (a0 < 0) {
-        a0 += 2 * math.pi;
-        a1 += 2 * math.pi;
-      }
-      // The band's opacity rides on the stops (a token colour, no literal paint colour).
-      final c = t.raise.first.withValues(alpha: t.raise.first.a * bands);
-      final faded = c.withValues(alpha: c.a * .08);
-      paint.shader = ui.Gradient.sweep(
-        ring.centre,
-        d > 0 ? [c, c, faded] : [faded, c, c],
-        d > 0 ? const [0, .55, 1] : const [0, .45, 1],
-        TileMode.clamp,
-        a0,
-        a1,
-      );
-    }
-    canvas.drawPath(path, paint);
-    _label(canvas, which, on ? t.accentInk : t.text);
-  }
-
-  void _label(Canvas canvas, VoicePick which, Color ink) {
-    final a = (bands * sweep).clamp(0.0, 1.0);
-    if (a <= 0) return;
-    final color = ink.withValues(alpha: ink.a * a);
-    final icon = which == VoicePick.edit ? Icons.edit_outlined : Icons.close;
-    final glyph = TextPainter(
-      text: TextSpan(
-        text: String.fromCharCode(icon.codePoint),
-        style: TextStyle(fontFamily: icon.fontFamily, package: icon.fontPackage, fontSize: 16, color: color),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    final word = TextPainter(
-      text: TextSpan(
-        text: which == VoicePick.edit ? '编辑' : '取消',
-        style: TextStyle(fontSize: 15, color: color),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    const gap = 4.0;
-    final w = glyph.width + gap + word.width;
-    canvas.save();
-    final at = ring.labelAt(which);
-    canvas.translate(at.dx, at.dy);
-    canvas.rotate(ring.labelTurn(which));
-    glyph.paint(canvas, Offset(-w / 2, -glyph.height / 2));
-    word.paint(canvas, Offset(-w / 2 + glyph.width + gap, -word.height / 2));
-    canvas.restore();
-    glyph.dispose();
-    word.dispose();
-  }
-
-  @override
-  bool shouldRepaint(VoiceRingPainter old) =>
-      old.ring != ring ||
-      old.pick != pick ||
-      old.progress != progress ||
-      old.tokens != tokens ||
-      old.scrim != scrim ||
-      old.sweep != sweep ||
-      old.bands != bands;
 }
 
 /// The 24 level bars in the bubble: the last 24 microphone levels, newest at the thumb's end ([right]: the
