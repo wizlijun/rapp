@@ -280,7 +280,7 @@ void main() {
         }
       });
       await tester.pump();
-      expect(t.sent.where((m) => m['cmd'] == 'open').last['own'], true);
+      expect(t.sent.where((m) => m['cmd'] == 'open').last.containsKey('follow'), isFalse);
       expect(find.text('看屏幕'), findsOneWidget);
       expect(find.text('看 bruce 的桌面'), findsNothing);
     });
@@ -291,11 +291,11 @@ void main() {
       expect(find.byKey(const Key('screen-line-action')), findsNothing);
     });
 
-    testWidgets('not_installed_hint: the words, the command, and the way to the own desktop', (tester) async {
+    testWidgets('not_installed_hint: the words and the command; the own desktop is all there is', (tester) async {
       await openFollowing(tester, {'who': 'loginwindow', 'own': false, 'installed': false});
       expect(find.text('屏幕上是登录窗口，要装系统组件才能看到'), findsOneWidget);
       expect(find.text('sudo rapp screen install'), findsOneWidget);
-      expect(find.text('看 bruce 的桌面'), findsOneWidget);
+      expect(find.byKey(const Key('screen-line-action')), findsNothing);
     });
 
     testWidgets('old_device_unchanged: no line on a device that does not follow the screen', (tester) async {

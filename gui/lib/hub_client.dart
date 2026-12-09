@@ -951,15 +951,15 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// screen comes as the next `screen` event, not with this answer.
   Future<void> handOver(String id) => _request({'cmd': 'hand_over', 'id': id}, 'handed_over');
 
-  /// [own]: the owner's own desktop, not whatever is on the screen.
-  Future<HubSession> open(String id, String app, {bool embed = false, bool reconnect = false, bool own = false}) async {
+  /// [follow]: whatever is on the screen of a device that follows it (opt-in); without it the owner's own desktop.
+  Future<HubSession> open(String id, String app, {bool embed = false, bool reconnect = false, bool follow = false}) async {
     final m = await _request({
       'cmd': 'open',
       'id': id,
       'app': app,
       if (embed) 'embed': true,
       if (reconnect) 'reconnect': true,
-      if (own) 'own': true,
+      if (follow) 'follow': true,
     }, 'opened');
     return _sessions[m['sid']] ?? _session(m);
   }

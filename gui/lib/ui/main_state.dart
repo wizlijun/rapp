@@ -4119,8 +4119,10 @@ class MainState extends ChangeNotifier {
     }
     if (r.app == 'desktop:') _endDesktopChildren(r.id);
     _screenWaits.remove(r)?.cancel();
-    // [reopening]: [_reopen] reconnects by itself. Else the device's own word for it ends the session (`SCREEN_CHANGED`).
-    if (!reopening && r.app == 'desktop:' && !r.own && !r.userDisconnect && followsScreen(r.id) && raw.contains('screen changed')) {
+    _screenLate.remove(r);
+    // [reopening]: [_reopen] reconnects by itself. Else the screen moved under it: the device's own word for it
+    // (`SCREEN_CHANGED`), or a close right after a screen change, or a screen other than the one it was opened on.
+    if (!reopening && !failedOpen && r.app == 'desktop:' && !r.own && !r.userDisconnect && followsScreen(r.id) && _movedUnder(r, raw)) {
       // The device ended it because the screen moved: it opens again at once, saying nothing.
       hint = false;
       retry = false;
@@ -4357,6 +4359,7 @@ class MainState extends ChangeNotifier {
   /// Takes [r] off the list and steps to the next session if it was current. Callers set the hint.
   void _endRecord(SessionRecord r) {
     _screenWaits.remove(r)?.cancel();
+    _screenLate.remove(r);
     _notices.remove(r.key)?.timer.cancel();
     _reportAppState(r, gone: true);
     if (r.app == 'desktop:') {
@@ -4490,8 +4493,9 @@ class MainState extends ChangeNotifier {
     final epoch = _backgroundEpoch;
     final HubSession s;
     try {
-      r.screenKey = _following(r) ? screenOf(r.id)?.key : null;
-      s = await hub!.open(r.id, r.app, embed: true, reconnect: reconnect, own: r.own);
+      r.screenKey = _following(r) ? _followKey(r.id) : null;
+      if (!reroute) _armScreenWait(r);
+      s = await hub!.open(r.id, r.app, embed: true, reconnect: reconnect, follow: _following(r) && !r.own);
     } catch (e) {
       if (!reroute && epoch != _backgroundEpoch) return; // the background already settled the record
       if (reroute) {
@@ -4507,7 +4511,7 @@ class MainState extends ChangeNotifier {
       }
       if (_following(r) && !r.own && screenOf(r.id)?.own == false && !r.userDisconnect) {
         // The screen could not be shown (no screen host yet, say): the owner's own desktop, once.
-        _noScreenPicture(r);
+        _noScreenPicture(r, error: '$e');
         return;
       }
       final missing = missingFromError('$e');
@@ -4605,7 +4609,7 @@ class MainState extends ChangeNotifier {
     rs.preferWindow(r.window);
     rs.own = r.own;
     remote[s.sid] = rs;
-    _armScreenWait(r, s.sid);
+    _screenOpened(r);
     rs.addListener(_syncCompose);
     rs.composer.addListener(_syncCompose); // the panel opening or closing moves [_voiceFor]
     r.phase = Phase.live;
@@ -4679,7 +4683,8 @@ class MainState extends ChangeNotifier {
   void _recheckScreen(SessionRecord r) {
     final s = screenOf(r.id);
     if (!embeds || s == null || s.label == null || !_following(r) || r.own || r.phase != Phase.live) return;
-    if (r.screenKey != null && r.screenKey != s.key) unawaited(_reopen(r, own: false));
+    final key = _followKey(r.id);
+    if (r.screenKey != null && key != null && r.screenKey != key) unawaited(_reopen(r, own: false));
   }
 
   /// What an input record says of [r]'s session [rs] now (no window without one).
@@ -6271,6 +6276,15 @@ class MainState extends ChangeNotifier {
   final Map<String, String> _screenOwners = {};
   final Map<SessionRecord, Timer> _screenWaits = {};
 
+  /// Records whose [screenWait] ran out while their open was still on its way: the answer gets a short grace.
+  final Set<SessionRecord> _screenLate = {};
+
+  /// How long after a screen change a following session that closes counts as moved by it.
+  static const screenMovedWithin = Duration(seconds: 2);
+
+  /// Per device: who was last seen on its screen ([ScreenInfo.key]) and when that last changed.
+  final Map<String, ({String key, DateTime? at})> _screenSeen = {};
+
   /// Whether device [id]'s `list_apps` said its desktop follows its screen.
   bool followsScreen(String id) => probes[id]?.apps?.followsScreen == true;
 
@@ -6282,6 +6296,40 @@ class MainState extends ChangeNotifier {
 
   /// [r] is the desktop of a device that follows its screen.
   bool _following(SessionRecord r) => r.app == 'desktop:' && followsScreen(r.id);
+
+  /// What a following session of [id] opens on: who is on the screen; null while that is unclear, or while the system
+  /// component is missing (the device gives the owner's own desktop then, whoever is on the screen).
+  String? _followKey(String id) {
+    final s = screenOf(id);
+    return s == null || s.label == null || !s.installed ? null : s.key;
+  }
+
+  /// Notes who is on each screen now, and when that changed.
+  void _noteScreens() {
+    final now = DateTime.now();
+    for (final e in hub!.screens.entries) {
+      final was = _screenSeen[e.key];
+      if (was == null) {
+        _screenSeen[e.key] = (key: e.value.key, at: null);
+      } else if (was.key != e.value.key) {
+        _screenSeen[e.key] = (key: e.value.key, at: now);
+      }
+    }
+    _screenSeen.removeWhere((id, _) => !hub!.screens.containsKey(id));
+  }
+
+  /// The following session [r] closed with [raw] because the screen moved under it: the device said so, or it closed
+  /// within [screenMovedWithin] of a change (the device ends them right after telling), or the screen is no longer
+  /// the one it was opened on.
+  bool _movedUnder(SessionRecord r, String raw) {
+    if (raw.contains('screen changed')) return true;
+    if (hub == null) return false;
+    _noteScreens();
+    final at = _screenSeen[r.id]?.at;
+    if (at != null && DateTime.now().difference(at) <= screenMovedWithin) return true;
+    final now = _followKey(r.id);
+    return r.screenKey != null && now != null && now != r.screenKey;
+  }
 
   /// 「登录窗口」 in the session menu: the owner is on the screen of a device that follows it, with the system
   /// component there to show the login window.
@@ -6296,7 +6344,8 @@ class MainState extends ChangeNotifier {
     if (r == null || !_following(r)) return null;
     final s = screenOf(r.id), label = s?.label;
     if (s == null || label == null) return null;
-    final action = s.own ? null : (r.own ? '看屏幕' : '看 ${screenOwner(r.id)} 的桌面');
+    // Without the system component the device shows the owner's own desktop anyway: there is no other view.
+    final action = s.own || !s.installed ? null : (r.own ? '看屏幕' : '看 ${screenOwner(r.id)} 的桌面');
     final onAction = action == null ? null : () => unawaited(_reopen(r, own: !r.own));
     if (!s.installed && !s.own) {
       return ScreenLine('屏幕上是$label，要装系统组件才能看到', command: 'sudo rapp screen install', action: action, onAction: onAction);
@@ -6335,33 +6384,71 @@ class MainState extends ChangeNotifier {
     await reconnect(r.key, auto: true);
   }
 
-  /// A following session that has no picture: the owner's own desktop instead, and why.
-  void _noScreenPicture(SessionRecord r) => unawaited(_reopen(r, own: true, why: '屏幕上的画面没拿到。${screenOwner(r.id)} 还在运行'));
-
-  void _armScreenWait(SessionRecord r, Object sid) {
-    _screenWaits.remove(r)?.cancel();
-    // Only while somebody else is on the screen: the owner's own picture is what a plain open shows.
-    final on = screenOf(r.id);
-    if (!_following(r) || r.own || on?.own != false || on?.label == null) return;
-    _screenWaits[r] = Timer(screenWait, () {
-      _screenWaits.remove(r);
-      if (_disposed || _records[r.key] != r || r.sid != sid || r.phase != Phase.live || r.ending) return;
-      if (remote[sid]?.sawFrame == true) return;
-      _noScreenPicture(r);
-    });
+  /// A following session that has no picture: the owner's own desktop instead, and why. [error]: the open's failure;
+  /// a screen host that may not record the screen says the account must allow it once.
+  void _noScreenPicture(SessionRecord r, {String? error}) {
+    final noRecording = error != null &&
+        ((missingFromError(error)?.contains(Permission.screenRecording) ?? false) || error.contains(Permission.screenRecording.hostName));
+    final who = screenOf(r.id)?.label ?? '另一个账户';
+    final why = noRecording ? '$who 那边还没允许 rApp 录屏，要在那个账户里允许一次' : '屏幕上的画面没拿到。${screenOwner(r.id)} 还在运行';
+    unawaited(_reopen(r, own: true, why: why));
   }
 
-  /// The hub's `screen` events: the owner's name is kept; a following session opened for another screen opens again.
-  /// One that was asked for the owner's own is not touched.
+  /// How long a following session whose open answered after [screenWait] still waits for its first picture.
+  static const screenLateGrace = Duration(seconds: 1);
+
+  /// Starts [screenWait] as [r]'s open is sent: only while somebody else is on the screen and the system component can
+  /// show it (the owner's own picture is what a plain open shows).
+  void _armScreenWait(SessionRecord r) {
+    _screenWaits.remove(r)?.cancel();
+    _screenLate.remove(r);
+    if (!_following(r) || r.own || screenOf(r.id)?.own != false || _followKey(r.id) == null) return;
+    _screenWaits[r] = Timer(screenWait, () => _screenWaitOver(r));
+  }
+
+  /// [r]'s open answered: a wait that ran out meanwhile gives its picture [screenLateGrace] more.
+  void _screenOpened(SessionRecord r) {
+    if (!_screenLate.remove(r)) return;
+    _screenWaits.remove(r)?.cancel();
+    _screenWaits[r] = Timer(screenLateGrace, () => _screenWaitOver(r));
+  }
+
+  void _screenWaitOver(SessionRecord r) {
+    _screenWaits.remove(r);
+    if (_disposed || _records[r.key] != r || r.ending || r.own || r.userDisconnect) return;
+    if (r.phase == Phase.connecting) {
+      _screenLate.add(r); // the open's own answer decides: a failure falls back by itself
+      return;
+    }
+    final sid = r.sid;
+    if (r.phase != Phase.live || sid == null || remote[sid]?.sawFrame == true) return;
+    _noScreenPicture(r);
+  }
+
+  /// The hub's `screen` events: the owner's name is kept; a following session opened for another screen opens again,
+  /// and one that went down (waiting to retry) because the screen moved opens at once. One that was opened before the
+  /// first event takes the screen it says. One that was asked for the owner's own is not touched.
   void _trackScreens() {
     final h = hub!;
+    _noteScreens();
     for (final e in h.screens.entries.toList()) {
       final s = e.value;
       final owner = s.owner ?? (s.own ? s.name : null); // an older service names the owner only when they are on the screen
       if (owner != null) _screenOwners[e.key] = owner;
       final r = _records['${e.key}/desktop:'];
-      if (!embeds || r == null || s.label == null || !_following(r) || r.own || r.phase != Phase.live) continue;
-      if (r.screenKey != null && r.screenKey != s.key) unawaited(_reopen(r, own: false));
+      final key = _followKey(e.key);
+      if (!embeds || r == null || key == null || !_following(r) || r.own || r.ending || r.userDisconnect) continue;
+      if (r.phase == Phase.disconnected && r.retry != null && r.screenKey != key) {
+        r.screenKey = key;
+        unawaited(reconnect(r.key));
+        continue;
+      }
+      if (r.phase != Phase.live) continue;
+      if (r.screenKey == null) {
+        r.screenKey = key; // opened before the device said who is on its screen
+      } else if (r.screenKey != key) {
+        unawaited(_reopen(r, own: false));
+      }
     }
   }
 
@@ -8547,6 +8634,7 @@ class MainState extends ChangeNotifier {
       t.cancel();
     }
     _screenWaits.clear();
+    _screenLate.clear();
     for (final t in _otherUserTimers.values) {
       t.cancel();
     }

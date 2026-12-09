@@ -7273,18 +7273,18 @@ void main() {
         say(a, t, screen('loginwindow'));
         openDesktop(a, st);
         final r = st.recordFor('111/desktop:')!;
-        expect(opensOf(t).single.containsKey('own'), isFalse);
+        expect(opensOf(t).single['follow'], true);
         st.screenLine(r)!.onAction!();
         a.flushMicrotasks();
         expect(opensOf(t).length, 2);
-        expect(opensOf(t).last['own'], true);
+        expect(opensOf(t).last.containsKey('follow'), isFalse);
         expect(t.sent.where((m) => m['cmd'] == 'close' && m['sid'] == 1), isNotEmpty);
         expect(r.phase, Phase.live);
         expect(st.screenLine(r)!.action, '看屏幕');
         st.screenLine(r)!.onAction!();
         a.flushMicrotasks();
         expect(opensOf(t).length, 3);
-        expect(opensOf(t).last.containsKey('own'), isFalse);
+        expect(opensOf(t).last['follow'], true);
         expect(st.screenLine(r)!.action, '看 bruce 的桌面');
       });
     });
@@ -7299,6 +7299,7 @@ void main() {
         expect(opensOf(t).length, 2);
         expect(st.recordFor('111/desktop:')!.phase, Phase.live);
         say(a, t, screen('user', name: 'rapptest', installed: false)); // the same screen: once only
+        say(a, t, screen('user', name: 'rapptest'));
         expect(opensOf(t).length, 2);
         expect(hints.where((h) => h.contains('断开')), isEmpty);
         // an own session is not touched
@@ -7336,7 +7337,7 @@ void main() {
         expect(opensOf(t).length, 1);
         a.elapse(const Duration(seconds: 2));
         expect(opensOf(t).length, 2);
-        expect(opensOf(t).last['own'], true);
+        expect(opensOf(t).last.containsKey('follow'), isFalse);
         expect(st.hint, '屏幕上的画面没拿到。bruce 还在运行');
         expect(st.recordFor('111/desktop:')!.own, isTrue);
       });
@@ -7359,10 +7360,116 @@ void main() {
         say(a, t, screen('loginwindow'));
         openDesktop(a, st);
         expect(opensOf(t).length, 2);
-        expect(opensOf(t).last['own'], true);
+        expect(opensOf(t).last.containsKey('follow'), isFalse);
         expect(st.hint, '屏幕上的画面没拿到。bruce 还在运行');
         expect(st.recordFor('111/desktop:')!.phase, Phase.live);
-      }, answer: (m) => m['own'] == true ? null : {'error': 'screen host unavailable'});
+      }, answer: (m) => m['follow'] == true ? {'error': 'screen host unavailable'} : null);
+    });
+
+    test('a screen host that may not record says the account must allow it', () {
+      env((a, t, port, st) {
+        say(a, t, bruce);
+        say(a, t, screen('user', name: 'rapptest'));
+        openDesktop(a, st);
+        expect(opensOf(t).length, 2);
+        expect(opensOf(t).last.containsKey('follow'), isFalse);
+        expect(st.hint, 'rapptest 那边还没允许 rApp 录屏，要在那个账户里允许一次');
+      },
+          answer: (m) => m['follow'] == true
+              ? {'error': 'rapp-host exited: missing permission: Screen Recording\nAllow rApp (or the terminal running rapp-host) under System Settings'}
+              : null);
+    });
+
+    test('the 5 s wait starts when the open is sent', () {
+      env((a, t, port, st) {
+        say(a, t, bruce);
+        say(a, t, screen('loginwindow'));
+        t.onSend = (m) {}; // the open waits
+        openDesktop(a, st);
+        final req = t.sent.last['req'];
+        a.elapse(const Duration(seconds: 3));
+        t.onSend = (m) {
+          if (m['cmd'] == 'open') {
+            t.emit({'event': 'opened', 'sid': 2, 'id': '111', 'app': 'desktop:', 'path': 'lan', 'port': 5002, 'token': 'tk', 'req': m['req']});
+          }
+        };
+        t.emit({'event': 'opened', 'sid': 1, 'id': '111', 'app': 'desktop:', 'path': 'lan', 'port': 5001, 'token': 'tk', 'req': req});
+        a.flushMicrotasks();
+        a.elapse(const Duration(milliseconds: 2500));
+        expect(opensOf(t).length, 2, reason: 'no picture 5 s after the open was sent');
+        expect(opensOf(t).last.containsKey('follow'), isFalse);
+      });
+    });
+
+    test('an open that answers after 5 s gets a short grace for its picture', () {
+      env((a, t, port, st) {
+        say(a, t, bruce);
+        say(a, t, screen('loginwindow'));
+        t.onSend = (m) {};
+        openDesktop(a, st);
+        final req = t.sent.last['req'];
+        a.elapse(const Duration(seconds: 6));
+        expect(opensOf(t).length, 1, reason: 'the open itself is still on its way');
+        t.onSend = (m) {
+          if (m['cmd'] == 'open') {
+            t.emit({'event': 'opened', 'sid': 2, 'id': '111', 'app': 'desktop:', 'path': 'lan', 'port': 5002, 'token': 'tk', 'req': m['req']});
+          }
+        };
+        t.emit({'event': 'opened', 'sid': 1, 'id': '111', 'app': 'desktop:', 'path': 'lan', 'port': 5001, 'token': 'tk', 'req': req});
+        a.flushMicrotasks();
+        a.elapse(const Duration(milliseconds: 500));
+        expect(opensOf(t).length, 1);
+        a.elapse(const Duration(seconds: 1));
+        expect(opensOf(t).length, 2);
+      });
+    });
+
+    test('a desktop opened before the first screen event takes the screen it says, without opening again', () {
+      env((a, t, port, st) {
+        openDesktop(a, st);
+        final r = st.recordFor('111/desktop:')!;
+        expect(opensOf(t).single['follow'], true);
+        expect(r.screenKey, isNull);
+        say(a, t, bruce);
+        expect(opensOf(t).length, 1);
+        expect(r.screenKey, st.screenOf('111')!.key);
+        say(a, t, screen('loginwindow'));
+        expect(opensOf(t).length, 2);
+      });
+    });
+
+    test('a close right after the screen changed opens again without a word', () {
+      env((a, t, port, st) {
+        say(a, t, bruce);
+        openDesktop(a, st);
+        say(a, t, screen('user', name: 'rapptest'));
+        expect(opensOf(t).length, 2);
+        final hints = <String>[];
+        st.addListener(() => hints.add(st.hint));
+        // The device's reason was lost on the way: the hub says only that the connection closed.
+        t.emit({'event': 'closed', 'sid': 2, 'reason': 'connection closed'});
+        a.flushMicrotasks();
+        a.elapse(const Duration(seconds: 1)); // the close waits for the runner's word
+        expect(opensOf(t).length, 3, reason: 'opened again at once, not after a retry wait');
+        expect(hints.where((h) => h.contains('断开')), isEmpty);
+        expect(st.recordFor('111/desktop:')!.phase, Phase.live);
+      });
+    });
+
+    test('a session cut off before the screen line came opens again when it comes', () {
+      env((a, t, port, st) {
+        say(a, t, bruce);
+        openDesktop(a, st);
+        final r = st.recordFor('111/desktop:')!;
+        t.emit({'event': 'closed', 'sid': 1, 'reason': 'connection closed'});
+        a.flushMicrotasks();
+        a.elapse(const Duration(seconds: 1)); // the close waits for the runner's word
+        expect(r.phase, Phase.disconnected);
+        expect(r.retry, isNotNull);
+        say(a, t, screen('loginwindow'));
+        expect(opensOf(t).length, 2, reason: 'not left waiting for the retry');
+        expect(r.phase, Phase.live);
+      });
     });
 
     test('login_window_item_only_when_owner_on_screen', () async {
@@ -7401,7 +7508,7 @@ void main() {
         final line = st.screenLine(r)!;
         expect(line.text, '屏幕上是登录窗口，要装系统组件才能看到');
         expect(line.command, 'sudo rapp screen install');
-        expect(line.action, '看 bruce 的桌面');
+        expect(line.action, isNull, reason: 'without the component the own desktop is all there is');
         say(a, t, screen('user', name: 'rapptest', installed: false));
         expect(st.screenLine(r)!.text, '屏幕上是rapptest，要装系统组件才能看到');
       });
@@ -7417,7 +7524,7 @@ void main() {
         say(a, t, screen('loginwindow'));
         a.elapse(const Duration(seconds: 6));
         expect(opensOf(t).length, 1);
-        expect(opensOf(t).single.containsKey('own'), isFalse);
+        expect(opensOf(t).single.containsKey('follow'), isFalse);
       }, follows: false);
     });
   });
