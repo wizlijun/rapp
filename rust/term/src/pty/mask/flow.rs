@@ -258,8 +258,8 @@ fn flow(s: &str, rows: &[Row], chain: &[&Cell], widest: Option<usize>) -> Flow {
     flow
 }
 
-/// Whether a row that ends at the column `end` had place for a blank and the first word of `text`, by the end of the row `above` it. Programs may
-/// break a long word behind a hyphen or a dot, and then leave more of the row empty than others do.
+/// Whether a row that ends at the column `end` had place for a blank and the first word of `text`, by the end of the row `above`
+/// it. Programs may break a long word behind a hyphen or a dot, and then leave more of the row empty than others do.
 fn had_place(above: usize, end: usize, text: &str) -> bool {
     let word: usize = text.chars().take_while(|c| !c.is_whitespace()).map(cell_width).sum();
     end + NEARLY < above && end + word < above
