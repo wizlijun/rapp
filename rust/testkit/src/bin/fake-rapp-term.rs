@@ -9,6 +9,8 @@
 //! `rename <request>`, `end <request>`, `watch open` and `watch closed`. A `fake_rows` item is a key, or
 //! `{"key","ps"?,"title"?,"fg"?,"name"?}`: the row then carries those fields. While `miss-lists` next to argv[0] holds
 //! a number above 0, `list` takes one off it and answers with no session, as the real worker does for busy ones.
+//! While `cut-watches` next to argv[0] holds a number above 0, a watch takes one off it after its first list and
+//! closes, as a link that broke (the phone slept, the network changed) ends it.
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -125,7 +127,17 @@ fn term_list(cfg: &Value) -> Value {
 
 /// Takes one off `miss-lists`; false when there is none left.
 fn missed() -> bool {
-    let path = bin_dir().join("miss-lists");
+    take_one("miss-lists")
+}
+
+/// Takes one off `cut-watches`; false when there is none left.
+fn cut() -> bool {
+    take_one("cut-watches")
+}
+
+/// Takes one off the count in `name` next to argv[0]; false when there is none left.
+fn take_one(name: &str) -> bool {
+    let path = bin_dir().join(name);
     let left = std::fs::read_to_string(&path).ok().and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0);
     left > 0 && std::fs::write(&path, (left - 1).to_string()).is_ok()
 }
@@ -264,6 +276,9 @@ fn watch(mut s: TcpStream, mut r: BufReader<TcpStream>, config_path: &str) {
                             break;
                         }
                         sent = Some(list);
+                        if cut() {
+                            break 'run;
+                        }
                     }
                 }
             }

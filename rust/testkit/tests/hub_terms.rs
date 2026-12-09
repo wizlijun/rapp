@@ -253,3 +253,29 @@ async fn with_terminals_off_the_watch_waits_until_terms_is_asked() {
     assert!(!events.iter().any(|v| v["ev"] == "repeat"), "{events:?}");
     hub.finish().await;
 }
+
+#[tokio::test]
+async fn a_watch_that_broke_after_a_list_is_opened_again_at_once() {
+    let a = service().await;
+    std::fs::write(a.bins.path().join("cut-watches"), "1").unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let mut hub = presence_hub(&a, home.path()).await;
+    let first = pushed_terms(&mut hub).await;
+    assert_eq!(first["terms"][0]["id"], "term:pty:work", "{first}");
+
+    // The device cut the stream after that list. The list is back within seconds, not after the 30 s a watch that
+    // never got going waits, and the GUI is not told the list failed meanwhile.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let r = tokio::time::timeout_at(deadline, hub.next()).await.expect("the list did not come back within 5 s");
+        if r["event"] == "terms" && r.get("req").is_none() {
+            assert!(r.get("error").is_none(), "the GUI was told the list failed: {r}");
+            assert_eq!(r["terms"][0]["id"], "term:pty:work", "{r}");
+            break;
+        }
+    }
+    // Two watches: the service log folds the second request line into a later `repeat`, so the worker's log counts.
+    let log = term_log(a.bins.path());
+    assert_eq!(log.lines().filter(|l| *l == "watch open").count(), 2, "{log}");
+    hub.finish().await;
+}

@@ -70,6 +70,15 @@ pub(crate) fn ended(next: Next, delay: Option<Duration>, now: Instant) -> Watch 
     }
 }
 
+/// Whether a watch that ended with `next` is opened again at once. One that brought a list (`listed`) and then
+/// broke lost its link (the phone slept, the network changed) while the device is most likely still there: waiting
+/// `RETRY_FIRST` and the next presence round leaves the GUI without the list, so it cannot tell which tool a
+/// terminal runs. At most once per `RETRY_FIRST` (`last`: the last time it was), so a device that cuts every
+/// watch after its first list is not asked in a loop.
+pub(crate) fn again_now(next: &Next, listed: bool, last: Option<Instant>, now: Instant) -> bool {
+    *next == Next::Retry && listed && last.is_none_or(|t| now.duration_since(t) >= RETRY_FIRST)
+}
+
 /// Whether a presence round at `now` starts a watch: `Some` with the last failure's wait to carry, or `None`.
 pub(crate) fn due(w: Option<&Watch>, now: Instant) -> Option<Option<Duration>> {
     match w {
@@ -195,22 +204,32 @@ pub(crate) fn stop_gone(hub: &Hub, hosts: &[Host]) {
     hub.terms.retain(hosts);
 }
 
-/// One watch: each list it brings is a `terms` event; how it ended decides what follows (`after_end`, `ended`).
-/// `delay` is the last failure's wait. Quiet as the presence probe that starts it: no `route` or `reconnecting`
-/// lines in hub.log.
+/// One watch: each list it brings is a `terms` event; how it ended decides what follows (`again_now`, `after_end`,
+/// `ended`). `delay` is the last failure's wait. Quiet as the presence probe that starts it: no `route` or
+/// `reconnecting` lines in hub.log.
 async fn watch(hub: Arc<Hub>, host: Host, delay: Option<Duration>) {
     let id = host.id.as_str();
-    let (mut listed, mut path) = (false, "");
-    let Err(e) = QUIET.scope(true, follow(&hub, &host, &mut listed, &mut path)).await;
-    if hub.hosts.get(id).is_none() {
-        return; // removed meanwhile: nothing more about it
-    }
-    if !path.is_empty() {
-        // The stream was up: A may have cut it for a password change.
-        hub.stream_ended(id, path, &e);
-    }
-    let error = format!("{e:#}");
-    let next = after_end(&error);
+    let mut again: Option<Instant> = None;
+    let (listed, error, next) = loop {
+        let (mut listed, mut path) = (false, "");
+        let Err(e) = QUIET.scope(true, follow(&hub, &host, &mut listed, &mut path)).await;
+        if hub.hosts.get(id).is_none() {
+            return; // removed meanwhile: nothing more about it
+        }
+        if !path.is_empty() {
+            // The stream was up: A may have cut it for a password change.
+            hub.stream_ended(id, path, &e);
+        }
+        let error = format!("{e:#}");
+        let next = after_end(&error);
+        let now = Instant::now();
+        // Opened again at once, the GUI keeps the list it has: no error event in between.
+        if again_now(&next, listed, again, now) {
+            again = Some(now);
+            continue;
+        }
+        break (listed || again.is_some(), error, next);
+    };
     let event = match next {
         Next::Off => Some(json!({"event":"terms","id":id,"off":true})),
         Next::Retry => Some(json!({"event":"terms","id":id,"error":error})),
@@ -235,7 +254,7 @@ async fn follow(hub: &Hub, host: &Host, listed: &mut bool, path: &mut &'static s
 
 #[cfg(test)]
 mod tests {
-    use super::{after_end, due, ended, event, stopped, Next, Watch, OFF_RECHECK};
+    use super::{after_end, again_now, due, ended, event, stopped, Next, Watch, OFF_RECHECK, RETRY_FIRST};
     use rapp_net::msg::Op;
     use serde_json::{json, Value};
     use std::time::{Duration, Instant};
@@ -318,6 +337,19 @@ mod tests {
             delay = Some(d);
         }
         assert_eq!(waits, [30, 60, 120, 240, 480, 600, 600]);
+    }
+
+    #[test]
+    fn a_watch_that_broke_after_a_list_is_opened_again_at_once_but_not_in_a_loop() {
+        let t0 = Instant::now();
+        assert!(again_now(&Next::Retry, true, None, t0));
+        // It never got going, or the device said why: the usual waits.
+        assert!(!again_now(&Next::Retry, false, None, t0));
+        assert!(!again_now(&Next::Off, true, None, t0));
+        assert!(!again_now(&Next::Unsupported, true, None, t0));
+        // Once per RETRY_FIRST.
+        assert!(!again_now(&Next::Retry, true, Some(t0), t0 + RETRY_FIRST - S));
+        assert!(again_now(&Next::Retry, true, Some(t0), t0 + RETRY_FIRST));
     }
 
     #[test]
