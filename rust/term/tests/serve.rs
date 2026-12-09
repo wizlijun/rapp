@@ -3,6 +3,7 @@
 mod pty;
 
 use pty::{short_dir, Window};
+use rapp_term::by::By;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::process::Stdio;
@@ -2206,10 +2207,15 @@ async fn the_ninth_child_is_refused() {
     w.stop().await;
 }
 
-/// How the record of the terminal `id` says it ended, and by whose command: device, terminal and name.
-fn end_of(w: &Worker, id: &str) -> Option<(String, Option<(String, String, String)>)> {
+/// How the record of the terminal `id` says it ended, and by whose command.
+fn end_of(w: &Worker, id: &str) -> Option<(String, Option<By>)> {
     let s = rapp_term::pty::saved::read(&w.pty_dir(), id.strip_prefix("term:pty:").unwrap()).unwrap();
-    s.end.map(|e| (e.how, e.by.map(|b| (b.dev, b.term, b.name))))
+    s.end.map(|e| (e.how, e.by))
+}
+
+/// The end of one that a command run in `term` on `dev`, called `name`, ended.
+fn ended_by(dev: &str, term: &str, name: &str) -> Option<(String, Option<By>)> {
+    Some(("ended".into(), Some(By { dev: dev.into(), term: term.into(), name: name.into() })))
 }
 
 #[tokio::test]
@@ -2237,7 +2243,7 @@ async fn only_the_opener_ends_it() {
     c.wait_exit();
     assert!(a.alive() && b.alive());
     // Its record says whose command it was; not so for one that a person ended.
-    assert_eq!(end_of(&w, &kid), Some(("ended".into(), Some((DEV.into(), boss, "boss".into())))));
+    assert_eq!(end_of(&w, &kid), ended_by(DEV, &boss, "boss"));
     assert_eq!(one(&w, json!({"op": "end", "term": other})).await, json!({"ok": true}));
     b.wait_exit();
     assert_eq!(end_of(&w, &other), Some(("ended".into(), None)));
@@ -2582,7 +2588,7 @@ async fn a_caller_on_another_device_owns_what_it_opened() {
         assert!(Instant::now() < end, "it never says how it ended");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert_eq!(end_of(&w, kid), Some(("ended".into(), Some(("dev2".into(), id.clone(), "renamed".into())))));
+    assert_eq!(end_of(&w, kid), ended_by("dev2", &id, "renamed"));
     assert!(local.alive());
     end_all(&w.pty_dir()).await;
     w.stop().await;
@@ -2621,7 +2627,7 @@ async fn a_far_parent_is_asked_about() {
     assert_eq!(one(&w, taken_over(end_own(None, &kid))).await, json!({"ok": true, "term": kid}));
     win.wait_exit();
     // The one that ended it, not the one that opened it.
-    assert_eq!(end_of(&w, &kid), Some(("ended".into(), Some(("dev2".into(), new.into(), "boss".into())))));
+    assert_eq!(end_of(&w, &kid), ended_by("dev2", new, "boss"));
     w.stop().await;
 }
 
