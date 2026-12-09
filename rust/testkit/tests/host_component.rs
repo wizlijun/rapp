@@ -101,6 +101,15 @@ impl Rig {
         }
     }
 
+    /// The terminals' rows, as another device sees them.
+    async fn rows(&self) -> Vec<Value> {
+        let ep = b_endpoint();
+        let (conn, r) = direct(&ep, a_addr(&self.svc), json!({"op": "auth", "password": PASSWORD})).await;
+        assert_eq!(r["ok"], true, "{r}");
+        let r = req(&conn, json!({"op": "list_terms"})).await;
+        r["terms"].as_array().cloned().unwrap_or_default()
+    }
+
     /// The names of the terminals, as another device sees them.
     async fn terminals(&self) -> Vec<String> {
         let ep = b_endpoint();
@@ -569,4 +578,35 @@ async fn without_say_nothing_is_sent() {
     assert!(kill("-TERM", &a.lines("pids")[0]));
     a.until("a second start", |a| a.lines("starts").len() == 2).await;
     a.wait_item("running", None).await;
+}
+
+// ---- the mark ----
+
+/// While the component is on, its terminal's row says that it is the Host Agent terminal, to other devices too.
+#[tokio::test]
+async fn the_host_is_marked_while_the_component_is_on() {
+    let a = Rig::start(host_opts(), |root| saved(root, settings(root))).await;
+    a.until("a line", |a| !a.lines("got").is_empty()).await;
+    let end = Instant::now() + LONG;
+    loop {
+        let rows = a.rows().await;
+        if rows.iter().any(|r| r["name"] == "host" && r["host_agent"] == true) {
+            assert_eq!(rows.iter().filter(|r| r.get("host_agent").is_some()).count(), 1, "{rows:?}");
+            break;
+        }
+        assert!(Instant::now() < end, "never marked: {rows:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let r = a.set(json!({"on": false})).await;
+    assert_eq!(r["component"]["status"], "off", "{r}");
+    let end = Instant::now() + LONG;
+    loop {
+        let rows = a.rows().await;
+        if rows.iter().all(|r| r.get("host_agent").is_none()) {
+            assert!(rows.iter().any(|r| r["name"] == "host"), "the terminal stays: {rows:?}");
+            break;
+        }
+        assert!(Instant::now() < end, "still marked: {rows:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }

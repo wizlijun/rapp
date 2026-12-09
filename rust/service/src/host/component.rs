@@ -129,11 +129,14 @@ impl Component<State> for HostComponent {
                 return Ok(());
             };
             let mem = Mem::new(opts.waits.clone(), now());
-            let mut host = Host { state, opts, cfg, mem, soon: VecDeque::new(), failed: None, old_key };
+            let mut host = Host { state, opts, cfg, mem, soon: VecDeque::new(), failed: None, old_key, marked: None };
             host.watch(&ctx).await;
             if host.mem.reminder_stands() {
                 host.clear();
             }
+            // Off, or other settings: the next run marks it again.
+            let unmark = host.ask(json!({"op": "mark_host", "term": null}), LAST_REPLY);
+            let _ = tokio::time::timeout(LAST_REPLY, unmark).await;
             Ok(())
         })
     }
@@ -151,6 +154,8 @@ struct Host {
     failed: Option<(&'static str, String)>,
     /// Version 1's reminder is to be taken back.
     old_key: Arc<AtomicBool>,
+    /// The Host Agent terminal as last shown to rapp-term; none before that worked.
+    marked: Option<Option<String>>,
 }
 
 impl Host {
@@ -182,6 +187,11 @@ impl Host {
         }
         let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
         let dir_ok = unless_stopped(ctx, tokio::fs::metadata(&self.cfg.dir)).await?.is_ok_and(|m| m.is_dir());
+        if let Some(want) = plan::mark(&self.cfg, &terms, busy, self.marked.as_ref()) {
+            let r = unless_stopped(ctx, self.ask(json!({"op": "mark_host", "term": want}), term::ASK_WAIT)).await?;
+            self.marked = r.is_ok().then_some(want);
+            self.ended("host_mark", &r.map(drop));
+        }
         let at = now();
         self.mem.see(&self.cfg, &terms, busy, dir_ok, at);
         for action in plan::next(&self.cfg, &terms, &self.mem, at) {

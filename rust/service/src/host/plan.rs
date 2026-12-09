@@ -152,6 +152,24 @@ pub struct TermRow {
     pub ps: Option<PsRow>,
     /// When something was last typed into it, by anybody (what the component sends counts too); none when nothing was.
     pub input: Option<u64>,
+    /// Whether rapp-term shows it as the Host Agent terminal.
+    #[serde(default)]
+    pub host_agent: bool,
+}
+
+/// The terminal to show as the Host Agent terminal, after a look at `terms` (those of the name): the one of the name,
+/// when there is one and only one. `last` is what was sent last, none before the first. None, when nothing is to
+/// change: it was sent and the row shows it (rapp-term forgets it when it starts again), or a holder that did not
+/// answer (`busy`) may be the Host's.
+pub fn mark(cfg: &HostCfg, terms: &[TermRow], busy: bool, last: Option<&Option<String>>) -> Option<Option<String>> {
+    let rows = named(cfg, terms);
+    let want = match rows[..] {
+        [row] => Some(row.id.clone()),
+        [] if busy => return None,
+        _ => None,
+    };
+    let shown = rows.iter().all(|r| r.host_agent == (want.as_ref() == Some(&r.id)));
+    (last != Some(&want) || !shown).then_some(want)
 }
 
 /// What the program says about itself.
@@ -1489,6 +1507,30 @@ mod tests {
         assert!(e.contains("say") && e.contains("every_minutes"), "{e}");
         let e = parse(json!({"blocked_minutes": 2})).err().unwrap();
         assert!(e.contains("removed"), "{e}");
+    }
+
+    #[test]
+    fn the_mark_follows_the_one_terminal_of_the_name() {
+        let c = cfg();
+        let marked = |r: TermRow| TermRow { host_agent: true, ..r };
+        let one = Some("term:pty:1".to_string());
+        // The first look sends what it sees, whatever the row shows.
+        assert_eq!(mark(&c, &[prompt()], false, None), Some(one.clone()));
+        assert_eq!(mark(&c, &[marked(prompt())], false, None), Some(one.clone()));
+        assert_eq!(mark(&c, &[], false, None), Some(None));
+        assert_eq!(mark(&c, &[], true, None), None, "it may be the Host's that did not answer");
+        // Sent, and shown.
+        assert_eq!(mark(&c, &[marked(prompt())], false, Some(&one)), None);
+        assert_eq!(mark(&c, &[], false, Some(&None)), None);
+        // rapp-term forgot it.
+        assert_eq!(mark(&c, &[prompt()], false, Some(&one)), Some(one.clone()));
+        // Gone, or renamed: taken back.
+        assert_eq!(mark(&c, &[], false, Some(&one)), Some(None));
+        assert_eq!(mark(&c, &[], true, Some(&one)), None);
+        // Two of the name: neither.
+        let two = [marked(prompt()), TermRow { id: "term:pty:3".into(), ..prompt() }];
+        assert_eq!(mark(&c, &two, false, Some(&one)), Some(None));
+        assert_eq!(mark(&c, &[prompt(), TermRow { id: "term:pty:3".into(), ..prompt() }], false, Some(&None)), None);
     }
 
     #[test]

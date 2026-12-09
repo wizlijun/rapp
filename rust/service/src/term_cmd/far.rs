@@ -49,7 +49,7 @@ const BAD_ARGS: &str = "bad arguments";
 const NAME_MAX: usize = 255;
 
 /// What a list says of each terminal.
-const ROW: &[&str] = &["id", "name", "st", "fg", "cwd", "by", "ps", "resume"];
+const ROW: &[&str] = &["id", "name", "st", "fg", "cwd", "by", "ps", "resume", "host_agent"];
 
 /// The answer of the device `id` to the IPC command `cmd`, made anew. Once `left` completes nothing more is asked of it, and
 /// it sees a request it has closed, which keeps it from what it has not begun.
@@ -691,7 +691,7 @@ mod tests {
         let verb = |word: &str| VERBS.iter().find(|v| v.word == word).unwrap();
         let st = json!({"state": "idle", "seq": 1});
         let row = json!({"id": CHILD, "name": "w", "st": st, "fg": "zsh", "cwd": "/", "by": {"dev": ID, "term": ME, "name": "boss"},
-            "ps": {"state": "idle"}, "resume": true});
+            "ps": {"state": "idle"}, "resume": true, "host_agent": true});
         let mut more = row.clone();
         more["device"] = json!(ID);
         more["token"] = json!("t");

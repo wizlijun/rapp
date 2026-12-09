@@ -38,4 +38,7 @@ pub struct TermRow {
     /// Whether the terminal can be taken up again with a command a program reported; the command is never listed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resume: bool,
+    /// Whether it is the Host Agent terminal: the one this machine's Host component looks after (`mark_host`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub host_agent: bool,
 }
