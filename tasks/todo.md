@@ -3525,3 +3525,35 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.162`（`09864dc8` / `ecae847e`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.162](https://github.com/wizlijun/rapp/releases/tag/v0.15.162) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
 - [x] 对齐 `0.15.162`（`feat/res-cards`：`rapp res card` / `rapp res toc` 卡片与大纲写入私有目录 `files/cards/`、查看页卡片与大纲切换、文档修改后提示过期、缺失卡片一键请原会话生成、已取文件列表过滤伴生文件，并在 `scripts/test-linux-launcher.py` 补充 `res card`/`toc` 启动分发检查与更新 `README-LINUX.txt`）：通过 25 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-cli`（237/237）、`rapp-conn`（152/152）、`rapp-service --lib`（434/434）、`rapp-hub --lib`（73/73）、`rapp-testkit --test res`（104/105，含全部 6 项新增 `cli_card_*` 用例，仅上游已知 debug 10s IPC 超时抖动项 `get_through_the_relay_goes_on_after_a_break` 超时）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 `0.15.162` 定向 6 个 Flutter 测试套件（`+126 ~2` 全过）。
 - [x] `v0.15.162`（源码 `fadf9053`）双格式包逐字节对比（56 文件含 13 个许可文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.162` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-09-linux-015162-parity.md`。
+
+## 会话编号和终端历史，第 1 段（feat/session-history，2026-12-09）
+
+规格 `docs/superpowers/specs/2026-12-08-rapp-session-history-design.md`；计划 `docs/superpowers/plans/2026-12-09-rapp-session-history-p1.md`；探查和性能 `docs/superpowers/measurements/2026-12-09-rapp-session-history-p1.md`
+
+- [x] 新终端的编号带时间（`1796734500T00`），旧编号照认；终端结束后记录留在被控端，`rapp term hist` 列出来，`rapp term show` 看时间线；「全局设置」里有「记录终端历史」，默认开
+- [x] 「清掉」只是以后不再提示恢复，不删历史；删一份用 `rapp term restore --forget <编号>`
+- [x] 性能 F1–F9 全过
+- [ ] **合并前**：改了 `cfg(windows)` 的代码，要在 Windows 机器上过 `scripts/check-windows.ps1`。这台 Mac 上只做过类型检查，没有链接、没有跑。Windows 上只换编号，不记历史
+- 实机检查（被控端是 Mac，装上这一版；1 到 8 是规格 §11 第 1 段的）：
+  - [ ] 1 开一个新终端，`echo $RAPP_TERM` 是 `term:pty:` 加 13 位新编号。升级前留下的快照能恢复，编号还是原来的 16 位
+  - [ ] 2 很快地连开 3 个终端：编号都不同，同一秒的序号连着。时钟往回调有自动测试，不用实机
+  - [ ] 3 在 Claude Code 里用输入板发一句话，等它做完，`rapp term show <编号>`：有这句话，有 1 次停下和那一屏的字，干活中间没有别的
+  - [ ] 4 一个点「结束终端」，一个敲 `exit`：`rapp term hist` 里两个都有，写着怎么结束的；重启电脑后，恢复提示里没有它们
+  - [ ] 5 `sudo -k; sudo -v`，在密码提示下从输入板送一段假密码：`rapp term show` 里没有这段字
+  - [ ] 6 从输入板送一段 `sk-` 开头的假长串给 Claude Code：`show` 里是 `‹密钥›`
+  - [ ] 7 关掉「记录终端历史」，过 2 秒再说话、再新开一个终端：两个的 `show` 都没有新内容，打字、出字和以前一样。再打开：接着记
+  - [ ] 8 `rapp term hist --json`、`rapp term show <编号> --json`：Host 读得懂
+  - [ ] 9 升级前就开着的终端：照常看、打字、改名、结束，交出去的文件还在
+  - [ ] 10 让真的 Claude Code 干一轮活，中间答一次确认框：只看 `rapp term show`，说得出它做了什么、停在哪
+- 还没看过的：
+  - [ ] 密码提示：真的 ssh 到另一台，在那边 `sudo`；Linux 的 `sudo`；开了 `pwfeedback` 的 sudo；fish。前面两种漏判的是用替身量的（实测第 3 节）
+  - [ ] Linux 上的性能没有量
+- 已知的限制：
+  - 换回旧版本，新编号的快照会被旧版本删掉，恢复不了；时间线文件还在：再升级回来，`hist` 里没有它，`show <编号>` 还能看
+  - ssh 那一头的 shell、在终端里又开的一层 shell，从输入板送的带密码的命令会照原样记下来。别的几种见规格 §5.4
+  - Windows 上连着开两个终端时，「清掉」可能回「有终端没有回应」，再点一次就行
+- 留给以后：
+  - [ ] `rapp term hist`、`show` 看别的设备：等 `feat/term-commands-p2` 合并，在它的 `term_cmd` 里加两个词。那个分支也改 `serve.rs`、`serve/commands.rs`，谁后合谁解决
+  - [ ] 中心服务的 `POST /v1/events` 不核对是谁发的：编号现在能猜，接得上中心服务的人可以给别人的终端发一张假卡片。看不到屏幕，也送不进输入；以前知道编号的也能发
+  - [ ] 应用档案（`apps.json`）只按应用标识存，不分设备：两台设备上编号碰巧一样的终端会共用一份
+  - [ ] 第 2 段收起和接回（先做探查 P1–P5），第 3 段盘点清单
