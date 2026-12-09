@@ -1,9 +1,12 @@
 //! Shared fixtures: service (with fake rapp-host), raw B client, IPC and hub drivers.
 #![allow(dead_code)]
 
+pub mod devices;
 #[cfg(unix)]
 pub mod live_term;
 pub mod sharing;
+#[cfg(target_os = "macos")]
+pub mod term_rig;
 #[cfg(target_os = "macos")]
 pub mod window;
 

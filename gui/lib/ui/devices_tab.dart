@@ -16,11 +16,13 @@ import 'lamp.dart';
 import 'lifecycle.dart';
 import 'main_state.dart';
 import 'password_prompt.dart';
+import 'session_block.dart' show nestItems;
 import 'session_model.dart';
 import 'tab_chip.dart';
 import 'term_apps.dart';
 import 'term_restore_dialog.dart';
 import 'term_status.dart';
+import 'term_tree.dart' show termIndent;
 import 'shares_section.dart';
 import 'state_service_row.dart';
 import 'terms_entry.dart';
@@ -439,11 +441,14 @@ class _DevicesTabState extends State<DevicesTab> {
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text('这台设备上现在没有终端会话。', style: TextStyle(color: t.muted)),
               ),
-            for (final r in list.terms)
+            for (final (item: r, :depth, :by) in nestItems(state, list.terms, device: (_) => id, term: (r) => r.id))
               Padding(
-                padding: const EdgeInsets.only(bottom: 6),
+                // A row that moves takes a rename in progress with it.
+                key: ValueKey(r.id),
+                padding: EdgeInsets.only(left: termIndent * depth, bottom: 6),
                 child: _TermRow(
                   row: r,
+                  by: by,
                   session: _session(id, r.id),
                   enabled: state.hubUsable && state.embeds,
                   onOpen: () => state.openOrSwitch(id, r.id, termDisplayName(r.shown, r.host)),
@@ -695,8 +700,12 @@ class _AppRow extends StatelessWidget {
 }
 
 class _TermRow extends StatelessWidget {
-  const _TermRow({required this.row, required this.session, required this.enabled, required this.onOpen, this.onRename});
+  const _TermRow(
+      {required this.row, this.by, required this.session, required this.enabled, required this.onOpen, this.onRename});
   final TermRow row;
+
+  /// Who opened it, in words; null when a person did, or it is under the one that did.
+  final String? by;
   final SessionEntry? session;
   final bool enabled;
   final VoidCallback onOpen;
@@ -751,6 +760,8 @@ class _TermRow extends StatelessWidget {
                   style: TextStyle(color: t.muted),
                 ),
                 Text(row.command, maxLines: 1, overflow: TextOverflow.ellipsis, style: _mono(t)),
+                if (by case final words?)
+                  Text(words, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.muted)),
               ],
             ),
           ),

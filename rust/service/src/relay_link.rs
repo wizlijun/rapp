@@ -440,6 +440,7 @@ async fn serve_relayed(state: Arc<State>, stream: Pipe, from: String, prio: Prio
         }
         // EndTerm and ForgetTerms are no session: they are left out on purpose.
         Ok(Op::Open { .. } | Op::OpenTerm { .. } | Op::RestoreTerms { .. }) => _session = Some(state.pacer.session()),
+        Ok(Op::TermCmd { cmd, .. }) if cmd == "open" => _session = Some(state.pacer.session()),
         _ => {}
     }
     if let Err(e) = serve_value(&state, pipe, v, peer.clone()).await {

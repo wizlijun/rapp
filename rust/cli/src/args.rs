@@ -12,9 +12,11 @@ rapp term send <会话> <文字> [--no-enter] [--keys 键,键…] [--answer 状�
 rapp term read <会话> [--lines N] [--json]   读当前这一屏
 rapp term wait <会话> [--after 状态号] [--timeout 秒] [--json]   等终端不在忙
 rapp term end <会话> [--json]         结束自己开的终端
-rapp term hist [设备] [--json]        列出结束了的终端，新的在前：编号、名字、怎么结束的、结束时状态、结束时间、起因
+rapp term hist [--json]               列出结束了的终端，新的在前：编号、名字、怎么结束的、结束时状态、结束时间、起因
 rapp term show <会话> [--json]        看一个终端干过什么：开着的、结束了的都行
 （<会话> 是 [<设备>/]<编号或名字>；send 里 -- 之后都当文字）
+（hist、show 只看本机的）
+（--on 别的设备时，--cwd 不写就是那台设备的家目录，相对路径也从那里算起）
 （--answer 答复确认框时，文字写选项前面的那个字符，比如 1：当按键送，不带回车；答复提问时，文字就是答案）
 rapp term restore [名字或序号…]
 rapp term restore --list

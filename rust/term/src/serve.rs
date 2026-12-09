@@ -8,7 +8,7 @@
 
 pub mod commands;
 
-use crate::by::Caller;
+use crate::by::{Caller, Far};
 use crate::config::{self, TermConfig};
 use crate::id::{clean_name, TermId};
 use crate::key;
@@ -208,13 +208,16 @@ enum Req {
     /// Bring this machine's terminal `term` to the front in its Terminal window.
     Front { term: String },
     // The rest is what the `rapp term` commands ask ([`commands`]), for this machine's own service. `here` is this
-    // device's id, `caller` the terminal the command was run in, `term` an id or a name.
+    // device's id, `caller` the terminal the command was run in, `far` what its device says of it when that is another one,
+    // `term` an id or a name.
     Told,
     Find { term: String },
     OpenCmd {
         here: String,
         #[serde(default)]
         caller: Option<Caller>,
+        #[serde(default)]
+        far: Option<Far>,
         #[serde(default)]
         name: Option<String>,
         cwd: String,
@@ -225,6 +228,8 @@ enum Req {
         here: String,
         #[serde(default)]
         caller: Option<Caller>,
+        #[serde(default)]
+        far: Option<Far>,
         term: String,
         #[serde(flatten)]
         text: commands::Text,
@@ -242,6 +247,8 @@ enum Req {
         here: String,
         #[serde(default)]
         caller: Option<Caller>,
+        #[serde(default)]
+        far: Option<Far>,
         term: String,
     },
     /// The terminals that are not alive, without their timelines.
@@ -586,18 +593,18 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::OpenCmd { here, caller, name, cwd, argv } => {
+            Req::OpenCmd { here, caller, far, name, cwd, argv } => {
+                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => {
-                        self.open_cmd(&here, caller.as_ref(), name.as_deref(), &cwd, &argv, closed(&mut r)).await
-                    }
+                    Ok(_) => self.open_cmd(who, name.as_deref(), &cwd, &argv, closed(&mut r)).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
             }
-            Req::Say { here, caller, term, text } => {
+            Req::Say { here, caller, far, term, text } => {
+                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => self.say(&here, caller.as_ref(), &term, &text, closed(&mut r)).await,
+                    Ok(_) => self.say(who, &term, &text, closed(&mut r)).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -616,9 +623,10 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::EndOwn { here, caller, term } => {
+            Req::EndOwn { here, caller, far, term } => {
+                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => self.end_own(&here, caller.as_ref(), &term).await,
+                    Ok(_) => self.end_own(who, &term).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await

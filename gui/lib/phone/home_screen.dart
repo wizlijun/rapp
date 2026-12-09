@@ -7,6 +7,7 @@ import '../ui/access_setup.dart' show openAccessPage;
 import '../ui/lan_start.dart';
 import '../ui/main_state.dart';
 import '../ui/password_prompt.dart' show enterDevicePassword, enterPasswordFor;
+import '../ui/term_tree.dart' show termIndent;
 import '../ui/tokens.dart';
 import '../embed/voice_button.dart' show voiceBlank;
 import 'devices_page.dart';
@@ -39,6 +40,8 @@ HomeModel phoneHomeModel(MainState s, PhoneNav nav) {
     gotIt: nav.gotIt,
     deviceName: s.deviceName,
     sessionKeyOf: (d, t) => '$d/$t',
+    termByOf: s.termByOf,
+    parentLives: s.parentLives,
   );
 }
 
@@ -413,17 +416,20 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Text(s, style: style.copyWith(color: t.muted)),
       );
 
-  Widget _small(String program, String term, String device, String? key, TextStyle style, RappTokens t, {String? line, Widget? tail}) {
+  /// [by]: who opened the terminal, in words; [depth]: how many levels in it is, under the one that did.
+  Widget _small(String program, String term, String device, String? key, TextStyle style, RappTokens t,
+      {String? line, String? by, int depth = 0, Widget? tail}) {
     return InkWell(
       onTap: key == null ? null : () => _nav.enter(key),
       child: Container(
         constraints: const BoxConstraints(minHeight: phoneTap),
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: EdgeInsets.only(left: termIndent * depth, top: 8, bottom: 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text([program, term, device].where((x) => x.isNotEmpty).join(' · '), style: style.copyWith(color: t.text)),
             if (line != null && line.isNotEmpty) Text(line, style: style.copyWith(color: t.muted)),
+            if (by != null) Text(by, style: style.copyWith(color: t.muted)),
             ?tail,
           ],
         ),
@@ -448,6 +454,8 @@ class _HomeScreenState extends State<HomeScreen> {
             style,
             t,
             line: '干了 ${_elapsed(nowSec - w.since, w.since)}${w.progress == null ? '' : ' · ${w.progress!.round()}%'}',
+            by: w.by,
+            depth: w.depth,
             tail: w.progress == null
                 ? null
                 : Padding(
@@ -477,7 +485,7 @@ class _HomeScreenState extends State<HomeScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _heading('做完没看的', style, t),
-          for (final d in done) _small(d.program, d.term, d.device, d.sessionKey, style, t, line: d.line),
+          for (final d in done) _small(d.program, d.term, d.device, d.sessionKey, style, t, line: d.line, by: d.by),
         ],
       );
 }

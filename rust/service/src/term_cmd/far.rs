@@ -1,0 +1,1055 @@
+//! The `rapp term` commands between devices (`Op::TermCmd`): [`ask`] has another device do one that was typed here,
+//! [`serve`] does one that was typed on another, and [`follow`] passes on the terminal lists of another.
+//!
+//! Whose a terminal is, its own device decides. What that one cannot look up, the device of the caller tells it: what the
+//! caller is called now, and whether the terminal that opened another is gone. Which device that is, only its hello says.
+
+use super::{caller, is_id, outcome, request, term_id, trace, Verb, NO_ID, OFFLINE, OLD_DEVICE, UNKNOWN_DEVICE, VERBS};
+use crate::peer::log_request;
+use crate::pipe::PipeErr;
+use crate::res::serve::taken;
+use crate::state::{Peer, State};
+use crate::term::{finish, Within};
+use rapp_conn::dial::reply_wait;
+use rapp_conn::Pipe;
+use rapp_net::line::{err, ok, read_json, write_json, MAX_LINE};
+use rapp_net::msg::{FarCaller, Op};
+use rapp_term::by::{Caller, Far};
+use rapp_term::id::TermId;
+use rapp_term::serve::commands::code;
+use rapp_term::serve::BAD_REQUEST;
+use serde_json::{json, Value};
+use std::future::Future;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::time::timeout;
+
+/// How long one command may take in all: the CLI waits 150 s for an open and 75 s for any other.
+const OPEN_ALL: Duration = Duration::from_secs(146);
+const ALL: Duration = Duration::from_secs(72);
+/// How long serve here has to say whether a terminal is there, its start included; that takes it about 8 s at most.
+const LOOK_WAIT: Duration = Duration::from_secs(10);
+/// How long finding the way to the other device may take: a connection that is dead and does not know it yet costs 20 s.
+const PING_WAIT: Duration = Duration::from_secs(33);
+/// How long the other device has to take a reply: it waits no longer for one that can be long.
+const TAKE_WAIT: Duration = Duration::from_secs(25);
+/// How long before the asking device gives up (`reply_wait`) it has an answer, if only that there is none: giving up, it
+/// closes the connection with all that goes over it.
+const SPARE: Duration = Duration::from_secs(4);
+
+const BAD_REPLY: &str = "bad reply";
+const LEFT: &str = "the asker left before this was asked";
+/// Serve could not read what it was asked.
+const BAD_ARGS: &str = "bad arguments";
+
+/// The longest name of a caller that is taken from another device, in characters.
+const NAME_MAX: usize = 255;
+
+/// What a list says of each terminal.
+const ROW: &[&str] = &["id", "name", "st", "fg", "cwd", "by", "ps", "resume"];
+
+/// The answer of the device `id` to the IPC command `cmd`, made anew. Once `left` completes nothing more is asked of it, and
+/// it sees a request it has closed, which keeps it from what it has not begun.
+pub async fn ask(state: &Arc<State>, id: &str, cmd: &Value, left: impl Future<Output = ()>) -> Value {
+    let verb = match Verb::far(cmd) {
+        Ok(verb) => verb,
+        Err(e) => return err(e),
+    };
+    let own = state.cfg.lock().unwrap().id.clone();
+    let traced = verb.traced(cmd);
+    // While the other device may be changing something.
+    let sent = AtomicBool::new(false);
+    let silent = |unsent: &str| err(if sent.load(Ordering::Relaxed) { code::UNSURE } else { unsent });
+    let v = if own.is_none() && traced.is_some() {
+        err(NO_ID)
+    } else {
+        let all = if verb.word == "open" { OPEN_ALL } else { ALL };
+        tokio::select! {
+            biased;
+            () = left => silent(LEFT),
+            r = timeout(all, done_there(state, id, verb, cmd, &sent)) => match r {
+                Ok(r) => r.unwrap_or_else(|e| err(&e)),
+                Err(_) => silent(OFFLINE),
+            },
+        }
+    };
+    if let (Some(op), Some(own)) = (traced, &own) {
+        trace(state, own, op, caller(cmd, own).as_ref(), Some(id), &v);
+    }
+    v
+}
+
+/// [`ask`], however long it takes; the error is why the other device gave no answer, or was not asked.
+async fn done_there(state: &Arc<State>, id: &str, verb: &Verb, cmd: &Value, sent: &AtomicBool) -> Result<Value, String> {
+    let traced = verb.traced(cmd);
+    let who = match term_id(&cmd["caller"]).filter(|_| traced.is_some()) {
+        Some(term) => called(state, term).await?.map(|name| FarCaller { term: term.into(), name, gone: None }),
+        None => None,
+    };
+    if who.is_none() && matches!(traced, Some("end" | "answer")) {
+        return Err(code::NO_CALLER.into());
+    }
+    let op = |caller: Option<FarCaller>| Op::TermCmd { cmd: verb.word.into(), caller, args: verb.args(cmd) };
+    let first = op(who.clone());
+    if first.once() {
+        // It may go out again, so it finds the way for what may not.
+        let pong = timeout(PING_WAIT, crate::pipe::request(state, id, &Op::Ping)).await;
+        let pong = pong.map_err(|_| OFFLINE)?.map_err(unasked)?;
+        if pong["ok"] != true {
+            return Ok(err(refusal(&pong)));
+        }
+    }
+    let r = send(state, id, &first, sent).await?;
+    let Some(who) = who.filter(|_| r["error"] == code::PARENT) else { return Ok(anew(verb, &r)) };
+    // It is the caller's if the terminal that opened it is gone: to be looked up here, and then asked for once more.
+    let refused = |e: &str| anew(verb, &json!({"ok": false, "error": e, "term": r["term"]}));
+    let Some(parent) = term_id(&r["parent"]) else { return Ok(refused(code::NOT_OWN)) };
+    match called(state, parent).await {
+        Ok(None) => {
+            let again = op(Some(FarCaller { gone: Some(parent.into()), ..who }));
+            Ok(anew(verb, &send(state, id, &again, sent).await?))
+        }
+        Ok(Some(_)) => Ok(refused(code::NOT_OWN)),
+        Err(e) => Ok(refused(e)),
+    }
+}
+
+/// What this device's terminal `term` is called; none when it is gone, `busy` when that cannot be told now.
+async fn called(state: &Arc<State>, term: &str) -> Result<Option<String>, &'static str> {
+    let req = json!({"op": "find", "term": term});
+    let r = timeout(LOOK_WAIT, crate::term::local(state, &req, LOOK_WAIT)).await.map_err(|_| code::BUSY)?;
+    match r["name"].as_str() {
+        Some(name) if r["ok"] == true => Ok(Some(name.into())),
+        _ if r["error"] == code::NOT_FOUND => Ok(None),
+        _ => Err(code::BUSY),
+    }
+}
+
+/// The reply of the device `id` to `op`, `ok` or not. Until it is here, `sent` says whether `op` changes something.
+async fn send(state: &State, id: &str, op: &Op, sent: &AtomicBool) -> Result<Value, String> {
+    // It would hang up on a longer line.
+    if !serde_json::to_string(op).is_ok_and(|l| l.len() <= MAX_LINE) {
+        return Err(code::TOO_LONG.into());
+    }
+    sent.store(op.once(), Ordering::Relaxed);
+    let r = crate::pipe::request(state, id, op).await;
+    sent.store(false, Ordering::Relaxed);
+    r.map_err(unasked)
+}
+
+/// Why a device could not be asked, as the answer has it.
+fn unasked(e: PipeErr) -> String {
+    match e {
+        PipeErr::UnknownName => UNKNOWN_DEVICE.into(),
+        e => crate::res::fetch::unasked(e),
+    }
+}
+
+/// The error of `r`, a reply of another device that is not `ok`.
+fn refusal(r: &Value) -> &str {
+    match r["error"].as_str() {
+        // An older version, which did nothing.
+        Some("unknown op" | "bad request") => OLD_DEVICE,
+        // Asked a second time, or of a command that does not go by it.
+        Some(code::PARENT) => code::NOT_OWN,
+        e => e.unwrap_or(BAD_REPLY),
+    }
+}
+
+/// The reply `r` of another device to `verb` with nothing but what that answers. One that is `ok` without the terminal, the
+/// list or the text is none.
+fn anew(verb: &Verb, r: &Value) -> Value {
+    // A terminal from before the keys has its name there.
+    let is_term = |v: &Value| {
+        let id = v.as_str().filter(|s| !s.contains(char::is_control)).and_then(|s| TermId::parse(s).ok());
+        id.is_some_and(|id| id.backend == "pty" && id.host.is_none())
+    };
+    let part = |from: &Value, keys: &[&str]| -> Value { keys.iter().filter_map(|k| Some((k.to_string(), from.get(k)?.clone()))).collect() };
+    if r["ok"] != true {
+        let mut v = err(refusal(r));
+        if is_term(&r["term"]) {
+            v["term"] = r["term"].clone();
+        }
+        if let Some(ids) = r["ids"].as_array() {
+            v["ids"] = ids.iter().filter(|i| is_term(i)).cloned().collect();
+        }
+        return v;
+    }
+    let mut v = ok(part(r, verb.told));
+    let whole = match (verb.word, r["terms"].as_array()) {
+        ("ls", Some(rows)) => {
+            v["terms"] = rows.iter().filter(|t| is_term(&t["id"])).map(|t| part(t, ROW)).collect();
+            true
+        }
+        ("ls", None) => false,
+        ("read", _) => is_term(&r["term"]) && r["text"].is_string(),
+        _ => is_term(&r["term"]),
+    };
+    match whole {
+        true => v,
+        false => err(if verb.acts { code::UNSURE } else { BAD_REPLY }),
+    }
+}
+
+/// Completes when the other end has closed `s`, or it is lost. What still comes is thrown away.
+async fn closed(s: &mut (impl AsyncRead + Unpin)) {
+    let _ = tokio::io::copy(s, &mut tokio::io::sink()).await;
+}
+
+/// How long this device may take for `op` from another, the start of its rapp-term included.
+fn time_here(op: &Op) -> Duration {
+    reply_wait(op).saturating_sub(SPARE)
+}
+
+/// `term_cmd` from another device, behind the gate of the terminal requests. The access record has the command and what came
+/// of it, and nothing of a list, a lookup or a read that went well.
+pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyhow::Result<()> {
+    let within = Within::All(time_here(&op));
+    let Op::TermCmd { cmd, caller, args } = op else { return finish(&mut s, &err("unknown op")).await };
+    // One of a newer version, or one that is not for another device (`HERE`).
+    let Some(verb) = VERBS.iter().find(|v| v.word == cmd) else { return finish(&mut s, &err("unknown op")).await };
+    let here = state.cfg.lock().unwrap().id.clone();
+    let who = spoken_for(peer, caller, here.as_deref());
+    let (who, far) = (who.as_ref().map(|w| &w.0), who.as_ref().map(|w| &w.1));
+    let traced = verb.traced(&args);
+    let off = crate::term::allowed(state).err();
+    let asked = || {
+        if here.is_none() && traced.is_some() {
+            return Err(NO_ID);
+        }
+        let mut args = verb.args(&args);
+        if verb.word == "open" {
+            args["cwd"] = json!(dir(&args["cwd"], rapp_net::config::user_home())?);
+        }
+        request(verb, args, here.as_deref().unwrap_or_default(), who, far)
+    };
+    let mut gone = false;
+    let mut r = match &off {
+        Some(e) => err(e),
+        None => match asked() {
+            Ok(req) => {
+                let left = async {
+                    closed(&mut s).await;
+                    gone = true;
+                };
+                crate::term::local_watched(state, &req, within, left, verb.silent()).await
+            }
+            Err(e) => err(e),
+        },
+    };
+    // To the other device that would be an older version's word.
+    if r["error"] == BAD_REQUEST {
+        r = err(BAD_ARGS);
+    }
+    // Nothing came of it yet when the other device is asked back: the second try, if there is one, has its own lines.
+    if r["error"] != code::PARENT {
+        if verb.acts || r["ok"] != true {
+            // Any other error may hold words of a system dialog.
+            let result = off.as_deref().unwrap_or_else(|| outcome(&r));
+            log_request(state, peer, json!({"op": "term_cmd", "cmd": verb.word}), &json!({"error": result}));
+        }
+        if let (Some(op), Some(here)) = (traced, &here) {
+            trace(state, here, op, who, None, &r);
+        }
+    }
+    if gone {
+        return Ok(());
+    }
+    finish(&mut s, &r).await?;
+    taken(&mut s, TAKE_WAIT).await;
+    Ok(())
+}
+
+/// The caller `c` on the device of `peer`, as serve takes it. None without that one's id, or with the id of this device,
+/// `here`: such a one is looked up here, for its own service. None either for what is no id or no name of a terminal, since
+/// every list would show it.
+fn spoken_for(peer: &Peer, c: Option<FarCaller>, here: Option<&str>) -> Option<(Caller, Far)> {
+    let dev = peer.id.clone().filter(|id| Some(id.as_str()) != here)?;
+    let FarCaller { term, name, gone } = c?;
+    // A person may have given it any name.
+    let named = !name.is_empty() && !name.contains(char::is_control) && name.chars().count() <= NAME_MAX;
+    (named && is_id(&term) && gone.as_deref().is_none_or(is_id)).then_some((Caller { dev, term }, Far { name, gone }))
+}
+
+/// The directory of a terminal opened from another device: `cwd`, a relative one counted from this user's `home`; the home
+/// itself when none is given.
+fn dir(cwd: &Value, home: Option<PathBuf>) -> Result<String, &'static str> {
+    let at = match cwd {
+        Value::Null => "",
+        cwd => cwd.as_str().ok_or(code::NO_DIR)?,
+    };
+    let dir = match home {
+        Some(home) if at.is_empty() => home,
+        Some(home) => home.join(at),
+        // Serve takes only a whole path.
+        None => at.into(),
+    };
+    dir.into_os_string().into_string().map_err(|_| code::NO_DIR)
+}
+
+/// IPC `term_watch` with another device, `id`: each of its lists as a line, as `term::follow_local` does with this one's, until
+/// the asker hangs up. When the watch is refused or lost, one error line, then the end.
+pub async fn follow<S: AsyncRead + AsyncWrite + Unpin>(state: &State, id: &str, s: &mut S) -> anyhow::Result<()> {
+    let (mut near, mut w) = tokio::io::split(s);
+    let lists = async {
+        let (mut far, mut v) = match crate::pipe::stream(state, id, &Op::WatchTerms).await {
+            Ok(r) => r,
+            Err(e) => return finish(&mut w, &err(&unasked(e))).await,
+        };
+        while v["ok"] == true {
+            write_json(&mut w, &v).await?;
+            v = read_json(&mut far).await.unwrap_or_else(|_| err(OFFLINE));
+        }
+        finish(&mut w, &err(refusal(&v))).await
+    };
+    tokio::select! {
+        () = closed(&mut near) => Ok(()),
+        r = lists => r,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{NO_KEY, OTHER_DEVICE};
+    use super::*;
+    use crate::term_cmd::tests::{dev, dev_as, reply, Dev, CHILD, ID, ME, OTHER, SECRET, SOON};
+    use rapp_conn::{hello_server, quic_facts, Door, Me, Paired, Role, Tries};
+    use rapp_net::quic::bi;
+    use rapp_wire::tls::{device_server_config, ALPN_DEVICE};
+    use rapp_wire::{Identity, Key};
+    use tokio::io::AsyncBufReadExt;
+    use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
+
+    const PARENT: &str = "term:pty:00000000000000cc";
+
+    /// `a` has the key `key`, and knows the device `OTHER` as Mac-B, on `port` of this machine.
+    fn knows(a: &Dev, key: &str, port: u16) {
+        a.svc.state.cfg.lock().unwrap().key = Some(key.into());
+        let hosts = json!([{"id": OTHER, "name": "Mac-B", "lan": [format!("127.0.0.1:{port}")]}]);
+        std::fs::write(a.dir.path().join("local/hosts.json"), hosts.to_string()).unwrap();
+    }
+
+    /// `a` and `b` have the same key, and `a` knows `b`; it has not logged in there.
+    fn meet(a: &Dev, b: &Dev) {
+        let key = Key::new_local().to_string();
+        b.svc.state.cfg.lock().unwrap().key = Some(key.clone());
+        knows(a, &key, b.svc.port);
+    }
+
+    fn log_in(a: &Dev, b: &Dev) {
+        b.svc.state.paired.add(&a.svc.state.identity.fp, "Mac-A").unwrap();
+    }
+
+    /// The device `OTHER`, played by this test.
+    struct Fake {
+        key: String,
+        port: u16,
+        /// Every `term_cmd` it is asked, "ping" for a ping, and "left" when a `term_cmd` without an answer is closed.
+        asked: UnboundedReceiver<Value>,
+    }
+
+    /// `answer` is its reply to a `term_cmd`; none: it gives none.
+    fn fake(answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) -> Fake {
+        let (key, id) = (Arc::new(Key::new_local()), Arc::new(Identity::generate().unwrap()));
+        let ep = rapp_net::quic::client_endpoint(([127, 0, 0, 1], 0).into()).unwrap();
+        ep.set_server_config(Some(device_server_config(&id, &[ALPN_DEVICE]).unwrap()));
+        let (port, text) = (ep.local_addr().unwrap().port(), key.to_string());
+        let (tx, asked) = unbounded_channel();
+        let answer = Arc::new(answer);
+        tokio::spawn(async move {
+            while let Some(incoming) = ep.accept().await {
+                let (key, id, answer, tx) = (key.clone(), id.clone(), answer.clone(), tx.clone());
+                tokio::spawn(async move {
+                    let conn = incoming.await.unwrap();
+                    let home = tempfile::tempdir().unwrap();
+                    let mut first: Pipe = Box::new(bi(conn.accept_bi().await.unwrap()));
+                    let facts = quic_facts(&conn, &id.fp, Role::Server).unwrap();
+                    let (paired, tries) = (Paired::broken(home.path()), Tries::new());
+                    let me = Me { id: OTHER, name: "b", key: Some(&*key) };
+                    let door = Door { password: "", tries: &tries, wrong_delay: Duration::ZERO, generation: 0 };
+                    hello_server(&mut first, &facts, &me, &paired, &door).await.unwrap();
+                    // The one that goes with every hello.
+                    assert_eq!(read_json(&mut first).await.unwrap()["op"], "ping");
+                    write_json(&mut first, &ok(json!({}))).await.unwrap();
+                    while let Ok(pair) = conn.accept_bi().await {
+                        let (answer, tx) = (answer.clone(), tx.clone());
+                        tokio::spawn(async move {
+                            let mut s: Pipe = Box::new(bi(pair));
+                            let v = read_json(&mut s).await.unwrap();
+                            let r = match v["op"].as_str() {
+                                Some("ping") => {
+                                    let _ = tx.send(json!("ping"));
+                                    Some(ok(json!({})))
+                                }
+                                Some("term_cmd") => {
+                                    let _ = tx.send(v.clone());
+                                    answer(&v)
+                                }
+                                // What a service asks by itself.
+                                _ => Some(err("unknown op")),
+                            };
+                            if let Some(r) = &r {
+                                let _ = write_json(&mut s, r).await;
+                            }
+                            closed(&mut s).await;
+                            if r.is_none() {
+                                let _ = tx.send(json!("left"));
+                            }
+                        });
+                    }
+                });
+            }
+        });
+        Fake { key: text, port, asked }
+    }
+
+    impl Fake {
+        async fn next(&mut self) -> Value {
+            tokio::time::timeout(SOON, self.asked.recv()).await.expect("the other device was asked").unwrap()
+        }
+    }
+
+    /// What has come out of `asked` since.
+    fn all(asked: &mut UnboundedReceiver<Value>) -> Vec<Value> {
+        std::iter::from_fn(|| asked.try_recv().ok()).collect()
+    }
+
+    /// Serve of a device with the one terminal `ME`, called boss.
+    fn boss(req: &Value) -> Option<Value> {
+        Some(match req["term"] == ME {
+            true => json!({"ok": true, "term": ME, "name": "boss", "st": null}),
+            false => json!({"error": code::NOT_FOUND}),
+        })
+    }
+
+    /// An answer that does for each of the commands.
+    fn done(_: &Value) -> Option<Value> {
+        Some(json!({"ok": true, "term": CHILD, "name": "w", "seq": 3, "busy": false, "terms": [], "text": "x"}))
+    }
+
+    fn open() -> Value {
+        json!({"cmd": "term_open_cmd", "device": OTHER, "caller": ME, "cwd": null, "cwd_here": "/here", "argv": []})
+    }
+
+    fn end() -> Value {
+        json!({"cmd": "term_end", "device": OTHER, "caller": ME, "term": "w"})
+    }
+
+    fn answer() -> Value {
+        json!({"cmd": "term_send", "device": OTHER, "caller": ME, "term": "w", "text": "1", "answer": 7})
+    }
+
+    #[tokio::test]
+    async fn a_far_command_is_one_request() {
+        let mut b = fake(done);
+        let mut a = dev(boss).await;
+        knows(&a, &b.key, b.port);
+        let me = json!({"term": ME, "name": "boss"});
+        for (cmd, word, caller, args) in [
+            (json!({"cmd": "term_ls", "caller": ME}), "ls", Value::Null, json!({})),
+            (json!({"cmd": "term_find", "term": "w"}), "find", Value::Null, json!({"term": "w"})),
+            (
+                json!({"cmd": "term_open_cmd", "caller": ME, "name": "w", "cwd": "x", "cwd_here": "/here/x", "argv": ["ls"]}),
+                "open",
+                me.clone(),
+                json!({"name": "w", "cwd": "x", "argv": ["ls"]}),
+            ),
+            (json!({"cmd": "term_open_cmd", "name": null, "cwd": null, "cwd_here": "/here"}), "open", Value::Null, json!({})),
+            // Anybody may send; only an answer takes the caller.
+            (
+                json!({"cmd": "term_send", "caller": ME, "term": "w", "text": "x", "enter": true, "keys": ["Esc"], "answer": null}),
+                "send",
+                Value::Null,
+                json!({"term": "w", "text": "x", "enter": true, "keys": ["Esc"]}),
+            ),
+            (
+                json!({"cmd": "term_send", "caller": ME, "term": "w", "text": "1", "answer": 0}),
+                "send",
+                me.clone(),
+                json!({"term": "w", "text": "1", "answer": 0}),
+            ),
+            (json!({"cmd": "term_read", "term": "w", "lines": 3}), "read", Value::Null, json!({"term": "w", "lines": 3})),
+            (json!({"cmd": "term_end", "caller": ME, "term": "w"}), "end", me.clone(), json!({"term": "w"})),
+        ] {
+            let mut want = json!({"op": "term_cmd", "cmd": word, "args": args});
+            let looked = !caller.is_null();
+            if looked {
+                want["caller"] = caller;
+            }
+            for device in [OTHER, "mac-b"] {
+                let mut cmd = cmd.clone();
+                cmd["device"] = json!(device);
+                let r = a.ask(cmd.clone()).await;
+                assert_eq!((&r["ok"], &r["device"], &r["device_name"]), (&json!(true), &json!(OTHER), &json!("Mac-B")), "{cmd}: {r}");
+                let want = match word {
+                    "open" | "send" | "end" => vec![json!("ping"), want.clone()],
+                    _ => vec![want.clone()],
+                };
+                assert_eq!(all(&mut b.asked), want, "{cmd}");
+                let found = looked.then(|| json!({"op": "find", "term": ME}));
+                assert_eq!(all(&mut a.asked), Vec::from_iter(found), "{cmd}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_caller_is_looked_up_here_first() {
+        for (found, want) in [(code::NOT_FOUND, code::NO_CALLER), (code::BUSY, code::BUSY), ("whatever", code::BUSY)] {
+            let mut b = fake(done);
+            let a = dev(move |_| Some(json!({"error": found}))).await;
+            knows(&a, &b.key, b.port);
+            for cmd in [end(), answer()] {
+                assert_eq!(a.ask(cmd).await["error"], want, "{found}");
+            }
+            assert!(all(&mut b.asked).is_empty(), "{found}");
+            let r = a.ask(open()).await;
+            if found == code::NOT_FOUND {
+                // Nobody's, as here.
+                assert_eq!(r["ok"], true, "{r}");
+                assert_eq!(all(&mut b.asked), [json!("ping"), json!({"op": "term_cmd", "cmd": "open", "args": {"argv": []}})]);
+            } else {
+                assert_eq!((&r["error"], all(&mut b.asked).len()), (&json!(code::BUSY), 0));
+            }
+        }
+        // Typed in no terminal: there is nothing to look up.
+        let mut b = fake(done);
+        let mut a = dev(boss).await;
+        knows(&a, &b.key, b.port);
+        for caller in [Value::Null, json!("w"), json!("term:pty:w"), json!(1)] {
+            for (mut cmd, want) in [(end(), json!(code::NO_CALLER)), (answer(), json!(code::NO_CALLER)), (open(), Value::Null)] {
+                cmd["caller"] = caller.clone();
+                assert_eq!(a.ask(cmd).await["error"], want, "{caller}");
+            }
+            assert_eq!(all(&mut b.asked).len(), 2, "the open alone, and its ping");
+            assert!(a.asked.try_recv().is_err(), "{caller}");
+        }
+    }
+
+    /// A person may call a terminal what `open --name` does not take. Serve makes `By` out of `caller` and the name in `far`.
+    #[tokio::test]
+    async fn the_name_of_the_caller_goes_as_it_is() {
+        let mut b = dev_as(OTHER, "Mac-B", done).await;
+        for name in ["v0.15", "a: b", "发版"] {
+            let a = dev(move |_| Some(json!({"ok": true, "term": ME, "name": name}))).await;
+            meet(&a, &b);
+            log_in(&a, &b);
+            for cmd in [open(), end()] {
+                assert_eq!(a.ask(cmd).await["ok"], true, "{name}");
+                let req = b.next().await;
+                assert_eq!((&req["caller"], &req["far"]["name"]), (&json!({"dev": ID, "term": ME}), &json!(name)));
+            }
+        }
+    }
+
+    #[test]
+    fn which_names_a_caller_may_have() {
+        let taken = |name: &str| {
+            let c = FarCaller { term: ME.into(), name: name.into(), gone: None };
+            spoken_for(&peer(Some(ID)), Some(c), Some(OTHER)).map(|(_, far)| far.name)
+        };
+        // Characters, not bytes.
+        for name in ["v0.15", "a:b", " ", &"x".repeat(255), &"长".repeat(255)] {
+            assert_eq!(taken(name).as_deref(), Some(name));
+        }
+        for name in ["", "a\nb", "a\u{1b}[2J", "\u{9b}", &"x".repeat(256), &"长".repeat(256)] {
+            assert_eq!(taken(name), None, "{name:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_parent_is_asked_about_once() {
+        let there = json!({"ok": true, "term": PARENT, "name": "boss"});
+        // (what serve here says of the parent, whether the other device takes that, what comes of it, how often that one is asked)
+        for (parent, takes_it, want, times) in [
+            (json!({"error": code::NOT_FOUND}), true, "ok", 2),
+            (json!({"error": code::NOT_FOUND}), false, code::NOT_OWN, 2),
+            (there, true, code::NOT_OWN, 1),
+            (json!({"error": code::BUSY}), true, code::BUSY, 1),
+        ] {
+            let mut b = fake(move |v| match takes_it && v["caller"]["gone"] == PARENT {
+                true => done(v),
+                false => Some(json!({"ok": false, "error": code::PARENT, "term": CHILD, "parent": PARENT})),
+            });
+            let a = dev(move |req| if req["term"] == PARENT { Some(parent.clone()) } else { boss(req) }).await;
+            knows(&a, &b.key, b.port);
+            for (n, (cmd, op)) in [(end(), "end"), (answer(), "answer")].into_iter().enumerate() {
+                let r = a.ask(cmd).await;
+                assert_eq!((r["error"].as_str().unwrap_or("ok"), &r["term"]), (want, &json!(CHILD)), "{r}");
+                let asked = all(&mut b.asked);
+                assert_eq!((asked.len(), &asked[0]), (1 + times, &json!("ping")), "{asked:?}");
+                assert_eq!(asked[1]["caller"], json!({"term": ME, "name": "boss"}));
+                if times == 2 {
+                    assert_eq!(asked[2]["caller"], json!({"term": ME, "name": "boss", "gone": PARENT}));
+                    assert_eq!(asked[2]["args"], asked[1]["args"]);
+                }
+                // One line for both times.
+                assert_eq!(a.results().len(), n + 1);
+                assert_eq!(a.results()[n], (op.into(), json!(CHILD), want.into()));
+            }
+        }
+        // What is no terminal of this device is not looked up.
+        let b = fake(|_| Some(json!({"ok": false, "error": code::PARENT, "term": CHILD, "parent": "w"})));
+        let mut a = dev(boss).await;
+        knows(&a, &b.key, b.port);
+        assert_eq!(a.ask(end()).await["error"], code::NOT_OWN);
+        assert_eq!(all(&mut a.asked).len(), 1);
+    }
+
+    fn peer(id: Option<&str>) -> Peer {
+        Peer { addr: "10.0.0.2:1".into(), name: None, id: id.map(Into::into), path: "lan", fp: None, guest: false }
+    }
+
+    /// The reply of `b` to `op` from a device that said it is `id`.
+    async fn told(b: &Dev, id: Option<&str>, op: Value) -> Value {
+        let (near, mut far) = tokio::io::duplex(1 << 16);
+        let (op, peer) = (serde_json::from_value(op).unwrap(), peer(id));
+        let reads = async move { read_json(&mut far).await.unwrap() };
+        let (served, r) = tokio::join!(serve(&b.svc.state, Box::new(near), &peer, op), reads);
+        served.unwrap();
+        r
+    }
+
+    #[tokio::test]
+    async fn who_asks_is_who_said_hello() {
+        let mut b = dev_as(OTHER, "Mac-B", done).await;
+        let me = json!({"term": ME, "name": "boss"});
+        let args = |word: &str| match word {
+            "open" => json!({"cwd": "/"}),
+            "send" => json!({"term": "w", "text": "1", "answer": 1}),
+            _ => json!({"term": "w"}),
+        };
+        for word in ["open", "send", "end"] {
+            let op = json!({"op": "term_cmd", "cmd": word, "caller": me, "args": args(word)});
+            assert_eq!(told(&b, Some(ID), op.clone()).await["ok"], true);
+            let req = b.next().await;
+            assert_eq!(req["here"], OTHER);
+            assert_eq!((&req["caller"], &req["far"]), (&json!({"dev": ID, "term": ME}), &json!({"name": "boss", "gone": null})));
+            // In its arguments it says nothing of itself.
+            let mut stuffed = op.clone();
+            stuffed.as_object_mut().unwrap().remove("caller");
+            for (k, v) in [
+                ("caller", json!({"dev": OTHER, "term": ME})),
+                ("here", json!(ID)),
+                ("far", json!({"name": "boss"})),
+                ("op", json!("end")),
+                ("dev", json!(OTHER)),
+            ] {
+                stuffed["args"][k] = v;
+            }
+            let with = |k: &str, v: Value| {
+                let mut op = op.clone();
+                op["caller"][k] = v;
+                op
+            };
+            for (what, id, op) in [
+                ("no id", None, op.clone()),
+                ("the id of the one asked", Some(OTHER), op.clone()),
+                ("only in the arguments", Some(ID), stuffed),
+                ("no terminal's id", Some(ID), with("term", json!("term:pty:w"))),
+                ("no id of one that is gone", Some(ID), with("gone", json!("w"))),
+                ("too long a name", Some(ID), with("name", json!("x".repeat(256)))),
+                ("a key in its name", Some(ID), with("name", json!("a\u{1b}[2J"))),
+                ("an empty name", Some(ID), with("name", json!(""))),
+            ] {
+                told(&b, id, op).await;
+                let req = b.next().await;
+                assert_eq!((&req["here"], &req["caller"], req.get("far")), (&json!(OTHER), &Value::Null, None), "{word}: {what}");
+                assert_ne!(req["op"], "end", "{word}: {what}");
+            }
+        }
+        assert!(all(&mut b.asked).is_empty());
+    }
+
+    /// What is recorded of a terminal, this device tells and deletes only for a command typed here (session-history spec §7.1).
+    #[tokio::test]
+    async fn no_other_device_gets_at_the_history() {
+        const KEY: &str = "1796734500T0A";
+        // Nothing goes out for it, though the way is there.
+        let mut b = fake(done);
+        let mut a = dev(boss).await;
+        knows(&a, &b.key, b.port);
+        for cmd in ["term_hist", "term_show"] {
+            let r = a.ask(json!({"cmd": cmd, "device": "mac-b", "caller": ME, "term": KEY})).await;
+            assert_eq!(r, json!({"ok": false, "error": OTHER_DEVICE, "device": OTHER, "device_name": "Mac-B"}));
+        }
+        assert!(all(&mut b.asked).is_empty() && all(&mut a.asked).is_empty());
+
+        // One that has logged in and asks all the same, as a command and as a request of its own.
+        let mut b = dev_as(OTHER, "Mac-B", done).await;
+        let told = async |v: Value| {
+            let (near, mut far) = tokio::io::duplex(1 << 16);
+            let reads = async move { read_json(&mut far).await.unwrap() };
+            let (served, r) = tokio::join!(crate::peer::serve_value(&b.svc.state, Box::new(near), v, peer(Some(ID))), reads);
+            served.unwrap();
+            r
+        };
+        let args = json!({"op": "show", "term": KEY, "from": 0, "keys": [KEY]});
+        for word in ["hist", "show", "delete", "forget", "saved", "restore", "term_hist", "term_show", "term_delete"] {
+            let mut own = args.clone();
+            own["op"] = json!(word);
+            for v in [json!({"op": "term_cmd", "cmd": word, "caller": {"term": ME, "name": "boss"}, "args": args}), own] {
+                assert_eq!(told(v.clone()).await, err("unknown op"), "{v}");
+            }
+        }
+        // In the arguments of one that it may ask for.
+        for verb in &VERBS {
+            told(json!({"op": "term_cmd", "cmd": verb.word, "args": args})).await;
+        }
+        let reqs = all(&mut b.asked);
+        assert_eq!(reqs.len(), VERBS.len(), "{reqs:?}");
+        for (verb, req) in VERBS.iter().zip(&reqs) {
+            assert_eq!((&req["op"], req.get("from")), (&json!(verb.op), None), "{req}");
+        }
+    }
+
+    /// Those of an older version and those with the time in them, for a caller and for the one that opened the terminal.
+    #[test]
+    fn a_caller_may_have_a_key_of_either_kind() {
+        let taken = |term: &str, gone: Option<&str>| {
+            let c = FarCaller { term: term.into(), name: "boss".into(), gone: gone.map(Into::into) };
+            spoken_for(&peer(Some(ID)), Some(c), Some(OTHER)).map(|(c, far)| (c.term, far.gone))
+        };
+        let (old, new) = (ME, "term:pty:1796734500T0A");
+        for (term, gone) in [(old, None), (new, None), (old, Some(new)), (new, Some(old))] {
+            assert_eq!(taken(term, gone), Some((term.into(), gone.map(Into::into))));
+        }
+        // A device tells its ids as they are stored.
+        assert_eq!(taken("term:pty:1796734500t0a", None), None);
+        assert_eq!(taken(new, Some("1796734500T0A")), None);
+    }
+
+    #[test]
+    fn a_directory_counts_from_the_home_of_the_device_asked() {
+        let home = || Some(std::path::absolute("/h/u").unwrap());
+        let under = |p: &str| -> Result<String, &'static str> { Ok(home().unwrap().join(p).into_os_string().into_string().unwrap()) };
+        assert_eq!(dir(&Value::Null, home()), Ok(home().unwrap().into_os_string().into_string().unwrap()));
+        assert_eq!(dir(&json!(""), home()), dir(&Value::Null, home()));
+        assert_eq!(dir(&json!("x/y"), home()), under("x/y"));
+        assert_eq!(dir(&json!("../x"), home()), under("../x"));
+        assert_eq!(dir(&json!("/x"), home()), under("/x"));
+        assert_eq!(dir(&json!(1), home()), Err(code::NO_DIR));
+        // Nothing to count from: serve refuses what is no whole path.
+        assert_eq!(dir(&json!("x"), None), Ok("x".into()));
+        assert_eq!(dir(&Value::Null, None), Ok("".into()));
+    }
+
+    #[tokio::test]
+    async fn an_open_from_another_device_gets_a_directory_of_this_one() {
+        let mut b = dev_as(OTHER, "Mac-B", done).await;
+        let home = rapp_net::config::user_home().unwrap();
+        for (args, at) in [(json!({}), ""), (json!({"cwd": "x"}), "x"), (json!({"cwd": "/x"}), "/x")] {
+            let want = if at.is_empty() { home.clone() } else { home.join(at) };
+            told(&b, Some(ID), json!({"op": "term_cmd", "cmd": "open", "args": args})).await;
+            assert_eq!(b.next().await["cwd"], json!(want));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_far_answer_is_made_anew() {
+        let verb = |word: &str| VERBS.iter().find(|v| v.word == word).unwrap();
+        let st = json!({"state": "idle", "seq": 1});
+        let row = json!({"id": CHILD, "name": "w", "st": st, "fg": "zsh", "cwd": "/", "by": {"dev": ID, "term": ME, "name": "boss"},
+            "ps": {"state": "idle"}, "resume": true});
+        let mut more = row.clone();
+        more["device"] = json!(ID);
+        more["token"] = json!("t");
+        let full = json!({"ok": true, "busy": true, "term": CHILD, "name": "w", "st": st, "seq": null, "cols": 80, "rows": 24, "cx": 1, "cy": 2,
+            "text": "x", "cut": "", "device": ID, "device_name": "me", "caller": ME, "parent": ME, "error": "no", "ids": [],
+            "terms": [more, {"id": "w"}, {"name": "w"}, 1, {"id": "term:pty:a\u{7}"}]});
+        for (word, want) in [
+            ("ls", json!({"ok": true, "busy": true, "terms": [row]})),
+            ("find", json!({"ok": true, "term": CHILD, "name": "w", "st": st})),
+            ("open", json!({"ok": true, "term": CHILD, "name": "w"})),
+            ("send", json!({"ok": true, "term": CHILD, "seq": null})),
+            ("read", json!({"ok": true, "term": CHILD, "st": st, "cols": 80, "rows": 24, "cx": 1, "cy": 2, "text": "x", "cut": ""})),
+            ("end", json!({"ok": true, "term": CHILD})),
+        ] {
+            assert_eq!(anew(verb(word), &full), want, "{word}");
+            // Without the thing itself it is no success.
+            let e = if matches!(word, "open" | "send" | "end") { code::UNSURE } else { BAD_REPLY };
+            for bad in [json!({"ok": true}), json!({"ok": true, "term": "w", "terms": {}, "text": "x"}), json!({"ok": true, "term": 1, "text": "x"})] {
+                assert_eq!(anew(verb(word), &bad), err(e), "{word}: {bad}");
+            }
+        }
+        assert_eq!(anew(verb("read"), &json!({"ok": true, "term": CHILD})), err(BAD_REPLY));
+        let two = json!({"ok": false, "error": "ambiguous", "ids": [CHILD, "w", 1, ME], "term": "w", "device": ID, "name": "w"});
+        assert_eq!(anew(verb("end"), &two), json!({"ok": false, "error": "ambiguous", "ids": [CHILD, ME]}));
+        assert_eq!(anew(verb("end"), &json!({"error": "asking", "term": CHILD})), json!({"ok": false, "error": "asking", "term": CHILD}));
+        assert_eq!(anew(verb("end"), &json!({"error": code::PARENT, "parent": ME})), err(code::NOT_OWN));
+        for none in [json!({}), json!({"error": 1}), json!([])] {
+            assert_eq!(anew(verb("end"), &none), err(BAD_REPLY), "{none}");
+        }
+        // All the way: which device it is, this one says.
+        let b = fake(move |_| Some(full.clone()));
+        let a = dev(boss).await;
+        knows(&a, &b.key, b.port);
+        assert_eq!(a.ask(end()).await, json!({"ok": true, "term": CHILD, "device": OTHER, "device_name": "Mac-B"}));
+    }
+
+    #[tokio::test]
+    async fn an_old_device_is_told_apart() {
+        for said in ["unknown op", "bad request"] {
+            let b = fake(move |_| Some(err(said)));
+            let a = dev(boss).await;
+            knows(&a, &b.key, b.port);
+            let others = ["term_ls", "term_find", "term_read"].map(|cmd| json!({"cmd": cmd, "device": OTHER, "term": "w"}));
+            for cmd in others.into_iter().chain([open(), end(), answer()]) {
+                let want = json!({"ok": false, "error": OLD_DEVICE, "device": OTHER, "device_name": "Mac-B"});
+                assert_eq!(a.ask(cmd.clone()).await, want, "{said}: {cmd}");
+            }
+            assert!(a.results().iter().all(|l| l.2 == OLD_DEVICE) && a.results().len() == 3, "{:?}", a.results());
+        }
+        // One of this version that cannot read the arguments does not pass for one.
+        let b = dev_as(OTHER, "Mac-B", |_| Some(json!({"error": BAD_REQUEST}))).await;
+        assert_eq!(told(&b, Some(ID), json!({"op": "term_cmd", "cmd": "find", "args": {}})).await, err(BAD_ARGS));
+        assert_eq!(told(&b, Some(ID), json!({"op": "term_cmd", "cmd": "new", "args": {}})).await, err("unknown op"));
+    }
+
+    #[tokio::test]
+    async fn both_sides_leave_a_line_without_words() {
+        let a = dev(|req| {
+            Some(match req["term"] == PARENT {
+                true => json!({"error": code::NOT_FOUND}),
+                false => json!({"ok": true, "term": ME, "name": SECRET}),
+            })
+        })
+        .await;
+        let b = dev_as(OTHER, "Mac-B", |req| {
+            Some(match req["op"].as_str() {
+                Some("end_own") if req["far"]["gone"].is_null() => json!({"error": code::PARENT, "term": CHILD, "parent": PARENT}),
+                Some("say") if !req["answer"].is_null() => json!({"error": format!("a dialog: {SECRET}"), "term": CHILD}),
+                _ => json!({"ok": true, "term": CHILD, "name": SECRET, "seq": 1, "text": SECRET, "terms": [], "st": null}),
+            })
+        })
+        .await;
+        meet(&a, &b);
+        log_in(&a, &b);
+        let to = |mut cmd: Value| {
+            (cmd["device"], cmd["caller"]) = (json!(OTHER), json!(ME));
+            cmd
+        };
+        for (cmd, ok) in [
+            (json!({"cmd": "term_ls"}), true),
+            (json!({"cmd": "term_find", "term": SECRET}), true),
+            (json!({"cmd": "term_read", "term": SECRET}), true),
+            (json!({"cmd": "term_send", "term": SECRET, "text": SECRET, "keys": [SECRET]}), true),
+            (json!({"cmd": "term_open_cmd", "name": SECRET, "cwd": SECRET, "cwd_here": format!("/{SECRET}"), "argv": ["echo", SECRET]}), true),
+            (json!({"cmd": "term_send", "term": SECRET, "text": SECRET, "answer": 1}), false),
+            (json!({"cmd": "term_end", "term": SECRET}), true),
+        ] {
+            let r = a.ask(to(cmd.clone())).await;
+            assert_eq!(r["ok"], ok, "{cmd}: {r}");
+        }
+        let without_ts = |d: &Dev| -> Vec<Value> {
+            let mut all = d.lines();
+            all.iter_mut().for_each(|l| assert!(l.as_object_mut().unwrap().remove("ts").is_some()));
+            all
+        };
+        let line = |op: &str, result: &str| json!({"op": op, "caller": {"dev": ID, "term": ME}, "term": CHILD, "result": result});
+        let there = [line("open", "ok"), line("answer", "failed"), line("end", "ok")];
+        assert_eq!(without_ts(&b), there);
+        let here = there.map(|mut l| {
+            l["device"] = json!(OTHER);
+            l
+        });
+        assert_eq!(without_ts(&a), here);
+        // The access record: no read, list or lookup, and of the end, which was asked for twice, only what came of it.
+        let log = b.service_log();
+        let events = log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|l| l["op"] == "term_cmd");
+        let events: Vec<(Value, Value)> = events.map(|l| (l["cmd"].clone(), l["result"].clone())).collect();
+        let want = [("send", "ok"), ("open", "ok"), ("send", "failed"), ("end", "ok")];
+        assert_eq!(events, want.map(|(cmd, result)| (json!(cmd), json!(result))));
+        // One that is not reached.
+        let mut cmd = end();
+        (cmd["device"], cmd["term"]) = (json!("234567891"), json!(SECRET));
+        assert_eq!(a.ask(cmd).await, json!({"ok": false, "error": OFFLINE, "device": "234567891", "device_name": "234567891"}));
+        let last = json!({"op": "end", "caller": {"dev": ID, "term": ME}, "term": null, "result": OFFLINE, "device": "234567891"});
+        assert_eq!((without_ts(&a).len(), without_ts(&a).pop()), (4, Some(last)));
+        for d in [&a, &b] {
+            assert!(!d.trace_text().contains(code::PARENT) && !d.service_log().contains(code::PARENT));
+            assert!(!d.trace_text().contains(SECRET) && !d.service_log().contains(SECRET));
+        }
+    }
+
+    #[tokio::test]
+    async fn far_is_refused_like_terminals() {
+        let a = dev(boss).await;
+        let mut b = dev_as(OTHER, "Mac-B", done).await;
+        meet(&a, &b);
+        let ls = || json!({"cmd": "term_ls", "device": OTHER});
+        for cmd in [ls(), open(), end()] {
+            assert_eq!(a.ask(cmd).await["error"], "password required");
+        }
+        assert!(all(&mut b.asked).is_empty());
+        log_in(&a, &b);
+        assert_eq!(a.ask(ls()).await["ok"], true);
+        assert_eq!(all(&mut b.asked).len(), 1);
+        std::fs::write(b.dir.path().join("local/term.json"), r#"{"allow":false}"#).unwrap();
+        for cmd in [ls(), open(), end()] {
+            assert_eq!(a.ask(cmd).await["error"], "terminal sessions are off");
+        }
+        assert!(all(&mut b.asked).is_empty());
+    }
+
+    #[tokio::test]
+    async fn without_a_key_or_an_id_nobody_is_asked() {
+        let b = fake(done);
+        let a = dev(boss).await;
+        assert_eq!(a.ask(end()).await["error"], NO_KEY);
+        knows(&a, &b.key, b.port);
+        a.svc.state.cfg.lock().unwrap().id = None;
+        for cmd in [open(), end(), answer()] {
+            assert_eq!(a.ask(cmd).await["error"], NO_ID);
+        }
+        assert_eq!(a.ask(json!({"cmd": "term_ls", "device": OTHER})).await["ok"], true);
+    }
+
+    #[tokio::test]
+    async fn what_the_other_device_could_not_read_is_too_long() {
+        let mut b = fake(done);
+        let a = dev(boss).await;
+        knows(&a, &b.key, b.port);
+        let mut cmd = open();
+        cmd["argv"] = json!(["x".repeat(MAX_LINE)]);
+        assert_eq!(a.ask(cmd).await["error"], code::TOO_LONG);
+        assert_eq!(all(&mut b.asked), ["ping"]);
+    }
+
+    #[tokio::test]
+    async fn an_asker_that_leaves_takes_its_request_with_it() {
+        let mut b = fake(|_| None);
+        let a = dev(boss).await;
+        knows(&a, &b.key, b.port);
+        let c = a.client(&[open()]).await;
+        assert_eq!((b.next().await, b.next().await["cmd"].clone()), (json!("ping"), json!("open")));
+        drop(c);
+        assert_eq!(b.next().await, "left");
+        a.until_traced(1).await;
+        assert_eq!(a.results(), [("open".into(), Value::Null, code::UNSURE.into())]);
+        // While its terminal is still looked up, the other device has heard nothing.
+        let mut a = dev(|_| None).await;
+        knows(&a, &b.key, b.port);
+        let c = a.client(&[end()]).await;
+        assert_eq!(a.next().await["op"], "find");
+        drop(c);
+        a.until_traced(1).await;
+        assert_eq!(a.results(), [("end".into(), Value::Null, "failed".into())]);
+        assert!(all(&mut b.asked).is_empty());
+    }
+
+    /// The same at the other end: serve sees that the asker is gone, and what came of it is written down.
+    #[tokio::test]
+    async fn a_request_that_is_closed_is_closed_at_serve() {
+        let mut b = dev_as(OTHER, "Mac-B", |_| None).await;
+        let (near, far) = tokio::io::duplex(1000);
+        let (state, op) = (b.svc.state.clone(), serde_json::from_value(json!({"op": "term_cmd", "cmd": "open", "args": {}})).unwrap());
+        let served = tokio::spawn(async move { serve(&state, Box::new(near), &peer(Some(ID)), op).await });
+        assert_eq!(b.next().await["op"], "open_cmd");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(b.asked.try_recv().is_err(), "closed with its asker there");
+        drop(far);
+        assert_eq!(b.next().await, "left");
+        served.await.unwrap().unwrap();
+        assert_eq!(b.results(), [("open".into(), json!(CHILD), "failed".into())]);
+    }
+
+    /// `(error, after how many seconds)` of the reply of `b` to `word`, when its serve gives no answer: it is not up, or has the
+    /// request.
+    async fn unanswered(b: &mut Dev, word: &str, up: bool) -> (Value, u64) {
+        let (state, verb) = (b.svc.state.clone(), VERBS.iter().find(|v| v.word == word).unwrap());
+        let starting = if up { None } else { Some(crate::workers::hold_starts(&state).await) };
+        let (near, mut far) = tokio::io::duplex(1000);
+        let op = serde_json::from_value(json!({"op": "term_cmd", "cmd": word, "args": {"term": "w"}})).unwrap();
+        let began = tokio::time::Instant::now();
+        let served = tokio::spawn({
+            let state = state.clone();
+            async move { serve(&state, Box::new(near), &peer(Some(ID)), op).await }
+        });
+        if up {
+            while b.next().await["op"] != verb.op {}
+        } else {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        // From here on the clock jumps to the next thing that waits for it.
+        tokio::time::pause();
+        let r = read_json(&mut far).await.unwrap();
+        let secs = began.elapsed().as_secs();
+        tokio::time::resume();
+        drop(far);
+        served.await.unwrap().unwrap();
+        drop(starting);
+        if up {
+            while b.next().await != "left" {}
+        } else {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert!(all(&mut b.asked).iter().all(|v| v["op"] != verb.op), "{word}: serve was asked after all");
+        }
+        (r["error"].clone(), secs)
+    }
+
+    /// The asking device gives up after 100 s and 25 s.
+    #[tokio::test]
+    async fn the_answer_is_there_before_the_asking_device_gives_up() {
+        let mut b = dev_as(OTHER, "Mac-B", |_| None).await;
+        for (word, secs, silent) in [("open", 96, code::UNSURE), ("send", 21, code::UNSURE), ("end", 21, code::UNSURE), ("read", 21, code::BUSY)] {
+            assert_eq!(unanswered(&mut b, word, false).await, (json!(code::BUSY), secs), "{word}");
+            assert_eq!(unanswered(&mut b, word, true).await, (json!(silent), secs), "{word}");
+        }
+        let line = |op: &str, result: &str| (op.to_string(), Value::Null, result.to_string());
+        let both = |op| [line(op, code::BUSY), line(op, code::UNSURE)];
+        assert_eq!(b.results(), [both("open"), both("end")].concat());
+    }
+
+    /// The first try always has its whole time, and the answer is there before the CLI gives up.
+    #[test]
+    fn the_times_fit_into_each_other() {
+        for (word, all, cli) in [("open", OPEN_ALL, 150), ("send", ALL, 75), ("end", ALL, 75)] {
+            let op = Op::TermCmd { cmd: word.into(), caller: None, args: json!({}) };
+            let first = LOOK_WAIT + PING_WAIT + reply_wait(&op);
+            assert!(first < all && all < Duration::from_secs(cli), "{word}: {first:?}");
+        }
+        // On the other device: serve, once it is up, has no less than for a command typed there, and the answer has time to come.
+        for verb in &VERBS {
+            let op = Op::TermCmd { cmd: verb.word.into(), caller: None, args: json!({}) };
+            let there = time_here(&op);
+            assert!(verb.wait() < there && there + Duration::from_secs(3) < reply_wait(&op), "{}: {there:?}", verb.word);
+        }
+        assert!(PING_WAIT > rapp_conn::dial::REPLY_WAIT + Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn a_long_screen_comes_from_another_device() {
+        const LEN: usize = 300_000;
+        let a = dev(boss).await;
+        let b = dev_as(OTHER, "Mac-B", |_| Some(json!({"ok": true, "term": CHILD, "text": "x".repeat(LEN)}))).await;
+        meet(&a, &b);
+        log_in(&a, &b);
+        let r = a.ask(json!({"cmd": "term_read", "device": OTHER, "term": "w", "lines": 2000})).await;
+        assert_eq!((&r["ok"], r["text"].as_str().map(str::len)), (&json!(true), Some(LEN)));
+    }
+
+    #[tokio::test]
+    async fn the_lists_of_another_device_are_passed_on() {
+        let a = dev(|_| Some(json!({"terms": [{"id": ME}], "hosts": []}))).await;
+        // Its serve closes the watch after the first.
+        let b = dev_as(OTHER, "Mac-B", |_| Some(json!({"terms": [{"id": CHILD}], "hosts": []}))).await;
+        meet(&a, &b);
+        log_in(&a, &b);
+        for (device, want) in [
+            (json!("mac-b"), vec![json!({"ok": true, "terms": [{"id": CHILD}], "hosts": []}), err(OFFLINE)]),
+            (json!("234567891"), vec![err(OFFLINE)]),
+            (json!("nobody"), vec![err(UNKNOWN_DEVICE)]),
+            (Value::Null, vec![json!({"ok": true, "terms": [{"id": ME}], "hosts": []}), err("the terminal worker ended the watch")]),
+        ] {
+            let mut c = a.client(&[json!({"cmd": "term_watch", "device": device})]).await;
+            for line in want {
+                assert_eq!(reply(&mut c).await, line, "{device}");
+            }
+            let mut rest = String::new();
+            assert_eq!(tokio::time::timeout(SOON, c.read_line(&mut rest)).await.unwrap().unwrap(), 0, "{device}: {rest}");
+        }
+    }
+}

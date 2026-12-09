@@ -3556,9 +3556,26 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
   - 打码不认得 `NAME_PASSWORD=值`、`--password 值`、`X-Api-Key: 值`、AWS 的 secret key、`sk_live_`、`glpat-`、`AIza`、PEM 块，会照原样记下来。第一种以后可以用 `saved.rs` 的 `SECRET_NAMES`
   - 没记的命令（`mysql -p密码`），停下的那一屏里换成 `‹密钥›`；钩子没报的（开头有空格不进历史的、3 KB 以上的）换不掉，见规格 §5.5
   - app 里的「全部清掉」只清它列出来的 50 个，再多的会接着列出来；`rapp term restore --forget` 一次清完
+  - 两台设备要一起更新：新编号的终端对着有 `term_cmd`、还不认新编号的版本，`open` 不记是谁开的，`end` 和 `--answer` 说不知道是哪个终端在运行
   - Windows 上连着开两个终端时，「清掉」可能回「有终端没有回应」，再点一次就行
 - 留给以后：
-  - [ ] `rapp term hist`、`show` 看别的设备：等 `feat/term-commands-p2` 合并，在它的 `term_cmd` 里加两个词。那个分支也改 `serve.rs`、`serve/commands.rs`，谁后合谁解决
+  - [ ] `rapp term hist`、`show` 看别的设备：`feat/term-commands-p2` 已经合进来，现在它们只管本机（有测试守着）。要做就在 `term_cmd` 里加两个词
   - [ ] 中心服务的 `POST /v1/events` 不核对是谁发的：编号现在能猜，接得上中心服务的人可以给别人的终端发一张假卡片。看不到屏幕，也送不进输入；以前知道编号的也能发
   - [ ] 应用档案（`apps.json`）只按应用标识存，不分设备：两台设备上编号碰巧一样的终端会共用一份
   - [ ] 第 2 段收起和接回（先做探查 P1–P5），第 3 段盘点清单。第 3 段里起因 `first` 会离开被控端，它只过了上面那种打码：先看要不要补
+
+## Host 管终端的 6 条命令，第 2 段：跨设备和界面（2026-12-09，feat/term-commands-p2，规格 `docs/superpowers/specs/2026-12-07-rapp-term-commands-design.md` §13）
+
+2026-12-09 编译并跑完门禁：Rust 3636 条过，2 条不过（`bare_id_prefers_lan`、`forcing_moves_new_requests_off_the_lan`，这台 Mac 上一直不过，和这条分支无关）；clippy 0 警告；`flutter analyze` 0 条，`flutter test` 6420 条过；`swift test` 616 条过。
+
+- [x] 编译，跑完门禁：`cargo test --workspace --no-fail-fast`、`cargo clippy --workspace --all-targets -- -D warnings`、`flutter analyze`、`flutter test`
+- [x] 规格 §9 第 2 段的 1–3 有自动测试（`rust/testkit/tests/term_cmds_far.rs`，两个真的服务、`rapp-term`、`rapp-cli`，窗口是测试自己的），8 条都过
+- [x] 合并到本机 main（用户 2026-12-09 同意）
+- 实机检查（两台 Mac：A 和 B，都装同一个新版本）：
+  - [ ] 1 在 A 的 rApp 终端里 `rapp term open --on <B 的名字> --name w -- zsh`：B 上开出终端，B 的终端 app 没有跳到前台。B 上 `rapp term ls` 里“谁开的”是 A 的那个终端。接着 `send`、`wait --after`、`read`、`end` 走一圈。`end` 之前先在 B 的别的终端里 `end` 它：退出码 5，它还在
+  - [ ] 2 对着一台没更新的设备 `rapp term open --on <它> --name w -- ls`：说它版本旧，它没有多出终端
+  - [ ] 3 电脑的全景、会话、设备页和手机的首页、设备页：子终端缩进在上级下面（手机「等你」和「做完没看的」只写字）；上级在别的设备上、上级已经结束时，那句话对，窄卡片上看得全
+  - [ ] 4 A 和 B 不在同一个局域网，经中继再走一圈 1
+- [ ] 给 Windows 的集成会话：改了共用代码（`rapp-net`、`rapp-conn`、`rapp-service`、`rapp-term`、`rapp-cli`），`cfg(windows)` 里的没动，Windows 上什么都没有检查过
+- 命令行和本机服务要一起更新：新命令行配还在跑的旧服务，`open` 不写 `--cwd` 会失败，重开 rApp 就好
+- 第 3 段（换掉 `hostctl`）没有开始，计划另写

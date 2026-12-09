@@ -95,7 +95,7 @@ class SessionsTab extends StatelessWidget {
               : SessionGroupTitle(g.title,
                   key: Key('${outside ? 'other-' : ''}group-${g.projectId}'),
                   onTap: () => state.switchProject(g.projectId!)),
-          for (final e in g.entries)
+          for (final (entry: e, :depth, :by) in nestEntries(state, g.entries))
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
               child: SessionBlock(
@@ -104,6 +104,8 @@ class SessionsTab extends StatelessWidget {
                 keyPrefix: prefix,
                 showDevice: state.grouping != Grouping.device,
                 outside: outside,
+                depth: depth,
+                by: by,
               ),
             ),
         ],
@@ -113,10 +115,11 @@ class SessionsTab extends StatelessWidget {
   List<Widget> _elsewhere(List<SessionEntry> entries, String prefix, {bool outside = false}) => [
         if (entries.isNotEmpty) ...[
           SessionGroupTitle('别处开着', key: Key('${prefix}group-elsewhere')),
-          for (final e in entries)
+          for (final (entry: e, :depth, :by) in nestEntries(state, entries))
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
-              child: SessionBlock(state: state, entry: e, keyPrefix: '${prefix}elsewhere', outside: outside),
+              child: SessionBlock(
+                  state: state, entry: e, keyPrefix: '${prefix}elsewhere', outside: outside, depth: depth, by: by),
             ),
         ],
       ];

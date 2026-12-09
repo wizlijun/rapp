@@ -4,9 +4,9 @@ import 'package:rapp/phone/home_model.dart';
 import 'package:rapp/ui/main_state.dart';
 
 TermRow row(String id, String state,
-        {bool unread = false, bool dead = false, int since = 1, int seq = 1, String? kind, String? msg, int? progress}) =>
+        {bool unread = false, bool dead = false, int since = 1, int seq = 1, String? kind, String? msg, int? progress, TermBy? by}) =>
     TermRow(id, id, 'zsh', null, 1, 0, 100, dead, unread,
-        ps: TermPs(state, kind: kind, msg: msg, since: since, seq: seq, progress: progress), fg: 'codex');
+        ps: TermPs(state, kind: kind, msg: msg, since: since, seq: seq, progress: progress), fg: 'codex', by: by);
 
 NeedItem blocked(String dev, String term, int at) =>
     NeedItem(NeedKind.terminal, term, '$term @ $dev：等确认', 1, device: dev, title: term, at: at);
@@ -19,6 +19,8 @@ HomeModel build({
   bool fromService = false,
   Set<String> offline = const {},
   Set<String> gotIt = const {},
+  TermBy? Function(String device, String term)? termByOf,
+  bool? Function(TermBy)? parentLives,
 }) =>
     buildHome(
       needs: needs,
@@ -30,6 +32,8 @@ HomeModel build({
       gotIt: gotIt,
       deviceName: (id) => 'name-$id',
       sessionKeyOf: (d, t) => '$d/$t',
+      termByOf: termByOf ?? (d, t) => lists[d]?.terms.where((r) => r.id == t).firstOrNull?.by,
+      parentLives: parentLives ?? (by) => lists[by.dev]?.terms.any((r) => r.id == by.term && !r.dead),
     );
 
 void main() {
@@ -330,5 +334,115 @@ void main() {
     expect(of(HomeKind.disconnected), HomeButton.reconnect);
     expect(of(HomeKind.message, 'msg\na1'), HomeButton.goLook);
     expect(of(HomeKind.message, 'msg\ni1'), HomeButton.gotIt);
+  });
+
+  group('terminals opened by a command', () {
+    const boss = TermBy('A', 'boss', 'boss');
+
+    test('what waits keeps its order, and one a command opened has the words', () {
+      HomeModel waiting({required bool by}) => build(
+            needs: [
+              blocked('A', 'boss', 30),
+              blocked('A', 'kid', 5),
+              blocked('A', 'x', 10),
+              const NeedItem(NeedKind.session, 'A/cut', 'cut @ A 已断开：网络', 1, at: 7),
+              const NeedItem(NeedKind.session, 'A/Safari', 'Safari @ A 已断开：网络', 1, at: 8),
+            ],
+            lists: {
+              'A': TermList('A', terms: [
+                row('boss', 'blocked', since: 30),
+                row('kid', 'blocked', since: 5, by: by ? boss : null),
+                row('x', 'blocked', since: 10),
+                row('far', 'error', unread: true, since: 20, by: by ? const TermBy('B', 'boss', 'boss') : null),
+                row('lost', 'done', unread: true, since: 15, by: by ? const TermBy('A', 'gone', 'gone') : null),
+                row('cut', 'idle', by: by ? boss : null),
+              ]),
+            },
+          );
+      final plain = waiting(by: false), m = waiting(by: true);
+      expect(m.items.map((i) => i.id), plain.items.map((i) => i.id));
+      expect(plain.items.map((i) => i.by), everyElement(isNull));
+      // Its parent is in the list too: nothing is nested here, so the words stay.
+      expect([for (final i in m.items) (i.id, i.by)], [
+        ('term\nA\nkid', '由 boss 开的'),
+        ('term\nA\nx', null),
+        ('term\nA\nboss', null),
+        ('term\nA\nfar', '由 name-B 的 boss 开的'),
+        ('term\nA\nlost', '原来由 gone 开的'),
+        ('session\nA/cut', '由 boss 开的'),
+        ('session\nA/Safari', null),
+      ]);
+      expect([for (final h in [plain, m]) h.recentDone.single.by], [null, '原来由 gone 开的']);
+    });
+
+    List<(String, int, String?)> working(HomeModel m) => [for (final w in m.working) (w.id.split('\n').last, w.depth, w.by)];
+
+    test('one that works is right under the one that opened it', () {
+      HomeModel at({required bool by}) => build(lists: {
+            'A': TermList('A', terms: [
+              row('kid', 'working', since: 1, progress: 40, by: by ? boss : null),
+              row('x', 'working', since: 2),
+              row('boss', 'working', since: 3),
+              row('y', 'working', since: 4),
+              row('grandkid', 'working', since: 5, by: by ? const TermBy('A', 'kid', 'kid') : null),
+            ]),
+          });
+      expect(working(at(by: false)), [for (final n in ['kid', 'x', 'boss', 'y', 'grandkid']) (n, 0, null)]);
+      final m = at(by: true);
+      expect(working(m), [('x', 0, null), ('boss', 0, null), ('kid', 1, null), ('grandkid', 2, null), ('y', 0, null)]);
+      final kid = m.working[2];
+      expect((kid.program, kid.term, kid.device, kid.since, kid.progress, kid.sessionKey),
+          ('codex', 'kid', 'name-A', 1, 40.0, 'A/kid'));
+    });
+
+    test('its parent does not work, is gone, or is on another device: in line, with the words', () {
+      HomeModel m(List<TermRow> others, {TermBy by = boss, bool? Function(TermBy)? lives}) => build(
+            lists: {
+              'A': TermList('A', terms: [row('kid', 'working', since: 1, by: by), ...others]),
+              'B': TermList('B', terms: [row('boss', 'working', since: 9)]),
+            },
+            parentLives: lives,
+          );
+      expect(working(m([row('boss', 'idle')])), [('kid', 0, '由 boss 开的'), ('boss', 0, null)]);
+      expect(working(m([])), [('kid', 0, '原来由 boss 开的'), ('boss', 0, null)]);
+      // The id is one of A's as well: only its own device's counts.
+      expect(working(m([row('boss', 'working', since: 2)], by: const TermBy('B', 'boss', 'boss'))),
+          [('kid', 0, '由 name-B 的 boss 开的'), ('boss', 0, null), ('boss', 0, null)]);
+      // Known to be gone, though its row is still here.
+      expect(working(m([row('boss', 'working', since: 2)], lives: (_) => false)),
+          [('kid', 0, '原来由 boss 开的'), ('boss', 0, null), ('boss', 0, null)]);
+    });
+
+    test('the parent goes by the name it is handed with', () {
+      final m = build(
+        needs: [blocked('A', 'w', 1)],
+        lists: {
+          'A': TermList('A', terms: [
+            row('w', 'blocked', by: boss),
+            row('k', 'working', by: boss),
+            row('boss', 'idle'),
+          ]),
+        },
+        termByOf: (d, t) => t == 'boss' ? null : const TermBy('A', 'boss', '改过的名字'),
+      );
+      expect(m.items.single.by, '由 改过的名字 开的');
+      expect(m.working.single.by, '由 改过的名字 开的');
+    });
+
+    test('only the center service knows the terminal: no words', () {
+      final m = build(
+        needs: [blocked('B', 'w', 1)],
+        sessions: [
+          ('B', {'session': 'w', 'state': 'blocked', 'seq': 1, 'since': 1, 'at': 5}),
+          ('B', {'session': 'e', 'state': 'error', 'seq': 1, 'since': 2, 'at': 5}),
+          ('B', {'session': 'k', 'state': 'working', 'seq': 1, 'since': 3, 'at': 5}),
+          ('B', {'session': 'boss', 'state': 'working', 'seq': 1, 'since': 4, 'at': 5}),
+        ],
+        fromService: true,
+        termByOf: (d, t) => t == 'boss' ? null : const TermBy('B', 'boss', 'boss'),
+      );
+      expect([for (final i in m.items) (i.id, i.by)], [('term\nB\nw', null), ('term\nB\ne', null)]);
+      expect(working(m), [('k', 0, null), ('boss', 0, null)]);
+    });
   });
 }

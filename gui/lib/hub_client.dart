@@ -178,10 +178,27 @@ class AppList {
   final Map<String, dynamic>? permissions;
 }
 
+/// The terminal whose program opened another with `rapp term open`: its device's id, its whole id there, and its name.
+class TermBy {
+  const TermBy(this.dev, this.term, this.name);
+  final String dev, term, name;
+
+  /// Its card's key, as a session's.
+  String get key => '$dev/$term';
+
+  /// A row's `by`; null unless all three are there.
+  static TermBy? parse(Object? v) {
+    if (v is! Map) return null;
+    final dev = v['dev'], term = v['term'], name = v['name'];
+    if (dev is! String || dev.isEmpty || term is! String || term.isEmpty || name is! String || name.isEmpty) return null;
+    return TermBy(dev, term, name);
+  }
+}
+
 /// One terminal session of a device (`terms` event, spec §6). [host] is null on the device itself.
 class TermRow {
   const TermRow(this.id, this.name, this.command, this.host, this.panes, this.attached, this.activity, this.dead,
-      this.unread, {this.ps, this.title, this.fg, this.shell, this.reply = false, this.files = 0});
+      this.unread, {this.ps, this.title, this.fg, this.shell, this.reply = false, this.by, this.files = 0});
   final String id, name, command;
   final String? host;
   final int panes, attached;
@@ -205,6 +222,9 @@ class TermRow {
 
   /// Whether the device can answer this session without a view (`reply_term`); false from an old device.
   final bool reply;
+
+  /// The terminal that opened it with a command, under the name it had then; null when a person did.
+  final TermBy? by;
 
   /// How many files the session handed over (`rapp res add`); 0 when none, or from a device that does not tell.
   final int files;
@@ -382,7 +402,7 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
             _int(r['attached']), _int(r['activity']), r['dead'] == true, r['unread'] == true,
             ps: termPs(r['ps']), title: switch (r['title']) { String s when s.isNotEmpty => s, _ => null },
             fg: switch (r['fg']) { String s when s.isNotEmpty => s, _ => null }, shell: switch (r['shell']) { bool b => b, _ => null },
-            reply: r['reply'] == true, files: _int(r['files'])),
+            reply: r['reply'] == true, by: TermBy.parse(r['by']), files: _int(r['files'])),
     ],
     hosts: [
       for (final h in (m['hosts'] as List? ?? const []).whereType<Map>())
