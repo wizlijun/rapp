@@ -192,6 +192,9 @@ enum Req {
         keys: Vec<String>,
         #[serde(default)]
         when: Option<When>,
+        /// The device of the person who answers, for the audit record.
+        #[serde(default)]
+        by: Option<String>,
     },
     Rename { term: String, name: String },
     /// Restore these saved terminals (all there are when none is named), one tab beside the other, in `app`.
@@ -378,8 +381,8 @@ pub async fn serve(
             loop {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 if w.gate.any_waiting() {
-                    let live = w.pty_statuses().await;
-                    w.sweep_cards(&live).await;
+                    let (live, partial) = w.pty_scan().await;
+                    w.sweep_cards(&live, partial).await;
                 }
             }
         })
@@ -446,6 +449,11 @@ impl Worker {
     /// The live `run` sessions of this machine; none when the token cannot be had.
     async fn pty_statuses(&self) -> Vec<Status> {
         scan_pty(&self.opts.pty_dir, &self.seen).await.0
+    }
+
+    /// The statuses, and whether some holder did not answer in time (then one missing from them may still be there).
+    pub(crate) async fn pty_scan(&self) -> (Vec<Status>, bool) {
+        scan_pty(&self.opts.pty_dir, &self.seen).await
     }
 
     /// The live session whose id ends in `name`; when there is none, [`NO_TEXT_TERMINAL`] only if its holder is
@@ -523,17 +531,17 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::Reply { term, seq, text, enter, keys, when } => {
+            Req::Reply { term, seq, text, enter, keys, when, by } => {
                 let what = json!({ "seq": seq, "text": text, "enter": enter, "keys": keys, "when": when });
                 let v = match cfg {
                     // A card of rapp: a person answers it, and nothing reaches the terminal.
                     Ok(_) if self.gate.waiting(&term).is_some() || gate::is_card_key(&keys) => {
-                        self.answer_card(&term, seq, &keys, text.as_deref()).await
+                        self.answer_card(&term, seq, &keys, text.as_deref(), by).await
                     }
                     Ok(_) => match self.reply(&term, &what, when, closed(&mut r)).await {
                         Ok(st) => {
                             if commands::answers_permission(&st, seq) {
-                                self.audit_person_answer(&st);
+                                self.audit_person_answer(&st, by);
                             }
                             json!({ "ok": true })
                         }
@@ -689,8 +697,8 @@ impl Worker {
 
     /// This machine's sessions and what it offers.
     pub async fn list(&self) -> TermList {
-        let statuses = self.pty_statuses().await;
-        self.sweep_cards(&statuses).await;
+        let (statuses, partial) = self.pty_scan().await;
+        self.sweep_cards(&statuses, partial).await;
         let mut terms = pty_rows(&self.unread, &statuses, unix_now());
         mark_host(&mut terms, &self.host);
         self.gate.apply(&mut terms);

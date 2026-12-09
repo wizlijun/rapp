@@ -308,8 +308,9 @@ impl Gate {
     }
 
     /// Voids the waiting cards whose target changed or went, or whose caller went (a local one), and lets old ones go;
-    /// `live` is every terminal there is. What was voided or expired, for the audit.
-    pub fn sweep(&self, live: &[Status], id_of: impl Fn(&Status) -> String) -> Vec<(Card, Outcome)> {
+    /// `live` is every terminal that answered. `partial`: some did not answer in time (a busy machine), so one missing
+    /// from `live` may well be there, and is not taken for gone. What was voided or expired, for the audit.
+    pub fn sweep(&self, live: &[Status], partial: bool, id_of: impl Fn(&Status) -> String) -> Vec<(Card, Outcome)> {
         let now = now();
         let mut out = Vec::new();
         let mut cards = lock(&self.cards);
@@ -317,10 +318,10 @@ impl Gate {
         for c in cards.values_mut().filter(|c| c.waiting()) {
             let target = live.iter().find(|s| id_of(s) == c.target.id);
             let changed = match target {
-                None => true,
+                None => !partial,
                 Some(s) => s.st().map(|s| s.seq) != c.st_seq || s.input != c.input,
             };
-            let caller_gone = c.caller_here && c.caller.as_ref().is_some_and(|k| !live.iter().any(|s| id_of(s) == k.term));
+            let caller_gone = !partial && c.caller_here && c.caller.as_ref().is_some_and(|k| !live.iter().any(|s| id_of(s) == k.term));
             let outcome = if changed || caller_gone {
                 Outcome::Void
             } else if now.saturating_sub(c.since) >= EXPIRE {
@@ -402,4 +403,44 @@ impl Gate {
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(target: &str, caller: &str) -> Card {
+        Card {
+            seq: 1,
+            target: Term { id: target.into(), name: "t".into(), cwd: None },
+            caller: Some(Caller { dev: "1".into(), term: caller.into() }),
+            caller_here: true,
+            caller_name: "c".into(),
+            text: "ls".into(),
+            enter: true,
+            keys: vec![],
+            verdict: Verdict::Kinds(vec!["ls".into()]),
+            note: None,
+            st_seq: Some(3),
+            input: 0,
+            since: now(),
+            open: None,
+            result: None,
+            told: false,
+        }
+    }
+
+    /// A scan where some terminal did not answer in time does not void a card whose target or caller is missing from
+    /// it: on a busy machine that is the usual case, and the card has to stay (seen on 0.15.169, two cards of the Host
+    /// voided in one sweep). A full scan without them still does.
+    #[test]
+    fn a_partial_scan_voids_nothing_for_what_it_missed() {
+        let g = Gate::new(None);
+        g.put(card("term:pty:a", "term:pty:host"));
+        assert!(g.sweep(&[], true, |s| s.name.clone()).is_empty());
+        assert!(g.waiting("term:pty:a").is_some());
+        let out = g.sweep(&[], false, |s| s.name.clone());
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].1, Outcome::Void);
+    }
 }

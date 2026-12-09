@@ -64,6 +64,17 @@ void main() {
     expect(r.note, 'host 的意见：跑测试，可以');
   });
 
+  test('Claude Code asking to trust the folder gets 允许 and 拒绝', () {
+    final row = TermRow('d\nt', 'n', 'claude', null, 1, 0, 100, false, false,
+        ps: const TermPs('blocked', app: 'claude-code', kind: 'permission', msg: 'trust this folder', seq: 1), reply: true);
+    final r = replyOf(_item(HomeKind.waiting), row: row, deviceReply: true);
+    expect(r.kind, ReplyKind.approve);
+    expect(r.allow, ['Down', 'Enter']);
+    expect(r.deny, ['Esc']);
+    expect((r.quote, r.seq), (null, 1));
+    expect(r.note, '拒绝的话 Claude Code 会退出');
+  });
+
   test('git push is risky', () {
     final r = _w('claude-code', 'approve Bash: git push origin main', kind: 'permission');
     expect(r.risk?.word, '撤不回');

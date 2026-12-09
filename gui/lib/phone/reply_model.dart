@@ -137,6 +137,7 @@ CardReply _ofTool(HomeItem item, TermRow row, ReplyTarget target, int? seq) {
   if (tool?.id == 'opencode') return _opencode(target, row.ps!);
   final keys = toolKeysOf(tool);
   if (tool == null || keys == null) return const CardReply.none();
+  if (tool.id == 'claude-code' && row.ps?.kind == 'permission' && row.ps?.msg == trustFolderMsg) return _trustFolder(target, seq);
   final ask = parseAsk(tool, row.ps?.kind, row.ps?.msg ?? '');
   switch (ask) {
     case AskApprove a:
@@ -164,6 +165,19 @@ CardReply _ofTool(HomeItem item, TermRow row, ReplyTarget target, int? seq) {
       return const CardReply.none();
   }
 }
+
+/// What Claude Code reports while it asks 「信任这个目录吗」 at its start (measured with 2.1.340).
+const trustFolderMsg = 'trust this folder';
+
+/// 「信任这个目录吗」: the box opens on 「No, exit」, so 允许 moves down to 「Yes, I trust this folder」 and presses Enter;
+/// 拒绝 is Esc, and Claude Code quits.
+CardReply _trustFolder(ReplyTarget target, int? seq) => CardReply(ReplyKind.approve,
+    target: target,
+    seq: seq,
+    allow: const ['Down', 'Enter'],
+    deny: const ['Esc'],
+    plain: '信任这个目录吗？信任后 Claude Code 能读、改、运行这里的文件',
+    note: '拒绝的话 Claude Code 会退出');
 
 /// Not a key: the device looks at the screen again and presses Enter only when that allows, once, what the card shows.
 const _allowOnce = ['Opencode-Allow-Once'];

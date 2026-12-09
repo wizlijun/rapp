@@ -3073,6 +3073,12 @@ async fn only_the_host_gets_what_is_open_and_never_is_never_open() {
     // A program that reports its state is told a sentence: no card.
     let (_a, agent) = window(&w, "agent", &["/bin/sh", "-c", "printf '\\033]7501;state=idle\\007'; exec cat"]).await;
     let seq = wait_st(&w, &agent, "idle").await;
+    // Its status comes before `exec cat`: while `sh` is still in front, that is a shell with a line typed.
+    let end = Instant::now() + Duration::from_secs(10);
+    while row_of(&w, &agent).await["fg"] != "cat" {
+        assert!(Instant::now() < end, "cat never in front: {}", row_of(&w, &agent).await);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let mut to_agent = send(Some(&other), &agent, "do the thing", 1);
     to_agent["seq"] = json!(seq);
     let r = one(&w, to_agent).await;

@@ -27,7 +27,7 @@ async fn a_command_into_a_shell_waits_for_a_person() {
     let row = v["terms"].as_array().unwrap().iter().find(|t| t["id"] == w).cloned().unwrap();
     assert_eq!((&row["ps"]["app"], &row["ps"]["ask"]["text"], &row["card"]["note"]), (&json!("rapp"), &json!("touch gated-ok"), &json!("要建一个空文件")), "{row}");
     let ep = b_endpoint();
-    let (conn, auth) = direct(&ep, a_addr(&r.svc), json!({"op": "auth", "password": PASSWORD})).await;
+    let (conn, auth) = direct(&ep, a_addr(&r.svc), json!({"op": "auth", "password": PASSWORD, "name": "phone-b"})).await;
     assert_eq!(auth["ok"], true, "{auth}");
     let ans = req(&conn, json!({"op": "reply_term", "term": w.rsplit('/').next().unwrap(), "seq": row["ps"]["seq"], "keys": ["Rapp-Allow-Once"]})).await;
     assert_eq!(ans["ok"], true, "{ans}");
@@ -39,6 +39,10 @@ async fn a_command_into_a_shell_waits_for_a_person() {
     }
     let done = r.rapp(Some(&a), &["send", &w, "touch gated-ok", "--hold", "2", "--note", "要建一个空文件"]).await;
     assert_eq!(done.code, 0, "{done:?}");
-    let lines = std::fs::read_dir(r.root.join("gate-root/local/audit")).unwrap().count();
-    assert_eq!(lines, 1);
+    let files: Vec<_> = std::fs::read_dir(r.root.join("gate-root/local/audit")).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(files.len(), 1);
+    // The audit says who allowed it: the device the person answered on (here one with only a name, as on `rapp/1`).
+    let text = std::fs::read_to_string(&files[0]).unwrap();
+    let line: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!((&line["who"], &line["device"], &line["decision"]), (&json!("person"), &json!("phone-b"), &json!("allowed_once")), "{line}");
 }
