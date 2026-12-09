@@ -79,6 +79,15 @@ impl Window {
 
     /// `start_env` through the command `through`, which is to become the program behind it.
     pub fn start_through(through: &[&str], dir: &Path, args: &[&str], env: &[(&str, String)], remove: &[&str]) -> Window {
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let all = out.clone();
+        let mut w = Window::start_into(through, dir, args, env, remove, move |b| all.lock().unwrap().extend_from_slice(b));
+        w.out = out;
+        w
+    }
+
+    /// `start_through` whose output goes to `sink` the moment it is read, and is not collected.
+    pub fn start_into(through: &[&str], dir: &Path, args: &[&str], env: &[(&str, String)], remove: &[&str], mut sink: impl FnMut(&[u8]) + Send + 'static) -> Window {
         // One at a time: on macOS openpty is not safe to call from two threads at once (ptsname's buffer is shared).
         static OPEN: Mutex<()> = Mutex::new(());
         let pair = {
@@ -102,9 +111,8 @@ impl Window {
         drop(pair.slave);
         let mut reader = dup(pair.master.as_ref());
         let writer = dup(pair.master.as_ref());
-        let out = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
-        let (sink, stopped) = (out.clone(), stop.clone());
+        let stopped = stop.clone();
         let reader = std::thread::spawn(move || {
             let mut b = [0u8; 8192];
             // Polled, so that closing the window can stop it and close its descriptor.
@@ -116,13 +124,13 @@ impl Window {
                 }
                 match reader.read(&mut b) {
                     Ok(0) => break,
-                    Ok(n) => sink.lock().unwrap().extend_from_slice(&b[..n]),
+                    Ok(n) => sink(&b[..n]),
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                     Err(_) => break,
                 }
             }
         });
-        Window { child, master: Some(pair.master), writer: Some(writer), out, stop, reader: Some(reader) }
+        Window { child, master: Some(pair.master), writer: Some(writer), out: Arc::default(), stop, reader: Some(reader) }
     }
 
     /// The pid of `run`.

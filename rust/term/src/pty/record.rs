@@ -30,6 +30,8 @@ const QUIET: Duration = Duration::from_millis(300);
 const MAX_WAIT: Duration = Duration::from_secs(1);
 /// How often the thread looks whether the timeline is switched on.
 const LOOK: Duration = Duration::from_secs(1);
+/// How often it looks for output while a screen is to settle.
+const PEEK: Duration = Duration::from_millis(50);
 const THREAD: &str = "timeline";
 
 type Shot = fn(Vec<(String, bool)>, usize) -> (String, bool);
@@ -621,12 +623,17 @@ async fn keep(shared: &Shared, dir: &Path, start: Line, mut inbox: Inbox, shot: 
                 out.all(|| rec.on(n, t0.elapsed()));
             }
             if tick {
+                if rec.waits() && rev.has_changed().unwrap_or(false) {
+                    rev.mark_unchanged();
+                    rec.output(t0.elapsed());
+                }
                 out.all(|| rec.tick(t0.elapsed()));
             }
         }
         // One that was on its way when it was switched off.
         (note, tick) = (None, false);
-        let due = rec.due();
+        // The output does not wake this thread: the pump would have to do that for each piece, and be slower for it.
+        let due = rec.due().map(|d| if rec.waits() { d.min(t0.elapsed() + PEEK) } else { d });
         let look = switch.looked.unwrap_or(t0) + LOOK;
         rec.lose(inbox.lost.swap(0, Ordering::Relaxed));
         tokio::select! {
@@ -649,9 +656,6 @@ async fn keep(shared: &Shared, dir: &Path, start: Line, mut inbox: Inbox, shot: 
             Some(n) = inbox.notes.recv() => note = Some(n),
             _ = tokio::time::sleep_until(t0 + due.unwrap_or_default()), if due.is_some() => tick = true,
             _ = tokio::time::sleep_until(look) => {}
-            // Behind the time, which a program that never stops its output must not hold up. And only while a screen is to
-            // settle: the output is not to wake this thread for nothing.
-            Ok(()) = rev.changed(), if rec.waits() => rec.output(t0.elapsed()),
         }
     }
 }
@@ -728,6 +732,8 @@ impl Out<'_> {
             Some(log) => log,
             none => none.insert(Log::open(self.dir, &self.shared.meta.key)?),
         };
+        #[cfg(feature = "slow-hist")]
+        stall();
         log.add(l)
     }
 
@@ -736,6 +742,13 @@ impl Out<'_> {
             let _ = log.sync();
         }
     }
+}
+
+/// Waits `RAPP_HIST_SLOW_MS` milliseconds, as for a disk that is slow (F4 in `tests/perf.rs`).
+#[cfg(feature = "slow-hist")]
+fn stall() {
+    let ms = std::env::var("RAPP_HIST_SLOW_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    std::thread::sleep(Duration::from_millis(ms));
 }
 
 #[cfg(test)]
@@ -1262,6 +1275,51 @@ mod tests {
             _ = keep(sh, dir, Line::Open { at: 1, by: None }, inbox, hist::shot, false) => panic!("it ended"),
             _ = steps => {}
         }
+    }
+
+    /// While a screen is to settle. To be woken for each piece of output would cost the pump as much as a good part of its work.
+    #[tokio::test(start_paused = true)]
+    async fn output_does_not_wake_the_thread() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut sh, _rx) = crate::pty::reply::tests::shared();
+        sh.meta.key = "0123456789abcdef".into();
+        let (tap, inbox) = Tap::new();
+        assert!(sh.tap.set(tap).is_ok());
+        let (sh, woken) = (std::rc::Rc::new(sh), std::rc::Rc::new(std::cell::Cell::new(0)));
+        let (thread, n, dir) = (sh.clone(), woken.clone(), d.path().join("t"));
+        let written = {
+            let (dir, key) = (dir.clone(), sh.meta.key.clone());
+            move || hist::page(&dir, &key, 0).unwrap().0.iter().filter(|l| l["t"] == "stop").count()
+        };
+        let steps = async {
+            tokio::task::spawn_local(async move {
+                let mut keep = std::pin::pin!(keep(&thread, &dir, Line::Open { at: 1, by: None }, inbox, hist::shot, true));
+                std::future::poll_fn(|cx| {
+                    n.set(n.get() + 1);
+                    keep.as_mut().poll(cx)
+                })
+                .await
+            });
+            let ps = |state: &str, seq: u64| sh.set_ps(serde_json::from_value(serde_json::json!({ "state": state, "seq": seq })).unwrap());
+            // Until it is quiet, or a second long.
+            for (seq, output, stop) in [(1, 400, 700), (3, 2000, 1000)] {
+                tokio::time::sleep(ms(3000)).await;
+                let (before, stops) = (woken.get(), written());
+                ps("blocked", seq);
+                let mut at = None;
+                for t in 0..2000 {
+                    if t < output {
+                        sh.rev.send_modify(|v| *v += 1);
+                    }
+                    tokio::time::sleep(ms(1)).await;
+                    at = at.or((written() > stops).then_some(t));
+                }
+                assert!(at.is_some_and(|t| (stop - 10..stop + 70).contains(&t)), "written after {at:?} ms");
+                assert!(woken.get() - before < 40, "woken {} times", woken.get() - before);
+                ps("working", seq + 1);
+            }
+        };
+        tokio::task::LocalSet::new().run_until(steps).await;
     }
 
     /// What is in the timeline, a stop with its screen, when the thread was held up for 5 seconds, after which the file says `history`.
