@@ -12,11 +12,11 @@ portable-pty = "0.9.0"
 rapp-net = { path = "../net" }
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tokio.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-sha2.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 rand.workspace = true
