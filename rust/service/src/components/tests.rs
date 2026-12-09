@@ -354,3 +354,163 @@ async fn saved_settings_are_checked_on_their_own_terms() {
         assert_eq!(r["error"], "bad config: not there now", "{r}");
     }
 }
+
+
+// ---- upgrading saved settings ----
+
+static UPGRADES: Spec = Spec {
+    id: "up",
+    name: "升级的",
+    desc: "测试用",
+    default_on: false,
+    run_as: RunAs::Service,
+    config_version: 2,
+};
+
+/// Settings `{"new":n}`; version 1 had `{"old":n}`, and one that is on with none saved gets `{"new":0}`.
+struct Upgrader {
+    calls: Arc<AtomicUsize>,
+}
+
+impl Component<Env> for Upgrader {
+    fn spec(&self) -> &'static Spec {
+        &UPGRADES
+    }
+    fn check(&self, config: &Value) -> Result<(), String> {
+        match config {
+            Value::Null => Ok(()),
+            Value::Object(m) if m.len() == 1 && m.get("new").is_some_and(Value::is_u64) => Ok(()),
+            _ => Err("new must be a number".into()),
+        }
+    }
+    fn upgrade(&self, from: u32, config: &Value, on: bool) -> Upgrade {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(from, 1);
+        match (&config["old"], config.is_null()) {
+            (_, true) if on => Upgrade::Replace(json!({"new": 0})),
+            (_, true) => Upgrade::Keep,
+            (Value::Number(n), _) => Upgrade::Replace(json!({"new": n})),
+            _ => Upgrade::Fail("old must be a number".into()),
+        }
+    }
+    fn run(&self, env: Arc<Env>, ctx: Ctx) -> Run {
+        Box::pin(async move {
+            env.given.lock().unwrap().push((ctx.config.clone(), ctx.bad_config()));
+            ctx.running();
+            ctx.stopped().await;
+            Ok(())
+        })
+    }
+}
+
+/// A registry of `Upgrader` over `home`, and how many times it was asked to upgrade.
+fn upgrading(home: &Path) -> (Components<Env>, Arc<Env>, Arc<AtomicUsize>) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let list: Vec<Arc<dyn Component<Env>>> = vec![Arc::new(Upgrader { calls: calls.clone() })];
+    (Components::new(home, list, Log::none(), timing()), Arc::new(Env::default()), calls)
+}
+
+fn saved_file(home: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(home.join(file::NAME)).unwrap()).unwrap()
+}
+
+fn write_file(home: &Path, up: Value) {
+    std::fs::write(home.join(file::NAME), json!({"version": 1, "components": {"up": up}}).to_string()).unwrap();
+}
+
+#[tokio::test]
+async fn an_old_entry_is_upgraded_once_at_start() {
+    let d = tempfile::tempdir().unwrap();
+    write_file(d.path(), json!({"on": true, "rev": 3, "config": {"old": 1}}));
+    let (c, env, calls) = upgrading(d.path());
+    c.start_all(&env);
+    until("running", || item(&c, "up")["status"] == "running").await;
+    assert_eq!(saved_file(d.path())["components"]["up"], json!({"on": true, "rev": 4, "config": {"new": 1}, "config_version": 2}));
+    assert_eq!(env.given.lock().unwrap()[0], (json!({"new": 1}), false));
+    c.stop_all();
+    let (c, env, again) = upgrading(d.path());
+    c.start_all(&env);
+    until("running", || item(&c, "up")["status"] == "running").await;
+    assert_eq!((calls.load(Ordering::SeqCst), again.load(Ordering::SeqCst)), (1, 0));
+}
+
+#[tokio::test]
+async fn an_upgrade_bumps_rev() {
+    let d = tempfile::tempdir().unwrap();
+    write_file(d.path(), json!({"rev": 3, "config": {"old": 1}}));
+    let (c, env, _) = upgrading(d.path());
+    c.start_all(&env);
+    let r = c.set(&env, "up", None, Some(json!({"new": 9})), Some(3), json!({})).await;
+    assert_eq!((&r["error"], &r["component"]["config"]), (&json!("stale"), &json!({"new": 1})), "{r}");
+}
+
+#[tokio::test]
+async fn a_failed_upgrade_leaves_the_file_and_shows_bad_config() {
+    let d = tempfile::tempdir().unwrap();
+    write_file(d.path(), json!({"on": true, "config": {"old": "x"}}));
+    let before = std::fs::read(d.path().join(file::NAME)).unwrap();
+    let (c, env, calls) = upgrading(d.path());
+    c.start_all(&env);
+    until("given", || !env.given.lock().unwrap().is_empty()).await;
+    assert_eq!(std::fs::read(d.path().join(file::NAME)).unwrap(), before);
+    assert_eq!((calls.load(Ordering::SeqCst), env.given.lock().unwrap()[0].1), (1, true));
+}
+
+#[tokio::test]
+async fn keep_writes_nothing() {
+    let d = tempfile::tempdir().unwrap();
+    let (c, env, calls) = upgrading(d.path());
+    c.start_all(&env);
+    assert!(!d.path().join(file::NAME).exists());
+    write_file(d.path(), json!({"on": false}));
+    let before = std::fs::read(d.path().join(file::NAME)).unwrap();
+    let (c2, env2, calls2) = upgrading(d.path());
+    c2.start_all(&env2);
+    assert_eq!(std::fs::read(d.path().join(file::NAME)).unwrap(), before);
+    assert_eq!((calls.load(Ordering::SeqCst), calls2.load(Ordering::SeqCst)), (1, 1));
+    drop((c, c2));
+}
+
+#[tokio::test]
+async fn switching_on_stamps_the_version() {
+    let d = tempfile::tempdir().unwrap();
+    let (c, env, _) = upgrading(d.path());
+    c.start_all(&env);
+    c.set(&env, "up", Some(true), None, None, json!({})).await;
+    assert_eq!(saved_file(d.path())["components"]["up"]["config_version"], 2);
+    until("given", || !env.given.lock().unwrap().is_empty()).await;
+    assert_eq!(env.given.lock().unwrap()[0], (Value::Null, false), "switched on, it is not taken for one never upgraded");
+    c.stop_all();
+    // Started again: it is not one of version 1 that is on with none saved.
+    let (c, env, calls) = upgrading(d.path());
+    c.start_all(&env);
+    until("given", || !env.given.lock().unwrap().is_empty()).await;
+    assert_eq!((calls.load(Ordering::SeqCst), &env.given.lock().unwrap()[0].0), (0, &Value::Null));
+    let r = c.set(&env, "up", None, Some(json!({"new": 2})), Some(0), json!({})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(saved_file(d.path())["components"]["up"]["config_version"], 2);
+}
+
+#[tokio::test]
+async fn a_switch_leaves_settings_that_could_not_be_upgraded_old() {
+    let d = tempfile::tempdir().unwrap();
+    write_file(d.path(), json!({"on": false, "config": {"old": "x"}}));
+    let (c, env, _) = upgrading(d.path());
+    c.start_all(&env);
+    c.set(&env, "up", Some(true), None, None, json!({})).await;
+    assert_eq!(saved_file(d.path())["components"]["up"], json!({"on": true, "config": {"old": "x"}}));
+    c.stop_all();
+    let (c, env, calls) = upgrading(d.path());
+    c.start_all(&env);
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "tried again");
+}
+
+#[tokio::test]
+async fn a_broken_file_is_not_upgraded() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join(file::NAME), "{").unwrap();
+    let (c, env, calls) = upgrading(d.path());
+    c.start_all(&env);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(std::fs::read_to_string(d.path().join(file::NAME)).unwrap(), "{");
+}

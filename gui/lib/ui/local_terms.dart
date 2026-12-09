@@ -6,6 +6,7 @@ import '../hub_client.dart' show TermBy, TermRow;
 import '../term/term_id.dart' show termDisplayName;
 import 'controls.dart' show RappButton;
 import 'fold_more.dart';
+import 'host_badge.dart';
 import 'main_state.dart' show MainState;
 import 'card_detail.dart';
 import 'card_lines.dart';
@@ -167,7 +168,8 @@ class LocalTerms extends StatelessWidget {
       titleWrap: true,
       second: CardSecondLine(lines, style: muted),
       by: by,
-      spoken: lines.spoken,
+      spoken: r.hostAgent ? 'Host，${lines.spoken}' : lines.spoken,
+      trailing: r.hostAgent ? const Padding(padding: EdgeInsets.only(right: 8), child: HostBadge()) : null,
       onTap: front == null ? null : () => front(r.id),
       working: workingLineFor(ps, up: !r.dead, strain: strain, now: now ?? DateTime.now()),
       detail: CardDetail(lines: lines, facts: [if (by != null) CardFact(null, by)]),

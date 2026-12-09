@@ -1,5 +1,7 @@
 # Host 组件：开机上岗、按时巡检、卡住提醒
 
+> 2026-12-09 起，`2026-12-09-rapp-host-agent-terminal-design.md` 改了本文 3 处：定时送的话由用户写（`say` 取代 `patrol_minutes`，rapp 不带默认的话）；去掉停在确认框的提醒（`blocked_minutes`），只留「定时送话停了」那一种，`key` 改成 `host-say-stuck`；Host 终端在列表里有标记。写到这 3 处的地方以新规格为准。
+
 来源：RAPP-261207-03、RAPP-261207-04。方案见任务单（sotvault `project/rapp/2026-12-07-claude-rapp-host-support-one-shot-tasklist.md` 第 1、4 节）；用户让执行任务单就是批准。标【任务单】的是任务单里定的，用户没有逐条确认；标【实现时定】的是执行的会话定的。
 
 ## 决定

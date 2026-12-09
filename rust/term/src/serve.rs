@@ -203,6 +203,12 @@ enum Req {
     OpenNamed { name: String, cwd: String },
     /// Bring this machine's terminal `term` to the front in its Terminal window.
     Front { term: String },
+    /// The terminal the Host component looks after, by id; none: no terminal is. Every row of it then has
+    /// `host_agent`. For this machine's own service, like `Saved`; kept in memory only.
+    MarkHost {
+        #[serde(default)]
+        term: Option<String>,
+    },
     // The rest is what the `rapp term` commands ask ([`commands`]), for this machine's own service. `here` is this
     // device's id, `caller` the terminal the command was run in, `far` what its device says of it when that is another one,
     // `term` an id or a name.
@@ -312,6 +318,19 @@ pub struct Worker {
     seen: Seen,
     /// True while an ended-tab sweep runs: one at a time.
     sweeping: Arc<AtomicBool>,
+    /// The Host Agent terminal (`MarkHost`).
+    host: Host,
+}
+
+/// The id of the Host Agent terminal, when there is one.
+type Host = Arc<Mutex<Option<String>>>;
+
+/// Puts `host_agent` on the rows of the Host Agent terminal.
+fn mark_host(rows: &mut [TermRow], host: &Mutex<Option<String>>) {
+    let host = lock(host);
+    for r in rows {
+        r.host_agent = host.as_deref() == Some(r.id.as_str());
+    }
 }
 
 #[derive(Default)]
@@ -373,6 +392,7 @@ impl Worker {
             rescan: tokio::sync::watch::channel(0).0,
             seen: Default::default(),
             sweeping: Default::default(),
+            host: Default::default(),
         };
         // Tabs whose holder ended while no worker ran.
         if w.sweeps() {
@@ -382,6 +402,11 @@ impl Worker {
             }
         }
         w
+    }
+
+    /// Whether `s` is the Host Agent terminal.
+    fn is_host(&self, s: &Status) -> bool {
+        lock(&self.host).as_deref() == Some(pty_id(s).as_str())
     }
 
     /// The live `run` sessions of this machine; none when the token cannot be had.
@@ -530,6 +555,14 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
+            Req::MarkHost { term } => {
+                let changed = std::mem::replace(&mut *lock(&self.host), term.clone()) != term;
+                if changed {
+                    // Every watch hears it now, not at its next `poll`.
+                    self.rescan.send_modify(|g| *g += 1);
+                }
+                reply(&mut w, &json!({ "ok": true })).await
+            }
             Req::Named { name } => {
                 let v = match cfg {
                     Ok(_) => self.named(&name).await,
@@ -614,7 +647,9 @@ impl Worker {
     /// This machine's sessions and what it offers.
     pub async fn list(&self) -> TermList {
         let statuses = self.pty_statuses().await;
-        TermList { terms: pty_rows(&self.unread, &statuses, unix_now()), hosts: self.hosts(&statuses).await }
+        let mut terms = pty_rows(&self.unread, &statuses, unix_now());
+        mark_host(&mut terms, &self.host);
+        TermList { terms, hosts: self.hosts(&statuses).await }
     }
 
     /// This machine as a host, with the shells it has now and the terminals that can be restored: not those of
@@ -720,6 +755,9 @@ impl Worker {
             .filter(|s| s.name == name)
             .map(|s| {
                 let mut v = json!({ "id": pty_id(s), "name": s.name, "fg": s.fg, "shell": s.shell, "prompt": s.prompt() });
+                if self.is_host(s) {
+                    v["host_agent"] = json!(true);
+                }
                 if let Some(ps) = &s.ps {
                     v["ps"] = json!(ps);
                 }
@@ -790,6 +828,7 @@ impl Worker {
             self.rescan.subscribe(),
             self.sweeps().then(|| self.sweeping.clone()),
             self.seen.clone(),
+            self.host.clone(),
         ));
         let mut sent: Option<TermList> = None;
         let mut tick = tokio::time::interval(self.opts.poll);
@@ -1612,6 +1651,7 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             by: s.by().cloned(),
             st: s.st(),
             resume: s.resume(),
+            host_agent: false,
         })
         .collect()
 }
@@ -1633,13 +1673,15 @@ async fn ask_pty(
     mut rescan: tokio::sync::watch::Receiver<u64>,
     sweeping: Option<Arc<AtomicBool>>,
     seen: Seen,
+    host: Host,
 ) {
     loop {
         if let Some(running) = sweeping.clone() {
             let d = dir.clone();
             tokio::task::spawn_blocking(move || sweep::sweep_once(&d, &running, sweep::close_tabs));
         }
-        let got = pty_rows(&unread, &scan_pty(&dir, &seen).await.0, unix_now());
+        let mut got = pty_rows(&unread, &scan_pty(&dir, &seen).await.0, unix_now());
+        mark_host(&mut got, &host);
         {
             let mut last = lock(&rows);
             if last.as_ref() != Some(&got) {
@@ -2047,6 +2089,7 @@ mod tests {
             by: None,
             st: None,
             resume: false,
+            host_agent: false,
         };
         let hosts = vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new() }];
         let list = TermList { terms: (0..1000).map(row).collect(), hosts };

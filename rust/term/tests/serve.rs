@@ -2818,3 +2818,77 @@ async fn the_commands_are_off_with_terminals() {
     }
     w.stop().await;
 }
+
+// ---- the Host Agent terminal ----
+
+/// Whether the row of `id` in `terms` has `host_agent`; the others never do.
+fn marked(terms: &Value, id: &str) -> Vec<bool> {
+    let rows = terms.as_array().unwrap();
+    rows.iter().filter(|r| r["id"] != id).for_each(|r| assert!(r.get("host_agent").is_none(), "{r}"));
+    rows.iter().filter(|r| r["id"] == id).map(|r| r["host_agent"] == true).collect()
+}
+
+#[tokio::test]
+async fn mark_host_puts_host_agent_on_that_row_only() {
+    let w = Worker::start(None).await;
+    let (_a, a) = window(&w, "a", CAT).await;
+    let (_b, _) = window(&w, "b", CAT).await;
+    let (list, told, named) = host_rows(&w).await;
+    assert_eq!((marked(&list, &a), marked(&told, &a), marked(&named, &a)), (vec![false], vec![false], vec![false]));
+    assert_eq!(one(&w, json!({"op": "mark_host", "term": a})).await, json!({"ok": true}));
+    let (list, told, named) = host_rows(&w).await;
+    assert_eq!((marked(&list, &a), marked(&told, &a), marked(&named, &a)), (vec![true], vec![true], vec![true]));
+    // None, or one that is not there: no row has it.
+    for term in [Value::Null, json!("term:pty:00000000000000ff")] {
+        assert_eq!(one(&w, json!({"op": "mark_host", "term": term})).await, json!({"ok": true}));
+        let (list, told, named) = host_rows(&w).await;
+        assert_eq!((marked(&list, &a), marked(&told, &a), marked(&named, &a)), (vec![false], vec![false], vec![false]));
+    }
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn a_mark_reaches_a_watch_at_once() {
+    let dir = short_dir();
+    let config = dir.path().join("term.json");
+    std::fs::write(&config, r#"{"allow":true}"#).unwrap();
+    let mut opts = rapp_term::serve::ServeOpts::new(config);
+    opts.poll = Duration::from_secs(30);
+    let pty_dir = opts.pty_dir.clone();
+    rapp_term::pty::local::ensure_dirs(&pty_dir).unwrap();
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, _events) = mpsc::unbounded_channel();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(rapp_term::serve::serve(listener, TOKEN.into(), opts, tx, async {
+        let _ = stopped.await;
+    }));
+    let _win = Window::start(&pty_dir, &["--name", "t", "--", "/bin/cat"]);
+    pty::wait_status(&pty_dir, "t").await;
+    let open = |req: Value| async move {
+        let s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let (r, mut w) = s.into_split();
+        w.write_all(format!("{req}\n{TOKEN}\n").as_bytes()).await.unwrap();
+        Conn { lines: BufReader::new(r).lines(), w }
+    };
+    let mut watch = open(json!({"op": "watch"})).await;
+    let first = watch.until_list(WAIT, |l| row_named(l, "t")).await;
+    let id = first["terms"][0]["id"].as_str().unwrap().to_string();
+    assert!(first["terms"][0].get("host_agent").is_none(), "{first}");
+    let mut ask = open(json!({"op": "mark_host", "term": id})).await;
+    assert_eq!(ask.next().await, json!({"ok": true}));
+    watch.until_list(Duration::from_secs(1), |l| l["terms"][0]["host_agent"] == true).await;
+    let mut ask = open(json!({"op": "mark_host", "term": null})).await;
+    assert_eq!(ask.next().await, json!({"ok": true}));
+    watch.until_list(Duration::from_secs(1), |l| l["terms"][0].get("host_agent").is_none()).await;
+    let _ = stop.send(());
+    let _ = server.await;
+}
+
+/// The rows of `list`, `told` and `named` (of the terminal `a`).
+async fn host_rows(w: &Worker) -> (Value, Value, Value) {
+    let list = one(w, json!({"op": "list"})).await["terms"].clone();
+    let told = one(w, json!({"op": "told"})).await["terms"].clone();
+    let named = one(w, json!({"op": "named", "name": "a"})).await["terms"].clone();
+    (list, told, named)
+}

@@ -51,6 +51,9 @@ fn rows(list: &Value) -> Vec<(String, Row)> {
         put(&mut b, "title", r.get("title"));
         put(&mut b, "fg", r.get("fg"));
         put(&mut b, "host", r.get("host"));
+        if r["host_agent"] == true {
+            b.insert("host_agent".into(), json!(true));
+        }
         b.insert("state".into(), json!(state));
         put(&mut b, "kind", ps.get("kind"));
         put(&mut b, "app", ps.get("app"));
@@ -119,6 +122,20 @@ mod tests {
         assert!(d.feed(&list(vec![row("idle", 0)]), 1).is_empty());
         assert!(d.ready());
         assert_eq!(d.snap().len(), 1);
+    }
+
+    #[test]
+    fn the_host_agent_terminal_says_so() {
+        let mut d = Diff::default();
+        let mut host = row("idle", 0);
+        host["host_agent"] = json!(true);
+        let mut other = row("idle", 0);
+        other["id"] = json!("t2");
+        d.feed(&list(vec![host, other]), 1);
+        let snap = d.snap();
+        let of = |id: &str| snap.iter().find(|r| r["session"] == id).unwrap().clone();
+        assert_eq!(of("t1")["host_agent"], true);
+        assert!(of("t2").get("host_agent").is_none(), "{snap:?}");
     }
 
     #[test]

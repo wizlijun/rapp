@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../ui/host_badge.dart';
 import '../ui/lamp.dart';
 import '../ui/tokens.dart';
 import 'home_model.dart';
@@ -190,7 +191,9 @@ String? _sent(HomeItem i) => i.kind == HomeKind.message && i.since > 0 ? phoneWh
 String _source(HomeItem i) =>
     [i.what, i.program, i.term, i.device, ?_sent(i)].where((s) => s.isNotEmpty).join(' · ');
 
-String _spoken(HomeItem i) => i.kind == HomeKind.message
+String _spoken(HomeItem i) => i.hostAgent ? 'Host，${_said(i)}' : _said(i);
+
+String _said(HomeItem i) => i.kind == HomeKind.message
     ? [i.what, if (i.device.isNotEmpty) i.device, ?_sent(i), i.line].join('，')
     : ['${i.what}，${i.program}${i.term.isEmpty ? '' : '，${i.term}'} 在 ${i.device}，${i.line}', ?i.by].join('，');
 
@@ -234,7 +237,10 @@ class PhoneRow extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(_source(item), style: style?.copyWith(color: t.text)),
+                      Row(children: [
+                        if (item.hostAgent) ...[const HostBadge(), const SizedBox(width: 6)],
+                        Flexible(child: Text(_source(item), style: style?.copyWith(color: t.text))),
+                      ]),
                       if (item.line.isNotEmpty) Text(item.line, style: style?.copyWith(color: t.muted)),
                       if (item.by case final words?) Text(words, style: style?.copyWith(color: t.muted)),
                     ],
@@ -298,6 +304,7 @@ class PhoneCard extends StatelessWidget {
                           children: [
                             StatusLamp(item.lamp),
                             const SizedBox(width: 12),
+                            if (item.hostAgent) ...[const HostBadge(), const SizedBox(width: 6)],
                             Expanded(
                               child: Text(
                                 _source(item),
