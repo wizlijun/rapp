@@ -7,25 +7,16 @@ use std::os::unix::fs::DirBuilderExt as _;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// The key of the newest of the records. Its timeline is what a test puts there.
-pub fn newest() -> String {
-    key(now() / 1000 * 1000)
-}
-
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
-}
-
 fn key(at: u64) -> String {
     format!("{at}T00")
 }
 
-/// Makes `n` of them in the term directory `term`, ten minutes apart. One in ten was cut off.
-pub fn make(term: &Path, n: u64) {
+/// Makes `n` of them in the term directory `term`, ten minutes apart, and gives the key of the newest. One in ten was cut off.
+pub fn make(term: &Path, n: u64) -> String {
     for d in ["saved", "hist"] {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(term.join(d)).unwrap();
     }
-    let last = now() / 1000 * 1000;
+    let last = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() / 1000 * 1000;
     for i in 0..n {
         let at = last - i * 600;
         let key = key(at);
@@ -41,6 +32,7 @@ pub fn make(term: &Path, n: u64) {
         std::fs::write(term.join("saved").join(format!("{key}.json")), snap.to_string()).unwrap();
         timeline(term, &key, 10, 10);
     }
+    key(last)
 }
 
 /// Gives `key` a timeline of `n` lines: in turn a text, a program, and a stop with a screen of `rows` rows.

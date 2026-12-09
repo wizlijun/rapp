@@ -44,8 +44,7 @@ async fn f7_hist_f8_show() {
     for round in 0..6 {
         let w = Windows::new();
         let term = w.home().join("term");
-        records::make(&term, 5000);
-        let key = records::newest();
+        let key = records::make(&term, 5000);
         records::timeline(&term, &key, 1000, 30);
         // A file that was just written is read each time, as it may change once more without showing it.
         tokio::time::sleep(Duration::from_secs(3)).await;

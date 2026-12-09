@@ -602,7 +602,7 @@ async fn f6_open() {
 #[ignore = "measures; see the top of the file"]
 fn f9_index() {
     let d = short_dir();
-    records::make(d.path(), 5000);
+    let newest = records::make(d.path(), 5000);
     // Until then a file may change once more without showing it, and is read each time.
     std::thread::sleep(Duration::from_secs(3));
     let (mut index, none, boot) = (Index::default(), HashSet::new(), saved::boot_time());
@@ -617,7 +617,7 @@ fn f9_index() {
     let same: Vec<f64> = (0..20).map(|_| look()).collect();
     let changed: Vec<f64> = (0..20)
         .map(|i| {
-            let mut s = saved::read(d.path(), &records::newest()).unwrap();
+            let mut s = saved::read(d.path(), &newest).unwrap();
             s.name = format!("renamed-{i}");
             saved::write(d.path(), &s).unwrap();
             look()

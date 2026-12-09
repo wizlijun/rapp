@@ -225,7 +225,8 @@ fn flow(s: &str, rows: &[Row], chain: &[&Cell], widest: Option<usize>) -> Flow {
     // A few characters alone in a row, as they end with a mark to break behind and the next piece had no place.
     let is_short = |n: usize, text: &str| {
         let below = chain.get(n + 1).map(|below| &s[below.from + gutter(s, chain[n], below)..below.to]);
-        key_len(text) == text.len() && text.ends_with(['-', '.']) && below.is_some_and(is_piece)
+        let had_no_place = |below: &&str| !had_place(chain[n - 1].end, chain[n].end, below);
+        key_len(text) == text.len() && text.ends_with(['-', '.']) && below.filter(had_no_place).is_some_and(is_piece)
     };
     let mut above = "";
     for (n, cell) in chain.iter().enumerate() {
@@ -257,11 +258,11 @@ fn flow(s: &str, rows: &[Row], chain: &[&Cell], widest: Option<usize>) -> Flow {
     flow
 }
 
-/// Whether a row that ends at the column `end` had place for the first word of `text`, by the end of the row `above` it. Programs may
+/// Whether a row that ends at the column `end` had place for a blank and the first word of `text`, by the end of the row `above` it. Programs may
 /// break a long word behind a hyphen or a dot, and then leave more of the row empty than others do.
 fn had_place(above: usize, end: usize, text: &str) -> bool {
     let word: usize = text.chars().take_while(|c| !c.is_whitespace()).map(cell_width).sum();
-    end + NEARLY < above && end + word <= above
+    end + NEARLY < above && end + word < above
 }
 
 /// The bytes `cell` begins with that are not its text: the number of the line, when the cell `above` has one too, and the marker of

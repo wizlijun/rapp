@@ -345,6 +345,7 @@ void main() {
         contains('允许 rApp 控制“终端”'));
     expect(MainState.newTermWords(HubException('device offline')), 'device offline');
     expect(MainState.newTermWords(HubException('text terminal busy')), '这台设备上有终端没有回应：等一会再试');
+    expect(MainState.newTermWords(HubException('the records could not be changed')), '没有成功，可能只清掉了一部分：再试一次');
     expect(MainState.newTermWords(TimeoutException('x')), '新建终端没有回应，请稍后再试');
   });
 

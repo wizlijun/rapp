@@ -6,6 +6,8 @@
 //! does not find:
 //! - the rest of a secret whose beginning is gone: scrolled off the alternate screen, which has no scrollback, or erased;
 //! - a last piece of fewer than 8 characters when the row before is not full, or has other text to its right;
+//! - a piece of fewer than 8 characters alone in its row, and what follows it, when the row before is not full and the program
+//!   broke the secret there behind a `_` or `+`, not a `-` or `.`;
 //! - pieces that do not begin in the same pane or column, or have other marks before them than `+`, `-`, `>` and line numbers,
 //!   such as a `#` in each row;
 //! - a secret that is broken inside its prefix, when the mark before the rest has no blank behind it, as in a diff of git;
@@ -374,9 +376,12 @@ mod tests {
             ("sk-0123456789\nAb3dEf9h01\n0123abcd x", "‹密钥›\n‹密钥›\n‹密钥› x"),
             // The third word had no place in the second row, or it had.
             ("sk-0123456789\nAb3dEf9h\n0123abcd x", "‹密钥›\n‹密钥›\n‹密钥› x"),
-            ("sk-0123456789012\nAb3dEf9h\n0123abcd x", "‹密钥›\n‹密钥›\n0123abcd x"),
+            ("sk-01234567890123\nAb3dEf9h\n0123abcd x", "‹密钥›\n‹密钥›\n0123abcd x"),
+            // It had, but not with the blank before it.
+            ("sk-0123456789012\nAb3dEf9h\n0123abcd x", "‹密钥›\n‹密钥›\n‹密钥› x"),
             ("sk-0123456789\nabc-\nAb3dEf9h01 x", "‹密钥›\n‹密钥›\n‹密钥› x"),
             ("sk-0123456789\nDone.\nIt is there.", "‹密钥›\nDone.\nIt is there."),
+            ("sk-0123456789012345\nDone.\nAb3dEf9h x", "‹密钥›\nDone.\nAb3dEf9h x"),
             ("+ sk-0123456789\n+ Ab3dEf9h01", "+ ‹密钥›\n+ ‹密钥›"),
             ("sk-0123456789  two\nAb3dEf9h01  Three333", "‹密钥›  two\n‹密钥›  Three333"),
             ("Authoriz\nation: Bea\nrer abc", "Authoriz\nation: Bea\nrer ‹密钥›"),
