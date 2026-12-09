@@ -724,8 +724,12 @@ pub async fn run(what: What, json: bool) {
             }
             let cmd = json!({
                 "cmd": "term_open_cmd", "device": device, "caller": caller, "name": name,
-                "cwd": cwd, "cwd_here": here, "argv": argv, "hold": hold,
+                "cwd": cwd, "cwd_here": here, "argv": argv,
             });
+            let mut cmd = cmd;
+            if let Some(h) = hold {
+                cmd["hold"] = json!(h);
+            }
             let r = must(json, "open", cmd, OPEN_CALL + held(hold)).await;
             done(json, &r, &format!("{}/{}\n", cell(&r["device"]), cell(&r["term"])))
         }
@@ -733,11 +737,23 @@ pub async fn run(what: What, json: bool) {
             if text.len() > MAX_TEXT {
                 refuse(json, "send", &json!({"error": "too long"}));
             }
-            let cmd = json!({
+            let mut cmd = json!({
                 "cmd": "term_send", "device": at.device, "caller": caller, "term": at.term,
                 "text": text, "enter": enter, "keys": keys, "answer": answer,
-                "hold": gate.hold, "note": gate.note, "allow_once": gate.allow_once, "deny": gate.deny,
             });
+            // Only what is said: an older service would not know them anyway.
+            if let Some(h) = gate.hold {
+                cmd["hold"] = json!(h);
+            }
+            if let Some(n) = &gate.note {
+                cmd["note"] = json!(n);
+            }
+            if gate.allow_once {
+                cmd["allow_once"] = json!(true);
+            }
+            if gate.deny {
+                cmd["deny"] = json!(true);
+            }
             let r = must(json, "send", cmd, CALL + held(gate.hold)).await;
             done(json, &r, &format!("{}\n", cell(&r["seq"])))
         }
