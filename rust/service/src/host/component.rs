@@ -359,10 +359,8 @@ impl Host {
                 }
             }
             Check::AllowAll(_) => {}
-            _ if told.is_some() => {
-                if emit(&self.state, "host_allow_all_clear", ALLOW_ALL_KEY, json!({"level": "clear", "text": ""})) {
-                    set(None);
-                }
+            _ if told.is_some() && emit(&self.state, "host_allow_all_clear", ALLOW_ALL_KEY, json!({"level": "clear", "text": ""})) => {
+                set(None);
             }
             _ => {}
         }
