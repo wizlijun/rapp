@@ -420,6 +420,16 @@ rapp term send <会话> --note "<意见>" --answer <状态号>
 - **「放行」那一页长什么样。** 约束：上半是已放开的种类，能关；内置的 4 个大类总是列出来，能开；下半是最近的记录，每一行能点「放开这一类」（永远要问的没有这个按钮）。
 - **计划怎么分。** 建议 3 份：① 判定、放行记录、审计、`rapp trust`、`rapp audit`（纯逻辑，行为不变）；② 三道闸、放行卡片、`send` 的新选项和退出码、初审意见；③ Host 启动检查、「放行」页、skill 和说明。①②③ 各自能合并。
 
+### 第 ① 份做完时定下的（2026-12-09，计划 `2026-12-09-rapp-exec-permission-1-rules.md`）
+
+- 判定在 rapp-term 的 `gate/`，两份记录的格式在 rapp-net；`rapp trust` 经 IPC，`rapp audit` 直接读文件（用户确认）。
+- 比本文多拦的，都是往多问的方向：查永远要问时也去掉 `command`、`builtin`、`nohup`、`nice`、`time`、`timeout`（用户确认）；`find` 带 `-delete`、`-exec` 这一类整行是字面类（用户确认）；子 shell 的 `(`、`)`、`env -S`、`&>` 写文件也算看不透。
+- 反斜杠续行照 shell 的读法连起来：`ls\⏎rm x` 是 `lsrm x`。
+- 写文件的确认框，路径在目录以外是字面类（用户确认）。读文件的不看目录，碰到密钥位置是永远要问。
+- 审计里放开、收回两种事，`decision` 写 `opened`、`closed`。
+- §4.10 的选项对过 `--help`（Claude Code 2.1.340、Codex 0.172.0、OpenCode 2.4.5）：Claude Code 加了 `--allow-dangerously-skip-permissions`；Codex 0.172.0 不再列 `--yolo`，留着；Codex 加了 `-c`/`--config` 里带 `danger-full-access` 的写法。读配置文件的那一半在第 ③ 份。
+- `trust-dir` 和 Codex 确认框的样子还没实测，放第 ② 份；实测之前没有确认框会被读成 `trust-dir`。
+
 ## 确认后要跟着改的
 
 - 命令规格：§4.2 的退出码表加 6、7；`send` 的选项加 `--allow-once`、`--deny`、`--note`、`--hold`；答复权限确认框的写法。

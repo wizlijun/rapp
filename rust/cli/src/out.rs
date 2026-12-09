@@ -13,6 +13,8 @@ pub fn exit_code(error: &str) -> i32 {
         "timeout" | "unsupported" => 5,
         "needs_confirm" => 6,
         "not_here" => 8,
+        // As `rapp term`'s 5: not for whoever runs it here.
+        "in_term" => 5,
         "needs_admin" | "not_launchd" | "needs_reinstall" | "not_owner" => 7,
         _ => 1,
     }

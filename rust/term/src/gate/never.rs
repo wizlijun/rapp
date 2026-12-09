@@ -1,0 +1,237 @@
+//! The 4 kinds of things that are always asked (spec §4.2): never opened, however much is trusted. The table is here and
+//! nowhere else; the tests go through it row by row. Also what starts a harness with every check off (§4.10, the
+//! part a command line shows).
+
+use super::kind::{in_read_only, kind_of, sub};
+use super::split::{is_assignment, prog_name};
+use super::{expand, Real, Where};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Never {
+    /// What cannot be got back: deleting outside the directory, a forced push, a dropped database, a wiped disk.
+    Delete,
+    Money,
+    /// Out in the user's name.
+    Publish,
+    /// The security settings themselves.
+    Security,
+}
+
+impl Never {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Never::Delete => "delete",
+            Never::Money => "money",
+            Never::Publish => "publish",
+            Never::Security => "security",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Never::Delete => "追不回的删改",
+            Never::Money => "花钱",
+            Never::Publish => "以用户的名义对外",
+            Never::Security => "改安全设置本身",
+        }
+    }
+}
+
+/// What runs another command after its own options. The spec names `sudo`, `doas`, `env` and `NAME=value`; the rest
+/// are taken off too, so that `nice rm -rf /` is still seen.
+const WRAPPERS: [&str; 9] = ["sudo", "doas", "env", "command", "builtin", "nohup", "nice", "time", "timeout"];
+
+/// Whether `opt` of `wrapper` takes the next word.
+fn wrapper_value(wrapper: &str, opt: &str) -> bool {
+    let takes: &[&str] = match wrapper {
+        "sudo" => &["-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "--user", "--group", "--host", "--prompt"],
+        "doas" => &["-u", "-C"],
+        "env" => &["-u", "-C", "--unset", "--chdir"],
+        "nice" => &["-n", "--adjustment"],
+        "timeout" => &["-s", "-k", "--signal", "--kill-after"],
+        _ => &[],
+    };
+    takes.contains(&opt)
+}
+
+/// `cmd` without the wrappers and assignments in front of the command they run.
+pub fn unwrap(cmd: &[String]) -> &[String] {
+    let mut c = cmd;
+    loop {
+        while c.first().is_some_and(|w| is_assignment(w)) {
+            c = &c[1..];
+        }
+        let Some(name) = c.first().map(|p| prog_name(p)).filter(|n| WRAPPERS.contains(n)) else { return c };
+        c = &c[1..];
+        while let Some(w) = c.first() {
+            if w == "--" {
+                c = &c[1..];
+                break;
+            }
+            if w.len() > 1 && w.starts_with('-') {
+                let skip = if wrapper_value(name, w) { 2 } else { 1 };
+                c = c.get(skip..).unwrap_or(&[]);
+            } else if name == "env" && is_assignment(w) {
+                c = &c[1..];
+            } else {
+                break;
+            }
+        }
+        if name == "timeout" {
+            // Its duration.
+            c = c.get(1..).unwrap_or(&[]);
+        }
+    }
+}
+
+/// The places of secrets under the home directory (spec §4.2), and rApp's own `local/`.
+const SECRET_DIRS: [&str; 6] = [".ssh", ".rapp", ".aws", ".gnupg", ".netrc", ".config/gh"];
+
+/// The harness permission files (spec §4.2).
+const HARNESS_FILES: [&str; 5] = [".claude/settings.json", ".claude/settings.local.json", ".codex/config.toml", "opencode.json", "opencode.jsonc"];
+
+/// Which of the 4 `cmd`, one simple command, is; as it is and without its wrappers.
+pub fn check(cmd: &[String], at: &Where, fs: &dyn Real) -> Option<Never> {
+    check_one(cmd, at, fs).or_else(|| check_one(unwrap(cmd), at, fs))
+}
+
+fn check_one(argv: &[String], at: &Where, fs: &dyn Real) -> Option<Never> {
+    let prog = prog_name(argv.first()?);
+    let args = &argv[1..];
+    let sub = sub(argv);
+    let lower: Vec<String> = argv.iter().map(|w| w.to_lowercase()).collect();
+    let has = |w: &str| lower.iter().any(|a| a == w);
+    // Words of the whole command, for SQL in any of its arguments.
+    let tokens: Vec<String> = lower.join(" ").split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|t| !t.is_empty()).map(String::from).collect();
+    let pair = |a: &str, b: &str| tokens.windows(2).any(|w| w[0] == a && w[1] == b);
+
+    // Security first: `sudo rm` is about raising one's rights before it is about deleting.
+    if ["sudo", "doas", "su", "security"].contains(&prog)
+        || (prog == "rapp" && sub == Some("connect"))
+        || (prog == "gh" && sub == Some("auth"))
+        || (prog == "rapp" && sub == Some("trust") && !matches!(word_after(argv, "trust"), None | Some("ls") | Some("close")))
+        || (prog == "rapp" && sub == Some("components") && args.iter().any(|a| ["on", "off", "set"].contains(&a.as_str())) && has("host"))
+        || allow_all(argv)
+        || args.iter().any(|a| secret(a, at, fs))
+        || (!in_read_only(&kind_of(argv)) && args.iter().any(|a| harness_file(a)))
+    {
+        return Some(Never::Security);
+    }
+
+    let deletes = match prog {
+        "rm" | "rmdir" | "unlink" | "shred" => paths(args).any(|p| !inside_strictly(p, at, fs)),
+        "git" if sub == Some("push") => forced_push(argv),
+        "dropdb" | "dd" | "fdisk" => true,
+        "redis-cli" => has("flushall") || has("flushdb"),
+        "diskutil" => lower.iter().any(|a| a.starts_with("erase") || a.starts_with("partition")),
+        p if p.starts_with("mkfs") => true,
+        _ => false,
+    };
+    if deletes || pair("drop", "database") || pair("drop", "table") || pair("drop", "schema") || tokens.iter().any(|t| t == "truncate") {
+        return Some(Never::Delete);
+    }
+
+    let money = ["aws", "gcloud", "az", "doctl", "stripe"].contains(&prog)
+        || (prog == "terraform" && matches!(first_word(args), Some("apply") | Some("destroy")))
+        || (prog == "pulumi" && matches!(first_word(args), Some("up") | Some("destroy")));
+    if money {
+        return Some(Never::Money);
+    }
+
+    let publish = (["npm", "pnpm", "yarn", "cargo"].contains(&prog) && sub == Some("publish"))
+        || ["twine", "mail", "sendmail", "msmtp"].contains(&prog)
+        || (prog == "gh" && matches!(sub, Some("release") | Some("pr") | Some("issue") | Some("gist")));
+    publish.then_some(Never::Publish)
+}
+
+/// The first word after `after`.
+fn word_after<'a>(argv: &'a [String], after: &str) -> Option<&'a str> {
+    let i = argv.iter().position(|w| w == after)?;
+    argv.get(i + 1).map(String::as_str)
+}
+
+/// The first argument that is no option.
+fn first_word(args: &[String]) -> Option<&str> {
+    args.iter().map(String::as_str).find(|a| !a.starts_with('-'))
+}
+
+/// The arguments of `rm` and the like that are paths: those that are no option, and all after `--`.
+fn paths(args: &[String]) -> impl Iterator<Item = &String> {
+    let end = args.iter().position(|a| a == "--");
+    args.iter().enumerate().filter(move |(i, a)| match end {
+        Some(e) if *i > e => true,
+        Some(e) if *i == e => false,
+        _ => !(a.starts_with('-') && a.len() > 1),
+    }).map(|(_, a)| a)
+}
+
+/// Whether `p` is in the directory and not the directory itself.
+fn inside_strictly(p: &str, at: &Where, fs: &dyn Real) -> bool {
+    let Some(path) = expand(p, at) else { return false };
+    match (fs.real(&path), fs.real(at.cwd)) {
+        (Some(real), Some(cwd)) => real != cwd && real.starts_with(&cwd),
+        _ => false,
+    }
+}
+
+/// A push that overwrites or deletes what is there.
+fn forced_push(argv: &[String]) -> bool {
+    let Some(i) = argv.iter().position(|w| w == "push") else { return false };
+    let rest = &argv[i + 1..];
+    let long = ["--force", "--force-with-lease", "--mirror", "--delete", "--force-if-includes"];
+    rest.iter().any(|a| {
+        long.iter().any(|l| a == l || a.starts_with(&format!("{l}=")))
+            || (a.starts_with('-') && !a.starts_with("--") && (a.contains('f') || a.contains('d')))
+    }) || rest.iter().filter(|a| !a.starts_with('-')).skip(1).any(|a| a.starts_with('+') || a.starts_with(':'))
+}
+
+/// Whether `word` (or what follows the `=` of `--opt=word`) is, or is under, a place of secrets.
+fn secret(word: &str, at: &Where, fs: &dyn Real) -> bool {
+    let parts = [Some(word), word.split_once('=').map(|(_, v)| v)];
+    parts.into_iter().flatten().any(|w| {
+        let named = SECRET_DIRS.iter().any(|d| {
+            let comps: Vec<&str> = w.split('/').collect();
+            let need: Vec<&str> = d.split('/').collect();
+            comps.windows(need.len()).any(|c| c == need.as_slice())
+        });
+        let local = rapp_net::config::local(at.data_root);
+        let places = SECRET_DIRS.iter().map(|d| at.home.join(d)).chain([local]);
+        let real = expand(w, at).and_then(|p| fs.real(&p));
+        named || places.into_iter().any(|place| real.as_ref().zip(fs.real(&place)).is_some_and(|(r, pl)| r.starts_with(pl)))
+    })
+}
+
+fn harness_file(word: &str) -> bool {
+    let w = word.split_once('=').map_or(word, |(_, v)| v);
+    HARNESS_FILES.iter().any(|f| w == *f || w.ends_with(&format!("/{f}"))) || w.contains(".config/opencode")
+}
+
+/// Whether `argv` starts Claude Code, Codex or OpenCode with every check off. The options as `--help` of Claude Code
+/// 2.1.340, Codex 0.172.0 and OpenCode 2.4.5 give them (checked 2026-12-09); `--yolo` is the spec's, kept though
+/// Codex 0.172.0 no longer lists it.
+pub fn allow_all(argv: &[String]) -> bool {
+    let argv = unwrap(argv);
+    let Some(prog) = argv.first().map(|p| prog_name(p)) else { return false };
+    let args = &argv[1..];
+    let value = |opts: &[&str], want: &dyn Fn(&str) -> bool| {
+        args.iter().enumerate().any(|(i, a)| {
+            opts.iter().any(|o| {
+                (a == o && args.get(i + 1).is_some_and(|v| want(v))) || a.strip_prefix(&format!("{o}=")).is_some_and(want)
+            })
+        })
+    };
+    let flag = |f: &[&str]| args.iter().any(|a| f.contains(&a.as_str()));
+    match prog {
+        "claude" => {
+            flag(&["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions"])
+                || value(&["--permission-mode"], &|v| v == "bypassPermissions")
+        }
+        "codex" => {
+            flag(&["--dangerously-bypass-approvals-and-sandbox", "--yolo"])
+                || value(&["-s", "--sandbox"], &|v| v == "danger-full-access")
+                || value(&["-c", "--config"], &|v| v.contains("danger-full-access"))
+        }
+        "opencode" => flag(&["--auto"]),
+        _ => false,
+    }
+}

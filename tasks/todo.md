@@ -3599,3 +3599,9 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 实机 4 「跟着我的窗口」关掉：Ghostty 窗口不动
 - [ ] 实机 5 Terminal 照旧跟（还是 `ESC[8t`）
 - 没做：Ghostty 全屏或贴边平铺时改不了大小，就不跟；Linux 上的 Ghostty 照旧写 `ESC[8t`
+
+## 执行权限（2026-12-09，规格 `docs/superpowers/specs/2026-12-09-rapp-exec-permission-design.md`）
+
+- [x] 第 ①：判定、放行记录 `local/trust.json`、审计 `local/audit/`、`rapp trust ls|close`、`rapp audit`（feat/exec-permission-1）。行为不变，没有实机检查
+- [ ] 第 ②：三道闸、放行卡片、`send` 的 `--allow-once`、`--deny`、`--note`、`--hold` 和退出码 6、7、初审意见
+- [ ] 第 ③：Host 启动检查、「放行」页、skill 和说明
