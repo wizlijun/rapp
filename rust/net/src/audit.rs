@@ -40,6 +40,10 @@ pub mod decision {
     /// A kind was opened, or closed.
     pub const OPENED: &str = "opened";
     pub const CLOSED: &str = "closed";
+    /// A person took back an allow (the "regret" mark on a line).
+    pub const REGRETTED: &str = "regretted";
+    /// A person said no to a proposal.
+    pub const DECLINED: &str = "declined";
 }
 
 /// A terminal: its id, its name, and its directory then.
@@ -82,6 +86,15 @@ pub struct Line {
     /// What the person said with a no.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<String>,
+    /// The line this one is about (a regret or a decline points at the allow).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<u64>,
+    /// The kinds a proposal or handover covers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub by: Vec<String>,
+    /// Whether the Host was the one that acted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<bool>,
 }
 
 pub fn dir(root: &Path) -> PathBuf {
@@ -159,6 +172,20 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(dir(d.path())).unwrap().permissions().mode() & 0o777, 0o700);
             assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn new_fields_round_trip() {
+        let full = Line { ts: 1, decision: decision::REGRETTED.into(), of: Some(7), by: vec!["touch".into()], host: Some(true), ..Default::default() };
+        let v = serde_json::to_value(&full).unwrap();
+        assert_eq!(v["of"], 7);
+        assert_eq!(v["by"], serde_json::json!(["touch"]));
+        assert_eq!(v["host"], true);
+        assert_eq!(serde_json::from_value::<Line>(v).unwrap(), full);
+        let bare = serde_json::to_value(Line { ts: 1, decision: "open".into(), ..Default::default() }).unwrap();
+        for k in ["of", "by", "host"] {
+            assert!(bare.get(k).is_none(), "{k} is not written when empty");
         }
     }
 

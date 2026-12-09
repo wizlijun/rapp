@@ -198,6 +198,7 @@ impl Card {
                 Outcome::Denied(s) => s.clone(),
                 _ => None,
             },
+            ..Default::default()
         }
     }
 }

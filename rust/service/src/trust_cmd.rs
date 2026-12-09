@@ -106,7 +106,7 @@ pub async fn request(state: &Arc<State>, mut s: rapp_conn::Pipe, peer: &Peer, op
         (None, _) => rapp_net::line::err(NO_ROOT),
         (Some(root), Ok(_)) => match op {
             Op::Trust => page(root),
-            Op::SetTrust { kind, open, text } => set(state, root, peer, &kind, open, text),
+            Op::SetTrust { kind, open, text, .. } => set(state, root, peer, &kind, open, text),
             _ => rapp_net::line::err("unknown op"),
         },
     };

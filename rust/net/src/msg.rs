@@ -226,6 +226,12 @@ pub enum Op {
         open: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
+        /// What the person is doing with an allow: see `mark`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mark: Option<String>,
+        /// The audit line (its `ts`) the mark is about.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<u64>,
     },
     SetComponent {
         id: String,
@@ -254,6 +260,14 @@ pub struct FarCaller {
     /// A terminal of the same device that is gone: the caller may take over what that one opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gone: Option<String>,
+}
+
+/// What a `set_trust` is about besides the kind.
+pub mod mark {
+    /// A person said no to a proposal.
+    pub const DECLINE: &str = "decline";
+    /// A person took back an allow.
+    pub const REGRET: &str = "regret";
 }
 
 #[cfg(test)]
@@ -436,9 +450,17 @@ mod tests {
     fn trust_ops_have_their_json_shape() {
         assert_eq!(serde_json::to_value(Op::Trust).unwrap(), json!({"op":"trust"}));
         assert_eq!(
-            serde_json::to_value(Op::SetTrust { kind: "read-only".into(), open: true, text: None }).unwrap(),
+            serde_json::to_value(Op::SetTrust { kind: "read-only".into(), open: true, text: None, mark: None, of: None }).unwrap(),
             json!({"op":"set_trust","kind":"read-only","open":true})
         );
+    }
+
+    #[test]
+    fn set_trust_with_mark() {
+        let op = Op::SetTrust { kind: "touch".into(), open: false, text: None, mark: Some(mark::REGRET.into()), of: Some(7) };
+        let j = json!({"op":"set_trust","kind":"touch","open":false,"mark":"regret","of":7});
+        assert_eq!(serde_json::to_value(&op).unwrap(), j);
+        assert_eq!(serde_json::from_value::<Op>(j).unwrap(), op);
     }
 
     #[test]

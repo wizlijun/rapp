@@ -17,6 +17,8 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Valu
             kind: v.get("kind").and_then(Value::as_str).context("missing kind")?.to_string(),
             open: v.get("open").and_then(Value::as_bool).context("missing open")?,
             text: v.get("text").and_then(Value::as_str).map(String::from),
+            mark: v.get("mark").and_then(Value::as_str).map(String::from),
+            of: v.get("of").and_then(Value::as_u64),
         },
     };
     match hub.request(&host, &op).await {
