@@ -27,6 +27,11 @@ import 'widgets.dart';
 const _maxRows = 5;
 const _maxWorking = 3;
 
+/// The bottom row's labels (voice-bottom design): the wide bar says where the words go.
+const homeAssistantLabel = '按住说话，跟助理说';
+const homeReviseLabel = '按住说话，改这份计划';
+const homeSayLabel = '按住说话，回一句';
+
 /// The one home model of the phone: the home page and the fold (what waits) both read it.
 HomeModel phoneHomeModel(MainState s, PhoneNav nav) {
   final sync = s.stateSync;
@@ -343,26 +348,70 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
         ),
-        // H12: hold to talk to the 助理. The words become a note on this phone, never a terminal's input.
-        PhoneVoice(
-          state: _s,
-          key2: 'assistant',
-          tidy: false,
-          send: (text, origin) {
-            if (text.trim().isEmpty) return voiceBlank;
-            _nav.assistant.add(text);
-            return null;
-          },
-          edit: (text) {
-            _nav.assistantDraft = text;
-            _nav.open(PhoneView.assistant);
-          },
-          builder: (context, hold) => Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-            child: phoneVoiceButton(hold, '按住说话，跟助理说', key: const Key('assistant-voice')),
-          ),
-        ),
+        _bottomRow(card),
       ],
+    );
+  }
+
+  /// The bottom row, where every hold to talk on this page is (voice-bottom design): the focus card's 「要改」 /
+  /// 「说一句」 as a wide bar that says where the words go, and the 助理 small on its left; with no card to talk to,
+  /// the 助理's wide bar alone. The panel of either stands on the whole row.
+  Widget _bottomRow(HomeItem? card) {
+    final reply = card == null ? null : _replyOf(card);
+    final use = switch (reply?.kind) {
+      ReplyKind.review => ReplyVoiceUse.revise,
+      ReplyKind.done => ReplyVoiceUse.say,
+      _ => null,
+    };
+    final onCard = card != null && reply != null && use != null && _kit.canVoice(card, reply);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: Builder(
+        builder: (row) {
+          // H12: hold to talk to the 助理. The words become a note on this phone, never a terminal's input.
+          final assistant = PhoneVoice(
+            state: _s,
+            key2: 'assistant',
+            tidy: false,
+            send: (text, origin) {
+              if (text.trim().isEmpty) return voiceBlank;
+              _nav.assistant.add(text);
+              return null;
+            },
+            edit: (text) {
+              _nav.assistantDraft = text;
+              _nav.open(PhoneView.assistant);
+            },
+            builder: (context, hold) => onCard
+                ? phoneVoiceSquare(hold, '助理', homeAssistantLabel, key: const Key('assistant-voice'), around: row)
+                : phoneVoiceButton(hold, homeAssistantLabel, key: const Key('assistant-voice'), around: row),
+          );
+          if (!onCard) return assistant;
+          // As tall as the bar's label needs (at least 64), the 助理 square with it.
+          return IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Keyed: the card's bar coming or going leaves a hold on the 助理 alone.
+                KeyedSubtree(key: const ValueKey('assistant-hold'), child: assistant),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _kit.voiceFor(
+                    card,
+                    reply,
+                    use == ReplyVoiceUse.revise ? homeReviseLabel : homeSayLabel,
+                    use,
+                    editIn: _editIn,
+                    mounted: () => mounted,
+                    buttonKey: const Key('card-voice'),
+                    around: row,
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -382,9 +431,7 @@ class _HomeScreenState extends State<HomeScreen> {
         item: card,
         reply: reply,
         replies: _nav.replies,
-        voice: _kit.canVoice(card, reply)
-            ? (label, use) => _kit.voiceFor(card, reply, label, use, editIn: _editIn, mounted: () => mounted)
-            : null,
+        // Its 「要改」 / 「说一句」 are the wide bar at the bottom of the page (voice-bottom design).
         onGotIt: reply.kind == ReplyKind.done ? _buttonOf(card) : null,
         onGoLook: () => _goLook(card),
       ),

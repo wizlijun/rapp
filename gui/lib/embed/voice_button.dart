@@ -150,7 +150,7 @@ Duration _life(String hint, VoiceInput voice) => switch (hint) {
 /// The stack's fade back in after a hold (stage_buttons.dart): a hint set then is fully there this much later.
 const _stackFadeIn = Duration(milliseconds: 120);
 
-/// One hold on the voice button: from the press, through the slide over the disc and the bands, to the release.
+/// One hold on the voice button: from the press, through the slide over the panel (send, 取消, 编辑), to the release.
 /// Points are in the stage's coordinates (the box under [stageKey], which the overlay puts on its root).
 class VoiceHold extends ChangeNotifier {
   VoiceHold({
@@ -219,7 +219,7 @@ class VoiceHold extends ChangeNotifier {
   /// Puts the text (the fixed words) in the draft and opens the panel.
   final void Function(String text, VoiceHeard heard) edit;
 
-  /// The overlay's root: the stage the ring is laid out in.
+  /// The overlay's root: the stage the panel is laid out in.
   final stageKey = GlobalKey();
 
   /// From an `ok` start until the release (or the 5 minute cap, an interruption, a pointer cancel).
@@ -229,7 +229,7 @@ class VoiceHold extends ChangeNotifier {
 
   /// The hint offers 「去设置」.
   VoiceSettings settings = VoiceSettings.none;
-  VoiceRing? ring;
+  VoicePanel? panel;
 
   /// The voice button's own opacity, which the overlay drives while it morphs.
   final buttonOpacity = ValueNotifier<double>(1);
@@ -282,16 +282,17 @@ class VoiceHold extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Holding, or the disc still on its way back: the rest of the stack stays hidden.
+  /// Holding, or the panel still on its way out: the rest of the stack stays hidden.
   bool get active => holding || _showing;
 
-  Future<void> down(Offset thumb, Size stage, bool right) async {
+  /// A press on the control at [anchor] (stage coordinates); [right]: the thumb is on the stage's right half.
+  Future<void> down(Rect anchor, Size stage, bool right) async {
     if (_pressed || holding || voice.phase != VoicePhase.idle) return;
-    ring = VoiceRing(stage: stage, thumb: thumb, right: right);
+    panel = VoicePanel(stage: stage, anchor: anchor, right: right);
     await start();
   }
 
-  /// The press without a ring (the Mac button and hotkey).
+  /// The press without a panel (the Mac button and hotkey).
   Future<void> start() async {
     if (_pressed || holding || voice.phase != VoicePhase.idle) return;
     _pressed = true;
@@ -378,7 +379,7 @@ class VoiceHold extends ChangeNotifier {
   }
 
   void move(Offset p) {
-    final r = ring;
+    final r = panel;
     if (!holding || r == null) return;
     final n = r.pick(p);
     if (n == pick) return;
@@ -572,7 +573,7 @@ class VoiceHold extends ChangeNotifier {
   }
 }
 
-/// The square voice button ([stageButtonSize]) at the bottom of the stage stack. It feeds [hold] and fades out while the disc grows from it.
+/// The square voice button ([stageButtonSize]) at the bottom of the stage stack. It feeds [hold] and fades out as the panel's send bar takes its place.
 Widget voiceButton(VoiceHold hold) => voiceHoldArea(
   hold,
   child: ValueListenableBuilder<double>(
@@ -590,8 +591,8 @@ Widget voiceButton(VoiceHold hold) => voiceHoldArea(
 );
 
 /// The pointer handling of a voice button, around [child]: a press starts [hold], a slide moves its pick, a release
-/// or a cancel ends it. Points are taken in the stage's coordinates; the button's own centre is the thumb, or that of
-/// [around]'s box (the row the button shares, so the ring is the same whatever stands beside it).
+/// or a cancel ends it. Points are taken in the stage's coordinates; the panel stands on the button's own box, or on
+/// [around]'s (the row the button shares, so the panel is the same whatever stands beside it).
 Widget voiceHoldArea(VoiceHold hold, {BuildContext? around, required Widget child}) => Builder(
   builder: (context) {
     RenderBox? stage() => hold.stageKey.currentContext?.findRenderObject() as RenderBox?;
@@ -602,8 +603,8 @@ Widget voiceHoldArea(VoiceHold hold, {BuildContext? around, required Widget chil
         final me = (around ?? context).findRenderObject() as RenderBox?;
         if (s == null || me == null || !s.hasSize) return;
         hold._pointer = e.pointer;
-        final thumb = s.globalToLocal(me.localToGlobal(me.size.center(Offset.zero)));
-        unawaited(hold.down(thumb, s.size, thumb.dx > s.size.width / 2));
+        final anchor = s.globalToLocal(me.localToGlobal(Offset.zero)) & me.size;
+        unawaited(hold.down(anchor, s.size, anchor.center.dx > s.size.width / 2));
       },
       onPointerMove: (e) {
         final s = stage();
