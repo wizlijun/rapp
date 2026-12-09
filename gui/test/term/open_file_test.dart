@@ -19,7 +19,11 @@ import 'package:rapp/view/viewer_page.dart';
 import '../ui/helpers.dart';
 
 class FakeGet implements FileGet {
+  FakeGet([this.onProgress]);
   final _done = Completer<GotFile>();
+
+  /// Who is told how far it is.
+  final void Function(int got, int size)? onProgress;
   bool stopped = false;
 
   @override
@@ -49,13 +53,18 @@ class FakeFiles implements FilesApi {
   Future<FileList?> list(String device, String term) async => const FileList([]);
 
   @override
-  FileGet get(String device, String addr, {int? askOver, bool refs = false}) {
+  FileGet get(String device, String addr, {int? askOver, bool refs = false, void Function(int got, int size)? onProgress}) {
     asked.add((device, addr));
     overs.add(askOver);
     this.refs.add(refs);
-    gets.add(FakeGet());
+    gets.add(FakeGet(onProgress));
     return gets.last;
   }
+
+  @override
+  FilePreviewGet preview(String device, String addr,
+          {void Function(int pct, int ahead)? onMaking, void Function(int got, int size)? onProgress}) =>
+      throw UnimplementedError();
 
   @override
   Future<({String app, String name})> openThere(String device, String addr) {
@@ -499,9 +508,9 @@ void main() {
         expect(api.gets, hasLength(2));
       }));
 
-  test('after 300 ms it says that it is getting it', () => fakeAsync((a) {
+  test('after 1 s it says that it is getting it', () => fakeAsync((a) {
         tap(file('a.md'));
-        a.elapse(const Duration(milliseconds: 299));
+        a.elapse(const Duration(milliseconds: 999));
         expect((o.note.value, o.fetching), (null, true));
         a.elapse(const Duration(milliseconds: 1));
         expect(o.note.value, '正在取 a.md…（点这里取消）');
@@ -510,6 +519,64 @@ void main() {
         api.gets.single.got(const GotFile('/c/a.md'));
         a.flushMicrotasks();
         expect((o.note.value, o.fetching), (null, false));
+      }));
+
+  test('then how far it is, how fast, and how long it still takes', () => fakeAsync((a) {
+        const size = 12582912, perSecond = 1153433;
+        tap(file('a.png'));
+        a.elapse(const Duration(seconds: 1));
+        expect(o.note.value, '正在取 a.png…（点这里取消）');
+        final g = api.gets.single;
+        g.onProgress!(3355443 - 2 * perSecond, size);
+        expect(o.note.value, '正在取 a.png 1.0 / 12 MB（点这里取消）');
+        a.elapse(const Duration(seconds: 1));
+        g.onProgress!(3355443 - perSecond, size);
+        a.elapse(const Duration(seconds: 1));
+        g.onProgress!(3355443, size);
+        expect(o.note.value, '正在取 a.png 3.2 / 12 MB · 1.1 MB/s · 还要 8 秒（点这里取消）');
+        g.got(const GotFile('/c/a.png'));
+        a.flushMicrotasks();
+        expect((o.note.value, o.fetching), (null, false));
+        g.onProgress!(size, size);
+        expect(o.note.value, isNull, reason: 'it is over');
+      }));
+
+  test('a get that ends within 1 s says nothing, even when it tells how far it is', () => fakeAsync((a) {
+        tap(file('a.png'));
+        a.flushMicrotasks();
+        api.gets.single.onProgress!(5, 10);
+        a.elapse(const Duration(milliseconds: 500));
+        api.gets.single.onProgress!(10, 10);
+        expect(o.note.value, isNull);
+        a.elapse(const Duration(milliseconds: 499));
+        expect(o.note.value, isNull);
+        api.gets.single.got(const GotFile('/c/a.png'));
+        a.elapse(const Duration(seconds: 1));
+        expect(o.note.value, isNull);
+        expect(opened, ['/c/a.png']);
+      }));
+
+  test('told before the quiet time is up: what it says then is how far it is', () => fakeAsync((a) {
+        tap(file('a.png'));
+        a.flushMicrotasks();
+        api.gets.single.onProgress!(5 * 1024, 10 * 1024);
+        a.elapse(const Duration(seconds: 1));
+        expect(o.note.value, '正在取 a.png 5.0 / 10 KB（点这里取消）');
+      }));
+
+  test('the second get after a size question tells how far it is too', () => fakeAsync((a) {
+        tap(file('a.mov'));
+        a.flushMicrotasks();
+        api.gets.single.big(askOver + 1);
+        a.flushMicrotasks();
+        expect(api.gets, hasLength(2));
+        // The quiet time begins again.
+        api.gets.last.onProgress!(1024 * 1024, 10 * 1024 * 1024);
+        expect(o.note.value, isNull);
+        a.elapse(const Duration(seconds: 1));
+        expect(o.note.value, '正在取 a.mov 1.0 / 10 MB（点这里取消）');
+        api.gets.last.onProgress!(2 * 1024 * 1024, 10 * 1024 * 1024);
+        expect(o.note.value, '正在取 a.mov 2.0 / 10 MB · 1.0 MB/s · 还要 8 秒（点这里取消）');
       }));
 
   test('stopped by hand: nothing is said and nothing opens', () => fakeAsync((a) {

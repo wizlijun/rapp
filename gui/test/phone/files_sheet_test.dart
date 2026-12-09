@@ -42,7 +42,7 @@ class _Files implements FilesApi {
 
   final gets = <_Gets>[];
   @override
-  FileGet get(String device, String addr, {int? askOver, bool refs = false}) {
+  FileGet get(String device, String addr, {int? askOver, bool refs = false, void Function(int got, int size)? onProgress}) {
     got.add(addr);
     gets.add(_Gets());
     return gets.last;
@@ -50,6 +50,11 @@ class _Files implements FilesApi {
 
   /// Made in the test, not in setUp: its answers come in the test's own time.
   late var there = Completer<({String app, String name})>();
+@override
+  FilePreviewGet preview(String device, String addr,
+          {void Function(int pct, int ahead)? onMaking, void Function(int got, int size)? onProgress}) =>
+      throw UnimplementedError();
+
   @override
   Future<({String app, String name})> openThere(String device, String addr) => there.future;
 
@@ -204,7 +209,7 @@ void main() {
     api.listing = () async => FileList([_f('a.md', 'said', base)]);
     await show(tester);
     await tester.tap(find.text('a.md'));
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(seconds: 1));
     await tester.tapAt(const Offset(195, 20));
     await tester.pumpAndSettle();
     expect(api.gets.single.stopped, isTrue);
@@ -244,7 +249,7 @@ void main() {
     api.listing = () async => FileList([_f('a.md', 'said', base)]);
     await show(tester);
     await tester.tap(find.text('a.md'));
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(seconds: 1));
     expect(find.textContaining('正在取'), findsOneWidget);
     await tester.tap(find.byKey(const Key('files-note')));
     await tester.pump();

@@ -124,6 +124,21 @@ void main() {
     expect(viewKindOf('a.html', most + 1), ViewKind.html);
   });
 
+  test('previewKindOf: the lists of kind_of in rust/conn/src/res/preview.rs', () {
+    expect(previewKindOf('/a/B.PNG'), PreviewKind.image);
+    expect(previewKindOf(r'C:\a\c.heic'), PreviewKind.image);
+    expect(previewKindOf('/a/v.MOV'), PreviewKind.video);
+    for (final n in 'png jpg jpeg webp bmp heic'.split(' ')) {
+      expect(previewKindOf('/a/x.$n'), PreviewKind.image, reason: n);
+    }
+    for (final n in 'mp4 mov m4v'.split(' ')) {
+      expect(previewKindOf('/a/x.$n'), PreviewKind.video, reason: n);
+    }
+    for (final none in ['/a/x.gif', '/a/png', '/a/.mp4', '/a.png/x', '/a/x.txt', '']) {
+      expect(previewKindOf(none), isNull, reason: none);
+    }
+  });
+
   /// Files are read and pictures decoded outside the test's own time.
   Future<void> settle(WidgetTester t) async {
     for (var i = 0, waits = 0; i < 16 && waits < 1000; waits++) {

@@ -1,6 +1,7 @@
 // A tap on a file in a terminal: it is got from its device and opened here (session-resources spec §14).
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -13,10 +14,11 @@ import '../view/beside.dart';
 import '../view/show_copy.dart';
 import '../view/viewer_page.dart';
 import 'files_api.dart';
+import 'get_progress.dart';
 import 'term_select.dart' show FileTarget, TermTarget, UrlTarget;
 
-/// A get this short says nothing.
-const _quietFor = Duration(milliseconds: 300);
+/// A get this short says nothing (spec §18 一).
+const _quietFor = Duration(seconds: 1);
 
 /// How long what came of it is shown.
 const _noteFor = Duration(seconds: 5);
@@ -126,6 +128,13 @@ class FileOpener {
   bool get _stopped => _stop.isCompleted;
   FileGet? _get;
 
+  /// Of the get under way: its name, how far it is as last told (null: not yet) and how fast; and whether the quiet time is
+  /// up, so the note says so.
+  var _name = '';
+  (int, int)? _far;
+  GetRate? _rate;
+  var _slow = false;
+
   /// Counts the opens: an earlier one that still shows its file has no say any more.
   var _opens = 0;
 
@@ -148,8 +157,11 @@ class FileOpener {
     _stop = Completer();
     _say(null);
     Timer? slow;
+    _name = nameOf(t.file.path);
     void sayIfSlow() => slow = Timer(_quietFor, () {
-          if (!_stopped) _say('正在取 ${nameOf(t.file.path)}…（点这里取消）', stays: true);
+          if (_stopped) return;
+          _slow = true;
+          _sayGetting();
         });
     GotFile got;
     var f = t.file;
@@ -165,6 +177,7 @@ class FileOpener {
         final there = opens() ?? await _opensNow();
         if (_stopped) return;
         slow?.cancel();
+        _slow = false;
         _say(null);
         final want = await confirm(TermFile(addr: f.addr, path: f.path, size: e.size), there: there);
         if (_stopped || want == BigFile.cancel) return;
@@ -177,6 +190,7 @@ class FileOpener {
       return;
     } finally {
       slow?.cancel();
+      _slow = false;
       _get = null;
       _busy = false;
     }
@@ -254,11 +268,26 @@ class FileOpener {
   }
 
   Future<GotFile> _getOnce(TermFile f, int? askOver) async {
+    final rate = GetRate(), since = clock.stopwatch()..start();
+    _far = null;
+    _rate = rate;
     try {
-      return await (_get = api.get(device, f.addr, askOver: askOver, refs: true)).done;
+      return await (_get = api.get(device, f.addr, askOver: askOver, refs: true, onProgress: (got, size) {
+        // Of a get that is over, or not the one under way.
+        if (!_busy || _stopped || !identical(_rate, rate)) return;
+        _far = (got, size);
+        rate.add(got, since.elapsed);
+        if (_slow) _sayGetting();
+      })).done;
     } finally {
       ended?.call();
     }
+  }
+
+  /// That a file is on its way, and how far it is once that is told.
+  void _sayGetting() {
+    final far = _far;
+    _say('正在取 ${far == null ? '$_name…' : gettingWords(_name, far.$1, far.$2, _rate?.perSecond)}（点这里取消）', stays: true);
   }
 
   void _say(String? text, {bool stays = false}) {

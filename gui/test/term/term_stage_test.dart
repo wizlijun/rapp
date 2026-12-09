@@ -1290,7 +1290,7 @@ void main() {
       await wheel(t, -1);
       await click(t, 1, 5);
       await t.pump(wait);
-      await t.pump(wait);
+      await t.pump(const Duration(seconds: 1));
       final note = find.byKey(const Key('term-file-note'));
       expect(find.descendant(of: note, matching: find.text('正在取 a.7z…（点这里取消）')), findsOneWidget);
       // With the other notes there too, none lies over another.
@@ -1314,7 +1314,7 @@ void main() {
       await start(t);
       await click(t, 0, 5);
       await t.pump(wait);
-      await t.pump(wait);
+      await t.pump(const Duration(seconds: 1));
       await show(t, keyboard: 200);
       final note = find.byKey(const Key('term-file-note'));
       expect(t.getRect(note).bottom, lessThanOrEqualTo(t.getRect(find.byType(TermStage)).bottom - 200));

@@ -45,7 +45,12 @@ class FakeFiles implements FilesApi {
   @override
   Future<FileList?> list(String device, String term) async => null;
   @override
-  FileGet get(String device, String addr, {int? askOver, bool refs = false}) => throw UnimplementedError();
+  FileGet get(String device, String addr, {int? askOver, bool refs = false, void Function(int got, int size)? onProgress}) => throw UnimplementedError();
+@override
+  FilePreviewGet preview(String device, String addr,
+          {void Function(int pct, int ahead)? onMaking, void Function(int got, int size)? onProgress}) =>
+      throw UnimplementedError();
+
   @override
   Future<({String app, String name})> openThere(String device, String addr) => throw UnimplementedError();
   @override

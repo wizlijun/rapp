@@ -52,6 +52,21 @@ const _texts = {
   'java', 'sh', 'css', 'xml', 'ini', 'conf', 'diff', 'patch', //
 };
 
+/// What a preview is of: a picture, or a video (session-resources spec §18).
+enum PreviewKind { image, video }
+
+/// Which files a phone or tablet gets a preview of, by the end of their name in any case. A gif moves, and its preview would
+/// not. The same lists as `kind_of` in `rust/conn/src/res/preview.rs`: it must follow a change here, and the other way round.
+PreviewKind? previewKindOf(String path) {
+  final name = nameOf(path), dot = name.lastIndexOf('.');
+  if (dot <= 0) return null;
+  return switch (name.substring(dot + 1).toLowerCase()) {
+    'png' || 'jpg' || 'jpeg' || 'webp' || 'bmp' || 'heic' => PreviewKind.image,
+    'mp4' || 'mov' || 'm4v' => PreviewKind.video,
+    _ => null,
+  };
+}
+
 /// By the name of [path] and its [size] in bytes. What could run ([runnable]) is nobody's to show: ask that first.
 ViewKind viewKindOf(String path, int size) {
   final name = nameOf(path).toLowerCase(), dot = name.lastIndexOf('.');
