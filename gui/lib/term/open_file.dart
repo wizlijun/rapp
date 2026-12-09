@@ -275,6 +275,7 @@ class FileOpener {
   /// goes.
   void stop() {
     if (_busy && !_stopped) _stop.complete();
+    _tick?.cancel();
     _get?.stop();
     _preview?.stop();
     _say(null);
@@ -338,16 +339,18 @@ class FileOpener {
     // Of a get that is over, or not the one under way.
     bool gone() => !_busy || _stopped || !identical(_rate, rate);
     _tick?.cancel();
-    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
-      final far = _far;
-      if (gone() || far == null) return;
-      rate.add(far.$1, since.elapsed);
-      if (_slow) _sayGetting();
-    });
+    _tick = null;
     return (
       bytes: (got, size) {
         if (gone()) return;
         _far = (got, size);
+        // From the first line on: only then is there something to count again.
+        _tick ??= Timer.periodic(const Duration(seconds: 1), (_) {
+          final far = _far;
+          if (gone() || far == null) return;
+          rate.add(far.$1, since.elapsed);
+          if (_slow) _sayGetting();
+        });
         rate.add(got, since.elapsed);
         if (_slow) _sayGetting();
       },
@@ -393,6 +396,9 @@ class _Original implements Original {
   FileGet? _get;
   var _busy = false;
 
+  /// While the get tells how far it is: as [FileOpener._tick].
+  Timer? _tick;
+
   @override
   ValueListenable<String?> get note => _note;
 
@@ -432,22 +438,25 @@ class _Original implements Original {
     final rate = GetRate(), since = clock.stopwatch()..start(), name = nameOf(_f.path);
     var on = true;
     (int, int)? far;
-    // As in [FileOpener._tracking]: one that stands still says so.
-    final tick = Timer.periodic(const Duration(seconds: 1), (_) {
-      final (got, size) = far ?? (-1, 0);
-      if (!on || _stopped || got < 0) return;
-      rate.add(got, since.elapsed);
-      _note.value = gettingWords(name, got, size, rate.perSecond);
-    });
+    _tick?.cancel();
+    _tick = null;
     try {
       return await (_get = _o.api.get(_o.device, _f.addr, askOver: askOver, onProgress: (got, size) {
         if (!on || _stopped) return;
         far = (got, size);
         rate.add(got, since.elapsed);
         _note.value = gettingWords(name, got, size, rate.perSecond);
+        // As in [FileOpener._tracking]: from the first line on, one that stands still says so.
+        _tick ??= Timer.periodic(const Duration(seconds: 1), (_) {
+          final (got, size) = far!;
+          if (!on || _stopped) return;
+          rate.add(got, since.elapsed);
+          _note.value = gettingWords(name, got, size, rate.perSecond);
+        });
       })).done;
     } finally {
-      tick.cancel();
+      _tick?.cancel();
+      _tick = null;
       on = false;
       _o.ended?.call();
     }
@@ -456,6 +465,7 @@ class _Original implements Original {
   @override
   void stop() {
     if (!_stopped) _stop.complete();
+    _tick?.cancel();
     _get?.stop();
     _note.value = null;
   }
