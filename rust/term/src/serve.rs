@@ -1375,8 +1375,8 @@ impl Worker {
     ) -> Result<Status, String> {
         let (app, file, with) = (app.to_string(), file.to_path_buf(), self.opts.launch_with.clone());
         let tty = source_tty.map(str::to_string);
-        // The ttys of the terminals rapp opened, for a new Ghostty tab to go beside (only Ghostty uses them).
-        let ours: Vec<String> = if app == launch::GHOSTTY && with.is_none() {
+        // The ttys of the terminals rapp opened, for a new Ghostty or iTerm tab to go beside (only they use them).
+        let ours: Vec<String> = if (app == launch::GHOSTTY || app == launch::ITERM) && with.is_none() {
             self.pty_statuses().await.into_iter().filter_map(|s| s.tty).filter(|t| !t.is_empty()).collect()
         } else {
             Vec::new()
@@ -1414,6 +1414,8 @@ impl Worker {
             Ok(Err(e)) if e.to_string() == launch::ASKING => return Err(launch::ASKING.into()),
             Ok(Err(e)) if e.to_string() == launch::GHOSTTY_ASKING => return Err(launch::GHOSTTY_ASKING.into()),
             Ok(Err(e)) if e.to_string() == launch::GHOSTTY_DENIED => return Err(launch::GHOSTTY_DENIED.into()),
+            Ok(Err(e)) if e.to_string() == launch::ITERM_ASKING => return Err(launch::ITERM_ASKING.into()),
+            Ok(Err(e)) if e.to_string() == launch::ITERM_DENIED => return Err(launch::ITERM_DENIED.into()),
             Ok(Err(e)) if e.to_string() == launch::TERMINAL_DENIED => return Err(launch::TERMINAL_DENIED.into()),
             _ => return Err("could not open the terminal window".into()),
         };
