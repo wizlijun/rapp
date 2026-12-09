@@ -170,11 +170,10 @@ class LinkSpan {
   final TermTarget target;
 }
 
-final _url = RegExp(
-  r'https?://[^\s<>"'
-  "'"
-  r'`]+',
-);
+/// A web address: printable ASCII but for blanks, quotes and angle brackets. It ends at the first other character, so text
+/// written right after it without a blank (Chinese, full-width punctuation, a dash, an emoji) is no part of it; such a
+/// letter of an address itself is written with %.
+final _url = RegExp(r'https?://[!#-&(-;=?-_a-~]+');
 
 int _count(String s, String ch) => ch.allMatches(s).length;
 
@@ -218,7 +217,8 @@ List<({int start, int end, TermTarget target})> targetsIn(
       final u = text.substring(m.start, end);
       final last = u[u.length - 1];
       if ('.,;:!?'.contains(last) ||
-          (last == ')' && _count(u, ')') > _count(u, '('))) {
+          (last == ')' && _count(u, ')') > _count(u, '(')) ||
+          (last == ']' && _count(u, ']') > _count(u, '['))) {
         end--;
       } else {
         break;

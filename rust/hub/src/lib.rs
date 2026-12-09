@@ -6,6 +6,7 @@
 mod access;
 mod ai_usage;
 mod components;
+mod trust;
 mod hosts;
 mod labels;
 mod link;
@@ -575,6 +576,7 @@ impl Hub {
             }
             Some("load") => load::command(self, v).await?,
             Some(c @ ("components" | "set_component")) => components::command(self, c, v).await?,
+            Some(c @ ("trust" | "set_trust")) => trust::command(self, c, v).await?,
             Some(c @ ("ai_usage_tasks" | "ai_usage_daily" | "ai_usage_refresh" | "ai_usage_link" | "ai_usage_clear")) => {
                 ai_usage::command(self, c, v).await?
             }

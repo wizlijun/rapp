@@ -32,6 +32,17 @@ pub struct Fit {
     actor: Option<Conn>,
     last_op: Option<Instant>,
     pending: Option<(u16, u16)>,
+    /// The last size handed to the actor's viewer for a window that ignores `ESC[8;r;ct` ([`Fit::hand_to_actor`]).
+    asked: Option<Asked>,
+}
+
+/// A size handed to viewer `conn` for its service to make the window ([`Fit::hand_to_actor`]); `seq` counts them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Asked {
+    pub conn: Conn,
+    pub seq: u64,
+    pub cols: u16,
+    pub rows: u16,
 }
 
 impl Fit {
@@ -72,6 +83,21 @@ impl Fit {
     /// The size to ask the window for, `(cols, rows)`, already floored.
     pub fn take(&mut self) -> Option<(u16, u16)> {
         self.pending.take()
+    }
+
+    /// For a window that ignores `ESC[8;r;ct` (Ghostty): the size due goes to the actor's viewer, whose service
+    /// resizes the window. True when one went.
+    pub fn hand_to_actor(&mut self) -> bool {
+        let pending = self.pending.take();
+        let (Some(conn), Some((cols, rows))) = (self.actor, pending) else { return false };
+        let seq = self.asked.map_or(1, |a| a.seq + 1);
+        self.asked = Some(Asked { conn, seq, cols, rows });
+        true
+    }
+
+    /// The size handed to `c` after the one numbered `seen`, if any.
+    pub fn asked_of(&self, c: Conn, seen: u64) -> Option<Asked> {
+        self.asked.filter(|a| a.conn == c && a.seq > seen)
     }
 
     fn op(&mut self, c: Conn, now: Instant) {
@@ -499,6 +525,25 @@ mod tests {
         assert_eq!(f.take(), None);
         f.view(b, true, 70, 20, ms(t0, 10));
         assert_eq!(f.take(), Some((70, 20)));
+    }
+
+    #[test]
+    fn a_window_that_ignores_resizes_hands_the_size_to_the_actor() {
+        let t0 = Instant::now();
+        let mut f = Fit::default();
+        let (a, b) = (f.join(), f.join());
+        assert!(!f.hand_to_actor(), "nothing due");
+        f.view(a, true, 100, 30, t0);
+        f.view(b, true, 80, 20, t0);
+        assert!(f.hand_to_actor());
+        assert_eq!(f.take(), None, "handed, not left for the window");
+        let got = f.asked_of(a, 0).unwrap();
+        assert_eq!((got.cols, got.rows), (100, 30));
+        assert_eq!(f.asked_of(b, 0), None, "only the actor's viewer");
+        assert_eq!(f.asked_of(a, got.seq), None, "once");
+        f.view(a, true, 120, 40, t0);
+        assert!(f.hand_to_actor());
+        assert_eq!(f.asked_of(a, got.seq).map(|n| (n.cols, n.rows)), Some((120, 40)));
     }
 
     #[test]

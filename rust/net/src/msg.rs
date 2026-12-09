@@ -215,6 +215,18 @@ pub enum Op {
     AiUsageLink { provider: String, on: bool },
     /// Drop the device's AI usage records. A key-trusted device only.
     AiUsageClear,
+    /// What is open for the Host Agent terminal, the 4 classes there are, and the audit lines of the last 7 days
+    /// (exec-permission spec §4.3, §4.9): `{"ok":true,"open":[..],"builtin":[..],"recent":[..],"why"?}`. A key-trusted
+    /// device only: the lines have what was run, word for word.
+    Trust,
+    /// Open or close a kind for the Host Agent terminal: only a person does that, so a key-trusted device only. `text`:
+    /// a literal kind's own line.
+    SetTrust {
+        kind: String,
+        open: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
     SetComponent {
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -417,6 +429,15 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<Op>(json!({"op":"set_component","id":"ai_usage","config":{"a":1},"rev":3})).unwrap(),
             Op::SetComponent { id: "ai_usage".into(), on: None, config: Some(json!({"a":1})), rev: Some(3) }
+        );
+    }
+
+    #[test]
+    fn trust_ops_have_their_json_shape() {
+        assert_eq!(serde_json::to_value(Op::Trust).unwrap(), json!({"op":"trust"}));
+        assert_eq!(
+            serde_json::to_value(Op::SetTrust { kind: "read-only".into(), open: true, text: None }).unwrap(),
+            json!({"op":"set_trust","kind":"read-only","open":true})
         );
     }
 

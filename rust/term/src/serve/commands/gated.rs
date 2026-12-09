@@ -1,0 +1,546 @@
+//! The gates on what a command line has a terminal do (exec-permission spec §4.4–§4.8): a command sent into a shell,
+//! an answer to a program's permission question, a terminal opened to run something. What is open (`trust.json`, for
+//! the Host Agent terminal only) goes through; anything else waits on a card for a person, who answers it in the app or
+//! on the phone. Every time goes into the audit record.
+
+use super::*;
+use crate::gate::{kind::literal, Decision, Verdict};
+use crate::pty::reply::{ALLOW_ONCE as OPENCODE_ALLOW, REJECT as OPENCODE_REJECT};
+use crate::serve::gate::{self, now, Card, Outcome};
+use rapp_net::audit::{self, Line, Term};
+use std::path::Path;
+
+/// What a terminal is like for a send (§4.4's table).
+#[derive(Debug, PartialEq)]
+enum Ahead {
+    /// To a program that reports its state: a sentence for an agent.
+    Pass,
+    /// A command for the shell at its empty prompt.
+    Command,
+    /// Something rapp cannot tell what it will become: literal.
+    Literal,
+    /// Something is on the prompt already.
+    Typed,
+}
+
+/// Shells: a terminal's own one in front takes a line as a command.
+const SHELLS: [&str; 8] = ["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "csh"];
+
+/// Whether the terminal's own shell is in front: the program it started, and a shell (one started with a program of
+/// its own, `rapp-term run -- claude`, has that program there).
+fn shell_in_front(st: &Status) -> bool {
+    st.shell == Some(true)
+        && match st.fg.as_deref() {
+            Some(fg) => SHELLS.contains(&crate::gate::split::prog_name(fg).trim_start_matches('-')),
+            None => st.prompt().is_some(),
+        }
+}
+
+fn ahead(st: &Status, t: &Text) -> Ahead {
+    let shell = shell_in_front(st);
+    if shell && st.prompt() == Some(false) {
+        return Ahead::Typed;
+    }
+    // A program that reports its state, unless the shell is at its prompt again (a status left behind).
+    if st.ps.is_some() && !(shell && st.prompt() == Some(true)) {
+        return Ahead::Pass;
+    }
+    if !shell {
+        return Ahead::Literal;
+    }
+    match st.prompt() {
+        Some(false) => Ahead::Typed,
+        None => Ahead::Literal,
+        Some(true) if t.text.is_empty() && t.keys.len() == 1 && t.keys[0].eq_ignore_ascii_case("Ctrl-C") => Ahead::Pass,
+        Some(true) if t.keys.is_empty() && t.enter && !t.text.trim().is_empty() => Ahead::Command,
+        Some(true) => Ahead::Literal,
+    }
+}
+
+/// What `open` is the same as: its name, its directory and its command.
+pub(super) fn open_key(name: Option<&str>, cwd: &str, argv: &[String]) -> String {
+    serde_json::to_string(&json!([name, cwd, argv])).unwrap_or_default()
+}
+
+/// The answer to a command for what came of the card on `target`.
+fn told(c: &Card, o: &Outcome) -> Value {
+    let id = &c.target.id;
+    match o {
+        Outcome::Allowed => json!({ "ok": true, "term": id, "seq": c.st_seq, "name": c.target.name }),
+        Outcome::Denied(said) => json!({ "error": gate::code::DENIED, "why": "denied", "said": said, "term": id }),
+        Outcome::Void => json!({ "error": gate::code::DENIED, "why": "void", "term": id }),
+        Outcome::Expired => json!({ "error": gate::code::DENIED, "why": "expired", "term": id }),
+    }
+}
+
+/// The keys that allow, once, what `ps` asks (`verdict` is what it asks); none where that is not known (§11:
+/// measured in `docs/superpowers/measurements/2026-12-09-rapp-exec-permission-keys.md`).
+fn allow_keys(ps: &crate::pty::ps::Ps, verdict: &Verdict) -> Option<Vec<String>> {
+    let trust_dir = matches!(verdict, Verdict::Kinds(k) if k.len() == 1 && k[0] == "trust-dir");
+    match ps.app.as_deref() {
+        Some("claude-code") if trust_dir => Some(vec!["Down".into(), "Enter".into()]),
+        Some("claude-code") => Some(vec!["1".into()]),
+        Some("opencode") => Some(vec![OPENCODE_ALLOW.into()]),
+        // Only what was read off its screen (`pty::ask::codex`): its `1. Yes, proceed (y)`.
+        Some("codex") if ps.ask.is_some() => Some(vec!["y".into()]),
+        _ => None,
+    }
+}
+
+fn deny_keys(ps: &crate::pty::ps::Ps) -> Vec<String> {
+    match ps.app.as_deref() {
+        Some("opencode") => vec![OPENCODE_REJECT.into()],
+        _ => vec!["Esc".into()],
+    }
+}
+
+fn term_of(st: &Status) -> Term {
+    Term { id: pty_id(st), name: st.name.clone(), cwd: st.cwd.clone() }
+}
+
+/// Whether a `reply` at `seq` to `st` (as it was just before) answered its permission question: a person's answer,
+/// to audit.
+pub(crate) fn answers_permission(st: &Status, seq: Option<u64>) -> bool {
+    let (Some(ps), Some(at)) = (st.ps.as_ref(), st.st()) else { return false };
+    at.state == "blocked" && ps.kind.as_deref() != Some("question") && seq.is_none_or(|s| s == at.seq || s == ps.seq)
+}
+
+impl Worker {
+    /// Who asks: the caller, whether it is on this device, its name, and whether it is this device's Host Agent terminal.
+    async fn asker(&self, who: Option<Asker<'_>>) -> (Option<Caller>, bool, String, bool) {
+        let Some(Asker { caller, far }) = who else { return (None, false, "一个不在 rapp 终端里的程序".into(), false) };
+        if let Some(far) = far {
+            return (Some(caller.clone()), false, far.name.clone(), false);
+        }
+        let live = self.pty_statuses().await;
+        let name = live.iter().find(|s| pty_id(s) == caller.term).map_or_else(|| caller.term.clone(), |s| s.name.clone());
+        let host = self.host_id().as_deref() == Some(caller.term.as_str());
+        (Some(caller.clone()), true, name, host)
+    }
+
+    fn host_id(&self) -> Option<String> {
+        self.host.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Gate one (§4.4): Ok when `t` may go to `st` as it would have; else the answer, once a person said or `hold` ran out.
+    pub(super) async fn gate_send(
+        &self,
+        who: Option<Asker<'_>>,
+        _here: &str,
+        st: &Status,
+        t: &Text,
+        gone: Pin<&mut impl Future<Output = ()>>,
+    ) -> Result<(), Value> {
+        if !self.opts.gates {
+            return Ok(());
+        }
+        let target = pty_id(st);
+        let caller = who.map(|w| w.caller.clone());
+        // The same command again: it waits on its card, whatever the terminal is like by now.
+        if let Some(card) = self.gate.same(caller.as_ref(), Some(&target), Some(&t.text), None) {
+            return Err(self.wait_card(&card.target.id, t.hold, gone).await);
+        }
+        let what = ahead(st, t);
+        if what == Ahead::Pass {
+            return Ok(());
+        }
+        if what == Ahead::Typed {
+            return Err(refused(code::TYPED, st));
+        }
+        let (caller, here, caller_name, host) = self.asker(who).await;
+        let text = if t.keys.is_empty() { t.text.clone() } else { format!("{} {}", t.text, t.keys.join(" ")).trim().to_string() };
+        let step = self.gate.step.lock().await;
+        if self.gate.waiting(&target).is_some() {
+            return Err(refused(code::ASKING, st));
+        }
+        let cwd = st.cwd.clone().unwrap_or_default();
+        let verdict = match what {
+            Ahead::Command => self.gate.verdict_line(&t.text, Path::new(&cwd)),
+            _ => literal(&text),
+        };
+        if self.gate.decide(&verdict, host) == Decision::Open {
+            drop(step);
+            self.audit_open(audit::via::SEND, &caller, &caller_name, st, &verdict, &text, t.note.as_deref());
+            return Ok(());
+        }
+        let card = Card {
+            seq: st.st().map_or(0, |s| s.seq) + 1,
+            target: term_of(st),
+            caller,
+            caller_here: here,
+            caller_name,
+            text: t.text.clone(),
+            enter: t.enter,
+            keys: t.keys.clone(),
+            verdict,
+            note: t.note.as_ref().map(|n| n.chars().take(gate::NOTE_MAX).collect()),
+            st_seq: st.st().map(|s| s.seq),
+            input: st.input,
+            since: now(),
+            open: None,
+            result: None,
+            told: false,
+        };
+        self.gate.put(card);
+        drop(step);
+        self.rescan.send_modify(|g| *g += 1);
+        Err(self.wait_card(&target, t.hold, gone).await)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn audit_open(&self, via: &str, caller: &Option<Caller>, caller_name: &str, st: &Status, v: &Verdict, text: &str, note: Option<&str>) {
+        let kind = match v {
+            Verdict::Kinds(k) => k.clone(),
+            Verdict::Literal { key, .. } => vec![key.clone()],
+            Verdict::Never(_) => vec![],
+        };
+        self.gate.audit(&Line {
+            ts: audit::now_ms(),
+            via: via.into(),
+            who: audit::who::TERM.into(),
+            caller: caller.as_ref().map(|c| Term { id: c.term.clone(), name: caller_name.into(), cwd: None }),
+            target: Some(term_of(st)),
+            kind,
+            text: Some(text.into()),
+            whole: Some(true),
+            note: note.map(String::from),
+            decision: audit::decision::OPEN.into(),
+            ..Default::default()
+        });
+    }
+
+    /// Waits for the card on `target` up to `hold` seconds: what came of it, told once, or `waiting`.
+    async fn wait_card(&self, target: &str, hold: Option<u64>, mut gone: Pin<&mut impl Future<Output = ()>>) -> Value {
+        let hold = Duration::from_secs(hold.unwrap_or(gate::HOLD).min(gate::HOLD_MAX));
+        let end = tokio::time::Instant::now() + hold;
+        loop {
+            let decided = self.gate.decided.notified();
+            match self.gate.card(target) {
+                Some(c) => {
+                    if let Some((o, _)) = &c.result {
+                        self.gate.told(target);
+                        return told(&c, o);
+                    }
+                }
+                None => return json!({ "error": gate::code::DENIED, "why": "void", "term": target }),
+            }
+            let (live, partial) = self.pty_scan().await;
+            self.sweep_cards(&live, partial).await;
+            if self.gate.card(target).is_some_and(|c| c.result.is_some()) {
+                continue;
+            }
+            tokio::select! {
+                biased;
+                _ = &mut gone => return json!({ "error": REPLY_ASKER_GONE }),
+                _ = decided => {}
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                _ = tokio::time::sleep_until(end) => {
+                    return json!({ "error": gate::code::WAITING, "term": target });
+                }
+            }
+        }
+    }
+
+    /// Voids and expires what must be, audits it, and ends a terminal that was opened for a card that came to nothing.
+    pub(crate) async fn sweep_cards(&self, live: &[Status], partial: bool) {
+        for (card, outcome) in self.gate.sweep(live, partial, pty_id) {
+            self.settled(&card, &outcome, None).await;
+        }
+    }
+
+    /// What follows a card's result: its audit line, and the end of the terminal it opened when that came to nothing.
+    /// `by`: the device of the person who answered it, if one did.
+    async fn settled(&self, card: &Card, outcome: &Outcome, by: Option<String>) {
+        let via = if card.open.is_some() { audit::via::OPEN } else { audit::via::SEND };
+        self.gate.audit(&card.line(via, outcome, by));
+        if card.open.is_some() && *outcome != Outcome::Allowed {
+            if let Ok(st) = self.resolve(&card.target.id).await {
+                self.end_new(&st).await;
+            }
+        }
+        self.rescan.send_modify(|g| *g += 1);
+    }
+
+    /// A person's answer to the card on `term`, through `reply` (§4.7): `ALLOW` sends what waits if the terminal is as it
+    /// was; `DENY` sends nothing, with `said` for the one who asked. Anything else is refused, and nothing is sent.
+    pub(crate) async fn answer_card(&self, term: &str, seq: Option<u64>, keys: &[String], said: Option<&str>, by: Option<String>) -> Value {
+        let Some(card) = self.gate.waiting(term) else { return json!({ "error": code::CHANGED }) };
+        if seq.is_some_and(|s| s != card.seq) {
+            return json!({ "error": code::CHANGED });
+        }
+        let outcome = match keys {
+            [k] if k == gate::ALLOW => {
+                let now_st = self.resolve(term).await.ok();
+                let same = now_st.as_ref().is_some_and(|s| s.st().map(|x| x.seq) == card.st_seq && s.input == card.input);
+                match (now_st, same) {
+                    (Some(st), true) => {
+                        let what = json!({ "text": card.text, "enter": card.enter, "keys": card.keys, "seq": card.st_seq });
+                        match self.reach(&st) {
+                            Ok((path, token)) => match local::say(&path, &token, &what).await {
+                                Ok(_) => Outcome::Allowed,
+                                Err(_) => Outcome::Void,
+                            },
+                            Err(_) => Outcome::Void,
+                        }
+                    }
+                    _ => Outcome::Void,
+                }
+            }
+            [k] if k == gate::DENY => Outcome::Denied(said.filter(|s| !s.trim().is_empty()).map(|s| s.chars().take(gate::NOTE_MAX).collect())),
+            _ => return json!({ "error": code::ASKING }),
+        };
+        let Some(card) = self.gate.settle(term, outcome.clone()) else { return json!({ "error": code::CHANGED }) };
+        self.settled(&card, &outcome, by).await;
+        match outcome {
+            Outcome::Void => json!({ "error": code::CHANGED }),
+            _ => json!({ "ok": true }),
+        }
+    }
+
+    /// A note on a question, and nothing sent (§4.8): any terminal of this device may.
+    pub(super) async fn note_only(&self, who: Option<Asker<'_>>, _here: &str, term: &str, answer: Option<u64>, note: &str) -> Value {
+        let (Some(caller), true, name, _) = self.asker(who).await else { return json!({ "error": code::NO_CALLER }) };
+        let st = match self.resolve(term).await {
+            Ok(st) => st,
+            Err(e) => return e,
+        };
+        let id = pty_id(&st);
+        let seq = match self.gate.waiting(&id) {
+            Some(c) => c.seq,
+            None => match st.st() {
+                Some(s) if s.state == "blocked" && Some(s.seq) == answer => s.seq,
+                _ => return refused(code::CHANGED, &st),
+            },
+        };
+        let _ = caller;
+        self.gate.note(&id, seq, &name, note);
+        self.rescan.send_modify(|g| *g += 1);
+        json!({ "ok": true, "term": id, "seq": seq })
+    }
+
+    /// Gate two (§4.5): None when `t` goes on as before (a question's answer, or one to a state that is not this
+    /// question any more); else the answer.
+    pub(super) async fn answer_gated(&self, who: Option<Asker<'_>>, _here: &str, st: &Status, t: &Text) -> Option<Value> {
+        if !self.opts.gates {
+            return None;
+        }
+        let id = pty_id(st);
+        if self.gate.waiting(&id).is_some() {
+            return Some(refused(gate::code::ONLY_PERSON, st));
+        }
+        let now = st.st()?;
+        if now.state != "blocked" || t.answer != Some(now.seq) {
+            // `--allow-once`/`--deny` answer the question at `answer` and nothing else: one gone is not a text to send.
+            return (t.allow_once || t.deny).then(|| refused(code::CHANGED, st));
+        }
+        let ps = st.ps.clone()?;
+        let kind = ps.kind.as_deref().unwrap_or("permission");
+        if kind == "question" {
+            return (t.allow_once || t.deny).then(|| refused(code::NOT_A_KEY, st));
+        }
+        if kind == "auth" {
+            return Some(refused(gate::code::ONLY_PERSON, st));
+        }
+        let (caller, _, caller_name, host) = self.asker(who).await;
+        let cwd = st.cwd.clone().unwrap_or_default();
+        let verdict = self.gate.verdict_prompt(&ps, Path::new(&cwd));
+        let line = |decision: &str| {
+            let (kind, never) = match &verdict {
+                Verdict::Kinds(k) => (k.clone(), None),
+                Verdict::Literal { key, .. } => (vec![key.clone()], None),
+                Verdict::Never(n) => (vec![], Some(n.as_str().to_string())),
+            };
+            Line {
+                ts: audit::now_ms(),
+                via: audit::via::ANSWER.into(),
+                who: audit::who::TERM.into(),
+                caller: caller.as_ref().map(|c| Term { id: c.term.clone(), name: caller_name.clone(), cwd: None }),
+                target: Some(term_of(st)),
+                kind,
+                never,
+                text: ps.ask.as_ref().map(|a| a.text.clone()).or(ps.msg.clone()),
+                whole: Some(ps.ask.as_ref().map_or(ps.msg.as_ref().is_some_and(|m| m.chars().count() < crate::pty::ps::MSG_CHARS), |a| a.whole)),
+                note: t.note.clone(),
+                decision: decision.into(),
+                ..Default::default()
+            }
+        };
+        let keys = if t.deny {
+            deny_keys(&ps)
+        } else if t.allow_once {
+            let ok = host && self.gate.decide(&verdict, host) == Decision::Open;
+            match allow_keys(&ps, &verdict).filter(|_| ok) {
+                Some(k) => k,
+                None => {
+                    self.gate.audit(&line(audit::decision::REFUSED));
+                    return Some(refused(gate::code::ONLY_PERSON, st));
+                }
+            }
+        } else {
+            // A key or a text: rapp cannot tell "this once" from "from now on".
+            self.gate.audit(&line(audit::decision::REFUSED));
+            return Some(refused(gate::code::ONLY_PERSON, st));
+        };
+        let k = Text { text: String::new(), enter: false, keys, answer: t.answer, seq: None, hold: None, note: None, allow_once: false, deny: false };
+        let v = match self.say_to(st, &k).await {
+            Ok(seq) => json!({ "ok": true, "term": id, "seq": seq }),
+            Err(e) => return Some(refused(&e, st)),
+        };
+        self.gate.audit(&line(if t.deny { audit::decision::DENIED } else { audit::decision::ALLOWED_ONCE }));
+        Some(v)
+    }
+
+    /// A person answered `st`'s permission question in the app or on the phone: which choice is not known.
+    pub(crate) fn audit_person_answer(&self, st: &Status, by: Option<String>) {
+        let Some(ps) = &st.ps else { return };
+        let cwd = st.cwd.clone().unwrap_or_default();
+        let (kind, never) = match self.gate.verdict_prompt(ps, Path::new(&cwd)) {
+            Verdict::Kinds(k) => (k, None),
+            Verdict::Literal { key, .. } => (vec![key], None),
+            Verdict::Never(n) => (vec![], Some(n.as_str().to_string())),
+        };
+        self.gate.audit(&Line {
+            ts: audit::now_ms(),
+            via: audit::via::ANSWER.into(),
+            who: audit::who::PERSON.into(),
+            device: by,
+            target: Some(term_of(st)),
+            kind,
+            never,
+            text: ps.ask.as_ref().map(|a| a.text.clone()).or(ps.msg.clone()),
+            decision: audit::decision::ANSWERED.into(),
+            ..Default::default()
+        });
+    }
+
+    /// Gate three (§4.6): the new terminal `st` was opened to run `line`. None when it may run it (the caller goes on to
+    /// type it); else the answer, once the card on the new terminal has one or `hold` ran out.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn open_gated(
+        &self,
+        who: Option<Asker<'_>>,
+        st: &Status,
+        line: &str,
+        cwd: &str,
+        key: &str,
+        hold: Option<u64>,
+        mut gone: Pin<&mut impl Future<Output = ()>>,
+    ) -> Option<Value> {
+        if !self.opts.gates {
+            return None;
+        }
+        let (caller, here, caller_name, host) = self.asker(who).await;
+        let verdict = self.gate.verdict_line(line, Path::new(cwd));
+        if self.gate.decide(&verdict, host) == Decision::Open {
+            self.audit_open(audit::via::OPEN, &caller, &caller_name, st, &verdict, line, None);
+            return None;
+        }
+        // At its first prompt, so that what it is asked to run is all that will be typed there.
+        let at = match self.at_prompt(st, gone.as_mut()).await {
+            Ok(at) => at,
+            Err(e) if e == code::UNSURE => return Some(refused(&e, st)),
+            Err(e) => {
+                let ended = self.end_new(st).await;
+                return Some(refused(if ended { &e } else { code::LEFT_OPEN }, st));
+            }
+        };
+        let card = Card {
+            seq: at.st().map_or(0, |s| s.seq) + 1,
+            target: Term { id: pty_id(&at), name: at.name.clone(), cwd: at.cwd.clone().or(Some(cwd.into())) },
+            caller,
+            caller_here: here,
+            caller_name,
+            text: line.into(),
+            enter: true,
+            keys: vec![],
+            verdict,
+            note: None,
+            st_seq: at.st().map(|s| s.seq),
+            input: at.input,
+            since: now(),
+            open: Some(key.into()),
+            result: None,
+            told: false,
+        };
+        let id = card.target.id.clone();
+        self.gate.put(card);
+        self.rescan.send_modify(|g| *g += 1);
+        Some(self.open_result(&id, hold, gone).await)
+    }
+
+    /// What came of the card on the terminal an `open` opened, as `open` answers it.
+    pub(super) async fn open_result(&self, target: &str, hold: Option<u64>, gone: Pin<&mut impl Future<Output = ()>>) -> Value {
+        let mut v = self.wait_card(target, hold, gone).await;
+        if v["ok"] == true {
+            if let Some(o) = v.as_object_mut() {
+                o.remove("seq");
+            }
+        }
+        v
+    }
+
+    /// The new terminal `st` once its shell is at its first prompt.
+    async fn at_prompt(&self, st: &Status, mut gone: Pin<&mut impl Future<Output = ()>>) -> Result<Status, String> {
+        let (path, token) = self.reach(st)?;
+        let end = tokio::time::Instant::now() + self.opts.prompt_wait;
+        loop {
+            let now = tokio::select! {
+                biased;
+                _ = &mut gone => return Err(ASKER_GONE.into()),
+                now = local::status(&path, &token) => now,
+            };
+            match now {
+                Ok(s) if s.prompt() == Some(true) => return Ok(s),
+                Err(Probe::Gone) => return Err(code::GONE.into()),
+                _ => {}
+            }
+            if tokio::time::Instant::now() >= end {
+                return Err(code::NO_PROMPT.into());
+            }
+            tokio::time::sleep(PROMPT_EVERY).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn st(shell: Option<bool>, prompt: Option<bool>, ps: bool) -> Status {
+        let mut v = json!({"v": 3, "name": "t", "command": "zsh", "cols": 80, "rows": 24, "activity": 0, "viewers": 0, "pid": 1});
+        if let Some(s) = shell {
+            v["shell"] = json!(s);
+        }
+        v["fg"] = json!(if shell == Some(true) { "zsh" } else { "vim" });
+        if ps {
+            v["ps"] = json!({"state": "idle", "seq": 1});
+        }
+        let mut s: Status = serde_json::from_value(v).unwrap();
+        s.prompt = prompt;
+        s
+    }
+
+    fn text(t: &str, enter: bool, keys: &[&str]) -> Text {
+        Text { text: t.into(), enter, keys: keys.iter().map(|k| k.to_string()).collect(), answer: None, seq: None, hold: None, note: None, allow_once: false, deny: false }
+    }
+
+    #[test]
+    fn what_is_ahead_row_by_row() {
+        let cmd = text("ls", true, &[]);
+        assert_eq!(ahead(&st(Some(false), None, true), &cmd), Ahead::Pass, "a program that reports");
+        assert_eq!(ahead(&st(Some(false), None, false), &cmd), Ahead::Literal, "a program that does not");
+        assert_eq!(ahead(&st(Some(true), Some(true), false), &cmd), Ahead::Command);
+        assert_eq!(ahead(&st(Some(true), Some(true), true), &cmd), Ahead::Command, "a status left behind counts for nothing");
+        assert_eq!(ahead(&st(Some(true), Some(true), false), &text("", false, &["Ctrl-C"])), Ahead::Pass);
+        assert_eq!(ahead(&st(Some(true), Some(true), false), &text("ls", false, &[])), Ahead::Literal, "no Enter");
+        assert_eq!(ahead(&st(Some(true), Some(true), false), &text("ls", true, &["Tab"])), Ahead::Literal);
+        assert_eq!(ahead(&st(Some(true), Some(false), false), &cmd), Ahead::Typed);
+        assert_eq!(ahead(&st(Some(true), None, false), &cmd), Ahead::Literal, "no hook");
+        // `rapp-term run -- claude`: the program it started is in front, and is no shell.
+        let mut run = st(Some(true), None, true);
+        run.fg = Some("claude".into());
+        assert_eq!(ahead(&run, &cmd), Ahead::Pass);
+        run.ps = None;
+        assert_eq!(ahead(&run, &cmd), Ahead::Literal);
+    }
+}

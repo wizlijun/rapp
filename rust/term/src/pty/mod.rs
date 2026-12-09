@@ -5,6 +5,7 @@ pub mod consent;
 pub mod console;
 pub mod fg;
 pub mod fit;
+pub mod ghostty_size;
 pub mod grid;
 pub mod hist;
 pub mod holder;
@@ -355,8 +356,13 @@ impl Shared {
     }
 
     /// What OpenCode's box on the screen asks.
-    pub fn asks(&self) -> Option<ask::Seen> {
-        self.on_screen(|s| ask::opencode(&s.lines, s.cols)).flatten()
+    pub fn asks(&self, app: Option<&str>) -> Option<ask::Seen> {
+        self.on_screen(|s| match app {
+            Some("opencode") => ask::opencode(&s.lines, s.cols),
+            Some("codex") => ask::codex(&s.lines, s.cols),
+            _ => None,
+        })
+        .flatten()
     }
 
     /// `f` of the screen; none while a redraw is under way. `emu` is locked after `ps` and `shell`.

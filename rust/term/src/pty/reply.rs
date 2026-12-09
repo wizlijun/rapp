@@ -122,7 +122,7 @@ fn push(shared: &Shared, ps: &super::ps::Ps, button: Button) -> Option<(Vec<Stri
     if let Button::Refuse = button {
         return Some((vec!["Esc".into()], Some(What::Refuse)));
     }
-    let (now, shown) = (shared.asks()?, ps.ask.as_ref()?);
+    let (now, shown) = (shared.asks(ps.app.as_deref())?, ps.ask.as_ref()?);
     let (mut ask, focus) = (now.ask, now.focus?);
     if ask.is_scope() {
         // What the snapshot knows beyond the screen: the command, and whether that was shown whole.
@@ -189,7 +189,7 @@ pub fn finish(shared: &Shared) {
         && match &step.what {
             What::Refuse => shared.on_screen(|s| ask::confirms_rejection(&s.lines)) == Some(true),
             What::Press { seq, ask, to } => {
-                let seen = shared.asks();
+                let seen = shared.asks(ps.as_ref().and_then(|p| p.app.as_deref()));
                 over = ps.as_ref().is_none_or(|p| p.seq != *seq) || seen.as_ref().is_some_and(|s| s.ask != *ask);
                 !over && seen.is_some_and(|s| s.focus == Some(*to))
             }

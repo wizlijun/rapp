@@ -1153,6 +1153,14 @@ fn tick_sync(shared: &Shared, tick: impl FnOnce(&mut Emu)) {
 /// A resize a viewer asked for, while the program's output is quiet. Never waits for the window: the output pump
 /// may be in a slow write to it, and this runs on the main loop; the next tick tries again.
 fn resize_window<W: Write>(window: &Mutex<Window<W>>, shared: &Shared) {
+    if ignores_resize(shared) {
+        let handed = shared.fit.lock().unwrap_or_else(|e| e.into_inner()).hand_to_actor();
+        if handed {
+            // Wakes the viewers: the actor's sends the size on to its service.
+            shared.rev.send_modify(|r| *r += 1);
+        }
+        return;
+    }
     // Accepted risk: the ~12-byte write below can still block if the host terminal stops reading; rare, so not
     // worth a thread of its own.
     let mut w = match window.try_lock() {
@@ -1162,6 +1170,12 @@ fn resize_window<W: Write>(window: &Mutex<Window<W>>, shared: &Shared) {
     };
     // A window that is gone fails quietly, as its output does.
     let _ = w.resize_if_idle(&shared.fit);
+}
+
+/// Whether the window ignores `ESC[8;r;ct`: Ghostty on macOS does, so its size goes to the console's service, which
+/// resizes it through accessibility.
+fn ignores_resize(shared: &Shared) -> bool {
+    cfg!(target_os = "macos") && shared.term_program.as_deref() == Some("ghostty")
 }
 
 /// Writes the window's title if it is due. Never waits for the window, like `resize_window`.
@@ -1317,7 +1331,9 @@ pub(super) fn pump_output<W: Write>(
         {
             let mut w = window.lock().unwrap_or_else(|e| e.into_inner());
             let _ = w.output(&b[..n]);
-            let _ = w.resize_if_idle(&shared.fit);
+            if !ignores_resize(shared) {
+                let _ = w.resize_if_idle(&shared.fit);
+            }
             // A new title from the program shows at once, not at the next tick, with the program in front now.
             if w.title_fresh() {
                 fresh_fg(shared);
@@ -1331,10 +1347,10 @@ pub(super) fn pump_output<W: Write>(
         if let Some(tap) = shared.tap.get() {
             runs.iter().for_each(|(c, before)| if *before { tap.cmd_before(c) } else { tap.cmd(c) });
         }
-        let reads = shared.ps.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|p| p.reads_screen());
-        if reads {
+        let reads = shared.ps.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|p| p.reads_screen()).and_then(|p| p.app.clone());
+        if let Some(app) = reads {
             // The screen first, with neither lock held. If the main loop dropped the question since, `saw` takes nothing.
-            let seen = shared.asks();
+            let seen = shared.asks(Some(&app));
             if seen.is_some() || shared.on_screen(|s| super::ask::unread(&s.lines)) == Some(true) {
                 let mut ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
                 let mut tracker = shared.tracker.lock().unwrap_or_else(|e| e.into_inner());

@@ -1039,6 +1039,41 @@ void main() {
       expect(r.map((x) => (x.fg, x.shell)), [('vim', false), ('zsh', true), (null, null), (null, null), (null, true)]);
     });
 
+    test('a term row reads host_agent; an old row has none', () async {
+      t.emit({
+        'event': 'terms', 'id': 'P', 'path': 'lan', 'hosts': [],
+        'terms': [
+          {'id': 'term:pty:a', 'name': 'a', 'host_agent': true},
+          {'id': 'term:pty:b', 'name': 'b'},
+          {'id': 'term:pty:c', 'name': 'c', 'host_agent': 'yes'},
+        ],
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(hub.termLists['P']!.terms.map((x) => x.hostAgent), [true, false, false]);
+    });
+
+    test('a term row reads a card of rapp and the notes; an old row has none', () async {
+      t.emit({
+        'event': 'terms', 'id': 'P', 'path': 'lan', 'hosts': [],
+        'terms': [
+          {
+            'id': 'term:pty:a', 'name': 'a',
+            'card': {'by': 'host', 'cwd': '/w', 'kinds': ['ls'], 'never': 'delete', 'never_label': '追不回的删改', 'note': '看一眼'},
+            'notes': [{'by': 'boss', 'text': '可以'}, {'by': 1}],
+          },
+          {'id': 'term:pty:b', 'name': 'b', 'card': {'cwd': '/w'}},
+        ],
+      });
+      await Future<void>.delayed(Duration.zero);
+      final r = hub.termLists['P']!.terms;
+      final c = r[0].card!;
+      expect((c.by, c.cwd, c.never, c.neverLabel, c.note), ('host', '/w', 'delete', '追不回的删改', '看一眼'));
+      expect(c.kinds, ['ls']);
+      expect(r[0].notes.map((n) => '${n.by}:${n.text}'), ['boss:可以']);
+      expect(r[1].card, isNull);
+      expect(r[1].notes, isEmpty);
+    });
+
     test('openTerm with from sends it', () async {
       final f = hub.openTerm('d1', app: 'Terminal', from: 'term:pty:a');
       expect(t.sent.last, {'cmd': 'open_term', 'id': 'd1', 'app': 'Terminal', 'from': 'term:pty:a', 'req': anything});

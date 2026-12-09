@@ -95,11 +95,13 @@ check "no entitlements at all fail" bash -c '. scripts/lib/sign-check.sh; ! gran
 checks_signed_apple_events() {
     local code s v
     code=$(grep -v '^[[:space:]]*#' scripts/package-macos.sh)
-    s=$(printf '%s\n' "$code" | grep -n -- '--preserve-metadata=entitlements "$APP"' | head -1 | cut -d: -f1)
+    s=$(printf '%s\n' "$code" | grep -n -- '--entitlements gui/macos/Runner/Release.entitlements "$APP"' | head -1 | cut -d: -f1)
     v=$(printf '%s\n' "$code" | grep -n 'grants_apple_events "$(codesign -d --entitlements - --xml "$APP/Contents/MacOS/$bin"' | head -1 | cut -d: -f1)
     [ -n "$s" ] && [ -n "$v" ] && [ "$v" -gt "$s" ] && printf '%s\n' "$code" | grep -q '^for bin in rapp rapp-service rapp-term; do$'
 }
 check "package script checks apple events on the signed app" checks_signed_apple_events
+check "app signed without get-task-allow (notarization refuses it)" bash -c 'grep -q "grep -q get-task-allow" scripts/package-macos.sh && ! grep -v "^[[:space:]]*#" scripts/package-macos.sh | grep -q -- "--preserve-metadata=entitlements \"\$APP\""'
+check "Release.entitlements has no get-task-allow" bash -c '! grep -q get-task-allow gui/macos/Runner/Release.entitlements'
 check "app says why it controls Terminal" bash -c \
     'plutil -extract NSAppleEventsUsageDescription raw -o - gui/macos/Runner/Info.plist | grep -q 终端'
 check "postinstall waits for the old agent to leave" grep -q 'while launchctl print "gui/$USER_ID/$LABEL"' scripts/pkg/postinstall

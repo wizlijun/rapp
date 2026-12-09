@@ -37,6 +37,57 @@ void main() {
     expect(r.seq, 7);
     expect(r.target, const ReplyTarget('mac', 't1'));
   });
+  test('a card of rapp: its own keys, the lines of the card, a no that may say why', () {
+    const card = TermCard('host', cwd: '/w', kinds: ['rm'], never: 'delete', neverLabel: '追不回的删改', note: '清掉旧的');
+    final row = TermRow('d\nt', 'n', 'zsh', null, 1, 0, 100, false, false,
+        ps: const TermPs('blocked', app: 'rapp', kind: 'permission', msg: 'host 要在 n 里运行', seq: 9,
+            ask: TermAsk('command', 'rm -rf /tmp/x', whole: true, buttons: ['允许这一次', '拒绝'])),
+        reply: true,
+        card: card,
+        notes: const [TermNote('boss', '我看可以')]);
+    final r = replyOf(_item(HomeKind.waiting), row: row, deviceReply: true);
+    expect((r.kind, r.denySays, r.seq), (ReplyKind.approve, true, 9));
+    expect(r.allow, ['Rapp-Allow-Once']);
+    expect(r.deny, ['Rapp-Deny']);
+    expect((r.plain, r.quote, r.quoteAll), ('host 要在 n 里运行', 'rm -rf /tmp/x', true));
+    expect(r.risk?.why, '追不回的删改');
+    expect(r.note, '目录：/w\n永远要问：追不回的删改\nhost 说：清掉旧的\nboss 的意见：我看可以');
+  });
+
+  test('a note on a program\'s own question shows under it', () {
+    final row = TermRow('d\nt', 'n', 'zsh', null, 1, 0, 100, false, false,
+        ps: const TermPs('blocked', app: 'claude-code', kind: 'permission', msg: 'approve Bash: cargo test', seq: 7),
+        reply: true,
+        notes: const [TermNote('host', '跑测试，可以')]);
+    final r = replyOf(_item(HomeKind.waiting), row: row, deviceReply: true);
+    expect(r.allow, ['1']);
+    expect(r.note, 'host 的意见：跑测试，可以');
+  });
+
+  test('Claude Code asking to trust the folder gets 允许 and 拒绝', () {
+    final row = TermRow('d\nt', 'n', 'claude', null, 1, 0, 100, false, false,
+        ps: const TermPs('blocked', app: 'claude-code', kind: 'permission', msg: 'trust this folder', seq: 1), reply: true);
+    final r = replyOf(_item(HomeKind.waiting), row: row, deviceReply: true);
+    expect(r.kind, ReplyKind.approve);
+    expect(r.allow, ['Down', 'Enter']);
+    expect(r.deny, ['Esc']);
+    expect((r.quote, r.seq), (null, 1));
+    expect(r.note, '拒绝的话 Claude Code 会退出');
+  });
+
+  test('Codex: a command read off its screen gets 允许 (y) and 拒绝 (Esc)', () {
+    TermRow cx(TermAsk? ask) => TermRow('d\nt', 'n', 'codex', null, 1, 0, 100, false, false,
+        ps: TermPs('blocked', app: 'codex', kind: 'permission', seq: 3, ask: ask), reply: true);
+    final r = replyOf(_item(HomeKind.waiting), row: cx(const TermAsk('command', 'touch a.txt', whole: true)), deviceReply: true);
+    expect((r.kind, r.quote, r.seq, r.note), (ReplyKind.approve, 'touch a.txt', 3, null));
+    expect(r.allow, ['y']);
+    expect(r.deny, ['Esc']);
+    final cut = replyOf(_item(HomeKind.waiting), row: cx(const TermAsk('command', 'cargo test\n--all')), deviceReply: true);
+    expect((cut.allow, cut.note), (null, '命令可能没显示全，进去看过再答'));
+    expect(cut.deny, ['Esc']);
+    expect(replyOf(_item(HomeKind.waiting), row: cx(null), deviceReply: true).kind, ReplyKind.none);
+  });
+
   test('git push is risky', () {
     final r = _w('claude-code', 'approve Bash: git push origin main', kind: 'permission');
     expect(r.risk?.word, '撤不回');

@@ -8,8 +8,8 @@ import 'package:rapp/ui/local_terms.dart';
 
 import 'helpers.dart';
 
-TermRow _row(String key, {int attached = 0, String? name, TermBy? by}) =>
-    TermRow('term:pty:$key', name ?? key, 'zsh', null, 1, attached, 1, false, false, by: by);
+TermRow _row(String key, {int attached = 0, String? name, TermBy? by, bool hostAgent = false}) =>
+    TermRow('term:pty:$key', name ?? key, 'zsh', null, 1, attached, 1, false, false, by: by, hostAgent: hostAgent);
 
 void main() {
   Future<void> show(WidgetTester tester, List<TermRow> rows,
@@ -28,6 +28,34 @@ void main() {
     expect(find.text('claude · rapp'), findsOneWidget);
     expect(find.text('活动 · 2 个在看'), findsOneWidget);
     expect(find.textContaining('个在看'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the Host Agent terminal has the Host mark, the others none', (tester) async {
+    await show(tester, [_row('a', name: 'taichi', hostAgent: true), _row('b', name: 'zsh')], onNew: () {});
+    expect(find.descendant(of: find.byKey(const Key('local-term-term:pty:a')), matching: find.text('Host')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('local-term-term:pty:b')), matching: find.text('Host')), findsNothing);
+    expect(find.text('taichi'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a card of rapp shows what is asked, and its buttons answer it', (tester) async {
+    final answered = <String>[];
+    final row = TermRow('term:pty:a', 'sh', 'zsh', null, 1, 0, 1, false, true,
+        ps: const TermPs('blocked', app: 'rapp', kind: 'permission', msg: 'host 要在 sh 里运行', seq: 4,
+            ask: TermAsk('command', 'touch x', whole: true)),
+        card: const TermCard('host', cwd: '/w', kinds: ['touch']));
+    await tester.pumpWidget(wrap(Align(
+      alignment: Alignment.topLeft,
+      child: SizedBox(
+          width: 320,
+          child: LocalTerms(rows: [row], onNew: () {}, onFront: null, onAnswer: (r, keys) => answered.add('${r.id} ${keys.join()}'))),
+    )));
+    expect(find.text('touch x'), findsOneWidget);
+    expect(find.text('种类：touch'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('rapp-allow-term:pty:a')));
+    await tester.tap(find.byKey(const Key('rapp-deny-term:pty:a')));
+    expect(answered, ['term:pty:a Rapp-Allow-Once', 'term:pty:a Rapp-Deny']);
     expect(tester.takeException(), isNull);
   });
 

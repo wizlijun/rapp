@@ -67,20 +67,21 @@ pub fn ghostty_verdict(answer: i32) -> Open {
     }
 }
 
-/// [`Open`] now: starts Ghostty in the background when it is not running (macOS can only answer for a running
-/// app), and puts up its prompt when macOS would ask. Off macOS [`Open::Go`].
-pub fn ghostty_open() -> Open {
+/// [`Open`] now for the app `bundle` (Ghostty, iTerm): starts it in the background when it is not running (macOS can
+/// only answer for a running app), and puts up its prompt when macOS would ask. Off macOS [`Open::Go`].
+pub fn app_open(bundle: &'static str) -> Open {
     #[cfg(target_os = "macos")]
     {
-        mac::app_open(super::launch::GHOSTTY_BUNDLE)
+        mac::app_open(bundle)
     }
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = bundle;
         Open::Go
     }
 }
 
-/// [`ghostty_open`] for Terminal: only Terminal is asked about (the background script talks to nothing else).
+/// [`app_open`] for Terminal: only Terminal is asked about (the background script talks to nothing else).
 pub fn terminal_open() -> Open {
     #[cfg(target_os = "macos")]
     {
@@ -102,7 +103,7 @@ pub fn all_allowed(app: i32, events: Option<i32>) -> bool {
 pub fn allowed(app: &str) -> bool {
     #[cfg(target_os = "macos")]
     {
-        mac::allowed(app == super::launch::GHOSTTY)
+        mac::allowed(super::launch::bundle_of(app))
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -279,9 +280,9 @@ mod mac {
         }
     }
 
-    pub fn allowed(ghostty: bool) -> bool {
-        if ghostty {
-            return all_allowed(determine(super::super::launch::GHOSTTY_BUNDLE, false), None);
+    pub fn allowed(bundle: Option<&'static str>) -> bool {
+        if let Some(b) = bundle {
+            return all_allowed(determine(b, false), None);
         }
         all_allowed(determine(TERMINAL, false), Some(determine(SYSTEM_EVENTS, false)))
     }

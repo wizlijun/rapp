@@ -1,5 +1,7 @@
 # Host 组件：开机上岗、按时巡检、卡住提醒
 
+> 2026-12-09 起，`2026-12-09-rapp-host-agent-terminal-design.md` 改了本文 3 处：定时送的话由用户写（`say` 取代 `patrol_minutes`，rapp 不带默认的话）；去掉停在确认框的提醒（`blocked_minutes`），只留「定时送话停了」那一种，`key` 改成 `host-say-stuck`；Host 终端在列表里有标记。写到这 3 处的地方以新规格为准。
+
 来源：RAPP-261207-03、RAPP-261207-04。方案见任务单（sotvault `project/rapp/2026-12-07-claude-rapp-host-support-one-shot-tasklist.md` 第 1、4 节）；用户让执行任务单就是批准。标【任务单】的是任务单里定的，用户没有逐条确认；标【实现时定】的是执行的会话定的。
 
 ## 决定
@@ -98,7 +100,7 @@ holder 在收到 shell 钩子自己的提示符标记（`OSC 133;A;rapp=1`，钩
 
 ## 动作怎么做
 
-- `Open`：`rapp-term serve` 新请求 `open_named {name, cwd}`，复用恢复终端时的那条路（第一个可用的终端 app，开成标签页，默认 shell，登录 shell），多带 `run --name`。和 `Saved` 一样只给本机服务用，不从别的设备转发。在“一次只开一个”的锁里再看一次，名字已经有了就不开。它不带启动命令：命令不写进启动文件，开好以后由 `Type` 送。开成功后 2 秒、5 秒、10 秒各多判断一次，不等 30 秒。《终端命令》（`2026-12-07-rapp-term-commands-design.md`）第 3 段起，改用 `rapp term open` 的那份实现。
+- `Open`：`rapp-term serve` 新请求 `open_named {name, cwd}`，和 `rapp term open` 用同一份开窗口的实现（第一个可用的终端 app，默认 shell，登录 shell，不把终端 app 带到前台：Ghostty 开成标签页，Terminal 只能开成单独的窗口），多带 `run --name`。和 `Saved` 一样只给本机服务用，不从别的设备转发。在“一次只开一个”的锁里再看一次，名字已经有了就不开。它不带启动命令：命令不写进启动文件，开好以后由 `Type` 送。开成功后 2 秒、5 秒、10 秒各多判断一次，不等 30 秒。（《终端命令》`2026-12-07-rapp-term-commands-design.md` 第 3 段改的，以前会跳到前台。）
 - `Type`：`cd <dir> && <start>` 加回车，每个词用单引号包好。加 `cd` 是因为终端可能早就换了目录。
 - `Push`：“巡检”加回车，带 `seq`。组件自己上一次送的“巡检”也算输入：对同一个 `seq` 因此被拒绝时，不说“有没发出去的字”。
 - 看终端：新请求 `named {name}`，回名字完全相同的终端和 `busy`（有 holder 没应答，或者应答的不是状态）。也只给本机用。

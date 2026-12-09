@@ -1,8 +1,10 @@
 //! Host as a component: looks at the terminals every `HostOpts::tick` and does what `plan` decides. What it sends to a
 //! terminal, the start command and the directory never go to the log; of each action only how it ended does.
 
-use super::plan::{self, About, Action, HostCfg, Mem, TermRow, Waits};
-use crate::components::{Component, Ctx, Run, RunAs, Spec};
+use super::check::{self, Check};
+use super::plan::{self, Action, HostCfg, Mem, TermRow, Waits};
+use super::upgrade;
+use crate::components::{Component, Ctx, Run, RunAs, Spec, Upgrade};
 use crate::state::State;
 use crate::term;
 use rapp_net::log::Lvl;
@@ -11,6 +13,7 @@ use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -18,18 +21,18 @@ use tokio::time::Instant;
 pub static SPEC: Spec = Spec {
     id: "host",
     name: "Host",
-    desc: "开机后让这台电脑的 Host 回到岗位，按时巡检，卡住时提醒你",
+    desc: "开机后让这台电脑的 Host 回到岗位，按你写的时间给它送一句话",
     default_on: false,
     run_as: RunAs::User,
-    config_version: 1,
+    config_version: 2,
 };
 
 /// The reason while its saved settings are bad: it does nothing, where others run on their defaults.
 const BAD_CONFIG: &str = "配置有误";
-/// What the Host is sent on its patrols.
-const PATROL: &str = "巡检";
 /// The reminder's key in the center service.
-const KEY: &str = "host-blocked";
+const KEY: &str = "host-say-stuck";
+/// The key of the notice that the Host is not started for a harness set to ask for nothing.
+const ALLOW_ALL_KEY: &str = "host-allow-all";
 /// The looks after a terminal was opened, beside those at every tick: its shell is soon ready for the start command.
 const AFTER_OPEN: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10)];
 
@@ -49,11 +52,14 @@ pub struct HostOpts {
     pub waits: Waits,
     /// Whether this user has a desktop to open a window on.
     pub desktop: fn() -> bool,
+    /// Whether the harness is checked before it is started (exec-permission spec §4.10): always, but for tests of other
+    /// things, whose Host is a script.
+    pub checks: bool,
 }
 
 impl HostOpts {
     pub fn system() -> HostOpts {
-        HostOpts { tick: Duration::from_secs(30), minute: 60, waits: Waits::default(), desktop }
+        HostOpts { tick: Duration::from_secs(30), minute: 60, waits: Waits::default(), desktop, checks: true }
     }
 }
 
@@ -75,13 +81,18 @@ pub struct HostComponent {
     opts: HostOpts,
     /// The Host's directory when the settings name none; empty when there is none.
     dir: PathBuf,
+    /// The settings were upgraded, and version 1's reminder may still be on the phone.
+    old_key: Arc<AtomicBool>,
+    /// What the user was told of a harness set to ask for nothing (`Host::allow_all`).
+    allow_all: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl HostComponent {
     /// `id`: this device's. Without one there is no default directory: `agent` itself is there on every device.
     pub fn new(opts: HostOpts, data_root: &Path, id: Option<&str>) -> HostComponent {
         let id = id.filter(|id| !id.is_empty());
-        HostComponent { opts, dir: id.map(|id| data_root.join("agent").join(id)).unwrap_or_default() }
+        let dir = id.map(|id| data_root.join("agent").join(id)).unwrap_or_default();
+        HostComponent { opts, dir, old_key: Arc::default(), allow_all: Arc::default() }
     }
 }
 
@@ -107,9 +118,19 @@ impl Component<State> for HostComponent {
         HostCfg::parse(config, &self.dir, self.opts.minute).map(drop)
     }
 
+    fn upgrade(&self, from: u32, config: &Value, on: bool) -> Upgrade {
+        let u = upgrade::upgrade(from, config, on);
+        if !matches!(u, Upgrade::Fail(_)) {
+            self.old_key.store(true, Ordering::SeqCst);
+        }
+        u
+    }
+
     fn run(&self, state: Arc<State>, ctx: Ctx) -> Run {
         let opts = self.opts.clone();
         let cfg = HostCfg::parse(&ctx.config, &self.dir, opts.minute).ok().filter(|_| !ctx.bad_config());
+        let old_key = self.old_key.clone();
+        let allow_all = self.allow_all.clone();
         Box::pin(async move {
             let Some(cfg) = cfg else {
                 ctx.degraded(BAD_CONFIG);
@@ -117,11 +138,14 @@ impl Component<State> for HostComponent {
                 return Ok(());
             };
             let mem = Mem::new(opts.waits.clone(), now());
-            let mut host = Host { state, opts, cfg, mem, soon: VecDeque::new(), failed: None };
+            let mut host = Host { state, opts, cfg, mem, soon: VecDeque::new(), failed: None, old_key, marked: None, allow_all };
             host.watch(&ctx).await;
             if host.mem.reminder_stands() {
                 host.clear();
             }
+            // Off, or other settings: the next run marks it again.
+            let unmark = host.ask(json!({"op": "mark_host", "term": null}), LAST_REPLY);
+            let _ = tokio::time::timeout(LAST_REPLY, unmark).await;
             Ok(())
         })
     }
@@ -137,6 +161,13 @@ struct Host {
     soon: VecDeque<Instant>,
     /// What failed last, and how: the same again is not logged at every look.
     failed: Option<(&'static str, String)>,
+    /// Version 1's reminder is to be taken back.
+    old_key: Arc<AtomicBool>,
+    /// The Host Agent terminal as last shown to rapp-term; none before that worked.
+    marked: Option<Option<String>>,
+    /// Why it is not started, as the user was told it; none while it may be. Kept by the component across its runs: new
+    /// settings start a new run, and that one takes the notice back.
+    allow_all: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl Host {
@@ -154,6 +185,13 @@ impl Host {
     /// None when the component is to stop. Only then is anything given up halfway, and never a reply: what was asked
     /// for could still be sent after the switch was answered.
     async fn look(&mut self, ctx: &Ctx) -> Option<()> {
+        // At every look until the center service has it.
+        if self.old_key.load(Ordering::SeqCst) {
+            let clear = json!({"level": "clear", "text": ""});
+            if emit(&self.state, "host_clear_old", upgrade::OLD_KEY, clear) {
+                self.old_key.store(false, Ordering::SeqCst);
+            }
+        }
         // Asked here first: `term::local` logs a `term.json` it cannot read each time.
         if !term::usable(&self.state) {
             ctx.degraded(plan::TERM_OFF);
@@ -161,9 +199,22 @@ impl Host {
         }
         let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
         let dir_ok = unless_stopped(ctx, tokio::fs::metadata(&self.cfg.dir)).await?.is_ok_and(|m| m.is_dir());
+        if let Some(want) = plan::mark(&self.cfg, &terms, busy, self.marked.as_ref()) {
+            let r = unless_stopped(ctx, self.ask(json!({"op": "mark_host", "term": want}), term::ASK_WAIT)).await?;
+            self.marked = r.is_ok().then_some(want);
+            self.ended("host_mark", &r.map(drop));
+        }
         let at = now();
         self.mem.see(&self.cfg, &terms, busy, dir_ok, at);
+        // Not started, nor its program, while its harness is set to ask for nothing (exec-permission spec §4.10).
+        let home = rapp_net::config::user_home().unwrap_or_default();
+        let checked = if self.opts.checks { check::check(&self.cfg.start, &self.cfg.dir, &home) } else { Check::Fine };
+        self.told_allow_all(&checked);
+        let blocked = matches!(checked, Check::AllowAll(_));
         for action in plan::next(&self.cfg, &terms, &self.mem, at) {
+            if blocked && matches!(action, Action::Open | Action::Type { .. }) {
+                continue;
+            }
             self.act(ctx, action).await?;
         }
         // Asked again, so that a window that did not open is said now and not at the next look.
@@ -171,6 +222,11 @@ impl Host {
             Action::Degraded(why) => Some(why),
             _ => None,
         });
+        let why = match checked {
+            Check::AllowAll(w) => Some(w),
+            Check::Unknown(p) => why.or(Some(format!("不认识 {p} 的权限配置，没有检查"))),
+            Check::Fine => why,
+        };
         match why {
             Some(why) => ctx.degraded(&why),
             None => ctx.running(),
@@ -205,21 +261,18 @@ impl Host {
             }
             Action::Push { term, seq } => {
                 let asked = now();
-                let mut r = self.reply(ctx, json!({"term": term, "text": PATROL, "seq": seq})).await?;
+                let Some(text) = self.cfg.say.as_ref().map(|s| s.text.clone()) else { return Some(()) };
+                let mut r = self.reply(ctx, json!({"term": term, "text": text, "seq": seq})).await?;
                 if r.as_ref().is_err_and(|e| e == plan::TYPED) {
-                    r = self.push_to_empty_box(ctx, &term).await?;
+                    r = self.push_to_empty_box(ctx, &term, &text).await?;
                 }
                 self.ended("host_push", &r);
                 self.mem.pushed(r, asked, now());
             }
-            Action::Remind { term, about } => {
-                let what = match about {
-                    About::Question { .. } => "停在确认框，等你答复",
-                    About::Unsent => "的巡检停了，输入框里可能有没发出去的字，请去看一下",
-                };
-                let text = format!("{} {what}", self.cfg.name);
+            Action::Remind { term } => {
+                let text = format!("{} 的定时送话停了，输入框里可能有没发出去的字，请去看一下", self.cfg.name);
                 if self.emit("host_remind", json!({"level": "ask", "text": text, "session": term})) {
-                    self.mem.reminded(about);
+                    self.mem.reminded();
                 }
             }
             Action::Clear => self.clear(),
@@ -247,15 +300,15 @@ impl Host {
         !matches!(tokio::time::timeout(DESKTOP_WAIT, rx).await, Ok(Ok(false)))
     }
 
-    /// The patrol, when one was refused for what was typed: typing that was deleted, or a menu that was left, changes
+    /// The line `text`, when it was refused for what was typed: typing that was deleted, or a menu that was left, changes
     /// no status, and would hold the patrols up for ever. So it goes if the screen shows that nothing is in the input
     /// box. Somebody who types just between the look and the patrol gets both in one line; none did for
     /// `Waits::others`. Else the refusal stays. None as for `reply`.
-    async fn push_to_empty_box(&self, ctx: &Ctx, term: &str) -> Option<Result<(), String>> {
+    async fn push_to_empty_box(&self, ctx: &Ctx, term: &str, text: &str) -> Option<Result<(), String>> {
         let page = unless_stopped(ctx, self.ask(json!({"op": "read", "term": term}), term::ASK_WAIT)).await?;
         let Some(seq) = page.ok().and_then(|p| plan::empty_box(&p)) else { return Some(Err(plan::TYPED.into())) };
         // `here` is for answers only.
-        let say = json!({"op": "say", "here": "", "term": term, "text": PATROL, "enter": true, "seq": seq});
+        let say = json!({"op": "say", "here": "", "term": term, "text": text, "enter": true, "seq": seq});
         Some(self.send(ctx, say).await?.map_err(plan::say_error))
     }
 
@@ -280,6 +333,39 @@ impl Host {
         Some(r.map(drop))
     }
 
+    /// Tells the user once that the Host is not started for a harness set to ask for nothing, and audits it; takes it back
+    /// once that is put right.
+    fn told_allow_all(&mut self, checked: &Check) {
+        let told = self.allow_all.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let set = |v: Option<String>| *self.allow_all.lock().unwrap_or_else(|e| e.into_inner()) = v;
+        match checked {
+            Check::AllowAll(why) if told.as_deref() != Some(why) => {
+                let text = format!("{} 没有启动：{why}", self.cfg.name);
+                if emit(&self.state, "host_allow_all", ALLOW_ALL_KEY, json!({"level": "ask", "text": text})) {
+                    set(Some(why.clone()));
+                }
+                if let Some(root) = self.state.own_name.data_root() {
+                    let line = rapp_net::audit::Line {
+                        ts: rapp_net::audit::now_ms(),
+                        via: rapp_net::audit::via::HOST_START.into(),
+                        who: rapp_net::audit::who::TERM.into(),
+                        text: Some(why.clone()),
+                        decision: rapp_net::audit::decision::REFUSED.into(),
+                        ..Default::default()
+                    };
+                    if rapp_net::audit::append(root, &line).is_err() {
+                        self.state.log.event(Lvl::Warn, "audit_failed", json!({}));
+                    }
+                }
+            }
+            Check::AllowAll(_) => {}
+            _ if told.is_some() && emit(&self.state, "host_allow_all_clear", ALLOW_ALL_KEY, json!({"level": "clear", "text": ""})) => {
+                set(None);
+            }
+            _ => {}
+        }
+    }
+
     /// The answer of this machine's own rapp-term; the error is its text.
     async fn ask(&self, req: Value, wait: Duration) -> Result<Value, String> {
         let v = term::local(&self.state, &req, wait).await;
@@ -296,13 +382,8 @@ impl Host {
     }
 
     /// Tells the center service, as `rapp emit` does; false when there is none.
-    fn emit(&self, ev: &str, mut body: Value) -> bool {
-        (body["t"], body["src"], body["key"]) = (json!("emit"), json!("emit"), json!(KEY));
-        let sent = self.state.outbox.emit(body);
-        if sent {
-            self.state.log.event(Lvl::Info, ev, json!({}));
-        }
-        sent
+    fn emit(&self, ev: &str, body: Value) -> bool {
+        emit(&self.state, ev, KEY, body)
     }
 
     /// Logs how an action ended.
@@ -319,6 +400,16 @@ impl Host {
         self.state.log.event(Lvl::Warn, ev, json!({"ok": false, "err": e}));
         self.failed = Some((ev, e.into()));
     }
+}
+
+/// Tells the center service `body` under `key`, as `rapp emit` does; false when there is none.
+fn emit(state: &State, ev: &str, key: &str, mut body: Value) -> bool {
+    (body["t"], body["src"], body["key"]) = (json!("emit"), json!("emit"), json!(key));
+    let sent = state.outbox.emit(body);
+    if sent {
+        state.log.event(Lvl::Info, ev, json!({}));
+    }
+    sent
 }
 
 /// What `f` gives; None, with `f` given up, once the component is to stop.
@@ -340,7 +431,7 @@ mod tests {
     use serde_json::json;
 
     fn host(dir: &str) -> HostComponent {
-        HostComponent { opts: HostOpts::system(), dir: dir.into() }
+        HostComponent { opts: HostOpts::system(), dir: dir.into(), old_key: Arc::default(), allow_all: Arc::default() }
     }
 
     #[test]
@@ -369,7 +460,7 @@ mod tests {
         // A disk that is not mounted now: they stay good.
         assert_eq!(h.check_saved(&json!({"dir": gone})), Ok(()));
         // The default one is nobody's setting; the component says that it is not there.
-        assert_eq!(h.check(&json!({"patrol_minutes": 5})), Ok(()));
+        assert_eq!(h.check(&json!({"say": {"every_minutes": 5, "text": "x"}})), Ok(()));
         assert!(h.check(&json!({"dir": there, "start": []})).is_err() && h.check_saved(&json!({"start": []})).is_err());
     }
 }

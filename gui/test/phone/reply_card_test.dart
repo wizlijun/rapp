@@ -22,6 +22,7 @@ import '../fakes.dart';
 class _Replies extends PhoneReplies {
   _Replies(super.state);
   final calls = <({String id, int? seq, List<String> keys, String word})>[];
+  final said = <String?>[];
   final marked = <String>[];
   final outcomes = <String, ReplyOutcome>{};
   bool failNext = false;
@@ -30,8 +31,9 @@ class _Replies extends PhoneReplies {
   ReplyOutcome? outcomeOf(String itemId) => outcomes[itemId];
 
   @override
-  Future<bool> keys(String itemId, ReplyTarget t, int? seq, List<String> keys, {required String doneWord}) async {
+  Future<bool> keys(String itemId, ReplyTarget t, int? seq, List<String> keys, {required String doneWord, String? text}) async {
     calls.add((id: itemId, seq: seq, keys: keys, word: doneWord));
+    said.add(text);
     if (failNext) outcomes[itemId] = const ReplyOutcome('没成功，进去看看', failed: true);
     return !failNext;
   }
@@ -108,6 +110,19 @@ void main() {
         await tester.tap(find.text('允许'));
         await tester.tap(find.text('拒绝'));
         expect(r.calls.map((c) => '${c.keys.join()}/${c.word}/${c.seq}').toList(), ['1/已允许/1', 'Esc/已拒绝/1']);
+      });
+
+      testWidgets('a card of rapp: 允许这一次, and a no with what the person says', (tester) async {
+        const c = CardReply(ReplyKind.approve,
+            target: _target, seq: 1, allow: ['Rapp-Allow-Once'], deny: ['Rapp-Deny'], quote: 'touch x', note: '目录：/w', denySays: true);
+        await tester.pumpWidget(host(th, actions(item(), c)));
+        expect(find.text('允许这一次'), findsOneWidget);
+        expect(find.text('目录：/w'), findsOneWidget);
+        await tester.enterText(find.byKey(const Key('rapp-said')), '别动这个终端');
+        await tester.tap(find.text('拒绝'));
+        await tester.tap(find.text('允许这一次'));
+        expect(r.calls.map((c) => c.keys.join()).toList(), ['Rapp-Deny', 'Rapp-Allow-Once']);
+        expect(r.said, ['别动这个终端', null]);
       });
 
       testWidgets('a card without allow shows only deny, and its note', (tester) async {
