@@ -48,19 +48,16 @@ void main() {
   late HubClient hub;
   late _Files files;
   late int ended;
-  String? version;
 
   setUp(() {
     t = FakeTransport();
     hub = HubClient(t);
     files = _Files();
     ended = 0;
-    version = null;
   });
 
   SessionBeside of(String source) =>
-      SessionBeside(
-          api: files, hub: hub, device: 'm1', term: 'term:pty:a', source: source, version: () => version, askOver: () => 7, ended: () => ended++);
+      SessionBeside(api: files, hub: hub, device: 'm1', term: 'term:pty:a', source: source, askOver: () => 7, ended: () => ended++);
 
   group('look', () {
     Future<(String?, String?)> look(String source, List<TermFile> items) async {
@@ -193,30 +190,45 @@ void main() {
       expect(b.whyNotAsk(), '连不上对方');
     });
 
-    test('a device from before the command is not asked', () async {
+    /// Asks for a card of a device that says it has version [v].
+    Future<({Future<void> done})> ask(String v) async {
+      t.sent.clear();
+      final done = of('/t/a.md').askForCard();
+      done.ignore();
+      expect(t.sent.single, {'cmd': 'apps', 'id': 'm1', 'req': anything});
+      final req = t.sent.single['req'];
+      t.sent.clear();
+      t.emit({'event': 'apps', 'id': 'm1', 'apps': const [], 'version': v, 'req': req});
+      await pumpEventQueue();
+      return (done: done);
+    }
+
+    test('a device from before the command is told of, and nothing is sent to the session', () async {
       await list({'ps': ps, 'shell': false, 'reply': true});
-      for (final (v, why) in [
-        ('0.15.147', '对方的 rApp 升级到 0.15.162 才能写卡片'),
-        ('0.15.161', '对方的 rApp 升级到 0.15.162 才能写卡片'),
-        ('0.15.162', null),
-        ('0.16.0', null),
-        (null, null),
-      ]) {
-        version = v;
-        expect(of('/t/a.md').whyNotAsk(), why, reason: '$v');
+      for (final v in ['0.15.147', '0.15.161']) {
+        await expectLater((await ask(v)).done, throwsA(isA<NotAsked>().having((e) => e.words, 'words', '对方的 rApp 升级到 0.15.162 才能写卡片')));
+        expect(t.sent, isEmpty, reason: v);
       }
     });
 
     test('askForCard sends once, for the state that was seen', () async {
-      await list({'ps': ps, 'shell': false, 'reply': true});
-      t.sent.clear();
-      final done = of('/t/a.md').askForCard();
-      expect(t.sent, [
-        {'cmd': 'reply_term', 'id': 'm1', 'term': 'term:pty:a', 'seq': 4, 'text': cardRequest('/t/a.md'), 'enter': true, 'req': anything},
-      ]);
-      t.emit({'event': 'term_replied', 'id': 'm1', 'term': 'term:pty:a', 'req': t.sent.single['req']});
-      await done;
-      expect(t.sent, hasLength(1));
+      for (final v in ['0.15.162', '0.16.0', null]) {
+        await list({'ps': ps, 'shell': false, 'reply': true});
+        t.sent.clear();
+        final done = of('/t/a.md').askForCard();
+        final req = t.sent.single['req'];
+        t.sent.clear();
+        // It went on meanwhile.
+        await list({'ps': {...ps, 'seq': 5}, 'shell': false, 'reply': true});
+        t.emit(v == null ? {'event': 'error', 'req': req, 'error': 'offline'} : {'event': 'apps', 'id': 'm1', 'apps': const [], 'version': v, 'req': req});
+        await pumpEventQueue();
+        expect(t.sent, [
+          {'cmd': 'reply_term', 'id': 'm1', 'term': 'term:pty:a', 'seq': 4, 'text': cardRequest('/t/a.md'), 'enter': true, 'req': anything},
+        ], reason: '$v');
+        t.emit({'event': 'term_replied', 'id': 'm1', 'term': 'term:pty:a', 'req': t.sent.single['req']});
+        await done;
+        expect(t.sent, hasLength(1));
+      }
     });
 
     test('a refusal is said, and nothing is sent again', () async {
@@ -226,8 +238,7 @@ void main() {
         ('typed', '那个会话里有人打过字，去那里说吧'),
         ('timed out', '没成功，去那个会话看看'),
       ]) {
-        t.sent.clear();
-        final done = of('/t/a.md').askForCard();
+        final (:done) = await ask('0.15.162');
         t.emit({'event': 'error', 'req': t.sent.single['req'], 'error': error});
         await expectLater(done, throwsA(isA<NotAsked>().having((e) => e.words, 'words', words)));
         expect(t.sent, hasLength(1));

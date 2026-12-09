@@ -92,7 +92,6 @@ class SessionBeside implements Beside {
     required this.device,
     required this.term,
     required this.source,
-    required this.version,
     required this.askOver,
     required this.ended,
   });
@@ -103,9 +102,6 @@ class SessionBeside implements Beside {
 
   /// Its path on [device], as that lists it: links followed.
   final String source;
-
-  /// The rApp version of [device]; null: not known, and then it is asked.
-  final String? Function() version;
 
   /// More bytes than this do not come.
   final int Function() askOver;
@@ -144,8 +140,6 @@ class SessionBeside implements Beside {
     final list = hub.termLists[device], row = _row, ps = row?.ps;
     if (list == null || list.error != null) return '连不上对方';
     if (row == null) return '那个会话已经结束';
-    final v = version();
-    if (v != null && isNewerVersion(_cardsSince, v)) return '对方的 rApp 升级到 $_cardsSince 才能写卡片';
     // A shell would run it.
     if (ps == null || row.shell != false || !row.reply) return '那个会话里没有能写卡片的 AI 工具';
     // It would be taken for the answer.
@@ -160,8 +154,18 @@ class SessionBeside implements Beside {
 
   @override
   Future<void> askForCard() async {
+    // As the person saw it: when it is another by the time the version is known, the device refuses.
+    final seq = _row!.ps!.seq;
+    String? version;
     try {
-      await hub.replyTerm(device, term, seq: _row!.ps!.seq, text: cardRequest(source), enter: true);
+      // Asked now: what the app remembers can be from before an upgrade.
+      version = (await hub.apps(device)).version;
+    } on HubException {
+      // Not known: the session is asked all the same.
+    }
+    if (version != null && isNewerVersion(_cardsSince, version)) throw const NotAsked('对方的 rApp 升级到 $_cardsSince 才能写卡片');
+    try {
+      await hub.replyTerm(device, term, seq: seq, text: cardRequest(source), enter: true);
     } on HubException catch (e) {
       throw NotAsked(switch (e.message) {
         'changed' => '那个会话正忙，等一下再试',
