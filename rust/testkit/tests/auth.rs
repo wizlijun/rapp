@@ -244,6 +244,68 @@ async fn a_vault_the_network_reaches_is_refused() {
     assert_eq!(allow(&a, port).await, None);
 }
 
+/// The same for a vault that only IPv6 reaches from outside.
+#[tokio::test]
+async fn a_vault_the_network_reaches_over_ipv6_is_refused() {
+    let (port, _vault) = echo().await;
+    let Some(addr) = rapp_net::addr::outside_addrs(port).into_iter().find(|a| a.is_ipv6()) else { return };
+    let _outside = echo_on(tokio::net::TcpListener::bind(addr).await.unwrap());
+    let key = rapp_wire::Key::new_local();
+    let a = device("jia", &key).await;
+    let b = visitor();
+    ask(&a, &key, &b, json!({"op":"ping"})).await;
+    assert_eq!(give(&a, &b.id.fp.to_string(), &[port]).await["error"], format!("exposed: {port}"));
+    assert_eq!(allow(&a, port).await, None);
+}
+
+/// Opened to every device by hand, a port stays open when the pack runs out: the list says so, and so does taking it back.
+#[tokio::test]
+async fn a_port_open_to_everyone_is_said() {
+    let key = rapp_wire::Key::new_local();
+    let a = device("jia", &key).await;
+    let (port, _vault) = echo().await;
+    let b = visitor();
+    ask(&a, &key, &b, json!({"op":"ping"})).await;
+    give(&a, "test-b", &[port]).await;
+    let row = || async { ipc(&a, json!({"cmd":"auth_ls"})).await["given"][0].clone() };
+    assert!(row().await["ports"][0].get("open").is_none());
+    ipc(&a, json!({"cmd":"share","ports":[port],"allow":[]})).await;
+    assert_eq!(row().await["ports"][0]["open"], true);
+    run_out(&out(&a).remove(0));
+    let r = row().await;
+    assert_eq!((&r["expired"], &r["ports"][0]["open"]), (&json!(true), &json!(true)), "{r}");
+    let r = ipc(&a, json!({"cmd":"auth_take","to":"test-b"})).await;
+    assert_eq!((&r["ok"], &r["open"]), (&json!(true), &json!([port])), "{r}");
+    assert_eq!(allow(&a, port).await, Some(0));
+}
+
+/// Whose it was cannot be read any more; it is listed by its directory and can be cleared away by that.
+#[tokio::test]
+async fn a_pack_with_a_broken_record_is_listed() {
+    let key = rapp_wire::Key::new_local();
+    let a = device("jia", &key).await;
+    let (port, _vault) = echo().await;
+    let (b, c) = (visitor(), visitor());
+    for v in [&b, &c] {
+        ask(&a, &key, v, json!({"op":"ping"})).await;
+        assert_eq!(give(&a, &v.id.fp.to_string(), &[port]).await["ok"], true);
+    }
+    assert_eq!(ipc(&a, json!({"cmd":"auth_ls"})).await["broken"], json!([]));
+    let dirs = out(&a);
+    let name = |d: &Path| d.file_name().unwrap().to_str().unwrap().to_string();
+    std::fs::write(dirs[0].join("pack.json"), "{").unwrap();
+    std::fs::remove_file(dirs[1].join("pack.json")).unwrap();
+    std::fs::write(a.home.path().join("auth/out/.DS_Store"), "not a pack").unwrap();
+    let r = ipc(&a, json!({"cmd":"auth_ls"})).await;
+    assert_eq!((&r["given"], &r["broken"]), (&json!([]), &json!([name(&dirs[0]), name(&dirs[1])])), "{r}");
+    let r = ipc(&a, json!({"cmd":"auth_take","to":name(&dirs[0])})).await;
+    assert_eq!((&r["ok"], &r["broken"], &r["left"]), (&json!(true), &json!(true), &json!(1)), "{r}");
+    assert!(!dirs[0].exists() && dirs[1].exists());
+    for to in ["..", "", ".DS_Store"] {
+        assert_eq!(ipc(&a, json!({"cmd":"auth_take","to":to})).await["error"], format!("not given: {to}"));
+    }
+}
+
 #[tokio::test]
 async fn taken_back_it_is_gone_for_that_device_alone() {
     let key = rapp_wire::Key::new_local();
