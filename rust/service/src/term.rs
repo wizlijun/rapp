@@ -217,7 +217,7 @@ pub async fn request<S: AsyncRead + AsyncWrite + Unpin + Send>(
             Op::ForgetTerms { keys } => answer(ask(state, &json!({"op": "forget", "keys": keys})).await),
             Op::EndTerm { term } => answer(ask(state, &json!({"op": "end", "term": term})).await),
             Op::ReplyTerm { term, seq, text, enter, keys } => answer(
-                ask(state, &json!({"op": "reply", "term": term, "seq": seq, "text": text, "enter": enter, "keys": keys}))
+                ask(state, &json!({"op": "reply", "term": term, "seq": seq, "text": text, "enter": enter, "keys": keys, "by": peer.id.clone().or_else(|| peer.name.clone())}))
                     .await,
             ),
             Op::SetTermApps { apps } => set_apps(state, &apps),

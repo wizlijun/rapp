@@ -52,15 +52,33 @@ fn decision_word(d: &str) -> &str {
     }
 }
 
+/// The names of other devices this one knows (`local/device-names.json`), by id.
+fn device_names(root: &std::path::Path) -> std::collections::HashMap<String, String> {
+    let path = rapp_net::config::local(root).join("device-names.json");
+    let v: serde_json::Value = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    v["names"]
+        .as_object()
+        .map(|m| m.iter().filter_map(|(id, e)| Some((id.clone(), e["name"].as_str()?.to_string()))).collect())
+        .unwrap_or_default()
+}
+
+/// A person, with the device they answered on: by its name when known, else its id.
+fn person(device: Option<&str>, names: &std::collections::HashMap<String, String>) -> String {
+    match device.filter(|d| !d.is_empty()) {
+        Some(d) => format!("人（{}）", names.get(d).map_or(d, String::as_str)),
+        None => "人".into(),
+    }
+}
+
 /// One line per record: time, who, how, the target, the kinds, what came of it, the words.
-pub fn table(lines: &[Line]) -> String {
+pub fn table(lines: &[Line], names: &std::collections::HashMap<String, String>) -> String {
     use chrono::TimeZone;
     let mut out = String::new();
     for l in lines {
         let at = chrono::Local.timestamp_millis_opt(l.ts as i64).single().map_or_else(|| l.ts.to_string(), |t| t.format("%m-%d %H:%M:%S").to_string());
         let term = |t: &Option<audit::Term>| t.as_ref().map(|t| if t.name.is_empty() { t.id.clone() } else { t.name.clone() });
         let who = match l.who.as_str() {
-            "person" => format!("人（{}）", l.device.clone().unwrap_or_default()),
+            "person" => person(l.device.as_deref(), names),
             _ => term(&l.caller).unwrap_or_else(|| "终端".into()),
         };
         let kind = match &l.never {
@@ -81,7 +99,7 @@ pub fn run(days: u32, json: bool) {
     }
     let Some(root) = crate::ipc::data_root() else { out.fail("failed", "找不到 rApp 的数据目录", None) };
     let lines = audit::read(&root, days, chrono::Local::now().date_naive());
-    let text = if lines.is_empty() { "这段时间没有记录".to_string() } else { table(&lines).trim_end().to_string() };
+    let text = if lines.is_empty() { "这段时间没有记录".to_string() } else { table(&lines, &device_names(&root)).trim_end().to_string() };
     out.ok(json!({"lines": lines}), &text);
 }
 
@@ -116,8 +134,19 @@ mod tests {
             decision: "denied".into(),
             ..Default::default()
         };
-        let t = table(&[l]);
+        let t = table(&[l], &Default::default());
         let cells: Vec<&str> = t.trim_end().split('\t').collect();
         assert_eq!(&cells[1..], ["host", "送命令", "zsh", "永远要问：delete", "拒绝", "rm -rf /[2J"]);
+    }
+
+    /// A person's line says which device they answered on, by name when this device knows it; one with no device (an
+    /// older record) says only 人, not 人（）.
+    #[test]
+    fn a_person_reads_with_the_device() {
+        let names = [("938893344".to_string(), "Duo".to_string())].into_iter().collect();
+        assert_eq!(person(Some("938893344"), &names), "人（Duo）");
+        assert_eq!(person(Some("120170667"), &names), "人（120170667）");
+        assert_eq!(person(None, &names), "人");
+        assert_eq!(person(Some(""), &names), "人");
     }
 }
