@@ -8,7 +8,10 @@
 # timestamp) > "Apple Development" > ad-hoc. "Apple Distribution" is never used.
 # With a "Developer ID Installer" identity the pkg is signed too, and if the
 # notarytool profile exists (xcrun notarytool store-credentials rapp-notary ...)
-# the pkg is notarized and stapled. Override with RAPP_SIGN_PKG / RAPP_NOTARY_PROFILE.
+# the pkg is notarized and stapled, and so is the app the zip carries. Override with RAPP_SIGN_PKG / RAPP_NOTARY_PROFILE.
+# RAPP_NOTARIZE=<program>: notarize with "<program> <file>" (exit 0 = accepted) instead of notarytool, e.g. one that
+# uploads around a proxy. The app is signed with Release.entitlements: what Xcode signed it with may carry
+# get-task-allow, which notarization refuses.
 # Sub-programs get fixed identifiers (com.rapp.service/hub/term/cli/host/client) so the
 # designated requirement stays stable. An ad-hoc result (cdhash requirement)
 # fails the build unless RAPP_ALLOW_ADHOC=1 (local builds only).
@@ -132,7 +135,7 @@ for bin in "$APP/Contents/MacOS/rapp" \
         exit 1
     fi
 done
-# Inside out: frameworks, helpers (with fixed identifiers), then the app (keeping its entitlements).
+# Inside out: frameworks, helpers (with fixed identifiers), then the app (with Release.entitlements).
 SIGN=(codesign --force $(runtime_flags "$KIND") --sign "$SIGN_ID")
 if [ "$KIND" != adhoc ]; then
     "${SIGN[@]}" "$APP"/Contents/Frameworks/*.framework
@@ -144,7 +147,11 @@ for pair in $EXPECTED_IDS; do
     ent=$(apple_events_entitlements "${pair%%:*}" "$ROOT")
     "${SIGN[@]}" ${ent:+--entitlements "$ent"} -i "${pair#*:}" "$APP/Contents/MacOS/${pair%%:*}"
 done
-"${SIGN[@]}" --preserve-metadata=entitlements "$APP"
+"${SIGN[@]}" --entitlements gui/macos/Runner/Release.entitlements "$APP"
+if codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -q get-task-allow; then
+    echo "rapp.app is signed with get-task-allow; notarization refuses it" >&2
+    exit 1
+fi
 codesign --verify --deep --strict "$APP"
 # Read back from the signed app: missing on any of these, macOS refuses new terminals without ever asking.
 for bin in rapp rapp-service rapp-term; do
@@ -190,10 +197,16 @@ pkgbuild --root "$DIST/stage" --component-plist "$DIST/component.plist" \
     --identifier com.rapp.pkg --version "$VERSION" "$DIST/component.pkg" >/dev/null
 productbuild --quiet ${SIGN_PKG:+--sign "$SIGN_PKG" --timestamp} --package "$DIST/component.pkg" "$PKG"
 rm -r "$DIST/component.plist" "$DIST/component.pkg" "$PKG_SCRIPTS"
-if [ -n "$SIGN_PKG" ] && [ "$KIND" = devid ] && xcrun notarytool history --keychain-profile "$NOTARY" >/dev/null 2>&1; then
+if [ -n "$SIGN_PKG" ] && [ "$KIND" = devid ] && [ -n "${RAPP_NOTARIZE-}" ]; then
+    echo "== notarize ($RAPP_NOTARIZE)"
+    "$RAPP_NOTARIZE" "$PKG"
+    xcrun stapler staple "$PKG"
+    xcrun stapler staple "$APP"
+elif [ -n "$SIGN_PKG" ] && [ "$KIND" = devid ] && xcrun notarytool history --keychain-profile "$NOTARY" >/dev/null 2>&1; then
     echo "== notarize (profile $NOTARY)"
     xcrun notarytool submit "$PKG" --keychain-profile "$NOTARY" --wait
     xcrun stapler staple "$PKG"
+    xcrun stapler staple "$APP"
 elif [ -n "$SIGN_PKG" ]; then
     echo "!! pkg signed but not notarized (no Developer ID app signature or no notarytool profile \"$NOTARY\")"
 fi
