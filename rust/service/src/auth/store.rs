@@ -59,6 +59,15 @@ pub fn list(auth: &Path) -> Vec<Pack> {
     packs
 }
 
+/// The directories whose `pack.json` is missing or cannot be read: nothing says whose they are.
+pub fn broken(auth: &Path) -> Vec<String> {
+    let dirs = std::fs::read_dir(auth.join("out")).into_iter().flatten().flatten().filter(|e| e.path().is_dir());
+    let mut names: Vec<String> =
+        dirs.filter(|e| !matches!(read_json::<Pack>(&e.path().join(META)), Ok(Some(_)))).filter_map(|e| e.file_name().into_string().ok()).collect();
+    names.sort();
+    names
+}
+
 /// The directory's name for a device that has no pack yet: the ID it says it has, unless that is this device's own or another
 /// pack's. An ID is only said; one device must not push out another's pack with it.
 pub fn dir_for(packs: &[Pack], own: &str, fp: &Fp, id: Option<&str>) -> String {
