@@ -780,6 +780,8 @@ end windowOn
 /// Opens `file` in iTerm, like [`GHOSTTY_OPEN`]: in a new tab of the window with the session on `srcTty` (item 2)
 /// or on one of the ttys in item 3, else in a new window, which comes to the front. Not `open -a iTerm`: iTerm asks
 /// on its own screen whether to run a file it is handed (2026-12-09, iTerm 3.7.9), and nobody there may answer.
+/// A session that ends within about 3 s also stops iTerm on a warning, which holds up every later script: a file that
+/// fails at once keeps its tab 4 s.
 #[cfg(unix)]
 const ITERM_OPEN: &str = r#"on run argv
 	set f to item 1 of argv
@@ -791,12 +793,12 @@ const ITERM_OPEN: &str = r#"on run argv
 	set target to missing value
 	if srcTty is not "" then set target to my windowOn({srcTty})
 	if target is missing value and ours is not {} then set target to my windowOn(ours)
-	set cmd to "/bin/sh " & quoted form of f
+	set cmd to "/bin/sh -c " & quoted form of "t=$(date +%s); /bin/sh \"$0\" || [ $(($(date +%s) - t)) -ge 4 ] || sleep 4" & " " & quoted form of f
 	tell application "iTerm"
 		if target is not missing value then
-			tell target to create tab with default profile command cmd
+			tell window id target to create tab with default profile command cmd
 			try
-				tell target to select
+				tell window id target to select
 			end try
 			activate
 			return "tab"
@@ -816,7 +818,8 @@ on windowOn(ttys)
 			repeat with tb in tabs of w
 				repeat with s in sessions of tb
 					try
-						if ttys contains (tty of s) then return contents of w
+						set t to (tty of s) as text
+						if ttys contains t then return id of w
 					end try
 				end repeat
 			end repeat
@@ -826,7 +829,7 @@ on windowOn(ttys)
 end windowOn
 "#;
 
-/// [`ITERM_OPEN`] without `select` and `activate`.
+/// [`ITERM_OPEN`] without `select` and `activate`. `windowOn` answers a window id: iTerm has no `contents` of a window.
 #[cfg(unix)]
 const ITERM_OPEN_BACKGROUND: &str = r#"on run argv
 	set f to item 1 of argv
@@ -838,10 +841,10 @@ const ITERM_OPEN_BACKGROUND: &str = r#"on run argv
 	set target to missing value
 	if srcTty is not "" then set target to my windowOn({srcTty})
 	if target is missing value and ours is not {} then set target to my windowOn(ours)
-	set cmd to "/bin/sh " & quoted form of f
+	set cmd to "/bin/sh -c " & quoted form of "t=$(date +%s); /bin/sh \"$0\" || [ $(($(date +%s) - t)) -ge 4 ] || sleep 4" & " " & quoted form of f
 	tell application "iTerm"
 		if target is not missing value then
-			tell target to create tab with default profile command cmd
+			tell window id target to create tab with default profile command cmd
 			return "tab"
 		end if
 		create window with default profile command cmd
@@ -855,7 +858,8 @@ on windowOn(ttys)
 			repeat with tb in tabs of w
 				repeat with s in sessions of tb
 					try
-						if ttys contains (tty of s) then return contents of w
+						set t to (tty of s) as text
+						if ttys contains t then return id of w
 					end try
 				end repeat
 			end repeat

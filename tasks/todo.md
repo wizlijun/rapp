@@ -3611,7 +3611,9 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 
 ## iTerm 改走 AppleScript（feat/term-install，2026-12-09）
 
-`open -a iTerm <文件>` 会被 iTerm 自己的「要不要运行」框挡住（实测 3.7.9）。现在和 Ghostty 一样先问授权、用 AppleScript 开。这台 Mac 锁屏，下面都没测。
+`open -a iTerm <文件>` 会被 iTerm 自己的「要不要运行」框挡住（实测 3.7.9）。现在和 Ghostty 一样先问授权、用 AppleScript 开。
+
+2026-12-09 在本机用「终端」当控制方跑过代码里的脚本：授权框点允许后开出窗口、没有「要不要运行」；按 tty 开在旁边的标签页（前台、后台都对）；后台开时「终端」仍在最前；「到前面」找得到、找不到答 none；文件马上失败退出时 iTerm 不再弹「session ended very soon」。下面是用装好的 rApp 再看一遍。
 
 - [ ] 1. 被控 Mac 装着 iTerm、没授权过：从别的设备选 iTerm 新建，那台 Mac 弹「“rApp”想要控制“iTerm”」，提示让去点允许；点完再新建，开出 iTerm 窗口，没有 iTerm 自己的「要不要运行」框
 - [ ] 2. 在「自动化」里关掉 rApp 下的 iTerm：新建开在「终端」里，提示「不能控制「iTerm」，这次开在「终端」里…」
