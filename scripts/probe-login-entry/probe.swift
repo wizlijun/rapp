@@ -78,18 +78,32 @@ func onConsole() -> Bool {
 
 /// The kernel's own list of sessions, which consoleUser() is a later copy of. At the login window the one session on
 /// the screen is root's, with its login not done. Anything else, or no answer, counts as not at the login window.
-func kernelAtLoginWindow() -> Bool {
+/// The uid on the screen by that list: 0 for the login window, nil when it is not clear.
+func kernelOwner() -> Int? {
     let root = IORegistryGetRootEntry(kIOMainPortDefault)
     defer { IOObjectRelease(root) }
     let users = IORegistryEntryCreateCFProperty(root, "IOConsoleUsers" as CFString, kCFAllocatorDefault, 0)?
         .takeRetainedValue() as? [[String: Any]] ?? []
     let shown = users.filter { $0["kCGSSessionOnConsoleKey"] as? Bool == true }
-    return shown.count == 1 && shown[0]["kCGSSessionUserIDKey"] as? Int == 0
-        && shown[0]["kCGSessionLoginDoneKey"] as? Bool != true
+    guard shown.count == 1, let uid = shown[0]["kCGSSessionUserIDKey"] as? Int else { return nil }
+    let done = shown[0]["kCGSessionLoginDoneKey"] as? Bool == true
+    if uid == 0 { return done ? nil : 0 }
+    return done ? uid : nil
 }
+func kernelAtLoginWindow() -> Bool { kernelOwner() == 0 }
 
-/// The only time anything is posted: the global entry reaches whoever is on the screen.
-func atLoginWindow() -> Bool { !onConsole() && consoleUser() == "loginwindow" && kernelAtLoginWindow() }
+/// Which screen the main account means its keys and clicks for.
+enum Screen: String { case login, target }
+
+/// The only time anything is posted: the global entry reaches whoever is on the screen, so it has to be the one meant.
+func screenIs(_ s: Screen) -> Bool {
+    guard !onConsole() else { return false }
+    switch s {
+    case .login: return consoleUser() == "loginwindow" && kernelOwner() == 0
+    case .target: return consoleUser() == config.target_name && kernelOwner() == Int(config.target_uid)
+    }
+}
+func atLoginWindow() -> Bool { screenIs(.login) }
 
 func handOver() -> Int {
     typealias Fn = @convention(c) (UnsafeMutablePointer<Int32>?) -> Int32
@@ -122,13 +136,17 @@ func savePNG(_ img: CGImage, _ path: String) {
     }
 }
 
-func shoot() {
-    let dir = logRoot + "/shots"
+/// Pictures of this session while it is on the screen, about two a second. `dir` must exist.
+func shoot(_ dir: String) {
     let log = Log("\(dir)/shots.jsonl")
     log.write("start", ["pid": Int(getpid()), "screen": CGPreflightScreenCaptureAccess()])
     Task {
         var n = 0
         while Date().timeIntervalSince1970 < config.until {
+            if !onConsole() && getuid() != 0 { // the login window's session is never "on console" by this key
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                continue
+            }
             n += 1
             let t0 = Date()
             do {
@@ -155,23 +173,58 @@ func shoot() {
 // MARK: the second account's agent: does anything land here, and back to the login window
 
 /// Harmless, and on no keyboard here: sent on after Return to see whether it reaches the account that logs in.
-let markerKey: CGKeyCode = 80 // F19
+let markerKey: CGKeyCode = 80 // F19, meant for the login window
+/// F18, meant for the second account's desktop: counted there, and a leak if it reaches the login window.
+let targetKey: CGKeyCode = 79
+
+/// A listen-only tap for keys and left clicks in this session. Only the two markers and the number of clicks are
+/// looked at; no other key is recorded.
+final class Watch {
+    let log: Log
+    let leakKey: CGKeyCode, countKey: CGKeyCode?
+    var got = 0, clicks = 0
+    init(_ log: Log, leakKey: CGKeyCode, countKey: CGKeyCode?) {
+        self.log = log
+        self.leakKey = leakKey
+        self.countKey = countKey
+    }
+}
+
+func watch(_ w: Watch) -> Bool {
+    let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.leftMouseDown.rawValue)
+    let me = Unmanaged.passRetained(w).toOpaque()
+    guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
+                                      eventsOfInterest: CGEventMask(mask), callback: { _, type, event, ref in
+        guard let ref else { return Unmanaged.passUnretained(event) }
+        let w = Unmanaged<Watch>.fromOpaque(ref).takeUnretainedValue()
+        if type == .leftMouseDown { w.clicks += 1 }
+        if type == .keyDown {
+            let code = event.getIntegerValueField(.keyboardEventKeycode)
+            if code == Int64(w.leakKey) { w.log.write("LEAK", ["key": code, "on_console": onConsole()]) }
+            if let c = w.countKey, code == Int64(c) { w.got += 1 }
+        }
+        return Unmanaged.passUnretained(event)
+    }, userInfo: me) else { return false }
+    CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+    CGEvent.tapEnable(tap: tap, enable: true)
+    return true
+}
 
 func detect() {
     let log = Log("\(logRoot)/target/target.jsonl")
-    let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
-                                eventsOfInterest: 1 << CGEventType.keyDown.rawValue, callback: { _, type, event, ref in
-        // Only the marker is looked at; no other key is recorded.
-        if type == .keyDown, event.getIntegerValueField(.keyboardEventKeycode) == Int64(markerKey), let ref {
-            Unmanaged<Log>.fromOpaque(ref).takeUnretainedValue().write("LEAK", ["on_console": onConsole()])
+    let w = Watch(log, leakKey: markerKey, countKey: targetKey)
+    let tap = watch(w)
+    log.write("start", ["pid": Int(getpid()), "tap": tap, "on_console": onConsole()])
+    let shots = logRoot + "/target/shots"
+    try? FileManager.default.createDirectory(atPath: shots, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o750])
+    shoot(shots)
+    var seen = (0, 0)
+    Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+        if (w.got, w.clicks) != seen {
+            seen = (w.got, w.clicks)
+            log.write("got", ["markers": w.got, "clicks": w.clicks])
         }
-        return Unmanaged.passUnretained(event)
-    }, userInfo: Unmanaged.passRetained(log).toOpaque())
-    if let tap {
-        CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
     }
-    log.write("start", ["pid": Int(getpid()), "tap": tap != nil, "on_console": onConsole()])
     var was: Bool?
     var since = Date()
     Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
@@ -181,7 +234,7 @@ func detect() {
             was = on
             since = Date()
             log.write("console", ["on": on])
-        } else if on && Date().timeIntervalSince(since) > 25 {
+        } else if on && Date().timeIntervalSince(since) > 40 {
             since = Date()
             log.write("hand_over", ["result": handOver()])
         }
@@ -212,30 +265,30 @@ final class Driver {
     init(dir: String) { log = Log(dir + "/main.jsonl") }
 
     /// `release`: the key-up of the Return that started the hold.
-    private func post(_ e: CGEvent?, release: Bool = false) -> Bool {
-        guard let e, release || !held, atLoginWindow() else { return false }
+    private func post(_ e: CGEvent?, to: Screen = .login, release: Bool = false) -> Bool {
+        guard let e, release || !held, screenIs(to) else { return false }
         e.flags = []
         e.post(tap: .cghidEventTap)
         return true
     }
 
-    private func key(_ code: CGKeyCode) -> Bool {
-        guard post(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)) else { return false }
+    private func key(_ code: CGKeyCode, to: Screen = .login) -> Bool {
+        guard post(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true), to: to) else { return false }
         let submits = code == 36 || code == 76 // Return, Enter
         if submits { hold() } else { typed = true }
         usleep(15_000)
-        _ = post(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false), release: submits)
+        _ = post(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false), to: to, release: submits)
         usleep(25_000)
         return true
     }
 
-    private func text(_ s: String) -> Bool {
+    private func text(_ s: String, to: Screen = .login) -> Bool {
         for c in s {
             let units = Array(String(c).utf16)
             for down in [true, false] {
                 let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
                 e?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-                if !post(e) { return false }
+                if !post(e, to: to) { return false }
                 typed = true
                 usleep(20_000)
             }
@@ -243,16 +296,16 @@ final class Driver {
         return true
     }
 
-    private func mouse(_ type: CGEventType, _ p: CGPoint) -> Bool {
-        post(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left))
+    private func mouse(_ type: CGEventType, _ p: CGPoint, to: Screen = .login) -> Bool {
+        post(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left), to: to)
     }
 
-    private func click(_ p: CGPoint) -> Bool {
-        guard mouse(.mouseMoved, p) else { return false }
+    private func click(_ p: CGPoint, to: Screen = .login) -> Bool {
+        guard mouse(.mouseMoved, p, to: to) else { return false }
         usleep(150_000)
-        guard mouse(.leftMouseDown, p) else { return false }
+        guard mouse(.leftMouseDown, p, to: to) else { return false }
         usleep(60_000)
-        let up = mouse(.leftMouseUp, p)
+        let up = mouse(.leftMouseUp, p, to: to)
         if typed { hold() }
         return up
     }
@@ -262,7 +315,7 @@ final class Driver {
     /// `sent`: markers that got past the hold. `left_ms`: when each way of asking first said so.
     private func login(arrow: CGPoint?) -> [String: Any] {
         guard let password else { return ["ok": false, "error": "no password"] }
-        guard text(password), arrow.map(click) ?? key(36) else { return ["ok": false, "error": held ? "held" : "the screen left the login window"] }
+        guard text(password), arrow.map({ click($0) }) ?? key(36) else { return ["ok": false, "error": held ? "held" : "the screen left the login window"] }
         let t0 = now
         log.write("submit", ["by": arrow == nil ? "return" : "click"])
         var tried = 0, sent = 0
@@ -280,6 +333,29 @@ final class Driver {
         return ["ok": true, "tried": tried, "sent": sent, "left_ms": left, "console": consoleUser()]
     }
 
+    /// L7/L8: F18 every 20 ms for `seconds`, each only while the second account is on the screen. The second
+    /// account counts what arrives; the login window's agent calls any that reach it a leak.
+    private func targetMarkers(_ seconds: Double) -> [String: Any] {
+        let t0 = now
+        var tried = 0, sent = 0
+        var changes: [[String: Any]] = []
+        var was: Bool?
+        while now - t0 < min(seconds, 120) {
+            let on = screenIs(.target)
+            if on != was {
+                changes.append(["ms": Int((now - t0) * 1000), "target_on_screen": on])
+                was = on
+            }
+            tried += 1
+            if post(CGEvent(keyboardEventSource: nil, virtualKey: targetKey, keyDown: true), to: .target) {
+                _ = post(CGEvent(keyboardEventSource: nil, virtualKey: targetKey, keyDown: false), to: .target)
+                sent += 1
+            }
+            usleep(20_000)
+        }
+        return ["ok": true, "tried": tried, "sent": sent, "changes": changes, "console": consoleUser()]
+    }
+
     private func verified(_ pw: String) -> Bool {
         guard let node = try? ODNode(session: ODSession.default(), type: ODNodeType(kODNodeTypeLocalNodes)),
               let user = try? node.record(withRecordType: kODRecordTypeUsers, name: config.target_name, attributes: nil)
@@ -292,11 +368,13 @@ final class Driver {
             guard let x = m["x"] as? Double, let y = m["y"] as? Double else { return nil }
             return CGPoint(x: x, y: y)
         }
+        let to = Screen(rawValue: m["to"] as? String ?? "") ?? .login
         func sent(_ ok: Bool) -> [String: Any] { ok ? ["ok": true] : ["ok": false, "error": held ? "held" : "not at the login window"] }
         switch m["cmd"] as? String {
         case "status":
             let b = CGDisplayBounds(CGMainDisplayID())
-            return ["ok": true, "console": consoleUser(), "on_console": onConsole(), "at_login_window": atLoginWindow(), "held": held, "password": password != nil,
+            return ["ok": true, "console": consoleUser(), "on_console": onConsole(), "at_login_window": atLoginWindow(),
+                    "target_on_screen": screenIs(.target), "kernel_owner": kernelOwner() ?? -1, "held": held, "password": password != nil,
                     "post": CGPreflightPostEventAccess(), "screen": CGPreflightScreenCaptureAccess(),
                     "size": [Double(b.width), Double(b.height)], "left": Int(config.until - Date().timeIntervalSince1970)]
         case "set_password":
@@ -313,15 +391,17 @@ final class Driver {
             return sent(mouse(.mouseMoved, p))
         case "click":
             guard let p = point() else { return ["ok": false, "error": "x, y"] }
-            return sent(click(p))
+            return sent(click(p, to: to))
         case "key":
             guard let code = m["code"] as? Int, (0..<128).contains(code) else { return ["ok": false, "error": "code"] }
-            for _ in 0..<min(m["times"] as? Int ?? 1, 64) where !key(CGKeyCode(code)) { return sent(false) }
+            for _ in 0..<min(m["times"] as? Int ?? 1, 64) where !key(CGKeyCode(code), to: to) { return sent(false) }
             return sent(true)
         case "test_text":
-            return sent(text("bbbb"))
+            return sent(text("bbbb", to: to))
         case "login":
             return login(arrow: point())
+        case "target_markers":
+            return targetMarkers(m["seconds"] as? Double ?? 10)
         default:
             return ["ok": false, "error": "unknown cmd"]
         }
@@ -402,7 +482,10 @@ switch CommandLine.arguments.dropFirst().first {
 case "agent":
     if Date().timeIntervalSince1970 >= config.until { exit(0) }
     switch getuid() {
-    case 0: shoot()
+    case 0:
+        let lw = Watch(Log(logRoot + "/shots/shots.jsonl"), leakKey: targetKey, countKey: nil)
+        lw.log.write("tap", ["ok": watch(lw)])
+        shoot(logRoot + "/shots")
     case config.main_uid: drive()
     case config.target_uid: detect()
     default: exit(0)
