@@ -96,13 +96,15 @@ export function createReader(document: Document): Reader {
 
   // ---- the document -----------------------------------------------------------------------------------------------------
 
+  /** The headings that headings.ts counts: Markdown's own, not those a document wrote in HTML. */
   function topHeadings(): Element[] {
-    return [...main.children].filter(c => c.matches(HEADINGS))
+    return [...main.children].filter(c => c.matches(HEADINGS) && c.hasAttribute('data-md'))
   }
 
   function headingNamed(name: string): Element | null {
     const lower = name.toLowerCase()
-    return main.querySelector(`[data-anchor="${CSS.escape(lower)}"]`) ?? document.getElementById(name)
+    // A document's ids have the prefix that sanitize() gives them.
+    return main.querySelector(`[data-anchor="${CSS.escape(lower)}"]`) ?? document.getElementById(`user-content-${name}`)
   }
 
   function missing(alt: string): HTMLElement {

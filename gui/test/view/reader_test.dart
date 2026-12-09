@@ -49,6 +49,9 @@ class _Beside implements Beside {
   var looks = 0, asks = 0;
   Object? lookFails, askFails;
 
+  /// What goes wrong when one of them, by path, is got.
+  final fetchFails = <String, Object>{};
+
   @override
   Future<({TermFile? card, TermFile? toc})> look() async {
     looks++;
@@ -58,7 +61,10 @@ class _Beside implements Beside {
   }
 
   @override
-  Future<String> fetch(TermFile f) async => f.path;
+  Future<String> fetch(TermFile f) async {
+    if (fetchFails[f.path] case final e?) throw e;
+    return f.path;
+  }
 
   @override
   String? whyNotAsk() => why;
@@ -130,6 +136,15 @@ void main() {
     await settle();
     expect(ch.state['card'], {'text': '**结论**', 'old': true, 'lines': true});
     expect(ch.state['ask'], null);
+  });
+
+  test('a card that came is shown even when the outline could not be got', () async {
+    final card = File('$dir/c.card.md')..writeAsStringSync('卡');
+    final b = _Beside(card: card.path, toc: '$dir/t.toc.md')..fetchFails['$dir/t.toc.md'] = const FileError('offline');
+    await openReader(doc('a.md', '# x', beside: b), ViewKind.markdown, channel: ch);
+    await settle();
+    expect(ch.states, isNotEmpty);
+    expect((ch.state['card'] as Map)['text'], '卡');
   });
 
   test('an outline that is there goes to the page', () async {

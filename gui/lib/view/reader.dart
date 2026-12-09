@@ -160,20 +160,24 @@ class ReaderSession {
     try {
       final (:card, :toc) = await beside.look();
       if (_closed) return;
-      await Future.wait([
-        if (_card == null)
-          _bring(beside, card, (c) {
-            _card = c;
-            _noCard = c == null;
-            if (c != null) _stopLooking();
-          }),
-        if (_toc == null && toc != _noToc)
-          _bring(beside, toc, (c) {
-            _toc = c;
-            _noToc = c == null ? toc : null;
-          }),
-      ]);
-      _show();
+      try {
+        await Future.wait([
+          if (_card == null)
+            _bring(beside, card, (c) {
+              _card = c;
+              _noCard = c == null;
+              if (c != null) _stopLooking();
+            }),
+          if (_toc == null && toc != _noToc)
+            _bring(beside, toc, (c) {
+              _toc = c;
+              _noToc = c == null ? toc : null;
+            }),
+        ]);
+      } finally {
+        // What came is shown even when the other did not come.
+        _show();
+      }
     } on FileError catch (e) {
       if (e.why != 'no session' || _closed || !(_again?.isActive ?? false)) return;
       _stopLooking();

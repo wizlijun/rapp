@@ -72,6 +72,25 @@ describe('the page reaches nothing on the network (anti-goal 3)', () => {
   })
 })
 
+describe('a document cannot reach into the page around it', () => {
+  it('nothing of it is laid over the page', () => {
+    md('<a href="https://e.test/p" style="position:fixed;inset:0;z-index:9;opacity:0">x</a>\n\n<div style="position:absolute">y</div>')
+    for (const el of main().querySelectorAll('[style]')) expect(el.getAttribute('style'), el.outerHTML).not.toMatch(/position|z-index|inset/)
+  })
+  it('its ids are not the page\'s', () => {
+    md('<div id="toast">x</div>\n\n<p id="outline-button">y</p>')
+    expect(document.querySelectorAll('#toast').length).toBe(1)
+    expect(document.querySelectorAll('#outline-button').length).toBe(1)
+  })
+  it('a footnote still goes to its note', () => {
+    md('正文[^1]\n\n[^1]: 注释')
+    vi.mocked(Element.prototype.scrollIntoView).mockClear()
+    ;(main().querySelector('sup a') as HTMLElement).click()
+    const target = vi.mocked(Element.prototype.scrollIntoView).mock.contexts.at(-1) as Element
+    expect(target.textContent).toContain('注释')
+  })
+})
+
 describe('scripts in a document do not run (anti-goal 4)', () => {
   it('neither a script nor a handler', async () => {
     md('<script>window.pwned = 1</script>\n\n<img src=x onerror="window.pwned = 2">\n\n<a href="javascript:window.pwned=3">x</a>')
@@ -138,6 +157,15 @@ describe('the outline', () => {
     expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
     const target = vi.mocked(Element.prototype.scrollIntoView).mock.contexts.at(-1) as Element
     expect(target.textContent).toBe('三')
+  })
+  it('a heading written in HTML does not shift the outline', async () => {
+    md('<h1 align="center">名字</h1>\n\n# 甲\n\n# 乙')
+    await settle()
+    ;(document.querySelector('#outline-button') as HTMLElement).click()
+    vi.mocked(Element.prototype.scrollIntoView).mockClear()
+    ;([...document.querySelectorAll('#outline a')].find(a => a.textContent === '乙') as HTMLElement).click()
+    const target = vi.mocked(Element.prototype.scrollIntoView).mock.contexts.at(-1) as Element
+    expect(target.textContent).toBe('乙')
   })
   it('one heading has no outline', async () => {
     md('# 只有一个')

@@ -123,6 +123,14 @@ export function createMarked(breaks = false): Marked {
   )
   parser.use({ extensions: [criticAnnotationExtension, highlightCaretExtension, highlightEqExtension] })
   parser.use({ renderer: diagramRenderer })
+  // Markdown 自己的标题做个记号：大纲按 headings.ts 的序号找它们，HTML 写的标题不算数。
+  parser.use({
+    renderer: {
+      heading({ tokens, depth }: Tokens.Heading): string {
+        return `<h${depth} data-md="">${this.parser.parseInline(tokens)}</h${depth}>\n`
+      },
+    },
+  })
   return parser
 }
 
@@ -135,8 +143,11 @@ const FORBID_TAGS = [
 ]
 const FORBID_ATTR = ['srcset', 'background', 'poster', 'action', 'formaction', 'ping', 'lowsrc', 'dynsrc', 'longdesc', 'manifest']
 
-/** 样式里能取东西的写法。KaTeX 要用行内样式，所以样式不能一律去掉。 */
-const LOADS = /url\s*\(|image-set|image\s*\(|@import|expression\s*\(|\\/i
+/**
+ * 样式里能取东西的写法，和能盖到页面别处的写法（一个透明的整屏链接会把「生成卡片」的点按变成打开它的网址）。
+ * KaTeX 要用行内样式，所以样式不能一律去掉；它的定位靠 class。
+ */
+const LOADS = /url\s*\(|image-set|image\s*\(|@import|expression\s*\(|\\|position|z-index|inset/i
 
 let purifier: Purifier | null = null
 
@@ -157,7 +168,8 @@ function purify(): Purifier {
 
 /** 文档的内容不可信：marked 的整段输出都过一遍。 */
 export function sanitize(html: string): string {
-  return purify().sanitize(html, { FORBID_TAGS, FORBID_ATTR, ADD_ATTR: ['data-footnote-ref', 'data-footnote-backref'] }) as string
+  // 文档里的 id 都加上 user-content- 前缀，碰不到页面自己的元素。
+  return purify().sanitize(html, { FORBID_TAGS, FORBID_ATTR, SANITIZE_NAMED_PROPS: true }) as string
 }
 
 // ---- 入口 -------------------------------------------------------------------
