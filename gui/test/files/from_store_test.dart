@@ -178,6 +178,41 @@ void main() {
     expect(Directory(from).listSync(), isEmpty);
   });
 
+  group('previews', () {
+    String prev(String rel) => [tmp.path, 'data', 'files', 'previews', ...rel.split('/')].join(Platform.pathSeparator);
+    File putPreview(String rel, String text) => File(prev(rel))
+      ..createSync(recursive: true)
+      ..writeAsStringSync(text);
+
+    test('count and are cleared, but are not listed', () async {
+      put('1/d/a.png', 'abc');
+      putPreview('1/d/a.png.jpg', 'fives');
+      expect(await store.list(), hasLength(1));
+      expect(await store.bytes(), 8);
+      expect(await store.clear(), (freed: 8, left: false));
+      expect(Directory(from).listSync(), isEmpty);
+      expect(Directory(prev('')).listSync(), isEmpty);
+    });
+
+    test('a fresh part stays, and nothing is deleted through a link', () async {
+      final out = Directory('${tmp.path}/out')..createSync();
+      final mine = File('${out.path}/mine.txt')..writeAsStringSync('mine');
+      putPreview('1/d/b.mp4.rapp-part', 'half');
+      putPreview('1/d/c.jpg', 'xy');
+      Link(prev('1/d/link.jpg')).createSync(mine.path);
+      Link(prev('2')).createSync(out.path);
+      expect(await store.clear(), (freed: 2, left: false));
+      expect(File(prev('1/d/b.mp4.rapp-part')).existsSync(), isTrue);
+      expect(mine.readAsStringSync(), 'mine');
+    }, skip: Platform.isWindows);
+
+    test('no previews directory changes nothing', () async {
+      put('1/d/a.png', 'abc');
+      expect(await store.bytes(), 3);
+      expect(await store.clear(), (freed: 3, left: false));
+    });
+  });
+
   test('a copy that came after the clearing began stays', () async {
     put('123456789/w/a.md');
     expect(await store.clear(now: DateTime.now().subtract(const Duration(seconds: 5))), (freed: 0, left: true));

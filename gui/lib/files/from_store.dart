@@ -179,16 +179,20 @@ class FromStore {
 
   String get _from => '$dataRoot${_sep}files${_sep}from';
 
+  /// The previews of pictures and videos, which `rust/conn/src/res/store.rs` (`preview_path`) keeps beside the copies. They are
+  /// not listed or deleted one by one; they count in what is taken up, and go with the clearing.
+  String get _previews => '$dataRoot${_sep}files${_sep}previews';
+
   /// Newest first. Copies that are not complete are left out, and so are the cards and outlines of documents.
   Future<List<FromFile>> list() {
     final from = _from;
     return Isolate.run(() => _list(from));
   }
 
-  /// What they take up, those that [list] leaves out too.
+  /// What they take up, those that [list] leaves out too, and the previews.
   Future<int> bytes() {
-    final from = _from;
-    return Isolate.run(() => _bytes(from));
+    final from = _from, previews = _previews;
+    return Isolate.run(() => _bytes(from) + _bytes(previews));
   }
 
   /// Deletes [f], and the directories that leaves empty; whether it is gone now.
@@ -197,10 +201,13 @@ class FromStore {
     return Isolate.run(() => _delete(from, path));
   }
 
-  /// Deletes all of them but what is being written or has come since [now]; gives the bytes freed, and whether something is
-  /// left besides what is being written.
+  /// Deletes all of them, previews too, but what is being written or has come since [now]; gives the bytes freed, and whether
+  /// something is left besides what is being written.
   Future<({int freed, bool left})> clear({DateTime? now}) {
-    final from = _from, at = now ?? DateTime.now();
-    return Isolate.run(() => _clear(from, at));
+    final from = _from, previews = _previews, at = now ?? DateTime.now();
+    return Isolate.run(() {
+      final a = _clear(from, at), b = _clear(previews, at);
+      return (freed: a.freed + b.freed, left: a.left || b.left);
+    });
   }
 }
