@@ -15,6 +15,7 @@ import '../files/from_list.dart' show FromSizeRow;
 import '../pages/cmds_page.dart';
 import '../pages/layout_page.dart';
 import '../pages/licenses_page.dart' show openLicensesPage;
+import '../pages/trust_page.dart' show localTrustSource, openTrustPage;
 import '../pages/phrases_page.dart';
 import '../store_build.dart';
 import 'ask_over_row.dart';
@@ -370,6 +371,19 @@ class _Footer extends StatelessWidget {
             ],
             LlmSettingsRow(state: state, style: small),
             if (settings != null) ...[const SizedBox(height: 8), settings!],
+            if (localTrustSource(state) case final trust?)
+              InkWell(
+                key: const Key('trust-settings'),
+                borderRadius: BorderRadius.circular(t.r),
+                onTap: () => openTrustPage(context, trust),
+                child: SizedBox(
+                  height: rowHeight,
+                  child: Row(children: [
+                    Expanded(child: Text('放行', style: small)),
+                    Icon(Icons.chevron_right, color: t.muted, size: 18),
+                  ]),
+                ),
+              ),
             InkWell(
               key: const Key('licenses-settings'),
               borderRadius: BorderRadius.circular(t.r),

@@ -45,6 +45,7 @@ pub mod supervise;
 pub mod system_checks;
 mod term;
 mod term_cmd;
+mod trust_cmd;
 mod update;
 #[cfg(target_os = "macos")]
 pub mod update_mac;

@@ -122,10 +122,11 @@ class PhoneReplies extends ChangeNotifier {
 
   /// A button of the card: [keys] go with the question's [seq]; [doneWord] says it went.
   /// Returns true only when the keys were sent (not refused up front, not failed).
-  Future<bool> keys(String itemId, ReplyTarget t, int? seq, List<String> keys, {required String doneWord}) async {
+  /// [text]: what a person says with a no to a card of rapp; it goes nowhere else.
+  Future<bool> keys(String itemId, ReplyTarget t, int? seq, List<String> keys, {required String doneWord, String? text}) async {
     if (!_ready(itemId, t, seq, 'blocked')) return false;
     final base = _base(t);
-    if (!await _sendOnce(itemId, t, base, doneWord, () => _go(t, seq: seq, keys: keys))) return false;
+    if (!await _sendOnce(itemId, t, base, doneWord, () => _go(t, seq: seq, keys: keys, text: text))) return false;
     _watch(itemId, t, base, doneWord);
     return true;
   }

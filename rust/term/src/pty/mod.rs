@@ -5,6 +5,7 @@ pub mod consent;
 pub mod console;
 pub mod fg;
 pub mod fit;
+pub mod ghostty_size;
 pub mod grid;
 pub mod holder;
 pub mod input_box;

@@ -420,6 +420,34 @@ rapp term send <会话> --note "<意见>" --answer <状态号>
 - **「放行」那一页长什么样。** 约束：上半是已放开的种类，能关；内置的 4 个大类总是列出来，能开；下半是最近的记录，每一行能点「放开这一类」（永远要问的没有这个按钮）。
 - **计划怎么分。** 建议 3 份：① 判定、放行记录、审计、`rapp trust`、`rapp audit`（纯逻辑，行为不变）；② 三道闸、放行卡片、`send` 的新选项和退出码、初审意见；③ Host 启动检查、「放行」页、skill 和说明。①②③ 各自能合并。
 
+### 第 ① 份做完时定下的（2026-12-09，计划 `2026-12-09-rapp-exec-permission-1-rules.md`）
+
+- 判定在 rapp-term 的 `gate/`，两份记录的格式在 rapp-net；`rapp trust` 经 IPC，`rapp audit` 直接读文件（用户确认）。
+- 比本文多拦的，都是往多问的方向：查永远要问时也去掉 `command`、`builtin`、`nohup`、`nice`、`time`、`timeout`（用户确认）；`find` 带 `-delete`、`-exec` 这一类整行是字面类（用户确认）；子 shell 的 `(`、`)`、`env -S`、`&>` 写文件也算看不透。
+- 反斜杠续行照 shell 的读法连起来：`ls\⏎rm x` 是 `lsrm x`。
+- 写文件的确认框，路径在目录以外是字面类（用户确认）。读文件的不看目录，碰到密钥位置是永远要问。
+- 审计里放开、收回两种事，`decision` 写 `opened`、`closed`。
+- §4.10 的选项对过 `--help`（Claude Code 2.1.340、Codex 0.172.0、OpenCode 2.4.5）：Claude Code 加了 `--allow-dangerously-skip-permissions`；Codex 0.172.0 不再列 `--yolo`，留着；Codex 加了 `-c`/`--config` 里带 `danger-full-access` 的写法。读配置文件的那一半在第 ③ 份。
+- `trust-dir` 和 Codex 确认框的样子还没实测，放第 ② 份；实测之前没有确认框会被读成 `trust-dir`。
+
+### 第 ② 份做完时定下的（2026-12-09，计划 `2026-12-09-rapp-exec-permission-2-gates.md`）
+
+- 三道闸都在 rapp-term 的 serve 里（`rust/term/src/serve/gate.rs`、`serve/commands/gated.rs`）。放行卡片在 serve 的内存里，挂在目标终端上：它的各种行里 `ps` 换成 `app=rapp`、`state=blocked` 的提问，`ps.ask.text` 是命令原文，旁边多一项 `card`。人答卡片走现有的 `reply_term`，用假键 `Rapp-Allow-Once`、`Rapp-Deny`（拒绝时 `text` 是人写的话），serve 拦下，一个字节都不进终端。
+- 「自己的 shell 在前面」认的是：前台程序是终端自己起的那个，而且是一个 shell（`zsh`、`bash`…）。`rapp-term run -- claude` 这样直接跑程序的终端，前台是程序：上报状态就当 agent，不上报就是字面类。
+- `trust-dir` 能认：Claude Code 2.1.340 把「信任这个目录吗」上报成 `msg=trust this folder`；允许这一次是 `Down`、`Enter`。实测见 `docs/superpowers/measurements/2026-12-09-rapp-exec-permission-keys.md`。
+- 别的设备来的 `send`、`open` 在目标设备上最多等 10 秒（两台设备之间的请求时间是定死的），等不到就是 7，照常再运行一次接着等。
+- 意见挂在那个确认框的状态号上（`notes`），harness 自己的确认框和 rapp 的卡片都显示。
+- 电脑上：本机终端列表里有卡片的那一行下面显示问的内容和「允许这一次」「拒绝」两个按钮。手机上：「需要你」的卡片，拒绝时可以写一句话。
+- 测试：rapp-term 的 `serve` 多了只给测试用的 `--no-gates`、`--data-root`；测别的功能的测试关着闸跑，闸有自己的测试（`rust/term/tests/serve.rs` 末尾、`rust/testkit/tests/exec_gates.rs`）。
+- skill 和 `AGENTS-host.md` 照 §4.11 改了（本来排在第 ③ 份，放在这里一起改，免得新版里旧写法报 6）。
+
+### 第 ③ 份做完时定下的（2026-12-09，计划 `2026-12-09-rapp-exec-permission-3-host-and-page.md`）
+
+- 启动检查在 `rust/service/src/host/check.rs`。不合格时：组件状态写原因（部分可用），不开终端、不送启动命令；通知 `host-allow-all` 发 1 次，审计记 1 行（`via=host_start`、`decision=refused`）；改好了发 `clear`。正在跑的 Host 照常收定时送话。
+- 「放行」页：电脑上在「全局设置」里，只看本机，**直接读写本机数据目录里的 `local/trust.json` 和 `local/audit/`**，不经本机接口（Host 的 harness 能连到本机接口，放开不能走那里）。手机上在「设置」里，先选设备，经设备之间的 `trust`、`set_trust`，只给钥匙信任的设备。
+- 能放开的：内置 4 类，和最近 30 天记录里出现过、不是永远要问的种类；字面类要带原文。页上列最近 7 天、最多 200 行，新的在前。
+- 启动命令里的程序不在表里时，状态写「不认识 <程序> 的权限配置，没有检查」，照常启动。
+
 ## 确认后要跟着改的
 
 - 命令规格：§4.2 的退出码表加 6、7；`send` 的选项加 `--allow-once`、`--deny`、`--note`、`--hold`；答复权限确认框的写法。

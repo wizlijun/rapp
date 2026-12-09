@@ -1115,6 +1115,9 @@ class _Column extends StatelessWidget {
                 onFront: (defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.windows)
                     ? state.frontLocalTerm
                     : null,
+                onAnswer: localId == null
+                    ? null
+                    : (r, keys) => state.hub?.replyTerm(localId, r.id, seq: r.ps?.seq, keys: keys),
               ),
             ),
           if (defaults?.term case final f?) ...[

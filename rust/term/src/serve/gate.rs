@@ -1,0 +1,405 @@
+//! What the gates keep (exec-permission spec §4.4–§4.8): the cards a person is asked on, the notes put on a question,
+//! where the trust and audit records are. The flow that uses them is in `commands::gated`.
+//!
+//! A card hangs on the terminal it is about: while it waits, every row of that terminal shows a question of `rapp`
+//! in place of the program's status (`app=rapp`, `state=blocked`), with the whole command in `ask.text` and the rest
+//! in `card`. A person answers it as any question, through `reply`, with the keys [`ALLOW`] or [`DENY`]; nothing of
+//! that ever reaches the terminal.
+
+use crate::by::Caller;
+use crate::gate::{self as rules, Decision, Verdict, Where};
+use crate::list::TermRow;
+use crate::pty::ask::Ask;
+use crate::pty::local::Status;
+use crate::pty::ps::Ps;
+use rapp_net::audit::{self, Line, Term};
+use rapp_net::trust::Trust;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// The keys a person answers a card with: not keys, never sent anywhere.
+pub const ALLOW: &str = "Rapp-Allow-Once";
+pub const DENY: &str = "Rapp-Deny";
+/// Whether `keys` answer a card: they never go to a terminal, card or not.
+pub fn is_card_key(keys: &[String]) -> bool {
+    matches!(keys, [k] if k == ALLOW || k == DENY)
+}
+
+/// The buttons of a card, as `ask.buttons` has them.
+pub const BUTTONS: [&str; 2] = ["允许这一次", "拒绝"];
+/// `--hold`: by default, and at most.
+pub const HOLD: u64 = 100;
+pub const HOLD_MAX: u64 = 600;
+/// A card nobody answered goes after this long; what came of one is kept this long for the command to ask again.
+pub const EXPIRE: u64 = 3600;
+pub const KEEP: u64 = 600;
+/// The longest note, in characters.
+pub const NOTE_MAX: usize = 200;
+
+/// What the commands are told.
+pub mod code {
+    /// A person did not let it through: said no, or the card went void or expired. Exit 6.
+    pub const DENIED: &str = "denied";
+    /// Only a person can do this. Exit 6.
+    pub const ONLY_PERSON: &str = "only person";
+    /// Still waiting for a person. Exit 7.
+    pub const WAITING: &str = "waiting";
+}
+
+/// What came of a card.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Outcome {
+    /// Allowed, and sent.
+    Allowed,
+    Denied(Option<String>),
+    Void,
+    Expired,
+}
+
+impl Outcome {
+    pub fn decision(&self) -> &'static str {
+        match self {
+            Outcome::Allowed => audit::decision::ALLOWED_ONCE,
+            Outcome::Denied(_) => audit::decision::DENIED,
+            Outcome::Void => audit::decision::VOID,
+            Outcome::Expired => audit::decision::EXPIRED,
+        }
+    }
+}
+
+/// What a row shows of a card, beside its question.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CardView {
+    /// The terminal that asks, by name.
+    pub by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<String>,
+    /// Which of the 4 always asked, and in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub never: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub never_label: Option<String>,
+    /// What the terminal that asks said of why (`--note`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// An opinion a terminal put on another's question (`--note` with `--answer`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Note {
+    /// The terminal that said it, by name.
+    pub by: String,
+    pub text: String,
+}
+
+/// A send that waits for a person.
+#[derive(Clone, Debug)]
+pub struct Card {
+    /// What it is answered at.
+    pub seq: u64,
+    pub target: Term,
+    pub caller: Option<Caller>,
+    /// The caller is a terminal of this device: when it goes, so does the card.
+    pub caller_here: bool,
+    pub caller_name: String,
+    pub text: String,
+    pub enter: bool,
+    pub keys: Vec<String>,
+    pub verdict: Verdict,
+    pub note: Option<String>,
+    /// The target as it was: its state's number and its last input. Either changed, and it is void.
+    pub st_seq: Option<u64>,
+    pub input: u64,
+    pub since: u64,
+    /// For `open`: what was opened, so that the same `open` again finds it.
+    pub open: Option<String>,
+    pub result: Option<(Outcome, u64)>,
+    /// Its result was told to a command.
+    pub told: bool,
+}
+
+impl Card {
+    pub fn view(&self) -> CardView {
+        let (kinds, never) = match &self.verdict {
+            Verdict::Kinds(k) => (k.clone(), None),
+            Verdict::Literal { key, .. } => (vec![key.clone()], None),
+            Verdict::Never(n) => (vec![], Some(*n)),
+        };
+        CardView {
+            by: self.caller_name.clone(),
+            cwd: self.target.cwd.clone(),
+            kinds,
+            never: never.map(|n| n.as_str().into()),
+            never_label: never.map(|n| n.label().into()),
+            note: self.note.clone(),
+        }
+    }
+
+    /// The question the target shows while it waits.
+    pub fn ps(&self) -> Ps {
+        let msg = format!("{} 要在 {} 里运行", self.caller_name, self.target.name);
+        let text = if self.keys.is_empty() { self.text.clone() } else { format!("{} {}", self.text, self.keys.join(" ")).trim().to_string() };
+        Ps {
+            state: "blocked".into(),
+            kind: Some("permission".into()),
+            app: Some("rapp".into()),
+            msg: Some(msg.chars().take(crate::pty::ps::MSG_CHARS).collect()),
+            progress: None,
+            since: self.since,
+            stopped: 0,
+            seq: self.seq,
+            asked: None,
+            ask: Some(Ask {
+                kind: "command".into(),
+                text,
+                options: vec![],
+                whole: true,
+                buttons: BUTTONS.iter().map(|b| b.to_string()).collect(),
+                of: None,
+            }),
+            children: vec![],
+            children_more: 0,
+        }
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.result.is_none()
+    }
+
+    /// The audit line of what came of it.
+    pub fn line(&self, via: &str, outcome: &Outcome, device: Option<String>) -> Line {
+        let (kind, never) = match &self.verdict {
+            Verdict::Kinds(k) => (k.clone(), None),
+            Verdict::Literal { key, .. } => (vec![key.clone()], None),
+            Verdict::Never(n) => (vec![], Some(n.as_str().to_string())),
+        };
+        let who = match outcome {
+            Outcome::Void | Outcome::Expired => audit::who::TERM,
+            _ => audit::who::PERSON,
+        };
+        Line {
+            ts: audit::now_ms(),
+            via: via.into(),
+            who: who.into(),
+            device,
+            caller: self.caller.as_ref().map(|c| Term { id: c.term.clone(), name: self.caller_name.clone(), cwd: None }),
+            target: Some(self.target.clone()),
+            kind,
+            never,
+            text: Some(self.text.clone()),
+            whole: Some(true),
+            note: self.note.clone(),
+            decision: outcome.decision().into(),
+            said: match outcome {
+                Outcome::Denied(s) => s.clone(),
+                _ => None,
+            },
+        }
+    }
+}
+
+/// The gates' memory, in serve.
+pub struct Gate {
+    /// By target id: one card a terminal, waiting, or with its result for a while.
+    cards: Mutex<HashMap<String, Card>>,
+    /// By target id: the notes on its question, and the question's `seq`.
+    notes: Mutex<HashMap<String, (u64, Vec<Note>)>>,
+    /// Woken when a card has a result.
+    pub decided: tokio::sync::Notify,
+    /// One gate decision at a time: what a target is like and what is done about it are one step.
+    pub step: tokio::sync::Mutex<()>,
+    root: Option<PathBuf>,
+    home: PathBuf,
+}
+
+/// Now, in Unix seconds.
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+impl Gate {
+    /// `root`: the data root (its `local/trust.json`, `local/audit/`); none: nothing is open and nothing is written.
+    pub fn new(root: Option<PathBuf>) -> Gate {
+        let home = rapp_net::config::user_home().unwrap_or_else(|| PathBuf::from("/"));
+        Gate { cards: Default::default(), notes: Default::default(), decided: Default::default(), step: Default::default(), root, home }
+    }
+
+    pub fn trust(&self) -> Trust {
+        self.root.as_deref().map(|r| Trust::load(r).0).unwrap_or_default()
+    }
+
+    /// What `line` is, run in `cwd`.
+    pub fn verdict_line(&self, line: &str, cwd: &Path) -> Verdict {
+        let data_root = self.root.clone().unwrap_or_else(|| self.home.join("rapp"));
+        rules::classify_line(line, &Where { cwd, home: &self.home, data_root: &data_root }, &rules::Disk)
+    }
+
+    /// What the question `ps` of a terminal in `cwd` is.
+    pub fn verdict_prompt(&self, ps: &Ps, cwd: &Path) -> Verdict {
+        let data_root = self.root.clone().unwrap_or_else(|| self.home.join("rapp"));
+        rules::classify_prompt(ps.msg.as_deref(), ps.ask.as_ref(), &Where { cwd, home: &self.home, data_root: &data_root }, &rules::Disk)
+    }
+
+    pub fn decide(&self, v: &Verdict, host: bool) -> Decision {
+        rules::decide(v, &self.trust(), host)
+    }
+
+    /// Adds `line` to the audit record; one that cannot be written is only a warning on stderr (serve's log).
+    pub fn audit(&self, line: &Line) {
+        let Some(root) = &self.root else { return };
+        if let Err(e) = audit::append(root, line) {
+            eprintln!("{{\"ev\":\"audit_failed\",\"err\":\"{}\"}}", e.kind());
+        }
+    }
+
+    pub fn any_waiting(&self) -> bool {
+        lock(&self.cards).values().any(Card::waiting)
+    }
+
+    pub fn card(&self, target: &str) -> Option<Card> {
+        lock(&self.cards).get(target).cloned()
+    }
+
+    /// The card waiting on `target`.
+    pub fn waiting(&self, target: &str) -> Option<Card> {
+        self.card(target).filter(Card::waiting)
+    }
+
+    /// The card a command run again means: the same terminal asked, for the same thing, on the same target (or `open`).
+    pub fn same(&self, caller: Option<&Caller>, target: Option<&str>, text: Option<&str>, open: Option<&str>) -> Option<Card> {
+        let now = now();
+        lock(&self.cards)
+            .values()
+            .find(|c| {
+                c.caller.as_ref() == caller
+                    && text.is_none_or(|t| c.text == t)
+                    && c.open.as_deref() == open
+                    && target.is_none_or(|t| c.target.id == t)
+                    && !c.told
+                    && c.result.as_ref().is_none_or(|(_, at)| now.saturating_sub(*at) < KEEP)
+            })
+            .cloned()
+    }
+
+    pub fn put(&self, card: Card) {
+        lock(&self.cards).insert(card.target.id.clone(), card);
+    }
+
+    /// Gives the card on `target` its result, once; false when it has one already.
+    pub fn settle(&self, target: &str, outcome: Outcome) -> Option<Card> {
+        let mut cards = lock(&self.cards);
+        let c = cards.get_mut(target).filter(|c| c.waiting())?;
+        c.result = Some((outcome, now()));
+        let c = c.clone();
+        drop(cards);
+        self.decided.notify_waiters();
+        Some(c)
+    }
+
+    /// Marks the result of the card on `target` as told to a command.
+    pub fn told(&self, target: &str) {
+        if let Some(c) = lock(&self.cards).get_mut(target) {
+            c.told = true;
+        }
+    }
+
+    /// Voids the waiting cards whose target changed or went, or whose caller went (a local one), and lets old ones go;
+    /// `live` is every terminal there is. What was voided or expired, for the audit.
+    pub fn sweep(&self, live: &[Status], id_of: impl Fn(&Status) -> String) -> Vec<(Card, Outcome)> {
+        let now = now();
+        let mut out = Vec::new();
+        let mut cards = lock(&self.cards);
+        cards.retain(|_, c| c.result.as_ref().is_none_or(|(_, at)| now.saturating_sub(*at) < KEEP));
+        for c in cards.values_mut().filter(|c| c.waiting()) {
+            let target = live.iter().find(|s| id_of(s) == c.target.id);
+            let changed = match target {
+                None => true,
+                Some(s) => s.st().map(|s| s.seq) != c.st_seq || s.input != c.input,
+            };
+            let caller_gone = c.caller_here && c.caller.as_ref().is_some_and(|k| !live.iter().any(|s| id_of(s) == k.term));
+            let outcome = if changed || caller_gone {
+                Outcome::Void
+            } else if now.saturating_sub(c.since) >= EXPIRE {
+                Outcome::Expired
+            } else {
+                continue;
+            };
+            c.result = Some((outcome.clone(), now));
+            out.push((c.clone(), outcome));
+        }
+        drop(cards);
+        if !out.is_empty() {
+            self.decided.notify_waiters();
+        }
+        out
+    }
+
+    /// Puts `note` by `by` on the question `seq` of `target`: one a terminal, the last one kept.
+    pub fn note(&self, target: &str, seq: u64, by: &str, text: &str) {
+        let mut notes = lock(&self.notes);
+        let e = notes.entry(target.into()).or_insert((seq, vec![]));
+        if e.0 != seq {
+            *e = (seq, vec![]);
+        }
+        e.1.retain(|n| n.by != by);
+        e.1.push(Note { by: by.into(), text: text.chars().take(NOTE_MAX).collect() });
+    }
+
+    /// The notes on the question `seq` of `target`; none once the question is another.
+    pub fn notes(&self, target: &str, seq: Option<u64>) -> Vec<Note> {
+        let mut notes = lock(&self.notes);
+        match (notes.get(target), seq) {
+            (Some((s, n)), Some(seq)) if *s == seq => n.clone(),
+            (Some(_), _) => {
+                notes.remove(target);
+                vec![]
+            }
+            _ => vec![],
+        }
+    }
+
+    /// The rows as they are to be shown: a terminal with a waiting card asks rapp's question, and the notes go with the
+    /// question they are on.
+    pub fn apply(&self, rows: &mut [TermRow]) {
+        for r in rows {
+            let seq = match self.waiting(&r.id) {
+                Some(c) => {
+                    r.ps = Some(c.ps());
+                    r.card = Some(c.view());
+                    r.unread = true;
+                    Some(c.seq)
+                }
+                None => r.st.as_ref().map(|s| s.seq),
+            };
+            r.notes = self.notes(&r.id, seq);
+        }
+    }
+
+    /// The same for one of `told`'s or `named`'s rows (JSON, with `id`).
+    pub fn apply_json(&self, v: &mut serde_json::Value) {
+        let Some(id) = v["id"].as_str().map(String::from) else { return };
+        let seq = match self.waiting(&id) {
+            Some(c) => {
+                v["ps"] = serde_json::json!(c.ps());
+                v["card"] = serde_json::json!(c.view());
+                if v.get("st").is_some() {
+                    v["st"] = serde_json::json!({"state": "blocked", "seq": c.seq});
+                }
+                Some(c.seq)
+            }
+            None => v["st"]["seq"].as_u64(),
+        };
+        let notes = self.notes(&id, seq);
+        if !notes.is_empty() {
+            v["notes"] = serde_json::json!(notes);
+        }
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}

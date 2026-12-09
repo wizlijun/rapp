@@ -49,7 +49,11 @@ const BAD_ARGS: &str = "bad arguments";
 const NAME_MAX: usize = 255;
 
 /// What a list says of each terminal.
-const ROW: &[&str] = &["id", "name", "st", "fg", "cwd", "by", "ps", "resume", "host_agent"];
+/// How long a send or an open from another device waits for a person here, at most: a request between two devices has
+/// a fixed time.
+const FAR_HOLD: u64 = 10;
+
+const ROW: &[&str] = &["id", "name", "st", "fg", "cwd", "by", "ps", "resume", "host_agent", "card", "notes"];
 
 /// The answer of the device `id` to the IPC command `cmd`, made anew. Once `left` completes nothing more is asked of it, and
 /// it sees a request it has closed, which keeps it from what it has not begun.
@@ -220,6 +224,11 @@ pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyh
         let mut args = verb.args(&args);
         if verb.word == "open" {
             args["cwd"] = json!(dir(&args["cwd"], rapp_net::config::user_home())?);
+        }
+        // Between two devices a request has a fixed time: a person is waited for this long at most there, and the command
+        // asks again (exit 7) as it would after any wait (exec-permission spec §4.4).
+        if matches!(verb.word, "send" | "open") {
+            args["hold"] = json!(args["hold"].as_u64().unwrap_or(FAR_HOLD).min(FAR_HOLD));
         }
         request(verb, args, here.as_deref().unwrap_or_default(), who, far)
     };

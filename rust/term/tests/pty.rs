@@ -134,6 +134,21 @@ async fn a_fit_view_resizes_the_window() {
     w.wait_output("\x1b[8;20;90t");
 }
 
+/// Ghostty ignores `ESC[8;r;ct`: the size goes to the viewer, for its service to make the window.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_ghostty_window_s_size_goes_to_the_viewer() {
+    let d = short_dir();
+    let w = Window::start_env(d.path(), &["--name", "t", "--", "/bin/cat"], &[("TERM_PROGRAM", "ghostty".into())], &[]);
+    let mut v = Viewer::connect(d.path(), "t").await;
+    v.open().await;
+    v.send(json!({"t":"view","pane":"%0","cols":90,"rows":20,"fit":true})).await;
+    let seen = v.until(|_, m| m["t"] == "window").await;
+    assert_eq!(seen.last().unwrap(), &json!({"t":"window","cols":90,"rows":20}));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!w.output().contains("\x1b[8;"), "{:?}", w.output());
+}
+
 #[tokio::test]
 async fn typing_from_a_second_viewer_takes_over_after_two_seconds() {
     let d = short_dir();
