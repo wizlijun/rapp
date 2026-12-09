@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -67,6 +68,47 @@ class _Beside implements Beside {
     asks++;
     await askHeld?.future;
     if (askFails case final e?) throw e;
+  }
+}
+
+/// Gets the original when the test says so.
+class _Original implements Original {
+  final notes = ValueNotifier<String?>(null);
+
+  /// The size it has when the question is asked; null: no question.
+  int? big;
+  final asked = <int>[];
+  var stops = 0, theres = 0, fetches = 0;
+  Completer<String?>? coming;
+
+  /// What [openThere] gives.
+  String? thereSays;
+
+  @override
+  ValueListenable<String?> get note => notes;
+
+  @override
+  Future<String?> fetch({required Future<bool> Function(int size) confirm}) async {
+    fetches++;
+    if (big case final size?) {
+      asked.add(size);
+      if (!await confirm(size)) return null;
+    }
+    coming = Completer();
+    return coming!.future;
+  }
+
+  @override
+  void stop() {
+    stops++;
+    notes.value = null;
+    if (!(coming?.isCompleted ?? true)) coming!.complete(null);
+  }
+
+  @override
+  Future<String?> openThere() async {
+    theres++;
+    return thereSays;
   }
 }
 
@@ -150,7 +192,13 @@ void main() {
   }
 
   Future<void> open(WidgetTester t, String name,
-      {String? stale, Beside? beside, Size size = const Size(390, 844), double scale = 1, RappTheme theme = RappTheme.matrix}) async {
+      {String? stale,
+      Beside? beside,
+      Size size = const Size(390, 844),
+      double scale = 1,
+      RappTheme theme = RappTheme.matrix,
+      String? source,
+      PreviewOf? preview}) async {
     t.view.physicalSize = size;
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -161,7 +209,15 @@ void main() {
       builder: (c, child) => MediaQuery(data: MediaQuery.of(c).copyWith(textScaler: TextScaler.linear(scale)), child: child!),
       home: Builder(
         builder: (c) => TextButton(
-          onPressed: () => openViewer(c, ViewFile(path: '$dir/$name', source: '/w/docs/$name', device: '111', staleLine: stale, beside: beside)),
+          onPressed: () => openViewer(
+              c,
+              ViewFile(
+                  path: '$dir/$name',
+                  source: source ?? '/w/docs/$name',
+                  device: '111',
+                  staleLine: stale,
+                  beside: beside,
+                  preview: preview)),
           child: const Text('go'),
         ),
       ),
@@ -379,6 +435,170 @@ void main() {
       await two.up();
       await t.pumpAndSettle();
       expect(scale(), greaterThan(1.5));
+    });
+  });
+
+  group('a preview', () {
+    const mb = 1024 * 1024, orig = 62 * mb ~/ 10, label = '预览图 · 原图 6.2 MB';
+    late _Original original;
+    final button = find.byKey(const Key('viewer-original')), stop = find.byKey(const Key('viewer-original-stop'));
+    final there = find.byKey(const Key('viewer-there'));
+    setUp(() => original = _Original());
+
+    PreviewOf previewOf({bool opens = false, int? size = orig}) =>
+        PreviewOf(kind: PreviewKind.image, bytes: mb, orig: size, width: 40, height: 20, opens: opens, original: original);
+
+    /// The preview of `/w/docs/a.png` is `a.png.jpg`, 40 × 20; the original is `a.png`, 80 × 80.
+    Future<void> preview(WidgetTester t, {bool opens = false, int? size = orig, Size screen = const Size(390, 844), double scale = 1}) async {
+      await png(t, '$dir/a.png.jpg');
+      await png(t, '$dir/a.png', width: 80, height: 80);
+      await open(t, 'a.png.jpg', source: '/w/docs/a.png', preview: previewOf(opens: opens, size: size), size: screen, scale: scale);
+    }
+
+    Size decoded(WidgetTester t) {
+      final i = t.widget<RawImage>(find.byType(RawImage)).image!;
+      return Size(i.width.toDouble(), i.height.toDouble());
+    }
+
+    testWidgets('says that it is one, with 「原图」 at the top', (t) async {
+      await preview(t);
+      expect(find.text('a.png'), findsOneWidget);
+      expect(find.text(label), findsOneWidget);
+      expect(button, findsOneWidget);
+      expect(t.getTopLeft(button).dy, t.getTopLeft(find.byKey(const Key('viewer-share'))).dy);
+      expect(t.getSize(button).height, greaterThanOrEqualTo(phoneTap));
+      expect(there, findsNothing);
+      expect(decoded(t).aspectRatio, 2);
+      await preview(t, opens: true, size: null);
+      expect(find.text('预览图'), findsOneWidget);
+      expect(t.getSize(there).height, greaterThanOrEqualTo(phoneTap));
+    });
+
+    testWidgets('「原图」 over the limit asks first, without 「在远端打开」', (t) async {
+      original.big = orig;
+      await preview(t, opens: true);
+      await t.tap(button);
+      await t.pumpAndSettle();
+      expect(find.text('a.png 有 6.2 MB'), findsOneWidget);
+      final dialog = find.byType(AlertDialog);
+      for (final words in ['取消', '仍然下载']) {
+        expect(find.descendant(of: dialog, matching: find.text(words)), findsOneWidget);
+      }
+      expect(find.descendant(of: dialog, matching: find.text('在远端打开')), findsNothing);
+      await t.tap(find.text('取消'));
+      await t.pumpAndSettle();
+      expect(original.asked, [orig]);
+      expect(original.coming, isNull);
+      expect(find.text(label), findsOneWidget);
+      await t.tap(button);
+      await t.pumpAndSettle();
+      await t.tap(find.text('仍然下载'));
+      await t.pump();
+      expect(original.coming, isNotNull);
+    });
+
+    testWidgets('while it comes the line says how far, with 「取消」', (t) async {
+      await preview(t);
+      await t.tap(button);
+      await t.pump();
+      original.notes.value = 'a.png 1.0 / 6.2 MB';
+      await t.pump();
+      expect(find.text('a.png 1.0 / 6.2 MB'), findsOneWidget);
+      expect(find.text(label), findsNothing);
+      expect(t.getSize(stop).height, greaterThanOrEqualTo(phoneTap));
+      await t.tap(button);
+      await t.pump();
+      expect(original.fetches, 1, reason: 'one at a time');
+      await t.tap(stop);
+      await t.pump();
+      expect(original.stops, 1);
+      expect((find.text(label).evaluate().length, stop.evaluate().length), (1, 0));
+      expect(decoded(t).aspectRatio, 2);
+    });
+
+    testWidgets('once it is here it is shown and shared, and the line and 「原图」 are gone', (t) async {
+      await preview(t, opens: true);
+      await t.tap(button);
+      await t.pump();
+      original.coming!.complete('$dir/a.png');
+      await settle(t);
+      expect(decoded(t).aspectRatio, 1);
+      expect((button.evaluate().length, there.evaluate().length, find.text(label).evaluate().length), (0, 0, 0));
+      await t.tap(find.text('分享'));
+      await t.pump();
+      expect(calls, [('share', '$dir/a.png')]);
+    });
+
+    testWidgets('one that is here from before says so', (t) async {
+      await preview(t);
+      await t.tap(button);
+      await t.pump();
+      original.notes.value = '连不上对方，这是 12月8日 13:20 取的';
+      original.coming!.complete('$dir/a.png');
+      await settle(t);
+      expect(decoded(t).aspectRatio, 1);
+      expect(find.text('连不上对方，这是 12月8日 13:20 取的'), findsOneWidget);
+      expect(stop, findsNothing);
+    });
+
+    testWidgets('a failure leaves the preview and says why', (t) async {
+      await preview(t);
+      await t.tap(button);
+      await t.pump();
+      original.notes.value = '文件已经不在了';
+      original.coming!.complete(null);
+      await t.pump();
+      await t.pump();
+      expect(find.text('文件已经不在了'), findsOneWidget);
+      expect((button.evaluate().length, find.text(label).evaluate().length), (1, 1));
+      expect(decoded(t).aspectRatio, 2);
+    });
+
+    testWidgets('「在远端打开」 has its device open it, and leaves the page when the app went there', (t) async {
+      await preview(t, opens: true);
+      original.thereSays = '已在 mini 上用 预览 打开';
+      await t.tap(there);
+      await t.pumpAndSettle();
+      expect((original.theres, find.text('已在 mini 上用 预览 打开').evaluate().length), (1, 1));
+      expect(find.byType(ViewerPage), findsOneWidget);
+      original.thereSays = '';
+      await t.tap(there);
+      await t.pumpAndSettle();
+      expect(find.byType(ViewerPage), findsOneWidget);
+      original.thereSays = null;
+      await t.tap(there);
+      await t.pumpAndSettle();
+      expect(find.byType(ViewerPage), findsNothing);
+    });
+
+    testWidgets('leaving the page stops what is coming', (t) async {
+      await preview(t);
+      await t.tap(button);
+      await t.pump();
+      await t.tap(find.byKey(const Key('viewer-back')));
+      await t.pumpAndSettle();
+      expect(original.stops, 1);
+    });
+
+    testWidgets('it fits on a small screen with big letters', (t) async {
+      for (final opens in [false, true]) {
+        await preview(t, opens: opens, screen: const Size(320, 480), scale: 2);
+        expect(t.takeException(), isNull);
+        await t.tap(button);
+        await t.pump();
+        original.notes.value = 'a.png 3.2 / 12 MB · 1.1 MB/s · 还要 8 秒';
+        await t.pump();
+        expect(t.takeException(), isNull);
+        await t.tap(stop);
+        await t.pump();
+      }
+    });
+
+    testWidgets('a picture without one looks as before', (t) async {
+      await png(t, '$dir/p.png');
+      await open(t, 'p.png');
+      expect((button.evaluate().length, there.evaluate().length), (0, 0));
+      expect(find.textContaining('预览图'), findsNothing);
     });
   });
 

@@ -13,6 +13,7 @@ import '../phone/widgets.dart' show phoneTap;
 import '../system_open.dart' show openUrl;
 import '../term/files_api.dart';
 import '../ui/controls.dart';
+import '../ui/load_row.dart' show memBytes;
 import '../ui/tokens.dart';
 import 'beside.dart';
 import 'md_blocks.dart';
@@ -78,7 +79,11 @@ class _ViewerPageState extends State<ViewerPage> {
   Timer? _again, _end;
   var _looking = false;
 
-  ViewFile get _file => widget.file;
+  /// What is shown: the preview, until the file itself is here.
+  late ViewFile _file = widget.file;
+
+  /// The original of the preview is being got, or opened on its device.
+  var _waiting = false;
   String get _dir => File(_file.path).parent.path;
 
   @override
@@ -100,6 +105,7 @@ class _ViewerPageState extends State<ViewerPage> {
 
   @override
   void dispose() {
+    if (_waiting) widget.file.preview?.original.stop();
     _stopLooking();
     _at.dispose();
     super.dispose();
@@ -198,6 +204,78 @@ class _ViewerPageState extends State<ViewerPage> {
     });
   }
 
+  /// Gets the file itself and shows it in the preview's place; by the system when this page cannot show it.
+  Future<void> _getOriginal(PreviewOf p) async {
+    setState(() => _waiting = true);
+    final path = await p.original.fetch(confirm: _confirm);
+    if (!mounted) return;
+    setState(() => _waiting = false);
+    final note = p.original.note.value;
+    if (path == null) return note == null ? null : _tell(note);
+    final f = ViewFile(path: path, source: _file.source, device: _file.device, staleLine: note, beside: _file.beside);
+    try {
+      await showCopy(f, view: (f) async {
+        if (mounted) setState(() => _file = f);
+      });
+    } catch (_) {
+      _tell('没有打开');
+    }
+  }
+
+  /// Whether the person wants all [size] bytes. 「在远端打开」 is on the page.
+  Future<bool> _confirm(int size) async {
+    if (!mounted) return false;
+    return await showDialog<bool>(
+          context: context,
+          builder: (c) => ControlMetrics(
+            minHeight: phoneTap,
+            child: AlertDialog(
+              title: Text('${nameOf(_file.source)} 有 ${memBytes(size)}'),
+              actionsOverflowDirection: VerticalDirection.up,
+              actions: [
+                RappButton.quiet(
+                    key: const Key('viewer-original-cancel'), label: '取消', onPressed: () => Navigator.pop(c, false)),
+                RappButton.primary(key: const Key('viewer-original-ok'), label: '仍然下载', onPressed: () => Navigator.pop(c, true)),
+              ],
+            ),
+          ),
+        ) ??
+        false;
+  }
+
+  /// Has the device of the original open it; this page goes when the app went to the session that did.
+  Future<void> _openThere(PreviewOf p) async {
+    setState(() => _waiting = true);
+    final told = await p.original.openThere();
+    if (!mounted) return;
+    setState(() => _waiting = false);
+    if (told == null) {
+      unawaited(Navigator.of(context).maybePop());
+    } else if (told.isNotEmpty) {
+      _tell(told);
+    }
+  }
+
+  /// What the preview is, or how far its original is.
+  Widget _previewLine(PreviewOf p, TextStyle? style) {
+    Widget button(String name, String label, VoidCallback onPressed) => ControlMetrics(
+        minHeight: phoneTap, child: RappButton.secondary(key: Key('viewer-$name'), label: label, onPressed: onPressed));
+    Widget line(String words, Widget? action) => Wrap(
+          spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [Text(words, style: style), ?action],
+        );
+    final orig = p.orig, what = orig == null ? '预览图' : '预览图 · 原图 ${memBytes(orig)}';
+    if (_waiting) {
+      // Nothing is said while the person is asked about its size.
+      return ValueListenableBuilder(
+        valueListenable: p.original.note,
+        builder: (_, note, _) => note == null ? line(what, null) : line(note, button('original-stop', '取消', p.original.stop)),
+      );
+    }
+    return line(what, p.opens ? button('there', '在远端打开', () => _openThere(p)) : null);
+  }
+
   void _tell(String text) {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
@@ -276,7 +354,7 @@ class _ViewerPageState extends State<ViewerPage> {
     return ControlMetrics(minHeight: phoneTap, child: Align(alignment: Alignment.centerLeft, child: button));
   }
 
-  Widget _button(String name, String label, VoidCallback onTap, TextStyle? style) => InkWell(
+  Widget _button(String name, String label, VoidCallback? onTap, TextStyle? style) => InkWell(
         key: Key('viewer-$name'),
         onTap: onTap,
         child: Container(
@@ -291,7 +369,7 @@ class _ViewerPageState extends State<ViewerPage> {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text);
-    final blocks = _blocks, stale = _file.staleLine, failure = _failure, toc = _toc;
+    final blocks = _blocks, stale = _file.staleLine, failure = _failure, toc = _toc, preview = _file.preview;
     final cardRow = _cardRow(style?.copyWith(color: t.muted));
     return Scaffold(
       backgroundColor: t.bg,
@@ -309,9 +387,17 @@ class _ViewerPageState extends State<ViewerPage> {
                 ),
                 if (toc != null || _outline.length > 1)
                   _button('outline', '大纲', toc == null ? _showOutline : () => _showCompanion(toc), style),
+                if (preview != null)
+                  _button('original', '原图', _waiting ? null : () => _getOriginal(preview),
+                      _waiting ? style?.copyWith(color: t.muted) : style),
                 _button('share', '分享', _share, style),
               ]),
             ),
+            if (preview != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: _previewLine(preview, style?.copyWith(color: t.muted)),
+              ),
             if (stale != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
