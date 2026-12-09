@@ -1,5 +1,5 @@
 import '../embed/strip_tools.dart';
-import '../hub_client.dart' show TermPs, TermRow;
+import '../hub_client.dart' show TermAsk, TermPs, TermRow;
 import '../ui/main_state.dart' show DeviceProbe;
 import '../ui/rapp_card.dart';
 import 'home_model.dart';
@@ -135,6 +135,7 @@ CardReply _rapp(ReplyTarget target, int? seq, TermRow row) {
 CardReply _ofTool(HomeItem item, TermRow row, ReplyTarget target, int? seq) {
   final tool = toolOf(row);
   if (tool?.id == 'opencode') return _opencode(target, row.ps!);
+  if (tool?.id == 'codex' && row.ps?.kind == 'permission' && row.ps?.ask?.kind == 'command') return _codex(target, seq, row.ps!.ask!);
   final keys = toolKeysOf(tool);
   if (tool == null || keys == null) return const CardReply.none();
   if (tool.id == 'claude-code' && row.ps?.kind == 'permission' && row.ps?.msg == trustFolderMsg) return _trustFolder(target, seq);
@@ -165,6 +166,19 @@ CardReply _ofTool(HomeItem item, TermRow row, ReplyTarget target, int? seq) {
       return const CardReply.none();
   }
 }
+
+/// Codex's request to run a command, read off its screen by the device (measured with 0.172.0): `y` runs it once, Esc
+/// refuses and ends Codex's turn. A command that may go on gets no 「允许」.
+CardReply _codex(ReplyTarget target, int? seq, TermAsk ask) => CardReply(ReplyKind.approve,
+    target: target,
+    seq: seq,
+    allow: ask.whole ? const ['y'] : null,
+    deny: const ['Esc'],
+    plain: ask.text.contains('\n') ? null : plainWords(ask.text) ?? plainWordsForTool('Bash'),
+    risk: _risk(ask.text),
+    quote: ask.text,
+    quoteAll: true,
+    note: ask.whole ? null : '命令可能没显示全，进去看过再答');
 
 /// What Claude Code reports while it asks 「信任这个目录吗」 at its start (measured with 2.1.340).
 const trustFolderMsg = 'trust this folder';

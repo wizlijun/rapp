@@ -81,6 +81,8 @@ fn allow_keys(ps: &crate::pty::ps::Ps, verdict: &Verdict) -> Option<Vec<String>>
         Some("claude-code") if trust_dir => Some(vec!["Down".into(), "Enter".into()]),
         Some("claude-code") => Some(vec!["1".into()]),
         Some("opencode") => Some(vec![OPENCODE_ALLOW.into()]),
+        // Only what was read off its screen (`pty::ask::codex`): its `1. Yes, proceed (y)`.
+        Some("codex") if ps.ask.is_some() => Some(vec!["y".into()]),
         _ => None,
     }
 }
@@ -328,7 +330,8 @@ impl Worker {
         }
         let now = st.st()?;
         if now.state != "blocked" || t.answer != Some(now.seq) {
-            return None;
+            // `--allow-once`/`--deny` answer the question at `answer` and nothing else: one gone is not a text to send.
+            return (t.allow_once || t.deny).then(|| refused(code::CHANGED, st));
         }
         let ps = st.ps.clone()?;
         let kind = ps.kind.as_deref().unwrap_or("permission");

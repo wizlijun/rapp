@@ -22,7 +22,8 @@ pub fn decide(v: &Verdict, trust: &Trust, host: bool) -> Decision {
         Verdict::Never(n) => Decision::Never(*n),
         _ if !host => Decision::Ask,
         Verdict::Kinds(ks) if !ks.is_empty() && ks.iter().all(|k| open(k)) => Decision::Open,
-        Verdict::Literal { key, .. } if trust.has(key) => Decision::Open,
+        // A question that says nothing of itself is every such question: never opened (Codex reports none).
+        Verdict::Literal { key, text } if !text.trim().is_empty() && trust.has(key) => Decision::Open,
         _ => Decision::Ask,
     }
 }
@@ -71,5 +72,15 @@ mod tests {
         for line in ["ls", "cargo test", "echo $(date)", ""] {
             assert_eq!(d(line, &Trust::default(), true), Decision::Ask, "{line}");
         }
+    }
+
+    #[test]
+    fn a_literal_of_nothing_is_never_open() {
+        let empty = literal("");
+        let Verdict::Literal { key, .. } = &empty else { panic!() };
+        assert_eq!(decide(&empty, &trust(&[key]), true), Decision::Ask);
+        let blank = literal(" ");
+        let Verdict::Literal { key, .. } = &blank else { panic!() };
+        assert_eq!(decide(&blank, &trust(&[key]), true), Decision::Ask);
     }
 }

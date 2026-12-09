@@ -59,6 +59,18 @@ void main() {
     expect(mayOpen('lit:0123456789abcdef', [l], text: 'echo \$(date)'), isTrue);
     expect(mayOpen('lit:0123456789abcdef', [l]), isFalse);
     expect(mayOpen('read-file', const []), isTrue);
+    // A question that said nothing of itself (Codex 0.172.0): its literal kind is every such question.
+    const none = AuditLine(2, 'answer', 'term', 'refused', kinds: ['lit:e3b0c44298fc1c14'], text: '');
+    expect(mayOpen('lit:e3b0c44298fc1c14', [none], text: ''), isFalse);
+  });
+
+  testWidgets('a line that says nothing of what was asked has no 放开', (tester) async {
+    final f = _Fake(const TrustView(open: [], recent: [AuditLine(1, 'answer', 'term', 'refused', kinds: ['lit:e3b0c44298fc1c14'], caller: 'host', target: 'cx')]));
+    await tester.pumpWidget(wrap(TrustPage(source: f)));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.byKey(const Key('trust-line-0')), 100);
+    expect(find.descendant(of: find.byKey(const Key('trust-line-0')), matching: find.byType(TextButton)), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('the page: the 4 classes switch, what is open closes, a line opens its kind, never has no button', (tester) async {

@@ -610,7 +610,7 @@ fn is_zero(n: &u32) -> bool {
 impl Ps {
     /// Whether what is asked is only on the screen.
     pub fn reads_screen(&self) -> bool {
-        self.state == State::Blocked.as_str() && self.app.as_deref() == Some("opencode")
+        self.state == State::Blocked.as_str() && matches!(self.app.as_deref(), Some("opencode" | "codex"))
     }
 }
 

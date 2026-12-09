@@ -51,7 +51,8 @@ rapp-term 已有专门的假键：`Opencode-Allow-Once`（看一眼屏幕，确�
 - **拒绝**：`rapp term send <终端> --deny --answer <seq>` 送 `Esc`，返回 0：「✗ You canceled the request to run touch b.txt」，命令没运行；Codex 同时结束这一轮（「Conversation interrupted」）。
 - **命令行**：送数字 `1` 返回 6；`--allow-once` 返回 6（没有 Codex 的允许键）；只带 `--note` 返回 0，审计记下了意见。
 - **手机卡片**：只有「进去看」，没有「允许」「拒绝」。
-- **顺带**：`--allow-once`、`--deny` 配一个已经过时的 `--answer`，报「没有东西可送；写文字或 --keys…」、退出码 2；送数字配过时的 `--answer` 报「终端的状态变了」、退出码 3。
+- **之后改成的样子**（fix/codex-prompt）：rApp 从画面上读「Would you like to run the following command?」下面 `$ ` 开头的那几行，读出来的写进 `ps.ask`（一行且没碰到右边 = 读全了）。读全了的按命令判定，Host 放开了这一类时 `--allow-once` 送 `y`；手机卡片有「允许」= `y`、「拒绝」= `Esc`，没读全的只有「拒绝」。别的确认框（改文件、联网）还是不读：空文字的字面类，**永远不算放开**，「放行」页也不给「放开这一类」。
+- **顺带**：`--allow-once`、`--deny` 配一个已经过时的 `--answer`，报「没有东西可送；写文字或 --keys…」、退出码 2；送数字配过时的 `--answer` 报「终端的状态变了」、退出码 3。已改成一样报「状态变了」。
 
 ## 顺带核对的：harness 的全部放行选项（规格 §4.10）
 

@@ -75,6 +75,19 @@ void main() {
     expect(r.note, '拒绝的话 Claude Code 会退出');
   });
 
+  test('Codex: a command read off its screen gets 允许 (y) and 拒绝 (Esc)', () {
+    TermRow cx(TermAsk? ask) => TermRow('d\nt', 'n', 'codex', null, 1, 0, 100, false, false,
+        ps: TermPs('blocked', app: 'codex', kind: 'permission', seq: 3, ask: ask), reply: true);
+    final r = replyOf(_item(HomeKind.waiting), row: cx(const TermAsk('command', 'touch a.txt', whole: true)), deviceReply: true);
+    expect((r.kind, r.quote, r.seq, r.note), (ReplyKind.approve, 'touch a.txt', 3, null));
+    expect(r.allow, ['y']);
+    expect(r.deny, ['Esc']);
+    final cut = replyOf(_item(HomeKind.waiting), row: cx(const TermAsk('command', 'cargo test\n--all')), deviceReply: true);
+    expect((cut.allow, cut.note), (null, '命令可能没显示全，进去看过再答'));
+    expect(cut.deny, ['Esc']);
+    expect(replyOf(_item(HomeKind.waiting), row: cx(null), deviceReply: true).kind, ReplyKind.none);
+  });
+
   test('git push is risky', () {
     final r = _w('claude-code', 'approve Bash: git push origin main', kind: 'permission');
     expect(r.risk?.word, '撤不回');

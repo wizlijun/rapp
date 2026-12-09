@@ -1,8 +1,9 @@
 //! What a question a program asks is (spec §4.1, 「确认框怎么判定」): a command to run, a file to read, a file to write.
 //! What cannot be read whole is a literal kind of its own, which no terminal may answer.
 //!
-//! Claude Code says `approve <Tool>: <what>` in its status (`msg`, at most `MSG_CHARS`); OpenCode's box is read off the
-//! screen (`ps.ask`). Codex is read as Claude Code when it says the same; how it really says it is not measured yet.
+//! Claude Code says `approve <Tool>: <what>` in its status (`msg`, at most `MSG_CHARS`); OpenCode's box and Codex's
+//! request to run a command are read off the screen (`ps.ask`). Codex reports no `msg` (0.172.0): what is not read is
+//! the literal kind of nothing, which is never opened.
 //! Claude Code reports 「信任这个目录吗」 as `trust this folder` (measured with 2.1.340): that is `trust-dir`.
 
 use super::kind::{classify_line, literal, Verdict, READ_FILE, TRUST_DIR, WRITE_IN_DIR};

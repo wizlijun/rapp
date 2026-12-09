@@ -3091,6 +3091,74 @@ async fn only_the_host_gets_what_is_open_and_never_is_never_open() {
     w.stop().await;
 }
 
+/// Codex 0.172.0 asking to run `rows` (its `$ ` rows), as it draws it, then taking keys as `cat` does. `title`: the
+/// question above them.
+fn codex_asks(title: &str, rows: &[&str]) -> Vec<String> {
+    let cmd: String = rows.iter().map(|r| format!("  {r}\n")).collect();
+    let screen = format!(
+        "  {title}\n\n  Environment: local\n\n{cmd}\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again (p)\n  3. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel\n"
+    );
+    let script = "printf '%s' \"$1\"; printf '\\033]7501;state=blocked:kind=permission:app=codex\\007'; exec cat";
+    vec!["/bin/sh".into(), "-c".into(), script.into(), "sh".into(), screen]
+}
+
+/// Until `kid`'s `ps.ask` has been read.
+async fn wait_ask(w: &Worker, kid: &str) -> Value {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let row = row_of(w, kid).await;
+        if !row["ps"]["ask"].is_null() {
+            return row;
+        }
+        assert!(Instant::now() < end, "never read: {row}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn codex_questions_are_read_off_its_screen() {
+    // `lit:e3b0c44298fc1c14` is the literal kind of nothing: opened, it opens nothing.
+    let root = gate_root(&["read-only", "lit:e3b0c44298fc1c14"]);
+    let w = Worker::start_gated(root.path()).await;
+    let (_b, boss) = window(&w, "boss", CAT).await;
+    one(&w, json!({"op": "mark_host", "term": boss})).await;
+    let answer = |kid: &str, seq: u64, flag: &str| {
+        json!({"op": "say", "here": DEV, "caller": caller(&boss), "term": kid, "text": "", "enter": false, "keys": [], "answer": seq, flag: true})
+    };
+    const RUN: &str = "Would you like to run the following command?";
+    let start = |argv: Vec<String>, name: &'static str| {
+        let w = &w;
+        let boss = boss.clone();
+        async move {
+            let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+            child(w, name, &argv, &boss, "boss").await
+        }
+    };
+    // Read: open, so the Host's `--allow-once` presses `y`.
+    let (win, kid) = start(codex_asks(RUN, &["$ ls -la"]), "cx1").await;
+    let row = wait_ask(&w, &kid).await;
+    assert_eq!((&row["ps"]["ask"]["text"], &row["ps"]["ask"]["whole"]), (&json!("ls -la"), &json!(true)), "{row}");
+    let seq = row["st"]["seq"].as_u64().unwrap();
+    // One that is not the question now: said so, not sent as nothing.
+    assert_eq!(one(&w, answer(&kid, seq + 5, "allow_once")).await["error"], "changed");
+    assert_eq!(one(&w, answer(&kid, seq + 5, "deny")).await["error"], "changed");
+    let r = one(&w, answer(&kid, seq, "allow_once")).await;
+    assert_eq!(r["ok"], true, "{r}");
+    win.wait_output("y");
+    // Read, not open: a person's.
+    let (win2, kid2) = start(codex_asks(RUN, &["$ touch a.txt"]), "cx2").await;
+    let seq2 = wait_ask(&w, &kid2).await["st"]["seq"].as_u64().unwrap();
+    assert_eq!(one(&w, answer(&kid2, seq2, "allow_once")).await["error"], "only person");
+    assert_eq!(one(&w, answer(&kid2, seq2, "deny")).await["ok"], true);
+    win2.wait_output("\u{1b}");
+    // Not read (edits): the literal kind of nothing, open in the file and never open.
+    let (_w3, kid3) = start(codex_asks("Would you like to make the following edits?", &["$ ls"]), "cx3").await;
+    let seq3 = wait_st(&w, &kid3, "blocked").await;
+    assert!(row_of(&w, &kid3).await["ps"]["ask"].is_null());
+    assert_eq!(one(&w, answer(&kid3, seq3, "allow_once")).await["error"], "only person");
+    w.stop().await;
+}
+
 /// A program that asks `msg` (a permission of Claude Code's), then takes keys as `cat` does.
 fn asks(msg: &str, kind: &str) -> Vec<String> {
     use base64::Engine as _;

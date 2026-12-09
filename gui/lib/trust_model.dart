@@ -99,7 +99,8 @@ abstract class TrustSource {
 /// with its own line.
 bool mayOpen(String kind, List<AuditLine> seen, {String? text}) =>
     trustBuiltin.any((b) => b.$1 == kind) ||
-    seen.any((l) => l.never == null && l.kinds.contains(kind) && (!kind.startsWith('lit:') || (text != null && l.text == text)));
+    seen.any((l) =>
+        l.never == null && l.kinds.contains(kind) && (!kind.startsWith('lit:') || (text != null && text.trim().isNotEmpty && l.text == text)));
 
 /// This machine's: its `local/trust.json` and `local/audit/`, as rapp-service and rapp-term write them.
 class LocalTrustSource implements TrustSource {
