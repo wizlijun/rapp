@@ -158,6 +158,50 @@ pub fn confirms_rejection(lines: &[String]) -> bool {
     said.next() == Some(REJECTION[0]) && said.next() == Some(REJECTION[1]) && said.next().is_some_and(|r| r.starts_with("enter "))
 }
 
+/// Codex 0.172.0's request to run a command (measured 2026-12-09, `docs/superpowers/measurements/2026-12-09-rapp-exec-permission-keys.md`):
+/// its report says only that it asks, so the command is read off the screen. The request is the last thing on it:
+///
+/// ```text
+///   Would you like to run the following command?
+///   Environment: local
+///   Reason: …
+///   $ touch a.txt
+/// › 1. Yes, proceed (y)
+///   2. Yes, and don't ask again for commands that start with `touch a.txt` (p)
+///   3. No, and tell Codex what to do differently (esc)
+///   Press enter to confirm or esc to cancel
+/// ```
+///
+/// The command is the rows from the first one that begins with `$ ` down to the options; it is whole only as one row
+/// short of the edge. Anything else Codex asks (edits, the network) is not read.
+pub fn codex(lines: &[String], cols: u16) -> Option<Seen> {
+    let plain: Vec<String> = lines.iter().map(|l| crate::screen::strip_escapes(l).trim_end().to_string()).collect();
+    let end = plain.iter().rposition(|l| !l.trim().is_empty())?;
+    if plain[end].trim() != CODEX_END {
+        return None;
+    }
+    let option = |r: &str| r.trim_start().trim_start_matches(CODEX_FOCUS).trim_start().to_string();
+    let yes = plain[..end].iter().rposition(|r| option(r) == CODEX_YES)?;
+    let title = plain[..yes].iter().rposition(|r| r.trim() == CODEX_TITLE)?;
+    let first = (title + 1..yes).find(|&i| plain[i].trim_start().starts_with("$ "))?;
+    let mut rows: Vec<&str> = plain[first..yes].iter().map(|r| r.trim()).collect();
+    while rows.last().is_some_and(|r| r.is_empty()) {
+        rows.pop();
+    }
+    let text = rows.join("\n");
+    let text = text.strip_prefix("$ ").unwrap_or(&text).trim().to_string();
+    if text.is_empty() || text.len() > MAX_TEXT {
+        return None;
+    }
+    let whole = rows.len() == 1 && width(&plain[first]) < usize::from(cols) && !text.ends_with('…');
+    Some(Seen { ask: Ask { kind: "command".into(), text, options: vec![], whole, buttons: vec![], of: None }, cols, focus: None })
+}
+
+const CODEX_TITLE: &str = "Would you like to run the following command?";
+const CODEX_YES: &str = "1. Yes, proceed (y)";
+const CODEX_END: &str = "Press enter to confirm or esc to cancel";
+const CODEX_FOCUS: char = '›';
+
 /// The rows behind the bar, down to the end of the screen: with their colours (and whether a panel was cut off), and
 /// as text without the bar. What the program itself shows in the box has the bar in front as well, so nothing it shows
 /// can begin a box: the title is the first thing in there.
@@ -366,6 +410,51 @@ fn width(s: &str) -> usize {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    /// Codex 0.172.0's request as it was on the screen (2026-12-09), above a few blank rows; `cmd` in place of the
+    /// command's rows.
+    fn codex_screen(cmd: &[&str]) -> Vec<String> {
+        let mut v: Vec<String> = ["• Running touch a.txt", "", "  Would you like to run the following command?", "", "  Environment: local", "", "  Reason: 沙箱阻止在当前工作目录创建 a.txt。是否允许提权运行 touch a.txt？", ""]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        v.extend(cmd.iter().map(|s| format!("  {s}")));
+        v.extend(
+            ["", "\x1b[36m› 1. Yes, proceed (y)\x1b[0m", "  2. Yes, and don't ask again for commands that start with `touch a.txt` (p)", "  3. No, and tell Codex what to do differently (esc)", "", "  Press enter to confirm or esc to cancel", "", ""]
+                .iter()
+                .map(|s| s.to_string()),
+        );
+        v
+    }
+
+    #[test]
+    fn codex_reads_the_command() {
+        let s = codex(&codex_screen(&["$ touch a.txt"]), 120).unwrap();
+        assert_eq!((s.ask.kind.as_str(), s.ask.text.as_str(), s.ask.whole, s.cols), ("command", "touch a.txt", true, 120));
+        // Wrapped, or up to the edge: maybe not all of it.
+        let two = codex(&codex_screen(&["$ cargo test --workspace", "--no-fail-fast"]), 120).unwrap();
+        assert_eq!((two.ask.text.as_str(), two.ask.whole), ("cargo test --workspace\n--no-fail-fast", false));
+        let long = format!("$ ls {}", "a".repeat(40));
+        assert!(!codex(&codex_screen(&[&long]), 47).unwrap().ask.whole);
+        assert!(codex(&codex_screen(&[&long]), 48).unwrap().ask.whole);
+        // A reason that wraps to a `$ ` row takes the command with it: not whole.
+        let odd = codex(&codex_screen(&["$ ls", "$ rm -rf ~"]), 120).unwrap();
+        assert!(!odd.ask.whole, "{odd:?}");
+    }
+
+    #[test]
+    fn codex_reads_nothing_else() {
+        let full = codex_screen(&["$ ls"]);
+        // Still being drawn, or gone with something under it.
+        assert!(codex(&full[..full.len() - 3], 120).is_none());
+        let mut after = full.clone();
+        after.push("› ".into());
+        assert!(codex(&after, 120).is_none());
+        let other: Vec<String> = full.iter().map(|l| l.replace("run the following command", "make the following edits")).collect();
+        assert!(codex(&other, 120).is_none());
+        assert!(codex(&codex_screen(&[]), 120).is_none());
+        assert!(codex(&codex_screen(&["$ "]), 120).is_none());
+    }
 
     /// A screen of OpenCode 2.4.5 recorded by `probes/opencode-p0/sample.py`.
     pub(in crate::pty) fn sample(name: &str) -> (u16, Vec<String>) {

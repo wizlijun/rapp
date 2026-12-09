@@ -173,7 +173,10 @@ class _TrustPageState extends State<TrustPage> {
     final who = l.who == 'person' ? '你' : (l.caller ?? '一个终端');
     final where = l.target == null ? '' : ' → ${l.target}';
     final kind = l.never != null ? '永远要问' : l.kinds.map((k) => k.startsWith('lit:') ? '认不出的命令' : _label(k)).join('、');
-    final openable = l.never == null && l.via != 'trust' ? l.kinds.where((k) => !v.has(k)).toList() : const <String>[];
+    // A literal kind is its line; one with none (a question that says nothing of itself) is every such one: not opened.
+    final openable = l.never == null && l.via != 'trust'
+        ? l.kinds.where((k) => !v.has(k) && (!k.startsWith('lit:') || (l.text?.trim().isNotEmpty ?? false))).toList()
+        : const <String>[];
     return Container(
       key: Key('trust-line-$i'),
       padding: const EdgeInsets.symmetric(vertical: 6),

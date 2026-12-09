@@ -1192,10 +1192,10 @@ pub(super) fn pump_output<W: Write>(
             // Under the window's lock, so bytes of our own (`clear_leftovers`) reach both in the same order.
             guarded(shared, None, |emu| feed(emu, &b[..n]));
         }
-        let reads = shared.ps.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|p| p.reads_screen());
-        if reads {
+        let reads = shared.ps.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|p| p.reads_screen()).and_then(|p| p.app.clone());
+        if let Some(app) = reads {
             // The screen first, with neither lock held. If the main loop dropped the question since, `saw` takes nothing.
-            let seen = shared.asks();
+            let seen = shared.asks(Some(&app));
             if seen.is_some() || shared.on_screen(|s| super::ask::unread(&s.lines)) == Some(true) {
                 let mut ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
                 let mut tracker = shared.tracker.lock().unwrap_or_else(|e| e.into_inner());
