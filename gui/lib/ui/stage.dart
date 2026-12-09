@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../embed/composer_editor.dart';
 import '../embed/composer_panel.dart';
@@ -139,18 +140,20 @@ List<Widget> stageOverlays(
   final banner = state.lockBanner;
   final notice = state.hostNotice;
   final offline = rec != null && rec.frozen && picture ? offlineBarFor(state, rec) : null;
+  final screen = state.screenLine(rec);
   final layer = !full && (picture || (rs != null && rs.detached)) && rs != null && port != null;
   return [
     if (layer)
       ...composerLayer(
           state: state, session: rs, port: port, keyboard: keyboard, editor: editor, phoneStack: phoneStack, quick: quick),
-    if (offline != null || banner != null || notice != null)
+    if (offline != null || banner != null || notice != null || screen != null)
       Positioned(
         top: bannerTop, left: 0, right: 0,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             ?offline,
+            if (screen != null) _ScreenLineBar(line: screen),
             if (banner != null)
               Material(
                 color: const Color(0xffffe7a3),
@@ -173,6 +176,47 @@ List<Widget> stageOverlays(
         ),
       ),
   ];
+}
+
+/// 「屏幕：bruce」 over a following desktop's picture, with 「看 bruce 的桌面」 or 「看屏幕」 on its right; when the
+/// system component is missing, why the screen cannot be seen and the command that installs it.
+class _ScreenLineBar extends StatelessWidget {
+  const _ScreenLineBar({required this.line});
+  final ScreenLine line;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final style = TextStyle(color: t.text, fontSize: 13);
+    return Material(
+      key: const Key('screen-line'),
+      color: t.float.first,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+        child: Row(children: [
+          Expanded(
+            child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
+              Text(line.text, style: style),
+              if (line.command != null) ...[
+                SelectableText(line.command!, key: const Key('screen-line-command'), style: style.copyWith(fontFamily: t.mono)),
+                IconButton(
+                  key: const Key('screen-line-copy'),
+                  tooltip: '复制命令',
+                  iconSize: 16,
+                  visualDensity: VisualDensity.compact,
+                  color: t.muted,
+                  onPressed: () => Clipboard.setData(ClipboardData(text: line.command!)),
+                  icon: const Icon(Icons.copy),
+                ),
+              ],
+            ]),
+          ),
+          if (line.action != null)
+            TextButton(key: const Key('screen-line-action'), onPressed: line.onAction, child: Text(line.action!)),
+        ]),
+      ),
+    );
+  }
 }
 
 /// A v13 host notice over the picture, in the lock banner's colours: what A did, and what to do about it.

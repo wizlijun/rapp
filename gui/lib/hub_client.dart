@@ -140,6 +140,28 @@ class InstalledApp {
   final int last;
 }
 
+/// What is on a device's screen (the `screen` event, follow-the-screen spec §4): [who] is `user`, `loginwindow` or
+/// `unclear`; [name] the account's short name when it is a user; [own] the owner is on it; [installed] whether the
+/// system component that can show another session is there.
+class ScreenInfo {
+  const ScreenInfo(this.who, {this.name, this.own = false, this.installed = true});
+  final String who;
+  final String? name;
+  final bool own;
+  final bool installed;
+
+  /// What the session shown follows: another account or the login window is told apart from the owner.
+  String get key => '$who/${name ?? ''}/$own';
+
+  /// 「登录窗口」 or the account's name; null while unclear.
+  String? get label => who == 'loginwindow' ? '登录窗口' : (who == 'user' ? (name ?? '另一个账户') : null);
+
+  static ScreenInfo? parse(Object? v) {
+    if (v is! Map || v['who'] is! String) return null;
+    return ScreenInfo(v['who'] as String, name: _word(v['name']), own: v['own'] == true, installed: v['installed'] != false);
+  }
+}
+
 /// A `version` or `os` field: a non-empty string, else none.
 String? _word(Object? v) => v is String && v.isNotEmpty ? v : null;
 
@@ -156,6 +178,9 @@ class AppList {
     this.prelogin = false,
   });
   final Map<String, dynamic>? capabilities;
+
+  /// The device's desktop follows what is on its screen (spec 2026-12-08 login window).
+  bool get followsScreen => capabilities?['follows_screen'] == true;
 
   /// A's rApp version; null from a host older than version labels.
   final String? version;
@@ -916,9 +941,23 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   @override
   Future<String?> stateHost() async => stateMapOf(portMaps)?.id;
 
-  Future<HubSession> open(String id, String app, {bool embed = false, bool reconnect = false}) async {
-    final m = await _request(
-        {'cmd': 'open', 'id': id, 'app': app, if (embed) 'embed': true, if (reconnect) 'reconnect': true}, 'opened');
+  /// What is on the screen of each device that follows it, as its `screen` events last said.
+  final screens = <String, ScreenInfo>{};
+
+  /// Hands the screen of [id] to the login window; its refusal (`not installed`) is thrown with its words. The new
+  /// screen comes as the next `screen` event, not with this answer.
+  Future<void> handOver(String id) => _request({'cmd': 'hand_over', 'id': id}, 'handed_over');
+
+  /// [own]: the owner's own desktop, not whatever is on the screen.
+  Future<HubSession> open(String id, String app, {bool embed = false, bool reconnect = false, bool own = false}) async {
+    final m = await _request({
+      'cmd': 'open',
+      'id': id,
+      'app': app,
+      if (embed) 'embed': true,
+      if (reconnect) 'reconnect': true,
+      if (own) 'own': true,
+    }, 'opened');
     return _sessions[m['sid']] ?? _session(m);
   }
 
@@ -1105,6 +1144,10 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         aiUsage.clear();
         aiUsageGone.clear();
         aiUsageOld.clear();
+        screens.clear();
+      case 'screen' when m['id'] != null:
+        final s = ScreenInfo.parse(m['screen']);
+        if (s != null) screens['${m['id']}'] = s;
       case 'terms':
         if (m['id'] != null) termLists['${m['id']}'] = termListFromJson(m, '${m['id']}');
       case 'load' when m['req'] is! int && m['id'] != null:

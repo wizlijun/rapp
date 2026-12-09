@@ -56,6 +56,9 @@ class RemoteSession extends ChangeNotifier {
     };
   }
 
+  /// This session shows the owner's own desktop although the screen may be someone else's (see `SessionRecord.own`).
+  bool own = false;
+
   /// A terminal stage's copy of its selection to the clipboard, while one is mounted for this session (the key
   /// bar's 复制 calls it).
   VoidCallback? termCopy;

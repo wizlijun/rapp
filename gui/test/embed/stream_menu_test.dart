@@ -28,6 +28,7 @@ void main() {
   var routeToggles = 0;
   final placed = <int>[];
   var backs = 0;
+  var logins = 0;
 
   bool called(String name, Map<String, Object?> args) =>
       port.calls.any((c) => c.$1 == name && const DeepCollectionEquality().equals(c.$2, args));
@@ -36,7 +37,7 @@ void main() {
       {VoidCallback? onDetach, String? detachNote, bool disconnected = false, bool reconnecting = false, bool hub = true, String status = '活动', String reconnectWord = '重连',
       List<int> seed = const [], Object seedSid = 1, int? other, int grey = -1, Set<MenuPart> parts = allMenuParts,
       bool? forcedRelay, bool route = true, String path = 'lan', NetStatus? net, List<SessionEvent> events = const [],
-      List<(int, String)>? peekCells}) async {
+      List<(int, String)>? peekCells, bool loginWindow = false}) async {
     shellOpen = false;
     placed.clear();
     backs = 0;
@@ -95,12 +96,47 @@ void main() {
         peekCells: peekCells,
         onPlaceInCell: placed.add,
         onBackToLayout: () => backs++,
+        onLoginWindow: loginWindow ? () => logins++ : null,
+        loginOwner: 'bruce',
       )),
     )));
     final kind = parts.contains(MenuPart.stream) ? 'traffic' : (parts.contains(MenuPart.remote) ? 'remote-menu' : 'session-menu');
     await tester.tap(find.byKey(Key(kind)));
     await tester.pump();
   }
+
+  group('登录窗口', () {
+    testWidgets('login_window_item_only_when_owner_on_screen: left out unless asked for', (tester) async {
+      await open(tester);
+      expect(find.text('登录窗口'), findsNothing);
+    });
+
+    testWidgets('it asks first: 取消 leaves, 进入 goes', (tester) async {
+      logins = 0;
+      await open(tester, loginWindow: true);
+      expect(find.text('Mac 的屏幕会退到登录窗口。bruce 不会注销，程序继续运行。'), findsNothing);
+      await tester.ensureVisible(find.text('登录窗口'));
+      await tester.tap(find.text('登录窗口'));
+      await tester.pump();
+      expect(find.text('Mac 的屏幕会退到登录窗口。bruce 不会注销，程序继续运行。'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pump();
+      expect(find.text('进入'), findsNothing);
+      expect(logins, 0);
+      await tester.ensureVisible(find.text('登录窗口'));
+      await tester.tap(find.text('登录窗口'));
+      await tester.pump();
+      await tester.ensureVisible(find.text('进入'));
+      await tester.tap(find.text('进入'));
+      await tester.pump();
+      expect(logins, 1);
+    });
+
+    testWidgets('not on a dead session', (tester) async {
+      await open(tester, loginWindow: true, disconnected: true);
+      expect(find.text('登录窗口'), findsNothing);
+    });
+  });
 
   group('布局 (a peek)', () {
     const cells = [(1, '放进第 1 格 · a'), (2, '放进第 2 格 · 空')];

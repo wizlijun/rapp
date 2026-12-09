@@ -3468,6 +3468,7 @@ class MainState extends ChangeNotifier {
     }
     _trackPrograms();
     _trackLoads();
+    _trackScreens();
     if (!hub!.alive) _watching.clear();
     final level = hub!.net?.level;
     final netBack = _netLevel == NetLevel.down && level != NetLevel.down;
@@ -4116,6 +4117,13 @@ class MainState extends ChangeNotifier {
       return;
     }
     if (r.app == 'desktop:') _endDesktopChildren(r.id);
+    _screenWaits.remove(r)?.cancel();
+    if (r.app == 'desktop:' && !r.own && !r.userDisconnect && followsScreen(r.id) && raw.contains('screen changed')) {
+      // The device ended it because the screen moved: it opens again at once, saying nothing.
+      hint = false;
+      retry = false;
+      Future.microtask(() => _records[r.key] == r && !_disposed ? reconnect(r.key, auto: true) : null);
+    }
     final x = _reroutes[r];
     if (x != null && x.fresh != null && x.fresh == r.sid && r.lastSid != null) {
       // The new session of a move went before it took the stage: the old one carries on.
@@ -4346,6 +4354,7 @@ class MainState extends ChangeNotifier {
 
   /// Takes [r] off the list and steps to the next session if it was current. Callers set the hint.
   void _endRecord(SessionRecord r) {
+    _screenWaits.remove(r)?.cancel();
     _notices.remove(r.key)?.timer.cancel();
     _reportAppState(r, gone: true);
     if (r.app == 'desktop:') {
@@ -4479,7 +4488,8 @@ class MainState extends ChangeNotifier {
     final epoch = _backgroundEpoch;
     final HubSession s;
     try {
-      s = await hub!.open(r.id, r.app, embed: true, reconnect: reconnect);
+      r.screenKey = _following(r) ? screenOf(r.id)?.key : null;
+      s = await hub!.open(r.id, r.app, embed: true, reconnect: reconnect, own: r.own);
     } catch (e) {
       if (!reroute && epoch != _backgroundEpoch) return; // the background already settled the record
       if (reroute) {
@@ -4491,6 +4501,11 @@ class MainState extends ChangeNotifier {
       if (r.stopped) {
         _stopTry(r);
         notifyListeners();
+        return;
+      }
+      if (_following(r) && !r.own && screenOf(r.id)?.own == false && !r.userDisconnect) {
+        // The screen could not be shown (no screen host yet, say): the owner's own desktop, once.
+        _noScreenPicture(r);
         return;
       }
       final missing = missingFromError('$e');
@@ -4586,7 +4601,9 @@ class MainState extends ChangeNotifier {
     rs.choice = r.choice;
     rs.streamPinned = r.pinned;
     rs.preferWindow(r.window);
+    rs.own = r.own;
     remote[s.sid] = rs;
+    _armScreenWait(r, s.sid);
     rs.addListener(_syncCompose);
     rs.composer.addListener(_syncCompose); // the panel opening or closing moves [_voiceFor]
     r.phase = Phase.live;
@@ -6232,6 +6249,107 @@ class MainState extends ChangeNotifier {
       // A failed probe must not look like all displays were unplugged. Retry on the next tick.
     } finally {
       if (identical(_displayRequests[r], request)) _displayRequests.remove(r);
+    }
+  }
+
+  // ---- the desktop follows the screen (spec 2026-12-08 login window §4) ----
+
+  /// How long a session that follows the screen waits for its first picture before the owner's own desktop is shown.
+  static const screenWait = Duration(seconds: 5);
+
+  /// The owner's short name per device, from the last `screen` that had the owner on it.
+  final Map<String, String> _screenOwners = {};
+  final Map<SessionRecord, Timer> _screenWaits = {};
+
+  /// Whether device [id]'s `list_apps` said its desktop follows its screen.
+  bool followsScreen(String id) => probes[id]?.apps?.followsScreen == true;
+
+  /// What is on the screen of [id]; null for a device that does not follow it, or before it said.
+  ScreenInfo? screenOf(String id) => followsScreen(id) ? hub?.screens[id] : null;
+
+  /// The owner of [id]'s Mac as the screen last showed them; 「机主」 until it has.
+  String screenOwner(String id) => _screenOwners[id] ?? '机主';
+
+  /// [r] is the desktop of a device that follows its screen.
+  bool _following(SessionRecord r) => r.app == 'desktop:' && followsScreen(r.id);
+
+  /// 「登录窗口」 in the session menu: the owner is on the screen of a device that follows it, with the system
+  /// component there to show the login window.
+  bool canLoginWindow(String id) {
+    final s = screenOf(id);
+    return s != null && s.own && s.installed;
+  }
+
+  /// The line over [r]'s picture: what is on the screen, and the way to the other view; null when [r] is not a
+  /// following desktop or the screen is not known.
+  ScreenLine? screenLine(SessionRecord? r) {
+    if (r == null || !_following(r)) return null;
+    final s = screenOf(r.id), label = s?.label;
+    if (s == null || label == null) return null;
+    final action = s.own ? null : (r.own ? '看屏幕' : '看 ${screenOwner(r.id)} 的桌面');
+    final onAction = action == null ? null : () => unawaited(_reopen(r, own: !r.own));
+    if (!s.installed && !s.own) {
+      return ScreenLine('屏幕上是$label，要装系统组件才能看到', command: 'sudo rapp screen install', action: action, onAction: onAction);
+    }
+    return ScreenLine('屏幕：$label', action: action, onAction: onAction);
+  }
+
+  /// 「进入」 of the login window's confirm: hands the Mac's screen to the login window. The picture follows with the
+  /// next `screen` event, not with this answer.
+  Future<void> handOver(String id) async {
+    if (!hubUsable) return;
+    try {
+      await hub!.handOver(id);
+    } catch (e) {
+      if (_disposed) return;
+      hint = '$e'.contains('not installed') ? '要先装系统组件：sudo rapp screen install' : '进不了登录窗口：${disconnectWord('$e')}';
+      notifyListeners();
+    }
+  }
+
+  /// Opens [r]'s session again, [own] the owner's own desktop or what is on the screen, with no 断开 shown: its old
+  /// picture stays until the new one is there. [why] is the hint to say.
+  Future<void> _reopen(SessionRecord r, {required bool own, String? why}) async {
+    if (!hubUsable || r.ending || r.userDisconnect || _records[r.key] != r) return;
+    final sid = r.sid;
+    if (r.phase == Phase.live && sid != null) {
+      _quiet.add(sid);
+      hub!.close(sid);
+    } else if (r.phase != Phase.connecting || sid != null) {
+      return;
+    }
+    r.own = own;
+    _disconnect(r, 'screen changed', retry: false);
+    if (why != null) hint = why;
+    notifyListeners();
+    await reconnect(r.key, auto: true);
+  }
+
+  /// A following session that has no picture: the owner's own desktop instead, and why.
+  void _noScreenPicture(SessionRecord r) => unawaited(_reopen(r, own: true, why: '屏幕上的画面没拿到。${screenOwner(r.id)} 还在运行'));
+
+  void _armScreenWait(SessionRecord r, Object sid) {
+    _screenWaits.remove(r)?.cancel();
+    // Only while somebody else is on the screen: the owner's own picture is what a plain open shows.
+    if (!_following(r) || r.own || screenOf(r.id)?.own != false) return;
+    _screenWaits[r] = Timer(screenWait, () {
+      _screenWaits.remove(r);
+      if (_disposed || _records[r.key] != r || r.sid != sid || r.phase != Phase.live || r.ending) return;
+      if (remote[sid]?.sawFrame == true) return;
+      _noScreenPicture(r);
+    });
+  }
+
+  /// The hub's `screen` events: the owner's name is kept; a following session opened for another screen opens again.
+  /// One that was asked for the owner's own is not touched.
+  void _trackScreens() {
+    final h = hub!;
+    for (final e in h.screens.entries.toList()) {
+      final s = e.value;
+      if (s.own && s.name != null) _screenOwners[e.key] = s.name!;
+      final r = _records['${e.key}/desktop:'];
+      if (!embeds || r == null || s.label == null || !_following(r) || r.own || r.phase != Phase.live) continue;
+      if (r.screenKey != null && r.screenKey != s.key) unawaited(_reopen(r, own: false));
     }
   }
 
@@ -8407,6 +8525,10 @@ class MainState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final t in _screenWaits.values) {
+      t.cancel();
+    }
+    _screenWaits.clear();
     for (final t in _otherUserTimers.values) {
       t.cancel();
     }
@@ -8545,4 +8667,15 @@ class TermPasted {
 
   /// Why the paste did not go in, to show on the stage.
   final String? note;
+}
+
+/// The line over a following desktop's picture (follow-the-screen spec §4): [text], the way to the other view
+/// ([action], 「看 bruce 的桌面」 or 「看屏幕」, null when there is none), and a [command] to copy when the system
+/// component is missing.
+class ScreenLine {
+  const ScreenLine(this.text, {this.action, this.onAction, this.command});
+  final String text;
+  final String? action;
+  final VoidCallback? onAction;
+  final String? command;
 }
