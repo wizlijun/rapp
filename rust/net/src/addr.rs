@@ -3,7 +3,7 @@
 
 use crate::crypto::is_valid_id;
 use anyhow::{bail, Context, Result};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV6, UdpSocket};
 
 /// A's peer port unless `service.json` says otherwise.
 pub const DEFAULT_PEER_PORT: u16 = 22028;
@@ -56,6 +56,19 @@ pub fn local_ipv4s() -> Vec<Ipv4Addr> {
         }
     }
     v
+}
+
+/// Where another machine may reach `port` of this one: every [`usable_ipv4`], and every IPv6, link-local ones too. Not the
+/// IPv6 of a point-to-point interface: a TUN proxy accepts whatever port is asked for on its own address.
+pub fn outside_addrs(port: u16) -> Vec<SocketAddr> {
+    let all = if_addrs::get_if_addrs().unwrap_or_default();
+    let loopback = |name: &str| all.iter().any(|i| i.name == name && i.is_loopback());
+    let v6 = all.iter().filter(|i| !i.is_p2p && !loopback(&i.name)).filter_map(|i| match i.ip() {
+        // A link-local address says nothing without its interface.
+        IpAddr::V6(ip) => Some(SocketAddrV6::new(ip, port, 0, if i.is_link_local() { i.index.unwrap_or(0) } else { 0 }).into()),
+        IpAddr::V4(_) => None,
+    });
+    local_ipv4s().into_iter().map(|ip| (ip, port).into()).chain(v6).collect()
 }
 
 /// Every usable IPv4 of this machine as `ip:port`, primary first (what a device tells the relay).
@@ -125,6 +138,18 @@ mod tests {
         assert_eq!(d.len(), v.len());
         if let Some(p) = primary_ipv4() {
             assert_eq!(v.first(), Some(&p), "primary first");
+        }
+    }
+
+    #[test]
+    fn outside_addrs_are_not_this_machines_alone() {
+        let v = outside_addrs(80);
+        assert!(v.iter().all(|a| a.port() == 80 && !a.ip().is_loopback()), "{v:?}");
+        assert_eq!(v.iter().filter(|a| a.is_ipv4()).count(), local_ipv4s().len());
+        for a in &v {
+            if let SocketAddr::V6(a) = a {
+                assert_eq!(a.ip().segments()[0] & 0xffc0 == 0xfe80, a.scope_id() != 0, "{a}");
+            }
         }
     }
 

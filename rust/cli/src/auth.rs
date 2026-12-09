@@ -114,7 +114,7 @@ pub async fn run(what: What, json: bool) {
         What::Take { to } => take(out, &to).await,
         What::Ls { log: false } => {
             let r = ask(out, json!({"cmd":"auth_ls"})).await;
-            out.ok(json!({"given": r["given"], "have": r["have"]}), list_text(&r, now(), &minute).trim_end())
+            out.ok(json!({"given": r["given"], "broken": r["broken"], "have": r["have"]}), list_text(&r, now(), &minute).trim_end())
         }
         What::Ls { log: true } => {
             let r = ask(out, json!({"cmd":"auth_log"})).await;
@@ -228,7 +228,11 @@ async fn note_vault(me: &str, moving: bool) -> Result<(), Why> {
 
 async fn take(out: Out, to: &str) {
     let r = ask(out, json!({"cmd":"auth_take","to":to})).await;
-    let mut text = format!("已收回 {} 的通行包\n通行证本身还有效，要在金库里撤掉", plain(r["name"].as_str().unwrap_or("")));
+    let name = plain(r["name"].as_str().unwrap_or(""));
+    let mut text = match r["broken"] == true {
+        true => format!("已删掉通行包 {name}，看不出原来给了谁\n给它开的端口没有关，运行 rapp share 看一下分享给了谁\n通行证本身还有效，要在金库里撤掉"),
+        false => format!("已收回 {name} 的通行包\n通行证本身还有效，要在金库里撤掉"),
+    };
     for port in r["open"].as_array().into_iter().flatten() {
         text.push_str(&format!("\n端口 {port} 现在分享给所有设备，那台还连得上；不想这样就运行 rapp unshare {port}"));
     }
@@ -242,7 +246,7 @@ async fn take(out: Out, to: &str) {
             text.push_str(&format!("\n中心服务里还记着金库在这台（{}）", plain(&why.to_string())));
         }
     }
-    out.ok(json!({"id": r["id"], "name": r["name"], "left": r["left"], "open": r["open"]}), &text)
+    out.ok(json!({"id": r["id"], "name": r["name"], "left": r["left"], "open": r["open"], "broken": r["broken"] == true}), &text)
 }
 
 /// What to say when others may open `dir` or a file of the pack in it.
@@ -357,11 +361,20 @@ fn list_text(r: &Value, now: u64, time: &dyn Fn(u64) -> String) -> String {
         }
         out.push_str(&columns(&rows));
     }
+    let ports = given.into_iter().flatten().flat_map(|g| g["ports"].as_array().into_iter().flatten());
+    let open: std::collections::BTreeSet<u64> = ports.filter(|p| p["open"] == true).filter_map(|p| p["port"].as_u64()).collect();
+    for port in open {
+        out.push_str(&format!("端口 {port} 现在分享给所有设备，收回和到期都关不掉；不想这样就运行 rapp unshare {port}\n"));
+    }
+    let broken = r["broken"].as_array().filter(|b| !b.is_empty());
+    for dir in broken.into_iter().flatten().map(text) {
+        out.push_str(&format!("通行包 {dir} 的记录坏了，看不出给了谁。删掉它：rapp auth take {dir}\n"));
+    }
     let have = &r["have"];
     if have.is_object() {
         let until = if have["until"].as_u64().unwrap_or(0) > now { format!("到 {} 为止", when(&have["until"])) } else { "已到期".into() };
         out.push_str(&format!("通行包来自 {}（{}），取于 {}，{until}\n", text(&have["name"]), text(&have["id"]), when(&have["fetched"])));
-    } else if given.is_none() {
+    } else if given.is_none() && broken.is_none() {
         out.push_str("这台没有给出通行包，也没有收到通行包\n");
     }
     out
@@ -382,6 +395,10 @@ fn log_text(r: &Value, time: &dyn Fn(u64) -> String) -> String {
             };
             let mut row = vec![time(l["ts"].as_u64().unwrap_or(0)), plain(what), plain(l["device"].as_str().unwrap_or(""))];
             row.extend(l["fp"].as_str().map(plain));
+            if let Some(n) = l["n"].as_u64() {
+                row.resize(4, String::new());
+                row.push(format!("共 {n} 次"));
+            }
             row
         })
         .collect();
@@ -519,6 +536,18 @@ jia（本机）  T13       T100                    10255           还没来取
     }
 
     #[test]
+    fn the_list_says_what_needs_a_hand() {
+        let row = |name: &str| json!({"id":"2","name":name,"self":false,"given":10,"until":100,"expired":false,"ports":[{"port":10255,"open":true}]});
+        let text = list_text(&json!({"given":[row("yi"),row("bing")],"broken":["222222222"],"have":null}), 50, &at);
+        let lines: Vec<&str> = text.lines().skip(3).collect();
+        assert_eq!(lines, [
+            "端口 10255 现在分享给所有设备，收回和到期都关不掉；不想这样就运行 rapp unshare 10255",
+            "通行包 222222222 的记录坏了，看不出给了谁。删掉它：rapp auth take 222222222",
+        ]);
+        assert_eq!(list_text(&json!({"given":[],"broken":["2"],"have":null}), 50, &at), "通行包 2 的记录坏了，看不出给了谁。删掉它：rapp auth take 2\n");
+    }
+
+    #[test]
     fn the_list_elsewhere() {
         let have = |until: u64| json!({"given":[],"have":{"id":"123456789","name":"jia","fetched":10,"until":until}});
         assert_eq!(list_text(&have(100), 50, &at), "通行包来自 jia（123456789），取于 T10，到 T100 为止\n");
@@ -530,6 +559,8 @@ jia（本机）  T13       T100                    10255           还没来取
     fn the_log() {
         let r = json!({"log":[{"ts":1,"what":"give","device":"yi","fp":"abababab"},{"ts":2,"what":"refuse","device":"bing","fp":"cdcdcdcd"},{"ts":3,"what":"fetch","device":"jia"}]});
         assert_eq!(log_text(&r, &at), "T1  给    yi    abababab\nT2  拒绝  bing  cdcdcdcd\nT3  来取  jia\n");
+        let r = json!({"log":[{"ts":1,"what":"refuse","device":"bing","fp":"cdcdcdcd","n":12},{"ts":3,"what":"fetch","device":"jia","n":2}]});
+        assert_eq!(log_text(&r, &at), "T1  拒绝  bing  cdcdcdcd  共 12 次\nT3  来取  jia             共 2 次\n");
         assert_eq!(log_text(&json!({"log":[]}), &at), "还没有记录\n");
     }
 

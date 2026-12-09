@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import '../hub_client.dart';
 import '../term/files_api.dart';
+import '../update.dart' show isNewerVersion;
 
 /// The companions of one document, for the page that shows it.
 abstract class Beside {
@@ -64,6 +65,9 @@ bool isCard(String path) => isCompanion(path) && path.endsWith(_card);
 /// Whether the document [source] can have companions. One on a network share of Windows cannot: `store::below` in
 /// `rust/conn/src/res/store.rs` has no place for them.
 bool canHaveCompanions(String source) => !isCompanion(source) && !_told(source).startsWith(r'\\');
+
+/// The first version with `rapp res card`.
+const _cardsSince = '0.15.162';
 
 /// Most bytes a reply takes (`MAX_TEXT` in `rust/term/src/pty/reply.rs`).
 const _maxRequest = 3000;
@@ -150,8 +154,18 @@ class SessionBeside implements Beside {
 
   @override
   Future<void> askForCard() async {
+    // As the person saw it: when it is another by the time the version is known, the device refuses.
+    final seq = _row!.ps!.seq;
+    String? version;
     try {
-      await hub.replyTerm(device, term, seq: _row!.ps!.seq, text: cardRequest(source), enter: true);
+      // Asked now: what the app remembers can be from before an upgrade.
+      version = (await hub.apps(device)).version;
+    } on HubException {
+      // Not known: the session is asked all the same.
+    }
+    if (version != null && isNewerVersion(_cardsSince, version)) throw const NotAsked('对方的 rApp 升级到 $_cardsSince 才能写卡片');
+    try {
+      await hub.replyTerm(device, term, seq: seq, text: cardRequest(source), enter: true);
     } on HubException catch (e) {
       throw NotAsked(switch (e.message) {
         'changed' => '那个会话正忙，等一下再试',
