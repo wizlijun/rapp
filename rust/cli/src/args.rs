@@ -53,7 +53,9 @@ rapp auth take <设备> [--json]         收回；通行证本身要在金库里
 rapp auth ls [--log] [--json]          给了谁、什么时候到期；--log 看最近 50 条记录
 rapp auth run [--from 设备] -- <命令…>  带着通行包运行一条命令：它用得到金库里的钥匙，拿不到钥匙
 rapp owner                           看这台 Mac 的机主（macOS）
-sudo rapp owner <名字>               把机主换成这个用户（macOS）";
+sudo rapp owner <名字>               把机主换成这个用户（macOS）
+sudo rapp screen install|uninstall   装上/去掉跟着屏幕要的系统组件（macOS）
+rapp screen status                   看这些组件的状态（macOS）";
 
 #[derive(Debug, PartialEq)]
 pub enum Cmd {
@@ -92,6 +94,8 @@ pub enum Cmd {
     Auth { what: crate::auth::What, json: bool },
     /// `rapp owner [name]` (macOS system mode): None shows the owner, Some changes it.
     Owner { name: Option<String> },
+    /// `rapp screen install|uninstall|status` (macOS): the parts the desktop needs to follow the screen.
+    Screen { what: crate::screen::What },
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -170,6 +174,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             [n] => Ok(Cmd::Owner { name: Some(n.clone()) }),
             [_, extra, ..] => Err(format!("多写了：{extra}")),
         },
+        "screen" => crate::screen::parse(rest).map(|what| Cmd::Screen { what }),
         other => Err(format!("不认识的命令：{other}")),
     }
 }

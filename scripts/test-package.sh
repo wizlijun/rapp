@@ -522,4 +522,63 @@ check "uninstall boots out the daemon (fake)" grep -q 'launchctl bootout system/
 check "uninstall boots out the logged-in user's agent" grep -q 'launchctl bootout gui/501/com.rapp.service' "$CALLS"
 check "uninstall runs twice" un_run
 
+# --- Follow the screen (login-window spec): the screen-only plists, screen-install.sh, its packaging.
+SDP=scripts/pkg/system/com.rapp.screen-daemon.plist
+SAP=scripts/pkg/system/com.rapp.screen-agent.plist
+check "screen daemon plist lints" plutil -lint -s "$SDP"
+check "screen agent plist lints" plutil -lint -s "$SAP"
+check "screen daemon plist label" eq "$(pl "$SDP" Label)" com.rapp.screen-daemon
+check "screen daemon plist runs daemon --screen-only" eq \
+    "$(pl "$SDP" ProgramArguments:0) $(pl "$SDP" ProgramArguments:1) $(pl "$SDP" ProgramArguments:2)" \
+    "/Applications/rapp.app/Contents/MacOS/rapp-daemon daemon --screen-only"
+check "screen daemon plist has three arguments" not pl "$SDP" ProgramArguments:3
+check "screen daemon plist KeepAlive true" eq "$(pl "$SDP" KeepAlive)" true
+check "screen daemon plist logs apart from the full daemon" eq "$(pl "$SDP" StandardErrorPath)" /Library/Logs/rapp/screen-daemon.log
+check "screen agent plist label" eq "$(pl "$SAP" Label)" com.rapp.screen-agent
+check "screen agent plist runs agent --hand-only" eq \
+    "$(pl "$SAP" ProgramArguments:0) $(pl "$SAP" ProgramArguments:1) $(pl "$SAP" ProgramArguments:2)" \
+    "/Applications/rapp.app/Contents/MacOS/rapp-daemon agent --hand-only"
+check "screen agent plist session types are LoginWindow, Aqua" eq \
+    "$(plutil -extract LimitLoadToSessionType json -o - "$SAP")" '["LoginWindow","Aqua"]'
+check "screen agent plist KeepAlive is SuccessfulExit false only" eq "$(plutil -extract KeepAlive json -o - "$SAP")" '{"SuccessfulExit":false}'
+check "screen-install parses" bash -n scripts/pkg/screen-install.sh
+check "package script puts screen-install.sh into Resources" grep -q 'scripts/pkg/screen-install.sh' scripts/package-macos.sh
+check "committed postinstall still keeps system mode off" grep -qx 'SYSTEM_MODE=0' scripts/pkg/postinstall
+check "uninstall handles the screen jobs" bash -c 'grep -q com.rapp.screen-daemon scripts/uninstall-macos.sh && grep -q com.rapp.screen-agent scripts/uninstall-macos.sh'
+
+scr() { # <action> <user>: screen-install.sh in the fake root
+    env PATH="$FK:$PATH" CALLS="$CALLS" RAPP_ROOT="$FR" /bin/bash scripts/pkg/screen-install.sh "$1" "$FR/Applications/rapp.app" "${2-}" >"$T/scr.out" 2>&1
+}
+SDF="$FR/Library/LaunchDaemons/com.rapp.screen-daemon.plist"
+SAF="$FR/Library/LaunchAgents/com.rapp.screen-agent.plist"
+mkroot
+check "screen install succeeds" scr install alice
+check "screen: owner file written" eq "$(cat "$SUP/owner")" $'uid=501\nname=alice'
+check "screen: daemon plist installed 0644" bash -c 'cmp -s "$1" "$2" && [ "$(/usr/bin/stat -f %Lp "$1")" = 644 ]' _ "$SDF" "$SDP"
+check "screen: agent plist installed 0644" bash -c 'cmp -s "$1" "$2" && [ "$(/usr/bin/stat -f %Lp "$1")" = 644 ]' _ "$SAF" "$SAP"
+check "screen: plists given to root:wheel" bash -c 'grep -q "chown root:wheel .*com.rapp.screen-daemon.plist" "$1" && grep -q "chown root:wheel .*com.rapp.screen-agent.plist" "$1"' _ "$CALLS"
+check "screen: daemon bootstrapped" grep -qx "launchctl bootstrap system $SDF" "$CALLS"
+check "screen: agent bootstrapped for the logged-in uid" grep -qx "launchctl bootstrap gui/501 $SAF" "$CALLS"
+check "screen: no agent for root's session" not grep -q 'bootstrap gui/0 ' "$CALLS"
+check "screen: full-mode jobs untouched" not grep -q 'com.rapp.daemon\|com.rapp.service' "$CALLS"
+check "screen: no install level written" test ! -e "$SUP/install-level"
+check "screen install runs twice" scr install alice
+check "screen uninstall succeeds" scr uninstall
+check "screen: plists removed" test ! -e "$SDF" -a ! -e "$SAF"
+check "screen: owner removed when full mode is not there" test ! -e "$SUP/owner"
+check "screen uninstall boots out daemon and agent" bash -c 'grep -qx "launchctl bootout system/com.rapp.screen-daemon" "$1" && grep -qx "launchctl bootout gui/501/com.rapp.screen-agent" "$1"' _ "$CALLS"
+check "screen uninstall runs twice" scr uninstall
+mkroot
+mkdir -p "$FR/Library/LaunchDaemons" && echo x >"$FR/Library/LaunchDaemons/com.rapp.daemon.plist"
+check "screen install refuses next to the full daemon" not scr install alice
+check "screen refusal names it" grep -q 'com.rapp.daemon' "$T/scr.out"
+check "screen refusal installs nothing" test ! -e "$SDF" -a ! -e "$SAF" -a ! -e "$SUP/owner"
+mkdir -p "$SUP" && echo n >"$SUP/owner"
+check "screen uninstall runs beside the full daemon" scr uninstall
+check "screen uninstall keeps owner for full mode" test -e "$SUP/owner"
+mkroot
+check "screen install refuses a system account as owner" not scr install _www
+check "screen install refuses no owner" not scr install ""
+check "screen install refuses a missing app" not bash -c 'env PATH="$1:$PATH" CALLS="$2" RAPP_ROOT="$3" /bin/bash scripts/pkg/screen-install.sh install "$3/nope" alice' _ "$FK" "$CALLS" "$FR"
+
 echo "ALL OK"
