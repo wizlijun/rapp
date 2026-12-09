@@ -733,7 +733,15 @@ class MainState extends ChangeNotifier {
   Beside? _besideOf(FilesApi api, String device, String term, String source) {
     final h = hub;
     if (h == null || !canHaveCompanions(source)) return null;
-    return SessionBeside(api: api, hub: h, device: device, term: term, source: source, askOver: _askOver, ended: copiesChanged);
+    return SessionBeside(
+        api: api,
+        hub: h,
+        device: device,
+        term: term,
+        source: source,
+        version: () => probes[device]?.apps?.version,
+        askOver: _askOver,
+        ended: copiesChanged);
   }
 
   /// Who gets and opens the files of a session by device and session (the phone's lists), open or not: they know no

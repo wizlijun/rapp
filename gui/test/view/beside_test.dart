@@ -48,16 +48,19 @@ void main() {
   late HubClient hub;
   late _Files files;
   late int ended;
+  String? version;
 
   setUp(() {
     t = FakeTransport();
     hub = HubClient(t);
     files = _Files();
     ended = 0;
+    version = null;
   });
 
   SessionBeside of(String source) =>
-      SessionBeside(api: files, hub: hub, device: 'm1', term: 'term:pty:a', source: source, askOver: () => 7, ended: () => ended++);
+      SessionBeside(
+          api: files, hub: hub, device: 'm1', term: 'term:pty:a', source: source, version: () => version, askOver: () => 7, ended: () => ended++);
 
   group('look', () {
     Future<(String?, String?)> look(String source, List<TermFile> items) async {
@@ -188,6 +191,20 @@ void main() {
       t.emit({'event': 'terms', 'id': 'm1', 'error': 'offline'});
       await pumpEventQueue();
       expect(b.whyNotAsk(), '连不上对方');
+    });
+
+    test('a device from before the command is not asked', () async {
+      await list({'ps': ps, 'shell': false, 'reply': true});
+      for (final (v, why) in [
+        ('0.15.147', '对方的 rApp 升级到 0.15.162 才能写卡片'),
+        ('0.15.161', '对方的 rApp 升级到 0.15.162 才能写卡片'),
+        ('0.15.162', null),
+        ('0.16.0', null),
+        (null, null),
+      ]) {
+        version = v;
+        expect(of('/t/a.md').whyNotAsk(), why, reason: '$v');
+      }
     });
 
     test('askForCard sends once, for the state that was seen', () async {

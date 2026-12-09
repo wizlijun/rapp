@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import '../hub_client.dart';
 import '../term/files_api.dart';
+import '../update.dart' show isNewerVersion;
 
 /// The companions of one document, for the page that shows it.
 abstract class Beside {
@@ -65,6 +66,9 @@ bool isCard(String path) => isCompanion(path) && path.endsWith(_card);
 /// `rust/conn/src/res/store.rs` has no place for them.
 bool canHaveCompanions(String source) => !isCompanion(source) && !_told(source).startsWith(r'\\');
 
+/// The first version with `rapp res card`.
+const _cardsSince = '0.15.162';
+
 /// Most bytes a reply takes (`MAX_TEXT` in `rust/term/src/pty/reply.rs`).
 const _maxRequest = 3000;
 
@@ -88,6 +92,7 @@ class SessionBeside implements Beside {
     required this.device,
     required this.term,
     required this.source,
+    required this.version,
     required this.askOver,
     required this.ended,
   });
@@ -98,6 +103,9 @@ class SessionBeside implements Beside {
 
   /// Its path on [device], as that lists it: links followed.
   final String source;
+
+  /// The rApp version of [device]; null: not known, and then it is asked.
+  final String? Function() version;
 
   /// More bytes than this do not come.
   final int Function() askOver;
@@ -136,6 +144,8 @@ class SessionBeside implements Beside {
     final list = hub.termLists[device], row = _row, ps = row?.ps;
     if (list == null || list.error != null) return '连不上对方';
     if (row == null) return '那个会话已经结束';
+    final v = version();
+    if (v != null && isNewerVersion(_cardsSince, v)) return '对方的 rApp 升级到 $_cardsSince 才能写卡片';
     // A shell would run it.
     if (ps == null || row.shell != false || !row.reply) return '那个会话里没有能写卡片的 AI 工具';
     // It would be taken for the answer.
