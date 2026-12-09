@@ -58,6 +58,9 @@ Upgrades preserve the data directory and saved hosts. The legacy relay configura
 - Each account is a device of its own: its own apps, terminals and ports, unseen by the others
 - No need to log out when switching users: text terminals and port sharing keep working in the background
 - An account switched to the background can still be worked remotely, each account on its own; its rApp device password is enough (its login password is not asked), so give each account its own device password
+- The Mac's owner sees whatever is on the screen: from the owner's account, 「桌面」 shows the login window or the other account on screen, and you can work it. Install it once on that Mac with `sudo rapp screen install`
+- From the owner's 「桌面」 menu, 「登录窗口」 sends the screen to the login window without logging the owner out; 「看 <owner> 的桌面」 goes back to your own desktop
+- Other accounts still see only their own desktop
 - macOS only
 
 ### Windows 11 / Server 2022 (x64)
