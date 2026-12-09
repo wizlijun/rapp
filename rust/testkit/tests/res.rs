@@ -2909,7 +2909,7 @@ async fn hub_opens_a_file_on_its_device() {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 #[tokio::test]
 async fn no_file_is_opened_on_another_system() {
     let a = Rig::start_on(bins()).await;

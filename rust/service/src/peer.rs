@@ -304,14 +304,14 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
             reply_and_finish(&mut s, r).await
         }
         Ok(Op::WatchLoad) if state.load.is_some() => crate::load::serve::follow(state, &mut s).await,
-        Ok(Op::Open { app, side }) if state.prelogin_mode.is_some() => {
+        Ok(Op::Open { app, side, .. }) if state.prelogin_mode.is_some() => {
             let pre = state.prelogin_mode.unwrap();
             if let Err(why) = pre.allows_app(&app) {
                 let r = err(why);
-                log_request(state, &peer, open_fields(&app, side), &r);
+                log_request(state, &peer, open_fields(&app, side, false), &r);
                 return reply_and_finish(&mut s, r).await;
             }
-            open(state, s, &app, side, peer).await
+            open(state, s, &app, side, false, peer).await
         }
         Ok(_) if state.prelogin_mode.is_some() => {
             let why = if state.prelogin_mode.unwrap().occupied {
@@ -351,7 +351,9 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
             }
             reply_and_finish(&mut s, r).await
         }
-        Ok(Op::Open { app, side }) => open(state, s, &app, side, peer).await,
+        Ok(Op::Open { app, side, follow }) => open(state, s, &app, side, follow, peer).await,
+        // Follow the screen (macOS, the owner only): who is on it, and giving it to the login window.
+        Ok(op @ (Op::WatchScreen | Op::HandOver)) => crate::screen::serve(state, s, op, &peer).await,
         Ok(Op::ListShares) => crate::forward::serve_list(state, s, peer).await,
         Ok(op @ (Op::Shares | Op::Share { .. } | Op::Unshare { .. })) => crate::sharing::serve(state, s, op, peer).await,
         Ok(Op::Forward { port }) => crate::forward::serve_forward(state, s, port, peer).await,
@@ -387,23 +389,26 @@ pub(crate) fn log_request(state: &State, peer: &Peer, what: Value, reply: &Value
     state.log.event(lvl, "request", fields);
 }
 
-/// `{"app","side"?}` for the open's log lines.
-fn open_fields(app: &str, side: bool) -> Value {
+/// `{"app","side"?,"follow"?}` for the open's log lines.
+fn open_fields(app: &str, side: bool, follow: bool) -> Value {
     let mut v = json!({"op": "open", "app": app});
     if side {
         v["side"] = json!(true);
     }
+    if follow {
+        v["follow"] = json!(true);
+    }
     v
 }
 
-async fn open(state: &Arc<State>, mut s: Pipe, app: &str, side: bool, peer: Peer) -> Result<()> {
+async fn open(state: &Arc<State>, mut s: Pipe, app: &str, side: bool, follow: bool, peer: Peer) -> Result<()> {
     // Refused while an install goes in; counts as remote use for the auto-update.
     if let Err(e) = crate::update::begin_open(state) {
         let r = err(e);
-        log_request(state, &peer, open_fields(app, side), &r);
+        log_request(state, &peer, open_fields(app, side, follow), &r);
         return reply_and_finish(&mut s, r).await;
     }
-    let (port, token) = match workers::start_session(state, app).await {
+    let opened = match workers::start_session(state, app, follow).await {
         Ok(w) => w,
         Err(e) => {
             let e = format!("{e:#}");
@@ -411,12 +416,12 @@ async fn open(state: &Arc<State>, mut s: Pipe, app: &str, side: bool, peer: Peer
                 workers::refresh_permissions(state, false).await;
             }
             let r = err(&e);
-            log_request(state, &peer, open_fields(app, side), &r);
+            log_request(state, &peer, open_fields(app, side, follow), &r);
             return reply_and_finish(&mut s, r).await;
         }
     };
-    let result = splice_session(state, &mut s, app, side, port, &token, &peer).await;
-    workers::end_session(state, app);
+    let result = splice_session(state, &mut s, app, side, follow, &opened, &peer).await;
+    workers::end_counted(state, &opened.key, opened.gen);
     result
 }
 
@@ -425,15 +430,15 @@ async fn splice_session(
     s: &mut Pipe,
     app: &str,
     side: bool,
-    port: u16,
-    token: &str,
+    follow: bool,
+    opened: &workers::Opened,
     peer: &Peer,
 ) -> Result<()> {
-    let mut tcp = match TcpStream::connect(("127.0.0.1", port)).await {
+    let mut tcp = match TcpStream::connect(("127.0.0.1", opened.port)).await {
         Ok(t) => t,
         Err(e) => {
             let r = err(&format!("worker unreachable: {e}"));
-            log_request(state, peer, open_fields(app, side), &r);
+            log_request(state, peer, open_fields(app, side, follow), &r);
             return reply_and_finish(s, r).await;
         }
     };
@@ -441,12 +446,16 @@ async fn splice_session(
     // The worker learns who this is (by our end's port) before B can say hello (R2).
     if let (false, Some(name)) = (side, &peer.name) {
         let port = tcp.local_addr()?.port();
-        workers::tell(state, app, json!({"cmd": "peer", "port": port, "name": name, "id": peer.id}).to_string());
+        workers::tell(state, &opened.key, json!({"cmd": "peer", "port": port, "name": name, "id": peer.id}).to_string());
     }
-    let reply = ok(json!({"token": token}));
-    log_request(state, peer, open_fields(app, side), &reply);
+    let reply = ok(json!({"token": opened.token}));
+    log_request(state, peer, open_fields(app, side, follow), &reply);
     // Registered before B hears `ok`, so worker events B triggers find their sid.
-    let (sid, kick, taken) = state.add_session(peer, app, side);
+    let (sid, kick, taken) = state.add_session(peer, (app, &opened.key), side, opened.follows.is_some());
+    // The screen may have changed since the route was chosen; then this one moves too.
+    if let Some(routed_on) = &opened.follows {
+        crate::screen::recheck(state, sid, routed_on);
+    }
     let mut fields = peer.session_fields(app, side, sid);
     state.log.event(Lvl::Info, "session_start", fields.clone());
     let (meter, began) = (Meter::default(), Instant::now());
@@ -459,11 +468,11 @@ async fn splice_session(
                     Ok(()) => "closed".to_string(),
                     Err(e) => format!("{e:#}"),
                 },
-                _ = kick.notified() => "kicked".to_string(),
+                _ = kick.notified() => state.kick_reason(sid).unwrap_or("kicked").to_string(),
             }
         }
     };
-    let (reason, by) = match taken_over(state, app, sid, side, &reason, &taken).await {
+    let (reason, by) = match taken_over(state, &opened.key, sid, side, &reason, &taken).await {
         Some(by) => ("taken over".to_string(), by),
         None => (reason, None),
     };
@@ -483,22 +492,22 @@ async fn splice_session(
 
 /// Whether a viewing session that just ended was taken over, and by whom. The worker's own
 /// `taken over` report decides, however the splice ended; a kick wins. Fallback (R10): it closed
-/// cleanly while a newer session runs on the same app → taken over by that one.
+/// cleanly while a newer session runs on the same worker → taken over by that one.
 async fn taken_over(
     state: &State,
-    app: &str,
+    worker: &str,
     sid: u64,
     side: bool,
     reason: &str,
     taken: &tokio::sync::Notify,
 ) -> Option<Option<String>> {
-    if side || reason == "kicked" {
+    if side || reason == "kicked" || reason == crate::screen::SCREEN_CHANGED {
         return None;
     }
     if let Some(by) = state.taken_over(sid) {
         return Some(by);
     }
-    let newer = state.newer_session(app, sid)?;
+    let newer = state.newer_session(worker, sid)?;
     let _ = tokio::time::timeout(TAKEOVER_WAIT, taken.notified()).await;
     state.taken_over(sid).or_else(|| (reason == "closed").then_some(newer.name))
 }

@@ -87,9 +87,10 @@ mod tests {
 
     #[test]
     fn what_it_makes_is_good_settings() {
+        let dir = Path::new(if cfg!(windows) { "C:\\h" } else { "/h" });
         for old in [json!({}), json!({"patrol_minutes": 1}), json!({"patrol_minutes": 0}), Value::Null] {
             let Upgrade::Replace(new) = upgrade(1, &old, true) else { panic!("{old}") };
-            assert!(HostCfg::parse(&new, Path::new("/h"), 60).is_ok(), "{new}");
+            assert!(HostCfg::parse(&new, dir, 60).is_ok(), "{new}");
         }
     }
 }

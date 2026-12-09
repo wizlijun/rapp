@@ -54,6 +54,10 @@ Linux 支持内嵌会话、拆分及合回原生窗口、独立 GTK 客户端，
 - 每个账户是一台独立的设备：各看各的应用、终端和端口，互相看不到
 - 切换用户不用退出：切走以后，终端和端口共享照常能用
 - 切到后台的账户也能从远处照常操作，各用各的；知道这个账户的 rApp 设备密码就能操作，不需要它的登录密码，所以每个账户请设不同的设备密码
+- 机主能看到屏幕上的一切：在机主的账户里，「桌面」显示的是屏幕上正在显示的东西——登录窗口或别的账户——也能直接操作。在那台 Mac 上装一次：`sudo rapp screen install`
+- 机主「桌面」的菜单里点「登录窗口」，屏幕就退到登录窗口，机主不会注销；点「看 <机主> 的桌面」回到自己的桌面
+- 别的账户第一次出现在屏幕上时，要在那个账户里允许 rApp 录屏一次；那边的人只会看到菜单栏的录屏标志
+- 别的账户仍然只看到自己的桌面
 - 只支持 macOS
 
 ### Windows 11 / Server 2022（x64）说明
@@ -135,5 +139,7 @@ Linux 0.14.13 在应用画面和文字终端支持本地按住说话：长按右
 - [OpenASR](https://github.com/QuintinShaw/openasr)：选语音模型时的参考。
 - [Fcitx5](https://github.com/fcitx/fcitx5)：输入法，带来输入板流畅的输入体验。
 - [markdown](https://github.com/dart-lang/tools/tree/main/pkgs/markdown)（BSD-3-Clause，the Dart project authors）：解析手机和平板上查看的 Markdown 文档。
+- [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)（OFL-1.1，JetBrains）：随包带的终端字体。
+- [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts)（MIT，Ryan L McIntyre；其中各套图标保留各自的许可）：随包带的 Symbols Nerd Font Mono，终端里的图标和 Powerline 符号。
 - [Flutter](https://github.com/flutter/flutter)、[GTK](https://www.gtk.org/)：用户界面。
 - [Tokio](https://github.com/tokio-rs/tokio)、[Quinn](https://github.com/quinn-rs/quinn)、[rustls](https://github.com/rustls/rustls)：网络基础。

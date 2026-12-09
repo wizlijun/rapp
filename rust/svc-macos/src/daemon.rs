@@ -1,5 +1,10 @@
 //! The root daemon (`rapp-daemon daemon`): watches the owner and the console, supervises the
 //! `rapp-service --prelogin` child, and serves the local socket (design §5, §6).
+//!
+//! `--screen-only` (follow-the-screen spec §5): no prelogin; the hands (one per session, keyed by
+//! uid) and `spawn-screen-host` for the owner's service. It owns `/Applications/rapp.app` as root, so
+//! it also takes the owner's `fetch-update` / `apply-update` / `rollback` as full system mode does
+//! (no hourly no-login check: the owner's service asks).
 
 mod hand;
 mod log;
@@ -66,6 +71,30 @@ pub struct DaemonOpts {
     pub update_tick: Duration,
     /// How long a new connection may take to send its first line (production 10 s).
     pub first_line_timeout: Duration,
+    /// `--screen-only`: never starts prelogin and has no hourly no-login update check; updates
+    /// only when the owner's service asks.
+    pub screen_only: bool,
+    /// Which `hands` slot a `register-hand` fills (production: by the peer's uid).
+    pub hand_key: HandKey,
+}
+
+/// The `hands` slot of a hand whose peer is `peer_uid`: root's is the login window (0), anyone
+/// else's is their own uid.
+pub fn hand_slot(peer_uid: u32, root_uid: u32) -> u32 {
+    if peer_uid == root_uid {
+        hand::LOGIN_WINDOW
+    } else {
+        peer_uid
+    }
+}
+
+/// Which `hands` slot a `register-hand` fills.
+#[derive(Clone)]
+pub enum HandKey {
+    /// The peer's uid, with `root_uid` as slot 0, the login window (production).
+    PeerUid,
+    /// Whatever this holds at registration (integration tests: every test connection has one uid).
+    Given(Arc<Mutex<u32>>),
 }
 
 impl DaemonOpts {
@@ -88,6 +117,17 @@ impl DaemonOpts {
             runner: Arc::new(rapp_update::SystemRunner),
             update_tick: Duration::from_secs(3600),
             first_line_timeout: FIRST_LINE_TIMEOUT,
+            screen_only: false,
+            hand_key: HandKey::PeerUid,
+        }
+    }
+
+    /// `rapp-daemon daemon --screen-only`, on its own socket.
+    pub fn screen_only() -> DaemonOpts {
+        DaemonOpts {
+            sock: paths::screen_sock_path(),
+            screen_only: true,
+            ..DaemonOpts::production()
         }
     }
 }
@@ -104,7 +144,8 @@ struct State {
     hellos: HashMap<u64, (u32, Arc<Notify>)>,
     next_hello: u64,
     last_disconnect: Option<Instant>,
-    hand: Option<HandSlot>,
+    /// Registered hands by the uid of their session (0 = the login window).
+    hands: HashMap<u32, HandSlot>,
     next_hand_gen: u64,
     spawns: HashMap<u64, SpawnEntry>,
     next_spawn: u64,
@@ -166,6 +207,7 @@ impl Shared {
             prelogin_pid: st.prelogin.map(|p| p.0),
             root_uid: self.opts.root_uid,
             spawn: self.opts.spawn_auth,
+            screen_only: self.opts.screen_only,
         }
     }
 }
@@ -227,7 +269,7 @@ pub async fn run_until(
         tokio::select! {
             () = watch::main_loop(sh.clone(), first) => Ok(()),
             r = accept_loop(sh.clone(), listener) => r,
-            () = update_loop(sh.clone()) => Ok(()),
+            () = update_loop(sh.clone()), if !sh.opts.screen_only => Ok(()),
         }
     };
     let r = tokio::select! {
@@ -305,6 +347,7 @@ fn cmd_name(r: &Request) -> &'static str {
         Request::Hello => "hello",
         Request::RegisterHand => "register-hand",
         Request::SpawnHost { .. } => "spawn-host",
+        Request::SpawnScreenHost { .. } => "spawn-screen-host",
         Request::FetchUpdate { .. } => "fetch-update",
         Request::ApplyUpdate { .. } => "apply-update",
         Request::Rollback => "rollback",
@@ -388,6 +431,14 @@ async fn serve(sh: Arc<Shared>, mut s: UnixStream, pending: tokio::sync::OwnedSe
         let _ = write_line(&mut s, &Response::err(why)).await;
         return;
     }
+    if sh.opts.screen_only && matches!(req, Request::SpawnHost { .. }) {
+        sh.log.line(&format!(
+            "refused {cmd} from uid {} pid {}: screen only",
+            peer.uid, peer.pid
+        ));
+        let _ = write_line(&mut s, &Response::err("screen only")).await;
+        return;
+    }
     if !matches!(req, Request::Status) {
         sh.log
             .line(&format!("{cmd} from uid {} pid {}", peer.uid, peer.pid));
@@ -397,8 +448,19 @@ async fn serve(sh: Arc<Shared>, mut s: UnixStream, pending: tokio::sync::OwnedSe
             let _ = write_line(&mut s, &status(&sh).await).await;
         }
         Request::Hello => hello(&sh, s, peer.uid).await,
-        Request::RegisterHand => hand::serve_hand(sh, s, rest).await,
-        Request::SpawnHost { args } => hand::serve_spawn(sh, s, args).await,
+        Request::RegisterHand => {
+            let key = match &sh.opts.hand_key {
+                HandKey::PeerUid => hand_slot(peer.uid, sh.opts.root_uid),
+                HandKey::Given(k) => *k.lock().unwrap_or_else(|e| e.into_inner()),
+            };
+            hand::serve_hand(sh, s, rest, key).await
+        }
+        Request::SpawnHost { args } => {
+            hand::serve_spawn(sh, s, args, Default::default(), hand::LOGIN_WINDOW, None).await
+        }
+        Request::SpawnScreenHost { uid, args, env } => {
+            hand::serve_screen_spawn(sh, s, uid, args, env).await
+        }
         Request::FetchUpdate { version } => fetch_update(&sh, &mut s, version).await,
         Request::ApplyUpdate { version } => swap(&sh, &mut s, Some(version)).await,
         Request::Rollback => swap(&sh, &mut s, None).await,
@@ -480,7 +542,15 @@ fn status_base(sh: &Shared) -> Response {
             "prelogin",
             json!({"running": running, "pid": pid, "occupied": occupied}),
         )
-        .with("hand", Value::from(st.hand.is_some()))
+        .with(
+            "hand",
+            Value::from(st.hands.contains_key(&hand::LOGIN_WINDOW)),
+        )
+        .with("hands", {
+            let mut uids: Vec<u32> = st.hands.keys().copied().collect();
+            uids.sort_unstable();
+            Value::from(uids)
+        })
         .with("owner_online", Value::from(st.owner_online()))
 }
 
@@ -665,12 +735,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hand_slot_table() {
+        assert_eq!(hand_slot(0, 0), 0);
+        assert_eq!(hand_slot(502, 0), 502);
+        assert_eq!(hand_slot(501, 0), 501);
+        // Tests run the daemon with root_uid = their own uid.
+        assert_eq!(hand_slot(1234, 1234), 0);
+        assert_eq!(hand_slot(0, 1234), 0);
+    }
+
+    #[test]
     fn cmd_names_match_the_wire() {
         for r in [
             Request::Status,
             Request::Hello,
             Request::RegisterHand,
             Request::SpawnHost { args: vec![] },
+            Request::SpawnScreenHost {
+                uid: 0,
+                args: vec![],
+                env: Default::default(),
+            },
             Request::FetchUpdate {
                 version: "1".into(),
             },

@@ -65,6 +65,8 @@ class StreamMenuAnchor extends StatefulWidget {
     this.peekCells,
     this.onPlaceInCell,
     this.onBackToLayout,
+    this.onLoginWindow,
+    this.loginOwner = '',
   });
 
   /// The link to the relay (`HubClient.net`): splits a relayed session's round trip, and its words
@@ -146,6 +148,11 @@ class StreamMenuAnchor extends StatefulWidget {
   final void Function(int n)? onPlaceInCell;
   final VoidCallback? onBackToLayout;
 
+  /// 「登录窗口」 (follow-the-screen spec §4): only while the owner is on the screen of a device that follows it;
+  /// null leaves it out. [loginOwner] is named in the confirm text.
+  final VoidCallback? onLoginWindow;
+  final String loginOwner;
+
   @override
   State<StreamMenuAnchor> createState() => _StreamMenuAnchorState();
 }
@@ -192,6 +199,8 @@ class _StreamMenuAnchorState extends State<StreamMenuAnchor> {
         peekCells: widget.peekCells,
         onPlaceInCell: widget.onPlaceInCell,
         onBackToLayout: widget.onBackToLayout,
+        onLoginWindow: widget.onLoginWindow,
+        loginOwner: widget.loginOwner,
       ),
       child: kind != 'stream'
           ? MenuCornerButton(
@@ -315,8 +324,12 @@ class StreamMenu extends StatefulWidget {
     this.peekCells,
     this.onPlaceInCell,
     this.onBackToLayout,
+    this.onLoginWindow,
+    this.loginOwner = '',
   });
 
+  final VoidCallback? onLoginWindow;
+  final String loginOwner;
   final NetStatus? net;
   final Set<MenuPart> parts;
   final VoidCallback? onEndTerm;
@@ -362,6 +375,7 @@ class StreamMenu extends StatefulWidget {
 class _StreamMenuState extends State<StreamMenu> {
   final _expanded = <String>{};
   bool _placing = false;
+  bool _confirmLogin = false;
 
   RemoteSession get _s => widget.session;
   Object get _sid => _s.sid;
@@ -524,6 +538,27 @@ class _StreamMenuState extends State<StreamMenu> {
               onTap: () => _then(() => widget.port.moveTopLeft(_sid, window!)),
             ),
           ],
+        ],
+        if (!term && !widget.disconnected && !widget.reconnecting && widget.onLoginWindow != null) ...[
+          _Item('登录窗口', key: const Key('login-window'), onTap: () => setState(() => _confirmLogin = !_confirmLogin)),
+          if (_confirmLogin)
+            Padding(
+              key: const Key('login-window-confirm'),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Mac 的屏幕会退到登录窗口。${widget.loginOwner} 不会注销，程序继续运行。', style: TextStyle(color: t.muted)),
+                const SizedBox(height: 6),
+                Wrap(spacing: 8, children: [
+                  RappButton.primary(
+                      key: const Key('login-window-go'), label: '进入', size: 36, onPressed: () => _then(widget.onLoginWindow!)),
+                  RappButton.secondary(
+                      key: const Key('login-window-cancel'),
+                      label: '取消',
+                      size: 36,
+                      onPressed: () => setState(() => _confirmLogin = false)),
+                ]),
+              ]),
+            ),
         ],
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),

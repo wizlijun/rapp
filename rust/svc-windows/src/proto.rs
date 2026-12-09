@@ -20,6 +20,8 @@ pub enum Request {
         args: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        background: bool,
     },
     Sas,
     Reattach,
@@ -161,10 +163,17 @@ mod tests {
             (Request::ClaimOwner, r#"{"op":"claim-owner"}"#),
             (Request::Helper { pipe: r"\\.\pipe\h".into() }, r#"{"op":"helper","pipe":"\\\\.\\pipe\\h"}"#),
             (Request::SpawnHost { args: vec!["serve".into()] }, r#"{"op":"spawn-host","args":["serve"]}"#),
-            (Request::SpawnTerm { args: vec!["run".into()], cwd: None }, r#"{"op":"spawn-term","args":["run"]}"#),
             (
-                Request::SpawnTerm { args: vec!["run".into()], cwd: Some(r"C:\work".into()) },
+                Request::SpawnTerm { args: vec!["run".into()], cwd: None, background: false },
+                r#"{"op":"spawn-term","args":["run"]}"#,
+            ),
+            (
+                Request::SpawnTerm { args: vec!["run".into()], cwd: Some(r"C:\work".into()), background: false },
                 r#"{"op":"spawn-term","args":["run"],"cwd":"C:\\work"}"#,
+            ),
+            (
+                Request::SpawnTerm { args: vec!["run".into()], cwd: None, background: true },
+                r#"{"op":"spawn-term","args":["run"],"background":true}"#,
             ),
             (Request::Sas, r#"{"op":"sas"}"#),
             (Request::Reattach, r#"{"op":"reattach"}"#),

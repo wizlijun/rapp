@@ -66,6 +66,10 @@ Upgrades preserve the data directory and saved hosts. The legacy relay configura
 - Each account is a device of its own: its own apps, terminals and ports, unseen by the others
 - No need to log out when switching users: text terminals and port sharing keep working in the background
 - An account switched to the background can still be worked remotely, each account on its own; its rApp device password is enough (its login password is not asked), so give each account its own device password
+- The Mac's owner sees whatever is on the screen: from the owner's account, 「桌面」 shows the login window or the other account on screen, and you can work it. Install it once on that Mac with `sudo rapp screen install`
+- From the owner's 「桌面」 menu, 「登录窗口」 sends the screen to the login window without logging the owner out; 「看 <owner> 的桌面」 goes back to your own desktop
+- The first time another account is on the screen, allow rApp to record the screen once in that account; the person there sees only the screen-recording icon in the menu bar
+- Other accounts still see only their own desktop
 - macOS only
 
 ### Windows 11 / Server 2022 (x64)
@@ -158,5 +162,7 @@ Thanks to the open-source projects that informed or support rApp:
 - [OpenASR](https://github.com/QuintinShaw/openasr) — a reference when choosing the speech model.
 - [Fcitx5](https://github.com/fcitx/fcitx5) — the input method behind rApp's smooth writing-panel input.
 - [markdown](https://github.com/dart-lang/tools/tree/main/pkgs/markdown) (BSD-3-Clause, the Dart project authors) — parses the Markdown documents shown on phones and tablets.
+- [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (OFL-1.1, JetBrains) — the bundled terminal font.
+- [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts) (MIT, Ryan L McIntyre; each icon set keeps its own licence) — the bundled Symbols Nerd Font Mono, for icons and Powerline signs in terminals.
 - [Flutter](https://github.com/flutter/flutter) and [GTK](https://www.gtk.org/) — user interfaces.
 - [Tokio](https://github.com/tokio-rs/tokio), [Quinn](https://github.com/quinn-rs/quinn), and [rustls](https://github.com/rustls/rustls) — networking foundations.

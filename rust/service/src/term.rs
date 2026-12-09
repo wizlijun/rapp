@@ -509,7 +509,7 @@ pub async fn open<S: AsyncRead + AsyncWrite + Unpin + Send>(
     };
     tcp.set_nodelay(true)?;
     // Registered before B hears `ok`, so the worker's `ended` for this view carries a known sid.
-    let (sid, kick, _) = state.add_session(&peer, app, false);
+    let (sid, kick, _) = state.add_session(&peer, (app, app), false, false);
     let view = json!({"op": "view", "term": app, "sid": sid});
     if let Err(e) = tcp.write_all(format!("{view}\n").as_bytes()).await {
         state.end_session(sid);
