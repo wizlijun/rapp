@@ -57,7 +57,7 @@ pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
     } else {
         match store::local_path(&data, &device, &path) {
             Ok(dest) => {
-                let r = fetch::fetch(&data, &dest, &other, &Want { term: &term, path: &path, ui, ask_over }, &mut moved).await;
+                let r = fetch::fetch(&data, &dest, &other, &Want { term: &term, path: &path, ui, ask_over, preview: false }, &mut moved).await;
                 copy = (r["ok"] == true && r["stale"] != true).then_some(dest);
                 r
             }

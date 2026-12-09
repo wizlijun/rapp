@@ -201,7 +201,7 @@ pub(crate) async fn get(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
     let mut copy = None;
     let r = match store::local_path(&data, id, &path) {
         Ok(dest) => {
-            let r = fetch(&data, &dest, &other, &Want { term: &term, path: &path, ui: true, ask_over: v["ask_over"].as_u64() }, &mut moved).await;
+            let r = fetch(&data, &dest, &other, &Want { term: &term, path: &path, ui: true, ask_over: v["ask_over"].as_u64(), preview: false }, &mut moved).await;
             copy = (r["ok"] == true && r["stale"] != true).then_some(dest);
             r
         }

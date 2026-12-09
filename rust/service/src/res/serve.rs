@@ -9,6 +9,7 @@ use crate::activity::Activity;
 use crate::peer::log_request;
 use crate::state::{Peer, State};
 use rapp_conn::res::fetch::{fill, made_anew, MAX_MTIME};
+use rapp_conn::res::preview::NO_PREVIEW;
 use rapp_conn::res::send::send;
 use rapp_conn::Pipe;
 use rapp_net::line::{err, ok, write_json};
@@ -34,7 +35,7 @@ const TAKE_WAIT: Duration = Duration::from_secs(20);
 /// The same after the bytes of a file: what is still on its way (1 MiB in a channel) can take minutes through a slow relay.
 const TAKE_FILE_WAIT: Duration = Duration::from_secs(300);
 
-/// `res_list`, `res_get`, `res_put` or `res_open` from another device, behind the gate of the terminal requests. The access record
+/// `res_list`, `res_get`, `res_preview`, `res_put` or `res_open` from another device, behind the gate of the terminal requests. The access record
 /// has the op and the result only: never a session, path or name; of a list only a refusal.
 pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyhow::Result<()> {
     let r = match op {
@@ -58,6 +59,8 @@ pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> an
             give(state, s, peer, (&term, &path), offset, ui).await;
             return Ok(());
         }
+        // None are made here yet: the one who asks gets the original.
+        Op::ResPreview { .. } => err(NO_PREVIEW),
         // Its `offset` is only what the sender supposes: the reply says where to begin.
         Op::ResPut { term, name, size, mtime, again, .. } => {
             take(state, s, peer, (&term, &name), (size, mtime), again).await;
@@ -256,7 +259,7 @@ async fn tell(s: &mut Pipe, reply: &Value) {
 /// A stream that just ends may be a lost sender's too, so the part stays.
 async fn keep(s: &mut Pipe, i: Inbox, size: u64, mtime: u64, activity: &Activity, moved: &mut u64) -> (bool, Result<(PathBuf, store::Claim), &'static str>) {
     let Inbox { part, have, at, name, claim } = i;
-    let (part, end) = fill(s, part, size - have, BROKEN, (|| activity.touch(), std::future::pending()), moved).await;
+    let (part, end) = fill(s, part, size - have, BROKEN, (|_| activity.touch(), std::future::pending()), moved).await;
     if let Err(e) = end {
         tell(s, &err(e)).await;
     }
