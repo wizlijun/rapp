@@ -190,7 +190,7 @@ impl Shared {
                         // Behind what is in the line already, half a command does not look like one with a secret. Where the
                         // hook marks no line, it is not known whether there is anything.
                         let goes_on = if collects { line.half } else { line.marked && !line.empty };
-                        tap.ahead(if goes_on { "" } else { t });
+                        tap.ahead(t, goes_on);
                     } else {
                         tap.text(t);
                     }

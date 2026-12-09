@@ -115,8 +115,9 @@ impl Index {
         self.not_alive(term_dir, live, boot).into_iter().cloned().collect()
     }
 
-    /// Never offers the terminals `keys` again, for none all that are offered now; how many that were. Only those that could
-    /// still be restored: the keys may be from a while ago. They stay in the history. Where none is kept they are deleted.
+    /// Never offers the terminals `keys` again; for none all that could be restored, or the next would be offered in place of
+    /// the 50. How many that were. Only those that could still be restored: the keys may be from a while ago. They stay in the
+    /// history. Where none is kept they are deleted, and for no keys only those that are offered now.
     pub fn clear(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, now: u64, keys: &[String]) -> usize {
         self.clear_with(term_dir, live, boot, now, keys, HISTORY)
     }
@@ -126,10 +127,10 @@ impl Index {
             return 0;
         }
         let mut go = match keys {
-            [] => self.offered(term_dir, live, boot, now),
+            [] if !keep => self.offered(term_dir, live, boot, now),
             _ => {
                 let dead = self.not_alive(term_dir, live, boot).into_iter();
-                dead.filter(|s| s.restorable() && keys.contains(&s.key)).cloned().collect()
+                dead.filter(|s| s.restorable() && (keys.is_empty() || keys.contains(&s.key))).cloned().collect()
             }
         };
         go.retain(|s| self.starting.get(&s.key) != Some(&Start::UnderWay));
@@ -730,11 +731,11 @@ mod tests {
         let (mut i, live) = some_of_each(d.path());
         let history = started(&i.ended(d.path(), &live, None));
         assert_eq!(history.len(), 7);
-        // All that is offered, but what is being restored. One whose start failed is only offered again otherwise.
+        // All that could be restored, but what is being. One whose start failed is only offered again otherwise.
         assert_eq!(started(&i.restorable(d.path(), &live, None, NOW)), [1, 2, STARTS, LATE]);
-        assert_eq!(i.clear(d.path(), &live, None, NOW, &[]), 3);
+        assert_eq!(i.clear(d.path(), &live, None, NOW, &[]), 4);
         assert_eq!(started(&i.restorable(d.path(), &live, None, NOW)), [STARTS]);
-        assert_eq!((cleared(d.path()), left(d.path())), (vec![1, 2, LATE], all()));
+        assert_eq!((cleared(d.path()), left(d.path())), (vec![1, 2, 5, LATE], all()));
         assert_eq!(i.clear(d.path(), &live, None, NOW, &[]), 0);
         assert_eq!(started(&i.ended(d.path(), &live, None)), history);
 
@@ -746,6 +747,17 @@ mod tests {
         assert_eq!(i.clear(d.path(), &live, None, NOW, &keys), 3);
         assert_eq!((cleared(d.path()), left(d.path())), (vec![2, 5, LATE], all()));
         assert_eq!(started(&i.ended(d.path(), &live, None)), history);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clearing_all_leaves_no_next_50_to_offer() {
+        let d = short_dir();
+        (1..=120).for_each(|n| put(d.path(), &cut(n, NOW - 200 + n)));
+        let (mut i, live) = (Index::default(), HashSet::new());
+        assert_eq!(i.restorable(d.path(), &live, None, NOW).len(), MAX_OFFERED);
+        assert_eq!(i.clear(d.path(), &live, None, NOW, &[]), 120);
+        assert_eq!((i.restorable(d.path(), &live, None, NOW).len(), i.ended(d.path(), &live, None).len()), (0, 120));
     }
 
     #[cfg(unix)]

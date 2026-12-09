@@ -1,7 +1,7 @@
 //! `hist/`: a file `<key>.jsonl` for the timeline of each terminal. Whoever makes the file has the key, so no process has
 //! to give them out; `.last` is the last one given.
 
-use super::mask;
+use super::mask::{self, unkept::Unkept};
 use super::saved::private_dir;
 use crate::by::By;
 use crate::key;
@@ -304,11 +304,15 @@ pub fn page(term_dir: &Path, key: &str, from: u64) -> std::io::Result<(Vec<Value
 
 /// What a timeline keeps of a screen ([`Emu::plain`](super::grid::Emu::plain)), and whether something is missing at its
 /// beginning. Wrapped rows become one line again and secrets are masked before anything is cut: a piece of a secret could not be
-/// told from other text. For the same reason there are rows from `above` the screen, so many, which are not kept.
-pub fn shot(rows: Vec<(String, bool)>, above: usize) -> (String, bool) {
-    let (mut text, mut seams, mut keep) = (String::new(), Vec::new(), 0);
+/// told from other text. For the same reason there are rows from `above` the screen, so many, which are not kept. Lines with a
+/// command that was `unkept` are masked whole.
+pub fn shot(rows: Vec<(String, bool)>, above: usize, unkept: &Unkept) -> (String, bool) {
+    let found = unkept.find(&rows);
+    let (mut text, mut seams, mut keep, mut spans) = (String::new(), Vec::new(), 0, Vec::new());
     for (n, (row, goes_on)) in rows.into_iter().enumerate() {
+        let from = text.len();
         text.push_str(&row);
+        spans.push((from, text.len()));
         if goes_on {
             seams.push(text.len());
         } else {
@@ -318,7 +322,8 @@ pub fn shot(rows: Vec<(String, bool)>, above: usize) -> (String, bool) {
             keep = text.len();
         }
     }
-    let text = mask::mask_joined(&text, &seams, keep);
+    let known = found.into_iter().map(|(first, last)| (spans[first].0, spans[last].1)).collect();
+    let text = mask::mask_joined(&text, &seams, keep, known);
     let lines: Vec<&str> = text.trim_end().split('\n').map(str::trim_end).collect();
     let over = lines.len().saturating_sub(MAX_LINES);
     let mut text = lines[over..].join("\n");
@@ -336,6 +341,10 @@ mod tests {
     use super::*;
 
     const NOW: u64 = 1_796_734_500;
+
+    fn shot(rows: Vec<(String, bool)>, above: usize) -> (String, bool) {
+        super::shot(rows, above, &Unkept::default())
+    }
 
     #[test]
     fn keys_of_one_second_follow_each_other() {

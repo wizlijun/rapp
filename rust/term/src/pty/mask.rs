@@ -2,8 +2,8 @@
 //! follows `Authorization:` and `Bearer`, and the user and password in a URL. They are looked for in the [flows](flow) of the
 //! text, so a secret may be broken over rows.
 //!
-//! It is the best that can be done without knowing the secrets, and it rather takes a word too much than leaves a secret. What it
-//! does not find:
+//! It is the best that can be done without knowing the secrets, and it rather takes a word too much than leaves a secret. (Of
+//! commands that are not kept it is known how they look: [`unkept`].) What it does not find:
 //! - the rest of a secret whose beginning is gone: scrolled off the alternate screen, which has no scrollback, or erased;
 //! - a last piece of fewer than 8 characters when the row before is not full, or has other text to its right;
 //! - a piece of fewer than 8 characters alone in its row, and what follows it, when the row before is not full and the program
@@ -16,6 +16,7 @@
 //! - a kind of `Authorization` other than `Basic`, `Bearer` and `Token` that is itself broken beside other text.
 
 mod flow;
+pub mod unkept;
 
 use super::saved::SECRET_PREFIXES;
 use flow::{edge, flows, key_char, Flow, Joint};
@@ -26,17 +27,17 @@ const MIN_LEN: usize = 12;
 
 /// `s`, a text that was sent, with every secret replaced.
 pub fn mask(s: &str) -> String {
-    replace(s, &[], false, 0)
+    replace(s, &[], false, 0, Vec::new())
 }
 
 /// [`mask`] for a screen whose wrapped rows were joined: `seams` are the bytes where a row begins, in order. What is before the
-/// byte `keep` only helps to find secrets, and is left out.
-pub(super) fn mask_joined(s: &str, seams: &[usize], keep: usize) -> String {
-    replace(s, seams, true, keep)
+/// byte `keep` only helps to find secrets, and is left out. The spans `known` are replaced as well.
+pub(super) fn mask_joined(s: &str, seams: &[usize], keep: usize, known: Vec<(usize, usize)>) -> String {
+    replace(s, seams, true, keep, known)
 }
 
-fn replace(s: &str, seams: &[usize], screen: bool, keep: usize) -> String {
-    let found = flows(s, seams, screen).iter().flat_map(|f| f.back(merged(secrets(f)))).collect();
+fn replace(s: &str, seams: &[usize], screen: bool, keep: usize, mut found: Vec<(usize, usize)>) -> String {
+    found.extend(flows(s, seams, screen).iter().flat_map(|f| f.back(merged(secrets(f)))));
     let mut out = String::with_capacity(s.len() - keep);
     let mut done = keep;
     for (from, to) in merged(found).into_iter().filter(|&(_, to)| to > keep) {
@@ -416,7 +417,7 @@ mod tests {
     fn a_secret_may_begin_at_a_seam() {
         let text = "wordsk-0123456789 wordBearer abc";
         assert_eq!(mask(text), text);
-        assert_eq!(mask_joined(text, &[4, 22], 0), "word‹密钥› wordBearer ‹密钥›");
+        assert_eq!(mask_joined(text, &[4, 22], 0, Vec::new()), "word‹密钥› wordBearer ‹密钥›");
     }
 
     /// Four times the text takes four times as long, and not sixteen.
@@ -432,7 +433,7 @@ mod tests {
                 let texts = [format!("Authorization: {text} {text}"), format!("{text}a{}", " ".repeat(size)), format!("://a:{text}")];
                 let once = |_| {
                     let started = std::time::Instant::now();
-                    texts.iter().for_each(|t| drop(mask_joined(t, &[], 0)));
+                    texts.iter().for_each(|t| drop(mask_joined(t, &[], 0, Vec::new())));
                     started.elapsed()
                 };
                 (0..3).map(once).min().unwrap()

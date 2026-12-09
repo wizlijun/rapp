@@ -5,6 +5,7 @@
 //! disk holds up nobody.
 
 use super::hist::{self, Line, Log, Src};
+use super::mask::unkept::{self, Unkept};
 use super::ps::Ps;
 use super::resume::{self, Asked};
 use super::{mask, saved, Shared};
@@ -20,8 +21,8 @@ use tokio::time::Instant;
 
 /// How many notes may wait for the thread, and how many lines for a stop.
 const QUEUE: usize = 256;
-/// The most that is kept of a sent text, and the longest command that is looked at, in bytes.
-const MAX_TEXT: usize = 8 << 10;
+/// The most that is kept of a sent text, in bytes.
+const MAX_TEXT: usize = unkept::MAX_LINE;
 /// The most that is kept of what the terminal was for, and of a program's name, in characters.
 const MAX_WORDS: usize = 80;
 /// The screen of a stop is taken once there was no output for so long.
@@ -34,7 +35,7 @@ const LOOK: Duration = Duration::from_secs(1);
 const PEEK: Duration = Duration::from_millis(50);
 const THREAD: &str = "timeline";
 
-type Shot = fn(Vec<(String, bool)>, usize) -> (String, bool);
+type Shot = fn(Vec<(String, bool)>, usize, &Unkept) -> (String, bool);
 
 /// Something that happened, and the Unix second it did.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,9 +48,9 @@ pub struct Note {
 pub enum What {
     /// A text was sent; none when nothing of it can be kept. `cut`: that is not all of it.
     Text { text: Option<String>, cut: bool },
-    /// So was this one, which may be a command for the shell, and hold a secret. Empty when nothing of it is to be kept; `cut`: as
-    /// it is too long.
-    Ahead { line: String, cut: bool },
+    /// So was this one, which may be a command for the shell, and hold a secret. `rest`: there is something before it in its line,
+    /// so it cannot be looked at alone, and nothing of it is kept; `cut`: the same, as it is too long.
+    Ahead { line: String, rest: bool, cut: bool },
     /// The shell runs this line, which may hold a secret. `before`: it did so before the status told last.
     Cmd { line: String, before: bool },
     /// Something was typed.
@@ -139,11 +140,11 @@ impl Tap {
         }
     }
 
-    /// [`Tap::text`] for what may be the shell's next command: of one that may hold a secret no words are kept. Nor of an empty one,
-    /// which stands for a text that cannot be looked at alone.
-    pub fn ahead(&self, t: &str) {
+    /// [`Tap::text`] for what may be the shell's next command: of one that may hold a secret no words are kept. Nor of the `rest`
+    /// of a line.
+    pub fn ahead(&self, t: &str, rest: bool) {
         if self.is_on() {
-            self.put(What::Ahead { line: short(t), cut: t.len() > MAX_TEXT });
+            self.put(What::Ahead { line: unkept::short(t), rest, cut: !rest && t.len() > MAX_TEXT });
         }
     }
 
@@ -159,7 +160,7 @@ impl Tap {
 
     fn ran(&self, raw: &str, before: bool) {
         if self.is_on() {
-            self.put(What::Cmd { line: short(raw), before });
+            self.put(What::Cmd { line: unkept::short(raw), before });
         }
     }
 
@@ -213,9 +214,12 @@ impl Tap {
     }
 }
 
-/// `line`, or nothing in place of one so long that [`saved::clean_cmd`] would not let it through.
-fn short(line: &str) -> String {
-    if line.len() > MAX_TEXT { String::new() } else { line.into() }
+/// Whether something in the command line `raw` is not kept: all of it, or what is set before the command.
+fn leaves_out(raw: &str) -> bool {
+    match saved::clean_cmd(raw).0 {
+        Some(kept) => raw.trim().strip_suffix(kept.as_str()).is_none_or(|before| before.contains('=')),
+        None => true,
+    }
 }
 
 /// What is kept of the command line `raw`: nothing if it may hold a secret.
@@ -246,6 +250,9 @@ fn unix_now() -> u64 {
 /// What the thread is to do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Act {
+    /// This command line, or the `rest` of one, is not kept ([`Unkept::add`]): nor is it to be in a screen that is written from
+    /// now on.
+    Unkept { line: String, rest: bool },
     /// Take the screen. It is the text of the next [`Line::Stop`], unless it is taken again before that.
     Shoot,
     Write(Line),
@@ -273,6 +280,8 @@ pub struct Recorder {
     keyed: bool,
     /// The next input says what the terminal is for.
     wants_first: bool,
+    /// The line that was typed ahead last, as far as it is known.
+    ahead: String,
     lost: u64,
 }
 
@@ -290,12 +299,13 @@ impl Recorder {
             last: None,
             keyed: false,
             wants_first,
+            ahead: String::new(),
             lost: 0,
         }
     }
 
     pub fn on(&mut self, n: Note, now: Duration) -> Vec<Act> {
-        let (mut acts, at) = (Vec::new(), n.at);
+        let (mut acts, at) = (self.unkept(&n.what), n.at);
         match n.what {
             What::Text { text, cut } => {
                 let text = text.map(|t| mask::mask(&t));
@@ -306,8 +316,8 @@ impl Recorder {
                 }
                 self.line(Line::In { at, src: Src::Text, text, cut }, now, &mut acts);
             }
-            What::Ahead { line, cut } => {
-                let line = line.trim_end();
+            What::Ahead { line, rest, cut } => {
+                let line = if rest { "" } else { line.trim_end() };
                 let text = if self.starts_over(line, &mut acts) { clean(line) } else { self.command(line, &mut acts) };
                 self.line(Line::In { at, src: Src::Text, text, cut }, now, &mut acts);
             }
@@ -340,6 +350,26 @@ impl Recorder {
         }
         self.write_held(now, &mut acts);
         acts
+    }
+
+    /// What of `what` is in no line. Also to be called for a note that comes too late to be written: the screen may show it.
+    pub fn unkept(&mut self, what: &What) -> Vec<Act> {
+        match what {
+            What::Cmd { line, .. } if leaves_out(line) => vec![Act::Unkept { line: line.clone(), rest: false }],
+            What::Ahead { line, rest: false, .. } => {
+                self.ahead = line.clone();
+                let line = line.trim_end();
+                if leaves_out(line) { vec![Act::Unkept { line: line.into(), rest: false }] } else { Vec::new() }
+            }
+            What::Ahead { line, rest: true, .. } => {
+                // Behind a backslash the Enter did not end the line.
+                let between = if self.ahead.ends_with('\\') { "\n" } else { "" };
+                self.ahead = unkept::short(&format!("{}{between}{line}", self.ahead));
+                // Alone as well: what it is behind may have been typed, and that is not told.
+                vec![Act::Unkept { line: self.ahead.clone(), rest: false }, Act::Unkept { line: line.clone(), rest: true }]
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// There is new output. Only asked for while it [waits](Recorder::waits) for a screen to settle.
@@ -580,7 +610,7 @@ impl Switch {
 /// `shot` is [`hist::shot`]. `on`: as the [`Tap`] is switched.
 async fn keep(shared: &Shared, dir: &Path, start: Line, mut inbox: Inbox, shot: Shot, on: bool) {
     let mut rec = Recorder::new(shared.first.lock().unwrap_or_else(|e| e.into_inner()).is_none());
-    let mut out = Out { shared, dir, log: None, screen: None, shot, shows: true, lost: inbox.lost.clone() };
+    let mut out = Out { shared, dir, log: None, screen: None, shot, unkept: Unkept::default(), shows: true, lost: inbox.lost.clone() };
     let mut rev = shared.rev.subscribe();
     let t0 = Instant::now();
     let mut switch = Switch { config: config::beside(dir), on, looked: None, seen: None };
@@ -670,8 +700,9 @@ fn drain(first: Option<Note>, inbox: &mut Inbox, rec: &mut Recorder, out: &mut O
         }
         out.shows = switch.shows();
         let Some(n) = next.take().or_else(|| inbox.notes.try_recv().ok()) else { break };
-        if switch.covers(n.at) {
-            out.all(|| rec.on(n, t0.elapsed()));
+        match switch.covers(n.at) {
+            true => out.all(|| rec.on(n, t0.elapsed())),
+            false => out.all(|| rec.unkept(&n.what)),
         }
     }
     out.all(|| rec.flush());
@@ -687,6 +718,7 @@ struct Out<'a> {
     /// The screen taken last, as [`hist::shot`] takes it.
     screen: Option<(Vec<(String, bool)>, usize)>,
     shot: Shot,
+    unkept: Unkept,
     /// The screen may be taken; if not, a stop is written without it.
     shows: bool,
     lost: Arc<AtomicU64>,
@@ -706,6 +738,7 @@ impl Out<'_> {
 
     fn act(&mut self, a: Act) {
         match a {
+            Act::Unkept { line, rest } => self.unkept.add(&line, rest),
             Act::Shoot => {
                 // All that is done with the emulator locked.
                 let shared = self.shared;
@@ -717,7 +750,7 @@ impl Out<'_> {
             }
             Act::Write(mut l) => {
                 if let Line::Stop { text, cut, .. } = &mut l {
-                    (*text, *cut) = self.screen.take().map(|(rows, above)| (self.shot)(rows, above)).unwrap_or_default();
+                    (*text, *cut) = self.screen.take().map(|(rows, above)| (self.shot)(rows, above, &self.unkept)).unwrap_or_default();
                 }
                 if self.add(&l).is_err() {
                     // A later line tells, if one can be written.
@@ -1003,7 +1036,7 @@ mod tests {
 
     #[test]
     fn what_may_be_the_next_command_is_looked_at_like_one() {
-        let ahead = |t: &str| Is(What::Ahead { line: t.into(), cut: false });
+        let ahead = |t: &str| Is(What::Ahead { line: t.into(), rest: false, cut: false });
         let of = |t: &str| said(&played([(0, ahead(t))])).remove(0);
         assert_eq!(of("yes\n"), "Text yes");
         assert_eq!(of("K=hunter2 cargo test"), "Text cargo test");
@@ -1016,6 +1049,30 @@ mod tests {
             assert_eq!(firsts([ahead("a"), ahead("b"), ahead(new), ahead("c"), ahead("d")]), [some("a"), None, some("c")], "{new}");
             assert_eq!(of(new), format!("Text {}", new.trim()));
         }
+    }
+
+    /// The command lines that are to be in no screen; `…` before the rest of one.
+    fn unkept(events: impl IntoIterator<Item = Ev>) -> Vec<String> {
+        let done = played(events.into_iter().map(|e| (0, e)));
+        let line = |a| if let Act::Unkept { line, rest } = a { Some(if rest { format!("…{line}") } else { line }) } else { None };
+        done.into_iter().filter_map(|(_, a)| line(a)).collect()
+    }
+
+    #[test]
+    fn what_is_not_kept_of_a_command_is_to_be_in_no_screen() {
+        let ahead = |t: &str, rest: bool| Is(What::Ahead { line: t.into(), rest, cut: false });
+        assert_eq!(unkept([cmd("ls"), cmd(" ls -l "), text("mysql -phunter2"), ahead("yes\n", false)]), [""; 0]);
+        for c in ["mysql -phunter2", "K=hunter2", "K=hunter2 ls", "ls\nls"] {
+            assert_eq!((unkept([cmd(c)]), unkept([ahead(c, false)])), (vec![c.to_string()], vec![c.to_string()]));
+        }
+        // In pieces, and behind something that was typed after another line.
+        let pieces = [ahead("mysql -p", false), ahead("hunter2", true), ahead(" shop", true)];
+        assert_eq!(unkept(pieces)[1..], ["mysql -phunter2", "…hunter2", "mysql -phunter2 shop", "… shop"]);
+        assert_eq!(unkept([ahead("a \\", false), ahead("b", true)]), ["a \\\nb", "…b"]);
+        // It is known before the screen is written that may show it.
+        let done = played([(0, state("done", 1)), (100, cmd("mysql -phunter2"))]);
+        let at = |f: fn(&Act) -> bool| done.iter().position(|(_, a)| f(a)).unwrap();
+        assert!(at(|a| matches!(a, Act::Unkept { .. })) < at(|a| matches!(a, Act::Write(_))));
     }
 
     #[test]
@@ -1096,10 +1153,10 @@ mod tests {
     fn a_long_one_that_may_be_the_next_command_is_cut_as_well() {
         let (tap, mut inbox) = Tap::new();
         let mut kept = |t: &str| {
-            tap.ahead(t);
+            tap.ahead(t, false);
             let what = got(&mut inbox).remove(0);
-            match Recorder::new(false).on(Note { at: 1, what }, ms(0)).remove(0) {
-                Act::Write(Line::In { text, cut, .. }) => (text, cut),
+            match Recorder::new(false).on(Note { at: 1, what }, ms(0)).pop() {
+                Some(Act::Write(Line::In { text, cut, .. })) => (text, cut),
                 a => panic!("{a:?}"),
             }
         };
@@ -1141,7 +1198,7 @@ mod tests {
         let (tap, mut inbox) = Tap::new();
         tap.switch(false);
         tap.text("x");
-        tap.ahead("x");
+        tap.ahead("x", false);
         tap.cmd("x");
         tap.cmd_before("x");
         tap.keys();
@@ -1198,7 +1255,7 @@ mod tests {
         tap.state(Some(&ps));
         tap.text("x");
         let closing = tap.close(Line::End { at: 1, how: "exited".into(), by: None }, Duration::from_secs(5));
-        let shot: Shot = |_, _| panic!("a test");
+        let shot: Shot = |_, _, _| panic!("a test");
         tokio::join!(keep(&sh, d.path(), Line::Open { at: 1, by: None }, inbox, shot, true), closing);
         let lines = hist::page(d.path(), &sh.meta.key, 0).unwrap().0;
         assert_eq!(lines.iter().map(|l| l["t"].as_str().unwrap()).collect::<Vec<_>>(), ["open", "in", "lost", "end"]);

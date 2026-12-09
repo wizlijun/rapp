@@ -745,7 +745,7 @@ impl Worker {
         self.with_records(&scan.live, work).await.map_err(|_| NOT_CHANGED)
     }
 
-    /// Never offer the saved terminals `keys` again, for none all that are offered now ([`Index::clear`]); how many.
+    /// Never offer the saved terminals `keys` again, for none all that could be restored ([`Index::clear`]); how many.
     async fn forget(&self, keys: Vec<String>) -> Result<usize, &'static str> {
         self.change_records(false, move |r, dir, live, boot| r.clear(dir, live, boot, unix_now(), &keys)).await
     }

@@ -290,6 +290,91 @@ async fn nor_is_one_that_is_sent_in_two_pieces() {
     assert_eq!(holding(&term, "hunter"), [""; 0]);
 }
 
+/// A script in `home` that works, says `over` and is done; the command that runs it.
+fn stopper(home: &Path) -> String {
+    let p = home.join("stop");
+    std::fs::write(&p, format!("{FNS}is working; echo over; is done; sleep 0.5\n")).unwrap();
+    format!("sh {}", p.display())
+}
+
+/// The screens of the stops.
+fn screens(lines: &[Value]) -> Vec<String> {
+    lines.iter().filter(|l| l["t"] == "stop").map(|l| l["text"].as_str().unwrap().to_string()).collect()
+}
+
+/// The commands before it are still on the screen of a program that stops, and those with a password were not kept.
+#[tokio::test]
+async fn a_password_in_a_command_is_not_in_the_screen_of_a_stop() {
+    // The second is wrapped by zsh, the third in pieces of a few characters.
+    for (cols, command) in [(80, "mysql -phunter2"), (24, "mysql -uroot -hdb.example.com -phunter2 shop"), (9, "mysql -uroot -phunter2"), (80, "K=hunter2 true"), (80, "for i in 1 2; do\nmysql \\\n-phunter2\ndone")] {
+        let Some((_d, term, home)) = zsh_setup() else { return };
+        let stop = stopper(home.path());
+        let w = zsh_window(&term, home.path(), &["--name", "t"]);
+        let key = key_of(&term, "t").await;
+        w.wait_output("\x1b]133;A;rapp=1");
+        w.resize(cols, 40);
+        let mut v = viewer(&term, "%").await;
+        for c in ["echo before", command, "history", &stop] {
+            at_prompt(&term).await;
+            say(&mut v, c, true).await;
+        }
+        let lines = wait_timeline(&term, &key, |l| !screens(l).is_empty()).await;
+        let screen = screens(&lines).remove(0);
+        assert!(screen.contains("echo before") && screen.contains("over") && screen.contains("‹密钥›"), "{cols}: {screen}");
+        assert!(!screen.contains("hun") && !screen.contains("ter2"), "{cols}: {screen}");
+        drop(w);
+        assert_eq!(holding(&term, "hunter"), [""; 0]);
+    }
+}
+
+/// bash reports it as one line, without the backslash and with `;` between the lines of a loop.
+#[tokio::test]
+async fn nor_is_one_of_several_lines_in_bash() {
+    let Some((_d, term, home, _w)) = bash_window("PS1='$ '\nHISTFILE=\n") else { return };
+    let stop = stopper(home.path());
+    let key = key_of(&term, "t").await;
+    let mut v = Viewer::connect(&term, "t").await;
+    v.open().await;
+    for lines in [&["true -uroot \\", "mysql -phunter2"][..], &["for i in 1 2", "do", "mysql -phunter2", "done"], &["history"], &[&stop]] {
+        at_prompt(&term).await;
+        // Line by line until bash has set up its editor.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        for l in lines {
+            v.send(json!({"t":"type","pane":"%0","text":format!("{l}\r")})).await;
+        }
+    }
+    let lines = wait_timeline(&term, &key, |l| !screens(l).is_empty()).await;
+    let screen = screens(&lines).remove(0);
+    assert!(screen.ends_with("over") && screen.matches("‹密钥›").count() == 4, "{screen}");
+    assert_eq!(holding(&term, "hunter"), [""; 0]);
+}
+
+/// Sent while the program runs that stops, also in two pieces: the terminal shows it at once, and the shell has not seen it.
+#[tokio::test]
+async fn nor_is_one_that_was_typed_ahead() {
+    for pieces in [&["mysql -phunter2"][..], &["mysql -uroot -p", "hunter2"], &["mysql -uroot \\\n-p", "hunter2"]] {
+        let Some((_d, term, home)) = zsh_setup() else { return };
+        let script = home.path().join("slow");
+        std::fs::write(&script, format!("{FNS}is working; echo ready; while [ ! -e {}/go ]; do sleep 0.05; done; echo over; is done; sleep 2\n", home.path().display())).unwrap();
+        let w = zsh_window(&term, home.path(), &["--name", "t"]);
+        let key = key_of(&term, "t").await;
+        let mut v = viewer(&term, "%").await;
+        at_prompt(&term).await;
+        say(&mut v, &format!("sh {}", script.display()), true).await;
+        v.wait_text("ready", 1).await;
+        for (n, p) in pieces.iter().enumerate() {
+            say(&mut v, p, n + 1 == pieces.len()).await;
+        }
+        v.wait_text("hunter2", 1).await;
+        std::fs::write(home.path().join("go"), "").unwrap();
+        let lines = wait_timeline(&term, &key, |l| !screens(l).is_empty()).await;
+        let screen = screens(&lines).remove(0);
+        assert!(screen.contains("ready") && screen.ends_with("over") && screen.contains("‹密钥›"), "{pieces:?}: {screen}");
+        drop(w);
+        assert_eq!(holding(&term, "hunter"), [""; 0]);
+    }
+}
+
 /// With a `DEBUG` trap of the user's bash's hook reports no runs, and what is sent at the prompt is all there is.
 #[tokio::test]
 async fn nor_is_one_in_two_pieces_at_a_prompt_that_reports_no_runs() {
