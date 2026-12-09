@@ -222,8 +222,8 @@ impl Worker {
                 }
                 None => return json!({ "error": gate::code::DENIED, "why": "void", "term": target }),
             }
-            let live = self.pty_statuses().await;
-            self.sweep_cards(&live).await;
+            let (live, partial) = self.pty_scan().await;
+            self.sweep_cards(&live, partial).await;
             if self.gate.card(target).is_some_and(|c| c.result.is_some()) {
                 continue;
             }
@@ -240,16 +240,17 @@ impl Worker {
     }
 
     /// Voids and expires what must be, audits it, and ends a terminal that was opened for a card that came to nothing.
-    pub(crate) async fn sweep_cards(&self, live: &[Status]) {
-        for (card, outcome) in self.gate.sweep(live, pty_id) {
-            self.settled(&card, &outcome).await;
+    pub(crate) async fn sweep_cards(&self, live: &[Status], partial: bool) {
+        for (card, outcome) in self.gate.sweep(live, partial, pty_id) {
+            self.settled(&card, &outcome, None).await;
         }
     }
 
     /// What follows a card's result: its audit line, and the end of the terminal it opened when that came to nothing.
-    async fn settled(&self, card: &Card, outcome: &Outcome) {
+    /// `by`: the device of the person who answered it, if one did.
+    async fn settled(&self, card: &Card, outcome: &Outcome, by: Option<String>) {
         let via = if card.open.is_some() { audit::via::OPEN } else { audit::via::SEND };
-        self.gate.audit(&card.line(via, outcome, None));
+        self.gate.audit(&card.line(via, outcome, by));
         if card.open.is_some() && *outcome != Outcome::Allowed {
             if let Ok(st) = self.resolve(&card.target.id).await {
                 self.end_new(&st).await;
@@ -260,7 +261,7 @@ impl Worker {
 
     /// A person's answer to the card on `term`, through `reply` (§4.7): `ALLOW` sends what waits if the terminal is as it
     /// was; `DENY` sends nothing, with `said` for the one who asked. Anything else is refused, and nothing is sent.
-    pub(crate) async fn answer_card(&self, term: &str, seq: Option<u64>, keys: &[String], said: Option<&str>) -> Value {
+    pub(crate) async fn answer_card(&self, term: &str, seq: Option<u64>, keys: &[String], said: Option<&str>, by: Option<String>) -> Value {
         let Some(card) = self.gate.waiting(term) else { return json!({ "error": code::CHANGED }) };
         if seq.is_some_and(|s| s != card.seq) {
             return json!({ "error": code::CHANGED });
@@ -287,7 +288,7 @@ impl Worker {
             _ => return json!({ "error": code::ASKING }),
         };
         let Some(card) = self.gate.settle(term, outcome.clone()) else { return json!({ "error": code::CHANGED }) };
-        self.settled(&card, &outcome).await;
+        self.settled(&card, &outcome, by).await;
         match outcome {
             Outcome::Void => json!({ "error": code::CHANGED }),
             _ => json!({ "ok": true }),
@@ -387,7 +388,7 @@ impl Worker {
     }
 
     /// A person answered `st`'s permission question in the app or on the phone: which choice is not known.
-    pub(crate) fn audit_person_answer(&self, st: &Status) {
+    pub(crate) fn audit_person_answer(&self, st: &Status, by: Option<String>) {
         let Some(ps) = &st.ps else { return };
         let cwd = st.cwd.clone().unwrap_or_default();
         let (kind, never) = match self.gate.verdict_prompt(ps, Path::new(&cwd)) {
@@ -399,6 +400,7 @@ impl Worker {
             ts: audit::now_ms(),
             via: audit::via::ANSWER.into(),
             who: audit::who::PERSON.into(),
+            device: by,
             target: Some(term_of(st)),
             kind,
             never,
