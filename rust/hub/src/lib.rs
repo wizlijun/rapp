@@ -15,6 +15,7 @@ mod peek;
 mod ports;
 mod presence;
 mod refusal;
+mod screen;
 mod register;
 mod res;
 mod services;
@@ -145,6 +146,8 @@ pub(crate) struct Hub {
     load: load::Watches,
     /// host id → its `watch_components`.
     components: terms::Watches,
+    /// host id → its `watch_screen`, for devices that follow the screen.
+    screens: screen::Screens,
     /// host id → its `watch_ai_usage`, for devices whose AI usage component is on.
     ai_usage: ai_usage::AiWatches,
     /// The network monitor's level and last event (`netmon`).
@@ -276,6 +279,7 @@ where
         labels: Default::default(),
         load: Default::default(),
         components: Default::default(),
+        screens: Default::default(),
         ai_usage: Default::default(),
         net: Default::default(),
         watches: Default::default(),
@@ -474,6 +478,7 @@ impl Hub {
                         self.log.msg(Lvl::Warn, format_args!("{id}: cannot save host os: {e:#}"));
                     }
                 }
+                screen::note_apps(self, &host, &r);
                 apps_event(id, path, &r)
             }
             Some("installed") => {
@@ -520,7 +525,8 @@ impl Hub {
                 if rapp_term::id::is_term(app) && !embed {
                     bail!("terminal sessions open embedded only");
                 }
-                self.open(s("id")?, app, embed, reconnect, req).await?;
+                let own = v.get("own").and_then(Value::as_bool).unwrap_or(false);
+                self.open(s("id")?, app, embed, reconnect, own, req).await?;
                 return Ok(None);
             }
             Some("close") => {
@@ -584,6 +590,7 @@ impl Hub {
             ) => {
                 terms::command(self, c, v).await?
             }
+            Some("hand_over") => screen::hand_over(self, v).await?,
             Some(c @ ("set_label" | "reset_label")) => labels::command(self, c, v).await?,
             Some("peek") => peek::command(self, v).await?,
             Some("res_ls") => res::list(self, v).await?,

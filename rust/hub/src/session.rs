@@ -20,6 +20,11 @@ use tokio::task::JoinSet;
 
 const ACCEPT_WAIT: Duration = Duration::from_secs(10);
 
+/// The `open` request for `app`; `own` asks for the owner's own desktop even while someone else is on the screen.
+fn open_op(app: &str, own: bool) -> Op {
+    Op::Open { app: app.into(), side: false, own }
+}
+
 impl Hub {
     pub async fn open(
         self: &Arc<Self>,
@@ -27,10 +32,11 @@ impl Hub {
         app: &str,
         embed: bool,
         reconnect: bool,
+        own: bool,
         req: &Option<Value>,
     ) -> Result<()> {
         if embed {
-            return self.open_embedded(id, app, reconnect, req).await;
+            return self.open_embedded(id, app, reconnect, own, req).await;
         }
         if !reconnect {
             if let Some(ev) = self.reuse(id, app) {
@@ -48,7 +54,7 @@ impl Hub {
         }
         let client = rapp_net::bins::find("rapp-client", self.bin_dir.as_deref()).context("rapp-client not found")?;
         let host = self.host(id)?;
-        let (stream, reply, path) = self.request(&host, &Op::Open { app: app.into(), side: false, own: false }).await?;
+        let (stream, reply, path) = self.request(&host, &open_op(app, own)).await?;
         let token = reply["token"].as_str().context("no worker token")?;
 
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -128,9 +134,9 @@ impl Hub {
 
     /// `open` with `embed`: no `rapp-client`. The GUI connects to the returned port and presents
     /// the returned token (never logged) as its first line, like the client would.
-    async fn open_embedded(self: &Arc<Self>, id: &str, app: &str, reconnect: bool, req: &Option<Value>) -> Result<()> {
+    async fn open_embedded(self: &Arc<Self>, id: &str, app: &str, reconnect: bool, own: bool, req: &Option<Value>) -> Result<()> {
         let host = self.host(id)?;
-        let (stream, reply, path) = self.request(&host, &Op::Open { app: app.into(), side: false, own: false }).await?;
+        let (stream, reply, path) = self.request(&host, &open_op(app, own)).await?;
         let token = reply["token"].as_str().context("no worker token")?.to_string();
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
@@ -374,5 +380,17 @@ fn exit_text(st: std::io::Result<std::process::ExitStatus>) -> String {
     match st {
         Ok(s) => s.code().map_or_else(|| "killed".to_string(), |c| format!("exit code {c}")),
         Err(e) => e.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::open_op;
+    use serde_json::json;
+
+    #[test]
+    fn open_passes_own() {
+        assert_eq!(serde_json::to_value(open_op("desktop:", true)).unwrap(), json!({"op":"open","app":"desktop:","own":true}));
+        assert_eq!(serde_json::to_value(open_op("desktop:", false)).unwrap(), json!({"op":"open","app":"desktop:"}));
     }
 }
