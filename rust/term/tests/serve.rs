@@ -3518,16 +3518,21 @@ async fn only_the_host_gets_what_is_open_and_never_is_never_open() {
     wait_named_prompt(&w, "sh3").await;
     let lines = audit_lines(root.path());
     assert_eq!((&lines[0]["decision"], &lines[0]["kind"], &lines[0]["caller"]["name"]), (&json!("open"), &json!(["ls"]), &json!("host")));
+    assert_eq!((&lines[0]["by"], &lines[0]["host"]), (&json!(["read-only"]), &json!(true)), "what let it through");
     // Not the Host: asked.
     assert_eq!(one(&w, send(Some(&other), &id, "ls", 1)).await["error"], "waiting");
     let seq = row_of(&w, &id).await["ps"]["seq"].clone();
     assert_eq!(row_of(&w, &id).await["card"]["by"], "other");
     w.ask(person(&id, &seq, "Rapp-Deny", None)).await;
+    let last = audit_lines(root.path()).pop().unwrap();
+    assert_eq!((&last["decision"], &last["host"]), (&json!("denied"), &json!(false)), "{last}");
     // Always asked, though `rm` and `delete` are in the file.
     assert_eq!(one(&w, send(Some(&host), &id, "rm -rf /", 1)).await["error"], "waiting");
     let row = row_of(&w, &id).await;
     assert_eq!((&row["card"]["never"], &row["card"]["never_label"]), (&json!("delete"), &json!("追不回的删改")), "{row}");
     w.ask(person(&id, &row["ps"]["seq"], "Rapp-Deny", None)).await;
+    let last = audit_lines(root.path()).pop().unwrap();
+    assert_eq!((&last["decision"], &last["host"]), (&json!("denied"), &json!(true)), "the Host's card: {last}");
     // Part of it open is not enough.
     assert_eq!(one(&w, send(Some(&host), &id, "ls; touch y", 1)).await["error"], "waiting");
     w.ask(person(&id, &row_of(&w, &id).await["ps"]["seq"], "Rapp-Deny", None)).await;
@@ -3674,6 +3679,59 @@ async fn permission_questions_take_only_allow_once_or_deny() {
     assert_eq!(one(&w, answer(&kid4, seq4, "deny")).await["error"], "only person");
     let decided: Vec<String> = audit_lines(root.path()).iter().map(|l| l["decision"].as_str().unwrap().to_string()).collect();
     assert_eq!(decided, ["refused", "allowed_once", "refused", "denied", "refused"], "{decided:?}");
+    w.stop().await;
+}
+
+/// A person's keys to `term`'s question at `seq`; the audit line it wrote.
+async fn person_keys(w: &Worker, root: &Path, term: &str, seq: u64, keys: &[&str]) -> Value {
+    let r = one(w, json!({"op": "reply", "term": term, "seq": seq, "keys": keys})).await;
+    assert_eq!(r, json!({"ok": true}), "{term} {keys:?}");
+    let last = audit_lines(root).pop().unwrap();
+    assert_eq!((&last["who"], &last["via"], &last["target"]["id"]), (&json!("person"), &json!("answer"), &json!(term)), "{last}");
+    last
+}
+
+#[tokio::test]
+async fn a_permission_answer_is_audited_as_allowed() {
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let (_b, boss) = window(&w, "boss", CAT).await;
+    one(&w, json!({"op": "mark_host", "term": boss})).await;
+    let cargo = asks("approve Bash: cargo test", "permission");
+    let cargo: Vec<&str> = cargo.iter().map(String::as_str).collect();
+    // A person's own terminal: allowed once, then refused, and neither the Host's.
+    let (_m, mine) = window(&w, "mine", &cargo).await;
+    let seq = wait_st(&w, &mine, "blocked").await;
+    let l = person_keys(&w, root.path(), &mine, seq, &["1"]).await;
+    assert_eq!((&l["decision"], &l["kind"], &l["host"]), (&json!("allowed_once"), &json!(["cargo test"]), &json!(false)), "{l}");
+    let (_m2, mine2) = window(&w, "mine2", &cargo).await;
+    let seq = wait_st(&w, &mine2, "blocked").await;
+    let l = person_keys(&w, root.path(), &mine2, seq, &["Esc"]).await;
+    assert_eq!((&l["decision"], &l["host"]), (&json!("denied"), &json!(false)), "{l}");
+    // A choice for good: not counted.
+    let (_m3, mine3) = window(&w, "mine3", &cargo).await;
+    let seq = wait_st(&w, &mine3, "blocked").await;
+    assert_eq!(person_keys(&w, root.path(), &mine3, seq, &["2"]).await["decision"], "answered");
+    // Opened by the Host, while serve does not know yet which device it is on: not the Host's.
+    let (_k0, kid0) = child(&w, "kid0", &cargo, &boss, "boss").await;
+    let seq = wait_st(&w, &kid0, "blocked").await;
+    assert_eq!(person_keys(&w, root.path(), &kid0, seq, &["1"]).await["host"], false);
+    // Any `rapp term` command says it.
+    let (_k1, kid1) = child(&w, "kid1", &cargo, &boss, "boss").await;
+    let seq = wait_st(&w, &kid1, "blocked").await;
+    assert_eq!(one(&w, say(Some(&boss), &kid1, "1", Some(seq))).await["error"], "only person");
+    let l = person_keys(&w, root.path(), &kid1, seq, &["1"]).await;
+    assert_eq!((&l["decision"], &l["host"]), (&json!("allowed_once"), &json!(true)), "{l}");
+    // Opened by a terminal of that id on another device: not the Host's.
+    let (_k2, kid2) = child_of(&w, "kid2", &cargo, "dev2", &boss, "boss").await;
+    let seq = wait_st(&w, &kid2, "blocked").await;
+    assert_eq!(person_keys(&w, root.path(), &kid2, seq, &["Esc"]).await["host"], false);
+    // The Host's own question.
+    let (_h, host) = window(&w, "host", &cargo).await;
+    one(&w, json!({"op": "mark_host", "term": host})).await;
+    let seq = wait_st(&w, &host, "blocked").await;
+    let l = person_keys(&w, root.path(), &host, seq, &["Esc"]).await;
+    assert_eq!((&l["decision"], &l["host"]), (&json!("denied"), &json!(true)), "{l}");
     w.stop().await;
 }
 

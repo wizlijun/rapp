@@ -88,6 +88,27 @@ void main() {
     expect(replyOf(_item(HomeKind.waiting), row: cx(null), deviceReply: true).kind, ReplyKind.none);
   });
 
+  // The keys rapp-term counts as allowed once or refused (`allow_keys`/`deny_keys` in rust/term/src/serve/commands/gated.rs):
+  // a button that sends anything else is only "answered", and never counts towards handing a kind to the Host.
+  test('buttons_send_what_rapp_counts', () {
+    TermRow tr(String app, {String? msg, TermAsk? ask}) => TermRow('d\nt', 'n', app, null, 1, 0, 100, false, false,
+        ps: TermPs('blocked', app: app, kind: 'permission', msg: msg ?? ask?.text, seq: 3, ask: ask), reply: true);
+    List<List<String>?> keys(TermRow row) {
+      final r = replyOf(_item(HomeKind.waiting), row: row, deviceReply: true);
+      return [r.allow, r.deny];
+    }
+
+    expect(keys(tr('claude-code', msg: 'approve Bash: cargo test')), [['1'], ['Esc']]);
+    expect(keys(tr('claude-code', msg: 'trust this folder')), [['Down', 'Enter'], ['Esc']]);
+    expect(keys(tr('codex', ask: const TermAsk('command', 'ls', whole: true))), [['y'], ['Esc']]);
+    expect(keys(tr('opencode', ask: const TermAsk('command', 'ls', whole: true))), [['Opencode-Allow-Once'], ['Opencode-Reject']]);
+    final boxed = replyOf(_item(HomeKind.waiting),
+        row: tr('opencode', ask: const TermAsk('command', 'ls', whole: true, buttons: ['Allow once', 'Always allow', 'Reject'])),
+        deviceReply: true);
+    final byLabel = {for (final b in boxed.buttons) b.label: b.keys};
+    expect([byLabel['允许一次'], byLabel['拒绝']], [['Opencode-Allow-Once'], ['Opencode-Reject']]);
+  });
+
   test('git push is risky', () {
     final r = _w('claude-code', 'approve Bash: git push origin main', kind: 'permission');
     expect(r.risk?.word, '撤不回');
@@ -139,15 +160,15 @@ void main() {
 
     test('the buttons are those of the box, the first one on the right', () {
       expect(row(oc(const TermAsk('command', 'touch a', whole: true, buttons: three))),
-          '拒绝=Opencode-Reject/已拒绝 总是允许=Opencode-Press:Always allow/在看范围 允许一次=Opencode-Press:Allow once/已允许*');
+          '拒绝=Opencode-Reject/已拒绝 总是允许=Opencode-Press:Always allow/在看范围 允许一次=Opencode-Allow-Once/已允许*');
       expect(row(oc(const TermAsk('command', 'touch a', whole: true, buttons: ['Allow once', 'Reject']))),
-          '拒绝=Opencode-Reject/已拒绝 允许一次=Opencode-Press:Allow once/已允许*');
+          '拒绝=Opencode-Reject/已拒绝 允许一次=Opencode-Allow-Once/已允许*');
       expect(row(oc(const TermAsk('command', 'touch a', whole: true, buttons: ['Allow once', 'Allow a day', 'Reject']))),
-          '拒绝=Opencode-Reject/已拒绝 Allow a day=Opencode-Press:Allow a day/已按 Allow a day 允许一次=Opencode-Press:Allow once/已允许*');
+          '拒绝=Opencode-Reject/已拒绝 Allow a day=Opencode-Press:Allow a day/已按 Allow a day 允许一次=Opencode-Allow-Once/已允许*');
     });
     test('a risky command asks again on what allows it at once, not on what only shows more', () {
       expect(row(oc(const TermAsk('command', 'git push', whole: true, buttons: ['Allow once', 'Always allow', 'Allow a day', 'Reject']))),
-          '拒绝=Opencode-Reject/已拒绝 Allow a day=Opencode-Press:Allow a day/已按 Allow a day! 总是允许=Opencode-Press:Always allow/在看范围 允许一次=Opencode-Press:Allow once/已允许*!');
+          '拒绝=Opencode-Reject/已拒绝 Allow a day=Opencode-Press:Allow a day/已按 Allow a day! 总是允许=Opencode-Press:Always allow/在看范围 允许一次=Opencode-Allow-Once/已允许*!');
     });
     test('what cannot be seen whole can only be refused, whatever the buttons', () {
       for (final a in const [TermAsk('command', 'cat', buttons: three), TermAsk('edit', 'a.dart', buttons: three)]) {

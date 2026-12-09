@@ -4,10 +4,11 @@
 //! on the phone. Every time goes into the audit record.
 
 use super::*;
-use crate::gate::{kind::literal, Decision, Verdict};
+use crate::gate::{decide::opened_by, kind::literal, Decision, Verdict};
 use crate::pty::reply::{ALLOW_ONCE as OPENCODE_ALLOW, REJECT as OPENCODE_REJECT};
 use crate::serve::gate::{self, now, Card, Outcome};
 use rapp_net::audit::{self, Line, Term};
+use rapp_net::trust::Trust;
 use std::path::Path;
 
 /// What a terminal is like for a send (§4.4's table).
@@ -94,6 +95,26 @@ fn deny_keys(ps: &crate::pty::ps::Ps) -> Vec<String> {
     }
 }
 
+/// What a person's `keys` to the question `ps` asks (`v`) were (exec-permission p2 spec §5.0): the keys that allow it
+/// once, those that refuse it, or anything else (a choice for good, a text), which is not counted.
+fn person_decision(ps: &crate::pty::ps::Ps, v: &Verdict, keys: &[String]) -> &'static str {
+    if allow_keys(ps, v).as_deref() == Some(keys) {
+        audit::decision::ALLOWED_ONCE
+    } else if !keys.is_empty() && keys == deny_keys(ps).as_slice() {
+        audit::decision::DENIED
+    } else {
+        audit::decision::ANSWERED
+    }
+}
+
+/// The terminal that had something done, for an audit line: `here` when it is one of this device's.
+#[derive(Clone, Copy)]
+struct Who<'a> {
+    caller: &'a Option<Caller>,
+    here: bool,
+    name: &'a str,
+}
+
 fn term_of(st: &Status) -> Term {
     Term { id: pty_id(st), name: st.name.clone(), cwd: st.cwd.clone() }
 }
@@ -120,6 +141,17 @@ impl Worker {
 
     fn host_id(&self) -> Option<String> {
         self.host.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Whether what is done is the Host's (exec-permission p2 spec §5.0): `caller` (a terminal of this device) is the Host
+    /// Agent terminal, or `target` is, or the Host opened `target`. A terminal's opener on a device not known to be this
+    /// one (none of the `rapp term` commands since serve started) is not the Host.
+    pub(crate) fn host_related(&self, caller: Option<&str>, target: &Status) -> bool {
+        let Some(host) = self.host_id() else { return false };
+        let here = self.here.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        caller == Some(host.as_str())
+            || pty_id(target) == host
+            || target.by().is_some_and(|b| b.term == host && here.as_deref() == Some(b.dev.as_str()))
     }
 
     /// Gate one (§4.4): Ok when `t` may go to `st` as it would have; else the answer, once a person said or `hold` ran out.
@@ -158,9 +190,11 @@ impl Worker {
             Ahead::Command => self.gate.verdict_line(&t.text, Path::new(&cwd)),
             _ => literal(&text),
         };
-        if self.gate.decide(&verdict, host) == Decision::Open {
+        let trust = self.gate.trust();
+        if crate::gate::decide(&verdict, &trust, host) == Decision::Open {
             drop(step);
-            self.audit_open(audit::via::SEND, &caller, &caller_name, st, &verdict, &text, t.note.as_deref());
+            let who = Who { caller: &caller, here, name: &caller_name };
+            self.audit_open(audit::via::SEND, who, st, &verdict, &trust, &text, t.note.as_deref());
             return Ok(());
         }
         let card = Card {
@@ -187,8 +221,10 @@ impl Worker {
         Err(self.wait_card(&target, t.hold, gone).await)
     }
 
+    /// Something done without asking: what let it through (`by`), and whether it was the Host's.
     #[allow(clippy::too_many_arguments)]
-    fn audit_open(&self, via: &str, caller: &Option<Caller>, caller_name: &str, st: &Status, v: &Verdict, text: &str, note: Option<&str>) {
+    fn audit_open(&self, via: &str, who: Who<'_>, st: &Status, v: &Verdict, trust: &Trust, text: &str, note: Option<&str>) {
+        let Who { caller, here, name: caller_name } = who;
         let kind = match v {
             Verdict::Kinds(k) => k.clone(),
             Verdict::Literal { key, .. } => vec![key.clone()],
@@ -205,6 +241,8 @@ impl Worker {
             whole: Some(true),
             note: note.map(String::from),
             decision: audit::decision::OPEN.into(),
+            by: opened_by(v, trust),
+            host: Some(self.host_related(caller.as_ref().filter(|_| here).map(|c| c.term.as_str()), st)),
             ..Default::default()
         });
     }
@@ -252,7 +290,11 @@ impl Worker {
     /// `by`: the device of the person who answered it, if one did.
     async fn settled(&self, card: &Card, outcome: &Outcome, by: Option<String>) {
         let via = if card.open.is_some() { audit::via::OPEN } else { audit::via::SEND };
-        self.gate.audit(&card.line(via, outcome, by));
+        let mut line = card.line(via, outcome, by);
+        // A card is the Host's when the Host sent what waits on it.
+        let caller = card.caller.as_ref().filter(|_| card.caller_here).map(|c| c.term.as_str());
+        line.host = Some(caller.is_some() && caller == self.host_id().as_deref());
+        self.gate.audit(&line);
         if card.open.is_some() && *outcome != Outcome::Allowed {
             if let Ok(st) = self.resolve(&card.target.id).await {
                 self.end_new(&st).await;
@@ -341,9 +383,10 @@ impl Worker {
         if kind == "auth" {
             return Some(refused(gate::code::ONLY_PERSON, st));
         }
-        let (caller, _, caller_name, host) = self.asker(who).await;
+        let (caller, caller_here, caller_name, host) = self.asker(who).await;
         let cwd = st.cwd.clone().unwrap_or_default();
         let verdict = self.gate.verdict_prompt(&ps, Path::new(&cwd));
+        let host_related = self.host_related(caller.as_ref().filter(|_| caller_here).map(|c| c.term.as_str()), st);
         let line = |decision: &str| {
             let (kind, never) = match &verdict {
                 Verdict::Kinds(k) => (k.clone(), None),
@@ -362,6 +405,7 @@ impl Worker {
                 whole: Some(ps.ask.as_ref().map_or(ps.msg.as_ref().is_some_and(|m| m.chars().count() < crate::pty::ps::MSG_CHARS), |a| a.whole)),
                 note: t.note.clone(),
                 decision: decision.into(),
+                host: Some(host_related),
                 ..Default::default()
             }
         };
@@ -390,11 +434,14 @@ impl Worker {
         Some(v)
     }
 
-    /// A person answered `st`'s permission question in the app or on the phone: which choice is not known.
-    pub(crate) fn audit_person_answer(&self, st: &Status, by: Option<String>) {
+    /// A person answered `st`'s permission question in the app or on the phone with `keys`: allowed once or refused when
+    /// they are the keys rapp would send for that, else which choice is not known.
+    pub(crate) fn audit_person_answer(&self, st: &Status, by: Option<String>, keys: &[String]) {
         let Some(ps) = &st.ps else { return };
         let cwd = st.cwd.clone().unwrap_or_default();
-        let (kind, never) = match self.gate.verdict_prompt(ps, Path::new(&cwd)) {
+        let verdict = self.gate.verdict_prompt(ps, Path::new(&cwd));
+        let decision = person_decision(ps, &verdict, keys);
+        let (kind, never) = match verdict {
             Verdict::Kinds(k) => (k, None),
             Verdict::Literal { key, .. } => (vec![key], None),
             Verdict::Never(n) => (vec![], Some(n.as_str().to_string())),
@@ -408,7 +455,8 @@ impl Worker {
             kind,
             never,
             text: ps.ask.as_ref().map(|a| a.text.clone()).or(ps.msg.clone()),
-            decision: audit::decision::ANSWERED.into(),
+            decision: decision.into(),
+            host: Some(self.host_related(None, st)),
             ..Default::default()
         });
     }
@@ -431,8 +479,10 @@ impl Worker {
         }
         let (caller, here, caller_name, host) = self.asker(who).await;
         let verdict = self.gate.verdict_line(line, Path::new(cwd));
-        if self.gate.decide(&verdict, host) == Decision::Open {
-            self.audit_open(audit::via::OPEN, &caller, &caller_name, st, &verdict, line, None);
+        let trust = self.gate.trust();
+        if crate::gate::decide(&verdict, &trust, host) == Decision::Open {
+            let who = Who { caller: &caller, here, name: &caller_name };
+            self.audit_open(audit::via::OPEN, who, st, &verdict, &trust, line, None);
             return None;
         }
         // At its first prompt, so that what it is asked to run is all that will be typed there.
@@ -522,6 +572,50 @@ mod tests {
 
     fn text(t: &str, enter: bool, keys: &[&str]) -> Text {
         Text { text: t.into(), enter, keys: keys.iter().map(|k| k.to_string()).collect(), answer: None, seq: None, hold: None, note: None, allow_once: false, deny: false }
+    }
+
+    fn ps(app: &str, ask: bool) -> crate::pty::ps::Ps {
+        let mut v = json!({"state": "blocked", "kind": "permission", "app": app, "seq": 3});
+        if ask {
+            v["ask"] = json!({"kind": "command", "text": "ls", "whole": true});
+        }
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn keys(k: &[&str]) -> Vec<String> {
+        k.iter().map(|k| k.to_string()).collect()
+    }
+
+    fn kinds(k: &[&str]) -> Verdict {
+        Verdict::Kinds(keys(k))
+    }
+
+    #[test]
+    fn allow_keys_count() {
+        let (cc, bash) = (ps("claude-code", false), kinds(&["cargo test"]));
+        assert_eq!(person_decision(&cc, &bash, &keys(&["1"])), audit::decision::ALLOWED_ONCE);
+        assert_eq!(person_decision(&cc, &bash, &keys(&["Esc"])), audit::decision::DENIED);
+        let dir = kinds(&["trust-dir"]);
+        assert_eq!(person_decision(&cc, &dir, &keys(&["Down", "Enter"])), audit::decision::ALLOWED_ONCE);
+        assert_eq!(person_decision(&cc, &dir, &keys(&["Esc"])), audit::decision::DENIED);
+        let oc = ps("opencode", true);
+        assert_eq!(person_decision(&oc, &bash, &keys(&[OPENCODE_ALLOW])), audit::decision::ALLOWED_ONCE);
+        assert_eq!(person_decision(&oc, &bash, &keys(&[OPENCODE_REJECT])), audit::decision::DENIED);
+        let cx = ps("codex", true);
+        assert_eq!(person_decision(&cx, &bash, &keys(&["y"])), audit::decision::ALLOWED_ONCE);
+        assert_eq!(person_decision(&cx, &bash, &keys(&["Esc"])), audit::decision::DENIED);
+    }
+
+    #[test]
+    fn other_keys_stay_answered() {
+        let (cc, bash) = (ps("claude-code", false), kinds(&["cargo test"]));
+        for k in [&["2"][..], &["Enter"], &[], &["1", "Enter"]] {
+            assert_eq!(person_decision(&cc, &bash, &keys(k)), audit::decision::ANSWERED, "{k:?}");
+        }
+        assert_eq!(person_decision(&cc, &kinds(&["trust-dir"]), &keys(&["1"])), audit::decision::ANSWERED, "not its keys");
+        assert_eq!(person_decision(&ps("codex", false), &bash, &keys(&["y"])), audit::decision::ANSWERED, "nothing read");
+        assert_eq!(person_decision(&ps("opencode", true), &bash, &keys(&["Esc"])), audit::decision::ANSWERED);
+        assert_eq!(person_decision(&ps("agy", false), &bash, &keys(&["1"])), audit::decision::ANSWERED, "no keys known");
     }
 
     #[test]
