@@ -2,15 +2,17 @@
 //! What cannot be read whole is a literal kind of its own, which no terminal may answer.
 //!
 //! Claude Code says `approve <Tool>: <what>` in its status (`msg`, at most `MSG_CHARS`); OpenCode's box is read off the
-//! screen (`ps.ask`). Codex is read as Claude Code when it says the same; how it really says it, and whether either
-//! reports 「信任这个目录吗」 at all (`trust-dir`), is measured with the gates (plan ②): until then no question is
-//! taken for `trust-dir`.
+//! screen (`ps.ask`). Codex is read as Claude Code when it says the same; how it really says it is not measured yet.
+//! Claude Code reports 「信任这个目录吗」 as `trust this folder` (measured with 2.1.340): that is `trust-dir`.
 
-use super::kind::{classify_line, literal, Verdict, READ_FILE, WRITE_IN_DIR};
+use super::kind::{classify_line, literal, Verdict, READ_FILE, TRUST_DIR, WRITE_IN_DIR};
 use super::never::Never;
 use super::{expand, Real, Where};
 use crate::pty::ask::Ask;
 use crate::pty::ps::MSG_CHARS;
+
+/// What Claude Code says while it asks whether to trust the directory it was started in.
+pub const TRUST_FOLDER: &str = "trust this folder";
 
 const RUNS: [&str; 1] = ["Bash"];
 const READS: [&str; 1] = ["Read"];
@@ -29,6 +31,10 @@ pub fn classify_prompt(msg: Option<&str>, ask: Option<&Ask>, at: &Where, fs: &dy
         };
     }
     let Some(msg) = msg else { return literal("") };
+    // Claude Code's 「信任这个目录吗」 at its start (2.1.340): about the terminal's own directory.
+    if msg == TRUST_FOLDER {
+        return Verdict::Kinds(vec![TRUST_DIR.into()]);
+    }
     // Cut, or as long as it can be: maybe not all of it.
     if msg.chars().count() >= MSG_CHARS || msg.ends_with('…') {
         return literal(msg);
@@ -106,7 +112,8 @@ mod tests {
         assert_eq!(p("approve Edit: /w/p/.claude/settings.json"), Verdict::Never(Never::Security));
         assert_eq!(p("approve Write: /u/.claude/settings.json"), Verdict::Never(Never::Security));
         assert_eq!(p("approve Write: /u/rapp/local/trust.json"), Verdict::Never(Never::Security));
-        for odd in ["allow this?", "approve Bash", "approve WebFetch: https://x", ""] {
+        assert_eq!(p("trust this folder"), kinds(&["trust-dir"]));
+        for odd in ["allow this?", "approve Bash", "approve WebFetch: https://x", "", "trust this folder?"] {
             assert!(matches!(p(odd), Verdict::Literal { .. }), "{odd}");
         }
     }

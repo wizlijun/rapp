@@ -38,6 +38,9 @@ const NO_ID: &str = "no id yet";
 const OPEN_WAIT: Duration = Duration::from_secs(90);
 /// The same for the others, which take it about 8 s at most.
 const WAIT: Duration = Duration::from_secs(20);
+/// What a send or an open waits for a person, by default and at most (`--hold`).
+const HOLD: u64 = 100;
+const HOLD_MAX: u64 = 600;
 
 /// The errors a trace line has as they are. Any other may hold words of a system dialog: that one is `failed`.
 const KNOWN: &[&str] = &[
@@ -63,6 +66,9 @@ const KNOWN: &[&str] = &[
     code::UNSUPPORTED,
     code::UNSURE,
     code::GONE,
+    rapp_term::serve::gate::code::DENIED,
+    rapp_term::serve::gate::code::WAITING,
+    rapp_term::serve::gate::code::ONLY_PERSON,
     UNKNOWN_DEVICE,
     OLD_DEVICE,
     OFFLINE,
@@ -86,12 +92,12 @@ struct Verb {
 static VERBS: [Verb; 6] = [
     Verb { ipc: "term_ls", word: "ls", op: "told", fields: &[], acts: false, told: &["busy", "terms"] },
     Verb { ipc: "term_find", word: "find", op: "find", fields: &["term"], acts: false, told: &["term", "name", "st"] },
-    Verb { ipc: "term_open_cmd", word: "open", op: "open_cmd", fields: &["name", "cwd", "argv"], acts: true, told: &["term", "name"] },
+    Verb { ipc: "term_open_cmd", word: "open", op: "open_cmd", fields: &["name", "cwd", "argv", "hold"], acts: true, told: &["term", "name"] },
     Verb {
         ipc: "term_send",
         word: "send",
         op: "say",
-        fields: &["term", "text", "enter", "keys", "answer"],
+        fields: &["term", "text", "enter", "keys", "answer", "hold", "note", "allow_once", "deny"],
         acts: true,
         told: &["term", "seq"],
     },
@@ -143,6 +149,14 @@ impl Verb {
         }
     }
 
+    /// The same with `args`: a send or an open may wait `hold` more for a person (exec-permission spec §4.4).
+    fn wait_for(&self, args: &Value) -> Duration {
+        match self.word {
+            "send" | "open" => self.wait() + Duration::from_secs(args["hold"].as_u64().unwrap_or(HOLD).min(HOLD_MAX)),
+            _ => self.wait(),
+        }
+    }
+
     /// The error when serve took it and gave no answer: what changes something may have done so.
     fn silent(&self) -> &'static str {
         if self.acts {
@@ -181,7 +195,7 @@ pub async fn handle(state: &Arc<State>, cmd: &Value, left: impl Future<Output = 
         Ok((verb, request(verb, args, id.as_deref().unwrap_or_default(), caller.as_ref(), None)?))
     });
     let mut v = match asked {
-        Ok((verb, req)) => crate::term::local_watched(state, &req, Within::Up(verb.wait()), left, verb.silent()).await,
+        Ok((verb, req)) => crate::term::local_watched(state, &req, Within::Up(verb.wait_for(&req)), left, verb.silent()).await,
         Err(e) => err(e),
     };
     if let (Some(op), Some(id)) = (traced, &id) {
@@ -688,9 +702,11 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn with_no_answer_the_outcome_is_unknown() {
         let mut d = dev(|_| None).await;
-        assert_eq!(unanswered(&mut d, json!({"cmd": "term_open_cmd", "cwd": "/"})).await, (json!(code::UNSURE), 9));
+        // An open or a send may wait for a person too: 100 s more by default (exec-permission spec §4.4).
+        assert_eq!(unanswered(&mut d, json!({"cmd": "term_open_cmd", "cwd": "/"})).await, (json!(code::UNSURE), 19));
         assert_eq!(unanswered(&mut d, json!({"cmd": "term_end", "caller": ME, "term": "w"})).await, (json!(code::UNSURE), 2));
-        assert_eq!(unanswered(&mut d, json!({"cmd": "term_send", "term": "w", "text": "x"})).await, (json!(code::UNSURE), 2));
+        assert_eq!(unanswered(&mut d, json!({"cmd": "term_send", "term": "w", "text": "x"})).await, (json!(code::UNSURE), 12));
+        assert_eq!(unanswered(&mut d, json!({"cmd": "term_send", "term": "w", "text": "x", "hold": 1})).await, (json!(code::UNSURE), 2));
         // Nothing can have come of this one.
         assert_eq!(unanswered(&mut d, json!({"cmd": "term_read", "term": "w"})).await, (json!(code::BUSY), 2));
         let unsure = |op: &str| (op.to_string(), Value::Null, code::UNSURE.to_string());

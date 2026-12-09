@@ -3603,5 +3603,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 ## 执行权限（2026-12-09，规格 `docs/superpowers/specs/2026-12-09-rapp-exec-permission-design.md`）
 
 - [x] 第 ①：判定、放行记录 `local/trust.json`、审计 `local/audit/`、`rapp trust ls|close`、`rapp audit`（feat/exec-permission-1）。行为不变，没有实机检查
-- [ ] 第 ②：三道闸、放行卡片、`send` 的 `--allow-once`、`--deny`、`--note`、`--hold` 和退出码 6、7、初审意见
+- [x] 第 ②：三道闸、放行卡片、`send` 的 `--allow-once`、`--deny`、`--note`、`--hold` 和退出码 6、7、初审意见（feat/exec-permission-2）；skill 和 `AGENTS-host.md` 也一起改了
+- [ ] 第 ② 的实机检查：规格 §9 第 1–14、16、19 条（第 6、7、11 条要先手写 `local/trust.json`，「放行」页在第 ③ 份）。装上新版后，Host 目录里装的 2 个 skill 要重新复制一次
+- [ ] Codex 的权限确认框：上报成什么样、哪个键是「允许这一次」，没测
 - [ ] 第 ③：Host 启动检查、「放行」页、skill 和说明

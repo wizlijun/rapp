@@ -39,6 +39,26 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a card of rapp shows what is asked, and its buttons answer it', (tester) async {
+    final answered = <String>[];
+    final row = TermRow('term:pty:a', 'sh', 'zsh', null, 1, 0, 1, false, true,
+        ps: const TermPs('blocked', app: 'rapp', kind: 'permission', msg: 'host 要在 sh 里运行', seq: 4,
+            ask: TermAsk('command', 'touch x', whole: true)),
+        card: const TermCard('host', cwd: '/w', kinds: ['touch']));
+    await tester.pumpWidget(wrap(Align(
+      alignment: Alignment.topLeft,
+      child: SizedBox(
+          width: 320,
+          child: LocalTerms(rows: [row], onNew: () {}, onFront: null, onAnswer: (r, keys) => answered.add('${r.id} ${keys.join()}'))),
+    )));
+    expect(find.text('touch x'), findsOneWidget);
+    expect(find.text('种类：touch'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('rapp-allow-term:pty:a')));
+    await tester.tap(find.byKey(const Key('rapp-deny-term:pty:a')));
+    expect(answered, ['term:pty:a Rapp-Allow-Once', 'term:pty:a Rapp-Deny']);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('an empty list says why to open here', (tester) async {
     await show(tester, const [], onNew: () {});
     expect(find.text('用 rapp 开的终端，其他设备也能打开'), findsOneWidget);
