@@ -1,0 +1,95 @@
+/* The reader (built-in browser spec §5.1). Colours follow the system; dark is the app's own neutral one. */
+@import 'katex/dist/katex.min.css';
+@import 'highlight.js/styles/github.css';
+@import 'highlight.js/styles/github-dark.css' (prefers-color-scheme: dark);
+
+:root {
+  --bg: #ffffff; --text: #1f1f1f; --muted: #6e6e6e; --line: #e3e3e3; --raise: #f3f3f3;
+  --link: #0b63ce; --warn: #b35c00; --mark: #fff3bf;
+  --font: system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, "Roboto Mono", "Noto Sans Mono CJK SC", monospace;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121212; --text: #f4f4f2; --muted: #a3a3a0; --line: #3a3a3a; --raise: #1e1e1e;
+    --link: #6fb8ff; --warn: #ff9f0a; --mark: #4d3f00;
+  }
+}
+
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 var(--font);
+  overflow-wrap: break-word; -webkit-tap-highlight-color: transparent;
+}
+a { color: var(--link); }
+a.out { color: var(--muted); text-decoration: underline dotted; }
+
+#bar {
+  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; min-height: 44px;
+  padding: 4px max(12px, env(safe-area-inset-right)) 4px max(12px, env(safe-area-inset-left));
+  background: var(--bg); border-bottom: 1px solid var(--line);
+}
+#bar:not(:has(#card-row > *)):has(#outline-button[hidden]) { display: none; }
+#card-row { flex: 1; min-width: 0; color: var(--muted); }
+#bar button, #bar a.button {
+  min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raise);
+  color: var(--text); font: inherit; text-decoration: none; display: inline-flex; align-items: center;
+}
+#bar a.button[aria-disabled="true"] { opacity: .5; }
+
+#doc { max-width: 860px; margin: 0 auto; padding: 12px max(16px, env(safe-area-inset-right)) 48px max(16px, env(safe-area-inset-left)); }
+#doc img { max-width: 100%; height: auto; }
+.missing, .remote-image { display: inline-block; color: var(--muted); font-size: .9em; }
+.missing { border: 1px dashed var(--line); padding: 2px 8px; border-radius: 4px; }
+pre, code { font-family: var(--mono); font-size: .9em; }
+pre { overflow-x: auto; padding: 12px; background: var(--raise); border-radius: 6px; }
+pre code.hljs { padding: 0; background: transparent; }
+pre.plain { margin: 0; white-space: pre; background: transparent; }
+:not(pre) > code { background: var(--raise); padding: 1px 4px; border-radius: 4px; }
+blockquote { margin: 0; padding: 0 12px; border-left: 3px solid var(--line); color: var(--muted); }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 4px 10px; }
+mark { background: var(--mark); color: inherit; }
+hr { border: 0; border-top: 1px solid var(--line); }
+.task { display: inline-block; width: .9em; height: .9em; border: 1.5px solid var(--muted); border-radius: 3px; vertical-align: -0.1em; }
+.task[aria-checked="true"] { background: var(--link); border-color: var(--link); }
+li:has(> .task) { list-style: none; margin-left: -1.2em; }
+.katex-display { overflow-x: auto; overflow-y: hidden; }
+details.frontmatter { margin-bottom: 12px; color: var(--muted); }
+details.frontmatter pre { color: var(--text); }
+figure.diagram { margin: 12px 0; overflow-x: auto; }
+figure.diagram svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }
+.diagram-error { color: var(--warn); font-size: .9em; margin: 4px 0 0; }
+section.footnotes { font-size: .9em; color: var(--muted); border-top: 1px solid var(--line); margin-top: 24px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.crit-anno { background: var(--mark); border-bottom: 1px dashed #d9a400; }
+.crit-badge { color: #b8860b; font-size: .75em; }
+
+/* The outline and the card: from below on a phone, on the right of a wide screen. */
+#outline, #sheet {
+  position: fixed; z-index: 3; left: 0; right: 0; bottom: 0; max-height: 70vh; overflow-y: auto;
+  background: var(--raise); border-top: 1px solid var(--line); border-radius: 12px 12px 0 0;
+  padding: 8px 16px max(16px, env(safe-area-inset-bottom)); box-shadow: 0 -4px 16px rgba(0,0,0,.15);
+}
+#outline[hidden], #sheet[hidden] { display: none; }
+#outline ul { list-style: none; margin: 0; padding: 0; }
+#outline li a { display: block; padding: 10px 0; min-height: 24px; color: var(--text); text-decoration: none; }
+#outline li.current a { color: var(--link); font-weight: 600; }
+#outline .depth-1 { padding-left: 16px; } #outline .depth-2 { padding-left: 32px; }
+#outline .depth-3 { padding-left: 48px; } #outline .depth-4, #outline .depth-5 { padding-left: 64px; }
+.companion .old { color: var(--warn); }
+#sheet .close { float: right; min-height: 44px; border: 0; background: transparent; color: var(--link); font: inherit; }
+@media (min-width: 700px) {
+  #outline, #sheet {
+    top: 53px; left: auto; width: 300px; max-height: none; border-radius: 0; border-top: 0; border-left: 1px solid var(--line);
+    box-shadow: none;
+  }
+  body.outline-open #doc, body.sheet-open #doc { margin-right: 300px; }
+}
+
+#toast {
+  position: fixed; z-index: 4; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+  max-width: 80vw; padding: 10px 16px; border-radius: 8px; background: rgba(40,40,40,.92); color: #fff;
+}
+#toast[hidden] { display: none; }
