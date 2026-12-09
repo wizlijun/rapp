@@ -25,6 +25,10 @@ const RUNS: &[&str] = &[
     "xll", "pyc", "osascript", "ipa", "xpi", "crx", "vsix", "img", "cdr", "vhd", "vhdx",
 ];
 
+/// Windows runs these on a double click: `_runsOnWindows` in `gui/lib/view/show_copy.dart`, which must follow a change
+/// here, and the other way round.
+const RUNS_ON_WINDOWS: &[&str] = &["js", "jse", "py", "pyw", "pyz", "rb", "php", "lua", "msc", "chm"];
+
 /// Whether opening the file at `path` could run something. Blocks.
 fn runnable(path: &Path) -> bool {
     #[cfg(unix)]
@@ -32,7 +36,9 @@ fn runnable(path: &Path) -> bool {
         return true;
     }
     let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    name.trim_end_matches(['.', ' ']).rsplit_once('.').is_some_and(|(_, ext)| RUNS.contains(&ext))
+    name.trim_end_matches(['.', ' '])
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| RUNS.contains(&ext) || (cfg!(windows) && RUNS_ON_WINDOWS.contains(&ext)))
 }
 
 /// Opens `path`, which session `term` has handed over, on this device: `{"ok":true,"app","name"}` with the app it is in, or
@@ -103,6 +109,10 @@ mod tests {
         for name in ["a.md", "a.pdf", "a.png", "command", "a.command.md"] {
             assert!(!runnable(&file(name)), "{name}");
         }
+        #[cfg(windows)]
+        for ext in RUNS_ON_WINDOWS {
+            assert!(runnable(&file(&format!("a.{ext}"))), "{ext}");
+        }
         #[cfg(unix)]
         for mode in [0o744, 0o654, 0o645] {
             let p = file(&format!("{mode:o}.md"));
@@ -116,6 +126,8 @@ mod tests {
         let dart = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../gui/lib/view/show_copy.dart")).unwrap();
         let list = dart.split_once("const _runs = {").unwrap().1.split_once('}').unwrap().0;
         assert_eq!(list.split('\'').skip(1).step_by(2).collect::<Vec<_>>(), RUNS);
+        let win = dart.split_once("const _runsOnWindows = {").unwrap().1.split_once('}').unwrap().0;
+        assert_eq!(win.split('\'').skip(1).step_by(2).collect::<Vec<_>>(), RUNS_ON_WINDOWS);
     }
 
     #[cfg(target_os = "macos")]

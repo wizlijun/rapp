@@ -77,10 +77,17 @@ void main() {
     native = [];
     caps = PlatformCaps.forOs('macos');
   });
-  tearDown(() {
+  tearDown(() async {
     caps = saved;
     s.dispose();
-    tmp.deleteSync(recursive: true);
+    for (var i = 0; i < 10; i++) {
+      try {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        break;
+      } on FileSystemException {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    }
   });
 
   /// A file that is really there, got [ago] minutes before [at].

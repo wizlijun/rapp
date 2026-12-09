@@ -74,7 +74,6 @@ const DIALOG_EVERY: Duration = Duration::from_millis(500);
 struct NewTerm<'a> {
     name: Option<&'a str>,
     by: Option<&'a crate::by::By>,
-    #[cfg_attr(windows, allow(dead_code))]
     background: bool,
     #[cfg_attr(windows, allow(dead_code))]
     never_late: bool,
@@ -1313,6 +1312,7 @@ impl Worker {
             run_args.push("-l".into());
         }
         let title = new.name.unwrap_or_else(|| crate::id::default_name(shell)).to_string();
+        let bg = new.background;
         let (app_s, bin_c, args_c, cwd_c, title_c, with) = (
             app.to_string(),
             bin.clone(),
@@ -1322,7 +1322,7 @@ impl Worker {
             self.opts.launch_with.clone(),
         );
         let started = tokio::task::spawn_blocking(move || {
-            launch::open_win(&app_s, &bin_c, &args_c, cwd_c.as_deref(), &title_c, with.as_deref())
+            launch::open_win(&app_s, &bin_c, &args_c, cwd_c.as_deref(), &title_c, with.as_deref(), bg)
         })
         .await;
         let mut used_wt = match started {
@@ -1343,7 +1343,7 @@ impl Worker {
                 used_wt = false;
                 let (bin_f, args_f, cwd_f, title_f) = (bin.clone(), run_args.clone(), cwd.map(PathBuf::from), title.clone());
                 let _ = tokio::task::spawn_blocking(move || {
-                    launch::spawn_console(&bin_f, &args_f, cwd_f.as_deref(), &title_f)
+                    launch::spawn_console(&bin_f, &args_f, cwd_f.as_deref(), &title_f, bg)
                 })
                 .await;
             }

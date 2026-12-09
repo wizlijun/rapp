@@ -103,15 +103,18 @@ pub fn command_line(host: &Host, rapp_term: &Path, run_args: &[String], title: &
 
 /// Spawns `command_line` detached from the caller's job object (`CREATE_BREAKAWAY_FROM_JOB`).
 /// If the caller sits inside an outer job that forbids breakaway (`ERROR_ACCESS_DENIED`), retries once without
-/// `CREATE_BREAKAWAY_FROM_JOB` (T5 finding). Returns the new process's PID.
+/// `CREATE_BREAKAWAY_FROM_JOB` (T5 finding). When `background` is true, requests a minimized, non-activating window
+/// (`SW_SHOWMINNOACTIVE`) so the foreground app keeps focus. Returns the new process's PID.
 #[cfg(windows)]
-pub fn spawn_detached(command_line: &str, cwd: Option<&Path>, new_console: bool) -> std::io::Result<u32> {
+pub fn spawn_detached(command_line: &str, cwd: Option<&Path>, new_console: bool, background: bool) -> std::io::Result<u32> {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, FALSE};
     use windows_sys::Win32::System::Threading::{
-        CreateProcessW, CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_CONSOLE, PROCESS_INFORMATION, STARTUPINFOW,
+        CreateProcessW, CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_CONSOLE, PROCESS_INFORMATION,
+        STARTF_USESHOWWINDOW, STARTUPINFOW,
     };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWMINNOACTIVE;
 
     fn to_wide(s: &OsStr) -> Vec<u16> {
         s.encode_wide().chain(std::iter::once(0)).collect()
@@ -125,6 +128,10 @@ pub fn spawn_detached(command_line: &str, cwd: Option<&Path>, new_console: bool)
         let mut cmd_w = to_wide(OsStr::new(command_line));
         let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
         si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+        if background {
+            si.dwFlags |= STARTF_USESHOWWINDOW;
+            si.wShowWindow = SW_SHOWMINNOACTIVE as u16;
+        }
         let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
         let ok = unsafe {
             CreateProcessW(
@@ -191,7 +198,7 @@ pub fn is_elevated() -> bool {
 /// Returns `true` when `rapp-svc` accepted and started the elevated terminal; `false` when the
 /// system service is unavailable (e.g. per-user install or tests) so callers fall back cleanly.
 #[cfg(windows)]
-pub fn spawn_elevated_via_svc(run_args: &[String], cwd: Option<&Path>) -> bool {
+pub fn spawn_elevated_via_svc(run_args: &[String], cwd: Option<&Path>, background: bool) -> bool {
     use rapp_svc_windows::client;
     use rapp_svc_windows::proto::Request;
     use std::time::Duration;
@@ -200,6 +207,7 @@ pub fn spawn_elevated_via_svc(run_args: &[String], cwd: Option<&Path>) -> bool {
     let req = Request::SpawnTerm {
         args: run_args.to_vec(),
         cwd: cwd.map(|p| p.to_string_lossy().into_owned()),
+        background,
     };
     matches!(client::request(SYSTEM_PIPE, &req, Duration::from_secs(3)), Ok(resp) if resp.ok)
 }

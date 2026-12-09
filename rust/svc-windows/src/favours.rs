@@ -291,6 +291,7 @@ mod win_impl {
         owner: &str,
         args: &[String],
         cwd: Option<&str>,
+        background: bool,
     ) -> Response {
         let facts = peer_facts(peer);
         if let Err(why) = check_spawn_term(&facts, owner, args) {
@@ -311,7 +312,7 @@ mod win_impl {
         let cwd_path = cwd
             .filter(|s| !s.is_empty() && !s.contains('\0'))
             .map(std::path::Path::new);
-        match elevate::start_as_elevated_user(peer.session, owner, &term_exe, args, cwd_path) {
+        match elevate::start_as_elevated_user(peer.session, owner, &term_exe, args, cwd_path, background) {
             Ok(_) => Response::ok(),
             Err(e) => Response::err(&format!("spawn term: {e}")),
         }

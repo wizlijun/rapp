@@ -242,7 +242,12 @@ pub fn is_assignment(w: &str) -> bool {
 
 /// The file name of a program word.
 pub fn prog_name(w: &str) -> &str {
-    w.rsplit('/').next().unwrap_or(w)
+    let base = w.rsplit(['/', '\\']).next().unwrap_or(w);
+    #[cfg(windows)]
+    if base.len() > 4 && base.as_bytes()[base.len() - 4..].eq_ignore_ascii_case(b".exe") {
+        return &base[..base.len() - 4];
+    }
+    base
 }
 
 #[cfg(test)]
