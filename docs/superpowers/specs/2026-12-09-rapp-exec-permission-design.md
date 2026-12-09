@@ -441,6 +441,13 @@ rapp term send <会话> --note "<意见>" --answer <状态号>
 - 测试：rapp-term 的 `serve` 多了只给测试用的 `--no-gates`、`--data-root`；测别的功能的测试关着闸跑，闸有自己的测试（`rust/term/tests/serve.rs` 末尾、`rust/testkit/tests/exec_gates.rs`）。
 - skill 和 `AGENTS-host.md` 照 §4.11 改了（本来排在第 ③ 份，放在这里一起改，免得新版里旧写法报 6）。
 
+### 第 ③ 份做完时定下的（2026-12-09，计划 `2026-12-09-rapp-exec-permission-3-host-and-page.md`）
+
+- 启动检查在 `rust/service/src/host/check.rs`。不合格时：组件状态写原因（部分可用），不开终端、不送启动命令；通知 `host-allow-all` 发 1 次，审计记 1 行（`via=host_start`、`decision=refused`）；改好了发 `clear`。正在跑的 Host 照常收定时送话。
+- 「放行」页：电脑上在「全局设置」里，只看本机，**直接读写本机数据目录里的 `local/trust.json` 和 `local/audit/`**，不经本机接口（Host 的 harness 能连到本机接口，放开不能走那里）。手机上在「设置」里，先选设备，经设备之间的 `trust`、`set_trust`，只给钥匙信任的设备。
+- 能放开的：内置 4 类，和最近 30 天记录里出现过、不是永远要问的种类；字面类要带原文。页上列最近 7 天、最多 200 行，新的在前。
+- 启动命令里的程序不在表里时，状态写「不认识 <程序> 的权限配置，没有检查」，照常启动。
+
 ## 确认后要跟着改的
 
 - 命令规格：§4.2 的退出码表加 6、7；`send` 的选项加 `--allow-once`、`--deny`、`--note`、`--hold`；答复权限确认框的写法。
