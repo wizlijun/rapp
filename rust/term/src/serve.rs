@@ -986,8 +986,8 @@ impl Worker {
         self.start(app, &shell, source.cwd.as_deref(), None, source.tty.as_deref()).await
     }
 
-    /// Open a terminal called `name` in `cwd`, as `restore` opens one: a tab of this machine's first terminal app,
-    /// with a hooked shell (PowerShell/pwsh on Windows, default shell on Unix). Refused when the name is taken, or
+    /// Open a terminal called `name` in `cwd`, as `open_cmd` opens one: in this machine's first terminal app, which does
+    /// not come to the front, with a hooked shell (PowerShell/pwsh on Windows, default shell on Unix). Refused when the name is taken, or
     /// when a holder that gives no status may have it; looked at with `opening` held, so that two of these never both open.
     async fn open_named(&self, name: &str, cwd: &str, gone: impl Future<Output = ()>) -> Result<String, String> {
         // A name `run` would change is no good: the terminal would not be found by it.
@@ -1014,7 +1014,8 @@ impl Worker {
         if busy {
             return Err(TERM_BUSY.into());
         }
-        let new = NewTerm { name: Some(name), ..NewTerm::default() };
+        // One that comes late is welcome: it is found by its name.
+        let new = NewTerm { name: Some(name), background: true, ..NewTerm::default() };
         let st = self.start_named(&app, &shell, Some(cwd), None, None, new).await?;
         // A `run` started by hand meanwhile can have taken the name: this one is then called `<name>-2`.
         if st.name != name {
