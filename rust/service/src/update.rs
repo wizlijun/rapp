@@ -168,6 +168,34 @@ fn cache_file(state: &State) -> PathBuf {
     state.home.join("update.json")
 }
 
+/// The update options, with the screen-only `rapp-daemon` as the switcher when it is installed: it makes
+/// `/Applications/rapp.app` root's, so this service can no longer swap it itself (follow-the-screen spec §5).
+/// Looked up on every use, so installing or removing it takes effect without a restart.
+fn opts(state: &State) -> Option<UpdateOpts> {
+    let mut o = state.update_opts.clone()?;
+    if o.switcher.is_none() {
+        o.switcher = screen_switcher(&o.bundle);
+    }
+    Some(o)
+}
+
+#[cfg(target_os = "macos")]
+fn screen_switcher(bundle: &std::path::Path) -> Option<Arc<dyn crate::Switcher>> {
+    use rapp_svc_macos::paths;
+    screen_switcher_at(bundle, std::path::Path::new(paths::APP), std::path::Path::new(paths::SCREEN_DAEMON_PLIST), paths::screen_sock_path())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn screen_switcher(_bundle: &std::path::Path) -> Option<Arc<dyn crate::Switcher>> {
+    None
+}
+
+/// Only for the installed app (`app`) and while the screen-only daemon's plist is there.
+#[cfg(target_os = "macos")]
+fn screen_switcher_at(bundle: &std::path::Path, app: &std::path::Path, plist: &std::path::Path, sock: PathBuf) -> Option<Arc<dyn crate::Switcher>> {
+    (bundle == app && plist.exists()).then(|| Arc::new(crate::update_mac::SocketSwitcher::at(sock)) as Arc<dyn crate::Switcher>)
+}
+
 /// The switcher, when it also knows the running version, idle time and processes and reopens
 /// the GUI (Windows `rapp-svc`). macOS `rapp-daemon` only fetches and swaps; for the rest the
 /// service looks at its own bundle, as in user mode.
@@ -211,7 +239,7 @@ fn fail(state: &State, stage: Stage, reason: &str) {
 /// network error must not hide 立即升级.
 fn check_failed(state: &State, reason: &str, was_ready: bool) {
     state.log.event(Lvl::Warn, "update_check", json!({"result": "failed", "reason": reason}));
-    let has_switcher = state.update_opts.as_ref().is_some_and(|o| o.switcher.is_some());
+    let has_switcher = opts(state).is_some_and(|o| o.switcher.is_some());
     modify(state, |u| {
         if was_ready && (has_switcher || u.ready_app.as_ref().is_some_and(|p| p.is_dir())) {
             u.state = "ready";
@@ -232,7 +260,7 @@ pub fn status_json(state: &State) -> Value {
     };
     let cache = up::load_cache(&cache_file(state));
     let dismissed = cache.latest_version.is_some() && cache.latest_version == cache.dismissed_version;
-    let can_rollback = match state.update_opts.as_ref() {
+    let can_rollback = match opts(state).as_ref() {
         Some(o) if o.switcher.is_some() => o
             .switcher
             .as_ref()
@@ -292,7 +320,7 @@ fn can_replace(bundle: &std::path::Path) -> bool {
 /// Reads the running version and signature, then handles a marker left by the service that
 /// installed this version (K15).
 pub async fn on_start(state: &Arc<State>) {
-    let Some(o) = state.update_opts.clone() else { return };
+    let Some(o) = opts(state) else { return };
     let (current, dr, svc_st) = if let Some(sw) = own_switcher(&o) {
         let st = tokio::task::spawn_blocking(move || sw.status()).await.ok().flatten();
         let cur = st
@@ -390,7 +418,7 @@ fn note_signature(state: &State, dr: Option<&str>) {
 /// `idle_poll` a downloaded version tries to install itself. Does nothing when off.
 pub fn spawn(state: Arc<State>) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let Some(o) = state.update_opts.clone() else { return };
+        let Some(o) = opts(&state) else { return };
         if state.update.lock().unwrap().state == "off" {
             return;
         }
@@ -466,7 +494,7 @@ pub async fn check_now(state: &Arc<State>) {
 
 /// Check (when due or `force`), download, verify, and leave the result in `ready` (K8, K11).
 async fn pipeline(state: &Arc<State>, force: bool) {
-    let Some(o) = state.update_opts.clone() else { return };
+    let Some(o) = opts(state) else { return };
     let Some(_busy) = Busy::begin(state) else { return };
     let (current, have) = {
         let u = state.update.lock().unwrap();
@@ -723,7 +751,7 @@ fn read_procs(ps: &str, me: u32, bundle: &str) -> Option<Procs> {
 
 /// `read_procs` on this Mac's ps, or `Switcher::procs` on Windows; None when unreadable.
 async fn procs(state: &State) -> Option<Procs> {
-    let o = state.update_opts.as_ref()?;
+    let o = &opts(state)?;
     if let Some(sw) = own_switcher(o) {
         let install = o.bundle.parent().unwrap_or(&o.bundle).to_path_buf();
         return tokio::task::spawn_blocking(move || sw.procs(&install)).await.ok().flatten();
@@ -906,7 +934,7 @@ fn auto_allowed(state: &State, o: &UpdateOpts, want: &str) -> bool {
 /// U-3e: a leftover from a twice-failed install may be the only copy of a version, and
 /// install's first step would delete it, so nothing installs until someone clears it.
 fn leftover(state: &State) -> bool {
-    let Some(o) = &state.update_opts else { return false };
+    let Some(o) = &opts(state) else { return false };
     if o.switcher.is_some() {
         return false;
     }
@@ -960,7 +988,7 @@ fn error_code(error: &str) -> &'static str {
 /// Swaps in the ready version (or `previous/` for a rollback), writes the marker and asks for the
 /// restart (K12, K13, K15, K25). When the GUI was open, a failure opens it again.
 async fn put_in_place(state: &Arc<State>, busy: Busy, mode: Mode, by: By, gui_was_open: bool, confirm: bool) {
-    let Some(o) = state.update_opts.clone() else { return };
+    let Some(o) = opts(state) else { return };
     let manual = mode != Mode::Auto;
     let failed = |stage, reason: &str| {
         fail(state, stage, reason);
@@ -1168,7 +1196,7 @@ async fn quit_gui_and_wait(state: &Arc<State>, o: &UpdateOpts, closed: Option<wa
 
 /// `update_apply` (K20). On ok the GUI quits; the install runs once rApp is closed.
 pub async fn apply(state: &Arc<State>, confirm: bool, by: By, closed: watch::Receiver<()>) -> Value {
-    let Some(o) = state.update_opts.clone() else { return code_err("nothing_to_install", NOTHING_TO_INSTALL) };
+    let Some(o) = opts(state) else { return code_err("nothing_to_install", NOTHING_TO_INSTALL) };
     if by_installer(state) {
         return not_owner();
     }
@@ -1207,7 +1235,7 @@ pub async fn apply(state: &Arc<State>, confirm: bool, by: By, closed: watch::Rec
 
 /// `update_rollback` (K13): swap with `previous/rapp.backup`, the same way as a manual install.
 pub async fn rollback(state: &Arc<State>, by: By, closed: watch::Receiver<()>) -> Value {
-    let Some(o) = state.update_opts.clone() else { return code_err("no_previous", NO_PREVIOUS) };
+    let Some(o) = opts(state) else { return code_err("no_previous", NO_PREVIOUS) };
     if by_installer(state) {
         return not_owner();
     }
@@ -1291,6 +1319,22 @@ pub fn set(state: &State, auto_update: Option<bool>, check_updates: Option<bool>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With the screen-only daemon installed, the installed app updates through its socket.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn screen_daemon_takes_over_updates_of_the_installed_app() {
+        let d = tempfile::tempdir().unwrap();
+        let app = d.path().join("rapp.app");
+        let plist = d.path().join("com.rapp.screen-daemon.plist");
+        let sock = d.path().join("screen.sock");
+        assert!(screen_switcher_at(&app, &app, &plist, sock.clone()).is_none(), "not installed");
+        std::fs::write(&plist, "").unwrap();
+        let sw = screen_switcher_at(&app, &app, &plist, sock.clone()).expect("installed");
+        assert_eq!(sw.name(), "rapp-daemon");
+        assert!(!sw.runs_the_app(), "the service still reads its own bundle");
+        assert!(screen_switcher_at(&d.path().join("other.app"), &app, &plist, sock).is_none(), "a copy elsewhere");
+    }
 
     #[test]
     fn ps_lines_with_spaces_in_the_path() {

@@ -19,6 +19,8 @@ pub const SOCK_ENV: &str = "RAPP_DAEMON_SOCK";
 /// The screen-only daemon (`rapp-daemon daemon --screen-only`) and its hands.
 pub const SCREEN_SOCK: &str = "/var/run/rapp/screen.sock";
 pub const SCREEN_SOCK_ENV: &str = "RAPP_SCREEN_SOCK";
+/// Installed by `sudo rapp screen install` (scripts/pkg/screen-install.sh).
+pub const SCREEN_DAEMON_PLIST: &str = "/Library/LaunchDaemons/com.rapp.screen-daemon.plist";
 pub const APP: &str = "/Applications/rapp.app";
 
 /// Prelogin restart backoff: 1, 2, 4 … capped at 60 s.

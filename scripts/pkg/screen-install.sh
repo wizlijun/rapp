@@ -4,6 +4,9 @@
 # one hand per session (com.rapp.screen-agent, loaded for the login window and every GUI login). Lighter than the
 # full system mode of system-install.sh, and refuses to sit beside it. Runs as root; `sudo rapp screen install`
 # calls it with SUDO_USER as <owner name>. Plists come from <app>/Contents/Resources/launchd/.
+# The app becomes root's (the root jobs run programs from it); from then on the screen-only daemon swaps updates in
+# for the owner's service, and the pkg's postinstall keeps it root's and runs this again. Uninstall gives the app back
+# to the owner, unless full system mode (which also needs it root's) is installed.
 # Tests: scripts/test-package.sh runs this under a fake root (RAPP_ROOT) with recording fakes on PATH.
 set -eEuo pipefail
 ACTION=${1-}
@@ -106,8 +109,15 @@ uninstall)
     # The login window's agent has no gui/<uid> domain; stop it by name (plist gone, so it stays down).
     pkill -f "$HAND_PATTERN" || true
     rm -f "$DAEMON_PLIST" "$AGENT_PLIST"
-    # The owner file is shared with full system mode: keep it while that is installed.
-    if [ ! -e "$FULL_PLIST" ]; then rm -f "$SUPPORT/owner"; fi
+    # The owner file is shared with full system mode: keep it, and the app root's, while that is installed.
+    if [ ! -e "$FULL_PLIST" ]; then
+        # Nothing root runs from the app any more: hand it back so the owner's service updates it again by itself.
+        owner_name=$(sed -n 's/^name=//p' "$SUPPORT/owner" 2>/dev/null | head -1 || true)
+        if [ -n "$owner_name" ] && [ -d "$APP" ] && id -u "$owner_name" >/dev/null 2>&1; then
+            chown -R "$owner_name":staff "$APP" || say "could not give $APP back to $owner_name"
+        fi
+        rm -f "$SUPPORT/owner"
+    fi
     ;;
 *)
     die "usage: screen-install.sh install|uninstall <app> <owner name>"

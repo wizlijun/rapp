@@ -569,6 +569,7 @@ check "screen: plists removed" test ! -e "$SDF" -a ! -e "$SAF"
 check "screen: owner removed when full mode is not there" test ! -e "$SUP/owner"
 check "screen uninstall boots out daemon and agent" bash -c 'grep -qx "launchctl bootout system/com.rapp.screen-daemon" "$1" && grep -qx "launchctl bootout gui/501/com.rapp.screen-agent" "$1"' _ "$CALLS"
 check "screen uninstall stops the login window's agent by name" bash -c '[ "$(grep -cx "pkill -f rapp-daemon agent --hand-only" "$1")" -ge 2 ]' _ "$CALLS"
+check "screen uninstall gives the app back to the owner" grep -qx "chown -R alice:staff $FR/Applications/rapp.app" "$CALLS"
 check "screen uninstall runs twice" scr uninstall
 mkroot
 mkdir -p "$FR/Library/LaunchDaemons" && echo x >"$FR/Library/LaunchDaemons/com.rapp.daemon.plist"
@@ -578,9 +579,51 @@ check "screen refusal installs nothing" test ! -e "$SDF" -a ! -e "$SAF" -a ! -e 
 mkdir -p "$SUP" && echo n >"$SUP/owner"
 check "screen uninstall runs beside the full daemon" scr uninstall
 check "screen uninstall keeps owner for full mode" test -e "$SUP/owner"
+check "screen uninstall beside the full daemon keeps the app root's" not grep -q 'chown -R .*:staff' "$CALLS"
 mkroot
 check "screen install refuses a system account as owner" not scr install _www
 check "screen install refuses no owner" not scr install ""
 check "screen install refuses a missing app" not bash -c 'env PATH="$1:$PATH" CALLS="$2" RAPP_ROOT="$3" /bin/bash scripts/pkg/screen-install.sh install "$3/nope" alice' _ "$FK" "$CALLS" "$FR"
+
+# The pkg again while "follow the screen" is installed (user-mode postinstall): the app stays root's, the screen jobs
+# restart from it for the recorded owner, and the user's own agent is set up as before.
+SCREEN_RES="$FR/Applications/rapp.app/Contents/Resources"
+for who in alice root; do
+    mkroot
+    scr install alice
+    cp scripts/pkg/screen-install.sh "$SCREEN_RES/"
+    : >"$CALLS"
+    rm -rf "$T/s-scr" && stage_post scripts/pkg/postinstall "$T/s-scr"
+    check "screen/postinstall ($who at the console) succeeds" run_post "$T/s-scr" "$who"
+    check "screen/postinstall ($who): app made root's" grep -qx "chown -R root:wheel $FR/Applications/rapp.app" "$CALLS"
+    check "screen/postinstall ($who): app never given to a user" not grep -q 'chown -R .*:staff' "$CALLS"
+    check "screen/postinstall ($who): screen daemon restarted" grep -qx "launchctl bootstrap system $SDF" "$CALLS"
+    check "screen/postinstall ($who): owner kept" eq "$(cat "$SUP/owner")" $'uid=501
+name=alice'
+    check "screen/postinstall ($who): no failure said" not grep -q 'screen-install.sh failed' "$T/post.out"
+    if [ "$who" = alice ]; then
+        check "screen/postinstall (alice): her own agent still set up" \
+            grep -qx "launchctl bootstrap gui/501 $FR/Users/alice/Library/LaunchAgents/com.rapp.service.plist" "$CALLS"
+    fi
+done
+# A broken owner file: the screen jobs cannot be set up again, but the app still stays root's.
+mkroot
+scr install alice
+cp scripts/pkg/screen-install.sh "$SCREEN_RES/"
+echo junk >"$SUP/owner"
+: >"$CALLS"
+rm -rf "$T/s-scr" && stage_post scripts/pkg/postinstall "$T/s-scr"
+check "screen/postinstall without an owner still succeeds" run_post "$T/s-scr" alice
+check "screen/postinstall without an owner keeps the app root's" bash -c \
+    'grep -qx "chown -R root:wheel $2" "$1" && ! grep -q "chown -R .*:staff" "$1"' _ "$CALLS" "$FR/Applications/rapp.app"
+check "screen/postinstall without an owner says so" grep -q 'screen-install.sh failed' "$T/post.out"
+
+# Full system mode refuses to go in beside the screen install.
+mkroot
+mkdir -p "$FR/Library/LaunchDaemons" && echo x >"$SDF"
+check "system install refuses beside the screen install" not sys_run alice
+check "system refusal names it" grep -q 'com.rapp.screen-daemon' "$T/post.out"
+check "system refusal installs nothing" test ! -e "$FR/Library/LaunchDaemons/com.rapp.daemon.plist" -a ! -e "$SUP/owner"
+check "system refusal leaves the app alone" not grep -q 'chown' "$CALLS"
 
 echo "ALL OK"
