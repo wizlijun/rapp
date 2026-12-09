@@ -13,7 +13,7 @@ const FILE: &str = "res-lists.json";
 
 /// Most items one session's list holds.
 pub const MAX_GRANTS: usize = 500;
-/// How long a session with a random key must be missing from every answer before its list goes.
+/// How long a session with a lasting key must be missing from every answer before its list goes.
 const MISSING_MS: u64 = 60_000;
 
 /// How a file got on the list. Wire: `"said" | "put" | "screen"`.
@@ -86,7 +86,7 @@ struct Lists {
     turn: u64,
 }
 
-/// Every session's list. In the file are those of ids never given to another session (`random`): any other id can mean
+/// Every session's list. In the file are those of ids never given to another session (`lasting`): any other id can mean
 /// another session after a restart.
 #[derive(Default)]
 pub struct Grants {
@@ -125,7 +125,7 @@ impl Grants {
             items.drain(..items.len().saturating_sub(MAX_GRANTS));
             (id, List { items, ..Default::default() })
         };
-        let of = kept.into_iter().filter(|(id, _)| random(id)).map(list).collect();
+        let of = kept.into_iter().filter(|(id, _)| lasting(id)).map(list).collect();
         (Grants { lists: Mutex::new(Lists { of, turn: 0 }), file: Some(file), ..Default::default() }, why)
     }
 
@@ -145,7 +145,7 @@ impl Grants {
             if l.turn == self.saved.load(Ordering::SeqCst) { return Ok(()); }
             // JSON has no path that is not text, and neither has an address.
             let items = |l: &List| l.items.iter().filter(|g| !g.untapped() && g.path.to_str().is_some()).cloned().collect::<Vec<Grant>>();
-            let lists = l.of.iter().filter(|(id, _)| random(id)).map(|(id, l)| (id.clone(), items(l)));
+            let lists = l.of.iter().filter(|(id, _)| lasting(id)).map(|(id, l)| (id.clone(), items(l)));
             (l.turn, lists.filter(|(_, items)| !items.is_empty()).collect())
         };
         let text = serde_json::to_vec(&Kept { lists }).map_err(|_| "not written".to_string())?;
@@ -181,7 +181,7 @@ impl Grants {
             return true;
         }
         // Also when only its place changes: that says which goes next.
-        *turn += u64::from(random(term));
+        *turn += u64::from(lasting(term));
         if let Some(i) = listed {
             let mut x = v.remove(i);
             let upgrade = x.how == How::Screen;
@@ -239,12 +239,12 @@ impl Grants {
         let Lists { of, turn } = &mut *self.lists.lock().unwrap();
         let Some(g) = of.get_mut(term).and_then(|l| l.items.iter_mut().find(|x| x.path == path && x.untapped())) else { return false };
         g.ok = true;
-        *turn += u64::from(random(term));
+        *turn += u64::from(lasting(term));
         true
     }
 
     /// Takes in one answer about which sessions run (`live`), the only thing that drops lists. A session too busy to
-    /// report is left out of an answer, so the list of one with a random key goes only once every answer for `MISSING_MS`
+    /// report is left out of an answer, so the list of one with a lasting key goes only once every answer for `MISSING_MS`
     /// left it out; any other id can be used again by another session, so its list goes at once. `now`: ms on a clock that never goes back.
     pub fn keep_only(&self, live: &[String], now: u64) {
         let Lists { of, turn } = &mut *self.lists.lock().unwrap();
@@ -253,19 +253,19 @@ impl Grants {
                 l.missed = None;
                 return true;
             }
-            let random = random(id);
-            let stays = random && now.saturating_sub(*l.missed.get_or_insert(now)) < MISSING_MS;
-            *turn += u64::from(random && !stays && !l.items.iter().all(Grant::untapped));
+            let lasting = lasting(id);
+            let stays = lasting && now.saturating_sub(*l.missed.get_or_insert(now)) < MISSING_MS;
+            *turn += u64::from(lasting && !stays && !l.items.iter().all(Grant::untapped));
             if !stays && l.items.iter().any(|g| g.how == How::Said) { self.wake.fire(); }
             stays
         });
     }
 }
 
-/// Whether `id` is a pty's with a random key (16 lowercase hex), never given to another session (one restored after a
-/// reboot has its own again). An old holder's has the session's name there.
-fn random(id: &str) -> bool {
-    id.strip_prefix("term:pty:").is_some_and(|k| k.len() == 16 && k.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+/// Whether `id` is a pty's with a key of its own, old or new, never given to another session (one restored after a reboot has
+/// its own again). An old holder's has the session's name there.
+fn lasting(id: &str) -> bool {
+    id.strip_prefix("term:pty:").is_some_and(rapp_term::key::ok)
 }
 
 #[cfg(test)]
@@ -437,11 +437,11 @@ mod tests {
     #[test]
     fn keep_only_drops_a_reusable_id_at_once() {
         let s = Grants::default();
-        // The last four: ptys of an old holder, whose id is the name they were given.
-        let ids = ["term:tmux:b", "term:tmux:a", "term:pty@h:a", "term:pty:work", "term:pty:00000000000000a", "term:pty:00000000000000AA", "term:pty:0000000000000000a"];
+        // The last five: ptys of an old holder, whose id is the name they were given.
+        let ids = ["term:tmux:b", "term:tmux:a", "term:pty@h:a", "term:pty:work", "term:pty:00000000000000a", "term:pty:00000000000000AA", "term:pty:0000000000000000a", "term:pty:1796734500t0a"];
         for t in ids { s.add(t, g("/x", How::Said, 1)); }
         s.keep_only(&["term:tmux:b".to_string()], 0);
-        assert_eq!(ids.map(|t| s.list(t).len()), [1, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(ids.map(|t| s.list(t).len()), [1, 0, 0, 0, 0, 0, 0, 0]);
     }
 
     #[test]
@@ -460,9 +460,11 @@ mod tests {
 
     const A: &str = "term:pty:00000000000000aa";
     const B: &str = "term:pty:00000000000000bb";
+    /// Its key has the time in it, as those of new terminals have.
+    const N: &str = "term:pty:1796734500T0A";
 
     #[test]
-    fn the_lists_of_random_ids_are_read_again() {
+    fn the_lists_of_lasting_ids_are_read_again() {
         let t = tempfile::tempdir().unwrap();
         let (s, why) = Grants::load(t.path());
         assert!(why.is_none() && !s.unsaved());
@@ -491,6 +493,22 @@ mod tests {
         assert!(s.unsaved());
         s.save().unwrap();
         assert_eq!(Grants::load(t.path()).0.list(A).last().unwrap().path, Path::new("/2"));
+    }
+
+    #[test]
+    fn old_and_new_keys_last_and_a_name_does_not() {
+        let t = tempfile::tempdir().unwrap();
+        let (s, _) = Grants::load(t.path());
+        s.add(N, g("/new", How::Said, 1));
+        assert!(s.unsaved());
+        for id in [A, "term:pty:work"] { s.add(id, g("/x", How::Said, 1)); }
+        s.save().unwrap();
+        let (r, why) = Grants::load(t.path());
+        assert!(why.is_none());
+        assert_eq!([N, A, "term:pty:work"].map(|id| r.list(id).len()), [1, 1, 0]);
+        // Too busy to be in one answer: the list stays.
+        r.keep_only(&[], 0);
+        assert_eq!([N, A].map(|id| r.list(id).len()), [1, 1]);
     }
 
     #[test]

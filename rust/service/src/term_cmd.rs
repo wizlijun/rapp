@@ -1,10 +1,11 @@
-//! The `rapp term` commands at the local IPC: `term_ls`, `term_find`, `term_open_cmd`, `term_send`, `term_read` and
-//! `term_end`, each one request to this device's `rapp-term serve`, with this device's id put to the caller. One for
-//! another device goes to that one's service, which makes the request to its own ([`far`]).
+//! The `rapp term` commands at the local IPC: `term_ls`, `term_find`, `term_open_cmd`, `term_send`, `term_read`,
+//! `term_end`, `term_hist` and `term_show`, each one request to this device's `rapp-term serve`, with this device's id put to
+//! the caller. One for another device goes to that one's service, which makes the request to its own ([`far`]); but the
+//! history is told to nobody but this device ([`HERE`]).
 //!
 //! An open, an end and an answer each leave one line in `devices/<id>/term-log/<date>.jsonl` of the data root: who did
-//! what to which terminal, and what came of it; between two devices, on both. What was typed, run or shown is in no line
-//! and no log.
+//! what to which terminal, and what came of it; between two devices, on both. What was typed, run or shown, now or in the
+//! history, is in no line and no log.
 
 pub mod far;
 
@@ -25,6 +26,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const UNKNOWN_DEVICE: &str = "unknown device";
+/// The command is for this device only ([`HERE`]), and was for another one, which was not asked.
+const OTHER_DEVICE: &str = "other device";
 /// The other device does not know these commands, and did nothing.
 const OLD_DEVICE: &str = "old device";
 /// The other device was not reached, and did nothing.
@@ -38,6 +41,9 @@ const NO_ID: &str = "no id yet";
 const OPEN_WAIT: Duration = Duration::from_secs(90);
 /// The same for the others, which take it about 8 s at most.
 const WAIT: Duration = Duration::from_secs(20);
+/// What a send or an open waits for a person, by default and at most (`--hold`).
+const HOLD: u64 = 100;
+const HOLD_MAX: u64 = 600;
 
 /// The errors a trace line has as they are. Any other may hold words of a system dialog: that one is `failed`.
 const KNOWN: &[&str] = &[
@@ -63,6 +69,10 @@ const KNOWN: &[&str] = &[
     code::UNSUPPORTED,
     code::UNSURE,
     code::GONE,
+    code::UNREADABLE,
+    rapp_term::serve::gate::code::DENIED,
+    rapp_term::serve::gate::code::WAITING,
+    rapp_term::serve::gate::code::ONLY_PERSON,
     UNKNOWN_DEVICE,
     OLD_DEVICE,
     OFFLINE,
@@ -83,15 +93,16 @@ struct Verb {
     told: &'static [&'static str],
 }
 
+/// Those that another device may be asked for, and may ask this one for.
 static VERBS: [Verb; 6] = [
     Verb { ipc: "term_ls", word: "ls", op: "told", fields: &[], acts: false, told: &["busy", "terms"] },
     Verb { ipc: "term_find", word: "find", op: "find", fields: &["term"], acts: false, told: &["term", "name", "st"] },
-    Verb { ipc: "term_open_cmd", word: "open", op: "open_cmd", fields: &["name", "cwd", "argv"], acts: true, told: &["term", "name"] },
+    Verb { ipc: "term_open_cmd", word: "open", op: "open_cmd", fields: &["name", "cwd", "argv", "hold"], acts: true, told: &["term", "name"] },
     Verb {
         ipc: "term_send",
         word: "send",
         op: "say",
-        fields: &["term", "text", "enter", "keys", "answer"],
+        fields: &["term", "text", "enter", "keys", "answer", "hold", "note", "allow_once", "deny"],
         acts: true,
         told: &["term", "seq"],
     },
@@ -106,10 +117,22 @@ static VERBS: [Verb; 6] = [
     Verb { ipc: "term_end", word: "end", op: "end_own", fields: &["term"], acts: true, told: &["term"] },
 ];
 
+/// Those for this device only (session-history spec §7.1): no other is asked for its history, and none gets this one's.
+static HERE: [Verb; 2] = [
+    Verb { ipc: "term_hist", word: "hist", op: "hist", fields: &[], acts: false, told: &[] },
+    Verb { ipc: "term_show", word: "show", op: "show", fields: &["term", "from"], acts: false, told: &[] },
+];
+
 impl Verb {
-    /// The one the IPC command `cmd` is.
+    /// The one the IPC command `cmd` is, on this device.
     fn of(cmd: &Value) -> Option<&'static Verb> {
-        VERBS.iter().find(|v| cmd["cmd"] == v.ipc)
+        VERBS.iter().chain(&HERE).find(|v| cmd["cmd"] == v.ipc)
+    }
+
+    /// The one `cmd` is for another device.
+    fn far(cmd: &Value) -> Result<&'static Verb, &'static str> {
+        let here = HERE.iter().any(|v| cmd["cmd"] == v.ipc);
+        VERBS.iter().find(|v| cmd["cmd"] == v.ipc).ok_or(if here { OTHER_DEVICE } else { "unknown cmd" })
     }
 
     /// What the trace calls it with `args`; none when it leaves no line. For those with one it matters who
@@ -140,6 +163,14 @@ impl Verb {
             OPEN_WAIT
         } else {
             WAIT
+        }
+    }
+
+    /// The same with `args`: a send or an open may wait `hold` more for a person (exec-permission spec §4.4).
+    fn wait_for(&self, args: &Value) -> Duration {
+        match self.word {
+            "send" | "open" => self.wait() + Duration::from_secs(args["hold"].as_u64().unwrap_or(HOLD).min(HOLD_MAX)),
+            _ => self.wait(),
         }
     }
 
@@ -181,7 +212,7 @@ pub async fn handle(state: &Arc<State>, cmd: &Value, left: impl Future<Output = 
         Ok((verb, request(verb, args, id.as_deref().unwrap_or_default(), caller.as_ref(), None)?))
     });
     let mut v = match asked {
-        Ok((verb, req)) => crate::term::local_watched(state, &req, Within::Up(verb.wait()), left, verb.silent()).await,
+        Ok((verb, req)) => crate::term::local_watched(state, &req, Within::Up(verb.wait_for(&req)), left, verb.silent()).await,
         Err(e) => err(e),
     };
     if let (Some(op), Some(id)) = (traced, &id) {
@@ -472,6 +503,9 @@ pub(crate) mod tests {
             ),
             (json!({"cmd": "term_read", "term": "w", "lines": 3}), json!({"op": "read", "term": "w", "lines": 3})),
             (json!({"cmd": "term_end", "caller": ME, "term": "w"}), json!({"op": "end_own", "here": ID, "caller": me, "term": "w"})),
+            (json!({"cmd": "term_hist"}), json!({"op": "hist"})),
+            (json!({"cmd": "term_show", "term": "w"}), json!({"op": "show", "term": "w"})),
+            (json!({"cmd": "term_show", "term": "w", "from": 9}), json!({"op": "show", "term": "w", "from": 9})),
         ] {
             let mut c = d.client(std::slice::from_ref(&cmd)).await;
             assert_eq!(reply(&mut c).await, json!({"ok": true, "op": want["op"], "device": ID}), "{cmd}");
@@ -517,6 +551,8 @@ pub(crate) mod tests {
             json!({"cmd": "term_read", "term": "w"}),
             json!({"cmd": "term_send", "term": "w", "text": "x"}),
             json!({"cmd": "term_send", "term": "w", "text": "x", "answer": null}),
+            json!({"cmd": "term_hist"}),
+            json!({"cmd": "term_show", "term": "w"}),
         ] {
             assert_eq!(d.ask(cmd).await["ok"], true);
         }
@@ -526,6 +562,44 @@ pub(crate) mod tests {
         d.ask(json!({"cmd": "term_end", "caller": ME, "term": "w"})).await;
         let ok = |op: &str| (op.to_string(), json!(CHILD), "ok".to_string());
         assert_eq!(d.results(), [ok("open"), ok("answer"), ok("end")]);
+    }
+
+    #[tokio::test]
+    async fn history_is_in_no_log() {
+        let d = dev(|req| match req["term"] == "gone" {
+            true => Some(json!({"error": format!("a word: {SECRET}")})),
+            false => Some(json!({"ok": true, "hist": [{"first": SECRET}], "snap": {"first": SECRET}, "lines": [{"text": SECRET}]})),
+        })
+        .await;
+        for (cmd, ok) in [
+            (json!({"cmd": "term_hist"}), true),
+            (json!({"cmd": "term_show", "term": SECRET}), true),
+            (json!({"cmd": "term_show", "term": "gone"}), false),
+            (json!({"cmd": "term_show", "device": SECRET, "term": SECRET}), false),
+            (json!({"cmd": "term_delete", "keys": [SECRET]}), true),
+        ] {
+            let mut c = d.client(std::slice::from_ref(&cmd)).await;
+            assert_eq!(reply(&mut c).await["ok"], ok, "{cmd}");
+        }
+        assert!(d.files().is_empty());
+        assert!(!d.service_log().contains(SECRET));
+    }
+
+    /// For a `forget` no keys are all of them.
+    #[tokio::test]
+    async fn only_named_records_are_deleted() {
+        let mut d = dev(|_| Some(json!({"ok": true, "deleted": 1, "left": []}))).await;
+        for keys in [Value::Null, json!([]), json!("1796734500T00"), json!(["1796734500T00", 5]), json!({})] {
+            let mut c = d.client(&[json!({"cmd": "term_delete", "keys": keys})]).await;
+            assert_eq!(reply(&mut c).await, json!({"ok": false, "error": "keys"}), "{keys}");
+        }
+        assert!(d.asked.try_recv().is_err(), "serve was asked");
+        let mut c = d.client(&[json!({"cmd": "term_delete", "keys": ["1796734500t00", "x"]})]).await;
+        assert_eq!(reply(&mut c).await, json!({"ok": true, "deleted": 1, "left": []}));
+        assert_eq!(d.next().await, json!({"op": "delete", "keys": ["1796734500t00", "x"]}));
+        let mut c = d.client(&[json!({"cmd": "term_forget", "keys": ["1796734500T00"]})]).await;
+        assert_eq!(reply(&mut c).await["ok"], true);
+        assert_eq!(d.next().await, json!({"op": "forget", "keys": []}));
     }
 
     #[tokio::test]
@@ -593,6 +667,14 @@ pub(crate) mod tests {
                 assert_eq!(d.ask(json!({"cmd": cmd, "device": device, "cwd": "/", "term": "w"})).await, want);
             }
         }
+        // The history is nothing to ask another device for, with a key or without.
+        for cmd in ["term_hist", "term_show"] {
+            for device in [OTHER, "mac-b"] {
+                let r = d.ask(json!({"cmd": cmd, "device": device, "term": "w"})).await;
+                assert_eq!(r, json!({"ok": false, "error": OTHER_DEVICE, "device": OTHER, "device_name": "Mac-B"}));
+            }
+            assert_eq!(d.ask(json!({"cmd": cmd, "device": "nobody", "term": "w"})).await["error"], UNKNOWN_DEVICE);
+        }
         assert!(d.asked.try_recv().is_err(), "serve was asked");
         for device in [json!(ID), json!("Mac-A"), json!("mac-a"), json!(""), Value::Null] {
             assert_eq!(d.ask(json!({"cmd": "term_ls", "device": device})).await["ok"], true, "{device}");
@@ -611,7 +693,7 @@ pub(crate) mod tests {
             assert_eq!(d.ask(cmd).await, json!({"ok": false, "error": NO_ID, "device": null}));
         }
         assert!(d.asked.try_recv().is_err(), "serve was asked");
-        for cmd in ["term_ls", "term_find", "term_read", "term_send"] {
+        for cmd in ["term_ls", "term_find", "term_read", "term_send", "term_hist", "term_show"] {
             assert_eq!(d.ask(json!({"cmd": cmd, "term": "w", "text": "x"})).await["ok"], true, "{cmd}");
         }
     }
@@ -688,9 +770,11 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn with_no_answer_the_outcome_is_unknown() {
         let mut d = dev(|_| None).await;
-        assert_eq!(unanswered(&mut d, json!({"cmd": "term_open_cmd", "cwd": "/"})).await, (json!(code::UNSURE), 9));
+        // An open or a send may wait for a person too: 100 s more by default (exec-permission spec §4.4).
+        assert_eq!(unanswered(&mut d, json!({"cmd": "term_open_cmd", "cwd": "/"})).await, (json!(code::UNSURE), 19));
         assert_eq!(unanswered(&mut d, json!({"cmd": "term_end", "caller": ME, "term": "w"})).await, (json!(code::UNSURE), 2));
-        assert_eq!(unanswered(&mut d, json!({"cmd": "term_send", "term": "w", "text": "x"})).await, (json!(code::UNSURE), 2));
+        assert_eq!(unanswered(&mut d, json!({"cmd": "term_send", "term": "w", "text": "x"})).await, (json!(code::UNSURE), 12));
+        assert_eq!(unanswered(&mut d, json!({"cmd": "term_send", "term": "w", "text": "x", "hold": 1})).await, (json!(code::UNSURE), 2));
         // Nothing can have come of this one.
         assert_eq!(unanswered(&mut d, json!({"cmd": "term_read", "term": "w"})).await, (json!(code::BUSY), 2));
         let unsure = |op: &str| (op.to_string(), Value::Null, code::UNSURE.to_string());

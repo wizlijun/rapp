@@ -74,17 +74,35 @@ impl Window {
 
     /// `start` with `env` added to the inherited environment and `remove` taken out of it.
     pub fn start_env(dir: &Path, args: &[&str], env: &[(&str, String)], remove: &[&str]) -> Window {
+        Window::start_through(&[], dir, args, env, remove)
+    }
+
+    /// `start_env` through the command `through`, which is to become the program behind it.
+    pub fn start_through(through: &[&str], dir: &Path, args: &[&str], env: &[(&str, String)], remove: &[&str]) -> Window {
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let all = out.clone();
+        let mut w = Window::start_into(through, dir, args, env, remove, move |b| all.lock().unwrap().extend_from_slice(b));
+        w.out = out;
+        w
+    }
+
+    /// `start_through` whose output goes to `sink` the moment it is read, and is not collected.
+    pub fn start_into(through: &[&str], dir: &Path, args: &[&str], env: &[(&str, String)], remove: &[&str], mut sink: impl FnMut(&[u8]) + Send + 'static) -> Window {
         // One at a time: on macOS openpty is not safe to call from two threads at once (ptsname's buffer is shared).
         static OPEN: Mutex<()> = Mutex::new(());
         let pair = {
             let _one = OPEN.lock().unwrap_or_else(|e| e.into_inner());
             native_pty_system().openpty(PtySize { rows: 30, cols: 100, pixel_width: 0, pixel_height: 0 }).unwrap()
         };
-        let mut cmd = CommandBuilder::new(BIN);
+        let mut words = through.iter().chain([&BIN]);
+        let mut cmd = CommandBuilder::new(words.next().unwrap());
+        cmd.args(words);
         cmd.arg("run");
         cmd.arg("--dir");
         cmd.arg(dir);
         cmd.args(args);
+        // Not the app the tests run in: a holder that thinks it is in Ghostty sizes its window another way.
+        cmd.env_remove("TERM_PROGRAM");
         for k in remove {
             cmd.env_remove(k);
         }
@@ -95,9 +113,8 @@ impl Window {
         drop(pair.slave);
         let mut reader = dup(pair.master.as_ref());
         let writer = dup(pair.master.as_ref());
-        let out = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
-        let (sink, stopped) = (out.clone(), stop.clone());
+        let stopped = stop.clone();
         let reader = std::thread::spawn(move || {
             let mut b = [0u8; 8192];
             // Polled, so that closing the window can stop it and close its descriptor.
@@ -109,13 +126,13 @@ impl Window {
                 }
                 match reader.read(&mut b) {
                     Ok(0) => break,
-                    Ok(n) => sink.lock().unwrap().extend_from_slice(&b[..n]),
+                    Ok(n) => sink(&b[..n]),
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                     Err(_) => break,
                 }
             }
         });
-        Window { child, master: Some(pair.master), writer: Some(writer), out, stop, reader: Some(reader) }
+        Window { child, master: Some(pair.master), writer: Some(writer), out: Arc::default(), stop, reader: Some(reader) }
     }
 
     /// The pid of `run`.
@@ -126,6 +143,16 @@ impl Window {
     /// Everything `run` has written to the window so far.
     pub fn output(&self) -> String {
         String::from_utf8_lossy(&self.out.lock().unwrap()).into_owned()
+    }
+
+    /// All that `run` wrote, once it has exited: what it wrote last is read a moment later.
+    pub fn last_output(&self) -> String {
+        let end = Instant::now() + WAIT;
+        while self.reader.as_ref().is_some_and(|r| !r.is_finished()) {
+            assert!(Instant::now() < end, "the window is still open: {:?}", self.output());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.output()
     }
 
     /// Wait until the window shows `text`.
@@ -348,4 +375,55 @@ impl Viewer {
         }
         self.until(|v, _| v.count(text) >= n).await;
     }
+}
+
+/// Taken out of the holder's environment, so a ZDOTDIR or hook variable set where the tests run changes nothing.
+pub const SEALED: [&str; 5] = ["ZDOTDIR", "RAPP_ZDOTDIR", "RAPP_BASH_LOGIN", "RAPP_RESTORE_VENV", "RAPP_RESTORE_CONDA"];
+
+/// A term dir (`<tmp>/t`, so `term.json` beside it is the test's own) and a home with a plain `.zshrc`.
+pub fn zsh_setup() -> Option<(tempfile::TempDir, PathBuf, tempfile::TempDir)> {
+    if !Path::new("/bin/zsh").is_file() {
+        eprintln!("note: /bin/zsh is not installed here; the test is skipped");
+        return None;
+    }
+    let d = short_dir();
+    let term = d.path().join("t");
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join(".zshrc"), "PS1='%# '\n").unwrap();
+    Some((d, term, home))
+}
+
+pub fn zsh_window(term: &Path, home: &Path, args: &[&str]) -> Window {
+    let env = [("HOME", home.display().to_string()), ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".into()), ("TERM", "xterm-256color".into())];
+    let all: Vec<&str> = args.iter().copied().chain(["--", "/bin/zsh", "-l"]).collect();
+    Window::start_env(term, &all, &env, &SEALED)
+}
+
+pub async fn key_of(term: &Path, name: &str) -> String {
+    wait_dir(term);
+    wait_status(term, name).await.key.expect("a key")
+}
+
+/// Until the holder made the term dir (the tests' `<tmp>/t` is not there before).
+pub fn wait_dir(term: &Path) {
+    let end = Instant::now() + WAIT;
+    while !term.join("pty").is_dir() {
+        assert!(Instant::now() < end, "no term dir");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A term dir and a home whose `.bash_profile` is `profile`; none when /bin/bash is not here.
+pub fn bash_window(profile: &str) -> Option<(tempfile::TempDir, PathBuf, tempfile::TempDir, Window)> {
+    if !Path::new("/bin/bash").is_file() {
+        eprintln!("note: /bin/bash is not installed here; the test is skipped");
+        return None;
+    }
+    let d = short_dir();
+    let term = d.path().join("t");
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join(".bash_profile"), profile).unwrap();
+    let env = [("HOME", home.path().display().to_string()), ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".into()), ("TERM", "xterm-256color".into())];
+    let w = Window::start_env(&term, &["--name", "t", "--", "/bin/bash", "-l"], &env, &SEALED);
+    Some((d, term, home, w))
 }

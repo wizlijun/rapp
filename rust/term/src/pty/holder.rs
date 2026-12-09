@@ -16,11 +16,13 @@ use super::fg::LaunchInfo;
 use super::fit::Window;
 use super::grid::Emu;
 #[cfg(unix)]
-use super::pr;
+use super::{pr, record};
 use super::ps::{Ps, Tracker, MAX_REPLIES, PROBE_REPLY};
 use super::saved::{self, Snapshot};
-use super::{local, view, Meta, Shared};
+use super::{hist, local, view, Heard, Meta, Shared};
+use crate::by::By;
 use crate::id::{clean_name, default_name, session_name, TermId};
+use crate::key;
 use anyhow::anyhow;
 #[cfg(unix)]
 use anyhow::Context;
@@ -58,6 +60,9 @@ const KILL_WAIT: Duration = Duration::from_secs(1);
 /// How long the program gets to end after closing ConPTY before `TerminateProcess`.
 #[cfg(windows)]
 const WIN_KILL_WAIT: Duration = Duration::from_secs(2);
+/// How long the end of run waits for the disk.
+#[cfg(unix)]
+const DISK_WAIT: Duration = Duration::from_millis(500);
 /// The size when the window's cannot be read.
 const DEFAULT_SIZE: (u16, u16) = (80, 24);
 /// A snapshot is written once nothing changed for this long.
@@ -116,6 +121,9 @@ pub struct RunOpts {
     pub program_resume: bool,
     /// Start zsh, bash and fish through the shell hook (`shellHook` in term.json).
     pub shell_hook: bool,
+    /// Whether the timeline is switched on at the start (`history` in term.json).
+    #[cfg(unix)]
+    pub history: bool,
     /// The key of the terminal to restore (`saved/<key>.json`): its key, name, directory, environments and command.
     pub restore: Option<String>,
     /// Who opened this terminal (`--by`), overriding `RAPP_TERM_BY` when given (used on Windows across `rapp-svc`).
@@ -159,6 +167,23 @@ async fn prefill_due(prompted: &tokio::sync::Notify, hooked: bool) -> bool {
             true
         }
     }
+}
+
+/// The key of a new terminal, and whether its timeline is this terminal's ([`Meta::timeline`]). Called with the name lock held.
+/// When none can be claimed, as `hist/` cannot be written, it is the next one that no terminal and no timeline has.
+fn new_key(dir: &Path, live: &[local::Status], now: u64) -> (String, bool) {
+    let taken = |k: &str| live.iter().any(|s| s.key.as_deref() == Some(k)) || saved::path(dir, k).exists();
+    while let Ok(key) = hist::claim(dir, now) {
+        // One given without a claim has no file in `hist/` to say so. The empty one made now stays, so that the next is another.
+        if !taken(&key) {
+            return (key, true);
+        }
+    }
+    let mut key = key::after(None, now);
+    while taken(&key) || hist::path(dir, &key).exists() {
+        key = key::after(Some(&key), now);
+    }
+    (key, false)
 }
 
 /// Run the program until it exits or the window goes; its exit code.
@@ -215,22 +240,32 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     if let Some(r) = restoring.as_mut().filter(|_| !opts.program_resume) {
         r.resume = None;
     }
+    let (key, timeline) = match &restoring {
+        Some(r) => (r.key.clone(), true),
+        None => new_key(&opts.dir, &live, now()),
+    };
     let taken: Vec<String> = live.into_iter().map(|s| s.name).collect();
     let base = restoring.as_ref().and_then(|r| session_name(&r.name)).unwrap_or(base);
     let name = local::pick_name(&base, &taken);
     // One restored under its own name is the copy it was.
     let base = if name == base { restoring.as_ref().and_then(|r| r.base.clone()) } else { Some(base) };
-    let key = restoring.as_ref().map_or_else(local::new_key, |r| r.key.clone());
     let named = restoring.as_ref().map_or(opts.name.is_some(), |r| r.named);
     let by = restoring
         .as_ref()
         .map_or_else(|| opts.by.clone().or_else(crate::by::from_env), |r| r.by.clone());
+    let started = restoring.as_ref().map_or_else(now, |r| r.started);
+    // Whoever opens it again, which `by` does not tell.
+    #[cfg(unix)]
+    let start = match (now(), opts.by.clone().or_else(crate::by::from_env)) {
+        (at, by) if restoring.is_some() => hist::Line::Resume { at, by },
+        (at, by) => hist::Line::Open { at, by },
+    };
     let (input, input_rx) = mpsc::unbounded_channel();
     let shared = Arc::new(Shared {
         emu: Mutex::new(Emu::new(cols, rows)),
         rev: watch::channel(0).0,
         input,
-        meta: Meta { key, name: Mutex::new(name), base: Mutex::new(base), command, pid, ticket: opts.ticket.clone(), named: AtomicBool::new(named), by },
+        meta: Meta { key, timeline, name: Mutex::new(name), base: Mutex::new(base), command, shell: shell_of(&opts.command), started, pid, ticket: opts.ticket.clone(), named: AtomicBool::new(named), by },
         viewers: AtomicU32::new(0),
         ended: watch::channel(false).0,
         activity: AtomicU64::new(now()),
@@ -254,8 +289,13 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         term_program: term_program(),
         #[cfg(unix)]
         pty: std::sync::OnceLock::new(),
+        first: Mutex::new(restoring.as_ref().and_then(|r| r.first.clone())),
         end: tokio::sync::Notify::new(),
+        end_by: Default::default(),
         prompted: tokio::sync::Notify::new(),
+        secret_asked: AtomicBool::new(false),
+        #[cfg(unix)]
+        tap: std::sync::OnceLock::new(),
     });
     let (listener, path) = local::listen(&opts.dir, pid).await?;
     let bound = Bound(path);
@@ -265,6 +305,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
 
     let restore = restoring.as_ref().map(|r| super::shell::Restore { venv: r.venv.clone(), conda: r.conda.clone() });
     let hook = if opts.shell_hook { hook_launch(&opts, restore.as_ref()) } else { None };
+    shared.shell.lock().unwrap_or_else(|e| e.into_inner()).hook = hook.is_some();
     // The restored command waits for the user, pre-typed; its directory and (through the hook) environments are
     // the snapshot's until the shell reports its own. One that cannot be typed waits too, for the next restore.
     let fill = restoring.as_ref().and_then(|r| {
@@ -289,20 +330,19 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     #[cfg(unix)]
     let reported = fill.as_ref().is_some_and(|f| f.reported);
     let prefill_text = fill.map(|f| f.text);
-    let started = restoring.as_ref().map_or_else(now, |r| r.started);
     let start_dir = restoring.as_ref().and_then(|r| r.cwd.as_ref()).map(PathBuf::from).filter(|d| d.is_dir());
 
     #[cfg(unix)]
     {
-        run_unix(opts, con, events, shared, bound, cols, rows, hook, prefill_text, reported, started, start_dir, input_rx).await
+        run_unix(opts, con, events, shared, bound, cols, rows, hook, prefill_text, reported, start_dir, start, input_rx).await
     }
     #[cfg(windows)]
     {
-        run_win(opts, con, events, shared, bound, cols, rows, hook, prefill_text, started, start_dir, input_rx).await
+        run_win(opts, con, events, shared, bound, cols, rows, hook, prefill_text, start_dir, input_rx).await
     }
 }
 
-/// `reported`: `prefill_text` is a command the terminal's program reported.
+/// `reported`: `prefill_text` is a command the terminal's program reported. `start`: the line its timeline goes on with.
 #[cfg(unix)]
 #[allow(clippy::too_many_arguments)]
 async fn run_unix(
@@ -316,8 +356,8 @@ async fn run_unix(
     hook: Option<super::shell::Launch>,
     prefill_text: Option<String>,
     reported: bool,
-    started: u64,
     start_dir: Option<PathBuf>,
+    start: hist::Line,
     input_rx: mpsc::UnboundedReceiver<Vec<u8>>,
 ) -> anyhow::Result<i32> {
     let pair = native_pty_system()
@@ -397,6 +437,10 @@ async fn run_unix(
     if let Some(fd) = fg_fd {
         let _ = shared.pty.set((fd, child_pid.unwrap_or(0)));
     }
+    // Only now that the program runs: what cannot be started leaves an empty timeline, which is cleaned up.
+    if shared.meta.timeline {
+        record::spawn(shared.clone(), opts.dir.clone(), start, opts.history);
+    }
     std::thread::spawn(move || pump_output(from_pty, &win, &sh, drained_tx, Emu::feed, tracker, fresh_fg));
     let to_window = shared.input.clone();
     // It may stay blocked on a read when run ends; the process exits under it.
@@ -409,7 +453,7 @@ async fn run_unix(
     });
 
     // The only writer of this terminal's snapshot (`saved::write` has one temporary file per key and process).
-    let snapshots = tokio::spawn(keep_snapshot(shared.clone(), opts.dir.clone(), shell_of(&opts.command), started));
+    let snapshots = tokio::spawn(keep_snapshot(shared.clone(), opts.dir.clone()));
     spawn_prefill(&shared, prefill_text, hook.is_some());
 
     let mut tick = tokio::time::interval(TICK);
@@ -446,6 +490,11 @@ async fn run_unix(
     // cannot race a write only because the runtime is current_thread and the task writes synchronously: no write is
     // in flight while this code runs.
     snapshots.abort();
+    // Nor is what the program says of itself then.
+    let state = shared.ps.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.state.clone());
+    let by = shared.end_by.get().cloned().flatten();
+    // For the same reason the timeline of a program that is stopped from here ends before that.
+    let closing = end.stop_signal().is_some().then(|| close_timeline(&shared, &end, &by));
     let code = match (&end, end.stop_signal()) {
         (End::Exited { code, .. }, _) => *code,
         (_, stop) => {
@@ -471,16 +520,32 @@ async fn run_unix(
         }
         std::future::pending::<i32>().await
     };
-    let end = settle(end, late).await;
-    finish_snapshot(&end, &opts.dir, &shared.meta.key);
+    let end = Arc::new(settle(end, late).await);
+    let cut_off = end.cut_off();
+    if cut_off {
+        let (end, sh, dir, by) = (end.clone(), shared.clone(), opts.dir.clone(), by.clone());
+        on_disk(move || finish_record(&end, &sh, &dir, by, state)).await;
+    } else {
+        finish_record(&end, &shared, &opts.dir, by.clone(), state);
+    }
     // The last screen is in before anyone is told it was the last; each viewer sends it before saying so.
     let _ = tokio::time::timeout(DRAIN_WAIT, drained).await;
+    // One that exited by itself may have said how it stopped just before that.
+    let closing = closing.unwrap_or_else(|| close_timeline(&shared, &end, &by));
     shared.ended.send_replace(true);
     let until = Instant::now() + VIEWERS_WAIT;
     while shared.viewers.load(Ordering::Relaxed) > 0 && Instant::now() < until {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     drop(bound);
+    // Only now: it takes a while, and until the endpoint is gone the terminal counts as one that is open.
+    let synced = async {
+        if !cut_off {
+            let (dir, key) = (opts.dir.clone(), shared.meta.key.clone());
+            on_disk(move || saved::sync(&dir, &key)).await;
+        }
+    };
+    tokio::join!(closing, synced);
     drop(con);
     // Last: the marker tells `serve` the window is left empty and can be closed.
     if opts.ticket.is_some() && console::is_stdout_terminal() {
@@ -504,7 +569,6 @@ async fn run_win(
     rows: u16,
     hook: Option<super::shell::Launch>,
     prefill_text: Option<String>,
-    started: u64,
     start_dir: Option<PathBuf>,
     input_rx: mpsc::UnboundedReceiver<Vec<u8>>,
 ) -> anyhow::Result<i32> {
@@ -568,7 +632,7 @@ async fn run_win(
         let _ = exit_tx.send(waiter.wait());
     });
 
-    let snapshots = tokio::spawn(keep_snapshot(shared.clone(), opts.dir.clone(), shell_of(&opts.command), started));
+    let snapshots = tokio::spawn(keep_snapshot(shared.clone(), opts.dir.clone()));
     spawn_prefill(&shared, prefill_text, hook.is_some());
 
     let mut tick = tokio::time::interval(TICK);
@@ -626,7 +690,7 @@ async fn run_win(
             128 + *sig
         }
     };
-    finish_snapshot(&end, &opts.dir, &shared.meta.key);
+    finish_record(&end, &shared, &opts.dir, None, None);
     let _ = tokio::time::timeout(DRAIN_WAIT, drained).await;
     shared.ended.send_replace(true);
     let until = Instant::now() + VIEWERS_WAIT;
@@ -680,7 +744,15 @@ fn term_program() -> Option<String> {
 
 /// Reads the foreground group into `shared.fg`; on a change bumps `shared.fg_rev`.
 fn probe_fg(shared: &Shared, pgrp: Option<i32>, child_pid: u32) {
-    let changed = shared.fg.lock().unwrap_or_else(|e| e.into_inner()).update(pgrp, child_pid);
+    let mut fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(unix)]
+    let was = fg.prog.clone();
+    let changed = fg.update(pgrp, child_pid);
+    #[cfg(unix)]
+    if let Some(tap) = shared.tap.get().filter(|_| fg.prog != was) {
+        tap.prog(fg.prog.as_deref());
+    }
+    drop(fg);
     if changed {
         shared.fg_rev.send_modify(|v| *v += 1);
         shared.touch();
@@ -853,6 +925,20 @@ impl End {
             End::Signal(s) => Some(*s),
         }
     }
+
+    /// Whether neither the user nor the program ended it: the terminal is to be restored.
+    fn cut_off(&self) -> bool {
+        matches!(self, End::Exited { signaled: true, .. } | End::Signal(_))
+    }
+
+    /// How a record names it, and whose command it was: `by`, when it was one.
+    fn told(&self, by: Option<By>) -> (&'static str, Option<By>) {
+        match self {
+            End::Exited { signaled: false, .. } => ("exited", None),
+            End::Ended => ("ended", by),
+            End::Exited { signaled: true, .. } | End::Signal(_) => ("signal", None),
+        }
+    }
 }
 
 /// The ending for the program's exit status.
@@ -875,13 +961,59 @@ async fn settle(end: End, late: impl std::future::Future<Output = i32>) -> End {
     }
 }
 
-/// The snapshot after a run ended: gone when the user ended the terminal (the program exited by itself, or `end`),
-/// kept for a signal from outside (a closed window, a logout or shutdown, an upgrade, a program killed by a signal),
-/// so the terminal can be restored.
-fn finish_snapshot(end: &End, dir: &Path, key: &str) {
-    match end {
-        End::Exited { signaled: false, .. } | End::Ended => saved::remove(dir, key),
-        End::Exited { signaled: true, .. } | End::Signal(_) => {}
+/// Does `f`, which waits for the disk, on another thread: who asks for the status meanwhile gets an answer. After
+/// `DISK_WAIT` the end of run goes on without it.
+#[cfg(unix)]
+async fn on_disk(f: impl FnOnce() + Send + 'static) {
+    let _ = tokio::time::timeout(DISK_WAIT, tokio::task::spawn_blocking(f)).await;
+}
+
+/// Ends the timeline. It is told with the call; the future waits for the disk, up to `DISK_WAIT`, and is for when the endpoint is gone.
+#[cfg(unix)]
+fn close_timeline(shared: &Shared, end: &End, by: &Option<By>) -> impl std::future::Future<Output = ()> {
+    let (how, by) = end.told(by.clone());
+    let closing = shared.tap.get().map(|t| t.close(hist::Line::End { at: now(), how: how.into(), by }, DISK_WAIT));
+    async {
+        if let Some(c) = closing {
+            c.await;
+        }
+    }
+}
+
+/// The snapshot after a run ended: the last one written, with how it ended, the program's `state` before, and for an `end`
+/// whose command it was. After a signal from outside (a closed window, a logout or shutdown, an upgrade, a program killed by
+/// a signal) the terminal is offered to be restored; one the user ended (the program exited by itself, or `end`) is not.
+fn finish_record(end: &End, shared: &Shared, dir: &Path, by: Option<By>, state: Option<String>) {
+    let (how, by) = end.told(by);
+    // No history is kept there yet: a snapshot that is left is one to restore.
+    if cfg!(windows) {
+        if !end.cut_off() {
+            drop_record(shared, dir);
+        }
+        return;
+    }
+    let (meta, at) = (&shared.meta, now());
+    let mut s = saved::read(dir, &meta.key).unwrap_or_else(|| snapshot_of(shared, &meta.shell, meta.started, at));
+    (s.name, s.base) = meta.names();
+    s.named = meta.named.load(Ordering::Relaxed);
+    s.first = shared.first.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    s.saved = at;
+    s.end = Some(saved::End { how: how.into(), at, state, by });
+    s.cleared = false;
+    // One to restore is on the disk before it takes the place of the last one, which is: a power cut may come right after.
+    let write = if end.cut_off() { saved::write } else { saved::write_unsynced };
+    if write(dir, &s).is_err() && !end.cut_off() {
+        // The one without its end would be offered to the user who ended it.
+        saved::remove(dir, &meta.key);
+    }
+}
+
+/// Deletes the snapshot, and the timeline the terminal took its key with if it is empty.
+fn drop_record(shared: &Shared, dir: &Path) {
+    let key = &shared.meta.key;
+    saved::remove(dir, key);
+    if shared.meta.timeline && std::fs::metadata(hist::path(dir, key)).is_ok_and(|m| m.len() == 0) {
+        let _ = hist::remove(dir, key);
     }
 }
 
@@ -895,11 +1027,11 @@ fn shell_of(command: &[String]) -> String {
 
 /// Keeps `saved/<key>.json` up to date: written at start, then each time things settle after a change, when the
 /// snapshot (its time aside) is not the one written last. Ends when aborted.
-async fn keep_snapshot(shared: Arc<Shared>, dir: PathBuf, shell: String, started: u64) {
+async fn keep_snapshot(shared: Arc<Shared>, dir: PathBuf) {
     let mut changes = shared.dirty.subscribe();
     let mut last: Option<Snapshot> = None;
     loop {
-        let s = snapshot_of(&shared, &shell, started, now());
+        let s = snapshot_of(&shared, &shared.meta.shell, shared.meta.started, now());
         if last.as_ref().map(|l| Snapshot { saved: s.saved, ..l.clone() }).as_ref() != Some(&s) {
             // Written here, not on a blocking thread: once aborted, no write is left half done.
             if saved::write(&dir, &s).is_ok() {
@@ -976,6 +1108,9 @@ fn snapshot_with(
         by: shared.meta.by.clone(),
         base,
         resume: shared.resume(),
+        end: None,
+        first: shared.first.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        cleared: false,
     }
 }
 
@@ -1018,6 +1153,14 @@ fn tick_sync(shared: &Shared, tick: impl FnOnce(&mut Emu)) {
 /// A resize a viewer asked for, while the program's output is quiet. Never waits for the window: the output pump
 /// may be in a slow write to it, and this runs on the main loop; the next tick tries again.
 fn resize_window<W: Write>(window: &Mutex<Window<W>>, shared: &Shared) {
+    if ignores_resize(shared) {
+        let handed = shared.fit.lock().unwrap_or_else(|e| e.into_inner()).hand_to_actor();
+        if handed {
+            // Wakes the viewers: the actor's sends the size on to its service.
+            shared.rev.send_modify(|r| *r += 1);
+        }
+        return;
+    }
     // Accepted risk: the ~12-byte write below can still block if the host terminal stops reading; rare, so not
     // worth a thread of its own.
     let mut w = match window.try_lock() {
@@ -1027,6 +1170,12 @@ fn resize_window<W: Write>(window: &Mutex<Window<W>>, shared: &Shared) {
     };
     // A window that is gone fails quietly, as its output does.
     let _ = w.resize_if_idle(&shared.fit);
+}
+
+/// Whether the window ignores `ESC[8;r;ct`: Ghostty on macOS does, so its size goes to the console's service, which
+/// resizes it through accessibility.
+fn ignores_resize(shared: &Shared) -> bool {
+    cfg!(target_os = "macos") && shared.term_program.as_deref() == Some("ghostty")
 }
 
 /// Writes the window's title if it is due. Never waits for the window, like `resize_window`.
@@ -1076,6 +1225,8 @@ pub(super) fn pump_output<W: Write>(
         let mut tracker = shared.tracker.lock().unwrap_or_else(|e| e.into_inner());
         let on = tracker.is_some();
         let at = now();
+        #[cfg(unix)]
+        let seq = ps.as_ref().map(|p| p.seq);
         let fed = track(&mut tracker, |t| t.feed(&b[..n], at));
         match (&fed, tracker.as_ref()) {
             (Some(fed), Some(t)) if fed.changed || fed.turned => shared.put_ps(&mut ps, t.ps().cloned(), t.shell_last()),
@@ -1098,6 +1249,10 @@ pub(super) fn pump_output<W: Write>(
                 Err(_) => titles = None,
             }
         }
+        // The timeline has the new status already. The runs in this chunk are told once the emulator has it as well: the screen of
+        // the status would be taken without it. Each with whether the program reported after it.
+        #[cfg(unix)]
+        let (turned, mut runs) = (ps.as_ref().map(|p| p.seq) != seq, Vec::new());
         // 7502 reports and prompts keep the shell state. The bytes still go to the window below. A panic there only
         // ends the shell state.
         if let Some(sc) = shell_scan.as_mut() {
@@ -1109,6 +1264,14 @@ pub(super) fn pump_output<W: Write>(
                             super::shell::Report::State { cwd, .. } => cwd.clone(),
                             _ => None,
                         };
+                        #[cfg(unix)]
+                        if let (Some(tap), super::shell::Report::Run(c)) = (shared.tap.get(), &r) {
+                            if turned {
+                                runs.push((c.clone(), false));
+                            } else {
+                                tap.cmd(c);
+                            }
+                        }
                         shared.shell.lock().unwrap_or_else(|e| e.into_inner()).apply(r);
                         #[cfg(windows)]
                         if let Some(d) = new_cwd {
@@ -1122,6 +1285,8 @@ pub(super) fn pump_output<W: Write>(
                         }
                         shared.touch();
                     }
+                    #[cfg(unix)]
+                    super::ps::Event::Report(_) => runs.iter_mut().for_each(|(_, before)| *before = true),
                     #[cfg(windows)]
                     super::ps::Event::Cwd(d) if !d.is_empty() => {
                         let hooked = shared.shell.lock().unwrap_or_else(|e| e.into_inner()).hooked;
@@ -1166,7 +1331,9 @@ pub(super) fn pump_output<W: Write>(
         {
             let mut w = window.lock().unwrap_or_else(|e| e.into_inner());
             let _ = w.output(&b[..n]);
-            let _ = w.resize_if_idle(&shared.fit);
+            if !ignores_resize(shared) {
+                let _ = w.resize_if_idle(&shared.fit);
+            }
             // A new title from the program shows at once, not at the next tick, with the program in front now.
             if w.title_fresh() {
                 fresh_fg(shared);
@@ -1176,10 +1343,14 @@ pub(super) fn pump_output<W: Write>(
             // Under the window's lock, so bytes of our own (`clear_leftovers`) reach both in the same order.
             guarded(shared, None, |emu| feed(emu, &b[..n]));
         }
-        let reads = shared.ps.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|p| p.reads_screen());
-        if reads {
+        #[cfg(unix)]
+        if let Some(tap) = shared.tap.get() {
+            runs.iter().for_each(|(c, before)| if *before { tap.cmd_before(c) } else { tap.cmd(c) });
+        }
+        let reads = shared.ps.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|p| p.reads_screen()).and_then(|p| p.app.clone());
+        if let Some(app) = reads {
             // The screen first, with neither lock held. If the main loop dropped the question since, `saw` takes nothing.
-            let seen = shared.asks();
+            let seen = shared.asks(Some(&app));
             if seen.is_some() || shared.on_screen(|s| super::ask::unread(&s.lines)) == Some(true) {
                 let mut ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
                 let mut tracker = shared.tracker.lock().unwrap_or_else(|e| e.into_inner());
@@ -1222,12 +1393,16 @@ fn retrack(shared: &Shared, ps: &mut Option<Ps>, tracker: &mut Option<Tracker>, 
 
 /// Runs `f` on the emulator; None when it panicked, and the emulator is then a fresh one (in the next history
 /// generation) of size `fresh`, or else of the size it had. No escape sequence may end run (the main loop ticks and resizes it) or stop its output
-/// (`pump_output` is the only thread draining the pty).
+/// (`pump_output` is the only thread draining the pty). All that changes the emulator goes through here, so here it is
+/// noted whether it shows a question for a secret.
 fn guarded<T>(shared: &Shared, fresh: Option<(u16, u16)>, f: impl FnOnce(&mut Emu) -> T) -> Option<T> {
     let mut emu = shared.emu.lock().unwrap_or_else(|e| e.into_inner());
     let (cols, rows) = fresh.unwrap_or_else(|| emu.size());
-    match std::panic::catch_unwind(AssertUnwindSafe(|| f(&mut emu))) {
-        Ok(v) => Some(v),
+    match std::panic::catch_unwind(AssertUnwindSafe(|| (f(&mut emu), emu.asks()))) {
+        Ok((v, asks)) => {
+            shared.secret_asked.store(asks, Ordering::Relaxed);
+            Some(v)
+        }
         Err(_) => {
             // The window is raw: the line ends with its own carriage return. A window that is gone fails quietly.
             let line = b"rapp-term: the emulator failed on the program's output; viewers start from a blank screen\r\n";
@@ -1247,11 +1422,15 @@ fn pump_keyboard(input: mpsc::UnboundedSender<Vec<u8>>, shared: &Shared) {
         match stdin.read(&mut b) {
             Ok(0) => return,
             Ok(n) => {
-                let _line = shared.fill_line(&b[..n]);
+                let typed = !super::reports::only_reports(&b[..n]);
+                let line = shared.fill_line(&b[..n]);
+                if typed {
+                    shared.hear(&line, Heard::Keys);
+                }
                 if input.send(b[..n].to_vec()).is_err() {
                     return;
                 }
-                if !super::reports::only_reports(&b[..n]) {
+                if typed {
                     shared.note_input();
                 }
             }
@@ -1342,6 +1521,7 @@ async fn client(s: local::Stream, shared: Arc<Shared>, token: Arc<str>) {
             // The answer goes first; only then does the run begin to end.
             let _ = w.write_all(b"{\"ok\":true}\n").await;
             let _ = w.flush().await;
+            let _ = shared.end_by.set(head.by);
             shared.end.notify_one();
         }
         _ => {
@@ -1415,6 +1595,54 @@ mod tests {
         assert_eq!(t.elapsed(), Duration::ZERO);
     }
 
+    /// Statuses of live terminals with these keys.
+    fn live(keys: &[&str]) -> Vec<local::Status> {
+        let one = |k: &&str| serde_json::json!({"v": 2, "name": "n", "command": "", "cols": 80, "rows": 24, "activity": 0, "viewers": 0, "pid": 9, "key": k});
+        keys.iter().map(|k| serde_json::from_value(one(k)).unwrap()).collect()
+    }
+
+    fn save(dir: &Path, key: &str) {
+        saved::write(dir, &Snapshot { key: key.into(), ..Default::default() }).unwrap();
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_claimed_is_still_nobody_elses() {
+        const NOW: u64 = 1_796_734_500;
+        let d = tempfile::tempdir().unwrap();
+        // No directory can be made there.
+        std::fs::write(d.path().join("hist"), "").unwrap();
+        assert_eq!(new_key(d.path(), &[], NOW), ("1796734500T00".into(), false));
+        let live = live(&["1796734500T00"]);
+        assert_eq!(new_key(d.path(), &live, NOW), ("1796734500T01".into(), false));
+        save(d.path(), "1796734500T01");
+        assert_eq!(new_key(d.path(), &live, NOW), ("1796734500T02".into(), false));
+    }
+
+    /// The directory can be read and not made private: it is a link. A key claimed while that still worked has its timeline.
+    #[cfg(unix)]
+    #[test]
+    fn nor_does_it_have_anothers_timeline() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink("elsewhere", d.path().join("hist")).unwrap();
+        std::fs::write(hist::path(d.path(), "1796734500T00"), "").unwrap();
+        assert_eq!(new_key(d.path(), &[], 1_796_734_500), ("1796734500T01".into(), false));
+    }
+
+    #[test]
+    fn a_claim_leaves_out_keys_given_without_one() {
+        const NOW: u64 = 1_796_734_500;
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("hist"), "").unwrap();
+        assert_eq!(new_key(d.path(), &[], NOW), ("1796734500T00".into(), false));
+        save(d.path(), "1796734500T01");
+        // It can be written again, in the same second: one of the two is live, the other can be restored.
+        std::fs::remove_file(d.path().join("hist")).unwrap();
+        let live = live(&["1796734500T00"]);
+        assert_eq!(new_key(d.path(), &live, NOW), ("1796734500T02".into(), true));
+        assert_eq!(new_key(d.path(), &live, NOW), ("1796734500T03".into(), true));
+    }
+
     /// Hands out one chunk per read.
     struct Chunks(VecDeque<&'static [u8]>);
 
@@ -1426,22 +1654,93 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
-    fn ended_and_exited_remove_the_snapshot_signals_keep_it() {
-        let key = "0123456789abcdef";
+    fn the_snapshot_stays_and_says_how_it_ended() {
+        let by = By { dev: "d1".into(), term: "term:pty:ab".into(), name: "boss".into() };
         let cases = [
-            (End::Exited { code: 0, signaled: false }, false),
-            (End::Exited { code: 3, signaled: false }, false),
-            (End::Exited { code: 1, signaled: true }, true),
-            (End::Ended, false),
-            (End::Signal(SIGHUP), true),
-            (End::Signal(SIGTERM), true),
+            (End::Exited { code: 0, signaled: false }, "exited", None),
+            (End::Exited { code: 3, signaled: false }, "exited", None),
+            (End::Exited { code: 1, signaled: true }, "signal", None),
+            (End::Ended, "ended", Some(by.clone())),
+            (End::Signal(SIGHUP), "signal", None),
+            (End::Signal(SIGTERM), "signal", None),
         ];
-        for (end, kept) in cases {
+        for (end, how, whose) in cases {
             let d = tempfile::tempdir().unwrap();
-            saved::write(d.path(), &Snapshot { v: 1, key: key.into(), ..Default::default() }).unwrap();
-            finish_snapshot(&end, d.path(), key);
-            assert_eq!(saved::path(d.path(), key).exists(), kept, "{end:?}");
+            let sh = shared(30, 4);
+            // Cleared before it was restored, and never written since.
+            let last = Snapshot { cwd: Some("/w".into()), cmd: Some("vim x".into()), cleared: true, ..snapshot_with(&sh, "/bin/zsh", 10, 20, no_info) };
+            saved::write(d.path(), &last).unwrap();
+            // Since the last write.
+            sh.meta.rename("mine".into());
+            *sh.first.lock().unwrap() = Some("why".into());
+            let before = now();
+            let synced = saved::SYNCED.get();
+            finish_record(&end, &sh, d.path(), Some(by.clone()), Some("done".into()));
+            // One to restore must outlast a power cut that comes right after.
+            assert_eq!(saved::SYNCED.get() - synced, usize::from(how == "signal"), "{end:?}");
+            let got = saved::read(d.path(), &last.key).unwrap();
+            let at = got.end.as_ref().unwrap().at;
+            assert!((before..=now()).contains(&at), "{at}");
+            let ended = saved::End { how: how.into(), at, state: Some("done".into()), by: whose };
+            assert_eq!(got, Snapshot { name: "mine".into(), named: true, first: Some("why".into()), cleared: false, saved: at, end: Some(ended), ..last });
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_with_no_snapshot_to_read_gets_one_at_its_end() {
+        for bad in [None, Some("{")] {
+            let d = tempfile::tempdir().unwrap();
+            let sh = shared(30, 4);
+            if let Some(text) = bad {
+                std::fs::create_dir(d.path().join("saved")).unwrap();
+                std::fs::write(saved::path(d.path(), &sh.meta.key), text).unwrap();
+            }
+            finish_record(&End::Ended, &sh, d.path(), None, None);
+            let s = saved::read(d.path(), &sh.meta.key).unwrap();
+            assert_eq!((s.name.as_str(), s.shell.as_str(), s.started), ("t", "/bin/zsh", 10));
+            assert_eq!(s.end.map(|e| e.how).as_deref(), Some("ended"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stuck_disk_holds_up_no_end() {
+        let t = Instant::now();
+        on_disk(|| std::thread::sleep(Duration::from_secs(2))).await;
+        assert!(t.elapsed() < Duration::from_millis(1500), "{:?}", t.elapsed());
+    }
+
+    /// Without its end it would be offered to the user who ended it.
+    #[cfg(unix)]
+    #[test]
+    fn an_end_that_cannot_be_written_takes_the_snapshot_along_but_for_a_signal() {
+        for (end, stays) in [(End::Ended, false), (End::Exited { code: 0, signaled: false }, false), (End::Signal(SIGTERM), true)] {
+            let d = tempfile::tempdir().unwrap();
+            let sh = shared(30, 4);
+            save(d.path(), &sh.meta.key);
+            // Where the next write begins.
+            std::fs::create_dir(d.path().join(format!("saved/.{}.{}.tmp", sh.meta.key, std::process::id()))).unwrap();
+            finish_record(&end, &sh, d.path(), None, None);
+            assert_eq!(saved::read(d.path(), &sh.meta.key).map(|s| s.end), stays.then_some(None), "{end:?}");
+        }
+    }
+
+    /// As Windows does, which keeps no history yet.
+    #[test]
+    fn a_record_that_is_not_kept_goes_with_its_empty_timeline() {
+        for (timeline, text, left) in [(true, "", false), (true, "{}\n", true), (false, "", true)] {
+            let d = tempfile::tempdir().unwrap();
+            let mut sh = shared(30, 4);
+            sh.meta.timeline = timeline;
+            save(d.path(), &sh.meta.key);
+            let lines = hist::path(d.path(), &sh.meta.key);
+            std::fs::create_dir(d.path().join("hist")).unwrap();
+            std::fs::write(&lines, text).unwrap();
+            drop_record(&sh, d.path());
+            assert_eq!((saved::path(d.path(), &sh.meta.key).exists(), lines.exists()), (false, left), "{timeline} {text:?}");
         }
     }
 
@@ -1632,7 +1931,7 @@ mod tests {
             emu: Mutex::new(Emu::new(cols, rows)),
             rev: watch::channel(0).0,
             input,
-            meta: Meta { key: "0123456789abcdef".into(), name: Mutex::new("t".into()), base: Mutex::default(), command: "sh".into(), pid: 1, ticket: None, named: AtomicBool::new(false), by: None },
+            meta: Meta { key: "0123456789abcdef".into(), timeline: false, name: Mutex::new("t".into()), base: Mutex::default(), command: "sh".into(), shell: "/bin/zsh".into(), started: 10, pid: 1, ticket: None, named: AtomicBool::new(false), by: None },
             viewers: AtomicU32::new(0),
             ended: watch::channel(false).0,
             activity: AtomicU64::new(0),
@@ -1656,8 +1955,13 @@ mod tests {
             term_program: None,
             #[cfg(unix)]
             pty: std::sync::OnceLock::new(),
+            first: Mutex::default(),
             end: tokio::sync::Notify::new(),
+            end_by: Default::default(),
             prompted: tokio::sync::Notify::new(),
+            secret_asked: AtomicBool::new(false),
+            #[cfg(unix)]
+            tap: std::sync::OnceLock::new(),
         };
         (sh, rx)
     }

@@ -1,6 +1,8 @@
 pub mod by;
 pub mod config;
+pub mod gate;
 pub mod id;
+pub mod key;
 pub mod keys;
 pub mod list;
 pub mod paths;

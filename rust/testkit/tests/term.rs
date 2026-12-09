@@ -268,15 +268,19 @@ async fn restore_and_forget_terms_reach_the_worker() {
     assert!(!service_log_text(a.home.path()).contains("-secret"));
 }
 
-/// `saved` is serve's local request (it returns cmd and cwd): no peer reaches it.
+/// These are serve's local requests (they return cmd, cwd and history, or delete it): no peer reaches them.
 #[tokio::test]
-async fn a_peer_cannot_ask_for_saved() {
+async fn a_peer_cannot_ask_for_saved_or_history() {
     let a = service().await;
     let (_ep, conn) = b(&a).await;
-    let r = req(&conn, json!({"op":"saved"})).await;
-    assert_eq!(r["ok"], false, "{r}");
-    assert!(r["error"].as_str().unwrap().contains("unknown op"), "{r}");
-    assert!(!term_log(a.bins.path()).unwrap_or_default().contains("saved"));
+    for op in ["saved", "hist", "show", "delete"] {
+        for op in [op.to_string(), format!("term_{op}")] {
+            let r = req(&conn, json!({"op":op,"term":"w","keys":["1796734500T00"]})).await;
+            assert_eq!(r["ok"], false, "{r}");
+            assert!(r["error"].as_str().unwrap().contains("unknown op"), "{r}");
+        }
+        assert!(!term_log(a.bins.path()).unwrap_or_default().contains(op), "{op}");
+    }
 }
 
 /// Opens `term` and passes the worker token through: the stream is then the worker's view (`hello` first).
@@ -404,7 +408,7 @@ async fn turning_terminals_off_ends_terminal_sessions_only() {
     }
     #[cfg(windows)]
     assert_eq!(rapp_net::private::acl(&path).unwrap(), rapp_net::private::private_acl().unwrap());
-    assert_eq!(ipc.call(json!({"cmd":"term"})).await, json!({"ok":true,"allow":false}));
+    assert_eq!(ipc.call(json!({"cmd":"term"})).await, json!({"ok":true,"allow":false,"history":true}));
 
     assert_eq!(ipc.call(json!({"cmd":"set_term","allow":true})).await, json!({"ok":true}));
     assert_eq!(req(&conn, json!({"op":"list_terms"})).await["ok"], true);
@@ -466,7 +470,7 @@ async fn ipc_set_term_ignores_a_tmux_path() {
     let a = service().await;
     let mut ipc = Ipc::open(&a.svc, a.home.path()).await;
     assert_eq!(ipc.call(json!({"cmd":"set_term","tmux":"/opt/homebrew/bin/tmux"})).await, json!({"ok":true}));
-    assert_eq!(ipc.call(json!({"cmd":"term"})).await, json!({"ok":true,"allow":true}));
+    assert_eq!(ipc.call(json!({"cmd":"term"})).await, json!({"ok":true,"allow":true,"history":true}));
 }
 
 /// The local CLI's three IPC commands: keys pass through exactly, forget sends none (= all), and a worker error
@@ -508,10 +512,10 @@ async fn ipc_term_restore_error_keeps_ids() {
 async fn ipc_term_commands_with_terminals_off() {
     let a = service().await;
     std::fs::write(a.home.path().join("term.json"), r#"{"allow":false}"#).unwrap();
-    for cmd in [json!({"cmd":"term_saved"}), json!({"cmd":"term_restore","keys":["k"]}), json!({"cmd":"term_forget"})] {
+    for cmd in [json!({"cmd":"term_saved"}), json!({"cmd":"term_restore","keys":["k"]}), json!({"cmd":"term_forget"}), json!({"cmd":"term_delete","keys":["k"]})] {
         assert_eq!(ipc_once(&a.svc, a.home.path(), cmd.clone()).await, json!({"ok":false,"error":OFF}), "{cmd}");
     }
-    assert!(term_log(a.bins.path()).is_none_or(|l| !l.contains("restore") && !l.contains("forget")));
+    assert!(term_log(a.bins.path()).is_none_or(|l| !l.contains("restore") && !l.contains("forget") && !l.contains("delete")));
 }
 
 #[tokio::test]

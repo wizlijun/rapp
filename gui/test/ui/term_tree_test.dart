@@ -41,6 +41,18 @@ void main() {
       expect(nest(['k<a', 'a<b', 'b<a']), ['a:0', 'k:1', 'b:1']);
     });
 
+    test('two devices can have the same key: a child goes to the parent on its own', () {
+      const boss = 'term:pty:1796734500T00', kid = 'term:pty:1796734501T00', old = 'term:pty:00000000000000aa';
+      final by = {
+        'a/$kid': const TermBy('a', boss, 'n'),
+        'b/$kid': const TermBy('b', boss, 'n'),
+        'b/$old': const TermBy('b', kid, 'n'),
+      };
+      final out = nestTerms(['b/$old', 'b/$kid', 'a/$kid', 'a/$boss', 'b/$boss'], keyOf: (x) => x, byOf: (x) => by[x]);
+      expect([for (final (:item, :depth) in out) '$item:$depth'],
+          ['a/$boss:0', 'a/$kid:1', 'b/$boss:0', 'b/$kid:1', 'b/$old:2']);
+    });
+
     test('a parent that is not in the list: nothing moves', () {
       expect(nest(['x', 'kid<gone', 'y']), ['x:0', 'kid:0', 'y:0']);
     });

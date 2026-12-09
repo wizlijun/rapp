@@ -61,6 +61,10 @@ struct Args {
     by: Option<String>,
     /// Hidden: the program `serve` runs to open a window instead of WT/conhost, for tests.
     launch_with: Option<String>,
+    /// For tests of other things: the gates (exec-permission spec §4.4–§4.6) off.
+    no_gates: bool,
+    /// For tests of the gates: the data root, for `local/trust.json` and `local/audit/`.
+    data_root: Option<String>,
     /// Arguments that are not options.
     pos: Vec<String>,
     /// Everything after `--`.
@@ -92,6 +96,10 @@ fn parse_args(allowed: &[&str], argv: &[String]) -> Res<Args> {
             a.json = true;
             continue;
         }
+        if opt == "no-gates" {
+            a.no_gates = true;
+            continue;
+        }
         let slot = match opt {
             "name" => &mut a.name,
             "token-env" => &mut a.token_env,
@@ -104,6 +112,7 @@ fn parse_args(allowed: &[&str], argv: &[String]) -> Res<Args> {
             "restore" => &mut a.restore,
             "by" => &mut a.by,
             "launch-with" => &mut a.launch_with,
+            "data-root" => &mut a.data_root,
             _ => return Err(usage("unknown option")),
         };
         let Some(v) = it.next() else {
@@ -207,6 +216,11 @@ async fn serve(a: &Args) -> Res<()> {
     let port = listener.local_addr().map_err(|_| runtime("could not listen"))?.port();
     let opts =
         ServeOpts { launch_with: a.launch_with.as_ref().map(PathBuf::from), ..ServeOpts::new(PathBuf::from(config)) };
+    let opts = ServeOpts {
+        gates: !a.no_gates,
+        data_root: a.data_root.as_ref().map(PathBuf::from).or_else(|| opts.data_root.clone()),
+        ..opts
+    };
     event(a.json, &serde_json::json!({ "event": "listening", "port": port }));
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let json = a.json;
@@ -233,7 +247,7 @@ fn dispatch(argv: &[String]) -> Res<i32> {
     let allowed: &[&str] = match sub.as_str() {
         "version" => &["json"],
         "run" => RUN_ALLOWED,
-        "serve" => &["json", "token-env", "config", "bind", "port", "launch-with"],
+        "serve" => &["json", "token-env", "config", "bind", "port", "launch-with", "no-gates", "data-root"],
         "help" | "--help" | "-h" => {
             println!("{USAGE}");
             return Ok(0);

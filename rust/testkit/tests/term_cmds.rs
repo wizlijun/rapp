@@ -216,13 +216,34 @@ async fn the_trace_has_three_lines_and_no_words() {
     let of_w = |op: &str| line(op, me.clone(), &w);
     assert_eq!(lines, [line("open", Value::Null, &a), of_w("open"), of_w("answer"), of_w("answer"), of_w("end")]);
 
-    // While it lives, a terminal's snapshot (to restore it after a reboot) has its last command, whoever typed it.
+    // A terminal's snapshot has its last command, whoever typed it, and stays when it ends, with whose command that was.
     let saved = r.home().join("term/saved").join(format!("{}.json", w.strip_prefix("term:pty:").unwrap()));
     let end = Instant::now() + LONG;
-    while saved.exists() {
-        assert!(Instant::now() < end, "the snapshot of an ended terminal stays");
+    let ended = loop {
+        let s: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
+        if s.get("end").is_some() {
+            break s["end"].clone();
+        }
+        assert!(Instant::now() < end, "it never says how the terminal ended: {s}");
         tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    };
+    assert_eq!((&ended["how"], &ended["by"]), (&json!("ended"), &json!({"dev": ID, "term": a, "name": "a"})));
+    // So has its timeline, with what was sent to it and what it showed. `hist` and `show` tell it, and nothing else has any of it.
+    let key = w.strip_prefix("term:pty:").unwrap();
+    let timeline = r.home().join("term/hist").join(format!("{key}.jsonl"));
+    let hist = r.ok(Some(&a), &["hist"]).await;
+    let cells: Vec<&str> = hist.trim_end_matches('\n').split('\t').collect();
+    assert!(cells.len() == 6 && cells[0] == key && cells[2] == "ended" && hist.lines().count() == 1, "{hist}");
+    let shown = r.ok(Some(&a), &["show", &key.to_lowercase()]).await;
+    assert!(shown.contains(" in text zqanswer\n") && shown.contains("\n    zqshown 1\n"), "{shown}");
+    let shown: Value = serde_json::from_str(&r.ok(None, &["show", &a, "--json"]).await).unwrap();
+    assert_eq!((&shown["live"], &shown["term"]), (&json!(true), &json!(a)));
+    // No keys: they stay.
+    r.ok(None, &["restore", "--forget"]).await;
+    assert!(saved.exists() && timeline.exists());
+    assert_eq!(r.ok(None, &["restore", "--forget", &key.to_lowercase()]).await, "已删掉 1 份\n");
+    assert!(!saved.exists() && !timeline.exists());
+    assert_eq!(r.trace().len(), lines.len());
     r.svc.stop();
     let mut found = Vec::new();
     for dir in ["l", "devices"] {

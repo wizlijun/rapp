@@ -15,6 +15,7 @@ import '../files/from_list.dart' show FromSizeRow;
 import '../pages/cmds_page.dart';
 import '../pages/layout_page.dart';
 import '../pages/licenses_page.dart' show openLicensesPage;
+import '../pages/trust_page.dart' show localTrustSource, openTrustPage;
 import '../pages/phrases_page.dart';
 import '../store_build.dart';
 import 'ask_over_row.dart';
@@ -268,6 +269,10 @@ class _Footer extends StatelessWidget {
                 note: '存在数据目录的 inputs/ 里，会同步到你所有的设备'),
             toggle(const Key('needs-log'), '记下提醒和我的处理', state.prefs.needsLog, state.setNeedsLog,
                 note: '「需要你」里出现了什么、你怎么处理的，存在数据目录的 needs-log/ 里，只在这台设备上'),
+            // Of this computer's service, not of this app. On Windows no history is kept yet.
+            if (state.termHistory case final on? when defaultTargetPlatform != TargetPlatform.windows)
+              toggle(const Key('term-history'), '记录终端历史', on, state.setTermHistory,
+                  note: '这台电脑上的终端：你说过的话和程序每次停下的那一屏。只存在这台电脑上'),
             AskOverRow(state: state, style: small),
             FromSizeRow(state: state, style: small),
             // Only where there is a local input method to switch (not Windows/Android).
@@ -370,6 +375,19 @@ class _Footer extends StatelessWidget {
             ],
             LlmSettingsRow(state: state, style: small),
             if (settings != null) ...[const SizedBox(height: 8), settings!],
+            if (localTrustSource(state) case final trust?)
+              InkWell(
+                key: const Key('trust-settings'),
+                borderRadius: BorderRadius.circular(t.r),
+                onTap: () => openTrustPage(context, trust),
+                child: SizedBox(
+                  height: rowHeight,
+                  child: Row(children: [
+                    Expanded(child: Text('放行', style: small)),
+                    Icon(Icons.chevron_right, color: t.muted, size: 18),
+                  ]),
+                ),
+              ),
             InkWell(
               key: const Key('licenses-settings'),
               borderRadius: BorderRadius.circular(t.r),

@@ -1,7 +1,7 @@
 //! One viewer of a `rapp-term run`: speaks the session protocol over a local connection, from the emulator.
 
 use super::fit::Conn;
-use super::Shared;
+use super::{Heard, Shared};
 use crate::id::default_name;
 use crate::keys;
 use crate::proto::{self, In, Out, Pane};
@@ -56,6 +56,8 @@ where
         viewing: false,
         sender: Sender::new(PANE),
         pastes: PasteBuf::default(),
+        hidden: false,
+        asked: 0,
     };
     v.put(&Out::Hello { v: proto::PROTO, backend: "pty".into() }).await?;
     v.panes = vec![v.pane()];
@@ -96,6 +98,7 @@ where
                     return v.ended().await;
                 }
                 dirty = v.viewing;
+                v.hand_size().await?;
             }
             changed = ended.changed() => {
                 // The sender going away is the program being gone too.
@@ -128,6 +131,10 @@ struct Viewer<'a, W> {
     viewing: bool,
     sender: Sender,
     pastes: PasteBuf,
+    /// Some chunk of the paste still coming came while the program hid its input, or nothing was to be told.
+    hidden: bool,
+    /// The last window size handed to this viewer ([`super::fit::Fit::hand_to_actor`]), by its `seq`.
+    asked: u64,
 }
 
 impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
@@ -144,6 +151,18 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
             dead: false,
             win: "@0".into(),
             active: true,
+        }
+    }
+
+    /// A window size handed to this viewer, on to its service, once ([`Out::Window`]).
+    async fn hand_size(&mut self) -> std::io::Result<()> {
+        let asked = self.shared.fit.lock().unwrap_or_else(|e| e.into_inner()).asked_of(self.conn, self.asked);
+        match asked {
+            Some(a) => {
+                self.asked = a.seq;
+                self.put(&Out::Window { cols: a.cols, rows: a.rows }).await
+            }
+            None => Ok(()),
         }
     }
 
@@ -208,14 +227,16 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
         }
     }
 
-    /// Bytes for the pty; false when nobody reads them any more, which means the program is gone. Bytes that went
-    /// in are an operation, which may make this viewer's size the window's.
-    async fn input(&mut self, bytes: Vec<u8>) -> std::io::Result<bool> {
+    /// Bytes for the pty, and what they are; false when nobody reads them any more, which means the program is gone. Bytes
+    /// that went in are an operation, which may make this viewer's size the window's.
+    async fn input(&mut self, bytes: Vec<u8>, what: Heard<'_>) -> std::io::Result<bool> {
         if bytes.is_empty() {
             return Ok(true);
         }
         let sent = {
-            let _line = self.shared.fill_line(&bytes);
+            let mut line = self.shared.shell.lock().unwrap_or_else(|e| e.into_inner());
+            self.shared.hear(&line, what);
+            self.shared.typed(&mut line, &bytes);
             let sent = self.shared.input.send(bytes).is_ok();
             if sent {
                 self.shared.note_input();
@@ -238,6 +259,9 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
                 self.paste_failed(&pane, more, "no such pane").await?;
                 return Ok(false);
             }
+            // The last chunk is looked at when it is sent.
+            self.hidden |= more && !self.shared.may_tell();
+            let hidden = if more { false } else { std::mem::take(&mut self.hidden) };
             if let Some(why) = self.pastes.failure(&pane) {
                 self.paste_failed(&pane, more, why).await?;
                 return Ok(false);
@@ -257,7 +281,7 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
                     if enter {
                         b.push(b'\r');
                     }
-                    if !self.input(b).await? {
+                    if !self.input(b, if hidden { Heard::Hidden } else { Heard::Text(&t) }).await? {
                         return Ok(false);
                     }
                     Out::Pasted { ok: true, error: None }
@@ -310,10 +334,10 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
                         }
                     }
                 }
-                self.input(bytes).await?;
+                self.input(bytes, Heard::Keys).await?;
             }
             In::Type { text, .. } => {
-                self.input(text.into_bytes()).await?;
+                self.input(text.into_bytes(), Heard::Keys).await?;
             }
             In::Text { .. } => {}
             In::Wheel { x, y, lines, .. } => {
@@ -356,7 +380,7 @@ mod tests {
             emu: Mutex::new(Emu::new(cols, rows)),
             rev: watch::channel(0).0,
             input,
-            meta: Meta { key: "0123456789abcdef".into(), name: Mutex::new("claude".into()), base: Mutex::default(), command: "/usr/bin/claude -c".into(), pid: 7, ticket: None, named: std::sync::atomic::AtomicBool::new(false), by: None },
+            meta: Meta { key: "0123456789abcdef".into(), timeline: false, name: Mutex::new("claude".into()), base: Mutex::default(), command: "/usr/bin/claude -c".into(), shell: "/bin/zsh".into(), started: 10, pid: 7, ticket: None, named: std::sync::atomic::AtomicBool::new(false), by: None },
             viewers: AtomicU32::new(0),
             ended: watch::channel(false).0,
             activity: AtomicU64::new(0),
@@ -380,8 +404,13 @@ mod tests {
             term_program: None,
             #[cfg(unix)]
             pty: std::sync::OnceLock::new(),
+            first: Mutex::default(),
             end: tokio::sync::Notify::new(),
+            end_by: Default::default(),
             prompted: tokio::sync::Notify::new(),
+            secret_asked: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(unix)]
+            tap: std::sync::OnceLock::new(),
         };
         (Arc::new(sh), rx)
     }
@@ -458,6 +487,28 @@ mod tests {
         assert_eq!(c.next().await["error"], "unknown key: NoSuchKey");
         c.send(json!({"t":"type","pane":"%0","text":"é"})).await;
         assert_eq!(input.recv().await.unwrap(), "é".as_bytes());
+    }
+
+    #[tokio::test]
+    async fn a_size_handed_to_the_actor_goes_out_to_its_viewer_alone() {
+        let (sh, _input) = shared(20, 5);
+        let mut a = viewer(&sh);
+        a.next().await;
+        a.next().await;
+        a.send(json!({"t":"view","pane":"%0","cols":100,"rows":30,"fit":true})).await;
+        a.next().await;
+        let mut b = viewer(&sh);
+        b.open().await;
+        settle().await;
+        assert!(sh.fit.lock().unwrap().hand_to_actor());
+        sh.rev.send_modify(|r| *r += 1);
+        assert_eq!(a.next().await, json!({"t":"window","cols":100,"rows":30}));
+        sh.rev.send_modify(|r| *r += 1);
+        for c in [&mut a, &mut b] {
+            let mut s = String::new();
+            let got = tokio::time::timeout(Duration::from_millis(300), c.r.read_line(&mut s)).await;
+            assert!(got.is_err() || !s.contains(r#""t":"window""#), "once, and to the actor alone: {s}");
+        }
     }
 
     #[tokio::test]

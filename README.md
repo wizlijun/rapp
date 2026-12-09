@@ -51,6 +51,14 @@ Upgrades preserve the data directory and saved hosts. The legacy relay configura
 - Run only programs you trust: rApp trusts every program under your user account, and any of them can change the command that is filled in
 - Set `"programResume": false` in `local/term.json` on the host to stop using commands that programs report; this applies to terminals opened afterwards
 
+### See what a terminal did, even after it ended
+
+- Find a terminal you closed, with what it was for and how it ended: run `rapp term hist` on the host (macOS or Linux)
+- Read back what you sent, and the screen each time the program finished or asked you something: `rapp term show <id>`. It works for open terminals too. The screens need a program that reports its state, such as Claude Code, Codex or OpenCode
+- The record stays on that computer and is never synced. Common keys are masked and input at password prompts is left out, but some can slip through
+- Delete one for good with `rapp term restore --forget <id>`
+- To stop recording, turn off 「记录终端历史」 (Record terminal history) in 「全局设置」 (Global settings) on that computer
+
 ### One Mac, several people at once
 
 - Give each person a macOS account; each signs in, opens rApp and enters their own relay and key

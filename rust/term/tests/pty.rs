@@ -4,8 +4,9 @@
 #[path = "common/pty.rs"]
 mod pty;
 
-use pty::{process_exists, reporter, short_dir, socket_of, wait_status, Viewer, Window, BIN, STAY, WAIT};
-use rapp_term::pty::local;
+use pty::{bash_window, key_of, process_exists, reporter, short_dir, socket_of, wait_dir, wait_status, zsh_setup, zsh_window, Viewer, Window, BIN, SEALED, STAY, WAIT};
+use rapp_term::key;
+use rapp_term::pty::{hist, local};
 use serde_json::json;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -132,6 +133,21 @@ async fn a_fit_view_resizes_the_window() {
     v.open().await;
     v.send(json!({"t":"view","pane":"%0","cols":90,"rows":20,"fit":true})).await;
     w.wait_output("\x1b[8;20;90t");
+}
+
+/// Ghostty ignores `ESC[8;r;ct`: the size goes to the viewer, for its service to make the window.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_ghostty_window_s_size_goes_to_the_viewer() {
+    let d = short_dir();
+    let w = Window::start_env(d.path(), &["--name", "t", "--", "/bin/cat"], &[("TERM_PROGRAM", "ghostty".into())], &[]);
+    let mut v = Viewer::connect(d.path(), "t").await;
+    v.open().await;
+    v.send(json!({"t":"view","pane":"%0","cols":90,"rows":20,"fit":true})).await;
+    let seen = v.until(|_, m| m["t"] == "window").await;
+    assert_eq!(seen.last().unwrap(), &json!({"t":"window","cols":90,"rows":20}));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!w.output().contains("\x1b[8;"), "{:?}", w.output());
 }
 
 #[tokio::test]
@@ -322,7 +338,7 @@ async fn two_runs_with_the_same_name_after_a_rename_stay_apart() {
     let _b = Window::start(d.path(), &["--name", "b", "--", "/bin/sh", "-c", "echo bee; cat"]);
     let (sa, sb) = (wait_status(d.path(), "a").await, wait_status(d.path(), "b").await);
     let (ka, kb) = (sa.key.clone().unwrap(), sb.key.clone().unwrap());
-    assert!(ka != kb && ka.len() == 16 && ka.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')), "{ka} {kb}");
+    assert!(ka != kb && key::ok(&ka), "{ka} {kb}");
     let token = local::token(d.path()).unwrap();
     local::rename(&socket_of(d.path(), sb.pid), &token, "a").await.unwrap();
     // Both are called `a` now; each id still reaches its own program.
@@ -355,7 +371,7 @@ async fn end_op_answers_then_exits() {
     v.open().await;
     let token = local::token(d.path()).unwrap();
     let kids = w.children();
-    local::end(&socket_of(d.path(), w.pid()), &token).await.unwrap();
+    local::end(&socket_of(d.path(), w.pid()), &token, None).await.unwrap();
     let seen = v.until(|_, m| m["t"] == "error").await;
     assert_eq!(seen.last().unwrap()["error"], "session ended");
     // 128 + SIGHUP, like a closed window.
@@ -372,7 +388,7 @@ async fn end_op_kills_stubborn_child() {
     let token = local::token(d.path()).unwrap();
     let kids = w.children();
     assert_eq!(kids.len(), 1, "{kids:?}");
-    local::end(&socket_of(d.path(), w.pid()), &token).await.unwrap();
+    local::end(&socket_of(d.path(), w.pid()), &token, None).await.unwrap();
     assert_eq!(w.wait_exit(), 129);
     let end = Instant::now() + WAIT;
     while process_exists(kids[0]) {
@@ -387,7 +403,7 @@ async fn no_marker_without_a_ticket() {
     let mut w = Window::start(d.path(), &["--name", "t", "--", "/bin/cat"]);
     wait_status(d.path(), "t").await;
     let token = local::token(d.path()).unwrap();
-    local::end(&socket_of(d.path(), w.pid()), &token).await.unwrap();
+    local::end(&socket_of(d.path(), w.pid()), &token, None).await.unwrap();
     w.wait_exit();
     assert!(std::fs::read_dir(d.path().join("ended")).map(|mut r| r.next().is_none()).unwrap_or(true));
 }
@@ -400,7 +416,7 @@ async fn a_ticketed_run_leaves_a_marker_named_for_its_tty() {
     let tty = s.tty.clone().expect("a tty");
     let before = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let token = local::token(d.path()).unwrap();
-    local::end(&socket_of(d.path(), w.pid()), &token).await.unwrap();
+    local::end(&socket_of(d.path(), w.pid()), &token, None).await.unwrap();
     w.wait_exit();
     let name = tty.rsplit('/').next().unwrap();
     let text = std::fs::read_to_string(d.path().join("ended").join(name)).expect("the marker");
@@ -414,28 +430,6 @@ use rapp_term::pty::saved::{self, Snapshot};
 use rapp_term::pty::st::St;
 use std::path::Path;
 
-/// Taken out of the holder's environment, so a ZDOTDIR or hook variable set where the tests run changes nothing.
-const SEALED: [&str; 5] = ["ZDOTDIR", "RAPP_ZDOTDIR", "RAPP_BASH_LOGIN", "RAPP_RESTORE_VENV", "RAPP_RESTORE_CONDA"];
-
-/// A term dir (`<tmp>/t`, so `term.json` beside it is the test's own) and a home with a plain `.zshrc`.
-fn zsh_setup() -> Option<(tempfile::TempDir, std::path::PathBuf, tempfile::TempDir)> {
-    if !Path::new("/bin/zsh").is_file() {
-        eprintln!("note: /bin/zsh is not installed here; the test is skipped");
-        return None;
-    }
-    let d = short_dir();
-    let term = d.path().join("t");
-    let home = tempfile::tempdir().unwrap();
-    std::fs::write(home.path().join(".zshrc"), "PS1='%# '\n").unwrap();
-    Some((d, term, home))
-}
-
-fn zsh_window(term: &Path, home: &Path, args: &[&str]) -> Window {
-    let env = [("HOME", home.display().to_string()), ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".into()), ("TERM", "xterm-256color".into())];
-    let all: Vec<&str> = args.iter().copied().chain(["--", "/bin/zsh", "-l"]).collect();
-    Window::start_env(term, &all, &env, &SEALED)
-}
-
 /// The snapshot of `key`, waiting up to `within` for one that `ok` takes.
 fn wait_snapshot(term: &Path, key: &str, within: Duration, ok: impl Fn(&Snapshot) -> bool) -> Snapshot {
     let end = Instant::now() + within;
@@ -446,20 +440,6 @@ fn wait_snapshot(term: &Path, key: &str, within: Duration, ok: impl Fn(&Snapshot
         }
         assert!(Instant::now() < end, "no such snapshot of {key} within {within:?}: {:?}", saved::read(term, key));
         std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
-async fn key_of(term: &Path, name: &str) -> String {
-    wait_dir(term);
-    wait_status(term, name).await.key.expect("a key")
-}
-
-/// Until the holder made the term dir (the tests' `<tmp>/t` is not there before).
-fn wait_dir(term: &Path) {
-    let end = Instant::now() + WAIT;
-    while !term.join("pty").is_dir() {
-        assert!(Instant::now() < end, "no term dir");
-        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -479,8 +459,16 @@ async fn holder_writes_snapshot_with_cwd() {
     assert_eq!(mode & 0o777, 0o600);
 }
 
+/// How the terminal of `key`, which is over, ended.
+fn how(term: &Path, key: &str) -> String {
+    let s = saved::read(term, key).expect("its snapshot stays");
+    let end = s.end.expect("an end");
+    assert_eq!(s.saved, end.at);
+    end.how
+}
+
 #[tokio::test]
-async fn exit_removes_snapshot() {
+async fn exit_keeps_the_snapshot_and_says_so() {
     let Some((_d, term, home)) = zsh_setup() else { return };
     let mut w = zsh_window(&term, home.path(), &["--name", "t"]);
     let key = key_of(&term, "t").await;
@@ -488,7 +476,7 @@ async fn exit_removes_snapshot() {
     w.wait_output("\x1b]133;A");
     w.type_in(b"exit\r");
     assert_eq!(w.wait_exit(), 0);
-    assert!(!saved::path(&term, &key).exists());
+    assert_eq!(how(&term, &key), "exited");
 }
 
 #[tokio::test]
@@ -499,26 +487,62 @@ async fn sighup_keeps_snapshot() {
     wait_snapshot(&term, &key, WAIT, |_| true);
     w.close();
     assert_eq!(w.wait_exit(), 129);
-    assert!(saved::path(&term, &key).exists());
+    assert_eq!(how(&term, &key), "signal");
 }
 
 #[tokio::test]
-async fn sigterm_keeps_and_end_removes_the_snapshot() {
+async fn a_signal_and_an_end_are_told_apart() {
     let d = short_dir();
     let mut w = Window::start(d.path(), &["--name", "t", "--", "/bin/cat"]);
     let key = key_of(d.path(), "t").await;
     wait_snapshot(d.path(), &key, WAIT, |_| true);
     unsafe { libc::kill(w.pid() as i32, libc::SIGTERM) };
     assert_eq!(w.wait_exit(), 143);
-    assert!(saved::path(d.path(), &key).exists());
+    assert_eq!(how(d.path(), &key), "signal");
 
     let mut w = Window::start(d.path(), &["--name", "u", "--", "/bin/cat"]);
     let key = key_of(d.path(), "u").await;
     wait_snapshot(d.path(), &key, WAIT, |_| true);
     let token = local::token(d.path()).unwrap();
-    local::end(&socket_of(d.path(), w.pid()), &token).await.unwrap();
+    local::end(&socket_of(d.path(), w.pid()), &token, None).await.unwrap();
     assert_eq!(w.wait_exit(), 129);
-    assert!(!saved::path(d.path(), &key).exists());
+    assert_eq!(how(d.path(), &key), "ended");
+}
+
+/// What the program says on its way out is not how it was.
+#[tokio::test]
+async fn the_end_has_the_state_from_before_and_who_ended_it() {
+    let script = "trap 'printf \"\\033]7501;state=done\\007\"; sleep 0.3; exit 0' HUP; \
+                  printf '\\033]7501;state=blocked:kind=permission\\007'; while :; do sleep 0.1; done";
+    for whose in [Some(by("boss")), None] {
+        let d = short_dir();
+        let mut w = Window::start(d.path(), &["--name", "t", "--", "/bin/sh", "-c", script]);
+        let key = key_of(d.path(), "t").await;
+        wait_ps(d.path(), |s| s == Some("blocked")).await;
+        let token = local::token(d.path()).unwrap();
+        local::end(&socket_of(d.path(), w.pid()), &token, whose.as_ref()).await.unwrap();
+        w.wait_exit();
+        w.wait_output("state=done");
+        let end = saved::read(d.path(), &key).unwrap().end.unwrap();
+        assert_eq!((end.how.as_str(), end.state.as_deref(), end.by), ("ended", Some("blocked"), whose));
+    }
+}
+
+#[tokio::test]
+async fn a_restored_terminal_has_no_end_and_keeps_what_it_was_for() {
+    let d = short_dir();
+    let k = "00000000000000b6";
+    let end = saved::End { how: "signal".into(), at: 2, ..Default::default() };
+    let snap = Snapshot { v: 1, key: k.into(), name: "t".into(), started: 1, saved: 2, end: Some(end), first: Some("修崩溃".into()), cleared: true, ..Default::default() };
+    saved::write(d.path(), &snap).unwrap();
+    let mut w = Window::start(d.path(), &["--restore", k, "--", "/bin/cat"]);
+    assert_eq!(key_of(d.path(), "t").await, k);
+    let s = wait_snapshot(d.path(), k, WAIT, |s| s.saved != 2);
+    assert_eq!((s.end, s.first.as_deref(), s.cleared, s.started), (None, Some("修崩溃"), false, 1));
+    w.type_in(b"\x04");
+    w.wait_exit();
+    assert_eq!(how(d.path(), k), "exited");
+    assert_eq!(saved::read(d.path(), k).unwrap().first.as_deref(), Some("修崩溃"));
 }
 
 #[tokio::test]
@@ -854,7 +878,9 @@ async fn a_clear_on_the_way_out_keeps_the_snapshot() {
         }
         assert_eq!(w.wait_exit(), code, "{sig:?}");
         assert!(cleared.exists(), "{sig:?}: the program was not given the time");
-        assert_eq!(saved::read(d.path(), &key), Some(before), "{sig:?}");
+        assert_eq!(how(d.path(), &key), "signal", "{sig:?}");
+        let after = saved::read(d.path(), &key).unwrap();
+        assert_eq!(Snapshot { saved: before.saved, end: None, ..after }, before, "{sig:?}");
         if sig.is_some() {
             w.wait_output(":clear=1:mac=");
         }
@@ -882,6 +908,67 @@ async fn restore_never_answers_a_startup_question() {
         assert!(Instant::now() < end, "never typed at the prompt: {:?}", w.output());
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// A key as new terminals get them.
+fn timed(key: &str) -> bool {
+    key::ok(key) && key.as_bytes().get(10) == Some(&b'T')
+}
+
+#[tokio::test]
+async fn new_terminals_get_keys_with_the_time() {
+    let d = short_dir();
+    let secs = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let before = secs();
+    let out = d.path().join("out");
+    let script = format!("printf %s \"$RAPP_TERM\" > {}; sleep 30", out.display());
+    let _a = Window::start(d.path(), &["--name", "a", "--", "/bin/sh", "-c", &script]);
+    // Started together, most likely in one second.
+    let _b = Window::start(d.path(), &["--name", "b", "--", "/bin/cat"]);
+    let _c = Window::start(d.path(), &["--name", "c", "--", "/bin/cat"]);
+    let keys = [key_of(d.path(), "a").await, key_of(d.path(), "b").await, key_of(d.path(), "c").await];
+    assert_eq!(keys.iter().collect::<std::collections::HashSet<_>>().len(), 3, "{keys:?}");
+    for k in &keys {
+        assert!(timed(k) && (before..=secs() + 1).contains(&k[..10].parse().unwrap()), "{k}");
+        assert!(hist::path(d.path(), k).is_file(), "{k}");
+    }
+    let end = Instant::now() + WAIT;
+    while std::fs::read_to_string(&out).unwrap_or_default().is_empty() {
+        assert!(Instant::now() < end, "the program never wrote");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), format!("term:pty:{}", keys[0]));
+}
+
+#[tokio::test]
+async fn a_restored_terminal_keeps_its_key_old_or_new() {
+    let d = short_dir();
+    for (k, name) in [("00000000000000b5", "old"), ("1796734500T0A", "new")] {
+        saved::write(d.path(), &Snapshot { v: 1, key: k.into(), name: name.into(), started: 1, saved: 2, ..Default::default() }).unwrap();
+        let _w = Window::start(d.path(), &["--restore", k, "--", "/bin/cat"]);
+        assert_eq!(key_of(d.path(), name).await, k);
+    }
+}
+
+#[tokio::test]
+async fn a_terminal_opens_though_hist_cannot_be_written() {
+    use std::os::unix::fs::PermissionsExt;
+    // Without the permission to write there, which run may give itself again.
+    let d = short_dir();
+    std::fs::create_dir(d.path().join("hist")).unwrap();
+    std::fs::set_permissions(d.path().join("hist"), std::fs::Permissions::from_mode(0o500)).unwrap();
+    let _w = Window::start(d.path(), &["--name", "t", "--", "/bin/cat"]);
+    let key = key_of(d.path(), "t").await;
+    assert!(timed(&key), "{key}");
+    // And where nothing helps.
+    let d = short_dir();
+    std::fs::write(d.path().join("hist"), "").unwrap();
+    let mut a = Window::start(d.path(), &["--name", "a", "--", "/bin/cat"]);
+    let _b = Window::start(d.path(), &["--name", "b", "--", "/bin/cat"]);
+    let (ka, kb) = (key_of(d.path(), "a").await, key_of(d.path(), "b").await);
+    assert!(timed(&ka) && timed(&kb) && ka != kb, "{ka} {kb}");
+    a.type_in(b"still here\r");
+    a.wait_output("still here");
 }
 
 #[tokio::test]
@@ -919,7 +1006,7 @@ async fn restore_of_an_unreadable_snapshot_stops_and_keeps_it() {
     assert_ne!(w.wait_exit(), 0, "{:?}", w.output());
     assert!(w.output().contains("could not be read"), "{:?}", w.output());
     assert!(p.exists());
-    assert!(std::fs::read_dir(d.path().join("saved")).unwrap().count() == 1, "no new terminal's snapshot");
+    assert!(std::fs::read_dir(d.path().join("saved")).unwrap().count() == 2, "a's and that one, no new terminal's snapshot");
 }
 
 #[tokio::test]
@@ -961,7 +1048,7 @@ async fn a_child_killed_by_a_signal_keeps_the_snapshot() {
     let child: i32 = String::from_utf8_lossy(&out.stdout).trim().parse().expect("one child");
     unsafe { libc::kill(child, libc::SIGKILL) };
     assert_eq!(w.wait_exit(), 1);
-    assert!(saved::path(d.path(), &key).exists());
+    assert_eq!(how(d.path(), &key), "signal");
 }
 
 /// Waits until `ok` takes the state the program in `t` reported, none when it has no status.
@@ -1101,21 +1188,6 @@ async fn a_plain_shell_has_a_state() {
     assert_eq!(settled(&term, 0).await, St { state: "idle".into(), seq: 1 });
     w.type_in(b"echo ok\r");
     assert_eq!(settled(&term, 2).await, St { state: "done".into(), seq: 3 });
-}
-
-/// A term dir and a home whose `.bash_profile` is `profile`; none when /bin/bash is not here.
-fn bash_window(profile: &str) -> Option<(tempfile::TempDir, std::path::PathBuf, tempfile::TempDir, Window)> {
-    if !Path::new("/bin/bash").is_file() {
-        eprintln!("note: /bin/bash is not installed here; the test is skipped");
-        return None;
-    }
-    let d = short_dir();
-    let term = d.path().join("t");
-    let home = tempfile::tempdir().unwrap();
-    std::fs::write(home.path().join(".bash_profile"), profile).unwrap();
-    let env = [("HOME", home.path().display().to_string()), ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".into()), ("TERM", "xterm-256color".into())];
-    let w = Window::start_env(&term, &["--name", "t", "--", "/bin/bash", "-l"], &env, &SEALED);
-    Some((d, term, home, w))
 }
 
 #[tokio::test]

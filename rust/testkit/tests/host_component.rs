@@ -42,6 +42,7 @@ fn host_opts() -> HostOpts {
         minute: 1,
         waits: Waits { open_failed: [1; 3], typed: 1, ran: 1, first_push: 1, others: 0, ..Waits::default() },
         desktop: || true,
+        checks: false,
     }
 }
 
@@ -607,6 +608,51 @@ async fn the_host_is_marked_while_the_component_is_on() {
             break;
         }
         assert!(Instant::now() < end, "still marked: {rows:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+// ---- the harness set to ask for nothing ----
+
+/// A Host started with every check off is not started (exec-permission spec §4.10): the reason shows, the user is told
+/// once, the audit has it; put right, it starts and the notice goes.
+#[tokio::test]
+async fn a_host_that_would_ask_for_nothing_is_not_started() {
+    let port = free_port();
+    let opts = HostOpts { checks: true, ..host_opts() };
+    let a = Rig::start(opts, |root| {
+        let v = json!({"state": {"on": true, "port": port, "store": "memory"}});
+        std::fs::write(root.join("l/services.json"), v.to_string()).unwrap();
+        // `opencode --auto`: a harness in the table, with no files of its own to read here.
+        script(&root.join("opencode"), "exec /bin/bash \"$(dirname \"$0\")/host.sh\"\n");
+        saved(root, json!({"start": [root.join("opencode"), "--auto"], "say": {"every_minutes": 2, "text": "巡检"}}));
+    })
+    .await;
+    a.wait_item("degraded", Some("启动命令里有让 opencode 不再请示的选项（--auto），去掉后再开")).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(a.lines("launches").len(), 0, "no terminal");
+    let told = |level: &'static str| move |e: &Value| e["key"] == "host-allow-all" && e["level"] == level;
+    until_emit(&a, port, told("ask")).await;
+    let r = a.set(json!({"config": {"start": [a.root.join("opencode")], "say": {"every_minutes": 2, "text": "巡检"}}, "rev": 1})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    until_emit(&a, port, told("clear")).await;
+    assert_eq!(emits(port).await.iter().filter(|e| e["key"] == "host-allow-all" && e["level"] == "ask").count(), 1, "told once");
+    let dir = a.root.join("local/audit");
+    let text: String = std::fs::read_dir(&dir).unwrap().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap()).collect();
+    let line: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    assert_eq!((&line["via"], &line["decision"]), (&json!("host_start"), &json!("refused")), "{line}");
+}
+
+/// Waits for an `emit` that `f` takes.
+async fn until_emit(a: &Rig, port: u16, f: impl Fn(&Value) -> bool) {
+    let end = Instant::now() + LONG;
+    loop {
+        let got = emits(port).await;
+        if got.iter().any(&f) {
+            return;
+        }
+        assert!(Instant::now() < end, "never: {got:?} {}", a.item().await);
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }

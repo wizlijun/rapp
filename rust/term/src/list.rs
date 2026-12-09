@@ -41,4 +41,10 @@ pub struct TermRow {
     /// Whether it is the Host Agent terminal: the one this machine's Host component looks after (`mark_host`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub host_agent: bool,
+    /// A card of rapp waits on it: what it shows beside the question in `ps` (exec-permission spec §4.7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<crate::serve::gate::CardView>,
+    /// What terminals said of its question (`--note`, §4.8).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<crate::serve::gate::Note>,
 }

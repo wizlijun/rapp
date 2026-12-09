@@ -1,6 +1,6 @@
 //! `term.json`: whether terminal sessions are allowed, whether program status (`programStatus`) is read, whether
 //! programs may say how to take them up again (`programResume`), whether shells start through the shell hook
-//! (`shellHook`), and the order of the terminal apps (`apps`).
+//! (`shellHook`), whether the terminals' timelines are kept (`history`), and the order of the terminal apps (`apps`).
 //! The `tmux` and `targets` of older versions are ignored.
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -24,6 +24,9 @@ pub struct TermConfig {
     /// Start zsh, bash and fish through the shell hook, which reports the directory, venv and command.
     #[serde(rename = "shellHook")]
     pub shell_hook: bool,
+    /// Keep what is said in the terminals and the screens their programs stop with (`pty::record`). The one that is looked at
+    /// while a terminal runs. Nothing on Windows yet.
+    pub history: bool,
     /// The terminal apps in the order a person put them; the first one there is opens new terminals. Empty: never
     /// ordered. Anything in it that is no name is passed over: an order never makes terminals unusable.
     #[serde(deserialize_with = "names", skip_serializing_if = "Vec::is_empty")]
@@ -37,7 +40,7 @@ fn names<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
 
 impl Default for TermConfig {
     fn default() -> TermConfig {
-        TermConfig { allow: true, program_status: true, program_resume: true, shell_hook: true, apps: Vec::new() }
+        TermConfig { allow: true, program_status: true, program_resume: true, shell_hook: true, history: true, apps: Vec::new() }
     }
 }
 
@@ -95,6 +98,17 @@ mod tests {
     }
 
     #[test]
+    fn history_defaults_on() {
+        assert!(TermConfig::default().history);
+        let (_d, p) = write(r#"{"allow":true}"#);
+        assert!(load(&p).unwrap().history);
+        let (_d, p) = write(r#"{"history":false}"#);
+        let c = load(&p).unwrap();
+        assert_eq!(c, TermConfig { history: false, ..Default::default() });
+        assert!(serde_json::to_string(&c).unwrap().contains(r#""history":false"#));
+    }
+
+    #[test]
     fn apps_are_read_and_a_bad_one_is_no_order() {
         let apps = |text: &str| {
             let (_d, p) = write(text);
@@ -126,7 +140,7 @@ mod tests {
     fn a_missing_file_is_the_default_and_the_default_allows() {
         let d = tempfile::tempdir().unwrap();
         let c = load(&d.path().join("term.json")).unwrap();
-        assert_eq!(c, TermConfig { allow: true, program_status: true, program_resume: true, shell_hook: true, apps: Vec::new() });
+        assert_eq!(c, TermConfig { allow: true, program_status: true, program_resume: true, shell_hook: true, history: true, apps: Vec::new() });
     }
 
     #[test]

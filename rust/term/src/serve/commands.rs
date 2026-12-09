@@ -1,15 +1,18 @@
-//! What the `rapp term` commands ask of this machine's terminals: list, find, open, say, read and end. Only this machine's
-//! own service sends these, never one forwarded from a peer; for a command run on another device it makes its own, and
-//! says what that device said of the caller ([`by::Far`]). The terminal is found, and who opened it is checked, here
-//! and nowhere else. What is sent, shown or run is in no event and no error.
+//! What the `rapp term` commands ask of this machine's terminals: list, find, open, say, read and end, and what is recorded of
+//! those that were. Only this machine's own service sends these, never one forwarded from a peer; for a command run on
+//! another device it makes its own, and says what that device said of the caller ([`by::Far`]). What is recorded it asks for
+//! only for itself. The terminal is found, and who opened it is checked, here and nowhere else. What is sent, shown, run or
+//! recorded is in no event and no error.
 
 use super::{preferred_hooked_shell, pty_id, NewTerm, Worker, ASKER_GONE, NO_LAUNCHER, NO_SHELL, PTY, REPLY_ASKER_GONE, TERM_BUSY};
 use crate::by::{self, By, Caller, Far};
 use crate::id::{is_term, TermId};
+use crate::key;
+use crate::pty::hist;
 use crate::pty::launch;
 use crate::pty::local::{self, Probe, Status};
 use crate::pty::reply::{When, MAX_KEYS, MAX_TEXT, NOT_AT_PROMPT};
-use crate::pty::saved::{self, Snapshot};
+use crate::pty::saved::{self, Loaded, Snapshot};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::future::Future;
@@ -58,6 +61,8 @@ pub mod code {
     pub const UNSURE: &str = "unsure";
     /// The terminal was found, and ended before this was done.
     pub const GONE: &str = "gone";
+    /// There is a record of the terminal, and it could not be read.
+    pub const UNREADABLE: &str = "unreadable";
 }
 
 /// The most terminals one caller has open at a time.
@@ -100,6 +105,17 @@ pub(super) struct Text {
     answer: Option<u64>,
     #[serde(default)]
     seq: Option<u64>,
+    /// How long to wait for a person when it must be let through (exec-permission spec §4.4).
+    #[serde(default)]
+    hold: Option<u64>,
+    /// Why (a send), or an opinion of the question (an answer): §4.4, §4.8.
+    #[serde(default)]
+    note: Option<String>,
+    /// The answers to a permission question: only these, no text (§4.5).
+    #[serde(default)]
+    allow_once: bool,
+    #[serde(default)]
+    deny: bool,
 }
 
 /// Whether what `st`'s program asks is answered with a key: a permission, or it does not say what. Claude Code (2.1.339)
@@ -188,6 +204,41 @@ fn sent_code(p: Probe) -> String {
     }
 }
 
+/// Why a name gave no live terminal.
+enum Unnamed {
+    /// For this, which is the answer.
+    Told(Value),
+    /// None that gave its status is called so. With `refused` there is one that gives none, and will not the next time either.
+    Nobody { refused: bool },
+}
+
+/// The terminal `caller`, called `name` now.
+fn by_of(caller: &Caller, name: &str) -> By {
+    By { dev: caller.dev.clone(), term: caller.term.clone(), name: name.into() }
+}
+
+/// The terminal with the key `key`.
+fn id_of(key: &str) -> String {
+    TermId { backend: PTY.into(), host: None, name: key.into() }.to_string()
+}
+
+/// A terminal that is not alive, as `hist` tells it. What a program or a person put there may hold control or bidi characters:
+/// they are left out.
+fn ended_row(s: Snapshot) -> Value {
+    let mut v = json!({ "key": s.key, "name": super::plain(s.name), "started": s.started, "saved": s.saved });
+    for (k, x) in [
+        ("prog", s.prog.map(|p| json!(super::plain(p)))),
+        ("first", s.first.map(|f| json!(super::plain(f)))),
+        ("by", s.by.map(|b| json!(b))),
+        ("end", s.end.map(|e| json!(e))),
+    ] {
+        if let Some(x) = x {
+            v[k] = x;
+        }
+    }
+    v
+}
+
 impl Worker {
     /// Every live terminal as `rapp term ls` shows it; `busy` when one more may be.
     pub(super) async fn told(&self) -> Value {
@@ -209,6 +260,7 @@ impl Worker {
                         v[k] = x;
                     }
                 }
+                self.gate.apply_json(&mut v);
                 v
             })
             .collect();
@@ -241,31 +293,51 @@ impl Worker {
         scan
     }
 
-    /// The live terminal `term`: its id, or its name. Whose a name is can be told only once every holder has answered; one
-    /// that is still silent may have it. A copy ([`Status::base`]) makes the name ambiguous, and is never meant by it alone:
-    /// the one that was may have ended just now. The error is the answer.
+    /// The live terminal `term`: its id, its key alone (a new one in either case, [`key::typed`]), or its name. Whose a name
+    /// is can be told only once every holder has answered; one that is still silent may have it. A copy ([`Status::base`])
+    /// makes the name ambiguous, and is never meant by it alone: the one that was may have ended just now. The error is the
+    /// answer.
     async fn resolve(&self, term: &str) -> Result<Status, Value> {
         let none = |busy: bool| json!({ "error": if busy { code::BUSY } else { code::NOT_FOUND } });
+        if let Some(key) = key::typed(term) {
+            match self.by_id(&key).await {
+                // A name can be written like a key.
+                Err(false) if !is_term(term) => {}
+                found => return found.map_err(none),
+            }
+        }
         if is_term(term) {
             let id = TermId::parse(term).ok().filter(|id| id.backend == PTY && id.host.is_none());
-            let id = id.ok_or_else(|| none(false))?;
-            return match self.find_pty(&id.name).await {
-                Ok(st) => Ok(st),
-                Err(e) if e == TERM_BUSY => Err(none(true)),
-                Err(_) => self.find_again(&id.name).await.map_err(none),
-            };
+            return self.by_id(&id.ok_or_else(|| none(false))?.name).await.map_err(none);
         }
+        self.by_name(term).await.map_err(|e| match e {
+            Unnamed::Told(e) => e,
+            Unnamed::Nobody { refused } => none(refused),
+        })
+    }
+
+    /// The live terminal called `name`, as [`Worker::resolve`] says.
+    async fn by_name(&self, name: &str) -> Result<Status, Unnamed> {
         let scan = self.patient_scan().await;
         if scan.silent > 0 {
-            return Err(none(true));
+            return Err(Unnamed::Told(json!({ "error": code::BUSY })));
         }
-        if !scan.live.iter().any(|s| s.name == term) {
-            return Err(none(scan.refused));
+        if !scan.live.iter().any(|s| s.name == name) {
+            return Err(Unnamed::Nobody { refused: scan.refused });
         }
-        let mut called: Vec<Status> = scan.live.into_iter().filter(|s| s.name == term || s.base() == Some(term)).collect();
+        let mut called: Vec<Status> = scan.live.into_iter().filter(|s| s.name == name || s.base() == Some(name)).collect();
         match called.len() {
             1 => Ok(called.remove(0)),
-            _ => Err(json!({ "error": code::AMBIGUOUS, "ids": called.iter().map(pty_id).collect::<Vec<_>>() })),
+            _ => Err(Unnamed::Told(json!({ "error": code::AMBIGUOUS, "ids": called.iter().map(pty_id).collect::<Vec<_>>() }))),
+        }
+    }
+
+    /// The live session whose id ends in `name`; else whether it may live all the same.
+    async fn by_id(&self, name: &str) -> Result<Status, bool> {
+        match self.find_pty(name).await {
+            Ok(st) => Ok(st),
+            Err(e) if e == TERM_BUSY => Err(true),
+            Err(_) => self.find_again(name).await,
         }
     }
 
@@ -293,14 +365,14 @@ impl Worker {
     }
 
     /// Whether the terminal `st` is `who`'s to end and to answer for ([`by::owns`]): the one place this is checked. A
-    /// terminal that does not answer is not gone. The error is the answer.
-    async fn check_own(&self, st: &Status, who: Option<Asker<'_>>) -> Result<(), Value> {
+    /// terminal that does not answer is not gone. The caller as it is called now; the error is the answer.
+    async fn check_own(&self, st: &Status, who: Option<Asker<'_>>) -> Result<By, Value> {
         let Asker { caller, far } = who.ok_or_else(|| refused(code::NO_CALLER, st))?;
         if let Some(far) = far {
             let owns = |parent_gone| by::owns(st.by(), caller, Some(&far.name), parent_gone);
             let parent = st.by().map(|b| b.term.as_str());
             if owns(false) || owns(far.gone.as_deref() == parent) {
-                return Ok(());
+                return Ok(by_of(caller, &far.name));
             }
             return Err(match parent {
                 Some(p) if owns(true) => json!({ "error": code::PARENT, "term": pty_id(st), "parent": p }),
@@ -311,15 +383,16 @@ impl Worker {
         let Some(me) = live.iter().find(|s| pty_id(s) == caller.term) else {
             return Err(refused(if busy { code::BUSY } else { code::NO_CALLER }, st));
         };
+        let who = by_of(caller, &me.name);
         let owns = |parent_gone| by::owns(st.by(), caller, Some(&me.name), parent_gone);
         if owns(false) {
-            return Ok(());
+            return Ok(who);
         }
         let parent_lives = st.by().is_some_and(|b| live.iter().any(|s| pty_id(s) == b.term));
         // Only a parent on the caller's device, which is this one, can be gone for sure.
         match owns(true) && !parent_lives {
             true if busy => Err(refused(code::BUSY, st)),
-            true => Ok(()),
+            true => Ok(who),
             false => Err(refused(code::NOT_OWN, st)),
         }
     }
@@ -330,6 +403,7 @@ impl Worker {
     pub(super) async fn say(
         &self,
         who: Option<Asker<'_>>,
+        here: &str,
         term: &str,
         t: &Text,
         gone: impl Future<Output = ()>,
@@ -337,21 +411,38 @@ impl Worker {
         if t.text.len() > MAX_TEXT || t.keys.len() > MAX_KEYS {
             return json!({ "error": code::TOO_LONG });
         }
+        if t.answer.is_some() && t.text.is_empty() && t.keys.is_empty() && !t.allow_once && !t.deny {
+            if let Some(note) = &t.note {
+                return self.note_only(who, here, term, t.answer, note).await;
+            }
+        }
+        tokio::pin!(gone);
         let allowed = async {
             let st = self.resolve(term).await?;
             if t.answer.is_some() {
+                // Only a person answers rapp's card (exec-permission spec §4.7).
+                if self.opts.gates && self.gate.waiting(&pty_id(&st)).is_some() {
+                    return Err(refused(super::gate::code::ONLY_PERSON, &st));
+                }
                 self.check_own(&st, who).await?;
             }
             Ok(st)
         };
         let st = tokio::select! {
             biased;
-            _ = gone => return json!({ "error": REPLY_ASKER_GONE }),
+            _ = &mut gone => return json!({ "error": REPLY_ASKER_GONE }),
             st = allowed => match st {
                 Ok(st) => st,
                 Err(e) => return e,
             },
         };
+        if t.answer.is_some() {
+            if let Some(v) = self.answer_gated(who, here, &st, t).await {
+                return v;
+            }
+        } else if let Err(v) = self.gate_send(who, here, &st, t, gone).await {
+            return v;
+        }
         match self.say_to(&st, t).await {
             Ok(seq) => json!({ "ok": true, "term": pty_id(&st), "seq": seq }),
             Err(e) => refused(&e, &st),
@@ -434,19 +525,114 @@ impl Worker {
         }
     }
 
+    /// The terminals that are not alive, the last to end first, as the line to answer. Only snapshots are read, no timeline. There
+    /// can be thousands: the line is made where they are read, not on the one thread that carries what is typed and shown.
+    pub(super) async fn hist(&self) -> String {
+        let live = self.pty_statuses().await;
+        let line = |all: Vec<Snapshot>| {
+            let mut v = json!({ "ok": true });
+            v["hist"] = all.into_iter().map(ended_row).collect();
+            v.to_string()
+        };
+        let line = self.with_records(&live, move |r, dir, live, boot| line(r.ended(dir, live, boot))).await;
+        line.unwrap_or_else(|_| json!({ "error": code::UNREADABLE }).to_string())
+    }
+
+    /// The record of the terminal `term`, alive or not, with the page of its timeline that begins at the byte `from`
+    /// ([`hist::page`]), as the line to answer. Its lines go out as the JSON they are in the file, so an answer is hardly longer
+    /// than a page. Neither the service nor the CLI limits the length of an answer.
+    pub(super) async fn show(&self, term: &str, from: u64) -> String {
+        self.find_record(term, from).await.unwrap_or_else(|e| e.to_string())
+    }
+
+    /// [`Worker::show`]; the error is the answer. An id or a key (an old one too) is looked up as it is, whoever else is silent. A
+    /// name is that of a live terminal ([`Worker::by_name`]), and only when there is none that of one that ended. A holder that
+    /// refuses for good may have the name too, but that would keep the one that ended from being shown for as long.
+    async fn find_record(&self, term: &str, from: u64) -> Result<String, Value> {
+        if let Some(key) = key::named(term) {
+            let st = self.by_id(&key).await;
+            match self.record(&key, st.as_ref().ok(), from).await {
+                Err(code::NOT_FOUND) if matches!(st, Err(true)) => return Err(json!({ "error": code::BUSY })),
+                // A name can be written like a key.
+                Err(code::NOT_FOUND) if !is_term(term) => {}
+                Err(code::NOT_FOUND) => return Err(json!({ "error": code::NOT_FOUND })),
+                r => return r.map_err(|e| json!({ "error": e, "term": id_of(&key) })),
+            }
+        }
+        let found = if is_term(term) { self.resolve(term).await.map_err(Unnamed::Told) } else { self.by_name(term).await };
+        let (key, st) = match found {
+            Ok(st) => (st.key.clone().ok_or_else(|| refused(code::OLD_WINDOW, &st))?, Some(st)),
+            Err(Unnamed::Nobody { refused }) => (self.ended_called(term, refused).await?, None),
+            Err(Unnamed::Told(e)) => return Err(e),
+        };
+        self.record(&key, st.as_ref(), from).await.map_err(|e| json!({ "error": e, "term": id_of(&key) }))
+    }
+
+    /// The key of the one terminal called `name` that is not alive, as it is or as `hist` tells it; the error is the answer. With
+    /// `refused` a live one may have the name when none of these has.
+    async fn ended_called(&self, name: &str, refused: bool) -> Result<String, Value> {
+        let (live, name) = (self.pty_statuses().await, name.to_string());
+        let called = move |all: Vec<Snapshot>| {
+            let called = all.into_iter().filter(|s| s.name == name || super::plain(s.name.clone()) == name);
+            called.map(|s| s.key).collect::<Vec<_>>()
+        };
+        let keys = self.with_records(&live, move |r, dir, live, boot| called(r.ended(dir, live, boot))).await;
+        let mut keys = keys.map_err(|_| json!({ "error": code::UNREADABLE }))?;
+        match keys.len() {
+            0 => Err(json!({ "error": if refused { code::BUSY } else { code::NOT_FOUND } })),
+            1 => Ok(keys.remove(0)),
+            _ => Err(json!({ "error": code::AMBIGUOUS, "ids": keys.iter().map(|k| id_of(k)).collect::<Vec<_>>() })),
+        }
+    }
+
+    /// The answer of [`Worker::show`] for `key`, whose holder gave the status `st`; none when it gave none.
+    async fn record(&self, key: &str, st: Option<&Status>, from: u64) -> Result<String, &'static str> {
+        let (dir, boot, key) = (self.opts.pty_dir.clone(), self.boot_time(), key.to_string());
+        let called = st.map(|s| s.name.clone());
+        let read = move || {
+            let (lines, next) = match hist::page(&dir, &key, from) {
+                Ok(page) => page,
+                // One from before there were timelines, or on Windows, which keeps none.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && from == 0 => Default::default(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(code::NOT_FOUND),
+                Err(_) => return Err(code::UNREADABLE),
+            };
+            let snap = match saved::load(&dir, &key) {
+                Loaded::Snap(s) => Some(*s),
+                Loaded::Unreadable => return Err(code::UNREADABLE),
+                Loaded::Missing | Loaded::Bad => None,
+            };
+            let live = called.is_some() || snap.as_ref().is_some_and(|s| saved::held(&dir, s, boot));
+            if snap.is_none() && !live && lines.is_empty() && next.is_none() && from == 0 {
+                return Err(code::NOT_FOUND);
+            }
+            let mut snap = snap.unwrap_or_else(|| Snapshot { key: key.clone(), ..Default::default() });
+            // It may have been renamed since.
+            if let Some(name) = called {
+                snap.name = name;
+            }
+            let mut v = json!({ "ok": true, "term": id_of(&key), "live": live, "snap": snap, "next": next });
+            v["lines"] = Value::Array(lines);
+            Ok(v.to_string())
+        };
+        // Up to 2 MB, and the line of it: as in `hist`.
+        tokio::task::spawn_blocking(read).await.unwrap_or(Err(code::UNREADABLE))
+    }
+
     /// End the terminal `term` for the one who opened it.
     pub(super) async fn end_own(&self, who: Option<Asker<'_>>, term: &str) -> Value {
         let st = match self.resolve(term).await {
             Ok(st) => st,
             Err(e) => return e,
         };
-        if let Err(e) = self.check_own(&st, who).await {
-            return e;
-        }
+        let who = match self.check_own(&st, who).await {
+            Ok(who) => who,
+            Err(e) => return e,
+        };
         if st.key.is_none() {
             return refused(code::OLD_WINDOW, &st);
         }
-        match self.end_run(&st).await.map_err(sent_code) {
+        match self.end_run(&st, Some(&who)).await.map_err(sent_code) {
             Ok(()) => {
                 self.sweep_later();
                 json!({ "ok": true, "term": pty_id(&st) })
@@ -466,19 +652,30 @@ impl Worker {
     /// front alone. The answer comes once the command is typed, or once the shell has a state for the next command to count
     /// from (or did not get one in [`STATE_WAIT`]). When `gone` completes before its turn, no window is opened; when it does
     /// while the window opens, the terminal is ended again.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn open_cmd(
         &self,
         who: Option<Asker<'_>>,
         name: Option<&str>,
         cwd: &str,
         argv: &[String],
+        hold: Option<u64>,
         gone: impl Future<Output = ()>,
     ) -> Value {
         tokio::pin!(gone);
+        let key = gated::open_key(name, cwd, argv);
+        if let Some(card) = self.gate.same(who.map(|w| w.caller), None, None, Some(&key)) {
+            return self.open_result(&card.target.id, hold, gone.as_mut()).await;
+        }
         let (st, line) = match self.open_for(who, name, cwd, argv, gone.as_mut()).await {
             Ok(x) => x,
             Err(e) => return json!({ "error": e }),
         };
+        if let Some(line) = line.as_deref() {
+            if let Some(v) = self.open_gated(who, &st, line, cwd, &key, hold, gone.as_mut()).await {
+                return v;
+            }
+        }
         // `opening` is free again: the shell may take its time.
         if let Err(e) = self.run_first(&st, line.as_deref(), gone).await {
             return e;
@@ -557,7 +754,7 @@ impl Worker {
         if open + scan.silent >= MAX_CHILDREN {
             return Err(code::BUSY);
         }
-        let by = |name: &str| By { dev: caller.dev.clone(), term: caller.term.clone(), name: name.into() };
+        let by = |name: &str| by_of(caller, name);
         // Not looked for among the terminals here: one of them may have its id.
         if let Some(far) = far {
             return Ok(Some((by(&far.name), None)));
@@ -593,12 +790,12 @@ impl Worker {
         }
     }
 
-    /// End the new terminal `st`, asking up to three times; whether it did.
+    /// End the new terminal `st` for the one whose command opened it, asking up to three times; whether it did.
     async fn end_new(&self, st: &Status) -> bool {
         let mut ended = false;
         for wait in [Duration::ZERO, END_AGAIN, END_AGAIN] {
             tokio::time::sleep(wait).await;
-            ended = self.end_run(st).await.map_or_else(|e| sent_code(e) == code::GONE, |()| true);
+            ended = self.end_run(st, st.by()).await.map_or_else(|e| sent_code(e) == code::GONE, |()| true);
             if ended {
                 break;
             }
@@ -657,6 +854,9 @@ impl Worker {
         }
     }
 }
+
+mod gated;
+pub(crate) use gated::answers_permission;
 
 #[cfg(test)]
 mod tests {
@@ -778,6 +978,22 @@ mod tests {
             }
         });
         (st, ops)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_key_is_found_in_either_case_and_before_a_name() {
+        let d = tempfile::Builder::new().prefix("rt").tempdir_in("/tmp").unwrap();
+        let w = Worker::new("t".into(), super::super::ServeOpts::new(d.path().join("term.json")), tokio::sync::mpsc::unbounded_channel().0);
+        let (st, _ops) = fake(&w, json!({"key": "1796734500T0A", "name": "1796734500t0b"}), None, 0);
+        for t in ["1796734500T0A", "1796734500t0a", "term:pty:1796734500T0A", "term:pty:1796734500t0a"] {
+            assert_eq!(w.resolve(t).await, Ok(st.clone()), "{t}");
+        }
+        // No terminal has the key, and one has the name.
+        assert_eq!(w.resolve("1796734500t0b").await, Ok(st));
+        for t in ["1796734500T0B", "term:pty:1796734500t0b", "1796734500t0c"] {
+            assert_eq!(w.resolve(t).await, Err(json!({"error": code::NOT_FOUND})), "{t}");
+        }
     }
 
     /// What `run_first` answers with such a holder, and what that was asked.

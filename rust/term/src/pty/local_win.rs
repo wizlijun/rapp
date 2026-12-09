@@ -225,8 +225,13 @@ pub fn endpoints(term_dir: &Path) -> Vec<PathBuf> {
 
 /// Opens `pty\.lock` with share mode none; dropping the file releases the lock. Held while a name is picked and bound.
 pub fn name_lock(term_dir: &Path) -> anyhow::Result<std::fs::File> {
+    name_lock_within(term_dir, Duration::from_secs(10))
+}
+
+/// [`name_lock`], an error when it is not to be had within `wait`.
+pub fn name_lock_within(term_dir: &Path, wait: Duration) -> anyhow::Result<std::fs::File> {
     let path = term_dir.join("pty").join(".lock");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + wait;
     loop {
         match std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(&path) {
             Ok(f) => return Ok(f),

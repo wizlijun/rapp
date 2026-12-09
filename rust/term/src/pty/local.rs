@@ -19,7 +19,7 @@ mod imp;
 pub(crate) mod imp;
 
 pub use imp::{
-    connect, endpoint_path, endpoints, ensure_dirs, gone, listen, name_lock, token, Listener, Stream,
+    connect, endpoint_path, endpoints, ensure_dirs, gone, listen, name_lock, name_lock_within, token, Listener, Stream,
 };
 #[cfg(unix)]
 pub use imp::socket_path;
@@ -74,7 +74,8 @@ pub struct Status {
     pub pid: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ticket: Option<String>,
-    /// The session's stable key: 16 lowercase hex characters made at start. A run of version 1 sends none.
+    /// The session's stable key ([`crate::key`]), given at start. A run of version 1 sends none. It can be guessed, and
+    /// every list has it: it says which session is meant, and is never a credential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     /// What the program says about itself; none when it says nothing.
@@ -212,7 +213,7 @@ async fn send_head_with(s: &mut Stream, req: serde_json::Value, token: &str) -> 
 }
 
 /// 16 lowercase hex characters nobody could have guessed: a random hash seed mixed with the clock.
-pub fn new_key() -> String {
+pub fn random16() -> String {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
     h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
@@ -277,9 +278,10 @@ pub async fn rename(path: &Path, token: &str, name: &str) -> Result<(), Probe> {
     ask_ok(path, token, serde_json::json!({ "op": "rename", "v": LOCAL_V, "name": name })).await
 }
 
-/// Asks the run at `path` to end: it answers first, then ends as if its window were closed. An old run refuses with `unsupported`.
-pub async fn end(path: &Path, token: &str) -> Result<(), Probe> {
-    ask_ok(path, token, serde_json::json!({ "op": "end", "v": LOCAL_V })).await
+/// Asks the run at `path` to end: it answers first, then ends as if its window were closed. `by` is the terminal whose
+/// command does; none for a person. An old run refuses with `unsupported`.
+pub async fn end(path: &Path, token: &str, by: Option<&crate::by::By>) -> Result<(), Probe> {
+    ask_ok(path, token, serde_json::json!({ "op": "end", "v": LOCAL_V, "by": by })).await
 }
 
 /// Sends `r` (a `pty::reply::Reply` as JSON) to the run at `path` with no view. The refusal is the run's reason
@@ -364,6 +366,8 @@ pub struct Head {
     pub say: Option<super::reply::Say>,
     /// The rows of history a `read` wants before the screen.
     pub lines: u32,
+    /// The terminal whose command an `end` is; none for a person's.
+    pub by: Option<crate::by::By>,
 }
 
 #[derive(Deserialize)]
@@ -377,6 +381,8 @@ struct Request {
     say: Option<super::reply::Say>,
     #[serde(default)]
     lines: u32,
+    #[serde(default)]
+    by: Option<crate::by::By>,
 }
 
 /// Reads the request line and the token line, both within `HEAD_WAIT`. The error is what to tell the client.
@@ -392,7 +398,7 @@ pub async fn read_head<R: AsyncBufRead + Unpin>(r: &mut R, token: &str) -> Resul
         if sent.strip_suffix(b"\r").unwrap_or(&sent) != token.as_bytes() {
             return Err("bad token");
         }
-        Ok(Head { op: req.op, v: req.v, name: req.name, reply: req.reply, say: req.say, lines: req.lines })
+        Ok(Head { op: req.op, v: req.v, name: req.name, reply: req.reply, say: req.say, lines: req.lines, by: req.by })
     };
     tokio::time::timeout(HEAD_WAIT, both).await.unwrap_or(Err("timeout"))
 }
@@ -655,7 +661,7 @@ mod tests {
         let (l, path) = listen(d.path(), std::process::id()).await.unwrap();
         assert_eq!(fill(&path).kind(), std::io::ErrorKind::ConnectionRefused);
         assert_eq!(status(&path, &tok).await.unwrap_err(), Probe::Busy);
-        assert_eq!(end(&path, &tok).await.unwrap_err(), Probe::Unsent);
+        assert_eq!(end(&path, &tok, None).await.unwrap_err(), Probe::Unsent);
         assert!(scan_all(d.path(), &tok).await.1 && path.exists());
         // However the directory is written.
         let real = std::fs::canonicalize(d.path()).unwrap();
@@ -865,13 +871,6 @@ mod tests {
         // A run of version 1 sends no key, and none is sent back.
         assert_eq!(s.key, None);
         assert!(!serde_json::to_string(&s).unwrap().contains("key"));
-    }
-
-    #[test]
-    fn keys_are_16_lowercase_hex_and_differ() {
-        let (a, b) = (new_key(), new_key());
-        assert!(a.len() == 16 && a.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')), "{a}");
-        assert_ne!(a, b);
     }
 
     #[tokio::test]

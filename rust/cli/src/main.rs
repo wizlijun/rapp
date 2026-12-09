@@ -29,6 +29,8 @@ mod say;
 mod screen;
 mod session;
 mod term;
+mod trust;
+mod audit;
 mod update;
 
 use args::Cmd;
@@ -101,7 +103,7 @@ async fn main() {
             }
             // An agent asking for JSON gets its usage error as JSON too.
             let own = argv.iter().take_while(|a| *a != "--").any(|a| a == "--json");
-            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth")) && own {
+            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth" | "trust" | "audit")) && own {
                 out::Out { json: true }.fail("usage", &line, None);
             }
             eprintln!("{line}\n{}", args::USAGE);
@@ -199,6 +201,8 @@ async fn main() {
         Cmd::Auth { what, json } => auth::run(what, json).await,
         Cmd::Ctx { what, json } => ctx::run(what, json).await,
         Cmd::Tokens { what, json } => tokens::run(what, json).await,
+        Cmd::Trust { what, json } => trust::run(what, json).await,
+        Cmd::Audit { days, json } => audit::run(days, json),
         Cmd::Statusline { agy } => statusline::run(agy),
         Cmd::Emit { .. } => emit::run(cmd).await,
         Cmd::Res { what, json } => res::run(what, json).await,
@@ -281,12 +285,27 @@ fn owner_cmd(_name: Option<String>) {
 }
 
 /// `rapp term restore`: always sends explicit keys, resolved from one `term_saved` call, so what is restored is
-/// what `--list` shows.
+/// what `--list` shows. `--forget` with picks, which are keys, deletes those records.
 async fn term_restore(list: bool, forget: bool, picks: Vec<String>) {
+    if forget && !picks.is_empty() {
+        let (r, ..) = call(json!({"cmd":"term_delete","keys":picks})).await;
+        if r["ok"] != true {
+            fail(&say::forget_error(error_of(&r)));
+        }
+        let (n, left) = (r["deleted"].as_u64().unwrap_or(0), say::not_deleted(&r));
+        if n == 0 && left.is_empty() {
+            fail("没有成功：一份也没有删掉");
+        }
+        println!("已删掉 {n} 份");
+        if !left.is_empty() {
+            fail(&left.join("\n"));
+        }
+        return;
+    }
     if forget {
         let (r, ..) = call(json!({"cmd":"term_forget"})).await;
         if r["ok"] != true {
-            fail(&format!("没有成功：{}", say::plain(error_of(&r))));
+            fail(&say::forget_error(error_of(&r)));
         }
         println!("已清掉 {} 个", r["forgot"].as_u64().unwrap_or(0));
         return;

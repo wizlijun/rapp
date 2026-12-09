@@ -1,6 +1,7 @@
 //! Host as a component: looks at the terminals every `HostOpts::tick` and does what `plan` decides. What it sends to a
 //! terminal, the start command and the directory never go to the log; of each action only how it ended does.
 
+use super::check::{self, Check};
 use super::plan::{self, Action, HostCfg, Mem, TermRow, Waits};
 use super::upgrade;
 use crate::components::{Component, Ctx, Run, RunAs, Spec, Upgrade};
@@ -30,6 +31,8 @@ pub static SPEC: Spec = Spec {
 const BAD_CONFIG: &str = "配置有误";
 /// The reminder's key in the center service.
 const KEY: &str = "host-say-stuck";
+/// The key of the notice that the Host is not started for a harness set to ask for nothing.
+const ALLOW_ALL_KEY: &str = "host-allow-all";
 /// The looks after a terminal was opened, beside those at every tick: its shell is soon ready for the start command.
 const AFTER_OPEN: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10)];
 
@@ -49,11 +52,14 @@ pub struct HostOpts {
     pub waits: Waits,
     /// Whether this user has a desktop to open a window on.
     pub desktop: fn() -> bool,
+    /// Whether the harness is checked before it is started (exec-permission spec §4.10): always, but for tests of other
+    /// things, whose Host is a script.
+    pub checks: bool,
 }
 
 impl HostOpts {
     pub fn system() -> HostOpts {
-        HostOpts { tick: Duration::from_secs(30), minute: 60, waits: Waits::default(), desktop }
+        HostOpts { tick: Duration::from_secs(30), minute: 60, waits: Waits::default(), desktop, checks: true }
     }
 }
 
@@ -77,6 +83,8 @@ pub struct HostComponent {
     dir: PathBuf,
     /// The settings were upgraded, and version 1's reminder may still be on the phone.
     old_key: Arc<AtomicBool>,
+    /// What the user was told of a harness set to ask for nothing (`Host::allow_all`).
+    allow_all: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl HostComponent {
@@ -84,7 +92,7 @@ impl HostComponent {
     pub fn new(opts: HostOpts, data_root: &Path, id: Option<&str>) -> HostComponent {
         let id = id.filter(|id| !id.is_empty());
         let dir = id.map(|id| data_root.join("agent").join(id)).unwrap_or_default();
-        HostComponent { opts, dir, old_key: Arc::default() }
+        HostComponent { opts, dir, old_key: Arc::default(), allow_all: Arc::default() }
     }
 }
 
@@ -122,6 +130,7 @@ impl Component<State> for HostComponent {
         let opts = self.opts.clone();
         let cfg = HostCfg::parse(&ctx.config, &self.dir, opts.minute).ok().filter(|_| !ctx.bad_config());
         let old_key = self.old_key.clone();
+        let allow_all = self.allow_all.clone();
         Box::pin(async move {
             let Some(cfg) = cfg else {
                 ctx.degraded(BAD_CONFIG);
@@ -129,7 +138,7 @@ impl Component<State> for HostComponent {
                 return Ok(());
             };
             let mem = Mem::new(opts.waits.clone(), now());
-            let mut host = Host { state, opts, cfg, mem, soon: VecDeque::new(), failed: None, old_key, marked: None };
+            let mut host = Host { state, opts, cfg, mem, soon: VecDeque::new(), failed: None, old_key, marked: None, allow_all };
             host.watch(&ctx).await;
             if host.mem.reminder_stands() {
                 host.clear();
@@ -156,6 +165,9 @@ struct Host {
     old_key: Arc<AtomicBool>,
     /// The Host Agent terminal as last shown to rapp-term; none before that worked.
     marked: Option<Option<String>>,
+    /// Why it is not started, as the user was told it; none while it may be. Kept by the component across its runs: new
+    /// settings start a new run, and that one takes the notice back.
+    allow_all: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl Host {
@@ -194,7 +206,15 @@ impl Host {
         }
         let at = now();
         self.mem.see(&self.cfg, &terms, busy, dir_ok, at);
+        // Not started, nor its program, while its harness is set to ask for nothing (exec-permission spec §4.10).
+        let home = rapp_net::config::user_home().unwrap_or_default();
+        let checked = if self.opts.checks { check::check(&self.cfg.start, &self.cfg.dir, &home) } else { Check::Fine };
+        self.told_allow_all(&checked);
+        let blocked = matches!(checked, Check::AllowAll(_));
         for action in plan::next(&self.cfg, &terms, &self.mem, at) {
+            if blocked && matches!(action, Action::Open | Action::Type { .. }) {
+                continue;
+            }
             self.act(ctx, action).await?;
         }
         // Asked again, so that a window that did not open is said now and not at the next look.
@@ -202,6 +222,11 @@ impl Host {
             Action::Degraded(why) => Some(why),
             _ => None,
         });
+        let why = match checked {
+            Check::AllowAll(w) => Some(w),
+            Check::Unknown(p) => why.or(Some(format!("不认识 {p} 的权限配置，没有检查"))),
+            Check::Fine => why,
+        };
         match why {
             Some(why) => ctx.degraded(&why),
             None => ctx.running(),
@@ -308,6 +333,39 @@ impl Host {
         Some(r.map(drop))
     }
 
+    /// Tells the user once that the Host is not started for a harness set to ask for nothing, and audits it; takes it back
+    /// once that is put right.
+    fn told_allow_all(&mut self, checked: &Check) {
+        let told = self.allow_all.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let set = |v: Option<String>| *self.allow_all.lock().unwrap_or_else(|e| e.into_inner()) = v;
+        match checked {
+            Check::AllowAll(why) if told.as_deref() != Some(why) => {
+                let text = format!("{} 没有启动：{why}", self.cfg.name);
+                if emit(&self.state, "host_allow_all", ALLOW_ALL_KEY, json!({"level": "ask", "text": text})) {
+                    set(Some(why.clone()));
+                }
+                if let Some(root) = self.state.own_name.data_root() {
+                    let line = rapp_net::audit::Line {
+                        ts: rapp_net::audit::now_ms(),
+                        via: rapp_net::audit::via::HOST_START.into(),
+                        who: rapp_net::audit::who::TERM.into(),
+                        text: Some(why.clone()),
+                        decision: rapp_net::audit::decision::REFUSED.into(),
+                        ..Default::default()
+                    };
+                    if rapp_net::audit::append(root, &line).is_err() {
+                        self.state.log.event(Lvl::Warn, "audit_failed", json!({}));
+                    }
+                }
+            }
+            Check::AllowAll(_) => {}
+            _ if told.is_some() && emit(&self.state, "host_allow_all_clear", ALLOW_ALL_KEY, json!({"level": "clear", "text": ""})) => {
+                set(None);
+            }
+            _ => {}
+        }
+    }
+
     /// The answer of this machine's own rapp-term; the error is its text.
     async fn ask(&self, req: Value, wait: Duration) -> Result<Value, String> {
         let v = term::local(&self.state, &req, wait).await;
@@ -373,7 +431,7 @@ mod tests {
     use serde_json::json;
 
     fn host(dir: &str) -> HostComponent {
-        HostComponent { opts: HostOpts::system(), dir: dir.into(), old_key: Arc::default() }
+        HostComponent { opts: HostOpts::system(), dir: dir.into(), old_key: Arc::default(), allow_all: Arc::default() }
     }
 
     #[test]

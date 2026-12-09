@@ -1,6 +1,7 @@
 //! `rapp term ls|open|send|read|wait|end` (term-commands spec §4): a program looks after the terminals of this device and of
-//! others through the local service's IPC. The result goes to stdout; a failure is one line on stderr. With `--json` stdout
-//! has exactly one JSON object, either way. What is sent, or run in a new terminal, is in no message.
+//! others through the local service's IPC. `rapp term hist|show` (session-history spec §7.1) tell what became of this device's.
+//! The result goes to stdout; a failure is one line on stderr. With `--json` stdout has exactly one JSON object, either way.
+//! What is sent, or run in a new terminal, is in no message.
 
 use crate::ipc::{self, Gone};
 use crate::say::plain;
@@ -10,7 +11,7 @@ use std::io::Write;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, Lines};
 
-pub const VERBS: [&str; 6] = ["ls", "open", "send", "read", "wait", "end"];
+pub const VERBS: [&str; 8] = ["ls", "open", "send", "read", "wait", "end", "hist", "show"];
 /// The most bytes one `send` takes: `pty::reply::MAX_TEXT` of rapp-term.
 const MAX_TEXT: usize = 3000;
 /// The most rows of history one `read` takes: `wire::MAX_HISTORY` of rapp-term.
@@ -23,6 +24,8 @@ const CALL: Duration = Duration::from_secs(75);
 const TIMEOUT: u64 = 100;
 /// Without `--after`, how long a terminal has to begin.
 const BEGIN: Duration = Duration::from_secs(3);
+/// The most ids a line about an ambiguous name has: any number of ended terminals can have one name.
+const MAX_IDS: usize = 8;
 /// Before the list is asked for again, and a terminal that is not on it. Another device gets more and more time, up to 8
 /// times this: each try may ask the relay for it, which allows 60 a minute for all that want to reach that device.
 const AGAIN: Duration = Duration::from_millis(500);
@@ -42,12 +45,16 @@ const UNKNOWN: &str = "unknown";
 pub enum What {
     Ls { device: Option<String> },
     /// `cwd` as it was typed; none is the current directory, on another device the home there.
-    Open { device: Option<String>, name: Option<String>, cwd: Option<String>, argv: Vec<String> },
-    Send { at: Session, text: String, enter: bool, keys: Vec<String>, answer: Option<u64> },
+    /// `hold`: how long to wait for a person when the command must be let through (exec-permission spec §4.6).
+    Open { device: Option<String>, name: Option<String>, cwd: Option<String>, argv: Vec<String>, hold: Option<u64> },
+    /// `allow_once`, `deny`: the answers to a permission question (§4.5); `note`: why, or an opinion (§4.4, §4.8).
+    Send { at: Session, text: String, enter: bool, keys: Vec<String>, answer: Option<u64>, gate: Gate },
     Read { at: Session, lines: u32 },
     /// `timeout` in seconds.
     Wait { at: Session, after: Option<u64>, timeout: u64 },
     End { at: Session },
+    Hist { device: Option<String> },
+    Show { at: Session },
 }
 
 /// Whether `args` (from `term` on) are one of these commands, and then whether `--json` is among its options.
@@ -66,8 +73,22 @@ fn number<'a, T: std::str::FromStr>(it: &mut impl Iterator<Item = &'a String>, b
 }
 
 /// The options and words behind `verb`. The error never has a word of what was to be sent or run, quoted or not.
+/// What a send says to the gates (exec-permission spec §4.4–§4.8).
+#[derive(Debug, PartialEq, Default, Clone)]
+pub struct Gate {
+    pub hold: Option<u64>,
+    pub note: Option<String>,
+    pub allow_once: bool,
+    pub deny: bool,
+}
+
+/// The longest `--hold`, in seconds, and the longest `--note`, in characters.
+const HOLD_MAX: u64 = 600;
+const NOTE_MAX: usize = 200;
+
 pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
     const ANSWER: &str = "--answer 后面要写状态号（rapp term ls 的第 4 列）";
+    let hold_error = || format!("--hold 后面要写秒数，1 到 {HOLD_MAX}");
     const AFTER: &str = "--after 后面要写状态号（rapp term send 打印的那个）";
     const KEYS: &str = "--keys 后面要写键名，用逗号分开";
     const TIMEOUT_ERROR: &str = "--timeout 后面要写秒数，最少 1";
@@ -80,6 +101,7 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
     let (mut device, mut name, mut cwd) = (None, None, None);
     let (mut enter, mut keys, mut answer) = (true, Vec::new(), None);
     let (mut lines, mut after, mut timeout) = (0, None, TIMEOUT);
+    let mut gate = Gate::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match (verb, a.as_str()) {
@@ -95,6 +117,22 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
                 }
             }
             ("send", "--answer") => answer = Some(number(&mut it, ANSWER)?),
+            ("send" | "open", "--hold") => {
+                let h: u64 = number(&mut it, &hold_error())?;
+                if !(1..=HOLD_MAX).contains(&h) {
+                    return Err(hold_error());
+                }
+                gate.hold = Some(h);
+            }
+            ("send", "--note") => {
+                let n = value(&mut it, "--note 后面要写一句话")?;
+                if n.trim().is_empty() || n.chars().count() > NOTE_MAX {
+                    return Err(format!("--note 要写 1 到 {NOTE_MAX} 个字"));
+                }
+                gate.note = Some(n);
+            }
+            ("send", "--allow-once") => gate.allow_once = true,
+            ("send", "--deny") => gate.deny = true,
             ("read", "--lines") => {
                 lines = number(&mut it, &lines_error())?;
                 if lines > MAX_LINES {
@@ -122,16 +160,32 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
     }
     let what = match verb {
         "open" if !words.is_empty() => return Err("要运行的命令写在 -- 后面".into()),
-        "open" => What::Open { device, name, cwd, argv: tail.unwrap_or_default().to_vec() },
+        "open" => What::Open { device, name, cwd, argv: tail.unwrap_or_default().to_vec(), hold: gate.hold },
         "send" => {
             words.extend(tail.filter(|t| !t.is_empty()).map(|t| t.join(" ")));
             let mut words = words.into_iter();
             let at = words.next().ok_or("要写会话和文字")?;
-            let text = words.next().ok_or("要写文字；只按键就写 '' --no-enter --keys 键")?;
+            // An answer by its flag, or a note on the question alone, has no text.
+            let bare = gate.allow_once || gate.deny || (gate.note.is_some() && answer.is_some());
+            let text = match words.next() {
+                Some(t) => t,
+                None if bare => String::new(),
+                None => return Err("要写文字；只按键就写 '' --no-enter --keys 键".into()),
+            };
             if words.next().is_some() {
                 return Err("文字只能写一段，用引号括起来".into());
             }
-            What::Send { at: session::parse(&at)?, text, enter, keys, answer }
+            if gate.allow_once && gate.deny {
+                return Err("--allow-once 和 --deny 只能写一个".into());
+            }
+            if (gate.allow_once || gate.deny) && answer.is_none() {
+                return Err("--allow-once、--deny 要和 --answer 状态号一起写".into());
+            }
+            if (gate.allow_once || gate.deny) && (!text.is_empty() || !keys.is_empty()) {
+                return Err("--allow-once、--deny 不带文字和键".into());
+            }
+            let enter = enter && !(gate.allow_once || gate.deny || (bare && text.is_empty()));
+            What::Send { at: session::parse(&at)?, text, enter, keys, answer, gate }
         }
         _ => {
             words.extend(tail.unwrap_or_default().iter().cloned());
@@ -139,16 +193,18 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
                 return Err(format!("多写了：{}", plain(extra)));
             }
             let word = words.pop();
-            if verb == "ls" {
+            if matches!(verb, "ls" | "hist") {
                 if word.as_deref() == Some("") {
                     return Err("设备不能是空的".into());
                 }
-                return Ok((What::Ls { device: word }, json));
+                let what = if verb == "ls" { What::Ls { device: word } } else { What::Hist { device: word } };
+                return Ok((what, json));
             }
             let at = session::parse(&word.ok_or("要写会话")?)?;
             match verb {
                 "read" => What::Read { at, lines },
                 "wait" => What::Wait { at, after, timeout },
+                "show" => What::Show { at },
                 _ => What::End { at },
             }
         }
@@ -163,6 +219,8 @@ fn exit(code: &str) -> i32 {
         USAGE | "too long" | "unknown key" | "not a key" | "empty" | "invalid name" | "invalid command" | "no such directory" => 2,
         "asking" => 4,
         "not own" | "no caller" => 5,
+        "denied" | "only person" => 6,
+        "waiting" => 7,
         _ => 3,
     }
 }
@@ -195,18 +253,32 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
     let code = r["error"].as_str().unwrap_or_default();
     let text = |k: &str| plain(r[k].as_str().unwrap_or_default());
     let line = match code {
+        "not found" if verb == "show" => "没有这个终端的记录；开着的用 rapp term ls 看，结束了的用 rapp term hist 看",
         "not found" => "没有这个终端，可能已经结束；用 rapp term ls 看现有的",
         "ambiguous" => {
             let ids: Vec<String> = r["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).map(plain).collect();
-            return (code, format!("有不止一个终端叫这个名字，改写编号：{}", ids.join("、")));
+            let more = if ids.len() > MAX_IDS { format!(" 等 {} 个", ids.len()) } else { String::new() };
+            return (code, format!("有不止一个终端叫这个名字，改写编号：{}{more}", ids[..ids.len().min(MAX_IDS)].join("、")));
         }
         "gone" if verb == "open" => "新终端刚开就结束了；看看它的 shell 能不能正常启动",
         "gone" => "这个终端已经结束",
         "busy" => "有终端没有回应，等一会再试",
         "old window" => "这个终端是旧版本开的，重开后再用",
         "asking" => {
-            "终端停在确认框，没有送。先用 rapp term read 看它问什么；要答复就加 --answer 状态号（rapp term ls 的第 4 列），只有开它的终端能答复"
+            "终端停在确认框，没有送。先用 rapp term read 看它问什么；权限确认框用 --allow-once 或 --deny 加 --answer 状态号（rapp term ls 的第 4 列）答复，只有开它的终端能答复"
         }
+        "denied" => {
+            return (code, match r["why"].as_str() {
+                Some("void") => "卡片作废了：等东家答复的时候那个终端变了（有人打了字、状态变了或终端没了），什么都没有送".into(),
+                Some("expired") => "60 分钟没人答，卡片过期了，什么都没有送".into(),
+                _ => match r["said"].as_str().filter(|s| !s.is_empty()) {
+                    Some(s) => format!("东家没有同意，什么都没有送。东家说：{}", plain(s)),
+                    None => "东家没有同意，什么都没有送".into(),
+                },
+            })
+        }
+        "waiting" => "在等东家答复：卡片还在，东家批了会自己送进去。用同样的参数再运行一次接着等",
+        "only person" => "这件事只有东家能做，没有送。确认框在东家手机的「需要你」里；不要换办法绕过，可以用 --note 附一句意见",
         "changed" => "终端的状态变了，没有送；用 rapp term read 再看一遍",
         "typed" => "确认框出来以后有人打过字，没有送；用 rapp term read 再看一遍",
         "too long" if verb == "open" => return (code, format!("启动命令太长，没有开终端；最多 {MAX_TEXT} 字节")),
@@ -229,11 +301,14 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
         }
         "invalid command" => "启动命令里有控制字符，没有开终端",
         "unsupported" => "这个系统上还不能用命令开终端",
+        "unreadable" => "这个终端的记录读不出来；看看磁盘和数据目录的权限，再试一次",
         "unsure" => match verb {
             "open" => "没有等到回应，终端可能已经开了；先用 rapp term ls 看，再决定要不要重开",
             "end" => "没有等到回应，终端可能已经结束，也可能过一会才结束；用 rapp term ls 看，还在就再结束一次",
             _ => "没有等到回应，文字可能已经送到；先用 rapp term read 看，再决定要不要重送",
         },
+        // Of the others, only an older service says this.
+        "other device" if matches!(verb, "hist" | "show") => "终端历史只能在它自己的设备上看；到那台设备上运行 rapp term hist 或 rapp term show",
         "old device" => "版本旧，不支持 rapp term，什么都没做；先在那台设备上更新 rApp",
         "offline" => "连不上，什么都没做",
         "no key" => "本机还没有接入，连不上别的设备",
@@ -289,19 +364,29 @@ fn told(error: &str, far: bool) -> String {
         "macOS is asking on that Mac whether rApp may control Ghostty: answer it there, then open again" => {
             "macOS 正在问要不要让 rApp 控制 Ghostty，没有开终端；在这台 Mac 上答复它，再开一次"
         }
+        "macOS is asking on that Mac whether rApp may control iTerm: answer it there, then open again" => {
+            "macOS 正在问要不要让 rApp 控制 iTerm，没有开终端；在这台 Mac 上答复它，再开一次"
+        }
         "Terminal did not answer: on that Mac, allow rApp to control Terminal and System Events" => {
             "Terminal 没有回应，没有开终端；在 系统设置 › 隐私与安全性 › 自动化 里允许 rApp 控制 Terminal 和 System Events，再开一次"
         }
         "Ghostty did not answer: on that Mac, allow rApp to control Ghostty" => {
             "Ghostty 没有回应，没有开终端；在 系统设置 › 隐私与安全性 › 自动化 里允许 rApp 控制 Ghostty，再开一次"
         }
+        "iTerm did not answer: on that Mac, allow rApp to control iTerm" => {
+            "iTerm 没有回应，没有开终端；在 系统设置 › 隐私与安全性 › 自动化 里允许 rApp 控制 iTerm，再开一次"
+        }
         "Terminal did not answer in time: that Mac is busy, try again" => "这台 Mac 太忙，Terminal 没有及时回应，没有开终端；等一会再试",
         "Ghostty did not answer in time: that Mac is busy, try again" => "这台 Mac 太忙，Ghostty 没有及时回应，没有开终端；等一会再试",
+        "iTerm did not answer in time: that Mac is busy, try again" => "这台 Mac 太忙，iTerm 没有及时回应，没有开终端；等一会再试",
         "rApp may not control Terminal on that Mac: allow it in System Settings › Privacy & Security › Automation" => {
             "macOS 不让 rApp 控制 Terminal，没有开终端；在 系统设置 › 隐私与安全性 › 自动化 里允许，再开一次"
         }
         "rApp may not control Ghostty on that Mac: allow it in System Settings › Privacy & Security › Automation" => {
             "macOS 不让 rApp 控制 Ghostty，没有开终端；在 系统设置 › 隐私与安全性 › 自动化 里允许，再开一次"
+        }
+        "rApp may not control iTerm on that Mac: allow it in System Settings › Privacy & Security › Automation" => {
+            "macOS 不让 rApp 控制 iTerm，没有开终端；在 系统设置 › 隐私与安全性 › 自动化 里允许，再开一次"
         }
         _ => return format!("没有成功：{}", plain(error)),
     };
@@ -314,16 +399,34 @@ fn put(text: &str) {
     let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
 }
 
-/// Ends with `line` on stderr and, with `--json`, the object for it, which has `more` too, on stdout.
+/// `v` as one line. JSON escapes the control characters up to 0x1f by itself; the others, which can begin an escape sequence as
+/// well, only here. They can be nowhere but in a string.
+fn one_line(v: &Value) -> String {
+    let mut out = String::new();
+    for c in v.to_string().chars() {
+        match c {
+            '\u{7f}'..='\u{9f}' => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('\n');
+    out
+}
+
+/// Ends with `line` on stderr and, with `--json`, the object for it, which has `more` too, on stdout. What a person
+/// said, or that one still waits, is the result of the command: on stdout (exec-permission spec §4.4).
 fn fail(json: bool, code: &str, line: &str, more: &Value) -> ! {
     if json {
         let mut v = json!({"ok": false, "error": code, "message": line});
-        for k in ["device", "device_name", "term", "ids"] {
+        for k in ["device", "device_name", "term", "ids", "why", "said"] {
             if !more[k].is_null() {
                 v[k] = more[k].clone();
             }
         }
-        put(&format!("{v}\n"));
+        put(&one_line(&v));
+    } else if code == "denied" || code == "waiting" {
+        put(&format!("{line}\n"));
+        std::process::exit(exit(code))
     }
     eprintln!("{line}");
     std::process::exit(exit(code))
@@ -341,11 +444,16 @@ fn refuse(json: bool, verb: &str, r: &Value) -> ! {
 /// The result: `v` as it is with `--json`, else `text`.
 fn done(json: bool, v: &Value, text: &str) -> ! {
     if json {
-        put(&format!("{v}\n"));
+        put(&one_line(v));
     } else {
         put(text);
     }
     std::process::exit(0)
+}
+
+/// How much longer than its own time a command has, for a person to answer its card (`--hold`, 100 s by default).
+fn held(hold: Option<u64>) -> Duration {
+    Duration::from_secs(hold.unwrap_or(100).min(HOLD_MAX))
 }
 
 /// The service's answer to `cmd`, or why there is none as one.
@@ -392,18 +500,134 @@ fn cell(v: &Value) -> String {
     }
 }
 
+/// What turns the text around it or cannot be seen: as `pty::ps` of rapp-term has it.
+fn invisible(c: char) -> bool {
+    let n = c as u32;
+    n == 0x061c
+        || (0x200b..=0x200f).contains(&n)
+        || (0x202a..=0x202e).contains(&n)
+        || (0x2060..=0x2069).contains(&n)
+        || n == 0xfeff
+}
+
+/// [`cell`] for a person to read, without [`invisible`] characters. Not for `ls`: a program may take a directory from there.
+fn shown(v: &Value) -> String {
+    match v.as_str() {
+        Some(s) => cell(&json!(s.replace(invisible, ""))),
+        None => cell(v),
+    }
+}
+
+/// The terminal `by`, whose command did something, its parts as `cell` makes them; `-` for a person.
+fn who(by: &Value, cell: fn(&Value) -> String) -> String {
+    match by {
+        Value::Null => "-".into(),
+        b => format!("{}/{}({})", cell(&b["dev"]), cell(&b["term"]), cell(&b["name"])),
+    }
+}
+
 /// The lines of `ls`: id, name, state, its number, program, directory, who opened it.
 fn table(r: &Value) -> String {
     let line = |t: &Value| {
-        let by = match &t["by"] {
-            Value::Null => "-".into(),
-            b => format!("{}/{}({})", cell(&b["dev"]), cell(&b["term"]), cell(&b["name"])),
-        };
+        let by = who(&t["by"], cell);
         let st = &t["st"];
         let cells = [&t["id"], &t["name"], &st["state"], &st["seq"], &t["fg"], &t["cwd"]].map(cell);
         format!("{}\t{by}\n", cells.join("\t"))
     };
     r["terms"].as_array().into_iter().flatten().map(line).collect()
+}
+
+/// The Unix second `v` here; `-` for none.
+fn time(v: &Value) -> String {
+    v.as_u64().filter(|&s| s > 0).map_or_else(|| "-".into(), |s| crate::center::local_time(s.saturating_mul(1000)))
+}
+
+/// When the terminal of the snapshot `s` ended; of one that could not say, when it was last heard of.
+fn ended_at(s: &Value) -> &Value {
+    if s["end"]["at"].as_u64() > Some(0) { &s["end"]["at"] } else { &s["saved"] }
+}
+
+/// The lines of `hist`: key, name, how it ended, its state then, when, what it was for.
+fn ended_table(r: &Value) -> String {
+    let line = |s: &Value| {
+        let end = &s["end"];
+        let [key, name, how, state, first] = [&s["key"], &s["name"], &end["how"], &end["state"], &s["first"]].map(shown);
+        format!("{key}\t{name}\t{how}\t{state}\t{}\t{first}\n", time(ended_at(s)))
+    };
+    r["hist"].as_array().into_iter().flatten().map(line).collect()
+}
+
+/// What `show` prints: who the terminal is, then a line for each thing that happened. Under a stop is the screen, four columns in.
+fn record(r: &Value) -> String {
+    let (s, end) = (&r["snap"], &r["snap"]["end"]);
+    let last = match (r["live"] == true, end) {
+        (true, _) => "还开着".into(),
+        (_, Value::Null) => format!("断掉了，最后一次记下是 {}", time(ended_at(s))),
+        _ => {
+            let state = if end["state"].is_null() { String::new() } else { format!("，状态 {}", shown(&end["state"])) };
+            let by = if end["by"].is_null() { String::new() } else { format!("，由 {} 结束", who(&end["by"], shown)) };
+            format!("{}，{}{state}{by}", shown(&end["how"]), time(ended_at(s)))
+        }
+    };
+    let [key, name, cwd, first] = [&s["key"], &s["name"], &s["cwd"], &s["first"]].map(shown);
+    let mut out = format!("编号：{key}\n名字：{name}\n目录：{cwd}\n起因：{first}\n结束：{last}\n\n");
+    let lines = r["lines"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if lines.is_empty() {
+        out.push_str("（没有时间线）\n");
+    }
+    for l in lines {
+        out.push_str(&happened(l));
+    }
+    out
+}
+
+/// One line of a timeline, as `record` has it.
+fn happened(l: &Value) -> String {
+    let what = match l["t"].as_str().unwrap_or_default() {
+        "open" | "resume" => who(&l["by"], shown),
+        "in" => {
+            // All of it on this line.
+            let text = l["text"].as_str().map(|t| json!(t.replace(['\n', '\t'], " ")));
+            format!("{} {}", shown(&l["src"]), shown(&text.unwrap_or_default()))
+        }
+        "prog" => shown(&l["prog"]),
+        "stop" => [&l["state"], &l["kind"], &l["prog"]].map(shown).join(" "),
+        "end" => format!("{} {}", shown(&l["how"]), who(&l["by"], shown)),
+        "lost" => cell(&l["n"]),
+        // `full`, and what a later version has.
+        _ => String::new(),
+    };
+    let cut = if l["cut"] == true { "（截断）" } else { "" };
+    let line = format!("{} {} {what}", time(&l["at"]), shown(&l["t"]));
+    let mut out = format!("{}{cut}\n", line.trim_end());
+    if l["t"] == "stop" {
+        out.extend(l["text"].as_str().unwrap_or_default().lines().map(|t| format!("    {}\n", plain(t))));
+    }
+    out
+}
+
+/// The whole answer to `show`, whose timeline comes in pages.
+async fn whole_record(json: bool, at: Session) -> Value {
+    let mut cmd = json!({"cmd": "term_show", "device": at.device, "term": at.term});
+    let mut r = must(json, "show", cmd.clone(), CALL).await;
+    let lines = |r: &mut Value| match r["lines"].take() {
+        Value::Array(l) => l,
+        _ => Vec::new(),
+    };
+    let (mut all, mut from, mut next) = (lines(&mut r), 0, r["next"].as_u64());
+    // The rest of this one, whatever is called so by then.
+    cmd["term"] = r["term"].clone();
+    while let Some(n) = next.filter(|&n| n > from) {
+        (from, cmd["from"]) = (n, json!(n));
+        let mut page = must(json, "show", cmd.clone(), CALL).await;
+        all.append(&mut lines(&mut page));
+        next = page["next"].as_u64();
+    }
+    r["lines"] = Value::Array(all);
+    if let Some(r) = r.as_object_mut() {
+        r.remove("next");
+    }
+    r
 }
 
 /// What `wait` does next.
@@ -644,7 +868,7 @@ pub async fn run(what: What, json: bool) {
             }
             done(json, &r, &table(&r))
         }
-        What::Open { device, name, cwd, argv } => {
+        What::Open { device, name, cwd, argv, hold } => {
             // Another device goes by what was typed. Which one `device` means, the service knows.
             let here = absolute(cwd.as_deref());
             if here.is_none() && device.is_none() {
@@ -654,18 +878,35 @@ pub async fn run(what: What, json: bool) {
                 "cmd": "term_open_cmd", "device": device, "caller": caller, "name": name,
                 "cwd": cwd, "cwd_here": here, "argv": argv,
             });
-            let r = must(json, "open", cmd, OPEN_CALL).await;
+            let mut cmd = cmd;
+            if let Some(h) = hold {
+                cmd["hold"] = json!(h);
+            }
+            let r = must(json, "open", cmd, OPEN_CALL + held(hold)).await;
             done(json, &r, &format!("{}/{}\n", cell(&r["device"]), cell(&r["term"])))
         }
-        What::Send { at, text, enter, keys, answer } => {
+        What::Send { at, text, enter, keys, answer, gate } => {
             if text.len() > MAX_TEXT {
                 refuse(json, "send", &json!({"error": "too long"}));
             }
-            let cmd = json!({
+            let mut cmd = json!({
                 "cmd": "term_send", "device": at.device, "caller": caller, "term": at.term,
                 "text": text, "enter": enter, "keys": keys, "answer": answer,
             });
-            let r = must(json, "send", cmd, CALL).await;
+            // Only what is said: an older service would not know them anyway.
+            if let Some(h) = gate.hold {
+                cmd["hold"] = json!(h);
+            }
+            if let Some(n) = &gate.note {
+                cmd["note"] = json!(n);
+            }
+            if gate.allow_once {
+                cmd["allow_once"] = json!(true);
+            }
+            if gate.deny {
+                cmd["deny"] = json!(true);
+            }
+            let r = must(json, "send", cmd, CALL + held(gate.hold)).await;
             done(json, &r, &format!("{}\n", cell(&r["seq"])))
         }
         What::Read { at, lines } => {
@@ -677,6 +918,17 @@ pub async fn run(what: What, json: bool) {
         What::End { at } => {
             let r = must(json, "end", json!({"cmd": "term_end", "device": at.device, "caller": caller, "term": at.term}), CALL).await;
             done(json, &r, "")
+        }
+        What::Hist { device } => {
+            let r = must(json, "hist", json!({"cmd": "term_hist", "device": device}), CALL).await;
+            if cfg!(windows) && !json {
+                eprintln!("Windows 上还不记终端历史，这里只有能恢复的");
+            }
+            done(json, &r, &ended_table(&r))
+        }
+        What::Show { at } => {
+            let r = whole_record(json, at).await;
+            done(json, &r, &if json { String::new() } else { record(&r) })
         }
     }
 }
@@ -699,12 +951,13 @@ mod tests {
 
     #[test]
     fn term_commands_parse() {
-        let send = |text: &str, enter, keys: &[&str], answer| What::Send { at: here("w"), text: text.into(), enter, keys: words(keys), answer };
+        let send = |text: &str, enter, keys: &[&str], answer| What::Send { at: here("w"), text: text.into(), enter, keys: words(keys), answer, gate: Gate::default() };
         let open = |device: Option<&str>, name: Option<&str>, cwd: Option<&str>, argv: &[&str]| What::Open {
             device: device.map(Into::into),
             name: name.map(Into::into),
             cwd: cwd.map(Into::into),
             argv: words(argv),
+            hold: None,
         };
         for (args, what, json) in [
             (&["ls"][..], What::Ls { device: None }, false),
@@ -729,10 +982,42 @@ mod tests {
             // What `send` prints for a terminal without a state.
             (&["wait", "w", "--after", "-"], What::Wait { at: here("w"), after: None, timeout: 100 }, false),
             (&["end", "w"], What::End { at: here("w") }, false),
+            (&["hist"], What::Hist { device: None }, false),
+            (&["hist", "mini", "--json"], What::Hist { device: Some("mini".into()) }, true),
+            (&["show", "w"], What::Show { at: here("w") }, false),
+            (&["show", "mini/1796734500t00", "--json"], What::Show { at: Session { device: Some("mini".into()), term: "1796734500t00".into() } }, true),
             (&["end", "term:pty:a", "--json"], What::End { at: here("term:pty:a") }, true),
         ] {
             assert_eq!(p(args), Ok((what, json)), "{args:?}");
         }
+    }
+
+    #[test]
+    fn the_gate_flags() {
+        let gate = |args: &[&str]| match p(args) {
+            Ok((What::Send { text, enter, gate, .. }, _)) => (text, enter, gate),
+            other => panic!("{other:?}"),
+        };
+        let (text, enter, g) = gate(&["send", "w", "--allow-once", "--answer", "7"]);
+        assert_eq!((text.as_str(), enter, g.allow_once, g.deny), ("", false, true, false));
+        let (_, _, g) = gate(&["send", "w", "--deny", "--answer", "7", "--note", "它要删东西"]);
+        assert_eq!((g.deny, g.note.as_deref()), (true, Some("它要删东西")));
+        let (text, enter, g) = gate(&["send", "w", "--note", "看过了", "--answer", "7"]);
+        assert_eq!((text.as_str(), enter, g.note.as_deref()), ("", false, Some("看过了")));
+        let (text, enter, g) = gate(&["send", "w", "ls", "--hold", "5", "--note", "看一眼"]);
+        assert_eq!((text.as_str(), enter, g.hold), ("ls", true, Some(5)));
+        assert!(matches!(p(&["open", "--hold", "9", "--", "claude"]), Ok((What::Open { hold: Some(9), .. }, _))));
+        for bad in [
+            &["send", "w", "--allow-once"][..],
+            &["send", "w", "--allow-once", "--deny", "--answer", "1"],
+            &["send", "w", "1", "--allow-once", "--answer", "1"],
+            &["send", "w", "x", "--hold", "0"],
+            &["send", "w", "x", "--hold", "601"],
+            &["send", "w", "x", "--note", ""],
+        ] {
+            assert!(p(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!((exit("denied"), exit("only person"), exit("waiting")), (6, 6, 7));
     }
 
     #[test]
@@ -843,7 +1128,7 @@ mod tests {
         let launch = texts(include_str!("../../term/src/pty/launch.rs"), "pub const ");
         let config = texts(include_str!("../../term/src/config.rs"), "pub const ");
         let mut all: Vec<_> = launch.into_iter().chain(config).filter(|(_, t)| t.contains(' ')).collect();
-        assert_eq!(all.len(), 12, "{all:?}");
+        assert_eq!(all.len(), 16, "{all:?}");
         let serve = texts(include_str!("../../term/src/serve.rs"), "const ");
         all.extend(serve.into_iter().filter(|(name, _)| ["NOT_STARTED", "NO_LAUNCHER", "NO_SHELL", "FAILED"].contains(name)));
         assert!(all.iter().any(|(name, _)| *name == "NOT_STARTED") && all.len() >= 14, "{all:?}");
@@ -864,6 +1149,7 @@ mod tests {
             assert!(!line.contains("没有成功") && !line.contains(text) && !line.contains(char::is_control), "{name}: {line}");
             assert_eq!(line.contains("系统设置 › 隐私与安全性 › 自动化"), name.ends_with("DENIED") || name.ends_with("NO_ANSWER"), "{name}: {line}");
             assert_eq!(line.contains("Ghostty"), name.contains("GHOSTTY"), "{name}: {line}");
+            assert_eq!(line.contains("iTerm"), name.contains("ITERM"), "{name}: {line}");
         }
         let dialog = dialog();
         let line = failure("open", &json!({"error": format!("{dialog} (SecurityAgent): 要\n密码「好」")})).1;
@@ -886,6 +1172,11 @@ mod tests {
             }
             assert_eq!(exit(error), 3);
         }
+        for verb in ["hist", "show"] {
+            let line = "Mac-B：终端历史只能在它自己的设备上看；到那台设备上运行 rapp term hist 或 rapp term show";
+            assert_eq!(failure(verb, &far("other device")), ("other device", line.into()));
+        }
+        assert_eq!(exit("other device"), 3);
         // This device is the one without: no other's name in front.
         for verb in VERBS {
             assert_eq!(failure(verb, &far("no key")), ("no key", "本机还没有接入，连不上别的设备".into()));
@@ -944,6 +1235,12 @@ mod tests {
         assert!(include_str!("../../term/src/pty/reply.rs").contains("pub const MAX_KEYS: usize = 100;"));
         assert!(include_str!("../../term/src/serve/commands.rs").contains("pub const MAX_CHILDREN: usize = 8;"));
         assert!(include_str!("../../term/src/wire.rs").contains(&format!("pub const MAX_HISTORY: u32 = {MAX_LINES};")));
+    }
+
+    #[test]
+    fn the_invisible_characters_are_rapp_terms() {
+        let body = |src: &'static str| src.split_once("fn invisible(c: char) -> bool {").unwrap().1.split_once("\n}").unwrap().0;
+        assert_eq!(body(include_str!("term.rs")), body(include_str!("../../term/src/pty/ps.rs")));
     }
 
     #[test]

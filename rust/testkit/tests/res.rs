@@ -305,7 +305,7 @@ async fn a_session_left_out_of_an_answer_is_asked_for_again_and_keeps_its_list()
     let bins = bins();
     let miss = bins.path().join("miss-lists");
     let a = Rig::start_on(bins).await;
-    // The grace is for random keys only, and the fake's own session has a name there.
+    // The grace is for ids with a key only, and the fake's own session has a name there.
     std::fs::write(a.home.join("term.json"), r#"{"allow":true,"fake_rows":["00000000000000aa"]}"#).unwrap();
     let (t, f) = ("term:pty:00000000000000aa", a.file("a.md", "x"));
     let r = a.ipc(json!({"cmd":"res_add","term":t,"paths":[f]})).await;
@@ -405,8 +405,8 @@ async fn a_list_outlives_the_service() {
     a.log_has_no("报告");
 }
 
-/// A session of the fake `rapp-term` with a random key.
-const RANDOM: &str = "term:pty:00000000000000aa";
+/// A session of the fake `rapp-term` with a key, which is never given to another.
+const KEYED: &str = "term:pty:00000000000000aa";
 
 #[tokio::test]
 async fn only_the_list_of_an_id_never_given_twice_is_kept() {
@@ -415,13 +415,13 @@ async fn only_the_list_of_an_id_never_given_twice_is_kept() {
     a.hand(WORK, "named.md", b"x").await;
     assert_eq!(a.kept(), "", "nothing to keep");
     // Handed over by a program, and sent by another device.
-    let (f, _) = a.hand(RANDOM, "random.md", b"x").await;
-    let sent = c.put(&format!("mini/{RANDOM}"), Path::new(&c.file("sent.md", "x"))).await;
+    let (f, _) = a.hand(KEYED, "keyed.md", b"x").await;
+    let sent = c.put(&format!("mini/{KEYED}"), Path::new(&c.file("sent.md", "x"))).await;
     let want = [f.to_str().unwrap(), sent["path"].as_str().unwrap_or_else(|| panic!("{sent}"))];
     a.hand(WORK, "named-2.md", b"x").await;
-    assert!(a.kept().contains("random.md") && !a.kept().contains("named") && !a.kept().contains(WORK), "{}", a.kept());
+    assert!(a.kept().contains("keyed.md") && !a.kept().contains("named") && !a.kept().contains(WORK), "{}", a.kept());
     a.restart(|_| ()).await;
-    assert_eq!(a.listed(RANDOM).await, want);
+    assert_eq!(a.listed(KEYED).await, want);
     assert!(a.listed(WORK).await.is_empty());
 }
 
@@ -429,18 +429,18 @@ async fn only_the_list_of_an_id_never_given_twice_is_kept() {
 async fn what_the_file_of_the_lists_says_is_checked_like_the_rest() {
     let (mut a, _c) = pair().await;
     std::fs::write(a.home.join("term.json"), r#"{"allow":true,"fake_rows":["00000000000000aa"]}"#).unwrap();
-    let (f, _) = a.hand(RANDOM, "a.md", b"x").await;
+    let (f, _) = a.hand(KEYED, "a.md", b"x").await;
     let secret = std::fs::canonicalize(&a.home).unwrap().join("secret");
     std::fs::write(&secret, "k").unwrap();
     a.restart(|a| std::fs::write(a.home.join("res-lists.json"), a.kept().replace(f.to_str().unwrap(), secret.to_str().unwrap())).unwrap()).await;
-    assert_eq!(a.listed(RANDOM).await, [secret.to_str().unwrap()]);
-    assert_eq!(a.get(&res_addr::format(&a.id, RANDOM, secret.to_str().unwrap())).await, err("denied"));
+    assert_eq!(a.listed(KEYED).await, [secret.to_str().unwrap()]);
+    assert_eq!(a.get(&res_addr::format(&a.id, KEYED, secret.to_str().unwrap())).await, err("denied"));
     // One that cannot be read is no list, and says nothing of what is in it.
     a.restart(|a| std::fs::write(a.home.join("res-lists.json"), r#"{"lists":{"term:pty:00000000000000aa":"/secret"}}"#).unwrap()).await;
-    assert!(a.listed(RANDOM).await.is_empty());
+    assert!(a.listed(KEYED).await.is_empty());
     assert_eq!(wait_log(&a.home, "res_lists_unreadable", |_| true).await["lvl"], "warn");
     a.log_has_no("secret");
-    a.hand(RANDOM, "b.md", b"x").await;
+    a.hand(KEYED, "b.md", b"x").await;
     assert!(a.kept().contains("b.md"), "{}", a.kept());
 }
 
@@ -2023,6 +2023,27 @@ async fn cli_ls_lists_this_session_or_the_one_named() {
     assert_eq!((r.code, r.out.as_str(), r.err.trim()), (1, "", "没有这个会话，或者它已经结束"));
     let r = rapp(&a, None, &["ls"]).await;
     assert_eq!((r.code, r.out.as_str()), (2, ""), "{}", r.err);
+}
+
+/// What a person types, here or for another device; what is stored and printed has the key as it was given.
+#[tokio::test]
+async fn cli_takes_a_key_in_either_case() {
+    let (a, c) = pair().await;
+    std::fs::write(a.home.join("term.json"), r#"{"allow":true,"fake_rows":["1796734500T0A"]}"#).unwrap();
+    let (t, low) = ("term:pty:1796734500T0A", "term:pty:1796734500t0a");
+    let (f, addr) = a.hand(t, "a.md", b"hello").await;
+    c.file("b.md", "x");
+    let r = rapp(&c, None, &["put", "b.md", "--to", &format!("mini/{low}"), "--json"]).await;
+    let v: Value = serde_json::from_str(&r.out).unwrap();
+    let sent = a.inbox(&c.id).join("b.md");
+    assert_eq!((r.code, &v["sent"][0]["addr"]), (0, &json!(res_addr::format(&a.id, t, sent.to_str().unwrap()))), "{v}");
+    for (at, target) in [(&a, low.to_string()), (&a, format!("{}/{low}", a.id)), (&c, format!("mini/{low}"))] {
+        let r = rapp(at, None, &["ls", &target, "--json"]).await;
+        let v: Value = serde_json::from_str(&r.out).unwrap();
+        assert_eq!((r.code, &v["term"], v["items"].as_array().map(Vec::len)), (0, &json!(t), Some(2)), "{target}: {v}");
+    }
+    let r = rapp(&c, None, &["get", &addr.replace(t, low)]).await;
+    assert_eq!((r.code, r.out, r.err.as_str()), (0, format!("{}\n", c.copy(&a.id, &f).display()), ""));
 }
 
 #[tokio::test]

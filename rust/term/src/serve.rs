@@ -7,14 +7,17 @@
 //! Nothing a session shows or is sent, and no new session's command, goes to the events or to stderr.
 
 pub mod commands;
+pub mod gate;
 
 use crate::by::{Caller, Far};
 use crate::config::{self, TermConfig};
 use crate::id::{clean_name, TermId};
+use crate::key;
 use crate::list::TermRow;
 use crate::proto::{self, Out, MAX_LINE};
 use crate::pty::launch;
 use crate::pty::local::{self, Status};
+use crate::pty::records::{Deleted, Index, Start};
 use crate::pty::reply::When;
 use crate::pty::saved;
 use crate::pty::sweep;
@@ -25,7 +28,7 @@ use crate::unread::Unread;
 use crate::wire::{Got, Lines, MAX_IN_LINE};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -130,10 +133,20 @@ pub struct ServeOpts {
     pub boot_with: Option<fn() -> Option<u64>>,
     /// How long a new terminal's shell has to come to its first prompt, where the command it was opened for is typed.
     pub prompt_wait: Duration,
+    /// The data root, for the trust and audit records (exec-permission spec §4.3, §4.9): by default the one whose `local/`
+    /// `config` is in; none when it is not in one (a test's), and then nothing is open and nothing is written.
+    pub data_root: Option<PathBuf>,
+    /// Whether the gates are on (exec-permission spec §4.4–§4.6). Always, but for tests of other things.
+    pub gates: bool,
 }
 
 impl ServeOpts {
     pub fn new(config: PathBuf) -> ServeOpts {
+        let data_root = config
+            .parent()
+            .filter(|l| l.file_name().is_some_and(|n| n == "local"))
+            .and_then(std::path::Path::parent)
+            .map(std::path::Path::to_path_buf);
         let pty_dir = config.parent().unwrap_or(&config).join("term");
         ServeOpts {
             config,
@@ -147,6 +160,8 @@ impl ServeOpts {
             dialogs_with: None,
             boot_with: None,
             prompt_wait: Duration::from_secs(20),
+            data_root,
+            gates: true,
         }
     }
 }
@@ -179,6 +194,9 @@ enum Req {
         keys: Vec<String>,
         #[serde(default)]
         when: Option<When>,
+        /// The device of the person who answers, for the audit record.
+        #[serde(default)]
+        by: Option<String>,
     },
     Rename { term: String, name: String },
     /// Restore these saved terminals (all there are when none is named), one tab beside the other, in `app`.
@@ -188,11 +206,13 @@ enum Req {
         #[serde(default)]
         app: Option<String>,
     },
-    /// Delete these saved terminals (all there are when none is named).
+    /// Never offer these saved terminals again (all that are offered, when none is named).
     Forget {
         #[serde(default)]
         keys: Vec<String>,
     },
+    /// Delete these records for good, snapshots and timelines. For this machine's own CLI, like `Saved`.
+    Delete { keys: Vec<String> },
     /// The saved terminals with their directory and command, for this machine's own CLI: the service never
     /// forwards it from a peer.
     Saved,
@@ -225,6 +245,9 @@ enum Req {
         cwd: String,
         #[serde(default)]
         argv: Vec<String>,
+        /// How long to wait for a person when the command must be let through (exec-permission spec §4.6).
+        #[serde(default)]
+        hold: Option<u64>,
     },
     Say {
         here: String,
@@ -252,6 +275,14 @@ enum Req {
         #[serde(default)]
         far: Option<Far>,
         term: String,
+    },
+    /// The terminals that are not alive, without their timelines.
+    Hist,
+    /// The record of one, alive or not, with a page of its timeline from the byte `from` on.
+    Show {
+        term: String,
+        #[serde(default)]
+        from: u64,
     },
 }
 
@@ -316,10 +347,17 @@ pub struct Worker {
     /// The holder pid of each session id seen in a scan, kept while its socket file is there: a session missing
     /// from a later scan is gone only when its holder is.
     seen: Seen,
+    /// The records of the terminals that are not alive.
+    records: Arc<Mutex<Index>>,
+    /// The terminals being restored, by key: none while that is under way; after a start that failed, until when its window
+    /// may come all the same.
+    restoring: Arc<Mutex<HashMap<String, Option<Instant>>>>,
     /// True while an ended-tab sweep runs: one at a time.
     sweeping: Arc<AtomicBool>,
     /// The Host Agent terminal (`MarkHost`).
     host: Host,
+    /// The gates' cards and notes (exec-permission spec §4.4–§4.8).
+    pub(crate) gate: Arc<gate::Gate>,
 }
 
 /// The id of the Host Agent terminal, when there is one.
@@ -353,6 +391,19 @@ pub async fn serve(
     stop: impl Future<Output = ()>,
 ) {
     let w = Arc::new(Worker::new(token, opts, events));
+    // Cards that nobody waits on still go void, expire, and end what they opened.
+    let sweeper = {
+        let w = w.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                if w.gate.any_waiting() {
+                    let (live, partial) = w.pty_scan().await;
+                    w.sweep_cards(&live, partial).await;
+                }
+            }
+        })
+    };
     let mut conns = JoinSet::new();
     tokio::pin!(stop);
     loop {
@@ -370,10 +421,12 @@ pub async fn serve(
         }
     }
     conns.shutdown().await;
+    sweeper.abort();
 }
 
 impl Worker {
     pub fn new(token: String, opts: ServeOpts, events: UnboundedSender<Value>) -> Worker {
+        let opts_root = opts.data_root.clone();
         // Looked up before the first list, so none waits for it; with no `recheck` every list looks for itself.
         let found = (!opts.recheck.is_zero()).then(|| {
             let found = opts.launchers_with.as_ref().map_or_else(|| launch::launchers(&[]), |f| f());
@@ -391,8 +444,11 @@ impl Worker {
             blamed: Default::default(),
             rescan: tokio::sync::watch::channel(0).0,
             seen: Default::default(),
+            records: Default::default(),
+            restoring: Default::default(),
             sweeping: Default::default(),
             host: Default::default(),
+            gate: Arc::new(gate::Gate::new(opts_root)),
         };
         // Tabs whose holder ended while no worker ran.
         if w.sweeps() {
@@ -412,6 +468,11 @@ impl Worker {
     /// The live `run` sessions of this machine; none when the token cannot be had.
     async fn pty_statuses(&self) -> Vec<Status> {
         scan_pty(&self.opts.pty_dir, &self.seen).await.0
+    }
+
+    /// The statuses, and whether some holder did not answer in time (then one missing from them may still be there).
+    pub(crate) async fn pty_scan(&self) -> (Vec<Status>, bool) {
+        scan_pty(&self.opts.pty_dir, &self.seen).await
     }
 
     /// The live session whose id ends in `name`; when there is none, [`NO_TEXT_TERMINAL`] only if its holder is
@@ -489,11 +550,20 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::Reply { term, seq, text, enter, keys, when } => {
+            Req::Reply { term, seq, text, enter, keys, when, by } => {
                 let what = json!({ "seq": seq, "text": text, "enter": enter, "keys": keys, "when": when });
                 let v = match cfg {
+                    // A card of rapp: a person answers it, and nothing reaches the terminal.
+                    Ok(_) if self.gate.waiting(&term).is_some() || gate::is_card_key(&keys) => {
+                        self.answer_card(&term, seq, &keys, text.as_deref(), by).await
+                    }
                     Ok(_) => match self.reply(&term, &what, when, closed(&mut r)).await {
-                        Ok(()) => json!({ "ok": true }),
+                        Ok(st) => {
+                            if commands::answers_permission(&st, seq) {
+                                self.audit_person_answer(&st, by);
+                            }
+                            json!({ "ok": true })
+                        }
                         Err(e) => json!({ "error": e }),
                     },
                     Err(e) => json!({ "error": e }),
@@ -533,7 +603,20 @@ impl Worker {
             }
             Req::Forget { keys } => {
                 let v = match cfg {
-                    Ok(_) => json!({ "ok": true, "forgot": self.forget(&keys).await }),
+                    Ok(_) => match self.forget(keys).await {
+                        Ok(n) => json!({ "ok": true, "forgot": n }),
+                        Err(e) => json!({ "error": e }),
+                    },
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Delete { keys } => {
+                let v = match cfg {
+                    Ok(_) => match self.delete(&keys).await {
+                        Ok(d) => json!({ "ok": true, "deleted": d.n, "left": d.left }),
+                        Err(e) => json!({ "error": e }),
+                    },
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -594,10 +677,10 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::OpenCmd { here, caller, far, name, cwd, argv } => {
+            Req::OpenCmd { here, caller, far, name, cwd, argv, hold } => {
                 let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => self.open_cmd(who, name.as_deref(), &cwd, &argv, closed(&mut r)).await,
+                    Ok(_) => self.open_cmd(who, name.as_deref(), &cwd, &argv, hold, closed(&mut r)).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -605,7 +688,7 @@ impl Worker {
             Req::Say { here, caller, far, term, text } => {
                 let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => self.say(who, &term, &text, closed(&mut r)).await,
+                    Ok(_) => self.say(who, &here, &term, &text, closed(&mut r)).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -632,6 +715,20 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
+            Req::Hist => {
+                let line = match cfg {
+                    Ok(_) => self.hist().await,
+                    Err(e) => json!({ "error": e }).to_string(),
+                };
+                reply_line(&mut w, line).await
+            }
+            Req::Show { term, from } => {
+                let line = match cfg {
+                    Ok(_) => self.show(&term, from).await,
+                    Err(e) => json!({ "error": e }).to_string(),
+                };
+                reply_line(&mut w, line).await
+            }
         };
         let _ = w.shutdown().await;
     }
@@ -646,9 +743,11 @@ impl Worker {
 
     /// This machine's sessions and what it offers.
     pub async fn list(&self) -> TermList {
-        let statuses = self.pty_statuses().await;
+        let (statuses, partial) = self.pty_scan().await;
+        self.sweep_cards(&statuses, partial).await;
         let mut terms = pty_rows(&self.unread, &statuses, unix_now());
         mark_host(&mut terms, &self.host);
+        self.gate.apply(&mut terms);
         TermList { terms, hosts: self.hosts(&statuses).await }
     }
 
@@ -658,6 +757,7 @@ impl Worker {
         let boot = self.boot_time();
         let saved = self
             .restorable(live)
+            .await
             .into_iter()
             .map(|s| SavedRow {
                 boot: boot.is_some_and(|b| s.saved < b),
@@ -681,35 +781,76 @@ impl Worker {
         self.opts.boot_with.map_or_else(saved::boot_time, |f| f())
     }
 
-    /// The keys of the terminals alive now: those of `live`, and those of every holder whose socket a scan saw and
-    /// is still there (one too slow to answer is not gone).
-    fn live_keys(&self, live: &[Status]) -> HashSet<String> {
-        let mut keys: HashSet<String> = live.iter().filter_map(|s| s.key.clone()).collect();
-        keys.extend(lock(&self.seen).keys().cloned());
-        keys
+    /// What `f` makes of the records, given the `term` directory, the boot time and the keys of the terminals alive now: those of
+    /// `live`, and those of every holder whose socket a scan saw and is still there (one too slow to answer is not gone).
+    /// The error is a panic.
+    async fn with_records<T: Send + 'static>(
+        &self,
+        live: &[Status],
+        f: impl FnOnce(&mut Index, &std::path::Path, &HashSet<String>, Option<u64>) -> T + Send + 'static,
+    ) -> Result<T, tokio::task::JoinError> {
+        let (records, restoring, seen) = (self.records.clone(), self.restoring.clone(), self.seen.clone());
+        let (dir, boot) = (self.opts.pty_dir.clone(), self.boot_time());
+        let mut live: HashSet<String> = live.iter().filter_map(|s| s.key.clone()).collect();
+        // There can be thousands of files to read: not on the thread that carries what is typed and shown.
+        let work = move || {
+            let mut records = lock(&records);
+            // Only now, and in this order: a terminal that is not being restored any more is in `seen` by then.
+            records.starting = starting(&mut lock(&restoring), Instant::now());
+            live.extend(lock(&seen).keys().cloned());
+            // Its window came after all.
+            lock(&restoring).retain(|k, until| until.is_none() || !live.contains(k));
+            f(&mut records, &dir, &live, boot)
+        };
+        tokio::task::spawn_blocking(work).await
     }
 
-    /// The saved terminals that are not alive, oldest start first (pruning the old ones as it goes).
-    fn restorable(&self, live: &[Status]) -> Vec<saved::Snapshot> {
-        saved::restorable(&self.opts.pty_dir, &self.live_keys(live), self.boot_time(), unix_now())
+    /// The terminals to offer to be restored, oldest start first ([`Index::restorable`]).
+    async fn restorable(&self, live: &[Status]) -> Vec<saved::Snapshot> {
+        self.with_records(live, |r, dir, live, boot| r.restorable(dir, live, boot, unix_now())).await.unwrap_or_default()
     }
 
-    /// The saved terminals not alive now, freshly scanned.
+    /// The same, freshly scanned.
     async fn restorable_now(&self) -> Vec<saved::Snapshot> {
         let live = self.pty_statuses().await;
-        self.restorable(&live)
+        self.restorable(&live).await
     }
 
-    /// Delete the saved terminals `keys` (all of them for none) that are not alive; how many went.
-    async fn forget(&self, keys: &[String]) -> usize {
-        let mut n = 0;
-        for s in self.restorable_now().await {
-            if keys.is_empty() || keys.contains(&s.key) {
-                saved::remove(&self.opts.pty_dir, &s.key);
-                n += 1;
-            }
+    /// [`Worker::with_records`], freshly scanned, for an `f` that marks or deletes what the user says. The name lock is held from
+    /// before the scan until `f` is done: a terminal restored by hand has it until its socket is there, so either the scan asks
+    /// it or it starts afterwards. One that does not answer the scan is known only if an earlier scan saw it or its snapshot
+    /// says so ([`saved::held`]); an `f` that must not miss it runs only when all have answered (`all`). [`TERM_BUSY`] when they
+    /// have not, or when the lock is not to be had in [`NAME_WAIT`]; [`NOT_CHANGED`] when `f` panicked.
+    async fn change_records<T: Send + 'static>(
+        &self,
+        all: bool,
+        f: impl FnOnce(&mut Index, &std::path::Path, &HashSet<String>, Option<u64>) -> T + Send + 'static,
+    ) -> Result<T, &'static str> {
+        let dir = self.opts.pty_dir.clone();
+        let get = move || local::ensure_dirs(&dir).and_then(|()| local::name_lock_within(&dir, NAME_WAIT));
+        let Ok(Ok(names)) = tokio::task::spawn_blocking(get).await else { return Err(TERM_BUSY) };
+        let scan = scan_told(&self.opts.pty_dir, &self.seen).await;
+        if all && scan.silent + scan.closed > 0 {
+            return Err(TERM_BUSY);
         }
-        n
+        let work = move |r: &mut Index, dir: &std::path::Path, live: &HashSet<String>, boot: Option<u64>| {
+            let done = f(r, dir, live, boot);
+            drop(names);
+            done
+        };
+        self.with_records(&scan.live, work).await.map_err(|_| NOT_CHANGED)
+    }
+
+    /// Never offer the saved terminals `keys` again, for none all that could be restored ([`Index::clear`]); how many.
+    async fn forget(&self, keys: Vec<String>) -> Result<usize, &'static str> {
+        self.change_records(false, move |r, dir, live, boot| r.clear(dir, live, boot, unix_now(), &keys)).await
+    }
+
+    /// Delete the records `keys`, as a person writes them ([`key::named`], [`Index::delete`]). Not while a holder gives no answer:
+    /// it may be that of one of them.
+    async fn delete(&self, keys: &[String]) -> Result<Deleted, &'static str> {
+        let keys: Vec<String> = keys.iter().map(|k| key::named(k).unwrap_or_else(|| k.clone())).collect();
+        self.change_records(true, move |r, dir, live, boot| r.delete(dir, live, boot, &keys)).await
     }
 
     /// The saved terminals not alive, with their directory and command: only for this machine's own CLI.
@@ -758,6 +899,7 @@ impl Worker {
                 if self.is_host(s) {
                     v["host_agent"] = json!(true);
                 }
+                self.gate.apply_json(&mut v);
                 if let Some(ps) = &s.ps {
                     v["ps"] = json!(ps);
                 }
@@ -829,6 +971,7 @@ impl Worker {
             self.sweeps().then(|| self.sweeping.clone()),
             self.seen.clone(),
             self.host.clone(),
+            self.gate.clone(),
         ));
         let mut sent: Option<TermList> = None;
         let mut tick = tokio::time::interval(self.opts.poll);
@@ -894,7 +1037,7 @@ impl Worker {
         r: &Value,
         when: Option<When>,
         gone: impl Future<Output = ()>,
-    ) -> Result<(), String> {
+    ) -> Result<Status, String> {
         let id = match TermId::parse(term) {
             Ok(id) if id.backend == PTY && id.host.is_none() => id,
             _ => return Err(BAD_ID.into()),
@@ -910,7 +1053,7 @@ impl Worker {
         let path = local::endpoint_path(&self.opts.pty_dir, st.pid).map_err(|_| NO_TEXT_TERMINAL)?;
         let token = local::token(&self.opts.pty_dir).map_err(|_| TERM_BUSY)?;
         match local::reply(&path, &token, r).await {
-            Ok(()) => Ok(()),
+            Ok(()) => Ok(st),
             Err(local::Probe::Refused(e)) if e == "unsupported" => Err(OLD_RUN_REPLY.into()),
             Err(local::Probe::Refused(e)) => Err(e),
             Err(local::Probe::Busy | local::Probe::Unsent) => Err(TERM_BUSY.into()),
@@ -928,7 +1071,7 @@ impl Worker {
         if st.key.is_none() {
             return Err(OLD_RUN_END.into());
         }
-        match self.end_run(&st).await {
+        match self.end_run(&st, None).await {
             Ok(()) => Ok(()),
             Err(local::Probe::Refused(e)) if e == "unsupported" => Err(OLD_RUN_END.into()),
             Err(local::Probe::Busy | local::Probe::Unsent) => Err(TERM_BUSY.into()),
@@ -936,11 +1079,11 @@ impl Worker {
         }
     }
 
-    /// Ask the run `st` is of to end.
-    async fn end_run(&self, st: &Status) -> Result<(), local::Probe> {
+    /// Ask the run `st` is of to end, for a command run in the terminal `by` or, with none, for a person.
+    async fn end_run(&self, st: &Status, by: Option<&crate::by::By>) -> Result<(), local::Probe> {
         let path = local::endpoint_path(&self.opts.pty_dir, st.pid).map_err(|_| local::Probe::Gone)?;
         let token = local::token(&self.opts.pty_dir).map_err(|_| local::Probe::Unsent)?;
-        local::end(&path, &token).await?;
+        local::end(&path, &token, by).await?;
         self.rescan.send_modify(|g| *g += 1);
         Ok(())
     }
@@ -1095,7 +1238,7 @@ impl Worker {
         if let Some(st) = statuses.iter().max_by_key(|s| (s.input, s.activity)) {
             return source_of(Some(st), shells);
         }
-        let newest = self.restorable(&statuses).into_iter().max_by_key(|s| s.saved);
+        let newest = self.restorable(&statuses).await.into_iter().max_by_key(|s| s.saved);
         Source { cwd: newest.and_then(|s| s.cwd).map(PathBuf::from).filter(|p| p.is_dir()), ..Source::default() }
     }
 
@@ -1135,20 +1278,37 @@ impl Worker {
                 _ = &mut gone => return (ids, Some(ASKER_GONE.into())),
                 one = self.opening.lock() => one,
             };
-            let Some(snap) = self.restorable_now().await.into_iter().find(|s| s.key == key) else { continue };
-            // Its shell when it is still installed, else the default one.
-            let shell = shells.iter().find(|s| s.path == snap.shell).or_else(|| shells.iter().find(|s| s.default));
-            let Some(shell) = shell.map(|s| s.path.clone()) else { return (ids, Some(NO_SHELL.into())) };
-            let cwd = snap.cwd.map(PathBuf::from).filter(|p| p.is_dir());
-            match self.start(&app, &shell, cwd.as_deref(), Some(&key), tty.as_deref()).await {
-                Ok(st) => {
+            // Before it is looked up again: who clears or deletes it does that before the lookup, or sees this.
+            lock(&self.restoring).insert(key.clone(), None);
+            let started = self.restore_one(&key, &app, &shells, tty.as_deref()).await;
+            if let Ok(Some(st)) = &started {
+                lock(&self.seen).insert(st.key.clone().unwrap_or_else(|| st.name.clone()), st.pid);
+            }
+            match &started {
+                Err(e) if may_come(e) => lock(&self.restoring).insert(key, Some(Instant::now() + LAUNCH_KEEP)),
+                _ => lock(&self.restoring).remove(&key),
+            };
+            match started {
+                Ok(Some(st)) => {
                     ids.push(pty_id(&st));
                     tty = st.tty.filter(|t| !t.is_empty()).or(tty);
                 }
+                Ok(None) => {}
                 Err(e) => return (ids, Some(e)),
             }
         }
         (ids, None)
+    }
+
+    /// Restore the saved terminal `key` beside `tty`: its status, none when it cannot be restored any more. The caller holds
+    /// `opening`.
+    async fn restore_one(&self, key: &str, app: &str, shells: &[Shell], tty: Option<&str>) -> Result<Option<Status>, String> {
+        let Some(snap) = self.restorable_now().await.into_iter().find(|s| s.key == key) else { return Ok(None) };
+        // Its shell when it is still installed, else the default one.
+        let shell = shells.iter().find(|s| s.path == snap.shell).or_else(|| shells.iter().find(|s| s.default));
+        let shell = shell.ok_or(NO_SHELL)?;
+        let cwd = snap.cwd.map(PathBuf::from).filter(|p| p.is_dir());
+        self.start(app, &shell.path, cwd.as_deref(), Some(key), tty).await.map(Some)
     }
 
     /// Open the window (the caller holds `opening`) and wait for its `run`: its status.
@@ -1187,10 +1347,8 @@ impl Worker {
         write_private(&file, &body).map_err(|_| FAILED)?;
         let how = if new.background { launch::How::Background } else { launch::How::Front };
         let res = self.wait_for(&file, app, &ticket, dir, &token, tty, how).await;
-        // A window that is slow to start may still read it after the wait: that one is left for the sweep. So is one
-        // held up by a system dialog: answered, the window starts after all. Not for one that must not come late.
-        if new.never_late || !matches!(&res, Err(e) if e == NOT_STARTED || launch::is_no_answer(e)
-            || e == launch::START_TIMEOUT || sysdialog::is_message(e)) {
+        // A window that may still read it is left its file, for the sweep. Not one that must not come late.
+        if new.never_late || !matches!(&res, Err(e) if may_come(e)) {
             let _ = std::fs::remove_file(&file);
         }
         res
@@ -1328,8 +1486,8 @@ impl Worker {
     ) -> Result<Status, String> {
         let (app, file, with) = (app.to_string(), file.to_path_buf(), self.opts.launch_with.clone());
         let tty = source_tty.map(str::to_string);
-        // The ttys of the terminals rapp opened, for a new Ghostty tab to go beside (only Ghostty uses them).
-        let ours: Vec<String> = if app == launch::GHOSTTY && with.is_none() {
+        // The ttys of the terminals rapp opened, for a new Ghostty or iTerm tab to go beside (only they use them).
+        let ours: Vec<String> = if (app == launch::GHOSTTY || app == launch::ITERM) && with.is_none() {
             self.pty_statuses().await.into_iter().filter_map(|s| s.tty).filter(|t| !t.is_empty()).collect()
         } else {
             Vec::new()
@@ -1367,6 +1525,8 @@ impl Worker {
             Ok(Err(e)) if e.to_string() == launch::ASKING => return Err(launch::ASKING.into()),
             Ok(Err(e)) if e.to_string() == launch::GHOSTTY_ASKING => return Err(launch::GHOSTTY_ASKING.into()),
             Ok(Err(e)) if e.to_string() == launch::GHOSTTY_DENIED => return Err(launch::GHOSTTY_DENIED.into()),
+            Ok(Err(e)) if e.to_string() == launch::ITERM_ASKING => return Err(launch::ITERM_ASKING.into()),
+            Ok(Err(e)) if e.to_string() == launch::ITERM_DENIED => return Err(launch::ITERM_DENIED.into()),
             Ok(Err(e)) if e.to_string() == launch::TERMINAL_DENIED => return Err(launch::TERMINAL_DENIED.into()),
             _ => return Err("could not open the terminal window".into()),
         };
@@ -1443,10 +1603,12 @@ impl Worker {
         let _ended = sid.map(|sid| Ended { events: &self.events, sid, term: id.to_string(), inputs: inputs.clone() });
         let (run_r, mut run_w) = stream.into_split();
         let unread = self.unread.clone();
+        // A Ghostty window ignores `ESC[8;r;ct`: its holder hands the size here, to be made through accessibility.
+        let ghostty = st.tty.clone().filter(|t| !t.is_empty() && st.term_program.as_deref() == Some("ghostty")).map(|t| (t, st.pid));
         // Either direction ending ends the view.
         tokio::select! {
             res = to_run(r, &mut run_w, &inputs, &self.events) => res,
-            res = from_run(BufReader::new(run_r), w, &unread, &key) => res,
+            res = from_run(BufReader::new(run_r), w, &unread, &key, ghostty.as_ref().map(|(t, p)| (t.as_str(), *p))) => res,
         }
     }
 }
@@ -1485,8 +1647,15 @@ where
     }
 }
 
-/// The lines `run` sends, on to the viewer; a screen means the session was looked at.
-async fn from_run<R, W>(r: R, w: &mut W, unread: &Mutex<Unread>, key: &str) -> std::io::Result<()>
+/// The lines `run` sends, on to the viewer; a screen means the session was looked at. A window size (`Out::Window`) is
+/// acted on here for a Ghostty holder (`ghostty`: its window tty and pid) and goes no further.
+async fn from_run<R, W>(
+    r: R,
+    w: &mut W,
+    unread: &Mutex<Unread>,
+    key: &str,
+    ghostty: Option<(&str, u32)>,
+) -> std::io::Result<()>
 where
     R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin,
@@ -1498,6 +1667,14 @@ where
             // `run` keeps to the limit itself.
             Got::TooLong => {}
             Got::Line(mut l) => {
+                if l.starts_with(br#"{"t":"window""#) {
+                    if let (Some((tty, pid)), Ok(proto::Out::Window { cols, rows })) =
+                        (ghostty, serde_json::from_slice::<proto::Out>(&l))
+                    {
+                        crate::pty::ghostty_size::fit(tty, pid, cols, rows);
+                    }
+                    continue;
+                }
                 if l.starts_with(br#"{"t":"screen""#) {
                     lock(unread).seen(key, unix_now());
                 }
@@ -1652,6 +1829,8 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             st: s.st(),
             resume: s.resume(),
             host_agent: false,
+            card: None,
+            notes: vec![],
         })
         .collect()
 }
@@ -1674,6 +1853,7 @@ async fn ask_pty(
     sweeping: Option<Arc<AtomicBool>>,
     seen: Seen,
     host: Host,
+    gate: Arc<gate::Gate>,
 ) {
     loop {
         if let Some(running) = sweeping.clone() {
@@ -1682,6 +1862,7 @@ async fn ask_pty(
         }
         let mut got = pty_rows(&unread, &scan_pty(&dir, &seen).await.0, unix_now());
         mark_host(&mut got, &host);
+        gate.apply(&mut got);
         {
             let mut last = lock(&rows);
             if last.as_ref() != Some(&got) {
@@ -1699,6 +1880,28 @@ async fn ask_pty(
 /// When the sweeps after an `end` run, from the end's answer.
 const SWEEP_AFTER_END: [Duration; 3] =
     [Duration::from_millis(1500), Duration::from_millis(3500), Duration::from_millis(6000)];
+
+/// Whether the window may still come though the open failed with `e`: it is slow to start, or held up by a system dialog, and
+/// once that is answered the window starts after all.
+fn may_come(e: &str) -> bool {
+    #[cfg(unix)]
+    let held_up = launch::is_no_answer(e) || sysdialog::is_message(e);
+    #[cfg(not(unix))]
+    let held_up = false;
+    held_up || e == NOT_STARTED || e == launch::START_TIMEOUT
+}
+
+/// The terminals in `restoring` (see [`Worker::restoring`]) at `now`. Those whose window did not come in time go.
+fn starting(restoring: &mut HashMap<String, Option<Instant>>, now: Instant) -> HashMap<String, Start> {
+    restoring.retain(|_, until| until.is_none_or(|t| now < t));
+    restoring.iter().map(|(k, until)| (k.clone(), if until.is_some() { Start::MayCome } else { Start::UnderWay })).collect()
+}
+
+/// A change to the records broke off: some of it may be done.
+const NOT_CHANGED: &str = "the records could not be changed";
+
+/// How long a change to the records waits for the name lock. A holder has it for one scan and the binding of its socket.
+const NAME_WAIT: Duration = Duration::from_secs(3);
 
 /// How long `open` waits for the window's `run` to appear.
 const OPEN_WAIT: Duration = Duration::from_secs(10);
@@ -1726,9 +1929,9 @@ fn sweep_launch(launch: &std::path::Path) {
     }
 }
 
-/// 16 hex characters nobody could have guessed.
+/// 16 hex characters nobody could have guessed; not a session's key, which can be.
 fn ticket() -> String {
-    local::new_key()
+    local::random16()
 }
 
 /// Write `body` to a new file only its owner can use.
@@ -1822,7 +2025,11 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 
 /// One JSON line, flushed.
 async fn reply<W: AsyncWrite + Unpin>(w: &mut W, v: &Value) -> std::io::Result<()> {
-    let mut line = serde_json::to_string(v).expect("a value always serializes");
+    reply_line(w, serde_json::to_string(v).expect("a value always serializes")).await
+}
+
+/// The JSON `line`, flushed.
+async fn reply_line<W: AsyncWrite + Unpin>(w: &mut W, mut line: String) -> std::io::Result<()> {
     line.push('\n');
     w.write_all(line.as_bytes()).await?;
     w.flush().await
@@ -2090,6 +2297,8 @@ mod tests {
             st: None,
             resume: false,
             host_agent: false,
+            card: None,
+            notes: vec![],
         };
         let hosts = vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new() }];
         let list = TermList { terms: (0..1000).map(row).collect(), hosts };
@@ -2367,6 +2576,18 @@ mod tests {
         assert_eq!(w.hosts(&[]).await[0].saved[0].prog.as_deref(), Some("vim"));
     }
 
+    /// Nobody knows how far it came.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_change_that_panics_is_not_done() {
+        let d = tempfile::Builder::new().prefix("rt").tempdir_in("/tmp").unwrap();
+        let w = worker_in(d.path(), None);
+        let r = w.change_records(false, |_, _, _, _| -> usize { panic!("for the test") }).await;
+        assert_eq!(r, Err("the records could not be changed"));
+        // It is in nobody's way afterwards.
+        assert_eq!(w.change_records(true, |_, _, _, _| 7).await, Ok(7));
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn a_busy_live_holder_is_not_pruned_offered_or_restored() {
@@ -2410,10 +2631,24 @@ mod tests {
     }
 
     #[test]
-    fn tickets_differ() {
-        let (a, b) = (ticket(), ticket());
-        assert!(a.len() == 16 && a.bytes().all(|c| c.is_ascii_hexdigit()));
-        assert_ne!(a, b);
+    fn a_window_that_may_come_is_waited_for_a_while() {
+        let now = Instant::now();
+        let at = |secs| now + Duration::from_secs(secs);
+        let mut r: HashMap<String, Option<Instant>> = [("a".into(), None), ("b".into(), Some(at(5))), ("c".into(), Some(at(9)))].into();
+        let of = |l: &[(&str, Start)]| l.iter().map(|(k, s)| (k.to_string(), *s)).collect::<HashMap<_, _>>();
+        assert_eq!(starting(&mut r, now), of(&[("a", Start::UnderWay), ("b", Start::MayCome), ("c", Start::MayCome)]));
+        assert_eq!(starting(&mut r, at(5)), of(&[("a", Start::UnderWay), ("c", Start::MayCome)]));
+        assert_eq!(starting(&mut r, at(9)), of(&[("a", Start::UnderWay)]));
+        assert!(may_come(NOT_STARTED) && may_come(launch::START_TIMEOUT) && !may_come(NO_SHELL));
+    }
+
+    #[test]
+    fn tickets_are_not_keys() {
+        let tickets: HashSet<String> = (0..1000).map(|_| ticket()).collect();
+        assert_eq!(tickets.len(), 1000);
+        for t in &tickets {
+            assert!(t.len() == 16 && t.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')), "{t}");
+        }
     }
 
     #[test]

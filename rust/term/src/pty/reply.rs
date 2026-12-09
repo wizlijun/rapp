@@ -9,7 +9,7 @@
 use super::ask;
 use super::grid::Modes;
 use super::shell::ShellState;
-use super::Shared;
+use super::{Heard, Shared};
 use crate::keys;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -98,6 +98,7 @@ pub fn apply(shared: &Shared, r: &Reply) -> Result<(), Value> {
             next = then;
         }
     }
+    shared.hear(&line, Heard::Text(r.text.as_deref().unwrap_or_default()));
     send(shared, &mut line, b)?;
     let at = shared.input_ms.load(Ordering::Relaxed);
     *shared.next.lock().unwrap_or_else(|e| e.into_inner()) = next.map(|what| Step { at, what });
@@ -121,7 +122,7 @@ fn push(shared: &Shared, ps: &super::ps::Ps, button: Button) -> Option<(Vec<Stri
     if let Button::Refuse = button {
         return Some((vec!["Esc".into()], Some(What::Refuse)));
     }
-    let (now, shown) = (shared.asks()?, ps.ask.as_ref()?);
+    let (now, shown) = (shared.asks(ps.app.as_deref())?, ps.ask.as_ref()?);
     let (mut ask, focus) = (now.ask, now.focus?);
     if ask.is_scope() {
         // What the snapshot knows beyond the screen: the command, and whether that was shown whole.
@@ -188,7 +189,7 @@ pub fn finish(shared: &Shared) {
         && match &step.what {
             What::Refuse => shared.on_screen(|s| ask::confirms_rejection(&s.lines)) == Some(true),
             What::Press { seq, ask, to } => {
-                let seen = shared.asks();
+                let seen = shared.asks(ps.as_ref().and_then(|p| p.app.as_deref()));
                 over = ps.as_ref().is_none_or(|p| p.seq != *seq) || seen.as_ref().is_some_and(|s| s.ask != *ask);
                 !over && seen.is_some_and(|s| s.focus == Some(*to))
             }
@@ -295,6 +296,7 @@ pub fn say(shared: &Shared, s: &Say) -> Result<Option<u64>, Value> {
     if s.answer && typed_since(shared) {
         return Err(json!({ "error": "typed", "seq": seq }));
     }
+    shared.hear(&line, Heard::Text(s.text.as_deref().unwrap_or_default()));
     send(shared, &mut line, b)?;
     Ok(seq)
 }
@@ -318,9 +320,12 @@ pub(super) mod tests {
             input,
             meta: Meta {
                 key: "k".into(),
+                timeline: false,
                 name: Mutex::new("t".into()),
                 base: Mutex::default(),
                 command: "cat".into(),
+                shell: "/bin/zsh".into(),
+                started: 10,
                 pid: 1,
                 ticket: None,
                 named: AtomicBool::new(false),
@@ -349,8 +354,13 @@ pub(super) mod tests {
             term_program: None,
             #[cfg(unix)]
             pty: std::sync::OnceLock::new(),
+            first: Mutex::default(),
             end: tokio::sync::Notify::new(),
+            end_by: Default::default(),
             prompted: tokio::sync::Notify::new(),
+            secret_asked: AtomicBool::new(false),
+            #[cfg(unix)]
+            tap: std::sync::OnceLock::new(),
         };
         (sh, rx)
     }

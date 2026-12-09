@@ -558,7 +558,7 @@ impl Mem {
         self.open_why = Some(match e {
             Some(launch::NO_DESKTOP) => NO_DESKTOP.into(),
             Some(rapp_term::config::OFF) => TERM_OFF.into(),
-            Some(launch::GHOSTTY_DENIED) => DENIED.into(),
+            Some(launch::GHOSTTY_DENIED | launch::ITERM_DENIED) => DENIED.into(),
             Some(e) if is_asking(e) => ASKING.into(),
             // It may be about anything.
             Some(e) if sysdialog::is_message(e) => DIALOG.into(),
@@ -626,7 +626,15 @@ fn within(t: Option<u64>, wait: u64, now: u64) -> bool {
 
 /// Whether macOS is asking for the user's consent or, when the terminal app gave no answer, most likely is.
 fn is_asking(e: &str) -> bool {
-    [launch::ASKING, launch::GHOSTTY_ASKING, launch::NO_ANSWER, launch::GHOSTTY_NO_ANSWER].contains(&e)
+    [
+        launch::ASKING,
+        launch::GHOSTTY_ASKING,
+        launch::ITERM_ASKING,
+        launch::NO_ANSWER,
+        launch::GHOSTTY_NO_ANSWER,
+        launch::ITERM_NO_ANSWER,
+    ]
+    .contains(&e)
 }
 
 /// The status `page` (rapp-term's answer to `read`) was read at, if it shows an input box with nothing in it: what was
@@ -936,11 +944,15 @@ mod tests {
             (launch::GHOSTTY_ASKING, asking),
             (launch::NO_ANSWER, asking),
             (launch::GHOSTTY_NO_ANSWER, asking),
+            (launch::ITERM_ASKING, asking),
+            (launch::ITERM_NO_ANSWER, asking),
             (&dialog, "这台电脑上弹出了系统的询问，请去看一下"),
             (launch::GHOSTTY_DENIED, "系统不让 rApp 控制终端，请在“系统设置 › 隐私与安全性 › 自动化”里允许"),
             // Allowed, only slow: nothing for the user to click.
             (launch::TERMINAL_SLOW, "终端窗口没有开出来，1 分钟后再试"),
             (launch::GHOSTTY_SLOW, "终端窗口没有开出来，1 分钟后再试"),
+            (launch::ITERM_DENIED, "系统不让 rApp 控制终端，请在“系统设置 › 隐私与安全性 › 自动化”里允许"),
+            (launch::ITERM_SLOW, "终端窗口没有开出来，1 分钟后再试"),
             (rapp_term::config::OFF, "文字终端没有打开"),
             ("/h: anything else", "终端窗口没有开出来，1 分钟后再试"),
         ] {

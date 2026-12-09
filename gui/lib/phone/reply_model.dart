@@ -1,6 +1,7 @@
 import '../embed/strip_tools.dart';
-import '../hub_client.dart' show TermPs, TermRow;
+import '../hub_client.dart' show TermAsk, TermPs, TermRow;
 import '../ui/main_state.dart' show DeviceProbe;
+import '../ui/rapp_card.dart';
 import 'home_model.dart';
 import 'reply_table.dart';
 
@@ -48,7 +49,8 @@ class CardReply {
       this.quote,
       this.quoteAll = false,
       this.note,
-      this.voice = false});
+      this.voice = false,
+      this.denySays = false});
 
   const CardReply.none() : this(ReplyKind.none);
 
@@ -74,6 +76,29 @@ class CardReply {
   final String? note;
   final bool voice;
 
+  /// A no may carry a sentence for the one who asked (a card of rapp).
+  final bool denySays;
+
+  /// This, with [lines] added to [note].
+  CardReply withNotes(List<String> lines) => lines.isEmpty
+      ? this
+      : CardReply(kind,
+          target: target,
+          seq: seq,
+          allow: allow,
+          deny: deny,
+          buttons: buttons,
+          options: options,
+          planOk: planOk,
+          planRevise: planRevise,
+          plain: plain,
+          risk: risk,
+          quote: quote,
+          quoteAll: quoteAll,
+          note: [?note, ...lines].join('\n'),
+          voice: voice,
+          denySays: denySays);
+
   /// The keys that pick option [index] (0-based): the program numbers them from 1.
   List<String> optionKeys(int index) => ['${index + 1}'];
 }
@@ -87,10 +112,33 @@ CardReply replyOf(HomeItem item, {required TermRow? row, required bool deviceRep
   final target = ReplyTarget(parts[1], parts[2]);
   final seq = row.ps?.seq;
   if (item.kind == HomeKind.done) return CardReply(ReplyKind.done, target: target, seq: seq, voice: true);
+  if (row.ps?.app == 'rapp') return _rapp(target, seq, row);
+  return _ofTool(item, row, target, seq).withNotes(noteLines(row.notes));
+}
+
+/// A card of rapp (exec-permission spec §4.7): what a terminal asks to run, allowed once or not, by a person only.
+CardReply _rapp(ReplyTarget target, int? seq, TermRow row) {
+  final c = row.card;
+  return CardReply(ReplyKind.approve,
+      target: target,
+      seq: seq,
+      allow: rappAllowKeys,
+      deny: rappDenyKeys,
+      plain: row.ps?.msg,
+      quote: row.ps?.ask?.text,
+      quoteAll: true,
+      risk: c?.neverLabel == null ? null : (word: '永远要问', why: c!.neverLabel!),
+      note: rappCardLines(row).join('\n'),
+      denySays: true);
+}
+
+CardReply _ofTool(HomeItem item, TermRow row, ReplyTarget target, int? seq) {
   final tool = toolOf(row);
   if (tool?.id == 'opencode') return _opencode(target, row.ps!);
+  if (tool?.id == 'codex' && row.ps?.kind == 'permission' && row.ps?.ask?.kind == 'command') return _codex(target, seq, row.ps!.ask!);
   final keys = toolKeysOf(tool);
   if (tool == null || keys == null) return const CardReply.none();
+  if (tool.id == 'claude-code' && row.ps?.kind == 'permission' && row.ps?.msg == trustFolderMsg) return _trustFolder(target, seq);
   final ask = parseAsk(tool, row.ps?.kind, row.ps?.msg ?? '');
   switch (ask) {
     case AskApprove a:
@@ -118,6 +166,32 @@ CardReply replyOf(HomeItem item, {required TermRow? row, required bool deviceRep
       return const CardReply.none();
   }
 }
+
+/// Codex's request to run a command, read off its screen by the device (measured with 0.172.0): `y` runs it once, Esc
+/// refuses and ends Codex's turn. A command that may go on gets no 「允许」.
+CardReply _codex(ReplyTarget target, int? seq, TermAsk ask) => CardReply(ReplyKind.approve,
+    target: target,
+    seq: seq,
+    allow: ask.whole ? const ['y'] : null,
+    deny: const ['Esc'],
+    plain: ask.text.contains('\n') ? null : plainWords(ask.text) ?? plainWordsForTool('Bash'),
+    risk: _risk(ask.text),
+    quote: ask.text,
+    quoteAll: true,
+    note: ask.whole ? null : '命令可能没显示全，进去看过再答');
+
+/// What Claude Code reports while it asks 「信任这个目录吗」 at its start (measured with 2.1.340).
+const trustFolderMsg = 'trust this folder';
+
+/// 「信任这个目录吗」: the box opens on 「No, exit」, so 允许 moves down to 「Yes, I trust this folder」 and presses Enter;
+/// 拒绝 is Esc, and Claude Code quits.
+CardReply _trustFolder(ReplyTarget target, int? seq) => CardReply(ReplyKind.approve,
+    target: target,
+    seq: seq,
+    allow: const ['Down', 'Enter'],
+    deny: const ['Esc'],
+    plain: '信任这个目录吗？信任后 Claude Code 能读、改、运行这里的文件',
+    note: '拒绝的话 Claude Code 会退出');
 
 /// Not a key: the device looks at the screen again and presses Enter only when that allows, once, what the card shows.
 const _allowOnce = ['Opencode-Allow-Once'];

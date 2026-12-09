@@ -17,6 +17,8 @@ pub mod private;
 pub mod proc;
 pub mod quic;
 pub mod res_addr;
+pub mod audit;
+pub mod trust;
 pub mod udp;
 #[cfg(windows)]
 pub mod win;
