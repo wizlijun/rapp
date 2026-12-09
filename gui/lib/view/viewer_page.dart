@@ -19,10 +19,31 @@ import 'beside.dart';
 import 'md_blocks.dart';
 import 'md_view.dart';
 import 'show_copy.dart';
+import 'video_page.dart';
 
-/// Shows [f], which is Markdown, a picture or text ([viewKindOf]), over everything; done when the person leaves it.
-Future<void> openViewer(BuildContext context, ViewFile f) =>
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ViewerPage(f)));
+/// Shows [f], which is Markdown, a picture or text ([viewKindOf]), or the preview of a video, over everything; done when
+/// the person leaves it.
+Future<void> openViewer(BuildContext context, ViewFile f) => Navigator.of(context).push(MaterialPageRoute<void>(
+    builder: (_) => f.preview?.kind == PreviewKind.video ? VideoPreviewPage(f) : ViewerPage(f)));
+
+/// Whether the person wants all [size] bytes of the file [name] of a preview; [key] begins the keys of the buttons.
+/// 「在远端打开」 is on the page.
+Future<bool> askForOriginal(BuildContext context, String name, int size, {required String key}) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (c) => ControlMetrics(
+        minHeight: phoneTap,
+        child: AlertDialog(
+          title: Text('$name 有 ${memBytes(size)}'),
+          actionsOverflowDirection: VerticalDirection.up,
+          actions: [
+            RappButton.quiet(key: Key('$key-cancel'), label: '取消', onPressed: () => Navigator.pop(c, false)),
+            RappButton.primary(key: Key('$key-ok'), label: '仍然下载', onPressed: () => Navigator.pop(c, true)),
+          ],
+        ),
+      ),
+    ) ??
+    false;
 
 /// How often a card that was asked for is looked for, and how long.
 const _lookEvery = Duration(seconds: 5), _lookFor = Duration(minutes: 3);
@@ -222,26 +243,8 @@ class _ViewerPageState extends State<ViewerPage> {
     }
   }
 
-  /// Whether the person wants all [size] bytes. 「在远端打开」 is on the page.
-  Future<bool> _confirm(int size) async {
-    if (!mounted) return false;
-    return await showDialog<bool>(
-          context: context,
-          builder: (c) => ControlMetrics(
-            minHeight: phoneTap,
-            child: AlertDialog(
-              title: Text('${nameOf(_file.source)} 有 ${memBytes(size)}'),
-              actionsOverflowDirection: VerticalDirection.up,
-              actions: [
-                RappButton.quiet(
-                    key: const Key('viewer-original-cancel'), label: '取消', onPressed: () => Navigator.pop(c, false)),
-                RappButton.primary(key: const Key('viewer-original-ok'), label: '仍然下载', onPressed: () => Navigator.pop(c, true)),
-              ],
-            ),
-          ),
-        ) ??
-        false;
-  }
+  /// Whether the person wants all [size] bytes.
+  Future<bool> _confirm(int size) async => mounted && await askForOriginal(context, nameOf(_file.source), size, key: 'viewer-original');
 
   /// Has the device of the original open it; this page goes when the app went to the session that did.
   Future<void> _openThere(PreviewOf p) async {
