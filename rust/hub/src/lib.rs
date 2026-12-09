@@ -525,8 +525,9 @@ impl Hub {
                 if rapp_term::id::is_term(app) && !embed {
                     bail!("terminal sessions open embedded only");
                 }
-                let own = v.get("own").and_then(Value::as_bool).unwrap_or(false);
-                self.open(s("id")?, app, embed, reconnect, own, req).await?;
+                // Opt-in: only a GUI that knows the device follows the screen asks for it.
+                let follow = v.get("follow").and_then(Value::as_bool).unwrap_or(false);
+                self.open(s("id")?, app, embed, reconnect, follow, req).await?;
                 return Ok(None);
             }
             Some("close") => {

@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use rapp_service::screen::Screen;
 use rapp_service::{Opts, ScreenOpts, Service, SystemRunner};
 use rapp_svc_macos::fdpass::send_fds;
 use rapp_wire::tls::device_client_config;
@@ -29,12 +30,16 @@ const SECRET: &str = "U0VDUkVULXBhc3N3b3Jk";
 enum Answer {
     Spawn,
     Refuse(&'static str),
+    /// A daemon older than `env`: refuses a request that has one, by name.
+    NoEnv,
 }
 
 /// One host the fake daemon started: who asked for it, and its stdout (for the test to write `post` lines on).
 struct FakeHost {
     uid: u32,
     args: Vec<String>,
+    /// The request's `env`.
+    env: Value,
     /// What the service wrote to its stdin.
     input: Arc<Mutex<String>>,
     out: Arc<Mutex<Option<std::fs::File>>>,
@@ -51,6 +56,9 @@ impl Spawns {
     fn first(&self) -> (u32, Vec<String>) {
         let v = self.0.lock().unwrap();
         (v[0].uid, v[0].args.clone())
+    }
+    fn env(&self, i: usize) -> Value {
+        self.0.lock().unwrap()[i].env.clone()
     }
     fn stopped(&self, i: usize) -> bool {
         self.0.lock().unwrap()[i].stopped.load(Ordering::SeqCst)
@@ -93,7 +101,10 @@ fn fake_daemon(sock: &Path, answer: Answer, port: u16) -> Spawns {
                 (Some("spawn-screen-host"), Answer::Refuse(why)) => {
                     s.write_all(format!("{}\n", json!({"ok": false, "error": why})).as_bytes()).unwrap()
                 }
-                (Some("spawn-screen-host"), Answer::Spawn) => {
+                (Some("spawn-screen-host"), Answer::NoEnv) if req.get("env").is_some() => s
+                    .write_all(b"{\"ok\":false,\"error\":\"bad request: unknown field `env`, expected `uid` or `args`\"}\n")
+                    .unwrap(),
+                (Some("spawn-screen-host"), Answer::Spawn | Answer::NoEnv) => {
                     let (mut in_r, in_w) = pipe();
                     let (out_r, mut out_w) = pipe();
                     let (err_r, err_w) = pipe();
@@ -107,7 +118,8 @@ fn fake_daemon(sock: &Path, answer: Answer, port: u16) -> Spawns {
                     let args = req["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_string()).collect();
                     let uid = req["uid"].as_u64().unwrap() as u32;
                     let input = Arc::new(Mutex::new(String::new()));
-                    let host = FakeHost { uid, args, input: input.clone(), out: out.clone(), stopped: stopped.clone() };
+                    let env = req["env"].clone();
+                    let host = FakeHost { uid, args, env, input: input.clone(), out: out.clone(), stopped: stopped.clone() };
                     kept.0.lock().unwrap().push(host);
                     std::thread::spawn(move || {
                         let mut buf = [0u8; 4096];
@@ -213,6 +225,11 @@ impl Rig {
 
     /// `start`, with idle workers living `idle`; `daemon`: the screen-only daemon is there from the start.
     async fn start_with(owner: Owner, answer: Answer, first: Value, idle: Duration, daemon: bool) -> Rig {
+        Self::start_full(owner, answer, first, idle, daemon, nobody_known).await
+    }
+
+    /// `start_with`, the kernel saying `console` is on the screen while no `rapp-host screen` runs.
+    async fn start_full(owner: Owner, answer: Answer, first: Value, idle: Duration, daemon: bool, console: fn() -> Screen) -> Rig {
         let dir = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
         // Where the hosts "listen": a listener that takes every connection and holds it.
@@ -261,7 +278,7 @@ impl Rig {
             resident: None,
             prelogin: false,
         };
-        let screen = ScreenOpts { owner_file, sock, me: ME, recheck: RECHECK };
+        let screen = ScreenOpts { owner_file, sock, me: ME, recheck: RECHECK, console };
         let svc = Service::start_with_screen(opts, screen).await.unwrap();
         Rig { svc, dir, home, daemon, port, client, _client_dir: client_dir, _views: views }
     }
@@ -348,11 +365,22 @@ async fn next(lines: &mut Lines) -> Option<Value> {
     Some(serde_json::from_str(&line).unwrap())
 }
 
+/// The kernel, in most tests: nobody it knows on the screen.
+fn nobody_known() -> Screen {
+    Screen::Unclear
+}
+
+fn console_login_window() -> Screen {
+    Screen::LoginWindow
+}
+
+/// An `open` of the desktop: `own`, the owner's own (what an older client, which never asks to follow, gets too);
+/// else following the screen (opt-in).
 fn open(own: bool) -> Value {
     if own {
-        json!({"op": "open", "app": "desktop:", "own": true})
-    } else {
         json!({"op": "open", "app": "desktop:"})
+    } else {
+        json!({"op": "open", "app": "desktop:", "follow": true})
     }
 }
 
@@ -366,10 +394,13 @@ async fn login_window_opens_screen_host() {
     assert_eq!(rig.daemon.len(), 1);
     let (uid, args) = rig.daemon.first();
     assert_eq!(uid, 0);
-    for a in ["serve", "--app", "desktop:", "--bind", "127.0.0.1", "--port", "0", "--token", "--json", "--relay-input"] {
+    for a in ["serve", "--app", "desktop:", "--bind", "127.0.0.1", "--port", "0", "--token-env", "RAPP_TOKEN", "--json", "--relay-input"] {
         assert!(args.iter().any(|x| x == a), "{a} missing from {args:?}");
     }
     assert_eq!(args[0], "serve");
+    // The token is in the host's environment, not on its command line.
+    assert!(!args.iter().any(|x| x == "--token"), "{args:?}");
+    assert_eq!(rig.daemon.env(0), json!({"RAPP_TOKEN": view.first["token"]}));
     assert_eq!(rig.serve_args(), "", "the owner's own worker was started");
     rig.svc.stop();
 }
@@ -464,11 +495,12 @@ async fn not_owner_never_follows() {
 
 #[tokio::test]
 async fn not_installed_reports_installed_false() {
-    let rig = Rig::start(Owner::None, Answer::Spawn, login_window()).await;
+    let rig = Rig::start_full(Owner::None, Answer::Spawn, me_on_screen(), IDLE, true, console_login_window).await;
     let apps = rig.ask(json!({"op": "list_apps"})).await;
     assert_eq!(apps.first["capabilities"]["follows_screen"], true, "{}", apps.first);
-    // Nothing runs `rapp-host screen` before the component is installed, so nobody says who is on the screen.
-    let _w = rig.wait_screen(json!({"who": "unclear", "own": false, "installed": false})).await;
+    // Nothing runs `rapp-host screen` before the component is installed: the kernel says who is on the screen, so the
+    // GUI can say the login window is there and the component is missing.
+    let _w = rig.wait_screen(json!({"who": "loginwindow", "own": false, "installed": false})).await;
     let view = rig.ask(open(false)).await;
     assert_eq!(view.first["ok"], true, "{}", view.first);
     assert!(rig.serve_args().contains("--app desktop:"), "{}", rig.serve_args());
@@ -574,5 +606,57 @@ async fn hand_over_asks_the_screen_child() {
     until("the second hand_over", || asked(2)).await;
     screen_says(rig.dir.path(), &json!({"event": "handed_over", "result": -1, "error": "this account is not on the screen"}));
     assert_eq!(reply.await.unwrap(), Some(json!({"ok": false, "error": "this account is not on the screen"})));
+    rig.svc.stop();
+}
+
+#[tokio::test]
+async fn an_older_client_keeps_the_own_desktop() {
+    let rig = Rig::start(Owner::Me, Answer::Spawn, login_window()).await;
+    let _w = rig.wait_screen(json!({"who": "loginwindow", "installed": true})).await;
+    // No `follow`: what every client before follow-the-screen sends.
+    let view = rig.ask(json!({"op": "open", "app": "desktop:"})).await;
+    assert_eq!(view.first["ok"], true, "{}", view.first);
+    assert!(rig.serve_args().contains("--app desktop:"), "{}", rig.serve_args());
+    assert_eq!(rig.daemon.len(), 0, "a screen host for a client that did not ask");
+    // Nor is it moved when the screen changes.
+    let mut view = view;
+    screen_says(rig.dir.path(), &me_on_screen());
+    assert!(!view.ended_within(Duration::from_secs(1)).await, "the own session was kicked");
+    drop(view);
+    rig.svc.stop();
+}
+
+#[tokio::test]
+async fn an_older_daemon_gets_the_token_on_the_command_line() {
+    let rig = Rig::start(Owner::Me, Answer::NoEnv, login_window()).await;
+    let _w = rig.wait_screen(json!({"who": "loginwindow", "installed": true})).await;
+    let view = rig.ask(open(false)).await;
+    assert_eq!(view.first["ok"], true, "{}", view.first);
+    assert_eq!(rig.daemon.len(), 1);
+    let (_, args) = rig.daemon.first();
+    let at = args.iter().position(|a| a == "--token").expect("--token");
+    assert_eq!(json!(args[at + 1]), view.first["token"]);
+    assert!(rig.daemon.env(0).is_null(), "{}", rig.daemon.env(0));
+    rig.svc.stop();
+}
+
+#[tokio::test]
+async fn a_blink_of_unclear_moves_nobody() {
+    let rig = Rig::start(Owner::Me, Answer::Spawn, login_window()).await;
+    let mut watch = rig.wait_screen(json!({"who": "loginwindow", "installed": true})).await;
+    let mut view = rig.ask(open(false)).await;
+    assert_eq!(view.first["ok"], true, "{}", view.first);
+    assert_eq!(rig.daemon.len(), 1);
+    // Unclear for less than half a second, while the screen switches.
+    screen_says(rig.dir.path(), &json!({"event": "screen", "owner": "unclear"}));
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    screen_says(rig.dir.path(), &login_window());
+    assert!(!view.ended_within(Duration::from_secs(1)).await, "kicked for a blink");
+    assert!(!rig.daemon.stopped(0), "the screen host stopped for a blink");
+    // Unclear that lasts: the session is moved, and the watcher hears it first.
+    screen_says(rig.dir.path(), &json!({"event": "screen", "owner": "unclear"}));
+    let line = next(&mut watch.lines).await.expect("a line");
+    assert_eq!(line["screen"]["who"], "unclear", "{line}");
+    assert!(view.ended_within(Duration::from_secs(5)).await, "not moved once unclear lasted");
     rig.svc.stop();
 }

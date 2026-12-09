@@ -7,7 +7,11 @@
 //! that follows it is kicked, and `watch_screen` tells controllers, which open `desktop:` again.
 //!
 //! Only the owner follows: the owner file names this service's uid. With no owner file the bit is still set, so the
-//! GUI can say the system component is missing; `installed` is false then and `desktop:` stays the own one.
+//! GUI can say the system component is missing; `installed` is false then and `desktop:` stays the own one. Without
+//! the component no child runs: who is on the screen is read here from the kernel every `ScreenOpts::recheck`, so the
+//! GUI can say the login window or another account is there.
+//!
+//! Following is opt-in (`open` with `follow`): an older client never asks, and keeps the owner's own desktop.
 
 use crate::state::{Peer, State};
 use anyhow::{Context, Result};
@@ -18,6 +22,8 @@ use rapp_net::msg::Op;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -40,6 +46,12 @@ const CHILD_STOP_WAIT: Duration = Duration::from_secs(2);
 /// `rapp-host screen` is started again after it exits: after 1 s, doubling to a minute; back to 1 s once it ran a minute.
 const RESTART_FIRST: Duration = Duration::from_secs(1);
 const RESTART_MAX: Duration = Duration::from_secs(60);
+/// `rapp-host screen` saying nobody known is on the screen counts only once it says so this long: a blink while the
+/// screen switches must not end sessions or stop screen hosts.
+const UNCLEAR_AFTER: Duration = Duration::from_millis(500);
+/// How long a change waits for every `watch_screen` to send its line before following sessions are ended, so a
+/// controller hears why its session closes before it closes.
+const TELL_WAIT: Duration = Duration::from_millis(500);
 
 /// Who is on the Mac's screen, as `rapp-host screen` last said.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,10 +119,10 @@ pub enum Route {
     ScreenHost(u32),
 }
 
-/// `ScreenHost` only for the whole desktop, not asked as the owner's `own`, with the system component
-/// `installed` (which includes: the owner file names `me`), while the login window or another account is on the screen.
-pub fn route(app: &str, own: bool, me: u32, screen: &Screen, installed: bool) -> Route {
-    if app != DESKTOP || own || !installed {
+/// `ScreenHost` only for the whole desktop, asked to `follow` the screen, with the system component `installed` (which
+/// includes: the owner file names `me`), while the login window or another account is on the screen.
+pub fn route(app: &str, follow: bool, me: u32, screen: &Screen, installed: bool) -> Route {
+    if app != DESKTOP || !follow || !installed {
         return Route::Own;
     }
     match screen.session() {
@@ -178,8 +190,12 @@ pub struct ScreenOpts {
     pub sock: PathBuf,
     /// This service's uid.
     pub me: u32,
-    /// How often the owner file and the screen-only daemon are looked at again (`INSTALLED_EVERY`).
+    /// How often the owner file and the screen-only daemon are looked at again (`INSTALLED_EVERY`); without the
+    /// system component, also how often `console` is asked.
     pub recheck: Duration,
+    /// Who is on the screen, read without `rapp-host screen` (the kernel's `IOConsoleUsers`): while the system component
+    /// is not installed. Tests give their own.
+    pub console: fn() -> Screen,
 }
 
 impl ScreenOpts {
@@ -188,14 +204,56 @@ impl ScreenOpts {
         use rapp_svc_macos::paths;
         // SAFETY: getuid has no preconditions.
         let me = unsafe { libc::getuid() };
-        ScreenOpts { owner_file: PathBuf::from(paths::OWNER_FILE), sock: paths::screen_sock_path(), me, recheck: INSTALLED_EVERY }
+        ScreenOpts {
+            owner_file: PathBuf::from(paths::OWNER_FILE),
+            sock: paths::screen_sock_path(),
+            me,
+            recheck: INSTALLED_EVERY,
+            console: console_screen,
+        }
     }
+}
+
+/// Who is on the screen, by the kernel (`rapp_svc_macos::console::screen_uid`): 0 is the login window.
+#[cfg(target_os = "macos")]
+pub fn console_screen() -> Screen {
+    match rapp_svc_macos::console::screen_uid() {
+        Some(0) => Screen::LoginWindow,
+        Some(uid) => Screen::User { uid, name: user_name(uid) },
+        None => Screen::Unclear,
+    }
+}
+
+/// The short name of `uid` (`getpwuid_r`).
+#[cfg(target_os = "macos")]
+fn user_name(uid: u32) -> Option<String> {
+    let mut buf = vec![0 as libc::c_char; 4096];
+    // SAFETY: an all-zero passwd is valid; getpwuid_r fills it, pointing into `buf`, which outlives its use here.
+    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut out: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: every pointer is valid for the call, and `buf.len()` is `buf`'s size.
+    let rc = unsafe { libc::getpwuid_r(uid, &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) };
+    if rc != 0 || out.is_null() || pw.pw_name.is_null() {
+        return None;
+    }
+    // SAFETY: getpwuid_r succeeded, so pw_name is a NUL-terminated string inside `buf`.
+    let name = unsafe { std::ffi::CStr::from_ptr(pw.pw_name) }.to_string_lossy().into_owned();
+    Some(name).filter(|n| !n.is_empty())
 }
 
 /// The screen as this service follows it (`State::screen`).
 pub struct Follow {
     opts: ScreenOpts,
     now: watch::Sender<Screen>,
+    /// How many times `now` changed; bumped while `now` is written, so a reader holding `now` sees the matching count.
+    changes: AtomicU64,
+    /// Each `watch_screen` (by its number) and the count of changes its last line went out with.
+    told: Mutex<HashMap<u64, u64>>,
+    /// Wakes a change waiting on `told`.
+    told_tx: watch::Sender<()>,
+    next_watcher: AtomicU64,
+    /// What `installed` last found, for a watcher to send a change at once without asking the daemon.
+    installed_now: AtomicBool,
     /// Lines for `rapp-host screen`'s stdin while it runs.
     child: Mutex<Option<UnboundedSender<String>>>,
     /// `hand_over` requests waiting for its `handed_over` line.
@@ -204,7 +262,17 @@ pub struct Follow {
 
 impl Follow {
     pub fn new(opts: ScreenOpts) -> Follow {
-        Follow { opts, now: watch::channel(Screen::Unclear).0, child: Mutex::default(), handed: Mutex::default() }
+        Follow {
+            opts,
+            now: watch::channel(Screen::Unclear).0,
+            changes: AtomicU64::new(0),
+            told: Mutex::default(),
+            told_tx: watch::channel(()).0,
+            next_watcher: AtomicU64::new(0),
+            installed_now: AtomicBool::new(false),
+            child: Mutex::default(),
+            handed: Mutex::default(),
+        }
     }
 
     /// The owner file's text; None when there is none. One that is there but cannot be read names no one.
@@ -223,7 +291,28 @@ impl Follow {
 
     /// The owner file names this uid and the screen-only daemon answers `status`.
     async fn installed(&self) -> bool {
-        owner_is(self.owner_text().as_deref(), self.opts.me) && daemon_answers(&self.opts.sock).await
+        let installed = owner_is(self.owner_text().as_deref(), self.opts.me) && daemon_answers(&self.opts.sock).await;
+        self.installed_now.store(installed, Ordering::Relaxed);
+        installed
+    }
+
+    /// Watcher `id` sent its line for change `seq`.
+    fn told(&self, id: u64, seq: u64) {
+        self.told.lock().unwrap().insert(id, seq);
+        self.told_tx.send_replace(());
+    }
+
+    /// Waits, at most `TELL_WAIT`, until every watcher sent its line for change `seq`.
+    async fn all_told(&self, seq: u64) {
+        let mut rx = self.told_tx.subscribe();
+        let _ = tokio::time::timeout(TELL_WAIT, async {
+            while !self.told.lock().unwrap().values().all(|s| *s >= seq) {
+                if rx.changed().await.is_err() {
+                    return;
+                }
+            }
+        })
+        .await;
     }
 
     /// Whether `rapp-host screen` should run: this service follows the screen and the component is installed.
@@ -260,15 +349,16 @@ async fn daemon_answers(_sock: &std::path::Path) -> bool {
     false
 }
 
-/// What starts the capture-only host in session `uid`: `spawn-screen-host` on the screen-only daemon's socket.
+/// What starts the capture-only host in session `uid`: `spawn-screen-host` on the screen-only daemon's socket, with
+/// `env` for the host.
 #[cfg(target_os = "macos")]
-pub(crate) fn spawner(state: &State, uid: u32) -> Result<crate::prelogin::SharedHostSpawner> {
+pub(crate) fn spawner(state: &State, uid: u32, env: Vec<(String, String)>) -> Result<crate::prelogin::SharedHostSpawner> {
     let follow = state.screen.as_ref().context("not following the screen")?;
-    Ok(Arc::new(crate::prelogin::DaemonHostSpawner::at(&follow.opts.sock).for_screen(uid)))
+    Ok(Arc::new(crate::prelogin::DaemonHostSpawner::at(&follow.opts.sock).for_screen(uid).with_env(env)))
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn spawner(_state: &State, _uid: u32) -> Result<crate::prelogin::SharedHostSpawner> {
+pub(crate) fn spawner(_state: &State, _uid: u32, _env: Vec<(String, String)>) -> Result<crate::prelogin::SharedHostSpawner> {
     anyhow::bail!("the screen is followed on macOS only")
 }
 
@@ -277,16 +367,17 @@ pub fn follows(state: &State) -> bool {
     state.screen.as_ref().is_some_and(|f| f.follows())
 }
 
-/// Where an `open` of `app` goes, and, when it follows the screen, the screen it was routed on.
-pub(crate) async fn choose(state: &State, app: &str, own: bool) -> (Route, Option<Screen>) {
-    let Some(f) = state.screen.as_ref().filter(|f| app == DESKTOP && !own && f.follows()) else {
+/// Where an `open` of `app` goes, and, when it follows the screen, the screen it was routed on. Only an `open` that
+/// asked to `follow` it does.
+pub(crate) async fn choose(state: &State, app: &str, follow: bool) -> (Route, Option<Screen>) {
+    let Some(f) = state.screen.as_ref().filter(|f| app == DESKTOP && follow && f.follows()) else {
         return (Route::Own, None);
     };
     if !f.installed().await {
         return (Route::Own, None);
     }
     let screen = f.now();
-    (route(app, own, f.opts.me, &screen, true), Some(screen))
+    (route(app, follow, f.opts.me, &screen, true), Some(screen))
 }
 
 /// A following session registered as `sid` after the screen it was routed on changed: it is moved too.
@@ -303,13 +394,17 @@ pub(crate) fn post(state: &State, uid: u32, data: &Value) {
     }
 }
 
-/// `rapp-host screen` says `next` is on the screen. When that is a change: following sessions are kicked, screen hosts
-/// of other sessions are stopped, and watchers hear of it.
-fn changed(state: &State, next: Screen) {
+/// `next` is on the screen. When that is a change: watchers hear of it first, then the sessions that followed the old
+/// screen are kicked and screen hosts of other sessions are stopped.
+async fn changed(state: &State, next: Screen) {
     let Some(f) = &state.screen else { return };
+    let mut seq = 0;
     let moved = f.now.send_if_modified(|now| {
         let moved = *now != next;
         *now = next.clone();
+        if moved {
+            seq = f.changes.fetch_add(1, Ordering::SeqCst) + 1;
+        }
         moved
     });
     if !moved {
@@ -318,21 +413,34 @@ fn changed(state: &State, next: Screen) {
     let mut fields = next.json(f.opts.me, false, None);
     fields.as_object_mut().expect("object").remove("installed");
     state.log.event(Lvl::Info, "screen", fields);
-    state.kick_following(SCREEN_CHANGED);
+    // Taken now: a session opened while the watchers are told was routed on `next` and stays.
+    let following = state.following();
+    f.all_told(seq).await;
+    for sid in following {
+        state.kick_for(sid, SCREEN_CHANGED);
+    }
     crate::workers::stop_screen_hosts(state, next.session().filter(|uid| *uid != f.opts.me));
 }
 
 /// Runs `rapp-host screen` while this service follows the screen and the system component is installed, starting it
 /// again when it exits. Checked every `ScreenOpts::recheck`: installing, removing or changing the owner needs no
-/// restart, and a Mac that never installed it runs no child (its poll of `IOConsoleUsers` costs).
+/// restart, and a Mac that never installed it runs no child; while it follows without the component, `console` says
+/// who is on the screen, once a recheck.
 pub(crate) fn spawn(state: Arc<State>) -> Option<tokio::task::JoinHandle<()>> {
     let follow = state.screen.clone()?;
     Some(tokio::spawn(async move {
         let mut wait = RESTART_FIRST;
         loop {
             if !follow.wanted().await {
-                // Nobody says who is on the screen now; sessions routed on it are moved.
-                changed(&state, Screen::Unclear);
+                // No child says who is on the screen: the kernel does, while this service follows it (so the GUI can
+                // say the component is missing); sessions routed on a screen host are moved.
+                let next = if follow.follows() {
+                    let console = follow.opts.console;
+                    tokio::task::spawn_blocking(console).await.unwrap_or(Screen::Unclear)
+                } else {
+                    Screen::Unclear
+                };
+                changed(&state, next).await;
                 tokio::time::sleep(follow.opts.recheck).await;
                 continue;
             }
@@ -389,9 +497,17 @@ async fn run_child(state: &Arc<State>, follow: &Follow) -> Result<Ended> {
     let mut lines = BufReader::new(child.stdout.take().expect("piped stdout")).lines();
     let recheck = follow.opts.recheck;
     let mut check = tokio::time::interval_at(tokio::time::Instant::now() + recheck, recheck);
+    // Since when the child has said nobody known is on the screen, while that is not yet believed.
+    let mut unclear_since: Option<tokio::time::Instant> = None;
     loop {
         let line = tokio::select! {
             line = lines.next_line() => line,
+            _ = tokio::time::sleep_until(unclear_since.unwrap_or_else(tokio::time::Instant::now) + UNCLEAR_AFTER),
+                if unclear_since.is_some() => {
+                unclear_since = None;
+                changed(state, Screen::Unclear).await;
+                continue;
+            }
             _ = check.tick() => {
                 if follow.wanted().await {
                     continue;
@@ -405,7 +521,14 @@ async fn run_child(state: &Arc<State>, follow: &Follow) -> Result<Ended> {
         let Ok(Some(line)) = line else { break };
         let v: Value = serde_json::from_str(&line).unwrap_or_default();
         if let Some(screen) = Screen::from_event(&v) {
-            changed(state, screen);
+            if screen == Screen::Unclear {
+                if follow.now() != Screen::Unclear {
+                    unclear_since.get_or_insert_with(tokio::time::Instant::now);
+                }
+            } else {
+                unclear_since = None;
+                changed(state, screen).await;
+            }
             continue;
         }
         match v["event"].as_str() {
@@ -450,21 +573,30 @@ async fn finish(s: &mut Pipe, v: &Value) -> Result<()> {
     Ok(())
 }
 
-/// The screen now and on every change (and every change of `installed`), until the other side closes.
+/// The screen now and on every change (and every change of `installed`), until the other side closes. A change is
+/// sent at once, with the `installed` last found; that is asked again every recheck.
 async fn watch_screen(follow: &Follow, s: &mut Pipe) -> Result<()> {
     let mut rx = follow.now.subscribe();
     let recheck = follow.opts.recheck;
     let mut every = tokio::time::interval_at(tokio::time::Instant::now() + recheck, recheck);
     let mut sent = Value::Null;
     let mut buf = [0u8; 256];
+    let id = follow.next_watcher.fetch_add(1, Ordering::Relaxed);
+    let _gone = Untold(follow, id);
+    let mut installed = follow.installed().await;
     loop {
-        let screen = rx.borrow_and_update().clone();
+        let (screen, seq) = {
+            let now = rx.borrow_and_update();
+            ((*now).clone(), follow.changes.load(Ordering::SeqCst))
+        };
         let owner = follow.owner_text().as_deref().and_then(owner_name);
-        let line = ok(json!({"screen": screen.json(follow.opts.me, follow.installed().await, owner.as_deref())}));
+        let line = ok(json!({"screen": screen.json(follow.opts.me, installed, owner.as_deref())}));
         if line != sent {
             write_json(s, &line).await?;
             sent = line;
         }
+        follow.told(id, seq);
+        installed = follow.installed_now.load(Ordering::Relaxed);
         tokio::select! {
             n = s.read(&mut buf) => if !matches!(n, Ok(1..)) {
                 let _ = s.shutdown().await;
@@ -474,8 +606,18 @@ async fn watch_screen(follow: &Follow, s: &mut Pipe) -> Result<()> {
                 let _ = s.shutdown().await;
                 return Ok(());
             },
-            _ = every.tick() => {}
+            _ = every.tick() => installed = follow.installed().await,
         }
+    }
+}
+
+/// A watcher that ended is no longer waited for.
+struct Untold<'a>(&'a Follow, u64);
+
+impl Drop for Untold<'_> {
+    fn drop(&mut self) {
+        self.0.told.lock().unwrap().remove(&self.1);
+        self.0.told_tx.send_replace(());
     }
 }
 
@@ -515,20 +657,21 @@ mod tests {
     fn route_table() {
         let d = "desktop:";
         // The owner on the screen: their own worker.
-        assert_eq!(route(d, false, ME, &user(ME), true), Route::Own);
+        assert_eq!(route(d, true, ME, &user(ME), true), Route::Own);
         // The login window, or another account: the screen host of that session.
-        assert_eq!(route(d, false, ME, &Screen::LoginWindow, true), Route::ScreenHost(0));
-        assert_eq!(route(d, false, ME, &user(502), true), Route::ScreenHost(502));
-        // Asked for the owner's own desktop.
-        assert_eq!(route(d, true, ME, &Screen::LoginWindow, true), Route::Own);
+        assert_eq!(route(d, true, ME, &Screen::LoginWindow, true), Route::ScreenHost(0));
+        assert_eq!(route(d, true, ME, &user(502), true), Route::ScreenHost(502));
+        // Not asked to follow the screen (every older client, and 「看 <owner> 的桌面」): the owner's own desktop.
+        assert_eq!(route(d, false, ME, &Screen::LoginWindow, true), Route::Own);
+        assert_eq!(route(d, false, ME, &user(502), true), Route::Own);
         // The system component is not installed (or the owner file names someone else: `installed` is false then).
-        assert_eq!(route(d, false, ME, &Screen::LoginWindow, false), Route::Own);
-        assert_eq!(route(d, false, ME, &user(502), false), Route::Own);
+        assert_eq!(route(d, true, ME, &Screen::LoginWindow, false), Route::Own);
+        assert_eq!(route(d, true, ME, &user(502), false), Route::Own);
         // Only the whole desktop follows; one display, or an app, never does.
-        assert_eq!(route("desktop:12345", false, ME, &Screen::LoginWindow, true), Route::Own);
-        assert_eq!(route("com.apple.Safari", false, ME, &Screen::LoginWindow, true), Route::Own);
+        assert_eq!(route("desktop:12345", true, ME, &Screen::LoginWindow, true), Route::Own);
+        assert_eq!(route("com.apple.Safari", true, ME, &Screen::LoginWindow, true), Route::Own);
         // Nobody known on the screen: nothing to follow.
-        assert_eq!(route(d, false, ME, &Screen::Unclear, true), Route::Own);
+        assert_eq!(route(d, true, ME, &Screen::Unclear, true), Route::Own);
     }
 
     #[test]
@@ -572,6 +715,12 @@ mod tests {
             user(ME).json(ME, true, Some("bruce")),
             json!({"who":"user","name":"u501","own":true,"installed":true,"owner":"bruce"})
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn user_names_by_uid() {
+        assert_eq!(user_name(0).as_deref(), Some("root"));
     }
 
     #[cfg(target_os = "macos")]

@@ -305,6 +305,8 @@ pub struct DaemonHostSpawner {
     sock: std::path::PathBuf,
     /// `spawn-screen-host` for this session (0: the login window) instead of `spawn-host`.
     screen: Option<u32>,
+    /// `spawn-screen-host`'s `env` for the host (its token), kept off its command line.
+    env: Vec<(String, String)>,
 }
 
 #[cfg(target_os = "macos")]
@@ -316,7 +318,7 @@ impl DaemonHostSpawner {
 
     /// A spawner talking to the socket at `sock` (tests).
     pub fn at(sock: impl Into<std::path::PathBuf>) -> Self {
-        DaemonHostSpawner { sock: sock.into(), screen: None }
+        DaemonHostSpawner { sock: sock.into(), screen: None, env: Vec::new() }
     }
 
     /// The owner's service asking the screen-only daemon (`SCREEN_SOCK`, or `RAPP_SCREEN_SOCK`) for a capture-only host in
@@ -329,6 +331,29 @@ impl DaemonHostSpawner {
     pub fn for_screen(mut self, uid: u32) -> Self {
         self.screen = Some(uid);
         self
+    }
+
+    /// This spawner, giving the screen host `env` (`spawn-screen-host` only; none: the line has no `env`).
+    pub fn with_env(mut self, env: Vec<(String, String)>) -> Self {
+        self.env = env;
+        self
+    }
+
+    /// The request line. `spawn-screen-host` is written here, not by `Request`, so its `env` goes only when there is
+    /// one: a daemon that predates it then refuses it by name (`unknown field`), and the caller asks again without.
+    fn request_line(&self, args: &[String]) -> String {
+        use rapp_svc_macos::proto::{encode_line, Request};
+        let Some(uid) = self.screen else {
+            return encode_line(&Request::SpawnHost { args: args.to_vec() });
+        };
+        let mut line = format!(r#"{{"cmd":"spawn-screen-host","uid":{uid},"args":{}"#, json!(args));
+        if !self.env.is_empty() {
+            let env: serde_json::Map<String, Value> = self.env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+            line.push_str(&format!(r#","env":{}"#, Value::Object(env)));
+        }
+        line.push_str("}
+");
+        line
     }
 }
 
@@ -350,22 +375,19 @@ impl HostSpawner for DaemonHostSpawner {
     fn spawn(&self, args: &[String]) -> Result<SpawnedHost> {
         use anyhow::{anyhow, bail, Context};
         use rapp_svc_macos::fdpass::recv_fds;
-        use rapp_svc_macos::proto::{decode_line, encode_line, Request, Response};
+        use rapp_svc_macos::proto::{decode_line, Response};
         use std::io::Write;
         use std::os::fd::AsRawFd;
         use std::os::unix::net::UnixStream;
         use tokio::net::unix::pipe;
 
-        let (req, what) = match self.screen {
-            Some(uid) => (Request::SpawnScreenHost { uid, args: args.to_vec() }, "spawn-screen-host"),
-            None => (Request::SpawnHost { args: args.to_vec() }, "spawn-host"),
-        };
+        let what = if self.screen.is_some() { "spawn-screen-host" } else { "spawn-host" };
         // A local connect does not wait: with no listener, or a full backlog, it fails at once.
         let mut s = UnixStream::connect(&self.sock)
             .with_context(|| format!("{what}: connect {}", self.sock.display()))?;
         s.set_read_timeout(Some(SPAWN_REPLY_WAIT))?;
         s.set_write_timeout(Some(std::time::Duration::from_secs(2)))?;
-        s.write_all(encode_line(&req).as_bytes()).with_context(|| format!("{what}: send"))?;
+        s.write_all(self.request_line(args).as_bytes()).with_context(|| format!("{what}: send"))?;
 
         // The fds come with the reply line's bytes, so read with recvmsg until the line is whole.
         let mut got: Vec<u8> = Vec::new();
@@ -597,6 +619,28 @@ mod tests {
             // The daemon's own words, nothing added: B shows them.
             assert_eq!(format!("{e:#}"), "login window not ready");
             daemon.join().unwrap();
+        }
+
+        /// The screen host's token goes in `env`, never on its command line; `spawn-host` has no `env`.
+        #[tokio::test]
+        async fn daemon_screen_spawner_sends_env() {
+            let d = tempfile::tempdir().unwrap();
+            let sock = d.path().join("screen.sock");
+            let daemon = fake_daemon(&sock, |mut s, line| {
+                let v: Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(
+                    v,
+                    json!({"cmd":"spawn-screen-host","uid":502,"args":["serve","--token-env","RAPP_TOKEN"],"env":{"RAPP_TOKEN":"abc"}})
+                );
+                s.write_all(b"{\"ok\":false,\"error\":\"bad request: unknown field `env`\"}\n").unwrap();
+            });
+            let args = ["serve", "--token-env", "RAPP_TOKEN"].map(String::from);
+            let env = vec![("RAPP_TOKEN".to_string(), "abc".to_string())];
+            let e = DaemonHostSpawner::at(&sock).for_screen(502).with_env(env.clone()).spawn(&args).err().unwrap();
+            assert_eq!(format!("{e:#}"), "bad request: unknown field `env`");
+            daemon.join().unwrap();
+            let plain = DaemonHostSpawner::at(&sock).with_env(env).request_line(&args);
+            assert_eq!(plain, "{\"cmd\":\"spawn-host\",\"args\":[\"serve\",\"--token-env\",\"RAPP_TOKEN\"]}\n");
         }
 
         #[tokio::test]

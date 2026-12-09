@@ -293,12 +293,9 @@ impl State {
         self.log.event(Lvl::Info, "kick", json!({"sid": sid, "reason": reason}));
     }
 
-    /// Kicks every session that follows the Mac's screen, ending them with `reason`.
-    pub fn kick_following(&self, reason: &'static str) {
-        let sids: Vec<u64> = self.sessions.lock().unwrap().1.iter().filter(|(_, s)| s.follow).map(|(sid, _)| *sid).collect();
-        for sid in sids {
-            self.kick_for(sid, reason);
-        }
+    /// The sessions that follow the Mac's screen.
+    pub fn following(&self) -> Vec<u64> {
+        self.sessions.lock().unwrap().1.iter().filter(|(_, s)| s.follow).map(|(sid, _)| *sid).collect()
     }
 
     /// Why session `sid` was kicked, when `kick_for` gave a reason.

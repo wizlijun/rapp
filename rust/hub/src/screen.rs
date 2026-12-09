@@ -12,13 +12,21 @@ use rapp_net::msg::Op;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 
-/// Hosts whose bit was seen, and the watch each has.
+/// Hosts whose bit was seen, the watch each has, and who was last on each screen.
 #[derive(Default)]
 pub(crate) struct Screens {
     on: Mutex<HashSet<String>>,
     tasks: Mutex<HashMap<String, JoinHandle<()>>>,
+    /// Host id → who is on its screen (`who_key`) and when that last changed (None: as first heard).
+    seen: Mutex<HashMap<String, (String, Option<Instant>)>>,
+}
+
+/// Who a `screen` is: the person or the login window, not whether the system component is there.
+fn who_key(screen: &Value) -> String {
+    format!("{}/{}/{}", screen["who"], screen["name"], screen["own"])
 }
 
 /// Whether a `list_apps` reply says the device follows the screen.
@@ -51,6 +59,25 @@ impl Screens {
         if let Some(task) = self.tasks.lock().unwrap().remove(id) {
             task.abort();
         }
+        self.seen.lock().unwrap().remove(id);
+    }
+
+    /// A line of `id`'s stream said `screen`: notes when who is on it changed.
+    fn heard(&self, id: &str, screen: &Value, now: Instant) {
+        let key = who_key(screen);
+        let mut seen = self.seen.lock().unwrap();
+        match seen.get_mut(id) {
+            Some((was, at)) if *was != key => (*was, *at) = (key, Some(now)),
+            Some(_) => {}
+            None => {
+                seen.insert(id.to_string(), (key, None));
+            }
+        }
+    }
+
+    /// Whether who is on `id`'s screen changed in the last `within`.
+    pub(crate) fn moved_within(&self, id: &str, within: Duration) -> bool {
+        self.seen.lock().unwrap().get(id).and_then(|(_, at)| *at).is_some_and(|at| at.elapsed() <= within)
     }
 }
 
@@ -118,6 +145,7 @@ async fn follow(hub: &Hub, host: &Host, path: &mut &'static str) -> Result<std::
     let (mut s, mut r, went) = hub.request(host, &Op::WatchScreen).await?;
     *path = went;
     loop {
+        hub.screens.heard(&host.id, &r["screen"], Instant::now());
         hub.emit(screen_event(&host.id, &r), &None).await;
         r = check(read_json(&mut s).await?)?;
     }
@@ -127,6 +155,7 @@ async fn follow(hub: &Hub, host: &Host, path: &mut &'static str) -> Result<std::
 mod tests {
     use super::{follows, screen_event, Screens};
     use serde_json::json;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn screen_stream_only_for_follows_screen() {
@@ -140,6 +169,28 @@ mod tests {
         assert!(!s.wanted("d2"));
         assert!(!s.set("d1", false));
         assert!(!s.wanted("d1"));
+    }
+
+    /// A following session that closes right after its device's screen changed was moved by it, not cut off.
+    #[test]
+    fn screen_moves_are_timed() {
+        let s = Screens::default();
+        let now = Instant::now();
+        let me = json!({"who":"user","name":"bob","own":true,"installed":true});
+        s.heard("d1", &me, now);
+        assert!(!s.moved_within("d1", Duration::from_secs(2)), "the first line is no change");
+        // Only `installed` changed: still the same person on the screen.
+        s.heard("d1", &json!({"who":"user","name":"bob","own":true,"installed":false}), now);
+        assert!(!s.moved_within("d1", Duration::from_secs(2)));
+        s.heard("d1", &json!({"who":"loginwindow","own":false,"installed":true}), now);
+        assert!(s.moved_within("d1", Duration::from_secs(2)));
+        assert!(!s.moved_within("d2", Duration::from_secs(2)));
+        let long_ago = now - Duration::from_secs(5);
+        s.heard("d2", &me, long_ago);
+        s.heard("d2", &json!({"who":"loginwindow","own":false}), long_ago);
+        assert!(!s.moved_within("d2", Duration::from_secs(2)), "a change long ago");
+        s.stop("d1");
+        assert!(!s.moved_within("d1", Duration::from_secs(2)), "forgotten with its watch");
     }
 
     #[test]

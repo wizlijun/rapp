@@ -41,14 +41,19 @@ pub enum Op {
         /// A file-transfer side connection, not a viewing session (kept out of 访问记录).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         side: bool,
-        /// `desktop:` only: the owner's own desktop, even while someone else is on the Mac's screen (follow-the-screen
-        /// spec §4). Without it a device whose `list_apps` capabilities carry `follows_screen` shows the screen.
+        /// `desktop:` only, opt-in: show whatever is on the Mac's screen (follow-the-screen spec §4), asked only of a
+        /// device whose `list_apps` capabilities carry `follows_screen`. Without it (every older client) the
+        /// owner's own desktop, as before.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        own: bool,
+        follow: bool,
     },
     /// Who is on the Mac's screen now and whenever it changes, until the stream closes (follow-the-screen spec §4):
-    /// `{"ok":true,"screen":{"who":"loginwindow"|"user"|"unclear","name"?,"own","installed"}}`. Asked only of a
-    /// device whose `list_apps` capabilities carry `follows_screen`; an older device answers "unknown op".
+    /// `{"ok":true,"screen":{"who":"loginwindow"|"user"|"unclear","name"?,"own","installed","owner"?}}`. `name`: the
+    /// account on the screen; `own`: that is the owner; `installed`: the system component that shows another
+    /// session is there (without it `who` still says who is on the screen, and `open` gives the owner's own
+    /// desktop); `owner`: the owner file's name, whoever is on the screen. A line goes out before the sessions that
+    /// follow the screen are ended for a change. Asked only of a device whose `list_apps` capabilities carry
+    /// `follows_screen`; an older device answers "unknown op".
     WatchScreen,
     /// Give the Mac's screen to the login window while the owner is on it: `{"ok":true}`, or why not.
     HandOver,
@@ -537,27 +542,29 @@ mod tests {
     fn name_and_side_are_optional_on_the_wire() {
         // Old peers omit them; new peers only send them when set.
         let op: Op = serde_json::from_value(json!({"op":"open","app":"Calculator"})).unwrap();
-        assert_eq!(op, Op::Open { app: "Calculator".into(), side: false, own: false });
-        let v = serde_json::to_value(Op::Open { app: "Calculator".into(), side: false, own: false }).unwrap();
+        assert_eq!(op, Op::Open { app: "Calculator".into(), side: false, follow: false });
+        let v = serde_json::to_value(Op::Open { app: "Calculator".into(), side: false, follow: false }).unwrap();
         assert_eq!(v, json!({"op":"open","app":"Calculator"}));
-        let v = serde_json::to_value(Op::Open { app: "Calculator".into(), side: true, own: false }).unwrap();
+        let v = serde_json::to_value(Op::Open { app: "Calculator".into(), side: true, follow: false }).unwrap();
         assert_eq!(v, json!({"op":"open","app":"Calculator","side":true}));
         let auth = Op::Auth { password: Some("p".into()), name: Some("mbp".into()) };
         assert_eq!(serde_json::to_value(auth).unwrap(), json!({"op":"auth","password":"p","name":"mbp"}));
     }
 
-    /// `own`: the owner's own desktop even when someone else is on the screen (follow-the-screen). An older peer
-    /// sends no `own`, and a new one writes it only when set.
+    /// `follow`: opt-in, so an older client (which never sends it) keeps the owner's own desktop; a new one writes it
+    /// only when set. An `own` from a client of the opt-out draft is ignored.
     #[test]
-    fn open_own_roundtrip() {
-        let op = Op::Open { app: "desktop:".into(), side: false, own: true };
-        let v = json!({"op":"open","app":"desktop:","own":true});
+    fn open_follow_roundtrip() {
+        let op = Op::Open { app: "desktop:".into(), side: false, follow: true };
+        let v = json!({"op":"open","app":"desktop:","follow":true});
         assert_eq!(serde_json::to_value(&op).unwrap(), v);
         assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
         let old: Op = serde_json::from_value(json!({"op":"open","app":"desktop:"})).unwrap();
-        assert_eq!(old, Op::Open { app: "desktop:".into(), side: false, own: false });
-        let v = serde_json::to_value(Op::Open { app: "desktop:".into(), side: false, own: false }).unwrap();
+        assert_eq!(old, Op::Open { app: "desktop:".into(), side: false, follow: false });
+        let v = serde_json::to_value(Op::Open { app: "desktop:".into(), side: false, follow: false }).unwrap();
         assert_eq!(v, json!({"op":"open","app":"desktop:"}));
+        let draft: Op = serde_json::from_value(json!({"op":"open","app":"desktop:","own":true})).unwrap();
+        assert_eq!(draft, Op::Open { app: "desktop:".into(), side: false, follow: false });
     }
 
     #[test]
