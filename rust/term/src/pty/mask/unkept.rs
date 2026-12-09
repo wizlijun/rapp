@@ -7,6 +7,7 @@
 
 use super::flow::edge;
 use crate::paths::cell_width;
+use std::cell::Cell;
 use std::collections::VecDeque;
 
 /// How many are remembered, and how many bytes of them; the oldest go first.
@@ -22,6 +23,11 @@ const LONG: usize = 8;
 const SHORTEST: usize = 3;
 /// How many short ones are remembered whose beginning is not known: they are at the end of many rows.
 const MAX_RESTS: usize = 4;
+/// How many characters one [`Unkept::find`] compares, about 1 ns each. Of one character over and over, a command can be at every
+/// place of every row, and go on from each of its own.
+const MAX_WORK: usize = 40_000_000;
+/// What a place where a command may begin or go on costs besides.
+const PLACE: usize = 10;
 /// A row of at most so many characters may be an empty line of a command behind its prompt; so may one that ends with `>`
 /// (zsh's `dquote>`).
 const EMPTY: usize = 2;
@@ -121,21 +127,22 @@ impl Unkept {
         self.bytes = self.lines.iter().map(|l| l.bytes).sum();
     }
 
-    /// The rows that show one of them, from the first to the last of each. `rows`: the text of each, and whether the emulator
-    /// had the next one go on with it.
+    /// The rows that show one of them, from the first to the last of each; all rows when that takes more than [`MAX_WORK`] to tell.
+    /// `rows`: the text of each, and whether the emulator had the next one go on with it.
     pub fn find(&self, rows: &[(String, bool)]) -> Vec<(usize, usize)> {
         if self.lines.is_empty() {
             return Vec::new();
         }
         let seen: Vec<Row> = rows.iter().map(|(text, _)| Row::new(text)).collect();
+        let work = Work(Cell::new(MAX_WORK));
         let mut found = Vec::new();
         for line in &self.lines {
-            let all = line.looks.iter().flat_map(|look| spans(look, line.rest, &seen));
+            let all = line.looks.iter().flat_map(|look| spans(look, line.rest, &seen, &work));
             let Some(tail) = &line.tail else {
                 found.extend(all.map(|s| (s.first, s.last)));
                 continue;
             };
-            let (heads, tails): (Vec<Span>, _) = (all.collect(), spans(tail, true, &seen));
+            let (heads, tails): (Vec<Span>, _) = (all.collect(), spans(tail, true, &seen, &work));
             // What is between the two is not known. A beginning that is not there is above the rows.
             for t in &tails {
                 let head = heads.iter().rev().find(|h| h.first <= t.first);
@@ -143,6 +150,9 @@ impl Unkept {
             }
             let end = |h: &Span| if h.whole && tails.is_empty() { rows.len() - 1 } else { h.last };
             found.extend(heads.iter().map(|h| (h.first, end(h))));
+        }
+        if work.is_over() {
+            return vec![(0, rows.len() - 1)];
         }
         // The whole lines they stand in.
         for (first, last) in &mut found {
@@ -154,6 +164,20 @@ impl Unkept {
             }
         }
         found
+    }
+}
+
+/// What is left of [`MAX_WORK`].
+struct Work(Cell<usize>);
+
+impl Work {
+    fn take(&self, n: usize) {
+        self.0.set(self.0.get().saturating_sub(n));
+    }
+
+    /// Then nothing is compared any more, and what was found does not count.
+    fn is_over(&self) -> bool {
+        self.0.get() == 0
     }
 }
 
@@ -186,20 +210,22 @@ impl Row {
 
     /// Whether what ends at `at` is the end of the row, but for a prompt at the right.
     fn ends(&self, at: usize) -> bool {
-        at == self.text.len() || self.parts.contains(&at)
+        at == self.text.len() || self.parts.binary_search(&at).is_ok()
     }
 
     /// How `line` goes on from `at`; `alone`: if it ends in this row, nothing else may be behind it.
-    fn step(&self, at: usize, line: &[char], alone: bool) -> Step {
+    fn step(&self, at: usize, line: &[char], alone: bool, work: &Work) -> Step {
         let here = &self.text[at..];
-        if here.first() != line.first() || line.is_empty() {
+        if here.first() != line.first() || line.is_empty() || work.is_over() {
             return Step::Not;
         }
-        if here.starts_with(line) && (!alone || self.ends(at + line.len())) {
+        let same = here.iter().zip(line).take_while(|(a, b)| a == b).count();
+        work.take(PLACE + same);
+        if same == line.len() && (!alone || self.ends(at + same)) {
             return Step::Ends;
         }
         let to_end = std::iter::once(self.text.len()).chain(self.parts.last().copied().filter(|&p| p > at));
-        to_end.map(|end| end - at).find(|&n| line.starts_with(&here[..n])).map_or(Step::Not, Step::GoesOn)
+        to_end.map(|end| end - at).find(|&n| n <= same).map_or(Step::Not, Step::GoesOn)
     }
 }
 
@@ -220,17 +246,17 @@ struct Span {
 }
 
 /// Where `line` is in `rows`.
-fn spans(line: &[char], rest: bool, rows: &[Row]) -> Vec<Span> {
+fn spans(line: &[char], rest: bool, rows: &[Row], work: &Work) -> Vec<Span> {
     let alone = line.len() < LONG;
     let mut found = Vec::new();
-    if line.len() < SHORTEST {
+    if line.len() < SHORTEST || work.is_over() {
         return found;
     }
     for (n, row) in rows.iter().enumerate() {
         let begins = (0..row.text.len()).filter(|&at| !alone || rest || !row.in_word[at]);
         // A long part of it in several rows is not there by chance: the terminal driver may not have taken more.
         let there = |s: &Span| s.whole || s.last > n && s.len >= LONG;
-        found.extend(begins.filter_map(|at| follow(line, 0, rows, n, at, alone)).filter(there).max_by_key(|s| s.last));
+        found.extend(begins.filter_map(|at| follow(line, 0, rows, n, at, alone, work)).filter(there).max_by_key(|s| s.last));
     }
     // Its beginning may be above the first row.
     if let Some(row) = rows.first() {
@@ -238,7 +264,7 @@ fn spans(line: &[char], rest: bool, rows: &[Row]) -> Vec<Span> {
             let left = row.text.len() - at;
             if left >= LONG || at == 0 && left >= SHORTEST {
                 let goes_on = |&from: &usize| line[from] == row.text[at];
-                let spans = (1..line.len()).filter(goes_on).filter_map(|from| follow(line, from, rows, 0, at, true));
+                let spans = (1..line.len()).filter(goes_on).filter_map(|from| follow(line, from, rows, 0, at, true, work));
                 found.extend({ spans }.find(|s| s.whole));
             }
         }
@@ -247,17 +273,18 @@ fn spans(line: &[char], rest: bool, rows: &[Row]) -> Vec<Span> {
 }
 
 /// Follows `line` from its character `from`, at `at` in the row `first`, as far as it goes.
-fn follow(line: &[char], from: usize, rows: &[Row], first: usize, at: usize, alone: bool) -> Option<Span> {
+fn follow(line: &[char], from: usize, rows: &[Row], first: usize, at: usize, alone: bool, work: &Work) -> Option<Span> {
     let whole = |last| Some(Span { first, last, len: line.len() - from, whole: true });
     let (mut last, mut to) = (first, from);
-    match rows[first].step(at, &line[from..], alone) {
+    match rows[first].step(at, &line[from..], alone, work) {
         Step::Not => return None,
         Step::Ends => return whole(first),
         Step::GoesOn(n) => to += n,
     }
     for (n, row) in rows.iter().enumerate().skip(first + 1) {
         // Behind a prompt it is the last thing in its row.
-        let step = (0..row.text.len()).map(|at| row.step(at, &line[to..], alone || at > 0)).find(|s| *s != Step::Not);
+        let step = (0..row.text.len()).map(|at| row.step(at, &line[to..], alone || at > 0, work)).find(|s| *s != Step::Not);
+        work.take(row.text.len());
         match step {
             Some(Step::Ends) => return whole(n),
             Some(Step::GoesOn(some)) => (to, last) = (to + some, n),
@@ -396,6 +423,33 @@ mod tests {
         assert!(u.find(&[("$ K=00000004".into(), false)]).is_empty() && !u.find(&[("$ K=00000005".into(), false)]).is_empty());
         (0..50).for_each(|i| u.add(&short(&format!("{i} {}", "x".repeat(2 * MAX_LINE))), false));
         assert!(u.bytes <= MAX_BYTES && u.lines.len() == 7, "{} {}", u.bytes, u.lines.len());
+    }
+
+    /// With one character over and over there are too many ways to tell where the command is: nothing of the screen is kept.
+    #[test]
+    fn a_search_that_takes_too_long_masks_all() {
+        let rows = |row: String, n: usize| (0..n).map(|_| (row.clone(), false)).collect::<Vec<_>>();
+        for (cols, n) in [(200, 600), (1000, 200), (20, 600)] {
+            for (line, row) in [("x".repeat(MAX_LINE), "x".repeat(cols)), ("xy".repeat(MAX_LINE / 2), "xy".repeat(cols / 2))] {
+                let mut u = Unkept::default();
+                // It ends nowhere on the screen.
+                (0..7).for_each(|i| u.add(&format!("{}{i}", &line[i + 1..]), false));
+                let t = std::time::Instant::now();
+                let found = u.find(&rows(row, n));
+                println!("{cols} × {n}: {:?}", t.elapsed());
+                assert_eq!(found, [(0, n - 1)]);
+                assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+            }
+        }
+        // Not so with a screen full of other things, and as many commands as are remembered.
+        let mut u = Unkept::default();
+        (1..MAX_LINES).for_each(|i| u.add(&format!("curl -H 'X-Key: {i}' https://example.com/a/b/c{}", "/d".repeat(200)), false));
+        u.add(SQL, false);
+        let mut screen = rows("curl: (6) could not resolve host example.com; see https://curl.se/c".repeat(3), 300);
+        screen[200].0 = format!("$ {SQL}");
+        let t = std::time::Instant::now();
+        assert_eq!(u.find(&screen), [(200, 200)]);
+        println!("a full screen: {:?}", t.elapsed());
     }
 
     /// The screens of a program that stops each second must not keep the thread busy.
