@@ -6,7 +6,7 @@ import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/state/state_sync.dart';
 import 'package:rapp/ui/tokens.dart';
-import 'package:rapp/ui/load_row.dart';
+import 'package:rapp/ui/controls.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/needs_you.dart';
 import 'package:rapp/ui/prefs.dart';
@@ -102,87 +102,26 @@ void main() {
 
   Finder inRow(String target, Finder f) => find.descendant(of: find.byKey(Key('need-row-$target')), matching: f);
 
-  testWidgets('new_term_elsewhere_uses_pick', (tester) async {
-    await setUpState(tester);
-    await emit(tester, loadEv('m1', [('cpu', 'warn', 'CPU 持续 90% 以上')], headroom: 10, cpu: 95));
-    await openNeeds(tester);
-    expect(find.text('mini CPU 持续 90% 以上'), findsOneWidget);
-    expect(inRow('m1\ncpu', find.byKey(const Key('need-ignore-m1\ncpu'))), findsOneWidget);
-    // No other device to go to: no button.
-    expect(find.byKey(const Key('need-newterm-m1\ncpu')), findsNothing);
-    await emit(tester, loadEv('m2', [], headroom: 80));
-    await emit(tester, loadEv('m3', [], headroom: 60));
-    await emit(tester, {
-      'event': 'terms', 'id': 'm2', 'terms': [],
-      'hosts': [
-        {'host': null, 'launchers': ['Terminal']},
-      ],
-    });
-    expect(inRow('m1\ncpu', find.text('去 box 新建')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('need-newterm-m1\ncpu')));
-    await tester.runAsync(flush);
-    await tester.pump();
-    final ot = t.sent.where((m) => m['cmd'] == 'open_term').single;
-    // Same path as 新建, so it starts where 新建 would there (term-restore: serve's `last` pick on m2).
-    expect(ot, {'cmd': 'open_term', 'id': 'm2', 'app': 'Terminal', 'from': 'last', 'req': anything});
-    // Its failure is the hint, as 新建's is.
-    expect(s.hint, 'test: open_term');
-    await staleLoads(tester);
-  });
-
-  testWidgets('disk_action_lists_terms_on_that_disk', (tester) async {
+  testWidgets('a load row only says so: no button, whatever the item and however free another device is', (tester) async {
     await setUpState(tester);
     await emit(tester, {
       'event': 'terms', 'id': 'm1',
       'terms': [
         {'id': 'term:pty:a', 'name': 'a', 'command': 'zsh', 'activity': 1},
-        {'id': 'term:pty:b', 'name': 'b', 'command': 'zsh', 'activity': 1},
       ],
       'hosts': [],
     });
-    await emit(tester, loadEv('m1', [('disk:/', 'warn', '磁盘约 40 分钟后写满（/，剩 6%，含 ~/git/rapp）')]));
+    await emit(tester, loadEv('m2', [], headroom: 80));
+    const items = ['cpu', 'gpu', 'mem', 'heat', 'disk:/', 'inode:/', 'battery'];
+    await emit(tester, loadEv('m1', [for (final i in items) (i, 'danger', '$i 不够了')], headroom: 5, cpu: 99, top: true));
     await openNeeds(tester);
-    expect(inRow('m1\ndisk:/', find.text('看进程')), findsNothing);
-    expect(find.textContaining('上新建终端'), findsNothing);
-    await tester.tap(find.byKey(const Key('need-disk-terms-m1\ndisk:/')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('need-disk-term-term:pty:a')), findsOneWidget);
-    expect(find.byKey(const Key('need-disk-term-term:pty:b')), findsNothing);
-    await tester.tap(find.byKey(const Key('need-disk-term-term:pty:a')));
-    await tester.runAsync(flush);
-    await tester.pumpAndSettle();
-    final open = t.sent.lastWhere((m) => m['cmd'] == 'open');
-    expect((open['id'], open['app']), ('m1', 'term:pty:a'));
+    for (final i in items) {
+      expect(inRow('m1\n$i', find.text('mini $i 不够了')), findsOneWidget);
+      expect(inRow('m1\n$i', find.byType(RappButton)), findsNothing, reason: i);
+      expect(inRow('m1\n$i', find.byKey(Key('need-ignore-m1\n$i'))), findsOneWidget);
+    }
+    expect(find.textContaining('box'), findsNothing);
     await staleLoads(tester);
-  });
-
-  testWidgets('top_hidden_without_capability: no service lists processes yet, so a busy row does not offer it',
-      (tester) async {
-    await setUpState(tester);
-    await emit(tester, loadEv('m1', [('cpu', 'danger', 'CPU 持续 90% 以上')], headroom: 5, cpu: 99));
-    await openNeeds(tester);
-    expect(find.text('mini CPU 持续 90% 以上'), findsOneWidget);
-    expect(inRow('m1\ncpu', find.text('看进程')), findsNothing);
-    expect(inRow('m1\ncpu', find.byKey(const Key('need-ignore-m1\ncpu'))), findsOneWidget);
-    // A device that says it can: the action is there (the gate is real).
-    await emit(tester, loadEv('m1', [('cpu', 'danger', 'CPU 持续 90% 以上')], headroom: 5, cpu: 99, top: true));
-    expect(inRow('m1\ncpu', find.text('看进程')), findsOneWidget);
-    await staleLoads(tester);
-  });
-
-  testWidgets('看占用最多的进程 opens the detail with the process list asked', (tester) async {
-    await setUpState(tester);
-    await emit(tester, loadEv('m1', [('mem', 'warn', '内存只剩 8%')], top: true));
-    await openNeeds(tester);
-    await tester.tap(find.byKey(const Key('need-top-m1\nmem')));
-    await tester.runAsync(flush);
-    await tester.pumpAndSettle();
-    expect(find.byType(LoadDetail), findsOneWidget);
-    expect(t.sent.where((m) => m['cmd'] == 'load' && m['id'] == 'm1' && m['top'] == true), hasLength(1));
-    // The device goes: so does the detail.
-    await emit(tester, {'event': 'load', 'id': 'm1', 'gone': true});
-    await tester.pumpAndSettle();
-    expect(find.byType(LoadDetail), findsNothing);
   });
 
   testWidgets('stale_load_row_goes: no line for more than 20 s takes the row away, with no event', (tester) async {
@@ -206,7 +145,7 @@ void main() {
     await staleLoads(tester);
   });
 
-  testWidgets('battery has only ✕; ✕ puts it in 已忽略, where it can be muted and restored', (tester) async {
+  testWidgets('✕ on a load row puts it in 已忽略 for good, where it can be restored', (tester) async {
     await setUpState(tester);
     await emit(tester, loadEv('m1', [('battery', 'warn', '电池只剩 18%')]));
     await openNeeds(tester);
@@ -225,8 +164,7 @@ void main() {
     await tester.tap(find.byKey(const Key('needs-quiet-fold')));
     await tester.pump();
     expect(find.text('mini 电池只剩 18%'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('need-mute-m1\nbattery')));
-    await tester.pump();
+    expect(find.byKey(const Key('need-mute-m1\nbattery')), findsNothing);
     expect(find.byKey(const Key('need-muted-m1\nbattery')), findsOneWidget);
     await tester.tap(find.byKey(const Key('need-restore-m1\nbattery')));
     await tester.pump();

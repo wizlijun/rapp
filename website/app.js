@@ -1,4 +1,4 @@
-import { PLATFORMS, selectDownloads, detectOS, fetchReleases } from './releases.mjs';
+import { PLATFORMS, TESTFLIGHT, selectDownloads, detectOS, fetchReleases } from './releases.mjs';
 
 const copy = {
   en: {
@@ -14,16 +14,16 @@ const copy = {
     windows: 'Windows', windowsArch: 'x64 · .exe',
     windowsUnsigned: 'Unsigned: Windows warns on first run — choose “Run anyway”.',
     android: 'Android', androidArch: 'arm64 · Android 14+ · .apk',
-    ios: 'iOS / iPadOS', iosArch: 'iPhone & iPad',
+    ios: 'iOS / iPadOS', iosArch: 'iPhone & iPad · iOS 17+', testflight: 'Join the TestFlight beta', testflightSpots: 'TestFlight beta · 100 spots',
     unavailable: 'No build yet', all: 'All releases ↗',
     relayTitle: 'Your relay. Your rules.',
     e2e: 'End-to-end encrypted. Your relay only sees ciphertext.',
     relayNote: 'rApp 0.6+ on both devices · Open UDP 22026 · Save the key printed at install',
-    script: 'View script ↗', releases: 'Releases ↗', theme: 'Theme', themes: { matrix: 'Firefly green', westworld: 'Black & white', avatar: 'Glass blue' },
+    script: 'View script ↗', releases: 'Releases ↗', theme: 'Theme', themes: { matrix: 'Terminal', westworld: 'Ink', avatar: 'Hologram' },
     copied: 'Copied', copy: 'Copy install command',
     legacy: 'Linux v0.5.2 uses legacy connections. The E2E relay requires rApp 0.6+ on both devices.',
     cached: 'Saved release list', unsupported: 'Choose a supported platform below.',
-    apple_mobile: 'Works on iPhone Duo · App Store coming soon',
+    apple_mobile: 'Works on iPhone Duo',
   },
   ja: {
     headline1: 'エージェントが増えても。', headline2: 'One Pad.',
@@ -38,16 +38,16 @@ const copy = {
     windows: 'Windows', windowsArch: 'x64 · .exe',
     windowsUnsigned: '未署名：初回実行時に Windows が警告を表示します。「実行」を選んでください。',
     android: 'Android', androidArch: 'arm64 · Android 14 以降 · .apk',
-    ios: 'iOS / iPadOS', iosArch: 'iPhone / iPad',
+    ios: 'iOS / iPadOS', iosArch: 'iPhone / iPad · iOS 17 以降', testflight: 'TestFlight ベータ版に参加', testflightSpots: 'TestFlight ベータ版 · 先着 100 名',
     unavailable: '未提供', all: 'すべてのリリース ↗',
     relayTitle: '自分の中継サーバーを、自由に。',
     e2e: 'エンドツーエンド暗号化。中継サーバーが扱うのは暗号文だけ。',
     relayNote: '両端に rApp 0.6 以降が必要 · UDP 22026 を開放 · インストール時のキーを保存',
-    script: 'スクリプト ↗', releases: 'リリース ↗', theme: 'テーマ', themes: { matrix: '蛍グリーン', westworld: 'モノクロ', avatar: 'グラスブルー' },
+    script: 'スクリプト ↗', releases: 'リリース ↗', theme: 'テーマ', themes: { matrix: 'Terminal', westworld: 'Ink', avatar: 'Hologram' },
     copied: 'コピーしました', copy: 'インストールコマンドをコピー',
     legacy: 'Linux v0.5.2 は旧接続方式です。E2E 中継には両端で rApp 0.6 以降が必要です。',
     cached: '保存済みリリース一覧', unsupported: '下から対応プラットフォームを選択してください。',
-    apple_mobile: 'iPhone Duo 対応 · まもなく公開',
+    apple_mobile: 'iPhone Duo 対応',
   },
   zh: {
     headline1: '更多 Agent。', headline2: '一个 Pad。',
@@ -62,16 +62,16 @@ const copy = {
     windows: 'Windows', windowsArch: 'x64 · .exe',
     windowsUnsigned: '未签名：首次运行时 Windows 会提示，选“仍要运行”',
     android: '安卓', androidArch: 'arm64 · Android 14 及以上 · .apk',
-    ios: 'iOS / iPadOS', iosArch: 'iPhone 与 iPad',
+    ios: 'iOS / iPadOS', iosArch: 'iPhone 与 iPad · iOS 17 及以上', testflight: '加入 TestFlight 测试', testflightSpots: 'TestFlight 测试版 · 限 100 人',
     unavailable: '暂未提供', all: '全部版本 ↗',
     relayTitle: '自己的中继，自己掌握。',
     e2e: '端到端加密，中继只转发密文。',
     relayNote: '两端均需 rApp 0.6+ · 开放 UDP 22026 · 保存安装时显示的 key',
-    script: '查看脚本 ↗', releases: '发布记录 ↗', theme: '主题', themes: { matrix: '萤火绿', westworld: '黑白', avatar: '玻璃蓝' },
+    script: '查看脚本 ↗', releases: '发布记录 ↗', theme: '主题', themes: { matrix: 'Terminal', westworld: 'Ink', avatar: 'Hologram' },
     copied: '已复制', copy: '复制安装命令',
     legacy: 'Linux v0.5.2 使用旧连接方式；E2E 新中继需要两端均为 rApp 0.6+。',
     cached: '已保存的版本列表', unsupported: '请从下方选择支持的平台。',
-    apple_mobile: '已适配 iPhone Duo · 即将推出',
+    apple_mobile: '已适配 iPhone Duo',
   },
 };
 
@@ -144,6 +144,11 @@ function render() {
   $('#download-meta').textContent = asset
     ? `${asset.version} · ${archOf(t, os)} · ${(asset.size / 1e6).toFixed(1)} MB${cached ? ` · ${t.cached}` : ''}`
     : t.unsupported;
+  if (os === 'ios') {
+    $('#download-label').textContent = t.testflight;
+    $('#download').href = TESTFLIGHT;
+    $('#download-meta').textContent = t.iosArch;
+  }
 
   // Quick links under the primary button: Mac chip switcher + jump to unified downloads grid.
   const links = $('#download-links');
@@ -228,9 +233,11 @@ function render() {
     grid.append(card);
   }
 
-  // iOS / iPadOS status card to complete the platform grid cleanly.
-  const mobile = document.createElement('div');
-  mobile.className = 'platform-card soon';
+  // iOS / iPadOS: no file to download, the card opens TestFlight.
+  const mobile = document.createElement('a');
+  mobile.className = 'platform-card';
+  mobile.href = TESTFLIGHT;
+  if (selectedOS === 'ios') mobile.dataset.selected = 'true';
   const mHead = document.createElement('div');
   mHead.className = 'platform-head';
   const mWrap = document.createElement('div');
@@ -242,10 +249,25 @@ function render() {
   mArch.textContent = t.iosArch;
   mWrap.append(mTitle, mArch);
   mHead.append(mWrap);
+  if (detectedOS === 'ios') {
+    const badge = document.createElement('span');
+    badge.className = 'platform-badge';
+    badge.textContent = t.thisDevice;
+    mHead.append(badge);
+  }
+  const mNote = document.createElement('div');
+  mNote.className = 'platform-note';
+  mNote.textContent = t.apple_mobile;
   const mFoot = document.createElement('div');
   mFoot.className = 'platform-foot';
-  mFoot.textContent = t.apple_mobile;
-  mobile.append(mHead, mFoot);
+  const mInfo = document.createElement('span');
+  mInfo.textContent = t.testflightSpots;
+  const mArrow = document.createElement('span');
+  mArrow.className = 'platform-arrow';
+  mArrow.setAttribute('aria-hidden', 'true');
+  mArrow.textContent = '↗';
+  mFoot.append(mInfo, mArrow);
+  mobile.append(mHead, mNote, mFoot);
   grid.append(mobile);
 
   const note = $('#compatibility');

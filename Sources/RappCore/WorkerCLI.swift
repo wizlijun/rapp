@@ -37,6 +37,8 @@ public enum HostCommand: Equatable {
     case listApps(json: Bool)
     /// The apps installed on this Mac, running or not (plan 2026-12-04-rapp-installed-apps).
     case listInstalled(json: Bool)
+    /// Opens the file with this Mac's default app for it (session-resources spec §16).
+    case openFile(path: String, json: Bool)
     /// `prompt`: ask macOS for what is missing, so the system lists this app.
     case check(json: Bool, prompt: Bool)
     case version(json: Bool)
@@ -113,6 +115,11 @@ public func parseHostArguments(_ args: [String], environment: [String: String]) 
         case "stay-awake": return .stayAwake(json: parsed.json)
         default: return .version(json: parsed.json)
         }
+    case "open-file":
+        let parsed = try Arguments(Array(args.dropFirst()), valued: [])
+        guard let path = parsed.positional.first, !path.isEmpty else { throw CodecError("open-file needs a path") }
+        guard parsed.positional.count == 1 else { throw CodecError("unexpected argument \(parsed.positional[1])") }
+        return .openFile(path: path, json: parsed.json)
     case "serve":
         let parsed = try Arguments(Array(args.dropFirst()),
                                    valued: ["--app", "--token", "--token-env", "--port", "--bind"])
@@ -352,6 +359,23 @@ public func appsJSON(_ apps: [SharedApp], screenRecording: Bool? = nil, accessib
 /// `bundleID<TAB>name`, one app per line.
 public func appsText(_ apps: [SharedApp]) -> String {
     apps.map { "\($0.app)\t\($0.name)\n" }.joined()
+}
+
+// MARK: open-file
+
+/// The apps that run, install or unpack what they open, in lower case.
+private let runners: Set<String> = [
+    "com.apple.terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "com.apple.installer",
+    "com.apple.scripteditor2", "com.apple.diskimagemounter", "com.apple.archiveutility", "net.kovidgoyal.kitty",
+    "com.github.wez.wezterm", "dev.warp.warp-stable", "org.alacritty", "co.zeit.hyper", "com.apple.automator",
+    "com.apple.jarlauncher",
+]
+
+/// Whether `open-file` leaves a file alone whose default app this is. Bundle ids are case-blind.
+public func runsWhatItOpens(_ bundleID: String) -> Bool {
+    let id = bundleID.lowercased()
+    // Python Launcher, and whatever else comes with Python.
+    return runners.contains(id) || id.hasPrefix("org.python.")
 }
 
 // MARK: Output

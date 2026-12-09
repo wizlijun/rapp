@@ -1,5 +1,6 @@
 // The stage of a terminal session: draws the pane, asks for the size the stage can show (Z1), scrolls the
-// history (H1, H2), selects and copies (C1–C5), opens links (L1) and, with focus, sends the keyboard (K1–K6).
+// history (H1, H2), selects and copies (C1–C5), opens links and files on a click (L1, session-resources spec §14)
+// and, with focus, sends the keyboard (K1–K6).
 // Fingers mean what they mean on the app picture (the shared recognizer); on an iPad they also pinch-zoom the
 // grid, purely on B: bigger cells, panned and clipped. A never hears of the zoom (pinch-zoom spec §6).
 import 'dart:async';
@@ -22,15 +23,17 @@ import '../embed/touch_gestures.dart';
 import '../embed/voice_key_gate.dart';
 import '../embed/zoom_view.dart';
 import '../layout/layout_keys.dart';
-import '../mobile_channel.dart';
+import '../phone/widgets.dart' show phoneTap;
 import '../platform_caps.dart';
-import '../system_open.dart';
 import '../ui/keep_focus.dart';
 import '../ui/main_state.dart';
 import '../ui/scope_keys.dart';
 import '../ui/tokens.dart';
+import 'attach_source.dart' show FileDropTarget;
 import 'end_term_dialog.dart';
+import 'open_file.dart';
 import 'sgr.dart' show TermLine;
+import 'term_files.dart';
 import 'term_keys.dart';
 import 'term_layout.dart';
 import 'term_model.dart';
@@ -48,19 +51,6 @@ TextStyle termTextStyle(RappTokens t) => TextStyle(
       fontFeatures: const [FontFeature.disable('liga'), FontFeature.disable('calt')],
     );
 
-/// Opens [url] in this computer's browser.
-Future<void> openUrl(String url) async {
-  try {
-    if (caps.systemLinks) {
-      await mobileChannel.openUrl(url);
-    } else {
-      await openWithSystem(url, OpenKind.url);
-    }
-  } catch (_) {
-    // No opener: nothing to do.
-  }
-}
-
 /// Test probe: every key event the terminal's own key handling is given, in order (the gate's flush included).
 @visibleForTesting
 void Function(KeyEvent e)? debugTermKeySeen;
@@ -68,6 +58,9 @@ void Function(KeyEvent e)? debugTermKeySeen;
 const _viewPause = Duration(milliseconds: 300);
 const _multiClick = Duration(milliseconds: 500);
 const _multiClickSlop = 4.0;
+
+/// From a click's lift to the opening of what it is on: a second click selects instead.
+const _openWait = Duration(milliseconds: 300);
 const _edgeEvery = Duration(milliseconds: 50);
 const _noteFor = Duration(seconds: 3);
 const _copiedFor = Duration(seconds: 1);
@@ -88,6 +81,7 @@ class TermStage extends StatefulWidget {
     this.onWake,
     this.widthFit = false,
     this.cover = 0,
+    this.phoneEnter,
   });
 
   final MainState state;
@@ -117,13 +111,16 @@ class TermStage extends StatefulWidget {
   /// cursor row is kept above it as it is kept above the soft keyboard.
   final double cover;
 
+  /// The phone: see [openTarget].
+  final void Function(String key)? phoneEnter;
+
   @override
   State<TermStage> createState() => _TermStageState();
 }
 
 typedef _View = ({int window, int cols, int rows, bool fit});
 
-class _TermStageState extends State<TermStage> with SingleTickerProviderStateMixin implements TouchSink {
+class _TermStageState extends State<TermStage> with SingleTickerProviderStateMixin implements TouchSink, FileDropTarget {
   final _focus = FocusNode(debugLabel: 'term-stage');
   final _cache = TermRowCache();
   TermModel? _model;
@@ -211,14 +208,27 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   TermSelection? _countedSel;
   int _count = 0;
 
-  // Links (L1).
+  // Links (L1): urls, and the files the session's device found on its screen.
+  TermFiles? _files;
+  FileOpener? _opener;
   List<LinkSpan> _links = const [];
   int _linksVer = -1;
   Offset? _hover;
   bool _hand = false;
 
+  /// The latest pointer to land and what was under it then: a finger's press comes later, and the screen may be another
+  /// one by that time.
+  ({int pointer, TermTarget? target})? _landed;
+
+  /// What the press that is down opens when it lifts as a click; null once it is no click.
+  TermTarget? _click;
+  Timer? _openTimer;
+
   String? _note;
   Timer? _noteTimer;
+
+  // Files are held over the stage or its writing panel.
+  bool _dropOver = false;
 
   // Focus asked for by MainState (`termFocusTick`).
   int _focusSeen = 0;
@@ -267,12 +277,13 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     widget.session.termPage = _page;
     widget.session.termSent = _sentInput;
     widget.session.termDirect = _direct;
+    widget.session.termDrop = this;
     _focus.addListener(_onFocus);
-    HardwareKeyboard.instance.addHandler(_onKeys);
     _focusSeen = widget.state.termFocusTick;
     widget.state.addListener(_onState);
     _listenVoiceEnds();
     _bind();
+    _bindFiles();
     _bindZoom();
     _focusIfWanted();
   }
@@ -306,6 +317,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       widget.session.termSent = _sentInput;
       if (old.session.termDirect == _direct) old.session.termDirect = null;
       widget.session.termDirect = _direct;
+      if (old.session.termDrop == this) old.session.termDrop = null;
+      widget.session.termDrop = this;
       _focusIfWanted();
       // The element is reused for the new session: a hold of the hotkey was on the old one, and ends there.
       _gateTimer?.cancel();
@@ -318,6 +331,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       _bind();
     }
     if (!identical(old.session, widget.session)) _bindZoom(force: true);
+    _bindFiles();
     if (!old.frozen && widget.frozen) {
       // Gestures in flight at the drop end here.
       _touch.reset();
@@ -336,11 +350,13 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     if (widget.session.termPage == _page) widget.session.termPage = null;
     if (widget.session.termSent == _sentInput) widget.session.termSent = null;
     if (widget.session.termDirect == _direct) widget.session.termDirect = null;
+    if (widget.session.termDrop == this) widget.session.termDrop = null;
     widget.state.removeListener(_onState);
-    HardwareKeyboard.instance.removeHandler(_onKeys);
     _voiceEnds?.cancel();
     _gateTimer?.cancel();
     _unbind();
+    _files?.removeListener(_onFiles);
+    _dropOpen();
     _zoom?.removeListener(_onZoom);
     _touch.dispose();
     _fling.dispose();
@@ -358,6 +374,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     final m = widget.port.model(widget.session.sid);
     if (identical(m, _model)) return;
     _unbind();
+    _dropOpen();
     _model = m;
     _ver++;
     _sel = null;
@@ -399,10 +416,27 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     if (!force && win == _zoomWindow) return;
     // A press held back belongs to the pane it landed on; never press another.
     _touch.dropPending();
+    _dropOpen();
     _zoom?.removeListener(_onZoom);
     _zoomWindow = win;
     _zoom = win == null ? null : (widget.session.zoomOf(win)..addListener(_onZoom));
   }
+
+  /// Follows the files of the session and who opens them; true when one of them is another now.
+  bool _bindFiles() {
+    final sid = widget.session.sid;
+    final files = widget.state.termFilesOf(sid), opener = widget.state.fileOpenerOf(sid);
+    if (identical(files, _files) && identical(opener, _opener)) return false;
+    if (!identical(files, _files)) {
+      _files?.removeListener(_onFiles);
+      _files = files?..addListener(_onFiles);
+      _ver++;
+    }
+    _opener = opener;
+    return true;
+  }
+
+  void _onFiles() => setState(() => _ver++);
 
   /// Laid out again: a pan only moves the grid, a new z brings new metrics (and so a repaint) with it.
   void _onZoom() {
@@ -549,7 +583,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   /// MainState asked for the keys to come here (`focusPicture`, a terminal opened or switched to).
   void _onState() {
     _syncHotkey();
-    if (_wantFit != (_sent?.fit ?? _wantFit)) setState(() {});
+    final files = _bindFiles();
+    if (files || _wantFit != (_sent?.fit ?? _wantFit)) setState(() {});
     final tick = widget.state.termFocusTick;
     if (tick == _focusSeen) return;
     _focusSeen = tick;
@@ -623,6 +658,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   void _scroll(double rows, {Offset? at}) {
     final m = _model;
     if (m == null || m.screen.isEmpty || rows == 0 || !rows.isFinite) return;
+    _dropOpen();
     if (!m.alt) return m.scrollBy(rows);
     if (at != null) _wheelAt = _wheelCell(at) ?? _wheelAt;
     _wheelAcc += rows;
@@ -658,6 +694,11 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     final int y = (at.dy / c.cellH).floor().clamp(0, math.max(0, m.rows - 1));
     final int x = (at.dx / c.cellW).floor().clamp(0, math.max(0, m.cols - 1));
     return TermPoint(y, x);
+  }
+
+  void _toBottom() {
+    _dropOpen();
+    _model?.toBottom();
   }
 
   /// The key bar's PgUp / PgDn ([RemoteSession.termPage]): the rows seen less one, so a line carries over. The
@@ -775,19 +816,36 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
 
   bool get _linkKey => _mac ? HardwareKeyboard.instance.isMetaPressed : HardwareKeyboard.instance.isControlPressed;
 
-  LinkSpan? _linkAt(TermPoint? p) {
-    if (p == null) return null;
+  /// What a click at [local] (stage coordinates) opens. Only on the words themselves: [_cellAt] gives the nearest cell
+  /// for a point off the grid.
+  TermTarget? _targetAt(Offset local) {
+    final p = _cellAt(local);
+    if (p == null || !_zfit.contains(local)) return null;
     for (final l in _links) {
-      if (l.y == p.y && p.x >= l.x0 && p.x < l.x1) return l;
+      if (l.y == p.y && p.x >= l.x0 && p.x < l.x1) return l.target;
     }
     return null;
+  }
+
+  void _open(TermTarget target) => openTarget(context, target, _opener, phoneEnter: widget.phoneEnter);
+
+  /// The click, down or just lifted, opens nothing any more.
+  void _dropOpen() {
+    _click = null;
+    _openTimer?.cancel();
+    _openTimer = null;
   }
 
   int? _wakePointer;
 
   void _onDown(PointerDownEvent e) {
+    _dropOpen();
     if (widget.asleep) {
       _wakePointer = e.pointer;
+      // The first click of a double one: the second selects, it does not open.
+      _clicks = 1;
+      _lastClick = e.timeStamp;
+      _lastClickAt = e.localPosition;
       widget.onWake?.call();
       return;
     }
@@ -795,26 +853,33 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     _takeFocus();
     widget.state.blurPicture();
     _stopFling();
+    // A press that only brings the window to the front opens nothing; all else it does as ever.
+    final brings = widget.state.windowFront?.pressBrings ?? false;
+    _landed = (pointer: e.pointer, target: brings ? null : _targetAt(e.localPosition));
     // A new gesture: part of a row left by the last one is not this one's.
     _wheelAcc = 0;
     if (e.kind == PointerDeviceKind.touch) return _touch.down(e);
     if (e.buttons != kPrimaryButton) return;
-    _pressAt(e.localPosition, e.timeStamp, e.pointer);
+    _pressAt(e);
   }
 
-  /// A primary press at [local]: a ⌘/Ctrl link opens, else a click (counted) starts or extends a selection.
-  /// True when [pointer] now drags it.
-  bool _pressAt(Offset local, Duration time, int pointer) {
+  /// A primary press: with ⌘/Ctrl a link or file opens at once, else a click (counted) starts or extends a selection,
+  /// and a single one that selects nothing opens what it is on ([_release]). True when the pointer now drags it.
+  bool _pressAt(PointerDownEvent e) {
+    final PointerDownEvent(localPosition: local, timeStamp: time, :pointer) = e;
     final m = _model;
     final p = _cellAt(local);
     if (m == null || p == null) return false;
-    final link = _linkKey ? _linkAt(p) : null;
-    if (link != null) {
-      openUrl(link.url);
+    final landed = _landed;
+    final target = landed?.pointer == pointer ? landed?.target : null;
+    if (_linkKey && target != null) {
+      _open(target);
       return false;
     }
     final last = _lastClick;
-    final again = last != null && time - last <= _multiClick && (local - _lastClickAt).distance <= _multiClickSlop;
+    // A finger does not land twice on the same spot.
+    final slop = e.kind == PointerDeviceKind.touch ? doubleTapSlop : _multiClickSlop;
+    final again = last != null && time - last <= _multiClick && (local - _lastClickAt).distance <= slop;
     _clicks = again ? (_clicks == 3 ? 1 : _clicks + 1) : 1;
     _lastClick = time;
     _lastClickAt = local;
@@ -822,6 +887,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     _dragAt = local;
     _dragBlock = HardwareKeyboard.instance.isAltPressed;
     final keys = HardwareKeyboard.instance;
+    // With a selection there, a click only clears it.
+    _click = _clicks == 1 && _sel == null && !keys.isShiftPressed && !keys.isAltPressed ? target : null;
     switch (_clicks) {
       case 1:
         final a = _anchor;
@@ -857,6 +924,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   void _dragTo(Offset local, int pointer) {
     if (pointer != _dragPointer || _clicks != 1) return;
     _dragAt = local;
+    if ((local - _lastClickAt).distance > touchSlop) _click = null;
     _extendTo(_dragAt);
     // Past the top or bottom edge of the stage above the soft keyboard (zoomed: of the grid seen there): scroll a
     // row every 50 ms while the button is held (C1).
@@ -882,6 +950,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     final m = _model, a = _anchor, p = _cellAt(local);
     if (m == null || a == null || p == null) return;
     if (_sel == null && p.y == a.y && p.x == a.x) return;
+    _click = null;
     setState(() {
       _setSel(select(a, p, m.lineAt, block: _dragBlock));
       _ver++;
@@ -894,26 +963,34 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       return;
     }
     if (e.kind == PointerDeviceKind.touch) return _touch.up(e);
-    _release(e.pointer);
+    _release(e.pointer, by: e);
   }
 
-  void _release(int? pointer) {
+  /// The press of [pointer] is over. [by]: the pointer's own lift or cancel, null when the press is ended for it. After
+  /// a lift that makes a click, what it is on opens in [_openWait].
+  void _release(int? pointer, {PointerEvent? by}) {
     if (pointer == null || pointer != _dragPointer) return;
     _dragPointer = null;
     _edgeTimer?.cancel();
     _edgeTimer = null;
+    final target = _click;
+    _click = null;
+    if (target == null || by is! PointerUpEvent) return;
+    // A finger that rested was going to select.
+    if (by.kind == PointerDeviceKind.touch && by.timeStamp - _lastClick! >= zoomedHold) return;
+    _openTimer = Timer(_openWait, () => _open(target));
   }
 
   // ---- touch (the recognizer's sink) ----
 
   @override
-  bool press(PointerDownEvent e) => _pressAt(e.localPosition, e.timeStamp, e.pointer);
+  bool press(PointerDownEvent e) => _pressAt(e);
 
   @override
   void drag(PointerMoveEvent e) => _dragTo(e.localPosition, e.pointer);
 
   @override
-  void release(Offset at, PointerEvent e) => _release(e.pointer);
+  void release(Offset at, PointerEvent e) => _release(e.pointer, by: e);
 
   /// Two fingers scroll the history as a trackpad does; in the alternate screen they turn the program's wheel over
   /// the cell between them.
@@ -940,6 +1017,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
 
   @override
   void zoom(double z, Offset focal) {
+    _dropOpen(); // a trackpad's pinch lands no pointer
     if (_fit.isEmpty) return;
     // A pinch back to where it started lands on exactly 1 (not a hair above it): unzoomed again.
     _zoom?.zoomTo((z - 1).abs() < 1e-9 ? 1 : z, focal, _fit, _stage, keyboard: widget.keyboard);
@@ -954,15 +1032,13 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     _updateHand();
   }
 
-  void _updateHand() {
+  bool get _overTarget {
     final h = _hover;
-    final hand = h != null && _linkKey && _linkAt(_cellAt(h)) != null;
-    if (hand != _hand) setState(() => _hand = hand);
+    return h != null && _targetAt(h) != null;
   }
 
-  bool _onKeys(KeyEvent e) {
-    if (mounted) _updateHand();
-    return false;
+  void _updateHand() {
+    if (_overTarget != _hand) setState(() {});
   }
 
   // ---- copy (C2, C3) ----
@@ -1137,7 +1213,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   void _sentInput() {
     final m = _model;
     if (m == null) return;
-    if (m.offset > 0) m.toBottom();
+    if (m.offset > 0) _toBottom();
     // Already waiting: the earlier screen and its clock still stand.
     if (_echoFrom != null) return;
     _echoFrom = m.screen;
@@ -1159,6 +1235,30 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       _waiting = false;
       _ver++;
     }
+  }
+
+  // ---- files dropped (session-resources spec §15) ----
+
+  @override
+  bool get takesDrop =>
+      !widget.frozen &&
+      widget.session.composerAllowed &&
+      !widget.state.sendBlocked(widget.session.sid) &&
+      widget.port.attachKinds(widget.session.sid).isNotEmpty;
+
+  @override
+  void dropOver(bool on) {
+    if (mounted) setState(() => _dropOver = on);
+  }
+
+  /// Into the writing panel, which opens with the caret. A layout shows only the focus cell's: the focus comes here first.
+  @override
+  void dropped(List<String> paths) {
+    final s = widget.session, c = s.composer;
+    if (widget.asleep) widget.onWake?.call();
+    c.open = true;
+    c.wantFocus();
+    unawaited(c.applyPending(widget.port.addDropped(s.sid, paths)));
   }
 
   // ---- build ----
@@ -1247,8 +1347,12 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
         _linksVer = _ver;
         // Only the rows in view: the top one and m.rows more (the last one partly shown).
         final top = (-m.offset).floor();
-        _links = shown ? linksIn(top, math.min(m.rows - 1, top + m.rows), m.lineAt, m.wrappedAt) : const [];
+        _links = shown
+            ? linksIn(top, math.min(m.rows - 1, top + m.rows), m.lineAt, m.wrappedAt, files: _files?.files ?? const [])
+            : const [];
       }
+      // Here too: the words can change under a mouse that rests.
+      _hand = _overTarget;
       final s = _sel;
       if (!identical(s, _countedSel)) {
         _countedSel = s;
@@ -1297,8 +1401,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
         ),
       );
 
-      final note = _note;
-      return KeepFocus(child: Focus(
+      final note = _note, opener = _opener;
+      return MetaData(metaData: widget.session, child: KeepFocus(child: Focus(
         focusNode: _focus,
         canRequestFocus: !widget.asleep,
         onKeyEvent: _onKey,
@@ -1317,35 +1421,81 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
                   onTap: _copy,
                 ),
               ),
-            if (m != null && m.offset > 0)
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 14,
-                child: Center(
-                  child: _Pill(
-                    key: const Key('term-latest'),
-                    tokens: t,
-                    text: m.atEarliest
-                        ? '已到最早 · 回到最新'
-                        : m.newOutput
-                            ? '有新输出 · 回到最新'
-                            : '正在看历史 · 回到最新',
-                    onTap: m.toBottom,
+            // In one column, so none lies over another, above what covers the bottom: a get must be there to be stopped.
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 14 + covered,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 6,
+                children: [
+                  if (opener != null) FileNote(opener, phone: widget.phoneEnter != null),
+                  if (note != null) _Pill(key: const Key('term-note'), tokens: t, text: note),
+                  if (m != null && m.offset > 0)
+                    Center(
+                      child: _Pill(
+                        key: const Key('term-latest'),
+                        tokens: t,
+                        text: m.atEarliest
+                            ? '已到最早 · 回到最新'
+                            : m.newOutput
+                                ? '有新输出 · 回到最新'
+                                : '正在看历史 · 回到最新',
+                        onTap: _toBottom,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (_dropOver && takesDrop)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(border: Border.all(color: t.accent, width: 2)),
+                    // Above the middle: the writing panel mostly has the lower half.
+                    child: Align(
+                      alignment: const Alignment(0, -.5),
+                      child: _Pill(key: const Key('term-drop'), tokens: t, text: '松手加为附件'),
+                    ),
                   ),
                 ),
               ),
-            if (note != null)
-              Positioned(
-                left: 12,
-                bottom: 14,
-                child: _Pill(key: const Key('term-note'), tokens: t, text: note),
-              ),
           ]),
         ),
-      ));
+      )));
     });
   }
+}
+
+/// What [opener] tells the person; a tap is its [FileOpener.stop]. Over the grid, and over the phone's reading view.
+class FileNote extends StatelessWidget {
+  const FileNote(this.opener, {super.key, this.phone = false});
+  final FileOpener opener;
+
+  /// A tap just above it counts too, as far as a finger needs on the phone.
+  final bool phone;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+        valueListenable: opener.note,
+        builder: (context, text, _) {
+          if (text == null) return const SizedBox.shrink();
+          final pill = _Pill(key: const Key('term-file-note'), tokens: RappTokens.of(context), text: text, onTap: opener.stop);
+          if (!phone) return pill;
+          return GestureDetector(
+            key: const Key('term-file-note-tap'),
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onTap: opener.stop,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: phoneTap),
+              child: Align(alignment: Alignment.bottomLeft, widthFactor: 1, heightFactor: 1, child: pill),
+            ),
+          );
+        },
+      );
 }
 
 /// A small boxed label over the grid (prototype: bg fill, text-coloured border).

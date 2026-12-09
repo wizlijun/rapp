@@ -4,7 +4,7 @@
 // `partial` / `final` {text} and `error` {code} calls, `timing` {first_partial_ms, final_ms} just before `final`,
 // and `log` {line}.
 // `start` replies `cancelled` when a cancel or an interruption overtook it natively.
-// 全局设置's 「语音识别」 row calls `status` and `download`; native sends `status` {map} whenever it changes
+// 全局设置's 「语音识别」 row calls `status`, `download` and `delete`; native sends `status` {map} whenever it changes
 // ([VoiceEngineStatus]; voice engine status design 2026-12-01).
 import 'dart:async';
 
@@ -42,10 +42,14 @@ class VoiceTiming {
 /// What 「语音识别」 shows: the engine the next press uses and where its model is. [model] is null where there is no
 /// model to download (the system's recognisers).
 class VoiceEngineStatus {
-  const VoiceEngineStatus({required this.engine, this.model, this.received = 0, this.total = 0, this.size = 0, this.error});
+  const VoiceEngineStatus(
+      {required this.engine, this.kind, this.model, this.received = 0, this.total = 0, this.size = 0, this.error, this.micMode});
 
-  /// `wx`, `apple`, `system`, `whisper` or `none`.
+  /// `xasr`, `wx` (Windows), `apple`, `system`, `whisper` or `none`.
   final String engine;
+
+  /// Which model [model] is about: `xasr` on Apple devices and Android; null where native does not say (Windows, Linux).
+  final String? kind;
 
   /// `ready`, `missing`, `downloading`, `unpacking`, `loading`, `failed`, `unsupported` or `disk_short`.
   final String? model;
@@ -59,6 +63,10 @@ class VoiceEngineStatus {
   /// Why the last attempt failed (`failed`): `wifi`, `network`, `check`, `unpack`, `load`, `disk` or `other`.
   final String? error;
 
+  /// The system microphone mode the user picked for rApp: `standard`, `isolation` (语音突显) or `wide`; null where
+  /// the system has none (only Apple's do).
+  final String? micMode;
+
   /// Null unless [m] is a map with a string `engine`.
   static VoiceEngineStatus? fromMap(Object? m) {
     if (m is! Map || m['engine'] is! String) return null;
@@ -66,16 +74,21 @@ class VoiceEngineStatus {
     String? s(Object? v) => v is String && v.isNotEmpty ? v : null;
     return VoiceEngineStatus(
       engine: m['engine'] as String,
+      kind: s(m['kind']),
       model: s(m['model']),
       received: n(m['received']),
       total: n(m['total']),
       size: n(m['size']),
       error: s(m['error']),
+      micMode: s(m['mic_mode']),
     );
   }
 
   /// The 下载 / 重试 button is offered.
-  bool get canDownload => model == 'missing' || model == 'failed';
+  bool get canDownload => model == 'missing' || model == 'failed' || (model == 'disk_short' && kind == 'xasr');
+
+  /// The 删除 button is offered: the user downloaded this model, and can go back to the system's recogniser.
+  bool get canDelete => model == 'ready' && kind == 'xasr';
 
   /// 0..1 while downloading with a known total, else null.
   double? get fraction => model == 'downloading' && total > 0 ? (received / total).clamp(0.0, 1.0) : null;
@@ -145,6 +158,34 @@ class VoiceInput extends ChangeNotifier {
       return;
     }
     await refreshStatus();
+  }
+
+  /// 删除: native deletes the model's files; the next press uses the system's recogniser.
+  Future<void> deleteModel() async {
+    try {
+      await _channel.invokeMethod<Object?>('delete');
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
+    }
+    await refreshStatus();
+  }
+
+  /// 麦克风模式: native opens the system's microphone modes. What to tell the user when it cannot, else null.
+  Future<String?> chooseMicMode() async {
+    try {
+      return switch (await _channel.invokeMethod<Object?>('mic_mode')) {
+        'ok' => null,
+        'asked' => '允许使用麦克风后再点一次',
+        'denied' => '需要麦克风权限，在系统设置里打开',
+        _ => '现在打不开麦克风，稍后再试',
+      };
+    } on PlatformException {
+      return '现在打不开麦克风，稍后再试';
+    } on MissingPluginException {
+      return null;
+    }
   }
 
   /// Asks native which engine it was built with (wx offline ASR design §5.3) and lets it get ready; [localDir]

@@ -206,7 +206,14 @@ async fn session(
         Some(_) => End::BadKey,
         None => failed(e, false),
     };
-    let conn = match RelayConn::dial(&state.endpoint, addr, key, &state.identity).await {
+    // From a port of its own each time, never the one this device listens on: a router or a carrier may stop passing
+    // one flow for minutes, and every dial from that port is lost with it while another gets through at once.
+    let ep = match rapp_net::quic::client_endpoint(([0, 0, 0, 0], 0).into()) {
+        Ok(ep) => ep,
+        Err(e) => return failed(&format!("{e:#}"), false),
+    };
+    *state.relay_endpoint.lock().unwrap() = Some(ep.clone());
+    let conn = match RelayConn::dial(&ep, addr, key, &state.identity).await {
         Ok(c) => slot.insert(c),
         Err(e) => return refused(&e),
     };
@@ -433,6 +440,7 @@ async fn serve_relayed(state: Arc<State>, stream: Pipe, from: String, prio: Prio
         }
         // EndTerm and ForgetTerms are no session: they are left out on purpose.
         Ok(Op::Open { .. } | Op::OpenTerm { .. } | Op::RestoreTerms { .. }) => _session = Some(state.pacer.session()),
+        Ok(Op::TermCmd { cmd, .. }) if cmd == "open" => _session = Some(state.pacer.session()),
         _ => {}
     }
     if let Err(e) = serve_value(&state, pipe, v, peer.clone()).await {

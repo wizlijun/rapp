@@ -40,7 +40,7 @@ await writeFile(pagePath, page);
 
 // Emit Cloudflare Build Output Specification v1 so `npx cf deploy --prebuilt` deploys
 // the Worker (worker.mjs) alongside static assets without requiring wrangler/workerd.
-const workerModules = ['worker.mjs', 'activate-api.mjs', 'activate-crypto.mjs'];
+const workerModules = ['worker.mjs', 'activate-api.mjs', 'activate-crypto.mjs', 'resources.mjs'];
 const outputRoot = new URL('./.cloudflare/output/', import.meta.url);
 const outputV1 = new URL('./v1/', outputRoot);
 const defaultWorker = new URL('./workers/default/', outputV1);
@@ -67,7 +67,7 @@ const workerConfig = {
   previewUrls: false,
   assets: {
     notFoundHandling: '404-page',
-    runWorkerFirst: ['/api/*', '/activate', '/activate/', '/activate.html'],
+    runWorkerFirst: ['/api/*', '/dl/*', '/activate', '/activate/', '/activate.html'],
   },
   env: {
     ASSETS: { type: 'assets' },

@@ -1,15 +1,19 @@
-/// The settings page: theme, this device, 中心服务 (V1b Task 7); on Android also 版本与升级.
+/// The settings page: theme, this device, 中心服务 (V1b Task 7), 超过多大先问, 取到本机的文件, 语音识别, 开源许可; on Android also 版本与升级.
 library;
 
 import 'package:flutter/material.dart';
 
+import '../files/from_list.dart' show FromSizeRow;
 import '../pages/android_update_section.dart';
 import '../pages/ios_local_section.dart';
+import '../pages/licenses_page.dart' show openLicensesPage;
 import '../pages/state_section.dart';
 import '../pages/sync_section.dart';
+import '../ui/ask_over_row.dart';
 import '../ui/components_page.dart' show openComponentsDevicesPage;
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
+import '../ui/voice_engine_row.dart';
 import 'phone_nav.dart';
 import 'widgets.dart';
 
@@ -69,6 +73,10 @@ class SettingsPage extends StatelessWidget {
                         centers: () async => centerIdsOf(hub?.portMaps ?? const []),
                         turnOff: hub == null ? null : (id) => hub.stateService(to: id, on: false),
                       ),
+                    if (style != null) AskOverRow(state: state, style: style.copyWith(color: t.text)),
+                    if (style != null) FromSizeRow(state: state, style: style.copyWith(color: t.text), phone: true),
+                    // Only here can a phone's user download the offline speech model.
+                    if (style != null) VoiceEngineRow(voice: state.voice, style: style.copyWith(color: t.text)),
                     // Android: the Pad shows it in 全局设置 (spec §13.2); the phone has no 全局设置, so here.
                     if (nav.update != null) AndroidUpdateSection(update: nav.update!),
                   ],
@@ -88,6 +96,18 @@ class SettingsPage extends StatelessWidget {
                     ]),
                   ),
                 ),
+              InkWell(
+                key: const Key('licenses-settings'),
+                onTap: () => openLicensesPage(context),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: phoneTap),
+                  alignment: Alignment.centerLeft,
+                  child: Row(children: [
+                    Expanded(child: Text('开源许可', style: style?.copyWith(color: t.text))),
+                    Icon(Icons.chevron_right, size: 18, color: t.muted),
+                  ]),
+                ),
+              ),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 child: Text('手机和展开后的 Pad 界面用同一个主题。',

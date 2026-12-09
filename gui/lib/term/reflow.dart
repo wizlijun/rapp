@@ -94,8 +94,19 @@ List<ReadBlock> reflowLines(
 }
 
 List<ReadBlock> _run(List<List<TermCell>> rows, List<bool>? wrapped, int cols, int? screenFrom, JoinTrace? trace) {
-  final lines = _parse(rows, wrapped);
-  if (screenFrom != null) _cutFooter(lines, screenFrom);
+  var lines = _parse(rows, wrapped);
+  var box = screenFrom == null ? null : _opencodeBox(lines, screenFrom);
+  final main = screenFrom == null ? null : _withoutPanel(rows, screenFrom);
+  if (main != null) {
+    final cut = _parse(main, wrapped);
+    final at = _opencodeBox(cut, screenFrom!);
+    if (at != null) (lines, box) = (cut, at);
+  }
+  if (box != null) {
+    _opencode(lines, screenFrom!, box);
+  } else if (screenFrom != null) {
+    _cutFooter(lines, screenFrom);
+  }
   _dedupe(lines);
   return _Builder(lines, cols, trace).build();
 }
@@ -107,6 +118,10 @@ class _Line {
   int width; // cells up to the last non-blank one, indent included (inside a panel: up to its text, not its side)
   final bool bold; // every non-blank cell bold
   bool get blank => text.isEmpty;
+
+  /// Set only for OpenCode, which marks turns with a bar, not with a sign at column 0.
+  _K? kind;
+  Speaker? by;
 }
 
 List<_Line> _parse(List<List<TermCell>> rows, List<bool>? wrapped) {
@@ -146,6 +161,124 @@ List<_Line> _parse(List<List<TermCell>> rows, List<bool>? wrapped) {
     out.add(_Line(sb.toString(), start < end ? indent : 0, width, bold));
   }
   return out;
+}
+
+const _bar = '┃';
+final _inputEnd = RegExp(r'^╹▀{6,}$');
+const _asks = {'△ Permission required', 'Questions'};
+final _buttons = RegExp(r'^Allow once  .*\bReject\b');
+final _ownAnswer = RegExp(r'^\d+\. Type your own answer$');
+final _spent = RegExp(r'^\S+ · .+ · (?:\d+h ?)?(?:\d+m ?)?[\d.]+m?s\b');
+final _did = RegExp(r'^\+ \d+ [a-z]+(?:, \d+ [a-z]+)*$');
+final _act = RegExp(r'^[←→] \S');
+final _running = RegExp(r'^[⠀-⣿] \S');
+
+/// Whether the screen that begins at row [screenFrom] of [rows] is OpenCode's.
+bool isOpencode(List<String> rows, int screenFrom) {
+  final cells = [for (final r in rows) parseRow(r).cells];
+  return [cells, ?_withoutPanel(cells, screenFrom)].any((c) => _opencodeBox(_parse(c, null), screenFrom) != null);
+}
+
+/// [rows] without the panel OpenCode has on the right in a window of more than 120 columns, or null when there is none:
+/// below the tabs, a column where the colour behind everything ends in each row of the screen.
+List<List<TermCell>>? _withoutPanel(List<List<TermCell>> rows, int from) {
+  if (rows.length < from + 2) return null;
+  // The last row has no text, so its cells are its columns.
+  final last = rows.last;
+  if (last.isEmpty || last.any((c) => c.ch != ' ')) return null;
+  final behind = last.first.style.bg;
+  final panel = last.indexWhere((c) => c.style.bg != behind);
+  if (panel < 0) return null;
+  final out = rows.sublist(0, from + 1);
+  for (final r in rows.skip(from + 1)) {
+    var col = 0, i = 0;
+    while (i < r.length && col < panel) {
+      col += r[i++].width;
+    }
+    if (col != panel || i == r.length || r[i - 1].style.bg != behind || r[i].style.bg == behind) return null;
+    out.add(r.sublist(0, i));
+  }
+  return out;
+}
+
+/// Where OpenCode's last box begins: its input box, or what it asks. Null when the screen is another program's.
+/// It must be at the very bottom, with at most its one line of hints below, so its drawing quoted in another tool's
+/// answer, above that tool's input row, does not count.
+int? _opencodeBox(List<_Line> lines, int from) {
+  var seen = 0;
+  for (var k = lines.length - 1; k >= from && seen < 2; k--) {
+    if (lines[k].blank) continue;
+    if (_me.hasMatch(lines[k].text)) return null;
+    final asks = seen == 0 && lines[k].text.startsWith(_bar);
+    seen++;
+    if (!asks && !_inputEnd.hasMatch(lines[k].text)) continue;
+    var top = asks ? k : k - 1;
+    while (top >= from && lines[top].text.startsWith(_bar)) {
+      top--;
+    }
+    top++;
+    if (!asks) return top < k ? top : null;
+    final first = lines.skip(top).map((l) => l.text.substring(l.blank ? 0 : 1).trim()).firstWhere((t) => t.isNotEmpty, orElse: () => '');
+    return _asks.contains(first) ? top : null;
+  }
+  return null;
+}
+
+/// OpenCode 2.4.5 draws a full screen: session tabs in the first row, what I said and the commands it ran behind a
+/// bar, its answers without one, and at the bottom the input box ([box] is its first row), or what it asks there.
+void _opencode(List<_Line> lines, int from, int box) {
+  final asks = lines.skip(box).every((l) => l.blank || l.text.startsWith(_bar));
+  // By identity: a row taken out above it moves its place.
+  final question = asks ? lines[box] : null;
+  if (!asks) lines.removeRange(box, lines.length);
+  if (lines.length > from && lines[from].text.endsWith(' +')) lines[from] = _Line('', 0, 0, false);
+  var i = from;
+  while (i < lines.length) {
+    if (!lines[i].text.startsWith(_bar)) {
+      final l = lines[i]..by = Speaker.it;
+      if (_did.hasMatch(l.text)) l.kind = _K.meta;
+      if (_act.hasMatch(l.text)) l.kind = _K.tool;
+      // "Build · model · 34.2s · 66.2 tok/s", in two rows when it is narrow.
+      final next = i + 1 < lines.length ? lines[i + 1].text : '';
+      final both = next.isEmpty ? l.text : '${l.text} $next';
+      if ((i == from || lines[i - 1].blank) && _spent.hasMatch(both) && (i + 2 >= lines.length || lines[i + 2].blank || next.isEmpty)) {
+        l
+          ..text = both
+          ..kind = _K.meta;
+        if (next.isNotEmpty) lines.removeAt(i + 1);
+      }
+      i++;
+      continue;
+    }
+    final top = i;
+    while (i < lines.length && lines[i].text.startsWith(_bar)) {
+      final l = lines[i++];
+      final t = l.text.substring(1);
+      l
+        ..indent = t.trim().isEmpty ? 0 : l.indent + 1 + t.length - t.trimLeft().length
+        ..text = t.trim();
+    }
+    final block = lines.sublist(top, i);
+    if (identical(lines[top], question)) {
+      final end = block.lastIndexWhere((l) => _buttons.hasMatch(l.text) || _ownAnswer.hasMatch(l.text));
+      for (final (k, l) in block.indexed) {
+        l
+          ..by = Speaker.it
+          ..kind = _K.toolBody;
+        if (end >= 0 && k >= end) l.text = '';
+      }
+      continue;
+    }
+    final said = block.where((l) => !l.blank).toList();
+    final ran = said.isNotEmpty &&
+        (_running.hasMatch(said.first.text) ||
+            said.first.text.startsWith('\$ ') ||
+            (said.first.text.startsWith('# ') && said.skip(1).any((l) => l.text.startsWith('\$ '))));
+    for (final l in block) {
+      l.by = ran ? Speaker.it : Speaker.me;
+      if (ran) l.kind = identical(l, said.first) ? _K.tool : _K.toolBody;
+    }
+  }
 }
 
 // Turn marks at column 0. An option row ("❯ 1. Yes", "› 1. Trust") is not a turn.
@@ -285,6 +418,7 @@ class _Builder {
         i++;
         continue;
       }
+      who = lines[i].by ?? who;
       var j = i;
       while (j < lines.length && kinds[j] != _K.sep) {
         j++;
@@ -297,6 +431,8 @@ class _Builder {
 
   _K _classify(_Line l) {
     if (l.blank) return _K.sep;
+    final kind = l.kind;
+    if (kind != null) return kind;
     var t = l.text;
     // A panel row "│ … │": take the inside; "│ …" alone is a gutter (questions, command continuations).
     final inner = t.length > 2 ? t.substring(1, t.length - 1).trim() : '';

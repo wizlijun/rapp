@@ -803,9 +803,11 @@ void main() {
   int now() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
   Map<String, dynamic> termRow(String id, String name, String command,
-          {String? host, int panes = 1, int attached = 1, int? activity, bool dead = false, bool unread = false, String? title}) =>
+          {String? host, int panes = 1, int attached = 1, int? activity, bool dead = false, bool unread = false, String? title,
+          Map<String, String>? by}) =>
       {
         'title': ?title,
+        'by': ?by,
         'id': id, 'host': host, 'name': name, 'command': command, 'panes': panes, 'attached': attached,
         'activity': activity ?? now() - 7200, 'dead': dead, 'unread': unread,
       };
@@ -846,6 +848,58 @@ void main() {
     final open = t.sent.lastWhere((m) => m['cmd'] == 'open');
     expect((open['id'], open['app']), ('111', 'term:pty:work'));
     term.dispose();
+  });
+
+  group('terminals opened by a command', () {
+    Map<String, String> by(String key, {String dev = '111'}) => {'dev': dev, 'term': 'term:pty:$key', 'name': key};
+    Map<String, dynamic> row(String key, {Map<String, String>? by, bool dead = false}) =>
+        termRow('term:pty:$key', key, 'zsh', by: by, dead: dead);
+    Finder card(String key) => find.byKey(Key('term-term:pty:$key'));
+    Finder says(String key, String word) => find.descendant(of: card(key), matching: find.textContaining(word));
+
+    Future<Map<String, Rect>> rects(WidgetTester tester, List<Map<String, dynamic>> rows) async {
+      await emitTerms(tester, rows);
+      return {for (final r in rows) '${r['name']}': tester.getRect(card('${r['name']}'))};
+    }
+
+    testWidgets('one is right under the terminal that opened it, 16 further in; without by the list as it came',
+        (tester) async {
+      await pumpTab(tester);
+      await selectMini(tester);
+      final plain = await rects(tester, [row('kid'), row('x'), row('boss')]);
+      expect(plain['x']!.top, moreOrLessEquals(plain['kid']!.bottom + 6));
+      expect(plain['boss']!.top, moreOrLessEquals(plain['x']!.bottom + 6));
+      expect({for (final r in plain.values) r.left}, hasLength(1));
+      final r = await rects(tester, [row('kid', by: by('boss')), row('x'), row('boss')]);
+      expect(r['x']!.top, moreOrLessEquals(plain['kid']!.top));
+      expect(r['boss']!.top, moreOrLessEquals(r['x']!.bottom + 6));
+      expect(r['kid']!.top, moreOrLessEquals(r['boss']!.bottom + 6));
+      expect((r['x']!.left, r['boss']!.left), (plain['x']!.left, plain['x']!.left));
+      expect((r['kid']!.left, r['kid']!.right), (r['boss']!.left + 16, r['boss']!.right));
+      expect(find.textContaining(RegExp('由 .+ 开的')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a parent on another device, gone, or ended: in line, with the words, spoken too', (tester) async {
+      await pumpTab(tester);
+      await selectMini(tester);
+      final r = await rects(tester, [
+        row('a', by: by('boss', dev: '222')),
+        row('b', by: by('gone')),
+        row('c', by: by('ended')),
+        row('boss'),
+        row('ended', dead: true),
+      ]);
+      expect(says('a', '由 far 的 boss 开的'), findsOneWidget);
+      expect(says('b', '原来由 gone 开的'), findsOneWidget);
+      expect(says('c', '原来由 ended 开的'), findsOneWidget);
+      for (final w in ['原来由 gone 开的', '原来由 ended 开的']) {
+        expect(tester.renderObject<RenderParagraph>(find.text(w)).didExceedMaxLines, isFalse, reason: w);
+      }
+      expect({for (final x in r.values) x.left}, hasLength(1));
+      expect([for (final x in r.values) x.top], orderedEquals([for (final x in r.values) x.top]..sort()));
+      expect(find.bySemanticsLabel(RegExp('由 far 的 boss 开的')), findsWidgets);
+    });
   });
 
   test('the status words of a terminal row', () {
@@ -1081,6 +1135,24 @@ void main() {
     expect(find.byKey(const Key('term-app-iTerm')), findsOneWidget);
   });
 
+  testWidgets('a device that keeps an order shows the list, and a new terminal opens in its first', (tester) async {
+    appsOs = 'macos';
+    s.prefs.termApp['111'] = 'iTerm';
+    await pumpTab(tester);
+    await selectMini(tester);
+    await emitTerms(tester, [], hosts: [
+      {'host': null, 'launchers': ['Ghostty', 'Terminal'], 'ordered': true, 'shells': shellsZshBash}
+    ]);
+    expect(find.byKey(const Key('term-app-Terminal')), findsNothing);
+    expect(find.byKey(const Key('term-order-Ghostty')), findsOneWidget);
+    expect(find.text('还可以装（装在「mini」上）'), findsOneWidget);
+    expect(find.byKey(const Key('term-install-iTerm')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('new-shell-bash')));
+    await tester.tap(find.byKey(const Key('new-shell-bash')));
+    await tester.pumpAndSettle();
+    expect(t.sent.firstWhere((m) => m['cmd'] == 'open_term')['app'], 'Ghostty');
+  });
+
   testWidgets('new_term_from_devices_tab_keeps_button_shell', (tester) async {
     termRows = [{'id': 'term:pty:k', 'name': 'k', 'command': 'zsh', 'activity': 0}];
     await pumpTab(tester);
@@ -1193,6 +1265,25 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump();
     await tester.pump();
+    expect(t.sent.where((m) => m['cmd'] == 'rename_term'), isEmpty);
+  });
+
+  testWidgets('a rename in progress goes with its row when that moves under its parent', (tester) async {
+    await pumpTab(tester);
+    await selectMini(tester);
+    const hosts = [{'host': null, 'launchers': ['Terminal'], 'shells': shellsZshBash}];
+    final work = termRow('term:pty:work', 'work', 'claude', by: {'dev': '111', 'term': 'term:pty:boss', 'name': 'boss'});
+    final x = termRow('term:pty:x', 'x', 'zsh');
+    await emitTerms(tester, [work, x], hosts: hosts);
+    t.sent.clear();
+    final name = find.byKey(const Key('term-name-term:pty:work'));
+    await tester.ensureVisible(name);
+    await tester.tap(name);
+    await tester.pump();
+    await tester.enterText(find.descendant(of: name, matching: find.byType(TextField)), 'half a na');
+    await emitTerms(tester, [work, x, termRow('term:pty:boss', 'boss', 'zsh')], hosts: hosts);
+    expect(tester.getTopLeft(name).dy, greaterThan(tester.getTopLeft(find.byKey(const Key('term-term:pty:boss'))).dy));
+    expect(find.descendant(of: name, matching: find.widgetWithText(TextField, 'half a na')), findsOneWidget);
     expect(t.sent.where((m) => m['cmd'] == 'rename_term'), isEmpty);
   });
 

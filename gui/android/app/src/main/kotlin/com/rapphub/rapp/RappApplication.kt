@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.net.ConnectivityManager
@@ -16,6 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import android.view.View
 import android.view.WindowManager
 import androidx.core.view.ViewCompat
@@ -28,6 +30,7 @@ import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
@@ -86,7 +89,7 @@ class RappApplication : Application() {
  * The `rapp/android` channel (gui/lib/android_channel.dart), bound once to the process's engine. What needs a
  * window goes to the Activity that is alive now ([attach]/[detach]); keepAwake, fullscreen and sessionActive are kept and
  * applied again to a rebuilt Activity, since Dart sends them only when they change. Native-to-Dart:
- * `memoryWarning`, from the process's trim callbacks; `installResult`, from [Installer]'s receiver; `pathChanged`, from a network callback that lives as long as the process (and so is never unregistered).
+ * `systemUi`, when a [WebPreview] opens the share sheet or a browser; `memoryWarning`, from the process's trim callbacks; `installResult`, from [Installer]'s receiver; `pathChanged`, from a network callback that lives as long as the process (and so is never unregistered).
  */
 class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     private val channel = MethodChannel(messenger, "rapp/android")
@@ -95,6 +98,7 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     private var fullscreen = false
     private var sessionActive = false
     private var keyboardAttached = false
+    private var page: WebPreview? = null
 
     init {
         keyboardAttached = attachedOf(app.resources.configuration)
@@ -115,11 +119,19 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     /** From MainActivity.onDestroy; a newer Activity that attached already stays. */
     fun detach(a: Activity) {
         if (activity === a) activity = null
+        page?.takeIf { it.activity === a }?.let {
+            page = null
+            it.dismiss()
+        }
+        if (a.isFinishing) Files.windowGone()
     }
 
     /** From MainActivity.onActivityResult. */
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == Files.PICK_FILES) Files.onPicked(app, resultCode, data)
+        if (requestCode == Files.PICK_ATTACHMENTS) {
+            Files.onAttachments(app, resultCode, data) { channel.invokeMethod("attachmentsComing", null) }
+        }
     }
 
     /** The system installer's answer (Installer's receiver), as `installResult`. Called on the main thread. */
@@ -182,7 +194,10 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
                     result.error("no_app", "No app can open $url", null)
                 }
             }
+            "openHtml" -> openHtml(call.argument<String>("path") ?: "", call.argument<String>("note"), result)
             "pickFiles" -> Files.pickFiles(activity, result)
+            "pickAttachments" -> Files.pickAttachments(activity, call.argument<String>("kind") ?: "", result)
+            "hasCamera" -> result.success(app.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))
             "moveToBack" -> {
                 activity?.moveTaskToBack(true)
                 result.success(null)
@@ -191,6 +206,23 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
                 result.notImplemented()
             }
         }
+    }
+
+    private fun openHtml(path: String, note: String?, result: MethodChannel.Result) {
+        val a = activity ?: return result.error("no_activity", "no window", null)
+        val file = fileIn(File(app.filesDir, "rapp/files/from"), path)
+            ?: return result.error("bad_path", "not a file from another device", null)
+        page?.dismiss()
+        page = try {
+            WebPreview(a, file, note) {
+                start(it)
+                channel.invokeMethod("systemUi", null)
+            }.apply { show() }
+        } catch (e: Exception) { // no web view on this device, or it is being updated
+            Log.w("rapp", "no web view: ${e.javaClass.simpleName}")
+            return result.error("failed", "no web view", null)
+        }
+        result.success(null)
     }
 
     private fun start(intent: Intent) {

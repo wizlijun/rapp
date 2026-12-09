@@ -14,9 +14,9 @@
 # fails the build unless RAPP_ALLOW_ADHOC=1 (local builds only).
 # Optional argument: the APK from `build-android.sh release`. It is checked first
 # (name, versionName, versionCode against pubspec, no bundled speech model files), then shipped in dist/ and latest.json.
-# RAPP_SPEECH=wx (default: WeChat's offline speech engine, the model downloaded by the app at the first voice
-# press, with the system's recognisers as fallback) or apple (system recognisers only) picks what is built in
-# (official design 2026-12-01). The wx model files are never packaged.
+# RAPP_SPEECH=xasr (default on arm64: the X-ASR offline speech engine, its model downloaded by the user in 全局设置,
+# with the system's recognisers until then) or apple (system recognisers only; the only one on x86_64, which ONNX
+# Runtime no longer supports) picks what is built in (X-ASR design 2026-12-08). The model files are never packaged.
 # RAPP_PKG_SYSTEM=1 builds only a test pkg, dist/rapp-<version>-macos-<arch>-system-test.pkg, whose postinstall has SYSTEM_MODE=1
 # (macOS system service design §9): no zip or latest.json, so nothing advertises it to auto-update. No APK then.
 # RAPP_ARCH=arm64 (default) or x86_64 selects the macOS CPU architecture.
@@ -31,21 +31,22 @@ case $ARCH in
 arm64)
     RUST_TARGET=aarch64-apple-darwin
     PLATFORM=macos-arm64
+    SPEECH=${RAPP_SPEECH:-xasr}
     ;;
 x86_64)
     RUST_TARGET=x86_64-apple-darwin
     PLATFORM=macos-x86_64
+    SPEECH=${RAPP_SPEECH:-apple}
     ;;
 *)
     echo "RAPP_ARCH is arm64 or x86_64, not '$ARCH'" >&2
     exit 2
     ;;
 esac
-SPEECH=${RAPP_SPEECH:-wx}
-case $SPEECH in
-apple | wx) ;;
+case $ARCH/$SPEECH in
+*/apple | arm64/xasr) ;;
 *)
-    echo "RAPP_SPEECH is apple or wx, not '$SPEECH'" >&2
+    echo "RAPP_SPEECH is apple or (arm64 only) xasr, not '$SPEECH'" >&2
     exit 2
     ;;
 esac
@@ -99,8 +100,8 @@ SWIFT_BIN=$(swift build -c release --arch "$ARCH" --show-bin-path)
 
 echo "== rust (rapp-service, rapp-hub, rapp-term, rapp-center, rapp-cli, rapp-daemon; $RUST_TARGET)"
 (cd rust && cargo build --release --target "$RUST_TARGET" -p rapp-service -p rapp-hub -p rapp-term -p rapp-center -p rapp-cli -p rapp-svc-macos)
-# The wx speech engine's static library, which the Runner links (gui/Speech.xcconfig).
-if [ "$SPEECH" = wx ]; then (cd rust && cargo build --release --target "$RUST_TARGET" -p rapp-speech-wx); fi
+# The speech engine's static library, which the Runner links (gui/Speech.xcconfig).
+if [ "$SPEECH" = xasr ]; then (cd rust && cargo build --release --target "$RUST_TARGET" -p rapp-speech-xasr); fi
 
 echo "== flutter (rapp.app; $ARCH)"
 # Universal builds fail in lipo with this Xcode; ship one architecture per bundle.
@@ -145,6 +146,13 @@ for pair in $EXPECTED_IDS; do
 done
 "${SIGN[@]}" --preserve-metadata=entitlements "$APP"
 codesign --verify --deep --strict "$APP"
+# Read back from the signed app: missing on any of these, macOS refuses new terminals without ever asking.
+for bin in rapp rapp-service rapp-term; do
+    if ! grants_apple_events "$(codesign -d --entitlements - --xml "$APP/Contents/MacOS/$bin" 2>/dev/null)"; then
+        echo "$bin is signed without com.apple.security.automation.apple-events" >&2
+        exit 1
+    fi
+done
 for pair in $EXPECTED_IDS; do
     got=$(identifier_of "$(codesign -d -v "$APP/Contents/MacOS/${pair%%:*}" 2>&1)")
     if [ "$got" != "${pair#*:}" ]; then

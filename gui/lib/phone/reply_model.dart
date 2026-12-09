@@ -1,5 +1,5 @@
 import '../embed/strip_tools.dart';
-import '../hub_client.dart' show TermRow;
+import '../hub_client.dart' show TermPs, TermRow;
 import '../ui/main_state.dart' show DeviceProbe;
 import 'home_model.dart';
 import 'reply_table.dart';
@@ -21,6 +21,17 @@ class ReplyTarget {
   int get hashCode => Object.hash(device, term);
 }
 
+/// One button of a request as the program shows it: the [word] says that its [keys] went.
+class ReplyButton {
+  const ReplyButton(this.label, this.keys, this.word, {this.primary = false, this.risky = false, this.settles = false});
+  final String label, word;
+  final List<String> keys;
+
+  /// [risky]: needs a second tap.
+  /// [settles]: it comes up where another button was, and takes no tap in its first moment.
+  final bool primary, risky, settles;
+}
+
 /// Which buttons a phone card gets, and the keys behind them.
 class CardReply {
   const CardReply(this.kind,
@@ -28,12 +39,15 @@ class CardReply {
       this.seq,
       this.allow,
       this.deny,
+      this.buttons = const [],
       this.options = const [],
       this.planOk,
       this.planRevise,
       this.plain,
       this.risk,
       this.quote,
+      this.quoteAll = false,
+      this.note,
       this.voice = false});
 
   const CardReply.none() : this(ReplyKind.none);
@@ -43,12 +57,21 @@ class CardReply {
   final int? seq;
   final List<String>? allow, deny;
 
+  /// The program's own buttons, left to right, in place of [allow] and [deny].
+  final List<ReplyButton> buttons;
+
   /// Option labels, in the order the program shows them.
   final List<String> options;
   final List<String>? planOk, planRevise;
   final String? plain;
   final ({String word, String why})? risk;
   final String? quote;
+
+  /// The quote is shown to its end, however long: it is what 「允许」 allows.
+  final bool quoteAll;
+
+  /// What to know before pressing, above the buttons.
+  final String? note;
   final bool voice;
 
   /// The keys that pick option [index] (0-based): the program numbers them from 1.
@@ -65,6 +88,7 @@ CardReply replyOf(HomeItem item, {required TermRow? row, required bool deviceRep
   final seq = row.ps?.seq;
   if (item.kind == HomeKind.done) return CardReply(ReplyKind.done, target: target, seq: seq, voice: true);
   final tool = toolOf(row);
+  if (tool?.id == 'opencode') return _opencode(target, row.ps!);
   final keys = toolKeysOf(tool);
   if (tool == null || keys == null) return const CardReply.none();
   final ask = parseAsk(tool, row.ps?.kind, row.ps?.msg ?? '');
@@ -93,6 +117,82 @@ CardReply replyOf(HomeItem item, {required TermRow? row, required bool deviceRep
     case null:
       return const CardReply.none();
   }
+}
+
+/// Not a key: the device looks at the screen again and presses Enter only when that allows, once, what the card shows.
+const _allowOnce = ['Opencode-Allow-Once'];
+/// Esc, and the Enter a subagent's request needs after it.
+const _reject = ['Opencode-Reject'];
+const _denyNote = '拒绝的话，这个会话里其他在等的请求也会一起拒绝';
+const _cutNote = '命令在这里显示不全。要允许，进去看完再按。';
+const _scopeNote = '命令或以后不再问的范围在这里显示不全。要总是允许，进去看完再按。';
+const _editNote = '它可能一次改好几个文件，这里只看得到一个。要允许，进去看完再按。';
+
+/// With the button's own label behind it: the device moves the focus there, looks again, and only then presses Enter.
+const _press = 'Opencode-Press:';
+const _always = 'Always allow';
+
+/// A button of the box. One that is not known here has its own words. 「总是允许」 only shows what it would allow.
+ReplyButton _button(String label, {required bool risky}) => switch (label) {
+      'Reject' => const ReplyButton('拒绝', _reject, '已拒绝'),
+      _always => const ReplyButton('总是允许', ['$_press$_always'], '在看范围'),
+      'Allow once' => ReplyButton('允许一次', ['$_press$label'], '已允许', primary: true, risky: risky),
+      _ => ReplyButton(label, ['$_press$label'], '已按 $label', risky: risky),
+    };
+
+/// OpenCode's buttons come from what the device read off its screen, never from its message.
+CardReply _opencode(ReplyTarget target, TermPs ps) {
+  final ask = ps.ask;
+  if (ps.state != 'blocked' || ask == null) return const CardReply.none();
+  switch (ask.kind) {
+    case 'command' || 'edit':
+      final command = ask.kind == 'command';
+      final sure = command && ask.whole;
+      final risk = command ? _unwrapped(ask.text).map(_risk).nonNulls.firstOrNull : null;
+      return CardReply(ReplyKind.approve,
+          target: target,
+          seq: ps.seq,
+          buttons: sure ? [for (final b in ask.buttons.reversed) _button(b, risky: risk != null)] : const [],
+          allow: sure ? _allowOnce : null,
+          deny: _reject,
+          plain: command ? (ask.text.contains('\n') ? null : plainWords(ask.text)) : plainWordsForTool('Edit'),
+          risk: risk,
+          quote: ask.text,
+          quoteAll: true,
+          note: sure ? _denyNote : '${command ? _cutNote : _editNote}\n$_denyNote');
+    case 'scope':
+      final of = ask.of;
+      final risk = !ask.whole ? null : [...ask.text.split('\n'), if (of != null) ..._unwrapped(of)].map(_risk).nonNulls.firstOrNull;
+      return CardReply(ReplyKind.approve,
+          target: target,
+          seq: ps.seq,
+          buttons: [
+            const ReplyButton('返回', ['Opencode-Back'], '已返回'),
+            if (ask.whole) ReplyButton('确定总是允许', const ['$_press$_always'], '已允许', primary: true, risky: risk != null, settles: true),
+          ],
+          plain: ask.whole ? '以后这个项目里都不再问：' : null,
+          risk: risk,
+          quote: ask.whole ? ask.text : null,
+          quoteAll: true,
+          note: !ask.whole ? _scopeNote : (of == null ? null : '确定后，这一条马上执行：$of'));
+    case 'question' when ask.options.length > 1:
+      return CardReply(ReplyKind.options, target: target, seq: ps.seq, options: ask.options);
+    default:
+      return const CardReply.none();
+  }
+}
+
+/// Every command [text] may be: the box wraps between words and inside them, and that looks like a line of its own.
+/// A text that can be allowed has at most 5 rows.
+Iterable<String> _unwrapped(String text) {
+  var out = [''];
+  for (final (i, row) in text.split('\n').take(6).indexed) {
+    out = [
+      for (final o in out)
+        for (final join in i == 0 ? const [''] : const ['\n', ' ', '']) '$o$join$row',
+    ];
+  }
+  return out;
 }
 
 /// The card's warning: the label is always 撤不回, the reason comes from the table.

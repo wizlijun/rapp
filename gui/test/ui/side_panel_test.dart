@@ -91,7 +91,7 @@ void main() {
     expect(find.text('Safari'), findsWidgets);
     // By app the group title does not name the device, so the card's second line does; never the route.
     final card = find.byKey(const Key('session-111/Safari'));
-    expect(find.descendant(of: card, matching: find.text('mini · 活动')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('活动 · mini')), findsOneWidget);
     expect(find.textContaining('局域网'), findsNothing);
     await tester.tap(find.byKey(const Key('group-device')));
     await tester.pump();
@@ -102,7 +102,7 @@ void main() {
     await tester.pumpWidget(wrap(panel()));
     await open(tester, 1, 'Safari');
     final h = tester.ensureSemantics();
-    expect(find.bySemanticsLabel('Safari，活动'), findsOneWidget);
+    expect(find.bySemanticsLabel('Safari，图形界面，活动'), findsOneWidget);
     h.dispose();
   });
 
@@ -167,7 +167,7 @@ void main() {
       await tester.tap(find.byKey(const Key('theme-dropdown')));
       await tester.pumpAndSettle();
       final labels = [for (final th in themeOrder) themeLabel(th)];
-      expect(labels, ['玻璃蓝', '萤火绿', '黑白']);
+      expect(labels, ['Hologram', 'Terminal', 'Ink']);
       final ys = [
         for (final l in labels)
           tester.getTopLeft(find.text(l).last).dy,
@@ -184,7 +184,7 @@ void main() {
         home: Scaffold(body: Center(child: panel())),
       ));
       // A dropdown's own style used to replace the theme's: its label fell back to 14 and no font.
-      for (final label in ['萤火绿', '设备在前', '启动时全屏', '网络差时自动省流量']) {
+      for (final label in ['Terminal', '设备在前', '启动时全屏', '网络差时自动省流量']) {
         final style = tester.widget<RichText>(find.descendant(of: find.text(label), matching: find.byType(RichText))).text.style!;
         expect((style.fontSize, style.fontFamily), (12.0, 'JetBrains Mono'), reason: label);
       }
@@ -207,9 +207,9 @@ void main() {
       ));
       await tester.tap(find.byKey(const Key('theme-dropdown')));
       await tester.pumpAndSettle();
-      final box = tester.renderObject<RenderParagraph>(find.text('萤火绿').first).text.style!;
+      final box = tester.renderObject<RenderParagraph>(find.text('Terminal').first).text.style!;
       expect((box.fontSize, box.fontWeight), (12.0, FontWeight.w600));
-      final row = tester.renderObject<RenderParagraph>(find.text('黑白')).text.style!;
+      final row = tester.renderObject<RenderParagraph>(find.text('Ink')).text.style!;
       expect(row.fontSize, 12);
     });
   });
@@ -228,7 +228,7 @@ void main() {
     await tester.pumpWidget(wrap(panel(), disableAnimations: true));
     await tester.tap(find.byKey(const Key('theme-dropdown')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('黑白').last);
+    await tester.tap(find.text('Ink').last);
     await tester.pumpAndSettle();
     expect(s.prefs.theme, RappTheme.westworld);
     expect(UiPrefs.load('${tmp.path}/devices/dev1').theme, RappTheme.westworld);
@@ -252,6 +252,26 @@ void main() {
     await tester.pump();
     expect(s.prefs.autoSaveTraffic, false);
     expect(UiPrefs.load('${tmp.path}/devices/dev1').autoSaveTraffic, false);
+  });
+
+  testWidgets('超过多大先问 has four sizes and saves', (tester) async {
+    await tester.pumpWidget(wrap(panel()));
+    expect(find.text('超过多大先问'), findsOneWidget);
+    final box = find.byKey(const Key('ask-over'));
+    await tester.ensureVisible(box);
+    expect(find.descendant(of: box, matching: find.text('5 MB')), findsOneWidget);
+    await tester.tap(box);
+    await tester.pumpAndSettle();
+    for (final size in ['1 MB', '20 MB', '100 MB']) {
+      expect(find.text(size), findsOneWidget);
+    }
+    await tester.tap(find.text('20 MB'));
+    await tester.pumpAndSettle();
+    expect(s.prefs.askOverMb, 20);
+    expect(UiPrefs.load('${tmp.path}/devices/dev1').askOverMb, 20);
+    expect(find.descendant(of: box, matching: find.text('20 MB')), findsOneWidget);
+    expect(find.textContaining('取到本机的文件'), findsOneWidget);
+    expect(find.byKey(const Key('from-clear')), findsOneWidget);
   });
 
   testWidgets('the AI tidy switch saves', (tester) async {
@@ -395,12 +415,12 @@ void main() {
       port.emit(const TrafficEvent(3, 100, 1));
       port.emit(const DisconnectedEvent(3, 'host says: Calculator quit'));
       await tester.pump();
-      expect(textIn('111/a', '48.0 KB/s'), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('session-111/a')), matching: find.textContaining('48.0 KB/s')), findsOneWidget);
       expect(textIn('111/b', '空闲'), findsOneWidget);
       expect(textIn('111/c', '已断开：远端关闭了 app'), findsOneWidget);
       expect(find.bySemanticsLabel(RegExp('已断开：远端关闭了 app')), findsOneWidget);
       // The state word is said once (M-4).
-      expect(find.bySemanticsLabel(RegExp(r'^B，空闲$')), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp(r'^B，图形界面，空闲$')), findsOneWidget);
     });
 
     testWidgets('a session another device opened says where it is in use, not 已断开', (tester) async {
@@ -933,12 +953,13 @@ void main() {
 
       final card = find.byKey(const Key('session-111/term:pty:a'));
       expect(card, findsOneWidget);
-      expect(find.descendant(of: card, matching: find.text('claude · ~/git/rapp')), findsOneWidget);
-      expect(find.descendant(of: card, matching: find.text('CLI · 等确认 · approve Bash: ls')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('~/git/rapp')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.textContaining('claude · 等确认')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.byTooltip('approve Bash: ls')), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('group-app')));
       await tester.pump();
-      expect(find.descendant(of: card, matching: find.text('CLI · mini · 等确认 · approve Bash: ls')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.textContaining(RegExp(r'^claude · 等确认 · .*mini$'))), findsOneWidget);
       expect(find.descendant(of: fav, matching: find.text('新建')), findsOneWidget);
     });
   });

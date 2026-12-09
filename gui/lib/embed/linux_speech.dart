@@ -46,6 +46,23 @@ String defaultSpeechModelPath(Map<String, String> env, String os) {
   return '$cache/rapp/speech/ggml-base.bin';
 }
 
+/// Whether a zone name or a /zoneinfo/ file is mainland China's (as RappSession's `onChinaTime`).
+bool chinaZone(String zone) => const [
+  'Asia/Shanghai', 'Asia/Urumqi', 'Asia/Chongqing', 'Asia/Chungking', 'Asia/Harbin', 'Asia/Kashgar', 'PRC', //
+].any((z) => zone == z || zone == ':$z' || zone.endsWith('/zoneinfo/$z'));
+
+/// Whether this computer is on mainland China's time. The zone's short name does not tell: Taipei's is CST too.
+bool onChinaTime() {
+  if (Platform.isWindows) return const {'China Standard Time', '中国标准时间'}.contains(DateTime.now().timeZoneName);
+  final tz = Platform.environment['TZ'] ?? '';
+  if (tz.isNotEmpty) return chinaZone(tz);
+  try {
+    return chinaZone(File('/etc/localtime').resolveSymbolicLinksSync());
+  } on FileSystemException {
+    return false;
+  }
+}
+
 /// A verified model in the user's cache, separate from the rApp data directory.
 class LinuxSpeechModel {
   LinuxSpeechModel({
@@ -54,16 +71,20 @@ class LinuxSpeechModel {
     this.bytes = linuxSpeechModelBytes,
     this.digest = linuxSpeechModelSha256,
     HttpClient Function()? client,
-  }) : file = file ?? File(defaultSpeechModelPath(Platform.environment, Platform.operatingSystem)),
+    bool? cn,
+  }) : cn = cn ?? onChinaTime(),
+       file = file ?? File(defaultSpeechModelPath(Platform.environment, Platform.operatingSystem)),
        source =
            source ??
-           Uri.parse(
-             'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin',
-           ),
+           // Our site redirects to whisper.cpp's own copy or to one that is fast here (website/resources.mjs).
+           Uri.parse('https://rapphub.com/dl/whisper-ggml-base.bin'),
        _client = client ?? HttpClient.new;
 
   final File file;
   final Uri source;
+
+  /// On mainland China's time our site starts with the copies there, even when a proxy makes us look abroad.
+  final bool cn;
   final int bytes;
   final String digest;
   final HttpClient Function() _client;
@@ -71,6 +92,8 @@ class LinuxSpeechModel {
   HttpClient? _activeClient;
   bool _valid = false, _failed = false, _disposed = false;
   int received = 0;
+  // Failed tries so far: the next one starts from another source.
+  int _attempt = 0;
 
   /// 「语音识别」 follows the model: called when a download starts, moves (at most 4 times a second) and ends.
   void Function()? onChange;
@@ -150,7 +173,11 @@ class LinuxSpeechModel {
       await file.parent.create(recursive: true);
       stage = await file.parent.createTemp('.download-');
       final part = File('${stage.path}/model');
-      final request = await client.getUrl(source);
+      final request = await client.getUrl(
+        cn || _attempt > 0
+            ? source.replace(queryParameters: {if (cn) 'cn': '1', if (_attempt > 0) 'n': '${_attempt % 1000}'})
+            : source,
+      );
       final response = await request.close().timeout(
         const Duration(seconds: 30),
       );
@@ -185,6 +212,7 @@ class LinuxSpeechModel {
     } catch (e) {
       if (!_disposed) {
         _failed = true;
+        _attempt++;
         _failure ??= e is FileSystemException ? 'disk' : 'network';
       }
     } finally {

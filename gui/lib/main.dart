@@ -27,6 +27,8 @@ import 'paths.dart';
 import 'quit_gate.dart';
 import 'service_client.dart';
 import 'service_control.dart';
+import 'term/attach_source.dart';
+import 'term/attach_source_mac.dart';
 import 'term/term_session_port.dart';
 import 'ui/app_profile_store.dart';
 import 'ui/fullscreen.dart';
@@ -46,6 +48,7 @@ import 'phone/form.dart' show phoneFormWanted;
 import 'phone/phone_nav.dart';
 import 'phone/phone_shell.dart' show phoneFormSwitch;
 import 'ui/tokens.dart';
+import 'ui/window_front.dart';
 import 'ui/controls.dart';
 import 'voice_ime.dart';
 
@@ -54,7 +57,11 @@ import 'voice_ime.dart';
   required PlatformCaps platformCaps,
   required String bin,
   required String os,
+  required DataDir Function() data,
 }) {
+  // The data root can move: asked each time.
+  TermSessionPort termPort(AttachSource source) => TermSessionPort(
+      source: source, pasted: () => data().pastedDir, denied: () => deniedPlaces(Platform.environment, os, data()));
   if (platformCaps.workerSessions) {
     final shell = DesktopShell.forCaps(platformCaps);
     final sessionExe = findBinary('rapp-session', bin, os) ??
@@ -63,11 +70,11 @@ import 'voice_ime.dart';
         shell is WindowsDesktopShell ? WindowsSessionHost(shell: shell) : LinuxSessionHost();
     return (
       port: WorkerSessionPort(ProcessSessionLinks(sessionExe), host),
-      termPort: TermSessionPort(),
+      termPort: termPort(HostAttachSource(host)),
     );
   }
   if (platformCaps.hasService) {
-    return (port: ChannelSessionPort(), termPort: TermSessionPort());
+    return (port: ChannelSessionPort(), termPort: termPort(const MacAttachSource()));
   }
   return (port: null, termPort: null);
 }
@@ -135,7 +142,9 @@ Future<void> main(List<String> args) async {
   final prefs = UiPrefs.load(data.prefsDir() ?? data.localDir);
   // The 快捷区 docs: quick.json, built from gui.json's phrases the first time; memory only without a device id.
   final quick = QuickPrefs.load(data.prefsDir(), legacy: prefs.phrases);
-  final built = buildSessionPorts(platformCaps: caps, bin: bin, os: os);
+  final built = buildSessionPorts(platformCaps: caps, bin: bin, os: os, data: () => mainState?.data ?? data);
+  built.termPort?.emptySending();
+  if (Platform.isMacOS) FileDrops().listen();
   SessionPort? port;
   var doubleClick = const Duration(milliseconds: 500);
   if (built.port != null) {
@@ -171,7 +180,7 @@ Future<void> main(List<String> args) async {
       quick: quick,
       quickSync: quickSync,
       port: port,
-      termPort: port == null ? null : (built.termPort ?? TermSessionPort()),
+      termPort: port == null ? null : built.termPort,
       doubleClick: doubleClick,
       profiles: AppProfileStore.load(data.sharedDir, builtin),
       stateRules: await StateRulesLibrary.load(data, builtinRules),
@@ -179,6 +188,7 @@ Future<void> main(List<String> args) async {
       monitor: monitor,
       dictation: Platform.isMacOS || Platform.isWindows ? Dictation() : null,
       voiceIme: await voiceImeInstalled(env, os),
+      windowFront: WindowFront(),
       log: stderr.writeln);
   mainState = state;
   // Native window visibility: macOS occlusion, Linux mapping/minimization.

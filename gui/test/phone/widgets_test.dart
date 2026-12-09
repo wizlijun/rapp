@@ -10,6 +10,8 @@ HomeItem item({
   String line = goLookLine,
   String? key = 'k',
   HomeButton button = HomeButton.goLook,
+  String term = '',
+  String? by,
 }) =>
     HomeItem(
       kind: kind,
@@ -17,6 +19,8 @@ HomeItem item({
       lamp: kind == HomeKind.waiting ? Lamp.waiting : Lamp.idle,
       what: kind == HomeKind.waiting ? '在等确认' : '做完了',
       program: 'Claude',
+      term: term,
+      by: by,
       device: 'mac2',
       line: line,
       since: 1,
@@ -46,6 +50,40 @@ HomeItem message(DateTime at) => HomeItem(
     );
 
 void main() {
+  testWidgets('a card says how many files its session handed over, and a tap on that line asks for them', (tester) async {
+    var asked = 0;
+    HomeItem withFiles(int n) => HomeItem(
+        kind: HomeKind.done, id: 'term\nm1\nterm:pty:a', lamp: Lamp.idle, what: '做完了', program: 'Claude', device: 'mac2', line: 'ok',
+        since: 1, button: HomeButton.gotIt, sessionKey: 'k', files: n);
+    await tester.pumpWidget(wrap(RappTheme.matrix, PhoneCard(item: withFiles(3), onOpen: null, onButton: () {}, onFiles: () => asked++)));
+    expect(find.text('这个会话交出了 3 个文件'), findsOneWidget);
+    expect(tester.getSize(find.byKey(const Key('card-files'))).height, greaterThanOrEqualTo(phoneTap));
+    await tester.tap(find.text('这个会话交出了 3 个文件'));
+    expect(asked, 1);
+    await tester.pumpWidget(wrap(RappTheme.matrix, PhoneCard(item: withFiles(0), onOpen: null, onButton: () {}, onFiles: () {})));
+    expect(find.textContaining('交出了'), findsNothing);
+    // Nothing to tap: no line.
+    await tester.pumpWidget(wrap(RappTheme.matrix, PhoneCard(item: withFiles(3), onOpen: null, onButton: () {})));
+    expect(find.textContaining('交出了'), findsNothing);
+  });
+
+  testWidgets('the Host Agent terminal has the Host mark on its card and its row, and says so', (tester) async {
+    final h = tester.ensureSemantics();
+    HomeItem done({required bool host}) => HomeItem(
+        kind: HomeKind.done, id: 'term\nm1\nterm:pty:a', lamp: Lamp.idle, what: '做完了', program: 'Claude', device: 'mac2', line: 'ok',
+        since: 1, button: HomeButton.gotIt, sessionKey: 'k', hostAgent: host);
+    await tester.pumpWidget(wrap(RappTheme.matrix, Column(children: [
+      PhoneCard(item: done(host: true), onOpen: () {}, onButton: () {}),
+      PhoneRow(item: done(host: true), onTap: () {}),
+    ])));
+    expect(find.text('Host'), findsNWidgets(2));
+    expect(find.bySemanticsLabel(RegExp('^Host，做完了')), findsWidgets);
+    await tester.pumpWidget(wrap(RappTheme.matrix, PhoneCard(item: done(host: false), onOpen: () {}, onButton: () {})));
+    expect(find.text('Host'), findsNothing);
+    expect(tester.takeException(), isNull);
+    h.dispose();
+  });
+
   test('phoneWhen: today the time, yesterday 昨天, earlier the date', () {
     final now = DateTime(2026, 3, 1, 0, 5);
     String when(DateTime d) => phoneWhen(d.millisecondsSinceEpoch ~/ 1000, now);
@@ -68,6 +106,54 @@ void main() {
     // Nothing to open: the button's own label joins the card's.
     expect(tester.getSemantics(find.byType(PhoneCard)).label, startsWith('消息，mac2，2020年12月4日 23:17，都好'));
     h.dispose();
+  });
+
+  testWidgets('a terminal with a name says it, on the card and in the row', (tester) async {
+    final h = tester.ensureSemantics();
+    await tester.pumpWidget(wrap(RappTheme.values.first, Column(children: [
+      PhoneCard(item: item(term: 'taichi-mori'), onOpen: () {}, onButton: () {}),
+      PhoneRow(item: item(term: 'taichi-mori'), onTap: () {}),
+    ])));
+    expect(find.text('在等确认 · Claude · taichi-mori · mac2'), findsNWidgets(2));
+    expect(find.bySemanticsLabel(RegExp('^在等确认，Claude，taichi-mori 在 mac2，$goLookLine')), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+    h.dispose();
+  });
+
+  testWidgets('who opened the terminal is the last line, on the card and in the row, and is spoken', (tester) async {
+    final h = tester.ensureSemantics();
+    await tester.pumpWidget(wrap(RappTheme.values.first, Column(children: [
+      PhoneCard(item: item(line: '要删文件', by: '由 boss 开的'), onOpen: () {}, onButton: () {}),
+      PhoneRow(item: item(line: '要删文件', by: '由 boss 开的'), onTap: () {}),
+    ])));
+    final words = find.text('由 boss 开的'), line = find.text('要删文件');
+    expect(words, findsNWidgets(2));
+    final muted = RappTokens.of(tester.element(words.first)).muted;
+    for (var i = 0; i < 2; i++) {
+      expect(tester.getTopLeft(words.at(i)).dy, greaterThanOrEqualTo(tester.getBottomLeft(line.at(i)).dy));
+      expect(tester.widget<Text>(words.at(i)).style?.color, muted);
+    }
+    expect(find.bySemanticsLabel(RegExp('^在等确认，Claude 在 mac2，要删文件，由 boss 开的')), findsNWidgets(2));
+    h.dispose();
+  });
+
+  testWidgets('a long name in those words wraps on a small phone at text x2', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 568));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final words = '原来由 ${List.filled(8, 'night-build').join(' ')} 开的';
+    await tester.pumpWidget(wrap(
+        RappTheme.matrix,
+        Column(children: [
+          PhoneCard(item: item(by: words), onOpen: () {}, onButton: () {}),
+          PhoneRow(item: item(by: words), onTap: () {}),
+        ]),
+        size: const Size(320, 568),
+        scale: 2));
+    expect(tester.takeException(), isNull);
+    expect(find.text(words), findsNWidgets(2));
+    for (final w in tester.widgetList<Text>(find.text(words))) {
+      expect((w.maxLines, w.overflow), (null, null));
+    }
   });
 
   testWidgets('a message without a time shows none', (tester) async {

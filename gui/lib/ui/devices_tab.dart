@@ -8,17 +8,22 @@ import '../shares.dart';
 import '../state/service_switch.dart';
 import '../term/term_id.dart';
 import 'add_device_form.dart';
+import 'card_lines.dart';
 import 'controls.dart';
+import 'host_badge.dart';
 import 'device_apps.dart';
 import 'inline_edit.dart';
 import 'lamp.dart';
 import 'lifecycle.dart';
 import 'main_state.dart';
 import 'password_prompt.dart';
+import 'session_block.dart' show nestItems;
 import 'session_model.dart';
 import 'tab_chip.dart';
+import 'term_apps.dart';
 import 'term_restore_dialog.dart';
 import 'term_status.dart';
+import 'term_tree.dart' show termIndent;
 import 'shares_section.dart';
 import 'state_service_row.dart';
 import 'terms_entry.dart';
@@ -397,10 +402,9 @@ class _DevicesTabState extends State<DevicesTab> {
       return [Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('终端：${list.error}', style: TextStyle(color: t.accent)))];
     }
     if (!showsTermsEntry(list)) return const [];
-    final launchers = list!.hosts.where((h) => h.host == null).firstOrNull?.launchers ?? const <String>[];
+    final launchers = list!.own?.launchers ?? const <String>[];
     final termsRef = AppRef(id, termsEntry, termsEntryName);
     final mode = graphical ? state.prefs.termOpenFor(id) : 'text';
-    final termApp = launchers.isEmpty ? null : state.prefs.termAppFor(id, launchers);
     final shells = list.hosts.where((h) => h.host == null).firstOrNull?.shells;
     // (key, label, path); an old device lists none and gets one 默认 shell that sends no shell.
     final shellButtons = shells == null
@@ -438,11 +442,14 @@ class _DevicesTabState extends State<DevicesTab> {
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text('这台设备上现在没有终端会话。', style: TextStyle(color: t.muted)),
               ),
-            for (final r in list.terms)
+            for (final (item: r, :depth, :by) in nestItems(state, list.terms, device: (_) => id, term: (r) => r.id))
               Padding(
-                padding: const EdgeInsets.only(bottom: 6),
+                // A row that moves takes a rename in progress with it.
+                key: ValueKey(r.id),
+                padding: EdgeInsets.only(left: termIndent * depth, bottom: 6),
                 child: _TermRow(
                   row: r,
+                  by: by,
                   session: _session(id, r.id),
                   enabled: state.hubUsable && state.embeds,
                   onOpen: () => state.openOrSwitch(id, r.id, termDisplayName(r.shown, r.host)),
@@ -504,24 +511,7 @@ class _DevicesTabState extends State<DevicesTab> {
                   padding: const EdgeInsets.only(bottom: 6),
                   child: Text(_shellErrors[id]!, key: const Key('new-shell-error'), style: TextStyle(color: t.accent)),
                 ),
-              if (launchers.length > 1)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Wrap(
-                    spacing: 12,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text('终端 app', style: TextStyle(color: t.text)),
-                      for (final l in launchers)
-                        RappChoice(
-                            key: Key('term-app-$l'),
-                            label: l,
-                            selected: termApp == l,
-                            onTap: () => state.setTermApp(id, l)),
-                    ],
-                  ),
-                ),
+              termAppsOf(state, id),
             ],
             Row(
               children: [
@@ -711,8 +701,12 @@ class _AppRow extends StatelessWidget {
 }
 
 class _TermRow extends StatelessWidget {
-  const _TermRow({required this.row, required this.session, required this.enabled, required this.onOpen, this.onRename});
+  const _TermRow(
+      {required this.row, this.by, required this.session, required this.enabled, required this.onOpen, this.onRename});
   final TermRow row;
+
+  /// Who opened it, in words; null when a person did, or it is under the one that did.
+  final String? by;
   final SessionEntry? session;
   final bool enabled;
   final VoidCallback onOpen;
@@ -755,9 +749,21 @@ class _TermRow extends StatelessWidget {
                             onCommit: onRename!,
                           ),
                   ),
+                  if (row.hostAgent) ...[const SizedBox(width: 6), const HostBadge()],
                 ]),
+                CardSecondLine(
+                  cardLines(
+                    title: name,
+                    kind: CardKind.cli,
+                    program: row.fg ?? row.ps?.app,
+                    status: row.ps != null && !row.dead ? programPart(row.ps!) : CardPart(status),
+                    message: programMessage(row.ps),
+                  ),
+                  style: TextStyle(color: t.muted),
+                ),
                 Text(row.command, maxLines: 1, overflow: TextOverflow.ellipsis, style: _mono(t)),
-                Text(status, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.muted)),
+                if (by case final words?)
+                  Text(words, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.muted)),
               ],
             ),
           ),

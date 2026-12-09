@@ -6,187 +6,11 @@
 mod common;
 
 use common::cli_bin;
-use common::window::{kill, script, Windows, ID, LONG};
-use rapp_service::Service;
+use common::term_rig::{opened, Rig};
+use common::window::{kill, ID, LONG};
 use serde_json::{json, Value};
 use std::path::Path;
-use std::process::Stdio;
 use std::time::{Duration, Instant};
-use tokio::process::Command;
-
-struct Rig {
-    // Before the windows: dropped, it stops.
-    svc: Service,
-    windows: Windows,
-}
-
-impl std::ops::Deref for Rig {
-    type Target = Windows;
-
-    fn deref(&self) -> &Windows {
-        &self.windows
-    }
-}
-
-/// How a command ended.
-#[derive(Debug)]
-struct Ran {
-    code: i32,
-    out: String,
-    err: String,
-}
-
-/// One line of `ls`.
-#[derive(Debug, PartialEq)]
-struct Row {
-    id: String,
-    name: String,
-    state: String,
-    seq: String,
-    fg: String,
-    cwd: String,
-    by: String,
-}
-
-impl Rig {
-    async fn start() -> Rig {
-        let windows = Windows::new();
-        let at = windows.root.display();
-        // Keeps every line it gets.
-        script(
-            &windows.root.join("listen.sh"),
-            &format!("while IFS= read -r line; do printf '%s\\n' \"$line\" >> '{at}/got'; done\n"),
-        );
-        // The same, as the answers to two questions; then it is done with them.
-        script(
-            &windows.root.join("ask.sh"),
-            &format!(
-                "for n in 1 2; do\necho \"zqshown $n\"\nprintf '\\033]7501;state=blocked:kind=permission\\007'\n\
-                 IFS= read -r line\nprintf '%s\\n' \"$line\" >> '{at}/got'\nprintf '\\033]7501;state=working\\007'\ndone\n\
-                 printf '\\033]7501;state=idle\\007'\nIFS= read -r line\n"
-            ),
-        );
-        let svc = windows.service(None).await;
-        Rig { svc, windows }
-    }
-
-    /// `rapp term <args>`, run in the terminal `me` or in none of rApp's.
-    fn command(&self, me: Option<&str>, args: &[&str]) -> Command {
-        let mut c = Command::new(cli_bin());
-        c.arg("term").args(args).env("RAPP_LOCAL", self.home()).env_remove("RAPP_TERM").current_dir(&self.root);
-        c.envs(me.map(|id| ("RAPP_TERM", id))).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-        c
-    }
-
-    async fn rapp(&self, me: Option<&str>, args: &[&str]) -> Ran {
-        let o = tokio::time::timeout(LONG * 4, self.command(me, args).output()).await.expect("it ends").unwrap();
-        let text = |b| String::from_utf8(b).unwrap();
-        Ran { code: o.status.code().unwrap_or(-1), out: text(o.stdout), err: text(o.stderr) }
-    }
-
-    /// What a command that works prints.
-    async fn ok(&self, me: Option<&str>, args: &[&str]) -> String {
-        let r = self.rapp(me, args).await;
-        assert!(r.code == 0 && r.err.is_empty(), "{args:?}: {r:?}");
-        r.out
-    }
-
-    /// The one line a command that ends with `code` says.
-    async fn refused(&self, me: Option<&str>, args: &[&str], code: i32) -> String {
-        let r = self.rapp(me, args).await;
-        assert!(r.code == code && r.out.is_empty() && r.err.lines().count() == 1, "not {code}: {args:?}: {r:?}");
-        r.err
-    }
-
-    /// The id of the terminal that `open <args>` printed.
-    async fn open(&self, me: Option<&str>, args: &[&str]) -> String {
-        opened(&self.ok(me, &[&["open"], args].concat()).await)
-    }
-
-    async fn ls(&self) -> Vec<Row> {
-        let row = |l: &str| {
-            let [id, name, state, seq, fg, cwd, by] = l.split('\t').map(String::from).collect::<Vec<_>>().try_into().unwrap();
-            Row { id, name, state, seq, fg, cwd, by }
-        };
-        self.ok(None, &["ls"]).await.lines().map(row).collect()
-    }
-
-    async fn row(&self, id: &str) -> Row {
-        self.ls().await.into_iter().find(|r| r.id == id).unwrap_or_else(|| panic!("no {id}"))
-    }
-
-    /// Waits for the terminals to have just these names, in any order.
-    async fn until_names(&self, want: &[&str]) {
-        let end = Instant::now() + LONG;
-        loop {
-            let mut names: Vec<String> = self.ls().await.into_iter().map(|r| r.name).collect();
-            names.sort();
-            if names == want {
-                return;
-            }
-            assert!(Instant::now() < end, "never {want:?}: {names:?}");
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }
-
-    /// Waits for `<root>/<file>` to have `n` lines; all it has.
-    async fn until_lines(&self, file: &str, n: usize) -> Vec<String> {
-        let end = Instant::now() + LONG;
-        while self.lines(file).len() < n {
-            assert!(Instant::now() < end, "never {n} lines in {file}: {:?}", self.lines(file));
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        self.lines(file)
-    }
-
-    /// Every shell from now on does `line` before anything else.
-    fn shells_first(&self, line: &str) {
-        for f in [".zshrc", ".bash_profile"] {
-            let rc = self.root.join("home").join(f);
-            let text = std::fs::read_to_string(&rc).unwrap();
-            std::fs::write(&rc, format!("{line}\n{text}")).unwrap();
-        }
-    }
-
-    /// The terminal `w` that `me` opened, at the first question of `ask.sh`, and the number of that state.
-    async fn asking(&self, me: &str, words: &[&str]) -> (String, String) {
-        let w = self.open(Some(me), &[&["--name", "w", "--", "/bin/bash", "ask.sh"], words].concat()).await;
-        assert_eq!(self.ok(None, &["wait", &w]).await, "blocked\n");
-        let seq = self.row(&w).await.seq;
-        (w, seq)
-    }
-
-    /// The number of the question of the terminal `id` that comes after `seq`.
-    async fn next_question(&self, id: &str, seq: &str) -> String {
-        assert_eq!(self.ok(None, &["wait", id, "--after", seq]).await, "blocked\n");
-        self.row(id).await.seq
-    }
-
-    /// The lines of the trace, oldest first.
-    fn trace(&self) -> Vec<Value> {
-        let dir = self.root.join("devices").join(ID).join("term-log");
-        let mut days: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().map(|e| e.unwrap().path()).collect();
-        days.sort();
-        let text: String = days.iter().map(|p| std::fs::read_to_string(p).unwrap()).collect();
-        text.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
-    }
-
-    async fn until_traced(&self, n: usize) -> Vec<Value> {
-        let end = Instant::now() + LONG;
-        while self.trace().len() < n {
-            assert!(Instant::now() < end, "never {n} lines: {:?}", self.trace());
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        self.trace()
-    }
-}
-
-/// The terminal's id in what `open` printed, `<device>/<id>`.
-fn opened(out: &str) -> String {
-    let id = out.strip_prefix(&format!("{ID}/")).and_then(|s| s.strip_suffix('\n'));
-    let id = id.filter(|s| s.len() == "term:pty:".len() + 16 && s.starts_with("term:pty:"));
-    id.unwrap_or_else(|| panic!("{out:?}")).into()
-}
 
 /// 1. Run in the terminal A itself, not only with its id.
 #[tokio::test]
@@ -271,16 +95,18 @@ async fn a_question_needs_answer() {
     r.refused(Some(&a), &["send", &w, "too old", "--answer", &old], 3).await;
     r.refused(Some(&b), &["send", &w, "not mine", "--answer", &seq], 5).await;
     r.refused(None, &["send", &w, "whose", "--answer", &seq], 5).await;
+    // No key: a program may take the Enter behind it for a yes.
+    r.refused(Some(&a), &["send", &w, "no", "--answer", &seq], 2).await;
     assert_eq!(r.row(&w).await, before, "the question stands");
 
-    assert_eq!(r.ok(Some(&a), &["send", &w, "yes", "--answer", &seq]).await, format!("{seq}\n"));
-    r.refused(Some(&a), &["send", &w, "yes again", "--answer", &seq], 3).await;
+    assert_eq!(r.ok(Some(&a), &["send", &w, "1", "--answer", &seq]).await, format!("{seq}\n"));
+    r.refused(Some(&a), &["send", &w, "1", "--answer", &seq], 3).await;
     let next = r.next_question(&w, &seq).await;
     assert_ne!(next, seq);
     r.refused(Some(&a), &["send", &w, "yes again", "--answer", &seq], 3).await;
     r.ok(Some(&a), &["send", &w, "and yes", "--answer", &next]).await;
     assert_eq!(r.ok(None, &["wait", &w, "--after", &next]).await, "idle\n");
-    assert_eq!(r.lines("got"), ["yes", "and yes"]);
+    assert_eq!(r.lines("got"), ["1", "and yes"]);
 }
 
 /// 6.
@@ -374,7 +200,7 @@ async fn the_trace_has_three_lines_and_no_words() {
     let (w, seq) = r.asking(&a, &["zqrun"]).await;
     r.refused(Some(&a), &["send", &w, "zqsaid"], 4).await;
     assert!(r.ok(Some(&a), &["read", &w]).await.contains("zqshown 1"));
-    r.ok(Some(&a), &["send", &w, "zqanswer", "--answer", &seq]).await;
+    r.ok(Some(&a), &["send", &w, "1", "--answer", &seq]).await;
     let next = r.next_question(&w, &seq).await;
     r.ok(Some(&a), &["send", &w, "zqanswer", "--answer", &next]).await;
     r.ok(Some(&a), &["wait", &w, "--after", &next]).await;

@@ -1639,14 +1639,19 @@ struct FakeA {
 }
 
 impl FakeA {
-    /// TLS and the hello on a relayed stream, as a sharer answers them, and the request `mux`
-    /// read: the pipe is at its reply.
-    async fn asked_mux(&self, stream: Pipe) -> Pipe {
+    /// TLS and the hello on a relayed stream, as a sharer answers them: the pipe is at the request.
+    async fn greeted(&self, stream: Pipe) -> Pipe {
         let (mut pipe, facts) = rapp_conn::e2e_accept(stream, &self.me).await.unwrap();
         let home = tempfile::tempdir().unwrap();
         let hello = rapp_conn::Me { id: &self.id, name: "fake-a", key: Some(&self.key) };
         let paired = rapp_conn::Paired::broken(home.path());
         rapp_conn::hello_server(&mut pipe, &facts, &hello, &paired, &rapp_conn::Door { password: "", tries: &rapp_conn::Tries::new(), wrong_delay: std::time::Duration::ZERO, generation: 0 }).await.unwrap();
+        pipe
+    }
+
+    /// `greeted`, and the request `mux` read: the pipe is at its reply.
+    async fn asked_mux(&self, stream: Pipe) -> Pipe {
+        let mut pipe = self.greeted(stream).await;
         assert_eq!(read_json(&mut pipe).await.unwrap()["op"], "mux");
         pipe
     }
@@ -1765,6 +1770,98 @@ async fn a_channel_cut_under_a_request_is_rebuilt_once() {
     assert_eq!(second.fp, first.fp);
     assert_eq!(streams.load(Ordering::SeqCst), 2);
     out.close();
+}
+
+/// `v` as the reply on `pipe`, kept open until the visitor has gone.
+async fn say(mut pipe: Pipe, v: Value) {
+    let _ = rapp_net::line::write_json(&mut pipe, &v).await;
+    let _ = pipe.read_to_end(&mut Vec::new()).await;
+}
+
+/// The text of the error (None: it got through) of a `term_cmd` `cmd` from `out` to `id` over `rig`.
+async fn term_cmd(out: &Outbound, rig: &RelayRig, id: &str, cmd: &str) -> Option<String> {
+    let op = Op::TermCmd { cmd: cmd.into(), caller: None, args: json!({}) };
+    let to = Target { id, lan: &[], known: None };
+    out.request(&Via { relay: Some(&rig.addr), key: &rig.key }, &to, &op).await.err().map(|e| e.to_string())
+}
+
+#[tokio::test]
+async fn a_once_request_on_a_channel_that_is_cut_is_not_sent_again() {
+    // The first channel answers the ping and is cut by the `term_cmd`, the second would answer it.
+    for (cmd, error, times) in [("open", Some("unsure"), 1), ("ls", None, 2)] {
+        let rig = RelayRig::start().await;
+        let seen = Arc::new(AtomicUsize::new(0));
+        let count = seen.clone();
+        let (id, streams, _a) = fake_on_relay(&rig, move |n, stream, fake| {
+            let count = count.clone();
+            async move {
+                let (mux, mut incoming) = fake.channel(stream).await;
+                while let Some(mut s) = incoming.next().await {
+                    if read_json(&mut s).await.unwrap()["op"] == "term_cmd" {
+                        count.fetch_add(1, Ordering::SeqCst);
+                        if n == 0 {
+                            mux.close();
+                            return;
+                        }
+                    }
+                    tokio::spawn(say(Box::new(s), json!({"ok": true})));
+                }
+            }
+        })
+        .await;
+        let b = tempfile::tempdir().unwrap();
+        let out = outbound(b.path());
+        let (to, via) = (Target { id: &id, lan: &[], known: None }, Via { relay: Some(&rig.addr), key: &rig.key });
+        out.request(&via, &to, &Op::Ping).await.unwrap();
+        assert_eq!(term_cmd(&out, &rig, &id, cmd).await.as_deref(), error, "{cmd}");
+        assert_eq!((seen.load(Ordering::SeqCst), streams.load(Ordering::SeqCst)), (times, times), "{cmd}");
+        out.close();
+    }
+}
+
+#[tokio::test]
+async fn a_once_request_to_an_older_device_goes_alone_and_once() {
+    // `mux` is an unknown op, and what came behind it is not read; the request comes on the next stream.
+    for (answers, error) in [(true, None), (false, Some("unsure"))] {
+        let rig = RelayRig::start().await;
+        let (id, streams, _a) = fake_on_relay(&rig, move |n, stream, fake| async move {
+            if n == 0 {
+                return say(fake.asked_mux(stream).await, json!({"ok": false, "error": "unknown op"})).await;
+            }
+            let mut pipe = fake.greeted(stream).await;
+            assert_eq!(read_json(&mut pipe).await.unwrap()["op"], "term_cmd");
+            if answers {
+                say(pipe, json!({"ok": true})).await;
+            }
+        })
+        .await;
+        let b = tempfile::tempdir().unwrap();
+        let out = outbound(b.path());
+        assert_eq!(term_cmd(&out, &rig, &id, "open").await.as_deref(), error, "{answers}");
+        assert_eq!(streams.load(Ordering::SeqCst), 2, "{answers}");
+        out.close();
+    }
+}
+
+#[tokio::test]
+async fn a_once_request_that_is_refused_says_why() {
+    // On a channel, and alone to an older device: the hello is refused, so nothing was done.
+    for older in [false, true] {
+        let rig = RelayRig::start().await;
+        let (id, _streams, _a) = fake_on_relay(&rig, move |n, stream, fake| async move {
+            if older && n == 0 {
+                return say(fake.asked_mux(stream).await, json!({"ok": false, "error": "unknown op"})).await;
+            }
+            let (mut pipe, _) = rapp_conn::e2e_accept(stream, &fake.me).await.unwrap();
+            assert_eq!(read_json(&mut pipe).await.unwrap()["op"], "hello");
+            say(pipe, json!({"ok": false, "error": "password required"})).await;
+        })
+        .await;
+        let b = tempfile::tempdir().unwrap();
+        let out = outbound(b.path());
+        assert_eq!(term_cmd(&out, &rig, &id, "open").await.as_deref(), Some("password required"), "{older}");
+        out.close();
+    }
 }
 
 // ---- forward pacing (port-sharing forward-pacing plan, Task 3) ----

@@ -17,11 +17,13 @@ class _Mon extends ServiceMonitor {
   final opens = <Map<String, String?>>[];
   final fronts = <String>[];
   Future<String> Function()? onOpen;
+  String? insteadOf;
   Object? frontError;
 
   @override
-  Future<String> termOpen({String? shell, required String app, String? from}) {
+  Future<String> termOpen({String? shell, required String app, String? from, void Function(String app)? onInstead}) {
     opens.add({'shell': shell, 'app': app, 'from': from});
+    if (insteadOf case final a?) onInstead?.call(a);
     return onOpen?.call() ?? Future.value('term:pty:n');
   }
 
@@ -79,6 +81,15 @@ void main() {
     s.prefs.termApp['local'] = 'iTerm';
     await s.newLocalTerm();
     expect(mon.opens.single['app'], 'iTerm');
+  });
+
+  test("newLocalTerm follows this machine's own order once it has one", () async {
+    s.prefs.termApp['local'] = 'iTerm';
+    mon.localTerms = const TermList('local', hosts: [
+      TermHost(null, launchers: ['Ghostty', 'Terminal', 'iTerm'], ordered: true),
+    ]);
+    await s.newLocalTerm();
+    expect(mon.opens.single['app'], 'Ghostty');
   });
 
   test('newLocalTerm with no terminal app says so and asks nothing', () async {
@@ -139,6 +150,21 @@ void main() {
         ServiceException('Terminal did not answer: on that Mac, allow rApp to control Terminal and System Events'));
     await s.newLocalTerm();
     expect(s.hint, '「终端」没有回应：看看是否弹出了授权框「“rApp”想要控制“终端”」，点「允许」后再新建');
+  });
+
+  test('a busy Mac is not told to allow anything', () async {
+    const slow = 'Terminal did not answer in time: that Mac is busy, try again';
+    mon.onOpen = () => Future.error(ServiceException(slow));
+    await s.newLocalTerm();
+    expect(s.hint, '这台 Mac 太忙，「终端」没有及时回应：等一会再新建');
+    expect(MainState.newTermWords(HubException(slow.replaceFirst('Terminal', 'Ghostty'))),
+        '被控 Mac 太忙，「Ghostty」没有及时回应：等一会再新建');
+  });
+
+  test('a 新建 that came up in Terminal instead says why', () async {
+    mon.insteadOf = 'Ghostty';
+    await s.newLocalTerm();
+    expect(s.hint, '不能控制「Ghostty」，这次开在「终端」里。要用 Ghostty，到「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「Ghostty」');
   });
 
   test('localTermLamp ignores unread', () {

@@ -4,7 +4,7 @@
 #[path = "common/pty.rs"]
 mod pty;
 
-use pty::{process_exists, short_dir, socket_of, wait_status, Viewer, Window, BIN, WAIT};
+use pty::{process_exists, reporter, short_dir, socket_of, wait_status, Viewer, Window, BIN, STAY, WAIT};
 use rapp_term::pty::local;
 use serde_json::json;
 use std::process::{Command, Stdio};
@@ -562,6 +562,305 @@ async fn restore_reuses_key_and_prefills_without_running() {
     assert!(s.cwd.as_deref().is_some_and(|c| Path::new(c).canonicalize().ok() == Some(real.clone())), "{:?}", s.cwd);
 }
 
+/// A saved terminal `k` called `work` that ran `claude`, whose program had reported `argv` in `cwd`.
+fn save_reported(term: &Path, k: &str, argv: &[&str], cwd: &Path) -> Snapshot {
+    let resume = saved::Resume { argv: argv.iter().map(|a| a.to_string()).collect(), cwd: Some(cwd.display().to_string()), at: 1200 };
+    let snap = Snapshot {
+        v: 1,
+        key: k.into(),
+        name: "work".into(),
+        shell: "/bin/zsh".into(),
+        cmd: Some("claude".into()),
+        prog: Some("claude".into()),
+        started: 1234,
+        saved: 1300,
+        resume: Some(resume),
+        ..Default::default()
+    };
+    saved::write(term, &snap).unwrap();
+    snap
+}
+
+#[tokio::test]
+async fn restore_fills_what_the_program_reported() {
+    let Some((_d, term, home)) = zsh_setup() else { return };
+    let k = "00000000000000a6";
+    let (cwd, other) = (home.path().join("work dir"), home.path().join("other"));
+    std::fs::create_dir(&cwd).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let snap = save_reported(&term, k, &["echo", "a b", "it's", "!!"], &cwd);
+    let mut w = zsh_window(&term, home.path(), &["--cwd", other.to_str().unwrap(), "--restore", k]);
+    wait_dir(&term);
+    let mut v = Viewer::connect(&term, "work").await;
+    v.open().await;
+    v.wait_text(r"echo 'a b' 'it'\''s' '!!'", 1).await;
+    // Typed, not run.
+    let end = Instant::now() + Duration::from_secs(3);
+    while let Some(left) = end.checked_duration_since(Instant::now()) {
+        let _ = tokio::time::timeout(left, v.next()).await;
+        assert_eq!(v.count("a b it's"), 0, "{:?}", v.lines);
+    }
+    // In the directory reported, and still known as long as it waits.
+    let s = wait_snapshot(&term, k, WAIT, |s| s.saved != 1300 && s.cwd.is_some());
+    assert_eq!((s.cmd.as_deref(), &s.resume), (Some("claude"), &snap.resume));
+    assert_eq!(Path::new(&s.cwd.unwrap()).canonicalize().unwrap(), cwd.canonicalize().unwrap());
+    // Run, it is a command like any other.
+    w.type_in(b"\r");
+    v.wait_text("a b it's !!", 1).await;
+    wait_snapshot(&term, k, WAIT, |s| s.resume.is_none() && s.cmd.is_none());
+}
+
+#[tokio::test]
+async fn a_resume_that_cannot_be_filled_now_is_kept() {
+    let Some((_d, term, home)) = zsh_setup() else { return };
+    let k = "00000000000000a9";
+    // On a volume that is not there yet, say.
+    let snap = save_reported(&term, k, &["claude", "--resume", "x"], &home.path().join("later"));
+    let mut w = zsh_window(&term, home.path(), &["--restore", k]);
+    w.wait_output("claude --continue");
+    let s = wait_snapshot(&term, k, WAIT, |s| s.saved != 1300);
+    assert_eq!((s.cmd.as_deref(), &s.resume), (Some("claude"), &snap.resume));
+    // Past a few more writes: the shell has reported its directory since.
+    let s = wait_snapshot(&term, k, WAIT, |s| s.cwd.is_some());
+    assert_eq!(s.resume, snap.resume);
+    // The user goes on with something else.
+    w.type_in(b"\x15true\r");
+    wait_snapshot(&term, k, WAIT, |s| s.resume.is_none() && s.cmd.is_none());
+}
+
+/// The name of the program is no command to save: the next restore would type it as it is.
+#[tokio::test]
+async fn a_resume_with_no_command_beside_it_is_kept_alone() {
+    let Some((_d, term, home)) = zsh_setup() else { return };
+    let k = "00000000000000ac";
+    let mut snap = save_reported(&term, k, &["/x/a;echo RAN", "y"], home.path());
+    (snap.cmd, snap.prog) = (None, None);
+    saved::write(&term, &snap).unwrap();
+    let w = zsh_window(&term, home.path(), &["--restore", k]);
+    w.wait_output("'/x/a;echo RAN' y");
+    let s = wait_snapshot(&term, k, WAIT, |s| s.saved != 1300 && s.cwd.is_some());
+    assert_eq!((&s.cmd, &s.prog, &s.resume), (&None, &None, &snap.resume));
+    drop(w);
+    // Its directory is gone by the next time: there is nothing else to type, and it still waits.
+    let gone = saved::Resume { cwd: Some(home.path().join("later").display().to_string()), ..snap.resume.unwrap() };
+    let snap = Snapshot { resume: Some(gone), saved: 1300, pid: None, ..s };
+    saved::write(&term, &snap).unwrap();
+    let mut w = zsh_window(&term, home.path(), &["--restore", k]);
+    let end = Instant::now() + WAIT;
+    while wait_status(&term, "work").await.prompt != Some(true) {
+        assert!(Instant::now() < end, "never at an empty prompt: {:?}", w.output());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let s = wait_snapshot(&term, k, WAIT, |s| s.saved != 1300);
+    assert_eq!((&s.cmd, &s.prog, &s.resume), (&None, &None, &snap.resume));
+    assert!(!w.output().contains("RAN"), "{:?}", w.output());
+    // The user goes on with something else.
+    w.type_in(b"true\r");
+    wait_snapshot(&term, k, WAIT, |s| s.resume.is_none() && s.cmd.is_none());
+}
+
+/// A bash with `locale`, its line in vi mode and its prompt `ps1`, that restores `k`.
+fn bash_restoring(term: &Path, home: &Path, k: &str, locale: &str, ps1: &str) -> Window {
+    std::fs::write(home.join(".bash_profile"), format!("PS1='{ps1}'\nset -o vi\n")).unwrap();
+    let env = [("HOME", home.display().to_string()), ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".into()), ("TERM", "xterm-256color".into()), ("LC_ALL", locale.into())];
+    Window::start_env(term, &["--restore", k, "--", "/bin/bash", "-l"], &env, &SEALED)
+}
+
+#[tokio::test]
+async fn a_bash_without_utf8_gets_nothing_it_would_take_for_keys() {
+    nothing_typed_in_bash("C").await;
+}
+
+/// A UTF-8 locale by its name, but no system has it: bash is in the C locale.
+#[cfg(not(target_env = "musl"))]
+#[tokio::test]
+async fn nor_does_one_whose_locale_is_not_installed() {
+    nothing_typed_in_bash("xx_XX.UTF-8").await;
+}
+
+async fn nothing_typed_in_bash(locale: &str) {
+    if !Path::new("/bin/bash").is_file() {
+        eprintln!("note: /bin/bash is not installed here; the test is skipped");
+        return;
+    }
+    let (d, home) = (short_dir(), tempfile::tempdir().unwrap());
+    let term = d.path().join("t");
+    let k = "00000000000000aa";
+    // The last byte of 不 is ESC Ctrl-M there, which runs the line.
+    let mut snap = save_reported(&term, k, &["echo", "RAN", "不"], home.path());
+    (snap.cmd, snap.prog) = (Some("echo RAN 不".into()), Some("echo".into()));
+    saved::write(&term, &snap).unwrap();
+    let mut w = bash_restoring(&term, home.path(), k, locale, "$ ");
+    wait_dir(&term);
+    // The prompt is known to be empty, as nothing is still to be typed.
+    let end = Instant::now() + WAIT;
+    while wait_status(&term, "work").await.prompt != Some(true) {
+        assert!(Instant::now() < end, "never at an empty prompt: {:?}", w.output());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(!w.output().contains("RAN"), "{:?}", w.output());
+    assert_eq!(wait_status(&term, "work").await.prompt, Some(true));
+    // It waits as if it were typed.
+    let s = wait_snapshot(&term, k, WAIT, |s| s.saved != 1300);
+    assert_eq!((&s.cmd, &s.prog, &s.resume), (&snap.cmd, &snap.prog, &snap.resume));
+    w.type_in(b"echo O''K\r");
+    w.wait_output("OK");
+    wait_snapshot(&term, k, WAIT, |s| s.resume.is_none() && s.cmd.is_none());
+}
+
+#[tokio::test]
+async fn the_longest_line_reaches_bash_whole() {
+    if !Path::new("/bin/bash").is_file() {
+        eprintln!("note: /bin/bash is not installed here; the test is skipped");
+        return;
+    }
+    let (d, home) = (short_dir(), tempfile::tempdir().unwrap());
+    let term = d.path().join("t");
+    let k = "00000000000000ab";
+    let out = home.path().join("out");
+    // 1000 bytes, with what a shell would take from its history if the quotes did not hold.
+    let start = r"printf '%s\n' 'it'\''s' '!!' ";
+    let long = "x".repeat(1000 - start.len());
+    save_reported(&term, k, &["printf", "%s\\n", "it's", "!!", &long], home.path());
+    // The prompt takes its time behind the mark, so the line is typed while the terminal driver still collects lines.
+    let mut w = bash_restoring(&term, home.path(), k, "C", "$(sleep 1)GO> ");
+    let end = Instant::now() + WAIT;
+    while !w.output().split_once("GO> ").is_some_and(|(_, line)| line.matches('x').count() >= long.len()) {
+        assert!(Instant::now() < end, "never typed whole: {:?}", w.output());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    w.type_in(format!(" > {}\r", out.display()).as_bytes());
+    let end = Instant::now() + WAIT;
+    while !std::fs::read_to_string(&out).unwrap_or_default().ends_with("x\n") {
+        assert!(Instant::now() < end, "never ran: {:?}", w.output());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), format!("it's\n!!\n{long}\n"));
+}
+
+#[tokio::test]
+async fn with_program_resume_off_restore_fills_the_old_command() {
+    let Some((d, term, home)) = zsh_setup() else { return };
+    std::fs::write(d.path().join("term.json"), r#"{"programResume":false}"#).unwrap();
+    let k = "00000000000000a7";
+    save_reported(&term, k, &["echo", "reported"], home.path());
+    let w = zsh_window(&term, home.path(), &["--restore", k]);
+    w.wait_output("claude --continue");
+    assert!(!w.output().contains("reported"), "{:?}", w.output());
+    wait_snapshot(&term, k, WAIT, |s| s.saved != 1300 && s.resume.is_none() && s.cmd.as_deref() == Some("claude"));
+}
+
+/// Whether the tests run as root, whose terminals take no reports.
+fn no_reports() -> bool {
+    // SAFETY: only reads who runs the test.
+    let root = unsafe { libc::geteuid() } == 0;
+    if root {
+        eprintln!("note: root gets no token; the test is skipped");
+    }
+    root
+}
+
+/// What is stored after the command of a restored terminal, `reported` or the old one, reported and ended at once, while
+/// another program that reported lives on. None: not tried here.
+fn stored_after_the_first_died(reported: bool) -> Option<Snapshot> {
+    if no_reports() {
+        return None;
+    }
+    let (d, term, home) = zsh_setup()?;
+    let (first, second, up) = (d.path().join("first"), d.path().join("second"), d.path().join("up"));
+    let gone = d.path().join("gone");
+    // The first ends once the second has reported as well.
+    std::fs::write(&second, reporter(&["second"], &gone, &format!("echo $$ > {}; {STAY}", up.display()))).unwrap();
+    let then = format!("/bin/sh {} & until [ -s {} ]; do sleep 0.1; done; echo EN''DED", second.display(), up.display());
+    std::fs::write(&first, reporter(&["first"], &gone, &then)).unwrap();
+    let k = "00000000000000a8";
+    let line = format!("/bin/sh {}", first.display());
+    // With its directory gone the reported command is not typed, but the old one.
+    let cwd = if reported { home.path().to_path_buf() } else { home.path().join("later") };
+    let mut snap = save_reported(&term, k, &["/bin/sh", first.to_str().unwrap()], &cwd);
+    if !reported {
+        snap.cmd = Some(line.clone());
+        saved::write(&term, &snap).unwrap();
+    }
+    let mut w = zsh_window(&term, home.path(), &["--restore", k]);
+    w.wait_output(&line);
+    w.type_in(b"\r");
+    w.wait_output("ENDED");
+    let pid: i32 = std::fs::read_to_string(&up).unwrap().trim().parse().unwrap();
+    // Longer than a record stays without its process and a change waits to be written.
+    std::thread::sleep(Duration::from_secs(6));
+    let (alive, s) = (process_exists(pid), saved::read(&term, k));
+    unsafe { libc::kill(pid, libc::SIGHUP) };
+    assert!(alive);
+    Some(s.expect("a snapshot"))
+}
+
+#[test]
+fn a_restored_command_that_dies_at_once_leaves_nothing_to_fill() {
+    if let Some(s) = stored_after_the_first_died(true) {
+        assert_eq!(s.resume, None);
+    }
+}
+
+#[test]
+fn an_old_command_that_dies_at_once_takes_no_other_report_along() {
+    if let Some(s) = stored_after_the_first_died(false) {
+        assert_eq!(s.resume.map(|r| r.argv), Some(vec!["second".to_string()]));
+    }
+}
+
+#[tokio::test]
+async fn two_terminals_in_one_directory_keep_their_own() {
+    if no_reports() {
+        return;
+    }
+    let d = short_dir();
+    let work = d.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let start = |name: &str, argv: &[&str]| {
+        let script = reporter(argv, &d.path().join(name), STAY);
+        Window::start(d.path(), &["--name", name, "--cwd", work.to_str().unwrap(), "--", "/bin/sh", "-c", &script])
+    };
+    let one = ["claude", "--resume", "0b5c1d2e-3f4a-4b5c-8d6e-7f8091a2b3c4"];
+    let two = ["claude", "--resume", "1b5c1d2e-3f4a-4b5c-8d6e-7f8091a2b3c4"];
+    let _w = (start("a", &one), start("b", &two));
+    for (name, argv) in [("a", one), ("b", two)] {
+        let s = wait_snapshot(d.path(), &key_of(d.path(), name).await, WAIT, |s| s.resume.is_some());
+        let r = s.resume.unwrap();
+        assert_eq!(r.argv, argv, "{name}");
+        assert_eq!(Path::new(&r.cwd.unwrap()), work.canonicalize().unwrap(), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_clear_on_the_way_out_keeps_the_snapshot() {
+    if no_reports() {
+        return;
+    }
+    // How the holder is ended; none: its window closes.
+    for (sig, code) in [(Some(libc::SIGTERM), 143), (Some(libc::SIGHUP), 129), (None, 129)] {
+        let d = short_dir();
+        let cleared = d.path().join("cleared");
+        let script = reporter(&["claude", "--resume", "x"], &cleared, STAY);
+        let mut w = Window::start(d.path(), &["--name", "t", "--", "/bin/sh", "-c", &script]);
+        let key = key_of(d.path(), "t").await;
+        let before = wait_snapshot(d.path(), &key, WAIT, |s| s.resume.is_some());
+        match sig {
+            Some(sig) => {
+                unsafe { libc::kill(w.pid() as i32, sig) };
+            }
+            None => w.close(),
+        }
+        assert_eq!(w.wait_exit(), code, "{sig:?}");
+        assert!(cleared.exists(), "{sig:?}: the program was not given the time");
+        assert_eq!(saved::read(d.path(), &key), Some(before), "{sig:?}");
+        if sig.is_some() {
+            w.wait_output(":clear=1:mac=");
+        }
+    }
+}
+
 #[tokio::test]
 async fn restore_never_answers_a_startup_question() {
     let Some((_d, term, home)) = zsh_setup() else { return };
@@ -576,9 +875,10 @@ async fn restore_never_answers_a_startup_question() {
     assert!(!w.output().contains("GOT<"), "the command answered the question: {:?}", w.output());
     w.type_in(b"n");
     w.wait_output("GOT<n>");
-    // Typed at the prompt that follows.
+    // Typed at the prompt that follows. Who echoes it, the terminal at once or zsh once it has drawn its prompt, differs.
     let end = Instant::now() + WAIT;
-    while !w.output().split_once("GOT<n>").is_some_and(|(_, after)| after.contains("133;A;rapp=1\x07echo RAN")) {
+    let typed = |out: &str| Some(out.split_once("GOT<n>")?.1.split_once("133;A;rapp=1\x07")?.1.contains("echo RAN"));
+    while typed(&w.output()) != Some(true) {
         assert!(Instant::now() < end, "never typed at the prompt: {:?}", w.output());
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -664,6 +964,55 @@ async fn a_child_killed_by_a_signal_keeps_the_snapshot() {
     assert!(saved::path(d.path(), &key).exists());
 }
 
+/// Waits until `ok` takes the state the program in `t` reported, none when it has no status.
+async fn wait_ps(term: &Path, ok: impl Fn(Option<&str>) -> bool) {
+    let end = Instant::now() + WAIT;
+    loop {
+        let ps = wait_status(term, "t").await.ps;
+        if ok(ps.as_ref().map(|p| p.state.as_str())) {
+            return;
+        }
+        assert!(Instant::now() < end, "still {ps:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_killed_program_leaves_no_question() {
+    let d = short_dir();
+    // A shell the hook is not for: no prompt mark ends the question.
+    let mut w = Window::start(d.path(), &["--name", "t", "--", "/bin/sh"]);
+    wait_status(d.path(), "t").await;
+    w.type_in(b"/bin/sh -c 'printf \"\\033]7501;state=blocked:kind=permission\\007\"; exec sleep 30'\r");
+    wait_ps(d.path(), |s| s == Some("blocked")).await;
+    let end = Instant::now() + WAIT;
+    while wait_status(d.path(), "t").await.fg.as_deref() != Some("sleep") {
+        assert!(Instant::now() < end, "sleep never came to the front");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let shell = w.children()[0];
+    let out = Command::new("pgrep").args(["-P", &shell.to_string()]).output().unwrap();
+    let sleep: i32 = String::from_utf8_lossy(&out.stdout).trim().parse().expect("one child");
+    // Two probes with it in front change nothing; they have seen it there, which the clean-up needs.
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    wait_ps(d.path(), |s| s == Some("blocked")).await;
+    unsafe { libc::kill(sleep, libc::SIGKILL) };
+    wait_ps(d.path(), |s| s.is_none()).await;
+    assert!(w.alive());
+}
+
+#[tokio::test]
+async fn a_live_program_under_a_shell_without_job_control_keeps_its_question() {
+    let d = short_dir();
+    // `sleep` shares the group of the shell, which is all a probe sees.
+    let script = "printf '\\033]7501;state=blocked:kind=permission\\007'; /bin/sleep 30; :";
+    let _w = Window::start(d.path(), &["--name", "t", "--", "/bin/sh", "-c", script]);
+    wait_ps(d.path(), |s| s == Some("blocked")).await;
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    let s = wait_status(d.path(), "t").await;
+    assert_eq!((s.fg.as_deref(), s.shell, s.ps.map(|p| p.state).as_deref()), (Some("sh"), Some(true), Some("blocked")));
+}
+
 fn by(name: &str) -> By {
     By { dev: "d1".into(), term: "term:pty:00000000000000c0".into(), name: name.into() }
 }
@@ -704,6 +1053,31 @@ async fn a_restored_terminal_keeps_by() {
         assert_eq!((s.key.as_deref(), s.by()), (Some(k), was.as_ref()));
         assert_eq!(wait_snapshot(d.path(), k, WAIT, |s| s.saved != 2).by, was);
     }
+}
+
+/// The terminal the Host component keeps is named `host`; it never runs a command, so a restored one is filled in like any
+/// other and its shell is not at an empty prompt (the Host does not add a command behind it).
+#[tokio::test]
+async fn a_restored_host_terminal_is_filled_and_not_run() {
+    let Some((_d, term, home)) = zsh_setup() else { return };
+    let k = "00000000000000d1";
+    let snap = Snapshot { name: "host".into(), ..save_reported(&term, k, &["echo", "hostcmd"], home.path()) };
+    saved::write(&term, &snap).unwrap();
+    let w = zsh_window(&term, home.path(), &["--restore", k]);
+    w.wait_output("echo hostcmd");
+    let end = Instant::now() + WAIT;
+    let s = loop {
+        let s = wait_status(&term, "host").await;
+        if s.prompt() == Some(false) && s.resume() {
+            break s;
+        }
+        assert!(Instant::now() < end, "never filled: {:?} {:?}", s.prompt(), s.resume());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!((s.prompt(), s.resume()), (Some(false), true));
+    // Typed, not run: no line of output of it.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!w.output().contains("\nhostcmd"), "{:?}", w.output());
 }
 
 /// The status of `t`, waiting for a state with a `seq` over `after` that is not `working`.

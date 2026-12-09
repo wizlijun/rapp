@@ -83,6 +83,23 @@ for b in rapp-hub rapp-center rapp-cli rapp-host rapp-client rapp-daemon; do
 done
 check "signing loop passes the apple events entitlement" bash -c \
     'code=$(grep -v "^[[:space:]]*#" scripts/package-macos.sh); grep -q "ent=\$(apple_events_entitlements \"\${pair%%:\*}\" \"\$ROOT\")" <<<"$code" && grep -qF "\${ent:+--entitlements \"\$ent\"} -i" <<<"$code"'
+# The prompt is in the name of the app bundle, so macOS also checks its main program (gui/macos/Runner): without the
+# entitlement there, an app nobody has answered for yet (Ghostty) is refused at once and no prompt ever shows.
+check "the app itself gets apple events" bash -c \
+    '[ "$(/usr/libexec/PlistBuddy -c "Print :com.apple.security.automation.apple-events" gui/macos/Runner/Release.entitlements)" = true ]'
+ae_xml() { printf '<plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/>%s</dict></plist>' "$1"; }
+check "entitlements with apple events pass" grants_apple_events "$(ae_xml '<key>com.apple.security.automation.apple-events</key><true/>')"
+check "entitlements without apple events fail" bash -c '. scripts/lib/sign-check.sh; ! grants_apple_events "$1"' _ "$(ae_xml '')"
+check "apple events set to false fail" bash -c '. scripts/lib/sign-check.sh; ! grants_apple_events "$1"' _ "$(ae_xml '<key>com.apple.security.automation.apple-events</key><false/>')"
+check "no entitlements at all fail" bash -c '. scripts/lib/sign-check.sh; ! grants_apple_events ""'
+checks_signed_apple_events() {
+    local code s v
+    code=$(grep -v '^[[:space:]]*#' scripts/package-macos.sh)
+    s=$(printf '%s\n' "$code" | grep -n -- '--preserve-metadata=entitlements "$APP"' | head -1 | cut -d: -f1)
+    v=$(printf '%s\n' "$code" | grep -n 'grants_apple_events "$(codesign -d --entitlements - --xml "$APP/Contents/MacOS/$bin"' | head -1 | cut -d: -f1)
+    [ -n "$s" ] && [ -n "$v" ] && [ "$v" -gt "$s" ] && printf '%s\n' "$code" | grep -q '^for bin in rapp rapp-service rapp-term; do$'
+}
+check "package script checks apple events on the signed app" checks_signed_apple_events
 check "app says why it controls Terminal" bash -c \
     'plutil -extract NSAppleEventsUsageDescription raw -o - gui/macos/Runner/Info.plist | grep -q 终端'
 check "postinstall waits for the old agent to leave" grep -q 'while launchctl print "gui/$USER_ID/$LABEL"' scripts/pkg/postinstall
@@ -183,14 +200,18 @@ apk_checks_guarded() {
 check "every APK_STASH use is inside an if on APK_ARG or APK_STASH" apk_checks_guarded
 mkdir -p "$T/apk/z/lib/arm64-v8a" "$T/apk/z/assets"
 printf so >"$T/apk/z/lib/arm64-v8a/librapp_android.so"
-printf so >"$T/apk/z/lib/arm64-v8a/librapp_speech_wx.so"
-(cd "$T/apk/z" && zip -q "$T/apk/official.apk" lib/arm64-v8a/librapp_android.so lib/arm64-v8a/librapp_speech_wx.so)
+printf so >"$T/apk/z/lib/arm64-v8a/librapp_speech_xasr.so"
+(cd "$T/apk/z" && zip -q "$T/apk/official.apk" lib/arm64-v8a/librapp_android.so lib/arm64-v8a/librapp_speech_xasr.so)
 printf model >"$T/apk/z/assets/model.xnet"
 (cd "$T/apk/z" && zip -q "$T/apk/with-model.apk" lib/arm64-v8a/librapp_android.so assets/model.xnet)
 rm -f "$T/apk/z/assets/model.xnet"
+printf model >"$T/apk/z/assets/encoder.int8.onnx"
+(cd "$T/apk/z" && zip -q "$T/apk/with-onnx.apk" lib/arm64-v8a/librapp_android.so assets/encoder.int8.onnx)
+rm -f "$T/apk/z/assets/encoder.int8.onnx"
 printf dict >"$T/apk/z/assets/dict.decoder.utf8.txt"
 (cd "$T/apk/z" && zip -q "$T/apk/with-dict.apk" lib/arm64-v8a/librapp_android.so assets/dict.decoder.utf8.txt)
-check "apk with wx engine library but no model files passes" apk_no_model_check "$T/apk/official.apk"
+check "apk with the speech engine but no model files passes" apk_no_model_check "$T/apk/official.apk"
+check "apk carrying .onnx model file refused" not apk_no_model_check "$T/apk/with-onnx.apk"
 check "apk carrying .xnet model file refused" not apk_no_model_check "$T/apk/with-model.apk"
 check "apk carrying dict.decoder.utf8.txt refused" not apk_no_model_check "$T/apk/with-dict.apk"
 check "apk that is not a zip refused" not apk_no_model_check "$T/apk/rapp-0.5.0-android-arm64.apk"
@@ -203,17 +224,17 @@ model_check_guarded() {
     [ -n "$a" ] && [ -n "$w" ] && [ "$w" = $((a + 1)) ]
 }
 check "package-macos refuses an apk with bundled speech models" model_check_guarded
-stale_wx_removed_before_build() {
+stale_speech_removed_before_build() {
     local rm b
-    rm=$(/usr/bin/grep -n '^rm -f "\$dst/librapp_speech_wx.so"' scripts/build-android.sh | head -1 | cut -d: -f1)
+    rm=$(/usr/bin/grep -n '^rm -f "\$dst/librapp_speech_xasr.so"' scripts/build-android.sh | head -1 | cut -d: -f1)
     b=$(/usr/bin/grep -n '"\$flutter" build apk' scripts/build-android.sh | head -1 | cut -d: -f1)
     [ -n "$rm" ] && [ -n "$b" ] && [ "$rm" -lt "$b" ]
 }
-check "build-android drops a stale wx library before every build" stale_wx_removed_before_build
+check "build-android drops a stale speech library before every build" stale_speech_removed_before_build
 check "build-android checks the apk carries no speech model files" /usr/bin/grep -q 'dict\\.decoder\\.utf8\\.txt' scripts/build-android.sh
-check "build-android checks system-only apk for wx classes" bash -c \
-    '/usr/bin/grep -q "dexdump" scripts/build-android.sh && /usr/bin/grep -q "WxNative|SpeechHostWx|SpeechHostAuto" scripts/build-android.sh'
-check "build-android defaults RAPP_SPEECH to wx" /usr/bin/grep -q 'RAPP_SPEECH:-wx' scripts/build-android.sh
+check "build-android checks system-only apk for offline speech classes" bash -c \
+    '/usr/bin/grep -q "dexdump" scripts/build-android.sh && /usr/bin/grep -q "XasrNative|SpeechHostXasr|SpeechHostAuto" scripts/build-android.sh'
+check "build-android defaults RAPP_SPEECH to xasr" /usr/bin/grep -q 'RAPP_SPEECH:-xasr' scripts/build-android.sh
 check "build-android parses" bash -n scripts/build-android.sh
 check "package-macos stops when aapt2 is missing" /usr/bin/grep -q '\[ -x "\$AAPT2" \].*找不到 aapt2' scripts/package-macos.sh
 aapt2_checked_before_use() {

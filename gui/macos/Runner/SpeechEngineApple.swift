@@ -163,18 +163,14 @@ final class SpeechEngineApple: SpeechEngine {
       run.abort()
       return "cancelled"
     }
-    let started = plugin?.startAudio { mic in
+    plugin?.run = run
+    plugin?.startAudio(run) { mic in
       if mic == format { return { input.yield(AnalyzerInput(buffer: $0)) } }
       guard let converter = AVAudioConverter(from: mic, to: format) else { return nil }
       return { buffer in
         if let converted = SpeechAudio.convert(buffer, with: converter) { input.yield(AnalyzerInput(buffer: converted)) }
       }
-    } ?? false
-    guard started else {
-      run.abort()
-      return "unavailable"
     }
-    plugin?.run = run
     return "ok"
   }
 
@@ -188,8 +184,6 @@ final class SpeechEngineApple: SpeechEngine {
     request.taskHint = .dictation
     request.contextualStrings = hotwords
     request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
-    guard plugin?.startAudio({ _ in { request.append($0) } }) == true else { return "unavailable" }
-
     let run = SpeechRun(startedAt: pressedAt)
     let task = recognizer.recognitionTask(with: request) { [weak self, weak run] result, error in
       let text = result?.bestTranscription.formattedString
@@ -213,6 +207,7 @@ final class SpeechEngineApple: SpeechEngine {
       task.cancel()
     }
     plugin?.run = run
+    plugin?.startAudio(run) { _ in { request.append($0) } }
     return "ok"
   }
 }

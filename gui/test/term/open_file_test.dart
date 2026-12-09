@@ -1,0 +1,817 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/android_channel.dart';
+import 'package:rapp/mobile_channel.dart';
+import 'package:rapp/phone/widgets.dart' show phoneTap;
+import 'package:rapp/platform_caps.dart';
+import 'package:rapp/term/open_file.dart';
+import 'package:rapp/term/term_files.dart';
+import 'package:rapp/term/term_select.dart';
+import 'package:rapp/ui/controls.dart' show RappButton;
+import 'package:rapp/view/show_copy.dart';
+import 'package:rapp/view/viewer_page.dart';
+
+import '../ui/helpers.dart';
+
+class FakeGet implements FileGet {
+  final _done = Completer<GotFile>();
+  bool stopped = false;
+
+  @override
+  Future<GotFile> get done => _done.future;
+
+  @override
+  void stop() {
+    stopped = true;
+    if (!_done.isCompleted) fail('broken off');
+  }
+
+  void got(GotFile f) => _done.complete(f);
+  void fail(String why) => _done.completeError(FileError(why));
+  void big(int size) => _done.completeError(FileTooBig(size));
+}
+
+class FakeFiles implements FilesApi {
+  final gets = <FakeGet>[];
+  final asked = <(String, String)>[];
+  final overs = <int?>[];
+  final refs = <bool>[];
+
+  /// The addresses to be opened on the device, each answered by the test.
+  final theres = <(String, Completer<({String app, String name})>)>[];
+
+  @override
+  Future<FileList?> list(String device, String term) async => const FileList([]);
+
+  @override
+  FileGet get(String device, String addr, {int? askOver, bool refs = false}) {
+    asked.add((device, addr));
+    overs.add(askOver);
+    this.refs.add(refs);
+    gets.add(FakeGet());
+    return gets.last;
+  }
+
+  @override
+  Future<({String app, String name})> openThere(String device, String addr) {
+    theres.add((addr, Completer()));
+    return theres.last.$2.future;
+  }
+
+  @override
+  FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false}) =>
+      throw UnimplementedError();
+}
+
+const askOver = 5 * 1024 * 1024;
+
+TermFile file(String name, {int? size = 10}) =>
+    TermFile(addr: 'rapp://111/t/w/$name', path: '/w/$name', size: size, seen: [name]);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late FakeFiles api;
+  late List<String> opened, shown;
+
+  /// What the app's own page was asked to show.
+  late List<ViewFile> viewed;
+
+  /// Whether it can be shown where it was tapped, and what the person is told wherever they are.
+  late bool viewable;
+  late List<String> told;
+  late List<TermFile> confirms;
+  late bool yes, opens, listFails;
+
+  /// What the last list said of the device, and what was asked with 「在远端打开」 in it.
+  late bool? canThere;
+  late List<bool> offered;
+  late int over;
+
+  /// The answer to the question; null: as [yes] says.
+  BigFile? answer;
+  late List<(String, String)> apps;
+
+  /// What the person, who is elsewhere, is told instead of the app being opened here.
+  String? away;
+
+  /// What a writing means now, when a tap asks.
+  late Future<TermFile?> Function(String written) meant;
+  late List<TermFile>? listed;
+  Completer<FileList?>? listHeld;
+  Completer<bool>? openHeld;
+  late int lists;
+  late FileOpener o;
+  final savedCaps = caps, savedChannel = mobileChannel;
+
+  FileOpener make({String os = 'macos', Future<bool> Function(String)? executable}) => FileOpener(
+        api: api,
+        device: '111',
+        meant: (w) => meant(w),
+        list: () async {
+          lists++;
+          if (listFails) throw StateError('offline');
+          final l = listed;
+          return listHeld?.future ?? (l == null ? null : FileList(l, opens: true));
+        },
+        askOver: () => over,
+        opens: () => canThere,
+        openApp: (app, name) {
+          if (away == null) apps.add((app, name));
+          return away;
+        },
+        tell: told.add,
+        os: os,
+        openLocal: (p) async {
+          opened.add(p);
+          return openHeld?.future ?? opens;
+        },
+        reveal: (p) async {
+          shown.add(p);
+          return true;
+        },
+        executable: executable,
+      );
+
+  setUp(() {
+    caps = PlatformCaps.forOs('macos');
+    api = FakeFiles();
+    opened = [];
+    shown = [];
+    viewed = [];
+    viewable = true;
+    told = [];
+    confirms = [];
+    yes = opens = true;
+    listFails = false;
+    canThere = false;
+    offered = [];
+    over = askOver;
+    answer = null;
+    apps = [];
+    away = null;
+    listHeld = null;
+    openHeld = null;
+    meant = (_) async => null;
+    listed = const [];
+    lists = 0;
+    o = make(executable: (_) async => false);
+  });
+  tearDown(() {
+    caps = savedCaps;
+    mobileChannel = savedChannel;
+  });
+
+  Future<bool> view(ViewFile f) async {
+    viewed.add(f);
+    return viewable;
+  }
+
+  Future<void> tap(TermFile f) => o.open(FileTarget(f, f.seen.first), view: view, confirm: (f, {required there}) async {
+        confirms.add(f);
+        offered.add(there);
+        return answer ?? (yes ? BigFile.download : BigFile.cancel);
+      });
+
+  test('a small file is got and opened, with nothing said', () => fakeAsync((a) {
+        tap(file('a.md'));
+        a.flushMicrotasks();
+        expect(api.asked, [('111', 'rapp://111/t/w/a.md')]);
+        api.gets.single.got(const GotFile('/c/a.md'));
+        a.elapse(const Duration(seconds: 1));
+        expect(opened, ['/c/a.md']);
+        expect(viewed, isEmpty, reason: 'a computer has its own apps');
+        expect(confirms, isEmpty);
+        expect(o.note.value, isNull);
+      }));
+
+  test('a big file is asked about first', () => fakeAsync((a) {
+        yes = false;
+        // Whatever the list said: the size is what the device tells when the get begins.
+        for (final size in [null, 10, askOver + 1]) {
+          tap(file('a.mov', size: size));
+          a.flushMicrotasks();
+          api.gets.last.big(askOver + 7);
+          a.flushMicrotasks();
+          expect((confirms.last.path, confirms.last.size), ('/w/a.mov', askOver + 7));
+          expect((o.fetching, o.note.value), (false, null));
+        }
+        expect(confirms, hasLength(3));
+        expect(api.overs, [askOver, askOver, askOver]);
+        yes = true;
+        tap(file('a.mov'));
+        a.flushMicrotasks();
+        api.gets.last.big(askOver + 7);
+        a.flushMicrotasks();
+        expect((confirms.length, api.overs.length, api.overs.last), (4, 5, null));
+        api.gets.last.got(const GotFile('/c/a.mov'));
+        a.flushMicrotasks();
+        expect(opened, ['/c/a.mov']);
+        // One whose bytes are here, or few, just comes.
+        tap(file('b.mov', size: askOver + 1));
+        a.flushMicrotasks();
+        api.gets.last.got(const GotFile('/c/b.mov'));
+        a.flushMicrotasks();
+        expect((confirms.length, opened.length), (4, 2));
+      }));
+
+  test('while the question is open nothing is said, and after it the get can be slow again', () => fakeAsync((a) {
+        final answer = Completer<BigFile>();
+        o.open(FileTarget(file('a.mov'), 'a.mov'), view: view, confirm: (_, {required there}) => answer.future);
+        a.elapse(const Duration(seconds: 1));
+        expect(o.note.value, '正在取 a.mov…（点这里取消）');
+        api.gets.last.big(askOver + 1);
+        a.elapse(const Duration(seconds: 1));
+        expect((o.note.value, o.fetching), (null, true));
+        answer.complete(BigFile.download);
+        a.elapse(const Duration(seconds: 1));
+        expect((api.gets.length, o.note.value), (2, '正在取 a.mov…（点这里取消）'));
+        o.stop();
+        a.flushMicrotasks();
+        expect((api.gets.last.stopped, o.fetching, o.note.value), (true, false, null));
+      }));
+
+  testWidgets('the question names the file and its size', (t) async {
+    late BuildContext context;
+    await t.pumpWidget(wrap(Builder(builder: (c) {
+      context = c;
+      return const SizedBox();
+    })));
+    final f = FileTarget(file('a.mov'), 'a.mov');
+    openTarget(context, f, o);
+    await t.pump();
+    api.gets.last.big(12 * 1024 * 1024);
+    await t.pumpAndSettle();
+    expect(find.text('a.mov 有 12 MB'), findsOneWidget);
+    expect(find.text('在远端打开'), findsNothing);
+    await t.tap(find.text('取消'));
+    await t.pumpAndSettle();
+    expect((api.gets.length, o.fetching), (1, false));
+    openTarget(context, f, o);
+    await t.pump();
+    api.gets.last.big(12 * 1024 * 1024);
+    await t.pumpAndSettle();
+    await t.tap(find.text('仍然下载'));
+    await t.pumpAndSettle();
+    expect(api.gets, hasLength(3));
+    api.gets.last.got(const GotFile('/c/a.mov'));
+    await t.pumpAndSettle();
+    expect(opened, ['/c/a.mov']);
+    // Nobody to get it.
+    openTarget(context, f, null);
+    await t.pumpAndSettle();
+    expect(api.gets, hasLength(3));
+  });
+
+  testWidgets('the question offers to open it there too, on a phone with buttons high enough', (t) async {
+    late BuildContext context;
+    await t.pumpWidget(wrap(Builder(builder: (c) {
+      context = c;
+      return const SizedBox();
+    })));
+    canThere = true;
+    final f = FileTarget(file('a.mov'), 'a.mov');
+    final entered = <String>[];
+    for (final phone in [false, true]) {
+      openTarget(context, f, o, phoneEnter: phone ? entered.add : null);
+      await t.pump();
+      api.gets.last.big(6 * 1024 * 1024);
+      await t.pumpAndSettle();
+      for (final label in ['在远端打开', '仍然下载', '取消']) {
+        final b = find.widgetWithText(RappButton, label);
+        expect(b, findsOneWidget);
+        if (phone) expect(t.getSize(b).height, greaterThanOrEqualTo(phoneTap));
+      }
+      await t.tap(find.text('在远端打开'));
+      await t.pumpAndSettle();
+      api.theres.last.$2.complete((app: 'com.apple.QuickTimePlayerX', name: 'QuickTime Player'));
+      await t.pumpAndSettle();
+    }
+    expect(api.gets, hasLength(2), reason: 'only the two that asked');
+    expect(apps, hasLength(2));
+    expect(entered, ['111/com.apple.QuickTimePlayerX']);
+    // Elsewhere by then: not entered; a phone has no hint line, so it is told there too.
+    away = '已在 mini 上用 X 打开';
+    openTarget(context, f, o, phoneEnter: entered.add);
+    await t.pump();
+    api.gets.last.big(6 * 1024 * 1024);
+    await t.pumpAndSettle();
+    await t.tap(find.text('在远端打开'));
+    await t.pumpAndSettle();
+    api.theres.last.$2.complete((app: 'com.x', name: 'X'));
+    await t.pumpAndSettle();
+    expect(find.text('已在 mini 上用 X 打开'), findsOneWidget);
+    expect(entered, hasLength(1));
+  });
+
+  group('open it there', () {
+    /// A big file was tapped and is asked about.
+    void big(FakeAsync a, {String name = 'a.mov'}) {
+      tap(file(name));
+      a.flushMicrotasks();
+      api.gets.last.big(askOver + 1);
+      a.flushMicrotasks();
+    }
+
+    test('is offered as the last list said; without one the list is asked for, not for long', () => fakeAsync((a) {
+          yes = false;
+          canThere = true;
+          big(a);
+          canThere = false;
+          big(a);
+          expect(offered, [true, false]);
+          expect(lists, 0);
+          canThere = null;
+          big(a);
+          expect((offered.last, lists), (true, 1));
+          listed = null;
+          big(a);
+          expect((offered.last, lists), (false, 2));
+          listFails = true;
+          big(a);
+          expect((offered.last, lists), (false, 3));
+          listFails = false;
+          listHeld = Completer();
+          big(a);
+          expect(offered, hasLength(5));
+          a.elapse(const Duration(seconds: 2));
+          expect((offered.length, offered.last), (6, false));
+        }));
+
+    test('nothing is got; then the app is opened here', () => fakeAsync((a) {
+          canThere = true;
+          answer = BigFile.there;
+          big(a);
+          expect((api.theres.single.$1, api.gets.length), ('rapp://111/t/w/a.mov', 1));
+          expect((o.note.value, o.fetching), ('正在那台设备上打开…（点这里不等了）', true));
+          // Its app can be slow to start.
+          a.elapse(const Duration(seconds: 44));
+          expect((o.note.value, apps.length), ('正在那台设备上打开…（点这里不等了）', 0));
+          api.theres.single.$2.complete((app: 'com.x', name: 'X'));
+          a.flushMicrotasks();
+          expect((o.note.value, o.fetching, api.gets.length), (null, false, 1));
+          expect(apps, [('com.x', 'X')]);
+          expect([...opened, ...shown], isEmpty);
+        }));
+
+    test('stopped: it is not waited for any more, and the late answer opens nothing', () => fakeAsync((a) {
+          canThere = true;
+          for (final fails in [false, true]) {
+            answer = BigFile.there;
+            big(a);
+            o.stop();
+            a.flushMicrotasks();
+            expect((o.note.value, o.fetching), (null, false));
+            final late = api.theres.last.$2;
+            fails ? late.completeError(const FileError('failed')) : late.complete((app: 'com.x', name: 'X'));
+            a.flushMicrotasks();
+            expect((apps.length, o.note.value), (0, null));
+          }
+        }));
+
+    test('what went wrong is said', () => fakeAsync((a) {
+          canThere = true;
+          answer = BigFile.there;
+          const words = {
+            'runnable': '这个文件能运行，没有在远端打开',
+            'no app': '那台设备上没有能打开它的应用',
+            'unknown op': '对方版本太旧',
+            'old version': '对方版本太旧',
+            'old service': '本机的 rApp 服务太旧，重启 rApp 再试',
+            'not supported': '那台设备不能打开文件',
+            'failed': '那台设备上的应用没有打开，再试一次',
+            'denied': '这个位置的文件不能打开',
+            'gone': '文件已经不在了',
+            'offline': '连不上对方',
+            'no session': '那个终端已经结束',
+            'not handed over': '这个文件不在清单里了，等一下再点',
+            'whatever': '没有在远端打开',
+          };
+          for (final MapEntry(:key, :value) in words.entries) {
+            big(a);
+            api.theres.last.$2.completeError(FileError(key));
+            a.flushMicrotasks();
+            expect((o.note.value, o.fetching), (value, false), reason: key);
+            a.elapse(const Duration(seconds: 10));
+            expect(o.note.value, isNull);
+          }
+          expect(apps, isEmpty);
+        }));
+  });
+
+  test('what a document refers to comes with every get', () => fakeAsync((a) {
+        listed = [file('a.md')];
+        tap(file('a.md'));
+        a.flushMicrotasks();
+        api.gets.last.fail('not handed over');
+        a.flushMicrotasks();
+        api.gets.last.big(askOver + 1);
+        a.flushMicrotasks();
+        expect(api.refs, [true, true, true]);
+      }));
+
+  test('how much is too much is asked at each tap', () => fakeAsync((a) {
+        for (final mb in [5, 1, 100]) {
+          over = mb * 1024 * 1024;
+          tap(file('a.mov'));
+          a.flushMicrotasks();
+          api.gets.last.got(const GotFile('/c/a.mov'));
+          a.flushMicrotasks();
+          expect(api.overs.last, mb * 1024 * 1024);
+        }
+      }));
+
+  test('a_tap_takes_the_file_the_writing_means_now', () => fakeAsync((a) {
+        final asked = <String>[];
+        meant = (w) async {
+          asked.add(w);
+          return const TermFile(addr: 'other', path: '/v/a.md', size: 3);
+        };
+        tap(file('a.md'));
+        a.flushMicrotasks();
+        expect(asked, ['a.md']);
+        expect(api.asked, [('111', 'other')]);
+      }));
+
+  test('a_tap_without_an_answer_uses_what_is_known', () => fakeAsync((a) {
+        tap(file('a.md'));
+        a.flushMicrotasks();
+        expect(api.asked, [('111', 'rapp://111/t/w/a.md')]);
+      }));
+
+  test('stopped while it is asked what the writing means, or for the list: free at once', () => fakeAsync((a) {
+        meant = (_) => Completer<TermFile?>().future;
+        tap(file('a.md'));
+        a.flushMicrotasks();
+        o.stop();
+        a.flushMicrotasks();
+        expect((o.fetching, api.gets.length), (false, 0));
+        meant = (_) async => null;
+        listHeld = Completer();
+        tap(file('a.md'));
+        a.flushMicrotasks();
+        api.gets.last.fail('not handed over');
+        a.elapse(const Duration(seconds: 1));
+        expect((lists, o.fetching), (1, true));
+        o.stop();
+        a.flushMicrotasks();
+        expect((o.fetching, o.note.value), (false, null));
+        tap(file('b.md'));
+        a.flushMicrotasks();
+        expect(api.gets, hasLength(2));
+        // The late list is nobody's.
+        listHeld!.complete(FileList([file('a.md')]));
+        a.flushMicrotasks();
+        expect(api.gets, hasLength(2));
+        expect(api.asked.last.$2, endsWith('b.md'));
+      }));
+
+  test('a late word of an earlier open does not cover a newer note', () => fakeAsync((a) {
+        openHeld = Completer();
+        tap(file('a.xyz'));
+        a.flushMicrotasks();
+        api.gets.last.got(const GotFile('/c/a.xyz'));
+        a.flushMicrotasks();
+        expect(opened, ['/c/a.xyz']);
+        tap(file('b.md'));
+        a.flushMicrotasks();
+        api.gets.last.fail('gone');
+        a.flushMicrotasks();
+        openHeld!.complete(false);
+        a.flushMicrotasks();
+        expect(o.note.value, '文件已经不在了');
+      }));
+
+  test('a_second_tap_while_fetching_is_ignored', () => fakeAsync((a) {
+        tap(file('a.md'));
+        tap(file('a.md'));
+        tap(file('b.md'));
+        a.flushMicrotasks();
+        expect(api.gets, hasLength(1));
+        api.gets.single.got(const GotFile('/c/a.md'));
+        a.flushMicrotasks();
+        tap(file('b.md'));
+        a.flushMicrotasks();
+        expect(api.gets, hasLength(2));
+      }));
+
+  test('after 300 ms it says that it is getting it', () => fakeAsync((a) {
+        tap(file('a.md'));
+        a.elapse(const Duration(milliseconds: 299));
+        expect((o.note.value, o.fetching), (null, true));
+        a.elapse(const Duration(milliseconds: 1));
+        expect(o.note.value, '正在取 a.md…（点这里取消）');
+        a.elapse(const Duration(minutes: 1));
+        expect(o.note.value, '正在取 a.md…（点这里取消）');
+        api.gets.single.got(const GotFile('/c/a.md'));
+        a.flushMicrotasks();
+        expect((o.note.value, o.fetching), (null, false));
+      }));
+
+  test('stopped by hand: nothing is said and nothing opens', () => fakeAsync((a) {
+        tap(file('a.md'));
+        a.elapse(const Duration(seconds: 1));
+        o.stop();
+        expect(o.note.value, isNull);
+        a.elapse(const Duration(seconds: 1));
+        expect((api.gets.single.stopped, o.note.value, o.fetching), (true, null, false));
+        expect(opened, isEmpty);
+      }));
+
+  test('what went wrong is said, and goes after a while', () => fakeAsync((a) {
+        const words = {
+          'needs a person': '这个文件不在清单里了，等一下再点',
+          'gone': '文件已经不在了',
+          'denied': '这个位置的文件不能取',
+          'no space': '本机空间不够',
+          'changed': '文件正在被改写，等一下再点',
+          'broken off': '传到一半断了，再点一次会接着传',
+          'offline': '连不上对方',
+          'no session': '那个终端已经结束',
+          'busy': '没有取到',
+        };
+        for (final MapEntry(:key, :value) in words.entries) {
+          tap(file('a.md'));
+          a.flushMicrotasks();
+          api.gets.last.fail(key);
+          a.flushMicrotasks();
+          expect(o.note.value, value, reason: key);
+          a.elapse(const Duration(seconds: 10));
+          expect(o.note.value, isNull);
+        }
+        expect(lists, 0);
+      }));
+
+  test('not handed over: the list is asked for again, and the file once more', () => fakeAsync((a) {
+        listed = [file('a.md')];
+        tap(file('a.md'));
+        a.flushMicrotasks();
+        api.gets.last.fail('not handed over');
+        a.flushMicrotasks();
+        expect((lists, api.gets.length, o.note.value), (1, 2, null));
+        api.gets.last.got(const GotFile('/c/a.md'));
+        a.flushMicrotasks();
+        expect(opened, ['/c/a.md']);
+        // Only once.
+        tap(file('a.md'));
+        a.flushMicrotasks();
+        api.gets.last.fail('not handed over');
+        a.flushMicrotasks();
+        api.gets.last.fail('not handed over');
+        a.flushMicrotasks();
+        expect((lists, api.gets.length, o.note.value), (2, 4, '这个文件不在清单里了，等一下再点'));
+        // Not in the list, or no list.
+        for (final (l, fails) in [(<TermFile>[], false), (null, false), ([file('a.md')], true)]) {
+          listed = l;
+          listFails = fails;
+          tap(file('a.md'));
+          a.flushMicrotasks();
+          api.gets.last.fail('not handed over');
+          a.flushMicrotasks();
+          expect(o.note.value, '这个文件不在清单里了，等一下再点');
+        }
+        expect(api.gets, hasLength(7));
+      }));
+
+  test('a copy from before is opened and says when it is from', () => fakeAsync((a) {
+        tap(file('a.md'));
+        a.flushMicrotasks();
+        final at = DateTime(2026, 12, 8, 13, 20).millisecondsSinceEpoch;
+        api.gets.last.got(GotFile('/c/a.md', stale: true, why: 'offline', at: at));
+        a.flushMicrotasks();
+        expect(opened, ['/c/a.md']);
+        expect(o.note.value, '连不上对方，这是 12月8日 13:20 取的');
+        tap(file('a.md'));
+        a.flushMicrotasks();
+        api.gets.last.got(const GotFile('/c/a.md', stale: true, why: 'gone'));
+        a.flushMicrotasks();
+        expect(o.note.value, '文件已经不在了，这是以前取的');
+      }));
+
+  test('runnable', () {
+    const all = 'command tool sh bash zsh fish csh ksh app pkg mpkg dmg jar apk exe msi bat cmd com scr ps1 vbs vbe wsf '
+        'wsh hta lnk url reg cpl pif desktop appimage run deb rpm scpt scptd applescript workflow terminal webloc '
+        'inetloc fileloc action prefpane mobileconfig '
+        'pl iso sparseimage sparsebundle afploc ftploc vncloc jnlp webarchive application appref-ms msix msixbundle appx '
+        'appxbundle appinstaller msp sct wsc scf settingcontent-ms library-ms search-ms diagcab rdp xll pyc osascript ipa '
+        'xpi crx vsix img cdr vhd vhdx';
+    for (final e in all.split(' ')) {
+      for (final os in ['macos', 'linux', 'windows', 'ios', 'android']) {
+        expect(runnable('/w/a.$e', os), isTrue, reason: '$e on $os');
+      }
+      expect(runnable('/w/A.${e.toUpperCase()}', 'macos'), isTrue);
+    }
+    // An editor opens these elsewhere.
+    for (final e in 'js jse py pyw pyz rb php lua msc chm'.split(' ')) {
+      for (final (os, runs) in [('windows', true), ('macos', false), ('linux', false), ('ios', false), ('android', false)]) {
+        expect(runnable('/w/a.$e', os), runs, reason: '$e on $os');
+      }
+    }
+    for (final p in ['/w/a.md', '/w/a', '/w/x.sh/a.md', '/w/x.app/a', '/w/a.sh.txt']) {
+      expect(runnable(p, 'macos'), isFalse, reason: p);
+      expect(runnable(p, 'macos', executable: true), isTrue, reason: p);
+    }
+    // Windows drops these at the end of a name.
+    expect(runnable(r'C:\w\a.exe. ', 'windows'), isTrue);
+  });
+
+  test('what can run is shown in its folder, not opened', () async {
+    for (final name in ['a.command', 'A.EXE', 'a.desktop']) {
+      final f = tap(file(name));
+      await Future<void>.delayed(Duration.zero);
+      api.gets.last.got(GotFile('/c/$name'));
+      await f;
+      expect(shown.last, '/c/$name');
+      expect(o.note.value, '这个文件能运行，没有直接打开');
+    }
+    expect(opened, isEmpty);
+    o.dispose();
+  });
+
+  test('a file of this computer that may be run is not opened either', () async {
+    final dir = Directory.systemTemp.createTempSync('open_file_test');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final p = '${dir.path}/tool-x';
+    File(p).writeAsStringSync('x');
+    o = make();
+    for (final (mode, into) in [('644', () => opened), ('755', () => shown)]) {
+      Process.runSync('chmod', [mode, p]);
+      final f = tap(file('tool-x'));
+      await Future<void>.delayed(Duration.zero);
+      api.gets.last.got(GotFile(p));
+      await f;
+      expect(into(), [p], reason: mode);
+    }
+    o.dispose();
+  }, skip: Platform.isWindows);
+
+  test('no app for it is said', () async {
+    opens = false;
+    final f = tap(file('a.xyz'));
+    await Future<void>.delayed(Duration.zero);
+    api.gets.last.got(const GotFile('/c/a.xyz'));
+    await f;
+    expect(o.note.value, '没有能打开它的应用');
+    o.dispose();
+  });
+
+  test('dispose ends the get', () async {
+    final f = tap(file('a.md'));
+    await Future<void>.delayed(Duration.zero);
+    o.dispose();
+    await f;
+    expect(api.gets.single.stopped, isTrue);
+    expect(opened, isEmpty);
+  });
+
+  group('android', () {
+    const channel = MethodChannel('rapp/android');
+    final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    late List<(String, String)> calls;
+    late bool app, page;
+    late List<Object?> notes;
+
+    setUp(() {
+      caps = PlatformCaps.forOs('android');
+      mobileChannel = AndroidChannel(channel);
+      calls = [];
+      app = page = true;
+      notes = [];
+      m.setMockMethodCallHandler(channel, (c) async {
+        calls.add((c.method, '${(c.arguments as Map)['path']}'));
+        if (c.method == 'openFile' && !app) throw PlatformException(code: 'no_app');
+        if (c.method == 'openHtml') notes.add((c.arguments as Map)['note']);
+        if (c.method == 'openHtml' && !page) throw PlatformException(code: 'failed');
+        return null;
+      });
+      o = make(os: 'android');
+    });
+    tearDown(() {
+      m.setMockMethodCallHandler(channel, null);
+      o.dispose();
+    });
+
+    Future<void> get(String name, {GotFile? got}) async {
+      final f = tap(file(name));
+      await Future<void>.delayed(Duration.zero);
+      api.gets.last.got(got ?? GotFile('/c/$name'));
+      await f;
+    }
+
+    test('opens with an app, and shares when there is none', () async {
+      await get('a.pdf');
+      expect(calls, [('openFile', '/c/a.pdf')]);
+      calls.clear();
+      app = false;
+      await get('a.pdf');
+      expect(calls, [('openFile', '/c/a.pdf'), ('share', '/c/a.pdf')]);
+      expect([...opened, ...viewed], isEmpty);
+      expect(o.note.value, isNull);
+    });
+
+    test('a web page opens in the app, and as any other file when it cannot', () async {
+      for (final name in ['a.html', 'b.HTM']) {
+        calls.clear();
+        await get(name);
+        expect(calls, [('openHtml', '/c/$name')]);
+      }
+      final at = DateTime(2026, 12, 8, 13, 20).millisecondsSinceEpoch;
+      await get('a.html', got: GotFile('/c/a.html', stale: true, why: 'offline', at: at));
+      expect(notes, [null, null, '连不上对方，这是 12月8日 13:20 取的']);
+      o.stop();
+      page = false;
+      calls.clear();
+      await get('a.html');
+      expect(calls, [('openHtml', '/c/a.html'), ('openFile', '/c/a.html')]);
+      app = false;
+      calls.clear();
+      await get('a.html');
+      expect(calls, [('openHtml', '/c/a.html'), ('openFile', '/c/a.html'), ('share', '/c/a.html')]);
+      expect([...opened, ...viewed], isEmpty);
+      expect(o.note.value, isNull);
+    });
+
+    test('Markdown, pictures and text are shown on the app\'s own page', () async {
+      meant = (_) async => const TermFile(addr: 'other', path: '/v/a.md');
+      await get('a.md');
+      final f = viewed.single;
+      expect((f.path, f.source, f.device, f.staleLine), ('/c/a.md', '/v/a.md', '111', null));
+      meant = (_) async => null;
+      await get('a.png');
+      await get('Makefile');
+      expect([for (final f in viewed.skip(1)) f.path], ['/c/a.png', '/c/Makefile']);
+      final at = DateTime(2026, 12, 8, 13, 20).millisecondsSinceEpoch;
+      await get('a.md', got: GotFile('/c/a.md', stale: true, why: 'offline', at: at));
+      expect(viewed.last.staleLine, '连不上对方，这是 12月8日 13:20 取的');
+      expect([...calls, ...opened], isEmpty);
+    });
+
+    test('Markdown of more than 2 MB is the system\'s', () async {
+      final dir = Directory.systemTemp.createTempSync('open_file_test');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/a.md';
+      File(path).writeAsStringSync('x' * (2 * 1024 * 1024 + 1));
+      await get('a.md', got: GotFile(path));
+      expect(calls, [('openFile', path)]);
+      expect(viewed, isEmpty);
+    });
+
+    test('text with a NUL at its start is no text: the system has it', () async {
+      final dir = Directory.systemTemp.createTempSync('open_file_test');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      for (final (name, nul, system) in [('tool', 0, true), ('a.log', 8191, true), ('b.log', 8192, false), ('a.md', 0, false), ('c.log', -1, false)]) {
+        calls.clear();
+        viewed.clear();
+        final path = '${dir.path}/$name';
+        final bytes = List.filled(9000, 0x61);
+        if (nul >= 0) bytes[nul] = 0;
+        File(path).writeAsBytesSync(bytes);
+        await get(name, got: GotFile(path));
+        expect((calls.length, viewed.length), system ? (1, 0) : (0, 1), reason: name);
+      }
+    });
+
+    test('it cannot be shown where it was tapped: the person is told that it is here', () async {
+      await get('a.md');
+      expect(told, isEmpty);
+      viewable = false;
+      final away = <String>[];
+      final f = o.open(FileTarget(file('a.md'), 'a.md'),
+          view: view, away: away.add, confirm: (_, {required there}) async => BigFile.cancel);
+      await Future<void>.delayed(Duration.zero);
+      api.gets.last.got(const GotFile('/c/a.md'));
+      await f;
+      expect((told.join(), away.join()), ('a.md 取到了，再点一次就打开', 'a.md 取到了，再点一次就打开'));
+      expect(o.note.value, isNull);
+    });
+
+    testWidgets('where it was tapped is gone: nothing opens', (t) async {
+      for (final there in [true, false]) {
+        late BuildContext context;
+        await t.pumpWidget(wrap(Builder(builder: (c) {
+          context = c;
+          return const SizedBox();
+        })));
+        openTarget(context, FileTarget(file('a.md'), 'a.md'), o);
+        await t.pump();
+        if (!there) await t.pumpWidget(wrap(const Text('elsewhere')));
+        api.gets.last.got(const GotFile('/c/a.md'));
+        await t.pumpAndSettle();
+        expect(find.byType(ViewerPage), there ? findsOneWidget : findsNothing);
+        expect(told, there ? isEmpty : ['a.md 取到了，再点一次就打开']);
+        await t.pumpWidget(const SizedBox());
+      }
+      expect(calls, isEmpty);
+    });
+
+    test('what can run is shared', () async {
+      await get('a.apk');
+      expect(calls, [('share', '/c/a.apk')]);
+      expect(shown, isEmpty);
+    });
+  });
+}

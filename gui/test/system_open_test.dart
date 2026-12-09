@@ -51,6 +51,48 @@ void main() {
     expect(linux.args, ['/home/张 三/a b.txt']);
   });
 
+  test('revealInFolder shows the file in its folder', () async {
+    final runs = <(String, List<String>)>[];
+    var code = 0;
+    Future<bool> reveal(String path, String os) => revealInFolder(
+          path,
+          os: os,
+          runProcess: (exe, args) async {
+            runs.add((exe, args));
+            return ProcessResult(1, code, '', '');
+          },
+          startProcess: (exe, args, {mode = ProcessStartMode.normal}) async {
+            runs.add((exe, args));
+            throw const ProcessException('explorer.exe', []);
+          },
+        );
+    expect(await reveal('/c/a b/x.command', 'macos'), isTrue);
+    expect(await reveal('/c/a b/x.run', 'linux'), isTrue);
+    expect(await reveal(r'C:\c\a b\x.exe', 'windows'), isFalse);
+    expect(await reveal(r'C:\c\a,b\x, y.exe', 'windows'), isFalse);
+    expect(await reveal(r'C:\c\a,b.exe', 'windows'), isFalse);
+    code = 1;
+    expect(await reveal('/c/x.command', 'macos'), isFalse);
+    expect(await reveal('/c/x.apk', 'android'), isFalse);
+    expect(runs.map((r) => r.$1), [
+      'open',
+      'xdg-open',
+      // The whole command line: a path is in quotes whatever is in it, else a comma ends it.
+      r'explorer.exe /select,"C:\c\a b\x.exe"',
+      r'explorer.exe /select,"C:\c\a,b\x, y.exe"',
+      r'explorer.exe /select,"C:\c\a,b.exe"',
+      'open',
+    ]);
+    expect(runs.map((r) => r.$2), [
+      ['-R', '/c/a b/x.command'],
+      ['/c/a b'],
+      <String>[],
+      <String>[],
+      <String>[],
+      ['-R', '/c/x.command'],
+    ]);
+  });
+
   test('openWithSystem checks exit code on unix and detached start on windows', () async {
     final prev = caps;
     caps = PlatformCaps.forOs('linux');

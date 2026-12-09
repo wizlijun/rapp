@@ -56,6 +56,13 @@ String dataRoot(Map<String, String> env, String os, {String? Function(String pat
   return p ?? defaultDataRoot(env, os);
 }
 
+/// The places on a computer whose files are never sent (session-resources spec §4.4): the same five as `denied` in
+/// rust/service/src/res/check.rs.
+List<String> deniedPlaces(Map<String, String> env, String os, DataDir data) {
+  final home = '${_userDir(env, os)}${os == 'windows' ? '\\' : '/'}';
+  return [data.localDir, for (final d in ['.ssh', '.gnupg', '.aws', '.rapp']) '$home$d'];
+}
+
 /// The data root's sub paths (spec §1), joined with `/` (or `\` when [os] is `'windows'`).
 class DataDir {
   const DataDir(this.root, {this.os});
@@ -67,7 +74,7 @@ class DataDir {
   /// This device's private dir (secrets, state); never synced.
   String get localDir => '$root${_sep}local';
 
-  /// Shared between devices; holds `workspace.json` and `apps.json`.
+  /// Shared between devices; holds `projects.json` and `apps.json`.
   String get sharedDir => '$root${_sep}shared';
 
   /// The user's own state rule packs and patches (`*.json`).
@@ -88,6 +95,9 @@ class DataDir {
   String get filesDir => '$root${_sep}files';
   String get clipboardDir => '$root${_sep}clipboard';
   String get filesClipboardDir => '$root${_sep}files${_sep}clipboard';
+
+  /// The copies of what was added to a text terminal's writing panel (session-resources spec §15).
+  String get pastedDir => '$root${_sep}files${_sep}pasted';
 
   /// `id` in `local/service.json`; null on any problem (R22).
   String? deviceId() {

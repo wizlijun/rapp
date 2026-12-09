@@ -10,6 +10,7 @@ import 'labels.dart';
 import 'load_model.dart';
 import 'log_view.dart';
 import 'state/service_switch.dart';
+import 'term/files_api.dart';
 import 'term/term_id.dart';
 import 'terminal_apps.dart';
 
@@ -69,6 +70,11 @@ class HubException implements Exception {
   final String message;
   @override
   String toString() => message;
+}
+
+/// The hub went before it answered.
+class HubGone extends HubException {
+  HubGone(super.message);
 }
 
 /// A restore that stopped part way: [ids] opened before [message] stopped it.
@@ -172,10 +178,27 @@ class AppList {
   final Map<String, dynamic>? permissions;
 }
 
+/// The terminal whose program opened another with `rapp term open`: its device's id, its whole id there, and its name.
+class TermBy {
+  const TermBy(this.dev, this.term, this.name);
+  final String dev, term, name;
+
+  /// Its card's key, as a session's.
+  String get key => '$dev/$term';
+
+  /// A row's `by`; null unless all three are there.
+  static TermBy? parse(Object? v) {
+    if (v is! Map) return null;
+    final dev = v['dev'], term = v['term'], name = v['name'];
+    if (dev is! String || dev.isEmpty || term is! String || term.isEmpty || name is! String || name.isEmpty) return null;
+    return TermBy(dev, term, name);
+  }
+}
+
 /// One terminal session of a device (`terms` event, spec §6). [host] is null on the device itself.
 class TermRow {
   const TermRow(this.id, this.name, this.command, this.host, this.panes, this.attached, this.activity, this.dead,
-      this.unread, {this.ps, this.title, this.fg, this.shell, this.reply = false});
+      this.unread, {this.ps, this.title, this.fg, this.shell, this.reply = false, this.by, this.files = 0, this.hostAgent = false});
   final String id, name, command;
   final String? host;
   final int panes, attached;
@@ -200,20 +223,92 @@ class TermRow {
   /// Whether the device can answer this session without a view (`reply_term`); false from an old device.
   final bool reply;
 
-  /// What to show for the session: the program's title, else its name.
-  String get shown => title ?? name;
+  /// The terminal that opened it with a command, under the name it had then; null when a person did.
+  final TermBy? by;
+
+  /// How many files the session handed over (`rapp res add`); 0 when none, or from a device that does not tell.
+  final int files;
+
+  /// Whether it is the device's Host Agent terminal (its Host component looks after it); false from an old device.
+  final bool hostAgent;
+
+  /// What to show for the session: the program's title (without a spinner in front), else its name.
+  String get shown {
+    final t = title == null ? null : stripTitleSpinner(title!);
+    return t == null || t.isEmpty ? name : t;
+  }
+}
+
+/// [title] without the spinner or status mark a program puts in front of it (Claude Code's `✳`, `✶`, braille
+/// dots): they change many times a second and say nothing a reader needs.
+String stripTitleSpinner(String title) {
+  var i = 0;
+  final runes = title.runes.toList();
+  bool mark(int r) =>
+      (r >= 0x2800 && r <= 0x28FF) || // braille spinners
+      (r >= 0x2722 && r <= 0x273D) || // ✢ ✳ ✶ ✻ ✽ and their kin
+      r == 0x00B7 || r == 0x2022 || r == 0x23FA || r == 0x25CF || r == 0x25CB || // · • ⏺ ● ○
+      (r >= 0x25D0 && r <= 0x25D3) || // ◐ ◑ ◒ ◓
+      r == 0x20 || r == 0x3000;
+  while (i < runes.length && mark(runes[i])) {
+    i++;
+  }
+  return String.fromCharCodes(runes.sublist(i)).trim();
 }
 
 /// What a program in a terminal session says it is doing (spec §5.5).
 class TermPs {
-  const TermPs(this.state, {this.kind, this.app, this.msg, this.progress, this.since = 0, this.stopped = 0, this.seq = 0});
+  const TermPs(this.state,
+      {this.kind, this.app, this.msg, this.progress, this.since = 0, this.stopped = 0, this.seq = 0, this.asked, this.ask});
   final String state;
   final String? kind, app, msg;
 
   /// 0-100, else null.
   final int? progress;
   final int since, stopped, seq;
+
+  /// The [seq] the question began with, when only what is shown of it changed since; else null.
+  final int? asked;
+
+  /// What tells one question from the next. A reply still goes with [seq].
+  int get question => asked ?? seq;
+
+  /// What the device read off the program's screen; null when the program says it in [msg], or it could not be read.
+  final TermAsk? ask;
 }
+
+/// What OpenCode asks ([kind] `command`, `edit` or `question`), in the rows its box has it in; or a `scope`: what
+/// 「总是允许」 would allow from now on, a pattern a row.
+class TermAsk {
+  const TermAsk(this.kind, this.text, {this.options = const [], this.whole = false, this.buttons = const [], this.of});
+  final String kind, text;
+
+  /// Of a `scope`: the command it is about, when that was read.
+  final String? of;
+  final List<String> options;
+
+  /// The buttons of a request, in the words and the order of its box; empty from an older device.
+  final List<String> buttons;
+
+  /// Whether [text] is sure to be all of it.
+  final bool whole;
+
+  static TermAsk? parse(Object? v) {
+    if (v is! Map) return null;
+    final kind = _str(v['kind']), text = _str(v['text']) ?? '';
+    // A scope may have lost every pattern: there is still the way back from it.
+    if (kind == null || (text.trim().isEmpty && kind != 'scope')) return null;
+    List<String> list(Object? l) => l is List ? [...l.whereType<String>()] : const [];
+    return TermAsk(kind, text, options: list(v['options']), whole: v['whole'] == true, buttons: list(v['buttons']), of: _str(v['of']));
+  }
+
+  /// What is asked, in one row, for where a program's message goes; null when that was not read.
+  String? get line => (kind == 'scope' ? of : text)?.trim().replaceAll(RegExp(r'\s+'), ' ');
+}
+
+/// A program's message, without the fixed words OpenCode reports for every question.
+String? saidMsg(String? app, String? msg) =>
+    app == 'opencode' && (msg == 'Permission needs input' || msg == 'Input needs response') ? null : msg;
 
 const _psStates = {'idle', 'working', 'done', 'error', 'blocked'};
 
@@ -223,28 +318,34 @@ TermPs? termPs(Object? v) {
   final state = v['state'];
   if (state is! String || !_psStates.contains(state)) return null;
   final p = v['progress'];
+  final ask = TermAsk.parse(v['ask']);
   return TermPs(state,
       kind: _str(v['kind']),
       app: _str(v['app']),
-      msg: _str(v['msg']),
+      msg: ask?.line ?? saidMsg(_str(v['app']), _str(v['msg'])),
+      ask: ask,
       progress: p is int && p >= 0 && p <= 100 ? p : null,
       since: _int(v['since']),
       stopped: _int(v['stopped']),
-      seq: _int(v['seq']));
+      seq: _int(v['seq']),
+      asked: v['asked'] is int ? v['asked'] as int : null);
 }
 
 /// The place sessions are listed from: the device itself (`host` null). An old device may also list SSH hosts; those
 /// rows are dropped.
 class TermHost {
-  const TermHost(this.host, {this.launchers = const [], this.shells, this.saved = const []});
+  const TermHost(this.host, {this.launchers = const [], this.ordered, this.shells, this.saved = const []});
   final String? host;
 
   /// The local host row only: text terminals saved from an earlier run that are not alive now, in the order the
   /// device sent them. An old device sends none. No directory or command ever comes with them.
   final List<TermSaved> saved;
 
-  /// The local host row only: the terminal apps the device can open a text terminal in.
+  /// The local host row only: the terminal apps the device can open a text terminal in, the one to use first.
   final List<String> launchers;
+
+  /// Whether a person put [launchers] in order on the device ([HubClient.setTermApps]); null: too old to keep one.
+  final bool? ordered;
 
   /// The shells the device can open, the default marked; null when the row has no `shells` (an old device).
   final List<TermShell>? shells;
@@ -275,6 +376,15 @@ class TermList {
   final bool off;
   final List<TermRow> terms;
   final List<TermHost> hosts;
+
+  /// The device's own row.
+  TermHost? get own => hosts.where((h) => h.host == null).firstOrNull;
+
+  /// This list once its device keeps its terminal apps as [apps].
+  TermList withApps(List<String> apps) => TermList(id, path: path, error: error, off: off, terms: terms, hosts: [
+        for (final h in hosts)
+          h.host == null ? TermHost(null, launchers: apps, ordered: true, shells: h.shells, saved: h.saved) : h,
+      ]);
 }
 
 int _int(Object? v) => v is num ? v.toInt() : 0;
@@ -295,13 +405,14 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
             _int(r['attached']), _int(r['activity']), r['dead'] == true, r['unread'] == true,
             ps: termPs(r['ps']), title: switch (r['title']) { String s when s.isNotEmpty => s, _ => null },
             fg: switch (r['fg']) { String s when s.isNotEmpty => s, _ => null }, shell: switch (r['shell']) { bool b => b, _ => null },
-            reply: r['reply'] == true),
+            reply: r['reply'] == true, by: TermBy.parse(r['by']), files: _int(r['files']), hostAgent: r['host_agent'] == true),
     ],
     hosts: [
       for (final h in (m['hosts'] as List? ?? const []).whereType<Map>())
         if (h['host'] == null)
           TermHost(null,
               launchers: [for (final l in (h['launchers'] as List? ?? const [])) if (l is String) l],
+              ordered: h['ordered'] is bool ? h['ordered'] as bool : null,
               shells: h['shells'] is List
                   ? [
                       for (final x in (h['shells'] as List).whereType<Map>())
@@ -520,8 +631,9 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// Pauses or resumes the hub's presence probe (iOS in the background); no reply.
   void pausePresence(bool paused) => _send({'cmd': 'presence', 'paused': paused});
 
-  Future<AppList> apps(String id) async {
-    final m = await _request({'cmd': 'apps', 'id': id}, 'apps');
+  /// [fresh]: over a new connection to [id], not the one there is, with all that is watched there asked for again.
+  Future<AppList> apps(String id, {bool fresh = false}) async {
+    final m = await _request({'cmd': 'apps', 'id': id, if (fresh) 'fresh': true}, 'apps');
     final list = (m['apps'] as List? ?? const [])
         .whereType<Map>()
         .map((a) => HubApp('${a['app']}', guiAppName('${a['app']}', '${a['name'] ?? a['app']}'), displays: [
@@ -657,11 +769,14 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// Opens a text terminal window on device [id] running [shell] (the device's default when null, and an old device
   /// is sent none) in terminal app [app]; answers the new term id. [from]: the terminal it is opened beside (its
   /// directory and shell, its window); an old device ignores it. [labelFrom]: a terminal that is gone, whose label
-  /// the new one takes over.
-  Future<String> openTerm(String id, {String? shell, required String app, String? from, String? labelFrom}) async {
+  /// the new one takes over. [onInstead] is told [app] when the terminal came up in Terminal, as macOS there refuses
+  /// rApp control of [app].
+  Future<String> openTerm(String id,
+      {String? shell, required String app, String? from, String? labelFrom, void Function(String app)? onInstead}) async {
     final m = await _request(
         {'cmd': 'open_term', 'id': id, 'shell': ?shell, 'app': app, 'from': ?from, 'label_from': ?labelFrom},
         'term_created');
+    if (m['instead_of'] case final String refused) onInstead?.call(refused);
     return '${m['term']}';
   }
 
@@ -761,6 +876,19 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// its words. Refreshes the device's list afterwards so the new name shows.
   Future<void> renameTerm(String id, String term, String name) async {
     await _request({'cmd': 'rename_term', 'id': id, 'term': term, 'name': name}, 'term_renamed');
+    try {
+      await terms(id);
+    } catch (_) {}
+  }
+
+  /// Keeps the terminal apps of device [id] in the order [apps]: every new text terminal there opens in the first. The
+  /// device's refusal is thrown with its words. Refreshes the device's list afterwards.
+  Future<void> setTermApps(String id, List<String> apps) async {
+    await _request({'cmd': 'set_term_apps', 'id': id, 'apps': apps}, 'term_apps_set');
+    if (termLists[id] case final l?) {
+      termLists[id] = l.withApps(apps);
+      notifyListeners();
+    }
     try {
       await terms(id);
     } catch (_) {}
@@ -881,6 +1009,10 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     return p.completer.future;
   }
 
+  /// Who is told how far each put is, by its tag.
+  final _puts = <String, void Function(int sent, int size)>{};
+  int _nextPut = 1;
+
   void _send(Map<String, dynamic> cmd) {
     if (!alive) return;
     try {
@@ -899,6 +1031,11 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     final m = decodeLine(line);
     if (m == null) return;
     final event = m['event'];
+    if (event == 'res_put_progress') {
+      // Several times a second, and only for the one who puts it: no listener is told.
+      if (m case {'tag': final String tag, 'sent': final int sent, 'size': final int size}) _puts[tag]?.call(sent, size);
+      return;
+    }
     switch (event) {
       case 'hosts':
         hostsKnown = true;
@@ -1047,7 +1184,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
 
   void _forget(String why) {
     for (final p in _pending.values) {
-      p.completer.completeError(HubException(why));
+      p.completer.completeError(HubGone(why));
     }
     _pending.clear();
     _sessions.clear();
@@ -1060,4 +1197,93 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     aiUsageGone.addAll(aiUsage.keys);
     net = null;
   }
+}
+
+/// The files of sessions on a phone or tablet, which has no service: the hub asks the other device itself.
+class HubFiles implements FilesApi {
+  HubFiles(this.hub);
+  final HubClient hub;
+
+  @override
+  Future<FileList?> list(String device, String term) async {
+    final m = await hub._request({'cmd': 'res_ls', 'id': device, 'term': term}, 'res_ls');
+    return m['unsupported'] == true ? null : FileList.from(m);
+  }
+
+  @override
+  FileGet get(String device, String addr, {int? askOver, bool refs = false}) => _HubGet(hub, device, addr, askOver, refs);
+
+  @override
+  Future<({String app, String name})> openThere(String device, String addr) async {
+    try {
+      return openedIn(await hub._request({'cmd': 'res_open', 'id': device, 'addr': addr}, 'res_open'));
+    } on HubException catch (e) {
+      throw FileError(e.message);
+    }
+  }
+
+  @override
+  FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false}) =>
+      _HubPut(hub, {'cmd': 'res_put', 'id': device, 'term': term, 'file': file, if (again) 'again': true}, onProgress);
+}
+
+class _HubPut implements FilePut {
+  _HubPut(this._hub, Map<String, dynamic> cmd, void Function(int, int)? onProgress) : _tag = 'put-${_hub._nextPut++}' {
+    done = _run(cmd, onProgress);
+  }
+
+  final HubClient _hub;
+  final String _tag;
+
+  @override
+  late final Future<String> done;
+
+  Future<String> _run(Map<String, dynamic> cmd, void Function(int, int)? onProgress) async {
+    (int, int)? far;
+    _hub._puts[_tag] = (sent, size) {
+      far = (sent, size);
+      onProgress?.call(sent, size);
+    };
+    try {
+      final m = await _hub._request({...cmd, 'tag': _tag}, 'res_put');
+      if (m['path'] case final String path) return path;
+      throw const FileError('bad reply');
+    } on HubGone {
+      throw FileError(unanswered(far));
+    } on HubException catch (e) {
+      throw FileError(e.message);
+    } finally {
+      _hub._puts.remove(_tag);
+    }
+  }
+
+  @override
+  void stop() {
+    if (_hub._puts.containsKey(_tag)) _hub._send({'cmd': 'res_stop', 'tag': _tag});
+  }
+}
+
+class _HubGet implements FileGet {
+  _HubGet(this._hub, String device, this._addr, int? askOver, bool refs) {
+    done = _run(device, askOver, refs);
+  }
+
+  final HubClient _hub;
+  final String _addr;
+
+  @override
+  late final Future<GotFile> done;
+
+  Future<GotFile> _run(String device, int? askOver, bool refs) async {
+    try {
+      final m = await _hub._request({'cmd': 'res_get', 'id': device, 'addr': _addr, 'ask_over': ?askOver, if (refs) 'refs': true}, 'res_get');
+      if (m['big'] == true) throw FileTooBig(m['size'] as int);
+      return GotFile.fromJson(m);
+    } on HubException catch (e) {
+      throw FileError(e.message);
+    }
+  }
+
+  @override
+  void stop() => _hub._send({'cmd': 'res_stop', 'addr': _addr});
 }

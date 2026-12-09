@@ -1,0 +1,370 @@
+//! Files that terminal sessions of other devices hand over (session-resources spec), for an app with no service (iOS,
+//! Android): `{"cmd":"res_ls","id","term"}` lists those of a session,
+//! `{"cmd":"res_get","id","addr","ask_over"?,"refs"?}` gets one, and `{"cmd":"res_stop","addr"}` breaks that off.
+//! `{"cmd":"res_open","id","addr"}` opens one on its device. `{"cmd":"res_put","id","term","file","tag","again"?}`
+//! sends one into a session, with `{"event":"res_put_progress","tag","sent","size"}` at most 4 times a second, and
+//! `{"cmd":"res_stop","tag"}` breaks that off. Where a file goes, how it gets there and the trace are the service's
+//! (`rapp_conn::res`), and so are the words of the errors.
+
+use crate::hosts::Host;
+use crate::link::Refused;
+use crate::Hub;
+use anyhow::{bail, Context, Result};
+use rapp_conn::res::fetch::{fetch, fetch_refs, made_anew, opened_anew, unasked, Giver, Want, BIG};
+use rapp_conn::res::send::{self, Source, Taker};
+use rapp_conn::res::{log, store, BROKEN};
+use rapp_conn::Pipe;
+use rapp_net::line::err;
+use rapp_net::log::Lvl;
+use rapp_net::msg::Op;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::watch;
+
+/// What one `res_get` or `res_put` is stopped by: true once it is to end.
+pub(crate) type Stop = Arc<watch::Sender<bool>>;
+
+/// One transfer: a get is told from others by its `addr`, a put by its `tag`.
+struct Run {
+    /// `addr` or `tag`.
+    by: &'static str,
+    which: String,
+    stop: Weak<watch::Sender<bool>>,
+}
+
+/// The transfers that run.
+#[derive(Default)]
+pub(crate) struct Runs(Mutex<Vec<Run>>);
+
+impl Runs {
+    /// For a `res_get` or `res_put` line, what it is stopped by; None for any other line. Called as the line is read: the
+    /// commands run side by side, and a `res_stop` behind it must find it.
+    pub(crate) fn read(&self, line: &str) -> Option<Stop> {
+        let v: Value = serde_json::from_str(line).ok()?;
+        let by = match v["cmd"].as_str()? {
+            "res_get" => "addr",
+            "res_put" => "tag",
+            _ => return None,
+        };
+        let stop = Stop::new(watch::Sender::new(false));
+        let mut runs = self.0.lock().unwrap();
+        runs.retain(|r| r.stop.strong_count() > 0);
+        runs.push(Run { by, which: v[by].as_str().unwrap_or_default().to_string(), stop: Arc::downgrade(&stop) });
+        Some(stop)
+    }
+
+    fn stop(&self, by: &str, which: &str) {
+        for s in self.0.lock().unwrap().iter().filter(|r| r.by == by && r.which == which).filter_map(|r| r.stop.upgrade()) {
+            s.send_replace(true);
+        }
+    }
+}
+
+/// Another device, until the transfer is stopped or the app is in the background.
+struct Other<'a> {
+    hub: &'a Hub,
+    host: Host,
+    stop: Stop,
+}
+
+impl Other<'_> {
+    /// In the background it cannot be asked (`Hub::request`), so then it is offline.
+    async fn ask(&self, op: &Op) -> Result<(Pipe, Value), String> {
+        let mut stop = self.stop.subscribe();
+        tokio::select! {
+            r = self.hub.request(&self.host, op) => r.map(|(s, head, _)| (s, head)).map_err(|e| why(&e)),
+            _ = stop.wait_for(|on| *on) => Err(BROKEN.into()),
+        }
+    }
+
+    async fn unwanted(&self) {
+        let (mut stop, mut hushed) = (self.stop.subscribe(), self.hub.hushed.subscribe());
+        tokio::select! {
+            _ = stop.wait_for(|on| *on) => {}
+            _ = hushed.wait_for(|on| *on) => {}
+        }
+    }
+}
+
+impl Giver for Other<'_> {
+    async fn ask(&self, op: &Op) -> Result<(Pipe, Value), String> {
+        self.ask(op).await
+    }
+
+    /// Nothing here waits for a transfer to end.
+    fn moves(&self) {}
+
+    async fn unwanted(&self) {
+        self.unwanted().await
+    }
+}
+
+/// Another device that is sent a file of `size` bytes; `far` has how much of it is there, and that.
+struct To<'a> {
+    other: Other<'a>,
+    size: u64,
+    far: watch::Sender<(u64, u64)>,
+}
+
+impl Taker for To<'_> {
+    async fn ask(&self, op: &Op) -> Result<(Pipe, Value), String> {
+        self.other.ask(op).await
+    }
+
+    fn moves(&self, sent: u64) {
+        self.far.send_replace((sent, self.size));
+    }
+
+    async fn unwanted(&self) {
+        self.other.unwanted().await
+    }
+}
+
+/// The device's refusal, or why it could not be asked (`unasked`). To a host forced onto the relay, the relay's answer
+/// comes behind `relay unreachable: `.
+fn why(e: &anyhow::Error) -> String {
+    if let Some(r) = e.downcast_ref::<Refused>() {
+        return r.error.clone();
+    }
+    for c in e.chain().map(|c| c.to_string()) {
+        let said = unasked(c.trim_start_matches("relay unreachable: "));
+        if said != "offline" {
+            return said.into();
+        }
+    }
+    "offline".into()
+}
+
+/// The data root whose private directory `home` is.
+fn data_root(home: &Path) -> Option<PathBuf> {
+    home.parent().filter(|root| rapp_net::config::local(root) == home).map(PathBuf::from)
+}
+
+pub(crate) async fn list(hub: &Hub, v: &Value) -> Result<Value> {
+    let id = v["id"].as_str().context("missing id")?;
+    let term = v["term"].as_str().context("missing term")?;
+    let reply = match hub.request(&hub.host(id)?, &Op::ResList { term: term.into() }).await {
+        Ok((_, r, _)) => made_anew(&r, id, term),
+        Err(e) => err(&why(&e)),
+    };
+    match reply["error"].as_str() {
+        None => {
+            let mut ev = json!({"event":"res_ls","id":id,"term":term,"items":reply["items"]});
+            if let Some(looked) = reply.get("looked") {
+                ev["looked"] = looked.clone();
+            }
+            if let Some(opens) = reply.get("opens") {
+                ev["opens"] = opens.clone();
+            }
+            Ok(ev)
+        }
+        Some("unknown op") => Ok(json!({"event":"res_ls","id":id,"term":term,"unsupported":true})),
+        Some(e) => bail!("{e}"),
+    }
+}
+
+/// The session and the path of the `addr` in `v`, which is one of device `id`.
+fn place(v: &Value, id: &str) -> Result<(String, String)> {
+    let addr = v["addr"].as_str().and_then(rapp_net::res_addr::parse).filter(|(d, ..)| d == id && rapp_net::crypto::is_valid_id(d));
+    addr.map(|(_, term, path)| (term, path)).context("bad address")
+}
+
+/// The file of `addr`, opened on its device for a person here: `{"event":"res_open","id","app","name"}` with the app there.
+/// None of it comes here, and the trace is that device's.
+pub(crate) async fn open(hub: &Hub, v: &Value) -> Result<Value> {
+    let id = v["id"].as_str().context("missing id")?;
+    let (term, path) = place(v, id)?;
+    let reply = match hub.request(&hub.host(id)?, &Op::ResOpen { term, path }).await {
+        Ok((_, r, _)) => opened_anew(&r),
+        Err(e) => err(&why(&e)),
+    };
+    match reply["error"].as_str() {
+        None => Ok(json!({"event":"res_open","id":id,"app":reply["app"],"name":reply["name"]})),
+        Some(e) => bail!("{e}"),
+    }
+}
+
+/// Only the app sends this, for a person's tap: so it always asks as one (`ui`). One line in the trace; none when more than
+/// `ask_over` bytes must come: then nothing does, and the answer is `{"event":"res_get","id","big":true,"size"}`.
+/// `refs`: what a document refers to comes too, as far as it does (`fetch_refs`), before the answer, which is about the
+/// document alone.
+pub(crate) async fn get(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
+    let id = v["id"].as_str().context("missing id")?;
+    let (term, path) = place(v, id)?;
+    let host = hub.host(id)?;
+    let home = hub.at_home().0;
+    let data = data_root(&home).context("no data here")?;
+    let (ts, mut moved) = (now_ms(), 0);
+    let other = Other { hub, host, stop };
+    let mut copy = None;
+    let r = match store::local_path(&data, id, &path) {
+        Ok(dest) => {
+            let r = fetch(&data, &dest, &other, &Want { term: &term, path: &path, ui: true, ask_over: v["ask_over"].as_u64() }, &mut moved).await;
+            copy = (r["ok"] == true && r["stale"] != true).then_some(dest);
+            r
+        }
+        Err("bad address") => bail!("bad address"),
+        Err(e) => err(e),
+    };
+    if r["error"] == BIG {
+        return Ok(json!({"event":"res_get","id":id,"big":true,"size":r["size"]}));
+    }
+    note(hub, home.clone(), data.clone(), log::got(ts, Some(id), (&term, &path), true, moved, &r)).await;
+    if let Some(e) = r["error"].as_str() {
+        bail!("{e}");
+    }
+    if let Some(copy) = copy.filter(|_| v["refs"] == true) {
+        for line in fetch_refs(&data, id, &other, &term, &path, &copy).await {
+            note(hub, home.clone(), data.clone(), line).await;
+        }
+    }
+    let mut ev = json!({"event":"res_get","id":id});
+    for k in ["path", "bytes", "fresh", "stale", "why", "at"] {
+        if let Some(x) = r.get(k) {
+            ev[k] = x.clone();
+        }
+    }
+    Ok(ev)
+}
+
+/// Sends a file the app has picked or made, for a person (`ui`), with one line in the trace:
+/// `{"event":"res_put","id","tag","path","addr"}` with its path there. `again`: not the first one of it, and none
+/// before succeeded, however it ended: it may be there. Only where there is no service: on a computer every file that leaves passes that one's check.
+pub(crate) async fn put(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
+    hub.check_owns_access()?;
+    let s = |k: &str| v[k].as_str().with_context(|| format!("missing {k}"));
+    let (id, term, file, tag) = (s("id")?, s("term")?, s("file")?, s("tag")?);
+    let host = hub.host(id)?;
+    let home = hub.at_home().0;
+    let data = data_root(&home).context("no data here")?;
+    let (ts, mut moved) = (now_ms(), 0);
+    let (asked, private) = (PathBuf::from(file), home.clone());
+    let opened = tokio::task::spawn_blocking(move || source(&asked, &private)).await.unwrap_or(Err("failed"));
+    let (path, r) = match opened {
+        Err(e) => (file.to_string(), err(e)),
+        Ok((path, src)) => {
+            let (far, at) = watch::channel((0, src.size));
+            let to = To { other: Other { hub, host, stop }, size: src.size, far };
+            // Not the answer to the request, so without its `req`.
+            let tell = |sent, size| async move { hub.emit(json!({"event":"res_put_progress","tag":tag,"sent":sent,"size":size}), &None).await };
+            let sent = send::telling(send::put(&to, id, term, src, v["again"] == true, &mut moved), at, tell).await;
+            (path.to_string_lossy().into_owned(), sent.unwrap_or_else(|e| err(&e)))
+        }
+    };
+    note(hub, home, data, log::sent(ts, id, (term, &path), true, moved, &r)).await;
+    if let Some(e) = r["error"].as_str() {
+        bail!("{e}");
+    }
+    Ok(json!({"event":"res_put","id":id,"tag":tag,"path":r["path"],"addr":r["addr"]}))
+}
+
+/// The regular file at `path`, links followed, and open, or why not in the words of the service. The app has it from its own
+/// container, so of the places the service denies only this device's private directory (`home`) is one here.
+fn source(path: &Path, home: &Path) -> Result<(PathBuf, Source), &'static str> {
+    if !path.is_absolute() {
+        return Err("no file");
+    }
+    let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let path = std::fs::canonicalize(path).map_err(|_| "no file")?;
+    if std::fs::canonicalize(home).map_or(true, |h| path.starts_with(h)) {
+        return Err("denied");
+    }
+    // Before it is opened: a pipe would be waited for.
+    if !std::fs::metadata(&path).map_err(|_| "no file")?.is_file() {
+        return Err("not a file");
+    }
+    let opened = std::fs::File::open(&path).and_then(|f| f.metadata().map(|m| (f, m)));
+    let (file, m) = opened.map_err(|_| "cannot read")?;
+    // Something else may have taken its place since.
+    if !m.is_file() {
+        return Err("not a file");
+    }
+    Ok((path, Source { file, size: m.len(), mtime: store::mtime_ms(&m), name }))
+}
+
+/// Milliseconds since the Unix epoch.
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Ends the puts of `tag`, or the gets of `addr`.
+pub(crate) fn stop(hub: &Hub, v: &Value) -> Result<Value> {
+    match v["tag"].as_str() {
+        Some(tag) => hub.runs.stop("tag", tag),
+        None => hub.runs.stop("addr", v["addr"].as_str().context("missing addr")?),
+    }
+    Ok(json!({"event":"res_stop"}))
+}
+
+/// Writes `line` to this device's trace; without an id yet it has none. A failure is one warning without the path and
+/// never fails the transfer.
+async fn note(hub: &Hub, home: PathBuf, data: PathBuf, line: Value) {
+    let work = move || match rapp_conn::settings::own_id(&home) {
+        me if me.is_empty() => Ok(()),
+        me => log::write(&data, &me, &line),
+    };
+    if let Ok(Err(e)) = tokio::task::spawn_blocking(work).await {
+        hub.log.event(Lvl::Warn, "res_log_failed", json!({"err": e.kind().to_string()}));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyhow::anyhow;
+
+    #[test]
+    fn errors_are_in_the_words_of_the_service() {
+        let refused = |e: &str| crate::link::accepted(err(e)).unwrap_err();
+        for e in ["gone", "no session", "terminal sessions are off", "unknown op"] {
+            assert_eq!(why(&refused(e)), e);
+        }
+        for e in ["offline: no LAN address answered", "no address: add the host again as id@ip", "relay unreachable: 10.0.0.2:1: timed out", "no reply", "unknown id"] {
+            assert_eq!(why(&anyhow!(e.to_string())), "offline", "{e}");
+        }
+        assert_eq!(why(&crate::pause::Background.into()), "offline");
+        // Only a person can do something about these.
+        assert_eq!(why(&anyhow!("password required")), "password required");
+        assert_eq!(why(&anyhow!("bad key").context("enroll")), "bad key");
+        assert_eq!(why(&anyhow!("relay unreachable: relay identity mismatch")), "relay identity mismatch");
+    }
+
+    #[test]
+    fn the_data_root_is_above_its_private_directory() {
+        assert_eq!(data_root(Path::new("/d/rapp/local")), Some("/d/rapp".into()));
+        assert_eq!(data_root(Path::new("/d/rapp/local/")), Some("/d/rapp".into()));
+        for other in ["/d/rapp", "/", ""] {
+            assert_eq!(data_root(Path::new(other)), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_stop_is_for_the_gets_of_its_address() {
+        let gets = Runs::default();
+        let read = |addr: &str| gets.read(&json!({"cmd":"res_get","addr":addr}).to_string()).unwrap();
+        let (a, b, again) = (read("a"), read("b"), read("a"));
+        assert!(gets.read(r#"{"cmd":"res_stop","addr":"a"}"#).is_none() && gets.read("{").is_none());
+        gets.stop("addr", "a");
+        assert_eq!([&a, &b, &again].map(|s| *s.borrow()), [true, false, true]);
+        // One that ended is forgotten, and the next is another.
+        drop((a, again));
+        assert!(!*read("a").borrow());
+        assert_eq!(gets.0.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_stop_by_tag_is_for_the_puts() {
+        let runs = Runs::default();
+        let read = |v: Value| runs.read(&v.to_string()).unwrap();
+        let (get, put, other) = (read(json!({"cmd":"res_get","addr":"a"})), read(json!({"cmd":"res_put","tag":"a"})), read(json!({"cmd":"res_put","tag":"b"})));
+        let on = || [&get, &put, &other].map(|s| *s.borrow());
+        runs.stop("tag", "a");
+        assert_eq!(on(), [false, true, false]);
+        runs.stop("addr", "b");
+        assert_eq!(on(), [false, true, false]);
+        runs.stop("addr", "a");
+        assert_eq!(on(), [true, true, false]);
+    }
+}

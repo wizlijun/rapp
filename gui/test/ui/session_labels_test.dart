@@ -15,7 +15,7 @@ import 'package:rapp/ui/overview.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/session_model.dart';
 import 'package:rapp/ui/sessions_tab.dart';
-import 'package:rapp/ui/term_status.dart' show programWord;
+import 'package:rapp/ui/card_lines.dart' show programPart;
 
 import '../fakes.dart';
 import 'helpers.dart';
@@ -166,7 +166,7 @@ void main() {
     ];
     expect(order, orderedEquals([...order]..sort()));
     expect(inside('block-m1/b', find.text('查资料')), findsOneWidget);
-    expect(inside('block-m1/b', find.text('没有打开')), findsOneWidget);
+    expect(inside('block-m1/b', find.textContaining('没有打开')), findsOneWidget);
     expect(inside('block-m1/b', find.text('打开')), findsOneWidget);
     expect(s.entries.map((e) => e.app), ['a', 'c']);
 
@@ -215,7 +215,8 @@ void main() {
     await showOverview(tester);
     const key = 'block-m1/term:pty:old';
     expect(inside(key, find.text('后端')), findsOneWidget);
-    expect(inside(key, find.text('CLI · 已停止')), findsOneWidget);
+    expect(inside(key, find.textContaining('已停止')), findsOneWidget);
+    expect(inside(key, find.byKey(const Key('card-kind-cli'))), findsOneWidget);
     expect(inside(key, find.text('启动')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key(key)));
@@ -232,6 +233,10 @@ void main() {
     await showOverview(tester);
     await rightClick(tester, 'block-m1/a');
     expect(find.byKey(const Key('label-edit')), findsNothing);
+    // With no menu, a right-click shows the card's detail: nothing to change in it.
+    expect(find.byKey(const Key('card-detail')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('card-detail-close')));
+    await tester.pumpAndSettle();
 
     await table(1, {});
     await tester.pump();
@@ -269,6 +274,29 @@ void main() {
     await table(3, {});
     await tester.pump();
     expect(inside('block-m1/a', find.text('写作')), findsNothing);
+  });
+
+  testWidgets('a long-press shows the card in full, the label rows under it; 改标题和备注… opens the dialog', (
+    tester,
+  ) async {
+    await boot(tester, apps: ['a']);
+    await table(1, {
+      'a': {'title': '写作', 'note': '长期写那本书'},
+    });
+    await showOverview(tester);
+    await tester.longPress(find.byKey(const Key('block-m1/a')));
+    await tester.pumpAndSettle();
+    final detail = find.byKey(const Key('card-detail'));
+    expect(detail, findsOneWidget);
+    expect(find.descendant(of: detail, matching: find.text('写作')), findsOneWidget);
+    expect(find.descendant(of: detail, matching: find.text('长期写那本书')), findsOneWidget);
+    expect(find.descendant(of: detail, matching: find.text('备注')), findsOneWidget);
+    expect(find.descendant(of: detail, matching: find.text('设备')), findsOneWidget);
+    expect(find.byKey(const Key('label-reset')), findsOneWidget, reason: 'the label menu rows are under the detail');
+    await tester.tap(find.byKey(const Key('label-edit')));
+    await tester.pumpAndSettle();
+    expect(detail, findsNothing);
+    expect(find.textContaining('留空用默认'), findsOneWidget);
   });
 
   testWidgets('a reset takes a labelled session that is not open off the list; a device without labels has no menu', (
@@ -452,12 +480,13 @@ void main() {
       expect(tester.widget<OsMark>(find.byKey(const Key('os-mark-local'))).os, DeviceOs.omarchy);
       expect(tester.widget<OsMark>(find.byKey(const Key('os-mark-m1'))).os, DeviceOs.omarchy);
       expect(inside('block-m1/term:pty:live', find.text('Linux 主仓')), findsOneWidget);
-      expect(inside('block-m1/term:pty:live', find.text('claude · 等确认 · approve cargo test')), findsOneWidget);
+      expect(inside('block-m1/term:pty:live', find.textContaining('claude · 等确认')), findsOneWidget);
+      expect(inside('block-m1/term:pty:live', find.byTooltip('approve cargo test')), findsOneWidget);
       expect(inside('block-m1/term:pty:live', find.text('对齐 0.15.44')), findsOneWidget);
 
       const goneKey = 'block-m1/term:pty:gone';
       expect(inside(goneKey, find.text('巡检脚本')), findsOneWidget);
-      expect(inside(goneKey, find.text('CLI · 已停止')), findsOneWidget);
+      expect(inside(goneKey, find.textContaining('已停止')), findsOneWidget);
       expect(inside(goneKey, find.text('启动')), findsOneWidget);
 
       await tester.tap(find.byKey(const Key(goneKey)));
@@ -499,10 +528,9 @@ void main() {
     expect((card('com.x.d').ps, card('com.x.d').openOn), (null, null), reason: 'nothing learned: 没有打开 as before');
 
     await showOverview(tester);
-    expect(inside('block-m1/com.x.b', find.text(programWord(card('com.x.b').ps!))), findsOneWidget);
-    expect(inside('block-m1/com.x.b', find.text('推断')), findsOneWidget);
+    expect(inside('block-m1/com.x.b', find.textContaining('${programPart(card('com.x.b').ps!).text} · 推断')), findsOneWidget);
     expect(inside('block-m1/com.x.c', find.textContaining('在 iPad 上用着')), findsOneWidget);
-    expect(inside('block-m1/com.x.d', find.text('没有打开')), findsOneWidget);
+    expect(inside('block-m1/com.x.d', find.textContaining('没有打开')), findsOneWidget);
 
     // Open again within a minute: no new looks. After it: looked at again.
     s.toggleCorner(Corner.sessions);

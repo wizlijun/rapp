@@ -76,7 +76,7 @@ pub fn may_read(a: &Ask) -> Result<PathBuf, Refuse> {
 }
 
 /// Whether `a` is `b` or under it, by path components; case-blind where the file system is.
-fn under(a: &Path, b: &Path) -> bool {
+pub(super) fn under(a: &Path, b: &Path) -> bool {
     if cfg!(any(target_os = "macos", windows)) {
         let (mut x, mut y) = (a.components(), b.components());
         loop {

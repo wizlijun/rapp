@@ -1,0 +1,18 @@
+[package]
+name = "rapp-android-speech-xasr"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The X-ASR offline speech engine for Android, in its own library: librapp_android.so stays small, and a build with
+# RAPP_SPEECH=system leaves this one out.
+[lib]
+name = "rapp_android_speech_xasr"
+# rlib so `cargo test` can link the unit tests.
+crate-type = ["cdylib", "rlib"]
+
+# Where rapp-speech-xasr has an engine (the Mac for the tests); empty elsewhere.
+[target.'cfg(any(target_vendor = "apple", target_os = "android"))'.dependencies]
+rapp-speech-xasr = { path = "../speech-xasr" }
+jni = "0.21"
+anyhow.workspace = true

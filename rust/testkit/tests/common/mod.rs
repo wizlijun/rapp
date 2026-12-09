@@ -1,9 +1,12 @@
 //! Shared fixtures: service (with fake rapp-host), raw B client, IPC and hub drivers.
 #![allow(dead_code)]
 
+pub mod devices;
 #[cfg(unix)]
 pub mod live_term;
 pub mod sharing;
+#[cfg(target_os = "macos")]
+pub mod term_rig;
 #[cfg(target_os = "macos")]
 pub mod window;
 
@@ -499,6 +502,12 @@ impl Hub {
     pub fn start_quiet_with_presence(home: &Path, bins: &Path, every: Duration) -> Hub {
         let log = rapp_net::log::Log::file(&home.join("logs"), "hub.log");
         Hub::start_full(home, bins, Some(every), Default::default(), log, Some(home.join("logs")), None, true, false)
+    }
+
+    /// Both `start_quiet_with_presence` and `start_owning`, as on Android, with no presence probe.
+    pub fn start_quiet_owning(home: &Path, bins: &Path) -> Hub {
+        let log = rapp_net::log::Log::file(&home.join("logs"), "hub.log");
+        Hub::start_full(home, bins, None, Default::default(), log, Some(home.join("logs")), None, true, true)
     }
 
     /// The hub of an app with no service (iOS, Android): it owns `service.json`'s relay and key, and

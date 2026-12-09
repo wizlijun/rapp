@@ -8,17 +8,18 @@ import 'dart:ui' show Offset, Size;
 import '../paths.dart';
 import '../platform_caps.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show Clipboard, PlatformException;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, StringCharacters;
 
 import '../embed/composer_hotkey.dart';
 import '../embed/local_ime.dart';
 import '../embed/phrases.dart';
 import '../embed/remote_session.dart';
+import '../embed/session_copy.dart';
 import '../embed/session_port.dart';
 import '../embed/stream_choice.dart';
 import '../embed/voice_input.dart';
-import '../embed/voice_button.dart' show sendVoice, voiceBlocked;
+import '../embed/voice_button.dart' show sendVoice, voiceBlocked, voiceWithAttachments;
 import '../embed/tidy_held.dart';
 import '../embed/voice_tidy.dart';
 import '../embed/linux_speech.dart';
@@ -47,7 +48,8 @@ import '../quick/key_layout.dart';
 import '../quick/quick_prefs.dart';
 import '../quick/quick_sync.dart';
 import '../load_model.dart';
-import '../service_client.dart' show ServiceException, ServiceMonitor, termFrontConsent, termFrontDenied, termFrontNotFound;
+import '../service_client.dart'
+    show ServiceException, ServiceFiles, ServiceMonitor, termFrontConsent, termFrontDenied, termFrontNotFound;
 import '../permissions.dart';
 import '../embed/app_profile.dart';
 import '../embed/app_state.dart';
@@ -55,9 +57,13 @@ import '../embed/state_rules.dart';
 import '../embed/strip_tools.dart';
 import '../embed/composer_model.dart';
 import '../embed/modifier_latch.dart';
+import '../term/attach_source.dart' show clipboardText;
+import '../term/open_file.dart';
+import '../term/term_files.dart';
 import '../term/term_id.dart';
 import '../term/term_session_port.dart';
 import '../term/term_wire.dart' show TermPane, noSuchTextTerminal;
+import '../view/beside.dart';
 import 'app_opens.dart';
 import 'card_memory.dart';
 import 'app_profile_store.dart';
@@ -93,6 +99,7 @@ import 'tokens.dart';
 import 'working_line.dart' show Strain, strainFor;
 import 'unlock.dart';
 import 'waits.dart';
+import 'window_front.dart';
 import 'workspace_store.dart';
 
 export 'lifecycle.dart' show hubWord, hubWords;
@@ -136,8 +143,8 @@ const componentsUnreadableText = '组件设置读不出来，已按默认运行'
 /// [device] its device, [title] its shown name), or an app session whose screen shows a sure block ([target] its
 /// record key), or a load warning (device-load §8: [target] `<device>\n<item>`, [device] its device, [title] the
 /// item), or this machine's component settings that cannot be read ([target] `components`), or an AI quota window over
-/// the line (device-tokens §13: [target] `ai\n<account and window>`, [title] the account and window, [device] where
-/// another subscription has room and [open] the agent to start there, [level] how far over). Newer [seq] first.
+/// the line (device-tokens §13: [target] `ai\n<account and window>`, [title] the account and window, [level] how far
+/// over). Newer [seq] first.
 class NeedItem {
   const NeedItem(this.kind, this.target, this.text, this.seq,
       {this.reconnectWord = '重连',
@@ -146,7 +153,6 @@ class NeedItem {
       this.at = 0,
       this.greyWord,
       this.password = false,
-      this.open,
       this.level = LoadLevel.normal,
       String? key,
       String? sit})
@@ -175,9 +181,6 @@ class NeedItem {
 
   /// How bad it is: a later rise past what was ignored comes back. The load level for loads and quotas, else 0.
   int get rank => kind == NeedKind.resource || kind == NeedKind.aiUsage ? level.index : 0;
-
-  /// An AI quota row: the agent (`claude`, `codex`, `agy`) to start on [device], where it has room.
-  final String? open;
 
   /// A load or AI quota row's level ([rank]: a rise past what was ignored comes back).
   final LoadLevel level;
@@ -303,6 +306,11 @@ typedef VoiceSend = String? Function(String text, VoiceOrigin voice);
 /// cell still holds [was] (null: still empty).
 typedef ReopenSlot = ({String layout, int n, String? was});
 
+/// Who is asked for the files of sessions: a computer's service, a phone's or tablet's hub; null when it is not there.
+FilesApi? filesApiFor({required HubClient? hub, required ServiceMonitor? monitor}) => caps.hasService
+    ? (monitor == null ? null : ServiceFiles(monitor))
+    : (hub == null ? null : HubFiles(hub));
+
 class MainState extends ChangeNotifier {
   MainState({
     required this.hub,
@@ -329,7 +337,10 @@ class MainState extends ChangeNotifier {
     QuickPrefs? quick,
     this.quickSync,
     this.names,
-  })  : quick = quick ?? QuickPrefs.migrate(prefs.phrases),
+    FilesApi? files,
+    this.windowFront,
+  })  : _filesApi = files ?? filesApiFor(hub: hub, monitor: monitor),
+        quick = quick ?? QuickPrefs.migrate(prefs.phrases),
         localOs = localOs ?? localDeviceOs(),
         _builtinStateRules = builtinStateRules,
         stateRules = stateRules ?? StateRulesLibrary.parse(builtinStateRules, const {}),
@@ -378,6 +389,7 @@ class MainState extends ChangeNotifier {
     if (saveError != null) hint = '快捷区设置没有保存：${_fsReason(saveError)}';
     _portSub = port?.events.listen(_onPortEvent);
     _termSub = termPort?.events.listen(_onPortEvent);
+    termPort?.files = _filesApi;
     if (defaultTargetPlatform == TargetPlatform.macOS ||
         defaultTargetPlatform == TargetPlatform.linux ||
         defaultTargetPlatform == TargetPlatform.windows) {
@@ -396,7 +408,7 @@ class MainState extends ChangeNotifier {
     syncLog = SyncLog(Platform.isIOS || Platform.isAndroid
         ? '${data.localDir}/logs'
         : logDir(Platform.environment, Platform.operatingSystem));
-    workspaceDoc = WorkspaceDoc(deviceDir: () => data.prefsDir(), sharedDir: () => data.sharedDir, onAdopt: _onWorkspaceAdopt);
+    workspaceDoc = WorkspaceDoc(deviceDir: () => data.prefsDir(), sharedDir: () => data.sharedDir, device: () => data.deviceId(), onAdopt: _onWorkspaceAdopt);
     workspace = workspaceDoc.workspace;
     if (workspaceDoc.problem != null) hint = workspaceDoc.problem!;
     needsQuiet = NeedsQuietDoc(deviceDir: () => data.prefsDir(), onAdopt: notifyListeners, clock: clock);
@@ -483,6 +495,13 @@ class MainState extends ChangeNotifier {
   /// The record key (`host/app`) of [rs]'s session, null when no record claims it.
   String? historyKeyOf(RemoteSession rs) => (_recordOfSid(rs.sid) ?? _recordOfLastSid(rs.sid))?.key;
 
+  /// The device of the terminal [rs] is known not to take files. This very device needs no such thing: nothing is put.
+  bool tooOldForFiles(RemoteSession rs) {
+    final r = _recordOfSid(rs.sid) ?? _recordOfLastSid(rs.sid);
+    final caps = probes[r?.id]?.apps?.capabilities;
+    return caps != null && caps['res'] != true && r!.id != data.deviceId();
+  }
+
   /// What ↑ brings back in [rs]'s writing panel, newest first (R2); empty for a session no
   /// record claims. 常用语 sends are left out (phrases spec §4.8).
   List<InputEntry> recallOf(RemoteSession rs) {
@@ -500,7 +519,7 @@ class MainState extends ChangeNotifier {
     return out;
   }
 
-  /// Switches to a moved data root: later reads and writes go there and `workspace.json` is reread.
+  /// Switches to a moved data root: later reads and writes go there and `projects.json` is reread.
   /// Pinned entries saved under the old root follow to the new one.
   void relocate(DataDir d) {
     _flushPositions();
@@ -548,6 +567,7 @@ class MainState extends ChangeNotifier {
       final p = e.path;
       if (p != null && p.startsWith(old)) e.path = '${d.root}/${p.substring(old.length)}';
     }
+    copiesChanged();
     notifyListeners();
   }
 
@@ -658,6 +678,127 @@ class MainState extends ChangeNotifier {
   /// Where calls for session [sid] go: the terminal port for its own sessions, else the native one.
   SessionPort? portOf(Object sid) => termPort?.owns(sid) == true ? termPort : port;
 
+  final FilesApi? _filesApi;
+
+  /// Whether a press only brings the app's window to the front; null on a phone or tablet, where none does.
+  final WindowFront? windowFront;
+
+  /// The files on the screen of each text terminal, by sid: a reconnect's new session starts anew, the old one keeps
+  /// its own while its frozen picture is on show.
+  final _termFiles = <Object, TermFiles>{};
+
+  /// Who gets and opens them, by record key: a get goes on over a reconnect.
+  final _fileOpeners = <String, FileOpener>{};
+
+  /// The files on the screen of [sid]; null when it is no text terminal, or nobody can be asked.
+  TermFiles? termFilesOf(Object sid) => _termFiles[sid];
+
+  FileOpener? fileOpenerOf(Object sid) {
+    final api = _filesApi, r = _recordOfSid(sid) ?? _recordOfLastSid(sid);
+    if (api == null || r == null || !isPtyTerm(r.app)) return null;
+    final (id, app, key) = (r.id, r.app, r.key);
+    TermFiles? files() => _termFiles[_records[key]?.sid];
+    return _fileOpeners[key] ??= FileOpener(
+        api: api,
+        device: id,
+        meant: (written) async => files()?.meant(written),
+        list: () => files()?.askNow() ?? api.list(id, app),
+        askOver: _askOver,
+        opens: () => id == data.deviceId() ? false : files()?.opens,
+        beside: (source) => _besideOf(api, id, app, source),
+        openApp: (app, name) {
+          if (currentKey == key && !overview && !logs && !(phoneForm && !phoneInSession)) {
+            unawaited(openOrSwitch(id, app, name));
+            return null;
+          }
+          final told = '已在 ${deviceName(id)} 上用 ${appNameOf(id, app, name)} 打开';
+          say(told);
+          return told;
+        },
+        tell: say,
+        ended: copiesChanged);
+  }
+
+  /// Counts how often the files of other devices that are kept here (`files/from/` in [data]) may have changed, as far as
+  /// this app knows: who shows them reads them again.
+  final copies = ValueNotifier(0);
+
+  void copiesChanged() {
+    if (!_disposed) copies.value++;
+  }
+
+  int _askOver() => prefs.askOverMb * 1024 * 1024;
+
+  /// The card and outline of the file [source] of session [term] of [device]; null: it can have none.
+  Beside? _besideOf(FilesApi api, String device, String term, String source) {
+    final h = hub;
+    if (h == null || !canHaveCompanions(source)) return null;
+    return SessionBeside(api: api, hub: h, device: device, term: term, source: source, askOver: _askOver, ended: copiesChanged);
+  }
+
+  /// Who gets and opens the files of a session by device and session (the phone's lists), open or not: they know no
+  /// writing on a screen, and live as long as the app.
+  final _listedOpeners = <String, FileOpener>{};
+
+  /// The opener of session [term] of [device], for a list of its files; null when nobody can be asked.
+  FileOpener? fileOpenerFor(String device, String term) {
+    final api = _filesApi;
+    if (api == null || !isPtyTerm(term)) return null;
+    // Those of sessions that are gone, when nothing is on its way in them; a device that is not listed may only be out of reach.
+    _listedOpeners.removeWhere((key, o) {
+      if (key == '$device/$term' || o.fetching) return false;
+      final at = key.indexOf('/');
+      final rows = hub?.termLists[key.substring(0, at)]?.terms;
+      if (rows == null || rows.any((r) => r.id == key.substring(at + 1) && !r.dead)) return false;
+      o.dispose();
+      return true;
+    });
+    bool? opens;
+    return _listedOpeners['$device/$term'] ??= FileOpener(
+        api: api,
+        device: device,
+        meant: (_) async => null,
+        list: () async {
+          final l = await api.list(device, term);
+          opens = l?.opens ?? opens;
+          return l;
+        },
+        askOver: _askOver,
+        opens: () => device == data.deviceId() ? false : opens,
+        beside: (source) => _besideOf(api, device, term, source),
+        // Who closes the list stops its opener.
+        openApp: (app, name) {
+          unawaited(openOrSwitch(device, app, name));
+          return null;
+        },
+        tell: say,
+        ended: copiesChanged);
+  }
+
+  /// Each open text terminal has its files, asked for while it can be seen; those of sessions that went go too.
+  void _syncTermFiles() {
+    final api = _filesApi, tp = termPort;
+    if (api == null || tp == null) return;
+    _fileOpeners.removeWhere((key, o) {
+      if (_records.containsKey(key)) return false;
+      o.dispose();
+      return true;
+    });
+    _termFiles.removeWhere((sid, f) {
+      if (remote.containsKey(sid) && identical(tp.model(sid), f.model)) return false;
+      f.dispose();
+      return true;
+    });
+    for (final sid in remote.keys.toList()) {
+      final r = _recordOfSid(sid), model = tp.model(sid);
+      if (r != null && model != null && isPtyTerm(r.app)) {
+        _termFiles[sid] ??= TermFiles(model: model, ask: () => api.list(r.id, r.app));
+      }
+      _termFiles[sid]?.active =
+          r != null && r.phase == Phase.live && !backgrounded && tierOf(r.key) != CellTier.hidden;
+    }
+  }
+
   /// [rs]'s current pane, when it is a terminal session.
   TermPane? termPaneOf(RemoteSession rs) {
     final tp = termPort, w = rs.currentWindow;
@@ -678,7 +819,7 @@ class MainState extends ChangeNotifier {
   /// Clipboard entries and transfers of every session.
   final ResourcesState resources;
 
-  /// Favourites and projects, loaded from `workspace.json` in `shared/`.
+  /// Favourites and projects, loaded from `projects.json` in `shared/`.
   late Workspace workspace;
 
   /// The double-click interval the runner reported (`init`), for counting clicks (R14).
@@ -800,6 +941,7 @@ class MainState extends ChangeNotifier {
           }
           final hint = sendVoice(state: this, session: rs, port: p, text: text, voice: voice);
           if (hint == null && voice.ai != null) _tidyAside(s, '已用 AI 整理并发出');
+          if (hint == voiceWithAttachments) _tidyAside(s, voiceWithAttachments);
           return hint;
         },
         edit: (s, text, ai) {
@@ -1253,7 +1395,7 @@ class MainState extends ChangeNotifier {
   /// at most [hintHistoryMax].
   final List<HintRecord> hintHistory = [];
 
-  /// The last program status seen per text terminal (`device\nterm`): its state, and the ask's seq while blocked.
+  /// The last program status seen per text terminal (`device\nterm`): its state, and the question while blocked.
   final Map<String, (String, int)> _psSeen = {};
 
   /// Devices whose terminal list was read once: what that first list says is the starting point, not news.
@@ -1274,7 +1416,7 @@ class MainState extends ChangeNotifier {
         final k = '$device\n${r.id}';
         if (r.dead || ps == null) continue;
         live.add(k);
-        final now = (ps.state, ps.state == 'blocked' ? ps.seq : 0);
+        final now = (ps.state, ps.state == 'blocked' ? ps.question : 0);
         final was = _psSeen[k];
         _psSeen[k] = now;
         if (first || was == now) continue;
@@ -1350,7 +1492,7 @@ class MainState extends ChangeNotifier {
 
   /// A device column's load (device-load §7): a remote one's ([id]) from the hub's watch while it is online; this
   /// machine's (no [id]) from its service ([local], else [monitor]), which iOS does not have. Every reader goes
-  /// through here (the overview's columns, 需要你, the hint, 到 X 上新建终端), so none shows a load whose last line
+  /// through here (the overview's columns, 需要你, the hint), so none shows a load whose last line
   /// is more than [loadStaleAfter] old.
   DeviceLoad? columnLoad(String? id, {ServiceMonitor? local, bool offline = false}) {
     final l = id != null
@@ -1408,9 +1550,6 @@ class MainState extends ChangeNotifier {
     return n.isEmpty ? '本机' : n;
   }
 
-  /// How [id] is asked for its load once (the detail's 「看占用最多的进程」).
-  LoadNow? loadNowOf(String id) => columnLoadNow(hub, monitor, id == localLoadId ? null : id);
-
   // ---- 忽略 and the 提醒日志 (needs-ignore spec) ----
 
   /// 忽略 and 这类以后不提醒, synced through the center service when there is one.
@@ -1431,18 +1570,20 @@ class MainState extends ChangeNotifier {
   /// 这类以后不提醒 is on for [n]'s kind.
   bool needMuted(NeedItem n) => needsQuiet.muted(n.key);
 
-  /// ✕ (忽略这一条): [n] leaves 需要你 until something new happens to it (spec §3, §4). [via] says from where.
+  /// ✕ (忽略这一条): [n] leaves 需要你 until something new happens to it (spec §3, §4). [via] says from where. A load
+  /// goes up and down all day, so its ✕ is 这类以后不提醒: that item of that device stays away until 恢复 (§12).
   void ignoreNeed(NeedItem n, {String via = 'x'}) {
     _sits[n.sit]?.acted = true;
+    if (n.kind == NeedKind.resource) return muteNeed(n, via: via);
     needsQuiet.ignore(n.sit, n.rank);
     _logNeed('ignore', n, {'scope': 'once', 'via': via});
     _quietSaved();
   }
 
   /// 这类以后不提醒: every need of [n]'s kind goes to 「已忽略」 from now on.
-  void muteNeed(NeedItem n) {
+  void muteNeed(NeedItem n, {String via = 'fold'}) {
     needsQuiet.mute(n.key);
-    _logNeed('ignore', n, {'scope': 'kind', 'via': 'fold'});
+    _logNeed('ignore', n, {'scope': 'kind', 'via': via});
     _quietSaved();
   }
 
@@ -1610,36 +1751,6 @@ class MainState extends ChangeNotifier {
     _save();
   }
 
-  /// The text terminals whose directory is on [device]'s disk [mount] (「看在这块盘上的终端」): id and shown name.
-  /// Only a device the hub reaches: this machine's own terminals are not opened from here.
-  List<(String, String)> termsOnDisk(String device, String mount) {
-    if (!(hub?.hosts.any((h) => h.id == device) ?? false)) return const [];
-    final disk = deviceLoads[device]?.disks.where((d) => d['mount'] == mount).firstOrNull;
-    final out = <(String, String)>[];
-    final seen = <String>{};
-    for (final p in (disk?['paths'] is List ? disk!['paths'] as List : const [])) {
-      if (p is! Map || p['kind'] != 'term' || p['term'] is! String || !seen.add(p['term'] as String)) continue;
-      final id = p['term'] as String;
-      final row = hub?.termLists[device]?.terms.where((r) => r.id == id).firstOrNull;
-      out.add((id, row == null ? '${p['path'] ?? id}' : termDisplayName(row.shown, row.host)));
-    }
-    return out;
-  }
-
-  /// Where 「到 `<name>` 上新建终端」 goes from [device]'s row: the device `rapp load pick` would pick, leaving out
-  /// [device] and this machine (its terminals are not opened through the hub); null when there is none.
-  String? newTermElsewhere(String device) {
-    final cands = deviceLoads..remove(device)..remove(localLoadId);
-    return pickDevice(cands, cands.keys.toSet());
-  }
-
-  /// 「到 `<name>` 上新建终端」: the way 「新建」 opens one (`open_term` without `from`), its failure in the hint.
-  void newTermOn(String id) {
-    corner = null;
-    notifyListeners();
-    unawaited(_openTerms(id, target: const NewText(null)));
-  }
-
   // ---- AI 用量 (device-tokens §11-§13) ----
 
   /// Device [id]'s AI 用量 as its column shows it (this machine's when null): its snapshot and whether it is the last
@@ -1672,78 +1783,14 @@ class MainState extends ChangeNotifier {
     return out;
   }
 
-  /// 需要你's AI quota rows (§13): one per account and window over the line, unless snoozed; each with the device
-  /// where another subscription has the most room to start its agent (the one with the most 余力 among them), when one
-  /// does. Only a device the hub reaches is offered: this machine's terminals are not opened from here.
+  /// 需要你's AI quota rows (§13): one per account and window over the line.
   Iterable<NeedItem> _aiNeeds(Set<String> seen) sync* {
-    final devices = aiDeviceUsages;
-    if (devices.isEmpty) return;
-    final loads = deviceLoads;
-    final hosts = {for (final h in hub?.hosts ?? const <HubHost>[]) h.id};
-    final rooms = [
-      for (final r in aiRooms(devices))
-        if (r.device != localLoadId && hosts.contains(r.device) && !deviceOffline(r.device))
-          if (loads[r.device] case final l when l == null || (l.term && !l.warnings.any((w) => w.level == LoadLevel.danger))) r,
-    ];
-    int headroom(String id) => loads[id]?.headroom ?? -1;
-    for (final n in aiQuotaNeeds(devices, _now())) {
+    for (final n in aiQuotaNeeds(aiDeviceUsages, _now())) {
       final level = n.level == AiLevel.danger ? LoadLevel.danger : LoadLevel.warn;
-      final others = [for (final r in rooms) if (r.account != n.account) r]
-        ..sort((a, b) => headroom(b.device) != headroom(a.device)
-            ? headroom(b.device).compareTo(headroom(a.device))
-            : b.left.compareTo(a.left));
-      final best = others.firstOrNull;
       final key = 'ai\n${n.key}\n${level.name}';
       seen.add(key);
       yield NeedItem(NeedKind.aiUsage, 'ai\n${n.key}', n.text, _termNeedSeq.putIfAbsent(key, () => ++_seq),
-          title: n.key, device: best?.device, open: best?.provider, level: level, at: _firstSeen(key));
-    }
-  }
-
-  /// 「到 <设备> 上开 Codex」: a new text terminal on [id] (as 「新建」 opens one), with [command] typed into it where the
-  /// device can take a reply; its failure in the hint.
-  void openAgentOn(String id, String command) {
-    corner = null;
-    notifyListeners();
-    unawaited(_openAgent(id, command));
-  }
-
-  Future<void> _openAgent(String id, String command) async {
-    if (!hubUsable) return;
-    final project = currentProject;
-    if (_termListMissing(id)) await _awaitTermList(id);
-    if (!_newingText.add(id)) {
-      hint = '正在新建终端，请稍候';
-      notifyListeners();
-      return;
-    }
-    try {
-      await _waitTerm(id, '正在新建终端…', () async {
-        final h = hub!;
-        final term = await h.openTerm(id, app: _launcherOf(id));
-        try {
-          await h.terms(id);
-        } catch (_) {}
-        final row = h.termLists[id]?.terms.where((r) => r.id == term).firstOrNull;
-        var typed = false;
-        if (row?.reply == true) {
-          try {
-            await h.replyTerm(id, term, text: command, enter: true);
-            typed = true;
-          } catch (_) {}
-        }
-        if (!typed) hint = '终端开好了，输入 $command 开始';
-        final shown = row == null ? '已结束' : termDisplayName(row.shown, row.host);
-        if (project != null) addMember(project, AppRef(id, term, shown));
-        unawaited(openOrSwitch(id, term, shown, tagCurrentProject: false));
-      });
-    } catch (e) {
-      if (_disposed) return;
-      hint = newTermWords(e);
-      _showConsentPrompt(id, e);
-      notifyListeners();
-    } finally {
-      _newingText.remove(id);
+          title: n.key, level: level, at: _firstSeen(key));
     }
   }
 
@@ -1866,6 +1913,7 @@ class MainState extends ChangeNotifier {
     _syncDesktopTimer();
     // Every change of the current session or of detach state ends in a notify.
     _applyFps();
+    _syncTermFiles();
     super.notifyListeners();
   }
 
@@ -1975,6 +2023,24 @@ class MainState extends ChangeNotifier {
   }
 
   /// How many windows (tabs) [key]'s session has; 0 for an unknown or unstarted one.
+  /// The title of the window a session shows now (its current tab); null when it is not open here, shows no window
+  /// or the window has no title.
+  String? windowTitleOf(String key) {
+    final r = _records[key];
+    final rs = r == null ? null : _stageRemote(r);
+    if (rs == null) return null;
+    final cur = rs.tabs.current;
+    final w = rs.tabs.tabs.where((w) => w.id == cur).firstOrNull ?? rs.tabs.tabs.firstOrNull;
+    final title = w?.title.trim();
+    return title == null || title.isEmpty ? null : title;
+  }
+
+  /// A text terminal's row on [device] (its name, its program's title, who watches); null when not listed.
+  TermRow? termRowFor(String device, String app) {
+    if (!isTermApp(app)) return null;
+    return hub?.termLists[device]?.terms.where((r) => r.id == app).firstOrNull;
+  }
+
   int windowsOf(String key) {
     final r = _records[key];
     final rs = r == null ? null : _stageRemote(r);
@@ -2124,31 +2190,62 @@ class MainState extends ChangeNotifier {
   }
 
   /// ⌘V / Ctrl+Shift+V on [rs]'s terminal stage (K4): one line of clipboard text goes in as a paste (no Return);
-  /// text with line breaks opens the writing panel, which pastes it by its own rules and takes the caret. With the
-  /// writing panel off for this session ([RemoteSession.composerAllowed]) there is no panel to open, so text with
-  /// line breaks goes in as one paste too.
+  /// text with line breaks, an image and files open the writing panel, which gets them by its own rules and takes the
+  /// caret. With the writing panel off for this session ([RemoteSession.composerAllowed]) there is no panel to open, so
+  /// text with line breaks goes in as one paste too. Where no attachment can be taken, an image and files are the text that
+  /// came with them.
   /// [TermPasted.sent] when the text went to the terminal itself (input, as a key is: H3, K6);
   /// [TermPasted.note] says why a paste did not go in.
   Future<TermPasted> termPaste(RemoteSession rs) async {
     final tp = termPort;
     if (tp == null || !tp.owns(rs.sid)) return const TermPasted();
-    String? text;
-    try {
-      text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
-    } catch (_) {
-      return const TermPasted(); // no clipboard to read: nothing to paste
-    }
-    if (text == null || text.isEmpty) return const TermPasted();
-    // A drop during the clipboard read: nothing goes out after it.
-    if (sendBlocked(rs.sid)) return const TermPasted();
-    if (!rs.composerAllowed || (!text.contains('\n') && !text.contains('\r'))) {
-      final why = await tp.paste(rs.sid, text);
-      return why == null ? const TermPasted(sent: true) : TermPasted(note: why);
-    }
     final c = rs.composer;
-    c.open = true;
-    c.requestPaste();
-    c.wantFocus();
+    bool takes() => rs.composerAllowed && tp.attachKinds(rs.sid).isNotEmpty;
+    late final Future<ClipboardRead> read;
+    final of = Object();
+    void intoPanel(Future<ClipboardRead> read) {
+      c.open = true;
+      c.wantFocus();
+      unawaited(c.applyPending(tp.pasteRead(rs.sid, read, of: of)));
+    }
+
+    // Files that are still being got: the panel opens now, and says so.
+    var early = false;
+    read = tp.clipboard(coming: () {
+      if (early || sendBlocked(rs.sid) || !takes()) return;
+      early = true;
+      intoPanel(read);
+      c.attachmentsComing(of);
+    });
+    var (:copy, :why) = await read;
+    if (early) return const TermPasted();
+    // A drop during the clipboard read: nothing goes out after it.
+    if (sendBlocked(rs.sid)) {
+      tp.dropCopies(copy);
+      return const TermPasted();
+    }
+    final attaches = copy != null && (copy.kind == 'image' || copy.files.isNotEmpty);
+    if ((attaches || (copy == null && why != null)) && !takes()) {
+      tp.dropCopies(copy);
+      final text = await clipboardText();
+      if (sendBlocked(rs.sid)) return const TermPasted();
+      if (text == null || text.isEmpty) return TermPasted(note: why ?? termNoText);
+      copy = SessionCopy('text', text: text);
+      why = null;
+    }
+    if (copy == null && why != null) return TermPasted(note: why);
+    switch (copy) {
+      case SessionCopy(kind: 'text', :final text?) when text.isNotEmpty:
+        if (!rs.composerAllowed || (!text.contains('\n') && !text.contains('\r'))) {
+          final why = await tp.paste(rs.sid, text);
+          return why == null ? const TermPasted(sent: true) : TermPasted(note: why);
+        }
+      case SessionCopy(kind: 'image') || SessionCopy(kind: 'files', files: [_, ...]):
+        break;
+      default:
+        return const TermPasted();
+    }
+    intoPanel(Future.value((copy: copy, why: why)));
     return const TermPasted();
   }
 
@@ -2287,6 +2384,7 @@ class MainState extends ChangeNotifier {
     if (v == _mainVisible) return;
     _mainVisible = v;
     _applyFps();
+    _syncTermFiles();
     if (v) _markCurrentSeen(again: true);
   }
 
@@ -2553,7 +2651,7 @@ class MainState extends ChangeNotifier {
   /// Dropped devices and when (`_seq`) they dropped. A manual probe never touches it (R16).
   final Map<String, int> _offlineSince = {};
 
-  /// When (`_seq`) each blocked-terminal ask (device, session, ps.seq) was first seen; only orders [needs].
+  /// When (`_seq`) each blocked-terminal ask (device, session, ps.question) was first seen; only orders [needs].
   final Map<String, int> _termNeedSeq = {};
 
   /// When (Unix seconds) each need was first seen, same keys as [_termNeedSeq] plus `sess\n…` and `dev\n…`.
@@ -2645,7 +2743,7 @@ class MainState extends ChangeNotifier {
          for (final r in e.value.terms)
           if (!r.dead && r.ps?.state == 'blocked')
             () {
-              final key = '${e.key}\n${r.id}\n${r.ps!.seq}';
+              final key = '${e.key}\n${r.id}\n${r.ps!.question}';
               seen.add(key);
               final title = termDisplayName(r.shown, r.host);
               return NeedItem(NeedKind.terminal, r.id, '$title @ ${deviceName(e.key)}：${termAskWord(r.ps!)}',
@@ -3114,10 +3212,9 @@ class MainState extends ChangeNotifier {
     if (!hubUsable) return;
     final project = currentProject;
     try {
-      final launchers = hub?.termLists[e.id]?.hosts.where((h) => h.host == null).firstOrNull?.launchers ?? const <String>[];
-      if (launchers.isEmpty) throw StateError('这台设备没有可用的终端窗口');
+      final launcher = _launcherOf(e.id);
       final term = await _waitTerm(e.id, into == null ? '正在新建终端…' : '正在重开终端…',
-          () => hub!.openTerm(e.id, app: prefs.termAppFor(e.id, launchers), labelFrom: e.app));
+          () => hub!.openTerm(e.id, app: launcher, labelFrom: e.app));
       try {
         await hub?.terms(e.id);
       } catch (_) {}
@@ -3210,6 +3307,33 @@ class MainState extends ChangeNotifier {
     return fg == null || fg.isEmpty ? null : fg;
   }
 
+  /// [device]'s terminals: this machine's from its service, the others' from the hub.
+  TermList? _termListOf(String device) =>
+      device == monitor?.status?.id ? monitor?.localTerms : hub?.termLists[device];
+
+  /// The terminal whose program opened [term] on [device], under the title of its label, else the name it has now
+  /// where it is listed (not its program's title), else the one it had then; null when a person opened [term], or
+  /// [term] is not listed.
+  TermBy? termByOf(String device, String term) {
+    if (!isTermApp(term)) return null;
+    final by = _termListOf(device)?.terms.where((r) => r.id == term).firstOrNull?.by;
+    if (by == null) return null;
+    final labels = by.dev == monitor?.status?.id ? monitor?.labels : hub?.labels[by.dev];
+    final title = labels?.labels[by.term]?.title;
+    if (title != null && title.isNotEmpty) return TermBy(by.dev, by.term, title);
+    final parent = _termListOf(by.dev)?.terms.where((r) => r.id == by.term).firstOrNull;
+    return parent == null || parent.name.isEmpty
+        ? by
+        : TermBy(by.dev, by.term, termDisplayName(parent.name, parent.host));
+  }
+
+  /// Whether the terminal [by] still runs; null when its device's list does not say (none yet, an error, turned off).
+  bool? parentLives(TermBy by) {
+    final l = _termListOf(by.dev);
+    if (l == null || l.off || l.error != null) return null;
+    return l.terms.any((r) => r.id == by.term && !r.dead);
+  }
+
   /// The terminals-list row of the pty text terminal behind [sid] (tmux gets none); null for other apps or an unlisted terminal.
   TermRow? termRowOfSid(Object sid) {
     final r = _recordOfSid(sid);
@@ -3220,10 +3344,14 @@ class MainState extends ChangeNotifier {
   /// The AI tool in front of [s] when it is a text terminal, else null.
   AgentTool? stripToolOf(RemoteSession s) => toolOf(termRowOfSid(s.sid));
 
-  /// What a favourite or project member is called: `<program> · <name>` for a text terminal ([termTitle]), whose
-  /// name is the list's current one, else the one stored with it.
-  String labelOf(AppRef a) => titleOf(a.device, a.bundle,
-      isTermApp(a.bundle) ? termTitle(termName(a.device, a.bundle) ?? a.name, fg: termFg(a.device, a.bundle)) : a.name);
+  /// What a favourite or project member is called: a text terminal's name as the list has it now, else the one
+  /// stored with it, with its program in front when it is known and the name does not say it; an app's name.
+  String labelOf(AppRef a) {
+    if (!isTermApp(a.bundle)) return titleOf(a.device, a.bundle, a.name);
+    final name = termName(a.device, a.bundle) ?? a.name;
+    final fg = termFg(a.device, a.bundle);
+    return titleOf(a.device, a.bundle, fg == null || fg.isEmpty || fg == name ? name : termTitle(name, fg: fg));
+  }
 
   /// A text terminal's program status from its live row on [device]; null when the app is no terminal, the row is
   /// gone or dead, or the device dropped (its last list is stale).
@@ -3336,6 +3464,7 @@ class MainState extends ChangeNotifier {
       if (p.online) back.add(p.id);
       if (probes[p.id]?.lamp == Lamp.connecting) continue;
       _setOnline(p.id, p.online, error: p.error);
+      if (p.online) _readMissingApps(p.id);
     }
     _trackPrograms();
     _trackLoads();
@@ -3503,7 +3632,8 @@ class MainState extends ChangeNotifier {
       final moving = _recordOfLastSid(e.sid);
       // A reconnect keeps the old native editor visible until the first new frame.
       // Local edits still belong to that draft; they must never be sent to a dead link.
-      if (moving?.frozen == true && (e is ComposerDraftEvent || e is ComposerInsertEvent || e is ComposerStateEvent)) {
+      final local = e is ComposerDraftEvent || e is ComposerInsertEvent || e is ComposerStateEvent || e is AttachComingEvent;
+      if (moving?.frozen == true && local) {
         _applyPortEvent(rs, e);
         if (e is ComposerDraftEvent && e.action != null) _nativeAction(rs, e.action!);
         notifyListeners();
@@ -4254,6 +4384,7 @@ class MainState extends ChangeNotifier {
         if (sid != null) ?_starts.remove(sid),
     });
     _records.remove(r.key);
+    termPort?.release(r.key);
     _remap();
     if (currentKey == r.key) {
       _currentEnded(() => isDesktopScreen(r.app) && _records.containsKey('${r.id}/desktop:')
@@ -4263,7 +4394,7 @@ class MainState extends ChangeNotifier {
   }
 
   /// The old session [old] of a reconnect goes for good and [fresh] stands for the window now:
-  /// what was written in the old composer carries over (text only).
+  /// what was written in the old composer carries over (text only; a terminal's blocks too, its port holds them on).
   void _dropOld(Object old, Object? fresh) {
     final gone = remote.remove(old);
     _forgetAppRules(old);
@@ -4282,7 +4413,7 @@ class MainState extends ChangeNotifier {
         if (original != null) gone.composer.keepNow(original);
       }
     }
-    final moved = to?.composer.adoptFrom(gone.composer);
+    final moved = to?.composer.adoptFrom(gone.composer, keepBlocks: isTermApp(gone.appId));
     to?.adoptZoom(gone);
     recorder.detach(gone, to: to, moved: moved);
     gone.dispose();
@@ -4399,6 +4530,7 @@ class MainState extends ChangeNotifier {
       r.path = s.path;
     }
     r.sid = s.sid;
+    if (term) termPort!.bind(s.sid, key: r.key, device: r.id, term: r.app, here: r.id == data.deviceId());
     _starts[s.sid] = _Start(s.sid);
     _releaseUnlockBusy(r);
     _unlockSeen.remove(s.sid);
@@ -4410,11 +4542,16 @@ class MainState extends ChangeNotifier {
           if (_liveSid(s.sid)) portOf(s.sid)!.selectWindow(s.sid, w);
         },
         onStream: (choice) => _streamChanged(r, choice),
-        onDropBlock: (n) => portOf(s.sid)!.composerDropBlock(s.sid, n),
+        onDropBlock: (n) => (term ? termPort! : port!).composerDropBlock(s.sid, n),
         appId: r.app,
         onReturn: () {
           if (_liveSid(s.sid)) portOf(s.sid)!.key(s.sid, returnKeyCode, 0);
         },
+        onSentReturn: term
+            ? () {
+                if (_liveSid(s.sid)) termPort!.returnAfterSend(s.sid);
+              }
+            : null,
         onSelectInput: (id) {
           if (_liveSid(s.sid)) portOf(s.sid)!.selectInput(s.sid, id);
         },
@@ -4599,6 +4736,7 @@ class MainState extends ChangeNotifier {
   Future<void> enterBackground({Future<void> Function()? begin, Future<void> Function()? end}) async {
     if (backgrounded) return;
     backgrounded = true;
+    _syncTermFiles(); // not only once the background time is granted
     stateSync?.pause();
     final epoch = ++_backgroundEpoch;
     try {
@@ -4971,9 +5109,9 @@ class MainState extends ChangeNotifier {
 
   /// The terminal app a new or restored text terminal of [id] opens in; throws when the device has none.
   String _launcherOf(String id) {
-    final launchers = hub?.termLists[id]?.hosts.where((h) => h.host == null).firstOrNull?.launchers ?? const <String>[];
-    if (launchers.isEmpty) throw StateError('这台设备没有可用的终端窗口');
-    return prefs.termAppFor(id, launchers);
+    final own = hub?.termLists[id]?.own;
+    if (own == null || own.launchers.isEmpty) throw StateError('这台设备没有可用的终端窗口');
+    return prefs.termAppFor(id, own.launchers, ordered: own.ordered);
   }
 
   /// 恢复所选: reopens the saved terminals [keys] of [id] (always explicit keys), the first one current. One hint with
@@ -5161,9 +5299,23 @@ class MainState extends ChangeNotifier {
   /// Devices a 新建 from the 终端 entry is still opening a text terminal on.
   final Set<String> _newingText = {};
 
+  /// What the hint says when a new terminal came up in Terminal because macOS refuses rApp control of [app]; [local]:
+  /// on this Mac.
+  static String insteadWords(String app, {bool local = false}) =>
+      '不能控制「$app」，这次开在「终端」里。要用 $app，到${local ? '' : '那台 Mac 的'}「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「$app」';
+
+  /// The app that was too slow to answer though nothing is left to allow (`<app> did not answer in time: …`), as the
+  /// user sees it; null for any other message.
+  static String? _slowApp(String message) {
+    final app = RegExp(r'^(\S+) did not answer in time: ').firstMatch(message)?.group(1);
+    return app == 'Terminal' ? '终端' : app;
+  }
+
   /// What the hint says when opening a new text terminal failed with [e].
   static String newTermWords(Object e) => switch (e) {
         StateError(:final message) => message,
+        HubException(:final message) when _slowApp(message) != null =>
+          '被控 Mac 太忙，「${_slowApp(message)}」没有及时回应：等一会再新建',
         // macOS on the host would have stopped the Terminal tab script to ask: the prompt is up there now.
         // A system dialog on the host held the window up: what it says, so the user knows what to answer there.
         HubException(:final message) when isDialogUp(message) =>
@@ -5195,6 +5347,8 @@ class MainState extends ChangeNotifier {
         ServiceException(:final message) when message == termFrontNotFound => '没找到这个终端的窗口',
         ServiceException(:final message) when message == termFrontDenied =>
           '没有控制终端 app 的权限：到「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「终端」或「Ghostty」',
+        ServiceException(:final message) when _slowApp(message) != null =>
+          '这台 Mac 太忙，「${_slowApp(message)}」没有及时回应：等一会再新建',
         ServiceException(:final message) when isDialogUp(message) =>
           '屏幕上弹出了${_dialogWhat(message)}，挡住了新建终端：处理完再试一次',
         ServiceException(:final message) when consentError(e) => localConsentWords(message),
@@ -5233,14 +5387,16 @@ class MainState extends ChangeNotifier {
   Future<void> newLocalTerm() async {
     final m = monitor;
     if (m == null || _newingLocal) return;
-    final launchers = m.localTerms?.hosts.where((h) => h.host == null).firstOrNull?.launchers ?? const <String>[];
-    if (launchers.isEmpty) return say('这台设备没有可用的终端窗口');
-    final app = prefs.termAppFor(localTermsPref, launchers);
+    final own = m.localTerms?.own;
+    if (own == null || own.launchers.isEmpty) return say('这台设备没有可用的终端窗口');
+    final app = prefs.termAppFor(localTermsPref, own.launchers, ordered: own.ordered);
     _newingLocal = true;
     notifyListeners();
     try {
-      await waits.run('正在新建终端…', () => m.termOpen(app: app, from: 'last'),
+      String? refused;
+      await waits.run('正在新建终端…', () => m.termOpen(app: app, from: 'last', onInstead: (a) => refused = a),
           detail: '本机', words: localTermWords, asks: consentError);
+      if (refused case final a? when !_disposed) hint = insteadWords(a, local: true);
     } catch (e) {
       if (!_disposed) hint = localTermWords(e);
     } finally {
@@ -5272,7 +5428,8 @@ class MainState extends ChangeNotifier {
     if (!hubUsable) return;
     final project = tagCurrentProject ? currentProject : null;
     final app = _launcherOf(id);
-    final term = await hub!.openTerm(id, shell: shell, app: app, from: from);
+    String? refused;
+    final term = await hub!.openTerm(id, shell: shell, app: app, from: from, onInstead: (a) => refused = a);
     try {
       await hub?.terms(id);
     } catch (_) {}
@@ -5285,6 +5442,13 @@ class MainState extends ChangeNotifier {
       _placeReopened(into, '$id/$term');
     } else if (_layout.loaded != null && _layout.focusKey == null) {
       _layout.place(_layout.focus, _cellRef('$id/$term'));
+    }
+    if (refused case final a?) {
+      hint = insteadWords(a);
+      notifyListeners();
+      // Quiet: 已打开 … would cover why it is not in the app asked for.
+      unawaited(_open(id, term, shown, quiet: true, tagCurrentProject: false));
+      return;
     }
     unawaited(openOrSwitch(id, term, shown, tagCurrentProject: false));
   }
@@ -6072,13 +6236,35 @@ class MainState extends ChangeNotifier {
   }
 
   // ---- devices ----
-  Future<void> probe(String id) async {
+  /// Devices that [_readMissingApps] is asking.
+  final Set<String> _appsAsked = {};
+
+  /// Asks a device that is online and never said what it can do: its first probe failed, on a weak link say, and
+  /// without its capabilities a phone card has no reply buttons. A failure leaves the lamp to presence, whose next
+  /// round asks again.
+  void _readMissingApps(String id) {
+    if (probes[id]?.apps != null || !hubUsable || !_appsAsked.add(id)) return;
+    hub!.apps(id).then((apps) {
+      final p = probes[id];
+      if (_disposed || p == null) return;
+      for (final a in apps.apps) {
+        _appNames['$id/${a.app}'] = a.name;
+      }
+      p.apps ??= apps;
+      _remap();
+      _openCells();
+      notifyListeners();
+    }, onError: (_) {}).whenComplete(() => _appsAsked.remove(id));
+  }
+
+  /// Reads device [id]; [fresh]: over a new connection ([reconnectDevice]).
+  Future<void> probe(String id, {bool fresh = false}) async {
     if (!hubUsable) return;
     probes[id] = DeviceProbe(Lamp.connecting, lampWord(Lamp.connecting),
         apps: probes[id]?.apps);
     notifyListeners();
     try {
-      final apps = await hub!.apps(id);
+      final apps = await hub!.apps(id, fresh: fresh);
       for (final a in apps.apps) {
         _appNames['$id/${a.app}'] = a.name;
       }
@@ -6089,6 +6275,38 @@ class MainState extends ChangeNotifier {
     }
     _remap();
     _openCells();
+    notifyListeners();
+  }
+
+  /// 「重连」 in a device column's 「⋯」: connects to [id] anew and reads all it says of itself again. Its live sessions go
+  /// on as they are; those the network took down open again (not one the user closed or another device took over).
+  /// The hint says how it went. One at a time per device.
+  Future<void> reconnectDevice(String id) async {
+    if (!hubUsable || probes[id]?.lamp == Lamp.connecting) return;
+    final name = deviceName(id);
+    hint = '正在重连 $name…';
+    await probe(id, fresh: true);
+    if (_disposed) return;
+    final p = probes[id];
+    if (p?.lamp != Lamp.active) {
+      hint = '没连上 $name：${disconnectWord(p?.error)}';
+      notifyListeners();
+      return;
+    }
+    if (installedApps.containsKey(id)) {
+      _installedAt.remove(id);
+      loadInstalled(id);
+    }
+    final down = [
+      for (final r in _records.values)
+        if (r.id == id && r.phase == Phase.disconnected && !r.userDisconnect && autoReconnects(r.reason)) r,
+    ];
+    for (final r in down) {
+      r.retry ??= (0, DateTime.now());
+    }
+    _retryEach(down);
+    final path = pathLabels[p?.apps?.path];
+    hint = path == null ? '已重连 $name' : '已重连 $name · $path';
     notifyListeners();
   }
 
@@ -6243,6 +6461,12 @@ class MainState extends ChangeNotifier {
   void setAutoSaveTraffic(bool v) {
     prefs.autoSaveTraffic = v;
     _applyFps();
+    _save();
+  }
+
+  /// 「超过多大先问」: saved; a tap on a file reads it.
+  void setAskOverMb(int v) {
+    prefs.askOverMb = v;
     _save();
   }
 
@@ -8192,6 +8416,13 @@ class MainState extends ChangeNotifier {
       t.dispose();
     }
     _tidies.clear();
+    for (final f in _termFiles.values) {
+      f.dispose();
+    }
+    for (final o in _fileOpeners.values.followedBy(_listedOpeners.values)) {
+      o.dispose();
+    }
+    copies.dispose();
     _voice?.dispose();
     dictation?.dispose();
     _imeResume?.dispose();

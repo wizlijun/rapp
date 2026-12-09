@@ -117,6 +117,22 @@ void main() {
     expect(await first, 'pathChanged');
   });
 
+  test('a web page is a part of the app; what it opens is not', () async {
+    final events = <String>[];
+    ch.events.listen(events.add);
+    await ch.openHtml('/data/f/rapp/files/from/1/w/a.html');
+    await ch.openHtml('/b.html', note: '以前取的');
+    expect(calls.map((c) => [c.$1, c.$2]), [
+      ['openHtml', {'path': '/data/f/rapp/files/from/1/w/a.html'}],
+      ['openHtml', {'path': '/b.html', 'note': '以前取的'}],
+    ]);
+    expect(ch.systemUiActive, isFalse);
+    await m.handlePlatformMessage(channel.name, channel.codec.encodeMethodCall(const MethodCall('systemUi')), (_) {});
+    await pumpEventQueue();
+    expect(ch.systemUiActive, isTrue, reason: 'the share sheet or the browser is up: the sessions are kept');
+    expect(events, isEmpty);
+  });
+
   test('pickFiles goes over the channel; null from the platform is []', () async {
     expect(await ch.pickFiles(), isEmpty);
     expect(calls.map((c) => c.$1), ['pickFiles']);

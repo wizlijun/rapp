@@ -9,6 +9,7 @@ pub mod netq;
 pub mod paired;
 pub mod proof;
 pub mod relay;
+pub mod res;
 pub mod settings;
 pub mod tries;
 

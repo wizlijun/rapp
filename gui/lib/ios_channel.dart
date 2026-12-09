@@ -4,7 +4,10 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import 'embed/session_copy.dart';
 import 'mobile_channel.dart';
+import 'term/attach_channel.dart';
+import 'term/attach_source.dart';
 
 /// The app's folders: `support` is Application Support (not backed up), `documents` is what the Files app shows.
 class IosPaths implements MobilePaths {
@@ -64,11 +67,28 @@ class IosChannel with SystemUiScope implements MobileChannel {
   @override
   Future<void> share(String path) => _channel.invokeMethod<void>('share', {'path': path});
 
-  /// iOS has no "open with" here: the share sheet.
+  /// [path], a file got from another device, in the system's preview; one it cannot show goes to the share sheet.
   @override
-  Future<void> openFile(String path) => share(path);
+  Future<void> openFile(String path) => _channel.invokeMethod<void>('openFile', {'path': path});
+  @override
+  Future<void> openHtml(String path, {String? note}) =>
+      _channel.invokeMethod<void>('openHtml', {'path': path, 'note': ?note});
   @override
   Future<void> openUrl(String url) => _channel.invokeMethod<void>('openUrl', {'url': url});
+
+  @override
+  Future<List<String>> pickAttachments(AttachKind kind) => askAttachments(_channel, kind);
+
+  @override
+  Future<bool> hasCamera() async => await _channel.invokeMethod<bool>('hasCamera') ?? false;
+
+  @override
+  Future<SessionCopy?> readClipboardCopy() async {
+    final m = await _channel.invokeMethod<Object?>('clipboard');
+    if (m is Map && m['kind'] == 'files') gotFiles(m['files'], m); // throws when there were more
+    // An image comes with the text beside it.
+    return readForTerminal(() async => SessionCopy.fromMap(m), () async => m is Map ? m['text'] as String? : null);
+  }
 
   /// Whether a hardware keyboard is attached now.
   @override

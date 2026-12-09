@@ -20,14 +20,16 @@
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		A1000000000000000000F002 /* IosPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F001 /* IosPlugin.swift */; };
 		A1000000000000000000F004 /* RappViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F003 /* RappViewController.swift */; };
+		A1000000000000000000F01B /* AttachPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F01A /* AttachPicker.swift */; };
+		A1000000000000000000F01D /* WebPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F01C /* WebPreview.swift */; };
 		A1000000000000000000F007 /* RappSession in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000F006 /* RappSession */; };
 		A1000000000000000000F009 /* RappCore in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000F008 /* RappCore */; };
 		A1000000000000000000F00B /* SessionPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F00A /* SessionPlugin.swift */; };
 		A1000000000000000000F00D /* UnlockPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F00C /* UnlockPlugin.swift */; };
 		A1000000000000000000F00F /* SpeechPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F00E /* SpeechPlugin.swift */; };
 		A1000000000000000000F013 /* SpeechEngineApple.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F012 /* SpeechEngineApple.swift */; };
-		A1000000000000000000F015 /* SpeechEngineWx.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F014 /* SpeechEngineWx.swift */; };
-		A1000000000000000000F019 /* WxDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F018 /* WxDownload.swift */; };
+		A1000000000000000000F015 /* SpeechEngineXasr.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F014 /* SpeechEngineXasr.swift */; };
+		A1000000000000000000F019 /* XasrDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F018 /* XasrDownload.swift */; };
 		A1000000000000000000F017 /* SpeechEngineAuto.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F016 /* SpeechEngineAuto.swift */; };
 		A1000000000000000000F011 /* SpeechEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F010 /* SpeechEngine.swift */; };
 /* End PBXBuildFile section */
@@ -77,12 +79,14 @@
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A1000000000000000000F001 /* IosPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosPlugin.swift; sourceTree = "<group>"; };
 		A1000000000000000000F003 /* RappViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RappViewController.swift; sourceTree = "<group>"; };
+		A1000000000000000000F01A /* AttachPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachPicker.swift; sourceTree = "<group>"; };
+		A1000000000000000000F01C /* WebPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebPreview.swift; sourceTree = "<group>"; };
 		A1000000000000000000F00A /* SessionPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SessionPlugin.swift; path = ../macos/Runner/SessionPlugin.swift; sourceTree = SOURCE_ROOT; };
 		A1000000000000000000F00C /* UnlockPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = UnlockPlugin.swift; path = ../macos/Runner/UnlockPlugin.swift; sourceTree = SOURCE_ROOT; };
 		A1000000000000000000F00E /* SpeechPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SpeechPlugin.swift; path = ../macos/Runner/SpeechPlugin.swift; sourceTree = SOURCE_ROOT; };
 		A1000000000000000000F012 /* SpeechEngineApple.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SpeechEngineApple.swift; path = ../macos/Runner/SpeechEngineApple.swift; sourceTree = SOURCE_ROOT; };
-		A1000000000000000000F014 /* SpeechEngineWx.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SpeechEngineWx.swift; path = ../macos/Runner/SpeechEngineWx.swift; sourceTree = SOURCE_ROOT; };
-		A1000000000000000000F018 /* WxDownload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WxDownload.swift; path = ../macos/Runner/WxDownload.swift; sourceTree = SOURCE_ROOT; };
+		A1000000000000000000F014 /* SpeechEngineXasr.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SpeechEngineXasr.swift; path = ../macos/Runner/SpeechEngineXasr.swift; sourceTree = SOURCE_ROOT; };
+		A1000000000000000000F018 /* XasrDownload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = XasrDownload.swift; path = ../macos/Runner/XasrDownload.swift; sourceTree = SOURCE_ROOT; };
 		A1000000000000000000F016 /* SpeechEngineAuto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SpeechEngineAuto.swift; path = ../macos/Runner/SpeechEngineAuto.swift; sourceTree = SOURCE_ROOT; };
 		A1000000000000000000F010 /* SpeechEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SpeechEngine.swift; path = ../macos/Runner/SpeechEngine.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
@@ -155,12 +159,14 @@
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				A1000000000000000000F001 /* IosPlugin.swift */,
 				A1000000000000000000F003 /* RappViewController.swift */,
+				A1000000000000000000F01A /* AttachPicker.swift */,
+				A1000000000000000000F01C /* WebPreview.swift */,
 				A1000000000000000000F00A /* SessionPlugin.swift */,
 				A1000000000000000000F00C /* UnlockPlugin.swift */,
 				A1000000000000000000F00E /* SpeechPlugin.swift */,
 				A1000000000000000000F012 /* SpeechEngineApple.swift */,
-				A1000000000000000000F014 /* SpeechEngineWx.swift */,
-				A1000000000000000000F018 /* WxDownload.swift */,
+				A1000000000000000000F014 /* SpeechEngineXasr.swift */,
+				A1000000000000000000F018 /* XasrDownload.swift */,
 				A1000000000000000000F016 /* SpeechEngineAuto.swift */,
 				A1000000000000000000F010 /* SpeechEngine.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
@@ -331,12 +337,14 @@
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				A1000000000000000000F002 /* IosPlugin.swift in Sources */,
 				A1000000000000000000F004 /* RappViewController.swift in Sources */,
+				A1000000000000000000F01B /* AttachPicker.swift in Sources */,
+				A1000000000000000000F01D /* WebPreview.swift in Sources */,
 				A1000000000000000000F00B /* SessionPlugin.swift in Sources */,
 				A1000000000000000000F00D /* UnlockPlugin.swift in Sources */,
 				A1000000000000000000F00F /* SpeechPlugin.swift in Sources */,
 				A1000000000000000000F013 /* SpeechEngineApple.swift in Sources */,
-				A1000000000000000000F015 /* SpeechEngineWx.swift in Sources */,
-				A1000000000000000000F019 /* WxDownload.swift in Sources */,
+				A1000000000000000000F015 /* SpeechEngineXasr.swift in Sources */,
+				A1000000000000000000F019 /* XasrDownload.swift in Sources */,
 				A1000000000000000000F017 /* SpeechEngineAuto.swift in Sources */,
 				A1000000000000000000F011 /* SpeechEngine.swift in Sources */,
 			);

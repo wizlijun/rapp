@@ -32,14 +32,14 @@ Future<void> mainAndroid() async {
         debugPrint('rapp: speech available: timed out, off for this run');
         return false;
       })
-      .then((ok) => ok ? androidVoiceInput(wx: androidSpeechWx) : null);
+      .then((ok) => ok ? androidVoiceInput() : null);
   return mainMobile(
     voice: voice,
     channel: channel,
     os: 'android',
     log: (s) => debugPrint('rapp: $s'),
     hub: (data, root, name) =>
-        FfiHubTransport.start(home: data.localDir, logDir: '$root/logs', name: name, library: _lib, viaPort: true),
+        FfiHubTransport.start(home: data.localDir, logDir: '$root/logs', name: name, library: _lib),
     port: (data, root) async {
       final p = WorkerSessionPort(FfiSessionLinks(_lib), AndroidSessionHost(root, channel), sink: frames);
       return (p, Duration(milliseconds: await p.init()));

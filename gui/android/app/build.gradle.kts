@@ -18,10 +18,10 @@ val releaseKey = Properties().also { p ->
 android {
     namespace = "com.rapphub.rapp"
 
-    // Speech engine: `rapp.speech=wx` (default, official build) carries WeChat's offline model with automatic
-    // fallback to Android's system recognizer; `rapp.speech=system` builds only the system recognizer.
-    val speech = (project.findProperty("rapp.speech") as String?) ?: "wx"
-    sourceSets["main"].kotlin.srcDir(if (speech == "system") "src/system/kotlin" else "src/wx/kotlin")
+    // Speech engine: `rapp.speech=xasr` (default) carries the X-ASR offline engine (the user downloads its model),
+    // with Android's system recognizer until then; `rapp.speech=system` builds only the system recognizer.
+    val speech = (project.findProperty("rapp.speech") as String?) ?: "xasr"
+    sourceSets["main"].kotlin.srcDir(if (speech == "system") "src/system/kotlin" else "src/xasr/kotlin")
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -68,6 +68,10 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
 }
 
 // Second gate for a direct `flutter build apk --release`: no key, no release build.

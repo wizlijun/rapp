@@ -1,11 +1,12 @@
 // 资源 tab of the side panel (S6 K13): every session's clipboard entries on top, this launch's
-// file transfers below (running, then ended). Global lists live here and in the stream menu's
-// corner, never on the stage.
+// file transfers below (running, then ended), then the files of other devices that are kept here, and the
+// input history. Global lists live here and in the stream menu's corner, never on the stage.
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import '../embed/composer_plus.dart';
 import '../embed/session_port.dart';
+import '../files/from_list.dart';
 import '../history/history_list.dart';
 import 'controls.dart';
 import 'lamp.dart';
@@ -81,6 +82,8 @@ class ResourcesTab extends StatelessWidget {
                 ],
               ),
             ),
+            Divider(height: 1, color: RappTokens.of(context).line),
+            Expanded(child: FromList(state: state)),
             Divider(height: 1, color: RappTokens.of(context).line),
             Expanded(
               child: _Half(

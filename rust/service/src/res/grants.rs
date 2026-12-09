@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// In the service's `local/`, which is a denied place itself.
 const FILE: &str = "res-lists.json";
@@ -45,12 +45,37 @@ pub struct Grant {
     pub ok: bool,
 }
 
+impl Grant {
+    /// Only found on the screen: nobody handed it over or tapped it. It is not in the file, and the first to go.
+    pub(super) fn untapped(&self) -> bool { self.how == How::Screen && !self.ok }
+}
+
 #[derive(Default)]
 struct List {
     /// The one handed over longest ago first: it is the next to go.
     items: Vec<Grant>,
     /// When an answer first left the session out, if every answer since has.
     missed: Option<u64>,
+    turns: Turns,
+}
+
+/// Held by whoever looks at files for the list of a session: those on its screen, and the sizes of those handed over.
+/// Looking can hang, so each has its own turn, and at most one thread hangs for it.
+#[derive(Clone, Default)]
+pub(super) struct Turns {
+    pub screen: Arc<tokio::sync::Mutex<()>>,
+    pub sizes: Arc<tokio::sync::Mutex<()>>,
+}
+
+/// Counts the changes after which a session's number of files handed over (`Grants::said`) can be another.
+struct Wake(tokio::sync::watch::Sender<u64>);
+
+impl Default for Wake {
+    fn default() -> Wake { Wake(tokio::sync::watch::channel(0).0) }
+}
+
+impl Wake {
+    fn fire(&self) { self.0.send_modify(|n| *n += 1); }
 }
 
 #[derive(Default)]
@@ -72,6 +97,8 @@ pub struct Grants {
     writing: Mutex<()>,
     /// The `turn` that is in the file.
     saved: AtomicU64,
+    /// Fired when what `said` counts may have changed; `Put` and `Screen` items never fire it.
+    wake: Wake,
 }
 
 /// What is in the file.
@@ -96,7 +123,7 @@ impl Grants {
         };
         let list = |(id, mut items): (String, Vec<Grant>)| {
             items.drain(..items.len().saturating_sub(MAX_GRANTS));
-            (id, List { items, missed: None })
+            (id, List { items, ..Default::default() })
         };
         let of = kept.into_iter().filter(|(id, _)| random(id)).map(list).collect();
         (Grants { lists: Mutex::new(Lists { of, turn: 0 }), file: Some(file), ..Default::default() }, why)
@@ -117,8 +144,9 @@ impl Grants {
             let l = self.lists.lock().unwrap();
             if l.turn == self.saved.load(Ordering::SeqCst) { return Ok(()); }
             // JSON has no path that is not text, and neither has an address.
-            let items = |l: &List| l.items.iter().filter(|g| g.path.to_str().is_some()).cloned().collect();
-            (l.turn, l.of.iter().filter(|(id, _)| random(id)).map(|(id, l)| (id.clone(), items(l))).collect())
+            let items = |l: &List| l.items.iter().filter(|g| !g.untapped() && g.path.to_str().is_some()).cloned().collect::<Vec<Grant>>();
+            let lists = l.of.iter().filter(|(id, _)| random(id)).map(|(id, l)| (id.clone(), items(l)));
+            (l.turn, lists.filter(|(_, items)| !items.is_empty()).collect())
         };
         let text = serde_json::to_vec(&Kept { lists }).map_err(|_| "not written".to_string())?;
         rapp_net::config::write_private(file, &text)
@@ -132,11 +160,26 @@ impl Grants {
     /// upgraded (how, by, at; `seen` kept) and gives true.
     /// A full list first drops the oldest untapped `Screen` item, else the one handed over longest ago; handing a
     /// listed file over again counts, so nothing that one `res_add` reports is dropped by the rest of it.
+    /// A `Screen` item only ever takes the place of an untapped one: false too when a full list has none. An untapped
+    /// one that is found again is the last of them to go.
     pub fn add(&self, term: &str, g: Grant) -> bool {
+        let said = g.how == How::Said;
         let Lists { of, turn } = &mut *self.lists.lock().unwrap();
         let v = &mut of.entry(term.to_string()).or_default().items;
         let listed = v.iter().position(|x| x.path == g.path);
-        if listed.is_some() && g.how == How::Screen { return false; }
+        if g.how == How::Screen {
+            // No change for the file, whatever happens here.
+            if let Some(i) = listed {
+                if v[i].untapped() { v[i..].rotate_left(1); }
+                return false;
+            }
+            if v.len() >= MAX_GRANTS {
+                let Some(i) = v.iter().position(Grant::untapped) else { return false };
+                v.remove(i);
+            }
+            v.push(g);
+            return true;
+        }
         // Also when only its place changes: that says which goes next.
         *turn += u64::from(random(term));
         if let Some(i) = listed {
@@ -144,14 +187,41 @@ impl Grants {
             let upgrade = x.how == How::Screen;
             if upgrade { (x.how, x.by, x.at) = (g.how, g.by, g.at); }
             v.push(x);
+            if upgrade && said { self.wake.fire(); }
             return upgrade;
         }
         if v.len() >= MAX_GRANTS {
-            let i = v.iter().position(|x| x.how == How::Screen && !x.ok).unwrap_or(0);
-            v.remove(i);
+            let i = v.iter().position(Grant::untapped).unwrap_or(0);
+            if v.remove(i).how == How::Said { self.wake.fire(); }
         }
         v.push(g);
+        if said { self.wake.fire(); }
         true
+    }
+
+    /// How many files of `term` a program handed over (`Said`), not counting those in the data root `data`: they are
+    /// the service's own, and not for a person to be told about.
+    pub fn said(&self, term: &str, data: &Path) -> usize {
+        let roots = Grants::roots_of(data);
+        let l = self.lists.lock().unwrap();
+        l.of.get(term).map_or(0, |l| l.items.iter().filter(|g| g.how == How::Said && !Grants::own(&roots, &g.path)).count())
+    }
+
+    /// The data root as written and as it resolves: paths on a list are resolved ones, and the root may be a link.
+    pub fn roots_of(data: &Path) -> Vec<PathBuf> {
+        let mut roots = vec![data.to_path_buf()];
+        roots.extend(std::fs::canonicalize(data).ok().filter(|c| c != data));
+        roots
+    }
+
+    /// Whether `path` is in the data root (`roots_of`): the service's own, and not counted by `said`.
+    pub fn own(roots: &[PathBuf], path: &Path) -> bool {
+        roots.iter().any(|r| super::check::under(path, r))
+    }
+
+    /// Changes after each of which `said` may give another number.
+    pub fn said_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.wake.0.subscribe()
     }
 
     /// In the order they would go.
@@ -159,13 +229,18 @@ impl Grants {
         self.lists.lock().unwrap().of.get(term).map(|l| l.items.clone()).unwrap_or_default()
     }
 
-    /// A person tapped this item.
-    pub fn mark_ok(&self, term: &str, path: &Path) {
+    /// Those of `term`, as long as its list is there.
+    pub(super) fn turns(&self, term: &str) -> Turns {
+        self.lists.lock().unwrap().of.entry(term.to_string()).or_default().turns.clone()
+    }
+
+    /// A person tapped this item. True when it is a `Screen` one that nobody had tapped before.
+    pub fn mark_ok(&self, term: &str, path: &Path) -> bool {
         let Lists { of, turn } = &mut *self.lists.lock().unwrap();
-        if let Some(g) = of.get_mut(term).and_then(|l| l.items.iter_mut().find(|x| x.path == path && !x.ok)) {
-            g.ok = true;
-            *turn += u64::from(random(term));
-        }
+        let Some(g) = of.get_mut(term).and_then(|l| l.items.iter_mut().find(|x| x.path == path && x.untapped())) else { return false };
+        g.ok = true;
+        *turn += u64::from(random(term));
+        true
     }
 
     /// Takes in one answer about which sessions run (`live`), the only thing that drops lists. A session too busy to
@@ -180,7 +255,8 @@ impl Grants {
             }
             let random = random(id);
             let stays = random && now.saturating_sub(*l.missed.get_or_insert(now)) < MISSING_MS;
-            *turn += u64::from(random && !stays);
+            *turn += u64::from(random && !stays && !l.items.iter().all(Grant::untapped));
+            if !stays && l.items.iter().any(|g| g.how == How::Said) { self.wake.fire(); }
             stays
         });
     }
@@ -197,6 +273,62 @@ mod tests {
     use super::*;
 
     fn g(p: &str, how: How, at: u64) -> Grant { Grant { path: PathBuf::from(p), how, by: "t".into(), at, seen: None, ok: false } }
+
+    #[test]
+    fn said_counts_what_programs_handed_over_outside_the_data_root() {
+        let s = Grants::default();
+        for (p, how) in [("/a", How::Said), ("/b", How::Said), ("/c", How::Put), ("/d", How::Screen), ("/data/local/x", How::Said)] {
+            s.add("t", g(p, how, 1));
+        }
+        assert_eq!(s.said("t", Path::new("/data")), 2);
+        assert_eq!(s.said("other", Path::new("/data")), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_data_root_is_the_data_root() {
+        let t = tempfile::tempdir().unwrap();
+        let real = std::fs::canonicalize(t.path()).unwrap().join("data");
+        std::fs::create_dir(&real).unwrap();
+        let link = t.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let s = Grants::default();
+        s.add("t", g(real.join("x").to_str().unwrap(), How::Said, 1));
+        s.add("t", g("/elsewhere/y", How::Said, 1));
+        assert_eq!(s.said("t", &link), 1);
+        assert_eq!(s.said("t", &real), 1);
+        assert!(Grants::own(&Grants::roots_of(&link), &real.join("x")));
+    }
+
+    #[test]
+    fn a_put_that_evicts_a_said_item_wakes() {
+        let s = Grants::default();
+        for i in 0..MAX_GRANTS { s.add("t", g(&format!("/s{i}"), How::Said, i as u64)); }
+        let rx = s.said_changes();
+        s.add("t", g("/p", How::Put, 1));
+        assert!(rx.has_changed().unwrap());
+    }
+
+    #[test]
+    fn only_a_said_change_wakes() {
+        let s = Grants::default();
+        let mut rx = s.said_changes();
+        s.add("t", g("/p", How::Put, 1));
+        s.add("t", g("/s", How::Screen, 1));
+        assert!(!rx.has_changed().unwrap());
+        s.add("t", g("/a", How::Said, 1));
+        assert!(rx.has_changed().unwrap());
+        rx.borrow_and_update();
+        // Said again, nothing new.
+        s.add("t", g("/a", How::Said, 2));
+        assert!(!rx.has_changed().unwrap());
+        // A screen item that a program then hands over counts now.
+        s.add("t", g("/s", How::Said, 3));
+        assert!(rx.has_changed().unwrap());
+        rx.borrow_and_update();
+        s.keep_only(&[], 0);
+        assert!(rx.has_changed().unwrap());
+    }
 
     #[test]
     fn add_twice_keeps_the_first() {
@@ -242,8 +374,64 @@ mod tests {
     fn mark_ok_sets_the_flag() {
         let s = Grants::default();
         s.add("t", g("/a", How::Screen, 1));
-        s.mark_ok("t", Path::new("/a"));
+        assert!(s.mark_ok("t", Path::new("/a")));
         assert!(s.list("t")[0].ok);
+        // Only the first tap, and only on what needs one.
+        s.add("t", g("/b", How::Said, 1));
+        for p in ["/a", "/b", "/none"] { assert!(!s.mark_ok("t", Path::new(p)), "{p}"); }
+    }
+
+    #[test]
+    fn screen_items_never_push_out_said_ones() {
+        let s = Grants::default();
+        for i in 0..MAX_GRANTS { s.add("t", g(&format!("/s{i}"), How::Said, 1)); }
+        let before = s.list("t");
+        assert!(!s.add("t", g("/screen", How::Screen, 2)));
+        assert_eq!(s.list("t"), before);
+        // A tapped one stays as well; an untapped one makes room.
+        let s = Grants::default();
+        for p in ["/tapped", "/old"] { s.add("t", g(p, How::Screen, 1)); }
+        s.mark_ok("t", Path::new("/tapped"));
+        for i in 2..MAX_GRANTS { s.add("t", g(&format!("/s{i}"), How::Said, 1)); }
+        assert!(s.add("t", g("/new", How::Screen, 2)));
+        let l = s.list("t");
+        let has = |p: &str| l.iter().any(|x| x.path == Path::new(p));
+        assert!(l.len() == MAX_GRANTS && has("/tapped") && has("/s2") && has("/new") && !has("/old"));
+    }
+
+    #[test]
+    fn a_screen_item_seen_again_is_the_last_of_them_to_go() {
+        let s = Grants::default();
+        for p in ["/1", "/2"] { s.add("t", g(p, How::Screen, 1)); }
+        assert!(!s.add("t", g("/1", How::Screen, 5)));
+        assert_eq!(s.list("t"), [g("/2", How::Screen, 1), g("/1", How::Screen, 1)]);
+        // Those that others put there keep their place.
+        s.mark_ok("t", Path::new("/2"));
+        s.add("t", g("/3", How::Said, 1));
+        let before = s.list("t");
+        for p in ["/2", "/3"] { assert!(!s.add("t", g(p, How::Screen, 9))); }
+        assert_eq!(s.list("t"), before);
+    }
+
+    #[test]
+    fn an_untapped_screen_item_is_not_saved() {
+        let t = tempfile::tempdir().unwrap();
+        let (s, _) = Grants::load(t.path());
+        for p in ["/a", "/b", "/a"] { s.add(A, g(p, How::Screen, 1)); }
+        s.add(B, g("/b", How::Screen, 1));
+        assert!(!s.unsaved());
+        // Nor is the end of a session that has no others.
+        s.keep_only(&[A.to_string()], 0);
+        s.keep_only(&[A.to_string()], MISSING_MS);
+        assert!(s.list(B).is_empty() && !s.unsaved());
+        s.add(B, g("/b", How::Screen, 1));
+        s.mark_ok(A, Path::new("/a"));
+        assert!(s.unsaved());
+        s.save().unwrap();
+        let (r, why) = Grants::load(t.path());
+        assert!(why.is_none());
+        assert_eq!(r.list(A), [Grant { ok: true, ..g("/a", How::Screen, 1) }]);
+        assert!(!std::fs::read_to_string(t.path().join(FILE)).unwrap().contains(B), "no empty list");
     }
 
     #[test]

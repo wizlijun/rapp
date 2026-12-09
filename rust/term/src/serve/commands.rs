@@ -1,9 +1,10 @@
 //! What the `rapp term` commands ask of this machine's terminals: list, find, open, say, read and end. Only this machine's
-//! own service sends these, never one forwarded from a peer. The terminal is found, and who opened it is checked, here
+//! own service sends these, never one forwarded from a peer; for a command run on another device it makes its own, and
+//! says what that device said of the caller ([`by::Far`]). The terminal is found, and who opened it is checked, here
 //! and nowhere else. What is sent, shown or run is in no event and no error.
 
 use super::{preferred_hooked_shell, pty_id, NewTerm, Worker, ASKER_GONE, NO_LAUNCHER, NO_SHELL, PTY, REPLY_ASKER_GONE, TERM_BUSY};
-use crate::by::{self, By, Caller};
+use crate::by::{self, By, Caller, Far};
 use crate::id::{is_term, TermId};
 use crate::pty::launch;
 use crate::pty::local::{self, Probe, Status};
@@ -33,11 +34,16 @@ pub mod code {
     pub const TYPED: &str = "typed";
     pub const TOO_LONG: &str = "too long";
     pub const UNKNOWN_KEY: &str = "unknown key";
+    /// Its program asks for a permission, which takes a key, and this was a text.
+    pub const NOT_A_KEY: &str = "not a key";
     pub const EMPTY: &str = "empty";
-    /// The command was run in no live terminal of this device.
+    /// The command was run in no live terminal of this device, and in none another device speaks for.
     pub const NO_CALLER: &str = "no caller";
     /// The caller did not open this terminal.
     pub const NOT_OWN: &str = "not own";
+    /// It is the caller's if `parent`, a terminal on the caller's device, is gone, which only that device can tell: to be
+    /// asked again with it as `gone` in [`Far`](crate::by::Far).
+    pub const PARENT: &str = "parent?";
     /// The caller has [`MAX_CHILDREN`](super::MAX_CHILDREN) terminals open.
     pub const TOO_MANY: &str = "too many";
     pub const INVALID_NAME: &str = "invalid name";
@@ -65,7 +71,23 @@ const PROMPT_EVERY: Duration = Duration::from_millis(100);
 /// How long a new terminal that did not answer is left alone before it is asked to end again.
 const END_AGAIN: Duration = Duration::from_secs(1);
 
-/// What a `say` sends; with `answer`, as the answer to the question that began the state of that number.
+/// The terminal a command was run in: one of this device's, or with `far` one on another.
+#[derive(Clone, Copy)]
+pub(super) struct Asker<'a> {
+    caller: &'a Caller,
+    far: Option<&'a Far>,
+}
+
+impl<'a> Asker<'a> {
+    /// None without a `caller`, with a `far` for one on this device `here`, and with none for one on another: that one
+    /// cannot be looked up here.
+    pub(super) fn new(here: &str, caller: Option<&'a Caller>, far: Option<&'a Far>) -> Option<Asker<'a>> {
+        caller.filter(|c| (c.dev == here) == far.is_none()).map(|caller| Asker { caller, far })
+    }
+}
+
+/// What a `say` sends; with `answer`, as the answer to the question that began the state of that number. With `seq`,
+/// only while the state has that one (the Host component's, for the screen it just read).
 #[derive(Deserialize, Debug)]
 pub(super) struct Text {
     #[serde(default)]
@@ -76,6 +98,15 @@ pub(super) struct Text {
     keys: Vec<String>,
     #[serde(default)]
     answer: Option<u64>,
+    #[serde(default)]
+    seq: Option<u64>,
+}
+
+/// Whether what `st`'s program asks is answered with a key: a permission, or it does not say what. Claude Code (2.1.339)
+/// takes a text pasted there for its next message and leaves the box up; typed, "no" and Enter are a yes. To a question
+/// the text is the answer.
+fn takes_a_key(st: &Status) -> bool {
+    !matches!(st.ps.as_ref().and_then(|p| p.kind.as_deref()), Some("question" | "auth"))
 }
 
 /// `argv` as one line for a shell (`fish`: for that one), which hands its words on as they are. A plain word stays
@@ -91,7 +122,7 @@ pub fn quote_words(argv: &[String], fish: bool) -> Option<String> {
             return Some(w.clone());
         }
         // Between single quotes fish still takes a backslash for an escape.
-        Some(launch::quote(&if fish { w.replace('\\', r"\\") } else { w.clone() }))
+        Some(if fish { format!("'{}'", w.replace('\\', r"\\").replace('\'', r"\'")) } else { launch::quote(w) })
     };
     Some(argv.iter().map(word).collect::<Option<Vec<_>>>()?.join(" "))
 }
@@ -166,10 +197,13 @@ impl Worker {
             .map(|s| {
                 let mut v = json!({ "id": pty_id(s), "name": s.name });
                 for (k, x) in [
+                    ("ps", s.ps.as_ref().map(|x| json!(x))),
+                    ("resume", s.resume().then_some(json!(true))),
                     ("st", s.st().map(|x| json!(x))),
                     ("fg", s.fg.as_ref().map(|x| json!(x))),
                     ("cwd", s.cwd.as_ref().map(|x| json!(x))),
                     ("by", s.by().map(|x| json!(x))),
+                    ("host_agent", self.is_host(s).then_some(json!(true))),
                 ] {
                     if let Some(x) = x {
                         v[k] = x;
@@ -258,11 +292,21 @@ impl Worker {
         !live.iter().any(|l| Some(l.pid) == s.pid) && saved::held(&self.opts.pty_dir, s, self.boot_time())
     }
 
-    /// Whether the terminal `st` is the `caller`'s to end and to answer for ([`by::owns`]), on this device `here`: the
-    /// one place this is checked. A terminal that does not answer is not gone. The error is the answer.
-    async fn check_own(&self, st: &Status, here: &str, caller: Option<&Caller>) -> Result<(), Value> {
-        // One on another device cannot be looked up here.
-        let caller = caller.filter(|c| c.dev == here).ok_or_else(|| refused(code::NO_CALLER, st))?;
+    /// Whether the terminal `st` is `who`'s to end and to answer for ([`by::owns`]): the one place this is checked. A
+    /// terminal that does not answer is not gone. The error is the answer.
+    async fn check_own(&self, st: &Status, who: Option<Asker<'_>>) -> Result<(), Value> {
+        let Asker { caller, far } = who.ok_or_else(|| refused(code::NO_CALLER, st))?;
+        if let Some(far) = far {
+            let owns = |parent_gone| by::owns(st.by(), caller, Some(&far.name), parent_gone);
+            let parent = st.by().map(|b| b.term.as_str());
+            if owns(false) || owns(far.gone.as_deref() == parent) {
+                return Ok(());
+            }
+            return Err(match parent {
+                Some(p) if owns(true) => json!({ "error": code::PARENT, "term": pty_id(st), "parent": p }),
+                _ => refused(code::NOT_OWN, st),
+            });
+        }
         let (live, busy) = self.sure_statuses().await;
         let Some(me) = live.iter().find(|s| pty_id(s) == caller.term) else {
             return Err(refused(if busy { code::BUSY } else { code::NO_CALLER }, st));
@@ -285,8 +329,7 @@ impl Worker {
     /// nothing is.
     pub(super) async fn say(
         &self,
-        here: &str,
-        caller: Option<&Caller>,
+        who: Option<Asker<'_>>,
         term: &str,
         t: &Text,
         gone: impl Future<Output = ()>,
@@ -297,7 +340,7 @@ impl Worker {
         let allowed = async {
             let st = self.resolve(term).await?;
             if t.answer.is_some() {
-                self.check_own(&st, here, caller).await?;
+                self.check_own(&st, who).await?;
             }
             Ok(st)
         };
@@ -322,8 +365,19 @@ impl Worker {
         if t.answer.is_none() && now.as_ref().is_some_and(|s| s.state == "blocked") {
             return Err(code::ASKING.into());
         }
-        let seq = t.answer.or(now.map(|s| s.seq));
-        let mut what = json!({ "seq": seq, "text": t.text, "enter": t.enter, "keys": t.keys });
+        let mut what = json!({ "text": t.text, "enter": t.enter, "keys": t.keys });
+        // For any other state the run refuses the answer.
+        let asks = now.as_ref().is_some_and(|s| s.state == "blocked" && t.answer == Some(s.seq));
+        if asks && takes_a_key(st) && !t.text.is_empty() {
+            if t.text.chars().nth(1).is_some() {
+                return Err(code::NOT_A_KEY.into());
+            }
+            // The key is the whole answer: an Enter behind it could be one to the next question.
+            let keys: Vec<&String> = std::iter::once(&t.text).chain(&t.keys).collect();
+            what = json!({ "text": "", "enter": false, "keys": keys });
+        }
+        let seq = t.answer.or(t.seq).or(now.map(|s| s.seq));
+        what["seq"] = json!(seq);
         let (path, token) = self.reach(st)?;
         if st.new_holder() {
             what["answer"] = json!(t.answer.is_some());
@@ -349,33 +403,44 @@ impl Worker {
 
     /// The screen of the terminal `term` as text, with `lines` rows of history before it.
     pub(super) async fn read(&self, term: &str, lines: u32) -> Value {
-        let st = match self.resolve(term).await {
-            Ok(st) => st,
+        self.page(term, lines).await.map(|(_, v)| v).unwrap_or_else(|e| e)
+    }
+
+    /// What is written like a path on the screen of `term` (see [`crate::paths::written`]), and the foreground
+    /// program's directory. Errors are those of [`Self::read`].
+    pub(super) async fn paths(&self, term: &str) -> Value {
+        let (st, v) = match self.page(term, 0).await {
+            Ok(r) => r,
             Err(e) => return e,
         };
-        let (path, token) = match self.reach(&st) {
-            Ok(r) => r,
-            Err(e) => return refused(e, &st),
-        };
+        let cols = v["cols"].as_u64().unwrap_or(0).min(u16::MAX as u64) as u16;
+        let paths = crate::paths::written(v["text"].as_str().unwrap_or(""), cols, cfg!(windows));
+        json!({ "ok": true, "term": pty_id(&st), "cwd": st.cwd, "paths": paths })
+    }
+
+    /// The screen of `term` as the holder answers it, with the terminal's status; the error is the answer.
+    async fn page(&self, term: &str, lines: u32) -> Result<(Status, Value), Value> {
+        let st = self.resolve(term).await?;
+        let (path, token) = self.reach(&st).map_err(|e| refused(e, &st))?;
         match local::read(&path, &token, lines).await {
             Ok(mut v) => {
                 v["term"] = json!(pty_id(&st));
-                v
+                Ok((st, v))
             }
-            Err(Probe::Busy | Probe::Unsent) => refused(code::BUSY, &st),
-            Err(Probe::Gone) => refused(code::GONE, &st),
-            Err(Probe::Refused(e)) if e == "unsupported" => refused(code::OLD_WINDOW, &st),
-            Err(Probe::Refused(e)) => refused(&e, &st),
+            Err(Probe::Busy | Probe::Unsent) => Err(refused(code::BUSY, &st)),
+            Err(Probe::Gone) => Err(refused(code::GONE, &st)),
+            Err(Probe::Refused(e)) if e == "unsupported" => Err(refused(code::OLD_WINDOW, &st)),
+            Err(Probe::Refused(e)) => Err(refused(&e, &st)),
         }
     }
 
     /// End the terminal `term` for the one who opened it.
-    pub(super) async fn end_own(&self, here: &str, caller: Option<&Caller>, term: &str) -> Value {
+    pub(super) async fn end_own(&self, who: Option<Asker<'_>>, term: &str) -> Value {
         let st = match self.resolve(term).await {
             Ok(st) => st,
             Err(e) => return e,
         };
-        if let Err(e) = self.check_own(&st, here, caller).await {
+        if let Err(e) = self.check_own(&st, who).await {
             return e;
         }
         if st.key.is_none() {
@@ -396,22 +461,21 @@ impl Worker {
         }
     }
 
-    /// Open a terminal in `cwd` for the `caller` (one that is gone opens it as nobody does) and run `argv` in it; just
+    /// Open a terminal in `cwd` for `who` (one that is gone opens it as nobody does) and run `argv` in it; just
     /// the shell for none, and the shell itself when `argv` is only the name or path of an installed one. It leaves the
     /// front alone. The answer comes once the command is typed, or once the shell has a state for the next command to count
     /// from (or did not get one in [`STATE_WAIT`]). When `gone` completes before its turn, no window is opened; when it does
     /// while the window opens, the terminal is ended again.
     pub(super) async fn open_cmd(
         &self,
-        here: &str,
-        caller: Option<&Caller>,
+        who: Option<Asker<'_>>,
         name: Option<&str>,
         cwd: &str,
         argv: &[String],
         gone: impl Future<Output = ()>,
     ) -> Value {
         tokio::pin!(gone);
-        let (st, line) = match self.open_for(here, caller, name, cwd, argv, gone.as_mut()).await {
+        let (st, line) = match self.open_for(who, name, cwd, argv, gone.as_mut()).await {
             Ok(x) => x,
             Err(e) => return json!({ "error": e }),
         };
@@ -425,8 +489,7 @@ impl Worker {
     /// The window of [`Worker::open_cmd`], and the line to type in it.
     async fn open_for(
         &self,
-        here: &str,
-        caller: Option<&Caller>,
+        who: Option<Asker<'_>>,
         name: Option<&str>,
         cwd: &str,
         argv: &[String],
@@ -463,8 +526,8 @@ impl Worker {
             _ = gone => return Err(ASKER_GONE.into()),
             one = self.opening.lock() => one,
         };
-        let opener = match caller.filter(|c| c.dev == here) {
-            Some(c) => self.opener(c).await?,
+        let opener = match who {
+            Some(who) => self.opener(who).await?,
             None => None,
         };
         let (by, opener) = opener.map_or((None, None), |(by, st)| (Some(by), st));
@@ -482,9 +545,9 @@ impl Worker {
         Ok((st, line))
     }
 
-    /// The terminal `caller` is, when it may open one more, and its status when it answers; none when it is gone. A silent
-    /// holder may be one more of the caller's, and counts as one.
-    async fn opener(&self, caller: &Caller) -> Result<Option<(By, Option<Status>)>, &'static str> {
+    /// The terminal `who` is, when it may open one more, and its status when it is here and answers; none when it is gone. A
+    /// silent holder may be one more of the caller's, and counts as one.
+    async fn opener(&self, Asker { caller, far }: Asker<'_>) -> Result<Option<(By, Option<Status>)>, &'static str> {
         let scan = self.patient_scan().await;
         let opened = |s: &&Status| s.by().is_some_and(|b| b.dev == caller.dev && b.term == caller.term);
         let open = scan.live.iter().filter(opened).count();
@@ -495,6 +558,10 @@ impl Worker {
             return Err(code::BUSY);
         }
         let by = |name: &str| By { dev: caller.dev.clone(), term: caller.term.clone(), name: name.into() };
+        // Not looked for among the terminals here: one of them may have its id.
+        if let Some(far) = far {
+            return Ok(Some((by(&far.name), None)));
+        }
         if let Some(s) = scan.live.iter().find(|s| pty_id(s) == caller.term) {
             return Ok(Some((by(&s.name), Some(s.clone()))));
         }

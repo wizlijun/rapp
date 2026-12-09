@@ -682,6 +682,19 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
+  iosTest('a microphone that does not come on says so', (tester) async {
+    await tester.pumpWidget(layer());
+    final g = await press(tester);
+    voice.onError!('mic');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(ringFinder, findsNothing);
+    expect(find.descendant(of: find.byKey(const Key('voice-hint')), matching: find.text('打不开麦克风，稍后再试')), findsOneWidget);
+    expect(sends(), isEmpty);
+    await g.up();
+    await tester.pump(const Duration(seconds: 3));
+  });
+
   iosTest('a cancel release keeps the last words in the fading bubble, never 正在听…', (tester) async {
     await tester.pumpWidget(layer());
     final r = ringOf(tester);
@@ -1592,9 +1605,9 @@ void main() {
       addTearDown(a.dispose);
       expect(a.deniedText, androidVoiceDenied);
       expect(a.unavailableText, androidVoiceUnavailable);
-      expect(a.languageHint, androidWxLanguageHint);
+      expect(a.languageHint, androidXasrLanguageHint);
       expect(a.finalWait, const Duration(milliseconds: 5100));
-      final sys = androidVoiceInput(wx: false);
+      final sys = androidVoiceInput(xasr: false);
       addTearDown(sys.dispose);
       expect(sys.languageHint, androidVoiceLanguageHint);
       expect(sys.finalWait, const Duration(seconds: 2));

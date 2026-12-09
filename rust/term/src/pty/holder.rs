@@ -15,7 +15,9 @@ use super::console::{self, ConsoleEvent};
 use super::fg::LaunchInfo;
 use super::fit::Window;
 use super::grid::Emu;
-use super::ps::{Fed, Tracker, MAX_REPLIES, PROBE_REPLY};
+#[cfg(unix)]
+use super::pr;
+use super::ps::{Ps, Tracker, MAX_REPLIES, PROBE_REPLY};
 use super::saved::{self, Snapshot};
 use super::{local, view, Meta, Shared};
 use crate::id::{clean_name, default_name, session_name, TermId};
@@ -109,6 +111,9 @@ pub struct RunOpts {
     pub command: Vec<String>,
     /// Answer the OSC 7501 probe and track the program's status (`programStatus` in term.json).
     pub program_status: bool,
+    /// Give the program an OSC 7577 token and take its reports (`programResume` in term.json).
+    #[cfg(unix)]
+    pub program_resume: bool,
     /// Start zsh, bash and fish through the shell hook (`shellHook` in term.json).
     pub shell_hook: bool,
     /// The key of the terminal to restore (`saved/<key>.json`): its key, name, directory, environments and command.
@@ -157,7 +162,7 @@ async fn prefill_due(prompted: &tokio::sync::Notify, hooked: bool) -> bool {
 }
 
 /// Run the program until it exits or the window goes; its exit code.
-pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
+pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     // Windows: refuse to start rather than silently falling back to the system ConPTY.
     #[cfg(windows)]
     if super::conpty::bundled_dll_path().map(|p| !p.is_file()).unwrap_or(true) {
@@ -205,6 +210,11 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
     if restoring.as_ref().is_some_and(live_key) {
         restoring = None;
     }
+    // Switched off since: what was reported before is not used either.
+    #[cfg(unix)]
+    if let Some(r) = restoring.as_mut().filter(|_| !opts.program_resume) {
+        r.resume = None;
+    }
     let taken: Vec<String> = live.into_iter().map(|s| s.name).collect();
     let base = restoring.as_ref().and_then(|r| session_name(&r.name)).unwrap_or(base);
     let name = local::pick_name(&base, &taken);
@@ -226,13 +236,17 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
         activity: AtomicU64::new(now()),
         fit: Mutex::default(),
         ps: Mutex::new(None),
+        tracker: Mutex::new(None),
         title: Mutex::new(None),
         fg: Mutex::default(),
         fg_rev: watch::channel(0).0,
         shell: Mutex::default(),
+        #[cfg(unix)]
+        resumes: Mutex::default(),
         input_at: AtomicU64::new(0),
         input_ms: AtomicU64::new(0),
         seq_ms: AtomicU64::new(0),
+        next: Mutex::new(None),
         ps_seq: AtomicU64::new(0),
         shell_last: AtomicBool::new(false),
         dirty: watch::channel(0).0,
@@ -252,23 +266,35 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
     let restore = restoring.as_ref().map(|r| super::shell::Restore { venv: r.venv.clone(), conda: r.conda.clone() });
     let hook = if opts.shell_hook { hook_launch(&opts, restore.as_ref()) } else { None };
     // The restored command waits for the user, pre-typed; its directory and (through the hook) environments are
-    // the snapshot's until the shell reports its own.
-    let prefill_text = restoring.as_ref().and_then(|r| {
+    // the snapshot's until the shell reports its own. One that cannot be typed waits too, for the next restore.
+    let fill = restoring.as_ref().and_then(|r| {
+        let locale = super::resume::locale(|k| Some(std::env::var_os(k)?.to_string_lossy().into_owned()));
+        let shell = shell_of(&opts.command);
+        let fill = super::resume::fill(r, &shell, &|| super::resume::is_utf8(&locale), |d| Path::new(d).is_dir());
+        // Over the one given: a session is often found only from the directory it was in.
+        let dir = fill.as_ref().and_then(|f| f.cwd.clone());
+        if let Some(d) = &dir {
+            opts.cwd = Some(d.into());
+        }
         let mut st = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
-        st.pending = r.cmd.clone().or_else(|| r.prog.clone());
-        st.prefill = st.pending.is_some();
-        st.cwd = r.cwd.clone();
+        st.pending = super::resume::waiting(r, &shell);
+        st.pending_resume = r.resume.clone().filter(saved::Resume::ok);
+        st.prefill = fill.is_some();
+        st.cwd = dir.or_else(|| r.cwd.clone());
         if hook.is_some() {
             (st.venv, st.conda, st.conda_name) = (r.venv.clone(), r.conda.clone(), r.conda_name.clone());
         }
-        st.pending.as_deref().map(super::resume::prefill)
+        fill
     });
+    #[cfg(unix)]
+    let reported = fill.as_ref().is_some_and(|f| f.reported);
+    let prefill_text = fill.map(|f| f.text);
     let started = restoring.as_ref().map_or_else(now, |r| r.started);
     let start_dir = restoring.as_ref().and_then(|r| r.cwd.as_ref()).map(PathBuf::from).filter(|d| d.is_dir());
 
     #[cfg(unix)]
     {
-        run_unix(opts, con, events, shared, bound, cols, rows, hook, prefill_text, started, start_dir, input_rx).await
+        run_unix(opts, con, events, shared, bound, cols, rows, hook, prefill_text, reported, started, start_dir, input_rx).await
     }
     #[cfg(windows)]
     {
@@ -276,6 +302,7 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
     }
 }
 
+/// `reported`: `prefill_text` is a command the terminal's program reported.
 #[cfg(unix)]
 #[allow(clippy::too_many_arguments)]
 async fn run_unix(
@@ -288,6 +315,7 @@ async fn run_unix(
     rows: u16,
     hook: Option<super::shell::Launch>,
     prefill_text: Option<String>,
+    reported: bool,
     started: u64,
     start_dir: Option<PathBuf>,
     input_rx: mpsc::UnboundedReceiver<Vec<u8>>,
@@ -318,6 +346,19 @@ async fn run_unix(
     cmd.env("RAPP_TERM", TermId { backend: "pty".into(), host: None, name: shared.meta.key.clone() }.to_string());
     // It says who opened this terminal, not one opened from it.
     cmd.env_remove(crate::by::ENV);
+    // Never the token of a terminal that this one runs in: no report made with it would count here.
+    let euid = unsafe { libc::geteuid() };
+    match resume_token(opts.program_resume, euid) {
+        Some(token) => {
+            cmd.env(pr::TOKEN_ENV, token.as_str());
+            let mut table = pr::Table::new(token, euid);
+            if reported {
+                table.restored();
+            }
+            *shared.resumes.lock().unwrap_or_else(|e| e.into_inner()) = Some(table);
+        }
+        None => cmd.env_remove(pr::TOKEN_ENV),
+    }
     if let Some(d) = opts.cwd.clone().or(start_dir).or_else(home_dir) {
         cmd.cwd(d);
     }
@@ -376,6 +417,7 @@ async fn run_unix(
     let mut fg_tick = tokio::time::interval(FG_EVERY);
     fg_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut leftover_probes = 0;
+    let mut stale = Stale::default();
     let end = loop {
         tokio::select! {
             // A signal first: a shutdown that stops everything ends the program too, and the snapshot is kept then.
@@ -390,6 +432,8 @@ async fn run_unix(
             _ = fg_tick.tick() => {
                 probe_fg(&shared, pair.master.process_group_leader(), child_pid.unwrap_or(0));
                 clear_leftovers(&window, &shared, &mut leftover_probes);
+                drop_stale(&shared, &mut stale);
+                sweep_resumes(&shared, Instant::now());
             }
             _ = tick.tick() => {
                 tick_sync(&shared, Emu::tick);
@@ -531,6 +575,8 @@ async fn run_win(
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut fg_tick = tokio::time::interval(FG_EVERY);
     fg_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut leftover_probes = 0;
+    let mut stale = Stale::default();
     let end = loop {
         tokio::select! {
             biased;
@@ -545,7 +591,11 @@ async fn run_win(
             },
             _ = shared.end.notified() => break End::Ended,
             status = &mut exited => break win_exit_end(status),
-            _ = fg_tick.tick() => probe_fg(&shared, super::fg::foreground(child_pid), child_pid),
+            _ = fg_tick.tick() => {
+                probe_fg(&shared, super::fg::foreground(child_pid), child_pid);
+                clear_leftovers(&window, &shared, &mut leftover_probes);
+                drop_stale(&shared, &mut stale);
+            }
             _ = tick.tick() => {
                 tick_sync(&shared, Emu::tick);
                 resize_window(&window, &shared);
@@ -655,14 +705,12 @@ pub(super) fn own_shell(fg: &super::fg::Fg) -> bool {
 
 /// Probes in a row that must see the shell in front of a full-screen program's leftovers before they are cleared:
 /// one could be the moment the program exits, its own clean-up still on the way.
-#[cfg_attr(not(unix), allow(dead_code))]
 const LEFTOVER_PROBES: u8 = 2;
 
 /// A full-screen program killed before it cleaned up leaves the alt screen (and mouse reports) on with the shell back
 /// in front; the wheel then scrolls nothing, there or in the window. Once `LEFTOVER_PROBES` probes in a row saw that,
 /// both are switched off, in the window and the emulator alike, as `printf '\e[?1049l'` would. Never waits for the
-/// window, like `resize_window`. Not on Windows yet: it waits for that machine's gate.
-#[cfg_attr(not(unix), allow(dead_code))]
+/// window, like `resize_window`.
 fn clear_leftovers<W: Write>(window: &Mutex<Window<W>>, shared: &Shared, probes: &mut u8) {
     if !own_shell(&shared.fg.lock().unwrap_or_else(|e| e.into_inner())) {
         *probes = 0;
@@ -690,6 +738,98 @@ fn clear_leftovers<W: Write>(window: &Mutex<Window<W>>, shared: &Shared, probes:
     drop(w);
     *probes = 0;
     shared.rev.send_modify(|r| *r += 1);
+}
+
+/// Probes in a row that must see the shell in front before a program's status is dropped: one could be the moment the
+/// program exits, its last report still on the way.
+const STALE_PROBES: u8 = 2;
+
+/// What the main loop keeps for [`drop_stale`] from probe to probe.
+#[derive(Default)]
+struct Stale {
+    /// A probe has seen another program in front: this shell gives its jobs groups of their own. Once set it stays.
+    /// One without job control (`sh -c 'claude; …'`, a script) shares its group with the program it runs, and looks
+    /// to be in front all the while: there the status of a live program would be dropped.
+    jobs: bool,
+    /// Probes in a row that saw the shell in front of a status to drop.
+    probes: u8,
+}
+
+/// A program killed while it worked or waited for an answer never says it is gone, and a shell without prompt marks does
+/// not either. Once `STALE_PROBES` probes in a row saw the shell back in front, what only a running program can be (idle,
+/// working, blocked) is dropped; done and error stay. The tracker drops it, not `ps` alone: below a child that asks
+/// there may be a root that is done.
+fn drop_stale(shared: &Shared, stale: &mut Stale) {
+    let shell = {
+        let fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner());
+        stale.jobs |= fg.probed && !fg.shell;
+        own_shell(&fg)
+    };
+    if !shell || !stale.jobs {
+        stale.probes = 0;
+        return;
+    }
+    let mut ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
+    let mut tracker = shared.tracker.lock().unwrap_or_else(|e| e.into_inner());
+    if !tracker.as_ref().is_some_and(|t| t.has_transient()) {
+        stale.probes = 0;
+        return;
+    }
+    stale.probes += 1;
+    if stale.probes < STALE_PROBES {
+        return;
+    }
+    stale.probes = 0;
+    retrack(shared, &mut ps, &mut tracker, |t| t.shell_is_back(now()));
+}
+
+/// The OSC 7577 token of this terminal; none when that is off, and none for root.
+#[cfg(unix)]
+fn resume_token(on: bool, euid: u32) -> Option<pr::Token> {
+    if on && euid != 0 { pr::Token::new() } else { None }
+}
+
+/// Runs `f` on what the programs reported to be taken up again with; it says whether the choice changed. False when
+/// there is no such table (any more): one that `f` panicked on is dropped, as nothing a program prints may end run.
+#[cfg(unix)]
+fn with_resumes(shared: &Shared, f: impl FnOnce(&mut pr::Table) -> bool) -> bool {
+    let mut resumes = shared.resumes.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(t) = resumes.as_mut() else { return false };
+    let changed = std::panic::catch_unwind(AssertUnwindSafe(|| f(t)));
+    if changed.is_err() {
+        *resumes = None;
+    }
+    drop(resumes);
+    if *changed.as_ref().unwrap_or(&true) {
+        shared.touch();
+    }
+    changed.is_ok()
+}
+
+/// Takes the OSC 7577 reports in a chunk of output. Without a table the scanner goes too. With the first record the
+/// restored command has run, so `pending_resume` goes: it must not come back when the record does not last.
+#[cfg(unix)]
+fn feed_resumes(scan: &mut Option<pr::Scanner>, shared: &Shared, bytes: &[u8], procs: &dyn pr::Procs) {
+    let (Some(sc), Some((_, root))) = (scan.as_mut(), shared.pty.get()) else { return };
+    let mut changed = false;
+    let on = with_resumes(shared, |t| {
+        sc.feed(bytes, |body| changed |= t.report(body, *root, now(), Instant::now(), procs));
+        changed
+    });
+    // With `resumes` free again.
+    if changed && shared.shell.lock().unwrap_or_else(|e| e.into_inner()).pending_resume.take().is_some() {
+        shared.touch();
+    }
+    if !on {
+        *scan = None;
+    }
+}
+
+/// Once a second: the reports of processes that are gone go. Not called any more once run ends: what is there then is
+/// what to restore.
+#[cfg(unix)]
+fn sweep_resumes(shared: &Shared, at: Instant) {
+    with_resumes(shared, |t| t.to_sweep() && t.sweep(at, &pr::System));
 }
 
 /// Why the main loop stopped.
@@ -835,6 +975,7 @@ fn snapshot_with(
         pid: Some(shared.meta.pid),
         by: shared.meta.by.clone(),
         base,
+        resume: shared.resume(),
     }
 }
 
@@ -909,12 +1050,16 @@ pub(super) fn pump_output<W: Write>(
     shared: &Shared,
     drained: oneshot::Sender<()>,
     feed: impl Fn(&mut Emu, &[u8]),
-    mut tracker: Option<Tracker>,
+    tracker: Option<Tracker>,
     fresh_fg: impl Fn(&Shared),
 ) {
+    // Shared with the main loop (`drop_stale`).
+    *shared.tracker.lock().unwrap_or_else(|e| e.into_inner()) = tracker;
     let mut b = vec![0u8; 64 * 1024];
     let mut titles = Some(super::title::Titles::default());
     let mut shell_scan = Some(super::ps::Scanner::default());
+    #[cfg(unix)]
+    let mut resume_scan = Some(pr::Scanner::default());
     loop {
         let n = match pty.read(&mut b) {
             Ok(0) => break,
@@ -928,23 +1073,22 @@ pub(super) fn pump_output<W: Write>(
         // The probe's answer is queued before the window sees the chunk, so the window's own answers to whatever
         // the program sent after the probe come behind it. The tracker is outside `guarded`: an emulator panic
         // cannot stop it. At most MAX_REPLIES answers per chunk keeps an unread input queue bounded by the output.
-        if tracker.is_some() {
-            let at = now();
-            match track(&mut tracker, |t| t.feed(&b[..n], at)) {
-                Some(fed) => {
-                    if fed.probes > 0 {
-                        let answer = PROBE_REPLY.repeat(fed.probes.min(MAX_REPLIES));
-                        let _line = shared.fill_line(&answer);
-                        let _ = shared.input.send(answer);
-                    }
-                    if let Some(t) = tracker.as_ref().filter(|_| fed.changed || fed.turned) {
-                        shared.put_ps(&mut ps, t.ps().cloned(), t.shell_last());
-                    }
-                }
-                // The tracker panicked and is gone: the status stops, the output keeps flowing.
-                None if tracker.is_none() => shared.put_ps(&mut ps, None, false),
-                None => {}
-            }
+        let mut tracker = shared.tracker.lock().unwrap_or_else(|e| e.into_inner());
+        let on = tracker.is_some();
+        let at = now();
+        let fed = track(&mut tracker, |t| t.feed(&b[..n], at));
+        match (&fed, tracker.as_ref()) {
+            (Some(fed), Some(t)) if fed.changed || fed.turned => shared.put_ps(&mut ps, t.ps().cloned(), t.shell_last()),
+            // The tracker panicked and is gone: the status stops, the output keeps flowing.
+            (None, None) if on => shared.put_ps(&mut ps, None, false),
+            _ => {}
+        }
+        // Not held while the answer takes `shell` and looks up who is in front, nor while the window is written.
+        drop(tracker);
+        if let Some(fed) = fed.filter(|f| f.probes > 0) {
+            let answer = PROBE_REPLY.repeat(fed.probes.min(MAX_REPLIES));
+            let _line = shared.fill_line(&answer);
+            let _ = shared.input.send(answer);
         }
         // Titles are kept whether or not the tracker runs. A panic there only ends the titles.
         if let Some(t) = titles.as_mut() {
@@ -1016,6 +1160,8 @@ pub(super) fn pump_output<W: Write>(
             }
         }
         drop(ps);
+        #[cfg(unix)]
+        feed_resumes(&mut resume_scan, shared, &b[..n], &pr::System);
         // A window that is gone is no reason to stop: viewers still see the screen.
         {
             let mut w = window.lock().unwrap_or_else(|e| e.into_inner());
@@ -1030,6 +1176,20 @@ pub(super) fn pump_output<W: Write>(
             // Under the window's lock, so bytes of our own (`clear_leftovers`) reach both in the same order.
             guarded(shared, None, |emu| feed(emu, &b[..n]));
         }
+        let reads = shared.ps.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|p| p.reads_screen());
+        if reads {
+            // The screen first, with neither lock held. If the main loop dropped the question since, `saw` takes nothing.
+            let seen = shared.asks();
+            if seen.is_some() || shared.on_screen(|s| super::ask::unread(&s.lines)) == Some(true) {
+                let mut ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
+                let mut tracker = shared.tracker.lock().unwrap_or_else(|e| e.into_inner());
+                retrack(shared, &mut ps, &mut tracker, |t| match seen {
+                    Some(s) => t.saw(s.ask, s.cols),
+                    None => t.unread(),
+                });
+            }
+            super::reply::finish(shared);
+        }
         shared.activity.store(now(), Ordering::Relaxed);
         shared.rev.send_modify(|r| *r += 1);
     }
@@ -1038,7 +1198,7 @@ pub(super) fn pump_output<W: Write>(
 
 /// Runs `f` on the tracker; if it panics the tracker is dropped (None) and so is the result. Nothing the program
 /// prints may stop `pump_output`, the only thread draining the pty.
-fn track(tracker: &mut Option<Tracker>, f: impl FnOnce(&mut Tracker) -> Fed) -> Option<Fed> {
+fn track<T>(tracker: &mut Option<Tracker>, f: impl FnOnce(&mut Tracker) -> T) -> Option<T> {
     let t = tracker.as_mut()?;
     match std::panic::catch_unwind(AssertUnwindSafe(|| f(t))) {
         Ok(v) => Some(v),
@@ -1046,6 +1206,17 @@ fn track(tracker: &mut Option<Tracker>, f: impl FnOnce(&mut Tracker) -> Fed) -> 
             *tracker = None;
             None
         }
+    }
+}
+
+/// [`track`] for an `f` that says whether it changed the status: puts the new one. With a tracker that panicked the
+/// status goes too. `ps` and `tracker` are what `shared` holds.
+fn retrack(shared: &Shared, ps: &mut Option<Ps>, tracker: &mut Option<Tracker>, f: impl FnOnce(&mut Tracker) -> bool) {
+    let changed = track(tracker, f);
+    match tracker.as_ref() {
+        Some(t) if changed == Some(true) => shared.put_ps(ps, t.ps().cloned(), t.shell_last()),
+        Some(_) => {}
+        None => shared.put_ps(ps, None, false),
     }
 }
 
@@ -1467,13 +1638,17 @@ mod tests {
             activity: AtomicU64::new(0),
             fit: Mutex::default(),
             ps: Mutex::new(None),
+            tracker: Mutex::new(None),
             title: Mutex::new(None),
             fg: Mutex::default(),
             fg_rev: watch::channel(0).0,
             shell: Mutex::default(),
+            #[cfg(unix)]
+            resumes: Mutex::default(),
             input_at: AtomicU64::new(0),
             input_ms: AtomicU64::new(0),
             seq_ms: AtomicU64::new(0),
+            next: Mutex::new(None),
             ps_seq: AtomicU64::new(0),
             shell_last: AtomicBool::new(false),
             dirty: watch::channel(0).0,
@@ -1618,6 +1793,16 @@ mod tests {
     }
 
     #[test]
+    fn a_tracker_that_panics_later_takes_its_status_along() {
+        let (sh, _rx) = shared_with_input(30, 4);
+        print(&sh, ASKING);
+        let seq = sh.status().ps.unwrap().seq;
+        retrack(&sh, &mut sh.ps.lock().unwrap(), &mut sh.tracker.lock().unwrap(), |_| panic!("tracker fell over"));
+        assert!(sh.tracker.lock().unwrap().is_none());
+        assert_eq!((sh.status().ps, sh.ps_seq.load(Ordering::Relaxed)), (None, seq + 1));
+    }
+
+    #[test]
     fn a_report_updates_shared_ps() {
         let (sh, _rx) = shared_with_input(30, 4);
         let window = Mutex::new(Window::new(Vec::new()));
@@ -1626,6 +1811,183 @@ mod tests {
         pump_output(pty, &window, &sh, tx, Emu::feed, Some(Tracker::default()), |_: &Shared| {});
         let ps = sh.status().ps.unwrap();
         assert_eq!((ps.state.as_str(), ps.kind.as_deref()), ("blocked", Some("permission")));
+    }
+
+    const ASKING: &[u8] = b"\x1b]7501;state=blocked:kind=permission:app=claude-code\x07";
+
+    /// More output through the pump, to the tracker the output before it left.
+    fn print(sh: &Shared, b: &'static [u8]) {
+        let t = sh.tracker.lock().unwrap().take().unwrap_or_default();
+        let (tx, _d) = oneshot::channel();
+        pump_output(Chunks(VecDeque::from([b])), &Mutex::new(Window::new(Vec::new())), sh, tx, Emu::feed, Some(t), |_: &Shared| {});
+    }
+
+    /// A probe saw the program in front; now the shell is.
+    fn shell_after_claude(sh: &Shared) -> Stale {
+        let mut stale = Stale::default();
+        *sh.fg.lock().unwrap() = fg_of("claude", "/h", false, 9);
+        drop_stale(sh, &mut stale);
+        *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
+        stale
+    }
+
+    #[test]
+    fn the_shell_back_in_front_twice_ends_what_only_a_running_program_can_be() {
+        let reports = [(ASKING, "blocked"), (b"\x1b]7501;state=working\x07", "working"), (b"\x1b]7501;state=idle\x07", "idle")];
+        for (report, state) in reports {
+            let (sh, _rx) = super::super::reply::tests::shared();
+            print(&sh, report);
+            let seq = sh.st().unwrap().seq;
+            let mut stale = shell_after_claude(&sh);
+            drop_stale(&sh, &mut stale);
+            assert_eq!(sh.status().ps.unwrap().state, state, "one probe could be the moment the program exits");
+            drop_stale(&sh, &mut stale);
+            assert_eq!((sh.status().ps, sh.st()), (None, None), "{state}");
+            let after = sh.ps_seq.load(Ordering::Relaxed);
+            assert!(after > seq, "{state}");
+            // Nothing left to drop.
+            drop_stale(&sh, &mut stale);
+            drop_stale(&sh, &mut stale);
+            assert_eq!((sh.ps_seq.load(Ordering::Relaxed), stale.probes), (after, 0), "{state}");
+        }
+    }
+
+    #[test]
+    fn a_shell_never_seen_to_give_way_keeps_the_status() {
+        let (sh, _rx) = super::super::reply::tests::shared();
+        print(&sh, ASKING);
+        let was = sh.status().ps;
+        *sh.fg.lock().unwrap() = fg_of("sh", "/h", true, 5);
+        let mut stale = Stale::default();
+        for _ in 0..5 {
+            drop_stale(&sh, &mut stale);
+            assert_eq!(sh.status().ps, was);
+        }
+    }
+
+    #[test]
+    fn done_and_error_outlive_the_program() {
+        for (root, state) in [(&b"\x1b]7501;state=done:app=codex\x07"[..], "done"), (b"\x1b]7501;state=error:app=codex\x07", "error")] {
+            let (sh, _rx) = super::super::reply::tests::shared();
+            // Reported long ago, to tell when the state below the question began anew.
+            let mut t = Tracker::default();
+            t.feed(root, 10);
+            t.feed(b"\x1b]7501;state=blocked:id=a:kind=question\x07", 20);
+            sh.set_ps(t.ps().cloned());
+            *sh.tracker.lock().unwrap() = Some(t);
+            let was = sh.status().ps.unwrap();
+            assert_eq!((was.state.as_str(), was.children.len(), was.since), ("blocked", 1, 20));
+            let t0 = now();
+            let mut stale = shell_after_claude(&sh);
+            for _ in 0..4 {
+                drop_stale(&sh, &mut stale);
+            }
+            let ps = sh.status().ps.unwrap();
+            assert_eq!((ps.state.as_str(), ps.children.len(), ps.seq), (state, 0, was.seq + 1));
+            assert!((t0..=now()).contains(&ps.since), "{}", ps.since);
+            assert_eq!(ps.stopped, ps.since);
+        }
+    }
+
+    #[test]
+    fn another_program_in_front_keeps_the_status() {
+        let (sh, _rx) = super::super::reply::tests::shared();
+        print(&sh, ASKING);
+        let was = sh.status().ps;
+        let mut stale = Stale::default();
+        let mut probe = |fg: super::super::fg::Fg| {
+            *sh.fg.lock().unwrap() = fg;
+            drop_stale(&sh, &mut stale);
+            sh.status().ps
+        };
+        for _ in 0..5 {
+            assert_eq!(probe(fg_of("claude", "/h", false, 9)), was);
+        }
+        // Seen between two looks at the shell, it starts the count again.
+        for (prog, shell) in [("zsh", true), ("claude", false), ("zsh", true)] {
+            assert_eq!(probe(fg_of(prog, "/h", shell, 5)), was);
+        }
+        assert_eq!(probe(fg_of("zsh", "/h", true, 5)), None);
+    }
+
+    #[test]
+    fn a_report_after_the_clean_up_counts_again() {
+        let (sh, _rx) = super::super::reply::tests::shared();
+        print(&sh, b"\x1b]7501;state=blocked:id=a:kind=question\x07");
+        let mut stale = shell_after_claude(&sh);
+        drop_stale(&sh, &mut stale);
+        drop_stale(&sh, &mut stale);
+        let seq = sh.ps_seq.load(Ordering::Relaxed);
+        assert_eq!(sh.status().ps, None);
+        print(&sh, b"\x1b]7501;state=working\x07");
+        let ps = sh.status().ps.unwrap();
+        assert_eq!((ps.state.as_str(), ps.children.len(), ps.seq), ("working", 0, seq + 1));
+        assert_eq!(sh.st().unwrap().seq, seq + 1);
+    }
+
+    #[test]
+    fn a_child_that_changes_does_not_hide_what_was_typed() {
+        use super::super::reply::{apply, Reply};
+        let (sh, mut rx) = super::super::reply::tests::shared();
+        print(&sh, b"\x1b]7501;state=idle\x07");
+        let st = sh.st();
+        // Half a line, with no Enter yet.
+        sh.note_input();
+        let reports = [(&b"\x1b]7501;state=working:id=a\x07"[..], 1), (b"\x1b]7501;state=done:id=a\x07", 1), (b"\x1b]7501;state=clear:id=a\x07", 0)];
+        for (report, children) in reports {
+            print(&sh, report);
+            // As the Host component does: for the status it just saw.
+            let ps = sh.status().ps.unwrap();
+            assert_eq!(ps.children.len(), children);
+            let r = Reply { seq: Some(ps.seq), text: Some("x".into()), enter: true, ..Default::default() };
+            assert_eq!(apply(&sh, &r), Err(serde_json::json!({ "error": "typed", "seq": ps.seq })));
+            // Nor is it what `rapp term wait --after` waits for.
+            assert_eq!(sh.st(), st);
+        }
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn with_the_question_gone_the_hooks_word_is_the_state() {
+        let (sh, _rx) = super::super::reply::tests::shared();
+        let st = || sh.st().map(|s| (s.state, s.seq)).unwrap();
+        print(&sh, b"\x1b]7502;state;cwd=L3Q=\x07\x1b]133;A;rapp=1\x07\x1b]7502;run;bHM=\x07");
+        print(&sh, ASKING);
+        assert_eq!(st(), ("blocked".into(), 3));
+        let mut stale = shell_after_claude(&sh);
+        drop_stale(&sh, &mut stale);
+        drop_stale(&sh, &mut stale);
+        assert_eq!(st(), ("working".into(), 4), "no new prompt yet");
+        print(&sh, b"\x1b]133;A;rapp=1\x07");
+        assert_eq!(st(), ("done".into(), 5));
+    }
+
+    #[test]
+    fn what_opencode_asks_is_read_once_the_screen_has_it() {
+        let (cols, lines) = crate::pty::ask::tests::sample("permission-120");
+        let draw = |from: &str, to: &str| -> Vec<u8> {
+            let rows = lines.iter().enumerate().map(|(i, l)| format!("\x1b[{};1H{}", i + 1, l.replace(from, to)));
+            format!("\x1b[?2026h{}\x1b[?2026l", rows.collect::<String>()).into_bytes()
+        };
+        let (first, second) = (draw("", ""), draw("touch", "rm -f"));
+        // The last box is cut short inside its redraw.
+        let part = &draw("touch", "mv")[..9000];
+        let report = &b"\x1b]7501;state=blocked:kind=permission:app=opencode\x07"[..];
+        let run = |chunks: Vec<&[u8]>| {
+            let (sh, _rx) = shared_with_input(cols, lines.len() as u16);
+            let window = Mutex::new(Window::new(Vec::new()));
+            let (tx, _d) = oneshot::channel();
+            let pty = Chunks(chunks.into_iter().map(|c| c.to_vec()).collect::<Vec<_>>().leak().iter().map(|c| &c[..]).collect());
+            pump_output(pty, &window, &sh, tx, Emu::feed, Some(Tracker::default()), |_: &Shared| {});
+            let ps = sh.status().ps.unwrap();
+            (ps.seq, ps.ask.map(|a| a.text))
+        };
+        assert_eq!(run(vec![report]), (1, None));
+        assert_eq!(run(vec![report, &first]), (1, Some("touch 120.txt".into())));
+        assert_eq!(run(vec![report, &first, &second]), (2, Some("rm -f 120.txt".into())));
+        assert_eq!(run(vec![report, &first, part]), (1, Some("touch 120.txt".into())));
+        let other = &b"\x1b]7501;state=blocked:kind=permission:app=codex\x07"[..];
+        assert_eq!(run(vec![other, &first]), (1, None));
     }
 
     #[test]
@@ -1762,6 +2124,308 @@ mod tests {
         pump_output(Chunks(VecDeque::from([bytes])), &window, &sh, tx, Emu::feed, None, |_: &Shared| {});
         assert_eq!(window.lock().unwrap().get_ref().as_slice(), bytes);
         assert!(rx.try_recv().is_err() && sh.status().ps.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn root_gets_no_token() {
+        assert!(resume_token(true, 501).is_some());
+        assert!(resume_token(true, 0).is_none());
+        assert!(resume_token(false, 501).is_none());
+    }
+
+    /// Takes reports of the process `root` and those below it; the token they need.
+    #[cfg(unix)]
+    fn take_resumes(sh: &Shared, root: u32) -> String {
+        let token = pr::Token::new().unwrap();
+        let text = token.as_str().to_string();
+        *sh.resumes.lock().unwrap() = Some(pr::Table::new(token, unsafe { libc::geteuid() }));
+        sh.pty.set((std::fs::File::open("/dev/null").unwrap().into(), root)).unwrap();
+        text
+    }
+
+    /// An OSC 7577 report of `pid`, made now.
+    #[cfg(unix)]
+    fn report_7577(pid: u32, rest: &str, token: &str) -> Vec<u8> {
+        let body = pr::tests::signed(&format!("pid={pid}:time={}:{rest}", now()), token);
+        format!("\x1b]7577;{body}\x1b\\").into_bytes()
+    }
+
+    /// `pid` says now that `argv` (in base64) takes its session up again.
+    #[cfg(unix)]
+    fn resume_report(pid: u32, argv: &str, token: &str) -> Vec<u8> {
+        report_7577(pid, &format!("argv={argv}"), token)
+    }
+
+    #[cfg(unix)]
+    fn pump(sh: &Shared, bytes: &[u8]) -> Vec<u8> {
+        let window = Mutex::new(Window::new(Vec::new()));
+        let (tx, _d) = oneshot::channel();
+        pump_output(bytes, &window, sh, tx, Emu::feed, Some(Tracker::default()), |_: &Shared| {});
+        let out = window.lock().unwrap().get_ref().clone();
+        out
+    }
+
+    /// The command and the directory of the choice.
+    #[cfg(unix)]
+    fn chosen(sh: &Shared) -> Option<(Vec<String>, Option<String>)> {
+        sh.resumes.lock().unwrap().as_ref().unwrap().choice().map(|r| (r.argv.clone(), r.cwd.clone()))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_report_with_the_token_counts_and_a_forged_one_does_not() {
+        let (sh, _rx) = shared_with_input(30, 4);
+        let me = std::process::id();
+        let token = take_resumes(&sh, me);
+        let dirty = || *sh.dirty.borrow();
+        let before = dirty();
+        pump(&sh, &resume_report(me, "YQ==", "dummy-token-replace-me"));
+        assert_eq!((chosen(&sh), dirty()), (None, before));
+        let report = resume_report(me, "YQ==,LWM=", &token);
+        pump(&sh, &report);
+        let here = std::env::current_dir().unwrap().canonicalize().unwrap().to_str().unwrap().to_string();
+        let want = Some((vec!["a".to_string(), "-c".into()], Some(here)));
+        assert_eq!((chosen(&sh), dirty()), (want.clone(), before + 1));
+        pump(&sh, &report);
+        pump(&sh, &resume_report(me, "Yg==", "dummy-token-replace-me"));
+        assert_eq!((chosen(&sh), dirty()), (want, before + 1), "nothing new to save");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_report_in_two_reads_is_one() {
+        let me = std::process::id();
+        let len = resume_report(me, "YQ==", "dummy-token-replace-me").len();
+        for cut in [1, 5, len / 2, len - 1] {
+            let (sh, _rx) = shared_with_input(30, 4);
+            let token = take_resumes(&sh, me);
+            let report = resume_report(me, "YQ==", &token);
+            let (a, b) = report.split_at(cut);
+            let window = Mutex::new(Window::new(Vec::new()));
+            let (tx, _d) = oneshot::channel();
+            // Never hands out bytes of both in one read.
+            pump_output(a.chain(b), &window, &sh, tx, Emu::feed, None, |_: &Shared| {});
+            assert_eq!(chosen(&sh).map(|(argv, _)| argv), Some(vec!["a".to_string()]), "{cut}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restored_program_that_had_no_record_left_takes_no_later_one_along() {
+        let me = std::process::id();
+        // It took its record back, or lost it with a report that was refused.
+        for rest in ["clear=1", "argv="] {
+            let (sh, _rx) = shared_with_input(30, 4);
+            let token = take_resumes(&sh, me);
+            sh.resumes.lock().unwrap().as_mut().unwrap().restored();
+            let mut first = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+            pump(&sh, &resume_report(first.id(), "YQ==", &token));
+            let had = chosen(&sh).is_some();
+            pump(&sh, &report_7577(first.id(), rest, &token));
+            let has = chosen(&sh).is_some();
+            let _ = first.kill();
+            let _ = first.wait();
+            assert_eq!((had, has), (true, false), "{rest}");
+            sweep_resumes(&sh, Instant::now());
+            pump(&sh, &resume_report(me, "Yg==", &token));
+            sweep_resumes(&sh, Instant::now());
+            assert_eq!(chosen(&sh).map(|(argv, _)| argv), Some(vec!["b".to_string()]), "{rest}");
+        }
+    }
+
+    #[cfg(unix)]
+    fn resume_of(sh: &Shared) -> Option<saved::Resume> {
+        snapshot_with(sh, "/bin/zsh", 10, 20, |_| None).resume
+    }
+
+    /// The command a terminal was restored with waits for Enter; what was reported of it.
+    #[cfg(unix)]
+    fn wait_with_resume(sh: &Shared) -> saved::Resume {
+        let old = saved::Resume { argv: vec!["old".into()], cwd: Some("/w".into()), at: 5 };
+        let mut st = sh.shell.lock().unwrap();
+        (st.pending, st.pending_resume) = (Some("old".into()), Some(old.clone()));
+        old
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_snapshot_has_what_was_reported() {
+        let (sh, _rx) = shared_with_input(30, 4);
+        let me = std::process::id();
+        let token = take_resumes(&sh, me);
+        assert_eq!(resume_of(&sh), None);
+        let before = now();
+        pump(&sh, &resume_report(me, "YQ==,YiBj", &token));
+        let here = std::env::current_dir().unwrap().canonicalize().unwrap().to_str().unwrap().to_string();
+        let got = resume_of(&sh).unwrap();
+        assert_eq!((got.argv, got.cwd), (vec!["a".to_string(), "b c".into()], Some(here)));
+        assert!((before..=now()).contains(&got.at));
+        // It names "/r": that goes before where the process is.
+        pump(&sh, &report_7577(me, "argv=YQ==:cwd=L3I=", &token));
+        assert_eq!(resume_of(&sh).unwrap().cwd.as_deref(), Some("/r"));
+        pump(&sh, &report_7577(me, "clear=1", &token));
+        assert_eq!(resume_of(&sh), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_report_that_may_not_be_stored_is_none_and_not_the_one_before() {
+        let (sh, _rx) = shared_with_input(30, 4);
+        let me = std::process::id();
+        let token = take_resumes(&sh, me);
+        // "a --token=x"
+        pump(&sh, &resume_report(me, "YQ==,LS10b2tlbj14", &token));
+        assert!(chosen(&sh).is_some());
+        wait_with_resume(&sh);
+        assert_eq!(resume_of(&sh), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_report_from_a_strange_directory_is_not_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let odd = d.path().join("a\nb");
+        std::fs::create_dir(&odd).unwrap();
+        let (sh, _rx) = shared_with_input(30, 4);
+        let token = take_resumes(&sh, std::process::id());
+        let mut child = std::process::Command::new("/bin/sleep").arg("30").current_dir(&odd).spawn().unwrap();
+        pump(&sh, &resume_report(child.id(), "YQ==", &token));
+        let (read, control) = (chosen(&sh), resume_of(&sh));
+        // One byte more than fits, and one that fits.
+        let of_len = |n: usize| {
+            use base64::Engine as _;
+            let d = base64::engine::general_purpose::STANDARD.encode(format!("/{}", "x".repeat(n - 1)));
+            pump(&sh, &report_7577(child.id(), &format!("argv=YQ==:cwd={d}"), &token));
+            resume_of(&sh)
+        };
+        let (long, fits) = (of_len(4097), of_len(4096));
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(read.is_some_and(|(_, cwd)| cwd.is_some_and(|c| c.ends_with("a\nb"))));
+        let got = |r: Option<saved::Resume>| r.map(|r| (r.argv.join(" "), r.cwd.map(|c| c.len())));
+        assert_eq!((got(control), got(long), got(fits)), (None, None, Some(("a".into(), Some(4096)))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restored_resume_is_kept_until_the_command_runs() {
+        let (sh, _rx) = shared_with_input(30, 4);
+        take_resumes(&sh, std::process::id());
+        let old = wait_with_resume(&sh);
+        pump(&sh, b"\x1b]7502;state;cwd=L3Q=\x07\x1b]133;A;rapp=1\x07");
+        assert_eq!(resume_of(&sh), Some(old));
+        pump(&sh, b"\x1b]7502;run;bHM=\x07");
+        assert_eq!(resume_of(&sh), None);
+    }
+
+    /// Without the hook no run is reported: the first record says that the command ran.
+    #[cfg(unix)]
+    #[test]
+    fn a_restored_resume_never_comes_back_after_the_first_record() {
+        // How that record goes: taken back later, in the same read, or with a process that did not last.
+        for how in ["later", "at once", "died"] {
+            let (sh, _rx) = shared_with_input(30, 4);
+            let token = take_resumes(&sh, std::process::id());
+            sh.resumes.lock().unwrap().as_mut().unwrap().restored();
+            let old = wait_with_resume(&sh);
+            let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+            pump(&sh, &resume_report(child.id(), "YQ==", "dummy-token-replace-me"));
+            let forged = resume_of(&sh);
+            let mut bytes = resume_report(child.id(), "YQ==", &token);
+            let clear = report_7577(child.id(), "clear=1", &token);
+            if how == "at once" {
+                bytes.extend(&clear);
+            }
+            pump(&sh, &bytes);
+            let had = resume_of(&sh).map(|r| r.argv);
+            if how == "later" {
+                pump(&sh, &clear);
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            if how == "died" {
+                sweep_resumes(&sh, Instant::now());
+            }
+            assert_eq!((forged, had), (Some(old), (how != "at once").then(|| vec!["a".to_string()])), "{how}");
+            assert_eq!(resume_of(&sh), None, "{how}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_launched_program_counts_until_it_is_gone_and_one_whose_parent_ended_never_does() {
+        use std::io::BufRead;
+        // Each prints the pid of its `sleep`: one below the shell, and one whose own parent ends at once.
+        for (script, below) in [("sleep 30 & echo $!; wait", true), ("sh -c 'sleep 30 >/dev/null & echo $!'; echo; exec sleep 30", false)] {
+            let mut root = std::process::Command::new("/bin/sh").args(["-c", script]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+            let mut lines = std::io::BufReader::new(root.stdout.take().unwrap()).lines();
+            let pid: u32 = lines.next().unwrap().unwrap().parse().unwrap();
+            if !below {
+                // The empty line comes once the inner shell is gone.
+                lines.next().unwrap().unwrap();
+            }
+            let (sh, _rx) = shared_with_input(30, 4);
+            let token = take_resumes(&sh, root.id());
+            pump(&sh, &resume_report(pid, "YQ==", &token));
+            let got = chosen(&sh).map(|(argv, _)| argv);
+            let t0 = Instant::now();
+            sweep_resumes(&sh, t0);
+            let kept = chosen(&sh).is_some();
+            unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+            let _ = root.kill();
+            let _ = root.wait();
+            while super::super::fg::proc_of(pid).is_some() && t0.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let dirty = *sh.dirty.borrow();
+            assert_eq!((got, kept), (below.then(|| vec!["a".to_string()]), below), "{script}");
+            sweep_resumes(&sh, t0);
+            assert_eq!((chosen(&sh).is_some(), *sh.dirty.borrow()), (below, dirty), "{script}");
+            sweep_resumes(&sh, t0 + Duration::from_secs(2));
+            assert_eq!((chosen(&sh), *sh.dirty.borrow()), (None, dirty + below as u64), "{script}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_panic_over_a_report_ends_the_reports_and_nothing_else() {
+        struct Broken;
+        impl pr::Procs for Broken {
+            fn look(&self, _: u32) -> Option<pr::Proc> {
+                panic!("the lookup fell over")
+            }
+            fn cwd(&self, _: u32) -> Option<String> {
+                None
+            }
+        }
+        let (sh, _rx) = shared_with_input(30, 4);
+        let token = take_resumes(&sh, 1);
+        let mut scan = Some(pr::Scanner::default());
+        feed_resumes(&mut scan, &sh, b"hi", &Broken);
+        assert!(scan.is_some() && sh.resumes.lock().unwrap().is_some());
+        let report = resume_report(5, "YQ==", &token);
+        feed_resumes(&mut scan, &sh, &report, &Broken);
+        assert!(scan.is_none() && sh.resumes.lock().unwrap().is_none());
+        sweep_resumes(&sh, Instant::now());
+        assert_eq!(pump(&sh, &report), report);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn off_the_bytes_are_the_same() {
+        let me = std::process::id();
+        for on in [true, false] {
+            let (sh, mut rx) = shared_with_input(30, 4);
+            let token = if on { take_resumes(&sh, me) } else { "dummy-token-replace-me".into() };
+            let mut bytes = b"hi \xff\r\n\x1b]7501;?\x07\x1b]7501;state=working\x07".to_vec();
+            bytes.extend(resume_report(me, "YQ==", &token));
+            bytes.extend(b"\x1b]7577;?\x07\x1b]7577;pid=1:mac=0\x07there\x1b]7577;pid=");
+            assert!(pump(&sh, &bytes) == bytes, "{on}");
+            assert_eq!(rx.try_recv().unwrap(), PROBE_REPLY, "{on}");
+            assert!(rx.try_recv().is_err(), "{on}");
+            assert_eq!(sh.resumes.lock().unwrap().as_ref().map(|t| t.choice().is_some()), on.then_some(true));
+        }
     }
 
     #[test]

@@ -1,14 +1,16 @@
 import Flutter
 import GameController
 import Network
+import QuickLook
 import UIKit
 
-/// The `rapp/ios` channel: paths, device facts, network state, background time and the share sheet.
+/// The `rapp/ios` channel: paths, device facts, network state, background time, the share sheet and attachments.
 final class IosPlugin: NSObject, FlutterPlugin {
   private let channel: FlutterMethodChannel
   private var background: UIBackgroundTaskIdentifier = .invalid
   private let pathMonitor = NWPathMonitor()
   private var lastPath: NWPath?
+  private let attach = AttachPicker()
 
   init(channel: FlutterMethodChannel) {
     self.channel = channel
@@ -23,6 +25,8 @@ final class IosPlugin: NSObject, FlutterPlugin {
       DispatchQueue.main.async { self?.pathUpdated(path) }
     }
     pathMonitor.start(queue: DispatchQueue(label: "rapp.ios.path"))
+    AttachPicker.sweep()
+    attach.coming = { [weak self] in self?.attachmentsComing() }
   }
 
   static func register(with registrar: FlutterPluginRegistrar) {
@@ -89,14 +93,59 @@ final class IosPlugin: NSObject, FlutterPlugin {
       if Self.share(path) { result(true) } else {
         result(FlutterError(code: "share", message: "no view controller to present from", details: nil))
       }
+    case "openFile":
+      guard let path = args["path"] as? String, let from = Self.fromOthers, let file = Self.fetched(path, in: from) else {
+        return result(FlutterError(code: "openFile", message: "not a file from another device", details: nil))
+      }
+      if Self.preview(file) || Self.share(file.path) { result(true) } else {
+        result(FlutterError(code: "openFile", message: "no view controller to present from", details: nil))
+      }
+    case "openHtml":
+      guard let path = args["path"] as? String, let from = Self.fromOthers, let file = Self.fetched(path, in: from),
+        let top = Self.root
+      else {
+        return result(FlutterError(code: "openHtml", message: "not a file from another device, or no view controller", details: nil))
+      }
+      WebPreview.show(file, note: args["note"] as? String, over: top) {
+        result($0 ? true : FlutterError(code: "openHtml", message: "not presented", details: nil))
+      }
     case "openUrl":
       guard let text = args["url"] as? String, let url = URL(string: text) else {
         return result(FlutterError(code: "openUrl", message: "bad url", details: nil))
       }
       UIApplication.shared.open(url)
       result(true)
+    case "hasCamera":
+      result(UIImagePickerController.isSourceTypeAvailable(.camera))
+    case "pickAttachments":
+      guard let top = Self.root else {
+        return result(FlutterError(code: "failed", message: "no view controller to present from", details: nil))
+      }
+      attach.pick(args["kind"] as? String ?? "", over: top) {
+        switch $0 {
+        case .success(let p): result(["paths": p.paths, "failed": p.failed, "tooBig": p.tooBig])
+        case .failure(let e): result(FlutterError(code: e.rawValue, message: nil, details: nil))
+        }
+      }
+    case "clipboard":
+      AttachPicker.clipboard(.general, coming: attachmentsComing) { result(Self.map($0)) }
     default:
       result(FlutterMethodNotImplemented)
+    }
+  }
+
+  /// A SessionCopy map; an image has the text beside it as `text`.
+  private static func map(_ clip: AttachPicker.Clip) -> [String: Any]? {
+    switch clip {
+    case .files(let p): return ["kind": "files", "files": p.paths, "failed": p.failed, "tooBig": p.tooBig]
+    case .image(let image, let text):
+      var copy: [String: Any] = ["kind": "image"]
+      copy["bytes"] = image.map { FlutterStandardTypedData(bytes: $0.0) }
+      copy["uti"] = image?.1.identifier
+      copy["text"] = text
+      return copy
+    case .text(let text): return ["kind": "text", "text": text]
+    case .nothing: return nil
     }
   }
 
@@ -156,6 +205,33 @@ final class IosPlugin: NSObject, FlutterPlugin {
     background = .invalid
   }
 
+  /// The data root's `files/from/`: where the hub puts what it gets from other devices (rust/conn/src/res/store.rs).
+  private static var fromOthers: URL? {
+    try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+      .appendingPathComponent("rapp/files/from")
+  }
+
+  /// [path] with its links resolved, when it is a file in the directory [from]: nothing else is opened.
+  static func fetched(_ path: String, in from: URL) -> URL? {
+    guard let from = resolved(from.path), let file = resolved(path), file.hasPrefix(from + "/") else { return nil }
+    var folder: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: file, isDirectory: &folder), !folder.boolValue else { return nil }
+    return URL(fileURLWithPath: file, isDirectory: false)
+  }
+
+  private static func resolved(_ path: String) -> String? {
+    guard let real = realpath(path, nil) else { return nil }
+    defer { free(real) }
+    return String(cString: real)
+  }
+
+  /// The system's preview over the whole screen; false when it cannot show [file].
+  private static func preview(_ file: URL) -> Bool {
+    guard QLPreviewController.canPreview(file as NSURL), let top = root else { return false }
+    (top.presentedViewController ?? top).present(FilePreview(file), animated: true)
+    return true
+  }
+
   /// The share sheet for one file (also SessionPlugin's 显示位置 on iOS).
   @discardableResult
   static func share(_ path: String) -> Bool {
@@ -172,6 +248,11 @@ final class IosPlugin: NSObject, FlutterPlugin {
 
   @objc private func keyboardChanged() {
     channel.invokeMethod("keyboardChanged", arguments: nil)
+  }
+
+  /// No picker is up, and files for a terminal are being copied: Dart's writing panel says so when it takes long.
+  private func attachmentsComing() {
+    channel.invokeMethod("attachmentsComing", arguments: nil)
   }
 
   @objc private func memoryWarning() {
@@ -195,4 +276,29 @@ final class IosPlugin: NSObject, FlutterPlugin {
   private static func place(_ path: NWPath) -> [String] {
     path.availableInterfaces.map { $0.name } + path.gateways.map { "\($0)" }
   }
+}
+
+/// The system's preview of one file.
+final class FilePreview: QLPreviewController, QLPreviewControllerDataSource {
+  private var file: URL?
+
+  convenience init(_ file: URL) {
+    self.init(nibName: nil, bundle: nil)
+    self.file = file
+    dataSource = self
+    // Not .fullScreen: that takes Flutter's view off the screen, which is expected (not tried) to count as the background
+    // and to close the sessions.
+    modalPresentationStyle = .overFullScreen
+  }
+
+  func numberOfPreviewItems(in controller: QLPreviewController) -> Int { file == nil ? 0 : 1 }
+
+  func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+    (file ?? URL(fileURLWithPath: "/")) as NSURL
+  }
+
+  // A key the preview has no use for would go on to the controller below, and from there to the remote session.
+  override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {}
+  override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {}
+  override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {}
 }

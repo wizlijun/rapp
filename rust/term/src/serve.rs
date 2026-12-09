@@ -8,10 +8,8 @@
 
 pub mod commands;
 
-use crate::by::Caller;
+use crate::by::{Caller, Far};
 use crate::config::{self, TermConfig};
-#[cfg(unix)]
-use crate::id::session_name;
 use crate::id::{clean_name, TermId};
 use crate::list::TermRow;
 use crate::proto::{self, Out, MAX_LINE};
@@ -32,7 +30,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::UnboundedSender;
@@ -57,7 +55,7 @@ const OLD_RUN_END: &str = "this window was opened by an older version and cannot
 const OLD_RUN: &str = "this window was opened by an older version and cannot be renamed";
 const OLD_RUN_REPLY: &str = "this window was opened by an older version and cannot take a reply";
 const INVALID_NAME: &str = "invalid name";
-const UNKNOWN_APP: &str = "unknown terminal app";
+pub const UNKNOWN_APP: &str = "unknown terminal app";
 const NOT_STARTED: &str = "the terminal window did not start in 10 s";
 const NO_LAUNCHER: &str = "terminal app unavailable: a graphical desktop and installed terminal are required";
 const NO_SHELL: &str = "this shell is not found any more";
@@ -111,12 +109,6 @@ const ASKER_GONE: &str = "the asker left before the terminal window was opened";
 /// The same for a reply.
 const REPLY_ASKER_GONE: &str = "the asker left before the reply was sent";
 
-/// The error for the system dialogs on this Mac's screen now ([`sysdialog::message`]); None when there are none.
-#[cfg(unix)]
-async fn dialog_up() -> Option<String> {
-    tokio::task::spawn_blocking(|| sysdialog::message(&sysdialog::on_screen())).await.ok().flatten()
-}
-
 pub struct ServeOpts {
     /// `term.json`, read afresh for every request.
     pub config: PathBuf,
@@ -128,6 +120,12 @@ pub struct ServeOpts {
     pub launch_with: Option<PathBuf>,
     /// Look up the installed shells with this instead of the machine's own, for tests.
     pub shells_with: Option<Arc<dyn Fn() -> Vec<Shell> + Send + Sync>>,
+    /// Look up the terminal apps with this instead of the machine's own, for tests.
+    pub launchers_with: Option<Arc<dyn Fn() -> Vec<String> + Send + Sync>>,
+    /// How long the terminal apps found are good for: one installed meanwhile shows after it.
+    pub recheck: Duration,
+    /// Look for system dialogs with this instead of on the machine's screen, for tests.
+    pub dialogs_with: Option<Arc<dyn Fn() -> Vec<crate::pty::sysdialog::Dialog> + Send + Sync>>,
     /// Read the boot time with this instead of the machine's own, for tests.
     pub boot_with: Option<fn() -> Option<u64>>,
     /// How long a new terminal's shell has to come to its first prompt, where the command it was opened for is typed.
@@ -143,6 +141,10 @@ impl ServeOpts {
             pty_dir,
             launch_with: None,
             shells_with: None,
+            launchers_with: None,
+            // Linux rechecks the desktop on demand.
+            recheck: if cfg!(target_os = "linux") { Duration::ZERO } else { Duration::from_secs(30) },
+            dialogs_with: None,
             boot_with: None,
             prompt_wait: Duration::from_secs(20),
         }
@@ -201,14 +203,23 @@ enum Req {
     OpenNamed { name: String, cwd: String },
     /// Bring this machine's terminal `term` to the front in its Terminal window.
     Front { term: String },
+    /// The terminal the Host component looks after, by id; none: no terminal is. Every row of it then has
+    /// `host_agent`. For this machine's own service, like `Saved`; kept in memory only.
+    MarkHost {
+        #[serde(default)]
+        term: Option<String>,
+    },
     // The rest is what the `rapp term` commands ask ([`commands`]), for this machine's own service. `here` is this
-    // device's id, `caller` the terminal the command was run in, `term` an id or a name.
+    // device's id, `caller` the terminal the command was run in, `far` what its device says of it when that is another one,
+    // `term` an id or a name.
     Told,
     Find { term: String },
     OpenCmd {
         here: String,
         #[serde(default)]
         caller: Option<Caller>,
+        #[serde(default)]
+        far: Option<Far>,
         #[serde(default)]
         name: Option<String>,
         cwd: String,
@@ -219,6 +230,8 @@ enum Req {
         here: String,
         #[serde(default)]
         caller: Option<Caller>,
+        #[serde(default)]
+        far: Option<Far>,
         term: String,
         #[serde(flatten)]
         text: commands::Text,
@@ -228,10 +241,16 @@ enum Req {
         #[serde(default)]
         lines: u32,
     },
+    /// What is written like a path on the screen, and the foreground program's directory; for the local service.
+    Paths {
+        term: String,
+    },
     EndOwn {
         here: String,
         #[serde(default)]
         caller: Option<Caller>,
+        #[serde(default)]
+        far: Option<Far>,
         term: String,
     },
 }
@@ -247,9 +266,12 @@ pub struct TermList {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct HostRow {
     pub host: Option<String>,
-    /// The terminal programs this host offers to start a session with.
+    /// The terminal programs this host offers to start a session with, the one to use first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub launchers: Vec<String>,
+    /// Whether a person put `launchers` in order (`set_term_apps`); none from a version that cannot keep an order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ordered: Option<bool>,
     /// The shells installed here, the user's own first, looked up on every list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shells: Vec<Shell>,
@@ -270,6 +292,9 @@ pub struct SavedRow {
     pub saved: u64,
     /// Whether it was saved before this machine last started.
     pub boot: bool,
+    /// Whether a program in it reported a command that takes its session up again; never the command.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resume: bool,
 }
 
 /// What every connection shares.
@@ -279,10 +304,13 @@ pub struct Worker {
     /// The unread state of this machine's sessions.
     unread: Arc<Mutex<Unread>>,
     events: UnboundedSender<Value>,
-    /// macOS launcher discovery is unchanged; Linux rechecks the desktop on demand.
-    launchers: Vec<String>,
+    /// The terminal apps as last found (`ServeOpts::recheck`).
+    launchers: Arc<Mutex<Launchers>>,
     /// One window opening at a time (an `open`, or one terminal of a `restore`).
     opening: tokio::sync::Mutex<()>,
+    /// The system dialogs the last failed open met.
+    #[cfg(unix)]
+    blamed: Mutex<sysdialog::Blamed>,
     /// Bumped when a rename is done, so every watch hears it and a watch does not wait out its `poll` to show the new name.
     rescan: tokio::sync::watch::Sender<u64>,
     /// The holder pid of each session id seen in a scan, kept while its socket file is there: a session missing
@@ -290,6 +318,27 @@ pub struct Worker {
     seen: Seen,
     /// True while an ended-tab sweep runs: one at a time.
     sweeping: Arc<AtomicBool>,
+    /// The Host Agent terminal (`MarkHost`).
+    host: Host,
+}
+
+/// The id of the Host Agent terminal, when there is one.
+type Host = Arc<Mutex<Option<String>>>;
+
+/// Puts `host_agent` on the rows of the Host Agent terminal.
+fn mark_host(rows: &mut [TermRow], host: &Mutex<Option<String>>) {
+    let host = lock(host);
+    for r in rows {
+        r.host_agent = host.as_deref() == Some(r.id.as_str());
+    }
+}
+
+#[derive(Default)]
+struct Launchers {
+    /// When they were looked up, and what was there.
+    found: Option<(Instant, Vec<String>)>,
+    /// A lookup runs in the background: one at a time.
+    looking: bool,
 }
 
 /// Session id (its key, or its name) to holder pid.
@@ -325,16 +374,25 @@ pub async fn serve(
 
 impl Worker {
     pub fn new(token: String, opts: ServeOpts, events: UnboundedSender<Value>) -> Worker {
+        // Looked up before the first list, so none waits for it; with no `recheck` every list looks for itself.
+        let found = (!opts.recheck.is_zero()).then(|| {
+            let found = opts.launchers_with.as_ref().map_or_else(|| launch::launchers(&[]), |f| f());
+            (Instant::now(), found)
+        });
+        let launchers = Arc::new(Mutex::new(Launchers { found, looking: false }));
         let w = Worker {
             opts,
             token,
             unread: Arc::new(Mutex::new(Unread::new(unix_now()))),
             events,
-            launchers: if cfg!(target_os = "linux") { Vec::new() } else { launch::launchers() },
+            launchers,
             opening: Default::default(),
+            #[cfg(unix)]
+            blamed: Default::default(),
             rescan: tokio::sync::watch::channel(0).0,
             seen: Default::default(),
             sweeping: Default::default(),
+            host: Default::default(),
         };
         // Tabs whose holder ended while no worker ran.
         if w.sweeps() {
@@ -344,6 +402,11 @@ impl Worker {
             }
         }
         w
+    }
+
+    /// Whether `s` is the Host Agent terminal.
+    fn is_host(&self, s: &Status) -> bool {
+        lock(&self.host).as_deref() == Some(pty_id(s).as_str())
     }
 
     /// The live `run` sessions of this machine; none when the token cannot be had.
@@ -453,7 +516,7 @@ impl Worker {
             }
             Req::Open { shell, app, from } => {
                 let v = match self.open(shell.as_deref(), &app, from.as_deref(), closed(&mut r)).await {
-                    Ok(id) => json!({ "id": id }),
+                    Ok(st) => opened(&app, &st),
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -492,6 +555,14 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
+            Req::MarkHost { term } => {
+                let changed = std::mem::replace(&mut *lock(&self.host), term.clone()) != term;
+                if changed {
+                    // Every watch hears it now, not at its next `poll`.
+                    self.rescan.send_modify(|g| *g += 1);
+                }
+                reply(&mut w, &json!({ "ok": true })).await
+            }
             Req::Named { name } => {
                 let v = match cfg {
                     Ok(_) => self.named(&name).await,
@@ -523,18 +594,18 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::OpenCmd { here, caller, name, cwd, argv } => {
+            Req::OpenCmd { here, caller, far, name, cwd, argv } => {
+                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => {
-                        self.open_cmd(&here, caller.as_ref(), name.as_deref(), &cwd, &argv, closed(&mut r)).await
-                    }
+                    Ok(_) => self.open_cmd(who, name.as_deref(), &cwd, &argv, closed(&mut r)).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
             }
-            Req::Say { here, caller, term, text } => {
+            Req::Say { here, caller, far, term, text } => {
+                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => self.say(&here, caller.as_ref(), &term, &text, closed(&mut r)).await,
+                    Ok(_) => self.say(who, &term, &text, closed(&mut r)).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -546,9 +617,17 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::EndOwn { here, caller, term } => {
+            Req::Paths { term } => {
                 let v = match cfg {
-                    Ok(_) => self.end_own(&here, caller.as_ref(), &term).await,
+                    Ok(_) => self.paths(&term).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::EndOwn { here, caller, far, term } => {
+                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
+                let v = match cfg {
+                    Ok(_) => self.end_own(who, &term).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -568,7 +647,9 @@ impl Worker {
     /// This machine's sessions and what it offers.
     pub async fn list(&self) -> TermList {
         let statuses = self.pty_statuses().await;
-        TermList { terms: pty_rows(&self.unread, &statuses, unix_now()), hosts: self.hosts(&statuses).await }
+        let mut terms = pty_rows(&self.unread, &statuses, unix_now());
+        mark_host(&mut terms, &self.host);
+        TermList { terms, hosts: self.hosts(&statuses).await }
     }
 
     /// This machine as a host, with the shells it has now and the terminals that can be restored: not those of
@@ -578,9 +659,18 @@ impl Worker {
         let saved = self
             .restorable(live)
             .into_iter()
-            .map(|s| SavedRow { boot: boot.is_some_and(|b| s.saved < b), key: s.key, name: s.name, prog: s.prog, saved: s.saved })
+            .map(|s| SavedRow {
+                boot: boot.is_some_and(|b| s.saved < b),
+                resume: s.resume.is_some(),
+                key: s.key,
+                name: s.name,
+                prog: s.prog.map(plain),
+                saved: s.saved,
+            })
             .collect();
-        vec![HostRow { host: None, launchers: self.available_launchers().await, shells: self.shells(), saved }]
+        let order = self.app_order();
+        let launchers = launch::in_order(self.found_launchers().await, &order);
+        vec![HostRow { host: None, launchers, ordered: Some(!order.is_empty()), shells: self.shells(), saved }]
     }
 
     fn shells(&self) -> Vec<Shell> {
@@ -635,10 +725,14 @@ impl Worker {
                     "saved": s.saved,
                     "boot": boot.is_some_and(|b| s.saved < b),
                 });
-                for (k, x) in [("prog", s.prog), ("cmd", s.cmd), ("cwd", s.cwd)] {
+                // What a program put there may hold control or bidi characters: they are not shown.
+                for (k, x) in [("prog", s.prog.map(plain)), ("cmd", s.cmd.map(plain)), ("cwd", s.cwd)] {
                     if let Some(x) = x {
                         v[k] = json!(x);
                     }
+                }
+                if s.resume.is_some() {
+                    v["resume"] = json!(true);
                 }
                 v
             })
@@ -661,6 +755,9 @@ impl Worker {
             .filter(|s| s.name == name)
             .map(|s| {
                 let mut v = json!({ "id": pty_id(s), "name": s.name, "fg": s.fg, "shell": s.shell, "prompt": s.prompt() });
+                if self.is_host(s) {
+                    v["host_agent"] = json!(true);
+                }
                 if let Some(ps) = &s.ps {
                     v["ps"] = json!(ps);
                 }
@@ -673,13 +770,41 @@ impl Worker {
         json!({ "ok": true, "busy": busy, "terms": terms })
     }
 
+    /// This machine's terminal apps, the one to use first.
     async fn available_launchers(&self) -> Vec<String> {
-        if cfg!(target_os = "linux") {
-            // The user bus can be unavailable: keep its bounded wait off the I/O runtime.
-            tokio::task::spawn_blocking(launch::launchers).await.unwrap_or_default()
-        } else {
-            self.launchers.clone()
-        }
+        launch::in_order(self.found_launchers().await, &self.app_order())
+    }
+
+    /// The order in `term.json`; none when it cannot be read just now.
+    fn app_order(&self) -> Vec<String> {
+        config::load(&self.opts.config).map(|c| c.apps).unwrap_or_default()
+    }
+
+    /// What is there as last found; past `recheck` that still goes out at once while a lookup runs in the background, and
+    /// the next list has its result. A lookup is waited for only when `recheck` is zero (Linux).
+    async fn found_launchers(&self) -> Vec<String> {
+        let (last, wait) = {
+            let mut l = lock(&self.launchers);
+            match &l.found {
+                Some((at, found)) if !self.opts.recheck.is_zero() => {
+                    let found = found.clone();
+                    if l.looking || at.elapsed() < self.opts.recheck {
+                        return found;
+                    }
+                    l.looking = true;
+                    (found, false)
+                }
+                _ => (Vec::new(), true),
+            }
+        };
+        let (with, kept, known) = (self.opts.launchers_with.clone(), self.launchers.clone(), last.clone());
+        // It starts programs, and on Linux the user bus can be unavailable: kept off the I/O runtime.
+        let look = tokio::task::spawn_blocking(move || {
+            let found = with.map_or_else(|| launch::launchers(&known), |f| f());
+            *lock(&kept) = Launchers { found: Some((Instant::now(), found.clone())), looking: false };
+            found
+        });
+        if wait { look.await.unwrap_or_default() } else { last }
     }
 
     /// Send the session list now and again whenever it changes, until the other end closes; if terminal sessions
@@ -703,6 +828,7 @@ impl Worker {
             self.rescan.subscribe(),
             self.sweeps().then(|| self.sweeping.clone()),
             self.seen.clone(),
+            self.host.clone(),
         ));
         let mut sent: Option<TermList> = None;
         let mut tick = tokio::time::interval(self.opts.poll);
@@ -858,7 +984,7 @@ impl Worker {
     }
 
     /// Open a window of `app` that runs `rapp-term run` with `shell` (the default one when none is named) as a login
-    /// shell, and wait for that `run` to show itself: the id of its session. One at a time, so each wait has only its
+    /// shell, and wait for that `run` to show itself: its status. One at a time, so each wait has only its
     /// own ticket to look for. When `gone` completes before this open's turn (its asker gave up waiting), no window
     /// is opened: nobody would be told of it, and a backlog of such opens would all start at once.
     ///
@@ -870,7 +996,7 @@ impl Worker {
         app: &str,
         from: Option<&str>,
         gone: impl Future<Output = ()>,
-    ) -> Result<String, String> {
+    ) -> Result<Status, String> {
         self.app_ok(app, &self.available_launchers().await)?;
         let shells = self.shells();
         let source = match from {
@@ -896,11 +1022,11 @@ impl Worker {
             _ = &mut gone => return Err(ASKER_GONE.into()),
             one = self.opening.lock() => one,
         };
-        self.start(app, &shell, source.cwd.as_deref(), None, source.tty.as_deref()).await.map(|s| pty_id(&s))
+        self.start(app, &shell, source.cwd.as_deref(), None, source.tty.as_deref()).await
     }
 
-    /// Open a terminal called `name` in `cwd`, as `restore` opens one: a tab of this machine's first terminal app,
-    /// with a hooked shell (PowerShell/pwsh on Windows, default shell on Unix). Refused when the name is taken, or
+    /// Open a terminal called `name` in `cwd`, as `open_cmd` opens one: in this machine's first terminal app, which does
+    /// not come to the front, with a hooked shell (PowerShell/pwsh on Windows, default shell on Unix). Refused when the name is taken, or
     /// when a holder that gives no status may have it; looked at with `opening` held, so that two of these never both open.
     async fn open_named(&self, name: &str, cwd: &str, gone: impl Future<Output = ()>) -> Result<String, String> {
         // A name `run` would change is no good: the terminal would not be found by it.
@@ -927,7 +1053,8 @@ impl Worker {
         if busy {
             return Err(TERM_BUSY.into());
         }
-        let new = NewTerm { name: Some(name), ..NewTerm::default() };
+        // One that comes late is welcome: it is found by its name.
+        let new = NewTerm { name: Some(name), background: true, ..NewTerm::default() };
         let st = self.start_named(&app, &shell, Some(cwd), None, None, new).await?;
         // A `run` started by hand meanwhile can have taken the name: this one is then called `<name>-2`.
         if st.name != name {
@@ -1062,7 +1189,7 @@ impl Worker {
         let res = self.wait_for(&file, app, &ticket, dir, &token, tty, how).await;
         // A window that is slow to start may still read it after the wait: that one is left for the sweep. So is one
         // held up by a system dialog: answered, the window starts after all. Not for one that must not come late.
-        if new.never_late || !matches!(&res, Err(e) if e == NOT_STARTED || e == launch::NO_ANSWER || e == launch::GHOSTTY_NO_ANSWER
+        if new.never_late || !matches!(&res, Err(e) if e == NOT_STARTED || launch::is_no_answer(e)
             || e == launch::START_TIMEOUT || sysdialog::is_message(e)) {
             let _ = std::fs::remove_file(&file);
         }
@@ -1172,6 +1299,21 @@ impl Worker {
         }
     }
 
+    /// The system dialogs on this Mac's screen now.
+    #[cfg(unix)]
+    async fn dialogs(&self) -> Vec<sysdialog::Dialog> {
+        let with = self.opts.dialogs_with.clone();
+        tokio::task::spawn_blocking(move || with.map_or_else(sysdialog::on_screen, |f| f())).await.unwrap_or_default()
+    }
+
+    /// The error for `dialogs`, over which an open failed; None when there are none.
+    #[cfg(unix)]
+    fn blame(&self, dialogs: &[sysdialog::Dialog]) -> Option<String> {
+        let m = sysdialog::message(dialogs)?;
+        self.blamed.lock().unwrap_or_else(|e| e.into_inner()).set(dialogs, Instant::now());
+        Some(m)
+    }
+
     #[cfg(unix)]
     #[allow(clippy::too_many_arguments)]
     async fn wait_for(
@@ -1193,13 +1335,15 @@ impl Worker {
             Vec::new()
         };
         // A system dialog on that Mac (a permission prompt, a security check) holds the window up with nothing on the
-        // asker's screen: one already up refuses at once, one that comes up while opening or waiting ends the wait,
-        // and the error says what it is so the person goes to answer it. Not with a test launcher.
-        let watch = cfg!(target_os = "macos") && with.is_none();
-        if watch {
-            if let Some(m) = dialog_up().await {
-                return Err(m);
-            }
+        // asker's screen: one that comes up while opening or waiting ends the wait, and the error says what it is so the
+        // person goes to answer it. One already up may be about anything: it is tried, and only when no window came is
+        // that one named. One an open failed over refuses the next at once, for as long as the window of the failed one
+        // may still come. Not with a test launcher.
+        let watch = self.opts.dialogs_with.is_some() || cfg!(target_os = "macos") && with.is_none();
+        let before = if watch { self.dialogs().await } else { Vec::new() };
+        let still = self.blamed.lock().unwrap_or_else(|e| e.into_inner()).of(&before, Instant::now(), LAUNCH_KEEP);
+        if let Some(m) = sysdialog::message(&still) {
+            return Err(m);
         }
         let mut opening = tokio::task::spawn_blocking({
             let app = app.clone();
@@ -1210,7 +1354,7 @@ impl Worker {
                 r = &mut opening => break r,
                 _ = tokio::time::sleep(DIALOG_EVERY), if watch => {
                     // The open runs on (it is bounded) and its window, if it comes, is found by the sweep or a list.
-                    if let Some(m) = dialog_up().await {
+                    if let Some(m) = self.blame(&sysdialog::fresh(&before, self.dialogs().await)) {
                         return Err(m);
                     }
                 }
@@ -1236,12 +1380,19 @@ impl Worker {
             let now = tokio::time::Instant::now();
             if watch && (now >= end || now - looked >= DIALOG_EVERY) {
                 looked = now;
-                if let Some(m) = dialog_up().await {
+                let up = self.dialogs().await;
+                let new = sysdialog::fresh(&before, up.clone());
+                if let Some(m) = self.blame(if new.is_empty() && now >= end { &up } else { &new }) {
                     return Err(m);
                 }
             }
             if now >= end {
-                return Err(if cut_off { launch::no_answer(&app) } else { NOT_STARTED }.into());
+                if !cut_off {
+                    return Err(NOT_STARTED.into());
+                }
+                let asked = app.clone();
+                let allowed = tokio::task::spawn_blocking(move || crate::pty::consent::allowed(&asked)).await.unwrap_or(false);
+                return Err(launch::no_answer(&app, allowed).into());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -1437,6 +1588,16 @@ fn number_clashes(rows: &mut [TermRow], statuses: &[Status]) {
     }
 }
 
+/// The answer to an open in `app` that brought up `st`: its id, and `instead_of` when it is in Terminal because macOS
+/// refuses rApp control of `app`.
+fn opened(app: &str, st: &Status) -> serde_json::Value {
+    let mut v = json!({ "id": pty_id(st) });
+    if launch::in_terminal_instead(app, st.term_program.as_deref()) {
+        v["instead_of"] = json!(app);
+    }
+    v
+}
+
 /// What a new terminal takes from the session it is opened beside.
 #[derive(Default, Debug, PartialEq)]
 struct Source {
@@ -1489,8 +1650,15 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             reply: s.reply,
             by: s.by().cloned(),
             st: s.st(),
+            resume: s.resume(),
+            host_agent: false,
         })
         .collect()
+}
+
+/// `text` without control, bidi and invisible characters, as the program's own message is cleaned.
+fn plain(text: String) -> String {
+    text.chars().filter(|&c| !(c.is_control() || crate::pty::ps::invisible(c))).collect()
 }
 
 /// Scan for `run` sessions every `poll`, or at once when `rescan` changes; each answer goes in `rows`, and `changed`
@@ -1505,13 +1673,15 @@ async fn ask_pty(
     mut rescan: tokio::sync::watch::Receiver<u64>,
     sweeping: Option<Arc<AtomicBool>>,
     seen: Seen,
+    host: Host,
 ) {
     loop {
         if let Some(running) = sweeping.clone() {
             let d = dir.clone();
             tokio::task::spawn_blocking(move || sweep::sweep_once(&d, &running, sweep::close_tabs));
         }
-        let got = pty_rows(&unread, &scan_pty(&dir, &seen).await.0, unix_now());
+        let mut got = pty_rows(&unread, &scan_pty(&dir, &seen).await.0, unix_now());
+        mark_host(&mut got, &host);
         {
             let mut last = lock(&rows);
             if last.as_ref() != Some(&got) {
@@ -1762,7 +1932,23 @@ mod tests {
             st: None,
             say: false,
             base: None,
+            #[cfg(unix)]
+            resume: false,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rows_carry_resume_and_a_change_of_it_makes_a_new_row() {
+        let (with, without) = (Status { resume: true, ..status_with(None) }, status_with(None));
+        let u = Mutex::new(Unread::default());
+        let (a, b) = (status_rows(&u, &[with], 1100), status_rows(&u, &[without], 1100));
+        assert!(a[0].resume && !b[0].resume);
+        // The watch pushes rows when they differ: a resume that comes or goes is enough.
+        assert_ne!(a, b);
+        let (a, b) = (serde_json::to_value(&a).unwrap(), serde_json::to_value(&b).unwrap());
+        assert_eq!(a[0]["resume"], true);
+        assert!(b[0].get("resume").is_none(), "{b}");
     }
 
     #[test]
@@ -1805,6 +1991,10 @@ mod tests {
             since: 0,
             stopped: 0,
             seq: 1,
+            asked: None,
+            ask: None,
+            children: vec![],
+            children_more: 0,
         };
         let unread = Mutex::new(Unread::new(1000));
         // Still moving (activity 1 s ago): the old rule says no, blocked says yes.
@@ -1825,6 +2015,16 @@ mod tests {
         assert_eq!(rows[0].title.as_deref(), Some("~/git/rapp"));
         assert!(serde_json::to_string(&rows[0]).unwrap().contains(r#""title":"~/git/rapp""#));
         assert!(!serde_json::to_string(&rows[1]).unwrap().contains("title"));
+    }
+
+    #[test]
+    fn an_open_says_when_it_is_in_terminal_instead() {
+        let st = |p: &str| Status { term_program: Some(p.into()), ..status_with(None) };
+        assert_eq!(opened("Ghostty", &st("Apple_Terminal"))["instead_of"], "Ghostty");
+        for (app, p) in [("Ghostty", "ghostty"), ("Terminal", "Apple_Terminal")] {
+            let v = opened(app, &st(p));
+            assert!(v["id"].is_string() && v.get("instead_of").is_none(), "{v}");
+        }
     }
 
     #[test]
@@ -1888,8 +2088,10 @@ mod tests {
             reply: false,
             by: None,
             st: None,
+            resume: false,
+            host_agent: false,
         };
-        let hosts = vec![HostRow { host: None, launchers: Vec::new(), shells: installed_shells(), saved: Vec::new() }];
+        let hosts = vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new() }];
         let list = TermList { terms: (0..1000).map(row).collect(), hosts };
         let cut = fit(list.clone());
         assert!(!cut.terms.is_empty() && cut.terms.len() < 1000);
@@ -1972,14 +2174,20 @@ mod tests {
 
     #[test]
     fn host_row_saved_is_optional() {
-        let h = HostRow { host: None, launchers: vec!["Terminal".into()], shells: shells_for_test(), saved: Vec::new() };
+        let h = HostRow {
+            host: None,
+            launchers: vec!["Terminal".into()],
+            ordered: None,
+            shells: shells_for_test(),
+            saved: Vec::new(),
+        };
         let v = serde_json::to_value(&h).unwrap();
-        assert!(v.get("saved").is_none(), "{v}");
+        assert!(v.get("saved").is_none() && v.get("ordered").is_none(), "{v}");
         let old = r#"{"host":null,"launchers":["Terminal"],"shells":[{"name":"zsh","path":"/bin/zsh","default":true}]}"#;
         let back: HostRow = serde_json::from_str(old).unwrap();
         assert!(back.saved.is_empty());
         assert_eq!(back.launchers, ["Terminal"]);
-        let row = SavedRow { key: "0123456789abcdef".into(), name: "t".into(), prog: None, saved: 5, boot: true };
+        let row = SavedRow { key: "0123456789abcdef".into(), name: "t".into(), prog: None, saved: 5, boot: true, resume: false };
         let h = HostRow { saved: vec![row.clone()], ..back };
         let v = serde_json::to_value(&h).unwrap();
         assert_eq!(v["saved"], json!([{"key": "0123456789abcdef", "name": "t", "saved": 5, "boot": true}]));
@@ -1994,6 +2202,87 @@ mod tests {
         opts.shells_with = Some(Arc::new(shells_for_test));
         opts.boot_with = boot;
         Worker::new("t".into(), opts, tokio::sync::mpsc::unbounded_channel().0)
+    }
+
+    /// A worker on `dir` that finds the terminal apps `found` holds, and how often it looked.
+    fn worker_finding(dir: &std::path::Path, recheck: Duration, found: Arc<Mutex<Vec<&'static str>>>) -> (Worker, Arc<AtomicU64>) {
+        let looked = Arc::new(AtomicU64::new(0));
+        let mut opts = ServeOpts::new(dir.join("term.json"));
+        opts.shells_with = Some(Arc::new(shells_for_test));
+        opts.recheck = recheck;
+        let n = looked.clone();
+        opts.launchers_with = Some(Arc::new(move || {
+            n.fetch_add(1, Ordering::SeqCst);
+            lock(&found).iter().map(|s| s.to_string()).collect()
+        }));
+        (Worker::new("t".into(), opts, tokio::sync::mpsc::unbounded_channel().0), looked)
+    }
+
+    #[tokio::test]
+    async fn launchers_follow_term_json() {
+        let d = tempfile::tempdir().unwrap();
+        let found = Arc::new(Mutex::new(vec!["Terminal", "iTerm"]));
+        let (w, _) = worker_finding(d.path(), Duration::from_secs(3600), found);
+        let h = w.hosts(&[]).await.remove(0);
+        assert_eq!((h.ordered, &h.launchers[..]), (Some(false), &["Terminal".to_string(), "iTerm".into()][..]));
+        // Ghostty is not there (any more): the next one is the first.
+        std::fs::write(d.path().join("term.json"), r#"{"apps":["Ghostty","iTerm","Terminal"]}"#).unwrap();
+        let h = w.hosts(&[]).await.remove(0);
+        assert_eq!((h.ordered, &h.launchers[..]), (Some(true), &["iTerm".to_string(), "Terminal".into()][..]));
+        assert_eq!(w.first_app(&w.available_launchers().await).as_deref(), Some("iTerm"));
+        // Halfway through being rewritten: as found, never an error.
+        std::fs::write(d.path().join("term.json"), "{").unwrap();
+        assert_eq!(w.available_launchers().await, ["Terminal", "iTerm"]);
+    }
+
+    #[tokio::test]
+    async fn launchers_are_looked_up_again_after_recheck() {
+        let d = tempfile::tempdir().unwrap();
+        let found = Arc::new(Mutex::new(vec!["Terminal"]));
+        let (w, looked) = worker_finding(d.path(), Duration::from_secs(3600), found.clone());
+        w.available_launchers().await;
+        lock(&found).push("Ghostty");
+        assert_eq!(w.available_launchers().await, ["Terminal"]);
+        assert_eq!(looked.load(Ordering::SeqCst), 1);
+        let (w, looked) = worker_finding(d.path(), Duration::ZERO, found.clone());
+        assert_eq!(w.available_launchers().await, ["Terminal", "Ghostty"]);
+        lock(&found).push("iTerm");
+        assert_eq!(w.available_launchers().await, ["Terminal", "Ghostty", "iTerm"]);
+        assert_eq!(looked.load(Ordering::SeqCst), 2);
+    }
+
+    /// A lookup that hangs holds nobody up: the list as last found goes out at once, and only one lookup runs.
+    #[tokio::test]
+    async fn a_slow_lookup_holds_up_no_list_and_runs_once() {
+        let d = tempfile::tempdir().unwrap();
+        let found = Arc::new(Mutex::new(vec!["Terminal"]));
+        let (w, looked) = worker_finding(d.path(), Duration::from_millis(1), found.clone());
+        assert_eq!(w.available_launchers().await, ["Terminal"]);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        {
+            let mut held = lock(&found);
+            held.push("Ghostty");
+            for _ in 0..3 {
+                // The lookup waits for `found`, which is held here: this answers all the same.
+                let now = futures_now(w.available_launchers()).expect("it waited for the lookup");
+                assert_eq!(now, ["Terminal"]);
+            }
+        }
+        let end = Instant::now() + Duration::from_secs(5);
+        while w.available_launchers().await != ["Terminal", "Ghostty"] {
+            assert!(Instant::now() < end, "the new one never showed");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(looked.load(Ordering::SeqCst) >= 2);
+    }
+
+    /// What `f` gives without waiting for anything; None when it would wait.
+    fn futures_now<T>(f: impl Future<Output = T>) -> Option<T> {
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        match std::pin::pin!(f).poll(&mut cx) {
+            std::task::Poll::Ready(v) => Some(v),
+            std::task::Poll::Pending => None,
+        }
     }
 
     fn snapshot(key: &str, cwd: Option<&str>, saved: u64) -> crate::pty::saved::Snapshot {
@@ -2026,12 +2315,56 @@ mod tests {
         assert_eq!(hosts.len(), 1);
         assert_eq!(
             hosts[0].saved,
-            [SavedRow { key: dead.into(), name: "n1".into(), prog: Some("vim".into()), saved: now - 60, boot: false }]
+            [SavedRow { key: dead.into(), name: "n1".into(), prog: Some("vim".into()), saved: now - 60, boot: false, resume: false }]
         );
         let json = serde_json::to_string(&hosts).unwrap();
         assert!(!json.contains("secret") && !json.contains("venv") && !json.contains("cmd"), "{json}");
         // The live one's file is still there.
         assert!(crate::pty::saved::read(&w.opts.pty_dir, live).is_some());
+    }
+
+    /// A snapshot that can be taken up again with a command nobody may see.
+    fn snapshot_with_resume(key: &str, saved: u64) -> crate::pty::saved::Snapshot {
+        let argv = ["claude", "--resume", "0b5c1d2e-3f4a-4b5c-8d6e-7f8091a2b3c4"].map(String::from).to_vec();
+        let resume = crate::pty::saved::Resume::of(&argv, Some("/secret/dir"), 5).expect("a command that may be kept");
+        crate::pty::saved::Snapshot { resume: Some(resume), ..snapshot(key, Some("/secret/dir"), saved) }
+    }
+
+    #[tokio::test]
+    async fn the_lists_of_restorable_terminals_say_whether_one_can_resume() {
+        let d = tempfile::tempdir().unwrap();
+        let w = worker_in(d.path(), None);
+        let now = unix_now();
+        let (with, without) = ("0123456789abcde1", "0123456789abcde2");
+        crate::pty::saved::write(&w.opts.pty_dir, &snapshot_with_resume(with, now - 60)).unwrap();
+        crate::pty::saved::write(&w.opts.pty_dir, &snapshot(without, Some("/secret/dir"), now - 30)).unwrap();
+        let saved = w.hosts(&[]).await.remove(0).saved;
+        assert_eq!(saved.iter().map(|s| (s.key.as_str(), s.resume)).collect::<Vec<_>>(), [(with, true), (without, false)]);
+        let json = serde_json::to_value(&saved).unwrap();
+        assert_eq!(json[0]["resume"], true);
+        assert!(json[1].get("resume").is_none(), "{json}");
+        let local = w.saved_local().await;
+        assert_eq!(local[0]["resume"], true);
+        assert!(local[1].get("resume").is_none(), "{local:?}");
+        // Whether, never what.
+        for text in [json.to_string(), serde_json::to_string(&local).unwrap()] {
+            assert!(!text.contains("argv") && !text.contains("0b5c1d2e"), "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_lists_of_saved_terminals_drop_control_and_invisible_characters() {
+        let d = tempfile::tempdir().unwrap();
+        let w = worker_in(d.path(), None);
+        let s = crate::pty::saved::Snapshot {
+            cmd: Some("ec\x1b[31mho\u{202e} \u{200b}hi\n".into()),
+            prog: Some("v\u{7}i\u{feff}m".into()),
+            ..snapshot("0123456789abcde1", None, unix_now() - 5)
+        };
+        crate::pty::saved::write(&w.opts.pty_dir, &s).unwrap();
+        let local = w.saved_local().await;
+        assert_eq!((&local[0]["cmd"], &local[0]["prog"]), (&json!("ec[31mho hi"), &json!("vim")), "{local:?}");
+        assert_eq!(w.hosts(&[]).await[0].saved[0].prog.as_deref(), Some("vim"));
     }
 
     #[cfg(unix)]

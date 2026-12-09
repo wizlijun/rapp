@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/embed/app_profile.dart';
+import 'package:rapp/embed/composer_model.dart';
 import 'package:rapp/embed/key_bar.dart';
 import 'package:rapp/embed/modifier_latch.dart';
 import 'package:rapp/embed/session_port.dart';
@@ -193,37 +195,38 @@ void main() {
         ],
       });
 
-  testWidgets('the top bar says CLI · zsh', (tester) async {
+  testWidgets('the top bar says the terminal by its name; the card marks it CLI with the glyph', (tester) async {
     termsEvent('zsh');
     await tester.pumpWidget(wrap(window()));
     await openTerm(tester, two);
-    expect(find.text('CLI · zsh'), findsOneWidget);
+    expect(s.current!.title, 'zsh');
     // No pane command prefix and no pane title in the second line.
     expect(find.text('claude · zsh'), findsNothing);
+    expect(find.text('CLI · zsh'), findsNothing);
     expect(find.text('mini · 局域网'), findsOneWidget);
-    expect(s.current!.title, 'CLI · zsh');
     await tester.pumpWidget(wrap(SizedBox(width: 330, height: 400, child: SessionsTab(state: s))));
-    expect(find.text('CLI · zsh'), findsOneWidget);
+    final card = find.byKey(Key('session-111/$app'));
+    expect(find.descendant(of: card, matching: find.text('zsh')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.byKey(const Key('card-kind-cli'))), findsOneWidget);
   });
 
-  testWidgets('the title names the program in front, and the line under it says CLI', (tester) async {
+  testWidgets('the title is the terminal; the program in front starts the line under it', (tester) async {
     termsEvent('zsh', fg: 'claude');
     await tester.pumpWidget(wrap(window()));
     await openTerm(tester, two);
-    expect(s.current!.title, 'claude · zsh');
-    expect(find.text('claude · zsh'), findsOneWidget);
-    expect(find.text('CLI · mini · 局域网'), findsOneWidget);
-    // The program changes: the title follows it.
+    expect(s.current!.title, 'zsh');
+    expect(find.text('claude · mini · 局域网'), findsOneWidget);
+    // The program changes: the line follows it.
     termsEvent('zsh', fg: 'codex');
     await settle(tester);
-    expect(find.text('codex · zsh'), findsOneWidget);
+    expect(find.text('codex · mini · 局域网'), findsOneWidget);
     expect(s.labelOf(AppRef('111', app, 'zsh')), 'codex · zsh');
     await tester.pumpWidget(wrap(SizedBox(width: 330, height: 400, child: SessionsTab(state: s))));
-    expect(find.text('codex · zsh'), findsOneWidget);
-    // The side panel's card is the overview's: CLI, then what the session is doing; no route.
-    // Embedded and up: the traffic branch, which says CLI too.
-    expect(find.text('CLI · '), findsOneWidget);
-    expect(find.text('0 KB/s'), findsOneWidget);
+    // The side panel's card is the overview's: the glyph, the program, what the session is doing, the traffic last;
+    // no route.
+    final card = find.byKey(Key('session-111/$app'));
+    expect(find.descendant(of: card, matching: find.text('zsh')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.textContaining(RegExp(r'^codex · 活动 · .*0 KB/s$'))), findsOneWidget);
     expect(find.textContaining('局域网'), findsNothing);
   });
 
@@ -231,25 +234,27 @@ void main() {
     termsEvent('zsh');
     await tester.pumpWidget(wrap(window()));
     await openTerm(tester, two);
-    expect(find.text('CLI · zsh'), findsOneWidget);
+    expect(s.current!.title, 'zsh');
     termsEvent('后端');
     await settle(tester);
-    expect(find.text('CLI · 后端'), findsOneWidget);
-    expect(find.text('CLI · zsh'), findsNothing);
+    expect(s.current!.title, '后端');
+    expect(find.text('后端'), findsWidgets);
+    expect(find.text('zsh'), findsNothing);
     // The row is gone from the list: the last name seen stays.
     t.emit({'event': 'terms', 'id': '111', 'terms': [], 'hosts': [{'host': null}]});
     await settle(tester);
-    expect(find.text('CLI · 后端'), findsOneWidget);
+    expect(s.current!.title, '后端');
   });
 
-  testWidgets('a favorite of a terminal is labelled CLI ·', (tester) async {
+  testWidgets('a favorite of a terminal is labelled by its name, with the CLI glyph', (tester) async {
     termsEvent('zsh');
     s.toggleFavorite('111', app, 'zsh');
     await tester.pumpWidget(wrap(SizedBox(width: 330, height: 400, child: SessionsTab(state: s))));
-    expect(find.text('CLI · zsh'), findsOneWidget);
+    expect(find.text('zsh'), findsOneWidget);
+    expect(find.byKey(const Key('card-kind-cli')), findsOneWidget);
     termsEvent('后端');
     await tester.pump();
-    expect(find.text('CLI · 后端'), findsOneWidget);
+    expect(find.text('后端'), findsOneWidget);
   });
 
   testWidgets('the traffic menu of a terminal has no refit and no stream presets', (tester) async {
@@ -1290,6 +1295,7 @@ void main() {
   group('with the real terminal port', () {
     late ServerSocket worker;
     final conns = <Socket>[];
+    final got = <String>[];
 
     int opens() => t.sent.where((m) => m['cmd'] == 'open').length;
 
@@ -1313,7 +1319,7 @@ void main() {
       });
       worker.listen((c) {
         conns.add(c);
-        c.listen((_) {}, onError: (_) {});
+        c.cast<List<int>>().transform(utf8.decoder).transform(const LineSplitter()).listen(got.add, onError: (_) {});
         c.write('${jsonEncode({'t': 'panes', 'panes': [
               {'id': '%3', 'win': '@1', 'window': 'w', 'title': 't', 'command': 'claude',
                'cols': 80, 'rows': 24, 'dead': false, 'active': true},
@@ -1334,6 +1340,34 @@ void main() {
       addTearDown(real.dispose);
       s.openOrSwitch('111', app, 'work');
     }
+
+    test('another tab is looked at before the paste is answered: the Return goes into the one that has the text', () async {
+      got.clear();
+      await openOn((c) {});
+      await until(() => s.currentRemote?.ready ?? false);
+      final rs = s.currentRemote!, real = s.termPort!;
+      rs.setProfile(const ResolvedProfile(afterSend: AfterSend.pressReturn));
+      Map<String, Object?> pane(String id) => {
+            'id': id, 'win': id, 'window': 'w', 'title': 't', 'command': 'zsh',
+            'cols': 80, 'rows': 24, 'dead': false, 'active': id == '%3',
+          };
+      conns.single.write('${jsonEncode({'t': 'panes', 'panes': [pane('%3'), pane('%4')]})}\n');
+      await until(() => real.panes(rs.sid).length == 2);
+      real.view(rs.sid, 3, 80, 24);
+      rs.composer.draft = 'rm x';
+      real.composerSend(rs.sid, (await rs.composer.submit() as SubmitPieces).pieces);
+      await until(() => got.any((l) => l.contains('"text"')));
+      real.view(rs.sid, 4, 80, 24);
+      conns.single.write('${jsonEncode({'t': 'pasted', 'ok': true})}\n');
+      await until(() => got.any((l) => l.contains('"keys"')));
+      Object? paneOf(String t) => (jsonDecode(got.singleWhere((l) => l.contains('"$t"'))) as Map)['pane'];
+      expect((paneOf('text'), paneOf('keys')), ('%3', '%3'));
+      // An empty send is a Return for what is in view.
+      got.clear();
+      rs.pressReturn();
+      await until(() => got.any((l) => l.contains('"keys"')));
+      expect(paneOf('keys'), '%4');
+    });
 
     test('a terminal whose link drops reconnects by itself like an app session', () async {
       await openOn((c) => Future<void>.delayed(const Duration(milliseconds: 50), c.destroy));

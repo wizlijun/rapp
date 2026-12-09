@@ -123,12 +123,13 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
     let mut piped: Option<Pipe> = None;
     // Set by `watch_load`: from then on the connection carries the load stream.
     let mut watching = false;
-    let mut watching_terms = false;
+    // Set by `term_watch` to its `device`: from then on the connection carries that one's terminal lists.
+    let mut watching_terms: Option<Value> = None;
     // Set by `watch_components`: from then on the connection carries the component list.
     let mut watching_components = false;
     // Set by `watch_ai_usage`: from then on the connection carries the AI usage snapshots.
     let mut watching_ai = false;
-    while piped.is_none() && !watching && !watching_terms && !watching_components && !watching_ai {
+    while piped.is_none() && !watching && watching_terms.is_none() && !watching_components && !watching_ai {
         tokio::select! {
             line = lines.next_line() => {
                 let Some(line) = line? else { return Ok(()) };
@@ -177,6 +178,11 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                     "hosts" => hosts(state).await,
                     "state" => crate::companion::ipc(state, &cmd).await,
                     "emit" => emit_reply(&state.outbox, &cmd),
+                    "auth_give" => crate::auth::give(state, &cmd).await,
+                    "auth_take" => crate::auth::take(state, &cmd),
+                    "auth_get" => crate::auth::get(state, &cmd).await,
+                    "auth_ls" => crate::auth::list(state),
+                    "auth_log" => crate::auth::log_lines(state),
                     "load" => crate::load::serve::reply(state, cmd["history"] == true, cmd["top"] == true),
                     "load_all" => load_all(state, &cmd).await,
                     "components" if cmd["device"].is_string() => components_at(state, &cmd).await,
@@ -202,9 +208,9 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                         watching = true;
                         continue;
                     }
-                    // `term::follow_local` writes every line itself.
+                    // `term::follow_local` (`term_cmd::far::follow` for another device) writes every line itself.
                     "term_watch" => {
-                        watching_terms = true;
+                        watching_terms = Some(cmd["device"].clone());
                         continue;
                     }
                     // The `rapp term` commands; `term_open` is the app's.
@@ -248,7 +254,21 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                     "res_add" => crate::res::local::add(state, &cmd).await,
                     "res_ls" => res_ls(state, &cmd).await,
                     "res_get" => attended(lines.get_mut(), |asker| crate::res::fetch::get(state, &cmd, asker)).await,
-                    "res_put" => attended(lines.get_mut(), |asker| res_put(state, &cmd, asker)).await,
+                    "res_open" => crate::res::there::ask(state, &cmd).await,
+                    "res_put" => {
+                        let (far, at) = tokio::sync::watch::channel((0, 0));
+                        let work = attended(lines.get_mut(), |asker| res_put(state, &cmd, far, asker));
+                        if cmd["progress"] == true {
+                            let near = &tokio::sync::Mutex::new(&mut w);
+                            // When this fails, so does the reply.
+                            let tell = |sent, size| async move {
+                                let _ = write_json(&mut **near.lock().await, &json!({"sent": sent, "size": size})).await;
+                            };
+                            rapp_conn::res::send::telling(work, at, tell).await
+                        } else {
+                            work.await
+                        }
+                    }
                     "pipe" => match pipe(state, &cmd).await {
                         Ok((p, path)) => {
                             piped = Some(p);
@@ -266,9 +286,13 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
             }
         }
     }
-    if watching_terms {
+    if let Some(device) = watching_terms {
         let mut near = tokio::io::join(lines.into_inner(), w);
-        return crate::term::follow_local(state, &mut near).await;
+        return match crate::term_cmd::target(state, &device) {
+            Ok(None) => crate::term::follow_local(state, &mut near).await,
+            Ok(Some((id, _))) => crate::term_cmd::far::follow(state, &id, &mut near).await,
+            Err(e) => crate::term::finish(&mut near, &err(e)).await,
+        };
     }
     if watching_ai {
         let mut near = tokio::io::join(lines.into_inner(), w);
@@ -321,6 +345,7 @@ fn handle(state: &State, cmd: &Value) -> Value {
         "set_update" => update::set(state, cmd["auto_update"].as_bool(), cmd["check_updates"].as_bool()),
         "term" => crate::term::settings(state),
         "set_term" => crate::term::set(state, cmd),
+        "set_term_apps" => crate::term::set_apps_local(state, cmd),
         "labels" | "set_label" | "reset_label" => crate::labels::ipc(state, cmd),
         "history" => {
             let limit = cmd["limit"].as_u64().unwrap_or(HISTORY_DEFAULT).min(HISTORY_MAX) as usize;
@@ -496,7 +521,7 @@ pub(crate) fn device_of(state: &State, name: &str) -> Device {
 }
 
 /// `device_of`, where a device need not be in the list when `name` is its id, which then stands for its name.
-fn device_or_id(state: &State, name: &str) -> Device {
+pub(crate) fn device_or_id(state: &State, name: &str) -> Device {
     match device_of(state, name) {
         Device::Unknown if rapp_net::crypto::is_valid_id(name) => Device::Remote(name.into(), name.into()),
         d => d,
@@ -524,9 +549,10 @@ async fn res_ls(state: &Arc<State>, cmd: &Value) -> Value {
     r
 }
 
-/// `res_put` `{"to":"<device>/<session>","file"}`: sends a file of this device into a session of another, named as for
-/// `res_ls`.
-async fn res_put(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
+/// `res_put` `{"to":"<device>/<session>","file","ui"?,"again"?,"progress"?}`: sends a file of this device into a session of
+/// another, named as for `res_ls`. `ui`: a person did. `again`: not the first one of it, and none before
+/// succeeded, however it ended: it may be there. With `progress`, lines `{"sent","size"}` come before the reply.
+async fn res_put(state: &Arc<State>, cmd: &Value, far: tokio::sync::watch::Sender<(u64, u64)>, asker: Asker) -> Value {
     let to = cmd["to"].as_str().and_then(|t| t.split_once('/')).filter(|(d, t)| !d.is_empty() && !t.is_empty());
     let Some((name, term)) = to else { return err("bad target") };
     let Some(file) = cmd["file"].as_str() else { return err("file required") };
@@ -535,7 +561,7 @@ async fn res_put(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
         Device::Remote(id, _) => id,
         Device::Unknown => return err("unknown name"),
     };
-    crate::res::send::put(state, &id, term, file, asker).await
+    crate::res::send::put(state, (&id, term), file, (cmd["ui"] == true, cmd["again"] == true), far, asker).await
 }
 
 /// `components` / `set_component` with `device` (`rapp components … <设备>`): this device's own answer, or the

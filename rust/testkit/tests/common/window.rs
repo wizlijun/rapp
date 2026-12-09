@@ -4,14 +4,14 @@
 use super::{bins, term_bin, PASSWORD, TEST_PORTS};
 use rapp_service::{HostOpts, Service};
 use rapp_update::fake::FakeRunner;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
 
-/// The device's id.
+/// The device's id, unless its test gives another.
 pub const ID: &str = "123456789";
 /// Shells start slowly on a busy machine.
 pub const LONG: Duration = Duration::from_secs(30);
@@ -19,6 +19,7 @@ pub const LONG: Duration = Duration::from_secs(30);
 /// The data root, a short directory (for the terminals' sockets), and the programs. Dropped, it ends every window, terminal
 /// and program started in it: drop the service first.
 pub struct Windows {
+    pub id: String,
     pub root: PathBuf,
     bins: TempDir,
     _dir: TempDir,
@@ -31,14 +32,20 @@ pub fn script(path: &Path, body: &str) {
 
 impl Windows {
     pub fn new() -> Windows {
+        Windows::of(ID, &json!({"key": rapp_wire::Key::new_local().to_string()}))
+    }
+
+    /// Those of the device `id`, with `more` in its `service.json`: `key`, to trust and be trusted by the devices holding it,
+    /// and `relay`.
+    pub fn of(id: &str, more: &Value) -> Windows {
         let dir = tempfile::Builder::new().prefix("rh").tempdir_in("/tmp").unwrap();
         let root = dir.path().canonicalize().unwrap();
         let (home, bins, at) = (root.join("l"), bins(), root.display());
         for d in [&home, &root.join("home")] {
             std::fs::create_dir_all(d).unwrap();
         }
-        let key = rapp_wire::Key::new_local().to_string();
-        let cfg = json!({"id": ID, "name": "test-a", "password": PASSWORD, "port": 0, "ipc_port": 0, "key": key});
+        let mut cfg = json!({"id": id, "name": "test-a", "password": PASSWORD, "port": 0, "ipc_port": 0});
+        cfg.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         rapp_net::config::write_json(&home.join("service.json"), &cfg).unwrap();
         std::fs::write(home.join("term.json"), r#"{"allow":true}"#).unwrap();
         // A shell that ends after its test writes nothing.
@@ -65,7 +72,7 @@ impl Windows {
                 bin = term_bin().display()
             ),
         );
-        Windows { root, bins, _dir: dir }
+        Windows { id: id.into(), root, bins, _dir: dir }
     }
 
     pub async fn service(&self, host: Option<HostOpts>) -> Service {
@@ -80,7 +87,8 @@ impl Windows {
             runner: Arc::new(FakeRunner::new()),
             update: None,
             data_root: Some(self.root.clone()),
-            advertise_lan: None,
+            // Through a relay, other devices get no address of this machine.
+            advertise_lan: Some(vec![]),
             forward_sum_every: Duration::from_secs(600),
             forward_priority: rapp_conn::relay::FORWARD_PRIORITY,
             channels: true,

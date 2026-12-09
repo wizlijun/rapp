@@ -130,7 +130,7 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                         pass
                     time.sleep(.1)
                 assert status and status.get('ok'), 'bundled service did not become ready'
-                assert status['capabilities'] == {'graphical': True, 'desktop': True, 'applications': status['permissions'].get('applications') is True, 'terminal': True, 'ports': True, 'reply': True, 'res': True}, status['capabilities']
+                assert status['capabilities'] == {'graphical': True, 'desktop': True, 'applications': status['permissions'].get('applications') is True, 'terminal': True, 'ports': True, 'reply': True, 'res': True, 'term_cmd': True}, status['capabilities']
                 assert status['permissions']['platform'] == 'linux', status['permissions']
                 # Exercise the real hub -> QUIC service path: device-password login & rotation (0.15.83),
                 # capability/OS advertisement, and live Linux desktop capture when screen_recording is ready.
@@ -314,7 +314,7 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                     assert routes_resp.status == 200 and routes_json == {
                         'routes': [
                             {'name': 'state', 'kind': 'builtin', 'v': 1},
-                            {'name': 'prefs', 'kind': 'builtin', 'v': 1, 'open': True},
+                            {'name': 'prefs', 'kind': 'builtin', 'v': 1, 'open': True, 'projects': True},
                             {'name': 'devices', 'kind': 'builtin', 'v': 1},
                             {'name': 'inputs', 'kind': 'builtin', 'v': 1},
                             {'name': 'pins', 'kind': 'builtin', 'v': 1},

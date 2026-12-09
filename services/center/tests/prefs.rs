@@ -25,7 +25,7 @@ async fn routes_list_prefs_v1() {
     let addr = start(Config::default()).await;
     let routes = get(addr, "/v1/routes").await.1;
     // Still v1 (the apps of before only sync on 1); `open` says any name is taken.
-    assert!(routes["routes"].as_array().unwrap().contains(&json!({"name":"prefs","kind":"builtin","v":1,"open":true})), "{routes}");
+    assert!(routes["routes"].as_array().unwrap().contains(&json!({"name":"prefs","kind":"builtin","v":1,"open":true,"projects":true})), "{routes}");
 }
 
 #[tokio::test]
@@ -258,7 +258,7 @@ async fn any_name_of_the_right_shape_is_a_document() {
     assert_eq!(recv(&mut w).await, json!({"what":"hello"}));
     let name = format!("a{}", "-9".repeat(15) + "z");
     assert_eq!(name.len(), 32);
-    for n in ["panes", "workspace", "apps", "titles", name.as_str()] {
+    for n in ["panes", "context", "apps", "titles", name.as_str()] {
         assert_eq!(get(addr, &format!("/prefs/v1/{n}")).await, (200, NONE()), "{n}");
         assert_eq!(put(addr, &format!("/prefs/v1/{n}"), &doc(3, 0, json!({"k": n}))).await, (204, None), "{n}");
         assert_eq!(recv(&mut w).await, json!({"what": format!("prefs.{n}"), "doc": {"at":3,"data":{"k": n}}}));
@@ -266,8 +266,27 @@ async fn any_name_of_the_right_shape_is_a_document() {
         assert_eq!(put(addr, &format!("/prefs/v1/{n}"), &doc(4, 0, json!(1))).await, (409, Some(json!({"at":3,"data":{"k": n}}))));
     }
     let all = get(addr, "/prefs/v1/all").await.1;
-    assert_eq!(all["workspace"], json!({"at":3,"data":{"k":"workspace"}}));
+    assert_eq!(all["context"], json!({"at":3,"data":{"k":"context"}}));
     assert_eq!(all[name.as_str()]["at"], 3);
+}
+
+/// An app from before writes `workspace`, a newer one `projects`: the same document (projects spec §4.1).
+#[tokio::test]
+async fn projects_and_workspace_are_one_document() {
+    let addr = start(Config::default()).await;
+    let mut w = watch(addr).await;
+    assert_eq!(recv(&mut w).await, json!({"what":"hello"}));
+    assert_eq!(get(addr, "/prefs/v1/projects").await, (200, NONE()));
+    for (name, other, at, base) in [("workspace", "projects", 3, 0), ("projects", "workspace", 7, 3)] {
+        let now = json!({"at": at, "data": {"by": name}});
+        assert_eq!(put(addr, &format!("/prefs/v1/{name}"), &doc(at, base, json!({"by": name}))).await, (204, None));
+        assert_eq!(recv(&mut w).await, json!({"what":"prefs.projects","doc":now}));
+        assert_eq!(recv(&mut w).await, json!({"what":"prefs.workspace","doc":now}));
+        assert_eq!(get(addr, &format!("/prefs/v1/{other}")).await, (200, now.clone()));
+        assert_eq!(put(addr, &format!("/prefs/v1/{other}"), &doc(99, base, json!(1))).await, (409, Some(now.clone())));
+        let all = get(addr, "/prefs/v1/all").await.1;
+        assert_eq!((&all["projects"], &all["workspace"]), (&now, &now));
+    }
 }
 
 #[tokio::test]

@@ -309,7 +309,7 @@ fn valid_id(id: &str) -> bool {
             .all(|s| !s.is_empty() && s.len() <= MAX_ID_SEGMENT && s.bytes().all(is_app_byte))
 }
 
-fn invisible(c: char) -> bool {
+pub(crate) fn invisible(c: char) -> bool {
     let n = c as u32;
     n == 0x061c
         || (0x200b..=0x200f).contains(&n)
@@ -450,6 +450,11 @@ impl Records {
         before != self.records.len()
     }
 
+    /// Whether `drop_transient` would drop any.
+    pub fn has_transient(&self) -> bool {
+        self.records.values().any(|(_, r)| r.state.is_transient())
+    }
+
     /// The root record, raised by a blocked or error child; `app` is inherited
     /// from the nearest ancestor when empty.
     pub fn deciding(&self) -> Option<Record> {
@@ -473,6 +478,21 @@ impl Records {
     /// Number of records with an id.
     pub fn children(&self) -> usize {
         self.records.keys().filter(|k| !k.is_empty()).count()
+    }
+
+    /// The first `CHILDREN` records that have an id, by id, and how many more there are.
+    pub fn listed(&self) -> (Vec<Child>, u32) {
+        let mut all = self.records.iter().filter(|(k, _)| !k.is_empty());
+        let list = all
+            .by_ref()
+            .take(CHILDREN)
+            .map(|(k, (_, r))| Child {
+                id: k.clone(),
+                title: r.title.clone().map(|t| cut(t, CHILD_TITLE_CHARS)),
+                state: r.state.as_str().to_string(),
+            })
+            .collect();
+        (list, all.count() as u32)
     }
 
     fn inherited_app(&self, id: Option<&str>) -> Option<String> {
@@ -530,6 +550,10 @@ pub const MAX_REPLIES: usize = 64;
 
 /// At most this many chars of `msg` go into a snapshot; a longer one is cut and gets `…`.
 pub const MSG_CHARS: usize = 200;
+/// A snapshot lists this many children; the rest are only counted.
+pub const CHILDREN: usize = 8;
+/// A child's `title` is cut to this many chars, with `…`.
+pub const CHILD_TITLE_CHARS: usize = 60;
 
 /// The program's status as the session list shows it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -550,9 +574,44 @@ pub struct Ps {
     /// The Unix second the program last stopped (working or blocked to done, error or idle); 0 if never.
     #[serde(default)]
     pub stopped: u64,
-    /// Goes up by one whenever the snapshot changes, and for a new question that looks like the last.
+    /// Goes up by one whenever the snapshot changes, and for a new question that looks like the last. Not when only
+    /// `children` or `children_more` do.
     #[serde(default)]
     pub seq: u64,
+    /// The `seq` the question began with, when only what its box shows changed since: OpenCode shows what "Always allow"
+    /// would allow in the place of the command. None when it is `seq`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<u64>,
+    /// What a program that only reports that it asks (OpenCode) has on its screen; none until that was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<super::ask::Ask>,
+    /// The first records that have an id, by id; at most `CHILDREN`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<Child>,
+    /// How many more there are than `children` lists.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub children_more: u32,
+}
+
+/// One sub-agent or task the program reports under its own id.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Child {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// idle | working | done | blocked | error
+    pub state: String,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+impl Ps {
+    /// Whether what is asked is only on the screen.
+    pub fn reads_screen(&self) -> bool {
+        self.state == State::Blocked.as_str() && self.app.as_deref() == Some("opencode")
+    }
 }
 
 /// For `Status.ps`: a snapshot this build cannot read (a newer `run`) is no status, not a failed `Status`.
@@ -577,10 +636,14 @@ pub struct Tracker {
     seq: u64,
     stopped: u64,
     shell_last: bool,
+    /// The width `ps.ask` was read at.
+    ask_cols: u16,
+    /// What was read last that is no scope, since `ps.ask` was none, and at which width.
+    read: Option<(super::ask::Ask, u16)>,
 }
 
-fn cut(msg: String) -> String {
-    match msg.char_indices().nth(MSG_CHARS) {
+fn cut(msg: String, chars: usize) -> String {
+    match msg.char_indices().nth(chars) {
         Some((i, _)) => format!("{}…", &msg[..i]),
         None => msg,
     }
@@ -616,24 +679,56 @@ impl Tracker {
                 Event::Title { .. } | Event::Shell(_) | Event::Cwd(_) => {}
             }
             let cur = self.records.deciding().map(|r| r.state);
-            if matches!(prev, Some(State::Working | State::Blocked))
-                && matches!(cur, Some(State::Done | State::Error | State::Idle))
-            {
-                self.stopped = now;
-                stopped_changed = true;
-            }
+            stopped_changed |= self.note_stop(prev, cur, now);
             asked |= cur == Some(State::Blocked) && prev != cur;
             prev = cur;
         }
+        let changed = self.snapshot(now, stopped_changed, asked);
+        Fed { probes, changed, turned: self.shell_last != shell_was_last }
+    }
+
+    /// Whether any record is of a program that must still be there: idle, working or blocked.
+    pub fn has_transient(&self) -> bool {
+        self.records.has_transient()
+    }
+
+    /// The program is gone and the shell is back, seen without a prompt mark: drops what a mark would, but does not
+    /// count as the hook's word. Whether the snapshot changed.
+    pub fn shell_is_back(&mut self, now: u64) -> bool {
+        let prev = self.records.deciding().map(|r| r.state);
+        self.records.drop_transient();
+        let cur = self.records.deciding().map(|r| r.state);
+        let stopped_changed = self.note_stop(prev, cur, now);
+        self.snapshot(now, stopped_changed, false)
+    }
+
+    /// Notes when the deciding state went from `prev` to `cur` by the program stopping; whether it did.
+    fn note_stop(&mut self, prev: Option<State>, cur: Option<State>, now: u64) -> bool {
+        let stopped = matches!(prev, Some(State::Working | State::Blocked))
+            && matches!(cur, Some(State::Done | State::Error | State::Idle));
+        if stopped {
+            self.stopped = now;
+        }
+        stopped
+    }
+
+    /// Makes `ps` anew from the records; whether it changed. `stopped_changed`: `stopped` was just set. `asked`: a
+    /// question began.
+    fn snapshot(&mut self, now: u64, stopped_changed: bool, asked: bool) -> bool {
+        let (children, children_more) = self.records.listed();
         let next = self.records.deciding().map(|r| Ps {
             state: r.state.as_str().to_string(),
             kind: r.kind,
             app: r.app,
-            msg: r.msg.map(cut),
+            msg: r.msg.map(|m| cut(m, MSG_CHARS)),
             progress: r.progress,
             since: now,
             stopped: self.stopped,
             seq: self.seq,
+            asked: None,
+            ask: None,
+            children,
+            children_more,
         });
         let mut changed = false;
         let next = match (next, self.ps.take()) {
@@ -663,13 +758,91 @@ impl Tracker {
                 if !same || stopped_changed || new_question {
                     self.seq += 1;
                     changed = true;
+                } else {
+                    // `seq` says that the program's own state moved, which a child's change alone does not. The GUI takes
+                    // it for the question asked. A reply, and the Host component's patrol, take what was typed before it
+                    // moved for gone, and would type onto half a line. `rapp term wait --after` waits for it.
+                    changed = n.children != old.children || n.children_more != old.children_more;
+                }
+                if same && !new_question {
+                    n.ask = old.ask;
+                    n.asked = old.asked;
                 }
                 n.seq = self.seq;
                 Some(n)
             }
         };
         self.ps = next;
-        Fed { probes, changed, turned: self.shell_last != shell_was_last }
+        changed
+    }
+
+    /// What the program has on its screen while it waits; whether the snapshot changed.
+    ///
+    /// The first box after a report is the one it was about. Another box is another question, with a `seq` of its own:
+    /// OpenCode shows the next of several without a report. A box the window's new width wrapped or cut is the same.
+    /// Two requests alike, one after the other, are one here: OpenCode does not even draw the box again.
+    ///
+    /// A scope is another `seq` and the same question (`asked`), and so is its command when it is back. The scope is
+    /// whole only when that command was: who confirms it runs the command, too.
+    pub fn saw(&mut self, mut ask: super::ask::Ask, cols: u16) -> bool {
+        let Some(ps) = self.ps.as_mut().filter(|p| p.reads_screen()) else { return false };
+        let was = std::mem::replace(&mut self.ask_cols, cols);
+        if ps.ask.is_none() {
+            self.read = None;
+        }
+        let scope = ps.ask.as_ref().filter(|a| a.is_scope());
+        let goes_on = if ask.is_scope() {
+            let other = scope.is_some_and(|s| was == cols && s.text != ask.text);
+            // One that cannot be about the command is of the next request, which was not seen.
+            if other || self.read.as_ref().is_some_and(|(a, _)| a.whole && !a.covered_by(&ask)) {
+                self.read = None;
+                ask.whole = false;
+                scope.is_some_and(|s| s.text == ask.text)
+            } else {
+                let of = self.read.as_ref().map(|(a, _)| a);
+                ask.whole &= of.is_some_and(|a| a.whole);
+                ask.of = of.map(|a| a.text.clone());
+                true
+            }
+        } else {
+            match (scope, &self.read) {
+                (Some(_), Some((a, at))) => a.may_be(*at, &ask, cols),
+                (Some(s), None) => ask.covered_by(s),
+                (None, _) => false,
+            }
+        };
+        match &ps.ask {
+            Some(old) if *old == ask => return false,
+            Some(old) if old.may_be(was, &ask, cols) => {
+                if old.whole && !ask.whole && !ask.is_scope() {
+                    self.ask_cols = was;
+                    return false;
+                }
+            }
+            Some(_) => {
+                ps.asked = goes_on.then(|| ps.asked.unwrap_or(ps.seq));
+                self.seq += 1;
+                ps.seq = self.seq;
+            }
+            None => {}
+        }
+        if !ask.is_scope() {
+            self.read = Some((ask.clone(), cols));
+        }
+        ps.ask = Some(ask);
+        true
+    }
+
+    /// The box on the screen is one that cannot be read; whether the snapshot changed.
+    ///
+    /// Only a scope is taken away: it was about that box, and the focus has left "Always allow".
+    pub fn unread(&mut self) -> bool {
+        let Some(ps) = self.ps.as_mut().filter(|p| p.ask.as_ref().is_some_and(|a| a.is_scope())) else { return false };
+        ps.asked = ps.asked.or(Some(ps.seq));
+        self.seq += 1;
+        ps.seq = self.seq;
+        ps.ask = None;
+        true
     }
 
     /// Whether the shell's hook spoke last (a run, or its own mark of a new line), not the program with a report.
@@ -714,6 +887,161 @@ mod tests {
     }
     fn rep(body: &str) -> Vec<u8> {
         format!("\x1b]7501;{body}\x07").into_bytes()
+    }
+
+    fn cmd(text: &str) -> crate::pty::ask::Ask {
+        crate::pty::ask::Ask { kind: "command".into(), text: text.into(), options: vec![], whole: true, buttons: vec![], of: None }
+    }
+
+    const OC_ASKS: &str = "state=blocked:kind=permission:app=opencode";
+
+    #[test]
+    fn what_the_screen_asks_joins_the_question_and_another_is_a_new_one() {
+        let mut t = Tracker::default();
+        t.feed(&rep(OC_ASKS), 10);
+        let seq = t.ps().unwrap().seq;
+        assert!(t.saw(cmd("git commit -m 'a b'"), 80));
+        assert_eq!((t.ps().unwrap().seq, t.ps().unwrap().ask.clone()), (seq, Some(cmd("git commit -m 'a b'"))));
+        // Seen again: nothing new. Wrapped for another width: the same question, as it is now.
+        assert!(!t.saw(cmd("git commit -m 'a b'"), 80));
+        assert!(t.saw(cmd("git commit -m\n'a b'"), 40));
+        assert_eq!((t.ps().unwrap().seq, t.ps().unwrap().ask.clone()), (seq, Some(cmd("git commit -m\n'a b'"))));
+        // The next box comes without a report.
+        assert!(t.saw(cmd("rm -rf x"), 40));
+        assert_eq!((t.ps().unwrap().seq, t.ps().unwrap().ask.clone()), (seq + 1, Some(cmd("rm -rf x"))));
+        // The same report again keeps it.
+        assert!(!t.feed(&rep(OC_ASKS), 11).changed);
+        assert_eq!(t.ps().unwrap().ask, Some(cmd("rm -rf x")));
+        t.feed(&rep("state=working:app=opencode"), 12);
+        assert_eq!(t.ps().unwrap().ask, None);
+        t.feed(&rep(OC_ASKS), 13);
+        assert_eq!(t.ps().unwrap().ask, None);
+    }
+
+    #[test]
+    fn a_question_seen_whole_later_becomes_whole() {
+        let mut t = Tracker::default();
+        t.feed(&rep(OC_ASKS), 10);
+        let seq = t.ps().unwrap().seq;
+        t.saw(crate::pty::ask::Ask { whole: false, ..cmd("ls") }, 80);
+        assert!(t.saw(cmd("ls"), 80));
+        assert_eq!((t.ps().unwrap().seq, t.ps().unwrap().ask.as_ref().unwrap().whole), (seq, true));
+    }
+
+    #[test]
+    fn a_narrower_window_that_cuts_the_command_asks_nothing_new() {
+        let mut t = Tracker::default();
+        t.feed(&rep(OC_ASKS), 10);
+        let seq = t.ps().unwrap().seq;
+        t.saw(cmd("one two three four"), 80);
+        for _ in 0..2 {
+            assert!(!t.saw(crate::pty::ask::Ask { whole: false, ..cmd("one\ntwo\nthr") }, 40));
+        }
+        assert_eq!((t.ps().unwrap().seq, t.ps().unwrap().ask.clone()), (seq, Some(cmd("one two three four"))));
+        // A whole command that begins the same is another.
+        assert!(t.saw(cmd("one two"), 40));
+        assert_eq!(t.ps().unwrap().seq, seq + 1);
+        // So is one that differs in a space, at the same width.
+        assert!(t.saw(cmd("onetwo"), 40));
+        assert_eq!(t.ps().unwrap().seq, seq + 2);
+    }
+
+    fn scope(text: &str) -> crate::pty::ask::Ask {
+        crate::pty::ask::Ask { kind: "scope".into(), ..cmd(text) }
+    }
+
+    /// `seq`, `asked`, whether what is shown is whole, and the command a scope is about.
+    fn looks(t: &Tracker) -> (u64, Option<u64>, bool, Option<&str>) {
+        let p = t.ps().unwrap();
+        let a = p.ask.as_ref().unwrap();
+        (p.seq, p.asked, a.whole, a.of.as_deref())
+    }
+
+    #[test]
+    fn looking_at_always_allow_and_back_is_one_question() {
+        let mut t = Tracker::default();
+        t.feed(&rep(OC_ASKS), 10);
+        let q = t.ps().unwrap().seq;
+        t.saw(cmd("touch a && git push -f"), 80);
+        assert_eq!(looks(&t), (q, None, true, None));
+        assert!(t.saw(scope("touch *\ngit push *"), 80));
+        assert_eq!(looks(&t), (q + 1, Some(q), true, Some("touch a && git push -f")));
+        assert!(!t.saw(scope("touch *\ngit push *"), 80));
+        // Squeezed by a narrower window, and the command wrapped inside a word there.
+        t.saw(crate::pty::ask::Ask { whole: false, ..scope("git push *") }, 40);
+        assert_eq!(t.ps().unwrap().asked, Some(q));
+        assert!(t.saw(cmd("touch a && git pu\nsh -f"), 40));
+        assert_eq!((t.ps().unwrap().asked, t.ps().unwrap().ask.as_ref().unwrap().kind.as_str()), (Some(q), "command"));
+        // Another one, and its own scope.
+        let seq = t.ps().unwrap().seq;
+        assert!(t.saw(cmd("rm x"), 40));
+        assert_eq!(looks(&t), (seq + 1, None, true, None));
+        assert!(t.saw(scope("rm *"), 40));
+        assert_eq!(looks(&t), (seq + 2, Some(seq + 1), true, Some("rm x")));
+        // The program asks again: whatever it asks is new.
+        t.feed(&rep("state=working:app=opencode"), 12);
+        t.feed(&rep(OC_ASKS), 13);
+        assert_eq!((t.ps().unwrap().asked, t.ps().unwrap().ask.clone()), (None, None));
+        t.saw(scope("rm *"), 40);
+        assert_eq!((t.ps().unwrap().asked, looks(&t).2, looks(&t).3), (None, false, None));
+    }
+
+    #[test]
+    fn a_scope_is_whole_only_after_its_command_was() {
+        let begin = |first: Option<crate::pty::ask::Ask>| {
+            let mut t = Tracker::default();
+            t.feed(&rep(OC_ASKS), 10);
+            first.map(|a| t.saw(a, 80));
+            t
+        };
+        let mut unread = begin(None);
+        unread.saw(scope("touch *"), 80);
+        assert_eq!((looks(&unread).2, looks(&unread).3), (false, None));
+        // Then its command is there: still the one question.
+        let q = unread.ps().unwrap().seq;
+        unread.saw(cmd("touch a"), 80);
+        assert_eq!(looks(&unread), (q + 1, Some(q), true, None));
+
+        let mut cut = begin(Some(crate::pty::ask::Ask { whole: false, ..cmd("cat > a <<E\n1") }));
+        cut.saw(scope("cat *"), 80);
+        assert_eq!((looks(&cut).2, looks(&cut).3), (false, Some("cat > a <<E\n1")));
+        assert!(looks(&cut).1.is_some());
+
+        // The scope of a request that took the place of this one unseen.
+        for other in ["rm *", "*", "touch *\nrm *"] {
+            let mut t = begin(Some(cmd("touch firmware")));
+            t.saw(scope(other), 80);
+            assert_eq!((looks(&t).1, looks(&t).2, looks(&t).3), (None, false, None), "{other}");
+        }
+        // One scope after the other, at one width: the second is of a request that was never shown.
+        let mut t = begin(Some(cmd("touch a; mkdir b")));
+        t.saw(scope("touch *\nmkdir *"), 80);
+        t.saw(scope("mkdir *"), 80);
+        assert_eq!((looks(&t).1, looks(&t).2, looks(&t).3), (None, false, None));
+    }
+
+    #[test]
+    fn a_box_that_cannot_be_read_takes_the_scope_away() {
+        let mut t = Tracker::default();
+        t.feed(&rep(OC_ASKS), 10);
+        let q = t.ps().unwrap().seq;
+        assert!(!t.unread(), "nothing was read");
+        t.saw(scope("touch *"), 80);
+        assert!(t.unread());
+        assert_eq!((t.ps().unwrap().seq, t.ps().unwrap().asked, t.ps().unwrap().ask.clone()), (q + 1, Some(q), None));
+        t.saw(cmd("ls"), 80);
+        assert!(!t.unread(), "only a scope");
+    }
+
+    #[test]
+    fn the_screen_says_nothing_about_other_programs_or_states() {
+        for r in ["state=blocked:kind=permission:app=claude-code", "state=working:app=opencode"] {
+            let mut t = Tracker::default();
+            t.feed(&rep(r), 10);
+            assert!(!t.saw(cmd("ls"), 80), "{r}");
+            assert_eq!(t.ps().unwrap().ask, None, "{r}");
+        }
+        assert!(!Tracker::default().saw(cmd("ls"), 80));
     }
 
     #[test]
@@ -903,7 +1231,7 @@ mod tests {
 
     #[test]
     fn recordings_split_as_recorded_match_whole() {
-        for name in ["claude-turns", "claude-children", "claude-error", "codex-turns", "synthetic-split"] {
+        for name in ["claude-turns", "claude-children", "claude-error", "codex-turns", "synthetic-split", "opencode-turns"] {
             let (data, _) = capture(name);
             let split = chunks(name);
             let split: Vec<&[u8]> = split.iter().map(|c| c.as_slice()).collect();
@@ -918,6 +1246,7 @@ mod tests {
         let probes = |n| events(&[&capture(n).0]).iter().filter(|e| *e == "probe").count();
         assert_eq!((probes("claude-turns"), probes("claude-error"), probes("codex-turns")), (1, 1, 0));
         assert_eq!((probes("claude-children"), probes("synthetic-split")), (1, 2));
+        assert_eq!(probes("opencode-turns"), 1);
     }
 
     fn set(body: &str) -> Message {
@@ -1113,6 +1442,17 @@ mod tests {
     }
 
     #[test]
+    fn golden_opencode_turns() {
+        let mut t = trace("opencode-turns");
+        t.dedup();
+        assert_eq!(t, ["probe","idle","working","blocked:permission","working","idle","working","blocked:question","working",
+            "idle","-"]);
+        let mut m = blocked_msgs("opencode-turns");
+        m.dedup();
+        assert_eq!(m, ["permission|Permission needs input", "question|Input needs response"]);
+    }
+
+    #[test]
     fn golden_claude_error() {
         assert_eq!(trace("claude-error"), ["probe","idle","working","error","-","-","-"]);
         let errs = msgs_of("claude-error", State::Error);
@@ -1134,5 +1474,118 @@ mod tests {
         assert!(q.iter().any(|(k, m)| k.as_deref() == Some("question") && m.as_deref() == Some("Allow `rm -rf build`?")), "{q:?}");
         let recs = replay("synthetic-split", |_, _| {});
         assert!(recs.deciding().is_none());
+    }
+    fn put(t: &mut Tracker, body: &str) -> Fed {
+        t.feed(&rep(body), 100)
+    }
+    fn ids(ps: &Ps) -> Vec<&str> {
+        ps.children.iter().map(|c| c.id.as_str()).collect()
+    }
+
+    #[test]
+    fn nine_children_give_eight_and_one_more() {
+        let mut t = Tracker::default();
+        put(&mut t, "state=working");
+        for i in (1..=9).rev() {
+            put(&mut t, &format!("state=working:id=c{i}"));
+        }
+        let ps = t.ps().unwrap();
+        assert_eq!(ids(ps), ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"]);
+        assert_eq!(ps.children_more, 1);
+        assert!(ps.children.iter().all(|c| c.state == "working" && c.title.is_none()));
+    }
+
+    #[test]
+    fn a_child_that_changes_leaves_the_number() {
+        for state in ["idle", "working", "done", "blocked", "error"] {
+            let mut t = Tracker::default();
+            // Stopped once, to see that this stays too.
+            t.feed(&rep("state=working"), 80);
+            t.feed(&rep("state=done"), 90);
+            put(&mut t, &format!("state={state}"));
+            let root = t.ps().unwrap().clone();
+            assert_eq!(root.stopped, 90);
+            assert!(t.feed(&rep("state=working:id=a"), 150).changed, "{state}");
+            assert_eq!(ids(t.ps().unwrap()), ["a"]);
+            assert_eq!(Ps { children: vec![], ..t.ps().unwrap().clone() }, root);
+            assert!(t.feed(&rep("state=done:id=a"), 160).changed, "{state}");
+            assert_eq!(t.ps().unwrap().children[0].state, "done");
+            assert_eq!(Ps { children: vec![], ..t.ps().unwrap().clone() }, root);
+            assert!(t.feed(&rep("state=clear:id=a"), 170).changed, "{state}");
+            assert_eq!(*t.ps().unwrap(), root);
+            // The same report again changes nothing.
+            assert!(!t.feed(&rep("state=clear:id=a"), 180).changed, "{state}");
+            // The program's own next state gets the next number.
+            t.feed(&rep("state=working:app=x"), 190);
+            assert_eq!(t.ps().unwrap().seq, root.seq + 1, "{state}");
+        }
+    }
+
+    #[test]
+    fn a_child_that_changes_is_no_new_question() {
+        let mut t = Tracker::default();
+        t.feed(&rep(OC_ASKS), 10);
+        t.saw(cmd("ls"), 80);
+        let (seq, since) = (t.ps().unwrap().seq, t.ps().unwrap().since);
+        let f = t.feed(&rep("state=working:id=a"), 20);
+        let ps = t.ps().unwrap();
+        assert!(f.changed);
+        assert_eq!((ps.seq, ps.since, ids(ps)), (seq, since, vec!["a"]));
+        assert_eq!(ps.ask, Some(cmd("ls")));
+        let f = t.feed(&rep("state=done:id=a"), 30);
+        assert!(f.changed);
+        assert_eq!((t.ps().unwrap().seq, t.ps().unwrap().children[0].state.as_str()), (seq, "done"));
+        assert_eq!(t.ps().unwrap().ask, Some(cmd("ls")));
+        // The next real question gets the next number.
+        t.feed(&rep("state=working:app=opencode"), 40);
+        t.feed(&rep(OC_ASKS), 50);
+        assert_eq!(t.ps().unwrap().seq, seq + 2);
+    }
+
+    #[test]
+    fn a_long_child_title_is_cut() {
+        let mut t = Tracker::default();
+        put(&mut t, "state=working");
+        let long = "x".repeat(CHILD_TITLE_CHARS + 1);
+        put(&mut t, &format!("state=working:id=a:title={}", b64(&long)));
+        put(&mut t, &format!("state=working:id=b:title={}", b64(&long[1..])));
+        let ps = t.ps().unwrap();
+        assert_eq!(ps.children[0].title.as_deref(), Some(format!("{}…", "x".repeat(CHILD_TITLE_CHARS)).as_str()));
+        assert_eq!(ps.children[1].title.as_deref(), Some("x".repeat(CHILD_TITLE_CHARS).as_str()));
+    }
+
+    #[test]
+    fn golden_claude_children_are_listed() {
+        let mut t = Tracker::default();
+        let mut listed = false;
+        for chunk in chunks("claude-children") {
+            t.feed(&chunk, 100);
+            if let Some(ps) = t.ps() {
+                listed |= !ps.children.is_empty();
+                assert!(ps.children.iter().all(|c| !c.state.is_empty()));
+            }
+        }
+        assert!(listed);
+        assert!(t.ps().is_none_or(|p| p.children.is_empty()));
+    }
+
+    #[test]
+    fn a_kind_never_heard_of_keeps_the_state() {
+        let Some(Message::Set(r)) = parse("state=blocked:kind=later") else { panic!() };
+        assert_eq!((r.state, r.kind), (State::Blocked, None));
+        assert_eq!(parse("state=later"), None);
+    }
+
+    #[test]
+    fn no_children_write_no_fields() {
+        let mut t = Tracker::default();
+        put(&mut t, "state=working");
+        let json = serde_json::to_string(t.ps().unwrap()).unwrap();
+        assert!(!json.contains("children"), "{json}");
+        let ps: Ps = serde_json::from_str(&json).unwrap();
+        assert_eq!((ps.children.len(), ps.children_more), (0, 0));
+        put(&mut t, "state=working:id=a");
+        let json = serde_json::to_string(t.ps().unwrap()).unwrap();
+        assert!(json.contains(r#""children":[{"id":"a","state":"working"}]"#) && !json.contains("children_more"), "{json}");
     }
 }

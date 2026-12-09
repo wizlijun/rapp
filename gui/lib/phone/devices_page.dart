@@ -136,12 +136,19 @@ class _DeviceListState extends State<DeviceList> {
                     ),
                   ]),
                 ),
-              for (final e in c.entries)
+              for (final (entry: e, :depth, :by) in nestEntries(state, c.entries))
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: phoneTap),
-                    child: SessionBlock(state: state, entry: e, onTap: () => _tap(e), grow: true, middle: noLock(c, e.app)),
+                    child: SessionBlock(
+                        state: state,
+                        entry: e,
+                        onTap: () => _tap(e),
+                        grow: true,
+                        middle: noLock(c, e.app),
+                        depth: depth,
+                        by: by),
                   ),
                 ),
               for (final f in state.idleFavorites.where((f) => f.device == c.id))

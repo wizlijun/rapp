@@ -63,6 +63,89 @@ void main() {
     expect(r.options, ['甲', '乙', '丙']);
     expect(r.optionKeys(1), ['2']);
   });
+  group('opencode', () {
+    CardReply oc(TermAsk? ask) => replyOf(_item(HomeKind.waiting),
+        row: TermRow('d\nt', 'n', 'zsh', null, 1, 0, 100, false, false,
+            ps: TermPs('blocked', app: 'opencode', kind: 'permission', msg: ask?.text, seq: 7, ask: ask), reply: true),
+        deviceReply: true);
+
+    test('a command it read whole can be allowed once', () {
+      final r = oc(const TermAsk('command', 'cargo test', whole: true));
+      expect(r.kind, ReplyKind.approve);
+      expect(r.allow, ['Opencode-Allow-Once']);
+      expect(r.deny, ['Opencode-Reject']);
+      expect((r.quote, r.quoteAll, r.plain, r.seq), ('cargo test', true, '想跑测试', 7));
+      expect(r.note, '拒绝的话，这个会话里其他在等的请求也会一起拒绝');
+    });
+    test('a command that may go on can only be refused', () {
+      final r = oc(const TermAsk('command', 'cat > a <<EOF\n1\n2'));
+      expect(r.allow, isNull);
+      expect(r.deny, ['Opencode-Reject']);
+      expect(r.note, startsWith('命令在这里显示不全。要允许，进去看完再按。'));
+    });
+    const three = ['Allow once', 'Always allow', 'Reject'];
+    String row(CardReply r) => r.buttons.map((b) => '${b.label}=${b.keys.single}/${b.word}${b.primary ? '*' : ''}${b.risky ? '!' : ''}').join(' ');
+
+    test('the buttons are those of the box, the first one on the right', () {
+      expect(row(oc(const TermAsk('command', 'touch a', whole: true, buttons: three))),
+          '拒绝=Opencode-Reject/已拒绝 总是允许=Opencode-Press:Always allow/在看范围 允许一次=Opencode-Press:Allow once/已允许*');
+      expect(row(oc(const TermAsk('command', 'touch a', whole: true, buttons: ['Allow once', 'Reject']))),
+          '拒绝=Opencode-Reject/已拒绝 允许一次=Opencode-Press:Allow once/已允许*');
+      expect(row(oc(const TermAsk('command', 'touch a', whole: true, buttons: ['Allow once', 'Allow a day', 'Reject']))),
+          '拒绝=Opencode-Reject/已拒绝 Allow a day=Opencode-Press:Allow a day/已按 Allow a day 允许一次=Opencode-Press:Allow once/已允许*');
+    });
+    test('a risky command asks again on what allows it at once, not on what only shows more', () {
+      expect(row(oc(const TermAsk('command', 'git push', whole: true, buttons: ['Allow once', 'Always allow', 'Allow a day', 'Reject']))),
+          '拒绝=Opencode-Reject/已拒绝 Allow a day=Opencode-Press:Allow a day/已按 Allow a day! 总是允许=Opencode-Press:Always allow/在看范围 允许一次=Opencode-Press:Allow once/已允许*!');
+    });
+    test('what cannot be seen whole can only be refused, whatever the buttons', () {
+      for (final a in const [TermAsk('command', 'cat', buttons: three), TermAsk('edit', 'a.dart', buttons: three)]) {
+        final r = oc(a);
+        expect((r.buttons.length, r.allow, r.deny?.single), (0, null, 'Opencode-Reject'), reason: a.kind);
+      }
+    });
+    test('a scope is confirmed or left', () {
+      final r = oc(const TermAsk('scope', 'touch *\nmkdir *', whole: true, buttons: three, of: 'touch a; mkdir b'));
+      expect((r.kind, r.plain, r.quote, r.quoteAll, r.note, r.risk), (ReplyKind.approve, '以后这个项目里都不再问：', 'touch *\nmkdir *', true, '确定后，这一条马上执行：touch a; mkdir b', null));
+      expect(row(r), '返回=Opencode-Back/已返回 确定总是允许=Opencode-Press:Always allow/已允许*');
+      expect((r.buttons.first.settles, r.buttons.last.settles), (false, true));
+    });
+    test('a risky scope, or one of a risky command, asks again', () {
+      for (final (scope, of) in [('git push *', 'git push'), ('git *', 'git\npush origin')]) {
+        final r = oc(TermAsk('scope', scope, whole: true, buttons: three, of: of));
+        expect((r.risk?.word, r.buttons.last.risky, r.buttons.first.risky), ('撤不回', true, false), reason: scope);
+      }
+    });
+    test('a scope with patterns missing can only be left', () {
+      for (final text in ['', 'touch *']) {
+        final r = oc(TermAsk('scope', text, buttons: three));
+        expect((r.quote, r.plain, r.note, row(r)), (null, null, '命令或以后不再问的范围在这里显示不全。要总是允许，进去看完再按。', '返回=Opencode-Back/已返回'));
+      }
+    });
+    test('a risky command is seen across wrapped rows', () {
+      for (final c in ['git push origin main', 'git\npush origin main', 'cd a\ngit pu\nsh']) {
+        expect(oc(TermAsk('command', c, whole: true)).risk?.word, '撤不回', reason: c);
+      }
+    });
+    test('several rows get no plain words', () {
+      expect(oc(const TermAsk('command', 'cargo test\necho x > y', whole: true)).plain, isNull);
+    });
+    test('an edit is its file, and can only be refused: there may be more files', () {
+      final r = oc(const TermAsk('edit', 'lib/a.dart'));
+      expect(r.allow, isNull);
+      expect(oc(const TermAsk('edit', 'lib/a.dart', whole: true)).allow, isNull);
+      expect(r.note, startsWith('它可能一次改好几个文件，这里只看得到一个。要允许，进去看完再按。'));
+      expect((r.kind, r.quote, r.risk), (ReplyKind.approve, 'lib/a.dart', null));
+    });
+    test('a question gives its options', () {
+      final r = oc(const TermAsk('question', '选一个', options: ['Red', 'Blue'], whole: true));
+      expect((r.kind, r.options.join(), r.optionKeys(1).single, r.note), (ReplyKind.options, 'RedBlue', '2', null));
+    });
+    test('nothing read, or a kind from a newer device, is go-look only', () {
+      expect(oc(null).kind, ReplyKind.none);
+      expect(oc(const TermAsk('url', 'x', whole: true)).kind, ReplyKind.none);
+    });
+  });
   test('cc plan with points gives review', () {
     final r = _w('claude-code', 'approve plan', kind: 'permission', points: ['a', 'b', 'c']);
     expect(r.kind, ReplyKind.review);

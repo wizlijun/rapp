@@ -21,6 +21,7 @@ import 'mobile_id_change.dart';
 import 'paths.dart';
 import 'keyboard_attached.dart' show watchKeyboardAttached;
 import 'platform_caps.dart' show watchHardwareKeys;
+import 'term/attach_source_mobile.dart';
 import 'term/term_session_port.dart';
 import 'ui/access_setup.dart';
 import 'ui/app_profile_store.dart';
@@ -136,6 +137,7 @@ Future<void> mainMobile({
     ..start();
   // A share that appears is picked up now, not at the next 60 s look.
   if (hubClient != null) refreshStateOn(hubClient, () => hubClient!.portMaps, stateSync);
+  final attachments = await MobileAttachSource.on(channel);
   final state = MainState(
       stateSync: stateSync,
       names: names,
@@ -146,7 +148,7 @@ Future<void> mainMobile({
       quick: quick,
       quickSync: quickSync,
       port: sessionPort,
-      termPort: TermSessionPort(),
+      termPort: TermSessionPort(source: attachments, denied: () => [data.localDir])..emptySending(),
       doubleClick: doubleClick,
       profiles: AppProfileStore.load(data.sharedDir, builtin),
       stateRules: await StateRulesLibrary.load(data, builtinRules),

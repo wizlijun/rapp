@@ -1,4 +1,4 @@
-// A session as the overview shows it (lamp, title, windows, what it is doing), and a 常用 app that is not
+// A session as the overview shows it (lamp, title, and the card-lines second line), and a 常用 app that is not
 // open: the one card every list of sessions uses (overview columns, the top bar's list, the side panel's
 // 会话 tab), so they all say the same. Places differ only in the parameters.
 import 'package:flutter/material.dart';
@@ -12,8 +12,13 @@ import 'overview_model.dart' show windowsWord;
 import 'password_prompt.dart' show enterPasswordFor;
 import 'project_tags.dart';
 import 'session_model.dart';
-import '../term/term_id.dart' show isTermApp, termKindWord;
-import 'term_status.dart' show programWord;
+import '../hub_client.dart' show TermPs;
+import '../term/term_id.dart' show isTermApp, termDisplayName;
+import '../terminal_apps.dart' show guiAppName;
+import 'card_detail.dart';
+import 'card_lines.dart';
+import 'term_tree.dart';
+import 'terms_entry.dart' show termsEntry;
 import 'tokens.dart';
 import 'working_line.dart';
 import 'workspace_store.dart' show AppRef;
@@ -22,6 +27,10 @@ const sessionBlockHeight = 56.0;
 
 /// A card with a note line (spec §4.6): each card in a list takes the height its content needs.
 const sessionBlockNoteHeight = 72.0;
+
+/// The second line's row when a card has controls at its right end (the verb, the 「#」, 不锁屏): their tap targets
+/// are this tall, the line's text centred in it.
+const accessoryRowHeight = 26.0;
 
 /// What a card's label menu (right-click, long-press) changes, and how. One menu for every card that lists a session.
 class LabelEdit {
@@ -65,6 +74,23 @@ List<RappMenuItem<Object>> labelMenuItems(LabelEdit edit, {List<LabelMenuExtra> 
         RappMenuItem(key: const Key('label-reset'), value: 'reset', label: '还原', enabled: !edit.offline),
       for (final x in extras) RappMenuItem(key: x.key, value: x, label: x.label),
       if (edit.offline) const RappMenuItem.caption(label: '设备离线，连上后再改'),
+    ];
+
+/// The label menu's rows as buttons under a card's long-press detail ([CardDetailAction]), same keys.
+List<CardDetailAction> labelDetailActions(LabelEdit edit) => [
+      CardDetailAction(
+        key: const Key('label-edit'),
+        label: '改标题和备注…',
+        enabled: !edit.offline,
+        onPick: (c, _) => onLabelPick(c, 'edit', edit),
+      ),
+      if (edit.label != null)
+        CardDetailAction(
+          key: const Key('label-reset'),
+          label: '还原',
+          enabled: !edit.offline,
+          onPick: (c, _) => onLabelPick(c, 'reset', edit),
+        ),
     ];
 
 /// Opens the label menu ([labelMenuItems]) at [at] (global).
@@ -194,9 +220,9 @@ class _LabelDialogState extends State<LabelDialog> {
   }
 }
 
-/// The one card frame every session card is (spec §7.8): the lamp (or [leading]), the title with [windows] at its
-/// right, [second] under it, the note line when there is a [note], and [trailing] at the right. Dashed for a session
-/// that is not open here. [middle] sits between the text and [trailing], on the card's own line (the 桌面 card's
+/// The one card frame every session card is (spec §7.8): the lamp (or [leading]), the title, [second] under it, the note
+/// line when there is a [note], the line [by] (who opened it) when there is one, and [trailing] at the right. Dashed for
+/// a session that is not open here. [middle] sits between the text and [trailing], on the card's own line (the 桌面 card's
 /// 不锁屏). With [labels] a right-click or a long-press opens the label menu, with [menuExtras] after its own items;
 /// [onMenu] opens something else there instead (the 「#」 tick list). [mark] (the 「#」) is the right end.
 /// With [working] a line flows along the bottom (the program is working), and at 吃力 the lamp pants.
@@ -209,7 +235,7 @@ class SessionCard extends StatelessWidget {
     required this.second,
     required this.spoken,
     this.note = '',
-    this.windows,
+    this.by,
     this.selected = false,
     this.dashed = false,
     this.leading,
@@ -225,15 +251,20 @@ class SessionCard extends StatelessWidget {
     this.titleColor,
     this.titleWrap = false,
     this.working,
+    this.detail,
+    this.detailActions = const [],
   });
   final Key frameKey;
   final Lamp lamp;
   final String title, note;
   final Widget second;
 
+  /// Who opened the terminal, in words: the last line, for which the card grows: by that line, and by more where the text needs
+  /// it. It wraps where the title does.
+  final String? by;
+
   /// What a screen reader says for the card.
   final String spoken;
-  final String? windows;
   final bool selected, dashed;
 
   /// In place of the lamp (the 正在被接入 card's sign).
@@ -259,6 +290,13 @@ class SessionCard extends StatelessWidget {
   /// The program is working: the line along the bottom; null for every other card.
   final WorkingLine? working;
 
+  /// What a long-press shows (card-lines spec, 长按): the card in full, with [detailActions] under it. A right-click
+  /// still opens the menu ([onMenu], [labels]); with no menu it shows the detail too. Null: a long-press is the menu.
+  final CardDetail? detail;
+
+  /// The menu's actions, under the detail (项目…, 改标题和备注…).
+  final List<CardDetailAction> detailActions;
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
@@ -267,57 +305,80 @@ class SessionCard extends StatelessWidget {
     Widget lamp = StatusLamp(this.lamp);
     if (w != null) lamp = PantingLamp(active: w.strain == Strain.hard, pace: w.pace, child: lamp);
     final radius = BorderRadius.circular(t.r);
-    final height = note.isEmpty ? sessionBlockHeight : sessionBlockNoteHeight;
+    // The line [by] adds is as tall as the text is here; the rest of the card keeps its room.
+    final byHeight = by == null
+        ? 0.0
+        : (MediaQuery.textScalerOf(context).scale(small?.fontSize ?? 12) * (small?.height ?? 1.4)).ceilToDouble();
+    final height = (note.isEmpty ? sessionBlockHeight : sessionBlockNoteHeight) + byHeight;
     const wrapPad = 6.0;
+    // How tall the text's part is at least: in the card's border, or on a wrapping card in its padding.
+    final minText = titleWrap
+        ? height - 2 * wrapPad
+        : by == null
+            ? 0.0
+            : height - (dashed ? 0 : (selected ? 4 : 2));
+    // The title has the card's whole width: what the card is about is what is read first. The controls (不锁屏,
+    // the verb, the 「#」) sit at the right end of the second line, in a row a little taller than its text.
+    final accessories = [?middle, ?trailing, ?mark];
+    // The text is in the card's own label ([spoken]); the controls keep theirs.
+    final quiet = ExcludeSemantics(child: second);
+    final secondRow = accessories.isEmpty
+        ? quiet
+        : SizedBox(
+            height: accessoryRowHeight,
+            child: Row(children: [Expanded(child: quiet), ...accessories]),
+          );
     final body = ClipRRect(
       borderRadius: radius,
       child: Stack(
       children: [
         if (backdrop != null) Positioned.fill(child: DecoratedBox(decoration: backdrop!)),
         Padding(
-          padding: EdgeInsets.only(left: 10, right: trailing == null && mark == null ? 10 : 2, top: titleWrap ? wrapPad : 0, bottom: titleWrap ? wrapPad : 0),
-          // A wrapping card is at least as tall as the others, its lamp and text centred in it.
+          padding: EdgeInsets.only(left: 10, right: accessories.isEmpty ? 10 : 2, top: titleWrap ? wrapPad : 0, bottom: titleWrap ? wrapPad : 0),
+          // A wrapping card is at least as tall as the others, its lamp and text centred in it; so is one with [by].
           child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: titleWrap ? height - 2 * wrapPad : 0),
+            constraints: BoxConstraints(minHeight: minText),
             child: Row(
             children: [
               ExcludeSemantics(child: leading ?? lamp),
               const SizedBox(width: 10),
               Expanded(
-                child: ExcludeSemantics(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              title,
-                              maxLines: titleWrap ? null : 1,
-                              overflow: titleWrap ? null : TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: titleColor ?? t.text,
-                                fontWeight: dashed ? null : FontWeight.w600,
-                              ),
-                            ),
+                child: Column(
+                  mainAxisSize: by == null ? MainAxisSize.max : MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ExcludeSemantics(
+                      child: Padding(
+                        // Lined up with the second line's text, not the controls' row.
+                        padding: EdgeInsets.only(right: accessories.isEmpty ? 0 : 8),
+                        child: Text(
+                          title,
+                          maxLines: titleWrap ? null : 1,
+                          overflow: titleWrap ? null : TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: titleColor ?? t.text,
+                            fontWeight: dashed ? null : FontWeight.w600,
                           ),
-                          if (windows != null) Text(windows!, maxLines: 1, style: small),
-                        ],
-                      ),
-                      second,
-                      if (note.isNotEmpty)
-                        Tooltip(
-                          message: note,
-                          child: Text(note, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
                         ),
-                    ],
-                  ),
+                      ),
+                    ),
+                    secondRow,
+                    for (final (line, wrap) in [
+                      if (note.isNotEmpty) (note, false),
+                      if (by case final words?) (words, titleWrap),
+                    ])
+                      ExcludeSemantics(
+                        child: Tooltip(
+                          message: line,
+                          triggerMode: TooltipTriggerMode.manual,
+                          child: Text(line,
+                              maxLines: wrap ? null : 1, overflow: wrap ? null : TextOverflow.ellipsis, style: small),
+                        ),
+                      ),
+                  ],
                 ),
               ),
-              ?middle,
-              ?trailing,
-              ?mark,
             ],
           ),
           ),
@@ -335,12 +396,21 @@ class SessionCard extends StatelessWidget {
             ),
             child: body,
           );
+    final d = detail;
+    final show = d == null ? null : (BuildContext c, Offset at) => showCardDetail(c, d, at: at, actions: detailActions);
     Widget card = Semantics(
       button: onTap != null,
       selected: selected,
-      label: [spoken, if (note.isNotEmpty) note].join('，'),
+      label: [spoken, if (note.isNotEmpty) note, ?by].join('，'),
       container: true,
       onTap: onTap,
+      // A screen reader's long-press opens the detail too, from the card's middle.
+      onLongPress: show == null
+          ? null
+          : () {
+              final box = context.findRenderObject() as RenderBox?;
+              show(context, box == null ? Offset.zero : box.localToGlobal(box.size.center(Offset.zero)));
+            },
       child: Material(
         type: MaterialType.transparency,
         child: onTap == null ? framed : InkWell(onTap: onTap, borderRadius: radius, child: framed),
@@ -348,17 +418,55 @@ class SessionCard extends StatelessWidget {
     );
     final l = labels;
     final menu = onMenu ?? (l == null ? null : (c, at) => showLabelMenu(c, at, l, extras: menuExtras));
-    if (menu != null) {
+    final press = show ?? menu;
+    final secondary = menu ?? show;
+    if (press != null) {
       card = GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onSecondaryTapUp: (d) => menu(context, d.globalPosition),
-        onLongPressStart: (d) => menu(context, d.globalPosition),
+        onSecondaryTapUp: secondary == null ? null : (e) => secondary(context, e.globalPosition),
+        onLongPressStart: (e) => press(context, e.globalPosition),
         child: card,
       );
     }
-    return titleWrap ? card : SizedBox(height: height, child: card);
+
+    return titleWrap || by != null ? card : SizedBox(height: height, child: card);
   }
 }
+
+/// Who opened [term] on [device], in words ([byWord]).
+String? _openedBy(MainState state, String device, String term, {required bool nested}) {
+  final by = state.termByOf(device, term);
+  return byWord(by,
+      device: device,
+      nested: nested,
+      parentLives: by == null ? null : state.parentLives(by),
+      deviceName: state.loadDeviceName);
+}
+
+/// Who opened [e]'s terminal, in words, for a list that nests nothing.
+String? entryByWord(MainState state, SessionEntry e) => _openedBy(state, e.id, e.app, nested: false);
+
+/// One part of a list as it is shown: a terminal a command opened right under the one that opened it, `depth` in, or
+/// with the words for who did ([nestTerms]). The others keep their order. [device] and [term] are an item's ids.
+List<({T item, int depth, String? by})> nestItems<T>(
+  MainState state,
+  List<T> items, {
+  required String Function(T) device,
+  required String Function(T) term,
+}) =>
+    [
+      for (final (:item, :depth) in nestTerms(items, keyOf: (x) => '${device(x)}/${term(x)}', byOf: (x) {
+        final by = state.termByOf(device(x), term(x));
+        return by == null ? null : nestBy(by, device: device(x), parentLives: state.parentLives(by));
+      }))
+        (item: item, depth: depth, by: _openedBy(state, device(item), term(item), nested: depth > 0)),
+    ];
+
+/// [nestItems] of [SessionBlock]s' [entries].
+List<({SessionEntry entry, int depth, String? by})> nestEntries(MainState state, List<SessionEntry> entries) => [
+      for (final (:item, :depth, :by) in nestItems(state, entries, device: (e) => e.id, term: (e) => e.app))
+        (entry: item, depth: depth, by: by),
+    ];
 
 class SessionBlock extends StatelessWidget {
   const SessionBlock({
@@ -371,9 +479,16 @@ class SessionBlock extends StatelessWidget {
     this.grow = false,
     this.middle,
     this.outside = false,
+    this.depth = 0,
+    this.by,
   });
   final MainState state;
   final SessionEntry entry;
+
+  /// How many levels in the card is, under the terminal that opened it; and who did, in words, where it is not under
+  /// that one ([nestEntries]).
+  final int depth;
+  final String? by;
 
   /// A card in 「其他」: a tap first takes the scope to where its session belongs (scope spec §4.3).
   final bool outside;
@@ -394,52 +509,75 @@ class SessionBlock extends StatelessWidget {
   /// The second line starts with the device's name: where the group title does not say it (by app, by project).
   final bool showDevice;
 
-  /// A terminal's program, when the title no longer names it: a label's title stands in its place.
-  String? get _kind {
-    if (!isTermApp(entry.app)) return null;
-    final named = entry.label?.title.isNotEmpty == true;
-    if (named) return entry.fg == null || entry.fg!.isEmpty ? termKindWord : entry.fg;
-    return entry.kindNoted ? termKindWord : null;
-  }
+  bool get _cli => isTermApp(entry.app);
 
-  /// What the second line starts with, whichever way it goes on: the terminal's kind ([_kind]), then the device when
-  /// [showDevice]; null for neither.
-  String? get _lead {
-    final parts = [?_kind, if (showDevice) entry.device];
-    return parts.isEmpty ? null : parts.join(' · ');
-  }
-
-  String _led(String line) => _lead == null ? line : '$_lead · $line';
-
-  /// The second line of a 别处开着 card: the terminal's kind, the device it runs on, then [SessionEntry.openOn] where
-  /// the status goes, with what its program says it is doing.
-  String get _openOnLine => [?_kind, entry.device, entry.openOn!, ?_program].join(' · ');
-
-  /// What a terminal's program says it is doing, while the session itself is up; it takes the traffic's place.
-  String? get _program {
+  /// What a terminal's program says it is doing, while the session itself is up; it takes the lamp's word's place.
+  TermPs? get _ps {
     final ps = entry.ps;
     if (ps == null) return null;
     return switch (entry.lamp) {
       Lamp.disconnected || Lamp.connecting || Lamp.offline => null,
       Lamp.notOpened when entry.standby != Standby.open => null,
-      _ => programWord(ps),
+      _ => ps,
     };
   }
 
-  String get _status =>
-      (entry.viewOnly ? otherUserCardText : null) ??
-      _program ??
-      switch (entry.standby) {
-        Standby.stopped => '已停止',
-        Standby.open => '没有打开',
-        null => switch (entry.lamp) {
-          Lamp.active => '活动',
-          // Another device has it open: say where, not that it dropped (nothing takes it back by itself).
-          Lamp.disconnected when entry.takenOver && entry.reason != null => entry.reason!,
-          Lamp.disconnected => entry.reason == null ? '已断开' : '已断开：${entry.reason}',
-          final l => lampWord(l),
-        },
-      };
+  CardPart get _status {
+    if (entry.viewOnly) return const CardPart(otherUserCardText);
+    final ps = _ps;
+    if (ps != null) return programPart(ps);
+    return switch (entry.standby) {
+      Standby.stopped => const CardPart('已停止'),
+      Standby.open => const CardPart('没有打开'),
+      null => switch (entry.lamp) {
+        // Another device has it open: say where, not that it dropped (nothing takes it back by itself).
+        Lamp.disconnected when entry.takenOver && entry.reason != null => CardPart(entry.reason!),
+        Lamp.disconnected => CardPart(entry.reason == null ? '已断开' : '已断开：${entry.reason}'),
+        final l => lampPart(l),
+      },
+    };
+  }
+
+  /// The card's two lines (card-lines spec): the label, else a GUI window's title, else the session's name; then
+  /// `program · status · terminal · device · where else it is open`.
+  CardLines _lines(int windows) {
+    final label = entry.label?.title;
+    final window = _cli ? null : state.windowTitleOf(entry.key);
+    final row = _cli ? state.termRowFor(entry.id, entry.app) : null;
+    final ps = _ps;
+    return cardLines(
+      title: firstTitle([label, window], entry.title),
+      kind: _cli ? CardKind.cli : CardKind.gui,
+      program: _cli ? (entry.program ?? ps?.app) : guiAppName(entry.app, entry.appName),
+      // A card open elsewhere says where in place of 没有打开.
+      status: entry.openOn != null && ps == null ? null : _status,
+      extraStatus: [if (ps != null && entry.inferred) const CardPart('推断')],
+      where: _cli ? (row == null ? null : termDisplayName(row.name, row.host)) : windowsWord(windows),
+      others: [if (showDevice || entry.openOn != null) entry.device, ?entry.openOn],
+      message: programMessage(ps),
+    );
+  }
+
+  /// The long-press detail: [lines] in full, then what the card does not say: the title a label hides (the
+  /// program's or the window's own, the session's name), the device where the line does not name it, the traffic,
+  /// who opened it.
+  CardDetail _detail(CardLines lines, {required bool rate}) {
+    final title = lines.title;
+    final own = _cli ? state.termRowFor(entry.id, entry.app)?.shown : state.windowTitleOf(entry.key);
+    final ownWord = own?.trim();
+    final named = lines.facts.any((f) => f.value == entry.device);
+    return CardDetail(
+      lines: lines,
+      note: entry.note,
+      facts: [
+        if (ownWord != null && ownWord.isNotEmpty && ownWord != title) CardFact(_cli ? '程序标题' : '窗口标题', ownWord),
+        if (entry.defaultTitle != title && entry.defaultTitle != ownWord) CardFact('名称', entry.defaultTitle),
+        if (!named) CardFact('设备', entry.device),
+        if (rate) CardFact('网速', formatRate(entry.bytesPerSecond ?? 0)),
+        if (by case final words?) CardFact(null, words),
+      ],
+    );
+  }
 
   /// The label menu, where the device's table has come (an older device: none).
   LabelEdit? _labels() {
@@ -459,9 +597,9 @@ class SessionBlock extends StatelessWidget {
     final t = RappTokens.of(context);
     final standby = entry.standby;
     final selected = standby == null && entry.key == state.currentKey;
-    final windows = standby == null ? windowsWord(state.windowsOf(entry.key)) : null;
+    final lines = _lines(standby == null ? state.windowsOf(entry.key) : 0);
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
-    final rate = standby == null && state.embeds && entry.lamp == Lamp.active && _program == null && !entry.viewOnly;
+    final rate = standby == null && state.embeds && entry.lamp == Lamp.active && _ps == null && !entry.viewOnly;
     final canAct = standby == null || (state.hubUsable && !state.deviceOffline(entry.id));
     // Dropped because the device wants its password (需要密码 on the second line): the tap asks for it as well.
     final rec = standby == null && entry.lamp == Lamp.disconnected ? state.recordFor(entry.key) : null;
@@ -497,47 +635,35 @@ class SessionBlock extends StatelessWidget {
       Standby.open => '打开',
       null => null,
     };
-    final Widget second;
-    if (rate) {
-      second = Row(
-        children: [
-          if (_lead != null) Text('$_lead · ', maxLines: 1, style: small),
-          LevelBars(entry.bytesPerSecond ?? 0),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              formatRate(entry.bytesPerSecond ?? 0),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: small?.copyWith(fontFamily: t.mono, fontFamilyFallback: t.monoFallback),
-            ),
-          ),
-        ],
-      );
-    } else if (_program != null && entry.inferred) {
-      second = Row(
-        children: [
-          Flexible(
-            child: Text(entry.openOn == null ? _led(_status) : _openOnLine,
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
-          ),
-          const SizedBox(width: 6),
-          Text('推断', maxLines: 1, style: small),
-        ],
-      );
-    } else {
-      final line = entry.openOn == null ? _led(_status) : _openOnLine;
-      second = Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: small);
-    }
-    return KeyedSubtree(
+    final second = CardSecondLine(
+      lines,
+      style: small,
+      // A stream's traffic, last: the first the ellipsis takes on a narrow card.
+      tail: !rate
+          ? const []
+          : [
+              WidgetSpan(alignment: PlaceholderAlignment.middle, child: LevelBars(entry.bytesPerSecond ?? 0)),
+              TextSpan(
+                text: ' ${formatRate(entry.bytesPerSecond ?? 0)}',
+                style: small?.copyWith(fontFamily: t.mono, fontFamilyFallback: t.monoFallback),
+              ),
+            ],
+    );
+    final detailActions = [
+      if (tagged) CardDetailAction(key: const Key('detail-tags'), label: '项目…', onPick: (c, at) => tagList(c, at)),
+      if (labels != null) ...labelDetailActions(labels),
+    ];
+    final card = KeyedSubtree(
       key: Key('$keyPrefix-${entry.key}'),
       child: SessionCard(
+        detail: _detail(lines, rate: rate),
+        detailActions: detailActions,
         frameKey: Key('frame-$keyPrefix-${entry.key}'),
         lamp: entry.lamp,
-        title: entry.title,
+        title: lines.title,
         note: entry.note,
+        by: by,
         second: second,
-        windows: windows,
         selected: selected,
         dashed: standby != null,
         backdrop: standby == null ? rowBackdrop(entry.lamp, t) : null,
@@ -551,10 +677,8 @@ class SessionBlock extends StatelessWidget {
                 child: ExcludeSemantics(child: Text(verb, style: small)),
               ),
         spoken: [
-          entry.title,
-          if (entry.openOn != null) _openOnLine else ...[?_lead, _status],
-          if (_program != null && entry.inferred) '推断',
-          ?windows,
+          lines.spoken,
+          if (rate) formatRate(entry.bytesPerSecond ?? 0),
           if (verb != null && canAct) '点按$verb',
         ].join('，'),
         onTap: canAct ? onTap : null,
@@ -568,14 +692,18 @@ class SessionBlock extends StatelessWidget {
             : null,
         onMenu: tagged ? (c, at) => tagList(c, at, labels: labels) : null,
         titleWrap: grow,
-        working: _program == null
+        working: _ps == null
             ? null
             : workingLineFor(entry.ps,
                 up: true, strain: state.deviceStrain(entry.id), now: state.now()),
       ),
     );
+    return Padding(padding: EdgeInsets.only(left: termIndent * depth), child: card);
   }
 }
+
+/// A launcher's kind: a text terminal and the device's 终端 entry are CLI, the rest GUI.
+CardKind _launcherKind(String bundle) => isTermApp(bundle) || bundle == termsEntry ? CardKind.cli : CardKind.gui;
 
 /// A favourite that is not open: dashed, 「点按打开」; greyed while it cannot open. With [device] (a list whose
 /// group title does not name it) the device's name goes on a second line and the card is a session card's height.
@@ -625,7 +753,7 @@ class FavoriteBlock extends StatelessWidget {
       child: Semantics(
         button: true,
         enabled: onTap != null,
-        label: '${role.isEmpty ? '' : '$role '}$label，${device == null ? '' : '$device，'}${onTap != null ? '点按$verb' : '现在打不开'}',
+        label: '${role.isEmpty ? '' : '$role '}$label，${cardKindWord(_launcherKind(favorite.bundle))}，${device == null ? '' : '$device，'}${onTap != null ? '点按$verb' : '现在打不开'}',
         excludeSemantics: middle == null && !tagged,
         container: true,
         onTap: onTap,
@@ -648,12 +776,21 @@ class FavoriteBlock extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: onTap != null ? t.text : t.muted),
-                          ),
+                          // A launcher has no status yet: the CLI / GUI glyph stands in front of its name.
+                          Row(children: [
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: CardKindIcon(_launcherKind(favorite.bundle)),
+                            ),
+                            Flexible(
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: onTap != null ? t.text : t.muted),
+                              ),
+                            ),
+                          ]),
                           if (device != null) Text(device!, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
                         ],
                         ),

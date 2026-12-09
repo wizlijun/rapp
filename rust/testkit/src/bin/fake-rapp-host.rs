@@ -1,5 +1,5 @@
 //! Test double for `rapp-host` (spec §5), just enough for rapp-service:
-//! `check --json`, `list-apps --json`, `list-installed --json`, `serve --app X --bind B --port P --token-env VAR --json`.
+//! `check --json`, `list-apps --json`, `list-installed --json`, `open-file P --json`, `serve --app X --bind B --port P --token-env VAR --json`.
 //! A "session" is a TCP connection whose first line must be the token; after `ok\n`
 //! every byte is echoed back. For the service's logs, `serve` writes one stderr line and each
 //! session one `transfer` event. Permissions come from a `perms` file next to argv[0]
@@ -108,6 +108,19 @@ fn main() {
                 let _ = writeln!(f, "list-installed");
             }
             emit(r#"{"apps":[{"app":"com.example.notes","name":"Notes","uses":3,"last":100},{"app":"com.example.echo","name":"Echo"}]}"#);
+            exit(0, "ok")
+        }
+        Some("open-file") => {
+            // `open.log` next to argv[0] gets the path, and nothing is opened; an `open-no-app` file makes it `no app`.
+            let dir = bin_dir();
+            if dir.join("open-no-app").exists() {
+                emit(r#"{"error":"no app"}"#);
+                exit(1, "no app")
+            }
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("open.log")) {
+                let _ = writeln!(f, "{}", args.get(1).map_or("", String::as_str));
+            }
+            emit(r#"{"app":"com.example.notes","name":"Notes"}"#);
             exit(0, "ok")
         }
         Some("lock") => {

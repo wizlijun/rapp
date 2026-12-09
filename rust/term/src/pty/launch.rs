@@ -30,7 +30,7 @@ pub const GHOSTTY_ASKING: &str =
     "macOS is asking on that Mac whether rApp may control Ghostty: answer it there, then open again";
 /// [`NO_ANSWER`] for Ghostty: its script was cut off and no window came.
 pub const GHOSTTY_NO_ANSWER: &str = "Ghostty did not answer: on that Mac, allow rApp to control Ghostty";
-/// The user refused rApp control of Ghostty: nothing opens until it is allowed again.
+/// rApp may not control Ghostty, and Terminal could not be used instead ([`open`]): nothing opened.
 pub const GHOSTTY_DENIED: &str =
     "rApp may not control Ghostty on that Mac: allow it in System Settings › Privacy & Security › Automation";
 
@@ -38,9 +38,31 @@ pub const GHOSTTY_DENIED: &str =
 pub const TERMINAL_DENIED: &str =
     "rApp may not control Terminal on that Mac: allow it in System Settings › Privacy & Security › Automation";
 
-/// What a cut-off open of `app` says: which app did not answer.
-pub fn no_answer(app: &str) -> &'static str {
-    if app == GHOSTTY { GHOSTTY_NO_ANSWER } else { NO_ANSWER }
+/// The Terminal script was cut off though rApp may control all it talks to: no permission is missing, the Mac is slow.
+pub const TERMINAL_SLOW: &str = "Terminal did not answer in time: that Mac is busy, try again";
+/// [`TERMINAL_SLOW`] for Ghostty.
+pub const GHOSTTY_SLOW: &str = "Ghostty did not answer in time: that Mac is busy, try again";
+
+/// What a cut-off open of `app` says: which app did not answer, and whether a permission may be why (`allowed`: rApp
+/// has them all, so it is not).
+pub fn no_answer(app: &str, allowed: bool) -> &'static str {
+    match (app == GHOSTTY, allowed) {
+        (true, false) => GHOSTTY_NO_ANSWER,
+        (true, true) => GHOSTTY_SLOW,
+        (false, false) => NO_ANSWER,
+        (false, true) => TERMINAL_SLOW,
+    }
+}
+
+/// Whether the error `e` is a cut-off open's ([`no_answer`]): its window may still come.
+pub fn is_no_answer(e: &str) -> bool {
+    [NO_ANSWER, GHOSTTY_NO_ANSWER, TERMINAL_SLOW, GHOSTTY_SLOW].contains(&e)
+}
+
+/// Whether a terminal asked for in `app` came up in Terminal instead ([`open`] does that when macOS refuses rApp control
+/// of Ghostty), by the `TERM_PROGRAM` its window has.
+pub fn in_terminal_instead(app: &str, term_program: Option<&str>) -> bool {
+    app == GHOSTTY && term_program == Some("Apple_Terminal")
 }
 
 /// Whether a new window may bring its app to the front.
@@ -225,17 +247,40 @@ fn ghostty_new_enough(version: &str) -> bool {
     }
 }
 
-/// The installed Ghostty.app, when it is new enough.
+/// What a probe found out: its output, `Some(None)` for a plain no, None when it was cut off and says nothing.
 #[cfg(unix)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn ghostty_app() -> Option<PathBuf> {
+fn answer_of(r: Result<Vec<u8>, CommandFailure>) -> Option<Option<Vec<u8>>> {
+    match r {
+        Ok(out) => Some(Some(out)),
+        Err(CommandFailure::Failed) => Some(None),
+        Err(CommandFailure::TimedOut) => None,
+    }
+}
+
+/// Whether `app` is here: as its probe says, or, when that says nothing (a busy Mac), as in `last`.
+#[cfg(unix)]
+fn here(seen: Option<bool>, app: &str, last: &[String]) -> bool {
+    seen.unwrap_or_else(|| last.iter().any(|l| l == app))
+}
+
+/// Whether iTerm is installed; None when that cannot be told now.
+#[cfg(unix)]
+fn iterm_here() -> Option<bool> {
+    let mut c = Command::new("open");
+    c.args(["-Ra", "iTerm"]);
+    answer_of(bounded_command(&mut c, Duration::from_secs(2))).map(|o| o.is_some())
+}
+
+/// Whether a Ghostty.app new enough is installed; None when that cannot be told now.
+#[cfg(unix)]
+fn ghostty_here() -> Option<bool> {
     let mut dirs = vec![PathBuf::from("/Applications/Ghostty.app")];
     if let Some(home) = std::env::var_os("HOME") { dirs.push(Path::new(&home).join("Applications/Ghostty.app")); }
-    let app = dirs.into_iter().find(|p| p.is_dir())?;
+    let Some(app) = dirs.into_iter().find(|p| p.is_dir()) else { return Some(false) };
     let mut c = Command::new("plutil");
     c.args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"]).arg(app.join("Contents/Info.plist"));
-    let out = bounded_command(&mut c, Duration::from_secs(2)).ok()?;
-    ghostty_new_enough(&String::from_utf8_lossy(&out)).then_some(app)
+    let out = answer_of(bounded_command(&mut c, Duration::from_secs(2)))?;
+    Some(out.is_some_and(|o| ghostty_new_enough(&String::from_utf8_lossy(&o))))
 }
 
 /// Known IDs are a platform allowlist, never an executable supplied by a peer.
@@ -248,8 +293,10 @@ pub fn known(app: &str) -> bool {
     if cfg!(target_os = "linux") { LINUX_APPS.contains(&app) } else { ["Terminal", "iTerm", GHOSTTY].contains(&app) }
 }
 
-/// The terminal programs this machine can open a window with right now.
-pub fn launchers() -> Vec<String> {
+/// The terminal programs this machine can open a window with right now; `last` is what the last look found, for an
+/// app that cannot be told now.
+#[cfg_attr(windows, allow(unused_variables))]
+pub fn launchers(last: &[String]) -> Vec<String> {
     #[cfg(windows)]
     {
         match super::launch_win::host_here() {
@@ -267,12 +314,16 @@ pub fn launchers() -> Vec<String> {
         }
         if !cfg!(target_os = "macos") { return Vec::new(); }
         let mut v = vec!["Terminal".to_string()];
-        let iterm = Command::new("open").args(["-Ra", "iTerm"])
-            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-        if iterm.is_ok_and(|s| s.success()) { v.push("iTerm".into()); }
-        if ghostty_app().is_some() { v.push(GHOSTTY.into()); }
+        if here(iterm_here(), "iTerm", last) { v.push("iTerm".into()); }
+        if here(ghostty_here(), GHOSTTY, last) { v.push(GHOSTTY.into()); }
         v
     }
+}
+
+/// `found` as a person ordered it: those in `order` first, in its order, then the rest as found.
+pub fn in_order(mut found: Vec<String>, order: &[String]) -> Vec<String> {
+    found.sort_by_key(|f| order.iter().position(|o| o == f).unwrap_or(usize::MAX));
+    found
 }
 
 /// Keep every path as a separate argument. The launcher never runs a peer's shell expression.
@@ -686,10 +737,10 @@ fn ghostty_outcome(r: Result<Vec<u8>, CommandFailure>) -> Result<Launched, ()> {
 #[cfg(unix)]
 fn ghostty_open(file: &Path, source_tty: Option<&str>, rapp_ttys: &[String], how: How) -> anyhow::Result<Launched> {
     // Asked first (Ghostty started if it is not running, so macOS can ask): the script would only hang on the
-    // prompt, and after a refusal it could only fail.
+    // prompt, and after a refusal it could only fail, so then Terminal is used.
     match super::consent::ghostty_open() {
         super::consent::Open::Ask => bail!(GHOSTTY_ASKING),
-        super::consent::Open::Denied => bail!(GHOSTTY_DENIED),
+        super::consent::Open::Denied => return terminal_instead(file, how),
         super::consent::Open::Go => {}
     }
     let script = if how == How::Background { GHOSTTY_OPEN_BACKGROUND } else { GHOSTTY_OPEN };
@@ -698,6 +749,29 @@ fn ghostty_open(file: &Path, source_tty: Option<&str>, rapp_ttys: &[String], how
     match ghostty_outcome(bounded_command(&mut c, Duration::from_secs(10))) {
         Ok(l) => Ok(l),
         Err(()) => bail!("the program that opens the window failed"),
+    }
+}
+
+/// `open`'s arguments for a Terminal window that runs `file`. Launch Services opens it, so no permission is needed.
+#[cfg(unix)]
+fn terminal_window_args(file: &Path) -> [OsString; 3] {
+    ["-a".into(), "Terminal".into(), file.as_os_str().to_owned()]
+}
+
+/// macOS refuses rApp control of Ghostty: `file` runs in a Terminal window instead, so there is a terminal all the same.
+/// In the background only when rApp may already control Terminal (`open` would bring it forward), else [`GHOSTTY_DENIED`].
+#[cfg(unix)]
+fn terminal_instead(file: &Path, how: How) -> anyhow::Result<Launched> {
+    if how == How::Background {
+        if !super::consent::terminal_allowed() { bail!(GHOSTTY_DENIED); }
+        return terminal_background(file);
+    }
+    let mut c = Command::new("open");
+    c.args(terminal_window_args(file));
+    match bounded_command(&mut c, Duration::from_secs(10)) {
+        Ok(_) => Ok(Launched::Yes),
+        Err(CommandFailure::TimedOut) => Ok(Launched::CutOff),
+        Err(CommandFailure::Failed) => bail!(GHOSTTY_DENIED),
     }
 }
 
@@ -732,7 +806,7 @@ pub fn open(
 ) -> anyhow::Result<Launched> {
     // A new terminal goes in a tab beside the ones rapp already opened; the first one gets a window.
     // Unsure leaves the holder's own start-up wait to tell whether it started.
-    // Ghostty opens its own window when there is no tab to open beside: never `open -a`.
+    // Ghostty opens its own window when there is no tab to open beside: never `open -a Ghostty`.
     if cfg!(target_os = "macos") && launch_with.is_none() && app == GHOSTTY {
         return ghostty_open(file, source_tty, rapp_ttys, how);
     }
@@ -1063,8 +1137,27 @@ mod tests {
 
     #[test]
     fn no_answer_names_the_app() {
-        assert_eq!(no_answer("Ghostty"), GHOSTTY_NO_ANSWER);
-        assert_eq!(no_answer("Terminal"), NO_ANSWER);
+        assert_eq!(no_answer("Ghostty", false), GHOSTTY_NO_ANSWER);
+        assert_eq!(no_answer("Terminal", false), NO_ANSWER);
+    }
+
+    /// 2026-12-08: a Mac so busy that osascript took 10 s to start was told to allow what it had allowed.
+    #[test]
+    fn a_slow_mac_is_not_told_to_allow_what_it_allows() {
+        for app in ["Ghostty", "Terminal"] {
+            let e = no_answer(app, true);
+            assert!(e.starts_with(app) && !e.contains("allow"), "{e}");
+            assert!(is_no_answer(e) && is_no_answer(no_answer(app, false)));
+        }
+        assert!(!is_no_answer(GHOSTTY_DENIED) && !is_no_answer(ASKING));
+    }
+
+    #[test]
+    fn a_refused_ghostty_goes_to_a_terminal_window() {
+        assert_eq!(terminal_window_args(Path::new("/d/t.command")), ["-a", "Terminal", "/d/t.command"]);
+        assert!(in_terminal_instead("Ghostty", Some("Apple_Terminal")));
+        assert!(!in_terminal_instead("Ghostty", Some("ghostty")) && !in_terminal_instead("Ghostty", None));
+        assert!(!in_terminal_instead("Terminal", Some("Apple_Terminal")));
     }
 
     /// Compiling a script that talks to Ghostty needs its dictionary, so this checks nothing without Ghostty.
@@ -1110,7 +1203,33 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn macos_always_has_terminal() { assert_eq!(launchers()[0], "Terminal"); }
+    fn macos_always_has_terminal() { assert_eq!(launchers(&[])[0], "Terminal"); }
+
+    /// A probe cut off says nothing: the app stays as it was last seen, neither gone nor new.
+    #[cfg(unix)]
+    #[test]
+    fn a_probe_cut_off_keeps_the_last_answer() {
+        let sh = |s: &str, ms| {
+            let mut c = Command::new("/bin/sh");
+            c.args(["-c", s]);
+            answer_of(bounded_command(&mut c, Duration::from_millis(ms)))
+        };
+        assert_eq!(sh("echo 1.4.0", 5000).map(|o| o.is_some()), Some(true));
+        assert_eq!(sh("exit 1", 5000), Some(None));
+        assert_eq!(sh("sleep 5", 50), None);
+        let last = ["Terminal".to_string(), "Ghostty".into()];
+        assert!(here(None, "Ghostty", &last) && !here(None, "iTerm", &last));
+        assert!(here(Some(true), "iTerm", &last) && !here(Some(false), "Ghostty", &last));
+    }
+
+    #[test]
+    fn in_order_puts_the_listed_first_and_the_rest_as_found() {
+        let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let found = || v(&["Terminal", "iTerm", "Ghostty"]);
+        assert_eq!(in_order(found(), &v(&["Ghostty"])), ["Ghostty", "Terminal", "iTerm"]);
+        assert_eq!(in_order(found(), &v(&["Gone", "iTerm", "Terminal"])), ["iTerm", "Terminal", "Ghostty"]);
+        assert_eq!(in_order(found(), &[]), found());
+    }
 
     #[test]
     fn ghostty_needs_1_4() {
@@ -1135,7 +1254,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[ignore]
     #[test]
-    fn this_mac_lists_ghostty() { assert!(launchers().contains(&"Ghostty".into())); }
+    fn this_mac_lists_ghostty() { assert!(launchers(&[]).contains(&"Ghostty".into())); }
 }
 
 #[cfg(all(test, windows))]

@@ -1,7 +1,9 @@
 //! Persistent Windows speech worker (`rapp-speech.exe`):
-//! - Uses WeChat offline ASR (`rapp-speech-wx`) once downloaded & loaded.
-//! - Falls back to Windows system speech recognition (SAPI 5) until the model is ready (or on non-AVX2 CPUs).
-//! - Exposes the exact `engine` / `status` / `download` / `start` / `stop` / `cancel` semantics of macOS `SpeechEngineAuto`.
+//! - Uses X-ASR offline ASR (`rapp-speech-xasr` + dynamically loaded `onnxruntime.dll`) once downloaded & loaded.
+//! - Falls back to Windows system speech recognition (SAPI 5) until the model is ready (or if `onnxruntime.dll` is absent).
+//! - Supports Windows Communications APO voice isolation (`mic_mode`: `standard` / `isolation`) and HTTP Range resume.
+//! - Exposes the exact `engine` / `status` / `download` / `delete` / `mic_mode` / `start` / `stop` / `cancel` semantics of macOS `SpeechPlugin`.
+//! - Never auto-downloads on press; only explicit `download` starts downloading from `rapphub.com`.
 
 mod audio;
 mod download;
@@ -9,10 +11,10 @@ mod plan;
 mod sapi;
 
 use anyhow::Result;
-use audio::{run_wasapi_capture, CaptureStart};
-use download::{clean_stale, download_and_unpack, has_disk_room};
-use plan::{ActiveEngine, BackgroundWork, WxPackInfo, WxPaths, WxPlan, WxStatus};
-use rapp_speech_wx::{Model, Session};
+use audio::{microphone_privacy_denied, run_wasapi_capture, CaptureStart};
+use download::{clean_legacy, clean_stale, download_and_unpack, has_disk_room};
+use plan::{BackgroundWork, MicMode, PartState, XasrPackInfo, XasrPaths, XasrPlan, XasrStatus};
+use rapp_speech_xasr::{Model, Stream};
 use sapi::run_sapi_recording;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -33,8 +35,8 @@ pub fn emit(value: Value) {
 
 struct ModelState {
     supported: bool,
-    pack: WxPackInfo,
-    paths: Option<WxPaths>,
+    pack: XasrPackInfo,
+    paths: Option<XasrPaths>,
     model: Option<Arc<Model>>,
     loading: bool,
     downloading: bool,
@@ -42,13 +44,15 @@ struct ModelState {
     unpacking: bool,
     failure: Option<String>,
     disk_short: bool,
+    attempt: u32,
+    mic_mode: MicMode,
 }
 
 impl ModelState {
     fn new() -> Self {
         Self {
-            supported: rapp_speech_wx::wx_supported(),
-            pack: WxPackInfo::official(),
+            supported: rapp_speech_xasr::runtime_available(),
+            pack: XasrPackInfo::official(),
             paths: None,
             model: None,
             loading: false,
@@ -57,6 +61,8 @@ impl ModelState {
             unpacking: false,
             failure: None,
             disk_short: false,
+            attempt: 0,
+            mic_mode: MicMode::Standard,
         }
     }
 
@@ -65,11 +71,11 @@ impl ModelState {
     }
 
     fn files_present(&self) -> bool {
-        self.paths.as_ref().is_some_and(WxPaths::files_present)
+        self.paths.as_ref().is_some_and(XasrPaths::files_present)
     }
 
-    fn status(&self) -> WxStatus {
-        WxStatus::of(
+    fn status(&self) -> XasrStatus {
+        XasrStatus::of(
             self.supported,
             self.model.is_some(),
             self.loading,
@@ -79,6 +85,7 @@ impl ModelState {
             self.failure.as_deref(),
             self.disk_short,
             Some(self.pack.size),
+            self.mic_mode,
         )
     }
 
@@ -94,6 +101,7 @@ struct ActiveRun {
     stop_flag: Arc<AtomicBool>,
     cancel_flag: Arc<AtomicBool>,
     stopped_at: Arc<Mutex<Option<Instant>>>,
+    done_flag: Arc<AtomicBool>,
 }
 
 pub fn run() -> Result<()> {
@@ -133,31 +141,48 @@ pub fn run() -> Result<()> {
         match cmd {
             "engine" => {
                 let local_dir = msg["local_dir"].as_str().map(PathBuf::from);
-                let (name, dart_wait_ms, should_load) = {
+                let (name, dart_wait_ms, startup_work) = {
                     let mut st = state.lock().unwrap();
                     if let Some(dir) = local_dir {
                         if st.paths.is_none() {
-                            let paths = WxPaths::from_local_dir(&dir);
+                            let paths = XasrPaths::from_local_dir(&dir);
+                            st.mic_mode = paths.load_mic_mode();
                             if !st.downloading {
-                                clean_stale(&paths);
+                                clean_stale(&paths, st.pack.size);
                             }
+                            clean_legacy(&paths);
                             st.paths = Some(paths);
                         }
                     }
-                    let work = WxPlan::launch(
+                    let work = if XasrPlan::should_load(
                         st.supported,
                         st.model.is_some(),
                         st.busy(),
                         st.files_present(),
-                    );
+                    ) {
+                        Some(BackgroundWork::Load)
+                    } else if st.supported && !st.model.is_some() && !st.busy() && !st.files_present() {
+                        match st.paths.as_ref().map(|p| p.part_state(st.pack.size)) {
+                            // Download finished before exit but hadn't unpacked yet: resume unpacking now.
+                            Some(PartState::Complete) => Some(BackgroundWork::Download),
+                            // Download interrupted mid-way: tell the UI so 「重试」 resumes via HTTP Range.
+                            Some(PartState::Partial(_)) => {
+                                st.failure = Some("stopped".to_string());
+                                None
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
                     let wait_ms = if st.supported { 5100 } else { 1500 };
-                    let name = if st.model.is_some() { "wx" } else { "system" };
-                    (name, wait_ms, work == BackgroundWork::Load)
+                    let name = if st.model.is_some() { "xasr" } else { "system" };
+                    (name, wait_ms, work)
                 };
-                if should_load {
-                    start_load(state.clone());
-                } else {
-                    state.lock().unwrap().emit_status();
+                match startup_work {
+                    Some(BackgroundWork::Load) => start_load(state.clone()),
+                    Some(BackgroundWork::Download) => start_download(state.clone()),
+                    None => state.lock().unwrap().emit_status(),
                 }
                 emit(json!({
                     "event": "engine",
@@ -176,82 +201,104 @@ pub fn run() -> Result<()> {
                     "status": status_json,
                 }));
             }
+            "mic_mode" => {
+                if microphone_privacy_denied() {
+                    emit(json!({
+                        "event": "mic_mode_reply",
+                        "id": req_id,
+                        "result": "denied",
+                    }));
+                } else {
+                    let mut st = state.lock().unwrap();
+                    st.mic_mode = st.mic_mode.toggle();
+                    if let Some(ref p) = st.paths {
+                        p.save_mic_mode(st.mic_mode);
+                    }
+                    let mode_str = st.mic_mode.as_str();
+                    st.emit_status();
+                    drop(st);
+                    emit(json!({
+                        "event": "log",
+                        "line": format!("voice xasr: mic_mode switched to {mode_str}")
+                    }));
+                    emit(json!({
+                        "event": "mic_mode_reply",
+                        "id": req_id,
+                        "result": "ok",
+                    }));
+                }
+            }
             "download" => {
                 trigger_download_or_load(state.clone());
             }
+            "delete" => {
+                // Cancel any active recording and wait briefly so mmap handles on the model files are dropped.
+                gen_counter.fetch_add(1, Ordering::SeqCst);
+                if let Some(prev) = active_run.take() {
+                    prev.cancel_flag.store(true, Ordering::Relaxed);
+                    prev.stop_flag.store(true, Ordering::Relaxed);
+                    let deadline = Instant::now() + Duration::from_secs(2);
+                    while !prev.done_flag.load(Ordering::Acquire) && Instant::now() < deadline {
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                }
+                let deleted = delete_model(&state);
+                emit(json!({
+                    "event": "delete_reply",
+                    "id": req_id,
+                    "ok": deleted,
+                }));
+            }
             "start" => {
-                // Cancel any previous run silently.
                 if let Some(prev) = active_run.take() {
                     prev.cancel_flag.store(true, Ordering::Relaxed);
                     prev.stop_flag.store(true, Ordering::Relaxed);
                 }
                 let gen = gen_counter.fetch_add(1, Ordering::SeqCst) + 1;
 
-                let (chosen_engine, model_arc, model_dir, work, room_short) = {
-                    let mut st = state.lock().unwrap();
-                    let mut short = false;
-                    let paths_clone = st.paths.clone();
-                    let pack_size = st.pack.room_needed();
-                    let plan = WxPlan::press(
+                let (model_arc, should_load, voice_isolation) = {
+                    let st = state.lock().unwrap();
+                    let load = XasrPlan::should_load(
                         st.supported,
                         st.model.is_some(),
                         st.busy(),
                         st.files_present(),
-                        || {
-                            if let Some(ref p) = paths_clone {
-                                short = !has_disk_room(&p.model, pack_size);
-                                !short
-                            } else {
-                                false
-                            }
-                        },
                     );
-                    if short {
-                        st.disk_short = true;
-                        st.emit_status();
-                    }
-                    let model_dir = st.paths.as_ref().map(|p| p.model.clone());
-                    (plan.engine, st.model.clone(), model_dir, plan.work, short)
+                    (st.model.clone(), load, st.mic_mode == MicMode::Isolation)
                 };
 
-                if room_short {
-                    emit(json!({
-                        "event": "log",
-                        "line": "voice wx: too little free space for speech pack; using Windows system recognizer"
-                    }));
-                }
-                match work {
-                    BackgroundWork::Load => start_load(state.clone()),
-                    BackgroundWork::Download => start_download(state.clone()),
-                    BackgroundWork::None => {}
+                if should_load {
+                    start_load(state.clone());
                 }
 
                 let stop_flag = Arc::new(AtomicBool::new(false));
                 let cancel_flag = Arc::new(AtomicBool::new(false));
                 let stopped_at = Arc::new(Mutex::new(None));
-                let run_handle = ActiveRun {
+                let done_flag = Arc::new(AtomicBool::new(false));
+                active_run = Some(ActiveRun {
                     stop_flag: stop_flag.clone(),
                     cancel_flag: cancel_flag.clone(),
                     stopped_at: stopped_at.clone(),
-                };
-                active_run = Some(run_handle);
+                    done_flag: done_flag.clone(),
+                });
 
-                match (chosen_engine, model_arc) {
-                    (ActiveEngine::Wx, Some(model)) => {
-                        spawn_wx_recording(
+                match model_arc {
+                    Some(model) => {
+                        spawn_xasr_recording(
                             req_id,
                             gen,
                             gen_counter.clone(),
                             model,
-                            model_dir,
+                            voice_isolation,
                             ActiveRun {
                                 stop_flag,
                                 cancel_flag,
                                 stopped_at,
+                                done_flag,
                             },
                         );
                     }
-                    _ => {
+                    None => {
                         spawn_sapi_recording(
                             req_id,
                             gen,
@@ -259,6 +306,7 @@ pub fn run() -> Result<()> {
                             stop_flag,
                             cancel_flag,
                             stopped_at,
+                            done_flag,
                         );
                     }
                 }
@@ -283,12 +331,53 @@ pub fn run() -> Result<()> {
         }
     }
 
-    // Cleanly stop any live recording when GUI exits (stdin EOF).
     if let Some(prev) = active_run.take() {
         prev.cancel_flag.store(true, Ordering::Relaxed);
         prev.stop_flag.store(true, Ordering::Relaxed);
     }
     Ok(())
+}
+
+fn delete_model(state: &Arc<Mutex<ModelState>>) -> bool {
+    let paths = {
+        let mut st = state.lock().unwrap();
+        if st.busy() {
+            return false;
+        }
+        // Drop our Arc<Model> so ONNX Runtime unmaps encoder.ort/decoder.ort/joiner.ort before removal.
+        st.model = None;
+        st.failure = None;
+        st.disk_short = false;
+        st.paths.clone()
+    };
+
+    let mut ok = true;
+    if let Some(ref p) = paths {
+        let _ = std::fs::remove_file(&p.part);
+        let _ = std::fs::remove_dir_all(&p.tmp);
+        if p.model.exists() {
+            // Retry briefly in case a cancelling thread is still releasing its last Arc<Model>.
+            ok = false;
+            for _ in 0..10 {
+                if std::fs::remove_dir_all(&p.model).is_ok() || !p.model.exists() {
+                    ok = true;
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+        emit(json!({
+            "event": "log",
+            "line": if ok {
+                format!("voice xasr: model deleted from {}", p.model.display())
+            } else {
+                format!("voice xasr: failed to delete model dir {}", p.model.display())
+            }
+        }));
+    }
+
+    state.lock().unwrap().emit_status();
+    ok
 }
 
 fn trigger_download_or_load(state: Arc<Mutex<ModelState>>) {
@@ -307,7 +396,7 @@ fn trigger_download_or_load(state: Arc<Mutex<ModelState>>) {
             st.emit_status();
             emit(json!({
                 "event": "log",
-                "line": "voice wx: too little free space for speech pack; download skipped"
+                "line": "voice xasr: too little free space for speech pack; download skipped"
             }));
             return;
         } else {
@@ -317,7 +406,6 @@ fn trigger_download_or_load(state: Arc<Mutex<ModelState>>) {
     match action {
         BackgroundWork::Load => start_load(state),
         BackgroundWork::Download => start_download(state),
-        BackgroundWork::None => {}
     }
 }
 
@@ -350,12 +438,11 @@ fn start_load(state: Arc<Mutex<ModelState>>) {
                 st.emit_status();
                 emit(json!({
                     "event": "log",
-                    "line": format!("voice wx: model loaded in {ms}ms from {}", model_dir.display())
+                    "line": format!("voice xasr: model loaded in {ms}ms from {}", model_dir.display())
                 }));
             }
             Err(e) => {
-                // Corrupt files that fail to load are removed so next press/retry downloads cleanly.
-                if rapp_speech_wx::wx_supported() && model_dir.exists() {
+                if rapp_speech_xasr::runtime_available() && model_dir.exists() {
                     let _ = std::fs::remove_dir_all(&model_dir);
                 }
                 let mut st = state.lock().unwrap();
@@ -364,7 +451,7 @@ fn start_load(state: Arc<Mutex<ModelState>>) {
                 st.emit_status();
                 emit(json!({
                     "event": "log",
-                    "line": format!("voice wx: model load failed in {ms}ms ({e:#}); files deleted")
+                    "line": format!("voice xasr: model load failed in {ms}ms ({e:#}); files deleted")
                 }));
             }
         }
@@ -372,7 +459,7 @@ fn start_load(state: Arc<Mutex<ModelState>>) {
 }
 
 fn start_download(state: Arc<Mutex<ModelState>>) {
-    let (pack, paths) = {
+    let (pack, paths, attempt) = {
         let mut st = state.lock().unwrap();
         if st.downloading || st.loading || st.model.is_some() || !st.supported {
             return;
@@ -380,18 +467,23 @@ fn start_download(state: Arc<Mutex<ModelState>>) {
         let Some(paths) = st.paths.clone() else {
             return;
         };
+        let initial = match paths.part_state(st.pack.size) {
+            PartState::Partial(n) => n,
+            PartState::Complete => st.pack.size,
+            PartState::Empty => 0,
+        };
         st.downloading = true;
-        st.received = Some(0);
+        st.received = Some(initial);
         st.unpacking = false;
         st.failure = None;
         st.disk_short = false;
         st.emit_status();
-        (st.pack.clone(), paths)
+        (st.pack.clone(), paths, st.attempt)
     };
 
     emit(json!({
         "event": "log",
-        "line": format!("voice wx: downloading official speech pack ({} MB); using Windows system recognizer until ready", pack.size / 1_000_000)
+        "line": format!("voice xasr: downloading speech pack ({} MB, attempt {}); using Windows system recognizer until ready", pack.size / 1_000_000, attempt)
     }));
 
     thread::spawn(move || {
@@ -400,6 +492,7 @@ fn start_download(state: Arc<Mutex<ModelState>>) {
         let state_u = state.clone();
         let res = download_and_unpack(
             &pack,
+            attempt,
             &paths,
             move |received| {
                 let mut st = state_p.lock().unwrap();
@@ -420,10 +513,11 @@ fn start_download(state: Arc<Mutex<ModelState>>) {
                     st.downloading = false;
                     st.received = None;
                     st.unpacking = false;
+                    st.attempt = 0;
                 }
                 emit(json!({
                     "event": "log",
-                    "line": format!("voice wx: speech pack downloaded and unpacked in {secs}s")
+                    "line": format!("voice xasr: speech pack downloaded and unpacked in {secs}s")
                 }));
                 start_load(state);
             }
@@ -432,31 +526,41 @@ fn start_download(state: Arc<Mutex<ModelState>>) {
                 st.downloading = false;
                 st.received = None;
                 st.unpacking = false;
+                st.attempt = st.attempt.wrapping_add(1);
                 st.failure = Some(err.code.to_string());
                 st.emit_status();
                 emit(json!({
                     "event": "log",
-                    "line": format!("voice wx: download failed after {secs}s ({}): {}", err.code, err.detail)
+                    "line": format!("voice xasr: download failed after {secs}s ({}): {}", err.code, err.detail)
                 }));
             }
         }
     });
 }
 
-fn spawn_wx_recording(
+fn spawn_xasr_recording(
     req_id: u64,
     gen: u64,
     gen_counter: Arc<AtomicU64>,
     model: Arc<Model>,
-    model_dir: Option<PathBuf>,
+    voice_isolation: bool,
     run: ActiveRun,
 ) {
     let ActiveRun {
         stop_flag,
         cancel_flag,
         stopped_at,
+        done_flag,
     } = run;
     thread::spawn(move || {
+        struct DoneGuard(Arc<AtomicBool>);
+        impl Drop for DoneGuard {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let _done = DoneGuard(done_flag);
+
         let started_at = Instant::now();
         let first_partial_ms: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
         let (pcm_tx, pcm_rx) = mpsc::sync_channel::<Vec<i16>>(64);
@@ -467,10 +571,16 @@ fn spawn_wx_recording(
         let dec_stopped_at = stopped_at.clone();
 
         let decoder = thread::spawn(move || {
-            let mut session = Session::new(model);
-            if let Some(dir) = model_dir {
-                session = session.capture_for(&dir);
-            }
+            let mut stream = match Stream::new(model) {
+                Ok(s) => s,
+                Err(e) => {
+                    emit(json!({"event": "log", "line": format!("voice xasr: stream init failed: {e:#}")}));
+                    if dec_gen_counter.load(Ordering::SeqCst) == gen && !dec_cancel.load(Ordering::Relaxed) {
+                        emit(json!({"event": "error", "gen": gen, "code": "unavailable"}));
+                    }
+                    return;
+                }
+            };
             let mut last_partial = String::new();
             while let Ok(chunk) = pcm_rx.recv() {
                 if dec_cancel.load(Ordering::Relaxed)
@@ -478,8 +588,11 @@ fn spawn_wx_recording(
                 {
                     return;
                 }
-                session.push(&chunk);
-                if let Some(p) = session.partial() {
+                if let Err(e) = stream.push(&chunk) {
+                    emit(json!({"event": "log", "line": format!("voice xasr: decode push failed: {e:#}")}));
+                    return;
+                }
+                if let Some(p) = stream.partial() {
                     if dec_cancel.load(Ordering::Relaxed)
                         || dec_gen_counter.load(Ordering::SeqCst) != gen
                     {
@@ -498,7 +611,13 @@ fn spawn_wx_recording(
             if dec_cancel.load(Ordering::Relaxed) || dec_gen_counter.load(Ordering::SeqCst) != gen {
                 return;
             }
-            let text = session.finish();
+            let text = match stream.finish() {
+                Ok(t) => t,
+                Err(e) => {
+                    emit(json!({"event": "log", "line": format!("voice xasr: finish failed: {e:#}")}));
+                    String::new()
+                }
+            };
             let final_text = if text.is_empty() { last_partial } else { text };
             let final_ms = dec_stopped_at
                 .lock()
@@ -523,6 +642,7 @@ fn spawn_wx_recording(
         let mut started_ok = false;
 
         run_wasapi_capture(
+            voice_isolation,
             stop_flag,
             |status| {
                 let current = ready_gen_counter.load(Ordering::SeqCst) == gen;
@@ -539,7 +659,7 @@ fn spawn_wx_recording(
                         emit(json!({"event": "start_reply", "id": req_id, "result": "denied"}));
                     }
                     CaptureStart::Unavailable(why) => {
-                        emit(json!({"event": "log", "line": format!("voice wx: audio unavailable: {why}")}));
+                        emit(json!({"event": "log", "line": format!("voice xasr: audio unavailable: {why}")}));
                         emit(json!({"event": "start_reply", "id": req_id, "result": "unavailable"}));
                     }
                 }
@@ -557,12 +677,10 @@ fn spawn_wx_recording(
         );
 
         drop(pcm_tx);
-        if started_ok {
-            let _ = decoder.join();
-        } else {
+        if !started_ok {
             cancel_flag.store(true, Ordering::Relaxed);
-            let _ = decoder.join();
         }
+        let _ = decoder.join();
     });
 }
 
@@ -573,8 +691,17 @@ fn spawn_sapi_recording(
     stop_flag: Arc<AtomicBool>,
     cancel_flag: Arc<AtomicBool>,
     stopped_at: Arc<Mutex<Option<Instant>>>,
+    done_flag: Arc<AtomicBool>,
 ) {
     thread::spawn(move || {
+        struct DoneGuard(Arc<AtomicBool>);
+        impl Drop for DoneGuard {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let _done = DoneGuard(done_flag);
+
         let started_at = Instant::now();
         let first_partial_ms: Mutex<Option<u64>> = Mutex::new(None);
 
@@ -635,9 +762,4 @@ fn spawn_sapi_recording(
             },
         );
     });
-}
-
-#[allow(dead_code)]
-fn _keep_duration_used() -> Duration {
-    Duration::from_millis(1)
 }

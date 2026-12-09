@@ -6,7 +6,8 @@ const MSG_MAX: usize = 500;
 /// What one live session says now; `key` is what makes a change news.
 #[derive(Clone)]
 struct Row {
-    key: (String, u64),
+    /// What makes a new event: the state, the question's `seq` while blocked, and whether it is the Host Agent terminal.
+    key: (String, u64, bool),
     body: Map<String, Value>,
 }
 
@@ -22,6 +23,18 @@ fn put(m: &mut Map<String, Value>, k: &str, v: Option<&Value>) {
     }
 }
 
+/// What the program says. OpenCode reports the same words for every question: what was read off its screen instead.
+fn message(ps: &Map<String, Value>) -> Option<String> {
+    // What "Always allow" would allow is not what it asks: the command is.
+    if let Some(ask) = ps.get("ask").filter(|a| a.is_object()) {
+        let text = if ask["kind"] == "scope" { &ask["of"] } else { &ask["text"] };
+        return text.as_str().map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
+    let msg = ps.get("msg")?.as_str()?;
+    let fixed = matches!(msg, "Permission needs input" | "Input needs response");
+    (!fixed || ps.get("app").and_then(Value::as_str) != Some("opencode")).then(|| msg.to_string())
+}
+
 fn rows(list: &Value) -> Vec<(String, Row)> {
     let mut out = vec![];
     for r in list["terms"].as_array().into_iter().flatten() {
@@ -30,23 +43,28 @@ fn rows(list: &Value) -> Vec<(String, Row)> {
         }
         let (Some(id), Some(ps)) = (r["id"].as_str(), r["ps"].as_object()) else { continue };
         let Some(state) = ps.get("state").and_then(Value::as_str) else { continue };
-        let seq = ps.get("seq").and_then(Value::as_u64).unwrap_or(0);
+        // The question's own: `seq` also moves while it only shows something else of the same one.
+        let seq = ps.get("asked").and_then(Value::as_u64).or_else(|| ps.get("seq")?.as_u64()).unwrap_or(0);
         let since = ps.get("since").and_then(Value::as_u64).unwrap_or(0);
+        let host_agent = r["host_agent"] == true;
         let mut b = Map::new();
         b.insert("session".into(), json!(id));
         b.insert("name".into(), r.get("name").cloned().unwrap_or_else(|| json!("")));
         put(&mut b, "title", r.get("title"));
         put(&mut b, "fg", r.get("fg"));
         put(&mut b, "host", r.get("host"));
+        if host_agent {
+            b.insert("host_agent".into(), json!(true));
+        }
         b.insert("state".into(), json!(state));
         put(&mut b, "kind", ps.get("kind"));
         put(&mut b, "app", ps.get("app"));
-        if let Some(msg) = ps.get("msg").and_then(Value::as_str) {
+        if let Some(msg) = message(ps) {
             b.insert("msg".into(), json!(msg.chars().take(MSG_MAX).collect::<String>()));
         }
         b.insert("seq".into(), json!(seq));
         b.insert("since".into(), json!(since));
-        let key = (state.to_string(), if state == "blocked" { seq } else { 0 });
+        let key = (state.to_string(), if state == "blocked" { seq } else { 0 }, host_agent);
         out.push((id.to_string(), Row { key, body: b }));
     }
     out
@@ -109,6 +127,29 @@ mod tests {
     }
 
     #[test]
+    fn the_host_agent_terminal_says_so() {
+        let mut d = Diff::default();
+        let mut host = row("idle", 0);
+        host["host_agent"] = json!(true);
+        let mut other = row("idle", 0);
+        other["id"] = json!("t2");
+        d.feed(&list(vec![host, other]), 1);
+        let snap = d.snap();
+        let of = |id: &str| snap.iter().find(|r| r["session"] == id).unwrap().clone();
+        assert_eq!(of("t1")["host_agent"], true);
+        assert!(of("t2").get("host_agent").is_none(), "{snap:?}");
+        // Marked or unmarked with no other change: news at once.
+        let mut host = row("idle", 0);
+        host["host_agent"] = json!(true);
+        let mut d = Diff::default();
+        d.feed(&list(vec![row("idle", 0)]), 1);
+        let got = d.feed(&list(vec![host]), 2);
+        assert_eq!((got.len(), &got[0]["host_agent"]), (1, &json!(true)), "{got:?}");
+        let got = d.feed(&list(vec![row("idle", 0)]), 3);
+        assert!(got.len() == 1 && got[0].get("host_agent").is_none(), "{got:?}");
+    }
+
+    #[test]
     fn progress_alone_says_nothing() {
         let mut d = Diff::default();
         d.feed(&list(vec![row("working", 1)]), 1);
@@ -141,6 +182,48 @@ mod tests {
         let ev = d.feed(&list(vec![dead, nops]), 2);
         assert_eq!(ev, vec![json!({"t":"gone","session":"t1"}), json!({"t":"gone","session":"t2"})]);
         assert!(d.snap().is_empty());
+    }
+
+    #[test]
+    fn what_opencode_asks_is_its_message() {
+        let msg = |ps: Value| {
+            let mut d = Diff::default();
+            d.feed(&list(vec![]), 1);
+            let mut r = row("blocked", 1);
+            r["ps"].as_object_mut().unwrap().extend(ps.as_object().unwrap().clone());
+            d.feed(&list(vec![r]), 2)[0].get("msg").cloned()
+        };
+        let fixed = "Permission needs input";
+        assert_eq!(
+            msg(json!({"app":"opencode","msg":fixed,"ask":{"kind":"command","text":"git commit\n  -m x","whole":true}})),
+            Some(json!("git commit -m x"))
+        );
+        // Not read: no words rather than words that say nothing.
+        assert_eq!(msg(json!({"app":"opencode","msg":fixed})), None);
+        assert_eq!(msg(json!({"app":"other","msg":fixed})), Some(json!(fixed)));
+    }
+
+    #[test]
+    fn looking_at_always_allow_is_no_news() {
+        let ask = |seq: u64, asked: Option<u64>, ask: Value| {
+            let mut r = row("blocked", seq);
+            r["ps"].as_object_mut().unwrap().extend(json!({"app": "opencode", "asked": asked, "ask": ask}).as_object().unwrap().clone());
+            list(vec![r])
+        };
+        let touch = json!({"kind": "command", "text": "touch a", "whole": true});
+        let scope = json!({"kind": "scope", "text": "touch *", "whole": true, "of": "touch\na"});
+        let mut d = Diff::default();
+        d.feed(&ask(1, None, touch.clone()), 1);
+        assert!(d.feed(&ask(2, Some(1), scope.clone()), 2).is_empty());
+        assert_eq!((&d.snap()[0]["msg"], &d.snap()[0]["seq"]), (&json!("touch a"), &json!(1)));
+        assert!(d.feed(&ask(3, Some(1), touch.clone()), 3).is_empty(), "back");
+        assert_eq!(d.feed(&ask(4, None, touch), 4).len(), 1, "asked again");
+        // The next question, its scope seen first.
+        let ev = d.feed(&ask(6, Some(5), scope), 6);
+        assert_eq!((&ev[0]["seq"], &ev[0]["msg"]), (&json!(5), &json!("touch a")));
+        // A scope with nothing known of its command.
+        let ev = d.feed(&ask(7, None, json!({"kind": "scope", "text": "rm *", "whole": false})), 7);
+        assert_eq!(ev[0].get("msg"), None);
     }
 
     #[test]

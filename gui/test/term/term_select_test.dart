@@ -1,9 +1,24 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/term/files_api.dart';
 import 'package:rapp/term/sgr.dart';
 import 'package:rapp/term/term_select.dart';
 
 LineAt at(Map<int, String> rows) =>
     (y) => rows[y] == null ? null : parseRow(rows[y]!);
+
+String what(TermTarget t) => switch (t) {
+  UrlTarget() => t.url,
+  FileTarget() => t.file.path,
+};
+
+TermFile file(String path, List<String> seen) =>
+    TermFile(addr: 'rapp://1/t$path', path: path, seen: seen);
+
+/// What of [text] can be opened: the text itself, and where it goes.
+List<(String, String)> found(String text, List<TermFile> files) => [
+  for (final t in targetsIn(text, files: files))
+    (text.substring(t.start, t.end), what(t.target)),
+];
 
 void main() {
   test(
@@ -55,7 +70,7 @@ void main() {
   test('a url across a wrap is one link, trailing dot dropped', () {
     final rows = {0: 'go https://example.com/a', 1: 'b/c. ok'};
     final links = linksIn(0, 1, at(rows), (y) => y == 0);
-    expect(links.map((l) => (l.y, l.x0, l.x1, l.url)).toList(), [
+    expect(links.map((l) => (l.y, l.x0, l.x1, what(l.target))).toList(), [
       (0, 3, 24, 'https://example.com/ab/c'),
       (1, 0, 3, 'https://example.com/ab/c'),
     ]);
@@ -63,10 +78,107 @@ void main() {
   test('an unpaired closing paren is dropped, a paired one kept', () {
     final rows = {0: '(see https://a.io/x) https://a.io/f(1)'};
     final links = linksIn(0, 0, at(rows), (_) => false);
-    expect(links.map((l) => l.url).toList(), [
+    expect(links.map((l) => what(l.target)).toList(), [
       'https://a.io/x',
       'https://a.io/f(1)',
     ]);
+  });
+  test('a file is found where its writing stands alone', () {
+    final f = [
+      file('/w/a/b.md', ['a/b.md']),
+    ];
+    const yes = ('a/b.md', '/w/a/b.md');
+    for (final t in [
+      'a/b.md',
+      'see a/b.md.',
+      'a/b.md:12',
+      'a/b.md:12:5',
+      '(a/b.md)',
+      'Update(a/b.md)',
+      '写到a/b.md了',
+      'a/b.md, x',
+    ]) {
+      expect(found(t, f), [yes], reason: t);
+    }
+    for (final t in [
+      'x/a/b.md',
+      '/a/b.md',
+      './a/b.md',
+      '~a/b.md',
+      r'\a/b.md',
+      '-a/b.md',
+      'xa/b.md',
+      'a/b.md.bak',
+      'a/b.md/c',
+      'a/b.mdx',
+      'a/b.md-1',
+      'a/b.md_',
+    ]) {
+      expect(found(t, f), isEmpty, reason: t);
+    }
+    expect(found('xa/b.md a/b.md a/b.md', f), [yes, yes]);
+    expect(found('a/b.md', const []), isEmpty);
+  });
+  test('of two writings where one holds the other the longer counts', () {
+    final f = [
+      file('/w/b.md', ['docs/b.md']),
+      file('/w/my docs/b.md', ['my docs/b.md']),
+    ];
+    expect(found("open 'my docs/b.md' or docs/b.md", f), [
+      ('my docs/b.md', '/w/my docs/b.md'),
+      ('docs/b.md', '/w/b.md'),
+    ]);
+  });
+  test('every kind of writing is found', () {
+    for (final s in [
+      '/x',
+      '~/.zshrc',
+      './run',
+      'docs/说明.md',
+      '文档/a说明.md',
+      'a/-x.md',
+      r'C:\a b\c.md',
+      r'src\a.rs',
+      'my docs/a b.md',
+    ]) {
+      final f = [
+        file('/w', [s]),
+      ];
+      expect(found('看 $s:3 and/or', f), [(s, '/w')], reason: s);
+    }
+  });
+  test('a file says how it was written there', () {
+    final f = [
+      file('/w/a/b.md', ['a/b.md', './a/b.md']),
+    ];
+    expect(
+      [
+        for (final t in targetsIn('./a/b.md a/b.md', files: f))
+          (t.target as FileTarget).written,
+      ],
+      ['./a/b.md', 'a/b.md'],
+    );
+  });
+  test('a url comes before a file in it', () {
+    final f = [
+      file('/a/b.md', ['/a/b.md']),
+    ];
+    expect(found('/a/b.md https://x.io:/a/b.md', f), [
+      ('/a/b.md', '/a/b.md'),
+      ('https://x.io:/a/b.md', 'https://x.io:/a/b.md'),
+    ]);
+  });
+  test('a file across a wrap is marked on both rows', () {
+    final rows = {0: '看 docs/lo', 1: 'ng.md ok'};
+    final f = [
+      file('/w/docs/long.md', ['docs/long.md']),
+    ];
+    final links = linksIn(0, 1, at(rows), (y) => y == 0, files: f);
+    expect(links.map((l) => (l.y, l.x0, l.x1, what(l.target))).toList(), [
+      (0, 3, 10, '/w/docs/long.md'),
+      (1, 0, 5, '/w/docs/long.md'),
+    ]);
+    expect(linksIn(0, 1, at(rows), (_) => false, files: f), isEmpty);
   });
   test('triple click takes the whole wrapped line', () {
     final rows = {0: 'aaaa', 1: 'bbbb', 2: 'cc'};

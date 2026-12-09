@@ -129,8 +129,8 @@ apk_badging_check() {
     fi
 }
 
-# apk_no_model_check <apk>: the APK does not bundle any WeChat speech model files (.xnet or dict.decoder.utf8.txt).
-# Official APKs may carry librapp_speech_wx.so (downloaded model at runtime), never the model files themselves.
+# apk_no_model_check <apk>: the APK bundles no speech model files: X-ASR's (.onnx, .ort) or WeChat's (.xnet,
+# dict.decoder.utf8.txt). It carries the engine, librapp_speech_xasr.so; the user downloads the model.
 # An APK unzip cannot list fails too.
 apk_no_model_check() {
     local apk=$1 list
@@ -138,7 +138,7 @@ apk_no_model_check() {
         echo "看不了 APK 里的文件：$apk" >&2
         return 1
     fi
-    if printf '%s\n' "$list" | /usr/bin/grep -qE '\.xnet|dict\.decoder\.utf8\.txt'; then
+    if printf '%s\n' "$list" | /usr/bin/grep -qE '\.xnet|dict\.decoder\.utf8\.txt|\.onnx|\.ort$'; then
         echo "APK 里带了离线语音模型文件，不能发：$apk" >&2
         return 1
     fi

@@ -21,6 +21,9 @@ pub struct Entry {
     pub rev: u64,
     /// Null: none saved.
     pub config: Value,
+    /// The version of the component's settings this entry was last saved at (`config_version`); none from a version that
+    /// did not write it.
+    pub version: Option<u64>,
 }
 
 pub struct File {
@@ -65,7 +68,8 @@ impl File {
 
     pub fn entry(&self, id: &str) -> Entry {
         let Some(v) = self.entries.get(id) else { return Entry::default() };
-        Entry { on: v["on"].as_bool(), rev: v["rev"].as_u64().unwrap_or(0), config: v["config"].clone() }
+        let (on, rev, version) = (v["on"].as_bool(), v["rev"].as_u64().unwrap_or(0), v["config_version"].as_u64());
+        Entry { on, rev, config: v["config"].clone(), version }
     }
 
     /// Saves `next` as `id`'s entry, keeping every other entry and every key of this one it does not set. In memory
@@ -90,6 +94,10 @@ impl File {
         match &next.config {
             Value::Null => item.remove("config"),
             c => item.insert("config".into(), c.clone()),
+        };
+        match next.version {
+            Some(v) => item.insert("config_version".into(), v.into()),
+            None => item.remove("config_version"),
         };
         entries.insert(id.to_string(), Value::Object(item));
         let version = self.version.max(VERSION);
@@ -164,7 +172,7 @@ mod tests {
         );
         let mut f = File::load(d.path());
         assert_eq!(f.entry("load").on, Some(true));
-        f.save("load", &Entry { on: Some(false), rev: 0, config: Value::Null }).unwrap();
+        f.save("load", &Entry { on: Some(false), ..Default::default() }).unwrap();
         let v: Value = serde_json::from_str(&std::fs::read_to_string(d.path().join(NAME)).unwrap()).unwrap();
         assert_eq!(v["version"], 7);
         assert_eq!(v["components"]["later"], json!({"on":true,"x":1}));
@@ -175,9 +183,21 @@ mod tests {
     fn rev_and_config_round_trip() {
         let d = tempfile::tempdir().unwrap();
         let mut f = File::load(d.path());
-        let e = Entry { on: Some(true), rev: 3, config: json!({"a":1}) };
+        let e = Entry { on: Some(true), rev: 3, config: json!({"a":1}), version: None };
         f.save("ai_usage", &e).unwrap();
         assert_eq!(File::load(d.path()).entry("ai_usage"), e);
+    }
+
+    #[test]
+    fn version_round_trips() {
+        let d = tempfile::tempdir().unwrap();
+        let mut f = File::load(d.path());
+        let e = Entry { on: Some(true), rev: 1, config: json!({"a":1}), version: Some(2) };
+        f.save("host", &e).unwrap();
+        assert_eq!(File::load(d.path()).entry("host"), e);
+        f.save("host", &Entry { version: None, ..e }).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(d.path().join(NAME)).unwrap()).unwrap();
+        assert!(v["components"]["host"].get("config_version").is_none(), "{v}");
     }
 
     #[cfg(unix)]

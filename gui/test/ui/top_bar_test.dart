@@ -213,7 +213,7 @@ void main() {
       final row = find.byKey(const ValueKey('switch-222/Notes'));
       expect(find.descendant(of: row, matching: find.byType(SessionBlock)), findsOneWidget);
       final words = [
-        for (final w in tester.widgetList<Text>(find.descendant(of: row, matching: find.byType(Text)))) w.data,
+        for (final w in tester.widgetList<Text>(find.descendant(of: row, matching: find.byType(Text)))) w.data ?? w.textSpan?.toPlainText(),
       ];
       final e = s.entries.firstWhere((e) => e.key == '222/Notes');
       // The overview's second line for a session that is up with no traffic data: its lamp word.
@@ -282,6 +282,34 @@ void main() {
       await tester.pump();
       expect(s.currentKey, '222/Notes');
       expect(s.corner, isNull);
+    });
+
+    testWidgets('最近 stays by time: a terminal a command opened is in line there and says who opened it', (tester) async {
+      hub.termLists['111'] = const TermList('111', terms: [
+        TermRow('term:pty:boss', 'boss', 'zsh', null, 1, 0, 1, false, false),
+        TermRow('term:pty:kid', 'kid', 'zsh', null, 1, 0, 1, false, false, by: TermBy('111', 'term:pty:boss', 'boss')),
+      ]);
+      await tester.pumpWidget(wrap(top()));
+      await open(tester, 1, 'Mail');
+      await open(tester, 2, 'term:pty:boss');
+      await open(tester, 3, 'term:pty:kid');
+      s.select('111/term:pty:boss');
+      s.select('111/term:pty:kid');
+      s.select('111/Mail');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('session-block')));
+      await tester.pump();
+      Finder card(String list, String key) => find.byKey(Key('$list-block-111/term:pty:$key'));
+      Finder words(String list) => find.descendant(of: card(list, 'kid'), matching: find.textContaining('由 boss 开的'));
+      Offset at(String list, String key) => tester.getTopLeft(card(list, key));
+      // Viewed last, so above the one that opened it.
+      expect(at('recent', 'kid').dy, lessThan(at('recent', 'boss').dy));
+      expect(at('recent', 'kid').dx, at('recent', 'boss').dx);
+      expect(words('recent'), findsOneWidget);
+      // The group of its device nests it.
+      expect(at('switch', 'kid').dy, greaterThan(at('switch', 'boss').dy));
+      expect(at('switch', 'kid').dx, at('switch', 'boss').dx + 16);
+      expect(words('switch'), findsNothing);
     });
 
     testWidgets('no 最近 before a second session was viewed', (tester) async {
@@ -858,6 +886,38 @@ void main() {
       await tester.pump();
       expect(es.corner, isNull);
       expect(es.currentKey, '111/term:pty:a');
+    });
+
+    testWidgets('looking at what 总是允许 would allow is not queued', (tester) async {
+      await tester.pumpWidget(wrap(Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(width: 1200, height: 800, child: TopBar(state: es, fullscreen: false, onToggleFullscreen: () {})),
+      )));
+      Future<void> ask(int seq, int? asked, String kind, String text) async {
+        t.emit({
+          'event': 'terms',
+          'id': '111',
+          'terms': [
+            {
+              'id': 'term:pty:a', 'name': 'a', 'command': 'opencode', 'activity': 1, 'dead': false,
+              'ps': {'state': 'blocked', 'app': 'opencode', 'kind': 'permission', 'seq': seq, 'asked': ?asked, 'ask': {'kind': kind, 'text': text, 'of': 'rm a', 'whole': true}},
+            },
+          ],
+          'hosts': [],
+        });
+        await tester.runAsync(flush);
+        await tester.pump();
+      }
+
+      await ask(1, null, 'command', 'touch a');
+      await ask(2, 1, 'scope', 'touch *');
+      await ask(3, 1, 'command', 'touch a');
+      expect(es.hintHistory, isEmpty);
+      await ask(5, 4, 'scope', 'rm *'); // the next question, its scope seen first
+      await ask(6, 4, 'command', 'rm a');
+      expect([for (final r in es.hintHistory) r.text], ['a @ mini：等确认 · rm a']);
+      await ask(7, null, 'command', 'rm a');
+      expect(es.hintHistory, hasLength(2));
     });
 
     testWidgets('a dropped device queues nothing from its stale list', (tester) async {

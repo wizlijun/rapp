@@ -122,6 +122,11 @@ pub struct Status {
     /// [`Status::base`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// Whether a program in it reported a command that takes its session up again (never the command). A run without
+    /// the field has none. Read it with [`Status::resume`].
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resume: bool,
 }
 
 impl Status {
@@ -147,6 +152,16 @@ impl Status {
     /// given, or an old run does not say.
     pub fn base(&self) -> Option<&str> {
         self.base.as_deref()
+    }
+
+    /// Whether it can be taken up again by a command a program reported; always false where no program reports one.
+    pub fn resume(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.resume
+        }
+        #[cfg(not(unix))]
+        false
     }
 
     /// Whether the run keeps `by` and `st` (not one started by an older version).
@@ -409,6 +424,18 @@ mod tests {
     #[cfg(unix)]
     use tokio::net::UnixListener;
 
+    #[cfg(unix)]
+    #[test]
+    fn a_status_without_resume_has_none_and_a_false_one_is_left_out() {
+        let base = |more: &str| format!(r#"{{"v":2,"name":"a","command":"sh","cols":80,"rows":24,"activity":1,"viewers":0,"pid":7{more}}}"#);
+        let old: Status = serde_json::from_str(&base("")).unwrap();
+        assert!(!old.resume());
+        assert!(!serde_json::to_string(&old).unwrap().contains("resume"));
+        let new: Status = serde_json::from_str(&base(r#","resume":true"#)).unwrap();
+        assert!(new.resume());
+        assert_eq!(serde_json::to_value(&new).unwrap()["resume"], true);
+    }
+
     #[test]
     fn a_ps_this_build_cannot_read_is_no_ps_not_no_status() {
         let base = |ps: &str| format!(r#"{{"v":2,"name":"a","command":"sh","cols":80,"rows":24,"activity":1,"viewers":0,"pid":7,"ps":{ps}}}"#);
@@ -597,6 +624,7 @@ mod tests {
                     st: None,
                     say: false,
                     base: None,
+                    resume: false,
                 };
                 w.write_all(format!("{}\n", serde_json::to_string(&st).unwrap()).as_bytes()).await.unwrap();
             }

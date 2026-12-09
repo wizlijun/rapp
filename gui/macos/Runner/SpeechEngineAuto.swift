@@ -1,22 +1,19 @@
-#if RAPP_SPEECH_WX
+#if RAPP_SPEECH_XASR
 import Foundation
 import RappSession
 
-/// The default build's recogniser (official design 2026-12-01 §4): WeChat's offline model once it is downloaded
-/// and loaded, the system's recognisers (SpeechEngineApple, unchanged) until then and on devices that cannot run
-/// it. The model is never shipped: the first press with no model downloads the official pack from WeChat's own
-/// address in the background, that press and those during the download use the system's recogniser, and nothing
-/// is shown about it. A failed download is retried by a later press, at most one attempt per press. Which engine
-/// a press uses and what it starts is `WxPlan`'s (RappSession, tested there). 全局设置's 「语音识别」 row shows
-/// `WxStatus` (RappSession too) and its 下载 / 重试 starts the same download at once (`downloadModel`).
+/// The default build's recogniser (X-ASR design 2026-12-08): the X-ASR offline model once the user has downloaded it,
+/// the system's recognisers (SpeechEngineApple) until then. The model is never shipped and never downloaded unasked:
+/// 全局设置's 「语音识别」 row shows `XasrStatus` (RappSession, tested there), its 下载 / 重试 starts the download
+/// (`downloadModel`) and its 删除 takes the model away again (`deleteModel`).
 final class SpeechEngineAuto: SpeechEngine {
   weak var plugin: SpeechPlugin? {
     didSet {
       apple.plugin = plugin
-      wx.plugin = plugin
-      wx.loadEnded = { [weak self] ok in
+      xasr.plugin = plugin
+      xasr.loadEnded = { [weak self] ok in
         guard let self else { return }
-        // Files that do not load are deleted (SpeechEngineWx): 重试 downloads them again.
+        // Files that do not load are deleted (SpeechEngineXasr): 重试 downloads them again.
         if !ok { self.failure = "load" }
         self.changed()
       }
@@ -24,12 +21,10 @@ final class SpeechEngineAuto: SpeechEngine {
   }
 
   private let apple = SpeechEngineApple()
-  private let wx = SpeechEngineWx()
-  /// The CPU runs the model's kernel (dotprod; not on A12 and older iPhones). False: wx is never touched.
-  private let supported = wx_supported()
-  private let pack = SpeechEngineWx.take(wx_pack_info()).flatMap(WxPack.init(info:))
-  private var paths: WxPaths?
-  private var download: WxDownload?
+  private let xasr = SpeechEngineXasr()
+  private let pack = SpeechEngineXasr.take(xasr_pack_info()).flatMap(XasrPack.init(info:))
+  private var paths: XasrPaths?
+  private var download: XasrDownload?
   /// The engine of the latest press.
   private lazy var current: SpeechEngine = apple
   /// For 「语音识别」: bytes of the running download, its unpacking, the last attempt's failure code (cleared when
@@ -38,75 +33,69 @@ final class SpeechEngineAuto: SpeechEngine {
   private var unpacking = false
   private var failure: String?
   private var diskShort = false
+  /// What the last broken download got: 重试 goes on from there.
+  private var resume: Data?
+  /// Failed downloads that cannot go on: the next one asks for another source.
+  private var attempt = 0
 
   var name: String { current.name }
   var finalGrace: TimeInterval { current.finalGrace }
   /// Dart reads it once, at launch, before knowing which engine a press will get: the model's longer wait
   /// wherever it may be used. The system's recogniser still sends its final within its own 0.9 s.
-  var dartWait: TimeInterval { supported ? wx.dartWait : apple.dartWait }
+  var dartWait: TimeInterval { xasr.dartWait }
   /// Dart reads these once too. `denied`: the system's recogniser needs more permissions than the model.
   var deniedText: String { apple.deniedText }
   var unavailableText: String { apple.unavailableText }
 
   func prepare(localDir: String?) {
     apple.prepare(localDir: localDir)
-    wx.prepare(localDir: localDir)
+    xasr.prepare(localDir: localDir)
     guard let localDir, paths == nil else { return }
-    let paths = WxPaths(localDir: localDir)
+    let paths = XasrPaths(localDir: localDir)
     self.paths = paths
-    guard supported, pack != nil else {
-      return log("voice: this device cannot run the offline model (no dotprod); using the system's recogniser")
-    }
-    // What a download killed with the app (or a failed unpack) left behind.
-    if download == nil { WxDownload.clean(paths) }
-    if WxPlan.launch(supported: true, loaded: wx.isLoaded, busy: busy, filesPresent: present(paths)) == .load {
-      startLoad()
+    // What a download killed with the app (or a failed unpack) left behind, and WeChat's model from older versions.
+    if download == nil { XasrDownload.clean(paths, pack) }
+    for url in paths.old { try? FileManager.default.removeItem(at: url) }
+    loadIfThere()
+    // A download the user started before the app ended: finished since, or still going on (iOS).
+    guard let pack, !busy, !xasr.isLoaded, !present(paths) else { return }
+    if pack.isWhole(paths.part) {
+      startDownload(pack, paths, .unpack)
+    } else if XasrDownload.isPending(paths) {
+      startDownload(pack, paths, .adopt)
     }
   }
 
   func pressed() {
-    guard supported, let pack, let paths else {
-      current = apple
-      return
-    }
-    var short = false
-    let plan = WxPlan.press(
-      supported: true, loaded: wx.isLoaded, busy: busy, filesPresent: present(paths),
-      room: {
-        short = !Self.room(for: pack, in: paths)
-        return !short
-      })
-    current = plan.engine == .wx ? wx : apple
-    switch plan.work {
-    case .none:
-      if short {
-        log("voice wx: too little free space for the \(pack.size / 1_000_000) MB speech pack; no download")
-        noRoom()
-      }
-    case .load:
-      startLoad()
-    case .download:
-      startDownload(pack, paths)
-    }
+    current = xasr.isLoaded ? xasr : apple
+    loadIfThere()
   }
 
   func status() -> [String: Any] {
-    guard supported, pack != nil else { return ["engine": apple.name] }
-    return WxStatus.of(
-      supported: true, loaded: wx.isLoaded, loading: wx.isLoading, received: received, unpacking: unpacking,
-      filesPresent: paths.map(present) ?? false, failure: failure, diskShort: diskShort, size: pack?.size
+    guard let pack else { return ["engine": apple.name] }
+    return XasrStatus.of(
+      loaded: xasr.isLoaded, loading: xasr.isLoading, received: received, unpacking: unpacking,
+      filesPresent: paths.map(present) ?? false, failure: failure, diskShort: diskShort, size: pack.size
     ).channel
   }
 
-  /// 下载 / 重试: what a press with no model would start, now; never while a load or download runs.
+  /// 下载 / 重试; never while a load or download runs.
   func downloadModel() {
-    guard supported, let pack, let paths, !wx.isLoaded, !busy else { return }
+    guard let pack, let paths, !xasr.isLoaded, !busy else { return }
     if present(paths) { return startLoad() }
     guard Self.room(for: pack, in: paths) else {
-      log("voice wx: too little free space for the \(pack.size / 1_000_000) MB speech pack; no download")
+      log("voice xasr: too little free space for the \(pack.size / 1_000_000) MB speech pack; no download")
       return noRoom()
     }
-    startDownload(pack, paths)
+    startDownload(pack, paths, .fresh)
+  }
+
+  /// 删除: the system's recogniser from the next press on.
+  func deleteModel() {
+    guard xasr.isLoaded, !busy else { return }
+    xasr.unload()
+    log("voice xasr: model deleted")
+    changed()
   }
 
   func access() -> SpeechAccess { current.access() }
@@ -118,16 +107,21 @@ final class SpeechEngineAuto: SpeechEngine {
 
   // MARK: - Model
 
-  private var busy: Bool { wx.isLoading || download != nil }
+  private var busy: Bool { xasr.isLoading || download != nil }
 
-  private func present(_ paths: WxPaths) -> Bool {
+  private func present(_ paths: XasrPaths) -> Bool {
     var dir: ObjCBool = false
     return FileManager.default.fileExists(atPath: paths.model.path, isDirectory: &dir) && dir.boolValue
   }
 
+  private func loadIfThere() {
+    guard let paths, XasrPlan.load(loaded: xasr.isLoaded, busy: busy, filesPresent: present(paths)) else { return }
+    startLoad()
+  }
+
   private func startLoad() {
     failure = nil
-    wx.load()
+    xasr.load()
     changed()
   }
 
@@ -136,10 +130,10 @@ final class SpeechEngineAuto: SpeechEngine {
     changed()
   }
 
-  private func startDownload(_ pack: WxPack, _ paths: WxPaths) {
-    log("voice wx: downloading the speech pack (\(pack.size / 1_000_000) MB); the system's recogniser until it is in")
+  private func startDownload(_ pack: XasrPack, _ paths: XasrPaths, _ how: XasrDownload.Start) {
+    log("voice xasr: downloading the speech pack (\(how), \(pack.size / 1_000_000) MB); the system's recogniser until it is in")
     let t0 = ProcessInfo.processInfo.systemUptime
-    let job = WxDownload(pack: pack, paths: paths) { [weak self] why in
+    let job = XasrDownload(pack: pack, paths: paths, resume: resume, attempt: attempt) { [weak self] why in
       guard let self else { return }
       self.download = nil
       self.received = nil
@@ -147,10 +141,12 @@ final class SpeechEngineAuto: SpeechEngine {
       let s = Int((ProcessInfo.processInfo.systemUptime - t0).rounded())
       if let why {
         self.failure = why.code
+        self.resume = why.resume
+        if why.resume == nil, why.code != "wifi", why.code != "stopped" { self.attempt += 1 }
         self.changed()
-        return self.log("voice wx: download failed after \(s)s: \(why.detail); the next press tries again")
+        return self.log("voice xasr: download failed after \(s)s: \(why.detail)\(why.resume == nil ? "" : "; 重试 goes on from there")")
       }
-      self.log("voice wx: speech pack downloaded and unpacked in \(s)s")
+      self.log("voice xasr: speech pack downloaded and unpacked in \(s)s")
       // Downloaded again when needed: not for the device's backup.
       var model = paths.model
       var values = URLResourceValues()
@@ -170,16 +166,17 @@ final class SpeechEngineAuto: SpeechEngine {
     }
     download = job
     received = 0
+    resume = nil
     failure = nil
     diskShort = false
     changed()
-    job.start()
+    job.start(how)
   }
 
   private func changed() { plugin?.statusChanged() }
 
   /// Whether the disk has `pack.roomNeeded` free; a failed lookup does not block the download (as on Android).
-  private static func room(for pack: WxPack, in paths: WxPaths) -> Bool {
+  private static func room(for pack: XasrPack, in paths: XasrPaths) -> Bool {
     let local = paths.model.deletingLastPathComponent()
     try? FileManager.default.createDirectory(at: local, withIntermediateDirectories: true)
     let key = URLResourceKey.volumeAvailableCapacityForImportantUsageKey

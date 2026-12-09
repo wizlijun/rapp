@@ -153,6 +153,9 @@ class DemoHub implements HubTransport {
         }
         reply({'event': 'term_ended'});
         _emit(_terms(d));
+      case 'res_ls':
+        // As from an older device: nothing to open, and it is not asked again.
+        reply({'event': 'res_ls', 'unsupported': true});
       case 'access':
         reply({'event': 'access', 'relay': null, 'has_key': false, 'name': ''});
       case 'open':

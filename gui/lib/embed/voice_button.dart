@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../mobile_channel.dart';
+import '../term/term_session_port.dart';
 import '../ui/controls.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
@@ -28,12 +29,16 @@ bool get _linux => defaultTargetPlatform == TargetPlatform.linux;
 bool get _windows => defaultTargetPlatform == TargetPlatform.windows;
 
 const voiceBlank = '没听清';
+
+/// The microphone did not come on for this press.
+const voiceNoMic = '打不开麦克风，稍后再试';
 const voiceTooEarly = '等出现「正在听…」再说';
 
 /// The bubble before any words: 「准备中…」 until audio comes in (say nothing yet), then 「正在听…」.
 String voiceWaiting(VoiceInput voice) => voice.ready ? '正在听…' : '准备中…';
 const voiceBlocked = '连接已断开或正在移动，内容尚未发送';
 const voiceBusy = '上一段还在发送，已放进输入板';
+const voiceWithAttachments = '已放进输入框，和附件一起发';
 const voiceDenied = '需要麦克风和语音识别权限';
 const voicePreparing = '正在准备语音识别，请稍后再试';
 const voiceUnavailable = '这种系统语言暂不支持语音识别，可以在系统设置里换一种';
@@ -78,19 +83,28 @@ Future<void> openVoiceSettings(
 
 bool get _touch => touchPlatform(defaultTargetPlatform);
 
+/// What is said waits in [c], the writing panel of [port]'s session: it holds attachments, is still getting one, or is sending
+/// some (the words would be there before them).
+bool voiceWaits(SessionPort port, ComposerModel c) =>
+    c.holdsAttachments || (port is TermSessionPort && c.bringing) || (c.inFlight?.attaches ?? false);
+
 /// Sends [text] the way the writing panel does (spec §5.2). Returns the hint to show, or null when it went.
-/// A blocked or busy session keeps the text at the end of the draft instead; the panel stays as it is.
+/// A blocked or busy session keeps the text at the end of the draft instead; the panel stays as it is. A terminal whose
+/// panel holds attachments, or is still getting one, keeps it there too, and the panel opens: they go together
+/// (session-resources spec §15).
+/// [ownSend] false: not to the key's own destination ([MainState.voiceSends]), which is asking.
 String? sendVoice({
   required MainState state,
   required RemoteSession session,
   required SessionPort port,
   required String text,
   VoiceOrigin voice = const VoiceOrigin(),
+  bool ownSend = true,
 }) {
   final t = text.trim();
   if (t.isEmpty) return voiceBlank;
   // A key with its own destination (a phone card's reply path) takes the words as they are.
-  final own = state.voiceSends[session.sid];
+  final own = ownSend ? state.voiceSends[session.sid] : null;
   if (own != null) return own(t, voice);
   final c = session.composer;
   String keep(String hint) {
@@ -103,6 +117,10 @@ String? sendVoice({
 
   if (state.isDetaching(session.sid) || state.sendBlocked(session.sid)) return keep(voiceBlocked);
   if (c.busy) return keep(voiceBusy);
+  if (voiceWaits(port, c)) {
+    c.open = true;
+    return keep(voiceWithAttachments);
+  }
   switch (c.submitText(t, voice: voice)) {
     case SubmitPieces(:final pieces):
       session.prepareInput();
@@ -122,7 +140,7 @@ Duration _life(String hint, VoiceInput voice) => switch (hint) {
   voiceDenied => _windows ? const Duration(seconds: 10) : const Duration(seconds: 4),
   voiceLanguageHint || linuxVoiceLanguageHint => const Duration(seconds: 6),
   linuxVoicePreparing || linuxVoiceUnavailable || voiceNoResponse => const Duration(seconds: 4),
-  voiceUnavailable => const Duration(seconds: 2),
+  voiceUnavailable || voiceNoMic => const Duration(seconds: 2),
   _ when hint == voice.deniedText => _windows ? const Duration(seconds: 10) : const Duration(seconds: 4),
   _ when hint == voice.unavailableText => _windows ? const Duration(seconds: 8) : const Duration(seconds: 6),
   _ when hint == voice.languageHint => const Duration(seconds: 6),
@@ -396,7 +414,7 @@ class VoiceHold extends ChangeNotifier {
     if (!holding) return;
     pick = VoicePick.cancel;
     unawaited(_release());
-    if (code != 'interrupted') _setHint(voiceBlank);
+    if (code != 'interrupted') _setHint(code == 'mic' ? voiceNoMic : voiceBlank);
   }
 
   // Audio is coming in: 「准备中…」 turns 「正在听…」 and a touch press feels it.
@@ -572,15 +590,16 @@ Widget voiceButton(VoiceHold hold) => voiceHoldArea(
 );
 
 /// The pointer handling of a voice button, around [child]: a press starts [hold], a slide moves its pick, a release
-/// or a cancel ends it. Points are taken in the stage's coordinates; the button's own centre is the thumb.
-Widget voiceHoldArea(VoiceHold hold, {required Widget child}) => Builder(
+/// or a cancel ends it. Points are taken in the stage's coordinates; the button's own centre is the thumb, or that of
+/// [around]'s box (the row the button shares, so the ring is the same whatever stands beside it).
+Widget voiceHoldArea(VoiceHold hold, {BuildContext? around, required Widget child}) => Builder(
   builder: (context) {
     RenderBox? stage() => hold.stageKey.currentContext?.findRenderObject() as RenderBox?;
     return Listener(
       onPointerDown: (e) {
         if (hold._pointer != null) return;
         final s = stage();
-        final me = context.findRenderObject() as RenderBox?;
+        final me = (around ?? context).findRenderObject() as RenderBox?;
         if (s == null || me == null || !s.hasSize) return;
         hold._pointer = e.pointer;
         final thumb = s.globalToLocal(me.localToGlobal(me.size.center(Offset.zero)));
