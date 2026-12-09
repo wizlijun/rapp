@@ -11,6 +11,8 @@ final class IosPlugin: NSObject, FlutterPlugin {
   private let pathMonitor = NWPathMonitor()
   private var lastPath: NWPath?
   private let attach = AttachPicker()
+  /// The readers that are up, by the id Dart gave them.
+  private var readers: [String: WebPreview] = [:]
 
   init(channel: FlutterMethodChannel) {
     self.channel = channel
@@ -106,9 +108,31 @@ final class IosPlugin: NSObject, FlutterPlugin {
       else {
         return result(FlutterError(code: "openHtml", message: "not a file from another device, or no view controller", details: nil))
       }
-      WebPreview.show(file, note: args["note"] as? String, over: top) {
+      WebPreview.show(WebPreview(file, note: args["note"] as? String), over: top) {
         result($0 ? true : FlutterError(code: "openHtml", message: "not presented", details: nil))
       }
+    case "openReader":
+      guard let id = args["id"] as? String, let doc = args["doc"] as? String, let path = args["path"] as? String,
+        let from = Self.fromOthers, let file = Self.fetched(path, in: from), let top = Self.root
+      else {
+        return result(FlutterError(code: "openReader", message: "not a file from another device, or no view controller", details: nil))
+      }
+      let page = WebPreview(file, note: args["note"] as? String, kind: .reader, doc: doc)
+      page.told = { [weak self] name, more in
+        if name == "readerClosed" { self?.readers[id] = nil }
+        self?.channel.invokeMethod(name, arguments: more.merging(["id": id]) { a, _ in a })
+      }
+      readers[id] = page
+      WebPreview.show(page, over: top) { [weak self] up in
+        if !up { self?.readers[id] = nil }
+        result(up ? true : FlutterError(code: "openReader", message: "not presented", details: nil))
+      }
+    case "readerBeside":
+      if let id = args["id"] as? String, let state = args["state"] as? String { readers[id]?.beside(state) }
+      result(true)
+    case "readerTell":
+      if let id = args["id"] as? String, let text = args["text"] as? String { readers[id]?.tell(text) }
+      result(true)
     case "openUrl":
       guard let text = args["url"] as? String, let url = URL(string: text) else {
         return result(FlutterError(code: "openUrl", message: "bad url", details: nil))
@@ -236,8 +260,10 @@ final class IosPlugin: NSObject, FlutterPlugin {
 
   /// The system's preview over the whole screen; false when it cannot show [file].
   private static func preview(_ file: URL) -> Bool {
-    guard QLPreviewController.canPreview(file as NSURL), let top = root else { return false }
-    (top.presentedViewController ?? top).present(FilePreview(file), animated: true)
+    guard QLPreviewController.canPreview(file as NSURL), var top: UIViewController = root else { return false }
+    // Over a reader, which may be over another.
+    while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+    top.present(FilePreview(file), animated: true)
     return true
   }
 

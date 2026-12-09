@@ -184,3 +184,32 @@ Widget phoneVoiceButton(VoiceHold hold, String label, {Key? key, BuildContext? a
         }),
       ),
     );
+
+/// The small square hold-to-talk button beside a wide one in the home page's bottom row (the 助理's, voice-bottom
+/// design): the microphone over [short]; [label] is what it says to a screen reader. [around] as in [voiceHoldArea].
+Widget phoneVoiceSquare(VoiceHold hold, String short, String label, {Key? key, BuildContext? around}) => voiceHoldArea(
+      hold,
+      around: around,
+      child: ValueListenableBuilder<double>(
+        valueListenable: hold.buttonOpacity,
+        builder: (context, o, child) => Opacity(opacity: o, child: child),
+        child: Builder(builder: (context) {
+          final t = RappTokens.of(context);
+          return Semantics(
+            button: true,
+            label: label,
+            excludeSemantics: true,
+            child: Container(
+              key: key,
+              width: phonePrimaryTap,
+              constraints: const BoxConstraints(minHeight: phonePrimaryTap),
+              decoration: t.raiseBox(),
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Icon(Icons.mic_none, size: 20, color: t.muted),
+                Text(short, style: TextStyle(fontSize: 12, color: t.muted)),
+              ]),
+            ),
+          );
+        }),
+      ),
+    );

@@ -22,13 +22,17 @@ public struct HostServeOptions: Equatable {
     /// The address to listen on; nil listens on every interface.
     public var bind: String?
     public var json: Bool
+    /// Every key, click and paste goes out on stdout as a `post` event instead of into this session: another
+    /// process (`rapp-host screen`) posts them where the screen is. This host then only captures.
+    public var relayInput: Bool
 
-    public init(app: String?, token: String, port: UInt16, bind: String?, json: Bool) {
+    public init(app: String?, token: String, port: UInt16, bind: String?, json: Bool, relayInput: Bool = false) {
         self.app = app
         self.token = token
         self.port = port
         self.bind = bind
         self.json = json
+        self.relayInput = relayInput
     }
 }
 
@@ -44,6 +48,8 @@ public enum HostCommand: Equatable {
     case version(json: Bool)
     case lock(json: Bool)
     case stayAwake(json: Bool)
+    /// Watches who is on the screen, and posts relayed input there (follow-the-screen spec §5).
+    case screen(json: Bool)
 }
 
 public enum ClientCommand: Equatable {
@@ -103,7 +109,7 @@ private func parsePort(_ text: String?, allowZero: Bool) throws -> UInt16 {
 public func parseHostArguments(_ args: [String], environment: [String: String]) throws -> HostCommand {
     let subcommand = args.first ?? ""
     switch subcommand {
-    case "list-apps", "list-installed", "check", "version", "lock", "stay-awake":
+    case "list-apps", "list-installed", "check", "version", "lock", "stay-awake", "screen":
         let parsed = try Arguments(Array(args.dropFirst()), valued: [],
                                    bare: subcommand == "check" ? ["--prompt"] : [])
         try parsed.noPositional()
@@ -113,6 +119,7 @@ public func parseHostArguments(_ args: [String], environment: [String: String]) 
         case "check": return .check(json: parsed.json, prompt: parsed.flags.contains("--prompt"))
         case "lock": return .lock(json: parsed.json)
         case "stay-awake": return .stayAwake(json: parsed.json)
+        case "screen": return .screen(json: parsed.json)
         default: return .version(json: parsed.json)
         }
     case "open-file":
@@ -122,12 +129,13 @@ public func parseHostArguments(_ args: [String], environment: [String: String]) 
         return .openFile(path: path, json: parsed.json)
     case "serve":
         let parsed = try Arguments(Array(args.dropFirst()),
-                                   valued: ["--app", "--token", "--token-env", "--port", "--bind"])
+                                   valued: ["--app", "--token", "--token-env", "--port", "--bind"], bare: ["--relay-input"])
         try parsed.noPositional()
         guard let app = parsed.values["--app"], !app.isEmpty else { throw CodecError("--app is required") }
         return .serve(HostServeOptions(app: app, token: try parsed.token(environment),
                                        port: try parsePort(parsed.values["--port"], allowZero: true),
-                                       bind: parsed.values["--bind"], json: parsed.json))
+                                       bind: parsed.values["--bind"], json: parsed.json,
+                                       relayInput: parsed.flags.contains("--relay-input")))
     default:
         // Legacy: rapp-host --token X [--port N]
         let parsed = try Arguments(args, valued: ["--token", "--port"])
@@ -225,6 +233,14 @@ public enum WorkerEvent: Equatable {
     case exit(code: Int32, reason: String)
     /// The `probe` command for `port` landed (peek spec): rapp-service may say hello on that connection now.
     case probing(port: UInt16)
+    /// Relay mode: an input event (base64 of `CGEvent.data`) for `rapp-host screen` to post.
+    case post(data: String)
+    /// `rapp-host screen`: who is on the screen now; `name` is the account's name, when known.
+    case screen(ScreenOwner, name: String?)
+    /// `rapp-host screen`: input dropped since the last such line (at most one a second).
+    case dropped(reason: String, count: Int)
+    /// `rapp-host screen`: the answer of `CGSCreateLoginSession` (-1 with `error` when it was not called).
+    case handedOver(result: Int32, error: String?)
 
     public var jsonLine: String {
         switch self {
@@ -264,6 +280,25 @@ public enum WorkerEvent: Equatable {
             return RappCore.jsonLine(["event": "exit", "code": Int(code), "reason": reason])
         case let .probing(port):
             return RappCore.jsonLine(["event": "probing", "port": Int(port)])
+        case let .post(data):
+            return RappCore.jsonLine(["event": "post", "data": data])
+        case let .screen(owner, name):
+            var object: [String: Any] = ["event": "screen"]
+            switch owner {
+            case .loginWindow: object["owner"] = "loginwindow"
+            case let .user(uid):
+                object["owner"] = "user"
+                object["uid"] = Int(uid)
+                if let name { object["name"] = name }
+            case .unclear: object["owner"] = "unclear"
+            }
+            return RappCore.jsonLine(object)
+        case let .dropped(reason, count):
+            return RappCore.jsonLine(["event": "dropped", "reason": reason, "count": count])
+        case let .handedOver(result, error):
+            var object: [String: Any] = ["event": "handed_over", "result": Int(result)]
+            if let error { object["error"] = error }
+            return RappCore.jsonLine(object)
         }
     }
 }
@@ -303,6 +338,28 @@ public func parseWorkerCommand(_ line: String) -> WorkerCommand? {
     case "probe":
         guard let port = object["port"] as? Int, let port = UInt16(exactly: port) else { return nil }
         return .probe(port: port)
+    default: return nil
+    }
+}
+
+/// A command read from `rapp-host screen`'s stdin.
+public enum ScreenCommand: Equatable {
+    /// `data` is `CGEvent.data`; it may only be posted while `for` is on the screen.
+    case post(for: ScreenOwner, data: Data)
+    case handOver
+}
+
+/// The command on one stdin line; nil if it is not one (a bad owner or bad base64 included).
+public func parseScreenCommand(_ line: String) -> ScreenCommand? {
+    guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+          let cmd = object["cmd"] as? String else { return nil }
+    switch cmd {
+    case "hand_over": return .handOver
+    case "post":
+        guard let text = object["data"] as? String, let data = Data(base64Encoded: text) else { return nil }
+        if let name = object["for"] as? String, name == "loginwindow" { return .post(for: .loginWindow, data: data) }
+        if let uid = object["for"] as? Int, let uid = UInt32(exactly: uid), uid > 0 { return .post(for: .user(uid: uid), data: data) }
+        return nil
     default: return nil
     }
 }
@@ -417,6 +474,21 @@ public final class WorkerOutput {
 
     private func write(_ text: String, to handle: FileHandle) {
         lock.withLock { handle.write(Data((text + "\n").utf8)) }
+    }
+
+    /// Reads `rapp-host screen` commands from stdin on a background thread; `onEOF` once stdin closes.
+    public func readScreenCommands(onCommand: @escaping (ScreenCommand) -> Void, onEOF: @escaping () -> Void) {
+        let thread = Thread { [self] in
+            while let line = readLine() {
+                if let command = parseScreenCommand(line) {
+                    onCommand(command)
+                } else if !line.trimmingCharacters(in: .whitespaces).isEmpty {
+                    error("ignored stdin line (not logged)")
+                }
+            }
+            onEOF()
+        }
+        thread.start()
     }
 
     /// Reads JSON-line commands from stdin on a background thread, calling

@@ -3,7 +3,7 @@
 #![allow(dead_code)] // each test binary uses part of it
 
 use rapp_svc_macos::auth::SpawnAuth;
-use rapp_svc_macos::daemon::{run_until, DaemonOpts, System};
+use rapp_svc_macos::daemon::{run_until, DaemonOpts, HandKey, System};
 use rapp_svc_macos::fdpass::{recv_fds, send_fds};
 pub use rapp_svc_macos::policy::Console;
 use rapp_update::fake::{arg_after, FakeRunner};
@@ -47,6 +47,8 @@ pub struct FakeState {
     pub users: Vec<(String, u32, String)>,
     /// Homes of other uids; any uid not here gets `home`.
     pub homes: std::collections::HashMap<u32, PathBuf>,
+    /// Who `IOConsoleUsers` says is on the screen (0 = the login window).
+    pub screen: Option<u32>,
 }
 
 pub struct FakeSys(pub Mutex<FakeState>);
@@ -68,6 +70,9 @@ impl System for FakeSys {
         };
         std::thread::sleep(slow);
         home
+    }
+    fn screen_uid(&self) -> Option<u32> {
+        self.0.lock().unwrap().screen
     }
     fn user(&self, name: &str) -> Option<(u32, String)> {
         let st = self.0.lock().unwrap();
@@ -107,6 +112,8 @@ pub struct Setup {
     /// The owner logs in while the update unpacks (between fetch and apply).
     pub login_during_fetch: bool,
     pub first_line_timeout: Duration,
+    /// `rapp-daemon daemon --screen-only`.
+    pub screen_only: bool,
 }
 
 impl Default for Setup {
@@ -125,6 +132,7 @@ impl Default for Setup {
             update_tick: Duration::from_secs(3600),
             login_during_fetch: false,
             first_line_timeout: Duration::from_secs(10),
+            screen_only: false,
         }
     }
 }
@@ -143,6 +151,8 @@ pub struct H {
     pub app: PathBuf,
     pub support: PathBuf,
     pub cache: PathBuf,
+    /// The `hands` slot the next `register-hand` fills (every test connection has one uid).
+    pub hand_key: Arc<Mutex<u32>>,
 }
 
 /// curl writes a manifest for [`NEW_VERSION`] or the zip; ditto unpacks an app holding
@@ -265,7 +275,9 @@ impl H {
             slow: s.slow_gather,
             users: Vec::new(),
             homes: std::collections::HashMap::new(),
+            screen: None,
         })));
+        let hand_key = Arc::new(Mutex::new(0));
         let sock = d.join("run").join("d.sock");
         let app = d.join("Applications/rapp.app");
         std::fs::create_dir_all(app.join("Contents")).unwrap();
@@ -302,6 +314,8 @@ impl H {
             runner: runner.clone(),
             update_tick: s.update_tick,
             first_line_timeout: s.first_line_timeout,
+            screen_only: s.screen_only,
+            hand_key: HandKey::Given(hand_key.clone()),
         };
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -331,6 +345,7 @@ impl H {
             app,
             support,
             cache,
+            hand_key,
         }
     }
 
@@ -497,6 +512,49 @@ impl H {
         Hand { r }
     }
 
+    /// Connect as the hand of session `uid` (0 = the login window).
+    pub fn hand_as(&self, uid: u32) -> Hand {
+        *self.hand_key.lock().unwrap() = uid;
+        let (v, r) = self.ask(json!({"cmd":"register-hand"}));
+        assert_eq!(v, json!({"ok":true}));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !self.status()["hands"]
+            .as_array()
+            .is_some_and(|a| a.contains(&json!(uid)))
+        {
+            assert!(Instant::now() < deadline, "hand {uid} never registered");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        *self.hand_key.lock().unwrap() = 0;
+        Hand { r }
+    }
+
+    pub fn screen_spawn_req(&self, uid: u32, args: &[&str]) -> UnixStream {
+        let mut s = self.connect();
+        s.write_all(
+            format!(
+                "{}\n",
+                json!({"cmd":"spawn-screen-host","uid":uid,"args":args})
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        s
+    }
+
+    pub fn screen_spawn_req_env(&self, uid: u32, args: &[&str], env: Value) -> UnixStream {
+        let mut s = self.connect();
+        s.write_all(
+            format!(
+                "{}\n",
+                json!({"cmd":"spawn-screen-host","uid":uid,"args":args,"env":env})
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        s
+    }
+
     pub fn spawn_req(&self, args: &[&str]) -> UnixStream {
         let mut s = self.connect();
         s.write_all(format!("{}\n", json!({"cmd":"spawn-host","args":args})).as_bytes())
@@ -538,6 +596,25 @@ pub struct Hand {
 impl Hand {
     pub fn next(&mut self) -> Value {
         read_json(&mut self.r)
+    }
+    /// Nothing arrives for `for_`.
+    pub fn quiet(&mut self, for_: Duration) {
+        let s = self.r.get_ref();
+        s.set_read_timeout(Some(for_)).unwrap();
+        let mut line = String::new();
+        let r = self.r.read_line(&mut line);
+        self.r
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        match r {
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            other => panic!("hand got {other:?}: {line:?}"),
+        }
     }
     pub fn send(&self, msg: Value, fds: &[i32]) {
         send_fds(

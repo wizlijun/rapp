@@ -37,6 +37,42 @@ mixin SystemUiScope {
   }
 }
 
+/// What the shell of a reader (built-in browser spec §6) tells: the person tapped a link to another file of the directory,
+/// tapped 「生成卡片」, or closed it. [id] is the one Dart gave the reader.
+sealed class ReaderEvent {
+  const ReaderEvent(this.id);
+  final String id;
+
+  /// From a call of the shell; null: it is no reader's.
+  static ReaderEvent? of(String method, Object? arguments) {
+    final args = arguments is Map ? arguments : const {};
+    final id = args['id'];
+    if (id is! String) return null;
+    return switch (method) {
+      'readerOpen' when args['rel'] is String => ReaderOpen(id, args['rel'] as String),
+      'readerAsk' => ReaderAsk(id),
+      'readerClosed' => ReaderClosed(id),
+      _ => null,
+    };
+  }
+}
+
+/// A tapped link to [rel], a path below the document's directory written as in a URL.
+class ReaderOpen extends ReaderEvent {
+  const ReaderOpen(super.id, this.rel);
+  final String rel;
+}
+
+/// 「生成卡片」 was tapped.
+class ReaderAsk extends ReaderEvent {
+  const ReaderAsk(super.id);
+}
+
+/// The reader is gone.
+class ReaderClosed extends ReaderEvent {
+  const ReaderClosed(super.id);
+}
+
 /// The app's data folder.
 abstract class MobilePaths {
   String get dataRoot;
@@ -79,6 +115,20 @@ abstract class MobileChannel {
   /// The web page [path], a file got from another device, over the whole screen, with what it uses from its own directory.
   /// [note] stands above it. Returns once it is up. Not shown: PlatformException.
   Future<void> openHtml(String path, {String? note});
+
+  /// The app's reader over the whole screen (built-in browser spec §5.1), for the copy [path] from another device: [doc] is
+  /// the JSON the page shows (`rapp.show` in gui/pages/src/reader.ts). [id] names it in [readerEvents] and in what follows.
+  /// Returns once it is up. Not shown: PlatformException.
+  Future<void> openReader(String id, String path, {String? note, required String doc});
+
+  /// The card and the outline of reader [id] now, as JSON (`rapp.beside`). A reader that is gone: nothing.
+  Future<void> readerBeside(String id, String state);
+
+  /// A line for the person over reader [id].
+  Future<void> readerTell(String id, String text);
+
+  /// What the readers' shells tell.
+  Stream<ReaderEvent> get readerEvents;
 
   /// Lets the user pick attachments for a text terminal from [kind]: the copies made of them, each alone in a directory of
   /// its own. Cancelled, or another picker is open: []. Some could not be had: [PickedPartly]. A failure:

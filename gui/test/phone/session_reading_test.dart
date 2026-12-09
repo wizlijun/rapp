@@ -1362,10 +1362,10 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
     });
 
-    testWidgets('the hold is the same with ＋ beside the bar: its ring, and ＋ does nothing meanwhile', (tester) async {
-      (Offset, bool) ring() {
-        final r = tester.widget<PhoneReplyBar>(find.byType(PhoneReplyBar)).hold!.ring!;
-        return (r.thumb, r.right);
+    testWidgets('the hold is the same with ＋ beside the bar: its panel, and ＋ does nothing meanwhile', (tester) async {
+      (Rect, bool) ring() {
+        final r = tester.widget<PhoneReplyBar>(find.byType(PhoneReplyBar)).hold!.panel!;
+        return (r.send, r.right);
       }
 
       Future<TestGesture> press() async {

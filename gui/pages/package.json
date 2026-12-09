@@ -1,0 +1,28 @@
+{
+  "name": "rapp-pages",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "rApp's built-in pages (the reader). Built into gui/assets/pages/; see build.mjs.",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "dompurify": "3.5.1",
+    "highlight.js": "11.12.0",
+    "katex": "0.16.47",
+    "marked": "18.4.1",
+    "marked-footnote": "1.4.0",
+    "marked-highlight": "2.2.4",
+    "marked-katex-extension": "5.1.13",
+    "pele": "1.13.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "jsdom": "31.0.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

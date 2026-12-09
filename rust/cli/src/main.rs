@@ -24,6 +24,9 @@ mod owner;
 mod res;
 mod res_beside;
 mod say;
+// Called on macOS only, its tests run everywhere.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod screen;
 mod session;
 mod term;
 mod trust;
@@ -207,7 +210,48 @@ async fn main() {
         Cmd::TermRestore { list, forget, picks } => term_restore(list, forget, picks).await,
         Cmd::Update { what, yes, timeout, json } => update::run(what, yes, timeout, out::Out { json }).await,
         Cmd::Owner { name } => owner_cmd(name),
+        Cmd::Screen { what } => screen_cmd(what),
     }
+}
+
+/// `rapp screen install|uninstall|status`: the script inside the app does the root work; status asks the
+/// screen-only daemon.
+#[cfg(target_os = "macos")]
+fn screen_cmd(what: screen::What) {
+    use rapp_svc_macos::{client, paths, proto::Request};
+    use std::time::Duration;
+    if what == screen::What::Status {
+        let installed = std::path::Path::new("/Library/LaunchDaemons/com.rapp.screen-daemon.plist").exists();
+        let owner = std::fs::read_to_string(paths::OWNER_FILE).ok().and_then(|f| screen::owner_name(&f));
+        let daemon = client::request(&paths::screen_sock_path(), &Request::Status, Duration::from_secs(3))
+            .map(|r| serde_json::to_value(r).unwrap_or_default());
+        for l in screen::status_lines(installed, owner.as_deref(), &daemon) {
+            println!("{l}");
+        }
+        return;
+    }
+    // SAFETY: geteuid has no preconditions.
+    let euid = unsafe { libc::geteuid() };
+    let owner = match screen::root_job(what, euid, std::env::var("SUDO_USER").ok().as_deref()) {
+        Ok(o) => o,
+        Err(said) => {
+            eprintln!("{}", said.line);
+            std::process::exit(said.code);
+        }
+    };
+    let action = if what == screen::What::Install { "install" } else { "uninstall" };
+    let script = format!("{}/Contents/Resources/screen-install.sh", paths::APP);
+    match std::process::Command::new("/bin/bash").args([&script, action, paths::APP, &owner]).status() {
+        Ok(s) if s.success() => println!("{}", if what == screen::What::Install { "已装上" } else { "已去掉" }),
+        Ok(s) => std::process::exit(s.code().unwrap_or(1)),
+        Err(e) => fail(&format!("没有成功：跑不了 {script}（{e}）")),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn screen_cmd(_what: screen::What) {
+    eprintln!("rapp screen 只用于 macOS");
+    std::process::exit(2);
 }
 
 /// `rapp owner [名字]`: asks `rapp-daemon` directly (the service is not involved).

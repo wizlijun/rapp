@@ -2,7 +2,15 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
+/// The only variable a `spawn-screen-host` may set in the host's environment (its token, so it is
+/// not on the command line for `ps` to show).
+pub const SCREEN_HOST_ENV: &[&str] = &["RAPP_TOKEN"];
+
+/// One request per connection; `cmd` names it. `spawn-screen-host`: the owner's service asks the
+/// hand of session `uid` (0 = the login window) for a capture-only host while it is on the screen;
+/// `env` (only [`SCREEN_HOST_ENV`] names) is added to the host's environment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "kebab-case")]
 pub enum Request {
@@ -10,6 +18,12 @@ pub enum Request {
     Hello,
     RegisterHand,
     SpawnHost { args: Vec<String> },
+    SpawnScreenHost {
+        uid: u32,
+        args: Vec<String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        env: BTreeMap<String, String>,
+    },
     FetchUpdate { version: String },
     ApplyUpdate { version: String },
     Rollback,
@@ -73,6 +87,32 @@ mod tests {
             serde_json::to_string(&r).unwrap(),
             r#"{"cmd":"spawn-host","args":["x"]}"#
         );
+    }
+
+    #[test]
+    fn spawn_screen_host_roundtrip() {
+        let line = r#"{"cmd":"spawn-screen-host","uid":0,"args":["serve"]}"#;
+        let r: Request = decode_line(line).unwrap();
+        assert_eq!(
+            r,
+            Request::SpawnScreenHost {
+                uid: 0,
+                args: vec!["serve".into()],
+                env: BTreeMap::new(),
+            }
+        );
+        assert_eq!(serde_json::to_string(&r).unwrap(), line);
+        let line = r#"{"cmd":"spawn-screen-host","uid":502,"args":["serve"],"env":{"RAPP_TOKEN":"t"}}"#;
+        let r: Request = decode_line(line).unwrap();
+        assert_eq!(
+            r,
+            Request::SpawnScreenHost {
+                uid: 502,
+                args: vec!["serve".into()],
+                env: BTreeMap::from([("RAPP_TOKEN".into(), "t".into())]),
+            }
+        );
+        assert_eq!(serde_json::to_string(&r).unwrap(), line);
     }
 
     #[test]
