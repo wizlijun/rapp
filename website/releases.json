@@ -1,5 +1,45 @@
 [
   {
+    "tag_name": "v0.15.169",
+    "name": "rApp 0.15.169",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-09T11:13:57Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.169",
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1781,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.169/latest.json"
+      },
+      {
+        "name": "rapp-0.15.169-android-arm64.apk",
+        "size": 76943760,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.169/rapp-0.15.169-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.169-macos-arm64.pkg",
+        "size": 41000096,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.169/rapp-0.15.169-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.169-macos-arm64.zip",
+        "size": 41032101,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.169/rapp-0.15.169-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.169-macos-x86_64.pkg",
+        "size": 35494008,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.169/rapp-0.15.169-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.169-macos-x86_64.zip",
+        "size": 35524134,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.169/rapp-0.15.169-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.168",
     "name": "rApp 0.15.168",
     "draft": false,
