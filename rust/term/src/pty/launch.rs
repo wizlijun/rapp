@@ -42,27 +42,39 @@ pub const TERMINAL_DENIED: &str =
 pub const TERMINAL_SLOW: &str = "Terminal did not answer in time: that Mac is busy, try again";
 /// [`TERMINAL_SLOW`] for Ghostty.
 pub const GHOSTTY_SLOW: &str = "Ghostty did not answer in time: that Mac is busy, try again";
+/// [`GHOSTTY_ASKING`] for iTerm.
+pub const ITERM_ASKING: &str =
+    "macOS is asking on that Mac whether rApp may control iTerm: answer it there, then open again";
+/// [`GHOSTTY_NO_ANSWER`] for iTerm.
+pub const ITERM_NO_ANSWER: &str = "iTerm did not answer: on that Mac, allow rApp to control iTerm";
+/// [`GHOSTTY_DENIED`] for iTerm.
+pub const ITERM_DENIED: &str =
+    "rApp may not control iTerm on that Mac: allow it in System Settings › Privacy & Security › Automation";
+/// [`TERMINAL_SLOW`] for iTerm.
+pub const ITERM_SLOW: &str = "iTerm did not answer in time: that Mac is busy, try again";
 
 /// What a cut-off open of `app` says: which app did not answer, and whether a permission may be why (`allowed`: rApp
 /// has them all, so it is not).
 pub fn no_answer(app: &str, allowed: bool) -> &'static str {
-    match (app == GHOSTTY, allowed) {
-        (true, false) => GHOSTTY_NO_ANSWER,
-        (true, true) => GHOSTTY_SLOW,
-        (false, false) => NO_ANSWER,
-        (false, true) => TERMINAL_SLOW,
+    match (app, allowed) {
+        (GHOSTTY, false) => GHOSTTY_NO_ANSWER,
+        (GHOSTTY, true) => GHOSTTY_SLOW,
+        (ITERM, false) => ITERM_NO_ANSWER,
+        (ITERM, true) => ITERM_SLOW,
+        (_, false) => NO_ANSWER,
+        (_, true) => TERMINAL_SLOW,
     }
 }
 
 /// Whether the error `e` is a cut-off open's ([`no_answer`]): its window may still come.
 pub fn is_no_answer(e: &str) -> bool {
-    [NO_ANSWER, GHOSTTY_NO_ANSWER, TERMINAL_SLOW, GHOSTTY_SLOW].contains(&e)
+    [NO_ANSWER, GHOSTTY_NO_ANSWER, ITERM_NO_ANSWER, TERMINAL_SLOW, GHOSTTY_SLOW, ITERM_SLOW].contains(&e)
 }
 
 /// Whether a terminal asked for in `app` came up in Terminal instead ([`open`] does that when macOS refuses rApp control
-/// of Ghostty), by the `TERM_PROGRAM` its window has.
+/// of Ghostty or iTerm), by the `TERM_PROGRAM` its window has.
 pub fn in_terminal_instead(app: &str, term_program: Option<&str>) -> bool {
-    app == GHOSTTY && term_program == Some("Apple_Terminal")
+    (app == GHOSTTY || app == ITERM) && term_program == Some("Apple_Terminal")
 }
 
 /// Whether a new window may bring its app to the front.
@@ -232,6 +244,18 @@ fn has_desktop(env: &BTreeMap<String, String>) -> bool {
 pub const GHOSTTY: &str = "Ghostty";
 /// Ghostty's bundle identifier.
 pub const GHOSTTY_BUNDLE: &str = "com.mitchellh.ghostty";
+/// iTerm's name in the launcher list, and its bundle id.
+pub const ITERM: &str = "iTerm";
+pub const ITERM_BUNDLE: &str = "com.googlecode.iterm2";
+
+/// The bundle id rApp asks macOS about to control `app` alone; None for Terminal (it also needs System Events).
+pub fn bundle_of(app: &str) -> Option<&'static str> {
+    match app {
+        GHOSTTY => Some(GHOSTTY_BUNDLE),
+        ITERM => Some(ITERM_BUNDLE),
+        _ => None,
+    }
+}
 
 /// Ghostty 1.4 is the first with AppleScript support.
 #[cfg(unix)]
@@ -480,6 +504,32 @@ const GHOSTTY_FRONT: &str = r#"on run argv
 end run
 "#;
 
+/// [`GHOSTTY_FRONT`] for iTerm: its session on the tty in item 1 is selected, with its tab and window.
+#[cfg(unix)]
+const ITERM_FRONT: &str = r#"on run argv
+	set wanted to item 1 of argv
+	if not (application "iTerm" is running) then return "none"
+	tell application "iTerm"
+		repeat with w in windows
+			repeat with tb in tabs of w
+				repeat with s in sessions of tb
+					try
+						if (tty of s) is wanted then
+							tell s to select
+							tell tb to select
+							tell w to select
+							activate
+							return "front"
+						end if
+					end try
+				end repeat
+			end repeat
+		end repeat
+	end tell
+	return "none"
+end run
+"#;
+
 /// Why [`front`] did not bring a tab forward.
 #[derive(Debug, PartialEq)]
 pub enum FrontRefused {
@@ -517,8 +567,11 @@ pub fn front(tty: &str, app: Option<&str>, launch_with: Option<&Path>) -> Result
     if !cfg!(target_os = "macos") {
         return Err(FrontRefused::Unsupported);
     }
-    let (bundle, script) =
-        if app == Some("ghostty") { (GHOSTTY_BUNDLE, GHOSTTY_FRONT) } else { (super::consent::TERMINAL, TERMINAL_FRONT) };
+    let (bundle, script) = match app {
+        Some("ghostty") => (GHOSTTY_BUNDLE, GHOSTTY_FRONT),
+        Some("iTerm.app") => (ITERM_BUNDLE, ITERM_FRONT),
+        _ => (super::consent::TERMINAL, TERMINAL_FRONT),
+    };
     // Asked first, about that app alone (the script talks to nothing else): it would only hang on the prompt, and
     // when the user refused, fail as if there were no such tab.
     match super::consent::front_of(bundle) {
@@ -724,7 +777,95 @@ on windowOn(ttys)
 end windowOn
 "#;
 
-/// Ghostty opens a tab or a window, so either answer counts. A cut-off script may have opened one: never retried.
+/// Opens `file` in iTerm, like [`GHOSTTY_OPEN`]: in a new tab of the window with the session on `srcTty` (item 2)
+/// or on one of the ttys in item 3, else in a new window, which comes to the front. Not `open -a iTerm`: iTerm asks
+/// on its own screen whether to run a file it is handed (2026-12-09, iTerm 3.7.9), and nobody there may answer.
+#[cfg(unix)]
+const ITERM_OPEN: &str = r#"on run argv
+	set f to item 1 of argv
+	set srcTty to item 2 of argv
+	set ours to {}
+	repeat with p in paragraphs of (item 3 of argv)
+		if (contents of p) is not "" then set end of ours to (contents of p)
+	end repeat
+	set target to missing value
+	if srcTty is not "" then set target to my windowOn({srcTty})
+	if target is missing value and ours is not {} then set target to my windowOn(ours)
+	set cmd to "/bin/sh " & quoted form of f
+	tell application "iTerm"
+		if target is not missing value then
+			tell target to create tab with default profile command cmd
+			try
+				tell target to select
+			end try
+			activate
+			return "tab"
+		end if
+		set nw to (create window with default profile command cmd)
+		try
+			tell nw to select
+		end try
+		activate
+		return "window"
+	end tell
+end run
+
+on windowOn(ttys)
+	tell application "iTerm"
+		repeat with w in windows
+			repeat with tb in tabs of w
+				repeat with s in sessions of tb
+					try
+						if ttys contains (tty of s) then return contents of w
+					end try
+				end repeat
+			end repeat
+		end repeat
+	end tell
+	return missing value
+end windowOn
+"#;
+
+/// [`ITERM_OPEN`] without `select` and `activate`.
+#[cfg(unix)]
+const ITERM_OPEN_BACKGROUND: &str = r#"on run argv
+	set f to item 1 of argv
+	set srcTty to item 2 of argv
+	set ours to {}
+	repeat with p in paragraphs of (item 3 of argv)
+		if (contents of p) is not "" then set end of ours to (contents of p)
+	end repeat
+	set target to missing value
+	if srcTty is not "" then set target to my windowOn({srcTty})
+	if target is missing value and ours is not {} then set target to my windowOn(ours)
+	set cmd to "/bin/sh " & quoted form of f
+	tell application "iTerm"
+		if target is not missing value then
+			tell target to create tab with default profile command cmd
+			return "tab"
+		end if
+		create window with default profile command cmd
+		return "window"
+	end tell
+end run
+
+on windowOn(ttys)
+	tell application "iTerm"
+		repeat with w in windows
+			repeat with tb in tabs of w
+				repeat with s in sessions of tb
+					try
+						if ttys contains (tty of s) then return contents of w
+					end try
+				end repeat
+			end repeat
+		end repeat
+	end tell
+	return missing value
+end windowOn
+"#;
+
+/// Ghostty and iTerm open a tab or a window, so either answer counts. A cut-off script may have opened one: never retried.
 #[cfg(unix)]
 fn ghostty_outcome(r: Result<Vec<u8>, CommandFailure>) -> Result<Launched, ()> {
     match r {
@@ -738,12 +879,29 @@ fn ghostty_outcome(r: Result<Vec<u8>, CommandFailure>) -> Result<Launched, ()> {
 fn ghostty_open(file: &Path, source_tty: Option<&str>, rapp_ttys: &[String], how: How) -> anyhow::Result<Launched> {
     // Asked first (Ghostty started if it is not running, so macOS can ask): the script would only hang on the
     // prompt, and after a refusal it could only fail, so then Terminal is used.
-    match super::consent::ghostty_open() {
+    match super::consent::app_open(GHOSTTY_BUNDLE) {
         super::consent::Open::Ask => bail!(GHOSTTY_ASKING),
-        super::consent::Open::Denied => return terminal_instead(file, how),
+        super::consent::Open::Denied => return terminal_instead(file, how, GHOSTTY_DENIED),
         super::consent::Open::Go => {}
     }
     let script = if how == How::Background { GHOSTTY_OPEN_BACKGROUND } else { GHOSTTY_OPEN };
+    let mut c = Command::new("osascript");
+    c.arg("-e").arg(script).arg(file).arg(source_tty.unwrap_or("")).arg(rapp_ttys.join("\n"));
+    match ghostty_outcome(bounded_command(&mut c, Duration::from_secs(10))) {
+        Ok(l) => Ok(l),
+        Err(()) => bail!("the program that opens the window failed"),
+    }
+}
+
+/// [`ghostty_open`] for iTerm.
+#[cfg(unix)]
+fn iterm_open(file: &Path, source_tty: Option<&str>, rapp_ttys: &[String], how: How) -> anyhow::Result<Launched> {
+    match super::consent::app_open(ITERM_BUNDLE) {
+        super::consent::Open::Ask => bail!(ITERM_ASKING),
+        super::consent::Open::Denied => return terminal_instead(file, how, ITERM_DENIED),
+        super::consent::Open::Go => {}
+    }
+    let script = if how == How::Background { ITERM_OPEN_BACKGROUND } else { ITERM_OPEN };
     let mut c = Command::new("osascript");
     c.arg("-e").arg(script).arg(file).arg(source_tty.unwrap_or("")).arg(rapp_ttys.join("\n"));
     match ghostty_outcome(bounded_command(&mut c, Duration::from_secs(10))) {
@@ -758,12 +916,13 @@ fn terminal_window_args(file: &Path) -> [OsString; 3] {
     ["-a".into(), "Terminal".into(), file.as_os_str().to_owned()]
 }
 
-/// macOS refuses rApp control of Ghostty: `file` runs in a Terminal window instead, so there is a terminal all the same.
-/// In the background only when rApp may already control Terminal (`open` would bring it forward), else [`GHOSTTY_DENIED`].
+/// macOS refuses rApp control of Ghostty or iTerm: `file` runs in a Terminal window instead, so there is a terminal all
+/// the same. In the background only when rApp may already control Terminal (`open` would bring it forward), else
+/// `denied` (that app's refusal).
 #[cfg(unix)]
-fn terminal_instead(file: &Path, how: How) -> anyhow::Result<Launched> {
+fn terminal_instead(file: &Path, how: How, denied: &'static str) -> anyhow::Result<Launched> {
     if how == How::Background {
-        if !super::consent::terminal_allowed() { bail!(GHOSTTY_DENIED); }
+        if !super::consent::terminal_allowed() { bail!(denied); }
         return terminal_background(file);
     }
     let mut c = Command::new("open");
@@ -771,7 +930,7 @@ fn terminal_instead(file: &Path, how: How) -> anyhow::Result<Launched> {
     match bounded_command(&mut c, Duration::from_secs(10)) {
         Ok(_) => Ok(Launched::Yes),
         Err(CommandFailure::TimedOut) => Ok(Launched::CutOff),
-        Err(CommandFailure::Failed) => bail!(GHOSTTY_DENIED),
+        Err(CommandFailure::Failed) => bail!(denied),
     }
 }
 
@@ -809,6 +968,9 @@ pub fn open(
     // Ghostty opens its own window when there is no tab to open beside: never `open -a Ghostty`.
     if cfg!(target_os = "macos") && launch_with.is_none() && app == GHOSTTY {
         return ghostty_open(file, source_tty, rapp_ttys, how);
+    }
+    if cfg!(target_os = "macos") && launch_with.is_none() && app == ITERM {
+        return iterm_open(file, source_tty, rapp_ttys, how);
     }
     if cfg!(target_os = "macos") && launch_with.is_none() && app == "Terminal" && how == How::Background {
         return terminal_background(file);
@@ -1090,8 +1252,8 @@ mod tests {
 
     #[test]
     fn background_scripts_never_come_to_the_front() {
-        for script in [TERMINAL_BACKGROUND, GHOSTTY_OPEN_BACKGROUND] {
-            for word in ["activate", "focus", "keystroke", "set index", "System Events"] {
+        for script in [TERMINAL_BACKGROUND, GHOSTTY_OPEN_BACKGROUND, ITERM_OPEN_BACKGROUND] {
+            for word in ["activate", "focus", "select", "keystroke", "set index", "System Events"] {
                 assert!(!script.contains(word), "{word}");
             }
         }
@@ -1102,7 +1264,7 @@ mod tests {
     #[test]
     fn front_scripts_are_unchanged() {
         assert!(TERMINAL_TAB.contains("activate"));
-        assert!(GHOSTTY_OPEN.contains("activate"));
+        assert!(GHOSTTY_OPEN.contains("activate") && ITERM_OPEN.contains("activate"));
     }
 
     #[test]
@@ -1126,6 +1288,7 @@ mod tests {
     fn the_background_scripts_compile() {
         let mut scripts = vec![("term", TERMINAL_BACKGROUND)];
         if Path::new("/Applications/Ghostty.app").is_dir() { scripts.push(("ghostty", GHOSTTY_OPEN_BACKGROUND)); }
+        if Path::new("/Applications/iTerm.app").is_dir() { scripts.push(("iterm", ITERM_OPEN_BACKGROUND)); }
         for (n, s) in scripts {
             let out = std::env::temp_dir().join(format!("rapp-bg-{n}-{}.scpt", std::process::id()));
             let status = Command::new("osacompile").arg("-o").arg(&out).arg("-e").arg(s)
@@ -1138,18 +1301,19 @@ mod tests {
     #[test]
     fn no_answer_names_the_app() {
         assert_eq!(no_answer("Ghostty", false), GHOSTTY_NO_ANSWER);
+        assert_eq!(no_answer("iTerm", false), ITERM_NO_ANSWER);
         assert_eq!(no_answer("Terminal", false), NO_ANSWER);
     }
 
     /// 2026-12-08: a Mac so busy that osascript took 10 s to start was told to allow what it had allowed.
     #[test]
     fn a_slow_mac_is_not_told_to_allow_what_it_allows() {
-        for app in ["Ghostty", "Terminal"] {
+        for app in ["Ghostty", "iTerm", "Terminal"] {
             let e = no_answer(app, true);
             assert!(e.starts_with(app) && !e.contains("allow"), "{e}");
             assert!(is_no_answer(e) && is_no_answer(no_answer(app, false)));
         }
-        assert!(!is_no_answer(GHOSTTY_DENIED) && !is_no_answer(ASKING));
+        assert!(!is_no_answer(GHOSTTY_DENIED) && !is_no_answer(ITERM_DENIED) && !is_no_answer(ASKING));
     }
 
     #[test]
@@ -1158,6 +1322,36 @@ mod tests {
         assert!(in_terminal_instead("Ghostty", Some("Apple_Terminal")));
         assert!(!in_terminal_instead("Ghostty", Some("ghostty")) && !in_terminal_instead("Ghostty", None));
         assert!(!in_terminal_instead("Terminal", Some("Apple_Terminal")));
+        assert!(in_terminal_instead("iTerm", Some("Apple_Terminal")) && !in_terminal_instead("iTerm", Some("iTerm.app")));
+    }
+
+    #[test]
+    fn each_app_is_asked_about_by_its_own_id() {
+        assert_eq!(bundle_of("Ghostty"), Some(GHOSTTY_BUNDLE));
+        assert_eq!(bundle_of("iTerm"), Some(ITERM_BUNDLE));
+        assert_eq!(bundle_of("Terminal"), None);
+    }
+
+    /// iTerm stops `open -a iTerm <file>` to ask, on its own screen, whether to run the file: never handed one.
+    #[test]
+    fn iterm_is_never_handed_a_file() {
+        for s in [ITERM_OPEN, ITERM_OPEN_BACKGROUND] {
+            assert!(s.contains("with default profile command cmd") && s.contains("quoted form of f"));
+        }
+    }
+
+    /// Like the Ghostty scripts: checks nothing without iTerm.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_iterm_scripts_compile() {
+        if !Path::new("/Applications/iTerm.app").is_dir() { return; }
+        for (n, s) in [("open", ITERM_OPEN), ("front", ITERM_FRONT)] {
+            let out = std::env::temp_dir().join(format!("rapp-iterm-{n}-{}.scpt", std::process::id()));
+            let status = Command::new("osacompile").arg("-o").arg(&out).arg("-e").arg(s)
+                .stdout(Stdio::null()).stderr(Stdio::inherit()).status().unwrap();
+            let _ = std::fs::remove_file(&out);
+            assert!(status.success(), "{n}");
+        }
     }
 
     /// Compiling a script that talks to Ghostty needs its dictionary, so this checks nothing without Ghostty.

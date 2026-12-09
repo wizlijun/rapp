@@ -50,10 +50,12 @@
 - 「去官网 ↗」换成「安装」，下面一行小字写大小。点了以后按钮变成进度；失败写原因，按钮变回「重试」，旁边留「去官网 ↗」。
 - 看的是别的设备时，沿用现在的「装在「设备名」上」。
 
-## 6. 动手前先探查
+## 6. 动手前先探查（2026-12-09 结果）
 
-1. iTerm 用 `open -a iTerm x.command` 打开时会不会弹「要不要运行」。会的话，远端点不到，要先改成用 AppleScript 开（和 Ghostty 一样先问授权），再提供安装。
-2. 装好后第一次打开，会不会弹「从互联网下载的 app」。curl 下载的文件不带隔离标记，应该不弹，要实测。
+1. **iTerm 被 `open -a iTerm x.command` 打开时会弹框。** brew 装的 iTerm 3.7.9：进程起来了，没有窗口，脚本没跑；采样看到主线程停在 `-[iTermApplicationDelegate application:openFile:]` → `iTermWarning runModal`，即 iTerm 自己的「要不要运行这个文件」（偏好里的开关是 `NoSyncConfirmRunOpenFile`）。同一时间 `open -a Terminal` 照常跑完。所以**在这之前 rApp 选 iTerm 新建，在没人点过这个框的 Mac 上就开不出来**。
+   - 改法：iTerm 和 Ghostty 一样走 AppleScript（`create window/tab with default profile command`），先问 macOS 授权；不让控制就开在「终端」里；从 iTerm 里 `rapp term open` 的新终端开在它旁边的标签页。不去改 iTerm 自己的偏好替用户关掉这个框：那是 iTerm 的安全确认。【我定的】
+   - 真机还没验证 AppleScript 这条路（探查时 Mac 锁屏，授权框没人点），列进 `tasks/todo.md`。
+2. **第一次打开不弹「从互联网下载的 app」**：brew 会加隔离标记；去掉它（等于 curl 下载的样子）再打开，iTerm 直接起来了，没有门禁框。Ghostty 同理，未单独测。
 
 ## 7. 验收
 
