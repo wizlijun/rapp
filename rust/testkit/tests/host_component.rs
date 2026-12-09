@@ -143,7 +143,7 @@ async fn the_host_is_opened_patrolled_and_started_again() {
     a.until("a second start", |a| a.lines("starts").len() == 2).await;
     let n = a.lines("got").len();
     a.until("a patrol of the new one", |a| a.lines("got").len() > n).await;
-    assert_eq!((a.lines("launches").len(), a.terminals().await), (1, vec!["host".to_string()]));
+    assert_eq!((a.lines("launches"), a.terminals().await), (vec!["1".to_string()], vec!["host".to_string()]), "the app stays where it is");
 
     // Switched off: the Host stays, and hears nothing more.
     let r = a.set(json!({"on": false})).await;

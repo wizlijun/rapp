@@ -3541,4 +3541,11 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
   - [ ] 4 A 和 B 不在同一个局域网，经中继再走一圈 1
 - [ ] 给 Windows 的集成会话：改了共用代码（`rapp-net`、`rapp-conn`、`rapp-service`、`rapp-term`、`rapp-cli`），`cfg(windows)` 里的没动，Windows 上什么都没有检查过
 - 命令行和本机服务要一起更新：新命令行配还在跑的旧服务，`open` 不写 `--cwd` 会失败，重开 rApp 就好
-- 第 3 段（换掉 `hostctl`）没有开始，计划另写
+
+## Host 管终端的 6 条命令，第 3 段：换掉试验脚本（2026-12-09，feat/term-commands-p3，规格同上 §14）
+
+- [x] `host` 组件开终端和 `rapp term open` 用同一份开窗口的实现，不跳到前台；组件的测试照常通过
+- [x] Host 的 `巡检清单.md` 和沙箱配置改用 `rapp term ls`，不再放行终端的套接字目录；12:33 那轮用新命令看到了 16 个终端
+- [x] 删掉 `hostctl` 和 `pusher.sh`（在 `~/rapp` 的 git 里找得回）
+- [ ] 删掉之后 Host 做完 1 轮巡检，汇报送达
+- [ ] 实机：装上新版本后结束 `taichi-mori` 终端，组件自己重开一个，你正在用的窗口还在前面
