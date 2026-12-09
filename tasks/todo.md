@@ -3583,3 +3583,19 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.164`（`38dfca2d` / `f7013960`，合并覆盖因午间 `uploads.github.com` 408 拥塞顺延的 `0.15.163` 与 `0.15.164`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.164](https://github.com/wizlijun/rapp/releases/tag/v0.15.164) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记；`v0.15.163` 远端零残留）。
 - [x] 对齐 `0.15.163–0.15.164`（`fix/res-old-cards` `生成卡片` 实时查远端版本提示升级、`fix/auth-minors` IPv6 暴露检查 / 开放端口提示 / 损坏通行包列出与清理 / `fetch` 日志去重、`feat/term-commands-p2` 跨设备 `rapp term open --on <device>` / `send` / `read` / `wait` / `end` 最多执行一次与断线续等、`term_cmd` 服务能力、桌面与手机父子终端树分组展示，并在 `scripts/test-linux-launcher.py` 补齐跨设备 `rapp term` 启动分发断言及更新 `README-LINUX.txt`）：通过 25 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-net --lib`（134/134）、`rapp-cli`（250/250，含 `tests/term.rs` 25/25）、`rapp-conn`（156/156）、`rapp-term`（785/785，含 `tests/serve.rs` 100/100）、`rapp-service --lib`（456/456）、`rapp-testkit`（`auth` 21/21、`forward` 69/69）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 14 个 `0.15.163–0.15.164` Flutter 测试文件（`+579` 零失败）。
 - [x] `v0.15.164`（源码 `d63e1fa6`）双格式包逐字节对比（56 文件含 13 个许可文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd 终端驻留及隔离网络命名空间测试（含 `'term_cmd': True`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.164` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-09-linux-015164-parity.md`。
+
+## Ghostty 窗口跟着主控台的高度（分支 `fix/ghostty-fit`，2026-12-09）
+
+用户：「开 ghostty 不跟着窗口高度调整」「宽度是跟着变的」。原因：Ghostty（1.4）不认 `ESC[8;行;列t`，本机实测 5 组尺寸行列都不动；宽度「在跟」只是主控台按宽度缩放字号。Ghostty 的 AppleScript 也没有窗口尺寸。用户选了「辅助功能改窗口」。
+
+做法：holder 发现自己在 Ghostty 里（macOS、`TERM_PROGRAM=ghostty`）就不写 `ESC[8t`，把要的行列（`{"t":"window"}`）只发给当前说了算的那个 view；`serve` 截下这条（不转给主控台），用 Ghostty 脚本按 tty 找到窗口标题和同名窗口里的位置，在辅助功能窗口里按标题找到它，按 tty 行列和窗口尺寸估格子大小去改 `AXSize`，看 tty 尺寸跟着变了没有，最多 4 步逼近；不超出所在显示器。没有辅助功能权限、或 rApp 没被允许控制 Ghostty，就什么都不做（和以前一样不跟），不弹框。
+
+- [x] 单测：Fit 交给 actor、view 只发给 actor 一次、估长度/学格子/解析脚本输出；集成测试 `a_ghostty_window_s_size_goes_to_the_viewer`；rapp-term 全部测试、clippy（term/hub/service/testkit）
+- [x] 本机探针（没有辅助功能权限的进程）：沿父进程找到 Ghostty（中间的 login 是 root，要用 short bsdinfo）、脚本按 tty 找到窗口；改尺寸这一步没法在这里测
+- [x] 测试窗口去掉继承来的 `TERM_PROGRAM`：在 Ghostty 里跑测试时 `a_fit_view_resizes_the_window` 等两条原来会失败
+- [ ] 实机 1 终端 app 选 Ghostty，从 iPad 新建，改主控台高度：Mac 上 Ghostty 窗口跟着变高变矮，主控台下面不再留白
+- [ ] 实机 2 改宽度同样跟；拖动主控台窗口时不来回抖
+- [ ] 实机 3 同一个 Ghostty 窗口两个标签页：切到哪个、哪个主控台在操作，窗口跟哪个
+- [ ] 实机 4 「跟着我的窗口」关掉：Ghostty 窗口不动
+- [ ] 实机 5 Terminal 照旧跟（还是 `ESC[8t`）
+- 没做：Ghostty 全屏或贴边平铺时改不了大小，就不跟；Linux 上的 Ghostty 照旧写 `ESC[8t`
