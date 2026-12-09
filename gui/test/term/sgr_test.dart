@@ -64,6 +64,30 @@ void main() {
     );
     expect((l.cells[4].style.fg, l.cells[4].style.bg), (12, 11));
   });
+  test('underline kinds and colours', () {
+    final l = parseRow(
+      '\x1b[4ma\x1b[4:2mb\x1b[4:3mc\x1b[4:4md\x1b[4:5me\x1b[4:1mf\x1b[4:3;58:2::1:2:3mg\x1b[58;5;9mh\x1b[59mi\x1b[24mj\x1b[4:3m\x1b[4:0mk',
+    );
+    int kind(int i) => l.cells[i].style.flags & (underline | ulKinds);
+    expect([for (var i = 0; i < 6; i++) kind(i)], [
+      underline,
+      underline | ulDouble,
+      underline | ulCurly,
+      underline | ulDotted,
+      underline | ulDashed,
+      underline,
+    ]);
+    expect((kind(6), l.cells[6].style.ul), (underline | ulCurly, 0x1000000 | 0x010203));
+    expect(l.cells[7].style.ul, 9);
+    expect((kind(8), l.cells[8].style.ul), (underline | ulCurly, -1));
+    expect((kind(9), kind(10)), (0, 0));
+    expect(l.cells[9].style.fg, -1);
+  });
+  test('what the host writes for an underline turns on nothing else', () {
+    // Earlier consoles read these as a plain underline; the colour must never leak into dim, bold or colours.
+    final s = parseRow('\x1b[0;4:3;58:2::255:0:9mA').cells[0].style;
+    expect((s.fg, s.bg, s.flags & ~ulKinds), (-1, -1, underline));
+  });
   test('other escapes are skipped', () {
     expect(
       parseRow('\x1b]8;;http://x\x1b\\ln\x1b]8;;\x1b\\\x1b[?25lk').text,

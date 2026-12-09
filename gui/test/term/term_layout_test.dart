@@ -78,11 +78,56 @@ void main() {
       expect(lit(dbl, 5, 10), isFalse);
     });
   });
+  testWidgets('braille dots sit on a 2 x 4 grid', (t) async {
+    await t.runAsync(() async {
+      final one = await render(0x2801); // dot 1: top left
+      expect(lit(one, 2, 2), isTrue);
+      expect(lit(one, 7, 2), isFalse);
+      expect(lit(one, 2, 17), isFalse);
+      final all = await render(0x28FF);
+      for (final (x, y) in [(2, 2), (7, 2), (2, 7), (7, 7), (2, 12), (7, 12), (2, 17), (7, 17)]) {
+        expect(lit(all, x, y), isTrue, reason: '$x,$y');
+      }
+      expect(lit(all, 5, 10), isFalse);
+      final blank = await render(0x2800);
+      expect(lit(blank, 2, 2), isFalse);
+    });
+  });
+  testWidgets('Powerline separators fill the cell edge to edge', (t) async {
+    await t.runAsync(() async {
+      final right = await render(0xE0B0);
+      // The whole left edge, all but the antialiased tips.
+      for (var y = 1; y <= 18; y++) {
+        expect(lit(right, 0, y), isTrue, reason: '0,$y');
+      }
+      expect(lit(right, 8, 10), isTrue);
+      expect(lit(right, 8, 2), isFalse);
+      final left = await render(0xE0B2);
+      expect(lit(left, 9, 1), isTrue);
+      expect(lit(left, 9, 18), isTrue);
+      expect(lit(left, 1, 10), isTrue);
+      expect(lit(left, 1, 2), isFalse);
+      final round = await render(0xE0B4);
+      expect(lit(round, 2, 10), isTrue);
+      expect(lit(round, 9, 1), isFalse);
+      final lowerLeft = await render(0xE0B8);
+      expect(lit(lowerLeft, 1, 18), isTrue);
+      expect(lit(lowerLeft, 8, 2), isFalse);
+    });
+  });
+  test('braille and Powerline separators are drawn, not set in the font', () {
+    expect(layoutRow(parseRow('\u{E0B0}\u{E0A0}\u{2846}')).map((r) => r.kind).toList(),
+        [GlyphKind.box, GlyphKind.single, GlyphKind.box]);
+  });
   test('unknown box runes fall back to the font', () {
     expect(drawBoxChar(Canvas(PictureRecorder()), 0x2571, const Rect.fromLTWH(0, 0, 10, 20), Colors.white), isFalse);
   });
   test('every advertised rune is drawn', () {
-    for (final r in [...'─│┌┐└┘├┤┬┴┼━┃┏┓┗┛┣┫┳┻╋═║╔╗╚╝╠╣╦╩╬╭╮╯╰┄┆┈┊▀▄█▌▐░▒▓'.runes]) {
+    for (final r in [
+      ...'─│┌┐└┘├┤┬┴┼━┃┏┓┗┛┣┫┳┻╋═║╔╗╚╝╠╣╦╩╬╭╮╯╰┄┆┈┊▀▄█▌▐░▒▓'.runes,
+      for (var p = 0x2800; p <= 0x28FF; p++) p,
+      for (var p = 0xE0B0; p <= 0xE0BF; p++) p,
+    ]) {
       expect(drawBoxChar(Canvas(PictureRecorder()), r, const Rect.fromLTWH(0, 0, 10, 20), Colors.white), isTrue,
           reason: r.toRadixString(16));
     }

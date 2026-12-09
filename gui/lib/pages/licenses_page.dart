@@ -39,6 +39,8 @@ const _projects = [
   OpenProject('zellij', '终端程序状态报告的解析，移植自它', 'MIT', 'https://github.com/zellij-org/zellij'),
   OpenProject('ConPTY（Microsoft）', 'Windows 文本终端的运行时', 'MIT', 'https://github.com/microsoft/terminal',
       on: {TargetPlatform.windows}),
+  OpenProject('JetBrains Mono', '终端和等宽文字的字体', 'OFL-1.1', 'https://github.com/JetBrains/JetBrainsMono'),
+  OpenProject('Nerd Fonts', '终端里的图标和 Powerline 符号', 'MIT（图标各有许可）', 'https://github.com/ryanoasis/nerd-fonts'),
   OpenProject('Tokio、Quinn、rustls', '网络连接', 'MIT / Apache-2.0', 'https://github.com/quinn-rs/quinn'),
   OpenProject('Flutter', '界面', 'BSD-3-Clause', 'https://github.com/flutter/flutter'),
 ];
@@ -64,6 +66,8 @@ const _texts = {
   'gascity': ['gascity'],
   'zellij': ['zellij'],
   'ConPTY（Microsoft）': ['conpty'],
+  'JetBrains Mono': ['jetbrains-mono'],
+  'Nerd Fonts': ['nerd-fonts-symbols'],
   'Tokio、Quinn、rustls': ['tokio', 'quinn', 'rustls'],
 };
 

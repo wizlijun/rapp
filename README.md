@@ -158,5 +158,7 @@ Thanks to the open-source projects that informed or support rApp:
 - [OpenASR](https://github.com/QuintinShaw/openasr) — a reference when choosing the speech model.
 - [Fcitx5](https://github.com/fcitx/fcitx5) — the input method behind rApp's smooth writing-panel input.
 - [markdown](https://github.com/dart-lang/tools/tree/main/pkgs/markdown) (BSD-3-Clause, the Dart project authors) — parses the Markdown documents shown on phones and tablets.
+- [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (OFL-1.1, JetBrains) — the bundled terminal font.
+- [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts) (MIT, Ryan L McIntyre; each icon set keeps its own licence) — the bundled Symbols Nerd Font Mono, for icons and Powerline signs in terminals.
 - [Flutter](https://github.com/flutter/flutter) and [GTK](https://www.gtk.org/) — user interfaces.
 - [Tokio](https://github.com/tokio-rs/tokio), [Quinn](https://github.com/quinn-rs/quinn), and [rustls](https://github.com/rustls/rustls) — networking foundations.
