@@ -220,6 +220,7 @@ impl Worker {
                         v[k] = x;
                     }
                 }
+                self.gate.apply_json(&mut v);
                 v
             })
             .collect();

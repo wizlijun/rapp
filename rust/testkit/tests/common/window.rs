@@ -68,7 +68,8 @@ impl Windows {
             &term,
             &format!(
                 "#!/bin/sh\n[ \"$1\" = serve ] && [ -e '{at}/serve.sh' ] && exec '{at}/serve.sh'\n\
-                 [ \"$1\" = serve ] && exec '{bin}' \"$@\" --launch-with '{at}/launch.sh'\nexec '{bin}' \"$@\"\n",
+                 [ \"$1\" = serve ] && [ -e '{at}/gated' ] && exec '{bin}' \"$@\" --launch-with '{at}/launch.sh' --data-root '{at}/gate-root'\n\
+                 [ \"$1\" = serve ] && exec '{bin}' \"$@\" --launch-with '{at}/launch.sh' --no-gates\nexec '{bin}' \"$@\"\n",
                 bin = term_bin().display()
             ),
         );

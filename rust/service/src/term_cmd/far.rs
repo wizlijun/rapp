@@ -53,7 +53,7 @@ const NAME_MAX: usize = 255;
 /// a fixed time.
 const FAR_HOLD: u64 = 10;
 
-const ROW: &[&str] = &["id", "name", "st", "fg", "cwd", "by", "ps", "resume", "host_agent"];
+const ROW: &[&str] = &["id", "name", "st", "fg", "cwd", "by", "ps", "resume", "host_agent", "card", "notes"];
 
 /// The answer of the device `id` to the IPC command `cmd`, made anew. Once `left` completes nothing more is asked of it, and
 /// it sees a request it has closed, which keeps it from what it has not begun.
