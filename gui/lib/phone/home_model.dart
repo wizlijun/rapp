@@ -540,6 +540,7 @@ HomeModel buildHome({
       since: _int(r['since']) > 0 ? _int(r['since']) : at,
       seq: _int(r['seq']),
       key: isApp ? '$dev/$session' : sessionKeyOf(dev, session),
+      hostAgent: r['host_agent'] == true,
     );
   }
 

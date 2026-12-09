@@ -73,6 +73,12 @@ void main() {
     expect([host(HomeKind.waiting, 'w'), host(HomeKind.error, 'e'), host(HomeKind.done, 'd'), host(HomeKind.done, 'o')],
         [true, true, true, false]);
     expect(m.working.single.hostAgent, isTrue);
+    // From the center service's rows, when there is no list of the device.
+    final s = build(fromService: true, sessions: [
+      ('B', {'session': 'term:pty:h', 'state': 'working', 'at': 1, 'host_agent': true}),
+      ('B', {'session': 'term:pty:o', 'state': 'working', 'at': 1}),
+    ]);
+    expect(s.working.map((w) => w.hostAgent), unorderedEquals([true, false]));
   });
 
   test('order follows H5', () {

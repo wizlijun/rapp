@@ -456,8 +456,11 @@ impl<E: Send + Sync + 'static> Components<E> {
             if let Some(on) = on {
                 next.on = Some(on);
             }
-            // What is saved now is of this version.
-            next.version = (c.spec().config_version > 0).then(|| c.spec().config_version.into());
+            // Settings saved now are of this version, and so is none at all. Old ones that could not be upgraded stay old:
+            // the next start tries again.
+            if config.is_some() || cur.config.is_null() {
+                next.version = (c.spec().config_version > 0).then(|| c.spec().config_version.into());
+            }
             if next != cur || (on.is_some() && file.broken().is_some()) {
                 if let Err(e) = file.save(id, &next) {
                     return rapp_net::line::err(&format!("{e:#}"));

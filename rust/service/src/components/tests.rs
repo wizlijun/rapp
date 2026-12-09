@@ -492,6 +492,20 @@ async fn switching_on_stamps_the_version() {
 }
 
 #[tokio::test]
+async fn a_switch_leaves_settings_that_could_not_be_upgraded_old() {
+    let d = tempfile::tempdir().unwrap();
+    write_file(d.path(), json!({"on": false, "config": {"old": "x"}}));
+    let (c, env, _) = upgrading(d.path());
+    c.start_all(&env);
+    c.set(&env, "up", Some(true), None, None, json!({})).await;
+    assert_eq!(saved_file(d.path())["components"]["up"], json!({"on": true, "config": {"old": "x"}}));
+    c.stop_all();
+    let (c, env, calls) = upgrading(d.path());
+    c.start_all(&env);
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "tried again");
+}
+
+#[tokio::test]
 async fn a_broken_file_is_not_upgraded() {
     let d = tempfile::tempdir().unwrap();
     std::fs::write(d.path().join(file::NAME), "{").unwrap();
