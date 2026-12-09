@@ -76,10 +76,26 @@ pub trait Component<E>: Send + Sync + 'static {
     fn check_saved(&self, config: &Value) -> Result<(), String> {
         self.check(config)
     }
+    /// What becomes of settings saved at version `from`, older than its spec's, of a component that is `on` or not.
+    /// Asked once at service start, before anything runs; `config` is Null when none were saved.
+    fn upgrade(&self, _from: u32, _config: &Value, _on: bool) -> Upgrade {
+        Upgrade::Keep
+    }
     /// Runs until `ctx.stopped()`, then returns Ok within the grace. Ending any other way, or panicking, is a crash.
     fn run(&self, env: Arc<E>, ctx: Ctx) -> Run;
     /// Once it was switched off and has ended: drops what it keeps in memory (not what it keeps on disk).
     fn off(&self, _env: &E) {}
+}
+
+/// What `Component::upgrade` makes of settings saved by an older version.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Upgrade {
+    /// Good as they are: nothing is written.
+    Keep,
+    /// These instead, saved at once with the next `rev`.
+    Replace(Value),
+    /// They cannot be upgraded: left as they are, and checked as saved settings ever are. Says why, without them.
+    Fail(String),
 }
 
 /// Where a component stands (§5).
@@ -284,10 +300,49 @@ impl<E: Send + Sync + 'static> Components<E> {
     /// Starts every component that is on (at service start).
     pub fn start_all(&self, env: &Arc<E>) {
         for c in &self.list {
+            if c.supported() {
+                self.upgrade(c.as_ref());
+            }
+        }
+        for c in &self.list {
             if c.supported() && self.wanted(c.as_ref()) {
                 self.spawn(c, env);
             }
         }
+    }
+
+    /// Upgrades `c`'s saved settings once when an older version saved them. An entry without a version is of 1, which
+    /// every component with settings had before versions were written. Nothing is done with a file that cannot be read.
+    fn upgrade(&self, c: &dyn Component<E>) {
+        let spec = c.spec();
+        if spec.config_version == 0 {
+            return;
+        }
+        let mut file = self.reg.file.lock().unwrap();
+        if file.broken().is_some() {
+            return;
+        }
+        let entry = file.entry(spec.id);
+        let from = entry.version.map_or(1, |v| u32::try_from(v).unwrap_or(u32::MAX));
+        if from >= spec.config_version {
+            return;
+        }
+        let to = spec.config_version;
+        let why = match c.upgrade(from, &entry.config, entry.on.unwrap_or(spec.default_on)) {
+            Upgrade::Keep => return,
+            Upgrade::Replace(config) => {
+                let next = file::Entry { config, rev: entry.rev + 1, version: Some(to.into()), ..entry };
+                match file.save(spec.id, &next) {
+                    Ok(()) => {
+                        let fields = json!({"id": spec.id, "from": from, "to": to});
+                        return self.reg.log.event(Lvl::Info, "component_upgraded", fields);
+                    }
+                    Err(e) => format!("{e:#}"),
+                }
+            }
+            Upgrade::Fail(why) => why,
+        };
+        self.reg.log.event(Lvl::Warn, "component_upgrade_failed", json!({"id": spec.id, "from": from, "err": why}));
     }
 
     /// Starts `c` under a supervisor, with its saved settings (Null, its defaults, when they are bad).
@@ -400,6 +455,11 @@ impl<E: Send + Sync + 'static> Components<E> {
             }
             if let Some(on) = on {
                 next.on = Some(on);
+            }
+            // Settings saved now are of this version, and so is none at all. Old ones that could not be upgraded stay old:
+            // the next start tries again.
+            if config.is_some() || cur.config.is_null() {
+                next.version = (c.spec().config_version > 0).then(|| c.spec().config_version.into());
             }
             if next != cur || (on.is_some() && file.broken().is_some()) {
                 if let Err(e) = file.save(id, &next) {

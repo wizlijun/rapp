@@ -13,6 +13,7 @@ use rapp_net::log::Lvl;
 use rapp_net::msg::Op;
 use rapp_net::quic::{splice_metered, Meter};
 use rapp_term::config::{TermConfig, INVALID, OFF};
+use rapp_term::serve::commands::code;
 use serde_json::{json, Value};
 use std::future::Future;
 use std::path::PathBuf;
@@ -93,13 +94,23 @@ pub(crate) async fn local(state: &Arc<State>, req: &Value, wait: Duration) -> Va
     whole_answer(ask_for(state, req, wait).await)
 }
 
+/// How long serve has to answer.
+#[derive(Clone, Copy)]
+pub(crate) enum Within {
+    /// Once it is up.
+    Up(Duration),
+    /// With its start, and the wait for its turn to start.
+    All(Duration),
+}
+
 /// [`local`] for an asker that may leave. When `left` completes before serve has the request, it never gets it. When it does
 /// later, serve sees the request closed, and what that stops is up to serve; its answer is waited for all the same. A
-/// request it took and did not answer, for whatever reason, is the error `silent`.
+/// request it took and did not answer, for whatever reason, is the error `silent`; one it did not have by the end of
+/// `Within::All`, which it never gets, is `busy`.
 pub(crate) async fn local_watched(
     state: &Arc<State>,
     req: &Value,
-    wait: Duration,
+    within: Within,
     left: impl Future<Output = ()>,
     silent: &str,
 ) -> Value {
@@ -107,16 +118,27 @@ pub(crate) async fn local_watched(
         return err(&e);
     }
     tokio::pin!(left);
+    let began = tokio::time::Instant::now();
+    let late = async {
+        match within {
+            Within::Up(_) => std::future::pending::<()>().await,
+            Within::All(wait) => tokio::time::sleep_until(began + wait).await,
+        }
+    };
     // Given up halfway, serve has no whole request, and takes none that is not.
     let asking = async {
         let (port, token, counted) = start(state).await?;
-        let end = tokio::time::Instant::now() + wait;
+        let end = match within {
+            Within::Up(wait) => tokio::time::Instant::now() + wait,
+            Within::All(wait) => began + wait,
+        };
         let w = tokio::time::timeout_at(end, connect(port, &token, req)).await.context("the terminal worker did not answer")??;
         Ok((w, end, counted))
     };
     let asked = tokio::select! {
         biased;
         () = &mut left => Err(anyhow!("the asker left before this was asked")),
+        () = late => return err(code::BUSY),
         r = asking => r,
     };
     let (mut w, end, _counted) = match asked {
@@ -151,6 +173,25 @@ fn whole_answer(r: Result<Value>) -> Value {
     }
 }
 
+/// `list` or watch line `v` with `files` on each session that has handed over some (`Grants::said`), as many as there are.
+/// None are told without a data root (pre-login).
+fn with_files(state: &State, mut v: Value) -> Value {
+    let Some(data) = state.own_name.data_root() else { return v };
+    let Some(rows) = v["terms"].as_array_mut() else { return v };
+    for t in rows {
+        let n = t["id"].as_str().map_or(0, |id| state.res.said(id, data));
+        if n > 0 {
+            t["files"] = json!(n);
+        }
+    }
+    v
+}
+
+/// The line for `raw`, the worker's last, when a count of files has changed since `sent`: what a watch writes again.
+fn refiled(state: &State, raw: &Value, sent: &Value, line: impl Fn(Value) -> Value) -> Option<Value> {
+    Some(line(with_files(state, raw.clone()))).filter(|l| l != sent)
+}
+
 /// One terminal-session request from B, logged as one `request` line.
 pub async fn request<S: AsyncRead + AsyncWrite + Unpin + Send>(
     state: &Arc<State>,
@@ -163,7 +204,7 @@ pub async fn request<S: AsyncRead + AsyncWrite + Unpin + Send>(
         Err(e) => err(&e),
         Ok(_) => match op {
             Op::WatchTerms => return watch(state, s, peer, what).await,
-            Op::ListTerms => answer(ask(state, &json!({"op": "list"})).await),
+            Op::ListTerms => answer(ask(state, &json!({"op": "list"})).await.map(|v| with_files(state, v))),
             Op::OpenTerm { shell, from, app, label_from } => {
                 let r = answer(ask(state, &json!({"op": "open", "shell": shell, "from": from, "app": app})).await);
                 carry_label(state, label_from.as_deref(), &r);
@@ -222,7 +263,8 @@ fn log_fields(op: &Op) -> Value {
     }
 }
 
-async fn finish<S: AsyncWrite + Unpin>(s: &mut S, v: &Value) -> Result<()> {
+/// `v` as the last line on `s`.
+pub(crate) async fn finish<S: AsyncWrite + Unpin>(s: &mut S, v: &Value) -> Result<()> {
     write_json(s, v).await?;
     s.shutdown().await?;
     Ok(())
@@ -340,6 +382,8 @@ pub(crate) async fn follow_local<S: AsyncRead + AsyncWrite + Unpin>(state: &Arc<
         Ok(w) => w,
         Err(e) => return finish(s, &err(&format!("{e:#}"))).await,
     };
+    let mut changes = state.res.said_changes();
+    let (mut raw, mut sent) = (Value::Null, Value::Null);
     let mut buf = [0u8; 256];
     loop {
         tokio::select! {
@@ -347,8 +391,16 @@ pub(crate) async fn follow_local<S: AsyncRead + AsyncWrite + Unpin>(state: &Arc<
                 let _ = s.shutdown().await;
                 return Ok(());
             },
+            _ = changes.changed() => if let Some(line) = refiled(state, &raw, &sent, ok).filter(|_| !raw.is_null()) {
+                write_json(s, &line).await?;
+                sent = line;
+            },
             line = watch.next() => match line {
-                Ok(Some(v)) => write_json(s, &ok(v)).await?,
+                Ok(Some(v)) => {
+                    sent = ok(with_files(state, v.clone()));
+                    raw = v;
+                    write_json(s, &sent).await?
+                }
                 Ok(None) => return finish(s, &err("the terminal worker ended the watch")).await,
                 Err(e) => return finish(s, &err(&format!("{e:#}"))).await,
             },
@@ -385,13 +437,20 @@ async fn follow<S: AsyncRead + AsyncWrite + Unpin + Send>(
     port: u16,
     token: &str,
 ) -> Result<()> {
+    let mut changes = state.res.said_changes();
+    let mut raw = Value::Null;
     let (mut w, line) = match first(port, token, &json!({"op": "watch"}), ASK_WAIT).await {
-        Ok((w, v)) => (Some(w), answer(Ok(v))),
+        Ok((w, v)) => {
+            let line = answer(Ok(with_files(state, v.clone())));
+            raw = v;
+            (Some(w), line)
+        }
         Err(e) => (None, answer(Err(e))),
     };
     log_request(state, peer, what, &line);
     let Some(w) = w.as_mut().filter(|_| line["ok"] == true) else { return finish(s, &line).await };
     write_json(s, &line).await?;
+    let mut sent = line;
     let mut buf = [0u8; 256];
     loop {
         tokio::select! {
@@ -399,12 +458,22 @@ async fn follow<S: AsyncRead + AsyncWrite + Unpin + Send>(
             n = s.read(&mut buf) => if !matches!(n, Ok(1..)) {
                 break;
             },
+            // Only the count of files changed: the worker's last list again.
+            _ = changes.changed() => {
+                let Some(line) = refiled(state, &raw, &sent, |v| answer(Ok(v))) else { continue };
+                if write_json(s, &line).await.is_err() {
+                    break;
+                }
+                sent = line;
+            }
             v = next(w) => {
                 let Ok(Some(v)) = v else { break };
-                let line = answer(Ok(v));
+                let line = answer(Ok(with_files(state, v.clone())));
+                raw = v;
                 if write_json(s, &line).await.is_err() || line["ok"] != true {
                     break;
                 }
+                sent = line;
             }
         }
     }

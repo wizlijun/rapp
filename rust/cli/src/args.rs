@@ -7,13 +7,17 @@ rapp hosts
 rapp connect                         本机的连接串：对方在「添加设备」里粘贴就能连上（等同于密码）
 rapp pipe <名字> <端口>
 rapp term ls [设备] [--json]          列出终端：编号、名字、状态、状态号、前台程序、目录、谁开的
-rapp term open [--on 设备] [--name 名字] [--cwd 目录] [--json] [-- 命令…]   开一个终端，不抢到前台
-rapp term send <会话> <文字> [--no-enter] [--keys 键,键…] [--answer 状态号] [--json]   送文字，默认带回车
+rapp term open [--on 设备] [--name 名字] [--cwd 目录] [--hold 秒] [--json] [-- 命令…]   开一个终端，不抢到前台
+rapp term send <会话> <文字> [--no-enter] [--keys 键,键…] [--note 一句话] [--hold 秒] [--json]   送文字，默认带回车
+rapp term send <会话> --allow-once|--deny --answer <状态号> [--note 一句话]   答复权限确认框
+rapp term send <会话> --note <意见> --answer <状态号>   只给确认框附一句意见，什么都不送
 rapp term read <会话> [--lines N] [--json]   读当前这一屏
 rapp term wait <会话> [--after 状态号] [--timeout 秒] [--json]   等终端不在忙
 rapp term end <会话> [--json]         结束自己开的终端
 （<会话> 是 [<设备>/]<编号或名字>；send 里 -- 之后都当文字）
-（--answer 答复确认框时，文字写选项前面的那个字符，比如 1：当按键送，不带回车；答复提问时，文字就是答案）
+（--on 别的设备时，--cwd 不写就是那台设备的家目录，相对路径也从那里算起）
+（答复提问时，文字就是答案；权限确认框只认 --allow-once、--deny，只有开它的终端能答）
+（往 shell 送命令、带命令开终端，没放开的要东家在手机上点允许：退出码 6 是没同意，7 是还在等，用同样的参数再运行一次接着等）
 rapp term restore [名字或序号…]
 rapp term restore --list
 rapp term restore --forget
@@ -38,12 +42,22 @@ rapp statusline [--agy]                            Claude / agy 的状态栏中�
 rapp emit <done|ask|info|clear> \"<文字>\" [--key 键] [--json] [--strict]   把一句话告诉中心服务
                                      （sink 为 true 是已进发送队列；带 --strict 时没进队列退出码是 3）
 rapp res add <文件…> [--json]          把文件交给看这个终端的设备（只能在 rApp 的终端里用）
+rapp res card <文件> [--json]          给长文档配一张卡片，内容从标准输入读，最好不超过 100 字；连同文档一起交出
+rapp res toc <文件> [--json]           同上，配的是大纲
 rapp res ls [<设备>/]<会话> [--json]    这个会话交出了什么；在终端里不写会话就是本会话
 rapp res get <地址> [--json]           把这个文件取到本机，打印它在本机的路径
 rapp res put <文件…> --to <设备>/<会话> [--json]   把文件送给别的设备上的会话，打印它在那台设备上的路径
 rapp ctx ls [项目] [--all] [--json]    这个项目的上下文在哪：代码、issues、wiki、工单
 rapp ctx here <项目> [目录] [--repo 地址] [--replace]   把这个目录记成项目的上下文仓库
 rapp ctx init [--with 名字,名字]       在当前仓库写一份 CONTEXT.md 模板
+rapp auth give <设备> <目录> [--for 时长] [--move] [--json]   在金库那台：把通行包给一台设备，默认 7 天（30m、8h、3d）
+                                     （--move：金库从别的设备换到了这台）
+rapp auth take <设备> [--json]         收回；通行证本身要在金库里撤
+rapp auth ls [--log] [--json]          给了谁、什么时候到期；--log 看最近 50 条记录
+rapp auth run [--from 设备] -- <命令…>  带着通行包运行一条命令：它用得到金库里的钥匙，拿不到钥匙
+rapp trust ls [--json]               列出放开给 Host 的种类（放开只能在「全局设置 › 放行」里做）
+rapp trust close <种类> [--json]      收回一个种类，以后这一类又要问人
+rapp audit [--days N] [--json]       本机的审计记录：终端经 rapp 做的每一件事；不能在 rApp 的终端里运行
 rapp owner                           看这台 Mac 的机主（macOS）
 sudo rapp owner <名字>               把机主换成这个用户（macOS）";
 
@@ -80,8 +94,14 @@ pub enum Cmd {
     Res { what: crate::res::What, json: bool },
     /// `rapp ctx init|here|ls`: a project's context entries.
     Ctx { what: crate::ctx::What, json: bool },
+    /// `rapp auth give|take|ls|run`: passes to the key vault.
+    Auth { what: crate::auth::What, json: bool },
     /// `rapp owner [name]` (macOS system mode): None shows the owner, Some changes it.
     Owner { name: Option<String> },
+    /// `rapp trust ls|close` (exec-permission spec §4.3).
+    Trust { what: crate::trust::What, json: bool },
+    /// `rapp audit [--days N] [--json]` (§4.9).
+    Audit { days: u32, json: bool },
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -150,9 +170,12 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             [a] if a == "--agy" => Ok(Cmd::Statusline { agy: true }),
             [a, ..] => Err(format!("不认识的选项：{a}")),
         },
+        "auth" => crate::auth::parse(rest).map(|(what, json)| Cmd::Auth { what, json }),
         "ctx" => crate::ctx::parse(rest).map(|(what, json)| Cmd::Ctx { what, json }),
         "emit" => emit(rest),
         "res" => crate::res::parse(rest).map(|(what, json)| Cmd::Res { what, json }),
+        "trust" => crate::trust::parse(rest).map(|(what, json)| Cmd::Trust { what, json }),
+        "audit" => crate::audit::parse(rest).map(|(days, json)| Cmd::Audit { days, json }),
         "owner" => match rest {
             [] => Ok(Cmd::Owner { name: None }),
             [n] if n.starts_with('-') => Err(format!("不认识的选项：{n}")),
@@ -302,6 +325,11 @@ mod tests {
     }
 
     #[test]
+    fn auth_commands() {
+        assert_eq!(p("auth ls"), Ok(Cmd::Auth { what: crate::auth::What::Ls { log: false }, json: false }));
+    }
+
+    #[test]
     fn ctx_commands() {
         assert_eq!(p("ctx ls"), Ok(Cmd::Ctx { what: crate::ctx::What::Ls { project: None, all: false }, json: false }));
     }
@@ -364,7 +392,7 @@ mod tests {
     #[test]
     fn res_commands() {
         assert_eq!(p("res ls --json"), Ok(Cmd::Res { what: crate::res::What::Ls { at: None }, json: true }));
-        assert!(["add", "ls", "get", "put"].iter().all(|v| USAGE.contains(&format!("\nrapp res {v} "))));
+        assert!(["add", "card", "toc", "ls", "get", "put"].iter().all(|v| USAGE.contains(&format!("\nrapp res {v} "))));
     }
 
     #[test]

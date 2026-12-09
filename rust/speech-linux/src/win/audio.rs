@@ -4,12 +4,13 @@ use anyhow::{bail, Result};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use windows::core::{PCWSTR, GUID};
+use windows::core::{Interface, GUID, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED};
 use windows::Win32::Media::Audio::{
-    eCapture, eConsole, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator,
+    eCapture, eCommunications, eConsole, AudioCategory_Communications, AudioClientProperties,
+    IAudioCaptureClient, IAudioClient, IAudioClient2, IMMDeviceEnumerator, MMDeviceEnumerator,
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-    WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
+    AUDCLNT_STREAMOPTIONS_NONE, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
 };
 use windows::Win32::Media::KernelStreaming::{KSDATAFORMAT_SUBTYPE_PCM, WAVE_FORMAT_EXTENSIBLE};
 use windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT;
@@ -260,8 +261,11 @@ pub enum CaptureStart {
 }
 
 /// Runs WASAPI capture on the calling thread until `stop_flag` becomes true.
+/// When `voice_isolation` is true, prefers the Communications role and configures `AudioCategory_Communications`
+/// so Windows applies Voice Clarity / noise suppression / echo cancellation on supported devices.
 /// Signals `on_ready` as soon as the microphone stream starts (or fails).
 pub fn run_wasapi_capture<FR, FP, FL>(
+    voice_isolation: bool,
     stop_flag: Arc<AtomicBool>,
     on_ready: FR,
     mut on_pcm: FP,
@@ -288,7 +292,7 @@ pub fn run_wasapi_capture<FR, FP, FL>(
     }
     let _com = ComGuard(com_inited);
 
-    let setup = unsafe { setup_wasapi() };
+    let setup = unsafe { setup_wasapi(voice_isolation) };
     let (client, capture, event, fmt) = match setup {
         Ok(v) => v,
         Err((denied, msg)) => {
@@ -367,7 +371,7 @@ pub fn run_wasapi_capture<FR, FP, FL>(
     let _ = unsafe { client.Stop() };
 }
 
-unsafe fn setup_wasapi() -> std::result::Result<
+unsafe fn setup_wasapi(voice_isolation: bool) -> std::result::Result<
     (
         IAudioClient,
         IAudioCaptureClient,
@@ -379,16 +383,33 @@ unsafe fn setup_wasapi() -> std::result::Result<
     let enumerator: IMMDeviceEnumerator =
         CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
             .map_err(|e| (false, format!("MMDeviceEnumerator: {e}")))?;
-    let device = enumerator
-        .GetDefaultAudioEndpoint(eCapture, eConsole)
-        .map_err(|e| {
-            let denied = e.code() == E_ACCESSDENIED;
-            (denied, format!("GetDefaultAudioEndpoint: {e}"))
-        })?;
+    let device = if voice_isolation {
+        enumerator
+            .GetDefaultAudioEndpoint(eCapture, eCommunications)
+            .or_else(|_| enumerator.GetDefaultAudioEndpoint(eCapture, eConsole))
+    } else {
+        enumerator.GetDefaultAudioEndpoint(eCapture, eConsole)
+    }
+    .map_err(|e| {
+        let denied = e.code() == E_ACCESSDENIED;
+        (denied, format!("GetDefaultAudioEndpoint: {e}"))
+    })?;
     let client: IAudioClient = device.Activate(CLSCTX_ALL, None).map_err(|e| {
         let denied = e.code() == E_ACCESSDENIED;
         (denied, format!("Activate(IAudioClient): {e}"))
     })?;
+    if voice_isolation {
+        if let Ok(client2) = client.cast::<IAudioClient2>() {
+            let props = AudioClientProperties {
+                cbSize: std::mem::size_of::<AudioClientProperties>() as u32,
+                bIsOffload: false.into(),
+                eCategory: AudioCategory_Communications,
+                Options: AUDCLNT_STREAMOPTIONS_NONE,
+            };
+            // Best-effort: devices without Communications APO simply continue with standard capture.
+            let _ = client2.SetClientProperties(&props);
+        }
+    }
     let mix_ptr = client
         .GetMixFormat()
         .map_err(|e| (false, format!("GetMixFormat: {e}")))?;

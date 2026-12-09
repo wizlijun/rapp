@@ -1,5 +1,5 @@
 // The `rapp/android` channel (RappApplication.kt). Native-to-Dart events arrive as method calls (`pathChanged`,
-// `memoryWarning`, `installResult`).
+// `memoryWarning`, `installResult`, `systemUi`).
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -95,6 +95,11 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
   Future<void> openFile(String path) =>
       withSystemUi(() => _channel.invokeMethod<void>('openFile', {'path': path}), hold: _held);
 
+  /// In the app's own window: not a system screen.
+  @override
+  Future<void> openHtml(String path, {String? note}) =>
+      _channel.invokeMethod<void>('openHtml', {'path': path, 'note': ?note});
+
   /// The system Downloads list.
   Future<void> showDownloads() => withSystemUi(() => _channel.invokeMethod<void>('showDownloads'), hold: _held);
 
@@ -183,6 +188,9 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
       if (call.method == 'installResult') {
         final args = call.arguments;
         installs.add(InstallResult.fromMap(args is Map ? Map<Object?, Object?>.from(args) : const {}));
+      } else if (call.method == 'systemUi') {
+        // The web page of [openHtml] opens the share sheet or a browser.
+        await withSystemUi(() async {}, hold: _held);
       } else {
         events.add(call.method);
       }

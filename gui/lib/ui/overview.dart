@@ -1020,18 +1020,19 @@ class _Column extends StatelessWidget {
               child: Align(alignment: Alignment.centerLeft, child: name),
             ),
           );
-    // The column's 「⋯」: 「项目」 ticks the projects this device is tagged with (project-devices spec; 本机 by its
+    // The column's 「⋯」: 「重连」 connects to another device anew, 「项目」 ticks the projects this device is tagged with (project-devices spec; 本机 by its
     // service's id, none without a project), 「组件…」 asks for the device's components (本机 only with a service),
     // 「终端 app…」 orders 本机's terminal apps.
     final components = componentsSourceOf(state, id);
     final tagId = filtered || state.projects.isEmpty ? null : id ?? monitor?.status?.id;
     final termApps = id == null && showsTermApps(state.localOs, monitor?.localTerms?.own?.launchers ?? const []);
-    final menu = components == null && tagId == null && !termApps
+    final menu = id == null && components == null && tagId == null && !termApps
         ? null
         : _ColumnMenu(
             keyName: id ?? 'local',
             name: col.name,
             state: state,
+            deviceId: id,
             tagId: tagId,
             components: components,
             termApps: termApps);
@@ -1104,12 +1105,19 @@ class _Column extends StatelessWidget {
                 onMore: (open) => state.openColumnMore('local', open),
                 otherOpen: state.columnOtherOpen('local'),
                 onOther: (open) => state.openColumnOther('local', open),
+                device: localId,
+                byOf: localId == null ? null : (r) => state.termByOf(localId, r.id),
+                parentLives: state.parentLives,
+                deviceName: state.loadDeviceName,
                 onNew: state.newLocalTermBusy ? null : state.newLocalTerm,
                 strain: state.strainOf(state.localLoadId ?? '', load?.headroom),
                 now: state.now(),
                 onFront: (defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.windows)
                     ? state.frontLocalTerm
                     : null,
+                onAnswer: localId == null
+                    ? null
+                    : (r, keys) => state.hub?.replyTerm(localId, r.id, seq: r.ps?.seq, keys: keys),
               ),
             ),
           if (defaults?.term case final f?) ...[
@@ -1131,9 +1139,9 @@ class _Column extends StatelessWidget {
             Text('没有打开的 app', style: TextStyle(color: t.muted)),
           // What is open on the device: what a person keeps in mind (and enough to fill), each in its kept place;
           // the rest under 「还有 N 个」.
-          for (final (i, e) in plan.shown.indexed) ...[
+          for (final (i, (entry: e, :depth, :by)) in nestEntries(state, plan.shown).indexed) ...[
             if (i > 0) const SizedBox(height: 8),
-            SessionBlock(state: state, entry: e, middle: noLock(e.app)),
+            SessionBlock(state: state, entry: e, middle: noLock(e.app), depth: depth, by: by),
           ],
           if (plan.folded.isNotEmpty)
             Padding(
@@ -1145,9 +1153,9 @@ class _Column extends StatelessWidget {
                 open: state.columnMoreOpen(colKey),
                 onToggle: () => state.openColumnMore(colKey, !state.columnMoreOpen(colKey)),
                 children: [
-                  for (final e in plan.folded) ...[
+                  for (final (entry: e, :depth, :by) in nestEntries(state, plan.folded)) ...[
                     const SizedBox(height: 8),
-                    SessionBlock(state: state, entry: e, middle: noLock(e.app)),
+                    SessionBlock(state: state, entry: e, middle: noLock(e.app), depth: depth, by: by),
                   ],
                 ],
               ),
@@ -1200,9 +1208,9 @@ class _Column extends StatelessWidget {
                 waiting: outside.any((e) => e.lamp == Lamp.waiting),
                 dim: true,
                 children: [
-                  for (final e in outside) ...[
+                  for (final (entry: e, :depth, :by) in nestEntries(state, outside)) ...[
                     const SizedBox(height: 8),
-                    SessionBlock(state: state, entry: e, middle: noLock(e.app), outside: true),
+                    SessionBlock(state: state, entry: e, middle: noLock(e.app), outside: true, depth: depth, by: by),
                   ],
                 ],
               ),
@@ -1240,13 +1248,22 @@ class _Column extends StatelessWidget {
   }
 }
 
-/// The ⋯ beside a column's name: its menu, for now 「组件…」 (components spec §8.3), which opens the device's 组件 page.
+/// The ⋯ beside a column's name: its menu. 「组件…」 (components spec §8.3) opens the device's 组件 page.
 class _ColumnMenu extends StatelessWidget {
   const _ColumnMenu(
-      {required this.keyName, required this.name, required this.state, this.tagId, this.components, this.termApps = false});
+      {required this.keyName,
+      required this.name,
+      required this.state,
+      this.deviceId,
+      this.tagId,
+      this.components,
+      this.termApps = false});
   final String keyName;
   final String name;
   final MainState state;
+
+  /// The other device 「重连」 connects to anew; null on 本机.
+  final String? deviceId;
 
   /// The device's id for 「项目」; null: no 「项目」 (no project yet, or 本机 without a service).
   final String? tagId;
@@ -1265,6 +1282,12 @@ class _ColumnMenu extends StatelessWidget {
       anchor,
       position: menuAt(anchor, at),
       items: [
+        if (deviceId case final id?)
+          RappMenuItem(
+              value: 'reconnect',
+              label: '重连',
+              enabled: state.hubUsable && state.probes[id]?.lamp != Lamp.connecting,
+              key: Key('column-menu-reconnect-$keyName')),
         if (tagId != null)
           RappMenuItem(value: 'projects', label: n == 0 ? '项目 ▸' : '项目（$n）▸', key: Key('column-menu-projects-$keyName')),
         if (components != null)
@@ -1272,6 +1295,7 @@ class _ColumnMenu extends StatelessWidget {
         if (termApps) RappMenuItem(value: 'term-apps', label: '终端 app…', key: Key('column-menu-term-apps-$keyName')),
       ],
     );
+    if (pick == 'reconnect') await state.reconnectDevice(deviceId!);
     // 「项目」 opens the same tick list as a card's 「#」, where the menu was.
     if (pick == 'projects' && anchor.mounted) await showDeviceTagList(anchor, at, state: state, deviceId: tagId!);
     if (pick == 'components' && anchor.mounted) await openComponentsPage(anchor, components!);

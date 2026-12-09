@@ -26,6 +26,8 @@ HomeModel build(List<Map<String, Object?>> rows, String state, {int since = 1000
       gotIt: const {},
       deviceName: (id) => 'name-$id',
       sessionKeyOf: (d, t) => '$d/$t',
+      termByOf: (_, _) => null,
+      parentLives: (_) => null,
     );
 
 void main() {

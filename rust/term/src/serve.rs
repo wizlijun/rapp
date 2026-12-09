@@ -7,8 +7,9 @@
 //! Nothing a session shows or is sent, and no new session's command, goes to the events or to stderr.
 
 pub mod commands;
+pub mod gate;
 
-use crate::by::Caller;
+use crate::by::{Caller, Far};
 use crate::config::{self, TermConfig};
 use crate::id::{clean_name, TermId};
 use crate::list::TermRow;
@@ -130,10 +131,20 @@ pub struct ServeOpts {
     pub boot_with: Option<fn() -> Option<u64>>,
     /// How long a new terminal's shell has to come to its first prompt, where the command it was opened for is typed.
     pub prompt_wait: Duration,
+    /// The data root, for the trust and audit records (exec-permission spec §4.3, §4.9): by default the one whose `local/`
+    /// `config` is in; none when it is not in one (a test's), and then nothing is open and nothing is written.
+    pub data_root: Option<PathBuf>,
+    /// Whether the gates are on (exec-permission spec §4.4–§4.6). Always, but for tests of other things.
+    pub gates: bool,
 }
 
 impl ServeOpts {
     pub fn new(config: PathBuf) -> ServeOpts {
+        let data_root = config
+            .parent()
+            .filter(|l| l.file_name().is_some_and(|n| n == "local"))
+            .and_then(std::path::Path::parent)
+            .map(std::path::Path::to_path_buf);
         let pty_dir = config.parent().unwrap_or(&config).join("term");
         ServeOpts {
             config,
@@ -147,6 +158,8 @@ impl ServeOpts {
             dialogs_with: None,
             boot_with: None,
             prompt_wait: Duration::from_secs(20),
+            data_root,
+            gates: true,
         }
     }
 }
@@ -203,8 +216,15 @@ enum Req {
     OpenNamed { name: String, cwd: String },
     /// Bring this machine's terminal `term` to the front in its Terminal window.
     Front { term: String },
+    /// The terminal the Host component looks after, by id; none: no terminal is. Every row of it then has
+    /// `host_agent`. For this machine's own service, like `Saved`; kept in memory only.
+    MarkHost {
+        #[serde(default)]
+        term: Option<String>,
+    },
     // The rest is what the `rapp term` commands ask ([`commands`]), for this machine's own service. `here` is this
-    // device's id, `caller` the terminal the command was run in, `term` an id or a name.
+    // device's id, `caller` the terminal the command was run in, `far` what its device says of it when that is another one,
+    // `term` an id or a name.
     Told,
     Find { term: String },
     OpenCmd {
@@ -212,15 +232,22 @@ enum Req {
         #[serde(default)]
         caller: Option<Caller>,
         #[serde(default)]
+        far: Option<Far>,
+        #[serde(default)]
         name: Option<String>,
         cwd: String,
         #[serde(default)]
         argv: Vec<String>,
+        /// How long to wait for a person when the command must be let through (exec-permission spec §4.6).
+        #[serde(default)]
+        hold: Option<u64>,
     },
     Say {
         here: String,
         #[serde(default)]
         caller: Option<Caller>,
+        #[serde(default)]
+        far: Option<Far>,
         term: String,
         #[serde(flatten)]
         text: commands::Text,
@@ -238,6 +265,8 @@ enum Req {
         here: String,
         #[serde(default)]
         caller: Option<Caller>,
+        #[serde(default)]
+        far: Option<Far>,
         term: String,
     },
 }
@@ -305,6 +334,21 @@ pub struct Worker {
     seen: Seen,
     /// True while an ended-tab sweep runs: one at a time.
     sweeping: Arc<AtomicBool>,
+    /// The Host Agent terminal (`MarkHost`).
+    host: Host,
+    /// The gates' cards and notes (exec-permission spec §4.4–§4.8).
+    pub(crate) gate: Arc<gate::Gate>,
+}
+
+/// The id of the Host Agent terminal, when there is one.
+type Host = Arc<Mutex<Option<String>>>;
+
+/// Puts `host_agent` on the rows of the Host Agent terminal.
+fn mark_host(rows: &mut [TermRow], host: &Mutex<Option<String>>) {
+    let host = lock(host);
+    for r in rows {
+        r.host_agent = host.as_deref() == Some(r.id.as_str());
+    }
 }
 
 #[derive(Default)]
@@ -327,6 +371,19 @@ pub async fn serve(
     stop: impl Future<Output = ()>,
 ) {
     let w = Arc::new(Worker::new(token, opts, events));
+    // Cards that nobody waits on still go void, expire, and end what they opened.
+    let sweeper = {
+        let w = w.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                if w.gate.any_waiting() {
+                    let live = w.pty_statuses().await;
+                    w.sweep_cards(&live).await;
+                }
+            }
+        })
+    };
     let mut conns = JoinSet::new();
     tokio::pin!(stop);
     loop {
@@ -344,10 +401,12 @@ pub async fn serve(
         }
     }
     conns.shutdown().await;
+    sweeper.abort();
 }
 
 impl Worker {
     pub fn new(token: String, opts: ServeOpts, events: UnboundedSender<Value>) -> Worker {
+        let opts_root = opts.data_root.clone();
         // Looked up before the first list, so none waits for it; with no `recheck` every list looks for itself.
         let found = (!opts.recheck.is_zero()).then(|| {
             let found = opts.launchers_with.as_ref().map_or_else(|| launch::launchers(&[]), |f| f());
@@ -366,6 +425,8 @@ impl Worker {
             rescan: tokio::sync::watch::channel(0).0,
             seen: Default::default(),
             sweeping: Default::default(),
+            host: Default::default(),
+            gate: Arc::new(gate::Gate::new(opts_root)),
         };
         // Tabs whose holder ended while no worker ran.
         if w.sweeps() {
@@ -375,6 +436,11 @@ impl Worker {
             }
         }
         w
+    }
+
+    /// Whether `s` is the Host Agent terminal.
+    fn is_host(&self, s: &Status) -> bool {
+        lock(&self.host).as_deref() == Some(pty_id(s).as_str())
     }
 
     /// The live `run` sessions of this machine; none when the token cannot be had.
@@ -460,8 +526,17 @@ impl Worker {
             Req::Reply { term, seq, text, enter, keys, when } => {
                 let what = json!({ "seq": seq, "text": text, "enter": enter, "keys": keys, "when": when });
                 let v = match cfg {
+                    // A card of rapp: a person answers it, and nothing reaches the terminal.
+                    Ok(_) if self.gate.waiting(&term).is_some() || gate::is_card_key(&keys) => {
+                        self.answer_card(&term, seq, &keys, text.as_deref()).await
+                    }
                     Ok(_) => match self.reply(&term, &what, when, closed(&mut r)).await {
-                        Ok(()) => json!({ "ok": true }),
+                        Ok(st) => {
+                            if commands::answers_permission(&st, seq) {
+                                self.audit_person_answer(&st);
+                            }
+                            json!({ "ok": true })
+                        }
                         Err(e) => json!({ "error": e }),
                     },
                     Err(e) => json!({ "error": e }),
@@ -523,6 +598,14 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
+            Req::MarkHost { term } => {
+                let changed = std::mem::replace(&mut *lock(&self.host), term.clone()) != term;
+                if changed {
+                    // Every watch hears it now, not at its next `poll`.
+                    self.rescan.send_modify(|g| *g += 1);
+                }
+                reply(&mut w, &json!({ "ok": true })).await
+            }
             Req::Named { name } => {
                 let v = match cfg {
                     Ok(_) => self.named(&name).await,
@@ -554,18 +637,18 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::OpenCmd { here, caller, name, cwd, argv } => {
+            Req::OpenCmd { here, caller, far, name, cwd, argv, hold } => {
+                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => {
-                        self.open_cmd(&here, caller.as_ref(), name.as_deref(), &cwd, &argv, closed(&mut r)).await
-                    }
+                    Ok(_) => self.open_cmd(who, name.as_deref(), &cwd, &argv, hold, closed(&mut r)).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
             }
-            Req::Say { here, caller, term, text } => {
+            Req::Say { here, caller, far, term, text } => {
+                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => self.say(&here, caller.as_ref(), &term, &text, closed(&mut r)).await,
+                    Ok(_) => self.say(who, &here, &term, &text, closed(&mut r)).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -584,9 +667,10 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::EndOwn { here, caller, term } => {
+            Req::EndOwn { here, caller, far, term } => {
+                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => self.end_own(&here, caller.as_ref(), &term).await,
+                    Ok(_) => self.end_own(who, &term).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -606,7 +690,11 @@ impl Worker {
     /// This machine's sessions and what it offers.
     pub async fn list(&self) -> TermList {
         let statuses = self.pty_statuses().await;
-        TermList { terms: pty_rows(&self.unread, &statuses, unix_now()), hosts: self.hosts(&statuses).await }
+        self.sweep_cards(&statuses).await;
+        let mut terms = pty_rows(&self.unread, &statuses, unix_now());
+        mark_host(&mut terms, &self.host);
+        self.gate.apply(&mut terms);
+        TermList { terms, hosts: self.hosts(&statuses).await }
     }
 
     /// This machine as a host, with the shells it has now and the terminals that can be restored: not those of
@@ -712,6 +800,10 @@ impl Worker {
             .filter(|s| s.name == name)
             .map(|s| {
                 let mut v = json!({ "id": pty_id(s), "name": s.name, "fg": s.fg, "shell": s.shell, "prompt": s.prompt() });
+                if self.is_host(s) {
+                    v["host_agent"] = json!(true);
+                }
+                self.gate.apply_json(&mut v);
                 if let Some(ps) = &s.ps {
                     v["ps"] = json!(ps);
                 }
@@ -782,6 +874,8 @@ impl Worker {
             self.rescan.subscribe(),
             self.sweeps().then(|| self.sweeping.clone()),
             self.seen.clone(),
+            self.host.clone(),
+            self.gate.clone(),
         ));
         let mut sent: Option<TermList> = None;
         let mut tick = tokio::time::interval(self.opts.poll);
@@ -847,7 +941,7 @@ impl Worker {
         r: &Value,
         when: Option<When>,
         gone: impl Future<Output = ()>,
-    ) -> Result<(), String> {
+    ) -> Result<Status, String> {
         let id = match TermId::parse(term) {
             Ok(id) if id.backend == PTY && id.host.is_none() => id,
             _ => return Err(BAD_ID.into()),
@@ -863,7 +957,7 @@ impl Worker {
         let path = local::endpoint_path(&self.opts.pty_dir, st.pid).map_err(|_| NO_TEXT_TERMINAL)?;
         let token = local::token(&self.opts.pty_dir).map_err(|_| TERM_BUSY)?;
         match local::reply(&path, &token, r).await {
-            Ok(()) => Ok(()),
+            Ok(()) => Ok(st),
             Err(local::Probe::Refused(e)) if e == "unsupported" => Err(OLD_RUN_REPLY.into()),
             Err(local::Probe::Refused(e)) => Err(e),
             Err(local::Probe::Busy | local::Probe::Unsent) => Err(TERM_BUSY.into()),
@@ -978,8 +1072,8 @@ impl Worker {
         self.start(app, &shell, source.cwd.as_deref(), None, source.tty.as_deref()).await
     }
 
-    /// Open a terminal called `name` in `cwd`, as `restore` opens one: a tab of this machine's first terminal app,
-    /// with a hooked shell (PowerShell/pwsh on Windows, default shell on Unix). Refused when the name is taken, or
+    /// Open a terminal called `name` in `cwd`, as `open_cmd` opens one: in this machine's first terminal app, which does
+    /// not come to the front, with a hooked shell (PowerShell/pwsh on Windows, default shell on Unix). Refused when the name is taken, or
     /// when a holder that gives no status may have it; looked at with `opening` held, so that two of these never both open.
     async fn open_named(&self, name: &str, cwd: &str, gone: impl Future<Output = ()>) -> Result<String, String> {
         // A name `run` would change is no good: the terminal would not be found by it.
@@ -1006,7 +1100,8 @@ impl Worker {
         if busy {
             return Err(TERM_BUSY.into());
         }
-        let new = NewTerm { name: Some(name), ..NewTerm::default() };
+        // One that comes late is welcome: it is found by its name.
+        let new = NewTerm { name: Some(name), background: true, ..NewTerm::default() };
         let st = self.start_named(&app, &shell, Some(cwd), None, None, new).await?;
         // A `run` started by hand meanwhile can have taken the name: this one is then called `<name>-2`.
         if st.name != name {
@@ -1395,10 +1490,12 @@ impl Worker {
         let _ended = sid.map(|sid| Ended { events: &self.events, sid, term: id.to_string(), inputs: inputs.clone() });
         let (run_r, mut run_w) = stream.into_split();
         let unread = self.unread.clone();
+        // A Ghostty window ignores `ESC[8;r;ct`: its holder hands the size here, to be made through accessibility.
+        let ghostty = st.tty.clone().filter(|t| !t.is_empty() && st.term_program.as_deref() == Some("ghostty")).map(|t| (t, st.pid));
         // Either direction ending ends the view.
         tokio::select! {
             res = to_run(r, &mut run_w, &inputs, &self.events) => res,
-            res = from_run(BufReader::new(run_r), w, &unread, &key) => res,
+            res = from_run(BufReader::new(run_r), w, &unread, &key, ghostty.as_ref().map(|(t, p)| (t.as_str(), *p))) => res,
         }
     }
 }
@@ -1437,8 +1534,15 @@ where
     }
 }
 
-/// The lines `run` sends, on to the viewer; a screen means the session was looked at.
-async fn from_run<R, W>(r: R, w: &mut W, unread: &Mutex<Unread>, key: &str) -> std::io::Result<()>
+/// The lines `run` sends, on to the viewer; a screen means the session was looked at. A window size (`Out::Window`) is
+/// acted on here for a Ghostty holder (`ghostty`: its window tty and pid) and goes no further.
+async fn from_run<R, W>(
+    r: R,
+    w: &mut W,
+    unread: &Mutex<Unread>,
+    key: &str,
+    ghostty: Option<(&str, u32)>,
+) -> std::io::Result<()>
 where
     R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin,
@@ -1450,6 +1554,14 @@ where
             // `run` keeps to the limit itself.
             Got::TooLong => {}
             Got::Line(mut l) => {
+                if l.starts_with(br#"{"t":"window""#) {
+                    if let (Some((tty, pid)), Ok(proto::Out::Window { cols, rows })) =
+                        (ghostty, serde_json::from_slice::<proto::Out>(&l))
+                    {
+                        crate::pty::ghostty_size::fit(tty, pid, cols, rows);
+                    }
+                    continue;
+                }
                 if l.starts_with(br#"{"t":"screen""#) {
                     lock(unread).seen(key, unix_now());
                 }
@@ -1603,6 +1715,9 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             by: s.by().cloned(),
             st: s.st(),
             resume: s.resume(),
+            host_agent: false,
+            card: None,
+            notes: vec![],
         })
         .collect()
 }
@@ -1624,13 +1739,17 @@ async fn ask_pty(
     mut rescan: tokio::sync::watch::Receiver<u64>,
     sweeping: Option<Arc<AtomicBool>>,
     seen: Seen,
+    host: Host,
+    gate: Arc<gate::Gate>,
 ) {
     loop {
         if let Some(running) = sweeping.clone() {
             let d = dir.clone();
             tokio::task::spawn_blocking(move || sweep::sweep_once(&d, &running, sweep::close_tabs));
         }
-        let got = pty_rows(&unread, &scan_pty(&dir, &seen).await.0, unix_now());
+        let mut got = pty_rows(&unread, &scan_pty(&dir, &seen).await.0, unix_now());
+        mark_host(&mut got, &host);
+        gate.apply(&mut got);
         {
             let mut last = lock(&rows);
             if last.as_ref() != Some(&got) {
@@ -2038,6 +2157,9 @@ mod tests {
             by: None,
             st: None,
             resume: false,
+            host_agent: false,
+            card: None,
+            notes: vec![],
         };
         let hosts = vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new() }];
         let list = TermList { terms: (0..1000).map(row).collect(), hosts };

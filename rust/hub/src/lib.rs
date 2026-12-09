@@ -6,6 +6,7 @@
 mod access;
 mod ai_usage;
 mod components;
+mod trust;
 mod hosts;
 mod labels;
 mod link;
@@ -456,7 +457,18 @@ impl Hub {
             }
             Some("apps") => {
                 let id = s("id")?;
-                let (_, r, path) = self.request(&self.host(id)?, &Op::ListApps).await?;
+                let host = self.host(id)?;
+                // 「重连」: not over the link there is.
+                let fresh = v.get("fresh").and_then(Value::as_bool).unwrap_or(false);
+                if fresh {
+                    self.start_over(id).await;
+                }
+                let answer = self.request(&host, &Op::ListApps).await;
+                if fresh {
+                    // Its watches start again now, not at the next round.
+                    self.presence_now(id);
+                }
+                let (_, r, path) = answer?;
                 // Kept for the host's mark while it is offline; failing to save it never fails the list.
                 if let Some(os) = valid_os(&r["os"]) {
                     if let Err(e) = self.hosts.set_os(id, os) {
@@ -564,6 +576,7 @@ impl Hub {
             }
             Some("load") => load::command(self, v).await?,
             Some(c @ ("components" | "set_component")) => components::command(self, c, v).await?,
+            Some(c @ ("trust" | "set_trust")) => trust::command(self, c, v).await?,
             Some(c @ ("ai_usage_tasks" | "ai_usage_daily" | "ai_usage_refresh" | "ai_usage_link" | "ai_usage_clear")) => {
                 ai_usage::command(self, c, v).await?
             }
@@ -577,6 +590,7 @@ impl Hub {
             Some("peek") => peek::command(self, v).await?,
             Some("res_ls") => res::list(self, v).await?,
             Some("res_get") => res::get(self, v, stop.unwrap_or_default()).await?,
+            Some("res_open") => res::open(self, v).await?,
             Some("res_put") => res::put(self, v, stop.unwrap_or_default()).await?,
             Some("res_stop") => res::stop(self, v)?,
             Some("set_service") => services::command(self, v).await?,

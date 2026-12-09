@@ -217,25 +217,36 @@ view-only client handling when another Mac account holds the screen,
 `local/ports.json` IPC port discovery and multi-account update-owner status
 copy, session-list standby peek (including `host-linux` quiet probe L1–L4
 groundwork), and remote macOS Ghostty / Terminal consent hints share the macOS
-0.15.155 layout and rules (including Hologram/Terminal/Ink themes, unified
-`shared/projects.json` project sync, drag-to-reorder terminal apps in `term.json`,
-the Open Source Licenses page, unified two-line session cards with full-width
-titles, second-row actions, long-press task details, and monospace `>_` CLI
-marks, region-aware `rapphub.com/dl/` Whisper model downloads with mirror
-failover, OSC 7501 sub-agent status & SIGKILL waiting-state cleanup, OSC 7577
-program-reported terminal resume commands (`programResume` in `term.json`),
-OpenCode AI tool status/restore/command-strip support (including >120-column
-windows), clickable terminal files and URLs via `xdg-open`, `rapp ctx` project
-context discovery with center support, `rapp term ls/open/send/read/wait/end`
-terminal automation with key-mode `--answer` confirmation replies, and
-`rapp res add/ls/get/put` session resource sharing, alongside hardened
-multi-user & TCP relay support in `rapp-relay`, with 99 default relayed streams
-per device and reliable TCP close-line delivery).
+0.15.161 layout and rules (including Hologram/Terminal/Ink themes, unified
+`shared/projects.json` project sync, drag-to-reorder terminal apps in `term.json`
+from both overview and Local settings, overview per-device `重连` reconnect,
+fresh UDP ports on relay reconnect, the Open Source Licenses page, unified
+two-line session cards with full-width titles, second-row actions, long-press
+task details, and monospace `>_` CLI marks, timezone/region-aware
+`rapphub.com/dl/` Whisper model downloads with mirror failover, OSC 7501
+sub-agent status & SIGKILL waiting-state cleanup, OSC 7577 program-reported
+terminal resume commands (`programResume` in `term.json`), OpenCode AI tool
+status/restore/command-strip/button support (including >120-column windows and
+scope-previewed Always Allow), clickable terminal files and URLs via `xdg-open`
+with linked document assets, remote Mac default-app open for large files,
+customizable ask-before-download threshold, the `资源` fetched-files list,
+and document card/outline companions (`rapp res card`/`toc`, stored in
+`files/cards/` and shown/generated from the viewer),
+terminal composer image/file attachments (up to 256 MB via `rapp-conn`),
+`rapp auth` revocable key-vault passes (`local/auth/`, with IPv6 exposure check
+and open-port/broken-pack diagnostics), `rapp ctx` project
+context discovery with center and vault status, `rapp term` local and
+cross-device (`--on <device>`, `term_cmd` capability) terminal automation
+with key-mode `--answer` confirmation replies and parent/child terminal tree
+grouping, and `rapp res add/card/toc/ls/get/put`
+session resource sharing, alongside hardened multi-user & TCP relay support in
+`rapp-relay`, with 99 default relayed streams per device and reliable TCP
+close-line delivery).
 
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.155); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.164); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity
@@ -271,7 +282,8 @@ Run `rapp share`, `rapp unshare`, `rapp hosts`, `rapp connect`, `rapp pipe`, `ra
 `--json`), `rapp components` (`on` / `off` / `set` / `--json`), `rapp tokens`
 (`tasks` / `daily` / `pick` / `--refresh` / `--json`), `rapp statusline`
 (`--agy`), `rapp emit` (`done` / `ask` / `info` / `clear`, with `--key` / `--json` / `--strict`),
-`rapp res` (`add` / `ls` / `get` / `put`, with `--json`), `rapp ctx` (`ls` / `here` / `init`),
+`rapp res` (`add` / `card` / `toc` / `ls` / `get` / `put`, with `--json`), `rapp ctx` (`ls` / `here` / `init`),
+`rapp auth` (`give` / `take` / `ls` / `run`),
 or `rapp update` (`status` / `check` / `rollback`, with `--json`) for CLI access; on Linux
 online self-replacement is disabled (`not_launchd`, exit 7) and directs to the
 release packages, while `rapp update status` reports the installed version.

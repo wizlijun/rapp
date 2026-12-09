@@ -238,11 +238,11 @@ void main() {
     await tester.pumpWidget(host(Builder(builder: (c) => TextButton(onPressed: () => showPhoneSheet(c, nav), child: const Text('go')))));
     await tester.tap(find.text('go'));
     await tester.pumpAndSettle();
-    final ys = [for (final w in ['助理', '设备', '设置']) tester.getTopLeft(find.text(w)).dy];
-    expect(ys[0] < ys[1] && ys[1] < ys[2], isTrue);
+    final ys = [for (final w in ['助理', '资源', '设备', '设置']) tester.getTopLeft(find.text(w)).dy];
+    expect(ys, [...ys]..sort());
     final row = find.ancestor(of: find.text('助理'), matching: find.byType(InkWell)).first;
     expect(tester.getSize(row).height, greaterThanOrEqualTo(56));
-    final r2 = find.ancestor(of: find.text('设备'), matching: find.byType(InkWell)).first;
+    final r2 = find.ancestor(of: find.text('资源'), matching: find.byType(InkWell)).first;
     expect(tester.getTopLeft(r2).dy - tester.getBottomLeft(row).dy, 12);
     await tester.tap(find.text('助理'));
     await tester.pumpAndSettle();

@@ -3,7 +3,8 @@
 
 use rapp_term::id::session_name;
 use rapp_term::pty::fg::prog_name;
-use rapp_term::pty::{launch, sysdialog};
+use rapp_term::pty::{input_box, launch, sysdialog};
+use rapp_term::serve::commands::code;
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -20,8 +21,8 @@ pub const SAME_NAME: &str = "有不止一个终端叫这个名字";
 pub const LINE_NOT_EMPTY: &str = "命令行里有没执行的字，或者看不出是不是空的，没有启动 Host";
 pub const OLD_TERMINAL: &str = "这个终端是旧版本开的，关掉它就会重新开一个";
 pub const STARTS_FAILED: &str = "启动命令连续 3 次没能跑起来，10 分钟后再试";
-pub const NO_STATUS: &str = "看不到 Host 的状态，没有送巡检";
-pub const UNSENT_INPUT: &str = "Host 的输入框里有没发出去的字，巡检先停了";
+pub const NO_STATUS: &str = "看不到 Host 的状态，没有定时送话";
+pub const UNSENT_INPUT: &str = "Host 的输入框里有没发出去的字，定时送话先停了";
 pub const TERM_OFF: &str = "文字终端没有打开";
 
 /// The component's settings. No `Debug`: the directory and the start command must not reach a log.
@@ -32,11 +33,44 @@ pub struct HostCfg {
     pub start: Vec<String>,
     /// The terminal's name.
     pub name: String,
-    /// Seconds between two patrols; 0: none.
-    pub patrol: u64,
-    /// Seconds at a question before the reminder; 0: none.
-    pub blocked: u64,
+    /// What the Host is told, and how often; none: nothing.
+    pub say: Option<Say>,
 }
+
+/// A line the Host is sent now and again (`say` of the settings); the user writes it.
+pub struct Say {
+    /// Seconds between two.
+    pub every: u64,
+    /// Sent with Return.
+    pub text: String,
+}
+
+impl Say {
+    /// Reads `say`; null is none. The error repeats nothing from `v`.
+    fn parse(v: &Value, minute: u64) -> Result<Option<Say>, String> {
+        if v.is_null() {
+            return Ok(None);
+        }
+        let o = v.as_object().ok_or("say must be an object with every_minutes and text")?;
+        if o.keys().any(|k| !["every_minutes", "text"].contains(&k.as_str())) {
+            return Err("say has an unknown field: it takes every_minutes and text".into());
+        }
+        let every = o.get("every_minutes").and_then(Value::as_u64).filter(|n| *n >= 1);
+        let every = every.ok_or("say.every_minutes must be a whole number, 1 or more")?;
+        let text = o.get("text").and_then(Value::as_str).ok_or("say.text must be text")?;
+        if text.is_empty() || text.len() > SAY_MAX || text.chars().any(char::is_control) {
+            return Err(format!("say.text must be 1 to {SAY_MAX} bytes, without control characters"));
+        }
+        Ok(Some(Say { every: every.saturating_mul(minute), text: text.into() }))
+    }
+}
+
+/// The longest `say.text`, in bytes: what rapp-term takes in one reply.
+pub const SAY_MAX: usize = rapp_term::pty::reply::MAX_TEXT;
+
+/// Settings of version 1, refused in new ones.
+const GONE_PATROL: &str = r#"patrol_minutes is gone: write say instead, as "say": {"every_minutes": 15, "text": "..."}"#;
+const GONE_BLOCKED: &str = "blocked_minutes is gone: the reminder at a question was removed; a question shows under 需要你 as any terminal's does";
 
 /// The longest start line, in bytes: rapp-term takes a request of one short line.
 const LINE_MAX: usize = 2000;
@@ -50,13 +84,11 @@ impl HostCfg {
             dir: default_dir.to_path_buf(),
             start: vec!["claude".into()],
             name: "host".into(),
-            patrol: minute.saturating_mul(15),
-            blocked: minute.saturating_mul(2),
+            say: None,
         };
         let none = serde_json::Map::new();
         let fields = if v.is_null() { &none } else { v.as_object().ok_or("settings must be an object")? };
         for (k, v) in fields {
-            let minutes = || v.as_u64().map(|n| n.saturating_mul(minute));
             match k.as_str() {
                 "dir" => c.dir = v.as_str().ok_or("dir must be text")?.into(),
                 "start" => {
@@ -64,8 +96,9 @@ impl HostCfg {
                     c.start = words.ok_or("start must be a list of texts")?;
                 }
                 "name" => c.name = v.as_str().ok_or("name must be text")?.into(),
-                "patrol_minutes" => c.patrol = minutes().ok_or("patrol_minutes must be a whole number, 0 or more")?,
-                "blocked_minutes" => c.blocked = minutes().ok_or("blocked_minutes must be a whole number, 0 or more")?,
+                "say" => c.say = Say::parse(v, minute)?,
+                "patrol_minutes" => return Err(GONE_PATROL.into()),
+                "blocked_minutes" => return Err(GONE_BLOCKED.into()),
                 _ => return Err("unknown setting".into()),
             }
         }
@@ -119,6 +152,24 @@ pub struct TermRow {
     pub ps: Option<PsRow>,
     /// When something was last typed into it, by anybody (what the component sends counts too); none when nothing was.
     pub input: Option<u64>,
+    /// Whether rapp-term shows it as the Host Agent terminal.
+    #[serde(default)]
+    pub host_agent: bool,
+}
+
+/// The terminal to show as the Host Agent terminal, after a look at `terms` (those of the name): the one of the name,
+/// when there is one and only one. `last` is what was sent last, none before the first. None, when nothing is to
+/// change: it was sent and the row shows it (rapp-term forgets it when it starts again), or a holder that did not
+/// answer (`busy`) may be the Host's.
+pub fn mark(cfg: &HostCfg, terms: &[TermRow], busy: bool, last: Option<&Option<String>>) -> Option<Option<String>> {
+    let rows = named(cfg, terms);
+    let want = match rows[..] {
+        [row] => Some(row.id.clone()),
+        [] if busy => return None,
+        _ => None,
+    };
+    let shown = rows.iter().all(|r| r.host_agent == (want.as_ref() == Some(&r.id)));
+    (last != Some(&want) || !shown).then_some(want)
 }
 
 /// What the program says about itself.
@@ -138,10 +189,10 @@ pub enum Action {
     Open,
     /// Send the start command, if the prompt is still empty.
     Type { term: String },
-    /// Send the patrol, if the status is still `seq`.
+    /// Send the line of `say`, if the status is still `seq`.
     Push { term: String, seq: u64 },
-    /// Tell the user about the question that began at `since`.
-    Remind { term: String, since: u64 },
+    /// Tell the user that what seems to be in the input box holds the lines up.
+    Remind { term: String },
     /// Take the reminder back.
     Clear,
     /// Show why the Host is not (fully) looked after; with none of these, all is well.
@@ -218,7 +269,7 @@ const TERM_BUSY: &str = "text terminal busy";
 /// Not opened: the name is taken.
 const NAME_TAKEN: &str = "name taken";
 /// Not sent: somebody typed since the status began.
-const TYPED: &str = "typed";
+pub const TYPED: &str = "typed";
 /// The others that surely sent nothing: another status by now, no empty prompt any more, the terminal gone (two
 /// ways), an old holder.
 const NOT_SENT: [&str; 5] = [
@@ -247,12 +298,6 @@ fn front(cfg: &HostCfg, row: &TermRow) -> Front {
         (Some(_), _) | (None, Some(false)) => Front::Other,
         (None, _) => Front::Unknown,
     }
-}
-
-/// When the question `row` is at began. A status left behind by a program that is gone is none.
-fn question(cfg: &HostCfg, row: &TermRow) -> Option<u64> {
-    let ps = row.ps.as_ref().filter(|ps| ps.state == "blocked")?;
-    (front(cfg, row) != Front::Shell).then_some(ps.since)
 }
 
 /// The terminals called exactly as the settings say (not `<name>-2`).
@@ -317,12 +362,10 @@ pub struct Mem {
     /// The last input as the terminal gives it, and the same on this clock when it was not the component's.
     input: Option<u64>,
     others: Option<u64>,
-    /// The question the Host is at: its `since`, and the same on this clock.
-    question: Option<(u64, u64)>,
-    /// The same of its work.
+    /// When the Host's work began: its `since`, and the same on this clock.
     working: Option<(u64, u64)>,
-    /// The `since` of the question there is a reminder of.
-    reminded: Option<u64>,
+    /// Whether there is a reminder.
+    reminded: bool,
     /// An earlier run of the component may have left a reminder.
     may_stand: bool,
     /// When the last `clear` was sent, as far as is known: an earlier run may have sent one just before the first look.
@@ -357,9 +400,8 @@ impl Mem {
             sent: None,
             input: None,
             others: None,
-            question: None,
             working: None,
-            reminded: None,
+            reminded: false,
             may_stand: true,
             cleared: None,
         }
@@ -442,7 +484,6 @@ impl Mem {
             let since = since.filter(|_| front == Front::Host)?;
             Some(was.filter(|w| w.0 == since).unwrap_or((since, since.min(now))))
         };
-        self.question = here(question(cfg, row), self.question);
         let working = row.ps.as_ref().filter(|ps| ps.state == WORKING).map(|ps| ps.since);
         self.working = here(working, self.working);
     }
@@ -455,7 +496,7 @@ impl Mem {
     /// The terminal seen so far is gone, and what ran in it.
     fn left(&mut self, now: u64) {
         self.start_ended(now);
-        (self.run, self.line, self.question, self.working) = (None, None, None, None);
+        (self.run, self.line, self.working) = (None, None, None);
         (self.seq, self.unsent, self.pushed_seq) = (None, None, None);
         (self.input, self.others) = (None, None);
     }
@@ -487,7 +528,6 @@ impl Mem {
             self.unclear.as_mut(),
             self.others.as_mut(),
             self.cleared.as_mut(),
-            self.question.as_mut().map(|q| &mut q.1),
             self.working.as_mut().map(|w| &mut w.1),
         ];
         for t in times.into_iter().flatten() {
@@ -536,7 +576,7 @@ impl Mem {
         }
     }
 
-    /// The patrol for the status seen last was sent, or not: the error is rapp-term's. With one that is not a sure
+    /// The line for the status seen last was sent, or not: the error is rapp-term's. With one that is not a sure
     /// refusal it may have been, and counts as sent: else a slow machine gets one more at every look. `asked`: as for
     /// `typed`.
     pub fn pushed(&mut self, r: Result<(), String>, asked: u64, now: u64) {
@@ -553,19 +593,24 @@ impl Mem {
         }
     }
 
-    /// The reminder of the question that began at `since` was sent.
-    pub fn reminded(&mut self, since: u64) {
-        (self.reminded, self.may_stand) = (Some(since), false);
+    /// The reminder was sent.
+    pub fn reminded(&mut self) {
+        (self.reminded, self.may_stand) = (true, false);
+    }
+
+    /// Whether the Host has had no patrol for long, for what was typed.
+    fn held_up(&self, now: u64) -> bool {
+        self.run.is_some() && past(self.unsent, self.waits.unsent, now)
     }
 
     /// The reminder was taken back.
     pub fn cleared(&mut self, now: u64) {
-        (self.reminded, self.may_stand, self.cleared) = (None, false, Some(now));
+        (self.reminded, self.may_stand, self.cleared) = (false, false, Some(now));
     }
 
     /// Whether a reminder was sent and not taken back: a component that stops does that first.
     pub fn reminder_stands(&self) -> bool {
-        self.reminded.is_some()
+        self.reminded
     }
 }
 
@@ -582,6 +627,23 @@ fn within(t: Option<u64>, wait: u64, now: u64) -> bool {
 /// Whether macOS is asking for the user's consent or, when the terminal app gave no answer, most likely is.
 fn is_asking(e: &str) -> bool {
     [launch::ASKING, launch::GHOSTTY_ASKING, launch::NO_ANSWER, launch::GHOSTTY_NO_ANSWER].contains(&e)
+}
+
+/// The status `page` (rapp-term's answer to `read`) was read at, if it shows an input box with nothing in it: what was
+/// typed at that status is gone, and a patrol sent to it goes alone.
+pub fn empty_box(page: &Value) -> Option<u64> {
+    let at = |k: &str| page[k].as_u64().and_then(|n| u16::try_from(n).ok());
+    input_box::is_empty(page["text"].as_str()?, at("cx")?, at("cy")?).then(|| page["st"]["seq"].as_u64())?
+}
+
+/// What `Mem::pushed` is told for the error `e` of a patrol sent as a `say`.
+pub fn say_error(e: String) -> String {
+    match e.as_str() {
+        code::ASKING | code::GONE | code::NOT_FOUND => code::CHANGED.into(),
+        // It was not sent, and what was typed is all that is known.
+        code::BUSY | code::OLD_WINDOW => TYPED.into(),
+        _ => e,
+    }
 }
 
 /// Whether rapp-term's error `e` says that the reply was surely not sent.
@@ -603,8 +665,9 @@ pub fn next(cfg: &HostCfg, terms: &[TermRow], mem: &Mem, now: u64) -> Vec<Action
     let rows = named(cfg, terms);
     let mut out = Vec::new();
     let over = match mem.reminded {
-        Some(since) => !rows.iter().any(|r| question(cfg, r) == Some(since)),
-        None => mem.may_stand && cfg.blocked > 0 && !rows.iter().any(|r| question(cfg, r).is_some()),
+        true => !mem.held_up(now),
+        // Only one with lines to send can have left one.
+        false => mem.may_stand && cfg.say.is_some(),
     };
     if over && !(rows.is_empty() && mem.busy) {
         out.push(Action::Clear);
@@ -616,10 +679,10 @@ pub fn next(cfg: &HostCfg, terms: &[TermRow], mem: &Mem, now: u64) -> Vec<Action
             ((!mem.busy && mem.dir_ok && !wait).then_some(Action::Open), unclear.or(mem.open_why.as_deref()))
         }
         [row] => {
-            if let Some((since, at)) = mem.question.filter(|_| !over && past(mem.cleared, AFTER_CLEAR, now)) {
-                if cfg.blocked > 0 && mem.reminded != Some(since) && past(Some(at), cfg.blocked, now) {
-                    out.push(Action::Remind { term: row.id.clone(), since });
-                }
+            // Not while somebody is at it.
+            let remind = mem.held_up(now) && !within(mem.others, mem.waits.others, now);
+            if remind && !over && !mem.reminded && past(mem.cleared, AFTER_CLEAR, now) {
+                out.push(Action::Remind { term: row.id.clone() });
             }
             match front(cfg, row) {
                 Front::Host => at_host(cfg, row, mem, now),
@@ -641,19 +704,19 @@ fn settling(mem: &Mem, now: u64) -> bool {
 }
 
 fn at_host(cfg: &HostCfg, row: &TermRow, mem: &Mem, now: u64) -> (Option<Action>, Option<&'static str>) {
-    let Some(run) = mem.run.as_ref().filter(|_| cfg.patrol > 0) else { return (None, None) };
+    let (Some(run), Some(every)) = (mem.run.as_ref(), cfg.say.as_ref().map(|s| s.every)) else { return (None, None) };
     let due = match run.pushed {
-        Some(t) => past(Some(t), cfg.patrol, now),
-        None => past(Some(run.began), if run.in_sight { mem.waits.first_push } else { cfg.patrol }, now),
+        Some(t) => past(Some(t), every, now),
+        None => past(Some(run.began), if run.in_sight { mem.waits.first_push } else { every }, now),
     };
     let due = due && !within(mem.others, mem.waits.others, now);
     // At work, a question may be up that the status does not tell yet: it waits for the end of that. Not for ever, the
     // status may be stuck.
-    let due = due && !within(mem.working.map(|w| w.1), cfg.patrol, now);
+    let due = due && !within(mem.working.map(|w| w.1), every, now);
     // Without a status there is no telling a question from an input box.
     let ps = row.ps.as_ref().filter(|ps| due && ps.state != "blocked");
     let push = ps.map(|ps| Action::Push { term: row.id.clone(), seq: ps.seq });
-    let why = if past(mem.unsent, mem.waits.unsent, now) {
+    let why = if mem.held_up(now) {
         Some(UNSENT_INPUT)
     } else {
         past(run.no_status, mem.waits.no_status, now).then_some(NO_STATUS)
@@ -687,7 +750,14 @@ mod tests {
         HostCfg::parse(&v, Path::new(DIR), MIN)
     }
 
-    fn cfg_of(v: Value) -> HostCfg {
+    /// Settings `v`, with a line every 15 minutes unless they say otherwise (`"say": null`: none).
+    fn cfg_of(mut v: Value) -> HostCfg {
+        if v.is_null() {
+            v = json!({});
+        }
+        if v.get("say").is_none() {
+            v["say"] = json!({"every_minutes": 15, "text": "x"});
+        }
         parse(v).unwrap_or_else(|e| panic!("{e}"))
     }
 
@@ -733,8 +803,8 @@ mod tests {
         Action::Push { term: "term:pty:1".into(), seq }
     }
 
-    fn remind(since: u64) -> Action {
-        Action::Remind { term: "term:pty:1".into(), since }
+    fn remind_unsent() -> Action {
+        Action::Remind { term: "term:pty:1".into() }
     }
 
     fn degraded(why: &str) -> Action {
@@ -793,12 +863,11 @@ mod tests {
             ("an empty prompt: start it", json!({}), vec![prompt()], vec![prompt()], 0, vec![type_it()]),
             ("patrol due", json!({}), vec![host("idle", 3, T0)], vec![host("idle", 4, T0)], 15 * MIN, vec![push(4)]),
             ("patrol not due", json!({}), vec![host("idle", 3, T0)], vec![host("idle", 4, T0)], 15 * MIN - 1, vec![]),
-            ("patrol is off", json!({"patrol_minutes": 0}), vec![host("idle", 3, T0)], vec![host("idle", 3, T0)], 90_000, vec![]),
-            ("blocked for 2 minutes", json!({}), vec![], vec![host("blocked", 3, T0)], 120, vec![remind(T0)]),
-            ("blocked for less", json!({}), vec![], vec![host("blocked", 3, T0)], 119, vec![]),
-            ("blocked, no reminders", json!({"blocked_minutes": 0}), vec![], vec![host("blocked", 3, T0)], 9000, vec![]),
-            // 1. Never answers for the user: a patrol long due is not sent to a question.
-            ("blocked, patrol due", json!({"blocked_minutes": 0}), vec![host("idle", 3, T0)], vec![host("blocked", 4, T0)], 9000, vec![]),
+            ("patrol is off", json!({"say": null}), vec![host("idle", 3, T0)], vec![host("idle", 3, T0)], 90_000, vec![]),
+            // A question is for 需要你, as any terminal's: the component says nothing of it.
+            ("blocked for long", json!({}), vec![], vec![host("blocked", 3, T0)], 9000, vec![]),
+            // 1. Never answers for the user: a line long due is not sent to a question.
+            ("blocked, line due", json!({}), vec![host("idle", 3, T0)], vec![host("blocked", 4, T0)], 9000, vec![]),
             ("no status, patrol due", json!({}), vec![host("idle", 3, T0)], vec![host_without_status()], 900, vec![]),
             // 2. Another program has the name.
             ("another program", json!({}), vec![], vec![vim()], 900, vec![degraded(OTHER_PROGRAM)]),
@@ -822,7 +891,7 @@ mod tests {
             ("a path as start", json!({"start": ["/opt/bin/claude", "-c"]}), vec![host("idle", 3, T0)], vec![host("idle", 3, T0)], 900, vec![push(3)]),
             ("the Host with no status, 2 minutes", json!({}), vec![host_without_status()], vec![host_without_status()], 120, vec![degraded(NO_STATUS)]),
             ("the Host with no status, less", json!({}), vec![host_without_status()], vec![host_without_status()], 119, vec![]),
-            ("no status, no patrol", json!({"patrol_minutes": 0}), vec![host_without_status()], vec![host_without_status()], 900, vec![]),
+            ("no status, no patrol", json!({"say": null}), vec![host_without_status()], vec![host_without_status()], 900, vec![]),
         ];
         for (what, v, first, then, t, want) in cases {
             let mut s = Sim::new(cfg_of(v));
@@ -899,7 +968,7 @@ mod tests {
     #[test]
     fn a_look_that_stays_unclear_is_said_after_2_minutes() {
         let why = [degraded("有终端没有应答，看不清 Host 在不在，先不开新的")];
-        let mut s = Sim::new(cfg_of(json!({"patrol_minutes": 0})));
+        let mut s = Sim::new(cfg_of(json!({"say": null})));
         s.busy = true;
         assert_eq!(s.at(10, &[]), []);
         assert_eq!(s.at(129, &[]), []);
@@ -1100,14 +1169,87 @@ mod tests {
             assert_eq!(s.at(t, &idle(3)), [push(3)], "at {t}");
             s.mem.pushed(Err("typed".into()), T0 + t, T0 + t);
         }
-        let why = degraded("Host 的输入框里有没发出去的字，巡检先停了");
-        assert_eq!(s.at(1500, &idle(3)), [push(3), why]);
+        let why = degraded("Host 的输入框里有没发出去的字，定时送话先停了");
+        assert_eq!(s.at(1500, &idle(3)), [remind_unsent(), push(3), why.clone()]);
+        // It could not be sent: tried again. Then once.
+        assert_eq!(s.at(1510, &idle(3)), [remind_unsent(), push(3), why.clone()]);
+        s.mem.reminded();
+        assert_eq!(s.at(1520, &idle(3)), [push(3), why]);
         // Sent, so the status moved on: what was typed is gone.
-        assert_eq!(s.at(1530, &idle(4)), [push(4)]);
+        assert_eq!(s.at(1530, &idle(4)), [Action::Clear, push(4)]);
+        s.mem.cleared(T0 + 1530);
         s.mem.pushed(Err("typed".into()), T0 + 1530, T0 + 1530);
         assert_eq!(s.at(1560, &idle(4)), [push(4)]);
         s.mem.pushed(Ok(()), T0 + 1560, T0 + 1560);
         assert_eq!(s.at(2200, &idle(4)), []);
+    }
+
+    /// One that is held up since 900, and whose reminder was sent at 1500.
+    fn held_up() -> Sim {
+        let mut s = Sim::new(cfg());
+        s.at(0, &[host("idle", 3, T0)]);
+        s.mem.pushed(Err("typed".into()), T0 + 900, T0 + 900);
+        assert_eq!(s.at(1500, &[host("idle", 3, T0)]), [remind_unsent(), push(3), degraded(UNSENT_INPUT)]);
+        s.mem.reminded();
+        s
+    }
+
+    #[test]
+    fn the_reminder_of_unsent_input_goes_with_its_reason() {
+        // The box was emptied, and the patrol sent at the same status.
+        let mut s = held_up();
+        s.mem.pushed(Ok(()), T0 + 1530, T0 + 1530);
+        assert_eq!(s.at(1560, &[host("idle", 3, T0)]), [Action::Clear]);
+        // The Host ended, or its terminal.
+        assert_eq!(held_up().at(1530, &[prompt()])[0], Action::Clear);
+        assert_eq!(held_up().at(1530, &[])[0], Action::Clear);
+        let mut s = held_up();
+        s.busy = true;
+        assert!(!s.at(1530, &[]).contains(&Action::Clear), "not seen, but it may be there");
+        // It asks something: the reminder goes, and none comes of the question.
+        let mut s = held_up();
+        let q = [host("blocked", 4, T0 + 1510)];
+        assert_eq!(s.at(1640, &q), [Action::Clear]);
+        s.mem.cleared(T0 + 1640);
+        assert_eq!(s.at(9000, &q), []);
+    }
+
+    #[test]
+    fn nobody_is_reminded_while_typing() {
+        let mut s = Sim::new(cfg());
+        let typed = |t: u64| [TermRow { input: Some(T0 + t), ..host("idle", 3, T0) }];
+        s.at(0, &typed(0));
+        s.mem.pushed(Err("typed".into()), T0 + 900, T0 + 900);
+        assert_eq!(s.at(1500, &typed(1490)), [degraded(UNSENT_INPUT)]);
+        assert_eq!(s.at(1790, &typed(1490)), [remind_unsent(), push(3), degraded(UNSENT_INPUT)]);
+    }
+
+    #[test]
+    fn a_page_with_an_empty_box_tells_its_status() {
+        let page = |row: &str, cx: u16| json!({"text": format!("───\n{row}\n───"), "cx": cx, "cy": 1, "st": {"state": "idle", "seq": 7}});
+        assert_eq!(empty_box(&page("❯", 2)), Some(7));
+        assert_eq!(empty_box(&page("❯ x", 3)), None);
+        let mut p = page("❯", 2);
+        p["st"] = Value::Null;
+        assert_eq!(empty_box(&p), None);
+        assert_eq!(empty_box(&json!({})), None);
+    }
+
+    #[test]
+    fn a_patrol_sent_as_a_say_is_surely_refused_or_not() {
+        for (e, want) in [
+            ("asking", "changed"),
+            ("changed", "changed"),
+            ("gone", "changed"),
+            ("not found", "changed"),
+            ("busy", "typed"),
+            ("old window", "typed"),
+            ("unsure", "unsure"),
+            ("the terminal worker did not answer", "the terminal worker did not answer"),
+        ] {
+            assert_eq!(say_error(e.into()), want);
+            assert_eq!(refused(want), !["unsure", "the terminal worker did not answer"].contains(&want), "{e}");
+        }
     }
 
     #[test]
@@ -1150,7 +1292,7 @@ mod tests {
             // At another status it was somebody else.
             assert_eq!(s.at(9030, &[host("idle", 4, T0)]), [push(4)]);
             s.mem.pushed(Err("typed".into()), T0 + 9030, T0 + 9030);
-            assert_eq!(s.at(9630, &[host("idle", 4, T0)]), [push(4), degraded(UNSENT_INPUT)]);
+            assert_eq!(s.at(9630, &[host("idle", 4, T0)]), [remind_unsent(), push(4), degraded(UNSENT_INPUT)]);
         }
     }
 
@@ -1181,7 +1323,7 @@ mod tests {
         let typed = |seq, t: u64| [TermRow { input: Some(T0 + t), ..host("idle", seq, T0) }];
         // How long before the answer it was noted, and asked for.
         for (off, took) in [(0, 0), (0, 1), (1, 1), (4, 4), (2, 9), (9, 9)] {
-            let mut s = Sim::new(cfg_of(json!({"patrol_minutes": 1})));
+            let mut s = Sim::new(cfg_of(json!({"say": {"every_minutes": 1, "text": "x"}})));
             s.at(0, &[prompt()]);
             s.mem.typed(Ok(()), T0 + 10 - took, T0 + 10);
             assert_eq!(s.at(30, &typed(3, 10 - off)), [push(3)], "{off}");
@@ -1196,14 +1338,14 @@ mod tests {
         }
         // Somebody's right after, or right before: not the component's, however short the wait for its answer was.
         for (t, own) in [(37, false), (39, true), (41, true), (42, false)] {
-            let mut s = Sim::new(cfg_of(json!({"patrol_minutes": 1})));
+            let mut s = Sim::new(cfg_of(json!({"say": {"every_minutes": 1, "text": "x"}})));
             s.at(0, &[prompt()]);
             s.at(10, &typed(3, 0));
             s.mem.pushed(Ok(()), T0 + 40, T0 + 40);
             assert_eq!(s.at(100, &typed(4, t)), if own { vec![push(4)] } else { vec![] }, "{t}");
         }
         // It is the component's also once the Host it went to has ended.
-        let mut s = Sim::new(cfg_of(json!({"patrol_minutes": 1})));
+        let mut s = Sim::new(cfg_of(json!({"say": {"every_minutes": 1, "text": "x"}})));
         s.at(0, &typed(3, 0));
         s.mem.pushed(Ok(()), T0 + 60, T0 + 60);
         s.at(90, &[TermRow { input: Some(T0 + 60), ..half_typed() }]);
@@ -1228,7 +1370,7 @@ mod tests {
             (4, 100, 339, false),
             (4, 100, 340, true),
         ] {
-            let mut s = Sim::new(cfg_of(json!({"patrol_minutes": patrol})));
+            let mut s = Sim::new(cfg_of(json!({"say": {"every_minutes": patrol, "text": "x"}})));
             s.at(0, &[host("idle", 3, T0)]);
             let want = if goes { vec![push(4)] } else { vec![] };
             assert_eq!(s.at(t, &[host("working", 4, T0 + since)]), want, "{patrol} {since} {t}");
@@ -1236,7 +1378,7 @@ mod tests {
             assert_eq!(s.at(t, &[host("idle", 5, T0 + t)]), [push(5)], "{patrol} {since} {t}");
         }
         // A status that stays at that gets one an interval.
-        let mut s = Sim::new(cfg_of(json!({"patrol_minutes": 1})));
+        let mut s = Sim::new(cfg_of(json!({"say": {"every_minutes": 1, "text": "x"}})));
         let stuck = [host("working", 4, T0)];
         s.at(0, &stuck);
         for t in [60, 120, 180] {
@@ -1245,7 +1387,7 @@ mod tests {
             s.mem.pushed(Ok(()), T0 + t, T0 + t);
         }
         // Work that began in what is now the future.
-        let mut s = Sim::new(cfg_of(json!({"patrol_minutes": 1})));
+        let mut s = Sim::new(cfg_of(json!({"say": {"every_minutes": 1, "text": "x"}})));
         s.at(0, &stuck);
         for (t, want) in [(T0 - 5000, vec![]), (T0 - 4941, vec![]), (T0 - 4940, vec![push(4)])] {
             s.mem.see(&s.cfg, &stuck, false, true, t);
@@ -1254,81 +1396,16 @@ mod tests {
     }
 
     #[test]
-    fn one_reminder_for_one_question() {
-        let mut s = Sim::new(cfg());
-        let q = |since| [host("blocked", 3, T0 + since)];
-        assert_eq!(s.at(130, &q(10)), [remind(T0 + 10)]);
-        // It could not be sent: tried again.
-        assert_eq!(s.at(160, &q(10)), [remind(T0 + 10)]);
-        assert!(!s.mem.reminder_stands());
-        s.mem.reminded(T0 + 10);
-        assert!(s.mem.reminder_stands());
-        assert_eq!(s.at(190, &q(10)), []);
-        assert_eq!(s.at(9000, &q(10)), []);
-        // Another question: the old reminder goes, the new one has its own 2 minutes.
-        assert_eq!(s.at(9030, &q(9020)), [Action::Clear]);
-        s.mem.cleared(T0 + 9030);
-        assert_eq!(s.at(9139, &q(9020)), []);
-        assert_eq!(s.at(9140, &q(9020)), [remind(T0 + 9020)]);
-        s.mem.reminded(T0 + 9020);
-        // Asleep meanwhile: the next question is already old.
-        assert_eq!(s.at(20_000, &q(9500)), [Action::Clear]);
-        // It could not be sent: still before the new reminder.
-        assert_eq!(s.at(20_030, &q(9500)), [Action::Clear]);
-        s.mem.cleared(T0 + 20_030);
-        assert_eq!(s.at(20_030, &q(9500)), []);
-        assert_eq!(s.at(20_031, &q(9500)), []);
-        assert_eq!(s.at(20_032, &q(9500)), [remind(T0 + 9500)]);
-    }
-
-    #[test]
-    fn a_new_component_does_not_remind_at_its_first_look() {
-        // The one before it took its reminder back just now.
-        let q = [host("blocked", 3, T0 - 500)];
-        let mut s = Sim::started(cfg());
-        // However long that look took.
-        assert_eq!(s.at(40, &q), []);
-        assert_eq!(s.at(41, &q), []);
-        assert_eq!(s.at(42, &q), [remind(T0 - 500)]);
-
-        let mut s = Sim::started(cfg());
-        s.at(40, &q);
-        // The clock was set back.
-        s.mem.see(&s.cfg, &q, false, true, T0 - 100);
-        assert_eq!(next(&s.cfg, &q, &s.mem, T0 - 100), []);
-        s.mem.see(&s.cfg, &q, false, true, T0 - 98);
-        assert_eq!(next(&s.cfg, &q, &s.mem, T0 - 98), [remind(T0 - 500)]);
-    }
-
-    #[test]
-    fn a_reminder_is_cleared_when_its_question_ends() {
-        let asked = |terms: &[TermRow], busy: bool| {
-            let mut s = Sim::new(cfg());
-            s.at(0, &[host("blocked", 3, T0)]);
-            s.mem.reminded(T0);
-            s.busy = busy;
-            s.at(150, terms).contains(&Action::Clear)
-        };
-        assert!(asked(&[host("working", 4, T0 + 140)], false));
-        assert!(asked(&[host_without_status()], false));
-        assert!(asked(&[], false), "the terminal is gone");
-        assert!(!asked(&[], true), "not seen, but it may be there");
-        // The Host was ended, and its last status is still there.
-        assert!(asked(&[TermRow { fg: Some("zsh".into()), shell: Some(true), ..host("blocked", 3, T0) }], false));
-        assert!(!asked(&[host("blocked", 3, T0), TermRow { id: "term:pty:2".into(), ..prompt() }], false));
-    }
-
-    #[test]
     fn a_new_component_clears_once_what_an_earlier_one_may_have_left() {
         let mut s = Sim::started(cfg());
-        assert_eq!(s.at(0, &[host("blocked", 3, T0)]), []);
-        assert_eq!(s.at(30, &[host("idle", 4, T0 + 10)]), [Action::Clear]);
-        s.mem.cleared(T0 + 30);
-        assert_eq!(s.at(60, &[host("idle", 4, T0 + 10)]), []);
+        assert_eq!(s.at(0, &[host("blocked", 3, T0)]), [Action::Clear]);
+        s.mem.cleared(T0);
+        assert_eq!(s.at(30, &[host("idle", 4, T0 + 10)]), []);
 
         let mut s = Sim::started(cfg());
         assert_eq!(s.at(0, &[]), [Action::Clear, Action::Open]);
-        let mut s = Sim::started(cfg_of(json!({"blocked_minutes": 0})));
+        // Without lines to send, there is no reminder it can have left.
+        let mut s = Sim::started(cfg_of(json!({"say": null})));
         assert_eq!(s.at(0, &[]), [Action::Open]);
     }
 
@@ -1371,7 +1448,7 @@ mod tests {
         assert_eq!(look(&mut s, back + 900, &[host("idle", 3, T0)]), [push(3)]);
 
         // Somebody typed in what is now the future.
-        let mut s = Sim::new(cfg_of(json!({"patrol_minutes": 1})));
+        let mut s = Sim::new(cfg_of(json!({"say": {"every_minutes": 1, "text": "x"}})));
         let typed = [TermRow { input: Some(T0), ..host("idle", 3, T0) }];
         s.at(0, &typed);
         assert_eq!(look(&mut s, back, &typed), []);
@@ -1384,13 +1461,6 @@ mod tests {
         s.mem.see(&s.cfg, &[], true, true, back);
         s.mem.see(&s.cfg, &[], true, true, back + 120);
         assert_eq!(next(&s.cfg, &[], &s.mem, back + 120), [degraded(UNCLEAR)]);
-
-        // The question began in what is now the future.
-        let mut s = Sim::new(cfg());
-        s.at(0, &[host("blocked", 3, T0)]);
-        assert_eq!(look(&mut s, back, &[host("blocked", 3, T0)]), []);
-        assert_eq!(look(&mut s, back + 60, &[host("blocked", 3, T0)]), []);
-        assert_eq!(look(&mut s, back + 120, &[host("blocked", 3, T0)]), [remind(T0)]);
     }
 
     #[test]
@@ -1416,15 +1486,72 @@ mod tests {
 
     #[test]
     fn settings_and_their_defaults() {
-        let c = cfg();
+        let c = parse(Value::Null).unwrap();
         assert_eq!((c.dir.as_path(), &c.start[..], c.name.as_str()), (Path::new(DIR), &["claude".to_string()][..], "host"));
-        assert_eq!((c.patrol, c.blocked), (900, 120));
+        assert!(c.say.is_none(), "rapp has no line of its own");
         let dir = format!("{DIR}/x");
-        let all = json!({"dir": dir, "start": ["a", ""], "name": "n", "patrol_minutes": 1, "blocked_minutes": 0});
+        let all = json!({"dir": dir, "start": ["a", ""], "name": "n", "say": {"every_minutes": 1, "text": "你好"}});
         let c = HostCfg::parse(&all, Path::new(DIR), 2).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!((c.dir.as_path(), &c.start[..], c.name.as_str()), (Path::new(&dir), &["a".to_string(), String::new()][..], "n"));
-        assert_eq!((c.patrol, c.blocked), (2, 0));
-        assert_eq!(cfg_of(json!({"patrol_minutes": u64::MAX})).patrol, u64::MAX);
+        let say = c.say.unwrap();
+        assert_eq!((say.every, say.text.as_str()), (2, "你好"));
+        assert_eq!(cfg_of(json!({"say": {"every_minutes": u64::MAX, "text": "x"}})).say.unwrap().every, u64::MAX);
+        assert!(cfg_of(json!({"say": null})).say.is_none());
+        let longest = "字".repeat(1000);
+        assert_eq!(cfg_of(json!({"say": {"every_minutes": 1, "text": longest}})).say.unwrap().text.len(), SAY_MAX);
+    }
+
+    #[test]
+    fn the_settings_of_version_1_are_refused_with_what_to_write() {
+        let e = parse(json!({"patrol_minutes": 15})).err().unwrap();
+        assert!(e.contains("say") && e.contains("every_minutes"), "{e}");
+        let e = parse(json!({"blocked_minutes": 2})).err().unwrap();
+        assert!(e.contains("removed"), "{e}");
+    }
+
+    #[test]
+    fn the_mark_follows_the_one_terminal_of_the_name() {
+        let c = cfg();
+        let marked = |r: TermRow| TermRow { host_agent: true, ..r };
+        let one = Some("term:pty:1".to_string());
+        // The first look sends what it sees, whatever the row shows.
+        assert_eq!(mark(&c, &[prompt()], false, None), Some(one.clone()));
+        assert_eq!(mark(&c, &[marked(prompt())], false, None), Some(one.clone()));
+        assert_eq!(mark(&c, &[], false, None), Some(None));
+        assert_eq!(mark(&c, &[], true, None), None, "it may be the Host's that did not answer");
+        // Sent, and shown.
+        assert_eq!(mark(&c, &[marked(prompt())], false, Some(&one)), None);
+        assert_eq!(mark(&c, &[], false, Some(&None)), None);
+        // rapp-term forgot it.
+        assert_eq!(mark(&c, &[prompt()], false, Some(&one)), Some(one.clone()));
+        // Gone, or renamed: taken back.
+        assert_eq!(mark(&c, &[], false, Some(&one)), Some(None));
+        assert_eq!(mark(&c, &[], true, Some(&one)), None);
+        // Two of the name: neither.
+        let two = [marked(prompt()), TermRow { id: "term:pty:3".into(), ..prompt() }];
+        assert_eq!(mark(&c, &two, false, Some(&one)), Some(None));
+        assert_eq!(mark(&c, &[prompt(), TermRow { id: "term:pty:3".into(), ..prompt() }], false, Some(&None)), None);
+    }
+
+    #[test]
+    fn no_say_no_push() {
+        let mut s = Sim::new(cfg_of(json!({"say": null})));
+        s.at(0, &[host("idle", 3, T0)]);
+        for t in [900, 7200, 90_000] {
+            assert_eq!(s.at(t, &[host("idle", 3, T0)]), [], "at {t}");
+        }
+        // The Host is still looked after.
+        assert_eq!(s.at(90_030, &[prompt()]), [type_it()]);
+    }
+
+    #[test]
+    fn a_question_sends_no_ask() {
+        let mut s = Sim::new(cfg());
+        s.at(0, &[host("idle", 3, T0)]);
+        for t in [120, 900, 3600] {
+            let got = s.at(t, &[host("blocked", 4, T0 + 10)]);
+            assert!(!got.iter().any(|a| matches!(a, Action::Remind { .. } | Action::Push { .. })), "at {t}: {got:?}");
+        }
     }
 
     #[test]
@@ -1450,11 +1577,22 @@ mod tests {
             json!({"name": "zq.1"}),
             json!({"name": "zq:1"}),
             json!({"name": "zq\n"}),
-            json!({"patrol_minutes": -77}),
-            json!({"patrol_minutes": 77.5}),
-            json!({"patrol_minutes": "77"}),
-            json!({"blocked_minutes": -77}),
-            json!({"blocked_minutes": 77.5}),
+            json!({"patrol_minutes": 77}),
+            json!({"blocked_minutes": 77}),
+            json!({"say": "zq"}),
+            json!({"say": {"every_minutes": 0, "text": "zq"}}),
+            json!({"say": {"every_minutes": 77.5, "text": "zq"}}),
+            json!({"say": {"every_minutes": "77", "text": "zq"}}),
+            json!({"say": {"every_minutes": -77, "text": "zq"}}),
+            json!({"say": {"text": "zq"}}),
+            json!({"say": {"every_minutes": 77}}),
+            json!({"say": {"every_minutes": 77, "text": ""}}),
+            json!({"say": {"every_minutes": 77, "text": 77}}),
+            json!({"say": {"every_minutes": 77, "text": "zq
+"}}),
+            json!({"say": {"every_minutes": 77, "text": "zq[31m"}}),
+            json!({"say": {"every_minutes": 77, "text": "zq".repeat(1501)}}),
+            json!({"say": {"every_minutes": 77, "text": "x", "zq": 1}}),
             json!({"start": ["claude", "zq".repeat(1000)]}),
         ] {
             let Err(e) = parse(v.clone()) else { panic!("taken: {v}") };

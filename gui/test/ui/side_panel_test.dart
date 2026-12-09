@@ -254,6 +254,26 @@ void main() {
     expect(UiPrefs.load('${tmp.path}/devices/dev1').autoSaveTraffic, false);
   });
 
+  testWidgets('超过多大先问 has four sizes and saves', (tester) async {
+    await tester.pumpWidget(wrap(panel()));
+    expect(find.text('超过多大先问'), findsOneWidget);
+    final box = find.byKey(const Key('ask-over'));
+    await tester.ensureVisible(box);
+    expect(find.descendant(of: box, matching: find.text('5 MB')), findsOneWidget);
+    await tester.tap(box);
+    await tester.pumpAndSettle();
+    for (final size in ['1 MB', '20 MB', '100 MB']) {
+      expect(find.text(size), findsOneWidget);
+    }
+    await tester.tap(find.text('20 MB'));
+    await tester.pumpAndSettle();
+    expect(s.prefs.askOverMb, 20);
+    expect(UiPrefs.load('${tmp.path}/devices/dev1').askOverMb, 20);
+    expect(find.descendant(of: box, matching: find.text('20 MB')), findsOneWidget);
+    expect(find.textContaining('取到本机的文件'), findsOneWidget);
+    expect(find.byKey(const Key('from-clear')), findsOneWidget);
+  });
+
   testWidgets('the AI tidy switch saves', (tester) async {
     await tester.pumpWidget(wrap(panel()));
     expect(find.text('长语音先让 AI 整理'), findsOneWidget);

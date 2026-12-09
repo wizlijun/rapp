@@ -170,9 +170,11 @@ fn capabilities_base(graphical: bool, terminal: bool, perms: &Value, prelogin: b
     if reply_capable(caps["terminal"] == true) {
         caps["reply"] = json!(true);
     }
-    // Sessions' handed-over files (res_list/res_get/res_put) go with terminals.
+    // Sessions' handed-over files (res_list/res_get/res_put/res_open) and `rapp term` from another device (term_cmd) go with
+    // terminals.
     if terminal {
         caps["res"] = json!(true);
+        caps["term_cmd"] = json!(true);
     }
     // Additional fields are advertised only by the new Linux desktop worker;
     // older/native workers retain their existing capability contract.
@@ -217,13 +219,17 @@ pub(crate) async fn host_command(state: &State) -> Result<Command> {
 
 /// Runs `rapp-host <args> --json` and returns its first non-event JSON line.
 async fn run_json(state: &State, args: &[&str]) -> Result<Value> {
+    run_json_for(state, args, RUN_WAIT).await
+}
+
+async fn run_json_for(state: &State, args: &[&str], wait: Duration) -> Result<Value> {
     if let Some(ref spawner) = state.prelogin_spawner {
         let mut owned: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
         owned.push("--json".to_string());
         let spawned = crate::prelogin::spawn_host(spawner, owned).await?;
         drop(spawned.stdin);
         let mut lines = BufReader::new(spawned.stdout).lines();
-        let found = tokio::time::timeout(RUN_WAIT, async {
+        let found = tokio::time::timeout(wait, async {
             while let Some(l) = lines.next_line().await? {
                 if let Ok(v) = serde_json::from_str::<Value>(&l) {
                     if v.is_object() && v.get("event").is_none() {
@@ -239,7 +245,7 @@ async fn run_json(state: &State, args: &[&str]) -> Result<Value> {
     }
     let mut command = host_command(state).await?;
     let out = command.args(args).arg("--json").stdin(Stdio::null()).kill_on_drop(true).output();
-    let out = tokio::time::timeout(RUN_WAIT, out).await.map_err(|_| anyhow!("rapp-host {} timed out", args[0]))??;
+    let out = tokio::time::timeout(wait, out).await.map_err(|_| anyhow!("rapp-host {} timed out", args[0]))??;
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -380,6 +386,26 @@ pub async fn list_installed(state: &State) -> Result<Value> {
     let apps = installed_apps(&run_json(state, &["list-installed"]).await?)?;
     *kept = Some((Instant::now(), apps.clone()));
     Ok(apps)
+}
+
+/// How long `rapp-host open-file` may take: it waits 20 s for the app itself.
+const OPEN_FILE_WAIT: Duration = Duration::from_secs(25);
+
+/// Whether `open_file` works here: only the macOS host opens files.
+pub fn opens_files(state: &State) -> bool {
+    cfg!(target_os = "macos") && !state.prelogin && host_bin(state).is_ok()
+}
+
+/// Opens the file at `path` with this device's default app for it: `{"app","name"}`, or why not, in words without the
+/// path. Whether it may be opened is the caller's to check (`res::there`).
+pub async fn open_file(state: &State, path: &str) -> Result<Value, &'static str> {
+    let v = run_json_for(state, &["open-file", path], OPEN_FILE_WAIT).await.map_err(|_| "failed")?;
+    match (v["app"].as_str(), v["name"].as_str(), v["error"].as_str()) {
+        (Some(app), Some(name), None) => Ok(json!({"app": app, "name": name})),
+        (.., Some("no app")) => Err("no app"),
+        (.., Some("runnable")) => Err("runnable"),
+        _ => Err("failed"),
+    }
 }
 
 /// Port and token of the worker for `app`, starting one if needed; counts a session.
@@ -808,6 +834,15 @@ mod os_tests {
         assert_eq!(capabilities_from(true, true, &json!({}), false)["res"], true);
         assert!(capabilities_from(true, false, &json!({}), false).get("res").is_none());
         assert!(capabilities_from(true, true, &json!({}), true).get("res").is_none());
+    }
+
+    #[test]
+    fn term_cmd_capability_follows_terminal() {
+        use super::capabilities_from;
+        use serde_json::json;
+        assert_eq!(capabilities_from(false, true, &json!({}), false)["term_cmd"], true);
+        assert!(capabilities_from(true, false, &json!({}), false).get("term_cmd").is_none());
+        assert!(capabilities_from(true, true, &json!({}), true).get("term_cmd").is_none());
     }
 
     #[test]

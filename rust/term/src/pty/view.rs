@@ -56,6 +56,7 @@ where
         viewing: false,
         sender: Sender::new(PANE),
         pastes: PasteBuf::default(),
+        asked: 0,
     };
     v.put(&Out::Hello { v: proto::PROTO, backend: "pty".into() }).await?;
     v.panes = vec![v.pane()];
@@ -96,6 +97,7 @@ where
                     return v.ended().await;
                 }
                 dirty = v.viewing;
+                v.hand_size().await?;
             }
             changed = ended.changed() => {
                 // The sender going away is the program being gone too.
@@ -128,6 +130,8 @@ struct Viewer<'a, W> {
     viewing: bool,
     sender: Sender,
     pastes: PasteBuf,
+    /// The last window size handed to this viewer ([`super::fit::Fit::hand_to_actor`]), by its `seq`.
+    asked: u64,
 }
 
 impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
@@ -144,6 +148,18 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
             dead: false,
             win: "@0".into(),
             active: true,
+        }
+    }
+
+    /// A window size handed to this viewer, on to its service, once ([`Out::Window`]).
+    async fn hand_size(&mut self) -> std::io::Result<()> {
+        let asked = self.shared.fit.lock().unwrap_or_else(|e| e.into_inner()).asked_of(self.conn, self.asked);
+        match asked {
+            Some(a) => {
+                self.asked = a.seq;
+                self.put(&Out::Window { cols: a.cols, rows: a.rows }).await
+            }
+            None => Ok(()),
         }
     }
 
@@ -458,6 +474,28 @@ mod tests {
         assert_eq!(c.next().await["error"], "unknown key: NoSuchKey");
         c.send(json!({"t":"type","pane":"%0","text":"é"})).await;
         assert_eq!(input.recv().await.unwrap(), "é".as_bytes());
+    }
+
+    #[tokio::test]
+    async fn a_size_handed_to_the_actor_goes_out_to_its_viewer_alone() {
+        let (sh, _input) = shared(20, 5);
+        let mut a = viewer(&sh);
+        a.next().await;
+        a.next().await;
+        a.send(json!({"t":"view","pane":"%0","cols":100,"rows":30,"fit":true})).await;
+        a.next().await;
+        let mut b = viewer(&sh);
+        b.open().await;
+        settle().await;
+        assert!(sh.fit.lock().unwrap().hand_to_actor());
+        sh.rev.send_modify(|r| *r += 1);
+        assert_eq!(a.next().await, json!({"t":"window","cols":100,"rows":30}));
+        sh.rev.send_modify(|r| *r += 1);
+        for c in [&mut a, &mut b] {
+            let mut s = String::new();
+            let got = tokio::time::timeout(Duration::from_millis(300), c.r.read_line(&mut s)).await;
+            assert!(got.is_err() || !s.contains(r#""t":"window""#), "once, and to the actor alone: {s}");
+        }
     }
 
     #[tokio::test]

@@ -17,6 +17,7 @@ import '../term/term_id.dart' show isTermApp, termDisplayName;
 import '../terminal_apps.dart' show guiAppName;
 import 'card_detail.dart';
 import 'card_lines.dart';
+import 'term_tree.dart';
 import 'terms_entry.dart' show termsEntry;
 import 'tokens.dart';
 import 'working_line.dart';
@@ -219,8 +220,9 @@ class _LabelDialogState extends State<LabelDialog> {
   }
 }
 
-/// The one card frame every session card is (spec §7.8): the lamp (or [leading]), the title, [second] under it, the note line when there is a [note], and [trailing] at the right. Dashed for a session
-/// that is not open here. [middle] sits between the text and [trailing], on the card's own line (the 桌面 card's
+/// The one card frame every session card is (spec §7.8): the lamp (or [leading]), the title, [second] under it, the note
+/// line when there is a [note], the line [by] (who opened it) when there is one, and [trailing] at the right. Dashed for
+/// a session that is not open here. [middle] sits between the text and [trailing], on the card's own line (the 桌面 card's
 /// 不锁屏). With [labels] a right-click or a long-press opens the label menu, with [menuExtras] after its own items;
 /// [onMenu] opens something else there instead (the 「#」 tick list). [mark] (the 「#」) is the right end.
 /// With [working] a line flows along the bottom (the program is working), and at 吃力 the lamp pants.
@@ -233,6 +235,7 @@ class SessionCard extends StatelessWidget {
     required this.second,
     required this.spoken,
     this.note = '',
+    this.by,
     this.selected = false,
     this.dashed = false,
     this.leading,
@@ -255,6 +258,10 @@ class SessionCard extends StatelessWidget {
   final Lamp lamp;
   final String title, note;
   final Widget second;
+
+  /// Who opened the terminal, in words: the last line, for which the card grows: by that line, and by more where the text needs
+  /// it. It wraps where the title does.
+  final String? by;
 
   /// What a screen reader says for the card.
   final String spoken;
@@ -298,8 +305,18 @@ class SessionCard extends StatelessWidget {
     Widget lamp = StatusLamp(this.lamp);
     if (w != null) lamp = PantingLamp(active: w.strain == Strain.hard, pace: w.pace, child: lamp);
     final radius = BorderRadius.circular(t.r);
-    final height = note.isEmpty ? sessionBlockHeight : sessionBlockNoteHeight;
+    // The line [by] adds is as tall as the text is here; the rest of the card keeps its room.
+    final byHeight = by == null
+        ? 0.0
+        : (MediaQuery.textScalerOf(context).scale(small?.fontSize ?? 12) * (small?.height ?? 1.4)).ceilToDouble();
+    final height = (note.isEmpty ? sessionBlockHeight : sessionBlockNoteHeight) + byHeight;
     const wrapPad = 6.0;
+    // How tall the text's part is at least: in the card's border, or on a wrapping card in its padding.
+    final minText = titleWrap
+        ? height - 2 * wrapPad
+        : by == null
+            ? 0.0
+            : height - (dashed ? 0 : (selected ? 4 : 2));
     // The title has the card's whole width: what the card is about is what is read first. The controls (不锁屏,
     // the verb, the 「#」) sit at the right end of the second line, in a row a little taller than its text.
     final accessories = [?middle, ?trailing, ?mark];
@@ -318,15 +335,16 @@ class SessionCard extends StatelessWidget {
         if (backdrop != null) Positioned.fill(child: DecoratedBox(decoration: backdrop!)),
         Padding(
           padding: EdgeInsets.only(left: 10, right: accessories.isEmpty ? 10 : 2, top: titleWrap ? wrapPad : 0, bottom: titleWrap ? wrapPad : 0),
-          // A wrapping card is at least as tall as the others, its lamp and text centred in it.
+          // A wrapping card is at least as tall as the others, its lamp and text centred in it; so is one with [by].
           child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: titleWrap ? height - 2 * wrapPad : 0),
+            constraints: BoxConstraints(minHeight: minText),
             child: Row(
             children: [
               ExcludeSemantics(child: leading ?? lamp),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
+                  mainAxisSize: by == null ? MainAxisSize.max : MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -346,12 +364,16 @@ class SessionCard extends StatelessWidget {
                       ),
                     ),
                     secondRow,
-                    if (note.isNotEmpty)
+                    for (final (line, wrap) in [
+                      if (note.isNotEmpty) (note, false),
+                      if (by case final words?) (words, titleWrap),
+                    ])
                       ExcludeSemantics(
                         child: Tooltip(
-                          message: note,
+                          message: line,
                           triggerMode: TooltipTriggerMode.manual,
-                          child: Text(note, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
+                          child: Text(line,
+                              maxLines: wrap ? null : 1, overflow: wrap ? null : TextOverflow.ellipsis, style: small),
                         ),
                       ),
                   ],
@@ -379,7 +401,7 @@ class SessionCard extends StatelessWidget {
     Widget card = Semantics(
       button: onTap != null,
       selected: selected,
-      label: [spoken, if (note.isNotEmpty) note].join('，'),
+      label: [spoken, if (note.isNotEmpty) note, ?by].join('，'),
       container: true,
       onTap: onTap,
       // A screen reader's long-press opens the detail too, from the card's middle.
@@ -407,9 +429,44 @@ class SessionCard extends StatelessWidget {
       );
     }
 
-    return titleWrap ? card : SizedBox(height: height, child: card);
+    return titleWrap || by != null ? card : SizedBox(height: height, child: card);
   }
 }
+
+/// Who opened [term] on [device], in words ([byWord]).
+String? _openedBy(MainState state, String device, String term, {required bool nested}) {
+  final by = state.termByOf(device, term);
+  return byWord(by,
+      device: device,
+      nested: nested,
+      parentLives: by == null ? null : state.parentLives(by),
+      deviceName: state.loadDeviceName);
+}
+
+/// Who opened [e]'s terminal, in words, for a list that nests nothing.
+String? entryByWord(MainState state, SessionEntry e) => _openedBy(state, e.id, e.app, nested: false);
+
+/// One part of a list as it is shown: a terminal a command opened right under the one that opened it, `depth` in, or
+/// with the words for who did ([nestTerms]). The others keep their order. [device] and [term] are an item's ids.
+List<({T item, int depth, String? by})> nestItems<T>(
+  MainState state,
+  List<T> items, {
+  required String Function(T) device,
+  required String Function(T) term,
+}) =>
+    [
+      for (final (:item, :depth) in nestTerms(items, keyOf: (x) => '${device(x)}/${term(x)}', byOf: (x) {
+        final by = state.termByOf(device(x), term(x));
+        return by == null ? null : nestBy(by, device: device(x), parentLives: state.parentLives(by));
+      }))
+        (item: item, depth: depth, by: _openedBy(state, device(item), term(item), nested: depth > 0)),
+    ];
+
+/// [nestItems] of [SessionBlock]s' [entries].
+List<({SessionEntry entry, int depth, String? by})> nestEntries(MainState state, List<SessionEntry> entries) => [
+      for (final (:item, :depth, :by) in nestItems(state, entries, device: (e) => e.id, term: (e) => e.app))
+        (entry: item, depth: depth, by: by),
+    ];
 
 class SessionBlock extends StatelessWidget {
   const SessionBlock({
@@ -422,9 +479,16 @@ class SessionBlock extends StatelessWidget {
     this.grow = false,
     this.middle,
     this.outside = false,
+    this.depth = 0,
+    this.by,
   });
   final MainState state;
   final SessionEntry entry;
+
+  /// How many levels in the card is, under the terminal that opened it; and who did, in words, where it is not under
+  /// that one ([nestEntries]).
+  final int depth;
+  final String? by;
 
   /// A card in 「其他」: a tap first takes the scope to where its session belongs (scope spec §4.3).
   final bool outside;
@@ -495,7 +559,8 @@ class SessionBlock extends StatelessWidget {
   }
 
   /// The long-press detail: [lines] in full, then what the card does not say: the title a label hides (the
-  /// program's or the window's own, the session's name), the device where the line does not name it, the traffic.
+  /// program's or the window's own, the session's name), the device where the line does not name it, the traffic,
+  /// who opened it.
   CardDetail _detail(CardLines lines, {required bool rate}) {
     final title = lines.title;
     final own = _cli ? state.termRowFor(entry.id, entry.app)?.shown : state.windowTitleOf(entry.key);
@@ -509,6 +574,7 @@ class SessionBlock extends StatelessWidget {
         if (entry.defaultTitle != title && entry.defaultTitle != ownWord) CardFact('名称', entry.defaultTitle),
         if (!named) CardFact('设备', entry.device),
         if (rate) CardFact('网速', formatRate(entry.bytesPerSecond ?? 0)),
+        if (by case final words?) CardFact(null, words),
       ],
     );
   }
@@ -587,7 +653,7 @@ class SessionBlock extends StatelessWidget {
       if (tagged) CardDetailAction(key: const Key('detail-tags'), label: '项目…', onPick: (c, at) => tagList(c, at)),
       if (labels != null) ...labelDetailActions(labels),
     ];
-    return KeyedSubtree(
+    final card = KeyedSubtree(
       key: Key('$keyPrefix-${entry.key}'),
       child: SessionCard(
         detail: _detail(lines, rate: rate),
@@ -596,6 +662,7 @@ class SessionBlock extends StatelessWidget {
         lamp: entry.lamp,
         title: lines.title,
         note: entry.note,
+        by: by,
         second: second,
         selected: selected,
         dashed: standby != null,
@@ -631,6 +698,7 @@ class SessionBlock extends StatelessWidget {
                 up: true, strain: state.deviceStrain(entry.id), now: state.now()),
       ),
     );
+    return Padding(padding: EdgeInsets.only(left: termIndent * depth), child: card);
   }
 }
 

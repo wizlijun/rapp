@@ -21,12 +21,17 @@
 /// program status `seq` (a terminal's `ps.seq`, a service session row's `seq`) or, for device offline and resource,
 /// the need's `seq`. Message, dropped session and app have none and use their id alone. A new seq brings the item back.
 /// The UI stores `HomeItem.gotItKey`. `recentDone` holds only the unseen done items that are shown.
+///
+/// Who opened a terminal (rapp term spec §7) comes from its [TermRow] alone: what only the center service knows does
+/// not say. [HomeModel.items] and [HomeModel.recentDone] keep their order and have the words; [HomeModel.working] goes
+/// under the one that did.
 library;
 
 import '../hub_client.dart';
 import '../term/term_id.dart';
 import '../ui/lamp.dart';
 import '../ui/main_state.dart';
+import '../ui/term_tree.dart';
 
 enum HomeKind { waiting, error, done, disconnected, device, resource, message }
 
@@ -67,6 +72,7 @@ class HomeItem {
     required this.since,
     required this.button,
     this.term = '',
+    this.by,
     this.sessionKey,
     this.need,
     this.eid,
@@ -74,6 +80,8 @@ class HomeItem {
     this.points,
     this.pointsBy,
     this.pointsEid,
+    this.files = 0,
+    this.hostAgent = false,
   });
 
   final HomeKind kind;
@@ -88,6 +96,9 @@ class HomeItem {
 
   /// Which terminal: its name; empty for other things, or when the name only says the program ([termWord]).
   final String term;
+
+  /// Who opened the terminal, in words ([byWord]); null when a person did, or it is not known.
+  final String? by;
 
   /// Unix seconds, for ordering: smaller first, but the newest message first. A message shows it as its time.
   final int since;
@@ -110,23 +121,51 @@ class HomeItem {
   /// The emit row the points came from.
   final String? pointsEid;
 
+  /// How many files the session handed over; 0 for none, and for what is no terminal.
+  final int files;
+
+  /// Whether it is the device's Host Agent terminal ([TermRow.hostAgent]).
+  final bool hostAgent;
+
+  /// The device and the session of a terminal's card; null for the other things.
+  ({String device, String term})? get termAt {
+    final p = id.split('\n');
+    return p.length == 3 && p[0] == 'term' ? (device: p[1], term: p[2]) : null;
+  }
+
   /// What 「知道了」 stores.
   String get gotItKey => seq == null ? id : '$id\n$seq';
 }
 
 class WorkRow {
-  const WorkRow(this.id, this.program, this.device, this.since, {this.term = '', this.progress, this.sessionKey});
+  const WorkRow(this.id, this.program, this.device, this.since,
+      {this.term = '', this.progress, this.sessionKey, this.by, this.depth = 0, this.hostAgent = false});
   final String id, program, device, term;
   final int since;
   final double? progress;
   final String? sessionKey;
+
+  /// How many levels in the row is, right under the terminal that opened its own; and who did, in words, where it is
+  /// not under that one.
+  final int depth;
+  final String? by;
+
+  /// [HomeItem.hostAgent].
+  final bool hostAgent;
 }
 
 class DoneRow {
-  const DoneRow(this.id, this.program, this.device, this.line, this.at, {this.term = '', this.sessionKey});
+  const DoneRow(this.id, this.program, this.device, this.line, this.at,
+      {this.term = '', this.by, this.sessionKey, this.hostAgent = false});
   final String id, program, device, line, term;
   final int at;
   final String? sessionKey;
+
+  /// [HomeItem.by].
+  final String? by;
+
+  /// [HomeItem.hostAgent].
+  final bool hostAgent;
 }
 
 class HomeModel {
@@ -139,6 +178,9 @@ class HomeModel {
 }
 
 typedef _Row = Map<String, Object?>;
+
+/// A [WorkRow] before its place in the list is known. `key` is as [TermBy.key].
+typedef _Working = ({String dev, String key, TermBy? by, int since, WorkRow Function(int depth, String? by) row});
 
 int _int(Object? v) => v is num ? v.toInt() : 0;
 String? _s(Object? v) => v is String && v.isNotEmpty ? v : null;
@@ -162,6 +204,8 @@ String? _kindOfText(String text) {
   return null;
 }
 
+/// [termByOf] and [parentLives] are [MainState]'s: the terminal that opened one, under the name it has now, and whether
+/// that still runs.
 HomeModel buildHome({
   required List<NeedItem> needs,
   required Map<String, TermList> lists,
@@ -172,6 +216,8 @@ HomeModel buildHome({
   required Set<String> gotIt,
   required String Function(String id) deviceName,
   required String? Function(String device, String term) sessionKeyOf,
+  required TermBy? Function(String device, String term) termByOf,
+  required bool? Function(TermBy) parentLives,
 }) {
   final svc = fromService ? serviceSessions.toList() : const <(String, _Row)>[];
   // The center's or a saved device's name for [dev], else the name the outbox reported, else the id.
@@ -179,6 +225,10 @@ HomeModel buildHome({
     final n = deviceName(dev);
     return n == dev && reported != null ? reported : n;
   }
+
+  bool? lives(TermBy? by) => by == null ? null : parentLives(by);
+  String? openedBy(String dev, TermBy? by, {bool nested = false}) =>
+      byWord(by, device: dev, nested: nested, parentLives: lives(by), deviceName: deviceName);
 
   _Row? svcRow(String device, String session) {
     for (final (id, r) in svc) {
@@ -291,6 +341,7 @@ HomeModel buildHome({
             what: _whatWaiting(psKind),
             program: program,
             term: term,
+            by: local == null ? null : openedBy(dev, termByOf(dev, n.target)),
             device: deviceName(dev),
             line: planWait ? _planWaitingLine : (msg.isEmpty ? goLookLine : msg),
             since: since,
@@ -301,6 +352,8 @@ HomeModel buildHome({
             points: pts?.$1,
             pointsBy: pts?.$2,
             pointsEid: pts?.$3,
+            files: local?.files ?? 0,
+            hostAgent: local?.hostAgent ?? false,
           ),
           0,
         );
@@ -315,6 +368,7 @@ HomeModel buildHome({
             lamp: Lamp.disconnected,
             what: '断开了',
             program: at > 0 ? n.text.substring(0, at) : '',
+            by: openedBy(dev, termByOf(dev, n.target.substring(n.target.indexOf('/') + 1))),
             device: deviceName(dev),
             line: reason >= 0 ? n.text.substring(reason + 4) : n.text,
             since: n.at,
@@ -384,10 +438,11 @@ HomeModel buildHome({
   }
 
   // 2. Error / done / working, from one list of candidates per terminal.
-  final working = <WorkRow>[];
+  final working = <_Working>[];
 
   void candidate({
     required String id,
+    required String session,
     required String state,
     required bool unseen,
     required String program,
@@ -398,10 +453,20 @@ HomeModel buildHome({
     required int seq,
     required String? key,
     int? progress,
+    TermBy? by,
+    int files = 0,
+    bool hostAgent = false,
   }) {
     final device = deviceName(dev);
     if (state == 'working') {
-      working.add(WorkRow(id, program, device, since, term: term, progress: progress?.toDouble(), sessionKey: key));
+      working.add((
+        dev: dev,
+        key: '$dev/$session',
+        by: by,
+        since: since,
+        row: (depth, words) => WorkRow(id, program, device, since,
+            term: term, progress: progress?.toDouble(), sessionKey: key, by: words, depth: depth, hostAgent: hostAgent),
+      ));
       return;
     }
     if (!unseen || taken.contains(id)) return;
@@ -414,12 +479,15 @@ HomeModel buildHome({
         what: isErr ? '出错了' : '做完了',
         program: program,
         term: term,
+        by: openedBy(dev, by),
         device: device,
         line: msg.isEmpty ? (isErr ? '出错了' : '做完了') : msg,
         since: since,
         sessionKey: key,
         button: isErr ? HomeButton.goLook : HomeButton.gotIt,
         seq: seq,
+        files: files,
+        hostAgent: hostAgent,
       ),
       isErr ? 1 : 2,
     );
@@ -434,6 +502,7 @@ HomeModel buildHome({
       final program = ps.app ?? r.fg ?? '';
       candidate(
         id: 'term\n${e.key}\n${r.id}',
+        session: r.id,
         state: ps.state,
         unseen: (ps.state == 'error' || ps.state == 'done') && r.unread,
         program: program,
@@ -444,6 +513,9 @@ HomeModel buildHome({
         seq: ps.seq,
         key: sessionKeyOf(e.key, r.id),
         progress: ps.progress,
+        by: termByOf(e.key, r.id),
+        files: r.files,
+        hostAgent: r.hostAgent,
       );
     }
   }
@@ -458,6 +530,7 @@ HomeModel buildHome({
     final program = _s(r['app']) ?? _s(r['fg']) ?? _s(r['name']) ?? '';
     candidate(
       id: isApp ? 'app\n$dev/$session' : 'term\n$dev\n$session',
+      session: session,
       state: state,
       unseen: (state == 'error' || state == 'done') && (seen == null || _int(seen) < at),
       program: program,
@@ -467,6 +540,7 @@ HomeModel buildHome({
       since: _int(r['since']) > 0 ? _int(r['since']) : at,
       seq: _int(r['seq']),
       key: isApp ? '$dev/$session' : sessionKeyOf(dev, session),
+      hostAgent: r['host_agent'] == true,
     );
   }
 
@@ -517,15 +591,20 @@ HomeModel buildHome({
   });
   final items = [for (final x in indexed) x.$1];
   working.sort((a, b) => a.since.compareTo(b.since));
+  // The page may show only the first few: one that is further in always comes after the one it is under.
+  final placed = nestTerms(working,
+      keyOf: (w) => w.key, byOf: (w) => nestBy(w.by, device: w.dev, parentLives: lives(w.by)));
   // 做完没看的 (H7): the unseen done items that show, newest first.
   final doneAll = [
     for (final i in items)
-      if (i.kind == HomeKind.done) DoneRow(i.id, i.program, i.device, i.line, i.since, term: i.term, sessionKey: i.sessionKey),
+      if (i.kind == HomeKind.done)
+        DoneRow(i.id, i.program, i.device, i.line, i.since,
+            term: i.term, by: i.by, sessionKey: i.sessionKey, hostAgent: i.hostAgent),
   ]..sort((a, b) => b.at.compareTo(a.at));
   return HomeModel(
     items,
     items.where((i) => i.kind == HomeKind.waiting).length,
-    working,
+    [for (final (item: w, :depth) in placed) w.row(depth, openedBy(w.dev, w.by, nested: depth > 0))],
     doneAll.length,
     doneAll.take(3).toList(),
   );

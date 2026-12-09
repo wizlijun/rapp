@@ -416,14 +416,25 @@ fn list_apps_check_version_lock_json() {
     assert_eq!(again, json!({ "ok": true, "already": true }));
 }
 
+/// That this host answers `args` with not supported, exit 1.
+fn is_not_supported(args: &[&str]) {
+    let (code, stdout, stderr) = Host::run_once(FakePlatform::new(), args);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    let line = stdout.lines().find(|l| !l.contains("\"event\"")).unwrap_or_else(|| panic!("{stdout}{stderr}"));
+    assert_eq!(serde_json::from_str::<Value>(line).unwrap(), json!({"ok": false, "error": "not supported"}));
+}
+
 /// `list-installed` is macOS only (plan 2026-12-04-rapp-installed-apps): this host answers not supported, exit 1,
 /// as for `stay-awake`; the service never offers it here (no `installed` capability).
 #[test]
 fn list_installed_is_not_supported() {
-    let (code, stdout, stderr) = Host::run_once(FakePlatform::new(), &["list-installed", "--json"]);
-    assert_eq!(code, 1, "{stdout}{stderr}");
-    let line = stdout.lines().find(|l| !l.contains("\"event\"")).unwrap_or_else(|| panic!("{stdout}{stderr}"));
-    assert_eq!(serde_json::from_str::<Value>(line).unwrap(), json!({"ok": false, "error": "not supported"}));
+    is_not_supported(&["list-installed", "--json"]);
+}
+
+/// `open-file` is macOS only too (session-resources spec §16): the service never offers it here (no `opens`).
+#[test]
+fn open_file_is_not_supported() {
+    is_not_supported(&["open-file", "/p", "--json"]);
 }
 
 // MARK: - Task 14: the picture loop

@@ -82,6 +82,12 @@ pub enum Out {
     Error {
         error: String,
     },
+    /// To the service in front of a holder whose window ignores `ESC[8;r;ct` (Ghostty): make the window this size.
+    /// The service acts on it; it never reaches a console.
+    Window {
+        cols: u16,
+        rows: u16,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -56,16 +56,17 @@ class _FakeProcess implements Process {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('engine, status, download, delete, start/partial/timing/final follow macOS X-ASR contract', () async {
+  test('engine, status, download, delete, mic_mode, start/partial/timing/final follow macOS X-ASR contract', () async {
     final proc = _FakeProcess();
     var ready = false;
+    var micMode = 'standard';
     proc.onCommand = (cmd) {
       final id = cmd['id'];
       switch (cmd['cmd']) {
         case 'engine':
           proc.emit({
             'event': 'status',
-            'status': {'engine': 'system', 'kind': 'xasr', 'model': 'missing', 'size': 133895136},
+            'status': {'engine': 'system', 'kind': 'xasr', 'mic_mode': micMode, 'model': 'missing', 'size': 133895136},
           });
           proc.emit({
             'event': 'engine',
@@ -81,16 +82,29 @@ void main() {
           ready = false;
           proc.emit({
             'event': 'status',
-            'status': {'engine': 'system', 'kind': 'xasr', 'model': 'missing', 'size': 133895136},
+            'status': {'engine': 'system', 'kind': 'xasr', 'mic_mode': micMode, 'model': 'missing', 'size': 133895136},
           });
           proc.emit({'event': 'delete_reply', 'id': id, 'ok': true});
+        case 'mic_mode':
+          micMode = micMode == 'standard' ? 'isolation' : 'standard';
+          proc.emit({
+            'event': 'status',
+            'status': {
+              'engine': ready ? 'xasr' : 'system',
+              'kind': 'xasr',
+              'mic_mode': micMode,
+              'model': ready ? 'ready' : 'missing',
+              'size': 133895136,
+            },
+          });
+          proc.emit({'event': 'mic_mode_reply', 'id': id, 'result': 'ok'});
         case 'status':
           proc.emit({
             'event': 'status_reply',
             'id': id,
             'status': ready
-                ? {'engine': 'xasr', 'kind': 'xasr', 'model': 'ready', 'size': 133895136}
-                : {'engine': 'system', 'kind': 'xasr', 'model': 'missing', 'size': 133895136},
+                ? {'engine': 'xasr', 'kind': 'xasr', 'mic_mode': micMode, 'model': 'ready', 'size': 133895136}
+                : {'engine': 'system', 'kind': 'xasr', 'mic_mode': micMode, 'model': 'missing', 'size': 133895136},
           });
         case 'start':
           proc.emit({'event': 'start_reply', 'id': id, 'result': 'ok'});
@@ -119,8 +133,13 @@ void main() {
     expect(voice.finalWait, const Duration(milliseconds: 5100));
     expect(voice.engineStatus.value?.engine, 'system');
     expect(voice.engineStatus.value?.kind, 'xasr');
+    expect(voice.engineStatus.value?.micMode, 'standard');
     expect(voice.engineStatus.value?.model, 'missing');
     expect(voice.engineStatus.value?.canDownload, isTrue);
+
+    expect(await voice.chooseMicMode(), isNull);
+    await Future<void>.delayed(Duration.zero);
+    expect(voice.engineStatus.value?.micMode, 'isolation');
 
     await voice.downloadModel();
     expect(proc.sent.any((m) => m['cmd'] == 'download'), isTrue);

@@ -9,6 +9,7 @@ let usage = """
            rapp-host serve --app <bundle-id> (--token <secret> | --token-env <VAR>) [--port \(defaultPort)] [--bind <address>] [--json]
            rapp-host list-apps [--json]
            rapp-host list-installed [--json]
+           rapp-host open-file <path> [--json]
            rapp-host check [--prompt] [--json]
            rapp-host lock [--json]
            rapp-host stay-awake [--json]
@@ -71,6 +72,23 @@ func listInstalled() -> [InstalledApp] {
                          })
 }
 
+/// Opens the file at `path` with the default app for it: that app, once it has the file, or why not (never the path).
+func openFile(_ path: String) -> Result<SharedApp, CodecError> {
+    let file = URL(fileURLWithPath: path)
+    guard let app = NSWorkspace.shared.urlForApplication(toOpen: file),
+          let id = Bundle(url: app)?.bundleIdentifier else { return .failure(CodecError("no app")) }
+    if runsWhatItOpens(id) { return .failure(CodecError("runnable")) }
+    let done = DispatchSemaphore(value: 0)
+    var name: String?
+    // The handler runs on a queue of its own, so this thread may wait for it.
+    NSWorkspace.shared.open([file], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { running, _ in
+        name = running.map { $0.localizedName ?? id }
+        done.signal()
+    }
+    guard done.wait(timeout: .now() + 20) == .success, let name else { return .failure(CodecError("failed")) }
+    return .success(SharedApp(app: id, name: name))
+}
+
 switch command {
 case let .version(json):
     let output = WorkerOutput(json: json)
@@ -98,6 +116,17 @@ case let .listInstalled(json):
         FileHandle.standardOutput.write(Data(appsText(apps.map { SharedApp(app: $0.app, name: $0.name) }).utf8))
     }
     output.finish(ExitCode.ok, "done")
+
+case let .openFile(path, json):
+    let output = WorkerOutput(json: json)
+    switch openFile(path) {
+    case let .success(app):
+        output.result(json ? jsonLine(["app": app.app, "name": app.name]) : "\(app.app)\t\(app.name)")
+        output.finish(ExitCode.ok, "done")
+    case let .failure(why):
+        output.result(json ? jsonLine(["error": why.message]) : "open-file: \(why)")
+        output.finish(ExitCode.runtime, why.message)
+    }
 
 case let .check(json, prompt):
     let output = WorkerOutput(json: json)

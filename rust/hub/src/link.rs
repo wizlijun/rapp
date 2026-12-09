@@ -14,7 +14,7 @@ use crate::pause::is_background;
 use crate::Hub;
 use anyhow::{anyhow, bail, Context, Result};
 use quinn::{Connection, Endpoint};
-use rapp_conn::dial::RES_LIST_LINE;
+use rapp_conn::dial::{RES_LIST_LINE, RES_OPEN_WAIT};
 use rapp_conn::relay::{refused_key, Found, RelayConn};
 use rapp_conn::{e2e_connect, quic_facts, read_welcome, send_hello_with, Accepted, Me, Pipe, Role};
 use rapp_net::addr::{is_private, split_host_ref};
@@ -137,6 +137,7 @@ impl std::error::Error for Relayed {}
 fn reply_wait(op: &Op) -> Duration {
     match op {
         Op::OpenTerm { .. } => OPEN_TERM_WAIT,
+        Op::ResOpen { .. } => RES_OPEN_WAIT,
         // Each restored terminal may queue for its own open.
         Op::RestoreTerms { keys, .. } => OPEN_TERM_WAIT * u32::try_from(keys.len().max(1)).unwrap_or(u32::MAX),
         _ => REPLY_WAIT,
@@ -158,7 +159,9 @@ fn link_kept(e: &anyhow::Error) -> bool {
 }
 
 /// Whether `op` may be sent again after a try that may have reached the host. Not when doing it twice does it twice:
-/// each `open_term` opens a terminal window, and a second `end_term` answers that the terminal is gone, and a second `reply_term` types the answer twice.
+/// each `open_term` opens a terminal window, and a second `end_term` answers that the terminal is gone, and a second
+/// `reply_term` types the answer twice. A second `res_open` does no harm: the app is asked for the file it already has, nothing
+/// that could run is opened, and the person still waits for it.
 fn repeatable(op: &Op) -> bool {
     !matches!(op, Op::OpenTerm { .. } | Op::RestoreTerms { .. } | Op::EndTerm { .. } | Op::ReplyTerm { .. })
 }
@@ -166,7 +169,7 @@ fn repeatable(op: &Op) -> bool {
 /// Whether the app sends `op` by itself, or for a file, while the user works in a session on the same link: no failure of it
 /// may end a link that is still up.
 fn aside(op: &Op) -> bool {
-    matches!(op, Op::ResList { .. } | Op::ResGet { .. } | Op::ResPut { .. })
+    matches!(op, Op::ResList { .. } | Op::ResGet { .. } | Op::ResPut { .. } | Op::ResOpen { .. })
 }
 
 /// The host has the request, and its reply did not come in time.
@@ -1326,7 +1329,7 @@ fn must_forget(repeatable: bool, closed: bool) -> bool {
 mod tests {
     use super::{answer_stands, cacheable, finish, dial_order, is_refusal, must_forget, probe_asks_relay, repeatable};
     use super::{reply_wait, unreached};
-    use super::{OPEN_TERM_WAIT, REPLY_WAIT};
+    use super::{OPEN_TERM_WAIT, REPLY_WAIT, RES_OPEN_WAIT};
     use rapp_net::msg::Op;
     use super::{link_kept, reply_limit, spares, Link};
     use rapp_net::line::{LineTooLong, HISTORY_LINE, MAX_LINE};
@@ -1344,6 +1347,7 @@ mod tests {
         assert!(!repeatable(&Op::EndTerm { term: "term:pty:k".into() }));
         assert!(!repeatable(&Op::RestoreTerms { keys: vec![], app: None }));
         assert!(repeatable(&Op::ForgetTerms { keys: vec!["k".into()] }));
+        assert!(repeatable(&Op::ResOpen { term: "term:pty:k".into(), path: "/a".into() }));
         assert!(repeatable(&Op::ListTerms));
         assert!(repeatable(&Op::Ping));
     }
@@ -1355,7 +1359,8 @@ mod tests {
         assert_eq!(anyhow::Error::to_string(&late), "no reply");
         let get = Op::ResGet { term: "t".into(), path: "/a".into(), offset: 0, ui: true };
         let put = Op::ResPut { term: "t".into(), name: "a".into(), size: 1, offset: 0, mtime: 0, again: false };
-        for op in [Op::ResList { term: "t".into() }, get, put] {
+        let open = Op::ResOpen { term: "t".into(), path: "/a".into() };
+        for op in [Op::ResList { term: "t".into() }, get, put, open] {
             assert!(spares(&op, &Link::Relay, &late) && !spares(&op, &Link::Relay, &lost), "{op:?}");
         }
         assert!(!spares(&Op::ListApps, &Link::Relay, &late));
@@ -1385,6 +1390,11 @@ mod tests {
         assert!(reply_wait(&Op::OpenTerm { shell: None, from: None, app: "Terminal".into(), label_from: None }) > std::time::Duration::from_secs(30));
         assert_eq!(reply_wait(&Op::OpenTerm { shell: None, from: None, app: "x".into(), label_from: None }), OPEN_TERM_WAIT);
         assert_eq!(reply_wait(&Op::ListTerms), REPLY_WAIT);
+    }
+
+    #[test]
+    fn opening_a_file_there_waits_for_its_app() {
+        assert_eq!(reply_wait(&Op::ResOpen { term: "t".into(), path: "/a".into() }), RES_OPEN_WAIT);
     }
     use crate::hosts::Host;
     use anyhow::anyhow;

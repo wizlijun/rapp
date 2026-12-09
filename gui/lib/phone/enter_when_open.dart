@@ -1,4 +1,5 @@
-/// Goes into a session once it is really open, not before (V1b). Used by the devices page and the home page.
+/// Goes into a session once it is really open, not before (V1b). Used by the devices page, the home page and the session
+/// view.
 library;
 
 import '../ui/main_state.dart';
@@ -23,6 +24,16 @@ class EnterWhenOpen {
 
   void arm({required String device, required String key, bool stopped = false}) {
     _pending = (device: device, key: key, stopped: stopped, before: state.currentKey);
+  }
+
+  /// Into [key], which was just made the current session: at once when it is open, else once it is.
+  void follow(String key) {
+    if (state.currentKey == key && isOpen(key)) {
+      cancel();
+      nav.enter(key);
+    } else {
+      arm(device: key.split('/').first, key: key);
+    }
   }
 
   void cancel() => _pending = null;

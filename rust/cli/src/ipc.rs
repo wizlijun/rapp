@@ -18,7 +18,8 @@ const DEFAULT_IPC_PORT: u16 = 22029;
 #[derive(Debug)]
 pub struct Gone;
 
-fn local_dir() -> PathBuf {
+/// The service's `local/`.
+pub(crate) fn local_dir() -> PathBuf {
     match std::env::var_os("RAPP_LOCAL").filter(|v| !v.is_empty()) {
         Some(dir) => dir.into(),
         None => rapp_net::config::local(&rapp_net::config::home()),
@@ -98,6 +99,12 @@ pub async fn call(cmd: Value, wait: Duration) -> Result<Value, Gone> {
         Ok(Ok((v, ..))) => Ok(v),
         _ => Err(Gone),
     }
+}
+
+/// The data root of the service that answers: the one above the `local/` its token was read from.
+pub fn data_root() -> Option<std::path::PathBuf> {
+    let local = std::path::absolute(local_dir()).ok()?;
+    local.parent().filter(|root| rapp_net::config::local(root) == local).map(std::path::PathBuf::from)
 }
 
 #[cfg(test)]

@@ -284,6 +284,34 @@ void main() {
       expect(s.corner, isNull);
     });
 
+    testWidgets('最近 stays by time: a terminal a command opened is in line there and says who opened it', (tester) async {
+      hub.termLists['111'] = const TermList('111', terms: [
+        TermRow('term:pty:boss', 'boss', 'zsh', null, 1, 0, 1, false, false),
+        TermRow('term:pty:kid', 'kid', 'zsh', null, 1, 0, 1, false, false, by: TermBy('111', 'term:pty:boss', 'boss')),
+      ]);
+      await tester.pumpWidget(wrap(top()));
+      await open(tester, 1, 'Mail');
+      await open(tester, 2, 'term:pty:boss');
+      await open(tester, 3, 'term:pty:kid');
+      s.select('111/term:pty:boss');
+      s.select('111/term:pty:kid');
+      s.select('111/Mail');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('session-block')));
+      await tester.pump();
+      Finder card(String list, String key) => find.byKey(Key('$list-block-111/term:pty:$key'));
+      Finder words(String list) => find.descendant(of: card(list, 'kid'), matching: find.textContaining('由 boss 开的'));
+      Offset at(String list, String key) => tester.getTopLeft(card(list, key));
+      // Viewed last, so above the one that opened it.
+      expect(at('recent', 'kid').dy, lessThan(at('recent', 'boss').dy));
+      expect(at('recent', 'kid').dx, at('recent', 'boss').dx);
+      expect(words('recent'), findsOneWidget);
+      // The group of its device nests it.
+      expect(at('switch', 'kid').dy, greaterThan(at('switch', 'boss').dy));
+      expect(at('switch', 'kid').dx, at('switch', 'boss').dx + 16);
+      expect(words('switch'), findsNothing);
+    });
+
     testWidgets('no 最近 before a second session was viewed', (tester) async {
       await tester.pumpWidget(wrap(top()));
       await open(tester, 1, 'Safari');

@@ -522,5 +522,6 @@ mod tests {
         assert_eq!(dial_err(PipeErr::Refused("limit".into())), DialErr::Down("refused"));
         assert_eq!(dial_err(PipeErr::Other("x".into())), DialErr::Down("io"));
         assert_eq!(dial_err(PipeErr::Old), DialErr::Down("io"));
+        assert_eq!(dial_err(PipeErr::Unsure), DialErr::Down("io"));
     }
 }

@@ -1,15 +1,19 @@
 //! The `rapp term` commands at the local IPC: `term_ls`, `term_find`, `term_open_cmd`, `term_send`, `term_read` and
-//! `term_end`, each one request to this device's `rapp-term serve`, with this device's id put to the caller. No other
-//! device is asked yet, and none can ask for these.
+//! `term_end`, each one request to this device's `rapp-term serve`, with this device's id put to the caller. One for
+//! another device goes to that one's service, which makes the request to its own ([`far`]).
 //!
 //! An open, an end and an answer each leave one line in `devices/<id>/term-log/<date>.jsonl` of the data root: who did
-//! what to which terminal, and what came of it. What was typed, run or shown is in no line and no log.
+//! what to which terminal, and what came of it; between two devices, on both. What was typed, run or shown is in no line
+//! and no log.
 
-use crate::ipc::{device_of, Device};
+pub mod far;
+
+use crate::ipc::{device_or_id, Device};
 use crate::state::State;
+use crate::term::Within;
 use rapp_net::line::err;
 use rapp_net::log::Lvl;
-use rapp_term::by::Caller;
+use rapp_term::by::{Caller, Far};
 use rapp_term::proto::MAX_LINE;
 use rapp_term::pty::saved::key_ok;
 use rapp_term::serve::commands::code;
@@ -20,9 +24,13 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// The terminal is on another device this one knows.
-const OTHER_DEVICE: &str = "other device";
 const UNKNOWN_DEVICE: &str = "unknown device";
+/// The other device does not know these commands, and did nothing.
+const OLD_DEVICE: &str = "old device";
+/// The other device was not reached, and did nothing.
+const OFFLINE: &str = "offline";
+/// This device has no key to reach others with.
+const NO_KEY: &str = "no key";
 /// This device has no id yet, so nobody can be said to have done this.
 const NO_ID: &str = "no id yet";
 
@@ -30,9 +38,12 @@ const NO_ID: &str = "no id yet";
 const OPEN_WAIT: Duration = Duration::from_secs(90);
 /// The same for the others, which take it about 8 s at most.
 const WAIT: Duration = Duration::from_secs(20);
+/// What a send or an open waits for a person, by default and at most (`--hold`).
+const HOLD: u64 = 100;
+const HOLD_MAX: u64 = 600;
 
 /// The errors a trace line has as they are. Any other may hold words of a system dialog: that one is `failed`.
-const KNOWN: [&str; 24] = [
+const KNOWN: &[&str] = &[
     code::NOT_FOUND,
     code::AMBIGUOUS,
     code::BUSY,
@@ -55,37 +66,140 @@ const KNOWN: [&str; 24] = [
     code::UNSUPPORTED,
     code::UNSURE,
     code::GONE,
-    OTHER_DEVICE,
+    rapp_term::serve::gate::code::DENIED,
+    rapp_term::serve::gate::code::WAITING,
+    rapp_term::serve::gate::code::ONLY_PERSON,
     UNKNOWN_DEVICE,
+    OLD_DEVICE,
+    OFFLINE,
+    NO_KEY,
 ];
 
-/// Answers one command; every answer has this device's id as `device` (null while it has none). Once `left` completes
-/// (its asker is gone), nothing more is asked of serve. One that serve has already is closed, which keeps it from an open
-/// or a send it has not begun, not from an end; its answer is still waited for, so that the trace has it.
+/// One of the commands.
+struct Verb {
+    /// Its name at the IPC, and in a `term_cmd`.
+    ipc: &'static str,
+    word: &'static str,
+    /// What serve is asked for it, and the fields it takes.
+    op: &'static str,
+    fields: &'static [&'static str],
+    /// Whether it changes something; then serve is told the caller.
+    acts: bool,
+    /// What its answer has.
+    told: &'static [&'static str],
+}
+
+static VERBS: [Verb; 6] = [
+    Verb { ipc: "term_ls", word: "ls", op: "told", fields: &[], acts: false, told: &["busy", "terms"] },
+    Verb { ipc: "term_find", word: "find", op: "find", fields: &["term"], acts: false, told: &["term", "name", "st"] },
+    Verb { ipc: "term_open_cmd", word: "open", op: "open_cmd", fields: &["name", "cwd", "argv", "hold"], acts: true, told: &["term", "name"] },
+    Verb {
+        ipc: "term_send",
+        word: "send",
+        op: "say",
+        fields: &["term", "text", "enter", "keys", "answer", "hold", "note", "allow_once", "deny"],
+        acts: true,
+        told: &["term", "seq"],
+    },
+    Verb {
+        ipc: "term_read",
+        word: "read",
+        op: "read",
+        fields: &["term", "lines"],
+        acts: false,
+        told: &["term", "st", "cols", "rows", "cx", "cy", "text", "cut"],
+    },
+    Verb { ipc: "term_end", word: "end", op: "end_own", fields: &["term"], acts: true, told: &["term"] },
+];
+
+impl Verb {
+    /// The one the IPC command `cmd` is.
+    fn of(cmd: &Value) -> Option<&'static Verb> {
+        VERBS.iter().find(|v| cmd["cmd"] == v.ipc)
+    }
+
+    /// What the trace calls it with `args`; none when it leaves no line. For those with one it matters who
+    /// the caller is.
+    fn traced(&self, args: &Value) -> Option<&'static str> {
+        match self.word {
+            "open" => Some("open"),
+            "end" => Some("end"),
+            "send" if !args["answer"].is_null() => Some("answer"),
+            _ => None,
+        }
+    }
+
+    /// The fields it takes, out of `from`.
+    fn args(&self, from: &Value) -> Value {
+        let mut args = json!({});
+        for k in self.fields {
+            if !from[k].is_null() {
+                args[k] = from[k].clone();
+            }
+        }
+        args
+    }
+
+    /// How long serve has for it.
+    fn wait(&self) -> Duration {
+        if self.word == "open" {
+            OPEN_WAIT
+        } else {
+            WAIT
+        }
+    }
+
+    /// The same with `args`: a send or an open may wait `hold` more for a person (exec-permission spec §4.4).
+    fn wait_for(&self, args: &Value) -> Duration {
+        match self.word {
+            "send" | "open" => self.wait() + Duration::from_secs(args["hold"].as_u64().unwrap_or(HOLD).min(HOLD_MAX)),
+            _ => self.wait(),
+        }
+    }
+
+    /// The error when serve took it and gave no answer: what changes something may have done so.
+    fn silent(&self) -> &'static str {
+        if self.acts {
+            code::UNSURE
+        } else {
+            code::BUSY
+        }
+    }
+}
+
+/// Answers one command; every answer has the id of the device it is about as `device` (null for this one while it has none),
+/// and for another device `device_name`, what that is called here. Once `left` completes (its asker is gone), nothing more
+/// is asked of serve. One that serve has already is closed, which keeps it from an open or a send it has not begun, not
+/// from an end; its answer is still waited for, so that the trace has it.
 pub async fn handle(state: &Arc<State>, cmd: &Value, left: impl Future<Output = ()>) -> Value {
+    let to = target(state, &cmd["device"]);
+    if let Ok(Some((device, name))) = &to {
+        let mut v = far::ask(state, device, cmd, left).await;
+        (v["device"], v["device_name"]) = (json!(device), json!(name));
+        return v;
+    }
     let id = state.cfg.lock().unwrap().id.clone();
     let caller = id.as_deref().and_then(|dev| caller(cmd, dev));
-    let traced = match cmd["cmd"].as_str() {
-        Some("term_open_cmd") => Some("open"),
-        Some("term_end") => Some("end"),
-        Some("term_send") if !cmd["answer"].is_null() => Some("answer"),
-        _ => None,
-    };
-    let asked = here(state, cmd).and_then(|()| match &id {
-        None if traced.is_some() => Err(NO_ID),
-        _ => request(cmd, id.as_deref().unwrap_or_default(), caller.as_ref()),
+    let verb = Verb::of(cmd);
+    let traced = verb.and_then(|v| v.traced(cmd));
+    let asked = to.and_then(|_| {
+        let verb = verb.ok_or("unknown cmd")?;
+        if id.is_none() && traced.is_some() {
+            return Err(NO_ID);
+        }
+        let mut args = verb.args(cmd);
+        // `cwd` is as it was typed, for another device. An older CLI has this one's there.
+        if verb.word == "open" && !cmd["cwd_here"].is_null() {
+            args["cwd"] = cmd["cwd_here"].clone();
+        }
+        Ok((verb, request(verb, args, id.as_deref().unwrap_or_default(), caller.as_ref(), None)?))
     });
     let mut v = match asked {
-        Ok(req) => {
-            let wait = if traced == Some("open") { OPEN_WAIT } else { WAIT };
-            // With no answer, what changes something may have done so.
-            let silent = if traced.is_some() || cmd["cmd"] == "term_send" { code::UNSURE } else { code::BUSY };
-            crate::term::local_watched(state, &req, wait, left, silent).await
-        }
+        Ok((verb, req)) => crate::term::local_watched(state, &req, Within::Up(verb.wait_for(&req)), left, verb.silent()).await,
         Err(e) => err(e),
     };
     if let (Some(op), Some(id)) = (traced, &id) {
-        trace(state, id, op, caller.as_ref(), &v);
+        trace(state, id, op, caller.as_ref(), None, &v);
     }
     v["device"] = json!(id);
     v
@@ -96,44 +210,40 @@ fn caller(cmd: &Value, dev: &str) -> Option<Caller> {
     term_id(&cmd["caller"]).map(|term| Caller { dev: dev.into(), term: term.into() })
 }
 
-/// `v` when it is a terminal's id, `term:pty:<key>`, and nothing else.
-fn term_id(v: &Value) -> Option<&str> {
-    v.as_str().filter(|s| s.strip_prefix("term:pty:").is_some_and(key_ok))
+/// Whether `s` is a terminal's id, `term:pty:<key>`, and nothing else.
+fn is_id(s: &str) -> bool {
+    s.strip_prefix("term:pty:").is_some_and(key_ok)
 }
 
-/// Whether `device` (its id or name; none or empty for this one) is this device.
-fn here(state: &State, cmd: &Value) -> Result<(), &'static str> {
-    let name = match &cmd["device"] {
-        Value::Null => return Ok(()),
-        Value::String(s) if s.is_empty() => return Ok(()),
+/// `v` when it is a terminal's id ([`is_id`]).
+fn term_id(v: &Value) -> Option<&str> {
+    v.as_str().filter(|s| is_id(s))
+}
+
+/// The device `device` (an id or a name) means: none for this one, which no and an empty one mean too, else its id and what
+/// it is called here.
+pub(crate) fn target(state: &State, device: &Value) -> Result<Option<(String, String)>, &'static str> {
+    let name = match device {
+        Value::Null => return Ok(None),
+        Value::String(s) if s.is_empty() => return Ok(None),
         Value::String(s) => s,
         _ => return Err(UNKNOWN_DEVICE),
     };
-    match device_of(state, name) {
-        Device::Local => Ok(()),
-        Device::Remote(..) => Err(OTHER_DEVICE),
+    match device_or_id(state, name) {
+        Device::Local => Ok(None),
+        Device::Remote(id, name) => Ok(Some((id, name))),
         Device::Unknown => Err(UNKNOWN_DEVICE),
     }
 }
 
-/// What serve is asked for `cmd`.
-fn request(cmd: &Value, here: &str, caller: Option<&Caller>) -> Result<Value, &'static str> {
-    let (op, owned, fields): (_, _, &[&str]) = match cmd["cmd"].as_str() {
-        Some("term_ls") => ("told", false, &[]),
-        Some("term_find") => ("find", false, &["term"]),
-        Some("term_open_cmd") => ("open_cmd", true, &["name", "cwd", "argv"]),
-        Some("term_send") => ("say", true, &["term", "text", "enter", "keys", "answer"]),
-        Some("term_read") => ("read", false, &["term", "lines"]),
-        Some("term_end") => ("end_own", true, &["term"]),
-        _ => return Err("unknown cmd"),
-    };
-    let mut req = json!({"op": op});
-    if owned {
+/// What serve is asked for `verb` with `args` (its [`Verb::args`]) on this device, `here`; `far` goes with a `caller` on another.
+fn request(verb: &Verb, args: Value, here: &str, caller: Option<&Caller>, far: Option<&Far>) -> Result<Value, &'static str> {
+    let mut req = args;
+    req["op"] = json!(verb.op);
+    if verb.acts {
         (req["here"], req["caller"]) = (json!(here), json!(caller));
-    }
-    for k in fields {
-        if !cmd[k].is_null() {
-            req[k] = cmd[k].clone();
+        if let Some(far) = far {
+            req["far"] = json!(far);
         }
     }
     // Serve would only say that it cannot read it. Whatever it takes is far shorter.
@@ -143,17 +253,25 @@ fn request(cmd: &Value, here: &str, caller: Option<&Caller>) -> Result<Value, &'
     Ok(req)
 }
 
-/// Adds the line for `answer` to today's trace. One that cannot be written is a warning without the path.
-fn trace(state: &State, id: &str, op: &str, caller: Option<&Caller>, answer: &Value) {
-    let Some(root) = state.own_name.data_root() else { return };
-    let result = match answer["ok"] == true {
+/// What came of it, without a word that is not from here: `ok`, one of [`KNOWN`] or `failed`.
+fn outcome(answer: &Value) -> &'static str {
+    match answer["ok"] == true {
         true => "ok",
-        false => KNOWN.into_iter().find(|c| answer["error"] == *c).unwrap_or("failed"),
-    };
+        false => KNOWN.iter().copied().find(|c| answer["error"] == *c).unwrap_or("failed"),
+    }
+}
+
+/// Adds the line for `answer` to today's trace of this device, `id`; `device` is the other one it was done on. One that
+/// cannot be written is a warning without the path.
+fn trace(state: &State, id: &str, op: &str, caller: Option<&Caller>, device: Option<&str>, answer: &Value) {
+    let Some(root) = state.own_name.data_root() else { return };
     let now = chrono::Local::now();
     // The terminal serve found, never the words it was asked for with.
     let term = term_id(&answer["term"]);
-    let line = json!({"ts": now.timestamp_millis(), "op": op, "caller": caller, "term": term, "result": result});
+    let mut line = json!({"ts": now.timestamp_millis(), "op": op, "caller": caller, "term": term, "result": outcome(answer)});
+    if let Some(device) = device {
+        line["device"] = json!(device);
+    }
     let dir = rapp_net::config::device(root, id).join("term-log");
     if let Err(e) = append(&dir, &format!("{}.jsonl", now.format("%Y-%m-%d")), &format!("{line}\n")) {
         state.log.event(Lvl::Warn, "term_log_failed", json!({"err": e.kind().to_string()}));
@@ -184,29 +302,37 @@ pub(crate) mod tests {
     use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
     pub(crate) const ID: &str = "123456789";
-    const ME: &str = "term:pty:00000000000000aa";
-    const CHILD: &str = "term:pty:00000000000000bb";
-    const SECRET: &str = "zqsecret";
-    const SOON: Duration = Duration::from_secs(10);
+    /// The other device that `dev` knows.
+    pub(crate) const OTHER: &str = "987654321";
+    pub(crate) const ME: &str = "term:pty:00000000000000aa";
+    pub(crate) const CHILD: &str = "term:pty:00000000000000bb";
+    pub(crate) const SECRET: &str = "zqsecret";
+    pub(crate) const SOON: Duration = Duration::from_secs(10);
 
     /// A service on a directory of its own, whose rapp-term is this test.
     pub(crate) struct Dev {
         pub(crate) svc: Service,
         pub(crate) dir: tempfile::TempDir,
+        id: String,
         /// What serve is asked, and "left" when the asker of a request without an answer is gone.
-        asked: UnboundedReceiver<Value>,
+        pub(crate) asked: UnboundedReceiver<Value>,
     }
 
     /// `answer` is serve's; none: it gives none until its asker is gone.
     pub(crate) async fn dev(answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) -> Dev {
+        dev_as(ID, "Mac-A", answer).await
+    }
+
+    /// [`dev`] with this id and name.
+    pub(crate) async fn dev_as(id: &str, name: &str, answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) -> Dev {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("local");
         std::fs::create_dir(&home).unwrap();
         // Found before any installed one, and does not start.
         std::fs::write(dir.path().join(format!("rapp-host{}", std::env::consts::EXE_SUFFIX)), "").unwrap();
-        let cfg = json!({"id": ID, "name": "Mac-A", "password": "p", "port": 0, "ipc_port": 0});
+        let cfg = json!({"id": id, "name": name, "password": "p", "port": 0, "ipc_port": 0});
         std::fs::write(home.join("service.json"), cfg.to_string()).unwrap();
-        std::fs::write(home.join("hosts.json"), json!([{"id": "987654321", "name": "Mac-B"}]).to_string()).unwrap();
+        std::fs::write(home.join("hosts.json"), json!([{"id": OTHER, "name": "Mac-B"}]).to_string()).unwrap();
         let svc = Service::start(Opts {
             home,
             bin_dir: Some(dir.path().into()),
@@ -260,21 +386,21 @@ pub(crate) mod tests {
                 });
             }
         });
-        Dev { svc, dir, asked }
+        Dev { svc, dir, id: id.into(), asked }
     }
 
     impl Dev {
-        async fn ask(&self, cmd: Value) -> Value {
+        pub(crate) async fn ask(&self, cmd: Value) -> Value {
             handle(&self.svc.state, &cmd, std::future::pending()).await
         }
 
         /// The next thing serve saw.
-        async fn next(&mut self) -> Value {
+        pub(crate) async fn next(&mut self) -> Value {
             tokio::time::timeout(SOON, self.asked.recv()).await.expect("serve was asked").unwrap()
         }
 
         fn log_dir(&self) -> std::path::PathBuf {
-            self.dir.path().join("devices").join(ID).join("term-log")
+            self.dir.path().join("devices").join(&self.id).join("term-log")
         }
 
         /// The files of the trace, by name.
@@ -284,27 +410,27 @@ pub(crate) mod tests {
             all
         }
 
-        fn trace_text(&self) -> String {
+        pub(crate) fn trace_text(&self) -> String {
             self.files().iter().map(|f| std::fs::read_to_string(f).unwrap()).collect()
         }
 
-        fn lines(&self) -> Vec<Value> {
+        pub(crate) fn lines(&self) -> Vec<Value> {
             self.trace_text().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
         }
 
         /// `(op, term, result)` of every line.
-        fn results(&self) -> Vec<(String, Value, String)> {
+        pub(crate) fn results(&self) -> Vec<(String, Value, String)> {
             let text = |v: &Value| v.as_str().unwrap().to_string();
             self.lines().iter().map(|l| (text(&l["op"]), l["term"].clone(), text(&l["result"]))).collect()
         }
 
-        fn service_log(&self) -> String {
+        pub(crate) fn service_log(&self) -> String {
             self.svc.state.log.flush();
             std::fs::read_to_string(self.dir.path().join("logs").join(crate::LOG_FILE)).unwrap()
         }
 
         /// A client of the local IPC that has sent `cmds`.
-        async fn client(&self, cmds: &[Value]) -> BufReader<TcpStream> {
+        pub(crate) async fn client(&self, cmds: &[Value]) -> BufReader<TcpStream> {
             let token = std::fs::read_to_string(self.dir.path().join("local/ipc.token")).unwrap();
             let mut s = TcpStream::connect(("127.0.0.1", self.svc.ipc_port)).await.unwrap();
             let mut text = format!("{}\n", json!({"token": token}));
@@ -313,7 +439,7 @@ pub(crate) mod tests {
             BufReader::new(s)
         }
 
-        async fn until_traced(&self, n: usize) {
+        pub(crate) async fn until_traced(&self, n: usize) {
             let wait = async {
                 while self.trace_text().lines().count() < n {
                     tokio::time::sleep(Duration::from_millis(10)).await;
@@ -323,7 +449,7 @@ pub(crate) mod tests {
         }
     }
 
-    async fn reply(c: &mut BufReader<TcpStream>) -> Value {
+    pub(crate) async fn reply(c: &mut BufReader<TcpStream>) -> Value {
         let mut line = String::new();
         tokio::time::timeout(SOON, c.read_line(&mut line)).await.expect("a reply").unwrap();
         serde_json::from_str(&line).unwrap()
@@ -345,6 +471,12 @@ pub(crate) mod tests {
                 json!({"op": "open_cmd", "here": ID, "caller": me, "name": "w", "cwd": "/", "argv": ["ls"]}),
             ),
             (json!({"cmd": "term_open_cmd", "cwd": "/", "name": null}), json!({"op": "open_cmd", "here": ID, "caller": null, "cwd": "/"})),
+            // What was typed is for another device; here it is where that is from where it was typed.
+            (
+                json!({"cmd": "term_open_cmd", "cwd": "x", "cwd_here": "/a/x"}),
+                json!({"op": "open_cmd", "here": ID, "caller": null, "cwd": "/a/x"}),
+            ),
+            (json!({"cmd": "term_open_cmd", "cwd": null, "cwd_here": "/a"}), json!({"op": "open_cmd", "here": ID, "caller": null, "cwd": "/a"})),
             // What is missing is serve's to refuse, as for the others.
             (json!({"cmd": "term_open_cmd"}), json!({"op": "open_cmd", "here": ID, "caller": null})),
             (json!({"cmd": "term_find"}), json!({"op": "find"})),
@@ -363,7 +495,7 @@ pub(crate) mod tests {
         let mut c = d.client(&[json!({"cmd": "term_open", "app": "Terminal", "from": "last", "cwd": "/"})]).await;
         assert_eq!(reply(&mut c).await, json!({"ok": true, "op": "open"}));
         assert_eq!(d.next().await, json!({"op": "open", "app": "Terminal", "from": "last"}));
-        assert_eq!(d.lines().len(), 5, "{:?}", d.lines());
+        assert_eq!(d.lines().len(), 7, "{:?}", d.lines());
     }
 
     #[tokio::test]
@@ -420,7 +552,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// Every code of rapp-term is one the trace knows.
+    /// Every code of rapp-term is one the trace knows, but for the one that is settled between two devices and leaves no line.
     #[test]
     fn no_code_is_forgotten() {
         let text = include_str!("../../term/src/serve/commands.rs");
@@ -428,7 +560,7 @@ pub(crate) mod tests {
         let codes: Vec<&str> = codes.lines().filter(|l| l.trim().starts_with("pub const")).map(|l| l.split('"').nth(1).unwrap()).collect();
         assert!(codes.contains(&code::GONE));
         for c in codes {
-            assert!(KNOWN.contains(&c), "{c}");
+            assert_eq!(KNOWN.contains(&c), c != code::PARENT, "{c}");
         }
     }
 
@@ -461,17 +593,18 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn another_device_is_refused() {
+    async fn another_device_is_not_asked_here() {
         let mut d = dev(done).await;
+        // It has no key, so it reaches none; one that is not on its list is called by its id.
         for (device, want) in [
-            (json!("987654321"), OTHER_DEVICE),
-            (json!("mac-b"), OTHER_DEVICE),
-            (json!("nobody"), UNKNOWN_DEVICE),
-            (json!(123456789), UNKNOWN_DEVICE),
+            (json!(OTHER), json!({"ok": false, "error": NO_KEY, "device": OTHER, "device_name": "Mac-B"})),
+            (json!("mac-b"), json!({"ok": false, "error": NO_KEY, "device": OTHER, "device_name": "Mac-B"})),
+            (json!("234567891"), json!({"ok": false, "error": NO_KEY, "device": "234567891", "device_name": "234567891"})),
+            (json!("nobody"), json!({"ok": false, "error": UNKNOWN_DEVICE, "device": ID})),
+            (json!(123456789), json!({"ok": false, "error": UNKNOWN_DEVICE, "device": ID})),
         ] {
-            for cmd in ["term_ls", "term_open_cmd", "term_end"] {
-                let r = d.ask(json!({"cmd": cmd, "device": device, "cwd": "/", "term": "w"})).await;
-                assert_eq!(r, json!({"ok": false, "error": want, "device": ID}));
+            for cmd in ["term_ls", "term_open_cmd", "term_send"] {
+                assert_eq!(d.ask(json!({"cmd": cmd, "device": device, "cwd": "/", "term": "w"})).await, want);
             }
         }
         assert!(d.asked.try_recv().is_err(), "serve was asked");
@@ -569,9 +702,11 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn with_no_answer_the_outcome_is_unknown() {
         let mut d = dev(|_| None).await;
-        assert_eq!(unanswered(&mut d, json!({"cmd": "term_open_cmd", "cwd": "/"})).await, (json!(code::UNSURE), 9));
+        // An open or a send may wait for a person too: 100 s more by default (exec-permission spec §4.4).
+        assert_eq!(unanswered(&mut d, json!({"cmd": "term_open_cmd", "cwd": "/"})).await, (json!(code::UNSURE), 19));
         assert_eq!(unanswered(&mut d, json!({"cmd": "term_end", "caller": ME, "term": "w"})).await, (json!(code::UNSURE), 2));
-        assert_eq!(unanswered(&mut d, json!({"cmd": "term_send", "term": "w", "text": "x"})).await, (json!(code::UNSURE), 2));
+        assert_eq!(unanswered(&mut d, json!({"cmd": "term_send", "term": "w", "text": "x"})).await, (json!(code::UNSURE), 12));
+        assert_eq!(unanswered(&mut d, json!({"cmd": "term_send", "term": "w", "text": "x", "hold": 1})).await, (json!(code::UNSURE), 2));
         // Nothing can have come of this one.
         assert_eq!(unanswered(&mut d, json!({"cmd": "term_read", "term": "w"})).await, (json!(code::BUSY), 2));
         let unsure = |op: &str| (op.to_string(), Value::Null, code::UNSURE.to_string());

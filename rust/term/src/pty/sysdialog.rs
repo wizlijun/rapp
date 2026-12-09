@@ -101,11 +101,11 @@ pub fn on_screen() -> Vec<Dialog> {
 }
 
 #[cfg(target_os = "macos")]
-mod mac {
+pub(crate) mod mac {
     use super::{is_prompt, text_of, Dialog};
     use std::ffi::{c_char, c_void};
 
-    type CFTypeRef = *const c_void;
+    pub(crate) type CFTypeRef = *const c_void;
     type CFIndex = isize;
 
     #[repr(C)]
@@ -157,9 +157,9 @@ mod mac {
     }
 
     /// A CFString made from `s`, released when dropped.
-    struct Str(CFTypeRef);
+    pub(crate) struct Str(pub(crate) CFTypeRef);
     impl Str {
-        fn new(s: &str) -> Str {
+        pub(crate) fn new(s: &str) -> Str {
             // SAFETY: the bytes outlive the call, which copies them.
             Str(unsafe { CFStringCreateWithBytes(std::ptr::null(), s.as_ptr(), s.len() as CFIndex, UTF8, 0) })
         }
@@ -174,7 +174,7 @@ mod mac {
     }
 
     /// A value got from a Copy call, released when dropped.
-    struct Owned(CFTypeRef);
+    pub(crate) struct Owned(pub(crate) CFTypeRef);
     impl Drop for Owned {
         fn drop(&mut self) {
             if !self.0.is_null() {
@@ -185,7 +185,7 @@ mod mac {
     }
 
     /// `v` as a Rust string, when it is a CFString.
-    fn string(v: CFTypeRef) -> Option<String> {
+    pub(crate) fn string(v: CFTypeRef) -> Option<String> {
         // SAFETY: `v` is a live CF object (checked for null, then for its type); the buffer is sized for it.
         unsafe {
             if v.is_null() || CFGetTypeID(v) != CFStringGetTypeID() {
@@ -202,7 +202,7 @@ mod mac {
     }
 
     /// An attribute of an accessibility element (owned), or null.
-    fn attr(e: CFTypeRef, name: &str) -> Owned {
+    pub(crate) fn attr(e: CFTypeRef, name: &str) -> Owned {
         let n = Str::new(name);
         let mut out: CFTypeRef = std::ptr::null();
         // SAFETY: `e` is a live AXUIElement; `out` is written only on success.
@@ -211,7 +211,7 @@ mod mac {
     }
 
     /// The elements of a CFArray `a` (borrowed from it), none when it is not one.
-    fn items(a: CFTypeRef) -> Vec<CFTypeRef> {
+    pub(crate) fn items(a: CFTypeRef) -> Vec<CFTypeRef> {
         // SAFETY: `a` is checked to be a live CFArray; its items stay alive while it does.
         unsafe {
             if a.is_null() || CFGetTypeID(a) != CFArrayGetTypeID() {

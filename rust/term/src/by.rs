@@ -24,6 +24,16 @@ pub struct Caller {
     pub term: String,
 }
 
+/// What the device of a [`Caller`] on another device says of it: only that one can look.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Far {
+    /// What the caller is called now.
+    pub name: String,
+    /// The whole id of a terminal that is gone there.
+    #[serde(default)]
+    pub gone: Option<String>,
+}
+
 /// Whether the terminal that `by` opened is the `caller`'s: it opened it, or the one that did is gone
 /// (`parent_gone`) and the caller, on the same device, has its name (`caller_name`) now.
 pub fn owns(by: Option<&By>, caller: &Caller, caller_name: Option<&str>, parent_gone: bool) -> bool {

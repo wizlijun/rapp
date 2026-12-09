@@ -2654,7 +2654,7 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 
 - [x] 用户报一台 Mac 上某个文本终端滚轮/触控板都翻不了历史，新开的终端正常；`printf '\e[?1049l'` 后恢复。原因：全屏程序没收尾就退出，终端留在备用画面（alt screen），滚轮按 alt 规则发方向键、不翻历史。修法：被控端每秒探前台时，前台是 holder 启动的 shell（且名字在 `SHELLS` 里）而模拟器仍在 alt 或鼠标上报开着，连续两次就往窗口和模拟器同时写关掉它们的序列（`Emu::leftovers`、`clear_leftovers`）；输出泵改为在窗口锁内喂模拟器，保证两边顺序一致。
 - [ ] 实机：① 在终端里 `printf '\e[?1049h'; seq 3000`（或 `kill -9` 一个开着的 vim），2 秒内画面回到普通模式，rApp 里滚轮/触控板能翻历史，本机窗口也回到原来的内容；② vim/less/htop 正常开着时不被打断；③ `exec vim` 不被打断。
-- [ ] Windows：`run_win` 的探测循环还没接 `clear_leftovers`（要过 Windows 门禁），Windows 机器接上后在 `scripts/check-windows.ps1` 跑过再合。
+- [x] Windows：`run_win` 的探测循环已接上 `clear_leftovers` 并过 Windows 门禁。
 
 ## macOS 系统级服务（分支 `feat/macos-daemon`，规格 `docs/superpowers/specs/2026-12-01-rapp-macos-system-service-design.md`，2026-12-01）
 
@@ -3020,10 +3020,10 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [x] 2026-12-08（分支 `fix/needs-plain`）：负载和 AI 额度行只提醒，没有按钮、不再推荐别的设备；负载点 ✕ 就一直忽略。
 - [ ] **2027-03-03 前后：回顾提醒日志**，定保留策略、要不要同步到中心服务、怎么让助理据此降权（用户 2026-12-03：「一直保留着，等 3 个月后再决策」）。
 - 实机检查：
-  - [ ] 1. 负载告警点 ✕：计数减一，「已忽略 1」出现；重启 app 后仍在「已忽略」里
-  - [ ] 2. 同一台设备负载恢复正常一分钟后再告警，或从注意升到危险：都不再出现，在「已忽略」里点「恢复」才回来（2026-12-08 改，规格 §12）
+  - [ ] 1. 负载告警点 ✕：计数减一，「已忽略 1」出现；重启 app 后仍在「已忽略」里。2026-12-09 看 Mac 的提醒日志：本机内存 00:10 重启后仍是已忽略（`quiet: true`）。还差在界面上点一次 ✕ 看计数
+  - [ ] 2. 同一台设备负载恢复正常一分钟后再告警，或从注意升到危险：都不再出现，在「已忽略」里点「恢复」才回来（2026-12-08 改，规格 §12）。2026-12-09 看 Mac 的提醒日志：本机内存 12-08 22:01 忽略后又告警 6 次（都是注意），全是 `quiet: true`，没有弹提示。还差升到危险和点「恢复」
   - [ ] 3. 终端里的程序问了新问题：被忽略的那一行重新出现
-  - [ ] 4. Mac 上忽略，连着同一个中心服务的 iPhone 上也不见了；iPhone 上「恢复」，Mac 上回来
+  - [ ] 4. Mac 上忽略，连着同一个中心服务的 iPhone 上也不见了；iPhone 上「恢复」，Mac 上回来。2026-12-09：Mac 的 `needs-quiet.json` 里有 3 条一直忽略的负载，Mac 的日志里没有点忽略的记录，应是从别的设备同步来的。还差照这一条两头各点一次
   - [ ] 5. 手机首页资源卡「知道了」后重开 app 仍不出现
   - [ ] 6. 数据目录 `devices/<本机id>/needs-log/` 里有当天的 jsonl，打开、点按钮、忽略都有记录
 
@@ -3192,7 +3192,34 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
   - 因为某个询问没开成，它还在时 5 分钟内不再开，免得点掉以后一下子出来好几个窗口
   - 真机核对过：系统提示框还在时，读得到它的窗口编号，Terminal 照样开出新窗口。没有用装好的 app 走一遍
 - [ ] 实机 7 装上新版后，屏幕上留一个不相干的系统询问，`rapp term open` 能开出终端
+- [x] 在 Host 的输入框里打了字又删掉、打开菜单又取消，巡检不再一直停着；真有没发出去的字，停 10 分钟后往手机发 1 次提醒（fix/host-unsent，2026-12-09）
+- [ ] 实机 8 装上新版后，在 Host 空闲时输入 `/resume` 再按 Esc，下一次巡检照常到
+- [ ] 实机 9 在 Host 的输入框里留几个字不发：到点后约 10 分钟手机上出现提醒；删掉后巡检恢复，提醒消失
 - [ ] 实机 6 重启电脑，5 分钟内 Host 回到岗位
+
+### Host Agent 终端：定时送的话由用户写、去掉确认框提醒、Host 标记、巡检和派活 skill（2026-12-09，feat/host-agent-terminal）
+
+规格 `docs/superpowers/specs/2026-12-09-rapp-host-agent-terminal-design.md`，计划 `docs/superpowers/plans/2026-12-09-rapp-host-agent-terminal.md`。组件配置升到第 2 版，正在用的 Mac 升级后不用改配置。
+
+- [ ] 实机 1 装上新版后不改配置：Host 照常在、到点收到「巡检」；`components.json` 里 `host` 有 `say`、`config_version` 是 2，没有 `patrol_minutes`、`blocked_minutes`；再重启一次服务，配置不变
+- [ ] 实机 2 `say` 改成每 1 分钟送「你好」：到点收到「你好」
+- [ ] 实机 3 去掉 `say`：不再定时送话；结束里面的程序，1 分钟内照样被重新运行
+- [ ] 实机 4 停在确认框 3 分钟：组件没有发 `ask`；手机「需要你」里照常有这个确认框；这期间没有送话进去
+- [ ] 实机 5 输入框里留几个字不发，等 10 分钟以上：手机收到 1 条「<终端名> 的定时送话停了…」（`key` 是 `host-say-stuck`）；删掉字：下一次到点正常送，提醒消失
+- [ ] 实机 6 `rapp term ls --json` 里 Host 那一行有 `"host_agent":true`，别的行没有；电脑的终端列表、设备页和手机卡片上有「Host」标记；关掉组件：标记没了，终端还在
+- [ ] 实机 7 在 Host 终端里对不是它开的终端 `rapp term end`、`rapp term send --answer`：都是退出码 5
+- [ ] 实机 8 `rapp components set host` 带 `patrol_minutes` 或 `blocked_minutes`：被拒，提示里说该怎么改
+- [x] 第 10 条前半（2026-12-09，用 0.15.165 的 rapp，`claude -p` 在 rapp 终端里跑）：装上 `rapp-host-patrol` 送「巡检」，它用了 skill、跑了 `rapp term ls`、一句话结束。第一次它把日志行记进了目录里现成的一个文件，skill 已改成默认记在 `patrol.log`
+- [ ] 第 10 条后半：另一个终端停在确认框，下一次「巡检」它在自己的终端里提问，手机「需要你」里看得到（要交互的 Host，没跑）
+- [x] 第 11 条（2026-12-09，同上）：装上 `rapp-host-dispatch` 交「另开一个终端生成写着 ok 的文件交回来」：开了终端、送了任务、答复了自己开的那个终端的信任框、等到停下、`rapp res get` 取回 `ok.txt`、`end` 收回；全程用编号
+- [x] 第 12 条：`AGENTS-host.md` 由 2 个 skill 拼成，3 份里没有用户名字、目录、设备号
+- 已知：通知的 `key` 不分设备，2 台电脑都开着 Host 时，一台的 `clear` 会盖掉另一台的通知（规格里写了，没改）
+- 已知（评审，2026-12-09）：`rapp update rollback` 回到旧版后，旧版不认 `say`，Host 组件显示「配置有误」；这时按旧格式重存配置，再升回新版也不会再转（版本号已是 2），要按新格式重写一次。规格 §6 没提回退
+- 已知（评审）：手改 `components.json`、不写 `config_version` 的新格式配置会被当成旧的：没有 `say` 的会被加上每 15 分钟「巡检」
+- 已知（评审）：升级后清旧提醒（`host-blocked`）的标记只在内存里；升级后、第一次看之前服务就停了，旧提醒可能留在手机上
+- [x] 手机从中心服务读的卡片，标记以前要等下一次变状态才出现；用户定了修（D3），标记变了也送一次（fix/host-decisions）
+- [ ] 实机：派活时子终端问「信任这个目录吗」Host 自己答；问要删文件或联网的命令时，Host 先在自己的终端里问（D1）
+- [ ] 实机：别的终端停在确认框，第一轮巡检不提，下一轮还停着才提（D2）
 - [ ] 没有跑过的：fish 的钩子、bash 4 以上
 
 ## iOS 上架：商店版与演示模式（feat/ios-store，2026-12-08）
@@ -3257,7 +3284,7 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - 留给第 2 段：
   - [x] 人在界面上点一下，要写一行 `ok` 的留痕（feat/term-open-files 做了）
   - [x] `put` 打印的路径，在 Windows 上会是 `\\?\` 开头的，要整理（feat/term-attach 做了）
-  - 没取完、没送完又不再有人接着传的 `.rapp-part` 不会被清理
+  - 没取完、没送完又不再有人接着传的 `.rapp-part` 不会自动清理；设置里「清空」会删掉 10 分钟没动过的
   - 没有本机副本时，钥匙被撤销、中继限流这几种也只说「连不上」；`rapp res ls` 问别的设备时，个别网络错误还是英文
 
 ## Linux 0.15.146 版本跟随对齐与发布（2026-12-08）
@@ -3283,16 +3310,22 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 
 OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `shell`、`edit` 设成 `ask`。电脑和手机都要装带这条分支的版本；升级前开着的终端要重开。
 
-- [ ] 1. 让它跑一条短命令：手机首页出「在等确认」的卡片，写着那条命令。按钮和电脑上一样：「拒绝」「总是允许」「允许一次」。点「允许一次」，命令跑了，下次同一条还会问。（0.15.157 上「允许」成功过一次，2026-12-08）
-- [ ] 2. 点「总是允许」：卡片换成以后不再问的范围（`touch *`）。点「返回」，又是那条命令。再点一次「总是允许」，点「确定总是允许」，命令跑了，下次不再问。
-- [ ] 2b. 在电脑上把鼠标移过 “Always allow”：手机卡片也换成范围，不多提醒一次。点「返回」，再点「允许一次」，只允许这一次。
-- [ ] 2c. 让它一次跑四种以上的命令（`mkdir … && cp … && mv … && chmod …`），点「总是允许」：只有「返回」和「进去看」。
-- [ ] 3. 让它用一条很长的命令写文件：卡片没有「允许」，只有「拒绝」和「进去看」。
-- [ ] 3b. 让它改一个文件：卡片写着文件名，同样只有「拒绝」和「进去看」。让子 agent 跑命令，点「拒绝」，它停下。
-- [ ] 3c. 终端窗口拉到 121 列以上（右边出现一栏）再做第 1 条：手机卡片照样有命令和三个按钮；手机打开会话，正文里没有右边那栏的字。
-- [ ] 4. 让它用提问工具问一个单选题：手机上点选项，它收到的是那一项。
-- [ ] 5. 手机打开会话：正文没有顶上的标签行和底下的输入框，「我说的」分得出来；「看原样」还在。
-- [ ] 6. 「命令▾」里的「压缩」「用量」发出去就执行。
+- [x] 1. 让它跑一条短命令：手机首页出「在等确认」的卡片，写着那条命令。按钮和电脑上一样：「拒绝」「总是允许」「允许一次」。点「允许一次」，命令跑了，下次同一条还会问。（0.15.157 上「允许」成功过一次，2026-12-08；2026-12-09 Mac 0.15.164、Duo 新版上过了）
+- [x] 2. 点「总是允许」：卡片换成以后不再问的范围（`touch *`）。点「返回」，又是那条命令。再点一次「总是允许」，点「确定总是允许」，命令跑了，下次不再问。（2026-12-09 过了）
+- [x] 2b. 在电脑上把鼠标移过 “Always allow”：手机卡片也换成范围，不多提醒一次。点「返回」，再点「允许一次」，只允许这一次。（2026-12-09 过了：同一框切换比手机点击多至少 7 次，多的来自鼠标）
+- [x] 2c. 让它一次跑四种以上的命令（`mkdir … && cp … && mv … && chmod …`），点「总是允许」：只有「返回」和「进去看」。（2026-12-09 过了）
+- [ ] 2d. 手机用 5G、CC001 的中继断着时打开 app，等它连上：卡片先只有「进去看」，一分钟内出三个按钮，不用重开 app（分支 `fix/relay-rebind`）。
+- [ ] 2e. 中继断了以后，`service.log` 里 `relay` 从 `connecting` 到 `connected` 不再隔几分钟（2026-12-08 晚 CC001 从固定端口 22028 连中继，反复断两三分钟，同时别的端口一直通；是谁卡的没查到）。
+- 2026-12-09 补记：Duo 走 5G（中继）重开 app，一打开就问到了能力，卡片一开始就有三个按钮，点「允许一次」成功。2d 要的「中继断着时打开」没碰上，2e 也还没碰上断线：0.15.162 起中继到 12:07 没断过。
+- 测试时 OpenCode 的免费额度会用完（当天用完要等到第二天）。可以接一个本机的假模型：`opencode.jsonc` 里 `providers` 写 `package: "@ai-sdk/openai-compatible"`、`settings.baseURL` 指向它，让它按提示词发 shell、edit、subagent 调用；确认框照样是 OpenCode 自己画的。子 agent 的请求如果马上就来，框里只写 `- 命令`（没有按钮）；假模型给子 agent 慢 5 秒，就是正常的 `$ 命令`。
+- 「总是允许」存下的规则按目录路径记，存在 OpenCode 自己的库里。目录删了再建，规则照样生效（2026-12-09 `mkdir *` 因此没问）。重测时换没允许过的命令，或换个目录。
+- [x] 3. 让它用一条很长的命令写文件：卡片没有「允许」，只有「拒绝」和「进去看」。（2026-12-09 过了，走中继）
+- [x] 3b. 让它改一个文件：卡片写着文件名，同样只有「拒绝」和「进去看」。让子 agent 跑命令，点「拒绝」，它停下。（2026-12-09 过了）
+- [x] 3c. 终端窗口拉到 121 列以上（右边出现一栏）再做第 1 条：手机卡片照样有命令和三个按钮；手机打开会话，正文里没有右边那栏的字。（2026-12-09 过了，227 列。窗口矮于 24 行时卡片故意不给「允许」，拉高后不用重开就有了）
+- [x] 4. 让它用提问工具问一个单选题：手机上点选项，它收到的是那一项。（2026-12-09 过了：点「蓝」收到「蓝」，走中继）
+- [x] 5. 手机打开会话：正文没有顶上的标签行和底下的输入框，「我说的」分得出来；「看原样」还在。（2026-12-09 过了，真模型 DeepSeek V4.1 Flash）
+- [ ] 6. 「命令▾」里的「压缩」「用量」发出去就执行。（2026-12-09：「压缩」从手机生效，「用量」弹出了框；但同时 OpenCode 多收到一条「用量」两字的消息，来历没查到。手机视图的「⋯」和命令有时没有或是灰的，记在 sotvault RAPP-261209-04）
+- [ ] 6b. 手机走 5G，锁屏一分钟再打开 rApp，进 OpenCode 终端：「⋯」里的命令几秒内就能点，不再灰半分钟（分支 `fix/terms-rewatch`：要终端列表的连接断了就马上重要一次，不再先等 30 秒）。「用量」弹的是 OpenCode 自己的窗口，用户说进终端操作即可，不用处理。
 - [ ] 7. 开着 OpenCode 重启电脑，恢复终端：提示符上预填的是 `opencode … --continue`。
 - [ ] 8. Linux、Windows 没试过：前台程序名、确认框的样子。
 
@@ -3306,7 +3339,14 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - 2026-12-08 Duo 上用 0.15.149、0.15.150 试过：GitHub 约 50 KB/s，锁屏后停住，没下完；所以改了下载地址
 - [ ] 下载中断网，再点「重试」，从断点接着下（Mac 退出 app 后从头下）
 - [ ] 时区在中国大陆、开着代理：下载地址带 `?cn=1`，转到 ModelScope（网站部署后先用 curl 看，再在 app 里试）
-- [ ] Windows：下载地址也带 `?cn=1`（`rust/speech-linux/src/win/plan.rs` 的 `url_for_attempt`，时区 `China Standard Time`），在 Windows 机器上改、过门禁
+- [x] Windows：下载地址也带 `?cn=1`（`rust/speech-linux/src/win/plan.rs` 的 `url_for_attempt`，时区 `China Standard Time`），在 Windows 机器上改、过门禁。Mac 上写的 `origin/feat/windows-model-source` 没有合并，用不着了
+- [ ] Windows：实际下一次模型。`China Standard Time` 分不开大陆和香港，香港也会带 `?cn=1`
+- [x] 解压少占内存（feat/xasr-unpack-memory）：Mac 上峰值 838 → 683 MB，30 段录音识别结果不变
+- [x] 内存小的 iPhone：12 mini（2026-12-09，main 419087e3 的代码）约 11 秒下完、32 秒解压，峰值 935 MB，离系统上限最少还剩 1264 MB；按住说话能认，最长一段 92.7 秒，松手后 187 ms 出定稿
+- 安卓模拟器（Android 16 手机，没有系统识别，2026-12-09）：
+  - [x] 只有蜂窝时点「下载」，提示「只在 Wi-Fi 下下载」
+  - [x] 下载中断网，提示「网络不通」，断点文件留着
+  - [ ] 点「重试」从断点接着下、解压、按住说话能认：没看到结果，模拟器因为降负载停了
 - iPhone 后台下载（feat/model-download，`2026-12-08-rapp-resource-links-design.md`）：
   - [x] 模拟器：强行结束后重开接着下；切到后台 9 分钟从 7 MB 到 59 MB；app 不在时下完，再打开自动解压、加载；解压时内存峰值约 906 MB
   - [x] Mac：同一份代码单独跑过完整下载，和「下完没解压」接着解压
@@ -3320,7 +3360,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] iPhone 只有蜂窝时点「下载」，提示要 Wi-Fi
 - [ ] 安卓平板（没有系统中文识别）：按住提示去「语音识别」下载；下完能用
 - [ ] 「开源许可」和「许可原文」在手机、平板、电脑上都打得开
-- [ ] Windows 仍用微信模型，要在 Windows 机器上另换
+- [x] Windows 已换 X-ASR（`load-dynamic` 官方 `onnxruntime.dll`、`rapphub.com` `?cn=1` 时区选源、HTTP Range 断点续传、WASAPI `AudioCategory_Communications` 语音突显、删除模型与清理旧 `wx-asr`）
 - 模拟器（2026-12-08）走过一遍：清掉旧 `wx-asr`、真实下载（这里的网络约 17 分钟）、校验、解包、加载、删除；没测说话
 
 ## 语音突显：说话时压低旁人的声音（feat/voice-isolation，2026-12-08）
@@ -3357,8 +3397,45 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
   - [ ] 11 A 的 `~/Documents` 里放一个文件，在终端里 `echo` 它的完整路径：有下划线，点得开。记下 A 上有没有弹「访问文稿文件夹」的授权框，不允许时是什么样
   - [ ] 12 A 上跑十分钟很忙的日志，每行一个新路径：`i=0; while sleep 0.1; do i=$((i+1)); echo log/$i.txt; done`，B 一直看着。B 是电脑，或和 A 在同一个局域网时，A 的 `~/Library/Logs/rapp/service.log` 不因此变长；B 是手机或平板、走中继时，每问一次留一行连接记录，一分钟约 6 行，这是接受的。A 和 B 的 CPU 都低；停下来后 `echo docs/a.md`，十几秒内有下划线
   - [ ] 13 iPhone 和 iPad：软键盘开着时点一个文件，再关掉预览：画面和键盘都还正常，能接着打字
-- 留给以后：5 MB 的设置；「在远端打开」；Markdown 查看页和配图；只有文件名、不带目录的不认；全屏程序自己断开的路径不认；盘卡住时 `rapp res ls` 会把没问到大小的文件说成「文件没了」
+- 留给以后（5 MB 的设置、「在远端打开」、Markdown 查看页和配图，feat/res-view 做了）：只有文件名、不带目录的不认；全屏程序自己断开的路径不认；盘卡住时 `rapp res ls` 会把没问到大小的文件说成「文件没了」
 - [ ] 请 Windows 的集成会话留意：点后台窗口时按下和得到焦点的先后没有在 Windows 上看过；能运行的文件名字里带逗号、空格时，资源管理器选中的是不是它，也没有看过
+
+## 会话资源第 4 段：卡片和大纲（feat/res-cards，2026-12-09）
+
+规格 `docs/superpowers/specs/2026-12-07-rapp-session-resources-design.md` §7、§17；计划 `docs/superpowers/plans/2026-12-09-rapp-res-cards.md`
+
+- [x] `rapp res card`、`rapp res toc` 把卡片和大纲写进数据目录并交出去；手机和平板的查看页有「卡片」「大纲」，没有卡片时是「生成卡片」；可选的 skill 在 `integrations/claude-code/rapp-files/`
+- 实机检查（A 是文件所在的 Mac，B 是手机；两边都装同一个新版本）：
+  - [ ] 1 A 的终端：`printf '结论在这里\n· 一条要点\n' | rapp res card docs/a.md`，打印一个地址；`~/rapp/files/cards/` 下面有它，项目目录里没有多出文件
+  - [ ] 2 手机上点 `docs/a.md`：有「卡片」，点开是两行。改一下 `a.md` 再点开：卡片上写「文档后来改过」
+  - [ ] 3 A 上开 Claude Code，让它写一份没有卡片的文档。手机点开，点「生成卡片」：那个会话收到一句话，它运行 `rapp res card`，几分钟内「卡片」自己出现。Codex、OpenCode 各试一次，记下它们问不问权限
+  - [ ] 4 Claude Code 正在问「允许吗」时点「生成卡片」：不送，写「它在等你回答，先去回答」。前台是命令行时也不送
+  - [ ] 5 装上 skill，让 Claude Code 写一篇长文档，不提卡片：它自己交出文档和卡片
+  - [ ] 6 没装 skill 时，前 3 段的功能照常
+- 0.15.162 以前的设备没有这条命令：点「生成卡片」不送，写要升级到哪一版（fix/res-old-cards，2026-12-09）
+- 已知的限制：等了 3 分钟才写好的卡片，要重新打开文档才看得到；从「资源」里打开的旧文件没有卡片按钮；HTML 和系统预览里没有卡片
+- 汇报卡片规格里的 skill 还没有做，做的时候和 `rapp-files` 合并
+
+## 会话资源第 3 段：查看页、在远端打开、资源页（feat/res-view，2026-12-09）
+
+规格 `docs/superpowers/specs/2026-12-07-rapp-session-resources-design.md` §6、§16；计划 `docs/superpowers/plans/2026-12-09-rapp-res-view.md`
+
+- [x] 手机和平板有自己的查看页：Markdown 带大纲和图片，图片能放大，HTML 在应用里打开；大文件可以在远端打开；手机首页卡片写「这个会话交出了 N 个文件」；取到本机的文件列在一处
+- 实机检查（A 是文件所在的 Mac，B 是看的那台；两边都装同一个新版本）：
+  - [ ] 1 A 的终端里让 AI 写一份带两张图的 `.md`，图在旁边的目录里。iPhone 上点它：看到正文和图，「大纲」点一个标题，跳到那里。AI 再往里加一张图，关掉再点一次：新图也在
+  - [ ] 2 A 的终端里 `mkfile 6m docs/big.pdf; echo docs/big.pdf` 换成一个真的大 PDF。iPhone 上点它：先写大小，三个按钮。点「在远端打开」：A 上默认应用开了它，手机进到那个应用的画面。等的时候切到别的会话：不会被拉走，有一句提示
+  - [ ] 3 A 锁着屏时再做一次第 2 条；默认应用要启动很久的（比如 Xcode）再做一次
+  - [ ] 4 `echo ls > docs/r.command` 这类能运行的文件超过 5 MB 时点「在远端打开」：A 上什么都不运行，手机上说明原因
+  - [ ] 5 iPhone、iPad、安卓各点一个 AI 写的 HTML（带图、带脚本画的图表、没写编码的中文）：样子对，「完成」「分享」能用，网页里的链接在浏览器里开。iOS 在网页里左右滑能前进后退
+  - [ ] 6 iPad 接键盘：查看页和网页开着时打字，终端里不能多出字；网页里的输入框能打字
+  - [ ] 7 安卓：从网页点链接到浏览器、分享，再回来，会话没有断
+  - [ ] 8 手机首页：会话用 `rapp res add` 交出 3 个文件，卡片上写「这个会话交出了 3 个文件」，点开是这 3 个，新的在前
+  - [ ] 9 A 关机，手机「资源」里点取过的文件：打开的是本机那份，写明什么时候取的。每一行有设备名和原路径
+  - [ ] 10 Mac 的「资源」里打开一个文件，关掉再看列表：时间和位置没变。删一个，清空一次；正在取大文件时清空，那个文件照样取完
+  - [ ] 11 设置里把「超过多大先问」改成 1 MB，点一个 2 MB 的文件：先问
+- 已知的限制：iPad 键盘在网页链接上按回车不打开；安卓的网页用脚本读旁边的文件读不到（iOS 可以）；文档里的图片名大小写和磁盘上不一样时缺图；图片本身是符号链接时缺图；「超过多大先问」不管文档带来的图，这些最多 20 MB
+- 没有证实的假设：登录后的 macOS 服务总有桌面，所以清单里都写 `opens`
+- [ ] 请 Windows 的集成会话留意：新代码只做过类型检查；单个大写字母的目录会当成盘符显示
 
 ## 终端输入框带附件（feat/term-attach，2026-12-08）
 
@@ -3400,7 +3477,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
   - [x] 5 恢复 claude、codex、opencode 的终端，填的和以前一样（`--continue`、`resume --last`）。Mac 0.15.157，强杀终端的进程后恢复，没有重启电脑：`claude --continue`、`codex resume --last`、`opencode --continue`
   - [x] 6 Linux：2026-12-08 在 Debian 13 arm64 的虚拟机里做了 1 到 3，0.15.157，程序是照协议写的模拟程序。bash、zsh、fish 各在同一个目录开两个终端，真重启两次：各自填好自己的命令，没有自己跑；按回车，参数（空格、单引号、反斜杠、中文、`$HOME`、`!x`）和目录都不变。强杀后不到 2 秒清状态。`rapp-term` 的测试也在上面跑过；`restore_never_answers_a_startup_question` 只认 macOS 的回显顺序，已改。没有经过 Linux 的 rApp 界面
   - [x] 7 fish：4.0.2，和 6 一起做的，按回车后参数不变
-- [ ] Windows：强杀后清状态的那一行在分支 `feat/osc-7501-windows`，等 Windows 机器过了 `scripts/check-windows.ps1` 再合并。7577 在 Windows 上还没做，跟 Windows 首发一起
+- [x] Windows：强杀后清状态（原分支 `feat/osc-7501-windows`）已合入并过 `scripts/check-windows.ps1`；7577 在 Windows 上另行跟进
   - 请 Windows 的集成会话顺便看一下恢复终端和程序状态：预填的命令超过 1000 字节就不填、`pump_output` 和主循环共用一个 `Tracker`，这两处是共用代码，在 Windows 上只做过类型检查，没有跑
 - 已知的限制：
   - 同一个目录里开两个 opencode，只给一个发话，两个都显示在干活。是 opencode 自己的：两个报的是同一份状态，rapp 分不出来。等确认时会不会也串，没试
@@ -3424,7 +3501,110 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - 脚本超时但授权都在：说「太忙，等一会再新建」，不再叫用户去授权
 - [x] 实测：账户在后台、屏幕停在登录窗口时，`open -a Terminal x.command` 2 秒开出来
 - [x] clippy（workspace）、`flutter analyze`、rapp-term 单测 577 条、相关的 6 个界面测试文件
-- [ ] **合并前还要跑**：`cargo test --workspace --no-fail-fast` 跑到 rapp-term 的 `tests/reply.rs` 时停下（用户要求先停编译和测试，机器负载太高），之前的没有失败，要从头重跑；`flutter test` 全量还没开始
+- [x] `cargo test --workspace`：只有 `bare_id_prefers_lan`、`forcing_moves_new_requests_off_the_lan` 失败（这台 Mac 的代理造成，`main` 上也失败）；`flutter test` 6212 条全过
 - [ ] 实机 1 在「自动化」里关掉 rApp 下面的 Ghostty，新建：开在「终端」里，提示说明原因
 - [ ] 实机 2 打开以后再新建：开在 Ghostty 里，没有这条提示
 - 没做：「恢复」改开在「终端」里时没有说明
+
+## 鉴权中心：rapp auth（feat/auth，2026-12-09）
+
+规格 `docs/superpowers/specs/2026-12-08-rapp-auth-design.md`；计划 `docs/superpowers/plans/2026-12-08-rapp-auth.md`；操作说明 `docs/auth-vault.md`
+
+- [x] 规格 §10 第 1–9、11 条：`cargo test -p rapp-testkit --test auth`。第 6 条的「甲是老版本」只测了对回答的判断，没有用真的老版本
+- [x] 第 10 条：2026-12-09 用真的 OneCLI 3.1.0 和假钥匙，两台设备在同一台 Mac 上（`with_a_real_vault`，平时不跑）
+- [x] `cargo test --workspace`（2026-12-09）：3521 过，3 失败。`bare_id_prefers_lan`、`forcing_moves_new_requests_off_the_lan` 在 `main` 上也失败（这台 Mac 的代理）；`get_through_the_relay_goes_on_after_a_break` 等回答超时，单独重跑 4 遍都过。clippy（workspace）干净；Linux 和 Windows 只做过类型检查
+- 要真机做的：
+  - [ ] 1 第 12 条：两台电脑，金库那台 Mac 真的睡一次。另一台正在跑的请求 30 秒左右报错，没有一直等；唤醒后再发就通。`rapp auth run` 在睡着时 10 秒左右报「连不上」
+  - [ ] 2 另一台是 Linux：`rapp auth run -- curl` 通，`roots-plus.pem` 用的是那台自己的根证书
+  - [ ] 3 第 0 期剩的一条：Claude Code 用真账号在 `rapp auth run --` 里对话一次，金库的记录里没有 `api.anthropic.com`
+  - [ ] 4 挑一个真项目，把它的一把 key 照 `docs/auth-vault.md` 搬进金库走通。要用户在场
+  - [ ] 5 没有界面的 Linux 主机怎么用密码登录金库那台：命令行里没有「添加设备」，现在要先用有界面的 rApp 连一次
+- [x] 审查留下的 4 个小问题（fix/auth-minors，2026-12-09）：端口分享给所有设备时 `ls` 和 `take` 都提醒，到期的也是；`pack.json` 坏了的 `ls` 列出来，能收回；查「别的电脑也连得到」也看 IPv6；`ls --log` 把连着的「来取」并成一条
+- 留给以后：一台设备多个通行包（按项目分）；Windows 上的 `rapp auth run`；界面里看给了谁
+
+## 总览的设备菜单加「重连」（分支 `feat/column-reconnect`，2026-12-09）
+
+用户：「在总览页中，每个设备顶部菜单增加 重连的功能，点击后手动重新连接主机，且更新服务端信息」。做法：「⋯」第一项「重连」→ `apps` 带 `fresh`：hub 丢掉缓存的连接（不关，上面的会话照常）、重新找路、检查中继，终端、标注、组件、余力、AI 用量的订阅从头来。网络断掉的会话接回来；自己断开的、被别的设备接走的不动。本机没有这一项。
+
+- [x] testkit：`fresh` 换了新连接，旧连接上的会话还在；界面测试：发出的请求、版本更新、只接回网络断掉的、连不上时的提示
+- [ ] 实机 1 被控端升级后点「重连」：版本和应用列表马上更新，正在看的画面不断
+- [ ] 实机 2 被控端睡眠再唤醒、灯还是离线时点「重连」：几秒内变在线，断掉的会话自己回来
+- [ ] 实机 3 关掉被控端点「重连」：提示「没连上 …」和原因
+
+## 本机设置里也能排终端 app（分支 `feat/local-term-order`，2026-12-09）
+
+- 「设备 › 本机」加「终端 app」，和全景「⋯ › 终端 app…」是同一个列表、同一份顺序；没有可选的就不显示。「本机」卡片的「新建」本来就按这份顺序，补了测试
+- [x] 界面测试：在设置里拖动后，「新建」用最前面的，「终端 app…」里顺序一样
+- [ ] 实机 在「设备 › 本机」把 Ghostty 拖到最前，「本机」卡片「新建」开在 Ghostty 里
+
+## Linux 0.15.160 版本跟随对齐与发布（2026-12-09）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.160`（`291aaa31` / `a61debde`，合并覆盖 `0.15.148`–`0.15.160`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.160](https://github.com/wizlijun/rapp/releases/tag/v0.15.160) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 补齐 Linux 入口分发与对齐 `0.15.148`–`0.15.160`（在 `scripts/linux/rapp` 新增 `auth` CLI 子命令分发，在 `scripts/test-linux-launcher.py` 补齐 `rapp auth give/take/ls/run` 检查，先前在 `scripts/test-linux-bundle.py` 补齐 `rapp-center` `/v1/routes` `prefs` `'projects': True`；对齐统一 `shared/projects.json`、终端 app 拖动排序与本机设置排序、总览每设备「重连」、中继断线换新端口、Hologram/Terminal/Ink 主题名、开源许可页 +12 打包许可文件、两行统一卡片与长按任务详情、OpenCode 状态/按钮/宽度适配、终端点击打开文件 `xdg-open`、终端输入框附件 `HostAttachSource(LinuxSessionHost())`、OSC 7501/7577、`rapphub.com/dl/whisper-ggml-base.bin` 按时区/地区选源下载与 `rapp auth` 金库通行包）：通过 25 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-cli`（195/195）、`rapp-net --lib`、`rapp-service --lib`、`rapp-hub --lib`、`rapp-term --lib --test serve`、`rapp-testkit`（`auth` 18/18、`hub` 62/62、`relay_port` 2/2；此前 `0.15.159` 全量通过 `rapp-conn` 90/90、`res` 89/89 与 Flutter 全量 6,228 项测试 `+6228 ~8`）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 `0.15.160` 变更定向 Flutter 测试（`+626 ~1`）。
+- [x] `v0.15.160`（源码 `24554241`）双格式包逐字节对比（55 文件含 12 个许可文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.160` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-09-linux-015160-parity.md`。
+
+## Linux 0.15.161 版本跟随对齐与发布（2026-12-09）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.161`（`eec497d9` / `6d659178`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.161](https://github.com/wizlijun/rapp/releases/tag/v0.15.161) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 对齐 `0.15.161`（`feat/res-view`：`资源` 本机已取文件列表、自定义大文件先问阈值、远端 Mac 默认应用打开大文件、文档引用图片/资源一并拉取、手机/平板 Markdown 与 HTML 查看页、新增 `markdown: ^7.3.0` 与第 13 个打包许可文件 `markdown.txt`、断点续传截断保护）：通过 25 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-conn`（111/111）、`rapp-service --lib`、`rapp-hub --lib`、`rapp-testkit --test res`（98/99，仅上游已知 debug 10s IPC 超时抖动项 `get_through_the_relay_goes_on_after_a_break` 超时，其余含 `hub_gets_through_the_relay_and_goes_on_after_a_break` 与 `put_through_the_relay_goes_on_after_a_break` 全过）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 全量 6,353 项测试（`+6353 ~10` 零失败一次通过）。
+- [x] `v0.15.161`（源码 `1b78d421`）双格式包逐字节对比（56 文件含 13 个许可文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.161` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-09-linux-015161-parity.md`。
+
+## Linux 0.15.162 版本跟随对齐与发布（2026-12-09）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.162`（`09864dc8` / `ecae847e`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.162](https://github.com/wizlijun/rapp/releases/tag/v0.15.162) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 对齐 `0.15.162`（`feat/res-cards`：`rapp res card` / `rapp res toc` 卡片与大纲写入私有目录 `files/cards/`、查看页卡片与大纲切换、文档修改后提示过期、缺失卡片一键请原会话生成、已取文件列表过滤伴生文件，并在 `scripts/test-linux-launcher.py` 补充 `res card`/`toc` 启动分发检查与更新 `README-LINUX.txt`）：通过 25 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-cli`（237/237）、`rapp-conn`（152/152）、`rapp-service --lib`（434/434）、`rapp-hub --lib`（73/73）、`rapp-testkit --test res`（104/105，含全部 6 项新增 `cli_card_*` 用例，仅上游已知 debug 10s IPC 超时抖动项 `get_through_the_relay_goes_on_after_a_break` 超时）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 `0.15.162` 定向 6 个 Flutter 测试套件（`+126 ~2` 全过）。
+- [x] `v0.15.162`（源码 `fadf9053`）双格式包逐字节对比（56 文件含 13 个许可文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.162` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-09-linux-015162-parity.md`。
+
+## Host 管终端的 6 条命令，第 2 段：跨设备和界面（2026-12-09，feat/term-commands-p2，规格 `docs/superpowers/specs/2026-12-07-rapp-term-commands-design.md` §13）
+
+2026-12-09 编译并跑完门禁：Rust 3636 条过，2 条不过（`bare_id_prefers_lan`、`forcing_moves_new_requests_off_the_lan`，这台 Mac 上一直不过，和这条分支无关）；clippy 0 警告；`flutter analyze` 0 条，`flutter test` 6420 条过；`swift test` 616 条过。
+
+- [x] 编译，跑完门禁：`cargo test --workspace --no-fail-fast`、`cargo clippy --workspace --all-targets -- -D warnings`、`flutter analyze`、`flutter test`
+- [x] 规格 §9 第 2 段的 1–3 有自动测试（`rust/testkit/tests/term_cmds_far.rs`，两个真的服务、`rapp-term`、`rapp-cli`，窗口是测试自己的），8 条都过
+- [x] 合并到本机 main（用户 2026-12-09 同意）
+- 实机检查（两台 Mac：A 和 B，都装同一个新版本）：
+  - [ ] 1 在 A 的 rApp 终端里 `rapp term open --on <B 的名字> --name w -- zsh`：B 上开出终端，B 的终端 app 没有跳到前台。B 上 `rapp term ls` 里“谁开的”是 A 的那个终端。接着 `send`、`wait --after`、`read`、`end` 走一圈。`end` 之前先在 B 的别的终端里 `end` 它：退出码 5，它还在
+  - [ ] 2 对着一台没更新的设备 `rapp term open --on <它> --name w -- ls`：说它版本旧，它没有多出终端
+  - [ ] 3 电脑的全景、会话、设备页和手机的首页、设备页：子终端缩进在上级下面（手机「等你」和「做完没看的」只写字）；上级在别的设备上、上级已经结束时，那句话对，窄卡片上看得全
+  - [ ] 4 A 和 B 不在同一个局域网，经中继再走一圈 1
+- [ ] 给 Windows 的集成会话：改了共用代码（`rapp-net`、`rapp-conn`、`rapp-service`、`rapp-term`、`rapp-cli`），`cfg(windows)` 里的没动，Windows 上什么都没有检查过
+- 命令行和本机服务要一起更新：新命令行配还在跑的旧服务，`open` 不写 `--cwd` 会失败，重开 rApp 就好
+
+## Host 管终端的 6 条命令，第 3 段：换掉试验脚本（2026-12-09，feat/term-commands-p3，规格同上 §14）
+
+- [x] `host` 组件开终端和 `rapp term open` 用同一份开窗口的实现，不跳到前台；组件的测试照常通过
+- [x] Host 的 `巡检清单.md` 和沙箱配置改用 `rapp term ls`，不再放行终端的套接字目录；12:33 那轮用新命令看到了 16 个终端
+- [x] 删掉 `hostctl` 和 `pusher.sh`（在 `~/rapp` 的 git 里找得回）
+- [ ] 删掉之后 Host 做完 1 轮巡检，汇报送达
+- [ ] 实机：装上新版本后结束 `taichi-mori` 终端，组件自己重开一个，你正在用的窗口还在前面
+
+## Linux 0.15.164 版本跟随对齐与发布（合并覆盖 0.15.163–0.15.164，2026-12-09）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.164`（`38dfca2d` / `f7013960`，合并覆盖因午间 `uploads.github.com` 408 拥塞顺延的 `0.15.163` 与 `0.15.164`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.164](https://github.com/wizlijun/rapp/releases/tag/v0.15.164) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记；`v0.15.163` 远端零残留）。
+- [x] 对齐 `0.15.163–0.15.164`（`fix/res-old-cards` `生成卡片` 实时查远端版本提示升级、`fix/auth-minors` IPv6 暴露检查 / 开放端口提示 / 损坏通行包列出与清理 / `fetch` 日志去重、`feat/term-commands-p2` 跨设备 `rapp term open --on <device>` / `send` / `read` / `wait` / `end` 最多执行一次与断线续等、`term_cmd` 服务能力、桌面与手机父子终端树分组展示，并在 `scripts/test-linux-launcher.py` 补齐跨设备 `rapp term` 启动分发断言及更新 `README-LINUX.txt`）：通过 25 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-net --lib`（134/134）、`rapp-cli`（250/250，含 `tests/term.rs` 25/25）、`rapp-conn`（156/156）、`rapp-term`（785/785，含 `tests/serve.rs` 100/100）、`rapp-service --lib`（456/456）、`rapp-testkit`（`auth` 21/21、`forward` 69/69）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 14 个 `0.15.163–0.15.164` Flutter 测试文件（`+579` 零失败）。
+- [x] `v0.15.164`（源码 `d63e1fa6`）双格式包逐字节对比（56 文件含 13 个许可文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd 终端驻留及隔离网络命名空间测试（含 `'term_cmd': True`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.164` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-09-linux-015164-parity.md`。
+
+## Ghostty 窗口跟着主控台的高度（分支 `fix/ghostty-fit`，2026-12-09）
+
+用户：「开 ghostty 不跟着窗口高度调整」「宽度是跟着变的」。原因：Ghostty（1.4）不认 `ESC[8;行;列t`，本机实测 5 组尺寸行列都不动；宽度「在跟」只是主控台按宽度缩放字号。Ghostty 的 AppleScript 也没有窗口尺寸。用户选了「辅助功能改窗口」。
+
+做法：holder 发现自己在 Ghostty 里（macOS、`TERM_PROGRAM=ghostty`）就不写 `ESC[8t`，把要的行列（`{"t":"window"}`）只发给当前说了算的那个 view；`serve` 截下这条（不转给主控台），用 Ghostty 脚本按 tty 找到窗口标题和同名窗口里的位置，在辅助功能窗口里按标题找到它，按 tty 行列和窗口尺寸估格子大小去改 `AXSize`，看 tty 尺寸跟着变了没有，最多 4 步逼近；不超出所在显示器。没有辅助功能权限、或 rApp 没被允许控制 Ghostty，就什么都不做（和以前一样不跟），不弹框。
+
+- [x] 单测：Fit 交给 actor、view 只发给 actor 一次、估长度/学格子/解析脚本输出；集成测试 `a_ghostty_window_s_size_goes_to_the_viewer`；rapp-term 全部测试、clippy（term/hub/service/testkit）
+- [x] 本机探针（没有辅助功能权限的进程）：沿父进程找到 Ghostty（中间的 login 是 root，要用 short bsdinfo）、脚本按 tty 找到窗口；改尺寸这一步没法在这里测
+- [x] 测试窗口去掉继承来的 `TERM_PROGRAM`：在 Ghostty 里跑测试时 `a_fit_view_resizes_the_window` 等两条原来会失败
+- [ ] 实机 1 终端 app 选 Ghostty，从 iPad 新建，改主控台高度：Mac 上 Ghostty 窗口跟着变高变矮，主控台下面不再留白
+- [ ] 实机 2 改宽度同样跟；拖动主控台窗口时不来回抖
+- [ ] 实机 3 同一个 Ghostty 窗口两个标签页：切到哪个、哪个主控台在操作，窗口跟哪个
+- [ ] 实机 4 「跟着我的窗口」关掉：Ghostty 窗口不动
+- [ ] 实机 5 Terminal 照旧跟（还是 `ESC[8t`）
+- 没做：Ghostty 全屏或贴边平铺时改不了大小，就不跟；Linux 上的 Ghostty 照旧写 `ESC[8t`
+
+## 执行权限（2026-12-09，规格 `docs/superpowers/specs/2026-12-09-rapp-exec-permission-design.md`）
+
+- [x] 第 ①：判定、放行记录 `local/trust.json`、审计 `local/audit/`、`rapp trust ls|close`、`rapp audit`（feat/exec-permission-1）。行为不变，没有实机检查
+- [x] 第 ②：三道闸、放行卡片、`send` 的 `--allow-once`、`--deny`、`--note`、`--hold` 和退出码 6、7、初审意见（feat/exec-permission-2）；skill 和 `AGENTS-host.md` 也一起改了
+- [ ] 第 ② 的实机检查：规格 §9 第 1–14、16、19 条（第 6、7、11 条要先手写 `local/trust.json`，「放行」页在第 ③ 份）。装上新版后，Host 目录里装的 2 个 skill 要重新复制一次
+- [ ] Codex 的权限确认框：上报成什么样、哪个键是「允许这一次」，没测
+- [x] 第 ③：Host 启动检查、「放行」页（feat/exec-permission-3）；skill 和说明在第 ② 份改了
+- [ ] 第 ③ 的实机检查：规格 §9 第 6、7、15、17、18 条；电脑「全局设置 › 放行」打开本机的页，手机「设置 › 放行」选这台 Mac，两边放开、收回都在记录里；发版说明照规格 §8 单独写一条「想恢复 Host 自己答那 4 类，到放行里打开」

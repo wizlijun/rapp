@@ -2,6 +2,7 @@
 
 mod activity;
 pub mod ai_usage;
+mod auth;
 pub mod autolock;
 mod channel;
 mod cm;
@@ -44,6 +45,7 @@ pub mod supervise;
 pub mod system_checks;
 mod term;
 mod term_cmd;
+mod trust_cmd;
 mod update;
 #[cfg(target_os = "macos")]
 pub mod update_mac;
@@ -434,6 +436,7 @@ impl Service {
             bin_dir: opts.bin_dir,
             gui: opts.gui,
             endpoint: endpoint.clone(),
+            relay_endpoint: Mutex::default(),
             port,
             cfg: Mutex::new(cfg),
             sessions: Mutex::default(),
@@ -479,6 +482,7 @@ impl Service {
             prelogin_spawner: None,
             system_checks: Default::default(),
             res,
+            auth: Default::default(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");
@@ -518,6 +522,7 @@ impl Service {
             outbox::spawn(state.clone()),
             own_name::spawn(state.clone()),
             companion::spawn(state.clone()),
+            auth::spawn(state.clone()),
         ];
         #[cfg(unix)]
         if let Some(sock) = ipc_sock {
@@ -612,6 +617,7 @@ impl Service {
             bin_dir: None,
             gui: None,
             endpoint: endpoint.clone(),
+            relay_endpoint: Mutex::default(),
             port,
             cfg: Mutex::new(cfg),
             sessions: Mutex::default(),
@@ -657,6 +663,7 @@ impl Service {
             prelogin_spawner: effective_spawner,
             system_checks: Default::default(),
             res: Default::default(),
+            auth: Default::default(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");
@@ -719,6 +726,9 @@ impl Service {
         self.state.own.stop();
         self.state.outbound.close();
         self.state.endpoint.close(0u32.into(), b"service stopped");
+        if let Some(ep) = self.state.relay_endpoint.lock().unwrap().take() {
+            ep.close(0u32.into(), b"service stopped");
+        }
         self.state.workers.close_all();
     }
 }

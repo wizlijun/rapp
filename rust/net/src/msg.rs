@@ -74,6 +74,14 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         keys: Vec<String>,
     },
+    /// `rapp term` from a terminal of another device: `cmd` is `ls`, `find`, `open`, `send`, `read` or `end`, `args` what it
+    /// takes; `caller` is the terminal it was typed in. An older device answers "unknown op" and does nothing.
+    TermCmd {
+        cmd: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caller: Option<FarCaller>,
+        args: Value,
+    },
     /// Restore saved terminals (those of `keys`; none given: all of them), opened with `app`.
     RestoreTerms {
         #[serde(default)]
@@ -102,6 +110,9 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         ui: bool,
     },
+    /// Open `path`, which `term` has handed over, on the device asked, in its default app, for a person who wants to see
+    /// it there: the reply names that `app`. A device that can says `opens` in its `res_list`.
+    ResOpen { term: String, path: String },
     /// A file for `term`: `size` bytes follow the reply, from `offset` on. `mtime` (ms) is the source file's
     /// modification time, so a resumed upload never continues a different file of the same name and size.
     /// `again`: not the first one of this file, and none before succeeded for the sender. When one was taken, the reply has
@@ -175,6 +186,9 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on: Option<bool>,
     },
+    /// The pass pack this device was given (auth spec §5): `{"ok":true,"env","ca"?,"keys"?,"until","ports":[{"port","local"?}]}`,
+    /// or `no pass`. Who asks is the fingerprint of the connection. An older device answers "unknown op".
+    AuthGet,
     /// The components of the device asked (components spec §8.1): `{"ok":true,"components":[..]}`. An older device
     /// answers "unknown op": it has no components, only the device load.
     Components,
@@ -201,6 +215,18 @@ pub enum Op {
     AiUsageLink { provider: String, on: bool },
     /// Drop the device's AI usage records. A key-trusted device only.
     AiUsageClear,
+    /// What is open for the Host Agent terminal, the 4 classes there are, and the audit lines of the last 7 days
+    /// (exec-permission spec §4.3, §4.9): `{"ok":true,"open":[..],"builtin":[..],"recent":[..],"why"?}`. A key-trusted
+    /// device only: the lines have what was run, word for word.
+    Trust,
+    /// Open or close a kind for the Host Agent terminal: only a person does that, so a key-trusted device only. `text`:
+    /// a literal kind's own line.
+    SetTrust {
+        kind: String,
+        open: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
     SetComponent {
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -210,6 +236,24 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rev: Option<u64>,
     },
+}
+
+impl Op {
+    /// Whether it may go out at most once: done twice, an `open` makes two terminals and a `send` types twice.
+    pub fn once(&self) -> bool {
+        matches!(self, Op::TermCmd { cmd, .. } if matches!(cmd.as_str(), "open" | "send" | "end"))
+    }
+}
+
+/// The terminal a `term_cmd` comes from, as its own device knows it. Which device that is, the hello says.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FarCaller {
+    pub term: String,
+    /// What it is called now.
+    pub name: String,
+    /// A terminal of the same device that is gone: the caller may take over what that one opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone: Option<String>,
 }
 
 #[cfg(test)]
@@ -303,6 +347,9 @@ mod tests {
         let list = json!({"op":"res_list","term":"t"});
         assert_eq!(serde_json::from_value::<Op>(list.clone()).unwrap(), Op::ResList { term: "t".into() });
         assert_eq!(serde_json::to_value(Op::ResList { term: "t".into() }).unwrap(), list);
+        let open = json!({"op":"res_open","term":"t","path":"/p"});
+        assert_eq!(serde_json::from_value::<Op>(open.clone()).unwrap(), Op::ResOpen { term: "t".into(), path: "/p".into() });
+        assert_eq!(serde_json::to_value(Op::ResOpen { term: "t".into(), path: "/p".into() }).unwrap(), open);
         let put = json!({"op":"res_put","term":"t","name":"a.png","size":9});
         let bare = Op::ResPut { term: "t".into(), name: "a.png".into(), size: 9, offset: 0, mtime: 0, again: false };
         assert_eq!(serde_json::from_value::<Op>(put.clone()).unwrap(), bare);
@@ -343,6 +390,12 @@ mod tests {
     }
 
     #[test]
+    fn auth_get_shape() {
+        assert_eq!(serde_json::to_value(Op::AuthGet).unwrap(), json!({"op":"auth_get"}));
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"auth_get"})).unwrap(), Op::AuthGet);
+    }
+
+    #[test]
     fn terminal_requests() {
         assert_eq!(serde_json::to_value(Op::ListTerms).unwrap(), json!({"op":"list_terms"}));
         assert_eq!(serde_json::to_value(Op::WatchTerms).unwrap(), json!({"op":"watch_terms"}));
@@ -376,6 +429,15 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<Op>(json!({"op":"set_component","id":"ai_usage","config":{"a":1},"rev":3})).unwrap(),
             Op::SetComponent { id: "ai_usage".into(), on: None, config: Some(json!({"a":1})), rev: Some(3) }
+        );
+    }
+
+    #[test]
+    fn trust_ops_have_their_json_shape() {
+        assert_eq!(serde_json::to_value(Op::Trust).unwrap(), json!({"op":"trust"}));
+        assert_eq!(
+            serde_json::to_value(Op::SetTrust { kind: "read-only".into(), open: true, text: None }).unwrap(),
+            json!({"op":"set_trust","kind":"read-only","open":true})
         );
     }
 
@@ -414,6 +476,28 @@ mod tests {
         let op = Op::ReplyTerm { term: "term:pty:k".into(), seq: None, text: None, enter: false, keys: vec![] };
         assert_eq!(serde_json::to_value(&op).unwrap(), v);
         assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+    }
+
+    #[test]
+    fn term_cmd_wire() {
+        for cmd in ["ls", "find", "open", "send", "read", "end"] {
+            let v = json!({"op":"term_cmd","cmd":cmd,"args":{"name":"w"}});
+            let op = Op::TermCmd { cmd: cmd.into(), caller: None, args: json!({"name":"w"}) };
+            assert_eq!(serde_json::to_value(&op).unwrap(), v);
+            assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+            assert_eq!(op.once(), matches!(cmd, "open" | "send" | "end"), "{cmd}");
+        }
+        let v = json!({"op":"term_cmd","cmd":"end","caller":{"term":"term:pty:a","name":"boss"},"args":{"term":"term:pty:k"}});
+        let caller = FarCaller { term: "term:pty:a".into(), name: "boss".into(), gone: None };
+        let op = Op::TermCmd { cmd: "end".into(), caller: Some(caller.clone()), args: json!({"term":"term:pty:k"}) };
+        assert_eq!(serde_json::to_value(&op).unwrap(), v);
+        assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+        let v = json!({"op":"term_cmd","cmd":"end","caller":{"term":"term:pty:a","name":"boss","gone":"term:pty:z"},"args":{}});
+        let op = Op::TermCmd { cmd: "end".into(), caller: Some(FarCaller { gone: Some("term:pty:z".into()), ..caller }), args: json!({}) };
+        assert_eq!(serde_json::to_value(&op).unwrap(), v);
+        assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+        // What else changes something goes as it did.
+        assert!(!Op::ResPut { term: "t".into(), name: "a".into(), size: 1, offset: 0, mtime: 0, again: false }.once());
     }
 
     #[test]

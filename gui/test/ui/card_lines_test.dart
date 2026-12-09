@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/ui/card_detail.dart';
 import 'package:rapp/ui/card_lines.dart';
 import 'package:rapp/ui/lamp.dart';
-import 'package:rapp/ui/session_block.dart' show SessionCard;
+import 'package:rapp/ui/session_block.dart' show SessionCard, sessionBlockHeight, sessionBlockNoteHeight;
+import 'package:rapp/ui/system_font.dart' show fallbackTextSize;
+import 'package:rapp/ui/tokens.dart';
 
 import 'helpers.dart';
 
@@ -183,6 +186,72 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('card-detail')), findsNothing);
       expect(picked, 1);
+    });
+  });
+
+  group('a card with the words for who opened it', () {
+    Future<Rect> show(WidgetTester tester,
+        {double size = fallbackTextSize, String note = '', String? by = '由 boss 开的', bool wraps = false, bool selected = false}) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: themeDataFor(RappTheme.matrix, textSize: size),
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 220,
+              child: SessionCard(
+                frameKey: const Key('f'),
+                lamp: Lamp.active,
+                title: 'kid',
+                second: const Text('claude'),
+                spoken: 'kid',
+                note: note,
+                by: by,
+                titleWrap: wraps,
+                selected: selected,
+              ),
+            ),
+          ),
+        ),
+      ));
+      expect(tester.takeException(), isNull);
+      return tester.getRect(find.byKey(const Key('f')));
+    }
+
+    for (final note in ['', '周五前']) {
+      final plain = note.isEmpty ? sessionBlockHeight : sessionBlockNoteHeight;
+      final what = note.isEmpty ? 'no note' : 'a note';
+
+      testWidgets('$what, text size 20: every line is whole, inside the card', (tester) async {
+        final card = await show(tester, size: 20, note: note);
+        for (final line in ['kid', 'claude', if (note.isNotEmpty) note, '由 boss 开的']) {
+          final r = tester.getRect(find.text(line));
+          expect((r.top >= card.top, r.bottom <= card.bottom), (true, true), reason: '$line: $r in $card');
+          expect(r.height, greaterThanOrEqualTo(20), reason: line);
+        }
+      });
+
+      testWidgets('$what, the usual size: a line taller, the text in the middle, selected or not', (tester) async {
+        for (final selected in [false, true]) {
+          final card = await show(tester, note: note, selected: selected);
+          expect(card.height, plain + (fallbackTextSize * 1.4).ceilToDouble());
+          final over = tester.getRect(find.text('kid')).top - card.top;
+          final under = card.bottom - tester.getRect(find.text('由 boss 开的')).bottom;
+          expect(over, moreOrLessEquals(under, epsilon: 1));
+          expect((await show(tester, note: note, by: null, selected: selected)).height, plain);
+        }
+      });
+    }
+
+    testWidgets('a long device and terminal name: wraps where the title does, else one line', (tester) async {
+      final by = '由 ${'工作室的电脑' * 4} 的 ${'night build ' * 4}开的';
+      final one = await show(tester, wraps: true);
+      final card = await show(tester, by: by, wraps: true);
+      final words = find.text(by);
+      expect(tester.renderObject<RenderParagraph>(words).didExceedMaxLines, isFalse);
+      expect(tester.getRect(words).bottom, lessThanOrEqualTo(card.bottom));
+      expect(card.height, greaterThan(one.height));
+      await show(tester, by: by);
+      expect(tester.widget<Text>(words).maxLines, 1);
     });
   });
 

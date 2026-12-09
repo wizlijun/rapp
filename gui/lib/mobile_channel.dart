@@ -76,6 +76,10 @@ abstract class MobileChannel {
   /// only for a file got from another device (`files/from/` in the data root).
   Future<void> openFile(String path);
 
+  /// The web page [path], a file got from another device, over the whole screen, with what it uses from its own directory.
+  /// [note] stands above it. Returns once it is up. Not shown: PlatformException.
+  Future<void> openHtml(String path, {String? note});
+
   /// Lets the user pick attachments for a text terminal from [kind]: the copies made of them, each alone in a directory of
   /// its own. Cancelled, or another picker is open: []. Some could not be had: [PickedPartly]. A failure:
   /// PlatformException.

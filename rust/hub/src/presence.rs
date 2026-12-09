@@ -57,6 +57,26 @@ impl Hub {
     pub(crate) fn presence_now(&self, id: &str) {
         self.presence_now.ask(id);
     }
+
+    /// The user asked to connect to `id` again: the next request finds its way anew (the LAN too, even when a failed move
+    /// held it off) and what is watched there is asked for from the start. Sessions on the old link keep it. The link to
+    /// the relay is checked as well: it may be what is wrong.
+    pub(crate) async fn start_over(&self, id: &str) {
+        self.log.event(Lvl::Info, "start_over", json!({"id": id}));
+        self.stop_watches(id).await;
+        self.uncache(id);
+        self.upgrade_now(id);
+        self.net_suspect();
+    }
+
+    /// Stops all that is watched on host `id`.
+    async fn stop_watches(&self, id: &str) {
+        terms::stop_watch(self, id);
+        crate::labels::stop_watch(self, id);
+        crate::components::stop_watch(self, id);
+        load::stop_watch(self, id).await;
+        crate::ai_usage::stop_watch(self, id).await;
+    }
 }
 
 pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
@@ -117,11 +137,7 @@ pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
                 load::ensure_watch(&hub, &host);
                 crate::ai_usage::ensure_watch(&hub, &host);
             } else {
-                terms::stop_watch(&hub, &host.id);
-                crate::labels::stop_watch(&hub, &host.id);
-                crate::components::stop_watch(&hub, &host.id);
-                load::stop_watch(&hub, &host.id).await;
-                crate::ai_usage::stop_watch(&hub, &host.id).await;
+                hub.stop_watches(&host.id).await;
             }
             if last.insert(host.id.clone(), online) != Some(online) {
                 hub.log.event(Lvl::Info, "presence", json!({"id":host.id,"online":online}));

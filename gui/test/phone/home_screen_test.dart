@@ -9,11 +9,19 @@ import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/phone/home_screen.dart';
 import 'package:rapp/phone/phone_nav.dart';
 import 'package:rapp/phone/widgets.dart';
+import 'package:rapp/term/files_api.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/tokens.dart';
 
 import '../fakes.dart';
+import '../term/open_file_test.dart' show FakeFiles;
+
+class _Files extends FakeFiles {
+  @override
+  Future<FileList?> list(String device, String term) async =>
+      const FileList([TermFile(addr: 'rapp://m1/t/w/a.mov', path: '/w/a.mov', how: 'said')], opens: true);
+}
 
 class _Sync extends FakeStateSync {
   _Sync(super.localDir);
@@ -44,10 +52,16 @@ void main() {
   late FakeSessionPort port;
   var sid = 0;
 
+  /// An open is not answered, but kept in [held].
+  var holdOpen = false;
+  Map<String, dynamic>? held;
+
   Future<void> flush() => Future<void>.delayed(Duration.zero);
 
   setUp(() {
     sid = 0;
+    holdOpen = false;
+    held = null;
     tmp = Directory.systemTemp.createTempSync('home_screen_test');
   });
   tearDown(() {
@@ -56,13 +70,16 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
-  Map<String, Object?> term(String id, String state, {String? kind, String msg = '', bool unread = false, int? progress}) => {
+  Map<String, Object?> term(String id, String state,
+          {String? kind, String msg = '', bool unread = false, int? progress, String? by}) =>
+      {
         'id': 'term:pty:$id',
         'name': id,
         'command': 'zsh',
         'activity': 1,
         'unread': unread,
         'fg': 'codex',
+        if (by != null) 'by': {'dev': 'm1', 'term': 'term:pty:$by', 'name': by},
         'ps': {'state': state, 'kind': ?kind, 'msg': msg, 'since': 10, 'seq': 1, 'progress': ?progress},
       };
 
@@ -77,7 +94,7 @@ void main() {
 
   List<Map<String, Object?>> blocked(int n) => [for (var i = 0; i < n; i++) term('w$i', 'blocked', kind: 'permission', msg: 'ok$i?')];
 
-  Future<void> boot(WidgetTester tester, {bool disableAnimations = false, bool noHosts = false, bool termPort = false, FakeStateSync? sync}) async {
+  Future<void> boot(WidgetTester tester, {bool disableAnimations = false, bool noHosts = false, bool termPort = false, FakeStateSync? sync, FilesApi? files}) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -93,10 +110,12 @@ void main() {
     }
     await tester.runAsync(flush);
     port = FakeSessionPort();
-    s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: port, termPort: termPort ? FakeTermSessionPort() : null, stateSync: sync);
+    s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: port, termPort: termPort ? FakeTermSessionPort() : null, stateSync: sync, files: files);
     nav = PhoneNav(s);
     t.onSend = (m) {
-      if (m['cmd'] == 'open') {
+      if (m['cmd'] == 'open' && holdOpen) {
+        held = m;
+      } else if (m['cmd'] == 'open') {
         t.emit({'event': 'opened', 'sid': ++sid, 'id': m['id'], 'app': m['app'], 'path': 'lan', 'req': m['req'], if (m['embed'] == true) ...{'port': 5000 + sid, 'token': 'tk'}});
       } else if (m['req'] is int) {
         t.emit({'event': 'error', 'req': m['req'], 'error': 'test'});
@@ -129,6 +148,20 @@ void main() {
     }
     return n;
   }
+
+  testWidgets('a tap on the files line of a card opens the sheet of its files', (tester) async {
+    await boot(tester, files: _Files());
+    await terms(tester, [
+      {...term('w', 'blocked', kind: 'permission', msg: 'ok?'), 'files': 2},
+    ]);
+    expect(find.text('这个会话交出了 2 个文件'), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+    await tester.tap(find.byKey(const Key('card-files')));
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    expect(find.byType(BottomSheet), findsOneWidget);
+  });
 
   testWidgets('count line', (tester) async {
     await boot(tester);
@@ -281,6 +314,77 @@ void main() {
     nav.notifyListeners();
     await tester.pump();
     expect(taps(tester), lessThanOrEqualTo(8));
+  });
+
+  testWidgets('在干活的: one a command opened is under the one that opened it, 16 further in, else it says who did', (tester) async {
+    await boot(tester);
+    Finder row(String id) => find.text('codex · $id · mini');
+    Offset at(String id) => tester.getTopLeft(row(id));
+    await terms(tester, [term('kid', 'working', progress: 40, by: 'boss'), term('boss', 'working')]);
+    expect(at('kid').dy, greaterThan(at('boss').dy));
+    expect(at('kid').dx, at('boss').dx + 16);
+    expect(find.text('由 boss 开的'), findsNothing);
+    final left = at('boss').dx;
+    // The parent does not work.
+    await terms(tester, [term('kid', 'working', progress: 40, by: 'boss'), term('boss', 'idle')]);
+    expect(row('boss'), findsNothing);
+    expect(at('kid').dx, left);
+    expect(find.text('由 boss 开的'), findsOneWidget);
+    // It goes by its label, as on the computer.
+    await emit(tester, {'event': 'labels', 'id': 'm1', 'rev': 1, 'labels': {'term:pty:boss': {'title': '发版'}}});
+    expect(find.text('由 发版 开的'), findsOneWidget);
+    await terms(tester, [term('kid', 'working', by: 'boss')]);
+    expect(find.text('原来由 发版 开的'), findsOneWidget);
+    // Placed first, then cut: the two go to the rest together.
+    await terms(tester, [
+      term('kid', 'working', by: 'boss'),
+      for (final n in ['x1', 'x2', 'x3']) term(n, 'working'),
+      term('boss', 'working'),
+    ]);
+    expect(row('x3'), findsOneWidget);
+    expect(row('kid'), findsNothing);
+    expect(row('boss'), findsNothing);
+    await tester.tap(find.text('其余 2 个'));
+    await tester.pump();
+    expect(at('kid').dy, greaterThan(at('boss').dy));
+    expect(at('kid').dx, left + 16);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('only finished ones left: 做完没看的 says who opened one, too', (tester) async {
+    await boot(tester);
+    await terms(tester, [
+      term('kid', 'done', unread: true, msg: 'built', by: 'boss'),
+      term('x', 'done', unread: true, msg: 'tested'),
+      term('boss', 'idle'),
+    ]);
+    expect(find.text('没有等你的。'), findsOneWidget);
+    expect(find.text('做完没看的'), findsOneWidget);
+    final words = find.text('由 boss 开的');
+    expect(words, findsOneWidget);
+    expect(tester.getTopLeft(words).dy, greaterThanOrEqualTo(tester.getBottomLeft(find.text('built')).dy));
+    expect(tester.getTopLeft(words).dx, tester.getTopLeft(find.text('tested')).dx);
+    await terms(tester, [term('kid', 'done', unread: true, msg: 'built', by: 'boss')]);
+    expect(find.text('原来由 boss 开的'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('等你: one a command opened is in line and says who did, on the card and in a row', (tester) async {
+    await boot(tester);
+    await terms(tester, [
+      term('kid', 'blocked', kind: 'permission', msg: 'ok?', by: 'boss'),
+      term('boss', 'blocked', kind: 'permission', msg: 'ok?'),
+      term('kid2', 'error', unread: true, by: 'boss'),
+    ]);
+    expect(find.byType(PhoneCard), findsOneWidget);
+    expect(find.byType(PhoneRow), findsNWidgets(2));
+    final items = [
+      ...tester.widgetList<PhoneCard>(find.byType(PhoneCard)).map((c) => c.item),
+      ...tester.widgetList<PhoneRow>(find.byType(PhoneRow)).map((r) => r.item),
+    ];
+    expect({for (final i in items) i.term: i.by}, {'kid': '由 boss 开的', 'boss': null, 'kid2': '由 boss 开的'});
+    expect(find.text('由 boss 开的'), findsNWidgets(2));
+    expect({for (final e in find.byType(PhoneRow).evaluate()) tester.getTopLeft(find.byWidget(e.widget)).dx}, hasLength(1));
   });
 
   testWidgets('waiting list with working and came from stays within eight taps', (tester) async {
@@ -512,6 +616,37 @@ void main() {
     await tester.pump();
     expect(find.textContaining('刚才在'), findsNothing);
     expect(find.textContaining('term:pty:gone'), findsNothing);
+  });
+
+  testWidgets('a file of a card opened on its device: into the app once it is open, not before', (tester) async {
+    // Something on the page never stops moving.
+    Future<void> settle() async {
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+    }
+
+    final files = _Files();
+    await boot(tester, files: files);
+    await terms(tester, [
+      {...blocked(1).single, 'files': 1},
+    ]);
+    await tester.tap(find.text('这个会话交出了 1 个文件'));
+    await settle();
+    await tester.tap(find.text('a.mov'));
+    await tester.pump();
+    files.gets.single.big(6 * 1024 * 1024);
+    await settle();
+    await tester.tap(find.text('在远端打开'));
+    await settle();
+    holdOpen = true;
+    files.theres.single.$2.complete((app: 'com.x', name: 'X'));
+    await settle();
+    expect((held?['app'], nav.now), ('com.x', PhoneView.home));
+    await emit(tester, {
+      'event': 'opened', 'sid': ++sid, 'id': 'm1', 'app': 'com.x', 'path': 'lan', 'req': held!['req'], 'port': 5000 + sid, 'token': 'tk', //
+    });
+    expect((nav.now, nav.entered), (PhoneView.session, 'm1/com.x'));
   });
 
   testWidgets('home without service has no empty slots', (tester) async {

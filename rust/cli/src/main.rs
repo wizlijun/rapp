@@ -3,6 +3,7 @@
 //! `data-root` pointer, `~/rapp`); `$RAPP_LOCAL` names it directly (for tests).
 
 mod args;
+mod auth;
 mod center;
 mod emit;
 // Called on Windows only; its tests run everywhere.
@@ -21,9 +22,12 @@ mod out;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod owner;
 mod res;
+mod res_beside;
 mod say;
 mod session;
 mod term;
+mod trust;
+mod audit;
 mod update;
 
 use args::Cmd;
@@ -95,7 +99,8 @@ async fn main() {
                 term::bad_usage(json, &line);
             }
             // An agent asking for JSON gets its usage error as JSON too.
-            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx")) && argv.iter().any(|a| a == "--json") {
+            let own = argv.iter().take_while(|a| *a != "--").any(|a| a == "--json");
+            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth" | "trust" | "audit")) && own {
                 out::Out { json: true }.fail("usage", &line, None);
             }
             eprintln!("{line}\n{}", args::USAGE);
@@ -190,8 +195,11 @@ async fn main() {
         Cmd::Pipe { to, port } => pipe(to, port).await,
         Cmd::Load { .. } | Cmd::LoadPick { .. } => load::run(cmd).await,
         Cmd::Components { what, device, json } => components::run(what, device, json).await,
+        Cmd::Auth { what, json } => auth::run(what, json).await,
         Cmd::Ctx { what, json } => ctx::run(what, json).await,
         Cmd::Tokens { what, json } => tokens::run(what, json).await,
+        Cmd::Trust { what, json } => trust::run(what, json).await,
+        Cmd::Audit { days, json } => audit::run(days, json),
         Cmd::Statusline { agy } => statusline::run(agy),
         Cmd::Emit { .. } => emit::run(cmd).await,
         Cmd::Res { what, json } => res::run(what, json).await,

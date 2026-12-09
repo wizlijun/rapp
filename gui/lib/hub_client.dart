@@ -1,5 +1,6 @@
 // Talks to the rapp-hub child process over stdin/stdout JSON lines (spec §4).
 import 'dart:async';
+import 'trust_model.dart' show TrustView;
 import 'dart:convert';
 import 'dart:io';
 
@@ -178,10 +179,75 @@ class AppList {
   final Map<String, dynamic>? permissions;
 }
 
+/// The terminal whose program opened another with `rapp term open`: its device's id, its whole id there, and its name.
+class TermBy {
+  const TermBy(this.dev, this.term, this.name);
+  final String dev, term, name;
+
+  /// Its card's key, as a session's.
+  String get key => '$dev/$term';
+
+  /// A row's `by`; null unless all three are there.
+  static TermBy? parse(Object? v) {
+    if (v is! Map) return null;
+    final dev = v['dev'], term = v['term'], name = v['name'];
+    if (dev is! String || dev.isEmpty || term is! String || term.isEmpty || name is! String || name.isEmpty) return null;
+    return TermBy(dev, term, name);
+  }
+}
+
+/// What a card of rapp shows beside its question (exec-permission spec §4.7).
+class TermCard {
+  const TermCard(this.by, {this.cwd, this.kinds = const [], this.never, this.neverLabel, this.note});
+
+  /// The terminal that asks, by name.
+  final String by;
+  final String? cwd;
+  final List<String> kinds;
+
+  /// Which of the 4 always asked (`delete`…) and in words; null when it is not one of them.
+  final String? never, neverLabel;
+
+  /// Why, as the terminal that asks said it.
+  final String? note;
+
+  static TermCard? parse(Object? v) {
+    if (v is! Map || v['by'] is! String) return null;
+    String? s(Object? x) => x is String && x.isNotEmpty ? x : null;
+    return TermCard(v['by'] as String,
+        cwd: s(v['cwd']),
+        kinds: [for (final k in (v['kinds'] as List? ?? const [])) if (k is String) k],
+        never: s(v['never']),
+        neverLabel: s(v['never_label']),
+        note: s(v['note']));
+  }
+}
+
+/// An opinion a terminal put on a question.
+class TermNote {
+  const TermNote(this.by, this.text);
+  final String by, text;
+
+  static List<TermNote> parse(Object? v) => [
+        for (final n in (v as List? ?? const []).whereType<Map>())
+          if (n['by'] is String && n['text'] is String) TermNote(n['by'] as String, n['text'] as String),
+      ];
+}
+
 /// One terminal session of a device (`terms` event, spec §6). [host] is null on the device itself.
 class TermRow {
   const TermRow(this.id, this.name, this.command, this.host, this.panes, this.attached, this.activity, this.dead,
-      this.unread, {this.ps, this.title, this.fg, this.shell, this.reply = false});
+      this.unread,
+      {this.ps,
+      this.title,
+      this.fg,
+      this.shell,
+      this.reply = false,
+      this.by,
+      this.files = 0,
+      this.hostAgent = false,
+      this.card,
+      this.notes = const []});
   final String id, name, command;
   final String? host;
   final int panes, attached;
@@ -205,6 +271,22 @@ class TermRow {
 
   /// Whether the device can answer this session without a view (`reply_term`); false from an old device.
   final bool reply;
+
+  /// The terminal that opened it with a command, under the name it had then; null when a person did.
+  final TermBy? by;
+
+  /// How many files the session handed over (`rapp res add`); 0 when none, or from a device that does not tell.
+  final int files;
+
+  /// Whether it is the device's Host Agent terminal (its Host component looks after it); false from an old device.
+  final bool hostAgent;
+
+  /// A card of rapp waits on it: what a terminal asks to run there, for a person to allow or not (its question is [ps],
+  /// `app` `rapp`); null when none does.
+  final TermCard? card;
+
+  /// What terminals said of its question (`--note`); the newest last.
+  final List<TermNote> notes;
 
   /// What to show for the session: the program's title (without a spinner in front), else its name.
   String get shown {
@@ -379,7 +461,8 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
             _int(r['attached']), _int(r['activity']), r['dead'] == true, r['unread'] == true,
             ps: termPs(r['ps']), title: switch (r['title']) { String s when s.isNotEmpty => s, _ => null },
             fg: switch (r['fg']) { String s when s.isNotEmpty => s, _ => null }, shell: switch (r['shell']) { bool b => b, _ => null },
-            reply: r['reply'] == true),
+            reply: r['reply'] == true, by: TermBy.parse(r['by']), files: _int(r['files']), hostAgent: r['host_agent'] == true,
+            card: TermCard.parse(r['card']), notes: TermNote.parse(r['notes'])),
     ],
     hosts: [
       for (final h in (m['hosts'] as List? ?? const []).whereType<Map>())
@@ -605,8 +688,9 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// Pauses or resumes the hub's presence probe (iOS in the background); no reply.
   void pausePresence(bool paused) => _send({'cmd': 'presence', 'paused': paused});
 
-  Future<AppList> apps(String id) async {
-    final m = await _request({'cmd': 'apps', 'id': id}, 'apps');
+  /// [fresh]: over a new connection to [id], not the one there is, with all that is watched there asked for again.
+  Future<AppList> apps(String id, {bool fresh = false}) async {
+    final m = await _request({'cmd': 'apps', 'id': id, if (fresh) 'fresh': true}, 'apps');
     final list = (m['apps'] as List? ?? const [])
         .whereType<Map>()
         .map((a) => HubApp('${a['app']}', guiAppName('${a['app']}', '${a['name'] ?? a['app']}'), displays: [
@@ -671,6 +755,21 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// Switches component [component] of device [id] on or off, or sets its [config] (with the [rev] it was read at).
   /// The item as it now is replaces the kept one; a stale [config] comes back with `stale` and the newest item. The
   /// device's refusal (`not supported`: this device may not change it) is thrown with its words.
+  /// The 「放行」 page of device [id] (exec-permission spec §4.3): what is open, and its recent audit lines.
+  Future<TrustView> trust(String id) async => _trustOf(await _request({'cmd': 'trust', 'id': id}, 'trust'));
+
+  /// Opens or closes [kind] on device [id]; the page as it is then.
+  Future<TrustView> setTrust(String id, String kind, {required bool open, String? text}) async => _trustOf(
+      await _request({'cmd': 'set_trust', 'id': id, 'kind': kind, 'open': open, 'text': ?text}, 'trust'));
+
+  TrustView _trustOf(Map<String, dynamic> m) {
+    if (m['unsupported'] == true) return const TrustView(unsupported: true);
+    final page = m['page'];
+    if (page is! Map) return const TrustView(failed: '没有回应');
+    if (page['ok'] != true) return TrustView(failed: '${page['error'] ?? '没有成功'}');
+    return TrustView.parse(page.cast<String, Object?>());
+  }
+
   Future<ComponentSet> setComponent(String id, String component,
       {bool? on, Map<String, dynamic>? config, int? rev}) async {
     final m = await _request(
@@ -1184,7 +1283,16 @@ class HubFiles implements FilesApi {
   }
 
   @override
-  FileGet get(String device, String addr, {int? askOver}) => _HubGet(hub, device, addr, askOver);
+  FileGet get(String device, String addr, {int? askOver, bool refs = false}) => _HubGet(hub, device, addr, askOver, refs);
+
+  @override
+  Future<({String app, String name})> openThere(String device, String addr) async {
+    try {
+      return openedIn(await hub._request({'cmd': 'res_open', 'id': device, 'addr': addr}, 'res_open'));
+    } on HubException catch (e) {
+      throw FileError(e.message);
+    }
+  }
 
   @override
   FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false}) =>
@@ -1228,8 +1336,8 @@ class _HubPut implements FilePut {
 }
 
 class _HubGet implements FileGet {
-  _HubGet(this._hub, String device, this._addr, int? askOver) {
-    done = _run(device, askOver);
+  _HubGet(this._hub, String device, this._addr, int? askOver, bool refs) {
+    done = _run(device, askOver, refs);
   }
 
   final HubClient _hub;
@@ -1238,9 +1346,9 @@ class _HubGet implements FileGet {
   @override
   late final Future<GotFile> done;
 
-  Future<GotFile> _run(String device, int? askOver) async {
+  Future<GotFile> _run(String device, int? askOver, bool refs) async {
     try {
-      final m = await _hub._request({'cmd': 'res_get', 'id': device, 'addr': _addr, 'ask_over': ?askOver}, 'res_get');
+      final m = await _hub._request({'cmd': 'res_get', 'id': device, 'addr': _addr, 'ask_over': ?askOver, if (refs) 'refs': true}, 'res_get');
       if (m['big'] == true) throw FileTooBig(m['size'] as int);
       return GotFile.fromJson(m);
     } on HubException catch (e) {

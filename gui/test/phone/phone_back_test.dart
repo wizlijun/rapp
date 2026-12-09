@@ -8,6 +8,7 @@ void main() {
     expect(phoneBackStep(now: PhoneView.settings, composer: false), PhoneBack.home);
     expect(phoneBackStep(now: PhoneView.devices, composer: true), PhoneBack.home);
     expect(phoneBackStep(now: PhoneView.assistant, composer: false), PhoneBack.home);
+    expect(phoneBackStep(now: PhoneView.files, composer: false), PhoneBack.home);
     expect(phoneBackStep(now: PhoneView.home, composer: false), PhoneBack.toSystem);
   });
 

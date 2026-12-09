@@ -63,6 +63,7 @@ import '../term/term_files.dart';
 import '../term/term_id.dart';
 import '../term/term_session_port.dart';
 import '../term/term_wire.dart' show TermPane, noSuchTextTerminal;
+import '../view/beside.dart';
 import 'app_opens.dart';
 import 'card_memory.dart';
 import 'app_profile_store.dart';
@@ -566,6 +567,7 @@ class MainState extends ChangeNotifier {
       final p = e.path;
       if (p != null && p.startsWith(old)) e.path = '${d.root}/${p.substring(old.length)}';
     }
+    copiesChanged();
     notifyListeners();
   }
 
@@ -700,7 +702,77 @@ class MainState extends ChangeNotifier {
         api: api,
         device: id,
         meant: (written) async => files()?.meant(written),
-        list: () => files()?.askNow() ?? api.list(id, app));
+        list: () => files()?.askNow() ?? api.list(id, app),
+        askOver: _askOver,
+        opens: () => id == data.deviceId() ? false : files()?.opens,
+        beside: (source) => _besideOf(api, id, app, source),
+        openApp: (app, name) {
+          if (currentKey == key && !overview && !logs && !(phoneForm && !phoneInSession)) {
+            unawaited(openOrSwitch(id, app, name));
+            return null;
+          }
+          final told = '已在 ${deviceName(id)} 上用 ${appNameOf(id, app, name)} 打开';
+          say(told);
+          return told;
+        },
+        tell: say,
+        ended: copiesChanged);
+  }
+
+  /// Counts how often the files of other devices that are kept here (`files/from/` in [data]) may have changed, as far as
+  /// this app knows: who shows them reads them again.
+  final copies = ValueNotifier(0);
+
+  void copiesChanged() {
+    if (!_disposed) copies.value++;
+  }
+
+  int _askOver() => prefs.askOverMb * 1024 * 1024;
+
+  /// The card and outline of the file [source] of session [term] of [device]; null: it can have none.
+  Beside? _besideOf(FilesApi api, String device, String term, String source) {
+    final h = hub;
+    if (h == null || !canHaveCompanions(source)) return null;
+    return SessionBeside(api: api, hub: h, device: device, term: term, source: source, askOver: _askOver, ended: copiesChanged);
+  }
+
+  /// Who gets and opens the files of a session by device and session (the phone's lists), open or not: they know no
+  /// writing on a screen, and live as long as the app.
+  final _listedOpeners = <String, FileOpener>{};
+
+  /// The opener of session [term] of [device], for a list of its files; null when nobody can be asked.
+  FileOpener? fileOpenerFor(String device, String term) {
+    final api = _filesApi;
+    if (api == null || !isPtyTerm(term)) return null;
+    // Those of sessions that are gone, when nothing is on its way in them; a device that is not listed may only be out of reach.
+    _listedOpeners.removeWhere((key, o) {
+      if (key == '$device/$term' || o.fetching) return false;
+      final at = key.indexOf('/');
+      final rows = hub?.termLists[key.substring(0, at)]?.terms;
+      if (rows == null || rows.any((r) => r.id == key.substring(at + 1) && !r.dead)) return false;
+      o.dispose();
+      return true;
+    });
+    bool? opens;
+    return _listedOpeners['$device/$term'] ??= FileOpener(
+        api: api,
+        device: device,
+        meant: (_) async => null,
+        list: () async {
+          final l = await api.list(device, term);
+          opens = l?.opens ?? opens;
+          return l;
+        },
+        askOver: _askOver,
+        opens: () => device == data.deviceId() ? false : opens,
+        beside: (source) => _besideOf(api, device, term, source),
+        // Who closes the list stops its opener.
+        openApp: (app, name) {
+          unawaited(openOrSwitch(device, app, name));
+          return null;
+        },
+        tell: say,
+        ended: copiesChanged);
   }
 
   /// Each open text terminal has its files, asked for while it can be seen; those of sessions that went go too.
@@ -3235,6 +3307,33 @@ class MainState extends ChangeNotifier {
     return fg == null || fg.isEmpty ? null : fg;
   }
 
+  /// [device]'s terminals: this machine's from its service, the others' from the hub.
+  TermList? _termListOf(String device) =>
+      device == monitor?.status?.id ? monitor?.localTerms : hub?.termLists[device];
+
+  /// The terminal whose program opened [term] on [device], under the title of its label, else the name it has now
+  /// where it is listed (not its program's title), else the one it had then; null when a person opened [term], or
+  /// [term] is not listed.
+  TermBy? termByOf(String device, String term) {
+    if (!isTermApp(term)) return null;
+    final by = _termListOf(device)?.terms.where((r) => r.id == term).firstOrNull?.by;
+    if (by == null) return null;
+    final labels = by.dev == monitor?.status?.id ? monitor?.labels : hub?.labels[by.dev];
+    final title = labels?.labels[by.term]?.title;
+    if (title != null && title.isNotEmpty) return TermBy(by.dev, by.term, title);
+    final parent = _termListOf(by.dev)?.terms.where((r) => r.id == by.term).firstOrNull;
+    return parent == null || parent.name.isEmpty
+        ? by
+        : TermBy(by.dev, by.term, termDisplayName(parent.name, parent.host));
+  }
+
+  /// Whether the terminal [by] still runs; null when its device's list does not say (none yet, an error, turned off).
+  bool? parentLives(TermBy by) {
+    final l = _termListOf(by.dev);
+    if (l == null || l.off || l.error != null) return null;
+    return l.terms.any((r) => r.id == by.term && !r.dead);
+  }
+
   /// The terminals-list row of the pty text terminal behind [sid] (tmux gets none); null for other apps or an unlisted terminal.
   TermRow? termRowOfSid(Object sid) {
     final r = _recordOfSid(sid);
@@ -3365,6 +3464,7 @@ class MainState extends ChangeNotifier {
       if (p.online) back.add(p.id);
       if (probes[p.id]?.lamp == Lamp.connecting) continue;
       _setOnline(p.id, p.online, error: p.error);
+      if (p.online) _readMissingApps(p.id);
     }
     _trackPrograms();
     _trackLoads();
@@ -6136,13 +6236,35 @@ class MainState extends ChangeNotifier {
   }
 
   // ---- devices ----
-  Future<void> probe(String id) async {
+  /// Devices that [_readMissingApps] is asking.
+  final Set<String> _appsAsked = {};
+
+  /// Asks a device that is online and never said what it can do: its first probe failed, on a weak link say, and
+  /// without its capabilities a phone card has no reply buttons. A failure leaves the lamp to presence, whose next
+  /// round asks again.
+  void _readMissingApps(String id) {
+    if (probes[id]?.apps != null || !hubUsable || !_appsAsked.add(id)) return;
+    hub!.apps(id).then((apps) {
+      final p = probes[id];
+      if (_disposed || p == null) return;
+      for (final a in apps.apps) {
+        _appNames['$id/${a.app}'] = a.name;
+      }
+      p.apps ??= apps;
+      _remap();
+      _openCells();
+      notifyListeners();
+    }, onError: (_) {}).whenComplete(() => _appsAsked.remove(id));
+  }
+
+  /// Reads device [id]; [fresh]: over a new connection ([reconnectDevice]).
+  Future<void> probe(String id, {bool fresh = false}) async {
     if (!hubUsable) return;
     probes[id] = DeviceProbe(Lamp.connecting, lampWord(Lamp.connecting),
         apps: probes[id]?.apps);
     notifyListeners();
     try {
-      final apps = await hub!.apps(id);
+      final apps = await hub!.apps(id, fresh: fresh);
       for (final a in apps.apps) {
         _appNames['$id/${a.app}'] = a.name;
       }
@@ -6153,6 +6275,38 @@ class MainState extends ChangeNotifier {
     }
     _remap();
     _openCells();
+    notifyListeners();
+  }
+
+  /// 「重连」 in a device column's 「⋯」: connects to [id] anew and reads all it says of itself again. Its live sessions go
+  /// on as they are; those the network took down open again (not one the user closed or another device took over).
+  /// The hint says how it went. One at a time per device.
+  Future<void> reconnectDevice(String id) async {
+    if (!hubUsable || probes[id]?.lamp == Lamp.connecting) return;
+    final name = deviceName(id);
+    hint = '正在重连 $name…';
+    await probe(id, fresh: true);
+    if (_disposed) return;
+    final p = probes[id];
+    if (p?.lamp != Lamp.active) {
+      hint = '没连上 $name：${disconnectWord(p?.error)}';
+      notifyListeners();
+      return;
+    }
+    if (installedApps.containsKey(id)) {
+      _installedAt.remove(id);
+      loadInstalled(id);
+    }
+    final down = [
+      for (final r in _records.values)
+        if (r.id == id && r.phase == Phase.disconnected && !r.userDisconnect && autoReconnects(r.reason)) r,
+    ];
+    for (final r in down) {
+      r.retry ??= (0, DateTime.now());
+    }
+    _retryEach(down);
+    final path = pathLabels[p?.apps?.path];
+    hint = path == null ? '已重连 $name' : '已重连 $name · $path';
     notifyListeners();
   }
 
@@ -6307,6 +6461,12 @@ class MainState extends ChangeNotifier {
   void setAutoSaveTraffic(bool v) {
     prefs.autoSaveTraffic = v;
     _applyFps();
+    _save();
+  }
+
+  /// 「超过多大先问」: saved; a tap on a file reads it.
+  void setAskOverMb(int v) {
+    prefs.askOverMb = v;
     _save();
   }
 
@@ -8259,9 +8419,10 @@ class MainState extends ChangeNotifier {
     for (final f in _termFiles.values) {
       f.dispose();
     }
-    for (final o in _fileOpeners.values) {
+    for (final o in _fileOpeners.values.followedBy(_listedOpeners.values)) {
       o.dispose();
     }
+    copies.dispose();
     _voice?.dispose();
     dictation?.dispose();
     _imeResume?.dispose();
