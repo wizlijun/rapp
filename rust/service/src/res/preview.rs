@@ -294,8 +294,8 @@ enum Made {
 /// is told, and its `.json` is written last. `Err`: no preview of this version.
 fn make(job: &Job, convert: &dyn Convert, limits: Limits, pct: &(dyn Fn(u8) + Sync)) -> Result<(), &'static str> {
     let until = Instant::now() + limits.wait;
-    // It was asked for again while it was being made.
-    if meta_of(&job.at).is_some_and(|m| (m.size, m.mtime) == (job.size, job.mtime)) {
+    // It was asked for again while it was being made. A `.json` whose preview is not there is left over, and made anew.
+    if meta_of(&job.at).is_some_and(|m| (m.size, m.mtime) == (job.size, job.mtime) && (m.original || job.at.is_file())) {
         return Ok(());
     }
     same_file(job)?;
@@ -883,6 +883,21 @@ pub(crate) mod tests {
         let a = previews(&f2, Limits::default()).answer(&d.root, &opened(&src)).await;
         assert!(matches!(a, Answer::Ready { size: 1000, w: Some(2048), h: Some(1536), .. }), "{a:?}");
         assert_eq!(f2.calls(), 0);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_json_left_without_its_preview_is_made_again() {
+        let (d, f) = (dir(), Arc::new(fake(Some(1000))));
+        let p = previews(&f, Limits::default());
+        let src = file_of(&d.at, "a.png", 6_000_000);
+        assert!(matches!(made(&p, &d.root, &opened(&src)).await, Answer::Ready { .. }));
+        let at = place(&d.root, src.to_str().unwrap(), Kind::Image).unwrap();
+        fs::remove_file(&at).unwrap();
+        assert!(matches!(p.answer(&d.root, &opened(&src)).await, Answer::Making { .. }));
+        let a = made(&p, &d.root, &opened(&src)).await;
+        assert!(matches!(a, Answer::Ready { size: 1000, .. }), "{a:?}");
+        assert_eq!((f.calls(), fs::metadata(&at).unwrap().len()), (2, 1000));
     }
 
     #[cfg(unix)]
