@@ -561,12 +561,12 @@ impl ServiceRuntime {
                 };
                 crate::favours::spawn_host(peer, prelogin_pid, occupied, &args)
             }
-            Request::SpawnTerm { args, cwd } => {
+            Request::SpawnTerm { args, cwd, background } => {
                 let owner = self.state.lock().unwrap().settings.owner.clone();
                 let Some(owner) = owner else {
                     return Response::err("no owner");
                 };
-                crate::favours::spawn_term(peer, &owner, &args, cwd.as_deref())
+                crate::favours::spawn_term(peer, &owner, &args, cwd.as_deref(), background)
             }
             Request::FetchUpdate { version } => {
                 let owner = self.state.lock().unwrap().settings.owner.clone();

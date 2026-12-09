@@ -31,8 +31,9 @@ use windows_sys::Win32::System::Threading::{
     UpdateProcThreadAttribute, CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_CONSOLE, CREATE_NO_WINDOW,
     CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
     LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-    STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
+    STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWMINNOACTIVE;
 
 use crate::layout;
 use crate::supervise::JobObject;
@@ -605,6 +606,7 @@ pub fn start_as_elevated_user(
     exe: &Path,
     args: &[String],
     cwd: Option<&Path>,
+    background: bool,
 ) -> io::Result<u32> {
     let cur = std::env::current_exe()?;
     validate_sibling_exe(&cur, exe)?;
@@ -671,6 +673,10 @@ pub fn start_as_elevated_user(
         let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
         si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
         si.lpDesktop = desktop_w.as_mut_ptr();
+        if background {
+            si.dwFlags |= STARTF_USESHOWWINDOW;
+            si.wShowWindow = SW_SHOWMINNOACTIVE as u16;
+        }
         let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
         let ok = unsafe {
             CreateProcessAsUserW(
