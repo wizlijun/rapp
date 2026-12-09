@@ -347,6 +347,58 @@ fn screen_host_needs_relay_input() {
     other.quiet(Duration::from_millis(100));
 }
 
+/// The token travels in `env` to the hand; only RAPP_TOKEN may.
+#[test]
+fn screen_host_env_reaches_the_hand() {
+    let h = H::start(screen_only());
+    let mut other = h.hand_as(502);
+    h.set(|st| st.screen = Some(502));
+    let args = ["serve", "--app", "desktop:", "--relay-input", "--token-env", "RAPP_TOKEN"];
+    let s = h.screen_spawn_req_env(502, &args, json!({"RAPP_TOKEN":"t"}));
+    let m = other.next();
+    assert_eq!(m["args"], json!(args));
+    assert_eq!(m["env"], json!({"RAPP_TOKEN":"t"}));
+    drop(s);
+    // Without env the line has none (older hands read the same).
+    let s = h.screen_spawn_req(502, RELAY);
+    let m = loop {
+        let m = other.next();
+        if m.get("spawn").is_some() {
+            break m;
+        }
+    };
+    assert!(m.get("env").is_none(), "{m}");
+    drop(s);
+    let (v, fds, _) = spawn_reply(&h.screen_spawn_req_env(502, RELAY, json!({"PATH":"/tmp"})));
+    assert!(fds.is_empty());
+    assert_eq!(v, json!({"ok":false,"error":"env not allowed"}));
+}
+
+/// A screen host ends once its session leaves the screen (another session is on it).
+#[test]
+fn screen_host_killed_when_its_session_leaves() {
+    let h = H::start(screen_only());
+    let mut other = h.hand_as(502);
+    h.set(|st| st.screen = Some(502));
+    let s = h.screen_spawn_req(502, RELAY);
+    let id = other.next()["spawn"].as_u64().unwrap();
+    let (sl, files) = Sleeper::new();
+    let raw: Vec<i32> = files.iter().map(|f| f.as_raw_fd()).collect();
+    other.send(json!({"spawned":id,"pid":sl.0.id()}), &raw);
+    let (v, _fds, leftover) = spawn_reply(&s);
+    assert_eq!(v["ok"], json!(true), "{v}");
+    // Unknown (mid-switch): nothing happens.
+    h.set(|st| st.screen = None);
+    other.quiet(Duration::from_millis(200));
+    // Another session on the screen: one kill.
+    h.set(|st| st.screen = Some(0));
+    assert_eq!(other.next(), json!({"kill":id}));
+    other.quiet(Duration::from_millis(200));
+    other.send(json!({"exited":id,"code":null}), &[]);
+    assert_eq!(rest_lines(s, leftover), [json!({"exited":id,"code":null})]);
+    assert!(h.log().contains("left the screen"), "{}", h.log());
+}
+
 #[test]
 fn screen_only_never_starts_prelogin() {
     let h = H::start(Setup {
@@ -358,18 +410,10 @@ fn screen_only_never_starts_prelogin() {
     h.wait_log("screen only");
     h.assert_no_launch_beyond(0, Duration::from_millis(400));
     assert_eq!(h.status()["prelogin"]["running"], json!(false));
-    // No updates, no prelogin spawns.
-    for req in [
-        json!({"cmd":"fetch-update","version":NEW_VERSION}),
-        json!({"cmd":"apply-update","version":NEW_VERSION}),
-        json!({"cmd":"rollback"}),
-        json!({"cmd":"spawn-host","args":["desktop"]}),
-    ] {
-        let (v, _) = h.ask(req.clone());
-        assert_eq!(v, json!({"ok":false,"error":"screen only"}), "{req}");
-    }
-    assert!(h.runner.calls().is_empty(), "{:?}", h.runner.calls());
-    // The screen host still works.
+    // No prelogin spawns (updates: tests/daemon.rs screen_only_takes_updates_from_the_owner).
+    let (v, _) = h.ask(json!({"cmd":"spawn-host","args":["desktop"]}));
+    assert_eq!(v, json!({"ok":false,"error":"screen only"}));
+    assert!(h.runner.calls().is_empty(), "{:?}", h.runner.calls());    // The screen host still works.
     let mut other = h.hand_as(502);
     h.set(|st| st.screen = Some(502));
     let s = h.screen_spawn_req(502, RELAY);

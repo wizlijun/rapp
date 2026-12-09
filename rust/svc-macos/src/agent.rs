@@ -161,6 +161,12 @@ mod hand_impl {
 
     const MAX_LINE: usize = 1024 * 1024;
 
+    /// One `spawn`: the host's arguments and what it adds to its environment.
+    struct Job {
+        args: Vec<String>,
+        env: Vec<(String, String)>,
+    }
+
     #[derive(Debug, Clone, Copy)]
     pub struct HandOpts {
         pub backoff_first: Duration,
@@ -315,7 +321,19 @@ mod hand_impl {
                                 .collect()
                         })
                         .unwrap_or_default();
-                    start(conn, host_exe, opts, kills, tasks, id, args).await?;
+                    // Only the names the daemon lets through (the token); anything else is dropped.
+                    let env: Vec<(String, String)> = v["env"]
+                        .as_object()
+                        .map(|m| {
+                            m.iter()
+                                .filter(|(k, _)| {
+                                    crate::proto::SCREEN_HOST_ENV.contains(&k.as_str())
+                                })
+                                .filter_map(|(k, x)| x.as_str().map(|x| (k.clone(), x.into())))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    start(conn, host_exe, opts, kills, tasks, id, Job { args, env }).await?;
                 } else if let Some(id) = v["kill"].as_u64() {
                     if let Some(k) = kills.lock().unwrap().get_mut(&id).and_then(Option::take) {
                         let _ = k.send(());
@@ -352,8 +370,9 @@ mod hand_impl {
         kills: &Kills,
         tasks: &mut JoinSet<()>,
         id: u64,
-        args: Vec<String>,
+        job: Job,
     ) -> anyhow::Result<()> {
+        let Job { args, env } = job;
         let fail = |msg: String| encode_line(&json!({"spawned": id, "error": msg}));
         let refuse = {
             let live = kills.lock().unwrap();
@@ -371,6 +390,7 @@ mod hand_impl {
         }
         let spawned = Command::new(host_exe)
             .args(&args)
+            .envs(env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

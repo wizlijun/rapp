@@ -4,7 +4,7 @@
 //! goes to the login window's hand; `spawn-screen-host` (the owner's service) to the hand of the
 //! session on the screen, and only while it is there.
 //!
-//! Daemon → hand: `{"spawn":id,"args":[…]}`, `{"kill":id}`.
+//! Daemon → hand: `{"spawn":id,"args":[…],"env"?:{…}}`, `{"kill":id}`.
 //! Hand → daemon: `{"spawned":id,"pid":N}` + 3 fds (stdin, stdout, stderr) or
 //! `{"spawned":id,"error":"…"}`; `{"exited":id,"code":N|null}`.
 //! Daemon → prelogin: `{"ok":true,"id":id,"pid":N}` + the 3 fds, later `{"exited":id,"code":…}`.
@@ -14,7 +14,7 @@ use crate::fdpass::{recv_fds, send_fds};
 use crate::paths::SPAWN_HOST_CONCURRENCY;
 use crate::proto::{encode_line, Response};
 use serde_json::{json, Value};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::Arc;
 use std::time::Duration;
@@ -35,14 +35,25 @@ pub const LOGIN_WINDOW: u32 = 0;
 const MAX_HAND_LINE: usize = 64 * 1024;
 
 pub enum HandCmd {
-    Spawn { id: u64, args: Vec<String> },
-    Kill { id: u64 },
+    Spawn {
+        id: u64,
+        args: Vec<String>,
+        env: BTreeMap<String, String>,
+    },
+    Kill {
+        id: u64,
+    },
 }
 
 impl HandCmd {
     fn line(&self) -> String {
         match self {
-            HandCmd::Spawn { id, args } => encode_line(&json!({"spawn": id, "args": args})),
+            HandCmd::Spawn { id, args, env } if env.is_empty() => {
+                encode_line(&json!({"spawn": id, "args": args}))
+            }
+            HandCmd::Spawn { id, args, env } => {
+                encode_line(&json!({"spawn": id, "args": args, "env": env}))
+            }
             HandCmd::Kill { id } => encode_line(&json!({"kill": id})),
         }
     }
@@ -58,6 +69,10 @@ type SpawnResult = Result<(i32, Vec<OwnedFd>), String>;
 /// One in-flight `spawn-host`, from request until its prelogin connection ends.
 pub struct SpawnEntry {
     gen: u64,
+    /// `spawn-screen-host`: the session it was started for; the host is killed once another
+    /// session is on the screen (`killed`: the kill went out).
+    screen: Option<u32>,
+    killed: bool,
     reply: Option<oneshot::Sender<SpawnResult>>,
     exit: Option<oneshot::Sender<Option<i64>>>,
 }
@@ -253,7 +268,13 @@ impl Drop for EntryGuard<'_> {
 
 /// `spawn-screen-host`: only while session `uid` is on the screen (by `IOConsoleUsers`), its hand
 /// starts the host; the reply is the same as `spawn-host`'s.
-pub async fn serve_screen_spawn(sh: Arc<Shared>, mut s: UnixStream, uid: u32, args: Vec<String>) {
+pub async fn serve_screen_spawn(
+    sh: Arc<Shared>,
+    mut s: UnixStream,
+    uid: u32,
+    args: Vec<String>,
+    env: BTreeMap<String, String>,
+) {
     let sys = sh.opts.sys.clone();
     let screen = tokio::task::spawn_blocking(move || sys.screen_uid())
         .await
@@ -266,7 +287,33 @@ pub async fn serve_screen_spawn(sh: Arc<Shared>, mut s: UnixStream, uid: u32, ar
         let _ = write_line(&mut s, &Response::err(NOT_ON_SCREEN)).await;
         return;
     }
-    serve_spawn(sh, s, args, uid).await
+    serve_spawn(sh, s, args, env, uid, Some(uid)).await
+}
+
+/// Screen hosts whose session is no longer on the screen (another one is): kill them, once each.
+/// `None` (nobody known on the screen, e.g. mid-switch) kills nothing.
+pub fn kill_off_screen(sh: &Shared, screen: Option<u32>) {
+    let Some(now) = screen else { return };
+    let gone: Vec<(u64, u64, u32)> = {
+        let mut st = sh.st();
+        st.spawns
+            .iter_mut()
+            // A spawn still waiting for the hand's answer is left to the next look.
+            .filter(|(_, e)| {
+                !e.killed && e.reply.is_none() && e.screen.is_some_and(|u| u != now)
+            })
+            .map(|(id, e)| {
+                e.killed = true;
+                (*id, e.gen, e.screen.unwrap_or_default())
+            })
+            .collect()
+    };
+    for (id, gen, uid) in gone {
+        sh.log.line(&format!(
+            "spawn {id}: uid {uid} left the screen (now {now}), killing its host"
+        ));
+        to_hand(sh, gen, HandCmd::Kill { id });
+    }
 }
 
 fn not_ready(key: u32) -> &'static str {
@@ -277,8 +324,16 @@ fn not_ready(key: u32) -> &'static str {
     }
 }
 
-/// Relay one spawn to the hand of session `key` and hand its stdio back on `s`.
-pub async fn serve_spawn(sh: Arc<Shared>, mut s: UnixStream, args: Vec<String>, key: u32) {
+/// Relay one spawn to the hand of session `key` and hand its stdio back on `s`. `screen`: a
+/// `spawn-screen-host` for that session (its host ends when the session leaves the screen).
+pub async fn serve_spawn(
+    sh: Arc<Shared>,
+    mut s: UnixStream,
+    args: Vec<String>,
+    env: BTreeMap<String, String>,
+    key: u32,
+    screen: Option<u32>,
+) {
     let (reply_tx, reply_rx) = oneshot::channel();
     let (exit_tx, mut exit_rx) = oneshot::channel();
     let registered = {
@@ -294,11 +349,13 @@ pub async fn serve_spawn(sh: Arc<Shared>, mut s: UnixStream, args: Vec<String>, 
                     id,
                     SpawnEntry {
                         gen,
+                        screen,
+                        killed: false,
                         reply: Some(reply_tx),
                         exit: Some(exit_tx),
                     },
                 );
-                if tx.send(HandCmd::Spawn { id, args }).is_err() {
+                if tx.send(HandCmd::Spawn { id, args, env }).is_err() {
                     st.spawns.remove(&id);
                     Err(not_ready(key))
                 } else {

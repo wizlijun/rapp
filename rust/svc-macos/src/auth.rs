@@ -2,7 +2,7 @@
 
 use crate::owner::FIRST_PERSON_UID;
 use crate::peer::Peer;
-use crate::proto::Request;
+use crate::proto::{Request, SCREEN_HOST_ENV};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpawnAuth {
@@ -49,7 +49,7 @@ pub fn allowed(req: &Request, peer: Peer, ctx: &AuthCtx) -> Result<(), &'static 
             Ok(())
         }
         Request::RegisterHand | Request::SetOwner { .. } => Err("root only"),
-        Request::SpawnScreenHost { args, .. } => {
+        Request::SpawnScreenHost { args, env, .. } => {
             if !ctx.screen_only {
                 Err("not the screen daemon")
             } else if !is_owner(peer, ctx) {
@@ -58,6 +58,8 @@ pub fn allowed(req: &Request, peer: Peer, ctx: &AuthCtx) -> Result<(), &'static 
                 Err("not a serve")
             } else if !args.iter().any(|a| a == "--relay-input") {
                 Err("no --relay-input")
+            } else if env.keys().any(|k| !SCREEN_HOST_ENV.contains(&k.as_str())) {
+                Err("env not allowed")
             } else {
                 Ok(())
             }
@@ -113,6 +115,14 @@ mod tests {
         Request::SpawnScreenHost {
             uid,
             args: args.iter().map(|s| s.to_string()).collect(),
+            env: Default::default(),
+        }
+    }
+    fn screen_env(env: &[(&str, &str)]) -> Request {
+        Request::SpawnScreenHost {
+            uid: 0,
+            args: vec!["serve".into(), "--relay-input".into(), "--token-env".into(), "RAPP_TOKEN".into()],
+            env: env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
         }
     }
     fn ver(v: &str) -> (Request, Request) {
@@ -182,6 +192,16 @@ mod tests {
         assert!(allowed(&relay, p(0, 1), &sc).is_err());
         assert!(allowed(&relay, p(0, 77), &sc).is_err());
         assert!(allowed(&relay, p(501, 1), &sc_no_owner).is_err());
+        // env: only the token
+        assert!(allowed(&screen_env(&[("RAPP_TOKEN", "t")]), p(501, 1), &sc).is_ok());
+        for bad in [&[("PATH", "/tmp")][..], &[("DYLD_INSERT_LIBRARIES", "x")], &[("RAPP_TOKEN", "t"), ("HOME", "/")]] {
+            assert_eq!(allowed(&screen_env(bad), p(501, 1), &sc), Err("env not allowed"), "{bad:?}");
+        }
+        // Updates: the screen-only daemon takes them like full system mode (owner or root).
+        for r in [ver("1.2.3").0, ver("1.2.3").1, Request::Rollback] {
+            assert!(allowed(&r, p(501, 1), &sc).is_ok());
+            assert!(allowed(&r, p(502, 1), &sc).is_err());
+        }
         let c2 = AuthCtx {
             root_uid: 1234,
             ..ctx(SpawnAuth::PreloginPid)

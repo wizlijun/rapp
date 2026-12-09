@@ -542,6 +542,19 @@ impl H {
         s
     }
 
+    pub fn screen_spawn_req_env(&self, uid: u32, args: &[&str], env: Value) -> UnixStream {
+        let mut s = self.connect();
+        s.write_all(
+            format!(
+                "{}\n",
+                json!({"cmd":"spawn-screen-host","uid":uid,"args":args,"env":env})
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        s
+    }
+
     pub fn spawn_req(&self, args: &[&str]) -> UnixStream {
         let mut s = self.connect();
         s.write_all(format!("{}\n", json!({"cmd":"spawn-host","args":args})).as_bytes())

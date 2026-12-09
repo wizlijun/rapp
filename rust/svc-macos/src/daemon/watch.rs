@@ -38,6 +38,8 @@ struct Inputs {
     readable: bool,
     console: Console,
     session: bool,
+    /// Who is on the screen (`screen_only` only; `None` otherwise).
+    screen: Option<u32>,
 }
 
 /// The owner's `data-root` pointer file, read without following a final symlink. It must be a
@@ -83,6 +85,7 @@ fn gather(sys: &dyn System, owner_file: &Path, online_uids: &[u32], screen_only:
         readable,
         console,
         session,
+        screen: if screen_only { sys.screen_uid() } else { None },
     }
 }
 
@@ -97,7 +100,8 @@ pub(super) async fn main_loop(sh: Arc<Shared>, mut next: Instant) {
     }
 }
 
-/// One pass: read the world, decide, make the prelogin child match. Returns when to look again.
+/// One pass: read the world, decide, make the prelogin child match (screen-only: end the screen
+/// hosts of sessions that left the screen). Returns when to look again.
 pub(super) async fn tick(sh: &Arc<Shared>) -> Instant {
     let sys = sh.opts.sys.clone();
     let owner_file = sh.opts.owner_file.clone();
@@ -169,6 +173,9 @@ pub(super) async fn tick(sh: &Arc<Shared>) -> Instant {
         }
     };
     sh.st().want_prelogin = matches!(w, Want::Prelogin { .. });
+    if sh.opts.screen_only {
+        super::hand::kill_off_screen(sh, inp.screen);
+    }
     if note != sup.note {
         sh.log.line(&note);
         sup.note = note;

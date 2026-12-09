@@ -1,8 +1,10 @@
 //! The root daemon (`rapp-daemon daemon`): watches the owner and the console, supervises the
 //! `rapp-service --prelogin` child, and serves the local socket (design §5, §6).
 //!
-//! `--screen-only` (follow-the-screen spec §5): no prelogin and no updates; only the hands (one per
-//! session, keyed by uid) and `spawn-screen-host` for the owner's service.
+//! `--screen-only` (follow-the-screen spec §5): no prelogin; the hands (one per session, keyed by
+//! uid) and `spawn-screen-host` for the owner's service. It owns `/Applications/rapp.app` as root, so
+//! it also takes the owner's `fetch-update` / `apply-update` / `rollback` as full system mode does
+//! (no hourly no-login check: the owner's service asks).
 
 mod hand;
 mod log;
@@ -69,7 +71,8 @@ pub struct DaemonOpts {
     pub update_tick: Duration,
     /// How long a new connection may take to send its first line (production 10 s).
     pub first_line_timeout: Duration,
-    /// `--screen-only`: never starts prelogin, never fetches or applies updates.
+    /// `--screen-only`: never starts prelogin and has no hourly no-login update check; updates
+    /// only when the owner's service asks.
     pub screen_only: bool,
     /// Which `hands` slot a `register-hand` fills (production: by the peer's uid).
     pub hand_key: HandKey,
@@ -428,15 +431,7 @@ async fn serve(sh: Arc<Shared>, mut s: UnixStream, pending: tokio::sync::OwnedSe
         let _ = write_line(&mut s, &Response::err(why)).await;
         return;
     }
-    if sh.opts.screen_only
-        && matches!(
-            req,
-            Request::SpawnHost { .. }
-                | Request::FetchUpdate { .. }
-                | Request::ApplyUpdate { .. }
-                | Request::Rollback
-        )
-    {
+    if sh.opts.screen_only && matches!(req, Request::SpawnHost { .. }) {
         sh.log.line(&format!(
             "refused {cmd} from uid {} pid {}: screen only",
             peer.uid, peer.pid
@@ -460,8 +455,12 @@ async fn serve(sh: Arc<Shared>, mut s: UnixStream, pending: tokio::sync::OwnedSe
             };
             hand::serve_hand(sh, s, rest, key).await
         }
-        Request::SpawnHost { args } => hand::serve_spawn(sh, s, args, hand::LOGIN_WINDOW).await,
-        Request::SpawnScreenHost { uid, args } => hand::serve_screen_spawn(sh, s, uid, args).await,
+        Request::SpawnHost { args } => {
+            hand::serve_spawn(sh, s, args, Default::default(), hand::LOGIN_WINDOW, None).await
+        }
+        Request::SpawnScreenHost { uid, args, env } => {
+            hand::serve_screen_spawn(sh, s, uid, args, env).await
+        }
         Request::FetchUpdate { version } => fetch_update(&sh, &mut s, version).await,
         Request::ApplyUpdate { version } => swap(&sh, &mut s, Some(version)).await,
         Request::Rollback => swap(&sh, &mut s, None).await,
@@ -755,6 +754,7 @@ mod tests {
             Request::SpawnScreenHost {
                 uid: 0,
                 args: vec![],
+                env: Default::default(),
             },
             Request::FetchUpdate {
                 version: "1".into(),
