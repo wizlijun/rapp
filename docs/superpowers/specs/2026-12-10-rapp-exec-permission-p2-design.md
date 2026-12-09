@@ -37,7 +37,8 @@
 | Host 自己做的怎么看 | 只在「放行」页的记录里，不推送 | 用户 |
 | 在哪里算次数 | 界面里算一份：电脑和手机用同一段 Dart；手机从那台设备取 30 天的记录 | 用户 |
 | 数什么 | 人点的「允许这一次」：rApp 自己的放行卡片，**加上** Claude Code、Codex、OpenCode 自己的确认框在「需要你」里点的「允许」（§5.0） | 用户 |
-| 拒绝 | 拒绝一次，那一类从 0 数（两种确认框都算） | 模型 |
+| 谁的允许算数 | 只算 Host 相关的：Host 自己的终端、Host 开的终端、Host 送过命令的卡片（§5.0） | 用户 |
+| 拒绝 | 拒绝一次，那一类从 0 数（两种确认框都算，也只看 Host 相关的） | 模型 |
 | 「这次不该放」标在大类放开的行上 | 收回整个大类（比如「只看不改的命令」），确认框写明 | 用户 |
 | 旧设备 | 手机只在 `trust` 页有 `seen` 时显示「不用」和「这次不该放」；带标记的请求一律 `open:false` | 模型 |
 | N | 未定。一期用一周左右后看真实记录再定；代码里只有一处常量 | 用户（一期 §5） |
@@ -59,15 +60,21 @@
 - 手机、电脑卡片上的「允许」「拒绝」按钮送的键要和 `allow_keys`、`deny_keys` 对上；对不上的按钮先改成对上（做的人逐个程序核对，写测试）。
 - 这样 `read-file`、`write-in-dir`、`trust-dir` 和 `cargo test` 这类派活后最常见的确认框都能攒次数。
 
+**只算 Host 相关的**（用户定）。人自己开的终端里点的允许，不算进「交给 Host」的次数。rapp-term 写审计行时，Host 相关的加 `host: true`：
+- rApp 的放行卡片，发起方（`caller`）是 Host Agent 终端；
+- 确认框出在 Host Agent 终端里，或出在 Host 开的终端里。rapp-term 在开终端时记下开它的是不是 Host（`commands.rs` 的 `opener` 已经知道是谁开的），跟着这个终端一直记着，serve 重启后丢了就当不是（模型定：少数一点，不会多放）。
+
+数法里加 1 和拒绝清零都只看 `host: true` 的行。一期的旧行没有这个标记（模型定）：`caller` 或 `target` 的 `name` 等于 Host 组件配置里的终端名的，当作 Host 相关；别的不算。
+
 ### 5.1 数法（纯函数，`gui/lib/trust_model.dart`）
 
 输入：一台设备 30 天内的审计行（新到旧都行，函数自己按 `ts` 排）、已放开的种类、N。输出：提议列表，每条是「种类、（字面类的）原文、次数、最近一次的时间」。
 
 对每个种类，从**最近一次「清零」之后**开始数：
 
-- **加 1**：`who == "person"`、`decision == "allowed_once"`、`never` 为空的行，对它 `kind` 里的每一个种类各加 1。一行有好几类（`ls; touch y`）就各加 1。
+- **加 1**：Host 相关（§5.0）、`who == "person"`、`decision == "allowed_once"`、`never` 为空的行，对它 `kind` 里的每一个种类各加 1。一行有好几类（`ls; touch y`）就各加 1。
 - **清零**：这一类出现在下面任何一行里：
-  - `who == "person"` 且 `decision == "denied"`；
+  - Host 相关、`who == "person"` 且 `decision == "denied"`；
   - `via == "trust"` 且 `decision` 是 `closed`、`regretted`、`declined`（§5.3）。
 - 其他行（`open`、`void`、`expired`、`refused`、`answered`、`opened`）不加也不清。
 - **不提议**：已经放开的；永远要问的（这类行本来就没有 `kind`）；空文字的字面类；字面类没有原文的。
@@ -99,7 +106,9 @@
 - 手机只在那台设备的 `trust` 页有 `seen` 时才显示「不用」和「这次不该放」；没有就只留「交给 Host」（即一期的放开）。
 - 中继、hub（`rust/hub/src/trust.rs`）那层的解析一起加这两个字段。
 
-`rapp-net` 的 `audit::decision` 加 `REGRETTED`、`DECLINED`；`Line` 加可选的 `of`、`by`。
+`rapp-net` 的 `audit::decision` 加 `REGRETTED`、`DECLINED`；`Line` 加可选的 `of`、`by`、`host`。
+
+`trust` 页另给 Host 组件配置里的终端名（`host_name`），界面用它认一期的旧行。
 
 ### 5.4 界面
 
