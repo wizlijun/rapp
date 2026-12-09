@@ -7,14 +7,17 @@ rapp hosts
 rapp connect                         本机的连接串：对方在「添加设备」里粘贴就能连上（等同于密码）
 rapp pipe <名字> <端口>
 rapp term ls [设备] [--json]          列出终端：编号、名字、状态、状态号、前台程序、目录、谁开的
-rapp term open [--on 设备] [--name 名字] [--cwd 目录] [--json] [-- 命令…]   开一个终端，不抢到前台
-rapp term send <会话> <文字> [--no-enter] [--keys 键,键…] [--answer 状态号] [--json]   送文字，默认带回车
+rapp term open [--on 设备] [--name 名字] [--cwd 目录] [--hold 秒] [--json] [-- 命令…]   开一个终端，不抢到前台
+rapp term send <会话> <文字> [--no-enter] [--keys 键,键…] [--note 一句话] [--hold 秒] [--json]   送文字，默认带回车
+rapp term send <会话> --allow-once|--deny --answer <状态号> [--note 一句话]   答复权限确认框
+rapp term send <会话> --note <意见> --answer <状态号>   只给确认框附一句意见，什么都不送
 rapp term read <会话> [--lines N] [--json]   读当前这一屏
 rapp term wait <会话> [--after 状态号] [--timeout 秒] [--json]   等终端不在忙
 rapp term end <会话> [--json]         结束自己开的终端
 （<会话> 是 [<设备>/]<编号或名字>；send 里 -- 之后都当文字）
 （--on 别的设备时，--cwd 不写就是那台设备的家目录，相对路径也从那里算起）
-（--answer 答复确认框时，文字写选项前面的那个字符，比如 1：当按键送，不带回车；答复提问时，文字就是答案）
+（答复提问时，文字就是答案；权限确认框只认 --allow-once、--deny，只有开它的终端能答）
+（往 shell 送命令、带命令开终端，没放开的要东家在手机上点允许：退出码 6 是没同意，7 是还在等，用同样的参数再运行一次接着等）
 rapp term restore [名字或序号…]
 rapp term restore --list
 rapp term restore --forget

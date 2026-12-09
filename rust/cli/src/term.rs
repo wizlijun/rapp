@@ -42,8 +42,10 @@ const UNKNOWN: &str = "unknown";
 pub enum What {
     Ls { device: Option<String> },
     /// `cwd` as it was typed; none is the current directory, on another device the home there.
-    Open { device: Option<String>, name: Option<String>, cwd: Option<String>, argv: Vec<String> },
-    Send { at: Session, text: String, enter: bool, keys: Vec<String>, answer: Option<u64> },
+    /// `hold`: how long to wait for a person when the command must be let through (exec-permission spec §4.6).
+    Open { device: Option<String>, name: Option<String>, cwd: Option<String>, argv: Vec<String>, hold: Option<u64> },
+    /// `allow_once`, `deny`: the answers to a permission question (§4.5); `note`: why, or an opinion (§4.4, §4.8).
+    Send { at: Session, text: String, enter: bool, keys: Vec<String>, answer: Option<u64>, gate: Gate },
     Read { at: Session, lines: u32 },
     /// `timeout` in seconds.
     Wait { at: Session, after: Option<u64>, timeout: u64 },
@@ -66,8 +68,22 @@ fn number<'a, T: std::str::FromStr>(it: &mut impl Iterator<Item = &'a String>, b
 }
 
 /// The options and words behind `verb`. The error never has a word of what was to be sent or run, quoted or not.
+/// What a send says to the gates (exec-permission spec §4.4–§4.8).
+#[derive(Debug, PartialEq, Default, Clone)]
+pub struct Gate {
+    pub hold: Option<u64>,
+    pub note: Option<String>,
+    pub allow_once: bool,
+    pub deny: bool,
+}
+
+/// The longest `--hold`, in seconds, and the longest `--note`, in characters.
+const HOLD_MAX: u64 = 600;
+const NOTE_MAX: usize = 200;
+
 pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
     const ANSWER: &str = "--answer 后面要写状态号（rapp term ls 的第 4 列）";
+    let hold_error = || format!("--hold 后面要写秒数，1 到 {HOLD_MAX}");
     const AFTER: &str = "--after 后面要写状态号（rapp term send 打印的那个）";
     const KEYS: &str = "--keys 后面要写键名，用逗号分开";
     const TIMEOUT_ERROR: &str = "--timeout 后面要写秒数，最少 1";
@@ -80,6 +96,7 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
     let (mut device, mut name, mut cwd) = (None, None, None);
     let (mut enter, mut keys, mut answer) = (true, Vec::new(), None);
     let (mut lines, mut after, mut timeout) = (0, None, TIMEOUT);
+    let mut gate = Gate::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match (verb, a.as_str()) {
@@ -95,6 +112,22 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
                 }
             }
             ("send", "--answer") => answer = Some(number(&mut it, ANSWER)?),
+            ("send" | "open", "--hold") => {
+                let h: u64 = number(&mut it, &hold_error())?;
+                if !(1..=HOLD_MAX).contains(&h) {
+                    return Err(hold_error());
+                }
+                gate.hold = Some(h);
+            }
+            ("send", "--note") => {
+                let n = value(&mut it, "--note 后面要写一句话")?;
+                if n.trim().is_empty() || n.chars().count() > NOTE_MAX {
+                    return Err(format!("--note 要写 1 到 {NOTE_MAX} 个字"));
+                }
+                gate.note = Some(n);
+            }
+            ("send", "--allow-once") => gate.allow_once = true,
+            ("send", "--deny") => gate.deny = true,
             ("read", "--lines") => {
                 lines = number(&mut it, &lines_error())?;
                 if lines > MAX_LINES {
@@ -122,16 +155,32 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
     }
     let what = match verb {
         "open" if !words.is_empty() => return Err("要运行的命令写在 -- 后面".into()),
-        "open" => What::Open { device, name, cwd, argv: tail.unwrap_or_default().to_vec() },
+        "open" => What::Open { device, name, cwd, argv: tail.unwrap_or_default().to_vec(), hold: gate.hold },
         "send" => {
             words.extend(tail.filter(|t| !t.is_empty()).map(|t| t.join(" ")));
             let mut words = words.into_iter();
             let at = words.next().ok_or("要写会话和文字")?;
-            let text = words.next().ok_or("要写文字；只按键就写 '' --no-enter --keys 键")?;
+            // An answer by its flag, or a note on the question alone, has no text.
+            let bare = gate.allow_once || gate.deny || (gate.note.is_some() && answer.is_some());
+            let text = match words.next() {
+                Some(t) => t,
+                None if bare => String::new(),
+                None => return Err("要写文字；只按键就写 '' --no-enter --keys 键".into()),
+            };
             if words.next().is_some() {
                 return Err("文字只能写一段，用引号括起来".into());
             }
-            What::Send { at: session::parse(&at)?, text, enter, keys, answer }
+            if gate.allow_once && gate.deny {
+                return Err("--allow-once 和 --deny 只能写一个".into());
+            }
+            if (gate.allow_once || gate.deny) && answer.is_none() {
+                return Err("--allow-once、--deny 要和 --answer 状态号一起写".into());
+            }
+            if (gate.allow_once || gate.deny) && (!text.is_empty() || !keys.is_empty()) {
+                return Err("--allow-once、--deny 不带文字和键".into());
+            }
+            let enter = enter && !(gate.allow_once || gate.deny || (bare && text.is_empty()));
+            What::Send { at: session::parse(&at)?, text, enter, keys, answer, gate }
         }
         _ => {
             words.extend(tail.unwrap_or_default().iter().cloned());
@@ -163,6 +212,8 @@ fn exit(code: &str) -> i32 {
         USAGE | "too long" | "unknown key" | "not a key" | "empty" | "invalid name" | "invalid command" | "no such directory" => 2,
         "asking" => 4,
         "not own" | "no caller" => 5,
+        "denied" | "only person" => 6,
+        "waiting" => 7,
         _ => 3,
     }
 }
@@ -205,8 +256,20 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
         "busy" => "有终端没有回应，等一会再试",
         "old window" => "这个终端是旧版本开的，重开后再用",
         "asking" => {
-            "终端停在确认框，没有送。先用 rapp term read 看它问什么；要答复就加 --answer 状态号（rapp term ls 的第 4 列），只有开它的终端能答复"
+            "终端停在确认框，没有送。先用 rapp term read 看它问什么；权限确认框用 --allow-once 或 --deny 加 --answer 状态号（rapp term ls 的第 4 列）答复，只有开它的终端能答复"
         }
+        "denied" => {
+            return (code, match r["why"].as_str() {
+                Some("void") => "卡片作废了：等东家答复的时候那个终端变了（有人打了字、状态变了或终端没了），什么都没有送".into(),
+                Some("expired") => "60 分钟没人答，卡片过期了，什么都没有送".into(),
+                _ => match r["said"].as_str().filter(|s| !s.is_empty()) {
+                    Some(s) => format!("东家没有同意，什么都没有送。东家说：{}", plain(s)),
+                    None => "东家没有同意，什么都没有送".into(),
+                },
+            })
+        }
+        "waiting" => "在等东家答复：卡片还在，东家批了会自己送进去。用同样的参数再运行一次接着等",
+        "only person" => "这件事只有东家能做，没有送。确认框在东家手机的「需要你」里；不要换办法绕过，可以用 --note 附一句意见",
         "changed" => "终端的状态变了，没有送；用 rapp term read 再看一遍",
         "typed" => "确认框出来以后有人打过字，没有送；用 rapp term read 再看一遍",
         "too long" if verb == "open" => return (code, format!("启动命令太长，没有开终端；最多 {MAX_TEXT} 字节")),
@@ -314,16 +377,20 @@ fn put(text: &str) {
     let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
 }
 
-/// Ends with `line` on stderr and, with `--json`, the object for it, which has `more` too, on stdout.
+/// Ends with `line` on stderr and, with `--json`, the object for it, which has `more` too, on stdout. What a person
+/// said, or that one still waits, is the result of the command: on stdout (exec-permission spec §4.4).
 fn fail(json: bool, code: &str, line: &str, more: &Value) -> ! {
     if json {
         let mut v = json!({"ok": false, "error": code, "message": line});
-        for k in ["device", "device_name", "term", "ids"] {
+        for k in ["device", "device_name", "term", "ids", "why", "said"] {
             if !more[k].is_null() {
                 v[k] = more[k].clone();
             }
         }
         put(&format!("{v}\n"));
+    } else if code == "denied" || code == "waiting" {
+        put(&format!("{line}\n"));
+        std::process::exit(exit(code))
     }
     eprintln!("{line}");
     std::process::exit(exit(code))
@@ -346,6 +413,11 @@ fn done(json: bool, v: &Value, text: &str) -> ! {
         put(text);
     }
     std::process::exit(0)
+}
+
+/// How much longer than its own time a command has, for a person to answer its card (`--hold`, 100 s by default).
+fn held(hold: Option<u64>) -> Duration {
+    Duration::from_secs(hold.unwrap_or(100).min(HOLD_MAX))
 }
 
 /// The service's answer to `cmd`, or why there is none as one.
@@ -644,7 +716,7 @@ pub async fn run(what: What, json: bool) {
             }
             done(json, &r, &table(&r))
         }
-        What::Open { device, name, cwd, argv } => {
+        What::Open { device, name, cwd, argv, hold } => {
             // Another device goes by what was typed. Which one `device` means, the service knows.
             let here = absolute(cwd.as_deref());
             if here.is_none() && device.is_none() {
@@ -652,20 +724,21 @@ pub async fn run(what: What, json: bool) {
             }
             let cmd = json!({
                 "cmd": "term_open_cmd", "device": device, "caller": caller, "name": name,
-                "cwd": cwd, "cwd_here": here, "argv": argv,
+                "cwd": cwd, "cwd_here": here, "argv": argv, "hold": hold,
             });
-            let r = must(json, "open", cmd, OPEN_CALL).await;
+            let r = must(json, "open", cmd, OPEN_CALL + held(hold)).await;
             done(json, &r, &format!("{}/{}\n", cell(&r["device"]), cell(&r["term"])))
         }
-        What::Send { at, text, enter, keys, answer } => {
+        What::Send { at, text, enter, keys, answer, gate } => {
             if text.len() > MAX_TEXT {
                 refuse(json, "send", &json!({"error": "too long"}));
             }
             let cmd = json!({
                 "cmd": "term_send", "device": at.device, "caller": caller, "term": at.term,
                 "text": text, "enter": enter, "keys": keys, "answer": answer,
+                "hold": gate.hold, "note": gate.note, "allow_once": gate.allow_once, "deny": gate.deny,
             });
-            let r = must(json, "send", cmd, CALL).await;
+            let r = must(json, "send", cmd, CALL + held(gate.hold)).await;
             done(json, &r, &format!("{}\n", cell(&r["seq"])))
         }
         What::Read { at, lines } => {
@@ -699,12 +772,13 @@ mod tests {
 
     #[test]
     fn term_commands_parse() {
-        let send = |text: &str, enter, keys: &[&str], answer| What::Send { at: here("w"), text: text.into(), enter, keys: words(keys), answer };
+        let send = |text: &str, enter, keys: &[&str], answer| What::Send { at: here("w"), text: text.into(), enter, keys: words(keys), answer, gate: Gate::default() };
         let open = |device: Option<&str>, name: Option<&str>, cwd: Option<&str>, argv: &[&str]| What::Open {
             device: device.map(Into::into),
             name: name.map(Into::into),
             cwd: cwd.map(Into::into),
             argv: words(argv),
+            hold: None,
         };
         for (args, what, json) in [
             (&["ls"][..], What::Ls { device: None }, false),
@@ -733,6 +807,34 @@ mod tests {
         ] {
             assert_eq!(p(args), Ok((what, json)), "{args:?}");
         }
+    }
+
+    #[test]
+    fn the_gate_flags() {
+        let gate = |args: &[&str]| match p(args) {
+            Ok((What::Send { text, enter, gate, .. }, _)) => (text, enter, gate),
+            other => panic!("{other:?}"),
+        };
+        let (text, enter, g) = gate(&["send", "w", "--allow-once", "--answer", "7"]);
+        assert_eq!((text.as_str(), enter, g.allow_once, g.deny), ("", false, true, false));
+        let (_, _, g) = gate(&["send", "w", "--deny", "--answer", "7", "--note", "它要删东西"]);
+        assert_eq!((g.deny, g.note.as_deref()), (true, Some("它要删东西")));
+        let (text, enter, g) = gate(&["send", "w", "--note", "看过了", "--answer", "7"]);
+        assert_eq!((text.as_str(), enter, g.note.as_deref()), ("", false, Some("看过了")));
+        let (text, enter, g) = gate(&["send", "w", "ls", "--hold", "5", "--note", "看一眼"]);
+        assert_eq!((text.as_str(), enter, g.hold), ("ls", true, Some(5)));
+        assert!(matches!(p(&["open", "--hold", "9", "--", "claude"]), Ok((What::Open { hold: Some(9), .. }, _))));
+        for bad in [
+            &["send", "w", "--allow-once"][..],
+            &["send", "w", "--allow-once", "--deny", "--answer", "1"],
+            &["send", "w", "1", "--allow-once", "--answer", "1"],
+            &["send", "w", "x", "--hold", "0"],
+            &["send", "w", "x", "--hold", "601"],
+            &["send", "w", "x", "--note", ""],
+        ] {
+            assert!(p(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!((exit("denied"), exit("only person"), exit("waiting")), (6, 6, 7));
     }
 
     #[test]
