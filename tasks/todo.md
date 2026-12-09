@@ -72,7 +72,9 @@
 
 ### 机主的桌面跟着屏幕走（feat/login-window，2026-12-09）
 
-先在 Mac 上 `sudo rapp screen install`，人在机器前。规格 `docs/superpowers/specs/2026-12-08-rapp-login-window-design.md` §7。
+先在 Mac 上 `sudo rapp screen install`，人在机器前。
+
+**合并时还没做的**：计划 Task 1（正式签名的 rapp-host 在登录窗口和 rapptest 里能不能抓到画面）用户 2026-12-09 决定先合并、第二天再测：`sudo .worktrees/login-window/scripts/probe-login-entry/start.sh rapptest --host`。抓不到就改走规格 §3 的 C（系统「屏幕共享」）。规格 `docs/superpowers/specs/2026-12-08-rapp-login-window-design.md` §7。
 
 - [ ] 0 没装组件时，屏幕在登录窗口 →「桌面」那一行写「屏幕上是登录窗口，要装系统组件才能看到」并给出命令
 - [ ] 1 远程连机主，屏幕在登录窗口 →「桌面」显示登录窗口；登录 rapptest，画面 5 秒内跟过去（rapptest 第一次要在它那边允许 rApp 录屏）
