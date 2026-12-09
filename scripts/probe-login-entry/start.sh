@@ -1,10 +1,18 @@
 #!/bin/bash
-# sudo scripts/probe-login-entry/start.sh [second account]     from the main account's Terminal, at the machine
+# sudo scripts/probe-login-entry/start.sh [second account] [--host]     from the main account's Terminal, at the machine
 # Installs the probe for 30 minutes and asks for the second account's password. It does not touch the screen:
 # the agent in the main account does, after you tell it to start.
 set -euo pipefail
 [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] || { echo "在主账号的终端里用 sudo 运行"; exit 1; }
-TARGET="${1:-rapptest}"
+HOST=false
+TARGET=rapptest
+for a in "$@"; do
+  case "$a" in
+    --host) HOST=true ;;   # also run the signed /Applications/rapp.app rapp-host in whichever session is on the screen
+    -*) echo "不认识 $a"; exit 1 ;;
+    *) TARGET="$a" ;;
+  esac
+done
 TARGET_UID="$(id -u "$TARGET")"
 [ "$TARGET_UID" -ge 501 ] && [ "$TARGET_UID" != "$SUDO_UID" ] || { echo "要写另一个普通账户的名字"; exit 1; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -29,7 +37,7 @@ if [ ! -x "$PROBE" ] || [ "$HERE/probe.swift" -nt "$PROBE" ]; then
   rm -rf "$TMP"
 fi
 cat > "$DEST/config.json" <<EOF
-{"main_uid":$SUDO_UID,"target_uid":$TARGET_UID,"target_name":"$TARGET","until":$(($(date +%s) + 1800)),"socket":"$UHOME/Library/Logs/rapp-login-entry/ctl.sock"}
+{"main_uid":$SUDO_UID,"target_uid":$TARGET_UID,"target_name":"$TARGET","until":$(($(date +%s) + 1800)),"socket":"$UHOME/Library/Logs/rapp-login-entry/ctl.sock","host":$HOST}
 EOF
 chmod 644 "$DEST/config.json"
 install -m 0644 -o root -g wheel "$HERE/com.rapp.loginentry.plist" "$PLIST"

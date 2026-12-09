@@ -45,6 +45,18 @@ L3 重测的标准：回车 8 轮、点箭头 2 轮，`LEAK` 和 `sent` 都是 0
 
 密码错一次就停，不重试。
 
+### 正式签名的 rapp-host（--host）
+
+测 L4、L7 的另一半：`/Applications/rapp.app` 里正式签名的 `rapp-host` 在登录窗口和第二个账户里能不能抓屏。要先装好正式版 rapp。
+
+1. 用户运行 `sudo scripts/probe-login-entry/start.sh --host`（第二个账户不叫 `rapptest` 就写在 `--host` 前面）。不加 `--host`，探针和以前一样。
+2. 登录窗口和第二个账户的程序，在自己的会话在屏幕上时各起一个 `rapp-host`，会话离开就停掉。输出记在 `shots/host.jsonl`、`target/host.jsonl`；端口和口令在同目录的 `host.port`（只有 admin 能读，口令不进日志）。
+3. `hand_over` 之后，登录窗口在屏幕上时：`"$P" ctl '{"cmd":"connect","which":"login","seconds":20}'`。回复里有这 20 秒的 `stats` 行、`max_fps`，以及客户端的退出情况和输出。
+4. 登录第二个账户，它在屏幕上时：`"$P" ctl '{"cmd":"connect","which":"target","seconds":20}'`。
+5. 通过：两次都有 `stats`，`fps` 大于 0，持续 20 秒。
+6. 记下：有没有弹“请求绕过系统的窗口选择器”；不点它，抓屏能不能照常。
+7. 没通过就停下，告诉用户：设计改走 §3 C。
+
 L4 这里只能测一半：探针用开发证书签名，看画面连不连续、弹不弹框。正式签名的 `rapp-host` 留到正式实现的第一步测。
 
 ## 结果

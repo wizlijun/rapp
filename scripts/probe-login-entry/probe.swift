@@ -20,6 +20,8 @@ struct Config: Codable {
     var target_name: String
     var until: Double
     var socket: String
+    /// Optional: start the signed rapp-host in the session that is on the screen (start.sh --host).
+    var host: Bool?
 }
 
 func argValue(_ flag: String) -> String? {
@@ -225,6 +227,7 @@ func detect() {
             log.write("got", ["markers": w.got, "clicks": w.clicks])
         }
     }
+    hostGuard(dir: logRoot + "/target") { onConsole() }
     var was: Bool?
     var since = Date()
     Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
@@ -240,6 +243,134 @@ func detect() {
         }
     }
 }
+
+// MARK: rapp-host: the officially signed host, run in whichever session is on the screen (config.host only)
+
+let hostPath = "/Applications/rapp.app/Contents/MacOS/rapp-host"
+let clientPath = "/Applications/rapp.app/Contents/MacOS/rapp-client"
+
+func appendLine(_ path: String, _ line: String) {
+    let fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0o640)
+    guard fd >= 0 else { return }
+    _ = fchmod(fd, 0o640)
+    _ = Darwin.write(fd, Array((line + "\n").utf8), line.utf8.count + 1)
+    close(fd)
+}
+
+/// A small file the main account (group admin) can read; replaced in one step.
+func putFile(_ path: String, _ text: String) {
+    let tmp = path + ".new"
+    unlink(tmp)
+    let fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o640)
+    guard fd >= 0 else { return }
+    _ = fchmod(fd, 0o640)
+    if getuid() == 0 { _ = fchown(fd, 0, 80) } // admin
+    _ = Darwin.write(fd, Array(text.utf8), text.utf8.count)
+    close(fd)
+    rename(tmp, path)
+}
+
+var hostRuns: [HostRun] = []
+
+/// Keeps one rapp-host running exactly while `want()` is true. Its stdout goes to `dir/host.jsonl` (the token blanked),
+/// its port and token to `dir/host.port`, which only root, the account itself and group admin can read.
+final class HostRun {
+    let dir: String
+    let want: () -> Bool
+    private let log: Log
+    private var proc: Process?
+    private var retryAt = Date.distantPast
+    var logPath: String { dir + "/host.jsonl" }
+    var portPath: String { dir + "/host.port" }
+
+    init(dir: String, want: @escaping () -> Bool) {
+        self.dir = dir
+        self.want = want
+        log = Log(dir + "/hostrun.jsonl")
+        hostRuns.append(self)
+    }
+
+    func tick() {
+        let wanted = want() && Date().timeIntervalSince1970 < config.until
+        if wanted {
+            if proc?.isRunning != true, Date() >= retryAt { start() }
+        } else if proc != nil {
+            stop()
+        }
+    }
+
+    private func start() {
+        unlink(portPath)
+        retryAt = Date().addingTimeInterval(2)
+        var raw = [UInt8](repeating: 0, count: 16)
+        _ = SecRandomCopyBytes(kSecRandomDefault, raw.count, &raw)
+        let token = raw.map { String(format: "%02x", $0) }.joined()
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: hostPath)
+        p.arguments = ["serve", "--app", "desktop:", "--bind", "127.0.0.1", "--port", "0", "--token-env", "RAPP_TOKEN", "--json"]
+        var env = ProcessInfo.processInfo.environment
+        env["RAPP_TOKEN"] = token
+        p.environment = env
+        p.standardInput = FileHandle.nullDevice
+        let errFd = open(dir + "/host.err", O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0o640)
+        if errFd >= 0 { p.standardError = FileHandle(fileDescriptor: errFd, closeOnDealloc: true) }
+        let out = Pipe()
+        p.standardOutput = out
+        var buf = Data()
+        out.fileHandleForReading.readabilityHandler = { [self] h in
+            let d = h.availableData
+            if d.isEmpty { h.readabilityHandler = nil; return }
+            buf.append(d)
+            while let i = buf.firstIndex(of: 0x0A) {
+                let line = String(decoding: buf[buf.startIndex..<i], as: UTF8.self)
+                buf.removeSubrange(buf.startIndex...i)
+                got(line, token)
+            }
+        }
+        p.terminationHandler = { [self] q in
+            log.write("host_exit", ["pid": Int(q.processIdentifier), "status": Int(q.terminationStatus)])
+        }
+        do {
+            try p.run()
+            proc = p
+            log.write("host_start", ["pid": Int(p.processIdentifier), "uid": Int(getuid()), "on_console": onConsole()])
+        } catch {
+            log.write("host_start", ["error": "\(error)"])
+        }
+    }
+
+    private func got(_ line: String, _ token: String) {
+        appendLine(logPath, line.replacingOccurrences(of: token, with: "***"))
+        guard let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+              o["event"] as? String == "listening", let port = o["port"] as? Int else { return }
+        putFile(portPath, "{\"port\":\(port),\"token\":\"\(token)\"}")
+    }
+
+    func stop() {
+        guard let p = proc else { return }
+        proc = nil
+        unlink(portPath)
+        if p.isRunning { p.terminate() }
+        log.write("host_stop", ["pid": Int(p.processIdentifier)])
+    }
+}
+
+func stopHosts() { hostRuns.forEach { $0.stop() } }
+
+/// Starts the host guard for this agent when the config asks for it, and makes sure it dies with the agent.
+func hostGuard(dir: String, want: @escaping () -> Bool) {
+    guard config.host == true else { return }
+    let h = HostRun(dir: dir, want: want)
+    atexit { stopHosts() }
+    signal(SIGTERM, SIG_IGN)
+    let s = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    s.setEventHandler { exit(0) }
+    s.resume()
+    withExtendedLifetime(s) {}
+    sigSource = s
+    Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in h.tick() }
+}
+var sigSource: DispatchSourceSignal?
 
 // MARK: the main account's agent: keys and clicks for the login window
 
@@ -356,6 +487,64 @@ final class Driver {
         return ["ok": true, "tried": tried, "sent": sent, "changes": changes, "console": consoleUser()]
     }
 
+    /// Host mode: runs rapp-client against the host in `login` (the login window's) or `target` (the second account's)
+    /// for `seconds`, then returns the stats lines that host logged meanwhile. The token is never returned.
+    private func connect(_ which: String, _ seconds: Double) -> [String: Any] {
+        guard which == "login" || which == "target" else { return ["ok": false, "error": "which: login | target"] }
+        let dir = logRoot + (which == "login" ? "/shots" : "/target")
+        guard let d = FileManager.default.contents(atPath: dir + "/host.port"),
+              let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+              let port = o["port"] as? Int, let token = o["token"] as? String
+        else { return ["ok": false, "error": "no host.port: host not running in that session (config.host?)"] }
+        let hostLog = dir + "/host.jsonl"
+        let offset = ((try? FileManager.default.attributesOfItem(atPath: hostLog))?[.size] as? NSNumber)?.intValue ?? 0
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: clientPath)
+        p.arguments = ["connect", "--json", "rapp://127.0.0.1:\(port)/?token=\(token)"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = out
+        p.standardInput = FileHandle.nullDevice
+        let lock = NSLock()
+        var raw = Data()
+        out.fileHandleForReading.readabilityHandler = { h in
+            let d = h.availableData
+            if d.isEmpty { h.readabilityHandler = nil; return }
+            lock.lock(); raw.append(d); lock.unlock()
+        }
+        do { try p.run() } catch { return ["ok": false, "error": "client: \(error)"] }
+        let t0 = now
+        var exited: Int?
+        while now - t0 < min(max(seconds, 1), 60) {
+            if !p.isRunning { exited = Int(p.terminationStatus); break }
+            usleep(200_000)
+        }
+        let early = exited != nil
+        if p.isRunning {
+            p.terminate()
+            for _ in 0..<20 where p.isRunning { usleep(100_000) }
+            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+        }
+        usleep(500_000)
+        out.fileHandleForReading.readabilityHandler = nil
+        lock.lock()
+        let clientOut = String(decoding: raw, as: UTF8.self).replacingOccurrences(of: token, with: "***")
+        lock.unlock()
+        var stats: [Any] = []
+        var maxFps = 0.0
+        if let all = FileManager.default.contents(atPath: hostLog), all.count > offset {
+            for line in String(decoding: all.dropFirst(offset), as: UTF8.self).split(separator: "\n") {
+                guard let s = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+                      s["event"] as? String == "stats" else { continue }
+                stats.append(s)
+                maxFps = max(maxFps, (s["fps"] as? NSNumber)?.doubleValue ?? 0)
+            }
+        }
+        return ["ok": true, "which": which, "port": port, "client_exited_early": early, "client_exit": exited.map { $0 as Any } ?? "terminated by probe",
+                "client_out": Array(clientOut.split(separator: "\n").suffix(40).map(String.init)),
+                "stats_count": stats.count, "max_fps": maxFps, "stats": Array(stats.suffix(40))]
+    }
+
     private func verified(_ pw: String) -> Bool {
         guard let node = try? ODNode(session: ODSession.default(), type: ODNodeType(kODNodeTypeLocalNodes)),
               let user = try? node.record(withRecordType: kODRecordTypeUsers, name: config.target_name, attributes: nil)
@@ -400,6 +589,8 @@ final class Driver {
             return sent(text("bbbb", to: to))
         case "login":
             return login(arrow: point())
+        case "connect":
+            return connect(m["which"] as? String ?? "login", m["seconds"] as? Double ?? 20)
         case "target_markers":
             return targetMarkers(m["seconds"] as? Double ?? 10)
         default:
@@ -486,6 +677,7 @@ case "agent":
         let lw = Watch(Log(logRoot + "/shots/shots.jsonl"), leakKey: targetKey, countKey: nil)
         lw.log.write("tap", ["ok": watch(lw)])
         shoot(logRoot + "/shots")
+        hostGuard(dir: logRoot + "/shots") { true }
     case config.main_uid: drive()
     case config.target_uid: detect()
     default: exit(0)
