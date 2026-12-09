@@ -11,7 +11,7 @@ import '../ui/load_row.dart' show memBytes;
 import '../ui/tokens.dart' show ControlMetrics;
 import '../view/beside.dart';
 import '../view/show_copy.dart';
-import '../view/viewer_page.dart';
+import '../view/reader.dart';
 import 'files_api.dart';
 import 'term_select.dart' show FileTarget, TermTarget, UrlTarget;
 
@@ -289,7 +289,7 @@ Future<void> _openFile(BuildContext context, FileOpener opener, FileTarget t, vo
     entering: phoneEnter,
     view: (f) async {
       if (!context.mounted) return false;
-      await openViewer(context, f);
+      await openView(context, f);
       return true;
     },
     away: (told) {

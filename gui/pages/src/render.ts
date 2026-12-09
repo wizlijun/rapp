@@ -107,10 +107,11 @@ const diagramRenderer = {
   },
 }
 
-export function createMarked(): Marked {
+/** [breaks]：每一行都留着（卡片，和 md_blocks.dart 的 parseCard 一样）。 */
+export function createMarked(breaks = false): Marked {
   const parser = new Marked(
-    // 软换行不变成 <br>：段内折行由 joinSoftBreaks 处理，和 md_blocks.dart 一样。
-    { gfm: true, breaks: false },
+    // 平常软换行不变成 <br>：段内折行由 joinSoftBreaks 处理，和 md_blocks.dart 一样。
+    { gfm: true, breaks },
     markedHighlight({
       langPrefix: 'hljs language-',
       highlight(code: string, lang: string): string {

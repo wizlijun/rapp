@@ -11,12 +11,16 @@ export interface Doc {
   name: string
   ext: string
   text: string
+  /** Each line stays one (a card opened by itself). */
+  lines?: boolean
 }
 
 export interface Companion {
   text: string
   /** The document was changed after it was written. */
   old: boolean
+  /** Each line stays one (a card). */
+  lines?: boolean
 }
 
 export interface BesideState {
@@ -71,7 +75,12 @@ export function createReader(document: Document): Reader {
   const toast = el('div', { id: 'toast', hidden: true, role: 'status' } as Partial<HTMLDivElement>)
   document.body.append(bar, main, outline, sheet, toast)
 
-  let marked: Marked | null = null
+  const markeds = new Map<boolean, Marked>()
+  const markedFor = (lines = false) => {
+    let m = markeds.get(lines)
+    if (!m) markeds.set(lines, (m = createMarked(lines)))
+    return m
+  }
   let base = ''
   let kind: Doc['kind'] = 'markdown'
   /** Changes with every document: batches of the one before stop. */
@@ -171,15 +180,14 @@ export function createReader(document: Document): Reader {
     return to
   }
 
-  function showMarkdown(text: string) {
+  function showMarkdown(text: string, lines: boolean) {
     const { yaml, body } = splitFrontmatter(text)
     if (yaml !== null) {
       const fold = el('details', { className: 'frontmatter' })
       fold.append(el('summary', { textContent: '属性' }), el('pre', { textContent: yaml }))
       main.append(fold)
     }
-    marked ??= createMarked()
-    const m = marked
+    const m = markedFor(lines)
     const tokens = m.lexer(body)
     // marked-footnote leaves its list at the top; it belongs at the end, which its own walk would do on the whole list.
     if (tokens[0]?.type === 'footnotes') tokens.push(tokens.splice(0, 1, { type: 'space', raw: '' } as Token)[0])
@@ -207,8 +215,7 @@ export function createReader(document: Document): Reader {
     const view = el('div', { className: 'companion' })
     if (c.old) view.append(el('p', { className: 'old', textContent: '文档后来改过' }))
     const body = el('div')
-    marked ??= createMarked()
-    body.innerHTML = sanitize(marked.parse(c.text, { async: false }) as string)
+    body.innerHTML = sanitize(markedFor(c.lines).parse(c.text, { async: false }) as string)
     finish(body)
     view.append(...body.childNodes)
     return view
@@ -355,7 +362,7 @@ export function createReader(document: Document): Reader {
       closeSheet()
       document.title = doc.name
       if (doc.kind === 'text') main.innerHTML = renderText(doc.text, doc.ext.toLowerCase())
-      else showMarkdown(doc.text)
+      else showMarkdown(doc.text, doc.lines === true)
       drawBar()
     },
     beside(next) {

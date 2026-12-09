@@ -18,5 +18,9 @@
     "src",
     "test",
     "vitest.config.ts"
+  ],
+  "exclude": [
+    "test/build.test.ts",
+    "test/guard.test.ts"
   ]
 }

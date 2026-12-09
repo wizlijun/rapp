@@ -230,6 +230,23 @@ describe('a big document', () => {
   })
 })
 
+describe('a card keeps its lines, as on the viewer', () => {
+  it('opened by itself', () => {
+    reader.show({ kind: 'markdown', name: 'x.card.md', ext: 'md', text: '结论\n第二行', lines: true }, base)
+    expect(main().querySelector('p')?.innerHTML).toBe('结论<br>第二行')
+  })
+  it('behind 「卡片」', () => {
+    md('# x')
+    reader.beside({ card: { text: '一\n二', old: false, lines: true }, toc: null, ask: null, said: null })
+    ;([...document.querySelectorAll('#bar button')].find(b => b.textContent === '卡片') as HTMLElement).click()
+    expect(document.querySelector('#sheet p')?.innerHTML).toBe('一<br>二')
+  })
+  it('a document does not', () => {
+    md('结论\n第二行')
+    expect(main().querySelector('p')?.innerHTML).toBe('结论第二行')
+  })
+})
+
 describe('text', () => {
   it('is coloured by its extension and not read as Markdown', () => {
     reader.show({ kind: 'text', name: 'a.rs', ext: 'rs', text: '# x\nfn main() {}' }, base)
