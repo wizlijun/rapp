@@ -392,8 +392,22 @@ fn sgr_params(c: &Cell) -> Vec<String> {
     if f.contains(Flags::ITALIC) {
         p.push("3".into());
     }
-    if f.intersects(Flags::ALL_UNDERLINES) {
-        p.push("4".into());
+    // The kind as a colon sub-parameter and the colour in the colon form only: a console that reads only `4` still
+    // reads `4:3` as an underline, and skips a whole `58:…` parameter (`58;2;r;g;b` would read as dim, bold…).
+    let ul = [
+        (Flags::UNDERLINE, "4"),
+        (Flags::DOUBLE_UNDERLINE, "4:2"),
+        (Flags::UNDERCURL, "4:3"),
+        (Flags::DOTTED_UNDERLINE, "4:4"),
+        (Flags::DASHED_UNDERLINE, "4:5"),
+    ]
+    .into_iter()
+    .find(|(flag, _)| f.contains(*flag));
+    if let Some((_, n)) = ul {
+        p.push(n.into());
+        if let Some(u) = c.underline_color().and_then(underline_color_param) {
+            p.push(u);
+        }
     }
     for (flag, n) in [(Flags::INVERSE, "7"), (Flags::HIDDEN, "8"), (Flags::STRIKEOUT, "9")] {
         if f.contains(flag) {
@@ -403,6 +417,16 @@ fn sgr_params(c: &Cell) -> Vec<String> {
     p.append(&mut fg);
     p.append(&mut bg);
     p
+}
+
+/// An underline colour as one colon-form `58` parameter; none for the default colours.
+fn underline_color_param(c: Color) -> Option<String> {
+    match c {
+        Color::Named(n) if (n as usize) < 16 => Some(format!("58:5:{}", n as usize)),
+        Color::Named(_) => None,
+        Color::Indexed(i) => Some(format!("58:5:{i}")),
+        Color::Spec(r) => Some(format!("58:2::{}:{}:{}", r.r, r.g, r.b)),
+    }
 }
 
 /// A colour as SGR parameters (empty for the default colour), and whether it is a "dim" named colour.
@@ -531,6 +555,21 @@ mod tests {
         assert_eq!(lines(b"\x1b[38;5;200mC")[0], "\x1b[0;38;5;200mC\x1b[0m");
         assert_eq!(lines(b"\x1b[48;2;1;2;3mD")[0], "\x1b[0;48;2;1;2;3mD\x1b[0m");
         assert_eq!(lines(b"\x1b[94mE")[0], "\x1b[0;94mE\x1b[0m");
+    }
+
+    #[test]
+    fn underline_kinds_and_colours_are_written_in_the_colon_form() {
+        assert_eq!(lines(b"\x1b[4mA")[0], "\x1b[0;4mA\x1b[0m");
+        assert_eq!(lines(b"\x1b[4:2mA")[0], "\x1b[0;4:2mA\x1b[0m");
+        assert_eq!(lines(b"\x1b[4:3mA")[0], "\x1b[0;4:3mA\x1b[0m");
+        assert_eq!(lines(b"\x1b[4:4mA")[0], "\x1b[0;4:4mA\x1b[0m");
+        assert_eq!(lines(b"\x1b[4:5mA")[0], "\x1b[0;4:5mA\x1b[0m");
+        assert_eq!(lines(b"\x1b[4:3;58:2::255:0:9mA")[0], "\x1b[0;4:3;58:2::255:0:9mA\x1b[0m");
+        assert_eq!(lines(b"\x1b[4;58;2;1;2;3mA")[0], "\x1b[0;4;58:2::1:2:3mA\x1b[0m");
+        assert_eq!(lines(b"\x1b[4;58;5;33mA")[0], "\x1b[0;4;58:5:33mA\x1b[0m");
+        assert_eq!(lines(b"\x1b[4:3;58:5:200mA\x1b[59mB\x1b[24mC")[0], "\x1b[0;4:3;58:5:200mA\x1b[0;4:3mB\x1b[0mC");
+        // A colour with no underline draws nothing, so it is not written.
+        assert_eq!(lines(b"\x1b[58:5:1mA")[0], "A");
     }
 
     #[test]

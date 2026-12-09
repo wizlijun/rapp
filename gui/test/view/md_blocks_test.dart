@@ -119,7 +119,16 @@ void main() {
     expect(line((await parseApart('# a')).single), 'h1 a');
     expect([for (final b in await parseApart('# a\nb', parse: _breaks)) line(b)], ['# a\nb']);
     final dir = Directory.systemTemp.createTempSync('md_blocks_test');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    addTearDown(() async {
+      for (var i = 0; i < 10; i++) {
+        try {
+          if (dir.existsSync()) dir.deleteSync(recursive: true);
+          break;
+        } on FileSystemException {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+    });
     final path = '${dir.path}/grows';
     expect(line((await parseApart(path, parse: _endless, limit: const Duration(seconds: 1))).single), path);
     await Future<void>.delayed(const Duration(milliseconds: 200));

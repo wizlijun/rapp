@@ -21,6 +21,8 @@ pub mod lock;
 #[cfg(windows)]
 pub mod ocr;
 #[cfg(windows)]
+pub mod open_file;
+#[cfg(windows)]
 pub mod platform;
 #[cfg(windows)]
 pub mod svc;
@@ -66,6 +68,17 @@ pub fn run_main() -> i32 {
             rapp_host_core::cli::parse_host_arguments(&args, &env)
         {
             let code = lock::run_stay_awake(json);
+            if com_ok {
+                unsafe { CoUninitialize() };
+            }
+            return code;
+        }
+    }
+    if args.first().map(String::as_str) == Some("open-file") {
+        if let Ok(rapp_host_core::cli::HostCommand::OpenFile { path, json }) =
+            rapp_host_core::cli::parse_host_arguments(&args, &env)
+        {
+            let code = open_file::run_open_file(&path, json);
             if com_ok {
                 unsafe { CoUninitialize() };
             }

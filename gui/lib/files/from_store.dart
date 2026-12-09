@@ -32,7 +32,7 @@ class FromFile {
 
 final _sep = Platform.pathSeparator;
 
-String _last(String path) => path.substring(path.lastIndexOf(_sep) + 1);
+String _last(String path) => path.split(RegExp(r'[/\\]')).last;
 
 /// The end of the name of a copy that is not complete: `PART` in store.rs.
 const _part = '.rapp-part';

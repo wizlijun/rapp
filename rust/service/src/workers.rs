@@ -396,9 +396,9 @@ pub async fn list_installed(state: &State) -> Result<Value> {
 /// How long `rapp-host open-file` may take: it waits 20 s for the app itself.
 const OPEN_FILE_WAIT: Duration = Duration::from_secs(25);
 
-/// Whether `open_file` works here: only the macOS host opens files.
+/// Whether `open_file` works here: macOS and Windows hosts open files.
 pub fn opens_files(state: &State) -> bool {
-    cfg!(target_os = "macos") && !state.prelogin && host_bin(state).is_ok()
+    cfg!(any(target_os = "macos", windows)) && !state.prelogin && host_bin(state).is_ok()
 }
 
 /// Opens the file at `path` with this device's default app for it: `{"app","name"}`, or why not, in words without the

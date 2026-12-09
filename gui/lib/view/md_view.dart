@@ -101,16 +101,22 @@ Future<bool> isTooHigh(String path) async {
   }
 }
 
-/// A newer copy has the path of the one before: without its time, the old picture would still be shown.
+/// A newer copy has the path of the one before: without its stat, the old picture would still be shown.
+/// On Windows `changed` is creation time and does not update on overwrite, so track `modified` and `size` too.
 class _CopyImage extends FileImage {
-  _CopyImage(super.file) : _time = file.statSync().changed;
-  final DateTime _time;
+  _CopyImage(super.file) : _stat = file.statSync();
+  final FileStat _stat;
 
   @override
-  bool operator ==(Object other) => super == other && other is _CopyImage && other._time == _time;
+  bool operator ==(Object other) =>
+      super == other &&
+      other is _CopyImage &&
+      other._stat.changed == _stat.changed &&
+      other._stat.modified == _stat.modified &&
+      other._stat.size == _stat.size;
 
   @override
-  int get hashCode => Object.hash(super.hashCode, _time);
+  int get hashCode => Object.hash(super.hashCode, _stat.changed, _stat.modified, _stat.size);
 }
 
 class MdController extends ChangeNotifier {

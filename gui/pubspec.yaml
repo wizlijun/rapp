@@ -34,3 +34,18 @@ flutter:
     - assets/state_rules.json
     - assets/themes/
     - assets/licenses/
+  # The terminal's font (no ligatures) and its symbol fallback, so every console draws the grid the same way.
+  fonts:
+    - family: JetBrains Mono
+      fonts:
+        - asset: assets/fonts/JetBrainsMonoNL-Regular.ttf
+        - asset: assets/fonts/JetBrainsMonoNL-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/JetBrainsMonoNL-Italic.ttf
+          style: italic
+        - asset: assets/fonts/JetBrainsMonoNL-BoldItalic.ttf
+          weight: 700
+          style: italic
+    - family: Symbols Nerd Font Mono
+      fonts:
+        - asset: assets/fonts/SymbolsNerdFontMono-Regular.ttf
