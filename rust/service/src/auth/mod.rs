@@ -11,7 +11,7 @@ mod store;
 pub use recv::get;
 
 use crate::forward::{admit, connect_local, local_addrs, Caller};
-use crate::shares::{LetIn, LetOut};
+use crate::shares::LetIn;
 use crate::sharing::{let_in, let_out};
 use crate::state::{Peer, State};
 use rapp_conn::Pipe;
@@ -106,8 +106,7 @@ async fn give_to(state: &Arc<State>, cmd: &Value) -> Result<Value, String> {
             return Err(format!("not listening: {port}"));
         }
         // The way to the vault is plain text, so it must not leave this computer.
-        let outside: Vec<SocketAddr> = rapp_net::addr::local_ipv4s().into_iter().map(|ip| (ip, port).into()).collect();
-        if connect_local(&outside, PORT_WAIT).await.is_some() {
+        if any_accepts(rapp_net::addr::outside_addrs(port)).await {
             return Err(format!("exposed: {port}"));
         }
     }
@@ -147,6 +146,22 @@ async fn give_to(state: &Arc<State>, cmd: &Value) -> Result<Value, String> {
     note(state, "give", &pack.name, pack.fp.as_ref());
     let ports: Vec<Value> = pack.ports.iter().map(|&p| numbered(p, numbers.iter().find(|s| s.port == p).and_then(|s| s.local))).collect();
     Ok(json!({"id": pack.dir, "name": pack.name, "self": who.is_none(), "until": pack.until, "ports": ports}))
+}
+
+/// All at once: a firewall may leave each of them without an answer.
+async fn any_accepts(addrs: Vec<SocketAddr>) -> bool {
+    let mut tries: tokio::task::JoinSet<bool> = addrs.into_iter().map(|a| async move { connect_local(&[a], PORT_WAIT).await.is_some() }).collect();
+    while let Some(accepted) = tries.join_next().await {
+        if accepted.unwrap_or(false) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `port` is shared with every device, which no pack's end changes.
+fn is_open(state: &State, port: u16) -> bool {
+    state.shares.get(port).is_some_and(|s| s.allow.is_empty())
 }
 
 fn numbered(port: u16, local: Option<u16>) -> Value {
@@ -202,7 +217,8 @@ pub fn take(state: &State, cmd: &Value) -> Value {
 fn take_from(state: &State, to: &str) -> Result<Value, String> {
     let auth = root(state);
     let _one = state.auth.lock();
-    let packs = store::list(&auth);
+    let (packs, broken) = (store::list(&auth), store::broken(&auth));
+    let left = (packs.len() + broken.len()).saturating_sub(1);
     let start = (to.len() >= 8 && to.bytes().all(|b| b.is_ascii_hexdigit())).then(|| to.to_ascii_lowercase());
     let named = |p: &&Pack| match &p.fp {
         None => p.dir == to || is_own(state, to),
@@ -213,6 +229,12 @@ fn take_from(state: &State, to: &str) -> Result<Value, String> {
     };
     let found: Vec<&Pack> = packs.iter().filter(named).collect();
     let pack = match found.as_slice() {
+        // Nothing says which device to close the ports for.
+        [] if broken.iter().any(|b| b == to) => {
+            store::remove(&auth.join("out").join(to)).map_err(failed)?;
+            note(state, "take", to, None);
+            return Ok(json!({"id": to, "name": to, "left": left, "open": [], "broken": true}));
+        }
         [] => return Err(format!("not given: {to}")),
         [one] => *one,
         _ => return Err(format!("ambiguous device: {to}")),
@@ -221,11 +243,12 @@ fn take_from(state: &State, to: &str) -> Result<Value, String> {
     if let Some(fp) = &pack.fp {
         // First the ports: if that cannot be written down, the pack is still there to be taken back again.
         let ports: &[u16] = if pack.expired { &[] } else { &pack.ports };
-        open = let_out(state, ports, fp)?.into_iter().filter(|(_, what)| *what == LetOut::Open).map(|(port, _)| port).collect();
+        let_out(state, ports, fp)?;
+        open = pack.ports.iter().copied().filter(|&p| is_open(state, p)).collect();
     }
     store::remove(&store::path(&auth, pack)).map_err(failed)?;
     note(state, "take", &pack.name, pack.fp.as_ref());
-    Ok(json!({"id": pack.dir, "name": pack.name, "left": packs.len() - 1, "open": open}))
+    Ok(json!({"id": pack.dir, "name": pack.name, "left": left, "open": open}))
 }
 
 // ---- running out ----
@@ -315,7 +338,14 @@ pub fn list(state: &State) -> Value {
     let given: Vec<Value> = store::list(&auth)
         .into_iter()
         .map(|p| {
-            let ports: Vec<Value> = p.ports.iter().map(|&n| numbered(n, state.shares.get(n).and_then(|s| s.local).filter(|_| p.fp.is_some()))).collect();
+            let port = |&n: &u16| {
+                let mut v = numbered(n, state.shares.get(n).and_then(|s| s.local).filter(|_| p.fp.is_some()));
+                if p.fp.is_some() && is_open(state, n) {
+                    v["open"] = json!(true);
+                }
+                v
+            };
+            let ports: Vec<Value> = p.ports.iter().map(port).collect();
             let mut v = json!({"id": p.dir, "name": p.name, "self": p.fp.is_none(), "given": p.given, "until": p.until, "expired": p.expired, "ports": ports});
             if let Some(t) = p.fetched {
                 v["fetched"] = json!(t);
@@ -323,7 +353,7 @@ pub fn list(state: &State) -> Value {
             v
         })
         .collect();
-    ok(json!({"given": given, "have": recv::have(&auth)}))
+    ok(json!({"given": given, "broken": store::broken(&auth), "have": recv::have(&auth)}))
 }
 
 /// IPC `auth_log`: the last lines of the log.
