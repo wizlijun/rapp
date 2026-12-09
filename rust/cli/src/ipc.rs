@@ -101,6 +101,12 @@ pub async fn call(cmd: Value, wait: Duration) -> Result<Value, Gone> {
     }
 }
 
+/// The data root of the service that answers: the one above the `local/` its token was read from.
+pub fn data_root() -> Option<std::path::PathBuf> {
+    let local = std::path::absolute(local_dir()).ok()?;
+    local.parent().filter(|root| rapp_net::config::local(root) == local).map(std::path::PathBuf::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

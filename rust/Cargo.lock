@@ -1991,6 +1991,7 @@ name = "rapp-cli"
 version = "0.15.167"
 dependencies = [
  "anyhow",
+ "chrono",
  "libc",
  "rapp-conn",
  "rapp-net",

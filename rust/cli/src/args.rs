@@ -52,6 +52,9 @@ rapp auth give <设备> <目录> [--for 时长] [--move] [--json]   在金库那
 rapp auth take <设备> [--json]         收回；通行证本身要在金库里撤
 rapp auth ls [--log] [--json]          给了谁、什么时候到期；--log 看最近 50 条记录
 rapp auth run [--from 设备] -- <命令…>  带着通行包运行一条命令：它用得到金库里的钥匙，拿不到钥匙
+rapp trust ls [--json]               列出放开给 Host 的种类（放开只能在「全局设置 › 放行」里做）
+rapp trust close <种类> [--json]      收回一个种类，以后这一类又要问人
+rapp audit [--days N] [--json]       本机的审计记录：终端经 rapp 做的每一件事；不能在 rApp 的终端里运行
 rapp owner                           看这台 Mac 的机主（macOS）
 sudo rapp owner <名字>               把机主换成这个用户（macOS）";
 
@@ -92,6 +95,10 @@ pub enum Cmd {
     Auth { what: crate::auth::What, json: bool },
     /// `rapp owner [name]` (macOS system mode): None shows the owner, Some changes it.
     Owner { name: Option<String> },
+    /// `rapp trust ls|close` (exec-permission spec §4.3).
+    Trust { what: crate::trust::What, json: bool },
+    /// `rapp audit [--days N] [--json]` (§4.9).
+    Audit { days: u32, json: bool },
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -164,6 +171,8 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "ctx" => crate::ctx::parse(rest).map(|(what, json)| Cmd::Ctx { what, json }),
         "emit" => emit(rest),
         "res" => crate::res::parse(rest).map(|(what, json)| Cmd::Res { what, json }),
+        "trust" => crate::trust::parse(rest).map(|(what, json)| Cmd::Trust { what, json }),
+        "audit" => crate::audit::parse(rest).map(|(days, json)| Cmd::Audit { days, json }),
         "owner" => match rest {
             [] => Ok(Cmd::Owner { name: None }),
             [n] if n.starts_with('-') => Err(format!("不认识的选项：{n}")),

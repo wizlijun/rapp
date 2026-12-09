@@ -83,11 +83,7 @@ fn place(root: &Path, doc: &str, kind: Kind) -> Result<PathBuf, &'static str> {
     Ok(at.into())
 }
 
-/// The data root of the service that answers: the one above the `local/` its token was read from.
-fn data_root() -> Option<PathBuf> {
-    let local = std::path::absolute(ipc::local_dir()).ok()?;
-    local.parent().filter(|root| rapp_net::config::local(root) == local).map(PathBuf::from)
-}
+use crate::ipc::data_root;
 
 /// Puts `text` at `at` (`place`), whole or not at all.
 fn write(root: &Path, at: &Path, text: &str) -> anyhow::Result<()> {

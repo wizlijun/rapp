@@ -26,6 +26,8 @@ mod res_beside;
 mod say;
 mod session;
 mod term;
+mod trust;
+mod audit;
 mod update;
 
 use args::Cmd;
@@ -98,7 +100,7 @@ async fn main() {
             }
             // An agent asking for JSON gets its usage error as JSON too.
             let own = argv.iter().take_while(|a| *a != "--").any(|a| a == "--json");
-            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth")) && own {
+            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth" | "trust" | "audit")) && own {
                 out::Out { json: true }.fail("usage", &line, None);
             }
             eprintln!("{line}\n{}", args::USAGE);
@@ -196,6 +198,8 @@ async fn main() {
         Cmd::Auth { what, json } => auth::run(what, json).await,
         Cmd::Ctx { what, json } => ctx::run(what, json).await,
         Cmd::Tokens { what, json } => tokens::run(what, json).await,
+        Cmd::Trust { what, json } => trust::run(what, json).await,
+        Cmd::Audit { days, json } => audit::run(days, json),
         Cmd::Statusline { agy } => statusline::run(agy),
         Cmd::Emit { .. } => emit::run(cmd).await,
         Cmd::Res { what, json } => res::run(what, json).await,
