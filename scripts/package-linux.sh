@@ -237,8 +237,11 @@ terminal composer image/file attachments (up to 256 MB via `rapp-conn`),
 and open-port/broken-pack diagnostics), `rapp ctx` project
 context discovery with center and vault status, `rapp term` local and
 cross-device (`--on <device>`, `term_cmd` capability) terminal automation
-with key-mode `--answer` confirmation replies and parent/child terminal tree
-grouping, and `rapp res add/card/toc/ls/get/put`
+with execution-permission gates (`--allow-once`/`--deny`/`--note`/`--hold`,
+`全局设置 › 放行`, `rapp trust ls|close`, and `rapp audit`), terminal history
+(`rapp term hist`/`show`, `记录终端历史`), bundled JetBrains Mono & Symbols
+Nerd Font Mono terminal fonts (fancy underlines, Powerline, Braille & Nerd
+glyphs), and parent/child terminal tree grouping, and `rapp res add/card/toc/ls/get/put`
 session resource sharing, alongside hardened multi-user & TCP relay support in
 `rapp-relay`, with 99 default relayed streams per device and reliable TCP
 close-line delivery).
@@ -246,7 +249,7 @@ close-line delivery).
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.164); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.171); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity
@@ -277,13 +280,14 @@ Linux can share ports and text terminals. New terminal windows require a graphic
 session, a supported terminal app, and a working systemd user manager.
 They run in separate transient user services and survive a rapp-service restart.
 Run `rapp share`, `rapp unshare`, `rapp hosts`, `rapp connect`, `rapp pipe`, `rapp term`
-(`ls` / `open` / `send` / `read` / `wait` / `end` / `restore --list|--forget|<number|name>...`), `rapp center` (`on` / `off` /
+(`ls` / `open` / `send` / `read` / `wait` / `end` / `hist` / `show` / `restore --list|--forget|<number|name>...`), `rapp center` (`on` / `off` /
 `prefs`, with `rapp state` kept as an alias), `rapp load` (`pick` / `--top` /
 `--json`), `rapp components` (`on` / `off` / `set` / `--json`), `rapp tokens`
 (`tasks` / `daily` / `pick` / `--refresh` / `--json`), `rapp statusline`
 (`--agy`), `rapp emit` (`done` / `ask` / `info` / `clear`, with `--key` / `--json` / `--strict`),
 `rapp res` (`add` / `card` / `toc` / `ls` / `get` / `put`, with `--json`), `rapp ctx` (`ls` / `here` / `init`),
-`rapp auth` (`give` / `take` / `ls` / `run`),
+`rapp auth` (`give` / `take` / `ls` / `run`), `rapp trust` (`ls` / `close`), `rapp audit` (`--days N` / `--json`),
+`rapp screen` (`status` / `install` / `uninstall`, macOS),
 or `rapp update` (`status` / `check` / `rollback`, with `--json`) for CLI access; on Linux
 online self-replacement is disabled (`not_launchd`, exit 7) and directs to the
 release packages, while `rapp update status` reports the installed version.
