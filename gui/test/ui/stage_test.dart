@@ -245,6 +245,68 @@ void main() {
       });
     }
 
+    Future<void> screenSays(WidgetTester tester, Map<String, dynamic> screen) async {
+      await tester.runAsync(() async {
+        t.emit({'event': 'screen', 'id': '111', 'screen': screen});
+        await flush();
+      });
+      await tester.pump();
+    }
+
+    Future<void> openFollowing(WidgetTester tester, Map<String, dynamic> screen) async {
+      es.probes['111'] = DeviceProbe(Lamp.idle, '',
+          apps: AppList('111', 'lan', const [HubApp('desktop:', '桌面')], os: 'macos', capabilities: {'follows_screen': true}));
+      await screenSays(tester, {'who': 'user', 'name': 'bruce', 'own': true, 'installed': true});
+      await screenSays(tester, screen);
+      await tester.pumpWidget(wrap(embedded()));
+      await openEmbedded(tester, app: 'desktop:');
+      port.emit(const ReadyEvent(1, 'desktop:'));
+      port.emit(WindowsEvent(1, [rw(5, 400, 328)]));
+      port.emit(const TrafficEvent(1, 900, 1)); // a picture: the 5 s wait for one ends quietly
+      await tester.pump();
+      await tester.pump(MainState.screenWait + const Duration(seconds: 1));
+    }
+
+    testWidgets('screen_line_shows_who: 看 bruce 的桌面 reopens as the owner, 看屏幕 goes back', (tester) async {
+      await openFollowing(tester, {'who': 'loginwindow', 'own': false, 'installed': true});
+      expect(find.text('屏幕：登录窗口'), findsOneWidget);
+      expect(find.text('看 bruce 的桌面'), findsOneWidget);
+      final line = es.screenLine(es.recordFor('111/desktop:')); // the button's own action, run where the open's timers are real
+      expect(tester.widget<TextButton>(find.byKey(const Key('screen-line-action'))).onPressed, isNotNull);
+      await tester.runAsync(() async {
+        line!.onAction!();
+        for (var i = 0; i < 4; i++) {
+          await flush();
+        }
+      });
+      await tester.pump();
+      expect(t.sent.where((m) => m['cmd'] == 'open').last.containsKey('follow'), isFalse);
+      expect(find.text('看屏幕'), findsOneWidget);
+      expect(find.text('看 bruce 的桌面'), findsNothing);
+    });
+
+    testWidgets('the owner on the screen: the line, no button', (tester) async {
+      await openFollowing(tester, {'who': 'user', 'name': 'bruce', 'own': true, 'installed': true});
+      expect(find.text('屏幕：bruce'), findsOneWidget);
+      expect(find.byKey(const Key('screen-line-action')), findsNothing);
+    });
+
+    testWidgets('not_installed_hint: the words and the command; the own desktop is all there is', (tester) async {
+      await openFollowing(tester, {'who': 'loginwindow', 'own': false, 'installed': false});
+      expect(find.text('屏幕上是登录窗口，要装系统组件才能看到'), findsOneWidget);
+      expect(find.text('sudo rapp screen install'), findsOneWidget);
+      expect(find.byKey(const Key('screen-line-action')), findsNothing);
+    });
+
+    testWidgets('old_device_unchanged: no line on a device that does not follow the screen', (tester) async {
+      await tester.pumpWidget(wrap(embedded()));
+      await openEmbedded(tester, app: 'desktop:');
+      port.emit(const ReadyEvent(1, 'desktop:'));
+      port.emit(WindowsEvent(1, [rw(5, 400, 328)]));
+      await tester.pump();
+      expect(find.byKey(const Key('screen-line')), findsNothing);
+    });
+
     testWidgets('stage shows connecting, then the texture', (tester) async {
       await tester.pumpWidget(wrap(embedded()));
       await openEmbedded(tester);

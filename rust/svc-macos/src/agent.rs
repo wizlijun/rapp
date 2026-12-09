@@ -3,6 +3,9 @@
 //! - root (the login-window "hand"): registers with the daemon and starts `rapp-host` on request.
 //! - the owner: becomes `rapp-service`.
 //! - anyone else: exits.
+//!
+//! With `--hand-only` (the screen-only daemon's agent): the login window and every person's
+//! session (uid >= 501) but the owner's runs a hand; the owner's and system accounts' exit (its `rapp-service` runs as before and talks to the daemon itself).
 
 use crate::owner::Owner;
 
@@ -13,13 +16,29 @@ pub enum Role {
     Other,
 }
 
-pub fn role(uid: u32, owner: Option<&Owner>) -> Role {
+pub fn role(uid: u32, owner: Option<&Owner>, hand_only: bool) -> Role {
+    let is_owner = owner.is_some_and(|o| o.uid == uid);
+    let person = uid >= crate::owner::FIRST_PERSON_UID;
+    match (uid, hand_only, is_owner) {
+        (0, _, _) => Role::Hand,
+        (_, true, true) => Role::Other,
+        (_, true, false) if person => Role::Hand,
+        (_, true, false) => Role::Other,
+        (_, false, true) => Role::Service,
+        (_, false, false) => Role::Other,
+    }
+}
+
+/// Where a hand of `uid` keeps `hand.log`: root in `paths::LOG_DIR`, anyone else under their
+/// own `~/Library/Logs/rapp` (`home` looks the home up). The caller creates the directory.
+pub fn hand_log_dir(
+    uid: u32,
+    home: impl FnOnce(u32) -> Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
     if uid == 0 {
-        Role::Hand
-    } else if owner.is_some_and(|o| o.uid == uid) {
-        Role::Service
+        Some(std::path::PathBuf::from(crate::paths::LOG_DIR))
     } else {
-        Role::Other
+        home(uid).map(|h| h.join(SERVICE_LOG_DIR))
     }
 }
 
@@ -141,6 +160,12 @@ mod hand_impl {
     use tokio::task::JoinSet;
 
     const MAX_LINE: usize = 1024 * 1024;
+
+    /// One `spawn`: the host's arguments and what it adds to its environment.
+    struct Job {
+        args: Vec<String>,
+        env: Vec<(String, String)>,
+    }
 
     #[derive(Debug, Clone, Copy)]
     pub struct HandOpts {
@@ -296,7 +321,19 @@ mod hand_impl {
                                 .collect()
                         })
                         .unwrap_or_default();
-                    start(conn, host_exe, opts, kills, tasks, id, args).await?;
+                    // Only the names the daemon lets through (the token); anything else is dropped.
+                    let env: Vec<(String, String)> = v["env"]
+                        .as_object()
+                        .map(|m| {
+                            m.iter()
+                                .filter(|(k, _)| {
+                                    crate::proto::SCREEN_HOST_ENV.contains(&k.as_str())
+                                })
+                                .filter_map(|(k, x)| x.as_str().map(|x| (k.clone(), x.into())))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    start(conn, host_exe, opts, kills, tasks, id, Job { args, env }).await?;
                 } else if let Some(id) = v["kill"].as_u64() {
                     if let Some(k) = kills.lock().unwrap().get_mut(&id).and_then(Option::take) {
                         let _ = k.send(());
@@ -333,8 +370,9 @@ mod hand_impl {
         kills: &Kills,
         tasks: &mut JoinSet<()>,
         id: u64,
-        args: Vec<String>,
+        job: Job,
     ) -> anyhow::Result<()> {
+        let Job { args, env } = job;
         let fail = |msg: String| encode_line(&json!({"spawned": id, "error": msg}));
         let refuse = {
             let live = kills.lock().unwrap();
@@ -352,6 +390,7 @@ mod hand_impl {
         }
         let spawned = Command::new(host_exe)
             .args(&args)
+            .envs(env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -555,10 +594,33 @@ mod tests {
 
     #[test]
     fn role_table() {
-        assert_eq!(role(0, Some(&o(501))), Role::Hand);
-        assert_eq!(role(0, None), Role::Hand);
-        assert_eq!(role(501, Some(&o(501))), Role::Service);
-        assert_eq!(role(502, Some(&o(501))), Role::Other);
-        assert_eq!(role(501, None), Role::Other);
+        assert_eq!(role(0, Some(&o(501)), false), Role::Hand);
+        assert_eq!(role(0, None, false), Role::Hand);
+        assert_eq!(role(501, Some(&o(501)), false), Role::Service);
+        assert_eq!(role(502, Some(&o(501)), false), Role::Other);
+        assert_eq!(role(501, None, false), Role::Other);
+        // --hand-only: a hand in every session but the owner's
+        assert_eq!(role(0, Some(&o(501)), true), Role::Hand);
+        assert_eq!(role(501, Some(&o(501)), true), Role::Other);
+        assert_eq!(role(502, Some(&o(501)), true), Role::Hand);
+        assert_eq!(role(502, None, true), Role::Hand);
+        for system in [1, 88, 200, 500] {
+            assert_eq!(role(system, Some(&o(501)), true), Role::Other, "{system}");
+            assert_eq!(role(system, None, true), Role::Other, "{system}");
+        }
+    }
+
+    #[test]
+    fn hand_log_dir_by_uid() {
+        let home = |uid: u32| (uid == 502).then(|| std::path::PathBuf::from("/Users/x"));
+        assert_eq!(
+            hand_log_dir(0, home),
+            Some(std::path::PathBuf::from(crate::paths::LOG_DIR))
+        );
+        assert_eq!(
+            hand_log_dir(502, home),
+            Some(std::path::PathBuf::from("/Users/x/Library/Logs/rapp"))
+        );
+        assert_eq!(hand_log_dir(503, home), None);
     }
 }

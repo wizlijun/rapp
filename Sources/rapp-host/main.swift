@@ -35,8 +35,10 @@ func permissions(prompt: Bool) -> (screenRecording: Bool, accessibility: Bool) {
     return (screen, accessibility)
 }
 
-func missingPermissions(_ p: (screenRecording: Bool, accessibility: Bool)) -> [String] {
-    (p.screenRecording ? [] : ["Screen Recording"]) + (p.accessibility ? [] : ["Accessibility"])
+/// `relayInput`: a capture-only host posts nothing itself (`rapp-host screen`, in the owner's account, does), so it
+/// needs Screen Recording only; another account on the screen need not grant Accessibility for it.
+func missingPermissions(_ p: (screenRecording: Bool, accessibility: Bool), relayInput: Bool = false) -> [String] {
+    (p.screenRecording ? [] : ["Screen Recording"]) + (p.accessibility || relayInput ? [] : ["Accessibility"])
 }
 
 /// Regular apps with a normal on-screen window. Window bounds, layer and
@@ -174,11 +176,17 @@ case let .stayAwake(json):
     }
     dispatchMain()
 
+case let .screen(json):
+    ScreenPoster(output: WorkerOutput(json: json)).run()
+
 case let .serve(options):
-    let output = WorkerOutput(json: options.json)
+    // A relay host's only reader is rapp-service: its exit (a missing permission among them) is always a JSON
+    // `exit` line on stdout, which the service passes on as the error.
+    let output = WorkerOutput(json: options.json || options.relayInput)
+    if options.relayInput { relayEventsTo(output) }
     // The legacy form asks for the permissions as before; `serve` never prompts.
     let legacy = options.app == nil
-    let missing = missingPermissions(permissions(prompt: legacy))
+    let missing = missingPermissions(permissions(prompt: legacy), relayInput: options.relayInput)
     if !missing.isEmpty {
         output.finish(legacy ? ExitCode.usage : ExitCode.permission, """
             missing permission: \(missing.joined(separator: ", "))

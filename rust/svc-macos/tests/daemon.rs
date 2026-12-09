@@ -210,6 +210,7 @@ fn status_shape() {
             "data_readable": true,
             "prelogin": {"running": true, "pid": l[0].pid, "occupied": false},
             "hand": false,
+            "hands": [],
             "owner_online": false,
             "update": null,
             "previous": null,
@@ -375,6 +376,45 @@ fn apply_swaps_and_keeps_previous() {
         ]]
     );
     assert!(h.log().contains("restarting after update"), "{}", h.log());
+}
+
+/// The screen-only daemon owns the app as root too, so the owner's service updates through it.
+#[test]
+fn screen_only_takes_updates_from_the_owner() {
+    let h = H::start(Setup {
+        screen_only: true,
+        ..Setup::default()
+    });
+    assert_eq!(fetch(&h), json!({"ok":true}));
+    h.wait_status("ready", |v| v["update"]["phase"] == "ready");
+    assert_eq!(apply(&h), json!({"ok":true}));
+    h.wait_exit(Duration::from_secs(5));
+    assert!(has(&h.app, "marker-new") && !has(&h.app, "marker-old"));
+    assert_eq!(
+        h.ran(rapp_svc_macos::update::LAUNCHCTL),
+        [vec![
+            "kickstart".to_string(),
+            "-k".into(),
+            format!("gui/{}/com.rapp.service", my_uid())
+        ]]
+    );
+}
+
+/// Rollback too, and still never prelogin.
+#[test]
+fn screen_only_rolls_back() {
+    let h = H::start(Setup {
+        screen_only: true,
+        ..Setup::default()
+    });
+    let prev = h.support.join("previous/rapp.backup/Contents");
+    std::fs::create_dir_all(&prev).unwrap();
+    std::fs::write(prev.join("marker-prev"), "").unwrap();
+    let (v, _) = h.ask(json!({"cmd":"rollback"}));
+    assert_eq!(v, json!({"ok":true}));
+    h.wait_exit(Duration::from_secs(5));
+    assert!(has(&h.app, "marker-prev"));
+    assert!(h.launches().is_empty());
 }
 
 #[test]

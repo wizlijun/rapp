@@ -1,7 +1,8 @@
 //! Who may send which request (design section 6).
 
+use crate::owner::FIRST_PERSON_UID;
 use crate::peer::Peer;
-use crate::proto::Request;
+use crate::proto::{Request, SCREEN_HOST_ENV};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpawnAuth {
@@ -17,6 +18,9 @@ pub struct AuthCtx {
     pub prelogin_pid: Option<i32>,
     pub root_uid: u32,
     pub spawn: SpawnAuth,
+    /// `rapp-daemon daemon --screen-only`: hands in people's sessions and `spawn-screen-host`
+    /// exist only there; full system mode keeps its root-only hand.
+    pub screen_only: bool,
 }
 
 fn is_owner(peer: Peer, ctx: &AuthCtx) -> bool {
@@ -37,7 +41,29 @@ pub fn allowed(req: &Request, peer: Peer, ctx: &AuthCtx) -> Result<(), &'static 
         Request::Rollback if is_owner(peer, ctx) || peer.uid == ctx.root_uid => Ok(()),
         Request::Rollback => Err("owner only"),
         Request::RegisterHand | Request::SetOwner { .. } if peer.uid == ctx.root_uid => Ok(()),
+        // Screen-only: a hand in every person's session but the owner's (the owner's own rapp-host
+        // captures there).
+        Request::RegisterHand
+            if ctx.screen_only && peer.uid >= FIRST_PERSON_UID && !is_owner(peer, ctx) =>
+        {
+            Ok(())
+        }
         Request::RegisterHand | Request::SetOwner { .. } => Err("root only"),
+        Request::SpawnScreenHost { args, env, .. } => {
+            if !ctx.screen_only {
+                Err("not the screen daemon")
+            } else if !is_owner(peer, ctx) {
+                Err("owner only")
+            } else if args.first().map(String::as_str) != Some("serve") {
+                Err("not a serve")
+            } else if !args.iter().any(|a| a == "--relay-input") {
+                Err("no --relay-input")
+            } else if env.keys().any(|k| !SCREEN_HOST_ENV.contains(&k.as_str())) {
+                Err("env not allowed")
+            } else {
+                Ok(())
+            }
+        }
         Request::FetchUpdate { version } | Request::ApplyUpdate { version } => {
             if !is_owner(peer, ctx) && peer.uid != ctx.root_uid {
                 Err("owner only")
@@ -74,6 +100,7 @@ mod tests {
             prelogin_pid: Some(77),
             root_uid: 0,
             spawn,
+            screen_only: false,
         }
     }
     fn p(uid: u32, pid: i32) -> Peer {
@@ -82,6 +109,20 @@ mod tests {
     fn spawn(args: &[&str]) -> Request {
         Request::SpawnHost {
             args: args.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+    fn screen(uid: u32, args: &[&str]) -> Request {
+        Request::SpawnScreenHost {
+            uid,
+            args: args.iter().map(|s| s.to_string()).collect(),
+            env: Default::default(),
+        }
+    }
+    fn screen_env(env: &[(&str, &str)]) -> Request {
+        Request::SpawnScreenHost {
+            uid: 0,
+            args: vec!["serve".into(), "--relay-input".into(), "--token-env".into(), "RAPP_TOKEN".into()],
+            env: env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
         }
     }
     fn ver(v: &str) -> (Request, Request) {
@@ -113,13 +154,53 @@ mod tests {
             &no_owner
         )
         .is_err());
-        // RegisterHand / SetOwner: root only
+        // RegisterHand / SetOwner: root; RegisterHand also any person's account but the owner's
         for r in [
             Request::RegisterHand,
             Request::SetOwner { name: "a".into() },
         ] {
             assert!(allowed(&r, p(0, 1), &c).is_ok());
             assert!(allowed(&r, p(501, 1), &c).is_err());
+        }
+        let sc = AuthCtx {
+            screen_only: true,
+            ..ctx(SpawnAuth::PreloginPid)
+        };
+        let sc_no_owner = AuthCtx {
+            owner_uid: None,
+            ..sc.clone()
+        };
+        // Full system mode keeps its root-only hand; screen-only adds people's sessions.
+        assert!(allowed(&Request::RegisterHand, p(502, 1), &c).is_err());
+        assert!(allowed(&Request::RegisterHand, p(502, 1), &no_owner).is_err());
+        assert!(allowed(&Request::RegisterHand, p(0, 1), &sc).is_ok());
+        assert!(allowed(&Request::RegisterHand, p(502, 1), &sc).is_ok());
+        assert!(allowed(&Request::RegisterHand, p(501, 1), &sc).is_err());
+        assert!(allowed(&Request::RegisterHand, p(500, 1), &sc).is_err());
+        assert!(allowed(&Request::RegisterHand, p(501, 1), &sc_no_owner).is_ok());
+        assert!(allowed(&Request::SetOwner { name: "a".into() }, p(502, 1), &sc).is_err());
+        // SpawnScreenHost: screen-only, the owner only, and only a relay-input `serve`
+        let relay = screen(0, &["serve", "--app", "desktop:", "--relay-input"]);
+        assert!(allowed(&relay, p(501, 1), &sc).is_ok());
+        assert!(allowed(&relay, p(501, 1), &c).is_err(), "full system mode");
+        assert!(allowed(&screen(502, &["serve", "--relay-input"]), p(501, 1), &sc).is_ok());
+        assert!(allowed(&screen(0, &["serve", "--app", "desktop:"]), p(501, 1), &sc).is_err());
+        assert!(allowed(&screen(0, &["agent", "--relay-input"]), p(501, 1), &sc).is_err());
+        assert!(allowed(&screen(0, &["--relay-input", "serve"]), p(501, 1), &sc).is_err());
+        assert!(allowed(&screen(0, &[]), p(501, 1), &sc).is_err());
+        assert!(allowed(&relay, p(502, 1), &sc).is_err());
+        assert!(allowed(&relay, p(0, 1), &sc).is_err());
+        assert!(allowed(&relay, p(0, 77), &sc).is_err());
+        assert!(allowed(&relay, p(501, 1), &sc_no_owner).is_err());
+        // env: only the token
+        assert!(allowed(&screen_env(&[("RAPP_TOKEN", "t")]), p(501, 1), &sc).is_ok());
+        for bad in [&[("PATH", "/tmp")][..], &[("DYLD_INSERT_LIBRARIES", "x")], &[("RAPP_TOKEN", "t"), ("HOME", "/")]] {
+            assert_eq!(allowed(&screen_env(bad), p(501, 1), &sc), Err("env not allowed"), "{bad:?}");
+        }
+        // Updates: the screen-only daemon takes them like full system mode (owner or root).
+        for r in [ver("1.2.3").0, ver("1.2.3").1, Request::Rollback] {
+            assert!(allowed(&r, p(501, 1), &sc).is_ok());
+            assert!(allowed(&r, p(502, 1), &sc).is_err());
         }
         let c2 = AuthCtx {
             root_uid: 1234,

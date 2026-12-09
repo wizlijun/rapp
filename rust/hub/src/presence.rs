@@ -74,6 +74,7 @@ impl Hub {
         terms::stop_watch(self, id);
         crate::labels::stop_watch(self, id);
         crate::components::stop_watch(self, id);
+        crate::screen::stop_watch(self, id);
         load::stop_watch(self, id).await;
         crate::ai_usage::stop_watch(self, id).await;
     }
@@ -106,6 +107,7 @@ pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
                 terms::stop_gone(&hub, &hosts);
                 crate::labels::stop_gone(&hub, &hosts);
                 crate::components::stop_gone(&hub, &hosts);
+                crate::screen::stop_gone(&hub, &hosts);
                 load::stop_gone(&hub, &hosts).await;
                 crate::ai_usage::stop_gone(&hub, &hosts).await;
             }
@@ -134,6 +136,7 @@ pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
                 terms::ensure_watch(&hub, &host);
                 crate::labels::ensure_watch(&hub, &host);
                 crate::components::ensure_watch(&hub, &host);
+                crate::screen::ensure_watch(&hub, &host);
                 load::ensure_watch(&hub, &host);
                 crate::ai_usage::ensure_watch(&hub, &host);
             } else {

@@ -70,6 +70,23 @@
 
 ## 未经实机验证（交给用户验收）
 
+### 机主的桌面跟着屏幕走（feat/login-window，2026-12-09）
+
+先在 Mac 上 `sudo rapp screen install`，人在机器前。
+
+**合并时还没做的**：计划 Task 1（正式签名的 rapp-host 在登录窗口和 rapptest 里能不能抓到画面）用户 2026-12-09 决定先合并、第二天再测：`sudo .worktrees/login-window/scripts/probe-login-entry/start.sh rapptest --host`。抓不到就改走规格 §3 的 C（系统「屏幕共享」）。规格 `docs/superpowers/specs/2026-12-08-rapp-login-window-design.md` §7。
+
+- [ ] 0 没装组件时，屏幕在登录窗口 →「桌面」那一行写「屏幕上是登录窗口，要装系统组件才能看到」并给出命令
+- [ ] 1 远程连机主，屏幕在登录窗口 →「桌面」显示登录窗口；登录 rapptest，画面 5 秒内跟过去（rapptest 第一次要在它那边允许 rApp 录屏）
+- [ ] 2 打字很快时按回车 → 一个字都不落到 rapptest
+- [ ] 3 「看 bruce 的桌面」再「看屏幕」，来回切都对
+- [ ] 4 菜单「登录窗口」连做 10 次，不黑屏
+- [ ] 5 两台控制端同时连机主
+- [ ] 6 rapptest 自己的 rApp 仍然只看到 rapptest
+- [ ] 7 `sudo rapp screen uninstall` 后组件没了，「桌面」和以前一样
+- [ ] 8 rApp 自动更新后，屏幕上的画面照样能起来；重装安装包后 /Applications/rapp.app 仍归 root
+- [ ] 9 旧版手机 / 平板连上来，「桌面」还是机主自己的桌面
+
 ### 项目数据统一叫 projects，第一步（feat/projects-json，2026-12-08）
 
 规格同上，§8 的 1–6 用真数据的副本、新旧两版中心服务和新旧两版同步代码走过，没碰在用的数据。下面几条要真设备：

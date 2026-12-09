@@ -20,6 +20,17 @@ use tokio::task::JoinSet;
 
 const ACCEPT_WAIT: Duration = Duration::from_secs(10);
 
+/// The `open` request for `app`; `follow` asks for whatever is on the Mac's screen (opt-in; without it the owner's own
+/// desktop).
+fn open_op(app: &str, follow: bool) -> Op {
+    Op::Open { app: app.into(), side: false, follow }
+}
+
+/// How long after a `screen` change a following session that just closed counts as moved by it.
+const MOVED_WITHIN: Duration = Duration::from_secs(2);
+/// A following session that closed before its device's `screen` line came in waits this long for it.
+const MOVED_WAIT: Duration = Duration::from_millis(300);
+
 impl Hub {
     pub async fn open(
         self: &Arc<Self>,
@@ -27,10 +38,11 @@ impl Hub {
         app: &str,
         embed: bool,
         reconnect: bool,
+        follow: bool,
         req: &Option<Value>,
     ) -> Result<()> {
         if embed {
-            return self.open_embedded(id, app, reconnect, req).await;
+            return self.open_embedded(id, app, reconnect, follow, req).await;
         }
         if !reconnect {
             if let Some(ev) = self.reuse(id, app) {
@@ -48,7 +60,7 @@ impl Hub {
         }
         let client = rapp_net::bins::find("rapp-client", self.bin_dir.as_deref()).context("rapp-client not found")?;
         let host = self.host(id)?;
-        let (stream, reply, path) = self.request(&host, &Op::Open { app: app.into(), side: false }).await?;
+        let (stream, reply, path) = self.request(&host, &open_op(app, follow)).await?;
         let token = reply["token"].as_str().context("no worker token")?;
 
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -128,9 +140,9 @@ impl Hub {
 
     /// `open` with `embed`: no `rapp-client`. The GUI connects to the returned port and presents
     /// the returned token (never logged) as its first line, like the client would.
-    async fn open_embedded(self: &Arc<Self>, id: &str, app: &str, reconnect: bool, req: &Option<Value>) -> Result<()> {
+    async fn open_embedded(self: &Arc<Self>, id: &str, app: &str, reconnect: bool, follow: bool, req: &Option<Value>) -> Result<()> {
         let host = self.host(id)?;
-        let (stream, reply, path) = self.request(&host, &Op::Open { app: app.into(), side: false }).await?;
+        let (stream, reply, path) = self.request(&host, &open_op(app, follow)).await?;
         let token = reply["token"].as_str().context("no worker token")?.to_string();
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
@@ -143,7 +155,7 @@ impl Hub {
         self.log_opened(sid, id, app, path, reconnect, false);
         self.emit(json!({"event":"opened","sid":sid,"id":id,"app":app,"path":path,"port":port,"token":token}), req)
             .await;
-        tokio::spawn(self.clone().run_embedded(sid, listener, stream, host, path, app.to_string(), Instant::now(), rx));
+        tokio::spawn(self.clone().run_embedded(sid, listener, stream, host, path, (app.to_string(), follow), Instant::now(), rx));
         Ok(())
     }
 
@@ -155,7 +167,7 @@ impl Hub {
         mut stream: Pipe,
         host: Host,
         path: &'static str,
-        app: String,
+        (app, follow): (String, bool),
         since: Instant,
         mut rx: tokio::sync::mpsc::UnboundedReceiver<String>,
     ) {
@@ -190,7 +202,12 @@ impl Hub {
                 let reason = tokio::select! {
                     r = splice(&mut tcp, &mut stream) => {
                         self.splice_ended(&id, path, &r);
-                        splice_end(&r)
+                        let reason = splice_end(&r);
+                        if follow && reason == CONNECTION_CLOSED && self.moved_by_screen(&id).await {
+                            SCREEN_CHANGED.to_string()
+                        } else {
+                            reason
+                        }
                     }
                     _ = async { while rx.recv().await.is_some() {} } => self.take_why(sid),
                     _ = &mut killed => "quit".to_string(),
@@ -215,7 +232,7 @@ impl Hub {
                 let _ = tcp.set_nodelay(true);
                 let (hub, host, app) = (hub.clone(), host.clone(), app.clone());
                 conns.spawn(async move {
-                    match hub.request(&host, &Op::Open { app, side: true }).await {
+                    match hub.request(&host, &Op::Open { app, side: true, follow: false }).await {
                         Ok((mut stream, _, _)) => {
                             let _ = splice(&mut tcp, &mut stream).await;
                         }
@@ -366,7 +383,24 @@ impl Hub {
 fn splice_end(r: &std::io::Result<()>) -> String {
     match r {
         Err(e) if rapp_conn::kicked_by_password(e) => rapp_conn::PASSWORD_CHANGED.to_string(),
-        _ => "connection closed".to_string(),
+        _ => CONNECTION_CLOSED.to_string(),
+    }
+}
+
+const CONNECTION_CLOSED: &str = "connection closed";
+/// The device's own reason for a following session it ended because its screen changed (rapp-service `SCREEN_CHANGED`).
+const SCREEN_CHANGED: &str = "screen changed";
+
+impl Hub {
+    /// A following session of device `id` just closed with no word why: the device's screen changed within
+    /// `MOVED_WITHIN` (its `watch_screen` line goes out before it ends them), waiting `MOVED_WAIT` for a line that
+    /// is still on its way.
+    async fn moved_by_screen(&self, id: &str) -> bool {
+        if self.screens.moved_within(id, MOVED_WITHIN) {
+            return true;
+        }
+        tokio::time::sleep(MOVED_WAIT).await;
+        self.screens.moved_within(id, MOVED_WITHIN)
     }
 }
 
@@ -374,5 +408,17 @@ fn exit_text(st: std::io::Result<std::process::ExitStatus>) -> String {
     match st {
         Ok(s) => s.code().map_or_else(|| "killed".to_string(), |c| format!("exit code {c}")),
         Err(e) => e.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::open_op;
+    use serde_json::json;
+
+    #[test]
+    fn open_passes_follow() {
+        assert_eq!(serde_json::to_value(open_op("desktop:", true)).unwrap(), json!({"op":"open","app":"desktop:","follow":true}));
+        assert_eq!(serde_json::to_value(open_op("desktop:", false)).unwrap(), json!({"op":"open","app":"desktop:"}));
     }
 }

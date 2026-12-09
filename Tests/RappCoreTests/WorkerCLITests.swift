@@ -15,6 +15,46 @@ final class WorkerCLITests: XCTestCase {
 
     // MARK: rapp-host arguments
 
+    func testParseServeRelayInput() throws {
+        XCTAssertEqual(try host("serve", "--app", "desktop:", "--token", "t", "--relay-input", "--json"),
+                       .serve(HostServeOptions(app: "desktop:", token: "t", port: 47800, bind: nil, json: true, relayInput: true)))
+        XCTAssertEqual(try host("serve", "--app", "desktop:", "--token", "t"),
+                       .serve(HostServeOptions(app: "desktop:", token: "t", port: 47800, bind: nil, json: false)))
+    }
+
+    func testParseScreen() throws {
+        XCTAssertEqual(try host("screen", "--json"), .screen(json: true))
+        XCTAssertThrowsError(try host("screen", "extra"))
+    }
+
+    func testPostEventLine() {
+        XCTAssertEqual(WorkerEvent.post(data: "AAE=").jsonLine, #"{"data":"AAE=","event":"post"}"#)
+    }
+
+    func testScreenEventLines() {
+        XCTAssertEqual(WorkerEvent.screen(.loginWindow, name: nil).jsonLine, #"{"event":"screen","owner":"loginwindow"}"#)
+        XCTAssertEqual(WorkerEvent.screen(.user(uid: 502), name: "rapptest").jsonLine,
+                       #"{"event":"screen","name":"rapptest","owner":"user","uid":502}"#)
+        XCTAssertEqual(WorkerEvent.screen(.unclear, name: nil).jsonLine, #"{"event":"screen","owner":"unclear"}"#)
+        XCTAssertEqual(WorkerEvent.dropped(reason: "not_on_screen", count: 3).jsonLine,
+                       #"{"count":3,"event":"dropped","reason":"not_on_screen"}"#)
+        XCTAssertEqual(WorkerEvent.handedOver(result: 0, error: nil).jsonLine, #"{"event":"handed_over","result":0}"#)
+        XCTAssertEqual(WorkerEvent.handedOver(result: -1, error: "not mine").jsonLine,
+                       #"{"error":"not mine","event":"handed_over","result":-1}"#)
+    }
+
+    func testParseScreenCommands() {
+        XCTAssertEqual(parseScreenCommand(#"{"cmd":"post","for":"loginwindow","data":"AAE="}"#),
+                       .post(for: .loginWindow, data: Data([0, 1])))
+        XCTAssertEqual(parseScreenCommand(#"{"cmd":"post","for":502,"data":"AAE="}"#),
+                       .post(for: .user(uid: 502), data: Data([0, 1])))
+        XCTAssertEqual(parseScreenCommand(#"{"cmd":"hand_over"}"#), .handOver)
+        XCTAssertNil(parseScreenCommand(#"{"cmd":"post","for":"loginwindow","data":"!!!"}"#))
+        XCTAssertNil(parseScreenCommand(#"{"cmd":"post","for":"nobody","data":"AAE="}"#))
+        XCTAssertNil(parseScreenCommand(#"{"cmd":"post","data":"AAE="}"#))
+        XCTAssertNil(parseScreenCommand(#"{"cmd":"kick"}"#))
+    }
+
     func testTakeoverGateAllowsOnePromptAndStaysPending() {
         let gate = TakeoverGate()
         XCTAssertFalse(gate.pending)

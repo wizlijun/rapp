@@ -295,6 +295,8 @@ class TopBar extends StatelessWidget {
       peekCells: peekCells(state, cur.key),
       onPlaceInCell: (n) => placePeek(state, cur.key, n),
       onBackToLayout: state.endPeek,
+      onLoginWindow: state.canLoginWindow(cur.id) ? () => unawaited(state.handOver(cur.id)) : null,
+      loginOwner: state.screenOwner(cur.id),
     );
   }
 

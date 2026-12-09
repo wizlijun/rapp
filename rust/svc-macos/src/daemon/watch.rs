@@ -38,6 +38,8 @@ struct Inputs {
     readable: bool,
     console: Console,
     session: bool,
+    /// Who is on the screen (`screen_only` only; `None` otherwise).
+    screen: Option<u32>,
 }
 
 /// The owner's `data-root` pointer file, read without following a final symlink. It must be a
@@ -59,8 +61,9 @@ fn read_pointer(p: &Path, owner_uid: u32) -> Option<String> {
     Some(s)
 }
 
-/// `online_uids`: uids with a live hello; the owner's session check is skipped when theirs is one.
-fn gather(sys: &dyn System, owner_file: &Path, online_uids: &[u32]) -> Inputs {
+/// `online_uids`: uids with a live hello; the owner's session check is skipped when theirs is one,
+/// and always in `screen_only` (nothing there depends on it).
+fn gather(sys: &dyn System, owner_file: &Path, online_uids: &[u32], screen_only: bool) -> Inputs {
     let owner = read_owner(owner_file);
     let home = owner.as_ref().and_then(|o| sys.home(o.uid));
     let data_root = match (&home, &owner) {
@@ -71,7 +74,7 @@ fn gather(sys: &dyn System, owner_file: &Path, online_uids: &[u32]) -> Inputs {
     let (console, session) = match &owner {
         Some(o) => (
             sys.console(o.uid),
-            !online_uids.contains(&o.uid) && sys.owner_session(o.uid),
+            !screen_only && !online_uids.contains(&o.uid) && sys.owner_session(o.uid),
         ),
         None => (Console::LoginWindow, false),
     };
@@ -82,6 +85,7 @@ fn gather(sys: &dyn System, owner_file: &Path, online_uids: &[u32]) -> Inputs {
         readable,
         console,
         session,
+        screen: if screen_only { sys.screen_uid() } else { None },
     }
 }
 
@@ -96,19 +100,24 @@ pub(super) async fn main_loop(sh: Arc<Shared>, mut next: Instant) {
     }
 }
 
-/// One pass: read the world, decide, make the prelogin child match. Returns when to look again.
+/// One pass: read the world, decide, make the prelogin child match (screen-only: end the screen
+/// hosts of sessions that left the screen). Returns when to look again.
 pub(super) async fn tick(sh: &Arc<Shared>) -> Instant {
     let sys = sh.opts.sys.clone();
     let owner_file = sh.opts.owner_file.clone();
     let online_uids = sh.st().hello_uids();
-    let inp =
-        match tokio::task::spawn_blocking(move || gather(&*sys, &owner_file, &online_uids)).await {
-            Ok(i) => i,
-            Err(e) => {
-                sh.log.line(&format!("state read failed: {e}"));
-                return Instant::now() + sh.opts.poll;
-            }
-        };
+    let screen_only = sh.opts.screen_only;
+    let inp = match tokio::task::spawn_blocking(move || {
+        gather(&*sys, &owner_file, &online_uids, screen_only)
+    })
+    .await
+    {
+        Ok(i) => i,
+        Err(e) => {
+            sh.log.line(&format!("state read failed: {e}"));
+            return Instant::now() + sh.opts.poll;
+        }
+    };
 
     let mut sup = sh.sup.lock().await;
     let now = Instant::now();
@@ -132,6 +141,7 @@ pub(super) async fn tick(sh: &Arc<Shared>) -> Instant {
     };
 
     let (w, note) = match (&inp.owner, &inp.home, &inp.data_root) {
+        _ if sh.opts.screen_only => (Want::Off, "off: screen only, no prelogin".to_string()),
         (None, _, _) => (
             Want::Off,
             format!(
@@ -163,6 +173,9 @@ pub(super) async fn tick(sh: &Arc<Shared>) -> Instant {
         }
     };
     sh.st().want_prelogin = matches!(w, Want::Prelogin { .. });
+    if sh.opts.screen_only {
+        super::hand::kill_off_screen(sh, inp.screen);
+    }
     if note != sup.note {
         sh.log.line(&note);
         sup.note = note;
