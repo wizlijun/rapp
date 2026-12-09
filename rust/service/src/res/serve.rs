@@ -344,6 +344,7 @@ mod tests {
     }
 
     /// What `res_preview` of `path` from `offset` on, asked with `ui`, gives: the head and the bytes behind it.
+    #[cfg(unix)]
     async fn preview_of(state: &Arc<State>, peer: &Peer, path: &Path, offset: u64) -> (Value, Vec<u8>) {
         let (near, mut far) = tokio::io::duplex(1 << 16);
         let got = async move {
@@ -356,6 +357,8 @@ mod tests {
         got
     }
 
+    /// Only a Mac makes previews: on Windows the paths of temporary directories are not ones a preview is kept for.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_preview_is_given_once_it_is_made() {
         use super::super::preview::{tests::fake, Limits};

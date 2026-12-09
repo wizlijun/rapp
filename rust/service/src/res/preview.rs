@@ -245,10 +245,21 @@ fn kept(at: &Path, version: (u64, u64)) -> Option<Answer> {
         let (file, m) = open_file(at).ok()?;
         Answer::Ready { file, size: m.len(), w: meta.w, h: meta.h }
     };
-    if let Ok((f, _)) = open_file(&json_of(at)) {
-        let _ = f.set_modified(SystemTime::now());
-    }
+    let _ = stamp(&json_of(at), SystemTime::now());
     Some(answer)
+}
+
+/// Gives the regular file at `path` this time. It is opened to write, as Windows wants for that; a link is not followed.
+fn stamp(path: &Path, time: SystemTime) -> std::io::Result<()> {
+    let mut opts = File::options();
+    opts.write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut opts, libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    let f = opts.open(path)?;
+    if !f.metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    f.set_modified(time)
 }
 
 /// Whether the file at the job's path is still the one `open` gave: no link, the same file, of the same size and time.
@@ -298,9 +309,7 @@ fn make(job: &Job, convert: &dyn Convert, limits: Limits, pct: &(dyn Fn(u8) + Sy
     let meta = converted(job, convert, &part, until, pct).and_then(|made| match made {
         Made::Original => Ok(json!({"size": job.size, "mtime": job.mtime, "original": true})),
         Made::Preview(sides) => {
-            let (f, _) = open_file(&part)?;
-            f.set_modified(UNIX_EPOCH + Duration::from_millis(job.mtime)).map_err(|_| "cannot write")?;
-            drop(f);
+            stamp(&part, UNIX_EPOCH + Duration::from_millis(job.mtime)).map_err(|_| "cannot write")?;
             fs::rename(&part, &job.at).map_err(|_| "cannot write")?;
             let mut meta = json!({"size": job.size, "mtime": job.mtime});
             if let Some((w, h)) = sides {
@@ -629,7 +638,10 @@ impl Convert for MacConvert {
     }
 }
 
+/// What makes a preview is tested where previews are made: a Mac, and its parts on Linux. On Windows the paths of the
+/// temporary directories (`\\?\C:\…`) are not ones a preview is kept for.
 #[cfg(test)]
+#[cfg_attr(not(unix), allow(dead_code, unused_imports))]
 pub(crate) mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -849,6 +861,7 @@ pub(crate) mod tests {
         assert_eq!(f.calls(), 0);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_preview_is_made_once_and_kept() {
         let (d, f) = (dir(), Arc::new(fake(Some(1000))));
@@ -872,6 +885,7 @@ pub(crate) mod tests {
         assert_eq!(f2.calls(), 0);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_changed_file_is_made_again() {
         let (d, f) = (dir(), Arc::new(fake(Some(1000))));
@@ -889,6 +903,7 @@ pub(crate) mod tests {
         assert_eq!(f.calls(), 3);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_preview_not_30_percent_smaller_is_the_original() {
         let (d, f) = (dir(), Arc::new(fake(Some(4_300_000))));
@@ -903,6 +918,7 @@ pub(crate) mod tests {
         assert_eq!(f.calls(), 1);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_failure_is_no_preview_until_the_file_changes() {
         let (d, f) = (dir(), Arc::new(Fake { fails: true, ..fake(Some(1000)) }));
@@ -918,6 +934,7 @@ pub(crate) mod tests {
         assert_eq!(files(&d.root), Vec::<PathBuf>::new());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_converter_that_writes_nothing_is_no_preview() {
         for writes in [None, Some(0)] {
@@ -931,6 +948,7 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn one_past_its_time_is_no_preview() {
         let d = dir();
@@ -949,6 +967,7 @@ pub(crate) mod tests {
         assert_eq!(files(&d.root), Vec::<PathBuf>::new());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn one_at_a_time_and_the_queue_is_told() {
         let (d, gate) = (dir(), Gate::default());
@@ -984,6 +1003,7 @@ pub(crate) mod tests {
         assert_eq!((f.calls(), f.most.load(SeqCst)), (3, 1));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn the_same_file_is_made_once() {
         let (d, gate) = (dir(), Gate::default());
