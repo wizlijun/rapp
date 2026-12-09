@@ -3552,3 +3552,9 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [x] 删掉 `hostctl` 和 `pusher.sh`（在 `~/rapp` 的 git 里找得回）
 - [ ] 删掉之后 Host 做完 1 轮巡检，汇报送达
 - [ ] 实机：装上新版本后结束 `taichi-mori` 终端，组件自己重开一个，你正在用的窗口还在前面
+
+## Linux 0.15.164 版本跟随对齐与发布（合并覆盖 0.15.163–0.15.164，2026-12-09）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.164`（`38dfca2d` / `f7013960`，合并覆盖因午间 `uploads.github.com` 408 拥塞顺延的 `0.15.163` 与 `0.15.164`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.164](https://github.com/wizlijun/rapp/releases/tag/v0.15.164) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记；`v0.15.163` 远端零残留）。
+- [x] 对齐 `0.15.163–0.15.164`（`fix/res-old-cards` `生成卡片` 实时查远端版本提示升级、`fix/auth-minors` IPv6 暴露检查 / 开放端口提示 / 损坏通行包列出与清理 / `fetch` 日志去重、`feat/term-commands-p2` 跨设备 `rapp term open --on <device>` / `send` / `read` / `wait` / `end` 最多执行一次与断线续等、`term_cmd` 服务能力、桌面与手机父子终端树分组展示，并在 `scripts/test-linux-launcher.py` 补齐跨设备 `rapp term` 启动分发断言及更新 `README-LINUX.txt`）：通过 25 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-net --lib`（134/134）、`rapp-cli`（250/250，含 `tests/term.rs` 25/25）、`rapp-conn`（156/156）、`rapp-term`（785/785，含 `tests/serve.rs` 100/100）、`rapp-service --lib`（456/456）、`rapp-testkit`（`auth` 21/21、`forward` 69/69）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 14 个 `0.15.163–0.15.164` Flutter 测试文件（`+579` 零失败）。
+- [x] `v0.15.164`（源码 `d63e1fa6`）双格式包逐字节对比（56 文件含 13 个许可文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd 终端驻留及隔离网络命名空间测试（含 `'term_cmd': True`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.164` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-09-linux-015164-parity.md`。
