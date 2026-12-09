@@ -482,6 +482,7 @@ impl Service {
             prelogin_spawner: None,
             system_checks: Default::default(),
             res,
+            previews: Default::default(),
             auth: Default::default(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
@@ -663,6 +664,7 @@ impl Service {
             prelogin_spawner: effective_spawner,
             system_checks: Default::default(),
             res: Default::default(),
+            previews: Default::default(),
             auth: Default::default(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
