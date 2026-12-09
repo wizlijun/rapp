@@ -37,7 +37,7 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 | `Sources/rapp-host/ClipboardWatcher.swift:23-63` | Starts and stops polling the host clipboard. | `session::clip` `start_clipboard`, `stop_clipboard`, watcher `run` | `host_session::host_copy_is_announced` |
 | `Sources/rapp-host/ClipboardWatcher.swift:64-83` | `tick`, `read`, `noteOwnWrite`: a new change count is read once; the host's own writes are not echoed. | `session::clip` watcher `tick`, paster `note_own_write` (platform: `ClipboardOps::change_count`, `read`) | `host_session::host_copy_is_announced`, `host_session::paste_does_not_restore_over_a_newer_copy`, `host_session::paste_when_the_target_stays_behind_fails_with_the_fixed_text` |
 | `Sources/rapp-host/ClipboardWatcher.swift:84-143` | `capture`, `captureFiles`, `captureImage`: text, files and images into the transfer store. | `session::clip` `capture`, `capture_files`, `png_size`; `transfers` | `host_session::host_copy_is_announced`, `transfers::clip_store_matches_swift` |
-| `Sources/rapp-host/ConsoleWatcher.swift:1-67` | `Console`, `postHere` and the watcher: whether this login session is on the screen; input posted into this session only, on the screen or in the background. | not on Windows: several macOS accounts on one Mac (multi-account spec §4, §5); a Windows host has `OpenError::SessionDisconnected` | - |
+| `Sources/rapp-host/ConsoleWatcher.swift:1-68` | `Console`, `postHere` and the watcher: whether this login session is on the screen; input posted into this session only, on the screen or in the background, or with `serve --relay-input` written to stdout for `rapp-host screen` (`eventPoster`). | not on Windows: several macOS accounts on one Mac (multi-account spec §4, §5); a Windows host has `OpenError::SessionDisconnected` | - |
 | `Sources/rapp-host/CoverCloser.swift:1-58` | Closes the window of another app that covers B's press. | platform: `ControlOps::close_cover`; `session::hints` `dismiss_cover` | `host_session::cover_is_announced_every_5s_and_dismissed` |
 | `Sources/rapp-host/FocusReader.swift:1-63` | The focus reader: one query at a time on its own thread. | `session::hints` `focus_ask`, `run_focus_job` | `host_session::focus_region_after_click` |
 | `Sources/rapp-host/FocusReader.swift:64-104` | `query`, `stop`, `run`: a query with a deadline; a slow one is abandoned. | `session::hints` `run_focus_job`; `query` | `host_session::slow_focus_query_is_abandoned`, `rules_focus::query_rules_match_swift` |
@@ -69,7 +69,8 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 | `Sources/rapp-host/main.swift:131-138` | `check`, `--prompt` accepted and ignored. | `run::run` | `cli::check_prompt_is_accepted_and_ignored` |
 | `Sources/rapp-host/main.swift:139-152` | `lock`: locks A, reports ok, already or failed. | `run::run`; `cli` `lock_json` (platform: `LockOps::lock`) | `host_session::lock_command_reports_ok_already_failed`, `cli::lock_json_lines` |
 | `Sources/rapp-host/main.swift:153-176` | `stay-awake`: holds the Mac awake (reason `rapp: 不锁屏`) until stdin closes or SIGTERM; Windows answers not supported. | `run::run` (prints not supported, exit 1) | `cli::host_arguments_match_swift` |
-| `Sources/rapp-host/main.swift:177-215` | `serve` and its stdin commands (`quit`, `kick`, `peer`, `yield`, `probe`), exit on EOF. | `run::run`; `cli` `parse_worker_command`; `session::server` `Server` | `host_session::quit_exits_0`, `host_session::stdin_eof_exits_0`, `cli::worker_commands_match_swift` |
+| `Sources/rapp-host/main.swift:177-179` | `screen`: runs `ScreenPoster` (follow-the-screen spec §5). | not on Windows: several macOS accounts on one Mac; the screen has one owner on Windows | - |
+| `Sources/rapp-host/main.swift:180-219` | `serve` and its stdin commands (`quit`, `kick`, `peer`, `yield`, `probe`), exit on EOF; `--relay-input` sends input events to stdout instead of posting them. | `run::run`; `cli` `parse_worker_command`; `session::server` `Server` | `host_session::quit_exits_0`, `host_session::stdin_eof_exits_0`, `cli::worker_commands_match_swift` |
 | `Sources/rapp-host/MenuBarReader.swift:1-78` | Reads the app's menu bar for `menuBar` (17). | not on Windows: no menu mirror, `menuPick` ignored (spec §6.3, §6.8, §2.2) | `host_session::menu_pick_is_ignored` |
 | `Sources/rapp-host/Paster.swift:1-45` | The paster: one paste at a time, a queue behind it. | `session::clip` `paste`, paster `run` | `rules_clip::paste_session_matches_swift` |
 | `Sources/rapp-host/Paster.swift:46-75` | `paste` and `end`: text inline, an item from the store, a missing item refused. | `session::clip` `paste`, `paste_reply` | `host_session::paste_text_inline`, `host_session::paste_item_not_uploaded` |
@@ -79,6 +80,7 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 | `Sources/rapp-host/Paster.swift:177-212` | `takeSnapshot` and `restoreOnMain`: the old clipboard back, unless something newer was copied. | `session::clip` `paste_restore_check`, paster `restore`, `read` (platform: `ClipboardOps::snapshot`, `restore`) | `host_session::paste_does_not_restore_over_a_newer_copy` |
 | `Sources/rapp-host/PowerHold.swift:1-78` | Keeps A awake while a session is open; on macOS the display hold and the user activity only while this session is on the screen (multi-account phase 2, not on Windows). | `session::session` `stay_awake` (a `lock::StayAwake` on a lock handle of its own; the three log lines); platform: `LockOps::stay_awake` | `rules_lock::lock_rules_match_swift`, `host_session::stay_awake_spans_the_session`, `host_session::a_refused_hello_never_holds_a_awake`, `host_session::a_refused_stay_awake_is_logged_and_never_released` |
 | `Sources/rapp-host/ScreenLocker.swift:1-24` | Locks the screen for `lock`; refused while another macOS account has the screen (not on Windows). | platform: `LockOps::lock`; `lock` `lock_screen` | `host_session::lock_command_reports_ok_already_failed`, `rules_lock::lock_rules_match_swift` |
+| `Sources/rapp-host/ScreenPoster.swift:1-137` | `eventPoster` (where `postHere` sends), `relayEventsTo`, `gateEvent`, and `rapp-host screen`: who is on the screen (IOConsoleUsers), relayed input posted only while it is the owner it was meant for, `hand_over`. | not on Windows: several macOS accounts on one Mac; a Windows host has `OpenError::SessionDisconnected` | - |
 | `Sources/rapp-host/SecureFocusWatcher.swift:1-65` | Watches for keyboard focus in a password field; tells B on a change. | `session::hints` `check_secure_focus` | `host_session::secure_focus_follows_the_platform` |
 | `Sources/rapp-host/SecureFocusWatcher.swift:66-110` | `readSecure` and `installObserver`: the focused element's role. | platform: `ControlOps::secure_focus` | phase D |
 | `Sources/rapp-host/Server.swift:1-14` | `describe`: one message as a log line, never its text. | `session::session` `kind_name`, `client_description` | `host_session::listening_then_ready` |
@@ -106,20 +108,20 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 | `Sources/rapp-host/Server.swift:873-890` | `startTimers`: the 1 s tick and the window poll. | `session::session` `start_timers`, `start_window_poll` | `host_session::stats_event_every_second` |
 | `Sources/rapp-host/Server.swift:891-941` | `startDesktop` and `desktopReady`: the whole display, one fixed window. | `session::session` `start_desktop`, `desktop_ready`; `desktop` | `host_session::desktop_session_shows_the_main_display`, `rules_windows::desktop_matches_swift` |
 | `Sources/rapp-host/Server.swift:942-953` | `sendLocked`: the lock state, only when it changed. | `session::session` `send_locked` | `host_session::unlock_with_a_wrong_password`, `host_session::unlock_when_not_locked` |
-| `Sources/rapp-host/Server.swift:954-993` | `unlock`: types B's password at the lock screen, one typist at a time. | `session::unlock` `unlock`; `lock` `type_unlock_password`, `with_unlock_lock` | `host_session::unlock_with_the_right_password`, `host_session::password_never_leaves`, `host_session::disconnect_while_typing_frees_the_lock` |
-| `Sources/rapp-host/Server.swift:994-1020` | `startClipboard`: the store and the watcher, main display only for a desktop. | `session::clip` `start_clipboard`, `lock_store` | `host_session::host_copy_is_announced` |
-| `Sources/rapp-host/Server.swift:1021-1056` | `tableChanged` and `applyRegion`: the window table and the captured region. | `session::session` `table_changed`, `apply_region`; `session::tracker` `window_table` | `host_session::window_added_and_removed`, `host_session::set_view_narrows_the_picture`, `host_session::empty_region_sends_no_frame` |
-| `Sources/rapp-host/Server.swift:1057-1116` | `frameArrived`, `quantizeAndSubmit`, `submit`: frames into tiles. | `session::capture` `frame_arrived`, `quantize_frame`; `tile`; `quantize` | `host_session::scroll_arrives_as_copy_tiles`, `tile::frames_match_swift` |
-| `Sources/rapp-host/Server.swift:1117-1164` | `makePacedSender`, `applyLevel`, `syncFocus`, `levelChanged`: pacing and saving levels. | `session::session` `make_paced_sender`, `apply_level`, `level_changed`; `pacing` | `host_session::unacknowledged_controller_gets_bounded_frames`, `pacing::paced_sender_matches_swift` |
-| `Sources/rapp-host/Server.swift:1165-1192` | `tick`: stats, liveness of the target. | `session::session` `tick` | `host_session::stats_event_every_second`, `host_session::target_exit_ends_the_session` |
-| `Sources/rapp-host/Server.swift:1193-1229` | `startInputSource`, `sendInputSource`, `selectInput`. | `session::session` `start_input_source`, `send_input_source`; `session::input` `select_input` | `host_session::input_source_is_reported_and_selected` |
-| `Sources/rapp-host/Server.swift:1230-1265` | `streamDescription` and `setStream`. | `session::session` `stream_description`; `session::capture` `set_stream`, `set_stream_request` | `host_session::set_stream_changes_mode`, `host_session::pause_mode_change_resumes_full` |
-| `Sources/rapp-host/Server.swift:1266-1277` | `resize`: content size plus the title row, kept on the display. | `session::input` `resize_window`; `geometry` (platform: `WindowOps::resize`) | `host_session::window_commands_reach_the_platform` |
-| `Sources/rapp-host/Server.swift:1278-1318` | `setPaused`, `updateCapture`, `send`, `transmit`. | `session::capture` `set_paused`; `session::session` `send`, `transmit`, `write`; `pause` | `host_session::pause_and_resume`, `pacing::pause_outbox_matches_swift` |
-| `Sources/rapp-host/Server.swift:1319-1328` | `fail`: an error to B, then the end. | `session::session` `fail` | `host_session::capture_error_ends_the_session` |
-| `Sources/rapp-host/Server.swift:1329-1345` | `scheduleMenuRead`. | not on Windows: no menu mirror (spec §6.3) | `host_session::menu_pick_is_ignored` |
-| `Sources/rapp-host/Server.swift:1346-1401` | `takeOver` and `end`: the notice, input released, timers and capture stopped once. | `session::session` `take_over`, `end` | `host_session::second_hello_takes_over`, `host_session::keys_and_buttons_released_at_session_end` |
-| `Sources/rapp-host/Server.swift:1402-1404` | `uptimeSeconds`. | `clock` `Clock::now` | `host_session::stats_event_every_second` |
+| `Sources/rapp-host/Server.swift:954-997` | `unlock`: types B's password at the lock screen, one typist at a time; ignored when input is relayed (`serve --relay-input`: a host that only captures). | not on Windows: relay mode is macOS only; `session::unlock` `unlock`; `lock` `type_unlock_password`, `with_unlock_lock` | `host_session::unlock_with_the_right_password`, `host_session::password_never_leaves`, `host_session::disconnect_while_typing_frees_the_lock` |
+| `Sources/rapp-host/Server.swift:998-1024` | `startClipboard`: the store and the watcher, main display only for a desktop. | `session::clip` `start_clipboard`, `lock_store` | `host_session::host_copy_is_announced` |
+| `Sources/rapp-host/Server.swift:1025-1060` | `tableChanged` and `applyRegion`: the window table and the captured region. | `session::session` `table_changed`, `apply_region`; `session::tracker` `window_table` | `host_session::window_added_and_removed`, `host_session::set_view_narrows_the_picture`, `host_session::empty_region_sends_no_frame` |
+| `Sources/rapp-host/Server.swift:1061-1120` | `frameArrived`, `quantizeAndSubmit`, `submit`: frames into tiles. | `session::capture` `frame_arrived`, `quantize_frame`; `tile`; `quantize` | `host_session::scroll_arrives_as_copy_tiles`, `tile::frames_match_swift` |
+| `Sources/rapp-host/Server.swift:1121-1168` | `makePacedSender`, `applyLevel`, `syncFocus`, `levelChanged`: pacing and saving levels. | `session::session` `make_paced_sender`, `apply_level`, `level_changed`; `pacing` | `host_session::unacknowledged_controller_gets_bounded_frames`, `pacing::paced_sender_matches_swift` |
+| `Sources/rapp-host/Server.swift:1169-1196` | `tick`: stats, liveness of the target. | `session::session` `tick` | `host_session::stats_event_every_second`, `host_session::target_exit_ends_the_session` |
+| `Sources/rapp-host/Server.swift:1197-1233` | `startInputSource`, `sendInputSource`, `selectInput`. | `session::session` `start_input_source`, `send_input_source`; `session::input` `select_input` | `host_session::input_source_is_reported_and_selected` |
+| `Sources/rapp-host/Server.swift:1234-1269` | `streamDescription` and `setStream`. | `session::session` `stream_description`; `session::capture` `set_stream`, `set_stream_request` | `host_session::set_stream_changes_mode`, `host_session::pause_mode_change_resumes_full` |
+| `Sources/rapp-host/Server.swift:1270-1281` | `resize`: content size plus the title row, kept on the display. | `session::input` `resize_window`; `geometry` (platform: `WindowOps::resize`) | `host_session::window_commands_reach_the_platform` |
+| `Sources/rapp-host/Server.swift:1282-1322` | `setPaused`, `updateCapture`, `send`, `transmit`. | `session::capture` `set_paused`; `session::session` `send`, `transmit`, `write`; `pause` | `host_session::pause_and_resume`, `pacing::pause_outbox_matches_swift` |
+| `Sources/rapp-host/Server.swift:1323-1332` | `fail`: an error to B, then the end. | `session::session` `fail` | `host_session::capture_error_ends_the_session` |
+| `Sources/rapp-host/Server.swift:1333-1349` | `scheduleMenuRead`. | not on Windows: no menu mirror (spec §6.3) | `host_session::menu_pick_is_ignored` |
+| `Sources/rapp-host/Server.swift:1350-1405` | `takeOver` and `end`: the notice, input released, timers and capture stopped once. | `session::session` `take_over`, `end` | `host_session::second_hello_takes_over`, `host_session::keys_and_buttons_released_at_session_end` |
+| `Sources/rapp-host/Server.swift:1406-1408` | `uptimeSeconds`. | `clock` `Clock::now` | `host_session::stats_event_every_second` |
 | `Sources/rapp-host/SideConnection.swift:1-78` | A side connection: its slot and `start`. | `session::side` `SideConnection::new`, `run`, `start` | `host_session::fifth_side_connection_is_refused`, `host_session::side_connection_with_wrong_token_is_refused` |
 | `Sources/rapp-host/SideConnection.swift:79-126` | `fetch` and `put`: chunks out, chunks in, the finished file named safely. | `session::side` `send_chunks`, `receive_chunks`, `handle`, `finish_put`; `filename` | `host_session::fetch_a_host_file`, `host_session::put_resumes_after_disconnect`, `host_session::hostile_names_stay_inside` |
 | `Sources/rapp-host/SideConnection.swift:127-175` | `receive`, `send`, `fail`, `close`, `end`. | `session::side` `send`, `fail`, `end`, `abort`; `session::server` `side_ended` | `host_session::put_resumes_after_disconnect`, `transfers::transfer_chunks_match_swift` |
@@ -143,6 +145,8 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 |---|---|---|
 | `Clipboard.swift` | ported → `clipboard` | `rules_clip::clip_rules_match_swift` |
 | `Console.swift` | macOS only (several accounts on one Mac, multi-account spec §4; a Windows host has `SessionDisconnected`) | - |
+| `HoldGate.swift` | macOS only (input for the screen's owner, held 3 s after a possible login; follow-the-screen spec §5) | - |
+| `ScreenOwner.swift` | macOS only (who is on the screen, from IOConsoleUsers; follow-the-screen spec §5) | - |
 | `DataPaths.swift` | ported in part → `transfers` (`transfer_dir`), `lock` (`unlock_lock_file`); the data root itself comes from platform: `Platform::data_root` | `transfers::transfer_dir_prefers_rapp_downloads` |
 | `Deflate.swift` | ported → `deflate` | `deflate::script_matches_swift` |
 | `Desktop.swift` | ported → `desktop` | `rules_windows::desktop_matches_swift` |
@@ -207,6 +211,7 @@ dcdaa3aa3323ee4a666ba6a3a50adeceb9f03a7aafdeccc87496608c4adfa09c  Sources/RappCo
 812570e9f01a8fadb28e8c4b47c378a52f8e2683067644eb1aee4442b1f1638f  Sources/RappCore/HIDKeys.swift
 3dc72100a44a90425ba5ac91e835af34136b7027b24316a395b60adc7ffdfaa6  Sources/RappCore/HeldInput.swift
 ad9bb2cdbaa5eda62f9ec7c14b08044e88a5f11bc345007902f18103459e6827  Sources/RappCore/HitTest.swift
+48929687261eb256c5d9f64b8f7225635ea7c699a4aed914ae1ae6677b8ad07e  Sources/RappCore/HoldGate.swift
 32fba49a80abbf8007014c9d0ea68a641db9bfa351d3471e112cb1d817d1c8b4  Sources/RappCore/HostHints.swift
 60d5493f806b81acebc10c4a7fc1de05f926e9757ba472b2771b6d77783edeb5  Sources/RappCore/InputYield.swift
 b94fe91af74c3c6def90ade8d0aeec16b1068282be0dba5323365864e6562ac1  Sources/RappCore/InstalledApps.swift
@@ -222,6 +227,7 @@ de52c0ca982341693ebe1435ca95c5d7adea199c03a746ba8d2a116584bef67a  Sources/RappCo
 4b00a8d07d57ee3ced325bc84e64067b74eadc980be9c447c26bc1aaba33a368  Sources/RappCore/QueryDeadline.swift
 bcbdaab35b7c30c1c844ad5448fa5085dda32984dab29ec10d2e465c3f96dfb9  Sources/RappCore/SaveLadder.swift
 c50c23eac02d1204fdfc959ab2f015d05cb0d636108037dee84d7e349a81ac4f  Sources/RappCore/ScreenLock.swift
+077a0329a92b57960327f64f4a4272cb7fa3f4b16976edffadf2308f0a8e81ca  Sources/RappCore/ScreenOwner.swift
 fdc69e9c3f4eea622cb304dec8236c72e7c45511bca5781b5c4e668a105e443d  Sources/RappCore/ScrollDetect.swift
 fc9c28644fb89877d304e121b5d1356523cd85e74140da148142f35cdc0f1a00  Sources/RappCore/SendPacer.swift
 2495fdabeb693f94e4098a9bf03f78b7909979d99a2bb47901580b543e43560c  Sources/RappCore/StateRules/Detectors.swift
@@ -239,10 +245,10 @@ fb20313e0c23472bea8a500b8ae32f99628b702b838ea1504d6b9c022f5c3c63  Sources/RappCo
 a47cf139680513718a6f91b8b14276abd7056d0365341143283a3da97747ae81  Sources/RappCore/UpdateGate.swift
 d2126e63ff027ae07e4fd7478d5d5995600d13d59068ef432760c6a7df6d59b0  Sources/RappCore/WeakTier.swift
 855302a591d6b0c5b89869de0d249f8e48fb51fcbf875945152ddd545844fe9f  Sources/RappCore/Windows.swift
-b77dff6c3e9ccfc7f42ba6fb5e70387a3eab73d080011cc4d1b1ef600c051546  Sources/RappCore/WorkerCLI.swift
+75a7c01df342090c38e39636f691cad44458165d73866d7bed5d4c778262ff49  Sources/RappCore/WorkerCLI.swift
 53899148e82cc2e79b256a1c845672aa361f579770ebfa3f9d789e15ea321a3a  Sources/rapp-host/AppStateWatcher.swift
 5ebacebf3cbe50dcf01d363b279f3c194df19851c1914ff88d63c05821cc4593  Sources/rapp-host/ClipboardWatcher.swift
-dfb3ffbb5250072cf72a1ff7477ce0d2a4ec8ae63b4e21b0416916ee08f06f34  Sources/rapp-host/ConsoleWatcher.swift
+681721023140e886955822aef51ed979eb75d442250de2b3e5e7269e0cd0f289  Sources/rapp-host/ConsoleWatcher.swift
 d28e41f0309e501b74d6beaaf1d11c02a531f815ae3fcc6a212bde682eff7b56  Sources/rapp-host/CoverCloser.swift
 4c93ab3aa1267985bdcf1a2f033f9565c1901a809fbacb50f6600b4797112f8b  Sources/rapp-host/FocusReader.swift
 c40232b1371c423b44b1783b5d65d3aaf4d20e927b64ee1cc9c2afe95265688c  Sources/rapp-host/FocusSession.swift
@@ -252,15 +258,16 @@ e5162462bab7eeaec9f5597385f3906658e0d31988440adcd24b14537cbb1a95  Sources/rapp-h
 92e270309065b55ecab53fb14acea3346b7e20e67ee0f4aeb764bd7994f267c4  Sources/rapp-host/Paster.swift
 82a63a8c79efb16b949865d10079b87457e4e0e93a5cfc3dcaf4ace6e13a2077  Sources/rapp-host/PowerHold.swift
 2a41393dca093ab83533c0f5d24296d5b7633d741d2dcb6e78bb0947e036fc59  Sources/rapp-host/ScreenLocker.swift
+8e946ed005f3c696a9bed3d051d7adec79b60ebab1e9f6d2de4eefd5886389cb  Sources/rapp-host/ScreenPoster.swift
 d45467588b040bea4399e3d9ce23e8981612bb18898801062e29551e3f995524  Sources/rapp-host/SecureFocusWatcher.swift
-e31816c0dbc02bdbaae3f1253e3534f1bd4a16ee43e86398075a5c19ca5921fe  Sources/rapp-host/Server.swift
+dfb8e25e1adee51605e677f258fced33830f5cb65d91439af15d41207ba5319e  Sources/rapp-host/Server.swift
 e669f56ff9a49750a9db2e17ea1f3b08f6a251488819d851d5573f0864a3a9d3  Sources/rapp-host/SideConnection.swift
 85f2f2256e62b283daddf3f896dc88fb4d4fe98f9b619b2aaa082b984fe0a375  Sources/rapp-host/UnlockTyper.swift
 101af5b204f2e65498ab6a8464dae1e7ae0fa6430545e39d5b421c03ceea48de  Sources/rapp-host/VisionText.swift
 2159533ace203c7fcc229eb8124997ecd5f157beb426e8a2c33cf888940ae8cb  Sources/rapp-host/WindowCapture.swift
 15845c35f7b76ae89f9690c1193a570e636128dd158b28b13b1b1142aa0f813a  Sources/rapp-host/WindowResizer.swift
 89ec06578c09941aca07ce1652b2784b1f4194f8a44e5c4d4bdf521cf3203f02  Sources/rapp-host/WindowTracker.swift
-d504bda24af5c93be56eb0aa4e3c570871f22b8a8a462d3d3f101cc627bb1dce  Sources/rapp-host/main.swift
+4de795cc43015e0470fae9087a96eb751cfd7a0f2b5c95293344c632826869b4  Sources/rapp-host/main.swift
 ```
 
 ## 4. Not byte-exact

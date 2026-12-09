@@ -174,8 +174,12 @@ case let .stayAwake(json):
     }
     dispatchMain()
 
+case let .screen(json):
+    ScreenPoster(output: WorkerOutput(json: json)).run()
+
 case let .serve(options):
     let output = WorkerOutput(json: options.json)
+    if options.relayInput { relayEventsTo(output) }
     // The legacy form asks for the permissions as before; `serve` never prompts.
     let legacy = options.app == nil
     let missing = missingPermissions(permissions(prompt: legacy))

@@ -471,7 +471,7 @@ final class Session {
             makePacedSender(mode: mode, fps: Int(fps))
             paced?.setSteps(SaveLadder.steps(ceiling: ceiling))
             started = true
-            awake.begin()
+            if relaying { output.log("stay-awake ignored: input is relayed") } else { awake.begin() }
             startInputTimer()
             startConsole()
             output.log("client connected: \(app), \(streamDescription(mode))" + (peerName.map { ", from \($0)" } ?? ""))
@@ -952,6 +952,10 @@ final class Session {
 
     /// Types B's password at the lock screen; dropped (and B told A's state again) when A is not locked.
     private func unlock(_ password: String) {
+        guard !relaying else {
+            output.log("unlock ignored: input is relayed")
+            return
+        }
         guard injector != nil || announced != nil && capture == nil else { return }
         guard Console.lockedHere() else {
             output.log("unlock dropped: A is not locked")

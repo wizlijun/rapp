@@ -38,6 +38,8 @@ final class CLIFixtures: XCTestCase {
         case let .version(json): return ["cmd": "version", "json": json]
         case let .lock(json): return ["cmd": "lock", "json": json]
         case let .stayAwake(json): return ["cmd": "stay_awake", "json": json]
+        // macOS only (follow-the-screen spec §5): no fixture lists it, so host-core does not see it.
+        case let .screen(json): return ["cmd": "screen", "json": json]
         }
     }
 
@@ -132,6 +134,11 @@ final class CLIFixtures: XCTestCase {
         case .unlock: return ["type": "unlock"]
         case let .exit(code, reason): return ["type": "exit", "code": Int(code), "reason": reason]
         case let .probing(port): return ["type": "probing", "port": Int(port)]
+        // macOS only (follow-the-screen spec §5): no fixture lists these, so host-core does not see them.
+        case let .post(data): return ["type": "post", "data": data]
+        case .screen: return ["type": "screen"]
+        case let .dropped(reason, count): return ["type": "dropped", "reason": reason, "count": count]
+        case let .handedOver(result, _): return ["type": "handed_over", "result": Int(result)]
         }
     }
 

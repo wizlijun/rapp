@@ -17,8 +17,9 @@ enum Console {
 /// Posts B's key, click or paste into this login session only (`.cgSessionEventTap`, not the machine-wide HID
 /// tap that reaches whoever is on the screen; multi-account §5). It goes out whether or not this session is on the
 /// screen: a session in the background takes it like one in front (multi-account phase 2, checked 2026-12-04).
+/// With `serve --relay-input` the event goes out on stdout instead (ScreenPoster.swift).
 func postHere(_ event: CGEvent) {
-    event.post(tap: .cgSessionEventTap)
+    eventPoster(event)
 }
 
 /// Follows whether this login session is on the screen: the session switch notifications at once, and a look
