@@ -423,3 +423,42 @@ Dart 这边只有一个入口，替掉现在的 `openViewer`、`openHtml`，以�
 - `tasks/todo.md`：会话资源第 3、4 段里和查看页有关的实机检查和已知限制，标明哪些被本文替掉。
 - 数据目录的说明：网页仓放在哪。
 - 网站和 README：第 3 段发版时写一句「网址在应用里开」。
+
+## 15. 第 1 段实现时定的（2026-12-10，feat/browser-p1）
+
+东家让实现者自己定，没有逐条确认。不同意就改。§13 里和这一段有关的几条在前面。
+
+**§13 的几条**
+
+1. **代码和内容分开。** 页面是应用自带的一个源：iOS 是 `rapp-app://reader/index.html`（新的 `AppPages` 从 Flutter 资源里给文件），安卓是 `file:///android_asset/flutter_assets/assets/pages/reader/index.html`。文档不由页面去取：Dart 读出文字（读法同查看页），外壳等页面加载完，用脚本交给 `rapp.show`（iOS 用 `callAsyncJavaScript` 的参数，安卓用 `evaluateJavascript` 加一个转义函数 `jsString`）。图片走副本目录的地址（iOS `rapp-copy://page/`，安卓 `file://目录/`），外壳只放图片后缀（png、jpg、jpeg、gif、webp、bmp、svg），目录里的 `.js`、`.html` 在阅读页里取不到。
+2. **内容安全策略**：`default-src 'none'; script-src rapp-app: file:; style-src rapp-app: file: 'unsafe-inline'; font-src rapp-app: file:; img-src rapp-copy: file: data:; base-uri 'none'; form-action 'none'`。两个平台共用一个页面，所以两个协议都写上。另有两层兜底：iOS 给阅读页加一份 `WKContentRuleList`，`http`、`https`、`ws`、`wss`、`ftp` 一律挡掉；安卓打开 `blockNetworkLoads`，`shouldInterceptRequest` 只放目录里的图片和页面自己的文件。
+3. **一叠页**属于第 2 段。这一段：阅读页里点同目录的 Markdown 或纯文本，再盖一张阅读页（iOS 弹到最上面，安卓多叠一个 Dialog），不设上限；关掉一张回到下面那张。安卓的外壳因此从「只开一张」改成一叠，开 HTML 不再先关掉下面那张。
+4. **段内换行**：marked 用 `breaks: false`，再按 `md_blocks.dart` 的规则处理：两边都是中文就什么都不留，否则一个空格；代码、公式、图表里不动。卡片（不论单独打开还是在「卡片」里）每一行都留着，同查看页的 `parseCard`。这和 note.md 的 `breaks: true` 不同。
+5. **颜色和字体**：应用的主题全是深色，没有浅色可取，阅读页按系统深浅色各用一组中性色（浅色白底 #ffffff、字 #1f1f1f、链接 #0b63ce；深色底 #121212、字 #f4f4f2、链接 #6fb8ff）。字体用系统字体（`system-ui`、PingFang SC 等），等宽用 `ui-monospace` 一族，不带 JetBrains Mono。代码高亮用 highlight.js 自带的 github 和 github-dark。
+6. **外壳和 Dart 之间的消息**（比 §6 多一条「说一句话」）：
+
+   | 方向 | 名字 | 字段 |
+   | --- | --- | --- |
+   | Dart → 外壳 | `openReader` | `id`、`path`（`files/from/` 下的副本）、`note`（顶上那行字，可没有）、`doc`（JSON：`kind` markdown 或 text、`name`、`ext`、`text`、`lines`） |
+   | Dart → 外壳 | `readerBeside` | `id`、`state`（JSON：`card`、`toc` 各是 `{text, old, lines}` 或空，`ask` 是 can、asking 或空，`said`） |
+   | Dart → 外壳 | `readerTell` | `id`、`text`：页面底部显示 3 秒 |
+   | 外壳 → Dart | `readerOpen` | `id`、`rel`（相对文档目录、逐段百分号编码） |
+   | 外壳 → Dart | `readerAsk` | `id`：人点了「生成卡片」 |
+   | 外壳 → Dart | `readerClosed` | `id` |
+
+   开网址这一段不经过 Dart：外壳在人点过时直接交给系统浏览器，和副本页一样。
+7. **highlight.js 带的语言**：它自带的「常用」一组（约 37 种），再加 dart、dockerfile、nginx、powershell、protobuf。超过 256 KB 的纯文本不上色。
+
+**实现中定的**
+
+8. **脚注**用 marked-footnote 1.4.0（MIT）。§5.3 的组件表里没有它，验收第 2 条要脚注，marked 本身不做。
+9. **任务列表的勾**画成 `span[role=checkbox]`，页面里不放任何能填的控件。
+10. **清洗**只在 marked 的整段输出上做一次（另去掉会取东西的样式、非链接元素上指向别处的 `href`），不再像 note.md 那样先逐个清洗原始 HTML 记号：逐个清洗会把跨记号的 `<details>…</details>` 拆坏。
+11. **分批画**：先整篇切成块，第一批画到约 32 KB 原文为止，其余每批约 64 KB，交给下一个事件循环。1 MB 的文档在 jsdom 里第一批 318 ms（机器负载很高时量的），真机没量过。
+12. **图片**：只认副本目录里的，`data:image/` 也行；网上的图显示成「网上的图：网址」一行；目录外的、取不到的显示「缺图：说明文字」。
+13. **链接**：页面按文字先判断是不是走出了目录（iOS 的 `rapp-copy://page/` 会把多出来的 `..` 夹在根上，变成同目录里的另一个文件）；出了目录的不当链接，点了提示「这里打不开这个链接」。同目录的文件交给 Dart：Markdown、纯文本再开一张阅读页，**图片这一段交给系统预览**（第 2 段换成图片页），HTML 照旧开副本页，没取来的提示「这个文件没有取来」。网址只在人点过时交给系统浏览器。文档里自己写的 `rapp-do:` 链接不当链接。
+14. **打不开就退回**：阅读页开不起来（外壳报错、没有这个通道、文件读不了），就用原来的 Flutter 查看页显示。为此调用方改用 `openView`：Markdown、纯文本走阅读页，图片照旧走 Flutter 查看页；`showCopy` 没改。
+15. **大纲**：宽度不小于 700 像素在右边，否则从下面弹出；有 `.toc.md` 或者至少两个标题才有「大纲」。标题的链接名照 `md_blocks.dart` 的 `headingNames`（小写、空格变 `-`、去掉别的符号、重名加 `-1`）。frontmatter 折成「属性」。
+16. **图表**画不出来时，保留代码块，下面一行写「图画不出来：原因」。点图表放大属于第 2 段。
+17. **产物大小**：`reader.js` 1.27 MB（大半是 pele），KaTeX 只带 woff2 字体，整个目录 1.5 MB。页面的类型检查（TypeScript 7）只查页面代码和 jsdom 下的测试，两个只在 Node 下跑的测试不查。
+18. 文档读进内存是同步读的（不超过 2 MB，几毫秒）。
