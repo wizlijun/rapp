@@ -48,7 +48,7 @@ impl Hub {
         }
         let client = rapp_net::bins::find("rapp-client", self.bin_dir.as_deref()).context("rapp-client not found")?;
         let host = self.host(id)?;
-        let (stream, reply, path) = self.request(&host, &Op::Open { app: app.into(), side: false }).await?;
+        let (stream, reply, path) = self.request(&host, &Op::Open { app: app.into(), side: false, own: false }).await?;
         let token = reply["token"].as_str().context("no worker token")?;
 
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -130,7 +130,7 @@ impl Hub {
     /// the returned token (never logged) as its first line, like the client would.
     async fn open_embedded(self: &Arc<Self>, id: &str, app: &str, reconnect: bool, req: &Option<Value>) -> Result<()> {
         let host = self.host(id)?;
-        let (stream, reply, path) = self.request(&host, &Op::Open { app: app.into(), side: false }).await?;
+        let (stream, reply, path) = self.request(&host, &Op::Open { app: app.into(), side: false, own: false }).await?;
         let token = reply["token"].as_str().context("no worker token")?.to_string();
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
@@ -215,7 +215,7 @@ impl Hub {
                 let _ = tcp.set_nodelay(true);
                 let (hub, host, app) = (hub.clone(), host.clone(), app.clone());
                 conns.spawn(async move {
-                    match hub.request(&host, &Op::Open { app, side: true }).await {
+                    match hub.request(&host, &Op::Open { app, side: true, own: false }).await {
                         Ok((mut stream, _, _)) => {
                             let _ = splice(&mut tcp, &mut stream).await;
                         }

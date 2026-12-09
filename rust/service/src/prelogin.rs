@@ -303,6 +303,8 @@ impl HostSpawner for SvcHostSpawner {
 #[cfg(target_os = "macos")]
 pub struct DaemonHostSpawner {
     sock: std::path::PathBuf,
+    /// `spawn-screen-host` for this session (0: the login window) instead of `spawn-host`.
+    screen: Option<u32>,
 }
 
 #[cfg(target_os = "macos")]
@@ -314,7 +316,19 @@ impl DaemonHostSpawner {
 
     /// A spawner talking to the socket at `sock` (tests).
     pub fn at(sock: impl Into<std::path::PathBuf>) -> Self {
-        DaemonHostSpawner { sock: sock.into() }
+        DaemonHostSpawner { sock: sock.into(), screen: None }
+    }
+
+    /// The owner's service asking the screen-only daemon (`SCREEN_SOCK`, or `RAPP_SCREEN_SOCK`) for a capture-only host in
+    /// session `uid` while it is on the screen (follow-the-screen).
+    pub fn screen(uid: u32) -> Self {
+        Self::at(rapp_svc_macos::paths::screen_sock_path()).for_screen(uid)
+    }
+
+    /// This spawner, asking with `spawn-screen-host` for session `uid`.
+    pub fn for_screen(mut self, uid: u32) -> Self {
+        self.screen = Some(uid);
+        self
     }
 }
 
@@ -342,13 +356,16 @@ impl HostSpawner for DaemonHostSpawner {
         use std::os::unix::net::UnixStream;
         use tokio::net::unix::pipe;
 
+        let (req, what) = match self.screen {
+            Some(uid) => (Request::SpawnScreenHost { uid, args: args.to_vec() }, "spawn-screen-host"),
+            None => (Request::SpawnHost { args: args.to_vec() }, "spawn-host"),
+        };
         // A local connect does not wait: with no listener, or a full backlog, it fails at once.
         let mut s = UnixStream::connect(&self.sock)
-            .with_context(|| format!("spawn-host: connect {}", self.sock.display()))?;
+            .with_context(|| format!("{what}: connect {}", self.sock.display()))?;
         s.set_read_timeout(Some(SPAWN_REPLY_WAIT))?;
         s.set_write_timeout(Some(std::time::Duration::from_secs(2)))?;
-        s.write_all(encode_line(&Request::SpawnHost { args: args.to_vec() }).as_bytes())
-            .context("spawn-host: send")?;
+        s.write_all(encode_line(&req).as_bytes()).with_context(|| format!("{what}: send"))?;
 
         // The fds come with the reply line's bytes, so read with recvmsg until the line is whole.
         let mut got: Vec<u8> = Vec::new();
@@ -359,34 +376,34 @@ impl HostSpawner for DaemonHostSpawner {
                 break i;
             }
             if got.len() > SPAWN_LINE_MAX {
-                bail!("spawn-host: reply too long");
+                bail!("{what}: reply too long");
             }
             let (n, more) = recv_fds(s.as_raw_fd(), &mut buf, 3 - fds.len().min(3)).map_err(|e| {
                 if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) {
-                    anyhow!("spawn-host: rapp-daemon did not answer within {SPAWN_REPLY_WAIT:?}")
+                    anyhow!("{what}: rapp-daemon did not answer within {SPAWN_REPLY_WAIT:?}")
                 } else {
-                    anyhow!("spawn-host: read reply: {e}")
+                    anyhow!("{what}: read reply: {e}")
                 }
             })?;
             fds.extend(more);
             if n == 0 {
-                bail!("spawn-host: rapp-daemon closed the connection");
+                bail!("{what}: rapp-daemon closed the connection");
             }
             got.extend_from_slice(&buf[..n]);
         };
         let rest = got.split_off(nl + 1);
         let line = String::from_utf8_lossy(&got).into_owned();
-        let resp: Response = decode_line(&line).map_err(|_| anyhow!("spawn-host: bad reply: {}", line.trim_end()))?;
+        let resp: Response = decode_line(&line).map_err(|_| anyhow!("{what}: bad reply: {}", line.trim_end()))?;
         if !resp.ok {
-            bail!("{}", resp.error.unwrap_or_else(|| "spawn-host refused".into()));
+            bail!("{}", resp.error.unwrap_or_else(|| format!("{what} refused")));
         }
-        let id = resp.extra.get("id").and_then(|v| v.as_u64()).ok_or_else(|| anyhow!("spawn-host: reply without id"))?;
+        let id = resp.extra.get("id").and_then(|v| v.as_u64()).ok_or_else(|| anyhow!("{what}: reply without id"))?;
         let Ok([stdin, stdout, stderr]) = <[std::os::fd::OwnedFd; 3]>::try_from(fds) else {
-            bail!("spawn-host: expected 3 pipes with the reply");
+            bail!("{what}: expected 3 pipes with the reply");
         };
-        let stdin = pipe::Sender::from_owned_fd(stdin).context("spawn-host: stdin pipe")?;
-        let stdout = pipe::Receiver::from_owned_fd(stdout).context("spawn-host: stdout pipe")?;
-        let stderr = pipe::Receiver::from_owned_fd(stderr).context("spawn-host: stderr pipe")?;
+        let stdin = pipe::Sender::from_owned_fd(stdin).with_context(|| format!("{what}: stdin pipe"))?;
+        let stdout = pipe::Receiver::from_owned_fd(stdout).with_context(|| format!("{what}: stdout pipe"))?;
+        let stderr = pipe::Receiver::from_owned_fd(stderr).with_context(|| format!("{what}: stderr pipe"))?;
 
         // No SO_RCVTIMEO reset: it means nothing once nonblocking, and macOS refuses setsockopt
         // (EINVAL) after the daemon has already closed, e.g. a host that exited at once.
@@ -563,6 +580,22 @@ mod tests {
             let code = tokio::time::timeout(Duration::from_secs(5), wait).await.unwrap();
             assert_eq!(code, Some(3));
             drop(stdin);
+            daemon.join().unwrap();
+        }
+
+        /// The owner's service asks the screen-only daemon with `spawn-screen-host` and the session's uid.
+        #[tokio::test]
+        async fn daemon_screen_spawner_asks_for_the_session() {
+            let d = tempfile::tempdir().unwrap();
+            let sock = d.path().join("screen.sock");
+            let daemon = fake_daemon(&sock, |mut s, line| {
+                assert_eq!(line, "{\"cmd\":\"spawn-screen-host\",\"uid\":0,\"args\":[\"serve\",\"--relay-input\"]}\n");
+                s.write_all(b"{\"ok\":false,\"error\":\"login window not ready\"}\n").unwrap();
+            });
+            let args = ["serve".to_string(), "--relay-input".to_string()];
+            let e = DaemonHostSpawner::at(&sock).for_screen(0).spawn(&args).err().unwrap();
+            // The daemon's own words, nothing added: B shows them.
+            assert_eq!(format!("{e:#}"), "login window not ready");
             daemon.join().unwrap();
         }
 

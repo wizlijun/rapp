@@ -130,12 +130,17 @@ pub fn capabilities(state: &State) -> Value {
     if let Some(pre) = state.prelogin_mode {
         return pre.capabilities();
     }
-    capabilities_from(
+    let mut caps = capabilities_from(
         host_bin(state).is_ok(),
         rapp_net::bins::find("rapp-term", state.bin_dir.as_deref()).is_some(),
         &state.permissions.lock().unwrap(),
         state.prelogin,
-    )
+    );
+    // The owner's `desktop:` follows the Mac's screen (`watch_screen`, `hand_over`, `open` with `own`).
+    if crate::screen::follows(state) {
+        caps["follows_screen"] = json!(true);
+    }
+    caps
 }
 
 fn capabilities_from(graphical: bool, terminal: bool, perms: &Value, prelogin: bool) -> Value {
@@ -408,14 +413,59 @@ pub async fn open_file(state: &State, path: &str) -> Result<Value, &'static str>
     }
 }
 
-/// Port and token of the worker for `app`, starting one if needed; counts a session.
-pub async fn start_session(state: &Arc<State>, app: &str) -> Result<(u16, String)> {
-    start_counted(state, app).await.map(|(port, token, _)| (port, token))
+/// A viewing session counted on a worker (`start_session`).
+pub struct Opened {
+    pub port: u16,
+    pub token: String,
+    /// The worker's key, for `tell` and `end_session`: the app, or `screen@<uid>` for a screen host.
+    pub key: String,
+    /// The screen the session was routed on, when it follows the screen (`crate::screen`).
+    pub follows: Option<crate::screen::Screen>,
 }
 
-/// `start_session`, plus the generation of the worker the session is counted on, for `end_counted`.
+/// The worker key of the capture-only host in session `uid` (0: the login window).
+pub(crate) fn screen_key(uid: u32) -> String {
+    format!("{SCREEN_PREFIX}{uid}")
+}
+
+const SCREEN_PREFIX: &str = "screen@";
+
+/// How long a screen host may take to start: the GUI shows the owner's own desktop after 5 s (spec §4).
+const SCREEN_START_WAIT: Duration = Duration::from_secs(5);
+
+/// The worker for `app` (`own`: the owner's own desktop, never the screen's), starting one if needed; counts a
+/// session.
+pub async fn start_session(state: &Arc<State>, app: &str, own: bool) -> Result<Opened> {
+    let (route, follows) = crate::screen::choose(state, app, own).await;
+    let key = match route {
+        crate::screen::Route::Own => app.to_string(),
+        crate::screen::Route::ScreenHost(uid) => screen_key(uid),
+    };
+    let start = match route {
+        crate::screen::Route::Own => Start::App,
+        crate::screen::Route::ScreenHost(uid) => Start::Screen(uid),
+    };
+    let (port, token, _) = start_worker(state, &key, start).await?;
+    Ok(Opened { port, token, key, follows })
+}
+
+/// What a new worker is.
+#[derive(Clone, Copy)]
+enum Start {
+    /// This service's own worker for the app (its key).
+    App,
+    /// The capture-only host in session `uid`, from the screen-only daemon.
+    Screen(u32),
+}
+
+/// Port and token of the worker for `app`, starting one if needed; counts a session, and gives the generation of
+/// the worker it is counted on, for `end_counted`.
 pub async fn start_counted(state: &Arc<State>, app: &str) -> Result<(u16, String, u64)> {
-    if let Some(pre) = state.prelogin_mode {
+    start_worker(state, app, Start::App).await
+}
+
+async fn start_worker(state: &Arc<State>, app: &str, start: Start) -> Result<(u16, String, u64)> {
+    if let (Some(pre), Start::App) = (state.prelogin_mode, start) {
         pre.allows_app(app).map_err(|why| anyhow!("{why}"))?;
     }
     if app != TERM && client_only_linux(state) {
@@ -433,14 +483,49 @@ pub async fn start_counted(state: &Arc<State>, app: &str) -> Result<(u16, String
         *g += 1;
         *g
     };
-    let (port, token, stdin) = spawn(state, app, gen).await?;
+    let (port, token, stdin) = match start {
+        Start::App => spawn(state, app, gen).await?,
+        Start::Screen(uid) => spawn_screen_host(state, uid, gen).await?,
+    };
     let worker = Worker { gen, port, token: token.clone(), stdin: Some(stdin), sessions: 1, idle_since: None };
     w.map.lock().unwrap().insert(app.to_string(), worker);
     Ok((port, token, gen))
 }
 
-pub fn end_session(state: &Arc<State>, app: &str) {
-    end(state, app, None)
+/// Ends a session `start_session` counted on the worker keyed `key` (`Opened::key`).
+pub fn end_session(state: &Arc<State>, key: &str) {
+    end(state, key, None)
+}
+
+/// Closes the stdin of every screen host but the one of session `keep`: the screen moved away from them.
+pub(crate) fn stop_screen_hosts(state: &State, keep: Option<u32>) {
+    let keep = keep.map(screen_key);
+    for (key, w) in state.workers.map.lock().unwrap().iter_mut() {
+        if key.starts_with(SCREEN_PREFIX) && Some(key) != keep.as_ref() {
+            w.stdin = None;
+        }
+    }
+}
+
+/// The arguments of a capture-only screen host: its input leaves on stdout as `post` lines (`--relay-input`).
+fn screen_host_args(token: &str) -> Vec<String> {
+    let args = ["serve", "--app", crate::screen::DESKTOP, "--bind", "127.0.0.1", "--port", "0", "--token", token, "--json"];
+    args.into_iter().chain(["--relay-input"]).map(String::from).collect()
+}
+
+/// Starts the capture-only host in session `uid` through the screen-only daemon, within `SCREEN_START_WAIT`. The
+/// daemon's own words (`login window not ready`) are the error, so B can show them.
+async fn spawn_screen_host(state: &Arc<State>, uid: u32, gen: u64) -> Result<(u16, String, UnboundedSender<String>)> {
+    let token = random_hex(16);
+    let spawner = crate::screen::spawner(state, uid)?;
+    let started = async {
+        let spawned = crate::prelogin::spawn_host(&spawner, screen_host_args(&token)).await?;
+        let key = screen_key(uid);
+        let port = run_spawned(state, spawned, crate::screen::DESKTOP, &key, gen, Some(uid)).await?;
+        anyhow::Ok(port)
+    };
+    let (port, stdin) = tokio::time::timeout(SCREEN_START_WAIT, started).await.map_err(|_| anyhow!("screen host did not start"))??;
+    Ok((port, token, stdin))
 }
 
 /// Ends a session `start_counted` counted on worker `gen`; nothing when that worker is gone (a later one keeps
@@ -498,71 +583,8 @@ async fn spawn(state: &Arc<State>, app: &str, gen: u64) -> Result<(u16, String, 
         .into_iter()
         .map(String::from)
         .collect();
-        let tag = json!({"src": "host", "app": app});
         let spawned = crate::prelogin::spawn_host(spawner, args).await.context("spawn-host rapp-host")?;
-        let mut stdin = spawned.stdin;
-        pipe_lines(state.log.clone(), spawned.stderr, tag);
-        let mut lines = BufReader::new(spawned.stdout).lines();
-        let port = tokio::time::timeout(START_WAIT, async {
-            while let Some(l) = lines.next_line().await? {
-                let v: Value = serde_json::from_str(&l).unwrap_or_default();
-                match v["event"].as_str() {
-                    Some("listening") => {
-                        return v["port"].as_u64().map(|p| p as u16).context("listening without port");
-                    }
-                    Some("exit") => bail!("rapp-host exited: {}", v["reason"].as_str().unwrap_or("?")),
-                    _ => {}
-                }
-            }
-            bail!("rapp-host exited before listening")
-        })
-        .await
-        .map_err(|_| anyhow!("rapp-host did not start"))??;
-
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-        tokio::spawn(async move {
-            while let Some(l) = rx.recv().await {
-                if stdin.write_all(l.as_bytes()).await.is_err() {
-                    break;
-                }
-            }
-        });
-
-        let (state, app) = (state.clone(), app.to_string());
-        let wait_fut = spawned.wait;
-        tokio::spawn(async move {
-            let mut said = None;
-            let mut blocked_logged: HashMap<u64, Instant> = HashMap::new();
-            while let Ok(Some(l)) = lines.next_line().await {
-                let v: Value = serde_json::from_str(&l).unwrap_or_default();
-                match v["event"].as_str() {
-                    Some("exit") => said = Some(v),
-                    Some(ev @ ("transfer" | "rejected" | "unlock")) => transcribe(&state, &app, ev, &v),
-                    Some("input") => {
-                        state.activity.touch();
-                        tell_others(&state, &app);
-                    }
-                    Some("activity") => state.activity.touch(),
-                    Some("probing") => crate::peek::marked(&app, v["port"].as_u64()),
-                    Some("input_blocked") => log_blocked(&state, &app, &v, &mut blocked_logged),
-                    Some("session") if v["state"] == "ended" => {
-                        if let Some(by) = taken_over_by(v["reason"].as_str().unwrap_or("")) {
-                            state.mark_taken_over(&app, by);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            let status = wait_fut.await;
-            let code = said.as_ref().and_then(|v| v["code"].as_i64()).or(status.map(i64::from));
-            let reason = said.as_ref().and_then(|v| v["reason"].as_str()).unwrap_or("exited").to_string();
-            let lvl = if code == Some(0) { Lvl::Info } else { Lvl::Warn };
-            state.log.event(lvl, "worker_exit", json!({"app": app, "code": code, "reason": reason}));
-            let mut map = state.workers.map.lock().unwrap();
-            if map.get(&app).is_some_and(|w| w.gen == gen) {
-                map.remove(&app);
-            }
-        });
+        let (port, tx) = run_spawned(state, spawned, app, app, gen, None).await?;
         return Ok((port, token, tx));
     }
     let (name, args, tag) = worker_cmd(state, app);
@@ -644,6 +666,89 @@ async fn spawn(state: &Arc<State>, app: &str, gen: u64) -> Result<(u16, String, 
     Ok((port, token, tx))
 }
 
+/// Waits for a host started through a spawner (`spawn-host`, `spawn-screen-host`) to listen, then follows its stdout:
+/// `app` is what its sessions opened, `key` its place among the workers. `relay`: a screen host of that session,
+/// whose `post` lines go on to `rapp-host screen` (never into a log).
+async fn run_spawned(
+    state: &Arc<State>,
+    spawned: crate::prelogin::SpawnedHost,
+    app: &str,
+    key: &str,
+    gen: u64,
+    relay: Option<u32>,
+) -> Result<(u16, UnboundedSender<String>)> {
+    let mut stdin = spawned.stdin;
+    pipe_lines(state.log.clone(), spawned.stderr, json!({"src": "host", "app": key}));
+    let mut lines = BufReader::new(spawned.stdout).lines();
+    let port = tokio::time::timeout(START_WAIT, async {
+        while let Some(l) = lines.next_line().await? {
+            let v: Value = serde_json::from_str(&l).unwrap_or_default();
+            match v["event"].as_str() {
+                Some("listening") => {
+                    return v["port"].as_u64().map(|p| p as u16).context("listening without port");
+                }
+                Some("exit") => bail!("rapp-host exited: {}", v["reason"].as_str().unwrap_or("?")),
+                _ => {}
+            }
+        }
+        bail!("rapp-host exited before listening")
+    })
+    .await
+    .map_err(|_| anyhow!("rapp-host did not start"))??;
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    tokio::spawn(async move {
+        while let Some(l) = rx.recv().await {
+            if stdin.write_all(l.as_bytes()).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let (state, app, key) = (state.clone(), app.to_string(), key.to_string());
+    let wait_fut = spawned.wait;
+    tokio::spawn(async move {
+        let mut said = None;
+        let mut blocked_logged: HashMap<u64, Instant> = HashMap::new();
+        while let Ok(Some(l)) = lines.next_line().await {
+            let v: Value = serde_json::from_str(&l).unwrap_or_default();
+            match v["event"].as_str() {
+                Some("exit") => said = Some(v),
+                // Keys and clicks for the screen (a password among them): on to `rapp-host screen`, nowhere else.
+                Some("post") => {
+                    if let Some(uid) = relay {
+                        crate::screen::post(&state, uid, &v["data"]);
+                    }
+                }
+                Some(ev @ ("transfer" | "rejected" | "unlock")) => transcribe(&state, &app, ev, &v),
+                Some("input") => {
+                    state.activity.touch();
+                    tell_others(&state, &app);
+                }
+                Some("activity") => state.activity.touch(),
+                Some("probing") => crate::peek::marked(&app, v["port"].as_u64()),
+                Some("input_blocked") => log_blocked(&state, &app, &v, &mut blocked_logged),
+                Some("session") if v["state"] == "ended" => {
+                    if let Some(by) = taken_over_by(v["reason"].as_str().unwrap_or("")) {
+                        state.mark_taken_over(&app, by);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let status = wait_fut.await;
+        let code = said.as_ref().and_then(|v| v["code"].as_i64()).or(status.map(i64::from));
+        let reason = said.as_ref().and_then(|v| v["reason"].as_str()).unwrap_or("exited").to_string();
+        let lvl = if code == Some(0) { Lvl::Info } else { Lvl::Warn };
+        state.log.event(lvl, "worker_exit", json!({"app": key, "code": code, "reason": reason}));
+        let mut map = state.workers.map.lock().unwrap();
+        if map.get(&key).is_some_and(|w| w.gen == gen) {
+            map.remove(&key);
+        }
+    });
+    Ok((port, tx))
+}
+
 /// A systemd service may precede graphical login or outlive a compositor restart.
 /// Query the user manager off the async runtime before every desktop-worker launch.
 async fn desktop_environment(command: &mut Command) {
@@ -692,6 +797,29 @@ fn transcribe(state: &State, app: &str, ev: &str, v: &Value) {
     }
     let lvl = if ev == "rejected" { Lvl::Warn } else { Lvl::Info };
     state.log.event(lvl, ev, fields);
+}
+
+#[cfg(test)]
+mod screen_host_tests {
+    use super::{screen_host_args, screen_key};
+
+    /// The screen-only daemon starts only a relay-input `serve` (Task 4's rule), and the token is the one B is given.
+    #[test]
+    fn screen_host_args_relay_input() {
+        let args = screen_host_args("abc");
+        assert_eq!(
+            args,
+            ["serve", "--app", "desktop:", "--bind", "127.0.0.1", "--port", "0", "--token", "abc", "--json", "--relay-input"]
+        );
+    }
+
+    #[test]
+    fn screen_hosts_are_keyed_by_session() {
+        assert_eq!(screen_key(0), "screen@0");
+        assert_eq!(screen_key(502), "screen@502");
+        // Never an app's key: those are bundle ids, `desktop:…` and `term:…`.
+        assert!(!rapp_term::id::is_term(&screen_key(0)));
+    }
 }
 
 #[cfg(test)]

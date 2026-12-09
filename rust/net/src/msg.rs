@@ -41,7 +41,17 @@ pub enum Op {
         /// A file-transfer side connection, not a viewing session (kept out of 访问记录).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         side: bool,
+        /// `desktop:` only: the owner's own desktop, even while someone else is on the Mac's screen (follow-the-screen
+        /// spec §4). Without it a device whose `list_apps` capabilities carry `follows_screen` shows the screen.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        own: bool,
     },
+    /// Who is on the Mac's screen now and whenever it changes, until the stream closes (follow-the-screen spec §4):
+    /// `{"ok":true,"screen":{"who":"loginwindow"|"user"|"unclear","name"?,"own","installed"}}`. Asked only of a
+    /// device whose `list_apps` capabilities carry `follows_screen`; an older device answers "unknown op".
+    WatchScreen,
+    /// Give the Mac's screen to the login window while the owner is on it: `{"ok":true}`, or why not.
+    HandOver,
     /// The device's terminal sessions, once.
     ListTerms,
     /// The device's terminal sessions now and whenever they change, until the stream closes.
@@ -527,12 +537,34 @@ mod tests {
     fn name_and_side_are_optional_on_the_wire() {
         // Old peers omit them; new peers only send them when set.
         let op: Op = serde_json::from_value(json!({"op":"open","app":"Calculator"})).unwrap();
-        assert_eq!(op, Op::Open { app: "Calculator".into(), side: false });
-        let v = serde_json::to_value(Op::Open { app: "Calculator".into(), side: false }).unwrap();
+        assert_eq!(op, Op::Open { app: "Calculator".into(), side: false, own: false });
+        let v = serde_json::to_value(Op::Open { app: "Calculator".into(), side: false, own: false }).unwrap();
         assert_eq!(v, json!({"op":"open","app":"Calculator"}));
-        let v = serde_json::to_value(Op::Open { app: "Calculator".into(), side: true }).unwrap();
+        let v = serde_json::to_value(Op::Open { app: "Calculator".into(), side: true, own: false }).unwrap();
         assert_eq!(v, json!({"op":"open","app":"Calculator","side":true}));
         let auth = Op::Auth { password: Some("p".into()), name: Some("mbp".into()) };
         assert_eq!(serde_json::to_value(auth).unwrap(), json!({"op":"auth","password":"p","name":"mbp"}));
+    }
+
+    /// `own`: the owner's own desktop even when someone else is on the screen (follow-the-screen). An older peer
+    /// sends no `own`, and a new one writes it only when set.
+    #[test]
+    fn open_own_roundtrip() {
+        let op = Op::Open { app: "desktop:".into(), side: false, own: true };
+        let v = json!({"op":"open","app":"desktop:","own":true});
+        assert_eq!(serde_json::to_value(&op).unwrap(), v);
+        assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+        let old: Op = serde_json::from_value(json!({"op":"open","app":"desktop:"})).unwrap();
+        assert_eq!(old, Op::Open { app: "desktop:".into(), side: false, own: false });
+        let v = serde_json::to_value(Op::Open { app: "desktop:".into(), side: false, own: false }).unwrap();
+        assert_eq!(v, json!({"op":"open","app":"desktop:"}));
+    }
+
+    #[test]
+    fn watch_screen_and_hand_over_names() {
+        assert_eq!(serde_json::to_value(Op::WatchScreen).unwrap(), json!({"op":"watch_screen"}));
+        assert_eq!(serde_json::to_value(Op::HandOver).unwrap(), json!({"op":"hand_over"}));
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"watch_screen"})).unwrap(), Op::WatchScreen);
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"hand_over"})).unwrap(), Op::HandOver);
     }
 }

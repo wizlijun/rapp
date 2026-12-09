@@ -66,6 +66,10 @@ pub struct Session {
     pub taken: Option<Option<String>>,
     /// Woken when `taken` is set.
     pub taken_notify: Arc<Notify>,
+    /// Opened on the Mac's screen, not on the owner's own desktop: moved when the screen changes (`crate::screen`).
+    pub follow: bool,
+    /// Why it was kicked, when not by a plain `kick`.
+    pub kicked_for: Option<&'static str>,
 }
 
 pub struct State {
@@ -162,6 +166,8 @@ pub struct State {
     pub res: crate::res::Grants,
     /// The passes to the key vault given to other devices, and the one this device has (`auth/`).
     pub auth: crate::auth::Auth,
+    /// The owner's `desktop:` follows the Mac's screen (macOS, `Service::start_with_screen`); None: it never does.
+    pub screen: Option<Arc<crate::screen::Follow>>,
 }
 
 impl State {
@@ -201,8 +207,9 @@ impl State {
         }
     }
 
-    /// The new session's sid, its kick, and what wakes it when it is marked taken over.
-    pub fn add_session(&self, peer: &Peer, app: &str, side: bool) -> (u64, Arc<Notify>, Arc<Notify>) {
+    /// The new session's sid, its kick, and what wakes it when it is marked taken over. `follow`: it shows the Mac's
+    /// screen, and is kicked when that changes.
+    pub fn add_session(&self, peer: &Peer, app: &str, side: bool, follow: bool) -> (u64, Arc<Notify>, Arc<Notify>) {
         self.activity.touch();
         let (kick, taken_notify) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
         let since = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -217,6 +224,8 @@ impl State {
             kick: kick.clone(),
             taken: None,
             taken_notify: taken_notify.clone(),
+            follow,
+            kicked_for: None,
         };
         s.1.insert(sid, session);
         drop(s);
@@ -262,6 +271,29 @@ impl State {
             self.log.event(Lvl::Info, "kick", json!({"sid": sid}));
         }
         found
+    }
+
+    /// Kicks session `sid`, ending it with `reason`.
+    pub fn kick_for(&self, sid: u64, reason: &'static str) {
+        let mut s = self.sessions.lock().unwrap();
+        let Some(session) = s.1.get_mut(&sid) else { return };
+        session.kicked_for = Some(reason);
+        session.kick.notify_one();
+        drop(s);
+        self.log.event(Lvl::Info, "kick", json!({"sid": sid, "reason": reason}));
+    }
+
+    /// Kicks every session that follows the Mac's screen, ending them with `reason`.
+    pub fn kick_following(&self, reason: &'static str) {
+        let sids: Vec<u64> = self.sessions.lock().unwrap().1.iter().filter(|(_, s)| s.follow).map(|(sid, _)| *sid).collect();
+        for sid in sids {
+            self.kick_for(sid, reason);
+        }
+    }
+
+    /// Why session `sid` was kicked, when `kick_for` gave a reason.
+    pub fn kick_reason(&self, sid: u64) -> Option<&'static str> {
+        self.sessions.lock().unwrap().1.get(&sid).and_then(|s| s.kicked_for)
     }
 
     /// The newest viewing session (not a side connection) on `app`.
