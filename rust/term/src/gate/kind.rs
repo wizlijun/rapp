@@ -10,6 +10,7 @@ pub const BIG: [&str; 4] = ["read-only", "read-file", "write-in-dir", "trust-dir
 pub const READ_ONLY: &str = "read-only";
 pub const READ_FILE: &str = "read-file";
 pub const WRITE_IN_DIR: &str = "write-in-dir";
+pub const TRUST_DIR: &str = "trust-dir";
 
 /// What `read-only` takes in (spec §4.1). `find` is not in it: it can delete and run things.
 const READ_ONLY_KINDS: [&str; 23] = [

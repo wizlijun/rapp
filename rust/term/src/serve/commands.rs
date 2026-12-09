@@ -100,6 +100,17 @@ pub(super) struct Text {
     answer: Option<u64>,
     #[serde(default)]
     seq: Option<u64>,
+    /// How long to wait for a person when it must be let through (exec-permission spec §4.4).
+    #[serde(default)]
+    hold: Option<u64>,
+    /// Why (a send), or an opinion of the question (an answer): §4.4, §4.8.
+    #[serde(default)]
+    note: Option<String>,
+    /// The answers to a permission question: only these, no text (§4.5).
+    #[serde(default)]
+    allow_once: bool,
+    #[serde(default)]
+    deny: bool,
 }
 
 /// Whether what `st`'s program asks is answered with a key: a permission, or it does not say what. Claude Code (2.1.339)
@@ -330,6 +341,7 @@ impl Worker {
     pub(super) async fn say(
         &self,
         who: Option<Asker<'_>>,
+        here: &str,
         term: &str,
         t: &Text,
         gone: impl Future<Output = ()>,
@@ -337,21 +349,38 @@ impl Worker {
         if t.text.len() > MAX_TEXT || t.keys.len() > MAX_KEYS {
             return json!({ "error": code::TOO_LONG });
         }
+        if t.answer.is_some() && t.text.is_empty() && t.keys.is_empty() && !t.allow_once && !t.deny {
+            if let Some(note) = &t.note {
+                return self.note_only(who, here, term, t.answer, note).await;
+            }
+        }
+        tokio::pin!(gone);
         let allowed = async {
             let st = self.resolve(term).await?;
             if t.answer.is_some() {
+                // Only a person answers rapp's card (exec-permission spec §4.7).
+                if self.opts.gates && self.gate.waiting(&pty_id(&st)).is_some() {
+                    return Err(refused(super::gate::code::ONLY_PERSON, &st));
+                }
                 self.check_own(&st, who).await?;
             }
             Ok(st)
         };
         let st = tokio::select! {
             biased;
-            _ = gone => return json!({ "error": REPLY_ASKER_GONE }),
+            _ = &mut gone => return json!({ "error": REPLY_ASKER_GONE }),
             st = allowed => match st {
                 Ok(st) => st,
                 Err(e) => return e,
             },
         };
+        if t.answer.is_some() {
+            if let Some(v) = self.answer_gated(who, here, &st, t).await {
+                return v;
+            }
+        } else if let Err(v) = self.gate_send(who, here, &st, t, gone).await {
+            return v;
+        }
         match self.say_to(&st, t).await {
             Ok(seq) => json!({ "ok": true, "term": pty_id(&st), "seq": seq }),
             Err(e) => refused(&e, &st),
@@ -466,19 +495,30 @@ impl Worker {
     /// front alone. The answer comes once the command is typed, or once the shell has a state for the next command to count
     /// from (or did not get one in [`STATE_WAIT`]). When `gone` completes before its turn, no window is opened; when it does
     /// while the window opens, the terminal is ended again.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn open_cmd(
         &self,
         who: Option<Asker<'_>>,
         name: Option<&str>,
         cwd: &str,
         argv: &[String],
+        hold: Option<u64>,
         gone: impl Future<Output = ()>,
     ) -> Value {
         tokio::pin!(gone);
+        let key = gated::open_key(name, cwd, argv);
+        if let Some(card) = self.gate.same(who.map(|w| w.caller), None, None, Some(&key)) {
+            return self.open_result(&card.target.id, hold, gone.as_mut()).await;
+        }
         let (st, line) = match self.open_for(who, name, cwd, argv, gone.as_mut()).await {
             Ok(x) => x,
             Err(e) => return json!({ "error": e }),
         };
+        if let Some(line) = line.as_deref() {
+            if let Some(v) = self.open_gated(who, &st, line, cwd, &key, hold, gone.as_mut()).await {
+                return v;
+            }
+        }
         // `opening` is free again: the shell may take its time.
         if let Err(e) = self.run_first(&st, line.as_deref(), gone).await {
             return e;
@@ -657,6 +697,9 @@ impl Worker {
         }
     }
 }
+
+mod gated;
+pub(crate) use gated::answers_permission;
 
 #[cfg(test)]
 mod tests {
