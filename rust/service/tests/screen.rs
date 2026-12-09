@@ -35,6 +35,8 @@ enum Answer {
 struct FakeHost {
     uid: u32,
     args: Vec<String>,
+    /// What the service wrote to its stdin.
+    input: Arc<Mutex<String>>,
     out: Arc<Mutex<Option<std::fs::File>>>,
     stopped: Arc<AtomicBool>,
 }
@@ -52,6 +54,12 @@ impl Spawns {
     }
     fn stopped(&self, i: usize) -> bool {
         self.0.lock().unwrap()[i].stopped.load(Ordering::SeqCst)
+    }
+    /// The lines the service wrote to host `i`.
+    fn heard(&self, i: usize) -> Vec<Value> {
+        let v = self.0.lock().unwrap();
+        let text = v[i].input.lock().unwrap().clone();
+        text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
     }
     fn say(&self, i: usize, line: &Value) {
         let v = self.0.lock().unwrap();
@@ -98,9 +106,14 @@ fn fake_daemon(sock: &Path, answer: Answer, port: u16) -> Spawns {
                     let stopped = Arc::new(AtomicBool::new(false));
                     let args = req["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_string()).collect();
                     let uid = req["uid"].as_u64().unwrap() as u32;
-                    kept.0.lock().unwrap().push(FakeHost { uid, args, out: out.clone(), stopped: stopped.clone() });
+                    let input = Arc::new(Mutex::new(String::new()));
+                    let host = FakeHost { uid, args, input: input.clone(), out: out.clone(), stopped: stopped.clone() };
+                    kept.0.lock().unwrap().push(host);
                     std::thread::spawn(move || {
-                        let _ = in_r.read_to_end(&mut Vec::new());
+                        let mut buf = [0u8; 4096];
+                        while let Ok(n @ 1..) = in_r.read(&mut buf) {
+                            input.lock().unwrap().push_str(&String::from_utf8_lossy(&buf[..n]));
+                        }
                         stopped.store(true, Ordering::SeqCst);
                         out.lock().unwrap().take();
                         let _ = s.write_all(format!("{}\n", json!({"exited": id, "code": 0})).as_bytes());
@@ -113,16 +126,18 @@ fn fake_daemon(sock: &Path, answer: Answer, port: u16) -> Spawns {
     spawns
 }
 
-/// The fake `rapp-host` in `dir`: `screen` prints `screen.out` as it grows and keeps its stdin in `screen.in`;
-/// `serve` (the owner's own worker) notes its arguments in `serve.args` and listens on the test's port.
+/// The fake `rapp-host` in `dir`: `screen` notes its start in `screen.started`, prints `screen.out` as it grows
+/// and keeps its stdin in `screen.in`; `serve` (the owner's own worker) notes its arguments in `serve.args`, listens
+/// on the test's port, prints `serve.out` and keeps its stdin in `serve.in` until it closes.
 fn fake_host(dir: &Path, port: u16) {
     let d = dir.display();
     let script = format!(
         "#!/bin/sh\nD='{d}'\ncase \"$1\" in\n\
          check) echo '{{\"screen_recording\":true,\"accessibility\":true}}' ;;\n\
          list-apps) echo '{{\"apps\":[],\"permissions\":{{\"screen_recording\":true,\"accessibility\":true}}}}' ;;\n\
-         screen) exec 3<&0\n  cat <&3 >> \"$D/screen.in\" &\n  exec tail -n +1 -f \"$D/screen.out\" ;;\n\
-         serve) echo \"$*\" >> \"$D/serve.args\"\n  echo '{{\"event\":\"listening\",\"port\":{port}}}'\n  exec cat > /dev/null ;;\n\
+         screen) echo x >> \"$D/screen.started\"\n  exec 3<&0\n  cat <&3 >> \"$D/screen.in\" &\n  exec tail -n +1 -f \"$D/screen.out\" ;;\n\
+         serve) echo \"$*\" >> \"$D/serve.args\"\n  echo '{{\"event\":\"listening\",\"port\":{port}}}'\n  touch \"$D/serve.out\"\n  \
+         tail -n +1 -f \"$D/serve.out\" &\n  T=$!\n  cat >> \"$D/serve.in\"\n  kill $T ;;\n\
          *) echo '{{\"ok\":true}}' ;;\nesac\n"
     );
     let path = dir.join("rapp-host");
@@ -147,8 +162,17 @@ fn me_on_screen() -> Value {
 
 /// The lines the service wrote to the fake `rapp-host screen` so far.
 fn screen_in(dir: &Path) -> Vec<Value> {
-    let text = std::fs::read_to_string(dir.join("screen.in")).unwrap_or_default();
-    text.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    lines_in(&dir.join("screen.in"))
+}
+
+fn lines_in(path: &Path) -> Vec<Value> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
+/// Whether the fake `rapp-host screen` was ever started.
+fn screen_started(dir: &Path) -> bool {
+    dir.join("screen.started").exists()
 }
 
 async fn until(what: &str, mut ok: impl FnMut() -> bool) {
@@ -165,11 +189,18 @@ enum Owner {
     None,
 }
 
+/// How long an idle worker lives, in most tests.
+const IDLE: Duration = Duration::from_millis(300);
+/// How often the service looks at the owner file and the daemon again.
+const RECHECK: Duration = Duration::from_millis(200);
+
 struct Rig {
     svc: Service,
     dir: tempfile::TempDir,
     home: tempfile::TempDir,
     daemon: Spawns,
+    /// Where the fake hosts listen.
+    port: u16,
     client: Identity,
     _client_dir: tempfile::TempDir,
     _views: tokio::task::JoinHandle<()>,
@@ -177,6 +208,11 @@ struct Rig {
 
 impl Rig {
     async fn start(owner: Owner, answer: Answer, first: Value) -> Rig {
+        Self::start_with(owner, answer, first, IDLE, true).await
+    }
+
+    /// `start`, with idle workers living `idle`; `daemon`: the screen-only daemon is there from the start.
+    async fn start_with(owner: Owner, answer: Answer, first: Value, idle: Duration, daemon: bool) -> Rig {
         let dir = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
         // Where the hosts "listen": a listener that takes every connection and holds it.
@@ -197,7 +233,7 @@ impl Rig {
             Owner::None => {}
         }
         let sock = dir.path().join("screen.sock");
-        let daemon = fake_daemon(&sock, answer, port);
+        let daemon = if daemon { fake_daemon(&sock, answer, port) } else { Spawns::default() };
         let cfg = json!({"id": null, "name": "test-a", "password": "pw", "port": 0, "ipc_port": 0, "auto_lock": false});
         rapp_net::config::write_json(&home.path().join("service.json"), &cfg).unwrap();
         let client_dir = tempfile::tempdir().unwrap();
@@ -206,7 +242,7 @@ impl Rig {
             home: home.path().to_path_buf(),
             bin_dir: Some(dir.path().to_path_buf()),
             gui: None,
-            worker_idle: Duration::from_millis(300),
+            worker_idle: idle,
             lock_grace: Duration::from_secs(3600),
             log_dir: home.path().join("logs"),
             runner: Arc::new(SystemRunner),
@@ -225,9 +261,9 @@ impl Rig {
             resident: None,
             prelogin: false,
         };
-        let screen = ScreenOpts { owner_file, sock, me: ME };
+        let screen = ScreenOpts { owner_file, sock, me: ME, recheck: RECHECK };
         let svc = Service::start_with_screen(opts, screen).await.unwrap();
-        Rig { svc, dir, home, daemon, client, _client_dir: client_dir, _views: views }
+        Rig { svc, dir, home, daemon, port, client, _client_dir: client_dir, _views: views }
     }
 
     fn serve_args(&self) -> String {
@@ -240,13 +276,17 @@ impl Rig {
         std::fs::read_to_string(self.home.path().join("logs").join(rapp_service::LOG_FILE)).unwrap()
     }
 
-    /// A connection that passed the password.
+    /// A connection that passed the password, from the device named "Mac".
     async fn connect(&self) -> (quinn::Endpoint, quinn::Connection) {
+        self.connect_as("Mac").await
+    }
+
+    async fn connect_as(&self, name: &str) -> (quinn::Endpoint, quinn::Connection) {
         let cfg = device_client_config(&self.client, rapp_net::quic::ALPN_PEER).unwrap();
         let mut ep = quinn::Endpoint::client(([127, 0, 0, 1], 0).into()).unwrap();
         ep.set_default_client_config(cfg);
         let conn = ep.connect(([127, 0, 0, 1], self.svc.port).into(), "rapp").unwrap().await.unwrap();
-        let (_send, mut lines) = request(&conn, &json!({"op": "auth", "password": "pw", "name": "Mac"})).await;
+        let (_send, mut lines) = request(&conn, &json!({"op": "auth", "password": "pw", "name": name})).await;
         let r = next(&mut lines).await.expect("auth reply");
         assert_eq!(r["ok"], true, "{r}");
         (ep, conn)
@@ -254,7 +294,11 @@ impl Rig {
 
     /// The first line of `req` on a connection of its own, which stays open with the stream.
     async fn ask(&self, req: Value) -> Stream {
-        let (ep, conn) = self.connect().await;
+        self.ask_as("Mac", req).await
+    }
+
+    async fn ask_as(&self, name: &str, req: Value) -> Stream {
+        let (ep, conn) = self.connect_as(name).await;
         let (send, mut lines) = request(&conn, &req).await;
         let first = next(&mut lines).await.expect("a reply");
         Stream { first, lines, _send: send, _conn: conn, _ep: ep }
@@ -423,11 +467,78 @@ async fn not_installed_reports_installed_false() {
     let rig = Rig::start(Owner::None, Answer::Spawn, login_window()).await;
     let apps = rig.ask(json!({"op": "list_apps"})).await;
     assert_eq!(apps.first["capabilities"]["follows_screen"], true, "{}", apps.first);
-    let _w = rig.wait_screen(json!({"who": "loginwindow", "own": false, "installed": false})).await;
+    // Nothing runs `rapp-host screen` before the component is installed, so nobody says who is on the screen.
+    let _w = rig.wait_screen(json!({"who": "unclear", "own": false, "installed": false})).await;
     let view = rig.ask(open(false)).await;
     assert_eq!(view.first["ok"], true, "{}", view.first);
     assert!(rig.serve_args().contains("--app desktop:"), "{}", rig.serve_args());
     assert_eq!(rig.daemon.len(), 0);
+    assert!(!screen_started(rig.dir.path()), "rapp-host screen ran without the component");
+    rig.svc.stop();
+}
+
+#[tokio::test]
+async fn screen_child_waits_for_install() {
+    let rig = Rig::start_with(Owner::None, Answer::Spawn, login_window(), IDLE, false).await;
+    tokio::time::sleep(RECHECK * 4).await;
+    assert!(!screen_started(rig.dir.path()), "started with no owner file and no daemon");
+    std::fs::write(rig.dir.path().join("owner"), format!("uid={ME}\nname=bruce\n")).unwrap();
+    tokio::time::sleep(RECHECK * 4).await;
+    assert!(!screen_started(rig.dir.path()), "started while the daemon does not answer status");
+    let mut rig = rig;
+    rig.daemon = fake_daemon(&rig.dir.path().join("screen.sock"), Answer::Spawn, rig.port);
+    until("rapp-host screen to start once installed", || screen_started(rig.dir.path())).await;
+    let _w = rig.wait_screen(json!({"who": "loginwindow", "installed": true})).await;
+    rig.svc.stop();
+}
+
+#[tokio::test]
+async fn hand_over_refused_when_not_installed() {
+    let rig = Rig::start(Owner::None, Answer::Spawn, me_on_screen()).await;
+    let reply = rig.ask(json!({"op": "hand_over"})).await;
+    assert_eq!(reply.first, json!({"ok": false, "error": "not installed"}));
+    assert!(screen_in(rig.dir.path()).is_empty(), "{:?}", screen_in(rig.dir.path()));
+    rig.svc.stop();
+}
+
+#[tokio::test]
+async fn screen_change_stops_the_leaving_screen_host() {
+    // Idle workers live long here: only the screen change can stop the host.
+    let rig = Rig::start_with(Owner::Me, Answer::Spawn, login_window(), Duration::from_secs(3600), true).await;
+    let _w = rig.wait_screen(json!({"who": "loginwindow", "installed": true})).await;
+    let view = rig.ask(open(false)).await;
+    assert_eq!(view.first["ok"], true, "{}", view.first);
+    assert_eq!(rig.daemon.len(), 1);
+    assert!(!rig.daemon.stopped(0));
+    screen_says(rig.dir.path(), &me_on_screen());
+    until("the login window's screen host to stop", || rig.daemon.stopped(0)).await;
+    drop(view);
+    rig.svc.stop();
+}
+
+#[tokio::test]
+async fn screen_host_and_own_desktop_yield_to_each_other() {
+    let rig = Rig::start(Owner::Me, Answer::Spawn, login_window()).await;
+    let _w = rig.wait_screen(json!({"who": "loginwindow", "installed": true})).await;
+    let on_screen = rig.ask_as("Mac", open(false)).await;
+    let own = rig.ask_as("iPad", open(true)).await;
+    assert_eq!(on_screen.first["ok"], true, "{}", on_screen.first);
+    assert_eq!(own.first["ok"], true, "{}", own.first);
+    assert_eq!(rig.daemon.len(), 1);
+
+    // Typing on the screen: the owner's own desktop yields to the Mac.
+    rig.daemon.say(0, &json!({"event": "input"}));
+    let serve_in = rig.dir.path().join("serve.in");
+    until("the own desktop to yield", || lines_in(&serve_in).iter().any(|v| v == &json!({"cmd": "yield", "by": "Mac"})))
+        .await;
+    assert!(!rig.daemon.heard(0).iter().any(|v| v["cmd"] == "yield"), "the screen host yielded to itself");
+
+    // Typing on the own desktop: the screen host yields to the iPad.
+    let mut f = std::fs::OpenOptions::new().append(true).open(rig.dir.path().join("serve.out")).unwrap();
+    writeln!(f, "{}", json!({"event": "input"})).unwrap();
+    until("the screen host to yield", || rig.daemon.heard(0).iter().any(|v| v == &json!({"cmd": "yield", "by": "iPad"})))
+        .await;
+    drop((on_screen, own));
     rig.svc.stop();
 }
 

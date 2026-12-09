@@ -32,8 +32,11 @@ pub const SCREEN_CHANGED: &str = "screen changed";
 const HAND_OVER_WAIT: Duration = Duration::from_secs(5);
 /// How long the screen-only daemon may take to answer `status`.
 const STATUS_WAIT: Duration = Duration::from_secs(2);
-/// A watcher also hears of the system component being installed or removed, at most this late.
+/// A watcher, and the `rapp-host screen` child, hear of the system component being installed or removed at most
+/// this late (`ScreenOpts::recheck` of the real service).
 const INSTALLED_EVERY: Duration = Duration::from_secs(10);
+/// How long `rapp-host screen` may take to exit after its stdin closes, before it is killed.
+const CHILD_STOP_WAIT: Duration = Duration::from_secs(2);
 /// `rapp-host screen` is started again after it exits: after 1 s, doubling to a minute; back to 1 s once it ran a minute.
 const RESTART_FIRST: Duration = Duration::from_secs(1);
 const RESTART_MAX: Duration = Duration::from_secs(60);
@@ -160,6 +163,8 @@ pub struct ScreenOpts {
     pub sock: PathBuf,
     /// This service's uid.
     pub me: u32,
+    /// How often the owner file and the screen-only daemon are looked at again (`INSTALLED_EVERY`).
+    pub recheck: Duration,
 }
 
 impl ScreenOpts {
@@ -168,7 +173,7 @@ impl ScreenOpts {
         use rapp_svc_macos::paths;
         // SAFETY: getuid has no preconditions.
         let me = unsafe { libc::getuid() };
-        ScreenOpts { owner_file: PathBuf::from(paths::OWNER_FILE), sock: paths::screen_sock_path(), me }
+        ScreenOpts { owner_file: PathBuf::from(paths::OWNER_FILE), sock: paths::screen_sock_path(), me, recheck: INSTALLED_EVERY }
     }
 }
 
@@ -204,6 +209,11 @@ impl Follow {
     /// The owner file names this uid and the screen-only daemon answers `status`.
     async fn installed(&self) -> bool {
         owner_is(self.owner_text().as_deref(), self.opts.me) && daemon_answers(&self.opts.sock).await
+    }
+
+    /// Whether `rapp-host screen` should run: this service follows the screen and the component is installed.
+    async fn wanted(&self) -> bool {
+        self.follows() && self.installed().await
     }
 
     fn now(&self) -> Screen {
@@ -297,17 +307,29 @@ fn changed(state: &State, next: Screen) {
     crate::workers::stop_screen_hosts(state, next.session().filter(|uid| *uid != f.opts.me));
 }
 
-/// Runs `rapp-host screen` while this service follows the screen, starting it again when it exits.
+/// Runs `rapp-host screen` while this service follows the screen and the system component is installed, starting it
+/// again when it exits. Checked every `ScreenOpts::recheck`: installing, removing or changing the owner needs no
+/// restart, and a Mac that never installed it runs no child (its poll of `IOConsoleUsers` costs).
 pub(crate) fn spawn(state: Arc<State>) -> Option<tokio::task::JoinHandle<()>> {
-    let follow = state.screen.clone().filter(|f| f.follows())?;
+    let follow = state.screen.clone()?;
     Some(tokio::spawn(async move {
         let mut wait = RESTART_FIRST;
         loop {
+            if !follow.wanted().await {
+                // Nobody says who is on the screen now; sessions routed on it are moved.
+                changed(&state, Screen::Unclear);
+                tokio::time::sleep(follow.opts.recheck).await;
+                continue;
+            }
             let began = Instant::now();
-            let code = run_child(&state, &follow).await;
+            let ended = run_child(&state, &follow).await;
             follow.stop();
-            match code {
-                Ok(code) => state.log.event(Lvl::Warn, "screen_watch_exit", json!({"code": code})),
+            match ended {
+                Ok(Ended::NotWanted) => {
+                    state.log.event(Lvl::Info, "screen_watch_stop", json!({}));
+                    continue;
+                }
+                Ok(Ended::Exited(code)) => state.log.event(Lvl::Warn, "screen_watch_exit", json!({"code": code})),
                 Err(e) => state.log.event(Lvl::Warn, "screen_watch_failed", json!({"err": format!("{e:#}")})),
             }
             if began.elapsed() >= RESTART_MAX {
@@ -319,8 +341,16 @@ pub(crate) fn spawn(state: Arc<State>) -> Option<tokio::task::JoinHandle<()>> {
     }))
 }
 
-/// One run of `rapp-host screen --json`, until it exits; its exit code.
-async fn run_child(state: &Arc<State>, follow: &Follow) -> Result<Option<i32>> {
+/// How a run of `rapp-host screen` ended.
+enum Ended {
+    /// It exited by itself, with this code.
+    Exited(Option<i32>),
+    /// The owner file or the system component went away; it was stopped.
+    NotWanted,
+}
+
+/// One run of `rapp-host screen --json`, until it exits or is no longer wanted.
+async fn run_child(state: &Arc<State>, follow: &Follow) -> Result<Ended> {
     let mut command = crate::workers::host_command(state).await?;
     let mut child = command
         .args(["screen", "--json"])
@@ -342,7 +372,22 @@ async fn run_child(state: &Arc<State>, follow: &Follow) -> Result<Option<i32>> {
     });
     *follow.child.lock().unwrap() = Some(tx);
     let mut lines = BufReader::new(child.stdout.take().expect("piped stdout")).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
+    let recheck = follow.opts.recheck;
+    let mut check = tokio::time::interval_at(tokio::time::Instant::now() + recheck, recheck);
+    loop {
+        let line = tokio::select! {
+            line = lines.next_line() => line,
+            _ = check.tick() => {
+                if follow.wanted().await {
+                    continue;
+                }
+                // Asked to go by closing its stdin; killed (on drop) if it does not.
+                follow.stop();
+                let _ = tokio::time::timeout(CHILD_STOP_WAIT, child.wait()).await;
+                return Ok(Ended::NotWanted);
+            }
+        };
+        let Ok(Some(line)) = line else { break };
         let v: Value = serde_json::from_str(&line).unwrap_or_default();
         if let Some(screen) = Screen::from_event(&v) {
             changed(state, screen);
@@ -363,7 +408,7 @@ async fn run_child(state: &Arc<State>, follow: &Follow) -> Result<Option<i32>> {
             _ => {}
         }
     }
-    Ok(child.wait().await.ok().and_then(|s| s.code()))
+    Ok(Ended::Exited(child.wait().await.ok().and_then(|s| s.code())))
 }
 
 /// `watch_screen` and `hand_over` from another device. A service that does not follow the screen answers as an older one
@@ -393,7 +438,8 @@ async fn finish(s: &mut Pipe, v: &Value) -> Result<()> {
 /// The screen now and on every change (and every change of `installed`), until the other side closes.
 async fn watch_screen(follow: &Follow, s: &mut Pipe) -> Result<()> {
     let mut rx = follow.now.subscribe();
-    let mut every = tokio::time::interval_at(tokio::time::Instant::now() + INSTALLED_EVERY, INSTALLED_EVERY);
+    let recheck = follow.opts.recheck;
+    let mut every = tokio::time::interval_at(tokio::time::Instant::now() + recheck, recheck);
     let mut sent = Value::Null;
     let mut buf = [0u8; 256];
     loop {
@@ -417,12 +463,20 @@ async fn watch_screen(follow: &Follow, s: &mut Pipe) -> Result<()> {
     }
 }
 
-/// Asks `rapp-host screen` to give the screen to the login window, and waits for its answer.
+/// Asks `rapp-host screen` to give the screen to the login window, and waits for its answer. Never without the
+/// system component: nothing could show that login window to anyone.
 async fn hand_over(follow: &Follow) -> Value {
+    if !follow.installed().await {
+        return err("not installed");
+    }
     let (tx, rx) = oneshot::channel();
-    follow.handed.lock().unwrap().push(tx);
-    if !follow.tell(&json!({"cmd": "hand_over"})) {
-        return err("rapp-host screen is not running");
+    {
+        // Held while telling, so the answer cannot come before the waiter is there to take it.
+        let mut handed = follow.handed.lock().unwrap();
+        if !follow.tell(&json!({"cmd": "hand_over"})) {
+            return err("rapp-host screen is not running");
+        }
+        handed.push(tx);
     }
     match tokio::time::timeout(HAND_OVER_WAIT, rx).await {
         Ok(Ok(v)) => handed_over_reply(&v),

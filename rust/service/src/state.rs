@@ -58,6 +58,9 @@ impl Peer {
 pub struct Session {
     pub peer: Peer,
     pub app: String,
+    /// The worker it is on: `app`, or `screen@<uid>` for a `desktop:` that shows the Mac's screen. Yields and
+    /// take-overs go by it, so the owner's own desktop and a screen host never take each other over.
+    pub worker: String,
     /// A file-transfer side connection, not a viewing session.
     pub side: bool,
     pub since: u64,
@@ -209,7 +212,13 @@ impl State {
 
     /// The new session's sid, its kick, and what wakes it when it is marked taken over. `follow`: it shows the Mac's
     /// screen, and is kicked when that changes.
-    pub fn add_session(&self, peer: &Peer, app: &str, side: bool, follow: bool) -> (u64, Arc<Notify>, Arc<Notify>) {
+    pub fn add_session(
+        &self,
+        peer: &Peer,
+        (app, worker): (&str, &str),
+        side: bool,
+        follow: bool,
+    ) -> (u64, Arc<Notify>, Arc<Notify>) {
         self.activity.touch();
         let (kick, taken_notify) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
         let since = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -219,6 +228,7 @@ impl State {
         let session = Session {
             peer: peer.clone(),
             app: app.to_string(),
+            worker: worker.to_string(),
             side,
             since,
             kick: kick.clone(),
@@ -233,11 +243,11 @@ impl State {
         (sid, kick, taken_notify)
     }
 
-    /// The worker for `app` ended a session as taken over: marks the newest viewing session on
-    /// `app` that is not the newest one (that is the one that took over) and not marked yet.
-    pub fn mark_taken_over(&self, app: &str, by: Option<String>) {
+    /// The worker keyed `worker` ended a session as taken over: marks the newest viewing session on it that is not
+    /// the newest one (that is the one that took over) and not marked yet.
+    pub fn mark_taken_over(&self, worker: &str, by: Option<String>) {
         let mut s = self.sessions.lock().unwrap();
-        let older = s.1.values_mut().rev().filter(|s| s.app == app && !s.side).skip(1).find(|s| s.taken.is_none());
+        let older = s.1.values_mut().rev().filter(|s| s.worker == worker && !s.side).skip(1).find(|s| s.taken.is_none());
         if let Some(old) = older {
             old.taken = Some(by);
             old.taken_notify.notify_one();
@@ -296,27 +306,27 @@ impl State {
         self.sessions.lock().unwrap().1.get(&sid).and_then(|s| s.kicked_for)
     }
 
-    /// The newest viewing session (not a side connection) on `app`.
-    pub fn session_for(&self, app: &str) -> Option<u64> {
-        self.live_session(app).map(|(sid, _)| sid)
+    /// The newest viewing session (not a side connection) on the worker keyed `worker` (`Session::worker`).
+    pub fn session_for(&self, worker: &str) -> Option<u64> {
+        self.live_session(worker).map(|(sid, _)| sid)
     }
 
-    /// The newest viewing session (not a side connection) on `app`, with its peer.
-    pub fn live_session(&self, app: &str) -> Option<(u64, Peer)> {
+    /// The newest viewing session (not a side connection) on the worker keyed `worker`, with its peer.
+    pub fn live_session(&self, worker: &str) -> Option<(u64, Peer)> {
         let s = self.sessions.lock().unwrap();
-        s.1.iter().rev().find(|(_, s)| s.app == app && !s.side).map(|(sid, s)| (*sid, s.peer.clone()))
+        s.1.iter().rev().find(|(_, s)| s.worker == worker && !s.side).map(|(sid, s)| (*sid, s.peer.clone()))
     }
 
-    /// A viewing session on `app` started after `sid` (the newest one), if any.
-    pub fn newer_session(&self, app: &str, sid: u64) -> Option<Peer> {
+    /// A viewing session on the worker keyed `worker` started after `sid` (the newest one), if any.
+    pub fn newer_session(&self, worker: &str, sid: u64) -> Option<Peer> {
         let s = self.sessions.lock().unwrap();
-        s.1.range(sid + 1..).rev().find(|(_, s)| s.app == app && !s.side).map(|(_, s)| s.peer.clone())
+        s.1.range(sid + 1..).rev().find(|(_, s)| s.worker == worker && !s.side).map(|(_, s)| s.peer.clone())
     }
 
-    /// Every app with a viewing session, with the peer of its newest one.
+    /// Every worker with a viewing session (by its key), with the peer of its newest one.
     pub fn live_sessions(&self) -> BTreeMap<String, Peer> {
         let s = self.sessions.lock().unwrap();
-        s.1.values().filter(|s| !s.side).map(|s| (s.app.clone(), s.peer.clone())).collect()
+        s.1.values().filter(|s| !s.side).map(|s| (s.worker.clone(), s.peer.clone())).collect()
     }
 
     pub fn status(&self) -> Value {

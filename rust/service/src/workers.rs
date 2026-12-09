@@ -90,15 +90,15 @@ pub fn tell(state: &State, app: &str, line: String) -> bool {
     map.get(app).and_then(|w| w.stdin.as_ref()).is_some_and(|tx| tx.send(line + "\n").is_ok())
 }
 
-/// `app`'s session had input: every other app with a live session yields to its device (R1),
-/// unless both sessions are the same device (R9: both named, same name).
-fn tell_others(state: &State, app: &str) {
-    let Some((_, source)) = state.live_session(app) else { return };
+/// The worker keyed `key` had input: every other worker with a live session yields to its device (R1), unless both
+/// sessions are the same device (R9: both named, same name). A screen host and the owner's own desktop are two.
+fn tell_others(state: &State, key: &str) {
+    let Some((_, source)) = state.live_session(key) else { return };
     let from = source.name;
     let line = json!({"cmd": "yield", "by": from.as_deref().unwrap_or("")}).to_string();
     let same = |p: &Peer| from.is_some() && p.name == from;
     for (other, peer) in state.live_sessions() {
-        if other != app && !same(&peer) {
+        if other != key && !same(&peer) {
             tell(state, &other, line.clone());
         }
     }
@@ -419,6 +419,9 @@ pub struct Opened {
     pub token: String,
     /// The worker's key, for `tell` and `end_session`: the app, or `screen@<uid>` for a screen host.
     pub key: String,
+    /// The generation of the worker it is counted on, for `end_counted`: a later worker under the same key keeps its
+    /// own count.
+    pub gen: u64,
     /// The screen the session was routed on, when it follows the screen (`crate::screen`).
     pub follows: Option<crate::screen::Screen>,
 }
@@ -445,8 +448,8 @@ pub async fn start_session(state: &Arc<State>, app: &str, own: bool) -> Result<O
         crate::screen::Route::Own => Start::App,
         crate::screen::Route::ScreenHost(uid) => Start::Screen(uid),
     };
-    let (port, token, _) = start_worker(state, &key, start).await?;
-    Ok(Opened { port, token, key, follows })
+    let (port, token, gen) = start_worker(state, &key, start).await?;
+    Ok(Opened { port, token, key, gen, follows })
 }
 
 /// What a new worker is.
@@ -492,11 +495,6 @@ async fn start_worker(state: &Arc<State>, app: &str, start: Start) -> Result<(u1
     Ok((port, token, gen))
 }
 
-/// Ends a session `start_session` counted on the worker keyed `key` (`Opened::key`).
-pub fn end_session(state: &Arc<State>, key: &str) {
-    end(state, key, None)
-}
-
 /// Closes the stdin of every screen host but the one of session `keep`: the screen moved away from them.
 pub(crate) fn stop_screen_hosts(state: &State, keep: Option<u32>) {
     let keep = keep.map(screen_key);
@@ -528,7 +526,7 @@ async fn spawn_screen_host(state: &Arc<State>, uid: u32, gen: u64) -> Result<(u1
     Ok((port, token, stdin))
 }
 
-/// Ends a session `start_counted` counted on worker `gen`; nothing when that worker is gone (a later one keeps
+/// Ends a session `start_counted` (or `start_session`: `Opened::key`, `Opened::gen`) counted on worker `gen`; nothing when that worker is gone (a later one keeps
 /// its own count).
 pub fn end_counted(state: &Arc<State>, app: &str, gen: u64) {
     end(state, app, Some(gen))
@@ -720,17 +718,17 @@ async fn run_spawned(
                         crate::screen::post(&state, uid, &v["data"]);
                     }
                 }
-                Some(ev @ ("transfer" | "rejected" | "unlock")) => transcribe(&state, &app, ev, &v),
+                Some(ev @ ("transfer" | "rejected" | "unlock")) => transcribe(&state, &key, ev, &v),
                 Some("input") => {
                     state.activity.touch();
-                    tell_others(&state, &app);
+                    tell_others(&state, &key);
                 }
                 Some("activity") => state.activity.touch(),
                 Some("probing") => crate::peek::marked(&app, v["port"].as_u64()),
-                Some("input_blocked") => log_blocked(&state, &app, &v, &mut blocked_logged),
+                Some("input_blocked") => log_blocked(&state, &key, &v, &mut blocked_logged),
                 Some("session") if v["state"] == "ended" => {
                     if let Some(by) = taken_over_by(v["reason"].as_str().unwrap_or("")) {
-                        state.mark_taken_over(&app, by);
+                        state.mark_taken_over(&key, by);
                     }
                 }
                 _ => {}

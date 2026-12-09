@@ -419,7 +419,7 @@ async fn open(state: &Arc<State>, mut s: Pipe, app: &str, side: bool, own: bool,
         }
     };
     let result = splice_session(state, &mut s, app, side, own, &opened, &peer).await;
-    workers::end_session(state, &opened.key);
+    workers::end_counted(state, &opened.key, opened.gen);
     result
 }
 
@@ -449,7 +449,7 @@ async fn splice_session(
     let reply = ok(json!({"token": opened.token}));
     log_request(state, peer, open_fields(app, side, own), &reply);
     // Registered before B hears `ok`, so worker events B triggers find their sid.
-    let (sid, kick, taken) = state.add_session(peer, app, side, opened.follows.is_some());
+    let (sid, kick, taken) = state.add_session(peer, (app, &opened.key), side, opened.follows.is_some());
     // The screen may have changed since the route was chosen; then this one moves too.
     if let Some(routed_on) = &opened.follows {
         crate::screen::recheck(state, sid, routed_on);
@@ -470,7 +470,7 @@ async fn splice_session(
             }
         }
     };
-    let (reason, by) = match taken_over(state, app, sid, side, &reason, &taken).await {
+    let (reason, by) = match taken_over(state, &opened.key, sid, side, &reason, &taken).await {
         Some(by) => ("taken over".to_string(), by),
         None => (reason, None),
     };
@@ -490,10 +490,10 @@ async fn splice_session(
 
 /// Whether a viewing session that just ended was taken over, and by whom. The worker's own
 /// `taken over` report decides, however the splice ended; a kick wins. Fallback (R10): it closed
-/// cleanly while a newer session runs on the same app → taken over by that one.
+/// cleanly while a newer session runs on the same worker → taken over by that one.
 async fn taken_over(
     state: &State,
-    app: &str,
+    worker: &str,
     sid: u64,
     side: bool,
     reason: &str,
@@ -505,7 +505,7 @@ async fn taken_over(
     if let Some(by) = state.taken_over(sid) {
         return Some(by);
     }
-    let newer = state.newer_session(app, sid)?;
+    let newer = state.newer_session(worker, sid)?;
     let _ = tokio::time::timeout(TAKEOVER_WAIT, taken.notified()).await;
     state.taken_over(sid).or_else(|| (reason == "closed").then_some(newer.name))
 }
