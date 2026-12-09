@@ -76,8 +76,9 @@ impl Screen {
         }
     }
 
-    /// A `watch_screen` line's `screen`: `{"who","name"?,"own","installed"}`; `own`: it is `me` on the screen.
-    pub fn json(&self, me: u32, installed: bool) -> Value {
+    /// A `watch_screen` line's `screen`: `{"who","name"?,"own","installed","owner"?}`; `own`: it is `me` on the screen;
+    /// `owner`: the owner file's name, so a client can say whose desktop 「看 … 的桌面」 is while someone else is on screen.
+    pub fn json(&self, me: u32, installed: bool, owner: Option<&str>) -> Value {
         let mut v = match self {
             Screen::LoginWindow => json!({"who": "loginwindow", "own": false}),
             Screen::User { uid, name } => {
@@ -90,6 +91,9 @@ impl Screen {
             Screen::Unclear => json!({"who": "unclear", "own": false}),
         };
         v["installed"] = json!(installed);
+        if let Some(owner) = owner {
+            v["owner"] = json!(owner);
+        }
         v
     }
 }
@@ -137,6 +141,17 @@ fn handed_over_reply(v: &Value) -> Value {
 fn owner_uid(text: &str) -> Option<u32> {
     #[cfg(target_os = "macos")]
     return rapp_svc_macos::owner::parse_owner(text).map(|o| o.uid);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = text;
+        None
+    }
+}
+
+/// The name an owner file gives.
+fn owner_name(text: &str) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    return rapp_svc_macos::owner::parse_owner(text).map(|o| o.name);
     #[cfg(not(target_os = "macos"))]
     {
         let _ = text;
@@ -300,7 +315,7 @@ fn changed(state: &State, next: Screen) {
     if !moved {
         return;
     }
-    let mut fields = next.json(f.opts.me, false);
+    let mut fields = next.json(f.opts.me, false, None);
     fields.as_object_mut().expect("object").remove("installed");
     state.log.event(Lvl::Info, "screen", fields);
     state.kick_following(SCREEN_CHANGED);
@@ -444,7 +459,8 @@ async fn watch_screen(follow: &Follow, s: &mut Pipe) -> Result<()> {
     let mut buf = [0u8; 256];
     loop {
         let screen = rx.borrow_and_update().clone();
-        let line = ok(json!({"screen": screen.json(follow.opts.me, follow.installed().await)}));
+        let owner = follow.owner_text().as_deref().and_then(owner_name);
+        let line = ok(json!({"screen": screen.json(follow.opts.me, follow.installed().await, owner.as_deref())}));
         if line != sent {
             write_json(s, &line).await?;
             sent = line;
@@ -535,15 +551,34 @@ mod tests {
     #[test]
     fn watch_line_shape() {
         assert_eq!(
-            Screen::LoginWindow.json(ME, true),
+            Screen::LoginWindow.json(ME, true, None),
             json!({"who":"loginwindow","own":false,"installed":true})
         );
-        assert_eq!(user(ME).json(ME, false), json!({"who":"user","name":"u501","own":true,"installed":false}));
+        assert_eq!(user(ME).json(ME, false, None), json!({"who":"user","name":"u501","own":true,"installed":false}));
         assert_eq!(
-            Screen::User { uid: 502, name: None }.json(ME, true),
+            Screen::User { uid: 502, name: None }.json(ME, true, None),
             json!({"who":"user","own":false,"installed":true})
         );
-        assert_eq!(Screen::Unclear.json(ME, true), json!({"who":"unclear","own":false,"installed":true}));
+        assert_eq!(Screen::Unclear.json(ME, true, None), json!({"who":"unclear","own":false,"installed":true}));
+    }
+
+    #[test]
+    fn watch_line_names_the_owner() {
+        assert_eq!(
+            Screen::LoginWindow.json(ME, true, Some("bruce")),
+            json!({"who":"loginwindow","own":false,"installed":true,"owner":"bruce"})
+        );
+        assert_eq!(
+            user(ME).json(ME, true, Some("bruce")),
+            json!({"who":"user","name":"u501","own":true,"installed":true,"owner":"bruce"})
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn owner_name_is_the_owner_files() {
+        assert_eq!(owner_name("uid=501\nname=bruce\n").as_deref(), Some("bruce"));
+        assert_eq!(owner_name("garbage"), None);
     }
 
     #[test]

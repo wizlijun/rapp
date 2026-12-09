@@ -7147,10 +7147,10 @@ void main() {
   });
 
   group('the desktop follows the screen', () {
-    Map<String, dynamic> screen(String who, {String? name, bool own = false, bool installed = true}) => {
+    Map<String, dynamic> screen(String who, {String? name, bool own = false, bool installed = true, String? owner}) => {
           'event': 'screen',
           'id': '111',
-          'screen': {'who': who, 'name': ?name, 'own': own, 'installed': installed},
+          'screen': {'who': who, 'name': ?name, 'own': own, 'installed': installed, 'owner': ?owner},
         };
     final bruce = screen('user', name: 'bruce', own: true);
 
@@ -7208,6 +7208,62 @@ void main() {
         expect(st.screenLine(r)!.action, isNull);
         say(a, t, screen('user', name: 'rapptest'));
         expect(st.screenLine(r)!.text, '屏幕：rapptest');
+      });
+    });
+
+    test('the owner is named on first sight, whoever is on the screen', () {
+      env((a, t, port, st) {
+        say(a, t, screen('loginwindow', owner: 'bruce'));
+        openDesktop(a, st);
+        expect(st.screenLine(st.recordFor('111/desktop:'))!.action, '看 bruce 的桌面');
+      });
+    });
+
+    test('an older service does not name the owner: 机主 until they are seen on the screen', () {
+      env((a, t, port, st) {
+        say(a, t, screen('loginwindow'));
+        openDesktop(a, st);
+        expect(st.screenLine(st.recordFor('111/desktop:'))!.action, '看 机主 的桌面');
+      });
+    });
+
+    test('a screen that moves while the session opens opens it again, once', () {
+      env((a, t, port, st) {
+        say(a, t, bruce);
+        t.onSend = (m) {}; // the open waits
+        st.openOrSwitch('111', 'desktop:', '桌面');
+        a.flushMicrotasks();
+        final req = t.sent.last['req'];
+        say(a, t, screen('loginwindow', owner: 'bruce'));
+        t.emit({'event': 'opened', 'sid': 1, 'id': '111', 'app': 'desktop:', 'path': 'lan', 'port': 5001, 'token': 'tk', 'req': req});
+        t.onSend = (m) {
+          if (m['cmd'] == 'open') {
+            t.emit({'event': 'opened', 'sid': 2, 'id': '111', 'app': 'desktop:', 'path': 'lan', 'port': 5002, 'token': 'tk', 'req': m['req']});
+          }
+        };
+        a.flushMicrotasks();
+        a.elapse(const Duration(seconds: 2));
+        expect(opensOf(t).length, 2);
+        expect(st.recordFor('111/desktop:')!.phase, Phase.live);
+      });
+    });
+
+    test('an offline device keeps no screen', () {
+      env((a, t, port, st) {
+        say(a, t, bruce);
+        expect(st.screenOf('111'), isNotNull);
+        say(a, t, {'event': 'presence', 'id': '111', 'online': false, 'error': 'gone'});
+        expect(st.screenOf('111'), isNull);
+      });
+    });
+
+    test('a screen that is unclear starts no 5 s wait', () {
+      env((a, t, port, st) {
+        say(a, t, bruce);
+        say(a, t, screen('unclear'));
+        openDesktop(a, st);
+        a.elapse(const Duration(seconds: 6));
+        expect(opensOf(t).length, 1);
       });
     });
 
@@ -7407,7 +7463,6 @@ class _DelayedTakeEditor extends FakeEditor {
     await gate.future;
     return super.take();
   }
-
 }
 
 /// A service monitor the test fills by hand.

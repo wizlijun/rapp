@@ -144,9 +144,12 @@ class InstalledApp {
 /// `unclear`; [name] the account's short name when it is a user; [own] the owner is on it; [installed] whether the
 /// system component that can show another session is there.
 class ScreenInfo {
-  const ScreenInfo(this.who, {this.name, this.own = false, this.installed = true});
+  const ScreenInfo(this.who, {this.name, this.own = false, this.installed = true, this.owner});
   final String who;
   final String? name;
+
+  /// The owner's short name, whoever is on the screen; null from a device older than it.
+  final String? owner;
   final bool own;
   final bool installed;
 
@@ -158,7 +161,7 @@ class ScreenInfo {
 
   static ScreenInfo? parse(Object? v) {
     if (v is! Map || v['who'] is! String) return null;
-    return ScreenInfo(v['who'] as String, name: _word(v['name']), own: v['own'] == true, installed: v['installed'] != false);
+    return ScreenInfo(v['who'] as String, name: _word(v['name']), own: v['own'] == true, installed: v['installed'] != false, owner: _word(v['owner']));
   }
 }
 
@@ -1092,6 +1095,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         // A removed host's link is gone with it.
         final ids = {for (final h in hosts) h.id};
         hostPaths.removeWhere((id, _) => !ids.contains(id));
+        screens.removeWhere((id, _) => !ids.contains(id));
         _paths.removeWhere((p) => !ids.contains(p.id));
       case 'ports':
         portMaps = [
@@ -1115,6 +1119,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
           final id = '${m['id']}';
           _presence.removeWhere((p) => p.id == id);
           final online = m['online'] == true;
+          if (!online) screens.remove(id); // a stale line must not stay over an offline device
           _presence.add((id: id, online: online, error: online || m['error'] == null ? null : '${m['error']}'));
         }
       case 'path':

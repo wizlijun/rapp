@@ -3463,8 +3463,9 @@ class MainState extends ChangeNotifier {
     for (final p in hub!.takePresence()) {
       if (p.online) back.add(p.id);
       if (probes[p.id]?.lamp == Lamp.connecting) continue;
+      final wasOffline = probes[p.id]?.lamp == Lamp.offline;
       _setOnline(p.id, p.online, error: p.error);
-      if (p.online) _readMissingApps(p.id);
+      if (p.online) _readMissingApps(p.id, refresh: wasOffline);
     }
     _trackPrograms();
     _trackLoads();
@@ -4110,7 +4111,7 @@ class MainState extends ChangeNotifier {
   /// last frame, until the user reconnects or ends it. [retry] false: no automatic try is planned.
   /// Callers notify.
   void _disconnect(SessionRecord r, String raw,
-      {bool hint = false, String? hintText, bool failedOpen = false, bool retry = true}) {
+      {bool hint = false, String? hintText, bool failedOpen = false, bool retry = true, bool reopening = false}) {
     if (isDesktopScreen(r.app)) {
       if (r.sid != null) port?.close(r.sid!);
       _endRecord(r);
@@ -4118,7 +4119,8 @@ class MainState extends ChangeNotifier {
     }
     if (r.app == 'desktop:') _endDesktopChildren(r.id);
     _screenWaits.remove(r)?.cancel();
-    if (r.app == 'desktop:' && !r.own && !r.userDisconnect && followsScreen(r.id) && raw.contains('screen changed')) {
+    // [reopening]: [_reopen] reconnects by itself. Else the device's own word for it ends the session (`SCREEN_CHANGED`).
+    if (!reopening && r.app == 'desktop:' && !r.own && !r.userDisconnect && followsScreen(r.id) && raw.contains('screen changed')) {
       // The device ended it because the screen moved: it opens again at once, saying nothing.
       hint = false;
       retry = false;
@@ -4670,6 +4672,14 @@ class MainState extends ChangeNotifier {
     }
     notifyListeners();
     if (r.app == 'desktop:') unawaited(_refreshDesktop(r));
+    _recheckScreen(r);
+  }
+
+  /// The screen changed while [r] was opening: it opens again, once (its `screenKey` is the new screen's then).
+  void _recheckScreen(SessionRecord r) {
+    final s = screenOf(r.id);
+    if (!embeds || s == null || s.label == null || !_following(r) || r.own || r.phase != Phase.live) return;
+    if (r.screenKey != null && r.screenKey != s.key) unawaited(_reopen(r, own: false));
   }
 
   /// What an input record says of [r]'s session [rs] now (no window without one).
@@ -6319,7 +6329,7 @@ class MainState extends ChangeNotifier {
       return;
     }
     r.own = own;
-    _disconnect(r, 'screen changed', retry: false);
+    _disconnect(r, 'screen changed', retry: false, reopening: true);
     if (why != null) hint = why;
     notifyListeners();
     await reconnect(r.key, auto: true);
@@ -6331,7 +6341,8 @@ class MainState extends ChangeNotifier {
   void _armScreenWait(SessionRecord r, Object sid) {
     _screenWaits.remove(r)?.cancel();
     // Only while somebody else is on the screen: the owner's own picture is what a plain open shows.
-    if (!_following(r) || r.own || screenOf(r.id)?.own != false) return;
+    final on = screenOf(r.id);
+    if (!_following(r) || r.own || on?.own != false || on?.label == null) return;
     _screenWaits[r] = Timer(screenWait, () {
       _screenWaits.remove(r);
       if (_disposed || _records[r.key] != r || r.sid != sid || r.phase != Phase.live || r.ending) return;
@@ -6346,7 +6357,8 @@ class MainState extends ChangeNotifier {
     final h = hub!;
     for (final e in h.screens.entries.toList()) {
       final s = e.value;
-      if (s.own && s.name != null) _screenOwners[e.key] = s.name!;
+      final owner = s.owner ?? (s.own ? s.name : null); // an older service names the owner only when they are on the screen
+      if (owner != null) _screenOwners[e.key] = owner;
       final r = _records['${e.key}/desktop:'];
       if (!embeds || r == null || s.label == null || !_following(r) || r.own || r.phase != Phase.live) continue;
       if (r.screenKey != null && r.screenKey != s.key) unawaited(_reopen(r, own: false));
@@ -6360,15 +6372,21 @@ class MainState extends ChangeNotifier {
   /// Asks a device that is online and never said what it can do: its first probe failed, on a weak link say, and
   /// without its capabilities a phone card has no reply buttons. A failure leaves the lamp to presence, whose next
   /// round asks again.
-  void _readMissingApps(String id) {
-    if (probes[id]?.apps != null || !hubUsable || !_appsAsked.add(id)) return;
+  /// [refresh]: a device that is back asks again even when it said before: the hub learns `follows_screen` only from
+  /// an apps reply, and the device may have been updated while it was away.
+  void _readMissingApps(String id, {bool refresh = false}) {
+    if ((probes[id]?.apps != null && !refresh) || !hubUsable || !_appsAsked.add(id)) return;
     hub!.apps(id).then((apps) {
       final p = probes[id];
       if (_disposed || p == null) return;
       for (final a in apps.apps) {
         _appNames['$id/${a.app}'] = a.name;
       }
-      p.apps ??= apps;
+      if (refresh) {
+        p.apps = apps;
+      } else {
+        p.apps ??= apps;
+      }
       _remap();
       _openCells();
       notifyListeners();
