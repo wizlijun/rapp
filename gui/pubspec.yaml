@@ -34,6 +34,9 @@ flutter:
     - assets/state_rules.json
     - assets/themes/
     - assets/licenses/
+    # The reader, built from gui/pages (npm run build there).
+    - assets/pages/reader/
+    - assets/pages/reader/fonts/
   # The terminal's font (no ligatures) and its symbol fallback, so every console draws the grid the same way.
   fonts:
     - family: JetBrains Mono

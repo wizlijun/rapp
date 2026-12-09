@@ -14,7 +14,7 @@ import '../ui/main_state.dart';
 import '../ui/resources_state.dart' show sizeText;
 import '../ui/tokens.dart';
 import '../view/show_copy.dart';
-import '../view/viewer_page.dart';
+import '../view/reader.dart';
 import 'from_store.dart';
 
 /// So many files of one device are shown before the person asks for the rest.
@@ -146,7 +146,7 @@ class _FromListState extends _OfFilesState<FromList, List<FromFile>> {
       openLocal: widget.openLocal,
       reveal: widget.reveal,
       view: (v) async {
-        if (mounted) await openViewer(context, v);
+        if (mounted) await openView(context, v);
       },
     );
     if (words != null) _tell(words);

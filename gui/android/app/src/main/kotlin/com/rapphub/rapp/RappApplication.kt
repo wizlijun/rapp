@@ -98,7 +98,11 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     private var fullscreen = false
     private var sessionActive = false
     private var keyboardAttached = false
-    private var page: WebPreview? = null
+    /** The pages up, the last on top: a reader can open another, or a web page. */
+    private val pages = mutableListOf<WebPreview>()
+
+    /** The readers up, by the id Dart gave them. */
+    private val readers = mutableMapOf<String, WebPreview>()
 
     init {
         keyboardAttached = attachedOf(app.resources.configuration)
@@ -119,10 +123,7 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     /** From MainActivity.onDestroy; a newer Activity that attached already stays. */
     fun detach(a: Activity) {
         if (activity === a) activity = null
-        page?.takeIf { it.activity === a }?.let {
-            page = null
-            it.dismiss()
-        }
+        pages.filter { it.activity === a }.reversed().forEach { it.dismiss() }
         if (a.isFinishing) Files.windowGone()
     }
 
@@ -195,6 +196,15 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
                 }
             }
             "openHtml" -> openHtml(call.argument<String>("path") ?: "", call.argument<String>("note"), result)
+            "openReader" -> openReader(call, result)
+            "readerBeside" -> {
+                readers[call.argument<String>("id")]?.beside(call.argument<String>("state") ?: "{}")
+                result.success(null)
+            }
+            "readerTell" -> {
+                readers[call.argument<String>("id")]?.tell(call.argument<String>("text") ?: "")
+                result.success(null)
+            }
             "pickFiles" -> Files.pickFiles(activity, result)
             "pickAttachments" -> Files.pickAttachments(activity, call.argument<String>("kind") ?: "", result)
             "hasCamera" -> result.success(app.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))
@@ -209,15 +219,36 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     }
 
     private fun openHtml(path: String, note: String?, result: MethodChannel.Result) {
+        open(path, result) { a, file -> WebPreview(a, file, note, ::leave) }
+    }
+
+    /** The reader for the copy [path], with the document Dart read (`doc`, JSON). Its taps come back as reader* calls. */
+    private fun openReader(call: MethodCall, result: MethodChannel.Result) {
+        val id = call.argument<String>("id") ?: return result.error("bad_args", "no id", null)
+        val doc = call.argument<String>("doc") ?: return result.error("bad_args", "no doc", null)
+        open(call.argument<String>("path") ?: "", result) { a, file ->
+            WebPreview(a, file, call.argument<String>("note"), ::leave, PageKind.READER, doc) { name, more ->
+                if (name == "readerClosed") readers.remove(id)
+                channel.invokeMethod(name, more + ("id" to id))
+            }.also { readers[id] = it }
+        }
+    }
+
+    private fun leave(intent: Intent) {
+        start(intent)
+        channel.invokeMethod("systemUi", null)
+    }
+
+    /** Shows the page [make] makes of the copy [path] over the pages that are up. */
+    private fun open(path: String, result: MethodChannel.Result, make: (Activity, File) -> WebPreview) {
         val a = activity ?: return result.error("no_activity", "no window", null)
         val file = fileIn(File(app.filesDir, "rapp/files/from"), path)
             ?: return result.error("bad_path", "not a file from another device", null)
-        page?.dismiss()
-        page = try {
-            WebPreview(a, file, note) {
-                start(it)
-                channel.invokeMethod("systemUi", null)
-            }.apply { show() }
+        try {
+            val page = make(a, file)
+            page.setOnDismissListener { pages.remove(page) }
+            page.show()
+            pages.add(page)
         } catch (e: Exception) { // no web view on this device, or it is being updated
             Log.w("rapp", "no web view: ${e.javaClass.simpleName}")
             return result.error("failed", "no web view", null)
