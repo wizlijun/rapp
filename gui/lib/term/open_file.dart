@@ -141,6 +141,9 @@ class FileOpener {
   GetRate? _rate;
   var _slow = false;
 
+  /// While a get tells how far it is: once a second what came so far counts again, so that a get that stands still says so.
+  Timer? _tick;
+
   /// Counts the opens: an earlier one that still shows its file has no say any more.
   var _opens = 0;
 
@@ -279,6 +282,7 @@ class FileOpener {
 
   void dispose() {
     stop();
+    _tick?.cancel();
     _disposed = true;
     _note.dispose();
   }
@@ -308,6 +312,7 @@ class FileOpener {
     try {
       return await (_get = api.get(device, f.addr, askOver: askOver, refs: true, onProgress: bytes)).done;
     } finally {
+      _tick?.cancel();
       ended?.call();
     }
   }
@@ -318,18 +323,27 @@ class FileOpener {
     try {
       return await _unlessStopped((_preview = api.preview(device, f.addr, onMaking: making, onProgress: bytes)).done);
     } finally {
+      _tick?.cancel();
       _preview = null;
       ended?.call();
     }
   }
 
-  /// A get begins: what is told of how far it is goes into the note from now on.
+  /// A get begins: what is told of how far it is goes into the note from now on. The other device tells only when more
+  /// came, so while it does not, the time does: speed and time left fall to nothing within 3 s.
   ({void Function(int got, int size) bytes, void Function(int pct, int ahead) making}) _tracking() {
     final rate = GetRate(), since = clock.stopwatch()..start();
     _far = _making = null;
     _rate = rate;
     // Of a get that is over, or not the one under way.
     bool gone() => !_busy || _stopped || !identical(_rate, rate);
+    _tick?.cancel();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      final far = _far;
+      if (gone() || far == null) return;
+      rate.add(far.$1, since.elapsed);
+      if (_slow) _sayGetting();
+    });
     return (
       bytes: (got, size) {
         if (gone()) return;
@@ -417,13 +431,23 @@ class _Original implements Original {
   Future<GotFile> _once(int? askOver) async {
     final rate = GetRate(), since = clock.stopwatch()..start(), name = nameOf(_f.path);
     var on = true;
+    (int, int)? far;
+    // As in [FileOpener._tracking]: one that stands still says so.
+    final tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      final (got, size) = far ?? (-1, 0);
+      if (!on || _stopped || got < 0) return;
+      rate.add(got, since.elapsed);
+      _note.value = gettingWords(name, got, size, rate.perSecond);
+    });
     try {
       return await (_get = _o.api.get(_o.device, _f.addr, askOver: askOver, onProgress: (got, size) {
         if (!on || _stopped) return;
+        far = (got, size);
         rate.add(got, since.elapsed);
         _note.value = gettingWords(name, got, size, rate.perSecond);
       })).done;
     } finally {
+      tick.cancel();
       on = false;
       _o.ended?.call();
     }

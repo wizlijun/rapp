@@ -569,6 +569,30 @@ void main() {
         expect(o.note.value, isNull, reason: 'it is over');
       }));
 
+  test('a get that stands still no longer says how fast, nor how long it takes', () => fakeAsync((a) {
+        const size = 12582912, perSecond = 1153433;
+        tap(file('a.png'));
+        a.elapse(const Duration(seconds: 1));
+        final g = api.gets.single;
+        g.onProgress!(3355443 - 2 * perSecond, size);
+        a.elapse(const Duration(seconds: 1));
+        g.onProgress!(3355443 - perSecond, size);
+        a.elapse(const Duration(seconds: 1));
+        g.onProgress!(3355443, size);
+        expect(o.note.value, '正在取 a.png 3.2 / 12 MB · 1.1 MB/s · 还要 8 秒（点这里取消）');
+        // Nothing more is told: the other device tells only when more came.
+        a.elapse(const Duration(seconds: 2));
+        expect(o.note.value, contains('/s · 还要'), reason: 'still some in the last 3 s');
+        a.elapse(const Duration(seconds: 1));
+        expect(o.note.value, '正在取 a.png 3.2 / 12 MB（点这里取消）');
+        g.onProgress!(3355443 + perSecond, size);
+        expect(o.note.value, contains('/s · 还要'));
+        g.got(const GotFile('/c/a.png'));
+        a.flushMicrotasks();
+        a.elapse(const Duration(seconds: 10));
+        expect((o.note.value, o.fetching, a.periodicTimerCount), (null, false, 0));
+      }));
+
   test('a get that ends within 1 s says nothing, even when it tells how far it is', () => fakeAsync((a) {
         tap(file('a.png'));
         a.flushMicrotasks();
@@ -1081,6 +1105,21 @@ void main() {
           api.gets.last.got(const GotFile('/c/a.png'));
           expect((await f, sizes.length), ('/c/a.png', 2));
         });
+
+        test('one that stands still no longer says how fast', () => fakeAsync((a) {
+              fetch();
+              a.flushMicrotasks();
+              final g = api.gets.last;
+              g.onProgress!(0, 10 * mb);
+              a.elapse(const Duration(seconds: 1));
+              g.onProgress!(mb, 10 * mb);
+              expect(original.note.value, 'a.png 1.0 / 10 MB · 1.0 MB/s · 还要 9 秒');
+              a.elapse(const Duration(seconds: 3));
+              expect(original.note.value, 'a.png 1.0 / 10 MB');
+              g.got(const GotFile('/c/a.png'));
+              a.flushMicrotasks();
+              expect((original.note.value, a.periodicTimerCount), (null, 0));
+            }));
 
         test('stop breaks it off; what goes wrong is said; one from before says so', () async {
           var f = fetch();
