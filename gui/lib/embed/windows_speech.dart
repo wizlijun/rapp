@@ -218,6 +218,11 @@ class WindowsSpeechChannel extends MethodChannel
         if (c != null && !c.isCompleted) {
           c.complete(raw['ok'] == true);
         }
+      case 'mic_mode_reply':
+        final c = _pending.remove(id);
+        if (c != null && !c.isCompleted) {
+          c.complete(raw['result'] is String ? raw['result'] as String : 'unavailable');
+        }
       case 'start_reply':
         final c = _pending.remove(id);
         final res = raw['result'] is String ? raw['result'] as String : 'unavailable';
@@ -342,6 +347,9 @@ class WindowsSpeechChannel extends MethodChannel
       case 'delete':
         await _request({'cmd': 'delete'}, replyWait);
         return null;
+      case 'mic_mode':
+        final r = await _request({'cmd': 'mic_mode'}, replyWait);
+        return r as T?;
       case 'start':
         return await _start(arguments) as T;
       case 'stop':

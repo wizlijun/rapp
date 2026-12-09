@@ -3,6 +3,7 @@
 
 use super::grants::{Grant, How};
 use super::local::{alive, here, in_time, list, now_ms, open, saved, size_of};
+use super::there::open_there;
 use super::{name, store, BROKEN, IDLE};
 use crate::activity::Activity;
 use crate::peer::log_request;
@@ -25,7 +26,7 @@ const LIST_WAIT: Duration = Duration::from_secs(25);
 
 /// How long this device takes to find a reply for another: that one gives up after 20 s, and then closes the direct
 /// connection it holds with everything on it.
-const ANSWER_WAIT: Duration = Duration::from_secs(15);
+pub(super) const ANSWER_WAIT: Duration = Duration::from_secs(15);
 
 /// How long the other device has to take a reply; it gives up on one after 20 s itself.
 const TAKE_WAIT: Duration = Duration::from_secs(20);
@@ -33,11 +34,26 @@ const TAKE_WAIT: Duration = Duration::from_secs(20);
 /// The same after the bytes of a file: what is still on its way (1 MiB in a channel) can take minutes through a slow relay.
 const TAKE_FILE_WAIT: Duration = Duration::from_secs(300);
 
-/// `res_list`, `res_get` or `res_put` from another device, behind the gate of the terminal requests. The access record
+/// `res_list`, `res_get`, `res_put` or `res_open` from another device, behind the gate of the terminal requests. The access record
 /// has the op and the result only: never a session, path or name; of a list only a refusal.
 pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyhow::Result<()> {
-    let term = match op {
-        Op::ResList { term } => term,
+    let r = match op {
+        Op::ResList { term } => {
+            let r = match crate::term::allowed(state) {
+                Err(e) => err(&e),
+                Ok(_) => in_time(ANSWER_WAIT, async { Ok(list(state, &term).await) }).await.unwrap_or_else(|r| r),
+            };
+            // Asked again and again while a terminal is in view, so a success writes nothing.
+            if r["ok"] != true {
+                log_request(state, peer, json!({"op": "res_list"}), &r);
+            }
+            r
+        }
+        Op::ResOpen { term, path } => {
+            let r = open_there(state, &term, &path, ("out", peer.id.clone())).await;
+            log_request(state, peer, json!({"op": "res_open"}), &r);
+            r
+        }
         Op::ResGet { term, path, offset, ui } => {
             give(state, s, peer, (&term, &path), offset, ui).await;
             return Ok(());
@@ -49,14 +65,6 @@ pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> an
         }
         _ => return write_json(&mut s, &err("unknown op")).await,
     };
-    let r = match crate::term::allowed(state) {
-        Err(e) => err(&e),
-        Ok(_) => in_time(ANSWER_WAIT, async { Ok(list(state, &term).await) }).await.unwrap_or_else(|r| r),
-    };
-    // Asked again and again while a terminal is in view, so a success writes nothing.
-    if r["ok"] != true {
-        log_request(state, peer, json!({"op": "res_list"}), &r);
-    }
     write_json(&mut s, &r).await?;
     s.shutdown().await?;
     taken(&mut s, TAKE_WAIT).await;

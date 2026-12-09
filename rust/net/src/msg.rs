@@ -110,6 +110,9 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         ui: bool,
     },
+    /// Open `path`, which `term` has handed over, on the device asked, in its default app, for a person who wants to see
+    /// it there: the reply names that `app`. A device that can says `opens` in its `res_list`.
+    ResOpen { term: String, path: String },
     /// A file for `term`: `size` bytes follow the reply, from `offset` on. `mtime` (ms) is the source file's
     /// modification time, so a resumed upload never continues a different file of the same name and size.
     /// `again`: not the first one of this file, and none before succeeded for the sender. When one was taken, the reply has
@@ -332,6 +335,9 @@ mod tests {
         let list = json!({"op":"res_list","term":"t"});
         assert_eq!(serde_json::from_value::<Op>(list.clone()).unwrap(), Op::ResList { term: "t".into() });
         assert_eq!(serde_json::to_value(Op::ResList { term: "t".into() }).unwrap(), list);
+        let open = json!({"op":"res_open","term":"t","path":"/p"});
+        assert_eq!(serde_json::from_value::<Op>(open.clone()).unwrap(), Op::ResOpen { term: "t".into(), path: "/p".into() });
+        assert_eq!(serde_json::to_value(Op::ResOpen { term: "t".into(), path: "/p".into() }).unwrap(), open);
         let put = json!({"op":"res_put","term":"t","name":"a.png","size":9});
         let bare = Op::ResPut { term: "t".into(), name: "a.png".into(), size: 9, offset: 0, mtime: 0, again: false };
         assert_eq!(serde_json::from_value::<Op>(put.clone()).unwrap(), bare);

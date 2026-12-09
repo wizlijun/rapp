@@ -73,6 +73,10 @@ class TermFiles extends ChangeNotifier {
   /// The files with every way they are written on the screen, or were before it scrolled off: the history has links too.
   List<TermFile> get files => _files;
 
+  /// The device can open a file itself, as its last answer said; null: none came yet.
+  bool? get opens => _opens;
+  bool? _opens;
+
   bool _active = false;
 
   /// The terminal can be seen: only then it is asked, and once each time it comes into view. The waits after failures
@@ -266,6 +270,7 @@ class TermFiles extends ChangeNotifier {
     try {
       got = await Future.sync(_ask);
       _old = got == null;
+      if (got != null) _opens = got.opens;
       if (got?.looked == false) throw const _NotLooked();
       _answered = began;
       _failed = null;

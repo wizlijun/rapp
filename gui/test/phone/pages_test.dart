@@ -121,14 +121,17 @@ void main() {
 
   for (final th in RappTheme.values) {
     group(th.name, () {
-      testWidgets('sheet has three rows', (tester) async {
+      testWidgets('sheet has four rows', (tester) async {
         size(tester);
         await boot(tester);
         await tester.pumpWidget(app(th, Builder(builder: (c) => TextButton(onPressed: () => showPhoneSheet(c, nav), child: const Text('go')))));
         await tester.tap(find.text('go'));
         await tester.pumpAndSettle();
-        for (final w in ['助理', '设备', '设置']) {
+        var above = 0.0;
+        for (final w in ['助理', '资源', '设备', '设置']) {
           expect(find.text(w), findsOneWidget);
+          expect(tester.getTopLeft(find.text(w)).dy, greaterThan(above));
+          above = tester.getTopLeft(find.text(w)).dy;
           expect(tester.getSize(find.ancestor(of: find.text(w), matching: find.byType(InkWell)).first).height, greaterThanOrEqualTo(56));
         }
         for (final w in ['项目', '已处理']) {
@@ -137,6 +140,11 @@ void main() {
         await tester.tap(find.text('设置'));
         await tester.pumpAndSettle();
         expect(nav.now, PhoneView.settings);
+        await tester.tap(find.text('go'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('资源'));
+        await tester.pumpAndSettle();
+        expect(nav.now, PhoneView.files);
       });
 
       testWidgets('devices_page_puts_no_lock_on_the_desktop_card', (tester) async {
@@ -410,6 +418,25 @@ void main() {
         await tester.tap(find.text('添加设备'));
         await tester.pump();
         expect(find.byType(AddDeviceForm), findsOneWidget);
+      });
+
+      testWidgets('settings: 超过多大先问', (tester) async {
+        size(tester);
+        await boot(tester);
+        await tester.pumpWidget(app(th, SettingsPage(state: s, nav: nav)));
+        await tester.pump();
+        final box = find.byKey(const Key('ask-over'));
+        await tester.scrollUntilVisible(box, 200, scrollable: find.byType(Scrollable).first);
+        await tester.ensureVisible(box);
+        await tester.pump();
+        expect(find.text('超过多大先问'), findsOneWidget);
+        expect(tester.getSize(box).height, greaterThanOrEqualTo(56));
+        await tester.tap(box);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('100 MB'));
+        await tester.pumpAndSettle();
+        expect(s.prefs.askOverMb, 100);
+        expect(tester.getSize(find.byKey(const Key('from-clear'))).height, greaterThanOrEqualTo(56));
       });
 
       testWidgets('settings switches theme', (tester) async {

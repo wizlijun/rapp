@@ -21,6 +21,9 @@ const composerZoomScales = [1.0, 1.15, 1.3, 1.5, 1.75];
 /// The top zoom step; 0 is the default and the smallest.
 final composerZoomMax = composerZoomScales.length - 1;
 
+/// What [UiPrefs.askOverMb] can be.
+const askOverSizes = [1, 5, 20, 100];
+
 /// GUI preferences, stored in `<dir>/gui.json` (`devices/<id>/` in the data root).
 class UiPrefs {
   UiPrefs({
@@ -29,6 +32,7 @@ class UiPrefs {
     this.autoSaveTraffic = true,
     this.inputHistory = true,
     this.needsLog = true,
+    this.askOverMb = 5,
     this.keyBarMore = false,
     this.quickHiddenTerm = false,
     this.quickHiddenApp = true,
@@ -76,6 +80,10 @@ class UiPrefs {
 
   /// 记下提醒和我的处理 (`needs_log`, needs-ignore spec §6): the 提醒日志 is kept. Missing or bad means on.
   bool needsLog;
+
+  /// 超过多大先问 (`ask_over_mb`): a tapped file of which more than this must come is asked about first. One of
+  /// [askOverSizes]; missing or anything else means 5.
+  int askOverMb;
 
   /// 按键区 (iOS): the second row is open (`key_bar_more`). Missing or bad means closed.
   bool keyBarMore;
@@ -227,6 +235,7 @@ class UiPrefs {
       final qh = j['quick_auto_hide'];
       final nl = j['needs_log'];
       final fd = j['folded_devices'];
+      final ao = j['ask_over_mb'];
       return UiPrefs(
         theme: RappTheme.values.firstWhere(
           (t) => t.name == name,
@@ -236,6 +245,7 @@ class UiPrefs {
         autoSaveTraffic: save is bool ? save : true,
         inputHistory: ih is bool ? ih : true,
         needsLog: nl is bool ? nl : true,
+        askOverMb: ao is int && askOverSizes.contains(ao) ? ao : 5,
         keyBarMore: j['key_bar_more'] == true,
         quickHiddenTerm: qt is bool ? qt : j['key_bar_slim'] == true,
         quickHiddenApp: qa is bool ? qa : true,
@@ -297,6 +307,7 @@ class UiPrefs {
         'auto_save_traffic': autoSaveTraffic,
         'input_history': inputHistory,
         'needs_log': needsLog,
+        'ask_over_mb': askOverMb,
         'key_bar_more': keyBarMore,
         'quick_hidden_term': quickHiddenTerm,
         'quick_hidden_app': quickHiddenApp,

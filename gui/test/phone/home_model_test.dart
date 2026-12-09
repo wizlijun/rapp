@@ -37,6 +37,23 @@ HomeModel build({
     );
 
 void main() {
+  test('the files a terminal handed over are on its waiting, error and done items', () {
+    TermRow filed(String id, String state, int files) => TermRow(id, id, 'zsh', null, 1, 0, 100, false, true,
+        ps: TermPs(state, since: 1, seq: 1), fg: 'codex', files: files);
+    final m = build(
+      needs: [blocked('A', 'w', 1)],
+      lists: {
+        'A': TermList('A', terms: [filed('w', 'blocked', 2), filed('e', 'error', 3), filed('d', 'done', 4), filed('n', 'done', 0)]),
+      },
+    );
+    int? files(HomeKind k, String term) => m.items.where((i) => i.kind == k && i.termAt?.term == term).single.files;
+    expect(files(HomeKind.waiting, 'w'), 2);
+    expect(files(HomeKind.error, 'e'), 3);
+    expect(files(HomeKind.done, 'd'), 4);
+    expect(files(HomeKind.done, 'n'), 0);
+    expect(m.items.firstWhere((i) => i.kind == HomeKind.waiting).termAt, (device: 'A', term: 'w'));
+  });
+
   test('order follows H5', () {
     final m = build(
       needs: [

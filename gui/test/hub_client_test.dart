@@ -68,24 +68,25 @@ void main() {
           'term': 'term:pty:a',
           'items': [
             {'addr': 'rapp://1', 'path': '/w/a.md', 'how': 'screen', 'size': 5, 'exists': true, 'seen': ['a.md', './a.md']},
-            {'addr': 'rapp://2', 'path': '/w/b.md', 'how': 'said', 'size': null, 'exists': false},
+            {'addr': 'rapp://2', 'path': '/w/b.md', 'how': 'said', 'at': 1700000000000, 'size': null, 'exists': false},
             {'path': '/w/no-address.md'},
             7,
           ],
           'looked': true,
         });
         final l = (await f)!;
-        expect(l.looked, isTrue);
+        expect((l.looked, l.opens), (true, false));
         expect(l.items, const [
-          TermFile(addr: 'rapp://1', path: '/w/a.md', size: 5, seen: ['a.md', './a.md']),
-          TermFile(addr: 'rapp://2', path: '/w/b.md'),
+          TermFile(addr: 'rapp://1', path: '/w/a.md', size: 5, seen: ['a.md', './a.md'], how: 'screen'),
+          TermFile(addr: 'rapp://2', path: '/w/b.md', how: 'said', at: 1700000000000),
         ]);
       });
 
       test('the screen was not looked at; a device that does not say is an older one', () async {
         var f = files.list('111', 't');
-        answer({'event': 'res_ls', 'id': '111', 'term': 't', 'items': [], 'looked': false});
-        expect((await f)!.looked, isFalse);
+        answer({'event': 'res_ls', 'id': '111', 'term': 't', 'items': [], 'looked': false, 'opens': true});
+        final l = (await f)!;
+        expect((l.looked, l.opens), (false, true));
         f = files.list('111', 't');
         answer({'event': 'res_ls', 'id': '111', 'term': 't', 'items': []});
         expect(await f, isNull);
@@ -113,10 +114,20 @@ void main() {
       });
 
       test('a big one is told with its size', () async {
-        final g = files.get('111', 'rapp://1', askOver: 5);
-        expect(t.sent.last, {'cmd': 'res_get', 'id': '111', 'addr': 'rapp://1', 'ask_over': 5, 'req': anything});
+        final g = files.get('111', 'rapp://1', askOver: 5, refs: true);
+        expect(t.sent.last, {'cmd': 'res_get', 'id': '111', 'addr': 'rapp://1', 'ask_over': 5, 'refs': true, 'req': anything});
         answer({'event': 'res_get', 'id': '111', 'big': true, 'size': 6});
         await expectLater(g.done, throwsA(isA<FileTooBig>().having((e) => e.size, 'size', 6)));
+      });
+
+      test('has one opened on its device, and says why not', () async {
+        var f = files.openThere('111', 'rapp://1');
+        expect(t.sent.last, {'cmd': 'res_open', 'id': '111', 'addr': 'rapp://1', 'req': anything});
+        answer({'event': 'res_open', 'id': '111', 'app': 'com.x', 'name': 'X'});
+        expect(await f, (app: 'com.x', name: 'X'));
+        f = files.openThere('111', 'rapp://1');
+        answer({'event': 'error', 'error': 'no app'});
+        await expectLater(f, throwsA(isA<FileError>().having((e) => e.why, 'why', 'no app')));
       });
 
       test('stop names the address', () async {

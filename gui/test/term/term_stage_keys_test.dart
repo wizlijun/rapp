@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
@@ -11,6 +12,7 @@ import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/layout/layout_model.dart';
 import 'package:rapp/paths.dart';
+import 'package:rapp/term/files_api.dart';
 import 'package:rapp/term/term_layout.dart';
 import 'package:rapp/term/term_model.dart';
 import 'package:rapp/term/term_painter.dart';
@@ -24,6 +26,9 @@ import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/stage.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/ui/top_bar.dart';
+import 'package:rapp/view/beside.dart';
+import 'package:rapp/view/show_copy.dart';
+import 'package:rapp/view/viewer_page.dart';
 
 import '../fakes.dart';
 import '../ui/helpers.dart';
@@ -69,6 +74,20 @@ TermPane tp(int n, String command, {bool active = false, bool dead = false}) => 
       dead: dead,
       active: active,
     );
+
+/// There is a card, whose copy is at [path].
+class _Beside implements Beside {
+  _Beside(this.path);
+  final String path;
+  @override
+  Future<({TermFile? card, TermFile? toc})> look() async => (card: TermFile(addr: path, path: path), toc: null);
+  @override
+  Future<String> fetch(TermFile f) async => path;
+  @override
+  String? whyNotAsk() => null;
+  @override
+  Future<void> askForCard() async {}
+}
 
 final _macLinux = TargetPlatformVariant.only(TargetPlatform.macOS)..values.add(TargetPlatform.linux);
 
@@ -179,6 +198,62 @@ void main() {
       ]);
       expect(fired, isEmpty);
     }, variant: _macLinux);
+
+    testWidgets('while a file is looked at no key reaches the terminal below, whatever it asks for', (t) async {
+      final file = File('${tmp.path}/a.md')..writeAsStringSync('# One\n\n## Two');
+      final beside = _Beside((File('${tmp.path}/a.md.card.md')..writeAsStringSync('the card')).path);
+      model.apply(scr(['\$ ']));
+      await show(t);
+      await focusStage(t);
+      final stage = Focus.of(t.element(find.byKey(const Key('term-grid'))));
+      unawaited(openViewer(t.element(find.byType(TermStage)), ViewFile(path: file.path, source: '/w/a.md', device: '111', beside: beside)));
+      Future<void> type() async {
+        for (final k in [LogicalKeyboardKey.keyX, LogicalKeyboardKey.enter, LogicalKeyboardKey.escape, LogicalKeyboardKey.arrowUp]) {
+          await chord(t, [], k);
+        }
+        await chord(t, [LogicalKeyboardKey.controlLeft], LogicalKeyboardKey.keyC);
+      }
+
+      await t.pump();
+      await type();
+      for (var i = 0; i < 500 && (i < 8 || find.text('卡片').evaluate().isEmpty); i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      await type();
+      // As it does when it connects again.
+      stage.requestFocus();
+      await t.pump();
+      expect(stage.hasFocus, isFalse);
+      await type();
+      await t.tap(find.text('大纲'));
+      await t.pumpAndSettle();
+      stage.requestFocus();
+      await t.pump();
+      await type();
+      expect([...sent(), ...fired.keys], isEmpty);
+      expect(find.byKey(const Key('viewer-outline-list')), findsOneWidget);
+      // Esc was for the sheet.
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('viewer-outline-list')), findsNothing);
+      await type();
+      await t.tap(find.text('卡片'));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('viewer-companion')), findsOneWidget);
+      stage.requestFocus();
+      await t.pump();
+      await type();
+      expect([...sent(), ...fired.keys], isEmpty);
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('viewer-companion')), findsNothing);
+      await type();
+      expect([...sent(), ...fired.keys], isEmpty);
+      // Back, and they are the terminal's again.
+      await t.tap(find.byKey(const Key('viewer-back')));
+      await t.pumpAndSettle();
+      await chord(t, [], LogicalKeyboardKey.keyX);
+      expect(sent(), ['type:x']);
+    }, variant: const TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android}));
 
     testWidgets('on Linux the window keys go to the terminal and the window does nothing (Review Focus 1)',
         (t) async {

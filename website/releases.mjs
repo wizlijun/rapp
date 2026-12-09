@@ -1,4 +1,6 @@
 export const REPOSITORY = 'wizlijun/rapp';
+// The public link of App Store Connect's external group "rApp Beta" (its tester limit is set there).
+export const TESTFLIGHT = 'https://testflight.apple.com/join/mfmv8HYv';
 const rules = {
   macos: { preferred: /^rapp-\d+\.\d+\.\d+(-macos-arm64)?\.pkg$/i, alternate: /^rapp-.*macos-arm64\.zip$/i },
   macosIntel: { preferred: /^rapp-\d+\.\d+\.\d+-macos-x86_64\.pkg$/i, alternate: /^rapp-.*macos-x86_64\.zip$/i },
@@ -31,8 +33,8 @@ export function detectOS(ua, platform = '', hints = {}) {
   const renderer = String(hints?.renderer ?? '');
   const touchPoints = Number(hints?.maxTouchPoints ?? 0);
 
-  if (/iPhone|iPad|iPod/i.test(text)) return null;
-  if (/Macintosh/i.test(text) && touchPoints > 1) return null;
+  if (/iPhone|iPad|iPod/i.test(text)) return 'ios';
+  if (/Macintosh/i.test(text) && touchPoints > 1) return 'ios';
 
   if (/Android/i.test(text)) {
     if (arch === 'x86' || (/\bx86(_64)?\b|i[3-6]86/i.test(text) && !/arm|aarch64/i.test(text))) return null;

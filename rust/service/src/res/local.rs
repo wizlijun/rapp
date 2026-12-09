@@ -4,6 +4,7 @@
 use super::check::{denied, lexical, may_read, nearest, Ask, Refuse};
 use super::grants::{Grant, How, MAX_GRANTS};
 use crate::state::State;
+use rapp_conn::res::refs::refs_of;
 use rapp_net::line::{err, ok};
 use rapp_net::log::Lvl;
 use serde_json::{json, Value};
@@ -221,16 +222,18 @@ async fn sizes(disk: Disk, turn: Arc<Mutex<()>>, paths: Vec<PathBuf>) -> HashMap
 
 /// What session `term` of this device has handed over and what files are on its screen, oldest first; `size` is null once
 /// the file is gone, and when the disk does not tell in time. `seen`: the ways it is written on the screen now; not there
-/// when it is not. `looked`: the screen was read and checked for this; else nothing is known of what is there.
+/// when it is not. `looked`: the screen was read and checked for this; else nothing is known of what is there. `opens`, only
+/// where it is so: the files can be opened on this device (`there`).
 pub async fn list(state: &Arc<State>, term: &str) -> Value {
     list_on(Disk { fit, size_of }, state, term).await
 }
 
 async fn list_on(disk: Disk, state: &Arc<State>, term: &str) -> Value {
-    let (_, device) = match here(state) {
+    let (data, device) = match here(state) {
         Ok(h) => h,
         Err(r) => return r,
     };
+    let roots = super::grants::Grants::roots_of(&data);
     if let Err(r) = alive(state, term).await {
         return r;
     }
@@ -250,9 +253,17 @@ async fn list_on(disk: Disk, state: &Arc<State>, term: &str) -> Value {
         if let Some(s) = on.filter(|s| !s.seen.is_empty()) {
             item["seen"] = json!(s.seen);
         }
+        // What `Grants::said` does not count.
+        if g.how == How::Said && super::grants::Grants::own(&roots, &g.path) {
+            item["own"] = json!(true);
+        }
         item
     };
-    ok(json!({"device": device, "term": term, "looked": looked, "items": grants.iter().map(item).collect::<Vec<Value>>()}))
+    let mut r = ok(json!({"device": device, "term": term, "looked": looked, "items": grants.iter().map(item).collect::<Vec<Value>>()}));
+    if crate::workers::opens_files(state) {
+        r["opens"] = json!(true);
+    }
+    r
 }
 
 /// A handed-over file, open for reading; size and time (ms) are those of the open file.
@@ -266,7 +277,7 @@ pub struct Open {
 
 /// The only way to the bytes of a file: `may_read`, then the path that gives, never the one asked for. `path` may be as
 /// in an address; `ui`: a person tapped it, which is kept on the list, and the first time also in the trace with `from`
-/// (its `dir` and `peer`). `Err` is the refusal as a reply.
+/// (its `dir` and `peer`); what a document refers to goes on the list each time. `Err` is the refusal as a reply.
 pub async fn open(state: &Arc<State>, term: &str, path: &str, ui: bool, from: (&'static str, Option<String>)) -> Result<Open, Value> {
     let (data, device) = here(state)?;
     alive(state, term).await?;
@@ -281,6 +292,12 @@ pub async fn open(state: &Arc<State>, term: &str, path: &str, ui: bool, from: (&
             // Here, not by whoever asked: that one may have given up by now, and the tap counts all the same.
             super::log::tapped(&state, &data, &device, (from.0, from.1.as_deref()), &term, &path);
             save(&state);
+        }
+        if ui {
+            // Every time: the document may refer to more than when it was handed over or opened before.
+            for (path, _) in refs_of(&path, &file).iter().filter_map(|r| fit(r, &home, &data).ok()) {
+                state.res.add(&term, Grant { path, how: How::Screen, by: term.clone(), at: now_ms(), seen: None, ok: false });
+            }
         }
         Ok(Open { file, path, size: m.len(), mtime: super::store::mtime_ms(&m) })
     };

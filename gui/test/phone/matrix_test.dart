@@ -318,7 +318,7 @@ void main() {
     Navigator.of(tester.element(find.byType(BottomSheet))).pop();
     await settle(tester);
 
-    for (final v in [PhoneView.devices, PhoneView.settings]) {
+    for (final v in [PhoneView.devices, PhoneView.files, PhoneView.settings]) {
       nav.open(v);
       await settle(tester);
       expect(tester.takeException(), isNull, reason: '$where ${v.name}');

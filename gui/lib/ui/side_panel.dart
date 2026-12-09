@@ -11,11 +11,13 @@ import '../embed/voice_hotkey.dart';
 import '../embed/voice_key_gate.dart';
 import '../embed/phrases.dart';
 import '../embed/strip_cmds.dart';
+import '../files/from_list.dart' show FromSizeRow;
 import '../pages/cmds_page.dart';
 import '../pages/layout_page.dart';
 import '../pages/licenses_page.dart' show openLicensesPage;
 import '../pages/phrases_page.dart';
 import '../store_build.dart';
+import 'ask_over_row.dart';
 import 'components_page.dart' show openComponentsDevicesPage;
 import 'controls.dart';
 import 'voice_engine_row.dart';
@@ -266,6 +268,8 @@ class _Footer extends StatelessWidget {
                 note: '存在数据目录的 inputs/ 里，会同步到你所有的设备'),
             toggle(const Key('needs-log'), '记下提醒和我的处理', state.prefs.needsLog, state.setNeedsLog,
                 note: '「需要你」里出现了什么、你怎么处理的，存在数据目录的 needs-log/ 里，只在这台设备上'),
+            AskOverRow(state: state, style: small),
+            FromSizeRow(state: state, style: small),
             // Only where there is a local input method to switch (not Windows/Android).
             if (state.imeIntent != null)
               toggle(const Key('ime-intent-switch'), '打开写作版时切到中文，回到画面时切回英文', state.prefs.imeIntent,

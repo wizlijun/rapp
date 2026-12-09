@@ -46,6 +46,8 @@ pub const TERM_CMD_LINE: usize = 8 << 20;
 /// answers 4 s sooner, whatever comes of it.
 const TERM_OPEN_WAIT: Duration = Duration::from_secs(100);
 const TERM_CMD_WAIT: Duration = Duration::from_secs(25);
+/// How long the reply to `res_open` may take: the device has 15 s for its check, and 25 s for the app to start.
+pub const RES_OPEN_WAIT: Duration = Duration::from_secs(45);
 /// At most this many LAN addresses are tried, from each list.
 const MAX_LAN: usize = 3;
 /// How long the relay's answer about a device (`connect`) serves the relayed requests that
@@ -779,6 +781,7 @@ pub fn reply_wait(op: &Op) -> Duration {
     match op {
         Op::TermCmd { cmd, .. } if cmd == "open" => TERM_OPEN_WAIT,
         Op::TermCmd { .. } => TERM_CMD_WAIT,
+        Op::ResOpen { .. } => RES_OPEN_WAIT,
         _ => REPLY_WAIT,
     }
 }
@@ -972,6 +975,13 @@ mod tests {
         assert_eq!(said(anyhow!("closed"), Some("eof")), "eof");
         assert_eq!(said(anyhow!("no reply"), None), "no reply");
         assert!(channel_failure(anyhow!("closed"), Some("offline".into())).is::<NotReached>());
+    }
+
+    #[test]
+    fn only_an_app_that_starts_may_take_longer() {
+        assert_eq!(reply_wait(&Op::ResOpen { term: "t".into(), path: "/p".into() }), RES_OPEN_WAIT);
+        assert_eq!(reply_wait(&Op::ResList { term: "t".into() }), REPLY_WAIT);
+        assert_eq!(reply_wait(&Op::Ping), REPLY_WAIT);
     }
 
     /// What the fake device does with a connection.

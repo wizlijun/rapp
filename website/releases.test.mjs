@@ -113,9 +113,9 @@ test('OS and CPU architecture detection picks Apple silicon vs Intel Mac, Androi
   // No architecture or GPU hints falls back to Apple silicon
   assert.equal(detectOS(macUA), 'macos');
   // iPadOS reporting desktop Mac UA with touch points, plus iPhone
-  assert.equal(detectOS(macUA, 'MacIntel', { maxTouchPoints: 5 }), null);
-  assert.equal(detectOS('iPhone'), null);
-  assert.equal(detectOS('iPad'), null);
+  assert.equal(detectOS(macUA, 'MacIntel', { maxTouchPoints: 5 }), 'ios');
+  assert.equal(detectOS('iPhone'), 'ios');
+  assert.equal(detectOS('iPad'), 'ios');
   // Android arm64 supported; x86 Android excluded
   assert.equal(detectOS('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36'), 'android');
   assert.equal(detectOS('Mozilla/5.0 (Linux; Android 14; x86_64) AppleWebKit/537.36'), null);

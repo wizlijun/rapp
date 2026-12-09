@@ -80,6 +80,7 @@ class HomeItem {
     this.points,
     this.pointsBy,
     this.pointsEid,
+    this.files = 0,
   });
 
   final HomeKind kind;
@@ -118,6 +119,15 @@ class HomeItem {
 
   /// The emit row the points came from.
   final String? pointsEid;
+
+  /// How many files the session handed over; 0 for none, and for what is no terminal.
+  final int files;
+
+  /// The device and the session of a terminal's card; null for the other things.
+  ({String device, String term})? get termAt {
+    final p = id.split('\n');
+    return p.length == 3 && p[0] == 'term' ? (device: p[1], term: p[2]) : null;
+  }
 
   /// What 「知道了」 stores.
   String get gotItKey => seq == null ? id : '$id\n$seq';
@@ -331,6 +341,7 @@ HomeModel buildHome({
             points: pts?.$1,
             pointsBy: pts?.$2,
             pointsEid: pts?.$3,
+            files: local?.files ?? 0,
           ),
           0,
         );
@@ -431,6 +442,7 @@ HomeModel buildHome({
     required String? key,
     int? progress,
     TermBy? by,
+    int files = 0,
   }) {
     final device = deviceName(dev);
     if (state == 'working') {
@@ -461,6 +473,7 @@ HomeModel buildHome({
         sessionKey: key,
         button: isErr ? HomeButton.goLook : HomeButton.gotIt,
         seq: seq,
+        files: files,
       ),
       isErr ? 1 : 2,
     );
@@ -487,6 +500,7 @@ HomeModel buildHome({
         key: sessionKeyOf(e.key, r.id),
         progress: ps.progress,
         by: termByOf(e.key, r.id),
+        files: r.files,
       );
     }
   }

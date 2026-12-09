@@ -1,7 +1,8 @@
 //! Persistent Windows speech worker (`rapp-speech.exe`):
 //! - Uses X-ASR offline ASR (`rapp-speech-xasr` + dynamically loaded `onnxruntime.dll`) once downloaded & loaded.
 //! - Falls back to Windows system speech recognition (SAPI 5) until the model is ready (or if `onnxruntime.dll` is absent).
-//! - Exposes the exact `engine` / `status` / `download` / `delete` / `start` / `stop` / `cancel` semantics of macOS `SpeechEngineAuto`.
+//! - Supports Windows Communications APO voice isolation (`mic_mode`: `standard` / `isolation`) and HTTP Range resume.
+//! - Exposes the exact `engine` / `status` / `download` / `delete` / `mic_mode` / `start` / `stop` / `cancel` semantics of macOS `SpeechPlugin`.
 //! - Never auto-downloads on press; only explicit `download` starts downloading from `rapphub.com`.
 
 mod audio;
@@ -10,9 +11,9 @@ mod plan;
 mod sapi;
 
 use anyhow::Result;
-use audio::{run_wasapi_capture, CaptureStart};
+use audio::{microphone_privacy_denied, run_wasapi_capture, CaptureStart};
 use download::{clean_legacy, clean_stale, download_and_unpack, has_disk_room};
-use plan::{BackgroundWork, XasrPackInfo, XasrPaths, XasrPlan, XasrStatus};
+use plan::{BackgroundWork, MicMode, PartState, XasrPackInfo, XasrPaths, XasrPlan, XasrStatus};
 use rapp_speech_xasr::{Model, Stream};
 use sapi::run_sapi_recording;
 use serde_json::{json, Value};
@@ -44,6 +45,7 @@ struct ModelState {
     failure: Option<String>,
     disk_short: bool,
     attempt: u32,
+    mic_mode: MicMode,
 }
 
 impl ModelState {
@@ -60,6 +62,7 @@ impl ModelState {
             failure: None,
             disk_short: false,
             attempt: 0,
+            mic_mode: MicMode::Standard,
         }
     }
 
@@ -82,6 +85,7 @@ impl ModelState {
             self.failure.as_deref(),
             self.disk_short,
             Some(self.pack.size),
+            self.mic_mode,
         )
     }
 
@@ -137,32 +141,48 @@ pub fn run() -> Result<()> {
         match cmd {
             "engine" => {
                 let local_dir = msg["local_dir"].as_str().map(PathBuf::from);
-                let (name, dart_wait_ms, should_load) = {
+                let (name, dart_wait_ms, startup_work) = {
                     let mut st = state.lock().unwrap();
                     if let Some(dir) = local_dir {
                         if st.paths.is_none() {
                             let paths = XasrPaths::from_local_dir(&dir);
+                            st.mic_mode = paths.load_mic_mode();
                             if !st.downloading {
-                                clean_stale(&paths);
+                                clean_stale(&paths, st.pack.size);
                             }
                             clean_legacy(&paths);
                             st.paths = Some(paths);
                         }
                     }
-                    let should_load = XasrPlan::should_load(
+                    let work = if XasrPlan::should_load(
                         st.supported,
                         st.model.is_some(),
                         st.busy(),
                         st.files_present(),
-                    );
+                    ) {
+                        Some(BackgroundWork::Load)
+                    } else if st.supported && !st.model.is_some() && !st.busy() && !st.files_present() {
+                        match st.paths.as_ref().map(|p| p.part_state(st.pack.size)) {
+                            // Download finished before exit but hadn't unpacked yet: resume unpacking now.
+                            Some(PartState::Complete) => Some(BackgroundWork::Download),
+                            // Download interrupted mid-way: tell the UI so 「重试」 resumes via HTTP Range.
+                            Some(PartState::Partial(_)) => {
+                                st.failure = Some("stopped".to_string());
+                                None
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
                     let wait_ms = if st.supported { 5100 } else { 1500 };
                     let name = if st.model.is_some() { "xasr" } else { "system" };
-                    (name, wait_ms, should_load)
+                    (name, wait_ms, work)
                 };
-                if should_load {
-                    start_load(state.clone());
-                } else {
-                    state.lock().unwrap().emit_status();
+                match startup_work {
+                    Some(BackgroundWork::Load) => start_load(state.clone()),
+                    Some(BackgroundWork::Download) => start_download(state.clone()),
+                    None => state.lock().unwrap().emit_status(),
                 }
                 emit(json!({
                     "event": "engine",
@@ -180,6 +200,33 @@ pub fn run() -> Result<()> {
                     "id": req_id,
                     "status": status_json,
                 }));
+            }
+            "mic_mode" => {
+                if microphone_privacy_denied() {
+                    emit(json!({
+                        "event": "mic_mode_reply",
+                        "id": req_id,
+                        "result": "denied",
+                    }));
+                } else {
+                    let mut st = state.lock().unwrap();
+                    st.mic_mode = st.mic_mode.toggle();
+                    if let Some(ref p) = st.paths {
+                        p.save_mic_mode(st.mic_mode);
+                    }
+                    let mode_str = st.mic_mode.as_str();
+                    st.emit_status();
+                    drop(st);
+                    emit(json!({
+                        "event": "log",
+                        "line": format!("voice xasr: mic_mode switched to {mode_str}")
+                    }));
+                    emit(json!({
+                        "event": "mic_mode_reply",
+                        "id": req_id,
+                        "result": "ok",
+                    }));
+                }
             }
             "download" => {
                 trigger_download_or_load(state.clone());
@@ -209,7 +256,7 @@ pub fn run() -> Result<()> {
                 }
                 let gen = gen_counter.fetch_add(1, Ordering::SeqCst) + 1;
 
-                let (model_arc, should_load) = {
+                let (model_arc, should_load, voice_isolation) = {
                     let st = state.lock().unwrap();
                     let load = XasrPlan::should_load(
                         st.supported,
@@ -217,7 +264,7 @@ pub fn run() -> Result<()> {
                         st.busy(),
                         st.files_present(),
                     );
-                    (st.model.clone(), load)
+                    (st.model.clone(), load, st.mic_mode == MicMode::Isolation)
                 };
 
                 if should_load {
@@ -242,6 +289,7 @@ pub fn run() -> Result<()> {
                             gen,
                             gen_counter.clone(),
                             model,
+                            voice_isolation,
                             ActiveRun {
                                 stop_flag,
                                 cancel_flag,
@@ -305,7 +353,8 @@ fn delete_model(state: &Arc<Mutex<ModelState>>) -> bool {
 
     let mut ok = true;
     if let Some(ref p) = paths {
-        clean_stale(p);
+        let _ = std::fs::remove_file(&p.part);
+        let _ = std::fs::remove_dir_all(&p.tmp);
         if p.model.exists() {
             // Retry briefly in case a cancelling thread is still releasing its last Arc<Model>.
             ok = false;
@@ -418,8 +467,13 @@ fn start_download(state: Arc<Mutex<ModelState>>) {
         let Some(paths) = st.paths.clone() else {
             return;
         };
+        let initial = match paths.part_state(st.pack.size) {
+            PartState::Partial(n) => n,
+            PartState::Complete => st.pack.size,
+            PartState::Empty => 0,
+        };
         st.downloading = true;
-        st.received = Some(0);
+        st.received = Some(initial);
         st.unpacking = false;
         st.failure = None;
         st.disk_short = false;
@@ -489,6 +543,7 @@ fn spawn_xasr_recording(
     gen: u64,
     gen_counter: Arc<AtomicU64>,
     model: Arc<Model>,
+    voice_isolation: bool,
     run: ActiveRun,
 ) {
     let ActiveRun {
@@ -587,6 +642,7 @@ fn spawn_xasr_recording(
         let mut started_ok = false;
 
         run_wasapi_capture(
+            voice_isolation,
             stop_flag,
             |status| {
                 let current = ready_gen_counter.load(Ordering::SeqCst) == gen;

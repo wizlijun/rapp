@@ -26,11 +26,12 @@ pub struct WorkerIo {
     pub stderr: Box<dyn Write + Send>,
 }
 
-/// `main.swift:7-15`, with Swift's default port.
+/// `main.swift:7-17`, with Swift's default port.
 pub const USAGE_TEXT: &str = "usage: rapp-host --token <secret> [--port 47800]
        rapp-host serve --app <bundle-id> (--token <secret> | --token-env <VAR>) [--port 47800] [--bind <address>] [--json]
        rapp-host list-apps [--json]
        rapp-host list-installed [--json]
+       rapp-host open-file <path> [--json]
        rapp-host check [--prompt] [--json]
        rapp-host lock [--json]
        rapp-host stay-awake [--json]
@@ -253,6 +254,13 @@ pub fn run(
             // does not offer it here.
             let (out, rx) = Output::new(json, stdout, stderr);
             out.result(if json { r#"{"ok":false,"error":"not supported"}"# } else { "list-installed: not supported" });
+            out.finish(exit_code::RUNTIME, "not supported");
+            rx.recv().unwrap_or(exit_code::RUNTIME)
+        }
+        HostCommand::OpenFile { json, .. } => {
+            // Swift asks the Mac for the default app; the service does not offer this here.
+            let (out, rx) = Output::new(json, stdout, stderr);
+            out.result(if json { r#"{"ok":false,"error":"not supported"}"# } else { "open-file: not supported" });
             out.finish(exit_code::RUNTIME, "not supported");
             rx.recv().unwrap_or(exit_code::RUNTIME)
         }

@@ -166,7 +166,7 @@ class FakeService {
         case 'res_ls' || 'res_get' when holdFiles:
           s.done.then((_) {}, onError: (_) {});
           filesHeld.add(s);
-        case 'res_ls' || 'res_get' when replies[m['cmd']] != null:
+        case 'res_ls' || 'res_get' || 'res_open' when replies[m['cmd']] != null:
           s.write('${jsonEncode(replies[m['cmd']])}\n');
         case 'set_component':
           s.write('${jsonEncode(replies['set_component'] ?? {'ok': true, 'component': {'id': m['id'], 'on': m['on']}})}\n');
@@ -1125,6 +1125,23 @@ void main() {
         expect(svc.received, [
           {'cmd': 'res_ls', 'device': '111', 'term': 'term:pty:a'},
         ]);
+        expect(l.opens, isFalse);
+        svc.replies['res_ls']!['opens'] = true;
+        expect((await files.list('111', 'term:pty:a'))!.opens, isTrue);
+      });
+
+      test('has one opened on its device, and says why not', () async {
+        svc.replies['res_open'] = {'ok': true, 'app': 'com.x', 'name': 'X'};
+        expect(await files.openThere('111', 'rapp://1'), (app: 'com.x', name: 'X'));
+        expect(svc.received, [
+          {'cmd': 'res_open', 'addr': 'rapp://1'},
+        ]);
+        for (final (e, why) in [('runnable', 'runnable'), ('unknown op', 'unknown op'), ('unknown cmd', 'old service')]) {
+          svc.replies['res_open'] = {'ok': false, 'error': e};
+          await expectLater(files.openThere('111', 'rapp://1'), throwsA(isA<FileError>().having((e) => e.why, 'why', why)));
+        }
+        svc.replies['res_open'] = {'ok': true};
+        await expectLater(files.openThere('111', 'rapp://1'), throwsA(isA<FileError>()));
       });
 
       test('an older device has no list, any other error is thrown', () async {
@@ -1153,9 +1170,9 @@ void main() {
       test('a big one is told with its size', () async {
         svc.replies['res_get'] = {'ok': false, 'error': 'big', 'size': 6};
         await expectLater(
-            files.get('111', 'rapp://1', askOver: 5).done, throwsA(isA<FileTooBig>().having((e) => e.size, 'size', 6)));
+            files.get('111', 'rapp://1', askOver: 5, refs: true).done, throwsA(isA<FileTooBig>().having((e) => e.size, 'size', 6)));
         expect(svc.received, [
-          {'cmd': 'res_get', 'addr': 'rapp://1', 'ui': true, 'ask_over': 5},
+          {'cmd': 'res_get', 'addr': 'rapp://1', 'ui': true, 'ask_over': 5, 'refs': true},
         ]);
       });
 

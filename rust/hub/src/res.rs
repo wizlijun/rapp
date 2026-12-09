@@ -1,7 +1,8 @@
 //! Files that terminal sessions of other devices hand over (session-resources spec), for an app with no service (iOS,
-//! Android): `{"cmd":"res_ls","id","term"}` lists those of a session, `{"cmd":"res_get","id","addr","ask_over"?}` gets one,
-//! and `{"cmd":"res_stop","addr"}` breaks that off. `{"cmd":"res_put","id","term","file","tag","again"?}` sends one into a
-//! session, with `{"event":"res_put_progress","tag","sent","size"}` at most 4 times a second, and
+//! Android): `{"cmd":"res_ls","id","term"}` lists those of a session,
+//! `{"cmd":"res_get","id","addr","ask_over"?,"refs"?}` gets one, and `{"cmd":"res_stop","addr"}` breaks that off.
+//! `{"cmd":"res_open","id","addr"}` opens one on its device. `{"cmd":"res_put","id","term","file","tag","again"?}`
+//! sends one into a session, with `{"event":"res_put_progress","tag","sent","size"}` at most 4 times a second, and
 //! `{"cmd":"res_stop","tag"}` breaks that off. Where a file goes, how it gets there and the trace are the service's
 //! (`rapp_conn::res`), and so are the words of the errors.
 
@@ -9,7 +10,7 @@ use crate::hosts::Host;
 use crate::link::Refused;
 use crate::Hub;
 use anyhow::{bail, Context, Result};
-use rapp_conn::res::fetch::{fetch, made_anew, unasked, Giver, Want, BIG};
+use rapp_conn::res::fetch::{fetch, fetch_refs, made_anew, opened_anew, unasked, Giver, Want, BIG};
 use rapp_conn::res::send::{self, Source, Taker};
 use rapp_conn::res::{log, store, BROKEN};
 use rapp_conn::Pipe;
@@ -154,6 +155,9 @@ pub(crate) async fn list(hub: &Hub, v: &Value) -> Result<Value> {
             if let Some(looked) = reply.get("looked") {
                 ev["looked"] = looked.clone();
             }
+            if let Some(opens) = reply.get("opens") {
+                ev["opens"] = opens.clone();
+            }
             Ok(ev)
         }
         Some("unknown op") => Ok(json!({"event":"res_ls","id":id,"term":term,"unsupported":true})),
@@ -161,27 +165,60 @@ pub(crate) async fn list(hub: &Hub, v: &Value) -> Result<Value> {
     }
 }
 
+/// The session and the path of the `addr` in `v`, which is one of device `id`.
+fn place(v: &Value, id: &str) -> Result<(String, String)> {
+    let addr = v["addr"].as_str().and_then(rapp_net::res_addr::parse).filter(|(d, ..)| d == id && rapp_net::crypto::is_valid_id(d));
+    addr.map(|(_, term, path)| (term, path)).context("bad address")
+}
+
+/// The file of `addr`, opened on its device for a person here: `{"event":"res_open","id","app","name"}` with the app there.
+/// None of it comes here, and the trace is that device's.
+pub(crate) async fn open(hub: &Hub, v: &Value) -> Result<Value> {
+    let id = v["id"].as_str().context("missing id")?;
+    let (term, path) = place(v, id)?;
+    let reply = match hub.request(&hub.host(id)?, &Op::ResOpen { term, path }).await {
+        Ok((_, r, _)) => opened_anew(&r),
+        Err(e) => err(&why(&e)),
+    };
+    match reply["error"].as_str() {
+        None => Ok(json!({"event":"res_open","id":id,"app":reply["app"],"name":reply["name"]})),
+        Some(e) => bail!("{e}"),
+    }
+}
+
 /// Only the app sends this, for a person's tap: so it always asks as one (`ui`). One line in the trace; none when more than
 /// `ask_over` bytes must come: then nothing does, and the answer is `{"event":"res_get","id","big":true,"size"}`.
+/// `refs`: what a document refers to comes too, as far as it does (`fetch_refs`), before the answer, which is about the
+/// document alone.
 pub(crate) async fn get(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
     let id = v["id"].as_str().context("missing id")?;
-    let addr = v["addr"].as_str().and_then(rapp_net::res_addr::parse).filter(|(d, ..)| d == id && rapp_net::crypto::is_valid_id(d));
-    let (_, term, path) = addr.context("bad address")?;
+    let (term, path) = place(v, id)?;
     let host = hub.host(id)?;
     let home = hub.at_home().0;
     let data = data_root(&home).context("no data here")?;
     let (ts, mut moved) = (now_ms(), 0);
+    let other = Other { hub, host, stop };
+    let mut copy = None;
     let r = match store::local_path(&data, id, &path) {
-        Ok(dest) => fetch(&data, &dest, &Other { hub, host, stop }, &Want { term: &term, path: &path, ui: true, ask_over: v["ask_over"].as_u64() }, &mut moved).await,
+        Ok(dest) => {
+            let r = fetch(&data, &dest, &other, &Want { term: &term, path: &path, ui: true, ask_over: v["ask_over"].as_u64() }, &mut moved).await;
+            copy = (r["ok"] == true && r["stale"] != true).then_some(dest);
+            r
+        }
         Err("bad address") => bail!("bad address"),
         Err(e) => err(e),
     };
     if r["error"] == BIG {
         return Ok(json!({"event":"res_get","id":id,"big":true,"size":r["size"]}));
     }
-    note(hub, home, data, log::got(ts, Some(id), (&term, &path), true, moved, &r)).await;
+    note(hub, home.clone(), data.clone(), log::got(ts, Some(id), (&term, &path), true, moved, &r)).await;
     if let Some(e) = r["error"].as_str() {
         bail!("{e}");
+    }
+    if let Some(copy) = copy.filter(|_| v["refs"] == true) {
+        for line in fetch_refs(&data, id, &other, &term, &path, &copy).await {
+            note(hub, home.clone(), data.clone(), line).await;
+        }
     }
     let mut ev = json!({"event":"res_get","id":id});
     for k in ["path", "bytes", "fresh", "stale", "why", "at"] {
