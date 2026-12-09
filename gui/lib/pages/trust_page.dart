@@ -17,7 +17,8 @@ Future<void> openTrustPage(BuildContext context, TrustSource source) =>
 TrustSource? localTrustSource(MainState state) {
   final id = state.localLoadId;
   if (id == null) return null;
-  return LocalTrustSource(state.data.localDir, deviceName: '本机', deviceId: id);
+  return LocalTrustSource(state.data.localDir,
+      deviceName: '本机', deviceId: id, hostName: () => hostComponentName(state.monitor?.components));
 }
 
 Future<void> openTrustDevicesPage(BuildContext context, MainState state) =>

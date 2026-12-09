@@ -22,6 +22,11 @@ class _Fake implements TrustSource {
     view = TrustView(open: open ? [...view.open, TrustOpen(kind, text: text)] : [for (final o in view.open) if (o.kind != kind) o], recent: view.recent);
     return view;
   }
+
+  @override
+  Future<TrustView> decline(String kind, {String? text}) async => view;
+  @override
+  Future<TrustView> regret(AuditLine line) async => view;
 }
 
 void main() {
