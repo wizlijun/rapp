@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+/// One request per connection; `cmd` names it. `spawn-screen-host`: the owner's service asks the
+/// hand of session `uid` (0 = the login window) for a capture-only host while it is on the screen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "kebab-case")]
 pub enum Request {
@@ -10,6 +12,7 @@ pub enum Request {
     Hello,
     RegisterHand,
     SpawnHost { args: Vec<String> },
+    SpawnScreenHost { uid: u32, args: Vec<String> },
     FetchUpdate { version: String },
     ApplyUpdate { version: String },
     Rollback,
@@ -73,6 +76,20 @@ mod tests {
             serde_json::to_string(&r).unwrap(),
             r#"{"cmd":"spawn-host","args":["x"]}"#
         );
+    }
+
+    #[test]
+    fn spawn_screen_host_roundtrip() {
+        let line = r#"{"cmd":"spawn-screen-host","uid":0,"args":["serve"]}"#;
+        let r: Request = decode_line(line).unwrap();
+        assert_eq!(
+            r,
+            Request::SpawnScreenHost {
+                uid: 0,
+                args: vec!["serve".into()]
+            }
+        );
+        assert_eq!(serde_json::to_string(&r).unwrap(), line);
     }
 
     #[test]

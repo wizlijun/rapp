@@ -1,5 +1,6 @@
 //! Who may send which request (design section 6).
 
+use crate::owner::FIRST_PERSON_UID;
 use crate::peer::Peer;
 use crate::proto::Request;
 
@@ -37,7 +38,20 @@ pub fn allowed(req: &Request, peer: Peer, ctx: &AuthCtx) -> Result<(), &'static 
         Request::Rollback if is_owner(peer, ctx) || peer.uid == ctx.root_uid => Ok(()),
         Request::Rollback => Err("owner only"),
         Request::RegisterHand | Request::SetOwner { .. } if peer.uid == ctx.root_uid => Ok(()),
+        // A hand in every person's session but the owner's (the owner's own rapp-host captures there).
+        Request::RegisterHand if peer.uid >= FIRST_PERSON_UID && !is_owner(peer, ctx) => Ok(()),
         Request::RegisterHand | Request::SetOwner { .. } => Err("root only"),
+        Request::SpawnScreenHost { args, .. } => {
+            if !is_owner(peer, ctx) {
+                Err("owner only")
+            } else if args.first().map(String::as_str) != Some("serve") {
+                Err("not a serve")
+            } else if !args.iter().any(|a| a == "--relay-input") {
+                Err("no --relay-input")
+            } else {
+                Ok(())
+            }
+        }
         Request::FetchUpdate { version } | Request::ApplyUpdate { version } => {
             if !is_owner(peer, ctx) && peer.uid != ctx.root_uid {
                 Err("owner only")
@@ -84,6 +98,12 @@ mod tests {
             args: args.iter().map(|s| s.to_string()).collect(),
         }
     }
+    fn screen(uid: u32, args: &[&str]) -> Request {
+        Request::SpawnScreenHost {
+            uid,
+            args: args.iter().map(|s| s.to_string()).collect(),
+        }
+    }
     fn ver(v: &str) -> (Request, Request) {
         (
             Request::FetchUpdate { version: v.into() },
@@ -113,7 +133,7 @@ mod tests {
             &no_owner
         )
         .is_err());
-        // RegisterHand / SetOwner: root only
+        // RegisterHand / SetOwner: root; RegisterHand also any person's account but the owner's
         for r in [
             Request::RegisterHand,
             Request::SetOwner { name: "a".into() },
@@ -121,6 +141,22 @@ mod tests {
             assert!(allowed(&r, p(0, 1), &c).is_ok());
             assert!(allowed(&r, p(501, 1), &c).is_err());
         }
+        assert!(allowed(&Request::RegisterHand, p(502, 1), &c).is_ok());
+        assert!(allowed(&Request::RegisterHand, p(500, 1), &c).is_err());
+        assert!(allowed(&Request::RegisterHand, p(501, 1), &no_owner).is_ok());
+        assert!(allowed(&Request::SetOwner { name: "a".into() }, p(502, 1), &c).is_err());
+        // SpawnScreenHost: the owner only, and only a relay-input `serve`
+        let relay = screen(0, &["serve", "--app", "desktop:", "--relay-input"]);
+        assert!(allowed(&relay, p(501, 1), &c).is_ok());
+        assert!(allowed(&screen(502, &["serve", "--relay-input"]), p(501, 1), &c).is_ok());
+        assert!(allowed(&screen(0, &["serve", "--app", "desktop:"]), p(501, 1), &c).is_err());
+        assert!(allowed(&screen(0, &["agent", "--relay-input"]), p(501, 1), &c).is_err());
+        assert!(allowed(&screen(0, &["--relay-input", "serve"]), p(501, 1), &c).is_err());
+        assert!(allowed(&screen(0, &[]), p(501, 1), &c).is_err());
+        assert!(allowed(&relay, p(502, 1), &c).is_err());
+        assert!(allowed(&relay, p(0, 1), &c).is_err());
+        assert!(allowed(&relay, p(0, 77), &c).is_err());
+        assert!(allowed(&relay, p(501, 1), &no_owner).is_err());
         let c2 = AuthCtx {
             root_uid: 1234,
             ..ctx(SpawnAuth::PreloginPid)

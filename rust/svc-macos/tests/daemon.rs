@@ -210,6 +210,7 @@ fn status_shape() {
             "data_readable": true,
             "prelogin": {"running": true, "pid": l[0].pid, "occupied": false},
             "hand": false,
+            "hands": [],
             "owner_online": false,
             "update": null,
             "previous": null,

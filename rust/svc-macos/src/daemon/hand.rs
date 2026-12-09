@@ -1,4 +1,8 @@
-//! The login-window hand and the `spawn-host` relay (design §5.4).
+//! The hands and the `spawn-host` / `spawn-screen-host` relay (design §5.4).
+//!
+//! One hand per session, keyed by its uid (0 = the login window). `spawn-host` (prelogin) always
+//! goes to the login window's hand; `spawn-screen-host` (the owner's service) to the hand of the
+//! session on the screen, and only while it is there.
 //!
 //! Daemon → hand: `{"spawn":id,"args":[…]}`, `{"kill":id}`.
 //! Hand → daemon: `{"spawned":id,"pid":N}` + 3 fds (stdin, stdout, stderr) or
@@ -21,6 +25,9 @@ use tokio::sync::{mpsc, oneshot};
 /// How long the hand gets to answer a `spawn` (production `DaemonOpts::spawn_reply_timeout`).
 pub const SPAWN_REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 pub const NOT_READY: &str = "login window not ready";
+pub const NOT_ON_SCREEN: &str = "not on the screen";
+/// The login window's hand slot.
+pub const LOGIN_WINDOW: u32 = 0;
 const MAX_HAND_LINE: usize = 64 * 1024;
 
 pub enum HandCmd {
@@ -67,7 +74,7 @@ fn take_fds(q: &mut VecDeque<FdBatch>, start: u64, end: u64) -> Option<Vec<Owned
 }
 
 fn to_hand(sh: &Shared, gen: u64, cmd: HandCmd) {
-    if let Some(h) = sh.st().hand.as_ref().filter(|h| h.gen == gen) {
+    if let Some(h) = sh.st().hands.values().find(|h| h.gen == gen) {
         let _ = h.tx.send(cmd);
     }
 }
@@ -76,7 +83,8 @@ fn to_hand(sh: &Shared, gen: u64, cmd: HandCmd) {
 // The hand's connection
 // ---------------------------------------------------------------------------------------------
 
-pub async fn serve_hand(sh: Arc<Shared>, mut s: UnixStream, mut buf: Vec<u8>) {
+/// `key`: the session the hand runs in (0 = the login window); a new hand there replaces the old.
+pub async fn serve_hand(sh: Arc<Shared>, mut s: UnixStream, mut buf: Vec<u8>, key: u32) {
     if write_line(&mut s, &Response::ok()).await.is_err() {
         return;
     }
@@ -86,12 +94,13 @@ pub async fn serve_hand(sh: Arc<Shared>, mut s: UnixStream, mut buf: Vec<u8>) {
         st.next_hand_gen += 1;
         let gen = st.next_hand_gen;
         // Dropping the old slot's sender makes the old hand's task wind down.
-        if st.hand.replace(HandSlot { gen, tx }).is_some() {
-            sh.log.line("hand replaced by a new registration");
+        if st.hands.insert(key, HandSlot { gen, tx }).is_some() {
+            sh.log
+                .line(&format!("hand of uid {key} replaced by a new registration"));
         }
         gen
     };
-    sh.log.line(&format!("hand {gen} registered"));
+    sh.log.line(&format!("hand {gen} registered (uid {key})"));
     let (rd, mut wr) = s.into_split();
     let mut fdq: VecDeque<FdBatch> = VecDeque::new();
     // Stream offsets: of `buf[0]`, and of the end of everything received so far.
@@ -134,7 +143,9 @@ pub async fn serve_hand(sh: Arc<Shared>, mut s: UnixStream, mut buf: Vec<u8>) {
                 }
                 let sock: &UnixStream = rd.as_ref();
                 let fd = sock.as_raw_fd();
-                // The hand already passed `allowed` (root), so recv_fds is safe to use here.
+                // The hand already passed `allowed` (root, or a person's session other than the
+                // owner's), so recv_fds is safe to use here: at most 3 per message, and any batch
+                // no `spawned` line claims is closed.
                 match sock.try_io(Interest::READABLE, || recv_fds(fd, &mut chunk, 3)) {
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
                     Err(e) => break format!("recv: {e}"),
@@ -157,8 +168,8 @@ pub async fn serve_hand(sh: Arc<Shared>, mut s: UnixStream, mut buf: Vec<u8>) {
     // Every spawn that went through this hand ends now: pending ones fail, running ones exit.
     {
         let mut st = sh.st();
-        if st.hand.as_ref().is_some_and(|h| h.gen == gen) {
-            st.hand = None;
+        if st.hands.get(&key).is_some_and(|h| h.gen == gen) {
+            st.hands.remove(&key);
         }
         for e in st.spawns.values_mut().filter(|e| e.gen == gen) {
             e.reply.take();
@@ -224,7 +235,7 @@ fn hand_line(
 }
 
 // ---------------------------------------------------------------------------------------------
-// The prelogin side of spawn-host
+// The requester's side: spawn-host (prelogin) and spawn-screen-host (the owner's service)
 // ---------------------------------------------------------------------------------------------
 
 /// Removes the spawn entry however its connection ends.
@@ -236,13 +247,32 @@ impl Drop for EntryGuard<'_> {
     }
 }
 
-pub async fn serve_spawn(sh: Arc<Shared>, mut s: UnixStream, args: Vec<String>) {
+/// `spawn-screen-host`: only while session `uid` is on the screen (by `IOConsoleUsers`), its hand
+/// starts the host; the reply is the same as `spawn-host`'s.
+pub async fn serve_screen_spawn(sh: Arc<Shared>, mut s: UnixStream, uid: u32, args: Vec<String>) {
+    let sys = sh.opts.sys.clone();
+    let screen = tokio::task::spawn_blocking(move || sys.screen_uid())
+        .await
+        .ok()
+        .flatten();
+    if screen != Some(uid) {
+        sh.log.line(&format!(
+            "spawn-screen-host for uid {uid} refused: on the screen is {screen:?}"
+        ));
+        let _ = write_line(&mut s, &Response::err(NOT_ON_SCREEN)).await;
+        return;
+    }
+    serve_spawn(sh, s, args, uid).await
+}
+
+/// Relay one spawn to the hand of session `key` and hand its stdio back on `s`.
+pub async fn serve_spawn(sh: Arc<Shared>, mut s: UnixStream, args: Vec<String>, key: u32) {
     let (reply_tx, reply_rx) = oneshot::channel();
     let (exit_tx, mut exit_rx) = oneshot::channel();
     let registered = {
         let mut st = sh.st();
         let in_flight = st.spawns.len();
-        match st.hand.as_ref().map(|h| (h.gen, h.tx.clone())) {
+        match st.hands.get(&key).map(|h| (h.gen, h.tx.clone())) {
             None => Err(NOT_READY),
             Some(_) if in_flight >= SPAWN_HOST_CONCURRENCY => Err("too many"),
             Some((gen, tx)) => {
@@ -331,7 +361,7 @@ pub async fn serve_spawn(sh: Arc<Shared>, mut s: UnixStream, args: Vec<String>) 
                 .await;
         }
         () = until_closed(&mut s) => {
-            sh.log.line(&format!("spawn {id}: prelogin closed, killing host"));
+            sh.log.line(&format!("spawn {id}: requester closed, killing host"));
             to_hand(&sh, gen, HandCmd::Kill { id });
         }
     }

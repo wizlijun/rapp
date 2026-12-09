@@ -3,6 +3,9 @@
 //! - root (the login-window "hand"): registers with the daemon and starts `rapp-host` on request.
 //! - the owner: becomes `rapp-service`.
 //! - anyone else: exits.
+//!
+//! With `--hand-only` (the screen-only daemon's agent): every session but the owner's runs a hand,
+//! and the owner's exits (its `rapp-service` runs as before and talks to the daemon itself).
 
 use crate::owner::Owner;
 
@@ -13,13 +16,27 @@ pub enum Role {
     Other,
 }
 
-pub fn role(uid: u32, owner: Option<&Owner>) -> Role {
+pub fn role(uid: u32, owner: Option<&Owner>, hand_only: bool) -> Role {
+    let is_owner = owner.is_some_and(|o| o.uid == uid);
+    match (uid, hand_only, is_owner) {
+        (0, _, _) => Role::Hand,
+        (_, true, true) => Role::Other,
+        (_, true, false) => Role::Hand,
+        (_, false, true) => Role::Service,
+        (_, false, false) => Role::Other,
+    }
+}
+
+/// Where a hand of `uid` keeps `hand.log`: root in `paths::LOG_DIR`, anyone else under their
+/// own `~/Library/Logs/rapp` (`home` looks the home up). The caller creates the directory.
+pub fn hand_log_dir(
+    uid: u32,
+    home: impl FnOnce(u32) -> Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
     if uid == 0 {
-        Role::Hand
-    } else if owner.is_some_and(|o| o.uid == uid) {
-        Role::Service
+        Some(std::path::PathBuf::from(crate::paths::LOG_DIR))
     } else {
-        Role::Other
+        home(uid).map(|h| h.join(SERVICE_LOG_DIR))
     }
 }
 
@@ -555,10 +572,29 @@ mod tests {
 
     #[test]
     fn role_table() {
-        assert_eq!(role(0, Some(&o(501))), Role::Hand);
-        assert_eq!(role(0, None), Role::Hand);
-        assert_eq!(role(501, Some(&o(501))), Role::Service);
-        assert_eq!(role(502, Some(&o(501))), Role::Other);
-        assert_eq!(role(501, None), Role::Other);
+        assert_eq!(role(0, Some(&o(501)), false), Role::Hand);
+        assert_eq!(role(0, None, false), Role::Hand);
+        assert_eq!(role(501, Some(&o(501)), false), Role::Service);
+        assert_eq!(role(502, Some(&o(501)), false), Role::Other);
+        assert_eq!(role(501, None, false), Role::Other);
+        // --hand-only: a hand in every session but the owner's
+        assert_eq!(role(0, Some(&o(501)), true), Role::Hand);
+        assert_eq!(role(501, Some(&o(501)), true), Role::Other);
+        assert_eq!(role(502, Some(&o(501)), true), Role::Hand);
+        assert_eq!(role(502, None, true), Role::Hand);
+    }
+
+    #[test]
+    fn hand_log_dir_by_uid() {
+        let home = |uid: u32| (uid == 502).then(|| std::path::PathBuf::from("/Users/x"));
+        assert_eq!(
+            hand_log_dir(0, home),
+            Some(std::path::PathBuf::from(crate::paths::LOG_DIR))
+        );
+        assert_eq!(
+            hand_log_dir(502, home),
+            Some(std::path::PathBuf::from("/Users/x/Library/Logs/rapp"))
+        );
+        assert_eq!(hand_log_dir(503, home), None);
     }
 }

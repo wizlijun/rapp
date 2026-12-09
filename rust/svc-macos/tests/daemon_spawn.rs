@@ -218,3 +218,134 @@ fn stray_fds_are_closed() {
     let (sl, files) = Sleeper::new();
     let (_s, _, _) = spawn_ok(&h, &mut hand, &sl, &files);
 }
+
+// ---------------------------------------------------------------------------------------------
+// spawn-screen-host: a hand in every session, the one on the screen starts the host
+// ---------------------------------------------------------------------------------------------
+
+const RELAY: &[&str] = &["serve", "--app", "desktop:", "--relay-input"];
+
+#[test]
+fn screen_host_goes_to_the_hand_on_screen() {
+    let h = H::start(Setup::default());
+    let mut login = h.hand();
+    let mut other = h.hand_as(502);
+    assert_eq!(h.status()["hands"], json!([0, 502]));
+    h.set(|st| st.screen = Some(502));
+    let s = h.screen_spawn_req(502, RELAY);
+    let m = other.next();
+    assert_eq!(m["args"], json!(RELAY));
+    let id = m["spawn"].as_u64().unwrap();
+    let (sl, files) = Sleeper::new();
+    let raw: Vec<i32> = files.iter().map(|f| f.as_raw_fd()).collect();
+    other.send(json!({"spawned":id,"pid":sl.0.id()}), &raw);
+    let (v, fds, leftover) = spawn_reply(&s);
+    assert_eq!(v, json!({"ok":true,"id":id,"pid":sl.0.id()}));
+    assert_eq!(fds.len(), 3);
+    login.quiet(Duration::from_millis(200));
+    // The host's exit reaches the requester, as with spawn-host.
+    other.send(json!({"exited":id,"code":0}), &[]);
+    assert_eq!(rest_lines(s, leftover), [json!({"exited":id,"code":0})]);
+    // spawn-host still goes to the login window's hand only.
+    let (sl2, files2) = Sleeper::new();
+    let (_s, _, _) = spawn_ok(&h, &mut login, &sl2, &files2);
+    other.quiet(Duration::from_millis(200));
+}
+
+#[test]
+fn screen_host_on_the_login_window() {
+    let h = H::start(Setup::default());
+    let mut login = h.hand();
+    let mut other = h.hand_as(502);
+    h.set(|st| st.screen = Some(0));
+    let s = h.screen_spawn_req(0, RELAY);
+    let id = login.next()["spawn"].as_u64().unwrap();
+    let (sl, files) = Sleeper::new();
+    let raw: Vec<i32> = files.iter().map(|f| f.as_raw_fd()).collect();
+    login.send(json!({"spawned":id,"pid":sl.0.id()}), &raw);
+    let (v, fds, _) = spawn_reply(&s);
+    assert_eq!(v["ok"], json!(true), "{v}");
+    assert_eq!(fds.len(), 3);
+    other.quiet(Duration::from_millis(200));
+}
+
+#[test]
+fn screen_host_refused_when_not_on_screen() {
+    let h = H::start(Setup::default());
+    let mut login = h.hand();
+    let mut other = h.hand_as(502);
+    for screen in [Some(0), Some(503), None] {
+        h.set(|st| st.screen = screen);
+        let (v, fds, _) = spawn_reply(&h.screen_spawn_req(502, RELAY));
+        assert!(fds.is_empty());
+        assert_eq!(
+            v,
+            json!({"ok":false,"error":"not on the screen"}),
+            "{screen:?}"
+        );
+    }
+    h.set(|st| st.screen = Some(502));
+    let (v, _, _) = spawn_reply(&h.screen_spawn_req(0, RELAY));
+    assert_eq!(v, json!({"ok":false,"error":"not on the screen"}));
+    other.quiet(Duration::from_millis(100));
+    login.quiet(Duration::from_millis(100));
+}
+
+#[test]
+fn screen_host_not_ready_without_hand() {
+    let h = H::start(Setup::default());
+    let mut login = h.hand();
+    h.set(|st| st.screen = Some(502));
+    let t = Instant::now();
+    let (v, fds, _) = spawn_reply(&h.screen_spawn_req(502, RELAY));
+    assert!(t.elapsed() < Duration::from_secs(5));
+    assert!(fds.is_empty());
+    assert_eq!(v, json!({"ok":false,"error":"login window not ready"}));
+    login.quiet(Duration::from_millis(100));
+    // A hand that left takes its slot with it.
+    let other = h.hand_as(502);
+    drop(other);
+    h.wait_status("without hand 502", |v| v["hands"] == json!([0]));
+    let (v, _, _) = spawn_reply(&h.screen_spawn_req(502, RELAY));
+    assert_eq!(v, json!({"ok":false,"error":"login window not ready"}));
+}
+
+#[test]
+fn screen_host_needs_relay_input() {
+    let h = H::start(Setup::default());
+    let mut other = h.hand_as(502);
+    h.set(|st| st.screen = Some(502));
+    let (v, _, _) = spawn_reply(&h.screen_spawn_req(502, &["serve", "--app", "desktop:"]));
+    assert_eq!(v["ok"], json!(false), "{v}");
+    other.quiet(Duration::from_millis(100));
+}
+
+#[test]
+fn screen_only_never_starts_prelogin() {
+    let h = H::start(Setup {
+        screen_only: true,
+        console: Console::LoginWindow,
+        session: false,
+        ..Setup::default()
+    });
+    h.wait_log("screen only");
+    h.assert_no_launch_beyond(0, Duration::from_millis(400));
+    assert_eq!(h.status()["prelogin"]["running"], json!(false));
+    // No updates, no prelogin spawns.
+    for req in [
+        json!({"cmd":"fetch-update","version":NEW_VERSION}),
+        json!({"cmd":"apply-update","version":NEW_VERSION}),
+        json!({"cmd":"rollback"}),
+        json!({"cmd":"spawn-host","args":["desktop"]}),
+    ] {
+        let (v, _) = h.ask(req.clone());
+        assert_eq!(v, json!({"ok":false,"error":"screen only"}), "{req}");
+    }
+    assert!(h.runner.calls().is_empty(), "{:?}", h.runner.calls());
+    // The screen host still works.
+    let mut other = h.hand_as(502);
+    h.set(|st| st.screen = Some(502));
+    let s = h.screen_spawn_req(502, RELAY);
+    assert_eq!(other.next()["args"], json!(RELAY));
+    drop(s);
+}
