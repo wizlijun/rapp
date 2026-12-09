@@ -53,7 +53,9 @@ void main() {
   });
 
   group('when a copy came', () {
-    Future<void> step() => Future<void>.delayed(const Duration(milliseconds: 30));
+    // On Windows Dart's FileStat.changed has 1-second resolution.
+    Future<void> step() => Future<void>.delayed(
+        Platform.isWindows ? const Duration(milliseconds: 1100) : const Duration(milliseconds: 30));
 
     // As the system does with a file it opens.
     test('stays when an attribute is written', () async {

@@ -859,9 +859,9 @@ pub fn open(
 
 /// Spawns `bin` with `run_args` in a detached classic console window (`CREATE_NEW_CONSOLE | CREATE_BREAKAWAY_FROM_JOB`).
 #[cfg(windows)]
-pub fn spawn_console(bin: &Path, run_args: &[String], cwd: Option<&Path>, title: &str) -> anyhow::Result<()> {
+pub fn spawn_console(bin: &Path, run_args: &[String], cwd: Option<&Path>, title: &str, background: bool) -> anyhow::Result<()> {
     let cmd = super::launch_win::command_line(&super::launch_win::Host::Console, bin, run_args, title);
-    super::launch_win::spawn_detached(&cmd, cwd, true).context("cannot open console window")?;
+    super::launch_win::spawn_detached(&cmd, cwd, true, background).context("cannot open console window")?;
     Ok(())
 }
 
@@ -876,16 +876,19 @@ pub fn open_win(
     cwd: Option<&Path>,
     title: &str,
     launch_with: Option<&Path>,
+    background: bool,
 ) -> anyhow::Result<bool> {
     if let Some(p) = launch_with {
-        let mut child = Command::new(p)
-            .arg(app)
+        let mut cmd = Command::new(p);
+        cmd.arg(app)
             .args(run_args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .context("cannot start the program that opens the window")?;
+            .stderr(Stdio::null());
+        if background {
+            cmd.env("RAPP_LAUNCH_BACKGROUND", "1");
+        }
+        let mut child = cmd.spawn().context("cannot start the program that opens the window")?;
         let end = Instant::now() + Duration::from_secs(5);
         loop {
             if let Some(status) = child.try_wait().context("cannot wait for launcher")? {
@@ -907,21 +910,21 @@ pub fn open_win(
     // - Otherwise ask the SYSTEM `rapp-svc` service to spawn `rapp-term.exe run` with the owner's linked
     //   Administrator token (silent elevation, no UAC prompt). Fall back to normal launch in per-user mode.
     if super::launch_win::is_elevated() {
-        spawn_console(bin, run_args, cwd, title)?;
+        spawn_console(bin, run_args, cwd, title, background)?;
         return Ok(false);
     }
-    if super::launch_win::spawn_elevated_via_svc(run_args, cwd) {
+    if super::launch_win::spawn_elevated_via_svc(run_args, cwd, background) {
         return Ok(false);
     }
     if app == "Windows Terminal" {
         if let super::launch_win::Host::WindowsTerminal(wt) = super::launch_win::host_here() {
             let cmd = super::launch_win::command_line(&super::launch_win::Host::WindowsTerminal(wt), bin, run_args, title);
-            if super::launch_win::spawn_detached(&cmd, cwd, false).is_ok() {
+            if super::launch_win::spawn_detached(&cmd, cwd, false, background).is_ok() {
                 return Ok(true);
             }
         }
     }
-    spawn_console(bin, run_args, cwd, title)?;
+    spawn_console(bin, run_args, cwd, title, background)?;
     Ok(false)
 }
 

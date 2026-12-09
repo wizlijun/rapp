@@ -119,7 +119,7 @@ fn requests_carry_no_identity() {
         Request::ClaimOwner,
         Request::Helper { pipe: r"\\.\pipe\rapp-helper.1.2.0123456789abcdef0123456789abcdef".into() },
         Request::SpawnHost { args: vec!["serve".into(), "--app".into(), "desktop:".into()] },
-        Request::SpawnTerm { args: vec!["run".into()], cwd: Some(r"C:\work".into()) },
+        Request::SpawnTerm { args: vec!["run".into()], cwd: Some(r"C:\work".into()), background: true },
         Request::Sas,
         Request::Reattach,
         Request::FetchUpdate { version: "0.16.0".into() },
