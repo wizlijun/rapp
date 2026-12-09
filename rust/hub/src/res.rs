@@ -263,7 +263,9 @@ pub(crate) async fn get(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
 }
 
 /// A preview of a picture or a video, for a person (`ui`), as `preview_event` has it. The original is to be got as usual
-/// instead when the copy of it here is the file as it is now: that is asked first, and nothing comes for it. While the other
+/// instead when the copy of it here is the file as it is now: that is asked first, and nothing comes for it. So it is when
+/// there is a copy of it here and the other device cannot be asked (`CANNOT_ASK`), and no preview from before: then the app
+/// shows that copy, as `res_get` gives it, with when it is from. While the other
 /// device makes the preview, `{"event":"res_preview_progress","addr","pct","ahead"}` whenever one of them changes; while
 /// it comes, `res_get_progress`. One line in the trace (`preview`) when bytes came or it failed; none for the original.
 pub(crate) async fn preview(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
@@ -275,10 +277,13 @@ pub(crate) async fn preview(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
     };
     let (ts, mut moved) = (now_ms(), 0);
     let mut other = Other { hub, host, stop, far: None };
-    if let Some(dest) = original_here {
-        if as_it_is(&data, &dest, &other, (&term, &path)).await {
-            return Ok(original(id));
-        }
+    let here = match original_here {
+        Some(dest) => copy_here(&data, &dest, &other, (&term, &path)).await,
+        None => Here::No,
+    };
+    // A copy that the other device cannot be asked about is shown as it was before previews: as the copy from before.
+    if matches!(here, Here::AsItIs | Here::Only) {
+        return Ok(original(id));
     }
     let (far, at) = watch::channel((0, 0));
     other.far = Some(far);
@@ -295,7 +300,10 @@ pub(crate) async fn preview(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
     let far_made = |pct, ahead| async move { hub.emit(json!({"event":"res_preview_progress","addr":addr,"pct":pct,"ahead":ahead}), &None).await };
     let work = fetch_preview(&data, id, &other, &want, making, &mut moved);
     let r = send::telling(send::telling(work, at, got), making_at, far_made).await;
-    let ev = preview_event(id, kind, &r);
+    let ev = match r["error"].as_str() {
+        Some(why) if matches!(here, Here::Older) && CANNOT_ASK.contains(&why) => Ok(original(id)),
+        _ => preview_event(id, kind, &r),
+    };
     let failed = r["ok"] != true || r["stale"] == true;
     if ev.as_ref().map_or(true, |e| e["original"] != true) && (moved > 0 || failed) {
         let mut line = log::got(ts, Some(id), (&term, &path), true, moved, &r);
@@ -305,14 +313,34 @@ pub(crate) async fn preview(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
     ev
 }
 
-/// Whether the copy at `dest` is the file of `giver` as it is now. Nothing comes for it, and nothing is written to the trace.
-async fn as_it_is(data: &Path, dest: &Path, giver: &Other<'_>, (term, path): (&str, &str)) -> bool {
+/// Why the other device cannot be asked for a file, so that the copy from before is what there is.
+const CANNOT_ASK: [&str; 3] = ["offline", "gone", "no session"];
+
+/// The copy of the original here, next to the file of the other device as it is now.
+enum Here {
+    /// There is none.
+    No,
+    /// It is that file.
+    AsItIs,
+    /// It is another version, or what it is was not found out.
+    Older,
+    /// The other device cannot be asked (`CANNOT_ASK`): it is the file as far as is known.
+    Only,
+}
+
+/// What the copy at `dest` is of the file of `giver`. Nothing comes for it, and nothing is written to the trace.
+async fn copy_here(data: &Path, dest: &Path, giver: &Other<'_>, (term, path): (&str, &str)) -> Here {
     let at = dest.to_path_buf();
     if !tokio::task::spawn_blocking(move || store::look(&at).0.is_some()).await.unwrap_or(false) {
-        return false;
+        return Here::No;
     }
     let r = fetch(data, dest, giver, &Want { term, path, ui: true, ask_over: Some(0), preview: false }, &mut 0).await;
-    r["ok"] == true && r["stale"] != true
+    match (&r["ok"], &r["stale"], r["why"].as_str()) {
+        (Value::Bool(true), Value::Bool(true), Some(why)) if CANNOT_ASK.contains(&why) => Here::Only,
+        (Value::Bool(true), Value::Bool(true), _) => Here::Older,
+        (Value::Bool(true), ..) => Here::AsItIs,
+        _ => Here::Older,
+    }
 }
 
 /// The answer that the original of a file of device `id` is to be got instead of a preview.
