@@ -14,13 +14,17 @@ rapp term send <会话> --note <意见> --answer <状态号>   只给确认框�
 rapp term read <会话> [--lines N] [--json]   读当前这一屏
 rapp term wait <会话> [--after 状态号] [--timeout 秒] [--json]   等终端不在忙
 rapp term end <会话> [--json]         结束自己开的终端
+rapp term hist [--json]               列出结束了的终端，新的在前：编号、名字、怎么结束的、结束时状态、结束时间、起因
+rapp term show <会话> [--json]        看一个终端干过什么：开着的、结束了的都行
 （<会话> 是 [<设备>/]<编号或名字>；send 里 -- 之后都当文字）
+（hist、show 只看本机的）
 （--on 别的设备时，--cwd 不写就是那台设备的家目录，相对路径也从那里算起）
 （答复提问时，文字就是答案；权限确认框只认 --allow-once、--deny，只有开它的终端能答）
 （往 shell 送命令、带命令开终端，没放开的要东家在手机上点允许：退出码 6 是没同意，7 是还在等，用同样的参数再运行一次接着等）
 rapp term restore [名字或序号…]
 rapp term restore --list
-rapp term restore --forget
+rapp term restore --forget            不再提示恢复这些终端，历史还留着
+rapp term restore --forget <编号>…    删掉这几个终端的历史，找不回来
 （序号是 --list 里的；几个终端同名时，写名字就是全恢复）
 rapp update [--yes] [--timeout 秒] [--json]      立即升级到最新版
 rapp update check [--timeout 秒] [--json]       只检查（并下载），不装
@@ -70,9 +74,10 @@ pub enum Cmd {
     /// `rapp connect`: this device's connect string.
     Connect,
     Pipe { to: String, port: u16 },
-    /// `rapp term ls|open|send|read|wait|end` (term-commands spec §4).
+    /// `rapp term ls|open|send|read|wait|end|hist|show` ([`crate::term`]).
     Term { what: crate::term::What, json: bool },
-    /// `rapp term restore`: no picks = all; `list` and `forget` stand alone.
+    /// `rapp term restore`: no picks = all; `list` stands alone. With `forget` the picks are keys, whose records are deleted; with
+    /// none nothing is, and the terminals are only not offered any more.
     TermRestore { list: bool, forget: bool, picks: Vec<String> },
     Update { what: Upd, yes: bool, timeout: Option<u64>, json: bool },
     /// `rapp center [on|off]` (`rapp state` is the old name): None shows, Some turns the center
@@ -144,7 +149,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             [_, _, extra, ..] => Err(format!("多写了：{extra}")),
         },
         "term" => match rest.split_first() {
-            None => Err("要写 ls、open、send、read、wait、end 或 restore".into()),
+            None => Err("要写 ls、open、send、read、wait、end、hist、show 或 restore".into()),
             Some((c, rest)) if c == "restore" => term_restore(rest),
             Some((c, rest)) if crate::term::VERBS.contains(&c.as_str()) => crate::term::parse(c, rest).map(|(what, json)| Cmd::Term { what, json }),
             Some((c, _)) => Err(format!("不认识的命令：term {c}")),
@@ -235,11 +240,25 @@ fn term_restore(args: &[String]) -> Result<Cmd, String> {
     if list && forget {
         return Err("--list 和 --forget 不能一起写".into());
     }
-    // `--list` and `--forget` take no picks (forget clears all): the extra word is said, not dropped.
-    if (list || forget) && !picks.is_empty() {
+    // `--list` takes no picks: the extra word is said, not dropped.
+    if list && !picks.is_empty() {
         return Err(format!("多写了：{}", picks[0]));
     }
+    // A name or a number of the list could be another terminal's by now, and what is deleted is gone.
+    if let Some(p) = picks.iter().find(|p| forget && !is_key(p)) {
+        return Err(format!("--forget 后面只能写编号（rapp term hist 的第 1 列）：{p}"));
+    }
     Ok(Cmd::TermRestore { list, forget, picks })
+}
+
+/// Whether `s` is a terminal's key as a person writes it: `key::named` of rapp-term.
+fn is_key(s: &str) -> bool {
+    let b = s.strip_prefix("term:pty:").unwrap_or(s).as_bytes();
+    match b.len() {
+        13 => b[..10].iter().all(u8::is_ascii_digit) && matches!(b[10], b'T' | b't' | b'G' | b'g') && b[11..].iter().all(u8::is_ascii_alphanumeric),
+        16 => b.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')),
+        _ => false,
+    }
 }
 
 const TIMEOUT_ERROR: &str = "--timeout 后面要写秒数";
@@ -440,8 +459,13 @@ mod tests {
         assert_eq!(p("term restore --forget"), r(false, true, &[]));
         assert_eq!(p("term restore train 2"), r(false, false, &["train", "2"]));
         assert_eq!(p("term restore --list x").unwrap_err(), "多写了：x");
-        assert_eq!(p("term restore --forget x").unwrap_err(), "多写了：x");
-        assert_eq!(p("term").unwrap_err(), "要写 ls、open、send、read、wait、end 或 restore");
+        for key in ["1796734500T0A", "1796734500t0a", "term:pty:1796734500t0a", "0123456789abcdef", "term:pty:0123456789abcdef"] {
+            assert_eq!(p(&format!("term restore --forget {key}")), r(false, true, &[key]));
+        }
+        for bad in ["x", "2", "1796734500", "1796734500X00", "17967345０0T0", "0123456789ABCDEF", "mini/1796734500T0A", "term:pty:x"] {
+            assert_eq!(p(&format!("term restore --forget 1796734500T0A {bad}")).unwrap_err(), format!("--forget 后面只能写编号（rapp term hist 的第 1 列）：{bad}"));
+        }
+        assert_eq!(p("term").unwrap_err(), "要写 ls、open、send、read、wait、end、hist、show 或 restore");
         assert!(p("term restore --list --forget").is_err());
         assert_eq!(p("term restore --bogus").unwrap_err(), "不认识的选项：--bogus");
         assert_eq!(p("term frob").unwrap_err(), "不认识的命令：term frob");

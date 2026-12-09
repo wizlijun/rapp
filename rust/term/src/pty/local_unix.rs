@@ -4,7 +4,7 @@ use anyhow::{anyhow, bail, Context};
 use std::io::Read;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::{UnixListener, UnixStream};
 
 pub type Stream = UnixStream;
@@ -206,6 +206,25 @@ fn files(term_dir: &Path, extension: &str) -> Vec<PathBuf> {
 
 /// Opens `pty/.lock` and locks it; dropping the file releases the lock. Held while a name is picked and bound.
 pub fn name_lock(term_dir: &Path) -> anyhow::Result<std::fs::File> {
+    let (f, path) = lock_file(term_dir)?;
+    f.lock().with_context(|| format!("cannot lock {}", path.display()))?;
+    Ok(f)
+}
+
+/// [`name_lock`], an error when it is not to be had within `wait`.
+pub fn name_lock_within(term_dir: &Path, wait: Duration) -> anyhow::Result<std::fs::File> {
+    let (f, path) = lock_file(term_dir)?;
+    let end = Instant::now() + wait;
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Ok(f),
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() < end => std::thread::sleep(Duration::from_millis(10)),
+            Err(e) => return Err(e).with_context(|| format!("cannot lock {}", path.display())),
+        }
+    }
+}
+
+fn lock_file(term_dir: &Path) -> anyhow::Result<(std::fs::File, PathBuf)> {
     let path = term_dir.join("pty/.lock");
     let f = std::fs::OpenOptions::new()
         .write(true)
@@ -214,6 +233,5 @@ pub fn name_lock(term_dir: &Path) -> anyhow::Result<std::fs::File> {
         .mode(0o600)
         .open(&path)
         .with_context(|| format!("cannot open {}", path.display()))?;
-    f.lock().with_context(|| format!("cannot lock {}", path.display()))?;
-    Ok(f)
+    Ok((f, path))
 }

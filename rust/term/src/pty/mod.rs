@@ -7,15 +7,21 @@ pub mod fg;
 pub mod fit;
 pub mod ghostty_size;
 pub mod grid;
+pub mod hist;
 pub mod holder;
 pub mod input_box;
 pub mod launch;
 pub mod launch_win;
 pub mod local;
+pub mod mask;
 pub mod saved;
 #[cfg(unix)]
 pub mod pr;
 pub mod ps;
+// No history is kept on Windows yet.
+#[cfg(unix)]
+pub mod record;
+pub mod records;
 pub mod reply;
 pub mod reports;
 pub mod resume;
@@ -36,10 +42,17 @@ use tokio::sync::{mpsc, watch};
 pub struct Meta {
     /// The stable id of the session, made at start.
     pub key: String,
+    /// Whether `hist/<key>.jsonl` is this terminal's to write: it claimed the key, or was restored with it (the file may
+    /// then not be there yet). False when no key could be claimed: a file that is there all the same is not its own.
+    pub timeline: bool,
     pub name: Mutex<String>,
     /// The name it was to have, when another had it and it got a number behind it (`w` of `w-2`). Locked after `name`.
     pub base: Mutex<Option<String>>,
     pub command: String,
+    /// The shell a snapshot names.
+    pub shell: String,
+    /// The Unix second it was opened; of a restored one, the first time.
+    pub started: u64,
     pub pid: u32,
     pub ticket: Option<String>,
     /// True once the name was given by hand (`run --name` or a rename): the program's title is then not reported.
@@ -101,10 +114,30 @@ pub struct Shared {
     /// The pty's master and the pid of the program the holder started in it: who is in front is looked up there.
     #[cfg(unix)]
     pub pty: std::sync::OnceLock<(std::os::fd::OwnedFd, u32)>,
+    /// What the snapshot has as [`first`](saved::Snapshot::first).
+    pub first: Mutex<Option<String>>,
     /// Notified by the `end` op; the run loop then ends like a closed window.
     pub end: tokio::sync::Notify,
+    /// Whose command the first `end` op came from; none in it for a person's.
+    pub end_by: std::sync::OnceLock<Option<crate::by::By>>,
     /// Notified at each shell prompt (`OSC 133;A`); a restored terminal pre-types its command after the first.
     pub prompted: tokio::sync::Notify,
+    /// The line the cursor is in ends as a question for a secret does ([`grid::asks`]). Set whenever `emu` changed, so that
+    /// nobody who types has to wait for that.
+    pub secret_asked: AtomicBool,
+    /// Where what happens is told for the timeline; empty when this terminal has none.
+    #[cfg(unix)]
+    pub tap: std::sync::OnceLock<record::Tap>,
+}
+
+/// What is sent to the program, for the timeline.
+pub enum Heard<'a> {
+    /// A text in one piece; an empty one has only keys with it.
+    Text(&'a str),
+    /// Single keys. Which, is not told.
+    Keys,
+    /// A text, part of which came while the program hid its input.
+    Hidden,
 }
 
 impl Meta {
@@ -133,6 +166,79 @@ impl Shared {
         let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         self.input_at.store(d.as_secs(), Ordering::Relaxed);
         self.input_ms.store(d.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    /// Tells the timeline what is about to be sent to `input`; `line` is what `shell` holds, for a text before that is noted there
+    /// ([`Shared::typed`]). Not after it was sent: a program that has its password may show its input again at once.
+    pub fn hear(&self, line: &shell::ShellState, what: Heard) {
+        #[cfg(unix)]
+        if let Some(tap) = self.tap.get() {
+            match what {
+                Heard::Text(t) if !t.is_empty() => {
+                    if !self.may_tell() {
+                        return;
+                    }
+                    let in_front = self.shell_in_front();
+                    // At its prompt the shell reports the command itself, and what may hold a secret is left out of that. What it
+                    // reports is not enough to know: bash leaves runs out, and the text is then for the program.
+                    if line.hooked && line.marked && !line.ran && !line.norun && in_front {
+                        return;
+                    }
+                    // Typed ahead, the next command looks like an answer to the one that runs. So does one at a prompt that the
+                    // hook did not mark as a new line.
+                    let (edits, collects) = (in_front && line.running.is_none(), self.collects_lines());
+                    if (line.hooked || line.hook) && (collects || edits) {
+                        // Behind what is in the line already, half a command does not look like one with a secret. Where the
+                        // hook marks no line, it is not known whether there is anything.
+                        let goes_on = if collects { line.half } else { line.marked && !line.empty };
+                        tap.ahead(t, goes_on);
+                    } else {
+                        tap.text(t);
+                    }
+                }
+                Heard::Text(_) | Heard::Keys => {
+                    if tap.wants_keys() && !self.hides_input() {
+                        tap.keys();
+                    }
+                }
+                Heard::Hidden => {}
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = (line, what);
+    }
+
+    /// Whether a text that comes now may go into a timeline, and there is one.
+    pub fn may_tell(&self) -> bool {
+        #[cfg(unix)]
+        return self.tap.get().is_some_and(|t| t.is_on()) && !self.hides_input();
+        #[cfg(not(unix))]
+        false
+    }
+
+    /// Whether the process group in front is that of the terminal's own shell, now. Processes are not looked at, unlike for `fg`:
+    /// that is too slow for who types, and too old in between.
+    #[cfg(unix)]
+    fn shell_in_front(&self) -> bool {
+        use std::os::fd::AsRawFd;
+        self.pty.get().is_some_and(|(fd, shell)| {
+            // SAFETY: the descriptor is open as long as `self`.
+            let g = unsafe { libc::tcgetpgrp(fd.as_raw_fd()) };
+            g > 0 && g as u32 == *shell
+        })
+    }
+
+    /// Whether what is typed now may be a password: the terminal driver collects a line and does not show it; or it hands on key
+    /// by key and shows none, as for every full-screen program and every prompt, and the program asks for something. That is how
+    /// a question on the other side of `ssh` looks, and one that shows stars. Also when it cannot be told.
+    pub fn hides_input(&self) -> bool {
+        #[cfg(unix)]
+        return self.termios().is_none_or(|t| {
+            let on = |flag| t.c_lflag & flag != 0;
+            !on(libc::ECHO) && (on(libc::ICANON) || self.secret_asked.load(Ordering::Relaxed))
+        });
+        #[cfg(not(unix))]
+        true
     }
 
     /// Notes that `bytes` are about to be sent to `input`: the command line is not empty any more. Hold the guard
@@ -221,6 +327,14 @@ impl Shared {
     /// began.
     pub fn put_ps(&self, ps: &mut Option<ps::Ps>, new: Option<ps::Ps>, shell_last: bool) {
         self.shell_last.store(shell_last, Ordering::Relaxed);
+        #[cfg(unix)]
+        if let Some(tap) = self.tap.get() {
+            // While it works the number moves with its progress, which is of no interest. No status has the number 0.
+            let turn = |p: &Option<ps::Ps>| p.as_ref().map(|p| if p.state == "working" { 0 } else { p.seq });
+            if turn(&new) != turn(ps) {
+                tap.state(new.as_ref());
+            }
+        }
         match (&new, ps.as_ref()) {
             (Some(n), _) => self.ps_seq.store(n.seq, Ordering::Relaxed),
             // The tracker counts its going away too: the next one's is higher still.

@@ -216,7 +216,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                         continue;
                     }
                     // The `rapp term` commands; `term_open` is the app's.
-                    "term_ls" | "term_find" | "term_open_cmd" | "term_send" | "term_read" | "term_end" => {
+                    "term_ls" | "term_find" | "term_open_cmd" | "term_send" | "term_read" | "term_end" | "term_hist" | "term_show" => {
                         let mut gone = false;
                         let left = async {
                             left(lines.get_mut()).await;
@@ -253,6 +253,13 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                         crate::term::local(state, &json!({"op": "restore", "keys": keys}), wait).await
                     }
                     "term_forget" => crate::term::local(state, &json!({"op": "forget", "keys": []}), Duration::from_secs(30)).await,
+                    // Only here: no other device can have a record deleted. Never without keys: a mistake must not become all of them.
+                    "term_delete" => match serde_json::from_value::<Vec<String>>(cmd["keys"].clone()) {
+                        Ok(keys) if !keys.is_empty() => {
+                            crate::term::local(state, &json!({"op": "delete", "keys": keys}), Duration::from_secs(30)).await
+                        }
+                        _ => err("keys"),
+                    },
                     "res_add" => crate::res::local::add(state, &cmd).await,
                     "res_ls" => res_ls(state, &cmd).await,
                     "res_get" => attended(lines.get_mut(), |asker| crate::res::fetch::get(state, &cmd, asker)).await,
@@ -533,7 +540,7 @@ pub(crate) fn device_or_id(state: &State, name: &str) -> Device {
 /// `res_ls` `{"term","device"?}`: what a session has handed over; without `device`, a session of this device. With it,
 /// this device's own answer or the other one's, with its `device` and `name`.
 async fn res_ls(state: &Arc<State>, cmd: &Value) -> Value {
-    let term = cmd["term"].as_str().unwrap_or("");
+    let term = &rapp_term::key::stored_id(cmd["term"].as_str().unwrap_or(""));
     let Some(name) = cmd["device"].as_str() else { return crate::res::local::list(state, term).await };
     let (mut r, id, dname) = match device_or_id(state, name) {
         Device::Local => {
@@ -557,6 +564,7 @@ async fn res_ls(state: &Arc<State>, cmd: &Value) -> Value {
 async fn res_put(state: &Arc<State>, cmd: &Value, far: tokio::sync::watch::Sender<(u64, u64)>, asker: Asker) -> Value {
     let to = cmd["to"].as_str().and_then(|t| t.split_once('/')).filter(|(d, t)| !d.is_empty() && !t.is_empty());
     let Some((name, term)) = to else { return err("bad target") };
+    let term = &rapp_term::key::stored_id(term);
     let Some(file) = cmd["file"].as_str() else { return err("file required") };
     let id = match device_or_id(state, name) {
         Device::Local => return err("this device"),

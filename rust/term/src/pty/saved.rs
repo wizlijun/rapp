@@ -1,6 +1,6 @@
 //! The snapshot a holder keeps of its terminal (`saved/<key>.json`), so the terminal can be restored after an upgrade
-//! or a reboot: directory, environments, title and the last command. Secrets never reach the file: `clean_cmd` drops
-//! any command line that might hold one (over-blocking is intended).
+//! or a reboot: directory, environments, title and the last command. It stays when the terminal ends, with how it did.
+//! Secrets never reach the file: `clean_cmd` drops any command line that might hold one (over-blocking is intended).
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -9,9 +9,6 @@ use std::io::{Read as _, Write as _};
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
-const DAY: u64 = 86_400;
-const MAX_AGE: u64 = 30 * DAY;
-const MAX_KEPT: usize = 50;
 const MAX_CMD: usize = 1000;
 /// Characters in one word of a reported command, and in all of them.
 const MAX_ARG: usize = 1000;
@@ -60,6 +57,39 @@ pub struct Snapshot {
     /// The command the program itself reported to take its session up again with.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "resume_or_none")]
     pub resume: Option<Resume>,
+    /// How the terminal ended; none while it lives, and when its holder had no time to say.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "end_or_unknown")]
+    pub end: Option<End>,
+    /// What it was opened for: the first thing the user said in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<String>,
+    /// The user does not want to be asked about it any more. It stays in the history.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cleared: bool,
+}
+
+/// How a terminal ended.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct End {
+    /// `exited`: its program did by itself. `ended`: somebody ended it. `signal`: a closed window, a shutdown, a kill.
+    #[serde(default)]
+    pub how: String,
+    /// The Unix second.
+    #[serde(default)]
+    pub at: u64,
+    /// The program's status just before ([`super::ps::Ps::state`]); none when it had none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// The terminal whose command ended it; none when a person did, or nobody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<crate::by::By>,
+}
+
+impl Snapshot {
+    /// Whether the terminal was cut off, so that the user is asked whether to restore it, and has not cleared it.
+    pub fn restorable(&self) -> bool {
+        !self.cleared && self.end.as_ref().is_none_or(|e| e.how == "signal")
+    }
 }
 
 /// A command a program reported (OSC 7577), and where to run it.
@@ -93,9 +123,16 @@ fn resume_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Resum
     Ok(serde_json::from_value::<Resume>(v).ok().filter(|r| !r.argv.is_empty()))
 }
 
-/// A terminal key: 16 lowercase hex characters. Guards file names against `../x`.
+/// One that cannot be read (of a later version, or edited) is an end all the same, so that the terminal is not offered to a
+/// user who ended it.
+fn end_or_unknown<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<End>, D::Error> {
+    let v = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(v.map(|v| serde_json::from_value(v).unwrap_or_default()))
+}
+
+/// Whether `key` is a terminal's ([`crate::key::ok`]). Guards file names against `../x`.
 pub fn key_ok(key: &str) -> bool {
-    key.len() == 16 && key.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    crate::key::ok(key)
 }
 
 /// Option-name parts that mark the value as a secret.
@@ -103,7 +140,7 @@ const SECRET_NAMES: [&str; 9] = ["key", "token", "secret", "password", "passwd",
 /// Programs whose `-p…` is a password.
 const PASSWORD_P: [&str; 5] = ["mysql", "mysqldump", "mysqladmin", "psql", "sshpass"];
 /// Word prefixes of well-known token formats.
-const SECRET_PREFIXES: [&str; 8] = ["sk-", "ghp_", "gho_", "github_pat_", "xox", "AKIA", "eyJ", "Bearer"];
+pub(super) const SECRET_PREFIXES: [&str; 8] = ["sk-", "ghp_", "gho_", "github_pat_", "xox", "AKIA", "eyJ", "Bearer"];
 
 /// Removes leading `NAME=value` words (values may be quoted or hold `\`-escaped blanks), also after a leading `env`.
 fn strip_assignments(line: &str) -> &str {
@@ -261,7 +298,7 @@ pub fn resume_ok(argv: &[String]) -> bool {
         && !std::iter::once("").chain(words()).zip(words()).any(|(prev, w)| secret_field(prev, w))
 }
 
-fn dir(term_dir: &Path) -> PathBuf {
+pub(super) fn dir(term_dir: &Path) -> PathBuf {
     term_dir.join("saved")
 }
 
@@ -269,21 +306,70 @@ pub fn path(term_dir: &Path, key: &str) -> PathBuf {
     dir(term_dir).join(format!("{key}.json"))
 }
 
+/// Makes the directory `d` unless it is there, and lets only this user in: 0700, or a private ACL on Windows. A link to one
+/// is refused.
+pub fn private_dir(d: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(d)?;
+    let meta = std::fs::symlink_metadata(d)?;
+    if !meta.file_type().is_dir() || meta.file_type().is_symlink() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a real directory"));
+    }
+    #[cfg(unix)]
+    std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700))?;
+    #[cfg(windows)]
+    rapp_net::private::dir(d)?;
+    Ok(())
+}
+
 /// Writes the snapshot to a 0600 (or private ACL on Windows) temporary file in `saved/` and renames it over `saved/<key>.json`.
 pub fn write(term_dir: &Path, s: &Snapshot) -> std::io::Result<()> {
+    replace(term_dir, s, true)
+}
+
+/// [`write`] that does not wait for the disk: everybody sees the snapshot, and after a power cut it may be gone until it is
+/// [`sync`]ed.
+pub(super) fn write_unsynced(term_dir: &Path, s: &Snapshot) -> std::io::Result<()> {
+    replace(term_dir, s, false)
+}
+
+/// Waits until the snapshot of `key` is on the disk.
+#[cfg(unix)]
+pub(super) fn sync(term_dir: &Path, key: &str) {
+    let _ = std::fs::File::open(path(term_dir, key)).and_then(|f| f.sync_all());
+}
+
+fn replace(term_dir: &Path, s: &Snapshot, sync: bool) -> std::io::Result<()> {
+    let tmp = prepare(term_dir, s, sync)?;
+    put(&tmp, &path(term_dir, &s.key))
+}
+
+/// Marks the snapshot `was` as [`cleared`](Snapshot::cleared), unless there is another by now; whether it did.
+pub(super) fn mark_cleared(term_dir: &Path, was: &Snapshot) -> bool {
+    let Ok(tmp) = prepare(term_dir, &Snapshot { cleared: true, ..was.clone() }, true) else { return false };
+    let done = if_unchanged(term_dir, was, || put(&tmp, &path(term_dir, &was.key)));
+    if !done {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
+/// Does `f`, which replaces or deletes the snapshot `was`, unless a holder has written another since it was read. Whether it
+/// was done. Holders take no lock to write, so this is for a terminal that has none, and gets none meanwhile: whoever does it
+/// for the user holds the [`name_lock`](super::local::name_lock).
+pub(super) fn if_unchanged(term_dir: &Path, was: &Snapshot, f: impl FnOnce() -> std::io::Result<()>) -> bool {
+    read(term_dir, &was.key).as_ref() == Some(was) && f().is_ok()
+}
+
+#[cfg(test)]
+thread_local!(pub(super) static SYNCED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+/// Writes `s` to its temporary file, with `sync` as far as the disk; the file.
+fn prepare(term_dir: &Path, s: &Snapshot, sync: bool) -> std::io::Result<PathBuf> {
     if !key_ok(&s.key) {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad key"));
     }
     let d = dir(term_dir);
-    std::fs::create_dir_all(&d)?;
-    let meta = std::fs::symlink_metadata(&d)?;
-    if !meta.file_type().is_dir() || meta.file_type().is_symlink() {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "saved/ is not a real directory"));
-    }
-    #[cfg(unix)]
-    std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700))?;
-    #[cfg(windows)]
-    rapp_net::private::dir(&d)?;
+    private_dir(&d)?;
     let tmp = d.join(format!(".{}.{}.tmp", s.key, std::process::id()));
     let _ = std::fs::remove_file(&tmp);
     let res = (|| {
@@ -294,20 +380,30 @@ pub fn write(term_dir: &Path, s: &Snapshot) -> std::io::Result<()> {
         #[cfg(windows)]
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         f.write_all(&serde_json::to_vec(&s).map_err(std::io::Error::other)?)?;
-        f.sync_all()?;
+        if sync {
+            f.sync_all()?;
+            #[cfg(test)]
+            SYNCED.set(SYNCED.get() + 1);
+        }
         drop(f);
-        #[cfg(unix)]
-        {
-            std::fs::rename(&tmp, path(term_dir, &s.key))
-        }
         #[cfg(windows)]
-        {
-            rapp_net::private::file(&tmp)?;
-            super::local::imp::move_replace(&tmp, &path(term_dir, &s.key))
-        }
+        rapp_net::private::file(&tmp)?;
+        Ok(())
     })();
     if res.is_err() {
         let _ = std::fs::remove_file(&tmp);
+    }
+    res.map(|()| tmp)
+}
+
+/// Renames `tmp` over `to`.
+fn put(tmp: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    let res = std::fs::rename(tmp, to);
+    #[cfg(windows)]
+    let res = super::local::imp::move_replace(tmp, to);
+    if res.is_err() {
+        let _ = std::fs::remove_file(tmp);
     }
     res
 }
@@ -408,56 +504,18 @@ pub fn pid_alive(pid: u32) -> bool {
 
 /// Whether the holder that wrote `s` looks alive still, though no scan heard from it (it was too busy to answer):
 /// its pid is alive, its endpoint file is there and the snapshot is from this boot (`boot`, None when not known), so the
-/// pid is not one reused since. Such a key is not pruned, offered or restored.
+/// pid is not one reused since. Nor does it count once the holder wrote the terminal's end. Such a key is not deleted, offered
+/// or restored.
 pub fn held(term_dir: &Path, s: &Snapshot, boot: Option<u64>) -> bool {
-    let Some(pid) = s.pid else { return false };
+    let Some(pid) = s.pid.filter(|_| s.end.is_none()) else { return false };
     boot.is_none_or(|b| s.saved >= b)
         && pid_alive(pid)
         && crate::pty::local::endpoint_path(term_dir, pid).is_ok_and(|p| p.exists())
 }
 
-/// The snapshots of terminals that are not alive, oldest `started` first. Prunes as it goes: files older than 30 days
-/// and those beyond the 50 newest are deleted, as are junk files. A live key's file is never touched, nor one that
-/// could not be read, nor one whose holder is `held` (`boot` as there).
+/// What [`Index::restorable`](super::records::Index::restorable) gives, for who asks only once.
 pub fn restorable(term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, now: u64) -> Vec<Snapshot> {
-    let Ok(rd) = std::fs::read_dir(dir(term_dir)) else { return Vec::new() };
-    let mut out = Vec::new();
-    for e in rd.flatten() {
-        let p = e.path();
-        let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
-            // A write in progress; one left over for an hour is dead.
-            let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
-            if old.is_some_and(|a| a.as_secs() > 3600) {
-                let _ = std::fs::remove_file(&p);
-            }
-            continue;
-        }
-        let key = name.strip_suffix(".json").filter(|k| key_ok(k));
-        let Some(key) = key else {
-            let _ = std::fs::remove_file(&p);
-            continue;
-        };
-        if live.contains(key) {
-            continue;
-        }
-        match load(term_dir, key) {
-            // Alive though it did not answer: not this list's, and not to be pruned.
-            Loaded::Snap(s) if held(term_dir, &s, boot) => {}
-            Loaded::Snap(s) if now.saturating_sub(s.saved) <= MAX_AGE => out.push(*s),
-            // Not readable just now: perhaps a good one, so neither deleted nor offered this time.
-            Loaded::Unreadable | Loaded::Missing => {}
-            Loaded::Snap(_) | Loaded::Bad => {
-                let _ = std::fs::remove_file(&p);
-            }
-        }
-    }
-    out.sort_by_key(|a| std::cmp::Reverse(a.saved));
-    for s in out.split_off(out.len().min(MAX_KEPT)) {
-        remove(term_dir, &s.key);
-    }
-    out.sort_by_key(|s| s.started);
-    out
+    super::records::Index::default().restorable(term_dir, live, boot, now)
 }
 
 /// The Unix second the machine started.
@@ -489,6 +547,8 @@ pub fn boot_time() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const DAY: u64 = 86_400;
 
     fn snap(key: &str, started: u64, saved: u64) -> Snapshot {
         Snapshot { v: 1, key: key.into(), name: "t".into(), shell: "/bin/zsh".into(), started, saved, ..Default::default() }
@@ -731,6 +791,78 @@ mod tests {
     }
 
     #[test]
+    fn how_it_ended_is_kept_and_a_strange_end_is_one_all_the_same() {
+        let d = tempfile::tempdir().unwrap();
+        // One of an older version.
+        std::fs::create_dir_all(d.path().join("saved")).unwrap();
+        std::fs::write(path(d.path(), &k(1)), format!(r#"{{"v":1,"key":"{}","name":"t","started":5,"saved":6}}"#, k(1))).unwrap();
+        let old = read(d.path(), &k(1)).unwrap();
+        assert_eq!((&old.end, &old.first, old.cleared, old.restorable()), (&None, &None, false, true));
+        // Without them they are not in the file at all.
+        write(d.path(), &old).unwrap();
+        let text = std::fs::read_to_string(path(d.path(), &k(1))).unwrap();
+        assert!(!text.contains("\"end\"") && !text.contains("\"first\"") && !text.contains("cleared"), "{text}");
+        let cleared = Snapshot { cleared: true, ..old };
+        write(d.path(), &cleared).unwrap();
+        assert_eq!(read(d.path(), &k(1)).as_ref(), Some(&cleared));
+        assert!(!cleared.restorable());
+        let by = crate::by::By { dev: "d1".into(), term: "term:pty:ab".into(), name: "boss".into() };
+        let end = End { how: "ended".into(), at: 9, state: Some("done".into()), by: Some(by) };
+        let s = Snapshot { end: Some(end), first: Some("修崩溃".into()), ..snap(&k(2), 5, 9) };
+        write(d.path(), &s).unwrap();
+        assert_eq!(read(d.path(), &k(2)), Some(s));
+        write(d.path(), &Snapshot { end: Some(End { how: "exited".into(), at: 9, ..Default::default() }), ..snap(&k(2), 5, 9) }).unwrap();
+        let text = std::fs::read_to_string(path(d.path(), &k(2))).unwrap();
+        assert!(text.contains(r#""end":{"how":"exited","at":9}"#), "{text}");
+        // Of a newer version, or edited by hand: it did end, so it is never offered; and the rest is still good.
+        for (end, offered) in [
+            ("null", true),
+            (r#"{"how":"signal","at":9,"later":[1]}"#, true),
+            (r#"{"how":"parked","at":9}"#, false),
+            ("{}", false),
+            ("5", false),
+            (r#"{"how":"ended","at":9,"by":"me"}"#, false),
+        ] {
+            let text = serde_json::to_string(&snap(&k(3), 5, 6)).unwrap();
+            std::fs::write(path(d.path(), &k(3)), format!("{},\"end\":{end}}}", text.strip_suffix('}').unwrap())).unwrap();
+            let s = read(d.path(), &k(3)).unwrap_or_else(|| panic!("{end}"));
+            assert_eq!((s.restorable(), Snapshot { end: None, ..s }), (offered, snap(&k(3), 5, 6)), "{end}");
+        }
+    }
+
+    #[test]
+    fn a_snapshot_written_meanwhile_is_left_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let (was, new) = (snap(&k(1), 1, 100), snap(&k(1), 1, 200));
+        write(d.path(), &new).unwrap();
+        assert!(!if_unchanged(d.path(), &was, || panic!("it is another one by now")));
+        assert!(!mark_cleared(d.path(), &was));
+        assert_eq!(read(d.path(), &k(1)).as_ref(), Some(&new));
+        assert!(mark_cleared(d.path(), &new));
+        assert_eq!(read(d.path(), &k(1)), Some(Snapshot { cleared: true, ..new }));
+        remove(d.path(), &k(1));
+        assert!(!mark_cleared(d.path(), &was));
+        assert_eq!(std::fs::read_dir(d.path().join("saved")).unwrap().count(), 0, "nothing left over");
+    }
+
+    /// A holder writes on the thread that answers its viewers.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_waits_for_no_lock() {
+        let d = tempfile::tempdir().unwrap();
+        crate::pty::local::ensure_dirs(d.path()).unwrap();
+        let _name = crate::pty::local::name_lock(d.path()).unwrap();
+        let dir = std::fs::File::open(d.path().join("saved")).unwrap();
+        dir.lock().unwrap();
+        let t = std::time::Instant::now();
+        for n in 1..=20 {
+            write_unsynced(d.path(), &snap(&k(1), 1, n)).unwrap();
+        }
+        assert!(t.elapsed() < std::time::Duration::from_secs(1), "{:?}", t.elapsed());
+        assert_eq!(read(d.path(), &k(1)).unwrap().saved, 20);
+    }
+
+    #[test]
     fn secrets_never_reach_disk() {
         let d = tempfile::tempdir().unwrap();
         let (cmd, prog) = clean_cmd("KEY=s3cr3tvalue claude --api-key sk-zzz");
@@ -864,6 +996,7 @@ mod tests {
         assert!(held(d.path(), &s, None), "boot time unknown");
         assert!(!held(d.path(), &s, Some(101)), "saved before this boot: that pid is another process now");
         assert!(!held(d.path(), &Snapshot { pid: None, ..s.clone() }, Some(50)), "an old snapshot without a pid");
+        assert!(!held(d.path(), &Snapshot { end: Some(End::default()), ..s.clone() }, Some(50)), "it ended: another has the pid now");
         let mut c = std::process::Command::new("/usr/bin/true").spawn().unwrap();
         let dead = c.id();
         c.wait().unwrap();
@@ -900,31 +1033,6 @@ mod tests {
     }
 
     #[test]
-    fn prune_over_30_days() {
-        let d = tempfile::tempdir().unwrap();
-        let now = 100 * DAY;
-        write(d.path(), &snap(&k(1), 1, now - 31 * DAY)).unwrap();
-        write(d.path(), &snap(&k(2), 2, now - 29 * DAY)).unwrap();
-        let got = restorable(d.path(), &HashSet::new(), None, now);
-        assert_eq!(got.len(), 1);
-        assert!(!path(d.path(), &k(1)).exists());
-    }
-
-    #[test]
-    fn prune_keeps_50_newest() {
-        let d = tempfile::tempdir().unwrap();
-        for n in 0..55u64 {
-            write(d.path(), &snap(&k(n + 1), n, 1000 + n)).unwrap();
-        }
-        let got = restorable(d.path(), &HashSet::new(), None, 2000);
-        assert_eq!(got.len(), 50);
-        for n in 0..5u64 {
-            assert!(!path(d.path(), &k(n + 1)).exists());
-        }
-        assert!(path(d.path(), &k(6)).exists());
-    }
-
-    #[test]
     fn prune_never_touches_live_keys() {
         let d = tempfile::tempdir().unwrap();
         let now = 100 * DAY;
@@ -956,8 +1064,8 @@ mod tests {
 
     #[test]
     fn key_ok_rejects_paths() {
-        assert!(key_ok("0123456789abcdef"));
-        for b in ["../../etc", "ABCDEF0123456789", "0123456789abcde", "0123456789abcdeg"] {
+        assert!(key_ok("0123456789abcdef") && key_ok("1796734500T0A"));
+        for b in ["../x", "../../etc", "1796734500t0a", "ABCDEF0123456789", "0123456789abcde", "0123456789abcdeg"] {
             assert!(!key_ok(b), "{b}");
         }
     }

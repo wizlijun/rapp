@@ -78,9 +78,10 @@ pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
     r
 }
 
-/// Device, session and path of the `addr` in `cmd`; None when that is none of a device.
+/// Device, session (as it is stored, `key::stored_id`) and path of the `addr` in `cmd`; None when that is none of a device.
 pub(super) fn addressed(cmd: &Value) -> Option<(String, String, String)> {
-    cmd["addr"].as_str().and_then(rapp_net::res_addr::parse).filter(|(device, ..)| rapp_net::crypto::is_valid_id(device))
+    let (device, term, path) = cmd["addr"].as_str().and_then(rapp_net::res_addr::parse)?;
+    rapp_net::crypto::is_valid_id(&device).then(|| (device, rapp_term::key::stored_id(&term), path))
 }
 
 /// Why a device could not be asked, as the reply has it.
@@ -117,6 +118,17 @@ mod tests {
         assert_eq!(unasked(PipeErr::NoKey), "no key");
         assert_eq!(unasked(PipeErr::Unsure), "unsure");
         assert_eq!(unasked(PipeErr::Refused("denied".into())), "denied");
+    }
+
+    /// For getting a file and for opening one on its device.
+    #[test]
+    fn an_address_is_taken_with_a_key_in_either_case() {
+        let of = |addr: &str| addressed(&json!({"addr": addr}));
+        let want = Some(("123456789".to_string(), "term:pty:1796734500T0A".to_string(), "/a/B.md".to_string()));
+        for term in ["term:pty:1796734500T0A", "term:pty:1796734500t0a"] {
+            assert_eq!(of(&rapp_net::res_addr::format("123456789", term, "/a/B.md")), want, "{term}");
+        }
+        assert_eq!(of(&rapp_net::res_addr::format("mini", "term:pty:1796734500T0A", "/a/B.md")), None);
     }
 
     #[tokio::test]

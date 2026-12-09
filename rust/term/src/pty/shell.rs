@@ -211,6 +211,8 @@ pub const CTRL_O: u8 = 0x0f;
 /// What the holder knows about the shell it runs.
 #[derive(Default, Clone, PartialEq, Debug)]
 pub struct ShellState {
+    /// The shell was started through the hook, which may not have reported yet.
+    pub hook: bool,
     /// True after the first 7502 report: the hook is in place.
     pub hooked: bool,
     pub cwd: Option<String>,
@@ -240,8 +242,11 @@ pub struct ShellState {
     /// A Ctrl-O filled the line, and no Enter or ^C has gone to it since.
     pub filled: bool,
     /// The last line typed ahead of its prompt has no end yet: the prompt that comes is not empty, however many whole
-    /// lines are run before it. Any Enter ends it, also one typed at that prompt or into a program that got the text.
+    /// lines are run before it. Any Enter ends it, also one typed at that prompt or into a program that got the text, but for one
+    /// behind a backslash.
     pub half: bool,
+    /// The last thing typed is a backslash that is not behind another.
+    pub backslash: bool,
     /// The hook reported a run and has not marked a new line since. `running` is over at any mark, also one of a shell
     /// inside that run (`ssh`, a nested one); this is not.
     pub ran: bool,
@@ -301,7 +306,11 @@ impl ShellState {
                 b'\r' | b'\n' | 0x03 if self.ctrl_o == 0 => self.filled = false,
                 _ => {}
             }
+            let escaped = self.backslash;
+            self.backslash = *b == b'\\' && !escaped;
             match b {
+                // The shell takes the next line for the rest of this one.
+                b'\r' | b'\n' if escaped => {}
                 // The end of a line, or the driver drops it (^U), or all that waits (^C, ^\, ^Z).
                 b'\r' | b'\n' | 0x15 | 0x03 | 0x1c | 0x1a => self.half = false,
                 // ^D is no text; nor is Ctrl-O, which macOS's driver takes.
@@ -573,6 +582,13 @@ mod tests {
             (&["x\x03"], true),
             (&["x", "\x15"], true),
             (&["x", "\x1a"], true),
+            // It goes on behind a backslash, unless that is one itself.
+            (&["x\\\r"], false),
+            (&["x\\", "\r"], false),
+            (&["x\\\\\r"], true),
+            (&["x\\y\r"], true),
+            (&["x\\\r", "y\r"], true),
+            (&["x\\\x15", "\r"], true),
             (&["x", "\x04"], false),
             (&["\x04"], true),
             // Not told from text that is still there.

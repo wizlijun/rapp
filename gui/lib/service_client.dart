@@ -317,6 +317,13 @@ class ServiceConnection {
   Future<Map<String, Object?>> setAutoLock(bool on) => request({'cmd': 'set_auto_lock', 'on': on});
   Future<Map<String, Object?>> setNoLock(bool on) => request({'cmd': 'set_no_lock', 'on': on});
 
+  /// 「记录终端历史」; null from a service that does not know it.
+  Future<bool?> termHistory() async => switch ((await request({'cmd': 'term'}))['history']) {
+        final bool on => on,
+        _ => null,
+      };
+  Future<void> setTermHistory(bool on) => request({'cmd': 'set_term', 'history': on});
+
   /// How many remote windows other than text terminals this GUI has open (cli-update §5.1).
   Future<Map<String, Object?>> guiWindows(int n) => request({'cmd': 'gui_windows', 'count': n});
 
@@ -402,6 +409,11 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
   /// This device's session labels; null until read, or when the service predates them ([labelsUnsupported]).
   LabelTable? labels;
   var labelsUnsupported = false;
+
+  /// Whether this machine keeps the history of its text terminals (「记录终端历史」); null until read, while disconnected, from an
+  /// old service, and when its `term.json` cannot be read.
+  bool? termHistory;
+
   /// This machine's load from the service's `watch_load` (device-load spec §7, the 本机 column); null before the
   /// first line, while disconnected, from an old service, and always on iOS (no service there).
   DeviceLoad? load;
@@ -485,6 +497,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
       sub.done.then((_) => _lost());
       status = await cmd.status();
       await _readLabels(cmd);
+      await _readTermHistory(cmd);
       final w = _guiWindows;
       // An older service does not know the command: that is no reason to stay disconnected.
       if (w != null) await cmd.guiWindows(w).catchError((_) => <String, Object?>{});
@@ -806,6 +819,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     try {
       status = await c.status();
       await _readLabels(c);
+      await _readTermHistory(c);
       if (!_disposed) notifyListeners();
       unawaited(_rewatchTerms());
       unawaited(_rewatchComponents());
@@ -822,6 +836,21 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
       // An older service: no labels on this device.
       if ('$e'.contains('unknown')) labelsUnsupported = true;
     }
+  }
+
+  Future<void> _readTermHistory(ServiceConnection c) async {
+    bool? on;
+    try {
+      on = await c.termHistory();
+    } on ServiceException catch (_) {}
+    if (identical(c, _cmd)) termHistory = on;
+  }
+
+  /// Switches 「记录终端历史」 of this machine; a refusal is thrown.
+  Future<void> setTermHistory(bool on) async {
+    await _need().setTermHistory(on);
+    termHistory = on;
+    if (!_disposed) notifyListeners();
   }
 
   Future<void> setLabel(String app, {required String title, required String note}) async {
@@ -866,6 +895,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     _loadOld = false;
     _terms = null;
     localTerms = null;
+    termHistory = null;
     _termsOld = false;
     _termsTried = null;
     _termsTimer?.cancel();

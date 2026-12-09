@@ -12,12 +12,30 @@ use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Processor};
 
 /// Rows of scrollback the emulator keeps.
 const HISTORY: usize = 10_000;
+/// The rows of scrollback that [`Emu::plain`] has before the screen: enough for a token of 4 KB in 80 columns.
+const ABOVE: usize = 50;
+
+/// How many rows above the cursor's [`Emu::asks`] looks at, when its line wrapped.
+const ASKED_ABOVE: usize = 3;
 
 /// What the program asked of the keyboard.
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Modes {
     pub app_cursor: bool,
     pub bracketed_paste: bool,
+}
+
+/// Whether `before`, the text before the cursor, ends as a question does whose answer is not shown: with a colon that has two
+/// characters before it. Blanks and the stars shown for an answer may follow. It is not asked for words: they are in any
+/// language, and may have wrapped.
+pub fn asks(before: &str) -> bool {
+    asks_back(before.chars().rev())
+}
+
+/// [`asks`] for the characters from the cursor back, of which it takes no more than it needs.
+fn asks_back(chars: impl Iterator<Item = char>) -> bool {
+    let mut chars = chars.skip_while(|&c| c == '*' || c.is_whitespace());
+    matches!(chars.next(), Some(':' | '：')) && chars.nth(1).is_some()
 }
 
 /// The screen as plain text, for who reads it once.
@@ -218,30 +236,73 @@ impl Emu {
     /// rows at its end.
     pub fn page(&self, lines: u32) -> Page {
         let g = self.term.grid();
-        let (cols, rows) = (g.columns(), g.screen_lines());
-        let cursor = &g.cursor;
-        let at = cursor.point;
-        // Behind the last cell when the line is full.
-        let from = if cursor.input_needs_wrap { cols } else { at.column.0 };
-        let above = lines.min(MAX_HISTORY).min(g.history_size() as u32) as i32;
-        let mut out = Vec::with_capacity(above as usize + rows);
-        let mut cut = String::new();
-        for r in -above..rows as i32 {
-            let (text, dim) = plain_row(g, Line(r), cols, if at.line == Line(r) { from } else { cols });
-            out.push(text);
-            cut.push_str(&dim);
-        }
-        while out.last().is_some_and(String::is_empty) {
+        let at = g.cursor.point;
+        let (rows, cut) = self.plain_rows(lines.min(MAX_HISTORY).min(g.history_size() as u32) as i32, at.line.0);
+        let mut out: Vec<&str> = rows.iter().map(|r| r.trim_end()).collect();
+        while out.last().is_some_and(|r| r.is_empty()) {
             out.pop();
         }
         Page {
-            cols: cols as u16,
-            rows: rows as u16,
+            cols: g.columns() as u16,
+            rows: g.screen_lines() as u16,
             cx: at.column.0 as u16,
             cy: at.line.0.max(0) as u16,
             text: out.join("\n"),
             cut,
         }
+    }
+
+    /// The rows of [`page(0)`](Emu::page), each with whether the next one goes on with its line. One that does keeps the blanks
+    /// at its end, so that joined rows are the text as it was written. Before them are rows of scrollback, and how many is told:
+    /// the screen may begin with the rest of a secret. The alternate screen has none.
+    pub fn plain(&self) -> (Vec<(String, bool)>, usize) {
+        let g = self.term.grid();
+        let goes_on = |r: i32| g[Line(r)][Column(g.columns() - 1)].flags.contains(Flags::WRAPLINE);
+        let above = g.history_size().min(ABOVE);
+        // A suggestion is left out to its end: that could be the rest of a secret too.
+        let (at, bottom) = (g.cursor.point.line.0, g.screen_lines() as i32 - 1);
+        let (mut rows, _) = self.plain_rows(above as i32, (at..bottom).find(|&r| !goes_on(r)).unwrap_or(bottom));
+        while rows.len() > above && rows.last().is_some_and(|r| r.trim_end().is_empty()) {
+            rows.pop();
+        }
+        let first = -(above as i32);
+        let last = first + rows.len() as i32 - 1;
+        let with = |(r, text): (i32, String)| match r < last && goes_on(r) {
+            true => (text, true),
+            false => (text.trim_end().to_string(), false),
+        };
+        ((first..).zip(rows).map(with).collect(), above)
+    }
+
+    /// The screen's rows and `above` rows of scrollback before them as plain text, and the dim text that is not in it
+    /// ([`Page::cut`]): from the cursor to the end of the row `to`.
+    fn plain_rows(&self, above: i32, to: i32) -> (Vec<String>, String) {
+        let g = self.term.grid();
+        let (cols, cursor) = (g.columns(), &g.cursor);
+        let at = cursor.point.line.0;
+        let from = |r| match r {
+            // Behind the last cell when the line is full.
+            _ if r == at && !cursor.input_needs_wrap => cursor.point.column.0,
+            _ if r > at && r <= to => 0,
+            _ => cols,
+        };
+        let row = |r| plain_row(g, Line(r), cols, from(r));
+        (-above..g.screen_lines() as i32).map(row).unzip()
+    }
+
+    /// [`asks`] for the line the cursor is in. Cheap enough to be asked after each piece of output.
+    pub fn asks(&self) -> bool {
+        let g = self.term.grid();
+        let (at, cols) = (g.cursor.point, g.columns());
+        let cells = |r: i32, end: usize| (0..end).rev().map(move |i| &g[Line(r)][Column(i)]);
+        // The rows its line began in, when it wrapped: all that is in this one may be the colon, or stars.
+        let goes_on = |r: &i32| g[Line(*r)][Column(cols - 1)].flags.contains(Flags::WRAPLINE);
+        // Not many: a screen of blanks that wrapped would be read on each piece of output.
+        let above = (0..at.line.0).rev().take(ASKED_ABOVE).take_while(goes_on).flat_map(|r| cells(r, cols));
+        // The cursor is on the last cell, not behind it, when the row is full.
+        let row = cells(at.line.0, at.column.0 + usize::from(g.cursor.input_needs_wrap));
+        let spacer = Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
+        asks_back(row.chain(above).filter(|c| !c.flags.intersects(spacer)).map(|c| c.c))
     }
 
     pub fn modes(&self) -> Modes {
@@ -424,7 +485,7 @@ fn is_dim(c: &Cell) -> bool {
     c.flags.contains(Flags::DIM) || matches!(c.fg, Color::Named(NamedColor::BrightBlack) | Color::Indexed(8))
 }
 
-/// One row as plain text without its trailing blanks, and the dim text from column `from` on, which is left out of it:
+/// One row as plain text with its trailing blanks, and the dim text from column `from` on, which is left out of it:
 /// blanks are in its place, so what is behind it keeps its column.
 fn plain_row(g: &alacritty_terminal::grid::Grid<Cell>, line: Line, cols: usize, from: usize) -> (String, String) {
     let row = &g[line];
@@ -446,7 +507,7 @@ fn plain_row(g: &alacritty_terminal::grid::Grid<Cell>, line: Line, cols: usize, 
         to.extend(c.zerowidth().into_iter().flatten());
         other.push(' ');
     }
-    (text.trim_end().to_string(), cut.trim().to_string())
+    (text, cut.trim().to_string())
 }
 
 #[cfg(test)]
@@ -820,6 +881,130 @@ mod tests {
         assert_eq!(page("中文😀e\u{301}x").text, "中文😀e\u{301}x");
         let p = page("中 \x1b[2m试试\x1b[22m|\x1b[4G");
         assert_eq!((p.text.as_str(), p.cut.as_str()), ("中     |", "试试"));
+    }
+
+    /// The rows of the screen. Those above it are looked at in `plain_rows_have_some_above_them`.
+    fn plain(cols: u16, rows: u16, bytes: &str) -> Vec<(String, bool)> {
+        let mut e = Emu::new(cols, rows);
+        e.feed(bytes.as_bytes());
+        let (rows, above) = e.plain();
+        rows[above..].to_vec()
+    }
+
+    fn rows(want: &[(&str, bool)]) -> Vec<(String, bool)> {
+        want.iter().map(|&(s, on)| (s.to_string(), on)).collect()
+    }
+
+    #[test]
+    fn plain_rows_are_those_of_a_page() {
+        let text = "\x1b[31mone\x1b[0m  \r\n\r\n  two\r\n❯ \x1b[2mTry \"x\"\x1b[22m\x1b[3G";
+        assert_eq!(plain(20, 8, text), rows(&[("one", false), ("", false), ("  two", false), ("❯", false)]));
+        assert_eq!(plain(20, 8, text).into_iter().map(|r| r.0).collect::<Vec<_>>().join("\n"), page(text).text);
+        assert!(plain(20, 8, "").is_empty());
+        // Nothing of the scrollback.
+        assert_eq!(plain(20, 2, "a\r\nb\r\nc"), rows(&[("b", false), ("c", false)]));
+    }
+
+    #[test]
+    fn plain_rows_say_which_go_on() {
+        assert_eq!(plain(4, 5, "abcdef\r\ngh"), rows(&[("abcd", true), ("ef", false), ("gh", false)]));
+        // The blank between two words is in the first row.
+        assert_eq!(plain(4, 5, "abc def"), rows(&[("abc ", true), ("def", false)]));
+        // No blank where a wide character did not fit.
+        assert_eq!(plain(4, 5, "abc中"), rows(&[("abc", true), ("中", false)]));
+        // What it went on to was erased.
+        assert_eq!(plain(4, 5, "abc def\r\x1b[2K"), rows(&[("abc", false)]));
+    }
+
+    #[test]
+    fn plain_rows_have_some_above_them() {
+        let mut e = Emu::new(4, 2);
+        e.feed(b"one\r\n\r\nabcdefghij\r\nk");
+        let want = [("one", false), ("", false), ("abcd", true), ("efgh", true), ("ij", false), ("k", false)];
+        assert_eq!(e.plain(), (rows(&want), 4));
+        // Nothing on the screen: its rows went into the scrollback.
+        e.feed(b"\x1b[2J");
+        assert_eq!(e.plain(), (rows(&want), 6));
+        // Not at any price, and the alternate screen has none.
+        e.feed("x".repeat(4000).as_bytes());
+        assert_eq!((e.plain().0.len(), e.plain().1), (2 + ABOVE, ABOVE));
+        e.feed(b"\x1b[?1049h\x1b[Ha");
+        assert_eq!(e.plain(), (rows(&[("a", false)]), 0));
+    }
+
+    /// The text before the cursor, as seen in real programs (measurements of 2026-12-09, 3.3), and whether it asks for a secret.
+    const BEFORE: &[(&str, bool)] = &[
+        ("Password:", true),
+        ("(bruce@127.0.0.1) Password:", true),
+        ("[sudo] password for bruce: ", true),
+        ("Password for bruce:", true),
+        ("Enter PIN: ", true),
+        ("Enter passphrase for \"k\": ", true),
+        ("…/k\": ", true),
+        ("Enter pass phrase:", true),
+        ("Password:****", true),
+        ("[sudo] password for bruce: ****", true),
+        ("[sudo] bruce 的密码：", true),
+        ("[sudo] bruce のパスワード: ", true),
+        ("[sudo] Passwort für bruce: ", true),
+        ("[sudo] Mot de passe de bruce : ", true),
+        ("[sudo] пароль для bruce: ", true),
+        ("Token: ", true),
+        // Missed: `read -s` without words.
+        ("", false),
+        // No secret is asked for.
+        ("➜  p7 ", false),
+        ("bash-3.2$ ", false),
+        ("host% ", false),
+        ("$ ", false),
+        ("❯ ", false),
+        ("❯", false),
+        ("›", false),
+        ("┃", false),
+        ("/etc/services", false),
+        // `man`.
+        (":", false),
+        // vim with the cursor on the last character of `password:`.
+        ("password", false),
+        // Taken for one, at the price of a line less: vim's insert mode, a command line, a draft.
+        ("password:", true),
+        ("hi http:", true),
+        ("bash-3.2$ echo http:", true),
+        ("❯ reset the password:", true),
+    ];
+
+    #[test]
+    fn a_question_for_a_secret_ends_with_a_colon() {
+        for (before, want) in BEFORE {
+            assert_eq!(asks(before), *want, "{before:?}");
+        }
+        for (before, want) in [("a:", false), ("ab:", true), ("ab: * * ", true), ("ab:c", false), ("***", false)] {
+            assert_eq!(asks(before), want, "{before:?}");
+        }
+    }
+
+    #[test]
+    fn only_what_is_before_the_cursor_asks() {
+        let asks = |cols: u16, text: &str| {
+            let mut e = Emu::new(cols, 6);
+            e.feed(text.as_bytes());
+            e.asks()
+        };
+        for (before, want) in BEFORE {
+            assert_eq!(asks(80, &format!("first: \r\n{before}")), *want, "{before:?}");
+            // Wherever the line wraps.
+            for cols in 10..40 {
+                assert_eq!(asks(cols, before), *want, "{before:?} {cols}");
+            }
+        }
+        assert!(asks(80, "Password: \x1b[2mhidden\x1b[22m\x1b[11G"));
+        assert!(!asks(80, "Password: \r"));
+        // Only so far back.
+        assert!(asks(10, &format!("Password:{}", "*".repeat(30))));
+        assert!(!asks(10, &format!("Password:{}", "*".repeat(32))));
+        // Another line, which the one before did not go on to.
+        assert!(!asks(80, "Password:\r\n"));
+        assert!(!asks(80, "Password:\r\n***"));
     }
 
     #[test]

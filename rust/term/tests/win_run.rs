@@ -221,7 +221,7 @@ async fn resize_follows() {
         assert!(Instant::now() < end, "resize did not propagate to status within 2 s");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    local::end(&ep, &tok).await.unwrap();
+    local::end(&ep, &tok, None).await.unwrap();
     assert_eq!(win.wait_exit(), 0);
 }
 
@@ -242,7 +242,7 @@ async fn ctrl_c_goes_to_the_program() {
     win.type_in(b"echo AFTER_CTRL_C\r");
     viewer.wait_text("AFTER_CTRL_C").await;
     let tok = local::token(d.path()).unwrap();
-    local::end(&endpoint_of(d.path(), win.pid()), &tok).await.unwrap();
+    local::end(&endpoint_of(d.path(), win.pid()), &tok, None).await.unwrap();
     assert_eq!(win.wait_exit(), 0);
 }
 
@@ -265,7 +265,7 @@ async fn end_request_gives_0() {
     let _ = wait_status_pid(d.path(), win.pid()).await;
     let tok = local::token(d.path()).unwrap();
     let ep = endpoint_of(d.path(), win.pid());
-    local::end(&ep, &tok).await.unwrap();
+    local::end(&ep, &tok, None).await.unwrap();
     assert_eq!(win.wait_exit(), 0);
     assert!(!ep.exists(), ".port file should be removed on end");
 }

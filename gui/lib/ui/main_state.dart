@@ -1751,6 +1751,37 @@ class MainState extends ChangeNotifier {
     _save();
   }
 
+  /// 「记录终端历史」 of this machine; null where there is no local service, or one too old to know it.
+  bool? get termHistory {
+    final on = !caps.hasService ? null : monitor?.termHistory;
+    return on == null ? null : _termHistoryAsked ?? on;
+  }
+
+  /// What the last tap asked for, until the service has answered.
+  bool? _termHistoryAsked;
+  var _termHistoryTaps = 0;
+
+  /// Shown at once; a refusal turns it back and goes to the hint.
+  Future<void> setTermHistory(bool on) async {
+    final tap = ++_termHistoryTaps;
+    _termHistoryAsked = on;
+    notifyListeners();
+    try {
+      await monitor!.setTermHistory(on);
+    } catch (e) {
+      if (!_disposed) hint = '「记录终端历史」没改成：${_termSettingsWord('$e')}';
+    }
+    if (tap == _termHistoryTaps) _termHistoryAsked = null;
+    notifyListeners();
+  }
+
+  /// Why the service did not take a setting of the text terminals.
+  static String _termSettingsWord(String raw) => switch (raw) {
+        'could not save term.json' => '设置文件写不进去，看看磁盘是不是满了',
+        'term.json is invalid' => '终端的设置文件 term.json 坏了，改好再试',
+        _ => disconnectWord(raw),
+      };
+
   // ---- AI 用量 (device-tokens §11-§13) ----
 
   /// Device [id]'s AI 用量 as its column shows it (this machine's when null): its snapshot and whether it is the last
@@ -1854,12 +1885,18 @@ class MainState extends ChangeNotifier {
   DeviceLoad? _localLoadSeen;
   AiUsage? _localAiSeen;
   String? _localIdSeen;
+  bool? _termHistorySeen;
 
-  /// This machine's service changed: only a new load or id is news here.
+  /// This machine's service changed: only a new load, id or 「记录终端历史」 is news here.
   void _onMonitor() {
     final m = monitor!;
     _stampLoads();
-    if (identical(m.load, _localLoadSeen) && m.status?.id == _localIdSeen && identical(m.aiUsage, _localAiSeen)) return;
+    final switched = m.termHistory != _termHistorySeen;
+    _termHistorySeen = m.termHistory;
+    if (identical(m.load, _localLoadSeen) && m.status?.id == _localIdSeen && identical(m.aiUsage, _localAiSeen)) {
+      if (switched) notifyListeners();
+      return;
+    }
     _localLoadSeen = m.load;
     _localIdSeen = m.status?.id;
     _localAiSeen = m.aiUsage;
@@ -5328,6 +5365,10 @@ class MainState extends ChangeNotifier {
         // macOS refused rApp control of the app.
         HubException(:final message) when message.contains('rApp may not control ') =>
           '被控 Mac 不允许 rApp 控制「${consentApp(message)}」：到那台 Mac 的「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「${consentApp(message)}」',
+        // Also why 全部清掉 did nothing: a terminal there gave no answer, or one was just starting.
+        HubException(message: 'text terminal busy') => '这台设备上有终端没有回应：等一会再试',
+        // 全部清掉 broke off.
+        HubException(message: 'the records could not be changed') => '没有成功，可能只清掉了一部分：再试一次',
         HubException(:final message) => message,
         TimeoutException() => '新建终端没有回应，请稍后再试',
         _ => '$e',

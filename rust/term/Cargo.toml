@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# Has the holder sleep `RAPP_HIST_SLOW_MS` before each line of a timeline, for F4 in tests/perf.rs. Never in the app.
+slow-hist = []
+
 [dependencies]
 alacritty_terminal = "0.25.1"
 anyhow.workspace = true

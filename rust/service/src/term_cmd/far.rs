@@ -58,7 +58,10 @@ const ROW: &[&str] = &["id", "name", "st", "fg", "cwd", "by", "ps", "resume", "h
 /// The answer of the device `id` to the IPC command `cmd`, made anew. Once `left` completes nothing more is asked of it, and
 /// it sees a request it has closed, which keeps it from what it has not begun.
 pub async fn ask(state: &Arc<State>, id: &str, cmd: &Value, left: impl Future<Output = ()>) -> Value {
-    let Some(verb) = Verb::of(cmd) else { return err("unknown cmd") };
+    let verb = match Verb::far(cmd) {
+        Ok(verb) => verb,
+        Err(e) => return err(e),
+    };
     let own = state.cfg.lock().unwrap().id.clone();
     let traced = verb.traced(cmd);
     // While the other device may be changing something.
@@ -210,7 +213,7 @@ fn time_here(op: &Op) -> Duration {
 pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyhow::Result<()> {
     let within = Within::All(time_here(&op));
     let Op::TermCmd { cmd, caller, args } = op else { return finish(&mut s, &err("unknown op")).await };
-    // One of a newer version.
+    // One of a newer version, or one that is not for another device (`HERE`).
     let Some(verb) = VERBS.iter().find(|v| v.word == cmd) else { return finish(&mut s, &err("unknown op")).await };
     let here = state.cfg.lock().unwrap().id.clone();
     let who = spoken_for(peer, caller, here.as_deref());
@@ -319,7 +322,7 @@ pub async fn follow<S: AsyncRead + AsyncWrite + Unpin>(state: &State, id: &str, 
 
 #[cfg(test)]
 mod tests {
-    use super::super::NO_KEY;
+    use super::super::{NO_KEY, OTHER_DEVICE};
     use super::*;
     use crate::term_cmd::tests::{dev, dev_as, reply, Dev, CHILD, ID, ME, OTHER, SECRET, SOON};
     use rapp_conn::{hello_server, quic_facts, Door, Me, Paired, Role, Tries};
@@ -667,6 +670,64 @@ mod tests {
             }
         }
         assert!(all(&mut b.asked).is_empty());
+    }
+
+    /// What is recorded of a terminal, this device tells and deletes only for a command typed here (session-history spec §7.1).
+    #[tokio::test]
+    async fn no_other_device_gets_at_the_history() {
+        const KEY: &str = "1796734500T0A";
+        // Nothing goes out for it, though the way is there.
+        let mut b = fake(done);
+        let mut a = dev(boss).await;
+        knows(&a, &b.key, b.port);
+        for cmd in ["term_hist", "term_show"] {
+            let r = a.ask(json!({"cmd": cmd, "device": "mac-b", "caller": ME, "term": KEY})).await;
+            assert_eq!(r, json!({"ok": false, "error": OTHER_DEVICE, "device": OTHER, "device_name": "Mac-B"}));
+        }
+        assert!(all(&mut b.asked).is_empty() && all(&mut a.asked).is_empty());
+
+        // One that has logged in and asks all the same, as a command and as a request of its own.
+        let mut b = dev_as(OTHER, "Mac-B", done).await;
+        let told = async |v: Value| {
+            let (near, mut far) = tokio::io::duplex(1 << 16);
+            let reads = async move { read_json(&mut far).await.unwrap() };
+            let (served, r) = tokio::join!(crate::peer::serve_value(&b.svc.state, Box::new(near), v, peer(Some(ID))), reads);
+            served.unwrap();
+            r
+        };
+        let args = json!({"op": "show", "term": KEY, "from": 0, "keys": [KEY]});
+        for word in ["hist", "show", "delete", "forget", "saved", "restore", "term_hist", "term_show", "term_delete"] {
+            let mut own = args.clone();
+            own["op"] = json!(word);
+            for v in [json!({"op": "term_cmd", "cmd": word, "caller": {"term": ME, "name": "boss"}, "args": args}), own] {
+                assert_eq!(told(v.clone()).await, err("unknown op"), "{v}");
+            }
+        }
+        // In the arguments of one that it may ask for.
+        for verb in &VERBS {
+            told(json!({"op": "term_cmd", "cmd": verb.word, "args": args})).await;
+        }
+        let reqs = all(&mut b.asked);
+        assert_eq!(reqs.len(), VERBS.len(), "{reqs:?}");
+        for (verb, req) in VERBS.iter().zip(&reqs) {
+            assert_eq!((&req["op"], req.get("from")), (&json!(verb.op), None), "{req}");
+        }
+    }
+
+    /// Those of an older version and those with the time in them, for a caller and for the one that opened the terminal.
+    #[test]
+    fn a_caller_may_have_a_key_of_either_kind() {
+        let taken = |term: &str, gone: Option<&str>| {
+            let c = FarCaller { term: term.into(), name: "boss".into(), gone: gone.map(Into::into) };
+            spoken_for(&peer(Some(ID)), Some(c), Some(OTHER)).map(|(c, far)| (c.term, far.gone))
+        };
+        let (old, new) = (ME, "term:pty:1796734500T0A");
+        for (term, gone) in [(old, None), (new, None), (old, Some(new)), (new, Some(old))] {
+            assert_eq!(taken(term, gone), Some((term.into(), gone.map(Into::into))));
+        }
+        // A device tells its ids as they are stored.
+        assert_eq!(taken("term:pty:1796734500t0a", None), None);
+        assert_eq!(taken(new, Some("1796734500T0A")), None);
     }
 
     #[test]

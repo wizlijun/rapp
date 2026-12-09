@@ -165,7 +165,7 @@ fn width(s: &str) -> usize {
     s.chars().map(cell_width).sum()
 }
 
-fn cell_width(c: char) -> usize {
+pub(crate) fn cell_width(c: char) -> usize {
     match c as u32 {
         0x0300..=0x036F | 0x200B..=0x200F | 0xFE00..=0xFE0F => 0,
         0x1100..=0x115F

@@ -288,3 +288,56 @@ async fn wait_outlives_a_cut() {
         assert!(began.elapsed() >= timeout, "silent: {silent}: {:?}", began.elapsed());
     }
 }
+
+/// Session-history spec §5.4 and §7.1: what another device sends is recorded like what is sent here, a password is not. Only
+/// B tells what it recorded, and the logs of neither have any of it.
+#[tokio::test]
+async fn what_another_device_sends_is_recorded_there_alone() {
+    let (a, b) = pair().await;
+    let me = a.open(None, &["--name", "a"]).await;
+    let w = open_w(&a, &me, &b).await;
+    let key = w.strip_prefix("term:pty:").unwrap();
+    // The echo is off before it asks.
+    script(
+        &b.root.join("asks.sh"),
+        "stty -echo\nprintf 'zqfirst'\nIFS= read -r x\nprintf '%s\\n' \"$x\" >> got\nstty echo\n\
+         printf 'zqsecond'\nIFS= read -r x\nprintf '%s\\n' \"$x\" >> got\n",
+    );
+    // A key is taken in either case behind a device too.
+    let far = format!("mini/{}", key.to_lowercase());
+    let sent = a.ok(Some(&me), &["send", &far, "/bin/bash asks.sh"]).await;
+    for (n, (asks, text)) in [("zqfirst", "zqhidden"), ("zqsecond", "zqspoken")].into_iter().enumerate() {
+        let end = Instant::now() + LONG;
+        while !a.ok(Some(&me), &["read", &far]).await.contains(asks) {
+            assert!(Instant::now() < end, "never {asks}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        a.ok(Some(&me), &["send", &far, text]).await;
+        assert_eq!(b.until_lines("got", n + 1).await[n], text);
+    }
+    assert_eq!(a.ok(Some(&me), &["wait", &far, "--after", sent.trim()]).await, "done\n");
+    assert_eq!(a.ok(Some(&me), &["end", &far]).await, "");
+    until_none(&b).await;
+
+    let shown = b.ok(None, &["show", key]).await;
+    assert!(shown.contains(" in text zqspoken\n") && shown.contains(&format!("end ended {ID}/{me}(a)\n")), "{shown}");
+    let timeline = b.home().join("term/hist").join(format!("{key}.jsonl"));
+    assert!(!shown.contains("zqhidden") && !std::fs::read_to_string(&timeline).unwrap().contains("zqhidden"), "{shown}");
+
+    for args in [&["hist", "mini"][..], &["show", &far], &["show", &format!("{B}/{w}")]] {
+        let said = a.refused(Some(&me), args, 3).await;
+        assert!(said.starts_with("mini：终端历史只能在它自己的设备上看"), "{said}");
+    }
+    for at in ["mini", B] {
+        let r = a.rapp(Some(&me), &["restore", "--forget", &format!("{at}/{key}")]).await;
+        assert!(r.code == 2 && r.out.is_empty(), "{r:?}");
+    }
+    // Without the device it is one of A's, which has none.
+    assert_ne!(a.rapp(Some(&me), &["restore", "--forget", &w]).await.code, 0);
+    assert!(timeline.exists() && b.ok(None, &["hist"]).await.starts_with(key));
+
+    for r in [&a, &b] {
+        let logs = format!("{:?}{:?}", r.trace(), log_events(&r.home()));
+        assert!(!["zqhidden", "zqspoken", "zqfirst", "zqsecond", "asks.sh"].iter().any(|s| logs.contains(s)), "{logs}");
+    }
+}
