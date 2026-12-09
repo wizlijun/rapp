@@ -1039,6 +1039,19 @@ void main() {
       expect(r.map((x) => (x.fg, x.shell)), [('vim', false), ('zsh', true), (null, null), (null, null), (null, true)]);
     });
 
+    test('a term row reads host_agent; an old row has none', () async {
+      t.emit({
+        'event': 'terms', 'id': 'P', 'path': 'lan', 'hosts': [],
+        'terms': [
+          {'id': 'term:pty:a', 'name': 'a', 'host_agent': true},
+          {'id': 'term:pty:b', 'name': 'b'},
+          {'id': 'term:pty:c', 'name': 'c', 'host_agent': 'yes'},
+        ],
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(hub.termLists['P']!.terms.map((x) => x.hostAgent), [true, false, false]);
+    });
+
     test('openTerm with from sends it', () async {
       final f = hub.openTerm('d1', app: 'Terminal', from: 'term:pty:a');
       expect(t.sent.last, {'cmd': 'open_term', 'id': 'd1', 'app': 'Terminal', 'from': 'term:pty:a', 'req': anything});

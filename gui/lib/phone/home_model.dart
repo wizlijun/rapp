@@ -81,6 +81,7 @@ class HomeItem {
     this.pointsBy,
     this.pointsEid,
     this.files = 0,
+    this.hostAgent = false,
   });
 
   final HomeKind kind;
@@ -123,6 +124,9 @@ class HomeItem {
   /// How many files the session handed over; 0 for none, and for what is no terminal.
   final int files;
 
+  /// Whether it is the device's Host Agent terminal ([TermRow.hostAgent]).
+  final bool hostAgent;
+
   /// The device and the session of a terminal's card; null for the other things.
   ({String device, String term})? get termAt {
     final p = id.split('\n');
@@ -135,7 +139,7 @@ class HomeItem {
 
 class WorkRow {
   const WorkRow(this.id, this.program, this.device, this.since,
-      {this.term = '', this.progress, this.sessionKey, this.by, this.depth = 0});
+      {this.term = '', this.progress, this.sessionKey, this.by, this.depth = 0, this.hostAgent = false});
   final String id, program, device, term;
   final int since;
   final double? progress;
@@ -145,16 +149,23 @@ class WorkRow {
   /// not under that one.
   final int depth;
   final String? by;
+
+  /// [HomeItem.hostAgent].
+  final bool hostAgent;
 }
 
 class DoneRow {
-  const DoneRow(this.id, this.program, this.device, this.line, this.at, {this.term = '', this.by, this.sessionKey});
+  const DoneRow(this.id, this.program, this.device, this.line, this.at,
+      {this.term = '', this.by, this.sessionKey, this.hostAgent = false});
   final String id, program, device, line, term;
   final int at;
   final String? sessionKey;
 
   /// [HomeItem.by].
   final String? by;
+
+  /// [HomeItem.hostAgent].
+  final bool hostAgent;
 }
 
 class HomeModel {
@@ -342,6 +353,7 @@ HomeModel buildHome({
             pointsBy: pts?.$2,
             pointsEid: pts?.$3,
             files: local?.files ?? 0,
+            hostAgent: local?.hostAgent ?? false,
           ),
           0,
         );
@@ -443,6 +455,7 @@ HomeModel buildHome({
     int? progress,
     TermBy? by,
     int files = 0,
+    bool hostAgent = false,
   }) {
     final device = deviceName(dev);
     if (state == 'working') {
@@ -452,7 +465,7 @@ HomeModel buildHome({
         by: by,
         since: since,
         row: (depth, words) => WorkRow(id, program, device, since,
-            term: term, progress: progress?.toDouble(), sessionKey: key, by: words, depth: depth),
+            term: term, progress: progress?.toDouble(), sessionKey: key, by: words, depth: depth, hostAgent: hostAgent),
       ));
       return;
     }
@@ -474,6 +487,7 @@ HomeModel buildHome({
         button: isErr ? HomeButton.goLook : HomeButton.gotIt,
         seq: seq,
         files: files,
+        hostAgent: hostAgent,
       ),
       isErr ? 1 : 2,
     );
@@ -501,6 +515,7 @@ HomeModel buildHome({
         progress: ps.progress,
         by: termByOf(e.key, r.id),
         files: r.files,
+        hostAgent: r.hostAgent,
       );
     }
   }
@@ -582,7 +597,8 @@ HomeModel buildHome({
   final doneAll = [
     for (final i in items)
       if (i.kind == HomeKind.done)
-        DoneRow(i.id, i.program, i.device, i.line, i.since, term: i.term, by: i.by, sessionKey: i.sessionKey),
+        DoneRow(i.id, i.program, i.device, i.line, i.since,
+            term: i.term, by: i.by, sessionKey: i.sessionKey, hostAgent: i.hostAgent),
   ]..sort((a, b) => b.at.compareTo(a.at));
   return HomeModel(
     items,

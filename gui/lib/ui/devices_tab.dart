@@ -10,6 +10,7 @@ import '../term/term_id.dart';
 import 'add_device_form.dart';
 import 'card_lines.dart';
 import 'controls.dart';
+import 'host_badge.dart';
 import 'device_apps.dart';
 import 'inline_edit.dart';
 import 'lamp.dart';
@@ -748,6 +749,7 @@ class _TermRow extends StatelessWidget {
                             onCommit: onRename!,
                           ),
                   ),
+                  if (row.hostAgent) ...[const SizedBox(width: 6), const HostBadge()],
                 ]),
                 CardSecondLine(
                   cardLines(

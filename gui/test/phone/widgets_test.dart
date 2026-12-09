@@ -67,6 +67,23 @@ void main() {
     expect(find.textContaining('交出了'), findsNothing);
   });
 
+  testWidgets('the Host Agent terminal has the Host mark on its card and its row, and says so', (tester) async {
+    final h = tester.ensureSemantics();
+    HomeItem done({required bool host}) => HomeItem(
+        kind: HomeKind.done, id: 'term\nm1\nterm:pty:a', lamp: Lamp.idle, what: '做完了', program: 'Claude', device: 'mac2', line: 'ok',
+        since: 1, button: HomeButton.gotIt, sessionKey: 'k', hostAgent: host);
+    await tester.pumpWidget(wrap(RappTheme.matrix, Column(children: [
+      PhoneCard(item: done(host: true), onOpen: () {}, onButton: () {}),
+      PhoneRow(item: done(host: true), onTap: () {}),
+    ])));
+    expect(find.text('Host'), findsNWidgets(2));
+    expect(find.bySemanticsLabel(RegExp('^Host，做完了')), findsWidgets);
+    await tester.pumpWidget(wrap(RappTheme.matrix, PhoneCard(item: done(host: false), onOpen: () {}, onButton: () {})));
+    expect(find.text('Host'), findsNothing);
+    expect(tester.takeException(), isNull);
+    h.dispose();
+  });
+
   test('phoneWhen: today the time, yesterday 昨天, earlier the date', () {
     final now = DateTime(2026, 3, 1, 0, 5);
     String when(DateTime d) => phoneWhen(d.millisecondsSinceEpoch ~/ 1000, now);

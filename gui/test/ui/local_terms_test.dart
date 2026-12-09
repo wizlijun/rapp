@@ -8,8 +8,8 @@ import 'package:rapp/ui/local_terms.dart';
 
 import 'helpers.dart';
 
-TermRow _row(String key, {int attached = 0, String? name, TermBy? by}) =>
-    TermRow('term:pty:$key', name ?? key, 'zsh', null, 1, attached, 1, false, false, by: by);
+TermRow _row(String key, {int attached = 0, String? name, TermBy? by, bool hostAgent = false}) =>
+    TermRow('term:pty:$key', name ?? key, 'zsh', null, 1, attached, 1, false, false, by: by, hostAgent: hostAgent);
 
 void main() {
   Future<void> show(WidgetTester tester, List<TermRow> rows,
@@ -28,6 +28,14 @@ void main() {
     expect(find.text('claude · rapp'), findsOneWidget);
     expect(find.text('活动 · 2 个在看'), findsOneWidget);
     expect(find.textContaining('个在看'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the Host Agent terminal has the Host mark, the others none', (tester) async {
+    await show(tester, [_row('a', name: 'taichi', hostAgent: true), _row('b', name: 'zsh')], onNew: () {});
+    expect(find.descendant(of: find.byKey(const Key('local-term-term:pty:a')), matching: find.text('Host')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('local-term-term:pty:b')), matching: find.text('Host')), findsNothing);
+    expect(find.text('taichi'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
