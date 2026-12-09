@@ -24,6 +24,8 @@ mod owner;
 mod res;
 mod res_beside;
 mod say;
+// Called on macOS only, its tests run everywhere.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod screen;
 mod session;
 mod term;

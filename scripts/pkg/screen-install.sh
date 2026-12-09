@@ -13,6 +13,7 @@ R=${RAPP_ROOT:-}
 DAEMON=com.rapp.screen-daemon
 AGENT=com.rapp.screen-agent
 FULL=com.rapp.daemon
+HAND_PATTERN='rapp-daemon agent --hand-only'
 SRC=$APP/Contents/Resources/launchd
 SUPPORT="$R/Library/Application Support/rapp"
 LOGS=$R/Library/Logs/rapp
@@ -89,6 +90,9 @@ install)
     gone "system/$DAEMON"
     put_root "$DAEMON_PLIST" <"$SRC/$DAEMON.plist"
     put_root "$AGENT_PLIST" <"$SRC/$AGENT.plist"
+    # The login window's agent belongs to no gui/<uid> domain, so bootout cannot reach it: stop it by name and
+    # launchd starts it again from the new plist (KeepAlive on a non-zero exit).
+    pkill -f "$HAND_PATTERN" || true
     up system "$DAEMON_PLIST"
     # The login window loads the agent by itself; everyone logged in now gets it here.
     for uid in $(logged_in); do
@@ -99,6 +103,8 @@ install)
 uninstall)
     gone "system/$DAEMON"
     for uid in $(logged_in); do gone "gui/$uid/$AGENT"; done
+    # The login window's agent has no gui/<uid> domain; stop it by name (plist gone, so it stays down).
+    pkill -f "$HAND_PATTERN" || true
     rm -f "$DAEMON_PLIST" "$AGENT_PLIST"
     # The owner file is shared with full system mode: keep it while that is installed.
     if [ ! -e "$FULL_PLIST" ]; then rm -f "$SUPPORT/owner"; fi

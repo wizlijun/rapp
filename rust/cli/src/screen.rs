@@ -114,6 +114,11 @@ mod tests {
         );
         let down = Err("连不上 rapp-daemon".to_string());
         assert_eq!(status_lines(false, None, &down), ["installed: no", "owner: -", "daemon: not running", "hands: -"]);
+        // A real screen-only daemon reply (daemon.rs status_base): flat fields, hands sorted by uid.
+        let real = Ok(json!({"ok":true,"version":"0.15.166","owner":{"uid":501,"name":"bruce"},"data_root":null,
+            "data_readable":false,"prelogin":{"running":false,"pid":null,"occupied":false},"hand":true,
+            "hands":[0,501],"owner_online":false}));
+        assert_eq!(status_lines(true, Some("bruce"), &real)[3], "hands: 0 501");
         let bad = Ok(json!({"ok":false}));
         assert_eq!(status_lines(true, Some("a"), &bad)[2], "daemon: not running");
     }

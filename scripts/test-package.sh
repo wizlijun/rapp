@@ -562,11 +562,13 @@ check "screen: agent bootstrapped for the logged-in uid" grep -qx "launchctl boo
 check "screen: no agent for root's session" not grep -q 'bootstrap gui/0 ' "$CALLS"
 check "screen: full-mode jobs untouched" not grep -q 'com.rapp.daemon\|com.rapp.service' "$CALLS"
 check "screen: no install level written" test ! -e "$SUP/install-level"
+check "screen install stops the login window's agent by name" grep -qx "pkill -f rapp-daemon agent --hand-only" "$CALLS"
 check "screen install runs twice" scr install alice
 check "screen uninstall succeeds" scr uninstall
 check "screen: plists removed" test ! -e "$SDF" -a ! -e "$SAF"
 check "screen: owner removed when full mode is not there" test ! -e "$SUP/owner"
 check "screen uninstall boots out daemon and agent" bash -c 'grep -qx "launchctl bootout system/com.rapp.screen-daemon" "$1" && grep -qx "launchctl bootout gui/501/com.rapp.screen-agent" "$1"' _ "$CALLS"
+check "screen uninstall stops the login window's agent by name" bash -c '[ "$(grep -cx "pkill -f rapp-daemon agent --hand-only" "$1")" -ge 2 ]' _ "$CALLS"
 check "screen uninstall runs twice" scr uninstall
 mkroot
 mkdir -p "$FR/Library/LaunchDaemons" && echo x >"$FR/Library/LaunchDaemons/com.rapp.daemon.plist"
