@@ -87,3 +87,20 @@ async fn trust_is_listed_and_closed_and_the_close_is_audited() {
     let log = std::fs::read_to_string(home.join("logs/service.log")).unwrap_or_default();
     assert!(!log.contains("zqkind"), "{log}");
 }
+
+/// The page is for a person's device: one let in by password only is refused, and nothing is opened.
+#[tokio::test]
+async fn trust_is_for_a_key_trusted_device_only() {
+    let (data, bins) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = data.path();
+    let home = rapp_net::config::local(root);
+    let cfg = json!({"id": null, "name": "test-a", "password": PASSWORD, "port": 0, "ipc_port": 0});
+    rapp_net::config::write_json(&home.join("service.json"), &cfg).unwrap();
+    let svc = serve(root, bins.path()).await;
+    let ep = b_endpoint();
+    let (conn, r) = direct(&ep, a_addr(&svc), json!({"op": "auth", "password": PASSWORD})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(req(&conn, json!({"op": "trust"})).await["ok"], false);
+    assert_eq!(req(&conn, json!({"op": "set_trust", "kind": "read-only", "open": true})).await["ok"], false);
+    assert!(!rapp_net::trust::path(root).exists());
+}
