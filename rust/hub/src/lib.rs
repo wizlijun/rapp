@@ -589,7 +589,9 @@ impl Hub {
             Some(c @ ("set_label" | "reset_label")) => labels::command(self, c, v).await?,
             Some("peek") => peek::command(self, v).await?,
             Some("res_ls") => res::list(self, v).await?,
-            Some("res_get") => res::get(self, v, stop.unwrap_or_default()).await?,
+            // On the heap: with all they wait for, a debug build ran out of stack polling them.
+            Some("res_get") => Box::pin(res::get(self, v, stop.unwrap_or_default())).await?,
+            Some("res_preview") => Box::pin(res::preview(self, v, stop.unwrap_or_default())).await?,
             Some("res_open") => res::open(self, v).await?,
             Some("res_put") => res::put(self, v, stop.unwrap_or_default()).await?,
             Some("res_stop") => res::stop(self, v)?,
