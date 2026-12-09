@@ -1443,10 +1443,12 @@ impl Worker {
         let _ended = sid.map(|sid| Ended { events: &self.events, sid, term: id.to_string(), inputs: inputs.clone() });
         let (run_r, mut run_w) = stream.into_split();
         let unread = self.unread.clone();
+        // A Ghostty window ignores `ESC[8;r;ct`: its holder hands the size here, to be made through accessibility.
+        let ghostty = st.tty.clone().filter(|t| !t.is_empty() && st.term_program.as_deref() == Some("ghostty")).map(|t| (t, st.pid));
         // Either direction ending ends the view.
         tokio::select! {
             res = to_run(r, &mut run_w, &inputs, &self.events) => res,
-            res = from_run(BufReader::new(run_r), w, &unread, &key) => res,
+            res = from_run(BufReader::new(run_r), w, &unread, &key, ghostty.as_ref().map(|(t, p)| (t.as_str(), *p))) => res,
         }
     }
 }
@@ -1485,8 +1487,15 @@ where
     }
 }
 
-/// The lines `run` sends, on to the viewer; a screen means the session was looked at.
-async fn from_run<R, W>(r: R, w: &mut W, unread: &Mutex<Unread>, key: &str) -> std::io::Result<()>
+/// The lines `run` sends, on to the viewer; a screen means the session was looked at. A window size (`Out::Window`) is
+/// acted on here for a Ghostty holder (`ghostty`: its window tty and pid) and goes no further.
+async fn from_run<R, W>(
+    r: R,
+    w: &mut W,
+    unread: &Mutex<Unread>,
+    key: &str,
+    ghostty: Option<(&str, u32)>,
+) -> std::io::Result<()>
 where
     R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin,
@@ -1498,6 +1507,14 @@ where
             // `run` keeps to the limit itself.
             Got::TooLong => {}
             Got::Line(mut l) => {
+                if l.starts_with(br#"{"t":"window""#) {
+                    if let (Some((tty, pid)), Ok(proto::Out::Window { cols, rows })) =
+                        (ghostty, serde_json::from_slice::<proto::Out>(&l))
+                    {
+                        crate::pty::ghostty_size::fit(tty, pid, cols, rows);
+                    }
+                    continue;
+                }
                 if l.starts_with(br#"{"t":"screen""#) {
                     lock(unread).seen(key, unix_now());
                 }

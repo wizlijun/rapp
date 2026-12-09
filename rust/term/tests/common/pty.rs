@@ -85,6 +85,8 @@ impl Window {
         cmd.arg("--dir");
         cmd.arg(dir);
         cmd.args(args);
+        // Not the app the tests run in: a holder that thinks it is in Ghostty sizes its window another way.
+        cmd.env_remove("TERM_PROGRAM");
         for k in remove {
             cmd.env_remove(k);
         }
