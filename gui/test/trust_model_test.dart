@@ -154,9 +154,28 @@ void main() {
       final after = audit().where((l) => l['ts'] as int > 3 && l['decision'] != 'opened').toList();
       expect(after.where((l) => l['decision'] == 'closed').map((l) => (l['kind'] as List).single).toSet(), {'read-only', 'touch'});
       final regretted = after.where((l) => l['decision'] == 'regretted').toList();
-      expect(regretted.map((l) => (l['kind'] as List).single).toSet(), {'read-only', 'touch', 'ls'});
+      expect(regretted.map((l) => (l['kind'] as List).single).toSet(), {'ls', 'touch'}, reason: 'its kinds only');
       expect(regretted.every((l) => l['of'] == 2 && l['via'] == 'trust' && l['who'] == 'person' && l['device'] == 'dev'), isTrue);
-      expect(after.length, 5);
+      expect(after.length, 4);
+    });
+
+    test('regret of an allowed_once line closes nothing', () async {
+      await s.set('touch', open: true);
+      final line = (await s.load()).recent.firstWhere((l) => l.ts == 1);
+      await s.regret(line);
+      expect(opened(), ['touch']);
+      final l = audit().last;
+      expect((l['decision'], (l['kind'] as List).single, l['of']), ('regretted', 'touch', 1));
+      expect(audit().where((l) => l['decision'] == 'closed'), isEmpty);
+    });
+
+    test('regret of an open line closes only what let it through', () async {
+      await s.set('read-only', open: true);
+      await s.set('ls', open: true);
+      await s.regret(const AuditLine(10, 'send', 'term', 'open', kinds: ['ls'], by: ['read-only']));
+      expect(opened(), ['ls']);
+      final marks = audit().where((l) => l['decision'] == 'closed' || l['decision'] == 'regretted').map((l) => '${l['decision']} ${(l['kind'] as List).single}');
+      expect(marks, ['closed read-only', 'regretted ls']);
     });
 
     test('regret of an old open line without by closes the kinds that are open', () async {
@@ -164,7 +183,7 @@ void main() {
       await s.regret(const AuditLine(9, 'send', 'term', 'open', kinds: ['ls', 'touch']));
       expect(opened(), isEmpty);
       final marks = audit().where((l) => l['decision'] == 'closed' || l['decision'] == 'regretted').map((l) => '${l['decision']} ${(l['kind'] as List).single}');
-      expect(marks, ['regretted ls', 'closed touch', 'regretted touch']);
+      expect(marks, ['closed touch', 'regretted ls', 'regretted touch']);
     });
   });
 }

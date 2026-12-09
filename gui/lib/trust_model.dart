@@ -114,6 +114,7 @@ const _emptyLiteral = 'lit:e3b0c44298fc1c14';
 /// `host` mark counts when its caller or target is called [hostName].
 List<TrustProposal> trustProposals(List<AuditLine> seen, List<TrustOpen> open, {required int n, String? hostName}) {
   bool forHost(AuditLine l) => l.host ?? (hostName != null && (l.callerName == hostName || l.targetName == hostName));
+  // Pages give newest first: turned oldest first, so the stable sort keeps lines of the same ms in written order.
   final lines = seen.length > 1 && seen.first.ts > seen.last.ts ? seen.reversed.toList() : seen;
   final order = [for (var i = 0; i < lines.length; i++) i]
     ..sort((a, b) => lines[a].ts != lines[b].ts ? lines[a].ts.compareTo(lines[b].ts) : a.compareTo(b));
@@ -203,13 +204,16 @@ abstract class TrustSource {
   /// 「不用」: [kind] is not opened, and counts from 0 again.
   Future<TrustView> decline(String kind, {String? text});
 
-  /// 「这次不该放」 on [line]: what let it through is closed (an old `open` line: those of its kinds that are open), and
-  /// each of them and its kinds counts from 0 again.
+  /// 「这次不该放」 on [line] (spec §5.3): an `open` line's opened items that let it through are closed (an old one
+  /// without `by`: those of its kinds that are open; an `allowed_once` line closes nothing), then each of its kinds
+  /// is marked `regretted` and counts from 0 again.
   Future<TrustView> regret(AuditLine line);
 }
 
-/// What a regret of [line] goes over: what let it through, then its kinds.
-Set<String> _regretted(AuditLine line) => {...line.by, ...line.kinds};
+/// What a regret of [line] closes: closing what is not open changes nothing, here or in the service.
+List<String> _regretCloses(AuditLine line) => line.decision != 'open' ? const [] : (line.by.isNotEmpty ? line.by : line.kinds);
+
+String? _litText(String kind, AuditLine line) => kind.startsWith('lit:') ? line.text : null;
 
 /// Whether [kind] may be opened (§4.3): a class, or a kind of a line lately that was not always asked; a literal one
 /// with its own line.
@@ -288,10 +292,11 @@ class LocalTrustSource implements TrustSource {
 
   @override
   Future<TrustView> regret(AuditLine line) async {
-    for (final k in _regretted(line)) {
-      final text = k.startsWith('lit:') ? line.text : null;
-      _set(k, open: false, text: text);
-      _note(k, 'regretted', text: text, of: line.ts);
+    for (final k in _regretCloses(line)) {
+      _set(k, open: false, text: _litText(k, line));
+    }
+    for (final k in line.kinds) {
+      _note(k, 'regretted', text: _litText(k, line), of: line.ts);
     }
     return load();
   }
@@ -357,8 +362,11 @@ class HubTrustSource implements TrustSource {
   @override
   Future<TrustView> regret(AuditLine line) async {
     TrustView? v;
-    for (final k in _regretted(line)) {
-      v = await hub.setTrust(id, k, open: false, text: k.startsWith('lit:') ? line.text : null, mark: 'regret', of: line.ts);
+    for (final k in _regretCloses(line)) {
+      v = await hub.setTrust(id, k, open: false, text: _litText(k, line));
+    }
+    for (final k in line.kinds) {
+      v = await hub.setTrust(id, k, open: false, text: _litText(k, line), mark: 'regret', of: line.ts);
     }
     return v ?? await load();
   }

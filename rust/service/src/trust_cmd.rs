@@ -156,8 +156,9 @@ struct Done {
     audit_errs: Vec<std::io::Error>,
 }
 
-/// A person's change on the page. `mark` (then `open` is ignored): `decline` records that the person does not want a
-/// kind proposed; `regret` closes it if open and records that it should not have been allowed (`of`: the line).
+/// A person's change on the page. `mark` (then `open` is ignored, nothing is opened or closed): `decline` records that
+/// the person does not want a kind proposed; `regret` that it should not have been allowed (`of`: the line). What let
+/// the line through is closed by a plain close first (spec §5.3).
 fn apply(root: &std::path::Path, device: &str, kind: &str, open: bool, text: Option<String>, mark: Option<&str>, of: Option<u64>) -> Result<Done, &'static str> {
     use rapp_net::msg::mark as m;
     if kind.trim().is_empty() {
@@ -186,11 +187,10 @@ fn apply(root: &std::path::Path, device: &str, kind: &str, open: bool, text: Opt
             done.audit_errs.push(e);
         }
     };
-    if mark == Some(m::DECLINE) {
-        note(decision::DECLINED, None, text);
+    if let Some(k) = mark {
+        note(if k == m::DECLINE { decision::DECLINED } else { decision::REGRETTED }, of.filter(|_| k == m::REGRET), text);
         return Ok(done);
     }
-    let open = open && mark.is_none();
     let changed = {
         let _one = FILE.lock().unwrap_or_else(|e| e.into_inner());
         match open {
@@ -200,10 +200,7 @@ fn apply(root: &std::path::Path, device: &str, kind: &str, open: bool, text: Opt
     }
     .map_err(|_| "cannot write")?;
     if changed {
-        note(if open { decision::OPENED } else { decision::CLOSED }, None, text.clone());
-    }
-    if mark == Some(m::REGRET) {
-        note(decision::REGRETTED, of, text);
+        note(if open { decision::OPENED } else { decision::CLOSED }, None, text);
     }
     done.changed = changed;
     Ok(done)
@@ -295,15 +292,15 @@ mod tests {
     }
 
     #[test]
-    fn regret_closes_and_writes() {
+    fn regret_only_writes() {
         let d = tempfile::tempdir().unwrap();
         let root = d.path();
         audit::append(root, &line(&["touch"], None, "touch x")).unwrap();
         apply(root, "dev", "touch", true, None, None, None).unwrap();
         let done = apply(root, "dev", "touch", true, None, Some("regret"), Some(42)).unwrap();
-        assert!(done.changed);
-        assert!(Trust::load(root).0.open.is_empty());
-        assert_eq!(decisions(root), ["denied", "opened", "closed", "regretted"]);
+        assert!(!done.changed);
+        assert_eq!(Trust::load(root).0.open.len(), 1, "a mark closes nothing");
+        assert_eq!(decisions(root), ["denied", "opened", "regretted"]);
         assert_eq!(audit::read(root, 1, today()).last().unwrap().of, Some(42));
     }
 
