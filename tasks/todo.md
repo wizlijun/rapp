@@ -3196,6 +3196,24 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [ ] 实机 8 装上新版后，在 Host 空闲时输入 `/resume` 再按 Esc，下一次巡检照常到
 - [ ] 实机 9 在 Host 的输入框里留几个字不发：到点后约 10 分钟手机上出现提醒；删掉后巡检恢复，提醒消失
 - [ ] 实机 6 重启电脑，5 分钟内 Host 回到岗位
+
+### Host Agent 终端：定时送的话由用户写、去掉确认框提醒、Host 标记、巡检和派活 skill（2026-12-09，feat/host-agent-terminal）
+
+规格 `docs/superpowers/specs/2026-12-09-rapp-host-agent-terminal-design.md`，计划 `docs/superpowers/plans/2026-12-09-rapp-host-agent-terminal.md`。组件配置升到第 2 版，正在用的 Mac 升级后不用改配置。
+
+- [ ] 实机 1 装上新版后不改配置：Host 照常在、到点收到「巡检」；`components.json` 里 `host` 有 `say`、`config_version` 是 2，没有 `patrol_minutes`、`blocked_minutes`；再重启一次服务，配置不变
+- [ ] 实机 2 `say` 改成每 1 分钟送「你好」：到点收到「你好」
+- [ ] 实机 3 去掉 `say`：不再定时送话；结束里面的程序，1 分钟内照样被重新运行
+- [ ] 实机 4 停在确认框 3 分钟：组件没有发 `ask`；手机「需要你」里照常有这个确认框；这期间没有送话进去
+- [ ] 实机 5 输入框里留几个字不发，等 10 分钟以上：手机收到 1 条「<终端名> 的定时送话停了…」（`key` 是 `host-say-stuck`）；删掉字：下一次到点正常送，提醒消失
+- [ ] 实机 6 `rapp term ls --json` 里 Host 那一行有 `"host_agent":true`，别的行没有；电脑的终端列表、设备页和手机卡片上有「Host」标记；关掉组件：标记没了，终端还在
+- [ ] 实机 7 在 Host 终端里对不是它开的终端 `rapp term end`、`rapp term send --answer`：都是退出码 5
+- [ ] 实机 8 `rapp components set host` 带 `patrol_minutes` 或 `blocked_minutes`：被拒，提示里说该怎么改
+- [x] 第 10 条前半（2026-12-09，用 0.15.165 的 rapp，`claude -p` 在 rapp 终端里跑）：装上 `rapp-host-patrol` 送「巡检」，它用了 skill、跑了 `rapp term ls`、一句话结束。第一次它把日志行记进了目录里现成的一个文件，skill 已改成默认记在 `patrol.log`
+- [ ] 第 10 条后半：另一个终端停在确认框，下一次「巡检」它在自己的终端里提问，手机「需要你」里看得到（要交互的 Host，没跑）
+- [x] 第 11 条（2026-12-09，同上）：装上 `rapp-host-dispatch` 交「另开一个终端生成写着 ok 的文件交回来」：开了终端、送了任务、答复了自己开的那个终端的信任框、等到停下、`rapp res get` 取回 `ok.txt`、`end` 收回；全程用编号
+- [x] 第 12 条：`AGENTS-host.md` 由 2 个 skill 拼成，3 份里没有用户名字、目录、设备号
+- 已知：通知的 `key` 不分设备，2 台电脑都开着 Host 时，一台的 `clear` 会盖掉另一台的通知（规格里写了，没改）
 - [ ] 没有跑过的：fish 的钩子、bash 4 以上
 
 ## iOS 上架：商店版与演示模式（feat/ios-store，2026-12-08）
