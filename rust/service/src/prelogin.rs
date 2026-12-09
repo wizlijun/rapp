@@ -339,21 +339,14 @@ impl DaemonHostSpawner {
         self
     }
 
-    /// The request line. `spawn-screen-host` is written here, not by `Request`, so its `env` goes only when there is
-    /// one: a daemon that predates it then refuses it by name (`unknown field`), and the caller asks again without.
+    /// The request line.
     fn request_line(&self, args: &[String]) -> String {
         use rapp_svc_macos::proto::{encode_line, Request};
-        let Some(uid) = self.screen else {
-            return encode_line(&Request::SpawnHost { args: args.to_vec() });
-        };
-        let mut line = format!(r#"{{"cmd":"spawn-screen-host","uid":{uid},"args":{}"#, json!(args));
-        if !self.env.is_empty() {
-            let env: serde_json::Map<String, Value> = self.env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-            line.push_str(&format!(r#","env":{}"#, Value::Object(env)));
-        }
-        line.push_str("}
-");
-        line
+        let args = args.to_vec();
+        encode_line(&match self.screen {
+            Some(uid) => Request::SpawnScreenHost { uid, args, env: self.env.iter().cloned().collect() },
+            None => Request::SpawnHost { args },
+        })
     }
 }
 
@@ -632,12 +625,12 @@ mod tests {
                     v,
                     json!({"cmd":"spawn-screen-host","uid":502,"args":["serve","--token-env","RAPP_TOKEN"],"env":{"RAPP_TOKEN":"abc"}})
                 );
-                s.write_all(b"{\"ok\":false,\"error\":\"bad request: unknown field `env`\"}\n").unwrap();
+                s.write_all(b"{\"ok\":false,\"error\":\"login window not ready\"}\n").unwrap();
             });
             let args = ["serve", "--token-env", "RAPP_TOKEN"].map(String::from);
             let env = vec![("RAPP_TOKEN".to_string(), "abc".to_string())];
             let e = DaemonHostSpawner::at(&sock).for_screen(502).with_env(env.clone()).spawn(&args).err().unwrap();
-            assert_eq!(format!("{e:#}"), "bad request: unknown field `env`");
+            assert_eq!(format!("{e:#}"), "login window not ready");
             daemon.join().unwrap();
             let plain = DaemonHostSpawner::at(&sock).with_env(env).request_line(&args);
             assert_eq!(plain, "{\"cmd\":\"spawn-host\",\"args\":[\"serve\",\"--token-env\",\"RAPP_TOKEN\"]}\n");

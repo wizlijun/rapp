@@ -182,7 +182,11 @@ fn opts(state: &State) -> Option<UpdateOpts> {
 #[cfg(target_os = "macos")]
 fn screen_switcher(bundle: &std::path::Path) -> Option<Arc<dyn crate::Switcher>> {
     use rapp_svc_macos::paths;
-    screen_switcher_at(bundle, std::path::Path::new(paths::APP), std::path::Path::new(paths::SCREEN_DAEMON_PLIST), paths::screen_sock_path())
+    use std::path::Path;
+    // SAFETY: getuid has no preconditions.
+    let me = unsafe { libc::getuid() };
+    let owner = Path::new(paths::OWNER_FILE);
+    screen_switcher_at(bundle, Path::new(paths::APP), Path::new(paths::SCREEN_DAEMON_PLIST), owner, me, paths::screen_sock_path())
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -190,10 +194,19 @@ fn screen_switcher(_bundle: &std::path::Path) -> Option<Arc<dyn crate::Switcher>
     None
 }
 
-/// Only for the installed app (`app`) and while the screen-only daemon's plist is there.
+/// Only for the installed app (`app`), while the screen-only daemon's plist is there and the owner file names this
+/// service's uid `me` (another account's service still updates as before).
 #[cfg(target_os = "macos")]
-fn screen_switcher_at(bundle: &std::path::Path, app: &std::path::Path, plist: &std::path::Path, sock: PathBuf) -> Option<Arc<dyn crate::Switcher>> {
-    (bundle == app && plist.exists()).then(|| Arc::new(crate::update_mac::SocketSwitcher::at(sock)) as Arc<dyn crate::Switcher>)
+fn screen_switcher_at(
+    bundle: &std::path::Path,
+    app: &std::path::Path,
+    plist: &std::path::Path,
+    owner: &std::path::Path,
+    me: u32,
+    sock: PathBuf,
+) -> Option<Arc<dyn crate::Switcher>> {
+    (bundle == app && plist.exists() && crate::screen::owner_file_names(owner, me))
+        .then(|| Arc::new(crate::update_mac::SocketSwitcher::at(sock)) as Arc<dyn crate::Switcher>)
 }
 
 /// The switcher, when it also knows the running version, idle time and processes and reopens
@@ -1328,12 +1341,17 @@ mod tests {
         let app = d.path().join("rapp.app");
         let plist = d.path().join("com.rapp.screen-daemon.plist");
         let sock = d.path().join("screen.sock");
-        assert!(screen_switcher_at(&app, &app, &plist, sock.clone()).is_none(), "not installed");
+        let owner = d.path().join("owner");
+        std::fs::write(&owner, "uid=501\nname=bruce\n").unwrap();
+        assert!(screen_switcher_at(&app, &app, &plist, &owner, 501, sock.clone()).is_none(), "not installed");
         std::fs::write(&plist, "").unwrap();
-        let sw = screen_switcher_at(&app, &app, &plist, sock.clone()).expect("installed");
+        let sw = screen_switcher_at(&app, &app, &plist, &owner, 501, sock.clone()).expect("installed");
         assert_eq!(sw.name(), "rapp-daemon");
         assert!(!sw.runs_the_app(), "the service still reads its own bundle");
-        assert!(screen_switcher_at(&d.path().join("other.app"), &app, &plist, sock).is_none(), "a copy elsewhere");
+        assert!(screen_switcher_at(&d.path().join("other.app"), &app, &plist, &owner, 501, sock.clone()).is_none(), "a copy elsewhere");
+        assert!(screen_switcher_at(&app, &app, &plist, &owner, 502, sock.clone()).is_none(), "another account's service");
+        std::fs::remove_file(&owner).unwrap();
+        assert!(screen_switcher_at(&app, &app, &plist, &owner, 501, sock).is_none(), "no owner file");
     }
 
     #[test]

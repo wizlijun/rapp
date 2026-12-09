@@ -10,8 +10,7 @@ pub const SCREEN_HOST_ENV: &[&str] = &["RAPP_TOKEN"];
 
 /// One request per connection; `cmd` names it. `spawn-screen-host`: the owner's service asks the
 /// hand of session `uid` (0 = the login window) for a capture-only host while it is on the screen;
-/// `env` (only [`SCREEN_HOST_ENV`] names) is added to the host's environment. Older services send
-/// no `env` and the token in `args`; both work.
+/// `env` (only [`SCREEN_HOST_ENV`] names) is added to the host's environment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "kebab-case")]
 pub enum Request {

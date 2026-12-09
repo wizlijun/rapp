@@ -507,19 +507,11 @@ pub(crate) fn stop_screen_hosts(state: &State, keep: Option<u32>) {
 
 /// The arguments of a capture-only screen host: its input leaves on stdout as `post` lines (`--relay-input`). The
 /// token comes in its environment (`RAPP_TOKEN`, which the daemon is given apart), not on its command line where
-/// `ps` shows it to everyone; `argv_token`: on the command line, for a daemon that takes no environment.
-fn screen_host_args(argv_token: Option<&str>) -> Vec<String> {
-    let token: [&str; 2] = match argv_token {
-        Some(t) => ["--token", t],
-        None => ["--token-env", "RAPP_TOKEN"],
-    };
-    let listen = ["serve", "--app", crate::screen::DESKTOP, "--bind", "127.0.0.1", "--port", "0"];
-    listen.into_iter().chain(token).chain(["--json", "--relay-input"]).map(String::from).collect()
-}
-
-/// A daemon older than `spawn-screen-host`'s `env` refused it.
-fn refused_env(e: &anyhow::Error) -> bool {
-    format!("{e:#}").contains("unknown field")
+/// `ps` shows it to everyone.
+fn screen_host_args() -> Vec<String> {
+    ["serve", "--app", crate::screen::DESKTOP, "--bind", "127.0.0.1", "--port", "0", "--token-env", "RAPP_TOKEN", "--json", "--relay-input"]
+        .map(String::from)
+        .to_vec()
 }
 
 /// Starts the capture-only host in session `uid` through the screen-only daemon, within `SCREEN_START_WAIT`. The
@@ -529,13 +521,7 @@ async fn spawn_screen_host(state: &Arc<State>, uid: u32, gen: u64) -> Result<(u1
     let started = async {
         let env = vec![("RAPP_TOKEN".to_string(), token.clone())];
         let spawner = crate::screen::spawner(state, uid, env)?;
-        let spawned = match crate::prelogin::spawn_host(&spawner, screen_host_args(None)).await {
-            Err(e) if refused_env(&e) => {
-                let spawner = crate::screen::spawner(state, uid, Vec::new())?;
-                crate::prelogin::spawn_host(&spawner, screen_host_args(Some(&token))).await?
-            }
-            spawned => spawned?,
-        };
+        let spawned = crate::prelogin::spawn_host(&spawner, screen_host_args()).await?;
         let key = screen_key(uid);
         let port = run_spawned(state, spawned, crate::screen::DESKTOP, &key, gen, Some(uid)).await?;
         anyhow::Ok(port)
@@ -817,26 +803,15 @@ fn transcribe(state: &State, app: &str, ev: &str, v: &Value) {
 
 #[cfg(test)]
 mod screen_host_tests {
-    use super::{refused_env, screen_host_args, screen_key};
+    use super::{screen_host_args, screen_key};
 
-    /// The screen-only daemon starts only a relay-input `serve` (Task 4's rule); the token is in its environment,
-    /// or, for a daemon that takes none, on the command line.
+    /// The screen-only daemon starts only a relay-input `serve` (Task 4's rule); the token is in its environment.
     #[test]
     fn screen_host_args_relay_input() {
         assert_eq!(
-            screen_host_args(None),
+            screen_host_args(),
             ["serve", "--app", "desktop:", "--bind", "127.0.0.1", "--port", "0", "--token-env", "RAPP_TOKEN", "--json", "--relay-input"]
         );
-        assert_eq!(
-            screen_host_args(Some("abc")),
-            ["serve", "--app", "desktop:", "--bind", "127.0.0.1", "--port", "0", "--token", "abc", "--json", "--relay-input"]
-        );
-    }
-
-    #[test]
-    fn an_older_daemon_refuses_env() {
-        assert!(refused_env(&anyhow::anyhow!("bad request: unknown field `env`, expected `uid` or `args`")));
-        assert!(!refused_env(&anyhow::anyhow!("login window not ready")));
     }
 
     #[test]

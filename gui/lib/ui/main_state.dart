@@ -4494,8 +4494,9 @@ class MainState extends ChangeNotifier {
     final HubSession s;
     try {
       r.screenKey = _following(r) ? _followKey(r.id) : null;
+      r.askedFollow = _following(r) && !r.own;
       if (!reroute) _armScreenWait(r);
-      s = await hub!.open(r.id, r.app, embed: true, reconnect: reconnect, follow: _following(r) && !r.own);
+      s = await hub!.open(r.id, r.app, embed: true, reconnect: reconnect, follow: r.askedFollow);
     } catch (e) {
       if (!reroute && epoch != _backgroundEpoch) return; // the background already settled the record
       if (reroute) {
@@ -6389,8 +6390,15 @@ class MainState extends ChangeNotifier {
   void _noScreenPicture(SessionRecord r, {String? error}) {
     final noRecording = error != null &&
         ((missingFromError(error)?.contains(Permission.screenRecording) ?? false) || error.contains(Permission.screenRecording.hostName));
-    final who = screenOf(r.id)?.label ?? '另一个账户';
-    final why = noRecording ? '$who 那边还没允许 rApp 录屏，要在那个账户里允许一次' : '屏幕上的画面没拿到。${screenOwner(r.id)} 还在运行';
+    final s = screenOf(r.id);
+    final String why;
+    if (!noRecording) {
+      why = '屏幕上的画面没拿到。${screenOwner(r.id)} 还在运行';
+    } else if (s?.who == 'loginwindow') {
+      why = '登录窗口那边还没允许 rApp 录屏';
+    } else {
+      why = '${s?.label ?? '另一个账户'} 那边还没允许 rApp 录屏，要在那个账户里允许一次';
+    }
     unawaited(_reopen(r, own: true, why: why));
   }
 
@@ -6427,7 +6435,9 @@ class MainState extends ChangeNotifier {
 
   /// The hub's `screen` events: the owner's name is kept; a following session opened for another screen opens again,
   /// and one that went down (waiting to retry) because the screen moved opens at once. One that was opened before the
-  /// first event takes the screen it says. One that was asked for the owner's own is not touched.
+  /// first event takes the screen it says. One that was asked for the owner's own is not touched. One opened before the
+  /// device said it follows its screen got the owner's own desktop: it opens again following, once somebody else is on
+  /// the screen.
   void _trackScreens() {
     final h = hub!;
     _noteScreens();
@@ -6444,6 +6454,10 @@ class MainState extends ChangeNotifier {
         continue;
       }
       if (r.phase != Phase.live) continue;
+      if (!r.askedFollow) {
+        if (screenOf(e.key)?.own == false) unawaited(_reopen(r, own: false));
+        continue;
+      }
       if (r.screenKey == null) {
         r.screenKey = key; // opened before the device said who is on its screen
       } else if (r.screenKey != key) {
@@ -6474,6 +6488,7 @@ class MainState extends ChangeNotifier {
       } else {
         p.apps ??= apps;
       }
+      if (followsScreen(id) && hub != null) _trackScreens();
       _remap();
       _openCells();
       notifyListeners();
@@ -6493,6 +6508,7 @@ class MainState extends ChangeNotifier {
       }
       _setOnline(id, true, apps: apps);
       unawaited(hub!.terms(id).then((_) {}, onError: (_) {}));
+      if (apps.followsScreen && hub != null) _trackScreens(); // it may follow its screen now: a desktop opened before moves
     } catch (e) {
       _setOnline(id, false, error: '$e');
     }

@@ -387,7 +387,7 @@ pub(crate) fn log_request(state: &State, peer: &Peer, what: Value, reply: &Value
     state.log.event(lvl, "request", fields);
 }
 
-/// `{"app","side"?,"own"?}` for the open's log lines.
+/// `{"app","side"?,"follow"?}` for the open's log lines.
 fn open_fields(app: &str, side: bool, follow: bool) -> Value {
     let mut v = json!({"op": "open", "app": app});
     if side {

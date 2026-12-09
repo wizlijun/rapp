@@ -7424,6 +7424,51 @@ void main() {
       });
     });
 
+    test('a login window that may not record says so, without an account to allow it in', () {
+      env((a, t, port, st) {
+        say(a, t, bruce);
+        say(a, t, screen('loginwindow'));
+        openDesktop(a, st);
+        expect(opensOf(t).length, 2);
+        expect(st.hint, '登录窗口那边还没允许 rApp 录屏');
+      },
+          answer: (m) => m['follow'] == true
+              ? {'error': 'rapp-host exited: missing permission: Screen Recording\nAllow rApp (or the terminal running rapp-host) under System Settings'}
+              : null);
+    });
+
+    test('a desktop opened before the device said it follows its screen opens again following, once', () {
+      env((a, t, port, st) {
+        openDesktop(a, st);
+        final r = st.recordFor('111/desktop:')!;
+        expect(opensOf(t).single.containsKey('follow'), isFalse, reason: 'capabilities not known yet');
+        say(a, t, screen('loginwindow'));
+        expect(opensOf(t).length, 1);
+        // Its capabilities come: it follows its screen, and the login window is on it.
+        st.probes['111'] = DeviceProbe(Lamp.idle, '',
+            apps: AppList('111', 'lan', const [HubApp('desktop:', '桌面')], os: 'macos', capabilities: {'follows_screen': true}));
+        say(a, t, screen('loginwindow'));
+        a.elapse(const Duration(milliseconds: 100));
+        expect(opensOf(t).length, 2);
+        expect(opensOf(t).last['follow'], true);
+        expect(r.screenKey, st.screenOf('111')!.key);
+        say(a, t, screen('loginwindow'));
+        a.elapse(const Duration(milliseconds: 100));
+        expect(opensOf(t).length, 2, reason: 'once');
+      }, follows: false);
+    });
+
+    test('a desktop opened before the device said it follows its screen stays while the owner is on it', () {
+      env((a, t, port, st) {
+        openDesktop(a, st);
+        st.probes['111'] = DeviceProbe(Lamp.idle, '',
+            apps: AppList('111', 'lan', const [HubApp('desktop:', '桌面')], os: 'macos', capabilities: {'follows_screen': true}));
+        say(a, t, bruce);
+        a.elapse(const Duration(milliseconds: 100));
+        expect(opensOf(t).length, 1);
+      }, follows: false);
+    });
+
     test('a desktop opened before the first screen event takes the screen it says, without opening again', () {
       env((a, t, port, st) {
         openDesktop(a, st);

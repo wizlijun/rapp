@@ -422,6 +422,27 @@ async fn changed(state: &State, next: Screen) {
     crate::workers::stop_screen_hosts(state, next.session().filter(|uid| *uid != f.opts.me));
 }
 
+/// The system component went away, or its daemon stopped answering: watchers hear `installed:false` first, then every
+/// following session is moved and every screen host stopped, as when the screen changes (even if it did not).
+async fn component_gone(state: &State) {
+    let Some(f) = &state.screen else { return };
+    f.installed_now.store(false, Ordering::Relaxed);
+    let mut seq = 0;
+    f.now.send_modify(|_| seq = f.changes.fetch_add(1, Ordering::SeqCst) + 1);
+    state.log.event(Lvl::Info, "screen_component_gone", json!({}));
+    let following = state.following();
+    f.all_told(seq).await;
+    for sid in following {
+        state.kick_for(sid, SCREEN_CHANGED);
+    }
+    crate::workers::stop_screen_hosts(state, None);
+}
+
+/// Whether the owner file at `path` names `me` (the screen-only daemon works for this service).
+pub(crate) fn owner_file_names(path: &std::path::Path, me: u32) -> bool {
+    owner_is(std::fs::read_to_string(path).ok().as_deref(), me)
+}
+
 /// Runs `rapp-host screen` while this service follows the screen and the system component is installed, starting it
 /// again when it exits. Checked every `ScreenOpts::recheck`: installing, removing or changing the owner needs no
 /// restart, and a Mac that never installed it runs no child; while it follows without the component, `console` says
@@ -430,8 +451,13 @@ pub(crate) fn spawn(state: Arc<State>) -> Option<tokio::task::JoinHandle<()>> {
     let follow = state.screen.clone()?;
     Some(tokio::spawn(async move {
         let mut wait = RESTART_FIRST;
+        // Whether `rapp-host screen` ran since the component was last seen missing.
+        let mut hosted = false;
         loop {
             if !follow.wanted().await {
+                if std::mem::take(&mut hosted) {
+                    component_gone(&state).await;
+                }
                 // No child says who is on the screen: the kernel does, while this service follows it (so the GUI can
                 // say the component is missing); sessions routed on a screen host are moved.
                 let next = if follow.follows() {
@@ -444,6 +470,7 @@ pub(crate) fn spawn(state: Arc<State>) -> Option<tokio::task::JoinHandle<()>> {
                 tokio::time::sleep(follow.opts.recheck).await;
                 continue;
             }
+            hosted = true;
             let began = Instant::now();
             let ended = run_child(&state, &follow).await;
             follow.stop();
@@ -596,7 +623,6 @@ async fn watch_screen(follow: &Follow, s: &mut Pipe) -> Result<()> {
             sent = line;
         }
         follow.told(id, seq);
-        installed = follow.installed_now.load(Ordering::Relaxed);
         tokio::select! {
             n = s.read(&mut buf) => if !matches!(n, Ok(1..)) {
                 let _ = s.shutdown().await;
@@ -605,6 +631,8 @@ async fn watch_screen(follow: &Follow, s: &mut Pipe) -> Result<()> {
             r = rx.changed() => if r.is_err() {
                 let _ = s.shutdown().await;
                 return Ok(());
+            } else {
+                installed = follow.installed_now.load(Ordering::Relaxed);
             },
             _ = every.tick() => installed = follow.installed().await,
         }

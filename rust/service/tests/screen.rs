@@ -30,8 +30,6 @@ const SECRET: &str = "U0VDUkVULXBhc3N3b3Jk";
 enum Answer {
     Spawn,
     Refuse(&'static str),
-    /// A daemon older than `env`: refuses a request that has one, by name.
-    NoEnv,
 }
 
 /// One host the fake daemon started: who asked for it, and its stdout (for the test to write `post` lines on).
@@ -101,10 +99,7 @@ fn fake_daemon(sock: &Path, answer: Answer, port: u16) -> Spawns {
                 (Some("spawn-screen-host"), Answer::Refuse(why)) => {
                     s.write_all(format!("{}\n", json!({"ok": false, "error": why})).as_bytes()).unwrap()
                 }
-                (Some("spawn-screen-host"), Answer::NoEnv) if req.get("env").is_some() => s
-                    .write_all(b"{\"ok\":false,\"error\":\"bad request: unknown field `env`, expected `uid` or `args`\"}\n")
-                    .unwrap(),
-                (Some("spawn-screen-host"), Answer::Spawn | Answer::NoEnv) => {
+                (Some("spawn-screen-host"), Answer::Spawn) => {
                     let (mut in_r, in_w) = pipe();
                     let (out_r, mut out_w) = pipe();
                     let (err_r, err_w) = pipe();
@@ -627,20 +622,6 @@ async fn an_older_client_keeps_the_own_desktop() {
 }
 
 #[tokio::test]
-async fn an_older_daemon_gets_the_token_on_the_command_line() {
-    let rig = Rig::start(Owner::Me, Answer::NoEnv, login_window()).await;
-    let _w = rig.wait_screen(json!({"who": "loginwindow", "installed": true})).await;
-    let view = rig.ask(open(false)).await;
-    assert_eq!(view.first["ok"], true, "{}", view.first);
-    assert_eq!(rig.daemon.len(), 1);
-    let (_, args) = rig.daemon.first();
-    let at = args.iter().position(|a| a == "--token").expect("--token");
-    assert_eq!(json!(args[at + 1]), view.first["token"]);
-    assert!(rig.daemon.env(0).is_null(), "{}", rig.daemon.env(0));
-    rig.svc.stop();
-}
-
-#[tokio::test]
 async fn a_blink_of_unclear_moves_nobody() {
     let rig = Rig::start(Owner::Me, Answer::Spawn, login_window()).await;
     let mut watch = rig.wait_screen(json!({"who": "loginwindow", "installed": true})).await;
@@ -658,5 +639,23 @@ async fn a_blink_of_unclear_moves_nobody() {
     let line = next(&mut watch.lines).await.expect("a line");
     assert_eq!(line["screen"]["who"], "unclear", "{line}");
     assert!(view.ended_within(Duration::from_secs(5)).await, "not moved once unclear lasted");
+    rig.svc.stop();
+}
+
+#[tokio::test]
+async fn removing_the_component_moves_following_sessions() {
+    // The kernel still says the login window: the screen does not change, the component goes.
+    let rig =
+        Rig::start_full(Owner::Me, Answer::Spawn, login_window(), Duration::from_secs(3600), true, console_login_window).await;
+    let mut watch = rig.wait_screen(json!({"who": "loginwindow", "installed": true})).await;
+    let mut view = rig.ask(open(false)).await;
+    assert_eq!(view.first["ok"], true, "{}", view.first);
+    assert_eq!(rig.daemon.len(), 1);
+    std::fs::remove_file(rig.dir.path().join("owner")).unwrap();
+    let line = next(&mut watch.lines).await.expect("a line");
+    assert_eq!(line["screen"]["installed"], false, "{line}");
+    assert_eq!(line["screen"]["who"], "loginwindow", "{line}");
+    assert!(view.ended_within(Duration::from_secs(5)).await, "the following session stayed on the screen host");
+    until("the screen host to stop", || rig.daemon.stopped(0)).await;
     rig.svc.stop();
 }
