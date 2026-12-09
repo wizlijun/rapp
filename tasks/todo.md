@@ -3529,10 +3529,10 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 
 ## Host 管终端的 6 条命令，第 2 段：跨设备和界面（2026-12-09，feat/term-commands-p2，规格 `docs/superpowers/specs/2026-12-07-rapp-term-commands-design.md` §13）
 
-**只写了代码：没有编译，没有跑过任何测试，没有合并。** 用户 2026-12-09 让这台 Mac 先停编译，等用户发话。
+2026-12-09 编译并跑完门禁：Rust 3636 条过，2 条不过（`bare_id_prefers_lan`、`forcing_moves_new_requests_off_the_lan`，这台 Mac 上一直不过，和这条分支无关）；clippy 0 警告；`flutter analyze` 0 条，`flutter test` 6420 条过；`swift test` 616 条过。
 
-- [ ] 编译，跑完门禁：`cargo test --workspace --no-fail-fast`、`cargo clippy --workspace --all-targets -- -D warnings`、`flutter analyze`、`flutter test`
-- [ ] 规格 §9 第 2 段的 1–3 有自动测试（`rust/testkit/tests/term_cmds_far.rs`，两个真的服务、`rapp-term`、`rapp-cli`，窗口是测试自己的），要跑过
+- [x] 编译，跑完门禁：`cargo test --workspace --no-fail-fast`、`cargo clippy --workspace --all-targets -- -D warnings`、`flutter analyze`、`flutter test`
+- [x] 规格 §9 第 2 段的 1–3 有自动测试（`rust/testkit/tests/term_cmds_far.rs`，两个真的服务、`rapp-term`、`rapp-cli`，窗口是测试自己的），8 条都过
 - [ ] 合并到本机 main（会触发发版，先问用户）
 - 实机检查（两台 Mac：A 和 B，都装同一个新版本）：
   - [ ] 1 在 A 的 rApp 终端里 `rapp term open --on <B 的名字> --name w -- zsh`：B 上开出终端，B 的终端 app 没有跳到前台。B 上 `rapp term ls` 里“谁开的”是 A 的那个终端。接着 `send`、`wait --after`、`read`、`end` 走一圈。`end` 之前先在 B 的别的终端里 `end` 它：退出码 5，它还在
