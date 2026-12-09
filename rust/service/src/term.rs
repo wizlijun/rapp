@@ -151,6 +151,25 @@ fn whole_answer(r: Result<Value>) -> Value {
     }
 }
 
+/// `list` or watch line `v` with `files` on each session that has handed over some (`Grants::said`), as many as there are.
+/// None are told without a data root (pre-login).
+fn with_files(state: &State, mut v: Value) -> Value {
+    let Some(data) = state.own_name.data_root() else { return v };
+    let Some(rows) = v["terms"].as_array_mut() else { return v };
+    for t in rows {
+        let n = t["id"].as_str().map_or(0, |id| state.res.said(id, data));
+        if n > 0 {
+            t["files"] = json!(n);
+        }
+    }
+    v
+}
+
+/// The line for `raw`, the worker's last, when a count of files has changed since `sent`: what a watch writes again.
+fn refiled(state: &State, raw: &Value, sent: &Value, line: impl Fn(Value) -> Value) -> Option<Value> {
+    Some(line(with_files(state, raw.clone()))).filter(|l| l != sent)
+}
+
 /// One terminal-session request from B, logged as one `request` line.
 pub async fn request<S: AsyncRead + AsyncWrite + Unpin + Send>(
     state: &Arc<State>,
@@ -163,7 +182,7 @@ pub async fn request<S: AsyncRead + AsyncWrite + Unpin + Send>(
         Err(e) => err(&e),
         Ok(_) => match op {
             Op::WatchTerms => return watch(state, s, peer, what).await,
-            Op::ListTerms => answer(ask(state, &json!({"op": "list"})).await),
+            Op::ListTerms => answer(ask(state, &json!({"op": "list"})).await.map(|v| with_files(state, v))),
             Op::OpenTerm { shell, from, app, label_from } => {
                 let r = answer(ask(state, &json!({"op": "open", "shell": shell, "from": from, "app": app})).await);
                 carry_label(state, label_from.as_deref(), &r);
@@ -340,6 +359,8 @@ pub(crate) async fn follow_local<S: AsyncRead + AsyncWrite + Unpin>(state: &Arc<
         Ok(w) => w,
         Err(e) => return finish(s, &err(&format!("{e:#}"))).await,
     };
+    let mut changes = state.res.said_changes();
+    let (mut raw, mut sent) = (Value::Null, Value::Null);
     let mut buf = [0u8; 256];
     loop {
         tokio::select! {
@@ -347,8 +368,16 @@ pub(crate) async fn follow_local<S: AsyncRead + AsyncWrite + Unpin>(state: &Arc<
                 let _ = s.shutdown().await;
                 return Ok(());
             },
+            _ = changes.changed() => if let Some(line) = refiled(state, &raw, &sent, ok).filter(|_| !raw.is_null()) {
+                write_json(s, &line).await?;
+                sent = line;
+            },
             line = watch.next() => match line {
-                Ok(Some(v)) => write_json(s, &ok(v)).await?,
+                Ok(Some(v)) => {
+                    sent = ok(with_files(state, v.clone()));
+                    raw = v;
+                    write_json(s, &sent).await?
+                }
                 Ok(None) => return finish(s, &err("the terminal worker ended the watch")).await,
                 Err(e) => return finish(s, &err(&format!("{e:#}"))).await,
             },
@@ -385,13 +414,20 @@ async fn follow<S: AsyncRead + AsyncWrite + Unpin + Send>(
     port: u16,
     token: &str,
 ) -> Result<()> {
+    let mut changes = state.res.said_changes();
+    let mut raw = Value::Null;
     let (mut w, line) = match first(port, token, &json!({"op": "watch"}), ASK_WAIT).await {
-        Ok((w, v)) => (Some(w), answer(Ok(v))),
+        Ok((w, v)) => {
+            let line = answer(Ok(with_files(state, v.clone())));
+            raw = v;
+            (Some(w), line)
+        }
         Err(e) => (None, answer(Err(e))),
     };
     log_request(state, peer, what, &line);
     let Some(w) = w.as_mut().filter(|_| line["ok"] == true) else { return finish(s, &line).await };
     write_json(s, &line).await?;
+    let mut sent = line;
     let mut buf = [0u8; 256];
     loop {
         tokio::select! {
@@ -399,12 +435,22 @@ async fn follow<S: AsyncRead + AsyncWrite + Unpin + Send>(
             n = s.read(&mut buf) => if !matches!(n, Ok(1..)) {
                 break;
             },
+            // Only the count of files changed: the worker's last list again.
+            _ = changes.changed() => {
+                let Some(line) = refiled(state, &raw, &sent, |v| answer(Ok(v))) else { continue };
+                if write_json(s, &line).await.is_err() {
+                    break;
+                }
+                sent = line;
+            }
             v = next(w) => {
                 let Ok(Some(v)) = v else { break };
-                let line = answer(Ok(v));
+                let line = answer(Ok(with_files(state, v.clone())));
+                raw = v;
                 if write_json(s, &line).await.is_err() || line["ok"] != true {
                     break;
                 }
+                sent = line;
             }
         }
     }

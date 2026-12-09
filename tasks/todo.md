@@ -3260,7 +3260,7 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - 留给第 2 段：
   - [x] 人在界面上点一下，要写一行 `ok` 的留痕（feat/term-open-files 做了）
   - [x] `put` 打印的路径，在 Windows 上会是 `\\?\` 开头的，要整理（feat/term-attach 做了）
-  - 没取完、没送完又不再有人接着传的 `.rapp-part` 不会被清理
+  - 没取完、没送完又不再有人接着传的 `.rapp-part` 不会自动清理；设置里「清空」会删掉 10 分钟没动过的
   - 没有本机副本时，钥匙被撤销、中继限流这几种也只说「连不上」；`rapp res ls` 问别的设备时，个别网络错误还是英文
 
 ## Linux 0.15.146 版本跟随对齐与发布（2026-12-08）
@@ -3369,8 +3369,44 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
   - [ ] 11 A 的 `~/Documents` 里放一个文件，在终端里 `echo` 它的完整路径：有下划线，点得开。记下 A 上有没有弹「访问文稿文件夹」的授权框，不允许时是什么样
   - [ ] 12 A 上跑十分钟很忙的日志，每行一个新路径：`i=0; while sleep 0.1; do i=$((i+1)); echo log/$i.txt; done`，B 一直看着。B 是电脑，或和 A 在同一个局域网时，A 的 `~/Library/Logs/rapp/service.log` 不因此变长；B 是手机或平板、走中继时，每问一次留一行连接记录，一分钟约 6 行，这是接受的。A 和 B 的 CPU 都低；停下来后 `echo docs/a.md`，十几秒内有下划线
   - [ ] 13 iPhone 和 iPad：软键盘开着时点一个文件，再关掉预览：画面和键盘都还正常，能接着打字
-- 留给以后：5 MB 的设置；「在远端打开」；Markdown 查看页和配图；只有文件名、不带目录的不认；全屏程序自己断开的路径不认；盘卡住时 `rapp res ls` 会把没问到大小的文件说成「文件没了」
+- 留给以后（5 MB 的设置、「在远端打开」、Markdown 查看页和配图，feat/res-view 做了）：只有文件名、不带目录的不认；全屏程序自己断开的路径不认；盘卡住时 `rapp res ls` 会把没问到大小的文件说成「文件没了」
 - [ ] 请 Windows 的集成会话留意：点后台窗口时按下和得到焦点的先后没有在 Windows 上看过；能运行的文件名字里带逗号、空格时，资源管理器选中的是不是它，也没有看过
+
+## 会话资源第 4 段：卡片和大纲（feat/res-cards，2026-12-09）
+
+规格 `docs/superpowers/specs/2026-12-07-rapp-session-resources-design.md` §7、§17；计划 `docs/superpowers/plans/2026-12-09-rapp-res-cards.md`
+
+- [x] `rapp res card`、`rapp res toc` 把卡片和大纲写进数据目录并交出去；手机和平板的查看页有「卡片」「大纲」，没有卡片时是「生成卡片」；可选的 skill 在 `integrations/claude-code/rapp-files/`
+- 实机检查（A 是文件所在的 Mac，B 是手机；两边都装同一个新版本）：
+  - [ ] 1 A 的终端：`printf '结论在这里\n· 一条要点\n' | rapp res card docs/a.md`，打印一个地址；`~/rapp/files/cards/` 下面有它，项目目录里没有多出文件
+  - [ ] 2 手机上点 `docs/a.md`：有「卡片」，点开是两行。改一下 `a.md` 再点开：卡片上写「文档后来改过」
+  - [ ] 3 A 上开 Claude Code，让它写一份没有卡片的文档。手机点开，点「生成卡片」：那个会话收到一句话，它运行 `rapp res card`，几分钟内「卡片」自己出现。Codex、OpenCode 各试一次，记下它们问不问权限
+  - [ ] 4 Claude Code 正在问「允许吗」时点「生成卡片」：不送，写「它在等你回答，先去回答」。前台是命令行时也不送
+  - [ ] 5 装上 skill，让 Claude Code 写一篇长文档，不提卡片：它自己交出文档和卡片
+  - [ ] 6 没装 skill 时，前 3 段的功能照常
+- 已知的限制：0.15.147 到这一版之前的设备也会出「生成卡片」，那边没有这条命令；等了 3 分钟才写好的卡片，要重新打开文档才看得到；从「资源」里打开的旧文件没有卡片按钮；HTML 和系统预览里没有卡片
+- 汇报卡片规格里的 skill 还没有做，做的时候和 `rapp-files` 合并
+
+## 会话资源第 3 段：查看页、在远端打开、资源页（feat/res-view，2026-12-09）
+
+规格 `docs/superpowers/specs/2026-12-07-rapp-session-resources-design.md` §6、§16；计划 `docs/superpowers/plans/2026-12-09-rapp-res-view.md`
+
+- [x] 手机和平板有自己的查看页：Markdown 带大纲和图片，图片能放大，HTML 在应用里打开；大文件可以在远端打开；手机首页卡片写「这个会话交出了 N 个文件」；取到本机的文件列在一处
+- 实机检查（A 是文件所在的 Mac，B 是看的那台；两边都装同一个新版本）：
+  - [ ] 1 A 的终端里让 AI 写一份带两张图的 `.md`，图在旁边的目录里。iPhone 上点它：看到正文和图，「大纲」点一个标题，跳到那里。AI 再往里加一张图，关掉再点一次：新图也在
+  - [ ] 2 A 的终端里 `mkfile 6m docs/big.pdf; echo docs/big.pdf` 换成一个真的大 PDF。iPhone 上点它：先写大小，三个按钮。点「在远端打开」：A 上默认应用开了它，手机进到那个应用的画面。等的时候切到别的会话：不会被拉走，有一句提示
+  - [ ] 3 A 锁着屏时再做一次第 2 条；默认应用要启动很久的（比如 Xcode）再做一次
+  - [ ] 4 `echo ls > docs/r.command` 这类能运行的文件超过 5 MB 时点「在远端打开」：A 上什么都不运行，手机上说明原因
+  - [ ] 5 iPhone、iPad、安卓各点一个 AI 写的 HTML（带图、带脚本画的图表、没写编码的中文）：样子对，「完成」「分享」能用，网页里的链接在浏览器里开。iOS 在网页里左右滑能前进后退
+  - [ ] 6 iPad 接键盘：查看页和网页开着时打字，终端里不能多出字；网页里的输入框能打字
+  - [ ] 7 安卓：从网页点链接到浏览器、分享，再回来，会话没有断
+  - [ ] 8 手机首页：会话用 `rapp res add` 交出 3 个文件，卡片上写「这个会话交出了 3 个文件」，点开是这 3 个，新的在前
+  - [ ] 9 A 关机，手机「资源」里点取过的文件：打开的是本机那份，写明什么时候取的。每一行有设备名和原路径
+  - [ ] 10 Mac 的「资源」里打开一个文件，关掉再看列表：时间和位置没变。删一个，清空一次；正在取大文件时清空，那个文件照样取完
+  - [ ] 11 设置里把「超过多大先问」改成 1 MB，点一个 2 MB 的文件：先问
+- 已知的限制：iPad 键盘在网页链接上按回车不打开；安卓的网页用脚本读旁边的文件读不到（iOS 可以）；文档里的图片名大小写和磁盘上不一样时缺图；图片本身是符号链接时缺图；「超过多大先问」不管文档带来的图，这些最多 20 MB
+- 没有证实的假设：登录后的 macOS 服务总有桌面，所以清单里都写 `opens`
+- [ ] 请 Windows 的集成会话留意：新代码只做过类型检查；单个大写字母的目录会当成盘符显示
 
 ## 终端输入框带附件（feat/term-attach，2026-12-08）
 
@@ -3477,3 +3513,15 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.160`（`291aaa31` / `a61debde`，合并覆盖 `0.15.148`–`0.15.160`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.160](https://github.com/wizlijun/rapp/releases/tag/v0.15.160) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
 - [x] 补齐 Linux 入口分发与对齐 `0.15.148`–`0.15.160`（在 `scripts/linux/rapp` 新增 `auth` CLI 子命令分发，在 `scripts/test-linux-launcher.py` 补齐 `rapp auth give/take/ls/run` 检查，先前在 `scripts/test-linux-bundle.py` 补齐 `rapp-center` `/v1/routes` `prefs` `'projects': True`；对齐统一 `shared/projects.json`、终端 app 拖动排序与本机设置排序、总览每设备「重连」、中继断线换新端口、Hologram/Terminal/Ink 主题名、开源许可页 +12 打包许可文件、两行统一卡片与长按任务详情、OpenCode 状态/按钮/宽度适配、终端点击打开文件 `xdg-open`、终端输入框附件 `HostAttachSource(LinuxSessionHost())`、OSC 7501/7577、`rapphub.com/dl/whisper-ggml-base.bin` 按时区/地区选源下载与 `rapp auth` 金库通行包）：通过 25 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-cli`（195/195）、`rapp-net --lib`、`rapp-service --lib`、`rapp-hub --lib`、`rapp-term --lib --test serve`、`rapp-testkit`（`auth` 18/18、`hub` 62/62、`relay_port` 2/2；此前 `0.15.159` 全量通过 `rapp-conn` 90/90、`res` 89/89 与 Flutter 全量 6,228 项测试 `+6228 ~8`）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 `0.15.160` 变更定向 Flutter 测试（`+626 ~1`）。
 - [x] `v0.15.160`（源码 `24554241`）双格式包逐字节对比（55 文件含 12 个许可文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.160` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-09-linux-015160-parity.md`。
+
+## Linux 0.15.161 版本跟随对齐与发布（2026-12-09）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.161`（`eec497d9` / `6d659178`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.161](https://github.com/wizlijun/rapp/releases/tag/v0.15.161) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 对齐 `0.15.161`（`feat/res-view`：`资源` 本机已取文件列表、自定义大文件先问阈值、远端 Mac 默认应用打开大文件、文档引用图片/资源一并拉取、手机/平板 Markdown 与 HTML 查看页、新增 `markdown: ^7.3.0` 与第 13 个打包许可文件 `markdown.txt`、断点续传截断保护）：通过 25 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-conn`（111/111）、`rapp-service --lib`、`rapp-hub --lib`、`rapp-testkit --test res`（98/99，仅上游已知 debug 10s IPC 超时抖动项 `get_through_the_relay_goes_on_after_a_break` 超时，其余含 `hub_gets_through_the_relay_and_goes_on_after_a_break` 与 `put_through_the_relay_goes_on_after_a_break` 全过）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 全量 6,353 项测试（`+6353 ~10` 零失败一次通过）。
+- [x] `v0.15.161`（源码 `1b78d421`）双格式包逐字节对比（56 文件含 13 个许可文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.161` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-09-linux-015161-parity.md`。
+
+## Linux 0.15.162 版本跟随对齐与发布（2026-12-09）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.162`（`09864dc8` / `ecae847e`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.162](https://github.com/wizlijun/rapp/releases/tag/v0.15.162) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 对齐 `0.15.162`（`feat/res-cards`：`rapp res card` / `rapp res toc` 卡片与大纲写入私有目录 `files/cards/`、查看页卡片与大纲切换、文档修改后提示过期、缺失卡片一键请原会话生成、已取文件列表过滤伴生文件，并在 `scripts/test-linux-launcher.py` 补充 `res card`/`toc` 启动分发检查与更新 `README-LINUX.txt`）：通过 25 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-cli`（237/237）、`rapp-conn`（152/152）、`rapp-service --lib`（434/434）、`rapp-hub --lib`（73/73）、`rapp-testkit --test res`（104/105，含全部 6 项新增 `cli_card_*` 用例，仅上游已知 debug 10s IPC 超时抖动项 `get_through_the_relay_goes_on_after_a_break` 超时）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 `0.15.162` 定向 6 个 Flutter 测试套件（`+126 ~2` 全过）。
+- [x] `v0.15.162`（源码 `fadf9053`）双格式包逐字节对比（56 文件含 13 个许可文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.162` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-09-linux-015162-parity.md`。

@@ -34,19 +34,21 @@ impl Giver for Other<'_> {
     }
 }
 
-/// IPC `res_get` `{"addr","ui","ask_over"?}`: the file of that address as a path on this device, with one line in the trace.
+/// IPC `res_get` `{"addr","ui","ask_over"?,"refs"?}`: the file of that address as a path on this device, with one line in the trace.
 /// An address of this very device gives the file itself. When `asker` goes away the transfer is broken off. When more than
 /// `ask_over` bytes must come, none does and there is no line: the error is `big`, with the `size` of the file.
+/// `refs`, only with `ui`: what a document of another device refers to comes too, as far as it does (`fetch_refs`), before the
+/// reply, which is about the document alone.
 pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
     let (data, own) = match here(state) {
         Ok(h) => h,
         Err(r) => return own_lack(r),
     };
-    let addr = cmd["addr"].as_str().and_then(rapp_net::res_addr::parse).filter(|(d, ..)| rapp_net::crypto::is_valid_id(d));
-    let Some((device, term, path)) = addr else { return err("bad address") };
-    let term = rapp_term::key::stored_id(&term);
+    let Some((device, term, path)) = addressed(cmd) else { return err("bad address") };
     let (ts, mine, ui) = (now_ms(), device == own, cmd["ui"] == true);
     let (ask_over, mut moved) = (cmd["ask_over"].as_u64(), 0);
+    let other = Other { state, device: &device, asker };
+    let mut copy = None;
     let r = if mine {
         match open(state, &term, &path, ui, ("local", None)).await {
             Ok(f) => ok(json!({"path": f.path.to_string_lossy(), "bytes": f.size, "fresh": false})),
@@ -54,7 +56,11 @@ pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
         }
     } else {
         match store::local_path(&data, &device, &path) {
-            Ok(dest) => fetch::fetch(&data, &dest, &Other { state, device: &device, asker }, &Want { term: &term, path: &path, ui, ask_over }, &mut moved).await,
+            Ok(dest) => {
+                let r = fetch::fetch(&data, &dest, &other, &Want { term: &term, path: &path, ui, ask_over }, &mut moved).await;
+                copy = (r["ok"] == true && r["stale"] != true).then_some(dest);
+                r
+            }
             Err("bad address") => return err("bad address"),
             Err(e) => err(e),
         }
@@ -63,12 +69,23 @@ pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
         return r;
     }
     let line = rapp_conn::res::log::got(ts, (!mine).then_some(device.as_str()), (&term, &path), ui, moved, &r);
-    super::log::noted(state, data, own, line).await;
+    super::log::noted(state, data.clone(), own.clone(), line).await;
+    if let Some(copy) = copy.filter(|_| ui && cmd["refs"] == true) {
+        for line in fetch::fetch_refs(&data, &device, &other, &term, &path, &copy).await {
+            super::log::noted(state, data.clone(), own.clone(), line).await;
+        }
+    }
     r
 }
 
+/// Device, session (as it is stored, `key::stored_id`) and path of the `addr` in `cmd`; None when that is none of a device.
+pub(super) fn addressed(cmd: &Value) -> Option<(String, String, String)> {
+    let (device, term, path) = cmd["addr"].as_str().and_then(rapp_net::res_addr::parse)?;
+    rapp_net::crypto::is_valid_id(&device).then(|| (device, rapp_term::key::stored_id(&term), path))
+}
+
 /// Why a device could not be asked, as the reply has it.
-fn unasked(e: PipeErr) -> String {
+pub(super) fn unasked(e: PipeErr) -> String {
     match e {
         PipeErr::Other(why) => fetch::unasked(&why).into(),
         e => e.as_str().into(),
@@ -100,6 +117,17 @@ mod tests {
         assert_eq!(unasked(PipeErr::Other("bad key".into())), "bad key");
         assert_eq!(unasked(PipeErr::NoKey), "no key");
         assert_eq!(unasked(PipeErr::Refused("denied".into())), "denied");
+    }
+
+    /// For getting a file and for opening one on its device.
+    #[test]
+    fn an_address_is_taken_with_a_key_in_either_case() {
+        let of = |addr: &str| addressed(&json!({"addr": addr}));
+        let want = Some(("123456789".to_string(), "term:pty:1796734500T0A".to_string(), "/a/B.md".to_string()));
+        for term in ["term:pty:1796734500T0A", "term:pty:1796734500t0a"] {
+            assert_eq!(of(&rapp_net::res_addr::format("123456789", term, "/a/B.md")), want, "{term}");
+        }
+        assert_eq!(of(&rapp_net::res_addr::format("mini", "term:pty:1796734500T0A", "/a/B.md")), None);
     }
 
     #[tokio::test]

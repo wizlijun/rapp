@@ -63,7 +63,7 @@ main{max-width:none}
 .platform-card{display:flex;flex-direction:column;justify-content:space-between;gap:10px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);transition:border-color .15s,background .15s}
 a.platform-card:hover{border-color:var(--on);background:var(--raise);color:var(--on)}
 .platform-card[data-selected="true"]{border-color:var(--text);background:var(--raise);box-shadow:var(--glow)}
-.platform-card.unavailable,.platform-card.soon{opacity:.72}
+.platform-card.unavailable{opacity:.72}
 .platform-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
 .platform-name{font-size:13px;font-weight:600;color:var(--text);line-height:1.35}
 .platform-arch{font-size:10px;color:var(--muted);margin-top:3px;line-height:1.4}

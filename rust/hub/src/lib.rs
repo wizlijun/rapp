@@ -588,6 +588,7 @@ impl Hub {
             Some("peek") => peek::command(self, v).await?,
             Some("res_ls") => res::list(self, v).await?,
             Some("res_get") => res::get(self, v, stop.unwrap_or_default()).await?,
+            Some("res_open") => res::open(self, v).await?,
             Some("res_put") => res::put(self, v, stop.unwrap_or_default()).await?,
             Some("res_stop") => res::stop(self, v)?,
             Some("set_service") => services::command(self, v).await?,

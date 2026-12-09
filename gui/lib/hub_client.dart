@@ -181,7 +181,7 @@ class AppList {
 /// One terminal session of a device (`terms` event, spec §6). [host] is null on the device itself.
 class TermRow {
   const TermRow(this.id, this.name, this.command, this.host, this.panes, this.attached, this.activity, this.dead,
-      this.unread, {this.ps, this.title, this.fg, this.shell, this.reply = false});
+      this.unread, {this.ps, this.title, this.fg, this.shell, this.reply = false, this.files = 0});
   final String id, name, command;
   final String? host;
   final int panes, attached;
@@ -205,6 +205,9 @@ class TermRow {
 
   /// Whether the device can answer this session without a view (`reply_term`); false from an old device.
   final bool reply;
+
+  /// How many files the session handed over (`rapp res add`); 0 when none, or from a device that does not tell.
+  final int files;
 
   /// What to show for the session: the program's title (without a spinner in front), else its name.
   String get shown {
@@ -379,7 +382,7 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
             _int(r['attached']), _int(r['activity']), r['dead'] == true, r['unread'] == true,
             ps: termPs(r['ps']), title: switch (r['title']) { String s when s.isNotEmpty => s, _ => null },
             fg: switch (r['fg']) { String s when s.isNotEmpty => s, _ => null }, shell: switch (r['shell']) { bool b => b, _ => null },
-            reply: r['reply'] == true),
+            reply: r['reply'] == true, files: _int(r['files'])),
     ],
     hosts: [
       for (final h in (m['hosts'] as List? ?? const []).whereType<Map>())
@@ -1185,7 +1188,16 @@ class HubFiles implements FilesApi {
   }
 
   @override
-  FileGet get(String device, String addr, {int? askOver}) => _HubGet(hub, device, addr, askOver);
+  FileGet get(String device, String addr, {int? askOver, bool refs = false}) => _HubGet(hub, device, addr, askOver, refs);
+
+  @override
+  Future<({String app, String name})> openThere(String device, String addr) async {
+    try {
+      return openedIn(await hub._request({'cmd': 'res_open', 'id': device, 'addr': addr}, 'res_open'));
+    } on HubException catch (e) {
+      throw FileError(e.message);
+    }
+  }
 
   @override
   FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false}) =>
@@ -1229,8 +1241,8 @@ class _HubPut implements FilePut {
 }
 
 class _HubGet implements FileGet {
-  _HubGet(this._hub, String device, this._addr, int? askOver) {
-    done = _run(device, askOver);
+  _HubGet(this._hub, String device, this._addr, int? askOver, bool refs) {
+    done = _run(device, askOver, refs);
   }
 
   final HubClient _hub;
@@ -1239,9 +1251,9 @@ class _HubGet implements FileGet {
   @override
   late final Future<GotFile> done;
 
-  Future<GotFile> _run(String device, int? askOver) async {
+  Future<GotFile> _run(String device, int? askOver, bool refs) async {
     try {
-      final m = await _hub._request({'cmd': 'res_get', 'id': device, 'addr': _addr, 'ask_over': ?askOver}, 'res_get');
+      final m = await _hub._request({'cmd': 'res_get', 'id': device, 'addr': _addr, 'ask_over': ?askOver, if (refs) 'refs': true}, 'res_get');
       if (m['big'] == true) throw FileTooBig(m['size'] as int);
       return GotFile.fromJson(m);
     } on HubException catch (e) {

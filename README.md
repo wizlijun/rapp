@@ -149,5 +149,6 @@ Thanks to the open-source projects that informed or support rApp:
 - [voicekey](https://github.com/J3n5en/voicekey) (Apache-2.0, Copyright 2026 J3n5en) — Android's recording and recognition interface and Windows' offline recognition are adapted from it.
 - [OpenASR](https://github.com/QuintinShaw/openasr) — a reference when choosing the speech model.
 - [Fcitx5](https://github.com/fcitx/fcitx5) — the input method behind rApp's smooth writing-panel input.
+- [markdown](https://github.com/dart-lang/tools/tree/main/pkgs/markdown) (BSD-3-Clause, the Dart project authors) — parses the Markdown documents shown on phones and tablets.
 - [Flutter](https://github.com/flutter/flutter) and [GTK](https://www.gtk.org/) — user interfaces.
 - [Tokio](https://github.com/tokio-rs/tokio), [Quinn](https://github.com/quinn-rs/quinn), and [rustls](https://github.com/rustls/rustls) — networking foundations.

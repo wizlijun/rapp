@@ -11,11 +11,13 @@ import '../embed/voice_hotkey.dart';
 import '../embed/voice_key_gate.dart';
 import '../embed/phrases.dart';
 import '../embed/strip_cmds.dart';
+import '../files/from_list.dart' show FromSizeRow;
 import '../pages/cmds_page.dart';
 import '../pages/layout_page.dart';
 import '../pages/licenses_page.dart' show openLicensesPage;
 import '../pages/phrases_page.dart';
 import '../store_build.dart';
+import 'ask_over_row.dart';
 import 'components_page.dart' show openComponentsDevicesPage;
 import 'controls.dart';
 import 'voice_engine_row.dart';
@@ -270,6 +272,8 @@ class _Footer extends StatelessWidget {
             if (state.termHistory case final on? when defaultTargetPlatform != TargetPlatform.windows)
               toggle(const Key('term-history'), '记录终端历史', on, state.setTermHistory,
                   note: '这台电脑上的终端：你说过的话和程序每次停下的那一屏。只存在这台电脑上'),
+            AskOverRow(state: state, style: small),
+            FromSizeRow(state: state, style: small),
             // Only where there is a local input method to switch (not Windows/Android).
             if (state.imeIntent != null)
               toggle(const Key('ime-intent-switch'), '打开写作版时切到中文，回到画面时切回英文', state.prefs.imeIntent,

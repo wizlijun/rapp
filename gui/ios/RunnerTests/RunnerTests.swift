@@ -1,4 +1,5 @@
 import UniformTypeIdentifiers
+import WebKit
 import XCTest
 
 @testable import Runner
@@ -35,6 +36,224 @@ class RunnerTests: XCTestCase {
     XCTAssertNil(IosPlugin.fetched(from.path + "/in", in: root.appendingPathComponent("none")))
   }
 
+}
+
+class WebPreviewTests: XCTestCase {
+
+  private var root: URL!
+  private var dir: URL { root.appendingPathComponent("w") }
+
+  /// `w` is the page's directory, with a link that stays in it and two that lead out.
+  override func setUpWithError() throws {
+    let fm = FileManager.default
+    root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    for dir in ["w/图 1", "w2"] {
+      try fm.createDirectory(at: root.appendingPathComponent(dir), withIntermediateDirectories: true)
+    }
+    for file in ["w/a.html", "w/图 1/b[1].png", "w2/a.html", "key"] {
+      try Data("x".utf8).write(to: root.appendingPathComponent(file))
+    }
+    for (link, to) in [("in", "图 1/b[1].png"), ("out", "../key"), ("up", "..")] {
+      try fm.createSymbolicLink(atPath: root.appendingPathComponent("w/" + link).path, withDestinationPath: to)
+    }
+  }
+
+  override func tearDown() { try? FileManager.default.removeItem(at: root) }
+
+  func testAPageReadsOnlyFilesOfItsOwnDirectory() throws {
+    func allowed(_ text: String) throws -> Bool { WebPreview.allowed(try XCTUnwrap(URL(string: text), text), in: dir) }
+    for rest in ["a.html", "a.html?x=1#y", "%E5%9B%BE%201/b%5B1%5D.png", "in"] {
+      XCTAssertTrue(try allowed("rapp-copy://page/" + rest), rest)
+      XCTAssertFalse(try allowed("rapp-copy://other/" + rest), rest)
+    }
+    for rest in [
+      "../key", "%2e%2e/key", "..%2Fkey", "..%2Fw2%2Fa.html", "out", "up/key", "up/w2/a.html", "", "%E5%9B%BE%201", "none.png",
+    ] {
+      XCTAssertFalse(try allowed("rapp-copy://page/" + rest), rest)
+    }
+    XCTAssertFalse(WebPreview.allowed(dir.appendingPathComponent("a.html"), in: dir), "not even its own by file:")
+    for url in ["https://a.cn/b.js", "http://a.cn/b.png", "HTTPS://a.cn", "data:text/plain,x", "blob:null/1-2"] {
+      XCTAssertTrue(try allowed(url), url)
+    }
+    for url in ["file:///etc/hosts", "ftp://a.cn/b", "rapp://x", "javascript:1", "about:blank", "tel:1", "a.html"] {
+      XCTAssertFalse(try allowed(url), url)
+    }
+  }
+
+  /// A page as the web view shows it: what it uses, fetches and links to.
+  @MainActor func testAPageIsServedItsOwnDirectoryAndNothingElse() async throws {
+    let png = UIGraphicsImageRenderer(size: CGSize(width: 5, height: 5)).pngData { _ in }
+    let gbk = Data([0xd6, 0xd0, 0xce, 0xc4])  // 中文
+    let big = Data((0..<3_000_000).map { UInt8(truncatingIfNeeded: $0 % 251) })
+    let texts: [String: String] = [
+      "w/页 100%.html": "<!doctype html><p id=p>开始", "w/图 1/c.html": "<p id=q>inner", "w/d.json": "012345",
+      "w/s.js": "window.beside = 1", "w/m.mjs": "export default 7", "key.js": "window.outside = 1",
+      "w/u.js": "'中'", "w/u.css": "/* 中 */", "w/u.svg": "<svg/>", "w/ascii.html": "<meta charset='gb2312'>a",
+      "w/8.html": "<META http-equiv=x content='a; charset=UTF-8'>中",
+    ]
+    let others: [String: Data] = [
+      "w/图 1/b.png": png, "w/50%.png": png, "w/图 5%.png": png, "key.png": png, "w/big.bin": big, "w/x.wasm": Data([0, 0x61]),
+      "w/g.html": Data("<meta charset=gbk><p id=g>".utf8) + gbk, "w/g.js": gbk,
+    ]
+    for (path, data) in others.merging(texts.mapValues { Data($0.utf8) }, uniquingKeysWith: { a, _ in a }) {
+      try data.write(to: root.appendingPathComponent(path))
+    }
+    try FileManager.default.createSymbolicLink(
+      atPath: root.appendingPathComponent("w/out.png").path, withDestinationPath: "../key.png")
+    let outside = try XCTUnwrap(IosPlugin.fetched(root.path + "/key.png", in: root)).deletingLastPathComponent().absoluteString
+    let preview = WebPreview(try XCTUnwrap(IosPlugin.fetched(root.path + "/w/页 100%.html", in: root)))
+    preview.loadViewIfNeeded()
+    let web = preview.web
+    func js(_ body: String, _ args: [String: Any] = [:]) async throws -> Any? {
+      try await web.callAsyncJavaScript(body, arguments: args, contentWorld: .page)
+    }
+    func shows(_ id: String) async throws {
+      for _ in 0..<200 {
+        if try await js("return !!document.getElementById(id)", ["id": id]) as? Bool == true { return }
+        try await Task.sleep(nanoseconds: 50_000_000)
+      }
+      XCTFail("no \(id)")
+    }
+    func loads(_ tag: String, _ src: String) async throws -> Bool? {
+      try await js(
+        """
+        return await new Promise(done => {
+          const e = document.createElement(tag)
+          e.onload = () => done(true)
+          e.onerror = () => done(false)
+          e.src = src
+          document.body.append(e)
+        })
+        """, ["tag": tag, "src": src]) as? Bool
+    }
+    func get(_ src: String, range: String? = nil) async throws -> [String] {
+      try await js(
+        """
+        try {
+          const r = await fetch(src, range ? {headers: {Range: range}} : {})
+          return [String(r.status), r.headers.get('content-type') ?? '', r.headers.get('content-range') ?? '', await r.text()]
+        } catch (e) { return ['failed'] }
+        """, ["src": src, "range": range ?? ""]) as? [String] ?? []
+    }
+    try await shows("p")
+    let text = try await js("return document.getElementById('p').textContent") as? String
+    XCTAssertEqual(text, "开始")
+
+    for src in ["图 1/b.png", "%E5%9B%BE%201/b.png?v=1#x", "50%25.png", "50%.png", "图 5%.png", "图%205%25.png"] {
+      let ok = try await loads("img", src)
+      XCTAssertEqual(ok, true, src)
+    }
+    for src in ["../key.png", "..%2Fkey.png", "%2e%2e/key.png", "out.png", "up/key.png", outside + "key.png", outside + "w/50%25.png"] {
+      let ok = try await loads("img", src)
+      XCTAssertEqual(ok, false, src)
+    }
+    for (src, want) in [("s.js?v=2", true), ("../key.js", false), ("..%2Fkey.js", false), ("up/key.js", false), (outside + "key.js", false)] {
+      let ok = try await loads("script", src)
+      XCTAssertEqual(ok, want, src)
+    }
+    let ran = try await js("return [window.beside ?? 0, window.outside ?? 0, (await import('./m.mjs')).default]") as? [Int]
+    XCTAssertEqual(ran, [1, 0, 7])
+
+    let utf8 = "; charset=utf-8"
+    let types: [String: String] = [
+      "x.wasm": "application/wasm", "50%25.png": "image/png", "g.html": "text/html", "ascii.html": "text/html", "g.js": "text/javascript",
+      "8.html": "text/html" + utf8, "u.js": "text/javascript" + utf8, "u.css": "text/css" + utf8, "u.svg": "image/svg+xml" + utf8,
+    ]
+    for (src, want) in types {
+      let got = try await get(src)
+      XCTAssertEqual(got.dropFirst().first, want, src)
+    }
+    for (src, range, want) in [
+      ("d.json", nil, ["200", "application/json" + utf8, "", "012345"]),
+      ("d.json", "bytes=2-3", ["206", "application/json" + utf8, "bytes 2-3/6", "23"]),
+      ("d.json", "bytes=4-99", ["206", "application/json" + utf8, "bytes 4-5/6", "45"]),
+      ("d.json", "bytes=-2", ["206", "application/json" + utf8, "bytes 4-5/6", "45"]),
+      ("d.json", "bytes=6-", ["416", "", "bytes */6", ""]),
+      ("none.json", nil, ["404", "", "", ""]), ("out.png", nil, ["403", "", "", ""]), ("..%2Fkey", nil, ["403", "", "", ""]),
+      ("..%2Fnone", nil, ["403", "", "", ""]), (outside + "key", nil, ["failed"]),
+    ] as [(String, String?, [String])] {
+      let got = try await get(src, range: range)
+      XCTAssertEqual(got, want, "\(src) \(range ?? "")")
+    }
+    // Broken off at any point: nothing more may be sent for it.
+    let size = try await js(
+      """
+      for (let i = 0; i < 30; i++) {
+        const stop = new AbortController()
+        const r = fetch('big.bin', {signal: stop.signal}).then(r => r.arrayBuffer()).catch(() => {})
+        await new Promise(r => setTimeout(r, i % 6))
+        stop.abort()
+        await r
+      }
+      const b = new Uint8Array(await (await fetch('big.bin')).arrayBuffer())
+      return b.every((x, i) => x == i % 251) ? b.length : -1
+      """) as? Int
+    XCTAssertEqual(size, big.count)
+
+    _ = try await js("location.href = '图 1/c.html?x=1#y'")
+    try await shows("q")
+    let at = try await js("return location.search + location.hash") as? String
+    XCTAssertEqual(at, "?x=1#y")
+    _ = try await js("location.href = '../g.html'")
+    try await shows("g")
+    let own = try await js("return document.getElementById('g').textContent") as? String
+    XCTAssertEqual(own, "中文")
+    _ = try await js("location.href = '页 100%25.html'")
+    try await shows("p")
+    var opened = [URL]()
+    preview.openInBrowser = { opened.append($0) }
+    for how in ["location.href = url", "open(url)", "Object.assign(document.createElement('a'), {href: url}).click()"] {
+      _ = try await js(how, ["url": "https://example.com/"])
+    }
+    for url in ["../key", outside + "key.js", outside + "w/a.html"] { _ = try await js("location.href = url", ["url": url]) }
+    try await Task.sleep(nanoseconds: 500_000_000)
+    try await shows("p")
+    XCTAssertEqual(opened, [], "nobody tapped")
+  }
+
+  private func show(note: String? = nil, over root: UIViewController) -> Bool? {
+    var up: Bool?
+    let said = expectation(description: "said")
+    WebPreview.show(dir.appendingPathComponent("a.html"), note: note, over: root) {
+      up = $0
+      said.fulfill()
+    }
+    wait(for: [said], timeout: 10)
+    return up
+  }
+
+  func testAPageThatUIKitRefusesIsSaid() { XCTAssertEqual(show(over: UIViewController()), false) }
+
+  func testAPageWithANoteIsClosedWhenItsProcessEndsAgain() throws {
+    let session = try XCTUnwrap(RappViewController.current)
+    XCTAssertEqual(show(note: "这是 12月8日 13:20 取的", over: session), true)
+    let preview = try XCTUnwrap(session.presentedViewController as? WebPreview)
+    preview.view.layoutIfNeeded()
+    let label = try XCTUnwrap(preview.web.superview?.subviews.compactMap { $0 as? UILabel }.first)
+    XCTAssertEqual(label.text, "这是 12月8日 13:20 取的")
+    XCTAssertGreaterThanOrEqual(label.frame.minY, preview.navigationBar.frame.maxY)
+    XCTAssertGreaterThanOrEqual(preview.web.frame.minY, label.frame.maxY)
+    preview.webViewWebContentProcessDidTerminate(preview.web)
+    XCTAssertFalse(preview.isBeingDismissed)
+    preview.webViewWebContentProcessDidTerminate(preview.web)
+    let gone = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in session.presentedViewController == nil }, object: nil)
+    wait(for: [gone], timeout: 10)
+  }
+
+  /// A hardware key goes up the responders: past the session's controller, but to the end, or it is not typed into a form.
+  func testKeysGoPastTheSessionBelow() throws {
+    let session = try XCTUnwrap(RappViewController.current)
+    let preview = WebPreview(dir.appendingPathComponent("a.html"))
+    let up = expectation(description: "up")
+    session.present(preview, animated: false) { up.fulfill() }
+    wait(for: [up], timeout: 10)
+    let above = Array(sequence(first: preview as UIResponder, next: \.next))
+    XCTAssertFalse(above.contains(session))
+    XCTAssertTrue(above.contains(UIApplication.shared))
+    let gone = expectation(description: "gone")
+    session.dismiss(animated: false) { gone.fulfill() }
+    wait(for: [gone], timeout: 10)
+  }
 }
 
 class AttachPickerTests: XCTestCase {

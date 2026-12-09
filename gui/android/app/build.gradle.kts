@@ -70,6 +70,10 @@ flutter {
     source = "../.."
 }
 
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}
+
 // Second gate for a direct `flutter build apk --release`: no key, no release build.
 gradle.taskGraph.whenReady {
     if (releaseKey == null && allTasks.any { it.name.contains("Release") }) {

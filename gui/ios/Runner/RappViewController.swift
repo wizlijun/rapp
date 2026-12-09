@@ -69,11 +69,11 @@ final class RappViewController: FlutterViewController {
 
   override var prefersStatusBarHidden: Bool { fullscreen }
 
-  /// A file preview or a picker of attachments is over this view, or over a sheet that is.
+  /// A file preview, a web page or a picker of attachments is over this view, or over a sheet that is.
   private var keysCovered: Bool {
     var over = presentedViewController
     while let c = over {
-      if c is FilePreview || AttachPicker.isPicker(c) { return true }
+      if c is FilePreview || c is WebPreview || AttachPicker.isPicker(c) { return true }
       over = c.presentedViewController
     }
     return false

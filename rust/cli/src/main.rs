@@ -22,6 +22,7 @@ mod out;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod owner;
 mod res;
+mod res_beside;
 mod say;
 mod session;
 mod term;
