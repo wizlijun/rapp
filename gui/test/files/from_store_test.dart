@@ -203,6 +203,8 @@ void main() {
       Link(prev('2')).createSync(out.path);
       expect(await store.clear(), (freed: 2, left: false));
       expect(File(prev('1/d/b.mp4.rapp-part')).existsSync(), isTrue);
+      expect(FileSystemEntity.isLinkSync(prev('1/d/link.jpg')), isTrue, reason: 'links are left in place');
+      expect(FileSystemEntity.isLinkSync(prev('2')), isTrue);
       expect(mine.readAsStringSync(), 'mine');
     }, skip: Platform.isWindows);
 

@@ -51,6 +51,9 @@ class RunnerTests: XCTestCase {
     try fm.createSymbolicLink(atPath: previews.appendingPathComponent("out").path, withDestinationPath: "../../local/x")
     func opened(_ path: String) -> String? { IosPlugin.fetched(root.path + "/" + path, in: previews)?.lastPathComponent }
 
+    // The directories openFile tries: what was got, and its previews.
+    XCTAssertEqual(IosPlugin.gotHere.map { $0.path.hasSuffix("rapp/files/from") || $0.path.hasSuffix("rapp/files/previews") }, [true, true])
+    XCTAssertEqual(IosPlugin.gotHere.last?.lastPathComponent, "previews")
     XCTAssertEqual(opened("files/previews/1/d/a.png.jpg"), "a.png.jpg")
     for path in ["files/previews/../x", "files/previews/1/../../../local/x", "files/previews/out", "local/x"] {
       XCTAssertNil(opened(path), path)
