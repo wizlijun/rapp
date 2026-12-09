@@ -64,7 +64,7 @@ async fn until_none(r: &Rig) {
     }
 }
 
-/// How often another device began to follow the terminal lists of `b`.
+/// How often another device began to follow the terminal lists of `b`. The log has the same line twice in a row only once.
 fn watches(b: &Rig) -> usize {
     log_events(&b.home()).iter().filter(|v| v["ev"] == "request" && v["op"] == "watch_terms").count()
 }
@@ -259,7 +259,8 @@ async fn wait_outlives_a_cut() {
     assert_eq!((r.code, &*r.out, &*r.err), (0, "done\n", ""));
 
     std::fs::write(&hold, "").unwrap();
-    let sent = b.ok(None, &["send", &w, "/bin/bash hold.sh"]).await;
+    // From A: B's log has a line for it, without which the next `watch_terms` is the same line again and only counted.
+    let sent = a.ok(None, &["send", "mini/w", "/bin/bash hold.sh"]).await;
     let seq = sent.trim();
     let gate = LanGate::start().await;
     let wait = ["wait", "mini/w", "--after", seq, "--timeout", "8"];

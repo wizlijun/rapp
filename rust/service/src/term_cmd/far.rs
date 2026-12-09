@@ -268,7 +268,7 @@ fn spoken_for(peer: &Peer, c: Option<FarCaller>, here: Option<&str>) -> Option<(
     let FarCaller { term, name, gone } = c?;
     // A person may have given it any name.
     let named = !name.is_empty() && !name.contains(char::is_control) && name.chars().count() <= NAME_MAX;
-    (named && is_id(&term) && gone.as_deref().is_none_or(is_id)).then(|| (Caller { dev, term }, Far { name, gone }))
+    (named && is_id(&term) && gone.as_deref().is_none_or(is_id)).then_some((Caller { dev, term }, Far { name, gone }))
 }
 
 /// The directory of a terminal opened from another device: `cwd`, a relative one counted from this user's `home`; the home
@@ -679,7 +679,8 @@ mod tests {
     async fn an_open_from_another_device_gets_a_directory_of_this_one() {
         let mut b = dev_as(OTHER, "Mac-B", done).await;
         let home = rapp_net::config::user_home().unwrap();
-        for (args, want) in [(json!({}), home.clone()), (json!({"cwd": "x"}), home.join("x")), (json!({"cwd": "/x"}), home.join("/x"))] {
+        for (args, at) in [(json!({}), ""), (json!({"cwd": "x"}), "x"), (json!({"cwd": "/x"}), "/x")] {
+            let want = if at.is_empty() { home.clone() } else { home.join(at) };
             told(&b, Some(ID), json!({"op": "term_cmd", "cmd": "open", "args": args})).await;
             assert_eq!(b.next().await["cwd"], json!(want));
         }
