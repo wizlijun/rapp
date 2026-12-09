@@ -238,3 +238,15 @@ func testParseScreenCommands() { /* post with "for":"loginwindow" and "for":502;
 - [ ] **Step 1:** Merge main into the branch. Full gate once, `nice -n 19`: `swift test`, `cargo test --workspace --no-fail-fast`, `cargo clippy --workspace -- -D warnings`, `flutter analyze` + `flutter test`, `bash scripts/test-package.sh`. Known failures on this Mac (`bare_id_prefers_lan`, `forcing_moves_new_requests_off_the_lan`, flaky `a_proto_given_is_kept`) are reported, not fixed here.
 - [ ] **Step 2:** Merge to local main with `merge: 机主的桌面跟着屏幕走（feat/login-window）`. The probe scripts stay in `scripts/probe-login-entry/`.
 - [ ] **Step 3:** After the release session ships it, with the user at the machine: `sudo rapp screen install`, then todo checks (1)–(5) — spec §7 L1–L8 with the real app.
+
+---
+
+## Amendments after the final review (2026-12-09)
+
+- **Following is opt-in.** `Op::Open.own` became `Op::Open.follow` (serde default false, skipped when false). The service routes `Route::Own` unless `follow` is true, so older clients keep the owner's own desktop. The new GUI sends `follow: true` for following devices and `follow: false` for 「看 <owner> 的桌面」. Everywhere above, read "`own`" as "not `follow`".
+- **Without the component** the service reads who is on the screen from `IOConsoleUsers` itself every recheck, so `watch_screen` still says who is there with `installed: false`; `watch_screen` also carries `owner`.
+- **Screen change:** the service writes the new `watch_screen` line before kicking; the hub reports `screen changed` for a close within 2 s of that device's screen change; the GUI reopens quietly. `Unclear` must last 0.5 s before it kicks.
+- **Updates with the component installed:** the screen-only daemon performs fetch/apply/rollback like full system mode; `postinstall` keeps `/Applications/rapp.app` root:wheel and re-runs `screen-install.sh` when the screen daemon plist exists; uninstall hands the app back to the owner.
+- **Held keys:** `DownTracker` posts the up for anything that went down on the same screen, even during a hold; downs are forgotten when the screen owner changes.
+- **Relay host permissions:** `serve --relay-input` needs only Screen Recording; a missing grant comes back as 「<name> 那边还没允许 rApp 录屏，要在那个账户里允许一次」.
+- **Token:** the screen host token goes through `spawn-screen-host`'s `env` (`RAPP_TOKEN` only), not argv.
