@@ -30,7 +30,28 @@ rapp-term 已有专门的假键：`Opencode-Allow-Once`（看一眼屏幕，确�
 
 ## Codex 0.172.0
 
-没有测。按规格 §11：`--allow-once` 退出码 6，`--deny` 送 `Esc`。Codex 的确认框上报成什么样（`msg` 的格式）也没测；照 Claude Code 的格式读得出的照读，读不出的是字面类。
+2026-12-09 在 0.15.169 上实测。用 `codex -a on-request -s read-only` 开在一个新目录里（这台 Mac 的 `~/.codex/config.toml` 是 `approval_policy = "never"`、`sandbox_mode = "danger-full-access"`，平时不弹框）。
+
+- **启动**：先问要不要升级（「Update now / Skip / Skip until next version」），这个画面不上报，`ps` 为空；Esc 跳过。之后没有问「信任这个目录吗」。
+- **确认框上报**：只有 `state=blocked:kind=permission:app=codex`，**没有 `msg`、没有 `ask`**。判定按空文字算字面类，`kind` 是 `lit:e3b0c44298fc1c14`（空串的 sha256）：**每个 Codex 确认框都是同一个字面类**。
+- **画面**：
+
+```
+  Would you like to run the following command?
+  Environment: local
+  Reason: 沙箱阻止在当前工作目录创建 a.txt。是否允许提权运行 touch a.txt？
+  $ touch a.txt
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `touch a.txt` (p)
+  3. No, and tell Codex what to do differently (esc)
+  Press enter to confirm or esc to cancel
+```
+
+- **允许一次**：在终端里按 `y`（光标默认在 1，Enter 也是）：「✔ You approved codex to run touch a.txt this time」，命令运行。
+- **拒绝**：`rapp term send <终端> --deny --answer <seq>` 送 `Esc`，返回 0：「✗ You canceled the request to run touch b.txt」，命令没运行；Codex 同时结束这一轮（「Conversation interrupted」）。
+- **命令行**：送数字 `1` 返回 6；`--allow-once` 返回 6（没有 Codex 的允许键）；只带 `--note` 返回 0，审计记下了意见。
+- **手机卡片**：只有「进去看」，没有「允许」「拒绝」。
+- **顺带**：`--allow-once`、`--deny` 配一个已经过时的 `--answer`，报「没有东西可送；写文字或 --keys…」、退出码 2；送数字配过时的 `--answer` 报「终端的状态变了」、退出码 3。
 
 ## 顺带核对的：harness 的全部放行选项（规格 §4.10）
 
