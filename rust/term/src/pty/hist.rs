@@ -282,6 +282,10 @@ fn open_plain(o: &mut std::fs::OpenOptions, p: &Path) -> std::io::Result<File> {
 pub fn page(term_dir: &Path, key: &str, from: u64) -> std::io::Result<(Vec<Value>, Option<u64>)> {
     key_only(key)?;
     let mut f = open_plain(std::fs::OpenOptions::new().read(true), &path(term_dir, key))?;
+    // Windows rejects seeking past the filesystem's maximum offset (e.g. u64::MAX / 2) with ERROR_INVALID_PARAMETER.
+    if from >= f.metadata()?.len() {
+        return Ok((Vec::new(), None));
+    }
     // With the byte before, which tells whether a line begins at `from`. If not, the rest of that line is passed over.
     let start = from.saturating_sub(1);
     f.seek(SeekFrom::Start(start))?;
