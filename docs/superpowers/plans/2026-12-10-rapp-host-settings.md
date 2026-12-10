@@ -80,6 +80,15 @@
 - [ ] **Step 4:** Tests + clippy for `rapp-patrol rapp-cli` → pass.
 - [ ] **Step 5:** Commit `feat(host): 档案加称呼；上岗用的 8 个说明文件模板`.
 
+### Task 2b: Template rules (spec §5 「样板里写的规矩」)
+
+**Files:**
+- Modify: `integrations/host/docs/{MISSION,CORE,LESSONS,RECORD,ASK}.md`, `integrations/host/rapp-host-dispatch.md`, `integrations/host/rapp-host-patrol.md`; tests in `rust/patrol/src/scaffold.rs` if they pin template text.
+
+- [ ] **Step 1:** Write the rules from spec §5 「样板里写的规矩」 into the templates and the two skills, one or two lines each, in the same voice as the existing text (short Chinese sentences, file names as in the glossary). CORE.md gets the three bottom lines and a 「## 东家的习惯」 section with one example line per Always / Never / Prefer that the owner replaces. Dispatch skill: the 4-line task brief and 4-line report formats under `crew/<名>-task.md` / `crew/<名>-report.md`, and 「船员说做完不算，看证据」. Patrol skill: 被叫醒先读 STATUS.md 和 ASK.md; 改规矩先写进 ASK.md. Keep each template under 20 lines.
+- [ ] **Step 2:** Add a scaffold test `templates_carry_the_rules`: CORE.md contains 「东家的习惯」 and 「先写进 ASK.md」; LESSONS.md contains 「30 条」; the dispatch skill contains 「怎样算做完」 and 「看证据」. Run `nice -n 19 cargo test -p rapp-patrol -p rapp-cli` + clippy → pass.
+- [ ] **Step 3:** Commit `feat(host): 样板写进派船员格式、经验上限、底线和东家的习惯`.
+
 ### Task 3: `rapp-host.json` edits that keep the rest (`edit.rs`)
 
 **Files:**
