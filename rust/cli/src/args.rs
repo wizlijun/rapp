@@ -14,8 +14,8 @@ rapp term send <会话> --note <意见> --answer <状态号>   只给确认框�
 rapp term read <会话> [--lines N] [--json]   读当前这一屏
 rapp term wait <会话> [--after 状态号] [--timeout 秒] [--json]   等终端不在忙
 rapp term end <会话> [--json]         结束自己开的终端
-rapp term park <会话> [--force] [--json]     收起：结束进程，记录留着，以后能接回
-rapp term resume <会话> [--run] [--json]     接回收起或结束了的终端，原目录、原对话
+rapp term park <会话> [--force] [--json]     收起自己开的终端：结束进程，记录留着，以后能接回
+rapp term resume <会话> [--run] [--json]     接回自己开的、收起或结束了的终端，原目录、原对话
 rapp term hist [--json]               列出结束了的终端，新的在前：编号、名字、怎么结束的、结束时状态、结束时间、起因
 rapp term show <会话> [--json]        看一个终端干过什么：开着的、结束了的都行
 （<会话> 是 [<设备>/]<编号或名字>；send 里 -- 之后都当文字）

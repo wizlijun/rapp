@@ -75,11 +75,12 @@
 规格 `docs/superpowers/specs/2026-12-08-rapp-session-history-design.md` §7，计划 `docs/superpowers/plans/2026-12-10-rapp-session-history-p2.md`。
 
 - [ ] 1. 用 `rapp term open -- claude` 开两个同目录的 claude，各说一句暗号，各自 `rapp term park` 再 `rapp term resume --run`，各自答得出自己的暗号，第 2 行是 `convo=id`
-- [ ] 2. 手敲 `claude`、说暗号、`park`：屏上出现 `Session renamed to: rapp-<编号>`，`resume` 是 `convo=tag`，接回答得出暗号
-- [ ] 3. codex 同 2；opencode 同 1
+- [ ] 2. 在终端 A 里 `rapp term open`（不带命令）开终端 B，在 B 里手敲 `claude`、说暗号；回到 A 运行 `park`：B 的屏上出现 `Session renamed to: rapp-<编号>`，`resume` 是 `convo=tag`，接回答得出暗号。前提：park、resume 只认命令开的终端、只能在开它的那个终端（A）里运行；人在 Terminal 里自己开的 B 回 `not own`，在普通 Terminal 里运行回 `no caller`
+- [ ] 3. codex 同 2（也是 A 用 `rapp term open` 开的 B 里手敲 `codex`，在 A 里 park/resume）；另看 codex 干活时在 B 的窗口里敲一段草稿、停下后在 A 里 park：不送 `/rename`，接回是 `convo=latest`；opencode 同 1
 - [ ] 4. 发过 `/clear` 的 claude 收起再接回：不是 `convo=id`；直接在 Terminal 窗口里敲 `/clear` 也一样
 - [ ] 5. `rapp term park` 一个正在干活的：报错、退出码 3、终端还在；`--force` 收得掉
-- [ ] 6. 「结束终端」的和收起的都能 `resume`；重启后恢复提示里没有收起的
+- [ ] 6. 「结束终端」的和收起的都能 `resume`；重启后恢复提示里没有收起的。前提：两个都得是同一个终端 A 用 `rapp term open` 开的，`resume` 在 A 里运行（界面「结束终端」结束的那个也要是命令开的，人开的回 `not own`）
+- [ ] 6b. 界面上恢复做到一半停下（比如第 2 个窗口超时）而第 1 个接的是最近一次对话：提示行是停下的原因，后面接着「；接的是这个目录最近一次对话，可能不是原来那次」。恢复刚报超时就在调用方终端里 `resume` 同一个：回 `busy`，不多出一个窗口
 - [ ] 7. 界面上恢复一个只能接最近一次的：提示行有那句提醒
 - [ ] 8. 别的设备上 `rapp term park`、`resume` 这台的终端；旧版本那台回 `old device`（「版本旧，不支持这条 rapp term 命令，什么都没做」，退出码 3；它在 `term_cmd` 里回的是 `unknown op`，这边转成 `old device`）
 - [ ] **R7** agy 按名字接：收起时 `/rename rapp-<编号>`，接回前用 `agy conversations list --limit 0` 查成 ID，再 `agy --conversation=<ID>`；agy 找不到时不报错、开空对话，必须先查

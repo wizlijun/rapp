@@ -61,9 +61,11 @@ Upgrades preserve the data directory and saved hosts. The legacy relay configura
 
 ### Put a terminal away, pick it up later
 
-- Free the memory of a terminal you are not using, and come back to the same directory and the same conversation later: `rapp term park <session>` puts it away, `rapp term resume <session>` brings it back with the same id. `park` refuses while the program is working or waiting for you; add `--force` to put it away anyway
-- `resume` fills in the command and waits for you to press Enter; add `--run` to run it at once
+- Free the memory of a terminal you are not using, and come back to the same directory and the same conversation later: `rapp term park <session>` puts it away, `rapp term resume <session>` brings it back with the same id
+- Works only on terminals opened with `rapp term open`, and only from the terminal that opened them. A terminal you opened yourself in a terminal app cannot be put away
+- `park` refuses while the program is working or waiting for you; add `--force` to put it away anyway. `resume` fills in the command and waits for you to press Enter; add `--run` to run it at once
 - Sometimes only the latest conversation in that directory can be picked up, and it may not be the one you left. rApp says so when that happens
+- Not on Windows yet
 
 ### One Mac, several people at once
 
