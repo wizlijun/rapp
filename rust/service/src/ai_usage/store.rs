@@ -44,6 +44,17 @@ impl Use {
     }
 }
 
+/// Whose team a task counts for (Host profile spec §4.2): recorded once, never changed.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub enum Crew {
+    /// It ran in the Host Agent terminal.
+    #[serde(rename = "self")]
+    Own,
+    /// It ran in a terminal the Host opened.
+    #[serde(rename = "child")]
+    Child,
+}
+
 /// One agent session.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Task {
@@ -67,6 +78,9 @@ pub struct Task {
     /// The part of it its subtasks used (all models).
     #[serde(default, skip_serializing_if = "is_default")]
     pub sub: Use,
+    /// The Host's team, when it ran in the Host's terminals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crew: Option<Crew>,
 }
 
 fn is_default(u: &Use) -> bool {
@@ -152,6 +166,9 @@ impl Task {
         if with_cost {
             v["cost"] = cost_json(&total);
         }
+        if let Some(c) = self.crew {
+            v["crew"] = json!(c);
+        }
         if self.sub != Use::default() {
             v["subtasks"] = json!({"tokens": self.sub.tokens.json(), "usd": with_cost.then_some(self.sub.usd)});
         }
@@ -179,6 +196,33 @@ fn model_json(provider: &str, model: &str, u: &Use, with_cost: bool) -> Value {
 /// Costs are kept to a hundredth of a cent: rounded for showing, not before summing.
 pub fn round2(x: f64) -> f64 {
     (x * 10_000.0).round() / 10_000.0
+}
+
+/// One local day of the Host's team (`Store::crew_row`): working time, tokens and cost in US dollars.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct CrewDay {
+    pub work_min: u64,
+    pub busy_min: u64,
+    /// The part of `work_min` the Host did itself.
+    pub self_min: u64,
+    pub tasks: u64,
+    pub tokens: u64,
+    /// Priced models only (`partial` says some were not).
+    pub usd: f64,
+    /// Model → its cost, priced models only.
+    pub by_model: BTreeMap<String, f64>,
+    pub partial: bool,
+}
+
+/// A day summed over some of the tasks (`Store::sum_day`).
+struct DaySum {
+    tasks: u64,
+    /// Seconds: the sum of the tasks' work, the part of it by `Crew::Own` tasks, and their union.
+    work: i64,
+    own_work: i64,
+    busy: i64,
+    /// (provider, model) → usage.
+    by_model: BTreeMap<(String, String), Use>,
 }
 
 /// What is kept on disk, and what is in memory of it.
@@ -258,13 +302,35 @@ impl Store {
         }
     }
 
-    /// The summary of local day `d` from the tasks (`{date, tasks, busy_min, work_min, tokens, by_model, by_provider}`).
-    pub fn row(&self, d: &str) -> Option<Value> {
+    /// Records task `id`'s team, unless it has one already.
+    pub fn set_crew(&mut self, id: &str, crew: Crew) {
+        if let Some(t) = self.tasks.get_mut(id).filter(|t| t.crew.is_none()) {
+            t.crew = Some(crew);
+            self.tasks_dirty = true;
+        }
+    }
+
+    /// Marks the tasks run in the Host's directory `dir` that were last active before `before` (the ledger's
+    /// start) as the Host's own, where they have no team yet. Returns how many it marked.
+    pub fn mark_self(&mut self, dir: &Path, before: i64) -> usize {
+        let mut n = 0;
+        for t in self.tasks.values_mut() {
+            if t.crew.is_none() && t.last < before && t.cwd.as_deref().is_some_and(|c| rapp_patrol::attend::same_dir(dir, c)) {
+                t.crew = Some(Crew::Own);
+                n += 1;
+            }
+        }
+        self.tasks_dirty |= n > 0;
+        n
+    }
+
+    /// Local day `d` summed over the tasks `keep` lets in; None when none of them touched it.
+    fn sum_day(&self, d: &str, keep: impl Fn(&Task) -> bool) -> Option<DaySum> {
         let (a, b) = time::bounds(d)?;
-        let (mut tasks, mut work) = (0u64, 0i64);
+        let (mut tasks, mut work, mut own_work) = (0u64, 0i64, 0i64);
         let mut spans = Vec::new();
         let mut by_model: BTreeMap<(String, String), Use> = BTreeMap::new();
-        for t in self.tasks.values() {
+        for t in self.tasks.values().filter(|t| keep(t)) {
             let w = t.work_in(a, b);
             let used = t.days.get(d);
             if w == 0 && used.is_none() {
@@ -272,6 +338,9 @@ impl Store {
             }
             tasks += 1;
             work += w;
+            if t.crew == Some(Crew::Own) {
+                own_work += w;
+            }
             spans.extend(t.spans().filter(|(s, e)| *e > a && *s < b).map(|(s, e)| (s.max(a), e.min(b))));
             for (m, u) in used.into_iter().flatten() {
                 by_model.entry((t.provider.clone(), m.clone())).or_default().add(u);
@@ -280,6 +349,36 @@ impl Store {
         if tasks == 0 {
             return None;
         }
+        Some(DaySum { tasks, work, own_work, busy: union(&mut spans), by_model })
+    }
+
+    /// The Host's team on local day `d`: the tasks with a `crew`, summed as `row` sums all of them.
+    pub fn crew_row(&self, d: &str) -> Option<CrewDay> {
+        let s = self.sum_day(d, |t| t.crew.is_some())?;
+        let mut total = Use::default();
+        let mut by_model: BTreeMap<String, f64> = BTreeMap::new();
+        for ((_, m), u) in &s.by_model {
+            total.add(u);
+            if !u.unpriced {
+                *by_model.entry(m.clone()).or_default() += u.usd;
+            }
+        }
+        by_model.values_mut().for_each(|v| *v = round2(*v));
+        Some(CrewDay {
+            work_min: (s.work / 60) as u64,
+            busy_min: (s.busy / 60) as u64,
+            self_min: (s.own_work / 60) as u64,
+            tasks: s.tasks,
+            tokens: total.tokens.main(),
+            usd: round2(total.usd),
+            by_model,
+            partial: total.unpriced,
+        })
+    }
+
+    /// The summary of local day `d` from the tasks (`{date, tasks, busy_min, work_min, tokens, by_model, by_provider}`).
+    pub fn row(&self, d: &str) -> Option<Value> {
+        let DaySum { tasks, work, busy, by_model, .. } = self.sum_day(d, |_| true)?;
         let mut total = Use::default();
         let mut by_provider: BTreeMap<&str, Use> = BTreeMap::new();
         for ((p, _), u) in &by_model {
@@ -287,7 +386,7 @@ impl Store {
             by_provider.entry(p).or_default().add(u);
         }
         Some(json!({
-            "date": d, "tasks": tasks, "busy_min": union(&mut spans) / 60, "work_min": work / 60,
+            "date": d, "tasks": tasks, "busy_min": busy / 60, "work_min": work / 60,
             "tokens": total.tokens.json(),
             "by_model": by_model.iter().map(|((p, m), u)| model_json(p, m, u, true)).collect::<Vec<_>>(),
             "by_provider": by_provider.iter().map(|(p, u)| (p.to_string(), json!({"usd": round2(u.usd), "unpriced": u.unpriced, "tokens": u.tokens.json()}))).collect::<serde_json::Map<_, _>>(),
@@ -404,6 +503,49 @@ mod tests {
         }
         let row = s.row(&time::day(t0)).unwrap();
         assert_eq!((&row["tasks"], &row["busy_min"], &row["work_min"]), (&json!(3), &json!(60), &json!(180)), "{row}");
+    }
+
+    #[test]
+    fn crew_row_counts_only_the_crew() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Store::load(d.path());
+        let t0 = noon();
+        let mt = Tokens { input: 1_000_000, output: 1_000_000, ..Default::default() };
+        for (name, model) in [("a", "mystery-model"), ("b", "claude-opus-5-5"), ("c", "claude-opus-5-5")] {
+            for i in 0..=12 {
+                s.apply(&ev(Provider::Codex, name, t0 + i * 300, None));
+            }
+            s.apply(&ev(Provider::Codex, name, t0, Some((model, mt))));
+        }
+        let day = time::day(t0);
+        assert!(s.crew_row(&day).is_none(), "no crew yet");
+        s.set_crew("codex:a", Crew::Own);
+        s.set_crew("codex:b", Crew::Child);
+        s.set_crew("codex:b", Crew::Own);
+        assert_eq!(s.tasks["codex:b"].crew, Some(Crew::Child), "set once");
+        let c = s.crew_row(&day).unwrap();
+        assert_eq!((c.tasks, c.work_min, c.busy_min, c.self_min), (2, 120, 60, 60), "{c:?}");
+        assert_eq!(c.tokens, 4_000_000);
+        assert_eq!(c.usd, 24.0);
+        assert_eq!(c.by_model, BTreeMap::from([("claude-opus-5-5".to_string(), 24.0)]));
+        assert!(c.partial);
+        // The device's row still counts everyone.
+        assert_eq!(s.row(&day).unwrap()["tasks"], 3);
+    }
+
+    #[test]
+    fn mark_self_only_before_the_ledger() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Store::load(d.path());
+        let before = noon();
+        for (name, cwd, at) in [("p", "/h/", before - 100), ("q", "/h", before + 100), ("r", "/h", before - 100), ("x", "/x", before - 100)] {
+            s.apply(&ev(Provider::Claude, name, at, None));
+            s.meta(Provider::Claude, name, &Meta { title: None, cwd: Some(cwd.into()) });
+        }
+        s.set_crew("claude:r", Crew::Child);
+        assert_eq!(s.mark_self(Path::new("/h"), before), 1);
+        let crew = |n: &str| s.tasks[&format!("claude:{n}")].crew;
+        assert_eq!((crew("p"), crew("q"), crew("r"), crew("x")), (Some(Crew::Own), None, Some(Crew::Child), None));
     }
 
     #[test]

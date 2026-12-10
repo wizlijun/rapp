@@ -12,15 +12,17 @@ pub mod store;
 pub mod time;
 
 use crate::components::{Component, Ctx, Run, RunAs, Spec};
+use crate::host;
 use crate::state::State;
 use adapters::{Batch, Provider, Reading, Seen};
 use quota::{Level, Trend, Window};
+use rapp_term::by::{owns, Caller};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use store::Store;
+use store::{Crew, Store};
 use tokio::sync::{watch, Notify};
 
 pub const ID: &str = "ai_usage";
@@ -407,7 +409,11 @@ async fn run(state: Arc<State>, shared: Arc<Shared>, ctx: Ctx) -> anyhow::Result
         // Which tasks run in which rapp terminal, looked at every 30 s.
         if last_terms.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
             let found = terms(&state).await;
-            let live = shared.store.lock().unwrap().as_mut().map(|st| match_terms(st, &found, now)).unwrap_or_default();
+            // The Host's team is recorded only while the Host component runs and this device has an id.
+            let dev = state.cfg.lock().unwrap().id.clone();
+            let host_now = state.host_now.lock().unwrap().clone();
+            let host = dev.as_deref().zip(host_now.as_ref());
+            let live = shared.store.lock().unwrap().as_mut().map(|st| match_terms(st, &found, host, now)).unwrap_or_default();
             *shared.live.lock().unwrap() = live;
             last_terms = Some(std::time::Instant::now());
         }
@@ -459,12 +465,14 @@ async fn run(state: Arc<State>, shared: Arc<Shared>, ctx: Ctx) -> anyhow::Result
     }
 }
 
-/// A rapp text terminal on this device: where its foreground program works, which program, its id and label.
+/// A rapp text terminal on this device: where its foreground program works, which program, its id and label, and
+/// the terminal that opened it.
 struct Term {
     cwd: String,
     fg: String,
     id: String,
     label: Option<String>,
+    by: Option<rapp_term::by::By>,
 }
 
 /// The local text terminals, from their endpoints on disk (never starts the terminal worker).
@@ -479,31 +487,89 @@ async fn terms(state: &State) -> Vec<Term> {
         .filter_map(|s| {
             let id = rapp_term::serve::pty_id(&s);
             let label = labels["labels"][&id]["title"].as_str().filter(|t| !t.trim().is_empty()).map(String::from);
-            Some(Term { cwd: s.cwd.clone()?, fg: s.fg.clone().unwrap_or_default(), id, label })
+            Some(Term { cwd: s.cwd.clone()?, fg: s.fg.clone().unwrap_or_default(), id, label, by: s.by.clone() })
         })
         .collect()
 }
 
 /// Each task active in the last 10 minutes whose CLI runs in a terminal in its directory: that terminal (and its
-/// label names the task).
-fn match_terms(store: &mut Store, terms: &[Term], now: i64) -> BTreeMap<String, String> {
+/// label names the task). A task with no team yet gets the Host's (`host`: this device's id and the Host) when
+/// every such terminal says the same (Host profile spec §4.2).
+fn match_terms(store: &mut Store, terms: &[Term], host: Option<(&str, &host::HostNow)>, now: i64) -> BTreeMap<String, String> {
     let mut live = BTreeMap::new();
     let mut labels = Vec::new();
+    let mut crews = Vec::new();
     for t in store.tasks.values().filter(|t| now - t.last <= 600) {
         let Some(cwd) = &t.cwd else { continue };
         let exe = Provider::of(&t.provider).map_or("", |p| p.exe());
-        let found = terms.iter().find(|x| &x.cwd == cwd && (x.fg == exe || x.fg.starts_with(exe) || x.fg.contains(exe)));
-        if let Some(x) = found {
+        let found: Vec<&Term> = terms.iter().filter(|x| &x.cwd == cwd && (x.fg == exe || x.fg.starts_with(exe) || x.fg.contains(exe))).collect();
+        if let Some(x) = found.first() {
             live.insert(t.id(), x.id.clone());
             if let Some(l) = &x.label {
                 labels.push((t.id(), l.clone()));
+            }
+        }
+        if t.crew.is_none() {
+            if let Some(c) = crew_of(&found, terms, host) {
+                crews.push((t.id(), c));
             }
         }
     }
     for (id, l) in labels {
         store.label(&id, &l);
     }
+    for (id, c) in crews {
+        store.set_crew(&id, c);
+    }
     live
+}
+
+/// The team the terminals a task may run in (`found`, out of all of `terms`) agree on: the Host's own terminal, or
+/// one it opened (`by::owns`). None when there is no Host, no terminal, or they do not agree.
+fn crew_of(found: &[&Term], terms: &[Term], host: Option<(&str, &host::HostNow)>) -> Option<Crew> {
+    let (dev, h) = host?;
+    let me = h.term.as_deref()?;
+    let caller = Caller { dev: dev.to_string(), term: me.to_string() };
+    let one = |x: &Term| {
+        if x.id == me {
+            return Some(Crew::Own);
+        }
+        let parent_gone = x.by.as_ref().is_some_and(|b| !terms.iter().any(|y| y.id == b.term));
+        owns(x.by.as_ref(), &caller, Some(&h.name), parent_gone).then_some(Crew::Child)
+    };
+    let mut each = found.iter().map(|x| one(x));
+    let first = each.next()??;
+    each.all(|c| c == Some(first)).then_some(first)
+}
+
+/// A local day of the Host's team for its ledger (Host profile spec §4.3).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HostDay {
+    pub crew: Option<store::CrewDay>,
+    /// The day's share of the monthly fees, in US dollars; None when no fee is set.
+    pub fee_usd: Option<f64>,
+    /// What the whole device used that day, in US dollars; None when it has no row for it.
+    pub device_usd: Option<f64>,
+}
+
+/// Local day `d` of the Host's team; None while the records are not loaded.
+pub fn host_day(shared: &Shared, d: &str) -> Option<HostDay> {
+    let guard = shared.store.lock().unwrap();
+    let st = guard.as_ref()?;
+    let crew = st.crew_row(d);
+    let device_usd = st.daily.get(d).map(|r| {
+        let usd: f64 = r["by_provider"].as_object().into_iter().flatten().map(|(_, v)| v["usd"].as_f64().unwrap_or(0.0)).sum();
+        store::round2(usd)
+    });
+    drop(guard);
+    let fee_usd = shared.cfg.lock().unwrap().as_ref().and_then(|c| Some(store::round2(month_fee_usd(c)? / f64::from(time::month_days(d)?))));
+    Some(HostDay { crew, fee_usd, device_usd })
+}
+
+/// The monthly fees of the subscriptions on, in US dollars; None when none has one.
+fn month_fee_usd(cfg: &config::Config) -> Option<f64> {
+    let fees: Vec<f64> = cfg.subs.iter().filter(|s| s.on).filter_map(|s| s.monthly_fee.as_ref()).filter_map(|(a, c)| Some(a / price::per_usd(c)?)).collect();
+    (!fees.is_empty()).then(|| fees.iter().sum())
 }
 
 fn set_snapshot(shared: &Shared, snap: Value) {
@@ -677,15 +743,8 @@ fn snapshot(
     };
     drop(guard);
     // This month's fees in US dollars, for 「约几倍」.
-    let fee_usd: f64 = cfg
-        .subs
-        .iter()
-        .filter(|s| s.on)
-        .filter_map(|s| s.monthly_fee.as_ref())
-        .filter_map(|(a, c)| Some(a / price::per_usd(c)?))
-        .sum();
     let mut month = month;
-    if fee_usd > 0.0 {
+    if let Some(fee_usd) = month_fee_usd(cfg).filter(|f| *f > 0.0) {
         month["fee_usd"] = json!(store::round2(fee_usd));
     }
     json!({
@@ -698,6 +757,7 @@ fn snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::HostNow;
 
     #[test]
     fn accounts_are_compared_not_shown() {
@@ -717,12 +777,142 @@ mod tests {
         for id in ["a", "old"] {
             st.meta(Provider::Claude, id, &adapters::Meta { title: Some("first words".into()), cwd: Some("/w/rapp".into()) });
         }
-        let terms = vec![Term { cwd: "/w/rapp".into(), fg: "claude".into(), id: "pty:abc".into(), label: Some("修断线".into()) }];
-        let live = match_terms(&mut st, &terms, now);
+        let terms = vec![Term { cwd: "/w/rapp".into(), fg: "claude".into(), id: "pty:abc".into(), label: Some("修断线".into()), by: None }];
+        let live = match_terms(&mut st, &terms, None, now);
         assert_eq!(live.get("claude:a").map(String::as_str), Some("pty:abc"));
         assert!(!live.contains_key("claude:old"), "only tasks active now");
         assert_eq!(st.tasks["claude:a"].json(true)["title"], "修断线");
         assert_eq!(st.tasks["claude:old"].json(true)["title"], "first words");
+    }
+
+    fn term(id: &str, cwd: &str, by: Option<&str>) -> Term {
+        let by = by.map(|t| rapp_term::by::By { dev: "d1".into(), term: t.into(), name: "host".into() });
+        Term { cwd: cwd.into(), fg: "claude".into(), id: id.into(), label: None, by }
+    }
+
+    fn the_host() -> HostNow {
+        HostNow { dir: "/h".into(), name: "host".into(), term: Some("term:pty:h".into()) }
+    }
+
+    /// A store with one Claude task per `(session, cwd)`, each active a minute ago.
+    fn tasks_in(d: &Path, tasks: &[(&str, &str)]) -> (Store, i64) {
+        let mut st = Store::load(d);
+        let now = time::now();
+        for (s, cwd) in tasks {
+            st.apply(&adapters::Ev { provider: Provider::Claude, session: (*s).into(), at: now - 60, sub: false, usage: None });
+            st.meta(Provider::Claude, s, &adapters::Meta { title: None, cwd: Some((*cwd).into()) });
+        }
+        (st, now)
+    }
+
+    fn crew(st: &Store, s: &str) -> Option<store::Crew> {
+        st.tasks[&format!("claude:{s}")].crew
+    }
+
+    #[test]
+    fn crew_self_child_other() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut st, now) = tasks_in(d.path(), &[("a", "/h"), ("b", "/w"), ("c", "/u")]);
+        let terms = vec![term("term:pty:h", "/h", None), term("term:pty:c", "/w", Some("term:pty:h")), term("term:pty:u", "/u", None)];
+        let host = the_host();
+        let live = match_terms(&mut st, &terms, Some(("d1", &host)), now);
+        assert_eq!(live.len(), 3);
+        assert_eq!(crew(&st, "a"), Some(store::Crew::Own));
+        assert_eq!(crew(&st, "b"), Some(store::Crew::Child));
+        assert_eq!(crew(&st, "c"), None);
+        assert_eq!(st.tasks["claude:a"].json(true)["crew"], "self");
+        assert_eq!(st.tasks["claude:b"].json(true)["crew"], "child");
+        assert!(st.tasks["claude:c"].json(true).get("crew").is_none());
+    }
+
+    #[test]
+    fn crew_child_after_host_reopened() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut st, now) = tasks_in(d.path(), &[("b", "/w")]);
+        let terms = vec![term("term:pty:h", "/h", None), term("term:pty:c", "/w", Some("term:pty:old"))];
+        let host = the_host();
+        match_terms(&mut st, &terms, Some(("d1", &host)), now);
+        assert_eq!(crew(&st, "b"), Some(store::Crew::Child));
+        // Another device's Host of the same name opened it: not this one's.
+        let (mut st, now) = tasks_in(d.path(), &[("x", "/w")]);
+        match_terms(&mut st, &terms, Some(("d2", &host)), now);
+        assert_eq!(crew(&st, "x"), None);
+    }
+
+    #[test]
+    fn crew_unclear_is_not_recorded() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut st, now) = tasks_in(d.path(), &[("old", "/w")]);
+        let host = the_host();
+        let child = term("term:pty:c", "/w", Some("term:pty:h"));
+        match_terms(&mut st, &[term("term:pty:h", "/h", None), child], Some(("d1", &host)), now);
+        assert_eq!(crew(&st, "old"), Some(store::Crew::Child));
+        st.apply(&adapters::Ev { provider: Provider::Claude, session: "new".into(), at: now - 30, sub: false, usage: None });
+        st.meta(Provider::Claude, "new", &adapters::Meta { title: None, cwd: Some("/w".into()) });
+        let terms = vec![term("term:pty:h", "/h", None), term("term:pty:c", "/w", Some("term:pty:h")), term("term:pty:u", "/w", None)];
+        match_terms(&mut st, &terms, Some(("d1", &host)), now);
+        assert_eq!(crew(&st, "new"), None);
+        assert_eq!(crew(&st, "old"), Some(store::Crew::Child));
+    }
+
+    #[test]
+    fn crew_needs_the_component() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut st, now) = tasks_in(d.path(), &[("a", "/h"), ("b", "/w")]);
+        let terms = vec![term("term:pty:h", "/h", None), term("term:pty:c", "/w", Some("term:pty:h"))];
+        let live = match_terms(&mut st, &terms, None, now);
+        assert_eq!(live.len(), 2, "the terminals are still found");
+        let no_term = HostNow { term: None, ..the_host() };
+        match_terms(&mut st, &terms, Some(("d1", &no_term)), now);
+        assert_eq!((crew(&st, "a"), crew(&st, "b")), (None, None));
+    }
+
+    #[test]
+    fn crew_sticks() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut st, now) = tasks_in(d.path(), &[("a", "/h")]);
+        let host = the_host();
+        match_terms(&mut st, &[term("term:pty:h", "/h", None)], Some(("d1", &host)), now);
+        assert_eq!(crew(&st, "a"), Some(store::Crew::Own));
+        match_terms(&mut st, &[], None, now);
+        match_terms(&mut st, &[term("term:pty:u", "/h", None)], Some(("d1", &host)), now);
+        assert_eq!(crew(&st, "a"), Some(store::Crew::Own));
+        st.save().unwrap();
+        assert_eq!(crew(&Store::load(d.path()), "a"), Some(store::Crew::Own));
+    }
+
+    fn sub(p: Provider, on: bool, fee: Option<(f64, &str)>) -> config::Sub {
+        config::Sub { provider: p, on, plan: "auto".into(), monthly_fee: fee.map(|(a, c)| (a, c.to_string())) }
+    }
+
+    #[test]
+    fn fee_follows_monthly_fee() {
+        let d = tempfile::tempdir().unwrap();
+        let shared = Shared::new(AiUsageOpts::system());
+        assert!(host_day(&shared, "2026-12-10").is_none(), "no records yet");
+        *shared.store.lock().unwrap() = Some(Store::load(d.path()));
+        let fee = |subs: Vec<config::Sub>| {
+            *shared.cfg.lock().unwrap() = Some(config::Config { subs, currency: "USD".into(), detected: false });
+            host_day(&shared, "2026-12-10").unwrap().fee_usd
+        };
+        let off = sub(Provider::Codex, false, Some((20.0, "USD")));
+        assert_eq!(fee(vec![sub(Provider::Claude, true, Some((200.0, "USD"))), off.clone()]), Some(store::round2(200.0 / 31.0)));
+        assert_eq!(fee(vec![sub(Provider::Claude, true, None), off.clone()]), None);
+        assert_eq!(fee(vec![sub(Provider::Claude, true, Some((710.0, "CNY")))]), Some(store::round2(710.0 / price::per_usd("CNY").unwrap() / 31.0)));
+        *shared.cfg.lock().unwrap() = None;
+        let day = host_day(&shared, "2026-12-10").unwrap();
+        assert_eq!((day.fee_usd, day.crew, day.device_usd), (None, None, None));
+    }
+
+    #[test]
+    fn device_usd_is_the_days_providers() {
+        let d = tempfile::tempdir().unwrap();
+        let shared = Shared::new(AiUsageOpts::system());
+        let mut st = Store::load(d.path());
+        st.daily.insert("2026-12-10".into(), json!({"by_provider": {"claude": {"usd": 3.25}, "codex": {"usd": 1.5}}}));
+        *shared.store.lock().unwrap() = Some(st);
+        assert_eq!(host_day(&shared, "2026-12-10").unwrap().device_usd, Some(4.75));
+        assert_eq!(host_day(&shared, "2026-12-09").unwrap().device_usd, None);
     }
 
     #[test]

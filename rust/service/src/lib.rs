@@ -495,6 +495,8 @@ impl Service {
             previews: Default::default(),
             auth: Default::default(),
             screen: screen.map(|o| Arc::new(screen::Follow::new(o))),
+            host_now: Mutex::default(),
+            started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");
@@ -680,6 +682,8 @@ impl Service {
             previews: Default::default(),
             auth: Default::default(),
             screen: None,
+            host_now: Mutex::default(),
+            started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");

@@ -173,6 +173,15 @@ pub struct State {
     pub auth: crate::auth::Auth,
     /// The owner's `desktop:` follows the Mac's screen (macOS, `Service::start_with_screen`); None: it never does.
     pub screen: Option<Arc<crate::screen::Follow>>,
+    /// The Host, while the Host component runs one (set by it, read by the AI usage component).
+    pub host_now: Mutex<Option<crate::host::HostNow>>,
+    /// When this service started, in Unix seconds.
+    pub started_at: u64,
+}
+
+/// Now, in Unix seconds.
+pub(crate) fn unix_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 impl State {
