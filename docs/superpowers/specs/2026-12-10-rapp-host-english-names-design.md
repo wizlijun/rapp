@@ -43,6 +43,7 @@
 | `派活/<名>-任务单.md` | `crew/<名>-task.md` | |
 | `派活/<名>-交付总结.md` | `crew/<名>-report.md` | |
 | `实验/已发.md`、`已发.md` | `lab/sent.md` | 只用来导入旧的发送记录 |
+
 用户否掉的：`TRAITS`（不认识）、`MEMORY`（和通用记忆混淆）、`ATTRIBUTES`。
 
 ### 2.1 原语词汇表
