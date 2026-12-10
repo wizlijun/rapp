@@ -137,7 +137,8 @@ fn round1(x: f64) -> f64 {
 }
 
 /// What `rapp statusline` recorded for Claude (`{"at","rate_limits":{"five_hour":{..},"seven_day":{..}},"model"}`): its
-/// windows, read at `at`. A window missing from the record is not there.
+/// windows, each read when the relay last took it (`rapp_read_at`, else the record's `at`). A window missing from the
+/// record is not there.
 pub fn claude_windows(rec: &Value) -> Vec<Window> {
     let at = super::time::parse(&rec["at"]).unwrap_or(0);
     let rl = &rec["rate_limits"];
@@ -150,7 +151,8 @@ pub fn claude_windows(rec: &Value) -> Vec<Window> {
             "seven_day_sonnet" => Some("sonnet".to_string()),
             _ => None,
         };
-        out.push(Window::new(kind.into(), model, used, reset_of(w, at), at));
+        let read = w["rapp_read_at"].as_i64().unwrap_or(at);
+        out.push(Window::new(kind.into(), model, used, reset_of(w, at), read));
     }
     out
 }
@@ -285,6 +287,9 @@ mod tests {
         let ws = claude_windows(&rec);
         assert_eq!(ws, vec![Window::new("5h".into(), None, 62.0, Some(9000), 1000)]);
         assert!(claude_windows(&json!({"at": 1})).is_empty());
+        // Each window was read when the relay took it, not when the record was last written.
+        let rec = json!({"at": 1000, "rate_limits": {"five_hour": {"used_percentage": 62.0, "resets_at": 9000, "rapp_read_at": 700}}});
+        assert_eq!(claude_windows(&rec)[0].read_at, 700);
     }
 
     #[test]
