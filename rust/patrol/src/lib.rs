@@ -2,6 +2,7 @@
 //! `.rapp-host/`, and one round of looking at the terminals, `等你定.md` and the rule files. The terminal list and the
 //! sending are the caller's: `rapp host` goes through the local IPC, the Host component asks in-process.
 
+pub mod attend;
 pub mod config;
 pub mod decide;
 pub mod install;
