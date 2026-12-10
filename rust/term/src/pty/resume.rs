@@ -386,22 +386,38 @@ fn known(first: &str) -> Option<&'static Resume> {
     entry(&unquote(first))
 }
 
-/// Where the program is among the words of a command line (as written, quotes kept): behind a leading `env` and the
-/// `NAME=value` words that set variables for it. None when no program follows, or `env` is given an option (`-i`,
-/// `-u NAME`…), which is not followed here.
+/// Where the program is among the words of a command line (as written, quotes kept): behind a leading `env` (by any path) and
+/// the `NAME=value` words that set variables for it. None when no program follows, or `env` is given an option.
 fn prog_at<S: AsRef<str>>(words: &[S]) -> Option<usize> {
-    let mut env = false;
-    for (i, w) in words.iter().enumerate() {
+    prefix(words).ok().filter(|&at| at < words.len())
+}
+
+/// How many words a command line begins with that set variables for its program: a leading `env` (by any path) and the
+/// `NAME=value` words behind it. The error: `env` is given an option (`-i`, `-u NAME`…), which is not followed here. The one
+/// place this is told, for the table and for what is kept of a command ([`behind_variables`]).
+fn prefix<S: AsRef<str>>(words: &[S]) -> Result<usize, ()> {
+    let env = words.first().is_some_and(|w| unquote(w.as_ref()).rsplit('/').next() == Some("env"));
+    for (i, w) in words.iter().enumerate().skip(usize::from(env)) {
         let w = w.as_ref();
-        if i == 0 && matches!(unquote(w).rsplit('/').next(), Some("env")) {
-            env = true;
-        } else if env && w.starts_with('-') {
-            return None;
-        } else if !sets_variable(w) {
-            return Some(i);
+        if env && w.starts_with('-') {
+            return Err(());
+        }
+        if !sets_variable(w) {
+            return Ok(i);
         }
     }
-    None
+    Ok(words.len())
+}
+
+/// The command line `line` taken apart where its program starts ([`prefix`]): the values of the variables set before it, as
+/// written, and the line from the program on (empty when none follows). None when it begins with an `env` given an option.
+pub(crate) fn behind_variables(line: &str) -> Option<(Vec<&str>, &str)> {
+    let words = split(line);
+    let at = prefix(&words).ok()?;
+    let values = words[..at].iter().filter(|w| sets_variable(w)).filter_map(|w| w.split_once('=').map(|(_, v)| v)).collect();
+    // The words are pieces of the line.
+    let rest = words.get(at).map_or("", |w| &line[w.as_ptr() as usize - line.as_ptr() as usize..]);
+    Some((values, rest))
 }
 
 /// Whether the word, as written, sets a variable: a name of letters, digits and `_` that does not begin with a digit, then `=`.

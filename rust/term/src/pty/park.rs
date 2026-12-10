@@ -139,7 +139,9 @@ fn send_tag(shared: &Shared) -> Option<Sent> {
         now: &now,
     };
     let text = tag_now(&m, &shared.meta.key)?;
-    let (rename, value) = text.split_once(' ').map(|(r, v)| (resume::rename_of(r).unwrap_or("/rename"), v.to_string()))?;
+    // The program's own command for it, which [`tag_now`] typed.
+    let rename = prog.as_deref().and_then(resume::rename_of)?;
+    let value = text.strip_prefix(rename)?.strip_prefix(' ')?.to_string();
     let b = reply::bytes(Some(&text), false, &[], modes).ok()?;
     let before = shared.on_page(|p| shows(&p.text, &value, rename)).unwrap_or_default();
     shared.hear(&line, Heard::Text(&text));
@@ -227,6 +229,11 @@ mod tests {
         assert_eq!(tag_now(&base(&none), KEY).as_deref(), Some("/rename rapp-1796734500T00"));
         for state in ["idle", "error"] {
             assert!(tag_now(&Moment { state: Some(state), ..base(&none) }, KEY).is_some(), "{state}");
+        }
+        // Each program is tagged by its own command for it.
+        for prog in ["claude", "codex"] {
+            let m = Moment { prog: Some(prog), box_empty: (prog == "claude").then_some(true), ..base(&none) };
+            assert_eq!(tag_now(&m, KEY).zip(resume::rename_of(prog)).map(|(t, r)| t.starts_with(&format!("{r} "))), Some(true), "{prog}");
         }
         // Codex has no box that can be read: nobody typed since it stopped has to do.
         let codex = Moment { prog: Some("codex"), box_empty: None, ..base(&none) };

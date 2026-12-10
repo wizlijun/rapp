@@ -4203,31 +4203,36 @@ async fn a_command_behind_env_keeps_it() {
     }
     let (_boss, boss) = window(&w, "boss", CAT).await;
     let (_d, cwd) = real_dir();
-    let v = one(&w, open_cmd(Some(&boss), Some("kid"), &cwd, &["env", "RAPP_X=/tmp/rapp-x", "claude", "--model", "haiku"])).await;
-    let kid = v["term"].as_str().unwrap().to_string();
-    let first = wait_log(&claude, |l| !l.is_empty()).await[0].clone();
-    let id = first.strip_prefix("--session-id ").and_then(|r| r.strip_suffix(" --model haiku")).unwrap_or_else(|| panic!("no id: {first}"));
-    wait_st(&w, &kid, "idle").await;
-    assert_eq!(one(&w, park_cmd(Some(&boss), &kid, false)).await, json!({"ok": true, "term": kid}));
-    wait_gone(&w, &kid).await;
-    let s = wait_snap(&w, &kid, |s| s.end.is_some()).await;
-    let held = s.convo.map(|c| (c.how, c.value));
-    assert_eq!((s.cmd.as_deref(), held), (Some("env RAPP_X=/tmp/rapp-x claude --model haiku"), Some(("id".into(), id.to_string()))));
-    assert_eq!(one(&w, resume_cmd(Some(&boss), &kid, false)).await, json!({"ok": true, "term": kid, "convo": "id"}));
-    // The line is longer than the window is wide.
-    let typed = format!("env RAPP_X=/tmp/rapp-x claude --model haiku --resume {id}");
-    let end = Instant::now() + Duration::from_secs(15);
-    loop {
-        let v = one(&w, json!({"op": "read", "term": kid, "lines": 0})).await;
-        if v["text"].as_str().is_some_and(|s| s.replace('\n', "").contains(&typed)) {
-            break;
+    // `env` by its path too: the program behind it is the same for the id it gets and for the handle the end keeps.
+    for (name, env) in [("kid", "env"), ("kid2", "/usr/bin/env")] {
+        let _ = std::fs::remove_file(&claude);
+        let v = one(&w, open_cmd(Some(&boss), Some(name), &cwd, &[env, "RAPP_X=/tmp/rapp-x", "claude", "--model", "haiku"])).await;
+        let kid = v["term"].as_str().unwrap_or_else(|| panic!("{v}")).to_string();
+        let first = wait_log(&claude, |l| !l.is_empty()).await[0].clone();
+        let id = first.strip_prefix("--session-id ").and_then(|r| r.strip_suffix(" --model haiku")).unwrap_or_else(|| panic!("no id: {first}"));
+        wait_st(&w, &kid, "idle").await;
+        assert_eq!(one(&w, park_cmd(Some(&boss), &kid, false)).await, json!({"ok": true, "term": kid}));
+        wait_gone(&w, &kid).await;
+        let s = wait_snap(&w, &kid, |s| s.end.is_some()).await;
+        let held = s.convo.map(|c| (c.how, c.value));
+        let cmd = format!("{env} RAPP_X=/tmp/rapp-x claude --model haiku");
+        assert_eq!((s.cmd.as_deref(), held), (Some(cmd.as_str()), Some(("id".into(), id.to_string()))), "{env}");
+        assert_eq!(one(&w, resume_cmd(Some(&boss), &kid, false)).await, json!({"ok": true, "term": kid, "convo": "id"}));
+        // The line is longer than the window is wide.
+        let typed = format!("{cmd} --resume {id}");
+        let end = Instant::now() + Duration::from_secs(15);
+        loop {
+            let v = one(&w, json!({"op": "read", "term": kid, "lines": 0})).await;
+            if v["text"].as_str().is_some_and(|s| s.replace('\n', "").contains(&typed)) {
+                break;
+            }
+            assert!(Instant::now() < end, "never {typed:?}: {v}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        assert!(Instant::now() < end, "never {typed:?}: {v}");
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        let lines = rapp_term::pty::hist::page(&w.pty_dir(), key_in(&kid), 0).map(|(l, _)| l).unwrap_or_default();
+        let resumed = lines.iter().rev().find(|l| l["t"] == "resume").cloned().unwrap_or_default();
+        assert_eq!((&resumed["convo"], &resumed["cmd"]), (&json!("id"), &json!(cmd)), "{resumed}");
     }
-    let lines = rapp_term::pty::hist::page(&w.pty_dir(), key_in(&kid), 0).map(|(l, _)| l).unwrap_or_default();
-    let resumed = lines.iter().rev().find(|l| l["t"] == "resume").cloned().unwrap_or_default();
-    assert_eq!((&resumed["convo"], &resumed["cmd"]), (&json!("id"), &json!("env RAPP_X=/tmp/rapp-x claude --model haiku")), "{resumed}");
     end_all(&w.pty_dir()).await;
     w.stop().await;
 }
