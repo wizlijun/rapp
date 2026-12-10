@@ -110,10 +110,11 @@
 Host 有了自己的档案：干了多久、干了多少、钱花得值不值，一页看清
 - 点终端卡片上的「Host」标记（有头像就是头像），进「档案」页：入职第几天、第几版，今天、这一期、累计的出勤、工时、工作量、工资和用满率
 - 在命令行运行 rapp host profile，看的是同一份档案
-- 已经在用 Host 的，要自己写一次名字和入职日：在 Host 目录的 rapp-host.json 里加上
-  "profile": {"name": "Taichi Mori", "since": "2026-12-04"}
-  不用重启。开着「AI 用量」的话，几分钟内补上入职日以来的工时（最多补 90 天）
-- 想要头像，再加一项 "avatar": "头像.png"：图放在 Host 目录里，PNG 或 JPEG，不超过 512 KB
+- 已经在用 Host 的，要自己写一次档案：在 Host 目录的 rapp-host.json 里加上下面这一段
+  "profile": {"name": "Taichi Mori", "since": "2026-12-04", "avatar": "头像.png", "versions": [{"since": "2026-12-07", "note": "换成 Fable 5.2"}]}
+  名字、入职日、头像、版本都写在 "profile" 里面，写在最外层会让巡检停下
+- 头像是 Host 目录里的 PNG 或 JPEG，不超过 512 KB；头像和版本可以不写
+- 写完不用重启。开着「AI 用量」的话，几分钟内补上入职日以来的工时（最多补 90 天）
 - 退回旧版前，先删掉 rapp-host.json 里的 "profile" 这一段，不然巡检会停
 ```
 
