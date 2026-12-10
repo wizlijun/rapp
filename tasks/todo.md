@@ -3602,7 +3602,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 10 A 的 `~/rapp/local/previews/` 超过 2 GB 时，最久没看过的先删
 - [ ] 11 对方装的是上一个版本：手机点图片照旧取原文件，有进度
 - 已知的限制：Linux 和 Windows 不做预览；电脑上点文件永远取原文件；GIF 没有预览；长视频第一次点要等它做好；命令行 `rapp res get` 不显示进度
-- 已知的未验证点：`avconvert` 的进度输出没在真机上解析过（第 3 条要看百分比是否真的在走）
+- 2026-12-10 在这台 Mac 上实测 `avconvert`：进度从标准输出按 `\r` 一行一行出来（`avconvert progress:  40.59% complete`），和解析对得上。预设从 `Preset1280x720` 换成 `PresetAppleM4V720pHD`（fix/video-preview-preset）：同是 720p H.264，前者码率太高，4.3 MB 的 HEVC 短片压完是 11.8 MB，后者 1.9 MB；60 MB 的 1080p 测试片 35 MB 对 28 MB。40 秒 1080p 压完约 5 秒。真录屏的大小和画质仍要第 3 条看
 
 ## 会话资源第 4 段：卡片和大纲（feat/res-cards，2026-12-09）
 
