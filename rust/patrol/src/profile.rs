@@ -79,7 +79,14 @@ impl Profile {
                         let (mut since, mut note) = (None, None);
                         for (k, v) in o {
                             match k.as_str() {
-                                "since" => since = Some(date(v, &format!("profile.versions[{i}].since"))?),
+                                "since" => {
+                                    let n = format!("profile.versions[{i}].since");
+                                    let d = date(v, &n)?;
+                                    if d > today {
+                                        return Err(format!("{n} 不能晚于今天（{today}）"));
+                                    }
+                                    since = Some(d);
+                                }
                                 "note" => note = Some(text(v, &format!("profile.versions[{i}].note"), NOTE_MAX)?),
                                 _ => return Err(format!("不认识 profile.versions[{i}].{k}")),
                             }
@@ -186,6 +193,7 @@ mod tests {
             (with("since", json!("2026-12-11")), "since"),
             (with("versions", json!([{"since": "2026-12-07", "note": "a"}, {"since": "2026-12-05", "note": "b"}])), "versions[1]"),
             (with("versions", json!([{"since": "2026-12-03", "note": "a"}])), "versions[0]"),
+            (with("versions", json!([{"since": "2026-12-11", "note": "x"}])), "versions[0].since"),
             (with("avatar", json!("/x.png")), "avatar"),
             (with("avatar", json!("../x.png")), "avatar"),
             (with("name", json!("名".repeat(41))), "name"),
