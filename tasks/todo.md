@@ -72,16 +72,16 @@
 
 ### 内置浏览器 · 一个浏览器（feat/web-browser，2026-12-10）
 iPhone、iPad、安卓手机、安卓平板各过一遍：
-1. 终端里点 https://example.com：应用里开，顶栏写 example.com，有「前进」「在浏览器打开」「分享」「完成」；网页里的链接在本页走。
-2. 网页里走几页后「返回」/安卓返回键/iOS 边缘右滑：先在网页里退，退到头才回终端。
-3. Markdown 里点网址：网页压在阅读页上；「返回」回阅读页、位置还在；「完成」直接回终端。
-4. 阅读页里点同目录的 .md、图片、.html：各放一页（图片带「原图」，HTML 顶栏是文件名）。
+1. 终端里点 https://example.com：应用里开，顶栏写 example.com，有「前进」「在浏览器打开」「分享」「完成」；网页里的链接在本页走。 — iPhone 通过（2026-12-11）
+2. 网页里走几页后「返回」/安卓返回键/iOS 边缘右滑：先在网页里退，退到头才回终端。 — iPhone 通过（2026-12-11）
+3. Markdown 里点网址：网页压在阅读页上；「返回」回阅读页、位置还在；「完成」直接回终端。 — iPhone 通过（2026-12-11）
+4. 阅读页里点同目录的 .md、图片、.html：各放一页（图片带「原图」，HTML 顶栏是文件名）。 — iPhone：.md 和 .html 通过（2026-12-11），图片没试
 5. 取来的 HTML 里点网址：放一张网页；它的脚本自己跳网址不放。
 6. 登录 GitHub，关浏览器、杀应用再开：还登录着（安卓设置里写了「不留登录」的设备除外）。
 7. 「清除网页数据」→「清除」：再开已退出。手机在设置，平板在全局设置。
 8. 别的设备的终端里点 http://localhost:3000：不开，提示「这个地址在〈设备名〉上，这里打不开」。
 9. 连开 21 页：不卡不崩；返回到底是第 2 页。
-10. 下载 zip：提示「这里不能下载…」；https://expired.badssl.com：不开，提示证书有问题。
+10. 下载 zip：提示「这里不能下载…」；https://expired.badssl.com：不开，提示证书有问题。 — iPhone：证书一半通过（2026-12-11），下载没试
 11. 网页要相机、话筒、定位：都被拒，没有系统弹框。
 12. iPad 接键盘：网页输入框能打字，字不进终端。
 13. 安卓平板：网页滚动不卡不花屏，输入框能弹软键盘，转屏大小对。
@@ -4083,8 +4083,8 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 
 这一节是 feat/port-lease 的真机检查：点别的设备会话里的 localhost 链接，会临时借那个端口并在本机打开。
 
-- [ ] 1. Mac 终端里起 `python3 -m http.server 53428`；iPhone Duo 上点 `http://localhost:53428/` → 马上出现「正在借 53428…」，连点几下只开一页；内置浏览器里打开，网址不变；Mac 的分享面板出现 53428「临时」。
-- [ ] 2. 带 `?key=` 的链接（如 Jupyter）：手机上能登进去；Mac 和手机的日志里搜不到 key。
+- [x] 1. （iPhone 通过 2026-12-11：Mac 面板「53428 临时 · 只给 iPhone」，第二页也能开；连点没单独试）Mac 终端里起 `python3 -m http.server 53428`；iPhone Duo 上点 `http://localhost:53428/` → 马上出现「正在借 53428…」，连点几下只开一页；内置浏览器里打开，网址不变；Mac 的分享面板出现 53428「临时」。
+- [x] 2. （iPhone 通过 2026-12-11：key=abc123 到了服务，Mac 的 rapp 日志里搜不到）带 `?key=` 的链接（如 Jupyter）：手机上能登进去；Mac 和手机的日志里搜不到 key。
 - [ ] 3. Mac 自己也占着 53428 时，从另一台电脑点：换成 28xxx，提示「已临时分享 53428 → 28xxx」，页面能开。
 - [ ] 4. 第二台设备点同一个链接：两台都能用，第一台的页面不断。
 - [ ] 5. 关掉那个终端：10 分钟内分享消失；不关、不访问：2 小时后消失；面板上点「停」立刻消失。
@@ -4093,6 +4093,12 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 8. 安卓平板同第 1 条；手机/平板切到后台再回来，页面还能继续用。
 - [ ] 9. 会话在本机时点 localhost 链接：照原样打开，不借。
 - [ ] 10. Windows 被分享方（门禁过后）：第 1、5 条。
+
+## Linux 0.15.180 版本跟随对齐与发布（合并覆盖 0.15.176–0.15.180，2026-12-11）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.180`（`01219e9e` / `f71df31c`，合并覆盖因白天/傍晚 `uploads.github.com` 408 拥塞顺延且已核验零残留的 `v0.15.176`–`v0.15.179` 与 `v0.15.180`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.180](https://github.com/wizlijun/rapp/releases/tag/v0.15.180) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、Windows `.exe`/`.zip`、`latest.json` 共 11 项资产及 `Latest` 标记）。
+- [x] 完整对齐 `0.15.176`–`0.15.180`（`feat/host-profile-p1` Host 档案/头像/出勤/日账/按队汇总与 `rapp host profile`、`feat/session-park` & `fix/session-park-accept` `rapp term park`/`resume` 与对话句柄/改名/env 前缀保留、`feat/answer-in-place` 终端窗口内 `y/n` 提示行与桌面「需要你」直接放行/拒绝、`feat/res-folders` 终端与会话文件夹点击展开、`fix/ghostty-aspect` 终端字号等比铺满、`fix/ai-usage-fresh` AI 用量保留末次数据与 30 分钟置灰、`feat/port-lease` 远端 `localhost` 链接临时借端口并在 `rapp share` / 分享面板标「临时」，及 `feat/web-browser` 移动端统一浏览器栈；在 `scripts/test-linux-launcher.py` 补齐 `term park`/`resume` 与 `host profile` 分发回归）：通过 26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code`（0 警告）、分阶段全覆盖 Rust 测试（`rapp-patrol` 73/73、`rapp-cli` 279/279、`rapp-conn` 167/167、`rapp-ports` 44/44、`rapp-hub --lib` 82/82、`rapp-service` `host::` 70/70 + `ai_usage::` 50/50 + `res::` 117/117 + `share` 40/40、`rapp-term` `park` 10/10 + `hist` 28/28、`rapp-testkit` `res` 114/114 + `forward` 69/69 + `hub_ports` 10/10 + `share_lease` 17/17 + `share_set` 18/18）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及全部受影响 Flutter 测试套件（`0.15.176` `+188`、`0.15.177` `+375`、`0.15.178` `+190`、`0.15.179` `+471` 零失败）。
+- [x] `v0.15.180`（源码 `5df862ca`）双格式包逐字节对比（87 文件含 15 份许可文件 + 5 个终端字体 + 24 个阅读器资产 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd `rapp-term` 驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.180` 全部 11 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-11-linux-015180-parity.md`。
 
 ## 公共中转试用申请（feat/trial-queue，2026-12-11）
 

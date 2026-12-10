@@ -711,13 +711,16 @@ def cmd_reset(email, confirm=None):
 
 def fetch_trial(key):
     """The site's list of trial requests as text; the key goes in the Authorization header only."""
-    req = urllib.request.Request(TRIAL_URL, headers={"Authorization": "Bearer " + key})
+    # Cloudflare turns away Python's default User-Agent (error 1010), so name ourselves.
+    req = urllib.request.Request(TRIAL_URL, headers={"Authorization": "Bearer " + key, "User-Agent": "rapprelay-admin"})
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return resp.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         if e.code == 401:
             raise Fail("Admin Key 不对，取不回申请清单。")
+        if e.code == 403:
+            raise Fail("网站拒绝了这个请求（HTTP 403），不是 Key 的问题。请把这句话转给维护的人。")
         raise Fail("取申请清单失败：HTTP %d" % e.code)
     except (urllib.error.URLError, OSError) as e:
         raise Fail("连不上 %s：%s" % (urllib.parse.urlsplit(TRIAL_URL).netloc, e))
@@ -754,8 +757,14 @@ TRIAL_TIME_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,3})?Z")
 STATE_WORDS = {"none": "未开通", "pending": "已发激活信，未激活", "active": "已开通"}
 
 
+def clean_key(s):
+    """The key as typed or pasted: a terminal's bracketed-paste markers and any spaces dropped."""
+    s = re.sub(r"\x1b\[20[01]~", "", s or "")
+    return "".join(c for c in s if "!" <= c <= "~")
+
+
 def cmd_queue():
-    key = ask_secret("请输入试用清单的 Admin Key（不显示）：").strip()
+    key = clean_key(ask_secret("请输入试用清单的 Admin Key（不显示）："))
     if not key:
         raise Fail("没有输入 Admin Key。")
     rows, bad = parse_trial(fetch_trial(key))

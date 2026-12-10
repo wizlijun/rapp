@@ -691,6 +691,11 @@ class Flow(unittest.TestCase):
 
         class H(BaseHTTPRequestHandler):
             def do_GET(h):
+                # As Cloudflare does in front of the real site.
+                if (h.headers.get("User-Agent") or "").startswith("Python-urllib"):
+                    h.send_response(403)
+                    h.end_headers()
+                    return
                 if h.headers.get("Authorization") != "Bearer " + key:
                     h.send_response(401)
                     h.end_headers()
@@ -731,7 +736,7 @@ class Flow(unittest.TestCase):
             "2026-12-11T09:34:00.000Z Bob@Example.com\n"
             "2026-12-11T09:35:00.000Z cat@example.net\n"
         )
-        typed.append("k" * 40)
+        typed.append("\x1b[200~" + "k" * 40 + "\x1b[201~\n")  # pasted into a terminal
         code, out = self.run_cli("queue", answers=["y", "", "q"])
         self.assertEqual(code, 0, out)
         self.assertIn("申请清单：4 个邮箱。另有 1 行格式不对，已跳过。", out)
