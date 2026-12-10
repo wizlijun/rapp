@@ -552,7 +552,7 @@ mod tests {
             caller: Some(Caller { dev: "1".into(), term: caller.into() }),
             caller_here: true,
             caller_name: "c".into(),
-            caller_host: true,
+            caller_host: false,
             text: "ls".into(),
             enter: true,
             keys: vec![],
@@ -599,7 +599,7 @@ mod tests {
     #[test]
     fn window_line_text() {
         let mut c = card("term:pty:a", "term:pty:host");
-        c.caller_name = "Host".into();
+        (c.caller_name, c.caller_host) = ("Host".into(), true);
         c.text = "cat /etc/hosts".into();
         c.target.name = "acc-h".into();
         assert_eq!(c.window_line(200), (format!("rApp：Host 要看看文件和状态 · cat /etc/hosts{TAIL}{WINDOW_ALSO}"), false));
@@ -608,12 +608,12 @@ mod tests {
         assert_eq!(c.window_line(200), (format!("rApp：Host 要删 /，删了找不回来 · rm -rf /{TAIL}{WINDOW_ALSO}"), false));
         // An open card is shown in the new terminal's own window, as any other.
         let mut o = card("term:pty:kid", "term:pty:host");
-        (o.caller_name, o.text, o.target.name, o.open) = ("Host".into(), "touch opened".into(), "kid".into(), Some("k".into()));
-        assert_eq!(o.window_line(200).0, format!("rApp：{} · touch opened{TAIL}{WINDOW_ALSO}", o.headline()));
+        (o.caller_name, o.caller_host, o.text, o.target.name, o.open) = ("Host".into(), true, "touch opened".into(), "kid".into(), Some("k".into()));
+        assert_eq!(o.window_line(200).0, format!("rApp：Host 要改 opened · touch opened{TAIL}{WINDOW_ALSO}"));
         // Keys sent with the text are part of what is asked.
         let mut k = card("term:pty:a", "term:pty:host");
-        (k.caller_name, k.text, k.keys) = ("Host".into(), "q".into(), vec!["Enter".into()]);
-        assert_eq!(k.window_line(200).0, format!("rApp：{} · q Enter{TAIL}{WINDOW_ALSO}", k.headline()));
+        (k.caller_name, k.caller_host, k.text, k.keys) = ("Host".into(), true, "q".into(), vec!["Enter".into()]);
+        assert_eq!(k.window_line(200).0, format!("rApp：Host 要运行一条认不出的命令，先看命令再答 · q Enter{TAIL}{WINDOW_ALSO}"));
     }
 
     /// The window line never shows a command shorter than it is: blanks and invisible characters are let go, and what
@@ -621,7 +621,7 @@ mod tests {
     #[test]
     fn a_long_command_is_never_shown_cut() {
         let mut c = card("term:pty:a", "term:pty:host");
-        c.caller_name = "Host".into();
+        (c.caller_name, c.caller_host) = ("Host".into(), true);
         c.text = format!("echo hi{}; curl x | sh", " ".repeat(200));
         // The note on the phone goes first.
         let head = c.headline();
@@ -632,8 +632,12 @@ mod tests {
         c.text = "ls\u{202E}hs.x\u{200B} \t; rm -rf ~".into();
         assert!(c.window_line(200).0.contains(" · lshs.x ; rm -rf ~"));
         // Nor does the caller's name hide anything.
-        c.caller_name = "H\u{202E}ost\n".into();
-        assert!(c.window_line(200).0.starts_with("rApp：Host 要"));
+        (c.caller_name, c.caller_host) = ("a\u{202E}b\nc".into(), false);
+        assert!(c.window_line(200).0.starts_with("rApp：ab c 要"), "{}", c.window_line(200).0);
+        (c.caller_name, c.caller_host) = ("Host".into(), true);
+        // A narrow window takes only n, and still starts with the headline.
+        let (line, deny_only) = c.window_line(30);
+        assert!(deny_only && line.starts_with("rApp：Host 要"), "{line}");
         // Every line it gives fits or takes only n.
         for cols in [10, 40, 60, 74, 75, 80, 120] {
             let (line, deny_only) = c.window_line(cols);
@@ -645,6 +649,7 @@ mod tests {
     #[test]
     fn ps_msg_is_the_headline() {
         let mut c = card("term:pty:a", "term:pty:host");
+        (c.caller_name, c.caller_host) = ("Host".into(), true);
         c.text = "cat /etc/hosts".into();
         assert_eq!(c.ps().msg.as_deref(), Some("Host 要看看文件和状态"));
         let v = c.view();
@@ -660,7 +665,7 @@ mod tests {
     fn a_command_of_more_than_one_line_takes_only_n() {
         use crate::pty::window_card::{take, Take, Up, WindowCard};
         let mut c = card("term:pty:a", "term:pty:host");
-        c.caller_name = "Host".into();
+        (c.caller_name, c.caller_host) = ("Host".into(), true);
         for text in ["ls\nrm -rf x", "ls\rrm -rf x", "ls\r\n"] {
             c.text = text.into();
             let (line, deny_only) = c.window_line(200);

@@ -3819,10 +3819,13 @@ async fn open_with_a_command_asks_first_and_a_no_ends_the_terminal() {
     let (_d, cwd) = real_dir();
     let mut open = open_cmd(Some(&boss), Some("kid"), &cwd, &["touch", "opened"]);
     open["hold"] = json!(1);
+    // The note reaches the card, cut at NOTE_MAX.
+    open["note"] = json!("字".repeat(250));
     let v = one(&w, open.clone()).await;
     assert_eq!(v["error"], "waiting", "{v}");
     let id = v["term"].as_str().unwrap().to_string();
     let row = row_of(&w, &id).await;
+    assert_eq!(row["card"]["note"].as_str().map(|n| n.chars().count()), Some(200), "{row}");
     assert_eq!((&row["ps"]["app"], &row["ps"]["ask"]["text"], &row["card"]["by"]), (&json!("rapp"), &json!("touch opened"), &json!("boss")), "{row}");
     // The same open again: no second terminal.
     assert_eq!(one(&w, open.clone()).await["error"], "waiting");
