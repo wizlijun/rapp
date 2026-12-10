@@ -31,8 +31,11 @@ void main() {
   /// What `ended_terms` answers, by device and parked: rows, or a String for an error.
   late Map<(String, bool), Object> ended;
 
-  /// The next `park_term` without force answers busy.
+  /// The next `park_term` without force answers busy, its program working.
   var busy = false;
+
+  /// Every `park_term` answers busy with no state (its terminal does not answer).
+  var stuck = false;
 
   Map<String, dynamic> row(String key, {String? state, int started = 0, String? first}) => {
         'id': 'term:pty:$key',
@@ -70,7 +73,7 @@ void main() {
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('inventory_test');
     sid = 0;
-    busy = false;
+    busy = stuck = false;
     rows = {'111': [], '222': []};
     records = {'111': {'parked': 0, 'ended': 0}, '222': null};
     ended = {};
@@ -101,9 +104,10 @@ void main() {
         case 'terms':
           t.emit(termsEvent(id!, req));
         case 'park_term':
+          if (stuck) return t.emit({'event': 'error', 'req': req, 'error': 'busy'});
           if (busy && m['force'] != true) {
             busy = false;
-            return t.emit({'event': 'error', 'req': req, 'error': 'busy'});
+            return t.emit({'event': 'error', 'req': req, 'error': 'busy', 'state': 'working'});
           }
           rows[id!] = [for (final r in rows[id]!) if (r['id'] != m['term']) r];
           final r = records[id]!;
@@ -269,6 +273,27 @@ void main() {
     expect(sentOf('park_term').last['term'], 'term:pty:b');
   });
 
+  testWidgets('a_park_its_terminal_does_not_answer_is_said_not_asked', (tester) async {
+    rows['111'] = [row('a', state: 'working')];
+    await boot(tester);
+    await tap(tester, key('group-inventory'));
+    stuck = true;
+    await tap(tester, key('inventory-park-111/term:pty:a'));
+    expect(sentOf('park_term'), hasLength(1));
+    expect(key('inventory-park-cancel'), findsNothing);
+    expect(s.hint, parkNoAnswerWords);
+    // Asked, forced, and still busy: said once, not asked again.
+    stuck = false;
+    busy = true;
+    s.hint = '';
+    await tap(tester, key('inventory-park-111/term:pty:a'));
+    stuck = true;
+    await tap(tester, key('inventory-park-force'));
+    expect(sentOf('park_term'), hasLength(3));
+    expect(key('inventory-park-cancel'), findsNothing);
+    expect(s.hint, parkNoAnswerWords);
+  });
+
   testWidgets('a_new_user_sees_only_the_extra_chip', (tester) async {
     await boot(tester);
     expect(key('group-inventory'), findsOneWidget);
@@ -350,7 +375,7 @@ void main() {
     await tap(tester, key('inventory-fold-parked'));
     expect(sentOf('ended_terms').map((m) => m['id']).toSet(), {'111', '222'});
     expect(key('inventory-ended-111/p1'), findsOneWidget);
-    expect(find.text('gpu：timed out'), findsOneWidget);
+    expect(find.text('gpu：timed out · 点一下再试'), findsOneWidget);
 
     // 111's number changes while the fold is open: only 111 is asked again.
     records['111'] = {'parked': 2, 'ended': 0};
@@ -363,7 +388,18 @@ void main() {
     expect(sentOf('ended_terms').where((m) => m['id'] == '222'), hasLength(1));
     expect(key('inventory-ended-111/p2'), findsOneWidget);
     expect(key('inventory-ended-111/p1'), findsOneWidget);
-    expect(find.text('gpu：timed out'), findsOneWidget);
+    expect(find.text('gpu：timed out · 点一下再试'), findsOneWidget);
+
+    // A tap on the grey line asks that device again, and only it.
+    ended[('222', true)] = [
+      {'key': 'q1', 'name': 'q1', 'how': 'parked', 'at': now - 20},
+    ];
+    await tap(tester, key('inventory-error-parked-222'));
+    expect(sentOf('ended_terms').where((m) => m['id'] == '222'), hasLength(2));
+    expect(sentOf('ended_terms').where((m) => m['id'] == '111'), hasLength(2));
+    expect(sentOf('ended_terms').last['from'], isNull);
+    expect(key('inventory-ended-222/q1'), findsOneWidget);
+    expect(key('inventory-error-parked-222'), findsNothing);
   });
 
   testWidgets('the_record_dialog_pages', (tester) async {

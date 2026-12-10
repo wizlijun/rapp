@@ -140,6 +140,19 @@ async fn inventory_goes_through_the_hub() {
     hub.finish().await;
 }
 
+/// A park refused as its program works keeps that state on its way to the GUI; one whose holder did not answer has none.
+#[tokio::test]
+async fn a_busy_park_says_its_state_through_the_hub() {
+    let a = service().await;
+    let home = tempfile::tempdir().unwrap();
+    let mut hub = hub_with_host(&a, home.path()).await;
+    let park = json!({"cmd":"park_term","id":a.id,"term":"term:pty:busy","req":2});
+    assert_eq!(hub.call(park).await, json!({"event":"error","error":"busy","state":"working","req":2}));
+    let park = json!({"cmd":"park_term","id":a.id,"term":"term:pty:stuck","req":3});
+    assert_eq!(hub.call(park).await, json!({"event":"error","error":"busy","req":3}));
+    hub.finish().await;
+}
+
 #[tokio::test]
 async fn new_term_is_an_unknown_cmd() {
     let a = service().await;

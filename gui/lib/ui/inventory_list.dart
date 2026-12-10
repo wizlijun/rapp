@@ -137,6 +137,16 @@ class _InventoryListState extends State<InventoryList> {
     }
   }
 
+  /// A device's page that failed, asked again: its first page when none came yet, else the one that failed.
+  void _retry(_Kind k, String device, _Pages p) {
+    if (p.rows.isEmpty) {
+      _ask(k, device, _count(k, device));
+    } else if (p.next case final next?) {
+      _page(k, device, p, next);
+    }
+    setState(() {});
+  }
+
   /// 再列一些: the next page of every device that has one.
   void _more(_Kind k) {
     for (final MapEntry(key: d, value: p) in _folds[k]!.pages.entries) {
@@ -234,10 +244,17 @@ class _InventoryListState extends State<InventoryList> {
         for (final (_, x) in shown) _ended(x.device, x.row, now),
         for (final MapEntry(key: d, value: p) in f.pages.entries)
           if (p.error case final words?)
-            Padding(
-              key: Key('inventory-error-${k.name}-$d'),
-              padding: const EdgeInsets.fromLTRB(2, 2, 2, 6),
-              child: Text('${state.deviceName(d)}：$words', style: small),
+            Semantics(
+              button: true,
+              child: InkWell(
+                key: Key('inventory-error-${k.name}-$d'),
+                onTap: p.waiting ? null : () => _retry(k, d, p),
+                borderRadius: BorderRadius.circular(t.r),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(2, 2, 2, 6),
+                  child: Text('${state.deviceName(d)}：$words · 点一下再试', style: small),
+                ),
+              ),
             ),
         if (more)
           Align(

@@ -22,6 +22,9 @@ void main() {
   /// The device's live rows; what park_term and resume_term answer (null: their usual answer).
   var liveRows = <Map<String, dynamic>>[];
   String? parkError, resumeError;
+
+  /// The state that goes with a busy park_term refusal (null: none, its terminal did not answer).
+  String? parkState;
   var convo = 'id';
 
   Future<void> pump() => Future<void>.delayed(Duration.zero);
@@ -47,7 +50,7 @@ void main() {
 
   setUp(() async {
     sid = 0;
-    parkError = resumeError = null;
+    parkError = resumeError = parkState = null;
     convo = 'id';
     liveRows = [row('a', first: '修崩溃', started: 100), row('b')];
     tmp = Directory.systemTemp.createTempSync('inventory_state_test');
@@ -64,7 +67,9 @@ void main() {
         case 'terms':
           t.emit(termsEvent(req));
         case 'park_term':
-          if (parkError != null) return t.emit({'event': 'error', 'req': req, 'error': parkError});
+          if (parkError != null) {
+            return t.emit({'event': 'error', 'req': req, 'error': parkError, 'state': ?parkState});
+          }
           liveRows = [for (final r in liveRows) if (r['id'] != m['term']) r];
           t.emit({'event': 'term_parked', 'req': req, 'id': m['id'], 'term': m['term']});
         case 'resume_term':
@@ -140,6 +145,7 @@ void main() {
     await openA();
     s.hint = '原来的提示';
     parkError = 'busy';
+    parkState = 'working';
     expect(await s.parkTerm('111', 'term:pty:a'), ParkOutcome.busy);
     await settle();
     expect(s.entries.map((e) => e.key), ['111/term:pty:a']);
@@ -147,6 +153,23 @@ void main() {
     parkError = null;
     expect(await s.parkTerm('111', 'term:pty:a', force: true), ParkOutcome.done);
     expect(t.sent.where((m) => m['cmd'] == 'park_term').last['force'], true);
+  });
+
+  test('a_busy_park_without_a_state_says_no_answer', () async {
+    // Its terminal did not answer: nothing to ask about, it is said.
+    parkError = 'busy';
+    expect(await s.parkTerm('111', 'term:pty:b'), ParkOutcome.failed);
+    expect(s.hint, parkNoAnswerWords);
+    // Idle but being put away already: the same.
+    s.hint = '';
+    parkState = 'idle';
+    expect(await s.parkTerm('111', 'term:pty:b'), ParkOutcome.failed);
+    expect(s.hint, parkNoAnswerWords);
+    // Still busy when forced: said, not asked again.
+    s.hint = '';
+    parkState = 'working';
+    expect(await s.parkTerm('111', 'term:pty:b', force: true), ParkOutcome.failed);
+    expect(s.hint, parkNoAnswerWords);
   });
 
   test('a_failed_park_says_why', () async {

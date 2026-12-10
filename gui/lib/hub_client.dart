@@ -68,8 +68,12 @@ class ProcessHubTransport implements HubTransport {
 }
 
 class HubException implements Exception {
-  HubException(this.message);
+  HubException(this.message, {this.state});
   final String message;
+
+  /// With a `busy` 收起: the state its program is in (`working`, `blocked`…), when the device said; none when its
+  /// terminal did not answer.
+  final String? state;
   @override
   String toString() => message;
 }
@@ -1052,7 +1056,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   }
 
   /// Parks text terminal [term] of device [id] (收起): its program ends, its record stays to resume. [force]: also when
-  /// its program works or asks (else the device refuses with `busy`). The refusal is thrown with its words.
+  /// its program works or asks (else the device refuses with `busy` and its program's state, [HubException.state]; a
+  /// `busy` with no state is a terminal that did not answer). The refusal is thrown with its words.
   /// Refreshes the device's list afterwards.
   Future<void> parkTerm(String id, String term, {bool force = false}) async {
     await _request({'cmd': 'park_term', 'id': id, 'term': term, if (force) 'force': true}, 'term_parked');
@@ -1385,7 +1390,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         : _take(m, event);
     if (p != null) {
       if (event == 'error') {
-        p.completer.completeError(HubException('${m['error'] ?? 'unknown error'}'));
+        p.completer.completeError(
+            HubException('${m['error'] ?? 'unknown error'}', state: m['state'] is String ? m['state'] as String : null));
       } else {
         p.completer.complete(m);
       }

@@ -110,8 +110,17 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Valu
     let op: Op = serde_json::from_value(op).with_context(|| format!("bad {cmd}"))?;
     match hub.request(&host, &op).await {
         Ok((_, r, _)) => Ok(event(&op, id, &r)),
-        Err(e) => stopped(&op, id, &e).ok_or(e),
+        Err(e) => stopped(&op, id, &e).or_else(|| busy(&op, &e)).ok_or(e),
     }
+}
+
+/// A park refused as the terminal's program works or asks: the error with that state, so the GUI asks whether to force it.
+/// A `busy` with no state (its holder did not answer) is a plain error.
+fn busy(op: &Op, e: &anyhow::Error) -> Option<Value> {
+    let Op::ParkTerm { .. } = op else { return None };
+    let r = e.downcast_ref::<crate::link::Refused>()?;
+    let state = r.reply.get("state").filter(|s| s.is_string())?;
+    Some(json!({"event":"error","error":r.error,"state":state}))
 }
 
 /// A restore that stopped part way: the terminals it opened, with why it stopped, so the GUI can show them.
@@ -283,7 +292,7 @@ async fn follow(hub: &Hub, host: &Host, listed: &mut bool, path: &mut &'static s
 
 #[cfg(test)]
 mod tests {
-    use super::{after_end, again_now, due, ended, event, stopped, Next, Watch, OFF_RECHECK, RETRY_FIRST};
+    use super::{after_end, again_now, busy, due, ended, event, stopped, Next, Watch, OFF_RECHECK, RETRY_FIRST};
     use rapp_net::msg::Op;
     use serde_json::{json, Value};
     use std::time::{Duration, Instant};
@@ -378,6 +387,20 @@ mod tests {
         let forget = Op::ForgetTerms { keys: vec![] };
         assert_eq!(stopped(&forget, "d1", &e), None);
         assert_eq!(stopped(&op, "d1", &anyhow::anyhow!("timed out")), None);
+    }
+
+    /// A park refused as its program works or asks keeps that state for the GUI; a busy with none, another refusal, another
+    /// command or no reply at all is the error as it was.
+    #[test]
+    fn a_busy_park_says_its_state() {
+        let park = Op::ParkTerm { term: "term:pty:k".into(), force: false };
+        let refused = |r: Value| crate::link::accepted(r).unwrap_err();
+        let e = refused(json!({"ok": false, "error": "busy", "state": "blocked"}));
+        assert_eq!(busy(&park, &e), Some(json!({"event":"error","error":"busy","state":"blocked"})));
+        assert_eq!(busy(&park, &refused(json!({"ok": false, "error": "busy"}))), None);
+        assert_eq!(busy(&park, &refused(json!({"ok": false, "error": "gone"}))), None);
+        assert_eq!(busy(&Op::EndTerm { term: "term:pty:k".into() }, &e), None);
+        assert_eq!(busy(&park, &anyhow::anyhow!("timed out")), None);
     }
 
     #[test]

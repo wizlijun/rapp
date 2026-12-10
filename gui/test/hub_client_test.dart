@@ -1264,7 +1264,15 @@ void main() {
       f = hub.parkTerm('d1', 'term:pty:a', force: true);
       expect(t.sent.last, {'cmd': 'park_term', 'id': 'd1', 'term': 'term:pty:a', 'force': true, 'req': anything});
       t.emit({'event': 'error', 'error': 'busy', 'req': t.sent.last['req']});
-      await expectLater(f, throwsA(isA<HubException>().having((e) => e.message, 'message', 'busy')));
+      await expectLater(
+          f,
+          throwsA(isA<HubException>()
+              .having((e) => e.message, 'message', 'busy')
+              .having((e) => e.state, 'state', isNull)));
+      // Its program works: the state comes with the refusal.
+      f = hub.parkTerm('d1', 'term:pty:a');
+      t.emit({'event': 'error', 'error': 'busy', 'state': 'working', 'req': t.sent.last['req']});
+      await expectLater(f, throwsA(isA<HubException>().having((e) => e.state, 'state', 'working')));
 
       // resume_term, then the list
       final r = hub.resumeTerm('d1', 'term:pty:k', app: 'Terminal');

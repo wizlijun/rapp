@@ -5303,7 +5303,8 @@ class MainState extends ChangeNotifier {
   }
 
   /// 收起 text terminal [app] of [device] (a person does: not asked who opened it). [ParkOutcome.busy]: its program
-  /// works or asks, nothing said yet (the caller asks, then parks with [force]). Parked, a card of it open here goes
+  /// works or asks (the device said so), nothing said yet (the caller asks, then parks with [force]); a busy without
+  /// that, or after [force], is [ParkOutcome.failed] with [parkNoAnswerWords]. Parked, a card of it open here goes
   /// as 结束终端 takes it, with 「已收起 <名字>」; a refusal is the hint. While one is on its way ([inventoryActing])
   /// another is [ParkOutcome.failed] at once, nothing sent.
   Future<ParkOutcome> parkTerm(String device, String app, {bool force = false}) async {
@@ -5323,8 +5324,15 @@ class MainState extends ChangeNotifier {
     } catch (e) {
       if (_disposed) return ParkOutcome.failed;
       final words = e is HubException ? e.message : '$e';
-      if (words == 'busy') return ParkOutcome.busy;
-      hint = ['unknown op', 'unsupported'].any(words.contains) ? '这台设备的 rApp 太旧，不能收起终端' : words;
+      // Asked first only when its program works or asks; a busy without that (its terminal did not answer), or one
+      // that is still busy forced, is said.
+      final asking = e is HubException && const {'working', 'blocked'}.contains(e.state);
+      if (words == 'busy' && asking && !force) return ParkOutcome.busy;
+      hint = switch (words) {
+        'busy' => parkNoAnswerWords,
+        _ when ['unknown op', 'unsupported'].any(words.contains) => '这台设备的 rApp 太旧，不能收起终端',
+        _ => words,
+      };
       return ParkOutcome.failed;
     } finally {
       _inventoryActing.remove(acting);
@@ -9043,6 +9051,9 @@ class ScreenLine {
   final VoidCallback? onAction;
   final String? command;
 }
+
+/// The hint when a 收起 found the terminal not answering (busy, its program's state unknown).
+const parkNoAnswerWords = '终端没有回应，稍后再试';
 
 /// How a 收起 went: [busy] — its program works or asks, and nothing was done.
 enum ParkOutcome { done, busy, failed }

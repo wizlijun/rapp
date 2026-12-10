@@ -39,6 +39,9 @@ const REPLY_WAIT: Duration = Duration::from_secs(20);
 /// `open_term`'s reply: the host's service waits up to 30 s for its terminal worker, whose open may queue behind
 /// another one and then waits up to 20 s for the window.
 const OPEN_TERM_WAIT: Duration = Duration::from_secs(45);
+/// `resume_term`'s reply: the host's service waits 45 s for its terminal worker (rapp-service term.rs `restore_wait` of one
+/// key); the hub waits longer, so that the service's reason, not the hub's timeout, is what the GUI shows.
+const RESUME_TERM_WAIT: Duration = Duration::from_secs(60);
 /// The relay lookup of a connect: a hung relay must not hang the connect.
 const RELAY_WAIT: Duration = Duration::from_secs(5);
 /// After a relayed stream to a host ended, the host is asked at once (`Hub::recheck`) at most this
@@ -137,7 +140,8 @@ impl std::error::Error for Relayed {}
 /// How long a request waits for the reply to `op`.
 fn reply_wait(op: &Op) -> Duration {
     match op {
-        Op::OpenTerm { .. } | Op::ResumeTerm { .. } => OPEN_TERM_WAIT,
+        Op::OpenTerm { .. } => OPEN_TERM_WAIT,
+        Op::ResumeTerm { .. } => RESUME_TERM_WAIT,
         Op::ResOpen { .. } => RES_OPEN_WAIT,
         // Each restored terminal may queue for its own open.
         Op::RestoreTerms { keys, .. } => OPEN_TERM_WAIT * u32::try_from(keys.len().max(1)).unwrap_or(u32::MAX),
@@ -1342,7 +1346,7 @@ fn must_forget(repeatable: bool, closed: bool) -> bool {
 mod tests {
     use super::{answer_stands, cacheable, finish, dial_order, is_refusal, must_forget, probe_asks_relay, repeatable};
     use super::{reply_wait, unreached};
-    use super::{OPEN_TERM_WAIT, REPLY_WAIT, RES_OPEN_WAIT};
+    use super::{OPEN_TERM_WAIT, REPLY_WAIT, RESUME_TERM_WAIT, RES_OPEN_WAIT};
     use rapp_net::msg::Op;
     use super::{link_kept, reply_limit, spares, Link};
     use rapp_net::line::{LineTooLong, HISTORY_LINE, MAX_LINE, PROFILE_LINE};
@@ -1407,8 +1411,14 @@ mod tests {
         assert!(!repeatable(&Op::ResumeTerm { term: "k".into(), app: None }));
         assert!(repeatable(&Op::EndedTerms { parked: false, from: 0 }));
         assert!(repeatable(&Op::TermRecord { term: "k".into(), from: 0 }));
-        assert_eq!(reply_wait(&Op::ResumeTerm { term: "k".into(), app: None }), OPEN_TERM_WAIT);
+        assert_eq!(reply_wait(&Op::ResumeTerm { term: "k".into(), app: None }), RESUME_TERM_WAIT);
         assert_eq!(reply_wait(&Op::ParkTerm { term: "k".into(), force: false }), REPLY_WAIT);
+    }
+
+    /// The host's service waits 45 s for its terminal worker to resume one: B waits longer than that for `resume_term`.
+    #[test]
+    fn resume_term_outwaits_the_hosts_own_wait() {
+        assert!(reply_wait(&Op::ResumeTerm { term: "k".into(), app: Some("Terminal".into()) }) > std::time::Duration::from_secs(45));
     }
 
     /// The host's service waits 30 s for its terminal worker: B waits longer than that for `open_term`.

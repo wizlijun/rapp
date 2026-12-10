@@ -290,7 +290,8 @@ fn answer(r: Result<Value>) -> Value {
         Ok(v) => match v["error"].as_str() {
             Some(e) => {
                 let mut out = err(e);
-                for k in ["ids", "latest"] {
+                // A `park` refused as its program works or asks says which (`state`); the GUI asks before it forces.
+                for k in ["ids", "latest", "state"] {
                     if let Some(x) = v.get(k) {
                         out[k] = x.clone();
                     }
@@ -807,6 +808,14 @@ mod tests {
         let v = answer(Ok(json!({"error": "no shell", "ids": ["term:pty:a"]})));
         assert_eq!(v, json!({"ok": false, "error": "no shell", "ids": ["term:pty:a"]}));
         assert_eq!(answer(Ok(json!({"error": "x"}))), json!({"ok": false, "error": "x"}));
+    }
+
+    /// A park refused as its program works or asks keeps that state; one refused for another reason has none.
+    #[test]
+    fn a_busy_park_keeps_its_state() {
+        let v = answer(Ok(json!({"error": "busy", "state": "working", "term": "term:pty:k"})));
+        assert_eq!(v, json!({"ok": false, "error": "busy", "state": "working"}));
+        assert_eq!(answer(Ok(json!({"error": "busy", "term": "term:pty:k"}))), json!({"ok": false, "error": "busy"}));
     }
 
     #[test]

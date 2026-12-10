@@ -272,6 +272,17 @@ async fn restore_and_forget_terms_reach_the_worker() {
     assert!(!service_log_text(a.home.path()).contains("-secret"));
 }
 
+/// A park refused as its program works keeps that state through the service; one whose holder did not answer has none.
+#[tokio::test]
+async fn a_busy_park_keeps_its_state_through_the_service() {
+    let a = service().await;
+    let (_ep, conn) = b(&a).await;
+    let r = req(&conn, json!({"op":"park_term","term":"term:pty:busy"})).await;
+    assert_eq!(r, json!({"ok":false,"error":"busy","state":"working"}));
+    let r = req(&conn, json!({"op":"park_term","term":"term:pty:stuck"})).await;
+    assert_eq!(r, json!({"ok":false,"error":"busy"}));
+}
+
 #[tokio::test]
 async fn inventory_requests_reach_the_worker() {
     let a = service().await;

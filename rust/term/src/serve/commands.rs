@@ -206,6 +206,11 @@ fn refused_id(code: &str, id: &str) -> Value {
 fn park_answer(got: Result<Value, Probe>, st: &Status) -> Result<(), Value> {
     match got {
         Ok(mut v) if v["error"] == code::BUSY => {
+            // The state its program is in goes with it when the run gave one: a person is asked whether to put it away all the
+            // same only then. A busy with none (the run is being put away already, or a holder that does not answer) has none.
+            if let Some(o) = v.as_object_mut().filter(|o| o.get("state").is_some_and(Value::is_null)) {
+                o.remove("state");
+            }
             v["term"] = json!(pty_id(st));
             Err(v)
         }
@@ -269,15 +274,26 @@ fn peer_row(s: &Snapshot, live: bool) -> Value {
     v
 }
 
-/// A line of a timeline as another device is given it: what the user said is masked once more ([`mask::outward`]).
+/// A line of a timeline as another device is given it: what the user said is masked once more ([`mask::outward`]), and an
+/// open or a resume has no command or directory (a command it pre-types can have `CODEX_HOME=<目录>` in it).
 fn peer_line(mut l: Value) -> Value {
     if l["t"] == "in" {
         if let Some(text) = l["text"].as_str() {
             l["text"] = json!(mask::outward(text));
         }
     }
+    if l["t"] == "open" || l["t"] == "resume" {
+        if let Some(o) = l.as_object_mut() {
+            for k in PEER_LINE_HIDDEN {
+                o.remove(*k);
+            }
+        }
+    }
     l
 }
+
+/// What an open or a resume line never takes to another device ([`peer_line`]).
+const PEER_LINE_HIDDEN: &[&str] = &["cmd", "cwd", "env", "venv", "dir"];
 
 /// The longest answer to another device ([`Worker::ended_rows`], [`Worker::record_for_peer`]) without its newline: below the
 /// longest line there is ([`MAX_LINE`](crate::proto::MAX_LINE)), with room for what a service puts around it.
@@ -1334,6 +1350,20 @@ mod tests {
         assert_eq!(w.say_to(&st, &t).await, Err(code::BUSY.into()));
     }
 
+    /// Another device gets no command or directory of an open or a resume, and what was typed masked once more.
+    #[test]
+    fn a_peer_line_has_no_command_or_directory() {
+        let resume = json!({"t": "resume", "at": 1, "convo": "id", "cmd": "CODEX_HOME=/Users/x/.codex codex resume", "cwd": "/Users/x"});
+        assert_eq!(peer_line(resume), json!({"t": "resume", "at": 1, "convo": "id"}));
+        let open = json!({"t": "open", "at": 1, "cwd": "/Users/x", "cmd": "XDG_CONFIG_HOME=/Users/x/c opencode"});
+        assert_eq!(peer_line(open), json!({"t": "open", "at": 1}));
+        let typed = json!({"t": "in", "at": 2, "src": "keys", "text": "API_KEY=abc"});
+        assert_eq!(peer_line(typed)["text"], "API_KEY=‹密钥›");
+        // Other lines are as they are.
+        let stop = json!({"t": "stop", "at": 3, "state": "done", "seq": 1, "text": "cwd"});
+        assert_eq!(peer_line(stop.clone()), stop);
+    }
+
     /// What a park the run answered (or did not) comes to.
     #[test]
     fn what_came_of_a_park() {
@@ -1344,6 +1374,9 @@ mod tests {
         assert_eq!(park_answer(Ok(json!({"ok": true})), &st), Ok(()));
         let busy = json!({"error": "busy", "state": "working"});
         assert_eq!(park_answer(Ok(busy), &st), Err(json!({"error": "busy", "state": "working", "term": term})));
+        // Being put away already, its program's state unknown: a busy with no state.
+        let busy = json!({"error": "busy", "state": null});
+        assert_eq!(park_answer(Ok(busy), &st), Err(json!({"error": "busy", "term": term})));
         // An end reached it first: it is gone, as ended.
         for (refusal, error) in [("unsupported", code::OLD_WINDOW), ("ended", code::GONE)] {
             let got = park_answer(Err(Probe::Refused(refusal.into())), &st);

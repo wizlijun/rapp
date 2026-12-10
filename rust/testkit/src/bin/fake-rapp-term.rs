@@ -5,7 +5,8 @@
 //! are off". The data: one session `term:pty:work`, and one `term:pty:<key>` for each key in `term.json`'s
 //! `fake_rows`; one host with the launcher `Terminal` and the shell `zsh`. `open` answers `term:pty:opened`,
 //! `rename` `{"ok":true}`. `view` says hello and echoes every line back. `park`, `resume`, `ended` and `record` answer
-//! one fixed line each, a resumed or recorded terminal being `term:pty:<term>`. `term.log` next to argv[0] gets
+//! one fixed line each, a resumed or recorded terminal being `term:pty:<term>`; `park` of `term:pty:busy` is refused `busy`
+//! with the state `working`, of `term:pty:stuck` `busy` with none. `term.log` next to argv[0] gets
 //! `argv <arguments>` per start, `view <term> <lines>` per view (never the lines), `open <request>`,
 //! `rename <request>`, `end <request>` (also `park`, `resume`, `ended`, `record`), `watch open` and `watch closed`. A `fake_rows` item is a key, or
 //! `{"key","ps"?,"title"?,"fg"?,"name"?}`: the row then carries those fields. While `miss-lists` next to argv[0] holds
@@ -266,6 +267,9 @@ fn conn(mut s: TcpStream, token: &str, config_path: &str) {
 fn inventory(verb: &str, term: &str) -> Value {
     let id = format!("term:pty:{term}");
     match verb {
+        // As a run whose program works, and as one whose holder did not answer.
+        "park" if term == "term:pty:busy" => json!({"error":"busy","state":"working","term":term}),
+        "park" if term == "term:pty:stuck" => json!({"error":"busy","term":term}),
         "park" => json!({"ok":true}),
         "resume" => json!({"ok":true,"term":id,"convo":"latest"}),
         "ended" => json!({"ok":true,"rows":[{"key":"1796734500T00","name":"n","how":"parked","at":1}],"next":1}),
