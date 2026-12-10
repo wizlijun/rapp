@@ -3743,6 +3743,14 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 3. 在 iTerm 的 rApp 终端里 `rapp term open`：新终端是旁边的标签页，iTerm 不跳到前面
 - [ ] 4. 终端列表里点一个 iTerm 的终端「到前面」：那个标签页到前面
 
+## 执行权限第二期：实机检查（feat/exec-permission-p2，2026-12-10，规格 `docs/superpowers/specs/2026-12-10-rapp-exec-permission-p2-design.md`）
+
+- [ ] ① 在手机「需要你」里，对 Host 开的 Claude Code 确认框点允许，`rapp audit` 那行是「允许这一次」。
+- [ ] ② 同一类点够 N 次，「放行」页出现提议；点「交给 Host」后 Host 直接做。
+- [ ] ③ 标「这次不该放」，那一类回到要你点。
+- [ ] ④ 在自己开的终端里点允许，不会攒出提议。
+- [ ] ⑤ 手机设置里「放行」显示提议数。
+
 ## 按住说话固定在最下面（feat/voice-bottom，2026-12-10，规格 `docs/superpowers/specs/2026-12-10-rapp-voice-bottom-design.md`）
 
 代码和测试已合并（语音、首页、会话、Pad 输入块相关的 17 个测试文件都过了）。下面是真机检查，都没做：

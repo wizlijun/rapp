@@ -28,6 +28,31 @@ pub fn decide(v: &Verdict, trust: &Trust, host: bool) -> Decision {
     }
 }
 
+/// The items of `trust` that let `v` through, each once, in order: a kind open itself, else its group (`read-only`); a
+/// literal open, its key. None for what is not open, and for what is always asked.
+pub fn opened_by(v: &Verdict, trust: &Trust) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    match v {
+        Verdict::Kinds(ks) => {
+            for k in ks {
+                let item = if trust.has(k) {
+                    k.as_str()
+                } else if in_read_only(k) && trust.has(READ_ONLY) {
+                    READ_ONLY
+                } else {
+                    continue;
+                };
+                if !out.iter().any(|o| o == item) {
+                    out.push(item.into());
+                }
+            }
+        }
+        Verdict::Literal { key, .. } if trust.has(key) => out.push(key.clone()),
+        _ => {}
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::kind::{classify_line, literal};
@@ -72,6 +97,21 @@ mod tests {
         for line in ["ls", "cargo test", "echo $(date)", ""] {
             assert_eq!(d(line, &Trust::default(), true), Decision::Ask, "{line}");
         }
+    }
+
+    #[test]
+    fn opened_by_lists_each_item() {
+        let at = at();
+        let v = |line: &str| classify_line(line, &at, &none());
+        assert_eq!(opened_by(&v("ls; touch y"), &trust(&["read-only", "touch"])), ["read-only", "touch"]);
+        assert_eq!(opened_by(&v("ls && cat x"), &trust(&["read-only"])), ["read-only"], "one item, once");
+        assert_eq!(opened_by(&v("ls"), &trust(&["ls", "read-only"])), ["ls"], "the kind itself before its group");
+        let lit = literal("echo $(date)");
+        let Verdict::Literal { key, .. } = &lit else { panic!() };
+        assert_eq!(opened_by(&lit, &trust(&[key])), vec![key.to_string()]);
+        assert!(opened_by(&lit, &trust(&["read-only"])).is_empty());
+        assert!(opened_by(&v("touch y"), &trust(&["read-only"])).is_empty());
+        assert!(opened_by(&v("rm -rf /"), &trust(&["delete"])).is_empty(), "never: nothing");
     }
 
     #[test]
