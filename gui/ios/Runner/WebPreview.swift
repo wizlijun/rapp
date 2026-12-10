@@ -92,9 +92,9 @@ final class PageState {
 
   /// Said once for what changes together.
   private func changed(_ web: WKWebView) {
-    let state: [String: AnyHashable] = [
-      "url": web.url?.absoluteString ?? "", "canBack": web.canGoBack, "canForward": web.canGoForward,
-    ]
+    // A load that failed takes the address away: the last one stays, and with none yet nothing is said.
+    guard let url = web.url?.absoluteString ?? last?["url"] else { return }
+    let state: [String: AnyHashable] = ["url": url, "canBack": web.canGoBack, "canForward": web.canGoForward]
     guard state != last else { return }
     last = state
     tell("webState", state)
@@ -214,6 +214,17 @@ final class WebPane: NSObject, FlutterPlatformView {
     return error.domain == NSURLErrorDomain && codes.contains(error.code)
   }
 
+  /// What the person is told when a page could not be opened for [error]; nil: nothing. A page without encryption is let through
+  /// (Info.plist: NSAllowsArbitraryLoadsInWebContent); should the system refuse one all the same, the person hears of it.
+  static func words(for error: Error) -> String? {
+    if badCertificate(error) { return "这个网站的证书有问题，没有打开" }
+    let error = error as NSError
+    if error.domain == NSURLErrorDomain && error.code == NSURLErrorAppTransportSecurityRequiresSecureConnection {
+      return "这个网站没有加密，没有打开"
+    }
+    return nil
+  }
+
   private func tell(_ text: String) { told("webTell", ["text": text]) }
 }
 
@@ -239,7 +250,8 @@ extension WebPane: WKNavigationDelegate, WKUIDelegate {
     let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
     guard Self.isDownload(canShow: response.canShowMIMEType, disposition: disposition) else { return decisionHandler(.allow) }
     decisionHandler(.cancel)
-    tell("这里不能下载，点「在浏览器打开」")
+    // Said for the page itself; a frame's is only left out.
+    if response.isForMainFrame { tell("这里不能下载，点「在浏览器打开」") }
   }
 
   /// The system judges the certificate; a bad one is not opened.
@@ -251,7 +263,7 @@ extension WebPane: WKNavigationDelegate, WKUIDelegate {
   }
 
   func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-    if Self.badCertificate(error) { tell("这个网站的证书有问题，没有打开") }
+    if let words = Self.words(for: error) { tell(words) }
   }
 
   /// A new window is never made: what would open in one opens here (in the policy above).

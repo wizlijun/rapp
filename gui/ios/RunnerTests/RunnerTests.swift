@@ -238,15 +238,31 @@ class WebPreviewTests: XCTestCase {
   @MainActor func testAPageWhoseProcessEndsTwiceFails() throws {
     let copy = CopyPane(dir.appendingPathComponent("a.html"))
     let web = WebPane(URL(string: "https://e.test/")!)
+    web.web.stopLoading()  // no lookup of e.test
     var told = [String]()
     copy.told = { name, _ in if name == "pageFailed" { told.append("copy") } }
     web.told = { name, _ in if name == "pageFailed" { told.append("web") } }
     copy.webViewWebContentProcessDidTerminate(copy.web)
     web.webViewWebContentProcessDidTerminate(web.web)
+    web.web.stopLoading()
     XCTAssertEqual(told, [], "loaded again")
     copy.webViewWebContentProcessDidTerminate(copy.web)
     web.webViewWebContentProcessDidTerminate(web.web)
     XCTAssertEqual(told, ["copy", "web"])
+  }
+
+  /// A page that could not be opened leaves the address it was going to in the bar: the web view, which forgets it, does not
+  /// say it is nowhere.
+  @MainActor func testAPageThatFailsKeepsItsAddress() async throws {
+    let pane = WebPane(URL(string: "http://127.0.0.1:9/")!)  // refused at once
+    var states = [String]()
+    pane.told = { name, more in if name == "webState" { states.append(more["url"] as? String ?? "?") } }
+    let failed = expectation(description: "failed")
+    let watch = pane.web.observe(\.isLoading) { web, _ in if !web.isLoading { failed.fulfill() } }
+    await fulfillment(of: [failed], timeout: 10)
+    watch.invalidate()
+    try await Task.sleep(nanoseconds: 300_000_000)  // what the web view says after
+    XCTAssertFalse(states.contains(""), "\(states)")
   }
 
   /// A page taken off the stack (the 20-page cap, 完成, 返回) is let go by Flutter: nothing else of the app holds on to it, its
@@ -264,6 +280,7 @@ class WebPreviewTests: XCTestCase {
       for pane in panes { window.addSubview(pane.view()) }
       copyWeb = (panes[0] as? CopyPane)?.web
       webWeb = (panes[1] as? WebPane)?.web
+      webWeb?.stopLoading()  // no lookup of e.test
       readerWeb = (panes[2] as? ReaderPane)?.web
       try await Task.sleep(nanoseconds: 300_000_000)  // loading
       for pane in panes { pane.view().removeFromSuperview() }
@@ -568,7 +585,9 @@ class ReaderTests: XCTestCase {
   /// The web pages keep their logins in the default store; the pages of files see none of it and leave nothing (§4.2).
   @MainActor func testTheTwoStoresAreApart() throws {
     let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/p.html", in: root))
-    let web = WebPane(URL(string: "https://e.test/")!).web.configuration.websiteDataStore
+    let pane = WebPane(URL(string: "https://e.test/")!)
+    pane.web.stopLoading()  // no lookup of e.test
+    let web = pane.web.configuration.websiteDataStore
     XCTAssertTrue(web === WKWebsiteDataStore.default())
     XCTAssertTrue(web.isPersistent)
     XCTAssertFalse(CopyPane(file).web.configuration.websiteDataStore.isPersistent)
@@ -647,6 +666,25 @@ class ReaderTests: XCTestCase {
       NSError(domain: "WebKitErrorDomain", code: NSURLErrorServerCertificateUntrusted),
     ] {
       XCTAssertFalse(WebPane.badCertificate(error), "\(error)")
+    }
+  }
+
+  /// A page of the web without encryption opens, as the web view alone may load one; should the system refuse it all the same,
+  /// the person is told, as for a bad certificate, and not left with a white page.
+  func testAWebPageWithoutEncryptionOpensOrIsSaid() throws {
+    let security = try XCTUnwrap(Bundle.main.infoDictionary?["NSAppTransportSecurity"] as? [String: Any])
+    XCTAssertEqual(security["NSAllowsArbitraryLoadsInWebContent"] as? Bool, true)
+    XCTAssertNil(security["NSAllowsArbitraryLoads"], "only web content, not the app's own connections")
+    XCTAssertEqual(
+      WebPane.words(for: NSError(domain: NSURLErrorDomain, code: NSURLErrorAppTransportSecurityRequiresSecureConnection)),
+      "这个网站没有加密，没有打开")
+    XCTAssertEqual(
+      WebPane.words(for: NSError(domain: NSURLErrorDomain, code: NSURLErrorServerCertificateUntrusted)), "这个网站的证书有问题，没有打开")
+    for error in [
+      NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet), NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled),
+      NSError(domain: "WebKitErrorDomain", code: NSURLErrorAppTransportSecurityRequiresSecureConnection),
+    ] {
+      XCTAssertNil(WebPane.words(for: error), "\(error)")
     }
   }
 
