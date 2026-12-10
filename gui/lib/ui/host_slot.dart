@@ -31,6 +31,13 @@ String? hostTermOf(MainState state, String deviceId) {
 /// Whether [e] is the session of device [deviceId]'s Host terminal [hostTerm] (a text terminal).
 bool isHostEntry(SessionEntry e, String? hostTerm) => hostTerm != null && isTermApp(e.app) && e.app == hostTerm;
 
+/// The Host look of device [deviceId]'s card for its presence [p]: the name and model it says, the avatar from the profile.
+HostLook hostLookOf(BuildContext context, HostPresence p, String deviceId) {
+  final profiles = HostProfilesScope.maybeOf(context);
+  profiles?.touch(deviceId);
+  return HostLook(deviceId: deviceId, name: p.name, model: p.model, avatar: profiles?.avatarOf(deviceId));
+}
+
 /// How 本机's column wires its terminal rows, which its Host card's row takes too: [onFront] brings a terminal's window
 /// to the front (null where that cannot be done), [onAnswer] answers the card of rapp on one.
 typedef LocalRowWiring = ({
@@ -53,9 +60,7 @@ Widget? hostSlot(
 }) {
   final p = state.hostPresenceOf(deviceId);
   if (p == null || p.kind != HostKind.on) return null;
-  final profiles = HostProfilesScope.maybeOf(context);
-  profiles?.touch(deviceId);
-  final look = HostLook(deviceId: deviceId, name: p.name, model: p.model, avatar: profiles?.avatarOf(deviceId));
+  final look = hostLookOf(context, p, deviceId);
   final Widget card;
   if (entry != null) {
     card = SessionBlock(state: state, entry: entry, host: look, outside: outside);

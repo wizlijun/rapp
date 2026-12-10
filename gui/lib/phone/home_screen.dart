@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 
 import '../ui/access_setup.dart' show openAccessPage;
 import '../ui/host_badge.dart';
+import '../ui/host_card_menu.dart' show hostDetailActions, showHostCardMenu;
+import '../ui/host_slot.dart' show hostLookOf;
+import '../ui/local_terms.dart' show termRowCard;
 import '../ui/host_settings_page.dart' show openHostSetUp;
 import '../ui/lan_start.dart';
 import '../ui/main_state.dart';
@@ -243,6 +246,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             children: [
+              ..._hostCards(context),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: items.isEmpty
@@ -472,6 +476,34 @@ class _HomeScreenState extends State<HomeScreen> {
     _goLook(item);
   }
 
+  /// Each device's Host, a card across the top of the page, above what waits (host-card spec §4.3).
+  List<Widget> _hostCards(BuildContext context) {
+    final out = <Widget>[];
+    for (final id in _s.hostDevicesOn()) {
+      final p = _s.hostPresenceOf(id), row = _s.hostRowOf(id);
+      if (p == null || row == null) continue;
+      final key = '$id/${row.id}';
+      out.add(Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: SizedBox(
+          width: double.infinity,
+          child: termRowCard(
+            context,
+            row,
+            frameKey: Key('phone-host-$id'),
+            host: hostLookOf(context, p, id),
+            onTap: () => _nav.enter(key),
+            now: _s.now(),
+            onAnswer: (keys) => _s.hub?.replyTerm(id, row.id, seq: row.ps?.seq, keys: keys),
+            onMenu: (c, at) => showHostCardMenu(c, _s, id, at),
+            detailActions: hostDetailActions(_s, id),
+          ),
+        ),
+      ));
+    }
+    return out;
+  }
+
   Widget _heading(String s, TextStyle style, RappTokens t) => Padding(
         padding: const EdgeInsets.only(top: 16, bottom: 4),
         child: Text(s, style: style.copyWith(color: t.muted)),
@@ -522,8 +554,6 @@ class _HomeScreenState extends State<HomeScreen> {
             line: '干了 ${_elapsed(nowSec - w.since, w.since)}${w.progress == null ? '' : ' · ${w.progress!.round()}%'}',
             by: w.by,
             depth: w.depth,
-            hostAgent: w.hostAgent,
-            deviceId: termAtOf(w.id)?.device,
             tail: w.progress == null
                 ? null
                 : Padding(

@@ -1,0 +1,109 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/host_presence.dart';
+import 'package:rapp/hub_client.dart';
+import 'package:rapp/paths.dart';
+import 'package:rapp/phone/home_screen.dart';
+import 'package:rapp/phone/phone_nav.dart';
+import 'package:rapp/ui/main_state.dart';
+import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/tokens.dart';
+
+import '../fakes.dart';
+
+/// Presence by hand.
+class _State extends MainState {
+  _State({required super.hub, required super.data, required super.prefs, super.port});
+  final presence = <String, HostPresence>{};
+
+  @override
+  HostPresence? hostPresenceOf(String deviceId) => presence[deviceId];
+}
+
+void main() {
+  late Directory tmp;
+  late FakeTransport t;
+  late _State s;
+  late PhoneNav nav;
+
+  setUp(() => tmp = Directory.systemTemp.createTempSync('host_card_home_test'));
+  tearDown(() {
+    nav.dispose();
+    s.dispose();
+    tmp.deleteSync(recursive: true);
+  });
+
+  TermRow hostRow(String id, String state, {String? kind}) => TermRow(id, id, 'claude', null, 1, 0, 1, false, false,
+      hostAgent: true, ps: TermPs(state, kind: kind, msg: kind == null ? '' : 'ok?', since: 10, seq: 1));
+
+  Future<void> boot(WidgetTester tester, {String state = 'idle', String? kind}) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    t = FakeTransport();
+    final hub = HubClient(t);
+    t.emit({
+      'event': 'hosts',
+      'hosts': [
+        {'id': 'mb', 'name': 'B 机'},
+        {'id': 'ma', 'name': 'A 机'},
+      ],
+    });
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    s = _State(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: FakeSessionPort());
+    for (final id in ['mb', 'ma']) {
+      hub.components[id] = [
+        {'id': 'host', 'name': 'Host', 'on': true, 'supported': true, 'status': 'on'},
+      ];
+      hub.termLists[id] = TermList(id, terms: [hostRow('term:pty:h$id', state, kind: kind)]);
+      s.presence[id] = HostPresence(HostKind.on, id == 'ma' ? '小甲' : '小乙', termId: 'term:pty:h$id');
+    }
+    nav = PhoneNav(s);
+    addTearDown(() => tester.pumpWidget(const SizedBox()));
+    await tester.pumpWidget(MaterialApp(
+      theme: themeDataFor(RappTheme.matrix),
+      home: Scaffold(body: HomeScreen(state: s, nav: nav)),
+    ));
+    s.notifyListeners();
+    await tester.pump();
+  }
+
+  Finder card(String id) => find.byKey(Key('phone-host-$id'));
+
+  testWidgets('host_card_on_top', (tester) async {
+    await boot(tester, state: 'blocked', kind: 'permission');
+    expect(card('ma'), findsOneWidget);
+    expect(card('mb'), findsOneWidget);
+    expect(tester.getTopLeft(card('ma')).dy, lessThan(tester.getTopLeft(card('mb')).dy));
+    expect(tester.getTopLeft(card('mb')).dy, lessThan(tester.getTopLeft(find.textContaining('件等你')).dy));
+  });
+
+  testWidgets('host_not_in_working_rows', (tester) async {
+    await boot(tester, state: 'working');
+    expect(card('ma'), findsOneWidget);
+    expect(find.text('在干活的'), findsNothing);
+    expect(find.textContaining('个在干活'), findsNothing);
+  });
+
+  testWidgets('host_waiting_shows_both', (tester) async {
+    await boot(tester, state: 'blocked', kind: 'permission');
+    expect(card('ma'), findsOneWidget);
+    expect(find.textContaining('件等你'), findsOneWidget);
+    expect(find.textContaining('ok?'), findsWidgets);
+  });
+
+  testWidgets('host_card_menu', (tester) async {
+    await boot(tester);
+    await tester.longPress(card('ma'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('设置…'), findsOneWidget);
+    expect(find.text('下岗…'), findsOneWidget);
+  });
+
+  testWidgets('fits_phone', (tester) async {
+    await boot(tester, state: 'blocked', kind: 'permission');
+    expect(tester.takeException(), isNull);
+  });
+}

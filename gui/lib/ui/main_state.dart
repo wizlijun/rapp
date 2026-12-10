@@ -1802,6 +1802,16 @@ class MainState extends ChangeNotifier {
     }.toList();
   }
 
+  /// The devices whose Host is on now (its presence says so), by device name: the phone home's Host cards.
+  List<String> hostDevicesOn() {
+    final ids = [
+      for (final id in hostDevices())
+        if (hostPresenceOf(id)?.kind == HostKind.on) id,
+    ];
+    ids.sort((a, b) => deviceName(a).compareTo(deviceName(b)));
+    return ids;
+  }
+
   /// 「所有 Host 都这么叫我」: tells every Host but [except]'s to call the owner [call] (`host_set {call}`): those on now
   /// and those seen before on devices offline now. One that is not told now is told when its device is back.
   void callEveryHost(String call, {String? except}) {

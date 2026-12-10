@@ -54,7 +54,7 @@ void main() {
     expect(m.items.firstWhere((i) => i.kind == HomeKind.waiting).termAt, (device: 'A', term: 'w'));
   });
 
-  test('the Host Agent terminal is marked on its waiting, error, done and working rows', () {
+  test('the Host Agent terminal is marked on its waiting, error and done rows, and has no working row', () {
     TermRow marked(String id, String state, {bool host = true}) => TermRow(id, id, 'zsh', null, 1, 0, 100, false, true,
         ps: TermPs(state, since: 1, seq: 1), fg: 'codex', hostAgent: host);
     final m = build(
@@ -72,13 +72,13 @@ void main() {
     bool host(HomeKind k, String term) => m.items.where((i) => i.kind == k && i.termAt?.term == term).single.hostAgent;
     expect([host(HomeKind.waiting, 'w'), host(HomeKind.error, 'e'), host(HomeKind.done, 'd'), host(HomeKind.done, 'o')],
         [true, true, true, false]);
-    expect(m.working.single.hostAgent, isTrue);
+    expect(m.working, isEmpty);
     // From the center service's rows, when there is no list of the device.
     final s = build(fromService: true, sessions: [
       ('B', {'session': 'term:pty:h', 'state': 'working', 'at': 1, 'host_agent': true}),
       ('B', {'session': 'term:pty:o', 'state': 'working', 'at': 1}),
     ]);
-    expect(s.working.map((w) => w.hostAgent), unorderedEquals([true, false]));
+    expect(s.working.map((w) => w.hostAgent), [false]);
   });
 
   test('order follows H5', () {

@@ -479,6 +479,8 @@ HomeModel buildHome({
     bool hostAgent = false,
   }) {
     final device = deviceName(dev);
+    // The Host has its own card at the top of the page, not a row here.
+    if (state == 'working' && hostAgent) return;
     if (state == 'working') {
       working.add((
         dev: dev,
