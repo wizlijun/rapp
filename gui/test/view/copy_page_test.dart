@@ -161,6 +161,15 @@ void main() {
     expect(ch.shared, isEmpty);
   });
 
+  testWidgets('a second word that it cannot be opens nothing more', (t) async {
+    await open(t, page());
+    ch.bus.add(PageFailed(id()));
+    ch.bus.add(PageFailed(id()));
+    await t.pumpAndSettle();
+    expect(find.byType(CopyPage), findsNothing);
+    expect(ch.files, ['$dir/a.html']);
+  });
+
   testWidgets('with no app for it, it is shared', (t) async {
     ch.app = false;
     await open(t, page());

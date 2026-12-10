@@ -63,13 +63,15 @@ class _CopyPageState extends State<CopyPage> {
       case WebState(:final canBack):
         setState(() => _canBack = canBack);
       case PageUrl(:final url):
-        // Its device's name comes with the file in a later step; until then it is not known.
-        unawaited(openLink(context, url, device: '', channel: _ch));
+        final f = widget.file;
+        unawaited(openLink(context, url, device: f.deviceName, deviceId: f.device, channel: _ch));
       case PageFailed():
         // This page leaves where it stands, which need not be on top, and the system opens the file.
         final bar = ScaffoldMessenger.maybeOf(context);
+        // Once only: a second word comes while it is still going.
         final route = ModalRoute.of(context);
-        if (route != null && route.isActive) Navigator.of(context).removeRoute(route);
+        if (route == null || !route.isActive) return;
+        Navigator.of(context).removeRoute(route);
         unawaited(openBySystem(widget.file.path, channel: _ch).catchError((_) {
           if (bar != null && bar.mounted) bar.showSnackBar(const SnackBar(content: Text('没有打开')));
         }));

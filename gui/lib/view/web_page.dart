@@ -121,8 +121,10 @@ class _WebPageState extends State<WebPage> {
         _tell(text);
       case PageFailed():
         // This page leaves where it stands, which need not be on top, and the system's browser opens where it was.
+        // Once only: a second word comes while it is still going.
         final route = ModalRoute.of(context);
-        if (route != null && route.isActive) Navigator.of(context).removeRoute(route);
+        if (route == null || !route.isActive) return;
+        Navigator.of(context).removeRoute(route);
         unawaited(systemBrowser(_url));
       case _:
         break;

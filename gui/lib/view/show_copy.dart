@@ -81,13 +81,23 @@ ViewKind viewKindOf(String path, int size) {
 
 /// A copy here of a file of another device.
 class ViewFile {
-  const ViewFile({required this.path, required this.source, required this.device, this.staleLine, this.beside, this.preview});
+  const ViewFile(
+      {required this.path,
+      required this.source,
+      required this.device,
+      this.deviceName = '',
+      this.staleLine,
+      this.beside,
+      this.preview});
 
   /// Of the preview, when there is one: the file itself is not here.
   final String path;
 
   /// Its path on [device] (an id).
   final String source, device;
+
+  /// What [device] is called; '' when that is not known.
+  final String deviceName;
 
   /// Says that it is a copy from before; null: it is as new as can be.
   final String? staleLine;

@@ -20,6 +20,7 @@ import 'package:rapp/view/md_view.dart';
 import 'package:rapp/view/reader.dart' show readerHere;
 import 'package:rapp/view/show_copy.dart';
 import 'package:rapp/view/viewer_page.dart';
+import 'package:rapp/view/web_page.dart';
 
 class _Net extends HttpOverrides {
   var clients = 0;
@@ -613,6 +614,22 @@ void main() {
       expect(calls, [('openUrl', 'https://example.com/x')]);
     });
 
+    testWidgets('a web address opens a web page over it where there is the browser', (t) async {
+      final (savedHere, savedView) = (browserHere, webView);
+      addTearDown(() {
+        browserHere = savedHere;
+        webView = savedView;
+      });
+      browserHere = true;
+      webView = (params) => const SizedBox.expand();
+      await show(t, 'see [x](https://e.test/a)');
+      await t.tapOnText(find.textRange.ofSubstring('x'));
+      await settle(t);
+      expect(find.byType(WebPage), findsOneWidget);
+      expect(find.text('e.test'), findsOneWidget);
+      expect(calls, isEmpty);
+    });
+
     testWidgets('a copy that is there opens in the viewer, or where its kind opens', (t) async {
       File('$dir/img/b.md').writeAsStringSync('# The other one');
       File('$dir/c.pdf').writeAsStringSync('x');
@@ -639,8 +656,11 @@ void main() {
     });
 
     testWidgets('a web page beside it opens a copy page over it', (t) async {
-      final saved = readerHere;
-      addTearDown(() => readerHere = saved);
+      final (savedHere, savedView) = (readerHere, copyView);
+      addTearDown(() {
+        readerHere = savedHere;
+        copyView = savedView;
+      });
       readerHere = true;
       copyView = (params) => const SizedBox.expand();
       File('$dir/b.html').writeAsStringSync('<p>b</p>');

@@ -20,6 +20,7 @@ import 'doc_companions.dart';
 import 'md_view.dart' show copyAt, leadsOut;
 import 'show_copy.dart';
 import 'viewer_page.dart' show KeepKeys, ViewerPage, openViewer;
+import 'web_page.dart';
 
 export 'doc_companions.dart' show readCopy;
 
@@ -170,6 +171,9 @@ class _ReaderPageState extends State<ReaderPage> {
     switch (e) {
       case ReaderOpen(:final rel):
         unawaited(_follow(rel));
+      case PageUrl(:final url) when mounted:
+        final f = widget.file;
+        unawaited(openLink(context, url, device: f.deviceName, deviceId: f.device, channel: _ch));
       case ReaderFailed():
         // This page gives way where it stands, which need not be on top: a reader opened from it may be.
         final route = mounted ? ModalRoute.of(context) : null;
@@ -200,6 +204,7 @@ class _ReaderPageState extends State<ReaderPage> {
       path: to.path,
       source: source.substring(0, source.length - nameOf(source).length) + to.below.join(sep),
       device: f.device,
+      deviceName: f.deviceName,
       staleLine: f.staleLine == null ? null : gotWords(cameAt(to.path)),
     );
     try {

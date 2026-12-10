@@ -210,6 +210,16 @@ void main() {
     expect(system, ['https://m.test/b']);
   });
 
+  testWidgets('a second word that it cannot be opens nothing more', (t) async {
+    final c = await home(t);
+    await link(t, c, 'https://e.test/');
+    ch.bus.add(PageFailed(id()));
+    ch.bus.add(PageFailed(id()));
+    await t.pumpAndSettle();
+    expect(find.byType(WebPage), findsNothing);
+    expect(system, ['https://e.test/']);
+  });
+
   testWidgets('one below another that cannot be leaves where it stands; the one on top stays', (t) async {
     final c = await home(t);
     await link(t, c, 'https://below.test/');
