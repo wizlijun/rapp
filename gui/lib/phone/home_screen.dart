@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../ui/access_setup.dart' show openAccessPage;
 import '../ui/host_badge.dart';
-import '../ui/host_onboard.dart' show openHostOnboard;
+import '../ui/host_settings_page.dart' show openHostSetUp;
 import '../ui/lan_start.dart';
 import '../ui/main_state.dart';
 import '../ui/password_prompt.dart' show enterDevicePassword, enterPasswordFor;
@@ -428,7 +428,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ? null
             : () {
                 _s.logNeedAct(suggest, 'host');
-                openHostOnboard(context, suggest.device!);
+                openHostSetUp(context, suggest.device!);
               },
         onButton: _buttonOf(card),
         onFiles: _filesOf(card),

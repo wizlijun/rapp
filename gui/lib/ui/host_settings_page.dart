@@ -1,6 +1,7 @@
 // The Host settings page (Host settings spec 2026-12-10 §2–§3): who the Host is and how it does at the top, then one
 // kind of setting per tab, held on the page until 「写入」.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -189,13 +190,26 @@ Future<void> openHostSettings(BuildContext context, String deviceId) async {
       _deciding.remove(deviceId);
     }
     if (none) {
-      if (!nav.mounted || !await openHostOnboard(nav.context, deviceId)) return;
       if (!nav.mounted) return;
-      return nav.push<void>(MaterialPageRoute<void>(builder: (_) => HostSettingsPage(deviceId, hint: onboardDoneText)));
+      return _onboardThenSettings(nav, deviceId);
     }
   }
   if (!nav.mounted) return;
   return nav.push<void>(MaterialPageRoute<void>(builder: (_) => HostSettingsPage(deviceId)));
+}
+
+/// 「设置 Host ›」 (the 需要你 reminder, the phone's card): 上岗 for device [deviceId], then its settings, saying
+/// 「上岗了，Host 正在启动」 (spec §5). Closed before the Host is at work: nothing more opens. A second tap meanwhile
+/// opens nothing more.
+Future<void> openHostSetUp(BuildContext context, String deviceId) {
+  final nav = Navigator.of(context);
+  if (!_deciding.add(deviceId)) return Future.value();
+  return _onboardThenSettings(nav, deviceId).whenComplete(() => _deciding.remove(deviceId));
+}
+
+Future<void> _onboardThenSettings(NavigatorState nav, String deviceId) async {
+  if (!await openHostOnboard(nav.context, deviceId) || !nav.mounted) return;
+  return nav.push<void>(MaterialPageRoute<void>(builder: (_) => HostSettingsPage(deviceId, hint: onboardDoneText)));
 }
 
 /// `host_get` says no rapp-host.json and the Host component is off (or not in a list asked for once). When
@@ -234,6 +248,10 @@ String hostToday() {
 String _bare(String p) => p.length > 1 ? p.replaceFirst(RegExp(r'[/\\]+$'), '') : p;
 
 const _toolNames = {'claude': 'Claude Code', 'codex': 'Codex'};
+
+/// PNG or JPEG, by the first bytes: what `host_set` takes for an avatar.
+bool _isPicture(Uint8List b) =>
+    b.length >= 4 && (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4e && b[3] == 0x47 || b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff);
 
 class HostSettingsPage extends StatefulWidget {
   const HostSettingsPage(this.deviceId, {super.key, this.hint});
@@ -385,7 +403,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     final d = _draft, link = _link;
     if (d == null || link == null || _writing) return;
     setState(() => _writing = true);
-    final call = _callAll, typed = _callTyped;
+    final call = _callAll, typed = _callTyped, callChanged = d.callChanged;
     String? why;
     try {
       why = await _writeAll(d, link);
@@ -394,7 +412,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     }
     if (!mounted) return;
     if (why == null) {
-      if (call != null) link.callEveryHost(call, except: _id);
+      if (call != null && callChanged) link.callEveryHost(call, except: _id);
       if (typed != null) link.noteCall(typed);
       _callAll = _callTyped = null;
       final profiles = HostProfilesScope.maybeOf(context);
@@ -413,6 +431,9 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     if (c != null && to.isNotEmpty && _bare(to) != _bare('${_got?['dir'] ?? ''}')) {
       final want = (c['config'] as Map).cast<String, dynamic>();
       final wasOn = _item?.on;
+      // 档案用当前的 (spec §3.3): the profile as the page has it, versions and picture with it.
+      final profile = d.profile;
+      final pic = d.avatar ?? HostProfilesScope.maybeOf(context)?.avatarOf(_id);
       try {
         final r = await comps.set('host', config: (c['config'] as Map).cast<String, dynamic>(), rev: c['rev'] as int);
         d.rebase(component: r.item.config ?? const {}, componentRev: r.item.rev);
@@ -439,11 +460,28 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         // what this 写入 asked for goes back over that.
         if (await _componentAgain(comps, d, want, wasOn) case final why?) return why;
         got = await link.hostGet(_id);
+        if (await _carryProfile(link, d, profile, pic, got['rev']) case final why?) return why;
+        got = await link.hostGet(_id);
       }
       _got = got;
       d.rebase(hostConfig: got['config'] is Map ? got['config'] as Map : null, hostRev: got['rev'] as String?);
     }
     return writeDraft(d, comps: comps, hostSet: (body) => link.hostSet(_id, body));
+  }
+
+  /// The whole [profile] (and the picture [pic], when it is one the service takes) into the new directory's
+  /// rapp-host.json at [rev]: 上岗 wrote only the name, the first day and the call.
+  Future<String?> _carryProfile(HostSettingsLink link, HostSettingsDraft d, Map<String, dynamic> profile, Uint8List? pic, Object? rev) async {
+    final p = {...profile}..remove('avatar'); // named in the old directory; the service names the new one
+    final send = pic != null && pic.length <= 512 * 1024 && _isPicture(pic);
+    try {
+      final r = await link.hostSet(_id, {'rev': rev, 'set': {'profile': p}, if (send) 'avatar': base64Encode(pic)});
+      if (r['error'] != null || r['ok'] == false) return '新目录的档案没写成：${r['error'] ?? '未知错误'}';
+    } catch (e) {
+      return '新目录的档案没写成：$e';
+    }
+    if (send && d.avatar != null) d.avatar = null;
+    return null;
   }
 
   /// Writes the component settings [want] (and the switch as it was, [on]) again, at whatever revision the device has now.
@@ -548,6 +586,8 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
                   call: d.call,
                   onDuty: _item?.status == 'running',
                   deviceName: link.deviceName(_id),
+                  onIdentity: wide ? () => _openIdentity(d) : null,
+                  onWork: wide ? _openProfile : null,
                 ),
                 Divider(height: 1, color: t.line),
                 Expanded(child: _tabBody(context, tab, wide, d, profiles?.profileOf(_id))),
@@ -771,16 +811,17 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     ]);
   }
 
-  // 档案
-  Widget _profileTab(BuildContext context, HostSettingsDraft d, HostProfile? p) {
+  void _openProfile() => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => HostProfilePage(_id)));
+
+  /// Who the Host is: name and avatar, 它叫你, 入职, 版本 with 「＋ 升一版」; each edits the draft (spec §3.3). The 档案
+  /// tab in portrait, the identity editor in landscape.
+  List<Widget> _identityRows(BuildContext context, HostSettingsDraft d, HostProfile? p) {
     final host = _hostEditable;
-    final profiles = HostProfilesScope.maybeOf(context);
+    final profiles = HostProfilesScope.maybeOf(this.context);
     final versions = d.versions;
     final n = versions.isNotEmpty ? versions.length : (d.since.isNotEmpty ? 1 : 0);
     final since = versions.isNotEmpty ? '${versions.last['since'] ?? ''}' : d.since;
-    void openProfile() => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => HostProfilePage(_id)));
-    final t = RappTokens.of(context);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return [
       const _Head('身份', 'IDENTITY'),
       _ListRow(
         id: 'name',
@@ -797,7 +838,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         value: d.since.isEmpty ? '没写' : d.since,
         onTap: host
             ? () async {
-                final v = (await _askText(context, '入职日', d.since, hint: hostToday()))?.trim();
+                final v = (await _askText(this.context, '入职日', d.since, hint: hostToday()))?.trim();
                 if (v == null) return;
                 if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(v)) {
                   d.since = v;
@@ -817,16 +858,53 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
           child: const Text('＋ 升一版'),
         ),
       ),
+    ];
+  }
+
+  /// Landscape has no 档案 tab: the band's name or avatar opens this, over the page (ruling F3).
+  Future<void> _openIdentity(HostSettingsDraft d) => showDialog<void>(
+        context: context,
+        builder: (ctx) => Dialog(
+          key: const Key('host-identity'),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: ListenableBuilder(
+              listenable: d,
+              builder: (bc, _) {
+                final line = _hostLine;
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
+                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    ..._identityRows(bc, d, HostProfilesScope.maybeOf(context)?.profileOf(_id)),
+                    if (line != null) Text(line, style: _base(bc).copyWith(color: RappTokens.of(bc).warn)),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(key: const Key('host-identity-done'), onPressed: () => Navigator.of(ctx).pop(), child: const Text('好了')),
+                    ),
+                  ]),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+
+  // 档案
+  Widget _profileTab(BuildContext context, HostSettingsDraft d, HostProfile? p) {
+    final profiles = HostProfilesScope.maybeOf(context);
+    final t = RappTokens.of(context);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      ..._identityRows(context, d, p),
       const SizedBox(height: 12),
       const _Head('工作量', 'WORKLOAD'),
-      _ListRow(id: 'period-work', label: '这一期工时', value: hostHours(p?.period?.workMin), onTap: openProfile),
+      _ListRow(id: 'period-work', label: '这一期工时', value: hostHours(p?.period?.workMin), onTap: _openProfile),
       _ListRow(
         id: 'period-fee',
         label: '这一期成本',
         value: switch (p?.period?.feeUsd) { final f? => '\$${hostMoney(f)}', _ => '—' },
-        onTap: openProfile,
+        onTap: _openProfile,
       ),
-      _ListRow(id: 'total-work', label: '累计工时', value: hostHours(p?.total?.workMin), onTap: openProfile),
+      _ListRow(id: 'total-work', label: '累计工时', value: hostHours(p?.total?.workMin), onTap: _openProfile),
       if (p == null)
         if (profiles?.problemOf(_id) case final w?)
           Padding(padding: const EdgeInsets.only(top: 8), child: Text(w, style: _base(context).copyWith(color: t.muted))),
@@ -913,7 +991,8 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     _callAllBox = a.box;
     d.call = v;
     _callTyped = v;
-    _callAll = a.box ? v : null;
+    // Telling every Host only when the call is new: else an unrelated 写入 would overwrite what the others have.
+    _callAll = a.box && d.callChanged ? v : null;
   }
 
   Future<void> _editSay(HostSettingsDraft d) async {
@@ -1079,17 +1158,11 @@ class _TopBar extends StatelessWidget {
     final t = RappTokens.of(context);
     final base = _base(context);
     final dirty = changes > 0 && !writing;
-    return SizedBox(
-      height: 64,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        child: Row(children: [
-          IconButton(key: const Key('host-back'), tooltip: '返回', onPressed: onBack, icon: Icon(Icons.arrow_back, color: t.text)),
-          const SizedBox(width: 4),
-          Text('Host', style: base.copyWith(color: t.text, fontWeight: FontWeight.w600)),
-          const SizedBox(width: 20),
-          if (tabs.isNotEmpty)
-            Container(
+    // A phone: the tabs get a row of their own under the bar.
+    final narrow = MediaQuery.sizeOf(context).width < _narrowAt;
+    final tabBar = tabs.isEmpty
+        ? null
+        : Container(
               height: 44,
               decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: Border.all(color: t.line)),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -1110,7 +1183,17 @@ class _TopBar extends StatelessWidget {
                     ),
                   ),
               ]),
-            ),
+            );
+    final bar = SizedBox(
+      height: 64,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(children: [
+          IconButton(key: const Key('host-back'), tooltip: '返回', onPressed: onBack, icon: Icon(Icons.arrow_back, color: t.text)),
+          const SizedBox(width: 4),
+          Text('Host', style: base.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+          const SizedBox(width: 20),
+          if (!narrow) ?tabBar,
           const Spacer(),
           if (changes > 0) ...[
             Text('改了 $changes 处', key: const Key('host-changes'), style: base.copyWith(color: t.warn)),
@@ -1134,8 +1217,16 @@ class _TopBar extends StatelessWidget {
         ]),
       ),
     );
+    if (!narrow || tabBar == null) return bar;
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      bar,
+      Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 10), child: tabBar),
+    ]);
   }
 }
+
+/// Below this width (a phone) the top bar's tabs and the band's 14 days go on rows of their own.
+const _narrowAt = 600.0;
 
 class _NoHost extends StatelessWidget {
   const _NoHost({super.key, required this.onOnboard});
@@ -1262,8 +1353,16 @@ class _Band extends StatelessWidget {
     required this.onDuty,
     required this.deviceName,
     this.asks,
+    this.onIdentity,
+    this.onWork,
   });
   final String deviceId, name, call, deviceName;
+
+  /// The name or the avatar tapped: who the Host is, to edit (landscape).
+  final VoidCallback? onIdentity;
+
+  /// The numbers tapped: the 档案 page (landscape).
+  final VoidCallback? onWork;
 
   /// How many items of the ASK file wait for the owner; null: not known.
   final int? asks;
@@ -1278,6 +1377,9 @@ class _Band extends StatelessWidget {
     final p = profile;
     final shown = name.isNotEmpty ? name : (p?.name ?? 'Host');
     final up = p?.today.upPct;
+    Widget tap(Key key, VoidCallback? f, Widget child) => f == null
+        ? child
+        : MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(key: key, onTap: f, child: child));
     final ring = SizedBox.square(
       dimension: 128,
       child: CustomPaint(
@@ -1287,7 +1389,6 @@ class _Band extends StatelessWidget {
       ),
     );
     final v = p?.version;
-    void openProfile() => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => HostProfilePage(deviceId)));
     final nameText = Text(shown,
         key: const Key('host-name'), maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(fontSize: 22, color: t.text, fontWeight: FontWeight.w600));
     Widget chip(String s, {Color? color}) => Container(
@@ -1296,7 +1397,7 @@ class _Band extends StatelessWidget {
           child: Text(s, maxLines: 1, style: base.copyWith(color: color ?? t.text)),
         );
     final who = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
-      wide ? MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(onTap: openProfile, child: nameText)) : nameText,
+      tap(const Key('host-name-tap'), onIdentity, nameText),
       const SizedBox(height: 4),
       Text(v == null ? deviceName : ['第 ${v.n} 版', if (v.note?.trim() case final n? when n.isNotEmpty) n, deviceName].join(' · '),
           maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: t.muted)),
@@ -1321,25 +1422,32 @@ class _Band extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 2),
           child: Row(children: [
-            ring,
+            tap(const Key('host-ring-tap'), onIdentity, ring),
             const SizedBox(width: 16),
             Expanded(child: who),
-            for (final x in vitals) SizedBox(width: 112, child: x),
+            tap(const Key('host-vitals'), onWork, Row(children: [for (final x in vitals) SizedBox(width: 112, child: x)])),
             const SizedBox(width: 16),
             SizedBox(width: 200, child: days),
           ]),
         ),
       );
     }
+    final narrow = MediaQuery.sizeOf(context).width < _narrowAt;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
+      padding: EdgeInsets.fromLTRB(narrow ? 16 : 24, 8, narrow ? 16 : 24, 12),
       child: Column(children: [
         SizedBox(
           height: 128,
-          child: Row(children: [ring, const SizedBox(width: 16), Expanded(child: who), const SizedBox(width: 16), SizedBox(width: 200, child: days)]),
+          child: Row(children: [
+            ring,
+            const SizedBox(width: 16),
+            Expanded(child: who),
+            if (!narrow) ...[const SizedBox(width: 16), SizedBox(width: 200, child: days)],
+          ]),
         ),
         const SizedBox(height: 8),
         Row(children: [for (final x in vitals) Expanded(child: x)]),
+        if (narrow) ...[const SizedBox(height: 8), days],
       ]),
     );
   }

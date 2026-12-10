@@ -42,7 +42,8 @@ HostTool toolOf(List<String> start) {
 /// (just the program), else null: the user wrote it, keep it.
 List<String>? startFor(HostTool to, List<String> current) {
   if (to == HostTool.custom) return null;
-  final plain = current.length == 1 && (current.first == 'claude' || current.first == 'codex');
+  // None written: the service starts its default, the bare program.
+  final plain = current.isEmpty || current.length == 1 && (current.first == 'claude' || current.first == 'codex');
   return plain ? [to.name] : null;
 }
 
@@ -55,6 +56,19 @@ Object? _sorted(Object? v) => switch (v) {
     };
 
 Map<String, dynamic> _map(Object? v) => v is Map ? v.cast<String, dynamic>() : <String, dynamic>{};
+
+List<Object?> _list(Object? v) => v is List ? v : const [];
+
+/// A whole number from a hand-edited file: `30`, `30.0` or `"30"`; else [or].
+int _int(Object? v, int or) => switch (v) {
+      final num n when n.isFinite => n.toInt(),
+      final String s => int.tryParse(s.trim()) ?? or,
+      _ => or,
+    };
+
+/// What the service runs a Host component with when its settings name none (`HostCfg::parse`).
+const hostDefaultStart = ['claude'];
+const hostDefaultName = 'host';
 
 const _reportKeys = ['bad', 'recovered', 'status', 'decide', 'daily'];
 
@@ -90,7 +104,10 @@ class HostSettingsDraft extends ChangeNotifier {
   // Field keys: 'c.x' is a component setting, 'h.x' a top-level key of rapp-host.json, 'h.report.x' and 'h.profile.x' inside.
   Object? _base(String key) {
     final p = key.split('.');
-    if (p[0] == 'c') return _component[p[1]] ?? (p[1] == 'patrol' ? false : null);
+    if (p[0] == 'c') {
+      return _component[p[1]] ??
+          switch (p[1]) { 'patrol' => false, 'start' => hostDefaultStart, 'name' => hostDefaultName, _ => null };
+    }
     final h = _host ?? const <String, dynamic>{};
     return switch (p.length == 3 ? '${p[1]}.${p[2]}' : p[1]) {
       'every_minutes' => h['every_minutes'] ?? 15,
@@ -125,7 +142,7 @@ class HostSettingsDraft extends ChangeNotifier {
     notifyListeners();
   }
 
-  int get everyMinutes => _get('h.every_minutes') as int;
+  int get everyMinutes => _int(_get('h.every_minutes'), 15);
   set everyMinutes(int v) => _put('h.every_minutes', v);
   int get frequencyIndex => frequencyStops.place(everyMinutes).index;
 
@@ -133,7 +150,7 @@ class HostSettingsDraft extends ChangeNotifier {
   set frequencyIndex(int i) => everyMinutes = frequencyStops.values[i];
   bool get frequencyCustom => frequencyStops.place(everyMinutes).custom;
 
-  int get blockedRounds => _get('h.blocked_rounds') as int;
+  int get blockedRounds => _int(_get('h.blocked_rounds'), 0);
   set blockedRounds(int v) => _put('h.blocked_rounds', v);
   int get promptIndex => promptStops.place(blockedRounds).index;
   set promptIndex(int i) => blockedRounds = promptStops.values[i];
@@ -164,24 +181,36 @@ class HostSettingsDraft extends ChangeNotifier {
   String get dir => '${_get('c.dir') ?? ''}';
   set dir(String v) => _put('c.dir', v);
 
-  List<String> get start => [for (final s in (_get('c.start') as List? ?? const [])) '$s'];
+  List<String> get start => [for (final s in _list(_get('c.start'))) '$s'];
   set start(List<String> v) => _put('c.start', v);
   HostTool get tool => toolOf(start);
 
   String get termName => '${_get('c.name') ?? ''}';
   set termName(String v) => _put('c.name', v);
 
-  List<String> get watch => [for (final s in (_get('h.watch') as List)) '$s'];
+  List<String> get watch => [for (final s in _list(_get('h.watch'))) '$s'];
   set watch(List<String> v) => _put('h.watch', v);
 
   String get name => '${_get('h.profile.name') ?? ''}';
   set name(String v) => _put('h.profile.name', v);
   String get call => '${_get('h.profile.call') ?? ''}';
   set call(String v) => _put('h.profile.call', v);
+
+  /// 它叫你 differs from what the file says.
+  bool get callChanged => _edits.containsKey('h.profile.call');
   String get since => '${_get('h.profile.since') ?? ''}';
   set since(String v) => _put('h.profile.since', v);
-  List<Map<String, dynamic>> get versions => [for (final v in (_get('h.profile.versions') as List)) _map(v)];
+  List<Map<String, dynamic>> get versions => [for (final v in _list(_get('h.profile.versions'))) _map(v)];
   set versions(List<Map<String, dynamic>> v) => _put('h.profile.versions', v);
+
+  /// The profile as the page has it now: the file's whole, the edits on top.
+  Map<String, dynamic> get profile {
+    final p = {..._map(_host?['profile'])};
+    for (final k in ['name', 'call', 'since', 'versions']) {
+      if (_edits.containsKey('h.profile.$k')) p[k] = _edits['h.profile.$k'];
+    }
+    return p;
+  }
 
   /// Only what changed: the component settings (the whole config, its edits on top, at its `rev`) and the
   /// `host_set` body (the changed top-level keys of rapp-host.json, whole, and the new avatar, at its `rev`; `install`
@@ -202,13 +231,7 @@ class HostSettingsDraft extends ChangeNotifier {
     for (final k in ['every_minutes', 'blocked_rounds', 'watch']) {
       if (_edits.containsKey('h.$k')) set[k] = _edits['h.$k'];
     }
-    if (_edits.keys.any((k) => k.startsWith('h.profile.'))) {
-      final p = {..._map(h['profile'])};
-      for (final k in ['name', 'call', 'since', 'versions']) {
-        if (_edits.containsKey('h.profile.$k')) p[k] = _edits['h.profile.$k'];
-      }
-      set['profile'] = p;
-    }
+    if (_edits.keys.any((k) => k.startsWith('h.profile.'))) set['profile'] = profile;
     final tool = installTool;
     Map<String, dynamic>? hostSet;
     final pic = _avatar;
@@ -227,7 +250,7 @@ class HostSettingsDraft extends ChangeNotifier {
   String? get installTool {
     if (!_edits.containsKey('c.start')) return null;
     final now = toolOf(start);
-    return now == HostTool.custom || now == toolOf([for (final s in (_component['start'] as List? ?? const [])) '$s']) ? null : now.name;
+    return now == HostTool.custom || now == toolOf([for (final s in _list(_base('c.start'))) '$s']) ? null : now.name;
   }
 
   /// Puts the edits on a new base (what the device says now, or what was just written); an edit the new base already

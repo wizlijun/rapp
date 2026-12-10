@@ -135,4 +135,56 @@ void main() {
     expect(c.sets.single['rev'], 3);
     expect(d.componentRev, 4);
   });
+
+  test('a Host component with no stored settings: the service defaults, and the AI tool can be switched', () {
+    final d = HostSettingsDraft(const {}, 0, {'every_minutes': 15}, 'r1');
+    expect(d.start, ['claude']);
+    expect((d.termName, d.tool), ('host', HostTool.claude));
+    expect(startFor(HostTool.codex, const []), ['codex']);
+    expect(startFor(HostTool.codex, d.start), ['codex']);
+    d.start = ['codex'];
+    expect(d.pending().component, {'config': {'start': ['codex']}, 'rev': 0});
+    expect(d.installTool, 'codex');
+    // Back to the default: nothing to write.
+    d.start = ['claude'];
+    expect(d.changes, 0);
+  });
+
+  test('hand-edited rapp-host.json: wrong types never throw', () {
+    final d = draft(host: {
+      'every_minutes': 30.0,
+      'blocked_rounds': '2',
+      'watch': 'STATUS.md',
+      'report': 'yes',
+      'profile': {'versions': 'v1', 'name': 7},
+    });
+    expect((d.everyMinutes, d.frequencyCustom), (30, false));
+    expect((d.blockedRounds, d.promptCustom), (2, false));
+    expect(d.watch, isEmpty);
+    expect(d.versions, isEmpty);
+    expect(d.name, '7');
+    expect(d.report.daily, isTrue);
+    final bad = draft(host: {'every_minutes': 'often', 'blocked_rounds': null, 'watch': null});
+    expect((bad.everyMinutes, bad.blockedRounds), (15, 0));
+    bad.watch = ['A.md'];
+    expect((bad.pending().hostSet!['set'] as Map)['watch'], ['A.md']);
+  });
+
+  test('callChanged only when 它叫你 differs from the file', () {
+    final d = draft();
+    d.call = '峻哥';
+    expect(d.callChanged, isFalse);
+    d.call = '老板';
+    expect(d.callChanged, isTrue);
+    d.call = '峻哥';
+    expect(d.callChanged, isFalse);
+  });
+
+  test('profile: the file\'s whole, the edits on top', () {
+    final d = draft(host: {
+      'profile': {'name': 'H', 'since': '2026-12-04', 'avatar': 'avatar.png', 'versions': [{'since': '2026-12-04', 'note': ''}], 'x': 1},
+    });
+    d.name = 'N';
+    expect(d.profile, {'name': 'N', 'since': '2026-12-04', 'avatar': 'avatar.png', 'versions': [{'since': '2026-12-04', 'note': ''}], 'x': 1});
+  });
 }

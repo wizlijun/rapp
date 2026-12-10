@@ -14,6 +14,7 @@ import 'package:rapp/platform_caps.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/ui/components_page.dart';
 import 'package:rapp/ui/host_onboard.dart';
+import 'package:rapp/ui/host_profile_page.dart';
 import 'package:rapp/ui/host_settings_page.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
@@ -93,6 +94,9 @@ class FakeLink implements HostSettingsLink {
   bool canPick = true;
   final hostSets = <Map>[];
   final inits = <Map>[];
+
+  /// The profile host_set wrote in another directory.
+  Map? movedProfile;
   final calls = <String>[];
 
   /// The Host's directory as the component sets it now.
@@ -110,13 +114,16 @@ class FakeLink implements HostSettingsLink {
     if (gate case final g?) await g.future;
     if (getError != null) throw getError!;
     // Another directory has a rapp-host.json once it was put to work.
-    final c = dir == '/Users/x/rapp/agent/dev1' ? config : (inits.isEmpty ? null : {'version': 1, 'profile': inits.last});
+    final c = dir == '/Users/x/rapp/agent/dev1' ? config : (inits.isEmpty ? null : {'version': 1, 'profile': movedProfile ?? inits.last});
     return {'ok': true, 'dir': dir, 'config': c, 'rev': c == null ? null : 'r1', 'harnesses': ['claude', 'codex'], ...extra};
   }
 
   @override
   Future<Map<String, dynamic>> hostSet(String deviceId, Map body) async {
     hostSets.add(body);
+    if (dir != '/Users/x/rapp/agent/dev1' && body['set'] is Map && body['set']['profile'] is Map) {
+      movedProfile = {...body['set']['profile'] as Map, if (body['avatar'] != null) 'avatar': 'avatar.png'};
+    }
     return {'ok': true, 'rev': 'r2'};
   }
 
@@ -167,11 +174,12 @@ Map<String, dynamic> profile() => {
       ],
     };
 
-Future<void> show(WidgetTester tester, FakeLink link, {Size size = const Size(1194, 834), Widget? home}) async {
+Future<void> show(WidgetTester tester, FakeLink link,
+    {Size size = const Size(1194, 834), Widget? home, Map<String, dynamic> Function()? prof}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final profiles = HostProfiles((id, tag) async => profile());
+  final profiles = HostProfiles((id, tag) async => (prof ?? profile)());
   await tester.pumpWidget(MaterialApp(
     theme: themeDataFor(RappTheme.avatar, textSize: 15, platform: TargetPlatform.iOS),
     builder: (_, child) => HostProfilesScope(profiles: profiles, child: HostSettingsScope(link: link, child: child!)),
@@ -194,9 +202,10 @@ void expectFits(WidgetTester tester, String what) {
   }
 }
 
-Widget opener() => Builder(
+Widget opener({bool setUp = false}) => Builder(
       builder: (context) => Scaffold(
-        body: TextButton(onPressed: () => openHostSettings(context, 'dev1'), child: const Text('open')),
+        body: TextButton(
+            onPressed: () => setUp ? openHostSetUp(context, 'dev1') : openHostSettings(context, 'dev1'), child: const Text('open')),
       ),
     );
 
@@ -499,7 +508,8 @@ void main() {
     expect(link.comps.config['name'], 'host');
     expect(link.comps.config['start'], ['claude']);
     expect(link.inits.single, {'dir': '/Users/x/rapp/agent/new/', 'harness': 'claude', 'name': 'Taichi Mori', 'since': '2026-12-04', 'call': '峻哥'});
-    expect(link.hostSets, isEmpty);
+    // The profile as it is goes into the new file whole.
+    expect(link.hostSets.single, {'rev': 'r1', 'set': {'profile': {'name': 'Taichi Mori', 'since': '2026-12-04', 'call': '峻哥'}}});
     expect(find.byKey(const Key('host-changes')), findsNothing);
   });
 
@@ -691,5 +701,190 @@ void main() {
     expect(p.hostDevices, {'a', 'b'});
     expect(UiPrefs().owedCalls, isEmpty);
     expect(UiPrefs().hostDevices, isEmpty);
+  });
+
+  testWidgets('设置 Host › (需要你, the phone card): 上岗, then the settings saying the Host is starting', (tester) async {
+    final link = FakeLink(comps: FakeComps(on: false))..config = null;
+    await show(tester, link, home: opener(setUp: true));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.byType(HostOnboard), findsOneWidget);
+    // Closed before the Host is at work: nothing more opens.
+    await tester.tap(find.byKey(const Key('onboard-close')));
+    await tester.pumpAndSettle();
+    expect(find.byType(HostSettingsPage), findsNothing);
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    for (final k in ['onboard-next', 'onboard-next', 'onboard-go']) {
+      await tester.tap(find.byKey(Key(k)));
+      await tester.pumpAndSettle();
+    }
+    expect(link.inits, hasLength(1));
+    expect(find.byType(HostSettingsPage), findsOneWidget);
+    expect(find.text(onboardDoneText), findsOneWidget);
+  });
+
+  testWidgets('landscape: the band\'s name opens who the Host is, to edit; the numbers open the 档案 page', (tester) async {
+    final link = FakeLink();
+    await show(tester, link);
+    await tester.tap(find.byKey(const Key('host-name-tap')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('host-identity')), findsOneWidget);
+    for (final row in ['name', 'call', 'since', 'version']) {
+      expect(find.byKey(Key('host-row-$row')), findsOneWidget, reason: row);
+    }
+    expect(find.byKey(const Key('host-version-up')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('host-row-call')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('host-call-field')), '老板');
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    // The editor shows the new call at once.
+    expect(find.descendant(of: find.byKey(const Key('host-identity')), matching: find.text('老板')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('host-version-up')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('host-ask-field')), '加了周报');
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('host-identity-done')));
+    await tester.pumpAndSettle();
+    expect(find.text('改了 2 处'), findsOneWidget);
+    expect(find.text('叫你 老板'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('host-write')));
+    await tester.pump();
+    await tester.pump();
+    final p = link.hostSets.single['set']['profile'] as Map;
+    expect(p['call'], '老板');
+    expect((p['versions'] as List).last['note'], '加了周报');
+    await tester.pumpAndSettle();
+    // The numbers: the read-only 档案 page.
+    await tester.tap(find.byKey(const Key('host-vitals')));
+    await tester.pumpAndSettle();
+    expect(find.byType(HostProfilePage), findsOneWidget);
+  });
+
+  testWidgets('它叫你 confirmed unchanged: no other Host is told on the next 写入', (tester) async {
+    final link = FakeLink();
+    await show(tester, link, size: const Size(834, 1194));
+    await tester.tap(find.byKey(const Key('host-row-call')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Checkbox>(find.byKey(const Key('host-call-all'))).value, isTrue);
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('host-changes')), findsNothing);
+    await tester.tap(tab('巡检'));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('host-report-daily')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('host-write')));
+    await tester.pump();
+    await tester.pump();
+    expect(link.hostSets, hasLength(1));
+    expect(link.calls, isEmpty);
+  });
+
+  testWidgets('moving the Host carries the whole profile: versions, every key, and the picture', (tester) async {
+    final png = await tester.runAsync(() async {
+      final rec = ui.PictureRecorder();
+      Canvas(rec).drawRect(const Rect.fromLTWH(0, 0, 4, 4), Paint()..color = const Color(0xff00ff00));
+      final img = await rec.endRecording().toImage(4, 4);
+      final b = await img.toByteData(format: ui.ImageByteFormat.png);
+      img.dispose();
+      return b!.buffer.asUint8List();
+    });
+    final link = FakeLink();
+    link.config!['profile'] = {
+      'name': 'Taichi Mori',
+      'since': '2026-12-04',
+      'call': '峻哥',
+      'avatar': 'avatar.png',
+      'versions': [
+        {'since': '2026-12-04', 'note': ''},
+        {'since': '2026-12-07', 'note': '加了日报'},
+      ],
+    };
+    await show(tester, link, prof: () => {...profile(), 'avatar': {'tag': 't1', 'data': base64Encode(png!)}});
+    await tester.tap(tab('岗位'));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('host-row-dir')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('host-ask-field')), '/Users/x/rapp/agent/new');
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('host-write')));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump();
+    }
+    final set = link.hostSets.single;
+    expect(set['rev'], 'r1');
+    expect(set['set'], {
+      'profile': {
+        'name': 'Taichi Mori',
+        'since': '2026-12-04',
+        'call': '峻哥',
+        'versions': [
+          {'since': '2026-12-04', 'note': ''},
+          {'since': '2026-12-07', 'note': '加了日报'},
+        ],
+      },
+    });
+    expect(set['avatar'], base64Encode(png!));
+    expect(find.byKey(const Key('host-changes')), findsNothing);
+  });
+
+  testWidgets('a Host component with no settings stored: AI 工具 and 启动命令 show the defaults, and the tool switches',
+      (tester) async {
+    final link = FakeLink(comps: FakeComps()..config = {});
+    await show(tester, link);
+    await tester.tap(tab('岗位'));
+    await tester.pump();
+    expect(find.text('Claude Code'), findsOneWidget);
+    expect(find.text('claude'), findsOneWidget);
+    expect(find.text('host'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('host-row-tool')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Codex').last);
+    await tester.pumpAndSettle();
+    expect(find.text('codex'), findsOneWidget);
+    expect(find.text('启动命令是你自己写的，没改'), findsNothing);
+    await tester.tap(find.byKey(const Key('host-write')));
+    await tester.pump();
+    await tester.pump();
+    expect(link.comps.sets.single, {'start': ['codex']});
+    expect(link.hostSets.single['install'], 'codex');
+  });
+
+  testWidgets('a hand-edited rapp-host.json with odd types: the page still draws', (tester) async {
+    final link = FakeLink()
+      ..config = {
+        'every_minutes': 20.0,
+        'blocked_rounds': 'x',
+        'watch': 'STATUS.md',
+        'report': 'all',
+        'profile': {'name': 'Taichi Mori', 'versions': 'one'},
+      };
+    await show(tester, link);
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('20 分钟'), findsOneWidget);
+    await tester.tap(tab('岗位'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byKey(const Key('host-name-tap')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('—'), findsWidgets);
+    expect(find.byKey(const Key('host-row-version')), findsOneWidget);
+  });
+
+  testWidgets('a phone: every tab draws, the tabs on a row of their own', (tester) async {
+    await show(tester, FakeLink(), size: const Size(390, 844));
+    expect(tester.takeException(), isNull);
+    expect(find.text('这一期工时'), findsOneWidget);
+    for (final name in ['巡检', '岗位', '档案']) {
+      await tester.tap(tab(name));
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: name);
+    }
+    expect(find.text('14 天在岗 · 平均 88%'), findsOneWidget);
   });
 }

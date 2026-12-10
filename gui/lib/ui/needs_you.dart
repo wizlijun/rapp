@@ -13,7 +13,7 @@ import '../phone/reply_model.dart';
 import 'components_page.dart' show componentsRoute, componentsSourceOf;
 import 'controls.dart';
 import 'corner_popover.dart';
-import 'host_onboard.dart' show openHostOnboard;
+import 'host_settings_page.dart' show openHostSetUp;
 import 'lamp.dart';
 import 'main_state.dart';
 import 'other_fold.dart';
@@ -404,13 +404,14 @@ class _NeedsList extends StatelessWidget {
     );
   }
 
-  /// 本机's 组件 page, over everything; the popover closes first.
-  /// 「设置 Host ›」: 上岗 for the device, on the screen under the popover.
+  /// 「设置 Host ›」: 上岗 for the device, on the screen under the popover, then its settings.
   void _setUpHost(BuildContext c, NeedItem n) {
     final nav = Navigator.of(c);
     state.closeCorner();
-    openHostOnboard(nav.context, n.device!);
+    openHostSetUp(nav.context, n.device!);
   }
+
+  /// 本机's 组件 page, over everything; the popover closes first.
 
   void _components(BuildContext c) {
     final source = componentsSourceOf(state, null);
