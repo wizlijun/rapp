@@ -832,20 +832,16 @@ void main() {
     const channel = MethodChannel('rapp/android');
     final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     late List<(String, String)> calls;
-    late bool app, page;
-    late List<Object?> notes;
+    late bool app;
 
     setUp(() {
       caps = PlatformCaps.forOs('android');
       mobileChannel = AndroidChannel(channel);
       calls = [];
-      app = page = true;
-      notes = [];
+      app = true;
       m.setMockMethodCallHandler(channel, (c) async {
         calls.add((c.method, '${(c.arguments as Map)['path']}'));
         if (c.method == 'openFile' && !app) throw PlatformException(code: 'no_app');
-        if (c.method == 'openHtml') notes.add((c.arguments as Map)['note']);
-        if (c.method == 'openHtml' && !page) throw PlatformException(code: 'failed');
         return null;
       });
       o = make(os: 'android');
@@ -873,26 +869,19 @@ void main() {
       expect(o.note.value, isNull);
     });
 
-    test('a web page opens in the app, and as any other file when it cannot', () async {
+    test('a web page goes to the app\'s browser with its note, not to the platform', () async {
       for (final name in ['a.html', 'b.HTM']) {
-        calls.clear();
         await get(name);
-        expect(calls, [('openHtml', '/c/$name')]);
       }
+      expect(o.note.value, isNull);
       final at = DateTime(2026, 12, 8, 13, 20).millisecondsSinceEpoch;
       await get('a.html', got: GotFile('/c/a.html', stale: true, why: 'offline', at: at));
-      expect(notes, [null, null, '连不上对方，这是 12月8日 13:20 取的']);
-      o.stop();
-      page = false;
-      calls.clear();
-      await get('a.html');
-      expect(calls, [('openHtml', '/c/a.html'), ('openFile', '/c/a.html')]);
-      app = false;
-      calls.clear();
-      await get('a.html');
-      expect(calls, [('openHtml', '/c/a.html'), ('openFile', '/c/a.html'), ('share', '/c/a.html')]);
-      expect([...opened, ...viewed], isEmpty);
-      expect(o.note.value, isNull);
+      expect([for (final f in viewed) (f.path, f.staleLine)], [
+        ('/c/a.html', null),
+        ('/c/b.HTM', null),
+        ('/c/a.html', '连不上对方，这是 12月8日 13:20 取的'),
+      ]);
+      expect([...calls, ...opened], isEmpty);
     });
 
     test('Markdown, pictures and text are shown on the app\'s own page', () async {

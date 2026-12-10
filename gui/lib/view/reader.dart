@@ -14,6 +14,7 @@ import '../mobile_channel.dart';
 import '../ui/tokens.dart';
 import 'beside.dart' show isCard;
 import 'browser.dart';
+import 'copy_page.dart';
 import 'doc_actions.dart';
 import 'doc_companions.dart';
 import 'md_view.dart' show copyAt, leadsOut;
@@ -39,11 +40,15 @@ String _extOf(String name) {
   return dot <= 0 ? '' : name.substring(dot + 1).toLowerCase();
 }
 
-/// Shows [f], which is Markdown, a picture or text ([viewKindOf]), over everything; done when the person leaves it.
-/// Markdown and text are the reader's where there is one (built-in browser spec §10, segment 1); pictures, and what the reader
-/// cannot show, the Flutter viewer's.
+/// Shows [f], which is Markdown, a picture, text or a web page ([viewKindOf]), over everything; done when the person leaves
+/// it. Markdown and text are the reader's where there is one (built-in browser spec §10, segment 1); pictures, and what the
+/// reader cannot show, the Flutter viewer's; a web page a copy page's (§16), or the system's where there is no reader.
 Future<void> openView(BuildContext context, ViewFile f, {MobileChannel? channel}) async {
   final kind = viewKindOf(f.path, 0);
+  if (kind == ViewKind.html) {
+    if (!readerHere) return openBySystem(f.path, channel: channel);
+    return openInBrowser(context, (_) => CopyPage(f, channel: channel ?? mobileChannel));
+  }
   if (readerHere && (kind == ViewKind.markdown || kind == ViewKind.text)) {
     try {
       return await openReader(context, f, kind, channel: channel);
@@ -184,8 +189,7 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  /// A copy beside this one: Markdown and text in another reader, what else by [showCopy], a picture by the system's preview
-  /// this segment.
+  /// A copy beside this one, on a page over this one ([openView]), or as [showCopy] has it.
   Future<void> _follow(String rel) async {
     final f = widget.file;
     final to = copyAt(_dir, rel);
@@ -200,9 +204,7 @@ class _ReaderPageState extends State<ReaderPage> {
     );
     try {
       await showCopy(next, view: (n) async {
-        final kind = viewKindOf(n.path, 0);
-        if (kind == ViewKind.image) return _ch.openFile(n.path);
-        if (mounted) await openReader(context, n, kind, channel: _ch);
+        if (mounted) await openView(context, n, channel: _ch);
       });
     } catch (_) {
       _tell('没有打开');

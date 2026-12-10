@@ -98,11 +98,6 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
 
   /// In the app's own window: not a system screen.
   @override
-  Future<void> openHtml(String path, {String? note}) =>
-      _channel.invokeMethod<void>('openHtml', {'path': path, 'note': ?note});
-
-  /// In the app's own window too.
-  @override
   Future<void> readerBeside(String id, String state) => _channel.invokeMethod<void>('readerBeside', {'id': id, 'state': state});
 
   @override
@@ -231,7 +226,7 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
         final args = call.arguments;
         installs.add(InstallResult.fromMap(args is Map ? Map<Object?, Object?>.from(args) : const {}));
       } else if (call.method == 'systemUi') {
-        // The web page of [openHtml] opens the share sheet or a browser.
+        // A page of the browser (a copy page or a web page) opens the share sheet or a browser.
         await withSystemUi(() async {}, hold: _held);
       } else {
         events.add(call.method);

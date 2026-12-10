@@ -11,6 +11,7 @@ import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/term/files_api.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/view/beside.dart';
+import 'package:rapp/view/copy_page.dart';
 import 'package:rapp/view/doc_actions.dart';
 import 'package:rapp/view/reader.dart';
 import 'package:rapp/view/show_copy.dart';
@@ -78,6 +79,7 @@ void main() {
       WidgetsBinding.instance.addPostFrameCallback((_) => created());
       return const SizedBox.expand(key: Key('web'));
     };
+    copyView = (params) => const SizedBox.expand(key: Key('copy'));
   });
   tearDown(() async {
     for (var i = 0; i < 10; i++) {
@@ -246,17 +248,30 @@ void main() {
       expect(find.text('图 b.md'), findsOneWidget);
     });
 
-    testWidgets('a picture goes to the system preview', (t) async {
+    testWidgets('a picture opens on the viewer\'s page over it, not in the system preview', (t) async {
       File('$dir/p.png').writeAsBytesSync([0x89, 0x50]);
       await open(t, doc('a.md', 'x'));
       // Whether it is too high to show is read from the picture: real time.
       await t.runAsync(() async {
         ch.bus.add(ReaderOpen(id(), 'p.png'));
-        for (var i = 0; i < 50 && ch.files.isEmpty; i++) {
+        for (var i = 0; i < 50 && find.byType(ViewerPage).evaluate().isEmpty; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 20));
+          await t.pump();
         }
       });
-      expect(ch.files, [[dir, 'p.png'].join(Platform.pathSeparator)]);
+      await t.pump();
+      expect(find.byType(ViewerPage), findsOneWidget);
+      expect(ch.files, isEmpty);
+    });
+
+    testWidgets('a web page opens a copy page over it', (t) async {
+      File('$dir/b.html').writeAsStringSync('<p>b</p>');
+      await open(t, doc('a.md', 'x'));
+      ch.bus.add(ReaderOpen(id(), 'b.html'));
+      await t.pumpAndSettle();
+      expect(find.byType(CopyPage), findsOneWidget);
+      expect(find.text('b.html'), findsOneWidget);
+      expect(ch.files, isEmpty);
     });
 
     testWidgets('one that a link leads out of the directory is not opened', (t) async {

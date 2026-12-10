@@ -15,7 +15,9 @@ import 'package:rapp/platform_caps.dart';
 import 'package:rapp/term/files_api.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/view/beside.dart';
+import 'package:rapp/view/copy_page.dart';
 import 'package:rapp/view/md_view.dart';
+import 'package:rapp/view/reader.dart' show readerHere;
 import 'package:rapp/view/show_copy.dart';
 import 'package:rapp/view/viewer_page.dart';
 
@@ -634,6 +636,20 @@ void main() {
       await tap('to e');
       expect(find.text('这个文件没有取来'), findsOneWidget);
       expect(calls, hasLength(2));
+    });
+
+    testWidgets('a web page beside it opens a copy page over it', (t) async {
+      final saved = readerHere;
+      addTearDown(() => readerHere = saved);
+      readerHere = true;
+      copyView = (params) => const SizedBox.expand();
+      File('$dir/b.html').writeAsStringSync('<p>b</p>');
+      await show(t, '[to b](b.html)');
+      await t.tapOnText(find.textRange.ofSubstring('to b'));
+      await settle(t);
+      expect(find.byType(CopyPage), findsOneWidget);
+      expect(find.text('b.html'), findsOneWidget);
+      expect(calls, isEmpty);
     });
 
     testWidgets('完成 closes every page it opened and leaves what was under', (t) async {

@@ -20,6 +20,7 @@ import 'doc_actions.dart';
 import 'doc_companions.dart';
 import 'md_blocks.dart';
 import 'md_view.dart';
+import 'reader.dart' show openView;
 import 'show_copy.dart';
 import 'video_page.dart';
 
@@ -221,7 +222,7 @@ class _ViewerPageState extends State<ViewerPage> {
     final stale = _file.staleLine == null ? null : gotWords(cameAt(to.path));
     try {
       await showCopy(ViewFile(path: to.path, source: source, device: _file.device, staleLine: stale), view: (f) async {
-        if (mounted) await openViewer(context, f);
+        if (mounted) await openView(context, f);
       });
     } catch (_) {
       _tell('没有打开');

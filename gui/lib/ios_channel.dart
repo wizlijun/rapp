@@ -71,9 +71,6 @@ class IosChannel with SystemUiScope implements MobileChannel {
   /// [path], a file got from another device, in the system's preview; one it cannot show goes to the share sheet.
   @override
   Future<void> openFile(String path) => _channel.invokeMethod<void>('openFile', {'path': path});
-  @override
-  Future<void> openHtml(String path, {String? note}) =>
-      _channel.invokeMethod<void>('openHtml', {'path': path, 'note': ?note});
 
   @override
   Future<void> readerBeside(String id, String state) => _channel.invokeMethod<void>('readerBeside', {'id': id, 'state': state});

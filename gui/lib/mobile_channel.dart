@@ -141,10 +141,6 @@ abstract class MobileChannel {
   /// only for a file got from another device (`files/from/` in the data root).
   Future<void> openFile(String path);
 
-  /// The web page [path], a file got from another device, over the whole screen, with what it uses from its own directory.
-  /// [note] stands above it. Returns once it is up. Not shown: PlatformException.
-  Future<void> openHtml(String path, {String? note});
-
   /// The card and the outline of reader [id] now, as JSON (`rapp.beside`). A reader that is gone: nothing. The reader itself
   /// is a platform view, `rapp/reader` (gui/lib/view/reader.dart).
   Future<void> readerBeside(String id, String state);

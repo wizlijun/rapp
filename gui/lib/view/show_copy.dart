@@ -175,36 +175,32 @@ Future<String?> openCopy(ViewFile f,
   }
 }
 
-/// Shows the copy [f] on this phone or tablet: Markdown, a picture or text with [view], a web page in the app, anything else
-/// by the system; the preview of a video with [view] too. What could run is only shared.
+/// Shows the copy [f] on this phone or tablet: Markdown, a picture, text or a web page with [view], anything else by the
+/// system; the preview of a video with [view] too. What could run is only shared.
 Future<void> showCopy(ViewFile f, {required Future<void> Function(ViewFile f) view, String? os}) async {
   if (runnable(f.path, os ?? Platform.operatingSystem)) return mobileChannel.share(f.path);
   // A picture's takes the way of any picture.
   if (f.preview?.kind == PreviewKind.video) return view(f);
   switch (viewKindOf(f.path, FileStat.statSync(f.path).size)) {
     case ViewKind.text when _hasNul(f.path):
-      await _openBySystem(f.path);
+      await openBySystem(f.path);
     // The system's has all of it, where ours would be a blur.
     case ViewKind.image when await isTooHigh(f.path):
-      await _openBySystem(f.path);
-    case ViewKind.markdown || ViewKind.image || ViewKind.text:
+      await openBySystem(f.path);
+    case ViewKind.markdown || ViewKind.image || ViewKind.text || ViewKind.html:
       await view(f);
-    case ViewKind.html:
-      try {
-        await mobileChannel.openHtml(f.path, note: f.staleLine);
-      } on PlatformException {
-        await _openBySystem(f.path);
-      }
     case ViewKind.system:
-      await _openBySystem(f.path);
+      await openBySystem(f.path);
   }
 }
 
-Future<void> _openBySystem(String path) async {
+/// Has an app of this phone or tablet open [path]; with none, the share sheet has it. Other failures: PlatformException.
+Future<void> openBySystem(String path, {MobileChannel? channel}) async {
+  final ch = channel ?? mobileChannel;
   try {
-    await mobileChannel.openFile(path);
+    await ch.openFile(path);
   } on PlatformException catch (e) {
     if (e.code != 'no_app') rethrow;
-    await mobileChannel.share(path);
+    await ch.share(path);
   }
 }
