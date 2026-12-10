@@ -127,19 +127,6 @@ impl Maps {
         });
     }
 
-    /// The maps of the device `id` for a lease are those of `ports`, and no others.
-    pub fn set_leases(&self, id: &str, ports: &[u16]) {
-        self.marking(|marks| {
-            let before = marks.len();
-            marks.retain(|(i, p), _| i != id || ports.contains(p));
-            let mut changed = marks.len() != before;
-            for &p in ports {
-                changed |= marks.insert((id.to_string(), p), 0).is_none();
-            }
-            changed
-        });
-    }
-
     /// The map of `port` of the device `id` is one for a lease.
     pub fn is_lease(&self, id: &str, port: u16) -> bool {
         self.leases.lock().unwrap().contains_key(&(id.to_string(), port))
@@ -915,7 +902,7 @@ mod tests {
         let (maps, _) = Maps::load(home.path(), 29768, 2);
         maps.set_lease("111111111", 1, true);
         maps.set_lease("222222222", 1, true);
-        maps.set_leases("111111111", &[29785]);
+        maps.refresh("111111111", &[], &[29785], maps.listed());
         assert!(!maps.is_lease("111111111", 1) && maps.is_lease("111111111", 29785) && maps.is_lease("222222222", 1));
         assert_eq!(maps.ensure("111111111", 29785, None, &[], &[], &quiet()), Some(29785));
         maps.keep("111111111", &[]);

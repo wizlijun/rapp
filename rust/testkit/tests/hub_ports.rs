@@ -166,3 +166,62 @@ async fn no_key_still_listens_from_the_file() {
     let errors: Vec<Value> = log_lines(home.path()).into_iter().filter(|l| l["lvl"] == "error").collect();
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+
+
+/// Sends `cmd` and returns the first `event` (or `error`) after it, dropping others.
+async fn reply_to(hub: &mut Hub, cmd: Value, event: &str) -> Value {
+    hub.send(cmd).await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let v = tokio::time::timeout_at(deadline, hub.next()).await.unwrap_or_else(|_| panic!("{event} event in time"));
+        if v["event"] == event || v["event"] == "error" {
+            return v;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_hub_leases_on_the_same_number_at_once() {
+    let port = 5321;
+    assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err(), "something listens on {port}");
+    let (a, key) = start_sharing_opts(|_| {}, (29470, 10), false, None).await;
+    let home = hub_home_knowing(&a, &key).await;
+    let mut hub = Hub::start_with_ports(home.path(), a.bins.path(), (29470, 10));
+    hub.wait_event("ports", WAIT, |v| v["maps"] == json!([])).await;
+    wait_log(home.path(), 1, |l| l["ev"] == "ports_asked").await;
+    let lease = json!({"cmd":"lease","id":a.id,"port":port,"proto":"http","term":"term:pty:a"});
+    let r = reply_to(&mut hub, lease, "lease").await;
+    assert_eq!(r, json!({"event":"lease","id":a.id,"port":port,"local":port,"temp":true}));
+    // The table is told at once, not on the next round.
+    let want = json!({"id": a.id, "port": port, "local": port});
+    hub.wait_event("ports", Duration::from_secs(2), |v| v["maps"].as_array().is_some_and(|m| m.contains(&want))).await;
+    assert!(saved_maps(home.path()).iter().all(|m| m["port"] != port && m["local"] != port), "{:?}", saved_maps(home.path()));
+    assert!(TcpStream::connect(("127.0.0.1", port)).await.is_ok(), "{port} is listened on");
+}
+
+#[tokio::test]
+async fn a_hub_lease_of_a_listening_port_falls_back_and_carries() {
+    let (port, _echo) = echo().await;
+    let (a, key) = start_sharing_opts(|_| {}, (29480, 10), false, None).await;
+    let home = hub_home_knowing(&a, &key).await;
+    let mut hub = Hub::start_with_ports(home.path(), a.bins.path(), (29480, 10));
+    let r = reply_to(&mut hub, json!({"cmd":"lease","id":a.id,"port":port,"proto":"http"}), "lease").await;
+    assert_eq!((&r["event"], &r["port"], &r["temp"]), (&json!("lease"), &json!(port), &json!(true)), "{r}");
+    let local = r["local"].as_u64().unwrap_or_else(|| panic!("{r}")) as u16;
+    assert!((29480..29490).contains(&local), "{r}");
+    assert_eq!(through(local, b"hi").await, b"hi");
+    let r = reply_to(&mut hub, json!({"cmd":"unlease","id":a.id,"port":port}), "unlease").await;
+    assert_eq!(r, json!({"event":"unlease","id":a.id,"port":port,"was":true}));
+}
+
+#[tokio::test]
+async fn a_desktop_hub_cannot_lease() {
+    let home = tempfile::tempdir().unwrap();
+    let bins = bins();
+    let mut hub = Hub::start(home.path(), bins.path());
+    for cmd in [json!({"cmd":"lease","id":GONE,"port":5322,"proto":"http"}), json!({"cmd":"unlease","id":GONE,"port":5322})] {
+        let r = reply_to(&mut hub, cmd, "none").await;
+        assert_eq!(r, json!({"event":"error","error":"no ports"}));
+    }
+}

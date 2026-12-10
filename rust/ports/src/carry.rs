@@ -137,7 +137,7 @@ pub fn wants(items: &[Value]) -> Vec<(u16, Option<u16>)> {
     items.iter().filter_map(|s| Some((port_of(&s["port"])?, number(s)))).collect()
 }
 
-/// The ports of another device's table that are leases, for `Maps::set_leases`.
+/// The ports of another device's table that are leases, for `Maps::refresh`.
 pub fn leased(items: &[Value]) -> Vec<u16> {
     items.iter().filter(|s| s["lease"] == true).filter_map(|s| port_of(&s["port"])).collect()
 }
