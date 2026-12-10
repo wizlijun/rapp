@@ -1,9 +1,12 @@
 #![cfg(unix)]
 //! The timeline (`hist/<key>.jsonl`) that a real `rapp-term run` keeps. The programs are `sh` scripts that report their status (OSC 7501).
 
+#[path = "common/fake.rs"]
+mod fake;
 #[path = "common/pty.rs"]
 mod pty;
 
+use fake::fake_bin;
 use pty::{bash_window, key_of, short_dir, socket_of, wait_dir, wait_status, zsh_setup, zsh_window, Viewer, Window, WAIT};
 use rapp_term::by::By;
 use rapp_term::pty::saved::{self, Snapshot};
@@ -688,4 +691,112 @@ async fn without_a_timeline_of_its_own_none_is_made() {
     w.type_in(b"\x04");
     w.wait_exit();
     assert_eq!(std::fs::read_dir(&hist_dir).unwrap().count(), 0);
+}
+
+/// The id the tests start claude with.
+const U: &str = "6f1f3b1e-8d2a-4c1e-9a6b-2b5c7d9e0f11";
+
+/// A zsh with the hook, its timeline switched on or off, and a fake `claude` ahead of all else in its `PATH`; and the log of that.
+/// None when there is no zsh here.
+fn with_claude(history: bool) -> Option<(tempfile::TempDir, PathBuf, tempfile::TempDir, Window, PathBuf)> {
+    let (d, term, home) = zsh_setup()?;
+    std::fs::write(d.path().join("term.json"), json!({ "history": history }).to_string()).unwrap();
+    let (bin, log) = (home.path().join("bin"), home.path().join("claude.log"));
+    std::fs::create_dir(&bin).unwrap();
+    fake_bin(&bin, "claude", &log);
+    // Behind the profile, which may put the system's directories first.
+    std::fs::write(home.path().join(".zshrc"), format!("PS1='%# '\nPATH={}:$PATH\n", bin.display())).unwrap();
+    let w = zsh_window(&term, home.path(), &["--name", "t"]);
+    Some((d, term, home, w, log))
+}
+
+/// The snapshot of `key` once `ok` takes it.
+async fn wait_snapshot(dir: &Path, key: &str, ok: impl Fn(&Snapshot) -> bool) -> Snapshot {
+    let end = Instant::now() + WAIT;
+    loop {
+        let s = saved::read(dir, key);
+        if let Some(s) = s.filter(&ok) {
+            return s;
+        }
+        assert!(Instant::now() < end, "not the snapshot that was waited for: {:?}", saved::read(dir, key));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// What the fake program got, once it has `n` lines: its arguments, then what it read.
+async fn wait_log(log: &Path, n: usize) -> Vec<String> {
+    let end = Instant::now() + WAIT;
+    loop {
+        let lines: Vec<String> = std::fs::read_to_string(log).unwrap_or_default().lines().map(String::from).collect();
+        if lines.len() >= n {
+            return lines;
+        }
+        assert!(Instant::now() < end, "the program got only {lines:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn claude_id(id: &str) -> Option<saved::Convo> {
+    Some(saved::Convo { prog: "claude".into(), how: "id".into(), value: id.into() })
+}
+
+#[tokio::test]
+async fn a_pinned_claude_is_in_the_snapshot() {
+    let Some((_d, term, _home, _w, log)) = with_claude(true) else { return };
+    let key = key_of(&term, "t").await;
+    let mut v = viewer(&term, "%").await;
+    at_prompt(&term).await;
+    say(&mut v, &format!("claude --session-id {U}"), true).await;
+    let s = wait_snapshot(&term, &key, |s| s.convo.is_some()).await;
+    assert_eq!((s.cmd.as_deref(), s.convo), (Some("claude"), claude_id(U)));
+    assert_eq!(wait_log(&log, 1).await, [format!("--session-id {U}")], "the fake one runs");
+    say(&mut v, "/clear", true).await;
+    let s = wait_snapshot(&term, &key, |s| s.convo.is_none()).await;
+    assert_eq!(s.cmd.as_deref(), Some("claude"));
+    assert_eq!(wait_log(&log, 2).await[1], "/clear");
+}
+
+#[tokio::test]
+async fn switched_off_has_no_convo() {
+    let Some((_d, term, _home, _w, log)) = with_claude(false) else { return };
+    let key = key_of(&term, "t").await;
+    let mut v = viewer(&term, "%").await;
+    at_prompt(&term).await;
+    say(&mut v, &format!("claude --session-id {U}"), true).await;
+    wait_snapshot(&term, &key, |s| s.cmd.as_deref() == Some("claude")).await;
+    assert_eq!(wait_log(&log, 1).await, [format!("--session-id {U}")]);
+    // Long enough for the thread to have said so, had it been on.
+    let until = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < until {
+        assert_eq!(saved::read(&term, &key).unwrap().convo, None);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    say(&mut v, "/clear", true).await;
+    wait_log(&log, 2).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(saved::read(&term, &key).unwrap().convo, None);
+}
+
+#[tokio::test]
+async fn typed_in_the_window_voids_it() {
+    let Some((_d, term, _home, mut w, log)) = with_claude(true) else { return };
+    let key = key_of(&term, "t").await;
+    let mut v = viewer(&term, "%").await;
+    at_prompt(&term).await;
+    say(&mut v, &format!("claude --session-id {U}"), true).await;
+    wait_snapshot(&term, &key, |s| s.convo.is_some()).await;
+    say(&mut v, "hello", true).await;
+    v.wait_text("got: hello", 1).await;
+    let end = Instant::now() + WAIT;
+    while wait_status(&term, "t").await.st.map(|s| s.state).as_deref() != Some("done") {
+        assert!(Instant::now() < end, "the program never said it was done");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // Said to the program, it is still that conversation.
+    assert_eq!(saved::read(&term, &key).unwrap().convo, claude_id(U));
+    // What is typed there is not seen: it may have been /clear.
+    w.type_in(b"x");
+    let s = wait_snapshot(&term, &key, |s| s.convo.is_none()).await;
+    assert_eq!(s.cmd.as_deref(), Some("claude"));
+    assert_eq!(wait_log(&log, 2).await, [format!("--session-id {U}"), "hello".to_string()]);
 }

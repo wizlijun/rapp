@@ -411,6 +411,7 @@ mod tests {
             secret_asked: std::sync::atomic::AtomicBool::new(false),
             #[cfg(unix)]
             tap: std::sync::OnceLock::new(),
+            convo: Mutex::default(),
         };
         (Arc::new(sh), rx)
     }

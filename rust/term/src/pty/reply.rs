@@ -361,6 +361,7 @@ pub(super) mod tests {
             secret_asked: AtomicBool::new(false),
             #[cfg(unix)]
             tap: std::sync::OnceLock::new(),
+            convo: Mutex::default(),
         };
         (sh, rx)
     }

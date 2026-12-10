@@ -3,6 +3,7 @@ pub mod ask;
 pub mod conpty;
 pub mod consent;
 pub mod console;
+pub mod convo;
 pub mod fg;
 pub mod fit;
 pub mod ghostty_size;
@@ -128,6 +129,9 @@ pub struct Shared {
     /// Where what happens is told for the timeline; empty when this terminal has none.
     #[cfg(unix)]
     pub tap: std::sync::OnceLock<record::Tap>,
+    /// Which conversation the program is in, as the timeline's thread found it; empty without a timeline, or while it is
+    /// switched off.
+    pub convo: Mutex<convo::Now>,
 }
 
 /// What is sent to the program, for the timeline.

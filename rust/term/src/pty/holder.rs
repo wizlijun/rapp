@@ -296,6 +296,11 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         secret_asked: AtomicBool::new(false),
         #[cfg(unix)]
         tap: std::sync::OnceLock::new(),
+        // Where it went on with a timeline: only that tells what became of it. `run_unix` takes it back while that is off.
+        convo: Mutex::new(super::convo::Now {
+            known: restoring.as_ref().and_then(|r| r.convo.clone()).filter(|_| timeline && cfg!(unix)),
+            no_tag: false,
+        }),
     });
     let (listener, path) = local::listen(&opts.dir, pid).await?;
     let bound = Bound(path);
@@ -436,6 +441,9 @@ async fn run_unix(
     });
     if let Some(fd) = fg_fd {
         let _ = shared.pty.set((fd, child_pid.unwrap_or(0)));
+    }
+    if !opts.history {
+        *shared.convo.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
     }
     // Only now that the program runs: what cannot be started leaves an empty timeline, which is cleaned up.
     if shared.meta.timeline {
@@ -997,6 +1005,9 @@ fn finish_record(end: &End, shared: &Shared, dir: &Path, by: Option<By>, state: 
     (s.name, s.base) = meta.names();
     s.named = meta.named.load(Ordering::Relaxed);
     s.first = shared.first.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // The last snapshot may be from before what the thread found since: what it does not know any more is not kept.
+    let known = shared.convo.lock().unwrap_or_else(|e| e.into_inner()).known.clone();
+    s.convo = s.convo.filter(|c| known.as_ref() == Some(c));
     s.saved = at;
     s.end = Some(saved::End { how: how.into(), at, state, by });
     s.cleared = false;
@@ -1070,10 +1081,15 @@ fn snapshot_with(
     let fg_cwd = fg.cwd.as_ref().map(|p| p.to_string_lossy().into_owned());
     let cwd = if st.hooked { st.cwd.clone().or(fg_cwd) } else { fg_cwd.or(st.cwd.clone()) };
     let (mut venv, mut conda, mut conda_name) = (st.venv.clone(), st.conda.clone(), st.conda_name.clone());
-    let (cmd, prog) = if let Some(p) = &st.pending {
-        (Some(p.clone()), saved::clean_cmd(p).1)
+    // The words of the conversation go before the rest is looked at: an id would have all of it taken for a secret.
+    let clean = |line: &str| saved::clean_cmd(&super::resume::split_convo(line).0);
+    // `runs`: which program the command is for. The one the conversation is of has to be that.
+    let (cmd, prog, runs) = if let Some(p) = &st.pending {
+        let prog = saved::clean_cmd(p).1;
+        (Some(p.clone()), prog.clone(), prog)
     } else if let Some(r) = &st.running {
-        saved::clean_cmd(r)
+        let (cmd, prog) = clean(r);
+        (cmd, prog.clone(), prog)
     } else if (!st.hooked || st.norun) && fg.probed && !fg.shell {
         // No hook, or a hook that cannot report runs (bash with a DEBUG trap of the user's): what the program in front
         // was started with. Not when the hook reports runs: it keeps out what it does not report (a command kept out
@@ -1082,13 +1098,16 @@ fn snapshot_with(
             Some((argv, env)) => {
                 let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
                 (venv, conda, conda_name) = (get("VIRTUAL_ENV"), get("CONDA_PREFIX"), get("CONDA_DEFAULT_ENV"));
-                saved::clean_cmd(&argv.join(" "))
+                let (cmd, prog) = clean(&argv.join(" "));
+                (cmd, prog, fg.prog.clone())
             }
-            None => (None, None),
+            None => (None, None, fg.prog.clone()),
         }
     } else {
-        (None, None)
+        (None, None, None)
     };
+    let convo = shared.convo.lock().unwrap_or_else(|e| e.into_inner()).known.clone();
+    let convo = convo.filter(|c| runs.as_deref() == Some(c.prog.as_str()));
     let (name, base) = shared.meta.names();
     Snapshot {
         v: 1,
@@ -1108,7 +1127,7 @@ fn snapshot_with(
         by: shared.meta.by.clone(),
         base,
         resume: shared.resume(),
-        convo: None,
+        convo,
         end: None,
         first: shared.first.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         cleared: false,
@@ -1689,6 +1708,21 @@ mod tests {
         }
     }
 
+    /// A snapshot is written once things settle: the end may come first, with the handle let go since.
+    #[cfg(unix)]
+    #[test]
+    fn the_end_keeps_only_a_convo_that_still_holds() {
+        let id = saved::Convo { prog: "claude".into(), how: "id".into(), value: "22c8464d-35c8-454b-9bfe-739267c093a4".into() };
+        for (now, kept) in [(Some(id.clone()), true), (None, false)] {
+            let d = tempfile::tempdir().unwrap();
+            let sh = shared(30, 4);
+            saved::write(d.path(), &Snapshot { convo: Some(id.clone()), ..snapshot_with(&sh, "/bin/zsh", 10, 20, no_info) }).unwrap();
+            sh.convo.lock().unwrap().known = now;
+            finish_record(&End::Signal(SIGTERM), &sh, d.path(), None, None);
+            assert_eq!(saved::read(d.path(), &sh.meta.key).unwrap().convo, kept.then(|| id.clone()));
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn one_with_no_snapshot_to_read_gets_one_at_its_end() {
@@ -1916,6 +1950,40 @@ mod tests {
     }
 
     #[test]
+    fn the_snapshot_has_the_convo_only_while_its_program_runs() {
+        const U: &str = "22c8464d-35c8-454b-9bfe-739267c093a4";
+        let sh = shared(30, 4);
+        let id = saved::Convo { prog: "claude".into(), how: "id".into(), value: U.into() };
+        *sh.convo.lock().unwrap() = super::super::convo::Now { known: Some(id.clone()), no_tag: false };
+        *sh.fg.lock().unwrap() = fg_of("claude", "/fg/dir", false, 9);
+        sh.shell.lock().unwrap().apply(state("/hook/dir", None));
+        sh.shell.lock().unwrap().apply(super::super::shell::Report::Run(format!("claude --model haiku --session-id {U}")));
+        let s = snapshot_with(&sh, "/bin/zsh", 10, 20, no_info);
+        // Without the id, which would have the whole line taken for one with a secret.
+        assert_eq!((s.cmd.as_deref(), s.prog.as_deref(), s.convo.as_ref()), (Some("claude --model haiku"), Some("claude"), Some(&id)));
+        // Another program runs now.
+        sh.shell.lock().unwrap().apply(super::super::shell::Report::Run("npm test".into()));
+        let s = snapshot_with(&sh, "/bin/zsh", 10, 20, no_info);
+        assert_eq!((s.cmd.as_deref(), s.convo), (Some("npm test"), None));
+        // Back at the prompt: nothing runs.
+        sh.shell.lock().unwrap().prompt(true);
+        assert_eq!(snapshot_with(&sh, "/bin/zsh", 10, 20, no_info).convo, None);
+        // Restored, its command not run yet.
+        sh.shell.lock().unwrap().pending = Some("claude --model haiku".into());
+        let s = snapshot_with(&sh, "/bin/zsh", 10, 20, no_info);
+        assert_eq!((s.cmd.as_deref(), s.convo.as_ref()), (Some("claude --model haiku"), Some(&id)));
+        // Without a hook, the program in front, and what it was started with.
+        let sh = shared(30, 4);
+        *sh.convo.lock().unwrap() = super::super::convo::Now { known: Some(id.clone()), no_tag: false };
+        *sh.fg.lock().unwrap() = fg_of("claude", "/fg/dir", false, 42);
+        let info = |_: i32| -> Info { Some((vec!["claude".into(), "--session-id".into(), U.into(), "--model".into(), "haiku".into()], vec![])) };
+        let s = snapshot_with(&sh, "/bin/zsh", 10, 20, info);
+        assert_eq!((s.cmd.as_deref(), s.convo.as_ref()), (Some("claude --model haiku"), Some(&id)));
+        *sh.fg.lock().unwrap() = fg_of("vim", "/fg/dir", false, 42);
+        assert_eq!(snapshot_with(&sh, "/bin/zsh", 10, 20, info).convo, None);
+    }
+
+    #[test]
     fn marker_name_is_the_tty_basename() {
         assert_eq!(marker_name("/dev/ttys012").as_deref(), Some("ttys012"));
         assert_eq!(marker_name("/dev/"), None);
@@ -1963,6 +2031,7 @@ mod tests {
             secret_asked: AtomicBool::new(false),
             #[cfg(unix)]
             tap: std::sync::OnceLock::new(),
+            convo: Mutex::default(),
         };
         (sh, rx)
     }
