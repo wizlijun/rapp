@@ -171,6 +171,28 @@ enum DocAction { back, outline, card, askCard, original, share }
 - 安卓用 `AndroidView`（TLHC）还是 `PlatformViewLink` + 混合合成：先 TLHC，真机不行再换。
 - `compute` 数标题的时机和缓存。
 
-## 9. 实现时定的
+## 9. 实现时定的（2026-12-10，feat/reader-toolbar）
 
-（实现时填写）
+东家让实现者自己定，没有逐条确认。不同意就改。
+
+1. **做法选 A**（§4.2）：网页视图嵌进 Flutter，iOS `UiKitView`、安卓 `AndroidView`（TLHC），视图类型 `rapp/reader`，手势全给网页（`EagerGestureRecognizer`）。
+2. **按钮大小同 TopBar**：`barIcon`（`gui/lib/ui/bar_icon.dart`）是函数不是组件，key 落在 `IconButton` 上，TopBar 原有测试不用改。点按区 48×48、图标 20，和 TopBar 一样；原来查看页文字按钮的 56（`phoneTap`）不再用，测试改成查 `barIconTap`。
+3. **按钮全是图标 + 提示文字**（tooltip 和读屏名都是中文词），不再是文字按钮；图标见 §3.1 的表。「卡片」「生成卡片」从栏下面那一行挪进顶栏，栏下只留「文档后来改过」以外的一句话（「已经请它写了…」等）和「这是…取的」。
+4. **iOS 的新类放在 `WebPreview.swift` 里**（`ReaderPane`、`ReaderFactory`、`NoReader`），没有新建 `ReaderView.swift`：新文件要改 Xcode 工程文件，收益不大。安卓新建了 `ReaderView.kt`。
+5. **插件对阅读页只留弱引用**（iOS `NSMapTable` strongToWeak；安卓在 `dispose` 里移除），页面关了 Flutter 释放视图，原生跟着没了，不再需要 `readerClosed`。
+6. **主题只给颜色，不给深浅**：应用的三套主题全是深色（`themeDataFor` 一律 `ColorScheme.dark`），页面固定用深色的代码高亮和图表，颜色取 `bg、text、muted、line、float.first（raise）、accent（link）、warn`。浏览器规格 §15 第 5 条作废。主题在打开时给一次；阅读页开着时换主题，要关了再开才变。
+7. **大纲能不能用**：Dart 用 `hasOutline` 粗数 ATX 和 setext 标题（跳过围栏代码），够两个就有「大纲」；页面自己列出真正的标题。和页面的算法差在 HTML 写的标题、引用块里的标题这类边角，最多是按钮多出来、点开只有一项。
+8. **面板开关是切换**：`rapp.panel('outline')` 已经开着就关；顶栏按钮不显示开没开。
+9. **页面里的「这里打不开这个链接」仍由页面自己提示**（出目录的链接，页面判断，不经过应用）；应用说的话改用 Flutter 的 SnackBar。
+10. **网页视图背景透明**，加载前透出 Flutter 的底色，没有白闪。
+11. **打不开就退回**：非 iOS/安卓、文件读不了 → 直接 Flutter 查看页；原生造不出视图或网页进程连挂两次 → `readerFailed`，当前页换成查看页。
+12. **副本页（HTML）不动**，仍是原生整屏外壳和原生的「完成/分享」。它的栏和 DocBar 不一样，留到第 2 段（一叠页）一起改。
+13. **开发入口** `gui/lib/dev/reader_demo.dart` 留在仓库里（不进正式包的入口，只有 `flutter run -t` 才用），截图和以后在模拟器上看阅读页都靠它。
+
+## 10. 截图
+
+| | iOS 模拟器（iPhone 18 Pro） | 安卓模拟器 |
+| --- | --- | --- |
+| 改之前，主程序 | ![](2026-12-10-rapp-reader-toolbar-shots/before-ios-main.png) | 见下 |
+| 改之前，阅读页 | ![](2026-12-10-rapp-reader-toolbar-shots/before-ios-reader.png) | 见下 |
+| 改之后，阅读页 | ![](2026-12-10-rapp-reader-toolbar-shots/after-ios-reader.png) | 见下 |

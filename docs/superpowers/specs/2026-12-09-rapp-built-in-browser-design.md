@@ -428,6 +428,8 @@ Dart 这边只有一个入口，替掉现在的 `openViewer`、`openHtml`，以�
 
 东家让实现者自己定，没有逐条确认。不同意就改。§13 里和这一段有关的几条在前面。
 
+> 2026-12-10 起：第 5 条（颜色）、第 6 条（消息）和「生成卡片」的 `rapp-do:` 由 `2026-12-10-rapp-reader-toolbar-design.md` 改写：阅读页嵌进 Flutter、顶栏是应用的、颜色跟应用主题、`rapp-do:` 一律不接。
+
 **§13 的几条**
 
 1. **代码和内容分开。** 页面是应用自带的一个源：iOS 是 `rapp-app://reader/index.html`（新的 `AppPages` 从 Flutter 资源里给文件），安卓是 `file:///android_asset/flutter_assets/assets/pages/reader/index.html`。文档不由页面去取：Dart 读出文字（读法同查看页），外壳等页面加载完，用脚本交给 `rapp.show`（iOS 用 `callAsyncJavaScript` 的参数，安卓用 `evaluateJavascript` 加一个转义函数 `jsString`）。图片走副本目录的地址（iOS `rapp-copy://page/`，安卓 `file://目录/`），外壳只放图片后缀（png、jpg、jpeg、gif、webp、bmp、svg），目录里的 `.js`、`.html` 在阅读页里取不到。
