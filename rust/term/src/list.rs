@@ -47,4 +47,14 @@ pub struct TermRow {
     /// What terminals said of its question (`--note`, §4.8).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<crate::serve::gate::Note>,
+    /// What it is for, masked once more for leaving the device ([`outward`](crate::pty::mask::outward)); none while not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<String>,
+    /// The Unix second it was opened; 0 when not known.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub started: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }

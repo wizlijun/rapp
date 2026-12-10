@@ -17,6 +17,7 @@ use crate::list::TermRow;
 use crate::proto::{self, Out, MAX_LINE};
 use crate::pty::launch;
 use crate::pty::local::{self, Status};
+use crate::pty::mask;
 use crate::pty::records::{Deleted, Index, Start};
 use crate::pty::reply::When;
 use crate::pty::saved;
@@ -1904,6 +1905,8 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             host_agent: false,
             card: None,
             notes: vec![],
+            first: s.first().map(|f| mask::outward(&plain(f.to_string()))),
+            started: s.started(),
         })
         .collect()
 }
@@ -2222,6 +2225,10 @@ mod tests {
             nested: false,
             #[cfg(unix)]
             filled: None,
+            #[cfg(unix)]
+            first: None,
+            #[cfg(unix)]
+            started: 0,
         }
     }
 
@@ -2237,6 +2244,18 @@ mod tests {
         let (a, b) = (serde_json::to_value(&a).unwrap(), serde_json::to_value(&b).unwrap());
         assert_eq!(a[0]["resume"], true);
         assert!(b[0].get("resume").is_none(), "{b}");
+    }
+
+    /// What it is for leaves the device masked once more, and without control characters; when it was opened goes as it is.
+    #[cfg(unix)]
+    #[test]
+    fn rows_carry_first_masked_and_started() {
+        let told = Status { first: Some("修 API_KEY=abc 的 bug\u{7}".into()), started: 100, ..status_with(None) };
+        let rows = status_rows(&Mutex::new(Unread::default()), &[told, status_with(None)], 1100);
+        assert_eq!((rows[0].first.as_deref(), rows[0].started), (Some("修 API_KEY=‹密钥› 的 bug"), 100));
+        assert_eq!(rows[1].first, None);
+        let j = serde_json::to_value(&rows).unwrap();
+        assert!(j[1].get("first").is_none() && j[1].get("started").is_none(), "{j}");
     }
 
     #[test]
@@ -2380,6 +2399,8 @@ mod tests {
             host_agent: false,
             card: None,
             notes: vec![],
+            first: None,
+            started: 0,
         };
         let hosts = vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new() }];
         let list = TermList { terms: (0..1000).map(row).collect(), hosts };
