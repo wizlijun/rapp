@@ -67,6 +67,7 @@ void main() {
       return const SizedBox.expand(key: Key('web'));
     };
     systemBrowser = (_) async {};
+    browserClock = DateTime.now;
   });
   tearDown(() => tmp.deleteSync(recursive: true));
 
@@ -203,6 +204,43 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byType(CopyPage, skipOffstage: false), findsNothing);
     expect(find.text('open'), findsOneWidget);
+  });
+
+  testWidgets('a web page on top failing first with the copy below: only the web page goes to the system', (t) async {
+    final went = <String>[];
+    systemBrowser = (url) async => went.add(url);
+    await open(t, page());
+    final below = id();
+    ch.bus.add(PageUrl(below, 'https://top.test/'));
+    await t.pumpAndSettle();
+    ch.bus.add(PageFailed(webs.single['id']! as String));
+    ch.bus.add(PageFailed(below));
+    await t.pumpAndSettle();
+    expect(went, ['https://top.test/']);
+    expect(ch.files, isEmpty);
+    expect(made.map((p) => p['id']).toSet(), hasLength(2), reason: 'the copy made again');
+    expect(stack(t).depth, 1);
+    expect(find.byType(CopyPage), findsOneWidget);
+  });
+
+  testWidgets('copies on top of each other failing, top first or mixed: the system opens one file, once', (t) async {
+    for (final topFirst in [true, false]) {
+      ch.files.clear();
+      made.clear();
+      await open(t, page());
+      final below = id();
+      unawaited(openView(t.element(find.byType(CopyPage)), page(), channel: ch));
+      await t.pumpAndSettle();
+      expect(stack(t).depth, 2);
+      final top = id();
+      ch.bus.add(PageFailed(topFirst ? top : below));
+      ch.bus.add(PageFailed(topFirst ? below : top));
+      await t.pumpAndSettle();
+      expect(ch.files, ['$dir/a.html'], reason: 'topFirst: $topFirst');
+      expect(made.map((p) => p['id']).toSet(), hasLength(3), reason: 'topFirst: $topFirst');
+      expect(stack(t).depth, 1);
+      expect(find.byType(CopyPage), findsOneWidget);
+    }
   });
 
   testWidgets('where there is no browser, the system opens it', (t) async {

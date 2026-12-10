@@ -114,13 +114,12 @@ class _WebPageState extends State<WebPage> {
       case WebTell(:final text):
         _tell(text);
       case PageFailed():
-        // The page on top leaves and the system's browser opens where it was; one underneath is made again where it stands
-        // (on Android every page's process ends at once). Once only: a second word comes while it is still going.
+        // The page on top leaves and the system's browser opens where it was; any other is made again where it stands (on
+        // Android every page's process ends at once: [leaveFailed]). Once only: a second word comes while it is still going.
         final route = ModalRoute.of(context);
         if (route == null || !route.isActive) return;
-        if (!route.isCurrent) return makeAgain(context, route, (_) => WebPage(_url, channel: _ch));
-        Navigator.of(context).removeRoute(route);
-        unawaited(systemBrowser(_url));
+        final url = _url;
+        if (leaveFailed(context, route, (_) => WebPage(url, channel: _ch))) unawaited(systemBrowser(url));
       case _:
         break;
     }

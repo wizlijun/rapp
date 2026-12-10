@@ -66,14 +66,14 @@ class _CopyPageState extends State<CopyPage> {
         final f = widget.file;
         unawaited(openLink(context, url, device: f.deviceName, deviceId: f.device, channel: _ch));
       case PageFailed():
-        // The page on top leaves and the system opens the file; one underneath is made again where it stands (on Android
-        // every page's process ends at once). Once only: a second word comes while it is still going.
+        // The page on top leaves and the system opens the file; any other is made again where it stands (on Android every
+        // page's process ends at once: [leaveFailed]). Once only: a second word comes while it is still going.
         final bar = ScaffoldMessenger.maybeOf(context);
         final route = ModalRoute.of(context);
         if (route == null || !route.isActive) return;
-        if (!route.isCurrent) return makeAgain(context, route, (_) => CopyPage(widget.file, channel: _ch));
-        Navigator.of(context).removeRoute(route);
-        unawaited(openBySystem(widget.file.path, channel: _ch).catchError((_) {
+        final file = widget.file;
+        if (!leaveFailed(context, route, (_) => CopyPage(file, channel: _ch))) return;
+        unawaited(openBySystem(file.path, channel: _ch).catchError((_) {
           if (bar != null && bar.mounted) bar.showSnackBar(const SnackBar(content: Text('没有打开')));
         }));
       case _:

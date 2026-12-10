@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/ui/tokens.dart';
+import 'package:rapp/view/browser.dart';
 import 'package:rapp/view/doc_actions.dart';
 import 'package:rapp/view/web_page.dart';
 
@@ -45,6 +46,7 @@ void main() {
       return const SizedBox.expand(key: Key('web'));
     };
     systemBrowser = (url) async => system.add(url);
+    browserClock = DateTime.now;
   });
 
   /// A page with 'home' on it; its context.
@@ -261,6 +263,61 @@ void main() {
     expect(system, ['https://top.test/']);
     expect(find.byType(WebPage), findsOneWidget);
     expect(find.text('below.test'), findsOneWidget);
+  });
+
+  testWidgets('every page failing with the one on top first: that one goes to the system, the rest are made again', (t) async {
+    final c = await home(t);
+    await link(t, c, 'https://one.test/');
+    final one = id();
+    await link(t, t.element(find.byType(WebPage)), 'https://two.test/');
+    final two = id();
+    await link(t, t.element(find.byType(WebPage)), 'https://three.test/');
+    final three = id();
+    ch.bus.add(PageFailed(three));
+    ch.bus.add(PageFailed(two));
+    ch.bus.add(PageFailed(one));
+    await t.pumpAndSettle();
+    expect(system, ['https://three.test/']);
+    expect(made.map((p) => p['id']).toSet(), hasLength(5), reason: 'two made again');
+    expect(find.text('two.test'), findsOneWidget, reason: 'the next one is on top now');
+    await t.tap(find.byKey(DocAction.back.key));
+    await t.pumpAndSettle();
+    expect(find.text('one.test'), findsOneWidget);
+  });
+
+  testWidgets('every page failing in mixed order: one goes to the system, the rest are made again', (t) async {
+    final c = await home(t);
+    await link(t, c, 'https://one.test/');
+    final one = id();
+    await link(t, t.element(find.byType(WebPage)), 'https://two.test/');
+    final two = id();
+    await link(t, t.element(find.byType(WebPage)), 'https://three.test/');
+    final three = id();
+    ch.bus.add(PageFailed(two));
+    ch.bus.add(PageFailed(three));
+    ch.bus.add(PageFailed(one));
+    await t.pumpAndSettle();
+    expect(system, ['https://three.test/']);
+    expect(made.map((p) => p['id']).toSet(), hasLength(5));
+    expect(find.text('two.test'), findsOneWidget);
+  });
+
+  testWidgets('a page on top that fails a while later goes to the system again', (t) async {
+    var now = DateTime(2026, 12, 10, 12);
+    browserClock = () => now;
+    final c = await home(t);
+    await link(t, c, 'https://one.test/');
+    await link(t, t.element(find.byType(WebPage)), 'https://two.test/');
+    ch.bus.add(PageFailed(id()));
+    await t.pumpAndSettle();
+    expect(system, ['https://two.test/']);
+    expect(find.text('one.test'), findsOneWidget);
+    now = now.add(failSpell);
+    ch.bus.add(PageFailed(made.first['id']! as String));
+    await t.pumpAndSettle();
+    expect(system, ['https://two.test/', 'https://one.test/']);
+    expect(find.byType(WebPage), findsNothing);
+    expect(find.text('home'), findsOneWidget);
   });
 
   testWidgets('done closes the whole stack, even when the page on top can go back', (t) async {

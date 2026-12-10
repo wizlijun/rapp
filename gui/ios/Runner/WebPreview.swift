@@ -271,6 +271,11 @@ extension WebPane: WKNavigationDelegate, WKUIDelegate {
     if let words = Self.words(for: error) { tell(words) }
   }
 
+  /// The page itself failed after it had begun to come in (the connection dropped): said the same way.
+  func webView(_ web: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    if let words = Self.words(for: error) { tell(words) }
+  }
+
   /// A new window is never made: what would open in one opens here (in the policy above).
   func webView(
     _ web: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,

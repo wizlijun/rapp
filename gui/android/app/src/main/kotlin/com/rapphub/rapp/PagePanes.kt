@@ -312,7 +312,10 @@ internal class WebPane(
     /** The address the page itself is loading now, to tell its certificate from that of something it uses. */
     @Volatile private var loading: String? = null
 
-    /** No page of the main frame has come in since the last one started: a certificate error now is the page's own. */
+    /**
+     * A load of the page itself has started (a request or redirect of the main frame) and no page has come in since
+     * (onPageStarted, onPageCommitVisible): a certificate error now is the page's own. A part's afterwards is not.
+     */
     @Volatile private var arriving = true
 
     /** Why the page's load failed has been said: once is enough. */
@@ -378,7 +381,7 @@ internal class WebPane(
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-            arriving = true
+            arriving = false
         }
 
         override fun onPageCommitVisible(view: WebView, url: String?) {
