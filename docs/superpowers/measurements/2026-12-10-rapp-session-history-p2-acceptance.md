@@ -267,3 +267,159 @@ $ rapp term park 1796881334T00 --force
 - opencode：`accept-p2/o1/xdg/` 下的数据。**另外问题 2 那次接回用了用户自己的 opencode 目录**：`~/.local/share/opencode/log/opencode.log` 多了几行，`opencode.db-wal` 15:03 有写入（同时还有别的 opencode 进程在跑，分不清是谁写的）。没发话，大概没有新会话。
 - 东家多批了一张卡片：我往已经退回 shell 的 acc-x1 送了问暗号那句，被当成 shell 命令，东家批了，结果 `zsh: command not found`，没有别的影响。
 - 没登录，没装东西，没跑编译和测试。
+
+## 重测（0.15.179）
+
+2026-12-10 23:53–00:00，rApp 0.15.179（本机，带规格 D54–D58 的修复），claude 2.1.341、codex-cli 0.172.0、opencode 2.4.5。调用方终端仍是 zsh-14（`term:pty:f057aa5b7866c396`）。没有编译，没有改代码。
+
+| 项 | 过没过 | 一句话 |
+| --- | --- | --- |
+| A codex 手敲（第 3 条） | 过（2/2） | park 时 `/rename` 生效（`session_index.jsonl` 有 `rapp-<编号>`，接回后状态行是这个名字），`convo=tag`，进程 `codex resume rapp-<编号> …`，两次都答得出暗号 |
+| B env 前缀（opencode） | 过 | 开的进程是 `opencode -s ses_rapp… --standalone`，带着 4 个 XDG；接回 `convo=id`，时间线 resume 行和 `in cmd` 都带 `env XDG_…`，进程环境里有那 4 个变量，屏上是同一个会话；`~/.local/share/opencode` 没多东西 |
+| C 刚收起马上接回 | 过（3/3） | codex（A 第 2 次）、opencode（B）、claude（D）都是 park 回来立刻 resume，0.3–0.4 秒回 `convo=…`，没再报「还开着」 |
+| D 回归第 1 条（claude） | 过 | `--session-id` 带上，park、立刻 `resume --run` 是 `convo=id`，答 `⏺ 紫色犀牛 6728` |
+
+### A. 手敲的 codex（x2）
+
+启动命令（用 send 送进 `rapp term open` 不带命令开的 shell）：
+
+```
+codex -a on-request -s read-only -m gpt-6-luna -c 'projects."…/accept-p2/x2".trust_level="trusted"' -c check_for_update_on_startup=false
+```
+
+两次的 send 都要东家批（8 秒、15 秒）。
+
+**第 1 次**：`acc-x2`（`1796914410T00`），暗号「银色鹦鹉 5274」→ `• 好`。等 18 秒再 `rapp term park`（0.6 秒回，退出码 0），隔 7 秒 `rapp term resume 1796914410T00 --run`：
+
+```
+250068177/term:pty:1796914410T00
+convo=tag
+```
+
+进程 `codex resume rapp-1796914410T00 -a on-request …`。`~/.codex/session_index.jsonl` 同一个 id 追加了一行 `"thread_name":"rapp-1796914410T00"`（14:54:31Z，原来是 codex 自己起的「记住暗号」）。接回后的屏：
+
+```
+› 请记住这个暗号：银色鹦鹉 5274。只回「好」。
+• 好
+…
+  GPT-6-Luna high · …/accept-p2/x2 · rapp-1796914410T00
+```
+
+问暗号答 `• 银色鹦鹉 5274`。时间线：
+
+```
+23:54:02 in text 请记住这个暗号：银色鹦鹉 5274。只回「好」。
+23:54:12 stop done - codex
+23:54:30 in text /rename rapp-1796914410T00
+23:54:31 end parked 250068177/term:pty:f057aa5b7866c396(zsh-14)
+23:54:38 resume 250068177/term:pty:f057aa5b7866c396(zsh-14) convo=tag codex -a on-request -s read-only -m gpt-6-luna -c '…' -c check_for_update_on_startup=false
+23:54:38 prog zsh
+23:54:38 in cmd codex -a on-request … -c check_for_update_on_startup=false
+23:54:39 prog codex
+23:54:48 in text 我刚才说的暗号是什么？只回暗号。
+23:54:54 stop done - codex
+```
+
+**第 2 次**（同时测 C）：新开 `acc-x2b`（`1796914505T00`），暗号「绿色企鹅 8031」。收起前状态行是 codex 自起的长名字，窄到折成两行（`… · 请记住这个暗号：绿色企鹅 8031。只回` / `「好」。`），标签照样生效。park 0.6 秒回，紧接着 resume 0.35 秒回 `convo=tag`。接回后状态行 `· rapp-1796914505T00`，答 `• 绿色企鹅 8031`。时间线：
+
+```
+23:55:43 stop done - codex
+23:55:50 in text /rename rapp-1796914505T00
+23:55:51 end parked 250068177/term:pty:f057aa5b7866c396(zsh-14)
+23:55:51 resume 250068177/term:pty:f057aa5b7866c396(zsh-14) convo=tag codex -a on-request … 
+23:55:52 prog codex
+```
+
+### B. env 前缀（opencode，o2）
+
+```
+rapp term open --name acc-o2 --cwd …/accept-p2/o2 --hold 300 -- env XDG_CONFIG_HOME=…/o2/xdg/config XDG_DATA_HOME=…/o2/xdg/data XDG_STATE_HOME=…/o2/xdg/state XDG_CACHE_HOME=…/o2/xdg/cache opencode --standalone
+→ 1796914580T00（东家批，50 秒）
+```
+
+- 进程：`opencode -s ses_rapp40e51179fd20f7cd6622516b842fc421 --standalone`，`ps -wwE` 看到 4 个 XDG 都在。时间线 `in cmd env XDG_CONFIG_HOME=… opencode --standalone`（带 env，不带编号）。
+- 发了一句暗号「粉色蜻蜓 3392」：免费额度用完，屏上出现订阅弹框（`You've used today's free messages…`、`don't show again / dismiss / subscribe`）。**按规矩没按任何键，直接 `rapp term end`。**
+- 于是改成：结束以后 `rapp term resume --run`（第 6 条，结束的也能接回）→ `convo=id`，进程 `opencode --standalone -s ses_rapp40e5…`，环境里 4 个 XDG 都在；屏上是同一个会话，有那句 `请记住这个暗号：粉色蜻蜓 3392。…` 和额度提示，没有弹框。
+- 再 `rapp term park`（0.09 秒，退出码 0），立刻 `resume --run`（0.33 秒）→ `convo=id`，进程、XDG、屏上都同上。
+- 没验暗号：额度用完，没换付费模型。
+
+时间线：
+
+```
+23:57:10 in cmd env XDG_CONFIG_HOME=…/o2/xdg/config XDG_DATA_HOME=…/o2/xdg/data XDG_STATE_HOME=…/o2/xdg/state XDG_CACHE_HOME=…/o2/xdg/cache opencode --standalone
+23:57:11 prog opencode
+23:57:28 in text 请记住这个暗号：粉色蜻蜓 3392。只回「好」。
+23:57:30 stop idle - opencode
+23:57:40 end ended 250068177/term:pty:f057aa5b7866c396(zsh-14)
+23:57:49 resume 250068177/term:pty:f057aa5b7866c396(zsh-14) convo=id env XDG_CONFIG_HOME=… XDG_DATA_HOME=… XDG_STATE_HOME=… XDG_CACHE_HOME=… opencode --standalone
+23:57:49 in cmd env XDG_CONFIG_HOME=… opencode --standalone
+23:57:50 prog opencode
+23:58:02 end parked 250068177/term:pty:f057aa5b7866c396(zsh-14)
+23:58:03 resume 250068177/term:pty:f057aa5b7866c396(zsh-14) convo=id env XDG_CONFIG_HOME=… opencode --standalone
+23:58:03 prog opencode
+```
+
+`~/.local/share/opencode`：开始前（23:53）和结束后（23:58）对比，`opencode.db`、`log/opencode.log` 修改时间没变（23:09、22:59）；`opencode.db-wal` 从 23:49:37 变成 23:54:38，早于这次开 opencode（23:56:20），是一直在跑的 `opencode serve --service`（pid 65773，不是这次开的）写的。`find -newermt 23:56` 没有文件；`opencode.log` 里没有 `accept-p2/o2`。
+
+### C. 刚收起马上接回
+
+| 程序 | park 用时 | park 回到 resume 回 | 结果 |
+| --- | --- | --- | --- |
+| codex（A 第 2 次） | 0.62 秒 | 0.35 秒 | `convo=tag`，退出码 0 |
+| opencode（B） | 0.09 秒 | 0.33 秒 | `convo=id`，退出码 0 |
+| claude（D） | 0.08 秒 | 0.38 秒 | `convo=id`，退出码 0 |
+
+都没有「这个终端还开着」。
+
+### D. 回归第 1 条（claude，c3）
+
+```
+rapp term open --name acc-c3 --cwd …/accept-p2/c3 --hold 300 -- claude --model haiku --permission-mode manual
+→ 1796914709T00（东家批，26 秒）
+```
+
+进程 `claude --session-id 03ce5070-f60a-49c5-a345-5057d9633e1d --model haiku --permission-mode manual`。目录信任框不是我答的：时间线 `23:58:56 stop blocked permission`、`23:59:01 in keys -`（应是东家在手机上答的）。暗号「紫色犀牛 6728」→ `⏺ 好`；park、立刻 `resume --run`：
+
+```
+250068177/term:pty:1796914709T00
+convo=id
+```
+
+进程 `claude --model haiku --permission-mode manual --resume 03ce5070-…`，屏上有原来那两行，问暗号答 `⏺ 紫色犀牛 6728`。时间线：
+
+```
+23:59:25 in text 请记住这个暗号：紫色犀牛 6728。只回一个字「好」。
+23:59:30 stop done - claude-code
+23:59:32 end parked 250068177/term:pty:f057aa5b7866c396(zsh-14)
+23:59:32 resume 250068177/term:pty:f057aa5b7866c396(zsh-14) convo=id claude --model haiku --permission-mode manual
+23:59:33 prog claude
+23:59:45 in text 我刚才说的暗号是什么？只回暗号。
+23:59:47 stop done - claude-code
+```
+
+最后 `rapp term hist`：
+
+```
+1796914709T00	acc-c3	ended	done	2026-12-10 23:59:47	请记住这个暗号：紫色犀牛 6728。只回一个字「好」。
+1796914580T00	acc-o2	ended	idle	2026-12-10 23:58:20	请记住这个暗号：粉色蜻蜓 3392。只回「好」。
+1796914505T00	acc-x2b	ended	done	2026-12-10 23:56:20	请记住这个暗号：绿色企鹅 8031。只回「好」。
+1796914410T00	acc-x2	ended	done	2026-12-10 23:55:05	请记住这个暗号：银色鹦鹉 5274。只回「好」。
+```
+
+`rapp term restore --list`：`没有可以恢复的终端`。
+
+### 新发现的问题
+
+没有新的问题。上一轮的问题 1–4、6 这次都没再出现。顺带记两点：
+
+- codex 的 `/rename` 生效以后，codex 没有再出一行 stop，时间线里看不到改名后的那屏（`in text /rename …` 下一行就是 `end parked`）。生效要看 `session_index.jsonl` 或接回后的状态行。
+- B 没能先 park：第一句话就弹了订阅框，按规矩直接 end 了。「收起 → 接回」是在「结束 → 接回」以后接着测的，接回的屏上已经没有弹框。
+
+### 留下的东西（重测）
+
+- 本节。
+- rApp 终端 `acc-x2`、`acc-x2b`、`acc-o2`、`acc-c3` 都结束了，`rapp term ls` 里没有剩下的，`rapp term hist` 里有记录。
+- claude：`~/.claude/projects/-private-tmp-claude-501-s-899599603736-scratchpad-accept-p2-c3/` 下 `03ce5070-….jsonl` 和 `memory/`；`~/.claude.json` 多了 `…/accept-p2/c3` 的信任记录（不是我答的）。
+- codex：`~/.codex/sessions/2026/12/10/` 下 `rollout-…-01a26072-….jsonl`、`rollout-…-01a26073-….jsonl`；`session_index.jsonl` 追加 4 行（每个会话一行自起名、一行 `rapp-<编号>`）。没改 `config.toml`。
+- opencode：`accept-p2/o2/xdg/` 下 15 MB 数据（会话 `ses_rapp40e5…`）。用户自己的 opencode 目录没动。
+- 没登录，没装东西，没跑编译和测试，没提交。
