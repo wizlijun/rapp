@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """rapprelay-admin: the demo admin tool for a multi-user rapp relay.
 
-Opens users by email, resets them, and nothing else: setup, add, reset, hash, gmail login/logout.
+Opens users by email, resets them, and nothing else: setup, add, reset, hash, gmail login/logout,
+and queue (the site's trial requests, read with an Admin Key typed in each time).
 Spec: docs/superpowers/specs/2026-12-03-rapp-relay-multi-user-design.md (§7, §10, §12).
 
 Standard library only. Keeps nothing but the relay address and the Gmail credentials
@@ -33,6 +34,8 @@ from email.message import EmailMessage
 API = 2
 DEFAULT_CONTAINER = "rapp-relay"
 DEFAULT_ACTIVATE_URL = "https://rapphub.com/activate"
+# The site's list of trial requests (website/trial-api.mjs); tests point it at a fake.
+TRIAL_URL = os.environ.get("RAPPRELAY_ADMIN_TRIAL_URL") or "https://rapphub.com/api/trial/file"
 SCOPES = ["https://www.googleapis.com/auth/gmail.send", "https://mail.google.com/"]
 # Tests point these at a fake.
 GOOGLE = {
@@ -53,6 +56,7 @@ USAGE = """用法：
   rapprelay-admin hash <邮箱> [--ssh <地址>] [--container <名字>]
                                        打出这个邮箱在 relay 上的用户 id（升级时填 RAPP_RELAY_ADMIN）
   rapprelay-admin gmail login|logout   重新授权 Gmail / 作废并删除 Gmail 凭证
+  rapprelay-admin queue                取回网站上的试用申请（要输入 Admin Key），逐个问要不要开通
 """
 
 
@@ -528,6 +532,11 @@ def test_mail():
 # ---------------------------------------------------------------- prompts
 
 
+def ask_secret(prompt):
+    """A secret typed by the admin, not echoed (the Admin Key: never stored, never in code)."""
+    return getpass.getpass(prompt)
+
+
 def ask(prompt):
     return input(prompt)
 
@@ -697,6 +706,89 @@ def cmd_reset(email, confirm=None):
         return confirm_reset(s, email, uid, st, confirmed=confirm is not None)
 
 
+# ---------------------------------------------------------------- trial requests (spec 2026-12-11)
+
+
+def fetch_trial(key):
+    """The site's list of trial requests as text; the key goes in the Authorization header only."""
+    req = urllib.request.Request(TRIAL_URL, headers={"Authorization": "Bearer " + key})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            raise Fail("Admin Key 不对，取不回申请清单。")
+        raise Fail("取申请清单失败：HTTP %d" % e.code)
+    except (urllib.error.URLError, OSError) as e:
+        raise Fail("连不上 %s：%s" % (urllib.parse.urlsplit(TRIAL_URL).netloc, e))
+
+
+def parse_trial(text):
+    """([(time, email)] in the order first asked, each email once; how many lines were skipped).
+    The list comes from the internet: every email is checked again before it is used."""
+    seen, rows, bad = set(), [], 0
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split(" ")
+        if len(parts) != 2:
+            bad += 1
+            continue
+        when, raw = parts
+        if not TRIAL_TIME_RE.fullmatch(when):
+            bad += 1
+            continue
+        try:
+            e = check_email(raw)
+        except Fail:
+            bad += 1
+            continue
+        if e not in seen:
+            seen.add(e)
+            rows.append((when, e))
+    return rows, bad
+
+
+TRIAL_TIME_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,3})?Z")
+
+STATE_WORDS = {"none": "未开通", "pending": "已发激活信，未激活", "active": "已开通"}
+
+
+def cmd_queue():
+    key = ask_secret("请输入试用清单的 Admin Key（不显示）：").strip()
+    if not key:
+        raise Fail("没有输入 Admin Key。")
+    rows, bad = parse_trial(fetch_trial(key))
+    print("申请清单：%d 个邮箱。%s" % (len(rows), "另有 %d 行格式不对，已跳过。" % bad if bad else ""))
+    if not rows:
+        return 0
+    cfg = need_config()
+    with Relay(cfg["relay"]) as relay:
+        s = Session(cfg, relay)
+        listed = []
+        for when, e in rows:
+            uid, st = s.tenant(e)
+            listed.append((when, e, uid, st["state"]))
+        for i, (when, e, _, state) in enumerate(listed, 1):
+            print("%3d  %s  %s  %s" % (i, when[:16].replace("T", " "), e, STATE_WORDS.get(state, state)))
+        todo = [r for r in listed if r[3] == "none"]
+        if not todo:
+            print("\n都处理过了。")
+            return 0
+        print("\n未开通 %d 个，按申请顺序问你：y 开通并发激活信，直接回车跳过，q 结束。" % len(todo))
+        opened = 0
+        for when, e, uid, _ in todo:
+            a = ask("开通 %s（%s 申请）？[y/回车/q] " % (e, when[:16].replace("T", " "))).strip().lower()
+            if a == "q":
+                break
+            if a != "y":
+                continue
+            new_user(s, e, uid)
+            opened += 1
+        print("这次开通了 %d 个。跳过的下次运行还会列出来。" % opened)
+    return 0
+
+
 def cmd_hash(email, ssh=None, container=None):
     email = check_email(email)
     if ssh:
@@ -815,6 +907,8 @@ def main(argv=None):
             return cmd_hash(rest[0], opts["--ssh"], opts["--container"])
         if cmd == "gmail" and len(rest) == 1:
             return cmd_gmail(rest[0])
+        if cmd == "queue" and not rest:
+            return cmd_queue()
         print(USAGE, file=sys.stderr)
         return 2
     except Fail as e:

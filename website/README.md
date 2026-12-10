@@ -38,6 +38,10 @@ npx cf deploy --prebuilt
 
 `https://rapphub.com/dl/<name>` redirects the app's model downloads to a source that is fast for the visitor (`resources.mjs`; spec `docs/superpowers/specs/2026-12-08-rapp-resource-links-design.md`). To change a source, edit the table, run `node --test website/` and deploy; no app release is needed. Every source must have the SHA-256 in the table. Keep old names: installed apps still ask for them. Models are never stored on the site.
 
+## Public relay trial (/api/trial)
+
+The homepage's trial block posts an email to `POST /api/trial`; the Worker appends `<ISO time> <email>` to an append-only list in its own Durable Object (`TrialLog`, SQLite, declared under `exports`; no account resource to create). `GET /api/trial/file` returns the list to whoever sends `Authorization: Bearer <TRIAL_ADMIN_KEY>`; `rapprelay-admin queue` asks the admin for that key each run. Set or change the key with `npx cf workers secrets update TRIAL_ADMIN_KEY --worker rapphub-site --text <key>` (at least 32 characters; never in code). Spec: `docs/superpowers/specs/2026-12-11-rapp-public-trial-queue-design.md`. Local preview with a working form: `node website/dev-server.mjs`.
+
 ## Activation page
 
 `activate.html` / `activate.js` turn an emailed activation link into a user's relay key; `worker.mjs` + `activate-api.mjs` answer `POST /api/activate` by sealing the key's hash to the relay's TCP activation entry with `connect()` (spec `docs/superpowers/specs/2026-12-03-rapp-relay-multi-user-design.md` §11). All of it is tested locally (`node --test website/`), including against a real relay.

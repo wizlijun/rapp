@@ -15,6 +15,7 @@ const files = [
   'activate.html',
   'activate.js',
   'privacy.html',
+  'trial.js',
 ];
 for (const file of files) {
   await copyFile(new URL(file, import.meta.url), new URL(file, destination));
@@ -22,7 +23,10 @@ for (const file of files) {
 const fingerprint = content => createHash('sha256').update(content).digest('hex').slice(0, 12);
 const moduleVersion = fingerprint(await readFile(new URL('releases.mjs', destination)));
 const appPath = new URL('app.js', destination);
-const app = (await readFile(appPath, 'utf8')).replace("'./releases.mjs'", `'./releases.mjs?v=${moduleVersion}'`);
+const trialVersion = fingerprint(await readFile(new URL('trial.js', destination)));
+const app = (await readFile(appPath, 'utf8'))
+  .replace("'./releases.mjs'", `'./releases.mjs?v=${moduleVersion}'`)
+  .replace("'./trial.js'", `'./trial.js?v=${trialVersion}'`);
 await writeFile(appPath, app);
 const cssVersion = fingerprint(await readFile(new URL('style.css', destination)));
 const appVersion = fingerprint(app);
@@ -40,7 +44,7 @@ await writeFile(pagePath, page);
 
 // Emit Cloudflare Build Output Specification v1 so `npx cf deploy --prebuilt` deploys
 // the Worker (worker.mjs) alongside static assets without requiring wrangler/workerd.
-const workerModules = ['worker.mjs', 'activate-api.mjs', 'activate-crypto.mjs', 'resources.mjs'];
+const workerModules = ['worker.mjs', 'activate-api.mjs', 'activate-crypto.mjs', 'resources.mjs', 'trial-api.mjs'];
 const outputRoot = new URL('./.cloudflare/output/', import.meta.url);
 const outputV1 = new URL('./v1/', outputRoot);
 const defaultWorker = new URL('./workers/default/', outputV1);
@@ -76,6 +80,13 @@ const workerConfig = {
       namespace: '2026120301',
       simple: { limit: 10, period: 60 },
     },
+    // The public relay trial list (trial-api.mjs): this Worker's own Durable Object.
+    TRIAL_LOG: { type: 'durable-object', worker: 'rapphub-site', exportName: 'TrialLog' },
+    // Who may read that list: set with `npx cf workers secrets update TRIAL_ADMIN_KEY`, never in code.
+    TRIAL_ADMIN_KEY: { type: 'secret' },
+  },
+  exports: {
+    TrialLog: { type: 'durable-object', storage: 'sqlite' },
   },
   domains: ['rapphub.com', 'www.rapphub.com'],
   manifest: {
