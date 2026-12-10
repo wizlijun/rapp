@@ -17,7 +17,7 @@ API 的限制：会话里图片多了以后（大约 20 张以上），只要有
 
 ## 写给用户看的文字
 
-changelog、发版说明（`RAPP_RELEASE_NOTES`，会进 GitHub Release、`latest.json` 和 app 里的更新提示）、README、网站文案，都按这一条写。
+changelog、发版说明（`RAPP_RELEASE_NOTES`，会进 GitHub Release、`latest.json` 和 app 里的更新提示）、README、网站文案，都按这一条写。rApp 在界面上给人看的字（卡片、通知、组件给的原因）也按这一条，再加：不用行话，像一个人对另一个人说话；事实照抄；不客套；一句一件事。
 
 把自己当成资深产品经理：站在用户这边，先讲用户得到什么。
 
