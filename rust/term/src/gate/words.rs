@@ -7,7 +7,7 @@ use super::split::{lex, prog_name};
 use std::path::Path;
 
 /// Most characters a headline may have.
-const MAX: usize = 40;
+const MAX: usize = 48;
 
 /// Who asks: the Host Agent terminal, or a terminal by name.
 pub struct Who<'a> {
@@ -196,7 +196,7 @@ fn len(s: &str) -> usize {
     s.chars().count()
 }
 
-/// One plain sentence for `line`: who, in which project, what, and why it cannot be undone. At most 40 characters:
+/// One plain sentence for `line`: who, in which project, what, and why it cannot be undone. At most 48 characters:
 /// objects go first, then the project; the half sentence about danger stays.
 pub fn headline(who: &Who, project: Option<&str>, line: &str, verdict: &Verdict) -> String {
     let who = if who.host { "Host" } else { who.name };
@@ -276,8 +276,7 @@ mod tests {
             ("cd sub && rm -rf build", k(&["cd", "rm"]), "Host 要在 rapp 里删 build，删了找不回来"),
             ("rm a b c d e", k(&["rm"]), "Host 要在 rapp 里删 a、b 等 5 个，删了找不回来"),
             ("rm -rf /", Verdict::Never(Never::Delete), "Host 要在 rapp 里删 /，删了找不回来"),
-            // The brief's expected text is 46 characters; objects are cut first to stay within 40.
-            ("curl -X POST https://api.example.com/x", k(&["curl"]), "Host 要在 rapp 里发请求，请求发出去就收不回来"),
+            ("curl -X POST https://api.example.com/x", k(&["curl"]), "Host 要在 rapp 里往 api.example.com 发请求，请求发出去就收不回来"),
             ("curl https://api.example.com/x", k(&["curl"]), "Host 要在 rapp 里访问 api.example.com"),
             ("claude", k(&["claude"]), "Host 要在 rapp 里开一个 Claude Code"),
             ("echo $(date)", literal("echo $(date)"), "Host 要在 rapp 里运行一条认不出的命令，先看命令再答"),
