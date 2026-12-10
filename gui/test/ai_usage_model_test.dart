@@ -153,6 +153,7 @@ void main() {
         },
       ];
       expect(aiQuotaLine(snap(m))!.text, '额度 agy 剩 20%（Pro）');
+      expect([aiQuotaModel('gemini'), aiQuotaModel('3p'), aiQuotaModel('gemini-3-pro')], ['Gemini', '第三方', 'Pro']);
     });
 
     test('today, backfilling and offline', () {

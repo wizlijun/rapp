@@ -148,6 +148,16 @@ pub struct Status {
     #[cfg(unix)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filled: Option<String>,
+    /// What the terminal is for ([`first`](super::saved::Snapshot::first)); none while that is not known, or by a run without
+    /// the field. Read it with [`Status::first`].
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<String>,
+    /// The Unix second it was opened; of a restored one, the first time. 0 from a run without the field. Read it with
+    /// [`Status::started`].
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub started: u64,
 }
 
 impl Status {
@@ -203,6 +213,26 @@ impl Status {
         }
         #[cfg(not(unix))]
         None
+    }
+
+    /// What the terminal is for; none while that is not known, or where no timeline is kept.
+    pub fn first(&self) -> Option<&str> {
+        #[cfg(unix)]
+        {
+            self.first.as_deref()
+        }
+        #[cfg(not(unix))]
+        None
+    }
+
+    /// The Unix second it was opened; 0 when an old run does not say, or where no timeline is kept.
+    pub fn started(&self) -> u64 {
+        #[cfg(unix)]
+        {
+            self.started
+        }
+        #[cfg(not(unix))]
+        0
     }
 
     /// The card the window shows now; none where no window shows one.
@@ -540,6 +570,18 @@ mod tests {
         assert_eq!(serde_json::to_value(&new).unwrap()["resume"], true);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn status_says_first_and_started() {
+        let base = |more: &str| format!(r#"{{"v":2,"name":"a","command":"sh","cols":80,"rows":24,"activity":1,"viewers":0,"pid":7{more}}}"#);
+        let new: Status = serde_json::from_str(&base(r#","first":"修崩溃","started":100"#)).unwrap();
+        assert_eq!((new.first(), new.started()), (Some("修崩溃"), 100));
+        let old: Status = serde_json::from_str(&base("")).unwrap();
+        assert_eq!((old.first(), old.started()), (None, 0));
+        let j = serde_json::to_value(&old).unwrap();
+        assert!(j.get("first").is_none() && j.get("started").is_none(), "{j}");
+    }
+
     #[test]
     fn a_ps_this_build_cannot_read_is_no_ps_not_no_status() {
         let base = |ps: &str| format!(r#"{{"v":2,"name":"a","command":"sh","cols":80,"rows":24,"activity":1,"viewers":0,"pid":7,"ps":{ps}}}"#);
@@ -733,6 +775,8 @@ mod tests {
                     shown: None,
                     nested: false,
                     filled: None,
+                    first: None,
+                    started: 0,
                 };
                 w.write_all(format!("{}\n", serde_json::to_string(&st).unwrap()).as_bytes()).await.unwrap();
             }

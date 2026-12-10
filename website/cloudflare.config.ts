@@ -1,4 +1,4 @@
-import { bindings, defineConfig } from "cf/config";
+import { bindings, defineConfig, exports } from "cf/config";
 
 export default defineConfig({
 	accountId: "9aec351745dbb8adf336b98a0f473761",
@@ -18,6 +18,13 @@ export default defineConfig({
 				namespace: "2026120301",
 				simple: { limit: 10, period: 60 },
 			}),
+			// The public relay trial list (trial-api.mjs): this Worker's own Durable Object.
+			TRIAL_LOG: bindings.durableObject({ worker: "rapphub-site", exportName: "TrialLog" }),
+			// Who may read that list; the value is set with `npx cf workers secrets update`, never here.
+			TRIAL_ADMIN_KEY: bindings.secret(),
+		},
+		exports: {
+			TrialLog: exports.durableObject({ storage: "sqlite" }),
 		},
 		domains: [
 			"rapphub.com",

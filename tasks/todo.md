@@ -72,16 +72,16 @@
 
 ### 内置浏览器 · 一个浏览器（feat/web-browser，2026-12-10）
 iPhone、iPad、安卓手机、安卓平板各过一遍：
-1. 终端里点 https://example.com：应用里开，顶栏写 example.com，有「前进」「在浏览器打开」「分享」「完成」；网页里的链接在本页走。
-2. 网页里走几页后「返回」/安卓返回键/iOS 边缘右滑：先在网页里退，退到头才回终端。
-3. Markdown 里点网址：网页压在阅读页上；「返回」回阅读页、位置还在；「完成」直接回终端。
-4. 阅读页里点同目录的 .md、图片、.html：各放一页（图片带「原图」，HTML 顶栏是文件名）。
+1. 终端里点 https://example.com：应用里开，顶栏写 example.com，有「前进」「在浏览器打开」「分享」「完成」；网页里的链接在本页走。 — iPhone 通过（2026-12-11）
+2. 网页里走几页后「返回」/安卓返回键/iOS 边缘右滑：先在网页里退，退到头才回终端。 — iPhone 通过（2026-12-11）
+3. Markdown 里点网址：网页压在阅读页上；「返回」回阅读页、位置还在；「完成」直接回终端。 — iPhone 通过（2026-12-11）
+4. 阅读页里点同目录的 .md、图片、.html：各放一页（图片带「原图」，HTML 顶栏是文件名）。 — iPhone：.md 和 .html 通过（2026-12-11），图片没试
 5. 取来的 HTML 里点网址：放一张网页；它的脚本自己跳网址不放。
 6. 登录 GitHub，关浏览器、杀应用再开：还登录着（安卓设置里写了「不留登录」的设备除外）。
 7. 「清除网页数据」→「清除」：再开已退出。手机在设置，平板在全局设置。
 8. 别的设备的终端里点 http://localhost:3000：不开，提示「这个地址在〈设备名〉上，这里打不开」。
 9. 连开 21 页：不卡不崩；返回到底是第 2 页。
-10. 下载 zip：提示「这里不能下载…」；https://expired.badssl.com：不开，提示证书有问题。
+10. 下载 zip：提示「这里不能下载…」；https://expired.badssl.com：不开，提示证书有问题。 — iPhone：证书一半通过（2026-12-11），下载没试
 11. 网页要相机、话筒、定位：都被拒，没有系统弹框。
 12. iPad 接键盘：网页输入框能打字，字不进终端。
 13. 安卓平板：网页滚动不卡不花屏，输入框能弹软键盘，转屏大小对。
@@ -94,6 +94,7 @@ iPhone、iPad、安卓手机、安卓平板各过一遍：
 - [ ] 2. Codex/agy 半小时没用：卡片上它那一段变灰，其他段颜色照旧；详情里那一行写「最后刷新 HH:MM（N 分钟前）」
 - [ ] 3. 另一台设备上开着 AI 用量，拔网线或让它睡眠 30 分钟以上：卡片整块变淡，详情顶上写「最后刷新 HH:MM（N 分钟前），之后没有新数据」；网络回来后 3 分钟内恢复
 - [ ] 4. 详情顶上平时有一行「最后刷新 HH:MM」，一分钟内会跟着走
+- [ ] 5. agy（fix/agy-quota-rows）：详情里 agy 只有「Gemini」「第三方」两行，每行写「5 小时 … · 本周 …」，没用过的写「没用过」，没有「Context window」；过期时「最后刷新」只写在「agy · 套餐」那一行；卡片上 agy 剩的是真正额度里最紧的那项，不是上下文占用
 
 ### 会话历史第 2 段：收起和接回（feat/session-park）
 
@@ -110,11 +111,29 @@ iPhone、iPad、安卓手机、安卓平板各过一遍：
 - [ ] 6b. 界面上恢复做到一半停下（比如第 2 个窗口超时）而第 1 个接的是最近一次对话：提示行是停下的原因，后面接着「；接的是这个目录最近一次对话，可能不是原来那次」。恢复刚报超时就在调用方终端里 `resume` 同一个：回 `busy`，不多出一个窗口
 - [ ] 7. 界面上恢复一个只能接最近一次的：提示行有那句提醒
 - [ ] 8. 别的设备上 `rapp term park`、`resume` 这台的终端；旧版本那台回 `old device`（「版本旧，不支持这条 rapp term 命令，什么都没做」，退出码 3；它在 `term_cmd` 里回的是 `unknown op`，这边转成 `old device`）
-- [ ] **R7** agy 按名字接：收起时 `/rename rapp-<编号>`，接回前用 `agy conversations list --limit 0` 查成 ID，再 `agy --conversation=<ID>`；agy 找不到时不报错、开空对话，必须先查
+- [x] **R7** agy 按名字接：收起时 `/rename rapp-<编号>`，接回前用 `agy conversations list --limit 0` 查成 ID，再 `agy --conversation=<ID>`；agy 找不到时不报错、开空对话，必须先查（feat/agy-resume，规格 D82–D85：收起时就查成 UUID 存下；开发版 rapp-term 配真 agy 1.5.28 收起过一次，存下的是原来那次的 UUID）
+- [ ] **R7 发版后实测**：`rapp term open -- agy`，问一句暗号，`rapp term park`，`rapp term resume --run`：第 2 行 `convo=id`，命令是 `agy --conversation <UUID>`，答得出暗号；agy 里自己 `/rename` 过的，接回是 `convo=latest` 和那句提醒
 - [ ] **性能重测** 机器闲时（没有别的会话在编译、跑测试）跑 `cargo test --release -p rapp-term --test perf -- --ignored --nocapture --test-threads 1 f3_f5_states` 和 `f1_output`：2026-12-10 合并前吞吐几轮都作废（关对关差 2.4%–33%），没测到超线也没干净地过；超线就回来查第 2 段（规格 §8.2）
 - [ ] **R12** 执行权限的放行卡片常作废（「终端变了，什么都没有送」）：带 `zsh -c` 的 `open` 3 次全作废、只按键的 5 次全作废，作废那一刻时间线里有一行 `in keys -`，见探查文件「顺带看到的」
 - [ ] **验收后修了（fix/session-park-accept，规格 D54–D58），发版后重测**：第 3 条 codex 手敲、park、`resume --run` 是 `convo=tag` 并答得出暗号（屏上出现名字以后才收；3 秒内没出现就是 `convo=latest`）；opencode 用 `rapp term open -- env XDG_…=… opencode …` 开：进程带 `--session ses_rapp…`，接回预填的命令带着 `env XDG_…`，`convo=id`；park 回来立刻 `resume` 不再报「还开着」；`rapp term show` 的 resume 行有 `convo=…` 和预填的命令
 - [ ] **不修（记下）** 没有调用方（`env -u RAPP_TERM`）时，对还开着的终端 `resume` 先回「这个终端还开着，不用接回」（退出码 3），没先回 `no caller`：`resume_cmd` 先查编号活没活，再查调用方（验收第 7 条小问题）
+
+### 会话历史第 3 段：盘点清单（feat/session-inventory）
+
+规格 `docs/superpowers/specs/2026-12-08-rapp-session-history-design.md` §9，计划 `docs/superpowers/plans/2026-12-11-rapp-session-history-p3.md`。
+
+- [ ] 1. Mac：侧面板「会话」点「盘点」，开着 3 个 claude（一个停在问题上、一个做完、一个在干活）：顺序是等你、做完、在干活，第一行是各自的第一句话，第二行末尾「开了 …」
+- [ ] 2. 切到一个项目：只剩这个项目里的；切回全部又都在
+- [ ] 3. 在盘点里点一个空闲终端的「收起」：它从上面消失，「已收起」的数加 1；展开、点「接回」：同一个编号回来，目录对；claude 接的是原对话，接不准的提示行有那句提醒
+- [ ] 4. 收起一个正在干活的：先问；取消什么都不发生；确认后收掉
+- [ ] 5. 「看记录」：开着的、收起的、结束了的各看一次；一份很长的能「接着看」
+- [ ] 6. iPad 上的侧面板同 1–5
+- [ ] 7. 另一台设备（Linux 或另一台 Mac，经 relay）的终端：收起、接回、看记录都行；旧版本的设备：没有折叠、没有按钮，行照样按档位列
+- [ ] 8. Windows 设备：没有收起、接回按钮，没有折叠
+- [ ] 9. 发一句带 `API_KEY=abc123` 的话当第一句：盘点里是 `API_KEY=‹密钥›`；本机 `rapp term show` 的起因照旧
+- [ ] 10. 新装、没项目、没历史：「会话」里只多一个「盘点」芯片，点进去和「会话」一样空
+- [ ] 11. Windows 机器同步这一段时跑一次 `scripts/check-windows.ps1`：`rust/term/src/pty/local.rs` 的 `Status::first`、`Status::started` 新加了 2 处 `cfg(not(unix))` 的分支（本机只用假 C 编译器过了 Windows 目标的 clippy）
+- [ ] 12. 收起时那个终端没回话（比如 holder 卡住）：不弹确认框，提示「终端没有回应，稍后再试」；展开「已收起」时一台设备没问到，点那行灰字能重问
 
 ### Host 能力分层第 1 段：`rapp host`、组件巡检、跨 harness 技能（feat/host-cli-p1，2026-12-10）
 
@@ -4065,8 +4084,8 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 
 这一节是 feat/port-lease 的真机检查：点别的设备会话里的 localhost 链接，会临时借那个端口并在本机打开。
 
-- [ ] 1. Mac 终端里起 `python3 -m http.server 53428`；iPhone Duo 上点 `http://localhost:53428/` → 马上出现「正在借 53428…」，连点几下只开一页；内置浏览器里打开，网址不变；Mac 的分享面板出现 53428「临时」。
-- [ ] 2. 带 `?key=` 的链接（如 Jupyter）：手机上能登进去；Mac 和手机的日志里搜不到 key。
+- [x] 1. （iPhone 通过 2026-12-11：Mac 面板「53428 临时 · 只给 iPhone」，第二页也能开；连点没单独试）Mac 终端里起 `python3 -m http.server 53428`；iPhone Duo 上点 `http://localhost:53428/` → 马上出现「正在借 53428…」，连点几下只开一页；内置浏览器里打开，网址不变；Mac 的分享面板出现 53428「临时」。
+- [x] 2. （iPhone 通过 2026-12-11：key=abc123 到了服务，Mac 的 rapp 日志里搜不到）带 `?key=` 的链接（如 Jupyter）：手机上能登进去；Mac 和手机的日志里搜不到 key。
 - [ ] 3. Mac 自己也占着 53428 时，从另一台电脑点：换成 28xxx，提示「已临时分享 53428 → 28xxx」，页面能开。
 - [ ] 4. 第二台设备点同一个链接：两台都能用，第一台的页面不断。
 - [ ] 5. 关掉那个终端：10 分钟内分享消失；不关、不访问：2 小时后消失；面板上点「停」立刻消失。
@@ -4114,3 +4133,39 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 9. iPhone、Android 这类不支持 Host 组件的设备，那一栏的「⋯」里没有 Host 这一项。
 - [ ] 10. 旧版服务的设备，组件设置里有目录：菜单写「唤醒 〈名字〉」，不是「创建 Host…」。
 - [ ] 11. 全景、本机列、手机首页的 Host 卡片都是 `SessionCard` 画的（代码里没有第二个 Host 卡片部件）。
+
+## 卡片说人话
+
+这一节是 feat/card-plain-words 的真机检查（规格「实机检查」1–5）。
+
+- [ ] 1. Host 删 `rust/target`：标题写「删了找不回来」，Host 说的三句显示出来，命令收着。
+- [ ] 2. Host 送一条认不出的命令：标题写「认不出」，「看命令」默认展开。
+- [ ] 3. Host 不带 `--note`：显示「Host 没说为什么」。
+- [ ] 4. 终端窗口：宽窗口看到标题和命令，能按 y；窄窗口只能按 n。
+- [ ] 5. 手机装旧版 app：看到新标题，按钮照常能用。
+
+## Host 目录里两份 skill 要重新复制
+
+- [ ] `integrations/host/rapp-host-dispatch.md` 和 `integrations/host/rapp-host-patrol.md` 改了（加了「写给东家的话」）。Host 目录里的两份是复制品，要重新复制，Host 才会照新写法说话。
+
+## Linux 0.15.180 版本跟随对齐与发布（合并覆盖 0.15.176–0.15.180，2026-12-11）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.180`（`01219e9e` / `f71df31c`，合并覆盖因白天/傍晚 `uploads.github.com` 408 拥塞顺延且已核验零残留的 `v0.15.176`–`v0.15.179` 与 `v0.15.180`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.180](https://github.com/wizlijun/rapp/releases/tag/v0.15.180) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、Windows `.exe`/`.zip`、`latest.json` 共 11 项资产及 `Latest` 标记）。
+- [x] 完整对齐 `0.15.176`–`0.15.180`（`feat/host-profile-p1` Host 档案/头像/出勤/日账/按队汇总与 `rapp host profile`、`feat/session-park` & `fix/session-park-accept` `rapp term park`/`resume` 与对话句柄/改名/env 前缀保留、`feat/answer-in-place` 终端窗口内 `y/n` 提示行与桌面「需要你」直接放行/拒绝、`feat/res-folders` 终端与会话文件夹点击展开、`fix/ghostty-aspect` 终端字号等比铺满、`fix/ai-usage-fresh` AI 用量保留末次数据与 30 分钟置灰、`feat/port-lease` 远端 `localhost` 链接临时借端口并在 `rapp share` / 分享面板标「临时」，及 `feat/web-browser` 移动端统一浏览器栈；在 `scripts/test-linux-launcher.py` 补齐 `term park`/`resume` 与 `host profile` 分发回归）：通过 26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code`（0 警告）、分阶段全覆盖 Rust 测试（`rapp-patrol` 73/73、`rapp-cli` 279/279、`rapp-conn` 167/167、`rapp-ports` 44/44、`rapp-hub --lib` 82/82、`rapp-service` `host::` 70/70 + `ai_usage::` 50/50 + `res::` 117/117 + `share` 40/40、`rapp-term` `park` 10/10 + `hist` 28/28、`rapp-testkit` `res` 114/114 + `forward` 69/69 + `hub_ports` 10/10 + `share_lease` 17/17 + `share_set` 18/18）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及全部受影响 Flutter 测试套件（`0.15.176` `+188`、`0.15.177` `+375`、`0.15.178` `+190`、`0.15.179` `+471` 零失败）。
+- [x] `v0.15.180`（源码 `5df862ca`）双格式包逐字节对比（87 文件含 15 份许可文件 + 5 个终端字体 + 24 个阅读器资产 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd `rapp-term` 驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.180` 全部 11 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-11-linux-015180-parity.md`。
+
+## 公共中转试用申请（feat/trial-queue，2026-12-11）
+
+- [ ] 线上：首页最下面「没有服务器？先用公共中转。」能提交，提示「已收到」；三种语言、三套主题、手机宽度都看一遍
+- [ ] 线上：`rapprelay-admin queue` 输入 Admin Key 能取回清单（这台 Mac 还没跑过 `rapprelay-admin setup`，要先设置公共中转和 Gmail）
+- [ ] 公共中转定下来以后，按 README 配好 `rapprelay-admin`，开通第一个真实申请
+
+## Linux 0.15.181 版本跟随对齐与发布（2026-12-11）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.181`（`5f625a9a` / `d353f84d`，覆盖 `fix/agy-quota-rows` agy 余量按模型合成一行且上下文占用不再当额度、`fix/trust-defaults-root` 默认放开写进判定读的根目录文件，及 `feat/trial-queue` 公共中转试用申请与 `rapprelay-admin queue`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.181](https://github.com/wizlijun/rapp/releases/tag/v0.15.181) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 通过 26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code`（0 警告）、`rapp-service --lib -- ai_usage::`（51/51）、`rapp-testkit --test trust_audit`（3/3）、`tools/rapprelay-admin/test_rapprelay_admin.py`、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 `ai_usage_model_test.dart` + `ai_usage_test.dart`（`+37` 零失败）；`v0.15.181`（源码 `d84aa31f`）双格式包逐字节对比（87 文件含 15 份许可文件 + 5 个终端字体 + 24 个阅读器资产 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd `rapp-term` 驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.181` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-11-linux-015181-parity.md`。
+
+## Linux 0.15.182 版本跟随对齐与发布（2026-12-11）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.182`（`aa0bc518` / `adad3141`，覆盖 `feat/session-inventory` 侧面板「会话 › 盘点」分组列表与跨设备收起/接回/看记录、`feat/card-plain-words` 卡片与终端窗口说人话标题及折叠「看命令」+ `rapp term open --note`、`fix/takeover-quiet` 被接管会话静默，及 `fix/path-wrap` 识别折行长路径）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.182](https://github.com/wizlijun/rapp/releases/tag/v0.15.182) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 通过 26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code`（0 警告）、`rapp-cli`（280/280）、`rapp-hub --lib`（86/86）、`rapp-term --lib -- gate::`（41/41）、`rapp-term --lib -- paths::`（13/13）、`rapp-term --test hist`（29/29）、`rapp-testkit --test hub_terms`（12/12）与 `--test term`（27/27）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及全部 17 个受影响 Flutter 测试套件（`+887` 零失败）；`v0.15.182`（源码 `1e3a15ed`）双格式包逐字节对比（87 文件含 15 份许可文件 + 5 个终端字体 + 24 个阅读器资产 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd `rapp-term` 驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.182` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-11-linux-015182-parity.md`。

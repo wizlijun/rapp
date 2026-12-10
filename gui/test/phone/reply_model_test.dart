@@ -54,6 +54,41 @@ void main() {
     expect(r.note, '目录：/w\n永远要问：追不回的删改\nhost 说：清掉旧的\nboss 的意见：我看可以');
   });
 
+  TermRow plainRow(
+          {String? note, bool host = true, List<String> kinds = const ['rm'], String cmd = 'rm -rf /tmp/x', bool unknown = false}) =>
+      TermRow('d\nt', 'n', 'zsh', null, 1, 0, 100, false, false,
+          ps: TermPs('blocked', app: 'rapp', kind: 'permission', msg: 'Host 要在 n 里删文件', seq: 9, ask: TermAsk('command', cmd, whole: true)),
+          reply: true,
+          card: TermCard('zsh-1', cwd: '/w', kinds: kinds, note: note, host: host, plain: true, unknown: unknown));
+
+  test('a plain card of rapp: headline, command folded, what Host said', () {
+    final r = replyOf(_item(HomeKind.waiting), row: plainRow(note: '磁盘只剩 3G'), deviceReply: true);
+    expect((r.plain, r.quote), ('Host 要在 n 里删文件', null));
+    expect(r.fold!.command, 'rm -rf /tmp/x');
+    expect(r.fold!.open, false);
+    expect(r.fold!.more, ['目录：/w', '种类：rm']);
+    expect(r.note, 'Host 说：「磁盘只剩 3G」');
+    expect(replyOf(_item(HomeKind.waiting), row: plainRow(), deviceReply: true).note, 'Host 没说为什么');
+    expect(replyOf(_item(HomeKind.waiting), row: plainRow(note: 'x', host: false), deviceReply: true).note, 'zsh-1 说：「x」');
+    expect(replyOf(_item(HomeKind.waiting), row: plainRow(kinds: ['lit:foo']), deviceReply: true).fold!.open, true);
+    // Not seen through though its kinds were read (an always-asked line, say): the fold opens too.
+    expect(replyOf(_item(HomeKind.waiting), row: plainRow(unknown: true), deviceReply: true).fold!.open, true);
+    expect(TermCard.parse({'by': 'x', 'plain': true, 'unknown': true})!.unknown, true);
+    expect(TermCard.parse({'by': 'x', 'plain': true})!.unknown, false);
+    expect(replyOf(_item(HomeKind.waiting), row: plainRow(note: 'a\n  b'), deviceReply: true).note, 'Host 说：「a b」');
+    final long = replyOf(_item(HomeKind.waiting), row: plainRow(note: '字' * 130), deviceReply: true);
+    expect(long.note, 'Host 说：「${'字' * 120}…」');
+  });
+
+  test('an old card (no plain) still shows the command unfolded', () {
+    final row = TermRow('d\nt', 'n', 'zsh', null, 1, 0, 100, false, false,
+        ps: const TermPs('blocked', app: 'rapp', kind: 'permission', msg: 'x', seq: 9, ask: TermAsk('command', 'ls', whole: true)),
+        reply: true,
+        card: const TermCard('zsh-1', note: 'hi'));
+    final r = replyOf(_item(HomeKind.waiting), row: row, deviceReply: true);
+    expect((r.quote, r.fold, r.note), ('ls', null, 'zsh-1 说：hi'));
+  });
+
   test('a note on a program\'s own question shows under it', () {
     final row = TermRow('d\nt', 'n', 'zsh', null, 1, 0, 100, false, false,
         ps: const TermPs('blocked', app: 'claude-code', kind: 'permission', msg: 'approve Bash: cargo test', seq: 7),
@@ -112,7 +147,7 @@ void main() {
   test('git push is risky', () {
     final r = _w('claude-code', 'approve Bash: git push origin main', kind: 'permission');
     expect(r.risk?.word, '撤不回');
-    expect(r.risk?.why, '推上去以后收不回来');
+    expect(r.risk?.why, '推上去收不回来');
   });
   test('old device shows go-look only', () {
     expect(_w('claude-code', 'approve Bash: ls', kind: 'permission', dev: false).kind, ReplyKind.none);

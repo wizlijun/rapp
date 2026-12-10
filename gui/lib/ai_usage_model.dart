@@ -485,6 +485,14 @@ String aiModelShort(String model, {bool cap = false}) {
   return cap ? '${w[0].toUpperCase()}${w.substring(1)}' : w;
 }
 
+/// The model a quota counts: 「Gemini」 for agy's `gemini` bucket, 「第三方」 for its `3p` (other makers' models),
+/// 「Pro」 for `gemini-3-pro`.
+String aiQuotaModel(String model) {
+  if (model.toLowerCase() == '3p') return '第三方';
+  final s = aiModelShort(model, cap: true);
+  return s.isEmpty ? model : '${s[0].toUpperCase()}${s.substring(1)}';
+}
+
 /// A window's length: 「5 小时」「本周」「7 天」.
 String aiWindowName(String kind) {
   if (kind == '5h') return '5 小时';
@@ -676,7 +684,7 @@ typedef AiQuotaPart = ({String text, bool stale});
     if (w == null) continue;
     final stale = now != null && aiIsStale(s.quotaReadAt, now);
     parts.add((
-      text: w.model == null ? '$name 剩 ${w.left}%' : '$name 剩 ${w.left}%（${aiModelShort(w.model!, cap: true)}）',
+      text: w.model == null ? '$name 剩 ${w.left}%' : '$name 剩 ${w.left}%（${aiQuotaModel(w.model!)}）',
       stale: stale,
     ));
     if (!stale) level = aiMaxLevel(level, s.worst);
@@ -779,7 +787,7 @@ List<AiQuotaNeed> aiQuotaNeeds(List<AiDeviceUsage> devices, DateTime now) {
       names.add(d.name);
     }
     final name = aiProviderName(s.provider, s.name);
-    final model = w.model == null ? '' : ' ${aiModelShort(w.model!, cap: true)}';
+    final model = w.model == null ? '' : ' ${aiQuotaModel(w.model!)}';
     final head = '$name$model ${aiWindowName(w.kind)}额度用了 ${w.used.round()}%';
     final tail =
         w.level == AiLevel.ok && w.etaMin != null ? '照现在的速度约 ${w.etaMin} 分钟后用完' : aiResetSentence(w, now);

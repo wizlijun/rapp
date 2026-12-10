@@ -12,6 +12,7 @@ import 'package:rapp/ui/scope.dart';
 import 'package:rapp/ui/session_block.dart';
 import 'package:rapp/ui/session_model.dart' show Grouping;
 import 'package:rapp/ui/sessions_tab.dart';
+import 'package:rapp/ui/tab_chip.dart';
 import 'package:rapp/ui/workspace_store.dart';
 
 import '../fakes.dart';
@@ -108,6 +109,25 @@ void main() {
     expect(find.byKey(const Key('elsewhere-m1/com.x')), findsNothing);
     expect(find.byKey(const Key('session-m1/com.x')), findsOneWidget);
     expect(find.text('别处开着'), findsNothing);
+  });
+
+  testWidgets('盘点 is a fourth chip: no grouping is chosen with it, and a grouping leaves it', (tester) async {
+    await boot(tester, const []);
+    await tester.tap(find.byKey(const Key('group-inventory')));
+    await settle(tester);
+    expect(s.inventory, isTrue);
+    for (final g in ['device', 'app', 'project']) {
+      expect(tester.widget<TabChip>(find.byKey(Key('group-$g'))).selected, isFalse, reason: g);
+    }
+    expect(tester.widget<TabChip>(find.byKey(const Key('group-inventory'))).selected, isTrue);
+    expect(find.byKey(const ValueKey('other-fold-list')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('group-device')));
+    await settle(tester);
+    expect(s.inventory, isFalse);
+    expect(tester.widget<TabChip>(find.byKey(const Key('group-device'))).selected, isTrue);
+    expect(tester.widget<TabChip>(find.byKey(const Key('group-inventory'))).selected, isFalse);
+    expect(find.byKey(const ValueKey('other-fold-list')), findsOneWidget);
   });
 
   testWidgets('no service, no 别处开着', (tester) async {

@@ -347,7 +347,8 @@ fn parse_proc(stat: &str, status: &str) -> Option<super::pr::Proc> {
 /// A process's argv, and the `ENV_KEPT` entries of its starting environment.
 pub type LaunchInfo = (Vec<String>, Vec<(String, String)>);
 
-/// The environment variables a snapshot keeps of a foreground program; no other is ever read out.
+/// The environment variables a snapshot keeps of a foreground program; no other is ever kept. (The whole environment is read
+/// only to run the program again for its list of conversations, as it runs: [`program_env`].)
 pub const ENV_KEPT: [&str; 3] = ["VIRTUAL_ENV", "CONDA_PREFIX", "CONDA_DEFAULT_ENV"];
 
 /// The argv of process `pid` and, of its starting environment, only the `ENV_KEPT` entries; none when unreadable.
@@ -378,6 +379,86 @@ pub fn launch_info(pid: i32) -> Option<LaunchInfo> {
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn launch_info(_pid: i32) -> Option<LaunchInfo> {
     None
+}
+
+/// The file process `pid` runs the program `prog` from, to run it again for something else: what it was started as, or for a
+/// script the file its interpreter was given; one given from `cwd` (`./agy`) there. None when that cannot be read, or it is
+/// no file of that name.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub fn program_path(pid: i32, prog: &str, cwd: Option<&std::path::Path>) -> Option<PathBuf> {
+    if pid <= 0 {
+        return None;
+    }
+    let (argv, _) = launch_info(pid)?;
+    let whole = |p: PathBuf| if p.is_absolute() { Some(p) } else { cwd.map(|d| d.join(p)) };
+    exe_path(pid).into_iter().chain(argv.get(1).map(PathBuf::from)).filter_map(whole).find(|p| prog_name(&p.to_string_lossy()) == prog)
+}
+
+/// The file process `pid` runs the program `prog` from: none here, where that is not read.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn program_path(_pid: i32, _prog: &str, _cwd: Option<&std::path::Path>) -> Option<PathBuf> {
+    None
+}
+
+/// The whole starting environment of process `pid`, to run its program again as it runs; kept nowhere. None when unreadable
+/// (macOS: of its own programs, such as an interpreter).
+#[cfg(target_os = "macos")]
+pub fn program_env(pid: i32) -> Option<Vec<(std::ffi::OsString, std::ffi::OsString)>> {
+    if pid <= 0 {
+        return None;
+    }
+    let buf = procargs2(pid)?;
+    let argc = i32::from_ne_bytes(buf.get(..4)?.try_into().ok()?);
+    let rest = buf.get(4..)?;
+    let rest = &rest[rest.iter().position(|&b| b == 0)?..];
+    let rest = &rest[rest.iter().position(|&b| b != 0)?..];
+    let mut strings = rest.split(|&b| b == 0).skip(usize::try_from(argc).ok()?);
+    let env = entries(strings.by_ref().take_while(|s| !s.is_empty()));
+    (!env.is_empty()).then_some(env)
+}
+
+/// The whole starting environment of process `pid`, to run its program again as it runs; kept nowhere. None when unreadable.
+#[cfg(target_os = "linux")]
+pub fn program_env(pid: i32) -> Option<Vec<(std::ffi::OsString, std::ffi::OsString)>> {
+    if pid <= 0 {
+        return None;
+    }
+    let raw = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+    let env = entries(raw.split(|&b| b == 0).filter(|e| !e.is_empty()));
+    (!env.is_empty()).then_some(env)
+}
+
+/// The whole starting environment of process `pid`: none here, where it is not read.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn program_env(_pid: i32) -> Option<Vec<(std::ffi::OsString, std::ffi::OsString)>> {
+    None
+}
+
+/// `KEY=value` entries as names and values.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn entries<'a>(raw: impl Iterator<Item = &'a [u8]>) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    use std::os::unix::ffi::OsStrExt;
+    raw.filter_map(|e| {
+        let eq = e.iter().position(|&b| b == b'=').filter(|&i| i > 0)?;
+        Some((std::ffi::OsStr::from_bytes(&e[..eq]).to_owned(), std::ffi::OsStr::from_bytes(&e[eq + 1..]).to_owned()))
+    })
+    .collect()
+}
+
+/// The path process `pid` was started from (the interpreter of a script).
+#[cfg(target_os = "macos")]
+fn exe_path(pid: i32) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let buf = procargs2(pid)?;
+    let rest = buf.get(4..)?;
+    let path = &rest[..rest.iter().position(|&b| b == 0)?];
+    (!path.is_empty()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(path)))
+}
+
+/// The path process `pid` was started from (the interpreter of a script).
+#[cfg(target_os = "linux")]
+fn exe_path(pid: i32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok()
 }
 
 #[cfg(test)]
@@ -437,6 +518,7 @@ mod tests {
         };
         #[cfg(not(target_os = "linux"))]
         let got = launch_info(child.id() as i32);
+        let all = program_env(child.id() as i32).unwrap_or_default();
         let _ = child.kill();
         let _ = child.wait();
         let (argv, mut env) = got.expect("readable");
@@ -444,6 +526,49 @@ mod tests {
         assert_eq!(argv[1..], args);
         assert_eq!(env, [("CONDA_DEFAULT_ENV".to_string(), "ml".to_string()), ("VIRTUAL_ENV".into(), "/x/venv".into())]);
         assert_eq!(launch_info(0), None);
+        // The whole of it, for running the program again only.
+        assert!(all.iter().any(|(k, v)| k == "RAPP_SECRET_TEST" && v == "hunter2"), "{} entries", all.len());
+        assert_eq!(program_env(0), None);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn program_path_is_the_file_it_runs() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let d = tempfile::tempdir().unwrap();
+        let script = d.path().join("agy");
+        std::fs::write(&script, "#!/bin/sh\nsleep 5\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut child = std::process::Command::new(&script).spawn().unwrap();
+        let pid = child.id() as i32;
+        // The interpreter takes a moment to be the process.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut got = None;
+        while got.is_none() && std::time::Instant::now() < end {
+            got = program_path(pid, "agy", None);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let other = program_path(pid, "codex", None);
+        let _ = child.kill();
+        let _ = child.wait();
+        // Started as `./agy`: found from the directory it was started in.
+        let mut rel = std::process::Command::new("./agy").current_dir(d.path()).spawn().unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut from_dir = None;
+        while from_dir.is_none() && std::time::Instant::now() < end {
+            from_dir = program_path(rel.id() as i32, "agy", Some(d.path()));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let _ = rel.kill();
+        let _ = rel.wait();
+        assert_eq!(from_dir.map(|p| p.canonicalize().unwrap()), Some(script.canonicalize().unwrap()));
+        assert_eq!(got.map(|p| p.canonicalize().unwrap()), Some(script.canonicalize().unwrap()));
+        assert_eq!(other, None);
+        // A program run from its own file: this test binary.
+        let me = std::env::current_exe().unwrap();
+        let name = prog_name(&me.to_string_lossy());
+        assert_eq!(program_path(std::process::id() as i32, &name, None).map(|p| p.canonicalize().unwrap()), Some(me.canonicalize().unwrap()));
+        assert_eq!(program_path(0, "agy", None), None);
     }
 
     #[test]

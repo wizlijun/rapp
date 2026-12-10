@@ -1,7 +1,9 @@
 // Sessions tab of the side panel: grouping switch and the session cards the overview uses. In a project or 自由区 only
-// what is in the scope is listed; the rest (sessions, 别处开着, 常用) folds into one 「其他 N」 at the bottom.
+// what is in the scope is listed; the rest (sessions, 别处开着, 常用) folds into one 「其他 N」 at the bottom. The
+// switch's fourth chip, 盘点, lists them by tier instead ([InventoryList]).
 import 'package:flutter/material.dart';
 
+import 'inventory_list.dart';
 import 'main_state.dart';
 import 'other_fold.dart';
 import 'session_block.dart';
@@ -43,25 +45,31 @@ class SessionsTab extends StatelessWidget {
                       child: TabChip(
                         key: Key('group-${g.name}'),
                         label: groupingLabel(g),
-                        selected: state.grouping == g,
+                        selected: !state.inventory && state.grouping == g,
                         onTap: () => state.setGrouping(g),
                       ),
                     ),
                   ],
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: TabChip(
+                      key: const Key('group-inventory'),
+                      label: '盘点',
+                      selected: state.inventory,
+                      onTap: () => state.setInventory(true),
+                    ),
+                  ),
                 ],
               ),
             ),
             Expanded(
-              child: ListView(
+              child: state.inventory ? InventoryList(state: state) : ListView(
                 padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
                 children: [
                   if (groups.isEmpty && outside.isEmpty)
                     Padding(
                       padding: const EdgeInsets.all(2),
-                      child: Text(
-                        '没有打开的会话。到「设备」里打开一个 app。',
-                        style: TextStyle(color: t.muted),
-                      ),
+                      child: Text(noSessionsWords, style: TextStyle(color: t.muted)),
                     ),
                   ..._groups(groups, 'session'),
                   ..._elsewhere(elsewhere.inside, ''),

@@ -437,8 +437,8 @@ async fn serve_relayed(state: Arc<State>, stream: Pipe, from: String, prio: Prio
             prio.set(state.forward_priority);
             pipe = state.pacer.wrap(pipe);
         }
-        // EndTerm and ForgetTerms are no session: they are left out on purpose.
-        Ok(Op::Open { .. } | Op::OpenTerm { .. } | Op::RestoreTerms { .. }) => _session = Some(state.pacer.session()),
+        // EndTerm, ForgetTerms, ParkTerm and the inventory are no session: they are left out on purpose.
+        Ok(Op::Open { .. } | Op::OpenTerm { .. } | Op::RestoreTerms { .. } | Op::ResumeTerm { .. }) => _session = Some(state.pacer.session()),
         Ok(Op::TermCmd { cmd, .. }) if cmd == "open" => _session = Some(state.pacer.session()),
         _ => {}
     }

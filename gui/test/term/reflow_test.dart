@@ -33,6 +33,17 @@ void main() {
     expect(b.single.lines, ['The median ignores the few huge values, so it is robust.', 'Short line.']);
   });
 
+  test('a path the CLI broke at the edge joins with no blank; a word that fit keeps it', () {
+    const head = '⏺ see /Users/me/';
+    const path = 'proj/out/images/a-very-long-name.png';
+    final cut = 30 - textWidth(head);
+    final b = _rf([head + path.substring(0, cut), '  ${path.substring(cut)} ok'], cols: 30);
+    expect(b.single.text, 'see /Users/me/$path ok');
+    const prose = '⏺ the file is at src/a.rs';
+    final c = _rf([prose + 'x' * (30 - textWidth(prose)), '  and more'], cols: 30);
+    expect(c.single.text, endsWith(' and more'));
+  });
+
   test('protocol wrapped marks glue rows before guessing', () {
     final b = reflow(['⏺ abc', 'def'], wrapped: [true, false], cols: 5);
     expect(b.single.text, 'abcdef');
