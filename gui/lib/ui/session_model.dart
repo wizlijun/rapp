@@ -107,11 +107,13 @@ enum Standby {
 }
 
 /// The open button's word for a row in [lamp]'s state (K10).
-String openVerb(Lamp? lamp, {bool takenOver = false}) => switch (lamp) {
-      null || Lamp.notOpened => '打开',
-      Lamp.disconnected => takenOver ? '拿回来' : '重连',
-      _ => '切到',
-    };
+String openVerb(Lamp? lamp, {bool takenOver = false}) => takenOver
+    ? '拿回来'
+    : switch (lamp) {
+        null || Lamp.notOpened => '打开',
+        Lamp.disconnected => '重连',
+        _ => '切到',
+      };
 
 /// What the 会话 tab (and its 盘点) says when there is nothing to list.
 const noSessionsWords = '没有打开的会话。到「设备」里打开一个 app。';

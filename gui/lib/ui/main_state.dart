@@ -2801,8 +2801,9 @@ class MainState extends ChangeNotifier {
   List<NeedItem> _allNeeds() {
     final seen = <String>{};
     final out = <NeedItem>[
+      // Taken over by another device: nothing to tell; its card still offers 拿回来 when the person goes to it.
       for (final r in _records.values)
-        if (r.phase == Phase.disconnected)
+        if (r.phase == Phase.disconnected && !takenOver(r.reason))
           NeedItem(NeedKind.session, r.key, '${r.appName} @ ${deviceName(r.id)} 已断开：${disconnectWord(r.reason)}', r.seq,
               reconnectWord: reconnectLabel(r.reason), at: _firstSeen('sess\n${r.key}'), password: needsPassword(r.reason)),
       for (final h in hub?.hosts ?? const <HubHost>[])
@@ -3483,6 +3484,8 @@ class MainState extends ChangeNotifier {
     final tn = isTermApp(r.app) ? termName(r.id, r.app) : null;
     if (tn != null) r.appName = tn;
     final inferredPs = r.phase == Phase.live ? rs?.inferredPs : null;
+    // Another device opened it: nothing went wrong here, so the card is plain (not open here), not 已断开.
+    final taken = r.phase == Phase.disconnected && takenOver(r.reason);
     return SessionEntry(
       sid: sid,
       id: r.id,
@@ -3490,10 +3493,14 @@ class MainState extends ChangeNotifier {
       appName: r.app == 'desktop:' ? _desktopName(r.id) : r.appName,
       device: deviceName(r.id),
       path: r.path,
-      lamp: r.phase != Phase.disconnected && _termBlocked(r.id, r.app) ? Lamp.waiting : recordLamp(r, rs, termRow: _termRowLamp(r.id, r.app)),
+      lamp: taken
+          ? Lamp.notOpened
+          : r.phase != Phase.disconnected && _termBlocked(r.id, r.app)
+              ? Lamp.waiting
+              : recordLamp(r, rs, termRow: _termRowLamp(r.id, r.app)),
       bytesPerSecond: r.phase == Phase.live ? rs?.bytesPerSecond : null,
-      reason: r.phase == Phase.disconnected ? disconnectWord(r.reason) : null,
-      takenOver: r.phase == Phase.disconnected && takenOver(r.reason),
+      reason: r.phase != Phase.disconnected ? null : (taken ? takenOverWhere(r.reason!) : disconnectWord(r.reason)),
+      takenOver: taken,
       ps: r.phase == Phase.disconnected ? null : (_termPs(r.id, r.app) ?? inferredPs),
       inferred: inferredPs != null && !isTermApp(r.app),
       fg: termFg(r.id, r.app),
@@ -3609,6 +3616,7 @@ class MainState extends ChangeNotifier {
         final hubReason = h.closeReasons.remove(e.sid);
         if (_quiet.remove(e.sid)) continue;
         if (_batchEnded.remove(e.key)) continue; // 全部结束 already said so (K13)
+        if (takenOver(hubReason)) continue; // another device has it now: not worth a word
         hint = endedHint(e.appName, hubReason);
       }
     } else if (currentKey != null && !newKeys.contains(currentKey)) {
@@ -3789,7 +3797,7 @@ class MainState extends ChangeNotifier {
       final name = r.appName;
       final batch = _batchEnded.contains(r.key); // 全部结束 already said so (K13)
       _endRecord(r);
-      if (!batch && !isDesktopScreen(r.app)) hint = endedHint(name, e.reason);
+      if (!batch && !isDesktopScreen(r.app) && !takenOver(e.reason)) hint = endedHint(name, e.reason);
       notifyListeners();
       return;
     }
@@ -8569,6 +8577,7 @@ class MainState extends ChangeNotifier {
   String memberStatus(Member m) {
     final e = entryFor(m.key);
     if (e == null) return deviceOffline(m.app.device) ? '未打开，设备离线' : lampWord(Lamp.notOpened);
+    if (e.takenOver) return '没在本机打开，${e.reason ?? ''}';
     if (e.lamp == Lamp.disconnected) return '已断开：${e.reason ?? ''}';
     return lampWord(e.lamp);
   }

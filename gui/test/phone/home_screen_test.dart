@@ -227,7 +227,7 @@ void main() {
         await flush();
       }
     });
-    port.emit(const DisconnectedEvent(1, 'host says: taken over by M'));
+    port.emit(const DisconnectedEvent(1, 'host says: Calculator quit'));
     await tester.pump();
     expect(find.text('重连'), findsOneWidget);
     PhoneButton btn() => tester.widget<PhoneButton>(find.widgetWithText(PhoneButton, '重连'));
