@@ -109,17 +109,38 @@ pub struct Share {
     /// `rapp-center` service). None for an ordinary share.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// Some: a temporary share made by tapping a localhost link on another device; it is
+    /// withdrawn when the lease ends. None for an ordinary share.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease: Option<Lease>,
 }
+
+/// What a leased share hangs on.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Lease {
+    /// The terminal the link came from (`term:pty:..`); the lease ends with it. None: no terminal known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub term: Option<String>,
+}
+
+/// The longest `Lease.term`, in bytes (checked where a lease comes in, `sharing::lease`).
+#[allow(dead_code)] // used from the next step on
+pub const TERM_MAX: usize = 200;
 
 impl Share {
     /// A share of `port` with no note, every trusted device, not raw, no number and no protocol chosen.
     pub fn new(port: u16) -> Share {
-        Share { port, note: String::new(), allow: Vec::new(), raw: false, open_web: false, local: None, proto: None, proto_auto: true, kind: None }
+        Share { port, note: String::new(), allow: Vec::new(), raw: false, open_web: false, local: None, proto: None, proto_auto: true, kind: None, lease: None }
     }
 
     /// The protocol to tell visitors: the one stored, or the guess from the port.
     pub fn protocol(&self) -> Proto {
         self.proto.unwrap_or_else(|| Proto::guess(self.port))
+    }
+
+    /// A leased (temporary) share.
+    pub fn temp(&self) -> bool {
+        self.lease.is_some()
     }
 }
 
@@ -132,6 +153,8 @@ pub struct Patch {
     pub raw: Option<bool>,
     /// Some: the sharer chose it, so it stops being detected (`proto_auto` becomes false).
     pub proto: Option<Proto>,
+    /// Some sets the lease; None keeps what the share has.
+    pub lease: Option<Lease>,
 }
 
 /// One port after `share_all`.
@@ -249,6 +272,9 @@ impl Shares {
             }
             if let Some(proto) = patch.proto {
                 (share.proto, share.proto_auto) = (Some(proto), false);
+            }
+            if let Some(lease) = &patch.lease {
+                share.lease = Some(lease.clone());
             }
             if share.local.is_none() {
                 let used: Vec<u16> = items.0.iter().chain(done.iter().map(|d| &d.share)).filter(|s| s.port != port).filter_map(|s| s.local).collect();
@@ -591,7 +617,7 @@ mod tests {
         // a port not shared yet starts with no note, every trusted device, not raw
         let done = s.share_all(&[8000], &Patch::default(), &|_| None).unwrap();
         assert_eq!((&done[0].share, done[0].allow_changed), (&share(8000), false));
-        let full = Patch { note: Some("模型".into()), allow: Some(vec![fp(1)]), raw: Some(true), proto: None };
+        let full = Patch { note: Some("模型".into()), allow: Some(vec![fp(1)]), raw: Some(true), proto: None, lease: None };
         let done = s.share_all(&[8000, 8001], &full, &|_| None).unwrap();
         let want = |port| Share { note: "模型".into(), allow: vec![fp(1)], raw: true, ..share(port) };
         assert_eq!(done.iter().map(|d| d.share.clone()).collect::<Vec<_>>(), [want(8000), want(8001)]);
@@ -643,12 +669,49 @@ mod tests {
         assert!(why.is_none());
         s.share_all(&[8000], &Patch::default(), &|_| None).unwrap();
         let text = std::fs::read_to_string(d.path().join("shares.json")).unwrap();
-        assert!(!text.contains("proto") && !text.contains("local"), "{text}");
+        assert!(!text.contains("proto") && !text.contains("local") && !text.contains("lease"), "{text}");
         let (again, why) = Shares::load(d.path());
         assert!(why.is_none());
         assert_eq!(again.get(22).unwrap().protocol(), Proto::Ssh);
         assert_eq!(again.get(8000).unwrap().protocol(), Proto::Http);
         assert_eq!(again.get(8000).unwrap().local, None);
+    }
+
+    #[test]
+    fn a_lease_is_saved_and_read_back() {
+        let d = tempfile::tempdir().unwrap();
+        let (s, _) = Shares::load(d.path());
+        let lease = Lease { term: Some("term:pty:a".into()) };
+        s.share_all(&[53428], &Patch { allow: Some(vec![fp(1)]), lease: Some(lease.clone()), ..Patch::default() }, &lowest).unwrap();
+        let text = std::fs::read_to_string(d.path().join("shares.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v[0]["lease"], serde_json::json!({"term": "term:pty:a"}), "{text}");
+        let got = Shares::load(d.path()).0.get(53428).unwrap();
+        assert_eq!(got.lease, Some(lease));
+        assert!(got.temp());
+        assert_eq!(got.local, Some(29000));
+    }
+
+    #[test]
+    fn sharing_again_keeps_the_lease() {
+        let d = tempfile::tempdir().unwrap();
+        let (s, _) = Shares::load(d.path());
+        let lease = Lease { term: Some("term:pty:a".into()) };
+        s.share_all(&[53428], &Patch { allow: Some(vec![fp(1)]), lease: Some(lease.clone()), ..Patch::default() }, &lowest).unwrap();
+        s.share_all(&[53428], &Patch { note: Some("x".into()), ..Patch::default() }, &lowest).unwrap();
+        assert_eq!(s.get(53428).unwrap().lease, Some(lease));
+    }
+
+    #[test]
+    fn let_in_keeps_the_lease() {
+        let d = tempfile::tempdir().unwrap();
+        let (s, _) = Shares::load(d.path());
+        let lease = Lease { term: Some("term:pty:a".into()) };
+        s.share_all(&[53428], &Patch { allow: Some(vec![fp(1)]), lease: Some(lease.clone()), ..Patch::default() }, &lowest).unwrap();
+        s.let_in(&[53428], &fp(2), &lowest).unwrap();
+        let got = s.get(53428).unwrap();
+        assert_eq!(got.allow, vec![fp(1), fp(2)]);
+        assert_eq!(got.lease, Some(lease));
     }
 
     #[test]

@@ -78,7 +78,7 @@ pub fn share(state: &State, req: &Value, allow: Allow, by: &By) -> Result<Vec<Sh
         Value::Null => None,
         v => Some(v.as_str().and_then(Proto::parse).ok_or("bad proto")?),
     };
-    let patch = Patch { note: req["note"].as_str().map(str::to_string), allow, raw, proto };
+    let patch = Patch { note: req["note"].as_str().map(str::to_string), allow, raw, proto, lease: None };
     let done = state.shares.share_all(&ports, &patch, &|used| crate::numbers::pick(state, used)).map_err(|e| format!("{e:#}"))?;
     for d in &done {
         let (port, allow) = (d.share.port, &d.share.allow);
