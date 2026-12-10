@@ -237,7 +237,9 @@ and document card/outline companions (`rapp res card`/`toc`, stored in
 terminal composer image/file attachments (up to 256 MB via `rapp-conn`),
 `rapp auth` revocable key-vault passes (`local/auth/`, with IPv6 exposure check
 and open-port/broken-pack diagnostics), `rapp host init/status/diff/decide/rules/emit/patrol/install/profile`
-Host patrol CLI, component-side Host patrol, Host profile/attendance/daily ledger & avatar cards,
+Host patrol CLI, component-side Host patrol, Host settings & 3-step onboarding
+(`host_get`/`host_set`/`host_init`, >5 busy-terminals Host reminder, labyrinth default
+avatar, English default filenames with Chinese fallback), Host profile/attendance/daily ledger & avatar cards,
 and cross-harness skill generation, `rapp ctx` project
 context discovery with center and vault status, `rapp term` local and
 cross-device (`--on <device>`, `term_cmd` capability) terminal automation
@@ -256,7 +258,7 @@ close-line delivery).
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.182); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.183); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity
