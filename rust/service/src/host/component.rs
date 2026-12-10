@@ -2,6 +2,7 @@
 //! terminal, the start command and the directory never go to the log; of each action only how it ended does.
 
 use super::check::{self, Check};
+use super::ledger::Books;
 use super::plan::{self, Action, HostCfg, Mem, TermRow, Waits};
 use super::upgrade;
 use crate::components::{Component, Ctx, Run, RunAs, Spec, Upgrade};
@@ -149,6 +150,9 @@ impl Component<State> for HostComponent {
                 return Ok(());
             };
             let mem = Mem::new(opts.waits.clone(), now());
+            *state.host_now.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(super::HostNow { dir: cfg.dir.clone(), name: cfg.name.clone(), term: None });
+            let books = Arc::new(std::sync::Mutex::new(Books::new(opts.minute)));
             let mut host = Host {
                 state,
                 opts,
@@ -162,6 +166,9 @@ impl Component<State> for HostComponent {
                 next_round: None,
                 wake_n: 0,
                 patrol_why: None,
+                books,
+                round_done: false,
+                books_ok: true,
             };
             host.watch(&ctx).await;
             if host.mem.reminder_stands() {
@@ -170,6 +177,7 @@ impl Component<State> for HostComponent {
             // Off, or other settings: the next run marks it again.
             let unmark = host.ask(json!({"op": "mark_host", "term": null}), LAST_REPLY);
             let _ = tokio::time::timeout(LAST_REPLY, unmark).await;
+            *host.state.host_now.lock().unwrap_or_else(|e| e.into_inner()) = None;
             Ok(())
         })
     }
@@ -198,6 +206,12 @@ struct Host {
     wake_n: usize,
     /// Why the patrol is not doing its work, while it is not.
     patrol_why: Option<String>,
+    /// Attendance and the ledger, worked on off this thread.
+    books: Arc<std::sync::Mutex<Books>>,
+    /// A round of the patrol ended since the last look at the books.
+    round_done: bool,
+    /// Whether the last look at the books went well: a failure is logged once.
+    books_ok: bool,
 }
 
 /// What a patrol that is due finds before it starts.
@@ -273,6 +287,11 @@ impl Host {
         let dir_ok = unless_stopped(ctx, tokio::fs::metadata(&self.cfg.dir)).await?.is_ok_and(|m| m.is_dir());
         if let Some(want) = plan::mark(&self.cfg, &terms, busy, self.marked.as_ref()) {
             let r = unless_stopped(ctx, self.ask(json!({"op": "mark_host", "term": want}), term::ASK_WAIT)).await?;
+            if r.is_ok() {
+                if let Some(h) = self.state.host_now.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    h.term = want.clone();
+                }
+            }
             self.marked = r.is_ok().then_some(want);
             self.ended("host_mark", &r.map(drop));
         }
@@ -286,6 +305,10 @@ impl Host {
         let checked = if self.opts.checks { check::check(&self.cfg.start, &self.cfg.dir, &home) } else { Check::Fine };
         self.told_allow_all(&checked);
         let blocked = matches!(checked, Check::AllowAll(_));
+        // Not while its directory is not there: its disk may not be mounted.
+        if dir_ok {
+            unless_stopped(ctx, self.keep_books(at, self.mem.present(), blocked)).await?;
+        }
         for action in plan::next(&self.cfg, &terms, &self.mem, at) {
             if blocked && matches!(action, Action::Open | Action::Type { .. }) {
                 continue;
@@ -308,6 +331,28 @@ impl Host {
             None => ctx.running(),
         }
         Some(())
+    }
+
+    /// Attendance at this look, and the ledger when it is due (`Books::look`). `held_off`: the start check did not pass.
+    async fn keep_books(&mut self, now: u64, present: bool, held_off: bool) {
+        let (state, dir, books) = (self.state.clone(), self.cfg.dir.clone(), self.books.clone());
+        let round = std::mem::take(&mut self.round_done);
+        let r = off_thread(move || {
+            // One still at it, on a disk that hangs: this look is left out.
+            let mut b = match books.try_lock() {
+                Ok(b) => b,
+                Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => return Err(String::new()),
+            };
+            b.look(state.ai_usage.as_deref(), state.started_at, &dir, now, present, held_off, round)
+        })
+        .await;
+        // What failed names the Host's directory: only that it did goes to the log.
+        let ok = matches!(r, Some(Ok(())));
+        if ok != self.books_ok {
+            self.books_ok = ok;
+            self.state.log.event(if ok { Lvl::Info } else { Lvl::Warn }, "host_books", json!({"ok": ok}));
+        }
     }
 
     /// The terminals with the Host's name, and whether there may be one more.
@@ -545,6 +590,7 @@ impl Host {
                 self.state.log.event(Lvl::Info, "host_patrol", json!({"reports": sent, "wakes": o.wakes.len()}));
                 self.set_wake(queued);
                 self.patrol_why = None;
+                self.round_done = true;
             }
             Some((Err(e), _)) => self.patrol_failed(now, e, every).await,
             None => self.patrol_why = Some(PATROL_SLOW.into()),

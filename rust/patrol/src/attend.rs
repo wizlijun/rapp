@@ -150,6 +150,11 @@ impl Attend {
         Ok(())
     }
 
+    /// Seconds in one of its minutes.
+    pub fn minute(&self) -> u64 {
+        self.minute
+    }
+
     /// Minutes the Host was there on `day`; known for today and yesterday only.
     pub fn up_min(&self, day: &str) -> Option<u64> {
         let s = if self.day == day {

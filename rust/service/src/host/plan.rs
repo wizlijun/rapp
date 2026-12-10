@@ -339,6 +339,8 @@ pub struct Mem {
     term: Option<(String, u64)>,
     /// Whether the Host was ever seen not running: one that runs from then on started in sight.
     watched: bool,
+    /// Whether one terminal, and only one, has the name.
+    one: bool,
 
     /// Failed opens in a row, and why the last one failed.
     open_fails: u32,
@@ -394,6 +396,7 @@ impl Mem {
             dir_ok: true,
             term: None,
             watched: false,
+            one: false,
             open_fails: 0,
             open_why: None,
             open_wait: None,
@@ -428,6 +431,9 @@ impl Mem {
         (self.busy, self.dir_ok) = (busy, dir_ok);
         let rows = named(cfg, terms);
         self.unclear = (busy && rows.is_empty()).then(|| self.unclear.unwrap_or(now));
+        if !(busy && rows.is_empty()) {
+            self.one = rows.len() == 1;
+        }
         match rows[..] {
             [] if busy => {}
             [] => {
@@ -499,6 +505,11 @@ impl Mem {
         };
         let working = row.ps.as_ref().filter(|ps| ps.state == WORKING).map(|ps| ps.since);
         self.working = here(working, self.working);
+    }
+
+    /// Whether the Host is there: its one terminal runs it, as for sending it a line (`at_host`).
+    pub fn present(&self) -> bool {
+        self.one && self.run.is_some()
     }
 
     /// Whether input at `t` is what the component sent last.
@@ -949,6 +960,28 @@ mod tests {
         assert_eq!(s.at(15 * MIN, &[host("idle", 4, T0)]), [], "the line waits 15 minutes from the wake");
         assert_eq!(s.at(25 * MIN, &[host("idle", 4, T0)]), [push(4)]);
         assert!(maybe_sent(&Ok(())) && maybe_sent(&Err("stopped".into())) && !maybe_sent(&Err(TYPED.into())) && !maybe_sent(&Err("changed".into())));
+    }
+
+    #[test]
+    fn present_follows_the_host_run() {
+        let present = |terms: &[&[TermRow]]| {
+            let mut s = Sim::new(cfg());
+            for (i, t) in terms.iter().enumerate() {
+                s.at(i as u64 * 30, t);
+            }
+            s.mem.present()
+        };
+        assert!(present(&[&[host("idle", 3, T0)]]));
+        assert!(present(&[&[host("blocked", 3, T0)]]));
+        assert!(!present(&[&[prompt()]]));
+        assert!(!present(&[&[host("idle", 3, T0)], &[prompt()]]));
+        // An editor the Host opened.
+        assert!(present(&[&[host("idle", 3, T0)], &[vim()]]));
+        assert!(!present(&[&[vim()]]));
+        assert!(!present(&[&[host("idle", 3, T0)], &[]]));
+        let two = [host("idle", 3, T0), TermRow { id: "term:pty:2".into(), ..host("idle", 3, T0) }];
+        assert!(!present(&[&[host("idle", 3, T0)], &two]));
+        assert!(!present(&[&two]));
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 mod check;
 mod component;
+mod ledger;
 mod plan;
 mod upgrade;
 

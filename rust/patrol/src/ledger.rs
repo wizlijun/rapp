@@ -156,6 +156,17 @@ pub fn upsert_day(dir: &Path, row: &DayRow) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Put `rows` before every row in days.jsonl: days before the ledger began, oldest first.
+pub fn prepend_days(dir: &Path, rows: &[DayRow]) -> Result<(), String> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let p = path(dir, DAYS);
+    let mut all = rows.iter().map(|r| serde_json::to_string(r).map_err(|e| e.to_string())).collect::<Result<Vec<_>, _>>()?;
+    all.extend(lines(&p)?);
+    save(&p, &all)
+}
+
 /// A gap that has begun, as the last line of attendance.jsonl.
 pub fn open_gap(dir: &Path, g: &Gap) -> Result<(), String> {
     let line = serde_json::to_string(g).map_err(|e| e.to_string())?;
@@ -178,6 +189,12 @@ pub fn close_gap(dir: &Path, to: u64, back: Back) -> Result<bool, String> {
 
 /// Minutes of `day` spent in `gaps`, by why; a gap still open lasts until `now`.
 pub fn down_in(gaps: &[Gap], day: NaiveDate, now: u64) -> Down {
+    down_in_by(gaps, day, now, 60)
+}
+
+/// `down_in`, in minutes of `minute` seconds.
+pub fn down_in_by(gaps: &[Gap], day: NaiveDate, now: u64, minute: u64) -> Down {
+    let minute = minute.max(1);
     let (start, end) = (day_start(day), day_end(day));
     let (mut service, mut term, mut off) = (0u64, 0u64, 0u64);
     for g in gaps {
@@ -191,7 +208,7 @@ pub fn down_in(gaps: &[Gap], day: NaiveDate, now: u64) -> Down {
             Why::Off => off += b - a,
         }
     }
-    Down { service: service / 60, term: term / 60, off: off / 60 }
+    Down { service: service / minute, term: term / minute, off: off / minute }
 }
 
 #[cfg(test)]
@@ -266,6 +283,28 @@ mod tests {
         let text = std::fs::read_to_string(path(t.path(), ATTENDANCE)).unwrap();
         assert!(text.contains("\"to\":700") && text.contains("\"back\":\"rapp\"") && text.contains("\"why\":\"term\""), "{text}");
         assert!(!close_gap(t.path(), 800, Back::Start).unwrap(), "nothing is open");
+    }
+
+    #[test]
+    fn prepend_goes_first_and_keeps_bad_lines() {
+        let t = tempfile::tempdir().unwrap();
+        let today = row("2026-12-10", at("2026-12-10", 9, 0));
+        put(t.path(), DAYS, &format!("{}\n{{nope\n", line(&today)));
+        let old = [row("2026-12-08", 1), row("2026-12-09", 2)];
+        prepend_days(t.path(), &old).unwrap();
+        let text = std::fs::read_to_string(path(t.path(), DAYS)).unwrap();
+        assert!(text.lines().any(|l| l == "{nope"), "{text}");
+        let dates: Vec<String> = days(t.path()).into_iter().map(|r| r.date).collect();
+        assert_eq!(dates, ["2026-12-08", "2026-12-09", "2026-12-10"]);
+        prepend_days(t.path(), &[]).unwrap();
+        assert_eq!(std::fs::read_to_string(path(t.path(), DAYS)).unwrap(), text);
+    }
+
+    #[test]
+    fn down_by_a_short_minute() {
+        let g = [Gap { from: at("2026-12-10", 11, 0), to: Some(at("2026-12-10", 11, 0) + 7), why: Why::Term, back: None }];
+        assert_eq!(down_in_by(&g, date("2026-12-10"), at("2026-12-10", 12, 0), 2).term, 3);
+        assert_eq!(down_in(&g, date("2026-12-10"), at("2026-12-10", 12, 0)).term, 0);
     }
 
     #[test]
