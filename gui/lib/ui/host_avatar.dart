@@ -55,11 +55,7 @@ class HostAvatar extends StatelessWidget {
     }
     return SizedBox.square(
       dimension: size,
-      child: b == null
-          ? maze
-          : ClipOval(
-              child: Image.memory(b, width: size, height: size, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => maze),
-            ),
+      child: b == null ? maze : _picture(b, maze),
     );
   }
 

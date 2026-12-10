@@ -63,7 +63,8 @@ void main() {
   });
 
   testWidgets('second_line_not_cut', (tester) async {
-    await tester.pumpWidget(_app(_card(host: _tessa, second: 'claude · 在干活', onMenu: (_, _) {})));
+    // 240: the test font needs 183 for it, more than a plain card has at 220 (175).
+    await tester.pumpWidget(_app(_card(host: _tessa, second: 'claude · 在干活', onMenu: (_, _) {}), width: 240));
     final second = find.byKey(const Key('second-[<\'f\'>]'));
     final p = TextPainter(
       text: TextSpan(text: 'claude · 在干活', style: DefaultTextStyle.of(tester.element(second)).style),
@@ -151,6 +152,33 @@ void main() {
     ), width: 300));
     final strip = tester.getRect(find.byKey(const Key('host-card-menu-d1')));
     expect(tester.getRect(find.byKey(const Key('mark'))).right, lessThanOrEqualTo(strip.left));
+  });
+
+  testWidgets('the second line\'s right end is the card, not the 「⋯」', (tester) async {
+    var tapped = 0, opened = 0;
+    await tester.pumpWidget(_app(SessionCard(
+      frameKey: const Key('f'),
+      lamp: Lamp.active,
+      title: 't',
+      second: const Text('在干活'),
+      spoken: 't',
+      host: _tessa,
+      onTap: () => tapped++,
+      onMenu: (_, _) => opened++,
+    )));
+    final square = tester.getRect(find.byKey(const Key('host-card-menu-d1')));
+    expect(square.size, const Size(44, 44));
+    final card = tester.getRect(find.byKey(const Key('f')));
+    // Below the square, where the full-height strip used to be.
+    final at = Offset(card.right - 10, card.bottom - 4);
+    expect(at.dy, greaterThan(square.bottom));
+    await tester.tapAt(at);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect((tapped, opened), (1, 0));
+    // The 「⋯」 drawn is in the square, and the second line keeps a plain card's right padding.
+    expect(square.contains(tester.getCenter(find.byIcon(Icons.more_horiz))), isTrue);
+    final secondBox = tester.renderObject<RenderBox>(find.text('在干活'));
+    expect(secondBox.constraints.maxWidth, card.width - 34 - 10 - 1);
   });
 
   testWidgets('a screen reader hears it is the Host', (tester) async {

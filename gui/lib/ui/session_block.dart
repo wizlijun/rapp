@@ -395,10 +395,10 @@ class SessionCard extends StatelessWidget {
     final accessories = [?middle, ?trailing, ?mark];
     final h = host;
     final hostOnMenu = onMenu;
-    // The Host card's 「⋯」: drawn at the title's end, touched in a strip [hostMenuWidth] wide down the card's right
-    // edge. The second line's text keeps the card's whole width; its controls keep clear of the strip.
+    // The Host card's 「⋯」: drawn at the title's end, touched in a [hostMenuWidth] square at the card's top right
+    // corner. The second line keeps the card's width and padding; only its controls keep clear of the square.
     final hostMenu = h != null && hostOnMenu != null;
-    final rightPad = accessories.isEmpty && !hostMenu ? 10.0 : 2.0;
+    final rightPad = accessories.isEmpty ? 10.0 : 2.0;
     final menuSlot = hostMenu ? hostMenuWidth - rightPad : 0.0;
     // The text is in the card's own label ([spoken]); the controls keep theirs.
     final quiet = ExcludeSemantics(child: second);
@@ -469,7 +469,17 @@ class SessionCard extends StatelessWidget {
                         child: hostMenu
                             ? Row(children: [
                                 Expanded(child: titleText),
-                                SizedBox(width: menuSlot, child: Icon(Icons.more_horiz, size: 18, color: t.muted)),
+                                SizedBox(
+                                  width: menuSlot,
+                                  child: Padding(
+                                    // Centred in the touch square.
+                                    padding: EdgeInsets.only(right: hostMenuWidth / 2 - 9 - rightPad),
+                                    child: Align(
+                                      alignment: Alignment.centerRight,
+                                      child: Icon(Icons.more_horiz, size: 18, color: t.muted),
+                                    ),
+                                  ),
+                                ),
                               ])
                             : titleText,
                       ),
@@ -499,11 +509,11 @@ class SessionCard extends StatelessWidget {
           Positioned(
             right: 0,
             top: 0,
-            bottom: 0,
             width: hostMenuWidth,
+            height: hostMenuWidth,
             child: Semantics(
               button: true,
-              label: '菜单',
+              label: '${h.name} 的菜单',
               child: Builder(
                 builder: (strip) => InkWell(
                   key: Key('host-card-menu-${h.deviceId}'),
