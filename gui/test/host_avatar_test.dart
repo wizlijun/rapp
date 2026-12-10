@@ -1,24 +1,38 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/ui/host_avatar.dart';
+import 'package:rapp/ui/tokens.dart';
+
+Widget _app(RappTheme theme, Widget child) =>
+    MaterialApp(theme: themeDataFor(theme), home: Center(child: child));
+
+MazePainter _painter(WidgetTester tester) {
+  final cp = tester.widget<CustomPaint>(find.descendant(of: find.byType(HostAvatar), matching: find.byType(CustomPaint)));
+  return cp.painter! as MazePainter;
+}
 
 void main() {
-  test('one character, Latin uppercased', () {
-    expect(initialOf('Taichi Mori'), 'T');
-    expect(initialOf('ada'), 'A');
-    expect(initialOf('太一'), '太');
+  testWidgets('default_avatar_is_a_themed_maze', (tester) async {
+    await tester.pumpWidget(_app(RappTheme.avatar, const HostAvatar(name: 'Taichi Mori', size: 56)));
+    final holo = _painter(tester).t.on;
+    expect(find.descendant(of: find.byType(HostAvatar), matching: find.byType(Text)), findsNothing);
+    await tester.pumpWidget(_app(RappTheme.matrix, const HostAvatar(name: 'Taichi Mori', size: 56)));
+    await tester.pumpAndSettle();
+    expect(_painter(tester).t.on, isNot(holo));
   });
 
-  test('the hue is FNV-1a 32 of the UTF-8 name, mod 360', () {
-    expect(avatarHue('Taichi Mori'), 94);
-    expect(avatarHue('太一'), 138);
+  testWidgets('maze_seed_is_id', (tester) async {
+    await tester.pumpWidget(_app(RappTheme.avatar, const HostAvatar(name: 'A', id: 'dev-1', size: 56)));
+    expect(_painter(tester).seed, 'dev-1');
+    await tester.pumpWidget(_app(RappTheme.avatar, const HostAvatar(name: 'B', id: 'dev-1', size: 56)));
+    expect(_painter(tester).seed, 'dev-1');
+    await tester.pumpWidget(_app(RappTheme.avatar, const HostAvatar(name: 'Ada', size: 56)));
+    expect(_painter(tester).seed, 'Ada');
   });
 
-  testWidgets('without a picture: white initial on HSL(hue, 45%, 45%)', (tester) async {
-    await tester.pumpWidget(const MaterialApp(home: Center(child: HostAvatar(name: 'Taichi Mori', size: 56))));
-    expect(find.text('T'), findsOneWidget);
-    expect(tester.widget<Text>(find.text('T')).style?.color, Colors.white);
-    final box = tester.widget<ColoredBox>(find.descendant(of: find.byType(HostAvatar), matching: find.byType(ColoredBox)));
-    expect(box.color, HSLColor.fromAHSL(1, 94, 0.45, 0.45).toColor());
+  test('maze_rings_by_size', () {
+    expect(mazeRings(128), 5);
+    expect(mazeRings(56), 4);
+    expect(mazeRings(22), 2);
   });
 }

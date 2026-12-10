@@ -1,15 +1,18 @@
 //! The Host's patrol (spec 2026-12-10-rapp-host-cli-design.md): the rules in `rapp-host.json`, the state in
-//! `.rapp-host/`, and one round of looking at the terminals, `等你定.md` and the rule files. The terminal list and the
+//! `.rapp-host/`, and one round of looking at the terminals, `ASK.md` and the rule files. The terminal list and the
 //! sending are the caller's: `rapp host` goes through the local IPC, the Host component asks in-process.
 
 pub mod attend;
 pub mod config;
 pub mod decide;
+pub mod edit;
 pub mod install;
+pub mod names;
 pub mod ledger;
 pub mod profile;
 pub mod round;
 pub mod rules;
+pub mod scaffold;
 pub mod sent;
 pub mod summary;
 pub mod store;

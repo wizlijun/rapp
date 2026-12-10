@@ -152,6 +152,9 @@ class TermSessionPort extends SessionPort {
   final Dial? _dial;
   final Duration _trafficEvery;
   final AttachSource? _source;
+
+  /// Where attachments come from here (pictures for a Host's avatar too); null: none.
+  AttachSource? get attachSource => _source;
   final String Function() _pasted;
   final List<String> Function() _denied;
 

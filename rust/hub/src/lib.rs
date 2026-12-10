@@ -8,6 +8,7 @@ mod ai_usage;
 mod components;
 mod trust;
 mod host_profile;
+mod host_settings;
 mod hosts;
 mod labels;
 mod link;
@@ -598,6 +599,7 @@ impl Hub {
             Some(c @ ("set_label" | "reset_label")) => labels::command(self, c, v).await?,
             Some("peek") => peek::command(self, v).await?,
             Some("host_profile") => host_profile::command(self, v).await?,
+            Some(c @ ("host_get" | "host_set" | "host_init")) => host_settings::command(self, c, v).await?,
             Some("res_ls") => res::list(self, v).await?,
             // On the heap: with all they wait for, a debug build ran out of stack polling them.
             Some("res_get") => Box::pin(res::get(self, v, stop.unwrap_or_default())).await?,

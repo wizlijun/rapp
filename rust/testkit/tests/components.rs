@@ -63,6 +63,97 @@ async fn the_host_profile_takes_a_trusted_device() {
     assert_eq!(r, json!({"ok":false,"error":"component_off","component":"host"}));
 }
 
+/// A service with the Host component (off) and a data root of its own: the Host's default directory is
+/// `<data root>/agent/<id>`.
+async fn with_host() -> (TestService, tempfile::TempDir) {
+    let (home, bins, root) = (tempfile::tempdir().unwrap(), bins(), tempfile::tempdir().unwrap());
+    service_json(home.path());
+    let svc = rapp_service::Service::start(rapp_service::Opts {
+        home: home.path().to_path_buf(),
+        bin_dir: Some(bins.path().to_path_buf()),
+        gui: None,
+        lock_grace: Duration::from_secs(1),
+        worker_idle: Duration::from_secs(60),
+        log_dir: home.path().join("logs"),
+        runner: std::sync::Arc::new(rapp_update::fake::FakeRunner::new()),
+        update: None,
+        data_root: Some(root.path().to_path_buf()),
+        advertise_lan: None,
+        forward_sum_every: Duration::from_secs(600),
+        forward_priority: rapp_conn::relay::FORWARD_PRIORITY,
+        channels: true,
+        pacing: true,
+        map_ports: (0, 0),
+        own_ports: true,
+        load: Some(fake_load()),
+        ai_usage: None,
+        host: Some(rapp_service::HostOpts { checks: false, ..rapp_service::HostOpts::system() }),
+        resident: None,
+        prelogin: false,
+    })
+    .await
+    .unwrap();
+    let id = ipc_once(&svc, home.path(), json!({"cmd":"status"})).await["id"].as_str().unwrap().to_string();
+    (TestService { svc, home, bins, id }, root)
+}
+
+/// The Host's settings (Host settings spec §6): as `host_profile`, not for a device logged in by password. Over the IPC a
+/// Host is put to work in the default directory, then its `rapp-host.json` is read and changed there.
+#[tokio::test]
+async fn host_settings_take_a_trusted_device_and_put_a_host_to_work() {
+    let (a, root) = with_host().await;
+    let dir = root.path().join("agent").join(&a.id);
+    let (_ep, conn) = b(&a).await;
+    let init = json!({"dir": dir, "harness": "claude", "name": "小汇", "since": "2026-12-01", "call": "峻哥"});
+    let mut asks = vec![json!({"op":"host_get"}), json!({"op":"host_set","call":"x"})];
+    asks.push(json!({"op":"host_init"}));
+    asks[2].as_object_mut().unwrap().extend(init.as_object().unwrap().clone());
+    for ask in asks {
+        assert_eq!(req(&conn, ask.clone()).await, json!({"ok":false,"error":"not supported"}), "{ask}");
+    }
+    for ev in ["host_get_refused", "host_set_refused", "host_init_refused"] {
+        wait_log(a.home.path(), ev, |_| true).await;
+    }
+    assert!(!dir.exists(), "nothing done for it");
+
+    // No Host yet: nothing to read.
+    let got = ipc_once(&a.svc, a.home.path(), json!({"cmd":"host_get"})).await;
+    assert_eq!((&got["ok"], &got["config"], &got["rev"]), (&json!(true), &Value::Null, &Value::Null), "{got}");
+    assert_eq!(got["dir"], json!(dir));
+
+    let mut cmd = init.clone();
+    cmd["cmd"] = json!("host_init");
+    let r = ipc_once(&a.svc, a.home.path(), cmd).await;
+    let steps: Vec<&str> = r["steps"].as_array().unwrap().iter().map(|s| s["step"].as_str().unwrap()).collect();
+    assert_eq!(steps, ["dir", "config", "docs", "skills", "component"], "{r}");
+    assert!(r["steps"].as_array().unwrap()[..4].iter().all(|s| s["ok"] == true), "{r}");
+    // Only where the component runs is it switched on.
+    let supported = cfg!(any(target_os = "macos", windows));
+    assert_eq!(r["ok"], supported, "{r}");
+    assert!(dir.join("MISSION.md").is_file() && dir.join(".rapp-host/greet").is_file());
+    if supported {
+        let list = ipc_once(&a.svc, a.home.path(), json!({"cmd":"components"})).await;
+        let host = item(&list, "host");
+        assert_eq!(host["on"], true, "{host}");
+        assert_eq!(host["config"], json!({"dir": dir, "start": ["claude"], "name": "小汇", "patrol": true}));
+    }
+    wait_log(a.home.path(), "host_init", |v| v["ok"] == supported).await;
+
+    let got = ipc_once(&a.svc, a.home.path(), json!({"cmd":"host_get"})).await;
+    assert_eq!(got["config"]["profile"], json!({"name": "小汇", "since": "2026-12-01", "call": "峻哥"}), "{got}");
+    let rev = got["rev"].clone();
+    let set = json!({"cmd":"host_set","rev": rev,"set":{"every_minutes": 30}});
+    let r = ipc_once(&a.svc, a.home.path(), set.clone()).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let got = ipc_once(&a.svc, a.home.path(), json!({"cmd":"host_get"})).await;
+    assert_eq!((&got["rev"], &got["config"]["every_minutes"]), (&r["rev"], &json!(30)));
+    // The same again, at the old revision: stale, with the file as it is.
+    let r = ipc_once(&a.svc, a.home.path(), set).await;
+    assert_eq!((&r["error"], &r["rev"], &r["config"]["every_minutes"]), (&json!("stale"), &got["rev"], &json!(30)), "{r}");
+    let logged = wait_log(a.home.path(), "host_set", |v| v["result"] == "stale").await;
+    assert_eq!(logged["keys"], json!(["every_minutes"]));
+}
+
 #[tokio::test]
 async fn load_is_a_component_on_by_default() {
     let a = service().await;

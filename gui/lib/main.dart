@@ -33,6 +33,7 @@ import 'term/attach_source_mac.dart';
 import 'term/term_session_port.dart';
 import 'ui/app_profile_store.dart';
 import 'ui/fullscreen.dart';
+import 'ui/host_settings_page.dart';
 import 'tray_menu.dart';
 import 'state/device_names.dart';
 import 'state/refresh_on.dart';
@@ -289,8 +290,11 @@ class _App extends StatelessWidget {
         debugShowCheckedModeBanner: false,
         theme: themeDataFor(st.prefs.theme, textSize: textSize),
         themeMode: ThemeMode.dark,
-        // Above the root Navigator: the Host badges and the 「档案」 page they push read it.
-        builder: (_, child) => HostProfilesScope(profiles: st.hostProfiles, child: child!),
+        // Above the root Navigator: the Host badges and the pages they push (设置, 档案) read them.
+        builder: (_, child) => HostProfilesScope(
+          profiles: st.hostProfiles,
+          child: HostSettingsScope(link: MainStateHostLink(st), child: child!),
+        ),
         home: home,
       ),
     );

@@ -43,11 +43,11 @@ impl Default for Config {
             report: Report { bad: true, recovered: true, status: true, decide: true, daily: true },
             blocked_rounds: 0,
             files: Files {
-                decide: Some("等你定.md".into()),
-                status: Some("现状.md".into()),
-                log: Some("实验/巡检日志.md".into()),
+                decide: Some("ASK.md".into()),
+                status: Some("STATUS.md".into()),
+                log: Some(crate::names::LOG.0.into()),
             },
-            watch: ["巡检清单.md", "角色说明.md", "CLAUDE.md", "AGENTS.md", ".claude/settings.json", ".claude/skills", FILE]
+            watch: ["PATROL.md", "MISSION.md", "CORE.md", "SOUL.md", "CLAUDE.md", "AGENTS.md", ".claude/settings.json", ".claude/skills", FILE]
                 .map(String::from)
                 .to_vec(),
             max_events: 2000,
@@ -59,25 +59,32 @@ impl Default for Config {
 impl Config {
     /// The whole default, as `rapp host init` writes it.
     pub fn default_json() -> String {
-        Config::default_json_inner(None)
+        Config::default_json_inner(None, None)
     }
 
     /// The default with a `profile` of the Host's name and today as the start day.
     /// A name longer than a profile's (a terminal's may be) is cut to fit: `check` would refuse it.
     pub fn default_json_with(name: &str, today: NaiveDate) -> String {
-        let name: String = name.chars().take(crate::profile::NAME_MAX).collect();
-        Config::default_json_inner(Some(json!({"name": name, "since": today.format("%Y-%m-%d").to_string()})))
+        Config::default_json_in(None, name, today)
     }
 
-    fn default_json_inner(profile: Option<Value>) -> String {
+    /// `default_json_with`, naming a file the old Chinese name where `dir` has that one and not the new one.
+    pub fn default_json_in(dir: Option<&Path>, name: &str, today: NaiveDate) -> String {
+        let name: String = name.chars().take(crate::profile::NAME_MAX).collect();
+        Config::default_json_inner(dir, Some(json!({"name": name, "since": today.format("%Y-%m-%d").to_string()})))
+    }
+
+    fn default_json_inner(dir: Option<&Path>, profile: Option<Value>) -> String {
         let c = Config::default();
+        let pick = |s: &str| dir.map_or_else(|| s.to_string(), |d| in_use(d, s));
+        let file = |f: &Option<String>| f.as_deref().map(pick);
         let mut v = json!({
             "version": 1,
             "every_minutes": c.every_minutes,
             "report": {"bad": true, "recovered": true, "status": true, "decide": true, "daily": true},
             "blocked_rounds": c.blocked_rounds,
-            "files": {"decide": c.files.decide, "status": c.files.status, "log": c.files.log},
-            "watch": c.watch,
+            "files": {"decide": file(&c.files.decide), "status": file(&c.files.status), "log": file(&c.files.log)},
+            "watch": c.watch.iter().map(|s| pick(s)).collect::<Vec<_>>(),
             "max_events": c.max_events,
         });
         if let Some(p) = profile {
@@ -172,8 +179,29 @@ impl Config {
 
     /// Where the file `name` of `files` is, if it is used.
     pub fn file(&self, dir: &Path, name: &Option<String>) -> Option<PathBuf> {
-        name.as_deref().and_then(|s| rel(dir, s).ok())
+        self.file_name(dir, name).and_then(|s| rel(dir, &s).ok())
     }
+
+    /// The name of the file in use: `name`, or its old Chinese name when `name` is one of the new defaults, is not
+    /// in `dir` and the old one is. A name written as something else is used as written.
+    pub fn file_name(&self, dir: &Path, name: &Option<String>) -> Option<String> {
+        name.as_deref().map(|s| in_use(dir, s))
+    }
+
+    /// `watch` with the same fallback to old names for each entry.
+    pub fn watch_paths(&self, dir: &Path) -> Vec<String> {
+        self.watch.iter().map(|s| in_use(dir, s)).collect()
+    }
+}
+
+/// `name`, or its old name when the new one is absent from `dir` and the old one is there.
+fn in_use(dir: &Path, name: &str) -> String {
+    if let (Some(old), Ok(new_p)) = (crate::names::old_of(name), rel(dir, name)) {
+        if !new_p.exists() && rel(dir, old).is_ok_and(|p| p.exists()) {
+            return old.to_string();
+        }
+    }
+    name.to_string()
 }
 
 fn obj<'a>(v: &'a Value, name: &str) -> Result<&'a Map<String, Value>, String> {
@@ -207,7 +235,8 @@ mod tests {
         assert_eq!(Config::parse(&json!({})).unwrap(), d);
         let back: Value = serde_json::from_str(&Config::default_json()).unwrap();
         assert_eq!(Config::parse(&back).unwrap(), d);
-        assert_eq!(d.files.log.as_deref(), Some("实验/巡检日志.md"));
+        assert_eq!(d.files.log.as_deref(), Some("log/patrol.md"));
+        assert_eq!((d.files.decide.as_deref(), d.files.status.as_deref()), (Some("ASK.md"), Some("STATUS.md")));
         assert_eq!((d.every_minutes, d.blocked_rounds), (15, 0));
         let c = Config::parse(&json!({"every_minutes": 5, "report": {"daily": false}, "files": {"status": null}, "blocked_rounds": 1})).unwrap();
         assert_eq!((c.every_minutes, c.report.daily, c.report.bad, c.files.status.clone(), c.blocked_rounds), (5, false, true, None, 1));
@@ -233,6 +262,40 @@ mod tests {
         }
         assert_eq!(rel(Path::new("/h"), "实验/巡检日志.md").unwrap(), Path::new("/h").join("实验").join("巡检日志.md"));
         assert_eq!(rel(Path::new("/h"), "a\\b").unwrap(), Path::new("/h").join("a").join("b"));
+    }
+
+    #[test]
+    fn defaults_are_english() {
+        let c = Config::default();
+        assert_eq!(c.files.decide.as_deref(), Some("ASK.md"));
+        assert_eq!(c.files.status.as_deref(), Some("STATUS.md"));
+        assert_eq!(c.files.log.as_deref(), Some("log/patrol.md"));
+        let want = ["PATROL.md", "MISSION.md", "CORE.md", "SOUL.md", "CLAUDE.md", "AGENTS.md", ".claude/settings.json", ".claude/skills", "rapp-host.json"];
+        assert_eq!(c.watch, want);
+    }
+
+    #[test]
+    fn default_falls_back_to_old_file() {
+        let t = tempfile::tempdir().unwrap();
+        let cfg = Config::default();
+        std::fs::write(t.path().join("等你定.md"), "x").unwrap();
+        assert!(cfg.file(t.path(), &cfg.files.decide).unwrap().ends_with("等你定.md"));
+        assert_eq!(cfg.file_name(t.path(), &cfg.files.decide).as_deref(), Some("等你定.md"));
+        std::fs::write(t.path().join("ASK.md"), "x").unwrap();
+        assert!(cfg.file(t.path(), &cfg.files.decide).unwrap().ends_with("ASK.md"));
+        // The watch list falls back one by one.
+        std::fs::write(t.path().join("巡检清单.md"), "x").unwrap();
+        let w = cfg.watch_paths(t.path());
+        assert_eq!((w[0].as_str(), w[1].as_str()), ("巡检清单.md", "MISSION.md"));
+    }
+
+    #[test]
+    fn written_name_is_used_as_written() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("等你定.md"), "x").unwrap();
+        std::fs::write(t.path().join("ASK.md"), "x").unwrap();
+        let cfg = Config::parse(&json!({"files": {"decide": "等你定.md"}})).unwrap();
+        assert!(cfg.file(t.path(), &cfg.files.decide).unwrap().ends_with("等你定.md"));
     }
 
     #[test]

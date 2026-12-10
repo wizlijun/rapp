@@ -8,12 +8,16 @@ import 'package:rapp/state/state_sync.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/ui/controls.dart';
 import 'package:rapp/ui/main_state.dart';
+import 'package:rapp/host_profile_model.dart';
+import 'package:rapp/ui/host_onboard.dart';
+import 'package:rapp/ui/host_settings_page.dart';
 import 'package:rapp/ui/needs_you.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/workspace_store.dart';
 
 import '../fakes.dart';
 import 'helpers.dart';
+import 'host_settings_page_test.dart' show FakeComps, FakeLink;
 
 const gb = 1000000000;
 
@@ -376,5 +380,49 @@ void main() {
       await tt.pump();
       expect(s.currentProject, b.id);
     });
+  });
+
+  testWidgets('设置 Host › on the 超过 5 个终端 row: 上岗, then the Host\'s settings saying it is starting', (tester) async {
+    await setUpState(tester);
+    final link = FakeLink(comps: FakeComps(on: false))..config = null;
+    hub.components['m1'] = [
+      {'id': 'host', 'name': 'Host', 'on': false, 'supported': true, 'status': 'off'},
+    ];
+    hub.termLists['m1'] = TermList('m1', terms: [
+      for (var i = 0; i < 6; i++) TermRow('term:pty:$i', '$i', 'claude', null, 1, 0, 0, false, false, ps: TermPs('working', seq: 1)),
+    ]);
+    await tester.pumpWidget(MaterialApp(
+      theme: themeDataFor(RappTheme.matrix),
+      builder: (context, c) => MediaQuery(
+        // The test font draws every letter a full square, wider than a real one: a little smaller, so the row's two
+        // buttons fit beside the text as they do with a real font.
+        data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(.9)),
+        child: HostProfilesScope(
+          profiles: HostProfiles((id, tag) async => <String, dynamic>{}),
+          child: HostSettingsScope(link: link, child: c!),
+        ),
+      ),
+      home: Scaffold(
+        body: SizedBox(
+          width: 1000,
+          height: 1400,
+          child: Align(alignment: Alignment.topRight, child: SizedBox(height: 48, child: NeedsYouAnchor(state: s))),
+        ),
+      ),
+    ));
+    // Working for a minute without a break.
+    s.needs;
+    now = now.add(const Duration(seconds: 61));
+    await openNeeds(tester);
+    await tester.tap(find.byKey(const Key('need-host-hostsuggest\nm1')));
+    await tester.pumpAndSettle();
+    expect(find.byType(HostOnboard), findsOneWidget);
+    for (final k in ['onboard-next', 'onboard-next', 'onboard-go']) {
+      await tester.tap(find.byKey(Key(k)));
+      await tester.pumpAndSettle();
+    }
+    expect(link.inits, hasLength(1));
+    expect(find.byType(HostSettingsPage), findsOneWidget);
+    expect(find.text('上岗了，Host 正在启动'), findsOneWidget);
   });
 }

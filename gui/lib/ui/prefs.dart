@@ -62,8 +62,12 @@ class UiPrefs {
     Map<String, TidyMode>? voiceTidyMode,
     Map<String, String>? termApp,
     Set<String>? foldedDevices,
+    Map<String, String>? owedCalls,
+    Set<String>? hostDevices,
   })  : phrases = phrases ?? defaultStripItems,
         foldedDevices = foldedDevices ?? {},
+        owedCalls = owedCalls ?? {},
+        hostDevices = hostDevices ?? {},
         termOpen = termOpen ?? {},
         voiceTidyMode = voiceTidyMode ?? {},
         termApp = termApp ?? {};
@@ -185,6 +189,13 @@ class UiPrefs {
   /// here: it folds by itself while nobody is connected in. Non-string entries are dropped on load.
   final Set<String> foldedDevices;
 
+  /// 「所有 Host 都这么叫我」 (`owed_calls`, Host settings spec §7): device id to the call its Host was not told yet,
+  /// sent when that device is back. Non-string values are dropped on load.
+  final Map<String, String> owedCalls;
+
+  /// The devices whose Host component was on when last seen (`host_devices`): those told 它叫你 also while offline.
+  final Set<String> hostDevices;
+
   /// The terminal apps of [device], the one to use first: as the device has them once a person put them in order there
   /// ([ordered] true); until then the one picked here leads, when [launchers] still has it.
   List<String> termAppOrder(String device, List<String> launchers, {bool? ordered}) {
@@ -235,6 +246,8 @@ class UiPrefs {
       final qh = j['quick_auto_hide'];
       final nl = j['needs_log'];
       final fd = j['folded_devices'];
+      final oc = j['owed_calls'];
+      final hd = j['host_devices'];
       final ao = j['ask_over_mb'];
       return UiPrefs(
         theme: RappTheme.values.firstWhere(
@@ -291,6 +304,12 @@ class UiPrefs {
               if (e.key is String && e.value is String) e.key as String: e.value as String,
         },
         foldedDevices: {if (fd is List) ...fd.whereType<String>()},
+        owedCalls: {
+          if (oc is Map)
+            for (final e in oc.entries)
+              if (e.key is String && e.value is String) e.key as String: e.value as String,
+        },
+        hostDevices: {if (hd is List) ...hd.whereType<String>()},
       );
     } catch (_) {
       return UiPrefs();
@@ -337,6 +356,8 @@ class UiPrefs {
         'term_open': termOpen,
         'term_app': termApp,
         'folded_devices': foldedDevices.toList()..sort(),
+        'owed_calls': owedCalls,
+        'host_devices': hostDevices.toList()..sort(),
       }),
     );
   }

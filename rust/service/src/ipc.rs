@@ -198,6 +198,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                     "tokens_all" => tokens_all(state, &cmd).await,
                     "host_profile" if cmd["device"].is_string() => host_profile_at(state, &cmd).await,
                     "host_profile" => crate::host::serve::reply(state, cmd["avatar"].as_str()).await,
+                    "host_get" | "host_set" | "host_init" if cmd["device"].is_string() => host_settings_at(state, &cmd).await,
+                    "host_get" | "host_set" | "host_init" => crate::host::settings::ipc(state, &cmd).await,
                     "watch_ai_usage" => {
                         watching_ai = true;
                         continue;
@@ -406,7 +408,8 @@ fn by(cmd: &Value) -> update::By {
 fn in_history(v: &Value) -> bool {
     let shown = match v["ev"].as_str() {
         Some("session_start" | "session_end" | "term_inputs" | "auth_fail" | "rejected" | "input_blocked" | "unlock" | "auto_lock" | "auto_lock_failed"
-            | "no_lock_set" | "no_lock_refused" | "no_lock_hold_failed" | "component_set" | "component_refused" | "ai_usage_link" | "ai_usage_link_failed" | "ai_usage_clear" | "ai_usage_refused" | "host_profile_refused") => true,
+            | "no_lock_set" | "no_lock_refused" | "no_lock_hold_failed" | "component_set" | "component_refused" | "ai_usage_link" | "ai_usage_link_failed" | "ai_usage_clear" | "ai_usage_refused" | "host_profile_refused"
+            | "host_set" | "host_init" | "host_get_refused" | "host_set_refused" | "host_init_refused") => true,
         Some("request") => v["result"] != "ok" && !matches!(v["op"].as_str(), Some("watch_terms" | "watch_labels" | "load" | "watch_load" | "components" | "watch_components" | "ai_usage" | "watch_ai_usage" | "ai_usage_daily" | "ai_usage_refresh")),
         _ => false,
     };
@@ -653,6 +656,22 @@ async fn host_profile_at(state: &Arc<State>, cmd: &Value) -> Value {
     let have = cmd["avatar"].as_str();
     let op = rapp_net::msg::Op::HostProfile { avatar: have.map(String::from) };
     let Some((mut r, id, dname)) = at_device(state, cmd, crate::host::serve::reply(state, have), op).await else {
+        return err("unknown name");
+    };
+    r["device"] = json!(id);
+    r["device_name"] = json!(dname);
+    r
+}
+
+/// `host_get` / `host_set` / `host_init` with `device`: done on this device or on the other one, with the device's
+/// `device` and `device_name`.
+async fn host_settings_at(state: &Arc<State>, cmd: &Value) -> Value {
+    let op = match crate::host::settings::op_of(cmd) {
+        Ok(op) => op,
+        Err(e) => return err(&e),
+    };
+    let here = crate::host::settings::answer(state, op.clone(), crate::sharing::By::Local.fields(json!({})));
+    let Some((mut r, id, dname)) = at_device(state, cmd, here, op).await else {
         return err("unknown name");
     };
     r["device"] = json!(id);

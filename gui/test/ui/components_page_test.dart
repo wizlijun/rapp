@@ -8,6 +8,7 @@ import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/ui/components_page.dart';
+import 'package:rapp/ui/host_settings_page.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/needs_you.dart';
 import 'package:rapp/ui/overview.dart';
@@ -16,10 +17,13 @@ import 'package:rapp/ui/tokens.dart';
 
 import '../fakes.dart';
 import 'helpers.dart';
+import 'host_settings_page_test.dart' show FakeLink;
 
 class FakeSource extends ChangeNotifier implements ComponentsSource {
   @override
   String deviceName = 'mini';
+  @override
+  String? deviceId;
   @override
   List<ComponentItem>? items;
   @override
@@ -167,6 +171,26 @@ void main() {
     await tester.tap(find.byKey(const Key('component-settings-ai_usage')));
     await tester.pumpAndSettle();
     expect(find.text('设置页 ai_usage'), findsOneWidget);
+  });
+
+  testWidgets('components_host_row_has_settings', (tester) async {
+    src
+      ..deviceId = 'dev1'
+      ..show([
+        {...item('host', on: false, status: 'off', cv: 1), 'name': 'Host'},
+      ]);
+    await tester.pumpWidget(MaterialApp(
+      theme: themeDataFor(RappTheme.matrix),
+      builder: (_, child) => HostSettingsScope(link: FakeLink(), child: child!),
+      home: ComponentsPage(source: src),
+    ));
+    await tester.pump();
+    // Off, and still 设置 ›.
+    await tester.tap(find.byKey(const Key('component-settings-host')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.byType(HostSettingsPage), findsOneWidget);
   });
 
   testWidgets('a refusal and a stale reply are said under the row', (tester) async {

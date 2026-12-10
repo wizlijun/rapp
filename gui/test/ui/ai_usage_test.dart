@@ -74,6 +74,8 @@ class FakeComponents extends ChangeNotifier implements ComponentsSource {
   @override
   String deviceName = 'mini';
   @override
+  String? get deviceId => null;
+  @override
   List<ComponentItem>? items;
   @override
   bool old = false;

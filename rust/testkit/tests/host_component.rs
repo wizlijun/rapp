@@ -566,6 +566,25 @@ async fn an_upgraded_config_stays_as_it_is() {
     assert_eq!(log_events(&a.home()).iter().filter(|v| v["ev"] == "component_upgraded").count(), 1);
 }
 
+/// The first line after `host_init` (Host settings spec §5): sent once the Host is there, its file then gone; never again.
+#[tokio::test]
+async fn greet_sent_once_when_present() {
+    let a = Rig::start(host_opts(), |root| {
+        let state = root.join("agent").join(ID).join(".rapp-host");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(state.join("greet"), "你刚上岗\n").unwrap();
+        saved(root, json!({"start": ["/bin/bash", root.join("host.sh"), WORD]}));
+    })
+    .await;
+    a.until("the greeting", |a| !a.lines("got").is_empty()).await;
+    assert_eq!(a.lines("got"), ["你刚上岗"]);
+    let greet = a.root.join("agent").join(ID).join(".rapp-host/greet");
+    a.until("its file is gone", |_| !greet.exists()).await;
+    wait_log(&a.home(), "host_greet", |v| v["ok"] == true).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(a.lines("got"), ["你刚上岗"], "once");
+}
+
 /// One that is off with no settings, switched on later: nobody calls it.
 #[tokio::test]
 async fn without_say_nothing_is_sent() {
@@ -672,7 +691,7 @@ async fn a_host_without_the_osascript_deny_is_hinted_and_still_started() {
 // ---- the patrol (host-cli spec §8) ----
 
 /// With `patrol` on, the component runs the rounds of `rapp-host.json` itself, tells the phone, and wakes the Host only
-/// with something to judge: here an answer in 等你定.md.
+/// with something to judge: here an answer in ASK.md.
 #[tokio::test]
 async fn the_patrol_runs_in_the_service_and_wakes_the_host_with_the_facts() {
     let port = free_port();
@@ -681,7 +700,7 @@ async fn the_patrol_runs_in_the_service_and_wakes_the_host_with_the_facts() {
         std::fs::write(root.join("l/services.json"), v.to_string()).unwrap();
         let dir = root.join("agent").join(ID);
         std::fs::write(dir.join("rapp-host.json"), r#"{"every_minutes": 2}"#).unwrap();
-        std::fs::write(dir.join("等你定.md"), "- [ ] 一\n").unwrap();
+        std::fs::write(dir.join("ASK.md"), "- [ ] 一\n").unwrap();
         let config = json!({"start": ["/bin/bash", root.join("host.sh"), WORD], "patrol": true});
         saved(root, config);
     })
@@ -692,12 +711,12 @@ async fn the_patrol_runs_in_the_service_and_wakes_the_host_with_the_facts() {
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert!(a.lines("got").is_empty(), "nothing to judge, nobody woken: {:?}", a.lines("got"));
 
-    std::fs::write(dir.join("等你定.md"), "- [x] 一 答复：好\n").unwrap();
+    std::fs::write(dir.join("ASK.md"), "- [x] 一 答复：好\n").unwrap();
     a.until("the Host is woken", |a| !a.lines("got").is_empty()).await;
-    assert_eq!(a.lines("got"), ["巡检：等你定第 1 条（一）有了答复：好"]);
+    assert_eq!(a.lines("got"), ["巡检：ASK.md 第 1 条（一）有了答复：好"]);
     until_emit(&a, port, |e| e["key"] == "decide-1" && e["level"] == "clear").await;
     a.until("the queue is empty", |_| std::fs::read_to_string(dir.join(".rapp-host/wake.json")).is_ok_and(|t| t.trim() == "[]")).await;
-    let log = std::fs::read_to_string(dir.join("实验/巡检日志.md")).unwrap();
+    let log = std::fs::read_to_string(dir.join("log/patrol.md")).unwrap();
     assert!(log.lines().count() >= 2 && log.lines().all(|l| l.contains("（rapp）")), "{log}");
     a.wait_item("running", None).await;
     // Rounds go on; nothing more to judge.

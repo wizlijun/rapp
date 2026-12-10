@@ -175,6 +175,7 @@ impl Component<State> for HostComponent {
                 books,
                 round_done: false,
                 books_ok: true,
+                greet_due: true,
             };
             host.watch(&ctx).await;
             if host.mem.reminder_stands() {
@@ -230,6 +231,8 @@ struct Host {
     round_done: bool,
     /// Whether the last look at the books went well: a failure is logged once.
     books_ok: bool,
+    /// Whether the Host's first line after `host_init` may still be due: until it went, or there was none.
+    greet_due: bool,
 }
 
 /// What a patrol that is due finds before it starts.
@@ -262,6 +265,30 @@ fn begin(dir: &Path, now: Now, minute: u64) -> Begun {
         Err(e) if e == store::BUSY => Begun::Busy,
         Err(e) => Begun::Failed(e),
     }
+}
+
+/// How long `term_rows` waits for rapp-term: an answer to the app waits for it.
+const ROWS_WAIT: Duration = Duration::from_secs(5);
+
+/// The terminals of this device as rapp-term tells the patrol, and whether some did not answer; the error says why there
+/// are none.
+async fn told(state: &Arc<State>, wait: Duration) -> Result<(Vec<patrol_terms::Row>, bool), String> {
+    let v = term::local(state, &json!({"op": "told"}), wait).await;
+    if let Some(e) = v["error"].as_str() {
+        return Err(e.into());
+    }
+    if v["busy"] == true && v["terms"].as_array().is_none_or(Vec::is_empty) {
+        return Err("有终端没有回应，看不清有哪些终端".into());
+    }
+    Ok((patrol_terms::rows_from_ls(&v), v["busy"] == true))
+}
+
+/// The terminals of this device, for the first round of a new Host (`round::init`): none when they cannot be seen.
+pub(super) async fn term_rows(state: &Arc<State>) -> Vec<patrol_terms::Row> {
+    if !term::usable(state) {
+        return Vec::new();
+    }
+    told(state, ROWS_WAIT).await.map(|(rows, _)| rows).unwrap_or_default()
 }
 
 /// `f` on a thread of its own, given up after `FILES_WAIT`: not `spawn_blocking`, one that hangs would keep the service
@@ -341,6 +368,9 @@ impl Host {
                 continue;
             }
             self.act(ctx, action).await?;
+        }
+        if self.greet_due && !blocked && self.mem.present() == Some(true) {
+            self.greet(ctx, &terms).await?;
         }
         // Asked again, so that a window that did not open is said now and not at the next look.
         let why = plan::next(&self.cfg, &terms, &self.mem, now()).into_iter().find_map(|a| match a {
@@ -473,6 +503,32 @@ impl Host {
         Some(self.send(ctx, say).await?.map_err(plan::say_error))
     }
 
+    /// The Host's first line after `host_init` (`settings::greet_path`), once it is there: sent as the line of `say` is,
+    /// and deleted only once it went. None when the component is to stop.
+    async fn greet(&mut self, ctx: &Ctx, terms: &[TermRow]) -> Option<()> {
+        let path = super::settings::greet_path(&self.cfg.dir);
+        let p = path.clone();
+        // A disk that hangs: the next look.
+        let Some(text) = unless_stopped(ctx, off_thread(move || std::fs::read_to_string(p).ok())).await? else { return Some(()) };
+        let Some(text) = text.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) else {
+            self.greet_due = false;
+            return Some(());
+        };
+        let Some((term, seq)) = plan::greet_to(&self.cfg, terms) else { return Some(()) };
+        let asked = now();
+        let r = self.reply(ctx, json!({"term": term, "text": text, "seq": seq})).await?;
+        self.ended("host_greet", &r);
+        let sent = r.is_ok();
+        self.mem.pushed(r, asked, now());
+        if sent {
+            self.greet_due = false;
+            if !matches!(off_thread(move || std::fs::remove_file(path)).await, Some(Ok(()))) {
+                self.state.log.event(Lvl::Warn, "host_greet_kept", json!({}));
+            }
+        }
+        Some(())
+    }
+
     /// `what` and Return, to a terminal. None as for `send`.
     async fn reply(&self, ctx: &Ctx, mut what: Value) -> Option<Result<(), String>> {
         (what["op"], what["enter"]) = (json!("reply"), json!(true));
@@ -563,12 +619,7 @@ impl Host {
             Begun::Run(p, every) => (p, every),
         };
         self.next_round = Some(now.epoch + every);
-        let told = self.ask(json!({"op": "told"}), term::ASK_WAIT).await.and_then(|v| {
-            if v["busy"] == true && v["terms"].as_array().is_none_or(Vec::is_empty) {
-                return Err("有终端没有回应，看不清有哪些终端".into());
-            }
-            Ok((patrol_terms::rows_from_ls(&v), v["busy"] == true))
-        });
+        let told = told(&self.state, term::ASK_WAIT).await;
         let Some((p, mut r)) = off_thread(move || {
             // Those that did not answer are as they were: not gone.
             let told = told.map(|(mut rows, busy)| {

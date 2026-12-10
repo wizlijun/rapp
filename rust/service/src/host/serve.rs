@@ -18,9 +18,9 @@ use tokio::io::AsyncWriteExt;
 const ID: &str = "host";
 
 /// How long the Host's files may take to read for one reply: its directory may sit on a disk that hangs.
-const READ_WAIT: Duration = Duration::from_secs(5);
+pub(super) const READ_WAIT: Duration = Duration::from_secs(5);
 /// The reply when they took longer.
-const SLOW: &str = "读 Host 目录太慢，过一会儿再试";
+pub(super) const SLOW: &str = "读 Host 目录太慢，过一会儿再试";
 
 /// The reply to `host_profile`; `have` is the avatar tag the asker has. The files are read on a thread of their own.
 pub async fn reply(state: &State, have: Option<&str>) -> Value {

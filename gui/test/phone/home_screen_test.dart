@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/host_profile_model.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/state/state_sync.dart';
@@ -10,12 +11,15 @@ import 'package:rapp/phone/home_screen.dart';
 import 'package:rapp/phone/phone_nav.dart';
 import 'package:rapp/phone/widgets.dart';
 import 'package:rapp/term/files_api.dart';
+import 'package:rapp/ui/host_onboard.dart';
+import 'package:rapp/ui/host_settings_page.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/tokens.dart';
 
 import '../fakes.dart';
 import '../term/open_file_test.dart' show FakeFiles;
+import '../ui/host_settings_page_test.dart' show FakeComps, FakeLink;
 
 class _Files extends FakeFiles {
   @override
@@ -94,7 +98,7 @@ void main() {
 
   List<Map<String, Object?>> blocked(int n) => [for (var i = 0; i < n; i++) term('w$i', 'blocked', kind: 'permission', msg: 'ok$i?')];
 
-  Future<void> boot(WidgetTester tester, {bool disableAnimations = false, bool noHosts = false, bool termPort = false, FakeStateSync? sync, FilesApi? files}) async {
+  Future<void> boot(WidgetTester tester, {bool disableAnimations = false, bool noHosts = false, bool termPort = false, FakeStateSync? sync, FilesApi? files, DateTime Function()? clock, HostSettingsLink? hostLink}) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -110,7 +114,7 @@ void main() {
     }
     await tester.runAsync(flush);
     port = FakeSessionPort();
-    s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: port, termPort: termPort ? FakeTermSessionPort() : null, stateSync: sync, files: files);
+    s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: port, termPort: termPort ? FakeTermSessionPort() : null, stateSync: sync, files: files, clock: clock);
     nav = PhoneNav(s);
     t.onSend = (m) {
       if (m['cmd'] == 'open' && holdOpen) {
@@ -123,7 +127,15 @@ void main() {
     };
     await tester.pumpWidget(MaterialApp(
       theme: themeDataFor(RappTheme.matrix),
-      builder: (context, c) => MediaQuery(data: MediaQuery.of(context).copyWith(disableAnimations: disableAnimations), child: c!),
+      builder: (context, c) {
+        final child = MediaQuery(data: MediaQuery.of(context).copyWith(disableAnimations: disableAnimations), child: c!);
+        return hostLink == null
+            ? child
+            : HostProfilesScope(
+                profiles: HostProfiles((id, tag) async => <String, dynamic>{}),
+                child: HostSettingsScope(link: hostLink, child: child),
+              );
+      },
       home: Scaffold(body: HomeScreen(state: s, nav: nav)),
     ));
   }
@@ -686,5 +698,32 @@ void main() {
     await terms(tester, []);
     await tester.pump();
     expect(find.byType(PhoneCard), findsNothing);
+  });
+
+  testWidgets('a tap on the 超过 5 个终端 card: 上岗, then the Host\'s settings saying it is starting', (tester) async {
+    var now = DateTime(2026, 12, 10, 10);
+    final link = FakeLink(comps: FakeComps(on: false))..config = null;
+    await boot(tester, clock: () => now, hostLink: link);
+    s.hub!.components['m1'] = [
+      {'id': 'host', 'name': 'Host', 'on': false, 'supported': true, 'status': 'off'},
+    ];
+    s.hub!.termLists['m1'] = TermList('m1', terms: [
+      for (var i = 0; i < 6; i++) TermRow('term:pty:$i', '$i', 'claude', null, 1, 0, 0, false, false, ps: TermPs('working', seq: 1)),
+    ]);
+    // Working for a minute without a break.
+    s.needs;
+    now = now.add(const Duration(seconds: 61));
+    s.notifyListeners();
+    await tester.pump();
+    await tester.tap(find.textContaining('6 个终端在干活'));
+    await tester.pumpAndSettle();
+    expect(find.byType(HostOnboard), findsOneWidget);
+    for (final k in ['onboard-next', 'onboard-next', 'onboard-go']) {
+      await tester.tap(find.byKey(Key(k)));
+      await tester.pumpAndSettle();
+    }
+    expect(link.inits, hasLength(1));
+    expect(find.byType(HostSettingsPage), findsOneWidget);
+    expect(find.text('上岗了，Host 正在启动'), findsOneWidget);
   });
 }

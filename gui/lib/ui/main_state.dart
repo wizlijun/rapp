@@ -29,6 +29,7 @@ import '../embed/traffic_label.dart' show segments;
 import '../history/input_history.dart';
 import '../history/input_recorder.dart';
 import '../ai_usage_model.dart';
+import '../components_model.dart';
 import '../host_profile_model.dart';
 import '../hub_client.dart';
 import '../state/state_out.dart' show AppReport;
@@ -36,6 +37,7 @@ import '../state/device_names.dart';
 import '../pages/sync_section.dart' show sizeOver, bytesText;
 import '../state/apps_sync.dart';
 import '../state/doc_sync.dart';
+import '../state/host_call_doc.dart';
 import '../state/inputs_sync.dart';
 import '../state/needs_quiet.dart';
 import '../state/panes_sync.dart';
@@ -134,7 +136,15 @@ class HintRecord {
   bool get goes => device != null && app != null;
 }
 
-enum NeedKind { session, device, terminal, app, resource, component, aiUsage }
+enum NeedKind { session, device, terminal, app, resource, component, aiUsage, hostSuggest }
+
+/// Working text terminals on one device (the program state `working`, the one that draws the card's 流光) that make
+/// 「需要你」 suggest a Host (Host settings spec §4), and how long that has to hold before it is said.
+const hostSuggestAt = 6;
+const hostSuggestHold = Duration(minutes: 1);
+
+/// How many of [l]'s terminals are working now.
+int workingTerms(TermList? l) => l == null ? 0 : l.terms.where((r) => !r.dead && r.ps?.state == 'working').length;
 
 /// 「需要你」's row while this machine's component settings cannot be read (components spec §6); its button opens
 /// 本机's 组件 page.
@@ -175,6 +185,7 @@ class NeedItem {
         NeedKind.resource => 'load\n$target',
         NeedKind.aiUsage => target,
         NeedKind.component => 'components',
+        NeedKind.hostSuggest => target,
       };
 
   /// This time it happened, for 忽略这一条 (spec §3): a terminal's ask is its [key] and the program's `seq`; the rest are
@@ -414,6 +425,7 @@ class MainState extends ChangeNotifier {
     workspace = workspaceDoc.workspace;
     if (workspaceDoc.problem != null) hint = workspaceDoc.problem!;
     needsQuiet = NeedsQuietDoc(deviceDir: () => data.prefsDir(), onAdopt: notifyListeners, clock: clock);
+    hostCallDoc = HostCallDoc(deviceDir: () => data.prefsDir(), clock: clock);
     needsLog = NeedsLog(
       dir: () {
         final id = data.deviceId();
@@ -540,6 +552,7 @@ class MainState extends ChangeNotifier {
     _forgetHotwords();
     workspaceDoc.reload();
     needsQuiet.reload();
+    hostCallDoc.reload();
     workspace = workspaceDoc.workspace;
     if (workspaceDoc.problem != null) hint = workspaceDoc.problem!;
     _reloadProjectState();
@@ -1475,6 +1488,10 @@ class MainState extends ChangeNotifier {
         }
       case NeedKind.device:
         showDevice(n.target);
+      case NeedKind.hostSuggest:
+        // 「设置 Host ›」 needs a screen to open on: the row's own button does that (needs_you.dart).
+        corner = null;
+        notifyListeners();
       case NeedKind.component:
         // The 组件 page needs a screen to open on: the row's own button does that (needs_you.dart).
         corner = null;
@@ -1514,6 +1531,120 @@ class MainState extends ChangeNotifier {
     final h = hub;
     if (h == null) throw HubException('rapp-hub is not running');
     return h.hostProfile(id, avatar: tag);
+  }
+
+  /// Device [id]'s Host settings: a computer asks its service (this machine without `device`), a phone or tablet its hub.
+  /// A stale `host_set` and a `host_init` that stopped at a step come back as answers; other refusals are thrown.
+  Future<Map<String, dynamic>> hostGet(String deviceId) => _hostAsk(deviceId, (m, dev) => m.hostGet(device: dev), (h) => h.hostGet(deviceId));
+  Future<Map<String, dynamic>> hostSet(String deviceId, Map body) =>
+      _hostAsk(deviceId, (m, dev) => m.hostSet(_body(body), device: dev), (h) => h.hostSet(deviceId, _body(body)));
+  Future<Map<String, dynamic>> hostInit(String deviceId, Map body) =>
+      _hostAsk(deviceId, (m, dev) => m.hostInit(_body(body), device: dev), (h) => h.hostInit(deviceId, _body(body)));
+
+  static Map<String, dynamic> _body(Map b) => b.cast<String, dynamic>();
+
+  /// 它叫你 not told yet, by device (Host settings spec §7): told again when that device is back. Kept in the prefs, so
+  /// also after a restart.
+  Map<String, String> get owedCalls => prefs.owedCalls;
+  final _callsOut = <String>{};
+
+  /// 它叫你 as the owner gave it last, on any device (spec §7: synced through the center service like 常用语).
+  late final HostCallDoc hostCallDoc;
+
+  /// The default of 上岗's 它叫你: the call given last, else one some Host was not told yet (from before the synced one).
+  String? get lastCall => hostCallDoc.call ?? owedCalls.values.lastOrNull;
+
+  /// The owner gave [call] (the settings page or 上岗).
+  void noteCall(String call) => hostCallDoc.set(call);
+
+  /// Brings the known Hosts (`prefs.hostDevices`) up to what the lists here say: a device whose Host is on is added, one
+  /// whose list says it is off is dropped, one without a list here (offline) stays. Whether that changed anything.
+  bool _noteHostDevices() {
+    final known = prefs.hostDevices;
+    var changed = false;
+    void see(String id, Iterable<Object?>? list) {
+      if (list == null) return;
+      final on = list.any((c) => c is Map && c['id'] == 'host' && c['on'] == true);
+      changed = (on ? known.add(id) : known.remove(id)) || changed;
+    }
+
+    final local = localLoadId;
+    if (local != null) see(local, monitor?.components);
+    for (final e in hub?.components.entries ?? const <MapEntry<String, List<Map<String, dynamic>>>>[]) {
+      see(e.key, e.value);
+    }
+    return changed;
+  }
+
+  /// The owed calls and the known Hosts to gui.json, quietly: they are not shown anywhere.
+  void _saveCalls() {
+    try {
+      final dir = data.prefsDir();
+      if (dir != null) prefs.save(dir);
+    } catch (_) {
+      // kept in memory; the next save takes them
+    }
+  }
+
+  /// The devices whose Host component is on, as their component lists say: this machine's and the hub's.
+  List<String> hostDevices() {
+    bool on(Iterable<Object?>? l) => l != null && ComponentItem.listFrom(l).any((c) => c.id == 'host' && c.on);
+    final local = localLoadId;
+    return {
+      if (local != null && on(monitor?.components)) local,
+      for (final e in hub?.components.entries ?? const <MapEntry<String, List<Map<String, dynamic>>>>[])
+        if (on(e.value)) e.key,
+    }.toList();
+  }
+
+  /// 「所有 Host 都这么叫我」: tells every Host but [except]'s to call the owner [call] (`host_set {call}`): those on now
+  /// and those seen before on devices offline now. One that is not told now is told when its device is back.
+  void callEveryHost(String call, {String? except}) {
+    _noteHostDevices();
+    for (final id in {...hostDevices(), ...prefs.hostDevices}) {
+      if (id != except) _tellCall(id, call);
+    }
+    _saveCalls();
+  }
+
+  void _tellCall(String id, String call) {
+    if (owedCalls[id] != call) {
+      owedCalls[id] = call;
+      _saveCalls();
+    }
+    if (!_callsOut.add(id)) return; // one out already: the newest goes after it
+    void told() {
+      if (owedCalls[id] != call) return;
+      owedCalls.remove(id);
+      _saveCalls();
+    }
+
+    unawaited(hostSet(id, {'call': call}).then((_) => told(), onError: (Object e) {
+      // A device whose rApp has no host_set never will: not asked again.
+      if ('$e' == 'old version') told();
+    }).whenComplete(() {
+      _callsOut.remove(id);
+      final now = owedCalls[id];
+      if (now != null && now != call && !_disposed) _tellCall(id, now);
+    }));
+  }
+
+  void _tellOwedCalls(Iterable<String> ids) {
+    for (final id in ids) {
+      if (owedCalls[id] case final c?) _tellCall(id, c);
+    }
+  }
+
+  Future<Map<String, dynamic>> _hostAsk(String id, Future<Map<String, dynamic>> Function(ServiceMonitor, String?) viaService,
+      Future<Map<String, dynamic>> Function(HubClient) viaHub) async {
+    if (caps.hasService) {
+      final m = monitor;
+      if (m == null) throw ServiceException('service not running');
+      return viaService(m, id == m.status?.id ? null : id);
+    }
+    final h = hub;
+    if (h == null) throw HubException('rapp-hub is not running');
+    return viaHub(h);
   }
 
   /// A device column's load (device-load §7): a remote one's ([id]) from the hub's watch while it is online; this
@@ -1600,7 +1731,8 @@ class MainState extends ChangeNotifier {
   /// goes up and down all day, so its ✕ is 这类以后不提醒: that item of that device stays away until 恢复 (§12).
   void ignoreNeed(NeedItem n, {String via = 'x'}) {
     _sits[n.sit]?.acted = true;
-    if (n.kind == NeedKind.resource) return muteNeed(n, via: via);
+    // A load goes up and down, and 「不用」 for a Host means no: both stay away until 恢复.
+    if (n.kind == NeedKind.resource || n.kind == NeedKind.hostSuggest) return muteNeed(n, via: via);
     needsQuiet.ignore(n.sit, n.rank);
     _logNeed('ignore', n, {'scope': 'once', 'via': via});
     _quietSaved();
@@ -1851,6 +1983,45 @@ class MainState extends ChangeNotifier {
     }
   }
 
+  /// When each device was first seen with [hostSuggestAt] terminals working; gone when it drops below.
+  final _hostSuggestSince = <String, DateTime>{};
+  Timer? _hostSuggestTimer;
+
+  /// 「超过 5 个终端」 (Host settings spec §4): a device that is on line, whose Host component is supported and off, with
+  /// [hostSuggestAt] terminals working for [hostSuggestHold] without a break.
+  Iterable<NeedItem> _hostSuggestNeeds(Set<String> seen) sync* {
+    final now = _now();
+    final me = localLoadId;
+    final ids = <String>{?me, ...?hub?.termLists.keys};
+    Duration? wait;
+    for (final id in ids) {
+      final comps = id == me ? monitor?.components : hub?.components[id];
+      final host = comps == null ? null : ComponentItem.listFrom(comps).where((c) => c.id == 'host').firstOrNull;
+      final n = id != me && _offlineSince.containsKey(id) ? 0 : workingTerms(_termListOf(id));
+      if (host == null || host.unsupported || host.on || n < hostSuggestAt) {
+        _hostSuggestSince.remove(id);
+        continue;
+      }
+      final left = hostSuggestHold - now.difference(_hostSuggestSince.putIfAbsent(id, () => now));
+      if (left > Duration.zero) {
+        if (wait == null || left < wait) wait = left;
+        continue;
+      }
+      final key = 'hostsuggest\n$id';
+      seen.add(key);
+      yield NeedItem(NeedKind.hostSuggest, key, '这台 ${deviceName(id)} 上有 $n 个终端在干活 · 让 Host 帮你盯着？',
+          _termNeedSeq.putIfAbsent(key, () => ++_seq),
+          device: id, at: _firstSeen(key));
+    }
+    _hostSuggestTimer?.cancel();
+    _hostSuggestTimer = null;
+    if (wait != null) {
+      _hostSuggestTimer = Timer(wait + const Duration(milliseconds: 10), () {
+        if (!_disposed) notifyListeners();
+      });
+    }
+  }
+
   /// Each item's level per device at the last look, and when that load arrived; a device not here has not given a
   /// load since it appeared, or since its last one went stale.
   final Map<String, ({Map<String, LoadLevel> levels, DateTime at})> _loadLevels = {};
@@ -1924,6 +2095,8 @@ class MainState extends ChangeNotifier {
       return;
     }
     _localLoadSeen = m.load;
+    // The service is back: every device is asked through it.
+    if (_localIdSeen == null && m.status?.id != null) _tellOwedCalls([...owedCalls.keys]);
     _localIdSeen = m.status?.id;
     _localAiSeen = m.aiUsage;
     _trackLoads();
@@ -2853,6 +3026,7 @@ class MainState extends ChangeNotifier {
       out.add(NeedItem(NeedKind.component, 'components', componentsUnreadableText, 0, at: _firstSeen('components')));
     }
     out.addAll(_aiNeeds(seen));
+    out.addAll(_hostSuggestNeeds(seen));
     if (_fromService) out.addAll(_serviceNeeds());
     for (final r in _records.values) {
       if (r.phase == Phase.disconnected) seen.add('sess\n${r.key}');
@@ -3580,6 +3754,8 @@ class MainState extends ChangeNotifier {
       _setOnline(p.id, p.online, error: p.error);
       if (p.online) _readMissingApps(p.id, refresh: wasOffline);
     }
+    if (_noteHostDevices()) _saveCalls();
+    _tellOwedCalls(back);
     _trackPrograms();
     _trackLoads();
     _trackScreens();
@@ -8259,7 +8435,7 @@ class MainState extends ChangeNotifier {
         NeedKind.session || NeedKind.app => tagsOfSession(n.target),
         // A terminal row's target is the terminal's id: [goToNeed] opens it as `<device>/<id>`.
         NeedKind.terminal => tagsOfSession('${n.device}/${n.target}'),
-        NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage => null,
+        NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest => null,
       };
 
   bool needInScope(NeedItem n) {
@@ -8303,7 +8479,7 @@ class MainState extends ChangeNotifier {
     return outsideNeeds.any((n) => switch (n.kind) {
           NeedKind.session || NeedKind.app => ks.contains(n.target),
           NeedKind.terminal => ks.contains('${n.device}/${n.target}'),
-          NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage => false,
+          NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest => false,
         });
   }
 
@@ -8680,7 +8856,7 @@ class MainState extends ChangeNotifier {
     profiles.onCommit = appsDoc.saved;
     panesDoc = PanesSyncDoc(() => _layout, onAdopt: _onPanesAdopt);
     _layout.onPanesChanged = panesDoc.saved;
-    docSync = DocSync(localDir: data.localDir, docs: [panesDoc, workspaceDoc, appsDoc, needsQuiet], log: syncLog, clock: _now);
+    docSync = DocSync(localDir: data.localDir, docs: [panesDoc, workspaceDoc, appsDoc, needsQuiet, hostCallDoc], log: syncLog, clock: _now);
     rulesSync = RulesSync(
         dir: () => data.stateRulesDir, localDir: data.localDir, device: () => data.deviceId(), onApplied: _reloadStateRules, log: syncLog);
     pinsSync = PinsSync(dir: () => data.clipboardDir, localDir: data.localDir, onFiles: _onPinFiles, log: syncLog);
@@ -8906,6 +9082,7 @@ class MainState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _hostSuggestTimer?.cancel();
     hostProfiles.dispose();
     for (final t in _screenWaits.values) {
       t.cancel();

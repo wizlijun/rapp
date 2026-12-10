@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../ui/access_setup.dart' show openAccessPage;
 import '../ui/host_badge.dart';
+import '../ui/host_settings_page.dart' show openHostSetUp;
 import '../ui/lan_start.dart';
 import '../ui/main_state.dart';
 import '../ui/password_prompt.dart' show enterDevicePassword, enterPasswordFor;
@@ -419,7 +420,19 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _focusCard(HomeItem card) {
     final reply = _replyOf(card);
     if (reply.kind == ReplyKind.none) {
-      return PhoneCard(item: card, onOpen: null, onButton: _buttonOf(card), onFiles: _filesOf(card));
+      final suggest = card.need?.kind == NeedKind.hostSuggest ? card.need : null;
+      return PhoneCard(
+        item: card,
+        // 「设置 Host ›」: a tap on the card.
+        onOpen: suggest == null
+            ? null
+            : () {
+                _s.logNeedAct(suggest, 'host');
+                openHostSetUp(context, suggest.device!);
+              },
+        onButton: _buttonOf(card),
+        onFiles: _filesOf(card),
+      );
     }
     return PhoneCard(
       item: card,

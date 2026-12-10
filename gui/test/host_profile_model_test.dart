@@ -73,6 +73,18 @@ void main() {
     expect(asked.length, 3);
   });
 
+  test('the call: none unwritten, any loaded profile that has one', () async {
+    final calls = {'a': null, 'b': '', 'c': '峻哥'};
+    final profiles = HostProfiles((id, tag) async => {'name': 'Host', 'call': ?calls[id]});
+    expect(profiles.anyCall, isNull);
+    await profiles.load('a');
+    await profiles.load('b');
+    expect(profiles.profileOf('a')!.call, isNull);
+    expect(profiles.anyCall, isNull);
+    await profiles.load('c');
+    expect(profiles.anyCall, '峻哥');
+  });
+
   test('a failed ask keeps its words', () async {
     final profiles = HostProfiles((id, tag) async => throw Exception('x'));
     await profiles.load('d');

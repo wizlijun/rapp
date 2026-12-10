@@ -13,7 +13,6 @@ use rand::Rng;
 use rapp_conn::netq::{Stall, MISSES_DOWN};
 use rapp_conn::relay::{refused_key, Prio, Pushed, RelayConn, BAD_KEY, CLOSE_BAD_KEY, CLOSE_KEY_CHANGED, KEY_CHANGED};
 use rapp_conn::{e2e_accept, Pipe};
-use rapp_net::line::read_json;
 use rapp_net::log::Lvl;
 use rapp_net::msg::Op;
 use rapp_wire::{join_hash, Key};
@@ -405,7 +404,7 @@ async fn serve_relayed(state: Arc<State>, stream: Pipe, from: String, prio: Prio
     // The first request too, inside the same `HELLO_WAIT`: a channel announces itself with `mux`.
     let first = async {
         let mut pipe = hello.await?;
-        let v = read_json(&mut pipe).await?;
+        let v = crate::peer::read_request(&mut pipe).await?;
         anyhow::Ok((pipe, v))
     };
     let (pipe, v) = match tokio::time::timeout(HELLO_WAIT, first).await {

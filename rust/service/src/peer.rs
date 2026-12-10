@@ -7,7 +7,7 @@ use anyhow::Result;
 use quinn::{Connection, Endpoint};
 use rapp_net::addr::is_private;
 use rapp_net::crypto::ct_eq;
-use rapp_net::line::{err, ok, read_json, write_json};
+use rapp_net::line::{err, ok, read_json, read_line_max, write_json, LineTooLong, MAX_LINE, PROFILE_LINE};
 use rapp_net::log::{clean_name, Lvl};
 use rapp_net::msg::Op;
 use rapp_conn::{hello_server, quic_facts, Door, Facts, LockStarted, Me, Pipe, Role};
@@ -201,8 +201,19 @@ async fn reply_and_finish<W: AsyncWrite + Unpin>(s: &mut W, v: Value) -> Result<
 
 /// One request on an authenticated stream (a direct QUIC stream, or a relayed one).
 pub async fn serve_request(state: &Arc<State>, mut s: Pipe, peer: Peer) -> Result<()> {
-    let v = read_json(&mut s).await?;
+    let v = read_request(&mut s).await?;
     serve_value(state, s, v, peer).await
+}
+
+/// The line of a request: `MAX_LINE` long at most, but for `host_set` and `host_init`, which may carry an avatar
+/// (`PROFILE_LINE`, as the `host_profile` reply).
+pub(crate) async fn read_request<R: tokio::io::AsyncRead + Unpin>(s: &mut R) -> Result<Value> {
+    let line = read_line_max(s, PROFILE_LINE).await?.ok_or_else(|| anyhow::anyhow!("stream closed"))?;
+    let v: Value = serde_json::from_str(&line)?;
+    if line.len() > MAX_LINE && !matches!(v["op"].as_str(), Some("host_set" | "host_init")) {
+        return Err(anyhow::Error::new(LineTooLong(MAX_LINE)));
+    }
+    Ok(v)
 }
 
 /// The `list_apps` reply: the apps, A's missing permissions (newer macOS hosts only), what this
@@ -382,6 +393,8 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
         ) => crate::ai_usage::serve::request(state, s, &peer, op).await,
         // The Host's profile (Host profile spec §4.7): a key-trusted device only.
         Ok(Op::HostProfile { avatar }) => crate::host::serve::request(state, s, &peer, avatar.as_deref()).await,
+        // The Host's settings and putting a Host to work (Host settings spec §6): a key-trusted device only.
+        Ok(op @ (Op::HostGet | Op::HostSet { .. } | Op::HostInit { .. })) => crate::host::settings::request(state, s, &peer, op).await,
         _ => reply_and_finish(&mut s, err("unknown op")).await,
     }
 }
@@ -538,5 +551,44 @@ mod list_apps_tests {
         let r = list_apps_reply(json!([]), None, json!({}), Some(crate::supervise::Resident::User), true);
         assert_eq!(r["resident"], "user");
         assert_eq!(r["prelogin"], true);
+    }
+}
+
+#[cfg(test)]
+mod read_request_tests {
+    use super::read_request;
+    use rapp_net::line::{LineTooLong, MAX_LINE};
+    use serde_json::json;
+
+    fn line(op: &str) -> Vec<u8> {
+        let mut b = serde_json::to_vec(&json!({"op": op, "avatar": "A".repeat(MAX_LINE)})).unwrap();
+        b.push(b'\n');
+        b
+    }
+
+    /// An avatar makes `host_set` and `host_init` longer than any other request, which stays held to `MAX_LINE`.
+    #[tokio::test]
+    async fn only_the_host_settings_carry_an_avatar() {
+        for op in ["host_set", "host_init"] {
+            assert_eq!(read_request(&mut line(op).as_slice()).await.unwrap()["op"], op);
+        }
+        let e = read_request(&mut line("host_profile").as_slice()).await.unwrap_err();
+        assert_eq!(e.downcast_ref::<LineTooLong>().map(|t| t.0), Some(MAX_LINE));
+        assert_eq!(read_request(&mut &b"{\"op\":\"ping\"}\n"[..]).await.unwrap(), json!({"op": "ping"}));
+    }
+
+    /// An avatar-sized (about 700 KB, base64) `host_set` line is taken whole and is still a `host_set`.
+    #[tokio::test]
+    async fn an_avatar_sized_host_set_is_accepted() {
+        let png = [b"\x89PNG\r\n\x1a\n".to_vec(), vec![7u8; 520 * 1024]].concat();
+        let avatar = data_encoding::BASE64.encode(&png);
+        assert!(avatar.len() > 690 * 1024 && avatar.len() < rapp_net::line::PROFILE_LINE);
+        let mut b = serde_json::to_vec(&json!({"op": "host_set", "rev": "r", "avatar": avatar})).unwrap();
+        b.push(b'\n');
+        let v = read_request(&mut b.as_slice()).await.unwrap();
+        match serde_json::from_value::<rapp_net::msg::Op>(v).unwrap() {
+            rapp_net::msg::Op::HostSet { avatar: Some(a), .. } => assert!(a.len() > 690 * 1024),
+            op => panic!("{op:?}"),
+        }
     }
 }

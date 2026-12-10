@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../ui/host_badge.dart';
 import '../ui/lamp.dart';
+import '../ui/main_state.dart' show NeedKind;
 import '../ui/tokens.dart';
 import 'home_model.dart';
 
@@ -278,7 +279,7 @@ class PhoneCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(t.r),
       border: Border.all(color: waiting ? t.accent : t.line),
     );
-    final open = item.sessionKey == null ? null : onOpen;
+    final open = item.sessionKey == null && item.need?.kind != NeedKind.hostSuggest ? null : onOpen;
     return Semantics(
       container: true,
       label: _spoken(item),
