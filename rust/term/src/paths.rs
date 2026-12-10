@@ -14,6 +14,8 @@ const MAX_ROWS: usize = 6;
 pub fn written(text: &str, cols: u16, windows: bool) -> Vec<String> {
     let rows: Vec<&str> = text.split('\n').collect();
     let mut out: Vec<String> = Vec::new();
+    // The guesses across a break come after every plain candidate, so a list of paths does not crowd those out.
+    let mut later: Vec<String> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut add = |s: String, out: &mut Vec<String>| {
         if out.len() < MAX && seen.insert(s.clone()) {
@@ -36,11 +38,62 @@ pub fn written(text: &str, cols: u16, windows: bool) -> Vec<String> {
                 add(c, &mut out);
             }
         }
+        later.extend(broken(&rows[i..], windows));
         if out.len() >= MAX {
             break;
         }
     }
+    for c in later {
+        add(c, &mut out);
+    }
     out
+}
+
+/// What a program that wraps its own text (Claude Code, Codex) left of a word too long for a row: it breaks the word
+/// anywhere and indents the rest, so the row does not fill the screen and the rest does not start at the left. The last
+/// word of `rows[0]` is tried with the first word of each next row, as long as that word was the whole row (a word
+/// over three rows); blanks and a box's or a tree's lines around them are no part of it. A wrong guess costs a stat.
+fn broken(rows: &[&str], windows: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(mut joined) = rows.first().and_then(|r| tail(r)).map(str::to_string) else {
+        return out;
+    };
+    for row in rows.iter().skip(1).take(MAX_ROWS) {
+        let Some((word, whole)) = head(row) else { break };
+        joined.push_str(word);
+        if joined.len() > MAX_LEN {
+            break;
+        }
+        for c in in_line(&joined, windows) {
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        }
+        if !whole {
+            break;
+        }
+    }
+    out
+}
+
+/// Blanks, and the lines a program draws around its text.
+fn is_edge(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '│' | '┃' | '▎' | '▌' | '⎿' | '╎' | '┆')
+}
+
+/// The last word of `row`, the edge after it left out.
+fn tail(row: &str) -> Option<&str> {
+    let row = row.trim_end_matches(is_edge);
+    let start = row.char_indices().rev().find(|&(_, c)| is_edge(c)).map_or(0, |(i, c)| i + c.len_utf8());
+    let word = &row[start..];
+    (!word.is_empty()).then_some(word)
+}
+
+/// The first word of `row`, the edge before it left out, and whether it is all the row holds.
+fn head(row: &str) -> Option<(&str, bool)> {
+    let row = row.trim_start_matches(is_edge);
+    let end = row.find(is_edge).unwrap_or(row.len());
+    (end > 0).then(|| (&row[..end], row[end..].chars().all(is_edge)))
 }
 
 /// Does `row` fill the screen, so that `next` goes on where it ends: it takes all `cols` columns, or all but the last
@@ -224,7 +277,9 @@ mod tests {
     #[test]
     fn a_path_over_two_rows() {
         assert!(written("/tmp/abcd\nefg.md x", 9, false).contains(&"/tmp/abcdefg.md".to_string()));
-        assert!(!written("/tmp/abcd\nefg.md x", 20, false).contains(&"/tmp/abcdefg.md".to_string()));
+        // A row short of the edge is tried both ways: a program may have broken the word there.
+        let got = written("/tmp/abcd\nefg.md x", 20, false);
+        assert!(got.contains(&"/tmp/abcd".to_string()) && got.contains(&"/tmp/abcdefg.md".to_string()), "{got:?}");
     }
     #[test]
     fn a_path_over_three_rows() {
@@ -238,9 +293,27 @@ mod tests {
         assert!(written(&screen, 10, false).is_empty());
     }
     #[test]
+    fn a_path_broken_by_the_program_and_indented() {
+        // Claude Code: the row ends short of the screen's edge, the rest is indented.
+        let got = written("  - 图在 /Users/me/proj/out/im\n    ages/a.png，看看", 80, false);
+        assert!(got.contains(&"/Users/me/proj/out/images/a.png".to_string()), "{got:?}");
+        // Over three rows, the middle one the word alone, a tree's line before it.
+        let got = written("  ⎿  /a/bbbbbbbb\n     cccccccccc\n     dd.md done", 80, false);
+        assert!(got.contains(&"/a/bbbbbbbbccccccccccdd.md".to_string()), "{got:?}");
+        // In a box: its sides are no part of the path; the join over two rows counts though the word goes on.
+        let got = written("│ docs/lo │\n│ ng.md   │\nx y", 80, false);
+        assert!(got.contains(&"docs/long.md".to_string()), "{got:?}");
+        // The plain words stay too: the service keeps whichever is a real file.
+        let got = written("see src/a.rs\nand more", 80, false);
+        assert!(got.contains(&"src/a.rs".to_string()), "{got:?}");
+        // Only the word right after the break: a later word of the next row is not joined.
+        assert!(!written("a/b\nc d/e", 80, false).iter().any(|c| c.ends_with("d/e") && c != "d/e"));
+    }
+    #[test]
     fn a_wide_character_that_did_not_fit() {
         assert!(written("/tmp/abc\n文.md", 9, false).contains(&"/tmp/abc文.md".to_string()));
-        assert!(!written("/tmp/abc\nx.md", 9, false).contains(&"/tmp/abcx.md".to_string()));
+        // Not full, so only a guess, after the plain ones.
+        assert_eq!(written("/tmp/abc\nx.md", 9, false)[0], "/tmp/abc");
     }
     #[test]
     fn a_quote_opens_only_at_a_token() {
@@ -253,9 +326,12 @@ mod tests {
     }
     #[test]
     fn lowest_first_once_and_at_most_400() {
-        assert_eq!(w("/a/1\n/a/2\n/a/1"), ["/a/1", "/a/2"]);
+        assert_eq!(w("/a/1\n/a/2\n/a/1")[..2], ["/a/1", "/a/2"]);
         let many: String = (0..500).map(|i| format!("/a/{i}\n")).collect();
-        assert_eq!(w(&many).len(), 400);
+        let got = w(&many);
+        assert_eq!(got.len(), 400);
+        // A list of paths: the guesses across rows never push out a plain one.
+        assert!(got.iter().all(|c| c.matches('/').count() == 2), "{:?}", &got[..5]);
     }
     #[test]
     fn windows_paths() {

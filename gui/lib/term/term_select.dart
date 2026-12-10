@@ -248,6 +248,75 @@ List<({int start, int end, TermTarget target})> targetsIn(
   return out..sort((a, b) => a.start - b.start);
 }
 
+/// At most this many rows follow the row a broken word starts on (the device's paths.rs `MAX_ROWS`).
+const _maxBroken = 6;
+
+/// Blanks, and the lines a program draws around its text (paths.rs `is_edge`).
+bool _isEdge(int unit) =>
+    unit == 0x20 || unit == 0x09 || unit == 0xA0 || unit == 0x3000 || '│┃▎▌⎿╎┆'.codeUnits.contains(unit);
+
+/// The [start, end) of the last word of [row], the edge after it left out.
+(int, int)? _tailWord(String row) {
+  var end = row.length;
+  while (end > 0 && _isEdge(row.codeUnitAt(end - 1))) {
+    end--;
+  }
+  var start = end;
+  while (start > 0 && !_isEdge(row.codeUnitAt(start - 1))) {
+    start--;
+  }
+  return start < end ? (start, end) : null;
+}
+
+/// The [start, end) of the first word of [row], the edge before it left out, and whether it is all the row holds.
+(int, int, bool)? _headWord(String row) {
+  var start = 0;
+  while (start < row.length && _isEdge(row.codeUnitAt(start))) {
+    start++;
+  }
+  var end = start;
+  while (end < row.length && !_isEdge(row.codeUnitAt(end))) {
+    end++;
+  }
+  if (start == end) return null;
+  var rest = end;
+  while (rest < row.length && _isEdge(row.codeUnitAt(rest))) {
+    rest++;
+  }
+  return (start, end, rest == row.length);
+}
+
+/// A word a program that wraps its own text (Claude Code, Codex) broke: it breaks a word too long for a row anywhere
+/// and indents the rest. The last word of `rows[0]` and the first word of each next row, as long as that word was the
+/// whole row; each piece as (row index, start, end). Null when there is no such pair. The device tries the same joins
+/// (paths.rs `broken`), so a file it found is written this way.
+List<(int, int, int)>? brokenWord(List<String> rows) {
+  if (rows.length < 2) return null;
+  final tail = _tailWord(rows[0]);
+  if (tail == null) return null;
+  final out = [(0, tail.$1, tail.$2)];
+  for (var k = 1; k < rows.length && k <= _maxBroken; k++) {
+    final head = _headWord(rows[k]);
+    if (head == null) break;
+    out.add((k, head.$1, head.$2));
+    if (!head.$3) break;
+  }
+  return out.length < 2 ? null : out;
+}
+
+/// The words [brokenWord] finds on [rows], joined over two rows, three, and so on (the device tries each), with where
+/// the first piece ends.
+Iterable<({String text, int first})> brokenWords(List<String> rows) sync* {
+  for (var i = 0; i + 1 < rows.length; i++) {
+    final w = brokenWord(rows.sublist(i, (i + 1 + _maxBroken).clamp(0, rows.length)));
+    if (w == null) continue;
+    final pieces = [for (final (k, a, b) in w) rows[i + k].substring(a, b)];
+    for (var n = 2; n <= pieces.length; n++) {
+      yield (text: pieces.take(n).join(), first: pieces.first.length);
+    }
+  }
+}
+
 List<LinkSpan> linksIn(
   int fromY,
   int toY,
@@ -290,5 +359,69 @@ List<LinkSpan> linksIn(
     }
     y = bottom + 1;
   }
+  if (files.isNotEmpty) _brokenLinks(fromY, toY, line, wrapped, files, out);
   return out;
+}
+
+/// A row's text, and each UTF-16 unit's column and width.
+typedef _Row = (String, List<int>, List<int>);
+
+/// Adds to [out] the files written across rows a program broke itself ([brokenWord]); a shorter link they cover goes.
+void _brokenLinks(int fromY, int toY, LineAt line, WrappedAt wrapped, List<TermFile> files, List<LinkSpan> out) {
+  final rows = <int, _Row>{};
+  _Row row(int y) => rows[y] ??= () {
+    final buf = StringBuffer();
+    final colOf = <int>[], widthOf = <int>[];
+    var col = 0;
+    for (final c in line(y)?.cells ?? const <TermCell>[]) {
+      for (var k = 0; k < c.ch.length; k++) {
+        colOf.add(col);
+        widthOf.add(c.width);
+      }
+      buf.write(c.ch);
+      col += c.width;
+    }
+    return (buf.toString(), colOf, widthOf);
+  }();
+  final added = <LinkSpan>[];
+  for (var y = fromY - _maxBroken; y <= toY; y++) {
+    // A row the terminal wrapped goes on in the next one: the first pass joined those.
+    if (line(y) == null || wrapped(y)) continue;
+    final ys = [for (var k = y; k <= y + _maxBroken && line(k) != null; k++) k];
+    final w = brokenWord([for (final k in ys) row(k).$1]);
+    if (w == null) continue;
+    final buf = StringBuffer();
+    final at = <(int, int)>[]; // each UTF-16 unit of the join: its row, its index in that row
+    final first = w.first.$3 - w.first.$2;
+    // Over two rows, three, and so on: a longer join puts letters right after a shorter one's file.
+    for (final (k, a, b) in w) {
+      buf.write(row(ys[k]).$1.substring(a, b));
+      for (var i = a; i < b; i++) {
+        at.add((ys[k], i));
+      }
+      if (k == 0) continue;
+      for (final t in targetsIn(buf.toString(), files: files)) {
+        if (t.target is! FileTarget || t.start >= first || t.end <= first) continue;
+        var i = t.start;
+        while (i < t.end) {
+          final r = at[i].$1;
+          var j = i;
+          while (j + 1 < t.end && at[j + 1].$1 == r) {
+            j++;
+          }
+          if (r >= fromY && r <= toY) {
+            final (_, colOf, widthOf) = row(r);
+            final s = LinkSpan(r, colOf[at[i].$2], colOf[at[j].$2] + widthOf[at[j].$2], t.target);
+            if (!added.any((o) => o.y == s.y && o.x0 == s.x0 && o.x1 == s.x1)) added.add(s);
+          }
+          i = j + 1;
+        }
+      }
+    }
+  }
+  if (added.isEmpty) return;
+  out
+    ..removeWhere((o) => added.any((a) => a.y == o.y && a.x0 < o.x1 && o.x0 < a.x1))
+    ..addAll(added)
+    ..sort((a, b) => a.y != b.y ? a.y - b.y : a.x0 - b.x0);
 }
