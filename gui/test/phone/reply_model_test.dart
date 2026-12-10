@@ -70,6 +70,7 @@ void main() {
     expect(replyOf(_item(HomeKind.waiting), row: plainRow(), deviceReply: true).note, 'Host 没说为什么');
     expect(replyOf(_item(HomeKind.waiting), row: plainRow(note: 'x', host: false), deviceReply: true).note, 'zsh-1 说：「x」');
     expect(replyOf(_item(HomeKind.waiting), row: plainRow(kinds: ['lit:foo']), deviceReply: true).fold!.open, true);
+    expect(replyOf(_item(HomeKind.waiting), row: plainRow(note: 'a\n  b'), deviceReply: true).note, 'Host 说：「a b」');
     final long = replyOf(_item(HomeKind.waiting), row: plainRow(note: '字' * 130), deviceReply: true);
     expect(long.note, 'Host 说：「${'字' * 120}…」');
   });

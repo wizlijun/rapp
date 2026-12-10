@@ -21,6 +21,13 @@ class CommandFold extends StatefulWidget {
 class _CommandFoldState extends State<CommandFold> {
   late bool _open = widget.open;
 
+  // A new question on the same row: a command that must be read opens again; one that need not keeps the person's choice.
+  @override
+  void didUpdateWidget(CommandFold old) {
+    super.didUpdateWidget(old);
+    if (old.command != widget.command || old.open != widget.open) _open = widget.open;
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);

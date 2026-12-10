@@ -339,7 +339,9 @@ class _NeedsList extends StatelessWidget {
       for (final l in (reply.note ?? '').split('\n'))
         if (l.isNotEmpty && l != riskLine) Text(l, maxLines: 2, overflow: TextOverflow.ellipsis, style: small),
       if (reply.fold case final f?)
-        CommandFold(command: f.command, open: f.open, more: f.more, fontSize: t.textSize - 1),
+        CommandFold(
+            key: ValueKey(('command-fold', id, reply.seq)),
+            command: f.command, open: f.open, more: f.more, fontSize: t.textSize - 1),
       Padding(padding: const EdgeInsets.only(top: 4), child: act),
     ]);
   }

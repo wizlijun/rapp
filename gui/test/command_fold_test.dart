@@ -14,6 +14,13 @@ void main() {
     expect(find.text('rm -rf x'), findsOneWidget);
     expect(find.text('目录：/w'), findsOneWidget);
   });
+  testWidgets('a new question on the same row: an unreadable command opens the fold again', (tester) async {
+    Widget f(String cmd, bool open) => _app(CommandFold(command: cmd, open: open));
+    await tester.pumpWidget(f('ls', false));
+    expect(find.text('ls'), findsNothing);
+    await tester.pumpWidget(f('weird \$(x)', true));
+    expect(find.text('weird \$(x)'), findsOneWidget);
+  });
   testWidgets('open shows the command at once', (tester) async {
     await tester.pumpWidget(_app(const CommandFold(command: 'foo', open: true)));
     expect(find.text('foo'), findsOneWidget);

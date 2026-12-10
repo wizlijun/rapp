@@ -146,9 +146,9 @@ CardReply _rapp(ReplyTarget target, int? seq, TermRow row) {
       allow: rappAllowKeys,
       deny: rappDenyKeys,
       plain: row.ps?.msg,
-      quote: c?.plain == true ? null : row.ps?.ask?.text,
+      quote: c?.plain == true && row.ps?.ask != null ? null : row.ps?.ask?.text,
       quoteAll: true,
-      fold: c?.plain == true
+      fold: c?.plain == true && row.ps?.ask != null
           ? (command: row.ps?.ask?.text ?? '', open: rappFoldOpen(c!), more: rappFoldMore(c))
           : null,
       risk: c?.neverLabel == null ? null : (word: '永远要问', why: c!.neverLabel!),

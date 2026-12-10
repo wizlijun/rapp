@@ -81,7 +81,12 @@ class ReplyActions extends StatelessWidget {
           children.add(const SizedBox(height: 12));
         }
         if (reply.fold case final f?) {
-          children.add(CommandFold(command: f.command, open: f.open, more: f.more, fontSize: style.fontSize));
+          children.add(CommandFold(
+              key: ValueKey(('command-fold', item.id, reply.seq)),
+              command: f.command,
+              open: f.open,
+              more: f.more,
+              fontSize: style.fontSize));
           children.add(const SizedBox(height: 12));
         }
       case ReplyKind.review:

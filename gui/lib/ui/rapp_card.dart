@@ -41,8 +41,8 @@ bool rappFoldOpen(TermCard c) => c.kinds.any((k) => k.startsWith('lit:'));
 /// Why, as the asker said it: `Host 说：「…」`; a note longer than 120 characters is cut.
 String hostSays(TermCard c) {
   final by = c.host ? 'Host' : c.by;
-  final n = c.note;
-  if (n == null) return '$by 没说为什么';
+  final n = c.note?.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (n == null || n.isEmpty) return '$by 没说为什么';
   final r = n.runes.toList();
   return '$by 说：「${r.length > 120 ? '${String.fromCharCodes(r.take(120))}…' : n}」';
 }
@@ -80,7 +80,7 @@ class RappCardPanel extends StatelessWidget {
         for (final l in rappCardLines(row)) Text(l, style: style.copyWith(color: t.muted)),
         if (plain)
           CommandFold(
-              key: Key('rapp-fold-${row.id}'),
+              key: ValueKey(('rapp-fold', row.id, row.ps?.seq)),
               command: ask,
               open: rappFoldOpen(row.card!),
               more: rappFoldMore(row.card!),
