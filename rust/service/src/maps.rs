@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
-pub use rapp_ports::{free, listen, Maps, COUNT, FIRST};
+pub use rapp_ports::{free, listen, Leased, Maps, COUNT, FIRST};
 
 impl rapp_ports::Carrier for State {
     fn maps(&self) -> &Maps {
@@ -31,11 +31,24 @@ impl rapp_ports::Carrier for State {
 /// `rapp_ports::ensure_all` for the shares `(port, wanted)` of the device `id`, in the running
 /// service: away from the numbers seen on other devices and this device's own.
 pub async fn ensure_all(state: &Arc<State>, id: &str, wants: &[(u16, Option<u16>)]) -> Vec<Option<u16>> {
+    let (avoid, mine) = numbers(state);
+    rapp_ports::ensure_all(&state.maps, id, wants, &avoid, &mine, &serve(state)).await
+}
+
+/// `rapp_ports::place_lease` for a port of the device `id` that `pipe::lease` got, away from the
+/// same numbers as `ensure_all`: its local port here, None when none could be had.
+pub async fn place_lease(state: &Arc<State>, id: &str, leased: &Leased) -> Option<u16> {
+    let (avoid, mine) = numbers(state);
+    rapp_ports::place_lease(&state.maps, id, leased, &avoid, &mine, &serve(state)).await
+}
+
+/// The numbers a map keeps away from (those seen on other devices, and this device's own), and
+/// this device's own.
+fn numbers(state: &State) -> (Vec<u16>, Vec<u16>) {
     let mine: Vec<u16> = state.shares.list().iter().filter_map(|s| s.local).collect();
     let mut avoid = state.numbers.seen();
     avoid.extend(&mine);
-    let serve = serve(state);
-    rapp_ports::ensure_all(&state.maps, id, wants, &avoid, &mine, &serve).await
+    (avoid, mine)
 }
 
 /// The accept loop of a map's listener in the running service.

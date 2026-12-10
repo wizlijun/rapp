@@ -197,23 +197,6 @@ async fn a_and_b() -> (TestService, TestService, String) {
     (a, b, me)
 }
 
-/// `a_and_b`, and the key they trust each other with.
-async fn a_and_b_key() -> (TestService, TestService, String, rapp_wire::Key) {
-    let (a, key) = start_sharing(|_| {}).await;
-    let (b, _) = start_sharing_ports(|_| {}, (29400, 10)).await;
-    let r = ipc_once(&b.svc, b.home.path(), json!({"cmd":"set_relay","relay":"","key":key.to_string()})).await;
-    assert_eq!(r["ok"], true, "{r}");
-    let hosts = json!([{"id": a.id, "name": "a", "lan": [a_addr(&a.svc).to_string()]}]);
-    std::fs::write(b.home.path().join("hosts.json"), hosts.to_string()).unwrap();
-    login(&a, b.home.path()).await;
-    let me = ipc_once(&b.svc, b.home.path(), json!({"cmd":"status"})).await["fp"].as_str().unwrap().to_string();
-    (a, b, me, key)
-}
-
-async fn b_ipc(b: &TestService, cmd: Value) -> Value {
-    ipc_once(&b.svc, b.home.path(), cmd).await
-}
-
 #[tokio::test]
 async fn b_lists_and_sets_a_through_its_own_ipc() {
     let (a, b, me) = a_and_b().await;

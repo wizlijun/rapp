@@ -14,10 +14,11 @@
 
 use rapp_net::config::write_json;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -64,8 +65,12 @@ pub struct Maps {
     /// Accept loops of ports a map left, aborted but maybe not yet dropped: their port is still
     /// bound until then, so taking it again waits for them (`closed`).
     closing: Mutex<Vec<JoinHandle<()>>>,
-    /// (device, port) of the maps for a lease. Locked after `items` when both are.
-    leases: Mutex<HashSet<(String, u16)>>,
+    /// (device, port) of the maps for a lease, each with the `marked` count when it was marked
+    /// (0: marked from a device's list). Locked after `items` when both are.
+    leases: Mutex<HashMap<(String, u16), u64>>,
+    /// How many lease marks were made: a refresh notes it before it fetches a device's list
+    /// (`listed`), and does not undo the marks made after that (`refresh`).
+    marked: AtomicU64,
 }
 
 impl Maps {
@@ -94,7 +99,7 @@ impl Maps {
             Err(e) => (Vec::new(), Some(e.to_string())),
         };
         let items = maps.into_iter().map(|map| Entry { map, tasks: Vec::new() }).collect();
-        (Maps { path: (!readonly).then_some(path), first, count, items: Mutex::new(items), closing: Mutex::default(), leases: Mutex::default() }, why)
+        (Maps { path: (!readonly).then_some(path), first, count, items: Mutex::new(items), closing: Mutex::default(), leases: Mutex::default(), marked: AtomicU64::new(0) }, why)
     }
 
     /// The range the local ports are given from: the first one, and how many.
@@ -112,17 +117,24 @@ impl Maps {
     /// Marks the map of `port` of the device `id` as one for a lease (`on`), or no longer.
     pub fn set_lease(&self, id: &str, port: u16, on: bool) {
         let key = (id.to_string(), port);
-        self.marking(|marks| if on { marks.insert(key) } else { marks.remove(&key) });
+        self.marking(|marks| {
+            if on {
+                let n = self.marked.fetch_add(1, Ordering::SeqCst) + 1;
+                marks.insert(key, n).is_none()
+            } else {
+                marks.remove(&key).is_some()
+            }
+        });
     }
 
     /// The maps of the device `id` for a lease are those of `ports`, and no others.
     pub fn set_leases(&self, id: &str, ports: &[u16]) {
         self.marking(|marks| {
             let before = marks.len();
-            marks.retain(|(i, p)| i != id || ports.contains(p));
+            marks.retain(|(i, p), _| i != id || ports.contains(p));
             let mut changed = marks.len() != before;
             for &p in ports {
-                changed |= marks.insert((id.to_string(), p));
+                changed |= marks.insert((id.to_string(), p), 0).is_none();
             }
             changed
         });
@@ -130,12 +142,59 @@ impl Maps {
 
     /// The map of `port` of the device `id` is one for a lease.
     pub fn is_lease(&self, id: &str, port: u16) -> bool {
-        self.leases.lock().unwrap().contains(&(id.to_string(), port))
+        self.leases.lock().unwrap().contains_key(&(id.to_string(), port))
+    }
+
+    /// Noted before a device's list is fetched for `refresh`: the lease marks made so far.
+    pub fn listed(&self) -> u64 {
+        self.marked.load(Ordering::SeqCst)
+    }
+
+    /// Brings the maps of the device `id` in line with its list, fetched after `listed`: only
+    /// the maps of `ports` stay, and those of `leases` are the ones for a lease. A lease map
+    /// marked after `listed` stays as it is: the list was fetched before that lease was made
+    /// (a tap that finished while the list was on its way), so it is not the list's to drop.
+    pub fn refresh(&self, id: &str, ports: &[u16], leases: &[u16], listed: u64) {
+        let mut items = self.items.lock().unwrap();
+        let (later, marks_changed) = {
+            let mut marks = self.leases.lock().unwrap();
+            let later: HashSet<u16> = marks.iter().filter(|((i, _), &n)| i == id && n > listed).map(|((_, p), _)| *p).collect();
+            let before = marks.len();
+            marks.retain(|(i, p), _| i != id || leases.contains(p) || later.contains(p));
+            let mut changed = marks.len() != before;
+            for &p in leases {
+                // A mark made after `listed` keeps its count.
+                if let std::collections::hash_map::Entry::Vacant(e) = marks.entry((id.to_string(), p)) {
+                    e.insert(0);
+                    changed = true;
+                }
+            }
+            (later, changed)
+        };
+        let before = items.len();
+        let mut gone = Vec::new();
+        items.retain_mut(|e| {
+            let stays = e.map.id != id || ports.contains(&e.map.port) || later.contains(&e.map.port);
+            if !stays {
+                gone.append(&mut e.tasks);
+            }
+            stays
+        });
+        if marks_changed || items.len() != before {
+            self.save(&items);
+        }
+        drop(items);
+        self.let_go(gone);
+    }
+
+    /// Drops the map of `port` of the device `id`, and its lease mark, and stops listening for it.
+    pub fn forget(&self, id: &str, port: u16) {
+        self.retain(|i, p| i != id || p != port);
     }
 
     /// Changes the lease marks with `change`, which says whether it changed any; the file is
     /// written again then (a map that became a lease leaves it, one that no longer is returns).
-    fn marking(&self, change: impl FnOnce(&mut HashSet<(String, u16)>) -> bool) {
+    fn marking(&self, change: impl FnOnce(&mut HashMap<(String, u16), u64>) -> bool) {
         let items = self.items.lock().unwrap();
         let changed = change(&mut self.leases.lock().unwrap());
         if changed {
@@ -340,7 +399,7 @@ impl Maps {
         if items.len() != before {
             self.save(&items);
         }
-        self.leases.lock().unwrap().retain(|(i, p)| keep(i, *p));
+        self.leases.lock().unwrap().retain(|(i, p), _| keep(i, *p));
         drop(items);
         self.let_go(gone);
     }
@@ -374,7 +433,7 @@ impl Maps {
     /// Writes the table, without the maps for a lease.
     fn save(&self, items: &[Entry]) {
         let leases = self.leases.lock().unwrap();
-        let maps: Vec<&Map> = items.iter().map(|e| &e.map).filter(|m| !leases.contains(&(m.id.clone(), m.port))).collect();
+        let maps: Vec<&Map> = items.iter().map(|e| &e.map).filter(|m| !leases.contains_key(&(m.id.clone(), m.port))).collect();
         // Not saved: the ports are given out again in the same order after a restart, at worst differently.
         if let Some(path) = &self.path {
             let _ = write_json(path, &maps);
@@ -878,6 +937,47 @@ mod tests {
         assert_eq!(maps.ensure("111111111", 29770, Some(29771), &[], &[], &serve), Some(29770));
         assert_eq!(maps.ensure("333333333", 8000, Some(29770), &[], &[], &serve), Some(29771));
         assert_eq!(maps.target(29770).map(|m| m.id), Some("111111111".into()));
+    }
+
+    /// A refresh applies a list fetched before a tap placed its lease map: that map is not the
+    /// list's to drop. One fetched after it is; a lease mark made before the list was fetched goes
+    /// with the list, and the list's own leases are marked.
+    #[tokio::test]
+    async fn a_refresh_keeps_a_lease_placed_after_its_list_was_fetched() {
+        let home = tempfile::tempdir().unwrap();
+        let (maps, _) = Maps::load(home.path(), 29774, 2);
+        let serve = quiet();
+        maps.set_lease("111111111", 29776, true);
+        assert_eq!(maps.ensure("111111111", 29776, None, &[], &[], &serve), Some(29776));
+        let listed = maps.listed();
+        maps.set_lease("111111111", 29777, true);
+        assert_eq!(maps.ensure("111111111", 29777, None, &[], &[], &serve), Some(29777));
+        maps.set_lease("222222222", 1, true);
+        maps.refresh("111111111", &[8000], &[8000], listed);
+        assert!(!maps.is_lease("111111111", 29776) && maps.is_lease("111111111", 29777), "only the later lease stays");
+        assert!(maps.is_lease("111111111", 8000) && maps.is_lease("222222222", 1));
+        assert_eq!(maps.list(), vec![map("111111111", 29777, 29777)]);
+        until("29776 is closed", || !connects(29776)).await;
+        assert!(connects(29777));
+        maps.refresh("111111111", &[], &[], maps.listed());
+        assert!(!maps.is_lease("111111111", 29777) && !maps.is_lease("111111111", 8000));
+        assert_eq!(maps.list(), vec![]);
+        until("29777 is closed", || !connects(29777)).await;
+        assert!(maps.is_lease("222222222", 1));
+    }
+
+    #[tokio::test]
+    async fn forget_drops_one_map_and_its_mark() {
+        let home = tempfile::tempdir().unwrap();
+        let (maps, _) = Maps::load(home.path(), 29778, 2);
+        let serve = quiet();
+        maps.set_lease("111111111", 29788, true);
+        assert_eq!(maps.ensure("111111111", 29788, None, &[], &[], &serve), Some(29788));
+        assert_eq!(maps.ensure("111111111", 8000, None, &[], &[], &serve), Some(29778));
+        maps.forget("111111111", 29788);
+        assert!(!maps.is_lease("111111111", 29788));
+        assert_eq!(maps.list(), vec![map("111111111", 8000, 29778)]);
+        until("29788 is closed", || !connects(29788)).await;
     }
 
     #[test]

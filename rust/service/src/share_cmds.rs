@@ -1,6 +1,7 @@
 //! The local IPC `shares`, `share` and `unshare`. With `to` they ask another device through
 //! `pipe` and answer in the same shape. `shares` also says where each share is reached from
 //! this computer: another device's through a local port (`maps`), this device's own directly.
+//! `lease` and `unlease` borrow a port of another device for a link tapped there, and give it back.
 
 use crate::ipc::HOSTS_WAIT;
 use crate::pipe::{self, known_hosts, target_id};
@@ -129,6 +130,7 @@ pub async fn shares(state: &Arc<State>, cmd: &Value) -> Value {
         let relay = state.relay.lock().unwrap().0;
         return ok(json!({"id": id, "me": me.to_string(), "relay": relay, "shares": shares, "known": known}));
     };
+    let listed = state.maps.listed();
     let (reply, tfp) = match ask_there(state, &id, &Op::Shares).await {
         Ok(got) => got,
         Err(e) => return e,
@@ -149,11 +151,13 @@ pub async fn shares(state: &Arc<State>, cmd: &Value) -> Value {
     let items = reply["shares"].as_array().map(|a| a.as_slice()).unwrap_or_default();
     crate::sink::saw(state, &id, items);
     crate::numbers::saw(state, &id, &name, &numbers(items));
-    // A local port for every share this device may use, on its share number when it can; the
-    // ones of shares that are gone, or no longer for this device, are given back first.
+    // A local port for every share this device may use, on its share number when it can (a lease
+    // on the sharer's own port number); the ones of shares that are gone, or no longer for this
+    // device, are given back first.
     let usable: Vec<(u16, Option<u16>)> =
         theirs.iter().filter(|(_, _, allow)| mine(&me, allow)).map(|(port, s, _)| (*port, number(s))).collect();
-    state.maps.keep(&id, &usable.iter().map(|(port, _)| *port).collect::<Vec<u16>>());
+    let leases: Vec<u16> = theirs.iter().filter(|(_, s, allow)| mine(&me, allow) && s["lease"] == true).map(|(port, _, _)| *port).collect();
+    state.maps.refresh(&id, &usable.iter().map(|(port, _)| *port).collect::<Vec<u16>>(), &leases, listed);
     let locals = crate::maps::ensure_all(state, &id, &usable).await;
     let local_of = |port: u16| usable.iter().zip(&locals).find(|((p, _), _)| *p == port).and_then(|(_, l)| *l);
     let shares: Vec<Value> = theirs
@@ -161,7 +165,10 @@ pub async fn shares(state: &Arc<State>, cmd: &Value) -> Value {
         .map(|(port, s, allow)| {
             let (local, proto) = (local_of(port), protocol(s, port));
             let mut v = row(&me, port, proto, s["note"].as_str().unwrap_or(""), allow, s["listening"] == true, local);
-            told(&mut v, s, proto, local, state.maps.honoured(number(s)));
+            told(&mut v, s, proto, local, wanted(state, s));
+            if s["lease"] == true {
+                v["lease"] = json!(true);
+            }
             v
         })
         .collect();
@@ -171,6 +178,15 @@ pub async fn shares(state: &Arc<State>, cmd: &Value) -> Value {
 }
 
 pub use rapp_ports::{number, numbers};
+
+/// The share number this device takes for an item of another device's table (see
+/// `Maps::honoured`); none for a lease, which takes the sharer's own port number instead.
+pub fn wanted(state: &State, item: &Value) -> Option<u16> {
+    if item["lease"] == true {
+        return None;
+    }
+    state.maps.honoured(number(item))
+}
 
 /// What an item of another device's table speaks: what it says, or for a sharer from before
 /// protocols what its port suggests.
@@ -268,6 +284,63 @@ pub async fn unshare(state: &State, cmd: &Value) -> Value {
         Ok(was) => ok(json!({"was": was})),
         Err(e) => err(&e),
     }
+}
+
+/// IPC `lease`: leases `port` (`proto` `http` or `https`) of the device `to` means for a link tapped
+/// on it, from its terminal `term` when there is one, and gives it a local port here:
+/// `{"port","local","temp"}` (`temp` false: a share that was there already is used). Bounded by
+/// `HOSTS_WAIT` (`offline`). On this device itself the port is reached as it is.
+pub async fn lease(state: &Arc<State>, cmd: &Value) -> Value {
+    let Some(port) = sharing::port_of(&cmd["port"]) else { return err("bad port") };
+    let Some(proto) = cmd["proto"].as_str().filter(|p| matches!(*p, "http" | "https")) else { return err("bad proto") };
+    let id = match there(state, cmd) {
+        Err(e) => return e,
+        Ok(None) => return ok(json!({"port": port, "local": port, "temp": false})),
+        Ok(Some(id)) => id,
+    };
+    let leased = match tokio::time::timeout(HOSTS_WAIT, pipe::lease(state, &id, port, proto, cmd["term"].as_str())).await {
+        Ok(Ok(leased)) => leased,
+        Ok(Err(e)) => return err(e.as_str()),
+        Err(_) => return err("offline"),
+    };
+    if let Some(local) = crate::maps::place_lease(state, &id, &leased).await {
+        return ok(json!({"port": port, "local": local, "temp": leased.temp}));
+    }
+    // No port here to reach it on: a lease is given back rather than left to its idle hours.
+    state.maps.forget(&id, port);
+    if leased.temp {
+        let _ = tokio::time::timeout(HOSTS_WAIT, pipe::unlease(state, &id, port)).await;
+    }
+    err("no local port")
+}
+
+/// IPC `unlease`: takes this device off the lease of `port` of the device `to` means
+/// (`{"was"}`), and closes the lease map here, whatever the sharer answered: this device is
+/// done with it. A map of an ordinary share stays.
+pub async fn unlease(state: &State, cmd: &Value) -> Value {
+    let Some(port) = sharing::port_of(&cmd["port"]) else { return err("bad port") };
+    let id = match there(state, cmd) {
+        Err(e) => return e,
+        Ok(None) => return ok(json!({"was": false})),
+        Ok(Some(id)) => id,
+    };
+    let got = tokio::time::timeout(HOSTS_WAIT, pipe::unlease(state, &id, port)).await;
+    if state.maps.is_lease(&id, port) {
+        state.maps.forget(&id, port);
+    }
+    match got {
+        Ok(Ok(was)) => ok(json!({"was": was})),
+        Ok(Err(e)) => err(e.as_str()),
+        Err(_) => err("offline"),
+    }
+}
+
+/// The device `to` means for `lease`/`unlease`, which need one: its ID, or None for this device.
+fn there(state: &State, cmd: &Value) -> Result<Option<String>, Value> {
+    if !cmd["to"].is_string() {
+        return Err(err("unknown name"));
+    }
+    Ok(target(state, cmd)?.map(|(id, _)| id))
 }
 
 #[cfg(test)]
