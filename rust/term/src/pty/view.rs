@@ -396,6 +396,7 @@ mod tests {
             input_at: AtomicU64::new(0),
             input_ms: AtomicU64::new(0),
             seq_ms: AtomicU64::new(0),
+            working_ms: AtomicU64::new(0),
             next: Mutex::new(None),
             ps_seq: AtomicU64::new(0),
             shell_last: std::sync::atomic::AtomicBool::new(false),

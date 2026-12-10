@@ -7,7 +7,7 @@ mod fake;
 #[path = "common/pty.rs"]
 mod pty;
 
-use fake::fake_bin;
+use fake::fake_bin_waits;
 use pty::{key_of, short_dir, socket_of, wait_dir, wait_status, zsh_setup, zsh_window, Viewer, Window, WAIT};
 use rapp_term::by::By;
 use rapp_term::pty::saved::{self, Snapshot};
@@ -103,11 +103,16 @@ async fn force_parks_it_anyway() {
 /// A zsh with the hook and a fake `codex` ahead of all else in its `PATH`, started at rest (`idle`); its key and its log.
 /// None when there is no zsh here.
 async fn with_codex() -> Option<(tempfile::TempDir, PathBuf, tempfile::TempDir, Window, String, PathBuf)> {
+    with_codex_waits("").await
+}
+
+/// [`with_codex`] whose `codex` runs `waits` before it stops ([`fake_bin_waits`]).
+async fn with_codex_waits(waits: &str) -> Option<(tempfile::TempDir, PathBuf, tempfile::TempDir, Window, String, PathBuf)> {
     let (d, term, home) = zsh_setup()?;
     std::fs::write(d.path().join("term.json"), json!({ "history": true }).to_string()).unwrap();
     let (bin, log) = (home.path().join("bin"), home.path().join("codex.log"));
     std::fs::create_dir(&bin).unwrap();
-    fake_bin(&bin, "codex", &log);
+    fake_bin_waits(&bin, "codex", &log, waits);
     std::fs::write(home.path().join(".zshrc"), format!("PS1='%# '\nPATH={}:$PATH\n", bin.display())).unwrap();
     let w = zsh_window(&term, home.path(), &["--name", "t"]);
     let key = key_of(&term, "t").await;
@@ -203,6 +208,37 @@ async fn park_leaves_a_draft_alone() {
     assert_eq!(park(&term, None, false).await, json!({ "ok": true }));
     gone_within(&mut w, at, Duration::from_secs(2));
     assert_eq!(read_log(&log), ["-a on-request"]);
+    let s = snapshot(&term, &key);
+    assert_eq!((s.end.unwrap().how.as_str(), s.convo), ("parked", None));
+}
+
+/// A draft typed into the window while codex worked is in its box still after it stopped, and the stop is newer than the draft:
+/// no tag goes behind it. It is put away all the same, with no handle.
+#[tokio::test]
+async fn park_leaves_a_draft_typed_while_it_worked_alone() {
+    let waits = "case \"$line\" in slow) sleep 2;; esac\n";
+    let Some((_d, term, _home, mut w, key, log)) = with_codex_waits(waits).await else { return };
+    let mut v = viewer(&term, "%").await;
+    say(&mut v, "slow").await;
+    // What it prints once it said it works: the holder has taken that in by the time the window shows this.
+    let end = Instant::now() + WAIT;
+    while !w.output().contains("got: slow") {
+        assert!(Instant::now() < end, "it never worked");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop(v);
+    w.type_in(b"zq");
+    let end = Instant::now() + WAIT;
+    while !w.output().contains("zq") {
+        assert!(Instant::now() < end, "the keys never got there");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(wait_status(&term, "t").await.st.map(|s| s.state).as_deref(), Some("working"), "typed while it worked");
+    wait_state(&term, "done").await;
+    let at = Instant::now();
+    assert_eq!(park(&term, None, false).await, json!({ "ok": true }));
+    gone_within(&mut w, at, Duration::from_secs(2));
+    assert_eq!(read_log(&log), ["-a on-request", "slow"]);
     let s = snapshot(&term, &key);
     assert_eq!((s.end.unwrap().how.as_str(), s.convo), ("parked", None));
 }

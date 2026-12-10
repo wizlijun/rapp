@@ -25,6 +25,8 @@ pub struct Moment<'a> {
     pub state: Option<&'a str>,
     /// Somebody typed since it stopped.
     pub typed_since_stop: bool,
+    /// Somebody typed since it last went to work: a draft typed while it worked is older than its stop.
+    pub typed_since_working: bool,
     /// Whether its input box is on the screen with nothing in it; none when that cannot be told (all but Claude Code).
     pub box_empty: Option<bool>,
     /// What is typed is not shown: it may be a password.
@@ -38,10 +40,12 @@ pub fn tag_now(m: &Moment, key: &str) -> Option<String> {
     let prog = m.prog?;
     let rename = resume::rename_of(prog)?;
     let at_rest = matches!(m.state, Some("idle" | "done" | "error"));
-    // Only Claude Code's box can be read; of another one, that nobody typed since it stopped has to do.
-    let box_ok = match prog {
-        "claude" => m.box_empty == Some(true),
-        _ => m.box_empty != Some(false),
+    // Only Claude Code's box can be read; of another one, that nobody typed since it stopped, nor since it last went to work
+    // (a draft typed meanwhile is in the box still), has to do. A message typed and sent in the window came before the work.
+    let box_ok = match (prog, m.box_empty) {
+        ("claude", b) => b == Some(true),
+        (_, Some(b)) => b,
+        (_, None) => !m.typed_since_working,
     };
     // A handle of another program, that ran before, is none of this one's; nor is a name the user gave that one.
     let theirs = m.now.known.as_ref().is_some_and(|c| c.prog != prog);
@@ -104,6 +108,7 @@ fn send_tag(shared: &Shared) -> Option<saved::Convo> {
         prog: prog.as_deref(),
         state: st.as_ref().map(|s| s.state.as_str()),
         typed_since_stop: reply::typed_since(shared),
+        typed_since_working: typed_since_working(shared),
         box_empty,
         hides: shared.hides_input(),
         now: &now,
@@ -113,6 +118,12 @@ fn send_tag(shared: &Shared) -> Option<saved::Convo> {
     reply::send(shared, &mut line, format!("{text}\r").into_bytes()).ok()?;
     let value = text.split_once(' ').map_or_else(String::new, |(_, v)| v.to_string());
     Some(saved::Convo { prog: prog?, how: "tag".into(), value })
+}
+
+/// Whether somebody typed since the program last went to `working`; not when it never did.
+fn typed_since_working(shared: &Shared) -> bool {
+    let at = shared.working_ms.load(Ordering::Relaxed);
+    at != 0 && shared.input_ms.load(Ordering::Relaxed) >= at
 }
 
 /// Which program the command is for, as the snapshot has it ([`holder::runs_now`]), for who has `shell` locked (`line`).
@@ -149,7 +160,15 @@ mod tests {
     const KEY: &str = "1796734500T00";
 
     fn base(now: &convo::Now) -> Moment<'_> {
-        Moment { prog: Some("claude"), state: Some("done"), typed_since_stop: false, box_empty: Some(true), hides: false, now }
+        Moment {
+            prog: Some("claude"),
+            state: Some("done"),
+            typed_since_stop: false,
+            typed_since_working: false,
+            box_empty: Some(true),
+            hides: false,
+            now,
+        }
     }
 
     #[test]
@@ -162,6 +181,9 @@ mod tests {
         // Codex has no box that can be read: nobody typed since it stopped has to do.
         let codex = Moment { prog: Some("codex"), box_empty: None, ..base(&none) };
         assert_eq!(tag_now(&codex, KEY).as_deref(), Some("/rename rapp-1796734500T00"));
+        // A draft typed while it worked: codex's box cannot be read, so it is taken to be there still. Claude's box is read.
+        assert_eq!(tag_now(&Moment { typed_since_working: true, ..codex }, KEY), None);
+        assert!(tag_now(&Moment { typed_since_working: true, ..base(&none) }, KEY).is_some());
 
         let id = convo::Now { known: Some(saved::Convo { prog: "claude".into(), how: "id".into(), value: "u".into() }), no_tag: false };
         let tag = convo::Now { known: Some(saved::Convo { prog: "claude".into(), how: "tag".into(), value: "mine".into() }), no_tag: true };
@@ -188,6 +210,30 @@ mod tests {
         for (what, now) in [("an id", &id), ("a tag", &tag)] {
             assert_eq!(tag_now(&codex(now), KEY).as_deref(), Some("/rename rapp-1796734500T00"), "{what}");
         }
+    }
+
+    #[test]
+    fn a_draft_typed_while_it_works_is_typed_since_working() {
+        let (sh, _rx) = reply::tests::shared();
+        let ps = |state: &str, seq: u64| serde_json::from_value::<super::super::ps::Ps>(json!({"state": state, "seq": seq})).unwrap();
+        // A message typed and sent in the window, then the work it started.
+        sh.note_input();
+        assert!(!typed_since_working(&sh), "never worked");
+        sh.set_ps(Some(ps("working", 1)));
+        assert!(!typed_since_working(&sh));
+        // A draft while it works; it stops later, so its stop is newer than the draft. (Its work began a millisecond after the
+        // message at the least.)
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        sh.note_input();
+        sh.set_ps(Some(ps("done", 2)));
+        assert!(!reply::typed_since(&sh));
+        assert!(typed_since_working(&sh));
+        // The next message sent starts the next work: nothing is typed since that.
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        sh.note_input();
+        sh.set_ps(Some(ps("working", 3)));
+        sh.set_ps(Some(ps("done", 4)));
+        assert!(!typed_since_working(&sh));
     }
 
     #[test]

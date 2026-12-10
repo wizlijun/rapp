@@ -101,6 +101,8 @@ pub struct Shared {
     pub input_ms: AtomicU64,
     /// The Unix millisecond at which the current `ps.seq` was set; 0 when there is no status.
     pub seq_ms: AtomicU64,
+    /// The Unix millisecond at which the program last went to `working`, after the last input before that; 0 for never.
+    pub working_ms: AtomicU64,
     /// The rest of a reply that takes more than one step. Locked after `ps` and `shell`.
     pub next: Mutex<Option<reply::Step>>,
     /// How often `ps` changed (`ps.seq`), its going away counted: the program's part of [`st::St::seq`]. Set under `ps`.
@@ -354,17 +356,22 @@ impl Shared {
             (None, Some(o)) => self.ps_seq.store(o.seq + 1, Ordering::Relaxed),
             (None, None) => {}
         }
+        // Never at or before the last input: that input came earlier, so it must not count as typed over this question (or
+        // while it works) even when both land in one millisecond.
+        let after_input = || {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            now.max(self.input_ms.load(Ordering::Relaxed) + 1)
+        };
         let ms = match &new {
             None => 0,
             Some(n) if ps.as_ref().is_some_and(|o| o.seq == n.seq) => self.seq_ms.load(Ordering::Relaxed),
-            // Never at or before the last input: that input came earlier, so it must not count as typed over this
-            // question even when both land in one millisecond.
-            Some(_) => {
-                let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-                now.max(self.input_ms.load(Ordering::Relaxed) + 1)
-            }
+            Some(_) => after_input(),
         };
         self.seq_ms.store(ms, Ordering::Relaxed);
+        let works = |p: Option<&ps::Ps>| p.is_some_and(|p| p.state == "working");
+        if works(new.as_ref()) && !works(ps.as_ref()) {
+            self.working_ms.store(after_input(), Ordering::Relaxed);
+        }
         *ps = new;
     }
 

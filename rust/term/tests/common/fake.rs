@@ -5,8 +5,15 @@ use std::path::{Path, PathBuf};
 /// Writes the program `name` into `dir`, an `sh` script: it writes its arguments as the first line of `log` and says it is
 /// `idle` (OSC 7501); then for each line it reads it adds that to `log`, says it is `working`, prints `got: <the line>` and
 /// says it is `done`. Gives its path.
+#[allow(dead_code)]
 pub fn fake_bin(dir: &Path, name: &str, log: &Path) -> PathBuf {
     fake(dir, name, log, "")
+}
+
+/// [`fake_bin`] that runs `waits` (lines of `sh`; the line it read is `$line`) each time before it says it stopped.
+#[allow(dead_code)]
+pub fn fake_bin_waits(dir: &Path, name: &str, log: &Path, waits: &str) -> PathBuf {
+    fake(dir, name, log, waits)
 }
 
 /// [`fake_bin`] for `claude` that also draws Claude Code's input box with nothing in it before it says it stopped: only then is
