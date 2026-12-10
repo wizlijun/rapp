@@ -301,6 +301,7 @@ impl Host {
         let why = match checked {
             Check::AllowAll(w) => Some(w),
             Check::Unknown(p) => why.or(Some(format!("不认识 {p} 的权限配置，没有检查"))),
+            Check::Warn(w) => why.or(Some(w)),
             Check::Fine => why,
         };
         match why {

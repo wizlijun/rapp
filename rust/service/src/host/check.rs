@@ -11,6 +11,8 @@ pub enum Check {
     Fine,
     /// Every check off: why, for the user, in words that name the place and not what else is there.
     AllowAll(String),
+    /// Started, but one thing is worth saying (Claude Code without `Bash(osascript *)` in its deny list).
+    Warn(String),
     /// A program not in the table: started, but nothing was checked.
     Unknown(String),
 }
@@ -29,7 +31,11 @@ pub fn check(start: &[String], dir: &Path, home: &Path) -> Check {
                     return Check::AllowAll(format!("{} 里 permissions.defaultMode 是 bypassPermissions，改掉后再开", shown(&f, home)));
                 }
             }
-            Check::Fine
+            if claude_denies_osascript(dir, home) {
+                Check::Fine
+            } else {
+                Check::Warn(OSASCRIPT_WARN.into())
+            }
         }
         "codex" => {
             let f = home.join(".codex/config.toml");
@@ -41,6 +47,17 @@ pub fn check(start: &[String], dir: &Path, home: &Path) -> Check {
         "opencode" => Check::Fine,
         _ => Check::Unknown(prog),
     }
+}
+
+pub const OSASCRIPT_WARN: &str = "建议在 Host 的拒绝名单里加 Bash(osascript *)：它能用 osascript 往终端里模拟按键，冒充你按允许";
+
+/// Whether one of Claude Code's settings files has an `osascript` entry in `permissions.deny`.
+fn claude_denies_osascript(dir: &Path, home: &Path) -> bool {
+    [dir.join(".claude/settings.json"), dir.join(".claude/settings.local.json"), home.join(".claude/settings.json")].iter().any(|f| {
+        let Ok(text) = std::fs::read_to_string(f) else { return false };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return false };
+        v["permissions"]["deny"].as_array().is_some_and(|a| a.iter().filter_map(|e| e.as_str()).any(|e| e.starts_with("Bash(osascript")))
+    })
 }
 
 /// `f` as the user would write it.
@@ -91,7 +108,14 @@ mod tests {
         std::fs::create_dir_all(home.join(".claude")).unwrap();
         std::fs::create_dir_all(home.join(".codex")).unwrap();
         let c = |a: &[&str]| check(&argv(a), &dir, &home);
+        assert_eq!(c(&["claude"]), Check::Warn(OSASCRIPT_WARN.into()), "no deny list: a warning, not a stop");
+        std::fs::write(dir.join(".claude/settings.json"), r#"{"permissions":{"deny":["Bash(osascript *)"]}}"#).unwrap();
         assert_eq!(c(&["claude"]), Check::Fine);
+        std::fs::write(dir.join(".claude/settings.json"), r#"{"permissions":{"deny":["Bash(rm *)"]}}"#).unwrap();
+        assert!(matches!(c(&["claude"]), Check::Warn(w) if w.contains("Bash(osascript *)")));
+        std::fs::write(dir.join(".claude/settings.json"), r#"{"permissions":{"deny":["Bash(osascript *)"]}}"#).unwrap();
+        assert_eq!(c(&["codex"]), Check::Fine, "other harnesses: no warning");
+        assert_eq!(c(&["opencode"]), Check::Fine);
         assert!(matches!(c(&["claude", "--dangerously-skip-permissions"]), Check::AllowAll(w) if w.contains("--dangerously-skip-permissions")));
         assert!(matches!(c(&["claude", "--permission-mode", "bypassPermissions"]), Check::AllowAll(_)));
         assert_eq!(c(&["claude", "--permission-mode", "plan"]), Check::Fine);
