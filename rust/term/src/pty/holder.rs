@@ -296,6 +296,10 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         secret_asked: AtomicBool::new(false),
         #[cfg(unix)]
         tap: std::sync::OnceLock::new(),
+        #[cfg(unix)]
+        window_card: Mutex::new(None),
+        #[cfg(unix)]
+        window_answer: Mutex::new(None),
     });
     let (listener, path) = local::listen(&opts.dir, pid).await?;
     let bound = Bound(path);
@@ -483,6 +487,7 @@ async fn run_unix(
                 tick_sync(&shared, Emu::tick);
                 resize_window(&window, &shared);
                 refresh_title(&window, &shared);
+                card_tick(&window, &shared);
             }
         }
     };
@@ -1118,6 +1123,11 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// The Unix millisecond now.
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
 #[cfg_attr(not(unix), allow(dead_code))]
 fn exit_code(status: Result<std::io::Result<ExitStatus>, oneshot::error::RecvError>) -> i32 {
     match status {
@@ -1330,6 +1340,9 @@ pub(super) fn pump_output<W: Write>(
         // A window that is gone is no reason to stop: viewers still see the screen.
         {
             let mut w = window.lock().unwrap_or_else(|e| e.into_inner());
+            // A card's line is not to scroll up with the output: it goes before it, and is drawn again after.
+            #[cfg(unix)]
+            lift_card(&mut w, shared);
             let _ = w.output(&b[..n]);
             if !ignores_resize(shared) {
                 let _ = w.resize_if_idle(&shared.fit);
@@ -1342,6 +1355,8 @@ pub(super) fn pump_output<W: Write>(
             }
             // Under the window's lock, so bytes of our own (`clear_leftovers`) reach both in the same order.
             guarded(shared, None, |emu| feed(emu, &b[..n]));
+            #[cfg(unix)]
+            put_card(&mut w, shared);
         }
         #[cfg(unix)]
         if let Some(tap) = shared.tap.get() {
@@ -1422,22 +1437,130 @@ fn pump_keyboard(input: mpsc::UnboundedSender<Vec<u8>>, shared: &Shared) {
         match stdin.read(&mut b) {
             Ok(0) => return,
             Ok(n) => {
-                let typed = !super::reports::only_reports(&b[..n]);
-                let line = shared.fill_line(&b[..n]);
-                if typed {
-                    shared.hear(&line, Heard::Keys);
-                }
-                if input.send(b[..n].to_vec()).is_err() {
+                if !from_keyboard(&input, shared, &b[..n], now_ms()) {
                     return;
-                }
-                if typed {
-                    shared.note_input();
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => return,
         }
     }
+}
+
+/// One read `bytes` from the window's keyboard at the Unix millisecond `now_ms`. A y or n to the card shown there is
+/// its answer and goes no further, not even as typing; the rest goes to the program. False once the queue is gone.
+fn from_keyboard(input: &mpsc::UnboundedSender<Vec<u8>>, shared: &Shared, bytes: &[u8], now_ms: u64) -> bool {
+    #[cfg(unix)]
+    if answer_card(shared, bytes, now_ms) {
+        return true;
+    }
+    #[cfg(not(unix))]
+    let _ = now_ms;
+    let typed = !super::reports::only_reports(bytes);
+    let line = shared.fill_line(bytes);
+    if typed {
+        shared.hear(&line, Heard::Keys);
+    }
+    if input.send(bytes.to_vec()).is_err() {
+        return false;
+    }
+    if typed {
+        shared.note_input();
+    }
+    true
+}
+
+/// Whether `bytes` from the window's keyboard answered the card shown there; the answer is then kept for the status and
+/// the card is gone (the line goes at the next tick).
+#[cfg(unix)]
+fn answer_card(shared: &Shared, bytes: &[u8], now_ms: u64) -> bool {
+    use super::window_card::{take, Take};
+    let mut card = shared.window_card.lock().unwrap_or_else(|e| e.into_inner());
+    let Take::Taken(a) = take(card.as_ref(), bytes, now_ms) else { return false };
+    *card = None;
+    *shared.window_answer.lock().unwrap_or_else(|e| e.into_inner()) = Some(a);
+    drop(card);
+    shared.touch();
+    true
+}
+
+/// Shows `card` in the window, as of the Unix millisecond `now_ms`, or takes the one there away (none). The answer to
+/// the card shown is kept while that card is shown again; it is not shown once more then.
+#[cfg(unix)]
+fn show_card(shared: &Shared, card: Option<super::window_card::WindowCard>, now_ms: u64) {
+    let mut shown = shared.window_card.lock().unwrap_or_else(|e| e.into_inner());
+    let mut answer = shared.window_answer.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(card) = card else {
+        (*shown, *answer) = (None, None);
+        return;
+    };
+    if answer.is_some_and(|a| a.seq == card.seq) {
+        return;
+    }
+    *answer = None;
+    // The same card again keeps when it first came: the half second has run already.
+    let at = shown.as_ref().filter(|(c, _)| c.seq == card.seq).map_or(now_ms, |(_, at)| *at);
+    *shown = Some((card, at));
+}
+
+/// Takes the card's line off the last row, the row the emulator has put back, before more output reaches the window.
+/// `w` is the window, locked; the emulator has not been fed what is to come.
+#[cfg(unix)]
+fn lift_card<W: Write>(w: &mut Window<W>, shared: &Shared) {
+    if !w.card.up || !w.at_rest() {
+        return;
+    }
+    // Even inside a synchronized update: what the window shows now is what the emulator was fed.
+    let s = guarded(shared, None, |emu| {
+        let s = emu.screen();
+        (s.rows, s.lines.last().cloned().unwrap_or_default())
+    });
+    if let Some((rows, row)) = s {
+        let _ = w.own(&super::window_card::repaint(&row, rows));
+    }
+    w.card.up = false;
+}
+
+/// Brings the window to what `shared.window_card` holds: its line over the last row (with the title and one bell when
+/// it is new), or, with none, the row back and the title let go. Only between sequences. `w` is the window, locked.
+#[cfg(unix)]
+fn put_card<W: Write>(w: &mut Window<W>, shared: &Shared) {
+    use super::window_card::{banner, Drawn, TITLE};
+    if !w.is_tty() || !w.at_rest() {
+        return;
+    }
+    let want = shared.window_card.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(c, _)| c.clone());
+    let Some(card) = want else {
+        lift_card(w, shared);
+        if w.card.seq.take().is_some() {
+            let fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let own = shared.title.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let _ = w.release_title(&fg, own.as_deref(), Instant::now());
+        }
+        return;
+    };
+    let new = w.card.seq != Some(card.seq);
+    if !new && w.card.up {
+        return;
+    }
+    let (cols, rows) = shared.emu.lock().unwrap_or_else(|e| e.into_inner()).size();
+    let _ = w.own(&banner(&card.line, cols, rows));
+    if new {
+        let _ = w.hold_title(TITLE);
+        let _ = w.own(b"\x07");
+    }
+    w.card = Drawn { seq: Some(card.seq), up: true };
+}
+
+/// [`put_card`] from the main loop. Never waits for the window, like `resize_window`.
+#[cfg(unix)]
+fn card_tick<W: Write>(window: &Mutex<Window<W>>, shared: &Shared) {
+    let mut w = match window.try_lock() {
+        Ok(w) => w,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
+    put_card(&mut w, shared);
 }
 
 /// The queue into the pty, for as long as run lives. Once the pty stops taking bytes (the program is gone) the
@@ -1516,6 +1639,12 @@ async fn client(s: local::Stream, shared: Arc<Shared>, token: Arc<str>) {
         "read" => {
             let reply = read_page(&shared, head.lines);
             let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
+        }
+        // A rApp card over the window's last row, answered with y or n typed there; none takes it away.
+        #[cfg(unix)]
+        "card" => {
+            show_card(&shared, head.card, now_ms());
+            let _ = w.write_all(b"{\"ok\":true}\n").await;
         }
         "end" => {
             // The answer goes first; only then does the run begin to end.
@@ -1962,6 +2091,10 @@ mod tests {
             secret_asked: AtomicBool::new(false),
             #[cfg(unix)]
             tap: std::sync::OnceLock::new(),
+            #[cfg(unix)]
+            window_card: Mutex::new(None),
+            #[cfg(unix)]
+            window_answer: Mutex::new(None),
         };
         (sh, rx)
     }
@@ -2358,6 +2491,140 @@ mod tests {
         tokio::time::sleep(PREFILL_HOOKED_WAIT + Duration::from_secs(1)).await;
         assert!(!sh.shell.lock().unwrap().prefill);
         assert!(rx.try_recv().is_err());
+    }
+
+    #[cfg(unix)]
+    fn card(seq: u64) -> super::super::window_card::WindowCard {
+        super::super::window_card::WindowCard { seq, line: format!("rApp：card {seq}") }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_y_typed_in_the_window_answers_the_card_and_reaches_nobody() {
+        use super::super::window_card::WindowAnswer;
+        let (sh, mut rx) = shared_with_input(30, 4);
+        show_card(&sh, Some(card(4)), 1000);
+        assert_eq!(sh.status().answer(), None);
+        assert!(from_keyboard(&sh.input, &sh, b"y", 1600));
+        assert!(rx.try_recv().is_err(), "the program got the y");
+        assert_eq!(sh.status().answer(), Some(WindowAnswer { seq: 4, allow: true }));
+        // Not typing: the card is not void for it.
+        assert_eq!((sh.input_ms.load(Ordering::Relaxed), sh.status().input), (0, 0));
+        assert!(sh.window_card.lock().unwrap().is_none());
+        // Kept while serve sends the same card again, which is not shown again.
+        show_card(&sh, Some(card(4)), 1700);
+        assert_eq!(sh.status().answer(), Some(WindowAnswer { seq: 4, allow: true }));
+        assert!(sh.window_card.lock().unwrap().is_none());
+        // Gone with another card.
+        show_card(&sh, Some(card(5)), 2000);
+        assert_eq!(sh.status().answer(), None);
+        // Too soon after it appeared: typing, which goes to the program.
+        assert!(from_keyboard(&sh.input, &sh, b"n", 2300));
+        assert_eq!(rx.try_recv().unwrap(), b"n");
+        assert!(sh.input_ms.load(Ordering::Relaxed) > 0);
+        assert_eq!(sh.status().answer(), None);
+        // Any other key as well.
+        assert!(from_keyboard(&sh.input, &sh, b"q", 2600));
+        assert_eq!(rx.try_recv().unwrap(), b"q");
+        assert!(from_keyboard(&sh.input, &sh, b"N", 2600));
+        assert!(rx.try_recv().is_err());
+        assert_eq!(sh.status().answer(), Some(WindowAnswer { seq: 5, allow: false }));
+        // The same card shown again later keeps when it first came.
+        show_card(&sh, Some(card(6)), 3000);
+        show_card(&sh, Some(card(6)), 9000);
+        assert_eq!(sh.window_card.lock().unwrap().as_ref().map(|c| c.1), Some(3000));
+        show_card(&sh, None, 9100);
+        assert_eq!(sh.status().answer(), None);
+        assert!(sh.window_card.lock().unwrap().is_none());
+        // With no card a y is only a y.
+        assert!(from_keyboard(&sh.input, &sh, b"y", 9900));
+        assert_eq!(rx.try_recv().unwrap(), b"y");
+    }
+
+    /// Serve shows the card over the socket and reads the answer in the status. A y sent with `reply` is no answer.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn only_the_window_answers_a_card_shown_over_the_socket() {
+        use super::super::window_card::WindowAnswer;
+        let d = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        local::ensure_dirs(d.path()).unwrap();
+        let (l, path) = local::listen(d.path(), 77).await.unwrap();
+        let (sh, mut rx) = shared_with_input(30, 4);
+        let sh = Arc::new(sh);
+        tokio::spawn(accept(l, sh.clone(), "tok".into()));
+        local::card(&path, "tok", Some(&card(4))).await.unwrap();
+        assert_eq!(sh.window_card.lock().unwrap().as_ref().map(|c| c.0.clone()), Some(card(4)));
+        // Long after it appeared.
+        sh.window_card.lock().unwrap().as_mut().unwrap().1 = 0;
+        let _ = local::reply(&path, "tok", &serde_json::json!({ "text": "y" })).await;
+        let _ = sh.input.send(b"y".to_vec());
+        let st = local::status(&path, "tok").await.unwrap();
+        assert_eq!(st.answer(), None);
+        assert!(!serde_json::to_string(&st).unwrap().contains("answer"));
+        while rx.try_recv().is_ok() {}
+        assert!(from_keyboard(&sh.input, &sh, b"y", now() * 1000));
+        assert!(rx.try_recv().is_err());
+        assert_eq!(local::status(&path, "tok").await.unwrap().answer(), Some(WindowAnswer { seq: 4, allow: true }));
+        local::card(&path, "tok", None).await.unwrap();
+        assert_eq!(local::status(&path, "tok").await.unwrap().answer(), None);
+    }
+
+    /// The line goes over the last row with the title and one bell, comes back after the program's output, and the row
+    /// is put back from the emulator when the card goes.
+    #[cfg(unix)]
+    #[test]
+    fn the_card_line_stays_over_the_program_and_the_row_comes_back() {
+        use super::super::window_card::{banner, repaint, title, TITLE};
+        let (sh, _rx) = shared_with_input(20, 4);
+        *sh.title.lock().unwrap() = Some("vim".into());
+        let window = Mutex::new(Window::new(Vec::new()));
+        let out = |from: usize| window.lock().unwrap().get_ref()[from..].to_vec();
+        let pump = |b: &'static [u8]| {
+            let (tx, _d) = oneshot::channel();
+            pump_output(Chunks(VecDeque::from([b])), &window, &sh, tx, Emu::feed, None, |_: &Shared| {});
+        };
+        pump(b"\x1b[4;1Hbottom\x1b[1;1H");
+        let at = window.lock().unwrap().get_ref().len();
+        show_card(&sh, Some(card(4)), 1000);
+        card_tick(&window, &sh);
+        let mut want = banner("rApp：card 4", 20, 4);
+        want.extend(title(TITLE));
+        want.push(0x07);
+        assert_eq!(out(at), want);
+        // Once.
+        let at = window.lock().unwrap().get_ref().len();
+        card_tick(&window, &sh);
+        assert_eq!(out(at), b"");
+        // Around the program's output: the row the program had first, then the line again, with no bell.
+        let row = sh.emu.lock().unwrap().screen().lines[3].clone();
+        assert!(row.contains("bottom"), "{row:?}");
+        pump(b"x");
+        let mut want = repaint(&row, 4);
+        want.extend(b"x");
+        want.extend(banner("rApp：card 4", 20, 4));
+        assert_eq!(out(at), want);
+        // Not while the output stops inside a sequence.
+        let at = window.lock().unwrap().get_ref().len();
+        pump(b"\x1b[3");
+        let mut want = repaint(&row, 4);
+        want.extend(b"\x1b[3");
+        assert_eq!(out(at), want);
+        let at = window.lock().unwrap().get_ref().len();
+        pump(b"1m");
+        let mut want = b"1m".to_vec();
+        want.extend(banner("rApp：card 4", 20, 4));
+        assert_eq!(out(at), want);
+        // Answered: the row is put back and the program's title with it.
+        let at = window.lock().unwrap().get_ref().len();
+        show_card(&sh, None, 2000);
+        card_tick(&window, &sh);
+        let mut want = repaint(&sh.emu.lock().unwrap().screen().lines[3], 4);
+        want.extend(title("vim"));
+        assert_eq!(out(at), want);
+        let at = window.lock().unwrap().get_ref().len();
+        pump(b"y");
+        card_tick(&window, &sh);
+        assert_eq!(out(at), b"y");
     }
 
     #[test]

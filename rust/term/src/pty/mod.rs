@@ -31,6 +31,7 @@ pub mod sweep;
 pub mod sysdialog;
 pub mod title;
 pub mod view;
+pub mod window_card;
 pub mod wintitle;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -128,6 +129,13 @@ pub struct Shared {
     /// Where what happens is told for the timeline; empty when this terminal has none.
     #[cfg(unix)]
     pub tap: std::sync::OnceLock<record::Tap>,
+    /// The rApp card shown in the window, and the Unix millisecond it came; none when none waits there. Locked before
+    /// `window_answer`.
+    #[cfg(unix)]
+    pub window_card: Mutex<Option<(window_card::WindowCard, u64)>>,
+    /// What the window's own keyboard answered to a card, until another card or none is shown.
+    #[cfg(unix)]
+    pub window_answer: Mutex<Option<window_card::WindowAnswer>>,
 }
 
 /// What is sent to the program, for the timeline.
@@ -443,6 +451,8 @@ impl Shared {
             base,
             #[cfg(unix)]
             resume,
+            #[cfg(unix)]
+            answer: *self.window_answer.lock().unwrap_or_else(|e| e.into_inner()),
         }
     }
 }

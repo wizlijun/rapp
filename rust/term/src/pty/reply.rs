@@ -361,6 +361,10 @@ pub(super) mod tests {
             secret_asked: AtomicBool::new(false),
             #[cfg(unix)]
             tap: std::sync::OnceLock::new(),
+            #[cfg(unix)]
+            window_card: Mutex::new(None),
+            #[cfg(unix)]
+            window_answer: Mutex::new(None),
         };
         (sh, rx)
     }

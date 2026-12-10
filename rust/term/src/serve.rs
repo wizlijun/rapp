@@ -2159,6 +2159,8 @@ mod tests {
             base: None,
             #[cfg(unix)]
             resume: false,
+            #[cfg(unix)]
+            answer: None,
         }
     }
 
