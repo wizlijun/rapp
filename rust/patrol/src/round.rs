@@ -1,0 +1,791 @@
+//! One round of the patrol (spec §7), as `cmd_patrol` of bin/host: `Patrol::begin` takes the lock and reads the state,
+//! `round` decides what to report and why to wake the Host, the caller sends the reports and puts each result in,
+//! `finish` writes the log line, the status time and the state.
+
+use crate::config::Config;
+use crate::decide::{self, Item};
+use crate::rules::{self, Marks};
+use crate::sent::{self, Sent, SentMap};
+use crate::store::{self, Lock, Store};
+use crate::terms::{self, Diff, Row, Snap};
+use crate::time::Now;
+use crate::chars;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+pub const TERMS: &str = "terms.json";
+pub const DECIDE: &str = "decide.json";
+pub const RULES: &str = "env.json";
+pub const EVENTS: &str = "events.json";
+pub const ROUND: &str = "round.json";
+pub const WAKE: &str = "wake.json";
+
+/// The last round.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RoundInfo {
+    pub at: String,
+    pub epoch: u64,
+    /// `cli` or `component`.
+    pub who: String,
+    pub line: String,
+    /// What went wrong last time: the same again wakes nobody.
+    #[serde(default)]
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Event {
+    pub date: String,
+    pub name: String,
+    pub what: String,
+}
+
+/// A report to send: `text` goes out, `content` is kept.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Emit {
+    pub key: String,
+    /// info, ask or clear.
+    pub level: String,
+    pub text: String,
+    pub content: String,
+    result: Option<(bool, String)>,
+}
+
+impl Emit {
+    /// How many times one that is not taken is sent.
+    pub const TRIES: u32 = 2;
+
+    fn new(key: &str, level: &str, content: &str, now: &Now) -> Emit {
+        let clear = level == "clear";
+        Emit {
+            key: key.into(),
+            level: level.into(),
+            text: if clear { String::new() } else { format!("{} {content}", now.stamp()) },
+            content: if clear { "（clear，空）".into() } else { content.into() },
+            result: None,
+        }
+    }
+
+    /// What came of sending it: whether the center service has it, and what the sending said.
+    pub fn sent(&mut self, sink: bool, said: String) {
+        self.result = Some((sink, said));
+    }
+}
+
+pub struct Round {
+    pub emits: Vec<Emit>,
+    rows: Vec<Row>,
+    fail: Option<String>,
+    diff: Diff,
+    items: Option<Vec<Item>>,
+    marks: Marks,
+    wakes: Vec<String>,
+    errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outcome {
+    pub line: String,
+    /// Why the Host is to be woken; none: it is not.
+    pub wakes: Vec<String>,
+}
+
+pub struct Patrol {
+    dir: PathBuf,
+    pub cfg: Config,
+    store: Store,
+    _lock: Lock,
+    now: Now,
+    who: String,
+    snap: Option<Snap>,
+    decide_old: Option<Vec<Item>>,
+    marks_old: Option<Marks>,
+    sent: SentMap,
+    info: RoundInfo,
+}
+
+impl Patrol {
+    pub fn begin(dir: &Path, now: Now, who: &str) -> Result<Patrol, String> {
+        let store = Store::of(dir);
+        let cfg = Config::load(dir)?;
+        let lock = store.lock()?;
+        Ok(Patrol {
+            dir: dir.into(),
+            cfg,
+            snap: store.load(TERMS),
+            decide_old: store.load(DECIDE),
+            marks_old: store.load(RULES),
+            sent: store.load(sent::FILE).unwrap_or_default(),
+            info: store.load(ROUND).unwrap_or_default(),
+            store,
+            _lock: lock,
+            now,
+            who: who.into(),
+        })
+    }
+
+    /// Whether there was a round before (or `rapp host init`).
+    pub fn has_snapshot(&self) -> bool {
+        self.snap.is_some()
+    }
+
+    pub fn round(&self, terms: Result<Vec<Row>, String>) -> Round {
+        let rows = match terms {
+            Ok(r) => r,
+            Err(e) => {
+                return Round {
+                    emits: Vec::new(),
+                    rows: Vec::new(),
+                    fail: Some(e.clone()),
+                    diff: Diff::default(),
+                    items: None,
+                    marks: Marks::new(),
+                    wakes: Vec::new(),
+                    errors: vec![format!("rapp term ls 失败：{e}")],
+                }
+            }
+        };
+        let (cfg, now) = (&self.cfg, &self.now);
+        let (mut wakes, mut errors) = (Vec::new(), Vec::new());
+        let diff = terms::diff(self.snap.as_ref(), &rows, cfg.blocked_rounds);
+        let items = self.read_decide(&mut errors);
+        let (new_q, answered) = match &items {
+            Some(items) => decide::diff(self.decide_old.as_deref(), items),
+            None => (Vec::new(), Vec::new()),
+        };
+        for i in &answered {
+            wakes.push(format!("等你定第 {} 条有了答复：{}", i.n, chars(&i.text, 200)));
+        }
+        let marks = rules::marks(&self.dir, &cfg.watch);
+        let changed = rules::diff(self.marks_old.as_ref(), &marks);
+        if !changed.is_empty() {
+            wakes.push(format!("Host 的规则文件被改了：{}", changed.join("；")));
+        }
+
+        let mut emits = Vec::new();
+        let mut add = |key: &str, level: &str, content: &str, force: bool| {
+            if sent::should_send(&self.sent, key, if level == "clear" { "（clear，空）" } else { content }, force) {
+                emits.push(Emit::new(key, level, content, now));
+            }
+        };
+        let bad: &[Row] = if cfg.report.bad { &diff.bad } else { &[] };
+        let back: &[terms::Back] = if cfg.report.recovered { &diff.back } else { &[] };
+        if !bad.is_empty() || !back.is_empty() {
+            let mut parts: Vec<String> = bad
+                .iter()
+                .map(|r| {
+                    let what = if r.state == "blocked" { "在等人答复，请去看一下" } else { "出错了，请去看一下" };
+                    format!("终端 {}（{}，目录 {}）停在 {}，{what}", r.name, r.fg, terms::short(&r.cwd), r.state)
+                })
+                .collect();
+            for b in back {
+                parts.push(if b.gone {
+                    format!("终端 {} 原来 {}，现在已经没了", b.row.name, b.was)
+                } else {
+                    format!("终端 {} 已从 {} 恢复，不用再处理", b.row.name, b.was)
+                });
+            }
+            let still: Vec<&str> = rows
+                .iter()
+                .filter(|r| (r.state == "blocked" || r.state == "error") && !bad.iter().any(|b| b.id == r.id))
+                .map(|r| r.name.as_str())
+                .collect();
+            let tail = if still.is_empty() { "没有别的 error 或 blocked".to_string() } else { format!("另有 {} 还没恢复", still.join("、")) };
+            parts.push(format!("本机 {} 个终端，{tail}", rows.len()));
+            add("patrol", "info", &parts.join("；"), false);
+        }
+        if cfg.report.status {
+            let task = self.first_task();
+            let last = self.sent.get("status");
+            if let (Some(task), Some(last)) = (task, last) {
+                if task != last.content && !last.content.starts_with('（') {
+                    add("status", "info", &task, false);
+                }
+            }
+        }
+        if cfg.report.decide {
+            for i in &new_q {
+                add(&format!("decide-{}", i.n), "ask", &chars(&i.text, 200), false);
+            }
+            for i in &answered {
+                add(&format!("decide-{}", i.n), "clear", "", true);
+            }
+        }
+        if cfg.report.daily {
+            let due = self.sent.get("daily").is_none_or(|l| !l.time.starts_with(&now.month_day()));
+            if due {
+                if let Some(text) = self.daily() {
+                    add("daily", "info", &text, true);
+                }
+            }
+        }
+        Round { emits, rows, fail: None, diff, items, marks, wakes, errors }
+    }
+
+    /// The items of `等你定.md`; none when it is not used. One that cannot be read keeps the last ones.
+    fn read_decide(&self, errors: &mut Vec<String>) -> Option<Vec<Item>> {
+        let name = self.cfg.files.decide.as_deref()?;
+        let path = self.cfg.file(&self.dir, &self.cfg.files.decide)?;
+        match std::fs::read_to_string(&path) {
+            Ok(t) => Some(decide::parse(&t)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && self.decide_old.as_ref().is_none_or(Vec::is_empty) => Some(Vec::new()),
+            Err(e) => {
+                errors.push(format!("{name} 读不了：{e}"));
+                Some(self.decide_old.clone().unwrap_or_default())
+            }
+        }
+    }
+
+    fn status_path(&self) -> Option<PathBuf> {
+        self.cfg.file(&self.dir, &self.cfg.files.status)
+    }
+
+    fn log_path(&self) -> Option<PathBuf> {
+        self.cfg.file(&self.dir, &self.cfg.files.log)
+    }
+
+    fn first_task(&self) -> Option<String> {
+        first_task(&std::fs::read_to_string(self.status_path()?).ok()?)
+    }
+
+    fn daily(&self) -> Option<String> {
+        let log = std::fs::read_to_string(self.log_path()?).ok()?;
+        let day = last_patrol_day(&log, &self.now.day())?;
+        let events: Vec<Event> = self.store.load(EVENTS).unwrap_or_default();
+        daily_text(&log, &events, &day)
+    }
+
+    pub fn finish(mut self, round: Round, dry: bool, queue: bool) -> Result<Outcome, String> {
+        let now = self.now.clone();
+        let when = format!("{} {}", now.full(), now.zone);
+        let mut errors = round.errors.clone();
+        let line = if let Some(e) = &round.fail {
+            format!("{when} | ? | 没看成：{e}（rapp） | 没发")
+        } else {
+            let mut sent_said = Vec::new();
+            for e in &round.emits {
+                let (sink, said) = match (&e.result, dry) {
+                    (_, true) => (false, "（演习，没发）".to_string()),
+                    (Some(r), _) => r.clone(),
+                    (None, _) => (false, "没有发".to_string()),
+                };
+                let clear = if e.level == "clear" { " clear" } else { "" };
+                sent_said.push(format!("{}{clear} {said}", e.key));
+                if !dry {
+                    if !sink {
+                        errors.push(format!("汇报 {} 没送到：{said}", e.key));
+                    }
+                    self.sent.insert(e.key.clone(), Sent { time: now.stamp(), content: e.content.clone(), sink, result: said });
+                }
+            }
+            let rows = &round.rows;
+            let mut summary = format!("{} 个终端，", rows.len());
+            if let Some(old) = &self.snap {
+                if old.rows.len() != rows.len() {
+                    let (more, k) = if rows.len() > old.rows.len() { ("多", rows.len() - old.rows.len()) } else { ("少", old.rows.len() - rows.len()) };
+                    summary += &format!("比上轮{more} {k} 个，");
+                }
+            }
+            summary += &if round.diff.changes.is_empty() { "和上轮一样".to_string() } else { round.diff.changes.join("；") };
+            summary += &format!("；{}", terms::counts(rows));
+            if let Some(items) = &round.items {
+                let pending: Vec<String> = items.iter().filter(|i| !i.done).map(|i| i.n.to_string()).collect();
+                summary += &if pending.is_empty() { "；等你定没有待定的事".to_string() } else { format!("；等你定第 {} 条没答复", pending.join("、")) };
+            }
+            let said = if sent_said.is_empty() { "没变化，没发".to_string() } else { sent_said.join("；") };
+            format!("{when} | {} | {summary}（rapp） | {said}", rows.len())
+        };
+        if !dry {
+            if let Some(p) = self.log_path() {
+                if let Err(e) = store::append_line(&p, &line) {
+                    errors.push(e);
+                }
+            }
+            if round.fail.is_none() {
+                if let Some(p) = self.status_path() {
+                    if let Err(e) = set_patrol_time(&p, &when) {
+                        errors.push(e);
+                    }
+                }
+                let mut events: Vec<Event> = self.store.load(EVENTS).unwrap_or_default();
+                let day = now.day();
+                events.extend(round.diff.bad.iter().map(|r| Event { date: day.clone(), name: r.name.clone(), what: r.state.clone() }));
+                events.extend(round.diff.back.iter().map(|b| Event { date: day.clone(), name: b.row.name.clone(), what: "recovered".into() }));
+                let over = events.len().saturating_sub(self.cfg.max_events);
+                events.drain(..over);
+                let snap = Snap { rows: round.rows.clone(), streak: round.diff.streak.clone() };
+                let saved = [
+                    self.store.save(EVENTS, &events),
+                    self.store.save(TERMS, &snap),
+                    round.items.as_ref().map_or(Ok(()), |i| self.store.save(DECIDE, i)),
+                    self.store.save(RULES, &round.marks),
+                    self.store.save(sent::FILE, &self.sent),
+                ];
+                errors.extend(saved.into_iter().filter_map(Result::err));
+            }
+        }
+        let error = (!errors.is_empty()).then(|| errors.join("；"));
+        let mut wakes = round.wakes;
+        if error.is_some() && error != self.info.last_error {
+            wakes.extend(error.clone());
+        }
+        if !dry {
+            let info = RoundInfo { at: when, epoch: now.epoch, who: self.who.clone(), line: line.clone(), last_error: error };
+            self.store.save(ROUND, &info)?;
+            if queue && !wakes.is_empty() {
+                let mut q: Vec<String> = self.store.load(WAKE).unwrap_or_default();
+                q.extend(wakes.iter().cloned());
+                self.store.save(WAKE, &q)?;
+            }
+        }
+        Ok(Outcome { line, wakes })
+    }
+}
+
+/// The first of 现状.md's 手上的事.
+pub fn first_task(text: &str) -> Option<String> {
+    let rest = &text[text.find("手上的事：\n")? + "手上的事：\n".len()..];
+    let rest = rest.trim_start().strip_prefix("1.")?;
+    let line = rest.trim_start_matches([' ', '\t']).lines().next()?.trim();
+    (!line.is_empty()).then(|| line.to_string())
+}
+
+/// 最近一次巡检：… in `path`, to `when`; nothing when it has none.
+fn set_patrol_time(path: &Path, when: &str) -> Result<(), String> {
+    let Ok(text) = std::fs::read_to_string(path) else { return Ok(()) };
+    const MARK: &str = "最近一次巡检：";
+    let Some(i) = text.find(MARK) else { return Ok(()) };
+    let start = i + MARK.len();
+    let end = text[start..].find('\n').map_or(text.len(), |j| start + j);
+    let new = format!("{}{when}{}", &text[..start], &text[end..]);
+    if new == text {
+        return Ok(());
+    }
+    store::write_atomic(path, new.as_bytes())
+}
+
+fn is_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10 && b.iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() })
+}
+
+/// The last day before `today` (YYYY-MM-DD) with a line in the log.
+pub fn last_patrol_day(log: &str, today: &str) -> Option<String> {
+    log.lines()
+        .filter_map(|l| l.get(..11).filter(|p| p.ends_with(' ') && is_date(&p[..10])).map(|p| p[..10].to_string()))
+        .filter(|d| d.as_str() < today)
+        .max()
+}
+
+/// The daily line of `day`: rounds, and which terminals were at a question or an error.
+pub fn daily_text(log: &str, events: &[Event], day: &str) -> Option<String> {
+    let lines: Vec<&str> = log.lines().filter(|l| l.starts_with(day) && l[day.len()..].starts_with(' ')).collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let mut bad: Vec<(String, String)> = Vec::new();
+    let ev: Vec<&Event> = events.iter().filter(|e| e.date == day).collect();
+    if !ev.is_empty() {
+        bad.extend(ev.iter().filter(|e| e.what == "blocked" || e.what == "error").map(|e| (e.name.clone(), e.what.clone())));
+    } else {
+        for l in &lines {
+            bad.extend(went_bad(l));
+        }
+    }
+    let names = |what: &str| {
+        let mut v: Vec<&str> = bad.iter().filter(|(_, w)| w == what).map(|(n, _)| n.as_str()).collect();
+        v.sort();
+        v.dedup();
+        v.join("、")
+    };
+    let (b, e) = (names("blocked"), names("error"));
+    let mut parts = vec![format!("{}（上一个有巡检的日子）巡检了 {} 轮", &day[5..], lines.len())];
+    if !b.is_empty() {
+        parts.push(format!("blocked 过：{b}"));
+    }
+    if !e.is_empty() {
+        parts.push(format!("error 过：{e}"));
+    }
+    if b.is_empty() && e.is_empty() {
+        parts.push("没有终端 blocked 或 error".into());
+    }
+    Some(parts.join("，"))
+}
+
+/// "<name> 从 <x> 变成 blocked|error" in a log line of before this.
+fn went_bad(line: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for seg in line.split(['；', '，', '|', ';']) {
+        let Some((head, tail)) = seg.split_once(" 从 ") else { continue };
+        let Some((_, to)) = tail.split_once(" 变成 ") else { continue };
+        let state = ["blocked", "error"].into_iter().find(|s| to.starts_with(s) && !to[s.len()..].starts_with(|c: char| c.is_alphanumeric()));
+        let name = head.split_whitespace().last().unwrap_or("");
+        let ok = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && name.chars().all(|c| c.is_alphanumeric() || "_.-".contains(c));
+        if let (Some(s), true) = (state, ok) {
+            out.push((name.to_string(), s.to_string()));
+        }
+    }
+    out
+}
+
+// ---------- outside a round ----------
+
+/// The reasons waiting to be sent to the Host.
+pub fn wakes(dir: &Path) -> Vec<String> {
+    Store::of(dir).load(WAKE).unwrap_or_default()
+}
+
+/// The first `n` of [`wakes`] were sent.
+pub fn take_wakes(dir: &Path, n: usize) -> Result<(), String> {
+    let s = Store::of(dir);
+    let mut q: Vec<String> = s.load(WAKE).unwrap_or_default();
+    q.drain(..n.min(q.len()));
+    s.save(WAKE, &q)
+}
+
+/// A round that could not even begin (a bad config, a state that cannot be written): queued as a reason to wake the
+/// Host when it is not what was said last time. True when it is new.
+pub fn note_error(dir: &Path, now: &Now, who: &str, error: &str) -> bool {
+    let s = Store::of(dir);
+    let mut info: RoundInfo = s.load(ROUND).unwrap_or_default();
+    if info.last_error.as_deref() == Some(error) {
+        return false;
+    }
+    info.last_error = Some(error.into());
+    info.who = who.into();
+    info.at = format!("{} {}", now.full(), now.zone);
+    // The time of the last round that ran stays: a round is due as before.
+    let _ = s.save(ROUND, &info);
+    let mut q: Vec<String> = s.load(WAKE).unwrap_or_default();
+    q.push(format!("巡检自己出错：{error}"));
+    let _ = s.save(WAKE, &q);
+    true
+}
+
+/// The last round, if any.
+pub fn last_round(dir: &Path) -> Option<RoundInfo> {
+    Store::of(dir).load(ROUND)
+}
+
+/// `rapp host diff`: the terminals against the last round; nothing is written.
+pub fn view_diff(dir: &Path, rows: &[Row]) -> Result<Value, String> {
+    let cfg = Config::load(dir)?;
+    let snap: Option<Snap> = Store::of(dir).load(TERMS);
+    let d = terms::diff(snap.as_ref(), rows, cfg.blocked_rounds);
+    Ok(json!({
+        "count": rows.len(),
+        "counts": terms::counts(rows),
+        "changes": d.changes,
+        "bad": d.bad.iter().map(|r| &r.name).collect::<Vec<_>>(),
+        "recovered": d.back.iter().map(|b| &b.row.name).collect::<Vec<_>>(),
+    }))
+}
+
+/// `rapp host decide`: the open ones, and those new or answered since the last round.
+pub fn view_decide(dir: &Path) -> Result<Value, String> {
+    let cfg = Config::load(dir)?;
+    let Some(path) = cfg.file(dir, &cfg.files.decide) else { return Ok(json!({"pending": [], "new": [], "answered": []})) };
+    let items = match std::fs::read_to_string(&path) {
+        Ok(t) => decide::parse(&t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("{} 读不了：{e}", path.display())),
+    };
+    let old: Option<Vec<Item>> = Store::of(dir).load(DECIDE);
+    let (new, answered) = decide::diff(old.as_deref(), &items);
+    let n = |v: &[Item]| v.iter().map(|i| i.n).collect::<Vec<_>>();
+    let pending: Vec<usize> = items.iter().filter(|i| !i.done).map(|i| i.n).collect();
+    Ok(json!({"pending": pending, "new": n(&new), "answered": n(&answered)}))
+}
+
+/// `rapp host rules`: the rule files changed since the last round.
+pub fn view_rules(dir: &Path) -> Result<Vec<String>, String> {
+    let cfg = Config::load(dir)?;
+    let old: Option<Marks> = Store::of(dir).load(RULES);
+    Ok(rules::diff(old.as_ref(), &rules::marks(dir, &cfg.watch)))
+}
+
+/// The rule files as they are now become the last round's: what `rapp host install` wrote wakes nobody. Only once
+/// there was a round.
+pub fn refresh_rules(dir: &Path) -> Result<(), String> {
+    let s = Store::of(dir);
+    if !s.has(RULES) {
+        return Ok(());
+    }
+    let cfg = Config::load(dir).unwrap_or_default();
+    s.save(RULES, &rules::marks(dir, &cfg.watch))
+}
+
+/// What `rapp host init` did.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Init {
+    pub config_written: bool,
+    pub terms: usize,
+    pub decide: usize,
+    pub rules: usize,
+    /// The file the report keys were taken from, and how many.
+    pub imported: Option<(String, usize)>,
+}
+
+/// Writes the default config if there is none, and keeps the terminals, 等你定 and the rule files as the last round.
+/// Nothing is sent.
+pub fn init(dir: &Path, rows: &[Row]) -> Result<Init, String> {
+    let s = Store::of(dir);
+    let _lock = s.lock()?;
+    let path = dir.join(crate::config::FILE);
+    let config_written = !path.exists();
+    if config_written {
+        store::write_atomic(&path, Config::default_json().as_bytes())?;
+    }
+    let cfg = Config::load(dir)?;
+    let snap = Snap { rows: rows.to_vec(), streak: terms::diff(None, rows, 0).streak };
+    s.save(TERMS, &snap)?;
+    let items = cfg.file(dir, &cfg.files.decide).and_then(|p| std::fs::read_to_string(p).ok()).map(|t| decide::parse(&t)).unwrap_or_default();
+    s.save(DECIDE, &items)?;
+    let marks = rules::marks(dir, &cfg.watch);
+    s.save(RULES, &marks)?;
+    let mut imported = None;
+    if !s.has(sent::FILE) {
+        for f in sent::OLD_FILES {
+            let Ok(p) = crate::config::rel(dir, f) else { continue };
+            if let Ok(t) = std::fs::read_to_string(p) {
+                let m = sent::import_md(&t);
+                s.save(sent::FILE, &m)?;
+                imported = Some((f.to_string(), m.len()));
+                break;
+            }
+        }
+    }
+    Ok(Init { config_written, terms: rows.len(), decide: items.len(), rules: marks.len(), imported })
+}
+
+/// `rapp host emit`, before sending: the report to send, or none when it is the same as last time and was delivered.
+pub fn emit_prepare(dir: &Path, key: &str, level: &str, content: &str, force: bool, now: &Now) -> Result<Option<Emit>, String> {
+    Config::load(dir)?;
+    let m: SentMap = Store::of(dir).load(sent::FILE).unwrap_or_default();
+    let kept = if level == "clear" { "（clear，空）" } else { content };
+    Ok((force || level == "clear" || sent::should_send(&m, key, kept, false)).then(|| Emit::new(key, level, content, now)))
+}
+
+/// `rapp host emit`, after: what came of it is kept.
+pub fn emit_record(dir: &Path, e: &Emit, sink: bool, said: &str, now: &Now) -> Result<(), String> {
+    let s = Store::of(dir);
+    let _lock = s.lock()?;
+    let mut m: SentMap = s.load(sent::FILE).unwrap_or_default();
+    m.insert(e.key.clone(), Sent { time: now.stamp(), content: e.content.clone(), sink, result: said.into() });
+    s.save(sent::FILE, &m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terms::tests::row;
+    use chrono::NaiveDate;
+
+    fn at(d: u32, h: u32, m: u32) -> Now {
+        Now::at(NaiveDate::from_ymd_opt(2026, 12, d).unwrap().and_hms_opt(h, m, 0).unwrap(), 1_000_000 + u64::from(d * 86400 + h * 3600 + m * 60))
+    }
+
+    struct Host {
+        t: tempfile::TempDir,
+    }
+
+    impl Host {
+        fn new() -> Host {
+            let t = tempfile::tempdir().unwrap();
+            let d = t.path();
+            std::fs::write(d.join("rapp-host.json"), Config::default_json()).unwrap();
+            std::fs::write(d.join("等你定.md"), "# 等你定\n\n- [x] 一 答复：好\n- [ ] 二\n").unwrap();
+            std::fs::write(d.join("现状.md"), "# 现状\n\n- 最近一次巡检：2026-12-09 09:00 JST\n- 手上的事：\n  1. 做 A。\n  2. 做 B。\n").unwrap();
+            std::fs::write(d.join("巡检清单.md"), "rules").unwrap();
+            std::fs::create_dir_all(d.join("实验")).unwrap();
+            std::fs::write(d.join("实验/巡检日志.md"), "# 巡检日志\n").unwrap();
+            Host { t }
+        }
+
+        fn dir(&self) -> &Path {
+            self.t.path()
+        }
+
+        fn read(&self, f: &str) -> String {
+            std::fs::read_to_string(self.dir().join(f)).unwrap_or_default()
+        }
+
+        /// One round, every report sent and taken (or not, by `sink`).
+        fn round(&self, now: Now, rows: Result<Vec<Row>, String>, sink: bool) -> (Outcome, Vec<(String, String)>) {
+            let p = Patrol::begin(self.dir(), now, "cli").unwrap();
+            let mut r = p.round(rows);
+            let mut sent = Vec::new();
+            for e in &mut r.emits {
+                sent.push((e.key.clone(), e.text.clone()));
+                e.sent(sink, format!("{{\"sink\":{sink}}}"));
+            }
+            (p.finish(r, false, true).unwrap(), sent)
+        }
+    }
+
+    fn keys(sent: &[(String, String)]) -> Vec<&str> {
+        sent.iter().map(|(k, _)| k.as_str()).collect()
+    }
+
+    #[test]
+    fn patrol_round_log_line_and_status_time() {
+        let h = Host::new();
+        init(h.dir(), &[row("1", "working", "1", "claude"), row("2", "-", "-", "zsh")]).unwrap();
+        // The daily of a day before is out of the way: it is checked on its own.
+        std::fs::write(h.dir().join(".rapp-host/sent.json"), r#"{"daily":{"time":"12-10 00:01","content":"x","sink":true,"result":""}}"#).unwrap();
+        let (o, sent) = h.round(at(10, 9, 15), Ok(vec![row("1", "blocked", "4", "claude"), row("2", "-", "-", "zsh")]), true);
+        assert_eq!(keys(&sent), ["patrol"]);
+        assert_eq!(sent[0].1, "12-10 09:15 终端 n1（claude，目录 /w）停在 blocked，在等人答复，请去看一下；本机 2 个终端，没有别的 error 或 blocked");
+        assert_eq!(
+            o.line,
+            "2026-12-10 09:15 JST | 2 | 2 个终端，n1 从 working 变成 blocked；1 个 blocked，1 个空的 shell；等你定第 2 条没答复（rapp） | patrol {\"sink\":true}"
+        );
+        assert!(o.wakes.is_empty());
+        assert!(h.read("实验/巡检日志.md").ends_with(&format!("{}\n", o.line)));
+        assert!(h.read("现状.md").contains("- 最近一次巡检：2026-12-10 09:15 JST\n- 手上的事"));
+        // The same again: nothing to send, and the line says so.
+        let (o, sent) = h.round(at(10, 9, 30), Ok(vec![row("1", "blocked", "4", "claude"), row("2", "-", "-", "zsh")]), true);
+        assert!(sent.is_empty());
+        assert!(o.line.ends_with("和上轮一样；1 个 blocked，1 个空的 shell；等你定第 2 条没答复（rapp） | 没变化，没发"), "{}", o.line);
+        // Back: said once.
+        let (_, sent) = h.round(at(10, 9, 45), Ok(vec![row("1", "idle", "5", "claude"), row("2", "-", "-", "zsh")]), true);
+        assert_eq!(sent[0].1, "12-10 09:45 终端 n1 已从 blocked 恢复，不用再处理；本机 2 个终端，没有别的 error 或 blocked");
+        let ev: Vec<Event> = Store::of(h.dir()).load(EVENTS).unwrap();
+        assert_eq!(ev.iter().map(|e| e.what.as_str()).collect::<Vec<_>>(), ["blocked", "recovered"]);
+    }
+
+    #[test]
+    fn imports_sent_md_and_does_not_resend() {
+        let h = Host::new();
+        std::fs::write(
+            h.dir().join("实验/已发.md"),
+            "# 已发\n\nstatus | 12-07 18:08 | 做 A。 | {\"sink\":true}\ndecide-2 | 12-09 20:43 | 二 | {\"sink\":true,\"why\":\"queued\"}\ndaily | 12-10 00:06 | x | {\"sink\":true}\n",
+        )
+        .unwrap();
+        std::fs::write(h.dir().join("等你定.md"), "- [x] 一\n").unwrap();
+        let i = init(h.dir(), &[row("1", "idle", "1", "claude")]).unwrap();
+        assert_eq!(i.imported, Some(("实验/已发.md".into(), 3)));
+        assert!(!i.config_written);
+        // 二 shows up again as it was: asked before, so not asked again; daily went today; status is the same.
+        std::fs::write(h.dir().join("等你定.md"), "- [x] 一\n- [ ] 二\n").unwrap();
+        let (_, sent) = h.round(at(10, 9, 15), Ok(vec![row("1", "idle", "1", "claude")]), true);
+        assert!(sent.is_empty(), "{sent:?}");
+        // A sent.json there already is not replaced.
+        std::fs::write(h.dir().join("实验/已发.md"), "patrol | t | c | {\"sink\":true}\n").unwrap();
+        assert_eq!(init(h.dir(), &[]).unwrap().imported, None);
+    }
+
+    #[test]
+    fn first_round_reports_nothing() {
+        let h = Host::new();
+        let (o, sent) = h.round(at(10, 9, 0), Ok(vec![row("1", "blocked", "3", "claude")]), true);
+        assert!(!keys(&sent).contains(&"patrol"));
+        assert!(o.line.contains("第一次，没有上一轮可比"));
+        assert!(Store::of(h.dir()).has(TERMS));
+    }
+
+    #[test]
+    fn daily_once_a_day() {
+        let h = Host::new();
+        std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:00 JST | 1 | a | b\n2026-12-09 10:00 JST | 1 | x 从 working 变成 blocked | b\n2026-12-09 10:15 JST | 1 | c | b\n").unwrap();
+        init(h.dir(), &[]).unwrap();
+        let (_, sent) = h.round(at(10, 0, 5), Ok(vec![]), true);
+        assert_eq!(keys(&sent), ["daily"]);
+        assert_eq!(sent[0].1, "12-10 00:05 12-09（上一个有巡检的日子）巡检了 2 轮，blocked 过：x");
+        let (_, sent) = h.round(at(10, 0, 20), Ok(vec![]), true);
+        assert!(sent.is_empty());
+        let (_, sent) = h.round(at(11, 0, 5), Ok(vec![]), true);
+        assert_eq!(sent[0].1, "12-11 00:05 12-10（上一个有巡检的日子）巡检了 2 轮，没有终端 blocked 或 error");
+    }
+
+    #[test]
+    fn same_error_wakes_once() {
+        let h = Host::new();
+        init(h.dir(), &[]).unwrap();
+        let (o, _) = h.round(at(10, 9, 0), Err("没有回应".into()), true);
+        assert_eq!(o.wakes, ["rapp term ls 失败：没有回应"]);
+        assert_eq!(o.line, "2026-12-10 09:00 JST | ? | 没看成：没有回应（rapp） | 没发");
+        let (o, _) = h.round(at(10, 9, 15), Err("没有回应".into()), true);
+        assert!(o.wakes.is_empty());
+        h.round(at(10, 9, 30), Ok(vec![]), true);
+        let (o, _) = h.round(at(10, 9, 45), Err("没有回应".into()), true);
+        assert_eq!(o.wakes.len(), 1, "after a good round it is new again");
+        assert_eq!(wakes(h.dir()), ["rapp term ls 失败：没有回应", "rapp term ls 失败：没有回应"]);
+        take_wakes(h.dir(), 1).unwrap();
+        assert_eq!(wakes(h.dir()).len(), 1);
+        // Not delivered twice over: a reason to wake.
+        let h = Host::new();
+        init(h.dir(), &[row("1", "idle", "1", "c")]).unwrap();
+        let (o, _) = h.round(at(10, 9, 0), Ok(vec![row("1", "error", "2", "c")]), false);
+        assert!(o.wakes.iter().any(|w| w.starts_with("汇报 patrol 没送到")), "{:?}", o.wakes);
+        // A round that cannot begin.
+        assert!(note_error(h.dir(), &at(10, 9, 5), "component", "rapp-host.json 不对"));
+        assert!(!note_error(h.dir(), &at(10, 9, 20), "component", "rapp-host.json 不对"));
+        assert!(wakes(h.dir()).last().unwrap().starts_with("巡检自己出错："));
+    }
+
+    #[test]
+    fn answered_decide_wakes_with_text() {
+        let h = Host::new();
+        init(h.dir(), &[]).unwrap();
+        std::fs::write(h.dir().join("等你定.md"), "- [x] 一 答复：好\n- [x] 二 答复：可以\n- [ ] 三\n").unwrap();
+        std::fs::write(h.dir().join("巡检清单.md"), "new rules").unwrap();
+        let (o, sent) = h.round(at(10, 9, 0), Ok(vec![]), true);
+        assert_eq!(o.wakes, ["等你定第 2 条有了答复：二 答复：可以", "Host 的规则文件被改了：巡检清单.md 被改了"]);
+        let k = keys(&sent);
+        assert!(k.contains(&"decide-3") && k.contains(&"decide-2"), "{k:?}");
+        let clear = sent.iter().find(|(k, _)| k == "decide-2").unwrap();
+        assert_eq!(clear.1, "");
+        assert!(sent.iter().any(|(k, t)| k == "decide-3" && t == "12-10 09:00 三"));
+    }
+
+    #[test]
+    fn dry_run_writes_nothing() {
+        let h = Host::new();
+        init(h.dir(), &[row("1", "idle", "1", "claude")]).unwrap();
+        let before: Vec<(String, String)> =
+            ["实验/巡检日志.md", "现状.md", ".rapp-host/terms.json", ".rapp-host/sent.json"].iter().map(|f| (f.to_string(), h.read(f))).collect();
+        let p = Patrol::begin(h.dir(), at(10, 9, 0), "cli").unwrap();
+        let r = p.round(Ok(vec![row("1", "error", "2", "claude")]));
+        assert_eq!(r.emits.len(), 1);
+        let o = p.finish(r, true, true).unwrap();
+        assert!(o.line.ends_with("patrol （演习，没发）"), "{}", o.line);
+        for (f, t) in before {
+            assert_eq!(h.read(&f), t, "{f}");
+        }
+        assert!(!Store::of(h.dir()).has(ROUND) && !Store::of(h.dir()).has(WAKE));
+        assert!(Patrol::begin(h.dir(), at(10, 9, 1), "cli").is_ok(), "the lock was let go");
+    }
+
+    #[test]
+    fn the_report_rules_can_be_turned_off() {
+        let h = Host::new();
+        std::fs::write(h.dir().join("rapp-host.json"), r#"{"report": {"bad": false, "daily": false}, "files": {"log": null}}"#).unwrap();
+        init(h.dir(), &[row("1", "idle", "1", "c")]).unwrap();
+        let (o, sent) = h.round(at(10, 9, 0), Ok(vec![row("1", "error", "2", "c")]), true);
+        assert!(sent.is_empty(), "{sent:?}");
+        assert_eq!(h.read("实验/巡检日志.md"), "# 巡检日志\n", "no log file: none is written");
+        assert!(o.wakes.is_empty());
+    }
+
+    #[test]
+    fn emit_once() {
+        let h = Host::new();
+        let n = at(10, 9, 0);
+        let e = emit_prepare(h.dir(), "k", "info", "hi", false, &n).unwrap().unwrap();
+        assert_eq!(e.text, "12-10 09:00 hi");
+        emit_record(h.dir(), &e, true, "{}", &n).unwrap();
+        assert!(emit_prepare(h.dir(), "k", "info", "hi", false, &n).unwrap().is_none());
+        assert!(emit_prepare(h.dir(), "k", "info", "hi", true, &n).unwrap().is_some());
+        assert!(emit_prepare(h.dir(), "k", "clear", "", false, &n).unwrap().is_some());
+    }
+
+    #[test]
+    fn helpers() {
+        assert_eq!(first_task("- 手上的事：\n  1. 第 1 轮实验。\n  2. x\n").as_deref(), Some("第 1 轮实验。"));
+        assert_eq!(first_task("没有"), None);
+        assert_eq!(last_patrol_day("2026-12-08 x\n2026-12-10 y\nzz\n2026-12-09 z\n", "2026-12-10").as_deref(), Some("2026-12-09"));
+        assert_eq!(went_bad("21 个终端，zsh-2-2 从 done 变成 blocked；a.b 从 x 变成 error；c 从 blocked 变成 working"), [("zsh-2-2".to_string(), "blocked".to_string()), ("a.b".into(), "error".into())]);
+    }
+}

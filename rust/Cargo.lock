@@ -2151,6 +2151,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rapp-patrol"
+version = "0.15.172"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "rapp-ports"
 version = "0.15.172"
 dependencies = [
