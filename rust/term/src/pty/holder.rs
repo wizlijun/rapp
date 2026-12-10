@@ -266,7 +266,11 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     // Whoever opens it again, which `by` does not tell.
     #[cfg(unix)]
     let start = match (now(), opts.by.clone().or_else(crate::by::from_env)) {
-        (at, by) if restoring.is_some() => hist::Line::Resume { at, by, convo: filled.map(Into::into) },
+        (at, by) if restoring.is_some() => {
+            // What it pre-types, as a command is kept: without the handle of the conversation (`convo` says by which).
+            let cmd = fill.as_ref().and_then(|f| saved::clean_cmd(&super::resume::split_convo(&f.text).0).0).map(|c| super::mask::mask(&c));
+            hist::Line::Resume { at, by, convo: filled.map(Into::into), cmd }
+        }
         (at, by) => hist::Line::Open { at, by },
     };
     let (input, input_rx) = mpsc::unbounded_channel();

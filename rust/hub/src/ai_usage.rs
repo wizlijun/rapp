@@ -16,6 +16,10 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// A watch that brings no line for this long is taken as stuck and opened again. The device sends its numbers at least
+/// once a minute (one before that only when they change, so it is merely asked again every few minutes).
+const QUIET_FOR: Duration = Duration::from_secs(180);
+
 /// The watches, and the devices whose component is on.
 #[derive(Default)]
 pub(crate) struct AiWatches {
@@ -174,7 +178,7 @@ async fn follow(hub: &Hub, host: &Host, streamed: &mut bool, path: &mut &'static
     loop {
         *streamed = true;
         hub.emit(event(&host.id, r), &None).await;
-        r = check(read_json(&mut s).await?)?;
+        r = check(tokio::time::timeout(QUIET_FOR, read_json(&mut s)).await.map_err(|_| anyhow::anyhow!("no line for {}s", QUIET_FOR.as_secs()))??)?;
     }
 }
 

@@ -8,6 +8,7 @@ import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/service_client.dart' show ServiceException;
 import 'package:rapp/term/lease.dart';
 import 'package:rapp/ui/tokens.dart';
+import 'package:rapp/view/browser.dart';
 import 'package:rapp/view/doc_actions.dart';
 import 'package:rapp/view/web_page.dart';
 
@@ -62,6 +63,7 @@ void main() {
       return const SizedBox.expand(key: Key('web'));
     };
     systemBrowser = (url) async => system.add(url);
+    browserClock = DateTime.now;
     linkLeases = null;
     thisDeviceId = () => 'me';
   });
@@ -90,19 +92,6 @@ void main() {
   }
 
   String id() => made.last['id']! as String;
-
-  group('isLoopback', () {
-    test('this device\'s own names', () {
-      for (final h in ['localhost', 'LOCALHOST', 'foo.localhost', '127.0.0.1', '127.5.0.1', '::1', '[::1]', '0.0.0.0']) {
-        expect(isLoopback(h), isTrue, reason: h);
-      }
-    });
-    test('and not others', () {
-      for (final h in ['192.168.1.2', '10.0.0.1', 'example.com', 'localhost.example.com', '128.0.0.1']) {
-        expect(isLoopback(h), isFalse, reason: h);
-      }
-    });
-  });
 
   test('webTitle is the domain without www.', () {
     expect(webTitle('https://www.example.com/a?b'), 'example.com');
@@ -134,6 +123,24 @@ void main() {
     await link(t, c, 'http://localhost:5173');
     expect(find.byType(WebPage), findsOneWidget, reason: 'one of this device opens');
     expect(made.single['url'], 'http://localhost:5173');
+  });
+
+  testWidgets('a share number is the same on every device: it opens here', (t) async {
+    var c = await home(t);
+    await link(t, c, 'http://localhost:28001/x', device: 'mac-mini');
+    expect(find.byType(WebPage), findsOneWidget);
+    expect(made.single['url'], 'http://localhost:28001/x');
+    expect(find.text('这个地址在 mac-mini 上，这里打不开'), findsNothing);
+    expect(system, isEmpty);
+
+    c = await home(t);
+    await link(t, c, 'http://127.0.0.1:28999/', device: 'mac-mini');
+    expect(made.last['url'], 'http://127.0.0.1:28999/');
+
+    c = await home(t);
+    await link(t, c, 'http://localhost:29000/', device: 'mac-mini');
+    expect(find.text('这个地址在 mac-mini 上，这里打不开'), findsOneWidget, reason: 'past the share numbers');
+    expect(made, hasLength(2));
   });
 
   testWidgets('on a computer every address goes to the system browser, a device\'s own one too when it cannot be leased', (t) async {
@@ -315,17 +322,95 @@ void main() {
     expect(system, ['https://e.test/']);
   });
 
-  testWidgets('one below another that cannot be leaves where it stands; the one on top stays', (t) async {
+  testWidgets('one below another that cannot be is made again where it stands; nothing goes to the system', (t) async {
+    final c = await home(t);
+    await link(t, c, 'https://below.test/');
+    final below = id();
+    ch.bus.add(WebState(below, url: 'https://below.test/2', canBack: true, canForward: false));
+    await link(t, t.element(find.byType(WebPage)), 'https://top.test/');
+    ch.bus.add(PageFailed(below));
+    ch.bus.add(PageFailed(below));
+    await t.pumpAndSettle();
+    expect(system, isEmpty);
+    expect(made.map((p) => p['id']).toSet(), hasLength(3), reason: 'made again once');
+    expect(made.last['url'], 'https://below.test/2', reason: 'where it was');
+    expect(made.last['id'], isNot(below));
+    expect(find.text('top.test'), findsOneWidget, reason: 'the page on top is still the one shown');
+    await t.tap(find.byKey(DocAction.back.key));
+    await t.pumpAndSettle();
+    expect(find.byType(WebPage), findsOneWidget);
+    expect(find.text('below.test'), findsOneWidget);
+    await t.tap(find.byKey(DocAction.back.key));
+    await t.pumpAndSettle();
+    expect(find.byType(WebPage), findsNothing);
+    expect(find.text('home'), findsOneWidget);
+  });
+
+  testWidgets('when every page cannot be at once, only the one on top goes to the system', (t) async {
     final c = await home(t);
     await link(t, c, 'https://below.test/');
     final below = id();
     await link(t, t.element(find.byType(WebPage)), 'https://top.test/');
+    final top = id();
     ch.bus.add(PageFailed(below));
+    ch.bus.add(PageFailed(top));
     await t.pumpAndSettle();
-    expect(system, ['https://below.test/']);
-    expect(find.text('top.test'), findsOneWidget, reason: 'the page on top is still the one shown');
+    expect(system, ['https://top.test/']);
+    expect(find.byType(WebPage), findsOneWidget);
+    expect(find.text('below.test'), findsOneWidget);
+  });
+
+  testWidgets('every page failing with the one on top first: that one goes to the system, the rest are made again', (t) async {
+    final c = await home(t);
+    await link(t, c, 'https://one.test/');
+    final one = id();
+    await link(t, t.element(find.byType(WebPage)), 'https://two.test/');
+    final two = id();
+    await link(t, t.element(find.byType(WebPage)), 'https://three.test/');
+    final three = id();
+    ch.bus.add(PageFailed(three));
+    ch.bus.add(PageFailed(two));
+    ch.bus.add(PageFailed(one));
+    await t.pumpAndSettle();
+    expect(system, ['https://three.test/']);
+    expect(made.map((p) => p['id']).toSet(), hasLength(5), reason: 'two made again');
+    expect(find.text('two.test'), findsOneWidget, reason: 'the next one is on top now');
     await t.tap(find.byKey(DocAction.back.key));
     await t.pumpAndSettle();
+    expect(find.text('one.test'), findsOneWidget);
+  });
+
+  testWidgets('every page failing in mixed order: one goes to the system, the rest are made again', (t) async {
+    final c = await home(t);
+    await link(t, c, 'https://one.test/');
+    final one = id();
+    await link(t, t.element(find.byType(WebPage)), 'https://two.test/');
+    final two = id();
+    await link(t, t.element(find.byType(WebPage)), 'https://three.test/');
+    final three = id();
+    ch.bus.add(PageFailed(two));
+    ch.bus.add(PageFailed(three));
+    ch.bus.add(PageFailed(one));
+    await t.pumpAndSettle();
+    expect(system, ['https://three.test/']);
+    expect(made.map((p) => p['id']).toSet(), hasLength(5));
+    expect(find.text('two.test'), findsOneWidget);
+  });
+
+  testWidgets('a page on top that fails a while later goes to the system again', (t) async {
+    var now = DateTime(2026, 12, 10, 12);
+    browserClock = () => now;
+    final c = await home(t);
+    await link(t, c, 'https://one.test/');
+    await link(t, t.element(find.byType(WebPage)), 'https://two.test/');
+    ch.bus.add(PageFailed(id()));
+    await t.pumpAndSettle();
+    expect(system, ['https://two.test/']);
+    expect(find.text('one.test'), findsOneWidget);
+    now = now.add(failSpell);
+    ch.bus.add(PageFailed(made.first['id']! as String));
+    await t.pumpAndSettle();
+    expect(system, ['https://two.test/', 'https://one.test/']);
     expect(find.byType(WebPage), findsNothing);
     expect(find.text('home'), findsOneWidget);
   });

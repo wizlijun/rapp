@@ -3,63 +3,19 @@ import UIKit
 import UniformTypeIdentifiers
 import WebKit
 
-/// A copy page over the whole screen (built-in browser spec §4.1): a web page got from another device, not trusted, its
-/// scripts run, but the web view reads no file at all; [PageFiles] gives it those of the page's own directory. It leaves
-/// nothing behind, and no script message handler leads into the app. The reader, the other kind, is [ReaderPane], a view
-/// inside Flutter (reader-toolbar spec §4.3); the table of where either may go ([decide]) is here.
-final class WebPreview: UINavigationController {
-  enum Kind { case copy, reader }
+/// The pages of the built-in browser (spec §16): each a view inside Flutter, which stacks them under its own bar. [CopyPane]
+/// is a web page got from another device, [ReaderPane] the app's reader of a document, [WebPane] a page of the web. Here is
+/// the table of where each may go ([decide], spec §4.4).
+enum WebPreview {
+  enum Kind { case copy, reader, web }
 
   /// What becomes of a navigation.
   enum Decision: Equatable {
     case allow, cancel
-    /// To the system's browser.
-    case browser(URL)
+    /// To the app, which puts a web page on top for it.
+    case web(URL)
     /// Another file of the directory, for the app to open: its path from there, as in a URL.
     case open(rel: String)
-  }
-
-  let kind: Kind
-  private let file: URL
-  private let dir: URL
-  let web: WKWebView
-  private let taps = Taps()
-  var openInBrowser: (URL) -> Void = { UIApplication.shared.open($0) }
-  private let note: String?
-  private var reloaded = false
-
-  /// [page] over all that is over [root]. [done]: whether it is up; UIKit can refuse, and then does not say so.
-  static func show(_ page: WebPreview, over root: UIViewController, done: @escaping (Bool) -> Void) {
-    var top = root, waiting = true
-    while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
-    func end(_ up: Bool) {
-      if waiting { done(up) }
-      waiting = false
-    }
-    top.present(page, animated: true) { end(true) }
-    // UIKit may first wait for another one to go.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if page.presentingViewController == nil { end(false) } }
-  }
-
-  /// [file] has its links resolved (`IosPlugin.fetched`). [note] stands under the bar.
-  init(_ file: URL, note: String? = nil) {
-    self.file = file
-    self.note = note
-    kind = .copy
-    dir = file.deletingLastPathComponent()
-    let config = WKWebViewConfiguration()
-    config.websiteDataStore = .nonPersistent()
-    config.setURLSchemeHandler(PageFiles(dir), forURLScheme: PageFiles.scheme)
-    web = WKWebView(frame: .zero, configuration: config)
-    super.init(nibName: nil, bundle: nil)
-    modalPresentationStyle = .overFullScreen  // see FilePreview
-    modalPresentationCapturesStatusBarAppearance = true
-    web.navigationDelegate = self
-    web.uiDelegate = self
-    web.allowsBackForwardNavigationGestures = true
-    web.addGestureRecognizer(taps)
-    viewControllers = [page()]
-    web.load(URLRequest(url: PageFiles.url(of: file.lastPathComponent)))
   }
 
   private static var offlineRules: WKContentRuleList?
@@ -75,50 +31,6 @@ final class WebPreview: UINavigationController {
     }
   }
 
-  required init?(coder: NSCoder) { fatalError("not in a storyboard") }
-
-  private func page() -> UIViewController {
-    let page = UIViewController()
-    page.title = file.lastPathComponent
-    page.navigationItem.leftBarButtonItem = UIBarButtonItem(
-      title: "完成", primaryAction: UIAction(title: "完成") { [weak self] _ in self?.dismiss(animated: true) })
-    page.navigationItem.rightBarButtonItem = UIBarButtonItem(
-      title: "分享", primaryAction: UIAction(title: "分享") { [weak self] in self?.share(from: $0.sender) })
-    page.view.backgroundColor = .systemBackground
-    var top = page.view.safeAreaLayoutGuide.topAnchor
-    if let note {
-      let label = UILabel()
-      label.text = note
-      label.numberOfLines = 0
-      label.font = .preferredFont(forTextStyle: .footnote)
-      label.textColor = .secondaryLabel
-      label.translatesAutoresizingMaskIntoConstraints = false
-      page.view.addSubview(label)
-      NSLayoutConstraint.activate([
-        label.topAnchor.constraint(equalTo: top),
-        label.leadingAnchor.constraint(equalTo: page.view.layoutMarginsGuide.leadingAnchor),
-        label.trailingAnchor.constraint(equalTo: page.view.layoutMarginsGuide.trailingAnchor),
-      ])
-      top = label.bottomAnchor
-    }
-    page.view.addSubview(web)
-    web.translatesAutoresizingMaskIntoConstraints = false
-    NSLayoutConstraint.activate([
-      // Not under the bar, whose letters would be lost on a page of their own colour.
-      web.topAnchor.constraint(equalTo: top, constant: note == nil ? 0 : 8),
-      web.bottomAnchor.constraint(equalTo: page.view.bottomAnchor),
-      web.leadingAnchor.constraint(equalTo: page.view.leadingAnchor),
-      web.trailingAnchor.constraint(equalTo: page.view.trailingAnchor),
-    ])
-    return page
-  }
-
-  private func share(from button: Any?) {
-    let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
-    sheet.popoverPresentationController?.sourceItem = button as? UIBarButtonItem
-    present(sheet, animated: true)
-  }
-
   /// Whether a page in the directory [dir] may load [url]: a file in or below it, links resolved, or what comes from the network
   /// or from the page itself. Never by `file:`.
   static func allowed(_ url: URL, in dir: URL) -> Bool {
@@ -129,7 +41,8 @@ final class WebPreview: UINavigationController {
     }
   }
 
-  /// What becomes of a navigation of a page of [kind] in the directory [dir] to [url]; [tapped]: the person tapped just now.
+  /// What becomes of a navigation of a page of [kind] in the directory [dir] (none for the web) to [url]; [tapped]: the person
+  /// tapped just now.
   static func decide(_ url: URL, kind: Kind, mainFrame: Bool, tapped: Bool, dir: URL) -> Decision {
     let scheme = url.scheme?.lowercased()
     let web = scheme == "https" || scheme == "http"
@@ -138,11 +51,11 @@ final class WebPreview: UINavigationController {
       // about: is a frame whose text is in the page (srcdoc).
       if !mainFrame { return allowed(url, in: dir) || scheme == "about" ? .allow : .cancel }
       // Not when a script goes there by itself, which can look like a link to WebKit.
-      if web { return tapped ? .browser(url) : .cancel }
+      if web { return tapped ? .web(url) : .cancel }
       return allowed(url, in: dir) ? .allow : .cancel
     case .reader:
       guard mainFrame else { return .cancel }
-      if web { return tapped ? .browser(url) : .cancel }
+      if web { return tapped ? .web(url) : .cancel }
       switch scheme {
       case AppPages.scheme: return AppPages.isPage(url) ? .allow : .cancel
       case PageFiles.scheme:
@@ -151,36 +64,94 @@ final class WebPreview: UINavigationController {
       // rapp-do: among them: the page asks the app for nothing; the bar over it is the app's (reader-toolbar spec §4.3).
       default: return .cancel
       }
+    case .web:
+      // On the web anywhere, a script's way or not; a frame may also have its text from the page. Nothing of the device's
+      // (file:), of the app's or of another app.
+      if web { return .allow }
+      return !mainFrame && ["about", "data", "blob"].contains(scheme ?? "") ? .allow : .cancel
     }
   }
-
-  // MARK: - Hardware keys
-
-  override func viewDidAppear(_ animated: Bool) {
-    super.viewDidAppear(animated)
-    web.becomeFirstResponder()
-  }
-
-  /// Keys the page has no use for go past the controller below, and so past the remote session. They are not swallowed as in
-  /// FilePreview: a key gets into a form of the page only when it has gone all the way up.
-  override var next: UIResponder? { viewIfLoaded?.window }
 }
 
-extension WebPreview: WKNavigationDelegate, WKUIDelegate {
+/// What a copy page and a web page share: they tell the app where they are (`webState`), and a page whose process ended is
+/// loaded again, once; when it ends again the app is told `pageFailed`, and opens it its own way.
+final class PageState {
+  private let tell: (String, [String: Any]) -> Void
+  private var watches = [NSKeyValueObservation]()
+  private var last: [String: AnyHashable]?
+  private var reloaded = false
+
+  init(_ web: WKWebView, tell: @escaping (String, [String: Any]) -> Void) {
+    self.tell = tell
+    watches = [
+      web.observe(\.url) { [weak self] web, _ in self?.changed(web) },
+      web.observe(\.canGoBack) { [weak self] web, _ in self?.changed(web) },
+      web.observe(\.canGoForward) { [weak self] web, _ in self?.changed(web) },
+    ]
+  }
+
+  /// Said once for what changes together.
+  private func changed(_ web: WKWebView) {
+    // A load that failed takes the address away: the last one stays, and with none yet nothing is said.
+    guard let url = web.url?.absoluteString ?? last?["url"] else { return }
+    let state: [String: AnyHashable] = ["url": url, "canBack": web.canGoBack, "canForward": web.canGoForward]
+    guard state != last else { return }
+    last = state
+    tell("webState", state)
+  }
+
+  func ended(_ web: WKWebView) {
+    if reloaded { tell("pageFailed", [:]) } else { web.reload() }
+    reloaded = true
+  }
+}
+
+/// A copy page (built-in browser spec §4.1): a web page got from another device, not trusted, its scripts run, but the web
+/// view reads no file at all; [PageFiles] gives it those of the page's own directory. It leaves nothing behind, and no script
+/// message handler leads into the app. A tapped address goes to the app (`pageUrl`), which puts a web page on top.
+final class CopyPane: NSObject, FlutterPlatformView {
+  let web: WKWebView
+  private let dir: URL
+  private let taps = Taps()
+  private var state: PageState!
+  /// Tells the app: `pageUrl` (url), `webState` (url, canBack, canForward), `pageFailed`.
+  var told: (String, [String: Any]) -> Void = { _, _ in }
+  /// Whether the person tapped just now. VoiceOver taps without a touch.
+  var tapped: () -> Bool
+
+  /// [file] has its links resolved (`IosPlugin.fetched`).
+  init(_ file: URL) {
+    dir = file.deletingLastPathComponent()
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    config.setURLSchemeHandler(PageFiles(dir), forURLScheme: PageFiles.scheme)
+    web = WKWebView(frame: .zero, configuration: config)
+    tapped = { [taps] in taps.justNow || UIAccessibility.isVoiceOverRunning }
+    super.init()
+    state = PageState(web) { [weak self] in self?.told($0, $1) }
+    web.navigationDelegate = self
+    web.uiDelegate = self
+    web.allowsBackForwardNavigationGestures = true
+    web.addGestureRecognizer(taps)
+    web.load(URLRequest(url: PageFiles.url(of: file.lastPathComponent)))
+  }
+
+  func view() -> UIView { web }
+
+  func back() { web.goBack() }
+}
+
+extension CopyPane: WKNavigationDelegate, WKUIDelegate {
   // Asked for pages and frames only. What a page uses (pictures, scripts) is up to [PageFiles]; WebKit itself refuses it `file:`.
   func webView(
     _ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
   ) {
     guard let url = action.request.url else { return decisionHandler(.cancel) }
     let mainFrame = action.targetFrame?.isMainFrame ?? true
-    // VoiceOver taps without a touch.
-    let tapped = taps.justNow || UIAccessibility.isVoiceOverRunning
-    switch Self.decide(url, kind: kind, mainFrame: mainFrame, tapped: tapped, dir: dir) {
-    case .cancel: decisionHandler(.cancel)
-    case .browser(let url):
-      openInBrowser(url)
-      decisionHandler(.cancel)
-    case .open:
+    switch WebPreview.decide(url, kind: .copy, mainFrame: mainFrame, tapped: tapped(), dir: dir) {
+    case .cancel, .open: decisionHandler(.cancel)
+    case .web(let url):
+      told("pageUrl", ["url": url.absoluteString])
       decisionHandler(.cancel)
     case .allow:
       let window = action.targetFrame == nil  // a new one: here
@@ -197,11 +168,152 @@ extension WebPreview: WKNavigationDelegate, WKUIDelegate {
     decisionHandler(.deny)
   }
 
-  /// The page's process ended, for its memory maybe: without this the page stays white. One that ends again is closed.
-  func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
-    if reloaded { presentingViewController?.dismiss(animated: true) } else { web.reload() }
-    reloaded = true
+  func webViewWebContentProcessDidTerminate(_ web: WKWebView) { state.ended(web) }
+}
+
+/// A page of the web (built-in browser spec §16): links go on in it, and it keeps its logins, in the default store, which no
+/// page of a file sees. No file, no other app, no download; the microphone, the camera and where the person is (the app asks
+/// for no location) are refused, dialogs answered no at once.
+final class WebPane: NSObject, FlutterPlatformView {
+  let web: WKWebView
+  private var state: PageState!
+  /// Tells the app: `webState` (url, canBack, canForward), `webTell` (text), `pageFailed`.
+  var told: (String, [String: Any]) -> Void = { _, _ in }
+
+  /// [url]: http or https.
+  init(_ url: URL) {
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .default()
+    web = WKWebView(frame: .zero, configuration: config)
+    super.init()
+    state = PageState(web) { [weak self] in self?.told($0, $1) }
+    web.navigationDelegate = self
+    web.uiDelegate = self
+    web.allowsBackForwardNavigationGestures = true
+    web.load(URLRequest(url: url))
   }
+
+  func view() -> UIView { web }
+
+  func back() { web.goBack() }
+
+  func forward() { web.goForward() }
+
+  /// Whether a response is to be saved rather than shown: the web view cannot show it, or the site says so.
+  static func isDownload(canShow: Bool, disposition: String?) -> Bool {
+    !canShow || disposition?.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment") == true
+  }
+
+  /// Whether [error] is that of a certificate: the server's is bad, one of the device's was refused, or no safe connection.
+  static func badCertificate(_ error: Error) -> Bool {
+    let error = error as NSError
+    let codes = [
+      NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasUnknownRoot,
+      NSURLErrorServerCertificateNotYetValid, NSURLErrorClientCertificateRejected, NSURLErrorSecureConnectionFailed,
+    ]
+    return error.domain == NSURLErrorDomain && codes.contains(error.code)
+  }
+
+  /// What the person is told when a page could not be opened for [error]; nil: nothing. A page without encryption is let through
+  /// (Info.plist: NSAllowsArbitraryLoadsInWebContent); should the system refuse one all the same, the person hears of it. Any
+  /// other failure (offline, no such site, refused) is said too; not a load that was stopped (cancelled, or a download this
+  /// page refused, which says so itself).
+  static func words(for error: Error) -> String? {
+    if badCertificate(error) { return "这个网站的证书有问题，没有打开" }
+    let error = error as NSError
+    if error.domain == NSURLErrorDomain && error.code == NSURLErrorAppTransportSecurityRequiresSecureConnection {
+      return "这个网站没有加密，没有打开"
+    }
+    if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return nil }
+    // WebKitErrorFrameLoadInterruptedByPolicyChange (102), WebKitErrorPlugInWillHandleLoad (204).
+    if error.domain == "WebKitErrorDomain" && [102, 204].contains(error.code) { return nil }
+    return "打不开这个网页"
+  }
+
+  private func tell(_ text: String) { told("webTell", ["text": text]) }
+}
+
+extension WebPane: WKNavigationDelegate, WKUIDelegate {
+  func webView(
+    _ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+  ) {
+    guard let url = action.request.url else { return decisionHandler(.cancel) }
+    let mainFrame = action.targetFrame?.isMainFrame ?? true
+    // No directory: none is read on the web.
+    guard WebPreview.decide(url, kind: .web, mainFrame: mainFrame, tapped: false, dir: URL(fileURLWithPath: "/")) == .allow else {
+      return decisionHandler(.cancel)
+    }
+    let window = action.targetFrame == nil  // a new one: here
+    if window { web.load(action.request) }
+    decisionHandler(window ? .cancel : .allow)
+  }
+
+  func webView(
+    _ web: WKWebView, decidePolicyFor response: WKNavigationResponse,
+    decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+  ) {
+    let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
+    guard Self.isDownload(canShow: response.canShowMIMEType, disposition: disposition) else { return decisionHandler(.allow) }
+    decisionHandler(.cancel)
+    // Said for the page itself; a frame's is only left out.
+    if response.isForMainFrame { tell("这里不能下载，点「在浏览器打开」") }
+  }
+
+  /// The system judges the certificate; a bad one is not opened.
+  func webView(
+    _ web: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+  ) {
+    completionHandler(.performDefaultHandling, nil)
+  }
+
+  func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    if let words = Self.words(for: error) { tell(words) }
+  }
+
+  /// The page itself failed after it had begun to come in (the connection dropped): said the same way.
+  func webView(_ web: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    if let words = Self.words(for: error) { tell(words) }
+  }
+
+  /// A new window is never made: what would open in one opens here (in the policy above).
+  func webView(
+    _ web: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
+    windowFeatures: WKWindowFeatures
+  ) -> WKWebView? {
+    nil
+  }
+
+  func webView(
+    _ web: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+    completionHandler: @escaping () -> Void
+  ) {
+    completionHandler()
+  }
+
+  func webView(
+    _ web: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+    completionHandler: @escaping (Bool) -> Void
+  ) {
+    completionHandler(false)
+  }
+
+  func webView(
+    _ web: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+    initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void
+  ) {
+    completionHandler(nil)
+  }
+
+  /// The microphone and the camera are the app's, not the page's.
+  func webView(
+    _ web: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
+    type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void
+  ) {
+    decisionHandler(.deny)
+  }
+
+  func webViewWebContentProcessDidTerminate(_ web: WKWebView) { state.ended(web) }
 }
 
 /// Knows when the person last tapped, and takes no touch from anybody.
@@ -403,7 +515,8 @@ final class AppPages: NSObject, WKURLSchemeHandler {
 /// The reader as a view inside Flutter (reader-toolbar spec §4.3; built-in browser spec §5.1): the app's own page
 /// ([AppPages]) showing a document of a copy's directory, which the app hands it with a script, in the app's colours. It
 /// reads only the pictures of that directory and nothing from the network, leaves nothing behind, and no script message
-/// handler leads into the app: the page draws no button, the bar over it is Flutter's; a tapped link is all it can say.
+/// handler leads into the app: the page draws no button, the bar over it is Flutter's; a tapped link is all it can say: a file
+/// of the directory (`readerOpen`) or an address, for a web page on top (`pageUrl`).
 final class ReaderPane: NSObject, FlutterPlatformView {
   let web: WKWebView
   private let dir: URL
@@ -417,9 +530,10 @@ final class ReaderPane: NSObject, FlutterPlatformView {
   /// A panel asked for before the page had its document: opened once it has.
   private var panelWanted: String?
   private var reloaded = false
-  var openInBrowser: (URL) -> Void = { UIApplication.shared.open($0) }
-  /// Tells the app: `readerOpen` (rel), `readerFailed`.
+  /// Tells the app: `readerOpen` (rel), `pageUrl` (url), `readerFailed`.
   var told: (String, [String: Any]) -> Void = { _, _ in }
+  /// Whether the person tapped just now. VoiceOver taps without a touch.
+  var tapped: () -> Bool
 
   /// [file] has its links resolved (`IosPlugin.fetched`).
   init(_ file: URL, doc: String, theme: String, pages: AppPages? = nil) {
@@ -431,6 +545,7 @@ final class ReaderPane: NSObject, FlutterPlatformView {
     config.setURLSchemeHandler(PageFiles(dir, imagesOnly: true), forURLScheme: PageFiles.scheme)
     config.setURLSchemeHandler(pages ?? AppPages(), forURLScheme: AppPages.scheme)
     web = WKWebView(frame: .zero, configuration: config)
+    tapped = { [taps] in taps.justNow || UIAccessibility.isVoiceOverRunning }
     super.init()
     web.navigationDelegate = self
     web.uiDelegate = self
@@ -480,13 +595,11 @@ extension ReaderPane: WKNavigationDelegate, WKUIDelegate {
   ) {
     guard let url = action.request.url else { return decisionHandler(.cancel) }
     let mainFrame = action.targetFrame?.isMainFrame ?? true
-    // VoiceOver taps without a touch.
-    let tapped = taps.justNow || UIAccessibility.isVoiceOverRunning
-    switch WebPreview.decide(url, kind: .reader, mainFrame: mainFrame, tapped: tapped, dir: dir) {
+    switch WebPreview.decide(url, kind: .reader, mainFrame: mainFrame, tapped: tapped(), dir: dir) {
     case .allow: decisionHandler(action.targetFrame == nil ? .cancel : .allow)
     case .cancel: decisionHandler(.cancel)
-    case .browser(let url):
-      openInBrowser(url)
+    case .web(let url):
+      told("pageUrl", ["url": url.absoluteString])
       decisionHandler(.cancel)
     case .open(let rel):
       told("readerOpen", ["rel": rel])
@@ -515,13 +628,14 @@ extension ReaderPane: WKNavigationDelegate, WKUIDelegate {
   }
 }
 
-/// What stands in for a reader that cannot be: the app has been told, and shows the document its own way.
+/// What stands in for a page that cannot be: the app has been told, and shows it its own way.
 final class NoReader: NSObject, FlutterPlatformView {
   func view() -> UIView { UIView() }
 }
 
-/// Makes the readers Flutter asks for (`rapp/reader`, reader-toolbar spec §4.3).
-final class ReaderFactory: NSObject, FlutterPlatformViewFactory {
+/// Makes the pages Flutter asks for: `rapp/reader` (reader-toolbar spec §4.3), `rapp/copy`, `rapp/web` (built-in browser spec
+/// §16), each with its own [make].
+final class PaneFactory: NSObject, FlutterPlatformViewFactory {
   private let make: ([String: Any]) -> FlutterPlatformView
 
   init(_ make: @escaping ([String: Any]) -> FlutterPlatformView) { self.make = make }

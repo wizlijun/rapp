@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/shares.dart';
@@ -7,6 +9,16 @@ void main() {
     Map<String, dynamic> m(Map<String, dynamic> x) => {'port': 1, ...x};
     expect(ShareRow.fromJson(m({'lease': true})).temp, isTrue);
     expect(ShareRow.fromJson(m({})).temp, isFalse);
+  });
+
+  test('the share numbers are the service\'s', () {
+    final maps = File('../rust/ports/src/maps.rs').readAsStringSync();
+    expect(maps, contains('pub const FIRST: u16 = $shareFirst;'));
+    expect(maps, contains('pub const COUNT: u16 = $shareCount;'));
+    expect(isSharePort(28000), isTrue);
+    expect(isSharePort(28999), isTrue);
+    expect(isSharePort(27999), isFalse);
+    expect(isSharePort(29000), isFalse);
   });
 
   test('the exact row the service sends', () {

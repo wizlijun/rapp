@@ -23,6 +23,9 @@ class BrowserStack {
   final NavigatorState _nav;
   final _pages = <_BrowserRoute>[];
 
+  /// When a page on top last left for the system because it could not be any more ([leaveFailed]).
+  DateTime? _handedOff;
+
   /// How many pages there are.
   int get depth => _pages.length;
   bool get open => _pages.isNotEmpty;
@@ -57,6 +60,9 @@ class BrowserStack {
       _nav.removeRoute(top);
     }
   }
+
+  /// Whether [route] is one of its pages.
+  bool holds(Route<dynamic> route) => route is _BrowserRoute && _pages.contains(route);
 
   void _forget(_BrowserRoute r) => _pages.remove(r);
 }
@@ -102,6 +108,37 @@ Widget platformPane(String viewType, Map<String, Object?> params, {VoidCallback?
 
 /// Puts [page] on top of the browser of the navigator of [context], opening it if it is not; done when the page leaves.
 Future<void> openInBrowser(BuildContext context, WidgetBuilder page) => BrowserStack.of(Navigator.of(context)).push(page);
+
+/// For how long after a page on top went to the system ([leaveFailed]) the others that cannot be are made again in place: on
+/// Android every page's process ends at once, and once the one on top has gone the next one is on top.
+const failSpell = Duration(seconds: 2);
+
+/// The time [leaveFailed] goes by. Tests put their own in.
+@visibleForTesting
+DateTime Function() browserClock = DateTime.now;
+
+/// A page [route] of the browser of the navigator of [context] cannot be any more. True: it was on top, and has left; the
+/// caller opens it the system's way. Else it is made again in place with [page] (one that is not the browser's just
+/// leaves): it is not on top, or a page on top went to the system less than [failSpell] ago, so that one failure of every
+/// page at once sends one page to the system, whichever page hears of it first.
+bool leaveFailed(BuildContext context, Route<dynamic> route, WidgetBuilder page) {
+  final nav = Navigator.of(context);
+  final stack = BrowserStack.of(nav);
+  final now = browserClock();
+  final last = stack._handedOff;
+  final spell = last != null && now.difference(last) < failSpell;
+  if (route.isCurrent && !spell) {
+    stack._handedOff = now;
+    nav.removeRoute(route);
+    return true;
+  }
+  if (stack.holds(route)) {
+    stack.replace(route, page);
+  } else {
+    nav.removeRoute(route);
+  }
+  return false;
+}
 
 /// 「完成」: closes the browser of the navigator of [context], back to where it was opened.
 void closeBrowser(BuildContext context) => BrowserStack.of(Navigator.of(context)).done();

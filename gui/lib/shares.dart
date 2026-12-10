@@ -1,6 +1,12 @@
 // A device's shared ports: what the service says about them (this device or another one).
 import 'service_client.dart';
 
+/// The share numbers (`rust/ports/src/maps.rs`: FIRST, COUNT): a share is the same `localhost` port on every device.
+const shareFirst = 28000, shareCount = 1000;
+
+/// Whether [port] is a share number.
+bool isSharePort(int port) => port >= shareFirst && port < shareFirst + shareCount;
+
 class Device {
   const Device({required this.fp, required this.name});
   final String fp;

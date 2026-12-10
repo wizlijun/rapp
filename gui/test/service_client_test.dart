@@ -993,7 +993,7 @@ void main() {
       await svc.start();
       final m = ServiceMonitor(readToken: () async => 'tok-th', port: svc.port, retry: const Duration(milliseconds: 50));
       m.start();
-      await until(() => m.status != null);
+      await until(() => m.status != null && m.termHistory != null);
       expect(m.termHistory, true);
       var told = 0;
       m.addListener(() => told++);

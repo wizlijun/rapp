@@ -7,7 +7,9 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../loopback_http.dart';
 import '../mobile_channel.dart';
+import '../shares.dart';
 import '../system_open.dart';
 import '../term/lease.dart';
 import '../ui/tokens.dart';
@@ -34,15 +36,6 @@ LeaseApi? linkLeases;
 /// This device's id; null while it is not known. Set at start; tests put their own in.
 String? Function() thisDeviceId = () => null;
 
-/// Whether [host] names this very device: `localhost` and its subdomains, 127.0.0.0/8, ::1 (with or without its brackets)
-/// and 0.0.0.0.
-bool isLoopback(String host) {
-  var h = host.toLowerCase();
-  if (h.startsWith('[') && h.endsWith(']')) h = h.substring(1, h.length - 1);
-  if (h == 'localhost' || h.endsWith('.localhost') || h == '0.0.0.0') return true;
-  return InternetAddress.tryParse(h)?.isLoopback ?? false;
-}
-
 /// The bar's title for [url]: its host without a leading `www.`; [url] itself when it has none.
 String webTitle(String url) {
   final host = Uri.tryParse(url)?.host ?? '';
@@ -67,7 +60,8 @@ Future<void> openLink(BuildContext context, String url,
   final known = deviceId != null && deviceId.isNotEmpty;
   final another = device != null && !(known && deviceId == thisDeviceId());
   final leases = linkLeases;
-  if (another && known && leases != null && loopbackOf(url) != null) {
+  // A share number is the same address on every device: nothing to lease.
+  if (another && known && leases != null && !isSharePort(uri.port) && loopbackOf(url) != null) {
     final bar = ScaffoldMessenger.maybeOf(context);
     final r = await leaseLink(leases, url: url, device: deviceId, deviceName: device, term: term);
     // Said once the page is there, so that it shows over it.
@@ -86,7 +80,8 @@ Future<void> openLink(BuildContext context, String url,
     return page;
   }
   if (!browserHere) return systemBrowser(url);
-  if (another && isLoopback(uri.host)) return _anotherDevicesOwn(context, device);
+  // A share number is the same address on every device, this one's hub too: it is opened here like any page.
+  if (another && isLoopbackHost(uri.host) && !isSharePort(uri.port)) return _anotherDevicesOwn(context, device);
   return openInBrowser(context, (_) => WebPage(url, channel: channel ?? mobileChannel));
 }
 
@@ -150,12 +145,12 @@ class _WebPageState extends State<WebPage> {
       case WebTell(:final text):
         _tell(text);
       case PageFailed():
-        // This page leaves where it stands, which need not be on top, and the system's browser opens where it was.
-        // Once only: a second word comes while it is still going.
+        // The page on top leaves and the system's browser opens where it was; any other is made again where it stands (on
+        // Android every page's process ends at once: [leaveFailed]). Once only: a second word comes while it is still going.
         final route = ModalRoute.of(context);
         if (route == null || !route.isActive) return;
-        Navigator.of(context).removeRoute(route);
-        unawaited(systemBrowser(_url));
+        final url = _url;
+        if (leaveFailed(context, route, (_) => WebPage(url, channel: _ch))) unawaited(systemBrowser(url));
       case _:
         break;
     }

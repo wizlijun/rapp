@@ -58,8 +58,10 @@ pub struct Shared {
     pub opts: AiUsageOpts,
     /// The last snapshot (`ai_usage`'s reply without `ok`); Null before the first.
     pub snapshot: Mutex<Value>,
-    /// Bumped whenever the snapshot changes.
+    /// Bumped whenever the snapshot changes, and at least every `HEARTBEAT_SECS` while it does not.
     pub tick: watch::Sender<u64>,
+    /// The `at` of the snapshot the last tick was for.
+    beat: std::sync::atomic::AtomicI64,
     /// Bumped after each pass over the files.
     pub passes: watch::Sender<u64>,
     /// Wakes the loop for a pass now.
@@ -80,6 +82,7 @@ impl Shared {
             opts,
             snapshot: Mutex::new(Value::Null),
             tick: watch::channel(0).0,
+            beat: Default::default(),
             passes: watch::channel(0).0,
             wake: Notify::new(),
             store: Mutex::new(None),
@@ -253,9 +256,16 @@ impl Scan {
         // Files that are gone are forgotten (their tasks stay in the records).
         self.files.retain(|k, _| Path::new(k).exists());
         if let Some(r) = &out.reading {
-            self.codex = reading_json(r);
+            self.take_reading(r);
         }
         (out, more)
+    }
+
+    /// Codex's quota reading `r`, unless the one kept is newer (a later pass can bring an older file's last lines).
+    fn take_reading(&mut self, r: &Reading) {
+        if self.codex["at"].as_i64().is_none_or(|at| at <= r.at) {
+            self.codex = reading_json(r);
+        }
     }
 }
 
@@ -572,9 +582,15 @@ fn month_fee_usd(cfg: &config::Config) -> Option<f64> {
     (!fees.is_empty()).then(|| fees.iter().sum())
 }
 
+/// While the numbers stay the same, the watch still sends them this often (seconds): each line's `at` tells the GUI
+/// they are current, and a hub that hears nothing for much longer knows its watch is stuck.
+pub const HEARTBEAT_SECS: i64 = 60;
+
 fn set_snapshot(shared: &Shared, snap: Value) {
+    use std::sync::atomic::Ordering;
+    let at = snap["at"].as_i64().unwrap_or(0);
     let mut cur = shared.snapshot.lock().unwrap();
-    // `at` alone changing is not news.
+    // `at` alone changing is news only once a heartbeat is due.
     let same = {
         let strip = |v: &Value| {
             let mut v = v.clone();
@@ -587,7 +603,8 @@ fn set_snapshot(shared: &Shared, snap: Value) {
     };
     *cur = snap;
     drop(cur);
-    if !same {
+    if !same || at - shared.beat.load(Ordering::SeqCst) >= HEARTBEAT_SECS {
+        shared.beat.store(at, Ordering::SeqCst);
         shared.tick.send_modify(|n| *n += 1);
     }
 }
@@ -758,6 +775,32 @@ fn snapshot(
 mod tests {
     use super::*;
     use crate::host::HostNow;
+
+    #[test]
+    fn unchanged_numbers_still_go_out_every_heartbeat() {
+        let shared = Shared::new(AiUsageOpts::system());
+        let ticks = || *shared.tick.borrow();
+        set_snapshot(&shared, json!({"at": 1000, "today": 1}));
+        assert_eq!(ticks(), 1);
+        set_snapshot(&shared, json!({"at": 1030, "today": 1}));
+        assert_eq!(ticks(), 1, "only the time moved");
+        set_snapshot(&shared, json!({"at": 1031, "today": 2}));
+        assert_eq!(ticks(), 2, "a change goes out at once");
+        set_snapshot(&shared, json!({"at": 1031 + HEARTBEAT_SECS, "today": 2}));
+        assert_eq!(ticks(), 3, "the heartbeat");
+        assert_eq!(shared.snapshot.lock().unwrap()["at"], 1031 + HEARTBEAT_SECS);
+    }
+
+    #[test]
+    fn an_older_codex_reading_does_not_replace_a_newer_one() {
+        let r = |at: i64, used: f64| Reading { at, windows: vec![Window::new("5h".into(), None, used, Some(at + 3600), at)], plan: None };
+        let mut s = Scan::default();
+        s.take_reading(&r(200, 40.0));
+        s.take_reading(&r(100, 10.0));
+        assert_eq!(s.codex["at"], 200);
+        s.take_reading(&r(300, 45.0));
+        assert_eq!(s.codex["at"], 300);
+    }
 
     #[test]
     fn accounts_are_compared_not_shown() {
