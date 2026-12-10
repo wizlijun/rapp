@@ -73,6 +73,14 @@ class HostSettingsDraft extends ChangeNotifier {
   String? _hostRev;
   final _edits = <String, Object?>{};
 
+  /// A new picture for the Host (PNG or JPEG bytes), sent with `host_set`; null: the one it has stays.
+  Uint8List? _avatar;
+  Uint8List? get avatar => _avatar;
+  set avatar(Uint8List? v) {
+    _avatar = v;
+    notifyListeners();
+  }
+
   int get componentRev => _componentRev;
   String? get hostRev => _hostRev;
 
@@ -108,11 +116,12 @@ class HostSettingsDraft extends ChangeNotifier {
   }
 
   /// How many fields differ from the base: 「改了 N 处」.
-  int get changes => _edits.length;
+  int get changes => _edits.length + (_avatar == null ? 0 : 1);
 
   void revert() {
-    if (_edits.isEmpty) return;
+    if (changes == 0) return;
     _edits.clear();
+    _avatar = null;
     notifyListeners();
   }
 
@@ -175,8 +184,8 @@ class HostSettingsDraft extends ChangeNotifier {
   set versions(List<Map<String, dynamic>> v) => _put('h.profile.versions', v);
 
   /// Only what changed: the component settings (the whole config, its edits on top, at its `rev`) and the
-  /// `host_set` body (the changed top-level keys of rapp-host.json, whole, at its `rev`; `install` when the AI tool
-  /// changed).
+  /// `host_set` body (the changed top-level keys of rapp-host.json, whole, and the new avatar, at its `rev`; `install`
+  /// when the AI tool changed).
   ({Map<String, dynamic>? component, Map<String, dynamic>? hostSet}) pending() {
     final c = {for (final e in _edits.entries) if (e.key.startsWith('c.')) e.key.substring(2): e.value};
     Map<String, dynamic>? component;
@@ -202,8 +211,14 @@ class HostSettingsDraft extends ChangeNotifier {
     }
     final tool = installTool;
     Map<String, dynamic>? hostSet;
-    if (set.isNotEmpty || tool != null) {
-      hostSet = {if (set.isNotEmpty) 'rev': _hostRev, if (set.isNotEmpty) 'set': set, 'install': ?tool};
+    final pic = _avatar;
+    if (set.isNotEmpty || pic != null || tool != null) {
+      hostSet = {
+        if (set.isNotEmpty || pic != null) 'rev': _hostRev,
+        if (set.isNotEmpty) 'set': set,
+        if (pic != null) 'avatar': base64Encode(pic),
+        'install': ?tool,
+      };
     }
     return (component: component, hostSet: hostSet);
   }
@@ -262,6 +277,11 @@ Future<String?> writeDraft(
         failed.add('rapp-host.json 没写成：${r['error'] ?? '未知错误'}');
       } else {
         final cfg = {..._map(d._host), ..._map(h['set'])};
+        // The service named the picture in the profile: so does the base, or a later profile edit would drop it.
+        if (d._avatar case final pic?) {
+          cfg['profile'] = {..._map(cfg['profile']), 'avatar': avatarFileName(pic)};
+          d._avatar = null;
+        }
         d.rebase(hostConfig: cfg, hostRev: r['rev'] as String?);
       }
     } catch (e) {
@@ -271,5 +291,9 @@ Future<String?> writeDraft(
   if (failed.isEmpty && !stale) return null;
   return [...failed, if (stale) _stale].join('；');
 }
+
+/// The file the service writes [bytes] to (`edit::avatar_name`): by their first bytes.
+String avatarFileName(Uint8List bytes) =>
+    bytes.length >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff ? 'avatar.jpg' : 'avatar.png';
 
 String _why(Object e) => '$e'.replaceFirst(RegExp(r'^[A-Za-z]*Exception: '), '');

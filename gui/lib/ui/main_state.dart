@@ -1523,9 +1523,39 @@ class MainState extends ChangeNotifier {
 
   static Map<String, dynamic> _body(Map b) => b.cast<String, dynamic>();
 
-  /// 它叫你 not told yet, by device (Host settings spec §7): told again when that device is back. Only in memory.
-  final owedCalls = <String, String>{};
+  /// 它叫你 not told yet, by device (Host settings spec §7): told again when that device is back. Kept in the prefs, so
+  /// also after a restart.
+  Map<String, String> get owedCalls => prefs.owedCalls;
   final _callsOut = <String>{};
+
+  /// Brings the known Hosts (`prefs.hostDevices`) up to what the lists here say: a device whose Host is on is added, one
+  /// whose list says it is off is dropped, one without a list here (offline) stays. Whether that changed anything.
+  bool _noteHostDevices() {
+    final known = prefs.hostDevices;
+    var changed = false;
+    void see(String id, Iterable<Object?>? list) {
+      if (list == null) return;
+      final on = list.any((c) => c is Map && c['id'] == 'host' && c['on'] == true);
+      changed = (on ? known.add(id) : known.remove(id)) || changed;
+    }
+
+    final local = localLoadId;
+    if (local != null) see(local, monitor?.components);
+    for (final e in hub?.components.entries ?? const <MapEntry<String, List<Map<String, dynamic>>>>[]) {
+      see(e.key, e.value);
+    }
+    return changed;
+  }
+
+  /// The owed calls and the known Hosts to gui.json, quietly: they are not shown anywhere.
+  void _saveCalls() {
+    try {
+      final dir = data.prefsDir();
+      if (dir != null) prefs.save(dir);
+    } catch (_) {
+      // kept in memory; the next save takes them
+    }
+  }
 
   /// The devices whose Host component is on, as their component lists say: this machine's and the hub's.
   List<String> hostDevices() {
@@ -1538,20 +1568,32 @@ class MainState extends ChangeNotifier {
     }.toList();
   }
 
-  /// 「所有 Host 都这么叫我」: tells every Host but [except]'s to call the owner [call] (`host_set {call}`); one that is
-  /// not told now is told when its device is back.
+  /// 「所有 Host 都这么叫我」: tells every Host but [except]'s to call the owner [call] (`host_set {call}`): those on now
+  /// and those seen before on devices offline now. One that is not told now is told when its device is back.
   void callEveryHost(String call, {String? except}) {
-    for (final id in hostDevices()) {
+    _noteHostDevices();
+    for (final id in {...hostDevices(), ...prefs.hostDevices}) {
       if (id != except) _tellCall(id, call);
     }
+    _saveCalls();
   }
 
   void _tellCall(String id, String call) {
-    owedCalls[id] = call;
+    if (owedCalls[id] != call) {
+      owedCalls[id] = call;
+      _saveCalls();
+    }
     if (!_callsOut.add(id)) return; // one out already: the newest goes after it
-    unawaited(hostSet(id, {'call': call}).then((_) {
-      if (owedCalls[id] == call) owedCalls.remove(id);
-    }, onError: (Object _) {}).whenComplete(() {
+    void told() {
+      if (owedCalls[id] != call) return;
+      owedCalls.remove(id);
+      _saveCalls();
+    }
+
+    unawaited(hostSet(id, {'call': call}).then((_) => told(), onError: (Object e) {
+      // A device whose rApp has no host_set never will: not asked again.
+      if ('$e' == 'old version') told();
+    }).whenComplete(() {
       _callsOut.remove(id);
       final now = owedCalls[id];
       if (now != null && now != call && !_disposed) _tellCall(id, now);
@@ -3601,6 +3643,7 @@ class MainState extends ChangeNotifier {
       _setOnline(p.id, p.online, error: p.error);
       if (p.online) _readMissingApps(p.id, refresh: wasOffline);
     }
+    if (_noteHostDevices()) _saveCalls();
     _tellOwedCalls(back);
     _trackPrograms();
     _trackLoads();

@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,43 +20,52 @@ import 'package:rapp/ui/tokens.dart';
 
 import '../fakes.dart';
 
-/// The Host component of device dev1, as its list says it.
+/// The Host component of device dev1, as its list says it; a write at an old revision is stale.
 class FakeComps extends ChangeNotifier implements ComponentsSource {
   FakeComps({this.on = true});
-  final bool on;
+  bool on;
+  int rev = 3;
+  Map<String, dynamic> config = {
+    'dir': '/Users/x/rapp/agent/dev1',
+    'start': ['claude'],
+    'name': 'host',
+    'patrol': true,
+    'say': {'every_minutes': 30, 'text': '看看进度'},
+  };
+  ComponentItem get item => ComponentItem(
+      id: 'host', name: 'Host', on: on, status: on ? 'running' : 'off', configVersion: 1, rev: rev, config: config);
   @override
   String get deviceName => 'mini';
   @override
   String? get deviceId => 'dev1';
   @override
-  List<ComponentItem>? get items => [
-        ComponentItem(
-          id: 'host',
-          name: 'Host',
-          on: on,
-          status: on ? 'running' : 'off',
-          configVersion: 1,
-          rev: 3,
-          config: {
-            'dir': '/Users/x/rapp/agent/dev1',
-            'start': ['claude'],
-            'name': 'host',
-            'patrol': true,
-            'say': {'every_minutes': 30, 'text': '看看进度'},
-          },
-        ),
-      ];
+  List<ComponentItem>? get items => [item];
   @override
   bool get old => false;
   @override
   bool get offline => false;
   final sets = <Map<String, dynamic>?>[];
+  final ons = <bool?>[];
   @override
   Future<void> refresh() async {}
   @override
   Future<ComponentSet> set(String component, {bool? on, Map<String, dynamic>? config, int? rev}) async {
     sets.add(config);
-    return ComponentSet(ComponentItem(id: component, name: 'Host', on: true, rev: 4, config: config));
+    ons.add(on);
+    if (rev != null && rev != this.rev) return ComponentSet(item, stale: true);
+    if (config != null) this.config = config;
+    if (on != null) this.on = on;
+    this.rev++;
+    notifyListeners();
+    return ComponentSet(item);
+  }
+
+  /// What host_init's component step does: on, the directory, the bare tool, patrol on, the Host's name.
+  void putToWork(String dir, String harness, String name) {
+    config = {'dir': dir, 'start': [harness], 'patrol': true, 'name': name, 'say': ?config['say']};
+    on = true;
+    rev++;
+    notifyListeners();
   }
 }
 
@@ -72,6 +84,11 @@ class FakeLink implements HostSettingsLink {
   final FakeComps comps;
   Map<String, dynamic>? config = hostConfig();
   Object? getError;
+
+  /// What host_get adds about the patrol: the last round and the open asks.
+  Map<String, dynamic> extra = {};
+  Uint8List? picked;
+  bool canPick = true;
   final hostSets = <Map>[];
   final inits = <Map>[];
   final calls = <String>[];
@@ -88,7 +105,7 @@ class FakeLink implements HostSettingsLink {
     if (getError != null) throw getError!;
     // Another directory has a rapp-host.json once it was put to work.
     final c = dir == '/Users/x/rapp/agent/dev1' ? config : (inits.isEmpty ? null : {'version': 1, 'profile': inits.last});
-    return {'ok': true, 'dir': dir, 'config': c, 'rev': c == null ? null : 'r1', 'harnesses': ['claude', 'codex']};
+    return {'ok': true, 'dir': dir, 'config': c, 'rev': c == null ? null : 'r1', 'harnesses': ['claude', 'codex'], ...extra};
   }
 
   @override
@@ -100,8 +117,14 @@ class FakeLink implements HostSettingsLink {
   @override
   Future<Map<String, dynamic>> hostInit(String deviceId, Map body) async {
     inits.add(body);
+    comps.putToWork('${body['dir']}', '${body['harness']}', '${body['name']}');
     return {'ok': true, 'steps': []};
   }
+
+  @override
+  bool get canPickAvatar => canPick;
+  @override
+  Future<Uint8List?> pickAvatar() async => picked;
 
   @override
   void callEveryHost(String call, {String? except}) => calls.add(call);
@@ -112,7 +135,7 @@ Map<String, dynamic> profile() => {
       'named': true,
       'since': '2026-12-04',
       'day': 7,
-      'version': {'n': 2, 'since': '2026-12-07', 'note': null},
+      'version': {'n': 2, 'since': '2026-12-07', 'note': '加了日报'},
       'ledger': true,
       'at': 1,
       'today': {'up_pct': 98, 'work_min': 414, 'fill': 0.64},
@@ -185,12 +208,17 @@ void main() {
   testWidgets('the band: name, version, chips and numbers', (tester) async {
     await show(tester, FakeLink());
     expect(find.text('Taichi Mori'), findsOneWidget);
-    expect(find.text('第 2 版 · mini'), findsOneWidget);
+    expect(find.text('第 2 版 · 加了日报 · mini'), findsOneWidget);
     expect(find.text('● 在岗'), findsOneWidget);
     expect(find.text('叫你 峻哥'), findsOneWidget);
     expect(find.text('7'), findsOneWidget);
     expect(find.text('6.9'), findsOneWidget);
-    expect(find.text('64'), findsOneWidget);
+    // 用满率 as the 档案 page has it: a ratio, in 倍.
+    expect(find.text('0.6'), findsOneWidget);
+    expect(find.text('倍'), findsOneWidget);
+    expect(find.text('64'), findsNothing);
+    // No round and no asks known: dashes.
+    expect(find.text('上一轮巡检 — · 下一轮 —'), findsOneWidget);
     expect(find.text('14 天在岗 · 平均 88%'), findsOneWidget);
   });
 
@@ -347,19 +375,103 @@ void main() {
     await tester.pump();
     await tester.pump();
     await tester.pump();
-    expect(link.comps.sets.single?['dir'], '/Users/x/rapp/agent/new/');
+    expect(link.comps.sets.first?['dir'], '/Users/x/rapp/agent/new/');
+    // What the user had set comes back over what putting the Host to work wrote.
+    expect(link.comps.config['name'], 'host');
+    expect(link.comps.config['start'], ['claude']);
     expect(link.inits.single, {'dir': '/Users/x/rapp/agent/new/', 'harness': 'claude', 'name': 'Taichi Mori', 'since': '2026-12-04', 'call': '峻哥'});
     expect(link.hostSets, isEmpty);
     expect(find.byKey(const Key('host-changes')), findsNothing);
   });
 
-  testWidgets('它叫你 for every Host: a Host not told now is owed, and told when its device is back', (tester) async {
+  testWidgets('moving the Host keeps the start command, patrol, terminal name and switch written with it', (tester) async {
+    // The component is off: moving the Host does not turn it on.
+    final link = FakeLink(comps: FakeComps(on: false));
+    await show(tester, link);
+    await tester.tap(find.byKey(const Key('host-patrol')));
+    await tester.pump();
+    await tester.tap(tab('岗位'));
+    await tester.pump();
+    Future<void> type(String row, String text) async {
+      await tester.tap(find.byKey(Key('host-row-$row')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('host-ask-field')), text);
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+    }
+
+    await type('dir', '/Users/x/rapp/agent/new');
+    await type('start', 'claude --verbose');
+    await type('name', 'boss');
+    expect(find.text('改了 4 处'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('host-write')));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump();
+    }
+    expect(link.inits.single['harness'], 'claude');
+    expect(link.comps.config, {
+      'dir': '/Users/x/rapp/agent/new',
+      'start': ['claude', '--verbose'],
+      'name': 'boss',
+      'patrol': false,
+      'say': {'every_minutes': 30, 'text': '看看进度'},
+    });
+    expect(link.comps.on, isFalse);
+    expect(find.byKey(const Key('host-changes')), findsNothing);
+    expect(find.text('写好了，下一轮巡检生效'), findsOneWidget);
+  });
+
+  testWidgets('the last and next round, and the open asks in the warning colour', (tester) async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final link = FakeLink()..extra = {'round': {'at': 'x', 'epoch': now - 7 * 60 - 10}, 'ask_open': 3, 'ask_file': '等你定.md'};
+    await show(tester, link);
+    expect(find.text('上一轮巡检 7 分钟前 · 下一轮 8 分钟后'), findsOneWidget);
+    final ask = tester.widget<Text>(find.text('3'));
+    final t = RappTokens.of(tester.element(find.text('3')));
+    expect(ask.style?.color, t.warn);
+    expect(find.text('你答了 等你定.md 里的事'), findsOneWidget);
+    // None open: the number in the usual colour.
+    link.extra = {'round': {'at': 'x', 'epoch': now - 20 * 60}, 'ask_open': 0};
+    await tester.pumpWidget(const SizedBox());
+    await show(tester, link);
+    expect(find.text('上一轮巡检 20 分钟前 · 下一轮马上'), findsOneWidget);
+    expect(tester.widget<Text>(find.text('0')).style?.color, isNot(RappTokens.of(tester.element(find.text('0'))).warn));
+  });
+
+  testWidgets('a new avatar is a change and goes with host_set', (tester) async {
+    final png = Uint8List.fromList([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7]);
+    final link = FakeLink()..picked = png;
+    await show(tester, link, size: const Size(834, 1194));
+    await tester.tap(find.byKey(const Key('host-row-name')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('host-edit-avatar')));
+    await tester.pumpAndSettle();
+    expect(find.text('改了 1 处'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('host-write')));
+    await tester.pump();
+    await tester.pump();
+    expect(link.hostSets.single, {'rev': 'r1', 'avatar': base64Encode(png)});
+  });
+
+  testWidgets('no picker here: the name row edits the name only', (tester) async {
+    final link = FakeLink()..canPick = false;
+    await show(tester, link, size: const Size(834, 1194));
+    await tester.tap(find.byKey(const Key('host-row-name')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('host-edit-avatar')), findsNothing);
+    expect(find.byKey(const Key('host-ask-field')), findsOneWidget);
+  });
+
+  testWidgets('它叫你 for every Host: a Host not told is owed in the prefs, and told when its device is back', (tester) async {
     // A phone or tablet: every device is asked through the hub.
     final prev = caps;
     caps = PlatformCaps.forOs('ios');
     addTearDown(() => caps = prev);
     final tmp = Directory.systemTemp.createTempSync('host_settings_test');
     addTearDown(() => tmp.deleteSync(recursive: true));
+    final data = DataDir(tmp.path);
+    Directory(data.localDir).createSync(recursive: true);
+    File('${data.localDir}/service.json').writeAsStringSync('{"id": "me"}');
     final t = FakeTransport();
     final hub = HubClient(t);
     final asked = <Map<String, dynamic>>[];
@@ -376,24 +488,69 @@ void main() {
       'hosts': [
         {'id': 'm1', 'name': 'mini'},
         {'id': 'm2', 'name': 'air'},
+        {'id': 'm3', 'name': 'studio'},
       ],
     });
     t.emit({'event': 'components', 'id': 'm1', 'components': [{'id': 'host', 'name': 'Host', 'on': true, 'status': 'running'}]});
     t.emit({'event': 'components', 'id': 'm2', 'components': [{'id': 'host', 'name': 'Host', 'on': false, 'status': 'off'}]});
     Future<void> flush() => Future<void>.delayed(const Duration(milliseconds: 20));
     await tester.runAsync(flush);
-    final s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs());
-    addTearDown(s.dispose);
+    // m3's Host was seen in an earlier run; m3 is offline now (no list), m2's Host is off now.
+    final s = MainState(hub: hub, data: data, prefs: UiPrefs(hostDevices: {'m2', 'm3'}));
     expect(s.hostDevices(), ['m1']);
     s.callEveryHost('老板', except: 'dev1');
     await tester.runAsync(flush);
-    expect(asked.map((c) => c['call']), ['老板']);
-    expect(s.owedCalls, {'m1': '老板'});
-    // Back online: told again, and no longer owed.
+    expect(asked.map((c) => c['id']).toSet(), {'m1', 'm3'});
+    expect(s.owedCalls, {'m1': '老板', 'm3': '老板'});
+    // Kept across runs.
+    final saved = UiPrefs.load(data.prefsDir()!);
+    expect(saved.owedCalls, {'m1': '老板', 'm3': '老板'});
+    expect(saved.hostDevices, {'m1', 'm3'});
+    // The next run: back online, told, no longer owed.
+    s.dispose();
+    final again = MainState(hub: hub, data: data, prefs: saved);
+    addTearDown(again.dispose);
     fail = false;
-    t.emit({'event': 'presence', 'id': 'm1', 'online': true});
+    asked.clear();
+    t.emit({'event': 'presence', 'id': 'm3', 'online': true});
     await tester.runAsync(flush);
-    expect(asked, hasLength(2));
-    expect(s.owedCalls, isEmpty);
+    expect(asked.map((c) => (c['id'], c['call'])), [('m3', '老板')]);
+    expect(again.owedCalls, {'m1': '老板'});
+    expect(UiPrefs.load(data.prefsDir()!).owedCalls, {'m1': '老板'});
+  });
+
+  testWidgets('a picked picture becomes a small PNG', (tester) async {
+    final out = await tester.runAsync(() async {
+      final rec = ui.PictureRecorder();
+      Canvas(rec).drawRect(const Rect.fromLTWH(0, 0, 600, 300), Paint()..color = const Color(0xff3366cc));
+      final img = await rec.endRecording().toImage(600, 300);
+      final raw = (await img.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
+      final small = await avatarBytes(raw);
+      final back = (await (await ui.instantiateImageCodec(small)).getNextFrame()).image;
+      return (small, back.width, back.height);
+    });
+    final (small, w, h) = out!;
+    expect(small.sublist(0, 4), [0x89, 0x50, 0x4e, 0x47]);
+    expect((w, h), (avatarSide, avatarSide ~/ 2));
+    final threw = await tester.runAsync(() async {
+      try {
+        await avatarBytes(Uint8List.fromList([1, 2, 3]));
+        return false;
+      } catch (_) {
+        return true;
+      }
+    });
+    expect(threw, isTrue);
+  });
+
+  test('owed calls and known Hosts survive the prefs file', () {
+    final tmp = Directory.systemTemp.createTempSync('host_prefs_test');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    UiPrefs(owedCalls: {'a': '峻哥'}, hostDevices: {'a', 'b'}).save(tmp.path);
+    final p = UiPrefs.load(tmp.path);
+    expect(p.owedCalls, {'a': '峻哥'});
+    expect(p.hostDevices, {'a', 'b'});
+    expect(UiPrefs().owedCalls, isEmpty);
+    expect(UiPrefs().hostDevices, isEmpty);
   });
 }

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/components_model.dart';
@@ -98,6 +100,29 @@ void main() {
     expect(d.changes, 1);
     expect(d.dir, '/new');
     expect(d.hostRev, 'r9');
+  });
+
+  test('avatar_is_a_change_and_goes_with_host_set', () async {
+    final d = draft();
+    final png = Uint8List.fromList([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]);
+    d.avatar = png;
+    expect(d.changes, 1);
+    var h = d.pending().hostSet!;
+    expect(h, {'rev': 'r1', 'avatar': base64Encode(png)});
+    d.revert();
+    expect((d.avatar, d.changes, d.pending().hostSet), (null, 0, null));
+    d.avatar = png;
+    d.name = 'N';
+    // Stale: the picture stays for the next 写入, at the new revision.
+    expect(await writeDraft(d, comps: _Comps(), hostSet: (_) async => {'error': 'stale', 'rev': 'r2', 'config': {'profile': {'name': 'H'}}}),
+        isNotNull);
+    h = d.pending().hostSet!;
+    expect((h['rev'], h['avatar'], d.changes), ('r2', base64Encode(png), 2));
+    expect(await writeDraft(d, comps: _Comps(), hostSet: (_) async => {'ok': true, 'rev': 'r3'}), isNull);
+    expect((d.avatar, d.changes), (null, 0));
+    // The file names the picture now: a later profile edit keeps it.
+    d.call = '老板';
+    expect(d.pending().hostSet!['set']['profile'], {'name': 'N', 'avatar': 'avatar.png', 'call': '老板'});
   });
 
   test('all_written_clears_edits', () async {
