@@ -1,11 +1,13 @@
 // A session as the overview shows it (lamp, title, and the card-lines second line), and a 常用 app that is not
 // open: the one card every list of sessions uses (overview columns, the top bar's list, the side panel's
 // 会话 tab), so they all say the same. Places differ only in the parameters.
+import 'package:flutter/foundation.dart' show Uint8List;
 import 'package:flutter/material.dart';
 
 import '../embed/traffic_label.dart' show LevelBars, formatRate;
 import '../labels.dart';
 import 'controls.dart' show DashedOutline, RappButton, RappMenuItem, menuAt, showRappMenu;
+import 'host_avatar.dart';
 import 'lamp.dart';
 import 'main_state.dart';
 import 'overview_model.dart' show windowsWord;
@@ -24,6 +26,72 @@ import 'working_line.dart';
 import 'workspace_store.dart' show AppRef;
 
 const sessionBlockHeight = 56.0;
+
+/// How wide the Host card's 「⋯」 is to the touch, down the card's right edge: at least 44 by 44.
+const hostMenuWidth = 44.0;
+
+/// What makes a [SessionCard] the Host's card (host-card spec §4): whose it is, its name, the model it is on (short:
+/// Opus 5.5; null when not known), its picture (null: the maze).
+class HostLook {
+  const HostLook({required this.deviceId, required this.name, this.model, this.avatar});
+  final String deviceId, name;
+  final String? model;
+  final Uint8List? avatar;
+}
+
+/// The Host card's title: 「名字 (模型)」, the model one size smaller and muted. Where it does not fit the name is cut
+/// first (ending in …) and the model kept whole; where even 4 of the name's characters do not fit beside it, the
+/// brackets go. No [model]: the name alone.
+class HostTitle extends StatelessWidget {
+  const HostTitle({super.key, required this.name, this.model, this.style});
+  final String name;
+  final String? model;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final t = RappTokens.of(context);
+        final nameStyle = DefaultTextStyle.of(context).style.merge(style);
+        final modelStyle =
+            nameStyle.copyWith(fontSize: (nameStyle.fontSize ?? 14) - 2, color: t.muted, fontWeight: FontWeight.w400);
+        Text named(String s) =>
+            Text(s, key: const Key('host-title-name'), maxLines: 1, overflow: TextOverflow.ellipsis, style: nameStyle);
+        final m = model;
+        if (m == null || m.isEmpty) return named(name);
+        final scaler = MediaQuery.textScalerOf(context);
+        double width(String s, TextStyle style) {
+          final p = TextPainter(text: TextSpan(text: s, style: style), textDirection: TextDirection.ltr, textScaler: scaler, maxLines: 1)
+            ..layout();
+          final w = p.width;
+          p.dispose();
+          return w;
+        }
+
+        final bracket = '($m)';
+        final gap = width(' ', nameStyle);
+        final room = box.maxWidth - gap - width(bracket, modelStyle);
+        String? shown;
+        if (width(name, nameStyle) <= room) {
+          shown = name;
+        } else {
+          final chars = name.characters.toList();
+          for (var n = chars.length - 1; n >= 4 && shown == null; n--) {
+            final cut = '${chars.take(n).join().trimRight()}…';
+            if (width(cut, nameStyle) <= room) shown = cut;
+          }
+        }
+        if (shown == null) return named(name);
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            Flexible(child: named(shown)),
+            SizedBox(width: gap),
+            Text(bracket, maxLines: 1, style: modelStyle),
+          ],
+        );
+      });
+}
 
 /// A card with a note line (spec §4.6): each card in a list takes the height its content needs.
 const sessionBlockNoteHeight = 72.0;
@@ -253,6 +321,7 @@ class SessionCard extends StatelessWidget {
     this.working,
     this.detail,
     this.detailActions = const [],
+    this.host,
   });
   final Key frameKey;
   final Lamp lamp;
@@ -297,6 +366,10 @@ class SessionCard extends StatelessWidget {
   /// The menu's actions, under the detail (项目…, 改标题和备注…).
   final List<CardDetailAction> detailActions;
 
+  /// This is the Host's card (host-card spec §4): a bar down the left edge, the avatar (with the lamp in it) in the
+  /// lamp's place, the Host's name and model for the title, and with [onMenu] a 「⋯」 at the title's end.
+  final HostLook? host;
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
@@ -320,27 +393,68 @@ class SessionCard extends StatelessWidget {
     // The title has the card's whole width: what the card is about is what is read first. The controls (不锁屏,
     // the verb, the 「#」) sit at the right end of the second line, in a row a little taller than its text.
     final accessories = [?middle, ?trailing, ?mark];
+    final h = host;
+    final hostOnMenu = onMenu;
+    // The Host card's 「⋯」: drawn at the title's end, touched in a strip [hostMenuWidth] wide down the card's right
+    // edge. The second line's text keeps the card's whole width; its controls keep clear of the strip.
+    final hostMenu = h != null && hostOnMenu != null;
+    final rightPad = accessories.isEmpty && !hostMenu ? 10.0 : 2.0;
+    final menuSlot = hostMenu ? hostMenuWidth - rightPad : 0.0;
     // The text is in the card's own label ([spoken]); the controls keep theirs.
     final quiet = ExcludeSemantics(child: second);
-    final secondRow = accessories.isEmpty
+    final Widget secondRow = accessories.isEmpty
         ? quiet
         : SizedBox(
             height: accessoryRowHeight,
-            child: Row(children: [Expanded(child: quiet), ...accessories]),
+            child: Row(children: [Expanded(child: quiet), ...accessories, if (hostMenu) SizedBox(width: menuSlot)]),
           );
+    final titleStyle = TextStyle(color: titleColor ?? t.text, fontWeight: dashed ? null : FontWeight.w600);
+    final Widget titleText = h == null
+        ? Text(
+            title,
+            maxLines: titleWrap ? null : 1,
+            overflow: titleWrap ? null : TextOverflow.ellipsis,
+            style: titleStyle,
+          )
+        : HostTitle(name: h.name, model: h.model, style: titleStyle);
+    // The Host's avatar has the lamp's column (13 wide, as on every card) with its centre where the lamp's is, so the
+    // text lines up with every other card's; the lamp itself goes into the avatar.
+    final lead = h == null
+        ? leading ?? lamp
+        : SizedBox(
+            width: 13,
+            height: hostCardAvatarSize,
+            child: OverflowBox(
+              maxWidth: hostCardAvatarSize,
+              maxHeight: hostCardAvatarSize,
+              child: HostAvatar(
+                name: h.name,
+                id: h.deviceId,
+                bytes: h.avatar,
+                size: hostCardAvatarSize,
+                lamp: this.lamp,
+                working: w,
+              ),
+            ),
+          );
+    // 等你 and the like: the bar takes the border's warning colour.
+    final b = border;
+    final barColor = b != null && (b == t.accent || b == t.warn || b == t.danger) ? b : t.on;
     final body = ClipRRect(
       borderRadius: radius,
       child: Stack(
       children: [
         if (backdrop != null) Positioned.fill(child: DecoratedBox(decoration: backdrop!)),
+        if (h != null)
+          Positioned(left: 0, top: 0, bottom: 0, width: 4, child: Container(key: const Key('host-card-bar'), color: barColor)),
         Padding(
-          padding: EdgeInsets.only(left: 10, right: accessories.isEmpty ? 10 : 2, top: titleWrap ? wrapPad : 0, bottom: titleWrap ? wrapPad : 0),
+          padding: EdgeInsets.only(left: 10, right: rightPad, top: titleWrap ? wrapPad : 0, bottom: titleWrap ? wrapPad : 0),
           // A wrapping card is at least as tall as the others, its lamp and text centred in it; so is one with [by].
           child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: minText),
             child: Row(
             children: [
-              ExcludeSemantics(child: leading ?? lamp),
+              ExcludeSemantics(child: lead),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
@@ -351,16 +465,13 @@ class SessionCard extends StatelessWidget {
                     ExcludeSemantics(
                       child: Padding(
                         // Lined up with the second line's text, not the controls' row.
-                        padding: EdgeInsets.only(right: accessories.isEmpty ? 0 : 8),
-                        child: Text(
-                          title,
-                          maxLines: titleWrap ? null : 1,
-                          overflow: titleWrap ? null : TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: titleColor ?? t.text,
-                            fontWeight: dashed ? null : FontWeight.w600,
-                          ),
-                        ),
+                        padding: EdgeInsets.only(right: accessories.isEmpty || hostMenu ? 0 : 8),
+                        child: hostMenu
+                            ? Row(children: [
+                                Expanded(child: titleText),
+                                SizedBox(width: menuSlot, child: Icon(Icons.more_horiz, size: 18, color: t.muted)),
+                              ])
+                            : titleText,
                       ),
                     ),
                     secondRow,
@@ -384,6 +495,26 @@ class SessionCard extends StatelessWidget {
           ),
         ),
         if (w != null) Positioned(left: 0, right: 0, bottom: 0, child: WorkingLineBar(w)),
+        if (hostMenu)
+          Positioned(
+            right: 0,
+            top: 0,
+            bottom: 0,
+            width: hostMenuWidth,
+            child: Semantics(
+              button: true,
+              label: '菜单',
+              child: Builder(
+                builder: (strip) => InkWell(
+                  key: Key('host-card-menu-${h.deviceId}'),
+                  onTap: () {
+                    final box = strip.findRenderObject()! as RenderBox;
+                    hostOnMenu(context, box.localToGlobal(box.size.center(Offset.zero)));
+                  },
+                ),
+              ),
+            ),
+          ),
       ],
       ),
     );
@@ -401,7 +532,7 @@ class SessionCard extends StatelessWidget {
     Widget card = Semantics(
       button: onTap != null,
       selected: selected,
-      label: [spoken, if (note.isNotEmpty) note, ?by].join('，'),
+      label: [if (h != null) 'Host，$spoken' else spoken, if (note.isNotEmpty) note, ?by].join('，'),
       container: true,
       onTap: onTap,
       // A screen reader's long-press opens the detail too, from the card's middle.

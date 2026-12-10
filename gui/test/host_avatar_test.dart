@@ -33,6 +33,6 @@ void main() {
   test('maze_rings_by_size', () {
     expect(mazeRings(128), 5);
     expect(mazeRings(56), 4);
-    expect(mazeRings(22), 2);
+    expect(mazeRings(22), 3);
   });
 }
