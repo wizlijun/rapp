@@ -58,12 +58,6 @@ void main() {
     return DocCompanions(() => f, markdown: markdown, tell: told.add);
   }
 
-  Future<void> settle() async {
-    for (var i = 0; i < 20; i++) {
-      await Future<void>.delayed(Duration.zero);
-    }
-  }
-
   test('a card that is there comes, and says when the document is newer', () async {
     Directory('$dir/files/cards/w/docs').createSync(recursive: true);
     final card = File('$dir/files/cards/w/docs/a.md.card.md')..writeAsStringSync('**结论**');

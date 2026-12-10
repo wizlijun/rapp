@@ -527,8 +527,9 @@ class ReaderTests: XCTestCase {
     XCTAssertEqual(try decide("rapp-copy://page/"), .cancel)
     XCTAssertEqual(try decide("rapp-copy://page/..%2Fkey"), .cancel)
     XCTAssertEqual(try decide("rapp-copy://other/a.md"), .cancel)
-    XCTAssertEqual(try decide("rapp-do:ask-card"), .act("ask-card"))
-    XCTAssertEqual(try decide("rapp-do:ask-card", tapped: false), .cancel, "only when the person tapped")
+    // The page asks the app for nothing, tapped or not: the bar over it is the app's (reader-toolbar spec §4.3).
+    XCTAssertEqual(try decide("rapp-do:ask-card"), .cancel)
+    XCTAssertEqual(try decide("rapp-do:ask-card", tapped: false), .cancel)
     XCTAssertEqual(try decide("rapp-do:run"), .cancel)
     for url in ["file:///etc/hosts", "javascript:1", "about:blank", "data:text/html,x", "tel:1", "rapp://x"] {
       XCTAssertEqual(try decide(url), .cancel, url)
@@ -581,8 +582,8 @@ class ReaderTests: XCTestCase {
       """
     let doc = String(data: try JSONSerialization.data(withJSONObject: ["kind": "markdown", "name": "a.md", "ext": "md", "text": text]), encoding: .utf8)!
     let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))
-    let page = WebPreview(file, kind: .reader, doc: doc, pages: AppPages(root: shipped))
-    page.loadViewIfNeeded()
+    let theme = #"{"bg":"#102030","text":"#eeeeee","muted":"#999999","line":"#333333","raise":"#1a1a1a","link":"#ff5500","warn":"#ffaa00"}"#
+    let page = ReaderPane(file, doc: doc, theme: theme, pages: AppPages(root: shipped))
     func js(_ body: String) async throws -> Any? { try await page.web.callAsyncJavaScript(body, arguments: [:], contentWorld: .page) }
     var drawn = false
     for _ in 0..<200 {
@@ -607,6 +608,10 @@ class ReaderTests: XCTestCase {
     XCTAssertEqual(pwned, "undefined")
     let web = try await js("return performance.getEntries().map(e => e.name).filter(n => /^(https?|wss?):/.test(n))") as? [String]
     XCTAssertEqual(web, [])
+    let ground = try await js("return getComputedStyle(document.body).backgroundColor") as? String
+    XCTAssertEqual(ground, "rgb(16, 32, 48)", "the app's colours")
+    let bar = try await js("return document.querySelectorAll('#bar, header, a[href^=\"rapp-do:\"]').length") as? Int
+    XCTAssertEqual(bar, 0, "the page draws no bar and asks for nothing")
     let blocked = try await js(
       "try { await fetch('https://e.test/x'); return 'fetched' } catch (e) { return 'blocked' }") as? String
     XCTAssertEqual(blocked, "blocked", "not even the app's own script reaches the network")

@@ -1,0 +1,160 @@
+package com.rapphub.rapp
+
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.view.View
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import io.flutter.plugin.common.StandardMessageCodec
+import io.flutter.plugin.platform.PlatformView
+import io.flutter.plugin.platform.PlatformViewFactory
+import java.io.File
+
+/**
+ * The reader as a view inside Flutter (reader-toolbar spec §4.3; built-in browser spec §5.1): the app's own page showing the
+ * document [doc] (JSON for rapp.show) of the copy [file]'s directory, in the app's colours [theme]. It reads only the pictures
+ * of that directory and nothing from the network, leaves nothing behind, and nothing of the app is in its reach (no
+ * addJavascriptInterface): the page draws no button, the bar over it is Flutter's; a tapped link is all it can say, by
+ * [told] (`readerOpen`, `readerFailed`). [leave] starts another app's screen; [gone] is called once it is disposed.
+ */
+internal class ReaderPane(
+    context: Context,
+    file: File,
+    private val doc: String,
+    private val theme: String,
+    private val leave: (Intent) -> Unit,
+    private val told: (String, Map<String, Any>) -> Unit,
+    private val gone: () -> Unit,
+) : PlatformView {
+    private val dir = file.parentFile!!
+    private val web = WebView(context)
+
+    /** The latest state of its card and outline, and whether the page has its document. */
+    private var besideState: String? = null
+    private var given = false
+
+    init {
+        load()
+    }
+
+    override fun getView(): View = web
+
+    override fun dispose() {
+        web.clearCache(true)
+        web.destroy()
+        forgetWebData()
+        gone()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Suppress("DEPRECATION") // the two FromFileURLs: off by default, and it must stay so
+    private fun load() {
+        web.settings.apply {
+            javaScriptEnabled = true // the reader's own script; a document's never gets into the page
+            domStorageEnabled = false
+            allowFileAccess = true // the page itself is one; [Client] refuses the others
+            allowFileAccessFromFileURLs = false
+            allowUniversalAccessFromFileURLs = false
+            allowContentAccess = false
+            // The reader reads nothing from the network, whatever it says (built-in browser spec §3).
+            blockNetworkLoads = true
+            useWideViewPort = true
+            loadWithOverviewMode = false
+            builtInZoomControls = true
+            displayZoomControls = false
+        }
+        // Flutter's page shows through until the document is in: no white flash on a dark app.
+        web.setBackgroundColor(Color.TRANSPARENT)
+        web.webViewClient = Client()
+        web.webChromeClient = QuietChrome
+        forgetWebData() // what a run that was killed left
+        web.loadUrl(READER_URL)
+    }
+
+    /** The card and the outline of the document, as JSON for rapp.beside. */
+    fun beside(state: String) {
+        besideState = state
+        if (given) run("rapp.beside(JSON.parse(" + jsString(state) + "))")
+    }
+
+    /** Opens the page's panel [name] (outline, card), or closes it when it is open; null closes either. */
+    fun panel(name: String?) {
+        if (given) run("rapp.panel(" + (name?.let(::jsString) ?: "null") + ")")
+    }
+
+    /** The document goes in once the reader's script has run. */
+    private fun give() {
+        if (given) return
+        given = true
+        val base = Uri.fromFile(dir).toString().trimEnd('/') + "/"
+        run("rapp.show(JSON.parse(" + jsString(doc) + "), " + jsString(base) + ", JSON.parse(" + jsString(theme) + "))")
+        besideState?.let { run("rapp.beside(JSON.parse(" + jsString(it) + "))") }
+    }
+
+    private fun run(script: String) = web.evaluateJavascript(script, null)
+
+    private fun go(intent: Intent) {
+        try {
+            leave(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(web.context, "没有能打开网址的应用", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private inner class Client : WebViewClient() {
+        /** A tapped link to the web goes to the browser, one to a file of the directory to the app. */
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val url = request.url
+            return when (val d = decide(PageKind.READER, url.toString(), url.scheme, url.path, request.isForMainFrame, request.hasGesture(), dir)) {
+                Decision.Allow -> false
+                Decision.Cancel -> true
+                is Decision.Browser -> true.also {
+                    go(Intent(Intent.ACTION_VIEW, Uri.parse(d.url)).addCategory(Intent.CATEGORY_BROWSABLE))
+                }
+                is Decision.Open -> true.also { told("readerOpen", mapOf("rel" to d.rel)) }
+            }
+        }
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+            given = false
+        }
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            if (url?.startsWith(READER_URL) == true) give()
+        }
+
+        /** Every file comes by here but for what the page uses of file:///android_asset, which is in the APK. */
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val url = request.url
+            if (readerMayLoad(url.scheme, url.path, dir)) return null
+            return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArray(0).inputStream())
+        }
+
+        /** Without this the whole app ends with the page's process, and the hub with it. The app shows the document its way. */
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            told("readerFailed", emptyMap())
+            return true
+        }
+    }
+}
+
+/** What stands in for a reader that cannot be: the app has been told, and shows the document its own way. */
+internal class NoReader(context: Context) : PlatformView {
+    private val empty = View(context)
+    override fun getView(): View = empty
+    override fun dispose() {}
+}
+
+/** Makes the readers Flutter asks for (`rapp/reader`): [make] gets the creation arguments. */
+internal class ReaderFactory(private val make: (Context, Map<*, *>) -> PlatformView) :
+    PlatformViewFactory(StandardMessageCodec.INSTANCE) {
+    override fun create(context: Context, viewId: Int, args: Any?): PlatformView = make(context, args as? Map<*, *> ?: emptyMap<Any, Any>())
+}

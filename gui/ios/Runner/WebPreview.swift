@@ -3,11 +3,10 @@ import UIKit
 import UniformTypeIdentifiers
 import WebKit
 
-/// A page over the whole screen, of one of two kinds (built-in browser spec §4.1). A copy page is a web page got from another
-/// device: not trusted, its scripts run, but the web view reads no file at all; [PageFiles] gives it those of the page's own
-/// directory. The reader is the app's own page ([AppPages]) showing a document of such a directory, which the app hands it
-/// with a script; it reads only the pictures of that directory and nothing from the network. Either leaves nothing behind,
-/// and no script message handler leads into the app: the reader asks for something only by a link the person taps (§4.4).
+/// A copy page over the whole screen (built-in browser spec §4.1): a web page got from another device, not trusted, its
+/// scripts run, but the web view reads no file at all; [PageFiles] gives it those of the page's own directory. It leaves
+/// nothing behind, and no script message handler leads into the app. The reader, the other kind, is [ReaderPane], a view
+/// inside Flutter (reader-toolbar spec §4.3); the table of where either may go ([decide]) is here.
 final class WebPreview: UINavigationController {
   enum Kind { case copy, reader }
 
@@ -18,8 +17,6 @@ final class WebPreview: UINavigationController {
     case browser(URL)
     /// Another file of the directory, for the app to open: its path from there, as in a URL.
     case open(rel: String)
-    /// A `rapp-do:` action.
-    case act(String)
   }
 
   let kind: Kind
@@ -30,14 +27,6 @@ final class WebPreview: UINavigationController {
   var openInBrowser: (URL) -> Void = { UIApplication.shared.open($0) }
   private let note: String?
   private var reloaded = false
-
-  /// The reader's: the document (JSON for `rapp.show`), the latest state of its card and outline, whether the page has them.
-  private let doc: String?
-  private var besideState: String?
-  private var given = false
-  /// Tells the app of the reader: `readerOpen` (rel), `readerAsk`, `readerClosed`.
-  var told: (String, [String: Any]) -> Void = { _, _ in }
-  private var closed = false
 
   /// [page] over all that is over [root]. [done]: whether it is up; UIKit can refuse, and then does not say so.
   static func show(_ page: WebPreview, over root: UIViewController, done: @escaping (Bool) -> Void) {
@@ -52,40 +41,25 @@ final class WebPreview: UINavigationController {
     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if page.presentingViewController == nil { end(false) } }
   }
 
-  /// [file] has its links resolved (`IosPlugin.fetched`). [note] stands under the bar. A reader has [doc] to show.
-  init(_ file: URL, note: String? = nil, kind: Kind = .copy, doc: String? = nil, pages: AppPages? = nil) {
+  /// [file] has its links resolved (`IosPlugin.fetched`). [note] stands under the bar.
+  init(_ file: URL, note: String? = nil) {
     self.file = file
     self.note = note
-    self.kind = kind
-    self.doc = doc
+    kind = .copy
     dir = file.deletingLastPathComponent()
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
-    config.setURLSchemeHandler(PageFiles(dir, imagesOnly: kind == .reader), forURLScheme: PageFiles.scheme)
-    if kind == .reader { config.setURLSchemeHandler(pages ?? AppPages(), forURLScheme: AppPages.scheme) }
+    config.setURLSchemeHandler(PageFiles(dir), forURLScheme: PageFiles.scheme)
     web = WKWebView(frame: .zero, configuration: config)
     super.init(nibName: nil, bundle: nil)
     modalPresentationStyle = .overFullScreen  // see FilePreview
     modalPresentationCapturesStatusBarAppearance = true
     web.navigationDelegate = self
     web.uiDelegate = self
-    web.allowsBackForwardNavigationGestures = kind == .copy
+    web.allowsBackForwardNavigationGestures = true
     web.addGestureRecognizer(taps)
     viewControllers = [page()]
-    switch kind {
-    case .copy: web.load(URLRequest(url: PageFiles.url(of: file.lastPathComponent)))
-    case .reader:
-      // Nothing from the network, whatever the page says: blocked before WebKit asks anybody.
-      Self.offline { [weak self] rules in
-        guard let self else { return }
-        if let rules { self.web.configuration.userContentController.add(rules) }
-        self.web.load(URLRequest(url: AppPages.page))
-      }
-    }
-  }
-
-  deinit {
-    if !closed, kind == .reader { told("readerClosed", [:]) }
+    web.load(URLRequest(url: PageFiles.url(of: file.lastPathComponent)))
   }
 
   private static var offlineRules: WKContentRuleList?
@@ -98,38 +72,6 @@ final class WebPreview: UINavigationController {
       rules, _ in
       offlineRules = rules
       done(rules)
-    }
-  }
-
-  // MARK: - The reader
-
-  /// The card and the outline of the document, as JSON for `rapp.beside`.
-  func beside(_ state: String) {
-    besideState = state
-    if given { run("rapp.beside(JSON.parse(s))", ["s": state]) }
-  }
-
-  /// A line for the person, from the app.
-  func tell(_ text: String) {
-    if given { run("rapp.tell(t)", ["t": text]) }
-  }
-
-  private func give() {
-    guard kind == .reader, let doc, !given else { return }
-    given = true
-    run("rapp.show(JSON.parse(d), b)", ["d": doc, "b": PageFiles.url(of: "").absoluteString])
-    if let besideState { run("rapp.beside(JSON.parse(s))", ["s": besideState]) }
-  }
-
-  private func run(_ body: String, _ arguments: [String: Any]) {
-    web.callAsyncJavaScript(body, arguments: arguments, in: nil, in: .page) { _ in }
-  }
-
-  override func viewDidDisappear(_ animated: Bool) {
-    super.viewDidDisappear(animated)
-    if kind == .reader, !closed, isBeingDismissed || presentingViewController == nil {
-      closed = true
-      told("readerClosed", [:])
     }
   }
 
@@ -206,7 +148,7 @@ final class WebPreview: UINavigationController {
       case PageFiles.scheme:
         guard tapped, url.host == "page", let path = PageFiles.path(url), !path.isEmpty, path != "/" else { return .cancel }
         return .open(rel: String(url.path(percentEncoded: true).dropFirst()))
-      case "rapp-do": return tapped && url.absoluteString == "rapp-do:ask-card" ? .act("ask-card") : .cancel
+      // rapp-do: among them: the page asks the app for nothing; the bar over it is the app's (reader-toolbar spec §4.3).
       default: return .cancel
       }
     }
@@ -238,11 +180,7 @@ extension WebPreview: WKNavigationDelegate, WKUIDelegate {
     case .browser(let url):
       openInBrowser(url)
       decisionHandler(.cancel)
-    case .open(let rel):
-      told("readerOpen", ["rel": rel])
-      decisionHandler(.cancel)
-    case .act(let name):
-      if name == "ask-card" { told("readerAsk", [:]) }
+    case .open:
       decisionHandler(.cancel)
     case .allow:
       let window = action.targetFrame == nil  // a new one: here
@@ -250,11 +188,6 @@ extension WebPreview: WKNavigationDelegate, WKUIDelegate {
       decisionHandler(window ? .cancel : .allow)
     }
   }
-
-  func webView(_ web: WKWebView, didCommit navigation: WKNavigation!) { given = false }
-
-  /// The reader's script has run by now (it is deferred): the document goes in.
-  func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) { give() }
 
   /// The microphone and the camera are the app's, not the page's.
   func webView(
@@ -272,7 +205,7 @@ extension WebPreview: WKNavigationDelegate, WKUIDelegate {
 }
 
 /// Knows when the person last tapped, and takes no touch from anybody.
-private final class Taps: UIGestureRecognizer {
+final class Taps: UIGestureRecognizer {
   private var last: TimeInterval?
 
   var justNow: Bool { last.map { ProcessInfo.processInfo.systemUptime - $0 < 1 } ?? false }
@@ -465,4 +398,133 @@ final class AppPages: NSObject, WKURLSchemeHandler {
   }
 
   func webView(_ web: WKWebView, stop task: WKURLSchemeTask) {}
+}
+
+/// The reader as a view inside Flutter (reader-toolbar spec §4.3; built-in browser spec §5.1): the app's own page
+/// ([AppPages]) showing a document of a copy's directory, which the app hands it with a script, in the app's colours. It
+/// reads only the pictures of that directory and nothing from the network, leaves nothing behind, and no script message
+/// handler leads into the app: the page draws no button, the bar over it is Flutter's; a tapped link is all it can say.
+final class ReaderPane: NSObject, FlutterPlatformView {
+  let web: WKWebView
+  private let dir: URL
+  /// JSON for `rapp.show`: the document, the app's colours.
+  private let doc: String
+  private let theme: String
+  private let taps = Taps()
+  /// The latest state of its card and outline, and whether the page has the document.
+  private var besideState: String?
+  private var given = false
+  private var reloaded = false
+  var openInBrowser: (URL) -> Void = { UIApplication.shared.open($0) }
+  /// Tells the app: `readerOpen` (rel), `readerFailed`.
+  var told: (String, [String: Any]) -> Void = { _, _ in }
+
+  /// [file] has its links resolved (`IosPlugin.fetched`).
+  init(_ file: URL, doc: String, theme: String, pages: AppPages? = nil) {
+    dir = file.deletingLastPathComponent()
+    self.doc = doc
+    self.theme = theme
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    config.setURLSchemeHandler(PageFiles(dir, imagesOnly: true), forURLScheme: PageFiles.scheme)
+    config.setURLSchemeHandler(pages ?? AppPages(), forURLScheme: AppPages.scheme)
+    web = WKWebView(frame: .zero, configuration: config)
+    super.init()
+    web.navigationDelegate = self
+    web.uiDelegate = self
+    // Flutter's page shows through until the document is in: no white flash on a dark app.
+    web.isOpaque = false
+    web.backgroundColor = .clear
+    web.scrollView.backgroundColor = .clear
+    web.addGestureRecognizer(taps)
+    // Nothing from the network, whatever the page says: blocked before WebKit asks anybody.
+    WebPreview.offline { [weak self] rules in
+      guard let self else { return }
+      if let rules { self.web.configuration.userContentController.add(rules) }
+      self.web.load(URLRequest(url: AppPages.page))
+    }
+  }
+
+  func view() -> UIView { web }
+
+  /// The card and the outline of the document, as JSON for `rapp.beside`.
+  func beside(_ state: String) {
+    besideState = state
+    if given { run("rapp.beside(JSON.parse(s))", ["s": state]) }
+  }
+
+  /// Opens the page's panel [name] (outline, card), or closes it when it is open; nil closes either.
+  func panel(_ name: String?) {
+    if given { run("rapp.panel(p)", ["p": name ?? NSNull()]) }
+  }
+
+  private func give() {
+    guard !given else { return }
+    given = true
+    run("rapp.show(JSON.parse(d), b, JSON.parse(t))", ["d": doc, "b": PageFiles.url(of: "").absoluteString, "t": theme])
+    if let besideState { run("rapp.beside(JSON.parse(s))", ["s": besideState]) }
+  }
+
+  private func run(_ body: String, _ arguments: [String: Any]) {
+    web.callAsyncJavaScript(body, arguments: arguments, in: nil, in: .page) { _ in }
+  }
+}
+
+extension ReaderPane: WKNavigationDelegate, WKUIDelegate {
+  func webView(
+    _ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+  ) {
+    guard let url = action.request.url else { return decisionHandler(.cancel) }
+    let mainFrame = action.targetFrame?.isMainFrame ?? true
+    // VoiceOver taps without a touch.
+    let tapped = taps.justNow || UIAccessibility.isVoiceOverRunning
+    switch WebPreview.decide(url, kind: .reader, mainFrame: mainFrame, tapped: tapped, dir: dir) {
+    case .allow: decisionHandler(action.targetFrame == nil ? .cancel : .allow)
+    case .cancel: decisionHandler(.cancel)
+    case .browser(let url):
+      openInBrowser(url)
+      decisionHandler(.cancel)
+    case .open(let rel):
+      told("readerOpen", ["rel": rel])
+      decisionHandler(.cancel)
+    }
+  }
+
+  func webView(_ web: WKWebView, didCommit navigation: WKNavigation!) { given = false }
+
+  /// The reader's script has run by now (it is deferred): the document goes in.
+  func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) { give() }
+
+  /// The microphone and the camera are the app's, not the page's.
+  func webView(
+    _ web: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
+    type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void
+  ) {
+    decisionHandler(.deny)
+  }
+
+  /// The page's process ended, for its memory maybe: without this the page stays white. One that ends again gives up, and
+  /// the app shows the document its own way.
+  func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
+    if reloaded { told("readerFailed", [:]) } else { web.reload() }
+    reloaded = true
+  }
+}
+
+/// What stands in for a reader that cannot be: the app has been told, and shows the document its own way.
+final class NoReader: NSObject, FlutterPlatformView {
+  func view() -> UIView { UIView() }
+}
+
+/// Makes the readers Flutter asks for (`rapp/reader`, reader-toolbar spec §4.3).
+final class ReaderFactory: NSObject, FlutterPlatformViewFactory {
+  private let make: ([String: Any]) -> FlutterPlatformView
+
+  init(_ make: @escaping ([String: Any]) -> FlutterPlatformView) { self.make = make }
+
+  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol { FlutterStandardMessageCodec.sharedInstance() }
+
+  func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?) -> FlutterPlatformView {
+    make(args as? [String: Any] ?? [:])
+  }
 }

@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.content.Context
 import android.util.Log
 import android.view.View
 import android.view.WindowManager
@@ -30,6 +31,7 @@ import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.platform.PlatformView
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -55,6 +57,7 @@ class RappApplication : Application() {
         val engine = FlutterEngine(this)
         // Before Dart runs: its first call is `paths`.
         host = AndroidHost(this, engine.dartExecutor.binaryMessenger)
+        engine.platformViewsController.registry.registerViewFactory("rapp/reader", ReaderFactory(host::reader))
         unlock = UnlockHost(this, engine.dartExecutor.binaryMessenger)
         speech = speechHost(this, engine.dartExecutor.binaryMessenger, host)
         Installer.register(this) { status, message -> host.installResult(status, message) }
@@ -98,11 +101,11 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     private var fullscreen = false
     private var sessionActive = false
     private var keyboardAttached = false
-    /** The pages up, the last on top: a reader can open another, or a web page. */
+    /** The web pages up, the last on top. */
     private val pages = mutableListOf<WebPreview>()
 
-    /** The readers up, by the id Dart gave them. */
-    private val readers = mutableMapOf<String, WebPreview>()
+    /** The readers up, by the id Dart gave them (views inside Flutter, reader-toolbar spec §4.3). */
+    private val readers = mutableMapOf<String, ReaderPane>()
 
     init {
         keyboardAttached = attachedOf(app.resources.configuration)
@@ -196,13 +199,12 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
                 }
             }
             "openHtml" -> openHtml(call.argument<String>("path") ?: "", call.argument<String>("note"), result)
-            "openReader" -> openReader(call, result)
             "readerBeside" -> {
                 readers[call.argument<String>("id")]?.beside(call.argument<String>("state") ?: "{}")
                 result.success(null)
             }
-            "readerTell" -> {
-                readers[call.argument<String>("id")]?.tell(call.argument<String>("text") ?: "")
+            "readerPanel" -> {
+                readers[call.argument<String>("id")]?.panel(call.argument<String>("panel"))
                 result.success(null)
             }
             "pickFiles" -> Files.pickFiles(activity, result)
@@ -222,16 +224,26 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
         open(path, result) { a, file -> WebPreview(a, file, note, ::leave) }
     }
 
-    /** The reader for the copy [path], with the document Dart read (`doc`, JSON). Its taps come back as reader* calls. */
-    private fun openReader(call: MethodCall, result: MethodChannel.Result) {
-        val id = call.argument<String>("id") ?: return result.error("bad_args", "no id", null)
-        val doc = call.argument<String>("doc") ?: return result.error("bad_args", "no doc", null)
-        open(call.argument<String>("path") ?: "", result) { a, file ->
-            WebPreview(a, file, call.argument<String>("note"), ::leave, PageKind.READER, doc) { name, more ->
-                if (name == "readerClosed") readers.remove(id)
-                channel.invokeMethod(name, more + ("id" to id))
-            }.also { readers[id] = it }
+    /**
+     * A reader for Flutter (reader-toolbar spec §4.3): `id`, `path` (a copy in files/from), `doc` and `theme` (JSON for
+     * rapp.show). One that cannot be (no web view on this device, not a copy) says `readerFailed` and is nothing.
+     */
+    fun reader(context: Context, args: Map<*, *>): PlatformView {
+        val id = args["id"] as? String ?: return NoReader(context)
+        val doc = args["doc"] as? String
+        val theme = args["theme"] as? String
+        val file = fileIn(File(app.filesDir, "rapp/files/from"), args["path"] as? String ?: "")
+        try {
+            if (doc != null && theme != null && file != null) {
+                return ReaderPane(context, file, doc, theme, ::leave, { name, more -> channel.invokeMethod(name, more + ("id" to id)) }) {
+                    readers.remove(id)
+                }.also { readers[id] = it }
+            }
+        } catch (e: Exception) { // no web view on this device, or it is being updated
+            Log.w("rapp", "no web view: ${e.javaClass.simpleName}")
         }
+        android.os.Handler(android.os.Looper.getMainLooper()).post { channel.invokeMethod("readerFailed", mapOf("id" to id)) }
+        return NoReader(context)
     }
 
     private fun leave(intent: Intent) {
