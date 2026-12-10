@@ -70,6 +70,13 @@
 
 ## 未经实机验证（交给用户验收）
 
+### AI 用量卡片的时效（fix/ai-usage-fresh）
+
+- [ ] 1. 开两个 Claude Code：A 一直在用，B 闲着；回到 B 敲一句。卡片上的 Claude 余量不倒退回 B 手里的旧数
+- [ ] 2. Codex/agy 半小时没用：卡片上它那一段变灰，其他段颜色照旧；详情里那一行写「最后刷新 HH:MM（N 分钟前）」
+- [ ] 3. 另一台设备上开着 AI 用量，拔网线或让它睡眠 30 分钟以上：卡片整块变淡，详情顶上写「最后刷新 HH:MM（N 分钟前），之后没有新数据」；网络回来后 3 分钟内恢复
+- [ ] 4. 详情顶上平时有一行「最后刷新 HH:MM」，一分钟内会跟着走
+
 ### 会话历史第 2 段：收起和接回（feat/session-park）
 
 规格 `docs/superpowers/specs/2026-12-08-rapp-session-history-design.md` §7，计划 `docs/superpowers/plans/2026-12-10-rapp-session-history-p2.md`。

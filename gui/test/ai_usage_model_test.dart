@@ -98,6 +98,20 @@ void main() {
       expect(aiAgoWord(1796113800, now), '3 分钟前');
     });
 
+    test('out of date after 30 minutes: when it turns, and when it was refreshed', () {
+      expect(aiIsStale(1796114000 - 30 * 60, now), isFalse);
+      expect(aiIsStale(1796114000 - 30 * 60 - 1, now), isTrue);
+      expect(aiIsStale(null, now), isFalse);
+      expect(aiIsStale(0, now), isFalse);
+      expect(aiStaleAt(1796114000 - 10 * 60, now), aiTime(1796114000 + 20 * 60 + 1));
+      expect(aiStaleAt(1796114000 - 31 * 60, now), isNull);
+      final t = aiTime(1796114000 - 45 * 60);
+      expect(aiRefreshWord(1796114000 - 45 * 60, t.add(const Duration(minutes: 45))), aiClock(t));
+      expect(aiRefreshWord(1796114000, now.add(const Duration(days: 1))), '昨天 ${aiClock(now)}');
+      final two = now.add(const Duration(days: 3));
+      expect(aiRefreshWord(1796114000, two), startsWith('${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')} '));
+    });
+
     test('fee multiple and the models line', () {
       final u = snap();
       expect(aiFeeWord(u), r'月费 $200 · 约 5.3 倍');
@@ -110,6 +124,15 @@ void main() {
       final q = aiQuotaLine(snap())!;
       expect(q.text, '额度 Claude 剩 38% · Codex 剩 82% · agy 未接入额度');
       expect(q.level, AiLevel.warn);
+      expect(q.parts.map((p) => p.stale), everyElement(isFalse));
+    });
+
+    test('quota: a reading over 30 minutes old is marked and does not colour the line', () {
+      final later = now.add(const Duration(minutes: 31));
+      final q = aiQuotaLine(snap(), now: later)!;
+      expect(q.text, '额度 Claude 剩 38% · Codex 剩 82% · agy 未接入额度');
+      expect([for (final p in q.parts) p.stale], [true, true, false]);
+      expect(q.level, AiLevel.ok);
     });
 
     test('api and none have no quota; no quota at all: no line', () {

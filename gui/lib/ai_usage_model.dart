@@ -145,6 +145,9 @@ class AiSub {
     return out;
   }
 
+  /// When the quota the card shows was read: its tightest window's reading, else the subscription's.
+  int? get quotaReadAt => tightest?.readAt ?? readAt;
+
   /// The highest level among the subscription's own and its windows'.
   AiLevel get worst => windows.fold(level, (a, w) => aiMaxLevel(a, w.shown));
 
@@ -541,11 +544,31 @@ String _dayWord(DateTime t, DateTime now) {
   return '${t.month}-${t.day} ${aiClock(t)}';
 }
 
+/// How old a reading or a snapshot may be before it counts as out of date (spec §8): the card greys it then.
+const aiStaleAfter = Duration(minutes: 30);
+
+/// [unix] (a reading's or a snapshot's time) is more than [aiStaleAfter] before [now].
+bool aiIsStale(int? unix, DateTime now) => unix != null && unix > 0 && aiUnix(now) - unix > aiStaleAfter.inSeconds;
+
+/// When [unix] goes out of date; null when it has no time or already is.
+DateTime? aiStaleAt(int? unix, DateTime now) {
+  if (unix == null || unix <= 0 || aiIsStale(unix, now)) return null;
+  return aiTime(unix + aiStaleAfter.inSeconds + 1);
+}
+
+/// When the numbers were last refreshed: 「14:20」 today, 「昨天 14:20」, else 「12-08 14:20」.
+String aiRefreshWord(int unix, DateTime now) {
+  final t = aiTime(unix);
+  final days = DateTime(now.year, now.month, now.day).difference(DateTime(t.year, t.month, t.day)).inDays;
+  if (days == 0) return aiClock(t);
+  if (days == 1) return '昨天 ${aiClock(t)}';
+  return '${_two(t.month)}-${_two(t.day)} ${aiClock(t)}';
+}
+
 /// A reading older than 30 minutes: 「45 分钟前」「3 小时前」; null when fresh (spec §8).
 String? aiStaleWord(int? readAt, DateTime now) {
-  if (readAt == null) return null;
-  final mins = (aiUnix(now) - readAt) ~/ 60;
-  if (mins <= 30) return null;
+  if (!aiIsStale(readAt, now)) return null;
+  final mins = (aiUnix(now) - readAt!) ~/ 60;
   if (mins < 60) return '$mins 分钟前';
   if (mins < 48 * 60) return '${mins ~/ 60} 小时前';
   return '${mins ~/ (24 * 60)} 天前';
@@ -633,25 +656,33 @@ String? aiFeeWord(AiUsage u) {
   return '月费 $feeWord · 约 ${(equiv / fee).toStringAsFixed(1)} 倍';
 }
 
-/// The card's first line (spec §11.1): 「额度 Claude 剩 38% · Codex 剩 71%」 and the level its colour takes; null when no
-/// subscription has a quota to say.
-({String text, AiLevel level})? aiQuotaLine(AiUsage u) {
-  final parts = <String>[];
+/// One subscription's part of the card's first line: 「Claude 剩 38%」, and whether its reading is out of date.
+typedef AiQuotaPart = ({String text, bool stale});
+
+/// The card's first line (spec §11.1): 「额度 Claude 剩 38% · Codex 剩 71%」, its parts, and the level its colour takes
+/// (from the parts read in the last 30 minutes, with [now]; an out-of-date part is shown grey, not coloured); null
+/// when no subscription has a quota to say.
+({String text, AiLevel level, List<AiQuotaPart> parts})? aiQuotaLine(AiUsage u, {DateTime? now}) {
+  final parts = <AiQuotaPart>[];
   var level = AiLevel.ok;
   for (final s in u.subs) {
     if (!s.quotaPlan) continue;
     final name = aiProviderName(s.provider, s.name);
     if (s.quotaLink == false) {
-      parts.add('$name 未接入额度');
+      parts.add((text: '$name 未接入额度', stale: false));
       continue;
     }
     final w = s.tightest;
     if (w == null) continue;
-    parts.add(w.model == null ? '$name 剩 ${w.left}%' : '$name 剩 ${w.left}%（${aiModelShort(w.model!, cap: true)}）');
-    level = aiMaxLevel(level, s.worst);
+    final stale = now != null && aiIsStale(s.quotaReadAt, now);
+    parts.add((
+      text: w.model == null ? '$name 剩 ${w.left}%' : '$name 剩 ${w.left}%（${aiModelShort(w.model!, cap: true)}）',
+      stale: stale,
+    ));
+    if (!stale) level = aiMaxLevel(level, s.worst);
   }
   if (parts.isEmpty) return null;
-  return (text: '额度 ${parts.join(' · ')}', level: level);
+  return (text: '额度 ${parts.map((p) => p.text).join(' · ')}', level: level, parts: parts);
 }
 
 /// The card's second line: 「今天 7 个任务 · 忙碌 6.2h · ≈$41.3」; 「统计中…」 while backfilling; offline adds
