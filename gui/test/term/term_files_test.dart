@@ -619,6 +619,13 @@ void main() {
     });
   });
 
+  test('a_folder_on_the_list_stays_a_folder', () {
+    answer = () async => [const TermFile(addr: 'rapp://111/t/docs', path: '/w/docs', seen: ['docs/'], dir: true)];
+    on(['see docs/'], (a) {
+      expect(files.files, const [TermFile(addr: 'rapp://111/t/docs', path: '/w/docs', seen: ['docs/'], dir: true)]);
+    });
+  });
+
   test('an_answer_after_dispose_is_dropped', () => fakeAsync((a) {
         final late = Completer<FileList?>();
         show(['docs/a.md']);

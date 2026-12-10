@@ -77,6 +77,9 @@ class _Files implements FilesApi {
     return (app: 'com.x', name: 'X');
   }
 
+  @override
+  Future<DirListing> listDir(String device, String addr) async => throw const FileError('unknown op');
+
   final puts = <FakePut>[];
   @override
   FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false}) {
