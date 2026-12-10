@@ -1,20 +1,14 @@
-/* The reader (built-in browser spec §5.1). Colours follow the system; dark is the app's own neutral one. */
+/* The reader (built-in browser spec §5.1). Its colours are the app's theme, which the app gives it (reader-toolbar spec §4.3);
+   these are the dark ones until then. */
 @import 'katex/dist/katex.min.css';
-@import 'highlight.js/styles/github.css';
-@import 'highlight.js/styles/github-dark.css' (prefers-color-scheme: dark);
+@import 'highlight.js/styles/github-dark.css';
 
 :root {
-  --bg: #ffffff; --text: #1f1f1f; --muted: #6e6e6e; --line: #e3e3e3; --raise: #f3f3f3;
-  --link: #0b63ce; --warn: #b35c00; --mark: #fff3bf;
+  --bg: #121212; --text: #f4f4f2; --muted: #a3a3a0; --line: #3a3a3a; --raise: #1e1e1e;
+  --link: #6fb8ff; --warn: #ff9f0a; --mark: #4d3f00;
   --font: system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, "Roboto Mono", "Noto Sans Mono CJK SC", monospace;
-  color-scheme: light dark;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #121212; --text: #f4f4f2; --muted: #a3a3a0; --line: #3a3a3a; --raise: #1e1e1e;
-    --link: #6fb8ff; --warn: #ff9f0a; --mark: #4d3f00;
-  }
+  color-scheme: dark;
 }
 
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
@@ -24,19 +18,6 @@ body {
 }
 a { color: var(--link); }
 a.out { color: var(--muted); text-decoration: underline dotted; }
-
-#bar {
-  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; min-height: 44px;
-  padding: 4px max(12px, env(safe-area-inset-right)) 4px max(12px, env(safe-area-inset-left));
-  background: var(--bg); border-bottom: 1px solid var(--line);
-}
-#bar:not(:has(#card-row > *)):has(#outline-button[hidden]) { display: none; }
-#card-row { flex: 1; min-width: 0; color: var(--muted); }
-#bar button, #bar a.button {
-  min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raise);
-  color: var(--text); font: inherit; text-decoration: none; display: inline-flex; align-items: center;
-}
-#bar a.button[aria-disabled="true"] { opacity: .5; }
 
 #doc { max-width: 860px; margin: 0 auto; padding: 12px max(16px, env(safe-area-inset-right)) 48px max(16px, env(safe-area-inset-left)); }
 #doc img { max-width: 100%; height: auto; }
@@ -82,7 +63,7 @@ section.footnotes { font-size: .9em; color: var(--muted); border-top: 1px solid 
 #sheet .close { float: right; min-height: 44px; border: 0; background: transparent; color: var(--link); font: inherit; }
 @media (min-width: 700px) {
   #outline, #sheet {
-    top: 53px; left: auto; width: 300px; max-height: none; border-radius: 0; border-top: 0; border-left: 1px solid var(--line);
+    top: 0; left: auto; width: 300px; max-height: none; border-radius: 0; border-top: 0; border-left: 1px solid var(--line);
     box-shadow: none;
   }
   body.outline-open #doc, body.sheet-open #doc { margin-right: 300px; }
