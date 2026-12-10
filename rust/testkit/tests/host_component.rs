@@ -718,6 +718,12 @@ fn beat(root: &Path) -> bool {
     root.join("agent").join(ID).join(".rapp-host/beat").is_file()
 }
 
+/// The heartbeat file says the component was switched off.
+fn beat_says_off(root: &Path) -> bool {
+    let t = std::fs::read_to_string(root.join("agent").join(ID).join(".rapp-host/beat")).unwrap_or_default();
+    serde_json::from_str::<Value>(&t).is_ok_and(|v| v["off"] == true)
+}
+
 /// Rules the patrol cannot read do not keep the Host from being started (spec §9, 4th point of the plan).
 #[tokio::test]
 async fn bad_rules_file_still_starts_the_host() {
@@ -757,12 +763,15 @@ async fn component_off_is_off() {
     a.until("a heartbeat", |a| beat(&a.root)).await;
     let r = a.set(json!({"on": false})).await;
     assert_eq!(r["component"]["status"], "off", "{r}");
+    // Marked, so that a service restart in between does not make it `service`.
+    assert!(beat_says_off(&a.root));
     tokio::time::sleep(Duration::from_secs(4)).await;
     assert!(books(&a.root, "attendance.jsonl").iter().all(|g| g["why"] != "off"));
     let r = a.set(json!({"on": true})).await;
     assert_eq!(r["ok"], true, "{r}");
     let off = |g: &Value| g["why"] == "off" && g["back"] == "start";
     a.until("an off gap", |a| books(&a.root, "attendance.jsonl").iter().any(off)).await;
+    assert!(!beat_says_off(&a.root), "taken back once on");
 }
 
 /// Text terminals switched off for longer than a gap: `term` at once, not `service` once they are back (spec §4.4).

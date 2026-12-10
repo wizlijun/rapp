@@ -48,6 +48,8 @@ pub const NO_RULES: &str = "Host 目录里没有 rapp-host.json，先运行 rapp
 const PATROL_FAILED: &str = "巡检出错了，原因已排进送给 Host 的“巡检：”";
 const PATROL_SLOW: &str = "巡检读写 Host 目录太慢，这一轮没跑完";
 
+/// How long switching the component off waits for the heartbeat to say so.
+const OFF_WAIT: Duration = Duration::from_secs(1);
 /// How long the system has to say whether there is a desktop.
 const DESKTOP_WAIT: Duration = Duration::from_secs(5);
 /// How long a reply under way has to end once the component is to stop: less than the registry's grace (3 s), more
@@ -97,6 +99,8 @@ pub struct HostComponent {
     old_key: Arc<AtomicBool>,
     /// What the user was told of a harness set to ask for nothing (`Host::allow_all`).
     allow_all: Arc<std::sync::Mutex<Option<String>>>,
+    /// The Host's directory of the last run that had one: where `off` marks the switch.
+    last_dir: Arc<std::sync::Mutex<Option<PathBuf>>>,
 }
 
 impl HostComponent {
@@ -104,7 +108,7 @@ impl HostComponent {
     pub fn new(opts: HostOpts, data_root: &Path, id: Option<&str>) -> HostComponent {
         let id = id.filter(|id| !id.is_empty());
         let dir = id.map(|id| data_root.join("agent").join(id)).unwrap_or_default();
-        HostComponent { opts, dir, old_key: Arc::default(), allow_all: Arc::default() }
+        HostComponent { opts, dir, old_key: Arc::default(), allow_all: Arc::default(), last_dir: Arc::default() }
     }
 }
 
@@ -143,12 +147,14 @@ impl Component<State> for HostComponent {
         let cfg = HostCfg::parse(&ctx.config, &self.dir, opts.minute).ok().filter(|_| !ctx.bad_config());
         let old_key = self.old_key.clone();
         let allow_all = self.allow_all.clone();
+        let last_dir = self.last_dir.clone();
         Box::pin(async move {
             let Some(cfg) = cfg else {
                 ctx.degraded(BAD_CONFIG);
                 ctx.stopped().await;
                 return Ok(());
             };
+            *last_dir.lock().unwrap_or_else(|e| e.into_inner()) = Some(cfg.dir.clone());
             let mem = Mem::new(opts.waits.clone(), now());
             *state.host_now.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(super::HostNow { dir: cfg.dir.clone(), name: cfg.name.clone(), term: None });
@@ -180,6 +186,18 @@ impl Component<State> for HostComponent {
             *host.state.host_now.lock().unwrap_or_else(|e| e.into_inner()) = None;
             Ok(())
         })
+    }
+
+    /// Switched off (not stopped with the service, nor started again with new settings): the heartbeat says so, so the
+    /// stretch until it is on again is `off` even across a service restart. On a thread of its own, waited for a
+    /// moment only: the disk may hang.
+    fn off(&self, _state: &State) {
+        let Some(dir) = self.last_dir.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new().name("host-off".into()).spawn(move || {
+            let _ = tx.send(rapp_patrol::attend::mark_off(&dir));
+        });
+        let _ = rx.recv_timeout(OFF_WAIT);
     }
 }
 
@@ -249,11 +267,16 @@ fn begin(dir: &Path, now: Now, minute: u64) -> Begun {
 /// `f` on a thread of its own, given up after `FILES_WAIT`: not `spawn_blocking`, one that hangs would keep the service
 /// from ending.
 async fn off_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    off_thread_for(FILES_WAIT, f).await
+}
+
+/// `off_thread`, given up after `wait`.
+pub(super) async fn off_thread_for<T: Send + 'static>(wait: Duration, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let _ = std::thread::Builder::new().name("host-patrol".into()).spawn(move || {
         let _ = tx.send(f());
     });
-    tokio::time::timeout(FILES_WAIT, rx).await.ok()?.ok()
+    tokio::time::timeout(wait, rx).await.ok()?.ok()
 }
 
 impl Host {
@@ -283,7 +306,7 @@ impl Host {
             ctx.degraded(plan::TERM_OFF);
             // The service and the component are up: the Host is off its terminal (`term`), from this look on.
             if unless_stopped(ctx, tokio::fs::metadata(&self.cfg.dir)).await?.is_ok_and(|m| m.is_dir()) {
-                unless_stopped(ctx, self.keep_books(now(), false, false)).await?;
+                unless_stopped(ctx, self.keep_books(now(), Some(false), false)).await?;
             }
             return Some(());
         }
@@ -338,7 +361,7 @@ impl Host {
     }
 
     /// Attendance at this look, and the ledger when it is due (`Books::look`). `held_off`: the start check did not pass.
-    async fn keep_books(&mut self, now: u64, present: bool, held_off: bool) {
+    async fn keep_books(&mut self, now: u64, present: Option<bool>, held_off: bool) {
         let (state, dir, books) = (self.state.clone(), self.cfg.dir.clone(), self.books.clone());
         let round = std::mem::take(&mut self.round_done);
         let r = off_thread(move || {
@@ -348,7 +371,8 @@ impl Host {
                 Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
                 Err(std::sync::TryLockError::WouldBlock) => return Err(String::new()),
             };
-            b.look(state.ai_usage.as_deref(), state.started_at, &dir, now, present, held_off, round)
+            let ai_on = state.components.is_on(crate::ai_usage::ID);
+            b.look(state.ai_usage.as_deref(), ai_on, state.started_at, &dir, now, present, held_off, round)
         })
         .await;
         // What failed names the Host's directory: only that it did goes to the log.
@@ -688,7 +712,7 @@ mod tests {
     use serde_json::json;
 
     fn host(dir: &str) -> HostComponent {
-        HostComponent { opts: HostOpts::system(), dir: dir.into(), old_key: Arc::default(), allow_all: Arc::default() }
+        HostComponent { opts: HostOpts::system(), dir: dir.into(), old_key: Arc::default(), allow_all: Arc::default(), last_dir: Arc::default() }
     }
 
     #[test]

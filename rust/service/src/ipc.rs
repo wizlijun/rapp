@@ -195,7 +195,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                     }
                     "tokens_all" => tokens_all(state, &cmd).await,
                     "host_profile" if cmd["device"].is_string() => host_profile_at(state, &cmd).await,
-                    "host_profile" => crate::host::serve::reply(state, cmd["avatar"].as_str()),
+                    "host_profile" => crate::host::serve::reply(state, cmd["avatar"].as_str()).await,
                     "watch_ai_usage" => {
                         watching_ai = true;
                         continue;
@@ -646,7 +646,7 @@ async fn ai_usage_at(state: &Arc<State>, cmd: &Value) -> Value {
 async fn host_profile_at(state: &Arc<State>, cmd: &Value) -> Value {
     let have = cmd["avatar"].as_str();
     let op = rapp_net::msg::Op::HostProfile { avatar: have.map(String::from) };
-    let Some((mut r, id, dname)) = at_device(state, cmd, async { crate::host::serve::reply(state, have) }, op).await else {
+    let Some((mut r, id, dname)) = at_device(state, cmd, crate::host::serve::reply(state, have), op).await else {
         return err("unknown name");
     };
     r["device"] = json!(id);

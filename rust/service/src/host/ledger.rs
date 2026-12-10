@@ -1,6 +1,7 @@
 //! The Host's ledger as the Host component keeps it (Host profile spec §4.3, §4.4, §6): the attendance at every look,
 //! the day rows from the AI usage records, the days the service missed, and the days before the ledger began.
 
+use crate::ai_usage::store::KEEP_TASK_DAYS;
 use crate::ai_usage::{self, Shared};
 use chrono::{Local, NaiveDate, TimeZone};
 use rapp_patrol::attend::Attend;
@@ -71,10 +72,17 @@ pub fn write(ai: Option<&Shared>, dir: &Path, attend: &Attend, now: u64) -> Resu
     Ok(())
 }
 
+/// The first day whose tasks the AI usage records all still hold at `now`: they forget a task after `KEEP_TASK_DAYS`.
+fn kept_from(now: u64) -> NaiveDate {
+    let today = date_of(now);
+    today.checked_sub_days(chrono::Days::new(KEEP_TASK_DAYS as u64 - 1)).unwrap_or(today)
+}
+
 /// The days from the profile's start day up to the ledger's (its first row not backfilled; today without one) that
 /// have no row yet: the tasks run in the Host's directory before the ledger began are marked as its own, and each day
-/// gets a row with `backfilled`, without attendance. True when done, or when there is nothing to do it with; false
-/// while the AI usage records are not loaded or still being read from the logs.
+/// gets a row with `backfilled`, without attendance. A day older than the records keep has no work and no fee
+/// (unknown, not none). True when done, or when there is nothing to do it with; false while the AI usage records are
+/// not loaded or still being read from the logs.
 pub fn backfill(ai: Option<&Shared>, dir: &Path, profile: &Profile, now: u64) -> Result<bool, String> {
     let (Some(since), Some(ai)) = (profile.since, ai) else { return Ok(true) };
     if ai.snapshot.lock().unwrap()["backfilling"] != false {
@@ -87,12 +95,15 @@ pub fn backfill(ai: Option<&Shared>, dir: &Path, profile: &Profile, now: u64) ->
         None => return Ok(false),
     };
     let have: BTreeSet<&str> = rows.iter().map(|r| r.date.as_str()).collect();
+    let kept = kept_from(now);
     let mut add = Vec::new();
     let mut d = since;
     while d < start {
         let day = ymd(d);
         if !have.contains(day.as_str()) {
-            add.push(DayRow { backfilled: true, ..team_row(Some(ai), &day, now) });
+            let row = team_row(Some(ai), &day, now);
+            let row = if d < kept { DayRow { date: row.date, at: row.at, device_usd: row.device_usd, ..Default::default() } } else { row };
+            add.push(DayRow { backfilled: true, ..row });
         }
         let Some(next) = d.succ_opt() else { break };
         d = next;
@@ -101,13 +112,22 @@ pub fn backfill(ai: Option<&Shared>, dir: &Path, profile: &Profile, now: u64) ->
     Ok(true)
 }
 
+/// The profile, when its start day is before the ledger's first row: there are days to backfill. Read again at each
+/// writing of the ledger, so a start day added or moved earlier while the component runs is backfilled too.
+fn to_backfill(dir: &Path) -> Option<Profile> {
+    let p = Config::load(dir).ok()?.profile?;
+    let since = p.since?;
+    let first = ledger::days(dir).iter().filter_map(|r| parse(&r.date)).min();
+    first.is_none_or(|f| since < f).then_some(p)
+}
+
 /// Attendance and the ledger over one run of the Host component. Used on a thread of its own: the disk may be slow.
 pub struct Books {
     /// Seconds in one of its minutes.
     minute: u64,
     /// None before the first look.
     attend: Option<Attend>,
-    /// The profile whose days before the ledger are still to be backfilled.
+    /// The profile whose days before the ledger are still to be backfilled (`to_backfill`).
     backfill: Option<Profile>,
     /// When the ledger was last worked out, and that local day.
     wrote: Option<(u64, NaiveDate)>,
@@ -119,27 +139,27 @@ impl Books {
     }
 
     /// One look at the Host (`Attend::look`); the first one starts the attendance (`svc_started`: when the service came
-    /// up) and reads the profile once. The ledger is worked out at the first look, at the first of a new day, every
-    /// `EVERY` minutes, and after a round of the patrol (`round`).
+    /// up). `present`: None while there is no telling yet whether the Host is there, which is no look for the
+    /// attendance. The ledger is worked out at the first look, at the first of a new day, every `EVERY` minutes, and
+    /// after a round of the patrol (`round`); each time, the profile is read for days to backfill. `ai`: the AI usage
+    /// records, used only while their component is on (`ai_on`): switched off, they are kept but no longer added to.
     #[allow(clippy::too_many_arguments)]
     pub fn look(
         &mut self,
         ai: Option<&Shared>,
+        ai_on: bool,
         svc_started: u64,
         dir: &Path,
         now: u64,
-        present: bool,
+        present: Option<bool>,
         held_off: bool,
         round: bool,
     ) -> Result<(), String> {
-        let attend = match &mut self.attend {
-            Some(a) => a,
-            None => {
-                self.backfill = Config::load(dir).ok().and_then(|c| c.profile).filter(|p| p.since.is_some());
-                self.attend.insert(Attend::start(dir, self.minute, svc_started, now))
-            }
-        };
-        attend.look(dir, now, present, held_off)?;
+        let ai = ai.filter(|_| ai_on);
+        let attend = self.attend.get_or_insert_with(|| Attend::start(dir, self.minute, svc_started, now));
+        if let Some(present) = present {
+            attend.look(dir, now, present, held_off)?;
+        }
         let today = date_of(now);
         let every = EVERY * self.minute;
         let due = round || self.wrote.is_none_or(|(t, d)| d != today || now.saturating_sub(t) >= every || now < t);
@@ -148,6 +168,9 @@ impl Books {
         }
         write(ai, dir, attend, now)?;
         self.wrote = Some((now, today));
+        if self.backfill.is_none() {
+            self.backfill = to_backfill(dir);
+        }
         if let Some(p) = &self.backfill {
             if backfill(ai, dir, p, now)? {
                 self.backfill = None;
@@ -327,7 +350,7 @@ mod tests {
         let st = sh.store.lock().unwrap().take();
         let mut b = Books::new(60);
         let at = |b: &mut Books, t2: u64, round: bool| {
-            b.look(Some(&sh), now, t.path(), t2, true, false, round).unwrap();
+            b.look(Some(&sh), true, now, t.path(), t2, Some(true), false, round).unwrap();
             ledger::days(t.path()).iter().find(|r| !r.backfilled).unwrap().at
         };
         assert_eq!(at(&mut b, now, false), now, "at the first look");
@@ -338,5 +361,87 @@ mod tests {
         assert_eq!(ledger::days(t.path()).iter().filter(|r| r.backfilled).count(), 2, "and backfilled then");
         assert_eq!(at(&mut b, now + 359, false), now + 60);
         assert_eq!(at(&mut b, now + 360, false), now + 360);
+    }
+
+    #[test]
+    fn ai_usage_switched_off_leaves_the_team_unknown() {
+        let (t, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let host = t.path().to_str().unwrap();
+        let now = noon(days_ago(0));
+        // Loaded, as the records stay once their component is switched off.
+        let sh = records(data.path(), &[("a", host, now - 3600)]);
+        sh.store.lock().unwrap().as_mut().unwrap().set_crew("claude:a", Crew::Own);
+        let mut b = Books::new(60);
+        b.look(Some(&sh), false, now, t.path(), now, Some(true), false, false).unwrap();
+        let r = &ledger::days(t.path())[0];
+        assert_eq!((r.work_min, r.self_min, r.tasks, r.usd), (None, None, None, None), "{r:?}");
+        assert_eq!((r.fee_usd, r.device_usd), (None, None), "{r:?}");
+        // Switched on again: the next writing has them.
+        b.look(Some(&sh), true, now, t.path(), now + 60, Some(true), false, true).unwrap();
+        let r = &ledger::days(t.path())[0];
+        assert_eq!((r.work_min, r.self_min, r.device_usd), (Some(4), Some(4), Some(0.0)), "{r:?}");
+    }
+
+    #[test]
+    fn a_start_day_added_while_running_is_backfilled() {
+        let (t, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let now = noon(days_ago(0));
+        let sh = records(data.path(), &[]);
+        let mut b = Books::new(60);
+        let look = |b: &mut Books, t2: u64| b.look(Some(&sh), true, now, t.path(), t2, Some(true), false, false).unwrap();
+        look(&mut b, now);
+        assert_eq!(ledger::days(t.path()).len(), 1);
+        let put = |since: u64| {
+            let cfg = json!({"profile": {"since": ymd(days_ago(since))}});
+            std::fs::write(t.path().join(rapp_patrol::config::FILE), cfg.to_string()).unwrap();
+        };
+        put(2);
+        look(&mut b, now + 30);
+        assert_eq!(ledger::days(t.path()).len(), 1, "not due yet");
+        look(&mut b, now + 300);
+        let dates: Vec<String> = ledger::days(t.path()).iter().map(|r| r.date.clone()).collect();
+        assert_eq!(dates, [2, 1, 0].map(|n| ymd(days_ago(n))));
+        // Done: the next writing finds nothing to backfill and leaves the rows before today alone.
+        let before: Vec<DayRow> = ledger::days(t.path())[..2].to_vec();
+        look(&mut b, now + 600);
+        assert_eq!(ledger::days(t.path())[..2], before[..]);
+        assert!(b.backfill.is_none());
+        // Moved earlier: the days before come in front.
+        put(4);
+        look(&mut b, now + 900);
+        let dates: Vec<String> = ledger::days(t.path()).iter().map(|r| r.date.clone()).collect();
+        assert_eq!(dates, [4, 3, 2, 1, 0].map(|n| ymd(days_ago(n))));
+    }
+
+    #[test]
+    fn no_answer_yet_is_no_look_for_the_attendance() {
+        let t = tempfile::tempdir().unwrap();
+        let now = noon(days_ago(0));
+        let mut b = Books::new(60);
+        b.look(None, false, now, t.path(), now, None, false, false).unwrap();
+        assert!(ledger::gaps(t.path()).is_empty(), "no drop");
+        b.look(None, false, now, t.path(), now + 30, Some(true), false, false).unwrap();
+        assert!(ledger::gaps(t.path()).is_empty());
+        b.look(None, false, now, t.path(), now + 60, Some(false), false, false).unwrap();
+        assert_eq!(ledger::gaps(t.path()).len(), 1);
+    }
+
+    #[test]
+    fn backfill_past_the_kept_tasks_is_unknown() {
+        let (t, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let now = noon(days_ago(0));
+        let sh = records(data.path(), &[]);
+        let old = KEEP_TASK_DAYS as u64;
+        assert!(backfill(Some(&sh), t.path(), &Profile { since: Some(days_ago(old + 1)), ..Default::default() }, now).unwrap());
+        let rows = ledger::days(t.path());
+        assert_eq!(rows.len(), old as usize + 1);
+        for r in &rows[..2] {
+            // Days 91 and 90 back: their tasks may be forgotten.
+            assert!(r.backfilled, "{r:?}");
+            assert_eq!((r.work_min, r.self_min, r.tasks, r.usd, r.fee_usd), (None, None, None, None, None), "{r:?}");
+        }
+        assert_eq!(rows[1].date, ymd(days_ago(old)));
+        // Day 89 back is still kept whole.
+        assert_eq!((rows[2].work_min, rows[2].usd), (Some(0), Some(0.0)), "{:?}", rows[2]);
     }
 }

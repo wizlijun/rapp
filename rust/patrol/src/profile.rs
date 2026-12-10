@@ -262,4 +262,13 @@ mod tests {
         let c = Config::parse_at(&v, today()).unwrap();
         assert_eq!(c.profile.unwrap().since, Some(today()));
     }
+
+    #[test]
+    fn default_json_with_cuts_a_long_name() {
+        // A terminal's name may be 64 long; the profile takes 40.
+        let long = "名".repeat(64);
+        let v: Value = serde_json::from_str(&Config::default_json_with(&long, today())).unwrap();
+        assert_eq!(v["profile"]["name"].as_str().unwrap().chars().count(), NAME_MAX);
+        assert!(Config::parse_at(&v, today()).is_ok());
+    }
 }

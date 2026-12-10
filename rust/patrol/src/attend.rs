@@ -17,14 +17,48 @@ fn local_day(t: u64) -> String {
     Local.timestamp_opt(t as i64, 0).earliest().map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default()
 }
 
-/// What the heartbeat file says: when it was last touched, the day and the seconds up on that day.
-fn read_beat(dir: &Path) -> Option<(u64, String, u64)> {
+/// What the heartbeat file says.
+struct Beat {
+    /// When it was last touched: the heartbeat.
+    at: u64,
+    /// The day and the seconds up on that day.
+    day: String,
+    up_s: u64,
+    /// The component was switched off after this heartbeat (`mark_off`).
+    off: bool,
+}
+
+fn read_beat(dir: &Path) -> Option<(Beat, serde_json::Value)> {
     let p = beat_path(dir);
     let at = std::fs::metadata(&p).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();
     let v: serde_json::Value = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let day = v.get("day").and_then(|d| d.as_str()).unwrap_or("").to_string();
     let up_s = v.get("up_s").and_then(|u| u.as_u64()).unwrap_or(0);
-    Some((at, day, up_s))
+    let off = v.get("off") == Some(&serde_json::Value::Bool(true));
+    Some((Beat { at, day, up_s, off }, v))
+}
+
+/// Writes the heartbeat file with `body`, its modification time (the heartbeat) set to `at`.
+fn put_beat(dir: &Path, body: &serde_json::Value, at: u64) -> Result<(), String> {
+    let p = beat_path(dir);
+    write_atomic(&p, body.to_string().as_bytes())?;
+    let f = std::fs::OpenOptions::new().write(true).open(&p).map_err(|e| format!("写不了 {}：{e}", p.display()))?;
+    f.set_modified(UNIX_EPOCH + Duration::from_secs(at)).map_err(|e| format!("写不了 {}：{e}", p.display()))
+}
+
+/// The Host component was switched off (not stopped with the service, nor started again with new settings): the
+/// heartbeat file says so, keeping its heartbeat, so that the next run books the stretch since as `off` even when the
+/// service started again in between. Nothing to do before the first heartbeat.
+pub fn mark_off(dir: &Path) -> Result<(), String> {
+    let Some((b, mut v)) = read_beat(dir) else { return Ok(()) };
+    if b.off {
+        return Ok(());
+    }
+    if !v.is_object() {
+        v = serde_json::json!({ "day": b.day, "up_s": b.up_s });
+    }
+    v["off"] = serde_json::Value::Bool(true);
+    put_beat(dir, &v, b.at)
 }
 
 /// The Host's attendance within one run of the Host component.
@@ -58,10 +92,21 @@ impl Attend {
         3 * self.minute
     }
 
-    /// Start of a run of the component: a long silence since the last heartbeat is a gap, from that heartbeat.
-    /// `svc_started` is when the service came up.
+    /// Start of a run of the component: a long silence since the last heartbeat is a gap, from that heartbeat: `off`
+    /// when the component was switched off after it (`mark_off`, taken back here), else `service` when the service
+    /// came up after it (`svc_started`), else `off`.
     pub fn start(dir: &Path, minute: u64, svc_started: u64, now: u64) -> Attend {
-        let beat = read_beat(dir);
+        let read = read_beat(dir);
+        let switched_off = read.as_ref().is_some_and(|(b, _)| b.off);
+        if let Some((b, v)) = read.as_ref().filter(|(b, _)| b.off) {
+            let mut v = v.clone();
+            if let Some(o) = v.as_object_mut() {
+                o.remove("off");
+            }
+            // Left in place, the next run would take a service stop for the switch.
+            let _ = put_beat(dir, &v, b.at);
+        }
+        let beat = read.map(|(b, _)| (b.at, b.day, b.up_s));
         let a = Attend {
             minute,
             beat_at: beat.as_ref().map(|b| b.0),
@@ -77,7 +122,7 @@ impl Attend {
         if let Some((at, _, _)) = beat {
             let last_done = ledger::gaps(dir).last().map(|g| g.to.is_some()).unwrap_or(true);
             if now.saturating_sub(at) > a.gap() && last_done {
-                let why = if svc_started > at { Why::Service } else { Why::Off };
+                let why = if !switched_off && svc_started > at { Why::Service } else { Why::Off };
                 // A failed write leaves the gap unrecorded; it is only an inference anyway.
                 let _ = ledger::open_gap(dir, &Gap { from: at, to: None, why, back: None });
             }
@@ -139,11 +184,7 @@ impl Attend {
 
     /// Write the heartbeat file; its modification time is set to `now`, which is the heartbeat.
     fn write_beat(&mut self, dir: &Path, now: u64) -> Result<(), String> {
-        let p = beat_path(dir);
-        let body = serde_json::json!({ "day": self.day, "up_s": self.up_s }).to_string();
-        write_atomic(&p, body.as_bytes())?;
-        let f = std::fs::OpenOptions::new().write(true).open(&p).map_err(|e| format!("写不了 {}：{e}", p.display()))?;
-        f.set_modified(UNIX_EPOCH + Duration::from_secs(now)).map_err(|e| format!("写不了 {}：{e}", p.display()))?;
+        put_beat(dir, &serde_json::json!({ "day": self.day, "up_s": self.up_s }), now)?;
         self.beat_at = Some(now);
         self.anchor = Some(now);
         self.up_s_saved = self.up_s;
@@ -238,6 +279,34 @@ mod tests {
         set_beat(t.path(), 100);
         Attend::start(t.path(), M, 50, 400);
         assert_eq!(ledger::gaps(t.path())[0].why, Why::Off);
+    }
+
+    #[test]
+    fn switched_off_across_a_service_restart_is_off() {
+        let t = tempfile::tempdir().unwrap();
+        set_beat(t.path(), 100);
+        mark_off(t.path()).unwrap();
+        let (b, _) = read_beat(t.path()).unwrap();
+        assert_eq!((b.at, b.off), (100, true), "the heartbeat is kept");
+        Attend::start(t.path(), M, 400, 410);
+        assert_eq!(ledger::gaps(t.path()), vec![Gap { from: 100, to: None, why: Why::Off, back: None }]);
+        let (b, _) = read_beat(t.path()).unwrap();
+        assert_eq!((b.at, b.off), (100, false), "taken back at the start");
+        // A later stop of the service is the service's again.
+        let u = tempfile::tempdir().unwrap();
+        set_beat(u.path(), 100);
+        mark_off(u.path()).unwrap();
+        Attend::start(u.path(), M, 120, 130);
+        assert!(ledger::gaps(u.path()).is_empty(), "switched on again soon");
+        Attend::start(u.path(), M, 400, 410);
+        assert_eq!(ledger::gaps(u.path())[0].why, Why::Service);
+    }
+
+    #[test]
+    fn mark_off_before_any_beat_does_nothing() {
+        let t = tempfile::tempdir().unwrap();
+        mark_off(t.path()).unwrap();
+        assert!(read_beat(t.path()).is_none());
     }
 
     #[test]

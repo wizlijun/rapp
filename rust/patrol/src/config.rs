@@ -63,7 +63,9 @@ impl Config {
     }
 
     /// The default with a `profile` of the Host's name and today as the start day.
+    /// A name longer than a profile's (a terminal's may be) is cut to fit: `check` would refuse it.
     pub fn default_json_with(name: &str, today: NaiveDate) -> String {
+        let name: String = name.chars().take(crate::profile::NAME_MAX).collect();
         Config::default_json_inner(Some(json!({"name": name, "since": today.format("%Y-%m-%d").to_string()})))
     }
 

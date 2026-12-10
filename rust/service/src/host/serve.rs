@@ -12,14 +12,29 @@ use rapp_net::line::{err, write_json};
 use rapp_patrol::{profile, summary, Config};
 use serde_json::{json, Value};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
 const ID: &str = "host";
 
-/// The reply to `host_profile`; `have` is the avatar tag the asker has.
-pub fn reply(state: &State, have: Option<&str>) -> Value {
+/// How long the Host's files may take to read for one reply: its directory may sit on a disk that hangs.
+const READ_WAIT: Duration = Duration::from_secs(5);
+/// The reply when they took longer.
+const SLOW: &str = "读 Host 目录太慢，过一会儿再试";
+
+/// The reply to `host_profile`; `have` is the avatar tag the asker has. The files are read on a thread of their own.
+pub async fn reply(state: &State, have: Option<&str>) -> Value {
     let host = state.host_now.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    profile_of(state.components.is_on(ID), host.as_ref(), have, Local::now().date_naive(), crate::state::unix_now())
+    let (on, have) = (state.components.is_on(ID), have.map(String::from));
+    within(READ_WAIT, move || {
+        profile_of(on, host.as_ref(), have.as_deref(), Local::now().date_naive(), crate::state::unix_now())
+    })
+    .await
+}
+
+/// `f` off the async threads, or `SLOW` after `wait`.
+async fn within(wait: Duration, f: impl FnOnce() -> Value + Send + 'static) -> Value {
+    super::component::off_thread_for(wait, f).await.unwrap_or_else(|| err(SLOW))
 }
 
 /// `component_off` while the component is off, `no data` before it started; else the profile with `"ok": true`, the
@@ -49,7 +64,7 @@ fn profile_of(on: bool, host: Option<&HostNow>, have: Option<&str>, today: Naive
 /// `host_profile` from another device: a key-trusted one only, as `ai_usage_tasks`.
 pub async fn request(state: &Arc<State>, mut s: rapp_conn::Pipe, peer: &Peer, have: Option<&str>) -> Result<()> {
     let r = match admit(&Caller { fp: peer.fp.as_ref(), server: false }, true) {
-        Ok(_) => reply(state, have),
+        Ok(_) => reply(state, have).await,
         Err(d) => {
             state.log.event(rapp_net::log::Lvl::Warn, "host_profile_refused", By::Remote(peer).fields(json!({"reason": d.as_str()})));
             err(d.as_str())
@@ -94,6 +109,16 @@ mod tests {
         assert_eq!(again["avatar"], serde_json::json!({"tag": tag, "mime": "image/png"}));
         // Another tag: the data again.
         assert!(profile_of(true, Some(&h), Some("0"), today, 5)["avatar"]["data"].is_string());
+    }
+
+    #[tokio::test]
+    async fn a_slow_read_is_given_up() {
+        assert_eq!(within(Duration::from_secs(5), || json!({"ok": true})).await, json!({"ok": true}));
+        let slow = within(Duration::from_millis(50), || {
+            std::thread::sleep(Duration::from_millis(500));
+            json!({"ok": true})
+        });
+        assert_eq!(slow.await, err(SLOW));
     }
 
     #[test]
