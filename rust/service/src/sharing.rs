@@ -127,7 +127,7 @@ pub fn lease(state: &State, port: u16, lease: Lease, proto: Option<Proto>, fp: &
         Some(s) => match let_in(state, &[port], fp, by) {
             Ok(mut done) => done.remove(0),
             // A temporary share someone opened to every device: this one has it already.
-            Err(LetIn::Open(_)) => return Ok(s),
+            Err(LetIn::Open(_)) => s,
             Err(LetIn::Other(e)) => return Err(e),
         },
         None => {
@@ -151,6 +151,70 @@ pub fn unlease(state: &State, port: u16, fp: &Fp, by: &By) -> Result<bool, Strin
     }
     let done = let_out(state, &[port], fp, by)?;
     Ok(done.iter().any(|(_, what)| matches!(what, LetOut::Gone | LetOut::Less)))
+}
+
+/// How long a temporary share may go without a forward before it ends (spec 2026-12-10 §8.2).
+pub const LEASE_IDLE: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// The temporary shares of `shares` whose lease is over, and why: "ended" when `live` (the
+/// running terminals; None: not known) lacks the share's terminal, else "idle" when `idle` (None:
+/// a forward is open) says it went `LEASE_IDLE` or longer without one.
+pub fn over(shares: &[Share], live: Option<&[String]>, idle: &dyn Fn(u16) -> Option<Duration>) -> Vec<(u16, &'static str)> {
+    shares
+        .iter()
+        .filter_map(|s| {
+            let lease = s.lease.as_ref()?;
+            let ended = match (live, &lease.term) {
+                (Some(live), Some(term)) => !live.contains(term),
+                _ => false,
+            };
+            if ended {
+                Some((s.port, "ended"))
+            } else if idle(s.port).is_some_and(|d| d >= LEASE_IDLE) {
+                Some((s.port, "idle"))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// The ids of the local text terminals running now, from their endpoints on disk (never starts
+/// the terminal worker). None when that is not sure: no token to ask with (no `term` directory),
+/// or an endpoint that gave no status (busy, refusing, out of file descriptors) may be any of them.
+async fn live_terms(state: &State) -> Option<Vec<String>> {
+    use rapp_term::pty::local;
+    let dir = state.home.join("term");
+    let token = local::token(&dir).ok()?;
+    let scan = local::scan_told(&dir, &token).await;
+    if scan.silent > 0 || scan.refused || scan.closed > 0 {
+        return None;
+    }
+    Some(scan.live.iter().map(rapp_term::serve::pty_id).collect())
+}
+
+/// Withdraws each temporary share whose lease is over (`over`) and logs `lease_end`. The
+/// terminals are scanned only when some lease hangs on one.
+pub async fn sweep(state: &State) {
+    let shares = state.shares.list();
+    if !shares.iter().any(Share::temp) {
+        return;
+    }
+    let live = if shares.iter().any(|s| s.lease.as_ref().is_some_and(|l| l.term.is_some())) { live_terms(state).await } else { None };
+    end_over(state, live.as_deref());
+}
+
+/// `sweep`'s withdrawing, decided on the table as it is now: a lease made or joined meanwhile
+/// (`LEASING`) has just been touched, so it is not cut right after.
+fn end_over(state: &State, live: Option<&[String]>) {
+    let _one = LEASING.lock().unwrap_or_else(|e| e.into_inner());
+    for (port, why) in over(&state.shares.list(), live, &|p| state.forwards.idle(p)) {
+        match unshare(state, &json!(port), &By::Local) {
+            Ok(true) => state.log.event(Lvl::Info, "lease_end", json!({"port": port, "why": why})),
+            Ok(false) => {}
+            Err(e) => state.log.event(Lvl::Warn, "lease_end_failed", json!({"port": port, "why": why, "error": e})),
+        }
+    }
 }
 
 /// A `share` request's `ports` and `lease` that ask for a lease: exactly one port, and an
@@ -259,6 +323,8 @@ pub fn let_out(state: &State, ports: &[u16], fp: &Fp, by: &By) -> Result<Vec<(u1
 /// The whole share table, each share with whether something accepts on its port now: on the
 /// addresses a forward would reach (`127.0.0.1`, then `[::1]`). All ports are probed at once.
 pub async fn table(state: &Arc<State>) -> Vec<(Share, bool)> {
+    // A lease that is over is not shown (nor offered) any more.
+    sweep(state).await;
     // Retries a number another program had.
     sync_own(state);
     let list = state.shares.list();
@@ -457,5 +523,30 @@ mod tests {
             By::Remote(&peer).fields(json!({"port": 1})),
             json!({"port": 1, "by": "abababab", "peer": "1.2.3.4:5", "path": "lan", "name": "mini"})
         );
+    }
+
+    #[test]
+    fn leases_end_with_their_term_or_after_two_idle_hours() {
+        let lease = |term: Option<&str>| Some(Lease { term: term.map(String::from) });
+        let s = [
+            Share { lease: lease(Some("term:pty:a")), ..Share::new(1) },
+            Share { lease: lease(None), ..Share::new(2) },
+            Share::new(3),
+        ];
+        let secs = Duration::from_secs;
+        let idle = |port: u16| match port {
+            1 => Some(secs(1)),
+            2 => Some(LEASE_IDLE),
+            _ => Some(secs(10 * 60 * 60)),
+        };
+        assert_eq!(over(&s, Some(&["term:pty:b".into()]), &idle), [(1, "ended"), (2, "idle")]);
+        // Terminals not known: only the idle rule.
+        assert_eq!(over(&s, None, &idle), [(2, "idle")]);
+        let live = ["term:pty:a".to_string()];
+        let not_yet = |port: u16| if port == 2 { Some(LEASE_IDLE - secs(1)) } else { idle(port) };
+        assert_eq!(over(&s, Some(&live), &not_yet), []);
+        // A forward open on it now.
+        let open = |port: u16| if port == 2 { None } else { idle(port) };
+        assert_eq!(over(&s, Some(&live), &open), []);
     }
 }

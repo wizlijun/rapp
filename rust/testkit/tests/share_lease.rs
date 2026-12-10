@@ -73,6 +73,23 @@ async fn a_lease_shares_with_the_caller_only() {
     assert_eq!(row["lease"], true, "{r}");
 }
 
+// A lease whose terminal is not running here (a test home runs none) ends on the next `shares` read.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_lease_ends_with_its_terminal() {
+    let (a, key) = start_sharing(|home| std::fs::create_dir_all(home.join("term")).unwrap()).await;
+    let b = visitor();
+    let r = say(&a, &key, &b, lease_req(5311, json!({"term":"term:pty:gone"}))).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(saved_port(a.home.path(), 5311)["port"], 5311);
+    let r = say(&a, &key, &b, json!({"op":"shares"})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(r["shares"].as_array().unwrap().iter().all(|s| s["port"] != 5311), "{r}");
+    assert_eq!(saved_port(a.home.path(), 5311), Value::Null);
+    let l = wait_log(a.home.path(), "lease_end", |v| v["port"] == 5311).await;
+    assert_eq!(l["why"], "ended", "{l}");
+}
+
 #[tokio::test]
 async fn ordinary_shares_say_no_lease() {
     let (a, key) = sharing(json!([{"port": 5310}])).await;

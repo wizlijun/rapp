@@ -378,11 +378,11 @@ mod tests {
         let i = f.idle_at(9, Instant::now() + s7).unwrap();
         assert!(i >= s7 && i < s7 + Duration::from_secs(1));
         // a port that never had a forward counts from its touch, not from `born`
-        let f = Forwards::new();
-        let later = Instant::now() + Duration::from_secs(60);
-        assert!(f.idle_at(11, later).unwrap() >= Duration::from_secs(60));
+        let s120 = Duration::from_secs(120);
+        let f = Forwards { born: Instant::now().checked_sub(s120).unwrap(), ..Forwards::new() };
+        assert!(f.idle(11).unwrap() >= s120);
         f.touch(11);
-        assert!(f.idle_at(11, Instant::now()).unwrap() < Duration::from_secs(1));
+        assert!(f.idle(11).unwrap() < Duration::from_secs(1));
     }
 
     #[test]
