@@ -126,6 +126,9 @@ pub struct RunOpts {
     pub history: bool,
     /// The key of the terminal to restore (`saved/<key>.json`): its key, name, directory, environments and command.
     pub restore: Option<String>,
+    /// The command a restored terminal pre-types is run at once (`--enter`), not left for the user to press Enter.
+    #[cfg(unix)]
+    pub enter: bool,
     /// Who opened this terminal (`--by`), overriding `RAPP_TERM_BY` when given (used on Windows across `rapp-svc`).
     pub by: Option<crate::by::By>,
 }
@@ -254,10 +257,16 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         .as_ref()
         .map_or_else(|| opts.by.clone().or_else(crate::by::from_env), |r| r.by.clone());
     let started = restoring.as_ref().map_or_else(now, |r| r.started);
+    // What a restored terminal pre-types, and so which way it takes its program's conversation up: told from its first status on.
+    let fill = restoring.as_ref().and_then(|r| {
+        let locale = super::resume::locale(|k| Some(std::env::var_os(k)?.to_string_lossy().into_owned()));
+        super::resume::fill(r, &shell_of(&opts.command), &|| super::resume::is_utf8(&locale), |d| Path::new(d).is_dir())
+    });
+    let filled = restoring.as_ref().map(|_| fill.as_ref().map_or("none", |f| f.how));
     // Whoever opens it again, which `by` does not tell.
     #[cfg(unix)]
     let start = match (now(), opts.by.clone().or_else(crate::by::from_env)) {
-        (at, by) if restoring.is_some() => hist::Line::Resume { at, by },
+        (at, by) if restoring.is_some() => hist::Line::Resume { at, by, convo: filled.map(Into::into) },
         (at, by) => hist::Line::Open { at, by },
     };
     let (input, input_rx) = mpsc::unbounded_channel();
@@ -294,6 +303,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         end_by: Default::default(),
         parking: AtomicBool::new(false),
         parked: AtomicBool::new(false),
+        filled: filled.map_or_else(std::sync::OnceLock::new, std::sync::OnceLock::from),
         prompted: tokio::sync::Notify::new(),
         secret_asked: AtomicBool::new(false),
         #[cfg(unix)]
@@ -315,25 +325,21 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     shared.shell.lock().unwrap_or_else(|e| e.into_inner()).hook = hook.is_some();
     // The restored command waits for the user, pre-typed; its directory and (through the hook) environments are
     // the snapshot's until the shell reports its own. One that cannot be typed waits too, for the next restore.
-    let fill = restoring.as_ref().and_then(|r| {
-        let locale = super::resume::locale(|k| Some(std::env::var_os(k)?.to_string_lossy().into_owned()));
-        let shell = shell_of(&opts.command);
-        let fill = super::resume::fill(r, &shell, &|| super::resume::is_utf8(&locale), |d| Path::new(d).is_dir());
+    if let Some(r) = &restoring {
         // Over the one given: a session is often found only from the directory it was in.
         let dir = fill.as_ref().and_then(|f| f.cwd.clone());
         if let Some(d) = &dir {
             opts.cwd = Some(d.into());
         }
         let mut st = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
-        st.pending = super::resume::waiting(r, &shell);
+        st.pending = super::resume::waiting(r, &shell_of(&opts.command));
         st.pending_resume = r.resume.clone().filter(saved::Resume::ok);
         st.prefill = fill.is_some();
         st.cwd = dir.or_else(|| r.cwd.clone());
         if hook.is_some() {
             (st.venv, st.conda, st.conda_name) = (r.venv.clone(), r.conda.clone(), r.conda_name.clone());
         }
-        fill
-    });
+    }
     #[cfg(unix)]
     let reported = fill.as_ref().is_some_and(|f| f.reported);
     let prefill_text = fill.map(|f| f.text);
@@ -464,7 +470,7 @@ async fn run_unix(
 
     // The only writer of this terminal's snapshot (`saved::write` has one temporary file per key and process).
     let snapshots = tokio::spawn(keep_snapshot(shared.clone(), opts.dir.clone()));
-    spawn_prefill(&shared, prefill_text, hook.is_some());
+    spawn_prefill_with(&shared, prefill_text, hook.is_some(), opts.enter);
 
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -500,6 +506,10 @@ async fn run_unix(
     // cannot race a write only because the runtime is current_thread and the task writes synchronously: no write is
     // in flight while this code runs.
     snapshots.abort();
+    // Put away, its program at rest: what runs now is what to take up again, and the last snapshot may be from before it ran.
+    if matches!(end, End::Ended) && shared.parked.load(Ordering::Acquire) {
+        let _ = saved::write_unsynced(&opts.dir, &snapshot_of(&shared, &shared.meta.shell, shared.meta.started, now()));
+    }
     // Nor is what the program says of itself then.
     let state = shared.ps.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.state.clone());
     let by = shared.end_by.get().cloned().flatten();
@@ -720,18 +730,29 @@ fn win_exit_end(status: Result<std::io::Result<u32>, oneshot::error::RecvError>)
     }
 }
 
+/// [`spawn_prefill_with`], left for the user to run.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn spawn_prefill(shared: &Arc<Shared>, prefill_text: Option<String>, hooked: bool) {
+    spawn_prefill_with(shared, prefill_text, hooked, false);
+}
+
+/// Pre-types the command of a restored terminal once it is due ([`prefill_due`]); with `enter`, an Enter behind it runs it.
+fn spawn_prefill_with(shared: &Arc<Shared>, prefill_text: Option<String>, hooked: bool, enter: bool) {
     if let Some(text) = prefill_text {
         let sh = shared.clone();
         tokio::spawn(async move {
             let due = prefill_due(&sh.prompted, hooked).await;
-            // Typed, never run: no line end, nor any other control character.
+            // No line end of its own, nor any other control character: only the Enter asked for runs it.
             let text: String = text.chars().filter(|c| !c.is_control()).collect();
             let mut line = sh.shell.lock().unwrap_or_else(|e| e.into_inner());
             line.prefill = false;
             if due && !text.is_empty() {
                 line.pre_typed();
-                let _ = sh.input.send(text.into_bytes());
+                let mut bytes = text.into_bytes();
+                if enter {
+                    bytes.push(b'\r');
+                }
+                let _ = sh.input.send(bytes);
             }
         });
     }
@@ -2124,6 +2145,7 @@ mod tests {
             end_by: Default::default(),
             parking: AtomicBool::new(false),
             parked: AtomicBool::new(false),
+            filled: Default::default(),
             prompted: tokio::sync::Notify::new(),
             secret_asked: AtomicBool::new(false),
             #[cfg(unix)]
@@ -2514,6 +2536,17 @@ mod tests {
         let line = sh.shell.lock().unwrap().clone();
         assert!(!line.prefill && !line.empty);
         assert_eq!(sh.status().input, 0, "nobody typed it");
+    }
+
+    /// With `enter` it runs: one Enter behind it, and no line end of its own.
+    #[tokio::test(start_paused = true)]
+    async fn a_command_to_run_gets_one_enter() {
+        let (sh, mut rx) = shared_with_input(30, 4);
+        *sh.shell.lock().unwrap() = super::super::shell::ShellState { hooked: true, prefill: true, ..Default::default() };
+        let sh = Arc::new(sh);
+        spawn_prefill_with(&sh, Some("claude -c\n".into()), true, true);
+        sh.prompted.notify_one();
+        assert_eq!(rx.recv().await.unwrap(), b"claude -c\r");
     }
 
     #[tokio::test(start_paused = true)]

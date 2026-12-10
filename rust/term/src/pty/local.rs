@@ -130,6 +130,11 @@ pub struct Status {
     #[cfg(unix)]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resume: bool,
+    /// Restored, how the command it pre-typed takes its program's conversation up (`reported`, `id`, `tag`, `latest`, `none`);
+    /// none when it was not restored, or by a run without the field. Read it with [`Status::filled`].
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filled: Option<String>,
 }
 
 impl Status {
@@ -165,6 +170,16 @@ impl Status {
         }
         #[cfg(not(unix))]
         false
+    }
+
+    /// Restored, how the command it pre-typed takes its program's conversation up; none where terminals are not taken up again.
+    pub fn filled(&self) -> Option<&str> {
+        #[cfg(unix)]
+        {
+            self.filled.as_deref()
+        }
+        #[cfg(not(unix))]
+        None
     }
 
     /// Whether the run keeps `by` and `st` (not one started by an older version).
@@ -297,7 +312,8 @@ pub async fn end(path: &Path, token: &str, by: Option<&crate::by::By>) -> Result
 
 /// Asks the run at `path` to be put away, to be taken up again later: it may first tag its program's conversation, then answers
 /// and ends. `by` is as for [`end`]. `Ok` is the answer: `{"ok":true}`, or `{"error":"busy","state":…}` when it would not, as its
-/// program works or asks (unless `force`). An old run refuses with `unsupported`, as does one on Windows.
+/// program works or asks (unless `force`). An old run refuses with `unsupported`, as does one on Windows; one that an `end` reached
+/// while it waited refuses with `ended`, and ends as that.
 pub async fn park(path: &Path, token: &str, by: Option<&crate::by::By>, force: bool) -> Result<serde_json::Value, Probe> {
     let req = serde_json::json!({ "op": "park", "v": LOCAL_V, "by": by, "force": force });
     let v = answer(path, token, req, PARK_WAIT, MAX_IN_LINE).await?;
@@ -658,6 +674,7 @@ mod tests {
                     say: false,
                     base: None,
                     resume: false,
+                    filled: None,
                 };
                 w.write_all(format!("{}\n", serde_json::to_string(&st).unwrap()).as_bytes()).await.unwrap();
             }

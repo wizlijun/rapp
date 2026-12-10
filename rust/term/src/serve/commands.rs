@@ -63,6 +63,8 @@ pub mod code {
     pub const GONE: &str = "gone";
     /// There is a record of the terminal, and it could not be read.
     pub const UNREADABLE: &str = "unreadable";
+    /// The terminal to take up again is alive: there is nothing to take up.
+    pub const LIVE: &str = "live";
 }
 
 /// The most terminals one caller has open at a time.
@@ -186,7 +188,25 @@ pub fn quote_words_for(argv: &[String], shell_path: &str) -> Option<String> {
 
 /// The answer for the terminal `st`, with which `code` came of it.
 fn refused(code: &str, st: &Status) -> Value {
-    json!({ "error": code, "term": pty_id(st) })
+    refused_id(code, &pty_id(st))
+}
+
+/// The same for the terminal of the id `id`.
+fn refused_id(code: &str, id: &str) -> Value {
+    json!({ "error": code, "term": id })
+}
+
+/// What came of a `park` the run of `st` was sent; the error is the answer. One that would not, as its program works or asks,
+/// says so as it is. One that an `end` reached first is `gone`: it ends, and as `ended`.
+fn park_answer(got: Result<Value, Probe>, st: &Status) -> Result<(), Value> {
+    match got {
+        Ok(mut v) if v["error"] == code::BUSY => {
+            v["term"] = json!(pty_id(st));
+            Err(v)
+        }
+        Ok(_) => Ok(()),
+        Err(e) => Err(refused(&sent_code(e), st)),
+    }
 }
 
 /// The code for what came of a text, or an end, sent to a run. With no answer, or half of one, it may have it all the same.
@@ -364,36 +384,41 @@ impl Worker {
         !live.iter().any(|l| Some(l.pid) == s.pid) && saved::held(&self.opts.pty_dir, s, self.boot_time())
     }
 
-    /// Whether the terminal `st` is `who`'s to end and to answer for ([`by::owns`]): the one place this is checked. A
-    /// terminal that does not answer is not gone. The caller as it is called now; the error is the answer.
+    /// Whether the terminal `st` is `who`'s to end and to answer for ([`Worker::check_owner`]).
     async fn check_own(&self, st: &Status, who: Option<Asker<'_>>) -> Result<By, Value> {
-        let Asker { caller, far } = who.ok_or_else(|| refused(code::NO_CALLER, st))?;
+        self.check_owner(st.by(), &pty_id(st), who).await
+    }
+
+    /// Whether the terminal `id`, which `by` opened, is `who`'s to end, to answer for and to take up again ([`by::owns`]): the one
+    /// place this is checked. A terminal that does not answer is not gone. The caller as it is called now; the error is the answer.
+    async fn check_owner(&self, by: Option<&By>, id: &str, who: Option<Asker<'_>>) -> Result<By, Value> {
+        let Asker { caller, far } = who.ok_or_else(|| refused_id(code::NO_CALLER, id))?;
         if let Some(far) = far {
-            let owns = |parent_gone| by::owns(st.by(), caller, Some(&far.name), parent_gone);
-            let parent = st.by().map(|b| b.term.as_str());
+            let owns = |parent_gone| by::owns(by, caller, Some(&far.name), parent_gone);
+            let parent = by.map(|b| b.term.as_str());
             if owns(false) || owns(far.gone.as_deref() == parent) {
                 return Ok(by_of(caller, &far.name));
             }
             return Err(match parent {
-                Some(p) if owns(true) => json!({ "error": code::PARENT, "term": pty_id(st), "parent": p }),
-                _ => refused(code::NOT_OWN, st),
+                Some(p) if owns(true) => json!({ "error": code::PARENT, "term": id, "parent": p }),
+                _ => refused_id(code::NOT_OWN, id),
             });
         }
         let (live, busy) = self.sure_statuses().await;
         let Some(me) = live.iter().find(|s| pty_id(s) == caller.term) else {
-            return Err(refused(if busy { code::BUSY } else { code::NO_CALLER }, st));
+            return Err(refused_id(if busy { code::BUSY } else { code::NO_CALLER }, id));
         };
         let who = by_of(caller, &me.name);
-        let owns = |parent_gone| by::owns(st.by(), caller, Some(&me.name), parent_gone);
+        let owns = |parent_gone| by::owns(by, caller, Some(&me.name), parent_gone);
         if owns(false) {
             return Ok(who);
         }
-        let parent_lives = st.by().is_some_and(|b| live.iter().any(|s| pty_id(s) == b.term));
+        let parent_lives = by.is_some_and(|b| live.iter().any(|s| pty_id(s) == b.term));
         // Only a parent on the caller's device, which is this one, can be gone for sure.
         match owns(true) && !parent_lives {
-            true if busy => Err(refused(code::BUSY, st)),
+            true if busy => Err(refused_id(code::BUSY, id)),
             true => Ok(who),
-            false => Err(refused(code::NOT_OWN, st)),
+            false => Err(refused_id(code::NOT_OWN, id)),
         }
     }
 
@@ -728,18 +753,149 @@ impl Worker {
             None => None,
         };
         let (by, opener) = opener.map_or((None, None), |(by, st)| (Some(by), st));
-        let app = match opener.as_ref().and_then(|s| s.term_program.as_deref()) {
+        let (app, tty) = self.beside(opener.as_ref(), &launchers)?;
+        let new = NewTerm { name, by: by.as_ref(), background: true, never_late: true, enter: false };
+        let st = self.start_named(&app, &shell.path, Some(cwd), None, tty.as_deref(), new).await?;
+        Ok((st, line))
+    }
+
+    /// The terminal app, and the tab, for a window beside the caller's: those of `opener`, its status, when it is here and its app
+    /// is one this machine has (`launchers`); else this machine's first app.
+    fn beside(&self, opener: Option<&Status>, launchers: &[String]) -> Result<(String, Option<String>), &'static str> {
+        let app = match opener.and_then(|s| s.term_program.as_deref()) {
             Some("Apple_Terminal") => Some("Terminal"),
             Some("ghostty") => Some("Ghostty"),
             Some("iTerm.app") => Some("iTerm"),
             _ => None,
         };
-        let app = app.filter(|a| self.app_ok(a, &launchers).is_ok()).map(String::from);
-        let app = app.or_else(|| self.first_app(&launchers)).ok_or(NO_LAUNCHER)?;
-        let tty = opener.and_then(|s| s.tty).filter(|t| !t.is_empty());
-        let new = NewTerm { name, by: by.as_ref(), background: true, never_late: true };
-        let st = self.start_named(&app, &shell.path, Some(cwd), None, tty.as_deref(), new).await?;
-        Ok((st, line))
+        let app = app.filter(|a| self.app_ok(a, launchers).is_ok()).map(String::from);
+        let app = app.or_else(|| self.first_app(launchers)).ok_or(NO_LAUNCHER)?;
+        let tty = opener.and_then(|s| s.tty.clone()).filter(|t| !t.is_empty());
+        Ok((app, tty))
+    }
+
+    /// Put the terminal `term` away for the one who opened it ([`local::park`]): not while its program works or asks, unless
+    /// `force`. Not on Windows.
+    pub(super) async fn park_cmd(&self, who: Option<Asker<'_>>, term: &str, force: bool) -> Value {
+        if cfg!(windows) {
+            return json!({ "error": code::UNSUPPORTED });
+        }
+        let st = match self.resolve(term).await {
+            Ok(st) => st,
+            Err(e) => return e,
+        };
+        let who = match self.check_own(&st, who).await {
+            Ok(who) => who,
+            Err(e) => return e,
+        };
+        if st.key.is_none() {
+            return refused(code::OLD_WINDOW, &st);
+        }
+        let (path, token) = match self.reach(&st) {
+            Ok(r) => r,
+            Err(e) => return refused(e, &st),
+        };
+        match park_answer(local::park(&path, &token, Some(&who), force).await, &st) {
+            Ok(()) => {
+                self.rescan.send_modify(|g| *g += 1);
+                self.sweep_later();
+                json!({ "ok": true, "term": pty_id(&st) })
+            }
+            Err(e) => {
+                // It may end yet.
+                if e["error"] == code::UNSURE {
+                    self.sweep_later();
+                }
+                e
+            }
+        }
+    }
+
+    /// Take the terminal `term`, which is not alive, up again for the one who opened it, in a window beside the caller's: in its
+    /// directory, with its environments, and its program's command pre-typed; with `run`, run at once. `convo` in the answer is
+    /// which way that takes the program's conversation up ([`Fill::how`](crate::pty::resume::Fill::how)). It counts among the caller's
+    /// terminals as one `open_cmd` opens does. Not on Windows.
+    pub(super) async fn resume_cmd(&self, who: Option<Asker<'_>>, term: &str, run: bool) -> Value {
+        if cfg!(windows) {
+            return json!({ "error": code::UNSUPPORTED });
+        }
+        let key = match self.ended_key(term).await {
+            Ok(key) => key,
+            Err(e) => return e,
+        };
+        let id = id_of(&key);
+        let snap = match saved::load(&self.opts.pty_dir, &key) {
+            Loaded::Snap(s) => *s,
+            Loaded::Unreadable => return refused_id(code::UNREADABLE, &id),
+            Loaded::Missing | Loaded::Bad => return json!({ "error": code::NOT_FOUND }),
+        };
+        let by = match self.check_owner(snap.by.as_ref(), &id, who).await {
+            Ok(by) => by,
+            Err(e) => return e,
+        };
+        // Its shell when it is still installed, else the default one; its directory when it still is one.
+        let shells = self.shells();
+        let shell = shells.iter().find(|s| s.path == snap.shell).or_else(|| shells.iter().find(|s| s.default));
+        let Some(shell) = shell.map(|s| s.path.clone()) else { return refused_id(NO_SHELL, &id) };
+        let cwd = snap.cwd.map(std::path::PathBuf::from).filter(|p| p.is_dir());
+        let launchers = self.available_launchers().await;
+        let _one = self.opening.lock().await;
+        // Taken up by another meanwhile.
+        match self.by_id(&key).await {
+            Ok(st) => return refused(code::LIVE, &st),
+            Err(true) => return refused_id(code::BUSY, &id),
+            Err(false) => {}
+        }
+        let opener = match who {
+            Some(who) => match self.opener(who).await {
+                Ok(o) => o.and_then(|(_, st)| st),
+                Err(e) => return refused_id(e, &id),
+            },
+            None => None,
+        };
+        let (app, tty) = match self.beside(opener.as_ref(), &launchers) {
+            Ok(b) => b,
+            Err(e) => return refused_id(e, &id),
+        };
+        // As for a restore: who clears or deletes it meanwhile sees this.
+        super::lock(&self.restoring).insert(key.clone(), None);
+        let new = NewTerm { by: Some(&by), background: true, enter: run, ..NewTerm::default() };
+        let started = self.start_named(&app, &shell, cwd.as_deref(), Some(&key), tty.as_deref(), new).await;
+        if let Ok(st) = &started {
+            super::lock(&self.seen).insert(st.key.clone().unwrap_or_else(|| st.name.clone()), st.pid);
+        }
+        match &started {
+            Err(e) if super::may_come(e) => {
+                let until = std::time::Instant::now() + super::LAUNCH_KEEP;
+                super::lock(&self.restoring).insert(key, Some(until))
+            }
+            _ => super::lock(&self.restoring).remove(&key),
+        };
+        match started {
+            Ok(st) => json!({ "ok": true, "term": pty_id(&st), "convo": st.filled() }),
+            Err(e) => refused_id(&e, &id),
+        }
+    }
+
+    /// The key of the terminal `term` that is not alive, looked up as [`Worker::find_record`] does; the error is the answer, `live`
+    /// for one that is alive.
+    async fn ended_key(&self, term: &str) -> Result<String, Value> {
+        if let Some(key) = key::named(term) {
+            match self.by_id(&key).await {
+                Ok(st) => return Err(refused(code::LIVE, &st)),
+                Err(true) => return Err(json!({ "error": code::BUSY })),
+                Err(false) if saved::path(&self.opts.pty_dir, &key).exists() => return Ok(key),
+                // A name can be written like a key.
+                Err(false) if !is_term(term) => {}
+                Err(false) => return Err(json!({ "error": code::NOT_FOUND })),
+            }
+        }
+        let found = if is_term(term) { self.resolve(term).await.map_err(Unnamed::Told) } else { self.by_name(term).await };
+        match found {
+            Ok(st) => Err(refused(code::LIVE, &st)),
+            Err(Unnamed::Nobody { refused }) => self.ended_called(term, refused).await,
+            Err(Unnamed::Told(e)) => Err(e),
+        }
     }
 
     /// The terminal `who` is, when it may open one more, and its status when it is here and answers; none when it is gone. A
@@ -928,6 +1084,26 @@ mod tests {
         assert_eq!(w.say_to(&st, &t).await, Err(code::BUSY.into()));
         st.say = false;
         assert_eq!(w.say_to(&st, &t).await, Err(code::BUSY.into()));
+    }
+
+    /// What a park the run answered (or did not) comes to.
+    #[test]
+    fn what_came_of_a_park() {
+        let st: Status = serde_json::from_value(json!({"v": 2, "name": "n", "command": "zsh", "cols": 80, "rows": 24, "activity": 5,
+            "viewers": 0, "pid": 1, "key": "0123456789abcdef"}))
+        .unwrap();
+        let term = "term:pty:0123456789abcdef";
+        assert_eq!(park_answer(Ok(json!({"ok": true})), &st), Ok(()));
+        let busy = json!({"error": "busy", "state": "working"});
+        assert_eq!(park_answer(Ok(busy), &st), Err(json!({"error": "busy", "state": "working", "term": term})));
+        // An end reached it first: it is gone, as ended.
+        for (refusal, error) in [("unsupported", code::OLD_WINDOW), ("ended", code::GONE)] {
+            let got = park_answer(Err(Probe::Refused(refusal.into())), &st);
+            assert_eq!(got, Err(json!({"error": error, "term": term})), "{refusal}");
+        }
+        assert_eq!(park_answer(Err(Probe::Busy), &st), Err(json!({"error": code::UNSURE, "term": term})));
+        assert_eq!(park_answer(Err(Probe::Unsent), &st), Err(json!({"error": code::BUSY, "term": term})));
+        assert_eq!(park_answer(Err(Probe::Gone), &st), Err(json!({"error": code::GONE, "term": term})));
     }
 
     /// A holder of this process that has the shell at its first prompt (its status changed by `more`), and for `say` the

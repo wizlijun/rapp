@@ -504,6 +504,9 @@ async fn a_restored_terminal_goes_on_with_its_timeline() {
     let _v = viewer(&term, "echo RAN").await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(short(&timeline(&term, k)), ["resume"], "what was typed for the user is not from the user");
+    // `echo` is no program that takes a conversation up.
+    assert_eq!(timeline(&term, k)[0]["convo"], "none");
+    assert_eq!(wait_status(&term, "t").await.filled.as_deref(), Some("none"));
     w.type_in(b"\r");
     let lines = wait_timeline(&term, k, |l| l.len() > 2).await;
     assert_eq!(short(&lines), ["resume", "keys -", "cmd echo RAN"]);

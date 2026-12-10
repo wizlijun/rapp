@@ -127,6 +127,9 @@ pub struct Shared {
     /// The run ends as it was put away (`park`), to be taken up again: told as `parked` rather than `ended`. Set only once the
     /// `park` is done and answers, and only when no `end` came first.
     pub parked: AtomicBool,
+    /// How a restored terminal's pre-typed command takes its program's conversation up ([`resume::Fill::how`]), `none` when it
+    /// pre-types none; set once, before the first status. Empty for a terminal that was not restored.
+    pub filled: std::sync::OnceLock<&'static str>,
     /// Notified at each shell prompt (`OSC 133;A`); a restored terminal pre-types its command after the first.
     pub prompted: tokio::sync::Notify,
     /// The line the cursor is in ends as a question for a secret does ([`grid::asks`]). Set whenever `emu` changed, so that
@@ -463,6 +466,8 @@ impl Shared {
             base,
             #[cfg(unix)]
             resume,
+            #[cfg(unix)]
+            filled: self.filled.get().map(|f| f.to_string()),
         }
     }
 }

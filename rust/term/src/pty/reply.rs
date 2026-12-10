@@ -359,6 +359,7 @@ pub(super) mod tests {
             end_by: Default::default(),
             parking: AtomicBool::new(false),
             parked: AtomicBool::new(false),
+            filled: Default::default(),
             prompted: tokio::sync::Notify::new(),
             secret_asked: AtomicBool::new(false),
             #[cfg(unix)]
