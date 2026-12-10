@@ -135,7 +135,15 @@ class HintRecord {
   bool get goes => device != null && app != null;
 }
 
-enum NeedKind { session, device, terminal, app, resource, component, aiUsage }
+enum NeedKind { session, device, terminal, app, resource, component, aiUsage, hostSuggest }
+
+/// Working text terminals on one device (the program state `working`, the one that draws the card's 流光) that make
+/// 「需要你」 suggest a Host (Host settings spec §4), and how long that has to hold before it is said.
+const hostSuggestAt = 6;
+const hostSuggestHold = Duration(minutes: 1);
+
+/// How many of [l]'s terminals are working now.
+int workingTerms(TermList? l) => l == null ? 0 : l.terms.where((r) => !r.dead && r.ps?.state == 'working').length;
 
 /// 「需要你」's row while this machine's component settings cannot be read (components spec §6); its button opens
 /// 本机's 组件 page.
@@ -176,6 +184,7 @@ class NeedItem {
         NeedKind.resource => 'load\n$target',
         NeedKind.aiUsage => target,
         NeedKind.component => 'components',
+        NeedKind.hostSuggest => target,
       };
 
   /// This time it happened, for 忽略这一条 (spec §3): a terminal's ask is its [key] and the program's `seq`; the rest are
@@ -1475,6 +1484,10 @@ class MainState extends ChangeNotifier {
         }
       case NeedKind.device:
         showDevice(n.target);
+      case NeedKind.hostSuggest:
+        // 「设置 Host ›」 needs a screen to open on: the row's own button does that (needs_you.dart).
+        corner = null;
+        notifyListeners();
       case NeedKind.component:
         // The 组件 page needs a screen to open on: the row's own button does that (needs_you.dart).
         corner = null;
@@ -1714,7 +1727,8 @@ class MainState extends ChangeNotifier {
   /// goes up and down all day, so its ✕ is 这类以后不提醒: that item of that device stays away until 恢复 (§12).
   void ignoreNeed(NeedItem n, {String via = 'x'}) {
     _sits[n.sit]?.acted = true;
-    if (n.kind == NeedKind.resource) return muteNeed(n, via: via);
+    // A load goes up and down, and 「不用」 for a Host means no: both stay away until 恢复.
+    if (n.kind == NeedKind.resource || n.kind == NeedKind.hostSuggest) return muteNeed(n, via: via);
     needsQuiet.ignore(n.sit, n.rank);
     _logNeed('ignore', n, {'scope': 'once', 'via': via});
     _quietSaved();
@@ -1962,6 +1976,45 @@ class MainState extends ChangeNotifier {
       seen.add(key);
       yield NeedItem(NeedKind.aiUsage, 'ai\n${n.key}', n.text, _termNeedSeq.putIfAbsent(key, () => ++_seq),
           title: n.key, level: level, at: _firstSeen(key));
+    }
+  }
+
+  /// When each device was first seen with [hostSuggestAt] terminals working; gone when it drops below.
+  final _hostSuggestSince = <String, DateTime>{};
+  Timer? _hostSuggestTimer;
+
+  /// 「超过 5 个终端」 (Host settings spec §4): a device that is on line, whose Host component is supported and off, with
+  /// [hostSuggestAt] terminals working for [hostSuggestHold] without a break.
+  Iterable<NeedItem> _hostSuggestNeeds(Set<String> seen) sync* {
+    final now = _now();
+    final me = localLoadId;
+    final ids = <String>{?me, ...?hub?.termLists.keys};
+    Duration? wait;
+    for (final id in ids) {
+      final comps = id == me ? monitor?.components : hub?.components[id];
+      final host = comps == null ? null : ComponentItem.listFrom(comps).where((c) => c.id == 'host').firstOrNull;
+      final n = id != me && _offlineSince.containsKey(id) ? 0 : workingTerms(_termListOf(id));
+      if (host == null || host.unsupported || host.on || n < hostSuggestAt) {
+        _hostSuggestSince.remove(id);
+        continue;
+      }
+      final left = hostSuggestHold - now.difference(_hostSuggestSince.putIfAbsent(id, () => now));
+      if (left > Duration.zero) {
+        if (wait == null || left < wait) wait = left;
+        continue;
+      }
+      final key = 'hostsuggest\n$id';
+      seen.add(key);
+      yield NeedItem(NeedKind.hostSuggest, key, '这台 ${deviceName(id)} 上有 $n 个终端在干活 · 让 Host 帮你盯着？',
+          _termNeedSeq.putIfAbsent(key, () => ++_seq),
+          device: id, at: _firstSeen(key));
+    }
+    _hostSuggestTimer?.cancel();
+    _hostSuggestTimer = null;
+    if (wait != null) {
+      _hostSuggestTimer = Timer(wait + const Duration(milliseconds: 10), () {
+        if (!_disposed) notifyListeners();
+      });
     }
   }
 
@@ -2966,6 +3019,7 @@ class MainState extends ChangeNotifier {
       out.add(NeedItem(NeedKind.component, 'components', componentsUnreadableText, 0, at: _firstSeen('components')));
     }
     out.addAll(_aiNeeds(seen));
+    out.addAll(_hostSuggestNeeds(seen));
     if (_fromService) out.addAll(_serviceNeeds());
     for (final r in _records.values) {
       if (r.phase == Phase.disconnected) seen.add('sess\n${r.key}');
@@ -8215,7 +8269,7 @@ class MainState extends ChangeNotifier {
         NeedKind.session || NeedKind.app => tagsOfSession(n.target),
         // A terminal row's target is the terminal's id: [goToNeed] opens it as `<device>/<id>`.
         NeedKind.terminal => tagsOfSession('${n.device}/${n.target}'),
-        NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage => null,
+        NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest => null,
       };
 
   bool needInScope(NeedItem n) {
@@ -8259,7 +8313,7 @@ class MainState extends ChangeNotifier {
     return outsideNeeds.any((n) => switch (n.kind) {
           NeedKind.session || NeedKind.app => ks.contains(n.target),
           NeedKind.terminal => ks.contains('${n.device}/${n.target}'),
-          NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage => false,
+          NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest => false,
         });
   }
 
@@ -8861,6 +8915,7 @@ class MainState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _hostSuggestTimer?.cancel();
     hostProfiles.dispose();
     for (final t in _screenWaits.values) {
       t.cancel();

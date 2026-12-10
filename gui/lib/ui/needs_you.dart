@@ -13,6 +13,7 @@ import '../phone/reply_model.dart';
 import 'components_page.dart' show componentsRoute, componentsSourceOf;
 import 'controls.dart';
 import 'corner_popover.dart';
+import 'host_onboard.dart' show openHostOnboard;
 import 'lamp.dart';
 import 'main_state.dart';
 import 'other_fold.dart';
@@ -194,9 +195,14 @@ class _NeedsList extends StatelessWidget {
       NeedKind.device || NeedKind.resource => '查看这台设备',
       NeedKind.component => '打开本机的组件',
       NeedKind.aiUsage => '到全景看看',
+      NeedKind.hostSuggest => '设置 Host',
       _ => '切到这个会话',
     };
-    final go = n.kind == NeedKind.component ? () => _components(c) : () => state.goToNeed(n);
+    final go = switch (n.kind) {
+      NeedKind.component => () => _components(c),
+      NeedKind.hostSuggest => () => _setUpHost(c, n),
+      _ => () => state.goToNeed(n),
+    };
     final grey = n.greyWord;
     final text = grey != null ? '${n.text} · $grey' : n.text;
     final button = grey != null ? null : _button(n, go);
@@ -249,6 +255,13 @@ class _NeedsList extends StatelessWidget {
           f();
         };
     switch (n.kind) {
+      case NeedKind.hostSuggest:
+        return Row(mainAxisSize: MainAxisSize.min, children: [
+          RappButton.secondary(
+              key: Key('need-nothanks-${n.target}'), label: '不用', onPressed: act('nothanks', () => state.ignoreNeed(n, via: 'x'))),
+          const SizedBox(width: 8),
+          RappButton.accent(key: Key('need-host-${n.target}'), label: '设置 Host ›', onPressed: act('host', go)),
+        ]);
       case NeedKind.component:
         return RappButton.secondary(key: const Key('need-components'), label: '去看看', onPressed: act('components', go));
       case NeedKind.terminal:
@@ -392,6 +405,13 @@ class _NeedsList extends StatelessWidget {
   }
 
   /// 本机's 组件 page, over everything; the popover closes first.
+  /// 「设置 Host ›」: 上岗 for the device, on the screen under the popover.
+  void _setUpHost(BuildContext c, NeedItem n) {
+    final nav = Navigator.of(c);
+    state.closeCorner();
+    openHostOnboard(nav.context, n.device!);
+  }
+
   void _components(BuildContext c) {
     final source = componentsSourceOf(state, null);
     final nav = Navigator.of(c);
