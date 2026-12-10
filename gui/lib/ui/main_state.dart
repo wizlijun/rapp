@@ -5186,6 +5186,8 @@ class MainState extends ChangeNotifier {
     return prefs.termAppFor(id, own.launchers, ordered: own.ordered);
   }
 
+  static const _latestWhy = '接的是这个目录最近一次对话，可能不是原来那次';
+
   /// 恢复所选: reopens the saved terminals [keys] of [id] (always explicit keys), the first one current. One hint with
   /// the count; a failure is the hint and the list refreshes, so what was not restored stays listed.
   Future<void> restoreSaved(String device, List<String> keys) async {
@@ -5205,16 +5207,19 @@ class MainState extends ChangeNotifier {
       final r = await _waitTerm(device, '正在恢复终端…', () => hub!.restoreTerms(device, keys, app: _launcherOf(device)));
       if (_disposed) return;
       stage(r.ids);
-      const why = '接的是这个目录最近一次对话，可能不是原来那次';
       final n = r.ids.length, m = r.latest.length;
       hint = m == 0
           ? '已恢复 $n 个终端'
           : n == 1
-              ? '已恢复 1 个终端；$why'
-              : '已恢复 $n 个终端；其中 $m 个$why';
+              ? '已恢复 1 个终端；$_latestWhy'
+              : '已恢复 $n 个终端；其中 $m 个$_latestWhy';
     } catch (e) {
       if (_disposed) return;
       hint = newTermWords(e);
+      // A restore that stopped part way still says which of the terminals that did open got the latest conversation.
+      if (e is RestoreStopped && e.latest.isNotEmpty) {
+        hint = e.ids.length == 1 ? '$hint；$_latestWhy' : '$hint；其中 ${e.latest.length} 个$_latestWhy';
+      }
       try {
         await hub?.terms(device);
       } catch (_) {}

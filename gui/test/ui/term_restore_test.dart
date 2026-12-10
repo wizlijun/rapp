@@ -257,11 +257,24 @@ void main() {
     restoreLatest = ['term:pty:a'];
     await listed();
     await s.restoreSaved('111', ['a', 'b']);
-    expect(s.hint, 'no shell to start');
+    expect(s.hint, 'no shell to start；接的是这个目录最近一次对话，可能不是原来那次');
     await pump();
     await pump();
     expect(t.sent.where((m) => m['cmd'] == 'open').map((m) => m['app']), ['term:pty:a']);
     expect(s.currentKey, '111/term:pty:a');
+  });
+
+  test('restore_stopped_part_way_without_latest_says_only_why', () async {
+    s.dispose();
+    s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: FakeSessionPort(), termPort: FakeTermSessionPort());
+    savedRows = [saved('a', 'rapp', boot: true), saved('b', 'train', boot: true)];
+    restoreStop = 'no shell to start';
+    await listed();
+    await s.restoreSaved('111', ['a', 'b']);
+    expect(s.hint, 'no shell to start');
+    restoreLatest = [];
+    await s.restoreSaved('111', ['a', 'b']);
+    expect(s.hint, 'no shell to start');
   });
 
   test('restore_with_no_keys_sends_nothing', () async {
