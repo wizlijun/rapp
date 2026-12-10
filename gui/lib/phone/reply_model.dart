@@ -50,7 +50,8 @@ class CardReply {
       this.quoteAll = false,
       this.note,
       this.voice = false,
-      this.denySays = false});
+      this.denySays = false,
+      this.lasting = false});
 
   const CardReply.none() : this(ReplyKind.none);
 
@@ -79,6 +80,9 @@ class CardReply {
   /// A no may carry a sentence for the one who asked (a card of rapp).
   final bool denySays;
 
+  /// The yes holds from now on (「信任这个目录吗」), not just this once.
+  final bool lasting;
+
   /// This, with [lines] added to [note].
   CardReply withNotes(List<String> lines) => lines.isEmpty
       ? this
@@ -97,7 +101,8 @@ class CardReply {
           quoteAll: quoteAll,
           note: [?note, ...lines].join('\n'),
           voice: voice,
-          denySays: denySays);
+          denySays: denySays,
+          lasting: lasting);
 
   /// The keys that pick option [index] (0-based): the program numbers them from 1.
   List<String> optionKeys(int index) => ['${index + 1}'];
@@ -201,7 +206,8 @@ CardReply _trustFolder(ReplyTarget target, int? seq) => CardReply(ReplyKind.appr
     allow: const ['Down', 'Enter'],
     deny: const ['Esc'],
     plain: '信任这个目录吗？信任后 Claude Code 能读、改、运行这里的文件',
-    note: '拒绝的话 Claude Code 会退出');
+    note: '拒绝的话 Claude Code 会退出',
+    lasting: true);
 
 /// Not a key: the device looks at the screen again and presses Enter only when that allows, once, what the card shows.
 const _allowOnce = ['Opencode-Allow-Once'];

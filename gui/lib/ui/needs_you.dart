@@ -8,6 +8,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../phone/replies.dart';
 import '../phone/reply_model.dart';
 import 'components_page.dart' show componentsRoute, componentsSourceOf;
 import 'controls.dart';
@@ -29,11 +30,20 @@ class NeedsYouAnchor extends StatefulWidget {
 class _NeedsYouAnchorState extends State<NeedsYouAnchor> {
   MainState get _s => widget.state;
 
+  /// The phone's reply controller: a question is answered once, and only while it is the one the row showed.
+  late final _replies = PhoneReplies(_s);
+
+  @override
+  void dispose() {
+    _replies.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     return ListenableBuilder(
-      listenable: _s,
+      listenable: Listenable.merge([_s, _replies]),
       builder: (context, _) {
         final needs = _s.scopedNeeds;
         // In a project or 自由区 with nothing waiting there, the bar stays calm: no button.
@@ -42,7 +52,7 @@ class _NeedsYouAnchorState extends State<NeedsYouAnchor> {
           open: _s.corner == Corner.needs,
           onClose: _s.closeCorner,
           scrimKey: const Key('needs-scrim'),
-          popover: _NeedsList(state: _s),
+          popover: _NeedsList(state: _s, replies: _replies),
           child: _button(t, needs),
         );
       },
@@ -119,8 +129,9 @@ class _NeedsYouAnchorState extends State<NeedsYouAnchor> {
 }
 
 class _NeedsList extends StatelessWidget {
-  const _NeedsList({required this.state});
+  const _NeedsList({required this.state, required this.replies});
   final MainState state;
+  final PhoneReplies replies;
 
   @override
   Widget build(BuildContext context) {
@@ -189,7 +200,7 @@ class _NeedsList extends StatelessWidget {
     final grey = n.greyWord;
     final text = grey != null ? '${n.text} · $grey' : n.text;
     final button = grey != null ? null : _button(n, go);
-    final answers = grey != null ? null : _answers(n);
+    final answers = grey != null ? null : _answers(t, n);
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
@@ -274,28 +285,57 @@ class _NeedsList extends StatelessWidget {
     }
   }
 
-  /// 「允许这一次」 and 「拒绝」 under a terminal row's sentence, with the phone's keys (answer-in-place spec §2); null when
-  /// the phone would give neither. A refusal (the question moved, someone typed) is left alone: the row goes when the
-  /// question does.
-  Widget? _answers(NeedItem n) {
+  /// Under a terminal row's sentence: what is asked (the command, a warning, the program's note) and 「允许这一次」
+  /// and 「拒绝」, with the phone's keys (answer-in-place spec §2); null when the phone would give neither. A risky yes
+  /// takes a second press. Sent through the phone's reply controller: once per question, never to a newer one; its
+  /// word stands in for the buttons until the question moves.
+  Widget? _answers(RappTokens t, NeedItem n) {
     if (n.kind != NeedKind.terminal) return null;
     final reply = _replyOf(n);
-    final allow = reply.allow, deny = reply.deny;
-    if (reply.kind != ReplyKind.approve || (allow == null && deny == null)) return null;
-    VoidCallback? send(String action, List<String> keys) => !state.hubUsable
+    final allow = reply.allow, deny = reply.deny, target = reply.target;
+    if (reply.kind != ReplyKind.approve || target == null || (allow == null && deny == null)) return null;
+    final id = 'term\n${target.device}\n${target.term}';
+    VoidCallback? send(String action, List<String> keys, String word) => !state.hubUsable
         ? null
         : () {
             state.logNeedAct(n, action);
-            unawaited(state.hub?.replyTerm(n.device!, n.target, seq: reply.seq, keys: keys).catchError((Object _) {}));
+            unawaited(replies.keys(id, target, reply.seq, keys, doneWord: word));
           };
-    return Padding(
-      padding: const EdgeInsets.only(top: 4),
-      child: Wrap(spacing: 8, runSpacing: 4, children: [
+    final small = TextStyle(color: t.muted, fontSize: t.textSize - 1);
+    final risk = reply.risk;
+    final riskLine = risk == null ? null : '${risk.word}：${risk.why}';
+    final quote = reply.quote;
+    final outcome = replies.outcomeOf(id);
+    final Widget act;
+    if (outcome != null) {
+      act = Text(outcome.word,
+          key: Key('need-replied-${n.target}'),
+          style: TextStyle(color: outcome.failed ? t.warn : t.text, fontWeight: FontWeight.w600));
+    } else {
+      final yes = allow == null ? null : send('allow', allow, '已允许');
+      final yesWord = reply.lasting ? '允许' : '允许这一次';
+      act = Wrap(spacing: 8, runSpacing: 4, children: [
         if (allow != null)
-          RappButton.accent(key: Key('need-allow-${n.target}'), label: '允许这一次', onPressed: send('allow', allow)),
-        if (deny != null) RappButton.secondary(key: Key('need-deny-${n.target}'), label: '拒绝', onPressed: send('deny', deny)),
-      ]),
-    );
+          risk != null
+              ? KeyedSubtree(key: Key('need-allow-${n.target}'), child: ConfirmButton(label: yesWord, onConfirmed: yes))
+              : RappButton.accent(key: Key('need-allow-${n.target}'), label: yesWord, onPressed: yes),
+        if (deny != null)
+          RappButton.secondary(key: Key('need-deny-${n.target}'), label: '拒绝', onPressed: send('deny', deny, '已拒绝')),
+      ]);
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      // What 「允许」 allows: to its end when the card says so, whatever the sentence above cut off.
+      if (quote != null && quote.trim().isNotEmpty)
+        Text(quote,
+            maxLines: reply.quoteAll ? null : 3,
+            overflow: reply.quoteAll ? null : TextOverflow.ellipsis,
+            style: t.monoOf(TextStyle(color: t.text, fontSize: t.textSize - 1))),
+      if (quote == null && reply.plain != null) Text(reply.plain!, style: small),
+      if (riskLine != null) Text(riskLine, style: TextStyle(color: t.warn, fontSize: t.textSize - 1)),
+      for (final l in (reply.note ?? '').split('\n'))
+        if (l.isNotEmpty && l != riskLine) Text(l, maxLines: 2, overflow: TextOverflow.ellipsis, style: small),
+      Padding(padding: const EdgeInsets.only(top: 4), child: act),
+    ]);
   }
 
   /// The phone's buttons for terminal row [n] (answer-in-place spec §2): only while its device lists it, and the

@@ -7,14 +7,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/phone/reply_model.dart';
+import 'package:rapp/service_client.dart';
+import 'package:rapp/state/state_sync.dart';
+import 'package:rapp/ui/controls.dart';
 import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/needs_you.dart';
-import 'package:rapp/state/state_sync.dart';
 import 'package:rapp/ui/prefs.dart';
 
 import 'fakes.dart';
 import 'ui/helpers.dart';
+
+class _Mon extends ServiceMonitor {
+  _Mon() : super(readToken: () async => null);
+}
 
 void main() {
   late Directory tmp;
@@ -30,8 +36,18 @@ void main() {
     await tester.pump();
   }
 
+  const target = 'term:pty:a';
+  Map<String, dynamic> termsEv(Map<String, dynamic> row) => {
+        'event': 'terms', 'id': 'm1', 'hosts': [],
+        'terms': [
+          {'id': target, 'name': 'a', 'command': 'zsh', 'activity': 1, ...row},
+        ],
+      };
+
   /// Device m1 lists [row] (term:pty:a) blocked, when there is one; [reply]: m1 says it answers without a view.
-  Future<void> setUp(WidgetTester tester, Map<String, dynamic>? row, {bool reply = true, StateSync? sync}) async {
+  /// [local]: m1 is this machine (its service says so), with no probe of its own. The hub takes every reply.
+  Future<void> setUp(WidgetTester tester, Map<String, dynamic>? row,
+      {bool reply = true, bool local = false, StateSync? sync}) async {
     tester.view.physicalSize = const Size(1000, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -47,11 +63,18 @@ void main() {
       ],
     });
     await tester.runAsync(flush);
-    s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), stateSync: sync, clock: () => DateTime(2026, 12, 10, 12));
+    final mon = local ? (_Mon()..status = const ServiceStatus(id: 'm1', name: 'mini')) : null;
+    s = MainState(
+        hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), stateSync: sync, monitor: mon, clock: () => DateTime(2026, 12, 10, 12));
     addTearDown(s.dispose);
     t.onSend = (m) {
       sent.add(Map<String, dynamic>.from(m));
-      if (m['req'] is int) t.emit({'event': 'error', 'req': m['req'], 'error': 'test: ${m['cmd']}'});
+      if (m['req'] is! int) return;
+      if (m['cmd'] == 'reply_term') {
+        t.emit({'event': 'term_replied', 'req': m['req']});
+      } else {
+        t.emit({'event': 'error', 'req': m['req'], 'error': 'test: ${m['cmd']}'});
+      }
     };
     if (reply) {
       s.probes['m1'] = DeviceProbe(Lamp.active, '在线', apps: const AppList('m1', 'lan', [], capabilities: {'reply': true}));
@@ -61,22 +84,16 @@ void main() {
       height: 1400,
       child: Align(alignment: Alignment.topRight, child: SizedBox(height: 48, child: NeedsYouAnchor(state: s))),
     )));
-    if (row != null) {
-      await emit(tester, {
-      'event': 'terms', 'id': 'm1', 'hosts': [],
-      'terms': [
-        {'id': 'term:pty:a', 'name': 'a', 'command': 'zsh', 'activity': 1, ...row},
-      ],
-    });
-    }
+    if (row != null) await emit(tester, termsEv(row));
     s.toggleCorner(Corner.needs);
     await tester.pump();
   }
 
-  const target = 'term:pty:a';
   Finder inRow(Finder f) => find.descendant(of: find.byKey(const Key('need-row-$target')), matching: f);
   List<Map<String, dynamic>> replies() => [for (final m in sent) if (m['cmd'] == 'reply_term') m];
   TermRow listed() => s.hub!.termLists['m1']!.terms.single;
+  RappButton button(WidgetTester tester, String label) =>
+      tester.widget<RappButton>(find.ancestor(of: inRow(find.text(label)), matching: find.byType(RappButton)).first);
 
   Future<void> tap(WidgetTester tester, String label) async {
     await tester.tap(inRow(find.text(label)));
@@ -84,15 +101,25 @@ void main() {
     await tester.pump();
   }
 
+  Map<String, dynamic> rapp(int seq, {String? never}) => {
+        'reply': true,
+        'card': {'by': 'zsh-11', if (never != null) 'never': 'delete', 'never_label': ?never},
+        'ps': {
+          'state': 'blocked', 'app': 'rapp', 'kind': 'permission', 'msg': 'zsh-11 要在 a 里运行', 'seq': seq,
+          'ask': {'kind': 'command', 'text': 'ls', 'whole': true},
+        },
+      };
+  Map<String, dynamic> cc(String msg, {int seq = 7}) => {
+        'reply': true,
+        'ps': {'state': 'blocked', 'app': 'claude-code', 'kind': 'permission', 'msg': msg, 'seq': seq},
+      };
+  Map<String, dynamic> tool(String app, Map<String, dynamic> ask) => {
+        'reply': true,
+        'ps': {'state': 'blocked', 'app': app, 'kind': 'permission', 'seq': 3, 'ask': ask},
+      };
+
   testWidgets('a card of rapp: says what it wants to run, 允许这一次 and 拒绝 send rapp\'s keys, 打开 stays', (tester) async {
-    await setUp(tester, {
-      'reply': true,
-      'card': {'by': 'zsh-11'},
-      'ps': {
-        'state': 'blocked', 'app': 'rapp', 'kind': 'permission', 'msg': 'zsh-11 要在 a 里运行', 'seq': 9,
-        'ask': {'kind': 'command', 'text': 'ls', 'whole': true},
-      },
-    });
+    await setUp(tester, rapp(9));
     expect(inRow(find.text('zsh-11 想在 a 运行 ls · 要你允许')), findsOneWidget);
     expect(inRow(find.text('允许这一次')), findsOneWidget);
     expect(inRow(find.text('拒绝')), findsOneWidget);
@@ -101,46 +128,120 @@ void main() {
     expect(replies().single, containsPair('keys', ['Rapp-Allow-Once']));
     expect(replies().single, containsPair('seq', 9));
     expect((replies().single['id'], replies().single['term']), ('m1', target));
+    // Sent: the word, and no buttons until the next question.
+    expect(inRow(find.text('已允许')), findsOneWidget);
+    expect(inRow(find.text('拒绝')), findsNothing);
+    await emit(tester, termsEv(rapp(10)));
     await tap(tester, '拒绝');
     expect(replies().last, containsPair('keys', ['Rapp-Deny']));
-    expect(replies().last, containsPair('seq', 9));
+    expect(replies().last, containsPair('seq', 10));
   });
 
-  testWidgets('Claude Code\'s own box: the keys are the phone\'s', (tester) async {
-    await setUp(tester, {
-      'reply': true,
-      'ps': {'state': 'blocked', 'app': 'claude-code', 'kind': 'permission', 'msg': 'approve Bash: cargo test', 'seq': 7},
-    });
+  testWidgets('a double tap sends once', (tester) async {
+    await setUp(tester, rapp(9));
+    await tester.tap(inRow(find.text('允许这一次')));
+    await tester.tap(inRow(find.text('允许这一次')));
+    await tester.runAsync(flush);
+    await tester.pump();
+    expect(replies(), hasLength(1));
+  });
+
+  testWidgets('a new question after the row was drawn: the tap does not answer it', (tester) async {
+    await setUp(tester, rapp(9));
+    // The list moves on, the row is not drawn again yet.
+    t.emit(termsEv(rapp(10)));
+    await tester.runAsync(flush);
+    await tester.tap(inRow(find.text('允许这一次')));
+    await tester.runAsync(flush);
+    await tester.pump();
+    expect(replies(), isEmpty);
+    expect(inRow(find.text('它已经不在等这一问了')), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    expect(inRow(find.text('允许这一次')), findsOneWidget);
+  });
+
+  testWidgets('a risky yes needs a second press, and the row says why', (tester) async {
+    await setUp(tester, rapp(9, never: '删东西'));
+    expect(inRow(find.text('永远要问：删东西')), findsOneWidget);
+    await tap(tester, '允许这一次');
+    expect(replies(), isEmpty);
+    await tap(tester, '再点一次确认');
+    expect(replies().single, containsPair('keys', ['Rapp-Allow-Once']));
+  });
+
+  testWidgets('Claude Code\'s own box: the phone\'s keys, the command on the row; 撤不回 needs a second press', (tester) async {
+    await setUp(tester, cc('approve Bash: git push origin main'));
     final phone = replyOfRow(const ReplyTarget('m1', target), listed(), deviceReply: true);
     expect(phone.allow, isNotNull);
+    expect(inRow(find.text('git push origin main')), findsOneWidget);
+    expect(inRow(find.text('撤不回：推上去以后收不回来')), findsOneWidget);
     expect(inRow(find.text('打开')), findsOneWidget);
     await tap(tester, '允许这一次');
+    expect(replies(), isEmpty);
+    await tap(tester, '再点一次确认');
     expect(replies().single, containsPair('keys', phone.allow));
     expect(replies().single, containsPair('seq', 7));
-    await tap(tester, '拒绝');
-    expect(replies().last, containsPair('keys', phone.deny));
   });
 
-  testWidgets('a Codex command that was not read whole: only 拒绝 and 打开', (tester) async {
-    await setUp(tester, {
-      'reply': true,
-      'ps': {
-        'state': 'blocked', 'app': 'codex', 'kind': 'permission', 'seq': 3,
-        'ask': {'kind': 'command', 'text': 'cargo test\n--all'},
-      },
-    });
+  testWidgets('Claude Code\'s 拒绝 sends the phone\'s keys', (tester) async {
+    await setUp(tester, cc('approve Bash: cargo test'));
+    final phone = replyOfRow(const ReplyTarget('m1', target), listed(), deviceReply: true);
+    await tap(tester, '拒绝');
+    expect(replies().single, containsPair('keys', phone.deny));
+  });
+
+  testWidgets('「信任这个目录吗」: 允许 (it lasts), not 允许这一次; the row says what it means', (tester) async {
+    await setUp(tester, cc('trust this folder', seq: 1));
+    expect(inRow(find.text('允许这一次')), findsNothing);
+    expect(inRow(find.text('信任这个目录吗？信任后 Claude Code 能读、改、运行这里的文件')), findsOneWidget);
+    expect(inRow(find.text('拒绝的话 Claude Code 会退出')), findsOneWidget);
+    await tap(tester, '允许');
+    expect(replies().single, containsPair('keys', ['Down', 'Enter']));
+  });
+
+  testWidgets('a Codex command that was not read whole: only 拒绝 and 打开, the command and why on the row', (tester) async {
+    await setUp(tester, tool('codex', {'kind': 'command', 'text': 'cargo test\n--all'}));
     expect(inRow(find.text('允许这一次')), findsNothing);
     expect(inRow(find.text('拒绝')), findsOneWidget);
     expect(inRow(find.text('打开')), findsOneWidget);
+    expect(inRow(find.text('cargo test\n--all')), findsOneWidget);
+    expect(inRow(find.text('命令可能没显示全，进去看过再答')), findsOneWidget);
     await tap(tester, '拒绝');
     expect(replies().single, containsPair('keys', ['Esc']));
   });
 
+  testWidgets('OpenCode: allow once and reject, with the phone\'s keys', (tester) async {
+    await setUp(tester, tool('opencode', {'kind': 'command', 'text': 'ls', 'whole': true, 'buttons': ['Allow once', 'Always allow', 'Reject']}));
+    expect(inRow(find.text('总是允许')), findsNothing);
+    await tap(tester, '允许这一次');
+    expect(replies().single, containsPair('keys', ['Opencode-Allow-Once']));
+  });
+
+  testWidgets('OpenCode: a command not read whole gets only 拒绝', (tester) async {
+    await setUp(tester, tool('opencode', {'kind': 'command', 'text': 'cargo test\n--all'}));
+    expect(inRow(find.text('允许这一次')), findsNothing);
+    await tap(tester, '拒绝');
+    expect(replies().single, containsPair('keys', ['Opencode-Reject']));
+  });
+
+  testWidgets('with the hub down the answers are there but do nothing', (tester) async {
+    await setUp(tester, rapp(9));
+    s.hub!.alive = false;
+    s.toggleCorner(Corner.needs);
+    s.toggleCorner(Corner.needs);
+    await tester.pump();
+    expect(button(tester, '允许这一次').onPressed, isNull);
+    expect(button(tester, '拒绝').onPressed, isNull);
+  });
+
+  testWidgets('this machine\'s own terminals answer with no probe of the device', (tester) async {
+    await setUp(tester, rapp(9), reply: false, local: true);
+    await tap(tester, '允许这一次');
+    expect(replies().single, containsPair('keys', ['Rapp-Allow-Once']));
+  });
+
   testWidgets('a device that cannot answer without a view: only 打开, as before', (tester) async {
-    await setUp(tester, {
-      'reply': true,
-      'ps': {'state': 'blocked', 'app': 'claude-code', 'kind': 'permission', 'msg': 'approve Bash: cargo test', 'seq': 7},
-    }, reply: false);
+    await setUp(tester, cc('approve Bash: cargo test'), reply: false);
     expect(inRow(find.text('允许这一次')), findsNothing);
     expect(inRow(find.text('拒绝')), findsNothing);
     expect(inRow(find.text('打开')), findsOneWidget);
