@@ -70,6 +70,7 @@ import '../term/term_wire.dart' show TermPane, noSuchTextTerminal;
 import '../view/beside.dart';
 import 'app_opens.dart';
 import 'card_memory.dart';
+import 'components_page.dart' show ComponentsSource, componentsSourceOf, switchComponent;
 import 'app_profile_store.dart';
 import 'device_apps.dart';
 import 'device_os.dart';
@@ -1652,6 +1653,99 @@ class MainState extends ChangeNotifier {
   TermRow? hostRowOf(String deviceId) {
     final rows = _isLocalDevice(deviceId) ? localTermRows(monitor?.localTerms) : _termListOf(deviceId)?.terms ?? const <TermRow>[];
     return rows.where((r) => r.hostAgent && !r.dead).firstOrNull;
+  }
+
+  /// Device [deviceId]'s components, for switching its Host: this machine's through its own service.
+  ComponentsSource? hostComponentsOf(String deviceId) =>
+      componentsSourceOf(this, _isLocalDevice(deviceId) ? null : deviceId);
+
+  /// How long 唤醒 waits for the Host's terminal (host-card spec §3).
+  static const hostWakeWait = Duration(seconds: 30);
+
+  /// Why a Host did not come up, when its component says nothing.
+  static const hostWakeNoTerm = '组件开了，但终端没出来';
+
+  final _waking = <String>{};
+
+  /// Stops each wake still waiting (on dispose).
+  final _wakeStops = <VoidCallback>{};
+
+  /// 唤醒 (host-card spec §3): switches device [deviceId]'s Host component on, nothing else changed, then waits up to
+  /// [hostWakeWait] for its terminal and jumps to its card; else says why not. A second tap meanwhile does nothing.
+  Future<void> wakeHost(String deviceId) async {
+    if (!_waking.add(deviceId)) return;
+    try {
+      final name = hostPresenceOf(deviceId)?.name ?? 'Host';
+      final src = hostComponentsOf(deviceId);
+      if (src == null) {
+        say('$name没起来：连不上这台设备');
+        return;
+      }
+      try {
+        if ((await switchComponent(src, 'host', on: true)).stale) {
+          say('$name没起来：组件刚被改过，请再试一次');
+          return;
+        }
+      } catch (e) {
+        if (!_disposed) say('$name没起来：${e is HubException ? e.message : e}');
+        return;
+      }
+      if (_disposed) return;
+      say('$name正在起来');
+      if (await _hostUp(deviceId)) {
+        revealCard('host-slot-$deviceId', device: deviceId);
+        return;
+      }
+      if (_disposed) return;
+      final why = hostPresenceOf(deviceId)?.reason;
+      say('$name没起来：${why == null || why.isEmpty ? hostWakeNoTerm : why}');
+    } finally {
+      _waking.remove(deviceId);
+    }
+  }
+
+  /// True once device [deviceId]'s Host is on (its terminal is there), false after [hostWakeWait] or on dispose.
+  Future<bool> _hostUp(String deviceId) {
+    bool up() => hostPresenceOf(deviceId)?.kind == HostKind.on;
+    if (up()) return Future.value(true);
+    final done = Completer<bool>();
+    final changes = Listenable.merge([this, ?monitor, ?hub]);
+    late final Timer timer;
+    late final VoidCallback check, stop;
+    void finish(bool v) {
+      if (done.isCompleted) return;
+      timer.cancel();
+      changes.removeListener(check);
+      _wakeStops.remove(stop);
+      done.complete(v);
+    }
+
+    check = () {
+      if (up()) finish(true);
+    };
+    stop = () => finish(false);
+    timer = Timer(hostWakeWait, () => finish(up()));
+    changes.addListener(check);
+    _wakeStops.add(stop);
+    return done.future;
+  }
+
+  /// The card asked to be shown: the [CardReveal] with this key scrolls to it, flashes and clears it.
+  final revealing = ValueNotifier<String?>(null);
+
+  /// 跳到一张卡 (host-card spec §5): the card [cardKey] on device [device]'s column. A folded column opens, the counts
+  /// row's filter goes, [column]'s 「还有 N 个」 opens when the card is under it; then the card scrolls into view.
+  void revealCard(String cardKey, {required String device, String? column}) {
+    if (_isLocalDevice(device)) {
+      if (localColumnPick == false) openLocalColumn(true);
+    } else if (deviceFolded(device)) {
+      foldDevice(device, false);
+    }
+    clearWallFilter();
+    if (column != null) openColumnMore(column, true);
+    // Asked again for the same card: it is told again.
+    revealing.value = null;
+    revealing.value = cardKey;
   }
 
   /// 它叫你 not told yet, by device (Host settings spec §7): told again when that device is back. Kept in the prefs, so
@@ -9032,6 +9126,10 @@ class MainState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final stop in [..._wakeStops]) {
+      stop();
+    }
+    revealing.dispose();
     _hostSuggestTimer?.cancel();
     hostProfiles.dispose();
     for (final t in _screenWaits.values) {

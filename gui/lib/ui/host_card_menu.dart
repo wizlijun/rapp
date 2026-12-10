@@ -86,7 +86,7 @@ Future<void> retireHost(
   if (_retiring.contains(deviceId)) return;
   final presence = state.hostPresenceOf(deviceId);
   if (presence == null) return;
-  final src = source ?? componentsSourceOf(state, deviceId);
+  final src = source ?? state.hostComponentsOf(deviceId);
   if (src == null) {
     state.say('没能下岗：连不上这台设备');
     return;
@@ -98,16 +98,10 @@ Future<void> retireHost(
       builder: (_) => _RetireDialog(name: presence.name),
     );
     if (ok != true) return;
-    final rev = src.items?.where((c) => c.id == 'host').firstOrNull?.rev;
     try {
-      var got = await src.set('host', on: false, rev: rev);
-      if (got.stale) {
-        // Someone saved first: once more on the newest.
-        got = await src.set('host', on: false, rev: got.item.rev);
-        if (got.stale) {
-          state.say('没能下岗：组件刚被改过，请再试一次');
-          return;
-        }
+      if ((await switchComponent(src, 'host', on: false)).stale) {
+        state.say('没能下岗：组件刚被改过，请再试一次');
+        return;
       }
     } catch (e) {
       state.say('没能下岗：${_why(e)}');

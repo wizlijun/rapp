@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/host_presence.dart';
@@ -144,6 +145,27 @@ void main() {
     expect(find.byKey(const Key('local-term-term:pty:l10')), findsOneWidget, reason: 'unfolded');
     expect(find.byKey(const Key('local-term-term:pty:l7')), findsNothing);
     expect(find.text('l7'), findsNothing);
+    // Asked for, the slot takes it (it scrolls there and clears the ask).
+    s.revealCard('host-slot-L1', device: 'L1');
+    await tester.pump();
+    await tester.pump();
+    expect(s.revealing.value, isNull);
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('local_host_tap_fronts', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      await boot(tester);
+      localTerms();
+      s.notifyListeners();
+      await tester.pump();
+      await tester.tap(slot('L1'));
+      await tester.pump();
+      expect(m.fronted, ['term:pty:l7']);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   testWidgets('host_first_in_scope', (tester) async {

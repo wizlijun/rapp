@@ -116,6 +116,14 @@ ComponentsSource? componentsSourceOf(MainState state, String? id) {
       : HubComponents(hub, id, nameOf: () => state.deviceName(id), isOffline: () => state.deviceOffline(id), also: state);
 }
 
+/// Switches [component] on or off at the `rev` [src] has; when someone saved first, once more at the newest. What
+/// comes back is still stale when that happened twice. A refusal or failure is thrown.
+Future<ComponentSet> switchComponent(ComponentsSource src, String component, {required bool on}) async {
+  final rev = src.items?.where((c) => c.id == component).firstOrNull?.rev;
+  final got = await src.set(component, on: on, rev: rev);
+  return got.stale ? src.set(component, on: on, rev: got.item.rev) : got;
+}
+
 /// A component's own settings page, opened full screen from its 「设置 ›」.
 typedef ComponentSettingsBuilder = Widget Function(BuildContext context, ComponentsSource source, ComponentItem item);
 
