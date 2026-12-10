@@ -467,8 +467,12 @@ impl Worker {
         lock(&self.host).as_deref() == Some(pty_id(s).as_str())
     }
 
-    /// Notes this device's id, from a request of this machine's own service.
+    /// Notes this device's id, from a request of this machine's own service; an empty one (a request that is no
+    /// answer) keeps what was heard.
     fn heard_here(&self, here: &str) {
+        if here.is_empty() {
+            return;
+        }
         let mut h = lock(&self.here);
         if h.as_deref() != Some(here) {
             *h = Some(here.into());
@@ -2439,6 +2443,17 @@ mod tests {
             lock(&found).iter().map(|s| s.to_string()).collect()
         }));
         (Worker::new("t".into(), opts, tokio::sync::mpsc::unbounded_channel().0), looked)
+    }
+
+    #[tokio::test]
+    async fn an_empty_here_keeps_the_device_heard() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = worker_in(dir.path(), None);
+        w.heard_here("");
+        assert_eq!(*lock(&w.here), None);
+        w.heard_here("d1");
+        w.heard_here("");
+        assert_eq!(lock(&w.here).as_deref(), Some("d1"));
     }
 
     #[tokio::test]

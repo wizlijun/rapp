@@ -3679,6 +3679,11 @@ async fn permission_questions_take_only_allow_once_or_deny() {
     assert_eq!(one(&w, answer(&kid4, seq4, "deny")).await["error"], "only person");
     let decided: Vec<String> = audit_lines(root.path()).iter().map(|l| l["decision"].as_str().unwrap().to_string()).collect();
     assert_eq!(decided, ["refused", "allowed_once", "refused", "denied", "refused"], "{decided:?}");
+    // The Host's answer: what was open that let it, as on an `open` line.
+    let once = audit_lines(root.path()).into_iter().find(|l| l["decision"] == "allowed_once").unwrap();
+    assert_eq!((&once["who"], &once["by"], &once["host"]), (&json!("term"), &json!(["read-only"]), &json!(true)), "{once}");
+    let denied = audit_lines(root.path()).into_iter().find(|l| l["decision"] == "denied").unwrap();
+    assert!(denied.get("by").is_none(), "{denied}");
     w.stop().await;
 }
 

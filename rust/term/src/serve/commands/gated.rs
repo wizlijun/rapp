@@ -409,10 +409,11 @@ impl Worker {
                 ..Default::default()
             }
         };
+        let trust = self.gate.trust();
         let keys = if t.deny {
             deny_keys(&ps)
         } else if t.allow_once {
-            let ok = host && self.gate.decide(&verdict, host) == Decision::Open;
+            let ok = host && crate::gate::decide(&verdict, &trust, host) == Decision::Open;
             match allow_keys(&ps, &verdict).filter(|_| ok) {
                 Some(k) => k,
                 None => {
@@ -430,7 +431,12 @@ impl Worker {
             Ok(seq) => json!({ "ok": true, "term": id, "seq": seq }),
             Err(e) => return Some(refused(&e, st)),
         };
-        self.gate.audit(&line(if t.deny { audit::decision::DENIED } else { audit::decision::ALLOWED_ONCE }));
+        let mut done = line(if t.deny { audit::decision::DENIED } else { audit::decision::ALLOWED_ONCE });
+        if !t.deny {
+            // The Host may answer only what is open: what let it, as on an `open` line (p2 spec §5.3).
+            done.by = opened_by(&verdict, &trust);
+        }
+        self.gate.audit(&done);
         Some(v)
     }
 
