@@ -164,7 +164,7 @@
 - [ ] **Step 4:** Test + `flutter analyze` → pass.
 - [ ] **Step 5:** Commit `feat(gui): Host 设置的草稿和写入`.
 
-### Task 6: Theme-coloured default avatar + flat 5-step slider widget
+### Task 6: Maze default avatar + flat 5-step slider widget
 
 **Files:**
 - Create: `gui/lib/ui/step_slider.dart`, `gui/test/ui/step_slider_test.dart`
@@ -172,16 +172,126 @@
 
 **Interfaces:**
 - Produces: `StepSlider({required String label, required String en, required int index /*0..4*/, required String word, bool custom = false, ValueChanged<int>? onChanged})` — row 48 tall, label column 140 (label at theme size, `en` mono 12), track, 18 gap, word column 110 right-aligned in `t.on` (word + 「（自定）」 when `custom`). Drag snaps on release to the nearest of 5 stops; tap anywhere on the row's track area jumps. Semantics: slider with value = word, increase/decrease actions.
-- Produces: `HostAvatar` without bytes paints from the theme: circle filled with `t.on` at α .22 over `t.bg` (radial), border `t.on` α .7, initial in `t.on` w300. No name-hash colour remains.
+- Produces: `HostAvatar({required String name, String? id, Uint8List? bytes, required double size})`. Without bytes (or when the image fails to decode) it paints the **maze** (spec §3.7): `CustomPaint` with the `_Maze` painter below, seeded by `id ?? name` (callers that know the Host's device id pass it: the profile page passes the device it was opened for, the settings page / 上岗 pass the target device id). Transparent background, lines and dot in `t.on`, soft halo except under Ink (`t.on == white`). No name-hash colour, no initial letter. `initialOf` / `avatarHue` are deleted if nothing else uses them.
+- Reference painter (from the spike the user approved; port it as is, only renaming to fit the file):
+
+```dart
+/// FNV-1a 32 of the UTF-8 bytes.
+int _fnv(String s) {
+  var h = 0x811c9dc5;
+  for (final b in utf8.encode(s)) {
+    h = ((h ^ b) * 0x01000193) & 0xffffffff;
+  }
+  return h;
+}
+
+/// xorshift32 seeded by the id's hash: the same id always draws the same picture.
+class _Rng {
+  _Rng(String id) : _s = _fnv(id) == 0 ? 1 : _fnv(id);
+  int _s;
+  int next() {
+    _s ^= (_s << 13) & 0xffffffff;
+    _s ^= _s >> 17;
+    _s ^= (_s << 5) & 0xffffffff;
+    _s &= 0xffffffff;
+    return _s;
+  }
+
+  int i(int n) => next() % n;
+  double d() => next() / 0x100000000;
+  bool b() => next() & 1 == 1;
+}
+
+
+abstract class _Base extends CustomPainter {
+  _Base(this.t, this.name, this.id);
+  final RappTokens t;
+  final String name, id;
+
+  /// Ink is for e-ink screens: crisp, no halo.
+  bool get glows => t.on != const Color(0xFFFFFFFF);
+  Color a(double alpha) => t.on.withValues(alpha: alpha);
+
+  Paint line(double w, Color c) => Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = w
+    ..color = c
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+  Paint fill(Color c) => Paint()..color = c;
+
+  /// Draws [draw] twice: a soft halo (not on Ink), then the crisp line.
+  void lit(Canvas c, double size, Paint p, void Function(Paint) draw) {
+    if (glows) {
+      draw(Paint()
+        ..style = p.style
+        ..strokeWidth = p.strokeWidth
+        ..strokeCap = p.strokeCap
+        ..strokeJoin = p.strokeJoin
+        ..color = p.color.withValues(alpha: p.color.a * .55)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, (size / 40).clamp(.8, 3.0)));
+    }
+    draw(p);
+  }
+
+  @override
+  bool shouldRepaint(covariant _Base o) => o.t != t || o.name != name || o.id != id;
+}
+
+class _Maze extends _Base {
+  _Maze(super.t, super.name, super.id);
+  @override
+  void paint(Canvas c, Size s) {
+    final z = s.width, r = z / 2, o = s.center(Offset.zero);
+    final rng = _Rng(id);
+    final small = z < 30;
+    final rings = z >= 100 ? 5 : z >= 40 ? 4 : 2;
+    final w = small ? 1.3 : (z / 64).clamp(1.0, 2.0);
+    final outer = r - w / 2 - (small ? .3 : z * .02);
+    final inner = small ? r * .42 : r * .28;
+    final step = rings == 1 ? 0.0 : (outer - inner) / (rings - 1);
+    final radii = [for (var i = 0; i < rings; i++) outer - i * step];
+    final opens = <List<double>>[];
+    for (var i = 0; i < rings; i++) {
+      final n = i == 0 || small ? 1 : 1 + rng.i(2);
+      final first = rng.d() * 2 * math.pi;
+      opens.add([for (var k = 0; k < n; k++) first + k * (math.pi * (.7 + rng.d() * .6))]);
+    }
+    for (var i = 0; i < rings; i++) {
+      final rr = radii[i];
+      final gap = (small ? 3.4 : step * 1.3) / rr; // the opening, about one corridor wide
+      final cuts = [...opens[i]]..sort();
+      final rect = Rect.fromCircle(center: o, radius: rr);
+      final col = i == 0 ? a(small ? .8 : .6) : a(.9);
+      for (var k = 0; k < cuts.length; k++) {
+        final from = cuts[k] + gap / 2;
+        final to = (k + 1 < cuts.length ? cuts[k + 1] : cuts[0] + 2 * math.pi) - gap / 2;
+        if (to > from) lit(c, z, line(w, col), (p) => c.drawArc(rect, from, to - from, false, p));
+      }
+      // walls to the next ring in, at their own angles
+      if (!small && i + 1 < rings) {
+        for (var k = 0, n = 2 + rng.i(2); k < n; k++) {
+          final ang = rng.d() * 2 * math.pi;
+          final d = Offset(math.cos(ang), math.sin(ang));
+          lit(c, z, line(w, a(.9)), (p) => c.drawLine(o + d * radii[i + 1], o + d * rr, p));
+        }
+      }
+    }
+    lit(c, z, fill(t.on), (p) => c.drawCircle(o, small ? 1.8 : (z * .045).clamp(2.0, 6.0), p));
+  }
+}
+```
 
 - [ ] **Step 1: Failing tests:**
   - `tap_jumps_to_nearest_stop`: 600-wide row, tap at 80 % of the track → `onChanged(3)`.
   - `drag_snaps_on_release`: drag from index 0 to 55 % → one `onChanged(2)` after release (none mid-drag, or the last one equals 2 — pick: report on release only).
   - `custom_word_marked`: `custom: true, word: '20 分钟一轮'` shows 「20 分钟一轮（自定）」.
   - `row_is_48_tall`.
-  - `default_avatar_follows_theme`: under Hologram and Terminal themes the initial's colour == `tokens.on`; same name under two themes → different colours.
+  - `default_avatar_is_a_themed_maze`: without bytes, `HostAvatar` builds a `CustomPaint` whose painter is the maze painter; its tokens are the current theme's (Hologram vs Terminal → `painter.t.on` differs); no `Text` descendant.
+  - `maze_seed_is_id`: same `id`, different `name` → painters compare equal for `shouldRepaint` purposes except name (i.e. the seed used is the id: expose the seed as a getter and assert `seed == id`); `id: null` → seed == name.
+  - `maze_rings_by_size`: a pure helper `mazeRings(size)` returns 5 for 128, 4 for 56, 2 for 22.
 - [ ] **Step 2–4:** Run → fail; implement (painter numbers from Global Constraints); run + analyze → pass.
-- [ ] **Step 5:** Commit `feat(gui): 平的 5 档滑块；默认头像跟主题`.
+- [ ] **Step 5:** Commit `feat(gui): 平的 5 档滑块；默认头像换成迷宫`.
 
 ### Task 7: The settings page + its entries
 
