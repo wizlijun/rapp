@@ -231,6 +231,8 @@
 
 先在 Mac 上 `sudo rapp screen install`，人在机器前。
 
+**已知问题（2026-12-10，用户在另一台 Mac 上遇到）**：用过 rApp 的「登录窗口」/测试程序后，那台 Mac 的快速切换用户点了没反应，loginwindow 日志 `switchToUser called with mSwitchInProgress already, exiting`；注销一次恢复。怀疑 `CGSCreateLoginSession` 绕过了 loginwindow 的 FUS 状态。待用户贴 `log show --last 2d … loginwindow | grep FUSServer…` 确认后，改成请 loginwindow 自己切（SACSwitchToLoginWindow），并在切换后核对屏幕确实到了登录窗口。修好前别在那台 Mac 上用「登录窗口」。
+
 **合并时还没做的**：计划 Task 1（正式签名的 rapp-host 在登录窗口和 rapptest 里能不能抓到画面）用户 2026-12-09 决定先合并、第二天再测：`sudo .worktrees/login-window/scripts/probe-login-entry/start.sh rapptest --host`。抓不到就改走规格 §3 的 C（系统「屏幕共享」）。规格 `docs/superpowers/specs/2026-12-08-rapp-login-window-design.md` §7。
 
 - [ ] 0 没装组件时，屏幕在登录窗口 →「桌面」那一行写「屏幕上是登录窗口，要装系统组件才能看到」并给出命令
