@@ -402,7 +402,7 @@ pub fn first_task(text: &str) -> Option<String> {
 }
 
 /// 最近一次巡检：… in `path`, to `when`; nothing when it has none.
-fn set_patrol_time(path: &Path, when: &str) -> Result<(), String> {
+pub(crate) fn set_patrol_time(path: &Path, when: &str) -> Result<(), String> {
     let Ok(text) = std::fs::read_to_string(path) else { return Ok(()) };
     const MARK: &str = "最近一次巡检：";
     let Some(i) = text.find(MARK) else { return Ok(()) };

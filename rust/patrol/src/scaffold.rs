@@ -65,4 +65,34 @@ mod tests {
         let dispatch = include_str!("../../../integrations/host/rapp-host-dispatch.md");
         assert!(dispatch.contains("怎样算做完") && dispatch.contains("看证据"));
     }
+
+    /// The seeds are in the format the patrol reads: no open ask in ASK.md, and STATUS.md has the lines it fills in
+    /// and reports.
+    #[test]
+    fn templates_parse_as_the_patrol_reads_them() {
+        let t = tempfile::tempdir().unwrap();
+        scaffold(t.path()).unwrap();
+        let read = |n: &str| std::fs::read_to_string(t.path().join(n)).unwrap();
+        assert!(crate::decide::parse(&read("ASK.md")).is_empty());
+        // The example item, written as the template says, is one open ask.
+        let asked = format!("{}- [ ] 2026-12-11 要不要重启（建议：重启）\n", read("ASK.md"));
+        let items = crate::decide::parse(&asked);
+        assert_eq!((items.len(), items[0].done), (1, false));
+
+        let status = t.path().join("STATUS.md");
+        assert!(crate::round::first_task(&read("STATUS.md")).is_some());
+        crate::round::set_patrol_time(&status, "2026-12-11 09:15 JST").unwrap();
+        let after = read("STATUS.md");
+        assert!(after.contains("\n- 最近一次巡检：2026-12-11 09:15 JST\n- 手上的事：\n  1. "), "{after}");
+
+        // 东家的习惯: the examples are in a comment, not rules of the list.
+        let core = read("CORE.md");
+        let mut inside = false;
+        for line in core.lines() {
+            inside = (inside || line.starts_with("<!--")) && !line.starts_with("-->");
+            if ["- Always", "- Never", "- Prefer"].iter().any(|p| line.starts_with(p)) {
+                assert!(inside, "{line}");
+            }
+        }
+    }
 }
