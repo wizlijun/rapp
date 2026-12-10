@@ -289,6 +289,7 @@ document.querySelectorAll('[data-language]').forEach(el => el.addEventListener('
   render();
 }));
 
+$('#theme').value = document.documentElement.dataset.theme;
 $('#theme').addEventListener('change', event => { document.documentElement.dataset.theme = event.target.value; });
 
 $('#copy').addEventListener('click', async () => {
