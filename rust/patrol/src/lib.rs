@@ -5,6 +5,7 @@
 pub mod attend;
 pub mod config;
 pub mod decide;
+pub mod edit;
 pub mod install;
 pub mod names;
 pub mod ledger;
