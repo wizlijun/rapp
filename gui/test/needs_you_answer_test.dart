@@ -210,7 +210,7 @@ void main() {
     final phone = replyOfRow(const ReplyTarget('m1', target), listed(), deviceReply: true);
     expect(phone.allow, isNotNull);
     expect(inRow(find.text('git push origin main')), findsOneWidget);
-    expect(inRow(find.text('撤不回：推上去以后收不回来')), findsOneWidget);
+    expect(inRow(find.text('撤不回：推上去收不回来')), findsOneWidget);
     expect(inRow(find.text('打开')), findsOneWidget);
     await tap(tester, '允许这一次');
     expect(replies(), isEmpty);
