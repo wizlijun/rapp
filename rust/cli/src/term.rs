@@ -277,7 +277,8 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
         "gone" => "这个终端已经结束",
         "busy" if verb == "park" => "程序还在干活或在等确认，没有收起；等它停下（rapp term wait）再收，或者加 --force",
         "busy" => "有终端没有回应，等一会再试",
-        "live" => "这个终端还开着，不用接回",
+        "live" if verb == "resume" => "这个终端还开着，不用接回",
+        "live" => "这个终端还开着",
         "old window" => "这个终端是旧版本开的，重开后再用",
         "asking" => {
             "终端停在确认框，没有送。先用 rapp term read 看它问什么；权限确认框用 --allow-once 或 --deny 加 --answer 状态号（rapp term ls 的第 4 列）答复，只有开它的终端能答复"
@@ -1317,6 +1318,7 @@ mod tests {
         let busy = line("park", json!({"error": "busy", "term": "term:pty:a"}));
         assert_eq!(busy, "程序还在干活或在等确认，没有收起；等它停下（rapp term wait）再收，或者加 --force");
         assert_eq!(line("resume", json!({"error": "live", "term": "term:pty:a"})), "这个终端还开着，不用接回");
+        assert_eq!(line("park", json!({"error": "live", "term": "term:pty:a"})), "这个终端还开着");
         assert_eq!(line("resume", json!({"error": "not found"})), "没有这个终端的记录；结束了的用 rapp term hist 看");
         for verb in ["park", "resume", "end", "send"] {
             for code in ["not own", "no caller"] {

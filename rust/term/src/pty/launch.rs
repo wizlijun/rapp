@@ -109,7 +109,7 @@ pub fn quote(s: &str) -> String {
 /// The content of a `.command` file that runs `bin run` in `dir` for `ticket`, with `shell` as a login shell.
 /// With `cwd`, the shell starts in that directory; with `restore`, `run` restores the saved terminal of that key;
 /// with `name`, the terminal is called that; with `by`, it remembers who opened it; with `enter`, the command a restored
-/// terminal pre-types is run at once.
+/// terminal pre-types is run at once (only with `restore`: `run` takes `--enter` with nothing else).
 #[cfg(unix)]
 #[allow(clippy::too_many_arguments)]
 pub fn command_file(
@@ -124,7 +124,7 @@ pub fn command_file(
     enter: bool,
 ) -> String {
     let restore = restore.map(|k| format!(" --restore {}", quote(k))).unwrap_or_default();
-    let restore = if enter { format!("{restore} --enter") } else { restore };
+    let restore = if enter && !restore.is_empty() { format!("{restore} --enter") } else { restore };
     let name = name.map(|n| format!(" --name {}", quote(n))).unwrap_or_default();
     let by = by.map(|b| serde_json::to_string(b).expect("always serializes"));
     let by = by.map(|b| format!("export {}={}\n", by::ENV, quote(&b))).unwrap_or_default();
@@ -1134,6 +1134,9 @@ mod tests {
         assert_eq!(f, "#!/bin/sh\nexec '/b' run --dir '/d' --ticket 't' --restore '0123456789abcdef' -- '/bin/zsh' -l\n");
         let f = command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", None, Some("0123456789abcdef"), None, None, true);
         assert_eq!(f, "#!/bin/sh\nexec '/b' run --dir '/d' --ticket 't' --restore '0123456789abcdef' --enter -- '/bin/zsh' -l\n");
+        // `run` takes `--enter` only with `--restore`.
+        let f = command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", None, None, None, None, true);
+        assert_eq!(f, "#!/bin/sh\nexec '/b' run --dir '/d' --ticket 't' -- '/bin/zsh' -l\n");
     }
 
     #[test]

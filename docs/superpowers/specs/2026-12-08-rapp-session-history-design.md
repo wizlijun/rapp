@@ -433,7 +433,7 @@ P1–P5 的结果（2026-12-10，探查文件）：
 | D18 | 怎么算「送给 shell 的命令」：前台要真是 shell；命令还在跑时提前送的，可疑的不记字 | §5.4 |
 | D19 | 从 `working`、`blocked` 变成 `idle` 也算停下；光标前面是冒号也算在输密码 | §5.3、§5.4 |
 | D20 | 设置文件读不出来时，新开的终端先不记 | §5.7 |
-| D21 | 【探查后定的】claude 启用办法 2：`open -- claude …` 调用方没带对话参数、没写 `--no-pin` 时，rapp 生成 UUID 加 `--session-id`，接回 `--resume <UUID>`（R1） | §7.2 |
+| D21 | 【探查后定的】claude 启用办法 2：`open -- claude …` 调用方没带对话参数、没写 `--no-pin` 时，rapp 生成 UUID 加 `--session-id`，接回 `--resume <UUID>`（R1）。这个编号随整条命令进执行权限的审计和放行卡片：审计记的是完整命令，有意如此 | §7.2 |
 | D22 | 【探查后定的】换对话的命令让编号作废：时间线输入里出现 claude 的 `/clear`、`/resume`，opencode 的 `/new`、`/clear`、`/sessions`、`/resume`、`/continue`，退到办法 3 或 4。只实测了 claude 的 `/clear`，其余按帮助里的名字定（R2） | §7.2 |
 | D23 | 【探查后定的】claude 启用办法 3：收起时送 `/rename rapp-<编号>`，接回 `--resume rapp-<编号>`。找不到时停在选择框等人，接受：`resume` 默认只填不跑；不读 claude 自己的对话文件（R3） | §7.2 |
 | D24 | 【探查后定的】用户在这次对话里自己 `/rename <名字>` 过（最后一次 `/clear` 之后）：不送我们的标签，用他的名字当标签；名字不能安全打出来就退到 `latest`（R4） | §7.2 |

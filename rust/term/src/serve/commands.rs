@@ -883,10 +883,11 @@ impl Worker {
             Ok(st) if st.key.as_deref() == Some(key.as_str()) => json!({ "ok": true, "term": pty_id(&st), "convo": st.filled() }),
             // The key came alive between the lookup and the window (a restore, say), which then started as a new terminal: not
             // the one asked for, so it is ended again.
-            Ok(st) => {
-                self.end_new(&st).await;
-                refused_id(code::LIVE, &id)
-            }
+            Ok(st) => match self.end_new(&st).await {
+                true => refused_id(code::LIVE, &id),
+                // Not ended: the caller is told of the window that was left.
+                false => refused(code::LEFT_OPEN, &st),
+            },
             Err(e) => refused_id(&e, &id),
         }
     }
