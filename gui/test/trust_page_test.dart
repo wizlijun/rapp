@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -41,6 +42,13 @@ class _Fake implements TrustSource {
   }
 }
 
+/// A device that never answers.
+class _Silent extends _Fake {
+  _Silent() : super(const TrustView());
+  @override
+  Future<TrustView> load() => Completer<TrustView>().future;
+}
+
 List<AuditLine> _allowed(String kind, int n, {String? text}) => [
       for (var i = 0; i < n; i++) AuditLine(100 + i, 'send', 'person', 'allowed_once', kinds: [kind], text: text, host: true),
     ];
@@ -73,7 +81,10 @@ void main() {
       AuditLine(2, 'send', 'term', 'open', kinds: ['touch'], by: ['touch']),
       AuditLine(1, 'send', 'term', 'open', kinds: ['ls'], by: ['ls']),
     ], open: [], hostName: null));
-    final g = _Fake(TrustView(seen: const [AuditLine(9, 'trust', 'person', 'regretted', kinds: ['ls'], of: 1)], recent: f.view.recent));
+    final g = _Fake(TrustView(
+        seen: const [AuditLine(9, 'trust', 'person', 'regretted', kinds: ['ls'], of: 1)],
+        recent: f.view.recent,
+        open: const [TrustOpen('read-only'), TrustOpen('touch')]));
     await tester.pumpWidget(wrap(TrustPage(source: g)));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.byKey(const Key('trust-line-4')), 100);
@@ -102,7 +113,35 @@ void main() {
     await tester.tap(find.byKey(const Key('trust-regret-confirm')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('trust-note')), findsOneWidget);
+    expect(find.text('最近 7 天没有记录'), findsOneWidget, reason: 'the page as read again, not as it was');
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the regret confirm names what will be closed, of what is open', (tester) async {
+    final f = _Fake(const TrustView(seen: [], open: [TrustOpen('read-only'), TrustOpen('touch')], recent: [
+      AuditLine(5, 'answer', 'term', 'allowed_once', kinds: ['ls'], by: ['read-only'], host: true),
+      AuditLine(4, 'send', 'term', 'open', kinds: ['ls', 'touch'], by: ['read-only', 'touch']),
+      AuditLine(3, 'send', 'term', 'open', kinds: ['mkdir'], by: ['mkdir']),
+      AuditLine(2, 'send', 'term', 'open', kinds: ['touch', 'pwd']),
+      AuditLine(1, 'answer', 'term', 'allowed_once', kinds: ['pwd'], host: true),
+    ]));
+    await tester.pumpWidget(wrap(TrustPage(source: f)));
+    await tester.pumpAndSettle();
+    Future<void> says(int i, String text) async {
+      await tester.scrollUntilVisible(find.byKey(Key('trust-regret-$i')), 100);
+      await tester.tap(find.byKey(Key('trust-regret-$i')));
+      await tester.pumpAndSettle();
+      expect(find.text(text), findsOneWidget, reason: 'line $i');
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+    }
+
+    await says(0, '会关掉 只看不改的命令，里面的命令都回到要你点');
+    await says(1, '会关掉 只看不改的命令，里面的命令都回到要你点；还收回 touch');
+    await says(2, '这一次放过去的不会收回，只是把这类命令的次数清零。');
+    await says(3, '收回 touch，次数清零？');
+    await says(4, '这一次放过去的不会收回，只是把这类命令的次数清零。');
+    expect(f.asked, isEmpty);
   });
 
   testWidgets('old_device_shows_no_marks', (tester) async {
@@ -173,6 +212,15 @@ void main() {
     // A question that said nothing of itself (Codex 0.172.0): its literal kind is every such question.
     const none = AuditLine(2, 'answer', 'term', 'refused', kinds: ['lit:e3b0c44298fc1c14'], text: '');
     expect(mayOpen('lit:e3b0c44298fc1c14', [none], text: ''), isFalse);
+  });
+
+  testWidgets('a device that does not answer counts 0 after 5 s', (tester) async {
+    final a = _Fake(TrustView(seen: _allowed('touch', 5)));
+    await tester.pumpWidget(wrap(TrustSettingsRow(sources: [a, _Silent()], onTap: () {})));
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.byKey(const Key('trust-settings-count')), findsNothing);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('1'), findsOneWidget);
   });
 
   testWidgets('a line that says nothing of what was asked has no 放开', (tester) async {

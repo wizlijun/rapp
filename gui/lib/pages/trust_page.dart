@@ -1,6 +1,8 @@
 // 全局设置 → 放行 (exec-permission spec §4.3, §4.9): what a device's Host may do without asking. Above, the kinds that are
 // open (each can be closed) and the 4 classes (each can be opened); below, the latest records, each with
 // 「放开这一类」. What is always asked has no button anywhere. On the phone 设置 → 放行 lists the devices first.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart' show HubHost;
@@ -35,13 +37,15 @@ List<(String, TrustSource)> trustSources(MainState state) {
   ];
 }
 
-/// How many kinds the devices propose to hand to the Host, summed; a device that cannot be asked, or is too old, counts 0.
-Future<int> trustProposalCount(Iterable<TrustSource> sources) async {
+/// How many kinds the devices propose to hand to the Host, summed; a device that cannot be asked, is too old, or has
+/// not answered when [giveUp] completes, counts 0.
+Future<int> trustProposalCount(Iterable<TrustSource> sources, {Future<void>? giveUp}) async {
+  final late = giveUp?.then((_) => const TrustView(failed: 'no answer'));
   final counts = await Future.wait([
     for (final s in sources)
       () async {
         try {
-          final v = await s.load();
+          final v = await (late == null ? s.load() : Future.any([s.load(), late]));
           final seen = v.seen;
           if (v.unsupported || v.failed != null || seen == null) return 0;
           return trustProposals(seen, v.open, n: proposeAfter, hostName: v.hostName).length;
@@ -64,13 +68,25 @@ class TrustSettingsRow extends StatefulWidget {
   State<TrustSettingsRow> createState() => _TrustSettingsRowState();
 }
 
+/// How long a device is waited for.
+const _trustCountWait = Duration(seconds: 5);
+
 class _TrustSettingsRowState extends State<TrustSettingsRow> {
   int _n = 0;
+  final _giveUp = Completer<void>();
+  late final Timer _wait;
 
   @override
   void initState() {
     super.initState();
-    trustProposalCount(widget.sources).then((n) => mounted ? setState(() => _n = n) : null);
+    _wait = Timer(_trustCountWait, _giveUp.complete);
+    trustProposalCount(widget.sources, giveUp: _giveUp.future).then((n) => mounted ? setState(() => _n = n) : null);
+  }
+
+  @override
+  void dispose() {
+    _wait.cancel();
+    super.dispose();
   }
 
   @override
@@ -169,16 +185,17 @@ class _TrustPageState extends State<TrustPage> {
     }
   }
 
-  /// 「这次不该放」 asks first; what it closes is said in words (spec §5.3).
-  Future<void> _regret(AuditLine l) async {
+  /// 「这次不该放」 asks first; what it closes, of what is open now, is said in words (spec §5.3).
+  Future<void> _regret(AuditLine l, TrustView v) async {
+    final closes = regretCloses(l).where(v.has).toList();
+    final others = [for (final k in closes) if (k != 'read-only') _label(k, text: l.text)].join('、');
     final String text;
-    if (l.decision != 'open') {
+    if (closes.isEmpty) {
       text = '这一次放过去的不会收回，只是把这类命令的次数清零。';
-    } else if (l.by.contains('read-only')) {
-      text = '会关掉 只看不改的命令，里面的命令都回到要你点';
+    } else if (closes.contains('read-only')) {
+      text = '会关掉 只看不改的命令，里面的命令都回到要你点${others.isEmpty ? '' : '；还收回 $others'}';
     } else {
-      final closes = l.by.isNotEmpty ? l.by : l.kinds;
-      text = '收回 ${closes.map((k) => _label(k, text: l.text)).join('、')}，次数清零？';
+      text = '收回 $others，次数清零？';
     }
     final ok = await showDialog<bool>(
       context: context,
@@ -320,7 +337,7 @@ class _TrustPageState extends State<TrustPage> {
           else
             Align(
               alignment: Alignment.centerLeft,
-              child: TextButton(key: Key('trust-regret-$i'), onPressed: _busy ? null : () => _regret(l), child: const Text('这次不该放')),
+              child: TextButton(key: Key('trust-regret-$i'), onPressed: _busy ? null : () => _regret(l, v), child: const Text('这次不该放')),
             ),
         for (final k in openable)
           Align(

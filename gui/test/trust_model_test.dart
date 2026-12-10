@@ -1,8 +1,33 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/hub_client.dart';
 import 'package:rapp/trust_model.dart';
+
+/// No hub process: every request is answered by [_Hub.setTrust].
+class _NoWire implements HubTransport {
+  final _in = StreamController<String>();
+  @override
+  Stream<String> get lines => _in.stream;
+  @override
+  void send(String line) {}
+  @override
+  Future<void> close() => _in.close();
+}
+
+/// A hub whose `set_trust` gives [reply]; what was sent, as `close kind` or `<mark> kind`.
+class _Hub extends HubClient {
+  _Hub(this.reply) : super(_NoWire());
+  final TrustView Function(String kind, String? mark) reply;
+  final sent = <String>[];
+  @override
+  Future<TrustView> setTrust(String id, String kind, {required bool open, String? text, String? mark, int? of}) async {
+    sent.add('${mark ?? 'close'} $kind');
+    return reply(kind, mark);
+  }
+}
 
 const n = 3;
 var _ts = 0;
@@ -107,6 +132,39 @@ void main() {
     expect(hostComponentName([{'id': 'host', 'config': {'name': 'hq'}}]), 'hq');
   });
 
+  test('what a regret closes', () {
+    expect(regretCloses(const AuditLine(1, 'send', 'person', 'allowed_once', kinds: ['touch'])), isEmpty);
+    expect(regretCloses(const AuditLine(1, 'answer', 'term', 'allowed_once', kinds: ['ls'], by: ['read-only'])), ['read-only']);
+    expect(regretCloses(const AuditLine(1, 'answer', 'term', 'allowed_once', kinds: ['touch'])), ['touch'], reason: 'no by: its kinds');
+    expect(regretCloses(const AuditLine(1, 'send', 'term', 'open', kinds: ['ls'], by: ['read-only'])), ['read-only']);
+    expect(regretCloses(const AuditLine(1, 'send', 'term', 'denied', kinds: ['ls'])), isEmpty);
+  });
+
+  group('another device', () {
+    const line = AuditLine(10, 'send', 'term', 'open', kinds: ['ls', 'touch'], by: ['read-only', 'touch']);
+    test('a close the device did not take ends the regret, and is what it gives', () async {
+      final hub = _Hub((k, m) => k == 'read-only' ? const TrustView(failed: 'no') : const TrustView());
+      final v = await HubTrustSource(hub, 'd', deviceName: 'd').regret(line);
+      expect(v.failed, 'no');
+      expect(hub.sent, ['close read-only']);
+    });
+
+    test('a mark the device did not take ends it too', () async {
+      final hub = _Hub((k, m) => m == 'regret' ? const TrustView(unsupported: true) : const TrustView());
+      final v = await HubTrustSource(hub, 'd', deviceName: 'd').regret(line);
+      expect(v.unsupported, isTrue);
+      expect(hub.sent, ['close read-only', 'close touch', 'regret ls']);
+    });
+
+    test("the Host's answer closes what let it, as an open line", () async {
+      final hub = _Hub((k, m) => const TrustView(seen: []));
+      final v = await HubTrustSource(hub, 'd', deviceName: 'd')
+          .regret(const AuditLine(10, 'answer', 'term', 'allowed_once', kinds: ['ls'], by: ['read-only'], host: true));
+      expect(v.canMark, isTrue);
+      expect(hub.sent, ['close read-only', 'regret ls']);
+    });
+  });
+
   group('this machine', () {
     late Directory dir;
     late LocalTrustSource s;
@@ -174,6 +232,15 @@ void main() {
       await s.set('ls', open: true);
       await s.regret(const AuditLine(10, 'send', 'term', 'open', kinds: ['ls'], by: ['read-only']));
       expect(opened(), ['ls']);
+      final marks = audit().where((l) => l['decision'] == 'closed' || l['decision'] == 'regretted').map((l) => '${l['decision']} ${(l['kind'] as List).single}');
+      expect(marks, ['closed read-only', 'regretted ls']);
+    });
+
+    test("regret of the Host's answer closes what let it", () async {
+      await s.set('read-only', open: true);
+      await s.set('touch', open: true);
+      await s.regret(const AuditLine(10, 'answer', 'term', 'allowed_once', kinds: ['ls'], by: ['read-only'], host: true));
+      expect(opened(), ['touch']);
       final marks = audit().where((l) => l['decision'] == 'closed' || l['decision'] == 'regretted').map((l) => '${l['decision']} ${(l['kind'] as List).single}');
       expect(marks, ['closed read-only', 'regretted ls']);
     });

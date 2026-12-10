@@ -204,14 +204,19 @@ abstract class TrustSource {
   /// 「不用」: [kind] is not opened, and counts from 0 again.
   Future<TrustView> decline(String kind, {String? text});
 
-  /// 「这次不该放」 on [line] (spec §5.3): an `open` line's opened items that let it through are closed (an old one
-  /// without `by`: those of its kinds that are open; an `allowed_once` line closes nothing), then each of its kinds
-  /// is marked `regretted` and counts from 0 again.
+  /// 「这次不该放」 on [line] (spec §5.3): the opened items that let an `open` line, or the Host's `allowed_once`
+  /// answer, through are closed (an old one without `by`: those of its kinds that are open; a person's
+  /// `allowed_once` closes nothing), then each of its kinds is marked `regretted` and counts from 0 again.
   Future<TrustView> regret(AuditLine line);
 }
 
-/// What a regret of [line] closes: closing what is not open changes nothing, here or in the service.
-List<String> _regretCloses(AuditLine line) => line.decision != 'open' ? const [] : (line.by.isNotEmpty ? line.by : line.kinds);
+/// Whether [line] was let through by what is open: an `open` line, or the Host's answer to a question (`term`,
+/// `allowed_once`), which it may give only when the kind is open.
+bool _letThrough(AuditLine line) => line.decision == 'open' || (line.who == 'term' && line.decision == 'allowed_once');
+
+/// What a regret of [line] means to close (spec §5.3): what let it through, its `by`; a line without one, its kinds.
+/// Closing what is not open changes nothing, here or in the service.
+List<String> regretCloses(AuditLine line) => !_letThrough(line) ? const [] : (line.by.isNotEmpty ? line.by : line.kinds);
 
 String? _litText(String kind, AuditLine line) => kind.startsWith('lit:') ? line.text : null;
 
@@ -292,7 +297,7 @@ class LocalTrustSource implements TrustSource {
 
   @override
   Future<TrustView> regret(AuditLine line) async {
-    for (final k in _regretCloses(line)) {
+    for (final k in regretCloses(line)) {
       _set(k, open: false, text: _litText(k, line));
     }
     for (final k in line.kinds) {
@@ -359,14 +364,17 @@ class HubTrustSource implements TrustSource {
   @override
   Future<TrustView> decline(String kind, {String? text}) => hub.setTrust(id, kind, open: false, text: text, mark: 'decline');
 
+  /// A step the device did not take (`{"ok":false}`, too old) ends the regret there, and is what it gives.
   @override
   Future<TrustView> regret(AuditLine line) async {
     TrustView? v;
-    for (final k in _regretCloses(line)) {
+    for (final k in regretCloses(line)) {
       v = await hub.setTrust(id, k, open: false, text: _litText(k, line));
+      if (v.failed != null || v.unsupported) return v;
     }
     for (final k in line.kinds) {
       v = await hub.setTrust(id, k, open: false, text: _litText(k, line), mark: 'regret', of: line.ts);
+      if (v.failed != null || v.unsupported) return v;
     }
     return v ?? await load();
   }

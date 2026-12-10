@@ -97,7 +97,7 @@
 | --- | --- | --- | --- |
 | 交给 Host | 提议那一栏 | 放开这一类，和一期「放开这一类」同一个写法 | `opened`（一期就有） |
 | 不用 | 提议那一栏 | 不放开；这一类从 0 数，攒够 N 次再提 | `via: trust`、`decision: declined`、`kind` |
-| 这次不该放 | 记录里 `decision` 是 `open` 或 `allowed_once` 的行 | `open` 的行：收回让它直接做的那一项（具体种类，或大类如 `read-only`，见下）；`allowed_once` 的行：不收回什么。这行的每一类都从 0 数 | 每一类一行：`via: trust`、`decision: regretted`、`kind`，带被标的那一行的 `ts`（新字段 `of`）；收回了的另写一行 `closed` |
+| 这次不该放 | 记录里 `decision` 是 `open` 或 `allowed_once` 的行 | `open` 的行，和 Host 替人答确认框的行（`who: term`、`allowed_once`，只有那一类开着 Host 才答得了）：收回让它过去的那一项（具体种类，或大类如 `read-only`，见下）；人点的 `allowed_once`（`who: person`）：不收回什么。这行的每一类都从 0 数 | 每一类一行：`via: trust`、`decision: regretted`、`kind`，带被标的那一行的 `ts`（新字段 `of`）；收回了的另写一行 `closed` |
 
 **大类放开的行**（用户定）：`ls` 这类是因为 `read-only` 开着才直接做的，审计行的 `kind` 是 `["ls"]`。标「这次不该放」就收回整个 `read-only`，确认框写「会关掉 只看不改的命令，里面的命令都回到要你点」。为了知道是哪一项放的行，rapp-term 写 `open` 行时多记一个可选字段 `by`：让它通过的放开项（`trust.json` 里那一项的 `kind`，如 `"read-only"` 或 `"touch"`）。一行有几类、各由不同的项放开时，`by` 是列表，全部收回。没有 `by` 的旧行：收回 `kind` 里已放开的那几类。
 
@@ -144,4 +144,8 @@
 - OpenCode 的「允许一次」在手机上现在发 `Opencode-Allow-Once`，所以会计数；旧版手机的回答仍算已回答。
 - rApp 卡片只有 Host 发的才算和 Host 有关。
 - 本机的 Host 名字在组件 watch 送到之前是 null，所以在那之前一期的旧行不计数。
-- 手机设置里的提议数，只在打开设置时取一次。
+- 手机设置里的提议数，只在打开设置时取一次；每台设备最多等 5 秒，等不到的算 0。
+- Host 替人答确认框的行（`who: term`、`allowed_once`）也带 `by`（答的时候用的那份放开）和 `host`；「这次不该放」照 `open` 的行收回它的 `by`（没有 `by` 的旧行收回它开着的种类）。
+- 「这次不该放」的确认框只说现在还开着、会被收回的项；一项都不会收回时只说次数清零。
+- 手机的「这次不该放」要发好几次 `set_trust`，哪一步没成（`ok: false` 或设备太旧）就停在那里，后面的不再发。
+- 后台服务替 Host 补发给空输入框的 `say` 带空的 `here`，rapp-term 不拿它覆盖已知的本机设备号。
