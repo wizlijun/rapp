@@ -141,6 +141,31 @@ class InstalledApp {
   final int last;
 }
 
+/// What is on a device's screen (the `screen` event, follow-the-screen spec §4): [who] is `user`, `loginwindow` or
+/// `unclear`; [name] the account's short name when it is a user; [own] the owner is on it; [installed] whether the
+/// system component that can show another session is there.
+class ScreenInfo {
+  const ScreenInfo(this.who, {this.name, this.own = false, this.installed = true, this.owner});
+  final String who;
+  final String? name;
+
+  /// The owner's short name, whoever is on the screen; null from a device older than it.
+  final String? owner;
+  final bool own;
+  final bool installed;
+
+  /// What the session shown follows: another account or the login window is told apart from the owner.
+  String get key => '$who/${name ?? ''}/$own';
+
+  /// 「登录窗口」 or the account's name; null while unclear.
+  String? get label => who == 'loginwindow' ? '登录窗口' : (who == 'user' ? (name ?? '另一个账户') : null);
+
+  static ScreenInfo? parse(Object? v) {
+    if (v is! Map || v['who'] is! String) return null;
+    return ScreenInfo(v['who'] as String, name: _word(v['name']), own: v['own'] == true, installed: v['installed'] != false, owner: _word(v['owner']));
+  }
+}
+
 /// A `version` or `os` field: a non-empty string, else none.
 String? _word(Object? v) => v is String && v.isNotEmpty ? v : null;
 
@@ -157,6 +182,9 @@ class AppList {
     this.prelogin = false,
   });
   final Map<String, dynamic>? capabilities;
+
+  /// The device's desktop follows what is on its screen (spec 2026-12-08 login window).
+  bool get followsScreen => capabilities?['follows_screen'] == true;
 
   /// A's rApp version; null from a host older than version labels.
   final String? version;
@@ -990,9 +1018,23 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   @override
   Future<String?> stateHost() async => stateMapOf(portMaps)?.id;
 
-  Future<HubSession> open(String id, String app, {bool embed = false, bool reconnect = false}) async {
-    final m = await _request(
-        {'cmd': 'open', 'id': id, 'app': app, if (embed) 'embed': true, if (reconnect) 'reconnect': true}, 'opened');
+  /// What is on the screen of each device that follows it, as its `screen` events last said.
+  final screens = <String, ScreenInfo>{};
+
+  /// Hands the screen of [id] to the login window; its refusal (`not installed`) is thrown with its words. The new
+  /// screen comes as the next `screen` event, not with this answer.
+  Future<void> handOver(String id) => _request({'cmd': 'hand_over', 'id': id}, 'handed_over');
+
+  /// [follow]: whatever is on the screen of a device that follows it (opt-in); without it the owner's own desktop.
+  Future<HubSession> open(String id, String app, {bool embed = false, bool reconnect = false, bool follow = false}) async {
+    final m = await _request({
+      'cmd': 'open',
+      'id': id,
+      'app': app,
+      if (embed) 'embed': true,
+      if (reconnect) 'reconnect': true,
+      if (follow) 'follow': true,
+    }, 'opened');
     return _sessions[m['sid']] ?? _session(m);
   }
 
@@ -1087,6 +1129,10 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   final _puts = <String, void Function(int sent, int size)>{};
   int _nextPut = 1;
 
+  /// Who is told how far each get and preview comes, and how far each preview is made, by the address.
+  final _gets = <String, void Function(int got, int size)>{};
+  final _previews = <String, void Function(int pct, int ahead)>{};
+
   void _send(Map<String, dynamic> cmd) {
     if (!alive) return;
     try {
@@ -1105,10 +1151,17 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     final m = decodeLine(line);
     if (m == null) return;
     final event = m['event'];
-    if (event == 'res_put_progress') {
-      // Several times a second, and only for the one who puts it: no listener is told.
-      if (m case {'tag': final String tag, 'sent': final int sent, 'size': final int size}) _puts[tag]?.call(sent, size);
-      return;
+    // Several times a second, and only for the one who puts or gets it: no listener is told.
+    switch (m) {
+      case {'event': 'res_put_progress'}:
+        if (m case {'tag': final String tag, 'sent': final int sent, 'size': final int size}) _puts[tag]?.call(sent, size);
+        return;
+      case {'event': 'res_get_progress'}:
+        if (m case {'addr': final String addr, 'got': final int got, 'size': final int size}) _gets[addr]?.call(got, size);
+        return;
+      case {'event': 'res_preview_progress'}:
+        if (m case {'addr': final String addr, 'pct': final int pct, 'ahead': final int ahead}) _previews[addr]?.call(pct, ahead);
+        return;
     }
     switch (event) {
       case 'hosts':
@@ -1127,6 +1180,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         // A removed host's link is gone with it.
         final ids = {for (final h in hosts) h.id};
         hostPaths.removeWhere((id, _) => !ids.contains(id));
+        screens.removeWhere((id, _) => !ids.contains(id));
         _paths.removeWhere((p) => !ids.contains(p.id));
       case 'ports':
         portMaps = [
@@ -1150,6 +1204,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
           final id = '${m['id']}';
           _presence.removeWhere((p) => p.id == id);
           final online = m['online'] == true;
+          if (!online) screens.remove(id); // a stale line must not stay over an offline device
           _presence.add((id: id, online: online, error: online || m['error'] == null ? null : '${m['error']}'));
         }
       case 'path':
@@ -1179,6 +1234,10 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         aiUsage.clear();
         aiUsageGone.clear();
         aiUsageOld.clear();
+        screens.clear();
+      case 'screen' when m['id'] != null:
+        final s = ScreenInfo.parse(m['screen']);
+        if (s != null) screens['${m['id']}'] = s;
       case 'terms':
         if (m['id'] != null) termLists['${m['id']}'] = termListFromJson(m, '${m['id']}');
       case 'load' when m['req'] is! int && m['id'] != null:
@@ -1285,7 +1344,13 @@ class HubFiles implements FilesApi {
   }
 
   @override
-  FileGet get(String device, String addr, {int? askOver, bool refs = false}) => _HubGet(hub, device, addr, askOver, refs);
+  FileGet get(String device, String addr, {int? askOver, bool refs = false, void Function(int got, int size)? onProgress}) =>
+      _HubGet(hub, device, addr, askOver, refs, onProgress);
+
+  @override
+  FilePreviewGet preview(String device, String addr,
+          {void Function(int pct, int ahead)? onMaking, void Function(int got, int size)? onProgress}) =>
+      _HubPreview(hub, device, addr, onMaking, onProgress);
 
   @override
   Future<({String app, String name})> openThere(String device, String addr) async {
@@ -1337,9 +1402,20 @@ class _HubPut implements FilePut {
   }
 }
 
+/// Tells [told] of what comes for [addr] in [map] while [work] runs; another of the same address that comes after takes it
+/// over.
+Future<T> _telling<T, F extends Function>(Map<String, F> map, String addr, F? told, Future<T> Function() work) async {
+  if (told != null) map[addr] = told;
+  try {
+    return await work();
+  } finally {
+    if (told != null && identical(map[addr], told)) map.remove(addr);
+  }
+}
+
 class _HubGet implements FileGet {
-  _HubGet(this._hub, String device, this._addr, int? askOver, bool refs) {
-    done = _run(device, askOver, refs);
+  _HubGet(this._hub, String device, this._addr, int? askOver, bool refs, void Function(int, int)? onProgress) {
+    done = _telling(_hub._gets, _addr, onProgress, () => _run(device, askOver, refs));
   }
 
   final HubClient _hub;
@@ -1353,6 +1429,30 @@ class _HubGet implements FileGet {
       final m = await _hub._request({'cmd': 'res_get', 'id': device, 'addr': _addr, 'ask_over': ?askOver, if (refs) 'refs': true}, 'res_get');
       if (m['big'] == true) throw FileTooBig(m['size'] as int);
       return GotFile.fromJson(m);
+    } on HubException catch (e) {
+      throw FileError(e.message);
+    }
+  }
+
+  @override
+  void stop() => _hub._send({'cmd': 'res_stop', 'addr': _addr});
+}
+
+class _HubPreview implements FilePreviewGet {
+  _HubPreview(this._hub, String device, this._addr, void Function(int, int)? onMaking, void Function(int, int)? onProgress) {
+    done = _telling(_hub._previews, _addr, onMaking, () => _telling(_hub._gets, _addr, onProgress, () => _run(device)));
+  }
+
+  final HubClient _hub;
+  final String _addr;
+
+  @override
+  late final Future<GotPreview?> done;
+
+  Future<GotPreview?> _run(String device) async {
+    try {
+      final m = await _hub._request({'cmd': 'res_preview', 'id': device, 'addr': _addr}, 'res_preview');
+      return m['original'] == true ? null : GotPreview.fromJson(m);
     } on HubException catch (e) {
       throw FileError(e.message);
     }

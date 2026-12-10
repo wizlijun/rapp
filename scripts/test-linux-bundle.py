@@ -264,8 +264,12 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                 listed = cli('term', 'restore', '--list')
                 assert 'linux-snap' in listed and 'claude' in listed and str(root) in listed, listed
                 assert cli('term', 'restore', '--forget') == '已清掉 1 个\n'
-                assert not snap_file.exists()
+                assert snap_file.exists() and json.loads(snap_file.read_text()).get('cleared') is True
                 assert cli('term', 'restore', '--list') == '没有可以恢复的终端\n'
+                hist_out = cli('term', 'hist')
+                assert snap_key in hist_out and 'linux-snap' in hist_out, hist_out
+                assert cli('term', 'restore', '--forget', snap_key) == '已删掉 1 份\n'
+                assert not snap_file.exists()
                 center0 = cli('center')
                 state0 = cli('state')
                 assert center0 == state0 and '中心服务：没开' in center0, (center0, state0)

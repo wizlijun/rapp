@@ -18,7 +18,6 @@ import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/resources_tab.dart';
 import 'package:rapp/ui/tokens.dart';
-import 'package:rapp/view/viewer_page.dart';
 
 import '../fakes.dart';
 
@@ -244,14 +243,13 @@ void main() {
       await tester.tap(find.byKey(Key('from-open-${f.path}')));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
-      expect(find.byType(ViewerPage), findsOneWidget);
-      expect(find.text(words), findsOneWidget);
-      await tester.tap(find.byKey(const Key('viewer-back')));
-      await tester.pumpAndSettle();
+      // Markdown and text are the reader's (built-in browser spec §10, segment 1), which says from when it is.
+      final open = native.lastWhere((c) => c.method == 'openReader');
+      expect(((open.arguments as Map)['path'], (open.arguments as Map)['note']), (f.path, words));
     }
     await press(tester, pdf, 'open');
     await press(tester, a, 'share');
-    expect([for (final c in native) c.method], ['openFile', 'share']);
+    expect([for (final c in native) c.method], ['openReader', 'openReader', 'openFile', 'share']);
   });
 
   testWidgets('deleting asks first', (tester) async {
@@ -333,6 +331,27 @@ void main() {
     s.copiesChanged();
     await tester.pumpAndSettle();
     expect(find.text('取到本机的文件 · 2 KB'), findsOneWidget);
+  });
+
+  testWidgets('settings: the previews count in what they take up', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('from_row_test');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    File('${tmp.path}/files/from/1/d/a.png')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync([1, 2, 3]);
+    File('${tmp.path}/files/previews/1/d/a.png.jpg')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync([1, 2, 3, 4, 5]);
+    await boot(tester);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(MaterialApp(
+        theme: themeDataFor(RappTheme.matrix),
+        home: Scaffold(body: FromSizeRow(state: s, style: const TextStyle(), store: FromStore(tmp.path))),
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await tester.pump();
+    });
+    expect(find.text('取到本机的文件 · 8 B'), findsOneWidget);
   });
 
   testWidgets('settings: 清空 says when something stayed', (tester) async {

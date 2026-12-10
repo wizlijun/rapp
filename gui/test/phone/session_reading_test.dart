@@ -647,7 +647,7 @@ void main() {
       await tap(tester, 'docs/a.md');
       expect(files.asked, [('m1', docs.addr)]);
       expect(note, findsNothing);
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(seconds: 1));
       expect(note, findsOneWidget);
       expect(find.textContaining('正在取 a.md'), findsOneWidget);
       final bar = tester.getRect(find.byKey(const Key('phone-voice')));
@@ -665,7 +665,7 @@ void main() {
     testWidgets('a tap on the note cancels', (tester) async {
       await start(tester);
       await tap(tester, 'docs/a.md');
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(seconds: 1));
       await tester.tap(note);
       await tester.runAsync(flush);
       await tester.pump();
@@ -722,7 +722,7 @@ void main() {
     testWidgets('a tap above the pill, in its tap target, stops too', (tester) async {
       await start(tester);
       await tap(tester, 'docs/a.md');
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(seconds: 1));
       await tester.tapAt(tester.getTopLeft(find.byKey(const Key('term-file-note-tap')).hitTestable()) + const Offset(20, 3));
       await tester.runAsync(flush);
       await tester.pump();
@@ -1362,10 +1362,10 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
     });
 
-    testWidgets('the hold is the same with ＋ beside the bar: its ring, and ＋ does nothing meanwhile', (tester) async {
-      (Offset, bool) ring() {
-        final r = tester.widget<PhoneReplyBar>(find.byType(PhoneReplyBar)).hold!.ring!;
-        return (r.thumb, r.right);
+    testWidgets('the hold is the same with ＋ beside the bar: its panel, and ＋ does nothing meanwhile', (tester) async {
+      (Rect, bool) ring() {
+        final r = tester.widget<PhoneReplyBar>(find.byType(PhoneReplyBar)).hold!.panel!;
+        return (r.send, r.right);
       }
 
       Future<TestGesture> press() async {

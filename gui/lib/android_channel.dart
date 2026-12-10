@@ -28,6 +28,7 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
   static const _held = Duration(minutes: 2);
   StreamController<String>? _events;
   StreamController<InstallResult>? _installResults;
+  StreamController<ReaderEvent>? _readers;
 
   @override
   Future<MobilePaths> paths() async {
@@ -99,6 +100,25 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
   @override
   Future<void> openHtml(String path, {String? note}) =>
       _channel.invokeMethod<void>('openHtml', {'path': path, 'note': ?note});
+
+  /// In the app's own window too.
+  @override
+  Future<void> openReader(String id, String path, {String? note, required String doc}) {
+    _listen();
+    return _channel.invokeMethod<void>('openReader', {'id': id, 'path': path, 'note': ?note, 'doc': doc});
+  }
+
+  @override
+  Future<void> readerBeside(String id, String state) => _channel.invokeMethod<void>('readerBeside', {'id': id, 'state': state});
+
+  @override
+  Future<void> readerTell(String id, String text) => _channel.invokeMethod<void>('readerTell', {'id': id, 'text': text});
+
+  @override
+  Stream<ReaderEvent> get readerEvents {
+    _listen();
+    return _readers!.stream;
+  }
 
   /// The system Downloads list.
   Future<void> showDownloads() => withSystemUi(() => _channel.invokeMethod<void>('showDownloads'), hold: _held);
@@ -184,8 +204,11 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
     if (_events != null) return;
     final events = _events = StreamController<String>.broadcast();
     final installs = _installResults = StreamController<InstallResult>.broadcast();
+    final readers = _readers = StreamController<ReaderEvent>.broadcast();
     _channel.setMethodCallHandler((call) async {
-      if (call.method == 'installResult') {
+      if (call.method.startsWith('reader')) {
+        if (ReaderEvent.of(call.method, call.arguments) case final e?) readers.add(e);
+      } else if (call.method == 'installResult') {
         final args = call.arguments;
         installs.add(InstallResult.fromMap(args is Map ? Map<Object?, Object?>.from(args) : const {}));
       } else if (call.method == 'systemUi') {

@@ -18,6 +18,12 @@ for uid in $(ps -axo uid=,comm= | awk '$1 != 0 && $2 ~ /\/loginwindow$/ {print $
     sudo launchctl bootout "gui/$uid/$LABEL" 2>/dev/null || true
 done
 sudo rm -f "$R/Library/LaunchDaemons/$DAEMON.plist" "$R/Library/LaunchAgents/$LABEL.plist"
+# The follow-the-screen parts (sudo rapp screen install): same shape, lighter.
+sudo launchctl bootout "system/com.rapp.screen-daemon" 2>/dev/null || true
+for uid in $(ps -axo uid=,comm= | awk '$1 != 0 && $2 ~ /\/loginwindow$/ {print $1}' | sort -u); do
+    sudo launchctl bootout "gui/$uid/com.rapp.screen-agent" 2>/dev/null || true
+done
+sudo rm -f "$R/Library/LaunchDaemons/com.rapp.screen-daemon.plist" "$R/Library/LaunchAgents/com.rapp.screen-agent.plist"
 # User mode.
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 rm -f "$HOME/Library/LaunchAgents/$LABEL.plist"

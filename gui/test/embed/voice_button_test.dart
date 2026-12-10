@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -28,6 +27,7 @@ import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/tokens.dart';
 
 import '../fakes.dart';
 import '../ui/helpers.dart';
@@ -216,15 +216,23 @@ void main() {
       disableAnimations: reduced);
 
   final hold = find.byKey(const Key('voice-hold'));
-  final ringFinder = find.byKey(const Key('voice-ring'));
+  final ringFinder = find.byKey(const Key('voice-panel'));
   final open = find.byKey(const Key('composer-open'));
 
   Offset origin(WidgetTester tester) => tester.getTopLeft(find.byKey(const Key('stage')));
   Rect inStage(WidgetTester tester, Finder f) => tester.getRect(f).shift(-origin(tester));
-  VoiceRing ringOf(WidgetTester tester, {bool right = true}) =>
-      VoiceRing(stage: stage, thumb: tester.getCenter(hold) - origin(tester), right: right);
-  Offset at(WidgetTester tester, VoiceRing r, VoicePick p) => r.probe(p) + origin(tester);
-  VoiceRingPainter painter(WidgetTester tester) => tester.widget<CustomPaint>(ringFinder).painter! as VoiceRingPainter;
+  VoicePanel ringOf(WidgetTester tester, {bool right = true}) =>
+      VoicePanel(stage: stage, anchor: inStage(tester, hold), right: right);
+  Offset at(WidgetTester tester, VoicePanel r, VoicePick p) => r.probe(p) + origin(tester);
+  // The panel's own opacity (its send bar's) and its scrim's alpha.
+  double shown(WidgetTester tester) => tester
+      .widget<Opacity>(find.ancestor(of: find.byKey(const Key('voice-send')), matching: find.byType(Opacity)).first)
+      .opacity;
+  double scrim(WidgetTester tester) =>
+      tester.widget<ColoredBox>(find.descendant(of: ringFinder, matching: find.byType(ColoredBox)).first).color.a;
+  // The pill lit for the pick: filled with the accent.
+  bool lit(WidgetTester tester, String key) =>
+      (tester.widget<DecoratedBox>(find.byKey(Key(key))).decoration as BoxDecoration).color == RappTokens.of(tester.element(ringFinder)).accent;
   double holdOpacity(WidgetTester tester) =>
       tester.widget<Opacity>(find.ancestor(of: hold, matching: find.byType(Opacity)).first).opacity;
   List<Object?> sends() => [for (final c in port.calls) if (c.$1 == 'composer_send') c.$2['pieces']];
@@ -288,15 +296,12 @@ void main() {
     expect(got, ['openSettings']);
   });
 
-  iosTest('hold grows the disc; release in the disc sends the final text', (tester) async {
+  iosTest('hold brings up the panel; release on the send bar sends the final text', (tester) async {
     rs.composer.draft = 'draft';
     await tester.pumpWidget(layer());
     expect(holdOpacity(tester), 1);
     final g = await press(tester);
-    expect(painter(tester).progress, 1);
-    // The bands have finished sweeping in by the end of the 240 ms press.
-    expect(painter(tester).sweep, 1);
-    expect(painter(tester).bands, 1);
+    expect(shown(tester), 1);
     expect(holdOpacity(tester), 0);
     expect(find.text('正在听…'), findsOneWidget);
     expect(find.text('松手 发送'), findsOneWidget);
@@ -317,13 +322,14 @@ void main() {
     expect(holdOpacity(tester), 1);
   });
 
-  iosTest('slide to 取消: band lights, release sends nothing; back into the disc sends', (tester) async {
+  iosTest('slide to 取消: its pill lights, release sends nothing; back onto the send bar sends', (tester) async {
     await tester.pumpWidget(layer());
     final r = ringOf(tester);
     var g = await press(tester);
     await g.moveTo(at(tester, r, VoicePick.cancel));
     await tester.pump();
-    expect(painter(tester).pick, VoicePick.cancel);
+    expect(lit(tester, 'voice-cancel'), isTrue);
+    expect(lit(tester, 'voice-edit'), isFalse);
     expect(find.text('松手 取消'), findsOneWidget);
     expect(haptics.where((h) => h == 'HapticFeedbackType.selectionClick').length, 1);
     await lift(tester, g);
@@ -545,27 +551,35 @@ void main() {
   });
 
   for (final right in [true, false]) {
-    iosTest('the hint line sits clear above both bands (right: $right)', (tester) async {
+    iosTest('the panel stands on 语音 and only grows up: send bar, then 取消 | 编辑, then the words (right: $right)', (tester) async {
       if (!right) es.setStageSide(StageSide.left);
       await tester.pumpWidget(layer());
-      final r = ringOf(tester, right: right);
+      final button = tester.getRect(hold);
       final g = await press(tester);
-      await g.moveTo(at(tester, r, VoicePick.edit));
+      voice.partial('你好');
       await tester.pump();
-      final hint = tester.getRect(find.text('松手 改一改再发'));
-      final o = origin(tester);
-      for (final p in [VoicePick.edit, VoicePick.cancel]) {
-        expect(hint.bottom, lessThanOrEqualTo(r.segment(p).getBounds().top + o.dy), reason: '$p');
-      }
+      final send = tester.getRect(find.byKey(const Key('voice-send')));
+      final cancel = tester.getRect(find.byKey(const Key('voice-cancel')));
+      final edit = tester.getRect(find.byKey(const Key('voice-edit')));
+      final words = tester.getRect(find.text('你好'));
+      // Where 语音 was, 420 wide from its edge on the thumb's side; nothing below it.
+      expect(send.top, button.top);
+      expect(send.bottom, button.bottom);
+      expect(send.width, VoicePanel.wide);
+      expect(right ? send.right : send.left, right ? button.right : button.left);
+      expect(cancel.bottom, send.top - VoicePanel.gap);
+      expect(edit.bottom, send.top - VoicePanel.gap);
+      expect(cancel.right, lessThan(edit.left));
+      expect(words.bottom, lessThan(cancel.top));
       await lift(tester, g);
     });
   }
 
-  iosTest('left side mirrors: 编辑 is still the vertical band', (tester) async {
+  iosTest('left side: 取消 is still up-left and 编辑 up-right', (tester) async {
     es.setStageSide(StageSide.left);
     await tester.pumpWidget(layer());
     final r = ringOf(tester, right: false);
-    expect(r.probe(VoicePick.edit).dx, greaterThan(r.thumb.dx));
+    expect(r.probe(VoicePick.edit).dx, greaterThan(r.probe(VoicePick.cancel).dx));
     final g = await press(tester);
     await g.moveTo(at(tester, r, VoicePick.edit));
     await tester.pump();
@@ -576,13 +590,11 @@ void main() {
     await lift(tester, g);
   });
 
-  iosTest('reduced motion: the disc is there on the first frame', (tester) async {
+  iosTest('reduced motion: the panel is there on the first frame', (tester) async {
     await tester.pumpWidget(layer(reduced: true));
     final g = await tester.startGesture(tester.getCenter(hold));
     await tester.pump();
-    expect(painter(tester).progress, 1);
-    expect(painter(tester).sweep, 1);
-    expect(painter(tester).bands, 1);
+    expect(shown(tester), 1);
     expect(holdOpacity(tester), 0);
     await g.up();
     await tester.pump();
@@ -731,7 +743,7 @@ void main() {
     );
     addTearDown(h.dispose);
     await tester.pumpWidget(wrap(SizedBox(width: stage.width, height: stage.height, child: VoiceOverlay(hold: h, voice: voice))));
-    unawaited(h.down(const Offset(900, 600), stage, true));
+    unawaited(h.down(Rect.fromCenter(center: const Offset(900, 600), width: 56, height: 56), stage, true));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 240));
     voice.partial(said);
@@ -744,11 +756,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump(const Duration(milliseconds: 300));
-    // The disc and the bands are out; the bubble neither fades nor rises.
+    // The panel and the scrim are out; the bubble neither fades nor rises.
     expect(words, findsOneWidget);
     expect(opacity(), 1);
     expect(tester.getRect(words), before);
-    expect(painter(tester).scrim, 0);
+    expect(scrim(tester), 0);
     voice.stopGate!.complete(said);
     await tester.pump();
     await tester.pump();
@@ -767,7 +779,7 @@ void main() {
     );
     addTearDown(h.dispose);
     await tester.pumpWidget(wrap(SizedBox(width: stage.width, height: stage.height, child: VoiceOverlay(hold: h, voice: voice))));
-    unawaited(h.down(const Offset(900, 600), stage, true));
+    unawaited(h.down(Rect.fromCenter(center: const Offset(900, 600), width: 56, height: 56), stage, true));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 240));
     voice.partial('打开拍森');
@@ -915,7 +927,7 @@ void main() {
     voice.startGate!.complete(VoiceStart.ok);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 240));
-    expect(painter(tester).progress, 1);
+    expect(shown(tester), 1);
     // While holding.
     final third = await tester.startGesture(tester.getCenter(hold), pointer: 8);
     await tester.pump();
@@ -925,7 +937,7 @@ void main() {
     await tester.pump();
     expect(voice.starts, 1);
     expect(voice.stops, 0);
-    expect(painter(tester).pick, VoicePick.send);
+    expect(find.text('松手 发送'), findsOneWidget);
     await lift(tester, g);
     expect(sends(), hasLength(1));
   });
@@ -1700,60 +1712,32 @@ void main() {
   });
 
   for (final right in [true, false]) {
-    iosTest('each band is drawn on the side pick maps it to (right: $right), in the painter the overlay builds', (tester) async {
+    iosTest('each pill is drawn where pick maps it (right: $right)', (tester) async {
       if (!right) es.setStageSide(StageSide.left);
       await tester.pumpWidget(layer());
       final g = await press(tester);
-      final p = painter(tester);
-      expect(p.sweep, 1);
-      final ring = p.ring;
-      expect(ring.right, right);
-      for (final which in [VoicePick.edit, VoicePick.cancel]) {
-        final metric = p.bandPath(which).computeMetrics().first;
-        // Along the outer arc, near the far end.
-        final far = metric.getTangentForOffset((ring.inner + ring.band) * 19 * math.pi / 180 * .9)!.position;
-        final v = far - ring.centre;
-        final pushed = ring.centre + v / v.distance * (ring.r + 5);
-        expect(ring.pick(pushed), which);
+      final panel = ringOf(tester, right: right);
+      final o = origin(tester);
+      for (final (key, which) in [('voice-cancel', VoicePick.cancel), ('voice-edit', VoicePick.edit), ('voice-send', VoicePick.send)]) {
+        expect(panel.pick(tester.getCenter(find.byKey(Key(key))) - o), which, reason: key);
       }
       await lift(tester, g);
     });
   }
 
-  iosTest('the disc grows from the square 语音 (its size and theme corner) into the round disc', (tester) async {
-    await tester.pumpWidget(layer());
-    final square = tester.getRect(hold);
-    final g = await press(tester);
-    final p = painter(tester);
-    VoiceRingPainter at(double progress) =>
-        VoiceRingPainter(ring: p.ring, pick: p.pick, progress: progress, tokens: p.tokens);
-    final start = at(0).disc;
-    expect(start.outerRect.size, square.size);
-    expect(start.outerRect.center, p.ring.thumb);
-    expect(start.tlRadiusX, p.tokens.r);
-    final end = at(1).disc;
-    expect(end.outerRect, Rect.fromCircle(center: p.ring.centre, radius: p.ring.r));
-    expect(end.tlRadiusX, p.ring.r);
-    await lift(tester, g);
-  });
-
-  iosTest('release mid-press: the bands go out from where they were, never jumping to the full sweep', (tester) async {
+  iosTest('release mid-press: the panel fades out from where it was', (tester) async {
     await tester.pumpWidget(layer());
     final g = await tester.startGesture(tester.getCenter(hold));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 180));
-    final before = painter(tester);
-    expect(before.sweep, closeTo(.5, .01));
-    expect(before.bands, closeTo(.5, .01));
+    await tester.pump(const Duration(milliseconds: 60));
+    final before = shown(tester);
+    expect(before, closeTo(.5, .01));
     await g.up();
     await tester.pump();
-    expect(painter(tester).sweep, closeTo(before.sweep, 1e-9));
-    expect(painter(tester).bands, lessThanOrEqualTo(before.bands));
-    await tester.pump(const Duration(milliseconds: 50));
-    expect(painter(tester).sweep, closeTo(before.sweep, 1e-9));
-    expect(painter(tester).bands, closeTo(before.bands / 2, .01));
-    await tester.pump(const Duration(milliseconds: 60));
-    expect(painter(tester).bands, 0);
+    // No jump back to full on the way out.
+    expect(shown(tester), closeTo(before, .01));
+    await tester.pump(const Duration(milliseconds: 25));
+    expect(shown(tester), closeTo(before / 2, .05));
     await tester.pump(const Duration(milliseconds: 200));
     expect(ringFinder, findsNothing);
   });

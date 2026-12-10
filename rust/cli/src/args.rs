@@ -63,7 +63,9 @@ rapp trust ls [--json]               列出放开给 Host 的种类（放开只�
 rapp trust close <种类> [--json]      收回一个种类，以后这一类又要问人
 rapp audit [--days N] [--json]       本机的审计记录：终端经 rapp 做的每一件事；不能在 rApp 的终端里运行
 rapp owner                           看这台 Mac 的机主（macOS）
-sudo rapp owner <名字>               把机主换成这个用户（macOS）";
+sudo rapp owner <名字>               把机主换成这个用户（macOS）
+sudo rapp screen install|uninstall   装上/去掉跟着屏幕要的系统组件（macOS）
+rapp screen status                   看这些组件的状态（macOS）";
 
 #[derive(Debug, PartialEq)]
 pub enum Cmd {
@@ -103,6 +105,8 @@ pub enum Cmd {
     Auth { what: crate::auth::What, json: bool },
     /// `rapp owner [name]` (macOS system mode): None shows the owner, Some changes it.
     Owner { name: Option<String> },
+    /// `rapp screen install|uninstall|status` (macOS): the parts the desktop needs to follow the screen.
+    Screen { what: crate::screen::What },
     /// `rapp trust ls|close` (exec-permission spec §4.3).
     Trust { what: crate::trust::What, json: bool },
     /// `rapp audit [--days N] [--json]` (§4.9).
@@ -187,6 +191,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             [n] => Ok(Cmd::Owner { name: Some(n.clone()) }),
             [_, extra, ..] => Err(format!("多写了：{extra}")),
         },
+        "screen" => crate::screen::parse(rest).map(|what| Cmd::Screen { what }),
         other => Err(format!("不认识的命令：{other}")),
     }
 }

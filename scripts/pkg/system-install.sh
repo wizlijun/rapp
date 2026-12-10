@@ -67,6 +67,10 @@ up() {
 }
 
 [ -d "$APP" ] || die "no app at $APP"
+# The lighter "follow the screen" install (screen-install.sh) refuses to sit beside this one; the same the other way.
+if [ -e "$R/Library/LaunchDaemons/com.rapp.screen-daemon.plist" ]; then
+    die "com.rapp.screen-daemon is installed (follow the screen); run sudo rapp screen uninstall first"
+fi
 for p in "$DAEMON" "$LABEL"; do
     [ -f "$SRC/$p.plist" ] || die "missing $SRC/$p.plist"
 done

@@ -36,6 +36,30 @@ class RunnerTests: XCTestCase {
     XCTAssertNil(IosPlugin.fetched(from.path + "/in", in: root.appendingPathComponent("none")))
   }
 
+  /// A preview is opened like a copy: from `files/previews/`, and not by a way out of it.
+  func testAPreviewIsOpenedButNothingOutsideIt() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? fm.removeItem(at: root) }
+    let previews = root.appendingPathComponent("files/previews")
+    for dir in ["files/previews/1/d", "local"] {
+      try fm.createDirectory(at: root.appendingPathComponent(dir), withIntermediateDirectories: true)
+    }
+    for file in ["files/previews/1/d/a.png.jpg", "local/x"] {
+      try Data("x".utf8).write(to: root.appendingPathComponent(file))
+    }
+    try fm.createSymbolicLink(atPath: previews.appendingPathComponent("out").path, withDestinationPath: "../../local/x")
+    func opened(_ path: String) -> String? { IosPlugin.fetched(root.path + "/" + path, in: previews)?.lastPathComponent }
+
+    // The directories openFile tries: what was got, and its previews.
+    XCTAssertEqual(IosPlugin.gotHere.map { $0.path.hasSuffix("rapp/files/from") || $0.path.hasSuffix("rapp/files/previews") }, [true, true])
+    XCTAssertEqual(IosPlugin.gotHere.last?.lastPathComponent, "previews")
+    XCTAssertEqual(opened("files/previews/1/d/a.png.jpg"), "a.png.jpg")
+    for path in ["files/previews/../x", "files/previews/1/../../../local/x", "files/previews/out", "local/x"] {
+      XCTAssertNil(opened(path), path)
+    }
+  }
+
 }
 
 class WebPreviewTests: XCTestCase {
@@ -214,7 +238,7 @@ class WebPreviewTests: XCTestCase {
   private func show(note: String? = nil, over root: UIViewController) -> Bool? {
     var up: Bool?
     let said = expectation(description: "said")
-    WebPreview.show(dir.appendingPathComponent("a.html"), note: note, over: root) {
+    WebPreview.show(WebPreview(dir.appendingPathComponent("a.html"), note: note), over: root) {
       up = $0
       said.fulfill()
     }
@@ -457,4 +481,134 @@ class AttachPickerTests: XCTestCase {
     XCTAssertEqual(Set(got.paths.map { ($0 as NSString).deletingLastPathComponent }).count, 3, "each alone")
   }
 
+}
+
+/// The reader (built-in browser spec §4.4, §5.1): what it may load and where its links go.
+class ReaderTests: XCTestCase {
+
+  private var root: URL!
+  private var dir: URL { root.appendingPathComponent("w") }
+  /// gui/assets/pages/reader of this checkout: the simulator reads the Mac's disk.
+  private let shipped = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .appendingPathComponent("../../assets/pages/reader").standardizedFileURL
+
+  override func setUpWithError() throws {
+    let fm = FileManager.default
+    root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    for dir in ["w/图 1", "w2"] {
+      try fm.createDirectory(at: root.appendingPathComponent(dir), withIntermediateDirectories: true)
+    }
+    let png = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).pngData { _ in }
+    for (file, data) in [
+      ("w/a.md", Data("# x".utf8)), ("w/图 1/b.png", png), ("w/s.js", Data("window.beside = 1".utf8)),
+      ("w/p.html", Data("<p>".utf8)), ("w2/c.png", png),
+    ] {
+      try data.write(to: root.appendingPathComponent(file))
+    }
+  }
+
+  override func tearDown() { try? FileManager.default.removeItem(at: root) }
+
+  private func decide(_ text: String, kind: WebPreview.Kind = .reader, mainFrame: Bool = true, tapped: Bool = true) throws
+    -> WebPreview.Decision
+  {
+    WebPreview.decide(try XCTUnwrap(URL(string: text), text), kind: kind, mainFrame: mainFrame, tapped: tapped, dir: dir)
+  }
+
+  func testTheReaderGoesWhereTheTableOfSection44Says() throws {
+    XCTAssertEqual(try decide("rapp-app://reader/index.html"), .allow)
+    XCTAssertEqual(try decide("rapp-app://reader/index.html#x", tapped: false), .allow)
+    XCTAssertEqual(try decide("rapp-app://reader/reader.js"), .cancel)
+    XCTAssertEqual(try decide("rapp-app://other/index.html"), .cancel)
+    XCTAssertEqual(try decide("https://e.test/a"), .browser(URL(string: "https://e.test/a")!))
+    XCTAssertEqual(try decide("https://e.test/a", tapped: false), .cancel, "a script went there by itself")
+    XCTAssertEqual(try decide("rapp-copy://page/sub/%E5%9B%BE.md"), .open(rel: "sub/%E5%9B%BE.md"))
+    XCTAssertEqual(try decide("rapp-copy://page/a.md", tapped: false), .cancel)
+    XCTAssertEqual(try decide("rapp-copy://page/"), .cancel)
+    XCTAssertEqual(try decide("rapp-copy://page/..%2Fkey"), .cancel)
+    XCTAssertEqual(try decide("rapp-copy://other/a.md"), .cancel)
+    XCTAssertEqual(try decide("rapp-do:ask-card"), .act("ask-card"))
+    XCTAssertEqual(try decide("rapp-do:ask-card", tapped: false), .cancel, "only when the person tapped")
+    XCTAssertEqual(try decide("rapp-do:run"), .cancel)
+    for url in ["file:///etc/hosts", "javascript:1", "about:blank", "data:text/html,x", "tel:1", "rapp://x"] {
+      XCTAssertEqual(try decide(url), .cancel, url)
+    }
+    for url in ["rapp-app://reader/index.html", "rapp-copy://page/a.md", "https://e.test", "about:blank"] {
+      XCTAssertEqual(try decide(url, mainFrame: false), .cancel, "no frames: \(url)")
+    }
+  }
+
+  func testACopyPageGoesWhereItDidAndTakesNoAction() throws {
+    XCTAssertEqual(try decide("rapp-do:ask-card", kind: .copy), .cancel)
+    XCTAssertEqual(try decide("rapp-copy://page/p.html", kind: .copy), .allow)
+    XCTAssertEqual(try decide("rapp-copy://page/../w2/c.png", kind: .copy), .cancel)
+    XCTAssertEqual(try decide("https://e.test", kind: .copy), .browser(URL(string: "https://e.test")!))
+    XCTAssertEqual(try decide("https://e.test", kind: .copy, tapped: false), .cancel)
+    XCTAssertEqual(try decide("https://e.test/f", kind: .copy, mainFrame: false), .allow)
+    XCTAssertEqual(try decide("about:srcdoc", kind: .copy, mainFrame: false), .allow)
+    XCTAssertEqual(try decide("rapp-app://reader/index.html", kind: .copy), .cancel)
+  }
+
+  func testTheAppsPagesGiveOnlyTheirOwnFiles() throws {
+    func file(_ text: String) -> String? { AppPages.file(URL(string: text)!, in: shipped)?.lastPathComponent }
+    XCTAssertEqual(file("rapp-app://reader/index.html"), "index.html")
+    XCTAssertEqual(file("rapp-app://reader/fonts/KaTeX_Main-Regular.woff2"), "KaTeX_Main-Regular.woff2")
+    for url in ["rapp-app://reader/../reader/index.html", "rapp-app://reader/%2E%2E/x", "rapp-app://other/index.html",
+                "rapp-copy://reader/index.html", "rapp-app://reader/", "rapp-app://reader/none.js"] {
+      XCTAssertNil(file(url), url)
+    }
+    XCTAssertNotNil(AppPages.bundled, "the app carries the reader")
+  }
+
+  /// What the reader is given, loaded as the person would see it, and nothing of the network.
+  @MainActor func testTheReaderShowsADocumentAndRunsNothingOfIt() async throws {
+    let text = """
+      ---
+      title: t
+      ---
+      # 标题
+
+      $E=mc^2$
+
+      ![图](图%201/b.png) ![别处](../w2/c.png) ![网](https://e.test/a.png)
+
+      <img src=x onerror="window.pwned = 1"><script>window.pwned = 2</script>
+
+      \u{60}\u{60}\u{60}mermaid
+      flowchart LR
+        A[开始] --> B[结束]
+      \u{60}\u{60}\u{60}
+      """
+    let doc = String(data: try JSONSerialization.data(withJSONObject: ["kind": "markdown", "name": "a.md", "ext": "md", "text": text]), encoding: .utf8)!
+    let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))
+    let page = WebPreview(file, kind: .reader, doc: doc, pages: AppPages(root: shipped))
+    page.loadViewIfNeeded()
+    func js(_ body: String) async throws -> Any? { try await page.web.callAsyncJavaScript(body, arguments: [:], contentWorld: .page) }
+    var drawn = false
+    for _ in 0..<200 {
+      drawn = (try? await js("return !!document.querySelector('figure.diagram svg')")) as? Bool == true
+      if drawn { break }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    XCTAssertTrue(drawn, "the diagram is drawn")
+    let heading = try await js("return document.querySelector('#doc h1').textContent") as? String
+    XCTAssertEqual(heading, "标题")
+    let math = try await js("return !!document.querySelector('.katex')") as? Bool
+    XCTAssertEqual(math, true)
+    for _ in 0..<40 {
+      if try await js("return document.querySelector('#doc img')?.complete") as? Bool == true { break }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    let width = try await js("return document.querySelector('#doc img')?.naturalWidth ?? -1") as? Int
+    XCTAssertGreaterThan(width ?? -1, 0, "the picture of its own directory is shown")
+    let missing = try await js("return document.querySelectorAll('.missing').length") as? Int
+    XCTAssertEqual(missing, 2, "one outside, one not there")
+    let pwned = try await js("return typeof window.pwned") as? String
+    XCTAssertEqual(pwned, "undefined")
+    let web = try await js("return performance.getEntries().map(e => e.name).filter(n => /^(https?|wss?):/.test(n))") as? [String]
+    XCTAssertEqual(web, [])
+    let blocked = try await js(
+      "try { await fetch('https://e.test/x'); return 'fetched' } catch (e) { return 'blocked' }") as? String
+    XCTAssertEqual(blocked, "blocked", "not even the app's own script reaches the network")
+  }
 }

@@ -1,6 +1,7 @@
 //! Where files from other devices are kept (spec §4.2, get), and how a copy gets there whole: it is written beside its
 //! place as `.rapp-part` and renamed once it is complete.
 
+use super::preview::Kind;
 use std::collections::HashSet;
 use std::fs::{File, Metadata, OpenOptions};
 use std::io::{Error, ErrorKind, Result, Seek, SeekFrom};
@@ -14,6 +15,14 @@ pub const PART: &str = ".rapp-part";
 /// `<data>/files/from/<device>/<src>`, with `src` as `below` has it.
 pub fn local_path(data: &Path, device: &str, src: &str) -> std::result::Result<PathBuf, &'static str> {
     Ok(data.join("files").join("from").join(device).join(below(src)?))
+}
+
+/// `<data>/files/previews/<device>/<src>.<ext>`: the preview of `src`, with `src` as `below` has it.
+pub fn preview_path(data: &Path, device: &str, src: &str, kind: Kind) -> std::result::Result<PathBuf, &'static str> {
+    let mut name = below(src)?.into_os_string();
+    name.push(".");
+    name.push(kind.ext());
+    Ok(data.join("files").join("previews").join(device).join(name))
 }
 
 /// The absolute path `src` as one below a directory: the leading `/` goes, `C:\a\b` (in an address `/C:/a/b`) becomes `C/a/b`.
@@ -130,11 +139,13 @@ pub fn private_dir(dir: &Path) -> Result<()> {
     })
 }
 
-/// The part of `dest`, cut to its first `have` bytes and open behind them. `files/from` is this user's only. A part that
-/// has less, or is gone, is an error: a person can clear `files/from` while the other device is asked, and there would be
-/// zeros for what was there.
+/// The part of `dest`, cut to its first `have` bytes and open behind them. `files/from` (or `files/previews`, for one
+/// below it) is this user's only. A part that has less, or is gone, is an error: a person can clear `files/from` while the
+/// other device is asked, and there would be zeros for what was there.
 pub fn open_part(data: &Path, dest: &Path, have: u64) -> Result<File> {
-    private_dir(&data.join("files").join("from"))?;
+    let files = data.join("files");
+    let top = if dest.starts_with(files.join("previews")) { "previews" } else { "from" };
+    private_dir(&files.join(top))?;
     if let Some(dir) = dest.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -253,6 +264,15 @@ mod tests {
         assert_eq!(p("/a.rapp-part"), Err("bad name"));
         #[cfg(not(windows))]
         assert_eq!(p("/tmp/a\\..\\b:c"), at("tmp/a\\..\\b:c"), "one name there and here");
+    }
+
+    #[test]
+    fn preview_path_table() {
+        let t = Path::new("/data");
+        let p = |src: &str, kind| preview_path(t, "123456789", src, kind);
+        assert_eq!(p("/d/a.png", Kind::Image), Ok(t.join("files/previews/123456789/d/a.png.jpg")));
+        assert_eq!(p("/C:/x/v.mov", Kind::Video), Ok(t.join("files/previews/123456789/C/x/v.mov.mp4")));
+        assert_eq!(p("/d/..", Kind::Image), Err("bad address"));
     }
 
     #[test]
@@ -425,5 +445,8 @@ mod tests {
         std::fs::set_permissions(&from, std::fs::Permissions::from_mode(0o755)).unwrap();
         open_part(t.path(), &dest, 0).unwrap();
         assert_eq!(mode(), 0o700);
+        let previews = t.path().join("files/previews");
+        open_part(t.path(), &preview_path(t.path(), "123456789", "/d/a.png", Kind::Image).unwrap(), 0).unwrap();
+        assert_eq!(std::fs::metadata(&previews).unwrap().permissions().mode() & 0o777, 0o700);
     }
 }

@@ -11,6 +11,8 @@ final class IosPlugin: NSObject, FlutterPlugin {
   private let pathMonitor = NWPathMonitor()
   private var lastPath: NWPath?
   private let attach = AttachPicker()
+  /// The readers that are up, by the id Dart gave them.
+  private var readers: [String: WebPreview] = [:]
 
   init(channel: FlutterMethodChannel) {
     self.channel = channel
@@ -94,7 +96,7 @@ final class IosPlugin: NSObject, FlutterPlugin {
         result(FlutterError(code: "share", message: "no view controller to present from", details: nil))
       }
     case "openFile":
-      guard let path = args["path"] as? String, let from = Self.fromOthers, let file = Self.fetched(path, in: from) else {
+      guard let path = args["path"] as? String, let file = Self.gotHere.lazy.compactMap({ Self.fetched(path, in: $0) }).first else {
         return result(FlutterError(code: "openFile", message: "not a file from another device", details: nil))
       }
       if Self.preview(file) || Self.share(file.path) { result(true) } else {
@@ -106,9 +108,31 @@ final class IosPlugin: NSObject, FlutterPlugin {
       else {
         return result(FlutterError(code: "openHtml", message: "not a file from another device, or no view controller", details: nil))
       }
-      WebPreview.show(file, note: args["note"] as? String, over: top) {
+      WebPreview.show(WebPreview(file, note: args["note"] as? String), over: top) {
         result($0 ? true : FlutterError(code: "openHtml", message: "not presented", details: nil))
       }
+    case "openReader":
+      guard let id = args["id"] as? String, let doc = args["doc"] as? String, let path = args["path"] as? String,
+        let from = Self.fromOthers, let file = Self.fetched(path, in: from), let top = Self.root
+      else {
+        return result(FlutterError(code: "openReader", message: "not a file from another device, or no view controller", details: nil))
+      }
+      let page = WebPreview(file, note: args["note"] as? String, kind: .reader, doc: doc)
+      page.told = { [weak self] name, more in
+        if name == "readerClosed" { self?.readers[id] = nil }
+        self?.channel.invokeMethod(name, arguments: more.merging(["id": id]) { a, _ in a })
+      }
+      readers[id] = page
+      WebPreview.show(page, over: top) { [weak self] up in
+        if !up { self?.readers[id] = nil }
+        result(up ? true : FlutterError(code: "openReader", message: "not presented", details: nil))
+      }
+    case "readerBeside":
+      if let id = args["id"] as? String, let state = args["state"] as? String { readers[id]?.beside(state) }
+      result(true)
+    case "readerTell":
+      if let id = args["id"] as? String, let text = args["text"] as? String { readers[id]?.tell(text) }
+      result(true)
     case "openUrl":
       guard let text = args["url"] as? String, let url = URL(string: text) else {
         return result(FlutterError(code: "openUrl", message: "bad url", details: nil))
@@ -211,6 +235,15 @@ final class IosPlugin: NSObject, FlutterPlugin {
       .appendingPathComponent("rapp/files/from")
   }
 
+  /// The data root's `files/previews/`: the smaller copies of pictures and videos (`preview_path` in the same file).
+  private static var previewsOfOthers: URL? {
+    try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+      .appendingPathComponent("rapp/files/previews")
+  }
+
+  /// Where a file may be opened from: what was got, and its previews. (`openHtml` is for `fromOthers` alone.)
+  static var gotHere: [URL] { [fromOthers, previewsOfOthers].compactMap { $0 } }
+
   /// [path] with its links resolved, when it is a file in the directory [from]: nothing else is opened.
   static func fetched(_ path: String, in from: URL) -> URL? {
     guard let from = resolved(from.path), let file = resolved(path), file.hasPrefix(from + "/") else { return nil }
@@ -227,8 +260,10 @@ final class IosPlugin: NSObject, FlutterPlugin {
 
   /// The system's preview over the whole screen; false when it cannot show [file].
   private static func preview(_ file: URL) -> Bool {
-    guard QLPreviewController.canPreview(file as NSURL), let top = root else { return false }
-    (top.presentedViewController ?? top).present(FilePreview(file), animated: true)
+    guard QLPreviewController.canPreview(file as NSURL), var top: UIViewController = root else { return false }
+    // Over a reader, which may be over another.
+    while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+    top.present(FilePreview(file), animated: true)
     return true
   }
 

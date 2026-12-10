@@ -24,6 +24,7 @@ class IosChannel with SystemUiScope implements MobileChannel {
 
   final MethodChannel _channel;
   StreamController<String>? _events;
+  StreamController<ReaderEvent>? _readers;
 
   @override
   Future<IosPaths> paths() async {
@@ -73,6 +74,24 @@ class IosChannel with SystemUiScope implements MobileChannel {
   @override
   Future<void> openHtml(String path, {String? note}) =>
       _channel.invokeMethod<void>('openHtml', {'path': path, 'note': ?note});
+
+  @override
+  Future<void> openReader(String id, String path, {String? note, required String doc}) {
+    _listen();
+    return _channel.invokeMethod<void>('openReader', {'id': id, 'path': path, 'note': ?note, 'doc': doc});
+  }
+
+  @override
+  Future<void> readerBeside(String id, String state) => _channel.invokeMethod<void>('readerBeside', {'id': id, 'state': state});
+
+  @override
+  Future<void> readerTell(String id, String text) => _channel.invokeMethod<void>('readerTell', {'id': id, 'text': text});
+
+  @override
+  Stream<ReaderEvent> get readerEvents {
+    _listen();
+    return _readers!.stream;
+  }
   @override
   Future<void> openUrl(String url) => _channel.invokeMethod<void>('openUrl', {'url': url});
 
@@ -107,15 +126,23 @@ class IosChannel with SystemUiScope implements MobileChannel {
   /// `memoryWarning` and `pathChanged`, as the runner calls them.
   @override
   Stream<String> get events {
-    var c = _events;
-    if (c == null) {
-      final made = c = _events = StreamController<String>.broadcast();
-      _channel.setMethodCallHandler((call) async {
-        made.add(call.method);
-        return null;
-      });
-    }
-    return c.stream;
+    _listen();
+    return _events!.stream;
+  }
+
+  /// One handler for both streams, set on the first listen to either (or the first reader).
+  void _listen() {
+    if (_events != null) return;
+    final events = _events = StreamController<String>.broadcast();
+    final readers = _readers = StreamController<ReaderEvent>.broadcast();
+    _channel.setMethodCallHandler((call) async {
+      if (call.method.startsWith('reader')) {
+        if (ReaderEvent.of(call.method, call.arguments) case final e?) readers.add(e);
+      } else {
+        events.add(call.method);
+      }
+      return null;
+    });
   }
 }
 

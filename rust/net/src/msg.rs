@@ -41,7 +41,22 @@ pub enum Op {
         /// A file-transfer side connection, not a viewing session (kept out of 访问记录).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         side: bool,
+        /// `desktop:` only, opt-in: show whatever is on the Mac's screen (follow-the-screen spec §4), asked only of a
+        /// device whose `list_apps` capabilities carry `follows_screen`. Without it (every older client) the
+        /// owner's own desktop, as before.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        follow: bool,
     },
+    /// Who is on the Mac's screen now and whenever it changes, until the stream closes (follow-the-screen spec §4):
+    /// `{"ok":true,"screen":{"who":"loginwindow"|"user"|"unclear","name"?,"own","installed","owner"?}}`. `name`: the
+    /// account on the screen; `own`: that is the owner; `installed`: the system component that shows another
+    /// session is there (without it `who` still says who is on the screen, and `open` gives the owner's own
+    /// desktop); `owner`: the owner file's name, whoever is on the screen. A line goes out before the sessions that
+    /// follow the screen are ended for a change. Asked only of a device whose `list_apps` capabilities carry
+    /// `follows_screen`; an older device answers "unknown op".
+    WatchScreen,
+    /// Give the Mac's screen to the login window while the owner is on it: `{"ok":true}`, or why not.
+    HandOver,
     /// The device's terminal sessions, once.
     ListTerms,
     /// The device's terminal sessions now and whenever they change, until the stream closes.
@@ -103,6 +118,18 @@ pub enum Op {
     ResList { term: String },
     /// The bytes of `path`, which `term` has handed over, from `offset` on. `ui`: a person tapped it.
     ResGet {
+        term: String,
+        path: String,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        offset: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ui: bool,
+    },
+    /// A smaller copy of the picture or video `path`, which `term` has handed over, from `offset` on, made there first.
+    /// The reply is `res_get`'s with `orig` (the original's size) and `w`/`h` (the copy's pixels, when known), `size` the
+    /// copy's and `mtime` the original's; or `making` with `pct` and `ahead` (files before it), to be asked again; or
+    /// `original`: get that one. An older device answers "unknown op".
+    ResPreview {
         term: String,
         path: String,
         #[serde(default, skip_serializing_if = "is_zero")]
@@ -358,6 +385,14 @@ mod tests {
         assert_eq!(serde_json::to_value(&get).unwrap(), v);
         let get = Op::ResGet { term: "t".into(), path: "/p".into(), offset: 5, ui: true };
         assert_eq!(serde_json::to_value(&get).unwrap(), json!({"op":"res_get","term":"t","path":"/p","offset":5,"ui":true}));
+        let v = json!({"op":"res_preview","term":"t","path":"/p","offset":5,"ui":true});
+        let preview = Op::ResPreview { term: "t".into(), path: "/p".into(), offset: 5, ui: true };
+        assert_eq!(serde_json::to_value(&preview).unwrap(), v);
+        assert_eq!(serde_json::from_value::<Op>(v).unwrap(), preview);
+        let v = json!({"op":"res_preview","term":"t","path":"/p"});
+        let bare = Op::ResPreview { term: "t".into(), path: "/p".into(), offset: 0, ui: false };
+        assert_eq!(serde_json::to_value(&bare).unwrap(), v);
+        assert_eq!(serde_json::from_value::<Op>(v).unwrap(), bare);
         let list = json!({"op":"res_list","term":"t"});
         assert_eq!(serde_json::from_value::<Op>(list.clone()).unwrap(), Op::ResList { term: "t".into() });
         assert_eq!(serde_json::to_value(Op::ResList { term: "t".into() }).unwrap(), list);
@@ -570,12 +605,36 @@ mod tests {
     fn name_and_side_are_optional_on_the_wire() {
         // Old peers omit them; new peers only send them when set.
         let op: Op = serde_json::from_value(json!({"op":"open","app":"Calculator"})).unwrap();
-        assert_eq!(op, Op::Open { app: "Calculator".into(), side: false });
-        let v = serde_json::to_value(Op::Open { app: "Calculator".into(), side: false }).unwrap();
+        assert_eq!(op, Op::Open { app: "Calculator".into(), side: false, follow: false });
+        let v = serde_json::to_value(Op::Open { app: "Calculator".into(), side: false, follow: false }).unwrap();
         assert_eq!(v, json!({"op":"open","app":"Calculator"}));
-        let v = serde_json::to_value(Op::Open { app: "Calculator".into(), side: true }).unwrap();
+        let v = serde_json::to_value(Op::Open { app: "Calculator".into(), side: true, follow: false }).unwrap();
         assert_eq!(v, json!({"op":"open","app":"Calculator","side":true}));
         let auth = Op::Auth { password: Some("p".into()), name: Some("mbp".into()) };
         assert_eq!(serde_json::to_value(auth).unwrap(), json!({"op":"auth","password":"p","name":"mbp"}));
+    }
+
+    /// `follow`: opt-in, so an older client (which never sends it) keeps the owner's own desktop; a new one writes it
+    /// only when set. An `own` from a client of the opt-out draft is ignored.
+    #[test]
+    fn open_follow_roundtrip() {
+        let op = Op::Open { app: "desktop:".into(), side: false, follow: true };
+        let v = json!({"op":"open","app":"desktop:","follow":true});
+        assert_eq!(serde_json::to_value(&op).unwrap(), v);
+        assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+        let old: Op = serde_json::from_value(json!({"op":"open","app":"desktop:"})).unwrap();
+        assert_eq!(old, Op::Open { app: "desktop:".into(), side: false, follow: false });
+        let v = serde_json::to_value(Op::Open { app: "desktop:".into(), side: false, follow: false }).unwrap();
+        assert_eq!(v, json!({"op":"open","app":"desktop:"}));
+        let draft: Op = serde_json::from_value(json!({"op":"open","app":"desktop:","own":true})).unwrap();
+        assert_eq!(draft, Op::Open { app: "desktop:".into(), side: false, follow: false });
+    }
+
+    #[test]
+    fn watch_screen_and_hand_over_names() {
+        assert_eq!(serde_json::to_value(Op::WatchScreen).unwrap(), json!({"op":"watch_screen"}));
+        assert_eq!(serde_json::to_value(Op::HandOver).unwrap(), json!({"op":"hand_over"}));
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"watch_screen"})).unwrap(), Op::WatchScreen);
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"hand_over"})).unwrap(), Op::HandOver);
     }
 }

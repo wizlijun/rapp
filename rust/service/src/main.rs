@@ -141,7 +141,7 @@ async fn main() {
     let start_res = if args.prelogin {
         Service::start_prelogin(opts, rapp_service::Prelogin { occupied: args.occupied }, spawner).await
     } else {
-        Service::start(opts).await
+        start(opts).await
     };
     match start_res {
         Ok(svc) => {
@@ -161,6 +161,17 @@ async fn main() {
             std::process::exit(1);
         }
     }
+}
+
+/// The owner's service on macOS follows the Mac's screen (the owner file decides whether it is the owner's).
+#[cfg(target_os = "macos")]
+async fn start(opts: Opts) -> anyhow::Result<Service> {
+    Service::start_with_screen(opts, rapp_service::ScreenOpts::system()).await
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn start(opts: Opts) -> anyhow::Result<Service> {
+    Service::start(opts).await
 }
 
 /// Reports to `rapp-daemon` before going online (design §5.3). Never blocks the owner's own

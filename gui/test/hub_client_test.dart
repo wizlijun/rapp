@@ -3,6 +3,7 @@ import 'package:rapp/hub_client.dart';
 import 'package:rapp/log_view.dart';
 import 'package:rapp/term/files_api.dart';
 import 'package:rapp/ui/lifecycle.dart' show disconnectWord;
+import 'package:rapp/view/show_copy.dart' show PreviewKind;
 
 import 'fakes.dart';
 
@@ -141,6 +142,88 @@ void main() {
       });
 
       Matcher failsWith(String why) => throwsA(isA<FileError>().having((e) => e.why, 'why', why));
+
+      test('a get is told how far it is by its address, and no listener is', () async {
+        final far = <(int, int)>[];
+        var heard = 0;
+        final g = files.get('111', 'rapp://1', onProgress: (got, size) => far.add((got, size)));
+        final req = t.sent.last['req'];
+        files.get('111', 'rapp://2');
+        await pumpEventQueue();
+        hub.addListener(() => heard++);
+        t.emit({'event': 'res_get_progress', 'addr': 'rapp://1', 'got': 5, 'size': 10});
+        t.emit({'event': 'res_get_progress', 'addr': 'rapp://2', 'got': 6, 'size': 10});
+        t.emit({'event': 'res_get_progress', 'addr': 'rapp://3', 'got': 7, 'size': 10});
+        await pumpEventQueue();
+        expect(far, [(5, 10)]);
+        expect(heard, 0, reason: 'nothing the app shows of the hub changed');
+        t.emit({'event': 'res_get', 'id': '111', 'path': '/c/a.png', 'req': req});
+        expect((await g.done).path, '/c/a.png');
+        t.emit({'event': 'res_get_progress', 'addr': 'rapp://1', 'got': 8, 'size': 10});
+        await pumpEventQueue();
+        expect(far, [(5, 10)], reason: 'it is over');
+      });
+
+      test('gets a preview, telling how far it is made and how far it came', () async {
+        final making = <(int, int)>[], far = <(int, int)>[];
+        final p = files.preview('111', 'rapp://1/a.mov',
+            onMaking: (pct, ahead) => making.add((pct, ahead)), onProgress: (got, size) => far.add((got, size)));
+        expect(t.sent.last, {'cmd': 'res_preview', 'id': '111', 'addr': 'rapp://1/a.mov', 'req': anything});
+        final req = t.sent.last['req'];
+        t.emit({'event': 'res_preview_progress', 'addr': 'rapp://1/a.mov', 'pct': 0, 'ahead': 1});
+        t.emit({'event': 'res_preview_progress', 'addr': 'rapp://1/a.mov', 'pct': 40, 'ahead': 0});
+        t.emit({'event': 'res_preview_progress', 'addr': 'rapp://2/b.mov', 'pct': 50, 'ahead': 0});
+        t.emit({'event': 'res_get_progress', 'addr': 'rapp://1/a.mov', 'got': 5, 'size': 10});
+        t.emit({
+          'event': 'res_preview',
+          'id': '111',
+          'path': '/p/a.mp4',
+          'bytes': 10,
+          'fresh': true,
+          'kind': 'video',
+          'orig': 900,
+          'w': 1280,
+          'h': 720,
+          'req': req,
+        });
+        final got = (await p.done)!;
+        expect(making, [(0, 1), (40, 0)]);
+        expect(far, [(5, 10)]);
+        expect((got.path, got.kind, got.bytes, got.orig, got.width, got.height, got.stale), ('/p/a.mp4', PreviewKind.video, 10, 900, 1280, 720, false));
+      });
+
+      test('a stale preview, one of unknown sides, and the original', () async {
+        var p = files.preview('111', 'rapp://1/a.png');
+        answer({'event': 'res_preview', 'id': '111', 'path': '/p/a.jpg', 'bytes': 4, 'kind': 'image', 'stale': true, 'why': 'offline', 'at': 7});
+        var got = (await p.done)!;
+        expect((got.kind, got.bytes, got.orig, got.width, got.height, got.stale, got.why, got.at), (PreviewKind.image, 4, null, null, null, true, 'offline', 7));
+        p = files.preview('111', 'rapp://1/a.png');
+        answer({'event': 'res_preview', 'id': '111', 'path': '/p/a.jpg', 'bytes': 4, 'kind': 'image', 'w': 0, 'h': 0});
+        got = (await p.done)!;
+        expect((got.width, got.height), (null, null));
+        p = files.preview('111', 'rapp://1/a.png');
+        answer({'event': 'res_preview', 'id': '111', 'original': true});
+        expect(await p.done, isNull);
+      });
+
+      test('a preview that fails says why; stop names the address', () async {
+        var p = files.preview('111', 'rapp://1/a.png');
+        answer({'event': 'res_preview', 'id': '111', 'path': '/p/a.gif', 'bytes': 4, 'kind': 'gif'});
+        await expectLater(p.done, failsWith('bad reply'));
+        p = files.preview('111', 'rapp://1/a.png');
+        answer({'event': 'res_preview', 'id': '111', 'kind': 'image'});
+        await expectLater(p.done, failsWith('bad reply'));
+        p = files.preview('111', 'rapp://1/a.png');
+        answer({'event': 'error', 'error': 'offline'});
+        await expectLater(p.done, failsWith('offline'));
+        p = files.preview('111', 'rapp://1/a.png');
+        final req = t.sent.last['req'];
+        p.stop();
+        expect(t.sent.last, {'cmd': 'res_stop', 'addr': 'rapp://1/a.png'});
+        t.emit({'event': 'error', 'error': 'broken off', 'req': req});
+        await expectLater(p.done, failsWith('broken off'));
+        expect(hub.lastError, isNull);
+      });
 
       test('puts one into a session, telling how far it is', () async {
         final far = <(int, int)>[];

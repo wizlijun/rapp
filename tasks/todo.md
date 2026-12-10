@@ -70,6 +70,41 @@
 
 ## 未经实机验证（交给用户验收）
 
+### 内置浏览器第 1 段：手机和平板的阅读页（feat/browser-p1，2026-12-10）
+
+规格 `docs/superpowers/specs/2026-12-09-rapp-built-in-browser-design.md` §10 第 1 段，计划 `docs/superpowers/plans/2026-12-10-rapp-browser-p1.md`。iOS 在模拟器里跑过真加载（RunnerTests 的 ReaderTests），安卓只跑了 JVM 单测和 `build-android.sh debug`，**安卓整条链路没有在任何设备上开过**。
+
+- [ ] 1 iPhone（Duo）和安卓平板：点一份带流程图和时序图的 `.md` → 图在正文里，中文不出框；系统切深色，图的颜色跟着变；转屏后图按新宽度重画
+- [ ] 2 公式、代码高亮、表格、任务列表、脚注都对；开头的 YAML 折成「属性」，点了展开
+- [ ] 3 文档引用旁边目录里的两张图 → 都显示；引用一张网上的图 → 不取，显示「网上的图：网址」一行，点了交给系统浏览器
+- [ ] 4 文档里写 `<script>` 和 `<img src=x onerror=…>` → 都不执行（自动测试已覆盖：Node + iOS 模拟器；安卓没测过）
+- [ ] 5 「大纲」：手机从下面弹出、平板在右边；点一个标题正文到那里；滚动时当前标题在大纲里标出来；有 `.toc.md` 时显示的是它，里面的 `#标题` 链接能跳
+- [ ] 6 有卡片时点「卡片」看得到（每一行都留着）；没有时点「生成卡片」→ 那个会话收到一句话、按钮变灰、写好后「卡片」自己出现；会话在等人回答时不送，底部提示原因
+- [ ] 7 原设备离线时点取过的文件 → 顶上写「这是某时取的」
+- [ ] 8 阅读页开着时网页视图没发任何网络请求：iOS 用 Safari 的 Web 检查器（调试包）看 Network；安卓用 `chrome://inspect`（调试包）看。iOS 另有内容规则、安卓另有 blockNetworkLoads 兜底
+- [ ] 9 iPad 接键盘，阅读页开着时打字 → 终端里不多出字
+- [ ] 10 一份 1 MB 的 Markdown → 2 秒内能看到开头（jsdom 里第一批 318 ms，真机没量过）
+- [ ] 11 阅读页里点同目录另一份 `.md` → 再盖一张阅读页，「完成」回到原来那张；点一张图片的链接 → 系统预览（这一段的做法，第 2 段换成图片页）；点 `../` 出了目录的链接 → 提示「这里打不开这个链接」
+- [ ] 12 安卓：阅读页上再开一个取来的 HTML → 叠在上面，关掉回到阅读页（以前开 HTML 会先关掉下面那张）
+- [ ] 13 包体：安卓 APK、iOS 包各多了多少（阅读页产物 1.5 MB，估计值）
+
+### 机主的桌面跟着屏幕走（feat/login-window，2026-12-09）
+
+先在 Mac 上 `sudo rapp screen install`，人在机器前。
+
+**合并时还没做的**：计划 Task 1（正式签名的 rapp-host 在登录窗口和 rapptest 里能不能抓到画面）用户 2026-12-09 决定先合并、第二天再测：`sudo .worktrees/login-window/scripts/probe-login-entry/start.sh rapptest --host`。抓不到就改走规格 §3 的 C（系统「屏幕共享」）。规格 `docs/superpowers/specs/2026-12-08-rapp-login-window-design.md` §7。
+
+- [ ] 0 没装组件时，屏幕在登录窗口 →「桌面」那一行写「屏幕上是登录窗口，要装系统组件才能看到」并给出命令
+- [ ] 1 远程连机主，屏幕在登录窗口 →「桌面」显示登录窗口；登录 rapptest，画面 5 秒内跟过去（rapptest 第一次要在它那边允许 rApp 录屏）
+- [ ] 2 打字很快时按回车 → 一个字都不落到 rapptest
+- [ ] 3 「看 bruce 的桌面」再「看屏幕」，来回切都对
+- [ ] 4 菜单「登录窗口」连做 10 次，不黑屏
+- [ ] 5 两台控制端同时连机主
+- [ ] 6 rapptest 自己的 rApp 仍然只看到 rapptest
+- [ ] 7 `sudo rapp screen uninstall` 后组件没了，「桌面」和以前一样
+- [ ] 8 rApp 自动更新后，屏幕上的画面照样能起来；重装安装包后 /Applications/rapp.app 仍归 root
+- [ ] 9 旧版手机 / 平板连上来，「桌面」还是机主自己的桌面
+
 ### 项目数据统一叫 projects，第一步（feat/projects-json，2026-12-08）
 
 规格同上，§8 的 1–6 用真数据的副本、新旧两版中心服务和新旧两版同步代码走过，没碰在用的数据。下面几条要真设备：
@@ -3411,6 +3446,25 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - 留给以后（5 MB 的设置、「在远端打开」、Markdown 查看页和配图，feat/res-view 做了）：只有文件名、不带目录的不认；全屏程序自己断开的路径不认；盘卡住时 `rapp res ls` 会把没问到大小的文件说成「文件没了」
 - [ ] 请 Windows 的集成会话留意：点后台窗口时按下和得到焦点的先后没有在 Windows 上看过；能运行的文件名字里带逗号、空格时，资源管理器选中的是不是它，也没有看过
 
+## 会话资源 · 预览和进度（feat/res-preview，2026-12-10）
+
+规格 `docs/superpowers/specs/2026-12-07-rapp-session-resources-design.md` §18，计划 `docs/superpowers/plans/2026-12-10-rapp-res-preview.md`。A 是有文件的 Mac，B 是看的那台；两边装同一个新版本。
+
+- [x] 取文件写出进度、速度和还要多久；手机和平板上点图片、视频先看压缩过的预览，「原图」「原视频」再取原文件；预览算进「取到本机的文件」的占用，「清空」一起删
+- [ ] 1 A 的终端里做一张 12 MB 的 PNG（截一张长图，或 `sips -z 4000 6000` 放大一张），交出来。iPhone 上点它：一两秒内看到预览图，上面写「预览图 · 原图 12 MB」，小字看得清。点「原图」：写出进度、速度、还要多久，取到后就地换成原图，按钮没了
+- [ ] 2 同一张图再点一次：马上出来，不再压缩。A 上改一下这张图再点：重新做了一张
+- [ ] 3 A 上录一段 1 分钟以上的屏（几百 MB 的 `.mov`），交出来。手机点它：写「正在压缩 … 40%」，做完出现视频页，「播放」能播；「原视频」先问大小，取的时候有进度。压缩时取消，过一会再点：不用从头等
+- [ ] 4 连点两个大视频：第二个写「排队压缩 …（前面还有 1 个）」。压缩时 A 上正在干活的 AI 不明显变慢（活动监视器里 `avconvert` 是低优先级）
+- [ ] 5 Mac 上点 A 的一个 50 MB 文件：提示里有「3.2 / 50 MB · 速度 · 还要 N 秒」，点提示取消；再点一次接着传
+- [ ] 6 对方是 Linux 或 Windows 的终端：手机点图片照旧取原文件，有进度
+- [ ] 7 A 离线后在手机上点取过预览的图：打开以前的预览，写明是什么时候取的
+- [ ] 8 iPad、安卓各做一次第 1、3 条；安卓上「播放」用系统播放器
+- [ ] 9 设置里「取到本机的文件」的大小算上了预览；「清空」后预览也没了，「取到本机的文件」列表里从来没有预览
+- [ ] 10 A 的 `~/rapp/local/previews/` 超过 2 GB 时，最久没看过的先删
+- [ ] 11 对方装的是上一个版本：手机点图片照旧取原文件，有进度
+- 已知的限制：Linux 和 Windows 不做预览；电脑上点文件永远取原文件；GIF 没有预览；长视频第一次点要等它做好；命令行 `rapp res get` 不显示进度
+- 已知的未验证点：`avconvert` 的进度输出没在真机上解析过（第 3 条要看百分比是否真的在走）
+
 ## 会话资源第 4 段：卡片和大纲（feat/res-cards，2026-12-09）
 
 规格 `docs/superpowers/specs/2026-12-07-rapp-session-resources-design.md` §7、§17；计划 `docs/superpowers/plans/2026-12-09-rapp-res-cards.md`
@@ -3683,3 +3737,28 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] ③ 标「这次不该放」，那一类回到要你点。
 - [ ] ④ 在自己开的终端里点允许，不会攒出提议。
 - [ ] ⑤ 手机设置里「放行」显示提议数。
+
+## 按住说话固定在最下面（feat/voice-bottom，2026-12-10，规格 `docs/superpowers/specs/2026-12-10-rapp-voice-bottom-design.md`）
+
+代码和测试已合并（语音、首页、会话、Pad 输入块相关的 17 个测试文件都过了）。下面是真机检查，都没做：
+
+- [ ] ① iPhone 首页有「出了计划」的卡片：卡片上只有「同意」；最下面一行左边「助理」、右边「按住说话，改这份计划」。按住右边：发送条在原地，上面「取消 | 编辑」，再上面是说的话；松手发出去，卡片显示已发出。
+- [ ] ② 同一行按住「助理」：面板一样铺满整行；松手记成助理的笔记，不发到终端。
+- [ ] ③ 首页「做完了」的卡片：右边宽条是「按住说话，回一句」，说完发到那个终端。
+- [ ] ④ 往左上滑到「取消」松手：什么都不发；往右上滑到「编辑」松手：进会话，话在输入框里。滑动时有轻微震动。
+- [ ] ⑤ 手机会话里打开 ⌨ 输入框再按住「按住说话，回一句」：输入框一直看得见，没被盖住。
+- [ ] ⑥ iPad 横屏：按住右下角「语音」，发送条约 420 宽、右边对齐按钮，面板不碰下面的输入块；把按钮换到左边（舞台按钮放左侧）再试一次，面板贴左。
+- [ ] ⑦ iPad 打开输入块后按住语音：输入块和快捷区一直看得见。
+- [ ] ⑧ 开着 AI 整理时说一段：整理卡片出现在气泡原来的位置，宽度正常，不挤字。
+- [ ] ⑨ Android 平板和手机各按一次，和 iOS 一样。
+
+## Linux 0.15.171 版本跟随对齐与发布（合并覆盖 0.15.165–0.15.171，2026-12-10）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.171`（`5a42a4c4` / `c623e020`，合并覆盖因白天 `uploads.github.com` 408 拥塞顺延的 `0.15.165`–`0.15.170` 与 `0.15.171`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.171](https://github.com/wizlijun/rapp/releases/tag/v0.15.171) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、Windows `.exe`/`.zip`、`latest.json` 共 11 项资产及 `Latest` 标记；`v0.15.165`–`v0.15.170` 远端零残留）。
+- [x] 对齐 `0.15.165`–`0.15.171`（Host 后台重开、终端列表断线即重连、Host v2 自定义 `say` 配置与 `Host` 标记、完整执行权限闸门 / `全局设置 › 放行` / `rapp trust ls|close` / `rapp audit` / Host 启动防全放行检查、Codex 确认框从画面读命令、网址遇中文/全角标点截断、`feat/session-history` `rapp term hist`/`show` + `记录终端历史` + 脱敏 + `cleared` 快照保留与按编号删记录、`feat/term-glyphs` 花式下划线/Powerline/盲文/Nerd 图标 + 随包 5 个终端字体与 2 份新许可，及 `feat/voice-bottom`；在 `scripts/linux/rapp` 补齐 `trust|audit|screen` 顶层 CLI 分发，在 `scripts/test-linux-launcher.py` 补齐分发断言，在 `scripts/test-linux-bundle.py` 补齐 `cleared` 快照、`rapp term hist` 与 `--forget <key>` 验证）：通过 25 crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code`（0 警告；仅 `rust/service/src/screen.rs` 3 处 macOS 专属 `dead_code`）、`rapp-cli`（270/270，含 `tests/term.rs` 32/32）、`rapp-hub --lib`（78/78）、`rapp-service --lib`（486/487；`the_history_switch_changes_nothing_else` 受本机 PATH 已装 `/usr/bin/rapp-term` 影响）、`rapp-term --lib`（727/728；`pages_put_together_are_the_whole_file` 合成 `u64::MAX/2` 触发 Linux `tmpfs` 16 TiB `lseek` 上限）、`rapp-term --test pty`（62/62）、`rapp-testkit --test trust_audit`（2/2）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及全部 17 个 `0.15.171` Flutter 测试套件（`+1421 ~2` 零失败）。
+- [x] `v0.15.171`（源码 `41b222a5`）双格式包逐字节对比（63 文件含 15 份许可文件 + 5 个终端字体 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.171` 全部 11 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-10-linux-015171-parity.md`。
+
+## Linux 0.15.172 版本跟随对齐与发布（2026-12-10）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.172`（`831d2ed7` / `fafa1c52`，纯版本发布 `feat/voice-bottom` 按住说话固定底部展开 + 手机卡片底部语音行 与 `feat/login-window` Mac 桌面跟着屏幕走）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.172](https://github.com/wizlijun/rapp/releases/tag/v0.15.172) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 通过 25-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code`（0 警告）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py` 与 `flutter analyze --no-fatal-infos`（0 警告）；`v0.15.172`（源码 `986b2f1d`）双格式包逐字节对比（63 文件含 15 份许可文件 + 5 个终端字体 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.172` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-10-linux-015172-parity.md`。

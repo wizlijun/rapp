@@ -9,6 +9,7 @@ import 'package:rapp/android_channel.dart';
 import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/phone/widgets.dart' show phoneTap;
 import 'package:rapp/platform_caps.dart';
+import 'package:rapp/term/get_progress.dart';
 import 'package:rapp/term/open_file.dart';
 import 'package:rapp/term/term_files.dart';
 import 'package:rapp/term/term_select.dart';
@@ -19,7 +20,11 @@ import 'package:rapp/view/viewer_page.dart';
 import '../ui/helpers.dart';
 
 class FakeGet implements FileGet {
+  FakeGet([this.onProgress]);
   final _done = Completer<GotFile>();
+
+  /// Who is told how far it is.
+  final void Function(int got, int size)? onProgress;
   bool stopped = false;
 
   @override
@@ -36,8 +41,32 @@ class FakeGet implements FileGet {
   void big(int size) => _done.completeError(FileTooBig(size));
 }
 
+class FakePreview implements FilePreviewGet {
+  FakePreview(this.addr, this.onMaking, this.onProgress);
+  final String addr;
+  final _done = Completer<GotPreview?>();
+
+  /// Who is told how far it is made, and how far it comes.
+  final void Function(int pct, int ahead)? onMaking;
+  final void Function(int got, int size)? onProgress;
+  bool stopped = false;
+
+  @override
+  Future<GotPreview?> get done => _done.future;
+
+  @override
+  void stop() {
+    stopped = true;
+    if (!_done.isCompleted) fail('broken off');
+  }
+
+  void got(GotPreview? p) => _done.complete(p);
+  void fail(String why) => _done.completeError(FileError(why));
+}
+
 class FakeFiles implements FilesApi {
   final gets = <FakeGet>[];
+  final previews = <FakePreview>[];
   final asked = <(String, String)>[];
   final overs = <int?>[];
   final refs = <bool>[];
@@ -49,12 +78,19 @@ class FakeFiles implements FilesApi {
   Future<FileList?> list(String device, String term) async => const FileList([]);
 
   @override
-  FileGet get(String device, String addr, {int? askOver, bool refs = false}) {
+  FileGet get(String device, String addr, {int? askOver, bool refs = false, void Function(int got, int size)? onProgress}) {
     asked.add((device, addr));
     overs.add(askOver);
     this.refs.add(refs);
-    gets.add(FakeGet());
+    gets.add(FakeGet(onProgress));
     return gets.last;
+  }
+
+  @override
+  FilePreviewGet preview(String device, String addr,
+      {void Function(int pct, int ahead)? onMaking, void Function(int got, int size)? onProgress}) {
+    previews.add(FakePreview(addr, onMaking, onProgress));
+    return previews.last;
   }
 
   @override
@@ -108,7 +144,7 @@ void main() {
   late FileOpener o;
   final savedCaps = caps, savedChannel = mobileChannel;
 
-  FileOpener make({String os = 'macos', Future<bool> Function(String)? executable}) => FileOpener(
+  FileOpener make({String os = 'macos', Future<bool> Function(String)? executable, bool previews = false}) => FileOpener(
         api: api,
         device: '111',
         meant: (w) => meant(w),
@@ -135,6 +171,7 @@ void main() {
           return true;
         },
         executable: executable,
+        previews: previews,
       );
 
   setUp(() {
@@ -499,9 +536,9 @@ void main() {
         expect(api.gets, hasLength(2));
       }));
 
-  test('after 300 ms it says that it is getting it', () => fakeAsync((a) {
+  test('after 1 s it says that it is getting it', () => fakeAsync((a) {
         tap(file('a.md'));
-        a.elapse(const Duration(milliseconds: 299));
+        a.elapse(const Duration(milliseconds: 999));
         expect((o.note.value, o.fetching), (null, true));
         a.elapse(const Duration(milliseconds: 1));
         expect(o.note.value, '正在取 a.md…（点这里取消）');
@@ -510,6 +547,88 @@ void main() {
         api.gets.single.got(const GotFile('/c/a.md'));
         a.flushMicrotasks();
         expect((o.note.value, o.fetching), (null, false));
+      }));
+
+  test('then how far it is, how fast, and how long it still takes', () => fakeAsync((a) {
+        const size = 12582912, perSecond = 1153433;
+        tap(file('a.png'));
+        a.elapse(const Duration(seconds: 1));
+        expect(o.note.value, '正在取 a.png…（点这里取消）');
+        final g = api.gets.single;
+        g.onProgress!(3355443 - 2 * perSecond, size);
+        expect(o.note.value, '正在取 a.png 1.0 / 12 MB（点这里取消）');
+        a.elapse(const Duration(seconds: 1));
+        g.onProgress!(3355443 - perSecond, size);
+        a.elapse(const Duration(seconds: 1));
+        g.onProgress!(3355443, size);
+        expect(o.note.value, '正在取 a.png 3.2 / 12 MB · 1.1 MB/s · 还要 8 秒（点这里取消）');
+        g.got(const GotFile('/c/a.png'));
+        a.flushMicrotasks();
+        expect((o.note.value, o.fetching), (null, false));
+        g.onProgress!(size, size);
+        expect(o.note.value, isNull, reason: 'it is over');
+      }));
+
+  test('a get that stands still no longer says how fast, nor how long it takes', () => fakeAsync((a) {
+        const size = 12582912, perSecond = 1153433;
+        tap(file('a.png'));
+        a.elapse(const Duration(seconds: 1));
+        final g = api.gets.single;
+        g.onProgress!(3355443 - 2 * perSecond, size);
+        a.elapse(const Duration(seconds: 1));
+        g.onProgress!(3355443 - perSecond, size);
+        a.elapse(const Duration(seconds: 1));
+        g.onProgress!(3355443, size);
+        expect(o.note.value, '正在取 a.png 3.2 / 12 MB · 1.1 MB/s · 还要 8 秒（点这里取消）');
+        // Nothing more is told: the other device tells only when more came.
+        a.elapse(const Duration(seconds: 2));
+        expect(o.note.value, contains('/s · 还要'), reason: 'still some in the last 3 s');
+        a.elapse(const Duration(seconds: 1));
+        expect(o.note.value, '正在取 a.png 3.2 / 12 MB（点这里取消）');
+        g.onProgress!(3355443 + perSecond, size);
+        expect(o.note.value, contains('/s · 还要'));
+        g.got(const GotFile('/c/a.png'));
+        a.flushMicrotasks();
+        a.elapse(const Duration(seconds: 10));
+        expect((o.note.value, o.fetching, a.periodicTimerCount), (null, false, 0));
+      }));
+
+  test('a get that ends within 1 s says nothing, even when it tells how far it is', () => fakeAsync((a) {
+        tap(file('a.png'));
+        a.flushMicrotasks();
+        api.gets.single.onProgress!(5, 10);
+        a.elapse(const Duration(milliseconds: 500));
+        api.gets.single.onProgress!(10, 10);
+        expect(o.note.value, isNull);
+        a.elapse(const Duration(milliseconds: 499));
+        expect(o.note.value, isNull);
+        api.gets.single.got(const GotFile('/c/a.png'));
+        a.elapse(const Duration(seconds: 1));
+        expect(o.note.value, isNull);
+        expect(opened, ['/c/a.png']);
+      }));
+
+  test('told before the quiet time is up: what it says then is how far it is', () => fakeAsync((a) {
+        tap(file('a.png'));
+        a.flushMicrotasks();
+        api.gets.single.onProgress!(5 * 1024, 10 * 1024);
+        a.elapse(const Duration(seconds: 1));
+        expect(o.note.value, '正在取 a.png 5.0 / 10 KB（点这里取消）');
+      }));
+
+  test('the second get after a size question tells how far it is too', () => fakeAsync((a) {
+        tap(file('a.mov'));
+        a.flushMicrotasks();
+        api.gets.single.big(askOver + 1);
+        a.flushMicrotasks();
+        expect(api.gets, hasLength(2));
+        // The quiet time begins again.
+        api.gets.last.onProgress!(1024 * 1024, 10 * 1024 * 1024);
+        expect(o.note.value, isNull);
+        a.elapse(const Duration(seconds: 1));
+        expect(o.note.value, '正在取 a.mov 1.0 / 10 MB（点这里取消）');
+        api.gets.last.onProgress!(2 * 1024 * 1024, 10 * 1024 * 1024);
+        expect(o.note.value, '正在取 a.mov 2.0 / 10 MB · 1.0 MB/s · 还要 8 秒（点这里取消）');
       }));
 
   test('stopped by hand: nothing is said and nothing opens', () => fakeAsync((a) {
@@ -813,5 +932,259 @@ void main() {
       expect(calls, [('share', '/c/a.apk')]);
       expect(shown, isEmpty);
     });
+
+    group('previews', () {
+      const mb = 1024 * 1024;
+      setUp(() {
+        o.dispose();
+        o = make(os: 'android', previews: true);
+      });
+
+      GotPreview preview(String path, {bool stale = false, String? why, int? at, int? orig = 62 * mb ~/ 10}) =>
+          GotPreview(path, kind: PreviewKind.image, bytes: 2 * mb, orig: orig, width: 2048, height: 1536, stale: stale, why: why, at: at);
+
+      /// Taps [name] and hands over [p] as its preview; what the app's page was asked to show of it.
+      Future<ViewFile?> previewed(String name, GotPreview p) async {
+        final f = tap(file(name));
+        await Future<void>.delayed(Duration.zero);
+        api.previews.last.got(p);
+        await f;
+        return viewed.lastOrNull;
+      }
+
+      test('a_picture_is_previewed_on_a_phone', () async {
+        canThere = true;
+        final f = tap(file('a.png', size: 50 * mb));
+        await Future<void>.delayed(Duration.zero);
+        expect((api.previews.single.addr, api.gets.length), ('rapp://111/t/w/a.png', 0));
+        api.previews.single.got(preview('/c/previews/a.png.jpg'));
+        await f;
+        final v = viewed.single;
+        expect((v.path, v.source, v.device), ('/c/previews/a.png.jpg', '/w/a.png', '111'));
+        final p = v.preview!;
+        expect((p.kind, p.bytes, p.orig, p.width, p.height, p.opens), (PreviewKind.image, 2 * mb, 62 * mb ~/ 10, 2048, 1536, true));
+        expect((api.gets.length, confirms.length, calls.length, o.note.value, o.fetching), (0, 0, 0, null, false));
+      });
+
+      test('while it is made and while it comes, the note says how far', () => fakeAsync((a) {
+            tap(file('a.png'));
+            a.flushMicrotasks();
+            final p = api.previews.single;
+            p.onMaking!(0, 1);
+            expect(o.note.value, isNull, reason: 'the quiet time');
+            a.elapse(const Duration(seconds: 1));
+            expect(o.note.value, '排队压缩 a.png（前面还有 1 个）');
+            p.onMaking!(40, 0);
+            expect(o.note.value, '正在压缩 a.png 40%（点这里取消）');
+            p.onProgress!(mb, 2 * mb);
+            expect(o.note.value, '正在取 a.png 1.0 / 2.0 MB（点这里取消）');
+            a.elapse(const Duration(seconds: 1));
+            p.onProgress!(mb + mb ~/ 2, 2 * mb);
+            expect(o.note.value, '正在取 a.png 1.5 / 2.0 MB · 512 KB/s · 还要 1 秒（点这里取消）');
+            // Nothing told yet: as any get.
+            o.stop();
+            a.flushMicrotasks();
+            tap(file('b.png'));
+            a.elapse(const Duration(seconds: 1));
+            expect(o.note.value, '正在取 b.png…（点这里取消）');
+          }));
+
+      test('the preview of a video goes to the app\'s page too', () async {
+        final v = await previewed('a.mov', GotPreview('/c/a.mov.mp4', kind: PreviewKind.video, bytes: 12 * mb, orig: 340 * mb));
+        expect((v!.path, v.preview!.kind, calls.length), ('/c/a.mov.mp4', PreviewKind.video, 0));
+      });
+
+      test('no_preview_means_the_original_as_before', () async {
+        canThere = true;
+        yes = false;
+        final f = tap(file('a.png'));
+        await Future<void>.delayed(Duration.zero);
+        api.previews.single.got(null);
+        await Future<void>.delayed(Duration.zero);
+        expect(api.overs, [askOver]);
+        expect(api.refs, [true]);
+        api.gets.single.big(askOver + 1);
+        await f;
+        expect(confirms.single.size, askOver + 1);
+        expect(offered, [true]);
+        expect(viewed, isEmpty);
+      });
+
+      test('a_computer_never_asks_for_a_preview, nor does a gif or a pdf', () async {
+        Future<void> get(String name) async {
+          final f = tap(file(name));
+          await Future<void>.delayed(Duration.zero);
+          api.gets.last.got(GotFile('/c/$name'));
+          await f;
+        }
+
+        await get('a.gif');
+        await get('a.pdf');
+        o.dispose();
+        o = make(os: 'android');
+        await get('a.png');
+        expect((api.previews.length, api.gets.length), (0, 3));
+      });
+
+      test('a_tap_after_cancel_asks_again', () => fakeAsync((a) {
+            tap(file('a.mov'));
+            a.elapse(const Duration(seconds: 1));
+            api.previews.single.onMaking!(40, 0);
+            o.stop();
+            a.flushMicrotasks();
+            expect((api.previews.single.stopped, o.note.value, o.fetching), (true, null, false));
+            a.elapse(const Duration(seconds: 10));
+            expect(o.note.value, isNull);
+            tap(file('a.mov'));
+            a.flushMicrotasks();
+            expect((api.previews.length, api.gets.length), (2, 0));
+          }));
+
+      test('a stale preview says when it is from; a failed one says why', () async {
+        final at = DateTime(2026, 12, 8, 13, 20).millisecondsSinceEpoch;
+        final v = (await previewed('a.png', preview('/c/a.png.jpg', stale: true, why: 'offline', at: at, orig: null)))!;
+        expect((v.staleLine, v.preview!.orig), ('连不上对方，这是 12月8日 13:20 取的', null));
+        expect(o.note.value, '连不上对方，这是 12月8日 13:20 取的');
+        final f = tap(file('a.png'));
+        await Future<void>.delayed(Duration.zero);
+        api.previews.last.fail('gone');
+        await f;
+        expect((o.note.value, viewed.length, api.gets.length), ('文件已经不在了', 1, 0));
+      });
+
+      test('one too high for the page is the system\'s, with no 「原图」', () async {
+        final dir = Directory.systemTemp.createTempSync('open_file_test');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final path = '${dir.path}/tall.png.jpg';
+        File(path).writeAsBytesSync(tallPng(16385));
+        await previewed('tall.png', preview(path));
+        expect(calls, [('openFile', path)]);
+        expect(viewed, isEmpty);
+      });
+
+      group('the original', () {
+        late Original original;
+        late List<int> sizes;
+        late bool getIt;
+        setUp(() async {
+          canThere = true;
+          original = (await previewed('a.png', preview('/c/a.png.jpg')))!.preview!.original;
+          sizes = [];
+          getIt = true;
+        });
+
+        Future<String?> fetch() => original.fetch(confirm: (size) async {
+              sizes.add(size);
+              return getIt;
+            });
+
+        test('is asked about over the limit, and comes with how far it is', () async {
+          getIt = false;
+          var f = fetch();
+          await Future<void>.delayed(Duration.zero);
+          expect(api.overs, [askOver]);
+          expect(api.refs, [false]);
+          api.gets.last.big(askOver + 1);
+          expect(await f, isNull);
+          expect(sizes, [askOver + 1]);
+          expect((api.gets.length, original.note.value), (1, null));
+          getIt = true;
+          f = fetch();
+          await Future<void>.delayed(Duration.zero);
+          api.gets.last.big(askOver + 1);
+          await Future<void>.delayed(Duration.zero);
+          expect((api.overs.last, api.refs.last, api.gets.length), (null, false, 3));
+          api.gets.last.onProgress!(mb, 10 * mb);
+          expect(original.note.value, gettingWords('a.png', mb, 10 * mb, null));
+          api.gets.last.got(const GotFile('/c/a.png'));
+          expect(await f, '/c/a.png');
+          expect(original.note.value, isNull);
+          // A small one just comes.
+          f = fetch();
+          await Future<void>.delayed(Duration.zero);
+          api.gets.last.got(const GotFile('/c/a.png'));
+          expect((await f, sizes.length), ('/c/a.png', 2));
+        });
+
+        test('one that stands still no longer says how fast', () => fakeAsync((a) {
+              fetch();
+              a.flushMicrotasks();
+              final g = api.gets.last;
+              g.onProgress!(0, 10 * mb);
+              a.elapse(const Duration(seconds: 1));
+              g.onProgress!(mb, 10 * mb);
+              expect(original.note.value, 'a.png 1.0 / 10 MB · 1.0 MB/s · 还要 9 秒');
+              a.elapse(const Duration(seconds: 3));
+              expect(original.note.value, 'a.png 1.0 / 10 MB');
+              g.got(const GotFile('/c/a.png'));
+              a.flushMicrotasks();
+              expect((original.note.value, a.periodicTimerCount), (null, 0));
+            }));
+
+        test('stop breaks it off; what goes wrong is said; one from before says so', () async {
+          var f = fetch();
+          await Future<void>.delayed(Duration.zero);
+          original.stop();
+          expect((await f, api.gets.last.stopped, original.note.value), (null, true, null));
+          f = fetch();
+          await Future<void>.delayed(Duration.zero);
+          api.gets.last.fail('gone');
+          expect((await f, original.note.value), (null, '文件已经不在了'));
+          f = fetch();
+          await Future<void>.delayed(Duration.zero);
+          final at = DateTime(2026, 12, 8, 13, 20).millisecondsSinceEpoch;
+          api.gets.last.got(GotFile('/c/a.png', stale: true, why: 'offline', at: at));
+          expect((await f, original.note.value), ('/c/a.png', '连不上对方，这是 12月8日 13:20 取的'));
+        });
+
+        test('is opened there', () async {
+          var f = original.openThere();
+          await Future<void>.delayed(Duration.zero);
+          expect(original.note.value, '正在那台设备上打开…');
+          api.theres.last.$2.complete((app: 'com.x', name: 'X'));
+          expect((await f, original.note.value), (null, null));
+          expect(apps, [('com.x', 'X')]);
+          away = '已在 mini 上用 X 打开';
+          f = original.openThere();
+          await Future<void>.delayed(Duration.zero);
+          api.theres.last.$2.complete((app: 'com.x', name: 'X'));
+          expect(await f, away);
+          f = original.openThere();
+          await Future<void>.delayed(Duration.zero);
+          api.theres.last.$2.completeError(const FileError('no app'));
+          expect(await f, '那台设备上没有能打开它的应用');
+          f = original.openThere();
+          await Future<void>.delayed(Duration.zero);
+          original.stop();
+          expect((await f, original.note.value), ('', null));
+          api.theres.last.$2.complete((app: 'com.y', name: 'Y'));
+          await Future<void>.delayed(Duration.zero);
+          expect(apps, hasLength(1));
+        });
+      });
+    });
   });
+}
+
+/// A black PNG 8 px wide and [height] high, one bit a pixel: the test's canvas makes none that high.
+List<int> tallPng(int height) {
+  List<int> part(String type, List<int> data) {
+    final body = [...type.codeUnits, ...data];
+    var crc = 0xFFFFFFFF;
+    for (final b in body) {
+      crc ^= b;
+      for (var i = 0; i < 8; i++) {
+        crc = crc.isOdd ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
+      }
+    }
+    List<int> four(int n) => [n >> 24 & 255, n >> 16 & 255, n >> 8 & 255, n & 255];
+    return [...four(data.length), ...body, ...four(crc ^ 0xFFFFFFFF)];
+  }
+
+  return [
+    0x89, ...'PNG\r\n\x1a\n'.codeUnits,
+    ...part('IHDR', [0, 0, 0, 8, 0, 0, height >> 8, height & 255, 1, 0, 0, 0, 0]),
+    ...part('IDAT', zlib.encode(List.filled(2 * height, 0))),
+    ...part('IEND', []), //
+  ];
 }

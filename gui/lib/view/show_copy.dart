@@ -2,6 +2,7 @@
 // §16).
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart' show PlatformException;
 
 import '../mobile_channel.dart';
@@ -52,6 +53,21 @@ const _texts = {
   'java', 'sh', 'css', 'xml', 'ini', 'conf', 'diff', 'patch', //
 };
 
+/// What a preview is of: a picture, or a video (session-resources spec §18).
+enum PreviewKind { image, video }
+
+/// Which files a phone or tablet gets a preview of, by the end of their name in any case. A gif moves, and its preview would
+/// not. The same lists as `kind_of` in `rust/conn/src/res/preview.rs`: it must follow a change here, and the other way round.
+PreviewKind? previewKindOf(String path) {
+  final name = nameOf(path), dot = name.lastIndexOf('.');
+  if (dot <= 0) return null;
+  return switch (name.substring(dot + 1).toLowerCase()) {
+    'png' || 'jpg' || 'jpeg' || 'webp' || 'bmp' || 'heic' => PreviewKind.image,
+    'mp4' || 'mov' || 'm4v' => PreviewKind.video,
+    _ => null,
+  };
+}
+
 /// By the name of [path] and its [size] in bytes. What could run ([runnable]) is nobody's to show: ask that first.
 ViewKind viewKindOf(String path, int size) {
   final name = nameOf(path).toLowerCase(), dot = name.lastIndexOf('.');
@@ -65,7 +81,9 @@ ViewKind viewKindOf(String path, int size) {
 
 /// A copy here of a file of another device.
 class ViewFile {
-  const ViewFile({required this.path, required this.source, required this.device, this.staleLine, this.beside});
+  const ViewFile({required this.path, required this.source, required this.device, this.staleLine, this.beside, this.preview});
+
+  /// Of the preview, when there is one: the file itself is not here.
   final String path;
 
   /// Its path on [device] (an id).
@@ -76,6 +94,38 @@ class ViewFile {
 
   /// Its card and outline; null: there is no session to ask.
   final Beside? beside;
+
+  /// What [path] is a smaller copy of; null: it is the file itself.
+  final PreviewOf? preview;
+}
+
+/// The preview of a picture or video, of [bytes]. The file itself has [orig] bytes and is [width] × [height] (null: not
+/// known); [opens]: its device can open it there. [original] gets it.
+class PreviewOf {
+  const PreviewOf(
+      {required this.kind, required this.bytes, this.orig, this.width, this.height, this.opens = false, required this.original});
+  final PreviewKind kind;
+  final int bytes;
+  final int? orig, width, height;
+  final bool opens;
+  final Original original;
+}
+
+/// The file a preview is of, for a person on its page who asks for it.
+abstract class Original {
+  /// How far it is on its way, or for a while what went wrong; once it is here, null or that it is a copy from before.
+  ValueListenable<String?> get note;
+
+  /// Gets it: when more must come than the person allowed without a question, [confirm] is asked first with its size.
+  /// Its path here; null when it was stopped, refused at the question, or failed (then [note] says why).
+  Future<String?> fetch({required Future<bool> Function(int size) confirm});
+
+  /// Breaks off [fetch], or the wait in [openThere]. Nothing is said.
+  void stop();
+
+  /// Has its device open it. What to tell the person; null when the app went to the session that opened it, empty
+  /// when it was stopped.
+  Future<String?> openThere();
 }
 
 /// So much of a text is looked at for a NUL, which no text has.
@@ -126,9 +176,11 @@ Future<String?> openCopy(ViewFile f,
 }
 
 /// Shows the copy [f] on this phone or tablet: Markdown, a picture or text with [view], a web page in the app, anything else
-/// by the system. What could run is only shared.
+/// by the system; the preview of a video with [view] too. What could run is only shared.
 Future<void> showCopy(ViewFile f, {required Future<void> Function(ViewFile f) view, String? os}) async {
   if (runnable(f.path, os ?? Platform.operatingSystem)) return mobileChannel.share(f.path);
+  // A picture's takes the way of any picture.
+  if (f.preview?.kind == PreviewKind.video) return view(f);
   switch (viewKindOf(f.path, FileStat.statSync(f.path).size)) {
     case ViewKind.text when _hasNul(f.path):
       await _openBySystem(f.path);

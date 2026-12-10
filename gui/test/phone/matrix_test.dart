@@ -358,6 +358,9 @@ void main() {
       await tester.scrollUntilVisible(row, 100);
       await tester.tap(row.first);
       await tester.pump(const Duration(milliseconds: 400));
+      // The card it opened stands at the top: back there, so no row is left half under the header by the scroll.
+      tester.state<ScrollableState>(find.descendant(of: find.byType(HomeScreen), matching: find.byType(Scrollable)).first).position.jumpTo(0);
+      await tester.pump();
     }
     await body(where);
     expect(tester.takeException(), isNull, reason: '$where end');

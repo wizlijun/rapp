@@ -99,6 +99,11 @@ impl TestDaemon {
             .write_all(format!("{}\n", json!({"spawn":id,"args":args})).as_bytes())
             .unwrap();
     }
+    fn spawn_env(&mut self, id: u64, args: &[&str], env: Value) {
+        self.s
+            .write_all(format!("{}\n", json!({"spawn":id,"args":args,"env":env})).as_bytes())
+            .unwrap();
+    }
     fn kill(&mut self, id: u64) {
         self.s
             .write_all(format!("{}\n", json!({"kill":id})).as_bytes())
@@ -141,6 +146,29 @@ fn hand_spawns_and_reports_exit() {
         .unwrap();
     assert_eq!(out, "hello\n");
     assert_eq!(d.next(), json!({"exited":7,"code":3}));
+}
+
+/// The token comes through the environment; any other name is dropped.
+#[test]
+fn hand_passes_only_the_token_env() {
+    let dir = tempfile::Builder::new()
+        .prefix("ag")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let host = script(
+        dir.path(),
+        "[ \"$1\" = warm ] && exit 0\necho \"$RAPP_TOKEN|$RAPP_OTHER\"",
+    );
+    let (l, _rt) = start(dir.path(), host);
+    let mut d = TestDaemon::accept(&l);
+    d.spawn_env(1, &["x"], json!({"RAPP_TOKEN":"sekrit","RAPP_OTHER":"no"}));
+    let m = d.next();
+    assert_eq!(m["spawned"], json!(1), "{m}");
+    let mut out = String::new();
+    std::fs::File::from(d.fds.remove(1))
+        .read_to_string(&mut out)
+        .unwrap();
+    assert_eq!(out, "sekrit|\n");
 }
 
 #[test]

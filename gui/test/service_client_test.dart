@@ -63,6 +63,9 @@ class FakeService {
 
   /// What `res_put` is answered with, line by line; null: it is not known. Its connection goes into [filesHeld].
   List<Map<String, dynamic>>? putLines;
+
+  /// What `res_get` is answered with, line by line, before [replies]; its connection goes into [filesHeld].
+  List<Map<String, dynamic>>? getLines;
   final filesHeld = <Socket>[];
 
   int get port => server.port;
@@ -164,6 +167,12 @@ class FakeService {
           s.done.then((_) {}, onError: (_) {});
           filesHeld.add(s);
           for (final l in putLines!) {
+            s.write('${jsonEncode(l)}\n');
+          }
+        case 'res_get' when getLines != null:
+          s.done.then((_) {}, onError: (_) {});
+          filesHeld.add(s);
+          for (final l in getLines!) {
             s.write('${jsonEncode(l)}\n');
           }
         case 'res_ls' || 'res_get' when holdFiles:
@@ -1208,7 +1217,7 @@ void main() {
         final got = await files.get('111', 'rapp://1').done;
         expect((got.path, got.stale, got.why, got.at), ('/c/a.md', false, null, null));
         expect(svc.received, [
-          {'cmd': 'res_get', 'addr': 'rapp://1', 'ui': true},
+          {'cmd': 'res_get', 'addr': 'rapp://1', 'ui': true, 'progress': true},
         ]);
         svc.replies['res_get'] = {'ok': false, 'error': 'gone'};
         await expectLater(files.get('111', 'rapp://1').done, throwsA(isA<FileError>().having((e) => e.why, 'why', 'gone')));
@@ -1219,7 +1228,7 @@ void main() {
         await expectLater(
             files.get('111', 'rapp://1', askOver: 5, refs: true).done, throwsA(isA<FileTooBig>().having((e) => e.size, 'size', 6)));
         expect(svc.received, [
-          {'cmd': 'res_get', 'addr': 'rapp://1', 'ui': true, 'ask_over': 5, 'refs': true},
+          {'cmd': 'res_get', 'addr': 'rapp://1', 'ui': true, 'ask_over': 5, 'refs': true, 'progress': true},
         ]);
       });
 
@@ -1246,6 +1255,46 @@ void main() {
       });
 
       Matcher failsWith(String why) => throwsA(isA<FileError>().having((e) => e.why, 'why', why));
+
+      test('gets one telling how far it is; an older service only answers', () async {
+        svc.getLines = [
+          {'got': 0, 'size': 10},
+          {'got': 10, 'size': 10},
+          {'ok': true, 'path': '/c/a.md', 'bytes': 10, 'fresh': true},
+        ];
+        final far = <(int, int)>[];
+        expect((await files.get('111', 'rapp://1', onProgress: (got, size) => far.add((got, size))).done).path, '/c/a.md');
+        expect(far, [(0, 10), (10, 10)]);
+        svc.getLines = [
+          {'ok': true, 'path': '/c/a.md', 'bytes': 10, 'fresh': true},
+        ];
+        var told = 0;
+        expect((await files.get('111', 'rapp://1', onProgress: (_, _) => told++).done).path, '/c/a.md');
+        expect(told, 0);
+        svc.getLines = [
+          {'got': 0, 'size': 10},
+          {'ok': false, 'error': 'big', 'size': 10},
+        ];
+        await expectLater(files.get('111', 'rapp://1', askOver: 5).done, throwsA(isA<FileTooBig>().having((e) => e.size, 'size', 10)));
+        await until(() => svc.filesHeld.isEmpty);
+      });
+
+      test('a get whose connection ends without a reply is broken off', () async {
+        svc.getLines = [
+          {'got': 5, 'size': 10},
+        ];
+        var told = 0;
+        final g = files.get('111', 'rapp://1', onProgress: (_, _) => told++);
+        final done = expectLater(g.done, failsWith('broken off'));
+        await until(() => svc.filesHeld.length == 1 && told == 1);
+        svc.filesHeld.single.destroy();
+        await done;
+      });
+
+      test('a computer shows originals: no preview is got', () async {
+        expect(await files.preview('111', 'rapp://1/a.png').done, isNull);
+        expect(svc.received, isEmpty);
+      });
 
       test('puts one as a person, telling how far it is', () async {
         svc.putLines = [

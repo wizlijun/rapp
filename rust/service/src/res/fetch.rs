@@ -11,12 +11,14 @@ use rapp_net::line::{err, ok};
 use rapp_net::msg::Op;
 use serde_json::{json, Value};
 use std::sync::Arc;
+use tokio::sync::watch;
 
-/// Another device, for as long as `asker` is there.
+/// Another device, for as long as `asker` is there. `far`: where how much of a file is here goes, `(got, size)`.
 struct Other<'a> {
     state: &'a State,
     device: &'a str,
     asker: Asker,
+    far: watch::Sender<(u64, u64)>,
 }
 
 impl Giver for Other<'_> {
@@ -29,6 +31,10 @@ impl Giver for Other<'_> {
         self.state.activity.touch();
     }
 
+    fn progress(&self, got: u64, size: u64) {
+        self.far.send_replace((got, size));
+    }
+
     async fn unwanted(&self) {
         self.asker.gone().await
     }
@@ -38,8 +44,8 @@ impl Giver for Other<'_> {
 /// An address of this very device gives the file itself. When `asker` goes away the transfer is broken off. When more than
 /// `ask_over` bytes must come, none does and there is no line: the error is `big`, with the `size` of the file.
 /// `refs`, only with `ui`: what a document of another device refers to comes too, as far as it does (`fetch_refs`), before the
-/// reply, which is about the document alone.
-pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
+/// reply, which is about the document alone; so is `far`, where how much of the file is here goes, `(got, size)`.
+pub async fn get(state: &Arc<State>, cmd: &Value, far: watch::Sender<(u64, u64)>, asker: Asker) -> Value {
     let (data, own) = match here(state) {
         Ok(h) => h,
         Err(r) => return own_lack(r),
@@ -47,7 +53,7 @@ pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
     let Some((device, term, path)) = addressed(cmd) else { return err("bad address") };
     let (ts, mine, ui) = (now_ms(), device == own, cmd["ui"] == true);
     let (ask_over, mut moved) = (cmd["ask_over"].as_u64(), 0);
-    let other = Other { state, device: &device, asker };
+    let other = Other { state, device: &device, asker, far };
     let mut copy = None;
     let r = if mine {
         match open(state, &term, &path, ui, ("local", None)).await {
@@ -57,7 +63,7 @@ pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
     } else {
         match store::local_path(&data, &device, &path) {
             Ok(dest) => {
-                let r = fetch::fetch(&data, &dest, &other, &Want { term: &term, path: &path, ui, ask_over }, &mut moved).await;
+                let r = fetch::fetch(&data, &dest, &other, &Want { term: &term, path: &path, ui, ask_over, preview: false }, &mut moved).await;
                 copy = (r["ok"] == true && r["stale"] != true).then_some(dest);
                 r
             }
@@ -137,7 +143,14 @@ mod tests {
         let (state, long) = (&d.svc.state, std::time::Duration::from_secs(600));
         assert!(state.activity.quiet_for(long));
         let (_program, conn) = tokio::io::duplex(1);
-        attended(&mut tokio::io::BufReader::new(conn), |asker| async move { Other { state, device: "123456789", asker }.moves() }).await;
+        let (far, at) = tokio::sync::watch::channel((0, 0));
+        attended(&mut tokio::io::BufReader::new(conn), |asker| async move {
+            let other = Other { state, device: "123456789", asker, far };
+            other.moves();
+            other.progress(1, 5);
+        })
+        .await;
         assert!(!state.activity.quiet_for(long));
+        assert_eq!(*at.borrow(), (1, 5));
     }
 }

@@ -38,6 +38,17 @@ if [ "$(readlink "$CLI")" = "$APP/Contents/MacOS/rapp-cli" ]; then
     mkdir -p "/Library/Application Support/rapp"
     echo "$INSTALL_LEVEL" > "/Library/Application Support/rapp/install-level"
 fi
+# "Follow the screen" is installed (sudo rapp screen install): its root jobs run programs from the app, so the app stays
+# root's (never the user's, below), and its daemon and hands restart from the new app for the recorded owner.
+SCREEN=0
+if [ -e "/Library/LaunchDaemons/com.rapp.screen-daemon.plist" ]; then
+    SCREEN=1
+    chown -R root:wheel "$APP"
+    chmod -R go-w "$APP"
+    OWNER_NAME=$(sed -n 's/^name=//p' "/Library/Application Support/rapp/owner" 2>/dev/null | head -1)
+    /bin/bash "$APP/Contents/Resources/screen-install.sh" install "$APP" "$OWNER_NAME" ||
+        echo "rapp postinstall: screen-install.sh failed; the app stays root's" >&2
+fi
 USER_NAME=$(stat -f %Su /dev/console)
 if [ -z "$USER_NAME" ] || [ "$USER_NAME" = root ] || [ "$USER_NAME" = loginwindow ]; then
     exit 0
@@ -73,8 +84,9 @@ sudo -u "$USER_NAME" tee "$PLIST" >/dev/null <<PLIST
 </plist>
 PLIST
 
-# The pkg installs as root; the user must own the app so the service can replace it later.
-[ -n "$USER_NAME" ] && chown -R "$USER_NAME":staff "$APP"
+# The pkg installs as root; the user must own the app so the service can replace it later (with "follow the screen",
+# the screen daemon replaces it and it stays root's).
+[ "$SCREEN" = 0 ] && [ -n "$USER_NAME" ] && chown -R "$USER_NAME":staff "$APP"
 
 # Reinstall: stop the old agent first so the new binary is what runs.
 # bootout returns before the old service has exited; bootstrapping then fails with

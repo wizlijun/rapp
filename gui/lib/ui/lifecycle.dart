@@ -60,6 +60,17 @@ class SessionRecord {
 
   String get key => '$id/$app';
 
+  /// The desktop of a device that follows its screen is opened as the owner's own, not as what is on the screen
+  /// (spec 2026-12-08 login window §4); kept across reconnects.
+  bool own = false;
+
+  /// What was on the screen (`ScreenInfo.key`) when this record's session was opened; null when it was not asked.
+  String? screenKey;
+
+  /// This record's last open asked to follow the screen (`follow`). False for one sent before the device said it
+  /// follows its screen: the device gave the owner's own desktop then, whoever is on the screen.
+  bool askedFollow = false;
+
   /// This opening of the session (it stays across reconnects); in every input record.
   final String run = newRecordId();
 }

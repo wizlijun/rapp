@@ -40,4 +40,61 @@ class WebPreviewTest {
             check(false, s, "$dir/a.html", null)
         }
     }
+
+    private fun reader(url: String, scheme: String?, path: String?, main: Boolean = true, gesture: Boolean = true) =
+        decide(PageKind.READER, url, scheme, path, main, gesture, dir)
+
+    /** The table of the built-in browser spec §4.4, for the reader. */
+    @Test fun theReaderGoesOnlyWhereTheTableSays() {
+        assertEquals(Decision.Allow, reader(READER_URL, "file", READER_DIR + "index.html", gesture = false))
+        assertEquals(Decision.Cancel, reader("file://" + READER_DIR + "reader.js", "file", READER_DIR + "reader.js"))
+        assertEquals(Decision.Browser("https://e.test/a"), reader("https://e.test/a", "https", "/a"))
+        assertEquals("a script went there by itself", Decision.Cancel, reader("https://e.test/a", "https", "/a", gesture = false))
+        assertEquals(Decision.Open("%E5%9B%BE%201/b%5B1%5D.png"), reader("file://x", "file", "$dir/图 1/b[1].png"))
+        assertEquals(Decision.Open("none.md"), reader("file://x", "file", "$dir/none.md"))
+        assertEquals(Decision.Cancel, reader("file://x", "file", "$dir/a.html", gesture = false))
+        for (p in listOf("$dir/../key", "$dir/", "$dir", dir.path + "2/a.html", "/etc/hosts", "$dir//a.html")) {
+            assertEquals(p, Decision.Cancel, reader("file://x", "file", p))
+        }
+        assertEquals(Decision.Act("ask-card"), reader("rapp-do:ask-card", "rapp-do", null))
+        assertEquals("only when tapped", Decision.Cancel, reader("rapp-do:ask-card", "rapp-do", null, gesture = false))
+        assertEquals(Decision.Cancel, reader("rapp-do:run", "rapp-do", null))
+        for (s in listOf("content", "intent", "javascript", "about", "data", "tel", "rapp", null)) {
+            assertEquals("$s", Decision.Cancel, reader("$s:x", s, "$dir/a.html"))
+        }
+        for (u in listOf(READER_URL, "https://e.test")) {
+            assertEquals("no frames: $u", Decision.Cancel, reader(u, u.substringBefore(':'), READER_DIR + "index.html", main = false))
+        }
+    }
+
+    @Test fun aCopyPageGoesWhereItDidAndTakesNoAction() {
+        fun copy(url: String, scheme: String?, path: String?, main: Boolean = true, gesture: Boolean = true) =
+            decide(PageKind.COPY, url, scheme, path, main, gesture, dir)
+        assertEquals(Decision.Cancel, copy("rapp-do:ask-card", "rapp-do", null))
+        assertEquals(Decision.Allow, copy("file://x", "file", "$dir/a.html"))
+        assertEquals(Decision.Cancel, copy("file://x", "file", "$dir/../key"))
+        assertEquals(Decision.Browser("https://e.test"), copy("https://e.test", "https", ""))
+        assertEquals(Decision.Cancel, copy("https://e.test", "https", "", gesture = false))
+        assertEquals(Decision.Allow, copy("https://e.test/f", "https", "/f", main = false))
+        assertEquals(Decision.Cancel, copy(READER_URL, "file", READER_DIR + "index.html"))
+    }
+
+    @Test fun theReaderLoadsOnlyPicturesOfItsDirectoryAndItsOwnFiles() {
+        File(dir, "c.png").writeText("x")
+        File(dir, "s.js").writeText("x")
+        assertEquals(true, readerMayLoad("file", "$dir/c.png", dir))
+        assertEquals(true, readerMayLoad("file", "$dir/图 1/b[1].png", dir))
+        assertEquals(true, readerMayLoad("file", READER_DIR + "reader.js", dir))
+        assertEquals(true, readerMayLoad("data", null, dir))
+        for (p in listOf("$dir/s.js", "$dir/a.html", "$dir/in", "$dir/out", "$dir/none.png", "$dir/../key", READER_DIR + "../x")) {
+            assertEquals(p, false, readerMayLoad("file", p, dir))
+        }
+        for (s in listOf("https", "http", "content", "ftp", null)) assertEquals("$s", false, readerMayLoad(s, "$dir/c.png", dir))
+    }
+
+    @Test fun aStringGoesIntoAScriptWhole() {
+        val nasty = "a\"b\\c\n</script>" + Char(0x2028) + Char(0x2029) + Char(0) + "中"
+        val u = "\\" + "u"
+        assertEquals("\"a\\\"b\\\\c" + u + "000a" + u + "003c/script>" + u + "2028" + u + "2029" + u + "0000中\"", jsString(nasty))
+    }
 }

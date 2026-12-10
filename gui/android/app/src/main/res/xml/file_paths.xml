@@ -3,6 +3,7 @@
 <paths>
     <files-path name="transfers" path="rapp/files/transfers/"/>
     <files-path name="from" path="rapp/files/from/"/>
+    <files-path name="previews" path="rapp/files/previews/"/>
     <files-path name="logs" path="rapp/logs/"/>
     <cache-path name="cache" path="."/>
 </paths>

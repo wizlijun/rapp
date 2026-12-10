@@ -36,6 +36,7 @@ pub mod prelogin;
 mod probe;
 mod relay_link;
 mod res;
+pub mod screen;
 mod share_cmds;
 mod sharing;
 mod shares;
@@ -71,6 +72,7 @@ pub use ai_usage::AiUsageOpts;
 pub use host::{HostOpts, Waits};
 pub use load::LoadOpts;
 pub use prelogin::{HostSpawner, Prelogin, SharedHostSpawner, SpawnedHost, REASON_OCCUPIED};
+pub use screen::ScreenOpts;
 pub use rapp_update::{Runner, SystemRunner};
 pub use supervise::Resident;
 pub use update::Procs;
@@ -303,7 +305,14 @@ pub struct Service {
 impl Service {
     pub async fn start(opts: Opts) -> Result<Service> {
         let pre = opts.prelogin.then_some(Prelogin { occupied: false });
-        Self::start_inner(opts, pre, None).await
+        Self::start_inner(opts, pre, None, None).await
+    }
+
+    /// `start`, with the owner's `desktop:` following the Mac's screen (macOS, follow-the-screen spec §4–§5): the
+    /// real service passes `ScreenOpts::system()`. Not for `--prelogin`.
+    pub async fn start_with_screen(opts: Opts, screen: ScreenOpts) -> Result<Service> {
+        anyhow::ensure!(!opts.prelogin, "prelogin does not follow the screen");
+        Self::start_inner(opts, None, None, Some(screen)).await
     }
 
     /// Starts `rapp-service` in `--prelogin` mode (Windows, macOS): strictly read-only on
@@ -314,13 +323,14 @@ impl Service {
         prelogin: Prelogin,
         spawner: Option<SharedHostSpawner>,
     ) -> Result<Service> {
-        Self::start_inner(opts, Some(prelogin), spawner).await
+        Self::start_inner(opts, Some(prelogin), spawner, None).await
     }
 
     async fn start_inner(
         opts: Opts,
         prelogin_mode: Option<Prelogin>,
         prelogin_spawner: Option<SharedHostSpawner>,
+        screen: Option<ScreenOpts>,
     ) -> Result<Service> {
         if let Some(pre) = prelogin_mode {
             return Self::start_prelogin_inner(opts, pre, prelogin_spawner).await;
@@ -482,7 +492,9 @@ impl Service {
             prelogin_spawner: None,
             system_checks: Default::default(),
             res,
+            previews: Default::default(),
             auth: Default::default(),
+            screen: screen.map(|o| Arc::new(screen::Follow::new(o))),
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");
@@ -524,6 +536,8 @@ impl Service {
             companion::spawn(state.clone()),
             auth::spawn(state.clone()),
         ];
+        // `rapp-host screen`, while this service follows the screen.
+        tasks.extend(screen::spawn(state.clone()));
         #[cfg(unix)]
         if let Some(sock) = ipc_sock {
             tasks.push(tokio::spawn(ipc::serve_sock(state.clone(), sock, ipc_token.clone())));
@@ -663,7 +677,9 @@ impl Service {
             prelogin_spawner: effective_spawner,
             system_checks: Default::default(),
             res: Default::default(),
+            previews: Default::default(),
             auth: Default::default(),
+            screen: None,
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");
@@ -730,6 +746,9 @@ impl Service {
             ep.close(0u32.into(), b"service stopped");
         }
         self.state.workers.close_all();
+        if let Some(screen) = &self.state.screen {
+            screen.stop();
+        }
     }
 }
 

@@ -262,21 +262,16 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                     },
                     "res_add" => crate::res::local::add(state, &cmd).await,
                     "res_ls" => res_ls(state, &cmd).await,
-                    "res_get" => attended(lines.get_mut(), |asker| crate::res::fetch::get(state, &cmd, asker)).await,
+                    "res_get" => {
+                        let (far, at) = tokio::sync::watch::channel((0, 0));
+                        let work = attended(lines.get_mut(), |asker| crate::res::fetch::get(state, &cmd, far, asker));
+                        telling(work, at, &mut w, "got", cmd["progress"] == true).await
+                    }
                     "res_open" => crate::res::there::ask(state, &cmd).await,
                     "res_put" => {
                         let (far, at) = tokio::sync::watch::channel((0, 0));
                         let work = attended(lines.get_mut(), |asker| res_put(state, &cmd, far, asker));
-                        if cmd["progress"] == true {
-                            let near = &tokio::sync::Mutex::new(&mut w);
-                            // When this fails, so does the reply.
-                            let tell = |sent, size| async move {
-                                let _ = write_json(&mut **near.lock().await, &json!({"sent": sent, "size": size})).await;
-                            };
-                            rapp_conn::res::send::telling(work, at, tell).await
-                        } else {
-                            work.await
-                        }
+                        telling(work, at, &mut w, "sent", cmd["progress"] == true).await
                     }
                     "pipe" => match pipe(state, &cmd).await {
                         Ok((p, path)) => {
@@ -324,6 +319,19 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
     let tick = rapp_net::quic::TRAFFIC_TICK;
     let _ = rapp_net::quic::splice_watched(&mut near, &mut far, &meter, tick, || state.activity.touch()).await;
     Ok(())
+}
+
+/// `work` to its end, which is a transfer that leaves `(moved, size)` in `far`. With `progress`, lines `{<what>: moved, "size"}`
+/// go to `w` meanwhile (`send::telling`); when one fails, so does the reply.
+async fn telling<T, W: AsyncWrite + Unpin>(work: impl Future<Output = T>, far: tokio::sync::watch::Receiver<(u64, u64)>, w: &mut W, what: &str, progress: bool) -> T {
+    if !progress {
+        return work.await;
+    }
+    let near = &tokio::sync::Mutex::new(w);
+    let tell = |moved, size| async move {
+        let _ = write_json(&mut **near.lock().await, &json!({what: moved, "size": size})).await;
+    };
+    rapp_conn::res::send::telling(work, far, tell).await
 }
 
 /// Completes when the client closes its end. Never once it has sent something more, which stays in the buffer.
