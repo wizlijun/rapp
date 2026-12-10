@@ -113,6 +113,9 @@ pub async fn shares(state: &Arc<State>, cmd: &Value) -> Value {
                 let mut v = row(&me, s.port, s.protocol(), &s.note, allow, listening, s.local);
                 v["proto"] = json!(s.protocol().as_str());
                 v["proto_auto"] = json!(s.proto_auto);
+                if s.temp() {
+                    v["lease"] = json!(true);
+                }
                 if let Some(kind) = &s.kind {
                     v["kind"] = json!(kind);
                 }

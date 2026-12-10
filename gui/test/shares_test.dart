@@ -3,6 +3,12 @@ import 'package:rapp/service_client.dart';
 import 'package:rapp/shares.dart';
 
 void main() {
+  test('lease makes a row temporary', () {
+    Map<String, dynamic> m(Map<String, dynamic> x) => {'port': 1, ...x};
+    expect(ShareRow.fromJson(m({'lease': true})).temp, isTrue);
+    expect(ShareRow.fromJson(m({})).temp, isFalse);
+  });
+
   test('the exact row the service sends', () {
     final r = ShareRow.fromJson({
       'port': 8000,
