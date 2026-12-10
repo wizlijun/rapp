@@ -254,7 +254,7 @@ async fn take(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, name): (&str,
                 Ok((p, claim)) => {
                     path = p.to_string_lossy().into_owned();
                     let by = peer.id.clone().unwrap_or_default();
-                    state.res.add(term, Grant { path: p, how: How::Put, by, at: now_ms(), seen: None, ok: false });
+                    state.res.add(term, Grant { path: p, how: How::Put, by, at: now_ms(), seen: None, ok: false, dir: false });
                     drop(claim);
                     saved(state).await;
                     there(&path)
@@ -327,7 +327,7 @@ mod tests {
         let (state, long) = (&d.svc.state, Duration::from_secs(600));
         let f = std::fs::canonicalize(d.dir.path()).unwrap().join("a.md");
         std::fs::write(&f, "hello").unwrap();
-        state.res.add("t", Grant { path: f.clone(), how: How::Said, by: "t".into(), at: 1, seen: None, ok: false });
+        state.res.add("t", Grant { path: f.clone(), how: How::Said, by: "t".into(), at: 1, seen: None, ok: false, dir: false });
         let peer = Peer { addr: String::new(), name: None, id: None, path: "lan", fp: None, guest: false };
         let (near, mut far) = tokio::io::duplex(1000);
         assert!(state.activity.quiet_for(long));
@@ -374,7 +374,7 @@ mod tests {
         }
         std::fs::write(&txt, "hello").unwrap();
         for p in [&png, &txt] {
-            state.res.add("t", Grant { path: p.clone(), how: How::Said, by: "t".into(), at: 1, seen: None, ok: false });
+            state.res.add("t", Grant { path: p.clone(), how: How::Said, by: "t".into(), at: 1, seen: None, ok: false, dir: false });
         }
         let peer = Peer { addr: String::new(), name: None, id: None, path: "lan", fp: None, guest: false };
         assert_eq!(preview_of(state, &peer, &png, 0).await, (ok(json!({"making": true, "pct": 0, "ahead": 0})), vec![]));
@@ -493,7 +493,7 @@ mod tests {
             far.write_all(b"hello").await.unwrap();
             let (path, claim) = keep(&mut near, i, 5, 1_700_000_000_123, &used, &mut moved).await.1.ok().unwrap();
             tokio::time::sleep(Duration::from_millis(300)).await;
-            state.res.add("t", Grant { path: path.clone(), how: How::Put, by: "123456789".into(), at: 1, seen: None, ok: false });
+            state.res.add("t", Grant { path: path.clone(), how: How::Put, by: "123456789".into(), at: 1, seen: None, ok: false, dir: false });
             drop(claim);
             path
         };
@@ -509,7 +509,7 @@ mod tests {
             let path = dir.join(name);
             std::fs::write(&path, "hello").unwrap();
             File::options().write(true).open(&path).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_millis(1_700_000_000_123)).unwrap();
-            Grant { path, how, by: "123456789".into(), at: 1, seen: None, ok: false }
+            Grant { path, how, by: "123456789".into(), at: 1, seen: None, ok: false, dir: false }
         };
         let find = |g: &[Grant], from, size, mtime| taken_before(g, from, "a.md", size, mtime).map(|p| p.file_name().unwrap().to_str().unwrap().to_string());
         let put = [grant("a.md", How::Put), grant("a-2.md", How::Put), grant("b.md", How::Put)];

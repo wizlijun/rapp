@@ -159,7 +159,7 @@ pub async fn add(state: &Arc<State>, cmd: &Value) -> Value {
                 Ok((canon, size)) => {
                     let path = canon.to_string_lossy().into_owned();
                     added.push(json!({"path": path, "addr": rapp_net::res_addr::format(&device, &term, &path)}));
-                    state.res.add(&term, Grant { path: canon, how: How::Said, by: term.clone(), at, seen: None, ok: false });
+                    state.res.add(&term, Grant { path: canon, how: How::Said, by: term.clone(), at, seen: None, ok: false, dir: false });
                     (path, size, "ok")
                 }
                 Err(why) => {
@@ -296,7 +296,7 @@ pub async fn open(state: &Arc<State>, term: &str, path: &str, ui: bool, from: (&
         if ui {
             // Every time: the document may refer to more than when it was handed over or opened before.
             for (path, _) in refs_of(&path, &file).iter().filter_map(|r| fit(r, &home, &data).ok()) {
-                state.res.add(&term, Grant { path, how: How::Screen, by: term.clone(), at: now_ms(), seen: None, ok: false });
+                state.res.add(&term, Grant { path, how: How::Screen, by: term.clone(), at: now_ms(), seen: None, ok: false, dir: false });
             }
         }
         Ok(Open { file, path, size: m.len(), mtime: super::store::mtime_ms(&m) })
@@ -351,7 +351,7 @@ mod tests {
     fn listed(d: &Dev, dir: &Path, name: &str, how: How) -> PathBuf {
         let path = dir.join(name);
         fs::write(&path, "x").unwrap();
-        d.svc.state.res.add(T, Grant { path: path.clone(), how, by: T.into(), at: 1, seen: None, ok: false });
+        d.svc.state.res.add(T, Grant { path: path.clone(), how, by: T.into(), at: 1, seen: None, ok: false, dir: false });
         path
     }
 

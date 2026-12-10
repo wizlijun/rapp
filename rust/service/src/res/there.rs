@@ -155,7 +155,7 @@ mod tests {
         }
 
         fn add(d: &Dev, path: PathBuf, how: How) -> String {
-            d.svc.state.res.add(T, Grant { path: path.clone(), how, by: T.into(), at: 1, seen: None, ok: false });
+            d.svc.state.res.add(T, Grant { path: path.clone(), how, by: T.into(), at: 1, seen: None, ok: false, dir: false });
             path.to_str().unwrap().into()
         }
 

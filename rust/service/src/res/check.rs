@@ -60,7 +60,7 @@ pub fn may_read(a: &Ask) -> Result<PathBuf, Refuse> {
         Err(_) => {
             let l = lexical(a.path);
             let near = nearest(&l);
-            let hit = [&l, &near].into_iter().find(|p| a.grants.iter().any(|g| &g.path == *p));
+            let hit = [&l, &near].into_iter().find(|p| file_item(a.grants, p).is_some() || in_opened_folder(a, p));
             return Err(match hit {
                 Some(p) if denied(p, a.home, a.data) => Refuse::Denied,
                 Some(_) => Refuse::Gone,
@@ -68,11 +68,89 @@ pub fn may_read(a: &Ask) -> Result<PathBuf, Refuse> {
             });
         }
     };
-    let g = a.grants.iter().find(|g| g.path == canon).ok_or(Refuse::NotHandedOver)?;
+    let g = file_item(a.grants, &canon);
+    if g.is_none() && !in_opened_folder(a, &canon) { return Err(Refuse::NotHandedOver); }
     if denied(&canon, a.home, a.data) { return Err(Refuse::Denied); }
     if !std::fs::metadata(&canon).map(|m| m.is_file()).unwrap_or(false) { return Err(Refuse::Gone); }
-    if g.how == How::Screen && !g.ok && !a.ui { return Err(Refuse::NeedsAPerson); }
+    if g.is_some_and(|g| g.how == How::Screen && !g.ok) && !a.ui { return Err(Refuse::NeedsAPerson); }
     Ok(canon)
+}
+
+/// The item for the file at `p`: folders are not read.
+fn file_item<'a>(grants: &'a [Grant], p: &Path) -> Option<&'a Grant> {
+    grants.iter().find(|g| !g.dir && g.path == p)
+}
+
+/// Row 3 widened (spec §19 item 6): a person asks for `p` (resolved) right in a folder of the list that somebody opened,
+/// and its name is not hidden. One level only.
+fn in_opened_folder(a: &Ask, p: &Path) -> bool {
+    a.ui
+        && p.file_name().is_some_and(|n| !n.to_string_lossy().starts_with('.'))
+        && p.parent().is_some_and(|up| a.grants.iter().any(|g| g.dir && g.ok && g.path == up))
+}
+
+/// The canonical path of a folder to list, or why not. `a.ui` plays no part: what is in a listed folder is told to whoever
+/// asks, as its items' sizes are.
+#[allow(dead_code, reason = "the folder listing (Task 4) calls it")]
+pub fn may_list(a: &Ask) -> Result<PathBuf, Refuse> {
+    if !a.alive { return Err(Refuse::NoSession); }
+    let folder = |p: &Path| a.grants.iter().any(|g| g.dir && g.path == p);
+    let canon = match std::fs::canonicalize(a.path) {
+        Ok(c) => c,
+        Err(_) => {
+            let l = lexical(a.path);
+            return Err(if folder(&l) || folder(&nearest(&l)) { Refuse::Gone } else { Refuse::NotHandedOver });
+        }
+    };
+    if !folder(&canon) { return Err(Refuse::NotHandedOver); }
+    if denied(&canon, a.home, a.data) || excluded_dir(&canon, a.home) { return Err(Refuse::Denied); }
+    if !std::fs::metadata(&canon).map(|m| m.is_dir()).unwrap_or(false) { return Err(Refuse::Gone); }
+    Ok(canon)
+}
+
+/// Whether `canon` is a folder nobody may open (spec §19 item 1): the root, home, a drive root and a few system places.
+/// Home is compared as given and resolved, since `canon` is resolved and home may be a link.
+#[allow(dead_code, reason = "folders found on the screen (Task 3) are checked with it")]
+pub fn excluded_dir(canon: &Path, home: &Path) -> bool {
+    let (windows, blind) = (cfg!(windows), cfg!(any(target_os = "macos", windows)));
+    let path = canon.to_string_lossy();
+    let mut homes = vec![home.to_path_buf()];
+    homes.extend(std::fs::canonicalize(home).ok().filter(|c| c != home));
+    homes.iter().any(|h| excluded_on(&path, &h.to_string_lossy(), windows, blind))
+}
+
+/// `excluded_dir` by text: `windows` also splits on `\`, `blind` ignores case.
+fn excluded_on(path: &str, home: &str, windows: bool, blind: bool) -> bool {
+    let parts = |s: &str| -> Vec<String> {
+        let s = match s.strip_prefix(r"\\?\") {
+            Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest,
+            _ => s,
+        };
+        s.split(|c| c == '/' || (windows && c == '\\')).filter(|p| !p.is_empty())
+            .map(|p| if blind { p.to_lowercase() } else { p.to_string() }).collect()
+    };
+    let p = parts(path);
+    if p == parts(home) { return true; }
+    let is = |want: &[&str]| p.len() == want.len() && p.iter().zip(want).all(|(x, w)| same(x, w, blind));
+    let starts = |want: &[&str]| p.len() >= want.len() && p.iter().zip(want).all(|(x, w)| same(x, w, blind));
+    let first = p.first().map(String::as_str).unwrap_or("");
+    if windows && first.len() == 2 && first.ends_with(':') {
+        // A drive: its root, the system with all below it, and the folders that hold every program's and user's own.
+        return p.len() == 1
+            || same(&p[1], "Windows", blind)
+            || [["Program Files"], ["Program Files (x86)"], ["Users"]].iter().any(|w| is(&[first, w[0]]));
+    }
+    // With all below them; `/usr/local` is anybody's.
+    let whole: [&[&str]; 9] = [&["System"], &["bin"], &["sbin"], &["etc"], &["private", "etc"], &["dev"], &["proc"], &["sys"], &["usr"]];
+    if whole.iter().any(|w| starts(w)) { return !starts(&["usr", "local"]); }
+    // Only themselves.
+    let own: [&[&str]; 10] = [&[], &["Users"], &["home"], &["Library"], &["Applications"], &["private"], &["private", "var"], &["var"], &["opt"], &["Volumes"]];
+    own.iter().any(|w| is(w))
+}
+
+/// Text in a path compared, case-blind or not; `a` is already lower case when blind.
+fn same(a: &str, b: &str, blind: bool) -> bool {
+    if blind { a == b.to_lowercase() } else { a == b }
 }
 
 /// Whether `a` is `b` or under it, by path components; case-blind where the file system is.
@@ -130,7 +208,8 @@ mod tests {
         Env { _t: t, root, home, data }
     }
 
-    fn grant(p: PathBuf, how: How, ok: bool) -> Grant { Grant { path: p, how, by: "t".into(), at: 1, seen: None, ok } }
+    fn grant(p: PathBuf, how: How, ok: bool) -> Grant { Grant { path: p, how, by: "t".into(), at: 1, seen: None, ok, dir: false } }
+    fn folder(p: PathBuf, how: How, ok: bool) -> Grant { Grant { dir: true, ..grant(p, how, ok) } }
 
     fn run(e: &Env, alive: bool, grants: &[Grant], path: &Path, ui: bool) -> Result<PathBuf, Refuse> {
         may_read(&Ask { alive, grants, path, ui, home: &e.home, data: &e.data })
@@ -281,5 +360,109 @@ mod tests {
         let p = e.home.join(".SSH/id");
         if let Ok(c) = fs::canonicalize(&p) { assert!(denied(&c, &e.home, &e.data)); }
         assert!(denied(&p, &e.home, &e.data));
+    }
+
+    #[test]
+    fn excluded_table() {
+        let home = "/Users/u";
+        for p in ["/", "/Users", "/Users/u", "/home", "/Library", "/Applications", "/private", "/private/var", "/var", "/opt", "/Volumes",
+            "/System", "/System/Library/Fonts", "/usr", "/usr/bin", "/bin", "/sbin/x", "/etc", "/private/etc/ssh", "/dev", "/proc/1", "/sys/class", "/Users/u/"] {
+            assert!(excluded_on(p, home, false, false), "{p}");
+        }
+        for p in ["/usr/local", "/usr/local/lib", "/tmp/x", "/private/tmp/x", "/Users/u/proj", "/Library/Fonts", "/opt/homebrew", "/Volumes/USB", "/var/log", "/Users/uu"] {
+            assert!(!excluded_on(p, home, false, false), "{p}");
+        }
+        let home = r"C:\Users\u";
+        for p in [r"C:\", r"D:\", r"C:\Windows", r"c:\windows\system32", r"C:\Program Files", r"C:\Program Files (x86)", r"C:\Users", r"C:\Users\u", r"c:\users\U", r"\\?\C:\Windows", r"\\?\C:\"] {
+            assert!(excluded_on(p, home, true, true), "{p}");
+        }
+        for p in [r"C:\Program Files\App", r"C:\Users\u\proj", r"D:\work", r"\\?\D:\work"] {
+            assert!(!excluded_on(p, home, true, true), "{p}");
+        }
+        // Case counts only where the file system ignores it.
+        assert!(excluded_on("/SYSTEM/x", "/Users/u", false, true));
+        assert!(!excluded_on("/SYSTEM/x", "/Users/u", false, false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn excluded_dir_knows_home_through_a_link() {
+        let e = env();
+        let link = e.root.join("lhome");
+        std::os::unix::fs::symlink(&e.home, &link).unwrap();
+        assert!(excluded_dir(&e.home, &link));
+        assert!(!excluded_dir(&e.home.join("proj"), &link));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_in_a_tapped_folder() {
+        use std::os::unix::fs::symlink;
+        let e = env();
+        let d = e.root.join("d");
+        let b = d.join("b.md");
+        fs::write(&b, "b").unwrap();
+        fs::create_dir_all(d.join("x")).unwrap();
+        fs::write(d.join("x/c.md"), "c").unwrap();
+        fs::write(d.join(".env"), "s").unwrap();
+        fs::create_dir_all(e.root.join("e")).unwrap();
+        fs::write(e.root.join("e/o.md"), "o").unwrap();
+        symlink(e.root.join("e/o.md"), d.join("l.md")).unwrap();
+        symlink(&b, d.join("m.md")).unwrap();
+        symlink(d.join(".env"), d.join("m2.md")).unwrap();
+        let tapped = [folder(d.clone(), How::Screen, true)];
+        // 1 a person, in the folder they opened
+        assert_eq!(run(&e, true, &tapped, &b, true), Ok(b.clone()));
+        // 2 a command
+        assert_eq!(run(&e, true, &tapped, &b, false), Err(Refuse::NotHandedOver));
+        // 3 nobody opened the folder
+        assert_eq!(run(&e, true, &[folder(d.clone(), How::Screen, false)], &b, true), Err(Refuse::NotHandedOver));
+        // 4 one level only
+        assert_eq!(run(&e, true, &tapped, &d.join("x/c.md"), true), Err(Refuse::NotHandedOver));
+        // 5 hidden
+        assert_eq!(run(&e, true, &tapped, &d.join(".env"), true), Err(Refuse::NotHandedOver));
+        // 6 a link out of the folder
+        assert_eq!(run(&e, true, &tapped, &d.join("l.md"), true), Err(Refuse::NotHandedOver));
+        // 7 a link inside it; the real name counts, so not to a hidden one
+        assert_eq!(run(&e, true, &tapped, &d.join("m.md"), true), Ok(b.clone()));
+        assert_eq!(run(&e, true, &tapped, &d.join("m2.md"), true), Err(Refuse::NotHandedOver));
+        // 8 a handed-over folder somebody opened
+        assert_eq!(run(&e, true, &[folder(d.clone(), How::Said, true)], &b, true), Ok(b.clone()));
+        assert_eq!(run(&e, true, &[folder(d.clone(), How::Said, false)], &b, true), Err(Refuse::NotHandedOver));
+        // 10 a folder in it is no file
+        assert_eq!(run(&e, true, &tapped, &d.join("x"), true), Err(Refuse::Gone));
+        // 9 gone
+        fs::remove_file(&b).unwrap();
+        assert_eq!(run(&e, true, &tapped, &b, true), Err(Refuse::Gone));
+        assert_eq!(run(&e, true, &tapped, &b, false), Err(Refuse::NotHandedOver));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn may_list_table() {
+        use std::os::unix::fs::symlink;
+        let e = env();
+        let d = e.root.join("d");
+        fs::create_dir_all(d.join("x")).unwrap();
+        fs::create_dir_all(e.root.join("e")).unwrap();
+        let list = |alive: bool, grants: &[Grant], path: &Path| may_list(&Ask { alive, grants, path, ui: false, home: &e.home, data: &e.data });
+        let untapped = [folder(d.clone(), How::Screen, false)];
+        assert_eq!(list(true, &untapped, &d), Ok(d.clone()));
+        assert_eq!(list(true, &untapped, &e.root.join("e")), Err(Refuse::NotHandedOver));
+        assert_eq!(list(true, &[grant(d.clone(), How::Said, true)], &d), Err(Refuse::NotHandedOver));
+        assert_eq!(list(true, &[folder(d.clone(), How::Screen, true)], &d.join("x")), Err(Refuse::NotHandedOver));
+        assert_eq!(list(false, &untapped, &d), Err(Refuse::NoSession));
+        let local = e.data.join("local");
+        assert_eq!(list(true, &[folder(local.clone(), How::Said, true)], &local), Err(Refuse::Denied));
+        assert_eq!(list(true, &[folder(e.home.clone(), How::Said, true)], &e.home), Err(Refuse::Denied));
+        let link = e.root.join("l");
+        symlink(&d, &link).unwrap();
+        assert_eq!(list(true, &untapped, &link), Ok(d.clone()));
+        fs::remove_dir_all(&d).unwrap();
+        assert_eq!(list(true, &untapped, &d), Err(Refuse::Gone));
+        assert_eq!(list(true, &untapped, &d.join("..").join("d")), Err(Refuse::Gone));
+        assert_eq!(list(true, &[], &d), Err(Refuse::NotHandedOver));
+        fs::write(&d, "now a file").unwrap();
+        assert_eq!(list(true, &untapped, &d), Err(Refuse::Gone));
     }
 }

@@ -53,7 +53,7 @@ pub(super) async fn look(disk: Disk, state: &Arc<State>, term: &str) -> (HashMap
     // Only now: one that hung may end when the session has long done so. The lowest on the screen last: where there is no
     // room for all, it stays.
     for (path, s) in files.iter().rev() {
-        state.res.add(term, Grant { path: path.clone(), how: How::Screen, by: term.into(), at, seen: s.seen.first().cloned(), ok: false });
+        state.res.add(term, Grant { path: path.clone(), how: How::Screen, by: term.into(), at, seen: s.seen.first().cloned(), ok: false, dir: false });
     }
     let off = off.into_iter().map(|(size, p)| (p, Shown { size, seen: Vec::new() }));
     (files.into_iter().chain(off).collect(), read)
