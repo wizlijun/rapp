@@ -102,6 +102,26 @@ async fn one_text_and_the_screen_it_led_to() {
     }
 }
 
+/// The terminal's status says what it is for and when it was opened, as the list shows them.
+#[tokio::test]
+async fn the_list_says_what_it_is_for() {
+    let d = short_dir();
+    let opened = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let w = sh(d.path(), "printf ready; read x; sleep 60");
+    let key = key_of(d.path(), "t").await;
+    let mut v = viewer(d.path(), "ready").await;
+    say(&mut v, "修中文程序名崩溃", true).await;
+    let end = Instant::now() + WAIT;
+    while saved::read(d.path(), &key).and_then(|s| s.first).is_none() {
+        assert!(Instant::now() < end, "the snapshot does not say what it was for");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let (sock, token) = (socket_of(d.path(), w.pid()), local::token(d.path()).unwrap());
+    let s = local::status(&sock, &token).await.unwrap();
+    assert_eq!(s.first(), Some("修中文程序名崩溃"));
+    assert!(s.started().abs_diff(opened) <= 5, "{} {opened}", s.started());
+}
+
 #[tokio::test]
 async fn a_password_is_nowhere() {
     let d = short_dir();

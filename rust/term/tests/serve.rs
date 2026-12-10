@@ -339,7 +339,7 @@ async fn watch_sends_a_list_now_then_only_changes() {
     let mut c = w.connect(&json!({"op": "watch"}), TOKEN).await;
     let first = c.next().await;
     assert!(row_named(&first, "w2"), "{first}");
-    assert_eq!(plain(&first["hosts"][0]), json!({"host": null, "ordered": false}), "{first}");
+    assert_eq!(plain(&first["hosts"][0]), json!({"host": null, "ordered": false, "records": {"ended": 0, "parked": 0}}), "{first}");
     // Nothing changes from here, so nothing is sent.
     let more = timeout(Duration::from_secs(3), c.lines.next_line()).await;
     assert!(more.is_err(), "a line with no change: {more:?}");
@@ -387,7 +387,7 @@ async fn a_pty_session_is_listed() {
     let v = w.ask(json!({"op": "list"})).await;
     assert_eq!(terms_of(&v), [id.as_str()], "{v:?}");
     assert_eq!(v[0]["hosts"].as_array().unwrap().len(), 1);
-    assert_eq!(plain(&v[0]["hosts"][0]), json!({"host": null, "ordered": false}));
+    assert_eq!(plain(&v[0]["hosts"][0]), json!({"host": null, "ordered": false, "records": {"ended": 0, "parked": 0}}));
     let t = row(&v[0], &id).unwrap();
     assert_eq!((t["panes"].as_u64(), t["attached"].as_u64(), t["dead"].as_bool()), (Some(1), Some(0), Some(false)));
     assert_eq!((&t["host"], &t["name"], &t["command"]), (&json!(null), &json!("t"), &json!("/bin/cat")));
@@ -4401,5 +4401,123 @@ async fn a_resume_whose_key_came_alive_meanwhile_is_live() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     task.abort();
+    w.stop().await;
+}
+
+fn park(term: &str, force: bool) -> Value {
+    json!({"op": "park", "term": term, "force": force})
+}
+
+fn resume(term: &str) -> Value {
+    json!({"op": "resume", "term": term, "app": "Terminal"})
+}
+
+/// A person puts away any terminal: one a person opened, one a command did; `end.by` says no one.
+#[tokio::test]
+async fn a_person_parks_any_terminal() {
+    let (w, _, _) = parking_worker().await;
+    if !hooked(&w).await {
+        return;
+    }
+    let dir = w.pty_dir();
+    let shell = default_shell(&w).await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let opened = w.ask(json!({"op": "open", "shell": shell, "app": "Terminal"})).await;
+    let mine = opened[0]["id"].as_str().unwrap_or_else(|| panic!("{opened:?}")).to_string();
+    let v = one(&w, open_cmd(Some(&boss), Some("kid"), &cwd, &[])).await;
+    let kid = v["term"].as_str().unwrap().to_string();
+    for id in [&mine, &kid] {
+        let pid = wait_snap(&w, id, |s| s.pid.is_some()).await.pid.unwrap();
+        assert_eq!(one(&w, park(id, false)).await, json!({"ok": true, "term": id}));
+        gone_within(pid, Duration::from_secs(2));
+        let end = wait_snap(&w, id, |s| s.end.is_some()).await.end.unwrap();
+        assert_eq!((end.how.as_str(), end.by), ("parked", None), "{id}");
+    }
+    end_all(&dir).await;
+    w.stop().await;
+}
+
+/// One whose program works is `busy` and stays, until the person says to all the same.
+#[tokio::test]
+async fn a_person_is_told_a_busy_one() {
+    let (w, _, _) = parking_worker().await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let works = ["/bin/sh", "-c", "printf '\\033]7501;state=working\\007'; sleep 60"];
+    let v = one(&w, open_cmd(Some(&boss), Some("kid"), &cwd, &works)).await;
+    let kid = v["term"].as_str().unwrap().to_string();
+    wait_st(&w, &kid, "working").await;
+    let v = one(&w, json!({"op": "park", "term": kid})).await;
+    assert_eq!(v["error"], "busy", "{v}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let told = one(&w, json!({"op": "told"})).await;
+    assert!(told["terms"].as_array().unwrap().iter().any(|t| t["id"] == kid), "{told}");
+    assert_eq!(one(&w, park(&kid, true)).await, json!({"ok": true, "term": kid}));
+    wait_gone(&w, &kid).await;
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
+/// A person takes up what a command opened and put away: the same terminal, still the command's; the timeline names no one.
+#[tokio::test]
+async fn a_person_resumes_what_a_command_opened() {
+    let (w, _, _) = parking_worker().await;
+    if !hooked(&w).await {
+        return;
+    }
+    let dir = w.pty_dir();
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let v = one(&w, open_cmd(Some(&boss), Some("kid"), &cwd, &[])).await;
+    let kid = v["term"].as_str().unwrap().to_string();
+    assert_eq!(one(&w, park_cmd(Some(&boss), &kid, false)).await, json!({"ok": true, "term": kid}));
+    wait_gone(&w, &kid).await;
+    assert_eq!(one(&w, resume(&kid)).await, json!({"ok": true, "term": kid, "convo": "none"}));
+    let st = pty::wait_status(&dir, "kid").await;
+    assert_eq!(st.key.as_deref(), Some(key_in(&kid)));
+    let by = st.by().cloned().expect("still the command's");
+    assert_eq!((by.dev.as_str(), by.term.as_str(), by.name.as_str()), (DEV, boss.as_str(), "boss"));
+    let t = starts_and_ends(&w, &kid);
+    assert_eq!(t[t.len() - 2..], ["end parked", "resume"], "{t:?}");
+    let lines = rapp_term::pty::hist::page(&dir, key_in(&kid), 0).map(|(l, _)| l).unwrap_or_default();
+    let resumed = lines.iter().rev().find(|l| l["t"] == "resume").cloned().unwrap_or_default();
+    assert!(resumed.get("by").is_none(), "{resumed}");
+    end_all(&dir).await;
+    w.stop().await;
+}
+
+/// A person's resume takes only a key or an id, of one that is not alive; twice at once it opens one window.
+#[tokio::test]
+async fn a_person_resume_refuses() {
+    let dir = short_dir();
+    let script = launcher(dir.path(), "");
+    let launched = dir.path().join("launched");
+    let w = Worker::start_with(dir, None, None, Some(&script)).await;
+    let pty = w.pty_dir();
+    let shell = default_shell(&w).await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let v = one(&w, resume(&boss)).await;
+    assert_eq!(v["error"], "live", "{v}");
+    for none in ["term:pty:00000000000000ff", "00000000000000ff", "nobody"] {
+        assert_eq!(one(&w, resume(none)).await, json!({"error": "not found"}), "{none}");
+    }
+    let (_d, cwd) = real_dir();
+    let by = json!({"dev": DEV, "term": boss, "name": "boss"});
+    write_record(&pty, json!({"key": K1, "name": "kid", "shell": shell, "cwd": cwd, "by": by, "end": {"how": "parked", "at": 20}}), OPENED);
+    // Its name is no id.
+    assert_eq!(one(&w, resume("kid")).await, json!({"error": "not found"}));
+    let id = format!("term:pty:{K1}");
+    let (a, b) = tokio::join!(one(&w, resume(&id)), one(&w, resume(&id)));
+    let (ok, other) = if a["ok"] == true { (a, b) } else { (b, a) };
+    assert_eq!(ok, json!({"ok": true, "term": id, "convo": "none"}), "{other}");
+    assert!(other["error"] == "live" || other["error"] == "busy", "{other}");
+    // The launcher leaves a file named by its pid for each window, beside `body.txt` and `args.txt`.
+    let windows = std::fs::read_dir(&launched).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().parse::<u32>().is_ok());
+    assert_eq!(windows.count(), 1, "one window");
+    end_all(&pty).await;
     w.stop().await;
 }

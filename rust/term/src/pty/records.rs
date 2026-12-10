@@ -3,7 +3,7 @@
 
 use super::hist;
 use super::saved::{self, Loaded, Snapshot};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 const MAX_AGE: u64 = 30 * 86_400;
 const MAX_OFFERED: usize = 50;
 /// Whether the records of ended terminals are kept. Not on Windows yet: there is only what can be restored.
-const HISTORY: bool = !cfg!(windows);
+pub(crate) const HISTORY: bool = !cfg!(windows);
 /// How many records stay; past that the oldest go.
 const MAX_RECORDS: usize = 5000;
 /// File systems keep times in steps of up to this: a change less than this old may be followed by one with the same time.
@@ -37,6 +37,13 @@ pub struct Index {
     pub starting: HashMap<String, Start>,
     #[cfg(test)]
     reads: usize,
+}
+
+/// How many terminals that are not alive there are: those put away to be taken up again (`parked`), and all others.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+pub struct Tally {
+    pub parked: usize,
+    pub ended: usize,
 }
 
 /// What came of [`Index::delete`].
@@ -101,12 +108,20 @@ impl Index {
     /// The terminals to offer to be restored, oldest `started` first: those cut off in the last 30 days and not cleared, the 50
     /// newest. Not those in `live`, nor one whose holder is [`held`](saved::held) (`boot` as there).
     pub fn restorable(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, now: u64) -> Vec<Snapshot> {
+        self.listed(term_dir, live, boot, now).0
+    }
+
+    /// [`Index::restorable`], and how many are not alive, from the same look.
+    pub fn listed(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, now: u64) -> (Vec<Snapshot>, Tally) {
         if self.tidy(term_dir, live, boot) && !HISTORY {
             self.prune(term_dir, live, boot, now);
         }
-        let mut out = self.offered(term_dir, live, boot, now);
+        let dead = self.not_alive(term_dir, live, boot);
+        let parked = dead.iter().filter(|s| s.end.as_ref().is_some_and(|e| e.how == "parked")).count();
+        let tally = Tally { parked, ended: dead.len() - parked };
+        let mut out = offered_of(dead, now);
         out.sort_by(|a, b| (a.started, &a.key).cmp(&(b.started, &b.key)));
-        out
+        (out, tally)
     }
 
     /// All terminals that are not alive, the last to end first.
@@ -226,8 +241,7 @@ impl Index {
 
     /// What [`Index::restorable`] gives, the last to end first.
     fn offered(&self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, now: u64) -> Vec<Snapshot> {
-        let dead = self.not_alive(term_dir, live, boot).into_iter();
-        dead.filter(|s| s.restorable() && now.saturating_sub(s.saved) <= MAX_AGE).take(MAX_OFFERED).cloned().collect()
+        offered_of(self.not_alive(term_dir, live, boot), now)
     }
 
     /// The snapshots of terminals that are neither in `live` nor held, the last to end first.
@@ -345,6 +359,12 @@ impl Index {
     }
 }
 
+/// Of `dead` ([`Index::not_alive`]), those to offer to be restored at `now`, the last to end first.
+fn offered_of(dead: Vec<&Snapshot>, now: u64) -> Vec<Snapshot> {
+    let dead = dead.into_iter();
+    dead.filter(|s| s.restorable() && now.saturating_sub(s.saved) <= MAX_AGE).take(MAX_OFFERED).cloned().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::saved::End;
@@ -408,6 +428,27 @@ mod tests {
             set_time(&e.unwrap().path(), ago(3600));
         }
         set_time(&d.join("saved"), ago(3600));
+    }
+
+    #[test]
+    fn tally_counts_parked_and_the_rest() {
+        let d = tempfile::tempdir().unwrap();
+        for s in [
+            ended("parked", 1, NOW - 10),
+            ended("parked", 2, NOW - 20),
+            ended("ended", 3, NOW - 30),
+            ended("exited", 4, NOW - 40),
+            cut(5, NOW - 50),
+            ended("parked", 6, NOW - 5),
+        ] {
+            put(d.path(), &s);
+        }
+        let live: HashSet<String> = [k(6)].into();
+        let mut i = Index::default();
+        let (offered, tally) = i.listed(d.path(), &live, None, NOW);
+        assert_eq!(tally, Tally { parked: 2, ended: 3 });
+        assert_eq!(offered, i.restorable(d.path(), &live, None, NOW));
+        assert_eq!(started(&offered), [5]);
     }
 
     #[test]

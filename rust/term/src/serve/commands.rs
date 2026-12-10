@@ -11,6 +11,7 @@ use crate::key;
 use crate::pty::hist;
 use crate::pty::launch;
 use crate::pty::local::{self, Probe, Status};
+use crate::pty::mask;
 use crate::pty::reply::{When, MAX_KEYS, MAX_TEXT, NOT_AT_PROMPT};
 use crate::pty::resume;
 use crate::pty::saved::{self, Loaded, Snapshot};
@@ -205,6 +206,11 @@ fn refused_id(code: &str, id: &str) -> Value {
 fn park_answer(got: Result<Value, Probe>, st: &Status) -> Result<(), Value> {
     match got {
         Ok(mut v) if v["error"] == code::BUSY => {
+            // The state its program is in goes with it when the run gave one: a person is asked whether to put it away all the
+            // same only then. A busy with none (the run is being put away already, or a holder that does not answer) has none.
+            if let Some(o) = v.as_object_mut().filter(|o| o.get("state").is_some_and(Value::is_null)) {
+                o.remove("state");
+            }
             v["term"] = json!(pty_id(st));
             Err(v)
         }
@@ -244,6 +250,114 @@ fn by_of(caller: &Caller, name: &str) -> By {
 /// The terminal with the key `key`.
 fn id_of(key: &str) -> String {
     TermId { backend: PTY.into(), host: None, name: key.into() }.to_string()
+}
+
+/// A terminal as another device is told of it: its key, name, what it was opened for and its program; unless it is `live`, how
+/// and when it ended and the state its program was in then. Never its directory, command, environments or conversation. What a
+/// program or a person put there is cleaned as in [`ended_row`], and what it was opened for is masked once more
+/// ([`mask::outward`]). What is empty is left out.
+fn peer_row(s: &Snapshot, live: bool) -> Value {
+    let mut v = json!({ "key": s.key });
+    let end = s.end.as_ref().filter(|_| !live);
+    for (k, x) in [
+        ("name", Some(json!(super::plain(s.name.clone())))),
+        ("first", s.first.as_ref().map(|f| json!(mask::outward(&super::plain(f.clone()))))),
+        ("prog", s.prog.as_ref().map(|p| json!(super::plain(p.clone())))),
+        ("how", (!live).then(|| json!(end.map_or("signal", |e| e.how.as_str())))),
+        ("at", (!live).then(|| json!(end.map_or(s.saved, |e| e.at)))),
+        ("state", end.and_then(|e| e.state.as_ref()).map(|st| json!(st))),
+    ] {
+        if let Some(x) = x.filter(|x| x != "") {
+            v[k] = x;
+        }
+    }
+    v
+}
+
+/// A line of a timeline as another device is given it: what the user said is masked once more ([`mask::outward`]), and an
+/// open or a resume has no command or directory (a command it pre-types can have `CODEX_HOME=<目录>` in it).
+fn peer_line(mut l: Value) -> Value {
+    if l["t"] == "in" {
+        if let Some(text) = l["text"].as_str() {
+            l["text"] = json!(mask::outward(text));
+        }
+    }
+    if l["t"] == "open" || l["t"] == "resume" {
+        if let Some(o) = l.as_object_mut() {
+            for k in PEER_LINE_HIDDEN {
+                o.remove(*k);
+            }
+        }
+    }
+    l
+}
+
+/// What an open or a resume line never takes to another device ([`peer_line`]).
+const PEER_LINE_HIDDEN: &[&str] = &["cmd", "cwd", "env", "venv", "dir"];
+
+/// The longest answer to another device ([`Worker::ended_rows`], [`Worker::record_for_peer`]) without its newline: below the
+/// longest line there is ([`MAX_LINE`](crate::proto::MAX_LINE)), with room for what a service puts around it.
+const PEER_LINE: usize = 60_000;
+/// What `next` takes of an answer at most.
+const NEXT_ROOM: usize = r#","next":18446744073709551615"#.len();
+
+/// Of `items`, each with where a page could begin at it, those that fit in an answer to another device that has `used` bytes
+/// without them ([`PEER_LINE`]), and where the next page begins: at the first that did not fit. One that would not fit even
+/// alone is left out.
+fn fit_peer<T>(mut used: usize, items: impl IntoIterator<Item = (T, Value)>) -> (Vec<Value>, Option<T>) {
+    let mut out = Vec::new();
+    for (at, v) in items {
+        let size = v.to_string().len() + usize::from(!out.is_empty());
+        if used + size > PEER_LINE {
+            if out.is_empty() {
+                continue;
+            }
+            return (out, Some(at));
+        }
+        used += size;
+        out.push(v);
+    }
+    (out, None)
+}
+/// The most of a timeline that [`Worker::record_for_peer`] reads at once.
+const RECORD_PAGE: u64 = 48 << 10;
+
+/// What [`read_record`] found.
+struct Record {
+    /// Whether the terminal lives.
+    live: bool,
+    /// Its snapshot, with the name a live one has now; one with only the key when there is none.
+    snap: Snapshot,
+    /// A page of its timeline, each line with the byte it begins at ([`hist::page_with_starts`]), and where the next page begins.
+    lines: Vec<(u64, Value)>,
+    next: Option<u64>,
+}
+
+/// Reads the record of `key`, whose holder is called `called` when it gave a status, with the page of its timeline of at most
+/// `max` bytes that begins at the byte `from`. Waits for the disk: not on the thread that carries what is typed and shown.
+fn read_record(dir: &std::path::Path, key: &str, boot: Option<u64>, called: Option<String>, from: u64, max: u64) -> Result<Record, &'static str> {
+    let (lines, next) = match hist::page_with_starts(dir, key, from, max) {
+        Ok(page) => page,
+        // One from before there were timelines, or on Windows, which keeps none.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && from == 0 => Default::default(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(code::NOT_FOUND),
+        Err(_) => return Err(code::UNREADABLE),
+    };
+    let snap = match saved::load(dir, key) {
+        Loaded::Snap(s) => Some(*s),
+        Loaded::Unreadable => return Err(code::UNREADABLE),
+        Loaded::Missing | Loaded::Bad => None,
+    };
+    let live = called.is_some() || snap.as_ref().is_some_and(|s| saved::held(dir, s, boot));
+    if snap.is_none() && !live && lines.is_empty() && next.is_none() && from == 0 {
+        return Err(code::NOT_FOUND);
+    }
+    let mut snap = snap.unwrap_or_else(|| Snapshot { key: key.into(), ..Default::default() });
+    // It may have been renamed since.
+    if let Some(name) = called {
+        snap.name = name;
+    }
+    Ok(Record { live, snap, lines, next })
 }
 
 /// A terminal that is not alive, as `hist` tells it. What a program or a person put there may hold control or bidi characters:
@@ -619,33 +733,64 @@ impl Worker {
         let (dir, boot, key) = (self.opts.pty_dir.clone(), self.boot_time(), key.to_string());
         let called = st.map(|s| s.name.clone());
         let read = move || {
-            let (lines, next) = match hist::page(&dir, &key, from) {
-                Ok(page) => page,
-                // One from before there were timelines, or on Windows, which keeps none.
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound && from == 0 => Default::default(),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(code::NOT_FOUND),
-                Err(_) => return Err(code::UNREADABLE),
-            };
-            let snap = match saved::load(&dir, &key) {
-                Loaded::Snap(s) => Some(*s),
-                Loaded::Unreadable => return Err(code::UNREADABLE),
-                Loaded::Missing | Loaded::Bad => None,
-            };
-            let live = called.is_some() || snap.as_ref().is_some_and(|s| saved::held(&dir, s, boot));
-            if snap.is_none() && !live && lines.is_empty() && next.is_none() && from == 0 {
-                return Err(code::NOT_FOUND);
-            }
-            let mut snap = snap.unwrap_or_else(|| Snapshot { key: key.clone(), ..Default::default() });
-            // It may have been renamed since.
-            if let Some(name) = called {
-                snap.name = name;
-            }
+            let Record { live, snap, lines, next } = read_record(&dir, &key, boot, called, from, hist::PAGE)?;
             let mut v = json!({ "ok": true, "term": id_of(&key), "live": live, "snap": snap, "next": next });
-            v["lines"] = Value::Array(lines);
+            v["lines"] = lines.into_iter().map(|(_, l)| l).collect();
             Ok(v.to_string())
         };
         // Up to 2 MB, and the line of it: as in `hist`.
         tokio::task::spawn_blocking(read).await.unwrap_or(Err(code::UNREADABLE))
+    }
+
+    /// The terminals that are not alive as another device is told of them ([`peer_row`]), the last to end first: those put away
+    /// to be taken up again (`parked`), or all the others. From the `from`th of them on, as many as fit in an answer of
+    /// [`PEER_LINE`] bytes; `next` is the first that did not. One that would not fit even alone is left out.
+    pub(super) async fn ended_rows(&self, parked: bool, from: u64) -> Value {
+        let live = self.pty_statuses().await;
+        let page = move |all: Vec<Snapshot>| {
+            let is_parked = |s: &Snapshot| s.end.as_ref().is_some_and(|e| e.how == "parked");
+            let from = usize::try_from(from).unwrap_or(usize::MAX);
+            let used = json!({ "ok": true, "rows": [] }).to_string().len() + NEXT_ROOM;
+            let rows = all.iter().filter(|s| is_parked(s) == parked).enumerate().skip(from).map(|(n, s)| (n, peer_row(s, false)));
+            let (rows, next) = fit_peer(used, rows);
+            let mut v = json!({ "ok": true, "rows": rows });
+            if let Some(n) = next {
+                v["next"] = json!(n);
+            }
+            v
+        };
+        let rows = self.with_records(&live, move |r, dir, live, boot| page(r.ended(dir, live, boot))).await;
+        rows.unwrap_or_else(|_| json!({ "error": code::UNREADABLE }))
+    }
+
+    /// The record of the terminal `term`, alive or not, as another device is told of it ([`peer_row`]), with the page of its
+    /// timeline of at most [`RECORD_PAGE`] bytes that begins at the byte `from` ([`peer_line`]), less the lines at its end that
+    /// do not fit in [`PEER_LINE`] once masked: the next page begins at the first of them. Only its key or its id names it, never
+    /// a name. The error is the answer.
+    pub(super) async fn record_for_peer(&self, term: &str, from: u64) -> Value {
+        let Some(key) = key::named(term) else { return json!({ "error": code::NOT_FOUND }) };
+        let st = self.by_id(&key).await;
+        let (dir, boot) = (self.opts.pty_dir.clone(), self.boot_time());
+        let called = st.as_ref().ok().map(|s| s.name.clone());
+        let id = id_of(&key);
+        let answer = id.clone();
+        let read = move || {
+            let Record { live, snap, lines, next } = read_record(&dir, &key, boot, called, from, RECORD_PAGE)?;
+            let mut v = json!({ "ok": true, "term": answer, "live": live, "row": peer_row(&snap, live) });
+            let used = v.to_string().len() + r#","lines":[]"#.len() + NEXT_ROOM;
+            let (lines, cut) = fit_peer(used, lines.into_iter().map(|(at, l)| (at, peer_line(l))));
+            v["lines"] = Value::Array(lines);
+            if let Some(n) = cut.or(next) {
+                v["next"] = json!(n);
+            }
+            Ok(v)
+        };
+        match tokio::task::spawn_blocking(read).await.unwrap_or(Err(code::UNREADABLE)) {
+            Ok(v) => v,
+            Err(code::NOT_FOUND) if matches!(st, Err(true)) => json!({ "error": code::BUSY }),
+            Err(code::NOT_FOUND) => json!({ "error": code::NOT_FOUND }),
+            Err(e) => json!({ "error": e, "term": id }),
+        }
     }
 
     /// End the terminal `term` for the one who opened it.
@@ -802,11 +947,32 @@ impl Worker {
         if st.key.is_none() {
             return refused(code::OLD_WINDOW, &st);
         }
-        let (path, token) = match self.reach(&st) {
-            Ok(r) => r,
-            Err(e) => return refused(e, &st),
+        self.park_as(&st, Some(&who), force).await
+    }
+
+    /// Put the terminal `term` away for a person, whoever opened it: as [`Worker::park_cmd`] does, and `end.by` says no one. Not
+    /// on Windows.
+    pub(super) async fn park(&self, term: &str, force: bool) -> Value {
+        if cfg!(windows) {
+            return json!({ "error": code::UNSUPPORTED });
+        }
+        let st = match self.resolve(term).await {
+            Ok(st) => st,
+            Err(e) => return e,
         };
-        match park_answer(local::park(&path, &token, Some(&who), force).await, &st) {
+        if st.key.is_none() {
+            return refused(code::OLD_WINDOW, &st);
+        }
+        self.park_as(&st, None, force).await
+    }
+
+    /// Put the terminal `st` away ([`local::park`]) as `by` asked, a person when none; the answer once its holder is gone.
+    async fn park_as(&self, st: &Status, by: Option<&By>, force: bool) -> Value {
+        let (path, token) = match self.reach(st) {
+            Ok(r) => r,
+            Err(e) => return refused(e, st),
+        };
+        match park_answer(local::park(&path, &token, by, force).await, st) {
             Ok(()) => {
                 self.rescan.send_modify(|g| *g += 1);
                 self.sweep_later();
@@ -815,7 +981,7 @@ impl Worker {
                 while path.exists() && saved::pid_alive(st.pid) && tokio::time::Instant::now() < end {
                     tokio::time::sleep(PARK_GONE_EVERY).await;
                 }
-                json!({ "ok": true, "term": pty_id(&st) })
+                json!({ "ok": true, "term": pty_id(st) })
             }
             Err(e) => {
                 // It may end yet.
@@ -849,6 +1015,35 @@ impl Worker {
             Ok(by) => by,
             Err(e) => return e,
         };
+        self.resume_key(&key, snap, Some(&by), run, None, who).await
+    }
+
+    /// Take the terminal `term`, which is not alive, up again for a person, whoever opened it: as [`Worker::resume_cmd`] does, but
+    /// only by its key or its id, never a name; in a window of `app` when that is one this machine has, else of its first app; its
+    /// command pre-typed, never run. Who opened it stays who did; it counts among no one's terminals. Not on Windows.
+    pub(super) async fn resume(&self, term: &str, app: Option<&str>) -> Value {
+        if cfg!(windows) {
+            return json!({ "error": code::UNSUPPORTED });
+        }
+        let Some(key) = key::named(term) else { return json!({ "error": code::NOT_FOUND }) };
+        // As an id, which is never looked up as a name.
+        let key = match self.ended_key(&id_of(&key)).await {
+            Ok(key) => key,
+            Err(e) => return e,
+        };
+        let snap = match saved::load(&self.opts.pty_dir, &key) {
+            Loaded::Snap(s) => *s,
+            Loaded::Unreadable => return refused_id(code::UNREADABLE, &id_of(&key)),
+            Loaded::Missing | Loaded::Bad => return json!({ "error": code::NOT_FOUND }),
+        };
+        self.resume_key(&key, snap, None, false, app, None).await
+    }
+
+    /// Take the terminal `key`, whose snapshot is `snap`, up again ([`Worker::resume_cmd`]) as `by` asked, a person when none. Its
+    /// window is one of `app` when that is one this machine has; else beside the one of `who`, whose terminals it then counts
+    /// among. The answer.
+    async fn resume_key(&self, key: &str, snap: Snapshot, by: Option<&By>, run: bool, app: Option<&str>, who: Option<Asker<'_>>) -> Value {
+        let id = id_of(key);
         // Its shell when it is still installed, else the default one; its directory when it still is one.
         let shells = self.shells();
         let shell = shells.iter().find(|s| s.path == snap.shell).or_else(|| shells.iter().find(|s| s.default));
@@ -857,14 +1052,14 @@ impl Worker {
         let launchers = self.available_launchers().await;
         let _one = self.opening.lock().await;
         // Taken up by another meanwhile.
-        match self.by_id(&key).await {
+        match self.by_id(key).await {
             Ok(st) => return refused(code::LIVE, &st),
             Err(true) => return refused_id(code::BUSY, &id),
             Err(false) => {}
         }
         // A restore (or another resume) of it is under way, or one of them timed out and its window may come yet: a window now
         // would be a second one.
-        if super::starting(&mut super::lock(&self.restoring), std::time::Instant::now()).contains_key(&key) {
+        if super::starting(&mut super::lock(&self.restoring), std::time::Instant::now()).contains_key(key) {
             return refused_id(code::BUSY, &id);
         }
         let opener = match who {
@@ -874,26 +1069,31 @@ impl Worker {
             },
             None => None,
         };
-        let (app, tty) = match self.beside(opener.as_ref(), &launchers) {
+        let placed = match app.filter(|a| self.app_ok(a, &launchers).is_ok()) {
+            // Beside no one.
+            Some(app) => Ok((app.to_string(), None)),
+            None => self.beside(opener.as_ref(), &launchers),
+        };
+        let (app, tty) = match placed {
             Ok(b) => b,
             Err(e) => return refused_id(e, &id),
         };
         // As for a restore: who clears or deletes it meanwhile sees this.
-        super::lock(&self.restoring).insert(key.clone(), None);
-        let new = NewTerm { by: Some(&by), background: true, enter: run, ..NewTerm::default() };
-        let started = self.start_named(&app, &shell, cwd.as_deref(), Some(&key), tty.as_deref(), new).await;
+        super::lock(&self.restoring).insert(key.to_string(), None);
+        let new = NewTerm { by, background: true, enter: run, ..NewTerm::default() };
+        let started = self.start_named(&app, &shell, cwd.as_deref(), Some(key), tty.as_deref(), new).await;
         if let Ok(st) = &started {
             super::lock(&self.seen).insert(st.key.clone().unwrap_or_else(|| st.name.clone()), st.pid);
         }
         match &started {
             Err(e) if super::may_come(e) => {
                 let until = std::time::Instant::now() + super::LAUNCH_KEEP;
-                super::lock(&self.restoring).insert(key.clone(), Some(until))
+                super::lock(&self.restoring).insert(key.to_string(), Some(until))
             }
-            _ => super::lock(&self.restoring).remove(&key),
+            _ => super::lock(&self.restoring).remove(key),
         };
         match started {
-            Ok(st) if st.key.as_deref() == Some(key.as_str()) => json!({ "ok": true, "term": pty_id(&st), "convo": st.filled() }),
+            Ok(st) if st.key.as_deref() == Some(key) => json!({ "ok": true, "term": pty_id(&st), "convo": st.filled() }),
             // The key came alive between the lookup and the window (a restore, say), which then started as a new terminal: not
             // the one asked for, so it is ended again.
             Ok(st) => match self.end_new(&st).await {
@@ -1074,6 +1274,42 @@ mod tests {
         );
     }
 
+    /// A record as another device sees it: never where it ran or what, nor how to take it up again.
+    #[test]
+    fn peer_rows_leave_out_dir_and_command() {
+        let argv = ["claude", "--resume", "0b5c1d2e-3f4a-4b5c-8d6e-7f8091a2b3c4"].map(String::from).to_vec();
+        let s = Snapshot {
+            key: "0123456789abcdef".into(),
+            name: "n\u{1b}1".into(),
+            shell: "/bin/zsh".into(),
+            cwd: Some("/secret/dir".into()),
+            cmd: Some("vim /secret/notes.txt".into()),
+            venv: Some("/secret/venv".into()),
+            prog: Some("vim\u{202e}".into()),
+            resume: saved::Resume::of(&argv, Some("/secret/dir"), 5),
+            convo: Some(saved::Convo { prog: "claude".into(), how: "id".into(), value: "0b5c1d2e".into() }),
+            first: Some("API_KEY=abc".into()),
+            end: Some(saved::End { how: "parked".into(), at: 9, state: Some("idle".into()), by: None }),
+            started: 1,
+            saved: 8,
+            ..Default::default()
+        };
+        assert!(s.resume.is_some());
+        let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<std::collections::BTreeSet<_>>();
+        let v = peer_row(&s, false);
+        assert_eq!(keys(&v), ["key", "name", "first", "how", "at", "state", "prog"].map(String::from).into());
+        assert_eq!(v, json!({"key": "0123456789abcdef", "name": "n1", "first": "API_KEY=‹密钥›", "how": "parked", "at": 9, "state": "idle", "prog": "vim"}));
+        let text = v.to_string();
+        assert!(!text.contains("/secret") && !text.contains("0b5c1d2e"), "{text}");
+        assert_eq!(keys(&peer_row(&s, true)), ["key", "name", "first", "prog"].map(String::from).into());
+        // One that could not say how it ended, with nothing else.
+        let bare = Snapshot { key: "0123456789abcdef".into(), name: "t".into(), saved: 8, ..Default::default() };
+        assert_eq!(peer_row(&bare, false), json!({"key": "0123456789abcdef", "name": "t", "how": "signal", "at": 8}));
+        // A name that is nothing once cleaned is none.
+        let nameless = Snapshot { name: "\u{1b}".into(), ..bare };
+        assert_eq!(peer_row(&nameless, true), json!({"key": "0123456789abcdef"}));
+    }
+
     /// Every shell here hands the words on as they were written.
     #[cfg(unix)]
     #[test]
@@ -1114,6 +1350,20 @@ mod tests {
         assert_eq!(w.say_to(&st, &t).await, Err(code::BUSY.into()));
     }
 
+    /// Another device gets no command or directory of an open or a resume, and what was typed masked once more.
+    #[test]
+    fn a_peer_line_has_no_command_or_directory() {
+        let resume = json!({"t": "resume", "at": 1, "convo": "id", "cmd": "CODEX_HOME=/Users/x/.codex codex resume", "cwd": "/Users/x"});
+        assert_eq!(peer_line(resume), json!({"t": "resume", "at": 1, "convo": "id"}));
+        let open = json!({"t": "open", "at": 1, "cwd": "/Users/x", "cmd": "XDG_CONFIG_HOME=/Users/x/c opencode"});
+        assert_eq!(peer_line(open), json!({"t": "open", "at": 1}));
+        let typed = json!({"t": "in", "at": 2, "src": "keys", "text": "API_KEY=abc"});
+        assert_eq!(peer_line(typed)["text"], "API_KEY=‹密钥›");
+        // Other lines are as they are.
+        let stop = json!({"t": "stop", "at": 3, "state": "done", "seq": 1, "text": "cwd"});
+        assert_eq!(peer_line(stop.clone()), stop);
+    }
+
     /// What a park the run answered (or did not) comes to.
     #[test]
     fn what_came_of_a_park() {
@@ -1124,6 +1374,9 @@ mod tests {
         assert_eq!(park_answer(Ok(json!({"ok": true})), &st), Ok(()));
         let busy = json!({"error": "busy", "state": "working"});
         assert_eq!(park_answer(Ok(busy), &st), Err(json!({"error": "busy", "state": "working", "term": term})));
+        // Being put away already, its program's state unknown: a busy with no state.
+        let busy = json!({"error": "busy", "state": null});
+        assert_eq!(park_answer(Ok(busy), &st), Err(json!({"error": "busy", "term": term})));
         // An end reached it first: it is gone, as ended.
         for (refusal, error) in [("unsupported", code::OLD_WINDOW), ("ended", code::GONE)] {
             let got = park_answer(Err(Probe::Refused(refusal.into())), &st);
