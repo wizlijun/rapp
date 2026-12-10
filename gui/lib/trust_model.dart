@@ -16,6 +16,9 @@ const trustBuiltin = [
   ('trust-dir', '信任任务目录'),
 ];
 
+/// The `device` of what rApp opened by default (rapp-net `trust::DEFAULT_DEVICE`).
+const trustDefaultDevice = 'rapp';
+
 /// One kind that is open.
 class TrustOpen {
   const TrustOpen(this.kind, {this.since = 0, this.device = '', this.text});
@@ -255,6 +258,17 @@ class LocalTrustSource implements TrustSource {
     }
   }
 
+  /// Which defaults the file has had added (rapp-net `trust::add_defaults`), kept by every write so that a default
+  /// closed here is not added again.
+  int _defaults() {
+    try {
+      final v = jsonDecode(File(_trust).readAsStringSync());
+      return v is Map && v['defaults'] is int ? v['defaults'] as int : 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   List<AuditLine> _lines(int days) {
     final out = <AuditLine>[];
     final today = _now();
@@ -314,7 +328,10 @@ class LocalTrustSource implements TrustSource {
     final next = open
         ? [...now, TrustOpen(kind, since: t.millisecondsSinceEpoch ~/ 1000, device: deviceId, text: text)]
         : [for (final o in now) if (o.kind != kind) o];
-    writePrivate(_trust, utf8.encode(const JsonEncoder.withIndent('  ').convert({'version': 1, 'open': [for (final o in next) o.toJson()]})));
+    writePrivate(
+        _trust,
+        utf8.encode(const JsonEncoder.withIndent('  ')
+            .convert({'version': 1, 'defaults': _defaults(), 'open': [for (final o in next) o.toJson()]})));
     _note(kind, open ? 'opened' : 'closed', text: text);
   }
 

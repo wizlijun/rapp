@@ -69,6 +69,19 @@ mod tests {
     }
 
     #[test]
+    fn what_is_open_by_default_starts_a_task_without_asking() {
+        let t = trust(&rapp_net::trust::DEFAULTS);
+        assert_eq!(d("cd /tmp/x && claude", &t, true), Decision::Open);
+        assert_eq!(d("codex", &t, true), Decision::Open);
+        assert_eq!(d("echo hi; sleep 1", &t, true), Decision::Open);
+        assert_eq!(d("git status | head", &t, true), Decision::Open, "read-only");
+        assert!(matches!(d("claude --dangerously-skip-permissions", &t, true), Decision::Never(_)));
+        assert_eq!(d("echo hi > ~/.zshrc", &t, true), Decision::Ask, "a write through a redirection is not seen through");
+        assert_eq!(d("cargo test", &t, true), Decision::Ask);
+        assert_eq!(d("claude", &t, false), Decision::Ask, "only the Host");
+    }
+
+    #[test]
     fn never_beats_trust() {
         let t = trust(&["delete", "rm", "sudo", "security", "read-only"]);
         assert_eq!(d("rm -rf /", &t, true), Decision::Never(Never::Delete));
