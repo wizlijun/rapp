@@ -23,13 +23,119 @@ class _Fake implements TrustSource {
     return view;
   }
 
+  bool failRegret = false;
   @override
-  Future<TrustView> decline(String kind, {String? text}) async => view;
+  Future<TrustView> decline(String kind, {String? text}) async {
+    asked.add('decline $kind');
+    return view;
+  }
+
   @override
-  Future<TrustView> regret(AuditLine line) async => view;
+  Future<TrustView> regret(AuditLine line) async {
+    asked.add('regret ${line.ts}');
+    if (failRegret) {
+      view = TrustView(open: const [], seen: view.seen);
+      throw StateError('断了');
+    }
+    return view;
+  }
 }
 
+List<AuditLine> _allowed(String kind, int n, {String? text}) => [
+      for (var i = 0; i < n; i++) AuditLine(100 + i, 'send', 'person', 'allowed_once', kinds: [kind], text: text, host: true),
+    ];
+
 void main() {
+  testWidgets('proposals_section', (tester) async {
+    final f = _Fake(TrustView(seen: [..._allowed('touch', 5), ..._allowed('lit:0123456789abcdef', 5, text: 'make test')]));
+    await tester.pumpWidget(wrap(TrustPage(source: f)));
+    await tester.pumpAndSettle();
+    expect(find.text('可以交给 Host 的'), findsOneWidget);
+    expect(find.text('你放行过 5 次，没拒绝过'), findsNWidgets(2));
+    expect(find.text('这一条命令：make test'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('trust-proposal-no-touch')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('trust-proposal-give-lit:0123456789abcdef')));
+    await tester.pumpAndSettle();
+    expect(f.asked, ['decline touch', 'lit:0123456789abcdef true make test']);
+    // Nothing proposed: no section.
+    final g = _Fake(TrustView(seen: _allowed('touch', 4)));
+    await tester.pumpWidget(wrap(TrustPage(source: g)));
+    await tester.pumpAndSettle();
+    expect(find.text('可以交给 Host 的'), findsNothing);
+  });
+
+  testWidgets('regret_button', (tester) async {
+    final f = _Fake(const TrustView(seen: [], recent: [
+      AuditLine(5, 'send', 'term', 'denied', kinds: ['touch']),
+      AuditLine(4, 'send', 'person', 'allowed_once', kinds: ['touch'], host: true),
+      AuditLine(3, 'send', 'term', 'open', kinds: ['read-only'], by: ['read-only']),
+      AuditLine(2, 'send', 'term', 'open', kinds: ['touch'], by: ['touch']),
+      AuditLine(1, 'send', 'term', 'open', kinds: ['ls'], by: ['ls']),
+    ], open: [], hostName: null));
+    final g = _Fake(TrustView(seen: const [AuditLine(9, 'trust', 'person', 'regretted', kinds: ['ls'], of: 1)], recent: f.view.recent));
+    await tester.pumpWidget(wrap(TrustPage(source: g)));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.byKey(const Key('trust-line-4')), 100);
+    expect(find.byKey(const Key('trust-regret-0')), findsNothing, reason: 'denied');
+    expect(find.byKey(const Key('trust-regret-1')), findsOneWidget);
+    expect(find.byKey(const Key('trust-regret-4')), findsNothing);
+    expect(find.byKey(const Key('trust-regretted-4')), findsOneWidget);
+    expect(find.text('已标不该放'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('trust-regret-2')));
+    await tester.pumpAndSettle();
+    expect(find.text('会关掉 只看不改的命令，里面的命令都回到要你点'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('trust-regret-confirm')));
+    await tester.pumpAndSettle();
+    expect(g.asked, ['regret 3']);
+    await tester.tap(find.byKey(const Key('trust-regret-3')));
+    await tester.pumpAndSettle();
+    expect(find.text('收回 touch，次数清零？'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(g.asked, ['regret 3']);
+    // A regret that stops half way: the page is read again and says so.
+    g.failRegret = true;
+    await tester.tap(find.byKey(const Key('trust-regret-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('这一次放过去的不会收回，只是把这类命令的次数清零。'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('trust-regret-confirm')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('trust-note')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('old_device_shows_no_marks', (tester) async {
+    final f = _Fake(TrustView(recent: const [
+      AuditLine(2, 'send', 'person', 'allowed_once', kinds: ['touch'], host: true),
+      AuditLine(1, 'send', 'term', 'open', kinds: ['ls'], by: ['ls']),
+      AuditLine(3, 'send', 'term', 'denied', kinds: ['rm']),
+    ]));
+    await tester.pumpWidget(wrap(TrustPage(source: f)));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.byKey(const Key('trust-line-2')), 100);
+    expect(find.text('可以交给 Host 的'), findsNothing);
+    expect(find.text('不用'), findsNothing);
+    expect(find.text('这次不该放'), findsNothing);
+    expect(find.text('放开这一类'), findsWidgets);
+  });
+
+  testWidgets('settings row counts proposals of every reachable device', (tester) async {
+    final a = _Fake(TrustView(seen: [..._allowed('touch', 5), ..._allowed('mkdir', 5)]));
+    final b = _Fake(TrustView(seen: _allowed('touch', 5)));
+    final down = _Fake(const TrustView(failed: 'offline'));
+    final old = _Fake(TrustView(recent: _allowed('touch', 9)));
+    expect(await trustProposalCount([a, b, down, old]), 3);
+    expect(await trustProposalCount([down]), 0);
+    await tester.pumpWidget(wrap(TrustSettingsRow(sources: [a, b, down], onTap: () {})));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('trust-settings-count')), findsOneWidget);
+    expect(find.text('3'), findsOneWidget);
+    await tester.pumpWidget(wrap(TrustSettingsRow(key: const Key('second'), sources: [down], onTap: () {})));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('trust-settings-count')), findsNothing);
+  });
+
   test('this machine: open, close, the audit lines, and what may be opened', () async {
     final dir = Directory.systemTemp.createTempSync('trust');
     var tick = 0;
