@@ -75,6 +75,7 @@ class FileOpener {
     required this.openApp,
     required this.tell,
     this.deviceName = '',
+    this.term,
     this.ended,
     this.beside,
     this.os,
@@ -91,6 +92,9 @@ class FileOpener {
 
   /// What [device] is called, for the page of a folder of it; empty: nothing to show.
   final String deviceName;
+
+  /// The session's terminal id on [device], as it lists it (`term:pty:<key, else name>`); null: not known.
+  final String? term;
 
   /// The file a writing on the terminal means now; null: nothing newer is known.
   final Future<TermFile?> Function(String written) meant;

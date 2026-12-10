@@ -209,6 +209,11 @@ void main() {
     expect(files.lists, isEmpty);
   });
 
+  test('an opener knows the terminal id its device lists the session by', () async {
+    await open(app);
+    expect((s.fileOpenerOf(1)!.term, s.fileOpenerFor('111', app)!.term), (app, app));
+  });
+
   test('a get goes on over a reconnect, and ends with the session', () async {
     await open(app);
     final o = s.fileOpenerOf(1)!, f = s.termFilesOf(1)!;

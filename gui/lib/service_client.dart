@@ -14,6 +14,7 @@ import 'state/service_switch.dart';
 import 'load_model.dart';
 import 'shares.dart';
 import 'term/files_api.dart';
+import 'term/lease.dart' show LeaseApi;
 import 'update.dart';
 
 /// The local IPC's port unless `ports.json` says another ([ipcPortReader]).
@@ -1099,6 +1100,25 @@ Future<String?> Function() tokenFileReader(String Function() localDir) => () asy
       if (!await f.exists()) return null;
       return (await f.readAsString()).trim();
     };
+
+/// Leases on a computer: its service asks the other device and maps the port, on a connection of its own (the
+/// answer can take a while). Errors are the service's, as [ServiceException].
+class ServiceLeases implements LeaseApi {
+  ServiceLeases(this.monitor);
+  final ServiceMonitor monitor;
+
+  @override
+  Future<({int local, bool temp})> lease(String device, int port, String proto, {String? term}) async {
+    final c = await monitor.ownConnection();
+    try {
+      final m = await c.request({'cmd': 'lease', 'to': device, 'port': port, 'proto': proto, 'term': ?term});
+      if (m['local'] case final int local) return (local: local, temp: m['temp'] == true);
+      throw ServiceException('bad reply');
+    } finally {
+      c.close();
+    }
+  }
+}
 
 /// The files of sessions on a computer: its service asks the other device, each time on a connection of its own.
 class ServiceFiles implements FilesApi {

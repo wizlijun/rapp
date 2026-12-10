@@ -12,6 +12,7 @@ import 'load_model.dart';
 import 'log_view.dart';
 import 'state/service_switch.dart';
 import 'term/files_api.dart';
+import 'term/lease.dart' show LeaseApi;
 import 'term/term_id.dart';
 import 'terminal_apps.dart';
 
@@ -1345,6 +1346,20 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     // Every device is out of reach now: what they last said stays, marked offline.
     aiUsageGone.addAll(aiUsage.keys);
     net = null;
+  }
+}
+
+/// Leases on a phone or tablet: the hub asks the other device and maps the port. Its `lease` answer is the reply (the
+/// ports table follows on its own); errors are the hub's, as [HubException].
+class HubLeases implements LeaseApi {
+  HubLeases(this.hub);
+  final HubClient hub;
+
+  @override
+  Future<({int local, bool temp})> lease(String device, int port, String proto, {String? term}) async {
+    final m = await hub._request({'cmd': 'lease', 'id': device, 'port': port, 'proto': proto, 'term': ?term}, 'lease');
+    if (m['local'] case final int local) return (local: local, temp: m['temp'] == true);
+    throw HubException('bad reply');
   }
 }
 

@@ -55,6 +55,24 @@ void main() {
       await expectLater(f, throwsA(isA<HubException>().having((e) => e.message, 'message', 'bad name')));
     });
 
+    group('leases', () {
+      test('the lease answer is the reply; the ports table follows on its own', () async {
+        final f = HubLeases(hub).lease('111', 53428, 'http', term: 'term:pty:k1');
+        final cmd = t.sent.last;
+        expect(cmd, {'cmd': 'lease', 'id': '111', 'port': 53428, 'proto': 'http', 'term': 'term:pty:k1', 'req': anything});
+        t.emit({'event': 'lease', 'id': '111', 'port': 53428, 'local': 28005, 'temp': true, 'req': cmd['req']});
+        expect(await f, (local: 28005, temp: true));
+        t.emit({'event': 'ports', 'maps': []});
+      });
+
+      test('no term is sent when none is known; a refusal is thrown', () async {
+        final f = HubLeases(hub).lease('111', 3000, 'https');
+        expect(t.sent.last, {'cmd': 'lease', 'id': '111', 'port': 3000, 'proto': 'https', 'req': anything});
+        t.emit({'event': 'error', 'error': 'not supported', 'req': t.sent.last['req']});
+        await expectLater(f, throwsA(isA<HubException>().having((e) => e.message, 'message', 'not supported')));
+      });
+    });
+
     group('files of a session', () {
       late HubFiles files;
       setUp(() => files = HubFiles(hub));

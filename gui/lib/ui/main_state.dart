@@ -718,6 +718,7 @@ class MainState extends ChangeNotifier {
         },
         tell: say,
         deviceName: deviceName(id),
+        term: app,
         ended: copiesChanged,
         previews: caps.systemOpen);
   }
@@ -776,6 +777,7 @@ class MainState extends ChangeNotifier {
         },
         tell: say,
         deviceName: deviceName(device),
+        term: term,
         ended: copiesChanged,
         previews: caps.systemOpen);
   }
