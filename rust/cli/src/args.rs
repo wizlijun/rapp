@@ -65,6 +65,9 @@ rapp host status|diff|decide|rules [--dir 目录] [--json]   看上一轮和叫�
 rapp host emit <键> <文字> [--level info|ask|clear] [--force] [--dir 目录]   以时间开头发一句：和上次一样且送到了就不发，没送到重发 1 次
 rapp host install --harness claude|codex [--dir 目录]   把 Host 的技能写进这个目录（Claude Code 的 skill，或 Codex 的 AGENTS.md 一节）
 rapp host profile [--dir 目录] [--json]   看 Host 的档案：名字、入职、版本，今天、这一期和累计的出勤、工时、工作量和工资
+                                     （档案写在 rapp-host.json 里，例如 \"profile\": {\"name\": \"Taichi Mori\", \"since\": \"2026-12-04\"}；
+                                      还可以写 \"avatar\": \"头像.png\"（Host 目录里的 PNG 或 JPEG，不超过 512 KB）和
+                                      \"versions\": [{\"since\": \"2026-12-04\", \"note\": \"Claude Code\"}]；写完不用重启）
 （Host 目录：--dir，没写就看环境变量 RAPP_HOST_DIR，再没有就是当前目录）
 rapp trust ls [--json]               列出放开给 Host 的种类（放开只能在「全局设置 › 放行」里做）
 rapp trust close <种类> [--json]      收回一个种类，以后这一类又要问人
@@ -458,6 +461,12 @@ mod tests {
         assert_eq!(p("unshare 8000"), Ok(Cmd::Unshare { port: 8000 }));
         assert_eq!(p("hosts"), Ok(Cmd::Hosts));
         assert_eq!(p("pipe 123456789.rapp 22"), Ok(Cmd::Pipe { to: "123456789.rapp".into(), port: 22 }));
+    }
+
+    #[test]
+    fn host_profile_usage_shows_how_to_write_one() {
+        assert!(USAGE.contains("\nrapp host profile "));
+        assert!(USAGE.contains(r#""profile": {"name": "Taichi Mori", "since": "2026-12-04"}"#));
     }
 
     #[test]

@@ -94,7 +94,7 @@
 - [ ] 5 用户在子终端的同一个目录里再开一个终端跑 Claude Code：用户的任务没有 `crew`，子终端里已标上的不变，之后子终端新开的会话也不记
 - [ ] 6 第 3、4 条之后跑一轮巡检：`.rapp-host/days.jsonl` 今天那行 `work_min` 约 20、`self_min` 约 10、`tasks` 是 2；档案「派出去的」约 50%
 - [ ] 7 结束 Host 终端里的 harness，等组件重新运行：`attendance.jsonl` 多一行 `why` 是 `term`、`back` 是 `rapp`；档案今天掉线 1、自己回来 1
-- [ ] 8 关掉 Host 组件 5 分钟再打开：多一行 `why` 是 `off`；今天在岗占比不因这 5 分钟下降
+- [ ] 8 关掉 Host 组件 5 分钟再打开：多一行 `why` 是 `off`；今天在岗占比不因这 5 分钟下降。关着的时候重启一次 rapp 服务再打开组件：照样是 `off`，不是 `service`
 - [ ] 9 停掉 rapp 服务 5 分钟再启动：多一行 `why` 是 `service`，在岗占比下降；停 1 分钟再启动：不多行
 - [ ] 10 AI 用量里填月费 $200：`fee_usd` 是 200 除以当月天数，用满率是工作量除以工资；清掉月费：工资和用满率显示「—」
 - [ ] 11 过了零点：昨天那行不再变，今天新开一行；重启服务，`days.jsonl` 已有的行不变
@@ -102,16 +102,19 @@
 - [ ] 13 补记：在用户这台 Mac 上加入职日 2026-12-04 之后，`days.jsonl` 有那天以来的行，带 `backfilled: true`，`self_min` 等于 `work_min`
 - [ ] 14 Linux 上 `rapp host profile` 能运行，读得出名字和入职日
 - [ ] 15 Windows 机器：过 `scripts/check-windows.ps1`，并做上面第 7、8、9 条（心跳和考勤在 Windows 上要能用）
-- [ ] 16 用户这台 Mac 手动在 Host 目录的 `rapp-host.json` 里加 `profile`（名字 Taichi Mori，入职日 2026-12-04，版本照实写），看第 13 条的补记
+- [ ] 16 用户这台 Mac 手动在 Host 目录的 `rapp-host.json` 里加 `profile`（名字 Taichi Mori，入职日 2026-12-04，版本照实写），不重启，5 分钟内（或下一轮巡检后）看第 13 条的补记
 
 给发版 session 的发版说明（照 CLAUDE.md「写给用户看的文字」）：
 
 ```
-Host 有了名字、头像和档案
-- 想让 Host 有名字和入职日：在 Host 目录的 rapp-host.json 里加一段 profile，写法见 rapp host profile 的说明
-- 在 Host 的终端卡片上点「Host」标记，进「档案」页：看它的工龄、出勤、工时、工作量和用满率
-- 命令行运行 rapp host profile 也能看
-- 退回旧版前，先删掉 rapp-host.json 里的 profile，不然巡检会停
+Host 有了自己的档案：干了多久、干了多少、钱花得值不值，一页看清
+- 点终端卡片上的「Host」标记（有头像就是头像），进「档案」页：入职第几天、第几版，今天、这一期、累计的出勤、工时、工作量、工资和用满率
+- 在命令行运行 rapp host profile，看的是同一份档案
+- 已经在用 Host 的，要自己写一次名字和入职日：在 Host 目录的 rapp-host.json 里加上
+  "profile": {"name": "Taichi Mori", "since": "2026-12-04"}
+  不用重启。开着「AI 用量」的话，几分钟内补上入职日以来的工时（最多补 90 天）
+- 想要头像，再加一项 "avatar": "头像.png"：图放在 Host 目录里，PNG 或 JPEG，不超过 512 KB
+- 退回旧版前，先删掉 rapp-host.json 里的 "profile" 这一段，不然巡检会停
 ```
 
 ### 内置浏览器第 1 段：手机和平板的阅读页（feat/browser-p1，2026-12-10）
