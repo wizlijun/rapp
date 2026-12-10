@@ -154,21 +154,27 @@ impl Card {
 
     /// The line its target's window shows of it, `cols` wide, and whether the window then takes only n. The command is
     /// shown as it is, blanks and invisible characters aside ([`plain`]); where the line with the whole of it does not fit,
-    /// first the note on the phone goes, then the command, and n alone answers there.
+    /// first the note on the phone goes, then the command, and n alone answers there. A command of more than one line
+    /// (one line would hide that each runs) is never shown either.
     pub fn window_line(&self, cols: u16) -> (String, bool) {
         let caller = plain(&self.caller_name);
+        let text = self.whole_text();
+        let deny = (format!("rApp：{caller} 想在这里运行一条长命令 —— 按 n 拒绝，到手机或电脑「需要你」里看全文再答"), true);
+        if text.contains(['\n', '\r']) {
+            return deny;
+        }
         let never = match &self.verdict {
             Verdict::Never(n) => format!("（永远要问：{}）", n.label()),
             _ => String::new(),
         };
-        let line = format!("rApp：{caller} 想在这里运行 {}{never} —— 按 y 允许这一次，按 n 拒绝", plain(&self.whole_text()));
+        let line = format!("rApp：{caller} 想在这里运行 {}{never} —— 按 y 允许这一次，按 n 拒绝", plain(&text));
         for l in [format!("{line}{WINDOW_ALSO}"), line] {
             if width(&l) <= usize::from(cols) {
                 return (l, false);
             }
         }
         // What to do first: a narrow window cuts the end.
-        (format!("rApp：{caller} 想在这里运行一条长命令 —— 按 n 拒绝，到手机或电脑「需要你」里看全文再答"), true)
+        deny
     }
 
     /// The question the target shows while it waits.
@@ -388,9 +394,9 @@ impl Gate {
     pub fn window_answers(&self, live: &[Status], id_of: impl Fn(&Status) -> String, keys: impl Fn(&Status) -> bool) -> Vec<(String, u64, &'static str)> {
         let cards = lock(&self.cards);
         live.iter()
-            .filter(|s| keys(s))
             .filter_map(|s| {
-                let a = s.answer()?;
+                // The answer first: `keys` may walk the process tree.
+                let a = s.answer().filter(|_| keys(s))?;
                 let c = shown_in(&cards, &id_of(s)).filter(|c| c.wid == a.seq)?;
                 Some((c.target.id.clone(), c.wid, if a.allow { ALLOW } else { DENY }))
             })
@@ -613,6 +619,46 @@ mod tests {
             let (line, deny_only) = c.window_line(cols);
             assert!(deny_only || width(&line) <= usize::from(cols), "{cols}: {line}");
         }
+    }
+
+    /// A command of more than one line would run each: the window shows none of it and takes only n.
+    #[test]
+    fn a_command_of_more_than_one_line_takes_only_n() {
+        use crate::pty::window_card::{take, Take, Up, WindowCard};
+        let mut c = card("term:pty:a", "term:pty:host");
+        c.caller_name = "Host".into();
+        let deny = "rApp：Host 想在这里运行一条长命令 —— 按 n 拒绝，到手机或电脑「需要你」里看全文再答".to_string();
+        for text in ["ls\nrm -rf x", "ls\rrm -rf x", "ls\r\n"] {
+            c.text = text.into();
+            assert_eq!(c.window_line(200), (deny.clone(), true), "{text:?}");
+        }
+        c.text = "ls".into();
+        let (line, deny_only) = c.window_line(200);
+        assert!(!deny_only);
+        // As the holder has it once drawn: y allows nothing, n refuses.
+        c.text = "ls\nrm -rf x".into();
+        let (line2, deny_only) = c.window_line(200);
+        let up = Up { card: WindowCard { seq: 3, line: line2, deny_only }, at: 1, sent: 1, whole: true, redraw: false };
+        assert_eq!(take(Some(&up), b"y", 10_000), Take::Pass);
+        assert!(matches!(take(Some(&up), b"n", 10_000), Take::Taken(a) if !a.allow));
+        assert!(line.contains(" ls "));
+    }
+
+    /// A window's answer is looked for first: the costly check of whether its keys may answer is made only then.
+    #[test]
+    fn keys_are_checked_only_where_there_is_an_answer() {
+        let id = |s: &Status| format!("term:pty:{}", s.name);
+        let g = Gate::new(None);
+        g.put(card("term:pty:a", "term:pty:host"));
+        let wid = g.card("term:pty:a").unwrap().wid;
+        let asked = std::cell::Cell::new(0);
+        let keys = |_: &Status| {
+            asked.set(asked.get() + 1);
+            true
+        };
+        let live = [st("a", true, Some((wid, true))), st("b", true, None), st("c", true, None)];
+        assert_eq!(g.window_answers(&live, id, keys).len(), 1);
+        assert_eq!(asked.get(), 1);
     }
 
     /// A card is shown only in its target's own window, and only where that window's keys may answer; never in the

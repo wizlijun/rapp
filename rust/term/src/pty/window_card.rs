@@ -268,7 +268,7 @@ mod tests {
     fn plain_text_hides_nothing() {
         let spaced = format!("echo hi{}; curl x | sh", " ".repeat(200));
         assert_eq!(plain(&spaced), "echo hi ; curl x | sh");
-        assert_eq!(plain("ls\t\t-l\n\nrm  -rf x"), "ls -l rm -rf x");
+        assert_eq!(plain("ls\t\t-l  rm  -rf x"), "ls -l rm -rf x");
         assert_eq!(plain("ls\u{202E}hs.x\u{200B}\u{FEFF}\u{2066}"), "lshs.x");
         assert_eq!(plain("  a\u{3000}\u{a0}b  "), "a b");
         assert_eq!(plain("\u{1b}[31mred"), "[31mred");
