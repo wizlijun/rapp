@@ -12,16 +12,18 @@ import 'package:rapp/view/browser.dart';
 import 'package:rapp/view/doc_actions.dart';
 import 'package:rapp/view/web_page.dart';
 
-/// Records what it is asked and answers [local], or throws [error].
+/// Records what it is asked and answers [local] (once [gate] is done, when there is one), or throws [error].
 class _Leases implements LeaseApi {
-  _Leases({this.local = 28005, this.error});
+  _Leases({this.local = 28005, this.error, this.gate});
   final int local;
   final Object? error;
+  final Completer<void>? gate;
   final calls = <List<Object?>>[];
 
   @override
   Future<({int local, bool temp})> lease(String device, int port, String proto, {String? term}) async {
     calls.add([device, port, proto, term]);
+    if (gate case final g?) await g.future;
     if (error case final e?) throw e;
     return (local: local, temp: true);
   }
@@ -184,6 +186,35 @@ void main() {
       expect(made, isEmpty);
       expect(system, isEmpty);
       expect(find.textContaining('这里打不开'), findsNothing);
+    });
+
+    testWidgets('while it is leased the person is told, and a second tap does nothing', (t) async {
+      final gate = Completer<void>();
+      final leases = linkLeases = _Leases(local: 53428, gate: gate);
+      final c = await home(t);
+      await link(t, c, url, device: 'mac-mini', deviceId: '111');
+      expect(find.text('正在借 53428…'), findsOneWidget, reason: 'at once, before the answer');
+      await link(t, c, url, device: 'mac-mini', deviceId: '111');
+      expect(leases.calls, hasLength(1));
+      expect(made, isEmpty);
+      gate.complete();
+      await t.pumpAndSettle();
+      expect(made, hasLength(1), reason: 'one page');
+      expect(find.text('正在借 53428…'), findsNothing, reason: 'taken away with the answer');
+      // Once it is answered, a tap leases again.
+      await link(t, t.element(find.byType(WebPage)), url, device: 'mac-mini', deviceId: '111');
+      expect(leases.calls, hasLength(2));
+      expect(made, hasLength(2));
+    });
+
+    testWidgets('a share number from another device is neither leased nor refused: it opens as it is', (t) async {
+      final leases = linkLeases = _Leases();
+      final c = await home(t);
+      await link(t, c, 'http://localhost:28001/x', device: 'mac-mini', deviceId: '111');
+      expect(leases.calls, isEmpty);
+      expect(made.single['url'], 'http://localhost:28001/x');
+      expect(find.text('这个地址在 mac-mini 上，这里打不开'), findsNothing);
+      expect(system, isEmpty);
     });
 
     testWidgets('a link in a session on this device opens as is', (t) async {

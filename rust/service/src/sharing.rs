@@ -157,15 +157,19 @@ pub fn unlease(state: &State, port: u16, fp: &Fp, by: &By) -> Result<bool, Strin
 pub const LEASE_IDLE: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// The temporary shares of `shares` whose lease is over, and why: "ended" when `live` (the
-/// running terminals; None: not known) lacks the share's terminal, else "idle" when `idle` (None:
-/// a forward is open) says it went `LEASE_IDLE` or longer without one.
-pub fn over(shares: &[Share], live: Option<&[String]>, idle: &dyn Fn(u16) -> Option<Duration>) -> Vec<(u16, &'static str)> {
+/// running terminals; None: not known) lacks the share's terminal and `scanned` (the shares as
+/// they were before `live` was taken) has that share on that terminal already, else "idle" when
+/// `idle` (None: a forward is open) says it went `LEASE_IDLE` or longer without one.
+pub fn over(shares: &[Share], scanned: &[Share], live: Option<&[String]>, idle: &dyn Fn(u16) -> Option<Duration>) -> Vec<(u16, &'static str)> {
+    let term_of = |s: &Share| s.lease.as_ref().and_then(|l| l.term.clone());
     shares
         .iter()
         .filter_map(|s| {
             let lease = s.lease.as_ref()?;
             let ended = match (live, &lease.term) {
-                (Some(live), Some(term)) => !live.contains(term),
+                (Some(live), Some(term)) => {
+                    !live.contains(term) && scanned.iter().any(|b| b.port == s.port && term_of(b).as_ref() == Some(term))
+                }
                 _ => false,
             };
             if ended {
@@ -201,14 +205,16 @@ pub async fn sweep(state: &State) {
         return;
     }
     let live = if shares.iter().any(|s| s.lease.as_ref().is_some_and(|l| l.term.is_some())) { live_terms(state).await } else { None };
-    end_over(state, live.as_deref());
+    end_over(state, &shares, live.as_deref());
 }
 
-/// `sweep`'s withdrawing, decided on the table as it is now: a lease made or joined meanwhile
-/// (`LEASING`) has just been touched, so it is not cut right after.
-fn end_over(state: &State, live: Option<&[String]>) {
+/// `sweep`'s withdrawing, decided on the table as it is now. A terminal's lease ends ("ended") only
+/// when it was in `scanned`, the list taken before the terminals were: one made during the scan
+/// may hang on a terminal started after it began, and is judged on the next sweep. A lease made or
+/// joined meanwhile (`LEASING`) has had its idle clock touched, so the idle rule spares it too.
+fn end_over(state: &State, scanned: &[Share], live: Option<&[String]>) {
     let _one = LEASING.lock().unwrap_or_else(|e| e.into_inner());
-    for (port, why) in over(&state.shares.list(), live, &|p| state.forwards.idle(p)) {
+    for (port, why) in over(&state.shares.list(), scanned, live, &|p| state.forwards.idle(p)) {
         match unshare(state, &json!(port), &By::Local) {
             Ok(true) => state.log.event(Lvl::Info, "lease_end", json!({"port": port, "why": why})),
             Ok(false) => {}
@@ -539,14 +545,26 @@ mod tests {
             2 => Some(LEASE_IDLE),
             _ => Some(secs(10 * 60 * 60)),
         };
-        assert_eq!(over(&s, Some(&["term:pty:b".into()]), &idle), [(1, "ended"), (2, "idle")]);
+        assert_eq!(over(&s, &s, Some(&["term:pty:b".into()]), &idle), [(1, "ended"), (2, "idle")]);
         // Terminals not known: only the idle rule.
-        assert_eq!(over(&s, None, &idle), [(2, "idle")]);
+        assert_eq!(over(&s, &s, None, &idle), [(2, "idle")]);
         let live = ["term:pty:a".to_string()];
         let not_yet = |port: u16| if port == 2 { Some(LEASE_IDLE - secs(1)) } else { idle(port) };
-        assert_eq!(over(&s, Some(&live), &not_yet), []);
+        assert_eq!(over(&s, &s, Some(&live), &not_yet), []);
         // A forward open on it now.
         let open = |port: u16| if port == 2 { None } else { idle(port) };
-        assert_eq!(over(&s, Some(&live), &open), []);
+        assert_eq!(over(&s, &s, Some(&live), &open), []);
+    }
+
+    /// A lease made while the terminals were scanned may hang on one that started after the scan
+    /// began: it is not "ended" by that scan. Nor is one that moved to another terminal meanwhile.
+    #[test]
+    fn a_lease_made_during_the_scan_is_judged_next_time() {
+        let lease = |term: &str| Some(Lease { term: Some(term.into()) });
+        let now = [Share { lease: lease("term:pty:new"), ..Share::new(1) }, Share { lease: lease("term:pty:b"), ..Share::new(2) }];
+        let before = [Share { lease: lease("term:pty:a"), ..Share::new(2) }];
+        let fresh = |_: u16| Some(Duration::from_secs(1));
+        assert_eq!(over(&now, &before, Some(&[]), &fresh), []);
+        assert_eq!(over(&now, &now, Some(&[]), &fresh), [(1, "ended"), (2, "ended")], "judged on the next sweep");
     }
 }

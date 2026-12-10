@@ -73,11 +73,11 @@ void main() {
         await expectLater(f, throwsA(isA<HubException>().having((e) => e.message, 'message', 'not supported')));
       });
 
-      test('a lease nobody answers ends after 15 s with no answer', () {
+      test('a lease nobody answers ends after 14 s, past the hub\'s own 12 s, with no answer', () {
         fakeAsync((fa) {
           Object? why;
           HubLeases(hub).lease('111', 3000, 'http').then<void>((_) {}, onError: (Object e) => why = e);
-          fa.elapse(const Duration(seconds: 14));
+          fa.elapse(const Duration(seconds: 13));
           expect(why, isNull);
           fa.elapse(const Duration(seconds: 1));
           expect(why, isA<HubException>().having((e) => e.message, 'message', 'no answer'));

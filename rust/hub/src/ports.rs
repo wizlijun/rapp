@@ -107,14 +107,14 @@ impl HubPorts {
     /// Leases `port` (speaking `proto`) of the device `id` for a link tapped on it, from the
     /// terminal `term` when there is one, and maps it here: the local port (the sharer's own port
     /// number when it can) and whether it is a lease (false: a share that was there already). A
-    /// lease with no local port to be had is given back.
+    /// lease with no local port to be had is given back. Bounded by `LEASE_WAIT` (`offline`).
     pub(crate) async fn lease(self: &Arc<Self>, id: &str, port: u16, proto: &str, term: Option<&str>) -> Result<(u16, bool), PipeErr> {
         if self.paused() {
             return Err(PipeErr::Other("in the background".into()));
         }
         let s = rapp_conn::settings::load(&self.home);
         let way = Way { out: &self.out, home: &self.home, relay: s.relay.as_deref(), key: s.key.as_ref() };
-        let leased = rapp_ports::lease(&way, id, port, proto, term).await?;
+        let leased = tokio::time::timeout(rapp_ports::LEASE_WAIT, rapp_ports::lease(&way, id, port, proto, term)).await.map_err(|_| PipeErr::Offline)??;
         let avoid: Vec<u16> = self.seen.lock().unwrap().values().flatten().copied().collect();
         if let Some(local) = rapp_ports::place_lease(&self.maps, id, &leased, &avoid, &[], &self.serve()).await {
             return Ok((local, leased.temp));
@@ -128,16 +128,19 @@ impl HubPorts {
 
     /// Takes this device off the lease of `port` of the device `id` (whether it was on it), and
     /// closes the lease map here, whatever the sharer answered. A map of an ordinary share stays.
+    /// Without a lease map here nothing is sent (`false`): the mark says the sharer took a lease,
+    /// so it is new enough; an older one would take the request for a plain `unshare`.
     pub(crate) async fn unlease(&self, id: &str, port: u16) -> Result<bool, PipeErr> {
+        if !self.maps.is_lease(id, port) {
+            return Ok(false);
+        }
         if self.paused() {
             return Err(PipeErr::Other("in the background".into()));
         }
         let s = rapp_conn::settings::load(&self.home);
         let way = Way { out: &self.out, home: &self.home, relay: s.relay.as_deref(), key: s.key.as_ref() };
         let got = rapp_ports::unlease(&way, id, port).await;
-        if self.maps.is_lease(id, port) {
-            self.maps.forget(id, port);
-        }
+        self.maps.forget(id, port);
         got
     }
 }

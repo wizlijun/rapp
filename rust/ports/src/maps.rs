@@ -417,10 +417,13 @@ impl Maps {
         }
     }
 
-    /// Writes the table, without the maps for a lease.
+    /// Writes the table, without the maps for a lease, nor any map outside the range (one left
+    /// on a lease's own number after its mark went): it would be listened on at every start.
     fn save(&self, items: &[Entry]) {
         let leases = self.leases.lock().unwrap();
-        let maps: Vec<&Map> = items.iter().map(|e| &e.map).filter(|m| !leases.contains_key(&(m.id.clone(), m.port))).collect();
+        let range = self.first..self.first.saturating_add(self.count);
+        let maps: Vec<&Map> =
+            items.iter().map(|e| &e.map).filter(|m| range.contains(&m.local) && !leases.contains_key(&(m.id.clone(), m.port))).collect();
         // Not saved: the ports are given out again in the same order after a restart, at worst differently.
         if let Some(path) = &self.path {
             let _ = write_json(path, &maps);
@@ -951,6 +954,21 @@ mod tests {
         assert_eq!(maps.list(), vec![]);
         until("29777 is closed", || !connects(29777)).await;
         assert!(maps.is_lease("222222222", 1));
+    }
+
+    /// A map left on a lease's own number after its mark went (the sharer shared the port as an
+    /// ordinary one) is outside the range: it is not written to the file.
+    #[tokio::test]
+    async fn a_map_outside_the_range_is_not_saved() {
+        let home = tempfile::tempdir().unwrap();
+        let (maps, _) = Maps::load(home.path(), 29798, 2);
+        let serve = quiet();
+        maps.set_lease("111111111", 29789, true);
+        assert_eq!(maps.ensure("111111111", 29789, None, &[], &[], &serve), Some(29789));
+        maps.set_lease("111111111", 29789, false);
+        assert_eq!(maps.ensure("222222222", 8000, None, &[], &[], &serve), Some(29798));
+        assert!(maps.list().iter().any(|m| m.local == 29789), "the map itself stays");
+        assert_eq!(saved(home.path()), vec![map("222222222", 8000, 29798)]);
     }
 
     #[tokio::test]

@@ -215,6 +215,19 @@ async fn a_hub_lease_of_a_listening_port_falls_back_and_carries() {
     assert_eq!(r, json!({"event":"unlease","id":a.id,"port":port,"was":true}));
 }
 
+/// Without a lease map here, `unlease` sends nothing (an older sharer would end an ordinary
+/// share): `was` false at once, though the device cannot be reached, and its map stays.
+#[tokio::test]
+async fn unlease_without_a_lease_sends_nothing() {
+    let home = hub_home_with_a_map(29590, None);
+    let bins = bins();
+    let mut hub = Hub::start_with_ports(home.path(), bins.path(), (29590, 2));
+    hub.wait_event("ports", WAIT, |v| v["maps"] == the_map(GONE, 7, 29590)).await;
+    let r = reply_to(&mut hub, json!({"cmd":"unlease","id":GONE,"port":7}), "unlease").await;
+    assert_eq!(r, json!({"event":"unlease","id":GONE,"port":7,"was":false}));
+    assert!(TcpStream::connect(("127.0.0.1", 29590)).await.is_ok(), "the ordinary map stays");
+}
+
 #[tokio::test]
 async fn a_desktop_hub_cannot_lease() {
     let home = tempfile::tempdir().unwrap();

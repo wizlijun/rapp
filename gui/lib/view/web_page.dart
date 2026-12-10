@@ -36,6 +36,12 @@ LeaseApi? linkLeases;
 /// This device's id; null while it is not known. Set at start; tests put their own in.
 String? Function() thisDeviceId = () => null;
 
+/// The leases on their way, as `'<device id>:<port>'`: a second tap on the link meanwhile does nothing.
+final _leasing = <String>{};
+
+/// What is said while a port is leased: it can take seconds.
+String leasingWords(int port) => '正在借 $port…';
+
 /// The bar's title for [url]: its host without a leading `www.`; [url] itself when it has none.
 String webTitle(String url) {
   final host = Uri.tryParse(url)?.host ?? '';
@@ -62,8 +68,23 @@ Future<void> openLink(BuildContext context, String url,
   final leases = linkLeases;
   // A share number is the same address on every device: nothing to lease.
   if (another && known && leases != null && !isSharePort(uri.port) && loopbackOf(url) != null) {
+    final key = '$deviceId:${uri.port}';
+    if (!_leasing.add(key)) return;
     final bar = ScaffoldMessenger.maybeOf(context);
-    final r = await leaseLink(leases, url: url, device: deviceId, deviceName: device, term: term);
+    // Said at once, over what was said before, and taken away when the answer is there.
+    bar
+      ?..clearSnackBars()
+      ..removeCurrentSnackBar();
+    final waiting = bar?.showSnackBar(SnackBar(content: Text(leasingWords(uri.port)), duration: const Duration(seconds: 30)));
+    var shown = waiting != null;
+    unawaited(waiting?.closed.then((_) => shown = false));
+    final ({String? url, String? notice}) r;
+    try {
+      r = await leaseLink(leases, url: url, device: deviceId, deviceName: device, term: term);
+    } finally {
+      _leasing.remove(key);
+      if (shown) bar?.hideCurrentSnackBar();
+    }
     // Said once the page is there, so that it shows over it.
     void tell() {
       if (r.notice case final n?) bar?.showSnackBar(SnackBar(content: Text(n)));

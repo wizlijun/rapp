@@ -6,6 +6,6 @@ mod ask;
 mod carry;
 mod maps;
 
-pub use ask::{capable, echoed, known_hosts, known_ids, lease, open, reply_err, request, shares_of, unlease, KnownHost, Leased, PipeErr, Way};
+pub use ask::{capable, echoed, known_hosts, known_ids, lease, open, reply_err, request, shares_of, unlease, KnownHost, Leased, PipeErr, Way, LEASE_WAIT};
 pub use carry::{ensure_all, leased, number, numbers, place_lease, serve, wants, Carrier, OnDead, RELISTEN_AFTER};
 pub use maps::{bind_error_reason, free, is_reserved_port_error, listen, Map, Maps, Serve, COUNT, FIRST, WSAEACCES};

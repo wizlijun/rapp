@@ -292,7 +292,7 @@ pub async fn unshare(state: &State, cmd: &Value) -> Value {
 /// IPC `lease`: leases `port` (`proto` `http` or `https`) of the device `to` means for a link tapped
 /// on it, from its terminal `term` when there is one, and gives it a local port here:
 /// `{"port","local","temp"}` (`temp` false: a share that was there already is used). Bounded by
-/// `HOSTS_WAIT` (`offline`). On this device itself the port is reached as it is.
+/// `LEASE_WAIT` (`offline`). On this device itself the port is reached as it is.
 pub async fn lease(state: &Arc<State>, cmd: &Value) -> Value {
     let Some(port) = sharing::port_of(&cmd["port"]) else { return err("bad port") };
     let Some(proto) = cmd["proto"].as_str().filter(|p| matches!(*p, "http" | "https")) else { return err("bad proto") };
@@ -301,7 +301,7 @@ pub async fn lease(state: &Arc<State>, cmd: &Value) -> Value {
         Ok(None) => return ok(json!({"port": port, "local": port, "temp": false})),
         Ok(Some(id)) => id,
     };
-    let leased = match tokio::time::timeout(HOSTS_WAIT, pipe::lease(state, &id, port, proto, cmd["term"].as_str())).await {
+    let leased = match tokio::time::timeout(rapp_ports::LEASE_WAIT, pipe::lease(state, &id, port, proto, cmd["term"].as_str())).await {
         Ok(Ok(leased)) => leased,
         Ok(Err(e)) => return err(e.as_str()),
         Err(_) => return err("offline"),
@@ -319,7 +319,9 @@ pub async fn lease(state: &Arc<State>, cmd: &Value) -> Value {
 
 /// IPC `unlease`: takes this device off the lease of `port` of the device `to` means
 /// (`{"was"}`), and closes the lease map here, whatever the sharer answered: this device is
-/// done with it. A map of an ordinary share stays.
+/// done with it. A map of an ordinary share stays. Without a lease map here nothing is sent and
+/// `was` is false: the mark says the sharer took a lease, so it is new enough; an older one would
+/// take the request for a plain `unshare` and end an ordinary share.
 pub async fn unlease(state: &State, cmd: &Value) -> Value {
     let Some(port) = sharing::port_of(&cmd["port"]) else { return err("bad port") };
     let id = match there(state, cmd) {
@@ -327,10 +329,11 @@ pub async fn unlease(state: &State, cmd: &Value) -> Value {
         Ok(None) => return ok(json!({"was": false})),
         Ok(Some(id)) => id,
     };
-    let got = tokio::time::timeout(HOSTS_WAIT, pipe::unlease(state, &id, port)).await;
-    if state.maps.is_lease(&id, port) {
-        state.maps.forget(&id, port);
+    if !state.maps.is_lease(&id, port) {
+        return ok(json!({"was": false}));
     }
+    let got = tokio::time::timeout(HOSTS_WAIT, pipe::unlease(state, &id, port)).await;
+    state.maps.forget(&id, port);
     match got {
         Ok(Ok(was)) => ok(json!({"was": was})),
         Ok(Err(e)) => err(e.as_str()),

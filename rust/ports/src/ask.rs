@@ -3,6 +3,7 @@
 //! `unlease`), through an `Outbound`.
 
 use std::path::Path;
+use std::time::Duration;
 
 use rapp_conn::dial::{MaybeSent, NotReached, Outbound, Target, Via};
 use rapp_conn::Pipe;
@@ -134,6 +135,10 @@ pub fn echoed(entry: &Value) -> Option<bool> {
         _ => None,
     }
 }
+
+/// How long a lease (`lease`: dial, `list_shares`, `share`) is waited for, by the service and the
+/// embedded hub alike. The app waits a little longer, so that this bound is the one that answers.
+pub const LEASE_WAIT: Duration = Duration::from_secs(12);
 
 /// Leases `port` (speaking `proto`) of the device `id` for a link tapped on it, from the
 /// terminal `term` when there is one. Nothing that changes the sharer is sent before its

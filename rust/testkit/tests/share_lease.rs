@@ -298,6 +298,15 @@ async fn b_unleases() {
     assert_eq!(r, json!({"ok":true,"was":false}));
 }
 
+/// Without a lease map here nothing is sent: an older sharer would take it for a plain `unshare`.
+/// The device cannot be reached, and the answer is still `was` false, at once.
+#[tokio::test]
+async fn unlease_without_a_lease_sends_nothing() {
+    let (b, _) = start_sharing(|_| {}).await;
+    let r = b_ipc(&b, json!({"cmd":"unlease","to":"123456789","port":5335})).await;
+    assert_eq!(r, json!({"ok":true,"was":false}));
+}
+
 #[tokio::test]
 async fn lease_to_this_device_is_a_no_op() {
     let (b, _) = start_sharing(|_| {}).await;
