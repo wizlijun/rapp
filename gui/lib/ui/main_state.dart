@@ -1543,15 +1543,21 @@ class MainState extends ChangeNotifier {
   /// What `host_get` said about a device whose Host component is off (Host card spec §2), with the component's `rev`
   /// it was asked at: a new `rev` or a device that went away asks again.
   final Map<String, ({bool? has, bool old, int rev})> _hostConfig = {};
-  final Set<String> _hostConfigAsking = {};
+  final Map<String, int> _hostConfigAsk = {}; // device -> ticket of the `host_get` in flight
+
+  /// The device went away: its answer is out of date, and one still on its way is dropped when it arrives.
+  void _forgetHostConfig(String id) {
+    _hostConfig.remove(id);
+    _hostConfigAsk.remove(id);
+  }
 
   /// How device [deviceId]'s Host is now; null while there is nothing to show (offline, no list yet, unsupported, or
   /// `host_get` not answered yet: it is asked once in the background and listeners are told).
   HostPresence? hostPresenceOf(String deviceId) {
-    final local = caps.hasService && deviceId == localLoadId;
+    final local = _isLocalDevice(deviceId);
     final raw = local ? monitor?.components : hub?.components[deviceId];
     final online = local ? monitor?.running ?? false : !deviceOffline(deviceId);
-    if (!online) _hostConfig.remove(deviceId);
+    if (!online) _forgetHostConfig(deviceId);
     final host = raw == null ? null : ComponentItem.listFrom(raw).where((c) => c.id == 'host').firstOrNull;
     if (host == null) return null;
     final known = _hostConfig[deviceId];
@@ -1570,7 +1576,8 @@ class MainState extends ChangeNotifier {
   }
 
   void _askHostConfig(String deviceId, int rev) {
-    if (!_hostConfigAsking.add(deviceId)) return;
+    if (_hostConfigAsk.containsKey(deviceId)) return;
+    final ticket = _hostConfigAsk[deviceId] = ++_seq;
     unawaited(() async {
       ({bool? has, bool old, int rev}) answer;
       try {
@@ -1578,23 +1585,22 @@ class MainState extends ChangeNotifier {
         answer = (has: got['config'] != null, old: false, rev: rev);
       } catch (e) {
         final s = '$e';
-        // A refusal that is not "too old" says nothing: asked again with the next list.
+        // Any other failure says nothing either, and is kept as that: asked again only at the next `rev` or reconnect.
         answer = (has: null, old: s == 'old version' || s.contains('unknown'), rev: rev);
-        if (!answer.old) {
-          _hostConfigAsking.remove(deviceId);
-          return;
-        }
       }
-      _hostConfigAsking.remove(deviceId);
+      if (_hostConfigAsk[deviceId] != ticket) return; // the device went away meanwhile
+      _hostConfigAsk.remove(deviceId);
       if (_disposed) return;
       _hostConfig[deviceId] = answer;
       notifyListeners();
     }());
   }
 
+  bool _isLocalDevice(String id) => caps.hasService && id == localLoadId;
+
   /// Device [deviceId]'s Host terminal: the first listed that is a Host's and not dead.
   TermRow? hostRowOf(String deviceId) {
-    final rows = deviceId == localLoadId ? localTermRows(monitor?.localTerms) : _termListOf(deviceId)?.terms ?? const <TermRow>[];
+    final rows = _isLocalDevice(deviceId) ? localTermRows(monitor?.localTerms) : _termListOf(deviceId)?.terms ?? const <TermRow>[];
     return rows.where((r) => r.hostAgent && !r.dead).firstOrNull;
   }
 
@@ -3106,6 +3112,7 @@ class MainState extends ChangeNotifier {
       probes[id] = DeviceProbe(Lamp.active, '在线', apps: apps ?? old?.apps);
     } else {
       _offlineSince.putIfAbsent(id, () => ++_seq);
+      _forgetHostConfig(id);
       probes[id] = DeviceProbe(Lamp.offline, '离线', apps: apps ?? old?.apps, error: error ?? old?.error);
     }
   }
@@ -6921,6 +6928,7 @@ class MainState extends ChangeNotifier {
       probes.remove(id);
       _seenOnline.remove(id);
       _offlineSince.remove(id);
+      _forgetHostConfig(id);
       installedApps.remove(id);
       _installedAt.remove(id);
       if (deviceTab == id) deviceTab = null;

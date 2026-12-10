@@ -43,6 +43,14 @@ void main() {
     expect(n.kind, HostKind.on);
     expect(n.termId, 't1');
   });
+  test('degraded_is_failed', () {
+    final f = decide(host: comp(on: true, status: 'degraded', reason: '半截'))!;
+    expect(f.kind, HostKind.failed);
+    expect(f.reason, '半截');
+  });
+  test('unknown_model_keeps_id_without_date', () {
+    expect(shortModelName('mystery-1-20261101'), 'mystery-1');
+  });
   test('unsupported_hidden', () {
     expect(decide(host: comp(status: 'unsupported'), hasConfig: true), isNull);
     expect(decide(host: comp(supported: false), hasConfig: true), isNull);

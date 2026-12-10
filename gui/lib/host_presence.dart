@@ -56,7 +56,7 @@ String? shortModelName(String id) {
   if (g != null) return 'GPT-${g[1]}';
   final m = RegExp(r'^gemini-(\d+(?:\.\d+)?)-(\w+)$').firstMatch(s);
   if (m != null) return 'Gemini ${m[1]} ${m[2]![0].toUpperCase()}${m[2]!.substring(1)}';
-  return id;
+  return s;
 }
 
 /// The model most tokens went through in the tasks that ran in terminal [termId]; null when there are none.
