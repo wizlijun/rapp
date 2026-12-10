@@ -124,7 +124,6 @@ pub struct Lease {
 }
 
 /// The longest `Lease.term`, in bytes (checked where a lease comes in, `sharing::lease`).
-#[allow(dead_code)] // used from the next step on
 pub const TERM_MAX: usize = 200;
 
 impl Share {

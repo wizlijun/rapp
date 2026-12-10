@@ -179,13 +179,15 @@ impl Forwards {
     }
 }
 
-/// `{"ok":true,"shares":[{"port","note"?}]}`: the shares this device may use, sorted by port.
+/// `{"ok":true,"lease":true,"shares":[{"port","note"?,"lease"?}]}`: the shares this device may use, sorted by port.
 pub async fn serve_list(state: &Arc<State>, mut s: Pipe, peer: Peer) -> Result<()> {
     let caller = Caller { fp: peer.fp.as_ref(), server: false };
     // A guest (crate::peer::guest_may) sees the center service's share alone.
     let shares: Vec<Share> = state.shares.list().into_iter().filter(|s| !crate::peer::still_guest(state, &peer) || s.kind.as_deref() == Some("state")).collect();
     let reply = match offered(&caller, true, &shares) {
-        Ok(shares) => ok(json!({"shares": shares.into_iter().map(listed).collect::<Vec<Value>>()})),
+        // `lease`: this device answers lease requests (a `share` with `lease`), so a visitor
+        // knows before it asks for one.
+        Ok(shares) => ok(json!({"lease": true, "shares": shares.into_iter().map(listed).collect::<Vec<Value>>()})),
         Err(d) => {
             state.forward_log.refused(&peer, None, d.as_str());
             err(d.as_str())
@@ -195,7 +197,7 @@ pub async fn serve_list(state: &Arc<State>, mut s: Pipe, peer: Peer) -> Result<(
 }
 
 /// What `list_shares` tells about one share: its port, its number when it has one, what it
-/// speaks, and its note when there is one.
+/// speaks, its note when there is one, and whether it is a lease (not on which terminal).
 fn listed(share: &Share) -> Value {
     let mut v = json!({"port": share.port, "proto": share.protocol().as_str()});
     if let Some(local) = share.local {
@@ -206,6 +208,9 @@ fn listed(share: &Share) -> Value {
     }
     if let Some(kind) = &share.kind {
         v["kind"] = json!(kind);
+    }
+    if share.temp() {
+        v["lease"] = json!(true);
     }
     v
 }
@@ -294,6 +299,12 @@ mod tests {
         assert_eq!(listed(&s), json!({"port": 8102, "proto": "http", "local": 28001}));
     }
 
+    #[test]
+    fn listed_says_a_lease_but_not_its_terminal() {
+        let s = Share { lease: Some(crate::shares::Lease { term: Some("term:pty:a".into()) }), ..Share::new(53428) };
+        assert_eq!(listed(&s), json!({"port": 53428, "proto": "http", "lease": true}));
+    }
+
     fn share(allow: Vec<Fp>) -> Share { Share { allow, ..Share::new(8000) } }
     const A: Fp = Fp([1; 32]);
     const B: Fp = Fp([2; 32]);
@@ -366,6 +377,12 @@ mod tests {
         f.touch(9);
         let i = f.idle_at(9, Instant::now() + s7).unwrap();
         assert!(i >= s7 && i < s7 + Duration::from_secs(1));
+        // a port that never had a forward counts from its touch, not from `born`
+        let f = Forwards::new();
+        let later = Instant::now() + Duration::from_secs(60);
+        assert!(f.idle_at(11, later).unwrap() >= Duration::from_secs(60));
+        f.touch(11);
+        assert!(f.idle_at(11, Instant::now()).unwrap() < Duration::from_secs(1));
     }
 
     #[test]

@@ -44,7 +44,7 @@ async fn shares_is_the_whole_table_and_known_is_paired_json() {
     assert_eq!(shares[1]["allow"], json!([]));
     assert!(r["known"].as_array().unwrap().contains(&json!({"fp": b.id.fp.to_string(), "name": "test-b"})), "{r}");
     let r = say(&a, &key, &b, json!({"op":"list_shares"})).await;
-    assert_eq!(r, json!({"ok":true,"shares":[{"port": q, "proto": "http"}]}));
+    assert_eq!(r, json!({"ok":true,"lease":true,"shares":[{"port": q, "proto": "http"}]}));
 }
 
 #[tokio::test]

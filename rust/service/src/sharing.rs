@@ -1,7 +1,7 @@
 //! Changing this device's share table: the one code path for the local IPC and (Task 2) a device that may set it.
 
-use crate::forward::{admit, Caller};
-use crate::shares::{sensitive, LetIn, LetOut, Patch, Proto, Share, Shared};
+use crate::forward::{admit, Caller, Deny};
+use crate::shares::{sensitive, Lease, LetIn, LetOut, Patch, Proto, Share, Shared, TERM_MAX};
 use crate::state::{Peer, State};
 use anyhow::Result;
 use rapp_conn::Pipe;
@@ -10,7 +10,7 @@ use rapp_net::log::{clean_name, Lvl};
 use rapp_net::msg::Op;
 use rapp_wire::Fp;
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
@@ -80,19 +80,93 @@ pub fn share(state: &State, req: &Value, allow: Allow, by: &By) -> Result<Vec<Sh
     };
     let patch = Patch { note: req["note"].as_str().map(str::to_string), allow, raw, proto, lease: None };
     let done = state.shares.share_all(&ports, &patch, &|used| crate::numbers::pick(state, used)).map_err(|e| format!("{e:#}"))?;
-    for d in &done {
-        let (port, allow) = (d.share.port, &d.share.allow);
+    after_share(state, &done, by);
+    Ok(done)
+}
+
+/// What follows each share `share_all` just made or changed, then `sync_own`.
+fn after_share(state: &State, done: &[Shared], by: &By) {
+    for d in done {
+        let port = d.share.port;
         // Sharing a port again is how the user says they saw that it moved.
         state.numbers.clear_renumbered(port);
         // And it is detected again (`settle`), as what listens there may have changed.
         state.probed.forget(port);
-        state.log.event(Lvl::Info, "share", by.fields(json!({"port": port, "allow": allow.len()})));
+        state.log.event(Lvl::Info, "share", by.fields(share_fields(&d.share)));
         if d.allow_changed {
             state.forwards.cut(port);
         }
     }
     sync_own(state);
-    Ok(done)
+}
+
+/// The fields of a `share` log line: the port, how many devices it is for, and whether it is
+/// a lease (never which terminal: that is not for logs).
+fn share_fields(s: &Share) -> Value {
+    let mut v = json!({"port": s.port, "allow": s.allow.len()});
+    if s.temp() {
+        v["lease"] = json!(true);
+    }
+    v
+}
+
+/// One lease request at a time: each reads the table and then changes it, and two devices that
+/// lease one new port at once must both end up on it, neither cutting the other.
+static LEASING: Mutex<()> = Mutex::new(());
+
+/// Lets `fp` use `port` for a while (spec 2026-12-10 §8.4). A port not shared yet is shared
+/// with `fp` alone, speaking `proto`, with `lease`. A temporary share takes `fp` in too and
+/// keeps its lease. An ordinary share `fp` may use already is left as it is (its `lease` is
+/// None, which says so); one for other devices only is `not allowed`, and left as it is too.
+/// The share as it is now.
+pub fn lease(state: &State, port: u16, lease: Lease, proto: Option<Proto>, fp: &Fp, by: &By) -> Result<Share, String> {
+    let _one = LEASING.lock().unwrap_or_else(|e| e.into_inner());
+    let share = match state.shares.get(port) {
+        Some(s) if !s.temp() && (s.allow.is_empty() || s.allow.contains(fp)) => return Ok(s),
+        Some(s) if !s.temp() => return Err(Deny::NotAllowed.as_str().into()),
+        Some(s) => match let_in(state, &[port], fp, by) {
+            Ok(mut done) => done.remove(0),
+            // A temporary share someone opened to every device: this one has it already.
+            Err(LetIn::Open(_)) => return Ok(s),
+            Err(LetIn::Other(e)) => return Err(e),
+        },
+        None => {
+            let patch = Patch { note: None, allow: Some(vec![*fp]), raw: None, proto, lease: Some(lease) };
+            let mut done = state.shares.share_all(&[port], &patch, &|used| crate::numbers::pick(state, used)).map_err(|e| format!("{e:#}"))?;
+            after_share(state, &done, by);
+            done.remove(0).share
+        }
+    };
+    // The idle clock starts now, not from whenever the port last had a forward.
+    state.forwards.touch(port);
+    Ok(share)
+}
+
+/// Takes `fp` off the temporary share of `port` (`let_out`: gone when it was the last).
+/// An ordinary share is not a lease to give back: left as it is. Whether `fp` was taken off.
+pub fn unlease(state: &State, port: u16, fp: &Fp, by: &By) -> Result<bool, String> {
+    let _one = LEASING.lock().unwrap_or_else(|e| e.into_inner());
+    if !state.shares.get(port).is_some_and(|s| s.temp()) {
+        return Ok(false);
+    }
+    let done = let_out(state, &[port], fp, by)?;
+    Ok(done.iter().any(|(_, what)| matches!(what, LetOut::Gone | LetOut::Less)))
+}
+
+/// A `share` request's `ports` and `lease` that ask for a lease: exactly one port, and an
+/// object whose `term`, when there is one, is a string of at most `TERM_MAX` bytes.
+fn lease_request(ports: &Value, lease: &Value) -> Result<(u16, Lease), String> {
+    let port = match ports.as_array().map(Vec::as_slice) {
+        Some([p]) => port_of(p).ok_or("bad port")?,
+        _ => return Err("bad port".into()),
+    };
+    let Some(lease) = lease.as_object() else { return Err("bad lease".into()) };
+    let term = match lease.get("term") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(t)) if t.len() <= TERM_MAX => Some(t.clone()),
+        Some(_) => return Err("bad lease".into()),
+    };
+    Ok((port, Lease { term }))
 }
 
 /// Makes this device listen on the numbers of its shares as the table has them now. A number
@@ -151,27 +225,27 @@ pub fn unshare(state: &State, port: &Value, by: &By) -> Result<bool, String> {
 }
 
 /// Lets `fp` use each of `ports` too, all of them or none (`Shares::let_in`). Nothing that runs is cut: nobody is shut out.
-pub fn let_in(state: &State, ports: &[u16], fp: &Fp) -> Result<Vec<Share>, LetIn> {
+pub fn let_in(state: &State, ports: &[u16], fp: &Fp, by: &By) -> Result<Vec<Share>, LetIn> {
     let done = state.shares.let_in(ports, fp, &|used| crate::numbers::pick(state, used))?;
     for s in &done {
-        state.log.event(Lvl::Info, "share", By::Local.fields(json!({"port": s.port, "allow": s.allow.len()})));
+        state.log.event(Lvl::Info, "share", by.fields(share_fields(s)));
     }
     sync_own(state);
     Ok(done)
 }
 
 /// Takes `fp` off each of `ports` (`Shares::let_out`) and ends the forwards it has running there; the other devices' go on.
-pub fn let_out(state: &State, ports: &[u16], fp: &Fp) -> Result<Vec<(u16, LetOut)>, String> {
+pub fn let_out(state: &State, ports: &[u16], fp: &Fp, by: &By) -> Result<Vec<(u16, LetOut)>, String> {
     let done = state.shares.let_out(ports, fp).map_err(|e| format!("{e:#}"))?;
     for &(port, what) in &done {
         match what {
             LetOut::Gone => {
-                state.log.event(Lvl::Info, "unshare", By::Local.fields(json!({"port": port})));
+                state.log.event(Lvl::Info, "unshare", by.fields(json!({"port": port})));
                 state.probed.forget(port);
             }
             LetOut::Less => {
-                let allow = state.shares.get(port).map_or(0, |s| s.allow.len());
-                state.log.event(Lvl::Info, "share", By::Local.fields(json!({"port": port, "allow": allow})));
+                let fields = state.shares.get(port).map_or_else(|| json!({"port": port, "allow": 0}), |s| share_fields(&s));
+                state.log.event(Lvl::Info, "share", by.fields(fields));
             }
             LetOut::Open => continue,
             LetOut::Not => {}
@@ -263,10 +337,13 @@ async fn answer(state: &Arc<State>, op: &Op, peer: &Peer) -> Value {
         Op::Share { .. } => "share",
         _ => "unshare",
     };
-    if let Err(d) = admit(&Caller { fp: peer.fp.as_ref(), server: false }, true) {
-        state.log.event(Lvl::Warn, "share_refused", By::Remote(peer).fields(json!({"op": name, "reason": d.as_str()})));
-        return err(d.as_str());
-    }
+    let fp = match admit(&Caller { fp: peer.fp.as_ref(), server: false }, true) {
+        Ok(fp) => fp,
+        Err(d) => {
+            state.log.event(Lvl::Warn, "share_refused", By::Remote(peer).fields(json!({"op": name, "reason": d.as_str()})));
+            return err(d.as_str());
+        }
+    };
     let by = By::Remote(peer);
     match op {
         Op::Shares => {
@@ -285,11 +362,30 @@ async fn answer(state: &Arc<State>, op: &Op, peer: &Peer) -> Value {
                     if let Some(kind) = &s.kind {
                         v["kind"] = json!(kind);
                     }
+                    if s.temp() {
+                        v["lease"] = json!(true);
+                    }
                     v
                 })
                 .collect();
             let known: Vec<Value> = state.paired.list().iter().map(|(fp, n)| device(fp, n)).collect();
             ok(json!({"shares": shares, "known": known}))
+        }
+        Op::Share { ports, proto, lease: Some(l), .. } => {
+            let asked = lease_request(ports, l).and_then(|(port, l)| {
+                let proto = proto.as_deref().map(|p| Proto::parse(p).ok_or("bad proto")).transpose()?;
+                lease(state, port, l, proto, fp, &by)
+            });
+            match asked {
+                Ok(s) => {
+                    // An ordinary share used as it is is not settled: nothing of it changes.
+                    let s = if s.temp() { settled(state, &[Shared { share: s, allow_changed: false }]).await.remove(0) } else { s };
+                    let mut v = shared_item(&s);
+                    v["lease"] = s.lease.as_ref().map_or(json!(false), |l| json!(l));
+                    ok(json!({"shared": [v]}))
+                }
+                Err(e) => refused(state, peer, name, e),
+            }
         }
         Op::Share { ports, note, allow, proto, .. } => {
             let mut req = json!({"ports": ports, "allow": allow, "proto": proto});
@@ -298,25 +394,16 @@ async fn answer(state: &Arc<State>, op: &Op, peer: &Peer) -> Value {
             }
             match share(state, &req, Allow::Fps, &by) {
                 Ok(done) => {
-                    let shared: Vec<Value> = settled(state, &done)
-                        .await
-                        .iter()
-                        .map(|s| {
-                            let mut v = json!({"port": s.port, "proto": s.protocol().as_str(), "proto_auto": s.proto_auto});
-                            if let Some(local) = s.local {
-                                v["local"] = json!(local);
-                            }
-                            if sensitive(s.port) {
-                                v["warn"] = json!(SENSITIVE_WARN);
-                            }
-                            v
-                        })
-                        .collect();
+                    let shared: Vec<Value> = settled(state, &done).await.iter().map(shared_item).collect();
                     ok(json!({"shared": shared}))
                 }
                 Err(e) => refused(state, peer, name, e),
             }
         }
+        Op::Unshare { port, lease: true } => match port_of(port).ok_or_else(|| "bad port".to_string()).and_then(|p| unlease(state, p, fp, &by)) {
+            Ok(was) => ok(json!({"was": was})),
+            Err(e) => refused(state, peer, name, e),
+        },
         Op::Unshare { port, .. } => match unshare(state, port, &by) {
             Ok(was) => ok(json!({"was": was})),
             Err(e) => refused(state, peer, name, e),
@@ -332,6 +419,18 @@ pub async fn settled(state: &State, done: &[Shared]) -> Vec<Share> {
     let ports: Vec<u16> = done.iter().map(|d| d.share.port).collect();
     settle(state, &ports).await;
     done.iter().map(|d| state.shares.get(d.share.port).unwrap_or_else(|| d.share.clone())).collect()
+}
+
+/// What the reply to a `share` from another device says about one share.
+fn shared_item(s: &Share) -> Value {
+    let mut v = json!({"port": s.port, "proto": s.protocol().as_str(), "proto_auto": s.proto_auto});
+    if let Some(local) = s.local {
+        v["local"] = json!(local);
+    }
+    if sensitive(s.port) {
+        v["warn"] = json!(SENSITIVE_WARN);
+    }
+    v
 }
 
 /// Logs why a request of another device was refused, and the reply that says so.
