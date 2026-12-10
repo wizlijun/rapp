@@ -879,6 +879,14 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   Future<Map<String, dynamic>> hostProfile(String id, {String? avatar}) =>
       _request({'cmd': 'host_profile', 'id': id, 'avatar': ?avatar}, 'host_profile');
 
+  /// Device [id]'s Host settings (`host_get`, `host_set`, `host_init`). A stale `host_set` (`error: stale`, the newest file) and
+  /// a `host_init` that stopped at a step (`steps`) are answers; other refusals (`old version`, …) are thrown.
+  Future<Map<String, dynamic>> hostGet(String id) => _request({'cmd': 'host_get', 'id': id}, 'host_get');
+  Future<Map<String, dynamic>> hostSet(String id, Map<String, dynamic> body) =>
+      _request({...body, 'cmd': 'host_set', 'id': id}, 'host_set');
+  Future<Map<String, dynamic>> hostInit(String id, Map<String, dynamic> body) =>
+      _request({...body, 'cmd': 'host_init', 'id': id}, 'host_init');
+
   /// Device [id]'s load once, as the hub answers `load` (`ok` stripped); [top] asks for the process list too. The
   /// device's refusal (`unknown op`, `no data`) is thrown.
   Future<Map<String, dynamic>> loadNow(String id, {bool top = false}) =>

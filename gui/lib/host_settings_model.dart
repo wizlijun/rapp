@@ -1,0 +1,275 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+import 'ui/components_page.dart';
+
+/// A slider's stops (Host settings spec §3.4): [values] on the file's side, [words] what each stop says.
+class Stops {
+  const Stops(this.values, this.words);
+  final List<int> values;
+  final List<String> words;
+
+  /// The stop nearest [v] (a tie goes to the lower index); [custom] when [v] is not exactly on one.
+  ({int index, bool custom}) place(int v) {
+    var best = 0;
+    for (var i = 1; i < values.length; i++) {
+      if ((values[i] - v).abs() < (values[best] - v).abs()) best = i;
+    }
+    return (index: best, custom: values[best] != v);
+  }
+}
+
+/// 巡检频率: `every_minutes`.
+const frequencyStops = Stops([60, 30, 15, 10, 5], ['60 分钟一轮', '30 分钟一轮', '15 分钟一轮', '10 分钟一轮', '5 分钟一轮']);
+
+/// 卡住就报: `blocked_rounds`.
+const promptStops = Stops([5, 3, 2, 1, 0], ['等 5 轮', '等 3 轮', '等 2 轮', '等 1 轮', '马上报']);
+
+enum HostTool { claude, codex, custom }
+
+/// The AI tool a start command is for: the program it starts.
+HostTool toolOf(List<String> start) {
+  if (start.isEmpty) return HostTool.custom;
+  return switch (start.first.split(RegExp(r'[/\\]')).last) {
+    'claude' => HostTool.claude,
+    'codex' => HostTool.codex,
+    _ => HostTool.custom,
+  };
+}
+
+/// The start command after switching to [to]: the new tool's default when [current] is still an old tool's default
+/// (just the program), else null: the user wrote it, keep it.
+List<String>? startFor(HostTool to, List<String> current) {
+  if (to == HostTool.custom) return null;
+  final plain = current.length == 1 && (current.first == 'claude' || current.first == 'codex');
+  return plain ? [to.name] : null;
+}
+
+bool _eq(Object? a, Object? b) => jsonEncode(_sorted(a)) == jsonEncode(_sorted(b));
+
+Object? _sorted(Object? v) => switch (v) {
+      Map() => {for (final k in (v.keys.map((k) => '$k').toList()..sort())) k: _sorted(v[k])},
+      List() => [for (final x in v) _sorted(x)],
+      _ => v,
+    };
+
+Map<String, dynamic> _map(Object? v) => v is Map ? v.cast<String, dynamic>() : <String, dynamic>{};
+
+const _reportKeys = ['bad', 'recovered', 'status', 'decide', 'daily'];
+
+/// The Host settings page's edits, held until 「写入」 (spec §3.5). The base is what the device last said; an edit is
+/// kept only while it differs from the base, so a value the page never touched is written back as it was.
+class HostSettingsDraft extends ChangeNotifier {
+  HostSettingsDraft(Map component, int componentRev, Map? hostConfig, String? hostRev)
+      : _component = _map(component),
+        _componentRev = componentRev,
+        _host = hostConfig == null ? null : _map(hostConfig),
+        _hostRev = hostRev;
+
+  Map<String, dynamic> _component;
+  int _componentRev;
+  Map<String, dynamic>? _host;
+  String? _hostRev;
+  final _edits = <String, Object?>{};
+
+  int get componentRev => _componentRev;
+  String? get hostRev => _hostRev;
+
+  /// Whether `rapp-host.json` is there to edit.
+  bool get hasHostFile => _host != null;
+
+  // Field keys: 'c.x' is a component setting, 'h.x' a top-level key of rapp-host.json, 'h.report.x' and 'h.profile.x' inside.
+  Object? _base(String key) {
+    final p = key.split('.');
+    if (p[0] == 'c') return _component[p[1]] ?? (p[1] == 'patrol' ? false : null);
+    final h = _host ?? const <String, dynamic>{};
+    return switch (p.length == 3 ? '${p[1]}.${p[2]}' : p[1]) {
+      'every_minutes' => h['every_minutes'] ?? 15,
+      'blocked_rounds' => h['blocked_rounds'] ?? 0,
+      'watch' => h['watch'] ?? const <Object?>[],
+      'report.bad' || 'report.recovered' || 'report.status' || 'report.decide' || 'report.daily' =>
+        _map(h['report'])[p[2]] ?? true,
+      'profile.name' || 'profile.call' || 'profile.since' => _map(h['profile'])[p[2]],
+      'profile.versions' => _map(h['profile'])['versions'] ?? const <Object?>[],
+      _ => null,
+    };
+  }
+
+  Object? _get(String key) => _edits.containsKey(key) ? _edits[key] : _base(key);
+
+  void _put(String key, Object? v) {
+    if (_eq(v, _base(key))) {
+      _edits.remove(key);
+    } else {
+      _edits[key] = v;
+    }
+    notifyListeners();
+  }
+
+  /// How many fields differ from the base: 「改了 N 处」.
+  int get changes => _edits.length;
+
+  void revert() {
+    if (_edits.isEmpty) return;
+    _edits.clear();
+    notifyListeners();
+  }
+
+  int get everyMinutes => _get('h.every_minutes') as int;
+  set everyMinutes(int v) => _put('h.every_minutes', v);
+  int get frequencyIndex => frequencyStops.place(everyMinutes).index;
+
+  /// Moving the slider to stop [i] sets that stop's value; not moving it leaves an off-stop value as it is.
+  set frequencyIndex(int i) => everyMinutes = frequencyStops.values[i];
+  bool get frequencyCustom => frequencyStops.place(everyMinutes).custom;
+
+  int get blockedRounds => _get('h.blocked_rounds') as int;
+  set blockedRounds(int v) => _put('h.blocked_rounds', v);
+  int get promptIndex => promptStops.place(blockedRounds).index;
+  set promptIndex(int i) => blockedRounds = promptStops.values[i];
+  bool get promptCustom => promptStops.place(blockedRounds).custom;
+
+  ({bool bad, bool recovered, bool status, bool decide, bool daily}) get report => (
+        bad: _get('h.report.bad') == true,
+        recovered: _get('h.report.recovered') == true,
+        status: _get('h.report.status') == true,
+        decide: _get('h.report.decide') == true,
+        daily: _get('h.report.daily') == true,
+      );
+  set report(({bool bad, bool recovered, bool status, bool decide, bool daily}) r) {
+    _put('h.report.bad', r.bad);
+    _put('h.report.recovered', r.recovered);
+    _put('h.report.status', r.status);
+    _put('h.report.decide', r.decide);
+    _put('h.report.daily', r.daily);
+  }
+
+  bool get patrol => _get('c.patrol') == true;
+  set patrol(bool v) => _put('c.patrol', v);
+
+  /// `{every_minutes, text}` or null: none.
+  Map<String, dynamic>? get say => _get('c.say') is Map ? _map(_get('c.say')) : null;
+  set say(Map<String, dynamic>? v) => _put('c.say', v);
+
+  String get dir => '${_get('c.dir') ?? ''}';
+  set dir(String v) => _put('c.dir', v);
+
+  List<String> get start => [for (final s in (_get('c.start') as List? ?? const [])) '$s'];
+  set start(List<String> v) => _put('c.start', v);
+  HostTool get tool => toolOf(start);
+
+  String get termName => '${_get('c.name') ?? ''}';
+  set termName(String v) => _put('c.name', v);
+
+  List<String> get watch => [for (final s in (_get('h.watch') as List)) '$s'];
+  set watch(List<String> v) => _put('h.watch', v);
+
+  String get name => '${_get('h.profile.name') ?? ''}';
+  set name(String v) => _put('h.profile.name', v);
+  String get call => '${_get('h.profile.call') ?? ''}';
+  set call(String v) => _put('h.profile.call', v);
+  String get since => '${_get('h.profile.since') ?? ''}';
+  set since(String v) => _put('h.profile.since', v);
+  List<Map<String, dynamic>> get versions => [for (final v in (_get('h.profile.versions') as List)) _map(v)];
+  set versions(List<Map<String, dynamic>> v) => _put('h.profile.versions', v);
+
+  /// Only what changed: the component settings (the whole config, its edits on top, at its `rev`) and the
+  /// `host_set` body (the changed top-level keys of rapp-host.json, whole, at its `rev`; `install` when the AI tool
+  /// changed).
+  ({Map<String, dynamic>? component, Map<String, dynamic>? hostSet}) pending() {
+    final c = {for (final e in _edits.entries) if (e.key.startsWith('c.')) e.key.substring(2): e.value};
+    Map<String, dynamic>? component;
+    if (c.isNotEmpty) {
+      final config = {..._component};
+      c.forEach((k, v) => v == null ? config.remove(k) : config[k] = v);
+      component = {'config': config, 'rev': _componentRev};
+    }
+    final set = <String, dynamic>{};
+    final h = _host ?? const <String, dynamic>{};
+    if (_edits.keys.any((k) => k.startsWith('h.report.'))) {
+      set['report'] = {..._map(h['report']), for (final k in _reportKeys) k: _get('h.report.$k')};
+    }
+    for (final k in ['every_minutes', 'blocked_rounds', 'watch']) {
+      if (_edits.containsKey('h.$k')) set[k] = _edits['h.$k'];
+    }
+    if (_edits.keys.any((k) => k.startsWith('h.profile.'))) {
+      final p = {..._map(h['profile'])};
+      for (final k in ['name', 'call', 'since', 'versions']) {
+        if (_edits.containsKey('h.profile.$k')) p[k] = _edits['h.profile.$k'];
+      }
+      set['profile'] = p;
+    }
+    final tool = installTool;
+    Map<String, dynamic>? hostSet;
+    if (set.isNotEmpty || tool != null) {
+      hostSet = {if (set.isNotEmpty) 'rev': _hostRev, if (set.isNotEmpty) 'set': set, 'install': ?tool};
+    }
+    return (component: component, hostSet: hostSet);
+  }
+
+  /// The AI tool to install when the start command's tool changed; null when it did not (or is not one we know).
+  String? get installTool {
+    if (!_edits.containsKey('c.start')) return null;
+    final now = toolOf(start);
+    return now == HostTool.custom || now == toolOf([for (final s in (_component['start'] as List? ?? const [])) '$s']) ? null : now.name;
+  }
+
+  /// Puts the edits on a new base (what the device says now, or what was just written); an edit the new base already
+  /// has is no edit any more.
+  void rebase({Map? hostConfig, String? hostRev, Map? component, int? componentRev}) {
+    if (hostConfig != null) _host = _map(hostConfig);
+    if (hostRev != null) _hostRev = hostRev;
+    if (component != null) _component = _map(component);
+    if (componentRev != null) _componentRev = componentRev;
+    _edits.removeWhere((k, v) => _eq(v, _base(k)));
+    notifyListeners();
+  }
+}
+
+const _stale = '已被别处改过，已换成最新的，你的改动还在，再点一次写入';
+
+/// Writes [d]'s edits in two parts, each if it has edits: the component settings through [comps] and `rapp-host.json`
+/// through [hostSet]. Both are tried; null when all went, else the reason in Chinese, naming the part that did not.
+/// A part that went is the base now; a stale one is rebased onto what the device holds.
+Future<String?> writeDraft(
+  HostSettingsDraft d, {
+  required ComponentsSource comps,
+  required Future<Map<String, dynamic>> Function(Map) hostSet,
+}) async {
+  final p = d.pending();
+  final failed = <String>[];
+  var stale = false;
+  final c = p.component;
+  if (c != null) {
+    try {
+      final r = await comps.set('host', config: _map(c['config']), rev: c['rev'] as int);
+      final item = r.item;
+      d.rebase(component: item.config, componentRev: item.rev);
+      stale = stale || r.stale;
+    } catch (e) {
+      failed.add('组件设置没写成：${_why(e)}');
+    }
+  }
+  final h = p.hostSet;
+  if (h != null) {
+    try {
+      final r = await hostSet(h);
+      if (r['error'] == 'stale') {
+        stale = true;
+        d.rebase(hostConfig: r['config'] is Map ? r['config'] as Map : null, hostRev: r['rev'] as String?);
+      } else if (r['error'] != null || r['ok'] == false) {
+        failed.add('rapp-host.json 没写成：${r['error'] ?? '未知错误'}');
+      } else {
+        final cfg = {..._map(d._host), ..._map(h['set'])};
+        d.rebase(hostConfig: cfg, hostRev: r['rev'] as String?);
+      }
+    } catch (e) {
+      failed.add('rapp-host.json 没写成：${_why(e)}');
+    }
+  }
+  if (failed.isEmpty && !stale) return null;
+  return [...failed, if (stale) _stale].join('；');
+}
+
+String _why(Object e) => '$e'.replaceFirst(RegExp(r'^[A-Za-z]*Exception: '), '');

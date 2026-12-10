@@ -716,6 +716,18 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
   Future<Map<String, dynamic>> hostProfile({String? avatar, String? device}) =>
       _remoteRequest({'cmd': 'host_profile', 'avatar': ?avatar, 'device': ?device});
 
+  /// Host settings (`host_get`, `host_set`, `host_init`): this machine's, or with [device] that one's. A stale `host_set` and a
+  /// `host_init` that stopped at a step are answered (`error: stale` with the newest file, or `steps`); other refusals are thrown.
+  Future<Map<String, dynamic>> hostGet({String? device}) => _remoteRequest({'cmd': 'host_get', 'device': ?device});
+  Future<Map<String, dynamic>> hostSet(Map<String, dynamic> body, {String? device}) => _hostAsk('host_set', body, device);
+  Future<Map<String, dynamic>> hostInit(Map<String, dynamic> body, {String? device}) => _hostAsk('host_init', body, device);
+
+  Future<Map<String, dynamic>> _hostAsk(String cmd, Map<String, dynamic> body, String? device) async {
+    final r = await (await _remoteConnection()).requestRaw({...body, 'cmd': cmd, 'device': ?device});
+    if (r['ok'] != true && r['error'] != 'stale' && r['steps'] is! List) throw ServiceException('${r['error'] ?? 'request failed'}');
+    return r;
+  }
+
   /// This machine's last [days] daily rows, newest first.
   Future<AiDaily> aiUsageDaily(int days) async => AiDaily.fromJson(await _remoteRequest({'cmd': 'ai_usage_daily', 'days': days}));
 

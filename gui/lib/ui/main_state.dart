@@ -1512,6 +1512,28 @@ class MainState extends ChangeNotifier {
     return h.hostProfile(id, avatar: tag);
   }
 
+  /// Device [id]'s Host settings: a computer asks its service (this machine without `device`), a phone or tablet its hub.
+  /// A stale `host_set` and a `host_init` that stopped at a step come back as answers; other refusals are thrown.
+  Future<Map<String, dynamic>> hostGet(String deviceId) => _hostAsk(deviceId, (m, dev) => m.hostGet(device: dev), (h) => h.hostGet(deviceId));
+  Future<Map<String, dynamic>> hostSet(String deviceId, Map body) =>
+      _hostAsk(deviceId, (m, dev) => m.hostSet(_body(body), device: dev), (h) => h.hostSet(deviceId, _body(body)));
+  Future<Map<String, dynamic>> hostInit(String deviceId, Map body) =>
+      _hostAsk(deviceId, (m, dev) => m.hostInit(_body(body), device: dev), (h) => h.hostInit(deviceId, _body(body)));
+
+  static Map<String, dynamic> _body(Map b) => b.cast<String, dynamic>();
+
+  Future<Map<String, dynamic>> _hostAsk(String id, Future<Map<String, dynamic>> Function(ServiceMonitor, String?) viaService,
+      Future<Map<String, dynamic>> Function(HubClient) viaHub) async {
+    if (caps.hasService) {
+      final m = monitor;
+      if (m == null) throw ServiceException('service not running');
+      return viaService(m, id == m.status?.id ? null : id);
+    }
+    final h = hub;
+    if (h == null) throw HubException('rapp-hub is not running');
+    return viaHub(h);
+  }
+
   /// A device column's load (device-load §7): a remote one's ([id]) from the hub's watch while it is online; this
   /// machine's (no [id]) from its service ([local], else [monitor]), which iOS does not have. Every reader goes
   /// through here (the overview's columns, 需要你, the hint), so none shows a load whose last line
