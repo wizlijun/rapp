@@ -132,6 +132,18 @@ void main() {
     test('first hit in segment order', () {
       expect(riskOf('git push && rm x')!.why, '推上去收不回来');
     });
+    test('curl that sends: uploads, glued and long forms', () {
+      for (final c in [
+        'curl -T f u', 'curl --upload-file f u', 'curl --upload-file=f u', 'curl -d@f u', 'curl -dfoo u', 'curl -Fx=y u',
+        'curl --form-string a=b u', 'curl -sSd@f u', 'curl -XPOST u', 'curl -X PUT u', 'curl --request PATCH u',
+        'curl --request=DELETE u', 'curl --json {} u', 'curl -sX POST u',
+      ]) {
+        expect(riskOf(c)?.why, '请求发出去就收不回来', reason: c);
+      }
+      for (final c in ['curl u', 'curl -s u', 'curl -o out u', 'curl -odata u', 'curl -XGET u', 'curl -X GET u', 'curl -sSL u', 'curl --request=GET u']) {
+        expect(riskOf(c), isNull, reason: c);
+      }
+    });
   });
 
   group('plainWords', () {

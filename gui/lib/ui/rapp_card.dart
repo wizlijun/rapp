@@ -36,7 +36,7 @@ List<String> rappFoldMore(TermCard c) => [
     ];
 
 /// An unrecognised command opens its fold: the person has to read it.
-bool rappFoldOpen(TermCard c) => c.kinds.any((k) => k.startsWith('lit:'));
+bool rappFoldOpen(TermCard c) => c.unknown || c.kinds.any((k) => k.startsWith('lit:'));
 
 /// Why, as the asker said it: `Host 说：「…」`; a note longer than 120 characters is cut.
 String hostSays(TermCard c) {
@@ -78,7 +78,7 @@ class RappCardPanel extends StatelessWidget {
           SelectableText(ask, style: t.monoOf(style.copyWith(color: t.text))),
         ],
         for (final l in rappCardLines(row)) Text(l, style: style.copyWith(color: t.muted)),
-        if (plain)
+        if (plain && ask.isNotEmpty)
           CommandFold(
               key: ValueKey(('rapp-fold', row.id, row.ps?.seq)),
               command: ask,

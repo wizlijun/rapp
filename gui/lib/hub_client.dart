@@ -238,7 +238,14 @@ class TermBy {
 /// What a card of rapp shows beside its question (exec-permission spec §4.7).
 class TermCard {
   const TermCard(this.by,
-      {this.cwd, this.kinds = const [], this.never, this.neverLabel, this.note, this.host = false, this.plain = false});
+      {this.cwd,
+      this.kinds = const [],
+      this.never,
+      this.neverLabel,
+      this.note,
+      this.host = false,
+      this.plain = false,
+      this.unknown = false});
 
   /// The terminal that asks, by name.
   final String by;
@@ -257,6 +264,9 @@ class TermCard {
   /// The serve says it in plain words: `ps.msg` is the headline and the command is folded. False on an old serve.
   final bool plain;
 
+  /// The serve could not see through the command: it is to be read, so its fold opens.
+  final bool unknown;
+
   static TermCard? parse(Object? v) {
     if (v is! Map || v['by'] is! String) return null;
     String? s(Object? x) => x is String && x.isNotEmpty ? x : null;
@@ -267,7 +277,8 @@ class TermCard {
         neverLabel: s(v['never_label']),
         note: s(v['note']),
         host: v['host'] == true,
-        plain: v['plain'] == true);
+        plain: v['plain'] == true,
+        unknown: v['unknown'] == true);
   }
 }
 
