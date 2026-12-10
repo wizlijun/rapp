@@ -1,0 +1,21 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/ui/command_fold.dart';
+import 'package:rapp/ui/tokens.dart';
+
+Widget _app(Widget c) => MaterialApp(theme: themeDataFor(RappTheme.matrix), home: Scaffold(body: c));
+
+void main() {
+  testWidgets('folded until 看命令 is tapped', (tester) async {
+    await tester.pumpWidget(_app(const CommandFold(command: 'rm -rf x', more: ['目录：/w'])));
+    expect(find.text('rm -rf x'), findsNothing);
+    await tester.tap(find.text('看命令 ▾'));
+    await tester.pump();
+    expect(find.text('rm -rf x'), findsOneWidget);
+    expect(find.text('目录：/w'), findsOneWidget);
+  });
+  testWidgets('open shows the command at once', (tester) async {
+    await tester.pumpWidget(_app(const CommandFold(command: 'foo', open: true)));
+    expect(find.text('foo'), findsOneWidget);
+  });
+}

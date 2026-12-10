@@ -4,6 +4,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../ui/command_fold.dart';
 import '../ui/tokens.dart';
 import 'home_model.dart';
 import 'hold_button.dart';
@@ -77,6 +78,10 @@ class ReplyActions extends StatelessWidget {
         }
         if (reply.note != null) {
           children.add(Text(reply.note!, style: style.copyWith(color: t.muted)));
+          children.add(const SizedBox(height: 12));
+        }
+        if (reply.fold case final f?) {
+          children.add(CommandFold(command: f.command, open: f.open, more: f.more, fontSize: style.fontSize));
           children.add(const SizedBox(height: 12));
         }
       case ReplyKind.review:

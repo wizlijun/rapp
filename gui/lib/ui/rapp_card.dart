@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../hub_client.dart' show TermNote, TermRow;
+import '../hub_client.dart' show TermCard, TermNote, TermRow;
+import 'command_fold.dart';
 import 'tokens.dart';
 
 /// The keys a person answers a card of rapp with: never sent to the terminal (exec-permission spec §4.7).
@@ -12,7 +13,10 @@ const rappDenyKeys = ['Rapp-Deny'];
 List<String> rappCardLines(TermRow row) {
   final c = row.card;
   final out = <String>[];
-  if (c != null) {
+  if (c != null && c.plain) {
+    // Where and what kind go into the fold; the danger is in the headline.
+    out.add(hostSays(c));
+  } else if (c != null) {
     if (c.cwd != null) out.add('目录：${c.cwd}');
     if (c.neverLabel != null) {
       out.add('永远要问：${c.neverLabel}');
@@ -23,6 +27,24 @@ List<String> rappCardLines(TermRow row) {
   }
   out.addAll(noteLines(row.notes));
   return out;
+}
+
+/// The lines folded with the command of a plain card: where, and what kind.
+List<String> rappFoldMore(TermCard c) => [
+      if (c.cwd != null) '目录：${c.cwd}',
+      if (c.kinds.isNotEmpty) '种类：${c.kinds.map((k) => k.startsWith('lit:') ? '认不出的命令' : k).join('、')}',
+    ];
+
+/// An unrecognised command opens its fold: the person has to read it.
+bool rappFoldOpen(TermCard c) => c.kinds.any((k) => k.startsWith('lit:'));
+
+/// Why, as the asker said it: `Host 说：「…」`; a note longer than 120 characters is cut.
+String hostSays(TermCard c) {
+  final by = c.host ? 'Host' : c.by;
+  final n = c.note;
+  if (n == null) return '$by 没说为什么';
+  final r = n.runes.toList();
+  return '$by 说：「${r.length > 120 ? '${String.fromCharCodes(r.take(120))}…' : n}」';
 }
 
 List<String> noteLines(List<TermNote> notes) => [for (final n in notes) '${n.by} 的意见：${n.text}'];
@@ -41,16 +63,28 @@ class RappCardPanel extends StatelessWidget {
     final style = Theme.of(context).textTheme.bodySmall ?? const TextStyle(fontSize: 12);
     final ask = row.ps?.ask?.text ?? '';
     final answer = onAnswer;
+    final plain = row.card?.plain == true;
     return Container(
       key: Key('rapp-card-${row.id}'),
       margin: const EdgeInsets.only(top: 4),
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(border: Border.all(color: t.accent), borderRadius: BorderRadius.circular(6)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-        Text('rapp 在问：${row.ps?.msg ?? ''}', style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
-        const SizedBox(height: 4),
-        SelectableText(ask, style: t.monoOf(style.copyWith(color: t.text))),
+        if (plain)
+          Text(row.ps?.msg ?? '', style: style.copyWith(color: t.text, fontWeight: FontWeight.w600))
+        else ...[
+          Text('rapp 在问：${row.ps?.msg ?? ''}', style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          SelectableText(ask, style: t.monoOf(style.copyWith(color: t.text))),
+        ],
         for (final l in rappCardLines(row)) Text(l, style: style.copyWith(color: t.muted)),
+        if (plain)
+          CommandFold(
+              key: Key('rapp-fold-${row.id}'),
+              command: ask,
+              open: rappFoldOpen(row.card!),
+              more: rappFoldMore(row.card!),
+              fontSize: style.fontSize),
         const SizedBox(height: 6),
         Row(mainAxisAlignment: MainAxisAlignment.end, children: [
           TextButton(

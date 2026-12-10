@@ -237,7 +237,8 @@ class TermBy {
 
 /// What a card of rapp shows beside its question (exec-permission spec §4.7).
 class TermCard {
-  const TermCard(this.by, {this.cwd, this.kinds = const [], this.never, this.neverLabel, this.note});
+  const TermCard(this.by,
+      {this.cwd, this.kinds = const [], this.never, this.neverLabel, this.note, this.host = false, this.plain = false});
 
   /// The terminal that asks, by name.
   final String by;
@@ -250,6 +251,12 @@ class TermCard {
   /// Why, as the terminal that asks said it.
   final String? note;
 
+  /// The asker is the Host Agent terminal (`by` is then its terminal name, not what to show).
+  final bool host;
+
+  /// The serve says it in plain words: `ps.msg` is the headline and the command is folded. False on an old serve.
+  final bool plain;
+
   static TermCard? parse(Object? v) {
     if (v is! Map || v['by'] is! String) return null;
     String? s(Object? x) => x is String && x.isNotEmpty ? x : null;
@@ -258,9 +265,13 @@ class TermCard {
         kinds: [for (final k in (v['kinds'] as List? ?? const [])) if (k is String) k],
         never: s(v['never']),
         neverLabel: s(v['never_label']),
-        note: s(v['note']));
+        note: s(v['note']),
+        host: v['host'] == true,
+        plain: v['plain'] == true);
   }
 }
+
+bool _plainCard(Object? c) => c is Map && c['plain'] == true;
 
 /// An opinion a terminal put on a question.
 class TermNote {
@@ -408,7 +419,8 @@ String? saidMsg(String? app, String? msg) =>
 const _psStates = {'idle', 'working', 'done', 'error', 'blocked'};
 
 /// A row's `ps`: null unless it is a map with one of the five known states.
-TermPs? termPs(Object? v) {
+/// [rawMsg]: keep the program's own `msg` even when it asks (a plain card of rapp: the headline, not the command).
+TermPs? termPs(Object? v, {bool rawMsg = false}) {
   if (v is! Map) return null;
   final state = v['state'];
   if (state is! String || !_psStates.contains(state)) return null;
@@ -417,7 +429,7 @@ TermPs? termPs(Object? v) {
   return TermPs(state,
       kind: _str(v['kind']),
       app: _str(v['app']),
-      msg: ask?.line ?? saidMsg(_str(v['app']), _str(v['msg'])),
+      msg: (rawMsg ? null : ask?.line) ?? saidMsg(_str(v['app']), _str(v['msg'])),
       ask: ask,
       progress: p is int && p >= 0 && p <= 100 ? p : null,
       since: _int(v['since']),
@@ -498,7 +510,7 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
         if (parseTermId('${r['id']}')?.backend == 'pty')
           TermRow('${r['id']}', '${r['name'] ?? ''}', '${r['command'] ?? ''}', _str(r['host']), _int(r['panes']),
             _int(r['attached']), _int(r['activity']), r['dead'] == true, r['unread'] == true,
-            ps: termPs(r['ps']), title: switch (r['title']) { String s when s.isNotEmpty => s, _ => null },
+            ps: termPs(r['ps'], rawMsg: _plainCard(r['card'])), title: switch (r['title']) { String s when s.isNotEmpty => s, _ => null },
             fg: switch (r['fg']) { String s when s.isNotEmpty => s, _ => null }, shell: switch (r['shell']) { bool b => b, _ => null },
             reply: r['reply'] == true, by: TermBy.parse(r['by']), files: _int(r['files']), hostAgent: r['host_agent'] == true,
             card: TermCard.parse(r['card']), notes: TermNote.parse(r['notes'])),
