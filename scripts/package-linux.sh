@@ -242,10 +242,11 @@ and cross-harness skill generation, `rapp ctx` project
 context discovery with center and vault status, `rapp term` local and
 cross-device (`--on <device>`, `term_cmd` capability) terminal automation
 with execution-permission gates (`--allow-once`/`--deny`/`--note`/`--hold`,
+plain-language confirmation titles with collapsible raw commands,
 inline terminal-window `y/n` confirmation bar & desktop `需要你` direct approval,
 `全局设置 › 放行` with 30-day audit history, Host delegation suggestions, `这次不该放`,
-14 default safe operations for Host, `rapp trust ls|close`, and `rapp audit`), terminal park/resume & history
-(`rapp term park`/`resume`/`hist`/`show`, `记录终端历史`), bundled JetBrains Mono & Symbols
+14 default safe operations for Host, `rapp trust ls|close`, and `rapp audit`), terminal park/resume,
+side-panel `盘点` session inventory, & history (`rapp term park`/`resume`/`hist`/`show`, `记录终端历史`), bundled JetBrains Mono & Symbols
 Nerd Font Mono terminal fonts (fancy underlines, Powerline, Braille & Nerd
 glyphs), and parent/child terminal tree grouping, and `rapp res add/card/toc/ls/get/put`
 session resource sharing, alongside hardened multi-user & TCP relay support in
@@ -255,7 +256,7 @@ close-line delivery).
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.181); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.182); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity
