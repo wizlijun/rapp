@@ -751,6 +751,7 @@ mod tests {
         assert_eq!(ahead(&run, &cmd), Ahead::Literal);
     }
 
+    #[cfg(unix)]
     fn waiting_card(target: &str) -> Card {
         Card {
             seq: 1,
@@ -776,11 +777,13 @@ mod tests {
     }
 
     /// [`waiting_card`] from a caller on another device: a whole scan without the caller voids nothing.
+    #[cfg(unix)]
     fn far_card(target: &str) -> Card {
         Card { caller_here: false, ..waiting_card(target) }
     }
 
     /// A window's status with `answer`.
+    #[cfg(unix)]
     fn window_st(name: &str, answer: Option<(u64, bool)>) -> Status {
         let mut v = json!({"v": 3, "name": name, "key": name, "command": "zsh", "cols": 200, "rows": 24, "activity": 0, "viewers": 0, "pid": 1, "tty": "/dev/ttys001"});
         if let Some((seq, allow)) = answer {
