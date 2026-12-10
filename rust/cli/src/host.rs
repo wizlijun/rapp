@@ -373,8 +373,9 @@ mod tests {
     #[test]
     fn dir_order() {
         let cwd = std::env::temp_dir();
-        assert_eq!(dir_of(Some("/a".into()), Some("/b".into()), cwd.clone()), PathBuf::from("/a"));
-        assert_eq!(dir_of(None, Some("/b".into()), cwd.clone()), PathBuf::from("/b"));
+        let (a, b) = if cfg!(windows) { (r"C:\a", r"C:\b") } else { ("/a", "/b") };
+        assert_eq!(dir_of(Some(a.into()), Some(b.into()), cwd.clone()), PathBuf::from(a));
+        assert_eq!(dir_of(None, Some(b.into()), cwd.clone()), PathBuf::from(b));
         assert_eq!(dir_of(None, Some("".into()), cwd.clone()), cwd);
         assert!(dir_of(Some("rel".into()), None, cwd).is_absolute());
     }
