@@ -52,9 +52,11 @@ pub fn check(start: &[String], dir: &Path, home: &Path) -> Check {
 
 pub const OSASCRIPT_WARN: &str = "建议在 Host 的拒绝名单里加 Bash(osascript *)：它能用 osascript 往终端里模拟按键，冒充你按允许";
 
-/// Whether one of Claude Code's settings files denies all of `osascript` in `permissions.deny`.
+/// Whether one of Claude Code's settings files denies all of `osascript` in `permissions.deny`: the Host directory's, or
+/// the user's (`settings.local.json` beside each too).
 fn claude_denies_osascript(dir: &Path, home: &Path) -> bool {
-    [dir.join(".claude/settings.json"), dir.join(".claude/settings.local.json"), home.join(".claude/settings.json")].iter().any(|f| {
+    let files = [dir.join(".claude/settings.json"), dir.join(".claude/settings.local.json"), home.join(".claude/settings.json"), home.join(".claude/settings.local.json")];
+    files.iter().any(|f| {
         let Ok(text) = std::fs::read_to_string(f) else { return false };
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return false };
         v["permissions"]["deny"].as_array().is_some_and(|a| a.iter().filter_map(|e| e.as_str()).any(|e| matches!(e, "Bash(osascript *)" | "Bash(osascript:*)" | "Bash(osascript)")))
@@ -116,6 +118,22 @@ mod tests {
         }
         for e in ["Bash(osascript -e foo)", "Bash(osascript x *)", "Bash(osascripts *)", "Read(osascript *)"] {
             assert!(matches!(deny(e), Check::Warn(_)), "{e}");
+        }
+    }
+
+    /// The deny entry counts in any of the files Claude Code reads it from: the Host directory's two, and the user's two.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_osascript_entry_counts_in_every_settings_file() {
+        for f in [".claude/settings.json", ".claude/settings.local.json"] {
+            for at_home in [false, true] {
+                let t = tempfile::tempdir().unwrap();
+                let (home, dir) = (t.path().join("home"), t.path().join("host"));
+                let file = if at_home { home.join(f) } else { dir.join(f) };
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(&file, r#"{"permissions":{"deny":["Bash(osascript *)"]}}"#).unwrap();
+                assert_eq!(check(&argv(&["claude"]), &dir, &home), Check::Fine, "{}", file.display());
+            }
         }
     }
 
