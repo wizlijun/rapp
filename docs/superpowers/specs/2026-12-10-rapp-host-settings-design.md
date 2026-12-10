@@ -149,7 +149,7 @@
   - 写法：先写临时文件再换上；保留原文件里本请求不碰的键和顺序。
   - `avatar`：图片字节（≤ 512 KB，png/jpeg），写到 Host 目录的 `avatar.<后缀>`，并把 `profile.avatar` 指过去。
   - 回：新的 `rev`。巡检下一轮读到新文件；规则文件的记录照常（`rapp-host.json` 在 `watch` 里时会叫醒 Host 一次，告诉它规矩变了；这是想要的）。
-- **`host_init`** `{dir, harness, profile, avatar?}`：做 §5 的上岗步骤，逐步回报进度（`{step, ok, why?}`），最后回结果。
+- **`host_init`** `{dir, harness, profile, avatar?, note?}`（`note` 是第 1 版的备注，新档案写成 `versions: [{since, note}]`）：做 §5 的上岗步骤，逐步回报进度（`{step, ok, why?}`），最后回结果。
 - **`host_get`**：回 `rapp-host.json` 整份、`rev`、这台设备上装了的 AI 工具（`["claude","codex"]` 里找得到的）。设置页打开时，用现有的 `components` 拿组件设置，用 `host_profile` 拿档案和数字，用 `host_get` 拿这些。
 - 旧版服务没有这些请求：设置页能看（档案和组件设置照旧），`rapp-host.json` 的部分灰着并写「这台设备的 rApp 版本太旧，升级后才能在这里改」；提醒卡的「设置 Host ›」同样提示升级。
 

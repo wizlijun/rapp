@@ -300,6 +300,10 @@ pub enum Op {
         call: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         avatar: Option<String>,
+        /// 上岗's note for the first version (empty by default): a new profile starts with `versions: [{since, note}]`.
+        /// None (a directory move): no versions are written.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     /// What is open for the Host Agent terminal, the 4 classes there are, and the audit lines of the last 7 days
     /// (exec-permission spec §4.3, §4.9): `{"ok":true,"open":[..],"builtin":[..],"recent":[..],"why"?}`. A key-trusted
@@ -613,6 +617,7 @@ mod tests {
             since: "2026-12-10".into(),
             call: None,
             avatar: None,
+            note: None,
         };
         let j = json!({"op":"host_init","dir":"/h","harness":"claude","name":"Host","since":"2026-12-10"});
         assert_eq!(serde_json::to_value(&op).unwrap(), j);
@@ -624,8 +629,9 @@ mod tests {
             since: "2026-12-10".into(),
             call: Some("峻哥".into()),
             avatar: Some("aGk=".into()),
+            note: Some(String::new()),
         };
-        let j = json!({"op":"host_init","dir":"/h","harness":"claude","name":"Host","since":"2026-12-10","call":"峻哥","avatar":"aGk="});
+        let j = json!({"op":"host_init","dir":"/h","harness":"claude","name":"Host","since":"2026-12-10","call":"峻哥","avatar":"aGk=","note":""});
         assert_eq!(serde_json::to_value(&full).unwrap(), j);
         assert_eq!(serde_json::from_value::<Op>(j).unwrap(), full);
     }

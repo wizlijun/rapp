@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/pages/sync_section.dart';
 import 'package:rapp/state/center_part.dart';
 import 'package:rapp/state/doc_sync.dart';
+import 'package:rapp/state/host_call_doc.dart';
 import 'package:rapp/state/inputs_sync.dart';
 import 'package:rapp/state/keyed_doc.dart';
 import 'package:rapp/state/pins_sync.dart';
@@ -638,6 +639,40 @@ void main() {
         expect(atCenter(c).toSet(), {'X', 'Y', 'Q'}, reason: 'midway: $midway');
         s.dispose();
       }
+    });
+
+    test('它叫你: the call given last wins on every device, also on a first join', () async {
+      final c = FakeCenter();
+      var now = DateTime(2026, 12, 11, 9);
+      (HostCallDoc, DocSync) dev(String n) {
+        final d = HostCallDoc(deviceDir: () => '${tmp.path}/$n/dev', clock: () => now);
+        return (d, DocSync(localDir: '${tmp.path}/$n/local', docs: [d], debounce: Duration.zero, clock: () => now));
+      }
+
+      final (a, sa) = dev('a');
+      final (b, sb) = dev('b');
+      a.set('峻哥');
+      now = now.add(const Duration(minutes: 1));
+      b.set('老板');
+      // a meets the service first, b later: b's is the newer one, so it wins on both.
+      await sa.attach(c);
+      await sb.attach(c);
+      expect(b.call, '老板');
+      sa.onPush({'what': 'prefs.host-call', 'doc': {'at': c.docs['host-call']!.at, 'data': c.docs['host-call']!.data}});
+      await sa.attach(c);
+      expect(a.call, '老板');
+      // A change on a goes over.
+      now = now.add(const Duration(minutes: 1));
+      a.set('东家大人');
+      await sa.attach(c);
+      sb.onPush({'what': 'prefs.host-call', 'doc': {'at': c.docs['host-call']!.at, 'data': c.docs['host-call']!.data}});
+      await sb.attach(c);
+      expect(b.call, '东家大人');
+      // A device that never set one takes the service's.
+      final (fresh, sf) = dev('c');
+      expect(fresh.call, isNull);
+      await sf.attach(c);
+      expect(fresh.call, '东家大人');
     });
 
     test('the sample the service documents reads as projects', () {

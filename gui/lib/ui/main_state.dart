@@ -37,6 +37,7 @@ import '../state/device_names.dart';
 import '../pages/sync_section.dart' show sizeOver, bytesText;
 import '../state/apps_sync.dart';
 import '../state/doc_sync.dart';
+import '../state/host_call_doc.dart';
 import '../state/inputs_sync.dart';
 import '../state/needs_quiet.dart';
 import '../state/panes_sync.dart';
@@ -414,6 +415,7 @@ class MainState extends ChangeNotifier {
     workspace = workspaceDoc.workspace;
     if (workspaceDoc.problem != null) hint = workspaceDoc.problem!;
     needsQuiet = NeedsQuietDoc(deviceDir: () => data.prefsDir(), onAdopt: notifyListeners, clock: clock);
+    hostCallDoc = HostCallDoc(deviceDir: () => data.prefsDir(), clock: clock);
     needsLog = NeedsLog(
       dir: () {
         final id = data.deviceId();
@@ -540,6 +542,7 @@ class MainState extends ChangeNotifier {
     _forgetHotwords();
     workspaceDoc.reload();
     needsQuiet.reload();
+    hostCallDoc.reload();
     workspace = workspaceDoc.workspace;
     if (workspaceDoc.problem != null) hint = workspaceDoc.problem!;
     _reloadProjectState();
@@ -1527,6 +1530,15 @@ class MainState extends ChangeNotifier {
   /// also after a restart.
   Map<String, String> get owedCalls => prefs.owedCalls;
   final _callsOut = <String>{};
+
+  /// 它叫你 as the owner gave it last, on any device (spec §7: synced through the center service like 常用语).
+  late final HostCallDoc hostCallDoc;
+
+  /// The default of 上岗's 它叫你: the call given last, else one some Host was not told yet (from before the synced one).
+  String? get lastCall => hostCallDoc.call ?? owedCalls.values.lastOrNull;
+
+  /// The owner gave [call] (the settings page or 上岗).
+  void noteCall(String call) => hostCallDoc.set(call);
 
   /// Brings the known Hosts (`prefs.hostDevices`) up to what the lists here say: a device whose Host is on is added, one
   /// whose list says it is off is dropped, one without a list here (offline) stays. Whether that changed anything.
@@ -8623,7 +8635,7 @@ class MainState extends ChangeNotifier {
     profiles.onCommit = appsDoc.saved;
     panesDoc = PanesSyncDoc(() => _layout, onAdopt: _onPanesAdopt);
     _layout.onPanesChanged = panesDoc.saved;
-    docSync = DocSync(localDir: data.localDir, docs: [panesDoc, workspaceDoc, appsDoc, needsQuiet], log: syncLog, clock: _now);
+    docSync = DocSync(localDir: data.localDir, docs: [panesDoc, workspaceDoc, appsDoc, needsQuiet, hostCallDoc], log: syncLog, clock: _now);
     rulesSync = RulesSync(
         dir: () => data.stateRulesDir, localDir: data.localDir, device: () => data.deviceId(), onApplied: _reloadStateRules, log: syncLog);
     pinsSync = PinsSync(dir: () => data.clipboardDir, localDir: data.localDir, onFiles: _onPinFiles, log: syncLog);

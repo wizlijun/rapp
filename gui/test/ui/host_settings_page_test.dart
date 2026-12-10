@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -101,8 +102,12 @@ class FakeLink implements HostSettingsLink {
   ComponentsSource? componentsOf(String deviceId) => comps;
   @override
   String deviceName(String deviceId) => 'mini';
+  /// host_get answers once this completes, when set.
+  Completer<void>? gate;
+
   @override
   Future<Map<String, dynamic>> hostGet(String deviceId) async {
+    if (gate case final g?) await g.future;
     if (getError != null) throw getError!;
     // Another directory has a rapp-host.json once it was put to work.
     final c = dir == '/Users/x/rapp/agent/dev1' ? config : (inits.isEmpty ? null : {'version': 1, 'profile': inits.last});
@@ -131,6 +136,19 @@ class FakeLink implements HostSettingsLink {
   void callEveryHost(String call, {String? except}) => calls.add(call);
   @override
   String? get lastCall => null;
+  @override
+  bool get phoneForm => false;
+  final noted = <String>[];
+  @override
+  void noteCall(String call) => noted.add(call);
+
+  /// What was waited for under the wait card.
+  final waited = <String>[];
+  @override
+  Future<T> waitFor<T>(String what, Future<T> Function() f, {String? detail}) {
+    waited.add(what);
+    return f();
+  }
 }
 
 Map<String, dynamic> profile() => {
@@ -394,6 +412,54 @@ void main() {
     await tester.pump();
     expect(link.hostSets.single['set']['profile']['call'], '老板');
     expect(link.calls, ['老板']);
+    // Kept as the last call given, for the next 上岗.
+    expect(link.noted, ['老板']);
+  });
+
+  testWidgets('a call not written is not kept', (tester) async {
+    final link = FakeLink();
+    await show(tester, link, size: const Size(834, 1194));
+    await tester.tap(find.byKey(const Key('host-row-call')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('host-call-field')), '老板');
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(link.noted, isEmpty);
+  });
+
+  testWidgets('a device whose Host component is on: the page opens at once and reads there', (tester) async {
+    final link = FakeLink()..gate = Completer<void>();
+    await show(tester, link, home: opener());
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(HostSettingsPage), findsOneWidget);
+    expect(link.waited, isEmpty);
+    link.gate!.complete();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('while it is not known whether there is a Host: the wait card, and a second tap opens nothing more',
+      (tester) async {
+    final link = FakeLink(comps: FakeComps(on: false))
+      ..config = null
+      ..gate = Completer<void>();
+    await show(tester, link, home: opener());
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    expect(link.waited, ['正在打开 Host 设置…']);
+    expect(find.byType(HostOnboard), findsNothing);
+    link.gate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(HostOnboard), findsOneWidget);
+    // Once decided, a tap asks again.
+    await tester.tap(find.byKey(const Key('onboard-close')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(link.waited, hasLength(2));
   });
 
   testWidgets('switching the AI tool changes a plain start command and installs', (tester) async {
@@ -594,6 +660,26 @@ void main() {
       }
     });
     expect(threw, isTrue);
+  });
+
+  testWidgets('the last call: the one set, else one still owed; the link reads the phone form', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('host_call_state');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final data = DataDir(tmp.path);
+    Directory(data.localDir).createSync(recursive: true);
+    File('${data.localDir}/service.json').writeAsStringSync('{"id": "me"}');
+    final hub = HubClient(FakeTransport());
+    final s = MainState(hub: hub, data: data, prefs: UiPrefs(owedCalls: {'m1': '老板'}));
+    addTearDown(s.dispose);
+    final link = MainStateHostLink(s);
+    expect(link.lastCall, '老板');
+    link.noteCall('峻哥');
+    expect(link.lastCall, '峻哥');
+    expect(link.phoneForm, s.phoneForm);
+    // Kept for the next run.
+    final again = MainState(hub: hub, data: data, prefs: UiPrefs());
+    addTearDown(again.dispose);
+    expect(MainStateHostLink(again).lastCall, '峻哥');
   });
 
   test('owed calls and known Hosts survive the prefs file', () {

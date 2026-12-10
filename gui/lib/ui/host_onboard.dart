@@ -40,11 +40,13 @@ bool hostInitOk(Map r) => switch (r['ok']) {
         },
     };
 
-/// Puts a Host to work on device [deviceId]; true when it is at work. A dialog from width [hostWideAt], else a page.
+/// Puts a Host to work on device [deviceId]; true when it is at work. A dialog on a computer-sized screen (from width
+/// [hostWideAt], the phone shell off), else a whole page: phones, tablets held upright, and the phone shell anywhere.
 Future<bool> openHostOnboard(BuildContext context, String deviceId) async {
   final size = MediaQuery.sizeOf(context);
+  final phone = HostSettingsScope.maybeOf(context)?.phoneForm ?? false;
   final bool? ok;
-  if (size.width >= hostWideAt) {
+  if (size.width >= hostWideAt && !phone) {
     ok = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
@@ -85,6 +87,9 @@ class _HostOnboardState extends State<HostOnboard> {
   final _call = TextEditingController();
   final _dir = TextEditingController();
   final _since = TextEditingController(text: hostToday());
+
+  /// 第 1 版's note; empty by default.
+  final _note = TextEditingController();
   Uint8List? _avatar;
   String? _avatarProblem;
   int _step = 0;
@@ -127,7 +132,7 @@ class _HostOnboardState extends State<HostOnboard> {
 
   @override
   void dispose() {
-    for (final c in [_name, _call, _dir, _since]) {
+    for (final c in [_name, _call, _dir, _since, _note]) {
       c.dispose();
     }
     super.dispose();
@@ -190,12 +195,17 @@ class _HostOnboardState extends State<HostOnboard> {
         'name': _name.text.trim(),
         'since': _since.text.trim(),
         if (call.isNotEmpty) 'call': call,
+        'note': _note.text.trim(),
         if (_avatar case final a?) 'avatar': base64Encode(a),
       });
       steps = [for (final s in (r['steps'] as List? ?? const [])) if (s is Map) s];
       ok = hostInitOk(r);
       if (!ok && steps.every((s) => s['ok'] == true)) failure = '没上成：${r['error'] ?? '设备没说为什么'}';
-      if (ok) failure = await _setFrequency(link);
+      if (ok) {
+        // The call given is the default of the next 上岗, on every device.
+        link.noteCall(call);
+        failure = await _setFrequency(link);
+      }
     } catch (e) {
       failure = '没上成：$e';
     }
@@ -379,6 +389,8 @@ class _HostOnboardState extends State<HostOnboard> {
         SizedBox(width: 96, child: Text('版本', style: base.copyWith(color: t.muted))),
         Text('第 1 版', style: base.copyWith(color: t.text)),
       ]),
+      const SizedBox(height: 8),
+      _field(context, 'onboard-note', '备注', _note, max: 60, hint: '可以不写', enabled: !_running && !_atWork),
       const SizedBox(height: 16),
       Text(onboardDoesText, style: base.copyWith(color: t.text)),
       if (steps != null && steps.isNotEmpty) ...[

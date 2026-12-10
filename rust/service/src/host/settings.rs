@@ -229,14 +229,14 @@ struct InitReq {
     program: String,
     name: String,
     since: NaiveDate,
-    /// `name`, `since` and `call` as `rapp-host.json` has them.
+    /// `name`, `since`, `call` and the first version as `rapp-host.json` has them.
     profile: Value,
     avatar: Option<Vec<u8>>,
 }
 
 /// Checks what `host_init` was given, before anything is written: why not is the `dir` step's.
 fn check_init(op: Op, today: NaiveDate) -> Result<InitReq, String> {
-    let Op::HostInit { dir, harness, name, since, call, avatar } = op else { return Err("unknown op".into()) };
+    let Op::HostInit { dir, harness, name, since, call, avatar, note } = op else { return Err("unknown op".into()) };
     let h = Harness::parse(&harness).ok_or("AI 工具只能是 claude 或 codex")?;
     let path = PathBuf::from(&dir);
     if !path.is_absolute() || dir.chars().any(char::is_control) {
@@ -248,6 +248,10 @@ fn check_init(op: Op, today: NaiveDate) -> Result<InitReq, String> {
     let mut profile = json!({"name": name, "since": since});
     if let Some(c) = call.filter(|c| !c.is_empty()) {
         profile["call"] = json!(c);
+    }
+    // 第 1 版, on the day the Host starts.
+    if let Some(n) = note {
+        profile["versions"] = json!([{"since": since, "note": n}]);
     }
     let p = Profile::parse(&profile, today)?;
     let since = p.since.ok_or("入职日要写")?;
@@ -277,7 +281,7 @@ fn config_step(r: &InitReq, rows: &[Row], today: NaiveDate) -> Result<Option<Str
     match std::fs::read(r.dir.join(FILE)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             round::init(&r.dir, rows, &r.name, r.since)?;
-            if r.profile.get("call").is_some() || r.avatar.is_some() {
+            if r.profile.get("call").is_some() || r.profile.get("versions").is_some() || r.avatar.is_some() {
                 write_profile(r, today)?;
                 // Part of the first round's file: it wakes nobody.
                 round::refresh_rules(&r.dir, &[r.dir.join(FILE)])?;
@@ -455,6 +459,7 @@ mod tests {
             since: "2026-12-10".into(),
             call: call.map(String::from),
             avatar: None,
+            note: None,
         }
     }
 
@@ -613,6 +618,53 @@ mod tests {
     }
 
     #[test]
+    fn init_first_version() {
+        // 上岗 gives the first version's note (empty by default): a new profile starts with version 1 on the day it starts.
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("h");
+        let op = |dir: &Path, note: Option<&str>| Op::HostInit {
+            dir: dir.to_string_lossy().into(),
+            harness: "claude".into(),
+            name: "小汇".into(),
+            since: "2026-12-10".into(),
+            call: None,
+            avatar: None,
+            note: note.map(String::from),
+        };
+        let steps = init_files(op(&dir, Some("先管巡检")));
+        assert!(steps.iter().all(|s| s["ok"] == true), "{steps:?}");
+        let v: Value = serde_json::from_slice(&std::fs::read(dir.join(FILE)).unwrap()).unwrap();
+        assert_eq!(v["profile"], json!({"name": "小汇", "since": "2026-12-10", "versions": [{"since": "2026-12-10", "note": "先管巡检"}]}));
+        Config::parse_at(&v, today()).unwrap();
+        // An empty note is still version 1.
+        let empty = t.path().join("e");
+        init_files(op(&empty, Some("")));
+        let v: Value = serde_json::from_slice(&std::fs::read(empty.join(FILE)).unwrap()).unwrap();
+        assert_eq!(v["profile"]["versions"], json!([{"since": "2026-12-10", "note": ""}]));
+        // A file without a profile gets the new one, versions and all.
+        let bare = host(FIXTURE);
+        init_files(op(bare.path(), Some("")));
+        let v: Value = serde_json::from_slice(&std::fs::read(bare.path().join(FILE)).unwrap()).unwrap();
+        assert_eq!(v["profile"]["versions"], json!([{"since": "2026-12-10", "note": ""}]));
+        // A profile already there is kept as it is.
+        let text = "{\n  \"version\": 1,\n  \"profile\": {\"name\": \"老汇\", \"since\": \"2026-11-01\"}\n}\n";
+        let kept = host(text);
+        let steps = init_files(op(kept.path(), Some("新的")));
+        assert_eq!(steps[1]["note"], KEPT);
+        assert_eq!(std::fs::read_to_string(kept.path().join(FILE)).unwrap(), text);
+        // Without a note (a directory move takes the profile as it is): no versions.
+        let moved = t.path().join("m");
+        init_files(op(&moved, None));
+        let v: Value = serde_json::from_slice(&std::fs::read(moved.join(FILE)).unwrap()).unwrap();
+        assert!(v["profile"].get("versions").is_none(), "{v}");
+        // A note longer than a version's is refused before anything is written.
+        let long = t.path().join("l");
+        let steps = init_files(op(&long, Some(&"字".repeat(61))));
+        assert_eq!((&steps[0]["step"], &steps[0]["ok"]), (&json!("dir"), &json!(false)), "{steps:?}");
+        assert!(!long.exists());
+    }
+
+    #[test]
     fn init_bad_harness() {
         let t = tempfile::tempdir().unwrap();
         let dir = t.path().join("h");
@@ -630,6 +682,7 @@ mod tests {
             since: "2099-01-01".into(),
             call: None,
             avatar: None,
+            note: None,
         };
         assert_eq!(init_files(later)[0]["ok"], false);
     }

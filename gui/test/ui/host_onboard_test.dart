@@ -66,6 +66,18 @@ class OnboardLink implements HostSettingsLink {
   Future<Uint8List?> pickAvatar() async => picked;
   @override
   String? get lastCall => owed;
+
+  /// The phone shell is on.
+  bool phone = false;
+  @override
+  bool get phoneForm => phone;
+
+  /// The calls the owner set, as the synced pref was told them.
+  final noted = <String>[];
+  @override
+  void noteCall(String call) => noted.add(call);
+  @override
+  Future<T> waitFor<T>(String what, Future<T> Function() f, {String? detail}) => f();
 }
 
 String today() {
@@ -192,7 +204,10 @@ void main() {
       'name': 'Host',
       'since': today(),
       'call': '峻哥',
+      'note': '',
     });
+    // Not at work yet: the call is not kept as the last one.
+    expect(link.noted, isEmpty);
     // The steps so far, the failed one with its why; nothing more is asked.
     expect(find.textContaining('已有档案，没改'), findsOneWidget);
     expect(find.textContaining('装不上：没有权限'), findsOneWidget);
@@ -208,6 +223,41 @@ void main() {
     expect(result.isCompleted, isTrue);
     expect(await result.future, isTrue);
     expect(find.byType(Dialog), findsNothing);
+    // At work: the call given is the last one, for the next 上岗 on any device.
+    expect(link.noted, ['峻哥']);
+  });
+
+  testWidgets('phone form on a wide screen: a page, not a dialog', (tester) async {
+    await open(tester, OnboardLink()..phone = true, size: const Size(1194, 834));
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.byType(HostOnboard), findsOneWidget);
+  });
+
+  testWidgets('the first version takes a note, empty by default', (tester) async {
+    final link = OnboardLink();
+    final result = await open(tester, link);
+    await next(tester);
+    await next(tester);
+    expect(fieldText(tester, 'onboard-note'), '');
+    await tester.enterText(find.byKey(const Key('onboard-note')), ' 先管巡检 ');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('onboard-go')));
+    await tester.pumpAndSettle();
+    expect(link.inits.single['note'], '先管巡检');
+    expect(await result.future, isTrue);
+  });
+
+  testWidgets('an emptied call is the last one too', (tester) async {
+    final link = OnboardLink();
+    await open(tester, link);
+    await tester.enterText(find.byKey(const Key('onboard-call')), '');
+    await tester.pump();
+    await next(tester);
+    await next(tester);
+    await tester.tap(find.byKey(const Key('onboard-go')));
+    await tester.pumpAndSettle();
+    expect(link.inits.single.containsKey('call'), isFalse);
+    expect(link.noted, ['']);
   });
 
   testWidgets('the chosen frequency goes in after the Host is at work', (tester) async {

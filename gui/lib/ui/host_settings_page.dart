@@ -40,8 +40,17 @@ abstract class HostSettingsLink {
   /// 「所有 Host 都这么叫我」: every other Host is told [call].
   void callEveryHost(String call, {String? except});
 
-  /// A call the owner gave that some Host was not told yet; null when every Host was.
+  /// The call the owner gave last (synced, spec §7), else one some Host was not told yet; null when neither.
   String? get lastCall;
+
+  /// The owner gave [call] (the settings page or 上岗): it is the last one now, on every device.
+  void noteCall(String call);
+
+  /// The phone shell is on (also on a tablet): 上岗 is a whole page there, never a dialog.
+  bool get phoneForm;
+
+  /// [f] under the app's wait card while it is slow: [what] (「正在打开 Host 设置…」), on [detail].
+  Future<T> waitFor<T>(String what, Future<T> Function() f, {String? detail});
 
   /// Whether this app can pick a picture for the avatar (a photo or a file).
   bool get canPickAvatar;
@@ -100,7 +109,13 @@ class MainStateHostLink implements HostSettingsLink {
   @override
   void callEveryHost(String call, {String? except}) => state.callEveryHost(call, except: except);
   @override
-  String? get lastCall => state.owedCalls.values.lastOrNull;
+  String? get lastCall => state.lastCall;
+  @override
+  void noteCall(String call) => state.noteCall(call);
+  @override
+  bool get phoneForm => state.phoneForm;
+  @override
+  Future<T> waitFor<T>(String what, Future<T> Function() f, {String? detail}) => state.waits.run(what, f, detail: detail);
 
   @override
   bool get canPickAvatar => state.termPort?.attachSource != null;
@@ -149,7 +164,14 @@ class HostSettingsScope extends InheritedWidget {
   bool updateShouldNotify(HostSettingsScope o) => o.link != link;
 }
 
-/// Opens device [deviceId]'s Host settings; where nothing can ask for them, its 「档案」. A device without a Host (no
+/// What the wait card says while it is asked whether a device has a Host.
+const hostOpeningText = '正在打开 Host 设置…';
+
+/// The devices being asked whether they have a Host: a second tap meanwhile opens nothing more.
+final _deciding = <String>{};
+
+/// Opens device [deviceId]'s Host settings; where nothing can ask for them, its 「档案」. A device whose Host component
+/// is on opens at once (the page reads the rest). Else, under the wait card, a device without a Host (no
 /// rapp-host.json, the component off) gets 上岗 first, and the settings once the Host is at work.
 Future<void> openHostSettings(BuildContext context, String deviceId) async {
   final nav = Navigator.of(context);
@@ -157,17 +179,28 @@ Future<void> openHostSettings(BuildContext context, String deviceId) async {
   if (link == null) {
     return nav.push<void>(MaterialPageRoute<void>(builder: (_) => HostProfilePage(deviceId)));
   }
-  if (await _noHost(link, deviceId)) {
-    if (!nav.mounted || !await openHostOnboard(nav.context, deviceId)) return;
-    if (!nav.mounted) return;
-    return nav.push<void>(MaterialPageRoute<void>(builder: (_) => HostSettingsPage(deviceId, hint: onboardDoneText)));
+  final on = link.componentsOf(deviceId)?.items?.any((c) => c.id == 'host' && c.on) ?? false;
+  if (!on) {
+    if (!_deciding.add(deviceId)) return;
+    final bool none;
+    try {
+      none = await link.waitFor(hostOpeningText, () => _noHost(link, deviceId), detail: link.deviceName(deviceId));
+    } finally {
+      _deciding.remove(deviceId);
+    }
+    if (none) {
+      if (!nav.mounted || !await openHostOnboard(nav.context, deviceId)) return;
+      if (!nav.mounted) return;
+      return nav.push<void>(MaterialPageRoute<void>(builder: (_) => HostSettingsPage(deviceId, hint: onboardDoneText)));
+    }
   }
   if (!nav.mounted) return;
   return nav.push<void>(MaterialPageRoute<void>(builder: (_) => HostSettingsPage(deviceId)));
 }
 
-/// `host_get` says no rapp-host.json and the Host component is off (or not in a list asked for once). When either
-/// cannot be asked, there may be a Host: the settings page says what it can.
+/// `host_get` says no rapp-host.json and the Host component is off (or not in a list asked for once). When
+/// `host_get` fails, or the list cannot be had in time, there may be a Host: the settings page says what it can. A list
+/// that cannot be asked at all (an old or offline device) counts as off.
 Future<bool> _noHost(HostSettingsLink link, String deviceId) async {
   try {
     if ((await link.hostGet(deviceId))['config'] != null) return false;
@@ -231,6 +264,9 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
 
   /// 它叫你 to tell every other Host on the next 写入.
   String? _callAll;
+
+  /// 它叫你 as typed, kept as the last call once it is written.
+  String? _callTyped;
   bool _callAllBox = true;
 
   /// 「启动命令是你自己写的，没改」 after a tool switch that left the command.
@@ -349,7 +385,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     final d = _draft, link = _link;
     if (d == null || link == null || _writing) return;
     setState(() => _writing = true);
-    final call = _callAll;
+    final call = _callAll, typed = _callTyped;
     String? why;
     try {
       why = await _writeAll(d, link);
@@ -359,7 +395,8 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     if (!mounted) return;
     if (why == null) {
       if (call != null) link.callEveryHost(call, except: _id);
-      _callAll = null;
+      if (typed != null) link.noteCall(typed);
+      _callAll = _callTyped = null;
       final profiles = HostProfilesScope.maybeOf(context);
       if (profiles != null) unawaited(profiles.load(_id));
     }
@@ -443,7 +480,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   }
 
   void _revert() {
-    _callAll = null;
+    _callAll = _callTyped = null;
     _toolNote = null;
     _draft?.revert();
   }
@@ -875,6 +912,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     final v = a.values.first.trim();
     _callAllBox = a.box;
     d.call = v;
+    _callTyped = v;
     _callAll = a.box ? v : null;
   }
 
