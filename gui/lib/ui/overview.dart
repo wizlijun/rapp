@@ -31,6 +31,7 @@ import 'open_apps_menu.dart';
 import 'overview_model.dart';
 import 'other_fold.dart';
 import 'fold_more.dart';
+import 'host_slot.dart';
 import 'prefs.dart' show FirstLayer;
 import 'project_tags.dart' show showDeviceTagList;
 import 'projects.dart' show orderedProjects;
@@ -957,8 +958,16 @@ class _Column extends StatelessWidget {
             terms: state.hub?.termLists[id],
             apps: state.probes[id]?.apps);
     final shown = {defaults?.term?.key, defaults?.deskRef?.key};
-    final entries = [for (final e in col.entries) if (e.key != defaults?.desk?.key) e];
-    final outside = [for (final e in others) if (e.key != defaults?.desk?.key) e];
+    // The Host's card is first in its column, above everything (host-card spec §4.1): taken out of the lists here,
+    // before they are planned, so it is never under 「还有 N 个」 or 「其他 N」. Not under the counts row's filter.
+    final localId = monitor?.status?.id;
+    final hostDevice = filtered ? null : id ?? localId;
+    final hostTerm = hostDevice == null ? null : hostTermOf(state, hostDevice);
+    bool isHost(SessionEntry e) => isHostEntry(e, hostTerm);
+    final hostIn = pickHost([for (final e in col.entries) if (e.key != defaults?.desk?.key) e], isHost);
+    final hostOut = pickHost([for (final e in others) if (e.key != defaults?.desk?.key) e], isHost);
+    final entries = hostIn.rest;
+    final outside = hostOut.rest;
     final colKey = id ?? 'local';
     // 常用: in a scope only its own, as in the side panel.
     final favorites = id == null || filtered
@@ -971,10 +980,18 @@ class _Column extends StatelessWidget {
     final localTerms = id == null && monitor?.localTerms != null && !filtered;
     // In a scope 本机's terminals split by it as sessions do (`<its service id>/<term id>`); not before it says its id.
     final localRows = localTerms ? MainState.localTermRows(monitor!.localTerms) : const <TermRow>[];
-    final localId = monitor?.status?.id;
-    final localSplit = scoped && localId != null
+    final localAll = scoped && localId != null
         ? state.splitByScope(localRows, (r) => '$localId/${r.id}')
         : (inside: localRows, outside: const <TermRow>[]);
+    bool isHostRow(TermRow r) => id == null && hostTerm != null && r.id == hostTerm;
+    final localSplit = (
+      inside: pickHost(localAll.inside, isHostRow).rest,
+      outside: pickHost(localAll.outside, isHostRow).rest,
+    );
+    final hostCard = hostDevice == null
+        ? null
+        : hostSlot(context, state, hostDevice,
+            entry: hostIn.host ?? hostOut.host, outside: hostIn.host == null && hostOut.host != null);
     // Which show and which fold under 「还有 N 个」: by what a person keeps in mind, each keeping its place.
     final plan = state.columnPlan('column-$colKey', entries, (e) => e.key, state.entryMatters);
     final localPlan = !localTerms
@@ -1092,6 +1109,11 @@ class _Column extends StatelessWidget {
         // The sessions, then this device's favourites that are not open (one tap opens one). The page scrolls,
         // so the column is as tall as what it holds.
         Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          // The Host's card, first of all.
+          if (hostCard != null) ...[
+            hostCard,
+            SizedBox(height: localTerms ? 14 : 8),
+          ],
           // The text terminals rapp-term runs here, first: the ones other devices can open too.
           if (localTerms)
             Padding(
@@ -1132,6 +1154,7 @@ class _Column extends StatelessWidget {
             const SizedBox(height: 8),
           ],
           if (entries.isEmpty &&
+              hostCard == null &&
               defaults?.term == null &&
               defaults?.desk == null &&
               defaults?.deskRef == null &&

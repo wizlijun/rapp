@@ -1564,15 +1564,65 @@ class MainState extends ChangeNotifier {
     final fresh = known != null && known.rev == host.rev;
     if (online && host.supported && !host.on && !fresh) _askHostConfig(deviceId, host.rev);
     final dir = host.config?['dir'];
+    final row = hostRowOf(deviceId);
     return decideHostPresence(
       host: host,
       online: online,
       hasConfig: fresh ? known.has : null,
       oldService: fresh && known.old,
       configuredDir: dir is String && dir.isNotEmpty ? dir : null,
-      hostRow: hostRowOf(deviceId),
+      hostRow: row,
       profileName: hostProfiles.profileOf(deviceId)?.name,
+      model: online && host.on && row != null ? _hostModelOf(deviceId, row.id, local: local) : null,
     );
+  }
+
+  /// How often the Host card's model (host-card spec §4, 标题) is asked again, and how far back the tasks it is read
+  /// from go.
+  static const hostModelEvery = Duration(minutes: 5);
+  static const hostTasksSpan = Duration(days: 7);
+
+  /// The model of each device's Host terminal, as last asked: when, for which terminal, and the answer (null: none, or
+  /// the ask failed; either way kept until [hostModelEvery] has passed).
+  final Map<String, ({DateTime at, String term, String? model})> _hostModel = {};
+  final Map<String, ({int ticket, String term})> _hostModelAsk = {}; // device -> the tasks ask in flight
+
+  /// The model most of terminal [termId]'s tokens went through: what was asked last for it, asked again in the
+  /// background at most every [hostModelEvery] or when the Host's terminal is another one. Null while the device's
+  /// AI 用量 is off or not here, and before the first answer.
+  String? _hostModelOf(String deviceId, String termId, {required bool local}) {
+    if (aiUsageOf(local ? null : deviceId) == null) return null;
+    final known = _hostModel[deviceId];
+    final same = known != null && known.term == termId;
+    if (!same || _now().difference(known.at) >= hostModelEvery) _askHostModel(deviceId, termId, local: local);
+    return same ? known.model : null;
+  }
+
+  void _askHostModel(String deviceId, String termId, {required bool local}) {
+    if (_hostModelAsk[deviceId]?.term == termId) return;
+    final ticket = ++_seq;
+    _hostModelAsk[deviceId] = (ticket: ticket, term: termId);
+    final asked = _now();
+    final since = asked.subtract(hostTasksSpan).millisecondsSinceEpoch ~/ 1000;
+    unawaited(() async {
+      String? model;
+      try {
+        final tasks = local
+            ? await monitor!.aiUsageTasks(since: since)
+            : await hub!.aiUsageTasks(deviceId, since: since);
+        model = hostModelOf(tasks, termId);
+      } catch (_) {
+        // Says nothing (AI 用量 off, an old device, not trusted): no model, and not asked again within the window.
+      }
+      if (_hostModelAsk[deviceId]?.ticket != ticket) return; // a newer ask for another terminal took over
+      _hostModelAsk.remove(deviceId);
+      if (_disposed) return;
+      final before = _hostModel[deviceId];
+      _hostModel[deviceId] = (at: asked, term: termId, model: model);
+      // What [_hostModelOf] gave before this answer.
+      final shown = before != null && before.term == termId ? before.model : null;
+      if (shown != model) notifyListeners();
+    }());
   }
 
   void _askHostConfig(String deviceId, int rev) {

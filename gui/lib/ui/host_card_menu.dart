@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart' show HubException;
+import 'card_detail.dart' show CardDetailAction;
 import 'components_page.dart';
 import 'controls.dart';
 import 'host_settings_page.dart';
@@ -30,6 +31,41 @@ Future<bool> handleHostCardPick(BuildContext context, MainState state, String de
   }
   return false;
 }
+
+/// The Host card's menu at [at] (global): [hostCardMenuItems] first, then the card's own rows [rest] after the rule
+/// (none: no rule); a pick among [rest] goes to [onRest].
+Future<void> showHostCardMenu(
+  BuildContext context,
+  MainState state,
+  String deviceId,
+  Offset at, {
+  List<RappMenuItem<Object>> rest = const [],
+  Future<void> Function(Object pick)? onRest,
+}) async {
+  final own = hostCardMenuItems(deviceId);
+  final pick = await showRappMenu<Object>(
+    context,
+    position: menuAt(context, at),
+    items: rest.isEmpty ? [for (final i in own) if (!i.divider) i] : [...own, ...rest],
+  );
+  if (pick == null || !context.mounted) return;
+  if (await handleHostCardPick(context, state, deviceId, pick)) return;
+  await onRest?.call(pick);
+}
+
+/// The same two rows as buttons under the Host card's long-press detail.
+List<CardDetailAction> hostDetailActions(MainState state, String deviceId) => [
+      CardDetailAction(
+        key: const Key('host-detail-settings'),
+        label: '设置…',
+        onPick: (c, _) => handleHostCardPick(c, state, deviceId, _pickSettings),
+      ),
+      CardDetailAction(
+        key: const Key('host-detail-retire'),
+        label: '下岗…',
+        onPick: (c, _) => handleHostCardPick(c, state, deviceId, _pickRetire),
+      ),
+    ];
 
 String hostRetireQuestion(String name) =>
     '让$name下岗？它的终端会关掉，正在做的会停下。目录、档案、它开的终端都留着，以后在设备菜单里点『唤醒』就回来。';

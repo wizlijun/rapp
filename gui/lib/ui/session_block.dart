@@ -8,6 +8,7 @@ import '../embed/traffic_label.dart' show LevelBars, formatRate;
 import '../labels.dart';
 import 'controls.dart' show DashedOutline, RappButton, RappMenuItem, menuAt, showRappMenu;
 import 'host_avatar.dart';
+import 'host_card_menu.dart' show hostDetailActions, showHostCardMenu;
 import 'lamp.dart';
 import 'main_state.dart';
 import 'overview_model.dart' show windowsWord;
@@ -622,9 +623,13 @@ class SessionBlock extends StatelessWidget {
     this.outside = false,
     this.depth = 0,
     this.by,
+    this.host,
   });
   final MainState state;
   final SessionEntry entry;
+
+  /// The Host's card (host-card spec §4): its look, and its menu ([showHostCardMenu]) before the card's own rows.
+  final HostLook? host;
 
   /// How many levels in the card is, under the terminal that opened it; and who did, in words, where it is not under
   /// that one ([nestEntries]).
@@ -790,7 +795,9 @@ class SessionBlock extends StatelessWidget {
               ),
             ],
     );
+    final h = host;
     final detailActions = [
+      if (h != null) ...hostDetailActions(state, h.deviceId),
       if (tagged) CardDetailAction(key: const Key('detail-tags'), label: '项目…', onPick: (c, at) => tagList(c, at)),
       if (labels != null) ...labelDetailActions(labels),
     ];
@@ -831,7 +838,21 @@ class SessionBlock extends StatelessWidget {
                 onTap: (at) => tagList(context, at),
               )
             : null,
-        onMenu: tagged ? (c, at) => tagList(c, at, labels: labels) : null,
+        onMenu: h != null
+            ? (c, at) => showHostCardMenu(c, state, h.deviceId, at,
+                    rest: [
+                      if (tagged)
+                        const RappMenuItem<Object>(key: Key('host-menu-tags'), value: _tagsPick, label: '项目…'),
+                      if (labels != null) ...labelMenuItems(labels),
+                    ],
+                    onRest: (pick) async {
+                      if (pick == _tagsPick) return tagList(c, at);
+                      if (labels != null) return onLabelPick(c, pick, labels);
+                    })
+            : tagged
+                ? (c, at) => tagList(c, at, labels: labels)
+                : null,
+        host: h,
         titleWrap: grow,
         working: _ps == null
             ? null
@@ -842,6 +863,9 @@ class SessionBlock extends StatelessWidget {
     return Padding(padding: EdgeInsets.only(left: termIndent * depth), child: card);
   }
 }
+
+/// The Host card menu's 项目… row: the tick list, as the 「#」 opens it.
+const _tagsPick = 'tags';
 
 /// A launcher's kind: a text terminal and the device's 终端 entry are CLI, the rest GUI.
 CardKind _launcherKind(String bundle) => isTermApp(bundle) || bundle == termsEntry ? CardKind.cli : CardKind.gui;

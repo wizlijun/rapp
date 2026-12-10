@@ -6,12 +6,11 @@ import '../hub_client.dart' show TermBy, TermRow;
 import '../term/term_id.dart' show termDisplayName;
 import 'controls.dart' show RappButton;
 import 'fold_more.dart';
-import 'host_badge.dart';
 import 'rapp_card.dart';
 import 'main_state.dart' show MainState;
 import 'card_detail.dart';
 import 'card_lines.dart';
-import 'session_block.dart' show SessionCard;
+import 'session_block.dart' show HostLook, SessionCard;
 import 'term_tree.dart';
 import 'tokens.dart';
 import 'working_line.dart' show Strain, workingLineFor;
@@ -96,7 +95,7 @@ class LocalTerms extends StatelessWidget {
         ]),
       ),
       if (rows.isEmpty && folded.isEmpty && others.isEmpty) Text('用 rapp 开的终端，其他设备也能打开', softWrap: true, style: muted),
-      for (final (i, w) in _cards(rows, muted).indexed) ...[
+      for (final (i, w) in _cards(context, rows).indexed) ...[
         if (i > 0) const SizedBox(height: 8),
         w,
       ],
@@ -110,7 +109,7 @@ class LocalTerms extends StatelessWidget {
             open: moreOpen,
             onToggle: () => onMore?.call(!moreOpen),
             children: [
-              for (final w in _cards(folded, muted)) ...[const SizedBox(height: 8), w],
+              for (final w in _cards(context, folded)) ...[const SizedBox(height: 8), w],
             ],
           ),
         ),
@@ -124,7 +123,7 @@ class LocalTerms extends StatelessWidget {
             onToggle: () => onOther?.call(!otherOpen),
             dim: true,
             children: [
-              for (final w in _cards(others, muted)) ...[const SizedBox(height: 8), w],
+              for (final w in _cards(context, others)) ...[const SizedBox(height: 8), w],
             ],
           ),
         ),
@@ -132,9 +131,9 @@ class LocalTerms extends StatelessWidget {
   }
 
   /// The cards of [part], each terminal a command opened under the one that opened it.
-  List<Widget> _cards(List<TermRow> part, TextStyle? muted) {
+  List<Widget> _cards(BuildContext context, List<TermRow> part) {
     final own = device;
-    if (own == null) return [for (final r in part) _row(r, muted, null)];
+    if (own == null) return [for (final r in part) _row(context, r, null)];
     TermBy? by(TermRow r) => byOf == null ? r.by : byOf!(r);
     bool? lives(TermBy? b) => b == null ? null : parentLives?.call(b);
     return [
@@ -146,46 +145,78 @@ class LocalTerms extends StatelessWidget {
           Padding(
             padding: EdgeInsets.only(left: termIndent * depth),
             child: _row(
+                context,
                 r,
-                muted,
                 byWord(b,
                     device: own, nested: depth > 0, parentLives: lives(b), deviceName: deviceName ?? (id) => id)),
           ),
     ];
   }
 
-  Widget _row(TermRow r, TextStyle? muted, String? by) {
-    final ps = r.ps;
-    final lines = cardLines(
-      title: termDisplayName(r.shown, r.host),
-      kind: CardKind.cli,
-      program: r.fg ?? ps?.app,
-      status: r.dead ? const CardPart('已退出') : (ps == null ? lampPart(MainState.localTermLamp(r)) : programPart(ps)),
-      where: termDisplayName(r.name, r.host),
-      others: [if (r.attached > 0) '${r.attached} 个在看'],
-      message: programMessage(ps),
-    );
+  Widget _row(BuildContext context, TermRow r, String? by) {
     final front = onFront;
-    final card = SessionCard(
-      frameKey: Key('local-term-${r.id}'),
-      lamp: MainState.localTermLamp(r),
-      title: lines.title,
-      titleWrap: true,
-      second: CardSecondLine(lines, style: muted),
-      by: by,
-      spoken: r.hostAgent ? 'Host，${lines.spoken}' : lines.spoken,
-      trailing: r.hostAgent ? Padding(padding: const EdgeInsets.only(right: 8), child: HostBadge(deviceId: device)) : null,
-      onTap: front == null ? null : () => front(r.id),
-      working: workingLineFor(ps, up: !r.dead, strain: strain, now: now ?? DateTime.now()),
-      detail: CardDetail(lines: lines, facts: [if (by != null) CardFact(null, by)]),
-    );
-    final notes = r.card == null ? noteLines(r.notes) : const <String>[];
-    if (r.card == null && notes.isEmpty) return card;
     final answer = onAnswer;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-      card,
-      if (r.card != null) RappCardPanel(row: r, onAnswer: answer == null ? null : (keys) => answer(r, keys)),
-      for (final l in notes) Padding(padding: const EdgeInsets.only(left: 10, top: 2), child: Text(l, style: muted)),
-    ]);
+    return termRowCard(
+      context,
+      r,
+      by: by,
+      onTap: front == null ? null : () => front(r.id),
+      strain: strain,
+      now: now,
+      onAnswer: answer == null ? null : (keys) => answer(r, keys),
+    );
   }
+}
+
+/// A rapp terminal's card from its row (a [TermRow]), as the 本机 column shows it: keyed `local-term-<id>` unless
+/// [frameKey] says otherwise. [by]: who opened it, in words. [onAnswer]: answers the card of rapp on it; null: the
+/// card shows without buttons. With [host] it is the Host's card (host-card spec §4), with [onMenu] its 「⋯」 and
+/// [detailActions] under its long-press detail: the overview's Host slot and the phone home show it so.
+Widget termRowCard(
+  BuildContext context,
+  TermRow r, {
+  String? by,
+  VoidCallback? onTap,
+  Strain strain = Strain.push,
+  DateTime? now,
+  void Function(List<String> keys)? onAnswer,
+  Key? frameKey,
+  HostLook? host,
+  void Function(BuildContext context, Offset at)? onMenu,
+  List<CardDetailAction> detailActions = const [],
+}) {
+  final t = RappTokens.of(context);
+  final muted = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
+  final ps = r.ps;
+  final lines = cardLines(
+    title: termDisplayName(r.shown, r.host),
+    kind: CardKind.cli,
+    program: r.fg ?? ps?.app,
+    status: r.dead ? const CardPart('已退出') : (ps == null ? lampPart(MainState.localTermLamp(r)) : programPart(ps)),
+    where: termDisplayName(r.name, r.host),
+    others: [if (r.attached > 0) '${r.attached} 个在看'],
+    message: programMessage(ps),
+  );
+  final card = SessionCard(
+    frameKey: frameKey ?? Key('local-term-${r.id}'),
+    lamp: MainState.localTermLamp(r),
+    title: lines.title,
+    titleWrap: true,
+    second: CardSecondLine(lines, style: muted),
+    by: by,
+    spoken: lines.spoken,
+    onTap: onTap,
+    working: workingLineFor(ps, up: !r.dead, strain: strain, now: now ?? DateTime.now()),
+    detail: CardDetail(lines: lines, facts: [if (by != null) CardFact(null, by)]),
+    detailActions: detailActions,
+    host: host,
+    onMenu: onMenu,
+  );
+  final notes = r.card == null ? noteLines(r.notes) : const <String>[];
+  if (r.card == null && notes.isEmpty) return card;
+  return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+    card,
+    if (r.card != null) RappCardPanel(row: r, onAnswer: onAnswer),
+    for (final l in notes) Padding(padding: const EdgeInsets.only(left: 10, top: 2), child: Text(l, style: muted)),
+  ]);
 }
