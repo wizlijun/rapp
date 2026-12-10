@@ -7,10 +7,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../files/came.dart';
 import '../mobile_channel.dart';
@@ -31,28 +28,8 @@ bool readerHere = Platform.isIOS || Platform.isAndroid;
 
 /// Makes the reader's platform view with its creation [params]; [created] once it is there. Tests put their own in.
 @visibleForTesting
-Widget Function(Map<String, Object?> params, VoidCallback created) readerView = _platformView;
-
-const _viewType = 'rapp/reader';
-
-/// The web view takes every touch on it at once: it scrolls and taps itself, and nothing of Flutter's is under it.
-final _gestures = <Factory<OneSequenceGestureRecognizer>>{Factory(EagerGestureRecognizer.new)};
-
-Widget _platformView(Map<String, Object?> params, VoidCallback created) => Platform.isIOS
-    ? UiKitView(
-        viewType: _viewType,
-        creationParams: params,
-        creationParamsCodec: const StandardMessageCodec(),
-        gestureRecognizers: _gestures,
-        onPlatformViewCreated: (_) => created(),
-      )
-    : AndroidView(
-        viewType: _viewType,
-        creationParams: params,
-        creationParamsCodec: const StandardMessageCodec(),
-        gestureRecognizers: _gestures,
-        onPlatformViewCreated: (_) => created(),
-      );
+Widget Function(Map<String, Object?> params, VoidCallback created) readerView =
+    (params, created) => platformPane('rapp/reader', params, created: created);
 
 var _made = 0;
 

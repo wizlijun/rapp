@@ -1,7 +1,12 @@
 // The one browser on a phone or tablet (built-in browser spec §16): the reader, the viewer, copies and web pages are pages of
 // one stack on the navigator they were opened on. Opening while it is open puts the page on top; 返回, the system's back and
 // the edge swipe take one page; 「完成」 takes them all; past [browserCap] pages the bottom one goes, and its view with it.
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// The most pages the stack holds (§16, 1).
 const browserCap = 20;
@@ -73,6 +78,27 @@ class _BrowserRoute extends MaterialPageRoute<void> {
     super.dispose();
   }
 }
+
+/// The web view takes every touch on it at once: it scrolls and taps itself, and nothing of Flutter's is under it.
+final _gestures = <Factory<OneSequenceGestureRecognizer>>{Factory(EagerGestureRecognizer.new)};
+
+/// The native view of a page of the browser ([viewType]: `rapp/reader`, `rapp/web`, …), made with [params]; [created] once
+/// it is there. iOS and Android only.
+Widget platformPane(String viewType, Map<String, Object?> params, {VoidCallback? created}) => Platform.isIOS
+    ? UiKitView(
+        viewType: viewType,
+        creationParams: params,
+        creationParamsCodec: const StandardMessageCodec(),
+        gestureRecognizers: _gestures,
+        onPlatformViewCreated: (_) => created?.call(),
+      )
+    : AndroidView(
+        viewType: viewType,
+        creationParams: params,
+        creationParamsCodec: const StandardMessageCodec(),
+        gestureRecognizers: _gestures,
+        onPlatformViewCreated: (_) => created?.call(),
+      );
 
 /// Puts [page] on top of the browser of the navigator of [context], opening it if it is not; done when the page leaves.
 Future<void> openInBrowser(BuildContext context, WidgetBuilder page) => BrowserStack.of(Navigator.of(context)).push(page);
