@@ -30,6 +30,7 @@ import '../history/input_history.dart';
 import '../history/input_recorder.dart';
 import '../ai_usage_model.dart';
 import '../components_model.dart';
+import '../host_presence.dart';
 import '../host_profile_model.dart';
 import '../hub_client.dart';
 import '../state/state_out.dart' show AppReport;
@@ -1538,6 +1539,64 @@ class MainState extends ChangeNotifier {
       _hostAsk(deviceId, (m, dev) => m.hostInit(_body(body), device: dev), (h) => h.hostInit(deviceId, _body(body)));
 
   static Map<String, dynamic> _body(Map b) => b.cast<String, dynamic>();
+
+  /// What `host_get` said about a device whose Host component is off (Host card spec §2), with the component's `rev`
+  /// it was asked at: a new `rev` or a device that went away asks again.
+  final Map<String, ({bool? has, bool old, int rev})> _hostConfig = {};
+  final Set<String> _hostConfigAsking = {};
+
+  /// How device [deviceId]'s Host is now; null while there is nothing to show (offline, no list yet, unsupported, or
+  /// `host_get` not answered yet: it is asked once in the background and listeners are told).
+  HostPresence? hostPresenceOf(String deviceId) {
+    final local = caps.hasService && deviceId == localLoadId;
+    final raw = local ? monitor?.components : hub?.components[deviceId];
+    final online = local ? monitor?.running ?? false : !deviceOffline(deviceId);
+    if (!online) _hostConfig.remove(deviceId);
+    final host = raw == null ? null : ComponentItem.listFrom(raw).where((c) => c.id == 'host').firstOrNull;
+    if (host == null) return null;
+    final known = _hostConfig[deviceId];
+    final fresh = known != null && known.rev == host.rev;
+    if (online && host.supported && !host.on && !fresh) _askHostConfig(deviceId, host.rev);
+    final dir = host.config?['dir'];
+    return decideHostPresence(
+      host: host,
+      online: online,
+      hasConfig: fresh ? known.has : null,
+      oldService: fresh && known.old,
+      configuredDir: dir is String && dir.isNotEmpty ? dir : null,
+      hostRow: hostRowOf(deviceId),
+      profileName: hostProfiles.profileOf(deviceId)?.name,
+    );
+  }
+
+  void _askHostConfig(String deviceId, int rev) {
+    if (!_hostConfigAsking.add(deviceId)) return;
+    unawaited(() async {
+      ({bool? has, bool old, int rev}) answer;
+      try {
+        final got = await hostGet(deviceId);
+        answer = (has: got['config'] != null, old: false, rev: rev);
+      } catch (e) {
+        final s = '$e';
+        // A refusal that is not "too old" says nothing: asked again with the next list.
+        answer = (has: null, old: s == 'old version' || s.contains('unknown'), rev: rev);
+        if (!answer.old) {
+          _hostConfigAsking.remove(deviceId);
+          return;
+        }
+      }
+      _hostConfigAsking.remove(deviceId);
+      if (_disposed) return;
+      _hostConfig[deviceId] = answer;
+      notifyListeners();
+    }());
+  }
+
+  /// Device [deviceId]'s Host terminal: the first listed that is a Host's and not dead.
+  TermRow? hostRowOf(String deviceId) {
+    final rows = deviceId == localLoadId ? localTermRows(monitor?.localTerms) : _termListOf(deviceId)?.terms ?? const <TermRow>[];
+    return rows.where((r) => r.hostAgent && !r.dead).firstOrNull;
+  }
 
   /// 它叫你 not told yet, by device (Host settings spec §7): told again when that device is back. Kept in the prefs, so
   /// also after a restart.
