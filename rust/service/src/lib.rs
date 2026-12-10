@@ -340,6 +340,12 @@ impl Service {
         make_private(&launchd);
         let log = Log::file(&opts.log_dir, LOG_FILE);
         let cfg = Config::load_or_init(&opts.home)?;
+        // What a Host may do from the start (exec-permission spec §4.3, defaults): once, kept closed once closed.
+        match rapp_net::trust::add_defaults(&opts.home, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())) {
+            Ok(added) if !added.is_empty() => log.event(Lvl::Info, "trust_defaults", json!({"added": added})),
+            Ok(_) => {}
+            Err(e) => log.event(Lvl::Warn, "trust_defaults_error", json!({"err": format!("{e:#}")})),
+        }
         if cfg.legacy_dropped {
             log.event(Lvl::Info, "relay_legacy_dropped", json!({}));
         }
@@ -495,6 +501,8 @@ impl Service {
             previews: Default::default(),
             auth: Default::default(),
             screen: screen.map(|o| Arc::new(screen::Follow::new(o))),
+            host_now: Mutex::default(),
+            started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");
@@ -680,6 +688,8 @@ impl Service {
             previews: Default::default(),
             auth: Default::default(),
             screen: None,
+            host_now: Mutex::default(),
+            started_at: crate::state::unix_now(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");

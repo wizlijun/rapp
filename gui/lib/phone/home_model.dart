@@ -60,6 +60,12 @@ enum HomeButton { goLook, reconnect, gotIt, enterPassword }
 /// What a card says when the program gave no message.
 const goLookLine = '它没说要做什么。点上面的字进去看。';
 
+/// The device and the session of a terminal's card, row or done row by its id; null for the other things.
+({String device, String term})? termAtOf(String id) {
+  final p = id.split('\n');
+  return p.length == 3 && p[0] == 'term' ? (device: p[1], term: p[2]) : null;
+}
+
 class HomeItem {
   const HomeItem({
     required this.kind,
@@ -128,10 +134,7 @@ class HomeItem {
   final bool hostAgent;
 
   /// The device and the session of a terminal's card; null for the other things.
-  ({String device, String term})? get termAt {
-    final p = id.split('\n');
-    return p.length == 3 && p[0] == 'term' ? (device: p[1], term: p[2]) : null;
-  }
+  ({String device, String term})? get termAt => termAtOf(id);
 
   /// What 「知道了」 stores.
   String get gotItKey => seq == null ? id : '$id\n$seq';

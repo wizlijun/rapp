@@ -17,6 +17,9 @@ pub const MAX_LINE: usize = 64 * 1024;
 /// 99-103 bytes per point), with more than 2x headroom.
 pub const HISTORY_LINE: usize = 256 * 1024;
 
+/// Limit for the reply to `host_profile`: an avatar of up to 512 KiB in base64 (a third more) and the numbers.
+pub const PROFILE_LINE: usize = 1 << 20;
+
 /// A line passed the limit; the number is that limit.
 #[derive(Debug)]
 pub struct LineTooLong(pub usize);

@@ -56,8 +56,9 @@ class WebPreviewTest {
         for (p in listOf("$dir/../key", "$dir/", "$dir", dir.path + "2/a.html", "/etc/hosts", "$dir//a.html")) {
             assertEquals(p, Decision.Cancel, reader("file://x", "file", p))
         }
-        assertEquals(Decision.Act("ask-card"), reader("rapp-do:ask-card", "rapp-do", null))
-        assertEquals("only when tapped", Decision.Cancel, reader("rapp-do:ask-card", "rapp-do", null, gesture = false))
+        // The page asks the app for nothing, tapped or not: the bar over it is the app's (reader-toolbar spec §4.3).
+        assertEquals(Decision.Cancel, reader("rapp-do:ask-card", "rapp-do", null))
+        assertEquals(Decision.Cancel, reader("rapp-do:ask-card", "rapp-do", null, gesture = false))
         assertEquals(Decision.Cancel, reader("rapp-do:run", "rapp-do", null))
         for (s in listOf("content", "intent", "javascript", "about", "data", "tel", "rapp", null)) {
             assertEquals("$s", Decision.Cancel, reader("$s:x", s, "$dir/a.html"))

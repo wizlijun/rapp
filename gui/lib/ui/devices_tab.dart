@@ -449,6 +449,7 @@ class _DevicesTabState extends State<DevicesTab> {
                 padding: EdgeInsets.only(left: termIndent * depth, bottom: 6),
                 child: _TermRow(
                   row: r,
+                  deviceId: id,
                   by: by,
                   session: _session(id, r.id),
                   enabled: state.hubUsable && state.embeds,
@@ -701,9 +702,19 @@ class _AppRow extends StatelessWidget {
 }
 
 class _TermRow extends StatelessWidget {
-  const _TermRow(
-      {required this.row, this.by, required this.session, required this.enabled, required this.onOpen, this.onRename});
+  const _TermRow({
+    required this.row,
+    required this.deviceId,
+    this.by,
+    required this.session,
+    required this.enabled,
+    required this.onOpen,
+    this.onRename,
+  });
   final TermRow row;
+
+  /// The device it is on.
+  final String deviceId;
 
   /// Who opened it, in words; null when a person did, or it is under the one that did.
   final String? by;
@@ -749,7 +760,7 @@ class _TermRow extends StatelessWidget {
                             onCommit: onRename!,
                           ),
                   ),
-                  if (row.hostAgent) ...[const SizedBox(width: 6), const HostBadge()],
+                  if (row.hostAgent) ...[const SizedBox(width: 6), HostBadge(deviceId: deviceId)],
                 ]),
                 CardSecondLine(
                   cardLines(

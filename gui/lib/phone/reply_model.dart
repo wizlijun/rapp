@@ -210,7 +210,8 @@ const _always = 'Always allow';
 ReplyButton _button(String label, {required bool risky}) => switch (label) {
       'Reject' => const ReplyButton('拒绝', _reject, '已拒绝'),
       _always => const ReplyButton('总是允许', ['$_press$_always'], '在看范围'),
-      'Allow once' => ReplyButton('允许一次', ['$_press$label'], '已允许', primary: true, risky: risky),
+      // The key rapp sends for its own allow-once, so that the audit counts it as one (exec-permission p2 spec §5.0).
+      'Allow once' => ReplyButton('允许一次', _allowOnce, '已允许', primary: true, risky: risky),
       _ => ReplyButton(label, ['$_press$label'], '已按 $label', risky: risky),
     };
 

@@ -41,6 +41,14 @@ pub fn week_and_month(d: &str) -> Option<(u32, u32)> {
     Some((date.weekday().number_from_monday(), date.day()))
 }
 
+/// How many days the month of local day `d` has.
+pub fn month_days(d: &str) -> Option<u32> {
+    let date = NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()?;
+    let (y, m) = (date.year(), date.month());
+    let next = if m == 12 { NaiveDate::from_ymd_opt(y + 1, 1, 1)? } else { NaiveDate::from_ymd_opt(y, m + 1, 1)? };
+    u32::try_from((next - date.with_day(1)?).num_days()).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -53,6 +61,14 @@ mod tests {
         assert_eq!(parse(&json!(1796083200)), Some(1796083200));
         assert_eq!(parse(&json!(1796083200123u64)), Some(1796083200));
         assert_eq!(parse(&json!("nope")), None);
+    }
+
+    #[test]
+    fn months_have_their_days() {
+        assert_eq!(month_days("2026-12-10"), Some(31));
+        assert_eq!(month_days("2028-02-01"), Some(29));
+        assert_eq!(month_days("2026-11-30"), Some(30));
+        assert_eq!(month_days("nope"), None);
     }
 
     #[test]

@@ -37,8 +37,8 @@ mixin SystemUiScope {
   }
 }
 
-/// What the shell of a reader (built-in browser spec §6) tells: the person tapped a link to another file of the directory,
-/// tapped 「生成卡片」, or closed it. [id] is the one Dart gave the reader.
+/// What the shell of a reader (built-in browser spec §6, reader-toolbar spec §4.3) tells: the person tapped a link to another
+/// file of the directory, or the reader cannot be. [id] is the one Dart gave the reader.
 sealed class ReaderEvent {
   const ReaderEvent(this.id);
   final String id;
@@ -50,8 +50,7 @@ sealed class ReaderEvent {
     if (id is! String) return null;
     return switch (method) {
       'readerOpen' when args['rel'] is String => ReaderOpen(id, args['rel'] as String),
-      'readerAsk' => ReaderAsk(id),
-      'readerClosed' => ReaderClosed(id),
+      'readerFailed' => ReaderFailed(id),
       _ => null,
     };
   }
@@ -63,14 +62,10 @@ class ReaderOpen extends ReaderEvent {
   final String rel;
 }
 
-/// 「生成卡片」 was tapped.
-class ReaderAsk extends ReaderEvent {
-  const ReaderAsk(super.id);
-}
-
-/// The reader is gone.
-class ReaderClosed extends ReaderEvent {
-  const ReaderClosed(super.id);
+/// The reader cannot be: no web view on this device, its page ended twice, or the copy is not one. The app shows the
+/// document its own way.
+class ReaderFailed extends ReaderEvent {
+  const ReaderFailed(super.id);
 }
 
 /// The app's data folder.
@@ -116,16 +111,12 @@ abstract class MobileChannel {
   /// [note] stands above it. Returns once it is up. Not shown: PlatformException.
   Future<void> openHtml(String path, {String? note});
 
-  /// The app's reader over the whole screen (built-in browser spec §5.1), for the copy [path] from another device: [doc] is
-  /// the JSON the page shows (`rapp.show` in gui/pages/src/reader.ts). [id] names it in [readerEvents] and in what follows.
-  /// Returns once it is up. Not shown: PlatformException.
-  Future<void> openReader(String id, String path, {String? note, required String doc});
-
-  /// The card and the outline of reader [id] now, as JSON (`rapp.beside`). A reader that is gone: nothing.
+  /// The card and the outline of reader [id] now, as JSON (`rapp.beside`). A reader that is gone: nothing. The reader itself
+  /// is a platform view, `rapp/reader` (gui/lib/view/reader.dart).
   Future<void> readerBeside(String id, String state);
 
-  /// A line for the person over reader [id].
-  Future<void> readerTell(String id, String text);
+  /// Opens the panel [panel] (`outline`, `card`) of reader [id], or closes it when it is open; null closes either.
+  Future<void> readerPanel(String id, String? panel);
 
   /// What the readers' shells tell.
   Stream<ReaderEvent> get readerEvents;

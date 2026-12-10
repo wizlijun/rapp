@@ -63,9 +63,6 @@ internal sealed interface Decision {
 
     /** Another file of the directory, for the app to open: its path from there, as in a URL. */
     data class Open(val rel: String) : Decision
-
-    /** A `rapp-do:` action. */
-    data class Act(val name: String) : Decision
 }
 
 /** The reader, as Flutter puts gui/assets/pages/reader in the APK. */
@@ -93,7 +90,7 @@ internal fun decide(kind: PageKind, url: String, scheme: String?, path: String?,
             web -> if (gesture) Decision.Browser(url) else Decision.Cancel
             scheme == "file" && path == READER_DIR + "index.html" -> Decision.Allow
             scheme == "file" && gesture && path != null -> below(dir, path)?.let { Decision.Open(it) } ?: Decision.Cancel
-            scheme == "rapp-do" && gesture && url == "rapp-do:ask-card" -> Decision.Act("ask-card")
+            // rapp-do: among them: the page asks the app for nothing; the bar over it is the app's (reader-toolbar spec §4.3).
             else -> Decision.Cancel
         }
     }
@@ -132,28 +129,41 @@ internal fun jsString(s: String): String = buildString {
     append('"')
 }
 
+/** No other web view is in this app: all there is came from such pages. */
+internal fun forgetWebData() {
+    CookieManager.getInstance().removeAllCookies(null)
+    WebStorage.getInstance().deleteAllData()
+}
+
+/** No dialogs: a page could ask for ever. Microphone, camera and files it does not get either, unless this says so. */
+internal object QuietChrome : WebChromeClient() {
+    /** Taken, or it goes to the system's log, with the page's path. */
+    override fun onConsoleMessage(message: ConsoleMessage) = true
+
+    private fun answer(f: () -> Unit) = true.also { f() }
+    override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult) = answer(result::cancel)
+    override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult) = answer(result::cancel)
+    override fun onJsPrompt(view: WebView?, url: String?, message: String?, value: String?, result: JsPromptResult) =
+        answer(result::cancel)
+    override fun onJsBeforeUnload(view: WebView?, url: String?, message: String?, result: JsResult) = answer(result::confirm)
+}
+
 /**
  * The web page [file] (from [fileIn]), got from another device, over the whole window of [activity]: a Dialog, so the app does
  * not go to the background. It turns with the Activity, which handles its configuration itself (configChanges). The page is not
  * trusted: its scripts run, but it reads no file outside its own directory, leaves nothing behind, and nothing of the app is in
- * its reach (no addJavascriptInterface). [note] stands under the bar. [leave] starts another app's screen.
+ * its reach (no addJavascriptInterface). [note] stands under the bar. [leave] starts another app's screen. The reader, the
+ * other kind of page, is [ReaderPane], a view inside Flutter (reader-toolbar spec §4.3).
  */
 internal class WebPreview(
     val activity: Activity,
     private val file: File,
     private val note: String?,
     private val leave: (Intent) -> Unit,
-    private val kind: PageKind = PageKind.COPY,
-    private val doc: String? = null,
-    private val told: (String, Map<String, Any>) -> Unit = { _, _ -> },
 ) : Dialog(activity, android.R.style.Theme_DeviceDefault_NoActionBar) {
     private val dir = file.parentFile!!
     private val web = WebView(activity)
-
-    /** The reader's: the latest state of its card and outline, and whether the page has its document. */
-    private var besideState: String? = null
-    private var given = false
-    private var closed = false
+    private val kind = PageKind.COPY
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -205,51 +215,25 @@ internal class WebPreview(
     @SuppressLint("SetJavaScriptEnabled")
     @Suppress("DEPRECATION") // the two FromFileURLs: off by default, and it must stay so
     private fun load() {
-        val reader = kind == PageKind.READER
         web.settings.apply {
-            javaScriptEnabled = true // the reader's own script; a document's never gets into the page
-            domStorageEnabled = !reader
+            javaScriptEnabled = true
+            domStorageEnabled = true
             allowFileAccess = true // the page itself is one; [Client] refuses the others
             allowFileAccessFromFileURLs = false
             allowUniversalAccessFromFileURLs = false
             allowContentAccess = false
-            // The reader reads nothing from the network, whatever it says (built-in browser spec §3).
-            blockNetworkLoads = reader
-            // A page made for a wide screen is shown whole, and can be zoomed. The reader is made for this one.
+            // A page made for a wide screen is shown whole, and can be zoomed.
             useWideViewPort = true
-            loadWithOverviewMode = !reader
+            loadWithOverviewMode = true
             builtInZoomControls = true
             displayZoomControls = false
         }
         web.webViewClient = Client()
-        web.webChromeClient = Quiet
-        forget() // what a run that was killed left
-        web.loadUrl(if (reader) READER_URL else Uri.fromFile(file).toString())
+        web.webChromeClient = QuietChrome
+        forgetWebData() // what a run that was killed left
+        web.loadUrl(Uri.fromFile(file).toString())
         web.requestFocus()
     }
-
-    /** The card and the outline of the document, as JSON for rapp.beside. */
-    fun beside(state: String) {
-        besideState = state
-        if (given) run("rapp.beside(JSON.parse(" + jsString(state) + "))")
-    }
-
-    /** A line for the person, from the app. */
-    fun tell(text: String) {
-        if (given) run("rapp.tell(" + jsString(text) + ")")
-    }
-
-    /** The document goes in once the reader's script has run. */
-    private fun give() {
-        val doc = doc ?: return
-        if (kind != PageKind.READER || given) return
-        given = true
-        val base = Uri.fromFile(dir).toString().trimEnd('/') + "/"
-        run("rapp.show(JSON.parse(" + jsString(doc) + "), " + jsString(base) + ")")
-        besideState?.let { run("rapp.beside(JSON.parse(" + jsString(it) + "))") }
-    }
-
-    private fun run(script: String) = web.evaluateJavascript(script, null)
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
@@ -261,17 +245,7 @@ internal class WebPreview(
         super.onStop()
         web.clearCache(true)
         web.destroy()
-        forget()
-        if (kind == PageKind.READER && !closed) {
-            closed = true
-            told("readerClosed", emptyMap())
-        }
-    }
-
-    /** No other web view is in this app: all there is came from such pages. */
-    private fun forget() {
-        CookieManager.getInstance().removeAllCookies(null)
-        WebStorage.getInstance().deleteAllData()
+        forgetWebData()
     }
 
     private fun go(intent: Intent) {
@@ -280,19 +254,6 @@ internal class WebPreview(
         } catch (_: ActivityNotFoundException) { // the share sheet is always there
             Toast.makeText(context, "没有能打开网址的应用", Toast.LENGTH_SHORT).show()
         }
-    }
-
-    /** No dialogs: a page could ask for ever. Microphone, camera and files it does not get either, unless this says so. */
-    private object Quiet : WebChromeClient() {
-        /** Taken, or it goes to the system's log, with the page's path. */
-        override fun onConsoleMessage(message: ConsoleMessage) = true
-
-        private fun answer(f: () -> Unit) = true.also { f() }
-        override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult) = answer(result::cancel)
-        override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult) = answer(result::cancel)
-        override fun onJsPrompt(view: WebView?, url: String?, message: String?, value: String?, result: JsPromptResult) =
-            answer(result::cancel)
-        override fun onJsBeforeUnload(view: WebView?, url: String?, message: String?, result: JsResult) = answer(result::confirm)
     }
 
     private inner class Client : WebViewClient() {
@@ -307,17 +268,8 @@ internal class WebPreview(
                 is Decision.Browser -> true.also {
                     go(Intent(Intent.ACTION_VIEW, Uri.parse(d.url)).addCategory(Intent.CATEGORY_BROWSABLE))
                 }
-                is Decision.Open -> true.also { told("readerOpen", mapOf("rel" to d.rel)) }
-                is Decision.Act -> true.also { if (d.name == "ask-card") told("readerAsk", emptyMap()) }
+                is Decision.Open -> true
             }
-        }
-
-        override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-            given = false
-        }
-
-        override fun onPageFinished(view: WebView, url: String?) {
-            if (url?.startsWith(READER_URL) == true) give()
         }
 
         /**
@@ -326,11 +278,7 @@ internal class WebPreview(
          */
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val url = request.url
-            val ok = when (kind) {
-                PageKind.READER -> readerMayLoad(url.scheme, url.path, dir)
-                PageKind.COPY -> allowed(url.scheme, url.path, dir) && !(request.isForMainFrame && isWeb(url))
-            }
-            if (ok) return null
+            if (allowed(url.scheme, url.path, dir) && !(request.isForMainFrame && isWeb(url))) return null
             return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArray(0).inputStream())
         }
 

@@ -187,7 +187,7 @@ pub fn not_deleted(r: &Value) -> Vec<String> {
 pub fn restored(r: &Value) -> (String, bool) {
     let n = r["ids"].as_array().map_or(0, Vec::len);
     let (mut line, failed) = match r["error"].as_str() {
-        Some(e) => (format!("恢复到第 {} 个时停下了：{}", n + 1, plain(e)), true),
+        Some(e) => (format!("恢复到第 {} 个时停下了：{}", n + 1, crate::term::told_if_known(e).unwrap_or_else(|| plain(e))), true),
         None => (format!("已恢复 {n} 个终端"), false),
     };
     let latest: Vec<String> = r["latest"].as_array().into_iter().flatten().filter_map(Value::as_str).map(plain).collect();
@@ -421,6 +421,10 @@ mod tests {
         assert_eq!(restored(&r), ("已恢复 2 个终端\n其中 1 个接的是这个目录最近一次对话，可能不是原来那次：term:pty:b".into(), false));
         let r = json!({"error":"busy","ids":["term:pty:a"],"latest":["term:pty:a"]});
         assert_eq!(restored(&r).0, "恢复到第 2 个时停下了：busy\n其中 1 个接的是这个目录最近一次对话，可能不是原来那次：term:pty:a");
+        // rapp-term's own texts in Chinese, as for an open.
+        let off = "this account is not on the screen of that Mac, so macOS cannot ask for permission: log in to it there, then open again";
+        let (line, failed) = restored(&json!({"error": off, "ids": []}));
+        assert!(failed && line.starts_with("恢复到第 1 个时停下了：") && line.contains("登录") && !line.contains("macOS cannot"), "{line}");
     }
 
     #[test]

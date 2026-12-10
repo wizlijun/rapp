@@ -242,6 +242,13 @@ pub enum Op {
     AiUsageLink { provider: String, on: bool },
     /// Drop the device's AI usage records. A key-trusted device only.
     AiUsageClear,
+    /// The Host's profile (Host profile spec 2026-12-10 §4.7): what `rapp host profile --json` prints, with
+    /// `"avatar": {"tag","mime","data"?}` (data in base64, left out when `avatar` is the tag the asker has already).
+    /// `component_off` while the Host component is off. A key-trusted device only. An older device answers "unknown op".
+    HostProfile {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        avatar: Option<String>,
+    },
     /// What is open for the Host Agent terminal, the 4 classes there are, and the audit lines of the last 7 days
     /// (exec-permission spec §4.3, §4.9): `{"ok":true,"open":[..],"builtin":[..],"recent":[..],"why"?}`. A key-trusted
     /// device only: the lines have what was run, word for word.
@@ -253,6 +260,12 @@ pub enum Op {
         open: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
+        /// What the person is doing with an allow: see `mark`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mark: Option<String>,
+        /// The audit line (its `ts`) the mark is about.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<u64>,
     },
     SetComponent {
         id: String,
@@ -281,6 +294,14 @@ pub struct FarCaller {
     /// A terminal of the same device that is gone: the caller may take over what that one opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gone: Option<String>,
+}
+
+/// What a `set_trust` is about besides the kind.
+pub mod mark {
+    /// A person said no to a proposal.
+    pub const DECLINE: &str = "decline";
+    /// A person took back an allow.
+    pub const REGRET: &str = "regret";
 }
 
 #[cfg(test)]
@@ -468,12 +489,30 @@ mod tests {
     }
 
     #[test]
+    fn host_profile_roundtrip() {
+        assert_eq!(serde_json::to_value(Op::HostProfile { avatar: None }).unwrap(), json!({"op":"host_profile"}));
+        let op = Op::HostProfile { avatar: Some("0123456789abcdef".into()) };
+        let j = json!({"op":"host_profile","avatar":"0123456789abcdef"});
+        assert_eq!(serde_json::to_value(&op).unwrap(), j);
+        assert_eq!(serde_json::from_value::<Op>(j).unwrap(), op);
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_profile"})).unwrap(), Op::HostProfile { avatar: None });
+    }
+
+    #[test]
     fn trust_ops_have_their_json_shape() {
         assert_eq!(serde_json::to_value(Op::Trust).unwrap(), json!({"op":"trust"}));
         assert_eq!(
-            serde_json::to_value(Op::SetTrust { kind: "read-only".into(), open: true, text: None }).unwrap(),
+            serde_json::to_value(Op::SetTrust { kind: "read-only".into(), open: true, text: None, mark: None, of: None }).unwrap(),
             json!({"op":"set_trust","kind":"read-only","open":true})
         );
+    }
+
+    #[test]
+    fn set_trust_with_mark() {
+        let op = Op::SetTrust { kind: "touch".into(), open: false, text: None, mark: Some(mark::REGRET.into()), of: Some(7) };
+        let j = json!({"op":"set_trust","kind":"touch","open":false,"mark":"regret","of":7});
+        assert_eq!(serde_json::to_value(&op).unwrap(), j);
+        assert_eq!(serde_json::from_value::<Op>(j).unwrap(), op);
     }
 
     #[test]

@@ -382,6 +382,8 @@ pub struct Worker {
     sweeping: Arc<AtomicBool>,
     /// The Host Agent terminal (`MarkHost`).
     host: Host,
+    /// This device's id, as the last `rapp term` command said (`here`); none since serve started until one did.
+    here: Mutex<Option<String>>,
     /// The gates' cards and notes (exec-permission spec §4.4–§4.8).
     pub(crate) gate: Arc<gate::Gate>,
 }
@@ -474,6 +476,7 @@ impl Worker {
             restoring: Default::default(),
             sweeping: Default::default(),
             host: Default::default(),
+            here: Default::default(),
             gate: Arc::new(gate::Gate::new(opts_root)),
         };
         // Tabs whose holder ended while no worker ran.
@@ -489,6 +492,18 @@ impl Worker {
     /// Whether `s` is the Host Agent terminal.
     fn is_host(&self, s: &Status) -> bool {
         lock(&self.host).as_deref() == Some(pty_id(s).as_str())
+    }
+
+    /// Notes this device's id, from a request of this machine's own service; an empty one (a request that is no
+    /// answer) keeps what was heard.
+    fn heard_here(&self, here: &str) {
+        if here.is_empty() {
+            return;
+        }
+        let mut h = lock(&self.here);
+        if h.as_deref() != Some(here) {
+            *h = Some(here.into());
+        }
     }
 
     /// The live `run` sessions of this machine; none when the token cannot be had.
@@ -586,7 +601,7 @@ impl Worker {
                     Ok(_) => match self.reply(&term, &what, when, closed(&mut r)).await {
                         Ok(st) => {
                             if commands::answers_permission(&st, seq) {
-                                self.audit_person_answer(&st, by);
+                                self.audit_person_answer(&st, by, &keys);
                             }
                             json!({ "ok": true })
                         }
@@ -711,6 +726,7 @@ impl Worker {
                 reply(&mut w, &v).await
             }
             Req::OpenCmd { here, caller, far, name, cwd, argv, hold, no_pin } => {
+                self.heard_here(&here);
                 let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
                     Ok(_) => self.open_cmd(who, name.as_deref(), &cwd, &argv, hold, no_pin, closed(&mut r)).await,
@@ -719,6 +735,7 @@ impl Worker {
                 reply(&mut w, &v).await
             }
             Req::Say { here, caller, far, term, text } => {
+                self.heard_here(&here);
                 let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
                     Ok(_) => self.say(who, &here, &term, &text, closed(&mut r)).await,
@@ -741,6 +758,7 @@ impl Worker {
                 reply(&mut w, &v).await
             }
             Req::EndOwn { here, caller, far, term } => {
+                self.heard_here(&here);
                 let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
                     Ok(_) => self.end_own(who, &term).await,
@@ -2481,6 +2499,17 @@ mod tests {
             lock(&found).iter().map(|s| s.to_string()).collect()
         }));
         (Worker::new("t".into(), opts, tokio::sync::mpsc::unbounded_channel().0), looked)
+    }
+
+    #[tokio::test]
+    async fn an_empty_here_keeps_the_device_heard() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = worker_in(dir.path(), None);
+        w.heard_here("");
+        assert_eq!(*lock(&w.here), None);
+        w.heard_here("d1");
+        w.heard_here("");
+        assert_eq!(lock(&w.here).as_deref(), Some("d1"));
     }
 
     #[tokio::test]

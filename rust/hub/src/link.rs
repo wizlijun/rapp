@@ -18,7 +18,7 @@ use rapp_conn::dial::{RES_LIST_LINE, RES_OPEN_WAIT};
 use rapp_conn::relay::{refused_key, Found, RelayConn};
 use rapp_conn::{e2e_connect, quic_facts, read_welcome, send_hello_with, Accepted, Me, Pipe, Role};
 use rapp_net::addr::{is_private, split_host_ref};
-use rapp_net::line::{read_json, read_json_max, write_json, LineTooLong, HISTORY_LINE, MAX_LINE};
+use rapp_net::line::{read_json, read_json_max, write_json, LineTooLong, HISTORY_LINE, MAX_LINE, PROFILE_LINE};
 use rapp_net::log::Lvl;
 use rapp_net::msg::Op;
 use rapp_net::quic::{bi, connect, ALPN_PEER};
@@ -144,11 +144,13 @@ fn reply_wait(op: &Op) -> Duration {
     }
 }
 
-/// The longest reply line read for `op`: the load history and a session's list are longer than an ordinary reply.
+/// The longest reply line read for `op`: the load history, a session's list and the Host's profile with its avatar are
+/// longer than an ordinary reply.
 fn reply_limit(op: &Op) -> usize {
     match op {
         Op::WatchLoad | Op::Load { history: true, .. } => HISTORY_LINE,
         Op::ResList { .. } => RES_LIST_LINE,
+        Op::HostProfile { .. } => PROFILE_LINE,
         _ => MAX_LINE,
     }
 }
@@ -1332,7 +1334,7 @@ mod tests {
     use super::{OPEN_TERM_WAIT, REPLY_WAIT, RES_OPEN_WAIT};
     use rapp_net::msg::Op;
     use super::{link_kept, reply_limit, spares, Link};
-    use rapp_net::line::{LineTooLong, HISTORY_LINE, MAX_LINE};
+    use rapp_net::line::{LineTooLong, HISTORY_LINE, MAX_LINE, PROFILE_LINE};
 
     /// One tap on 新建 opened two windows: the hub sent `open_term` again on a new link after a slow answer.
     #[test]
@@ -1496,6 +1498,7 @@ mod tests {
         assert_eq!(reply_limit(&Op::Load { history: true, top: false }), HISTORY_LINE);
         assert_eq!(reply_limit(&Op::Load { history: false, top: false }), MAX_LINE);
         assert_eq!(reply_limit(&Op::Ping), MAX_LINE);
+        assert_eq!(reply_limit(&Op::HostProfile { avatar: None }), PROFILE_LINE);
     }
 
     #[test]

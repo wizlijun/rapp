@@ -1,5 +1,6 @@
 // The reader: Markdown or text of a copy, its outline and its card (built-in browser spec §5.1). The shell gives it everything
-// through window.rapp (show, beside, tell); the only way back is a link the person taps, which the shell judges (§4.4).
+// through window.rapp (show, beside, panel); the only way back is a link the person taps, which the shell judges (§4.4). The
+// bar over it is the app's (reader-toolbar spec §4.3): the page draws no button of its own, the app opens its panels.
 import type { Marked, Token } from 'marked'
 import { extractTocHeadings, type TocHeading } from './headings'
 import { headingName, resolveRef } from './links'
@@ -26,16 +27,26 @@ export interface Companion {
 export interface BesideState {
   card: Companion | null
   toc: Companion | null
-  /** 'can': 「生成卡片」; 'asking': the same, not to be tapped; null: none. */
-  ask: 'can' | 'asking' | null
-  /** What came of asking, in the app's words. */
-  said: string | null
 }
 
+/** The app's colours (RappTokens), which the page takes for its own. */
+export interface Theme {
+  bg: string
+  text: string
+  muted: string
+  line: string
+  raise: string
+  link: string
+  warn: string
+}
+
+export type Panel = 'outline' | 'card'
+
 export interface Reader {
-  show(doc: Doc, base: string): void
+  show(doc: Doc, base: string, theme?: Theme): void
   beside(state: BesideState): void
-  tell(text: string): void
+  /** Opens [name], or closes it when it is open; null closes either. */
+  panel(name: Panel | null): void
 }
 
 /** Drawn at once, then a batch at a time: a 1 MB document shows its head first (§10, check 10). */
@@ -45,35 +56,34 @@ const HEADINGS = 'h1, h2, h3, h4, h5, h6'
 const WIDE = 700
 const TOLD_FOR = 3000
 
-const LIGHT: NonNullable<PeleRenderOptions['appearance']> = {
-  theme: 'default',
-  themeVariables: {
-    background: '#ffffff', primaryColor: '#0b63ce', primaryTextColor: '#1f1f1f', primaryBorderColor: '#8a8a8a',
-    lineColor: '#1f1f1f', secondaryColor: '#f3f3f3', tertiaryColor: '#e6e6e6',
-  },
+/** Until the app says otherwise: the app's themes are all dark. */
+const DEFAULT_THEME: Theme = {
+  bg: '#121212', text: '#f4f4f2', muted: '#a3a3a0', line: '#3a3a3a', raise: '#1e1e1e', link: '#6fb8ff', warn: '#ff9f0a',
 }
-const DARK: NonNullable<PeleRenderOptions['appearance']> = {
-  theme: 'dark',
-  themeVariables: {
-    background: '#121212', primaryColor: '#6fb8ff', primaryTextColor: '#f4f4f2', primaryBorderColor: '#8a8a8a',
-    lineColor: '#cccccc', secondaryColor: '#2a2a2a', tertiaryColor: '#3a3a3a',
-  },
+
+/** Diagrams in the app's colours. */
+function appearance(t: Theme): NonNullable<PeleRenderOptions['appearance']> {
+  return {
+    theme: 'dark',
+    themeVariables: {
+      background: t.bg, primaryColor: t.link, primaryTextColor: t.text, primaryBorderColor: t.muted,
+      lineColor: t.text, secondaryColor: t.raise, tertiaryColor: t.line,
+    },
+  }
 }
+
+const COLOURS: (keyof Theme)[] = ['bg', 'text', 'muted', 'line', 'raise', 'link', 'warn']
 
 export function createReader(document: Document): Reader {
   const window = document.defaultView!
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}) =>
     Object.assign(document.createElement(tag), props)
 
-  const bar = el('header', { id: 'bar' })
-  const cardRow = el('div', { id: 'card-row' })
-  const outlineButton = el('button', { id: 'outline-button', type: 'button', textContent: '大纲', hidden: true })
-  bar.append(cardRow, outlineButton)
   const main = el('main', { id: 'doc' })
   const outline = el('aside', { id: 'outline', hidden: true })
   const sheet = el('div', { id: 'sheet', hidden: true })
   const toast = el('div', { id: 'toast', hidden: true, role: 'status' } as Partial<HTMLDivElement>)
-  document.body.append(bar, main, outline, sheet, toast)
+  document.body.append(main, outline, sheet, toast)
 
   const markeds = new Map<boolean, Marked>()
   const markedFor = (lines = false) => {
@@ -87,12 +97,11 @@ export function createReader(document: Document): Reader {
   let generation = 0
   let names = new Map<string, number>()
   let headings: TocHeading[] = []
-  let state: BesideState = { card: null, toc: null, ask: null, said: null }
+  let state: BesideState = { card: null, toc: null }
+  let theme = DEFAULT_THEME
   const diagrams = new Map<HTMLElement, string>()
   let drawnWidth = 0
   let toldTimer: ReturnType<typeof setTimeout> | undefined
-
-  const dark = window.matchMedia?.('(prefers-color-scheme: dark)')
 
   // ---- the document -----------------------------------------------------------------------------------------------------
 
@@ -115,7 +124,7 @@ export function createReader(document: Document): Reader {
     const source = diagrams.get(figure)!
     try {
       const width = main.clientWidth
-      figure.innerHTML = renderPeleSvg(source, { maxWidth: width > 0 ? width : undefined, appearance: dark?.matches ? DARK : LIGHT })
+      figure.innerHTML = renderPeleSvg(source, { maxWidth: width > 0 ? width : undefined, appearance: appearance(theme) })
     } catch (e) {
       const code = el('pre')
       code.append(el('code', { textContent: source }))
@@ -207,7 +216,7 @@ export function createReader(document: Document): Reader {
     setTimeout(() => {
       if (mine !== generation) return
       headings = extractTocHeadings(text)
-      drawBar()
+      if (!outline.hidden) drawOutline()
     }, 0)
   }
 
@@ -221,22 +230,6 @@ export function createReader(document: Document): Reader {
     finish(body)
     view.append(...body.childNodes)
     return view
-  }
-
-  function drawBar() {
-    cardRow.replaceChildren()
-    if (state.card) {
-      const card = state.card
-      cardRow.append(el('button', { type: 'button', textContent: '卡片', onclick: () => openSheet(companionView(card)) }))
-    } else if (state.said !== null) {
-      cardRow.append(el('span', { className: 'said', textContent: state.said }))
-    } else if (state.ask && kind === 'markdown') {
-      const ask = el('a', { className: 'button', href: 'rapp-do:ask-card', textContent: '生成卡片' })
-      if (state.ask === 'asking') ask.setAttribute('aria-disabled', 'true')
-      cardRow.append(ask)
-    }
-    outlineButton.hidden = !(state.toc || headings.length > 1)
-    if (!outline.hidden) drawOutline()
   }
 
   function drawOutline() {
@@ -268,12 +261,17 @@ export function createReader(document: Document): Reader {
     document.body.classList.remove('outline-open')
   }
 
-  outlineButton.onclick = () => {
-    if (!outline.hidden) return closeOutline()
+  function openOutline() {
     closeSheet()
     drawOutline()
     outline.hidden = false
     document.body.classList.add('outline-open')
+  }
+
+  function setTheme(t: Theme) {
+    theme = t
+    const style = document.documentElement.style
+    for (const name of COLOURS) style.setProperty(`--${name}`, t[name])
   }
 
   /** The heading the text is at, marked in the outline. */
@@ -343,7 +341,6 @@ export function createReader(document: Document): Reader {
     // Anything else is a navigation, for the shell to judge.
   })
 
-  dark?.addEventListener?.('change', redrawDiagrams)
   let resizing: ReturnType<typeof setTimeout> | undefined
   window.addEventListener('resize', () => {
     clearTimeout(resizing)
@@ -351,8 +348,9 @@ export function createReader(document: Document): Reader {
   })
 
   return {
-    show(doc, newBase) {
+    show(doc, newBase, newTheme = DEFAULT_THEME) {
       generation++
+      setTheme(newTheme)
       base = newBase
       kind = doc.kind
       names = new Map()
@@ -365,12 +363,19 @@ export function createReader(document: Document): Reader {
       document.title = doc.name
       if (doc.kind === 'text') main.innerHTML = renderText(doc.text, doc.ext.toLowerCase())
       else showMarkdown(doc.text, doc.lines === true)
-      drawBar()
     },
     beside(next) {
       state = next
-      drawBar()
+      if (!outline.hidden) drawOutline()
+      if (!sheet.hidden && state.card) openSheet(companionView(state.card))
     },
-    tell,
+    panel(name) {
+      const open = name === 'outline' ? !outline.hidden : name === 'card' ? !sheet.hidden : false
+      closeOutline()
+      closeSheet()
+      if (open || name === null) return
+      if (name === 'outline') openOutline()
+      else if (state.card) openSheet(companionView(state.card))
+    },
   }
 }

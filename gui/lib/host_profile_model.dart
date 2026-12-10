@@ -1,0 +1,262 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/widgets.dart';
+
+/// Asks device [deviceId] for its Host's profile (`host_profile`); [avatarTag] is the tag of the picture already held,
+/// whose data then does not come again. Throws with the reply's error (`component_off`, `old version`, `offline`…).
+typedef HostProfileFetch = Future<Map<String, dynamic>> Function(String deviceId, String? avatarTag);
+
+num? _num(Object? v) => v is num ? v : null;
+int? _int(Object? v) => v is num ? v.toInt() : null;
+String? _str(Object? v) => v is String ? v : null;
+
+/// The Host's last version: the [n]th, from [since], with what changed in [note].
+class HostVersion {
+  const HostVersion({required this.n, required this.since, this.note});
+  final int n;
+  final String since;
+  final String? note;
+
+  static HostVersion? fromJson(Object? v) {
+    if (v is! Map) return null;
+    final n = _int(v['n']), since = _str(v['since']);
+    if (n == null || since == null) return null;
+    return HostVersion(n: n, since: since, note: _str(v['note']));
+  }
+}
+
+/// The numbers of one tense (today, this period, all along). Null is 「—」: nothing counted; 0 is 0.
+class HostTense {
+  const HostTense({
+    this.days,
+    this.upPct,
+    this.drops,
+    this.dropsBack,
+    this.workMin,
+    this.busyMin,
+    this.sentPct,
+    this.usd,
+    this.partial = false,
+    this.feeUsd,
+    this.fill,
+    this.deviceFill,
+  });
+  final num? days, upPct, drops, dropsBack, workMin, busyMin, sentPct, usd, feeUsd, fill, deviceFill;
+
+  /// Some of [usd] was estimated.
+  final bool partial;
+
+  static HostTense? fromJson(Object? v) => v is! Map
+      ? null
+      : HostTense(
+          days: _num(v['days']),
+          upPct: _num(v['up_pct']),
+          drops: _num(v['drops']),
+          dropsBack: _num(v['drops_back']),
+          workMin: _num(v['work_min']),
+          busyMin: _num(v['busy_min']),
+          sentPct: _num(v['sent_pct']),
+          usd: _num(v['usd']),
+          partial: v['partial'] == true,
+          feeUsd: _num(v['fee_usd']),
+          fill: _num(v['fill']),
+          deviceFill: _num(v['device_fill']),
+        );
+}
+
+/// One of the last 14 days.
+class HostDay {
+  const HostDay({required this.date, this.upPct, this.workMin, this.usd});
+  final String date;
+  final num? upPct, workMin, usd;
+}
+
+/// What `rapp host profile --json` prints (spec 2026-12-10-rapp-host-profile-p1 §4.5, §4.6).
+class HostProfile {
+  const HostProfile({
+    required this.name,
+    this.named = false,
+    this.since,
+    this.day,
+    this.version,
+    this.avatarTag,
+    this.avatarProblem,
+    this.ledger = false,
+    this.at = 0,
+    this.today = const HostTense(),
+    this.period,
+    this.total,
+    this.recent = const [],
+  });
+  final String name;
+
+  /// The profile has its own name ([name] is otherwise the component's).
+  final bool named;
+
+  /// The first day (YYYY-MM-DD) and which day today is; null when not written.
+  final String? since;
+  final int? day;
+  final HostVersion? version;
+  final String? avatarTag;
+
+  /// Why the picture could not be read, in words.
+  final String? avatarProblem;
+
+  /// There are daily rows.
+  final bool ledger;
+
+  /// When the numbers were worked out, Unix seconds.
+  final int at;
+  final HostTense today;
+
+  /// From the last version on; from the first day on. Null when there is no such day.
+  final HostTense? period, total;
+
+  /// Newest first.
+  final List<HostDay> recent;
+
+  static HostProfile fromJson(Map m) => HostProfile(
+        name: _str(m['name']) ?? 'Host',
+        named: m['named'] == true,
+        since: _str(m['since']),
+        day: _int(m['day']),
+        version: HostVersion.fromJson(m['version']),
+        avatarTag: m['avatar'] is Map ? _str((m['avatar'] as Map)['tag']) : null,
+        avatarProblem: _str(m['avatar_problem']),
+        ledger: m['ledger'] == true,
+        at: _int(m['at']) ?? 0,
+        today: HostTense.fromJson(m['today']) ?? const HostTense(),
+        period: HostTense.fromJson(m['period']),
+        total: HostTense.fromJson(m['total']),
+        recent: [
+          if (m['recent'] case final List l)
+            for (final d in l)
+              if (d is Map && d['date'] is String)
+                HostDay(date: d['date'] as String, upPct: _num(d['up_pct']), workMin: _num(d['work_min']), usd: _num(d['usd'])),
+        ],
+      );
+}
+
+/// The rows of the table, in order (as `rapp host profile` prints them).
+const hostProfileRows = ['出勤', '掉线', '工时', '忙碌时长', '派出去的', '工作量', '工资', '用满率', '整台设备'];
+
+/// Under 100 dollars one decimal, from 100 whole dollars.
+String hostMoney(num x) => x >= 100 ? x.toStringAsFixed(0) : x.toStringAsFixed(1);
+
+String hostHours(num? min) => min == null ? '—' : '${(min / 60).toStringAsFixed(1)}h';
+
+String hostPct(num? p) => p == null ? '—' : '${p.round()}%';
+
+/// Work done in dollars, ≈ as it is priced by list.
+String hostUsd(num? x) => x == null ? '—' : '≈\$${hostMoney(x)}';
+
+String _times(num? x) => x == null ? '—' : '${x.toStringAsFixed(1)} 倍';
+
+/// One cell: what [row] shows for [t]; [today] is the first column.
+String hostCell(String row, HostTense t, {required bool today}) => switch (row) {
+      '出勤' when today => t.upPct == null ? '—' : '在岗 ${hostPct(t.upPct)}',
+      '出勤' => '${t.days ?? '—'} 天 ${hostPct(t.upPct)}',
+      '掉线' => switch (t.drops) {
+          null => '—',
+          0 => '0',
+          final n => '$n（自己回来 ${t.dropsBack ?? 0}）',
+        },
+      '工时' => hostHours(t.workMin),
+      '忙碌时长' => hostHours(t.busyMin),
+      '派出去的' => hostPct(t.sentPct),
+      '工作量' => hostUsd(t.usd),
+      '工资' => t.feeUsd == null ? '—' : '\$${hostMoney(t.feeUsd!)}',
+      '用满率' => _times(t.fill),
+      _ => _times(t.deviceFill),
+    };
+
+/// Why there is no profile, in words.
+String hostProfileProblem(Object e) => switch ('$e') {
+      'component_off' => '这台设备的 Host 没打开',
+      'old version' || 'unknown op' || 'unknown cmd' => '那台设备的 rApp 版本太旧，升级后才看得到档案',
+      'offline' => '那台设备不在线',
+      'no data' => 'Host 刚打开，还没有档案，过一会儿再看',
+      final s => '没取到档案：$s',
+    };
+
+/// The Hosts' profiles by device id, and their pictures by tag. A card asks at most every [every]; the profile page
+/// asks each time it opens.
+class HostProfiles extends ChangeNotifier {
+  HostProfiles(this._fetch, {DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
+
+  static const every = Duration(minutes: 10);
+
+  final HostProfileFetch _fetch;
+  final DateTime Function() _clock;
+  final _profiles = <String, HostProfile>{};
+  final _avatars = <String, ({String tag, Uint8List bytes})>{};
+  final _problems = <String, String>{};
+  final _asked = <String, DateTime>{};
+  final _loading = <String, Future<void>>{};
+  bool _disposed = false;
+
+  HostProfile? profileOf(String id) => _profiles[id];
+
+  /// The picture of the profile as it is now; null when it has none.
+  Uint8List? avatarOf(String id) {
+    final a = _avatars[id];
+    return a != null && a.tag == _profiles[id]?.avatarTag ? a.bytes : null;
+  }
+
+  /// Why the last ask failed, in words; null when it did not.
+  String? problemOf(String id) => _problems[id];
+
+  /// A card showed: asks unless it asked within [every]. Never notifies before it is answered, so a build may call it.
+  void touch(String id) {
+    final at = _asked[id];
+    if (at != null && _clock().difference(at) < every) return;
+    unawaited(load(id));
+  }
+
+  /// Asks now (one ask at a time per device).
+  Future<void> load(String id) => _loading[id] ??= _load(id).whenComplete(() {
+        _loading.remove(id);
+      });
+
+  Future<void> _load(String id) async {
+    _asked[id] = _clock();
+    // A fetcher may fail before it returns a future: the notify below must still come after the caller's build.
+    await Future<void>.value();
+    try {
+      final m = await _fetch(id, _avatars[id]?.tag);
+      final p = HostProfile.fromJson(m);
+      _profiles[id] = p;
+      _problems.remove(id);
+      final tag = p.avatarTag;
+      final data = m['avatar'] is Map ? (m['avatar'] as Map)['data'] : null;
+      if (tag == null) {
+        _avatars.remove(id);
+      } else if (data is String) {
+        try {
+          _avatars[id] = (tag: tag, bytes: base64Decode(data));
+        } on FormatException {
+          _avatars.remove(id);
+        }
+      }
+    } catch (e) {
+      _problems[id] = hostProfileProblem(e);
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
+
+/// Hands [HostProfiles] down to the badges and the profile page; they rebuild when it changes.
+class HostProfilesScope extends InheritedNotifier<HostProfiles> {
+  const HostProfilesScope({super.key, required HostProfiles profiles, required super.child}) : super(notifier: profiles);
+
+  static HostProfiles? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<HostProfilesScope>()?.notifier;
+}

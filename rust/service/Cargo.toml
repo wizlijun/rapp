@@ -24,10 +24,12 @@ rapp-conn.workspace = true
 rapp-ports.workspace = true
 rapp-update.workspace = true
 rapp-term.workspace = true
+rapp-patrol.workspace = true
 rapp-client-core = { path = "../client-core" }
 rustls.workspace = true
 libc = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+data-encoding.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rapp-svc-macos = { workspace = true }

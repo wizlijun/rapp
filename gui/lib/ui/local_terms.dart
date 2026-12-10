@@ -174,7 +174,7 @@ class LocalTerms extends StatelessWidget {
       second: CardSecondLine(lines, style: muted),
       by: by,
       spoken: r.hostAgent ? 'Host，${lines.spoken}' : lines.spoken,
-      trailing: r.hostAgent ? const Padding(padding: EdgeInsets.only(right: 8), child: HostBadge()) : null,
+      trailing: r.hostAgent ? Padding(padding: const EdgeInsets.only(right: 8), child: HostBadge(deviceId: device)) : null,
       onTap: front == null ? null : () => front(r.id),
       working: workingLineFor(ps, up: !r.dead, strain: strain, now: now ?? DateTime.now()),
       detail: CardDetail(lines: lines, facts: [if (by != null) CardFact(null, by)]),

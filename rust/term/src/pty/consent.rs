@@ -146,6 +146,29 @@ pub fn to_ask(determine: &mut dyn FnMut(&str) -> i32, start_events: &mut dyn FnM
     v
 }
 
+/// Whether this account is the one on the screen, from the owner of `/dev/console` (`console_uid`) and this process's
+/// user `me`. Unknown counts as on the screen, as it did before this was asked.
+pub fn on_screen_from(console_uid: Option<u32>, me: u32) -> bool {
+    console_uid.is_none_or(|u| u == me)
+}
+
+/// Whether this account is on the screen now, so that a prompt macOS puts up for it can be seen: not when the screen is
+/// at the login window or another account's (2026-12-09: the restore said macOS was asking, and nothing was there).
+/// Off macOS always.
+pub fn on_screen() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: getuid has no preconditions and cannot fail.
+        let me = unsafe { libc::getuid() };
+        on_screen_from(std::fs::metadata("/dev/console").ok().map(|m| m.uid()), me)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
 /// True when macOS would ask before the tab script can run: the prompts are then up (or still up from an earlier
 /// call), and the caller does not run the script. Off macOS never.
 pub fn asking() -> bool {
@@ -322,6 +345,16 @@ mod tests {
     use super::*;
 
     use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn the_screen_is_this_accounts_when_it_owns_the_console() {
+        assert!(on_screen_from(Some(501), 501));
+        // The login window (root) or another account.
+        assert!(!on_screen_from(Some(0), 501));
+        assert!(!on_screen_from(Some(502), 501));
+        // Unknown: as before.
+        assert!(on_screen_from(None, 501));
+    }
 
     #[test]
     fn a_prompt_answered_at_once_was_never_up() {

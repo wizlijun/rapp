@@ -7,7 +7,7 @@ import '../files/from_list.dart' show FromSizeRow;
 import '../pages/android_update_section.dart';
 import '../pages/ios_local_section.dart';
 import '../pages/licenses_page.dart' show openLicensesPage;
-import '../pages/trust_page.dart' show openTrustDevicesPage;
+import '../pages/trust_page.dart' show TrustSettingsRow, openTrustDevicesPage, trustSources;
 import '../pages/state_section.dart';
 import '../pages/sync_section.dart';
 import '../ui/ask_over_row.dart';
@@ -84,18 +84,10 @@ class SettingsPage extends StatelessWidget {
                 ),
               ),
               // What each device's Host may do without asking (exec-permission spec §4.3).
-              if (hub != null)
-                InkWell(
-                  key: const Key('trust-settings'),
+              if (hub != null) TrustSettingsRow(
+                  sources: [for (final (_, s) in trustSources(state)) s],
                   onTap: () => openTrustDevicesPage(context, state),
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: phoneTap),
-                    alignment: Alignment.centerLeft,
-                    child: Row(children: [
-                      Expanded(child: Text('放行', style: style?.copyWith(color: t.text))),
-                      Icon(Icons.chevron_right, size: 18, color: t.muted),
-                    ]),
-                  ),
+                  style: style,
                 ),
               // Every device's components (components spec §8.3): the same pages, full screen.
               if (hub != null)

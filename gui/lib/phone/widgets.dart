@@ -238,7 +238,7 @@ class PhoneRow extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Row(children: [
-                        if (item.hostAgent) ...[const HostBadge(), const SizedBox(width: 6)],
+                        if (item.hostAgent) ...[HostBadge(deviceId: item.termAt?.device), const SizedBox(width: 6)],
                         Flexible(child: Text(_source(item), style: style?.copyWith(color: t.text))),
                       ]),
                       if (item.line.isNotEmpty) Text(item.line, style: style?.copyWith(color: t.muted)),
@@ -304,7 +304,7 @@ class PhoneCard extends StatelessWidget {
                           children: [
                             StatusLamp(item.lamp),
                             const SizedBox(width: 12),
-                            if (item.hostAgent) ...[const HostBadge(), const SizedBox(width: 6)],
+                            if (item.hostAgent) ...[HostBadge(deviceId: item.termAt?.device), const SizedBox(width: 6)],
                             Expanded(
                               child: Text(
                                 _source(item),

@@ -135,7 +135,7 @@ impl Taker for To<'_> {
 
 /// The device's refusal, or why it could not be asked (`unasked`). To a host forced onto the relay, the relay's answer
 /// comes behind `relay unreachable: `.
-fn why(e: &anyhow::Error) -> String {
+pub(crate) fn why(e: &anyhow::Error) -> String {
     if let Some(r) = e.downcast_ref::<Refused>() {
         return r.error.clone();
     }

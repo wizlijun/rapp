@@ -466,7 +466,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// [by]: who opened the terminal, in words; [depth]: how many levels in it is, under the one that did.
   Widget _small(String program, String term, String device, String? key, TextStyle style, RappTokens t,
-      {String? line, String? by, int depth = 0, Widget? tail, bool hostAgent = false}) {
+      {String? line, String? by, int depth = 0, Widget? tail, bool hostAgent = false, String? deviceId}) {
     return InkWell(
       onTap: key == null ? null : () => _nav.enter(key),
       child: Container(
@@ -476,7 +476,7 @@ class _HomeScreenState extends State<HomeScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(children: [
-              if (hostAgent) ...[const HostBadge(), const SizedBox(width: 6)],
+              if (hostAgent) ...[HostBadge(deviceId: deviceId), const SizedBox(width: 6)],
               Flexible(
                 child: Text([program, term, device].where((x) => x.isNotEmpty).join(' · '), style: style.copyWith(color: t.text)),
               ),
@@ -510,6 +510,7 @@ class _HomeScreenState extends State<HomeScreen> {
             by: w.by,
             depth: w.depth,
             hostAgent: w.hostAgent,
+            deviceId: termAtOf(w.id)?.device,
             tail: w.progress == null
                 ? null
                 : Padding(
@@ -540,7 +541,8 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           _heading('做完没看的', style, t),
           for (final d in done)
-            _small(d.program, d.term, d.device, d.sessionKey, style, t, line: d.line, by: d.by, hostAgent: d.hostAgent),
+            _small(d.program, d.term, d.device, d.sessionKey, style, t,
+                line: d.line, by: d.by, hostAgent: d.hostAgent, deviceId: termAtOf(d.id)?.device),
         ],
       );
 }

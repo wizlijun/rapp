@@ -7,7 +7,7 @@
 //! that ever reaches the terminal.
 
 use crate::by::Caller;
-use crate::gate::{self as rules, Decision, Verdict, Where};
+use crate::gate::{self as rules, Verdict, Where};
 use crate::list::TermRow;
 use crate::pty::ask::Ask;
 use crate::pty::local::Status;
@@ -198,6 +198,7 @@ impl Card {
                 Outcome::Denied(s) => s.clone(),
                 _ => None,
             },
+            ..Default::default()
         }
     }
 }
@@ -242,10 +243,6 @@ impl Gate {
     pub fn verdict_prompt(&self, ps: &Ps, cwd: &Path) -> Verdict {
         let data_root = self.root.clone().unwrap_or_else(|| self.home.join("rapp"));
         rules::classify_prompt(ps.msg.as_deref(), ps.ask.as_ref(), &Where { cwd, home: &self.home, data_root: &data_root }, &rules::Disk)
-    }
-
-    pub fn decide(&self, v: &Verdict, host: bool) -> Decision {
-        rules::decide(v, &self.trust(), host)
     }
 
     /// Adds `line` to the audit record; one that cannot be written is only a warning on stderr (serve's log).

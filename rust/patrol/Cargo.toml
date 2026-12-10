@@ -1,0 +1,16 @@
+[package]
+name = "rapp-patrol"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The Host's patrol (spec 2026-12-10-rapp-host-cli-design): one round's logic and files, for `rapp host` and the Host
+# component alike. It never reaches the terminals or the center service itself: the caller does.
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[dev-dependencies]
+tempfile.workspace = true

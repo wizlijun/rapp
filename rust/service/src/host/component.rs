@@ -2,12 +2,16 @@
 //! terminal, the start command and the directory never go to the log; of each action only how it ended does.
 
 use super::check::{self, Check};
+use super::ledger::Books;
 use super::plan::{self, Action, HostCfg, Mem, TermRow, Waits};
 use super::upgrade;
 use crate::components::{Component, Ctx, Run, RunAs, Spec, Upgrade};
 use crate::state::State;
 use crate::term;
 use rapp_net::log::Lvl;
+use rapp_patrol::config::{Config, NO_CONFIG};
+use rapp_patrol::round::{self, Emit, Patrol};
+use rapp_patrol::{store, terms as patrol_terms, wake_line, Now};
 use rapp_term::pty::{launch, sysdialog};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -36,6 +40,16 @@ const ALLOW_ALL_KEY: &str = "host-allow-all";
 /// The looks after a terminal was opened, beside those at every tick: its shell is soon ready for the start command.
 const AFTER_OPEN: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10)];
 
+/// How long the patrol's work on the Host's files may take: a disk that hangs keeps no look waiting longer.
+const FILES_WAIT: Duration = Duration::from_secs(10);
+/// Shown while the patrol is on and the Host's directory has no rules.
+pub const NO_RULES: &str = "Host 目录里没有 rapp-host.json，先运行 rapp host init";
+/// Shown while the patrol fails; why went to the Host.
+const PATROL_FAILED: &str = "巡检出错了，原因已排进送给 Host 的“巡检：”";
+const PATROL_SLOW: &str = "巡检读写 Host 目录太慢，这一轮没跑完";
+
+/// How long switching the component off waits for the heartbeat to say so.
+const OFF_WAIT: Duration = Duration::from_secs(1);
 /// How long the system has to say whether there is a desktop.
 const DESKTOP_WAIT: Duration = Duration::from_secs(5);
 /// How long a reply under way has to end once the component is to stop: less than the registry's grace (3 s), more
@@ -85,6 +99,8 @@ pub struct HostComponent {
     old_key: Arc<AtomicBool>,
     /// What the user was told of a harness set to ask for nothing (`Host::allow_all`).
     allow_all: Arc<std::sync::Mutex<Option<String>>>,
+    /// The Host's directory of the last run that had one: where `off` marks the switch.
+    last_dir: Arc<std::sync::Mutex<Option<PathBuf>>>,
 }
 
 impl HostComponent {
@@ -92,7 +108,7 @@ impl HostComponent {
     pub fn new(opts: HostOpts, data_root: &Path, id: Option<&str>) -> HostComponent {
         let id = id.filter(|id| !id.is_empty());
         let dir = id.map(|id| data_root.join("agent").join(id)).unwrap_or_default();
-        HostComponent { opts, dir, old_key: Arc::default(), allow_all: Arc::default() }
+        HostComponent { opts, dir, old_key: Arc::default(), allow_all: Arc::default(), last_dir: Arc::default() }
     }
 }
 
@@ -131,14 +147,35 @@ impl Component<State> for HostComponent {
         let cfg = HostCfg::parse(&ctx.config, &self.dir, opts.minute).ok().filter(|_| !ctx.bad_config());
         let old_key = self.old_key.clone();
         let allow_all = self.allow_all.clone();
+        let last_dir = self.last_dir.clone();
         Box::pin(async move {
             let Some(cfg) = cfg else {
                 ctx.degraded(BAD_CONFIG);
                 ctx.stopped().await;
                 return Ok(());
             };
+            *last_dir.lock().unwrap_or_else(|e| e.into_inner()) = Some(cfg.dir.clone());
             let mem = Mem::new(opts.waits.clone(), now());
-            let mut host = Host { state, opts, cfg, mem, soon: VecDeque::new(), failed: None, old_key, marked: None, allow_all };
+            *state.host_now.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(super::HostNow { dir: cfg.dir.clone(), name: cfg.name.clone(), term: None });
+            let books = Arc::new(std::sync::Mutex::new(Books::new(opts.minute)));
+            let mut host = Host {
+                state,
+                opts,
+                cfg,
+                mem,
+                soon: VecDeque::new(),
+                failed: None,
+                old_key,
+                marked: None,
+                allow_all,
+                next_round: None,
+                wake_n: 0,
+                patrol_why: None,
+                books,
+                round_done: false,
+                books_ok: true,
+            };
             host.watch(&ctx).await;
             if host.mem.reminder_stands() {
                 host.clear();
@@ -146,8 +183,21 @@ impl Component<State> for HostComponent {
             // Off, or other settings: the next run marks it again.
             let unmark = host.ask(json!({"op": "mark_host", "term": null}), LAST_REPLY);
             let _ = tokio::time::timeout(LAST_REPLY, unmark).await;
+            *host.state.host_now.lock().unwrap_or_else(|e| e.into_inner()) = None;
             Ok(())
         })
+    }
+
+    /// Switched off (not stopped with the service, nor started again with new settings): the heartbeat says so, so the
+    /// stretch until it is on again is `off` even across a service restart. On a thread of its own, waited for a
+    /// moment only: the disk may hang.
+    fn off(&self, _state: &State) {
+        let Some(dir) = self.last_dir.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new().name("host-off".into()).spawn(move || {
+            let _ = tx.send(rapp_patrol::attend::mark_off(&dir));
+        });
+        let _ = rx.recv_timeout(OFF_WAIT);
     }
 }
 
@@ -168,6 +218,65 @@ struct Host {
     /// Why it is not started, as the user was told it; none while it may be. Kept by the component across its runs: new
     /// settings start a new run, and that one takes the notice back.
     allow_all: Arc<std::sync::Mutex<Option<String>>>,
+    /// When the next patrol is due (Unix seconds); none: look at `round.json` first.
+    next_round: Option<u64>,
+    /// How many of the queued reasons `Mem::wake` carries.
+    wake_n: usize,
+    /// Why the patrol is not doing its work, while it is not.
+    patrol_why: Option<String>,
+    /// Attendance and the ledger, worked on off this thread.
+    books: Arc<std::sync::Mutex<Books>>,
+    /// A round of the patrol ended since the last look at the books.
+    round_done: bool,
+    /// Whether the last look at the books went well: a failure is logged once.
+    books_ok: bool,
+}
+
+/// What a patrol that is due finds before it starts.
+enum Begun {
+    /// Not due yet: somebody ran one; the next is due then.
+    Later(u64),
+    /// Its round, and how many seconds there are between two.
+    Run(Box<Patrol>, u64),
+    NoConfig,
+    /// One runs already (`rapp host patrol`).
+    Busy,
+    Failed(String),
+}
+
+/// Whether a patrol is due in `dir` at `now`, and if it is, the round, its lock taken. `minute`: seconds in one.
+fn begin(dir: &Path, now: Now, minute: u64) -> Begun {
+    let cfg = match Config::load(dir) {
+        Ok(c) => c,
+        Err(e) if e == NO_CONFIG => return Begun::NoConfig,
+        Err(e) => return Begun::Failed(e),
+    };
+    let every = cfg.every_minutes.saturating_mul(minute);
+    if let Some(last) = round::last_round(dir).filter(|l| l.epoch > 0) {
+        if last.epoch.saturating_add(every) > now.epoch && last.epoch <= now.epoch {
+            return Begun::Later(last.epoch + every);
+        }
+    }
+    match Patrol::begin(dir, now, "component") {
+        Ok(p) => Begun::Run(Box::new(p), every),
+        Err(e) if e == store::BUSY => Begun::Busy,
+        Err(e) => Begun::Failed(e),
+    }
+}
+
+/// `f` on a thread of its own, given up after `FILES_WAIT`: not `spawn_blocking`, one that hangs would keep the service
+/// from ending.
+async fn off_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    off_thread_for(FILES_WAIT, f).await
+}
+
+/// `off_thread`, given up after `wait`.
+pub(super) async fn off_thread_for<T: Send + 'static>(wait: Duration, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let _ = std::thread::Builder::new().name("host-patrol".into()).spawn(move || {
+        let _ = tx.send(f());
+    });
+    tokio::time::timeout(wait, rx).await.ok()?.ok()
 }
 
 impl Host {
@@ -195,14 +304,26 @@ impl Host {
         // Asked here first: `term::local` logs a `term.json` it cannot read each time.
         if !term::usable(&self.state) {
             ctx.degraded(plan::TERM_OFF);
+            // The service and the component are up: the Host is off its terminal (`term`), from this look on.
+            if unless_stopped(ctx, tokio::fs::metadata(&self.cfg.dir)).await?.is_ok_and(|m| m.is_dir()) {
+                unless_stopped(ctx, self.keep_books(now(), Some(false), false)).await?;
+            }
             return Some(());
         }
         let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
         let dir_ok = unless_stopped(ctx, tokio::fs::metadata(&self.cfg.dir)).await?.is_ok_and(|m| m.is_dir());
         if let Some(want) = plan::mark(&self.cfg, &terms, busy, self.marked.as_ref()) {
             let r = unless_stopped(ctx, self.ask(json!({"op": "mark_host", "term": want}), term::ASK_WAIT)).await?;
+            if r.is_ok() {
+                if let Some(h) = self.state.host_now.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    h.term = want.clone();
+                }
+            }
             self.marked = r.is_ok().then_some(want);
             self.ended("host_mark", &r.map(drop));
+        }
+        if self.cfg.patrol && dir_ok {
+            unless_stopped(ctx, self.patrol()).await?;
         }
         let at = now();
         self.mem.see(&self.cfg, &terms, busy, dir_ok, at);
@@ -211,6 +332,10 @@ impl Host {
         let checked = if self.opts.checks { check::check(&self.cfg.start, &self.cfg.dir, &home) } else { Check::Fine };
         self.told_allow_all(&checked);
         let blocked = matches!(checked, Check::AllowAll(_));
+        // Not while its directory is not there: its disk may not be mounted.
+        if dir_ok {
+            unless_stopped(ctx, self.keep_books(at, self.mem.present(), blocked)).await?;
+        }
         for action in plan::next(&self.cfg, &terms, &self.mem, at) {
             if blocked && matches!(action, Action::Open | Action::Type { .. }) {
                 continue;
@@ -222,6 +347,7 @@ impl Host {
             Action::Degraded(why) => Some(why),
             _ => None,
         });
+        let why = why.or_else(|| self.patrol_why.clone().filter(|_| self.cfg.patrol));
         let why = match checked {
             Check::AllowAll(w) => Some(w),
             Check::Unknown(p) => why.or(Some(format!("不认识 {p} 的权限配置，没有检查"))),
@@ -232,6 +358,29 @@ impl Host {
             None => ctx.running(),
         }
         Some(())
+    }
+
+    /// Attendance at this look, and the ledger when it is due (`Books::look`). `held_off`: the start check did not pass.
+    async fn keep_books(&mut self, now: u64, present: Option<bool>, held_off: bool) {
+        let (state, dir, books) = (self.state.clone(), self.cfg.dir.clone(), self.books.clone());
+        let round = std::mem::take(&mut self.round_done);
+        let r = off_thread(move || {
+            // One still at it, on a disk that hangs: this look is left out.
+            let mut b = match books.try_lock() {
+                Ok(b) => b,
+                Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => return Err(String::new()),
+            };
+            let ai_on = state.components.is_on(crate::ai_usage::ID);
+            b.look(state.ai_usage.as_deref(), ai_on, state.started_at, &dir, now, present, held_off, round)
+        })
+        .await;
+        // What failed names the Host's directory: only that it did goes to the log.
+        let ok = matches!(r, Some(Ok(())));
+        if ok != self.books_ok {
+            self.books_ok = ok;
+            self.state.log.event(if ok { Lvl::Info } else { Lvl::Warn }, "host_books", json!({"ok": ok}));
+        }
     }
 
     /// The terminals with the Host's name, and whether there may be one more.
@@ -267,6 +416,23 @@ impl Host {
                     r = self.push_to_empty_box(ctx, &term, &text).await?;
                 }
                 self.ended("host_push", &r);
+                self.mem.pushed(r, asked, now());
+            }
+            Action::Wake { term, seq } => {
+                let asked = now();
+                let Some(text) = self.mem.wake.clone() else { return Some(()) };
+                let mut r = self.reply(ctx, json!({"term": term, "text": text, "seq": seq})).await?;
+                if r.as_ref().is_err_and(|e| e == plan::TYPED) {
+                    r = self.push_to_empty_box(ctx, &term, &text).await?;
+                }
+                self.ended("host_wake", &r);
+                if plan::maybe_sent(&r) {
+                    let (dir, n) = (self.cfg.dir.clone(), self.wake_n);
+                    if !matches!(off_thread(move || round::take_wakes(&dir, n)).await, Some(Ok(()))) {
+                        self.state.log.event(Lvl::Warn, "host_wake_kept", json!({}));
+                    }
+                    (self.mem.wake, self.wake_n) = (None, 0);
+                }
                 self.mem.pushed(r, asked, now());
             }
             Action::Remind { term } => {
@@ -366,6 +532,121 @@ impl Host {
         }
     }
 
+    /// A round of the patrol, when one is due (host-cli spec §8.2); then what is queued to wake the Host.
+    async fn patrol(&mut self) {
+        let now = Now::local();
+        if self.next_round.is_some_and(|t| now.epoch < t) {
+            return;
+        }
+        let (dir, minute) = (self.cfg.dir.clone(), self.opts.minute);
+        let at = now.clone();
+        let begun = off_thread(move || {
+            let b = begin(&dir, at, minute);
+            (b, round::wakes(&dir))
+        })
+        .await;
+        let Some((begun, queued)) = begun else {
+            self.patrol_why = Some(PATROL_SLOW.into());
+            self.next_round = Some(now.epoch + 15 * minute);
+            return;
+        };
+        self.set_wake(queued);
+        let (p, every) = match begun {
+            Begun::Later(t) => {
+                (self.next_round, self.patrol_why) = (Some(t), None);
+                return;
+            }
+            Begun::NoConfig => {
+                (self.next_round, self.patrol_why) = (Some(now.epoch + minute), Some(NO_RULES.into()));
+                return;
+            }
+            Begun::Busy => {
+                self.next_round = Some(now.epoch + minute);
+                return;
+            }
+            Begun::Failed(e) => return self.patrol_failed(now, e, 15 * minute).await,
+            Begun::Run(p, every) => (p, every),
+        };
+        self.next_round = Some(now.epoch + every);
+        let told = self.ask(json!({"op": "told"}), term::ASK_WAIT).await.and_then(|v| {
+            if v["busy"] == true && v["terms"].as_array().is_none_or(Vec::is_empty) {
+                return Err("有终端没有回应，看不清有哪些终端".into());
+            }
+            Ok((patrol_terms::rows_from_ls(&v), v["busy"] == true))
+        });
+        let Some((p, mut r)) = off_thread(move || {
+            // Those that did not answer are as they were: not gone.
+            let told = told.map(|(mut rows, busy)| {
+                if busy {
+                    p.fill_missing(&mut rows);
+                }
+                rows
+            });
+            let r = p.round(told);
+            (p, r)
+        })
+        .await
+        else {
+            self.patrol_why = Some(PATROL_SLOW.into());
+            return;
+        };
+        // As the Host's own `rapp emit` did: the reports are of its terminal.
+        let session = self.marked.clone().flatten();
+        for e in &mut r.emits {
+            let mut sink = false;
+            let mut body = json!({"level": e.level, "text": e.text});
+            if let Some(s) = &session {
+                body["session"] = json!(s);
+            }
+            for _ in 0..Emit::TRIES {
+                sink = emit(&self.state, "host_report", &e.key, body.clone());
+                if sink {
+                    break;
+                }
+            }
+            e.sent(sink, json!({"sink": sink}).to_string());
+        }
+        let sent = r.emits.len();
+        let dir = self.cfg.dir.clone();
+        let done = off_thread(move || {
+            let o = p.finish(r, false, true);
+            (o, round::wakes(&dir))
+        })
+        .await;
+        match done {
+            Some((Ok(o), queued)) => {
+                self.state.log.event(Lvl::Info, "host_patrol", json!({"reports": sent, "wakes": o.wakes.len()}));
+                self.set_wake(queued);
+                self.patrol_why = None;
+                self.round_done = true;
+            }
+            Some((Err(e), _)) => self.patrol_failed(now, e, every).await,
+            None => self.patrol_why = Some(PATROL_SLOW.into()),
+        }
+    }
+
+    /// A round that could not run or end: why is queued for the Host, once.
+    async fn patrol_failed(&mut self, now: Now, e: String, wait: u64) {
+        self.state.log.event(Lvl::Warn, "host_patrol", json!({"ok": false}));
+        let (dir, at) = (self.cfg.dir.clone(), now.clone());
+        if let Some(queued) = off_thread(move || {
+            round::note_error(&dir, &at, "component", &e);
+            round::wakes(&dir)
+        })
+        .await
+        {
+            self.set_wake(queued);
+        }
+        (self.next_round, self.patrol_why) = (Some(now.epoch + wait), Some(PATROL_FAILED.into()));
+    }
+
+    /// What is queued to wake the Host.
+    fn set_wake(&mut self, queued: Vec<String>) {
+        let (line, n) = wake_line(&queued);
+        self.wake_n = n;
+        self.mem.wake = (n > 0).then_some(line);
+    }
+
     /// The answer of this machine's own rapp-term; the error is its text.
     async fn ask(&self, req: Value, wait: Duration) -> Result<Value, String> {
         let v = term::local(&self.state, &req, wait).await;
@@ -431,7 +712,7 @@ mod tests {
     use serde_json::json;
 
     fn host(dir: &str) -> HostComponent {
-        HostComponent { opts: HostOpts::system(), dir: dir.into(), old_key: Arc::default(), allow_all: Arc::default() }
+        HostComponent { opts: HostOpts::system(), dir: dir.into(), old_key: Arc::default(), allow_all: Arc::default(), last_dir: Arc::default() }
     }
 
     #[test]

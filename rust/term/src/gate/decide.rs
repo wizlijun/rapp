@@ -28,6 +28,31 @@ pub fn decide(v: &Verdict, trust: &Trust, host: bool) -> Decision {
     }
 }
 
+/// The items of `trust` that let `v` through, each once, in order: a kind open itself, else its group (`read-only`); a
+/// literal open, its key. None for what is not open, and for what is always asked.
+pub fn opened_by(v: &Verdict, trust: &Trust) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    match v {
+        Verdict::Kinds(ks) => {
+            for k in ks {
+                let item = if trust.has(k) {
+                    k.as_str()
+                } else if in_read_only(k) && trust.has(READ_ONLY) {
+                    READ_ONLY
+                } else {
+                    continue;
+                };
+                if !out.iter().any(|o| o == item) {
+                    out.push(item.into());
+                }
+            }
+        }
+        Verdict::Literal { key, .. } if trust.has(key) => out.push(key.clone()),
+        _ => {}
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::kind::{classify_line, literal};
@@ -41,6 +66,19 @@ mod tests {
 
     fn d(line: &str, t: &Trust, host: bool) -> Decision {
         decide(&classify_line(line, &at(), &none()), t, host)
+    }
+
+    #[test]
+    fn what_is_open_by_default_starts_a_task_without_asking() {
+        let t = trust(&rapp_net::trust::DEFAULTS);
+        assert_eq!(d("cd /tmp/x && claude", &t, true), Decision::Open);
+        assert_eq!(d("codex", &t, true), Decision::Open);
+        assert_eq!(d("echo hi; sleep 1", &t, true), Decision::Open);
+        assert_eq!(d("git status | head", &t, true), Decision::Open, "read-only");
+        assert!(matches!(d("claude --dangerously-skip-permissions", &t, true), Decision::Never(_)));
+        assert_eq!(d("echo hi > ~/.zshrc", &t, true), Decision::Ask, "a write through a redirection is not seen through");
+        assert_eq!(d("cargo test", &t, true), Decision::Ask);
+        assert_eq!(d("claude", &t, false), Decision::Ask, "only the Host");
     }
 
     #[test]
@@ -72,6 +110,21 @@ mod tests {
         for line in ["ls", "cargo test", "echo $(date)", ""] {
             assert_eq!(d(line, &Trust::default(), true), Decision::Ask, "{line}");
         }
+    }
+
+    #[test]
+    fn opened_by_lists_each_item() {
+        let at = at();
+        let v = |line: &str| classify_line(line, &at, &none());
+        assert_eq!(opened_by(&v("ls; touch y"), &trust(&["read-only", "touch"])), ["read-only", "touch"]);
+        assert_eq!(opened_by(&v("ls && cat x"), &trust(&["read-only"])), ["read-only"], "one item, once");
+        assert_eq!(opened_by(&v("ls"), &trust(&["ls", "read-only"])), ["ls"], "the kind itself before its group");
+        let lit = literal("echo $(date)");
+        let Verdict::Literal { key, .. } = &lit else { panic!() };
+        assert_eq!(opened_by(&lit, &trust(&[key])), vec![key.to_string()]);
+        assert!(opened_by(&lit, &trust(&["read-only"])).is_empty());
+        assert!(opened_by(&v("touch y"), &trust(&["read-only"])).is_empty());
+        assert!(opened_by(&v("rm -rf /"), &trust(&["delete"])).is_empty(), "never: nothing");
     }
 
     #[test]

@@ -13,6 +13,7 @@ import '../layout/peek_menu.dart';
 import '../term/end_term_dialog.dart';
 import '../pages/app_profile_page.dart';
 import '../phone/form.dart' show FormChoice;
+import 'bar_icon.dart';
 import 'lamp.dart';
 import 'lifecycle.dart';
 import 'main_state.dart';
@@ -404,15 +405,8 @@ class TopBar extends StatelessWidget {
   }
 
   /// Every icon in the bar is drawn at this size (the network and traffic marks match its ink).
-  static const iconSize = 20.0;
+  static const iconSize = barIconSize;
 
-  Widget _icon(String key, IconData icon, String tip, VoidCallback? onTap) {
-    return IconButton(
-      key: Key(key),
-      icon: Icon(icon, size: iconSize),
-      tooltip: tip,
-      onPressed: onTap,
-      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-    );
-  }
+  Widget _icon(String key, IconData icon, String tip, VoidCallback? onTap) =>
+      barIcon(key: Key(key), icon: icon, tip: tip, onTap: onTap);
 }

@@ -796,9 +796,11 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// The 「放行」 page of device [id] (exec-permission spec §4.3): what is open, and its recent audit lines.
   Future<TrustView> trust(String id) async => _trustOf(await _request({'cmd': 'trust', 'id': id}, 'trust'));
 
-  /// Opens or closes [kind] on device [id]; the page as it is then.
-  Future<TrustView> setTrust(String id, String kind, {required bool open, String? text}) async => _trustOf(
-      await _request({'cmd': 'set_trust', 'id': id, 'kind': kind, 'open': open, 'text': ?text}, 'trust'));
+  /// Opens or closes [kind] on device [id], or marks it ([mark] `decline` or `regret`, then [open] is ignored; [of]:
+  /// the regretted line's ts); the page as it is then.
+  Future<TrustView> setTrust(String id, String kind, {required bool open, String? text, String? mark, int? of}) async =>
+      _trustOf(await _request(
+          {'cmd': 'set_trust', 'id': id, 'kind': kind, 'open': open, 'text': ?text, 'mark': ?mark, 'of': ?of}, 'trust'));
 
   TrustView _trustOf(Map<String, dynamic> m) {
     if (m['unsupported'] == true) return const TrustView(unsupported: true);
@@ -870,6 +872,11 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// Clears device [id]'s AI usage history; answers the snapshot after it.
   Future<AiUsage> aiUsageClear(String id) async =>
       AiUsage.fromJson(await _request({'cmd': 'ai_usage_clear', 'id': id}, 'ai_usage'));
+
+  /// Device [id]'s Host profile (`host_profile`, as `rapp host profile --json` prints it there); [avatar] is the tag of
+  /// the picture already held, whose data then does not come again. Refusals (`component_off`, `old version`) are thrown.
+  Future<Map<String, dynamic>> hostProfile(String id, {String? avatar}) =>
+      _request({'cmd': 'host_profile', 'id': id, 'avatar': ?avatar}, 'host_profile');
 
   /// Device [id]'s load once, as the hub answers `load` (`ok` stripped); [top] asks for the process list too. The
   /// device's refusal (`unknown op`, `no data`) is thrown.
