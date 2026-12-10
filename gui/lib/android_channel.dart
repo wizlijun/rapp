@@ -28,7 +28,7 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
   static const _held = Duration(minutes: 2);
   StreamController<String>? _events;
   StreamController<InstallResult>? _installResults;
-  StreamController<ReaderEvent>? _readers;
+  StreamController<PageEvent>? _readers;
 
   @override
   Future<MobilePaths> paths() async {
@@ -110,9 +110,33 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
       _channel.invokeMethod<void>('readerPanel', {'id': id, 'panel': panel});
 
   @override
-  Stream<ReaderEvent> get readerEvents {
+  Stream<PageEvent> get pageEvents {
     _listen();
     return _readers!.stream;
+  }
+
+  @override
+  Future<void> pageBack(String id) => _channel.invokeMethod<void>('pageBack', {'id': id});
+
+  @override
+  Future<void> pageForward(String id) => _channel.invokeMethod<void>('pageForward', {'id': id});
+
+  /// The share sheet for the address [url].
+  @override
+  Future<void> shareUrl(String url) =>
+      withSystemUi(() => _channel.invokeMethod<void>('shareUrl', {'url': url}), hold: _held);
+
+  @override
+  Future<void> clearWebData() => _channel.invokeMethod<void>('clearWebData');
+
+  /// Only where the system has more than one web profile do logins stay apart; an old shell says nothing: false.
+  @override
+  Future<bool> webKeepsLogin() async {
+    try {
+      return await _channel.invokeMethod<bool>('webKeepsLogin') ?? false;
+    } on MissingPluginException {
+      return false;
+    }
   }
 
   /// The system Downloads list.
@@ -199,10 +223,10 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
     if (_events != null) return;
     final events = _events = StreamController<String>.broadcast();
     final installs = _installResults = StreamController<InstallResult>.broadcast();
-    final readers = _readers = StreamController<ReaderEvent>.broadcast();
+    final readers = _readers = StreamController<PageEvent>.broadcast();
     _channel.setMethodCallHandler((call) async {
-      if (call.method.startsWith('reader')) {
-        if (ReaderEvent.of(call.method, call.arguments) case final e?) readers.add(e);
+      if (RegExp(r'^(reader|page|web)[A-Z]').hasMatch(call.method)) {
+        if (PageEvent.of(call.method, call.arguments) case final e?) readers.add(e);
       } else if (call.method == 'installResult') {
         final args = call.arguments;
         installs.add(InstallResult.fromMap(args is Map ? Map<Object?, Object?>.from(args) : const {}));

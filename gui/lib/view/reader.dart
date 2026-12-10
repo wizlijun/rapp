@@ -133,7 +133,7 @@ class ReaderPage extends StatefulWidget {
 class _ReaderPageState extends State<ReaderPage> {
   final _id = 'r${DateTime.now().microsecondsSinceEpoch}-${_made++}';
   late final _companions = DocCompanions(() => widget.file, markdown: _markdown, tell: _tell)..addListener(_changed);
-  late final StreamSubscription<ReaderEvent> _events;
+  late final StreamSubscription<PageEvent> _events;
   late final bool _outline = _markdown && hasOutline(widget.text);
 
   /// The view is there to be told.
@@ -149,7 +149,7 @@ class _ReaderPageState extends State<ReaderPage> {
   @override
   void initState() {
     super.initState();
-    _events = _ch.readerEvents.where((e) => e.id == _id).listen(_on);
+    _events = _ch.pageEvents.where((e) => e.id == _id).listen(_on);
     unawaited(_companions.look());
   }
 
@@ -185,7 +185,7 @@ class _ReaderPageState extends State<ReaderPage> {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
-  void _on(ReaderEvent e) {
+  void _on(PageEvent e) {
     switch (e) {
       case ReaderOpen(:final rel):
         unawaited(_follow(rel));
@@ -195,6 +195,8 @@ class _ReaderPageState extends State<ReaderPage> {
         if (route != null && route.isActive) {
           Navigator.of(context).replace(oldRoute: route, newRoute: MaterialPageRoute<void>(builder: (_) => ViewerPage(widget.file)));
         }
+      case _:
+        break;
     }
   }
 

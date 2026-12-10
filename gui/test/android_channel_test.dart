@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/android_channel.dart';
+import 'package:rapp/mobile_channel.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -115,6 +116,41 @@ void main() {
       (_) {},
     );
     expect(await first, 'pathChanged');
+  });
+
+  test('web page calls go over the channel; shareUrl is a system screen; webState is a page event', () async {
+    final events = <String>[];
+    final pages = <PageEvent>[];
+    ch.events.listen(events.add);
+    ch.pageEvents.listen(pages.add);
+    await ch.pageBack('w1');
+    await ch.pageForward('w1');
+    expect(ch.systemUiActive, isFalse);
+    await ch.shareUrl('https://e.test');
+    await ch.clearWebData();
+    expect(calls.map((c) => [c.$1, c.$2]), [
+      ['pageBack', {'id': 'w1'}],
+      ['pageForward', {'id': 'w1'}],
+      ['shareUrl', {'url': 'https://e.test'}],
+      ['clearWebData', null],
+    ]);
+    expect(ch.systemUiActive, isTrue);
+    await m.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(const MethodCall('webState', {'id': 'w1', 'url': 'https://e.test/', 'canBack': true, 'canForward': false})),
+      (_) {},
+    );
+    await pumpEventQueue();
+    expect(pages.single, isA<WebState>());
+    expect(events, isEmpty);
+  });
+
+  test('webKeepsLogin: the answer; false when null or without a plugin', () async {
+    expect(await ch.webKeepsLogin(), isFalse);
+    m.setMockMethodCallHandler(channel, (c) async => c.method == 'webKeepsLogin' ? true : null);
+    expect(await ch.webKeepsLogin(), isTrue);
+    m.setMockMethodCallHandler(channel, null);
+    expect(await ch.webKeepsLogin(), isFalse);
   });
 
   test('a web page is a part of the app; what it opens is not', () async {

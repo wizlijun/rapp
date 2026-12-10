@@ -20,7 +20,7 @@ class _Channel extends Fake implements MobileChannel {
   final states = <(String, Map<String, Object?>)>[];
   final panels = <String?>[];
   final files = <String>[], shared = <String>[];
-  final bus = StreamController<ReaderEvent>.broadcast(sync: true);
+  final bus = StreamController<PageEvent>.broadcast(sync: true);
 
   @override
   Future<void> readerBeside(String id, String state) async => states.add((id, jsonDecode(state) as Map<String, Object?>));
@@ -29,7 +29,7 @@ class _Channel extends Fake implements MobileChannel {
   Future<void> readerPanel(String id, String? panel) async => panels.add(panel);
 
   @override
-  Stream<ReaderEvent> get readerEvents => bus.stream;
+  Stream<PageEvent> get pageEvents => bus.stream;
 
   @override
   Future<void> openFile(String path) async => files.add(path);

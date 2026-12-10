@@ -82,6 +82,41 @@ void main() {
     ]);
   });
 
+  test('web page calls go over the channel; webState is a page event; webKeepsLogin defaults true', () async {
+    const channel = MethodChannel('test/ios-web');
+    final calls = <(String, Object?)>[];
+    final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    m.setMockMethodCallHandler(channel, (c) async {
+      calls.add((c.method, c.arguments));
+      return null;
+    });
+    addTearDown(() => m.setMockMethodCallHandler(channel, null));
+    final ch = IosChannel(channel);
+    final events = <String>[];
+    final pages = <PageEvent>[];
+    ch.events.listen(events.add);
+    ch.pageEvents.listen(pages.add);
+    await ch.pageBack('w1');
+    await ch.pageForward('w1');
+    await ch.shareUrl('https://e.test');
+    await ch.clearWebData();
+    expect(calls.map((c) => [c.$1, c.$2]), [
+      ['pageBack', {'id': 'w1'}],
+      ['pageForward', {'id': 'w1'}],
+      ['shareUrl', {'url': 'https://e.test'}],
+      ['clearWebData', null],
+    ]);
+    await m.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(const MethodCall('webState', {'id': 'w1', 'url': 'https://e.test/', 'canBack': true, 'canForward': false})),
+      (_) {},
+    );
+    await pumpEventQueue();
+    expect(pages.single, isA<WebState>());
+    expect(events, isEmpty);
+    expect(await ch.webKeepsLogin(), isTrue);
+  });
+
   test('idiom: pad or phone from the channel, empty when it says nothing', () async {
     const channel = MethodChannel('test/ios-idiom');
     Object? answer = 'pad';
