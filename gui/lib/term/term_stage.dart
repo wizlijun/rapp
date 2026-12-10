@@ -1314,10 +1314,11 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       final shown = m != null && m.screen.isNotEmpty;
       final gridW = shown ? m.cols * cw : 0.0, gridH = shown ? m.rows * ch : 0.0;
       // The pane keeps the device's rows and columns; it is laid out at the font size that fits it to the
-      // stage, up as well as down, and drawn at that size rather than stretched.
+      // stage, up as well as down, and drawn at that size rather than stretched. Up with the window following too:
+      // a window that cannot take the stage's size (a screen too small) keeps its proportions, and fills it so.
       // The phone's raw view (7d): fill the width, however tall the grid gets.
       final wide = widget.widthFit && !_wantFit;
-      final k = wide && gridW > 0 ? w / gridW : gridScale(w: w, h: h, gridW: gridW, gridH: gridH, up: !_wantFit);
+      final k = wide && gridW > 0 ? w / gridW : gridScale(w: w, h: h, gridW: gridW, gridH: gridH, up: true);
       _drawn = shown
           ? _metricsAt(math.max(4.0, _metrics.style.fontSize! * k), m.cols, m.rows, w, wide ? double.infinity : h)
           : _metrics;
