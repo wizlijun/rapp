@@ -381,6 +381,22 @@ void main() {
     expect(MainState.localTermWords(ServiceException(ghosttyNoAnswer)), contains('「Ghostty」没有回应'));
   });
 
+  const offScreen =
+      'this account is not on the screen of that Mac, so macOS cannot ask for permission: log in to it there, then open again';
+
+  testWidgets('an account off the host\'s screen is told to log in, not to answer a prompt it cannot see', (tester) async {
+    await boot(tester);
+    expect(MainState.isOffScreen(offScreen), isTrue);
+    expect(MainState.isOffScreen(asking), isFalse);
+    expect(MainState.isConsentAsk(offScreen), isFalse);
+    final far = MainState.newTermWords(HubException(offScreen));
+    expect(far, contains('登录这个账户'));
+    expect(far, isNot(contains('点「允许」')));
+    final local = MainState.localTermWords(ServiceException(offScreen));
+    expect(local, contains('登录这个账户'));
+    expect(local, isNot(contains('被控 Mac')));
+  });
+
   testWidgets('a permission prompt on the host is said at once', (tester) async {
     await boot(tester);
     expect(MainState.newTermWords(HubException(asking)), contains('授权框'));
@@ -417,6 +433,14 @@ void main() {
     await boot(tester);
     await newTermAsked(tester);
     expect(s.hint, contains('授权框'));
+    expect(s.hint, endsWith('已切到它的桌面'));
+    expect(t.sent.where((m) => m['cmd'] == 'open').map((m) => m['app']), ['desktop:']);
+  });
+
+  testWidgets('an account off the host\'s screen brings up its desktop, where the login window is', (tester) async {
+    await boot(tester);
+    await newTermAsked(tester, error: offScreen);
+    expect(s.hint, contains('登录这个账户'));
     expect(s.hint, endsWith('已切到它的桌面'));
     expect(t.sent.where((m) => m['cmd'] == 'open').map((m) => m['app']), ['desktop:']);
   });

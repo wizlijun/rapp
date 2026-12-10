@@ -45,6 +45,17 @@ pub const GHOSTTY_SLOW: &str = "Ghostty did not answer in time: that Mac is busy
 /// [`GHOSTTY_ASKING`] for iTerm.
 pub const ITERM_ASKING: &str =
     "macOS is asking on that Mac whether rApp may control iTerm: answer it there, then open again";
+/// macOS would ask whether rApp may control the terminal app, but this account is not on the screen of that Mac (the
+/// login window or another account is): the prompt cannot be seen there, and the terminal was not opened.
+pub const OFFSCREEN: &str =
+    "this account is not on the screen of that Mac, so macOS cannot ask for permission: log in to it there, then open again";
+
+/// What an open refused because macOS would ask says: `asking` (that app's) when this account is `on_screen`, else
+/// [`OFFSCREEN`], since the prompt is then nowhere to be seen.
+pub fn asking_here(asking: &'static str, on_screen: bool) -> &'static str {
+    if on_screen { asking } else { OFFSCREEN }
+}
+
 /// [`GHOSTTY_NO_ANSWER`] for iTerm.
 pub const ITERM_NO_ANSWER: &str = "iTerm did not answer: on that Mac, allow rApp to control iTerm";
 /// [`GHOSTTY_DENIED`] for iTerm.
@@ -884,7 +895,7 @@ fn ghostty_open(file: &Path, source_tty: Option<&str>, rapp_ttys: &[String], how
     // Asked first (Ghostty started if it is not running, so macOS can ask): the script would only hang on the
     // prompt, and after a refusal it could only fail, so then Terminal is used.
     match super::consent::app_open(GHOSTTY_BUNDLE) {
-        super::consent::Open::Ask => bail!(GHOSTTY_ASKING),
+        super::consent::Open::Ask => bail!(asking_here(GHOSTTY_ASKING, super::consent::on_screen())),
         super::consent::Open::Denied => return terminal_instead(file, how, GHOSTTY_DENIED),
         super::consent::Open::Go => {}
     }
@@ -901,7 +912,7 @@ fn ghostty_open(file: &Path, source_tty: Option<&str>, rapp_ttys: &[String], how
 #[cfg(unix)]
 fn iterm_open(file: &Path, source_tty: Option<&str>, rapp_ttys: &[String], how: How) -> anyhow::Result<Launched> {
     match super::consent::app_open(ITERM_BUNDLE) {
-        super::consent::Open::Ask => bail!(ITERM_ASKING),
+        super::consent::Open::Ask => bail!(asking_here(ITERM_ASKING, super::consent::on_screen())),
         super::consent::Open::Denied => return terminal_instead(file, how, ITERM_DENIED),
         super::consent::Open::Go => {}
     }
@@ -942,7 +953,7 @@ fn terminal_instead(file: &Path, how: How, denied: &'static str) -> anyhow::Resu
 #[cfg(unix)]
 fn terminal_background(file: &Path) -> anyhow::Result<Launched> {
     match super::consent::terminal_open() {
-        super::consent::Open::Ask => bail!(ASKING),
+        super::consent::Open::Ask => bail!(asking_here(ASKING, super::consent::on_screen())),
         super::consent::Open::Denied => bail!(TERMINAL_DENIED),
         super::consent::Open::Go => {}
     }
@@ -981,7 +992,7 @@ pub fn open(
     }
     if cfg!(target_os = "macos") && launch_with.is_none() && app == "Terminal" {
         // Asked first: the script would only hang on the prompt.
-        if super::consent::asking() { bail!(ASKING); }
+        if super::consent::asking() { bail!(asking_here(ASKING, super::consent::on_screen())); }
         match terminal_tab(file, source_tty) {
             TabOutcome::Opened => return Ok(Launched::Yes),
             TabOutcome::Unsure => return Ok(Launched::CutOff),
@@ -1310,6 +1321,17 @@ mod tests {
         assert_eq!(no_answer("Ghostty", false), GHOSTTY_NO_ANSWER);
         assert_eq!(no_answer("iTerm", false), ITERM_NO_ANSWER);
         assert_eq!(no_answer("Terminal", false), NO_ANSWER);
+    }
+
+    /// 2026-12-09: with the screen at the login window, the restore said macOS was asking; nothing was on the screen.
+    #[test]
+    fn an_account_off_the_screen_is_told_to_log_in_not_to_answer() {
+        for a in [ASKING, GHOSTTY_ASKING, ITERM_ASKING] {
+            assert_eq!(asking_here(a, true), a);
+            assert_eq!(asking_here(a, false), OFFSCREEN);
+        }
+        // Not read as a prompt that is up.
+        assert!(!OFFSCREEN.contains("whether rApp may control") && !is_no_answer(OFFSCREEN));
     }
 
     /// 2026-12-08: a Mac so busy that osascript took 10 s to start was told to allow what it had allowed.
