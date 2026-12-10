@@ -292,6 +292,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         first: Mutex::new(restoring.as_ref().and_then(|r| r.first.clone())),
         end: tokio::sync::Notify::new(),
         end_by: Default::default(),
+        parking: AtomicBool::new(false),
         prompted: tokio::sync::Notify::new(),
         secret_asked: AtomicBool::new(false),
         #[cfg(unix)]
@@ -979,7 +980,7 @@ async fn on_disk(f: impl FnOnce() + Send + 'static) {
 /// Ends the timeline. It is told with the call; the future waits for the disk, up to `DISK_WAIT`, and is for when the endpoint is gone.
 #[cfg(unix)]
 fn close_timeline(shared: &Shared, end: &End, by: &Option<By>) -> impl std::future::Future<Output = ()> {
-    let (how, by) = end.told(by.clone());
+    let (how, by) = how_ended(end, shared, by.clone());
     let closing = shared.tap.get().map(|t| t.close(hist::Line::End { at: now(), how: how.into(), by }, DISK_WAIT));
     async {
         if let Some(c) = closing {
@@ -988,11 +989,19 @@ fn close_timeline(shared: &Shared, end: &End, by: &Option<By>) -> impl std::futu
     }
 }
 
+/// [`End::told`], and `parked` for an `end` that a `park` asked for.
+fn how_ended(end: &End, shared: &Shared, by: Option<By>) -> (&'static str, Option<By>) {
+    match end {
+        End::Ended if shared.parking.load(Ordering::Acquire) => ("parked", by),
+        _ => end.told(by),
+    }
+}
+
 /// The snapshot after a run ended: the last one written, with how it ended, the program's `state` before, and for an `end`
 /// whose command it was. After a signal from outside (a closed window, a logout or shutdown, an upgrade, a program killed by
 /// a signal) the terminal is offered to be restored; one the user ended (the program exited by itself, or `end`) is not.
 fn finish_record(end: &End, shared: &Shared, dir: &Path, by: Option<By>, state: Option<String>) {
-    let (how, by) = end.told(by);
+    let (how, by) = how_ended(end, shared, by);
     // No history is kept there yet: a snapshot that is left is one to restore.
     if cfg!(windows) {
         if !end.cut_off() {
@@ -1005,9 +1014,13 @@ fn finish_record(end: &End, shared: &Shared, dir: &Path, by: Option<By>, state: 
     (s.name, s.base) = meta.names();
     s.named = meta.named.load(Ordering::Relaxed);
     s.first = shared.first.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    // The last snapshot may be from before what the thread found since: what it does not know any more is not kept.
+    // The last snapshot may be from before what the thread found since: what it does not know any more is not kept. Put away,
+    // it may even be from before the program ran, or was tagged: what `park` left is taken, which is of the program that ran.
     let known = shared.convo.lock().unwrap_or_else(|e| e.into_inner()).known.clone();
-    s.convo = s.convo.filter(|c| known.as_ref() == Some(c));
+    s.convo = match how {
+        "parked" => known,
+        _ => s.convo.filter(|c| known.as_ref() == Some(c)),
+    };
     s.saved = at;
     s.end = Some(saved::End { how: how.into(), at, state, by });
     s.cleared = false;
@@ -1537,6 +1550,19 @@ async fn client(s: local::Stream, shared: Arc<Shared>, token: Arc<str>) {
             let reply = read_page(&shared, head.lines);
             let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
         }
+        // Not on Windows yet, where nothing is taken up again.
+        "park" => {
+            let reply = match cfg!(windows) {
+                true => serde_json::json!({ "error": "unsupported", "v": local::LOCAL_V }),
+                false => super::park::park(&shared, head.by, head.force).await,
+            };
+            // As for `end`: the answer first.
+            let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
+            let _ = w.flush().await;
+            if reply["ok"] == true {
+                shared.end.notify_one();
+            }
+        }
         "end" => {
             // The answer goes first; only then does the run begin to end.
             let _ = w.write_all(b"{\"ok\":true}\n").await;
@@ -1721,6 +1747,25 @@ mod tests {
             finish_record(&End::Signal(SIGTERM), &sh, d.path(), None, None);
             assert_eq!(saved::read(d.path(), &sh.meta.key).unwrap().convo, kept.then(|| id.clone()));
         }
+    }
+
+    /// Put away, it ends as `parked`, with the handle `park` left: the last snapshot may be from before the program was tagged.
+    #[cfg(unix)]
+    #[test]
+    fn a_parked_end_takes_the_handle_park_left() {
+        let by = By { dev: "d1".into(), term: "term:pty:ab".into(), name: "boss".into() };
+        let tag = saved::Convo { prog: "codex".into(), how: "tag".into(), value: "rapp-k".into() };
+        for (end, how, convo) in [(End::Ended, "parked", Some(tag.clone())), (End::Signal(SIGTERM), "signal", None)] {
+            let d = tempfile::tempdir().unwrap();
+            let sh = shared(30, 4);
+            sh.parking.store(true, Ordering::Relaxed);
+            saved::write(d.path(), &snapshot_with(&sh, "/bin/zsh", 10, 20, no_info)).unwrap();
+            sh.convo.lock().unwrap().known = Some(tag.clone());
+            finish_record(&end, &sh, d.path(), Some(by.clone()), None);
+            let got = saved::read(d.path(), &sh.meta.key).unwrap();
+            assert_eq!((got.end.unwrap().how.as_str(), got.convo), (how, convo), "{end:?}");
+        }
+        assert_eq!(how_ended(&End::Ended, &shared(30, 4), Some(by.clone())), ("ended", Some(by)));
     }
 
     #[cfg(unix)]
@@ -2027,6 +2072,7 @@ mod tests {
             first: Mutex::default(),
             end: tokio::sync::Notify::new(),
             end_by: Default::default(),
+            parking: AtomicBool::new(false),
             prompted: tokio::sync::Notify::new(),
             secret_asked: AtomicBool::new(false),
             #[cfg(unix)]

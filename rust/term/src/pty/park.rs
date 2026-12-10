@@ -1,0 +1,194 @@
+//! Putting a terminal away (`park`), to take it up again later: it ends like `end`, but is told as `parked`. A program that
+//! names its conversations and rests at an empty prompt is first given a tag, `rapp-<key>`, that its conversation is taken up by.
+//! Nothing is typed over what the user has begun; nor does it wait for long: then it is taken up as the last one there.
+
+use super::reply;
+use super::{convo, input_box, resume, saved, Heard, Shared};
+use serde_json::{json, Value};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// How long the timeline's thread gets to have taken what it was told, for the handle to be up to date.
+#[cfg(unix)]
+const SYNC_WAIT: Duration = Duration::from_millis(500);
+/// After the tag is sent, the end waits for so long without output, and for the program not to be `working`...
+const QUIET: Duration = Duration::from_millis(300);
+/// ... but no longer than this.
+const SETTLE_MAX: Duration = Duration::from_secs(3);
+
+/// What a tag is sent by: the terminal as it is at the moment.
+pub struct Moment<'a> {
+    /// The program that runs: what the shell's hook reported, else the one in front.
+    pub prog: Option<&'a str>,
+    /// Its state ([`super::st::St`]).
+    pub state: Option<&'a str>,
+    /// Somebody typed since it stopped.
+    pub typed_since_stop: bool,
+    /// Whether its input box is on the screen with nothing in it; none when that cannot be told (all but Claude Code).
+    pub box_empty: Option<bool>,
+    /// What is typed is not shown: it may be a password.
+    pub hides: bool,
+    pub now: &'a convo::Now,
+}
+
+/// The line to send, `/rename rapp-<key>`, for the program to have its conversation tagged; none when nothing is to be sent:
+/// it names none, does not rest at an empty prompt, or the conversation has a handle or a name of the user's already.
+pub fn tag_now(m: &Moment, key: &str) -> Option<String> {
+    let prog = m.prog?;
+    let rename = resume::rename_of(prog)?;
+    let at_rest = matches!(m.state, Some("idle" | "done" | "error"));
+    // Only Claude Code's box can be read; of another one, that nobody typed since it stopped has to do.
+    let box_ok = match saved::clean_cmd(prog).1.as_deref() {
+        Some("claude") => m.box_empty == Some(true),
+        _ => m.box_empty != Some(false),
+    };
+    let free = m.now.known.is_none() && !m.now.no_tag;
+    (at_rest && !m.typed_since_stop && box_ok && !m.hides && free).then(|| format!("{rename} rapp-{key}"))
+}
+
+/// Puts the terminal away, for whose command `by` it is (none for a person's). The answer is `{"ok":true}`, and then the
+/// caller ends the run; or `{"error":"busy","state":…}`: the program works or asks (unless `force`), or it is being put away
+/// already.
+pub async fn park(shared: &Arc<Shared>, by: Option<crate::by::By>, force: bool) -> Value {
+    let st = {
+        let ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
+        let line = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
+        shared.st_told(&ps, &line)
+    };
+    let state = st.as_ref().map(|s| s.state.clone());
+    let busy = matches!(state.as_deref(), Some("working" | "blocked")) && !force;
+    if busy || shared.parking.swap(true, Ordering::AcqRel) {
+        return json!({ "error": "busy", "state": state });
+    }
+    #[cfg(unix)]
+    if let Some(tap) = shared.tap.get() {
+        tap.sync(SYNC_WAIT).await;
+    }
+    let mut rev = shared.rev.subscribe();
+    rev.mark_unchanged();
+    if let Some(tag) = send_tag(shared) {
+        shared.convo.lock().unwrap_or_else(|e| e.into_inner()).known = Some(tag);
+        shared.touch();
+        settle(shared, rev).await;
+    }
+    // The end takes the handle from here: the last snapshot may be from before the program ran, or was tagged. One of a program
+    // that does not run any more is none.
+    let prog = prog_now(shared, &shared.shell.lock().unwrap_or_else(|e| e.into_inner()));
+    let mut now = shared.convo.lock().unwrap_or_else(|e| e.into_inner());
+    if now.known.as_ref().is_some_and(|c| prog.as_deref() != Some(c.prog.as_str())) {
+        now.known = None;
+    }
+    drop(now);
+    let _ = shared.end_by.set(by);
+    json!({ "ok": true })
+}
+
+/// Sends the tag when [`tag_now`] says so, and gives the handle it is then.
+fn send_tag(shared: &Shared) -> Option<saved::Convo> {
+    let now = shared.convo.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // Both held until the bytes are queued, as in `reply::say`: what is looked at is what they go to.
+    let ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
+    let mut line = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
+    let st = shared.st_told(&ps, &line);
+    let prog = prog_now(shared, &line);
+    let box_empty = (prog.as_deref() == Some("claude")).then(|| claude_box_empty(shared)).flatten();
+    let m = Moment {
+        prog: prog.as_deref(),
+        state: st.as_ref().map(|s| s.state.as_str()),
+        typed_since_stop: reply::typed_since(shared),
+        box_empty,
+        hides: shared.hides_input(),
+        now: &now,
+    };
+    let text = tag_now(&m, &shared.meta.key)?;
+    shared.hear(&line, Heard::Text(&text));
+    reply::send(shared, &mut line, format!("{text}\r").into_bytes()).ok()?;
+    let value = text.split_once(' ').map_or_else(String::new, |(_, v)| v.to_string());
+    Some(saved::Convo { prog: prog?, how: "tag".into(), value })
+}
+
+/// The program that runs, for who has `shell` locked (`line`): what the hook reported, else, where it reports no runs, the
+/// one in front.
+fn prog_now(shared: &Shared, line: &super::shell::ShellState) -> Option<String> {
+    if let Some(r) = &line.running {
+        return saved::clean_cmd(r).1;
+    }
+    let fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner());
+    ((!line.hooked || line.norun) && fg.probed && !fg.shell).then(|| fg.prog.clone()).flatten()
+}
+
+/// Whether Claude Code's input box is on the screen with nothing in it; none while a redraw is under way.
+fn claude_box_empty(shared: &Shared) -> Option<bool> {
+    // Nothing the program draws may end this.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let emu = shared.emu.lock().unwrap_or_else(|e| e.into_inner());
+        (!emu.sync_pending()).then(|| {
+            let p = emu.page(0);
+            input_box::is_empty(&p.text, p.cx, p.cy)
+        })
+    }))
+    .ok()
+    .flatten()
+}
+
+/// Waits until there was no output for `QUIET` and the program is not `working`; at most `SETTLE_MAX`. `rev` is the output's.
+async fn settle(shared: &Shared, mut rev: tokio::sync::watch::Receiver<u64>) {
+    let end = tokio::time::Instant::now() + SETTLE_MAX;
+    loop {
+        let quiet = (tokio::time::Instant::now() + QUIET).min(end);
+        match tokio::time::timeout_at(quiet, rev.changed()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => return,
+            Err(_) if shared.st().is_none_or(|s| s.state != "working") => return,
+            Err(_) => {}
+        }
+        if tokio::time::Instant::now() >= end {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEY: &str = "1796734500T00";
+
+    fn base(now: &convo::Now) -> Moment<'_> {
+        Moment { prog: Some("claude"), state: Some("done"), typed_since_stop: false, box_empty: Some(true), hides: false, now }
+    }
+
+    #[test]
+    fn tag_only_at_rest() {
+        let none = convo::Now::default();
+        assert_eq!(tag_now(&base(&none), KEY).as_deref(), Some("/rename rapp-1796734500T00"));
+        for state in ["idle", "error"] {
+            assert!(tag_now(&Moment { state: Some(state), ..base(&none) }, KEY).is_some(), "{state}");
+        }
+        // Codex has no box that can be read: nobody typed since it stopped has to do.
+        let codex = Moment { prog: Some("codex"), box_empty: None, ..base(&none) };
+        assert_eq!(tag_now(&codex, KEY).as_deref(), Some("/rename rapp-1796734500T00"));
+
+        let id = convo::Now { known: Some(saved::Convo { prog: "claude".into(), how: "id".into(), value: "u".into() }), no_tag: false };
+        let tag = convo::Now { known: Some(saved::Convo { prog: "claude".into(), how: "tag".into(), value: "mine".into() }), no_tag: true };
+        let named = convo::Now { known: None, no_tag: true };
+        for (what, m) in [
+            ("working", Moment { state: Some("working"), ..base(&none) }),
+            ("blocked", Moment { state: Some("blocked"), ..base(&none) }),
+            ("no state", Moment { state: None, ..base(&none) }),
+            ("typed", Moment { typed_since_stop: true, ..base(&none) }),
+            ("a draft in the box", Moment { box_empty: Some(false), ..base(&none) }),
+            ("claude's box not known", Moment { box_empty: None, ..base(&none) }),
+            ("a password", Moment { hides: true, ..base(&none) }),
+            ("an id", base(&id)),
+            ("a tag", base(&tag)),
+            ("named by the user", base(&named)),
+            ("opencode", Moment { prog: Some("opencode"), ..base(&none) }),
+            ("npm", Moment { prog: Some("npm"), ..base(&none) }),
+            ("no program", Moment { prog: None, ..base(&none) }),
+        ] {
+            assert_eq!(tag_now(&m, KEY), None, "{what}");
+        }
+    }
+}

@@ -233,12 +233,12 @@ fn bytes(text: Option<&str>, enter: bool, keys: &[String], modes: Modes) -> Resu
 }
 
 /// Whether somebody typed since this very question began (`since` outlives a same-state question).
-fn typed_since(shared: &Shared) -> bool {
+pub(super) fn typed_since(shared: &Shared) -> bool {
     shared.input_ms.load(Ordering::Relaxed) >= shared.seq_ms.load(Ordering::Relaxed)
 }
 
 /// Queues `b` for who has `ps` locked, and `shell` (`line`), since its checks.
-fn send(shared: &Shared, line: &mut ShellState, b: Vec<u8>) -> Result<(), Value> {
+pub(super) fn send(shared: &Shared, line: &mut ShellState, b: Vec<u8>) -> Result<(), Value> {
     // Noted before the bytes go, still under the lock: a program that asks again at once cannot set its new
     // question's time before this reply's.
     shared.note_input();
@@ -357,6 +357,7 @@ pub(super) mod tests {
             first: Mutex::default(),
             end: tokio::sync::Notify::new(),
             end_by: Default::default(),
+            parking: AtomicBool::new(false),
             prompted: tokio::sync::Notify::new(),
             secret_asked: AtomicBool::new(false),
             #[cfg(unix)]

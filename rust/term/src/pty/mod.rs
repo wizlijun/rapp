@@ -15,6 +15,7 @@ pub mod launch;
 pub mod launch_win;
 pub mod local;
 pub mod mask;
+pub mod park;
 pub mod saved;
 #[cfg(unix)]
 pub mod pr;
@@ -121,6 +122,9 @@ pub struct Shared {
     pub end: tokio::sync::Notify,
     /// Whose command the first `end` op came from; none in it for a person's.
     pub end_by: std::sync::OnceLock<Option<crate::by::By>>,
+    /// The run ends as it was put away (`park`), to be taken up again: told as `parked` rather than `ended`. Set by the first
+    /// `park` that is not refused, which a second one then is.
+    pub parking: AtomicBool,
     /// Notified at each shell prompt (`OSC 133;A`); a restored terminal pre-types its command after the first.
     pub prompted: tokio::sync::Notify,
     /// The line the cursor is in ends as a question for a secret does ([`grid::asks`]). Set whenever `emu` changed, so that
