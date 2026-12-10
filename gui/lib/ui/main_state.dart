@@ -73,6 +73,7 @@ import 'device_os.dart';
 import 'ime_intent.dart';
 import 'lamp.dart';
 import 'term_status.dart' show programLamp, programWord, termAskWord, termLamp;
+import 'card_lines.dart' show firstTitle;
 import 'lifecycle.dart';
 import 'net_marker.dart' show weakRttMs;
 import 'pin_files.dart';
@@ -1089,6 +1090,9 @@ class MainState extends ChangeNotifier {
   Corner? corner;
   String? _lastKey;
   Grouping grouping = Grouping.device;
+
+  /// The side panel's 会话 shows 盘点 instead of a [grouping] (not saved, as the grouping is not).
+  bool inventory = false;
   String? currentKey;
   String _hint = '';
 
@@ -3204,6 +3208,31 @@ class MainState extends ChangeNotifier {
     return out;
   }
 
+  /// What 盘点 lists (spec §9): the open sessions [listed] has (not the stopped ones), then the running text terminals
+  /// of on-line devices that are not open here ([liveTermEntries]); those in the [scope].
+  List<SessionEntry> get inventoryEntries {
+    final open = listed;
+    return splitByScope([
+      for (final e in open)
+        if (e.standby != Standby.stopped) e,
+      ...liveTermEntries(except: {for (final e in open) e.key}),
+    ], (e) => e.key)
+        .inside;
+  }
+
+  /// How many ended text terminals on-line device [device] keeps; null when it is off line, or does not tell (Windows,
+  /// an old device), which then cannot park, resume or show a record either.
+  TermTally? recordsOf(String device) => deviceOffline(device) ? null : hub?.termLists[device]?.own?.records;
+
+  /// The devices with [recordsOf], in the order of the hub's hosts.
+  List<String> get recordDevices {
+    final seen = <String>{};
+    return [
+      for (final h in hub?.hosts ?? const <HubHost>[])
+        if (seen.add(h.id) && recordsOf(h.id) != null) h.id,
+    ];
+  }
+
   /// How many of a column's open things the overview shows at least before 「还有 N 个」 (more when more matter).
   static const wallShown = columnFloor;
 
@@ -3321,6 +3350,13 @@ class MainState extends ChangeNotifier {
 
   void setGrouping(Grouping g) {
     grouping = g;
+    inventory = false;
+    notifyListeners();
+  }
+
+  void setInventory(bool on) {
+    if (inventory == on) return;
+    inventory = on;
     notifyListeners();
   }
 
@@ -5259,6 +5295,86 @@ class MainState extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  /// The title 盘点 gives text terminal [term] of [device]: what it is for, else its label, else its name.
+  String _inventoryTitle(String device, String term) {
+    final row = hub?.termLists[device]?.terms.where((r) => r.id == term).firstOrNull;
+    final name = row == null ? parseTermId(term)?.name ?? term : termDisplayName(row.shown, row.host);
+    return firstTitle([row?.first, labelFor(device, term)?.title], name);
+  }
+
+  /// 收起 text terminal [app] of [device] (a person does: not asked who opened it). [ParkOutcome.busy]: its program
+  /// works or asks, nothing said yet (the caller asks, then parks with [force]). Parked, a card of it open here goes
+  /// as 结束终端 takes it, with 「已收起 <名字>」; a refusal is the hint.
+  Future<ParkOutcome> parkTerm(String device, String app, {bool force = false}) async {
+    final h = hub;
+    if (h == null || !hubUsable) return ParkOutcome.failed;
+    // Before the park: the list without it comes with the answer.
+    final name = _inventoryTitle(device, app);
+    try {
+      await h.parkTerm(device, app, force: force);
+    } catch (e) {
+      if (_disposed) return ParkOutcome.failed;
+      final words = e is HubException ? e.message : '$e';
+      if (words == 'busy') return ParkOutcome.busy;
+      hint = ['unknown op', 'unsupported'].any(words.contains) ? '这台设备的 rApp 太旧，不能收起终端' : words;
+      notifyListeners();
+      return ParkOutcome.failed;
+    }
+    if (_disposed) return ParkOutcome.done;
+    final r = _records['$device/$app'];
+    if (r != null) _termEnded(r);
+    hint = '已收起 $name';
+    notifyListeners();
+    return ParkOutcome.done;
+  }
+
+  /// 接回 the ended text terminal [key] (its key, or `term:pty:<key>`) of [device] in its first terminal app, then opens
+  /// and selects it here; the hint says when it took up the directory's latest conversation instead of its own.
+  Future<void> resumeTerm(String device, String key) async {
+    final h = hub;
+    if (h == null || !hubUsable) return;
+    final term = key.startsWith('term:pty:') ? key : 'term:pty:$key';
+    final project = currentProject;
+    try {
+      final r = await _waitTerm(device, '正在接回终端…', () => h.resumeTerm(device, term, app: _launcherOf(device)),
+          words: _resumeWords);
+      if (_disposed) return;
+      final row = h.termLists[device]?.terms.where((x) => x.id == r.term).firstOrNull;
+      final shown = row == null ? parseTermId(r.term)?.name ?? r.term : termDisplayName(row.shown, row.host);
+      if (project != null) addMember(project, AppRef(device, r.term, shown));
+      unawaited(_open(device, r.term, shown, quiet: true, tagCurrentProject: false));
+      final name = _inventoryTitle(device, r.term);
+      hint = r.convo == 'latest' ? '已接回 $name；$_latestWhy' : '已接回 $name';
+    } catch (e) {
+      if (_disposed) return;
+      hint = _resumeWords(e);
+      _showConsentPrompt(device, e);
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  /// What the hint says when 接回 failed with [e].
+  static String _resumeWords(Object e) => switch (e) {
+        HubException(:final message) when message == 'live' => '这个终端还开着',
+        HubException(:final message) when ['unknown op', 'unsupported'].any(message.contains) =>
+          '这台设备的 rApp 太旧，不能接回终端',
+        _ => newTermWords(e),
+      };
+
+  /// A page of [device]'s ended text terminals from row [from]: the [parked] ones, or all the others.
+  Future<TermEndedPage> endedTerms(String device, {required bool parked, int from = 0}) async {
+    final h = hub;
+    if (h == null || !hubUsable) throw StateError('rapp-hub 没有在运行');
+    return h.endedTerms(device, parked: parked, from: from);
+  }
+
+  /// A page of text terminal [term]'s (`term:pty:<key>`) record on [device], from byte [from] of its timeline.
+  Future<TermRecord> termRecord(String device, String term, {int from = 0}) async {
+    final h = hub;
+    if (h == null || !hubUsable) throw StateError('rapp-hub 没有在运行');
+    return h.termRecord(device, term, from: from);
+  }
+
   /// 全部清掉: forgets the saved terminals [keys] of [device].
   Future<void> forgetSaved(String device, List<String> keys) async {
     if (!hubUsable || keys.isEmpty) return;
@@ -5392,10 +5508,12 @@ class MainState extends ChangeNotifier {
 
   /// [f] on the wait card as [what] on [device] (with [detail] after the device's name), in the words a failed
   /// terminal open is said in.
-  Future<T> _waitTerm<T>(String device, String what, Future<T> Function() f, {String? detail}) => waits.run(what, f,
-      detail: detail == null ? deviceName(device) : '${deviceName(device)} · $detail',
-      words: newTermWords,
-      asks: consentError);
+  Future<T> _waitTerm<T>(String device, String what, Future<T> Function() f,
+          {String? detail, String Function(Object e) words = newTermWords}) =>
+      waits.run(what, f,
+          detail: detail == null ? deviceName(device) : '${deviceName(device)} · $detail',
+          words: words,
+          asks: consentError);
 
   /// After a terminal open on [id] failed with [e]: when macOS is asking on that device, its desktop comes up so the
   /// prompt can be answered there — not for this machine (the prompt is on this screen) nor a device without one.
@@ -8895,3 +9013,6 @@ class ScreenLine {
   final VoidCallback? onAction;
   final String? command;
 }
+
+/// How a 收起 went: [busy] — its program works or asks, and nothing was done.
+enum ParkOutcome { done, busy, failed }

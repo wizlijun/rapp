@@ -1234,6 +1234,84 @@ void main() {
       await expectLater(f, throwsA(isA<HubException>().having((e) => e.message, 'message', 'unsupported')));
     });
 
+    test('inventory_fields_and_requests', () async {
+      t.emit({
+        'event': 'terms', 'id': 'P', 'path': 'lan',
+        'terms': [
+          {'id': 'term:pty:a', 'name': 'a', 'first': '修崩溃', 'started': 100},
+          {'id': 'term:pty:b', 'name': 'b'},
+        ],
+        'hosts': [
+          {'host': null, 'launchers': ['Terminal'], 'records': {'parked': 2, 'ended': 5}},
+        ],
+      });
+      t.emit({'event': 'terms', 'id': 'OLD', 'terms': [], 'hosts': [{'host': null, 'launchers': ['Terminal']}]});
+      await Future<void>.delayed(Duration.zero);
+      final p = hub.termLists['P']!;
+      expect(p.terms.map((r) => (r.first, r.started)), [('修崩溃', 100), (null, 0)]);
+      expect((p.own!.records!.parked, p.own!.records!.ended), (2, 5));
+      expect(p.withApps(['iTerm']).own!.records!.ended, 5);
+      expect(hub.termLists['OLD']!.own!.records, isNull);
+
+      // park_term, then the list
+      var f = hub.parkTerm('d1', 'term:pty:a');
+      expect(t.sent.last, {'cmd': 'park_term', 'id': 'd1', 'term': 'term:pty:a', 'req': anything});
+      t.emit({'event': 'term_parked', 'id': 'd1', 'term': 'term:pty:a', 'req': t.sent.last['req']});
+      await Future<void>.delayed(Duration.zero);
+      expect(t.sent.last['cmd'], 'terms');
+      t.emit({'event': 'terms', 'id': 'd1', 'terms': [], 'req': t.sent.last['req']});
+      await f;
+      f = hub.parkTerm('d1', 'term:pty:a', force: true);
+      expect(t.sent.last, {'cmd': 'park_term', 'id': 'd1', 'term': 'term:pty:a', 'force': true, 'req': anything});
+      t.emit({'event': 'error', 'error': 'busy', 'req': t.sent.last['req']});
+      await expectLater(f, throwsA(isA<HubException>().having((e) => e.message, 'message', 'busy')));
+
+      // resume_term, then the list
+      final r = hub.resumeTerm('d1', 'term:pty:k', app: 'Terminal');
+      expect(t.sent.last, {'cmd': 'resume_term', 'id': 'd1', 'term': 'term:pty:k', 'app': 'Terminal', 'req': anything});
+      t.emit({'event': 'term_resumed', 'id': 'd1', 'term': 'term:pty:k', 'convo': 'latest', 'req': t.sent.last['req']});
+      await Future<void>.delayed(Duration.zero);
+      expect(t.sent.last['cmd'], 'terms');
+      t.emit({'event': 'terms', 'id': 'd1', 'terms': [], 'req': t.sent.last['req']});
+      expect(await r, (term: 'term:pty:k', convo: 'latest'));
+
+      // ended_terms
+      var e = hub.endedTerms('d1', parked: true);
+      expect(t.sent.last, {'cmd': 'ended_terms', 'id': 'd1', 'parked': true, 'req': anything});
+      t.emit({
+        'event': 'ended_terms', 'id': 'd1', 'next': 1, 'req': t.sent.last['req'],
+        'rows': [
+          {'key': 'k1', 'name': 'n', 'first': '修', 'how': 'parked', 'at': 7, 'state': 'done', 'prog': 'claude'},
+          {'name': 'nokey'},
+        ],
+      });
+      final page = await e;
+      expect(page.next, 1);
+      final row = page.rows.single;
+      expect((row.key, row.name, row.first, row.how, row.at, row.state, row.prog), ('k1', 'n', '修', 'parked', 7, 'done', 'claude'));
+      e = hub.endedTerms('d1', parked: false, from: 3);
+      expect(t.sent.last, {'cmd': 'ended_terms', 'id': 'd1', 'from': 3, 'req': anything});
+      t.emit({'event': 'ended_terms', 'id': 'd1', 'rows': [], 'req': t.sent.last['req']});
+      expect((await e).next, isNull);
+
+      // term_record
+      var rec = hub.termRecord('d1', 'term:pty:k');
+      expect(t.sent.last, {'cmd': 'term_record', 'id': 'd1', 'term': 'term:pty:k', 'req': anything});
+      t.emit({
+        'event': 'term_record', 'id': 'd1', 'term': 'term:pty:k', 'live': false, 'req': t.sent.last['req'],
+        'row': {'key': 'k', 'name': 'n', 'how': 'ended', 'at': 9},
+        'lines': [{'t': 'open', 'at': 1}, {'t': 'in', 'at': 2, 'src': 'text', 'text': '修崩溃'}],
+        'next': 100,
+      });
+      final got = await rec;
+      expect((got.term, got.live, got.row.key, got.row.how, got.next), ('term:pty:k', false, 'k', 'ended', 100));
+      expect(got.lines, [{'t': 'open', 'at': 1}, {'t': 'in', 'at': 2, 'src': 'text', 'text': '修崩溃'}]);
+      rec = hub.termRecord('d1', 'term:pty:k', from: 100);
+      expect(t.sent.last, {'cmd': 'term_record', 'id': 'd1', 'term': 'term:pty:k', 'from': 100, 'req': anything});
+      t.emit({'event': 'error', 'error': 'not found', 'req': t.sent.last['req']});
+      await expectLater(rec, throwsA(isA<HubException>().having((e) => e.message, 'message', 'not found')));
+    });
+
     test('openTerm without a shell sends none', () async {
       final f = hub.openTerm('d1', app: 'Terminal');
       expect(t.sent.last, {'cmd': 'open_term', 'id': 'd1', 'app': 'Terminal', 'req': anything});

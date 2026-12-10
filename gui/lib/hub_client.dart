@@ -286,7 +286,9 @@ class TermRow {
       this.files = 0,
       this.hostAgent = false,
       this.card,
-      this.notes = const []});
+      this.notes = const [],
+      this.first,
+      this.started = 0});
   final String id, name, command;
   final String? host;
   final int panes, attached;
@@ -326,6 +328,13 @@ class TermRow {
 
   /// What terminals said of its question (`--note`); the newest last.
   final List<TermNote> notes;
+
+  /// What it is for: the first thing typed into it (already masked by the device); null when none, or from an old
+  /// device.
+  final String? first;
+
+  /// Unix seconds it was opened; 0 from an old device.
+  final int started;
 
   /// What to show for the session: the program's title (without a spinner in front), else its name.
   String get shown {
@@ -429,8 +438,12 @@ TermPs? termPs(Object? v) {
 /// The place sessions are listed from: the device itself (`host` null). An old device may also list SSH hosts; those
 /// rows are dropped.
 class TermHost {
-  const TermHost(this.host, {this.launchers = const [], this.ordered, this.shells, this.saved = const []});
+  const TermHost(this.host, {this.launchers = const [], this.ordered, this.shells, this.saved = const [], this.records});
   final String? host;
+
+  /// The local host row only: how many of the device's ended text terminals were parked, and how many ended
+  /// otherwise. Null from Windows or an old device, which also cannot park, resume or show records.
+  final TermTally? records;
 
   /// The local host row only: text terminals saved from an earlier run that are not alive now, in the order the
   /// device sent them. An old device sends none. No directory or command ever comes with them.
@@ -444,6 +457,48 @@ class TermHost {
 
   /// The shells the device can open, the default marked; null when the row has no `shells` (an old device).
   final List<TermShell>? shells;
+}
+
+/// How many ended text terminals a device keeps: [parked] (收起) and [ended] (every other way).
+class TermTally {
+  const TermTally(this.parked, this.ended);
+  final int parked, ended;
+
+  static TermTally? parse(Object? v) => v is Map ? TermTally(_int(v['parked']), _int(v['ended'])) : null;
+}
+
+/// An ended text terminal as another device sees it (`ended_terms`, the `row` of `term_record`): no directory or
+/// command. [how] (`parked`, `ended`, `exited`, `signal`) and [at] (Unix seconds) only when it is not live.
+class TermEnded {
+  const TermEnded(this.key, this.name, {this.first, this.how, this.state, this.at = 0, this.prog});
+  final String key, name;
+  final String? first, how, state, prog;
+  final int at;
+
+  /// Null unless [v] is a map with a string `key`.
+  static TermEnded? parse(Object? v) {
+    if (v is! Map || v['key'] is! String) return null;
+    return TermEnded(v['key'] as String, _str(v['name']) ?? '',
+        first: _str(v['first']), how: _str(v['how']), state: _str(v['state']), at: _int(v['at']), prog: _str(v['prog']));
+  }
+}
+
+/// A page of ended text terminals, newest end first; [next] is where the next page begins, null after the last.
+class TermEndedPage {
+  const TermEndedPage(this.rows, this.next);
+  final List<TermEnded> rows;
+  final int? next;
+}
+
+/// A page of one text terminal's record: its [row], whether it is [live], and timeline [lines] as the device wrote
+/// them; [next] is the byte the next page begins at, null after the last.
+class TermRecord {
+  const TermRecord(this.term, this.live, this.row, this.lines, this.next);
+  final String term;
+  final bool live;
+  final TermEnded row;
+  final List<Map<String, dynamic>> lines;
+  final int? next;
 }
 
 /// A text terminal saved from an earlier run that can be restored; [saved] is Unix seconds, [boot] says it was saved
@@ -478,11 +533,14 @@ class TermList {
   /// This list once its device keeps its terminal apps as [apps].
   TermList withApps(List<String> apps) => TermList(id, path: path, error: error, off: off, terms: terms, hosts: [
         for (final h in hosts)
-          h.host == null ? TermHost(null, launchers: apps, ordered: true, shells: h.shells, saved: h.saved) : h,
+          h.host == null
+              ? TermHost(null, launchers: apps, ordered: true, shells: h.shells, saved: h.saved, records: h.records)
+              : h,
       ]);
 }
 
 int _int(Object? v) => v is num ? v.toInt() : 0;
+int? _next(Object? v) => v is num ? v.toInt() : null;
 String? _str(Object? v) => v is String ? v : null;
 
 /// A `TermList` as a device (or this machine's service, `term_watch`) sends it; [fallbackId] when it carries no `id`.
@@ -501,7 +559,8 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
             ps: termPs(r['ps']), title: switch (r['title']) { String s when s.isNotEmpty => s, _ => null },
             fg: switch (r['fg']) { String s when s.isNotEmpty => s, _ => null }, shell: switch (r['shell']) { bool b => b, _ => null },
             reply: r['reply'] == true, by: TermBy.parse(r['by']), files: _int(r['files']), hostAgent: r['host_agent'] == true,
-            card: TermCard.parse(r['card']), notes: TermNote.parse(r['notes'])),
+            card: TermCard.parse(r['card']), notes: TermNote.parse(r['notes']),
+            first: switch (r['first']) { String s when s.isNotEmpty => s, _ => null }, started: _int(r['started'])),
     ],
     hosts: [
       for (final h in (m['hosts'] as List? ?? const []).whereType<Map>())
@@ -519,7 +578,8 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
                 for (final x in (h['saved'] as List? ?? const []).whereType<Map>())
                   if (x['key'] is String && x['name'] is String)
                     TermSaved(x['key'], x['name'], prog: _str(x['prog']), saved: _int(x['saved']), boot: x['boot'] == true),
-              ]),
+              ],
+              records: TermTally.parse(h['records'])),
     ],
   );
 }
@@ -989,6 +1049,53 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     try {
       await terms(id);
     } catch (_) {}
+  }
+
+  /// Parks text terminal [term] of device [id] (收起): its program ends, its record stays to resume. [force]: also when
+  /// its program works or asks (else the device refuses with `busy`). The refusal is thrown with its words.
+  /// Refreshes the device's list afterwards.
+  Future<void> parkTerm(String id, String term, {bool force = false}) async {
+    await _request({'cmd': 'park_term', 'id': id, 'term': term, if (force) 'force': true}, 'term_parked');
+    try {
+      await terms(id);
+    } catch (_) {}
+  }
+
+  /// Resumes ended text terminal [term] (its key, or `term:pty:<key>`) of device [id] in terminal app [app]; answers
+  /// its id and how its conversation was taken up (`id`, `latest`, `none`). The refusal (`live`, `busy`…) is
+  /// thrown with its words. Refreshes the device's list afterwards.
+  Future<({String term, String? convo})> resumeTerm(String id, String term, {required String app}) async {
+    try {
+      final m = await _request({'cmd': 'resume_term', 'id': id, 'term': term, 'app': app}, 'term_resumed');
+      return (term: '${m['term']}', convo: _str(m['convo']));
+    } finally {
+      try {
+        await terms(id);
+      } catch (_) {}
+    }
+  }
+
+  /// A page of device [id]'s ended text terminals from row [from]: the [parked] ones, or all the others.
+  Future<TermEndedPage> endedTerms(String id, {required bool parked, int from = 0}) async {
+    final m = await _request(
+        {'cmd': 'ended_terms', 'id': id, if (parked) 'parked': true, if (from > 0) 'from': from}, 'ended_terms');
+    return TermEndedPage([
+      for (final r in m['rows'] as List? ?? const [])
+        ?TermEnded.parse(r),
+    ], _next(m['next']));
+  }
+
+  /// A page of text terminal [term]'s record on device [id], from byte [from] of its timeline.
+  Future<TermRecord> termRecord(String id, String term, {int from = 0}) async {
+    final m = await _request({'cmd': 'term_record', 'id': id, 'term': term, if (from > 0) 'from': from}, 'term_record');
+    final at = _str(m['term']) ?? term;
+    return TermRecord(
+      at,
+      m['live'] == true,
+      TermEnded.parse(m['row']) ?? TermEnded(at.startsWith('term:pty:') ? at.substring('term:pty:'.length) : at, ''),
+      [for (final l in (m['lines'] as List? ?? const []).whereType<Map>()) l.cast<String, dynamic>()],
+      _next(m['next']),
+    );
   }
 
   /// Renames text terminal [term] of device [id] to [name] (already cleaned); the device's refusal is thrown with
