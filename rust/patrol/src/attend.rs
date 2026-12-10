@@ -33,6 +33,8 @@ pub struct Attend {
     minute: u64,
     /// The last heartbeat written, or found at the start.
     beat_at: Option<u64>,
+    /// Where the next gap begins: the last heartbeat, or the end of a sleep.
+    anchor: Option<u64>,
     /// When the Host was last looked at in this run.
     last_look: Option<u64>,
     /// When it was last looked at and there, with no break since.
@@ -63,6 +65,7 @@ impl Attend {
         let a = Attend {
             minute,
             beat_at: beat.as_ref().map(|b| b.0),
+            anchor: beat.as_ref().map(|b| b.0),
             last_look: None,
             last_present: None,
             first_look: true,
@@ -99,10 +102,13 @@ impl Attend {
         // Slept or stopped inside this run: the stretch since the last look is the service's.
         if let Some(l) = self.last_look {
             if now.saturating_sub(l) > self.gap() {
-                if !Self::open_now(dir) {
-                    let from = self.beat_at.unwrap_or(l);
-                    ledger::open_gap(dir, &Gap { from, to: Some(now), why: Why::Service, back: Some(Back::Start) })?;
+                // A gap open before the sleep ended when the Host was last seen: the night is the service's.
+                // It has no better way back than `rapp`; the Host component did not bring it back.
+                if Self::open_now(dir) {
+                    ledger::close_gap(dir, l, Back::Rapp)?;
                 }
+                ledger::open_gap(dir, &Gap { from: l, to: Some(now), why: Why::Service, back: Some(Back::Start) })?;
+                self.anchor = Some(now);
                 self.last_present = None;
             }
         }
@@ -123,7 +129,7 @@ impl Attend {
         } else {
             self.last_present = None;
             if !Self::open_now(dir) {
-                let from = self.beat_at.unwrap_or(now);
+                let from = self.anchor.unwrap_or(now);
                 let why = if held_off { Why::Off } else { Why::Term };
                 ledger::open_gap(dir, &Gap { from, to: None, why, back: None })?;
             }
@@ -139,6 +145,7 @@ impl Attend {
         let f = std::fs::OpenOptions::new().write(true).open(&p).map_err(|e| format!("写不了 {}：{e}", p.display()))?;
         f.set_modified(UNIX_EPOCH + Duration::from_secs(now)).map_err(|e| format!("写不了 {}：{e}", p.display()))?;
         self.beat_at = Some(now);
+        self.anchor = Some(now);
         self.up_s_saved = self.up_s;
         Ok(())
     }
@@ -244,6 +251,40 @@ mod tests {
         a.look(t.path(), n + 90, true, false).unwrap();
         let g = ledger::gaps(t.path());
         assert_eq!((g[0].to, g[0].back), (Some(n + 90), Some(Back::Rapp)));
+    }
+
+    #[test]
+    fn sleep_with_a_term_gap_open_is_service() {
+        let t = tempfile::tempdir().unwrap();
+        let n = noon();
+        let mut a = Attend::start(t.path(), M, n, n);
+        a.look(t.path(), n, true, false).unwrap();
+        a.look(t.path(), n + 30, false, false).unwrap();
+        a.look(t.path(), n + 60, false, false).unwrap();
+        a.look(t.path(), n + 1000, false, false).unwrap();
+        a.look(t.path(), n + 1030, true, false).unwrap();
+        let g = ledger::gaps(t.path());
+        assert_eq!(
+            g,
+            vec![
+                Gap { from: n, to: Some(n + 60), why: Why::Term, back: Some(Back::Rapp) },
+                Gap { from: n + 60, to: Some(n + 1000), why: Why::Service, back: Some(Back::Start) },
+                Gap { from: n + 1000, to: Some(n + 1030), why: Why::Term, back: Some(Back::Rapp) },
+            ]
+        );
+    }
+
+    #[test]
+    fn gap_after_a_sleep_starts_at_the_wake() {
+        let t = tempfile::tempdir().unwrap();
+        let n = noon();
+        let mut a = Attend::start(t.path(), M, n, n);
+        a.look(t.path(), n, true, false).unwrap();
+        a.look(t.path(), n + 1000, false, true).unwrap();
+        let g = ledger::gaps(t.path());
+        assert_eq!(g.len(), 2);
+        assert_eq!((g[0].from, g[0].to), (n, Some(n + 1000)));
+        assert_eq!((g[1].from, g[1].why, g[1].to), (n + 1000, Why::Off, None));
     }
 
     #[test]
