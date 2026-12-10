@@ -1254,12 +1254,14 @@ pub(super) fn pump_output<W: Write>(
         // Titles are kept whether or not the tracker runs. A panic there only ends the titles.
         let mut titled = false;
         if let Some(t) = titles.as_mut() {
-            match std::panic::catch_unwind(AssertUnwindSafe(|| t.feed(&b[..n]).then(|| t.shown()))) {
-                Ok(Some(shown)) => {
-                    *shared.title.lock().unwrap_or_else(|e| e.into_inner()) = shown;
-                    titled = true;
+            // Whether this chunk set a title at all, the same one again included: that one replaced a title of ours too.
+            match std::panic::catch_unwind(AssertUnwindSafe(|| (t.feed(&b[..n]).then(|| t.shown()), t.wrote()))) {
+                Ok((shown, wrote)) => {
+                    if let Some(shown) = shown {
+                        *shared.title.lock().unwrap_or_else(|e| e.into_inner()) = shown;
+                    }
+                    titled = wrote;
                 }
-                Ok(None) => {}
                 Err(_) => titles = None,
             }
         }
@@ -2614,6 +2616,28 @@ mod tests {
         let at = len();
         card_tick(&window, &sh);
         assert!(out(at).starts_with(&repaint(&row(&sh), 3)));
+    }
+
+    /// The program setting the title it had already, again, also writes over the card's.
+    #[cfg(unix)]
+    #[test]
+    fn the_cards_title_stays_when_the_program_sends_its_same_title_again() {
+        use super::super::window_card::{banner, title, TITLE};
+        let (sh, _rx) = shared_with_input(20, 4);
+        let window = Mutex::new(Window::new(Vec::new()));
+        show_card(&sh, Some(card(4)));
+        card_tick(&window, &sh);
+        let at = window.lock().unwrap().get_ref().len();
+        let (tx, _d) = oneshot::channel();
+        let same: &[u8] = b"\x1b]2;vim\x07";
+        pump_output(Chunks(VecDeque::from([same, same])), &window, &sh, tx, Emu::feed, None, |_: &Shared| {});
+        let out = window.lock().unwrap().get_ref()[at..].to_vec();
+        let mut tail = same.to_vec();
+        tail.extend(banner("rApp：card 4", 20, 4));
+        tail.extend(title(TITLE));
+        assert!(out.ends_with(&tail), "{:?}", String::from_utf8_lossy(&out));
+        let n = out.windows(title(TITLE).len()).filter(|w| *w == title(TITLE).as_slice()).count();
+        assert_eq!(n, 2);
     }
 
     /// A title the program sets while the card waits does not replace the card's; the program has its latest back after.
