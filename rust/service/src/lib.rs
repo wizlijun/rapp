@@ -341,10 +341,14 @@ impl Service {
         let log = Log::file(&opts.log_dir, LOG_FILE);
         let cfg = Config::load_or_init(&opts.home)?;
         // What a Host may do from the start (exec-permission spec §4.3, defaults): once, kept closed once closed.
-        match rapp_net::trust::add_defaults(&opts.home, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())) {
-            Ok(added) if !added.is_empty() => log.event(Lvl::Info, "trust_defaults", json!({"added": added})),
-            Ok(_) => {}
-            Err(e) => log.event(Lvl::Warn, "trust_defaults_error", json!({"err": format!("{e:#}")})),
+        // Into the data root's file, the one the gate reads (`opts.home` is its `local/`); none before login.
+        if let Some(root) = &opts.data_root {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            match rapp_net::trust::add_defaults(root, now) {
+                Ok(added) if !added.is_empty() => log.event(Lvl::Info, "trust_defaults", json!({"added": added})),
+                Ok(_) => {}
+                Err(e) => log.event(Lvl::Warn, "trust_defaults_error", json!({"err": format!("{e:#}")})),
+            }
         }
         if cfg.legacy_dropped {
             log.event(Lvl::Info, "relay_legacy_dropped", json!({}));
