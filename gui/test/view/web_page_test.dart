@@ -113,11 +113,19 @@ void main() {
     expect(made.single['url'], 'http://localhost:5173');
   });
 
-  testWidgets('on a computer too, another device\'s own address is not handed to this one\'s browser', (t) async {
+  testWidgets('on a computer every address goes to the system browser, a device\'s own one too', (t) async {
     browserHere = false;
     final c = await home(t);
     await link(t, c, 'http://localhost:5173/', device: 'mac-mini');
-    expect(find.text('这个地址在 mac-mini 上，这里打不开'), findsOneWidget);
+    expect(system, ['http://localhost:5173/']);
+    expect(find.text('这个地址在 mac-mini 上，这里打不开'), findsNothing);
+  });
+
+  testWidgets('another device\'s address that is not its own opens here', (t) async {
+    final c = await home(t);
+    await link(t, c, 'http://192.168.1.2', device: 'mac-mini');
+    expect(find.byType(WebPage), findsOneWidget);
+    expect(made.single['url'], 'http://192.168.1.2');
     expect(system, isEmpty);
   });
 
@@ -215,6 +223,19 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byType(WebPage), findsNothing);
     expect(find.text('home'), findsOneWidget);
+  });
+
+  testWidgets('done closes the whole stack, even when the page on top can go back', (t) async {
+    final c = await home(t);
+    await link(t, c, 'https://one.test/');
+    await link(t, t.element(find.byType(WebPage)), 'https://two.test/');
+    ch.bus.add(WebState(id(), url: 'https://two.test/b', canBack: true, canForward: false));
+    await t.pump();
+    await t.tap(find.byKey(DocAction.done.key));
+    await t.pumpAndSettle();
+    expect(find.byType(WebPage), findsNothing);
+    expect(find.text('home'), findsOneWidget);
+    expect(ch.backs, isEmpty);
   });
 
   testWidgets('done closes the whole stack', (t) async {

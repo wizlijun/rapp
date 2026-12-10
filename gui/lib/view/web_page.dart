@@ -48,18 +48,20 @@ String loopbackWords(String device) =>
 
 /// Opens [url]: http and https in the browser on a phone or tablet, as a page on top of it; what else, and every address on
 /// a computer, in the system's browser. [device]: the display name of the device it came from ('' when not known), null
-/// when it is this one's; an address that is that device's own is not opened here. [deviceId] is that device's id. Done
-/// when the page leaves.
+/// when it is this one's; on a phone or tablet an address that is that device's own is not opened. [deviceId] is that
+/// device's id, unused for now: the port lease (localhost-lease spec) goes in before the computer's shortcut below,
+/// comparing it with this device's id, so that another device's own address is lent there too. Done when the page leaves.
 Future<void> openLink(BuildContext context, String url, {String? device, String? deviceId, MobileChannel? channel}) async {
   final uri = Uri.tryParse(url);
   if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return systemBrowser(url);
-  if (device != null && isLoopback(uri.host)) return _anotherDevicesOwn(context, device);
+  // A computer's browser: [deviceId] tells this device's own sessions from another's, which needs the port lease first.
   if (!browserHere) return systemBrowser(url);
+  if (device != null && isLoopback(uri.host)) return _anotherDevicesOwn(context, device);
   return openInBrowser(context, (_) => WebPage(url, channel: channel ?? mobileChannel));
 }
 
-/// An address that is the device's of [device] itself, on any platform. Here the port lease (localhost-lease spec) will lend
-/// that device's port; until then the person is told it cannot be opened here.
+/// An address that is the device's of [device] itself, on a phone or tablet. Here the port lease (localhost-lease spec) will
+/// lend that device's port; until then the person is told it cannot be opened here.
 void _anotherDevicesOwn(BuildContext context, String device) =>
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(loopbackWords(device))));
 
