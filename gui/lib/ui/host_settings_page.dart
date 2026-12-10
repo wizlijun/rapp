@@ -14,6 +14,7 @@ import '../host_settings_model.dart';
 import '../term/attach_source.dart';
 import 'components_page.dart';
 import 'host_avatar.dart';
+import 'host_onboard.dart';
 import 'host_profile_page.dart';
 import 'main_state.dart';
 import 'step_slider.dart';
@@ -38,6 +39,9 @@ abstract class HostSettingsLink {
 
   /// 「所有 Host 都这么叫我」: every other Host is told [call].
   void callEveryHost(String call, {String? except});
+
+  /// A call the owner gave that some Host was not told yet; null when every Host was.
+  String? get lastCall;
 
   /// Whether this app can pick a picture for the avatar (a photo or a file).
   bool get canPickAvatar;
@@ -95,6 +99,8 @@ class MainStateHostLink implements HostSettingsLink {
   Future<Map<String, dynamic>> hostInit(String deviceId, Map body) => state.hostInit(deviceId, body);
   @override
   void callEveryHost(String call, {String? except}) => state.callEveryHost(call, except: except);
+  @override
+  String? get lastCall => state.owedCalls.values.lastOrNull;
 
   @override
   bool get canPickAvatar => state.termPort?.attachSource != null;
@@ -143,13 +149,40 @@ class HostSettingsScope extends InheritedWidget {
   bool updateShouldNotify(HostSettingsScope o) => o.link != link;
 }
 
-/// Opens device [deviceId]'s Host settings; where nothing can ask for them, its 「档案」.
-Future<void> openHostSettings(BuildContext context, String deviceId) {
+/// Opens device [deviceId]'s Host settings; where nothing can ask for them, its 「档案」. A device without a Host (no
+/// rapp-host.json, the component off) gets 上岗 first, and the settings once the Host is at work.
+Future<void> openHostSettings(BuildContext context, String deviceId) async {
   final nav = Navigator.of(context);
-  if (HostSettingsScope.maybeOf(context) == null) {
-    return nav.push(MaterialPageRoute<void>(builder: (_) => HostProfilePage(deviceId)));
+  final link = HostSettingsScope.maybeOf(context);
+  if (link == null) {
+    return nav.push<void>(MaterialPageRoute<void>(builder: (_) => HostProfilePage(deviceId)));
   }
-  return nav.push(MaterialPageRoute<void>(builder: (_) => HostSettingsPage(deviceId)));
+  if (await _noHost(link, deviceId)) {
+    if (!nav.mounted || !await openHostOnboard(nav.context, deviceId)) return;
+    if (!nav.mounted) return;
+    return nav.push<void>(MaterialPageRoute<void>(builder: (_) => HostSettingsPage(deviceId, hint: onboardDoneText)));
+  }
+  if (!nav.mounted) return;
+  return nav.push<void>(MaterialPageRoute<void>(builder: (_) => HostSettingsPage(deviceId)));
+}
+
+/// `host_get` says no rapp-host.json and the Host component is off (or not in a list asked for once). When either
+/// cannot be asked, there may be a Host: the settings page says what it can.
+Future<bool> _noHost(HostSettingsLink link, String deviceId) async {
+  try {
+    if ((await link.hostGet(deviceId))['config'] != null) return false;
+  } catch (_) {
+    return false;
+  }
+  final comps = link.componentsOf(deviceId);
+  if (comps != null && comps.items == null && !comps.old && !comps.offline) {
+    try {
+      await comps.refresh().timeout(const Duration(seconds: 5));
+    } catch (_) {
+      return false;
+    }
+  }
+  return !(comps?.items?.where((c) => c.id == 'host').firstOrNull?.on ?? false);
 }
 
 /// The Host row's 「设置 ›」 on the 组件 page.
@@ -158,7 +191,7 @@ Widget hostSettingsBuilder(BuildContext context, ComponentsSource source, Compon
       _ => Scaffold(appBar: AppBar(title: const Text('Host')), body: const Center(child: Text('还没读到这台设备'))),
     };
 
-String _today() {
+String hostToday() {
   final d = DateTime.now();
   String two(int n) => n.toString().padLeft(2, '0');
   return '${d.year}-${two(d.month)}-${two(d.day)}';
@@ -170,8 +203,11 @@ String _bare(String p) => p.length > 1 ? p.replaceFirst(RegExp(r'[/\\]+$'), '') 
 const _toolNames = {'claude': 'Claude Code', 'codex': 'Codex'};
 
 class HostSettingsPage extends StatefulWidget {
-  const HostSettingsPage(this.deviceId, {super.key});
+  const HostSettingsPage(this.deviceId, {super.key, this.hint});
   final String deviceId;
+
+  /// Said once when the page opens (「上岗了，Host 正在启动」).
+  final String? hint;
 
   @override
   State<HostSettingsPage> createState() => _HostSettingsPageState();
@@ -206,6 +242,28 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   String get _id => widget.deviceId;
 
   ComponentItem? get _item => _comps?.items?.where((c) => c.id == 'host').firstOrNull;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.hint case final h?) WidgetsBinding.instance.addPostFrameCallback((_) => _say(h));
+  }
+
+  void _say(String s) {
+    if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(s)));
+  }
+
+  /// 「上岗」 on a device without a Host; once it is at work the page reads it again.
+  Future<void> _onboard() async {
+    if (!await openHostOnboard(context, _id) || !mounted) return;
+    final profiles = HostProfilesScope.maybeOf(context);
+    if (profiles != null) unawaited(profiles.load(_id));
+    _comps?.refresh().catchError((_) {});
+    final was = _draft;
+    await _load();
+    if (!identical(was, _draft)) was?.dispose();
+    _say(onboardDoneText);
+  }
 
   @override
   void didChangeDependencies() {
@@ -333,10 +391,10 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
           'dir': to,
           'harness': tool == HostTool.custom ? (harnesses.firstOrNull ?? 'claude') : tool.name,
           'name': d.name.isEmpty ? 'Host' : d.name,
-          'since': d.since.isEmpty ? _today() : d.since,
+          'since': d.since.isEmpty ? hostToday() : d.since,
           if (d.call.isNotEmpty) 'call': d.call,
         });
-        if (init['ok'] != true) {
+        if (!hostInitOk(init)) {
           final failed = [for (final s in (init['steps'] as List? ?? const [])) if (s is Map && s['ok'] != true) s].firstOrNull;
           return '新目录没准备好：${failed?['step'] ?? ''} ${failed?['why'] ?? init['error'] ?? ''}'.trim();
         }
@@ -440,7 +498,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
             } else if (d == null) {
               body = const Center(child: CircularProgressIndicator());
             } else if (none) {
-              body = _NoHost(key: const Key('host-none'));
+              body = _NoHost(key: const Key('host-none'), onOnboard: _onboard);
             } else {
               body = Column(children: [
                 _Band(
@@ -702,12 +760,12 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         value: d.since.isEmpty ? '没写' : d.since,
         onTap: host
             ? () async {
-                final v = (await _askText(context, '入职日', d.since, hint: _today()))?.trim();
+                final v = (await _askText(context, '入职日', d.since, hint: hostToday()))?.trim();
                 if (v == null) return;
                 if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(v)) {
                   d.since = v;
                 } else if (mounted) {
-                  ScaffoldMessenger.maybeOf(this.context)?.showSnackBar(SnackBar(content: Text('日期要写成 ${_today()} 这样')));
+                  ScaffoldMessenger.maybeOf(this.context)?.showSnackBar(SnackBar(content: Text('日期要写成 ${hostToday()} 这样')));
                 }
               }
             : null,
@@ -839,7 +897,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   Future<void> _versionUp(HostSettingsDraft d) async {
     final note = await _askText(context, '这一版改了什么', '', hint: '一行，可以空着');
     if (note == null) return;
-    final today = _today();
+    final today = hostToday();
     final v = [
       // No list yet: the first version is the first day's.
       if (d.versions.isEmpty) {'since': d.since, 'note': ''},
@@ -1042,7 +1100,8 @@ class _TopBar extends StatelessWidget {
 }
 
 class _NoHost extends StatelessWidget {
-  const _NoHost({super.key});
+  const _NoHost({super.key, required this.onOnboard});
+  final VoidCallback onOnboard;
 
   @override
   Widget build(BuildContext context) {
@@ -1051,8 +1110,7 @@ class _NoHost extends StatelessWidget {
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Text(hostNoneText, style: _base(context).copyWith(color: t.text)),
         const SizedBox(height: 16),
-        // 上岗 comes with the onboarding (plan Task 8).
-        const FilledButton(key: Key('host-onboard'), onPressed: null, child: Text('上岗')),
+        FilledButton(key: const Key('host-onboard'), onPressed: onOnboard, child: const Text('上岗')),
       ]),
     );
   }

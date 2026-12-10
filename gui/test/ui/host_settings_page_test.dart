@@ -12,6 +12,7 @@ import 'package:rapp/paths.dart';
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/ui/components_page.dart';
+import 'package:rapp/ui/host_onboard.dart';
 import 'package:rapp/ui/host_settings_page.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
@@ -128,6 +129,8 @@ class FakeLink implements HostSettingsLink {
 
   @override
   void callEveryHost(String call, {String? except}) => calls.add(call);
+  @override
+  String? get lastCall => null;
 }
 
 Map<String, dynamic> profile() => {
@@ -319,11 +322,61 @@ void main() {
     expectFits(tester, 'old 岗位');
   });
 
-  testWidgets('no config and the component off: no Host yet, 上岗 greyed', (tester) async {
+  testWidgets('no config and the component off: 上岗 puts the Host to work and the page reads it again', (tester) async {
     final link = FakeLink(comps: FakeComps(on: false))..config = null;
     await show(tester, link);
     expect(find.text(hostNoneText), findsOneWidget);
-    expect(tester.widget<FilledButton>(find.byKey(const Key('host-onboard'))).onPressed, isNull);
+    await tester.tap(find.byKey(const Key('host-onboard')));
+    await tester.pumpAndSettle();
+    expect(find.byType(HostOnboard), findsOneWidget);
+    await tester.tap(find.byKey(const Key('onboard-next')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('onboard-next')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('onboard-go')));
+    await tester.pumpAndSettle();
+    expect(link.inits.single['dir'], '/Users/x/rapp/agent/dev1');
+    expect(find.byType(HostOnboard), findsNothing);
+    expect(find.text(hostNoneText), findsNothing);
+    expect(find.text(onboardDoneText), findsOneWidget);
+  });
+
+  testWidgets('a device without a Host: opening its settings starts 上岗, then lands on the settings', (tester) async {
+    final link = FakeLink(comps: FakeComps(on: false))..config = null;
+    await show(tester, link, home: opener());
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.byType(HostOnboard), findsOneWidget);
+    expect(find.byType(HostSettingsPage), findsNothing);
+    // Closed: nothing opens.
+    await tester.tap(find.byKey(const Key('onboard-close')));
+    await tester.pumpAndSettle();
+    expect(find.byType(HostSettingsPage), findsNothing);
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    for (final k in ['onboard-next', 'onboard-next', 'onboard-go']) {
+      await tester.tap(find.byKey(Key(k)));
+      await tester.pumpAndSettle();
+    }
+    expect(find.byType(HostSettingsPage), findsOneWidget);
+    expect(find.text(onboardDoneText), findsOneWidget);
+  });
+
+  testWidgets('a device with a Host: its settings open at once', (tester) async {
+    final link = FakeLink(comps: FakeComps(on: false));
+    await show(tester, link, home: opener());
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.byType(HostOnboard), findsNothing);
+    expect(find.byType(HostSettingsPage), findsOneWidget);
+  });
+
+  test('host_init from the hub has no ok: the steps say it', () {
+    expect(hostInitOk({'ok': true, 'steps': []}), isTrue);
+    expect(hostInitOk({'ok': false, 'steps': []}), isFalse);
+    expect(hostInitOk({'steps': [{'step': 'dir', 'ok': true}, {'step': 'component', 'ok': true}]}), isTrue);
+    expect(hostInitOk({'steps': [{'step': 'dir', 'ok': true}, {'step': 'skills', 'ok': false}]}), isFalse);
+    expect(hostInitOk({'steps': []}), isFalse);
   });
 
   testWidgets('它叫你 for every Host: the call goes in this Host part and to the others', (tester) async {

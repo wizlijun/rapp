@@ -83,6 +83,7 @@ class HostProfile {
     this.version,
     this.avatarTag,
     this.avatarProblem,
+    this.call,
     this.ledger = false,
     this.at = 0,
     this.today = const HostTense(),
@@ -103,6 +104,9 @@ class HostProfile {
 
   /// Why the picture could not be read, in words.
   final String? avatarProblem;
+
+  /// How the Host calls its owner (`profile.call`); null when not written.
+  final String? call;
 
   /// There are daily rows.
   final bool ledger;
@@ -125,6 +129,7 @@ class HostProfile {
         version: HostVersion.fromJson(m['version']),
         avatarTag: m['avatar'] is Map ? _str((m['avatar'] as Map)['tag']) : null,
         avatarProblem: _str(m['avatar_problem']),
+        call: _str(m['call']),
         ledger: m['ledger'] == true,
         at: _int(m['at']) ?? 0,
         today: HostTense.fromJson(m['today']) ?? const HostTense(),
@@ -204,6 +209,9 @@ class HostProfiles extends ChangeNotifier {
     final a = _avatars[id];
     return a != null && a.tag == _profiles[id]?.avatarTag ? a.bytes : null;
   }
+
+  /// How some Host already loaded calls its owner; null when none has a call.
+  String? get anyCall => _profiles.values.map((p) => p.call).where((c) => c != null && c.isNotEmpty).firstOrNull;
 
   /// Why the last ask failed, in words; null when it did not.
   String? problemOf(String id) => _problems[id];
