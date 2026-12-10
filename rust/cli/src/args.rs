@@ -59,11 +59,15 @@ rapp auth give <设备> <目录> [--for 时长] [--move] [--json]   在金库那
 rapp auth take <设备> [--json]         收回；通行证本身要在金库里撤
 rapp auth ls [--log] [--json]          给了谁、什么时候到期；--log 看最近 50 条记录
 rapp auth run [--from 设备] -- <命令…>  带着通行包运行一条命令：它用得到金库里的钥匙，拿不到钥匙
-rapp host init [--dir 目录]            把这个目录设成 Host 目录：写默认的 rapp-host.json，存下现在的终端、等你定、规则文件
+rapp host init [--dir 目录]            把这个目录设成 Host 目录：写默认的 rapp-host.json（档案里记下名字和今天入职），存下现在的终端、等你定、规则文件
 rapp host patrol [--dry-run] [--dir 目录] [--json]   巡检一轮：比上一轮、发汇报（去重）、写日志；退出码 10 = 要 Host 判断
 rapp host status|diff|decide|rules [--dir 目录] [--json]   看上一轮和叫醒、终端的变化、等你定、规则文件的改动（都不写文件）
 rapp host emit <键> <文字> [--level info|ask|clear] [--force] [--dir 目录]   以时间开头发一句：和上次一样且送到了就不发，没送到重发 1 次
 rapp host install --harness claude|codex [--dir 目录]   把 Host 的技能写进这个目录（Claude Code 的 skill，或 Codex 的 AGENTS.md 一节）
+rapp host profile [--dir 目录] [--json]   看 Host 的档案：名字、入职、版本，今天、这一期和累计的出勤、工时、工作量和工资
+                                     （档案写在 rapp-host.json 的 \"profile\" 里，名字、入职日、头像、版本都写在它里面，不要写在最外层：
+                                      \"profile\": {\"name\": \"Taichi Mori\", \"since\": \"2026-12-04\", \"avatar\": \"头像.png\", \"versions\": [{\"since\": \"2026-12-07\", \"note\": \"换成 Fable 5.2\"}]}
+                                      头像是 Host 目录里的 PNG 或 JPEG，不超过 512 KB；写完不用重启）
 （Host 目录：--dir，没写就看环境变量 RAPP_HOST_DIR，再没有就是当前目录）
 rapp trust ls [--json]               列出放开给 Host 的种类（放开只能在「全局设置 › 放行」里做）
 rapp trust close <种类> [--json]      收回一个种类，以后这一类又要问人
@@ -457,6 +461,13 @@ mod tests {
         assert_eq!(p("unshare 8000"), Ok(Cmd::Unshare { port: 8000 }));
         assert_eq!(p("hosts"), Ok(Cmd::Hosts));
         assert_eq!(p("pipe 123456789.rapp 22"), Ok(Cmd::Pipe { to: "123456789.rapp".into(), port: 22 }));
+    }
+
+    #[test]
+    fn host_profile_usage_shows_how_to_write_one() {
+        assert!(USAGE.contains("\nrapp host profile "));
+        assert!(USAGE.contains(r#""profile": {"name": "Taichi Mori", "since": "2026-12-04", "avatar": "头像.png", "versions": [{"since": "2026-12-07", "note": "换成 Fable 5.2"}]}"#));
+        assert!(USAGE.contains("不要写在最外层"));
     }
 
     #[test]

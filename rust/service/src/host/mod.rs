@@ -3,8 +3,21 @@
 
 mod check;
 mod component;
+mod ledger;
 mod plan;
+pub(crate) mod serve;
 mod upgrade;
 
 pub use component::{HostComponent, HostOpts};
 pub use plan::Waits;
+
+/// The Host as the Host component sees it now (`State::host_now`), for counting what its team does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HostNow {
+    /// Its directory.
+    pub dir: std::path::PathBuf,
+    /// Its terminal's name.
+    pub name: String,
+    /// Its terminal's whole id (`term:pty:<key>`), while it has one.
+    pub term: Option<String>,
+}

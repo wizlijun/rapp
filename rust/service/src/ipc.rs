@@ -194,6 +194,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                         crate::ai_usage::serve::ipc(state, &cmd).await
                     }
                     "tokens_all" => tokens_all(state, &cmd).await,
+                    "host_profile" if cmd["device"].is_string() => host_profile_at(state, &cmd).await,
+                    "host_profile" => crate::host::serve::reply(state, cmd["avatar"].as_str()).await,
                     "watch_ai_usage" => {
                         watching_ai = true;
                         continue;
@@ -400,7 +402,7 @@ fn by(cmd: &Value) -> update::By {
 fn in_history(v: &Value) -> bool {
     let shown = match v["ev"].as_str() {
         Some("session_start" | "session_end" | "term_inputs" | "auth_fail" | "rejected" | "input_blocked" | "unlock" | "auto_lock" | "auto_lock_failed"
-            | "no_lock_set" | "no_lock_refused" | "no_lock_hold_failed" | "component_set" | "component_refused" | "ai_usage_link" | "ai_usage_link_failed" | "ai_usage_clear" | "ai_usage_refused") => true,
+            | "no_lock_set" | "no_lock_refused" | "no_lock_hold_failed" | "component_set" | "component_refused" | "ai_usage_link" | "ai_usage_link_failed" | "ai_usage_clear" | "ai_usage_refused" | "host_profile_refused") => true,
         Some("request") => v["result"] != "ok" && !matches!(v["op"].as_str(), Some("watch_terms" | "watch_labels" | "load" | "watch_load" | "components" | "watch_components" | "ai_usage" | "watch_ai_usage" | "ai_usage_daily" | "ai_usage_refresh")),
         _ => false,
     };
@@ -626,22 +628,51 @@ async fn components_at(state: &Arc<State>, cmd: &Value) -> Value {
 /// `ai_usage_tasks` / `ai_usage_daily` with `device` (`rapp tokens tasks|daily <设备>`): this device's answer or the
 /// other device's, with its `device` and `name`.
 async fn ai_usage_at(state: &Arc<State>, cmd: &Value) -> Value {
+    let op = if cmd["cmd"] == "ai_usage_tasks" {
+        rapp_net::msg::Op::AiUsageTasks { since: cmd["since"].as_i64().unwrap_or(0), until: cmd["until"].as_i64() }
+    } else {
+        rapp_net::msg::Op::AiUsageDaily { days: cmd["days"].as_u64().unwrap_or(30) }
+    };
+    let Some((mut r, id, dname)) = at_device(state, cmd, crate::ai_usage::serve::ipc(state, cmd), op).await else {
+        return err("unknown name");
+    };
+    r["device"] = json!(id);
+    r["name"] = json!(dname);
+    r
+}
+
+/// `host_profile` with `device`: the Host's profile on this device or on the other one, with the device's `device` and
+/// `device_name` (`name` is the Host's).
+async fn host_profile_at(state: &Arc<State>, cmd: &Value) -> Value {
+    let have = cmd["avatar"].as_str();
+    let op = rapp_net::msg::Op::HostProfile { avatar: have.map(String::from) };
+    let Some((mut r, id, dname)) = at_device(state, cmd, crate::host::serve::reply(state, have), op).await else {
+        return err("unknown name");
+    };
+    r["device"] = json!(id);
+    r["device_name"] = json!(dname);
+    r
+}
+
+/// The answer of the device `cmd["device"]` names, with its id and name: `local` for this one, `op` sent to another (an
+/// older one that does not know it is `old version`). None: no device has that name.
+async fn at_device(
+    state: &Arc<State>,
+    cmd: &Value,
+    local: impl std::future::Future<Output = Value>,
+    op: rapp_net::msg::Op,
+) -> Option<(Value, String, String)> {
     let name = cmd["device"].as_str().unwrap_or("");
-    let (mut r, id, dname) = match device_of(state, name) {
+    Some(match device_of(state, name) {
         Device::Local => {
             let (id, dname) = {
                 let cfg = state.cfg.lock().unwrap();
                 (cfg.id.clone().unwrap_or_default(), cfg.name.clone())
             };
-            (crate::ai_usage::serve::ipc(state, cmd).await, id, dname)
+            (local.await, id, dname)
         }
-        Device::Unknown => return err("unknown name"),
+        Device::Unknown => return None,
         Device::Remote(id, dname) => {
-            let op = if cmd["cmd"] == "ai_usage_tasks" {
-                rapp_net::msg::Op::AiUsageTasks { since: cmd["since"].as_i64().unwrap_or(0), until: cmd["until"].as_i64() }
-            } else {
-                rapp_net::msg::Op::AiUsageDaily { days: cmd["days"].as_u64().unwrap_or(30) }
-            };
             let r = match tokio::time::timeout(HOSTS_WAIT, crate::pipe::request(state, &id, &op)).await {
                 Ok(Ok(r)) if r["error"] == "unknown op" => err("old version"),
                 Ok(Ok(r)) => r,
@@ -650,10 +681,7 @@ async fn ai_usage_at(state: &Arc<State>, cmd: &Value) -> Value {
             };
             (r, id, dname)
         }
-    };
-    r["device"] = json!(id);
-    r["name"] = json!(dname);
-    r
+    })
 }
 
 /// `rapp tokens`: every device's AI usage snapshot (or why there is none), this one first. `devices` narrows it.

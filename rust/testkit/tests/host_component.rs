@@ -54,7 +54,7 @@ impl Rig {
         script(
             &root.join("host.sh"),
             &format!(
-                "echo $$ >> '{at}/pids'\npwd >> '{at}/starts'\nsaid=\n\
+                "echo $$ >> '{at}/pids'\npwd >> '{at}/starts'\n[ -e '{at}/slow' ] && sleep 3\nsaid=\n\
                  while [ -t 0 ]; do\n\
                  want=idle\n[ -e '{at}/ask' ] && want=blocked:kind=permission\n\
                  [ \"$want\" = \"$said\" ] || printf '\\033]7501;state=%s\\007' \"$want\"\nsaid=$want\n\
@@ -704,4 +704,91 @@ async fn until_emit(a: &Rig, port: u16, f: impl Fn(&Value) -> bool) {
         assert!(Instant::now() < end, "never: {got:?} {}", a.item().await);
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+// ---- attendance and the ledger (Host profile spec §4.3, §4.4) ----
+
+/// The lines of `name` in the Host's `.rapp-host/`.
+fn books(root: &Path, name: &str) -> Vec<Value> {
+    let p = root.join("agent").join(ID).join(".rapp-host").join(name);
+    std::fs::read_to_string(p).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
+fn beat(root: &Path) -> bool {
+    root.join("agent").join(ID).join(".rapp-host/beat").is_file()
+}
+
+/// The heartbeat file says the component was switched off.
+fn beat_says_off(root: &Path) -> bool {
+    let t = std::fs::read_to_string(root.join("agent").join(ID).join(".rapp-host/beat")).unwrap_or_default();
+    serde_json::from_str::<Value>(&t).is_ok_and(|v| v["off"] == true)
+}
+
+/// Rules the patrol cannot read do not keep the Host from being started (spec §9, 4th point of the plan).
+#[tokio::test]
+async fn bad_rules_file_still_starts_the_host() {
+    let a = Rig::start(host_opts(), |root| {
+        std::fs::write(root.join("agent").join(ID).join("rapp-host.json"), r#"{"zq": 1}"#).unwrap();
+        saved(root, json!({"start": ["/bin/bash", root.join("host.sh"), WORD], "patrol": true}));
+    })
+    .await;
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    a.wait_item("degraded", Some("巡检出错了，原因已排进送给 Host 的“巡检：”")).await;
+    assert_eq!(a.terminals().await, ["host"]);
+}
+
+/// The Host's program ends: a gap of `term`, closed when the component started it again; today's row has it.
+#[tokio::test]
+async fn attendance_term_back_rapp() {
+    let a = Rig::start(host_opts(), |root| saved(root, settings(root))).await;
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    a.until("a heartbeat", |a| beat(&a.root)).await;
+    // The next start takes a few of its minutes.
+    std::fs::write(a.root.join("slow"), "").unwrap();
+    assert!(kill("-TERM", &a.lines("pids")[0]));
+    a.until("a second start", |a| a.lines("starts").len() == 2).await;
+    let back = |g: &Value| g["why"] == "term" && g["back"] == "rapp" && g["to"].as_u64() > g["from"].as_u64();
+    a.until("the gap is closed", |a| books(&a.root, "attendance.jsonl").iter().any(back)).await;
+    let term = |r: &Value| r["down_min"]["term"].as_u64().unwrap_or(0);
+    a.until("today's row has it", |a| books(&a.root, "days.jsonl").last().is_some_and(|r| term(r) > 0)).await;
+    let rows = books(&a.root, "days.jsonl");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0]["up_min"].as_u64().is_some(), "{rows:?}");
+}
+
+/// Switched off for longer than a gap: `off`, closed when it is switched on again.
+#[tokio::test]
+async fn component_off_is_off() {
+    let a = Rig::start(host_opts(), |root| saved(root, settings(root))).await;
+    a.until("a heartbeat", |a| beat(&a.root)).await;
+    let r = a.set(json!({"on": false})).await;
+    assert_eq!(r["component"]["status"], "off", "{r}");
+    // Marked, so that a service restart in between does not make it `service`.
+    assert!(beat_says_off(&a.root));
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(books(&a.root, "attendance.jsonl").iter().all(|g| g["why"] != "off"));
+    let r = a.set(json!({"on": true})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let off = |g: &Value| g["why"] == "off" && g["back"] == "start";
+    a.until("an off gap", |a| books(&a.root, "attendance.jsonl").iter().any(off)).await;
+    assert!(!beat_says_off(&a.root), "taken back once on");
+}
+
+/// Text terminals switched off for longer than a gap: `term` at once, not `service` once they are back (spec §4.4).
+#[tokio::test]
+async fn terminals_off_is_term() {
+    let a = Rig::start(host_opts(), |root| saved(root, settings(root))).await;
+    a.until("a heartbeat", |a| beat(&a.root)).await;
+    let r = a.ipc(json!({"cmd": "set_term", "allow": false})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    a.wait_item("degraded", Some("文字终端没有打开")).await;
+    let open = |g: &Value| g["why"] == "term" && g["to"].is_null();
+    a.until("a term gap at once", |a| books(&a.root, "attendance.jsonl").iter().any(open)).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let r = a.ipc(json!({"cmd": "set_term", "allow": true})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let back = |g: &Value| g["why"] == "term" && g["back"] == "rapp";
+    a.until("the gap is closed", |a| books(&a.root, "attendance.jsonl").iter().any(back)).await;
+    let gaps = books(&a.root, "attendance.jsonl");
+    assert!(gaps.iter().all(|g| g["why"] == "term"), "{gaps:?}");
 }

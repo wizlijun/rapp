@@ -709,6 +709,12 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
   Future<List<AiTask>> aiUsageTasks({required int since, int? until}) async =>
       AiTask.listFrom((await _remoteRequest({'cmd': 'ai_usage_tasks', 'since': since, 'until': ?until}))['tasks']);
 
+  /// The Host profile of this machine, or with [device] (an id or a name) of that one, which then also says its
+  /// `device_name`. [avatar] is the tag of the picture already held, whose data then does not come again. Refusals
+  /// (`component_off`, `old version`, `offline`) are thrown.
+  Future<Map<String, dynamic>> hostProfile({String? avatar, String? device}) =>
+      _remoteRequest({'cmd': 'host_profile', 'avatar': ?avatar, 'device': ?device});
+
   /// This machine's last [days] daily rows, newest first.
   Future<AiDaily> aiUsageDaily(int days) async => AiDaily.fromJson(await _remoteRequest({'cmd': 'ai_usage_daily', 'days': days}));
 

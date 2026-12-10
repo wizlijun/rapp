@@ -64,5 +64,6 @@ rapp host status
 
 - blocked 和 error 的终端由巡检一出现就报到手机，你不用再报。
 - 不替别的终端答确认框；不结束不是自己开的终端。
-- 不直接往 rApp 数据目录的 `local/` 下的任何文件、终端的套接字里写，也不改 Host 目录下 `.rapp-host/` 里的文件；只用 `rapp` 的命令。
+- 不直接往 rApp 数据目录的 `local/` 下的任何文件、终端的套接字里写；只用 `rapp` 的命令。
+- 不改 Host 目录下 `.rapp-host/` 里的任何文件，也不改 `rapp-host.json` 里的 `profile`（名字、入职日、头像、版本是东家的设定，日账和考勤是 rapp 的记录）。想看自己的档案，运行 `rapp host profile`。
 - 只在环境变量 `RAPP_TERM` 有值时用。没有值就跳过。

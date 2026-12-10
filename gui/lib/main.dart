@@ -15,6 +15,7 @@ import 'embed/state_rules.dart';
 import 'embed/worker_session_port.dart';
 import 'embed/session_link.dart';
 import 'embed/linux_session_host.dart';
+import 'host_profile_model.dart';
 import 'hub_client.dart';
 import 'loopback_http.dart';
 import 'platform_caps.dart';
@@ -283,6 +284,8 @@ class _App extends StatelessWidget {
         debugShowCheckedModeBanner: false,
         theme: themeDataFor(st.prefs.theme, textSize: textSize),
         themeMode: ThemeMode.dark,
+        // Above the root Navigator: the Host badges and the 「档案」 page they push read it.
+        builder: (_, child) => HostProfilesScope(profiles: st.hostProfiles, child: child!),
         home: home,
       ),
     );

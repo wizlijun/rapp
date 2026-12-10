@@ -2202,6 +2202,7 @@ version = "0.15.175"
 dependencies = [
  "anyhow",
  "chrono",
+ "data-encoding",
  "http-body-util",
  "hyper",
  "hyper-util",

@@ -863,6 +863,11 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   Future<AiUsage> aiUsageClear(String id) async =>
       AiUsage.fromJson(await _request({'cmd': 'ai_usage_clear', 'id': id}, 'ai_usage'));
 
+  /// Device [id]'s Host profile (`host_profile`, as `rapp host profile --json` prints it there); [avatar] is the tag of
+  /// the picture already held, whose data then does not come again. Refusals (`component_off`, `old version`) are thrown.
+  Future<Map<String, dynamic>> hostProfile(String id, {String? avatar}) =>
+      _request({'cmd': 'host_profile', 'id': id, 'avatar': ?avatar}, 'host_profile');
+
   /// Device [id]'s load once, as the hub answers `load` (`ok` stripped); [top] asks for the process list too. The
   /// device's refusal (`unknown op`, `no data`) is thrown.
   Future<Map<String, dynamic>> loadNow(String id, {bool top = false}) =>
