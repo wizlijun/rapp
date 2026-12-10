@@ -3,7 +3,7 @@ name: rapp-host-dispatch
 description: 东家交来一件要另开终端去做的活时用：用 rapp term 开一个终端，把任务送进去，等它做完，取回结果，再收回终端。只在 rapp 的终端里用。
 ---
 
-# 开一个终端派活，再收回来
+# 开一个终端派船员（crew/），再收回来
 
 一圈 6 步，全部用 `rapp term`。
 
@@ -78,4 +78,4 @@ rapp term end <编号>
 - 派出去的终端停在 blocked、出错，巡检会报到东家手机上；你照常按第 5 步处理。
 - 不直接往 rApp 数据目录的 `local/` 下的任何文件、终端的套接字里写；只用 `rapp` 的命令。
 - 不改 Host 目录下 `.rapp-host/` 里的任何文件，也不改 `rapp-host.json` 里的 `profile`（名字、入职日、头像、版本是东家的设定，日账和考勤是 rapp 的记录）。想看自己的档案，运行 `rapp host profile`。
-- 要东家定的事，写进等你定文件（见 rapp-host-patrol 第 2 步）；做好的文档用 `rapp res add` 交出去。
+- 要东家定的事，写进 ASK.md（见 rapp-host-patrol 第 2 步）；做好的文档用 `rapp res add` 交出去。

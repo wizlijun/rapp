@@ -1,0 +1,39 @@
+//! The Host directory's file names: the English ones are the default, the Chinese ones are what older directories
+//! still have (spec 2026-12-10-rapp-host-english-names-design.md §2, §4.2).
+
+/// `(new, old)`, in the order of the spec's table.
+pub const DOCS: [(&str, &str); 8] = [
+    ("MISSION.md", "角色说明.md"),
+    ("CORE.md", "责任清单.md"),
+    ("SOUL.md", "脾气.md"),
+    ("PATROL.md", "巡检清单.md"),
+    ("ASK.md", "等你定.md"),
+    ("STATUS.md", "现状.md"),
+    ("LESSONS.md", "经验.md"),
+    ("RECORD.md", "责任账.md"),
+];
+
+/// The patrol log, `(new, old)`.
+pub const LOG: (&str, &str) = ("log/patrol.md", "实验/巡检日志.md");
+
+/// The old name of the new name `new`, when it has one.
+pub fn old_of(new: &str) -> Option<&'static str> {
+    if new == LOG.0 {
+        return Some(LOG.1);
+    }
+    DOCS.iter().find(|(n, _)| *n == new).map(|(_, o)| *o)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_names_by_new_name() {
+        assert_eq!(old_of("ASK.md"), Some("等你定.md"));
+        assert_eq!(old_of("log/patrol.md"), Some("实验/巡检日志.md"));
+        assert_eq!(old_of("CLAUDE.md"), None);
+        assert_eq!(DOCS[0], ("MISSION.md", "角色说明.md"));
+        assert_eq!(DOCS[7], ("RECORD.md", "责任账.md"));
+    }
+}

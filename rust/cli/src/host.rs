@@ -201,7 +201,7 @@ pub async fn run(what: What, o: Opts) {
             if i.config_written {
                 lines.push(format!("已写出默认配置：{}", dir.join(rapp_patrol::config::FILE).display()));
             }
-            lines.push(format!("已存下：{} 个终端，{} 条等你定，{} 个规则文件", i.terms, i.decide, i.rules));
+            lines.push(format!("已存下：{} 个终端，{} 条待定（ASK.md），{} 个规则文件", i.terms, i.decide, i.rules));
             if let Some((f, n)) = &i.imported {
                 lines.push(format!("已从 {f} 导入 {n} 个汇报 key 的发送记录"));
             }
@@ -328,7 +328,7 @@ async fn status(out: Out, dir: &Path) {
         Ok(c) => {
             lines.push(format!("配置：{}，每 {} 分钟一轮", rapp_patrol::config::FILE, c.every_minutes));
             let f = |n: &Option<String>| n.clone().unwrap_or_else(|| "（不用）".into());
-            lines.push(format!("日志文件：{}；等你定：{}；现状：{}", f(&c.files.log), f(&c.files.decide), f(&c.files.status)));
+            lines.push(format!("日志文件：{}；待定（ASK.md）：{}；现状（STATUS.md）：{}", f(&c.files.log), f(&c.files.decide), f(&c.files.status)));
         }
         Err(e) => lines.push(format!("配置：{e}")),
     }

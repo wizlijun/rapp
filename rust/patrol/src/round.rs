@@ -155,15 +155,16 @@ impl Patrol {
         let (cfg, now) = (&self.cfg, &self.now);
         let (mut wakes, mut errors) = (Vec::new(), Vec::new());
         let diff = terms::diff(self.snap.as_ref(), &rows, cfg.blocked_rounds);
+        let decide_name = cfg.file_name(&self.dir, &cfg.files.decide).unwrap_or_default();
         let items = self.read_decide(&mut errors);
         let (new_q, answered) = match &items {
             Some(items) => decide::diff(self.decide_old.as_deref(), items),
             None => (Vec::new(), Vec::new()),
         };
         for i in &answered {
-            wakes.push(answered_reason(i));
+            wakes.push(answered_reason(i, &decide_name));
         }
-        let marks = rules::marks(&self.dir, &cfg.watch);
+        let marks = rules::marks(&self.dir, &cfg.watch_paths(&self.dir));
         let changed = rules::diff(self.marks_old.as_ref(), &marks);
         if !changed.is_empty() {
             wakes.push(format!("Host 的规则文件被改了：{}", changed.join("；")));
@@ -234,9 +235,9 @@ impl Patrol {
         Round { emits, rows, fail: None, diff, items, marks, wakes, errors }
     }
 
-    /// The items of `等你定.md`; none when it is not used. One that cannot be read keeps the last ones.
+    /// The items of the ask file (`ASK.md`); none when it is not used. One that cannot be read keeps the last ones.
     fn read_decide(&self, errors: &mut Vec<String>) -> Option<Vec<Item>> {
-        let name = self.cfg.files.decide.as_deref()?;
+        let name = self.cfg.file_name(&self.dir, &self.cfg.files.decide)?;
         let path = self.cfg.file(&self.dir, &self.cfg.files.decide)?;
         match std::fs::read_to_string(&path) {
             Ok(t) => Some(decide::parse(&t)),
@@ -315,8 +316,9 @@ impl Patrol {
             summary += &if round.diff.changes.is_empty() { "和上轮一样".to_string() } else { round.diff.changes.join("；") };
             summary += &format!("；{}", terms::counts(rows));
             if let Some(items) = &round.items {
+                let ask = self.cfg.file_name(&self.dir, &self.cfg.files.decide).unwrap_or_default();
                 let pending: Vec<String> = items.iter().filter(|i| !i.done).map(|i| i.n.to_string()).collect();
-                summary += &if pending.is_empty() { "；等你定没有待定的事".to_string() } else { format!("；等你定第 {} 条没答复", pending.join("、")) };
+                summary += &if pending.is_empty() { format!("；{ask} 没有待定的事") } else { format!("；{ask} 第 {} 条没答复", pending.join("、")) };
             }
             let said = if sent_said.is_empty() { "没变化，没发".to_string() } else { sent_said.join("；") };
             format!("{when} | {} | {summary}（rapp） | {said}", rows.len())
@@ -379,10 +381,10 @@ fn push_wakes(s: &Store, reasons: &[String]) -> Result<(), String> {
 }
 
 /// Why an answered item wakes the Host: the answer whole when it says `答复：`, the question short.
-fn answered_reason(i: &Item) -> String {
+fn answered_reason(i: &Item, file: &str) -> String {
     match i.text.split_once("答复：") {
-        Some((q, a)) => format!("等你定第 {} 条（{}）有了答复：{}", i.n, chars(q.trim(), 60), chars(a.trim(), 400)),
-        None => format!("等你定第 {} 条有了答复：{}", i.n, chars(&i.text, 200)),
+        Some((q, a)) => format!("{file} 第 {} 条（{}）有了答复：{}", i.n, chars(q.trim(), 60), chars(a.trim(), 400)),
+        None => format!("{file} 第 {} 条有了答复：{}", i.n, chars(&i.text, 200)),
     }
 }
 
@@ -391,7 +393,7 @@ fn is_round(line: &str) -> bool {
     line.matches(" | ").count() >= 3
 }
 
-/// The first of 现状.md's 手上的事.
+/// The first of the status file's (`STATUS.md`) 手上的事.
 pub fn first_task(text: &str) -> Option<String> {
     let rest = &text[text.find("手上的事：\n")? + "手上的事：\n".len()..];
     let rest = rest.trim_start().strip_prefix("1.")?;
@@ -550,7 +552,7 @@ pub fn view_decide(dir: &Path) -> Result<Value, String> {
 pub fn view_rules(dir: &Path) -> Result<Vec<String>, String> {
     let cfg = Config::load(dir)?;
     let old: Option<Marks> = Store::of(dir).load(RULES);
-    Ok(rules::diff(old.as_ref(), &rules::marks(dir, &cfg.watch)))
+    Ok(rules::diff(old.as_ref(), &rules::marks(dir, &cfg.watch_paths(dir))))
 }
 
 /// The files `written` (by `rapp host install`) as they are now become the last round's, so that they wake nobody;
@@ -563,7 +565,7 @@ pub fn refresh_rules(dir: &Path, written: &[PathBuf]) -> Result<(), String> {
     let _lock = s.lock_wait(LOCK_WAIT)?;
     let cfg = Config::load(dir).unwrap_or_default();
     let mut old: Marks = s.load(RULES).unwrap_or_default();
-    for (k, v) in rules::marks(dir, &cfg.watch) {
+    for (k, v) in rules::marks(dir, &cfg.watch_paths(dir)) {
         let path = crate::config::rel(dir, &k).unwrap_or_default();
         if written.contains(&path) {
             old.insert(k, v);
@@ -584,21 +586,21 @@ pub struct Init {
 }
 
 /// Writes the default config if there is none (its `profile`: `name`, starting `today`, the local date), and keeps
-/// the terminals, 等你定 and the rule files as the last round. Nothing is sent.
+/// the terminals, the ask file and the rule files as the last round. Nothing is sent.
 pub fn init(dir: &Path, rows: &[Row], name: &str, today: NaiveDate) -> Result<Init, String> {
     let s = Store::of(dir);
     let _lock = s.lock()?;
     let path = dir.join(crate::config::FILE);
     let config_written = !path.exists();
     if config_written {
-        store::write_atomic(&path, Config::default_json_with(name, today).as_bytes())?;
+        store::write_atomic(&path, Config::default_json_in(Some(dir), name, today).as_bytes())?;
     }
     let cfg = Config::load(dir)?;
     let snap = Snap { rows: rows.to_vec(), streak: terms::diff(None, rows, 0).streak };
     s.save(TERMS, &snap)?;
     let items = cfg.file(dir, &cfg.files.decide).and_then(|p| std::fs::read_to_string(p).ok()).map(|t| decide::parse(&t)).unwrap_or_default();
     s.save(DECIDE, &items)?;
-    let marks = rules::marks(dir, &cfg.watch);
+    let marks = rules::marks(dir, &cfg.watch_paths(dir));
     s.save(RULES, &marks)?;
     let mut imported = None;
     if !s.has(sent::FILE) {
@@ -713,7 +715,7 @@ mod tests {
         assert_eq!(sent[0].1, "12-10 09:15 终端 n1（claude，目录 /w）停在 blocked，在等人答复，请去看一下；本机 2 个终端，没有别的 error 或 blocked");
         assert_eq!(
             o.line,
-            "2026-12-10 09:15 JST | 2 | 2 个终端，n1 从 working 变成 blocked；1 个 blocked，1 个空的 shell；等你定第 2 条没答复（rapp） | patrol {\"sink\":true}"
+            "2026-12-10 09:15 JST | 2 | 2 个终端，n1 从 working 变成 blocked；1 个 blocked，1 个空的 shell；等你定.md 第 2 条没答复（rapp） | patrol {\"sink\":true}"
         );
         assert!(o.wakes.is_empty());
         assert!(h.read("实验/巡检日志.md").ends_with(&format!("{}\n", o.line)));
@@ -721,7 +723,7 @@ mod tests {
         // The same again: nothing to send, and the line says so.
         let (o, sent) = h.round(at(10, 9, 30), Ok(vec![row("1", "blocked", "4", "claude"), row("2", "-", "-", "zsh")]), true);
         assert!(sent.is_empty());
-        assert!(o.line.ends_with("和上轮一样；1 个 blocked，1 个空的 shell；等你定第 2 条没答复（rapp） | 没变化，没发"), "{}", o.line);
+        assert!(o.line.ends_with("和上轮一样；1 个 blocked，1 个空的 shell；等你定.md 第 2 条没答复（rapp） | 没变化，没发"), "{}", o.line);
         // Back: said once.
         let (_, sent) = h.round(at(10, 9, 45), Ok(vec![row("1", "idle", "5", "claude"), row("2", "-", "-", "zsh")]), true);
         assert_eq!(sent[0].1, "12-10 09:45 终端 n1 已从 blocked 恢复，不用再处理；本机 2 个终端，没有别的 error 或 blocked");
@@ -806,12 +808,36 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
         std::fs::write(h.dir().join("等你定.md"), "- [x] 一 答复：好\n- [x] 二 答复：可以\n- [ ] 三\n").unwrap();
         std::fs::write(h.dir().join("巡检清单.md"), "new rules").unwrap();
         let (o, sent) = h.round(at(10, 9, 0), Ok(vec![]), true);
-        assert_eq!(o.wakes, ["等你定第 2 条（二）有了答复：可以", "Host 的规则文件被改了：巡检清单.md 被改了"]);
+        assert_eq!(o.wakes, ["等你定.md 第 2 条（二）有了答复：可以", "Host 的规则文件被改了：巡检清单.md 被改了"]);
         let k = keys(&sent);
         assert!(k.contains(&"decide-3") && k.contains(&"decide-2"), "{k:?}");
         let clear = sent.iter().find(|(k, _)| k == "decide-2").unwrap();
         assert_eq!(clear.1, "");
         assert!(sent.iter().any(|(k, t)| k == "decide-3" && t == "12-10 09:00 三"));
+    }
+
+    #[test]
+    fn init_keeps_old_names() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("等你定.md"), "- [ ] 一\n").unwrap();
+        std::fs::write(t.path().join("巡检清单.md"), "r").unwrap();
+        init(t.path(), &[], "work", today()).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(t.path().join(crate::config::FILE)).unwrap()).unwrap();
+        assert_eq!(v["files"]["decide"], "等你定.md");
+        assert_eq!((v["files"]["status"].as_str(), v["files"]["log"].as_str()), (Some("STATUS.md"), Some("log/patrol.md")));
+        let w: Vec<&str> = v["watch"].as_array().unwrap().iter().map(|s| s.as_str().unwrap()).collect();
+        assert!(w.contains(&"巡检清单.md") && !w.contains(&"PATROL.md") && w.contains(&"MISSION.md"), "{w:?}");
+    }
+
+    #[test]
+    fn wake_words_use_the_file_in_use() {
+        let h = Host::new();
+        std::fs::remove_file(h.dir().join("等你定.md")).unwrap();
+        std::fs::write(h.dir().join("ASK.md"), "- [ ] 一\n- [ ] 二\n").unwrap();
+        init(h.dir(), &[], "host", today()).unwrap();
+        std::fs::write(h.dir().join("ASK.md"), "- [ ] 一\n- [x] 二 答复：行\n").unwrap();
+        let (o, _) = h.round(at(10, 9, 0), Ok(vec![]), true);
+        assert_eq!(o.wakes, ["ASK.md 第 2 条（二）有了答复：行"]);
     }
 
     #[test]
@@ -836,7 +862,7 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
         // round.json cannot be written: the wake is queued all the same.
         std::fs::create_dir_all(h.dir().join(".rapp-host/round.json")).unwrap();
         assert!(p.finish(r, false, true).is_err());
-        assert_eq!(wakes(h.dir())[0], "等你定第 2 条（二）有了答复：行");
+        assert_eq!(wakes(h.dir())[0], "等你定.md 第 2 条（二）有了答复：行");
     }
 
     #[test]

@@ -18,7 +18,7 @@ pub type SentMap = BTreeMap<String, Sent>;
 
 pub const FILE: &str = "sent.json";
 /// The files of bin/host that `init` takes the keys from.
-pub const OLD_FILES: [&str; 2] = ["实验/已发.md", "已发.md"];
+pub const OLD_FILES: [&str; 3] = ["lab/sent.md", "实验/已发.md", "已发.md"];
 
 /// Whether `key` is to be sent with `content`.
 pub fn should_send(map: &SentMap, key: &str, content: &str, force: bool) -> bool {
@@ -49,6 +49,11 @@ pub fn import_md(text: &str) -> SentMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_files_start_with_the_new_name() {
+        assert_eq!(OLD_FILES, ["lab/sent.md", "实验/已发.md", "已发.md"]);
+    }
 
     #[test]
     fn emit_dedupe_rules() {
