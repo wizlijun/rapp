@@ -19,7 +19,7 @@ use rapp_patrol::install::{self, Harness};
 use rapp_patrol::profile::{tag, Profile, NAME_MAX};
 use rapp_patrol::store::{write_atomic, Store};
 use rapp_patrol::terms::Row;
-use rapp_patrol::{round, scaffold};
+use rapp_patrol::{decide, round, scaffold};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -85,7 +85,26 @@ fn get_at(dir: &Path, home: &Path) -> Result<Value, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Value::Null, Value::Null),
         Err(e) => return Err(format!("{FILE} 读不了：{e}")),
     };
-    Ok(json!({"ok": true, "dir": dir, "config": config, "rev": rev, "harnesses": harnesses}))
+    let last = round::last_round(dir).filter(|r| r.epoch > 0).map(|r| json!({"at": r.at, "epoch": r.epoch}));
+    let (ask_file, ask_open) = match config.is_null() {
+        true => (Value::Null, Value::Null),
+        false => asks(dir),
+    };
+    Ok(json!({
+        "ok": true, "dir": dir, "config": config, "rev": rev, "harnesses": harnesses,
+        "round": last, "ask_file": ask_file, "ask_open": ask_open,
+    }))
+}
+
+/// The ASK file in use (its old name while only that one is there) and how many of its items wait for the owner, as
+/// the patrol reads them; nulls when the config cannot be read.
+fn asks(dir: &Path) -> (Value, Value) {
+    let Ok(cfg) = Config::load(dir) else { return (Value::Null, Value::Null) };
+    let open = cfg
+        .file(dir, &cfg.files.decide)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map_or(0, |t| decide::parse(&t).iter().filter(|i| !i.done).count());
+    (json!(cfg.file_name(dir, &cfg.files.decide)), json!(open))
 }
 
 // ---- host_set ----
@@ -463,6 +482,31 @@ mod tests {
         assert_eq!((&v["ok"], &v["config"], &v["rev"]), (&json!(true), &Value::Null, &Value::Null), "{v}");
         assert_eq!(v["dir"], json!(t.path()));
         assert!(v["harnesses"].is_array());
+    }
+
+    #[test]
+    fn get_round_and_open_asks() {
+        let t = host(FIXTURE);
+        // No round yet, no ASK.md yet: no round, nothing open.
+        let v = get_at(t.path(), t.path()).unwrap();
+        assert_eq!((&v["round"], &v["ask_open"], &v["ask_file"]), (&Value::Null, &json!(0), &json!("ASK.md")), "{v}");
+        let store = Store::of(t.path()).root;
+        std::fs::create_dir_all(&store).unwrap();
+        let round = json!({"at": "2026-12-11 09:30", "epoch": 1_800_000_000u64, "who": "component", "line": "ok"});
+        std::fs::write(store.join(round::ROUND), round.to_string()).unwrap();
+        std::fs::write(t.path().join("ASK.md"), "# ASK\n\n- [ ] 一\n- [x] 二 答复：好\n- [ ] 三\n  - [ ] 缩进的不算\n").unwrap();
+        let v = get_at(t.path(), t.path()).unwrap();
+        assert_eq!(v["round"], json!({"at": "2026-12-11 09:30", "epoch": 1_800_000_000u64}), "{v}");
+        assert_eq!(v["ask_open"], 2);
+        // The old Chinese name is the one in use while only it is there.
+        let old = host(FIXTURE);
+        std::fs::write(old.path().join("等你定.md"), "- [ ] 一\n").unwrap();
+        let v = get_at(old.path(), old.path()).unwrap();
+        assert_eq!((&v["ask_open"], &v["ask_file"]), (&json!(1), &json!("等你定.md")), "{v}");
+        // Without rapp-host.json there is nothing to count.
+        let none = tempfile::tempdir().unwrap();
+        let v = get_at(none.path(), none.path()).unwrap();
+        assert_eq!((&v["round"], &v["ask_open"], &v["ask_file"]), (&Value::Null, &Value::Null, &Value::Null), "{v}");
     }
 
     #[test]
