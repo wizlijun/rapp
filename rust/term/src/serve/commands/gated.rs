@@ -216,6 +216,7 @@ impl Worker {
             result: None,
             told: false,
             window: None,
+            wid: 0,
         };
         self.gate.put(card);
         drop(step);
@@ -305,17 +306,24 @@ impl Worker {
         let window = gate::window_of(&card, &live, pty_id);
         self.gate.set_window(target, window.clone());
         if let Some(w) = window {
-            self.show_window(&w, &live).await;
+            self.show_window(&w, &live, false).await;
         }
     }
 
-    /// Brings the window of `window` (a terminal of `live`) to the card it is to show now, or none. Errors are let be: the
-    /// card is answered in the app and on the phone all the same.
-    async fn show_window(&self, window: &str, live: &[Status]) {
+    /// Brings the window of `window` (a terminal of `live`) to the card it is to show now, or none; `clear`: takes the
+    /// one there away first, and with it any answer kept to it. What to show is read under [`gate::Gate::windows`], so the
+    /// last send is the state as it is. Errors are let be: the card is answered in the app and on the phone all the same.
+    async fn show_window(&self, window: &str, live: &[Status], clear: bool) {
         let Some(st) = live.iter().find(|s| pty_id(s) == window) else { return };
         let Ok((path, token)) = self.reach(st) else { return };
-        let shown = self.gate.shown_in(window).map(|c| WindowCard { seq: c.seq, line: c.window_line(c.target.id == window) });
-        let _ = local::card(&path, &token, shown.as_ref()).await;
+        let _one = self.gate.windows.lock().await;
+        if clear {
+            let _ = local::card(&path, &token, None).await;
+        }
+        let shown = self.gate.shown_in(window).map(|c| WindowCard { seq: c.wid, line: c.window_line(c.target.id == window) });
+        if shown.is_some() || !clear {
+            let _ = local::card(&path, &token, shown.as_ref()).await;
+        }
     }
 
     /// What follows a card's result: its audit line, its window let go, and the end of the terminal it opened when that
@@ -323,7 +331,7 @@ impl Worker {
     async fn settled(&self, card: &Card, outcome: &Outcome, by: Option<String>, at: Option<&str>) {
         if let Some(w) = &card.window {
             let live = self.pty_statuses().await;
-            self.show_window(w, &live).await;
+            self.show_window(w, &live, true).await;
         }
         let via = if card.open.is_some() { audit::via::OPEN } else { audit::via::SEND };
         let mut line = card.line(via, outcome, by);
@@ -560,6 +568,7 @@ impl Worker {
             result: None,
             told: false,
             window: None,
+            wid: 0,
         };
         let id = card.target.id.clone();
         self.gate.put(card);
@@ -686,5 +695,57 @@ mod tests {
         assert_eq!(ahead(&run, &cmd), Ahead::Pass);
         run.ps = None;
         assert_eq!(ahead(&run, &cmd), Ahead::Literal);
+    }
+
+    fn waiting_card(target: &str, window: &str) -> Card {
+        Card {
+            seq: 1,
+            target: Term { id: target.into(), name: "t".into(), cwd: None },
+            caller: Some(Caller { dev: "1".into(), term: "term:pty:host".into() }),
+            caller_here: true,
+            caller_name: "host".into(),
+            text: "touch x".into(),
+            enter: true,
+            keys: vec![],
+            verdict: kinds(&["touch"]),
+            note: None,
+            st_seq: Some(3),
+            input: 0,
+            since: now(),
+            open: None,
+            result: None,
+            told: false,
+            window: Some(window.into()),
+            wid: 0,
+        }
+    }
+
+    /// A window's status with `answer`.
+    fn window_st(name: &str, answer: Option<(u64, bool)>) -> Status {
+        let mut v = json!({"v": 3, "name": name, "key": name, "command": "zsh", "cols": 80, "rows": 24, "activity": 0, "viewers": 0, "pid": 1, "tty": "/dev/ttys001"});
+        if let Some((seq, allow)) = answer {
+            v["answer"] = json!({"seq": seq, "allow": allow});
+        }
+        serde_json::from_value(v).unwrap()
+    }
+
+    /// n typed in the window that shows a card is a person's no, with nothing said; an answer by another number, or from
+    /// another window, leaves it waiting. (y, which sends to a live terminal, is in `tests/serve.rs`.)
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_window_answer_settles_its_card_as_a_persons_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = Worker::new("t".into(), crate::serve::ServeOpts::new(dir.path().join("term.json")), tokio::sync::mpsc::unbounded_channel().0);
+        let host = "term:pty:host";
+        let host_name = crate::id::TermId::parse(host).unwrap().name;
+        w.gate.put(waiting_card("term:pty:a", host));
+        let wid = w.gate.card("term:pty:a").unwrap().wid;
+        // Partial: the target is not in the scan, and that voids nothing.
+        w.sweep_cards(&[window_st(&host_name, Some((wid + 1, false)))], true).await;
+        assert!(w.gate.waiting("term:pty:a").is_some(), "another number");
+        w.sweep_cards(&[window_st("other", Some((wid, false)))], true).await;
+        assert!(w.gate.waiting("term:pty:a").is_some(), "another window");
+        w.sweep_cards(&[window_st(&host_name, Some((wid, false)))], true).await;
+        assert_eq!(w.gate.card("term:pty:a").unwrap().result.map(|r| r.0), Some(Outcome::Denied(None)));
     }
 }

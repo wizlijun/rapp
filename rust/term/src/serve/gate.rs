@@ -18,6 +18,7 @@ use rapp_net::trust::Trust;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 /// The keys a person answers a card with: not keys, never sent anywhere.
@@ -123,6 +124,9 @@ pub struct Card {
     pub told: bool,
     /// The terminal whose window shows it (its id): [`window_of`] when it was put; none when no window does.
     pub window: Option<String>,
+    /// The number its window shows it by, unique in this serve and above any an earlier one gave: given by
+    /// [`Gate::put`]. Never `seq`, which two cards on two targets can share.
+    pub wid: u64,
 }
 
 impl Card {
@@ -246,6 +250,10 @@ pub struct Gate {
     pub decided: tokio::sync::Notify,
     /// One gate decision at a time: what a target is like and what is done about it are one step.
     pub step: tokio::sync::Mutex<()>,
+    /// One window op at a time: what a window is to show is read and sent as one step, so an older send never lands last.
+    pub windows: tokio::sync::Mutex<()>,
+    /// The next [`Card::wid`].
+    next_wid: AtomicU64,
     root: Option<PathBuf>,
     home: PathBuf,
 }
@@ -259,7 +267,17 @@ impl Gate {
     /// `root`: the data root (its `local/trust.json`, `local/audit/`); none: nothing is open and nothing is written.
     pub fn new(root: Option<PathBuf>) -> Gate {
         let home = rapp_net::config::user_home().unwrap_or_else(|| PathBuf::from("/"));
-        Gate { cards: Default::default(), notes: Default::default(), decided: Default::default(), step: Default::default(), root, home }
+        Gate {
+            cards: Default::default(),
+            notes: Default::default(),
+            decided: Default::default(),
+            step: Default::default(),
+            windows: Default::default(),
+            // From the clock: a holder may still keep an answer to a number an earlier serve gave.
+            next_wid: AtomicU64::new(audit::now_ms()),
+            root,
+            home,
+        }
     }
 
     pub fn trust(&self) -> Trust {
@@ -315,7 +333,8 @@ impl Gate {
             .cloned()
     }
 
-    pub fn put(&self, card: Card) {
+    pub fn put(&self, mut card: Card) {
+        card.wid = self.next_wid.fetch_add(1, Ordering::Relaxed);
         lock(&self.cards).insert(card.target.id.clone(), card);
     }
 
@@ -331,14 +350,15 @@ impl Gate {
         shown_in(&lock(&self.cards), window).cloned()
     }
 
-    /// What was typed in the windows of `live` to the card each shows: its target, its `seq`, and the key of a person's
-    /// reply it stands for ([`ALLOW`] or [`DENY`]). An answer to a card the window does not show (now) is none.
+    /// What was typed in the windows of `live` to the card each shows, by its [`Card::wid`]: its target, its `seq`, and the
+    /// key of a person's reply it stands for ([`ALLOW`] or [`DENY`]). An answer to a card the window does not show (now)
+    /// is none.
     pub fn window_answers(&self, live: &[Status], id_of: impl Fn(&Status) -> String) -> Vec<(String, u64, &'static str)> {
         let cards = lock(&self.cards);
         live.iter()
             .filter_map(|s| {
                 let a = s.answer()?;
-                let c = shown_in(&cards, &id_of(s)).filter(|c| c.seq == a.seq)?;
+                let c = shown_in(&cards, &id_of(s)).filter(|c| c.wid == a.seq)?;
                 Some((c.target.id.clone(), c.seq, if a.allow { ALLOW } else { DENY }))
             })
             .collect()
@@ -487,6 +507,7 @@ mod tests {
             result: None,
             told: false,
             window: None,
+            wid: 0,
         }
     }
 
@@ -557,7 +578,7 @@ mod tests {
         assert_eq!(window_of(&far, &[st("a", false, None)], id), None);
     }
 
-    /// What was typed in a window answers only the card shown there, at its `seq`.
+    /// What was typed in a window answers only the card shown there, by the number it was shown with.
     #[cfg(unix)]
     #[test]
     fn a_window_answer_settles_only_its_card() {
@@ -569,16 +590,54 @@ mod tests {
         let mut other = card("term:pty:b", "term:pty:host");
         other.window = Some("term:pty:b".into());
         g.put(other);
-        assert_eq!(g.window_answers(&[st("a", true, Some((1, true)))], id), [("term:pty:a".to_string(), 1, ALLOW)]);
-        assert_eq!(g.window_answers(&[st("a", true, Some((1, false)))], id), [("term:pty:a".to_string(), 1, DENY)]);
-        assert!(g.window_answers(&[st("a", true, Some((2, true)))], id).is_empty(), "another seq");
+        let (a, b) = (g.card("term:pty:a").unwrap().wid, g.card("term:pty:b").unwrap().wid);
+        assert_ne!(a, b, "both have seq 1, but not the same number in a window");
+        assert_eq!(g.window_answers(&[st("a", true, Some((a, true)))], id), [("term:pty:a".to_string(), 1, ALLOW)]);
+        assert_eq!(g.window_answers(&[st("a", true, Some((a, false)))], id), [("term:pty:a".to_string(), 1, DENY)]);
+        assert!(g.window_answers(&[st("a", true, Some((1, true)))], id).is_empty(), "the card's seq is not its number");
+        assert!(g.window_answers(&[st("a", true, Some((b, true)))], id).is_empty(), "another card's number");
         assert!(g.window_answers(&[st("a", true, None)], id).is_empty());
-        assert!(g.window_answers(&[st("c", true, Some((1, true)))], id).is_empty(), "a window that shows no card");
+        assert!(g.window_answers(&[st("c", true, Some((a, true)))], id).is_empty(), "a window that shows no card");
         // b's window answers b, never a.
-        assert_eq!(g.window_answers(&[st("b", true, Some((1, true)))], id), [("term:pty:b".to_string(), 1, ALLOW)]);
+        assert_eq!(g.window_answers(&[st("b", true, Some((b, true)))], id), [("term:pty:b".to_string(), 1, ALLOW)]);
         // Once it has a result, nothing answers it.
         g.settle("term:pty:a", Outcome::Allowed);
-        assert!(g.window_answers(&[st("a", true, Some((1, true)))], id).is_empty());
+        assert!(g.window_answers(&[st("a", true, Some((a, true)))], id).is_empty());
+    }
+
+    /// Two cards of the same seq in one window (the Host's, for two targets): y to the one shown does not answer the
+    /// other, which is shown next and needs a y of its own.
+    #[cfg(unix)]
+    #[test]
+    fn two_cards_of_one_seq_in_one_window_are_answered_apart() {
+        let id = |s: &Status| format!("term:pty:{}", s.name);
+        let g = Gate::new(None);
+        let mut a = card("term:pty:a", "term:pty:host");
+        (a.window, a.since) = (Some("term:pty:host".into()), 100);
+        g.put(a);
+        let mut b = card("term:pty:b", "term:pty:host");
+        (b.window, b.since) = (Some("term:pty:host".into()), 200);
+        g.put(b);
+        let (wa, wb) = (g.card("term:pty:a").unwrap().wid, g.card("term:pty:b").unwrap().wid);
+        assert_eq!(g.shown_in("term:pty:host").map(|c| c.wid), Some(wb));
+        let y_b = [st("host", true, Some((wb, true)))];
+        assert_eq!(g.window_answers(&y_b, id), [("term:pty:b".to_string(), 1, ALLOW)]);
+        g.settle("term:pty:b", Outcome::Allowed);
+        assert_eq!(g.shown_in("term:pty:host").map(|c| c.wid), Some(wa));
+        assert!(g.window_answers(&y_b, id).is_empty(), "b's y, still in the status, is not a's");
+        assert!(g.waiting("term:pty:a").is_some());
+        assert_eq!(g.window_answers(&[st("host", true, Some((wa, true)))], id), [("term:pty:a".to_string(), 1, ALLOW)]);
+    }
+
+    /// A number in a window is never one an earlier serve gave: they start at the clock.
+    #[test]
+    fn window_numbers_go_on_from_the_clock() {
+        let before = rapp_net::audit::now_ms();
+        let g = Gate::new(None);
+        g.put(card("term:pty:a", "term:pty:host"));
+        g.put(card("term:pty:b", "term:pty:host"));
+        let (a, b) = (g.card("term:pty:a").unwrap().wid, g.card("term:pty:b").unwrap().wid);
+        assert!(a >= before && b > a, "{before} {a} {b}");
     }
 
     /// Two cards in one window: the newer is shown, and only it is answered there.
