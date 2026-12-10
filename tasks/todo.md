@@ -70,6 +70,19 @@
 
 ## 未经实机验证（交给用户验收）
 
+### Host 能力分层第 1 段：`rapp host`、组件巡检、跨 harness 技能（feat/host-cli-p1，2026-12-10）
+
+规格 `docs/superpowers/specs/2026-12-10-rapp-host-cli-design.md`，计划 `docs/superpowers/plans/2026-12-10-rapp-host-cli-p1.md`。库、CLI、组件都有单测；组件在 testkit 里用真 rapp-term 和脚本 Host 跑过“等你定答复 → 送‘巡检：…’、手机收到 clear”。Windows、Linux 只做了 `cargo check` 交叉编译，没跑测试。迁移步骤在规格 §11。
+
+- [ ] 1 Host 目录 `rapp host init` → 写出 rapp-host.json，导入 实验/已发.md；`rapp host patrol --dry-run` 和 `bin/host patrol --dry-run` 说的变化、要发的 key 一样
+- [ ] 2 组件设置加 `"patrol": true`、`say` 改成 240 分钟 → 15 分钟后 实验/巡检日志.md 多一行“（rapp）”；Host 终端里没有被送字
+- [ ] 3 让一个终端停在确认框 → 下一轮手机收到 patrol；答掉后再一轮收到“已从 blocked 恢复”
+- [ ] 4 在 等你定.md 里把一条改成 `- [x]` 并写答复 → 下一轮 Host 终端里出现“巡检：等你定第 N 条有了答复：…”，手机上这条的提醒消失
+- [ ] 5 改一下 巡检清单.md → 下一轮 Host 被叫醒，原因列出这个文件；Host 在忙时等它停下才送
+- [ ] 6 `rapp host install --harness claude` 后 Host 用新的 rapp-host-patrol 技能处理“巡检：…”；Codex 的 Host 用 `--harness codex` 写出的 AGENTS.md 一节
+- [ ] 7 Windows 机器：`rapp host init/patrol --dry-run` 能跑，组件巡检能叫醒 Host（Windows 的门禁和真机）
+- [ ] 8 Linux：`rapp host patrol` 能跑（组件在 Linux 上不支持，巡检靠手动或 cron）
+
 ### 内置浏览器第 1 段：手机和平板的阅读页（feat/browser-p1，2026-12-10）
 
 规格 `docs/superpowers/specs/2026-12-09-rapp-built-in-browser-design.md` §10 第 1 段，计划 `docs/superpowers/plans/2026-12-10-rapp-browser-p1.md`。iOS 在模拟器里跑过真加载（RunnerTests 的 ReaderTests），安卓只跑了 JVM 单测和 `build-android.sh debug`，**安卓整条链路没有在任何设备上开过**。
