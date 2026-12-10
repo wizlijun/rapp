@@ -70,6 +70,21 @@
 
 ## 未经实机验证（交给用户验收）
 
+### 会话历史第 2 段：收起和接回（feat/session-park）
+
+规格 `docs/superpowers/specs/2026-12-08-rapp-session-history-design.md` §7，计划 `docs/superpowers/plans/2026-12-10-rapp-session-history-p2.md`。
+
+- [ ] 1. 用 `rapp term open -- claude` 开两个同目录的 claude，各说一句暗号，各自 `rapp term park` 再 `rapp term resume --run`，各自答得出自己的暗号，第 2 行是 `convo=id`
+- [ ] 2. 手敲 `claude`、说暗号、`park`：屏上出现 `Session renamed to: rapp-<编号>`，`resume` 是 `convo=tag`，接回答得出暗号
+- [ ] 3. codex 同 2；opencode 同 1
+- [ ] 4. 发过 `/clear` 的 claude 收起再接回：不是 `convo=id`；直接在 Terminal 窗口里敲 `/clear` 也一样
+- [ ] 5. `rapp term park` 一个正在干活的：报错、退出码 3、终端还在；`--force` 收得掉
+- [ ] 6. 「结束终端」的和收起的都能 `resume`；重启后恢复提示里没有收起的
+- [ ] 7. 界面上恢复一个只能接最近一次的：提示行有那句提醒
+- [ ] 8. 别的设备上 `rapp term park`、`resume` 这台的终端；旧版本那台回 `unknown cmd`
+- [ ] **R7** agy 按名字接：收起时 `/rename rapp-<编号>`，接回前用 `agy conversations list --limit 0` 查成 ID，再 `agy --conversation=<ID>`；agy 找不到时不报错、开空对话，必须先查
+- [ ] **R12** 执行权限的放行卡片常作废（「终端变了，什么都没有送」）：带 `zsh -c` 的 `open` 3 次全作废、只按键的 5 次全作废，作废那一刻时间线里有一行 `in keys -`，见探查文件「顺带看到的」
+
 ### 内置浏览器第 1 段：手机和平板的阅读页（feat/browser-p1，2026-12-10）
 
 规格 `docs/superpowers/specs/2026-12-09-rapp-built-in-browser-design.md` §10 第 1 段，计划 `docs/superpowers/plans/2026-12-10-rapp-browser-p1.md`。iOS 在模拟器里跑过真加载（RunnerTests 的 ReaderTests），安卓只跑了 JVM 单测和 `build-android.sh debug`，**安卓整条链路没有在任何设备上开过**。
