@@ -109,6 +109,35 @@ pub enum Op {
         #[serde(default)]
         keys: Vec<String>,
     },
+    /// A person puts terminal session `term` away, whoever opened it; with `force` also while its program works or asks:
+    /// `{"ok":true}`. An older device answers "unknown op".
+    ParkTerm {
+        term: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        force: bool,
+    },
+    /// A person takes a terminal that is not alive up again, named by its key, in a window of `app` when the device has
+    /// that one: `{"ok":true,"term","convo"?}`. An older device answers "unknown op".
+    ResumeTerm {
+        term: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
+    },
+    /// The terminals that are not alive, as another device may see them: those put away (`parked`) or the others, a page
+    /// from the `from`th on: `{"ok":true,"rows","next"?}`. An older device answers "unknown op".
+    EndedTerms {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        parked: bool,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        from: u64,
+    },
+    /// The record of terminal `term`, as another device may see it, with a page of its timeline from the byte `from` on:
+    /// `{"ok":true,"term","live","row","lines","next"?}`. An older device answers "unknown op".
+    TermRecord {
+        term: String,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        from: u64,
+    },
     /// Give terminal session `term` the name `name`.
     RenameTerm { term: String, name: String },
     /// Keep the terminal apps of the device asked in this order: new terminals open in the first one it has. A device
@@ -638,6 +667,30 @@ mod tests {
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"forget_terms"})).unwrap(), Op::ForgetTerms { keys: vec![] });
         // `saved` is local to serve and no Op.
         assert!(serde_json::from_value::<Op>(json!({"op":"saved"})).is_err());
+    }
+
+    #[test]
+    fn the_inventory_ops_round_trip() {
+        for op in [
+            Op::ParkTerm { term: "t".into(), force: true },
+            Op::ResumeTerm { term: "1796734500T00".into(), app: Some("Terminal".into()) },
+            Op::EndedTerms { parked: true, from: 3 },
+            Op::TermRecord { term: "t".into(), from: 5 },
+        ] {
+            let v = serde_json::to_value(&op).unwrap();
+            assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+        }
+        let park = serde_json::from_value::<Op>(json!({"op":"park_term","term":"t"})).unwrap();
+        assert_eq!(park, Op::ParkTerm { term: "t".into(), force: false });
+        assert_eq!(serde_json::to_value(&park).unwrap(), json!({"op":"park_term","term":"t"}));
+        let resume = serde_json::from_value::<Op>(json!({"op":"resume_term","term":"t"})).unwrap();
+        assert_eq!(serde_json::to_value(&resume).unwrap(), json!({"op":"resume_term","term":"t"}));
+        let ended = serde_json::from_value::<Op>(json!({"op":"ended_terms"})).unwrap();
+        assert_eq!(ended, Op::EndedTerms { parked: false, from: 0 });
+        assert_eq!(serde_json::to_value(&ended).unwrap(), json!({"op":"ended_terms"}));
+        let record = serde_json::from_value::<Op>(json!({"op":"term_record","term":"t"})).unwrap();
+        assert_eq!(record, Op::TermRecord { term: "t".into(), from: 0 });
+        assert_eq!(serde_json::to_value(&record).unwrap(), json!({"op":"term_record","term":"t"}));
     }
 
     #[test]

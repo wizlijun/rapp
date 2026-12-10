@@ -5,6 +5,7 @@ import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/lifecycle.dart';
 import 'package:rapp/ui/main_state.dart' show endedHint;
+import 'package:rapp/ui/session_model.dart' show openVerb;
 
 void main() {
   test('offlineWords: reconnecting, waiting, retrying, stopped', () {
@@ -159,6 +160,9 @@ void main() {
     expect(disconnectWord('host says: taken over'), '这个窗口在另一台设备上打开了');
     expect(disconnectWord('rapp-client: host says: taken over by M'), '这个窗口在 M 上打开了');
     expect(reconnectLabel('host says: taken over by M'), '拿回来');
+    expect(takenOverWhere('host says: taken over by M'), '在 M 上开着');
+    expect(takenOverWhere('rapp-client: host says: taken over'), '在别的设备上开着');
+    expect(openVerb(Lamp.notOpened, takenOver: true), '拿回来');
     expect(reconnectLabel('connection closed'), '重连');
     expect(endedHint('Safari', 'rapp-client: host says: taken over by M'), 'Safari：这个窗口在 M 上打开了');
     expect(endedHint('Safari', 'host says: taken over'), 'Safari：这个窗口在另一台设备上打开了');
