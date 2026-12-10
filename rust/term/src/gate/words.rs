@@ -94,7 +94,12 @@ const ASKED: &str = "做一件永远要问的事";
 fn danger_class(argv: &[String], kind: &str) -> Option<Never> {
     danger(argv, kind)?;
     Some(match full_kind(argv, kind).as_str() {
-        "rm" | "git clean" | "git reset" | "git push" => Never::Delete,
+        "rm" | "git clean" | "git reset" => Never::Delete,
+        // Only a forced push is what never.rs asks about.
+        "git push" => {
+            let forced = argv.iter().any(|a| matches!(a.as_str(), "-f" | "--force" | "--force-with-lease") || a.starts_with("--force-with-lease=") || (!a.starts_with('-') && a.starts_with('+')));
+            return forced.then_some(Never::Delete);
+        }
         _ => Never::Publish,
     })
 }
@@ -334,6 +339,7 @@ mod tests {
             ("echo hi && npm install", k(&["echo", "npm install"]), "Host 要在 rapp 里装依赖"),
             ("sed -e s/a/b/ -i f.txt", k(&["sed"]), "Host 要在 rapp 里改 f.txt"),
             ("curl --data-raw hi example.com", k(&["curl"]), "Host 要在 rapp 里往 example.com 发请求，请求发出去就收不回来"),
+            ("sed -f script.sed -i f.txt", k(&["sed"]), "Host 要在 rapp 里改 f.txt"),
             ("sed -i s/a/b/ f.txt", k(&["sed"]), "Host 要在 rapp 里改 f.txt"),
             ("curl --request POST https://x.io/a", k(&["curl"]), "Host 要在 rapp 里往 x.io 发请求，请求发出去就收不回来"),
             ("curl --data-raw hi https://x.io/a", k(&["curl"]), "Host 要在 rapp 里往 x.io 发请求，请求发出去就收不回来"),
@@ -375,6 +381,8 @@ mod tests {
             let s = host(line, &Verdict::Never(Never::Security));
             assert_eq!(s, "Host 要在 rapp 里做一件永远要问的事，会改安全设置", "{line}");
         }
+        assert_eq!(host("git push origin x && rm -rf /", &Verdict::Never(Never::Delete)), "Host 要在 rapp 里删 /，删了找不回来");
+        assert_eq!(host("git push --force origin main", &Verdict::Never(Never::Delete)), "Host 要在 rapp 里把改动推到 origin，删了找不回来");
         // The act is named when the command itself is of the asked class.
         assert_eq!(host("ls && rm -rf /", &Verdict::Never(Never::Delete)), "Host 要在 rapp 里删 /，删了找不回来");
     }
