@@ -479,6 +479,7 @@ struct Request {
     by: Option<crate::by::By>,
     #[serde(default)]
     card: Option<super::window_card::WindowCard>,
+    #[serde(default)]
     force: bool,
 }
 
