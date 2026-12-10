@@ -610,7 +610,7 @@ async fn f6_open() {
     r.done();
 }
 
-/// What `serve` does every two seconds to list what can be restored.
+/// What `serve` does every two seconds to list what can be restored, and to count the records.
 #[test]
 #[ignore = "measures; see the top of the file"]
 fn f9_index() {
@@ -622,8 +622,8 @@ fn f9_index() {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     let mut look = || {
         let start = Instant::now();
-        let n = index.restorable(d.path(), &none, boot, now).len();
-        assert_eq!(n, 50);
+        let (offered, tally) = index.listed(d.path(), &none, boot, now);
+        assert_eq!((offered.len(), tally.ended), (50, 5000));
         start.elapsed().as_secs_f64() * 1000.0
     };
     let first = look();

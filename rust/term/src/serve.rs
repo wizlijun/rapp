@@ -18,7 +18,7 @@ use crate::proto::{self, Out, MAX_LINE};
 use crate::pty::launch;
 use crate::pty::local::{self, Status};
 use crate::pty::mask;
-use crate::pty::records::{Deleted, Index, Start};
+use crate::pty::records::{self, Deleted, Index, Start, Tally};
 use crate::pty::reply::When;
 use crate::pty::saved;
 use crate::pty::sweep;
@@ -311,6 +311,20 @@ enum Req {
         #[serde(default)]
         from: u64,
     },
+    /// The terminals that are not alive, as another device may see them: those put away (`parked`) or the others, a page from
+    /// the `from`th on.
+    Ended {
+        #[serde(default)]
+        parked: bool,
+        #[serde(default)]
+        from: u64,
+    },
+    /// The record of one, as another device may see it, with a page of its timeline from the byte `from` on.
+    Record {
+        term: String,
+        #[serde(default)]
+        from: u64,
+    },
 }
 
 /// The session list: this machine's sessions, and what it offers.
@@ -336,6 +350,10 @@ pub struct HostRow {
     /// The terminals that can be restored here, oldest start first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub saved: Vec<SavedRow>,
+    /// How many terminals that are not alive have their records here; none where none are kept (Windows) and from a version that
+    /// keeps none. With them it answers `ended` and `record`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub records: Option<Tally>,
 }
 
 /// A terminal that can be restored, as a list shows it: never its directory, environments or command.
@@ -798,6 +816,20 @@ impl Worker {
                 };
                 reply_line(&mut w, line).await
             }
+            Req::Ended { parked, from } => {
+                let v = match cfg {
+                    Ok(_) => self.ended_rows(parked, from).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Record { term, from } => {
+                let v = match cfg {
+                    Ok(_) => self.record_for_peer(&term, from).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
         };
         let _ = w.shutdown().await;
     }
@@ -820,13 +852,16 @@ impl Worker {
         TermList { terms, hosts: self.hosts(&statuses).await }
     }
 
-    /// This machine as a host, with the shells it has now and the terminals that can be restored: not those of
-    /// `live` or of any other holder still there.
+    /// This machine as a host, with the shells it has now, the terminals that can be restored (not those of `live` or of any other
+    /// holder still there) and how many records there are.
     async fn hosts(&self, live: &[Status]) -> Vec<HostRow> {
         let boot = self.boot_time();
-        let saved = self
-            .restorable(live)
-            .await
+        let listed = self.with_records(live, |r, dir, live, boot| r.listed(dir, live, boot, unix_now())).await;
+        let (saved, records) = match listed {
+            Ok((saved, tally)) => (saved, records::HISTORY.then_some(tally)),
+            Err(_) => (Vec::new(), None),
+        };
+        let saved = saved
             .into_iter()
             .map(|s| SavedRow {
                 boot: boot.is_some_and(|b| s.saved < b),
@@ -839,7 +874,7 @@ impl Worker {
             .collect();
         let order = self.app_order();
         let launchers = launch::in_order(self.found_launchers().await, &order);
-        vec![HostRow { host: None, launchers, ordered: Some(!order.is_empty()), shells: self.shells(), saved }]
+        vec![HostRow { host: None, launchers, ordered: Some(!order.is_empty()), shells: self.shells(), saved, records }]
     }
 
     fn shells(&self) -> Vec<Shell> {
@@ -2178,10 +2213,18 @@ mod tests {
         assert!(matches!(serde_json::from_str(r#"{"op":"watch"}"#).unwrap(), Req::Watch));
         let r: Req = serde_json::from_str(r#"{"op":"rename","term":"term:pty:ab","name":"x"}"#).unwrap();
         assert!(matches!(r, Req::Rename { .. }));
+        assert!(matches!(serde_json::from_str(r#"{"op":"ended"}"#).unwrap(), Req::Ended { parked: false, from: 0 }));
+        let r: Req = serde_json::from_str(r#"{"op":"ended","parked":true,"from":3}"#).unwrap();
+        assert!(matches!(r, Req::Ended { parked: true, from: 3 }), "{r:?}");
+        let r: Req = serde_json::from_str(r#"{"op":"record","term":"x","from":5}"#).unwrap();
+        assert!(matches!(r, Req::Record { ref term, from: 5 } if term == "x"), "{r:?}");
+        let r: Req = serde_json::from_str(r#"{"op":"record","term":"x"}"#).unwrap();
+        assert!(matches!(r, Req::Record { from: 0, .. }), "{r:?}");
         for bad in [
             r#"{"op":"nope"}"#,
             r#"{"op":"new","host":null,"command":["sh"],"cols":1,"rows":2}"#,
             r#"{"op":"open"}"#,
+            r#"{"op":"record"}"#,
             r#""list""#,
             "{",
         ] {
@@ -2402,7 +2445,8 @@ mod tests {
             first: None,
             started: 0,
         };
-        let hosts = vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new() }];
+        let hosts =
+            vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new(), records: None }];
         let list = TermList { terms: (0..1000).map(row).collect(), hosts };
         let cut = fit(list.clone());
         assert!(!cut.terms.is_empty() && cut.terms.len() < 1000);
@@ -2491,19 +2535,21 @@ mod tests {
             ordered: None,
             shells: shells_for_test(),
             saved: Vec::new(),
+            records: None,
         };
         let v = serde_json::to_value(&h).unwrap();
-        assert!(v.get("saved").is_none() && v.get("ordered").is_none(), "{v}");
+        assert!(v.get("saved").is_none() && v.get("ordered").is_none() && v.get("records").is_none(), "{v}");
         let old = r#"{"host":null,"launchers":["Terminal"],"shells":[{"name":"zsh","path":"/bin/zsh","default":true}]}"#;
         let back: HostRow = serde_json::from_str(old).unwrap();
         assert!(back.saved.is_empty());
         assert_eq!(back.launchers, ["Terminal"]);
         let row = SavedRow { key: "0123456789abcdef".into(), name: "t".into(), prog: None, saved: 5, boot: true, resume: false };
-        let h = HostRow { saved: vec![row.clone()], ..back };
+        let h = HostRow { saved: vec![row.clone()], records: Some(Tally { parked: 1, ended: 2 }), ..back };
         let v = serde_json::to_value(&h).unwrap();
         assert_eq!(v["saved"], json!([{"key": "0123456789abcdef", "name": "t", "saved": 5, "boot": true}]));
+        assert_eq!(v["records"], json!({"parked": 1, "ended": 2}));
         let back: HostRow = serde_json::from_value(v).unwrap();
-        assert_eq!(back.saved, [row]);
+        assert_eq!((back.saved, back.records), (vec![row], h.records));
     }
 
     /// A worker on `dir`, with the test shells, a launcher that does nothing and `boot` for the boot time.
@@ -2643,6 +2689,116 @@ mod tests {
         assert!(!json.contains("secret") && !json.contains("venv") && !json.contains("cmd"), "{json}");
         // The live one's file is still there.
         assert!(crate::pty::saved::read(&w.opts.pty_dir, live).is_some());
+    }
+
+    /// Written as it is: `saved::write` waits for the disk, which takes long for thousands.
+    fn put_snap(dir: &std::path::Path, s: &crate::pty::saved::Snapshot) {
+        std::fs::create_dir_all(dir.join("saved")).unwrap();
+        std::fs::write(crate::pty::saved::path(dir, &s.key), serde_json::to_vec(s).unwrap()).unwrap();
+    }
+
+    fn key_of(n: u64) -> String {
+        format!("{n:016x}")
+    }
+
+    /// The record of one that ended `how` at `at`, with its directory and command.
+    fn ended_snap(n: u64, how: &str, at: u64) -> crate::pty::saved::Snapshot {
+        let end = crate::pty::saved::End { how: how.into(), at, state: Some("idle".into()), by: None };
+        crate::pty::saved::Snapshot { end: Some(end), first: Some(format!("修 {n}")), ..snapshot(&key_of(n), Some("/secret/dir"), at) }
+    }
+
+    /// Three put away (1, 2, 3) and two ended (4, 5), the higher the later.
+    fn three_parked_two_ended(dir: &std::path::Path, now: u64) {
+        for (n, how) in [(1, "parked"), (2, "parked"), (3, "parked"), (4, "exited"), (5, "ended")] {
+            put_snap(dir, &ended_snap(n, how, now - 100 + n));
+        }
+    }
+
+    fn row_keys(v: &Value) -> Vec<String> {
+        v["rows"].as_array().unwrap().iter().map(|r| r["key"].as_str().unwrap().to_string()).collect()
+    }
+
+    #[tokio::test]
+    async fn ended_rows_split_parked_and_page() {
+        let d = tempfile::tempdir().unwrap();
+        let w = worker_in(d.path(), None);
+        let (dir, now) = (w.opts.pty_dir.clone(), unix_now());
+        three_parked_two_ended(&dir, now);
+        let parked = w.ended_rows(true, 0).await;
+        assert_eq!((&parked["ok"], row_keys(&parked)), (&json!(true), [3, 2, 1].map(key_of).to_vec()));
+        assert!(parked.get("next").is_none(), "{parked}");
+        let rest = w.ended_rows(false, 0).await;
+        assert_eq!(row_keys(&rest), [5, 4].map(key_of));
+        assert!(rest.get("next").is_none(), "{rest}");
+        assert!(!rest.to_string().contains("/secret"), "{rest}");
+        // Thousands, each with a long first line.
+        for n in 100..2100 {
+            put_snap(&dir, &crate::pty::saved::Snapshot { first: Some("修".repeat(80)), ..ended_snap(n, "exited", now - 10_000 - n) });
+        }
+        let (mut all, mut from, mut pages) = (Vec::new(), 0, 0);
+        loop {
+            let page = w.ended_rows(false, from).await;
+            let size = serde_json::to_string(&page).unwrap().len();
+            assert!(size <= 60_000, "{size}");
+            all.extend(row_keys(&page));
+            pages += 1;
+            let Some(next) = page.get("next") else { break };
+            from = next.as_u64().unwrap();
+        }
+        assert!(pages > 2, "{pages}");
+        let want: Vec<String> = Index::default()
+            .ended(&dir, &HashSet::new(), None)
+            .into_iter()
+            .filter(|s| s.end.as_ref().is_none_or(|e| e.how != "parked"))
+            .map(|s| s.key)
+            .collect();
+        assert_eq!(want.len(), 2002);
+        assert_eq!(all, want);
+    }
+
+    #[tokio::test]
+    async fn hosts_have_the_tally() {
+        let d = tempfile::tempdir().unwrap();
+        let w = worker_in(d.path(), None);
+        three_parked_two_ended(&w.opts.pty_dir, unix_now());
+        let list = w.list().await;
+        let tally = crate::pty::records::Tally { parked: 3, ended: 2 };
+        assert_eq!(list.hosts[0].records, crate::pty::records::HISTORY.then_some(tally));
+    }
+
+    #[tokio::test]
+    async fn a_record_for_another_device() {
+        let d = tempfile::tempdir().unwrap();
+        let w = worker_in(d.path(), None);
+        let dir = w.opts.pty_dir.clone();
+        let argv = ["claude", "--resume", "0b5c1d2e-3f4a-4b5c-8d6e-7f8091a2b3c4"].map(String::from).to_vec();
+        let convo = crate::pty::saved::Convo { prog: "claude".into(), how: "id".into(), value: "0b5c1d2e".into() };
+        let resume = crate::pty::saved::Resume::of(&argv, Some("/secret/dir"), 5);
+        let s = crate::pty::saved::Snapshot { convo: Some(convo), resume, ..ended_snap(1, "exited", unix_now() - 60) };
+        put_snap(&dir, &s);
+        let lines = [
+            json!({"t": "open", "at": 1}),
+            json!({"t": "in", "at": 2, "src": "text", "text": "修 API_KEY=abc123 的 bug"}),
+            json!({"t": "stop", "at": 3, "state": "idle", "seq": 1, "text": "done"}),
+        ];
+        std::fs::create_dir_all(dir.join("hist")).unwrap();
+        std::fs::write(crate::pty::hist::path(&dir, &key_of(1)), lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+        let id = format!("term:pty:{}", key_of(1));
+        let v = w.record_for_peer(&id, 0).await;
+        assert_eq!((&v["ok"], &v["term"], &v["live"]), (&json!(true), &json!(id), &json!(false)), "{v}");
+        let row = v["row"].as_object().unwrap();
+        assert!(["cwd", "cmd", "convo", "resume", "venv"].iter().all(|k| !row.contains_key(*k)), "{v}");
+        assert_eq!((&row["how"], &row["first"]), (&json!("exited"), &json!("修 1")));
+        assert!(!v.to_string().contains("/secret") && !v.to_string().contains("0b5c1d2e"), "{v}");
+        // What the user said leaves the device masked once more.
+        let mut want = lines.to_vec();
+        want[1]["text"] = json!("修 API_KEY=‹密钥› 的 bug");
+        assert_eq!(v["lines"], json!(want));
+        assert!(v.get("next").is_none(), "{v}");
+        assert_eq!(w.record_for_peer(&key_of(1), 0).await, v);
+        for t in ["n1", "term:pty:0000000000000009", "0000000000000009", "../x"] {
+            assert_eq!(w.record_for_peer(t, 0).await, json!({"error": "not found"}), "{t}");
+        }
     }
 
     /// A snapshot that can be taken up again with a command nobody may see.
