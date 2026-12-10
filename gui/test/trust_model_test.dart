@@ -187,6 +187,21 @@ void main() {
     });
     tearDown(() => dir.deleteSync(recursive: true));
 
+    test('a write keeps which defaults were added', () async {
+      File('${dir.path}/trust.json').writeAsStringSync(jsonEncode({
+        'version': 1,
+        'defaults': 1,
+        'open': [
+          {'kind': 'claude', 'since': 5, 'device': trustDefaultDevice},
+        ],
+      }));
+      await s.set('claude', open: false);
+      await s.set('touch', open: true);
+      final doc = jsonDecode(File('${dir.path}/trust.json').readAsStringSync()) as Map;
+      expect(doc['defaults'], 1);
+      expect(opened(), ['touch']);
+    });
+
     test('load gives seen (the answers only) and the host name', () async {
       final v = await s.load();
       expect(v.seen!.map((l) => l.ts), [1]);

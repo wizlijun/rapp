@@ -18,6 +18,8 @@ import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/resources_tab.dart';
 import 'package:rapp/ui/tokens.dart';
+import 'package:rapp/view/doc_actions.dart';
+import 'package:rapp/view/reader.dart' show readerHere, readerView;
 
 import '../fakes.dart';
 
@@ -235,6 +237,12 @@ void main() {
 
   testWidgets('a tablet or phone opens it in the app and says from when it is', (tester) async {
     caps = PlatformCaps.forOs('ios');
+    final made = <Object?>[];
+    readerHere = true;
+    readerView = (params, created) {
+      made.add(params['path']);
+      return const SizedBox.expand();
+    };
     final a = file('a.md'), sent = file('b.txt', source: null), pdf = file('c.pdf');
     store.files = [a, sent, pdf];
     await show(tester);
@@ -244,12 +252,13 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       // Markdown and text are the reader's (built-in browser spec §10, segment 1), which says from when it is.
-      final open = native.lastWhere((c) => c.method == 'openReader');
-      expect(((open.arguments as Map)['path'], (open.arguments as Map)['note']), (f.path, words));
+      expect((made.last, find.text(words).evaluate().length), (f.path, 1));
+      await tester.tap(find.byKey(DocAction.back.key));
+      await tester.pumpAndSettle();
     }
     await press(tester, pdf, 'open');
     await press(tester, a, 'share');
-    expect([for (final c in native) c.method], ['openReader', 'openReader', 'openFile', 'share']);
+    expect([for (final c in native) c.method], ['openFile', 'share']);
   });
 
   testWidgets('deleting asks first', (tester) async {
