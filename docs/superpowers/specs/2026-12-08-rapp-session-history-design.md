@@ -437,7 +437,7 @@ P1–P5 的结果（2026-12-10，探查文件）：
 | D22 | 【探查后定的】换对话的命令让编号作废：时间线输入里出现 claude 的 `/clear`、`/resume`，opencode 的 `/new`、`/clear`、`/sessions`、`/resume`、`/continue`，退到办法 3 或 4。只实测了 claude 的 `/clear`，其余按帮助里的名字定（R2） | §7.2 |
 | D23 | 【探查后定的】claude 启用办法 3：收起时送 `/rename rapp-<编号>`，接回 `--resume rapp-<编号>`。找不到时停在选择框等人，接受：`resume` 默认只填不跑；不读 claude 自己的对话文件（R3） | §7.2 |
 | D24 | 【探查后定的】用户在这次对话里自己 `/rename <名字>` 过（最后一次 `/clear` 之后）：不送我们的标签，用他的名字当标签；名字不能安全打出来就退到 `latest`（R4） | §7.2 |
-| D25 | 【探查后定的】codex 只有办法 3：`/rename rapp-<编号>`、`codex resume rapp-<编号>`。找不到时报错退出 1；不串接 `|| codex resume --last`，那样会悄悄接错（R5） | §7.2 |
+| D25 | 【探查后定的】codex 只有办法 3：`/rename rapp-<编号>`、`codex resume rapp-<编号>`。找不到时报错退出 1；不在失败后再串接 `codex resume --last`，那样会悄悄接错（R5） | §7.2 |
 | D26 | 【探查后定的】opencode 只有办法 2：`-s ses_rapp<32 位小写十六进制>`，接回同一个参数；没有办法 3（R6） | §7.2 |
 | D27 | 【探查后定的】agy 两栏都空；按名字接要先查 ID，这一段不做，记进 `tasks/todo.md`（R7） | §7.2 |
 | D28 | 【探查后定的】贴标签的时机：程序停在空的提示符（用现有送话条件）才送；送完等程序回到非 `working`（最多 3 秒）再结束进程。送不了用 `latest`，不阻止收起（R8） | §7.2 |
