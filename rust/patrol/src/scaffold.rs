@@ -53,4 +53,16 @@ mod tests {
         assert!(!w.contains(&t.path().join("CORE.md")));
         assert_eq!(std::fs::read_to_string(t.path().join("CORE.md")).unwrap(), "我的");
     }
+
+    #[test]
+    fn templates_carry_the_rules() {
+        let t = tempfile::tempdir().unwrap();
+        scaffold(t.path()).unwrap();
+        let read = |n: &str| std::fs::read_to_string(t.path().join(n)).unwrap();
+        let core = read("CORE.md");
+        assert!(core.contains("东家的习惯") && core.contains("先写进 ASK.md"));
+        assert!(read("LESSONS.md").contains("30 条"));
+        let dispatch = include_str!("../../../integrations/host/rapp-host-dispatch.md");
+        assert!(dispatch.contains("怎样算做完") && dispatch.contains("看证据"));
+    }
 }

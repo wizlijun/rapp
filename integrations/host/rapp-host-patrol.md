@@ -69,3 +69,6 @@ rapp host status
 - 不直接往 rApp 数据目录的 `local/` 下的任何文件、终端的套接字里写；只用 `rapp` 的命令。
 - 不改 Host 目录下 `.rapp-host/` 里的任何文件，也不改 `rapp-host.json` 里的 `profile`（名字、入职日、头像、版本是东家的设定，日账和考勤是 rapp 的记录）。想看自己的档案，运行 `rapp host profile`。
 - 只在环境变量 `RAPP_TERM` 有值时用。没有值就跳过。
+
+- 被叫醒先读 STATUS.md 和 ASK.md。
+- 改 MISSION、CORE、PATROL 之前，先写进 ASK.md，东家答应了才改。ASK.md 里东家没答的事，不做。
