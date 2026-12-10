@@ -180,6 +180,21 @@ void main() {
     expect(find.byType(ReaderPage), findsNothing);
   });
 
+  testWidgets('one below another that cannot be gives way where it stands; the one on top stays', (t) async {
+    File('$dir/b.md').writeAsStringSync('# b');
+    await open(t, doc('a.md', '# a'));
+    final below = id();
+    ch.bus.add(ReaderOpen(below, 'b.md'));
+    await t.pumpAndSettle();
+    ch.bus.add(ReaderFailed(below));
+    await t.pumpAndSettle();
+    expect(find.text('b.md'), findsOneWidget, reason: 'the reader on top is still the one shown');
+    await t.tap(find.byKey(DocAction.back.key));
+    await t.pumpAndSettle();
+    expect(find.byType(ViewerPage), findsOneWidget);
+    expect(find.byType(ReaderPage), findsNothing);
+  });
+
   testWidgets('返回 leaves it, 分享 shares the copy', (t) async {
     await open(t, doc('a.md', '# x'));
     await t.tap(find.byKey(DocAction.share.key));

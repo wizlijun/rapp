@@ -582,7 +582,7 @@ class ReaderTests: XCTestCase {
       """
     let doc = String(data: try JSONSerialization.data(withJSONObject: ["kind": "markdown", "name": "a.md", "ext": "md", "text": text]), encoding: .utf8)!
     let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/a.md", in: root))
-    let theme = #"{"bg":"#102030","text":"#eeeeee","muted":"#999999","line":"#333333","raise":"#1a1a1a","link":"#ff5500","warn":"#ffaa00"}"#
+    let theme = ##"{"bg":"#102030","text":"#eeeeee","muted":"#999999","line":"#333333","raise":"#1a1a1a","link":"#ff5500","warn":"#ffaa00"}"##
     let page = ReaderPane(file, doc: doc, theme: theme, pages: AppPages(root: shipped))
     func js(_ body: String) async throws -> Any? { try await page.web.callAsyncJavaScript(body, arguments: [:], contentWorld: .page) }
     var drawn = false

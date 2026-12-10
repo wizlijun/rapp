@@ -41,6 +41,12 @@ internal class ReaderPane(
     private var besideState: String? = null
     private var given = false
 
+    /** A panel asked for before the page had its document: opened once it has. */
+    private var panelWanted: String? = null
+
+    /** The page's process ended: the web view is not to be used any more (Android's rule), only destroyed. */
+    private var dead = false
+
     init {
         load()
     }
@@ -48,7 +54,7 @@ internal class ReaderPane(
     override fun getView(): View = web
 
     override fun dispose() {
-        web.clearCache(true)
+        if (!dead) web.clearCache(true)
         web.destroy()
         forgetWebData()
         gone()
@@ -87,7 +93,7 @@ internal class ReaderPane(
 
     /** Opens the page's panel [name] (outline, card), or closes it when it is open; null closes either. */
     fun panel(name: String?) {
-        if (given) run("rapp.panel(" + (name?.let(::jsString) ?: "null") + ")")
+        if (given) run("rapp.panel(" + (name?.let(::jsString) ?: "null") + ")") else panelWanted = name
     }
 
     /** The document goes in once the reader's script has run. */
@@ -97,9 +103,13 @@ internal class ReaderPane(
         val base = Uri.fromFile(dir).toString().trimEnd('/') + "/"
         run("rapp.show(JSON.parse(" + jsString(doc) + "), " + jsString(base) + ", JSON.parse(" + jsString(theme) + "))")
         besideState?.let { run("rapp.beside(JSON.parse(" + jsString(it) + "))") }
+        panelWanted?.let { run("rapp.panel(" + jsString(it) + ")") }
+        panelWanted = null
     }
 
-    private fun run(script: String) = web.evaluateJavascript(script, null)
+    private fun run(script: String) {
+        if (!dead) web.evaluateJavascript(script, null)
+    }
 
     private fun go(intent: Intent) {
         try {
@@ -140,6 +150,8 @@ internal class ReaderPane(
 
         /** Without this the whole app ends with the page's process, and the hub with it. The app shows the document its way. */
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            dead = true
+            gone()
             told("readerFailed", emptyMap())
             return true
         }

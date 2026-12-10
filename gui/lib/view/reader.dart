@@ -190,8 +190,10 @@ class _ReaderPageState extends State<ReaderPage> {
       case ReaderOpen(:final rel):
         unawaited(_follow(rel));
       case ReaderFailed():
-        if (mounted) {
-          unawaited(Navigator.of(context).pushReplacement(MaterialPageRoute<void>(builder: (_) => ViewerPage(widget.file))));
+        // This page gives way where it stands, which need not be on top: a reader opened from it may be.
+        final route = mounted ? ModalRoute.of(context) : null;
+        if (route != null && route.isActive) {
+          Navigator.of(context).replace(oldRoute: route, newRoute: MaterialPageRoute<void>(builder: (_) => ViewerPage(widget.file)));
         }
     }
   }

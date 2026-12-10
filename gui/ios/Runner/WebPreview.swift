@@ -414,6 +414,8 @@ final class ReaderPane: NSObject, FlutterPlatformView {
   /// The latest state of its card and outline, and whether the page has the document.
   private var besideState: String?
   private var given = false
+  /// A panel asked for before the page had its document: opened once it has.
+  private var panelWanted: String?
   private var reloaded = false
   var openInBrowser: (URL) -> Void = { UIApplication.shared.open($0) }
   /// Tells the app: `readerOpen` (rel), `readerFailed`.
@@ -455,7 +457,7 @@ final class ReaderPane: NSObject, FlutterPlatformView {
 
   /// Opens the page's panel [name] (outline, card), or closes it when it is open; nil closes either.
   func panel(_ name: String?) {
-    if given { run("rapp.panel(p)", ["p": name ?? NSNull()]) }
+    if given { run("rapp.panel(p)", ["p": name ?? NSNull()]) } else { panelWanted = name }
   }
 
   private func give() {
@@ -463,6 +465,8 @@ final class ReaderPane: NSObject, FlutterPlatformView {
     given = true
     run("rapp.show(JSON.parse(d), b, JSON.parse(t))", ["d": doc, "b": PageFiles.url(of: "").absoluteString, "t": theme])
     if let besideState { run("rapp.beside(JSON.parse(s))", ["s": besideState]) }
+    if let panelWanted { run("rapp.panel(p)", ["p": panelWanted]) }
+    panelWanted = nil
   }
 
   private func run(_ body: String, _ arguments: [String: Any]) {

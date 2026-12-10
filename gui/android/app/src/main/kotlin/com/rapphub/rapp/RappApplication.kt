@@ -235,9 +235,13 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
         val file = fileIn(File(app.filesDir, "rapp/files/from"), args["path"] as? String ?: "")
         try {
             if (doc != null && theme != null && file != null) {
-                return ReaderPane(context, file, doc, theme, ::leave, { name, more -> channel.invokeMethod(name, more + ("id" to id)) }) {
-                    readers.remove(id)
-                }.also { readers[id] = it }
+                lateinit var pane: ReaderPane
+                // Only itself: a view made again for the same page comes before the old one goes.
+                pane = ReaderPane(context, file, doc, theme, ::leave, { name, more -> channel.invokeMethod(name, more + ("id" to id)) }) {
+                    readers.remove(id, pane)
+                }
+                readers[id] = pane
+                return pane
             }
         } catch (e: Exception) { // no web view on this device, or it is being updated
             Log.w("rapp", "no web view: ${e.javaClass.simpleName}")
