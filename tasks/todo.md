@@ -83,6 +83,37 @@
 - [ ] 7 Windows 机器：`rapp host init/patrol --dry-run` 能跑，组件巡检能叫醒 Host（Windows 的门禁和真机）
 - [ ] 8 Linux：`rapp host patrol` 能跑（组件在 Linux 上不支持，巡检靠手动或 cron）
 
+### Host 档案第一期（feat/host-profile-p1，2026-12-10）
+
+规格 `docs/superpowers/specs/2026-12-10-rapp-host-profile-p1-design.md`（§7 的 14 条验收），计划 `docs/superpowers/plans/` 下同名。库、组件、命令、界面都有单测；没有在真机上跑过。和规格字面不同的几处记在规格「实现时和上文字面不同的地方」。
+
+- [ ] 1 `rapp-host.json` 里没有 `profile`：`rapp host profile` 打印终端的名字和「入职日没写」，退出码 0；别的 `rapp host` 命令照常
+- [ ] 2 加上 `profile`（名字、入职日、2 条版本）：打印名字、第几天、第 2 版和说明；入职日改成明天、版本顺序写反、头像写成 `../x.png`，每一样都被 `check` 拒绝并说明错在哪
+- [ ] 3 在 Host Agent 终端里让 harness 干 10 分钟活：`rapp tokens tasks --json` 里那个任务有 `"crew":"self"`
+- [ ] 4 让 Host 用 `rapp term open` 开终端跑 Claude Code 干 10 分钟：任务有 `"crew":"child"`；用户另开终端、换目录跑 Claude Code：没有 `crew`
+- [ ] 5 用户在子终端的同一个目录里再开一个终端跑 Claude Code：用户的任务没有 `crew`，子终端里已标上的不变，之后子终端新开的会话也不记
+- [ ] 6 第 3、4 条之后跑一轮巡检：`.rapp-host/days.jsonl` 今天那行 `work_min` 约 20、`self_min` 约 10、`tasks` 是 2；档案「派出去的」约 50%
+- [ ] 7 结束 Host 终端里的 harness，等组件重新运行：`attendance.jsonl` 多一行 `why` 是 `term`、`back` 是 `rapp`；档案今天掉线 1、自己回来 1
+- [ ] 8 关掉 Host 组件 5 分钟再打开：多一行 `why` 是 `off`；今天在岗占比不因这 5 分钟下降
+- [ ] 9 停掉 rapp 服务 5 分钟再启动：多一行 `why` 是 `service`，在岗占比下降；停 1 分钟再启动：不多行
+- [ ] 10 AI 用量里填月费 $200：`fee_usd` 是 200 除以当月天数，用满率是工作量除以工资；清掉月费：工资和用满率显示「—」
+- [ ] 11 过了零点：昨天那行不再变，今天新开一行；重启服务，`days.jsonl` 已有的行不变
+- [ ] 12 从另一台设备取 `host_profile`：和本机 `rapp host profile --json` 一样，头像也在；手机卡片上是头像，点进去是「档案」页；关掉 Host 组件：取到 `component_off`
+- [ ] 13 补记：在用户这台 Mac 上加入职日 2026-12-04 之后，`days.jsonl` 有那天以来的行，带 `backfilled: true`，`self_min` 等于 `work_min`
+- [ ] 14 Linux 上 `rapp host profile` 能运行，读得出名字和入职日
+- [ ] 15 Windows 机器：过 `scripts/check-windows.ps1`，并做上面第 7、8、9 条（心跳和考勤在 Windows 上要能用）
+- [ ] 16 用户这台 Mac 手动在 Host 目录的 `rapp-host.json` 里加 `profile`（名字 Taichi Mori，入职日 2026-12-04，版本照实写），看第 13 条的补记
+
+给发版 session 的发版说明（照 CLAUDE.md「写给用户看的文字」）：
+
+```
+Host 有了名字、头像和档案
+- 想让 Host 有名字和入职日：在 Host 目录的 rapp-host.json 里加一段 profile，写法见 rapp host profile 的说明
+- 在 Host 的终端卡片上点「Host」标记，进「档案」页：看它的工龄、出勤、工时、工作量和用满率
+- 命令行运行 rapp host profile 也能看
+- 退回旧版前，先删掉 rapp-host.json 里的 profile，不然巡检会停
+```
+
 ### 内置浏览器第 1 段：手机和平板的阅读页（feat/browser-p1，2026-12-10）
 
 规格 `docs/superpowers/specs/2026-12-09-rapp-built-in-browser-design.md` §10 第 1 段，计划 `docs/superpowers/plans/2026-12-10-rapp-browser-p1.md`。iOS 在模拟器里跑过真加载（RunnerTests 的 ReaderTests），安卓只跑了 JVM 单测和 `build-android.sh debug`，**安卓整条链路没有在任何设备上开过**。
