@@ -29,6 +29,7 @@ import '../embed/traffic_label.dart' show segments;
 import '../history/input_history.dart';
 import '../history/input_recorder.dart';
 import '../ai_usage_model.dart';
+import '../host_profile_model.dart';
 import '../hub_client.dart';
 import '../state/state_out.dart' show AppReport;
 import '../state/device_names.dart';
@@ -1491,6 +1492,21 @@ class MainState extends ChangeNotifier {
 
   /// This machine's device id while its service gives a load; null on iOS.
   String? get localLoadId => !caps.hasService ? null : monitor?.status?.id;
+
+  /// The Hosts' profiles (Host profile spec §4.8): a computer asks its service (this machine without `device`), a phone
+  /// or tablet its hub.
+  late final HostProfiles hostProfiles = HostProfiles(_hostProfile);
+
+  Future<Map<String, dynamic>> _hostProfile(String id, String? tag) {
+    if (caps.hasService) {
+      final m = monitor;
+      if (m == null) throw ServiceException('service not running');
+      return m.hostProfile(avatar: tag, device: id == m.status?.id ? null : id);
+    }
+    final h = hub;
+    if (h == null) throw HubException('rapp-hub is not running');
+    return h.hostProfile(id, avatar: tag);
+  }
 
   /// A device column's load (device-load §7): a remote one's ([id]) from the hub's watch while it is online; this
   /// machine's (no [id]) from its service ([local], else [monitor]), which iOS does not have. Every reader goes
@@ -8689,6 +8705,7 @@ class MainState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    hostProfiles.dispose();
     for (final t in _screenWaits.values) {
       t.cancel();
     }

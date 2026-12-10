@@ -15,6 +15,7 @@ import 'embed/rime_glue.dart';
 import 'embed/session_port.dart';
 import 'embed/voice_input.dart';
 import 'embed/state_rules.dart';
+import 'host_profile_model.dart';
 import 'hub_client.dart';
 import 'mobile_channel.dart';
 import 'mobile_id_change.dart';
@@ -288,6 +289,8 @@ class _MobileApp extends StatelessWidget {
         debugShowCheckedModeBanner: false,
         theme: themeDataFor(theme, textSize: fallbackTextSize),
         themeMode: ThemeMode.dark,
+        // Above the root Navigator: the Host badges and the 「档案」 page they push read it.
+        builder: state == null ? null : (_, child) => HostProfilesScope(profiles: state!.hostProfiles, child: child!),
         home: home,
       );
 
