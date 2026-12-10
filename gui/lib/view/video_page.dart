@@ -8,6 +8,7 @@ import '../phone/widgets.dart' show phoneTap;
 import '../ui/controls.dart';
 import '../ui/load_row.dart' show memBytes;
 import '../ui/tokens.dart';
+import 'browser.dart';
 import 'show_copy.dart';
 import 'viewer_page.dart' show KeepKeys, askForOriginal;
 
@@ -142,6 +143,7 @@ class _VideoPreviewPageState extends State<VideoPreviewPage> {
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: style?.copyWith(fontWeight: FontWeight.w600)),
                 ),
                 _top('share', '分享', _share, style),
+                _top('done', '完成', () => closeBrowser(context), style),
               ]),
             ),
             Divider(height: 1, color: t.line),

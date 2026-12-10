@@ -16,6 +16,7 @@ import '../files/came.dart';
 import '../mobile_channel.dart';
 import '../ui/tokens.dart';
 import 'beside.dart' show isCard;
+import 'browser.dart';
 import 'doc_actions.dart';
 import 'doc_companions.dart';
 import 'md_view.dart' show copyAt, leadsOut;
@@ -76,13 +77,11 @@ Future<void> openView(BuildContext context, ViewFile f, {MobileChannel? channel}
   if (context.mounted) await openViewer(context, f);
 }
 
-/// Shows [f], Markdown or text ([kind]), in the reader; done when the person leaves it. Throws FileSystemException when it
-/// cannot be read.
+/// Shows [f], Markdown or text ([kind]), in the reader, a page of the browser; done when the page leaves. Throws
+/// FileSystemException when it cannot be read.
 Future<void> openReader(BuildContext context, ViewFile f, ViewKind kind, {MobileChannel? channel}) {
   final text = readCopy(f.path);
-  return Navigator.of(context).push(MaterialPageRoute<void>(
-    builder: (_) => ReaderPage(f, kind: kind, text: text, channel: channel ?? mobileChannel),
-  ));
+  return openInBrowser(context, (_) => ReaderPage(f, kind: kind, text: text, channel: channel ?? mobileChannel));
 }
 
 /// Whether [text], Markdown, has at least two headings: an outline worth showing. ATX and setext headings outside fenced
@@ -193,7 +192,7 @@ class _ReaderPageState extends State<ReaderPage> {
         // This page gives way where it stands, which need not be on top: a reader opened from it may be.
         final route = mounted ? ModalRoute.of(context) : null;
         if (route != null && route.isActive) {
-          Navigator.of(context).replace(oldRoute: route, newRoute: MaterialPageRoute<void>(builder: (_) => ViewerPage(widget.file)));
+          BrowserStack.of(Navigator.of(context)).replace(route, (_) => ViewerPage(widget.file));
         }
       case _:
         break;
@@ -261,7 +260,7 @@ class _ReaderPageState extends State<ReaderPage> {
               if (card != null) DocBarItem(DocAction.card, () => _panel('card')),
               if (c.canAsk) DocBarItem(DocAction.askCard, c.asking ? null : c.ask),
               DocBarItem(DocAction.share, _share),
-            ]),
+            ], onDone: () => closeBrowser(context)),
             if (stale != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),

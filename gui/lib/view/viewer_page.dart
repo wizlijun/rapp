@@ -15,6 +15,7 @@ import '../ui/controls.dart';
 import '../ui/load_row.dart' show memBytes;
 import '../ui/tokens.dart';
 import 'beside.dart' show isCard;
+import 'browser.dart';
 import 'doc_actions.dart';
 import 'doc_companions.dart';
 import 'md_blocks.dart';
@@ -23,9 +24,9 @@ import 'show_copy.dart';
 import 'video_page.dart';
 
 /// Shows [f], which is Markdown, a picture or text ([viewKindOf]), or the preview of a video, over everything; done when
-/// the person leaves it.
-Future<void> openViewer(BuildContext context, ViewFile f) => Navigator.of(context).push(MaterialPageRoute<void>(
-    builder: (_) => f.preview?.kind == PreviewKind.video ? VideoPreviewPage(f) : ViewerPage(f)));
+/// its page, one of the browser's, leaves.
+Future<void> openViewer(BuildContext context, ViewFile f) =>
+    openInBrowser(context, (_) => f.preview?.kind == PreviewKind.video ? VideoPreviewPage(f) : ViewerPage(f));
 
 /// Whether the person wants all [size] bytes of the file [name] of a preview; [key] begins the keys of the buttons.
 /// 「在远端打开」 is on the page.
@@ -265,7 +266,7 @@ class _ViewerPageState extends State<ViewerPage> {
               if (c.canAsk) DocBarItem(DocAction.askCard, c.asking ? null : c.ask),
               if (preview != null) DocBarItem(DocAction.original, _waiting ? null : () => _getOriginal(preview)),
               DocBarItem(DocAction.share, _share),
-            ]),
+            ], onDone: () => closeBrowser(context)),
             if (preview != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),

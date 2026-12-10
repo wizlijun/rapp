@@ -213,6 +213,18 @@ void main() {
     expect(find.byType(ReaderPage), findsNothing);
   });
 
+  testWidgets('完成 closes every page it opened and leaves what was under', (t) async {
+    File('$dir/b.md').writeAsStringSync('# b');
+    await open(t, doc('a.md', '# a'));
+    ch.bus.add(ReaderOpen(id(), 'b.md'));
+    await t.pumpAndSettle();
+    expect(find.byKey(DocAction.done.key), findsOneWidget);
+    await t.tap(find.byKey(DocAction.done.key));
+    await t.pumpAndSettle();
+    expect(find.text('open'), findsOneWidget);
+    expect(find.byType(ReaderPage, skipOffstage: false), findsNothing);
+  });
+
   group('a tapped link to a file of the directory', () {
     testWidgets('one that is not here is said to be so', (t) async {
       await open(t, doc('a.md', 'x'));

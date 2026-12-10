@@ -636,6 +636,18 @@ void main() {
       expect(calls, hasLength(2));
     });
 
+    testWidgets('完成 closes every page it opened and leaves what was under', (t) async {
+      File('$dir/img/b.md').writeAsStringSync('# The other one');
+      await show(t, '[to b](img/b.md)');
+      await t.tapOnText(find.textRange.ofSubstring('to b'));
+      await settle(t);
+      expect(has('The other one'), findsOneWidget);
+      await t.tap(find.byKey(const Key('doc-done')));
+      await settle(t);
+      expect(find.text('go'), findsOneWidget);
+      expect(find.byType(ViewerPage, skipOffstage: false), findsNothing);
+    });
+
     testWidgets('one that leads out of the directory says that it cannot be opened here', (t) async {
       File('${tmp.path}/w/up.md').writeAsStringSync('x');
       for (final ref in ['../up.md', '/w/docs/a.md', r'..\up.md', 'img/../../up.md', '#nowhere']) {
