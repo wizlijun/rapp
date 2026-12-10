@@ -276,7 +276,7 @@ void main() {
       ch.bus.add(ReaderOpen(ch.id, 'sub/%E5%9B%BE%20b.md'));
       await settle();
       expect(ch.opened, hasLength(2));
-      expect(ch.opened.last.path, '$dir/sub/图 b.md');
+      expect(ch.opened.last.path, [dir, 'sub', '图 b.md'].join(Platform.pathSeparator));
       expect(ch.opened.last.doc['name'], '图 b.md');
       expect(ch.opened.last.note, startsWith('这是 '), reason: 'a copy from before says so');
     });
@@ -286,7 +286,7 @@ void main() {
       await openReader(doc('a.md', 'x'), ViewKind.markdown, channel: ch);
       ch.bus.add(ReaderOpen(ch.id, 'p.png'));
       await settle();
-      expect(ch.files, ['$dir/p.png']);
+      expect(ch.files, [[dir, 'p.png'].join(Platform.pathSeparator)]);
     });
 
     test('one that a link leads out of the directory is not opened', () async {
