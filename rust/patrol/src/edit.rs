@@ -102,18 +102,23 @@ pub fn set_call(dir: &Path, call: &str, today: NaiveDate) -> Result<String, Stri
     commit(dir, &map, today)
 }
 
-/// Write the avatar picture: PNG or JPEG by its first bytes, at most [`AVATAR_MAX`]. Returns the file name.
-pub fn save_avatar(dir: &Path, bytes: &[u8]) -> Result<String, String> {
+/// The file name `bytes` would be saved under, or why it cannot be an avatar: nothing is written.
+pub fn avatar_name(bytes: &[u8]) -> Result<&'static str, String> {
     if bytes.len() as u64 > AVATAR_MAX {
         return Err(format!("头像最大 {} KB", AVATAR_MAX / 1024));
     }
-    let name = if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
-        "avatar.png"
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        Ok("avatar.png")
     } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        "avatar.jpg"
+        Ok("avatar.jpg")
     } else {
-        return Err("头像只能是 PNG 或 JPEG 图片".into());
-    };
+        Err("头像只能是 PNG 或 JPEG 图片".into())
+    }
+}
+
+/// Write the avatar picture: PNG or JPEG by its first bytes, at most [`AVATAR_MAX`]. Returns the file name.
+pub fn save_avatar(dir: &Path, bytes: &[u8]) -> Result<String, String> {
+    let name = avatar_name(bytes)?;
     let _lock = Store::of(dir).lock_wait(LOCK_WAIT)?;
     write_atomic(&dir.join(name), bytes)?;
     let other = if name == "avatar.png" { "avatar.jpg" } else { "avatar.png" };

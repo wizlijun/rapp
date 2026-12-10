@@ -572,4 +572,19 @@ mod read_request_tests {
         assert_eq!(e.downcast_ref::<LineTooLong>().map(|t| t.0), Some(MAX_LINE));
         assert_eq!(read_request(&mut &b"{\"op\":\"ping\"}\n"[..]).await.unwrap(), json!({"op": "ping"}));
     }
+
+    /// An avatar-sized (about 700 KB, base64) `host_set` line is taken whole and is still a `host_set`.
+    #[tokio::test]
+    async fn an_avatar_sized_host_set_is_accepted() {
+        let png = [b"\x89PNG\r\n\x1a\n".to_vec(), vec![7u8; 520 * 1024]].concat();
+        let avatar = data_encoding::BASE64.encode(&png);
+        assert!(avatar.len() > 690 * 1024 && avatar.len() < rapp_net::line::PROFILE_LINE);
+        let mut b = serde_json::to_vec(&json!({"op": "host_set", "rev": "r", "avatar": avatar})).unwrap();
+        b.push(b'\n');
+        let v = read_request(&mut b.as_slice()).await.unwrap();
+        match serde_json::from_value::<rapp_net::msg::Op>(v).unwrap() {
+            rapp_net::msg::Op::HostSet { avatar: Some(a), .. } => assert!(a.len() > 690 * 1024),
+            op => panic!("{op:?}"),
+        }
+    }
 }

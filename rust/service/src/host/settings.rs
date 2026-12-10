@@ -147,8 +147,9 @@ fn set_at(dir: &Path, r: SetReq, today: NaiveDate) -> Value {
     if (set.is_some() || r.avatar.is_some()) && r.rev.is_none() {
         return err("rev required");
     }
+    // The picture is written only after the config naming it was taken: a stale or bad request leaves both as they were.
     if let Some(bytes) = &r.avatar {
-        let name = match edit::save_avatar(dir, bytes) {
+        let name = match edit::avatar_name(bytes) {
             Ok(n) => n,
             Err(e) => return err(&e),
         };
@@ -169,6 +170,11 @@ fn set_at(dir: &Path, r: SetReq, today: NaiveDate) -> Value {
             Ok(Set::Done { .. }) => {}
             Ok(Set::Stale { rev, config }) => return json!({"ok": false, "error": "stale", "rev": rev, "config": config}),
             Err(e) => return err(&e),
+        }
+    }
+    if let Some(bytes) = &r.avatar {
+        if let Err(e) = edit::save_avatar(dir, bytes) {
+            return err(&e);
         }
     }
     if let Some(call) = &r.call {
@@ -483,6 +489,27 @@ mod tests {
         assert_eq!(std::fs::read_to_string(t.path().join(FILE)).unwrap(), FIXTURE);
         // `set` without the revision it was read at is not taken.
         assert_eq!(set_at(t.path(), req(None, Some(json!({"every_minutes": 30}))), today()), err("rev required"));
+    }
+
+    #[test]
+    fn set_stale_or_bad_with_avatar_writes_nothing() {
+        let t = host(FIXTURE);
+        let jpg = vec![0xff, 0xd8, 0xff, 0xe0, 0];
+        std::fs::write(t.path().join("avatar.jpg"), &jpg).unwrap();
+        let png = b"\x89PNG\r\n\x1a\nrest".to_vec();
+        let rev = get_at(t.path(), t.path()).unwrap()["rev"].as_str().unwrap().to_string();
+        let cases = [
+            (req(Some("nope"), None), "stale"),
+            (req(Some(&rev), Some(json!({"nosuchkey": 1}))), "bad key"),
+            (req(Some(&rev), Some(json!({"every_minutes": "x"}))), "invalid result"),
+        ];
+        for (r, what) in cases {
+            let out = set_at(t.path(), SetReq { avatar: Some(png.clone()), ..r }, today());
+            assert_eq!(out["ok"], false, "{what}: {out}");
+            assert_eq!(std::fs::read_to_string(t.path().join(FILE)).unwrap(), FIXTURE, "{what}");
+            assert_eq!(std::fs::read(t.path().join("avatar.jpg")).unwrap(), jpg, "{what}");
+            assert!(!t.path().join("avatar.png").exists(), "{what}");
+        }
     }
 
     #[test]
