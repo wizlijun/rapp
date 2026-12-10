@@ -87,19 +87,23 @@ fn never_half(n: Never) -> &'static str {
     }
 }
 
-/// What to say when the always-asked kind has no row of its own.
-fn never_what(n: Never) -> &'static str {
-    match n {
-        Never::Delete => "删东西",
-        Never::Money => "做一件花钱的事",
-        Never::Publish => "对外发东西",
-        Never::Security => "动一件安全相关的事",
-    }
+/// What is said of an always-asked line whose own words say nothing of why it is asked.
+const ASKED: &str = "做一件永远要问的事";
+
+/// The always-asked class a command's own danger belongs to.
+fn danger_class(argv: &[String], kind: &str) -> Option<Never> {
+    danger(argv, kind)?;
+    Some(match full_kind(argv, kind).as_str() {
+        "rm" | "git clean" | "git reset" | "git push" => Never::Delete,
+        _ => Never::Publish,
+    })
 }
 
 /// Options of curl that take the next word.
-const CURL_VALUE: [&str; 15] =
-    ["-X", "--request", "-d", "-F", "--form", "-H", "--header", "-o", "--output", "-u", "--user", "-A", "-e", "--json", "--data"];
+const CURL_VALUE: [&str; 20] = [
+    "-X", "--request", "-d", "-F", "--form", "-H", "--header", "-o", "--output", "-u", "--user", "-A", "-e", "--json", "--data", "--data-raw",
+    "--data-binary", "--data-urlencode", "--data-ascii", "-x",
+];
 
 /// Whether a `curl` sends data.
 fn curl_sends(argv: &[String]) -> bool {
@@ -123,7 +127,9 @@ fn positional(argv: &[String], kind: &str) -> Vec<String> {
             continue;
         }
         if w.starts_with('-') {
-            skip = value_option(prog, w) || (prog == "curl" && CURL_VALUE.contains(&w.as_str()));
+            skip = value_option(prog, w)
+                || (prog == "curl" && CURL_VALUE.contains(&w.as_str()))
+                || (prog == "sed" && matches!(w.as_str(), "-e" | "-f" | "--expression" | "--file"));
             continue;
         }
         if !dropped && Some(w.as_str()) == sub {
@@ -202,6 +208,8 @@ fn what(argv: &[String], kind: &str) -> Option<(String, String)> {
     let (_, verb, bare, obj) = WHAT.iter().find(|(p, ..)| fk == *p || fk.starts_with(&format!("{p} ")))?;
     let objs = match obj {
         Obj::All => objects(&pos),
+        // With -e or -f the script is not a word of its own.
+        Obj::Rest if argv.iter().any(|a| matches!(a.as_str(), "-e" | "-f" | "--expression" | "--file")) => objects(&pos),
         Obj::Rest => objects(pos.get(1..).unwrap_or(&[])),
         Obj::First => pos.first().cloned().unwrap_or_default(),
         Obj::Pair if pos.len() == 2 => return Some((format!("{verb} {} 到 {}", pos[0], pos[1]), bare.to_string())),
@@ -251,29 +259,32 @@ pub fn headline(who: &Who, project: Option<&str>, line: &str, verdict: &Verdict)
         Verdict::Kinds(_) => None,
         Verdict::Literal { .. } => return unknown(),
     };
-    // What is only looked at is passed over when something else is in the line.
+    // What is only looked at is passed over when something else is in the line; echo and printf are filters, not acts.
     let acts: Vec<&(&Vec<String>, String)> = segs.iter().filter(|(_, k)| !in_read_only(k)).collect();
-    let pick = acts.iter().find(|(c, k)| danger(unwrap(c), k).is_some()).or_else(|| acts.iter().find(|(c, k)| what(unwrap(c), k).is_some()))
-        .or(acts.first());
-    let Some((c, k)) = pick.map(|p| (p.0, &p.1)) else {
-        return match (never, segs.is_empty()) {
-            (Some(n), _) => fit(never_what(n), never_what(n), Some(never_half(n))),
-            (None, false) => fit(LOOK, LOOK, None),
-            (None, true) => unknown(),
+    let real: Vec<&&(&Vec<String>, String)> = acts.iter().filter(|(_, k)| k != "echo" && k != "printf").collect();
+    if let Some(n) = never {
+        // The act is named only when a command of the line is itself of the class that is asked.
+        return match real.iter().find(|(c, k)| danger_class(unwrap(c), k) == Some(n)) {
+            Some((c, k)) => match what(unwrap(c), k) {
+                Some((act, bare)) => fit(&act, &bare, Some(never_half(n))),
+                None => fit(ASKED, ASKED, Some(never_half(n))),
+            },
+            None => fit(ASKED, ASKED, Some(never_half(n))),
         };
-    };
+    }
+    if acts.is_empty() {
+        return if segs.is_empty() { unknown() } else { fit(LOOK, LOOK, None) };
+    }
+    // One command that is not recognised makes the whole line unknown.
+    if real.is_empty() || real.iter().any(|(c, k)| what(unwrap(c), k).is_none()) {
+        return unknown();
+    }
+    let pick = real.iter().find(|(c, k)| danger(unwrap(c), k).is_some()).or(real.first());
+    let Some((c, k)) = pick.map(|p| (p.0, &p.1)) else { return unknown() };
     let argv = unwrap(c);
-    let own = danger(argv, k);
-    let half = match never {
-        Some(n) => Some(never_half(n)),
-        None => own,
-    };
-    // An always-asked line names its own act when the picked command is not what is dangerous in it.
-    let said = if never.is_some() && own.is_none() { None } else { what(argv, k) };
-    match (said, never) {
-        (Some((act, bare)), _) => fit(&act, &bare, half),
-        (None, Some(n)) => fit(never_what(n), never_what(n), half),
-        (None, None) => unknown(),
+    match what(argv, k) {
+        Some((act, bare)) => fit(&act, &bare, danger(argv, k)),
+        None => unknown(),
     }
 }
 
@@ -319,6 +330,10 @@ mod tests {
             ("cp a b", k(&["cp"]), "Host 要在 rapp 里复制 a 到 b"),
             ("mv a b c", k(&["mv"]), "Host 要在 rapp 里改 a、b 等 3 个"),
             ("echo x | tee log.txt", k(&["echo", "tee"]), "Host 要在 rapp 里改 log.txt"),
+            ("frob && npm install", k(&["frob", "npm install"]), "Host 要在 rapp 里运行一条认不出的命令，先看命令再答"),
+            ("echo hi && npm install", k(&["echo", "npm install"]), "Host 要在 rapp 里装依赖"),
+            ("sed -e s/a/b/ -i f.txt", k(&["sed"]), "Host 要在 rapp 里改 f.txt"),
+            ("curl --data-raw hi example.com", k(&["curl"]), "Host 要在 rapp 里往 example.com 发请求，请求发出去就收不回来"),
             ("sed -i s/a/b/ f.txt", k(&["sed"]), "Host 要在 rapp 里改 f.txt"),
             ("curl --request POST https://x.io/a", k(&["curl"]), "Host 要在 rapp 里往 x.io 发请求，请求发出去就收不回来"),
             ("curl --data-raw hi https://x.io/a", k(&["curl"]), "Host 要在 rapp 里往 x.io 发请求，请求发出去就收不回来"),
@@ -356,8 +371,12 @@ mod tests {
 
     #[test]
     fn never_names_its_own_act() {
-        let s = host("npm install && opencode --auto", &Verdict::Never(Never::Security));
-        assert_eq!(s, "Host 要在 rapp 里动一件安全相关的事，会改安全设置");
+        for line in ["npm install && opencode --auto", "git push origin x && opencode --auto", "rm x && opencode --auto"] {
+            let s = host(line, &Verdict::Never(Never::Security));
+            assert_eq!(s, "Host 要在 rapp 里做一件永远要问的事，会改安全设置", "{line}");
+        }
+        // The act is named when the command itself is of the asked class.
+        assert_eq!(host("ls && rm -rf /", &Verdict::Never(Never::Delete)), "Host 要在 rapp 里删 /，删了找不回来");
     }
 
     #[test]
