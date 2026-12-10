@@ -382,19 +382,21 @@ pub fn launch_info(_pid: i32) -> Option<LaunchInfo> {
 }
 
 /// The file process `pid` runs the program `prog` from, to run it again for something else: what it was started as, or for a
-/// script the file its interpreter was given. None when that cannot be read, or it is no file of that name.
+/// script the file its interpreter was given; one given from `cwd` (`./agy`) there. None when that cannot be read, or it is
+/// no file of that name.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-pub fn program_path(pid: i32, prog: &str) -> Option<PathBuf> {
+pub fn program_path(pid: i32, prog: &str, cwd: Option<&std::path::Path>) -> Option<PathBuf> {
     if pid <= 0 {
         return None;
     }
     let (argv, _) = launch_info(pid)?;
-    exe_path(pid).into_iter().chain(argv.get(1).map(PathBuf::from)).find(|p| p.is_absolute() && prog_name(&p.to_string_lossy()) == prog)
+    let whole = |p: PathBuf| if p.is_absolute() { Some(p) } else { cwd.map(|d| d.join(p)) };
+    exe_path(pid).into_iter().chain(argv.get(1).map(PathBuf::from)).filter_map(whole).find(|p| prog_name(&p.to_string_lossy()) == prog)
 }
 
 /// The file process `pid` runs the program `prog` from: none here, where that is not read.
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-pub fn program_path(_pid: i32, _prog: &str) -> Option<PathBuf> {
+pub fn program_path(_pid: i32, _prog: &str, _cwd: Option<&std::path::Path>) -> Option<PathBuf> {
     None
 }
 
@@ -543,19 +545,30 @@ mod tests {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
         let mut got = None;
         while got.is_none() && std::time::Instant::now() < end {
-            got = program_path(pid, "agy");
+            got = program_path(pid, "agy", None);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let other = program_path(pid, "codex");
+        let other = program_path(pid, "codex", None);
         let _ = child.kill();
         let _ = child.wait();
+        // Started as `./agy`: found from the directory it was started in.
+        let mut rel = std::process::Command::new("./agy").current_dir(d.path()).spawn().unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut from_dir = None;
+        while from_dir.is_none() && std::time::Instant::now() < end {
+            from_dir = program_path(rel.id() as i32, "agy", Some(d.path()));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let _ = rel.kill();
+        let _ = rel.wait();
+        assert_eq!(from_dir.map(|p| p.canonicalize().unwrap()), Some(script.canonicalize().unwrap()));
         assert_eq!(got.map(|p| p.canonicalize().unwrap()), Some(script.canonicalize().unwrap()));
         assert_eq!(other, None);
         // A program run from its own file: this test binary.
         let me = std::env::current_exe().unwrap();
         let name = prog_name(&me.to_string_lossy());
-        assert_eq!(program_path(std::process::id() as i32, &name).map(|p| p.canonicalize().unwrap()), Some(me.canonicalize().unwrap()));
-        assert_eq!(program_path(0, "agy"), None);
+        assert_eq!(program_path(std::process::id() as i32, &name, None).map(|p| p.canonicalize().unwrap()), Some(me.canonicalize().unwrap()));
+        assert_eq!(program_path(0, "agy", None), None);
     }
 
     #[test]
