@@ -35,6 +35,9 @@ pub struct HostCfg {
     pub name: String,
     /// What the Host is told, and how often; none: nothing.
     pub say: Option<Say>,
+    /// Whether the component runs the patrol of `rapp-host.json` in the Host's directory, and wakes the Host when there is
+    /// something to judge (host-cli spec §8).
+    pub patrol: bool,
 }
 
 /// A line the Host is sent now and again (`say` of the settings); the user writes it.
@@ -85,6 +88,7 @@ impl HostCfg {
             start: vec!["claude".into()],
             name: "host".into(),
             say: None,
+            patrol: false,
         };
         let none = serde_json::Map::new();
         let fields = if v.is_null() { &none } else { v.as_object().ok_or("settings must be an object")? };
@@ -97,6 +101,7 @@ impl HostCfg {
                 }
                 "name" => c.name = v.as_str().ok_or("name must be text")?.into(),
                 "say" => c.say = Say::parse(v, minute)?,
+                "patrol" => c.patrol = v.as_bool().ok_or("patrol must be true or false")?,
                 "patrol_minutes" => return Err(GONE_PATROL.into()),
                 "blocked_minutes" => return Err(GONE_BLOCKED.into()),
                 _ => return Err("unknown setting".into()),
@@ -191,6 +196,8 @@ pub enum Action {
     Type { term: String },
     /// Send the line of `say`, if the status is still `seq`.
     Push { term: String, seq: u64 },
+    /// Send the line that wakes the Host (`Mem::wake`), if the status is still `seq`.
+    Wake { term: String, seq: u64 },
     /// Tell the user that what seems to be in the input box holds the lines up.
     Remind { term: String },
     /// Take the reminder back.
@@ -252,6 +259,9 @@ const SHELLS: [&str; 11] = ["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", 
 
 /// The state of a program that is at work.
 const WORKING: &str = "working";
+
+/// A wake waits for the Host's work to end, but no longer than this: its status may be stuck.
+pub const WAKE_WORKING_MAX: u64 = 30 * 60;
 
 /// This many failed starts in a row, and the next waits for `Waits::starts_failed`.
 const STARTS: u32 = 3;
@@ -370,6 +380,8 @@ pub struct Mem {
     may_stand: bool,
     /// When the last `clear` was sent, as far as is known: an earlier run may have sent one just before the first look.
     cleared: Option<u64>,
+    /// The line that wakes the Host, while there is one to send.
+    pub wake: Option<String>,
 }
 
 impl Mem {
@@ -404,6 +416,7 @@ impl Mem {
             reminded: false,
             may_stand: true,
             cleared: None,
+            wake: None,
         }
     }
 
@@ -654,6 +667,11 @@ pub fn say_error(e: String) -> String {
     }
 }
 
+/// Whether a line that ended so may have reached the terminal: what `Mem::pushed` counts as sent.
+pub fn maybe_sent(r: &Result<(), String>) -> bool {
+    !r.as_ref().is_err_and(|e| refused(e))
+}
+
 /// Whether rapp-term's error `e` says that the reply was surely not sent.
 fn refused(e: &str) -> bool {
     e == TYPED || NOT_SENT.contains(&e)
@@ -712,18 +730,33 @@ fn settling(mem: &Mem, now: u64) -> bool {
 }
 
 fn at_host(cfg: &HostCfg, row: &TermRow, mem: &Mem, now: u64) -> (Option<Action>, Option<&'static str>) {
-    let (Some(run), Some(every)) = (mem.run.as_ref(), cfg.say.as_ref().map(|s| s.every)) else { return (None, None) };
-    let due = match run.pushed {
-        Some(t) => past(Some(t), every, now),
-        None => past(Some(run.began), if run.in_sight { mem.waits.first_push } else { every }, now),
-    };
-    let due = due && !within(mem.others, mem.waits.others, now);
-    // At work, a question may be up that the status does not tell yet: it waits for the end of that. Not for ever, the
-    // status may be stuck.
-    let due = due && !within(mem.working.map(|w| w.1), every, now);
-    // Without a status there is no telling a question from an input box.
-    let ps = row.ps.as_ref().filter(|ps| due && ps.state != "blocked");
-    let push = ps.map(|ps| Action::Push { term: row.id.clone(), seq: ps.seq });
+    let Some(run) = mem.run.as_ref() else { return (None, None) };
+    let every = cfg.say.as_ref().map(|s| s.every);
+    if every.is_none() && mem.wake.is_none() {
+        return (None, None);
+    }
+    let others = within(mem.others, mem.waits.others, now);
+    // Without a status there is no telling a question from an input box; a question is never answered.
+    let ps = row.ps.as_ref().filter(|ps| ps.state != "blocked");
+    // A wake goes as soon as the Host is free; one at work long may have a stuck status.
+    let wake = mem.wake.is_some()
+        && !others
+        && !within(Some(run.began), mem.waits.first_push, now)
+        && !within(mem.working.map(|w| w.1), WAKE_WORKING_MAX, now);
+    let due = every.is_some_and(|every| {
+        let due = match run.pushed {
+            Some(t) => past(Some(t), every, now),
+            None => past(Some(run.began), if run.in_sight { mem.waits.first_push } else { every }, now),
+        };
+        // At work, a question may be up that the status does not tell yet: it waits for the end of that. Not for ever,
+        // the status may be stuck.
+        due && !others && !within(mem.working.map(|w| w.1), every, now)
+    });
+    let push = ps.and_then(|ps| match (wake, due) {
+        (true, _) => Some(Action::Wake { term: row.id.clone(), seq: ps.seq }),
+        (false, true) => Some(Action::Push { term: row.id.clone(), seq: ps.seq }),
+        _ => None,
+    });
     let why = if mem.held_up(now) {
         Some(UNSENT_INPUT)
     } else {
@@ -858,6 +891,73 @@ mod tests {
             assert_eq!(self.at(t, &[prompt()]), [type_it()], "at {t}");
             self.mem.typed(Ok(()), T0 + t, T0 + t);
         }
+    }
+
+
+    fn wake(seq: u64) -> Action {
+        Action::Wake { term: "term:pty:1".into(), seq }
+    }
+
+    /// A Host seen at `t0`, then woken at `t`.
+    fn woken(say: Value, t0: u64, before: TermRow, t: u64, after: TermRow) -> Vec<Action> {
+        let mut s = Sim::new(cfg_of(json!({"say": say, "patrol": true})));
+        s.at(t0, &[before]);
+        s.mem.wake = Some("巡检：x".into());
+        s.at(t, &[after])
+    }
+
+    #[test]
+    fn a_wake_goes_when_idle() {
+        // Without a line of `say` too.
+        assert_eq!(woken(Value::Null, 0, host("idle", 3, T0), 60, host("idle", 3, T0)), [wake(3)]);
+        // Before the line that is due.
+        assert_eq!(woken(json!({"every_minutes": 1, "text": "x"}), 0, host("idle", 3, T0), 15 * MIN, host("idle", 4, T0)), [wake(4)]);
+        // Somebody typed lately: later.
+        let mut s = Sim::new(cfg_of(json!({"say": null, "patrol": true})));
+        s.at(0, &[host("idle", 3, T0)]);
+        s.mem.wake = Some("巡检：x".into());
+        let typed = TermRow { input: Some(T0 + 50), ..host("idle", 3, T0) };
+        assert_eq!(s.at(60, std::slice::from_ref(&typed)), []);
+        assert_eq!(s.at(60 + 5 * MIN, &[typed]), [wake(3)]);
+    }
+
+    #[test]
+    fn a_wake_waits_while_working_then_goes_after_30_min() {
+        let mut s = Sim::new(cfg_of(json!({"say": null, "patrol": true})));
+        s.at(0, &[host("idle", 3, T0)]);
+        s.mem.wake = Some("巡检：x".into());
+        assert_eq!(s.at(60, &[host("working", 4, T0 + 60)]), []);
+        assert_eq!(s.at(29 * MIN, &[host("working", 4, T0 + 60)]), []);
+        assert_eq!(s.at(31 * MIN + 60, &[host("working", 4, T0 + 60)]), [wake(4)]);
+        assert_eq!(s.at(32 * MIN, &[host("done", 5, T0 + 32 * MIN)]), [wake(5)]);
+    }
+
+    #[test]
+    fn a_wake_never_at_blocked() {
+        assert_eq!(woken(Value::Null, 0, host("idle", 3, T0), 9000, host("blocked", 4, T0)), []);
+        assert_eq!(woken(Value::Null, 0, host("idle", 3, T0), 9000, host_without_status()), []);
+    }
+
+    #[test]
+    fn a_wake_resets_say() {
+        let mut s = Sim::new(cfg_of(json!({"say": {"every_minutes": 15, "text": "x"}, "patrol": true})));
+        s.at(0, &[host("idle", 3, T0)]);
+        s.mem.wake = Some("巡检：x".into());
+        assert_eq!(s.at(10 * MIN, &[host("idle", 3, T0)]), [wake(3)]);
+        s.mem.pushed(Ok(()), T0 + 10 * MIN, T0 + 10 * MIN);
+        s.mem.wake = None;
+        assert_eq!(s.at(15 * MIN, &[host("idle", 4, T0)]), [], "the line waits 15 minutes from the wake");
+        assert_eq!(s.at(25 * MIN, &[host("idle", 4, T0)]), [push(4)]);
+        assert!(maybe_sent(&Ok(())) && maybe_sent(&Err("stopped".into())) && !maybe_sent(&Err(TYPED.into())) && !maybe_sent(&Err("changed".into())));
+    }
+
+    #[test]
+    fn patrol_setting_parses_and_old_configs_stay() {
+        assert!(cfg_of(json!({"patrol": true})).patrol);
+        assert!(!cfg_of(json!({})).patrol);
+        assert!(!cfg_of(json!({"patrol": false})).patrol);
+        assert!(parse(json!({"patrol": 1})).is_err());
+        assert!(parse(json!({"patrol": "yes"})).is_err());
     }
 
     #[test]
