@@ -314,6 +314,12 @@ fn say_wake(out: Out, line: &str, wakes: &[String]) -> ! {
     std::process::exit(WAKE)
 }
 
+/// The files the Host uses, by the names in use in `dir` (an old Chinese name when that is what is there).
+fn files_line(c: &Config, dir: &Path) -> String {
+    let f = |n: &Option<String>| c.file_name(dir, n).unwrap_or_else(|| "（不用）".into());
+    format!("日志文件：{}；待定：{}；现状：{}", f(&c.files.log), f(&c.files.decide), f(&c.files.status))
+}
+
 async fn status(out: Out, dir: &Path) {
     let cfg = Config::load(dir);
     let last = round::last_round(dir);
@@ -327,8 +333,7 @@ async fn status(out: Out, dir: &Path) {
     match &cfg {
         Ok(c) => {
             lines.push(format!("配置：{}，每 {} 分钟一轮", rapp_patrol::config::FILE, c.every_minutes));
-            let f = |n: &Option<String>| n.clone().unwrap_or_else(|| "（不用）".into());
-            lines.push(format!("日志文件：{}；待定（ASK.md）：{}；现状（STATUS.md）：{}", f(&c.files.log), f(&c.files.decide), f(&c.files.status)));
+            lines.push(files_line(c, dir));
         }
         Err(e) => lines.push(format!("配置：{e}")),
     }
@@ -398,6 +403,19 @@ mod tests {
             let e = p(bad).unwrap_err();
             assert!(e.contains(why), "{bad}: {e}");
         }
+    }
+
+    #[test]
+    fn status_prints_the_files_in_use() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path();
+        std::fs::write(dir.join("rapp-host.json"), "{}").unwrap();
+        std::fs::write(dir.join("现状.md"), "").unwrap();
+        std::fs::write(dir.join("等你定.md"), "").unwrap();
+        let c = Config::load(dir).unwrap();
+        let l = files_line(&c, dir);
+        assert!(l.contains("现状.md") && l.contains("等你定.md"), "{l}");
+        assert!(!l.contains("STATUS.md") && !l.contains("ASK.md"), "{l}");
     }
 
     #[test]
