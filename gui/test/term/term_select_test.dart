@@ -203,7 +203,49 @@ void main() {
       (0, 3, 10, '/w/docs/long.md'),
       (1, 0, 5, '/w/docs/long.md'),
     ]);
-    expect(linksIn(0, 1, at(rows), (_) => false, files: f), isEmpty);
+    // Not wrapped by the terminal: still one word broken by the program, as the device joined it.
+    expect(linksIn(0, 1, at(rows), (_) => false, files: f).map((l) => (l.y, l.x0, l.x1)).toList(), [
+      (0, 3, 10),
+      (1, 0, 5),
+    ]);
+  });
+  test('a file a program broke and indented is marked on every row', () {
+    final rows = {0: '  - 图在 /w/proj/out/im', 1: '    ages/a.png，看看', 2: ''};
+    final f = [
+      file('/w/proj/out/images/a.png', ['/w/proj/out/images/a.png']),
+      file('/w/proj/out', ['/w/proj/out/im']),
+    ];
+    expect(linksIn(0, 2, at(rows), (_) => false, files: f).map((l) => (l.y, l.x0, l.x1, what(l.target))).toList(), [
+      (0, 9, 23, '/w/proj/out/images/a.png'),
+      (1, 4, 14, '/w/proj/out/images/a.png'),
+    ]);
+    // Over three rows behind a tree's line, the start above the view.
+    final three = {0: '  ⎿  /a/bbbb', 1: '     cccc', 2: '     d.md done'};
+    final g = [
+      file('/a/bbbbccccd.md', ['/a/bbbbccccd.md']),
+    ];
+    expect(linksIn(1, 2, at(three), (_) => false, files: g).map((l) => (l.y, l.x0, l.x1)).toList(), [
+      (1, 5, 9),
+      (2, 5, 9),
+    ]);
+    // A row that was the whole word goes on into the next: the shorter join still counts.
+    final boxed = {0: '│ docs/lo │', 1: '│ ng.md   │', 2: 'x y'};
+    final h = [
+      file('/w/docs/long.md', ['docs/long.md']),
+    ];
+    expect(linksIn(0, 2, at(boxed), (_) => false, files: h).map((l) => (l.y, l.x0, l.x1)).toList(), [
+      (0, 2, 9),
+      (1, 2, 7),
+    ]);
+    // Words that are no known file are not joined.
+    expect(linksIn(0, 1, at({0: 'see a/b', 1: 'c.md'}), (_) => false, files: g), isEmpty);
+  });
+  test('broken words are joined as the device joins them', () {
+    expect(brokenWords(['│ docs/lo │', '│ ng.md   │', 'x y']).map((w) => (w.text, w.first)).toList(), [
+      ('docs/long.md', 7),
+      ('docs/long.mdx', 7),
+      ('ng.mdx', 5),
+    ]);
   });
   test('triple click takes the whole wrapped line', () {
     final rows = {0: 'aaaa', 1: 'bbbb', 2: 'cc'};

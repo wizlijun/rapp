@@ -4139,3 +4139,8 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 线上：首页最下面「没有服务器？先用公共中转。」能提交，提示「已收到」；三种语言、三套主题、手机宽度都看一遍
 - [ ] 线上：`rapprelay-admin queue` 输入 Admin Key 能取回清单（这台 Mac 还没跑过 `rapprelay-admin setup`，要先设置公共中转和 Gmail）
 - [ ] 公共中转定下来以后，按 README 配好 `rapprelay-admin`，开通第一个真实申请
+
+## Linux 0.15.181 版本跟随对齐与发布（2026-12-11）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.181`（`5f625a9a` / `d353f84d`，覆盖 `fix/agy-quota-rows` agy 余量按模型合成一行且上下文占用不再当额度、`fix/trust-defaults-root` 默认放开写进判定读的根目录文件，及 `feat/trial-queue` 公共中转试用申请与 `rapprelay-admin queue`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.181](https://github.com/wizlijun/rapp/releases/tag/v0.15.181) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 通过 26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code`（0 警告）、`rapp-service --lib -- ai_usage::`（51/51）、`rapp-testkit --test trust_audit`（3/3）、`tools/rapprelay-admin/test_rapprelay_admin.py`、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 `ai_usage_model_test.dart` + `ai_usage_test.dart`（`+37` 零失败）；`v0.15.181`（源码 `d84aa31f`）双格式包逐字节对比（87 文件含 15 份许可文件 + 5 个终端字体 + 24 个阅读器资产 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd `rapp-term` 驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.181` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-11-linux-015181-parity.md`。
