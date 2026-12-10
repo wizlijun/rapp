@@ -339,7 +339,7 @@ async fn watch_sends_a_list_now_then_only_changes() {
     let mut c = w.connect(&json!({"op": "watch"}), TOKEN).await;
     let first = c.next().await;
     assert!(row_named(&first, "w2"), "{first}");
-    assert_eq!(plain(&first["hosts"][0]), json!({"host": null, "ordered": false}), "{first}");
+    assert_eq!(plain(&first["hosts"][0]), json!({"host": null, "ordered": false, "records": {"ended": 0, "parked": 0}}), "{first}");
     // Nothing changes from here, so nothing is sent.
     let more = timeout(Duration::from_secs(3), c.lines.next_line()).await;
     assert!(more.is_err(), "a line with no change: {more:?}");
@@ -387,7 +387,7 @@ async fn a_pty_session_is_listed() {
     let v = w.ask(json!({"op": "list"})).await;
     assert_eq!(terms_of(&v), [id.as_str()], "{v:?}");
     assert_eq!(v[0]["hosts"].as_array().unwrap().len(), 1);
-    assert_eq!(plain(&v[0]["hosts"][0]), json!({"host": null, "ordered": false}));
+    assert_eq!(plain(&v[0]["hosts"][0]), json!({"host": null, "ordered": false, "records": {"ended": 0, "parked": 0}}));
     let t = row(&v[0], &id).unwrap();
     assert_eq!((t["panes"].as_u64(), t["attached"].as_u64(), t["dead"].as_bool()), (Some(1), Some(0), Some(false)));
     assert_eq!((&t["host"], &t["name"], &t["command"]), (&json!(null), &json!("t"), &json!("/bin/cat")));
