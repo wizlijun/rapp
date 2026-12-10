@@ -255,6 +255,7 @@ class _TrustPageState extends State<TrustPage> {
             ListTile(
               key: Key('trust-open-${o.kind}'),
               title: Text(_label(o.kind, text: o.text), style: TextStyle(color: t.text)),
+              subtitle: o.device == trustDefaultDevice ? Text('rApp 默认放开', style: muted) : null,
               trailing: TextButton(onPressed: _busy ? null : () => _set(o.kind, open: false), child: const Text('收回')),
             ),
           _heading('最近的记录', t),
