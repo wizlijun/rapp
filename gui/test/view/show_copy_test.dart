@@ -1,5 +1,5 @@
-// Who shows a copy on a phone or tablet (built-in browser spec §7.1, segment 1): Markdown and text the reader, pictures still
-// the Flutter viewer, and the viewer also when the reader cannot be shown.
+// Who shows a copy on a phone or tablet (built-in browser spec §7.1, segment 1, §16): Markdown and text the reader, pictures
+// still the Flutter viewer, and the viewer also when the reader cannot be shown; a web page a copy page.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/ios_channel.dart';
 import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/ui/tokens.dart';
+import 'package:rapp/view/copy_page.dart';
 import 'package:rapp/view/reader.dart';
 import 'package:rapp/view/show_copy.dart';
 import 'package:rapp/view/viewer_page.dart';
@@ -31,6 +32,7 @@ void main() {
       readers.add(params['path']);
       return const SizedBox.expand();
     };
+    copyView = (params) => const SizedBox.expand();
     const channel = MethodChannel('rapp/ios');
     final m = binding.defaultBinaryMessenger;
     m.setMockMethodCallHandler(channel, (c) async {
@@ -77,6 +79,18 @@ void main() {
     readerHere = false;
     await open(t, 'a.md');
     expect(find.byType(ViewerPage), findsOneWidget);
+  });
+
+  testWidgets('a web page is the browser\'s: a copy page, never the platform\'s own', (t) async {
+    File('$dir/a.html').writeAsStringSync('<p>x</p>');
+    final viewed = <String>[];
+    await showCopy(ViewFile(path: '$dir/a.html', source: '/w/a.html', device: '1'), view: (f) async => viewed.add(f.path));
+    expect(viewed, ['$dir/a.html']);
+    expect(calls, isEmpty);
+    await open(t, 'a.html');
+    expect(find.byType(CopyPage), findsOneWidget);
+    expect(readers, isEmpty);
+    expect(calls, isEmpty, reason: 'nothing goes to the platform');
   });
 
   testWidgets('a picture is still the viewer\'s', (t) async {

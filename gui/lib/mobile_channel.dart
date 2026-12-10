@@ -37,35 +37,69 @@ mixin SystemUiScope {
   }
 }
 
-/// What the shell of a reader (built-in browser spec §6, reader-toolbar spec §4.3) tells: the person tapped a link to another
-/// file of the directory, or the reader cannot be. [id] is the one Dart gave the reader.
-sealed class ReaderEvent {
-  const ReaderEvent(this.id);
+/// What the shell of a page (reader, copy page or web page; built-in browser spec §6 and §16, reader-toolbar spec §4.3) tells.
+/// [id] is the one Dart gave the page.
+sealed class PageEvent {
+  const PageEvent(this.id);
   final String id;
 
-  /// From a call of the shell; null: it is no reader's.
-  static ReaderEvent? of(String method, Object? arguments) {
+  /// From a call of the shell; null: it is no page's.
+  static PageEvent? of(String method, Object? arguments) {
     final args = arguments is Map ? arguments : const {};
     final id = args['id'];
     if (id is! String) return null;
     return switch (method) {
       'readerOpen' when args['rel'] is String => ReaderOpen(id, args['rel'] as String),
       'readerFailed' => ReaderFailed(id),
+      'pageUrl' when args['url'] is String => PageUrl(id, args['url'] as String),
+      'pageFailed' => PageFailed(id),
+      'webState' when args['url'] is String => WebState(
+        id,
+        url: args['url'] as String,
+        canBack: args['canBack'] == true,
+        canForward: args['canForward'] == true,
+      ),
+      'webTell' when args['text'] is String => WebTell(id, args['text'] as String),
       _ => null,
     };
   }
 }
 
 /// A tapped link to [rel], a path below the document's directory written as in a URL.
-class ReaderOpen extends ReaderEvent {
+class ReaderOpen extends PageEvent {
   const ReaderOpen(super.id, this.rel);
   final String rel;
 }
 
 /// The reader cannot be: no web view on this device, its page ended twice, or the copy is not one. The app shows the
 /// document its own way.
-class ReaderFailed extends ReaderEvent {
+class ReaderFailed extends PageEvent {
   const ReaderFailed(super.id);
+}
+
+/// A tapped link of a copy page to [url] (an address, not a file).
+class PageUrl extends PageEvent {
+  const PageUrl(super.id, this.url);
+  final String url;
+}
+
+/// A copy page or web page cannot be (its web view is gone and did not come back).
+class PageFailed extends PageEvent {
+  const PageFailed(super.id);
+}
+
+/// Where a web page is now: its address and whether it can go back or forward.
+class WebState extends PageEvent {
+  const WebState(super.id, {required this.url, required this.canBack, required this.canForward});
+  final String url;
+  final bool canBack;
+  final bool canForward;
+}
+
+/// A sentence a web page wants the person to read.
+class WebTell extends PageEvent {
+  const WebTell(super.id, this.text);
+  final String text;
 }
 
 /// The app's data folder.
@@ -107,10 +141,6 @@ abstract class MobileChannel {
   /// only for a file got from another device (`files/from/` in the data root).
   Future<void> openFile(String path);
 
-  /// The web page [path], a file got from another device, over the whole screen, with what it uses from its own directory.
-  /// [note] stands above it. Returns once it is up. Not shown: PlatformException.
-  Future<void> openHtml(String path, {String? note});
-
   /// The card and the outline of reader [id] now, as JSON (`rapp.beside`). A reader that is gone: nothing. The reader itself
   /// is a platform view, `rapp/reader` (gui/lib/view/reader.dart).
   Future<void> readerBeside(String id, String state);
@@ -118,8 +148,21 @@ abstract class MobileChannel {
   /// Opens the panel [panel] (`outline`, `card`) of reader [id], or closes it when it is open; null closes either.
   Future<void> readerPanel(String id, String? panel);
 
-  /// What the readers' shells tell.
-  Stream<ReaderEvent> get readerEvents;
+  /// What the pages' shells tell.
+  Stream<PageEvent> get pageEvents;
+
+  /// Page [id] of the web view goes back / forward one step in its history.
+  Future<void> pageBack(String id);
+  Future<void> pageForward(String id);
+
+  /// The share sheet for the address [url].
+  Future<void> shareUrl(String url);
+
+  /// Forgets the data (cookies, storage) of the web pages' store.
+  Future<void> clearWebData();
+
+  /// Whether the web pages' store is kept apart, so that logins stay (false: they are forgotten when the last page closes).
+  Future<bool> webKeepsLogin();
 
   /// Lets the user pick attachments for a text terminal from [kind]: the copies made of them, each alone in a directory of
   /// its own. Cancelled, or another picker is open: []. Some could not be had: [PickedPartly]. A failure:

@@ -6,13 +6,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../phone/widgets.dart' show phoneTap;
-import '../system_open.dart' show openUrl;
 import '../ui/controls.dart';
 import '../ui/load_row.dart' show memBytes;
 import '../ui/tokens.dart' show ControlMetrics;
 import '../view/beside.dart';
 import '../view/show_copy.dart';
 import '../view/reader.dart';
+import '../view/web_page.dart' show openLink;
 import 'files_api.dart';
 import 'folder_page.dart' show openFolder;
 import 'get_progress.dart';
@@ -247,6 +247,7 @@ class FileOpener {
             path: got.path,
             source: f.path,
             device: device,
+            deviceName: deviceName,
             staleLine: stale,
             beside: beside?.call(f.path),
             preview: preview),
@@ -510,7 +511,8 @@ void openTarget(BuildContext context, TermTarget target, FileOpener? opener,
     {void Function(String key)? phoneEnter, bool? phone}) {
   switch (target) {
     case UrlTarget(:final url):
-      unawaited(openUrl(url));
+      // On a phone or tablet every session is another device's.
+      unawaited(openLink(context, url, device: opener?.deviceName ?? '', deviceId: opener?.device));
     case FileTarget(:final file) when file.dir:
       if (opener != null) unawaited(openFolder(context, opener, file, phoneEnter: phoneEnter));
     case FileTarget():

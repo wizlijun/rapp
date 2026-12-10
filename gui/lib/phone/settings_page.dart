@@ -15,6 +15,7 @@ import '../ui/components_page.dart' show openComponentsDevicesPage;
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
 import '../ui/voice_engine_row.dart';
+import '../view/web_data_row.dart';
 import 'phone_nav.dart';
 import 'widgets.dart';
 
@@ -76,6 +77,7 @@ class SettingsPage extends StatelessWidget {
                       ),
                     if (style != null) AskOverRow(state: state, style: style.copyWith(color: t.text)),
                     if (style != null) FromSizeRow(state: state, style: style.copyWith(color: t.text), phone: true),
+                    if (style != null && webDataHere) WebDataRow(style: style.copyWith(color: t.text)),
                     // Only here can a phone's user download the offline speech model.
                     if (style != null) VoiceEngineRow(voice: state.voice, style: style.copyWith(color: t.text)),
                     // Android: the Pad shows it in 全局设置 (spec §13.2); the phone has no 全局设置, so here.

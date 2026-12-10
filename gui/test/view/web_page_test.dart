@@ -1,0 +1,261 @@
+// A web page of the built-in browser (built-in browser spec §16): the app's bar over the page's own web view (`rapp/web`),
+// 返回 going back in the page first, and openLink, the one way in, which leaves to the system browser what is not for here.
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/mobile_channel.dart';
+import 'package:rapp/ui/tokens.dart';
+import 'package:rapp/view/doc_actions.dart';
+import 'package:rapp/view/web_page.dart';
+
+class _Channel extends Fake implements MobileChannel {
+  final backs = <String>[], forwards = <String>[], shared = <String>[];
+  final bus = StreamController<PageEvent>.broadcast(sync: true);
+
+  @override
+  Stream<PageEvent> get pageEvents => bus.stream;
+
+  @override
+  Future<void> pageBack(String id) async => backs.add(id);
+
+  @override
+  Future<void> pageForward(String id) async => forwards.add(id);
+
+  @override
+  Future<void> shareUrl(String url) async => shared.add(url);
+}
+
+void main() {
+  late _Channel ch;
+
+  /// What each web view was made with, in order.
+  late List<Map<String, Object?>> made;
+
+  /// What went to the system browser.
+  late List<String> system;
+
+  setUp(() {
+    ch = _Channel();
+    made = [];
+    system = [];
+    browserHere = true;
+    webView = (params) {
+      made.add(params);
+      return const SizedBox.expand(key: Key('web'));
+    };
+    systemBrowser = (url) async => system.add(url);
+  });
+
+  /// A page with 'home' on it; its context.
+  Future<BuildContext> home(WidgetTester t) async {
+    late BuildContext context;
+    await t.pumpWidget(const SizedBox());
+    await t.pumpWidget(MaterialApp(
+      theme: themeDataFor(RappTheme.matrix),
+      home: Scaffold(body: Builder(builder: (c) {
+        context = c;
+        return const Text('home');
+      })),
+    ));
+    return context;
+  }
+
+  Future<void> link(WidgetTester t, BuildContext c, String url, {String? device}) async {
+    unawaited(openLink(c, url, device: device, channel: ch));
+    await t.pumpAndSettle();
+  }
+
+  String id() => made.last['id']! as String;
+
+  group('isLoopback', () {
+    test('this device\'s own names', () {
+      for (final h in ['localhost', 'LOCALHOST', 'foo.localhost', '127.0.0.1', '127.5.0.1', '::1', '[::1]', '0.0.0.0']) {
+        expect(isLoopback(h), isTrue, reason: h);
+      }
+    });
+    test('and not others', () {
+      for (final h in ['192.168.1.2', '10.0.0.1', 'example.com', 'localhost.example.com', '128.0.0.1']) {
+        expect(isLoopback(h), isFalse, reason: h);
+      }
+    });
+  });
+
+  test('webTitle is the domain without www.', () {
+    expect(webTitle('https://www.example.com/a?b'), 'example.com');
+    expect(webTitle('https://WWW.Example.com'), 'example.com');
+    expect(webTitle('https://docs.flutter.dev/x'), 'docs.flutter.dev');
+    expect(webTitle('http://[::1]:8080/'), '::1');
+    expect(webTitle('not a url'), 'not a url');
+  });
+
+  test('loopbackWords names the device when it can', () {
+    expect(loopbackWords('mac-mini'), '这个地址在 mac-mini 上，这里打不开');
+    expect(loopbackWords(''), '这个地址在那台设备上，这里打不开');
+  });
+
+  testWidgets('a loopback address of another device is not opened', (t) async {
+    var c = await home(t);
+    await link(t, c, 'http://127.0.0.1:3000/', device: 'mac-mini');
+    expect(find.text('这个地址在 mac-mini 上，这里打不开'), findsOneWidget);
+    expect(find.byType(WebPage), findsNothing);
+    expect(made, isEmpty);
+    expect(system, isEmpty);
+
+    c = await home(t);
+    await link(t, c, 'http://[::1]:3000/', device: '');
+    expect(find.text('这个地址在那台设备上，这里打不开'), findsOneWidget);
+    expect(made, isEmpty);
+
+    c = await home(t);
+    await link(t, c, 'http://localhost:5173');
+    expect(find.byType(WebPage), findsOneWidget, reason: 'one of this device opens');
+    expect(made.single['url'], 'http://localhost:5173');
+  });
+
+  testWidgets('on a computer every address goes to the system browser, a device\'s own one too', (t) async {
+    browserHere = false;
+    final c = await home(t);
+    await link(t, c, 'http://localhost:5173/', device: 'mac-mini');
+    expect(system, ['http://localhost:5173/']);
+    expect(find.text('这个地址在 mac-mini 上，这里打不开'), findsNothing);
+  });
+
+  testWidgets('another device\'s address that is not its own opens here', (t) async {
+    final c = await home(t);
+    await link(t, c, 'http://192.168.1.2', device: 'mac-mini');
+    expect(find.byType(WebPage), findsOneWidget);
+    expect(made.single['url'], 'http://192.168.1.2');
+    expect(system, isEmpty);
+  });
+
+  testWidgets('elsewhere and for other schemes the system browser opens it', (t) async {
+    browserHere = false;
+    var c = await home(t);
+    await link(t, c, 'https://e.test');
+    expect(system, ['https://e.test']);
+    browserHere = true;
+    c = await home(t);
+    await link(t, c, 'mailto:a@b.c');
+    expect(system, ['https://e.test', 'mailto:a@b.c']);
+    expect(made, isEmpty);
+    expect(find.byType(WebPage), findsNothing);
+  });
+
+  testWidgets('the bar says the domain and follows the page', (t) async {
+    final c = await home(t);
+    await link(t, c, 'https://www.example.com/a');
+    expect(find.text('example.com'), findsOneWidget);
+    expect(made.single, {'id': isA<String>(), 'url': 'https://www.example.com/a'});
+    expect(t.widget<IconButton>(find.byKey(DocAction.forward.key)).onPressed, isNull, reason: 'grey');
+    ch.bus.add(WebState(id(), url: 'https://m.test/b', canBack: true, canForward: true));
+    await t.pump();
+    expect(find.text('m.test'), findsOneWidget);
+    expect(t.widget<IconButton>(find.byKey(DocAction.forward.key)).onPressed, isNotNull);
+    await t.tap(find.byKey(DocAction.forward.key));
+    expect(ch.forwards, [id()]);
+    expect(made.every((p) => identical(p, made.first)), isTrue, reason: 'one view, made with the same parameters');
+  });
+
+  testWidgets('back goes back in the page first', (t) async {
+    final c = await home(t);
+    await link(t, c, 'https://e.test/');
+    ch.bus.add(WebState(id(), url: 'https://e.test/2', canBack: true, canForward: false));
+    await t.pump();
+    await t.tap(find.byKey(DocAction.back.key));
+    await t.pumpAndSettle();
+    expect(ch.backs, [id()]);
+    expect(find.byType(WebPage), findsOneWidget);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(ch.backs, [id(), id()]);
+    expect(find.byType(WebPage), findsOneWidget);
+    ch.bus.add(WebState(id(), url: 'https://e.test/', canBack: false, canForward: true));
+    await t.pump();
+    await t.tap(find.byKey(DocAction.back.key));
+    await t.pumpAndSettle();
+    expect(find.byType(WebPage), findsNothing);
+    expect(find.text('home'), findsOneWidget);
+    expect(ch.backs, hasLength(2));
+  });
+
+  testWidgets('open in browser and share use the page\'s address now', (t) async {
+    final c = await home(t);
+    await link(t, c, 'https://e.test/');
+    await t.tap(find.byKey(DocAction.browser.key));
+    expect(system, ['https://e.test/'], reason: 'before the page says where it is, where it was opened');
+    ch.bus.add(WebState(id(), url: 'https://m.test/b', canBack: true, canForward: false));
+    await t.pump();
+    await t.tap(find.byKey(DocAction.browser.key));
+    expect(system.last, 'https://m.test/b');
+    await t.tap(find.byKey(DocAction.share.key));
+    expect(ch.shared, ['https://m.test/b']);
+  });
+
+  testWidgets('what the shell tells is shown, and a page that cannot be goes to the system browser', (t) async {
+    final c = await home(t);
+    await link(t, c, 'https://e.test/');
+    ch.bus.add(WebTell('other', '别的页说的'));
+    ch.bus.add(PageFailed('other'));
+    ch.bus.add(WebTell(id(), '这里不能下载，点「在浏览器打开」'));
+    await t.pump();
+    expect(find.text('这里不能下载，点「在浏览器打开」'), findsOneWidget);
+    expect(find.text('别的页说的'), findsNothing);
+    expect(find.byType(WebPage), findsOneWidget);
+    ch.bus.add(WebState(id(), url: 'https://m.test/b', canBack: true, canForward: false));
+    ch.bus.add(PageFailed(id()));
+    await t.pumpAndSettle();
+    expect(find.byType(WebPage), findsNothing);
+    expect(find.text('home'), findsOneWidget);
+    expect(system, ['https://m.test/b']);
+  });
+
+  testWidgets('a second word that it cannot be opens nothing more', (t) async {
+    final c = await home(t);
+    await link(t, c, 'https://e.test/');
+    ch.bus.add(PageFailed(id()));
+    ch.bus.add(PageFailed(id()));
+    await t.pumpAndSettle();
+    expect(find.byType(WebPage), findsNothing);
+    expect(system, ['https://e.test/']);
+  });
+
+  testWidgets('one below another that cannot be leaves where it stands; the one on top stays', (t) async {
+    final c = await home(t);
+    await link(t, c, 'https://below.test/');
+    final below = id();
+    await link(t, t.element(find.byType(WebPage)), 'https://top.test/');
+    ch.bus.add(PageFailed(below));
+    await t.pumpAndSettle();
+    expect(system, ['https://below.test/']);
+    expect(find.text('top.test'), findsOneWidget, reason: 'the page on top is still the one shown');
+    await t.tap(find.byKey(DocAction.back.key));
+    await t.pumpAndSettle();
+    expect(find.byType(WebPage), findsNothing);
+    expect(find.text('home'), findsOneWidget);
+  });
+
+  testWidgets('done closes the whole stack, even when the page on top can go back', (t) async {
+    final c = await home(t);
+    await link(t, c, 'https://one.test/');
+    await link(t, t.element(find.byType(WebPage)), 'https://two.test/');
+    ch.bus.add(WebState(id(), url: 'https://two.test/b', canBack: true, canForward: false));
+    await t.pump();
+    await t.tap(find.byKey(DocAction.done.key));
+    await t.pumpAndSettle();
+    expect(find.byType(WebPage), findsNothing);
+    expect(find.text('home'), findsOneWidget);
+    expect(ch.backs, isEmpty);
+  });
+
+  testWidgets('done closes the whole stack', (t) async {
+    final c = await home(t);
+    await link(t, c, 'https://one.test/');
+    await link(t, t.element(find.byType(WebPage)), 'https://two.test/');
+    expect(made, hasLength(2));
+    await t.tap(find.byKey(DocAction.done.key));
+    await t.pumpAndSettle();
+    expect(find.byType(WebPage), findsNothing);
+    expect(find.text('home'), findsOneWidget);
+  });
+}

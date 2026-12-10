@@ -15,8 +15,10 @@ import 'package:rapp/term/open_file.dart';
 import 'package:rapp/term/term_files.dart';
 import 'package:rapp/term/term_select.dart';
 import 'package:rapp/ui/controls.dart' show RappButton;
+import 'package:rapp/view/doc_actions.dart';
 import 'package:rapp/view/show_copy.dart';
 import 'package:rapp/view/viewer_page.dart';
+import 'package:rapp/view/web_page.dart';
 
 import '../ui/helpers.dart';
 
@@ -116,6 +118,12 @@ class FakeFiles implements FilesApi {
 
 const askOver = 5 * 1024 * 1024;
 
+/// A channel whose pages say nothing.
+class _Quiet extends Fake implements MobileChannel {
+  @override
+  Stream<PageEvent> get pageEvents => const Stream.empty();
+}
+
 TermFile file(String name, {int? size = 10}) =>
     TermFile(addr: 'rapp://111/t/w/$name', path: '/w/$name', size: size, seen: [name]);
 
@@ -154,9 +162,12 @@ void main() {
   late FileOpener o;
   final savedCaps = caps, savedChannel = mobileChannel;
 
-  FileOpener make({String os = 'macos', Future<bool> Function(String)? executable, bool previews = false}) => FileOpener(
+  FileOpener make(
+          {String os = 'macos', Future<bool> Function(String)? executable, bool previews = false, String deviceName = ''}) =>
+      FileOpener(
         api: api,
         device: '111',
+        deviceName: deviceName,
         meant: (w) => meant(w),
         list: () async {
           lists++;
@@ -312,6 +323,41 @@ void main() {
     openTarget(context, f, null);
     await t.pumpAndSettle();
     expect(api.gets, hasLength(3));
+  });
+
+  testWidgets('a tapped url opens in the browser here', (t) async {
+    final (here, view, system0) = (browserHere, webView, systemBrowser);
+    addTearDown(() {
+      browserHere = here;
+      webView = view;
+      systemBrowser = system0;
+    });
+    final system = <String>[];
+    systemBrowser = (url) async => system.add(url);
+    webView = (params) => const SizedBox.expand();
+    mobileChannel = _Quiet();
+    o = make(deviceName: 'mac-mini');
+    late BuildContext context;
+    await t.pumpWidget(wrap(Builder(builder: (c) {
+      context = c;
+      return const SizedBox();
+    })));
+    browserHere = true;
+    openTarget(context, const UrlTarget('https://e.test'), o);
+    await t.pumpAndSettle();
+    expect(find.byType(WebPage), findsOneWidget);
+    expect(find.text('e.test'), findsOneWidget);
+    await t.tap(find.byKey(DocAction.back.key));
+    await t.pumpAndSettle();
+    openTarget(context, const UrlTarget('http://127.0.0.1:8080'), o);
+    await t.pumpAndSettle();
+    expect(find.text('这个地址在 mac-mini 上，这里打不开'), findsOneWidget);
+    expect(find.byType(WebPage), findsNothing);
+    browserHere = false;
+    openTarget(context, const UrlTarget('https://e.test/b'), o);
+    await t.pumpAndSettle();
+    expect(system, ['https://e.test/b']);
+    expect(find.byType(WebPage), findsNothing);
   });
 
   testWidgets('a folder opens its page, and nothing is got; nobody to ask: nothing', (t) async {
@@ -832,20 +878,16 @@ void main() {
     const channel = MethodChannel('rapp/android');
     final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     late List<(String, String)> calls;
-    late bool app, page;
-    late List<Object?> notes;
+    late bool app;
 
     setUp(() {
       caps = PlatformCaps.forOs('android');
       mobileChannel = AndroidChannel(channel);
       calls = [];
-      app = page = true;
-      notes = [];
+      app = true;
       m.setMockMethodCallHandler(channel, (c) async {
         calls.add((c.method, '${(c.arguments as Map)['path']}'));
         if (c.method == 'openFile' && !app) throw PlatformException(code: 'no_app');
-        if (c.method == 'openHtml') notes.add((c.arguments as Map)['note']);
-        if (c.method == 'openHtml' && !page) throw PlatformException(code: 'failed');
         return null;
       });
       o = make(os: 'android');
@@ -873,26 +915,19 @@ void main() {
       expect(o.note.value, isNull);
     });
 
-    test('a web page opens in the app, and as any other file when it cannot', () async {
+    test('a web page goes to the app\'s browser with its note, not to the platform', () async {
       for (final name in ['a.html', 'b.HTM']) {
-        calls.clear();
         await get(name);
-        expect(calls, [('openHtml', '/c/$name')]);
       }
+      expect(o.note.value, isNull);
       final at = DateTime(2026, 12, 8, 13, 20).millisecondsSinceEpoch;
       await get('a.html', got: GotFile('/c/a.html', stale: true, why: 'offline', at: at));
-      expect(notes, [null, null, '连不上对方，这是 12月8日 13:20 取的']);
-      o.stop();
-      page = false;
-      calls.clear();
-      await get('a.html');
-      expect(calls, [('openHtml', '/c/a.html'), ('openFile', '/c/a.html')]);
-      app = false;
-      calls.clear();
-      await get('a.html');
-      expect(calls, [('openHtml', '/c/a.html'), ('openFile', '/c/a.html'), ('share', '/c/a.html')]);
-      expect([...opened, ...viewed], isEmpty);
-      expect(o.note.value, isNull);
+      expect([for (final f in viewed) (f.path, f.staleLine)], [
+        ('/c/a.html', null),
+        ('/c/b.HTM', null),
+        ('/c/a.html', '连不上对方，这是 12月8日 13:20 取的'),
+      ]);
+      expect([...calls, ...opened], isEmpty);
     });
 
     test('Markdown, pictures and text are shown on the app\'s own page', () async {

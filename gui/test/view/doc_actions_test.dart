@@ -55,7 +55,25 @@ void main() {
       DocAction.askCard: '生成卡片',
       DocAction.original: '原图',
       DocAction.share: '分享',
+      DocAction.forward: '前进',
+      DocAction.browser: '在浏览器打开',
+      DocAction.done: '完成',
     });
+  });
+
+  testWidgets('完成 stands at the right end, after every other action, and is there only when it can be done', (t) async {
+    var done = 0;
+    await pump(t, DocBar(title: 'a.md', onBack: () {}, onDone: () => done++, items: [
+      DocBarItem(DocAction.outline, () {}),
+      DocBarItem(DocAction.share, () {}),
+    ]));
+    final b = find.byKey(DocAction.done.key);
+    expect(t.widget<IconButton>(b).tooltip, '完成');
+    expect(t.getTopLeft(b).dx, greaterThan(t.getTopLeft(find.byKey(DocAction.share.key)).dx));
+    await t.tap(b);
+    expect(done, 1);
+    await pump(t, DocBar(title: 'a.md', onBack: () {}, items: [DocBarItem(DocAction.share, () {})]));
+    expect(find.byKey(DocAction.done.key), findsNothing);
   });
 
   testWidgets('its buttons are drawn as the top bar\'s', (t) async {

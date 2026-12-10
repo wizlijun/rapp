@@ -18,6 +18,7 @@ import '../pages/licenses_page.dart' show openLicensesPage;
 import '../pages/trust_page.dart' show localTrustSource, openTrustPage;
 import '../pages/phrases_page.dart';
 import '../store_build.dart';
+import '../view/web_data_row.dart';
 import 'ask_over_row.dart';
 import 'components_page.dart' show openComponentsDevicesPage;
 import 'controls.dart';
@@ -275,6 +276,8 @@ class _Footer extends StatelessWidget {
                   note: '这台电脑上的终端：你说过的话和程序每次停下的那一屏。只存在这台电脑上'),
             AskOverRow(state: state, style: small),
             FromSizeRow(state: state, style: small),
+            // The built-in browser's, on a tablet.
+            if (webDataHere) WebDataRow(style: small),
             // Only where there is a local input method to switch (not Windows/Android).
             if (state.imeIntent != null)
               toggle(const Key('ime-intent-switch'), '打开写作版时切到中文，回到画面时切回英文', state.prefs.imeIntent,
