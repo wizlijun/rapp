@@ -79,7 +79,16 @@ void main() {
       return const SizedBox.expand(key: Key('web'));
     };
   });
-  tearDown(() => tmp.deleteSync(recursive: true));
+  tearDown(() async {
+    for (var i = 0; i < 10; i++) {
+      try {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        break;
+      } on FileSystemException {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    }
+  });
 
   ViewFile doc(String name, String text, {String? stale, Beside? beside}) {
     File('$dir/$name').writeAsStringSync(text);
