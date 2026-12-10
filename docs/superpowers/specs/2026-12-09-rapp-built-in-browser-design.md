@@ -456,6 +456,25 @@ Dart 这边只有一个入口，替掉现在的 `openViewer`、`openHtml`，以�
 2. 网页顶栏的域名用 `Uri.host`，去掉 `www.`。
 3. 「在浏览器打开」交给系统浏览器，原网址不变。
 
+**实现时定的（2026-12-10，feat/web-browser）**
+
+1. 叠就在原来的 Navigator 上，由 `BrowserStack` 记账，不另套 Navigator。
+2. `openView` 开的页（Markdown、文本、图片、视频预览、HTML）全进这一叠。
+3. 副本页的「返回」也先在页里退。
+4. 「完成」最右、关闭图标；「前进」右箭头；「在浏览器打开」「分享」用此刻的网址。
+5. 本机地址多认 `*.localhost` 和整个 127.0.0.0/8；手机、平板上的链接都带设备名，不知道名字说「那台设备」。
+6. 非 http/https（mailto 等）交给系统。
+7. 网页打不开：拿掉这一页、交给系统浏览器；副本页同样；阅读页换查看页。失败的页留住最后的地址。
+8. 下载和证书坏：不开，两句提示写死在原生，不做错误页。
+9. 「清除网页数据」先问一次；手机在设置，平板在全局设置，只在 iOS 和安卓。
+10. 安卓默认那份数据用计数器：第一张文件页开时清上次剩的，最后一张关掉时清。
+11. 安卓在 network_security_config 里整个应用允许明文，没有只管网页视图的开关；对应 iOS 的 NSAllowsArbitraryLoadsInWebContent。
+12. 安卓具名数据仓用 androidx.webkit 1.18.0 的 profile；不支持多份数据时运行时判断，网页不留登录。
+13. 安卓上网页进程死了，这一页立刻算失败，不重载。
+14. iOS 新类都放进 `WebPreview.swift`，`WebPreview` 变命名空间 `enum`。
+15. 事件名保留 `readerOpen`、`readerFailed`，新加 `pageUrl`、`pageFailed`、`webState`、`webTell`；`ReaderEvent` 改名 `PageEvent`。
+16. 网页也包 `KeepKeys`；压在下面的页不暂停，满 20 页才释放最底下的。
+
 ## 范围和缺口
 
 - **没有跑过的。** pele 只在 Node 里画过两张图（流程图、时序图，带中文）。它在 WKWebView、安卓 WebView、WebKitGTK 里的样子没有看过。
