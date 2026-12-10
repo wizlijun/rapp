@@ -137,7 +137,7 @@ impl std::error::Error for Relayed {}
 /// How long a request waits for the reply to `op`.
 fn reply_wait(op: &Op) -> Duration {
     match op {
-        Op::OpenTerm { .. } => OPEN_TERM_WAIT,
+        Op::OpenTerm { .. } | Op::ResumeTerm { .. } => OPEN_TERM_WAIT,
         Op::ResOpen { .. } => RES_OPEN_WAIT,
         // Each restored terminal may queue for its own open.
         Op::RestoreTerms { keys, .. } => OPEN_TERM_WAIT * u32::try_from(keys.len().max(1)).unwrap_or(u32::MAX),
@@ -164,10 +164,19 @@ fn link_kept(e: &anyhow::Error) -> bool {
 
 /// Whether `op` may be sent again after a try that may have reached the host. Not when doing it twice does it twice:
 /// each `open_term` opens a terminal window, and a second `end_term` answers that the terminal is gone, and a second
-/// `reply_term` types the answer twice. A second `res_open` does no harm: the app is asked for the file it already has, nothing
-/// that could run is opened, and the person still waits for it.
+/// `reply_term` types the answer twice; a second `park_term` or `resume_term` is refused, the terminal being put away or
+/// taken up already. A second `res_open` does no harm: the app is asked for the file it already has, nothing that could run
+/// is opened, and the person still waits for it.
 fn repeatable(op: &Op) -> bool {
-    !matches!(op, Op::OpenTerm { .. } | Op::RestoreTerms { .. } | Op::EndTerm { .. } | Op::ReplyTerm { .. })
+    !matches!(
+        op,
+        Op::OpenTerm { .. }
+            | Op::RestoreTerms { .. }
+            | Op::EndTerm { .. }
+            | Op::ReplyTerm { .. }
+            | Op::ParkTerm { .. }
+            | Op::ResumeTerm { .. }
+    )
 }
 
 /// Whether the app sends `op` by itself, or for a file, while the user works in a session on the same link: no failure of it
@@ -1389,6 +1398,17 @@ mod tests {
         assert_eq!(reply_wait(&r(0)), OPEN_TERM_WAIT);
         assert_eq!(reply_wait(&r(3)), OPEN_TERM_WAIT * 3);
         assert_eq!(reply_wait(&Op::ForgetTerms { keys: vec!["k".into(); 3] }), REPLY_WAIT);
+    }
+
+    /// Putting away and taking up again change the terminal; the inventory only reads.
+    #[test]
+    fn park_and_resume_are_not_repeatable() {
+        assert!(!repeatable(&Op::ParkTerm { term: "term:pty:k".into(), force: false }));
+        assert!(!repeatable(&Op::ResumeTerm { term: "k".into(), app: None }));
+        assert!(repeatable(&Op::EndedTerms { parked: false, from: 0 }));
+        assert!(repeatable(&Op::TermRecord { term: "k".into(), from: 0 }));
+        assert_eq!(reply_wait(&Op::ResumeTerm { term: "k".into(), app: None }), OPEN_TERM_WAIT);
+        assert_eq!(reply_wait(&Op::ParkTerm { term: "k".into(), force: false }), REPLY_WAIT);
     }
 
     /// The host's service waits 30 s for its terminal worker: B waits longer than that for `open_term`.

@@ -216,6 +216,15 @@ pub async fn request<S: AsyncRead + AsyncWrite + Unpin + Send>(
             }
             Op::ForgetTerms { keys } => answer(ask(state, &json!({"op": "forget", "keys": keys})).await),
             Op::EndTerm { term } => answer(ask(state, &json!({"op": "end", "term": term})).await),
+            Op::ParkTerm { term, force } => answer(ask(state, &json!({"op": "park", "term": term, "force": force})).await),
+            Op::ResumeTerm { term, app } => {
+                let wait = restore_wait(std::slice::from_ref(&term));
+                answer(ask_for(state, &json!({"op": "resume", "term": term, "app": app}), wait).await)
+            }
+            Op::EndedTerms { parked, from } => {
+                answer(ask(state, &json!({"op": "ended", "parked": parked, "from": from})).await)
+            }
+            Op::TermRecord { term, from } => answer(ask(state, &json!({"op": "record", "term": term, "from": from})).await),
             Op::ReplyTerm { term, seq, text, enter, keys } => answer(
                 ask(state, &json!({"op": "reply", "term": term, "seq": seq, "text": text, "enter": enter, "keys": keys, "by": peer.id.clone().or_else(|| peer.name.clone())}))
                     .await,
@@ -253,6 +262,10 @@ fn log_fields(op: &Op) -> Value {
         Op::RestoreTerms { keys, .. } => json!({"op": "restore_terms", "keys": keys.len()}),
         Op::ForgetTerms { keys } => json!({"op": "forget_terms", "keys": keys.len()}),
         Op::EndTerm { .. } => json!({"op": "end_term"}),
+        Op::ParkTerm { force, .. } => json!({"op": "park_term", "force": force}),
+        Op::ResumeTerm { .. } => json!({"op": "resume_term"}),
+        Op::EndedTerms { parked, .. } => json!({"op": "ended_terms", "parked": parked}),
+        Op::TermRecord { .. } => json!({"op": "term_record"}),
         // Never the text or the keys: only that there were some.
         Op::ReplyTerm { seq, text, keys, .. } => {
             json!({"op": "reply_term", "seq": seq.is_some(), "text": text.is_some(), "keys": keys.len()})
@@ -820,6 +833,16 @@ mod tests {
         let f = log_fields(&op);
         assert_eq!(f, json!({"op":"end_term"}));
         assert!(!f.to_string().contains("secret"));
+        for (op, want) in [
+            (Op::ParkTerm { term: "term:pty:k-secret".into(), force: true }, json!({"op":"park_term","force":true})),
+            (Op::ResumeTerm { term: "k-secret".into(), app: Some("Terminal".into()) }, json!({"op":"resume_term"})),
+            (Op::EndedTerms { parked: true, from: 3 }, json!({"op":"ended_terms","parked":true})),
+            (Op::TermRecord { term: "k-secret".into(), from: 5 }, json!({"op":"term_record"})),
+        ] {
+            let f = log_fields(&op);
+            assert_eq!(f, want, "{op:?}");
+            assert!(f.get("term").is_none() && !f.to_string().contains("k-secret"), "{f}");
+        }
     }
 
     #[test]

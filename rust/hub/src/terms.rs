@@ -91,7 +91,8 @@ pub(crate) fn due(w: Option<&Watch>, now: Instant) -> Option<Option<Duration>> {
 }
 
 /// The terminal commands; `cmd` is one of `terms`, `open_term`, `rename_term`, `end_term`, `reply_term`, `restore_terms`,
-/// `forget_terms`, `set_term_apps`, whose fields (other than `cmd`, `id`, `req`) are the device request's.
+/// `forget_terms`, `set_term_apps`, `park_term`, `resume_term`, `ended_terms`, `term_record`, whose fields (other than
+/// `cmd`, `id`, `req`) are the device request's.
 pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Value> {
     let id = v.get("id").and_then(Value::as_str).context("missing id")?;
     let host = hub.host(id)?;
@@ -130,6 +131,14 @@ fn with_latest(e: &mut Value, reply: &Value) {
     }
 }
 
+/// `e` with the reply's `next` (where the next page begins), when it has one.
+fn with_next(mut e: Value, reply: &Value) -> Value {
+    if let Some(n) = reply.get("next").filter(|n| !n.is_null()) {
+        e["next"] = n.clone();
+    }
+    e
+}
+
 /// The event that tells the GUI how its terminal command `op` went on device `id`, `r` being the reply.
 fn event(op: &Op, id: &str, r: &Value) -> Value {
     match op {
@@ -143,6 +152,13 @@ fn event(op: &Op, id: &str, r: &Value) -> Value {
         }
         Op::ForgetTerms { .. } => json!({"event":"terms_forgotten","id":id}),
         Op::SetTermApps { .. } => json!({"event":"term_apps_set","id":id}),
+        Op::ParkTerm { term, .. } => json!({"event":"term_parked","id":id,"term":term}),
+        Op::ResumeTerm { .. } => json!({"event":"term_resumed","id":id,"term":r["term"],"convo":r["convo"]}),
+        Op::EndedTerms { .. } => with_next(json!({"event":"ended_terms","id":id,"rows":r["rows"]}), r),
+        Op::TermRecord { .. } => with_next(
+            json!({"event":"term_record","id":id,"term":r["term"],"live":r["live"],"row":r["row"],"lines":r["lines"]}),
+            r,
+        ),
         _ => {
             let mut e = json!({"event":"term_created","id":id,"term":r["id"]});
             // It is in Terminal, as macOS there refuses rApp control of the app asked for.
@@ -313,6 +329,32 @@ mod tests {
         assert_eq!(e, json!({"event":"terms_restored","id":"d1","terms":["term:pty:a","term:pty:b"],"latest":["term:pty:b"]}));
         let op = Op::ForgetTerms { keys: vec!["k".into()] };
         assert_eq!(event(&op, "d1", &json!({"ok": true, "forgot": 1})), json!({"event":"terms_forgotten","id":"d1"}));
+    }
+
+    #[test]
+    fn inventory_commands_have_their_events() {
+        let op = Op::ParkTerm { term: "term:pty:k".into(), force: false };
+        assert_eq!(event(&op, "d1", &json!({"ok": true})), json!({"event":"term_parked","id":"d1","term":"term:pty:k"}));
+        let op = Op::ResumeTerm { term: "k".into(), app: None };
+        let r = json!({"ok": true, "term": "term:pty:k", "convo": "latest"});
+        assert_eq!(event(&op, "d1", &r), json!({"event":"term_resumed","id":"d1","term":"term:pty:k","convo":"latest"}));
+        let op = Op::EndedTerms { parked: false, from: 0 };
+        let rows = json!([{"key": "k", "name": "n", "how": "parked", "at": 1}]);
+        let e = event(&op, "d1", &json!({"ok": true, "rows": rows}));
+        assert_eq!(e, json!({"event":"ended_terms","id":"d1","rows":rows}));
+        assert!(e.get("next").is_none(), "{e}");
+        let e = event(&op, "d1", &json!({"ok": true, "rows": rows, "next": 1}));
+        assert_eq!(e, json!({"event":"ended_terms","id":"d1","rows":rows,"next":1}));
+        let op = Op::TermRecord { term: "k".into(), from: 0 };
+        let (row, lines) = (json!({"key": "k", "name": "n"}), json!([{"t": "open", "at": 1}]));
+        let r = json!({"ok": true, "term": "term:pty:k", "live": false, "row": row, "lines": lines});
+        let want = json!({"event":"term_record","id":"d1","term":"term:pty:k","live":false,"row":row,"lines":lines});
+        assert_eq!(event(&op, "d1", &r), want);
+        let mut r = r;
+        r["next"] = json!(9);
+        let mut want = want;
+        want["next"] = json!(9);
+        assert_eq!(event(&op, "d1", &r), want);
     }
 
     #[test]
