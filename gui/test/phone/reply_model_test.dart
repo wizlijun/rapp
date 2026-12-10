@@ -142,7 +142,7 @@ void main() {
   test('git push is risky', () {
     final r = _w('claude-code', 'approve Bash: git push origin main', kind: 'permission');
     expect(r.risk?.word, '撤不回');
-    expect(r.risk?.why, '推上去以后收不回来');
+    expect(r.risk?.why, '推上去收不回来');
   });
   test('old device shows go-look only', () {
     expect(_w('claude-code', 'approve Bash: ls', kind: 'permission', dev: false).kind, ReplyKind.none);

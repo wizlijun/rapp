@@ -163,10 +163,10 @@ String? plainWordsForTool(String toolName) => switch (toolName) {
     };
 
 const _risky = <(String, String)>[
-  ('rm', '删掉的找不回来'),
-  ('git clean', '删掉的找不回来'),
-  ('git reset --hard', '删掉的找不回来'),
-  ('git push', '推上去以后收不回来'),
+  ('rm', '删了找不回来'),
+  ('git clean', '删了找不回来'),
+  ('git reset --hard', '删了找不回来'),
+  ('git push', '推上去收不回来'),
   ('npm publish', '发布出去就收不回来'),
   ('cargo publish', '发布出去就收不回来'),
   ('gh pr merge', '合并以后要另做一次才能撤'),
