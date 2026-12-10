@@ -644,6 +644,55 @@ async fn a_host_that_would_ask_for_nothing_is_not_started() {
     assert_eq!((&line["via"], &line["decision"]), (&json!("host_start"), &json!("refused")), "{line}");
 }
 
+// ---- the patrol (host-cli spec §8) ----
+
+/// With `patrol` on, the component runs the rounds of `rapp-host.json` itself, tells the phone, and wakes the Host only
+/// with something to judge: here an answer in 等你定.md.
+#[tokio::test]
+async fn the_patrol_runs_in_the_service_and_wakes_the_host_with_the_facts() {
+    let port = free_port();
+    let a = Rig::start(host_opts(), |root| {
+        let v = json!({"state": {"on": true, "port": port, "store": "memory"}});
+        std::fs::write(root.join("l/services.json"), v.to_string()).unwrap();
+        let dir = root.join("agent").join(ID);
+        std::fs::write(dir.join("rapp-host.json"), r#"{"every_minutes": 2}"#).unwrap();
+        std::fs::write(dir.join("等你定.md"), "- [ ] 一\n").unwrap();
+        let config = json!({"start": ["/bin/bash", root.join("host.sh"), WORD], "patrol": true});
+        saved(root, config);
+    })
+    .await;
+    let dir = a.root.join("agent").join(ID);
+    a.until("the first round", |_| dir.join(".rapp-host/terms.json").is_file()).await;
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(a.lines("got").is_empty(), "nothing to judge, nobody woken: {:?}", a.lines("got"));
+
+    std::fs::write(dir.join("等你定.md"), "- [x] 一 答复：好\n").unwrap();
+    a.until("the Host is woken", |a| !a.lines("got").is_empty()).await;
+    assert_eq!(a.lines("got"), ["巡检：等你定第 1 条（一）有了答复：好"]);
+    until_emit(&a, port, |e| e["key"] == "decide-1" && e["level"] == "clear").await;
+    a.until("the queue is empty", |_| std::fs::read_to_string(dir.join(".rapp-host/wake.json")).is_ok_and(|t| t.trim() == "[]")).await;
+    let log = std::fs::read_to_string(dir.join("实验/巡检日志.md")).unwrap();
+    assert!(log.lines().count() >= 2 && log.lines().all(|l| l.contains("（rapp）")), "{log}");
+    a.wait_item("running", None).await;
+    // Rounds go on; nothing more to judge.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(a.lines("got").len(), 1, "{:?}", a.lines("got"));
+    let service_log = std::fs::read_to_string(a.home().join("logs/service.log")).unwrap();
+    assert!(service_log.contains("host_patrol") && !service_log.contains("答复"), "{service_log}");
+}
+
+/// With `patrol` on and no rules in the Host's directory, it says so and the Host is looked after as before.
+#[tokio::test]
+async fn the_patrol_without_rules_says_so() {
+    let a = Rig::start(host_opts(), |root| {
+        saved(root, json!({"start": ["/bin/bash", root.join("host.sh"), WORD], "patrol": true}));
+    })
+    .await;
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    a.wait_item("degraded", Some("Host 目录里没有 rapp-host.json，先运行 rapp host init")).await;
+}
+
 /// Waits for an `emit` that `f` takes.
 async fn until_emit(a: &Rig, port: u16, f: impl Fn(&Value) -> bool) {
     let end = Instant::now() + LONG;

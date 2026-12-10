@@ -8,6 +8,9 @@ use crate::components::{Component, Ctx, Run, RunAs, Spec, Upgrade};
 use crate::state::State;
 use crate::term;
 use rapp_net::log::Lvl;
+use rapp_patrol::config::{Config, NO_CONFIG};
+use rapp_patrol::round::{self, Emit, Patrol};
+use rapp_patrol::{store, terms as patrol_terms, wake_line, Now};
 use rapp_term::pty::{launch, sysdialog};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -35,6 +38,14 @@ const KEY: &str = "host-say-stuck";
 const ALLOW_ALL_KEY: &str = "host-allow-all";
 /// The looks after a terminal was opened, beside those at every tick: its shell is soon ready for the start command.
 const AFTER_OPEN: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10)];
+
+/// How long the patrol's work on the Host's files may take: a disk that hangs keeps no look waiting longer.
+const FILES_WAIT: Duration = Duration::from_secs(10);
+/// Shown while the patrol is on and the Host's directory has no rules.
+pub const NO_RULES: &str = "Host 目录里没有 rapp-host.json，先运行 rapp host init";
+/// Shown while the patrol fails; why went to the Host.
+const PATROL_FAILED: &str = "巡检出错了，原因已排进送给 Host 的“巡检：”";
+const PATROL_SLOW: &str = "巡检读写 Host 目录太慢，这一轮没跑完";
 
 /// How long the system has to say whether there is a desktop.
 const DESKTOP_WAIT: Duration = Duration::from_secs(5);
@@ -138,7 +149,20 @@ impl Component<State> for HostComponent {
                 return Ok(());
             };
             let mem = Mem::new(opts.waits.clone(), now());
-            let mut host = Host { state, opts, cfg, mem, soon: VecDeque::new(), failed: None, old_key, marked: None, allow_all };
+            let mut host = Host {
+                state,
+                opts,
+                cfg,
+                mem,
+                soon: VecDeque::new(),
+                failed: None,
+                old_key,
+                marked: None,
+                allow_all,
+                next_round: None,
+                wake_n: 0,
+                patrol_why: None,
+            };
             host.watch(&ctx).await;
             if host.mem.reminder_stands() {
                 host.clear();
@@ -168,6 +192,54 @@ struct Host {
     /// Why it is not started, as the user was told it; none while it may be. Kept by the component across its runs: new
     /// settings start a new run, and that one takes the notice back.
     allow_all: Arc<std::sync::Mutex<Option<String>>>,
+    /// When the next patrol is due (Unix seconds); none: look at `round.json` first.
+    next_round: Option<u64>,
+    /// How many of the queued reasons `Mem::wake` carries.
+    wake_n: usize,
+    /// Why the patrol is not doing its work, while it is not.
+    patrol_why: Option<String>,
+}
+
+/// What a patrol that is due finds before it starts.
+enum Begun {
+    /// Not due yet: somebody ran one; the next is due then.
+    Later(u64),
+    /// Its round, and how many seconds there are between two.
+    Run(Box<Patrol>, u64),
+    NoConfig,
+    /// One runs already (`rapp host patrol`).
+    Busy,
+    Failed(String),
+}
+
+/// Whether a patrol is due in `dir` at `now`, and if it is, the round, its lock taken. `minute`: seconds in one.
+fn begin(dir: &Path, now: Now, minute: u64) -> Begun {
+    let cfg = match Config::load(dir) {
+        Ok(c) => c,
+        Err(e) if e == NO_CONFIG => return Begun::NoConfig,
+        Err(e) => return Begun::Failed(e),
+    };
+    let every = cfg.every_minutes.saturating_mul(minute);
+    if let Some(last) = round::last_round(dir).filter(|l| l.epoch > 0) {
+        if last.epoch.saturating_add(every) > now.epoch && last.epoch <= now.epoch {
+            return Begun::Later(last.epoch + every);
+        }
+    }
+    match Patrol::begin(dir, now, "component") {
+        Ok(p) => Begun::Run(Box::new(p), every),
+        Err(e) if e == store::BUSY => Begun::Busy,
+        Err(e) => Begun::Failed(e),
+    }
+}
+
+/// `f` on a thread of its own, given up after `FILES_WAIT`: not `spawn_blocking`, one that hangs would keep the service
+/// from ending.
+async fn off_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let _ = std::thread::Builder::new().name("host-patrol".into()).spawn(move || {
+        let _ = tx.send(f());
+    });
+    tokio::time::timeout(FILES_WAIT, rx).await.ok()?.ok()
 }
 
 impl Host {
@@ -204,6 +276,9 @@ impl Host {
             self.marked = r.is_ok().then_some(want);
             self.ended("host_mark", &r.map(drop));
         }
+        if self.cfg.patrol && dir_ok {
+            unless_stopped(ctx, self.patrol()).await?;
+        }
         let at = now();
         self.mem.see(&self.cfg, &terms, busy, dir_ok, at);
         // Not started, nor its program, while its harness is set to ask for nothing (exec-permission spec §4.10).
@@ -222,6 +297,7 @@ impl Host {
             Action::Degraded(why) => Some(why),
             _ => None,
         });
+        let why = why.or_else(|| self.patrol_why.clone().filter(|_| self.cfg.patrol));
         let why = match checked {
             Check::AllowAll(w) => Some(w),
             Check::Unknown(p) => why.or(Some(format!("不认识 {p} 的权限配置，没有检查"))),
@@ -267,6 +343,23 @@ impl Host {
                     r = self.push_to_empty_box(ctx, &term, &text).await?;
                 }
                 self.ended("host_push", &r);
+                self.mem.pushed(r, asked, now());
+            }
+            Action::Wake { term, seq } => {
+                let asked = now();
+                let Some(text) = self.mem.wake.clone() else { return Some(()) };
+                let mut r = self.reply(ctx, json!({"term": term, "text": text, "seq": seq})).await?;
+                if r.as_ref().is_err_and(|e| e == plan::TYPED) {
+                    r = self.push_to_empty_box(ctx, &term, &text).await?;
+                }
+                self.ended("host_wake", &r);
+                if plan::maybe_sent(&r) {
+                    let (dir, n) = (self.cfg.dir.clone(), self.wake_n);
+                    if !matches!(off_thread(move || round::take_wakes(&dir, n)).await, Some(Ok(()))) {
+                        self.state.log.event(Lvl::Warn, "host_wake_kept", json!({}));
+                    }
+                    (self.mem.wake, self.wake_n) = (None, 0);
+                }
                 self.mem.pushed(r, asked, now());
             }
             Action::Remind { term } => {
@@ -364,6 +457,120 @@ impl Host {
             }
             _ => {}
         }
+    }
+
+    /// A round of the patrol, when one is due (host-cli spec §8.2); then what is queued to wake the Host.
+    async fn patrol(&mut self) {
+        let now = Now::local();
+        if self.next_round.is_some_and(|t| now.epoch < t) {
+            return;
+        }
+        let (dir, minute) = (self.cfg.dir.clone(), self.opts.minute);
+        let at = now.clone();
+        let begun = off_thread(move || {
+            let b = begin(&dir, at, minute);
+            (b, round::wakes(&dir))
+        })
+        .await;
+        let Some((begun, queued)) = begun else {
+            self.patrol_why = Some(PATROL_SLOW.into());
+            self.next_round = Some(now.epoch + 15 * minute);
+            return;
+        };
+        self.set_wake(queued);
+        let (p, every) = match begun {
+            Begun::Later(t) => {
+                (self.next_round, self.patrol_why) = (Some(t), None);
+                return;
+            }
+            Begun::NoConfig => {
+                (self.next_round, self.patrol_why) = (Some(now.epoch + minute), Some(NO_RULES.into()));
+                return;
+            }
+            Begun::Busy => {
+                self.next_round = Some(now.epoch + minute);
+                return;
+            }
+            Begun::Failed(e) => return self.patrol_failed(now, e, 15 * minute).await,
+            Begun::Run(p, every) => (p, every),
+        };
+        self.next_round = Some(now.epoch + every);
+        let told = self.ask(json!({"op": "told"}), term::ASK_WAIT).await.and_then(|v| {
+            if v["busy"] == true && v["terms"].as_array().is_none_or(Vec::is_empty) {
+                return Err("有终端没有回应，看不清有哪些终端".into());
+            }
+            Ok((patrol_terms::rows_from_ls(&v), v["busy"] == true))
+        });
+        let Some((p, mut r)) = off_thread(move || {
+            // Those that did not answer are as they were: not gone.
+            let told = told.map(|(mut rows, busy)| {
+                if busy {
+                    p.fill_missing(&mut rows);
+                }
+                rows
+            });
+            let r = p.round(told);
+            (p, r)
+        })
+        .await
+        else {
+            self.patrol_why = Some(PATROL_SLOW.into());
+            return;
+        };
+        // As the Host's own `rapp emit` did: the reports are of its terminal.
+        let session = self.marked.clone().flatten();
+        for e in &mut r.emits {
+            let mut sink = false;
+            let mut body = json!({"level": e.level, "text": e.text});
+            if let Some(s) = &session {
+                body["session"] = json!(s);
+            }
+            for _ in 0..Emit::TRIES {
+                sink = emit(&self.state, "host_report", &e.key, body.clone());
+                if sink {
+                    break;
+                }
+            }
+            e.sent(sink, json!({"sink": sink}).to_string());
+        }
+        let sent = r.emits.len();
+        let dir = self.cfg.dir.clone();
+        let done = off_thread(move || {
+            let o = p.finish(r, false, true);
+            (o, round::wakes(&dir))
+        })
+        .await;
+        match done {
+            Some((Ok(o), queued)) => {
+                self.state.log.event(Lvl::Info, "host_patrol", json!({"reports": sent, "wakes": o.wakes.len()}));
+                self.set_wake(queued);
+                self.patrol_why = None;
+            }
+            Some((Err(e), _)) => self.patrol_failed(now, e, every).await,
+            None => self.patrol_why = Some(PATROL_SLOW.into()),
+        }
+    }
+
+    /// A round that could not run or end: why is queued for the Host, once.
+    async fn patrol_failed(&mut self, now: Now, e: String, wait: u64) {
+        self.state.log.event(Lvl::Warn, "host_patrol", json!({"ok": false}));
+        let (dir, at) = (self.cfg.dir.clone(), now.clone());
+        if let Some(queued) = off_thread(move || {
+            round::note_error(&dir, &at, "component", &e);
+            round::wakes(&dir)
+        })
+        .await
+        {
+            self.set_wake(queued);
+        }
+        (self.next_round, self.patrol_why) = (Some(now.epoch + wait), Some(PATROL_FAILED.into()));
+    }
+
+    /// What is queued to wake the Host.
+    fn set_wake(&mut self, queued: Vec<String>) {
+        let (line, n) = wake_line(&queued);
+        self.wake_n = n;
+        self.mem.wake = (n > 0).then_some(line);
     }
 
     /// The answer of this machine's own rapp-term; the error is its text.
