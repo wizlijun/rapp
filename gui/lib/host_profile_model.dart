@@ -222,6 +222,8 @@ class HostProfiles extends ChangeNotifier {
 
   Future<void> _load(String id) async {
     _asked[id] = _clock();
+    // A fetcher may fail before it returns a future: the notify below must still come after the caller's build.
+    await Future<void>.value();
     try {
       final m = await _fetch(id, _avatars[id]?.tag);
       final p = HostProfile.fromJson(m);

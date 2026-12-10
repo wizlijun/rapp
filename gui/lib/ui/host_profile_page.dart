@@ -89,11 +89,13 @@ class _ProfileView extends StatelessWidget {
   List<Widget> _numbers(BuildContext context, HostProfile p, TextStyle muted) {
     final t = RappTokens.of(context);
     final text = Theme.of(context).textTheme;
-    final cellStyle = (text.bodyMedium ?? const TextStyle()).copyWith(color: t.text);
+    // Numbers line up (tabular figures); 「—」, nothing counted, is in the secondary colour, unlike 0.
+    final cellStyle = (text.bodyMedium ?? const TextStyle()).copyWith(color: t.text, fontFeatures: const [FontFeature.tabularFigures()]);
+    final dashStyle = cellStyle.copyWith(color: t.muted);
     final cols = [('今天', p.today), if (p.period case final x?) ('这一期', x), if (p.total case final x?) ('累计', x)];
     Widget cell(String s, {TextStyle? style, bool right = true}) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 4),
-          child: Text(s, textAlign: right ? TextAlign.right : TextAlign.left, style: style ?? cellStyle),
+          child: Text(s, textAlign: right ? TextAlign.right : TextAlign.left, style: style ?? (s == '—' ? dashStyle : cellStyle)),
         );
     final at = DateTime.fromMillisecondsSinceEpoch(p.at * 1000);
     String two(int n) => n.toString().padLeft(2, '0');

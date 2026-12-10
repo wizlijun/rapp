@@ -17,8 +17,16 @@ pub(crate) async fn command(hub: &Arc<Hub>, v: &Value) -> Result<Value> {
     let host = hub.host(id)?;
     match hub.request(&host, &op_of(v)).await {
         Ok((_, r, _)) => Ok(event(id, r)),
-        Err(e) if e.to_string() == "unknown op" => anyhow::bail!("old version"),
-        Err(e) => Err(e),
+        Err(e) => Err(anyhow::anyhow!(failure(&e))),
+    }
+}
+
+/// Why the device gave no profile, as the GUI reads it: its refusal (`component_off`…), `old version` for one that does
+/// not know the request, `offline` when it could not be reached (`res::why`).
+fn failure(e: &anyhow::Error) -> String {
+    match crate::res::why(e) {
+        w if w == "unknown op" => "old version".into(),
+        w => w,
     }
 }
 
@@ -35,6 +43,16 @@ fn event(id: &str, mut r: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failures_in_the_words_of_the_gui() {
+        let refused = |e: &str| crate::link::accepted(rapp_net::line::err(e)).unwrap_err();
+        assert_eq!(failure(&refused("unknown op")), "old version");
+        assert_eq!(failure(&refused("component_off")), "component_off");
+        for e in ["no reply", "offline: no LAN address answered", "relay unreachable: 10.0.0.2:1: timed out"] {
+            assert_eq!(failure(&anyhow::anyhow!(e.to_string())), "offline", "{e}");
+        }
+    }
 
     #[test]
     fn the_tag_goes_along_and_the_reply_is_an_event() {

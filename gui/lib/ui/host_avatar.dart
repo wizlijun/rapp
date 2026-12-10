@@ -1,9 +1,10 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
-/// The Host's picture in a circle; without one ([bytes] null, or not a picture) a circle of a colour of its [name] with
-/// its initials.
+/// The Host's picture in a circle; without one ([bytes] null, or not a picture) the first character of its [name] in
+/// white on a circle of the name's own hue.
 class HostAvatar extends StatelessWidget {
   const HostAvatar({super.key, required this.name, this.bytes, required this.size});
   final String name;
@@ -12,7 +13,16 @@ class HostAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final made = _made();
+    final made = ColoredBox(
+      color: HSLColor.fromAHSL(1, avatarHue(name).toDouble(), 0.45, 0.45).toColor(),
+      child: Center(
+        child: Text(
+          initialOf(name),
+          maxLines: 1,
+          style: TextStyle(color: Colors.white, fontSize: size * 0.45, fontWeight: FontWeight.w600, height: 1),
+        ),
+      ),
+    );
     final b = bytes;
     return SizedBox.square(
       dimension: size,
@@ -23,34 +33,19 @@ class HostAvatar extends StatelessWidget {
       ),
     );
   }
-
-  Widget _made() {
-    var h = 0;
-    for (final c in name.codeUnits) {
-      h = (h * 31 + c) & 0x7fffffff;
-    }
-    final colour = HSLColor.fromAHSL(1, (h % 360).toDouble(), 0.45, 0.42).toColor();
-    return ColoredBox(
-      color: colour,
-      child: Center(
-        child: Text(
-          initialsOf(name),
-          maxLines: 1,
-          style: TextStyle(color: Colors.white, fontSize: size * 0.4, fontWeight: FontWeight.w600, height: 1),
-        ),
-      ),
-    );
-  }
 }
 
-/// 「Taichi Mori」→「TM」; a name in Chinese or of one word: its first character.
-String initialsOf(String name) {
-  final words = name.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-  if (words.isEmpty) return '?';
-  final first = String.fromCharCodes(words.first.runes.take(1));
-  final latin = RegExp(r'^[A-Za-z]');
-  if (words.length > 1 && latin.hasMatch(words.first) && latin.hasMatch(words[1])) {
-    return (words.first[0] + words[1][0]).toUpperCase();
+/// The name's first character, a Latin letter uppercased: 「Taichi Mori」→「T」.
+String initialOf(String name) {
+  final s = name.trim();
+  return s.isEmpty ? '?' : String.fromCharCodes(s.runes.take(1)).toUpperCase();
+}
+
+/// FNV-1a 32 of the name's UTF-8 bytes, mod 360.
+int avatarHue(String name) {
+  var h = 0x811c9dc5;
+  for (final b in utf8.encode(name)) {
+    h = ((h ^ b) * 0x01000193) & 0xffffffff;
   }
-  return first.toUpperCase();
+  return h % 360;
 }

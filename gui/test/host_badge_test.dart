@@ -36,6 +36,12 @@ void main() {
     expect(find.text('Host'), findsOneWidget);
   });
 
+  testWidgets('a fetcher that throws at once does not notify during the build', (tester) async {
+    await show(tester, HostProfiles((id, tag) => throw StateError('service not running')));
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('host-badge')), findsOneWidget);
+  });
+
   testWidgets('a profile without a picture: the Host word', (tester) async {
     await show(tester, HostProfiles((id, tag) async => profile(avatar: false)));
     expect(find.byKey(const Key('host-badge')), findsOneWidget);

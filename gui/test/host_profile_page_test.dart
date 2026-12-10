@@ -62,6 +62,13 @@ void main() {
     expect(find.text('3（自己回来 1）'), findsOneWidget);
     expect(tester.widget<Text>(find.text('6.4 倍')).textAlign, TextAlign.right);
     expect(tester.widget<Text>(find.text('0')).textAlign, TextAlign.right);
+    // Tabular figures; 「—」 in the secondary colour, 0 in the normal one.
+    for (final s in ['6.4 倍', '0', '—']) {
+      expect(tester.widget<Text>(find.text(s)).style?.fontFeatures, contains(const FontFeature.tabularFigures()), reason: s);
+    }
+    final muted = RappTokens.of(tester.element(find.text('0'))).muted;
+    expect(tester.widget<Text>(find.text('—')).style?.color, muted);
+    expect(tester.widget<Text>(find.text('0')).style?.color, isNot(muted));
   });
 
   testWidgets('no total, no 累计 column', (tester) async {

@@ -1497,7 +1497,7 @@ class MainState extends ChangeNotifier {
   /// or tablet its hub.
   late final HostProfiles hostProfiles = HostProfiles(_hostProfile);
 
-  Future<Map<String, dynamic>> _hostProfile(String id, String? tag) {
+  Future<Map<String, dynamic>> _hostProfile(String id, String? tag) async {
     if (caps.hasService) {
       final m = monitor;
       if (m == null) throw ServiceException('service not running');
