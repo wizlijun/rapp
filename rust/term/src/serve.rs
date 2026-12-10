@@ -2801,6 +2801,33 @@ mod tests {
         }
     }
 
+    /// Masking makes a page longer than it was in the file: what does not fit any more comes on the next one.
+    #[tokio::test]
+    async fn a_record_page_for_another_device_fits_its_line() {
+        let d = tempfile::tempdir().unwrap();
+        let w = worker_in(d.path(), None);
+        let dir = w.opts.pty_dir.clone();
+        put_snap(&dir, &ended_snap(1, "exited", unix_now() - 60));
+        let line = |n: usize| json!({"t": "in", "at": n, "src": "text", "text": "key=a ".repeat(200)});
+        std::fs::create_dir_all(dir.join("hist")).unwrap();
+        std::fs::write(crate::pty::hist::path(&dir, &key_of(1)), (0..150).map(|n| format!("{}\n", line(n))).collect::<String>()).unwrap();
+        let masked = "key=‹密钥› ".repeat(200);
+        let (mut got, mut from, mut pages) = (Vec::new(), 0, 0);
+        loop {
+            let v = w.record_for_peer(&key_of(1), from).await;
+            let size = serde_json::to_string(&v).unwrap().len();
+            assert!(size <= 60_000, "{size}");
+            let lines = v["lines"].as_array().unwrap();
+            assert!(!lines.is_empty() && lines.iter().all(|l| l["text"] == masked), "{from}");
+            got.extend(lines.iter().map(|l| l["at"].as_u64().unwrap()));
+            pages += 1;
+            let Some(next) = v.get("next") else { break };
+            from = next.as_u64().unwrap();
+        }
+        assert!(pages > 4, "{pages}");
+        assert_eq!(got, (0..150).collect::<Vec<u64>>());
+    }
+
     /// A snapshot that can be taken up again with a command nobody may see.
     fn snapshot_with_resume(key: &str, saved: u64) -> crate::pty::saved::Snapshot {
         let argv = ["claude", "--resume", "0b5c1d2e-3f4a-4b5c-8d6e-7f8091a2b3c4"].map(String::from).to_vec();

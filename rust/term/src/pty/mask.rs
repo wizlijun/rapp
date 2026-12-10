@@ -41,9 +41,8 @@ pub fn outward(s: &str) -> String {
     long_runs(&named_values(&mask(s)))
 }
 
-/// `s` with the value of every `name=value` whose name is one of [`SECRET_NAMES`] replaced, up to a blank or the first character
-/// that is not ASCII (Chinese is often written right behind it). The name is what is right before the `=` of `A-Z`, `a-z`, `0-9`,
-/// `_`, `.` and `-`.
+/// `s` with the value of every `name=value` whose name is one of [`SECRET_NAMES`] replaced, up to a blank. The name is what
+/// is right before the `=` of `A-Z`, `a-z`, `0-9`, `_`, `.` and `-`.
 fn named_values(s: &str) -> String {
     let name_char = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-');
     let mut out = String::with_capacity(s.len());
@@ -51,7 +50,7 @@ fn named_values(s: &str) -> String {
     while let Some(eq) = s[at..].find('=').map(|n| at + n) {
         let from = s.as_bytes()[..eq].iter().rposition(|&c| !name_char(c)).map_or(0, |n| n + 1);
         let name = s[from..eq].to_ascii_lowercase();
-        let end = s[eq + 1..].find(|c: char| c.is_whitespace() || !c.is_ascii()).map_or(s.len(), |n| eq + 1 + n);
+        let end = s[eq + 1..].find(char::is_whitespace).map_or(s.len(), |n| eq + 1 + n);
         at = eq + 1;
         if end > at && SECRET_NAMES.iter().any(|n| name.contains(n)) {
             out.push_str(&s[done..at]);
@@ -327,13 +326,6 @@ mod tests {
                 assert_eq!(mask(&format!("{before}{key}{after}")), format!("{before}‹密钥›{after}"));
             }
         }
-    }
-
-    /// Chinese written right behind a value is no part of it.
-    #[test]
-    fn a_named_value_ends_at_a_wide_character() {
-        assert_eq!(outward("修 API_KEY=abc123的bug"), "修 API_KEY=‹密钥›的bug");
-        assert_eq!(outward("token=abc，然后"), "token=‹密钥›，然后");
     }
 
     /// What leaves the device is masked once more: values named like secrets, and long runs of letters and digits.

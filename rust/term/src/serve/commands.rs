@@ -252,9 +252,10 @@ fn id_of(key: &str) -> String {
 /// program or a person put there is cleaned as in [`ended_row`], and what it was opened for is masked once more
 /// ([`mask::outward`]). What is empty is left out.
 fn peer_row(s: &Snapshot, live: bool) -> Value {
-    let mut v = json!({ "key": s.key, "name": super::plain(s.name.clone()) });
+    let mut v = json!({ "key": s.key });
     let end = s.end.as_ref().filter(|_| !live);
     for (k, x) in [
+        ("name", Some(json!(super::plain(s.name.clone())))),
         ("first", s.first.as_ref().map(|f| json!(mask::outward(&super::plain(f.clone()))))),
         ("prog", s.prog.as_ref().map(|p| json!(super::plain(p.clone())))),
         ("how", (!live).then(|| json!(end.map_or("signal", |e| e.how.as_str())))),
@@ -278,8 +279,30 @@ fn peer_line(mut l: Value) -> Value {
     l
 }
 
-/// The longest answer to another device, of [`Worker::ended_rows`] and [`Worker::record_for_peer`].
+/// The longest answer to another device ([`Worker::ended_rows`], [`Worker::record_for_peer`]) without its newline: below the
+/// longest line there is ([`MAX_LINE`](crate::proto::MAX_LINE)), with room for what a service puts around it.
 const PEER_LINE: usize = 60_000;
+/// What `next` takes of an answer at most.
+const NEXT_ROOM: usize = r#","next":18446744073709551615"#.len();
+
+/// Of `items`, each with where a page could begin at it, those that fit in an answer to another device that has `used` bytes
+/// without them ([`PEER_LINE`]), and where the next page begins: at the first that did not fit. One that would not fit even
+/// alone is left out.
+fn fit_peer<T>(mut used: usize, items: impl IntoIterator<Item = (T, Value)>) -> (Vec<Value>, Option<T>) {
+    let mut out = Vec::new();
+    for (at, v) in items {
+        let size = v.to_string().len() + usize::from(!out.is_empty());
+        if used + size > PEER_LINE {
+            if out.is_empty() {
+                continue;
+            }
+            return (out, Some(at));
+        }
+        used += size;
+        out.push(v);
+    }
+    (out, None)
+}
 /// The most of a timeline that [`Worker::record_for_peer`] reads at once.
 const RECORD_PAGE: u64 = 48 << 10;
 
@@ -289,15 +312,15 @@ struct Record {
     live: bool,
     /// Its snapshot, with the name a live one has now; one with only the key when there is none.
     snap: Snapshot,
-    /// A page of its timeline ([`hist::page_within`]), and where the next begins.
-    lines: Vec<Value>,
+    /// A page of its timeline, each line with the byte it begins at ([`hist::page_with_starts`]), and where the next page begins.
+    lines: Vec<(u64, Value)>,
     next: Option<u64>,
 }
 
 /// Reads the record of `key`, whose holder is called `called` when it gave a status, with the page of its timeline of at most
 /// `max` bytes that begins at the byte `from`. Waits for the disk: not on the thread that carries what is typed and shown.
 fn read_record(dir: &std::path::Path, key: &str, boot: Option<u64>, called: Option<String>, from: u64, max: u64) -> Result<Record, &'static str> {
-    let (lines, next) = match hist::page_within(dir, key, from, max) {
+    let (lines, next) = match hist::page_with_starts(dir, key, from, max) {
         Ok(page) => page,
         // One from before there were timelines, or on Windows, which keeps none.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && from == 0 => Default::default(),
@@ -696,7 +719,7 @@ impl Worker {
         let read = move || {
             let Record { live, snap, lines, next } = read_record(&dir, &key, boot, called, from, hist::PAGE)?;
             let mut v = json!({ "ok": true, "term": id_of(&key), "live": live, "snap": snap, "next": next });
-            v["lines"] = Value::Array(lines);
+            v["lines"] = lines.into_iter().map(|(_, l)| l).collect();
             Ok(v.to_string())
         };
         // Up to 2 MB, and the line of it: as in `hist`.
@@ -711,22 +734,9 @@ impl Worker {
         let page = move |all: Vec<Snapshot>| {
             let is_parked = |s: &Snapshot| s.end.as_ref().is_some_and(|e| e.how == "parked");
             let from = usize::try_from(from).unwrap_or(usize::MAX);
-            // The answer without rows, with the longest `next` there can be.
-            let mut used = json!({ "ok": true, "rows": [] }).to_string().len() + r#","next":"#.len() + u64::MAX.to_string().len();
-            let (mut rows, mut next) = (Vec::new(), None);
-            for (n, s) in all.iter().filter(|s| is_parked(s) == parked).enumerate().skip(from) {
-                let row = peer_row(s, false);
-                let size = row.to_string().len() + usize::from(!rows.is_empty());
-                if used + size > PEER_LINE {
-                    if rows.is_empty() {
-                        continue;
-                    }
-                    next = Some(n);
-                    break;
-                }
-                used += size;
-                rows.push(row);
-            }
+            let used = json!({ "ok": true, "rows": [] }).to_string().len() + NEXT_ROOM;
+            let rows = all.iter().filter(|s| is_parked(s) == parked).enumerate().skip(from).map(|(n, s)| (n, peer_row(s, false)));
+            let (rows, next) = fit_peer(used, rows);
             let mut v = json!({ "ok": true, "rows": rows });
             if let Some(n) = next {
                 v["next"] = json!(n);
@@ -738,29 +748,32 @@ impl Worker {
     }
 
     /// The record of the terminal `term`, alive or not, as another device is told of it ([`peer_row`]), with the page of its
-    /// timeline of at most [`RECORD_PAGE`] bytes that begins at the byte `from` ([`peer_line`]). Only its key or its id names it,
-    /// never a name. The error is the answer.
+    /// timeline of at most [`RECORD_PAGE`] bytes that begins at the byte `from` ([`peer_line`]), less the lines at its end that
+    /// do not fit in [`PEER_LINE`] once masked: the next page begins at the first of them. Only its key or its id names it, never
+    /// a name. The error is the answer.
     pub(super) async fn record_for_peer(&self, term: &str, from: u64) -> Value {
         let Some(key) = key::named(term) else { return json!({ "error": code::NOT_FOUND }) };
         let st = self.by_id(&key).await;
         let (dir, boot) = (self.opts.pty_dir.clone(), self.boot_time());
         let called = st.as_ref().ok().map(|s| s.name.clone());
-        let read = {
-            let key = key.clone();
-            move || read_record(&dir, &key, boot, called, from, RECORD_PAGE)
+        let id = id_of(&key);
+        let answer = id.clone();
+        let read = move || {
+            let Record { live, snap, lines, next } = read_record(&dir, &key, boot, called, from, RECORD_PAGE)?;
+            let mut v = json!({ "ok": true, "term": answer, "live": live, "row": peer_row(&snap, live) });
+            let used = v.to_string().len() + r#","lines":[]"#.len() + NEXT_ROOM;
+            let (lines, cut) = fit_peer(used, lines.into_iter().map(|(at, l)| (at, peer_line(l))));
+            v["lines"] = Value::Array(lines);
+            if let Some(n) = cut.or(next) {
+                v["next"] = json!(n);
+            }
+            Ok(v)
         };
         match tokio::task::spawn_blocking(read).await.unwrap_or(Err(code::UNREADABLE)) {
-            Ok(Record { live, snap, lines, next }) => {
-                let mut v = json!({ "ok": true, "term": id_of(&key), "live": live, "row": peer_row(&snap, live) });
-                v["lines"] = lines.into_iter().map(peer_line).collect();
-                if let Some(n) = next {
-                    v["next"] = json!(n);
-                }
-                v
-            }
+            Ok(v) => v,
             Err(code::NOT_FOUND) if matches!(st, Err(true)) => json!({ "error": code::BUSY }),
             Err(code::NOT_FOUND) => json!({ "error": code::NOT_FOUND }),
-            Err(e) => json!({ "error": e, "term": id_of(&key) }),
+            Err(e) => json!({ "error": e, "term": id }),
         }
     }
 
@@ -1221,6 +1234,9 @@ mod tests {
         // One that could not say how it ended, with nothing else.
         let bare = Snapshot { key: "0123456789abcdef".into(), name: "t".into(), saved: 8, ..Default::default() };
         assert_eq!(peer_row(&bare, false), json!({"key": "0123456789abcdef", "name": "t", "how": "signal", "at": 8}));
+        // A name that is nothing once cleaned is none.
+        let nameless = Snapshot { name: "\u{1b}".into(), ..bare };
+        assert_eq!(peer_row(&nameless, true), json!({"key": "0123456789abcdef"}));
     }
 
     /// Every shell here hands the words on as they were written.

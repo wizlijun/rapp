@@ -19,7 +19,7 @@ const EMPTY_KEEP: Duration = Duration::from_secs(86_400);
 /// The size a timeline may grow to. From then on only [`Line::Resume`] and [`Line::End`] are written.
 pub const MAX_LOG: u64 = 20 << 20;
 /// The most that [`page`] reads at once.
-pub const PAGE: u64 = 2 << 20;
+pub(crate) const PAGE: u64 = 2 << 20;
 /// How much of a screen [`shot`] keeps.
 const MAX_LINES: usize = 200;
 const MAX_TEXT: usize = 16 << 10;
@@ -292,6 +292,15 @@ pub fn page(term_dir: &Path, key: &str, from: u64) -> std::io::Result<(Vec<Value
 
 /// [`page`] of at most `max` bytes. A line longer than that is left out.
 pub fn page_within(term_dir: &Path, key: &str, from: u64, max: u64) -> std::io::Result<(Vec<Value>, Option<u64>)> {
+    let (lines, next) = page_with_starts(term_dir, key, from, max)?;
+    Ok((lines.into_iter().map(|(_, l)| l).collect(), next))
+}
+
+/// The lines of a page, each with the byte it begins at, and where the next page begins.
+pub(crate) type Starts = (Vec<(u64, Value)>, Option<u64>);
+
+/// [`page_within`], with the byte each line begins at: a page can begin there.
+pub(crate) fn page_with_starts(term_dir: &Path, key: &str, from: u64, max: u64) -> std::io::Result<Starts> {
     key_only(key)?;
     let mut f = open_plain(std::fs::OpenOptions::new().read(true), &path(term_dir, key))?;
     // Windows rejects seeking past the filesystem's maximum offset (e.g. u64::MAX / 2) with ERROR_INVALID_PARAMETER.
@@ -315,7 +324,15 @@ pub fn page_within(term_dir: &Path, key: &str, from: u64, max: u64) -> std::io::
         next = Some(Some(first + whole as u64).filter(|&n| n > from).unwrap_or(end));
     }
     let line = |l| serde_json::from_slice::<Value>(l).ok().filter(Value::is_object);
-    Ok((lines.split(|&b| b == b'\n').filter_map(line).collect(), next))
+    let mut at = first;
+    let mut out = Vec::new();
+    for l in lines.split(|&b| b == b'\n') {
+        if let Some(v) = line(l) {
+            out.push((at, v));
+        }
+        at += l.len() as u64 + 1;
+    }
+    Ok((out, next))
 }
 
 /// What a timeline keeps of a screen ([`Emu::plain`](super::grid::Emu::plain)), and whether something is missing at its
@@ -625,6 +642,11 @@ mod tests {
             next = n;
         }
         assert!(got == want, "{} lines of {}", got.len(), want.len());
+        // A page begins where any of its lines does.
+        let (with, _) = page_with_starts(d.path(), &key, 0, 48 << 10).unwrap();
+        for (n, (at, l)) in with.iter().enumerate() {
+            assert_eq!((&page_within(d.path(), &key, *at, 48 << 10).unwrap().0[0], l), (&want[n], &want[n]), "{at}");
+        }
     }
 
     #[test]
