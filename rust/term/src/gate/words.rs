@@ -1,7 +1,7 @@
 //! The one plain sentence a card and a window line start with (card-plain-words spec): who wants to do what, where,
 //! and the half sentence that says why it cannot be taken back. Pure; the tables are here and nowhere else.
 
-use super::kind::{in_read_only, kind_of, Verdict};
+use super::kind::{in_read_only, kind_of, value_option, Verdict};
 use super::never::{unwrap, Never};
 use super::split::{lex, prog_name};
 use std::path::Path;
@@ -26,6 +26,10 @@ pub fn project_of(cwd: Option<&Path>) -> Option<String> {
 #[derive(Clone, Copy)]
 enum Obj {
     All,
+    /// All but the first (the script of `sed -i`).
+    Rest,
+    /// Two words read as "from to"; else as All.
+    Pair,
     /// The first word after the sub-command (the remote of a push).
     First,
     None,
@@ -55,10 +59,12 @@ const WHAT: &[(&str, &str, &str, Obj)] = &[
     ("cargo publish", "发布包", "发布包", Obj::None),
     ("gh pr merge", "合并 PR", "合并 PR", Obj::None),
     ("gh release", "发布版本", "发布版本", Obj::None),
-    ("mv", "移动", "移动文件", Obj::All),
-    ("cp", "复制", "复制文件", Obj::All),
-    ("mkdir", "建文件夹", "建文件夹", Obj::All),
-    ("touch", "新建", "新建文件", Obj::All),
+    ("mv", "移动", "改文件", Obj::Pair),
+    ("cp", "复制", "改文件", Obj::Pair),
+    ("mkdir", "建", "改文件", Obj::All),
+    ("touch", "改", "改文件", Obj::All),
+    ("tee", "改", "改文件", Obj::All),
+    ("sed -i", "改", "改文件", Obj::Rest),
     ("claude", "开一个 Claude Code", "开一个 Claude Code", Obj::None),
     ("codex", "开一个 Codex", "开一个 Codex", Obj::None),
     ("opencode", "开一个 OpenCode", "开一个 OpenCode", Obj::None),
@@ -87,62 +93,37 @@ fn never_what(n: Never) -> &'static str {
         Never::Delete => "删东西",
         Never::Money => "做一件花钱的事",
         Never::Publish => "对外发东西",
-        Never::Security => "改安全设置",
+        Never::Security => "动一件安全相关的事",
     }
 }
 
-fn starts(argv: &[String], prefix: &str) -> bool {
-    let p: Vec<&str> = prefix.split(' ').collect();
-    argv.len() >= p.len() && argv.iter().zip(&p).all(|(a, b)| a == b)
-}
+/// Options of curl that take the next word.
+const CURL_VALUE: [&str; 15] =
+    ["-X", "--request", "-d", "-F", "--form", "-H", "--header", "-o", "--output", "-u", "--user", "-A", "-e", "--json", "--data"];
 
 /// Whether a `curl` sends data.
 fn curl_sends(argv: &[String]) -> bool {
     argv.iter().enumerate().any(|(i, x)| {
-        matches!(x.as_str(), "-d" | "-F") || x.starts_with("--data") || matches!(x.as_str(), "-XPOST" | "-XPUT" | "-XPATCH" | "-XDELETE")
-            || (x == "-X" && argv.get(i + 1).is_some_and(|m| matches!(m.as_str(), "POST" | "PUT" | "PATCH" | "DELETE")))
+        matches!(x.as_str(), "-d" | "-F" | "--form" | "--json" | "-XPOST" | "-XPUT" | "-XPATCH" | "-XDELETE")
+            || x.starts_with("--data")
+            || (matches!(x.as_str(), "-X" | "--request") && argv.get(i + 1).is_some_and(|m| matches!(m.as_str(), "POST" | "PUT" | "PATCH" | "DELETE")))
+            || matches!(x.as_str(), "--request=POST" | "--request=PUT" | "--request=PATCH" | "--request=DELETE")
     })
 }
 
-/// The half sentence of what cannot be taken back, same words as the phone's reply table.
-fn danger(argv: &[String]) -> Option<&'static str> {
-    let mut a: Vec<String> = argv.to_vec();
-    if let Some(f) = a.first_mut() {
-        *f = prog_name(f).to_string();
-    }
-    let hard = a.iter().any(|w| w == "--hard");
-    let rows: &[(&str, &str)] = &[
-        ("rm", GONE),
-        ("git clean", GONE),
-        ("git push", "推上去收不回来"),
-        ("npm publish", "发布出去就收不回来"),
-        ("cargo publish", "发布出去就收不回来"),
-        ("gh pr merge", "合并以后要另做一次才能撤"),
-        ("gh release", "发布了别人马上能看到"),
-    ];
-    if let Some((_, h)) = rows.iter().find(|(p, _)| starts(&a, p)) {
-        return Some(h);
-    }
-    if hard && starts(&a, "git reset") {
-        return Some(GONE);
-    }
-    if starts(&a, "curl") && curl_sends(&a) {
-        return Some("请求发出去就收不回来");
-    }
-    None
-}
-
-/// The words of `argv` that are no options, the sub-command of the kind taken out.
+/// The words of `argv` that are no options (and no values of options), the sub-command of the kind taken out.
 fn positional(argv: &[String], kind: &str) -> Vec<String> {
+    let prog = argv.first().map(|p| prog_name(p)).unwrap_or("");
     let sub = kind.split_once(' ').map(|(_, s)| s);
     let mut dropped = sub.is_none();
     let mut out = Vec::new();
-    // Options of curl that take the next word.
-    let curl = argv.first().is_some_and(|p| prog_name(p) == "curl");
     let mut skip = false;
     for w in argv.iter().skip(1) {
-        if std::mem::take(&mut skip) || w.starts_with('-') {
-            skip = curl && matches!(w.as_str(), "-X" | "-d" | "-F" | "-H" | "-o" | "-u" | "-A" | "-e" | "--data" | "--header" | "--output");
+        if std::mem::take(&mut skip) {
+            continue;
+        }
+        if w.starts_with('-') {
+            skip = value_option(prog, w) || (prog == "curl" && CURL_VALUE.contains(&w.as_str()));
             continue;
         }
         if !dropped && Some(w.as_str()) == sub {
@@ -152,6 +133,42 @@ fn positional(argv: &[String], kind: &str) -> Vec<String> {
         out.push(w.clone());
     }
     out
+}
+
+/// The kind, made finer where the table needs it: `gh pr merge`, `sed -i`.
+fn full_kind(argv: &[String], kind: &str) -> String {
+    match kind {
+        "gh pr" => match positional(argv, kind).first() {
+            Some(s) => format!("gh pr {s}"),
+            None => kind.into(),
+        },
+        "sed" if argv.iter().any(|a| a.starts_with("-i") || a == "--in-place") => "sed -i".into(),
+        _ => kind.into(),
+    }
+}
+
+/// The half sentence of what cannot be taken back, same words as the phone's reply table.
+fn danger(argv: &[String], kind: &str) -> Option<&'static str> {
+    let fk = full_kind(argv, kind);
+    let rows: &[(&str, &str)] = &[
+        ("rm", GONE),
+        ("git clean", GONE),
+        ("git push", "推上去收不回来"),
+        ("npm publish", "发布出去就收不回来"),
+        ("cargo publish", "发布出去就收不回来"),
+        ("gh pr merge", "合并以后要另做一次才能撤"),
+        ("gh release", "发布了别人马上能看到"),
+    ];
+    if let Some((_, h)) = rows.iter().find(|(p, _)| fk == *p) {
+        return Some(h);
+    }
+    if fk == "git reset" && argv.iter().any(|w| w == "--hard") {
+        return Some(GONE);
+    }
+    if fk == "curl" && curl_sends(argv) {
+        return Some("请求发出去就收不回来");
+    }
+    None
 }
 
 fn host_of(url: &str) -> &str {
@@ -168,27 +185,30 @@ fn objects(o: &[String]) -> String {
     }
 }
 
-/// What is done: (with its objects, without them).
+/// What is done: (with its objects, without them). None when the table has no row.
 fn what(argv: &[String], kind: &str) -> Option<(String, String)> {
     let pos = positional(argv, kind);
-    if prog_name(&argv[0]) == "curl" {
+    let fk = full_kind(argv, kind);
+    if fk == "curl" {
         let sends = curl_sends(argv);
-        let host = pos.first().map(|u| host_of(u).to_string());
-        let (verb, bare) = if sends { ("往", "发请求") } else { ("访问", "访问网址") };
+        let host = pos.iter().find(|u| u.contains("://")).or(pos.first()).map(|u| host_of(u).to_string());
         return Some(match (host, sends) {
-            (Some(h), true) => (format!("往 {h} 发请求"), bare.into()),
-            (Some(h), false) => (format!("访问 {h}"), bare.into()),
-            (None, _) => (bare.into(), format!("{verb}{bare}")),
+            (Some(h), true) => (format!("往 {h} 发请求"), "发请求".into()),
+            (Some(h), false) => (format!("访问 {h}"), "访问网址".into()),
+            (None, true) => ("发请求".into(), "发请求".into()),
+            (None, false) => ("访问网址".into(), "访问网址".into()),
         });
     }
-    let mut words = argv.to_vec();
-    words[0] = prog_name(&words[0]).to_string();
-    let (_, verb, bare, obj) = WHAT.iter().find(|(p, ..)| kind == *p || kind.starts_with(&format!("{p} ")) || starts(&words, p))?;
+    let (_, verb, bare, obj) = WHAT.iter().find(|(p, ..)| fk == *p || fk.starts_with(&format!("{p} ")))?;
     let objs = match obj {
         Obj::All => objects(&pos),
+        Obj::Rest => objects(pos.get(1..).unwrap_or(&[])),
         Obj::First => pos.first().cloned().unwrap_or_default(),
+        Obj::Pair if pos.len() == 2 => return Some((format!("{verb} {} 到 {}", pos[0], pos[1]), bare.to_string())),
+        Obj::Pair => objects(&pos),
         Obj::None => String::new(),
     };
+    let verb = if matches!(obj, Obj::Pair) { "改" } else { verb };
     Some(if objs.is_empty() { (bare.to_string(), bare.to_string()) } else { (format!("{verb} {objs}"), bare.to_string()) })
 }
 
@@ -199,56 +219,61 @@ fn len(s: &str) -> usize {
 /// One plain sentence for `line`: who, in which project, what, and why it cannot be undone. At most 48 characters:
 /// objects go first, then the project; the half sentence about danger stays.
 pub fn headline(who: &Who, project: Option<&str>, line: &str, verdict: &Verdict) -> String {
-    let who = if who.host { "Host" } else { who.name };
-    let build = |proj: Option<&str>, act: &str, half: Option<&str>| {
+    let name = if who.host { "Host" } else { who.name };
+    let build = |name: &str, proj: Option<&str>, act: &str, half: Option<&str>| {
         let at = proj.map(|p| format!("在 {p} 里")).unwrap_or_default();
-        let mut s = format!("{who} 要{at}{act}");
+        let mut s = format!("{name} 要{at}{act}");
         if let Some(h) = half {
             s.push('，');
             s.push_str(h);
         }
         s
     };
+    // Objects first, then the project, the name last of all; the half sentence about danger stays.
     let fit = |act: &str, bare: &str, half: Option<&str>| {
         for (proj, a) in [(project, act), (project, bare), (None, act), (None, bare)] {
-            let s = build(proj, a, half);
+            let s = build(name, proj, a, half);
             if len(&s) <= MAX {
                 return s;
             }
         }
-        build(None, bare, half)
+        let rest = len(&build("", None, bare, half));
+        let keep = MAX.saturating_sub(rest).saturating_sub(1);
+        let cut: String = name.chars().take(keep).collect();
+        build(&format!("{cut}…"), None, bare, half)
     };
 
     let unknown = || fit(UNKNOWN, UNKNOWN, None);
     let cmds = lex(line).cmds;
-    let segs: Vec<(&Vec<String>, String)> = cmds.iter().map(|c| (c, kind_of(c))).filter(|(_, k)| !k.is_empty()).collect();
+    let segs: Vec<(&Vec<String>, String)> = cmds.iter().map(|c| (c, kind_of(c))).filter(|(_, k)| !k.is_empty() && k != "cd").collect();
     let never = match verdict {
         Verdict::Never(n) => Some(*n),
         Verdict::Kinds(_) => None,
         Verdict::Literal { .. } => return unknown(),
     };
-    let real: Vec<&(&Vec<String>, String)> = segs.iter().filter(|(_, k)| k != "cd").collect();
-    if never.is_none() && !real.is_empty() && real.iter().all(|(_, k)| in_read_only(k)) {
-        return fit(LOOK, LOOK, None);
-    }
-    let pick = real.iter().find(|(c, _)| danger(unwrap(c)).is_some()).or(real.first());
+    // What is only looked at is passed over when something else is in the line.
+    let acts: Vec<&(&Vec<String>, String)> = segs.iter().filter(|(_, k)| !in_read_only(k)).collect();
+    let pick = acts.iter().find(|(c, k)| danger(unwrap(c), k).is_some()).or_else(|| acts.iter().find(|(c, k)| what(unwrap(c), k).is_some()))
+        .or(acts.first());
     let Some((c, k)) = pick.map(|p| (p.0, &p.1)) else {
-        return match never {
-            Some(n) => fit(never_what(n), never_what(n), Some(never_half(n))),
-            None => unknown(),
+        return match (never, segs.is_empty()) {
+            (Some(n), _) => fit(never_what(n), never_what(n), Some(never_half(n))),
+            (None, false) => fit(LOOK, LOOK, None),
+            (None, true) => unknown(),
         };
     };
     let argv = unwrap(c);
+    let own = danger(argv, k);
     let half = match never {
         Some(n) => Some(never_half(n)),
-        None => danger(argv),
+        None => own,
     };
-    match what(argv, k) {
-        Some((act, bare)) => fit(&act, &bare, half),
-        None => match never {
-            Some(n) => fit(never_what(n), never_what(n), half),
-            None => unknown(),
-        },
+    // An always-asked line names its own act when the picked command is not what is dangerous in it.
+    let said = if never.is_some() && own.is_none() { None } else { what(argv, k) };
+    match (said, never) {
+        (Some((act, bare)), _) => fit(&act, &bare, half),
+        (None, Some(n)) => fit(never_what(n), never_what(n), half),
+        (None, None) => unknown(),
     }
 }
 
@@ -282,12 +307,27 @@ mod tests {
             ("echo $(date)", literal("echo $(date)"), "Host 要在 rapp 里运行一条认不出的命令，先看命令再答"),
             ("frobnicate --x", k(&["frobnicate"]), "Host 要在 rapp 里运行一条认不出的命令，先看命令再答"),
             ("git reset --hard", k(&["git reset"]), "Host 要在 rapp 里重置改动，删了找不回来"),
+            ("git -C dir push origin main", k(&["git push"]), "Host 要在 rapp 里把改动推到 origin，推上去收不回来"),
+            ("git -C x reset --hard", k(&["git reset"]), "Host 要在 rapp 里重置改动，删了找不回来"),
+            ("git -C x clean -fd", k(&["git clean"]), "Host 要在 rapp 里清掉没跟踪的文件，删了找不回来"),
+            ("npm --prefix x publish", k(&["npm publish"]), "Host 要在 rapp 里发布包，发布出去就收不回来"),
+            ("gh -R o/r pr merge 3", k(&["gh pr"]), "Host 要在 rapp 里合并 PR，合并以后要另做一次才能撤"),
+            ("git status && git commit -m x", k(&["git status", "git commit"]), "Host 要在 rapp 里提交改动"),
+            ("ls && npm install", k(&["ls", "npm install"]), "Host 要在 rapp 里装依赖"),
+            ("touch a b", k(&["touch"]), "Host 要在 rapp 里改 a、b"),
+            ("mkdir out", k(&["mkdir"]), "Host 要在 rapp 里建 out"),
+            ("cp a b", k(&["cp"]), "Host 要在 rapp 里复制 a 到 b"),
+            ("mv a b c", k(&["mv"]), "Host 要在 rapp 里改 a、b 等 3 个"),
+            ("echo x | tee log.txt", k(&["echo", "tee"]), "Host 要在 rapp 里改 log.txt"),
+            ("sed -i s/a/b/ f.txt", k(&["sed"]), "Host 要在 rapp 里改 f.txt"),
+            ("curl --request POST https://x.io/a", k(&["curl"]), "Host 要在 rapp 里往 x.io 发请求，请求发出去就收不回来"),
+            ("curl --data-raw hi https://x.io/a", k(&["curl"]), "Host 要在 rapp 里往 x.io 发请求，请求发出去就收不回来"),
             ("gh pr merge 3", k(&["gh pr"]), "Host 要在 rapp 里合并 PR，合并以后要另做一次才能撤"),
         ];
         for (line, v, want) in rows {
             let got = host(line, &v);
             assert_eq!(got, want, "{line}");
-            assert!(len(&got) <= MAX || line.contains("echo") || line.contains("frob"), "{line}");
+            assert!(len(&got) <= MAX, "{line}");
         }
     }
 
@@ -315,10 +355,29 @@ mod tests {
     }
 
     #[test]
+    fn never_names_its_own_act() {
+        let s = host("npm install && opencode --auto", &Verdict::Never(Never::Security));
+        assert_eq!(s, "Host 要在 rapp 里动一件安全相关的事，会改安全设置");
+    }
+
+    #[test]
+    fn long_name_is_cut_last() {
+        let name = "n".repeat(60);
+        for line in ["rm -rf x", "npm install", "frob"] {
+            let v = if line == "frob" { k(&["frob"]) } else if line.starts_with("rm") { k(&["rm"]) } else { k(&["npm install"]) };
+            let s = headline(&Who { name: &name, host: false }, Some("rapp"), line, &v);
+            assert!(len(&s) <= MAX, "{s}");
+            assert!(s.contains('…'), "{s}");
+        }
+        let s = headline(&Who { name: &name, host: false }, Some("rapp"), "rm -rf x", &k(&["rm"]));
+        assert!(s.ends_with("，删了找不回来"), "{s}");
+    }
+
+    #[test]
     fn many_files_stay_short() {
         let line = format!("rm {}", (0..60).map(|i| format!("file{i}.txt")).collect::<Vec<_>>().join(" "));
         let s = host(&line, &k(&["rm"]));
-        assert!(len(&s) <= MAX && s.ends_with("删了找不回来"), "{s}");
+        assert_eq!(s, "Host 要在 rapp 里删文件，删了找不回来");
     }
 
     #[test]
