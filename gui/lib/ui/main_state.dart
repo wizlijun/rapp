@@ -2760,10 +2760,19 @@ class MainState extends ChangeNotifier {
       final nm = _text(row?['title']) ?? _text(row?['name']) ?? _text(n['title']) ?? _text(n['name']) ?? session;
       final host = row?['host'] ?? n['host'];
       final title = termDisplayName(nm, host is String ? host : null);
-      yield NeedItem(NeedKind.terminal, session, '$title @ ${deviceName(id)}：${termAskWord(ps)}', seq is num ? seq.toInt() : 0,
+      yield NeedItem(NeedKind.terminal, session, _termNeedText(title, id, ps, null), seq is num ? seq.toInt() : 0,
           device: id, title: title, at: since is num ? since.toInt() : 0, greyWord: offlineWord(id, session),
           sit: 'term\n$id\n$session\n${seq is num ? seq.toInt() : 0}');
     }
+  }
+
+  /// The sentence of a blocked terminal's row. A card of rapp says first that it asks for a permission: who wants to
+  /// run what, where (answer-in-place spec §2); it needs the device's list [row] (a service row carries no card).
+  String _termNeedText(String title, String device, TermPs ps, TermRow? row) {
+    final by = row?.card?.by;
+    final what = ps.ask?.line;
+    if (ps.app == 'rapp' && by != null && what != null && what.isNotEmpty) return '$by 想在 $title 运行 $what · 要你允许';
+    return '$title @ ${deviceName(device)}：${termAskWord(ps)}';
   }
 
   /// Everything waiting for the person, newest first, but what 忽略 or 这类以后不提醒 put in 「已忽略」 ([quietNeeds]).
@@ -2803,7 +2812,7 @@ class MainState extends ChangeNotifier {
               final key = '${e.key}\n${r.id}\n${r.ps!.question}';
               seen.add(key);
               final title = termDisplayName(r.shown, r.host);
-              return NeedItem(NeedKind.terminal, r.id, '$title @ ${deviceName(e.key)}：${termAskWord(r.ps!)}',
+              return NeedItem(NeedKind.terminal, r.id, _termNeedText(title, e.key, r.ps!, r),
                   _termNeedSeq.putIfAbsent(key, () => ++_seq),
                   device: e.key, title: title, at: _serviceSince(e.key, r.id) ?? _firstSeen(key), sit: 'term\n$key');
             }(),
@@ -5204,6 +5213,8 @@ class MainState extends ChangeNotifier {
     return prefs.termAppFor(id, own.launchers, ordered: own.ordered);
   }
 
+  static const _latestWhy = '接的是这个目录最近一次对话，可能不是原来那次';
+
   /// 恢复所选: reopens the saved terminals [keys] of [id] (always explicit keys), the first one current. One hint with
   /// the count; a failure is the hint and the list refreshes, so what was not restored stays listed.
   Future<void> restoreSaved(String device, List<String> keys) async {
@@ -5220,13 +5231,22 @@ class MainState extends ChangeNotifier {
     }
 
     try {
-      final ids = await _waitTerm(device, '正在恢复终端…', () => hub!.restoreTerms(device, keys, app: _launcherOf(device)));
+      final r = await _waitTerm(device, '正在恢复终端…', () => hub!.restoreTerms(device, keys, app: _launcherOf(device)));
       if (_disposed) return;
-      stage(ids);
-      hint = '已恢复 ${ids.length} 个终端';
+      stage(r.ids);
+      final n = r.ids.length, m = r.latest.length;
+      hint = m == 0
+          ? '已恢复 $n 个终端'
+          : n == 1
+              ? '已恢复 1 个终端；$_latestWhy'
+              : '已恢复 $n 个终端；其中 $m 个$_latestWhy';
     } catch (e) {
       if (_disposed) return;
       hint = newTermWords(e);
+      // A restore that stopped part way still says which of the terminals that did open got the latest conversation.
+      if (e is RestoreStopped && e.latest.isNotEmpty) {
+        hint = e.ids.length == 1 ? '$hint；$_latestWhy' : '$hint；其中 ${e.latest.length} 个$_latestWhy';
+      }
       try {
         await hub?.terms(device);
       } catch (_) {}

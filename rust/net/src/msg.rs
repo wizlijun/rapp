@@ -291,7 +291,7 @@ pub enum Op {
 impl Op {
     /// Whether it may go out at most once: done twice, an `open` makes two terminals and a `send` types twice.
     pub fn once(&self) -> bool {
-        matches!(self, Op::TermCmd { cmd, .. } if matches!(cmd.as_str(), "open" | "send" | "end"))
+        matches!(self, Op::TermCmd { cmd, .. } if matches!(cmd.as_str(), "open" | "send" | "end" | "park" | "resume"))
     }
 }
 
@@ -570,12 +570,12 @@ mod tests {
 
     #[test]
     fn term_cmd_wire() {
-        for cmd in ["ls", "find", "open", "send", "read", "end"] {
+        for cmd in ["ls", "find", "open", "send", "read", "end", "park", "resume"] {
             let v = json!({"op":"term_cmd","cmd":cmd,"args":{"name":"w"}});
             let op = Op::TermCmd { cmd: cmd.into(), caller: None, args: json!({"name":"w"}) };
             assert_eq!(serde_json::to_value(&op).unwrap(), v);
             assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
-            assert_eq!(op.once(), matches!(cmd, "open" | "send" | "end"), "{cmd}");
+            assert_eq!(op.once(), matches!(cmd, "open" | "send" | "end" | "park" | "resume"), "{cmd}");
         }
         let v = json!({"op":"term_cmd","cmd":"end","caller":{"term":"term:pty:a","name":"boss"},"args":{"term":"term:pty:k"}});
         let caller = FarCaller { term: "term:pty:a".into(), name: "boss".into(), gone: None };

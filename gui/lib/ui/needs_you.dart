@@ -4,8 +4,12 @@
 // warning or an AI quota is only a reminder, with no button; ✕ on a load warning is for good (§12). The only thing
 // that may come looking for the person is 等你 (§0), so nothing here opens by itself. 「已忽略 N」 at the bottom holds
 // what was ignored.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../phone/replies.dart';
+import '../phone/reply_model.dart';
 import 'components_page.dart' show componentsRoute, componentsSourceOf;
 import 'controls.dart';
 import 'corner_popover.dart';
@@ -26,11 +30,20 @@ class NeedsYouAnchor extends StatefulWidget {
 class _NeedsYouAnchorState extends State<NeedsYouAnchor> {
   MainState get _s => widget.state;
 
+  /// The phone's reply controller: a question is answered once, and only while it is the one the row showed.
+  late final _replies = PhoneReplies(_s);
+
+  @override
+  void dispose() {
+    _replies.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     return ListenableBuilder(
-      listenable: _s,
+      listenable: Listenable.merge([_s, _replies]),
       builder: (context, _) {
         final needs = _s.scopedNeeds;
         // In a project or 自由区 with nothing waiting there, the bar stays calm: no button.
@@ -39,7 +52,7 @@ class _NeedsYouAnchorState extends State<NeedsYouAnchor> {
           open: _s.corner == Corner.needs,
           onClose: _s.closeCorner,
           scrimKey: const Key('needs-scrim'),
-          popover: _NeedsList(state: _s),
+          popover: _NeedsList(state: _s, replies: _replies),
           child: _button(t, needs),
         );
       },
@@ -116,8 +129,9 @@ class _NeedsYouAnchorState extends State<NeedsYouAnchor> {
 }
 
 class _NeedsList extends StatelessWidget {
-  const _NeedsList({required this.state});
+  const _NeedsList({required this.state, required this.replies});
   final MainState state;
+  final PhoneReplies replies;
 
   @override
   Widget build(BuildContext context) {
@@ -186,6 +200,7 @@ class _NeedsList extends StatelessWidget {
     final grey = n.greyWord;
     final text = grey != null ? '${n.text} · $grey' : n.text;
     final button = grey != null ? null : _button(n, go);
+    final answers = grey != null ? null : _answers(t, n);
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
@@ -201,20 +216,23 @@ class _NeedsList extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
           child: Row(children: [
             Expanded(
-              child: Semantics(
-                container: true,
-                button: grey == null,
-                label: grey != null ? '${n.text}，$grey' : '${n.text}，$where',
-                excludeSemantics: true,
-                onTap: grey != null
-                    ? null
-                    : () {
-                        state.logNeedAct(n, 'go');
-                        go();
-                      },
-                child: Text(text,
-                    maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: grey != null ? t.muted : t.text)),
-              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                Semantics(
+                  container: true,
+                  button: grey == null,
+                  label: grey != null ? '${n.text}，$grey' : '${n.text}，$where',
+                  excludeSemantics: true,
+                  onTap: grey != null
+                      ? null
+                      : () {
+                          state.logNeedAct(n, 'go');
+                          go();
+                        },
+                  child: Text(text,
+                      maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: grey != null ? t.muted : t.text)),
+                ),
+                ?answers,
+              ]),
             ),
             if (button != null) ...[const SizedBox(width: 8), button],
             _ignore(c, t, n),
@@ -265,6 +283,72 @@ class _NeedsList extends StatelessWidget {
       case NeedKind.resource || NeedKind.aiUsage:
         return null;
     }
+  }
+
+  /// Under a terminal row's sentence: what is asked (the command, a warning, the program's note) and 「允许这一次」
+  /// and 「拒绝」, with the phone's keys (answer-in-place spec §2); null when the phone would give neither. A risky yes
+  /// takes a second press. Sent through the phone's reply controller: once per question, never to a newer one; its
+  /// word stands in for the buttons until the question moves.
+  Widget? _answers(RappTokens t, NeedItem n) {
+    if (n.kind != NeedKind.terminal) return null;
+    final reply = _replyOf(n);
+    final allow = reply.allow, deny = reply.deny, target = reply.target;
+    if (reply.kind != ReplyKind.approve || target == null || (allow == null && deny == null)) return null;
+    final id = 'term\n${target.device}\n${target.term}';
+    VoidCallback? send(String action, List<String> keys, String word) => !state.hubUsable
+        ? null
+        : () {
+            state.logNeedAct(n, action);
+            unawaited(replies.keys(id, target, reply.seq, keys, doneWord: word));
+          };
+    final small = TextStyle(color: t.muted, fontSize: t.textSize - 1);
+    final risk = reply.risk;
+    final riskLine = risk == null ? null : '${risk.word}：${risk.why}';
+    final quote = reply.quote;
+    final outcome = replies.outcomeOf(id);
+    final Widget act;
+    if (outcome != null) {
+      act = Text(outcome.word,
+          key: Key('need-replied-${n.target}'),
+          style: TextStyle(color: outcome.failed ? t.warn : t.text, fontWeight: FontWeight.w600));
+    } else {
+      final yes = allow == null ? null : send('allow', allow, '已允许');
+      final yesWord = reply.lasting ? '允许' : '允许这一次';
+      act = Wrap(spacing: 8, runSpacing: 4, children: [
+        if (allow != null)
+          risk != null
+              ? KeyedSubtree(
+                  key: Key('need-allow-${n.target}'),
+                  // A new question is a new, unarmed button: a press armed for the last one does not carry over.
+                  child: ConfirmButton(key: ValueKey(('need-confirm', id, reply.seq)), label: yesWord, onConfirmed: yes))
+              : RappButton.accent(key: Key('need-allow-${n.target}'), label: yesWord, onPressed: yes),
+        if (deny != null)
+          RappButton.secondary(key: Key('need-deny-${n.target}'), label: '拒绝', onPressed: send('deny', deny, '已拒绝')),
+      ]);
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      if (reply.plain case final plain?) Text(plain, style: small),
+      // What 「允许」 allows: to its end when the card says so, whatever the sentence above cut off.
+      if (quote != null && quote.trim().isNotEmpty)
+        Text(quote,
+            maxLines: reply.quoteAll ? null : 3,
+            overflow: reply.quoteAll ? null : TextOverflow.ellipsis,
+            style: t.monoOf(TextStyle(color: t.text, fontSize: t.textSize - 1))),
+      if (riskLine != null) Text(riskLine, style: TextStyle(color: t.warn, fontSize: t.textSize - 1)),
+      for (final l in (reply.note ?? '').split('\n'))
+        if (l.isNotEmpty && l != riskLine) Text(l, maxLines: 2, overflow: TextOverflow.ellipsis, style: small),
+      Padding(padding: const EdgeInsets.only(top: 4), child: act),
+    ]);
+  }
+
+  /// The phone's buttons for terminal row [n] (answer-in-place spec §2): only while its device lists it, and the
+  /// device answers without a view (this machine's own always does).
+  CardReply _replyOf(NeedItem n) {
+    final device = n.device;
+    final row = state.hub?.termLists[device]?.terms.where((r) => r.id == n.target).firstOrNull;
+    if (device == null || row == null || row.ps?.state != 'blocked') return const CardReply.none();
+    final reply = deviceCanReply(state.probes, device) || device == state.monitor?.status?.id;
+    return replyOfRow(ReplyTarget(device, n.target), row, deviceReply: reply);
   }
 
   /// ✕: 忽略这一条 (needs-ignore spec §4); for a load row, for good (§12).

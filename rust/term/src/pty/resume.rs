@@ -1,7 +1,10 @@
 //! What a restored terminal pre-types: the command it was running, rewritten for programs that can take up where
-//! they left off (`claude --continue`, `codex resume --last`). A prompt given on the old command line (a positional
+//! they left off: the conversation it had, when its handle is known (`claude --resume <id>`, `codex resume <tag>`), else
+//! the last one there (`claude --continue`, `codex resume --last`). A prompt given on the old command line (a positional
 //! word, or the value of an option) is dropped, so it is not sent again. The rules are one table, to add programs to.
 //! A command the program itself reported for this (OSC 7577) goes before all that, as it is.
+//!
+//! The handles come from here too: `pin` starts a program with an id of ours, `split_convo` finds one on a command line.
 
 use super::saved::{self, Snapshot};
 
@@ -15,6 +18,31 @@ struct Resume {
     value_options: &'static [&'static str],
     /// What its other words are.
     words: Words,
+    /// The option that starts it in a conversation with an id of ours (`pin`).
+    pin: Option<&'static str>,
+    /// The command that names its conversation, typed in it with the name behind.
+    rename: Option<&'static str>,
+    /// How it takes up one conversation by its handle.
+    back: Option<Back>,
+}
+
+/// How a program takes up one conversation by its handle ([`saved::Convo`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Back {
+    /// This option with the handle behind, at the end. `name`: a tag will do too, not only an id.
+    Opt { opt: &'static str, name: bool },
+    /// This subcommand with the handle behind, right after the program. A tag only.
+    Sub { word: &'static str },
+}
+
+impl Back {
+    /// Whether it takes a handle of this kind (`id` or `tag`).
+    fn takes(self, how: &str) -> bool {
+        match self {
+            Back::Opt { name, .. } => how == "id" || (name && how == "tag"),
+            Back::Sub { .. } => how == "tag",
+        }
+    }
 }
 
 enum Words {
@@ -35,7 +63,7 @@ enum How {
 const TABLE: &[Resume] = &[
     Resume {
         prog: "claude",
-        how: How::Append("--continue", &["-c", "--continue", "-r", "--resume"]),
+        how: How::Append("--continue", &["-c", "--continue", "-r", "--resume", "--session-id"]),
         value_options: &[
             "--model",
             "--permission-mode",
@@ -49,6 +77,9 @@ const TABLE: &[Resume] = &[
             "--fallback-model",
         ],
         words: Words::Prompt,
+        pin: Some("--session-id"),
+        rename: Some("/rename"),
+        back: Some(Back::Opt { opt: "--resume", name: true }),
     },
     Resume {
         prog: "codex",
@@ -70,6 +101,9 @@ const TABLE: &[Resume] = &[
             "--image",
         ],
         words: Words::Prompt,
+        pin: None,
+        rename: Some("/rename"),
+        back: Some(Back::Sub { word: "resume" }),
     },
     Resume {
         prog: "opencode",
@@ -82,6 +116,9 @@ const TABLE: &[Resume] = &[
             ],
             prompt: &["-p", "--prompt"],
         },
+        pin: Some("-s"),
+        rename: None,
+        back: Some(Back::Opt { opt: "-s", name: false }),
     },
 ];
 
@@ -98,22 +135,164 @@ pub struct Fill {
     pub cwd: Option<String>,
     /// The program reported it: not a guess from the command line it had.
     pub reported: bool,
+    /// Which conversation it takes up: `reported` (the program said), `id` or `tag` (the one it had, by its handle),
+    /// `latest` (the last one where it starts, which may be another), `none` (it is no program in the table).
+    pub how: &'static str,
 }
 
 /// What a terminal restored from `s`, which runs `shell`, gets: the command its program reported, if that can be typed
-/// there and its directory `is_dir` still; else the one it had, through the table; none if that cannot either. `utf8`:
-/// whether the shell will read UTF-8, only asked when it matters.
+/// there and its directory `is_dir` still; else the one it had, through the table: with the handle of its conversation
+/// when the program takes that, else for the last one; none if that cannot either. `utf8`: whether the shell will read
+/// UTF-8, only asked when it matters.
 pub fn fill(s: &Snapshot, shell: &str, utf8: &dyn Fn() -> bool, is_dir: impl Fn(&str) -> bool) -> Option<Fill> {
     // Checked again: the file may have been edited.
     let usable = |r: &&saved::Resume| r.ok() && r.cwd.as_deref().is_none_or(is_dir);
     let reported = s.resume.as_ref().filter(usable).and_then(|r| {
-        Some(Fill { text: line(&r.argv, shell, utf8)?, cwd: r.cwd.clone(), reported: true })
+        Some(Fill { text: line(&r.argv, shell, utf8)?, cwd: r.cwd.clone(), reported: true, how: "reported" })
     });
     reported.or_else(|| {
         let cmd = s.cmd.as_ref().or(s.prog.as_ref())?;
+        let back = s.convo.as_ref().and_then(|c| by_handle(cmd, c, shell)).filter(|(t, _)| arrives(t, shell, utf8));
+        if let Some((text, how)) = back {
+            return Some(Fill { text, cwd: None, reported: false, how });
+        }
         let text = Some(prefill(cmd)).filter(|t| arrives(t, shell, utf8))?;
-        Some(Fill { text, cwd: None, reported: false })
+        // Rewritten by the table, or told to go on there already.
+        let how = if text != *cmd || matches!(asked(cmd), Asked::Program(_)) { "latest" } else { "none" };
+        Some(Fill { text, cwd: None, reported: false, how })
     })
+}
+
+/// `cmd` rewritten to take up the conversation `c` in `shell`, and of which kind the handle is; none when its program is
+/// not `c`'s, does not take that kind, or the handle cannot be typed.
+fn by_handle(cmd: &str, c: &saved::Convo, shell: &str) -> Option<(String, &'static str)> {
+    let r = known(split(cmd).first()?)?;
+    let back = r.back.filter(|_| c.prog == r.prog)?;
+    let how = ["id", "tag"].into_iter().find(|h| *h == c.how)?;
+    if !back.takes(how) || !tag_ok(&c.value) {
+        return None;
+    }
+    let value = crate::serve::commands::quote_words(std::slice::from_ref(&c.value), base(shell) == "fish")?;
+    Some((rewrite(cmd, Some((back, &value)))?, how))
+}
+
+/// The words that start a conversation over in any program of the table, typed as the first word of a message.
+const STARTS_OVER: [&str; 5] = ["/clear", "/resume", "/new", "/sessions", "/continue"];
+
+/// Whether `text`, sent to a program, has it go on in another conversation.
+pub fn starts_over(text: &str) -> bool {
+    text.split_whitespace().next().is_some_and(|w| STARTS_OVER.contains(&w))
+}
+
+/// Whether `name` can be a tag to take a conversation up by: 1 to 64 characters that all show, not only blanks, and not
+/// one that would be taken for an option.
+pub fn tag_ok(name: &str) -> bool {
+    (1..=64).contains(&name.chars().count())
+        && !name.starts_with('-')
+        && !name.trim().is_empty()
+        && !name.chars().any(|c| c.is_control() || hidden(c))
+}
+
+/// The command that names the conversation of the program `prog` (a name, or a path to it), if it has one.
+pub fn rename_of(prog: &str) -> Option<&'static str> {
+    entry(prog)?.rename
+}
+
+/// `argv` with an id of ours for its conversation right after the program, and that id; none when its program takes none,
+/// or is told which conversation already, or is not started for one (a subcommand). `hex32` gives 32 random hex digits.
+pub fn pin(argv: &[String], hex32: &mut dyn FnMut() -> String) -> Option<(Vec<String>, saved::Convo)> {
+    let (first, args) = argv.split_first()?;
+    let r = entry(first)?;
+    let opt = r.pin?;
+    if args.iter().any(|a| is_flag(a, convo_flags(r))) || asked(&crate::serve::commands::quote_words(argv, false)?) == Asked::Other {
+        return None;
+    }
+    let hex = Some(hex32().to_ascii_lowercase()).filter(|h| h.len() == 32 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    // What each takes: claude a UUID, opencode its own kind of id.
+    let id = if r.prog == "opencode" { format!("ses_rapp{hex}") } else { uuid4(&hex) };
+    let mut out = vec![first.clone(), opt.to_string(), id.clone()];
+    out.extend(args.iter().cloned());
+    Some((out, saved::Convo { prog: r.prog.into(), how: "id".into(), value: id }))
+}
+
+/// A version 4 UUID of 32 lowercase hex digits: the version and variant digits put in.
+fn uuid4(hex: &str) -> String {
+    let mut h = hex.as_bytes().to_vec();
+    h[12] = b'4';
+    h[16] = b"89ab"[(h[16] as char).to_digit(16).unwrap_or(0) as usize % 4];
+    let h = String::from_utf8(h).unwrap_or_default();
+    format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
+}
+
+/// Whether `s` has the shape of a UUID.
+fn is_uuid(s: &str) -> bool {
+    s.len() == 36 && s.bytes().enumerate().all(|(i, b)| if [8, 13, 18, 23].contains(&i) { b == b'-' } else { b.is_ascii_hexdigit() })
+}
+
+/// The options of a program in the table that say which conversation it is to go on with.
+fn convo_flags(r: &Resume) -> &'static [&'static str] {
+    match r.how {
+        How::Append(_, already) => already,
+        How::Sub(_) => &[],
+    }
+}
+
+/// The command line `line` without the words that name a conversation of its program (one in the table), and that
+/// conversation; the rest as it was written. The line as it is, and none, when it names none.
+pub fn split_convo(line: &str) -> (String, Option<saved::Convo>) {
+    let words = split(line);
+    let found = (|| {
+        let (first, args) = words.split_first()?;
+        let r = known(first)?;
+        let back = r.back?;
+        let convo = |how: &str, value: String| saved::Convo { prog: r.prog.into(), how: how.into(), value };
+        let mut out = vec![*first];
+        let mut found = None;
+        let mut i = 0;
+        while let Some(&w) = args.get(i) {
+            let bare = unquote(w);
+            // What follows is another command, or the prompt.
+            if has_operator(w) || (bare == "--" && matches!(r.words, Words::Prompt)) {
+                out.extend(&args[i..]);
+                break;
+            }
+            let next = args.get(i + 1).filter(|n| !has_operator(n)).map(|n| unquote(n)).filter(|n| !n.starts_with('-'));
+            if let (Back::Sub { word }, 0) = (back, i) {
+                if bare == word {
+                    if let Some(v) = next {
+                        found = Some(convo("tag", v));
+                        i += 2;
+                        continue;
+                    }
+                }
+            }
+            if let Some(f) = convo_flags(r).iter().find(|f| SESSION.contains(f) && is_flag(&bare, &[f])) {
+                let value = match bare.split_once('=') {
+                    Some((_, v)) => Some(v.to_string()).filter(|v| !v.is_empty()).map(|v| (v, 1)),
+                    None => next.map(|v| (v, 2)),
+                };
+                if let Some((v, used)) = value {
+                    let id = r.pin == Some(*f) || !matches!(back, Back::Opt { name: true, .. }) || is_uuid(&v);
+                    found = Some(convo(if id { "id" } else { "tag" }, v));
+                    i += used;
+                    continue;
+                }
+            }
+            out.push(w);
+            i += 1;
+            if r.value_options.contains(&bare.as_str()) {
+                if let Some(v) = args.get(i).filter(|n| !has_operator(n)) {
+                    out.push(v);
+                    i += 1;
+                }
+            }
+        }
+        Some((out.join(" "), found?))
+    })();
+    match found {
+        Some((rest, c)) => (rest, Some(c)),
+        None => (line.to_string(), None),
+    }
 }
 
 /// The command that waits for the user in a terminal restored from `s`, which runs `shell`: the one it had, or else the
@@ -198,7 +377,11 @@ pub fn line(argv: &[String], shell: &str, utf8: &dyn Fn() -> bool) -> Option<Str
 
 /// The program in the table that a command with the first word `first` starts.
 fn known(first: &str) -> Option<&'static Resume> {
-    let name = unquote(first);
+    entry(&unquote(first))
+}
+
+/// The program in the table called `name`, or with a path to it.
+fn entry(name: &str) -> Option<&'static Resume> {
     TABLE.iter().find(|r| name.rsplit('/').next() == Some(r.prog))
 }
 
@@ -252,21 +435,35 @@ pub fn asked(cmd: &str) -> Asked {
 
 /// The command as it is to be pre-typed (never with a line end: the user presses Enter).
 pub fn prefill(cmd: &str) -> String {
+    rewrite(cmd, None).unwrap_or_else(|| cmd.to_string())
+}
+
+/// `cmd` of a program in the table, without its prompt, to take up the last conversation where it starts; or, with
+/// `back`, the one of that handle (typed as it is), in place of the way it was taken up before. None: `cmd` stays as it is
+/// (another program, a subcommand, a longer line; or, without `back`, it says how to go on already).
+fn rewrite(cmd: &str, back: Option<(Back, &str)>) -> Option<String> {
     let words = split(cmd);
-    let Some((first, args)) = words.split_first() else { return cmd.to_string() };
-    let Some(r) = known(first) else { return cmd.to_string() };
+    let (first, mut args) = words.split_first()?;
+    let r = known(first)?;
     match r.how {
-        How::Append(_, already) if args.iter().any(|w| is_one_of(w, already)) => return cmd.to_string(),
-        How::Sub(sub) if args.first().is_some_and(|w| unquote(w) == sub[0]) => return cmd.to_string(),
+        How::Append(_, already) if back.is_none() && args.iter().any(|w| is_one_of(w, already)) => return None,
+        How::Sub(sub) if args.first().is_some_and(|w| unquote(w) == sub[0]) => {
+            back?;
+            // Its own subcommand, with what it went on with: ours takes their place.
+            let with = args.get(1).is_some_and(|w| !has_operator(w) && (unquote(w) == sub[1] || !unquote(w).starts_with('-')));
+            args = &args[if with { 2 } else { 1 }..];
+        }
         _ => {}
     }
     let mut out = vec![first.to_string()];
-    if let How::Sub(sub) = r.how {
-        out.extend(sub.iter().map(|w| w.to_string()));
+    match (back, &r.how) {
+        (Some((Back::Sub { word }, value)), _) => out.extend([word.to_string(), value.to_string()]),
+        (None, How::Sub(sub)) => out.extend(sub.iter().map(|w| w.to_string())),
+        _ => {}
     }
     // What follows an operator is another command.
     if matches!(r.words, Words::Dir { .. }) && args.iter().any(|w| has_operator(w)) {
-        return cmd.to_string();
+        return None;
     }
     // Whether the next word is an option's value, and whether the two stay.
     let mut value_next = None;
@@ -284,10 +481,17 @@ pub fn prefill(cmd: &str) -> String {
                 // The rest is the prompt.
                 Words::Prompt => break,
                 // An option put behind it would be taken for a word.
-                Words::Dir { .. } => return cmd.to_string(),
+                Words::Dir { .. } => return None,
             }
         }
         if bare.starts_with('-') {
+            if back.is_some() && is_one_of(w, convo_flags(r)) {
+                // How it was told to go on before: dropped. A session's value goes with it; where the other words are
+                // a prompt, that is dropped anyway.
+                let valued = SESSION.contains(&bare.as_str()) && matches!(r.words, Words::Dir { .. });
+                value_next = valued.then_some(false);
+                continue;
+            }
             let keep = !matches!(r.words, Words::Dir { prompt, .. } if is_one_of(w, prompt));
             value_next = r.value_options.contains(&bare.as_str()).then_some(keep);
             if keep {
@@ -295,22 +499,28 @@ pub fn prefill(cmd: &str) -> String {
             }
         } else if let Words::Dir { subs, .. } = r.words {
             if first_word && subs.contains(&bare.as_str()) {
-                return cmd.to_string();
+                return None;
             }
             first_word = false;
             out.push(w.to_string());
         }
         // Any other word is a prompt: dropped.
     }
-    if let How::Append(opt, _) = r.how {
-        out.push(opt.to_string());
+    match (back, &r.how) {
+        (Some((Back::Opt { opt, .. }, value)), _) => out.extend([opt.to_string(), value.to_string()]),
+        (None, How::Append(opt, _)) => out.push(opt.to_string()),
+        _ => {}
     }
-    out.join(" ")
+    Some(out.join(" "))
 }
 
 /// Whether the word is one of `flags`, alone or as `flag=value`.
 fn is_one_of(word: &str, flags: &[&str]) -> bool {
-    let bare = unquote(word);
+    is_flag(&unquote(word), flags)
+}
+
+/// [`is_one_of`] for a word without quotes.
+fn is_flag(bare: &str, flags: &[&str]) -> bool {
     flags.iter().any(|f| bare == *f || bare.strip_prefix(f).is_some_and(|r| r.starts_with('=')))
 }
 
@@ -559,7 +769,7 @@ mod tests {
         let resume = |argv: &[&str], cwd: Option<&str>| Some(saved::Resume { argv: words(argv), cwd: cwd.map(Into::into), at: 1 });
         let is_dir = |d: &str| d == "/w";
         let got = |s: &Snapshot| fill(s, "/bin/zsh", UTF8, is_dir);
-        let guess = |text: &str| Some(Fill { text: text.into(), cwd: None, reported: false });
+        let guess = |text: &str| Some(Fill { text: text.into(), cwd: None, reported: false, how: "latest" });
         let mut s = Snapshot {
             cmd: Some("claude --model opus".into()),
             prog: Some("claude".into()),
@@ -567,10 +777,10 @@ mod tests {
             ..Default::default()
         };
         // As it was reported: no `--continue` is added.
-        let whole = Fill { text: "claude --model 'a b'".into(), cwd: Some("/w".into()), reported: true };
+        let whole = Fill { text: "claude --model 'a b'".into(), cwd: Some("/w".into()), reported: true, how: "reported" };
         assert_eq!(got(&s), Some(whole));
         s.resume = resume(&["claude"], None);
-        assert_eq!(got(&s), Some(Fill { text: "claude".into(), cwd: None, reported: true }));
+        assert_eq!(got(&s), Some(Fill { text: "claude".into(), cwd: None, reported: true, how: "reported" }));
         // Its directory is gone, it cannot be typed, or is not one we would have stored.
         let long = "x".repeat(1001);
         for bad in [
@@ -589,7 +799,7 @@ mod tests {
         assert_eq!(fill(&s, "/bin/sh", UTF8, is_dir), guess("claude --model opus --continue"));
         s.resume = None;
         s.cmd = Some("npm run dev".into());
-        assert_eq!(got(&s), guess("npm run dev"));
+        assert_eq!(got(&s), Some(Fill { how: "none", ..guess("npm run dev").unwrap() }));
         s.cmd = None;
         assert_eq!(got(&s), guess("claude --continue"));
         s.prog = None;
@@ -597,6 +807,170 @@ mod tests {
         // All there is.
         s.resume = resume(&["claude"], Some("/w"));
         assert_eq!(got(&s).map(|f| f.text).as_deref(), Some("claude"));
+    }
+
+    const U: &str = "22c8464d-35c8-454b-9bfe-739267c093a4";
+
+    fn convo(prog: &str, how: &str, value: &str) -> saved::Convo {
+        saved::Convo { prog: prog.into(), how: how.into(), value: value.into() }
+    }
+
+    /// `^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`
+    fn is_uuid4(s: &str) -> bool {
+        let b = s.as_bytes();
+        b.len() == 36
+            && b.iter().enumerate().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { *c == b'-' } else { c.is_ascii_digit() || (b'a'..=b'f').contains(c) })
+            && b[14] == b'4'
+            && b"89ab".contains(&b[19])
+    }
+
+    #[test]
+    fn table_has_the_three_columns() {
+        let cols = |p: &str| known(p).map(|r| (r.pin, r.rename, r.back));
+        assert_eq!(cols("claude"), Some((Some("--session-id"), Some("/rename"), Some(Back::Opt { opt: "--resume", name: true }))));
+        assert_eq!(cols("codex"), Some((None, Some("/rename"), Some(Back::Sub { word: "resume" }))));
+        assert_eq!(cols("opencode"), Some((Some("-s"), None, Some(Back::Opt { opt: "-s", name: false }))));
+        assert_eq!(cols("agy"), None);
+        assert_eq!([rename_of("claude"), rename_of("/opt/bin/codex"), rename_of("opencode"), rename_of("agy")], [Some("/rename"), Some("/rename"), None, None]);
+    }
+
+    #[test]
+    fn pin_adds_an_id_only_when_none_is_asked_for() {
+        let pinned = |argv: &[&str]| pin(&words(argv), &mut || "0123456789abcdef0123456789abcdef".to_string());
+        let (argv, c) = pinned(&["claude", "--model", "haiku"]).unwrap();
+        let u = argv[2].clone();
+        assert!(is_uuid4(&u), "{u}");
+        assert_eq!(u, "01234567-89ab-4def-8123-456789abcdef");
+        assert_eq!(argv, words(&["claude", "--session-id", &u, "--model", "haiku"]));
+        assert_eq!(c, convo("claude", "id", &u));
+        let (argv, c) = pinned(&["/usr/local/bin/claude"]).unwrap();
+        assert_eq!((argv, c), (words(&["/usr/local/bin/claude", "--session-id", &u]), convo("claude", "id", &u)));
+        let ses = "ses_rapp0123456789abcdef0123456789abcdef";
+        assert_eq!(pinned(&["opencode", "~/p"]), Some((words(&["opencode", "-s", ses, "~/p"]), convo("opencode", "id", ses))));
+        // Any 32 digits make a version 4 id.
+        let mut n = 0u32;
+        for _ in 0..64 {
+            let mut hex = || {
+                n += 1;
+                format!("{:08x}", n.wrapping_mul(0x9e37_79b9)).repeat(4)
+            };
+            let (argv, _) = pin(&words(&["claude"]), &mut hex).unwrap();
+            assert!(is_uuid4(&argv[2]), "{}", argv[2]);
+        }
+        for bad in ["", "0123", "0123456789abcdef0123456789abcdeg", "0123456789abcdef0123456789abcdef0"] {
+            assert_eq!(pin(&words(&["claude"]), &mut || bad.to_string()), None, "{bad}");
+        }
+        for argv in [
+            &["codex"][..],
+            &["agy"],
+            &["claude", "-c"],
+            &["claude", "--resume", "x"],
+            &["claude", "--session-id", "x"],
+            &["claude", "--continue"],
+            &["claude", "mcp", "list"],
+            &["opencode", "-s", "ses_1"],
+            &["opencode", "run", "x"],
+            &["npm", "test"],
+            &[],
+        ] {
+            assert_eq!(pinned(argv), None, "{argv:?}");
+        }
+    }
+
+    #[test]
+    fn split_convo_finds_the_handle() {
+        let ses = "ses_rapp797c67f9a2454d5687fd126c83b98e43";
+        let id = "840e4324-7753-4eab-b579-eace2a6fa6fb";
+        for (line, rest, handle) in [
+            (format!("claude --model haiku --session-id {U}"), "claude --model haiku", Some(convo("claude", "id", U))),
+            ("claude --resume rapp-1796734500T00 --model haiku".into(), "claude --model haiku", Some(convo("claude", "tag", "rapp-1796734500T00"))),
+            (format!("claude --resume={id}"), "claude", Some(convo("claude", "id", id))),
+            ("claude -r 'my work'".into(), "claude", Some(convo("claude", "tag", "my work"))),
+            ("codex resume rapp-x -a on-request".into(), "codex -a on-request", Some(convo("codex", "tag", "rapp-x"))),
+            ("codex resume --last".into(), "codex resume --last", None),
+            (format!("opencode -s {ses} ~/p"), "opencode ~/p", Some(convo("opencode", "id", ses))),
+            ("npm test".into(), "npm test", None),
+            ("claude -c".into(), "claude -c", None),
+            ("claude".into(), "claude", None),
+            // What is not about the conversation stays as it was written.
+            (format!("claude  --append-system-prompt 'be  brief'  --session-id {U} \"go\""), "claude --append-system-prompt 'be  brief' \"go\"", Some(convo("claude", "id", U))),
+            ("claude --resume".into(), "claude --resume", None),
+            ("claude --model --resume x".into(), "claude --model --resume x", None),
+            ("claude --resume x && make".into(), "claude && make", Some(convo("claude", "tag", "x"))),
+            ("claude -- --resume x".into(), "claude -- --resume x", None),
+        ] {
+            assert_eq!(split_convo(&line), (rest.to_string(), handle), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_rest_is_kept_by_clean_cmd() {
+        let line = format!("claude --model haiku --session-id {U}");
+        assert_eq!(saved::clean_cmd(&line).0, None, "an id looks like a secret");
+        assert_eq!(saved::clean_cmd(&split_convo(&line).0).0.as_deref(), Some("claude --model haiku"));
+    }
+
+    #[test]
+    fn a_tag_is_a_name_that_can_be_typed() {
+        for good in ["rapp-1796734500T00", "修 bug 的那次", "x", &"名".repeat(64), "it's \"q\""] {
+            assert!(tag_ok(good), "{good}");
+        }
+        for bad in ["", " ", "-x", "--model", "a\nb", "a\tb", "a\u{200b}b", "\u{1b}[A", &"名".repeat(65)] {
+            assert!(!tag_ok(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn fill_goes_by_the_handle() {
+        let snap = |cmd: &str, convo: Option<saved::Convo>| Snapshot { cmd: Some(cmd.into()), prog: saved::clean_cmd(cmd).1, convo, ..Default::default() };
+        let got = |s: &Snapshot| fill(s, "/bin/zsh", UTF8, |_| true).map(|f| (f.text, f.how));
+        let want = |text: &str, how: &'static str| Some((text.to_string(), how));
+        let tag = "rapp-1796734500T00";
+        let ses = "ses_rapp797c67f9a2454d5687fd126c83b98e43";
+        let claude = "claude --model haiku 'fix it'";
+        assert_eq!(got(&snap(claude, Some(convo("claude", "id", U)))), want(&format!("claude --model haiku --resume {U}"), "id"));
+        assert_eq!(got(&snap(claude, Some(convo("claude", "tag", tag)))), want(&format!("claude --model haiku --resume {tag}"), "tag"));
+        assert_eq!(got(&snap(claude, Some(convo("claude", "tag", "修 bug 的那次")))), want("claude --model haiku --resume '修 bug 的那次'", "tag"));
+        assert_eq!(got(&snap(claude, Some(convo("claude", "tag", "it's")))), want(r"claude --model haiku --resume 'it'\''s'", "tag"));
+        let fish = fill(&snap(claude, Some(convo("claude", "tag", r"it's a\b"))), "/opt/bin/fish", UTF8, |_| true).map(|f| f.text);
+        assert_eq!(fish.as_deref(), Some(r"claude --model haiku --resume 'it\'s a\\b'"));
+        let codex = "codex -a on-request -m gpt-6-luna";
+        assert_eq!(got(&snap(codex, Some(convo("codex", "tag", tag)))), want(&format!("codex resume {tag} -a on-request -m gpt-6-luna"), "tag"));
+        assert_eq!(got(&snap("opencode ~/p", Some(convo("opencode", "id", ses)))), want(&format!("opencode ~/p -s {ses}"), "id"));
+        assert_eq!(got(&snap("opencode ~/p", Some(convo("opencode", "tag", tag)))), want("opencode ~/p --continue", "latest"));
+        // How it was taken up the last time gives way to the handle.
+        assert_eq!(got(&snap("claude -c --model haiku", Some(convo("claude", "tag", tag)))), want(&format!("claude --model haiku --resume {tag}"), "tag"));
+        assert_eq!(got(&snap("codex resume --last -m o3", Some(convo("codex", "tag", tag)))), want(&format!("codex resume {tag} -m o3"), "tag"));
+        assert_eq!(got(&snap("opencode --continue ~/p", Some(convo("opencode", "id", ses)))), want(&format!("opencode ~/p -s {ses}"), "id"));
+        // No handle.
+        assert_eq!(got(&snap(claude, None)), want("claude --model haiku --continue", "latest"));
+        assert_eq!(got(&snap(codex, None)), want("codex resume --last -a on-request -m gpt-6-luna", "latest"));
+        // One of another program, of a kind the program does not take, or that cannot be typed.
+        for c in [convo("codex", "tag", tag), convo("claude", "guess", tag), convo("claude", "tag", "-x"), convo("claude", "tag", "a\nb"), convo("claude", "id", "")] {
+            assert_eq!(got(&snap(claude, Some(c.clone()))), want("claude --model haiku --continue", "latest"), "{c:?}");
+        }
+        assert_eq!(got(&snap(codex, Some(convo("codex", "id", U)))), want("codex resume --last -a on-request -m gpt-6-luna", "latest"));
+        // Not in the table.
+        assert_eq!(got(&snap("npm run dev", Some(convo("claude", "id", U)))), want("npm run dev", "none"));
+        assert_eq!(got(&snap("opencode run x", None)), want("opencode run x", "none"));
+        // What the table makes of it all the same.
+        assert_eq!(got(&snap("claude mcp list", None)), want("claude --continue", "latest"));
+        // What the program reported still goes first.
+        let s = Snapshot { resume: Some(saved::Resume { argv: words(&["claude", "--resume", "x"]), cwd: None, at: 1 }), ..snap(claude, Some(convo("claude", "id", U))) };
+        assert_eq!(got(&s), want("claude --resume x", "reported"));
+        // A line with the handle that would be cut: the next there is.
+        let long = format!("claude --model {}", "x".repeat(960));
+        assert_eq!(got(&snap(&long, Some(convo("claude", "id", U)))), want(&format!("{long} --continue"), "latest"));
+    }
+
+    #[test]
+    fn what_starts_over() {
+        for text in ["/clear", "/resume", "/new", "/sessions", "/continue", "/clear  ", "/new foo"] {
+            assert!(starts_over(text), "{text}");
+        }
+        for text in ["/clearx", "clear", "please /clear", "", "/rename x"] {
+            assert!(!starts_over(text), "{text}");
+        }
     }
 
     #[test]

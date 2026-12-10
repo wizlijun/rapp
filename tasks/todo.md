@@ -70,6 +70,23 @@
 
 ## 未经实机验证（交给用户验收）
 
+### 会话历史第 2 段：收起和接回（feat/session-park）
+
+规格 `docs/superpowers/specs/2026-12-08-rapp-session-history-design.md` §7，计划 `docs/superpowers/plans/2026-12-10-rapp-session-history-p2.md`。
+
+- [ ] 1. 用 `rapp term open -- claude` 开两个同目录的 claude，各说一句暗号，各自 `rapp term park` 再 `rapp term resume --run`，各自答得出自己的暗号，第 2 行是 `convo=id`
+- [ ] 2. 在终端 A 里 `rapp term open`（不带命令）开终端 B，在 B 里手敲 `claude`、说暗号；回到 A 运行 `park`：B 的屏上出现 `Session renamed to: rapp-<编号>`，`resume` 是 `convo=tag`，接回答得出暗号。前提：park、resume 只认命令开的终端、只能在开它的那个终端（A）里运行；人在 Terminal 里自己开的 B 回 `not own`，在普通 Terminal 里运行回 `no caller`
+- [ ] 3. codex 同 2（也是 A 用 `rapp term open` 开的 B 里手敲 `codex`，在 A 里 park/resume）；另看 codex 干活时在 B 的窗口里敲一段草稿、停下后在 A 里 park：不送 `/rename`，接回是 `convo=latest`；opencode 同 1
+- [ ] 4. 发过 `/clear` 的 claude 收起再接回：不是 `convo=id`；直接在 Terminal 窗口里敲 `/clear` 也一样
+- [ ] 5. `rapp term park` 一个正在干活的：报错、退出码 3、终端还在；`--force` 收得掉
+- [ ] 6. 「结束终端」的和收起的都能 `resume`；重启后恢复提示里没有收起的。前提：两个都得是同一个终端 A 用 `rapp term open` 开的，`resume` 在 A 里运行（界面「结束终端」结束的那个也要是命令开的，人开的回 `not own`）
+- [ ] 6b. 界面上恢复做到一半停下（比如第 2 个窗口超时）而第 1 个接的是最近一次对话：提示行是停下的原因，后面接着「；接的是这个目录最近一次对话，可能不是原来那次」。恢复刚报超时就在调用方终端里 `resume` 同一个：回 `busy`，不多出一个窗口
+- [ ] 7. 界面上恢复一个只能接最近一次的：提示行有那句提醒
+- [ ] 8. 别的设备上 `rapp term park`、`resume` 这台的终端；旧版本那台回 `old device`（「版本旧，不支持这条 rapp term 命令，什么都没做」，退出码 3；它在 `term_cmd` 里回的是 `unknown op`，这边转成 `old device`）
+- [ ] **R7** agy 按名字接：收起时 `/rename rapp-<编号>`，接回前用 `agy conversations list --limit 0` 查成 ID，再 `agy --conversation=<ID>`；agy 找不到时不报错、开空对话，必须先查
+- [ ] **性能重测** 机器闲时（没有别的会话在编译、跑测试）跑 `cargo test --release -p rapp-term --test perf -- --ignored --nocapture --test-threads 1 f3_f5_states` 和 `f1_output`：2026-12-10 合并前吞吐几轮都作废（关对关差 2.4%–33%），没测到超线也没干净地过；超线就回来查第 2 段（规格 §8.2）
+- [ ] **R12** 执行权限的放行卡片常作废（「终端变了，什么都没有送」）：带 `zsh -c` 的 `open` 3 次全作废、只按键的 5 次全作废，作废那一刻时间线里有一行 `in keys -`，见探查文件「顺带看到的」
+
 ### Host 能力分层第 1 段：`rapp host`、组件巡检、跨 harness 技能（feat/host-cli-p1，2026-12-10）
 
 规格 `docs/superpowers/specs/2026-12-10-rapp-host-cli-design.md`，计划 `docs/superpowers/plans/2026-12-10-rapp-host-cli-p1.md`。库、CLI、组件都有单测；组件在 testkit 里用真 rapp-term 和脚本 Host 跑过“等你定答复 → 送‘巡检：…’、手机收到 clear”。Windows、Linux 只做了 `cargo check` 交叉编译，没跑测试。迁移步骤在规格 §11。
@@ -3976,9 +3993,30 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.174`（`3b7aa352` / `3ebee0e9`，覆盖 `feat/host-cli-p1` 新增 `rapp-patrol` crate、顶层 `rapp host init/status/diff/decide/rules/emit/patrol/install` 命令、组件内定时巡检按需叫醒 Host 与跨 harness 技能生成，以及 `fix/windows-015173` 阅读器路径测试修复）补齐 `scripts/linux/rapp` 的 `host` 顶层 CLI 分发与 `scripts/test-linux-launcher.py` 断言，构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.174](https://github.com/wizlijun/rapp/releases/tag/v0.15.174) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、Windows `.exe`/`.zip`、`latest.json` 共 11 项资产及 `Latest` 标记）。
 - [x] 通过 26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code`（0 警告）、`rapp-patrol`（34/34）、`rapp-cli`（273/273）、`rapp-service --lib -- host::`（52/52）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）与 `gui/test/view/reader_test.dart`（19/19）；`v0.15.174`（源码 `a64a6186`）双格式包逐字节对比（87 文件含 15 份许可文件 + 5 个终端字体 + 24 个阅读器资产 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、随包 `rapp host install --harness claude|codex`、systemd `rapp-term` 驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.174` 全部 11 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-10-linux-015174-parity.md`。
 
+## 在哪看到就在哪答（feat/answer-in-place，2026-12-10，规格 `2026-12-10-rapp-answer-in-place-design.md`）
+
+- [ ] ① Host 往 acc-h 送没放开的命令：acc-h 窗口最下面出提示行，标题变「rApp 等你允许」、响一声。
+- [ ] ② 在 acc-h 窗口按 y：命令运行，提示行消失，程序画面完整；审计里 `at: window`。
+- [ ] ③ 按 n：命令不运行，Host 拿到 6。
+- [ ] ④ 按别的键：卡片作废，那个键进了程序，提示行消失。
+- [ ] ⑤ 用 `rapp term send acc-h y` 送 y：不算答复，卡片还在。
+- [ ] ⑥ 电脑「需要你」里那一行写着「要你允许」，点「允许这一次」命令运行；对 Claude Code 自己的确认框点「拒绝」，框关掉。
+- [ ] ⑦ 送一条很长的命令（或窗口很窄），或者一条两行的命令：提示行说「一条长命令」，按 y 没反应，按 n 拒绝。
+- [ ] ⑧ 在 rApp 终端里再开一层 `rapp term run`，给里层送命令：里层窗口不出提示行，手机上能答。
+- [ ] ⑨ 卡片等着时重启 serve：提示行 10 秒内消失。
+- [ ] Windows 的窗口提示行（holder 在 Windows 上还没有）。
+- [ ] ESC7/ESC8：提示行存取光标会盖掉程序自己存的光标，想办法不碰。
+- [ ] vim 这类设了滚动区的程序里看一眼提示行确实在最下面一行（已加 `ESC[?6l`，没在实机上看过）。
+- [ ] Host 启动检查提醒：Claude Code Host 没有 `Bash(osascript *)` 拒绝名单时，状态里看到那句建议，Host 照常启动。
+
 ## Host 默认放开安全操作（feat/safe-defaults，2026-12-10，规格一期 §4.3「默认放开」）
 
 - [ ] ① 装上新版后看「放行」页：内置 4 类是开的，「已放开的」里有 claude、codex、opencode、agy、echo、printf、sleep、true、cd、clear，都标「rApp 默认放开」。
 - [ ] ② 让 Host 派一个活：开 Claude Code 终端、送任务、它启动时问「信任这个目录吗」，都不再要你点。
 - [ ] ③ 在「放行」页收回 claude，重启 rApp 后台服务，claude 没有被加回来。
 - [ ] ④ Host 送 `echo x > ~/.zshrc` 或 `cargo test`：照样出卡片。
+
+## Linux 0.15.175 版本跟随对齐与发布（2026-12-10）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.175`（`49815701` / `c9e8e568`，覆盖 `feat/exec-permission-p2` 放行页 30 天记录 + 提议交给 Host + `不用`/`这次不该放`、`feat/safe-defaults` Host 默认放开 14 项安全操作且收回不再加回、`feat/reader-toolbar` 统一 `DocBar`/`DocCompanions` 文档顶栏与阅读页嵌套、`fix/video-preview-preset` 与 `fix/site-default-only`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.175](https://github.com/wizlijun/rapp/releases/tag/v0.15.175) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、Windows `.exe`/`.zip`、`latest.json` 共 11 项资产及 `Latest` 标记）。
+- [x] 通过 26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code`（0 警告）、`rapp-net --lib`（146/146）、`rapp-hub --lib`（80/80）、`rapp-service --lib -- trust`（7/7）、`rapp-term --lib -- gate::`（22/22）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及全部 11 个受影响 Flutter 测试套件（`+204` 零失败）；`v0.15.175`（源码 `5404f854`）双格式包逐字节对比（87 文件含 15 份许可文件 + 5 个终端字体 + 24 个阅读器资产 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd `rapp-term` 驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.175` 全部 11 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-10-linux-015175-parity.md`。
