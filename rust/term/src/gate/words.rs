@@ -294,7 +294,11 @@ pub fn headline(who: &Who, project: Option<&str>, line: &str, verdict: &Verdict)
         }
         let short = if many && len(SEVERAL) < len(bare) { SEVERAL } else { bare };
         let rest = len(&build("", None, short, half));
-        let keep = MAX.saturating_sub(rest).saturating_sub(1);
+        // The halves alone are past the limit: the name is cut for nothing then, and stays.
+        if rest + 1 >= MAX {
+            return build(name, None, short, half);
+        }
+        let keep = MAX - rest - 1;
         let cut: String = name.chars().take(keep).collect();
         build(&format!("{cut}…"), None, short, half)
     };
@@ -322,18 +326,23 @@ pub fn headline(who: &Who, project: Option<&str>, line: &str, verdict: &Verdict)
     }
     let half = halves.join("、");
 
+    let said = |text: String| Headline { text, unknown: false };
+    // Always asked, seen through, with no command of its own to name (`sudo -i`): its half still stands.
+    if never.is_some() && !lexed.opaque && segs.is_empty() {
+        return said(fit(ASKED, ASKED, &half, false));
+    }
     // Not seen through: no guess at what it does, only the dangers that are in it for sure.
     if matches!(verdict, Verdict::Literal { .. }) || lexed.opaque || segs.is_empty() {
         let half = if lexed.opaque && !half.is_empty() { half } else { READ_FIRST.to_string() };
         return Headline { text: fit(UNKNOWN, UNKNOWN, &half, false), unknown: true };
     }
-    let said = |text: String| Headline { text, unknown: false };
     // `cd` is passed over beside anything else; what is only looked at too; echo and printf are filters, not acts.
     let moves: Vec<&(&[String], String)> = segs.iter().filter(|(_, k)| k != "cd").collect();
     let moves = if moves.is_empty() { segs.iter().collect() } else { moves };
     let acts: Vec<&(&[String], String)> = moves.into_iter().filter(|(_, k)| !in_read_only(k)).collect();
     if acts.is_empty() {
-        return said(fit(LOOK, LOOK, "", false));
+        // Only looked at, but always asked (`ls && sudo -i`): the half is said, the look is not.
+        return said(if never.is_some() { fit(ASKED, ASKED, &half, false) } else { fit(LOOK, LOOK, "", false) });
     }
     let real: Vec<&(&[String], String)> = acts.iter().copied().filter(|(_, k)| k != "echo" && k != "printf").collect();
     let real = if real.is_empty() { acts } else { real };
@@ -457,6 +466,12 @@ mod tests {
         for (line, want) in rows {
             assert_eq!(host(line, &Verdict::Never(Never::Security)), want, "{line}");
         }
+        // A wrapper with nothing under it is no command to name, but its class is still said.
+        let sec = Verdict::Never(Never::Security);
+        for line in ["sudo -i", "sudo", "doas -s", "ls && sudo -i"] {
+            assert_eq!(host(line, &sec), "Host 要在 rapp 里做一件永远要问的事，会改安全设置", "{line}");
+            assert!(!unknown(line, &sec), "{line}");
+        }
         assert_eq!(host("git push origin x && rm -rf /", &Verdict::Never(Never::Delete)), "Host 要在 rapp 里删 /，推上去收不回来、删了找不回来");
         assert_eq!(host("git push --force origin main", &Verdict::Never(Never::Delete)), "Host 要在 rapp 里把改动推到 origin，删了找不回来");
         // The act is named when the command itself is of the asked class.
@@ -487,6 +502,12 @@ mod tests {
         let s = host(line, &v);
         assert_eq!(s, "Host 要做几件事，删了找不回来、请求发出去就收不回来、推上去收不回来、发布出去就收不回来");
         assert!(len(&s) <= MAX);
+        // Halves past the limit on their own: all stay, and so does the name.
+        let line = "rm -rf x && curl -d x https://a.io && git push o m && npm publish && gh pr merge 3";
+        let v = k(&["rm", "curl", "git push", "npm publish", "gh pr"]);
+        let s = host(line, &v);
+        assert_eq!(s, "Host 要删文件，删了找不回来、请求发出去就收不回来、推上去收不回来、发布出去就收不回来、合并以后要另做一次才能撤");
+        assert!(len(&s) > MAX && s.starts_with("Host 要"));
         // One thing alone is never said as several.
         let s = headline(&Who { name: &"n".repeat(60), host: false }, Some("rapp"), "git clean -fd", &k(&["git clean"])).text;
         assert!(!s.contains(SEVERAL) && s.ends_with("清掉没跟踪的文件，删了找不回来"), "{s}");
