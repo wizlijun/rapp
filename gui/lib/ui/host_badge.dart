@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../host_profile_model.dart';
 import 'host_avatar.dart';
-import 'host_profile_page.dart';
+import 'host_settings_page.dart';
 import 'tokens.dart';
 
 /// The mark of the Host Agent terminal: the one the Host component looks after. With the device it is on ([deviceId])
 /// and [HostProfiles] above it, it asks for the Host's profile (at most every 10 minutes), shows the Host's picture
-/// when it has one, and a tap opens 「档案」.
+/// when it has one, and a tap opens its settings (Host settings spec §2).
 class HostBadge extends StatelessWidget {
   const HostBadge({super.key, this.deviceId});
 
@@ -22,10 +22,10 @@ class HostBadge extends StatelessWidget {
     profiles.touch(id);
     final p = profiles.profileOf(id);
     final bytes = profiles.avatarOf(id);
-    void open() => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => HostProfilePage(id)));
+    void open() => openHostSettings(context, id);
     return Semantics(
       button: true,
-      label: p == null ? 'Host 档案' : '${p.name} 的档案',
+      label: p == null ? 'Host 设置' : '${p.name} 的设置',
       excludeSemantics: true,
       onTap: open,
       child: MouseRegion(

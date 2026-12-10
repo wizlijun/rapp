@@ -10,6 +10,7 @@ import '../platform_caps.dart';
 import '../service_client.dart';
 import 'ai_usage_settings.dart' show aiUsageSettingsBuilder;
 import 'controls.dart';
+import 'host_settings_page.dart' show hostSettingsBuilder;
 import 'main_state.dart';
 import 'tokens.dart';
 
@@ -22,6 +23,9 @@ const componentsOfflineText = '设备离线，开关暂时不能用';
 abstract class ComponentsSource implements Listenable {
   /// The device's name, for 「<设备名> 的组件」.
   String get deviceName;
+
+  /// The device's id; null while this machine's service has not said it.
+  String? get deviceId;
 
   /// The list as last heard; null before one came (or never will: [old]).
   List<ComponentItem>? get items;
@@ -63,6 +67,8 @@ class HubComponents extends _Source {
   @override
   String get deviceName => nameOf();
   @override
+  String get deviceId => id;
+  @override
   List<ComponentItem>? get items => switch (hub.components[id]) { final l? => ComponentItem.listFrom(l), _ => null };
   @override
   bool get old => hub.componentsOld.contains(id);
@@ -82,6 +88,8 @@ class LocalComponents extends _Source {
 
   @override
   String get deviceName => switch (monitor.status?.name) { final n? when n.isNotEmpty => n, _ => '本机' };
+  @override
+  String? get deviceId => monitor.status?.id;
   @override
   List<ComponentItem>? get items => switch (monitor.components) { final l? => ComponentItem.listFrom(l), _ => null };
   @override
@@ -116,6 +124,8 @@ typedef ComponentSettingsBuilder = Widget Function(BuildContext context, Compone
 const Map<String, ComponentSettingsBuilder> componentSettingsPages = {
   // AI 用量 (device-tokens spec §6.3).
   'ai_usage': aiUsageSettingsBuilder,
+  // Host (Host settings spec §2): opens also while the component is off.
+  'host': hostSettingsBuilder,
 };
 
 /// The title of a device's page.

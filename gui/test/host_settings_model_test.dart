@@ -11,6 +11,8 @@ class _Comps extends ChangeNotifier implements ComponentsSource {
   @override
   String get deviceName => 'd';
   @override
+  String? get deviceId => 'd';
+  @override
   List<ComponentItem>? get items => null;
   @override
   bool get old => false;

@@ -6,7 +6,10 @@ import 'package:rapp/host_profile_model.dart';
 import 'package:rapp/ui/host_avatar.dart';
 import 'package:rapp/ui/host_badge.dart';
 import 'package:rapp/ui/host_profile_page.dart';
+import 'package:rapp/ui/host_settings_page.dart';
 import 'package:rapp/ui/tokens.dart';
+
+import 'ui/host_settings_page_test.dart' show FakeLink;
 
 /// A 1×1 PNG.
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -63,5 +66,21 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(HostProfilePage), findsOneWidget);
+  });
+
+  testWidgets('badge_opens_settings', (tester) async {
+    final profiles = HostProfiles((id, tag) async => profile());
+    await tester.pumpWidget(MaterialApp(
+      theme: themeDataFor(RappTheme.matrix),
+      builder: (_, child) => HostProfilesScope(profiles: profiles, child: HostSettingsScope(link: FakeLink(), child: child!)),
+      home: const Scaffold(body: Center(child: HostBadge(deviceId: 'dev1'))),
+    ));
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(find.byType(HostBadge));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(HostSettingsPage), findsOneWidget);
+    expect(find.byType(HostProfilePage), findsNothing);
   });
 }

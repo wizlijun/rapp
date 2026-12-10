@@ -29,6 +29,7 @@ import '../embed/traffic_label.dart' show segments;
 import '../history/input_history.dart';
 import '../history/input_recorder.dart';
 import '../ai_usage_model.dart';
+import '../components_model.dart';
 import '../host_profile_model.dart';
 import '../hub_client.dart';
 import '../state/state_out.dart' show AppReport;
@@ -1522,6 +1523,47 @@ class MainState extends ChangeNotifier {
 
   static Map<String, dynamic> _body(Map b) => b.cast<String, dynamic>();
 
+  /// 它叫你 not told yet, by device (Host settings spec §7): told again when that device is back. Only in memory.
+  final owedCalls = <String, String>{};
+  final _callsOut = <String>{};
+
+  /// The devices whose Host component is on, as their component lists say: this machine's and the hub's.
+  List<String> hostDevices() {
+    bool on(Iterable<Object?>? l) => l != null && ComponentItem.listFrom(l).any((c) => c.id == 'host' && c.on);
+    final local = localLoadId;
+    return {
+      if (local != null && on(monitor?.components)) local,
+      for (final e in hub?.components.entries ?? const <MapEntry<String, List<Map<String, dynamic>>>>[])
+        if (on(e.value)) e.key,
+    }.toList();
+  }
+
+  /// 「所有 Host 都这么叫我」: tells every Host but [except]'s to call the owner [call] (`host_set {call}`); one that is
+  /// not told now is told when its device is back.
+  void callEveryHost(String call, {String? except}) {
+    for (final id in hostDevices()) {
+      if (id != except) _tellCall(id, call);
+    }
+  }
+
+  void _tellCall(String id, String call) {
+    owedCalls[id] = call;
+    if (!_callsOut.add(id)) return; // one out already: the newest goes after it
+    unawaited(hostSet(id, {'call': call}).then((_) {
+      if (owedCalls[id] == call) owedCalls.remove(id);
+    }, onError: (Object _) {}).whenComplete(() {
+      _callsOut.remove(id);
+      final now = owedCalls[id];
+      if (now != null && now != call && !_disposed) _tellCall(id, now);
+    }));
+  }
+
+  void _tellOwedCalls(Iterable<String> ids) {
+    for (final id in ids) {
+      if (owedCalls[id] case final c?) _tellCall(id, c);
+    }
+  }
+
   Future<Map<String, dynamic>> _hostAsk(String id, Future<Map<String, dynamic>> Function(ServiceMonitor, String?) viaService,
       Future<Map<String, dynamic>> Function(HubClient) viaHub) async {
     if (caps.hasService) {
@@ -1942,6 +1984,8 @@ class MainState extends ChangeNotifier {
       return;
     }
     _localLoadSeen = m.load;
+    // The service is back: every device is asked through it.
+    if (_localIdSeen == null && m.status?.id != null) _tellOwedCalls([...owedCalls.keys]);
     _localIdSeen = m.status?.id;
     _localAiSeen = m.aiUsage;
     _trackLoads();
@@ -3557,6 +3601,7 @@ class MainState extends ChangeNotifier {
       _setOnline(p.id, p.online, error: p.error);
       if (p.online) _readMissingApps(p.id, refresh: wasOffline);
     }
+    _tellOwedCalls(back);
     _trackPrograms();
     _trackLoads();
     _trackScreens();

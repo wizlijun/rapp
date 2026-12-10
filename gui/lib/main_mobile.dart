@@ -29,6 +29,7 @@ import 'ui/app_profile_store.dart';
 import 'ui/background.dart';
 import 'ui/device_os.dart';
 import 'ui/fullscreen.dart';
+import 'ui/host_settings_page.dart';
 import 'state/device_names.dart';
 import 'state/refresh_on.dart';
 import 'state/state_sync.dart';
@@ -294,8 +295,13 @@ class _MobileApp extends StatelessWidget {
         debugShowCheckedModeBanner: false,
         theme: themeDataFor(theme, textSize: fallbackTextSize),
         themeMode: ThemeMode.dark,
-        // Above the root Navigator: the Host badges and the 「档案」 page they push read it.
-        builder: state == null ? null : (_, child) => HostProfilesScope(profiles: state!.hostProfiles, child: child!),
+        // Above the root Navigator: the Host badges and the pages they push (设置, 档案) read them.
+        builder: state == null
+            ? null
+            : (_, child) => HostProfilesScope(
+                  profiles: state!.hostProfiles,
+                  child: HostSettingsScope(link: MainStateHostLink(state!), child: child!),
+                ),
         home: home,
       );
 

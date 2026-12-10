@@ -1,0 +1,1206 @@
+// The Host settings page (Host settings spec 2026-12-10 §2–§3): who the Host is and how it does at the top, then one
+// kind of setting per tab, held on the page until 「写入」.
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+
+import '../components_model.dart';
+import '../host_profile_model.dart';
+import '../host_settings_model.dart';
+import 'components_page.dart';
+import 'host_avatar.dart';
+import 'host_profile_page.dart';
+import 'main_state.dart';
+import 'step_slider.dart';
+import 'tokens.dart';
+
+const hostOldText = '这台设备的 rApp 版本太旧，升级后才能在这里改';
+const hostNoneText = '这台设备还没有 Host';
+
+/// From this width the page is laid out in landscape: no 档案 tab, two columns per tab.
+const hostWideAt = 1000.0;
+
+const _staleText = '已被别处改过，已换成最新的，你的改动还在，再点一次写入';
+
+/// What the page asks through: [MainState] in the app ([MainStateHostLink]).
+abstract class HostSettingsLink {
+  /// The Host component's list of device [deviceId]; null when there is nothing to ask.
+  ComponentsSource? componentsOf(String deviceId);
+  String deviceName(String deviceId);
+  Future<Map<String, dynamic>> hostGet(String deviceId);
+  Future<Map<String, dynamic>> hostSet(String deviceId, Map body);
+  Future<Map<String, dynamic>> hostInit(String deviceId, Map body);
+
+  /// 「所有 Host 都这么叫我」: every other Host is told [call].
+  void callEveryHost(String call, {String? except});
+}
+
+class MainStateHostLink implements HostSettingsLink {
+  MainStateHostLink(this.state);
+  final MainState state;
+
+  bool _local(String id) => id == state.localLoadId;
+
+  @override
+  ComponentsSource? componentsOf(String deviceId) => componentsSourceOf(state, _local(deviceId) ? null : deviceId);
+  @override
+  String deviceName(String deviceId) => _local(deviceId)
+      ? switch (state.monitor?.status?.name) { final n? when n.isNotEmpty => n, _ => '本机' }
+      : state.deviceName(deviceId);
+  @override
+  Future<Map<String, dynamic>> hostGet(String deviceId) => state.hostGet(deviceId);
+  @override
+  Future<Map<String, dynamic>> hostSet(String deviceId, Map body) => state.hostSet(deviceId, body);
+  @override
+  Future<Map<String, dynamic>> hostInit(String deviceId, Map body) => state.hostInit(deviceId, body);
+  @override
+  void callEveryHost(String call, {String? except}) => state.callEveryHost(call, except: except);
+
+  @override
+  bool operator ==(Object other) => other is MainStateHostLink && identical(other.state, state);
+  @override
+  int get hashCode => identityHashCode(state);
+}
+
+/// Hands the [HostSettingsLink] to the badges and the page; above the root Navigator, like [HostProfilesScope].
+class HostSettingsScope extends InheritedWidget {
+  const HostSettingsScope({super.key, required this.link, required super.child});
+  final HostSettingsLink link;
+
+  static HostSettingsLink? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<HostSettingsScope>()?.link;
+
+  @override
+  bool updateShouldNotify(HostSettingsScope o) => o.link != link;
+}
+
+/// Opens device [deviceId]'s Host settings; where nothing can ask for them, its 「档案」.
+Future<void> openHostSettings(BuildContext context, String deviceId) {
+  final nav = Navigator.of(context);
+  if (HostSettingsScope.maybeOf(context) == null) {
+    return nav.push(MaterialPageRoute<void>(builder: (_) => HostProfilePage(deviceId)));
+  }
+  return nav.push(MaterialPageRoute<void>(builder: (_) => HostSettingsPage(deviceId)));
+}
+
+/// The Host row's 「设置 ›」 on the 组件 page.
+Widget hostSettingsBuilder(BuildContext context, ComponentsSource source, ComponentItem item) => switch (source.deviceId) {
+      final id? => HostSettingsPage(id),
+      _ => Scaffold(appBar: AppBar(title: const Text('Host')), body: const Center(child: Text('还没读到这台设备'))),
+    };
+
+String _today() {
+  final d = DateTime.now();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${d.year}-${two(d.month)}-${two(d.day)}';
+}
+
+/// A directory without its trailing separator.
+String _bare(String p) => p.length > 1 ? p.replaceFirst(RegExp(r'[/\\]+$'), '') : p;
+
+const _toolNames = {'claude': 'Claude Code', 'codex': 'Codex'};
+
+class HostSettingsPage extends StatefulWidget {
+  const HostSettingsPage(this.deviceId, {super.key});
+  final String deviceId;
+
+  @override
+  State<HostSettingsPage> createState() => _HostSettingsPageState();
+}
+
+class _HostSettingsPageState extends State<HostSettingsPage> {
+  HostSettingsLink? _link;
+  ComponentsSource? _comps;
+  HostSettingsDraft? _draft;
+
+  /// What `host_get` said; null before it answered or when it failed.
+  Map<String, dynamic>? _got;
+
+  /// The device's rApp has no `host_get`.
+  bool _old = false;
+
+  /// Why `host_get` failed otherwise.
+  String? _getProblem;
+  String? _tab;
+  bool _writing = false;
+
+  /// 它叫你 to tell every other Host on the next 写入.
+  String? _callAll;
+  bool _callAllBox = true;
+
+  /// 「启动命令是你自己写的，没改」 after a tool switch that left the command.
+  String? _toolNote;
+
+  String get _id => widget.deviceId;
+
+  ComponentItem? get _item => _comps?.items?.where((c) => c.id == 'host').firstOrNull;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_link != null) return;
+    final link = _link = HostSettingsScope.maybeOf(context);
+    if (link == null) return;
+    final c = _comps = link.componentsOf(_id);
+    c?.addListener(_onComps);
+    if (c != null && c.items == null && !c.old && !c.offline) c.refresh().catchError((_) {});
+    final profiles = HostProfilesScope.maybeOf(context);
+    if (profiles != null) unawaited(profiles.load(_id));
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _comps?.removeListener(_onComps);
+    _draft?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    Map<String, dynamic>? got;
+    try {
+      got = await _link!.hostGet(_id);
+    } catch (e) {
+      final s = '$e';
+      _old = s == 'old version' || s.contains('unknown');
+      if (!_old) _getProblem = '读不到 rapp-host.json：$s';
+    }
+    if (!mounted) return;
+    final item = _item;
+    final config = got?['config'];
+    setState(() {
+      _got = got;
+      _fromItem = item != null;
+      _draft = HostSettingsDraft(item?.config ?? const {}, item?.rev ?? 0, config is Map ? config : null, got?['rev'] as String?)
+        ..addListener(_redraw);
+    });
+  }
+
+  void _redraw() {
+    if (mounted) setState(() {});
+  }
+
+  /// The draft's component part came from the list (not the empty stand-in before the list came).
+  bool _fromItem = false;
+
+  /// The list changed: the component part of the draft follows it.
+  void _onComps() {
+    final d = _draft, item = _item;
+    if (d != null && item != null && (!_fromItem || item.rev != d.componentRev)) {
+      _fromItem = true;
+      d.rebase(component: item.config ?? const {}, componentRev: item.rev);
+    }
+    _redraw();
+  }
+
+  bool get _hostEditable => !_old && _getProblem == null && (_draft?.hasHostFile ?? false);
+
+  bool get _compEditable {
+    final c = _comps;
+    return _item != null && c != null && !c.offline && !c.old;
+  }
+
+  /// The line that says why rapp-host.json's fields are greyed.
+  String? get _hostLine {
+    if (_old) return hostOldText;
+    if (_getProblem case final p?) return p;
+    if (_draft != null && !_draft!.hasHostFile) return 'Host 目录里还没有 rapp-host.json';
+    return null;
+  }
+
+  /// The Host's directory: as the component sets it, else the one the device uses.
+  String get _dir => switch (_draft?.dir) { final d? when d.isNotEmpty => d, _ => '${_got?['dir'] ?? ''}' };
+
+  // ---- writing ----
+
+  Future<void> _write() async {
+    final d = _draft, link = _link;
+    if (d == null || link == null || _writing) return;
+    setState(() => _writing = true);
+    final call = _callAll;
+    String? why;
+    try {
+      why = await _writeAll(d, link);
+    } catch (e) {
+      why = '没写成：$e';
+    }
+    if (!mounted) return;
+    if (why == null) {
+      if (call != null) link.callEveryHost(call, except: _id);
+      _callAll = null;
+      final profiles = HostProfilesScope.maybeOf(context);
+      if (profiles != null) unawaited(profiles.load(_id));
+    }
+    setState(() => _writing = false);
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(why ?? '写好了，下一轮巡检生效')));
+  }
+
+  Future<String?> _writeAll(HostSettingsDraft d, HostSettingsLink link) async {
+    final comps = _comps ?? _NoComponents();
+    final c = d.pending().component;
+    final to = '${c?['config']?['dir'] ?? ''}';
+    // A new directory: the component goes there first, so the Host part is written in the new one; one without
+    // rapp-host.json is put to work there, with the profile as it is (spec §3.3).
+    if (c != null && to.isNotEmpty && _bare(to) != _bare('${_got?['dir'] ?? ''}')) {
+      try {
+        final r = await comps.set('host', config: (c['config'] as Map).cast<String, dynamic>(), rev: c['rev'] as int);
+        d.rebase(component: r.item.config ?? const {}, componentRev: r.item.rev);
+        if (r.stale) return _staleText;
+      } catch (e) {
+        return '组件设置没写成：$e';
+      }
+      var got = await link.hostGet(_id);
+      if (got['config'] == null) {
+        final tool = d.tool;
+        final harnesses = [for (final h in (_got?['harnesses'] as List? ?? const [])) '$h'];
+        final init = await link.hostInit(_id, {
+          'dir': to,
+          'harness': tool == HostTool.custom ? (harnesses.firstOrNull ?? 'claude') : tool.name,
+          'name': d.name.isEmpty ? 'Host' : d.name,
+          'since': d.since.isEmpty ? _today() : d.since,
+          if (d.call.isNotEmpty) 'call': d.call,
+        });
+        if (init['ok'] != true) {
+          final failed = [for (final s in (init['steps'] as List? ?? const [])) if (s is Map && s['ok'] != true) s].firstOrNull;
+          return '新目录没准备好：${failed?['step'] ?? ''} ${failed?['why'] ?? init['error'] ?? ''}'.trim();
+        }
+        got = await link.hostGet(_id);
+      }
+      _got = got;
+      d.rebase(hostConfig: got['config'] is Map ? got['config'] as Map : null, hostRev: got['rev'] as String?);
+    }
+    return writeDraft(d, comps: comps, hostSet: (body) => link.hostSet(_id, body));
+  }
+
+  void _revert() {
+    _callAll = null;
+    _toolNote = null;
+    _draft?.revert();
+  }
+
+  /// Back: asks first when there are changes. Pops with [NavigatorState.pop], which the [PopScope] does not stop.
+  Future<void> _leave() async {
+    final n = _draft?.changes ?? 0;
+    final nav = Navigator.of(context);
+    if (n == 0) {
+      if (nav.canPop()) nav.pop();
+      return;
+    }
+    final drop = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        content: Text('有 $n 处没写入，丢掉吗？'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('留下')),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('丢掉')),
+        ],
+      ),
+    );
+    if (drop != true || !mounted) return;
+    _revert();
+    if (nav.canPop()) nav.pop();
+  }
+
+  // ---- building ----
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final link = _link;
+    final d = _draft;
+    final profiles = HostProfilesScope.maybeOf(context);
+    return PopScope(
+      canPop: (d?.changes ?? 0) == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _leave();
+      },
+      child: Scaffold(
+        backgroundColor: t.bg,
+        body: SafeArea(
+          child: LayoutBuilder(builder: (context, box) {
+            final wide = box.maxWidth >= hostWideAt;
+            final tabs = wide ? const ['巡检', '岗位'] : const ['档案', '巡检', '岗位'];
+            final tab = tabs.contains(_tab) ? _tab! : tabs.first;
+            final none = d != null && _got != null && _got!['config'] == null && !(_item?.on ?? false);
+            Widget body;
+            if (link == null) {
+              body = _center(context, '读不到 Host 设置');
+            } else if (d == null) {
+              body = const Center(child: CircularProgressIndicator());
+            } else if (none) {
+              body = _NoHost(key: const Key('host-none'));
+            } else {
+              body = Column(children: [
+                _Band(
+                  deviceId: _id,
+                  wide: wide,
+                  profile: profiles?.profileOf(_id),
+                  avatar: profiles?.avatarOf(_id),
+                  name: d.name,
+                  call: d.call,
+                  onDuty: _item?.status == 'running',
+                  deviceName: link.deviceName(_id),
+                ),
+                Divider(height: 1, color: t.line),
+                Expanded(child: _tabBody(context, tab, wide, d, profiles?.profileOf(_id))),
+                Divider(height: 1, color: t.line),
+                const _StatusBar(),
+              ]);
+            }
+            return Column(children: [
+              _TopBar(
+                tabs: none || d == null ? const [] : tabs,
+                tab: tab,
+                onTab: (x) => setState(() => _tab = x),
+                changes: d?.changes ?? 0,
+                writing: _writing,
+                onBack: _leave,
+                onRevert: _revert,
+                onWrite: _write,
+              ),
+              Divider(height: 1, color: t.line),
+              Expanded(child: body),
+            ]);
+          }),
+        ),
+      ),
+    );
+  }
+
+  Widget _center(BuildContext context, String s) =>
+      Center(child: Text(s, style: _base(context).copyWith(color: RappTokens.of(context).muted)));
+
+  Widget _tabBody(BuildContext context, String tab, bool wide, HostSettingsDraft d, HostProfile? p) {
+    final line = _hostLine;
+    final (left, right) = switch (tab) {
+      '档案' => (_profileTab(context, d, p), null),
+      '岗位' => (_postLeft(context, d), _watch(context, d)),
+      _ => (_patrolLeft(context, d), _schedule(context, d)),
+    };
+    final t = RappTokens.of(context);
+    return LayoutBuilder(builder: (context, box) {
+      final content = Padding(
+        padding: EdgeInsets.symmetric(horizontal: wide ? 28 : 24, vertical: 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (line != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(line, key: const Key('host-line'), style: _base(context).copyWith(color: t.warn)),
+            ),
+          if (right == null)
+            left
+          else if (wide)
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(flex: 3, child: left),
+              const SizedBox(width: 32),
+              Expanded(flex: 2, child: right),
+            ])
+          else ...[
+            left,
+            const SizedBox(height: 16),
+            right,
+          ],
+        ]),
+      );
+      // A phone scrolls; an iPad has room for every tab.
+      return SingleChildScrollView(child: ConstrainedBox(constraints: BoxConstraints(minHeight: box.maxHeight), child: content));
+    });
+  }
+
+  // 巡检
+  Widget _patrolLeft(BuildContext context, HostSettingsDraft d) {
+    final host = _hostEditable;
+    final r = d.report;
+    final config = _got?['config'];
+    final ask = switch (config is Map ? config['files'] : null) {
+      final Map f when f['decide'] is String => f['decide'] as String,
+      _ => 'ASK.md',
+    };
+    void rep({bool? bad, bool? recovered, bool? status, bool? decide, bool? daily}) => d.report = (
+          bad: bad ?? r.bad,
+          recovered: recovered ?? r.recovered,
+          status: status ?? r.status,
+          decide: decide ?? r.decide,
+          daily: daily ?? r.daily,
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _Head(
+        '巡检回路',
+        'PATROL LOOP',
+        trailing: Switch(
+          key: const Key('host-patrol'),
+          value: d.patrol,
+          onChanged: _compEditable ? (v) => d.patrol = v : null,
+        ),
+      ),
+      StepSlider(
+        label: '巡检频率',
+        en: 'FREQUENCY',
+        index: d.frequencyIndex,
+        word: d.frequencyCustom ? '${d.everyMinutes} 分钟' : frequencyStops.words[d.frequencyIndex],
+        custom: d.frequencyCustom,
+        onChanged: host ? (i) => d.frequencyIndex = i : null,
+      ),
+      StepSlider(
+        label: '卡住就报',
+        en: 'PROMPTNESS',
+        index: d.promptIndex,
+        word: d.promptCustom ? '等 ${d.blockedRounds} 轮' : promptStops.words[d.promptIndex],
+        custom: d.promptCustom,
+        onChanged: host ? (i) => d.promptIndex = i : null,
+      ),
+      const SizedBox(height: 8),
+      const _Head('叫醒与汇报', 'REPORTS'),
+      _SwitchRow('bad', '出事', '坏了、卡住，马上叫醒 Host', r.bad, host ? (v) => rep(bad: v) : null),
+      _SwitchRow('recovered', '恢复', '好了也说一声', r.recovered, host ? (v) => rep(recovered: v) : null),
+      _SwitchRow('status', '现状', '每轮巡检记一句', r.status, host ? (v) => rep(status: v) : null),
+      _SwitchRow('decide', '待定有了答复', '你答了 $ask 里的事', r.decide, host ? (v) => rep(decide: v) : null),
+      _SwitchRow('daily', '日报', '每天一份日报', r.daily, host ? (v) => rep(daily: v) : null),
+    ]);
+  }
+
+  Widget _schedule(BuildContext context, HostSettingsDraft d) {
+    final say = d.say;
+    final text = '${say?['text'] ?? ''}';
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const _Head('定时送话', 'SCHEDULE'),
+      _ListRow(
+        id: 'say',
+        label: '定时送话',
+        value: say == null || text.isEmpty ? '没有' : '每 ${say['every_minutes'] ?? '—'} 分钟 · $text',
+        onTap: _compEditable ? () => _editSay(d) : null,
+      ),
+    ]);
+  }
+
+  // 岗位
+  Widget _postLeft(BuildContext context, HostSettingsDraft d) {
+    final comp = _compEditable;
+    final t = RappTokens.of(context);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const _Head('岗位', 'POST'),
+      _ListRow(
+        id: 'dir',
+        label: 'Host 目录',
+        value: _dir.isEmpty ? '—' : _dir,
+        onTap: comp
+            ? () async {
+                final v = await _askText(context, 'Host 目录', _dir, hint: '完整的路径');
+                if (v != null && v.trim().isNotEmpty) d.dir = v.trim();
+              }
+            : null,
+      ),
+      _ListRow(
+        id: 'tool',
+        label: 'AI 工具',
+        value: switch (d.tool) { HostTool.custom => '自定', final x => _toolNames[x.name]! },
+        onTap: comp ? () => _pickTool(d) : null,
+      ),
+      _ListRow(
+        id: 'start',
+        label: '启动命令',
+        value: d.start.isEmpty ? '—' : d.start.join(' '),
+        onTap: comp
+            ? () async {
+                final v = await _askText(context, '启动命令', d.start.join(' '));
+                if (v == null) return;
+                final words = v.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+                if (words.isNotEmpty) {
+                  _toolNote = null;
+                  d.start = words;
+                }
+              }
+            : null,
+      ),
+      _ListRow(
+        id: 'name',
+        label: '终端名',
+        value: d.termName.isEmpty ? '—' : d.termName,
+        onTap: comp
+            ? () async {
+                final v = await _askText(context, '终端名', d.termName);
+                if (v != null && v.trim().isNotEmpty) d.termName = v.trim();
+              }
+            : null,
+      ),
+      const SizedBox(height: 8),
+      Text(_toolNote ?? '改了目录或 AI 工具，Host 的终端会重开一次',
+          key: const Key('host-post-note'), style: _base(context).copyWith(color: _toolNote == null ? t.muted : t.warn)),
+    ]);
+  }
+
+  Widget _watch(BuildContext context, HostSettingsDraft d) {
+    final host = _hostEditable;
+    final t = RappTokens.of(context);
+    final style = _base(context).copyWith(color: t.text);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const _Head('盯着的文件', 'WATCH'),
+      const SizedBox(height: 4),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final w in d.watch)
+          InputChip(
+            key: Key('host-watch-$w'),
+            label: Text(w, style: style),
+            backgroundColor: t.bg,
+            side: BorderSide(color: t.line),
+            onDeleted: host ? () => d.watch = [for (final x in d.watch) if (x != w) x] : null,
+            isEnabled: host,
+          ),
+        ActionChip(
+          key: const Key('host-watch-add'),
+          label: Text('＋ 加一个', style: style),
+          backgroundColor: t.bg,
+          side: BorderSide(color: t.line),
+          onPressed: host
+              ? () async {
+                  final v = (await _askText(context, '盯着的文件', '', hint: '相对 Host 目录的路径'))?.trim();
+                  if (v != null && v.isNotEmpty && !d.watch.contains(v)) d.watch = [...d.watch, v];
+                }
+              : null,
+        ),
+      ]),
+    ]);
+  }
+
+  // 档案
+  Widget _profileTab(BuildContext context, HostSettingsDraft d, HostProfile? p) {
+    final host = _hostEditable;
+    final profiles = HostProfilesScope.maybeOf(context);
+    final versions = d.versions;
+    final n = versions.isNotEmpty ? versions.length : (d.since.isNotEmpty ? 1 : 0);
+    final since = versions.isNotEmpty ? '${versions.last['since'] ?? ''}' : d.since;
+    void openProfile() => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => HostProfilePage(_id)));
+    final t = RappTokens.of(context);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const _Head('身份', 'IDENTITY'),
+      _ListRow(
+        id: 'name',
+        label: '名字',
+        leading: HostAvatar(name: d.name.isEmpty ? (p?.name ?? 'Host') : d.name, id: _id, bytes: profiles?.avatarOf(_id), size: 28),
+        value: d.name.isEmpty ? (p?.name ?? 'Host') : d.name,
+        onTap: host
+            ? () async {
+                final v = await _askText(context, '名字', d.name, maxLength: 40);
+                if (v != null && v.trim().isNotEmpty) d.name = v.trim();
+              }
+            : null,
+      ),
+      _ListRow(id: 'call', label: '它叫你', value: d.call.isEmpty ? '没写（叫你东家）' : d.call, onTap: host ? () => _editCall(d) : null),
+      _ListRow(
+        id: 'since',
+        label: '入职',
+        value: d.since.isEmpty ? '没写' : d.since,
+        onTap: host
+            ? () async {
+                final v = (await _askText(context, '入职日', d.since, hint: _today()))?.trim();
+                if (v == null) return;
+                if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(v)) {
+                  d.since = v;
+                } else if (mounted) {
+                  ScaffoldMessenger.maybeOf(this.context)?.showSnackBar(SnackBar(content: Text('日期要写成 ${_today()} 这样')));
+                }
+              }
+            : null,
+      ),
+      _ListRow(
+        id: 'version',
+        label: '版本',
+        value: n == 0 ? '—' : '第 $n 版 · $since 起',
+        trailing: TextButton(
+          key: const Key('host-version-up'),
+          onPressed: host && d.since.isNotEmpty ? () => _versionUp(d) : null,
+          child: const Text('＋ 升一版'),
+        ),
+      ),
+      const SizedBox(height: 12),
+      const _Head('工作量', 'WORKLOAD'),
+      _ListRow(id: 'period-work', label: '这一期工时', value: hostHours(p?.period?.workMin), onTap: openProfile),
+      _ListRow(
+        id: 'period-fee',
+        label: '这一期成本',
+        value: switch (p?.period?.feeUsd) { final f? => '\$${hostMoney(f)}', _ => '—' },
+        onTap: openProfile,
+      ),
+      _ListRow(id: 'total-work', label: '累计工时', value: hostHours(p?.total?.workMin), onTap: openProfile),
+      if (p == null)
+        if (profiles?.problemOf(_id) case final w?)
+          Padding(padding: const EdgeInsets.only(top: 8), child: Text(w, style: _base(context).copyWith(color: t.muted))),
+    ]);
+  }
+
+  // ---- dialogs ----
+
+  Future<void> _pickTool(HostSettingsDraft d) async {
+    final harnesses = [for (final h in (_got?['harnesses'] as List? ?? const [])) '$h'].where(_toolNames.containsKey).toList();
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('AI 工具'),
+        children: [
+          if (harnesses.isEmpty)
+            const Padding(padding: EdgeInsets.all(16), child: Text('这台设备上没找到 Claude Code 或 Codex')),
+          for (final h in harnesses)
+            SimpleDialogOption(
+              key: Key('host-tool-$h'),
+              onPressed: () => Navigator.of(ctx).pop(h),
+              child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(_toolNames[h]!)),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final to = HostTool.values.byName(picked);
+    if (to == d.tool) return;
+    final start = startFor(to, d.start);
+    setState(() => _toolNote = start == null ? '启动命令是你自己写的，没改' : null);
+    if (start != null) d.start = start;
+  }
+
+  Future<void> _editCall(HostSettingsDraft d) async {
+    final a = await _askForm(context, '它叫你', [_Field('host-call-field', d.call, hint: '空着就叫你东家', maxLength: 20)],
+        box: '所有 Host 都这么叫我', boxValue: _callAllBox);
+    if (a == null || !mounted) return;
+    final v = a.values.first.trim();
+    _callAllBox = a.box;
+    d.call = v;
+    _callAll = a.box ? v : null;
+  }
+
+  Future<void> _editSay(HostSettingsDraft d) async {
+    final say = d.say;
+    final a = await _askForm(context, '定时送话', [
+      _Field('host-say-minutes', '${say?['every_minutes'] ?? 60}', label: '每隔几分钟', number: true),
+      _Field('host-say-text', '${say?['text'] ?? ''}', label: '说什么（空着就不送）'),
+    ]);
+    if (a == null || !mounted) return;
+    final m = int.tryParse(a.values[0].trim());
+    final s = a.values[1].trim();
+    if (s.isEmpty) {
+      d.say = null;
+    } else if (m != null && m > 0) {
+      d.say = {...?say, 'every_minutes': m, 'text': s};
+    }
+  }
+
+  Future<void> _versionUp(HostSettingsDraft d) async {
+    final note = await _askText(context, '这一版改了什么', '', hint: '一行，可以空着');
+    if (note == null) return;
+    final today = _today();
+    final v = [
+      // No list yet: the first version is the first day's.
+      if (d.versions.isEmpty) {'since': d.since, 'note': ''},
+      ...d.versions,
+      {'since': today, 'note': note.trim()},
+    ];
+    d.versions = v;
+  }
+}
+
+TextStyle _base(BuildContext context) => Theme.of(context).textTheme.bodyLarge ?? const TextStyle(fontSize: 15);
+
+TextStyle _mono(BuildContext context, double size, Color color) {
+  final t = RappTokens.of(context);
+  return TextStyle(fontFamily: t.mono, fontFamilyFallback: t.monoFallback, fontSize: size, color: color, height: 1.15);
+}
+
+TextStyle _tag(BuildContext context) => _mono(context, 12, RappTokens.of(context).muted).copyWith(letterSpacing: 1.4);
+
+Future<String?> _askText(BuildContext context, String title, String initial, {String? hint, int? maxLength}) async {
+  final a = await _askForm(context, title, [_Field('host-ask-field', initial, hint: hint, maxLength: maxLength)]);
+  return a?.values.first;
+}
+
+/// One text field of [_FormDialog].
+class _Field {
+  const _Field(this.key, this.initial, {this.label, this.hint, this.maxLength, this.number = false});
+  final String key, initial;
+  final String? label, hint;
+  final int? maxLength;
+  final bool number;
+}
+
+/// Asks for [fields] (and a box ticked or not, when [box] names one); null when cancelled.
+Future<({List<String> values, bool box})?> _askForm(BuildContext context, String title, List<_Field> fields,
+        {String? box, bool boxValue = false}) =>
+    showDialog<({List<String> values, bool box})>(
+      context: context,
+      builder: (_) => _FormDialog(title: title, fields: fields, box: box, boxValue: boxValue),
+    );
+
+/// The dialog owns its controllers: they live until the dialog has gone, its closing animation included.
+class _FormDialog extends StatefulWidget {
+  const _FormDialog({required this.title, required this.fields, this.box, this.boxValue = false});
+  final String title;
+  final List<_Field> fields;
+  final String? box;
+  final bool boxValue;
+
+  @override
+  State<_FormDialog> createState() => _FormDialogState();
+}
+
+class _FormDialogState extends State<_FormDialog> {
+  late final _controllers = [for (final f in widget.fields) TextEditingController(text: f.initial)];
+  late bool _box = widget.boxValue;
+
+  @override
+  void dispose() {
+    for (final c in _controllers) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _done() => Navigator.of(context).pop((values: [for (final c in _controllers) c.text], box: _box));
+
+  @override
+  Widget build(BuildContext context) {
+    final box = widget.box;
+    return AlertDialog(
+      title: Text(widget.title),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final (i, f) in widget.fields.indexed) ...[
+          if (i > 0) const SizedBox(height: 12),
+          TextField(
+            key: Key(f.key),
+            controller: _controllers[i],
+            autofocus: i == 0,
+            maxLength: f.maxLength,
+            keyboardType: f.number ? TextInputType.number : null,
+            decoration: InputDecoration(labelText: f.label, hintText: f.hint),
+            onSubmitted: (_) => _done(),
+          ),
+        ],
+        if (box != null)
+          Row(children: [
+            Checkbox(key: const Key('host-call-all'), value: _box, onChanged: (v) => setState(() => _box = v ?? false)),
+            Flexible(child: Text(box)),
+          ]),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        TextButton(onPressed: _done, child: const Text('确定')),
+      ],
+    );
+  }
+}
+
+/// Asks nothing: a device whose components cannot be asked has no component part to write.
+class _NoComponents extends ChangeNotifier implements ComponentsSource {
+  @override
+  String get deviceName => '';
+  @override
+  String? get deviceId => null;
+  @override
+  List<ComponentItem>? get items => null;
+  @override
+  bool get old => false;
+  @override
+  bool get offline => true;
+  @override
+  Future<void> refresh() async {}
+  @override
+  Future<ComponentSet> set(String component, {bool? on, Map<String, dynamic>? config, int? rev}) =>
+      Future.error(StateError('读不到这台设备的组件'));
+}
+
+// ---- pieces ----
+
+class _TopBar extends StatelessWidget {
+  const _TopBar({
+    required this.tabs,
+    required this.tab,
+    required this.onTab,
+    required this.changes,
+    required this.writing,
+    required this.onBack,
+    required this.onRevert,
+    required this.onWrite,
+  });
+  final List<String> tabs;
+  final String tab;
+  final ValueChanged<String> onTab;
+  final int changes;
+  final bool writing;
+  final VoidCallback onBack, onRevert, onWrite;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final base = _base(context);
+    final dirty = changes > 0 && !writing;
+    return SizedBox(
+      height: 64,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(children: [
+          IconButton(key: const Key('host-back'), tooltip: '返回', onPressed: onBack, icon: Icon(Icons.arrow_back, color: t.text)),
+          const SizedBox(width: 4),
+          Text('Host', style: base.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+          const SizedBox(width: 20),
+          if (tabs.isNotEmpty)
+            Container(
+              height: 44,
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: Border.all(color: t.line)),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                for (final x in tabs)
+                  Semantics(
+                    button: true,
+                    selected: x == tab,
+                    child: InkWell(
+                      key: Key('host-tab-$x'),
+                      borderRadius: BorderRadius.circular(t.r),
+                      onTap: () => onTab(x),
+                      child: Container(
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        decoration: x == tab ? t.raiseBox(border: t.text) : null,
+                        child: Text(x, style: base.copyWith(color: t.text, fontWeight: x == tab ? FontWeight.w600 : FontWeight.w400)),
+                      ),
+                    ),
+                  ),
+              ]),
+            ),
+          const Spacer(),
+          if (changes > 0) ...[
+            Text('改了 $changes 处', key: const Key('host-changes'), style: base.copyWith(color: t.warn)),
+            const SizedBox(width: 4),
+            TextButton(key: const Key('host-revert'), onPressed: writing ? null : onRevert, child: const Text('还原')),
+            const SizedBox(width: 8),
+          ],
+          FilledButton(
+            key: const Key('host-write'),
+            onPressed: dirty ? onWrite : null,
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(96, 46),
+              fixedSize: const Size(96, 46),
+              backgroundColor: t.accent,
+              foregroundColor: t.accentInk,
+              disabledBackgroundColor: t.line,
+              disabledForegroundColor: t.muted,
+            ),
+            child: Text(writing ? '写入中' : '写入'),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+class _NoHost extends StatelessWidget {
+  const _NoHost({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    return Center(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text(hostNoneText, style: _base(context).copyWith(color: t.text)),
+        const SizedBox(height: 16),
+        // 上岗 comes with the onboarding (plan Task 8).
+        const FilledButton(key: Key('host-onboard'), onPressed: null, child: Text('上岗')),
+      ]),
+    );
+  }
+}
+
+class _StatusBar extends StatelessWidget {
+  const _StatusBar();
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final style = _mono(context, _base(context).fontSize ?? 15, t.muted);
+    return SizedBox(
+      height: 36,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Row(children: [
+          // When the rounds ran is not asked of the device yet.
+          Expanded(child: Text('上一轮巡检 — · 下一轮 —', key: const Key('host-rounds'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
+          const SizedBox(width: 16),
+          Flexible(child: Text('Host 不能改这一页 · 写入后下一轮生效', maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
+        ]),
+      ),
+    );
+  }
+}
+
+/// A section's head: its name and its English tag, something at the right.
+class _Head extends StatelessWidget {
+  const _Head(this.name, this.en, {this.trailing});
+  final String name, en;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    return SizedBox(
+      height: 44,
+      child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+        Text(name, style: _base(context).copyWith(color: t.text, fontWeight: FontWeight.w600)),
+        const SizedBox(width: 10),
+        Text(en, style: _tag(context)),
+        const Spacer(),
+        ?trailing,
+      ]),
+    );
+  }
+}
+
+class _SwitchRow extends StatelessWidget {
+  const _SwitchRow(this.id, this.name, this.desc, this.value, this.onChanged);
+  final String id, name, desc;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final base = _base(context);
+    return SizedBox(
+      height: 52,
+      child: Row(children: [
+        Text(name, style: base.copyWith(color: onChanged == null ? t.muted : t.text)),
+        const SizedBox(width: 12),
+        Expanded(child: Text(desc, maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: t.muted))),
+        Semantics(label: name, child: Switch(key: Key('host-report-$id'), value: value, onChanged: onChanged)),
+      ]),
+    );
+  }
+}
+
+class _ListRow extends StatelessWidget {
+  const _ListRow({required this.id, required this.label, required this.value, this.onTap, this.leading, this.trailing});
+  final String id, label, value;
+  final VoidCallback? onTap;
+  final Widget? leading, trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final base = _base(context);
+    return InkWell(
+      key: Key('host-row-$id'),
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(t.r),
+      child: SizedBox(
+        height: 56,
+        child: Row(children: [
+          SizedBox(width: 120, child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: t.muted))),
+          if (leading != null) ...[leading!, const SizedBox(width: 10)],
+          Expanded(
+            child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: onTap == null && trailing == null ? t.muted : t.text)),
+          ),
+          ?trailing,
+          if (onTap != null) Icon(Icons.chevron_right, color: t.muted, size: 20),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Who the Host is and how it does: the ring and avatar, name, chips, four numbers, the last 14 days (spec §3.1).
+class _Band extends StatelessWidget {
+  const _Band({
+    required this.deviceId,
+    required this.wide,
+    required this.profile,
+    required this.avatar,
+    required this.name,
+    required this.call,
+    required this.onDuty,
+    required this.deviceName,
+  });
+  final String deviceId, name, call, deviceName;
+  final bool wide, onDuty;
+  final HostProfile? profile;
+  final Uint8List? avatar;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final base = _base(context);
+    final p = profile;
+    final shown = name.isNotEmpty ? name : (p?.name ?? 'Host');
+    final up = p?.today.upPct;
+    final ring = SizedBox.square(
+      dimension: 128,
+      child: CustomPaint(
+        key: const Key('host-ring'),
+        painter: _RingPainter(t, up == null ? 0 : (up / 100).clamp(0.0, 1.0).toDouble(), 'HOST ID $deviceId', _tag(context)),
+        child: Center(child: HostAvatar(name: shown, id: deviceId, bytes: avatar, size: 78)),
+      ),
+    );
+    final v = p?.version;
+    void openProfile() => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => HostProfilePage(deviceId)));
+    final nameText = Text(shown,
+        key: const Key('host-name'), maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(fontSize: 22, color: t.text, fontWeight: FontWeight.w600));
+    Widget chip(String s, {Color? color}) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: Border.all(color: t.line)),
+          child: Text(s, maxLines: 1, style: base.copyWith(color: color ?? t.text)),
+        );
+    final who = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+      wide ? MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(onTap: openProfile, child: nameText)) : nameText,
+      const SizedBox(height: 4),
+      Text(v == null ? deviceName : '第 ${v.n} 版 · $deviceName', maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: t.muted)),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 4, children: [
+        chip(onDuty ? '● 在岗' : '● 离岗', color: onDuty ? t.on : t.muted),
+        chip('叫你 ${call.isEmpty ? '东家' : call}'),
+      ]),
+    ]);
+    final fill = p?.today.fill;
+    final vitals = [
+      _Vital('入职', 'DAY', p?.day == null ? '—' : '${p!.day}', '天'),
+      _Vital('今天工时', 'WORK', p?.today.workMin == null ? '—' : (p!.today.workMin! / 60).toStringAsFixed(1), 'h'),
+      _Vital('用满率', 'LOAD', fill == null ? '—' : '${(fill * 100).round()}', '%'),
+      // How many wait for the owner is not in the profile yet.
+      const _Vital('待定', 'ASK', '—', '件'),
+    ];
+    final days = _Days(p?.recent ?? const []);
+    if (wide) {
+      return SizedBox(
+        height: 132,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 2),
+          child: Row(children: [
+            ring,
+            const SizedBox(width: 16),
+            Expanded(child: who),
+            for (final x in vitals) SizedBox(width: 112, child: x),
+            const SizedBox(width: 16),
+            SizedBox(width: 200, child: days),
+          ]),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
+      child: Column(children: [
+        SizedBox(
+          height: 128,
+          child: Row(children: [ring, const SizedBox(width: 16), Expanded(child: who), const SizedBox(width: 16), SizedBox(width: 200, child: days)]),
+        ),
+        const SizedBox(height: 8),
+        Row(children: [for (final x in vitals) Expanded(child: x)]),
+      ]),
+    );
+  }
+}
+
+class _Vital extends StatelessWidget {
+  const _Vital(this.name, this.en, this.number, this.unit);
+  final String name, en, number, unit;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final base = _base(context);
+    final n = int.tryParse(number);
+    final warn = en == 'ASK' && n != null && n > 0;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+        Text(name, maxLines: 1, style: base.copyWith(color: t.muted)),
+        const SizedBox(width: 6),
+        Flexible(child: Text(en, maxLines: 1, softWrap: false, overflow: TextOverflow.clip, style: _tag(context))),
+      ]),
+      // A long number shrinks rather than spill into its neighbour.
+      FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+          Text(number, style: _mono(context, 40, warn ? t.warn : (number == '—' ? t.muted : t.text))),
+          const SizedBox(width: 4),
+          Text(unit, style: base.copyWith(color: t.muted)),
+        ]),
+      ),
+    ]);
+  }
+}
+
+/// The last 14 days on duty: a bar each, oldest first, and the average.
+class _Days extends StatelessWidget {
+  const _Days(this.recent);
+  final List<HostDay> recent;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final days = recent.take(14).toList().reversed.toList();
+    final known = [for (final d in days) ?d.upPct];
+    final avg = known.isEmpty ? null : known.fold<num>(0, (a, b) => a + b) / known.length;
+    return Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SizedBox(
+        height: 48,
+        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          for (var i = 0; i < 14; i++)
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                child: switch (i - (14 - days.length)) {
+                  final k when k >= 0 && days[k].upPct != null => Container(
+                      height: math.max(2, 48 * (days[k].upPct! / 100).clamp(0, 1).toDouble()),
+                      color: t.on.withValues(alpha: .8),
+                    ),
+                  _ => Container(height: 2, color: t.line),
+                },
+              ),
+            ),
+        ]),
+      ),
+      const SizedBox(height: 6),
+      Text('14 天在岗 · 平均 ${avg == null ? '—' : '${avg.round()}%'}',
+          maxLines: 1, overflow: TextOverflow.ellipsis, style: _base(context).copyWith(color: t.muted)),
+    ]);
+  }
+}
+
+/// The on-duty ring around the avatar: ticks only, today's share of them lit, and `HOST ID` with the device id along the upper
+/// left (spec §3.1, §3.7: the maze's outer ring is its inner edge).
+class _RingPainter extends CustomPainter {
+  _RingPainter(this.t, this.lit, this.label, this.style);
+  final RappTokens t;
+  final double lit;
+  final String label;
+  final TextStyle style;
+
+  static const ticks = 60;
+
+  @override
+  void paint(Canvas c, Size s) {
+    final o = s.center(Offset.zero);
+    final r = s.width / 2;
+    final inner = r * .68, outer = r * .78;
+    final on = (lit * ticks).round();
+    for (var i = 0; i < ticks; i++) {
+      final a = -math.pi / 2 + 2 * math.pi * i / ticks;
+      final d = Offset(math.cos(a), math.sin(a));
+      c.drawLine(o + d * inner, o + d * outer, Paint()
+        ..color = i < on ? t.on : t.line
+        ..strokeWidth = 2
+        ..strokeCap = StrokeCap.round);
+    }
+    // The tag, letter by letter along an arc centred on the upper left.
+    final painters = [for (final ch in label.characters) TextPainter(text: TextSpan(text: ch, style: style), textDirection: TextDirection.ltr)..layout()];
+    final tr = r * .9;
+    final total = painters.fold<double>(0, (a, p) => a + p.width + (style.letterSpacing ?? 0));
+    var at = -3 * math.pi / 4 - total / tr / 2;
+    for (final p in painters) {
+      final w = p.width + (style.letterSpacing ?? 0);
+      final mid = at + w / tr / 2;
+      c.save();
+      c.translate(o.dx + tr * math.cos(mid), o.dy + tr * math.sin(mid));
+      c.rotate(mid + math.pi / 2);
+      p.paint(c, Offset(-p.width / 2, -p.height / 2));
+      c.restore();
+      at += w / tr;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RingPainter o) => o.t != t || o.lit != lit || o.label != label || o.style != style;
+}
