@@ -116,6 +116,21 @@ iPhone、iPad、安卓手机、安卓平板各过一遍：
 - [ ] **验收后修了（fix/session-park-accept，规格 D54–D58），发版后重测**：第 3 条 codex 手敲、park、`resume --run` 是 `convo=tag` 并答得出暗号（屏上出现名字以后才收；3 秒内没出现就是 `convo=latest`）；opencode 用 `rapp term open -- env XDG_…=… opencode …` 开：进程带 `--session ses_rapp…`，接回预填的命令带着 `env XDG_…`，`convo=id`；park 回来立刻 `resume` 不再报「还开着」；`rapp term show` 的 resume 行有 `convo=…` 和预填的命令
 - [ ] **不修（记下）** 没有调用方（`env -u RAPP_TERM`）时，对还开着的终端 `resume` 先回「这个终端还开着，不用接回」（退出码 3），没先回 `no caller`：`resume_cmd` 先查编号活没活，再查调用方（验收第 7 条小问题）
 
+### 会话历史第 3 段：盘点清单（feat/session-inventory）
+
+规格 `docs/superpowers/specs/2026-12-08-rapp-session-history-design.md` §9，计划 `docs/superpowers/plans/2026-12-11-rapp-session-history-p3.md`。
+
+- [ ] 1. Mac：侧面板「会话」点「盘点」，开着 3 个 claude（一个停在问题上、一个做完、一个在干活）：顺序是等你、做完、在干活，第一行是各自的第一句话，第二行末尾「开了 …」
+- [ ] 2. 切到一个项目：只剩这个项目里的；切回全部又都在
+- [ ] 3. 在盘点里点一个空闲终端的「收起」：它从上面消失，「已收起」的数加 1；展开、点「接回」：同一个编号回来，目录对；claude 接的是原对话，接不准的提示行有那句提醒
+- [ ] 4. 收起一个正在干活的：先问；取消什么都不发生；确认后收掉
+- [ ] 5. 「看记录」：开着的、收起的、结束了的各看一次；一份很长的能「接着看」
+- [ ] 6. iPad 上的侧面板同 1–5
+- [ ] 7. 另一台设备（Linux 或另一台 Mac，经 relay）的终端：收起、接回、看记录都行；旧版本的设备：没有折叠、没有按钮，行照样按档位列
+- [ ] 8. Windows 设备：没有收起、接回按钮，没有折叠
+- [ ] 9. 发一句带 `API_KEY=abc123` 的话当第一句：盘点里是 `API_KEY=‹密钥›`；本机 `rapp term show` 的起因照旧
+- [ ] 10. 新装、没项目、没历史：「会话」里只多一个「盘点」芯片，点进去和「会话」一样空
+
 ### Host 能力分层第 1 段：`rapp host`、组件巡检、跨 harness 技能（feat/host-cli-p1，2026-12-10）
 
 规格 `docs/superpowers/specs/2026-12-10-rapp-host-cli-design.md`，计划 `docs/superpowers/plans/2026-12-10-rapp-host-cli-p1.md`。库、CLI、组件都有单测；组件在 testkit 里用真 rapp-term 和脚本 Host 跑过“等你定答复 → 送‘巡检：…’、手机收到 clear”。Windows、Linux 只做了 `cargo check` 交叉编译，没跑测试。迁移步骤在规格 §11。
