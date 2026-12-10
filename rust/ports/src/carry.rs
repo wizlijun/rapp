@@ -1,6 +1,7 @@
 //! Carrying a connection to a local port on to the device's port, and the placement of a
 //! device's shares (`ensure_all`): the same on every device that has local ports.
 
+use crate::ask::Leased;
 use crate::maps::Maps;
 use rapp_conn::Pipe;
 use rapp_net::log::{Log, Lvl};
@@ -37,6 +38,17 @@ where
         got = wants.iter().map(ensure).collect();
     }
     got
+}
+
+/// Places the map for a port `ask::lease` got: marked as one for a lease when it is a lease,
+/// so that it takes the sharer's own port number when it can; a share that was there already
+/// is placed as any other.
+pub async fn place_lease<F>(maps: &Maps, id: &str, leased: &Leased, avoid: &[u16], mine: &[u16], serve: &F) -> Option<u16>
+where
+    F: Fn(TcpListener, u16) -> JoinHandle<()> + Sync,
+{
+    maps.set_lease(id, leased.port, leased.temp);
+    ensure_all(maps, id, &[(leased.port, leased.number)], avoid, mine, serve).await.pop().flatten()
 }
 
 /// How many accept errors in a row end a listener that has an `OnDead`.
@@ -123,6 +135,11 @@ pub fn numbers(items: &[Value]) -> Vec<u16> {
 /// The shares of another device's table as `(port, number)`: the ones with a port.
 pub fn wants(items: &[Value]) -> Vec<(u16, Option<u16>)> {
     items.iter().filter_map(|s| Some((port_of(&s["port"])?, number(s)))).collect()
+}
+
+/// The ports of another device's table that are leases, for `Maps::refresh`.
+pub fn leased(items: &[Value]) -> Vec<u16> {
+    items.iter().filter(|s| s["lease"] == true).filter_map(|s| port_of(&s["port"])).collect()
 }
 
 fn port_of(v: &Value) -> Option<u16> {
@@ -236,6 +253,27 @@ mod tests {
         let ended = tokio::time::timeout(Duration::from_secs(60), accept_loop(failing(&calls), 29531, None, |_| {}));
         assert!(ended.await.is_err(), "the loop keeps going");
         assert!(*calls.lock().unwrap() > RELISTEN_AFTER * 10);
+    }
+
+    #[test]
+    fn leased_ports() {
+        assert_eq!(leased(&[json!({"port": 1, "lease": true}), json!({"port": 2})]), vec![1]);
+    }
+
+    /// A lease is marked and placed on the sharer's port number; a share that was there already
+    /// is placed as any other, on its share number.
+    #[tokio::test]
+    async fn place_lease_marks_a_lease_only() {
+        let home = tempfile::tempdir().unwrap();
+        let (maps, _) = Maps::load(home.path(), 29772, 2);
+        let serve = |l: TcpListener, _| tokio::spawn(async move { while l.accept().await.is_ok() {} });
+        let temp = Leased { port: 29786, number: Some(29772), temp: true };
+        assert_eq!(place_lease(&maps, "123456789", &temp, &[], &[], &serve).await, Some(29786));
+        assert!(maps.is_lease("123456789", 29786));
+        let there = Leased { port: 8000, number: Some(29773), temp: false };
+        assert_eq!(place_lease(&maps, "123456789", &there, &[], &[], &serve).await, Some(29773));
+        assert!(!maps.is_lease("123456789", 8000));
+        maps.stop();
     }
 
     #[test]

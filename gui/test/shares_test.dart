@@ -5,6 +5,12 @@ import 'package:rapp/service_client.dart';
 import 'package:rapp/shares.dart';
 
 void main() {
+  test('lease makes a row temporary', () {
+    Map<String, dynamic> m(Map<String, dynamic> x) => {'port': 1, ...x};
+    expect(ShareRow.fromJson(m({'lease': true})).temp, isTrue);
+    expect(ShareRow.fromJson(m({})).temp, isFalse);
+  });
+
   test('the share numbers are the service\'s', () {
     final maps = File('../rust/ports/src/maps.rs').readAsStringSync();
     expect(maps, contains('pub const FIRST: u16 = $shareFirst;'));

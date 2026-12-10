@@ -329,6 +329,11 @@ class _ShareRowView extends StatelessWidget {
               StatusLamp(row.listening ? Lamp.active : Lamp.idle),
               const SizedBox(width: 10),
               SizedBox(width: 56, child: Text('${row.port}', style: _mono.copyWith(color: t.text))),
+              if (row.temp)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Text('临时', key: Key('share-temp-${row.port}'), style: TextStyle(color: t.muted)),
+                ),
               Expanded(
                 child: InlineEdit(
                   key: Key('share-note-${row.port}'),

@@ -107,6 +107,25 @@ pub async fn forward(a: &TestService, key: &rapp_wire::Key, b: &Visitor, port: u
     ask(a, key, b, json!({"op":"forward","port":port})).await
 }
 
+/// Services A and B that trust each other (the same key); B's `hosts.json` has A's LAN address,
+/// and B's local ports for A's shares are 29400-29409. Also B's fingerprint, and the key.
+pub async fn a_and_b_key() -> (TestService, TestService, String, rapp_wire::Key) {
+    let (a, key) = start_sharing(|_| {}).await;
+    let (b, _) = start_sharing_ports(|_| {}, (29400, 10)).await;
+    let r = b_ipc(&b, json!({"cmd":"set_relay","relay":"","key":key.to_string()})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let hosts = json!([{"id": a.id, "name": "a", "lan": [a_addr(&a.svc).to_string()]}]);
+    std::fs::write(b.home.path().join("hosts.json"), hosts.to_string()).unwrap();
+    login(&a, b.home.path()).await;
+    let me = b_ipc(&b, json!({"cmd":"status"})).await["fp"].as_str().unwrap().to_string();
+    (a, b, me, key)
+}
+
+/// One command on B's own IPC.
+pub async fn b_ipc(b: &TestService, cmd: Value) -> Value {
+    ipc_once(&b.svc, b.home.path(), cmd).await
+}
+
 /// A `hosts` reply without each share's `local`, `addr` and `wanted`, after checking them: a
 /// local port from the test services' range (`TEST_PORTS`), and an address that names it.
 /// `wanted` is there when the sharer runs on the same machine and listens on its share number

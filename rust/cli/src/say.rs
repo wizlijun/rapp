@@ -208,7 +208,7 @@ pub fn table(reply: &Value) -> String {
     let mut notes: Vec<Option<String>> = vec![None];
     for s in shares {
         rows.push(vec![
-            s["port"].to_string(),
+            if s["lease"] == true { format!("{} 临时", s["port"]) } else { s["port"].to_string() },
             address(s).unwrap_or_else(|| "没有空的号".into()),
             if s["listening"] == true { "有服务在听" } else { "没有服务在听" }.into(),
             names(&s["allow"]).join(","),
@@ -531,6 +531,16 @@ mod tests {
              8000  http://localhost:28000  没有服务在听\n\
              9000  没有空的号              没有服务在听\n"
         );
+    }
+
+    #[test]
+    fn table_marks_temporary_shares() {
+        let r = json!({"ok":true,"id":"123456789","relay":"connected","shares":[
+            {"port":53428,"addr":"http://localhost:28005","listening":true,"lease":true},
+            {"port":8000,"addr":"http://localhost:28000","listening":true}]});
+        let t = table(&r);
+        assert!(t.lines().any(|l| l.starts_with("53428 临时")), "{t}");
+        assert!(t.lines().any(|l| l.starts_with("8000 ") && !l.contains("临时")), "{t}");
     }
 
     #[test]

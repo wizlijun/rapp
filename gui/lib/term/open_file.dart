@@ -75,6 +75,7 @@ class FileOpener {
     required this.openApp,
     required this.tell,
     this.deviceName = '',
+    this.term,
     this.ended,
     this.beside,
     this.os,
@@ -91,6 +92,9 @@ class FileOpener {
 
   /// What [device] is called, for the page of a folder of it; empty: nothing to show.
   final String deviceName;
+
+  /// The session's terminal id on [device], as it lists it (`term:pty:<key, else name>`); null: not known.
+  final String? term;
 
   /// The file a writing on the terminal means now; null: nothing newer is known.
   final Future<TermFile?> Function(String written) meant;
@@ -508,7 +512,7 @@ void openTarget(BuildContext context, TermTarget target, FileOpener? opener,
   switch (target) {
     case UrlTarget(:final url):
       // On a phone or tablet every session is another device's.
-      unawaited(openLink(context, url, device: opener?.deviceName ?? '', deviceId: opener?.device));
+      unawaited(openLink(context, url, device: opener?.deviceName ?? '', deviceId: opener?.device, term: opener?.term));
     case FileTarget(:final file) when file.dir:
       if (opener != null) unawaited(openFolder(context, opener, file, phoneEnter: phoneEnter));
     case FileTarget():

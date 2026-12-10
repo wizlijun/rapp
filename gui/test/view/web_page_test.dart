@@ -5,10 +5,29 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/mobile_channel.dart';
+import 'package:rapp/service_client.dart' show ServiceException;
+import 'package:rapp/term/lease.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/view/browser.dart';
 import 'package:rapp/view/doc_actions.dart';
 import 'package:rapp/view/web_page.dart';
+
+/// Records what it is asked and answers [local] (once [gate] is done, when there is one), or throws [error].
+class _Leases implements LeaseApi {
+  _Leases({this.local = 28005, this.error, this.gate});
+  final int local;
+  final Object? error;
+  final Completer<void>? gate;
+  final calls = <List<Object?>>[];
+
+  @override
+  Future<({int local, bool temp})> lease(String device, int port, String proto, {String? term}) async {
+    calls.add([device, port, proto, term]);
+    if (gate case final g?) await g.future;
+    if (error case final e?) throw e;
+    return (local: local, temp: true);
+  }
+}
 
 class _Channel extends Fake implements MobileChannel {
   final backs = <String>[], forwards = <String>[], shared = <String>[];
@@ -47,6 +66,12 @@ void main() {
     };
     systemBrowser = (url) async => system.add(url);
     browserClock = DateTime.now;
+    linkLeases = null;
+    thisDeviceId = () => 'me';
+  });
+  tearDown(() {
+    linkLeases = null;
+    thisDeviceId = () => null;
   });
 
   /// A page with 'home' on it; its context.
@@ -63,8 +88,8 @@ void main() {
     return context;
   }
 
-  Future<void> link(WidgetTester t, BuildContext c, String url, {String? device}) async {
-    unawaited(openLink(c, url, device: device, channel: ch));
+  Future<void> link(WidgetTester t, BuildContext c, String url, {String? device, String? deviceId, String? term}) async {
+    unawaited(openLink(c, url, device: device, deviceId: deviceId, term: term, channel: ch));
     await t.pumpAndSettle();
   }
 
@@ -83,7 +108,7 @@ void main() {
     expect(loopbackWords(''), '这个地址在那台设备上，这里打不开');
   });
 
-  testWidgets('a loopback address of another device is not opened', (t) async {
+  testWidgets('a loopback address of another device that cannot be leased is not opened', (t) async {
     var c = await home(t);
     await link(t, c, 'http://127.0.0.1:3000/', device: 'mac-mini');
     expect(find.text('这个地址在 mac-mini 上，这里打不开'), findsOneWidget);
@@ -120,12 +145,113 @@ void main() {
     expect(made, hasLength(2));
   });
 
-  testWidgets('on a computer every address goes to the system browser, a device\'s own one too', (t) async {
+  testWidgets('on a computer every address goes to the system browser, a device\'s own one too when it cannot be leased', (t) async {
     browserHere = false;
     final c = await home(t);
     await link(t, c, 'http://localhost:5173/', device: 'mac-mini');
     expect(system, ['http://localhost:5173/']);
     expect(find.text('这个地址在 mac-mini 上，这里打不开'), findsNothing);
+  });
+
+  group('a localhost link from another device', () {
+    const url = 'http://localhost:53428/?key=abc';
+
+    testWidgets('a localhost link from another device is leased and opened', (t) async {
+      final leases = linkLeases = _Leases(local: 53428);
+      final c = await home(t);
+      await link(t, c, url, device: 'mac-mini', deviceId: '111', term: 'term:pty:k1');
+      expect(leases.calls, [
+        ['111', 53428, 'http', 'term:pty:k1'],
+      ]);
+      expect(made.single['url'], url);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.textContaining('这里打不开'), findsNothing, reason: 'the transitional notice is gone');
+      expect(system, isEmpty);
+    });
+
+    testWidgets('a rewritten link says so', (t) async {
+      linkLeases = _Leases(local: 28005);
+      final c = await home(t);
+      await link(t, c, url, device: 'mac-mini', deviceId: '111');
+      expect(made.single['url'], 'http://localhost:28005/?key=abc');
+      expect(find.text('已临时分享 53428 → 28005'), findsOneWidget);
+    });
+
+    testWidgets('a refused lease opens nothing and says why', (t) async {
+      linkLeases = _Leases(error: ServiceException('old version'));
+      final c = await home(t);
+      await link(t, c, url, device: 'mac-mini', deviceId: '111');
+      expect(find.text('对方版本太旧'), findsOneWidget);
+      expect(find.byType(WebPage), findsNothing);
+      expect(made, isEmpty);
+      expect(system, isEmpty);
+      expect(find.textContaining('这里打不开'), findsNothing);
+    });
+
+    testWidgets('while it is leased the person is told, and a second tap does nothing', (t) async {
+      final gate = Completer<void>();
+      final leases = linkLeases = _Leases(local: 53428, gate: gate);
+      final c = await home(t);
+      await link(t, c, url, device: 'mac-mini', deviceId: '111');
+      expect(find.text('正在借 53428…'), findsOneWidget, reason: 'at once, before the answer');
+      await link(t, c, url, device: 'mac-mini', deviceId: '111');
+      expect(leases.calls, hasLength(1));
+      expect(made, isEmpty);
+      gate.complete();
+      await t.pumpAndSettle();
+      expect(made, hasLength(1), reason: 'one page');
+      expect(find.text('正在借 53428…'), findsNothing, reason: 'taken away with the answer');
+      // Once it is answered, a tap leases again.
+      await link(t, t.element(find.byType(WebPage)), url, device: 'mac-mini', deviceId: '111');
+      expect(leases.calls, hasLength(2));
+      expect(made, hasLength(2));
+    });
+
+    testWidgets('a share number from another device is neither leased nor refused: it opens as it is', (t) async {
+      final leases = linkLeases = _Leases();
+      final c = await home(t);
+      await link(t, c, 'http://localhost:28001/x', device: 'mac-mini', deviceId: '111');
+      expect(leases.calls, isEmpty);
+      expect(made.single['url'], 'http://localhost:28001/x');
+      expect(find.text('这个地址在 mac-mini 上，这里打不开'), findsNothing);
+      expect(system, isEmpty);
+    });
+
+    testWidgets('a link in a session on this device opens as is', (t) async {
+      final leases = linkLeases = _Leases();
+      final c = await home(t);
+      await link(t, c, url, device: 'mac-mini', deviceId: 'me');
+      expect(leases.calls, isEmpty);
+      expect(made.single['url'], url);
+    });
+
+    testWidgets('on a computer the leased link goes to the system browser', (t) async {
+      browserHere = false;
+      final leases = linkLeases = _Leases(local: 28005);
+      final c = await home(t);
+      await link(t, c, url, device: 'mac-mini', deviceId: '111');
+      expect(leases.calls, hasLength(1));
+      expect(system, ['http://localhost:28005/?key=abc']);
+      expect(find.text('已临时分享 53428 → 28005'), findsOneWidget);
+      expect(made, isEmpty);
+    });
+
+    testWidgets('a link that is not its device\'s own is not leased', (t) async {
+      final leases = linkLeases = _Leases();
+      final c = await home(t);
+      await link(t, c, 'http://192.168.1.2:3000/', device: 'mac-mini', deviceId: '111');
+      expect(leases.calls, isEmpty);
+      expect(made.single['url'], 'http://192.168.1.2:3000/');
+    });
+
+    testWidgets('without the device\'s id the hint is shown', (t) async {
+      final leases = linkLeases = _Leases();
+      final c = await home(t);
+      await link(t, c, url, device: 'mac-mini');
+      expect(leases.calls, isEmpty);
+      expect(find.text('这个地址在 mac-mini 上，这里打不开'), findsOneWidget);
+      expect(made, isEmpty);
+    });
   });
 
   testWidgets('another device\'s address that is not its own opens here', (t) async {

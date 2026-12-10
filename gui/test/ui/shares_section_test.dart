@@ -14,7 +14,7 @@ const _mini = Device(fp: 'b', name: 'mini');
 
 ShareRow row(int port,
         {String note = '', List<Device> allow = const [], bool web = true, bool listening = true, bool mine = true, String? addr,
-        String proto = 'http', bool protoAuto = false, int? local, int? wanted, bool taken = false, Renumbered? renumbered}) =>
+        String proto = 'http', bool protoAuto = false, int? local, int? wanted, bool taken = false, Renumbered? renumbered, bool temp = false}) =>
     ShareRow(
       port: port,
       note: note,
@@ -30,6 +30,7 @@ ShareRow row(int port,
       wanted: wanted,
       taken: taken,
       renumbered: renumbered,
+      temp: temp,
     );
 
 ShareTable table(List<ShareRow> rows, {bool old = false}) =>
@@ -78,6 +79,12 @@ Future<FakeApi> showErr(WidgetTester t, Object e) async {
 }
 
 void main() {
+  testWidgets('a temporary share says 临时', (t) async {
+    await show(t, table([row(53428, temp: true), row(8000)]));
+    expect(t.widget<Text>(find.byKey(const Key('share-temp-53428'))).data, '临时');
+    expect(find.byKey(const Key('share-temp-8000')), findsNothing);
+  });
+
   testWidgets('rows', (t) async {
     await show(t, table([row(8000, note: 'jupyter'), row(22, web: false, listening: false, allow: const [_me, _mini])]));
     expect(find.text('端口'), findsWidgets);

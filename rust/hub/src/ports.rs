@@ -5,15 +5,17 @@
 //! The maps of the last run listen at start, from `maps.json`, before anyone is asked. Then every
 //! known device is asked for its shares every `ASK_EVERY`, when the host list changes (`poke`)
 //! and when the network changes (`net.wake`; the listeners are opened again first). A device
-//! that does not answer keeps its maps. A listener whose accept keeps failing ends, and all are
-//! opened again (`dead`); a port that could not be listened on is tried again on every ask. Each change of the table is the `ports` event and a
-//! `ports` line in hub.log.
+//! that does not answer keeps its maps. A lease (`lease`, for a link tapped on another device) is
+//! mapped at once, on the sharer's own port number when it can, and is not saved. A listener whose
+//! accept keeps failing ends, and all are opened again (`dead`); a port that could not be listened
+//! on is tried again on every ask. Each change of the table is the `ports` event and a `ports`
+//! line in hub.log.
 
 use crate::Hub;
 use rapp_conn::dial::Outbound;
 use rapp_conn::Pipe;
 use rapp_net::log::{Log, Lvl};
-use rapp_ports::{Carrier, Map, Maps, Way};
+use rapp_ports::{Carrier, Map, Maps, PipeErr, Way};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -82,7 +84,7 @@ impl Carrier for HubPorts {
     }
 
     async fn open(&self, id: &str, port: u16) -> Result<Pipe, String> {
-        if self.quiet.as_ref().is_some_and(|q| *q.borrow()) {
+        if self.paused() {
             return Err("in the background".into());
         }
         let s = rapp_conn::settings::load(&self.home);
@@ -95,6 +97,51 @@ impl HubPorts {
     /// The name the next hellos of the share connections carry.
     pub(crate) fn set_name(&self, name: &str) {
         self.out.set_name(name);
+    }
+
+    /// The app is in the background (a hub that pauses then): nothing is dialed.
+    fn paused(&self) -> bool {
+        self.quiet.as_ref().is_some_and(|q| *q.borrow())
+    }
+
+    /// Leases `port` (speaking `proto`) of the device `id` for a link tapped on it, from the
+    /// terminal `term` when there is one, and maps it here: the local port (the sharer's own port
+    /// number when it can) and whether it is a lease (false: a share that was there already). A
+    /// lease with no local port to be had is given back. Bounded by `LEASE_WAIT` (`offline`).
+    pub(crate) async fn lease(self: &Arc<Self>, id: &str, port: u16, proto: &str, term: Option<&str>) -> Result<(u16, bool), PipeErr> {
+        if self.paused() {
+            return Err(PipeErr::Other("in the background".into()));
+        }
+        let s = rapp_conn::settings::load(&self.home);
+        let way = Way { out: &self.out, home: &self.home, relay: s.relay.as_deref(), key: s.key.as_ref() };
+        let leased = tokio::time::timeout(rapp_ports::LEASE_WAIT, rapp_ports::lease(&way, id, port, proto, term)).await.map_err(|_| PipeErr::Offline)??;
+        let avoid: Vec<u16> = self.seen.lock().unwrap().values().flatten().copied().collect();
+        if let Some(local) = rapp_ports::place_lease(&self.maps, id, &leased, &avoid, &[], &self.serve()).await {
+            return Ok((local, leased.temp));
+        }
+        self.maps.forget(id, port);
+        if leased.temp {
+            let _ = rapp_ports::unlease(&way, id, port).await;
+        }
+        Err(PipeErr::Other("no local port".into()))
+    }
+
+    /// Takes this device off the lease of `port` of the device `id` (whether it was on it), and
+    /// closes the lease map here, whatever the sharer answered. A map of an ordinary share stays.
+    /// Without a lease map here nothing is sent (`false`): the mark says the sharer took a lease,
+    /// so it is new enough; an older one would take the request for a plain `unshare`.
+    pub(crate) async fn unlease(&self, id: &str, port: u16) -> Result<bool, PipeErr> {
+        if !self.maps.is_lease(id, port) {
+            return Ok(false);
+        }
+        if self.paused() {
+            return Err(PipeErr::Other("in the background".into()));
+        }
+        let s = rapp_conn::settings::load(&self.home);
+        let way = Way { out: &self.out, home: &self.home, relay: s.relay.as_deref(), key: s.key.as_ref() };
+        let got = rapp_ports::unlease(&way, id, port).await;
+        self.maps.forget(id, port);
+        got
     }
 }
 
@@ -205,23 +252,25 @@ impl HubPorts {
             asks.spawn(async move {
                 let s = rapp_conn::settings::load(&me.home);
                 let way = Way { out: &me.out, home: &me.home, relay: s.relay.as_deref(), key: s.key.as_ref() };
+                // Before the list is fetched: a lease made while it is on its way keeps its map.
+                let listed = me.maps.listed();
                 let ask = tokio::time::timeout(ASK_WAIT, rapp_ports::shares_of(&way, &id));
                 let mut pause = me.quiet.clone();
                 let got = match pause.as_mut() {
                     // The app went to the background: given up, as if unanswered (the device keeps its maps).
                     Some(p) => tokio::select! {
                         biased;
-                        _ = p.wait_for(|on| *on) => return (id, None),
+                        _ = p.wait_for(|on| *on) => return (id, listed, None),
                         r = ask => r,
                     },
                     None => ask.await,
                 };
-                (id, got.ok().and_then(Result::ok))
+                (id, listed, got.ok().and_then(Result::ok))
             });
         }
         let mut answered = 0;
         let serve = self.serve();
-        while let Some(Ok((id, got))) = asks.join_next().await {
+        while let Some(Ok((id, listed, got))) = asks.join_next().await {
             let Some(shares) = got else { continue };
             answered += 1;
             let items = shares.as_array().cloned().unwrap_or_default();
@@ -240,10 +289,10 @@ impl HubPorts {
                 }
             }
             let wants = rapp_ports::wants(&items);
-            self.maps.keep(&id, &wants.iter().map(|(port, _)| *port).collect::<Vec<u16>>());
+            self.maps.refresh(&id, &wants.iter().map(|(port, _)| *port).collect::<Vec<u16>>(), &rapp_ports::leased(&items), listed);
             rapp_ports::ensure_all(&self.maps, &id, &wants, &avoid, &[], &serve).await;
         }
-        if self.quiet.as_ref().is_some_and(|q| *q.borrow()) {
+        if self.paused() {
             return; // cut short by the pause: not a round to tell of
         }
         let avoid: Vec<u16> = self.seen.lock().unwrap().values().flatten().copied().collect();
@@ -255,7 +304,7 @@ impl HubPorts {
     }
 
     /// The `ports` event and log line, when the table is not what was told last.
-    async fn tell(&self, hub: &Hub) {
+    pub(crate) async fn tell(&self, hub: &Hub) {
         let maps = told(&self.maps.list(), &self.kinds.lock().unwrap());
         {
             let mut told = self.told.lock().unwrap();

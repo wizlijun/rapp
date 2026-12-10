@@ -41,6 +41,8 @@ import 'phone/phone_nav.dart';
 import 'ui/prefs.dart';
 import 'ui/system_font.dart' show fallbackTextSize;
 import 'ui/tokens.dart';
+import 'term/lease.dart' show leaseApiFor;
+import 'view/web_page.dart' show linkLeases, thisDeviceId;
 
 Future<void> mainMobile({
   required MobileChannel channel,
@@ -159,6 +161,9 @@ Future<void> mainMobile({
       voice: voice == null ? null : await voice,
       log: log);
   state.overview = true;
+  // A tapped link to another device's own address leases its port through the hub (localhost-lease spec).
+  linkLeases = leaseApiFor(hub: hubClient);
+  thisDeviceId = () => state.data.deviceId();
   // Android brings its own VoiceInput, so MainState does not ask native which engine it is: ask here. The wx
   // build answers with its wait and wording (offline ASR design §5.3) and loads a downloaded model; the system
   // build answers notImplemented and the defaults stay.

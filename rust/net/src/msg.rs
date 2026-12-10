@@ -191,10 +191,17 @@ pub enum Op {
         /// Left out of the wire when None, so an older device sees the request it knows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         proto: Option<String>,
+        /// A temporary share for a link tapped on another device; raw JSON (`{"term":..}`), a bad one is
+        /// answered "bad lease" by sharing.rs. Left out of the wire when None.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lease: Option<Value>,
     },
     Unshare {
         #[serde(default)]
         port: Value,
+        /// Take back a lease only; left out of the wire when false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        lease: bool,
     },
     /// "Device `id` has a state service on its port `port`" (`on: false`: no longer). A device that
     /// learns of one tells the devices it knows; an older device answers "unknown op".
@@ -365,13 +372,13 @@ mod tests {
         assert_eq!(serde_json::to_value(Op::Shares).unwrap(), json!({"op":"shares"}));
         assert_eq!(
             serde_json::from_value::<Op>(json!({"op":"share","ports":[8000],"note":"jupyter"})).unwrap(),
-            Op::Share { ports: json!([8000]), note: Some("jupyter".into()), allow: Value::Null, proto: None }
+            Op::Share { ports: json!([8000]), note: Some("jupyter".into()), allow: Value::Null, proto: None, lease: None }
         );
         // A bad port still parses: sharing.rs answers "bad port", not peer.rs "unknown op".
         assert!(serde_json::from_value::<Op>(json!({"op":"share","ports":[70000]})).is_ok());
         assert!(serde_json::from_value::<Op>(json!({"op":"unshare","port":"x"})).is_ok());
         assert_eq!(
-            serde_json::to_value(Op::Share { ports: json!([22]), note: None, allow: Value::Null, proto: None }).unwrap(),
+            serde_json::to_value(Op::Share { ports: json!([22]), note: None, allow: Value::Null, proto: None, lease: None }).unwrap(),
             json!({"op":"share","ports":[22]})
         );
     }
@@ -379,11 +386,36 @@ mod tests {
     /// A share request without a protocol is the one an older device knows: `proto` is not written.
     #[test]
     fn share_proto_is_written_only_when_given() {
-        let none = Op::Share { ports: json!([22]), note: None, allow: json!([]), proto: None };
+        let none = Op::Share { ports: json!([22]), note: None, allow: json!([]), proto: None, lease: None };
         assert_eq!(serde_json::to_value(none).unwrap(), json!({"op":"share","ports":[22],"allow":[]}));
-        let some = Op::Share { ports: json!([22]), note: None, allow: Value::Null, proto: Some("tcp".into()) };
+        let some = Op::Share { ports: json!([22]), note: None, allow: Value::Null, proto: Some("tcp".into()), lease: None };
         assert_eq!(serde_json::to_value(&some).unwrap(), json!({"op":"share","ports":[22],"proto":"tcp"}));
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"share","ports":[22],"proto":"tcp"})).unwrap(), some);
+    }
+
+    #[test]
+    fn share_lease_is_written_only_when_given() {
+        let op = Op::Share {
+            ports: json!([53428]),
+            note: None,
+            allow: Value::Null,
+            proto: Some("http".into()),
+            lease: Some(json!({"term":"term:pty:a"})),
+        };
+        let v = json!({"op":"share","ports":[53428],"proto":"http","lease":{"term":"term:pty:a"}});
+        assert_eq!(serde_json::to_value(&op).unwrap(), v);
+        assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+        let none = Op::Share { ports: json!([1]), note: None, allow: Value::Null, proto: None, lease: None };
+        assert_eq!(serde_json::to_value(none).unwrap(), json!({"op":"share","ports":[1]}));
+        assert!(serde_json::from_value::<Op>(json!({"op":"share","ports":[1],"lease":5})).is_ok());
+        assert_eq!(
+            serde_json::to_value(Op::Unshare { port: json!(8000), lease: false }).unwrap(),
+            json!({"op":"unshare","port":8000})
+        );
+        assert_eq!(
+            serde_json::to_value(Op::Unshare { port: json!(8000), lease: true }).unwrap(),
+            json!({"op":"unshare","port":8000,"lease":true})
+        );
     }
 
     #[test]

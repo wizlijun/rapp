@@ -175,6 +175,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                     "shares" => crate::share_cmds::shares(state, &cmd).await,
                     "share" => crate::share_cmds::share(state, &cmd).await,
                     "unshare" => crate::share_cmds::unshare(state, &cmd).await,
+                    "lease" => crate::share_cmds::lease(state, &cmd).await,
+                    "unlease" => crate::share_cmds::unlease(state, &cmd).await,
                     "hosts" => hosts(state).await,
                     "state" => crate::companion::ipc(state, &cmd).await,
                     "emit" => emit_reply(&state.outbox, &cmd),
@@ -498,10 +500,11 @@ async fn hosts(state: &Arc<State>) -> Value {
         .map(|h| {
             let state = state.clone();
             tokio::spawn(async move {
+                let listed = state.maps.listed();
                 let got = tokio::time::timeout(HOSTS_WAIT, crate::pipe::shares_of(&state, &h.id)).await;
                 let mut v = json!({"id": h.id, "name": h.name});
                 match got {
-                    Ok(Ok(shares)) => v["shares"] = reached(&state, &h.id, &h.name, shares).await,
+                    Ok(Ok(shares)) => v["shares"] = reached(&state, &h.id, &h.name, shares, listed).await,
                     Ok(Err(e)) => v["error"] = json!(e.as_str()),
                     Err(_) => v["error"] = json!(crate::pipe::PipeErr::Offline.as_str()),
                 }
@@ -800,14 +803,16 @@ async fn load_all(state: &Arc<State>, cmd: &Value) -> Value {
 /// The shares the device `id` (known here as `name`) offers this one, each with the local port
 /// it is reached on here (`local`, on its share number when it can), what to type or open
 /// (`addr`), and what it speaks; neither `local` nor `addr` when no local port could be had.
-/// The local ports of shares it no longer offers are given back.
-async fn reached(state: &Arc<State>, id: &str, name: &str, mut shares: Value) -> Value {
-    use crate::share_cmds::{addr, number, numbers, protocol, told};
+/// The local ports of shares it no longer offers are given back, but not a lease map placed after
+/// `listed` (`Maps::listed`, noted before the list was fetched). A lease takes the sharer's own
+/// port number when it can, and says no `wanted`.
+async fn reached(state: &Arc<State>, id: &str, name: &str, mut shares: Value, listed: u64) -> Value {
+    use crate::share_cmds::{addr, numbers, protocol, told, wanted};
     let list = shares.as_array_mut().map(std::mem::take).unwrap_or_default();
     crate::sink::saw(state, id, &list);
     crate::numbers::saw(state, id, name, &numbers(&list));
     let wants = rapp_ports::wants(&list);
-    state.maps.keep(id, &wants.iter().map(|(port, _)| *port).collect::<Vec<u16>>());
+    state.maps.refresh(id, &wants.iter().map(|(port, _)| *port).collect::<Vec<u16>>(), &rapp_ports::leased(&list), listed);
     let locals = crate::maps::ensure_all(state, id, &wants).await;
     let list = list
         .into_iter()
@@ -816,7 +821,7 @@ async fn reached(state: &Arc<State>, id: &str, name: &str, mut shares: Value) ->
             let local = wants.iter().zip(&locals).find(|((p, _), _)| *p == port).and_then(|(_, l)| *l);
             let proto = protocol(&s, port);
             let item = s.clone();
-            told(&mut s, &item, proto, local, state.maps.honoured(number(&item)));
+            told(&mut s, &item, proto, local, wanted(state, &item));
             match local {
                 Some(local) => (s["local"], s["addr"]) = (json!(local), json!(addr(proto, local))),
                 // The share number the sharer sent is not a port of this device.

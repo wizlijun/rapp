@@ -4058,3 +4058,18 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.175`（`49815701` / `c9e8e568`，覆盖 `feat/exec-permission-p2` 放行页 30 天记录 + 提议交给 Host + `不用`/`这次不该放`、`feat/safe-defaults` Host 默认放开 14 项安全操作且收回不再加回、`feat/reader-toolbar` 统一 `DocBar`/`DocCompanions` 文档顶栏与阅读页嵌套、`fix/video-preview-preset` 与 `fix/site-default-only`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.175](https://github.com/wizlijun/rapp/releases/tag/v0.15.175) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、Windows `.exe`/`.zip`、`latest.json` 共 11 项资产及 `Latest` 标记）。
 - [x] 通过 26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code`（0 警告）、`rapp-net --lib`（146/146）、`rapp-hub --lib`（80/80）、`rapp-service --lib -- trust`（7/7）、`rapp-term --lib -- gate::`（22/22）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及全部 11 个受影响 Flutter 测试套件（`+204` 零失败）；`v0.15.175`（源码 `5404f854`）双格式包逐字节对比（87 文件含 15 份许可文件 + 5 个终端字体 + 24 个阅读器资产 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd `rapp-term` 驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.175` 全部 11 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-10-linux-015175-parity.md`。
+
+## 临时借端口
+
+这一节是 feat/port-lease 的真机检查：点别的设备会话里的 localhost 链接，会临时借那个端口并在本机打开。
+
+- [ ] 1. Mac 终端里起 `python3 -m http.server 53428`；iPhone Duo 上点 `http://localhost:53428/` → 马上出现「正在借 53428…」，连点几下只开一页；内置浏览器里打开，网址不变；Mac 的分享面板出现 53428「临时」。
+- [ ] 2. 带 `?key=` 的链接（如 Jupyter）：手机上能登进去；Mac 和手机的日志里搜不到 key。
+- [ ] 3. Mac 自己也占着 53428 时，从另一台电脑点：换成 28xxx，提示「已临时分享 53428 → 28xxx」，页面能开。
+- [ ] 4. 第二台设备点同一个链接：两台都能用，第一台的页面不断。
+- [ ] 5. 关掉那个终端：10 分钟内分享消失；不关、不访问：2 小时后消失；面板上点「停」立刻消失。
+- [ ] 6. 那个端口已经普通分享给所有设备：点链接直接用，面板上不出现「临时」。只给别的设备时：提示「这个端口已经分享了，但没给这台设备」。
+- [ ] 7. 对方不是用钥匙信任的：提示「〈设备名〉没允许这台设备分享端口」。对方是老版本：提示「对方版本太旧」，对方的分享表不变。
+- [ ] 8. 安卓平板同第 1 条；手机/平板切到后台再回来，页面还能继续用。
+- [ ] 9. 会话在本机时点 localhost 链接：照原样打开，不借。
+- [ ] 10. Windows 被分享方（门禁过后）：第 1、5 条。

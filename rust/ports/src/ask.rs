@@ -1,14 +1,18 @@
 //! Asking another device, the same from the service and the embedded hub: for its shares
-//! (`shares_of`) and for a forward to one of its ports (`open`), through an `Outbound`.
+//! (`shares_of`), for a forward to one of its ports (`open`) and for a lease of one (`lease`,
+//! `unlease`), through an `Outbound`.
 
 use std::path::Path;
+use std::time::Duration;
 
 use rapp_conn::dial::{MaybeSent, NotReached, Outbound, Target, Via};
 use rapp_conn::Pipe;
 use rapp_net::msg::Op;
 use rapp_wire::{Fp, Key};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
+
+use crate::carry::number;
 
 #[derive(Debug, PartialEq)]
 pub enum PipeErr {
@@ -107,6 +111,90 @@ pub async fn shares_of(way: &Way<'_>, id: &str) -> Result<Value, PipeErr> {
     Ok(reply["shares"].clone())
 }
 
+/// A port of another device this one may use for a link tapped there: the share number the
+/// sharer gave it, and whether it is a lease (a temporary share) or a share that was there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Leased {
+    pub port: u16,
+    pub number: Option<u16>,
+    pub temp: bool,
+}
+
+/// The sharer answers lease requests: its `list_shares` reply says so.
+pub fn capable(reply: &Value) -> bool {
+    reply["lease"] == true
+}
+
+/// What an item of the reply to a lease request says: Some(true) a lease was made (or joined),
+/// Some(false) a share that was there already is used as it is; None, nothing: the sharer read
+/// the request as a plain share.
+pub fn echoed(entry: &Value) -> Option<bool> {
+    match &entry["lease"] {
+        Value::Object(_) => Some(true),
+        Value::Bool(false) => Some(false),
+        _ => None,
+    }
+}
+
+/// How long a lease (`lease`: dial, `list_shares`, `share`) is waited for, by the service and the
+/// embedded hub alike. The app waits a little longer, so that this bound is the one that answers.
+pub const LEASE_WAIT: Duration = Duration::from_secs(12);
+
+/// Leases `port` (speaking `proto`) of the device `id` for a link tapped on it, from the
+/// terminal `term` when there is one. Nothing that changes the sharer is sent before its
+/// `list_shares` says it knows leases (`Old` otherwise); a port it offers this device already
+/// is used as it is. A sharer that answers the request without the lease took it for a plain
+/// share: it is taken back, and the answer is `Old`.
+pub async fn lease(way: &Way<'_>, id: &str, port: u16, proto: &str, term: Option<&str>) -> Result<Leased, PipeErr> {
+    let (_, reply, _, _) = request(way, id, &Op::ListShares).await?;
+    if let Some(there) = offered(&reply, port)? {
+        return Ok(there);
+    }
+    let lease = term.map_or_else(|| json!({}), |t| json!({"term": t}));
+    let op = Op::Share { ports: json!([port]), note: None, allow: Value::Null, proto: Some(proto.into()), lease: Some(lease) };
+    let (_, reply, _, _) = request(way, id, &op).await?;
+    match granted(&reply, port)? {
+        Some(leased) => Ok(leased),
+        None => {
+            let _ = request(way, id, &Op::Unshare { port: json!(port), lease: true }).await;
+            Err(PipeErr::Old)
+        }
+    }
+}
+
+/// Takes this device off the lease of `port` of the device `id`: whether it was on it.
+pub async fn unlease(way: &Way<'_>, id: &str, port: u16) -> Result<bool, PipeErr> {
+    let (_, reply, _, _) = request(way, id, &Op::Unshare { port: json!(port), lease: true }).await?;
+    if reply["ok"] != true {
+        return Err(reply_err(&reply));
+    }
+    Ok(reply["was"] == true)
+}
+
+/// What a `list_shares` reply says about leasing `port`: a refusal says why; a sharer from
+/// before leases is `Old`; a port offered this device already is used as it is; None: to be
+/// asked for.
+fn offered(reply: &Value, port: u16) -> Result<Option<Leased>, PipeErr> {
+    if reply["ok"] != true {
+        return Err(reply_err(reply));
+    }
+    if !capable(reply) {
+        return Err(PipeErr::Old);
+    }
+    let items = reply["shares"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let item = items.iter().find(|s| s["port"].as_u64() == Some(port.into()));
+    Ok(item.map(|s| Leased { port, number: number(s), temp: s["lease"] == true }))
+}
+
+/// What the reply to a lease request says: a refusal says why; None: no word on the lease.
+fn granted(reply: &Value, port: u16) -> Result<Option<Leased>, PipeErr> {
+    if reply["ok"] != true {
+        return Err(reply_err(reply));
+    }
+    let item = &reply["shared"][0];
+    Ok(echoed(item).map(|temp| Leased { port, number: number(item), temp }))
+}
+
 /// The error of a refused reply: `Old` when the other device does not know the request.
 pub fn reply_err(reply: &Value) -> PipeErr {
     match reply["error"].as_str().unwrap_or("bad reply") {
@@ -135,6 +223,39 @@ mod tests {
     use serde_json::json;
     use std::sync::Arc;
     use std::time::Duration;
+
+    #[test]
+    fn capable_and_echoed() {
+        assert!(capable(&json!({"ok": true, "lease": true, "shares": []})));
+        assert!(!capable(&json!({"ok": true, "shares": []})));
+        assert_eq!(echoed(&json!({"port": 1, "lease": {}})), Some(true));
+        assert_eq!(echoed(&json!({"port": 1, "lease": false})), Some(false));
+        assert_eq!(echoed(&json!({"port": 1})), None);
+    }
+
+    /// A refused `list_shares` (a device not allowed to ask) says why, not "old version".
+    #[test]
+    fn a_list_reply_says_what_to_do() {
+        let refused = json!({"ok": false, "error": "not supported"});
+        assert_eq!(offered(&refused, 1), Err(PipeErr::Refused("not supported".into())));
+        assert_eq!(offered(&json!({"ok": false, "error": "unknown op"}), 1), Err(PipeErr::Old));
+        assert_eq!(offered(&json!({"ok": true, "shares": [{"port": 1}]}), 1), Err(PipeErr::Old));
+        let new = json!({"ok": true, "lease": true, "shares": [{"port": 1, "local": 28001}, {"port": 2, "lease": true}]});
+        assert_eq!(offered(&new, 1), Ok(Some(Leased { port: 1, number: Some(28001), temp: false })));
+        assert_eq!(offered(&new, 2), Ok(Some(Leased { port: 2, number: None, temp: true })));
+        assert_eq!(offered(&new, 3), Ok(None));
+    }
+
+    #[test]
+    fn a_share_reply_says_whether_the_lease_was_made() {
+        let made = json!({"ok": true, "shared": [{"port": 3, "local": 28003, "lease": {"term": "t"}}]});
+        assert_eq!(granted(&made, 3), Ok(Some(Leased { port: 3, number: Some(28003), temp: true })));
+        let there = json!({"ok": true, "shared": [{"port": 3, "local": 28003, "lease": false}]});
+        assert_eq!(granted(&there, 3), Ok(Some(Leased { port: 3, number: Some(28003), temp: false })));
+        assert_eq!(granted(&json!({"ok": true, "shared": [{"port": 3}]}), 3), Ok(None));
+        assert_eq!(granted(&json!({"ok": false, "error": "not allowed"}), 3), Err(PipeErr::Refused("not allowed".into())));
+        assert_eq!(granted(&json!({"ok": false, "error": "unknown op"}), 3), Err(PipeErr::Old));
+    }
 
     #[tokio::test]
     async fn no_key_is_no_key_without_dialing() {
