@@ -70,8 +70,8 @@ const FROM_LAST: &str = "last";
 /// How often a new terminal looks for a system dialog on the screen while its window is awaited.
 #[cfg(unix)]
 const DIALOG_EVERY: Duration = Duration::from_millis(500);
-/// What a new terminal is called, who opened it, whether its window may leave the front alone, and whether one that comes
-/// after its open failed finds nothing to run.
+/// What a new terminal is called, who opened it, whether its window may leave the front alone, whether one that comes
+/// after its open failed finds nothing to run, and whether a restored one runs the command it pre-types at once.
 #[derive(Default)]
 struct NewTerm<'a> {
     name: Option<&'a str>,
@@ -79,6 +79,8 @@ struct NewTerm<'a> {
     background: bool,
     #[cfg_attr(windows, allow(dead_code))]
     never_late: bool,
+    #[cfg_attr(windows, allow(dead_code))]
+    enter: bool,
 }
 
 /// Picks a shell that carries rApp's prompt hook (`pwsh` / `powershell` / Git `bash` on Windows; default elsewhere).
@@ -247,6 +249,9 @@ enum Req {
         /// How long to wait for a person when the command must be let through (exec-permission spec §4.6).
         #[serde(default)]
         hold: Option<u64>,
+        /// The program's conversation is not given an id of ours ([`pin`](crate::pty::resume::pin)).
+        #[serde(default)]
+        no_pin: bool,
     },
     Say {
         here: String,
@@ -274,6 +279,28 @@ enum Req {
         #[serde(default)]
         far: Option<Far>,
         term: String,
+    },
+    /// Put the terminal away, to be taken up again (`resume_cmd`); with `force` also while its program works or asks.
+    ParkCmd {
+        here: String,
+        #[serde(default)]
+        caller: Option<Caller>,
+        #[serde(default)]
+        far: Option<Far>,
+        term: String,
+        #[serde(default)]
+        force: bool,
+    },
+    /// Take a terminal that is not alive up again; with `run` the command it pre-types is run at once.
+    ResumeCmd {
+        here: String,
+        #[serde(default)]
+        caller: Option<Caller>,
+        #[serde(default)]
+        far: Option<Far>,
+        term: String,
+        #[serde(default)]
+        run: bool,
     },
     /// The terminals that are not alive, without their timelines.
     Hist,
@@ -607,10 +634,17 @@ impl Worker {
             }
             Req::Restore { keys, app } => {
                 let v = match cfg {
-                    Ok(_) => match self.restore(&keys, app.as_deref(), closed(&mut r)).await {
-                        (ids, None) => json!({ "ok": true, "ids": ids }),
-                        (ids, Some(e)) => json!({ "error": e, "ids": ids }),
-                    },
+                    Ok(_) => {
+                        let (ids, latest, e) = self.restore(&keys, app.as_deref(), closed(&mut r)).await;
+                        let mut v = match e {
+                            None => json!({ "ok": true, "ids": ids }),
+                            Some(e) => json!({ "error": e, "ids": ids }),
+                        };
+                        if !latest.is_empty() {
+                            v["latest"] = json!(latest);
+                        }
+                        v
+                    }
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -691,11 +725,11 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::OpenCmd { here, caller, far, name, cwd, argv, hold } => {
+            Req::OpenCmd { here, caller, far, name, cwd, argv, hold, no_pin } => {
                 self.heard_here(&here);
                 let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => self.open_cmd(who, name.as_deref(), &cwd, &argv, hold, closed(&mut r)).await,
+                    Ok(_) => self.open_cmd(who, name.as_deref(), &cwd, &argv, hold, no_pin, closed(&mut r)).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -728,6 +762,22 @@ impl Worker {
                 let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
                     Ok(_) => self.end_own(who, &term).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::ParkCmd { here, caller, far, term, force } => {
+                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
+                let v = match cfg {
+                    Ok(_) => self.park_cmd(who, &term, force).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::ResumeCmd { here, caller, far, term, run } => {
+                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
+                let v = match cfg {
+                    Ok(_) => self.resume_cmd(who, &term, run).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -1262,20 +1312,21 @@ impl Worker {
     /// Restore the saved terminals `keys` (all of them for none), oldest start first, each a tab beside the one
     /// before, in `app` (when it is not one this machine has, its first). One window at a time, under the same lock
     /// as `open`, so a 新建 can go in between; a terminal that came alive meanwhile (another restore) is passed over.
-    /// The ids opened, and the first failure, which ends it.
+    /// The ids opened; those of them whose command takes up the last conversation where it starts, which may be another one
+    /// (`latest`, [`Fill::how`](crate::pty::resume::Fill::how)); and the first failure, which ends it.
     async fn restore(
         &self,
         keys: &[String],
         app: Option<&str>,
         gone: impl Future<Output = ()>,
-    ) -> (Vec<String>, Option<String>) {
-        let mut ids = Vec::new();
+    ) -> (Vec<String>, Vec<String>, Option<String>) {
+        let (mut ids, mut latest) = (Vec::new(), Vec::new());
         let launchers = self.available_launchers().await;
         let app = match app.filter(|a| self.app_ok(a, &launchers).is_ok()) {
             Some(a) => a.to_string(),
             None => match self.first_app(&launchers) {
                 Some(a) => a,
-                None => return (ids, Some(NO_LAUNCHER.into())),
+                None => return (ids, latest, Some(NO_LAUNCHER.into())),
             },
         };
         // A key that is no snapshot's (a bad one among them) is passed over.
@@ -1292,7 +1343,7 @@ impl Worker {
         for key in wanted {
             let _one = tokio::select! {
                 biased;
-                _ = &mut gone => return (ids, Some(ASKER_GONE.into())),
+                _ = &mut gone => return (ids, latest, Some(ASKER_GONE.into())),
                 one = self.opening.lock() => one,
             };
             // Before it is looked up again: who clears or deletes it does that before the lookup, or sees this.
@@ -1307,14 +1358,17 @@ impl Worker {
             };
             match started {
                 Ok(Some(st)) => {
+                    if st.filled() == Some("latest") {
+                        latest.push(pty_id(&st));
+                    }
                     ids.push(pty_id(&st));
                     tty = st.tty.filter(|t| !t.is_empty()).or(tty);
                 }
                 Ok(None) => {}
-                Err(e) => return (ids, Some(e)),
+                Err(e) => return (ids, latest, Some(e)),
             }
         }
-        (ids, None)
+        (ids, latest, None)
     }
 
     /// Restore the saved terminal `key` beside `tty`: its status, none when it cannot be restored any more. The caller holds
@@ -1359,7 +1413,7 @@ impl Worker {
         let token = local::token(dir).map_err(|_| FAILED)?;
         let bin = std::env::current_exe().map_err(|_| FAILED)?;
         let ticket = ticket();
-        let body = launch::command_file(&bin, dir, &ticket, shell, cwd, restore, new.name, new.by);
+        let body = launch::command_file(&bin, dir, &ticket, shell, cwd, restore, new.name, new.by, new.enter);
         let file = dir.join("launch").join(format!("{ticket}.command"));
         write_private(&file, &body).map_err(|_| FAILED)?;
         let how = if new.background { launch::How::Background } else { launch::How::Front };
@@ -2159,6 +2213,8 @@ mod tests {
             base: None,
             #[cfg(unix)]
             resume: false,
+            #[cfg(unix)]
+            filled: None,
         }
     }
 
@@ -2639,7 +2695,7 @@ mod tests {
         assert_eq!(hosts[0].saved.len(), 50);
         assert!(hosts[0].saved.iter().all(|s| s.key != k), "not offered");
         assert_eq!(crate::pty::saved::read(&w.opts.pty_dir, k), Some(held.clone()), "neither 30 days nor 50 prune it");
-        let (ids, err) = w.restore(&[k.to_string()], None, std::future::pending()).await;
+        let (ids, _, err) = w.restore(&[k.to_string()], None, std::future::pending()).await;
         assert_eq!((ids, err), (Vec::<String>::new(), None), "no second holder");
         assert!(crate::pty::saved::read(&w.opts.pty_dir, k).is_some());
     }

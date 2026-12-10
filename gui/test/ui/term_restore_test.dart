@@ -23,6 +23,8 @@ void main() {
   String? restoreError;
   // A restore that stops after the first key: the device's words, the first terminal open.
   String? restoreStop;
+  // Terminals the restore resumed from the latest conversation, not the saved one; null: the reply has no `latest`.
+  List<String>? restoreLatest;
 
   Future<void> pump() => Future<void>.delayed(Duration.zero);
 
@@ -53,6 +55,7 @@ void main() {
   setUp(() async {
     restoreError = null;
     restoreStop = null;
+    restoreLatest = null;
     savedRows = [];
     liveRows = [];
     tmp = Directory.systemTemp.createTempSync('term_restore_test');
@@ -79,12 +82,12 @@ void main() {
             liveRows = [
               {'id': 'term:pty:$k', 'name': k, 'command': 'zsh', 'activity': 1},
             ];
-            return t.emit({'event': 'terms_restored', 'req': req, 'id': m['id'], 'terms': ['term:pty:$k'], 'error': restoreStop});
+            return t.emit({'event': 'terms_restored', 'req': req, 'id': m['id'], 'terms': ['term:pty:$k'], 'error': restoreStop, 'latest': ?restoreLatest});
           }
           liveRows = [
             for (final k in m['keys']) {'id': 'term:pty:$k', 'name': k, 'command': 'zsh', 'activity': 1},
           ];
-          t.emit({'event': 'terms_restored', 'req': req, 'id': m['id'], 'terms': [for (final k in m['keys']) 'term:pty:$k']});
+          t.emit({'event': 'terms_restored', 'req': req, 'id': m['id'], 'terms': [for (final k in m['keys']) 'term:pty:$k'], 'latest': ?restoreLatest});
         case 'forget_terms':
           t.emit({'event': 'terms_forgotten', 'req': req, 'id': m['id']});
         case 'terms':
@@ -230,7 +233,38 @@ void main() {
     expect(s.currentKey, '111/term:pty:a');
   });
 
+  test('restore_hint_says_when_the_latest_conversation_was_resumed', () async {
+    s.dispose();
+    s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: FakeSessionPort(), termPort: FakeTermSessionPort());
+    savedRows = [saved('a', 'rapp', boot: true), saved('b', 'train', boot: true)];
+    await listed();
+    restoreLatest = ['term:pty:b'];
+    await s.restoreSaved('111', ['a', 'b']);
+    expect(s.hint, '已恢复 2 个终端；其中 1 个接的是这个目录最近一次对话，可能不是原来那次');
+    restoreLatest = ['term:pty:a'];
+    await s.restoreSaved('111', ['a']);
+    expect(s.hint, '已恢复 1 个终端；接的是这个目录最近一次对话，可能不是原来那次');
+    restoreLatest = [];
+    await s.restoreSaved('111', ['a', 'b']);
+    expect(s.hint, '已恢复 2 个终端');
+  });
+
   test('restore_stopped_part_way_opens_what_did_and_says_why', () async {
+    s.dispose();
+    s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: FakeSessionPort(), termPort: FakeTermSessionPort());
+    savedRows = [saved('a', 'rapp', boot: true), saved('b', 'train', boot: true)];
+    restoreStop = 'no shell to start';
+    restoreLatest = ['term:pty:a'];
+    await listed();
+    await s.restoreSaved('111', ['a', 'b']);
+    expect(s.hint, 'no shell to start；接的是这个目录最近一次对话，可能不是原来那次');
+    await pump();
+    await pump();
+    expect(t.sent.where((m) => m['cmd'] == 'open').map((m) => m['app']), ['term:pty:a']);
+    expect(s.currentKey, '111/term:pty:a');
+  });
+
+  test('restore_stopped_part_way_without_latest_says_only_why', () async {
     s.dispose();
     s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: FakeSessionPort(), termPort: FakeTermSessionPort());
     savedRows = [saved('a', 'rapp', boot: true), saved('b', 'train', boot: true)];
@@ -238,10 +272,9 @@ void main() {
     await listed();
     await s.restoreSaved('111', ['a', 'b']);
     expect(s.hint, 'no shell to start');
-    await pump();
-    await pump();
-    expect(t.sent.where((m) => m['cmd'] == 'open').map((m) => m['app']), ['term:pty:a']);
-    expect(s.currentKey, '111/term:pty:a');
+    restoreLatest = [];
+    await s.restoreSaved('111', ['a', 'b']);
+    expect(s.hint, 'no shell to start');
   });
 
   test('restore_with_no_keys_sends_nothing', () async {

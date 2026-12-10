@@ -126,6 +126,9 @@ pub struct RunOpts {
     pub history: bool,
     /// The key of the terminal to restore (`saved/<key>.json`): its key, name, directory, environments and command.
     pub restore: Option<String>,
+    /// The command a restored terminal pre-types is run at once (`--enter`), not left for the user to press Enter.
+    #[cfg(unix)]
+    pub enter: bool,
     /// Who opened this terminal (`--by`), overriding `RAPP_TERM_BY` when given (used on Windows across `rapp-svc`).
     pub by: Option<crate::by::By>,
 }
@@ -254,10 +257,16 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         .as_ref()
         .map_or_else(|| opts.by.clone().or_else(crate::by::from_env), |r| r.by.clone());
     let started = restoring.as_ref().map_or_else(now, |r| r.started);
+    // What a restored terminal pre-types, and so which way it takes its program's conversation up: told from its first status on.
+    let fill = restoring.as_ref().and_then(|r| {
+        let locale = super::resume::locale(|k| Some(std::env::var_os(k)?.to_string_lossy().into_owned()));
+        super::resume::fill(r, &shell_of(&opts.command), &|| super::resume::is_utf8(&locale), |d| Path::new(d).is_dir())
+    });
+    let filled = restoring.as_ref().map(|_| fill.as_ref().map_or("none", |f| f.how));
     // Whoever opens it again, which `by` does not tell.
     #[cfg(unix)]
     let start = match (now(), opts.by.clone().or_else(crate::by::from_env)) {
-        (at, by) if restoring.is_some() => hist::Line::Resume { at, by },
+        (at, by) if restoring.is_some() => hist::Line::Resume { at, by, convo: filled.map(Into::into) },
         (at, by) => hist::Line::Open { at, by },
     };
     let (input, input_rx) = mpsc::unbounded_channel();
@@ -281,6 +290,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         input_at: AtomicU64::new(0),
         input_ms: AtomicU64::new(0),
         seq_ms: AtomicU64::new(0),
+        working_ms: AtomicU64::new(0),
         next: Mutex::new(None),
         ps_seq: AtomicU64::new(0),
         shell_last: AtomicBool::new(false),
@@ -292,10 +302,18 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         first: Mutex::new(restoring.as_ref().and_then(|r| r.first.clone())),
         end: tokio::sync::Notify::new(),
         end_by: Default::default(),
+        parking: AtomicBool::new(false),
+        parked: AtomicBool::new(false),
+        filled: filled.map_or_else(std::sync::OnceLock::new, std::sync::OnceLock::from),
         prompted: tokio::sync::Notify::new(),
         secret_asked: AtomicBool::new(false),
         #[cfg(unix)]
         tap: std::sync::OnceLock::new(),
+        // Where it went on with a timeline: only that tells what became of it. `run_unix` takes it back while that is off.
+        convo: Mutex::new(super::convo::Now {
+            known: restoring.as_ref().and_then(|r| r.convo.clone()).filter(|_| timeline && cfg!(unix)),
+            no_tag: false,
+        }),
     });
     let (listener, path) = local::listen(&opts.dir, pid).await?;
     let bound = Bound(path);
@@ -308,25 +326,21 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     shared.shell.lock().unwrap_or_else(|e| e.into_inner()).hook = hook.is_some();
     // The restored command waits for the user, pre-typed; its directory and (through the hook) environments are
     // the snapshot's until the shell reports its own. One that cannot be typed waits too, for the next restore.
-    let fill = restoring.as_ref().and_then(|r| {
-        let locale = super::resume::locale(|k| Some(std::env::var_os(k)?.to_string_lossy().into_owned()));
-        let shell = shell_of(&opts.command);
-        let fill = super::resume::fill(r, &shell, &|| super::resume::is_utf8(&locale), |d| Path::new(d).is_dir());
+    if let Some(r) = &restoring {
         // Over the one given: a session is often found only from the directory it was in.
         let dir = fill.as_ref().and_then(|f| f.cwd.clone());
         if let Some(d) = &dir {
             opts.cwd = Some(d.into());
         }
         let mut st = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
-        st.pending = super::resume::waiting(r, &shell);
+        st.pending = super::resume::waiting(r, &shell_of(&opts.command));
         st.pending_resume = r.resume.clone().filter(saved::Resume::ok);
         st.prefill = fill.is_some();
         st.cwd = dir.or_else(|| r.cwd.clone());
         if hook.is_some() {
             (st.venv, st.conda, st.conda_name) = (r.venv.clone(), r.conda.clone(), r.conda_name.clone());
         }
-        fill
-    });
+    }
     #[cfg(unix)]
     let reported = fill.as_ref().is_some_and(|f| f.reported);
     let prefill_text = fill.map(|f| f.text);
@@ -437,6 +451,9 @@ async fn run_unix(
     if let Some(fd) = fg_fd {
         let _ = shared.pty.set((fd, child_pid.unwrap_or(0)));
     }
+    if !opts.history {
+        *shared.convo.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
+    }
     // Only now that the program runs: what cannot be started leaves an empty timeline, which is cleaned up.
     if shared.meta.timeline {
         record::spawn(shared.clone(), opts.dir.clone(), start, opts.history);
@@ -454,7 +471,7 @@ async fn run_unix(
 
     // The only writer of this terminal's snapshot (`saved::write` has one temporary file per key and process).
     let snapshots = tokio::spawn(keep_snapshot(shared.clone(), opts.dir.clone()));
-    spawn_prefill(&shared, prefill_text, hook.is_some());
+    spawn_prefill_with(&shared, prefill_text, hook.is_some(), opts.enter);
 
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -490,6 +507,10 @@ async fn run_unix(
     // cannot race a write only because the runtime is current_thread and the task writes synchronously: no write is
     // in flight while this code runs.
     snapshots.abort();
+    // Put away, its program at rest: what runs now is what to take up again, and the last snapshot may be from before it ran.
+    if matches!(end, End::Ended) && shared.parked.load(Ordering::Acquire) {
+        let _ = saved::write_unsynced(&opts.dir, &snapshot_of(&shared, &shared.meta.shell, shared.meta.started, now()));
+    }
     // Nor is what the program says of itself then.
     let state = shared.ps.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.state.clone());
     let by = shared.end_by.get().cloned().flatten();
@@ -710,18 +731,29 @@ fn win_exit_end(status: Result<std::io::Result<u32>, oneshot::error::RecvError>)
     }
 }
 
+/// [`spawn_prefill_with`], left for the user to run.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn spawn_prefill(shared: &Arc<Shared>, prefill_text: Option<String>, hooked: bool) {
+    spawn_prefill_with(shared, prefill_text, hooked, false);
+}
+
+/// Pre-types the command of a restored terminal once it is due ([`prefill_due`]); with `enter`, an Enter behind it runs it.
+fn spawn_prefill_with(shared: &Arc<Shared>, prefill_text: Option<String>, hooked: bool, enter: bool) {
     if let Some(text) = prefill_text {
         let sh = shared.clone();
         tokio::spawn(async move {
             let due = prefill_due(&sh.prompted, hooked).await;
-            // Typed, never run: no line end, nor any other control character.
+            // No line end of its own, nor any other control character: only the Enter asked for runs it.
             let text: String = text.chars().filter(|c| !c.is_control()).collect();
             let mut line = sh.shell.lock().unwrap_or_else(|e| e.into_inner());
             line.prefill = false;
             if due && !text.is_empty() {
                 line.pre_typed();
-                let _ = sh.input.send(text.into_bytes());
+                let mut bytes = text.into_bytes();
+                if enter {
+                    bytes.push(b'\r');
+                }
+                let _ = sh.input.send(bytes);
             }
         });
     }
@@ -971,7 +1003,7 @@ async fn on_disk(f: impl FnOnce() + Send + 'static) {
 /// Ends the timeline. It is told with the call; the future waits for the disk, up to `DISK_WAIT`, and is for when the endpoint is gone.
 #[cfg(unix)]
 fn close_timeline(shared: &Shared, end: &End, by: &Option<By>) -> impl std::future::Future<Output = ()> {
-    let (how, by) = end.told(by.clone());
+    let (how, by) = how_ended(end, shared, by.clone());
     let closing = shared.tap.get().map(|t| t.close(hist::Line::End { at: now(), how: how.into(), by }, DISK_WAIT));
     async {
         if let Some(c) = closing {
@@ -980,11 +1012,19 @@ fn close_timeline(shared: &Shared, end: &End, by: &Option<By>) -> impl std::futu
     }
 }
 
+/// [`End::told`], and `parked` for an `end` that a `park` asked for.
+fn how_ended(end: &End, shared: &Shared, by: Option<By>) -> (&'static str, Option<By>) {
+    match end {
+        End::Ended if shared.parked.load(Ordering::Acquire) => ("parked", by),
+        _ => end.told(by),
+    }
+}
+
 /// The snapshot after a run ended: the last one written, with how it ended, the program's `state` before, and for an `end`
 /// whose command it was. After a signal from outside (a closed window, a logout or shutdown, an upgrade, a program killed by
 /// a signal) the terminal is offered to be restored; one the user ended (the program exited by itself, or `end`) is not.
 fn finish_record(end: &End, shared: &Shared, dir: &Path, by: Option<By>, state: Option<String>) {
-    let (how, by) = end.told(by);
+    let (how, by) = how_ended(end, shared, by);
     // No history is kept there yet: a snapshot that is left is one to restore.
     if cfg!(windows) {
         if !end.cut_off() {
@@ -997,6 +1037,13 @@ fn finish_record(end: &End, shared: &Shared, dir: &Path, by: Option<By>, state: 
     (s.name, s.base) = meta.names();
     s.named = meta.named.load(Ordering::Relaxed);
     s.first = shared.first.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // The last snapshot may be from before what the thread found since: what it does not know any more is not kept. Put away,
+    // it may even be from before the program ran, or was tagged: what `park` left is taken, which is of the program that ran.
+    let known = shared.convo.lock().unwrap_or_else(|e| e.into_inner()).known.clone();
+    s.convo = match how {
+        "parked" => known,
+        _ => s.convo.filter(|c| known.as_ref() == Some(c)),
+    };
     s.saved = at;
     s.end = Some(saved::End { how: how.into(), at, state, by });
     s.cleared = false;
@@ -1070,11 +1117,13 @@ fn snapshot_with(
     let fg_cwd = fg.cwd.as_ref().map(|p| p.to_string_lossy().into_owned());
     let cwd = if st.hooked { st.cwd.clone().or(fg_cwd) } else { fg_cwd.or(st.cwd.clone()) };
     let (mut venv, mut conda, mut conda_name) = (st.venv.clone(), st.conda.clone(), st.conda_name.clone());
+    // The words of the conversation go before the rest is looked at: an id would have all of it taken for a secret.
+    let clean = |line: &str| saved::clean_cmd(&super::resume::split_convo(line).0);
     let (cmd, prog) = if let Some(p) = &st.pending {
         (Some(p.clone()), saved::clean_cmd(p).1)
     } else if let Some(r) = &st.running {
-        saved::clean_cmd(r)
-    } else if (!st.hooked || st.norun) && fg.probed && !fg.shell {
+        clean(r)
+    } else if from_fg(&st, &fg) {
         // No hook, or a hook that cannot report runs (bash with a DEBUG trap of the user's): what the program in front
         // was started with. Not when the hook reports runs: it keeps out what it does not report (a command kept out
         // of history).
@@ -1082,13 +1131,17 @@ fn snapshot_with(
             Some((argv, env)) => {
                 let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
                 (venv, conda, conda_name) = (get("VIRTUAL_ENV"), get("CONDA_PREFIX"), get("CONDA_DEFAULT_ENV"));
-                saved::clean_cmd(&argv.join(" "))
+                clean(&argv.join(" "))
             }
             None => (None, None),
         }
     } else {
         (None, None)
     };
+    // The one the conversation is of has to be the program the command is for.
+    let runs = runs_now(&st, &fg);
+    let convo = shared.convo.lock().unwrap_or_else(|e| e.into_inner()).known.clone();
+    let convo = convo.filter(|c| runs.as_deref() == Some(c.prog.as_str()));
     let (name, base) = shared.meta.names();
     Snapshot {
         v: 1,
@@ -1108,10 +1161,28 @@ fn snapshot_with(
         by: shared.meta.by.clone(),
         base,
         resume: shared.resume(),
+        convo,
         end: None,
         first: shared.first.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         cleared: false,
     }
+}
+
+/// Which program the command is for (`st` is what `shell` holds): the one pre-typed to be taken up again, before it runs; the one the
+/// hook reported to run; or, where no runs are reported, the one in front.
+pub(super) fn runs_now(st: &super::shell::ShellState, fg: &super::fg::Fg) -> Option<String> {
+    if let Some(p) = &st.pending {
+        return saved::clean_cmd(p).1;
+    }
+    if let Some(r) = &st.running {
+        return saved::clean_cmd(&super::resume::split_convo(r).0).1;
+    }
+    from_fg(st, fg).then(|| fg.prog.clone()).flatten()
+}
+
+/// Whether what runs is only to be seen in front: there is no hook, or one that cannot report runs, and the shell is not there.
+fn from_fg(st: &super::shell::ShellState, fg: &super::fg::Fg) -> bool {
+    (!st.hooked || st.norun) && fg.probed && !fg.shell
 }
 
 fn now() -> u64 {
@@ -1517,6 +1588,19 @@ async fn client(s: local::Stream, shared: Arc<Shared>, token: Arc<str>) {
             let reply = read_page(&shared, head.lines);
             let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
         }
+        // Not on Windows yet, where nothing is taken up again.
+        "park" => {
+            let reply = match cfg!(windows) {
+                true => serde_json::json!({ "error": "unsupported", "v": local::LOCAL_V }),
+                false => super::park::park(&shared, head.by, head.force).await,
+            };
+            // As for `end`: the answer first.
+            let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
+            let _ = w.flush().await;
+            if reply["ok"] == true {
+                shared.end.notify_one();
+            }
+        }
         "end" => {
             // The answer goes first; only then does the run begin to end.
             let _ = w.write_all(b"{\"ok\":true}\n").await;
@@ -1686,6 +1770,74 @@ mod tests {
             let ended = saved::End { how: how.into(), at, state: Some("done".into()), by: whose };
             assert_eq!(got, Snapshot { name: "mine".into(), named: true, first: Some("why".into()), cleared: false, saved: at, end: Some(ended), ..last });
         }
+    }
+
+    /// A snapshot is written once things settle: the end may come first, with the handle let go since.
+    #[cfg(unix)]
+    #[test]
+    fn the_end_keeps_only_a_convo_that_still_holds() {
+        let id = saved::Convo { prog: "claude".into(), how: "id".into(), value: "22c8464d-35c8-454b-9bfe-739267c093a4".into() };
+        for (now, kept) in [(Some(id.clone()), true), (None, false)] {
+            let d = tempfile::tempdir().unwrap();
+            let sh = shared(30, 4);
+            saved::write(d.path(), &Snapshot { convo: Some(id.clone()), ..snapshot_with(&sh, "/bin/zsh", 10, 20, no_info) }).unwrap();
+            sh.convo.lock().unwrap().known = now;
+            finish_record(&End::Signal(SIGTERM), &sh, d.path(), None, None);
+            assert_eq!(saved::read(d.path(), &sh.meta.key).unwrap().convo, kept.then(|| id.clone()));
+        }
+    }
+
+    /// Put away, it ends as `parked`, with the handle `park` left: the last snapshot may be from before the program was tagged.
+    #[cfg(unix)]
+    #[test]
+    fn a_parked_end_takes_the_handle_park_left() {
+        let by = By { dev: "d1".into(), term: "term:pty:ab".into(), name: "boss".into() };
+        let tag = saved::Convo { prog: "codex".into(), how: "tag".into(), value: "rapp-k".into() };
+        for (end, how, convo) in [(End::Ended, "parked", Some(tag.clone())), (End::Signal(SIGTERM), "signal", None)] {
+            let d = tempfile::tempdir().unwrap();
+            let sh = shared(30, 4);
+            sh.parked.store(true, Ordering::Relaxed);
+            saved::write(d.path(), &snapshot_with(&sh, "/bin/zsh", 10, 20, no_info)).unwrap();
+            sh.convo.lock().unwrap().known = Some(tag.clone());
+            finish_record(&end, &sh, d.path(), Some(by.clone()), None);
+            let got = saved::read(d.path(), &sh.meta.key).unwrap();
+            assert_eq!((got.end.unwrap().how.as_str(), got.convo), (how, convo), "{end:?}");
+        }
+        assert_eq!(how_ended(&End::Ended, &shared(30, 4), Some(by.clone())), ("ended", Some(by)));
+    }
+
+    /// Taken up again and put away before its command ran: the handle it was taken up with stays. Nothing is sent to the shell.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn parked_before_the_resumed_command_ran_keeps_its_handle() {
+        let u = "22c8464d-35c8-454b-9bfe-739267c093a4";
+        let id = saved::Convo { prog: "claude".into(), how: "id".into(), value: u.into() };
+        let d = tempfile::tempdir().unwrap();
+        let (sh, mut rx) = shared_with_input(30, 4);
+        let sh = Arc::new(sh);
+        sh.convo.lock().unwrap().known = Some(id.clone());
+        {
+            let mut st = sh.shell.lock().unwrap();
+            (st.hooked, st.marked, st.pending) = (true, true, Some(format!("claude --resume {u}")));
+        }
+        saved::write(d.path(), &snapshot_with(&sh, "/bin/zsh", 10, 20, no_info)).unwrap();
+        assert_eq!(super::super::park::park(&sh, None, false).await, serde_json::json!({ "ok": true }));
+        assert!(rx.try_recv().is_err(), "nothing is typed behind the pre-typed command");
+        // One at a time.
+        assert_eq!(super::super::park::park(&sh, None, false).await["error"], "busy");
+        finish_record(&End::Ended, &sh, d.path(), None, None);
+        let got = saved::read(d.path(), &sh.meta.key).unwrap();
+        assert_eq!((got.end.unwrap().how.as_str(), got.convo), ("parked", Some(id)));
+    }
+
+    /// An `end` that came while a `park` waited is what it ends as.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_end_that_came_first_is_no_park() {
+        let sh = Arc::new(shared(30, 4));
+        let _ = sh.end_by.set(None);
+        assert_eq!(super::super::park::park(&sh, None, false).await["error"], "ended");
+        assert_eq!(how_ended(&End::Ended, &sh, None).0, "ended");
     }
 
     #[cfg(unix)]
@@ -1915,6 +2067,40 @@ mod tests {
     }
 
     #[test]
+    fn the_snapshot_has_the_convo_only_while_its_program_runs() {
+        const U: &str = "22c8464d-35c8-454b-9bfe-739267c093a4";
+        let sh = shared(30, 4);
+        let id = saved::Convo { prog: "claude".into(), how: "id".into(), value: U.into() };
+        *sh.convo.lock().unwrap() = super::super::convo::Now { known: Some(id.clone()), no_tag: false };
+        *sh.fg.lock().unwrap() = fg_of("claude", "/fg/dir", false, 9);
+        sh.shell.lock().unwrap().apply(state("/hook/dir", None));
+        sh.shell.lock().unwrap().apply(super::super::shell::Report::Run(format!("claude --model haiku --session-id {U}")));
+        let s = snapshot_with(&sh, "/bin/zsh", 10, 20, no_info);
+        // Without the id, which would have the whole line taken for one with a secret.
+        assert_eq!((s.cmd.as_deref(), s.prog.as_deref(), s.convo.as_ref()), (Some("claude --model haiku"), Some("claude"), Some(&id)));
+        // Another program runs now.
+        sh.shell.lock().unwrap().apply(super::super::shell::Report::Run("npm test".into()));
+        let s = snapshot_with(&sh, "/bin/zsh", 10, 20, no_info);
+        assert_eq!((s.cmd.as_deref(), s.convo), (Some("npm test"), None));
+        // Back at the prompt: nothing runs.
+        sh.shell.lock().unwrap().prompt(true);
+        assert_eq!(snapshot_with(&sh, "/bin/zsh", 10, 20, no_info).convo, None);
+        // Restored, its command not run yet.
+        sh.shell.lock().unwrap().pending = Some("claude --model haiku".into());
+        let s = snapshot_with(&sh, "/bin/zsh", 10, 20, no_info);
+        assert_eq!((s.cmd.as_deref(), s.convo.as_ref()), (Some("claude --model haiku"), Some(&id)));
+        // Without a hook, the program in front, and what it was started with.
+        let sh = shared(30, 4);
+        *sh.convo.lock().unwrap() = super::super::convo::Now { known: Some(id.clone()), no_tag: false };
+        *sh.fg.lock().unwrap() = fg_of("claude", "/fg/dir", false, 42);
+        let info = |_: i32| -> Info { Some((vec!["claude".into(), "--session-id".into(), U.into(), "--model".into(), "haiku".into()], vec![])) };
+        let s = snapshot_with(&sh, "/bin/zsh", 10, 20, info);
+        assert_eq!((s.cmd.as_deref(), s.convo.as_ref()), (Some("claude --model haiku"), Some(&id)));
+        *sh.fg.lock().unwrap() = fg_of("vim", "/fg/dir", false, 42);
+        assert_eq!(snapshot_with(&sh, "/bin/zsh", 10, 20, info).convo, None);
+    }
+
+    #[test]
     fn marker_name_is_the_tty_basename() {
         assert_eq!(marker_name("/dev/ttys012").as_deref(), Some("ttys012"));
         assert_eq!(marker_name("/dev/"), None);
@@ -1947,6 +2133,7 @@ mod tests {
             input_at: AtomicU64::new(0),
             input_ms: AtomicU64::new(0),
             seq_ms: AtomicU64::new(0),
+            working_ms: AtomicU64::new(0),
             next: Mutex::new(None),
             ps_seq: AtomicU64::new(0),
             shell_last: AtomicBool::new(false),
@@ -1958,10 +2145,14 @@ mod tests {
             first: Mutex::default(),
             end: tokio::sync::Notify::new(),
             end_by: Default::default(),
+            parking: AtomicBool::new(false),
+            parked: AtomicBool::new(false),
+            filled: Default::default(),
             prompted: tokio::sync::Notify::new(),
             secret_asked: AtomicBool::new(false),
             #[cfg(unix)]
             tap: std::sync::OnceLock::new(),
+            convo: Mutex::default(),
         };
         (sh, rx)
     }
@@ -2347,6 +2538,17 @@ mod tests {
         let line = sh.shell.lock().unwrap().clone();
         assert!(!line.prefill && !line.empty);
         assert_eq!(sh.status().input, 0, "nobody typed it");
+    }
+
+    /// With `enter` it runs: one Enter behind it, and no line end of its own.
+    #[tokio::test(start_paused = true)]
+    async fn a_command_to_run_gets_one_enter() {
+        let (sh, mut rx) = shared_with_input(30, 4);
+        *sh.shell.lock().unwrap() = super::super::shell::ShellState { hooked: true, prefill: true, ..Default::default() };
+        let sh = Arc::new(sh);
+        spawn_prefill_with(&sh, Some("claude -c\n".into()), true, true);
+        sh.prompted.notify_one();
+        assert_eq!(rx.recv().await.unwrap(), b"claude -c\r");
     }
 
     #[tokio::test(start_paused = true)]

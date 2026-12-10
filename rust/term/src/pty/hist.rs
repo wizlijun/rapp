@@ -38,6 +38,10 @@ pub enum Line {
         at: u64,
         #[serde(skip_serializing_if = "Option::is_none")]
         by: Option<By>,
+        /// Which way the command it pre-types takes its program's conversation up ([`Fill::how`](super::resume::Fill::how)):
+        /// `none` when it pre-types none.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        convo: Option<String>,
     },
     /// The user's input. A command without a text is one that was not kept, as it may hold a secret.
     In {
@@ -435,7 +439,8 @@ mod tests {
         let some = |s: &str| Some(s.to_string());
         for (line, want) in [
             (Line::Open { at: 1, by: None }, r#"{"t":"open","at":1}"#),
-            (Line::Resume { at: 1, by: Some(by) }, r#"{"t":"resume","at":1,"by":{"dev":"d","term":"term:pty:x","name":"boss"}}"#),
+            (Line::Resume { at: 1, by: Some(by), convo: None }, r#"{"t":"resume","at":1,"by":{"dev":"d","term":"term:pty:x","name":"boss"}}"#),
+            (Line::Resume { at: 1, by: None, convo: some("latest") }, r#"{"t":"resume","at":1,"convo":"latest"}"#),
             (Line::In { at: 1, src: Src::Text, text: some("a\nb"), cut: true }, r#"{"t":"in","at":1,"src":"text","text":"a\nb","cut":true}"#),
             (Line::In { at: 1, src: Src::Cmd, text: None, cut: false }, r#"{"t":"in","at":1,"src":"cmd"}"#),
             (Line::In { at: 1, src: Src::Keys, text: None, cut: false }, r#"{"t":"in","at":1,"src":"keys"}"#),
@@ -541,7 +546,7 @@ mod tests {
         let before = MAX_LOG - 100;
         let key = long(d.path(), before);
         let mut log = Log::open(d.path(), &key).unwrap();
-        let (resume, end) = (Line::Resume { at: NOW, by: None }, Line::End { at: NOW, how: "exited".into(), by: None });
+        let (resume, end) = (Line::Resume { at: NOW, by: None, convo: None }, Line::End { at: NOW, how: "exited".into(), by: None });
         (0..10).for_each(|n| log.add(&said(n)).unwrap());
         log.add(&end).unwrap();
         let mut log = Log::open(d.path(), &key).unwrap();

@@ -1,5 +1,6 @@
 //! `rapp term ls|open|send|read|wait|end` (term-commands spec §4): a program looks after the terminals of this device and of
-//! others through the local service's IPC. `rapp term hist|show` (session-history spec §7.1) tell what became of this device's.
+//! others through the local service's IPC. `rapp term park|resume` (session-history spec §7.3) put one away and take one up
+//! again. `rapp term hist|show` (session-history spec §7.1) tell what became of this device's.
 //! The result goes to stdout; a failure is one line on stderr. With `--json` stdout has exactly one JSON object, either way.
 //! What is sent, or run in a new terminal, is in no message.
 
@@ -11,7 +12,7 @@ use std::io::Write;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, Lines};
 
-pub const VERBS: [&str; 8] = ["ls", "open", "send", "read", "wait", "end", "hist", "show"];
+pub const VERBS: [&str; 10] = ["ls", "open", "send", "read", "wait", "end", "park", "resume", "hist", "show"];
 /// The most bytes one `send` takes: `pty::reply::MAX_TEXT` of rapp-term.
 const MAX_TEXT: usize = 3000;
 /// The most rows of history one `read` takes: `wire::MAX_HISTORY` of rapp-term.
@@ -46,13 +47,18 @@ pub enum What {
     Ls { device: Option<String> },
     /// `cwd` as it was typed; none is the current directory, on another device the home there.
     /// `hold`: how long to wait for a person when the command must be let through (exec-permission spec §4.6).
-    Open { device: Option<String>, name: Option<String>, cwd: Option<String>, argv: Vec<String>, hold: Option<u64> },
+    /// `no_pin`: its program's conversation gets no id of rApp's.
+    Open { device: Option<String>, name: Option<String>, cwd: Option<String>, argv: Vec<String>, hold: Option<u64>, no_pin: bool },
     /// `allow_once`, `deny`: the answers to a permission question (§4.5); `note`: why, or an opinion (§4.4, §4.8).
     Send { at: Session, text: String, enter: bool, keys: Vec<String>, answer: Option<u64>, gate: Gate },
     Read { at: Session, lines: u32 },
     /// `timeout` in seconds.
     Wait { at: Session, after: Option<u64>, timeout: u64 },
     End { at: Session },
+    /// `force`: also while its program works or asks.
+    Park { at: Session, force: bool },
+    /// `run`: the command it pre-types is run at once.
+    Resume { at: Session, run: bool },
     Hist { device: Option<String> },
     Show { at: Session },
 }
@@ -102,6 +108,7 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
     let (mut enter, mut keys, mut answer) = (true, Vec::new(), None);
     let (mut lines, mut after, mut timeout) = (0, None, TIMEOUT);
     let mut gate = Gate::default();
+    let (mut no_pin, mut force, mut run) = (false, false, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match (verb, a.as_str()) {
@@ -109,6 +116,9 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
             ("open", "--on") => device = Some(value(&mut it, "--on 后面要写设备")?),
             ("open", "--name") => name = Some(value(&mut it, "--name 后面要写名字")?),
             ("open", "--cwd") => cwd = Some(value(&mut it, "--cwd 后面要写目录")?),
+            ("open", "--no-pin") => no_pin = true,
+            ("park", "--force") => force = true,
+            ("resume", "--run") => run = true,
             ("send", "--no-enter") => enter = false,
             ("send", "--keys") => {
                 keys = value(&mut it, KEYS)?.split(',').map(String::from).collect();
@@ -160,7 +170,7 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
     }
     let what = match verb {
         "open" if !words.is_empty() => return Err("要运行的命令写在 -- 后面".into()),
-        "open" => What::Open { device, name, cwd, argv: tail.unwrap_or_default().to_vec(), hold: gate.hold },
+        "open" => What::Open { device, name, cwd, argv: tail.unwrap_or_default().to_vec(), hold: gate.hold, no_pin },
         "send" => {
             words.extend(tail.filter(|t| !t.is_empty()).map(|t| t.join(" ")));
             let mut words = words.into_iter();
@@ -205,6 +215,8 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
                 "read" => What::Read { at, lines },
                 "wait" => What::Wait { at, after, timeout },
                 "show" => What::Show { at },
+                "park" => What::Park { at, force },
+                "resume" => What::Resume { at, run },
                 _ => What::End { at },
             }
         }
@@ -254,6 +266,7 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
     let text = |k: &str| plain(r[k].as_str().unwrap_or_default());
     let line = match code {
         "not found" if verb == "show" => "没有这个终端的记录；开着的用 rapp term ls 看，结束了的用 rapp term hist 看",
+        "not found" if verb == "resume" => "没有这个终端的记录；结束了的用 rapp term hist 看",
         "not found" => "没有这个终端，可能已经结束；用 rapp term ls 看现有的",
         "ambiguous" => {
             let ids: Vec<String> = r["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).map(plain).collect();
@@ -262,7 +275,10 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
         }
         "gone" if verb == "open" => "新终端刚开就结束了；看看它的 shell 能不能正常启动",
         "gone" => "这个终端已经结束",
+        "busy" if verb == "park" => "程序还在干活或在等确认，没有收起；等它停下（rapp term wait）再收，或者加 --force",
         "busy" => "有终端没有回应，等一会再试",
+        "live" if verb == "resume" => "这个终端还开着，不用接回",
+        "live" => "这个终端还开着",
         "old window" => "这个终端是旧版本开的，重开后再用",
         "asking" => {
             "终端停在确认框，没有送。先用 rapp term read 看它问什么；权限确认框用 --allow-once 或 --deny 加 --answer 状态号（rapp term ls 的第 4 列）答复，只有开它的终端能答复"
@@ -290,8 +306,8 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
             "这个确认框只收按键，没有送。先用 rapp term read 看有哪些选项，再把文字写成选项前面的那个字符，比如 1；要按别的键就写 '' --no-enter --keys 键"
         }
         "empty" => "没有东西可送；写文字或 --keys，或者去掉 --no-enter",
-        "no caller" => "不知道是哪个终端在运行这条命令；结束和答复，要在开它的那个 rApp 终端里运行",
-        "not own" => "这个终端不是当前终端开的；结束和答复，要在开它的那个终端里运行",
+        "no caller" => "不知道是哪个终端在运行这条命令；收起、接回、结束和答复，要在开它的那个 rApp 终端里运行",
+        "not own" => "这个终端不是当前终端开的；收起、接回、结束和答复，要在开它的那个终端里运行",
         "too many" => "当前终端开的终端太多，最多同时 8 个；先用 rapp term end 结束不用的",
         "invalid name" => "名字不能用，没有开终端；不能有冒号、句点和控制字符",
         "no such directory" => "没有这个目录，没有开终端；用 --cwd 写一个有的目录",
@@ -300,16 +316,19 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
             return (code, format!("启动命令没有运行，新终端也没能关掉：{}/{}；看一下，不用就结束它", text("device"), text("term")));
         }
         "invalid command" => "启动命令里有控制字符，没有开终端",
+        "unsupported" if matches!(verb, "park" | "resume") => "这个系统上还不能收起和接回终端",
         "unsupported" => "这个系统上还不能用命令开终端",
         "unreadable" => "这个终端的记录读不出来；看看磁盘和数据目录的权限，再试一次",
         "unsure" => match verb {
             "open" => "没有等到回应，终端可能已经开了；先用 rapp term ls 看，再决定要不要重开",
             "end" => "没有等到回应，终端可能已经结束，也可能过一会才结束；用 rapp term ls 看，还在就再结束一次",
+            "park" => "没有等到回应，终端可能已经收起，也可能过一会才收起；用 rapp term ls 看，还在就再收一次",
+            "resume" => "没有等到回应，终端可能已经接回；先用 rapp term ls 看，再决定要不要重接",
             _ => "没有等到回应，文字可能已经送到；先用 rapp term read 看，再决定要不要重送",
         },
         // Of the others, only an older service says this.
         "other device" if matches!(verb, "hist" | "show") => "终端历史只能在它自己的设备上看；到那台设备上运行 rapp term hist 或 rapp term show",
-        "old device" => "版本旧，不支持 rapp term，什么都没做；先在那台设备上更新 rApp",
+        "old device" => "版本旧，不支持这条 rapp term 命令，什么都没做；先在那台设备上更新 rApp",
         "offline" => "连不上，什么都没做",
         "no key" => "本机还没有接入，连不上别的设备",
         "unknown device" if far => "没有这样的设备",
@@ -468,7 +487,10 @@ fn held(hold: Option<u64>) -> Duration {
 /// The service's answer to `cmd`, or why there is none as one.
 async fn ask(cmd: Value, wait: Duration) -> Value {
     // What changes something may have done so.
-    let silent = if matches!(cmd["cmd"].as_str(), Some("term_open_cmd" | "term_send" | "term_end")) { "unsure" } else { "busy" };
+    let silent = match cmd["cmd"].as_str() {
+        Some("term_open_cmd" | "term_send" | "term_end" | "term_park" | "term_resume") => "unsure",
+        _ => "busy",
+    };
     match ipc::ask(cmd, wait).await {
         Ok(Some(r)) => r,
         Ok(None) => json!({"ok": false, "error": silent}),
@@ -499,6 +521,18 @@ async fn must(json: bool, verb: &str, cmd: Value, wait: Duration) -> Value {
         refuse(json, verb, &r);
     }
     r
+}
+
+/// The line of a command that did something to one terminal: `<device>/<id>`.
+fn at_line(r: &Value) -> String {
+    format!("{}/{}\n", cell(&r["device"]), cell(&r["term"]))
+}
+
+/// What `resume` prints: the terminal, and which way it took its program's conversation up. Taking up the last one where it
+/// starts, it may be another: that goes to stderr too.
+fn resumed(r: &Value) -> (String, Option<&'static str>) {
+    let warn = (r["convo"] == "latest").then_some("接的是这个目录最近一次对话，可能不是原来那次");
+    (format!("{}convo={}\n", at_line(r), cell(&r["convo"])), warn)
 }
 
 /// `v` as one cell of a line.
@@ -877,7 +911,7 @@ pub async fn run(what: What, json: bool) {
             }
             done(json, &r, &table(&r))
         }
-        What::Open { device, name, cwd, argv, hold } => {
+        What::Open { device, name, cwd, argv, hold, no_pin } => {
             // Another device goes by what was typed. Which one `device` means, the service knows.
             let here = absolute(cwd.as_deref());
             if here.is_none() && device.is_none() {
@@ -891,8 +925,11 @@ pub async fn run(what: What, json: bool) {
             if let Some(h) = hold {
                 cmd["hold"] = json!(h);
             }
+            if no_pin {
+                cmd["no_pin"] = json!(true);
+            }
             let r = must(json, "open", cmd, OPEN_CALL + held(hold)).await;
-            done(json, &r, &format!("{}/{}\n", cell(&r["device"]), cell(&r["term"])))
+            done(json, &r, &at_line(&r))
         }
         What::Send { at, text, enter, keys, answer, gate } => {
             if text.len() > MAX_TEXT {
@@ -927,6 +964,27 @@ pub async fn run(what: What, json: bool) {
         What::End { at } => {
             let r = must(json, "end", json!({"cmd": "term_end", "device": at.device, "caller": caller, "term": at.term}), CALL).await;
             done(json, &r, "")
+        }
+        What::Park { at, force } => {
+            let mut cmd = json!({"cmd": "term_park", "device": at.device, "caller": caller, "term": at.term});
+            if force {
+                cmd["force"] = json!(true);
+            }
+            let r = must(json, "park", cmd, CALL).await;
+            done(json, &r, &at_line(&r))
+        }
+        What::Resume { at, run } => {
+            let mut cmd = json!({"cmd": "term_resume", "device": at.device, "caller": caller, "term": at.term});
+            if run {
+                cmd["run"] = json!(true);
+            }
+            // It opens a window, as an open does.
+            let r = must(json, "resume", cmd, OPEN_CALL).await;
+            let (text, warn) = resumed(&r);
+            if let Some(w) = warn.filter(|_| !json) {
+                eprintln!("{}", named(&r, w));
+            }
+            done(json, &r, &text)
         }
         What::Hist { device } => {
             let r = must(json, "hist", json!({"cmd": "term_hist", "device": device}), CALL).await;
@@ -967,6 +1025,7 @@ mod tests {
             cwd: cwd.map(Into::into),
             argv: words(argv),
             hold: None,
+            no_pin: false,
         };
         for (args, what, json) in [
             (&["ls"][..], What::Ls { device: None }, false),
@@ -996,9 +1055,34 @@ mod tests {
             (&["show", "w"], What::Show { at: here("w") }, false),
             (&["show", "mini/1796734500t00", "--json"], What::Show { at: Session { device: Some("mini".into()), term: "1796734500t00".into() } }, true),
             (&["end", "term:pty:a", "--json"], What::End { at: here("term:pty:a") }, true),
+            (&["park", "w"], What::Park { at: here("w"), force: false }, false),
+            (&["park", "mini/w", "--force", "--json"], What::Park { at: Session { device: Some("mini".into()), term: "w".into() }, force: true }, true),
+            (&["resume", "w", "--run"], What::Resume { at: here("w"), run: true }, false),
+            (&["resume", "w", "--json"], What::Resume { at: here("w"), run: false }, true),
+            (
+                &["open", "--no-pin", "--", "claude"],
+                What::Open { device: None, name: None, cwd: None, argv: words(&["claude"]), hold: None, no_pin: true },
+                false,
+            ),
         ] {
             assert_eq!(p(args), Ok((what, json)), "{args:?}");
         }
+        assert_eq!(p(&["park"]), Err("要写会话".into()));
+        assert_eq!(p(&["resume"]), Err("要写会话".into()));
+        assert_eq!(p(&["resume", "w", "--force"]), Err("不认识的选项：--force".into()));
+        assert_eq!(p(&["park", "w", "--run"]), Err("不认识的选项：--run".into()));
+        assert_eq!(p(&["park", "w", "x"]), Err("多写了：x".into()));
+    }
+
+    /// What `park` and `resume` print.
+    #[test]
+    fn park_and_resume_say_where() {
+        let parked = json!({"ok": true, "device": "123456789", "term": "term:pty:a"});
+        assert_eq!(at_line(&parked), "123456789/term:pty:a\n");
+        let resumed_by = |convo: &str| resumed(&json!({"ok": true, "device": "123456789", "term": "term:pty:a", "convo": convo}));
+        assert_eq!(resumed_by("id"), ("123456789/term:pty:a\nconvo=id\n".into(), None));
+        assert_eq!(resumed_by("tag").1, None);
+        assert_eq!(resumed_by("latest"), ("123456789/term:pty:a\nconvo=latest\n".into(), Some("接的是这个目录最近一次对话，可能不是原来那次")));
     }
 
     #[test]
@@ -1066,6 +1150,10 @@ mod tests {
             &["end"],
             &["end", "a", "b"],
             &["end", "w", "--force"],
+            &["park"],
+            &["park", "w", "--run"],
+            &["resume", "w", "--force"],
+            &["resume", "a", "b"],
         ] {
             let line = p(args).expect_err(&format!("{args:?}"));
             assert!(!line.is_empty() && !line.contains(SECRET) && !line.contains('\n'), "{args:?}: {line}");
@@ -1082,7 +1170,7 @@ mod tests {
             (
                 3,
                 &[
-                    "unsure", "left open", "busy", "old window", "changed", "typed", "too many", "no prompt", "unsupported", "old device",
+                    "unsure", "left open", "busy", "old window", "changed", "typed", "too many", "no prompt", "unsupported", "old device", "live",
                     "offline", "no key", "unknown device", "no id yet", "unknown cmd", "not_running", "failed", "whatever",
                 ],
             ),
@@ -1173,7 +1261,7 @@ mod tests {
     #[test]
     fn far_failures_name_the_device() {
         for (error, line) in [
-            ("old device", "版本旧，不支持 rapp term，什么都没做；先在那台设备上更新 rApp"),
+            ("old device", "版本旧，不支持这条 rapp term 命令，什么都没做；先在那台设备上更新 rApp"),
             ("offline", "连不上，什么都没做"),
         ] {
             for verb in VERBS {
@@ -1236,6 +1324,22 @@ mod tests {
         assert!(line("open", json!({"error": "gone", "term": "term:pty:a"})).contains("新终端"));
         assert_eq!(line("read", json!({"error": "old window"})), "这个终端是旧版本开的，重开后再用");
         assert_eq!(line("ls", json!({"error": "unknown cmd"})), "本机的 rApp 服务版本旧，重开 rApp 再试");
+        let busy = line("park", json!({"error": "busy", "term": "term:pty:a"}));
+        assert_eq!(busy, "程序还在干活或在等确认，没有收起；等它停下（rapp term wait）再收，或者加 --force");
+        assert_eq!(line("resume", json!({"error": "live", "term": "term:pty:a"})), "这个终端还开着，不用接回");
+        assert_eq!(line("park", json!({"error": "live", "term": "term:pty:a"})), "这个终端还开着");
+        assert_eq!(line("resume", json!({"error": "not found"})), "没有这个终端的记录；结束了的用 rapp term hist 看");
+        for verb in ["park", "resume", "end", "send"] {
+            for code in ["not own", "no caller"] {
+                assert!(line(verb, json!({"error": code})).contains("收起、接回、结束和答复"), "{verb} {code}");
+            }
+        }
+        for verb in ["park", "resume"] {
+            assert_eq!(line(verb, json!({"error": "unsupported"})), "这个系统上还不能收起和接回终端");
+            assert!(line(verb, json!({"error": "unsure"})).contains("rapp term ls"), "{verb}");
+        }
+        assert_eq!(line("open", json!({"error": "unsupported"})), "这个系统上还不能用命令开终端");
+        assert_eq!((exit("busy"), exit("live"), exit("not own"), exit("no caller")), (3, 3, 5, 5));
     }
 
     #[test]

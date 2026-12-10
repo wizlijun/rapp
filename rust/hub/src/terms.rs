@@ -118,7 +118,16 @@ fn stopped(op: &Op, id: &str, e: &anyhow::Error) -> Option<Value> {
     let Op::RestoreTerms { .. } = op else { return None };
     let r = e.downcast_ref::<crate::link::Refused>()?;
     let ids = r.reply["ids"].as_array().filter(|a| !a.is_empty())?;
-    Some(json!({"event":"terms_restored","id":id,"terms":ids,"error":r.error}))
+    let mut e = json!({"event":"terms_restored","id":id,"terms":ids,"error":r.error});
+    with_latest(&mut e, &r.reply);
+    Some(e)
+}
+
+/// Adds the reply's `latest` (the terminals resumed from the directory's latest conversation) to the event, when it has one.
+fn with_latest(e: &mut Value, reply: &Value) {
+    if let Some(l) = reply.get("latest").filter(|l| l.is_array()) {
+        e["latest"] = l.clone();
+    }
 }
 
 /// The event that tells the GUI how its terminal command `op` went on device `id`, `r` being the reply.
@@ -127,7 +136,11 @@ fn event(op: &Op, id: &str, r: &Value) -> Value {
         Op::RenameTerm { term, .. } => json!({"event":"term_renamed","id":id,"term":term}),
         Op::EndTerm { term } => json!({"event":"term_ended","id":id,"term":term}),
         Op::ReplyTerm { term, .. } => json!({"event":"term_replied","id":id,"term":term}),
-        Op::RestoreTerms { .. } => json!({"event":"terms_restored","id":id,"terms":r["ids"]}),
+        Op::RestoreTerms { .. } => {
+            let mut e = json!({"event":"terms_restored","id":id,"terms":r["ids"]});
+            with_latest(&mut e, r);
+            e
+        }
         Op::ForgetTerms { .. } => json!({"event":"terms_forgotten","id":id}),
         Op::SetTermApps { .. } => json!({"event":"term_apps_set","id":id}),
         _ => {
@@ -296,6 +309,8 @@ mod tests {
         let op = Op::RestoreTerms { keys: vec![], app: None };
         let e = event(&op, "d1", &json!({"ok": true, "ids": ["term:pty:a", "term:pty:b"]}));
         assert_eq!(e, json!({"event":"terms_restored","id":"d1","terms":["term:pty:a","term:pty:b"]}));
+        let e = event(&op, "d1", &json!({"ok": true, "ids": ["term:pty:a", "term:pty:b"], "latest": ["term:pty:b"]}));
+        assert_eq!(e, json!({"event":"terms_restored","id":"d1","terms":["term:pty:a","term:pty:b"],"latest":["term:pty:b"]}));
         let op = Op::ForgetTerms { keys: vec!["k".into()] };
         assert_eq!(event(&op, "d1", &json!({"ok": true, "forgot": 1})), json!({"event":"terms_forgotten","id":"d1"}));
     }
@@ -309,6 +324,11 @@ mod tests {
         assert_eq!(
             stopped(&op, "d1", &e),
             Some(json!({"event":"terms_restored","id":"d1","terms":["term:pty:a"],"error":"no shell"}))
+        );
+        let e = refused(json!({"ok": false, "error": "no shell", "ids": ["term:pty:a"], "latest": ["term:pty:a"]}));
+        assert_eq!(
+            stopped(&op, "d1", &e),
+            Some(json!({"event":"terms_restored","id":"d1","terms":["term:pty:a"],"error":"no shell","latest":["term:pty:a"]}))
         );
         // Nothing opened, another command, or no reply at all: the error as it was.
         assert_eq!(stopped(&op, "d1", &refused(json!({"ok": false, "error": "no shell", "ids": []}))), None);

@@ -1,4 +1,6 @@
 #![cfg(unix)]
+#[path = "common/fake.rs"]
+mod fake;
 #[path = "common/pty.rs"]
 mod pty;
 
@@ -2878,22 +2880,37 @@ fn fake_holder(
     status: Value,
     answer: impl Fn(&str) -> Option<String> + Send + 'static,
 ) -> (JoinHandle<()>, mpsc::UnboundedReceiver<rapp_term::pty::local::Head>) {
+    fake_holder_with(w, move || status.clone(), answer)
+}
+
+/// [`fake_holder`] whose status is what `status` gives each time it is asked, on top of the least there is.
+fn fake_holder_with(
+    w: &Worker,
+    status: impl Fn() -> Value + Send + 'static,
+    answer: impl Fn(&str) -> Option<String> + Send + 'static,
+) -> (JoinHandle<()>, mpsc::UnboundedReceiver<rapp_term::pty::local::Head>) {
     let dir = w.pty_dir();
     let token = rapp_term::pty::local::token(&dir).unwrap();
     let pid = std::process::id();
     let sock = dir.join(format!("pty/{pid}.sock"));
     let _ = std::fs::remove_file(&sock);
     let l = tokio::net::UnixListener::bind(sock).unwrap();
-    let mut st = json!({"v": 2, "name": "fake", "command": "zsh -l", "cols": 80, "rows": 24, "activity": 5, "viewers": 0,
+    let least = json!({"v": 2, "name": "fake", "command": "zsh -l", "cols": 80, "rows": 24, "activity": 5, "viewers": 0,
         "pid": pid, "key": "0123456789abcdef", "reply": true});
-    st.as_object_mut().unwrap().extend(status.as_object().unwrap().clone());
     let (tx, asked) = mpsc::unbounded_channel();
     let task = tokio::spawn(async move {
         let mut held = Vec::new();
         loop {
             let (mut s, _) = l.accept().await.unwrap();
             let Ok(head) = rapp_term::pty::local::read_head(&mut BufReader::new(&mut s), &token).await else { continue };
-            let line = if head.op == "status" { Some(format!("{st}\n")) } else { answer(&head.op) };
+            let line = match head.op == "status" {
+                true => {
+                    let mut st = least.clone();
+                    st.as_object_mut().unwrap().extend(status().as_object().unwrap().clone());
+                    Some(format!("{st}\n"))
+                }
+                false => answer(&head.op),
+            };
             if head.op != "status" {
                 let _ = tx.send(head);
             }
@@ -3791,5 +3808,485 @@ async fn open_with_a_command_asks_first_and_a_no_ends_the_terminal() {
     let lines = audit_lines(root.path());
     assert!(lines.iter().all(|l| l["via"] == "open"), "{lines:?}");
     end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
+
+// ---- Putting a terminal away (`park_cmd`), and taking one that is not alive up again (`resume_cmd`) ----
+
+fn park_cmd(who: Option<&str>, term: &str, force: bool) -> Value {
+    json!({"op": "park_cmd", "here": DEV, "caller": who.map(caller), "term": term, "force": force})
+}
+
+fn resume_cmd(who: Option<&str>, term: &str, run: bool) -> Value {
+    json!({"op": "resume_cmd", "here": DEV, "caller": who.map(caller), "term": term, "run": run})
+}
+
+/// A worker that opens real windows ([`launcher`]), whose shells find a fake `claude` ([`fake::fake_claude`]) and `codex`
+/// ([`fake::fake_bin`]) first;
+/// and the logs those two write.
+async fn parking_worker() -> (Worker, std::path::PathBuf, std::path::PathBuf) {
+    let dir = short_dir();
+    let script = launcher(dir.path(), "");
+    let (bin, home) = (dir.path().join("bin"), dir.path().join("home"));
+    std::fs::create_dir(&bin).unwrap();
+    let (claude, codex) = (dir.path().join("claude.log"), dir.path().join("codex.log"));
+    fake::fake_claude(&bin, &claude);
+    fake::fake_bin(&bin, "codex", &codex);
+    for f in [".zshrc", ".bash_profile"] {
+        let rc = std::fs::read_to_string(home.join(f)).unwrap();
+        std::fs::write(home.join(f), format!("{rc}PATH='{}':$PATH\n", bin.display())).unwrap();
+    }
+    (Worker::start_with(dir, None, None, Some(&script)).await, claude, codex)
+}
+
+/// The key in the id `id`.
+fn key_in(id: &str) -> &str {
+    id.strip_prefix("term:pty:").unwrap()
+}
+
+/// Waits until the record of `id` is one that `ok` takes.
+async fn wait_snap(w: &Worker, id: &str, ok: impl Fn(&rapp_term::pty::saved::Snapshot) -> bool) -> rapp_term::pty::saved::Snapshot {
+    let end = Instant::now() + Duration::from_secs(15);
+    loop {
+        let s = rapp_term::pty::saved::read(&w.pty_dir(), key_in(id));
+        if let Some(s) = s.as_ref().filter(|s| ok(s)) {
+            return s.clone();
+        }
+        assert!(Instant::now() < end, "the record of {id} never came to be: {s:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// The timeline of `id`: only its starts and ends, each in a word.
+fn starts_and_ends(w: &Worker, id: &str) -> Vec<String> {
+    let lines = rapp_term::pty::hist::page(&w.pty_dir(), key_in(id), 0).map(|(l, _)| l).unwrap_or_default();
+    let word = |l: &Value| match l["t"].as_str()? {
+        "end" => Some(format!("end {}", l["how"].as_str()?)),
+        t @ ("open" | "resume") => Some(t.to_string()),
+        _ => None,
+    };
+    lines.iter().filter_map(word).collect()
+}
+
+/// The lines of `log`; none while there is no such file.
+fn log_lines(log: &Path) -> Vec<String> {
+    std::fs::read_to_string(log).map(|s| s.lines().map(String::from).collect()).unwrap_or_default()
+}
+
+/// Waits until the lines of `log` are ones that `ok` takes.
+async fn wait_log(log: &Path, ok: impl Fn(&[String]) -> bool) -> Vec<String> {
+    let end = Instant::now() + Duration::from_secs(15);
+    loop {
+        let lines = log_lines(log);
+        if ok(&lines) {
+            return lines;
+        }
+        assert!(Instant::now() < end, "the log is still {lines:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Waits until the screen of `term` has `text`.
+async fn wait_screen(w: &Worker, term: &str, text: &str) {
+    let end = Instant::now() + Duration::from_secs(15);
+    loop {
+        let v = one(w, json!({"op": "read", "term": term, "lines": 0})).await;
+        if v["text"].as_str().is_some_and(|s| s.contains(text)) {
+            return;
+        }
+        assert!(Instant::now() < end, "never {text:?}: {v}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Fails unless the process `pid` is gone within `most`.
+fn gone_within(pid: u32, most: Duration) {
+    let at = Instant::now();
+    while rapp_term::pty::saved::pid_alive(pid) {
+        assert!(at.elapsed() < most, "still there after {most:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A timeline as one that ended has it.
+const OPENED: &str = "{\"t\":\"open\",\"at\":10}\n";
+/// The id of a conversation of claude.
+const U: &str = "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b";
+
+/// §11 第 2 段第 1 条: taken up again, it is the same terminal, in the directory and with the environment it had.
+#[tokio::test]
+async fn park_then_resume_keeps_key_dir_and_env() {
+    let (w, _, _) = parking_worker().await;
+    if !hooked(&w).await {
+        return;
+    }
+    let dir = w.pty_dir();
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let (sub, venv) = (format!("{cwd}/sub"), format!("{cwd}/venv"));
+    std::fs::create_dir(&sub).unwrap();
+    let v = one(&w, open_cmd(Some(&boss), Some("kid"), &cwd, &[])).await;
+    let kid = v["term"].as_str().unwrap().to_string();
+    let v = one(&w, say(None, &kid, &format!("cd {sub} && export VIRTUAL_ENV={venv}"), None)).await;
+    assert_eq!(v["ok"], true, "{v}");
+    let had = wait_snap(&w, &kid, |s| s.cwd.as_deref() == Some(&sub) && s.venv.as_deref() == Some(&venv)).await;
+    let pid = pty::wait_status(&dir, "kid").await.pid;
+    assert_eq!(one(&w, park_cmd(Some(&boss), &kid, false)).await, json!({"ok": true, "term": kid}));
+    gone_within(pid, Duration::from_secs(2));
+    assert_eq!(wait_snap(&w, &kid, |s| s.end.is_some()).await.end.unwrap().how, "parked");
+    let v = one(&w, resume_cmd(Some(&boss), &kid, false)).await;
+    assert_eq!((&v["ok"], &v["term"]), (&json!(true), &json!(kid)), "{v}");
+    let end = Instant::now() + Duration::from_secs(10);
+    while pty::wait_status(&dir, "kid").await.cwd.as_deref() != Some(&sub) {
+        assert!(Instant::now() < end, "not back in its directory");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let now = wait_snap(&w, &kid, |s| s.end.is_none()).await;
+    assert_eq!((now.venv, now.cwd), (had.venv, had.cwd));
+    let t = starts_and_ends(&w, &kid);
+    assert_eq!(t[t.len() - 2..], ["end parked", "resume"], "{t:?}");
+    end_all(&dir).await;
+    w.stop().await;
+}
+
+/// §11 第 2 段第 4 条: whichever way it ended.
+#[tokio::test]
+async fn an_ended_one_can_be_resumed() {
+    let (w, _, _) = parking_worker().await;
+    if !hooked(&w).await {
+        return;
+    }
+    let dir = w.pty_dir();
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let mut ids = Vec::new();
+    for name in ["a", "b", "c"] {
+        let v = one(&w, open_cmd(Some(&boss), Some(name), &cwd, &[])).await;
+        ids.push(v["term"].as_str().unwrap().to_string());
+    }
+    assert_eq!(one(&w, end_own(Some(&boss), &ids[0])).await["ok"], true);
+    assert_eq!(one(&w, say(None, &ids[1], "exit", None)).await["ok"], true);
+    let pid = pty::wait_status(&dir, "c").await.pid;
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGHUP) }, 0);
+    for (id, how) in ids.iter().zip(["ended", "exited", "signal"]) {
+        wait_gone(&w, id).await;
+        assert_eq!(wait_snap(&w, id, |s| s.end.is_some()).await.end.unwrap().how, how);
+        let v = one(&w, resume_cmd(Some(&boss), id, false)).await;
+        assert_eq!((&v["ok"], &v["term"]), (&json!(true), &json!(id)), "{how}: {v}");
+    }
+    end_all(&dir).await;
+    w.stop().await;
+}
+
+/// §11 第 2 段第 5 条.
+#[tokio::test]
+async fn park_while_working_is_busy_and_the_terminal_stays() {
+    let (w, _, _) = parking_worker().await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let works = ["/bin/sh", "-c", "printf '\\033]7501;state=working\\007'; sleep 60"];
+    let v = one(&w, open_cmd(Some(&boss), Some("kid"), &cwd, &works)).await;
+    let kid = v["term"].as_str().unwrap().to_string();
+    wait_st(&w, &kid, "working").await;
+    let v = one(&w, park_cmd(Some(&boss), &kid, false)).await;
+    assert_eq!((&v["error"], &v["term"]), (&json!("busy"), &json!(kid)), "{v}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let told = one(&w, json!({"op": "told"})).await;
+    assert!(told["terms"].as_array().unwrap().iter().any(|t| t["id"] == kid), "{told}");
+    assert_eq!(one(&w, park_cmd(Some(&boss), &kid, true)).await, json!({"ok": true, "term": kid}));
+    wait_gone(&w, &kid).await;
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
+/// The command pre-typed, and which way it takes its conversation up: by its id, as the last one there, or not at all.
+#[tokio::test]
+async fn resume_says_which_way() {
+    let (w, _, _) = parking_worker().await;
+    if !hooked(&w).await {
+        return;
+    }
+    let dir = w.pty_dir();
+    let shell = default_shell(&w).await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let by = json!({"dev": DEV, "term": boss, "name": "boss"});
+    let id_convo = json!({"prog": "claude", "how": "id", "value": U});
+    for (key, cmd, convo, how, typed) in [
+        (K1, "claude", Some(id_convo), "id", format!("claude --resume {U}")),
+        (K2, "claude", None, "latest", "claude --continue".to_string()),
+        (K3, "npm run dev", None, "none", "npm run dev".to_string()),
+    ] {
+        let prog = cmd.split(' ').next().unwrap();
+        let mut snap = json!({"key": key, "name": format!("r{}", &key[15..]), "shell": shell, "cwd": cwd, "cmd": cmd, "prog": prog,
+            "by": by, "end": {"how": "exited", "at": 20}});
+        if let Some(c) = convo {
+            snap["convo"] = c;
+        }
+        write_record(&dir, snap, OPENED);
+        let id = format!("term:pty:{key}");
+        assert_eq!(one(&w, resume_cmd(Some(&boss), &id, false)).await, json!({"ok": true, "term": id, "convo": how}));
+        wait_screen(&w, &id, &typed).await;
+    }
+    end_all(&dir).await;
+    w.stop().await;
+}
+
+/// With `run` the command is run at once; without, it waits for Enter.
+#[tokio::test]
+async fn resume_run_presses_enter() {
+    let (w, claude, _) = parking_worker().await;
+    if !hooked(&w).await {
+        return;
+    }
+    let dir = w.pty_dir();
+    let shell = default_shell(&w).await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    for key in [K1, K2] {
+        let snap = json!({"key": key, "name": format!("r{}", &key[15..]), "shell": shell, "cwd": cwd, "cmd": "claude", "prog": "claude",
+            "by": {"dev": DEV, "term": boss, "name": "boss"}, "convo": {"prog": "claude", "how": "id", "value": U},
+            "end": {"how": "parked", "at": 20}});
+        write_record(&dir, snap, OPENED);
+    }
+    let (run, wait) = (format!("term:pty:{K1}"), format!("term:pty:{K2}"));
+    assert_eq!(one(&w, resume_cmd(Some(&boss), &run, true)).await, json!({"ok": true, "term": run, "convo": "id"}));
+    let at = Instant::now();
+    let lines = wait_log(&claude, |l| !l.is_empty()).await;
+    assert!(at.elapsed() < WAIT, "it ran only after {:?}", at.elapsed());
+    assert_eq!(lines[0], format!("--resume {U}"));
+    std::fs::remove_file(&claude).unwrap();
+    assert_eq!(one(&w, resume_cmd(Some(&boss), &wait, false)).await, json!({"ok": true, "term": wait, "convo": "id"}));
+    wait_screen(&w, &wait, &format!("claude --resume {U}")).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!claude.exists(), "it ran: {:?}", log_lines(&claude));
+    end_all(&dir).await;
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn resume_refuses() {
+    let w = Worker::start(None).await;
+    let dir = w.pty_dir();
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_other, other) = window(&w, "other", CAT).await;
+    let (_kid, kid) = child(&w, "kid", CAT, &boss, "boss").await;
+    for term in [kid.as_str(), "kid"] {
+        assert_eq!(one(&w, resume_cmd(Some(&boss), term, false)).await, json!({"error": "live", "term": kid}), "{term}");
+    }
+    for none in ["term:pty:00000000000000ff", "00000000000000ff", "nobody"] {
+        assert_eq!(one(&w, resume_cmd(Some(&boss), none, false)).await, json!({"error": "not found"}), "{none}");
+    }
+    let by = |term: &str, name: &str| json!({"dev": DEV, "term": term, "name": name});
+    write_record(&dir, json!({"key": K1, "name": "theirs", "by": by(&other, "other")}), OPENED);
+    write_record(&dir, json!({"key": K2, "name": "nobodys"}), OPENED);
+    let (theirs, nobodys) = (format!("term:pty:{K1}"), format!("term:pty:{K2}"));
+    assert_eq!(one(&w, resume_cmd(Some(&boss), &theirs, false)).await, json!({"error": "not own", "term": theirs}));
+    assert_eq!(one(&w, resume_cmd(Some(&boss), "nobodys", false)).await, json!({"error": "not own", "term": nobodys}));
+    assert_eq!(one(&w, resume_cmd(None, &nobodys, false)).await, json!({"error": "no caller", "term": nobodys}));
+    write_record(&dir, json!({"key": K3, "name": "twin", "by": by(&boss, "boss"), "saved": 30}), OPENED);
+    write_record(&dir, json!({"key": N1, "name": "twin", "by": by(&boss, "boss")}), OPENED);
+    let v = one(&w, resume_cmd(Some(&boss), "twin", false)).await;
+    let mut ids: Vec<&str> = v["ids"].as_array().unwrap().iter().map(|i| i.as_str().unwrap()).collect();
+    ids.sort();
+    assert_eq!((&v["error"], ids), (&json!("ambiguous"), vec![format!("term:pty:{K3}").as_str(), &format!("term:pty:{N1}")]), "{v}");
+    w.stop().await;
+}
+
+/// A restore whose window was too slow may still bring it: a resume of the same one meanwhile is `busy`, and opens no second window.
+#[tokio::test]
+async fn resume_is_busy_while_a_restored_window_may_come() {
+    let (w, log) = logging_worker(false, None).await;
+    let dir = w.pty_dir();
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let by = json!({"dev": DEV, "term": boss, "name": "boss"});
+    write_record(&dir, json!({"key": K1, "name": "r1", "by": by, "started": now_secs() - 100, "saved": now_secs() - 5}), OPENED);
+    let mut c = w.connect(&json!({"op": "restore", "keys": [K1]}), TOKEN).await;
+    assert!(c.line(Duration::from_secs(20)).await.unwrap()["error"].is_string());
+    assert_eq!(launches(&log), 1);
+    let id = format!("term:pty:{K1}");
+    assert_eq!(one(&w, resume_cmd(Some(&boss), &id, false)).await, json!({"error": "busy", "term": id}));
+    assert_eq!(launches(&log), 1, "no second window");
+    w.stop().await;
+}
+
+/// A codex tagged when it is put away is taken up by its tag, and is not tagged again.
+#[tokio::test]
+async fn park_resume_park_again() {
+    let (w, _, codex) = parking_worker().await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let v = one(&w, open_cmd(Some(&boss), Some("kid"), &cwd, &["codex", "-a", "on-request"])).await;
+    let kid = v["term"].as_str().unwrap().to_string();
+    let key = key_in(&kid).to_string();
+    wait_log(&codex, |l| !l.is_empty()).await;
+    wait_st(&w, &kid, "idle").await;
+    assert_eq!(one(&w, park_cmd(Some(&boss), &kid, false)).await, json!({"ok": true, "term": kid}));
+    wait_gone(&w, &kid).await;
+    assert!(log_lines(&codex).contains(&format!("/rename rapp-{key}")), "{:?}", log_lines(&codex));
+    assert_eq!(one(&w, resume_cmd(Some(&boss), &kid, true)).await, json!({"ok": true, "term": kid, "convo": "tag"}));
+    let again = format!("resume rapp-{key} -a on-request");
+    wait_log(&codex, |l| l.first() == Some(&again)).await;
+    wait_st(&w, &kid, "idle").await;
+    assert_eq!(one(&w, park_cmd(Some(&boss), &kid, false)).await, json!({"ok": true, "term": kid}));
+    wait_gone(&w, &kid).await;
+    assert_eq!(log_lines(&codex), [again], "no second tag");
+    let tag = wait_snap(&w, &kid, |s| s.end.is_some()).await.convo.map(|c| (c.how, c.value));
+    assert_eq!(tag, Some(("tag".into(), format!("rapp-{key}"))));
+    assert_eq!(starts_and_ends(&w, &kid), ["open", "end parked", "resume", "end parked"]);
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
+/// A restore says which of the terminals it opened take up the last conversation there, which may be another one.
+#[tokio::test]
+async fn restore_tells_which_took_the_latest() {
+    let (w, _, _) = parking_worker().await;
+    if !hooked(&w).await {
+        return;
+    }
+    let dir = w.pty_dir();
+    let shell = default_shell(&w).await;
+    let (_d, cwd) = real_dir();
+    let now = now_secs();
+    for (key, convo) in [(K1, json!({"prog": "claude", "how": "id", "value": U})), (K2, json!(null))] {
+        let started = if key == K1 { now - 200 } else { now - 100 };
+        let snap = json!({"key": key, "name": format!("r{}", &key[15..]), "shell": shell, "cwd": cwd, "cmd": "claude", "prog": "claude",
+            "convo": convo, "started": started, "saved": now - 50});
+        write_record(&dir, snap, OPENED);
+    }
+    let (with_id, latest) = (format!("term:pty:{K1}"), format!("term:pty:{K2}"));
+    let r = w.ask(json!({"op": "restore"})).await;
+    assert_eq!(r, [json!({"ok": true, "ids": [with_id, latest], "latest": [latest]})]);
+    end_all(&dir).await;
+    w.stop().await;
+}
+
+/// A holder from before `park` cannot be put away.
+#[tokio::test]
+async fn an_old_holder_cannot_park() {
+    let w = Worker::start(None).await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let by = json!({"say": true, "by": {"dev": DEV, "term": boss, "name": "boss"}});
+    let (_task, mut asked) = fake_holder(&w, by, |_| Some("{\"error\":\"unsupported\",\"v\":2}\n".into()));
+    assert_eq!(one(&w, park_cmd(Some(&boss), FAKE, false)).await, json!({"error": "old window", "term": FAKE}));
+    assert_eq!(asked.try_recv().unwrap().op, "park");
+    w.stop().await;
+}
+
+/// `open_cmd` with `no_pin`.
+fn open_unpinned(who: &str, name: &str, cwd: &str, argv: &[&str]) -> Value {
+    let mut req = open_cmd(Some(who), Some(name), cwd, argv);
+    req["no_pin"] = json!(true);
+    req
+}
+
+/// Whether `s` is a version 4 UUID.
+fn uuid4(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    parts.iter().map(|p| p.len()).eq([8, 4, 4, 4, 12])
+        && parts.iter().all(|p| p.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+        && parts[2].starts_with('4')
+        && parts[3].starts_with(['8', '9', 'a', 'b'])
+}
+
+/// §11 第 2 段第 2 条: two of one program in one directory each take their own conversation up again: claude by the id it was
+/// opened with, codex by the tag it got when it was put away. One opened with `no_pin` has no id, and is tagged.
+#[tokio::test]
+async fn two_in_one_dir_each_get_their_own() {
+    let (w, claude, codex) = parking_worker().await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let mut ids: Vec<(String, String)> = Vec::new();
+    for name in ["c1", "c2"] {
+        let v = one(&w, open_cmd(Some(&boss), Some(name), &cwd, &["claude"])).await;
+        let kid = v["term"].as_str().unwrap_or_else(|| panic!("{v}")).to_string();
+        let before = ids.last().map(|(_, id)| format!("--session-id {id}"));
+        let first = wait_log(&claude, |l| l.first().is_some_and(|f| Some(f) != before.as_ref())).await.remove(0);
+        let id = first.strip_prefix("--session-id ").unwrap_or_else(|| panic!("{first}")).to_string();
+        assert!(uuid4(&id), "{id}");
+        wait_st(&w, &kid, "idle").await;
+        ids.push((kid, id));
+    }
+    assert_ne!(ids[0].1, ids[1].1);
+    for (kid, _) in &ids {
+        assert_eq!(one(&w, park_cmd(Some(&boss), kid, false)).await, json!({"ok": true, "term": kid}));
+        wait_gone(&w, kid).await;
+    }
+    for (kid, id) in &ids {
+        assert_eq!(one(&w, resume_cmd(Some(&boss), kid, false)).await, json!({"ok": true, "term": kid, "convo": "id"}));
+        wait_screen(&w, kid, &format!("claude --resume {id}")).await;
+    }
+    let mut tagged = Vec::new();
+    for name in ["x1", "x2"] {
+        let v = one(&w, open_cmd(Some(&boss), Some(name), &cwd, &["codex", "-a", "on-request"])).await;
+        let kid = v["term"].as_str().unwrap_or_else(|| panic!("{v}")).to_string();
+        // Codex takes no id of ours.
+        assert_eq!(wait_log(&codex, |l| !l.is_empty()).await[0], "-a on-request");
+        std::fs::remove_file(&codex).unwrap();
+        wait_st(&w, &kid, "idle").await;
+        tagged.push(kid);
+    }
+    for kid in &tagged {
+        assert_eq!(one(&w, park_cmd(Some(&boss), kid, false)).await, json!({"ok": true, "term": kid}));
+        wait_gone(&w, kid).await;
+    }
+    for kid in &tagged {
+        assert_eq!(one(&w, resume_cmd(Some(&boss), kid, false)).await, json!({"ok": true, "term": kid, "convo": "tag"}));
+        wait_screen(&w, kid, &format!("codex resume rapp-{} -a on-request", key_in(kid))).await;
+    }
+    let v = one(&w, open_unpinned(&boss, "n", &cwd, &["claude"])).await;
+    let kid = v["term"].as_str().unwrap_or_else(|| panic!("{v}")).to_string();
+    wait_log(&claude, |l| l.first().is_some_and(String::is_empty)).await;
+    wait_st(&w, &kid, "idle").await;
+    assert_eq!(one(&w, park_cmd(Some(&boss), &kid, false)).await, json!({"ok": true, "term": kid}));
+    wait_gone(&w, &kid).await;
+    let tag = format!("rapp-{}", key_in(&kid));
+    assert!(log_lines(&claude).contains(&format!("/rename {tag}")), "{:?}", log_lines(&claude));
+    let convo = wait_snap(&w, &kid, |s| s.end.is_some()).await.convo.map(|c| (c.how, c.value));
+    assert_eq!(convo, Some(("tag".into(), tag)));
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
+/// The key came alive while its window opened: the window is another terminal, which is ended again, and the answer is that
+/// the one asked for is live.
+#[tokio::test]
+async fn a_resume_whose_key_came_alive_meanwhile_is_live() {
+    let dir = short_dir();
+    let script = launcher(dir.path(), "");
+    // The launcher copies the window's script here just before it opens the window.
+    let launched = dir.path().join("launched").join("body.txt");
+    let w = Worker::start_with(dir, None, None, Some(&script)).await;
+    let pty = w.pty_dir();
+    let shell = default_shell(&w).await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let by = json!({"dev": DEV, "term": boss, "name": "boss"});
+    write_record(&pty, json!({"key": K1, "name": "kid", "shell": shell, "cwd": cwd, "by": by, "end": {"how": "parked", "at": 20}}), OPENED);
+    let id = format!("term:pty:{K1}");
+    let (task, _asked) = fake_holder_with(&w, move || if launched.exists() { json!({"key": K1}) } else { json!({}) }, |_| None);
+    assert_eq!(one(&w, resume_cmd(Some(&boss), &id, false)).await, json!({"error": "live", "term": id}));
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let told = one(&w, json!({"op": "told"})).await;
+        let ids: Vec<&str> = told["terms"].as_array().unwrap().iter().filter_map(|t| t["id"].as_str()).collect();
+        if ids.iter().all(|t| *t == boss || *t == id) {
+            break;
+        }
+        assert!(Instant::now() < end, "the other one stayed: {told}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    task.abort();
     w.stop().await;
 }

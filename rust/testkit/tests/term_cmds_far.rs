@@ -174,7 +174,7 @@ async fn an_old_device_gets_no_terminal() {
     lists(&b.home(), ID, &[at]);
     for _ in 0..2 {
         let said = b.refused(None, &["open", "--on", "mini", "--name", "w", "--cwd", "/", "--", "ls"], 3).await;
-        assert_eq!(said, "mini：版本旧，不支持 rapp term，什么都没做；先在那台设备上更新 rApp\n");
+        assert_eq!(said, "mini：版本旧，不支持这条 rapp term 命令，什么都没做；先在那台设备上更新 rApp\n");
     }
     // A service asks other devices for more than that by itself.
     let asked: Vec<String> = asked.lock().unwrap().iter().filter(|o| ["term_cmd", "open_term"].contains(&o.as_str())).cloned().collect();

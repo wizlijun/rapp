@@ -7,17 +7,21 @@ rapp hosts
 rapp connect                         本机的连接串：对方在「添加设备」里粘贴就能连上（等同于密码）
 rapp pipe <名字> <端口>
 rapp term ls [设备] [--json]          列出终端：编号、名字、状态、状态号、前台程序、目录、谁开的
-rapp term open [--on 设备] [--name 名字] [--cwd 目录] [--hold 秒] [--json] [-- 命令…]   开一个终端，不抢到前台
+rapp term open [--on 设备] [--name 名字] [--cwd 目录] [--hold 秒] [--no-pin] [--json] [-- 命令…]   开一个终端，不抢到前台
 rapp term send <会话> <文字> [--no-enter] [--keys 键,键…] [--note 一句话] [--hold 秒] [--json]   送文字，默认带回车
 rapp term send <会话> --allow-once|--deny --answer <状态号> [--note 一句话]   答复权限确认框
 rapp term send <会话> --note <意见> --answer <状态号>   只给确认框附一句意见，什么都不送
 rapp term read <会话> [--lines N] [--json]   读当前这一屏
 rapp term wait <会话> [--after 状态号] [--timeout 秒] [--json]   等终端不在忙
 rapp term end <会话> [--json]         结束自己开的终端
+rapp term park <会话> [--force] [--json]     收起自己开的终端：结束进程，记录留着，以后能接回
+rapp term resume <会话> [--run] [--json]     接回自己开的、收起或结束了的终端，原目录、原对话
 rapp term hist [--json]               列出结束了的终端，新的在前：编号、名字、怎么结束的、结束时状态、结束时间、起因
 rapp term show <会话> [--json]        看一个终端干过什么：开着的、结束了的都行
 （<会话> 是 [<设备>/]<编号或名字>；send 里 -- 之后都当文字）
 （hist、show 只看本机的）
+（open 跑 claude、opencode 时给这次对话一个编号，接回时接的就是它；--no-pin 不给）
+（park 时程序在干活或在等确认就不收，--force 照收；resume 默认只把命令填好，--run 直接运行）
 （--on 别的设备时，--cwd 不写就是那台设备的家目录，相对路径也从那里算起）
 （答复提问时，文字就是答案；权限确认框只认 --allow-once、--deny，只有开它的终端能答）
 （往 shell 送命令、带命令开终端，没放开的要东家在手机上点允许：退出码 6 是没同意，7 是还在等，用同样的参数再运行一次接着等）
@@ -86,7 +90,7 @@ pub enum Cmd {
     /// `rapp connect`: this device's connect string.
     Connect,
     Pipe { to: String, port: u16 },
-    /// `rapp term ls|open|send|read|wait|end|hist|show` ([`crate::term`]).
+    /// `rapp term ls|open|send|read|wait|end|park|resume|hist|show` ([`crate::term`]).
     Term { what: crate::term::What, json: bool },
     /// `rapp term restore`: no picks = all; `list` stands alone. With `forget` the picks are keys, whose records are deleted; with
     /// none nothing is, and the terminals are only not offered any more.
@@ -165,7 +169,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             [_, _, extra, ..] => Err(format!("多写了：{extra}")),
         },
         "term" => match rest.split_first() {
-            None => Err("要写 ls、open、send、read、wait、end、hist、show 或 restore".into()),
+            None => Err("要写 ls、open、send、read、wait、end、park、resume、hist、show 或 restore".into()),
             Some((c, rest)) if c == "restore" => term_restore(rest),
             Some((c, rest)) if crate::term::VERBS.contains(&c.as_str()) => crate::term::parse(c, rest).map(|(what, json)| Cmd::Term { what, json }),
             Some((c, _)) => Err(format!("不认识的命令：term {c}")),
@@ -474,6 +478,7 @@ mod tests {
     fn term_commands() {
         assert_eq!(p("term ls --json"), Ok(Cmd::Term { what: crate::term::What::Ls { device: None }, json: true }));
         assert!(crate::term::VERBS.iter().all(|v| USAGE.contains(&format!("\nrapp term {v} "))));
+        assert!(USAGE.lines().any(|l| l.starts_with("rapp term open ") && l.contains("[--no-pin]")));
     }
 
     #[test]
@@ -490,7 +495,7 @@ mod tests {
         for bad in ["x", "2", "1796734500", "1796734500X00", "17967345０0T0", "0123456789ABCDEF", "mini/1796734500T0A", "term:pty:x"] {
             assert_eq!(p(&format!("term restore --forget 1796734500T0A {bad}")).unwrap_err(), format!("--forget 后面只能写编号（rapp term hist 的第 1 列）：{bad}"));
         }
-        assert_eq!(p("term").unwrap_err(), "要写 ls、open、send、read、wait、end、hist、show 或 restore");
+        assert_eq!(p("term").unwrap_err(), "要写 ls、open、send、read、wait、end、park、resume、hist、show 或 restore");
         assert!(p("term restore --list --forget").is_err());
         assert_eq!(p("term restore --bogus").unwrap_err(), "不认识的选项：--bogus");
         assert_eq!(p("term frob").unwrap_err(), "不认识的命令：term frob");
