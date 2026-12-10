@@ -764,3 +764,22 @@ async fn component_off_is_off() {
     let off = |g: &Value| g["why"] == "off" && g["back"] == "start";
     a.until("an off gap", |a| books(&a.root, "attendance.jsonl").iter().any(off)).await;
 }
+
+/// Text terminals switched off for longer than a gap: `term` at once, not `service` once they are back (spec §4.4).
+#[tokio::test]
+async fn terminals_off_is_term() {
+    let a = Rig::start(host_opts(), |root| saved(root, settings(root))).await;
+    a.until("a heartbeat", |a| beat(&a.root)).await;
+    let r = a.ipc(json!({"cmd": "set_term", "allow": false})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    a.wait_item("degraded", Some("文字终端没有打开")).await;
+    let open = |g: &Value| g["why"] == "term" && g["to"].is_null();
+    a.until("a term gap at once", |a| books(&a.root, "attendance.jsonl").iter().any(open)).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let r = a.ipc(json!({"cmd": "set_term", "allow": true})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let back = |g: &Value| g["why"] == "term" && g["back"] == "rapp";
+    a.until("the gap is closed", |a| books(&a.root, "attendance.jsonl").iter().any(back)).await;
+    let gaps = books(&a.root, "attendance.jsonl");
+    assert!(gaps.iter().all(|g| g["why"] == "term"), "{gaps:?}");
+}

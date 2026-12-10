@@ -281,6 +281,10 @@ impl Host {
         // Asked here first: `term::local` logs a `term.json` it cannot read each time.
         if !term::usable(&self.state) {
             ctx.degraded(plan::TERM_OFF);
+            // The service and the component are up: the Host is off its terminal (`term`), from this look on.
+            if unless_stopped(ctx, tokio::fs::metadata(&self.cfg.dir)).await?.is_ok_and(|m| m.is_dir()) {
+                unless_stopped(ctx, self.keep_books(now(), false, false)).await?;
+            }
             return Some(());
         }
         let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
