@@ -160,6 +160,28 @@ void main() {
       expect(find.text('设备离线，额度不显示'), findsNWidgets(2));
     });
 
+    testWidgets('概览 of agy: one row per model family, an unused one says so, an old reading said once', (tester) async {
+      final m = aiSnapshot();
+      final read = 1796114000 - 3 * 3600;
+      ((m['subscriptions'] as List)[2] as Map)
+        ..['plan'] = 'google-ai-ultra'
+        ..['quota_link'] = true
+        ..['read_at'] = read
+        ..['windows'] = [
+          {'kind': '5h', 'model': '3p', 'used_pct': 0, 'read_at': read, 'level': 'ok'},
+          {'kind': 'week', 'model': '3p', 'used_pct': 0, 'read_at': read, 'level': 'ok'},
+          {'kind': '5h', 'model': 'gemini', 'used_pct': 0, 'recovered': true, 'resets_at': read - 600, 'read_at': read, 'level': 'ok'},
+          {'kind': 'week', 'model': 'gemini', 'used_pct': 6, 'resets_at': 1796114000 + 3600, 'read_at': read, 'level': 'ok'},
+        ];
+      ai.usage = AiUsage.fromJson(m);
+      await show(tester);
+      expect(textOf(tester, 'ai-window-agy-gemini'), '5 小时 已恢复 · 本周 用了 6%（${aiResetWord(ai.usage!.subs[2].windows[3], now)}）');
+      expect(textOf(tester, 'ai-window-agy-3p'), '没用过');
+      expect(find.text('第三方'), findsOneWidget);
+      expect(textOf(tester, 'ai-sub-agy'), endsWith('最后刷新 ${aiClock(aiTime(read))}（3 小时前）'));
+      expect(textOf(tester, 'ai-window-agy-gemini'), isNot(contains('最后刷新')));
+    });
+
     testWidgets('概览 says when the numbers were last refreshed, and that they stopped coming', (tester) async {
       await show(tester);
       expect(textOf(tester, 'ai-fresh'), '最后刷新 ${aiClock(now)}');

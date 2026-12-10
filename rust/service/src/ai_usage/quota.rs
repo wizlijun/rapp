@@ -180,7 +180,7 @@ fn reset_of(w: &Value, at: i64) -> Option<i64> {
             return Some(t);
         }
     }
-    w["resets_in_seconds"].as_i64().map(|s| at + s)
+    w["resets_in_seconds"].as_i64().or(w["reset_in_seconds"].as_i64()).map(|s| at + s)
 }
 
 /// What `rapp statusline --agy` recorded: agy's quota, counted per model, in whatever shape its status-bar JSON had
@@ -195,15 +195,34 @@ pub fn agy_windows(rec: &Value) -> Vec<Window> {
         let Some(used) = pct_of(&b) else { continue };
         let model = ["model", "model_name", "display_name", "displayName", "model_id", "label", "bucket_name", "name"]
             .iter()
-            .find_map(|k| b[*k].as_str().map(String::from))
-            .or(name);
-        let kind = b["window_minutes"].as_u64().map_or_else(|| "5h".to_string(), super::adapters::kind_of_minutes);
+            .find_map(|k| b[*k].as_str().map(String::from));
+        // agy names a bucket by model family and window, `gemini-5h` / `3p-weekly`: the window is read from the name.
+        let named = name.as_deref().and_then(agy_bucket);
+        let model = model.or_else(|| named.as_ref().map(|(family, _)| family.clone())).or(name);
+        let kind = match (b["window_minutes"].as_u64(), named) {
+            (Some(m), _) => super::adapters::kind_of_minutes(m),
+            (None, Some((_, kind))) => kind,
+            (None, None) => "5h".to_string(),
+        };
         out.push(Window::new(kind, model, used, reset_of(&b, at), at));
     }
     out
 }
 
-/// Objects that carry a used/left share, with the key they were under (a map of models).
+/// A bucket name that says its window, `gemini-5h` / `3p-weekly`: (model family, window kind).
+fn agy_bucket(name: &str) -> Option<(String, String)> {
+    let (family, window) = name.rsplit_once('-')?;
+    let kind = match window.to_ascii_lowercase().as_str() {
+        "5h" => "5h",
+        "weekly" | "week" | "7d" => "week",
+        "daily" | "day" | "1d" => "1d",
+        _ => return None,
+    };
+    (!family.is_empty()).then(|| (family.to_string(), kind.to_string()))
+}
+
+/// Objects that carry a used/left share, with the key they were under (a map of models). The context window's
+/// fill (`context_window.used_percentage`) is no quota.
 fn find_buckets(v: &Value, out: &mut Vec<(Option<String>, Value)>, depth: u32) {
     if depth > 5 {
         return;
@@ -212,6 +231,9 @@ fn find_buckets(v: &Value, out: &mut Vec<(Option<String>, Value)>, depth: u32) {
         Value::Array(a) => a.iter().for_each(|x| find_buckets(x, out, depth + 1)),
         Value::Object(m) => {
             for (k, x) in m {
+                if k == "context_window" {
+                    continue;
+                }
                 if x.is_object() && pct_of(x).is_some() {
                     out.push((Some(k.clone()), x.clone()));
                 } else if x.is_array() {
@@ -305,5 +327,23 @@ mod tests {
         let map = json!({"at": 1000, "data": {"quotas": {"Gemini Pro": {"remainingPercent": 30}}}});
         let ws = agy_windows(&map);
         assert_eq!((ws[0].model.as_deref(), ws[0].used_pct), (Some("Gemini Pro"), 70.0));
+    }
+
+    #[test]
+    fn agy_names_its_window_and_its_context_is_no_quota() {
+        // The shape agy 1.5 hands its status bar.
+        let rec = json!({"at": 1000, "data": {
+            "context_window": {"used_percentage": 12.0, "remaining_percentage": 88.0},
+            "quota": {
+                "3p-5h": {"remaining_fraction": 1},
+                "3p-weekly": {"remaining_fraction": 1},
+                "gemini-5h": {"remaining_fraction": 0.99, "reset_time": "2026-12-10T09:18:27Z"},
+                "gemini-weekly": {"remaining_fraction": 0.94, "reset_in_seconds": 600},
+            },
+        }});
+        let ws = agy_windows(&rec);
+        let got: Vec<_> = ws.iter().map(|w| (w.model.as_deref().unwrap_or(""), w.kind.as_str())).collect();
+        assert_eq!(got, [("3p", "5h"), ("3p", "week"), ("gemini", "5h"), ("gemini", "week")], "{ws:?}");
+        assert!((ws[3].used_pct - 6.0).abs() < 1e-6);
     }
 }
