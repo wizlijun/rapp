@@ -140,7 +140,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ViewerPage).hitTestable(), findsOneWidget);
     expect(tester.getSize(find.byType(ViewerPage)), const Size(390, 844));
-    await tester.tap(find.byKey(const Key('viewer-back')));
+    await tester.tap(find.byKey(const Key('doc-back')));
     await tester.pumpAndSettle();
     expect(find.byType(ViewerPage), findsNothing);
     expect(find.text('a.md').hitTestable(), findsOneWidget);
