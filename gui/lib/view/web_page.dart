@@ -7,7 +7,9 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../loopback_http.dart';
 import '../mobile_channel.dart';
+import '../shares.dart';
 import '../system_open.dart';
 import '../ui/tokens.dart';
 import 'browser.dart';
@@ -25,15 +27,6 @@ Widget Function(Map<String, Object?> params) webView = (params) => platformPane(
 /// Opens an address in this device's own browser.
 @visibleForTesting
 Future<void> Function(String url) systemBrowser = openUrl;
-
-/// Whether [host] names this very device: `localhost` and its subdomains, 127.0.0.0/8, ::1 (with or without its brackets)
-/// and 0.0.0.0.
-bool isLoopback(String host) {
-  var h = host.toLowerCase();
-  if (h.startsWith('[') && h.endsWith(']')) h = h.substring(1, h.length - 1);
-  if (h == 'localhost' || h.endsWith('.localhost') || h == '0.0.0.0') return true;
-  return InternetAddress.tryParse(h)?.isLoopback ?? false;
-}
 
 /// The bar's title for [url]: its host without a leading `www.`; [url] itself when it has none.
 String webTitle(String url) {
@@ -56,7 +49,8 @@ Future<void> openLink(BuildContext context, String url, {String? device, String?
   if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return systemBrowser(url);
   // A computer's browser: [deviceId] tells this device's own sessions from another's, which needs the port lease first.
   if (!browserHere) return systemBrowser(url);
-  if (device != null && isLoopback(uri.host)) return _anotherDevicesOwn(context, device);
+  // A share number is the same address on every device, this one's hub too: it is opened here like any page.
+  if (device != null && isLoopbackHost(uri.host) && !isSharePort(uri.port)) return _anotherDevicesOwn(context, device);
   return openInBrowser(context, (_) => WebPage(url, channel: channel ?? mobileChannel));
 }
 
@@ -120,10 +114,11 @@ class _WebPageState extends State<WebPage> {
       case WebTell(:final text):
         _tell(text);
       case PageFailed():
-        // This page leaves where it stands, which need not be on top, and the system's browser opens where it was.
-        // Once only: a second word comes while it is still going.
+        // The page on top leaves and the system's browser opens where it was; one underneath is made again where it stands
+        // (on Android every page's process ends at once). Once only: a second word comes while it is still going.
         final route = ModalRoute.of(context);
         if (route == null || !route.isActive) return;
+        if (!route.isCurrent) return makeAgain(context, route, (_) => WebPage(_url, channel: _ch));
         Navigator.of(context).removeRoute(route);
         unawaited(systemBrowser(_url));
       case _:

@@ -9,6 +9,7 @@ import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -31,8 +32,16 @@ internal object DefaultWebData {
     /** The pages that use it now. */
     var open = 0
 
+    /** One that throws while clearing is not counted: its page is not made. */
     fun opened(clear: () -> Unit = ::forgetWebData) {
-        if (open++ == 0) clear()
+        if (open++ == 0) {
+            try {
+                clear()
+            } catch (e: Exception) {
+                open--
+                throw e
+            }
+        }
     }
 
     fun closed(clear: () -> Unit) {
@@ -54,6 +63,43 @@ internal object DefaultWebData {
         }
     }
 }
+
+/**
+ * Makes the rest of a page with [make]; should that throw, [undo] gives back what was taken (its use of the default store, its
+ * web view) before the exception goes on, so that a page that was never made holds nothing. What [undo] throws is dropped.
+ */
+internal inline fun <T> undoneIfThrows(undo: () -> Unit, make: () -> T): T = try {
+    make()
+} catch (e: Exception) {
+    try {
+        undo()
+    } catch (_: Exception) {
+    }
+    throw e
+}
+
+/**
+ * Whether a certificate error for [errorUrl] is that of the page itself rather than of something it uses: no page of the main
+ * frame has come in since one started loading ([arriving]; a redirect to a bad https site is one), or it is the host of the
+ * page loading now, [page].
+ */
+internal fun certIsThePages(errorUrl: String?, page: String?, arriving: Boolean): Boolean {
+    if (arriving) return true
+    val host = hostOf(errorUrl) ?: return false
+    return host == hostOf(page)
+}
+
+private fun hostOf(url: String?): String? = try {
+    url?.let { java.net.URI(it).host?.trimEnd('.')?.lowercase() }
+} catch (e: Exception) {
+    null
+}
+
+/**
+ * What the person is told when the page itself could not be loaded (WebViewClient's error [code]); null: nothing.
+ * ERROR_UNKNOWN is what a load that was stopped comes as (a download this page refused, which says so itself).
+ */
+internal fun loadFailedWords(code: Int): String? = if (code == WebViewClient.ERROR_UNKNOWN) null else "打不开这个网页"
 
 /** The web pages' store, for 全局设置's 清除网页数据. On the main thread only. */
 internal object WebData {
@@ -147,6 +193,13 @@ private class PageLife(
         web.destroy()
     }
 
+    /** The page was not made after all: its store given back and its web view destroyed, without [gone] (it was never kept). */
+    fun abandon() {
+        ended = true
+        hold?.release { forgetWebData() }
+        web.destroy()
+    }
+
     private fun end() {
         if (ended) return
         ended = true
@@ -175,10 +228,10 @@ internal class CopyPane(
 ) : PlatformView {
     private val dir = file.parentFile!!
     private val web = WebView(context)
-    private val life = PageLife(web, DefaultWebData.hold(), told, gone)
+    private val life = undoneIfThrows(web::destroy) { PageLife(web, DefaultWebData.hold(), told, gone) }
 
     init {
-        load(file)
+        undoneIfThrows(life::abandon) { load(file) }
     }
 
     override fun getView(): View = web
@@ -259,11 +312,20 @@ internal class WebPane(
     /** The address the page itself is loading now, to tell its certificate from that of something it uses. */
     @Volatile private var loading: String? = null
 
+    /** No page of the main frame has come in since the last one started: a certificate error now is the page's own. */
+    @Volatile private var arriving = true
+
+    /** Why the page's load failed has been said: once is enough. */
+    @Volatile private var said = false
+
     init {
-        val own = WebData.keepsLogin()
-        if (own) WebData.use(web)
-        life = PageLife(web, if (own) null else DefaultWebData.hold(), told, gone)
-        load(url)
+        var hold: DefaultWebData.Hold? = null
+        life = undoneIfThrows({ hold?.release { forgetWebData() }; web.destroy() }) {
+            val own = WebData.keepsLogin()
+            if (own) WebData.use(web) else hold = DefaultWebData.hold()
+            PageLife(web, hold, told, gone)
+        }
+        undoneIfThrows(life::abandon) { load(url) }
     }
 
     override fun getView(): View = web
@@ -303,20 +365,47 @@ internal class WebPane(
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url
             // No directory: none is read on the web.
-            return decide(PageKind.WEB, url.toString(), url.scheme, url.path, request.isForMainFrame, request.hasGesture(), File("/")) != Decision.Allow
+            val allow = decide(PageKind.WEB, url.toString(), url.scheme, url.path, request.isForMainFrame, request.hasGesture(), File("/")) == Decision.Allow
+            // A redirect of the page itself comes by here, not by shouldInterceptRequest.
+            if (allow && request.isForMainFrame) starts(url.toString())
+            return !allow
+        }
+
+        private fun starts(url: String) {
+            loading = url
+            arriving = true
+            said = false
+        }
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+            arriving = true
+        }
+
+        override fun onPageCommitVisible(view: WebView, url: String?) {
+            arriving = false
         }
 
         /** What a page uses comes from the web or from the page itself; nothing of the device's or the app's. */
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val url = request.url
-            if (request.isForMainFrame) loading = url.toString()
+            if (request.isForMainFrame) starts(url.toString())
             return if (url.scheme in setOf("https", "http", "data", "blob")) null else forbidden()
         }
 
         /** The system judges the certificate; a bad one is not opened. Said for the page itself; a part's is only left out. */
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
             handler.cancel()
-            if (error.url == loading) tell("这个网站的证书有问题，没有打开")
+            if (said || !certIsThePages(error.url, loading, arriving)) return
+            said = true
+            tell("这个网站的证书有问题，没有打开")
+        }
+
+        /** The page itself could not be loaded (offline, no such site, refused): said; a part's failure is only left out. */
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (!request.isForMainFrame || said) return
+            val words = loadFailedWords(error.errorCode) ?: return
+            said = true
+            tell(words)
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) = life.history(view, url)

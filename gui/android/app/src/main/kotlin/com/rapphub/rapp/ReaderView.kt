@@ -33,7 +33,7 @@ internal class ReaderPane(
 ) : PlatformView {
     private val dir = file.parentFile!!
     private val web = WebView(context)
-    private val hold = DefaultWebData.hold()
+    private val hold = undoneIfThrows(web::destroy) { DefaultWebData.hold() }
 
     /** The latest state of its card and outline, and whether the page has its document. */
     private var besideState: String? = null
@@ -46,7 +46,7 @@ internal class ReaderPane(
     private var dead = false
 
     init {
-        load()
+        undoneIfThrows({ hold.release { forgetWebData() }; web.destroy() }) { load() }
     }
 
     override fun getView(): View = web

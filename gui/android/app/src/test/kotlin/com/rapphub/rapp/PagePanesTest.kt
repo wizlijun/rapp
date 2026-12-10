@@ -1,6 +1,10 @@
 package com.rapphub.rapp
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -38,6 +42,42 @@ class PagePanesTest {
         other.release { c++ }
         assertEquals(2, c)
         assertEquals(0, DefaultWebData.open)
+    }
+
+    /** A page that throws while it is made gives its use of the default store back, or the store would never be cleared. */
+    @Test fun aPageThatIsNotMadeHoldsNothing() {
+        var c = 0
+        var destroyed = 0
+        assertThrows(IllegalStateException::class.java) {
+            val hold = undoneIfThrows({ destroyed++ }) { DefaultWebData.hold { c++ } }
+            undoneIfThrows({ hold.release { c++ }; destroyed++ }) { throw IllegalStateException("no web view") }
+        }
+        assertEquals(1, destroyed)
+        assertEquals(0, DefaultWebData.open)
+        assertEquals("cleared when it opened and when it was given back", 2, c)
+        // What the undoing throws does not hide why the page was not made.
+        val e = assertThrows(IllegalStateException::class.java) {
+            undoneIfThrows({ throw IllegalArgumentException() }) { throw IllegalStateException("first") }
+        }
+        assertEquals("first", e.message)
+        // One whose clearing throws is not counted.
+        assertThrows(IllegalStateException::class.java) { DefaultWebData.hold { throw IllegalStateException() } }
+        assertEquals(0, DefaultWebData.open)
+    }
+
+    /** A certificate error is the page's own while none of its pages has come in, or when it is the host of the page. */
+    @Test fun aBadCertificateIsSaidForThePageItself() {
+        assertTrue("a redirect to a bad site", certIsThePages("https://bad.test/x", "http://start.test/", arriving = true))
+        assertTrue(certIsThePages("https://E.test./a", "https://e.test/", arriving = false))
+        assertFalse("something the page uses", certIsThePages("https://cdn.test/a.js", "https://e.test/", arriving = false))
+        assertFalse(certIsThePages(null, "https://e.test/", arriving = false))
+        assertFalse(certIsThePages("not a url", null, arriving = false))
+    }
+
+    /** The page that cannot be loaded is said, but not a load that was stopped. */
+    @Test fun aPageThatCannotBeLoadedIsSaid() {
+        for (code in listOf(-2, -6, -8, -11)) assertEquals("$code", "打不开这个网页", loadFailedWords(code)) // host, connect, timeout, ssl
+        assertNull(loadFailedWords(-1))
     }
 
     @Test fun aPageSaysWhereItIsOnceAndKeepsItsLastAddress() {

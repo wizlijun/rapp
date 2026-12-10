@@ -215,14 +215,19 @@ final class WebPane: NSObject, FlutterPlatformView {
   }
 
   /// What the person is told when a page could not be opened for [error]; nil: nothing. A page without encryption is let through
-  /// (Info.plist: NSAllowsArbitraryLoadsInWebContent); should the system refuse one all the same, the person hears of it.
+  /// (Info.plist: NSAllowsArbitraryLoadsInWebContent); should the system refuse one all the same, the person hears of it. Any
+  /// other failure (offline, no such site, refused) is said too; not a load that was stopped (cancelled, or a download this
+  /// page refused, which says so itself).
   static func words(for error: Error) -> String? {
     if badCertificate(error) { return "这个网站的证书有问题，没有打开" }
     let error = error as NSError
     if error.domain == NSURLErrorDomain && error.code == NSURLErrorAppTransportSecurityRequiresSecureConnection {
       return "这个网站没有加密，没有打开"
     }
-    return nil
+    if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return nil }
+    // WebKitErrorFrameLoadInterruptedByPolicyChange (102), WebKitErrorPlugInWillHandleLoad (204).
+    if error.domain == "WebKitErrorDomain" && [102, 204].contains(error.code) { return nil }
+    return "打不开这个网页"
   }
 
   private func tell(_ text: String) { told("webTell", ["text": text]) }

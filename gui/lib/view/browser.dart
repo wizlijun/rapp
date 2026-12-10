@@ -58,6 +58,9 @@ class BrowserStack {
     }
   }
 
+  /// Whether [route] is one of its pages.
+  bool holds(Route<dynamic> route) => route is _BrowserRoute && _pages.contains(route);
+
   void _forget(_BrowserRoute r) => _pages.remove(r);
 }
 
@@ -102,6 +105,18 @@ Widget platformPane(String viewType, Map<String, Object?> params, {VoidCallback?
 
 /// Puts [page] on top of the browser of the navigator of [context], opening it if it is not; done when the page leaves.
 Future<void> openInBrowser(BuildContext context, WidgetBuilder page) => BrowserStack.of(Navigator.of(context)).push(page);
+
+/// A page [route] of the browser of the navigator of [context] that cannot be any more and is not on top: [page] is made in
+/// its place; one that is not the browser's just leaves.
+void makeAgain(BuildContext context, Route<dynamic> route, WidgetBuilder page) {
+  final nav = Navigator.of(context);
+  final stack = BrowserStack.of(nav);
+  if (stack.holds(route)) {
+    stack.replace(route, page);
+  } else {
+    nav.removeRoute(route);
+  }
+}
 
 /// 「完成」: closes the browser of the navigator of [context], back to where it was opened.
 void closeBrowser(BuildContext context) => BrowserStack.of(Navigator.of(context)).done();

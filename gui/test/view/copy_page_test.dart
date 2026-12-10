@@ -180,16 +180,25 @@ void main() {
     expect(ch.shared, ['$dir/a.html']);
   });
 
-  testWidgets('one below another that cannot be leaves where it stands; the one on top stays', (t) async {
+  testWidgets('one below another that cannot be is made again where it stands; the system opens nothing', (t) async {
     await open(t, page());
     final below = id();
     ch.bus.add(PageUrl(below, 'https://top.test/'));
     await t.pumpAndSettle();
     ch.bus.add(PageFailed(below));
+    ch.bus.add(PageFailed(below));
     await t.pumpAndSettle();
-    expect(ch.files, ['$dir/a.html']);
+    expect(ch.files, isEmpty);
+    expect(ch.shared, isEmpty);
+    expect(made, hasLength(2), reason: 'made again once');
+    expect(made.last['path'], '$dir/a.html');
+    expect(made.last['id'], isNot(below));
     expect(find.text('top.test'), findsOneWidget, reason: 'the page on top is still the one shown');
-    expect(stack(t).depth, 1);
+    expect(stack(t).depth, 2);
+    await t.tap(find.byKey(DocAction.back.key));
+    await t.pumpAndSettle();
+    expect(find.byType(CopyPage), findsOneWidget);
+    expect(find.text('a.html'), findsOneWidget);
     await t.tap(find.byKey(DocAction.back.key));
     await t.pumpAndSettle();
     expect(find.byType(CopyPage, skipOffstage: false), findsNothing);

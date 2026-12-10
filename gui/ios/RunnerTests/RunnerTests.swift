@@ -256,13 +256,18 @@ class WebPreviewTests: XCTestCase {
   @MainActor func testAPageThatFailsKeepsItsAddress() async throws {
     let pane = WebPane(URL(string: "http://127.0.0.1:9/")!)  // refused at once
     var states = [String]()
-    pane.told = { name, more in if name == "webState" { states.append(more["url"] as? String ?? "?") } }
+    var said = [String]()
+    pane.told = { name, more in
+      if name == "webState" { states.append(more["url"] as? String ?? "?") }
+      if name == "webTell" { said.append(more["text"] as? String ?? "?") }
+    }
     let failed = expectation(description: "failed")
     let watch = pane.web.observe(\.isLoading) { web, _ in if !web.isLoading { failed.fulfill() } }
     await fulfillment(of: [failed], timeout: 10)
     watch.invalidate()
     try await Task.sleep(nanoseconds: 300_000_000)  // what the web view says after
     XCTAssertFalse(states.contains(""), "\(states)")
+    XCTAssertEqual(said, ["打不开这个网页"], "the person is told")
   }
 
   /// A page taken off the stack (the 20-page cap, 完成, 返回) is let go by Flutter: nothing else of the app holds on to it, its
@@ -680,9 +685,17 @@ class ReaderTests: XCTestCase {
       "这个网站没有加密，没有打开")
     XCTAssertEqual(
       WebPane.words(for: NSError(domain: NSURLErrorDomain, code: NSURLErrorServerCertificateUntrusted)), "这个网站的证书有问题，没有打开")
+    // Any other failure is said; a load that was stopped is not.
     for error in [
-      NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet), NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled),
+      NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet), NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotFindHost),
+      NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost), NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut),
       NSError(domain: "WebKitErrorDomain", code: NSURLErrorAppTransportSecurityRequiresSecureConnection),
+    ] {
+      XCTAssertEqual(WebPane.words(for: error), "打不开这个网页", "\(error)")
+    }
+    for error in [
+      NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled), NSError(domain: "WebKitErrorDomain", code: 102),
+      NSError(domain: "WebKitErrorDomain", code: 204),
     ] {
       XCTAssertNil(WebPane.words(for: error), "\(error)")
     }
