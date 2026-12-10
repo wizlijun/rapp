@@ -78,6 +78,9 @@ const STATE_WAIT: Duration = Duration::from_secs(5);
 const PROMPT_EVERY: Duration = Duration::from_millis(100);
 /// How long a new terminal that did not answer is left alone before it is asked to end again.
 const END_AGAIN: Duration = Duration::from_secs(1);
+/// How long a `park` that was done waits for the holder to be gone, and how often it looks.
+const PARK_GONE_WAIT: Duration = Duration::from_secs(6);
+const PARK_GONE_EVERY: Duration = Duration::from_millis(50);
 
 /// The terminal a command was run in: one of this device's, or with `far` one on another.
 #[derive(Clone, Copy)]
@@ -807,6 +810,11 @@ impl Worker {
             Ok(()) => {
                 self.rescan.send_modify(|g| *g += 1);
                 self.sweep_later();
+                // Not before its holder is gone: a `resume` right after would find it still there (`live`).
+                let end = tokio::time::Instant::now() + PARK_GONE_WAIT;
+                while path.exists() && saved::pid_alive(st.pid) && tokio::time::Instant::now() < end {
+                    tokio::time::sleep(PARK_GONE_EVERY).await;
+                }
                 json!({ "ok": true, "term": pty_id(&st) })
             }
             Err(e) => {

@@ -88,6 +88,13 @@ iPhone、iPad、安卓手机、安卓平板各过一遍：
 14. Web 检查器 / chrome://inspect：副本页的 document.cookie 看不到网页登录的 Cookie。
 15. 模拟器里没有跑 reader_demo 截图，上面各条一并在真机看。
 
+### AI 用量卡片的时效（fix/ai-usage-fresh）
+
+- [ ] 1. 开两个 Claude Code：A 一直在用，B 闲着；回到 B 敲一句。卡片上的 Claude 余量不倒退回 B 手里的旧数
+- [ ] 2. Codex/agy 半小时没用：卡片上它那一段变灰，其他段颜色照旧；详情里那一行写「最后刷新 HH:MM（N 分钟前）」
+- [ ] 3. 另一台设备上开着 AI 用量，拔网线或让它睡眠 30 分钟以上：卡片整块变淡，详情顶上写「最后刷新 HH:MM（N 分钟前），之后没有新数据」；网络回来后 3 分钟内恢复
+- [ ] 4. 详情顶上平时有一行「最后刷新 HH:MM」，一分钟内会跟着走
+
 ### 会话历史第 2 段：收起和接回（feat/session-park）
 
 规格 `docs/superpowers/specs/2026-12-08-rapp-session-history-design.md` §7，计划 `docs/superpowers/plans/2026-12-10-rapp-session-history-p2.md`。
@@ -104,6 +111,8 @@ iPhone、iPad、安卓手机、安卓平板各过一遍：
 - [ ] **R7** agy 按名字接：收起时 `/rename rapp-<编号>`，接回前用 `agy conversations list --limit 0` 查成 ID，再 `agy --conversation=<ID>`；agy 找不到时不报错、开空对话，必须先查
 - [ ] **性能重测** 机器闲时（没有别的会话在编译、跑测试）跑 `cargo test --release -p rapp-term --test perf -- --ignored --nocapture --test-threads 1 f3_f5_states` 和 `f1_output`：2026-12-10 合并前吞吐几轮都作废（关对关差 2.4%–33%），没测到超线也没干净地过；超线就回来查第 2 段（规格 §8.2）
 - [ ] **R12** 执行权限的放行卡片常作废（「终端变了，什么都没有送」）：带 `zsh -c` 的 `open` 3 次全作废、只按键的 5 次全作废，作废那一刻时间线里有一行 `in keys -`，见探查文件「顺带看到的」
+- [ ] **验收后修了（fix/session-park-accept，规格 D54–D58），发版后重测**：第 3 条 codex 手敲、park、`resume --run` 是 `convo=tag` 并答得出暗号（屏上出现名字以后才收；3 秒内没出现就是 `convo=latest`）；opencode 用 `rapp term open -- env XDG_…=… opencode …` 开：进程带 `--session ses_rapp…`，接回预填的命令带着 `env XDG_…`，`convo=id`；park 回来立刻 `resume` 不再报「还开着」；`rapp term show` 的 resume 行有 `convo=…` 和预填的命令
+- [ ] **不修（记下）** 没有调用方（`env -u RAPP_TERM`）时，对还开着的终端 `resume` 先回「这个终端还开着，不用接回」（退出码 3），没先回 `no caller`：`resume_cmd` 先查编号活没活，再查调用方（验收第 7 条小问题）
 
 ### Host 能力分层第 1 段：`rapp host`、组件巡检、跨 harness 技能（feat/host-cli-p1，2026-12-10）
 
@@ -3939,6 +3948,17 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 实机 4 「跟着我的窗口」关掉：Ghostty 窗口不动
 - [ ] 实机 5 Terminal 照旧跟（还是 `ESC[8t`）
 - 没做：Ghostty 全屏或贴边平铺时改不了大小，就不跟；Linux 上的 Ghostty 照旧写 `ESC[8t`
+
+### 按比例跟（分支 `fix/ghostty-aspect`，2026-12-10）
+
+用户在 0.15.17x 上「还是没修好」。本机经 serve 实测：辅助功能改窗口是通的（100×30、90×20、90×28 都准确到位），但这台屏最多 33 行；主控台要的行数更多时只卡高度、宽度照给，比例变了，主控台在「跟着我的窗口」下又不放大字，下面一大块空白。用户要的是：主控台按自己的长宽比要窗口，Ghostty 自己重排行列。
+
+- [x] serve：要的格子放不下屏幕时，宽高按同一比例一起缩（`within`），窗口保持主控台的长宽比
+- [x] 主控台：「跟着我的窗口」开着也按长宽比放大字号（`gridScale up: true`），铺满一边
+- [x] 一个标签里分了屏的终端不改窗口（窗口大小不只是它的）；标签照样改，和 Terminal 一样
+- [x] 单测、rapp-term 全部测试、clippy、`flutter test test/term`；本机跑了新的找窗口脚本：独占的标签数 1，6 个标签的窗口里也是 1
+- 测试时开的终端成了用户主 Ghostty 窗口（15 个标签）的一页，改乱了那个窗口。以后本机测要先单开一个窗口
+- [ ] 实机 6 主控台比 Mac 屏高：Ghostty 窗口按主控台的长宽比缩小，主控台里字放大铺满，不留大块空白
 
 ## 执行权限（2026-12-09，规格 `docs/superpowers/specs/2026-12-09-rapp-exec-permission-design.md`）
 

@@ -6,6 +6,7 @@ import 'package:rapp/ai_usage_model.dart';
 import 'package:rapp/components_model.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
+import 'package:rapp/ui/ai_usage_card.dart';
 import 'package:rapp/ui/ai_usage_detail.dart';
 import 'package:rapp/ui/ai_usage_settings.dart';
 import 'package:rapp/ui/ai_usage_source.dart';
@@ -150,13 +151,22 @@ void main() {
       ];
       ai.usage = AiUsage.fromJson(m);
       await show(tester);
-      expect(textOf(tester, 'ai-window-codex-5h'), endsWith('45 分钟前'));
+      expect(textOf(tester, 'ai-window-codex-5h'), endsWith('最后刷新 ${aiClock(aiTime(1796114000 - 45 * 60))}（45 分钟前）'));
       ai
         ..offline = true
         ..notifyListeners();
       await tester.pump();
       expect(find.byKey(const Key('ai-window-codex-5h')), findsNothing);
       expect(find.text('设备离线，额度不显示'), findsNWidgets(2));
+    });
+
+    testWidgets('概览 says when the numbers were last refreshed, and that they stopped coming', (tester) async {
+      await show(tester);
+      expect(textOf(tester, 'ai-fresh'), '最后刷新 ${aiClock(now)}');
+      ai.usage = AiUsage.fromJson(aiSnapshot(at: 1796114000 - 45 * 60));
+      ai.notifyListeners();
+      await tester.pump();
+      expect(textOf(tester, 'ai-fresh'), '最后刷新 ${aiClock(aiTime(1796114000 - 45 * 60))}（45 分钟前），之后没有新数据');
     });
 
     testWidgets('the three tabs share one row, equally wide, the chosen one marked', (tester) async {
@@ -532,5 +542,52 @@ void main() {
       expect(rows(), hasLength(1));
     });
   });
-}
 
+  group('card', () {
+    late DateTime clock;
+
+    Future<void> show(WidgetTester tester, Map<String, dynamic> snap) async {
+      await tester.pumpWidget(wrap(SizedBox(
+        width: 400,
+        child: AiUsageCard(id: 'd', usage: AiUsage.fromJson(snap), now: () => clock, onTap: () {}),
+      )));
+    }
+
+    double opacity(WidgetTester tester) => tester.widget<Opacity>(find.byKey(const Key('ai-card-body-d'))).opacity;
+    Color? colourOf(WidgetTester tester, String part) {
+      final quota = tester.widget<Text>(find.byKey(const Key('ai-quota-d')));
+      final spans = (quota.textSpan! as TextSpan).children!.whereType<TextSpan>();
+      return spans.firstWhere((s) => s.text == part).style?.color;
+    }
+
+    testWidgets('a quota read over 30 minutes ago is grey; the whole card once the device has said nothing that long',
+        (tester) async {
+      clock = now;
+      final m = aiSnapshot();
+      ((m['subscriptions'] as List)[1] as Map)['windows'] = [
+        {'kind': '5h', 'used_pct': 18, 'resets_at': 1796124000, 'read_at': 1796114000 - 45 * 60, 'level': 'ok'},
+      ];
+      await show(tester, m);
+      final t = RappTokens.of(tester.element(find.byKey(const Key('ai-quota-d'))));
+      expect(textOf(tester, 'ai-quota-d'), '额度 Claude 剩 38% · Codex 剩 82% · agy 未接入额度');
+      expect(opacity(tester), 1);
+      expect(colourOf(tester, 'Codex 剩 82%'), t.muted);
+      // Claude's 5-hour window was read 100 s ago: still coloured by its level (注意, from the forecast).
+      expect(colourOf(tester, 'Claude 剩 38%'), t.warn);
+      // 29 more minutes: Claude's reading goes grey on its own, without a new snapshot.
+      clock = now.add(const Duration(minutes: 29));
+      await tester.pump(const Duration(minutes: 29));
+      expect(colourOf(tester, 'Claude 剩 38%'), t.muted);
+      expect(opacity(tester), 1);
+      clock = now.add(const Duration(minutes: 31));
+      await tester.pump(const Duration(minutes: 2));
+      expect(opacity(tester), 0.5);
+      // A new snapshot brings it back.
+      clock = now.add(const Duration(minutes: 32));
+      await show(tester, aiSnapshot(at: 1796114000 + 32 * 60)
+        ..['subscriptions'] = [aiSub('claude', 40, readAt: 1796114000 + 31 * 60)]);
+      expect(opacity(tester), 1);
+      expect(colourOf(tester, 'Claude 剩 60%'), t.text);
+    });
+  });
+}
