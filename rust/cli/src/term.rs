@@ -367,6 +367,9 @@ fn told(error: &str, far: bool) -> String {
         "macOS is asking on that Mac whether rApp may control iTerm: answer it there, then open again" => {
             "macOS 正在问要不要让 rApp 控制 iTerm，没有开终端；在这台 Mac 上答复它，再开一次"
         }
+        "this account is not on the screen of that Mac, so macOS cannot ask for permission: log in to it there, then open again" => {
+            "这台 Mac 的屏幕上现在不是这个账户，macOS 没法弹授权框，没有开终端；先在这台 Mac 上登录这个账户，再开一次"
+        }
         "Terminal did not answer: on that Mac, allow rApp to control Terminal and System Events" => {
             "Terminal 没有回应，没有开终端；在 系统设置 › 隐私与安全性 › 自动化 里允许 rApp 控制 Terminal 和 System Events，再开一次"
         }
@@ -391,6 +394,12 @@ fn told(error: &str, far: bool) -> String {
         _ => return format!("没有成功：{}", plain(error)),
     };
     there(line)
+}
+
+/// [`told`] for a text of rapp-term or the service it knows, of this device; None for any other.
+pub(crate) fn told_if_known(error: &str) -> Option<String> {
+    let line = told(error, false);
+    (!line.starts_with("没有成功：")).then_some(line)
 }
 
 /// `text` to stdout. A reader that has seen enough (`| head`) is no failure.
@@ -1128,7 +1137,7 @@ mod tests {
         let launch = texts(include_str!("../../term/src/pty/launch.rs"), "pub const ");
         let config = texts(include_str!("../../term/src/config.rs"), "pub const ");
         let mut all: Vec<_> = launch.into_iter().chain(config).filter(|(_, t)| t.contains(' ')).collect();
-        assert_eq!(all.len(), 16, "{all:?}");
+        assert_eq!(all.len(), 17, "{all:?}");
         let serve = texts(include_str!("../../term/src/serve.rs"), "const ");
         all.extend(serve.into_iter().filter(|(name, _)| ["NOT_STARTED", "NO_LAUNCHER", "NO_SHELL", "FAILED"].contains(name)));
         assert!(all.iter().any(|(name, _)| *name == "NOT_STARTED") && all.len() >= 14, "{all:?}");

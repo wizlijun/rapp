@@ -5304,6 +5304,10 @@ class MainState extends ChangeNotifier {
   @visibleForTesting
   static bool isConsentAsk(String message) => message.contains('whether rApp may control ');
 
+  /// A host's word that macOS would ask, but the account is not on that Mac's screen (the login window or another
+  /// account is), so the prompt is nowhere to be seen: someone has to log in to it there first.
+  static bool isOffScreen(String message) => message.startsWith('this account is not on the screen of that Mac');
+
   /// The app a host's consent message names (the word after "may control " or "allow rApp to control "), as the
   /// user sees it: 终端 for Terminal. Null when it names none.
   @visibleForTesting
@@ -5337,8 +5341,9 @@ class MainState extends ChangeNotifier {
   /// Whether the failed terminal open [e] is macOS asking on the host, or a system dialog up there (the wait card
   /// keeps that up longer). [e] is from this machine's service when the open or front ran here.
   static bool consentError(Object e) => switch (e) {
-        HubException(:final message) => isConsentAsk(message) || isDialogUp(message),
-        ServiceException(:final message) => message == termFrontConsent || isConsentAsk(message) || isDialogUp(message),
+        HubException(:final message) => isConsentAsk(message) || isDialogUp(message) || isOffScreen(message),
+        ServiceException(:final message) =>
+          message == termFrontConsent || isConsentAsk(message) || isDialogUp(message) || isOffScreen(message),
         _ => false,
       };
 
@@ -5355,7 +5360,7 @@ class MainState extends ChangeNotifier {
   /// After a terminal open on [id] failed with [e]: when macOS is asking on that device, its desktop comes up so the
   /// prompt can be answered there — not for this machine (the prompt is on this screen) nor a device without one.
   void _showConsentPrompt(String id, Object e) {
-    if (e is! HubException || !(isConsentAsk(e.message) || isDialogUp(e.message))) return;
+    if (e is! HubException || !(isConsentAsk(e.message) || isDialogUp(e.message) || isOffScreen(e.message))) return;
     if (id == localLoadId || !_hasGraphicalApps(id)) return;
     // The prompt comes up on whichever of its screens is active: one of them already on the stage stays there.
     final r = currentRecord;
@@ -5392,6 +5397,9 @@ class MainState extends ChangeNotifier {
         // A system dialog on the host held the window up: what it says, so the user knows what to answer there.
         HubException(:final message) when isDialogUp(message) =>
           '被控 Mac 上弹出了${_dialogWhat(message)}，挡住了新建终端：请到那台 Mac 的桌面上处理，处理完再新建',
+        // Its desktop follows the screen, so the login window comes up there.
+        HubException(:final message) when isOffScreen(message) =>
+          '被控 Mac 的屏幕上现在不是这个账户，系统的授权框弹不出来：先在那台 Mac 上登录这个账户，再新建',
         HubException(:final message) when isConsentAsk(message) =>
           '被控 Mac 上弹出了授权框「“rApp”想要控制“${consentApp(message)}”」：请在那台 Mac 上点「允许」${_twoPrompts(message)}，点完再新建',
         // The host's tab script was cut off and no window came: most likely macOS asking for permission.
@@ -5427,6 +5435,8 @@ class MainState extends ChangeNotifier {
           '这台 Mac 太忙，「${_slowApp(message)}」没有及时回应：等一会再新建',
         ServiceException(:final message) when isDialogUp(message) =>
           '屏幕上弹出了${_dialogWhat(message)}，挡住了新建终端：处理完再试一次',
+        ServiceException(:final message) when isOffScreen(message) =>
+          '这台 Mac 的屏幕上现在不是这个账户，系统的授权框弹不出来：先登录这个账户，再新建',
         ServiceException(:final message) when consentError(e) => localConsentWords(message),
         // The tab script was cut off: a prompt on this Mac most likely went unanswered (serve says "that Mac").
         ServiceException(:final message) when message.contains('allow rApp to control ') =>
