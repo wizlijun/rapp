@@ -98,7 +98,7 @@ struct Verb {
 static VERBS: [Verb; 8] = [
     Verb { ipc: "term_ls", word: "ls", op: "told", fields: &[], acts: false, told: &["busy", "terms"] },
     Verb { ipc: "term_find", word: "find", op: "find", fields: &["term"], acts: false, told: &["term", "name", "st"] },
-    Verb { ipc: "term_open_cmd", word: "open", op: "open_cmd", fields: &["name", "cwd", "argv", "hold", "no_pin"], acts: true, told: &["term", "name"] },
+    Verb { ipc: "term_open_cmd", word: "open", op: "open_cmd", fields: &["name", "cwd", "argv", "hold", "no_pin", "note"], acts: true, told: &["term", "name"] },
     Verb {
         ipc: "term_send",
         word: "send",

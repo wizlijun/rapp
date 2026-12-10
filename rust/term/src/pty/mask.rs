@@ -24,10 +24,60 @@ use flow::{edge, flows, key_char, Flow, Joint};
 const MASK: &str = "‹密钥›";
 /// A word that begins like a secret and is shorter than this is none.
 const MIN_LEN: usize = 12;
+/// A `name=value` whose name has one of these in it, in capitals or not, has a secret for its value ([`outward`]).
+const SECRET_NAMES: [&str; 10] = ["key", "token", "secret", "password", "passwd", "pwd", "auth", "credential", "cookie", "session"];
+/// A run of so many printable ASCII characters or more, with both letters and digits in it, is taken for a secret ([`outward`]).
+const LONG_RUN: usize = 32;
 
 /// `s`, a text that was sent, with every secret replaced.
 pub fn mask(s: &str) -> String {
     replace(s, &[], false, 0, Vec::new())
+}
+
+/// [`mask`] for a text that leaves this device: besides, the value of every `name=value` whose name says it is a secret
+/// (`author=…` too), and every run of 32 printable ASCII characters or more that has letters and digits in it (a hash of git
+/// too). It rather takes a word too much than leaves a secret whose looks are not known.
+pub fn outward(s: &str) -> String {
+    long_runs(&named_values(&mask(s)))
+}
+
+/// `s` with the value of every `name=value` whose name is one of [`SECRET_NAMES`] replaced, up to a blank. The name is what
+/// is right before the `=` of `A-Z`, `a-z`, `0-9`, `_`, `.` and `-`.
+fn named_values(s: &str) -> String {
+    let name_char = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-');
+    let mut out = String::with_capacity(s.len());
+    let (mut done, mut at) = (0, 0);
+    while let Some(eq) = s[at..].find('=').map(|n| at + n) {
+        let from = s.as_bytes()[..eq].iter().rposition(|&c| !name_char(c)).map_or(0, |n| n + 1);
+        let name = s[from..eq].to_ascii_lowercase();
+        let end = s[eq + 1..].find(char::is_whitespace).map_or(s.len(), |n| eq + 1 + n);
+        at = eq + 1;
+        if end > at && SECRET_NAMES.iter().any(|n| name.contains(n)) {
+            out.push_str(&s[done..at]);
+            out.push_str(MASK);
+            (done, at) = (end, end);
+        }
+    }
+    out.push_str(&s[done..]);
+    out
+}
+
+/// `s` with every run of [`LONG_RUN`] characters from `!` to `~` or more that has an ASCII letter and an ASCII digit in it
+/// replaced. A blank or any other character ends a run.
+fn long_runs(s: &str) -> String {
+    let visible = |c: char| ('!'..='~').contains(&c);
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(from) = rest.find(visible) {
+        let end = rest[from..].find(|c| !visible(c)).map_or(rest.len(), |n| from + n);
+        let run = &rest[from..end];
+        let secret = run.len() >= LONG_RUN && run.bytes().any(|c| c.is_ascii_alphabetic()) && run.bytes().any(|c| c.is_ascii_digit());
+        out.push_str(&rest[..from]);
+        out.push_str(if secret { MASK } else { run });
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// [`mask`] for a screen whose wrapped rows were joined: `seams` are the bytes where a row begins, in order. What is before the
@@ -276,6 +326,32 @@ mod tests {
                 assert_eq!(mask(&format!("{before}{key}{after}")), format!("{before}‹密钥›{after}"));
             }
         }
+    }
+
+    /// What leaves the device is masked once more: values named like secrets, and long runs of letters and digits.
+    #[test]
+    fn outward_masks_named_values_and_long_runs() {
+        let mixed = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7";
+        let (letters, digits) = ("abcdefghij".repeat(4), "0123456789".repeat(4));
+        let chinese = format!("{}v2{}", "修".repeat(20), "改".repeat(20));
+        for (text, want) in [
+            ("修 API_KEY=abc123 的 bug", "修 API_KEY=‹密钥› 的 bug".to_string()),
+            ("db_password=hunter2 then", "db_password=‹密钥› then".into()),
+            ("Cookie=abc", "Cookie=‹密钥›".into()),
+            ("MY_SESSION=1", "MY_SESSION=‹密钥›".into()),
+            ("author=bruce", "author=‹密钥›".into()),
+            ("mode=fast", "mode=fast".into()),
+            ("a = b", "a = b".into()),
+            (&format!("修复 {mixed} 的问题"), "修复 ‹密钥› 的问题".into()),
+            (&mixed[..31], mixed[..31].into()),
+            (&letters, letters.clone()),
+            (&digits, digits.clone()),
+            (&chinese, chinese.clone()),
+            ("用 sk-abcdefghijklmnop 试", mask("用 sk-abcdefghijklmnop 试")),
+        ] {
+            assert_eq!(outward(text), want, "{text}");
+        }
+        assert_eq!(outward("用 sk-abcdefghijklmnop 试"), "用 ‹密钥› 试");
     }
 
     #[test]

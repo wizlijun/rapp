@@ -247,6 +247,7 @@ class AiOverviewTab extends StatelessWidget {
       final name = aiProviderName(s.provider, s.name);
       final plan = s.planSource == 'auto' && s.plan == 'unknown' ? '未知' : aiPlanName(s.plan);
       final lines = <Widget>[];
+      String? header;
       if (!s.quotaPlan) {
         lines.add(Text(s.plan == 'api' ? '按量付费，没有额度' : '只统计 token', style: muted));
       } else if (s.quotaLink == false) {
@@ -256,42 +257,92 @@ class AiOverviewTab extends StatelessWidget {
       } else if (s.windows.isEmpty) {
         lines.add(Text('还没读到额度', style: muted));
       } else {
+        // agy counts per model family with several windows each: one row per family, 「Gemini 5 小时 已恢复 · 本周
+        // 用了 6%（…）」; the others one row per window.
+        final rows = <(String?, List<AiWindow>)>[];
         for (final w in s.windows) {
-          final read = w.readAt ?? s.readAt;
-          final stale = aiStaleWord(read, now);
+          final i = w.model == null ? -1 : rows.indexWhere((r) => r.$1 == w.model);
+          if (i < 0) {
+            rows.add((w.model, [w]));
+          } else {
+            rows[i].$2.add(w);
+          }
+        }
+        int? readOf(AiWindow w) => w.readAt ?? s.readAt;
+        // Rows read at one time and all out of date say so once, beside the subscription's name.
+        final reads = {for (final w in s.windows) readOf(w)};
+        if (rows.length > 1 && reads.length == 1 && aiStaleWord(reads.single, now) != null) {
+          header = '  最后刷新 ${aiRefreshWord(reads.single!, now)}（${aiStaleWord(reads.single, now)}）';
+        }
+        for (final (model, ws) in rows) {
+          final top = ws.reduce((a, b) => b.used > a.used ? b : a);
+          final read = readOf(top);
+          final stale = header == null ? aiStaleWord(read, now) : null;
+          final grey = stale != null || header != null;
           // A reading more than 30 minutes old is grey, with when it was taken.
-          final colour = stale != null ? t.muted : aiColour(t, w.shown);
-          final plain = stale != null ? t.muted : t.text;
-          final label = w.model == null ? aiWindowName(w.kind) : '${aiWindowName(w.kind)}（${aiModelShort(w.model!, cap: true)}）';
-          final reset = aiResetWord(w, now);
-          final word = w.recovered ? '已恢复' : (reset.isEmpty ? '用了 ${w.used.round()}%' : '用了 ${w.used.round()}% · $reset');
+          final shown = ws.map((w) => w.shown).reduce(aiMaxLevel);
+          final colour = grey ? t.muted : aiColour(t, shown);
+          final plain = grey ? t.muted : t.text;
+          String word(AiWindow w) {
+            final reset = aiResetWord(w, now);
+            return w.recovered ? '已恢复' : (reset.isEmpty ? '用了 ${w.used.round()}%' : '用了 ${w.used.round()}% · $reset');
+          }
+
+          final String label, text;
+          if (model == null) {
+            label = aiWindowName(top.kind);
+            text = word(top);
+          } else {
+            label = aiQuotaModel(model);
+            final unused = ws.every((w) => w.used == 0 && w.resetsAt == null && !w.recovered);
+            text = unused
+                ? '没用过'
+                : ws.length == 1
+                    ? '${aiWindowName(top.kind)} ${word(top)}'
+                    : [
+                        for (final w in ws)
+                          w.recovered
+                              ? '${aiWindowName(w.kind)} 已恢复'
+                              : aiResetWord(w, now).isEmpty
+                                  ? '${aiWindowName(w.kind)} 用了 ${w.used.round()}%'
+                                  : '${aiWindowName(w.kind)} 用了 ${w.used.round()}%（${aiResetWord(w, now)}）',
+                      ].join(' · ');
+          }
           lines.add(Padding(
             padding: const EdgeInsets.symmetric(vertical: 2),
             child: Row(children: [
               SizedBox(width: 92, child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted)),
-              AiBar(used: w.used, on: w.shown == AiLevel.ok ? plain : colour, off: t.line),
+              AiBar(used: top.used, on: shown == AiLevel.ok ? plain : colour, off: t.line),
               const SizedBox(width: 8),
               Expanded(
                 child: Text.rich(
                   TextSpan(children: [
-                    TextSpan(text: word, style: small?.copyWith(color: w.shown == AiLevel.ok ? plain : colour)),
+                    TextSpan(text: text, style: small?.copyWith(color: shown == AiLevel.ok ? plain : colour)),
                     if (stale != null) TextSpan(text: '  最后刷新 ${aiRefreshWord(read!, now)}（$stale）', style: muted),
                   ]),
-                  key: Key('ai-window-${s.provider}-${w.kind}${w.model == null ? '' : '-${w.model}'}'),
+                  key: Key('ai-window-${s.provider}-${model ?? top.kind}'),
                 ),
               ),
             ]),
           ));
-          if (w.etaMin != null && !w.recovered) {
-            lines.add(Text('↑ 照现在的速度，${aiWindowName(w.kind)}窗口约 ${w.etaMin} 分钟后用完',
-                key: Key('ai-eta-${s.provider}-${w.kind}'), style: small?.copyWith(color: t.warn)));
+          for (final w in ws) {
+            if (w.etaMin != null && !w.recovered) {
+              lines.add(Text('↑ 照现在的速度，${aiWindowName(w.kind)}窗口约 ${w.etaMin} 分钟后用完',
+                  key: Key('ai-eta-${s.provider}-${w.kind}'), style: small?.copyWith(color: t.warn)));
+            }
           }
         }
       }
       return Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('$name · $plan', style: small?.copyWith(fontWeight: FontWeight.w600)),
+          Text.rich(
+            TextSpan(children: [
+              TextSpan(text: '$name · $plan', style: small?.copyWith(fontWeight: FontWeight.w600)),
+              if (header != null) TextSpan(text: header, style: muted),
+            ]),
+            key: Key('ai-sub-${s.provider}'),
+          ),
           ...lines,
         ]),
       );

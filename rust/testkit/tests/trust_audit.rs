@@ -61,7 +61,10 @@ async fn trust_is_listed_and_closed_and_the_close_is_audited() {
     let r = ipc_once(&svc, &home, json!({"cmd": "trust_ls"})).await;
     assert_eq!(r["ok"], true, "{r}");
     let kinds: Vec<&str> = r["open"].as_array().unwrap().iter().map(|o| o["kind"].as_str().unwrap()).collect();
-    assert_eq!(kinds, ["read-only", "zqkind test"]);
+    // What was open stays, and the defaults the file had not had are added once.
+    let mut want = vec!["read-only", "zqkind test"];
+    want.extend(rapp_net::trust::DEFAULTS.iter().filter(|k| **k != "read-only"));
+    assert_eq!(kinds, want);
     assert!(r.get("why").is_none(), "{r}");
 
     let r = ipc_once(&svc, &home, json!({"cmd": "trust_close", "kind": "zqkind test", "caller": "term:pty:00000000000000aa"})).await;
@@ -101,6 +104,28 @@ async fn trust_is_for_a_key_trusted_device_only() {
     let (conn, r) = direct(&ep, a_addr(&svc), json!({"op": "auth", "password": PASSWORD})).await;
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(req(&conn, json!({"op": "trust"})).await["ok"], false);
-    assert_eq!(req(&conn, json!({"op": "set_trust", "kind": "read-only", "open": true})).await["ok"], false);
-    assert!(!rapp_net::trust::path(root).exists());
+    assert_eq!(req(&conn, json!({"op": "set_trust", "kind": "zqkind test", "open": true})).await["ok"], false);
+    assert!(!rapp_net::trust::Trust::load(root).0.has("zqkind test"));
+}
+
+/// The defaults go into the file the gate and `rapp trust` read (the data root's), not under `local/local/`;
+/// once, and one a person closed stays closed after a restart.
+#[tokio::test]
+async fn defaults_land_in_the_file_the_gate_reads() {
+    let (data, bins) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = data.path();
+    let home = rapp_net::config::local(root);
+    let cfg = json!({"id": null, "name": "test-a", "password": PASSWORD, "port": 0, "ipc_port": 0});
+    rapp_net::config::write_json(&home.join("service.json"), &cfg).unwrap();
+    let svc = serve(root, bins.path()).await;
+    let t = rapp_net::trust::Trust::load(root).0;
+    for k in rapp_net::trust::DEFAULTS {
+        assert!(t.has(k), "{k}");
+    }
+    assert!(!rapp_net::trust::path(&home).exists(), "nothing under local/local/");
+    let r = ipc_once(&svc, &home, json!({"cmd": "trust_close", "kind": "claude"})).await;
+    assert_eq!(r["closed"], true, "{r}");
+    drop(svc);
+    let _svc = serve(root, bins.path()).await;
+    assert!(!rapp_net::trust::Trust::load(root).0.has("claude"), "closed stays closed");
 }

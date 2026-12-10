@@ -48,6 +48,7 @@ class CardReply {
       this.risk,
       this.quote,
       this.quoteAll = false,
+      this.fold,
       this.note,
       this.voice = false,
       this.denySays = false,
@@ -72,6 +73,9 @@ class CardReply {
 
   /// The quote is shown to its end, however long: it is what 「允许」 allows.
   final bool quoteAll;
+
+  /// A plain card of rapp: the command folded under the headline, used instead of [quote].
+  final ({String command, bool open, List<String> more})? fold;
 
   /// What to know before pressing, above the buttons.
   final String? note;
@@ -99,6 +103,7 @@ class CardReply {
           risk: risk,
           quote: quote,
           quoteAll: quoteAll,
+          fold: fold,
           note: [?note, ...lines].join('\n'),
           voice: voice,
           denySays: denySays,
@@ -141,8 +146,11 @@ CardReply _rapp(ReplyTarget target, int? seq, TermRow row) {
       allow: rappAllowKeys,
       deny: rappDenyKeys,
       plain: row.ps?.msg,
-      quote: row.ps?.ask?.text,
+      quote: c?.plain == true && row.ps?.ask != null ? null : row.ps?.ask?.text,
       quoteAll: true,
+      fold: c?.plain == true && row.ps?.ask != null
+          ? (command: row.ps?.ask?.text ?? '', open: rappFoldOpen(c!), more: rappFoldMore(c))
+          : null,
       risk: c?.neverLabel == null ? null : (word: '永远要问', why: c!.neverLabel!),
       note: rappCardLines(row).join('\n'),
       denySays: true);

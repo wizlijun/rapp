@@ -2435,19 +2435,20 @@ void main() {
       expect(otherUserQuiet, const Duration(seconds: 3));
     });
 
-    test('a taken over session stays disconnected, counts in needs, does not reconnect by itself', () {
+    test('a taken over session stays disconnected, stays out of needs, does not reconnect by itself', () {
       env((a, t, port, st, hints) {
         port.emit(const DisconnectedEvent(1, 'host says: taken over by M'));
-        expect(st.current!.lamp, Lamp.disconnected);
+        expect(st.current!.lamp, Lamp.notOpened);
         expect(st.current!.takenOver, true);
-        expect(st.needCount, 1);
-        expect(st.needs.single.reconnectWord, '拿回来');
+        expect(st.current!.reason, '在 M 上开着');
+        expect(st.needCount, 0);
+        expect(st.needs, isEmpty);
         final opens = t.sent.where((m) => m['cmd'] == 'open').length;
         final hint = st.hint;
         a.elapse(const Duration(seconds: 10));
         expect(t.sent.where((m) => m['cmd'] == 'open').length, opens);
         expect(st.hint, hint);
-        expect(st.current!.lamp, Lamp.disconnected);
+        expect(st.current!.lamp, Lamp.notOpened);
       });
     });
 

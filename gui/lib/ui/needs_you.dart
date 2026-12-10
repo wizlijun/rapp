@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import '../phone/replies.dart';
 import '../phone/reply_model.dart';
 import 'components_page.dart' show componentsRoute, componentsSourceOf;
+import 'command_fold.dart';
 import 'controls.dart';
 import 'corner_popover.dart';
 import 'host_settings_page.dart' show openHostSetUp;
@@ -340,7 +341,7 @@ class _NeedsList extends StatelessWidget {
       ]);
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-      if (reply.plain case final plain?) Text(plain, style: small),
+      if (reply.plain case final plain? when reply.fold == null) Text(plain, style: small),
       // What 「允许」 allows: to its end when the card says so, whatever the sentence above cut off.
       if (quote != null && quote.trim().isNotEmpty)
         Text(quote,
@@ -350,6 +351,10 @@ class _NeedsList extends StatelessWidget {
       if (riskLine != null) Text(riskLine, style: TextStyle(color: t.warn, fontSize: t.textSize - 1)),
       for (final l in (reply.note ?? '').split('\n'))
         if (l.isNotEmpty && l != riskLine) Text(l, maxLines: 2, overflow: TextOverflow.ellipsis, style: small),
+      if (reply.fold case final f?)
+        CommandFold(
+            key: ValueKey(('command-fold', id, reply.seq)),
+            command: f.command, open: f.open, more: f.more, fontSize: t.textSize - 1),
       Padding(padding: const EdgeInsets.only(top: 4), child: act),
     ]);
   }

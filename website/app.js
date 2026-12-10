@@ -1,4 +1,5 @@
 import { PLATFORMS, TESTFLIGHT, selectDownloads, detectOS, fetchReleases } from './releases.mjs';
+import { TRIAL_COPY, mountTrial } from './trial.js';
 
 const copy = {
   en: {
@@ -80,7 +81,7 @@ const sceneCopy = {
   ja: { sceneTitle: 'エージェントを操作する、一枚のパッド', sceneDescription: 'クラウドの Linux で動く Terminal と、別の Mac で動く Claude を、Omarchy の One Pad で表示し、操作できます。セッションの横には Context と書かれたメモがあります。', sceneCloud: 'クラウド LINUX', sceneMac2: '職場の MAC', sceneHere: 'OMARCHY', sceneCloudTab: 'クラウド', sceneWork: '職場', sceneInput: 'ここから返信…', sceneCaption: 'エージェントを操作する、一枚のパッド。' },
   zh: { sceneTitle: '你的 Agent 指挥台', sceneDescription: 'Terminal 在云端 Linux 上运行，Claude 在远程 Mac 上运行。在 Omarchy 的 One Pad 中查看和操作这两个会话。会话旁有一张写着 Context 的便签。', sceneCloud: '云端 LINUX', sceneMac2: '办公室的 MAC', sceneHere: 'OMARCHY', sceneCloudTab: '云端', sceneWork: '办公室', sceneInput: '在这里回复…', sceneCaption: '你的 Agent 指挥台。' },
 };
-for (const language of Object.keys(copy)) Object.assign(copy[language], sceneCopy[language]);
+for (const language of Object.keys(copy)) Object.assign(copy[language], sceneCopy[language], TRIAL_COPY[language]);
 
 function probeRenderer() {
   try {
@@ -107,6 +108,7 @@ let detectedOS = detectOS(navigator.userAgent, basePlatform, { renderer: webglRe
 let selectedOS = detectedOS;
 let userPicked = false;
 const $ = s => document.querySelector(s);
+let trial = null;
 
 function archOf(t, name) {
   if (name === 'macos') return t.apple;
@@ -136,6 +138,7 @@ function render() {
   for (const option of $('#theme').options) option.textContent = t.themes[option.value];
   $('#copy').setAttribute('aria-label', t.copy);
   $('#copy-label').textContent = t.copy;
+  trial?.render();
 
   const os = selectedOS;
   const asset = os ? downloads[os] : null;
@@ -309,6 +312,7 @@ $('#copy').addEventListener('click', async () => {
   }
 });
 
+trial = mountTrial(document, (url, init) => fetch(url, init), () => copy[language]);
 render();
 
 // Refine CPU architecture asynchronously on Chromium browsers (accurately tells Intel x86_64 from Apple silicon).

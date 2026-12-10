@@ -198,12 +198,13 @@ impl Worker {
             self.audit_open(audit::via::SEND, who, st, &verdict, &trust, &text, t.note.as_deref());
             return Ok(());
         }
-        let card = Card {
+        let mut card = Card {
             seq: st.st().map_or(0, |s| s.seq) + 1,
             target: term_of(st),
             caller,
             caller_here: here,
             caller_name,
+            caller_host: host,
             text: t.text.clone(),
             enter: t.enter,
             keys: t.keys.clone(),
@@ -217,7 +218,9 @@ impl Worker {
             told: false,
             window: None,
             wid: 0,
+            head: Default::default(),
         };
+        card.reword();
         self.gate.put(card);
         drop(step);
         self.show_card(st).await;
@@ -582,6 +585,7 @@ impl Worker {
         cwd: &str,
         key: &str,
         hold: Option<u64>,
+        note: Option<&str>,
         mut gone: Pin<&mut impl Future<Output = ()>>,
     ) -> Option<Value> {
         if !self.opts.gates {
@@ -604,17 +608,18 @@ impl Worker {
                 return Some(refused(if ended { &e } else { code::LEFT_OPEN }, st));
             }
         };
-        let card = Card {
+        let mut card = Card {
             seq: at.st().map_or(0, |s| s.seq) + 1,
             target: Term { id: pty_id(&at), name: at.name.clone(), cwd: at.cwd.clone().or(Some(cwd.into())) },
             caller,
             caller_here: here,
             caller_name,
+            caller_host: host,
             text: line.into(),
             enter: true,
             keys: vec![],
             verdict,
-            note: None,
+            note: note.map(|n| n.chars().take(gate::NOTE_MAX).collect()),
             st_seq: at.st().map(|s| s.seq),
             input: at.input,
             since: now(),
@@ -623,7 +628,9 @@ impl Worker {
             told: false,
             window: None,
             wid: 0,
+            head: Default::default(),
         };
+        card.reword();
         let id = card.target.id.clone();
         self.gate.put(card);
         self.show_card(&at).await;
@@ -759,6 +766,7 @@ mod tests {
             caller: Some(Caller { dev: "1".into(), term: "term:pty:host".into() }),
             caller_here: true,
             caller_name: "host".into(),
+            caller_host: true,
             text: "touch x".into(),
             enter: true,
             keys: vec![],
@@ -773,6 +781,7 @@ mod tests {
             told: false,
             window: None,
             wid: 0,
+            head: Default::default(),
         }
     }
 

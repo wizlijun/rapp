@@ -1,0 +1,39 @@
+{
+  "ok": [
+    [
+      "bob@example.com",
+      "bob@example.com"
+    ],
+    [
+      "  Bob@Example.COM ",
+      "bob@example.com"
+    ],
+    [
+      "a.b+c_d%e-f@mail.example.co",
+      "a.b+c_d%e-f@mail.example.co"
+    ],
+    [
+      "x@a-b.cn",
+      "x@a-b.cn"
+    ]
+  ],
+  "bad": [
+    "",
+    "bob",
+    "bob@",
+    "@example.com",
+    "bob@example",
+    "bob@@example.com",
+    "bob@ex ample.com",
+    "bob @example.com",
+    "bob@example.com,",
+    "bob@example.com\nBcc: x@y.z",
+    "李@example.com",
+    "bob@exämple.com",
+    ".bob@example.com",
+    "bob@-example.com",
+    "bob@example-.com",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+    "bob@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com"
+  ]
+}

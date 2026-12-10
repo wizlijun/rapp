@@ -86,11 +86,11 @@ void main() {
 
   group('riskOf', () {
     test('hits', () {
-      expect(riskOf('git push origin main')!.why, '推上去以后收不回来');
+      expect(riskOf('git push origin main')!.why, '推上去收不回来');
       expect(riskOf('cargo test && git push'), isNotNull);
       expect(riskOf('ls; rm x'), isNotNull);
       expect(riskOf('cat a | rm b'), isNotNull);
-      expect(riskOf('rm -rf build')!.why, '删掉的找不回来');
+      expect(riskOf('rm -rf build')!.why, '删了找不回来');
       expect(riskOf('git reset --hard HEAD~1'), isNotNull);
       expect(riskOf('git clean -fd'), isNotNull);
       expect(riskOf('curl -X POST http://x'), isNotNull);
@@ -109,12 +109,12 @@ void main() {
       expect(riskOf('cargo test'), isNull);
     });
     test('wrappers and prefixes', () {
-      expect(riskOf('sudo rm -rf x')!.why, '删掉的找不回来');
-      expect(riskOf('sudo -u bob rm x')!.why, '删掉的找不回来');
-      expect(riskOf('xargs rm')!.why, '删掉的找不回来');
-      expect(riskOf('FOO=1 git push')!.why, '推上去以后收不回来');
-      expect(riskOf('git -C dir push')!.why, '推上去以后收不回来');
-      expect(riskOf('git -c a=b push')!.why, '推上去以后收不回来');
+      expect(riskOf('sudo rm -rf x')!.why, '删了找不回来');
+      expect(riskOf('sudo -u bob rm x')!.why, '删了找不回来');
+      expect(riskOf('xargs rm')!.why, '删了找不回来');
+      expect(riskOf('FOO=1 git push')!.why, '推上去收不回来');
+      expect(riskOf('git -C dir push')!.why, '推上去收不回来');
+      expect(riskOf('git -c a=b push')!.why, '推上去收不回来');
       expect(riskOf('env X=1 npm publish')!.why, '发布出去就收不回来');
       expect(riskOf('nohup time sudo rm x'), isNotNull);
     });
@@ -125,12 +125,24 @@ void main() {
       expect(riskOf('sudo ls'), isNull);
     });
     test('newline and single ampersand split', () {
-      expect(riskOf('ls\nrm -rf x')!.why, '删掉的找不回来');
-      expect(riskOf('a & rm x')!.why, '删掉的找不回来');
-      expect(riskOf('cargo test && git push')!.why, '推上去以后收不回来');
+      expect(riskOf('ls\nrm -rf x')!.why, '删了找不回来');
+      expect(riskOf('a & rm x')!.why, '删了找不回来');
+      expect(riskOf('cargo test && git push')!.why, '推上去收不回来');
     });
     test('first hit in segment order', () {
-      expect(riskOf('git push && rm x')!.why, '推上去以后收不回来');
+      expect(riskOf('git push && rm x')!.why, '推上去收不回来');
+    });
+    test('curl that sends: uploads, glued and long forms', () {
+      for (final c in [
+        'curl -T f u', 'curl --upload-file f u', 'curl --upload-file=f u', 'curl -d@f u', 'curl -dfoo u', 'curl -Fx=y u',
+        'curl --form-string a=b u', 'curl -sSd@f u', 'curl -XPOST u', 'curl -X PUT u', 'curl --request PATCH u',
+        'curl --request=DELETE u', 'curl --json {} u', 'curl -sX POST u',
+      ]) {
+        expect(riskOf(c)?.why, '请求发出去就收不回来', reason: c);
+      }
+      for (final c in ['curl u', 'curl -s u', 'curl -o out u', 'curl -odata u', 'curl -XGET u', 'curl -X GET u', 'curl -sSL u', 'curl --request=GET u']) {
+        expect(riskOf(c), isNull, reason: c);
+      }
     });
   });
 
@@ -160,6 +172,20 @@ void main() {
       expect(doneLine(null), '做完了');
       expect(doneLine(''), '做完了');
       expect(doneLine('改好了 [a.dart](file:///x/a.dart)'), '改好了 a.dart');
+    });
+  });
+
+  group('danger halves match the card table', () {
+    test('verbatim', () {
+      expect(riskOf('rm -rf x')!.why, '删了找不回来');
+      expect(riskOf('git clean -fd')!.why, '删了找不回来');
+      expect(riskOf('git reset --hard HEAD')!.why, '删了找不回来');
+      expect(riskOf('git push origin main')!.why, '推上去收不回来');
+      expect(riskOf('npm publish')!.why, '发布出去就收不回来');
+      expect(riskOf('cargo publish')!.why, '发布出去就收不回来');
+      expect(riskOf('gh pr merge 3')!.why, '合并以后要另做一次才能撤');
+      expect(riskOf('gh release create v1')!.why, '发布了别人马上能看到');
+      expect(riskOf('curl -X POST https://x.io/a')!.why, '请求发出去就收不回来');
     });
   });
 

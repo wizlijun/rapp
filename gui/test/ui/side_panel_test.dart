@@ -530,8 +530,10 @@ void main() {
       port.emit(const TrafficEvent(1, 100, 1));
       port.emit(const DisconnectedEvent(1, 'host says: taken over by iPad'));
       await tester.pump();
-      expect(textIn('111/a', '这个窗口在 iPad 上打开了'), findsOneWidget);
-      expect(find.textContaining('已断开：这个窗口'), findsNothing);
+      expect(find.descendant(of: find.byKey(const Key('session-111/a')), matching: find.textContaining('没在本机打开 · 在 iPad 上开着')),
+          findsOneWidget);
+      expect(find.textContaining('已断开'), findsNothing);
+      expect(es.entryFor('111/a')!.lamp, Lamp.notOpened);
     });
   });
 
