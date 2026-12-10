@@ -4,8 +4,9 @@ import 'package:rapp/term/lease.dart';
 
 /// Records what it is asked and answers [local], or throws [error].
 class _FakeLeases implements LeaseApi {
-  _FakeLeases({this.local = 28005, this.error});
+  _FakeLeases({this.local = 28005, this.temp = true, this.error});
   final int local;
+  final bool temp;
   final Object? error;
   final calls = <List<Object?>>[];
 
@@ -13,7 +14,7 @@ class _FakeLeases implements LeaseApi {
   Future<({int local, bool temp})> lease(String device, int port, String proto, {String? term}) async {
     calls.add([device, port, proto, term]);
     if (error case final e?) throw e;
-    return (local: local, temp: true);
+    return (local: local, temp: temp);
   }
 }
 
@@ -76,6 +77,11 @@ void main() {
       ]);
     });
 
+    test('a share there already: rewritten, and not called temporary', () async {
+      final r = await leaseLink(_FakeLeases(local: 28005, temp: false), url: url, device: '111', deviceName: 'mini');
+      expect((r.url, r.notice), ('http://localhost:28005/?key=abc', '已分享 53428 → 28005'));
+    });
+
     test('the same number: the link as it was, nothing said', () async {
       final r = await leaseLink(_FakeLeases(local: 53428), url: url, device: '111', deviceName: 'mini');
       expect((r.url, r.notice), (url, null));
@@ -122,9 +128,14 @@ void main() {
       ('not allowed', '这个端口已经分享了，但没给这台设备'),
       ('offline', '连不上对方'),
       ('limit', '对方分享的端口已经满了'),
+      ('no answer', '对方没有回应'),
       ('no local port', '没有借到端口'),
     ]) {
       expect(leaseWords(why, 'mini'), words, reason: why);
     }
+  });
+
+  test('leaseWords without a device name says 对方', () {
+    expect(leaseWords('not supported', ''), '对方没允许这台设备分享端口');
   });
 }

@@ -512,7 +512,7 @@ void openTarget(BuildContext context, TermTarget target, FileOpener? opener,
   switch (target) {
     case UrlTarget(:final url):
       // On a phone or tablet every session is another device's.
-      unawaited(openLink(context, url, device: opener?.deviceName ?? '', deviceId: opener?.device));
+      unawaited(openLink(context, url, device: opener?.deviceName ?? '', deviceId: opener?.device, term: opener?.term));
     case FileTarget(:final file) when file.dir:
       if (opener != null) unawaited(openFolder(context, opener, file, phoneEnter: phoneEnter));
     case FileTarget():

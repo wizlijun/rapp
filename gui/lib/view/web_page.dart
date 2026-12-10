@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import '../mobile_channel.dart';
 import '../system_open.dart';
+import '../term/lease.dart';
 import '../ui/tokens.dart';
 import 'browser.dart';
 import 'doc_actions.dart';
@@ -25,6 +26,13 @@ Widget Function(Map<String, Object?> params) webView = (params) => platformPane(
 /// Opens an address in this device's own browser.
 @visibleForTesting
 Future<void> Function(String url) systemBrowser = openUrl;
+
+/// Who leases a port of another device for a link to that device's own address (localhost-lease spec); null: nobody
+/// here can. Set at start; tests put their own in.
+LeaseApi? linkLeases;
+
+/// This device's id; null while it is not known. Set at start; tests put their own in.
+String? Function() thisDeviceId = () => null;
 
 /// Whether [host] names this very device: `localhost` and its subdomains, 127.0.0.0/8, ::1 (with or without its brackets)
 /// and 0.0.0.0.
@@ -48,20 +56,42 @@ String loopbackWords(String device) =>
 
 /// Opens [url]: http and https in the browser on a phone or tablet, as a page on top of it; what else, and every address on
 /// a computer, in the system's browser. [device]: the display name of the device it came from ('' when not known), null
-/// when it is this one's; on a phone or tablet an address that is that device's own is not opened. [deviceId] is that
-/// device's id, unused for now: the port lease (localhost-lease spec) goes in before the computer's shortcut below,
-/// comparing it with this device's id, so that another device's own address is lent there too. Done when the page leaves.
-Future<void> openLink(BuildContext context, String url, {String? device, String? deviceId, MobileChannel? channel}) async {
+/// when it is this one's; [deviceId]: that device's id, and [term] its terminal the link was tapped in (when known).
+/// An address that is another device's own is leased from it first, on a computer too (localhost-lease spec): the
+/// link opens on the port it is reached on here, or nothing opens and the person is told why. When it cannot be leased
+/// (no id, nobody to ask), on a phone or tablet it is not opened. Done when the page leaves.
+Future<void> openLink(BuildContext context, String url,
+    {String? device, String? deviceId, String? term, MobileChannel? channel}) async {
   final uri = Uri.tryParse(url);
   if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return systemBrowser(url);
-  // A computer's browser: [deviceId] tells this device's own sessions from another's, which needs the port lease first.
+  final known = deviceId != null && deviceId.isNotEmpty;
+  final another = device != null && !(known && deviceId == thisDeviceId());
+  final leases = linkLeases;
+  if (another && known && leases != null && loopbackOf(url) != null) {
+    final bar = ScaffoldMessenger.maybeOf(context);
+    final r = await leaseLink(leases, url: url, device: deviceId, deviceName: device, term: term);
+    // Said once the page is there, so that it shows over it.
+    void tell() {
+      if (r.notice case final n?) bar?.showSnackBar(SnackBar(content: Text(n)));
+    }
+
+    final to = r.url;
+    if (to == null || (browserHere && !context.mounted)) return tell();
+    if (!browserHere) {
+      tell();
+      return systemBrowser(to);
+    }
+    final page = openInBrowser(context, (_) => WebPage(to, channel: channel ?? mobileChannel));
+    tell();
+    return page;
+  }
   if (!browserHere) return systemBrowser(url);
-  if (device != null && isLoopback(uri.host)) return _anotherDevicesOwn(context, device);
+  if (another && isLoopback(uri.host)) return _anotherDevicesOwn(context, device);
   return openInBrowser(context, (_) => WebPage(url, channel: channel ?? mobileChannel));
 }
 
-/// An address that is the device's of [device] itself, on a phone or tablet. Here the port lease (localhost-lease spec) will
-/// lend that device's port; until then the person is told it cannot be opened here.
+/// An address that is the device's of [device] itself, on a phone or tablet, when its port cannot be leased: the person
+/// is told it cannot be opened here.
 void _anotherDevicesOwn(BuildContext context, String device) =>
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(loopbackWords(device))));
 

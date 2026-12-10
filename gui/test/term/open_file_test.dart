@@ -11,6 +11,7 @@ import 'package:rapp/phone/widgets.dart' show phoneTap;
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/term/folder_page.dart';
 import 'package:rapp/term/get_progress.dart';
+import 'package:rapp/term/lease.dart';
 import 'package:rapp/term/open_file.dart';
 import 'package:rapp/term/term_files.dart';
 import 'package:rapp/term/term_select.dart';
@@ -163,11 +164,12 @@ void main() {
   final savedCaps = caps, savedChannel = mobileChannel;
 
   FileOpener make(
-          {String os = 'macos', Future<bool> Function(String)? executable, bool previews = false, String deviceName = ''}) =>
+          {String os = 'macos', Future<bool> Function(String)? executable, bool previews = false, String deviceName = '', String? term}) =>
       FileOpener(
         api: api,
         device: '111',
         deviceName: deviceName,
+        term: term,
         meant: (w) => meant(w),
         list: () async {
           lists++;
@@ -358,6 +360,38 @@ void main() {
     await t.pumpAndSettle();
     expect(system, ['https://e.test/b']);
     expect(find.byType(WebPage), findsNothing);
+  });
+
+  testWidgets('a tapped localhost link leases the port for the session\'s terminal and opens it', (t) async {
+    final (here, view) = (browserHere, webView);
+    addTearDown(() {
+      browserHere = here;
+      webView = view;
+      linkLeases = null;
+      thisDeviceId = () => null;
+    });
+    final leases = linkLeases = _Leases();
+    thisDeviceId = () => 'me';
+    final urls = <Object?>[];
+    webView = (params) {
+      urls.add(params['url']);
+      return const SizedBox.expand();
+    };
+    mobileChannel = _Quiet();
+    browserHere = true;
+    o = make(deviceName: 'mac-mini', term: 'term:pty:k1');
+    late BuildContext context;
+    await t.pumpWidget(wrap(Builder(builder: (c) {
+      context = c;
+      return const SizedBox();
+    })));
+    openTarget(context, const UrlTarget('http://localhost:53428/?key=abc'), o);
+    await t.pumpAndSettle();
+    expect(leases.calls, [
+      ['111', 53428, 'http', 'term:pty:k1'],
+    ]);
+    expect(urls, ['http://localhost:28005/?key=abc']);
+    expect(find.text('已临时分享 53428 → 28005'), findsOneWidget);
   });
 
   testWidgets('a folder opens its page, and nothing is got; nobody to ask: nothing', (t) async {
@@ -1263,4 +1297,15 @@ List<int> tallPng(int height) {
     ...part('IDAT', zlib.encode(List.filled(2 * height, 0))),
     ...part('IEND', []), //
   ];
+}
+
+/// Records what it is asked and answers 28005.
+class _Leases implements LeaseApi {
+  final calls = <List<Object?>>[];
+
+  @override
+  Future<({int local, bool temp})> lease(String device, int port, String proto, {String? term}) async {
+    calls.add([device, port, proto, term]);
+    return (local: 28005, temp: true);
+  }
 }

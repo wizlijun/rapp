@@ -1355,9 +1355,14 @@ class HubLeases implements LeaseApi {
   HubLeases(this.hub);
   final HubClient hub;
 
+  /// How long a lease is waited for: the hub asks the other device, which may never answer. Then `no answer`.
+  static const wait = Duration(seconds: 15);
+
   @override
   Future<({int local, bool temp})> lease(String device, int port, String proto, {String? term}) async {
-    final m = await hub._request({'cmd': 'lease', 'id': device, 'port': port, 'proto': proto, 'term': ?term}, 'lease');
+    final m = await hub
+        ._request({'cmd': 'lease', 'id': device, 'port': port, 'proto': proto, 'term': ?term}, 'lease')
+        .timeout(wait, onTimeout: () => throw HubException('no answer'));
     if (m['local'] case final int local) return (local: local, temp: m['temp'] == true);
     throw HubException('bad reply');
   }

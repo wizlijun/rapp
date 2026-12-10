@@ -1,3 +1,4 @@
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/log_view.dart';
@@ -70,6 +71,20 @@ void main() {
         expect(t.sent.last, {'cmd': 'lease', 'id': '111', 'port': 3000, 'proto': 'https', 'req': anything});
         t.emit({'event': 'error', 'error': 'not supported', 'req': t.sent.last['req']});
         await expectLater(f, throwsA(isA<HubException>().having((e) => e.message, 'message', 'not supported')));
+      });
+
+      test('a lease nobody answers ends after 15 s with no answer', () {
+        fakeAsync((fa) {
+          Object? why;
+          HubLeases(hub).lease('111', 3000, 'http').then<void>((_) {}, onError: (Object e) => why = e);
+          fa.elapse(const Duration(seconds: 14));
+          expect(why, isNull);
+          fa.elapse(const Duration(seconds: 1));
+          expect(why, isA<HubException>().having((e) => e.message, 'message', 'no answer'));
+          // A late answer is dropped.
+          t.emit({'event': 'lease', 'id': '111', 'port': 3000, 'local': 3000, 'temp': true, 'req': t.sent.last['req']});
+          fa.flushMicrotasks();
+        });
       });
     });
 

@@ -48,18 +48,20 @@ LeaseApi? leaseApiFor({HubClient? hub, ServiceMonitor? monitor}) => caps.hasServ
     ? (monitor == null ? null : ServiceLeases(monitor))
     : (hub == null ? null : HubLeases(hub));
 
-/// Why no port was leased, in the app's words; [deviceName] is the device that was asked.
+/// Why no port was leased, in the app's words; [deviceName] is the device that was asked ('' when not known).
 String leaseWords(String why, String deviceName) => switch (why) {
       'old version' || 'unknown op' || 'unknown cmd' => '对方版本太旧',
-      'not supported' || 'policy' => '$deviceName 没允许这台设备分享端口',
+      'not supported' || 'policy' => '${deviceName.isEmpty ? '对方' : '$deviceName '}没允许这台设备分享端口',
       'not allowed' => '这个端口已经分享了，但没给这台设备',
       'offline' => '连不上对方',
       'limit' => '对方分享的端口已经满了',
+      'no answer' => '对方没有回应',
       _ => '没有借到端口',
     };
 
 /// The link to open for [url] tapped in a session of [device] (its terminal [term] when known): a loopback link is
-/// leased and rewritten for the port it is reached on here, with a [notice] when that number differs; on a refusal
+/// leased and rewritten for the port it is reached on here, with a [notice] when that number differs (临时 only for a
+/// temporary share: a share there already is used as it is); on a refusal
 /// no url and why. Any other link is given back as it is, and nothing is asked. The url itself (it may carry a
 /// token) is never sent or logged.
 Future<({String? url, String? notice})> leaseLink(LeaseApi api,
@@ -67,12 +69,12 @@ Future<({String? url, String? notice})> leaseLink(LeaseApi api,
   final l = loopbackOf(url);
   if (l == null) return (url: url, notice: null);
   try {
-    final local = (await api.lease(device, l.port, l.proto, term: term)).local;
+    final (:local, :temp) = await api.lease(device, l.port, l.proto, term: term);
     final to = rewritten(l, local);
     // Nothing to change: the link exactly as it was tapped.
     return (
       url: to == l.uri.toString() ? url : to,
-      notice: local == l.port ? null : '已临时分享 ${l.port} → $local',
+      notice: local == l.port ? null : '${temp ? '已临时分享' : '已分享'} ${l.port} → $local',
     );
   } on ServiceException catch (e) {
     return (url: null, notice: leaseWords(e.message, deviceName));
