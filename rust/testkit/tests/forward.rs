@@ -53,7 +53,7 @@ async fn a_share_for_someone_else_is_not_allowed_and_not_listed() {
     let (r, _, _conn) = forward(&a, &key, &b, port).await;
     assert_eq!(r, json!({"ok":false,"error":"not allowed"}));
     let (r, _, _conn) = ask(&a, &key, &b, json!({"op":"list_shares"})).await;
-    assert_eq!(r, json!({"ok":true,"shares":[{"port":9,"proto":"http"}]}));
+    assert_eq!(r, json!({"ok":true,"lease":true,"shares":[{"port":9,"proto":"http"}]}));
 }
 
 #[tokio::test]
@@ -66,7 +66,7 @@ async fn list_shares_shows_the_note_and_what_is_allowed_to_this_device() {
     ]);
     let (a, key) = sharing(shares).await;
     let (r, _, _conn) = ask(&a, &key, &b, json!({"op":"list_shares"})).await;
-    assert_eq!(r, json!({"ok":true,"shares":[{"port":8000,"proto":"http"},{"port":11434,"note":"模型","proto":"http"}]}));
+    assert_eq!(r, json!({"ok":true,"lease":true,"shares":[{"port":8000,"proto":"http"},{"port":11434,"note":"模型","proto":"http"}]}));
 }
 
 #[tokio::test]
@@ -577,7 +577,7 @@ async fn allow_names_a_known_device_or_is_refused() {
     let b = visitor();
     // B connects once, so A's paired.json has B under the name B said.
     let (r, _, _conn) = ask(&a, &key, &b, json!({"op":"list_shares"})).await;
-    assert_eq!(r, json!({"ok":true,"shares":[]}));
+    assert_eq!(r, json!({"ok":true,"lease":true,"shares":[]}));
     let mut c = ipc(&a).await;
     let r = c.call(json!({"cmd":"share","ports":[port],"allow":["test-b"]})).await;
     assert_eq!(r["ok"], true, "{r}");
@@ -589,7 +589,7 @@ async fn allow_names_a_known_device_or_is_refused() {
     assert_eq!(l["allow"], 1, "{l}");
     // B may use it; the fingerprint prefix means B too
     let (r, _, _conn) = ask(&a, &key, &b, json!({"op":"list_shares"})).await;
-    assert_eq!(r, json!({"ok":true,"shares":[{"port":port,"proto":"tcp"}]}));
+    assert_eq!(r, json!({"ok":true,"lease":true,"shares":[{"port":port,"proto":"tcp"}]}));
     let prefix = &b.id.fp.to_string()[..8].to_ascii_uppercase();
     assert_eq!(c.call(json!({"cmd":"share","ports":[port],"allow":[prefix]})).await["ok"], true);
     assert_eq!(c.call(json!({"cmd":"share","ports":[port],"allow":["nobody"]})).await,

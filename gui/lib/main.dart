@@ -51,6 +51,8 @@ import 'phone/phone_shell.dart' show phoneFormSwitch;
 import 'ui/tokens.dart';
 import 'ui/window_front.dart';
 import 'ui/controls.dart';
+import 'term/lease.dart' show leaseApiFor;
+import 'view/web_page.dart' show linkLeases, thisDeviceId;
 import 'voice_ime.dart';
 
 /// Builds the platform's embedded session port and terminal port for [platformCaps].
@@ -192,6 +194,9 @@ Future<void> main(List<String> args) async {
       windowFront: WindowFront(),
       log: stderr.writeln);
   mainState = state;
+  // A tapped link to another device's own address leases its port through the service, else the hub (localhost-lease spec).
+  linkLeases = leaseApiFor(hub: hub, monitor: monitor);
+  thisDeviceId = () => state.data.deviceId();
   // Native window visibility: macOS occlusion, Linux mapping/minimization.
   const MethodChannel('rapp/system').setMethodCallHandler((call) async {
     final visible = call.arguments;

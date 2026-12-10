@@ -6,13 +6,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../phone/widgets.dart' show phoneTap;
-import '../system_open.dart' show openUrl;
 import '../ui/controls.dart';
 import '../ui/load_row.dart' show memBytes;
 import '../ui/tokens.dart' show ControlMetrics;
 import '../view/beside.dart';
 import '../view/show_copy.dart';
 import '../view/reader.dart';
+import '../view/web_page.dart' show openLink;
 import 'files_api.dart';
 import 'folder_page.dart' show openFolder;
 import 'get_progress.dart';
@@ -75,6 +75,7 @@ class FileOpener {
     required this.openApp,
     required this.tell,
     this.deviceName = '',
+    this.term,
     this.ended,
     this.beside,
     this.os,
@@ -91,6 +92,9 @@ class FileOpener {
 
   /// What [device] is called, for the page of a folder of it; empty: nothing to show.
   final String deviceName;
+
+  /// The session's terminal id on [device], as it lists it (`term:pty:<key, else name>`); null: not known.
+  final String? term;
 
   /// The file a writing on the terminal means now; null: nothing newer is known.
   final Future<TermFile?> Function(String written) meant;
@@ -243,6 +247,7 @@ class FileOpener {
             path: got.path,
             source: f.path,
             device: device,
+            deviceName: deviceName,
             staleLine: stale,
             beside: beside?.call(f.path),
             preview: preview),
@@ -506,7 +511,8 @@ void openTarget(BuildContext context, TermTarget target, FileOpener? opener,
     {void Function(String key)? phoneEnter, bool? phone}) {
   switch (target) {
     case UrlTarget(:final url):
-      unawaited(openUrl(url));
+      // On a phone or tablet every session is another device's.
+      unawaited(openLink(context, url, device: opener?.deviceName ?? '', deviceId: opener?.device, term: opener?.term));
     case FileTarget(:final file) when file.dir:
       if (opener != null) unawaited(openFolder(context, opener, file, phoneEnter: phoneEnter));
     case FileTarget():

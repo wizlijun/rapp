@@ -7,20 +7,20 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../files/came.dart';
 import '../mobile_channel.dart';
 import '../ui/tokens.dart';
 import 'beside.dart' show isCard;
+import 'browser.dart';
+import 'copy_page.dart';
 import 'doc_actions.dart';
 import 'doc_companions.dart';
 import 'md_view.dart' show copyAt, leadsOut;
 import 'show_copy.dart';
 import 'viewer_page.dart' show KeepKeys, ViewerPage, openViewer;
+import 'web_page.dart';
 
 export 'doc_companions.dart' show readCopy;
 
@@ -30,28 +30,8 @@ bool readerHere = Platform.isIOS || Platform.isAndroid;
 
 /// Makes the reader's platform view with its creation [params]; [created] once it is there. Tests put their own in.
 @visibleForTesting
-Widget Function(Map<String, Object?> params, VoidCallback created) readerView = _platformView;
-
-const _viewType = 'rapp/reader';
-
-/// The web view takes every touch on it at once: it scrolls and taps itself, and nothing of Flutter's is under it.
-final _gestures = <Factory<OneSequenceGestureRecognizer>>{Factory(EagerGestureRecognizer.new)};
-
-Widget _platformView(Map<String, Object?> params, VoidCallback created) => Platform.isIOS
-    ? UiKitView(
-        viewType: _viewType,
-        creationParams: params,
-        creationParamsCodec: const StandardMessageCodec(),
-        gestureRecognizers: _gestures,
-        onPlatformViewCreated: (_) => created(),
-      )
-    : AndroidView(
-        viewType: _viewType,
-        creationParams: params,
-        creationParamsCodec: const StandardMessageCodec(),
-        gestureRecognizers: _gestures,
-        onPlatformViewCreated: (_) => created(),
-      );
+Widget Function(Map<String, Object?> params, VoidCallback created) readerView =
+    (params, created) => platformPane('rapp/reader', params, created: created);
 
 var _made = 0;
 
@@ -61,11 +41,15 @@ String _extOf(String name) {
   return dot <= 0 ? '' : name.substring(dot + 1).toLowerCase();
 }
 
-/// Shows [f], which is Markdown, a picture or text ([viewKindOf]), over everything; done when the person leaves it.
-/// Markdown and text are the reader's where there is one (built-in browser spec §10, segment 1); pictures, and what the reader
-/// cannot show, the Flutter viewer's.
+/// Shows [f], which is Markdown, a picture, text or a web page ([viewKindOf]), over everything; done when the person leaves
+/// it. Markdown and text are the reader's where there is one (built-in browser spec §10, segment 1); pictures, and what the
+/// reader cannot show, the Flutter viewer's; a web page a copy page's (§16), or the system's where there is no reader.
 Future<void> openView(BuildContext context, ViewFile f, {MobileChannel? channel}) async {
   final kind = viewKindOf(f.path, 0);
+  if (kind == ViewKind.html) {
+    if (!readerHere) return openBySystem(f.path, channel: channel);
+    return openInBrowser(context, (_) => CopyPage(f, channel: channel ?? mobileChannel));
+  }
   if (readerHere && (kind == ViewKind.markdown || kind == ViewKind.text)) {
     try {
       return await openReader(context, f, kind, channel: channel);
@@ -76,13 +60,11 @@ Future<void> openView(BuildContext context, ViewFile f, {MobileChannel? channel}
   if (context.mounted) await openViewer(context, f);
 }
 
-/// Shows [f], Markdown or text ([kind]), in the reader; done when the person leaves it. Throws FileSystemException when it
-/// cannot be read.
+/// Shows [f], Markdown or text ([kind]), in the reader, a page of the browser; done when the page leaves. Throws
+/// FileSystemException when it cannot be read.
 Future<void> openReader(BuildContext context, ViewFile f, ViewKind kind, {MobileChannel? channel}) {
   final text = readCopy(f.path);
-  return Navigator.of(context).push(MaterialPageRoute<void>(
-    builder: (_) => ReaderPage(f, kind: kind, text: text, channel: channel ?? mobileChannel),
-  ));
+  return openInBrowser(context, (_) => ReaderPage(f, kind: kind, text: text, channel: channel ?? mobileChannel));
 }
 
 /// Whether [text], Markdown, has at least two headings: an outline worth showing. ATX and setext headings outside fenced
@@ -133,7 +115,7 @@ class ReaderPage extends StatefulWidget {
 class _ReaderPageState extends State<ReaderPage> {
   final _id = 'r${DateTime.now().microsecondsSinceEpoch}-${_made++}';
   late final _companions = DocCompanions(() => widget.file, markdown: _markdown, tell: _tell)..addListener(_changed);
-  late final StreamSubscription<ReaderEvent> _events;
+  late final StreamSubscription<PageEvent> _events;
   late final bool _outline = _markdown && hasOutline(widget.text);
 
   /// The view is there to be told.
@@ -149,7 +131,7 @@ class _ReaderPageState extends State<ReaderPage> {
   @override
   void initState() {
     super.initState();
-    _events = _ch.readerEvents.where((e) => e.id == _id).listen(_on);
+    _events = _ch.pageEvents.where((e) => e.id == _id).listen(_on);
     unawaited(_companions.look());
   }
 
@@ -185,16 +167,21 @@ class _ReaderPageState extends State<ReaderPage> {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
-  void _on(ReaderEvent e) {
+  void _on(PageEvent e) {
     switch (e) {
       case ReaderOpen(:final rel):
         unawaited(_follow(rel));
+      case PageUrl(:final url) when mounted:
+        final f = widget.file;
+        unawaited(openLink(context, url, device: f.deviceName, deviceId: f.device, channel: _ch));
       case ReaderFailed():
         // This page gives way where it stands, which need not be on top: a reader opened from it may be.
         final route = mounted ? ModalRoute.of(context) : null;
         if (route != null && route.isActive) {
-          Navigator.of(context).replace(oldRoute: route, newRoute: MaterialPageRoute<void>(builder: (_) => ViewerPage(widget.file)));
+          BrowserStack.of(Navigator.of(context)).replace(route, (_) => ViewerPage(widget.file));
         }
+      case _:
+        break;
     }
   }
 
@@ -206,8 +193,7 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  /// A copy beside this one: Markdown and text in another reader, what else by [showCopy], a picture by the system's preview
-  /// this segment.
+  /// A copy beside this one, on a page over this one ([openView]), or as [showCopy] has it.
   Future<void> _follow(String rel) async {
     final f = widget.file;
     final to = copyAt(_dir, rel);
@@ -218,13 +204,12 @@ class _ReaderPageState extends State<ReaderPage> {
       path: to.path,
       source: source.substring(0, source.length - nameOf(source).length) + to.below.join(sep),
       device: f.device,
+      deviceName: f.deviceName,
       staleLine: f.staleLine == null ? null : gotWords(cameAt(to.path)),
     );
     try {
       await showCopy(next, view: (n) async {
-        final kind = viewKindOf(n.path, 0);
-        if (kind == ViewKind.image) return _ch.openFile(n.path);
-        if (mounted) await openReader(context, n, kind, channel: _ch);
+        if (mounted) await openView(context, n, channel: _ch);
       });
     } catch (_) {
       _tell('没有打开');
@@ -259,7 +244,7 @@ class _ReaderPageState extends State<ReaderPage> {
               if (card != null) DocBarItem(DocAction.card, () => _panel('card')),
               if (c.canAsk) DocBarItem(DocAction.askCard, c.asking ? null : c.ask),
               DocBarItem(DocAction.share, _share),
-            ]),
+            ], onDone: () => closeBrowser(context)),
             if (stale != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),

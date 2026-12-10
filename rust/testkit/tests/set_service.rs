@@ -21,10 +21,6 @@ async fn say(a: &TestService, key: &rapp_wire::Key, b: &Visitor, request: Value)
     ask(a, key, b, request).await.0
 }
 
-async fn b_ipc(b: &TestService, cmd: Value) -> Value {
-    ipc_once(&b.svc, b.home.path(), cmd).await
-}
-
 /// Polls A's own IPC `state` until its `on` is `want`.
 async fn wait_state(a: &TestService, want: bool) -> Value {
     let deadline = tokio::time::Instant::now() + WAIT;

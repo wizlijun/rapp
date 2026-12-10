@@ -1,6 +1,12 @@
 // A device's shared ports: what the service says about them (this device or another one).
 import 'service_client.dart';
 
+/// The share numbers (`rust/ports/src/maps.rs`: FIRST, COUNT): a share is the same `localhost` port on every device.
+const shareFirst = 28000, shareCount = 1000;
+
+/// Whether [port] is a share number.
+bool isSharePort(int port) => port >= shareFirst && port < shareFirst + shareCount;
+
 class Device {
   const Device({required this.fp, required this.name});
   final String fp;
@@ -32,6 +38,7 @@ class ShareRow {
     this.wanted,
     this.taken = false,
     this.renumbered,
+    this.temp = false,
   });
   final int port;
   final String note;
@@ -59,6 +66,9 @@ class ShareRow {
   final bool taken;
   final Renumbered? renumbered;
 
+  /// A lease: a share made by opening a link from another device's session; it goes away by itself.
+  final bool temp;
+
   static ShareRow fromJson(Map<String, dynamic> m) => ShareRow(
         port: (m['port'] as num).toInt(),
         note: '${m['note'] ?? ''}',
@@ -72,6 +82,7 @@ class ShareRow {
         local: (m['local'] as num?)?.toInt(),
         wanted: (m['wanted'] as num?)?.toInt(),
         taken: m['taken'] == true,
+        temp: m['lease'] == true,
         renumbered: m['renumbered'] is Map
             ? Renumbered(from: ((m['renumbered'] as Map)['from'] as num).toInt(), with_: '${(m['renumbered'] as Map)['with'] ?? ''}')
             : null,

@@ -142,7 +142,12 @@ class _FromListState extends _OfFilesState<FromList, List<FromFile>> {
     if (!_there(f)) return;
     final source = f.source;
     final words = await openCopy(
-      ViewFile(path: f.path, source: source ?? f.path, device: f.device, staleLine: gotWords(f.at, sent: source == null)),
+      ViewFile(
+          path: f.path,
+          source: source ?? f.path,
+          device: f.device,
+          deviceName: _state.knownName(f.device) ?? '',
+          staleLine: gotWords(f.at, sent: source == null)),
       openLocal: widget.openLocal,
       reveal: widget.reveal,
       view: (v) async {

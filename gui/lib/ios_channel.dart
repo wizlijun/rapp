@@ -24,7 +24,7 @@ class IosChannel with SystemUiScope implements MobileChannel {
 
   final MethodChannel _channel;
   StreamController<String>? _events;
-  StreamController<ReaderEvent>? _readers;
+  StreamController<PageEvent>? _readers;
 
   @override
   Future<IosPaths> paths() async {
@@ -71,9 +71,6 @@ class IosChannel with SystemUiScope implements MobileChannel {
   /// [path], a file got from another device, in the system's preview; one it cannot show goes to the share sheet.
   @override
   Future<void> openFile(String path) => _channel.invokeMethod<void>('openFile', {'path': path});
-  @override
-  Future<void> openHtml(String path, {String? note}) =>
-      _channel.invokeMethod<void>('openHtml', {'path': path, 'note': ?note});
 
   @override
   Future<void> readerBeside(String id, String state) => _channel.invokeMethod<void>('readerBeside', {'id': id, 'state': state});
@@ -83,10 +80,33 @@ class IosChannel with SystemUiScope implements MobileChannel {
       _channel.invokeMethod<void>('readerPanel', {'id': id, 'panel': panel});
 
   @override
-  Stream<ReaderEvent> get readerEvents {
+  Stream<PageEvent> get pageEvents {
     _listen();
     return _readers!.stream;
   }
+
+  @override
+  Future<void> pageBack(String id) => _channel.invokeMethod<void>('pageBack', {'id': id});
+
+  @override
+  Future<void> pageForward(String id) => _channel.invokeMethod<void>('pageForward', {'id': id});
+
+  @override
+  Future<void> shareUrl(String url) => _channel.invokeMethod<void>('shareUrl', {'url': url});
+
+  @override
+  Future<void> clearWebData() => _channel.invokeMethod<void>('clearWebData');
+
+  /// iOS keeps a store of its own for web pages: logins stay.
+  @override
+  Future<bool> webKeepsLogin() async {
+    try {
+      return await _channel.invokeMethod<bool>('webKeepsLogin') ?? true;
+    } on MissingPluginException {
+      return true;
+    }
+  }
+
   @override
   Future<void> openUrl(String url) => _channel.invokeMethod<void>('openUrl', {'url': url});
 
@@ -129,10 +149,10 @@ class IosChannel with SystemUiScope implements MobileChannel {
   void _listen() {
     if (_events != null) return;
     final events = _events = StreamController<String>.broadcast();
-    final readers = _readers = StreamController<ReaderEvent>.broadcast();
+    final readers = _readers = StreamController<PageEvent>.broadcast();
     _channel.setMethodCallHandler((call) async {
-      if (call.method.startsWith('reader')) {
-        if (ReaderEvent.of(call.method, call.arguments) case final e?) readers.add(e);
+      if (RegExp(r'^(reader|page|web)[A-Z]').hasMatch(call.method)) {
+        if (PageEvent.of(call.method, call.arguments) case final e?) readers.add(e);
       } else {
         events.add(call.method);
       }

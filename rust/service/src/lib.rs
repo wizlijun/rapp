@@ -762,7 +762,7 @@ impl Service {
     }
 }
 
-/// Writes the `forward_sum` lines every `every`.
+/// Writes the `forward_sum` lines every `every`, then ends the leases that are over (`sharing::sweep`).
 fn spawn_forward_sums(state: Arc<State>, every: Duration) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(every);
@@ -770,6 +770,7 @@ fn spawn_forward_sums(state: Arc<State>, every: Duration) -> JoinHandle<()> {
         loop {
             tick.tick().await;
             state.forward_log.flush();
+            sharing::sweep(&state).await;
         }
     })
 }

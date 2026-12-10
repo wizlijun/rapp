@@ -1,6 +1,7 @@
 //! The visiting side of port sharing: which device a name means, and asking that device for a
-//! port (`open`) or for the shares it offers this one (`shares_of`), through `Outbound`; the
-//! asking itself is `rapp_ports`, shared with the embedded hub.
+//! port (`open`), for the shares it offers this one (`shares_of`) or for a lease of a port
+//! (`lease`, `unlease`), through `Outbound`; the asking itself is `rapp_ports`, shared with the
+//! embedded hub.
 
 use rapp_conn::Pipe;
 use rapp_net::msg::Op;
@@ -9,7 +10,7 @@ use serde_json::Value;
 
 use crate::state::State;
 
-pub use rapp_ports::{known_hosts, known_ids, PipeErr};
+pub use rapp_ports::{known_hosts, known_ids, Leased, PipeErr};
 use rapp_ports::reply_err;
 
 /// The device a name means, in this step: the 9-digit ID that is the last label before `.rapp`
@@ -75,16 +76,35 @@ pub async fn set(state: &State, name: &str, op: &Op) -> Result<(Value, Fp), Pipe
     Ok((reply, fp))
 }
 
+/// Leases `port` (speaking `proto`) of the device `name` means for a link tapped there, from its
+/// terminal `term` when there is one (see `rapp_ports::lease`).
+pub async fn lease(state: &State, name: &str, port: u16, proto: &str, term: Option<&str>) -> Result<Leased, PipeErr> {
+    let id = target_id(name).ok_or(PipeErr::UnknownName)?;
+    let (relay, key) = road(state);
+    let way = rapp_ports::Way { out: &state.outbound, home: &state.home, relay: relay.as_deref(), key: key.as_ref() };
+    rapp_ports::lease(&way, &id, port, proto, term).await
+}
+
+/// Takes this device off the lease of `port` of the device `name` means: whether it was on it.
+pub async fn unlease(state: &State, name: &str, port: u16) -> Result<bool, PipeErr> {
+    let id = target_id(name).ok_or(PipeErr::UnknownName)?;
+    let (relay, key) = road(state);
+    let way = rapp_ports::Way { out: &state.outbound, home: &state.home, relay: relay.as_deref(), key: key.as_ref() };
+    rapp_ports::unlease(&way, &id, port).await
+}
+
 /// Sends `op` to the device `name` means, with the relay and key as configured now.
 async fn ask(state: &State, name: &str, op: &Op) -> Result<(Pipe, Value, &'static str, Fp), PipeErr> {
     let id = target_id(name).ok_or(PipeErr::UnknownName)?;
-    let (relay, key) = {
-        let cfg = state.cfg.lock().unwrap();
-        (cfg.relay.clone(), cfg.key.clone())
-    };
-    let key: Option<Key> = key.and_then(|k| k.parse().ok());
+    let (relay, key) = road(state);
     let way = rapp_ports::Way { out: &state.outbound, home: &state.home, relay: relay.as_deref(), key: key.as_ref() };
     rapp_ports::request(&way, &id, op).await
+}
+
+/// The relay and key as configured now (no key when none is set, or it does not parse).
+fn road(state: &State) -> (Option<String>, Option<Key>) {
+    let cfg = state.cfg.lock().unwrap();
+    (cfg.relay.clone(), cfg.key.as_deref().and_then(|k| k.parse().ok()))
 }
 
 /// The other device's `{"ok":false,"error":..}` as `Refused`.

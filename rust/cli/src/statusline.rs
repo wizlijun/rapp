@@ -17,13 +17,76 @@ fn dir() -> Option<PathBuf> {
     Some(PathBuf::from(home).join(".config").join("rapp").join("statusline"))
 }
 
+/// Two readings of a window whose reset times are this close (seconds) are of the same window.
+const SAME_RESET: i64 = 300;
+
 /// What is kept of the input: the quota, the model and the time (agy's whole input, whose field names vary).
-pub fn record(input: &Value, agy: bool, now: u64) -> Value {
-    let mut r = json!({"at": now, "rate_limits": input["rate_limits"], "model": input["model"]});
+///
+/// Every running CLI runs the status bar, each with the quota of its own last answer: one that sat idle hands over an
+/// old reading, and one that has not asked anything yet none at all. So each window keeps, out of `prev` (the record
+/// already there) and the input, the newer reading, with when it came (`rapp_read_at`): the later window, and within
+/// one window the larger share used (it only grows until the reset). A window the input leaves out stays until its
+/// reset time is past.
+pub fn record(input: &Value, prev: &Value, agy: bool, now: u64) -> Value {
+    let rate_limits = merge(&input["rate_limits"], &prev["rate_limits"], prev["at"].as_i64().unwrap_or(0), now as i64);
+    let mut r = json!({"at": now, "rate_limits": rate_limits, "model": input["model"]});
     if agy {
         r["data"] = input.clone();
     }
     r
+}
+
+fn reset_of(w: &Value) -> Option<i64> {
+    w["resets_at"].as_i64().or_else(|| w["resets_at"].as_f64().map(|f| f as i64))
+}
+
+fn used_of(w: &Value) -> Option<f64> {
+    ["used_percentage", "used_percent", "utilization"].iter().find_map(|k| w[*k].as_f64())
+}
+
+/// Whether reading `new` of a window is newer than `old`.
+fn newer(new: &Value, old: &Value) -> bool {
+    match (reset_of(new), reset_of(old)) {
+        (Some(n), Some(o)) if (n - o).abs() > SAME_RESET => n > o,
+        _ => match (used_of(new), used_of(old)) {
+            (Some(n), Some(o)) => n >= o,
+            _ => true,
+        },
+    }
+}
+
+fn merge(new: &Value, old: &Value, old_at: i64, now: i64) -> Value {
+    let (new, old) = (new.as_object(), old.as_object());
+    if new.is_none() && old.is_none() {
+        return Value::Null;
+    }
+    let mut keys: Vec<&String> = new.into_iter().chain(old).flat_map(|m| m.keys()).collect();
+    keys.sort();
+    keys.dedup();
+    let mut out = serde_json::Map::new();
+    for k in keys {
+        let n = new.and_then(|m| m.get(k)).filter(|v| v.is_object());
+        let o = old.and_then(|m| m.get(k)).filter(|v| v.is_object());
+        let kept = |o: &Value| {
+            let mut o = o.clone();
+            if o.get("rapp_read_at").is_none() {
+                o["rapp_read_at"] = json!(old_at);
+            }
+            o
+        };
+        let w = match (n, o) {
+            (Some(n), Some(o)) if !newer(n, o) => kept(o),
+            (Some(n), _) => {
+                let mut n = n.clone();
+                n["rapp_read_at"] = json!(now);
+                n
+            }
+            (None, Some(o)) if reset_of(o).is_some_and(|r| r > now) => kept(o),
+            _ => continue,
+        };
+        out.insert(k.clone(), w);
+    }
+    Value::Object(out)
 }
 
 fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -80,7 +143,9 @@ pub fn run(agy: bool) {
     let dir = dir();
     if let Some(d) = &dir {
         if parsed.is_object() {
-            let _ = write_atomic(&d.join(format!("{name}.json")), record(&parsed, agy, now).to_string().as_bytes());
+            let path = d.join(format!("{name}.json"));
+            let prev: Value = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            let _ = write_atomic(&path, record(&parsed, &prev, agy, now).to_string().as_bytes());
         }
     }
     let orig = dir
@@ -108,9 +173,61 @@ mod tests {
     #[test]
     fn keeps_the_quota_and_the_model() {
         let input = json!({"rate_limits":{"five_hour":{"used_percentage":62.0,"resets_at":9}},"model":{"id":"opus"},"transcript_path":"/x"});
-        let r = record(&input, false, 5);
-        assert_eq!(r, json!({"at":5,"rate_limits":input["rate_limits"],"model":{"id":"opus"}}));
-        assert_eq!(record(&input, true, 5)["data"]["transcript_path"], "/x");
+        let r = record(&input, &Value::Null, false, 5);
+        let mut rl = input["rate_limits"].clone();
+        rl["five_hour"]["rapp_read_at"] = json!(5);
+        assert_eq!(r, json!({"at":5,"rate_limits":rl,"model":{"id":"opus"}}));
+        assert_eq!(record(&input, &Value::Null, true, 5)["data"]["transcript_path"], "/x");
+    }
+
+    fn input(five: Option<(f64, i64)>, week: Option<(f64, i64)>) -> Value {
+        let w = |x: Option<(f64, i64)>| x.map_or(Value::Null, |(u, r)| json!({"used_percentage": u, "resets_at": r}));
+        let mut rl = json!({});
+        if five.is_some() {
+            rl["five_hour"] = w(five);
+        }
+        if week.is_some() {
+            rl["seven_day"] = w(week);
+        }
+        json!({"rate_limits": rl})
+    }
+
+    #[test]
+    fn an_idle_cli_does_not_put_an_old_reading_back() {
+        // A busy session at 40%, then an idle one still holding 10% of the same window: 40% stays, read at 100.
+        let busy = record(&input(Some((40.0, 9000)), Some((20.0, 90000))), &Value::Null, false, 100);
+        let r = record(&input(Some((10.0, 9000)), Some((25.0, 90000))), &busy, false, 160);
+        assert_eq!(r["rate_limits"]["five_hour"]["used_percentage"], 40.0);
+        assert_eq!(r["rate_limits"]["five_hour"]["rapp_read_at"], 100);
+        // The week went up: that one is the newer reading.
+        assert_eq!(r["rate_limits"]["seven_day"]["used_percentage"], 25.0);
+        assert_eq!(r["rate_limits"]["seven_day"]["rapp_read_at"], 160);
+        assert_eq!(r["at"], 160);
+    }
+
+    #[test]
+    fn a_new_window_wins_even_when_lower() {
+        let old = record(&input(Some((90.0, 9000)), None), &Value::Null, false, 100);
+        let r = record(&input(Some((3.0, 27000)), None), &old, false, 9100);
+        assert_eq!(r["rate_limits"]["five_hour"]["used_percentage"], 3.0);
+        // An old window after a new one is the stale one.
+        let r = record(&input(Some((90.0, 9000)), None), &r, false, 9200);
+        assert_eq!((&r["rate_limits"]["five_hour"]["used_percentage"], &r["rate_limits"]["five_hour"]["rapp_read_at"]), (&json!(3.0), &json!(9100)));
+    }
+
+    #[test]
+    fn a_cli_with_no_quota_yet_keeps_the_last_one() {
+        let old = record(&input(Some((40.0, 9000)), Some((20.0, 90000))), &Value::Null, false, 100);
+        let r = record(&json!({"model": {"id": "opus"}}), &old, false, 200);
+        assert_eq!(r["rate_limits"]["five_hour"]["used_percentage"], 40.0);
+        assert_eq!(r["rate_limits"]["five_hour"]["rapp_read_at"], 100);
+        // Past its reset, a window nobody reports any more is dropped.
+        let r = record(&json!({}), &old, false, 9500);
+        assert!(r["rate_limits"].get("five_hour").is_none(), "{r}");
+        assert_eq!(r["rate_limits"]["seven_day"]["used_percentage"], 20.0);
+        // A record from before this change (no rapp_read_at) counts as read at its own `at`.
+        let legacy = json!({"at": 50, "rate_limits": {"five_hour": {"used_percentage": 40.0, "resets_at": 9000}}});
+        assert_eq!(record(&json!({}), &legacy, false, 60)["rate_limits"]["five_hour"]["rapp_read_at"], 50);
     }
 
     #[cfg(unix)]

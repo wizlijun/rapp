@@ -695,6 +695,7 @@ async fn show_prints_one_line_for_each_thing() {
     let lines = json!([
         {"t": "open", "at": at, "by": by},
         {"t": "resume", "at": at},
+        {"t": "resume", "at": at, "by": by, "convo": "id", "cmd": "env X=1 claude --model haiku"},
         {"t": "in", "at": at + 1, "src": "text", "text": "a\tb\nc\u{1b}]0;x\u{7}", "cut": true},
         {"t": "in", "at": at + 1, "src": "cmd"},
         {"t": "in", "at": at + 1, "src": "keys"},
@@ -710,6 +711,7 @@ async fn show_prints_one_line_for_each_thing() {
     let timeline = [
         format!("{} open {ID}/{ME}(boss)\n", t(0)),
         format!("{} resume -\n", t(0)),
+        format!("{} resume {ID}/{ME}(boss) convo=id env X=1 claude --model haiku\n", t(0)),
         format!("{} in text a b c]0;x（截断）\n", t(1)),
         format!("{} in cmd -\n", t(1)),
         format!("{} in keys -\n", t(1)),

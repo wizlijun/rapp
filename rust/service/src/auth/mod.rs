@@ -12,7 +12,7 @@ pub use recv::get;
 
 use crate::forward::{admit, connect_local, local_addrs, Caller};
 use crate::shares::LetIn;
-use crate::sharing::{let_in, let_out};
+use crate::sharing::{let_in, let_out, By};
 use crate::state::{Peer, State};
 use rapp_conn::Pipe;
 use rapp_net::auth_pack;
@@ -123,7 +123,7 @@ async fn give_to(state: &Arc<State>, cmd: &Value) -> Result<Value, String> {
         Some((fp, name)) => {
             pack.dir = old.map_or_else(|| store::dir_for(&packs, &own_id, fp, state.paired.id_of(fp).as_deref()), |p| p.dir.clone());
             (pack.fp, pack.name) = (Some(*fp), shown(name, fp));
-            numbers = let_in(state, &pack.ports, fp).map_err(|e| match e {
+            numbers = let_in(state, &pack.ports, fp, &By::Local).map_err(|e| match e {
                 LetIn::Open(port) => format!("open share: {port}"),
                 LetIn::Other(why) => why,
             })?;
@@ -140,7 +140,7 @@ async fn give_to(state: &Arc<State>, cmd: &Value) -> Result<Value, String> {
         }
     }
     if let Some(fp) = &pack.fp {
-        let_out(state, &closed, fp)?;
+        let_out(state, &closed, fp, &By::Local)?;
     }
     put.map_err(failed)?;
     note(state, "give", &pack.name, pack.fp.as_ref());
@@ -243,7 +243,7 @@ fn take_from(state: &State, to: &str) -> Result<Value, String> {
     if let Some(fp) = &pack.fp {
         // First the ports: if that cannot be written down, the pack is still there to be taken back again.
         let ports: &[u16] = if pack.expired { &[] } else { &pack.ports };
-        let_out(state, ports, fp)?;
+        let_out(state, ports, fp, &By::Local)?;
         open = pack.ports.iter().copied().filter(|&p| is_open(state, p)).collect();
     }
     store::remove(&store::path(&auth, pack)).map_err(failed)?;
@@ -272,7 +272,7 @@ fn expire(state: &State) -> Vec<Pack> {
     let auth = root(state);
     let (over, good): (Vec<Pack>, Vec<Pack>) = store::list(&auth).into_iter().partition(|p| p.expired || p.until <= now());
     for mut p in over.into_iter().filter(|p| !p.expired) {
-        let closed = p.fp.map_or(Ok(()), |fp| let_out(state, &p.ports, &fp).map(|_| ()).map_err(anyhow::Error::msg));
+        let closed = p.fp.map_or(Ok(()), |fp| let_out(state, &p.ports, &fp, &By::Local).map(|_| ()).map_err(anyhow::Error::msg));
         p.expired = true;
         match closed.and_then(|_| store::strip(&auth, &p)).and_then(|_| store::save(&auth, &p)) {
             Ok(()) => note(state, "expire", &p.name, p.fp.as_ref()),

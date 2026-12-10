@@ -160,6 +160,17 @@ void main() {
     expect(t.getSize(there).height, greaterThanOrEqualTo(phoneTap));
   });
 
+  testWidgets('「完成」 in the top row closes it and leaves what was under', (t) async {
+    await open(t);
+    final done = find.byKey(const Key('video-done'));
+    expect(t.getTopLeft(done).dy, t.getTopLeft(find.byKey(const Key('video-back'))).dy);
+    expect(t.getTopLeft(done).dx, greaterThan(t.getTopLeft(share).dx), reason: 'at the right end');
+    expect(t.getSize(done).height, greaterThanOrEqualTo(phoneTap));
+    await tap(t, done);
+    expect(find.text('go'), findsOneWidget);
+    expect(find.byType(VideoPreviewPage, skipOffstage: false), findsNothing);
+  });
+
   testWidgets('what is not known is left out', (t) async {
     await open(t, width: null);
     expect(find.text('预览视频 · 12 MB（原视频 340 MB）'), findsOneWidget);

@@ -3,6 +3,7 @@ import GameController
 import Network
 import QuickLook
 import UIKit
+import WebKit
 
 /// The `rapp/ios` channel: paths, device facts, network state, background time, the share sheet and attachments.
 final class IosPlugin: NSObject, FlutterPlugin {
@@ -13,6 +14,8 @@ final class IosPlugin: NSObject, FlutterPlugin {
   private let attach = AttachPicker()
   /// The readers that are up, by the id Dart gave them.
   private let readers = NSMapTable<NSString, ReaderPane>.strongToWeakObjects()
+  /// The copy pages and web pages that are up, by the id Dart gave them. Flutter holds them, as long as they are on its stack.
+  private let pages = NSMapTable<NSString, AnyObject>.strongToWeakObjects()
 
   init(channel: FlutterMethodChannel) {
     self.channel = channel
@@ -36,7 +39,43 @@ final class IosPlugin: NSObject, FlutterPlugin {
     let plugin = IosPlugin(channel: channel)
     registrar.addMethodCallDelegate(plugin, channel: channel)
     registrar.addApplicationDelegate(plugin)
-    registrar.register(ReaderFactory { [weak plugin] in plugin?.reader($0) ?? NoReader() }, withId: "rapp/reader")
+    registrar.register(PaneFactory { [weak plugin] in plugin?.reader($0) ?? NoReader() }, withId: "rapp/reader")
+    registrar.register(PaneFactory { [weak plugin] in plugin?.copy($0) ?? NoReader() }, withId: "rapp/copy")
+    registrar.register(PaneFactory { [weak plugin] in plugin?.web($0) ?? NoReader() }, withId: "rapp/web")
+  }
+
+  /// What a page with the id [id] says, to Dart, with its id.
+  private func teller(_ id: String) -> (String, [String: Any]) -> Void {
+    { [weak self] name, more in self?.channel.invokeMethod(name, arguments: more.merging(["id": id]) { a, _ in a }) }
+  }
+
+  /// A page that cannot be: Dart is told `pageFailed` (after it has its view) and opens it its own way.
+  private func failed(_ id: String) -> FlutterPlatformView {
+    DispatchQueue.main.async { [weak self] in self?.channel.invokeMethod("pageFailed", arguments: ["id": id]) }
+    return NoReader()
+  }
+
+  /// A copy page for Flutter (built-in browser spec §16): `id`, `path` (a web page in `files/from/`).
+  private func copy(_ args: [String: Any]) -> FlutterPlatformView {
+    guard let id = args["id"] as? String else { return NoReader() }
+    guard let path = args["path"] as? String, let from = Self.fromOthers, let file = Self.fetched(path, in: from) else {
+      return failed(id)
+    }
+    let pane = CopyPane(file)
+    pane.told = teller(id)
+    pages.setObject(pane, forKey: id as NSString)
+    return pane
+  }
+
+  /// A web page for Flutter (built-in browser spec §16): `id`, `url` (http or https).
+  private func web(_ args: [String: Any]) -> FlutterPlatformView {
+    guard let id = args["id"] as? String else { return NoReader() }
+    guard let text = args["url"] as? String, let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+    else { return failed(id) }
+    let pane = WebPane(url)
+    pane.told = teller(id)
+    pages.setObject(pane, forKey: id as NSString)
+    return pane
   }
 
   /// A reader for Flutter (reader-toolbar spec §4.3): `id`, `path` (a copy in `files/from/`), `doc` and `theme` (JSON for
@@ -50,12 +89,13 @@ final class IosPlugin: NSObject, FlutterPlugin {
       return NoReader()
     }
     let pane = ReaderPane(file, doc: doc, theme: theme)
-    pane.told = { [weak self] name, more in
-      self?.channel.invokeMethod(name, arguments: more.merging(["id": id]) { a, _ in a })
-    }
+    pane.told = teller(id)
     readers.setObject(pane, forKey: id as NSString)
     return pane
   }
+
+  /// The copy page or web page Dart calls [args] `id`.
+  private func page(_ args: [String: Any]) -> AnyObject? { (args["id"] as? String).flatMap { pages.object(forKey: $0 as NSString) } }
 
   /// The root controller; the storyboard makes it a `RappViewController`.
   private static var root: RappViewController? {
@@ -121,15 +161,29 @@ final class IosPlugin: NSObject, FlutterPlugin {
       if Self.preview(file) || Self.share(file.path) { result(true) } else {
         result(FlutterError(code: "openFile", message: "no view controller to present from", details: nil))
       }
-    case "openHtml":
-      guard let path = args["path"] as? String, let from = Self.fromOthers, let file = Self.fetched(path, in: from),
-        let top = Self.root
-      else {
-        return result(FlutterError(code: "openHtml", message: "not a file from another device, or no view controller", details: nil))
+    case "pageBack":
+      switch page(args) {
+      case let copy as CopyPane: copy.back()
+      case let web as WebPane: web.back()
+      default: break
       }
-      WebPreview.show(WebPreview(file, note: args["note"] as? String), over: top) {
-        result($0 ? true : FlutterError(code: "openHtml", message: "not presented", details: nil))
+      result(nil)
+    case "pageForward":
+      (page(args) as? WebPane)?.forward()
+      result(nil)
+    case "shareUrl":
+      guard let text = args["url"] as? String, let url = URL(string: text) else {
+        return result(FlutterError(code: "shareUrl", message: "bad url", details: nil))
       }
+      if Self.share([url]) { result(nil) } else {
+        result(FlutterError(code: "shareUrl", message: "no view controller to present from", details: nil))
+      }
+    case "clearWebData":
+      // The web pages' store; the pages of files keep nothing.
+      let store = WKWebsiteDataStore.default()
+      store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { result(nil) }
+    case "webKeepsLogin":
+      result(true)
     case "readerBeside":
       if let id = args["id"] as? String, let state = args["state"] as? String { readers.object(forKey: id as NSString)?.beside(state) }
       result(true)
@@ -244,7 +298,7 @@ final class IosPlugin: NSObject, FlutterPlugin {
       .appendingPathComponent("rapp/files/previews")
   }
 
-  /// Where a file may be opened from: what was got, and its previews. (`openHtml` is for `fromOthers` alone.)
+  /// Where a file may be opened from: what was got, and its previews. (A copy page is for `fromOthers` alone.)
   static var gotHere: [URL] { [fromOthers, previewsOfOthers].compactMap { $0 } }
 
   /// [path] with its links resolved, when it is a file in the directory [from]: nothing else is opened.
@@ -272,9 +326,12 @@ final class IosPlugin: NSObject, FlutterPlugin {
 
   /// The share sheet for one file (also SessionPlugin's 显示位置 on iOS).
   @discardableResult
-  static func share(_ path: String) -> Bool {
+  static func share(_ path: String) -> Bool { share([URL(fileURLWithPath: path)]) }
+
+  /// The share sheet for [items]: files, or an address.
+  static func share(_ items: [Any]) -> Bool {
     guard let top = root else { return false }
-    let sheet = UIActivityViewController(activityItems: [URL(fileURLWithPath: path)], applicationActivities: nil)
+    let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
     if let popover = sheet.popoverPresentationController {
       popover.sourceView = top.view
       popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)

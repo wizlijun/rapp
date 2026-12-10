@@ -127,7 +127,8 @@ class FakeService {
               'state' ||
               'set_name' ||
               'connect' ||
-              'permissions_reset':
+              'permissions_reset' ||
+              'lease':
           s.write('${jsonEncode(replies[m['cmd']] ?? {'ok': true})}\n');
         case 'shares' || 'share' || 'unshare':
           final reply = '${jsonEncode(replies[m['cmd']] ?? {'ok': true, 'shares': [], 'known': []})}\n';
@@ -992,7 +993,7 @@ void main() {
       await svc.start();
       final m = ServiceMonitor(readToken: () async => 'tok-th', port: svc.port, retry: const Duration(milliseconds: 50));
       m.start();
-      await until(() => m.status != null);
+      await until(() => m.status != null && m.termHistory != null);
       expect(m.termHistory, true);
       var told = 0;
       m.addListener(() => told++);
@@ -1145,6 +1146,35 @@ void main() {
       await svc.stop();
       await until(() => !m.running);
       m.dispose();
+    });
+
+    group('leases', () {
+      late FakeService svc;
+      late ServiceMonitor m;
+      setUp(() async {
+        svc = FakeService('tok-l');
+        await svc.start();
+        m = ServiceMonitor(readToken: () async => 'tok-l', port: svc.port)..start();
+        const own = {'watch_load', 'term_watch', 'watch_components'};
+        await until(() => {for (final r in svc.received) r['cmd']}.containsAll(own));
+        svc.received.clear();
+      });
+      tearDown(() async {
+        m.dispose();
+        await svc.stop();
+      });
+
+      test('asks the service, and says why not', () async {
+        svc.replies['lease'] = {'ok': true, 'port': 53428, 'local': 28005, 'temp': true};
+        expect(await ServiceLeases(m).lease('111', 53428, 'http', term: 'term:pty:k1'), (local: 28005, temp: true));
+        expect(svc.received, [
+          {'cmd': 'lease', 'to': '111', 'port': 53428, 'proto': 'http', 'term': 'term:pty:k1'},
+        ]);
+        svc.replies['lease'] = {'ok': false, 'error': 'not allowed'};
+        await expectLater(ServiceLeases(m).lease('111', 53428, 'http'),
+            throwsA(isA<ServiceException>().having((e) => e.message, 'message', 'not allowed')));
+        expect(svc.received.last, {'cmd': 'lease', 'to': '111', 'port': 53428, 'proto': 'http'});
+      });
     });
 
     group('files of a session', () {

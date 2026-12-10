@@ -125,9 +125,10 @@ class WebPreviewTests: XCTestCase {
     try FileManager.default.createSymbolicLink(
       atPath: root.appendingPathComponent("w/out.png").path, withDestinationPath: "../key.png")
     let outside = try XCTUnwrap(IosPlugin.fetched(root.path + "/key.png", in: root)).deletingLastPathComponent().absoluteString
-    let preview = WebPreview(try XCTUnwrap(IosPlugin.fetched(root.path + "/w/页 100%.html", in: root)))
-    preview.loadViewIfNeeded()
-    let web = preview.web
+    let pane = CopyPane(try XCTUnwrap(IosPlugin.fetched(root.path + "/w/页 100%.html", in: root)))
+    var addresses = [String]()
+    pane.told = { name, more in if name == "pageUrl" { addresses.append(more["url"] as? String ?? "") } }
+    let web = pane.web
     func js(_ body: String, _ args: [String: Any] = [:]) async throws -> Any? {
       try await web.callAsyncJavaScript(body, arguments: args, contentWorld: .page)
     }
@@ -224,59 +225,77 @@ class WebPreviewTests: XCTestCase {
     XCTAssertEqual(own, "中文")
     _ = try await js("location.href = '页 100%25.html'")
     try await shows("p")
-    var opened = [URL]()
-    preview.openInBrowser = { opened.append($0) }
     for how in ["location.href = url", "open(url)", "Object.assign(document.createElement('a'), {href: url}).click()"] {
       _ = try await js(how, ["url": "https://example.com/"])
     }
     for url in ["../key", outside + "key.js", outside + "w/a.html"] { _ = try await js("location.href = url", ["url": url]) }
     try await Task.sleep(nanoseconds: 500_000_000)
     try await shows("p")
-    XCTAssertEqual(opened, [], "nobody tapped")
+    XCTAssertEqual(addresses, [], "nobody tapped")
   }
 
-  private func show(note: String? = nil, over root: UIViewController) -> Bool? {
-    var up: Bool?
-    let said = expectation(description: "said")
-    WebPreview.show(WebPreview(dir.appendingPathComponent("a.html"), note: note), over: root) {
-      up = $0
-      said.fulfill()
+  /// The page's process ended, for its memory maybe: it is loaded again; when it ends again the app is told, once.
+  @MainActor func testAPageWhoseProcessEndsTwiceFails() throws {
+    let copy = CopyPane(dir.appendingPathComponent("a.html"))
+    let web = WebPane(URL(string: "https://e.test/")!)
+    web.web.stopLoading()  // no lookup of e.test
+    var told = [String]()
+    copy.told = { name, _ in if name == "pageFailed" { told.append("copy") } }
+    web.told = { name, _ in if name == "pageFailed" { told.append("web") } }
+    copy.webViewWebContentProcessDidTerminate(copy.web)
+    web.webViewWebContentProcessDidTerminate(web.web)
+    web.web.stopLoading()
+    XCTAssertEqual(told, [], "loaded again")
+    copy.webViewWebContentProcessDidTerminate(copy.web)
+    web.webViewWebContentProcessDidTerminate(web.web)
+    XCTAssertEqual(told, ["copy", "web"])
+  }
+
+  /// A page that could not be opened leaves the address it was going to in the bar: the web view, which forgets it, does not
+  /// say it is nowhere.
+  @MainActor func testAPageThatFailsKeepsItsAddress() async throws {
+    let pane = WebPane(URL(string: "http://127.0.0.1:9/")!)  // refused at once
+    var states = [String]()
+    var said = [String]()
+    pane.told = { name, more in
+      if name == "webState" { states.append(more["url"] as? String ?? "?") }
+      if name == "webTell" { said.append(more["text"] as? String ?? "?") }
     }
-    wait(for: [said], timeout: 10)
-    return up
+    let failed = expectation(description: "failed")
+    let watch = pane.web.observe(\.isLoading) { web, _ in if !web.isLoading { failed.fulfill() } }
+    await fulfillment(of: [failed], timeout: 10)
+    watch.invalidate()
+    try await Task.sleep(nanoseconds: 300_000_000)  // what the web view says after
+    XCTAssertFalse(states.contains(""), "\(states)")
+    XCTAssertEqual(said, ["打不开这个网页"], "the person is told")
   }
 
-  func testAPageThatUIKitRefusesIsSaid() { XCTAssertEqual(show(over: UIViewController()), false) }
-
-  func testAPageWithANoteIsClosedWhenItsProcessEndsAgain() throws {
-    let session = try XCTUnwrap(RappViewController.current)
-    XCTAssertEqual(show(note: "这是 12月8日 13:20 取的", over: session), true)
-    let preview = try XCTUnwrap(session.presentedViewController as? WebPreview)
-    preview.view.layoutIfNeeded()
-    let label = try XCTUnwrap(preview.web.superview?.subviews.compactMap { $0 as? UILabel }.first)
-    XCTAssertEqual(label.text, "这是 12月8日 13:20 取的")
-    XCTAssertGreaterThanOrEqual(label.frame.minY, preview.navigationBar.frame.maxY)
-    XCTAssertGreaterThanOrEqual(preview.web.frame.minY, label.frame.maxY)
-    preview.webViewWebContentProcessDidTerminate(preview.web)
-    XCTAssertFalse(preview.isBeingDismissed)
-    preview.webViewWebContentProcessDidTerminate(preview.web)
-    let gone = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in session.presentedViewController == nil }, object: nil)
-    wait(for: [gone], timeout: 10)
-  }
-
-  /// A hardware key goes up the responders: past the session's controller, but to the end, or it is not typed into a form.
-  func testKeysGoPastTheSessionBelow() throws {
-    let session = try XCTUnwrap(RappViewController.current)
-    let preview = WebPreview(dir.appendingPathComponent("a.html"))
-    let up = expectation(description: "up")
-    session.present(preview, animated: false) { up.fulfill() }
-    wait(for: [up], timeout: 10)
-    let above = Array(sequence(first: preview as UIResponder, next: \.next))
-    XCTAssertFalse(above.contains(session))
-    XCTAssertTrue(above.contains(UIApplication.shared))
-    let gone = expectation(description: "gone")
-    session.dismiss(animated: false) { gone.fulfill() }
-    wait(for: [gone], timeout: 10)
+  /// A page taken off the stack (the 20-page cap, 完成, 返回) is let go by Flutter: nothing else of the app holds on to it, its
+  /// web view goes with it (built-in browser spec §16 item 8).
+  @MainActor func testAPageLetGoTakesItsWebViewWithIt() async throws {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+    weak var copyWeb: WKWebView?
+    weak var webWeb: WKWebView?
+    weak var readerWeb: WKWebView?
+    do {
+      let file = dir.appendingPathComponent("a.html")
+      let panes: [FlutterPlatformView] = [
+        CopyPane(file), WebPane(URL(string: "https://e.test/")!), ReaderPane(file, doc: "{}", theme: "{}", pages: AppPages(root: nil)),
+      ]
+      for pane in panes { window.addSubview(pane.view()) }
+      copyWeb = (panes[0] as? CopyPane)?.web
+      webWeb = (panes[1] as? WebPane)?.web
+      webWeb?.stopLoading()  // no lookup of e.test
+      readerWeb = (panes[2] as? ReaderPane)?.web
+      try await Task.sleep(nanoseconds: 300_000_000)  // loading
+      for pane in panes { pane.view().removeFromSuperview() }
+    }
+    for _ in 0..<40 where copyWeb != nil || webWeb != nil || readerWeb != nil {
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    XCTAssertNil(copyWeb, "copy page")
+    XCTAssertNil(webWeb, "web page")
+    XCTAssertNil(readerWeb, "reader")
   }
 }
 
@@ -520,7 +539,7 @@ class ReaderTests: XCTestCase {
     XCTAssertEqual(try decide("rapp-app://reader/index.html#x", tapped: false), .allow)
     XCTAssertEqual(try decide("rapp-app://reader/reader.js"), .cancel)
     XCTAssertEqual(try decide("rapp-app://other/index.html"), .cancel)
-    XCTAssertEqual(try decide("https://e.test/a"), .browser(URL(string: "https://e.test/a")!))
+    XCTAssertEqual(try decide("https://e.test/a"), .web(URL(string: "https://e.test/a")!))
     XCTAssertEqual(try decide("https://e.test/a", tapped: false), .cancel, "a script went there by itself")
     XCTAssertEqual(try decide("rapp-copy://page/sub/%E5%9B%BE.md"), .open(rel: "sub/%E5%9B%BE.md"))
     XCTAssertEqual(try decide("rapp-copy://page/a.md", tapped: false), .cancel)
@@ -543,11 +562,152 @@ class ReaderTests: XCTestCase {
     XCTAssertEqual(try decide("rapp-do:ask-card", kind: .copy), .cancel)
     XCTAssertEqual(try decide("rapp-copy://page/p.html", kind: .copy), .allow)
     XCTAssertEqual(try decide("rapp-copy://page/../w2/c.png", kind: .copy), .cancel)
-    XCTAssertEqual(try decide("https://e.test", kind: .copy), .browser(URL(string: "https://e.test")!))
+    XCTAssertEqual(try decide("https://e.test", kind: .copy), .web(URL(string: "https://e.test")!))
     XCTAssertEqual(try decide("https://e.test", kind: .copy, tapped: false), .cancel)
     XCTAssertEqual(try decide("https://e.test/f", kind: .copy, mainFrame: false), .allow)
     XCTAssertEqual(try decide("about:srcdoc", kind: .copy, mainFrame: false), .allow)
     XCTAssertEqual(try decide("rapp-app://reader/index.html", kind: .copy), .cancel)
+  }
+
+  /// A web page goes anywhere on the web, in itself, script or not; and nowhere else (built-in browser spec §4.4).
+  func testAWebPageGoesAnywhereOnTheWebAndNowhereElse() throws {
+    XCTAssertEqual(try decide("https://e.test/a", kind: .web, tapped: false), .allow)
+    XCTAssertEqual(try decide("HTTP://e.test", kind: .web, tapped: false), .allow)
+    XCTAssertEqual(try decide("http://e.test", kind: .web, mainFrame: false, tapped: false), .allow)
+    for url in ["about:blank", "about:srcdoc", "data:text/html,x", "blob:https://e.test/1-2"] {
+      XCTAssertEqual(try decide(url, kind: .web, mainFrame: false), .allow, "a frame: \(url)")
+      XCTAssertEqual(try decide(url, kind: .web), .cancel, url)
+    }
+    for url in [
+      "file:///etc/hosts", "rapp-copy://page/a.html", "rapp-app://reader/index.html", "rapp-do:ask-card", "weixin://x", "tel:1",
+      "javascript:1",
+    ] {
+      XCTAssertEqual(try decide(url, kind: .web), .cancel, url)
+      XCTAssertEqual(try decide(url, kind: .web, mainFrame: false), .cancel, "a frame: \(url)")
+    }
+  }
+
+  /// The web pages keep their logins in the default store; the pages of files see none of it and leave nothing (§4.2).
+  @MainActor func testTheTwoStoresAreApart() throws {
+    let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/p.html", in: root))
+    let pane = WebPane(URL(string: "https://e.test/")!)
+    pane.web.stopLoading()  // no lookup of e.test
+    let web = pane.web.configuration.websiteDataStore
+    XCTAssertTrue(web === WKWebsiteDataStore.default())
+    XCTAssertTrue(web.isPersistent)
+    XCTAssertFalse(CopyPane(file).web.configuration.websiteDataStore.isPersistent)
+    let reader = ReaderPane(file, doc: "{}", theme: "{}", pages: AppPages(root: shipped))
+    XCTAssertFalse(reader.web.configuration.websiteDataStore.isPersistent)
+  }
+
+  /// A navigation as WebKit asks about it, of the main frame of a page.
+  private final class Navigation: WKNavigationAction {
+    private let url: URL
+    init(_ url: URL) {
+      self.url = url
+      super.init()
+    }
+    override var request: URLRequest { URLRequest(url: url) }
+    override var targetFrame: WKFrameInfo? { nil }
+  }
+
+  /// What a page of a file says to the app ([told]), and what WebKit is answered, when it goes to [url].
+  @MainActor private func follow(_ url: String, tapped: Bool, in pane: NSObject, told: inout [String: String]) throws
+    -> WKNavigationActionPolicy?
+  {
+    var said = [String: String]()
+    var policy: WKNavigationActionPolicy?
+    let action = Navigation(try XCTUnwrap(URL(string: url)))
+    switch pane {
+    case let copy as CopyPane:
+      copy.tapped = { tapped }
+      copy.told = { name, more in said[name] = more["url"] as? String ?? "" }
+      copy.webView(copy.web, decidePolicyFor: action) { policy = $0 }
+    case let reader as ReaderPane:
+      reader.tapped = { tapped }
+      reader.told = { name, more in said[name] = more["url"] as? String ?? "" }
+      reader.webView(reader.web, decidePolicyFor: action) { policy = $0 }
+    default: XCTFail("\(pane)")
+    }
+    told = said
+    return policy
+  }
+
+  /// A tapped address goes to the app, which puts a web page on top (§16); one a script went to by itself goes nowhere.
+  @MainActor func testACopyPageHandsATappedAddressToTheApp() throws {
+    let file = try XCTUnwrap(IosPlugin.fetched(dir.path + "/p.html", in: root))
+    let panes: [NSObject] = [
+      CopyPane(file), ReaderPane(file, doc: "{}", theme: "{}", pages: AppPages(root: shipped)),
+    ]
+    for pane in panes {
+      var told = [String: String]()
+      XCTAssertEqual(try follow("https://e.test/x", tapped: true, in: pane, told: &told), .cancel, "\(pane)")
+      XCTAssertEqual(told, ["pageUrl": "https://e.test/x"], "\(pane)")
+      XCTAssertEqual(try follow("https://e.test/x", tapped: false, in: pane, told: &told), .cancel, "\(pane)")
+      XCTAssertEqual(told, [:], "\(pane): nobody tapped")
+    }
+  }
+
+  /// What the web view cannot show, or the site says to save, is not taken: the person is told to use the system's browser.
+  func testAWebPageTakesNoDownload() {
+    XCTAssertTrue(WebPane.isDownload(canShow: false, disposition: nil))
+    XCTAssertTrue(WebPane.isDownload(canShow: true, disposition: "Attachment; filename=a.html"))
+    XCTAssertTrue(WebPane.isDownload(canShow: true, disposition: "attachment"))
+    XCTAssertFalse(WebPane.isDownload(canShow: true, disposition: nil))
+    XCTAssertFalse(WebPane.isDownload(canShow: true, disposition: "inline"))
+    XCTAssertFalse(WebPane.isDownload(canShow: true, disposition: "inline; filename=attachment.html"))
+  }
+
+  /// A page whose certificate is bad is not opened, and the person is told why; other failures are not this one.
+  func testAWebPageSaysABadCertificate() {
+    for code in [
+      NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasUnknownRoot,
+      NSURLErrorServerCertificateNotYetValid, NSURLErrorClientCertificateRejected, NSURLErrorSecureConnectionFailed,
+    ] {
+      XCTAssertTrue(WebPane.badCertificate(NSError(domain: NSURLErrorDomain, code: code)), "\(code)")
+    }
+    for error in [
+      NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet), NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled),
+      NSError(domain: "WebKitErrorDomain", code: NSURLErrorServerCertificateUntrusted),
+    ] {
+      XCTAssertFalse(WebPane.badCertificate(error), "\(error)")
+    }
+  }
+
+  /// A page of the web without encryption opens, as the web view alone may load one; should the system refuse it all the same,
+  /// the person is told, as for a bad certificate, and not left with a white page.
+  func testAWebPageWithoutEncryptionOpensOrIsSaid() throws {
+    let security = try XCTUnwrap(Bundle.main.infoDictionary?["NSAppTransportSecurity"] as? [String: Any])
+    XCTAssertEqual(security["NSAllowsArbitraryLoadsInWebContent"] as? Bool, true)
+    XCTAssertNil(security["NSAllowsArbitraryLoads"], "only web content, not the app's own connections")
+    XCTAssertEqual(
+      WebPane.words(for: NSError(domain: NSURLErrorDomain, code: NSURLErrorAppTransportSecurityRequiresSecureConnection)),
+      "这个网站没有加密，没有打开")
+    XCTAssertEqual(
+      WebPane.words(for: NSError(domain: NSURLErrorDomain, code: NSURLErrorServerCertificateUntrusted)), "这个网站的证书有问题，没有打开")
+    // Any other failure is said; a load that was stopped is not.
+    for error in [
+      NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet), NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotFindHost),
+      NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost), NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut),
+      NSError(domain: "WebKitErrorDomain", code: NSURLErrorAppTransportSecurityRequiresSecureConnection),
+    ] {
+      XCTAssertEqual(WebPane.words(for: error), "打不开这个网页", "\(error)")
+    }
+    for error in [
+      NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled), NSError(domain: "WebKitErrorDomain", code: 102),
+      NSError(domain: "WebKitErrorDomain", code: 204),
+    ] {
+      XCTAssertNil(WebPane.words(for: error), "\(error)")
+    }
+  }
+
+  /// A web page that asks where the person is gets no for an answer: the app never asks for it.
+  func testTheAppAsksForNoLocation() throws {
+    let info = try XCTUnwrap(Bundle.main.infoDictionary)
+    XCTAssertNotNil(info["CFBundleIdentifier"], "the app's own")
+    for key in ["NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription", "NSLocationUsageDescription"] {
+      XCTAssertNil(info[key], key)
+    }
   }
 
   func testTheAppsPagesGiveOnlyTheirOwnFiles() throws {

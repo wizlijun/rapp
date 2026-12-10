@@ -57,7 +57,11 @@ class RappApplication : Application() {
         val engine = FlutterEngine(this)
         // Before Dart runs: its first call is `paths`.
         host = AndroidHost(this, engine.dartExecutor.binaryMessenger)
-        engine.platformViewsController.registry.registerViewFactory("rapp/reader", ReaderFactory(host::reader))
+        engine.platformViewsController.registry.apply {
+            registerViewFactory("rapp/reader", ReaderFactory(host::reader))
+            registerViewFactory("rapp/copy", ReaderFactory(host::copy))
+            registerViewFactory("rapp/web", ReaderFactory(host::web))
+        }
         unlock = UnlockHost(this, engine.dartExecutor.binaryMessenger)
         speech = speechHost(this, engine.dartExecutor.binaryMessenger, host)
         Installer.register(this) { status, message -> host.installResult(status, message) }
@@ -92,7 +96,7 @@ class RappApplication : Application() {
  * The `rapp/android` channel (gui/lib/android_channel.dart), bound once to the process's engine. What needs a
  * window goes to the Activity that is alive now ([attach]/[detach]); keepAwake, fullscreen and sessionActive are kept and
  * applied again to a rebuilt Activity, since Dart sends them only when they change. Native-to-Dart:
- * `systemUi`, when a [WebPreview] opens the share sheet or a browser; `memoryWarning`, from the process's trim callbacks; `installResult`, from [Installer]'s receiver; `pathChanged`, from a network callback that lives as long as the process (and so is never unregistered).
+ * `systemUi`, when the share sheet or another app opens over it ([leave]); `memoryWarning`, from the process's trim callbacks; `installResult`, from [Installer]'s receiver; `pathChanged`, from a network callback that lives as long as the process (and so is never unregistered).
  */
 class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     private val channel = MethodChannel(messenger, "rapp/android")
@@ -101,11 +105,11 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     private var fullscreen = false
     private var sessionActive = false
     private var keyboardAttached = false
-    /** The web pages up, the last on top. */
-    private val pages = mutableListOf<WebPreview>()
-
     /** The readers up, by the id Dart gave them (views inside Flutter, reader-toolbar spec §4.3). */
     private val readers = mutableMapOf<String, ReaderPane>()
+
+    /** The copy pages and web pages up, by the id Dart gave them; Flutter holds them as long as they are on its stack. */
+    private val panes = mutableMapOf<String, PlatformView>()
 
     init {
         keyboardAttached = attachedOf(app.resources.configuration)
@@ -126,7 +130,6 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     /** From MainActivity.onDestroy; a newer Activity that attached already stays. */
     fun detach(a: Activity) {
         if (activity === a) activity = null
-        pages.filter { it.activity === a }.reversed().forEach { it.dismiss() }
         if (a.isFinishing) Files.windowGone()
     }
 
@@ -198,7 +201,26 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
                     result.error("no_app", "No app can open $url", null)
                 }
             }
-            "openHtml" -> openHtml(call.argument<String>("path") ?: "", call.argument<String>("note"), result)
+            "pageBack" -> {
+                when (val p = panes[call.argument<String>("id")]) {
+                    is CopyPane -> p.back()
+                    is WebPane -> p.back()
+                }
+                result.success(null)
+            }
+            "pageForward" -> {
+                (panes[call.argument<String>("id")] as? WebPane)?.forward()
+                result.success(null)
+            }
+            "shareUrl" -> shareUrl(call.argument<String>("url") ?: "", result)
+            // The web pages' store; the pages of files keep nothing once they are closed.
+            "clearWebData" -> try {
+                if (WebData.clear(app)) result.success(null) else result.error("busy", "the default store is in use", null)
+            } catch (e: Exception) { // no web view on this device, or it is being updated
+                Log.w("rapp", "web data not cleared: ${e.javaClass.simpleName}")
+                result.error("failed", "no web view", null)
+            }
+            "webKeepsLogin" -> result.success(WebData.keepsLogin())
             "readerBeside" -> {
                 readers[call.argument<String>("id")]?.beside(call.argument<String>("state") ?: "{}")
                 result.success(null)
@@ -220,8 +242,52 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
         }
     }
 
-    private fun openHtml(path: String, note: String?, result: MethodChannel.Result) {
-        open(path, result) { a, file -> WebPreview(a, file, note, ::leave) }
+    /** Shares the address [url] as text, by the system's share sheet. */
+    private fun shareUrl(url: String, result: MethodChannel.Result) {
+        if (url.isEmpty()) return result.error("shareUrl", "bad url", null)
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url)
+        try {
+            leave(Intent.createChooser(send, null))
+            result.success(null)
+        } catch (e: android.content.ActivityNotFoundException) {
+            result.error("shareUrl", "no share sheet", null)
+        }
+    }
+
+    /** Says the page [id] cannot be (`pageFailed`, once Dart has its view), and is nothing; Dart opens it its own way. */
+    private fun failed(context: Context, id: String): PlatformView {
+        Handler(Looper.getMainLooper()).post { channel.invokeMethod("pageFailed", mapOf("id" to id)) }
+        return NoReader(context)
+    }
+
+    /** What a page with the id [id] says, to Dart, with its id. */
+    private fun teller(id: String): (String, Map<String, Any>) -> Unit = { name, more -> channel.invokeMethod(name, more + ("id" to id)) }
+
+    /** Keeps the page [make] makes as [id] until it is gone; one that cannot be made is [failed]. */
+    private fun keep(context: Context, id: String, make: (gone: () -> Unit) -> PlatformView): PlatformView = try {
+        lateinit var pane: PlatformView
+        // Only itself: a view made again for the same page comes before the old one goes.
+        pane = make { panes.remove(id, pane) }
+        panes[id] = pane
+        pane
+    } catch (e: Exception) { // no web view on this device, or it is being updated
+        Log.w("rapp", "no web view: ${e.javaClass.simpleName}")
+        failed(context, id)
+    }
+
+    /** A copy page for Flutter (built-in browser spec §16): `id`, `path` (a web page in files/from). */
+    fun copy(context: Context, args: Map<*, *>): PlatformView {
+        val id = args["id"] as? String ?: return NoReader(context)
+        val file = fileIn(File(app.filesDir, "rapp/files/from"), args["path"] as? String ?: "") ?: return failed(context, id)
+        return keep(context, id) { gone -> CopyPane(context, file, teller(id), gone) }
+    }
+
+    /** A web page for Flutter (built-in browser spec §16): `id`, `url` (http or https). */
+    fun web(context: Context, args: Map<*, *>): PlatformView {
+        val id = args["id"] as? String ?: return NoReader(context)
+        val url = args["url"] as? String ?: ""
+        if (Uri.parse(url).scheme?.lowercase() !in setOf("http", "https")) return failed(context, id)
+        return keep(context, id) { gone -> WebPane(context, url, teller(id), gone) }
     }
 
     /**
@@ -237,7 +303,7 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
             if (doc != null && theme != null && file != null) {
                 lateinit var pane: ReaderPane
                 // Only itself: a view made again for the same page comes before the old one goes.
-                pane = ReaderPane(context, file, doc, theme, ::leave, { name, more -> channel.invokeMethod(name, more + ("id" to id)) }) {
+                pane = ReaderPane(context, file, doc, theme, teller(id)) {
                     readers.remove(id, pane)
                 }
                 readers[id] = pane
@@ -253,23 +319,6 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     private fun leave(intent: Intent) {
         start(intent)
         channel.invokeMethod("systemUi", null)
-    }
-
-    /** Shows the page [make] makes of the copy [path] over the pages that are up. */
-    private fun open(path: String, result: MethodChannel.Result, make: (Activity, File) -> WebPreview) {
-        val a = activity ?: return result.error("no_activity", "no window", null)
-        val file = fileIn(File(app.filesDir, "rapp/files/from"), path)
-            ?: return result.error("bad_path", "not a file from another device", null)
-        try {
-            val page = make(a, file)
-            page.setOnDismissListener { pages.remove(page) }
-            page.show()
-            pages.add(page)
-        } catch (e: Exception) { // no web view on this device, or it is being updated
-            Log.w("rapp", "no web view: ${e.javaClass.simpleName}")
-            return result.error("failed", "no web view", null)
-        }
-        result.success(null)
     }
 
     private fun start(intent: Intent) {

@@ -1,3 +1,4 @@
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/log_view.dart';
@@ -53,6 +54,38 @@ void main() {
       final f = hub.setName(' ');
       t.emit({'event': 'error', 'error': 'bad name', 'req': t.sent.last['req']});
       await expectLater(f, throwsA(isA<HubException>().having((e) => e.message, 'message', 'bad name')));
+    });
+
+    group('leases', () {
+      test('the lease answer is the reply; the ports table follows on its own', () async {
+        final f = HubLeases(hub).lease('111', 53428, 'http', term: 'term:pty:k1');
+        final cmd = t.sent.last;
+        expect(cmd, {'cmd': 'lease', 'id': '111', 'port': 53428, 'proto': 'http', 'term': 'term:pty:k1', 'req': anything});
+        t.emit({'event': 'lease', 'id': '111', 'port': 53428, 'local': 28005, 'temp': true, 'req': cmd['req']});
+        expect(await f, (local: 28005, temp: true));
+        t.emit({'event': 'ports', 'maps': []});
+      });
+
+      test('no term is sent when none is known; a refusal is thrown', () async {
+        final f = HubLeases(hub).lease('111', 3000, 'https');
+        expect(t.sent.last, {'cmd': 'lease', 'id': '111', 'port': 3000, 'proto': 'https', 'req': anything});
+        t.emit({'event': 'error', 'error': 'not supported', 'req': t.sent.last['req']});
+        await expectLater(f, throwsA(isA<HubException>().having((e) => e.message, 'message', 'not supported')));
+      });
+
+      test('a lease nobody answers ends after 14 s, past the hub\'s own 12 s, with no answer', () {
+        fakeAsync((fa) {
+          Object? why;
+          HubLeases(hub).lease('111', 3000, 'http').then<void>((_) {}, onError: (Object e) => why = e);
+          fa.elapse(const Duration(seconds: 13));
+          expect(why, isNull);
+          fa.elapse(const Duration(seconds: 1));
+          expect(why, isA<HubException>().having((e) => e.message, 'message', 'no answer'));
+          // A late answer is dropped.
+          t.emit({'event': 'lease', 'id': '111', 'port': 3000, 'local': 3000, 'temp': true, 'req': t.sent.last['req']});
+          fa.flushMicrotasks();
+        });
+      });
     });
 
     group('files of a session', () {

@@ -1,6 +1,7 @@
 // @vitest-environment node
 // The anti-goals of the built-in browser spec §3 that a reading of the source can hold: no script channel into the app, no
-// third-party web view, no @moraya/core, no androidx.webkit in this segment, and a page that loads nothing from the network.
+// third-party web view, androidx.webkit only for the web pages' own store (profiles), no @moraya/core, and a page that loads
+// nothing from the network.
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -37,9 +38,16 @@ describe('no script channel into the app', () => {
 })
 
 describe('no borrowed web views or editors', () => {
-  it('Android has no androidx.webkit yet', () => {
+  it('Android uses androidx.webkit only for profiles', () => {
+    const app = join(gui, 'android/app/build.gradle.kts')
     const gradle = walk(join(gui, 'android'), n => n.startsWith('build.gradle') || n.endsWith('.toml'))
-    expect(grep(gradle, ['androidx.webkit'])).toEqual([])
+    expect(grep(gradle, ['androidx.webkit'])).toEqual([`${app}: androidx.webkit`])
+    const lines = readFileSync(app, 'utf8').split('\n').filter(l => l.includes('androidx.webkit'))
+    expect(lines.length).toBe(1)
+    expect(lines[0]).toMatch(/"androidx\.webkit:webkit:\d+\.\d+\.\d+"/)
+    const kotlin = walk(join(gui, 'android'), n => n.endsWith('.kt') || n.endsWith('.java'))
+    const used = kotlin.flatMap(f => [...readFileSync(f, 'utf8').matchAll(/^import androidx\.webkit\.(\S+)/gm)].map(m => m[1]))
+    for (const name of used) expect(['WebViewCompat', 'WebViewFeature', 'ProfileStore', 'Profile']).toContain(name)
   })
   it('Flutter has no web view plugin', () => {
     const pubspec = readFileSync(join(gui, 'pubspec.yaml'), 'utf8')

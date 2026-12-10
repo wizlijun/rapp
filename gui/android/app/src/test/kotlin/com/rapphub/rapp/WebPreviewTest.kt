@@ -48,7 +48,7 @@ class WebPreviewTest {
     @Test fun theReaderGoesOnlyWhereTheTableSays() {
         assertEquals(Decision.Allow, reader(READER_URL, "file", READER_DIR + "index.html", gesture = false))
         assertEquals(Decision.Cancel, reader("file://" + READER_DIR + "reader.js", "file", READER_DIR + "reader.js"))
-        assertEquals(Decision.Browser("https://e.test/a"), reader("https://e.test/a", "https", "/a"))
+        assertEquals(Decision.Web("https://e.test/a"), reader("https://e.test/a", "https", "/a"))
         assertEquals("a script went there by itself", Decision.Cancel, reader("https://e.test/a", "https", "/a", gesture = false))
         assertEquals(Decision.Open("%E5%9B%BE%201/b%5B1%5D.png"), reader("file://x", "file", "$dir/图 1/b[1].png"))
         assertEquals(Decision.Open("none.md"), reader("file://x", "file", "$dir/none.md"))
@@ -74,10 +74,32 @@ class WebPreviewTest {
         assertEquals(Decision.Cancel, copy("rapp-do:ask-card", "rapp-do", null))
         assertEquals(Decision.Allow, copy("file://x", "file", "$dir/a.html"))
         assertEquals(Decision.Cancel, copy("file://x", "file", "$dir/../key"))
-        assertEquals(Decision.Browser("https://e.test"), copy("https://e.test", "https", ""))
+        assertEquals(Decision.Web("https://e.test"), copy("https://e.test", "https", ""))
         assertEquals(Decision.Cancel, copy("https://e.test", "https", "", gesture = false))
         assertEquals(Decision.Allow, copy("https://e.test/f", "https", "/f", main = false))
         assertEquals(Decision.Cancel, copy(READER_URL, "file", READER_DIR + "index.html"))
+    }
+
+    /** The table of the built-in browser spec §4.4 and §16, for a web page: on the web anywhere, nothing of the device's. */
+    @Test fun aWebPageGoesAnywhereOnTheWebAndNowhereElse() {
+        fun web(url: String, main: Boolean = true, gesture: Boolean = false): Decision {
+            val u = java.net.URI(url)
+            return decide(PageKind.WEB, url, u.scheme, u.path, main, gesture, dir)
+        }
+        for (u in listOf("https://e.test/a", "http://e.test/", "https://e.test/b?c#d")) {
+            for (main in listOf(true, false)) for (gesture in listOf(true, false)) {
+                assertEquals("$u $main $gesture", Decision.Allow, web(u, main, gesture))
+            }
+        }
+        for (u in listOf("about:blank", "data:text/html,x", "blob:https://e.test/1")) {
+            assertEquals("frame $u", Decision.Allow, web(u, main = false))
+            assertEquals("page $u", Decision.Cancel, web(u))
+        }
+        val files = listOf("file://$dir/a.html", "file://" + READER_DIR + "index.html", "file:///etc/hosts")
+        val apps = listOf("intent://x#Intent;scheme=x;end", "weixin://dl/x", "tel:123", "content://x/y", "javascript:alert(1)")
+        for (u in files + apps) for (main in listOf(true, false)) {
+            assertEquals("$u $main", Decision.Cancel, web(u, main, gesture = true))
+        }
     }
 
     @Test fun theReaderLoadsOnlyPicturesOfItsDirectoryAndItsOwnFiles() {

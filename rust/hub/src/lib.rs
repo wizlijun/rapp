@@ -607,10 +607,32 @@ impl Hub {
             Some("res_put") => res::put(self, v, stop.unwrap_or_default()).await?,
             Some("res_stop") => res::stop(self, v)?,
             Some("set_service") => services::command(self, v).await?,
+            Some(c @ ("lease" | "unlease")) => {
+                let Some(ports) = self.ports.get() else { bail!("no ports") };
+                let (id, port) = (s("id")?, map_port(v)?);
+                let ev = if c == "lease" {
+                    let proto = s("proto").ok().filter(|p| matches!(*p, "http" | "https")).context("bad proto")?;
+                    let term = v.get("term").and_then(Value::as_str);
+                    let (local, temp) = ports.lease(id, port, proto, term).await.map_err(|e| anyhow::anyhow!("{}", e.as_str()))?;
+                    json!({"event":"lease","id":id,"port":port,"local":local,"temp":temp})
+                } else {
+                    let was = ports.unlease(id, port).await.map_err(|e| anyhow::anyhow!("{}", e.as_str()))?;
+                    json!({"event":"unlease","id":id,"port":port,"was":was})
+                };
+                // The answer first, then the table as it is now: no wait for the next round.
+                self.emit(ev, req).await;
+                ports.tell(self).await;
+                return Ok(None);
+            }
             Some("no_lock") => services::no_lock(self, v).await?,
             _ => bail!("unknown cmd"),
         }))
     }
+}
+
+/// The `port` of `lease`/`unlease`: 1-65535.
+fn map_port(v: &Value) -> Result<u16> {
+    v.get("port").and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok()).filter(|&p| p != 0).context("bad port")
 }
 
 /// The `reason` of `close`: none, `user` or `background` (the app left the foreground).

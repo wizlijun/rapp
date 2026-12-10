@@ -70,22 +70,51 @@
 
 ## 未经实机验证（交给用户验收）
 
+### 内置浏览器 · 一个浏览器（feat/web-browser，2026-12-10）
+iPhone、iPad、安卓手机、安卓平板各过一遍：
+1. 终端里点 https://example.com：应用里开，顶栏写 example.com，有「前进」「在浏览器打开」「分享」「完成」；网页里的链接在本页走。
+2. 网页里走几页后「返回」/安卓返回键/iOS 边缘右滑：先在网页里退，退到头才回终端。
+3. Markdown 里点网址：网页压在阅读页上；「返回」回阅读页、位置还在；「完成」直接回终端。
+4. 阅读页里点同目录的 .md、图片、.html：各放一页（图片带「原图」，HTML 顶栏是文件名）。
+5. 取来的 HTML 里点网址：放一张网页；它的脚本自己跳网址不放。
+6. 登录 GitHub，关浏览器、杀应用再开：还登录着（安卓设置里写了「不留登录」的设备除外）。
+7. 「清除网页数据」→「清除」：再开已退出。手机在设置，平板在全局设置。
+8. 别的设备的终端里点 http://localhost:3000：不开，提示「这个地址在〈设备名〉上，这里打不开」。
+9. 连开 21 页：不卡不崩；返回到底是第 2 页。
+10. 下载 zip：提示「这里不能下载…」；https://expired.badssl.com：不开，提示证书有问题。
+11. 网页要相机、话筒、定位：都被拒，没有系统弹框。
+12. iPad 接键盘：网页输入框能打字，字不进终端。
+13. 安卓平板：网页滚动不卡不花屏，输入框能弹软键盘，转屏大小对。
+14. Web 检查器 / chrome://inspect：副本页的 document.cookie 看不到网页登录的 Cookie。
+15. 模拟器里没有跑 reader_demo 截图，上面各条一并在真机看。
+
+### AI 用量卡片的时效（fix/ai-usage-fresh）
+
+- [ ] 1. 开两个 Claude Code：A 一直在用，B 闲着；回到 B 敲一句。卡片上的 Claude 余量不倒退回 B 手里的旧数
+- [ ] 2. Codex/agy 半小时没用：卡片上它那一段变灰，其他段颜色照旧；详情里那一行写「最后刷新 HH:MM（N 分钟前）」
+- [ ] 3. 另一台设备上开着 AI 用量，拔网线或让它睡眠 30 分钟以上：卡片整块变淡，详情顶上写「最后刷新 HH:MM（N 分钟前），之后没有新数据」；网络回来后 3 分钟内恢复
+- [ ] 4. 详情顶上平时有一行「最后刷新 HH:MM」，一分钟内会跟着走
+
 ### 会话历史第 2 段：收起和接回（feat/session-park）
+
+2026-12-10 实机验收（0.15.176，问题修好后 0.15.179 重测）：1、2、3、5、6 过，4 的前半（送 `/clear`）过；4 的后半（窗口里直接敲）、6b、7（看界面）、8（另一台设备）没测。记录在 `docs/superpowers/measurements/2026-12-10-rapp-session-history-p2-acceptance.md`。
 
 规格 `docs/superpowers/specs/2026-12-08-rapp-session-history-design.md` §7，计划 `docs/superpowers/plans/2026-12-10-rapp-session-history-p2.md`。
 
-- [ ] 1. 用 `rapp term open -- claude` 开两个同目录的 claude，各说一句暗号，各自 `rapp term park` 再 `rapp term resume --run`，各自答得出自己的暗号，第 2 行是 `convo=id`
-- [ ] 2. 在终端 A 里 `rapp term open`（不带命令）开终端 B，在 B 里手敲 `claude`、说暗号；回到 A 运行 `park`：B 的屏上出现 `Session renamed to: rapp-<编号>`，`resume` 是 `convo=tag`，接回答得出暗号。前提：park、resume 只认命令开的终端、只能在开它的那个终端（A）里运行；人在 Terminal 里自己开的 B 回 `not own`，在普通 Terminal 里运行回 `no caller`
-- [ ] 3. codex 同 2（也是 A 用 `rapp term open` 开的 B 里手敲 `codex`，在 A 里 park/resume）；另看 codex 干活时在 B 的窗口里敲一段草稿、停下后在 A 里 park：不送 `/rename`，接回是 `convo=latest`；opencode 同 1
+- [x] 1. 用 `rapp term open -- claude` 开两个同目录的 claude，各说一句暗号，各自 `rapp term park` 再 `rapp term resume --run`，各自答得出自己的暗号，第 2 行是 `convo=id`
+- [x] 2. 在终端 A 里 `rapp term open`（不带命令）开终端 B，在 B 里手敲 `claude`、说暗号；回到 A 运行 `park`：B 的屏上出现 `Session renamed to: rapp-<编号>`，`resume` 是 `convo=tag`，接回答得出暗号。前提：park、resume 只认命令开的终端、只能在开它的那个终端（A）里运行；人在 Terminal 里自己开的 B 回 `not own`，在普通 Terminal 里运行回 `no caller`
+- [x] 3. codex 同 2（也是 A 用 `rapp term open` 开的 B 里手敲 `codex`，在 A 里 park/resume）；另看 codex 干活时在 B 的窗口里敲一段草稿、停下后在 A 里 park：不送 `/rename`，接回是 `convo=latest`；opencode 同 1
 - [ ] 4. 发过 `/clear` 的 claude 收起再接回：不是 `convo=id`；直接在 Terminal 窗口里敲 `/clear` 也一样
-- [ ] 5. `rapp term park` 一个正在干活的：报错、退出码 3、终端还在；`--force` 收得掉
-- [ ] 6. 「结束终端」的和收起的都能 `resume`；重启后恢复提示里没有收起的。前提：两个都得是同一个终端 A 用 `rapp term open` 开的，`resume` 在 A 里运行（界面「结束终端」结束的那个也要是命令开的，人开的回 `not own`）
+- [x] 5. `rapp term park` 一个正在干活的：报错、退出码 3、终端还在；`--force` 收得掉
+- [x] 6. 「结束终端」的和收起的都能 `resume`；重启后恢复提示里没有收起的。前提：两个都得是同一个终端 A 用 `rapp term open` 开的，`resume` 在 A 里运行（界面「结束终端」结束的那个也要是命令开的，人开的回 `not own`）
 - [ ] 6b. 界面上恢复做到一半停下（比如第 2 个窗口超时）而第 1 个接的是最近一次对话：提示行是停下的原因，后面接着「；接的是这个目录最近一次对话，可能不是原来那次」。恢复刚报超时就在调用方终端里 `resume` 同一个：回 `busy`，不多出一个窗口
 - [ ] 7. 界面上恢复一个只能接最近一次的：提示行有那句提醒
 - [ ] 8. 别的设备上 `rapp term park`、`resume` 这台的终端；旧版本那台回 `old device`（「版本旧，不支持这条 rapp term 命令，什么都没做」，退出码 3；它在 `term_cmd` 里回的是 `unknown op`，这边转成 `old device`）
 - [ ] **R7** agy 按名字接：收起时 `/rename rapp-<编号>`，接回前用 `agy conversations list --limit 0` 查成 ID，再 `agy --conversation=<ID>`；agy 找不到时不报错、开空对话，必须先查
 - [ ] **性能重测** 机器闲时（没有别的会话在编译、跑测试）跑 `cargo test --release -p rapp-term --test perf -- --ignored --nocapture --test-threads 1 f3_f5_states` 和 `f1_output`：2026-12-10 合并前吞吐几轮都作废（关对关差 2.4%–33%），没测到超线也没干净地过；超线就回来查第 2 段（规格 §8.2）
 - [ ] **R12** 执行权限的放行卡片常作废（「终端变了，什么都没有送」）：带 `zsh -c` 的 `open` 3 次全作废、只按键的 5 次全作废，作废那一刻时间线里有一行 `in keys -`，见探查文件「顺带看到的」
+- [ ] **验收后修了（fix/session-park-accept，规格 D54–D58），发版后重测**：第 3 条 codex 手敲、park、`resume --run` 是 `convo=tag` 并答得出暗号（屏上出现名字以后才收；3 秒内没出现就是 `convo=latest`）；opencode 用 `rapp term open -- env XDG_…=… opencode …` 开：进程带 `--session ses_rapp…`，接回预填的命令带着 `env XDG_…`，`convo=id`；park 回来立刻 `resume` 不再报「还开着」；`rapp term show` 的 resume 行有 `convo=…` 和预填的命令
+- [ ] **不修（记下）** 没有调用方（`env -u RAPP_TERM`）时，对还开着的终端 `resume` 先回「这个终端还开着，不用接回」（退出码 3），没先回 `no caller`：`resume_cmd` 先查编号活没活，再查调用方（验收第 7 条小问题）
 
 ### Host 能力分层第 1 段：`rapp host`、组件巡检、跨 harness 技能（feat/host-cli-p1，2026-12-10）
 
@@ -3922,6 +3951,17 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 实机 5 Terminal 照旧跟（还是 `ESC[8t`）
 - 没做：Ghostty 全屏或贴边平铺时改不了大小，就不跟；Linux 上的 Ghostty 照旧写 `ESC[8t`
 
+### 按比例跟（分支 `fix/ghostty-aspect`，2026-12-10）
+
+用户在 0.15.17x 上「还是没修好」。本机经 serve 实测：辅助功能改窗口是通的（100×30、90×20、90×28 都准确到位），但这台屏最多 33 行；主控台要的行数更多时只卡高度、宽度照给，比例变了，主控台在「跟着我的窗口」下又不放大字，下面一大块空白。用户要的是：主控台按自己的长宽比要窗口，Ghostty 自己重排行列。
+
+- [x] serve：要的格子放不下屏幕时，宽高按同一比例一起缩（`within`），窗口保持主控台的长宽比
+- [x] 主控台：「跟着我的窗口」开着也按长宽比放大字号（`gridScale up: true`），铺满一边
+- [x] 一个标签里分了屏的终端不改窗口（窗口大小不只是它的）；标签照样改，和 Terminal 一样
+- [x] 单测、rapp-term 全部测试、clippy、`flutter test test/term`；本机跑了新的找窗口脚本：独占的标签数 1，6 个标签的窗口里也是 1
+- 测试时开的终端成了用户主 Ghostty 窗口（15 个标签）的一页，改乱了那个窗口。以后本机测要先单开一个窗口
+- [ ] 实机 6 主控台比 Mac 屏高：Ghostty 窗口按主控台的长宽比缩小，主控台里字放大铺满，不留大块空白
+
 ## 执行权限（2026-12-09，规格 `docs/superpowers/specs/2026-12-09-rapp-exec-permission-design.md`）
 
 - [x] 第 ①：判定、放行记录 `local/trust.json`、审计 `local/audit/`、`rapp trust ls|close`、`rapp audit`（feat/exec-permission-1）。行为不变，没有实机检查
@@ -4020,3 +4060,18 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.175`（`49815701` / `c9e8e568`，覆盖 `feat/exec-permission-p2` 放行页 30 天记录 + 提议交给 Host + `不用`/`这次不该放`、`feat/safe-defaults` Host 默认放开 14 项安全操作且收回不再加回、`feat/reader-toolbar` 统一 `DocBar`/`DocCompanions` 文档顶栏与阅读页嵌套、`fix/video-preview-preset` 与 `fix/site-default-only`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.175](https://github.com/wizlijun/rapp/releases/tag/v0.15.175) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、Windows `.exe`/`.zip`、`latest.json` 共 11 项资产及 `Latest` 标记）。
 - [x] 通过 26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code`（0 警告）、`rapp-net --lib`（146/146）、`rapp-hub --lib`（80/80）、`rapp-service --lib -- trust`（7/7）、`rapp-term --lib -- gate::`（22/22）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及全部 11 个受影响 Flutter 测试套件（`+204` 零失败）；`v0.15.175`（源码 `5404f854`）双格式包逐字节对比（87 文件含 15 份许可文件 + 5 个终端字体 + 24 个阅读器资产 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd `rapp-term` 驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.175` 全部 11 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-10-linux-015175-parity.md`。
+
+## 临时借端口
+
+这一节是 feat/port-lease 的真机检查：点别的设备会话里的 localhost 链接，会临时借那个端口并在本机打开。
+
+- [ ] 1. Mac 终端里起 `python3 -m http.server 53428`；iPhone Duo 上点 `http://localhost:53428/` → 马上出现「正在借 53428…」，连点几下只开一页；内置浏览器里打开，网址不变；Mac 的分享面板出现 53428「临时」。
+- [ ] 2. 带 `?key=` 的链接（如 Jupyter）：手机上能登进去；Mac 和手机的日志里搜不到 key。
+- [ ] 3. Mac 自己也占着 53428 时，从另一台电脑点：换成 28xxx，提示「已临时分享 53428 → 28xxx」，页面能开。
+- [ ] 4. 第二台设备点同一个链接：两台都能用，第一台的页面不断。
+- [ ] 5. 关掉那个终端：10 分钟内分享消失；不关、不访问：2 小时后消失；面板上点「停」立刻消失。
+- [ ] 6. 那个端口已经普通分享给所有设备：点链接直接用，面板上不出现「临时」。只给别的设备时：提示「这个端口已经分享了，但没给这台设备」。
+- [ ] 7. 对方不是用钥匙信任的：提示「〈设备名〉没允许这台设备分享端口」。对方是老版本：提示「对方版本太旧」，对方的分享表不变。
+- [ ] 8. 安卓平板同第 1 条；手机/平板切到后台再回来，页面还能继续用。
+- [ ] 9. 会话在本机时点 localhost 链接：照原样打开，不借。
+- [ ] 10. Windows 被分享方（门禁过后）：第 1、5 条。

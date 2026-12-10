@@ -6,12 +6,19 @@
 //! A share that has a share number is mapped onto that number, so that one address means the
 //! same share on every device; when another program (or another map on its own number) has it
 //! here, the map yields to another port and says which number it wanted.
+//!
+//! A map for a lease (a temporary share of a link tapped on another device, spec 2026-12-10) is
+//! marked in memory: it takes the sharer's own port number when free here, so that the link
+//! opens as it is; once it listens it never moves (the page open on it would break); and it is
+//! not saved, since the refreshes mark it again from the sharer's list.
 
 use rapp_net::config::write_json;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -58,6 +65,12 @@ pub struct Maps {
     /// Accept loops of ports a map left, aborted but maybe not yet dropped: their port is still
     /// bound until then, so taking it again waits for them (`closed`).
     closing: Mutex<Vec<JoinHandle<()>>>,
+    /// (device, port) of the maps for a lease, each with the `marked` count when it was marked
+    /// (0: marked from a device's list). Locked after `items` when both are.
+    leases: Mutex<HashMap<(String, u16), u64>>,
+    /// How many lease marks were made: a refresh notes it before it fetches a device's list
+    /// (`listed`), and does not undo the marks made after that (`refresh`).
+    marked: AtomicU64,
 }
 
 impl Maps {
@@ -86,7 +99,7 @@ impl Maps {
             Err(e) => (Vec::new(), Some(e.to_string())),
         };
         let items = maps.into_iter().map(|map| Entry { map, tasks: Vec::new() }).collect();
-        (Maps { path: (!readonly).then_some(path), first, count, items: Mutex::new(items), closing: Mutex::default() }, why)
+        (Maps { path: (!readonly).then_some(path), first, count, items: Mutex::new(items), closing: Mutex::default(), leases: Mutex::default(), marked: AtomicU64::new(0) }, why)
     }
 
     /// The range the local ports are given from: the first one, and how many.
@@ -99,6 +112,81 @@ impl Maps {
     /// its sharer is treated as one from before numbers, and no number is said to be wanted.
     pub fn honoured(&self, wanted: Option<u16>) -> Option<u16> {
         wanted.filter(|&w| w != 0 && (self.first..self.first.saturating_add(self.count)).contains(&w))
+    }
+
+    /// Marks the map of `port` of the device `id` as one for a lease (`on`), or no longer.
+    pub fn set_lease(&self, id: &str, port: u16, on: bool) {
+        let key = (id.to_string(), port);
+        self.marking(|marks| {
+            if on {
+                let n = self.marked.fetch_add(1, Ordering::SeqCst) + 1;
+                marks.insert(key, n).is_none()
+            } else {
+                marks.remove(&key).is_some()
+            }
+        });
+    }
+
+    /// The map of `port` of the device `id` is one for a lease.
+    pub fn is_lease(&self, id: &str, port: u16) -> bool {
+        self.leases.lock().unwrap().contains_key(&(id.to_string(), port))
+    }
+
+    /// Noted before a device's list is fetched for `refresh`: the lease marks made so far.
+    pub fn listed(&self) -> u64 {
+        self.marked.load(Ordering::SeqCst)
+    }
+
+    /// Brings the maps of the device `id` in line with its list, fetched after `listed`: only
+    /// the maps of `ports` stay, and those of `leases` are the ones for a lease. A lease map
+    /// marked after `listed` stays as it is: the list was fetched before that lease was made
+    /// (a tap that finished while the list was on its way), so it is not the list's to drop.
+    pub fn refresh(&self, id: &str, ports: &[u16], leases: &[u16], listed: u64) {
+        let mut items = self.items.lock().unwrap();
+        let (later, marks_changed) = {
+            let mut marks = self.leases.lock().unwrap();
+            let later: HashSet<u16> = marks.iter().filter(|((i, _), &n)| i == id && n > listed).map(|((_, p), _)| *p).collect();
+            let before = marks.len();
+            marks.retain(|(i, p), _| i != id || leases.contains(p) || later.contains(p));
+            let mut changed = marks.len() != before;
+            for &p in leases {
+                // A mark made after `listed` keeps its count.
+                if let std::collections::hash_map::Entry::Vacant(e) = marks.entry((id.to_string(), p)) {
+                    e.insert(0);
+                    changed = true;
+                }
+            }
+            (later, changed)
+        };
+        let before = items.len();
+        let mut gone = Vec::new();
+        items.retain_mut(|e| {
+            let stays = e.map.id != id || ports.contains(&e.map.port) || later.contains(&e.map.port);
+            if !stays {
+                gone.append(&mut e.tasks);
+            }
+            stays
+        });
+        if marks_changed || items.len() != before {
+            self.save(&items);
+        }
+        drop(items);
+        self.let_go(gone);
+    }
+
+    /// Drops the map of `port` of the device `id`, and its lease mark, and stops listening for it.
+    pub fn forget(&self, id: &str, port: u16) {
+        self.retain(|i, p| i != id || p != port);
+    }
+
+    /// Changes the lease marks with `change`, which says whether it changed any; the file is
+    /// written again then (a map that became a lease leaves it, one that no longer is returns).
+    fn marking(&self, change: impl FnOnce(&mut HashMap<(String, u16), u64>) -> bool) {
+        let items = self.items.lock().unwrap();
+        let changed = change(&mut self.leases.lock().unwrap());
+        if changed {
+            self.save(&items);
+        }
     }
 
     /// Every map, in the order they were given out.
@@ -163,6 +251,18 @@ impl Maps {
         if let Some(i) = at {
             items[i].map.wanted = wanted;
         }
+        // A map for a lease: where it listens it stays, whatever the port; else the sharer's own
+        // port number when this device neither shares on it nor sees it used, and it is free.
+        if self.is_lease(id, port) {
+            if let Some(i) = at.filter(|&i| !items[i].tasks.is_empty()) {
+                return Some(items[i].map.local);
+            }
+            let used = mine.contains(&port) || avoid.contains(&port) || items.iter().enumerate().any(|(i, e)| Some(i) != at && e.map.local == port);
+            if let Some(ls) = (port != 0 && !used).then(|| listen(port)).flatten() {
+                put(items, at, Map { id: id.into(), port, local: port, wanted }, spawn(ls, port, serve), closing);
+                return Some(port);
+            }
+        }
         // This device's own share is on that number (or is about to be): yield without asking.
         if let Some(w) = wanted.filter(|w| !mine.contains(w)) {
             if let Some(i) = at.filter(|&i| items[i].map.local == w && !items[i].tasks.is_empty()) {
@@ -180,8 +280,8 @@ impl Maps {
                 }
                 // Another map sits on it but it is not that one's number (it yielded there, or
                 // got it before numbers): it is moved out of the way, and the map takes over its
-                // listeners, which carry for whoever `target` says.
-                Some(j) if items[j].map.wanted != Some(w) && !items[j].tasks.is_empty() => {
+                // listeners, which carry for whoever `target` says. Not a map for a lease.
+                Some(j) if items[j].map.wanted != Some(w) && !items[j].tasks.is_empty() && !self.is_lease(&items[j].map.id, items[j].map.port) => {
                     if let Some((n, ls)) = self.lowest(items, avoid, Some(w)) {
                         let theirs = std::mem::replace(&mut items[j].tasks, spawn(ls, n, serve));
                         items[j].map.local = n;
@@ -263,20 +363,21 @@ impl Maps {
 
     /// Drops the maps of the device `id` whose port is not in `ports`, and stops listening for them.
     pub fn keep(&self, id: &str, ports: &[u16]) {
-        self.retain(|m| m.id != id || ports.contains(&m.port));
+        self.retain(|i, p| i != id || ports.contains(&p));
     }
 
     /// Drops the maps of every device that is not in `known`.
     pub fn keep_devices(&self, known: &[String]) {
-        self.retain(|m| known.contains(&m.id));
+        self.retain(|i, _| known.iter().any(|k| k == i));
     }
 
-    fn retain(&self, keep: impl Fn(&Map) -> bool) {
+    /// Keeps the maps, and the lease marks, of the (device, port) that `keep` says.
+    fn retain(&self, keep: impl Fn(&str, u16) -> bool) {
         let mut items = self.items.lock().unwrap();
         let before = items.len();
         let mut gone = Vec::new();
         items.retain_mut(|e| {
-            let stays = keep(&e.map);
+            let stays = keep(&e.map.id, e.map.port);
             if !stays {
                 gone.append(&mut e.tasks);
             }
@@ -285,6 +386,7 @@ impl Maps {
         if items.len() != before {
             self.save(&items);
         }
+        self.leases.lock().unwrap().retain(|(i, p), _| keep(i, *p));
         drop(items);
         self.let_go(gone);
     }
@@ -315,8 +417,13 @@ impl Maps {
         }
     }
 
+    /// Writes the table, without the maps for a lease, nor any map outside the range (one left
+    /// on a lease's own number after its mark went): it would be listened on at every start.
     fn save(&self, items: &[Entry]) {
-        let maps: Vec<&Map> = items.iter().map(|e| &e.map).collect();
+        let leases = self.leases.lock().unwrap();
+        let range = self.first..self.first.saturating_add(self.count);
+        let maps: Vec<&Map> =
+            items.iter().map(|e| &e.map).filter(|m| range.contains(&m.local) && !leases.contains_key(&(m.id.clone(), m.port))).collect();
         // Not saved: the ports are given out again in the same order after a restart, at worst differently.
         if let Some(path) = &self.path {
             let _ = write_json(path, &maps);
@@ -728,6 +835,154 @@ mod tests {
         assert_eq!(maps.ensure("111111111", 8000, Some(5432), &[], &[], &serve), Some(29580));
         assert_eq!(maps.ensure("111111111", 8001, Some(0), &[], &[], &serve), Some(29581));
         assert_eq!(saved(home.path()), vec![map("111111111", 8000, 29580), map("111111111", 8001, 29581)]);
+    }
+
+    // The lease maps below: each a range of 2 in 29760-29773, lease ports 29780-29789 (29790-29797
+    // are the map ranges of hub's paused tests).
+
+    /// A lease map takes the sharer's own port number when it is free here, even outside the
+    /// range and away from its share number, stays there, and is not written to the file.
+    #[tokio::test]
+    async fn a_lease_map_takes_the_same_number_and_is_not_saved() {
+        let home = tempfile::tempdir().unwrap();
+        let (maps, _) = Maps::load(home.path(), 29760, 2);
+        let serve = quiet();
+        maps.set_lease("111111111", 29780, true);
+        assert!(maps.is_lease("111111111", 29780));
+        assert_eq!(maps.ensure("111111111", 29780, Some(29761), &[], &[], &serve), Some(29780));
+        assert!(connects(29780));
+        assert!(!home.path().join(FILE).exists() || saved(home.path()).iter().all(|m| m.port != 29780));
+        // Asked again while its share number is free: it does not move there.
+        assert_eq!(maps.ensure("111111111", 29780, Some(29761), &[], &[], &serve), Some(29780));
+        assert_eq!(maps.ensure("111111111", 8000, None, &[], &[], &serve), Some(29760));
+        assert_eq!(saved(home.path()), vec![map("111111111", 8000, 29760)]);
+        assert_eq!(maps.list(), vec![wanting("111111111", 29780, 29780, 29761), map("111111111", 8000, 29760)]);
+    }
+
+    #[tokio::test]
+    async fn a_lease_map_falls_back_when_its_number_is_taken() {
+        let home = tempfile::tempdir().unwrap();
+        let (maps, _) = Maps::load(home.path(), 29762, 2);
+        let theirs = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 29781)).unwrap();
+        maps.set_lease("111111111", 29781, true);
+        assert_eq!(maps.ensure("111111111", 29781, Some(29762), &[], &[], &quiet()), Some(29762));
+        drop(theirs);
+    }
+
+    #[tokio::test]
+    async fn a_lease_map_stays_where_it_was_placed() {
+        let home = tempfile::tempdir().unwrap();
+        let (maps, _) = Maps::load(home.path(), 29764, 2);
+        let serve = quiet();
+        let theirs = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 29782)).unwrap();
+        maps.set_lease("111111111", 29782, true);
+        assert_eq!(maps.ensure("111111111", 29782, Some(29764), &[], &[], &serve), Some(29764));
+        drop(theirs);
+        assert!(free(29782));
+        assert_eq!(maps.ensure("111111111", 29782, Some(29764), &[], &[], &serve), Some(29764));
+        assert!(!connects(29782));
+    }
+
+    /// Not a number this device shares on itself (`mine`), nor one another device's share has
+    /// here (`avoid`): the lease map gets a number of the range.
+    #[tokio::test]
+    async fn a_lease_number_this_device_shares_is_not_taken() {
+        let home = tempfile::tempdir().unwrap();
+        let (maps, _) = Maps::load(home.path(), 29766, 2);
+        let serve = quiet();
+        assert!(free(29783));
+        maps.set_lease("111111111", 29783, true);
+        assert_eq!(maps.ensure("111111111", 29783, None, &[29783], &[29783], &serve), Some(29766));
+        assert!(!connects(29783));
+        maps.set_lease("111111111", 29784, true);
+        assert_eq!(maps.ensure("111111111", 29784, None, &[29784], &[], &serve), Some(29767));
+        assert!(!connects(29784));
+    }
+
+    #[tokio::test]
+    async fn keep_drops_lease_marks() {
+        let home = tempfile::tempdir().unwrap();
+        let (maps, _) = Maps::load(home.path(), 29768, 2);
+        maps.set_lease("111111111", 1, true);
+        maps.set_lease("222222222", 1, true);
+        maps.refresh("111111111", &[], &[29785], maps.listed());
+        assert!(!maps.is_lease("111111111", 1) && maps.is_lease("111111111", 29785) && maps.is_lease("222222222", 1));
+        assert_eq!(maps.ensure("111111111", 29785, None, &[], &[], &quiet()), Some(29785));
+        maps.keep("111111111", &[]);
+        assert!(!maps.is_lease("111111111", 29785));
+        assert_eq!(maps.list(), vec![]);
+        until("29785 is closed", || !connects(29785)).await;
+        maps.keep_devices(&[]);
+        assert!(!maps.is_lease("222222222", 1));
+    }
+
+    /// A lease map on a number of the range is not moved out of the way for a map whose number
+    /// it is: the page open on it would break. That map yields.
+    #[tokio::test]
+    async fn a_lease_map_is_not_moved_for_another_maps_number() {
+        let home = tempfile::tempdir().unwrap();
+        let (maps, _) = Maps::load(home.path(), 29770, 2);
+        let serve = quiet();
+        maps.set_lease("111111111", 29770, true);
+        assert_eq!(maps.ensure("111111111", 29770, Some(29771), &[], &[], &serve), Some(29770));
+        assert_eq!(maps.ensure("333333333", 8000, Some(29770), &[], &[], &serve), Some(29771));
+        assert_eq!(maps.target(29770).map(|m| m.id), Some("111111111".into()));
+    }
+
+    /// A refresh applies a list fetched before a tap placed its lease map: that map is not the
+    /// list's to drop. One fetched after it is; a lease mark made before the list was fetched goes
+    /// with the list, and the list's own leases are marked.
+    #[tokio::test]
+    async fn a_refresh_keeps_a_lease_placed_after_its_list_was_fetched() {
+        let home = tempfile::tempdir().unwrap();
+        let (maps, _) = Maps::load(home.path(), 29774, 2);
+        let serve = quiet();
+        maps.set_lease("111111111", 29776, true);
+        assert_eq!(maps.ensure("111111111", 29776, None, &[], &[], &serve), Some(29776));
+        let listed = maps.listed();
+        maps.set_lease("111111111", 29777, true);
+        assert_eq!(maps.ensure("111111111", 29777, None, &[], &[], &serve), Some(29777));
+        maps.set_lease("222222222", 1, true);
+        maps.refresh("111111111", &[8000], &[8000], listed);
+        assert!(!maps.is_lease("111111111", 29776) && maps.is_lease("111111111", 29777), "only the later lease stays");
+        assert!(maps.is_lease("111111111", 8000) && maps.is_lease("222222222", 1));
+        assert_eq!(maps.list(), vec![map("111111111", 29777, 29777)]);
+        until("29776 is closed", || !connects(29776)).await;
+        assert!(connects(29777));
+        maps.refresh("111111111", &[], &[], maps.listed());
+        assert!(!maps.is_lease("111111111", 29777) && !maps.is_lease("111111111", 8000));
+        assert_eq!(maps.list(), vec![]);
+        until("29777 is closed", || !connects(29777)).await;
+        assert!(maps.is_lease("222222222", 1));
+    }
+
+    /// A map left on a lease's own number after its mark went (the sharer shared the port as an
+    /// ordinary one) is outside the range: it is not written to the file.
+    #[tokio::test]
+    async fn a_map_outside_the_range_is_not_saved() {
+        let home = tempfile::tempdir().unwrap();
+        let (maps, _) = Maps::load(home.path(), 29798, 2);
+        let serve = quiet();
+        maps.set_lease("111111111", 29789, true);
+        assert_eq!(maps.ensure("111111111", 29789, None, &[], &[], &serve), Some(29789));
+        maps.set_lease("111111111", 29789, false);
+        assert_eq!(maps.ensure("222222222", 8000, None, &[], &[], &serve), Some(29798));
+        assert!(maps.list().iter().any(|m| m.local == 29789), "the map itself stays");
+        assert_eq!(saved(home.path()), vec![map("222222222", 8000, 29798)]);
+    }
+
+    #[tokio::test]
+    async fn forget_drops_one_map_and_its_mark() {
+        let home = tempfile::tempdir().unwrap();
+        let (maps, _) = Maps::load(home.path(), 29778, 2);
+        let serve = quiet();
+        maps.set_lease("111111111", 29788, true);
+        assert_eq!(maps.ensure("111111111", 29788, None, &[], &[], &serve), Some(29788));
+        assert_eq!(maps.ensure("111111111", 8000, None, &[], &[], &serve), Some(29778));
+        maps.forget("111111111", 29788);
+        assert!(!maps.is_lease("111111111", 29788));
+        assert_eq!(maps.list(), vec![map("111111111", 8000, 29778)]);
+        until("29788 is closed", || !connects(29788)).await;
     }
 
     #[test]

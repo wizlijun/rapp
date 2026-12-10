@@ -433,6 +433,7 @@ pub(super) mod tests {
 
     /// The items of the list of `T` for one that knows folders (`dirs`) or not, by name, without `addr`, `path`, `how`,
     /// `by` and `at`.
+    #[cfg(unix)]
     async fn listing(d: &Dev, dirs: bool) -> Vec<(String, Value)> {
         let r = tokio::time::timeout(Duration::from_secs(10), list_on(DISK, &d.svc.state, T, dirs)).await.expect("held up");
         let item = |i: &Value| {
@@ -449,6 +450,7 @@ pub(super) mod tests {
     }
 
     /// A directory for files outside the data root, links followed.
+    #[cfg(unix)]
     fn elsewhere() -> (tempfile::TempDir, PathBuf) {
         let t = tempfile::tempdir().unwrap();
         let at = fs::canonicalize(t.path()).unwrap();

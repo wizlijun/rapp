@@ -1,5 +1,6 @@
 // AI 用量's detail (device-tokens spec §11.2): three tabs, 概览 · 任务 · 每天, with 刷新 and 设置 at the top right. On a
 // computer it floats over the overview as a dialog; on a phone it is a page of its own.
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -79,6 +80,23 @@ class AiUsageDetail extends StatefulWidget {
 
 class _AiUsageDetailState extends State<AiUsageDetail> {
   late AiTab _tab = widget.tab;
+
+  /// Builds again now and then, so 「最后刷新」 and the greying follow the clock while no new snapshot comes.
+  late final Timer _clock;
+
+  @override
+  void initState() {
+    super.initState();
+    _clock = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _clock.cancel();
+    super.dispose();
+  }
   var _refreshing = false;
   String? _note;
 
@@ -239,8 +257,11 @@ class AiOverviewTab extends StatelessWidget {
         lines.add(Text('还没读到额度', style: muted));
       } else {
         for (final w in s.windows) {
-          final colour = aiColour(t, w.shown);
-          final stale = aiStaleWord(w.readAt ?? s.readAt, now);
+          final read = w.readAt ?? s.readAt;
+          final stale = aiStaleWord(read, now);
+          // A reading more than 30 minutes old is grey, with when it was taken.
+          final colour = stale != null ? t.muted : aiColour(t, w.shown);
+          final plain = stale != null ? t.muted : t.text;
           final label = w.model == null ? aiWindowName(w.kind) : '${aiWindowName(w.kind)}（${aiModelShort(w.model!, cap: true)}）';
           final reset = aiResetWord(w, now);
           final word = w.recovered ? '已恢复' : (reset.isEmpty ? '用了 ${w.used.round()}%' : '用了 ${w.used.round()}% · $reset');
@@ -248,13 +269,13 @@ class AiOverviewTab extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 2),
             child: Row(children: [
               SizedBox(width: 92, child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted)),
-              AiBar(used: w.used, on: w.shown == AiLevel.ok ? t.text : colour, off: t.line),
+              AiBar(used: w.used, on: w.shown == AiLevel.ok ? plain : colour, off: t.line),
               const SizedBox(width: 8),
               Expanded(
                 child: Text.rich(
                   TextSpan(children: [
-                    TextSpan(text: word, style: small?.copyWith(color: w.shown == AiLevel.ok ? t.text : colour)),
-                    if (stale != null) TextSpan(text: '  $stale', style: muted),
+                    TextSpan(text: word, style: small?.copyWith(color: w.shown == AiLevel.ok ? plain : colour)),
+                    if (stale != null) TextSpan(text: '  最后刷新 ${aiRefreshWord(read!, now)}（$stale）', style: muted),
                   ]),
                   key: Key('ai-window-${s.provider}-${w.kind}${w.model == null ? '' : '-${w.model}'}'),
                 ),
@@ -290,6 +311,18 @@ class AiOverviewTab extends StatelessWidget {
       key: const Key('ai-overview'),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (u.at > 0)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              switch (aiStaleWord(u.at, now)) {
+                final ago? => '最后刷新 ${aiRefreshWord(u.at, now)}（$ago），之后没有新数据',
+                null => '最后刷新 ${aiRefreshWord(u.at, now)}',
+              },
+              key: const Key('ai-fresh'),
+              style: aiIsStale(u.at, now) ? small?.copyWith(color: t.warn) : muted,
+            ),
+          ),
         if (u.backfilling) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('统计中…', style: muted)),
         for (final s in u.subs) sub(s),
         if (u.subs.isEmpty) Padding(padding: const EdgeInsets.only(bottom: 10), child: Text('没有在统计的订阅', style: muted)),
