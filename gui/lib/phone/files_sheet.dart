@@ -67,6 +67,7 @@ class _FilesSheetState extends State<_FilesSheet> {
     }
   }
 
+  /// A file is got; a folder opens its page (`openTarget` does that, on the same `phoneEnter`).
   void _open(TermFile f, FileOpener opener) => openTarget(context, FileTarget(f, f.path), opener, phoneEnter: (key) {
         if (!mounted) return;
         Navigator.pop(context);
@@ -84,7 +85,7 @@ class _FilesSheetState extends State<_FilesSheet> {
           key: Key('file-${f.addr}'),
           name: f.path.split(RegExp(r'[/\\]')).last,
           detail: [
-            if (f.size != null) memBytes(f.size!),
+            if (f.dir) '文件夹' else if (f.size != null) memBytes(f.size!),
             if (f.at != null) phoneWhen(f.at! ~/ 1000, now),
           ].join('  '),
           phone: true,
