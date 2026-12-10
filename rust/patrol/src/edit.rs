@@ -15,6 +15,10 @@ pub const KEYS: [&str; 5] = ["every_minutes", "report", "blocked_rounds", "watch
 
 type Raw = IndexMap<String, Box<RawValue>>;
 
+/// How long an edit waits for a round of the patrol, or the component's books, to let go of the lock: less than the
+/// service gives the whole request.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Set {
     /// Written; the new revision.
@@ -61,7 +65,7 @@ pub fn set(dir: &Path, rev: &str, set: &Value, today: NaiveDate) -> Result<Set, 
     if let Some(k) = sent.keys().find(|k| !KEYS.contains(&k.as_str())) {
         return Err(format!("{k} 不能从这里改"));
     }
-    let _lock = Store::of(dir).lock()?;
+    let _lock = Store::of(dir).lock_wait(LOCK_WAIT)?;
     let bytes = read(dir)?;
     let now = tag(&bytes);
     if now != rev {
@@ -80,7 +84,7 @@ pub fn set_call(dir: &Path, call: &str, today: NaiveDate) -> Result<String, Stri
     if call.chars().count() > CALL_MAX || call.chars().any(|c| c.is_control()) {
         return Err(format!("称呼最多 {CALL_MAX} 个字，不能有控制字符"));
     }
-    let _lock = Store::of(dir).lock()?;
+    let _lock = Store::of(dir).lock_wait(LOCK_WAIT)?;
     let bytes = read(dir)?;
     let mut map = parse_raw(&bytes)?;
     let mut profile: Raw = match map.get("profile") {
@@ -110,7 +114,7 @@ pub fn save_avatar(dir: &Path, bytes: &[u8]) -> Result<String, String> {
     } else {
         return Err("头像只能是 PNG 或 JPEG 图片".into());
     };
-    let _lock = Store::of(dir).lock()?;
+    let _lock = Store::of(dir).lock_wait(LOCK_WAIT)?;
     write_atomic(&dir.join(name), bytes)?;
     let other = if name == "avatar.png" { "avatar.jpg" } else { "avatar.png" };
     let _ = std::fs::remove_file(dir.join(other));

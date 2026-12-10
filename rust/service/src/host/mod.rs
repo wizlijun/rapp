@@ -6,6 +6,7 @@ mod component;
 mod ledger;
 mod plan;
 pub(crate) mod serve;
+pub(crate) mod settings;
 mod upgrade;
 
 pub use component::{HostComponent, HostOpts};

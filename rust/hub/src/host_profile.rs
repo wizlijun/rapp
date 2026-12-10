@@ -23,7 +23,7 @@ pub(crate) async fn command(hub: &Arc<Hub>, v: &Value) -> Result<Value> {
 
 /// Why the device gave no profile, as the GUI reads it: its refusal (`component_off`…), `old version` for one that does
 /// not know the request, `offline` when it could not be reached (`res::why`).
-fn failure(e: &anyhow::Error) -> String {
+pub(crate) fn failure(e: &anyhow::Error) -> String {
     match crate::res::why(e) {
         w if w == "unknown op" => "old version".into(),
         w => w,

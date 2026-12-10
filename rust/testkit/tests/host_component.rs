@@ -566,6 +566,25 @@ async fn an_upgraded_config_stays_as_it_is() {
     assert_eq!(log_events(&a.home()).iter().filter(|v| v["ev"] == "component_upgraded").count(), 1);
 }
 
+/// The first line after `host_init` (Host settings spec §5): sent once the Host is there, its file then gone; never again.
+#[tokio::test]
+async fn greet_sent_once_when_present() {
+    let a = Rig::start(host_opts(), |root| {
+        let state = root.join("agent").join(ID).join(".rapp-host");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(state.join("greet"), "你刚上岗\n").unwrap();
+        saved(root, json!({"start": ["/bin/bash", root.join("host.sh"), WORD]}));
+    })
+    .await;
+    a.until("the greeting", |a| !a.lines("got").is_empty()).await;
+    assert_eq!(a.lines("got"), ["你刚上岗"]);
+    let greet = a.root.join("agent").join(ID).join(".rapp-host/greet");
+    a.until("its file is gone", |_| !greet.exists()).await;
+    wait_log(&a.home(), "host_greet", |v| v["ok"] == true).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(a.lines("got"), ["你刚上岗"], "once");
+}
+
 /// One that is off with no settings, switched on later: nobody calls it.
 #[tokio::test]
 async fn without_say_nothing_is_sent() {

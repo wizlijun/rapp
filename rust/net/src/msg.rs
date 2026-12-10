@@ -266,6 +266,41 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         avatar: Option<String>,
     },
+    /// The Host's `rapp-host.json` (Host settings spec 2026-12-10 §6): `{"ok":true,"dir","config","rev","harnesses"}`,
+    /// `config` and `rev` null while the directory has none; `harnesses`: those of `claude`, `codex` this device has.
+    /// Read in the directory the Host component is set to, else its default, also while it is off. A key-trusted device
+    /// only. An older device answers "unknown op".
+    HostGet,
+    /// Change the Host's `rapp-host.json`, in this order: `avatar` (PNG or JPEG in base64) is written beside it and
+    /// `set.profile.avatar` names it; `set` (top-level keys, each whole) needs the `rev` it was read at, or `call` alone
+    /// sets `profile.call` with no `rev`; `install` (`claude` or `codex`) writes that harness's skills. `{"ok":true,"rev"}`,
+    /// or `{"ok":false,"error":"stale","rev","config"}` with nothing written. A key-trusted device only.
+    HostSet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rev: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        set: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        avatar: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        install: Option<String>,
+    },
+    /// Put a Host to work in `dir` (Host settings spec §5): the directory, `rapp-host.json` with the profile, the
+    /// documents, the skills of `harness`, the Host component on. `{"ok","steps":[{"step","ok","why"?,"note"?}]}`, ending
+    /// at the first step that failed; nothing there is overwritten. A key-trusted device only.
+    HostInit {
+        dir: String,
+        harness: String,
+        name: String,
+        /// `YYYY-MM-DD`.
+        since: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        avatar: Option<String>,
+    },
     /// What is open for the Host Agent terminal, the 4 classes there are, and the audit lines of the last 7 days
     /// (exec-permission spec §4.3, §4.9): `{"ok":true,"open":[..],"builtin":[..],"recent":[..],"why"?}`. A key-trusted
     /// device only: the lines have what was run, word for word.
@@ -544,6 +579,55 @@ mod tests {
         assert_eq!(serde_json::to_value(&op).unwrap(), j);
         assert_eq!(serde_json::from_value::<Op>(j).unwrap(), op);
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_profile"})).unwrap(), Op::HostProfile { avatar: None });
+    }
+
+    #[test]
+    fn host_get_roundtrip() {
+        assert_eq!(serde_json::to_value(Op::HostGet).unwrap(), json!({"op":"host_get"}));
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_get"})).unwrap(), Op::HostGet);
+    }
+
+    #[test]
+    fn host_set_roundtrip() {
+        let none = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None };
+        assert_eq!(serde_json::to_value(&none).unwrap(), json!({"op":"host_set"}));
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_set"})).unwrap(), none);
+        let op = Op::HostSet {
+            rev: Some("r1".into()),
+            set: Some(json!({"every_minutes": 30})),
+            call: Some("峻哥".into()),
+            avatar: Some("aGk=".into()),
+            install: Some("codex".into()),
+        };
+        let j = json!({"op":"host_set","rev":"r1","set":{"every_minutes":30},"call":"峻哥","avatar":"aGk=","install":"codex"});
+        assert_eq!(serde_json::to_value(&op).unwrap(), j);
+        assert_eq!(serde_json::from_value::<Op>(j).unwrap(), op);
+    }
+
+    #[test]
+    fn host_init_roundtrip() {
+        let op = Op::HostInit {
+            dir: "/h".into(),
+            harness: "claude".into(),
+            name: "Host".into(),
+            since: "2026-12-10".into(),
+            call: None,
+            avatar: None,
+        };
+        let j = json!({"op":"host_init","dir":"/h","harness":"claude","name":"Host","since":"2026-12-10"});
+        assert_eq!(serde_json::to_value(&op).unwrap(), j);
+        assert_eq!(serde_json::from_value::<Op>(j).unwrap(), op);
+        let full = Op::HostInit {
+            dir: "/h".into(),
+            harness: "claude".into(),
+            name: "Host".into(),
+            since: "2026-12-10".into(),
+            call: Some("峻哥".into()),
+            avatar: Some("aGk=".into()),
+        };
+        let j = json!({"op":"host_init","dir":"/h","harness":"claude","name":"Host","since":"2026-12-10","call":"峻哥","avatar":"aGk="});
+        assert_eq!(serde_json::to_value(&full).unwrap(), j);
+        assert_eq!(serde_json::from_value::<Op>(j).unwrap(), full);
     }
 
     #[test]

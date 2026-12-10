@@ -779,6 +779,13 @@ fn at_host(cfg: &HostCfg, row: &TermRow, mem: &Mem, now: u64) -> (Option<Action>
     (push, why)
 }
 
+/// Where the Host's first line after `host_init` goes: its one terminal, at the status it has unless that is a question.
+pub fn greet_to(cfg: &HostCfg, terms: &[TermRow]) -> Option<(String, u64)> {
+    let [row] = named(cfg, terms)[..] else { return None };
+    let ps = row.ps.as_ref().filter(|ps| ps.state != "blocked")?;
+    Some((row.id.clone(), ps.seq))
+}
+
 fn at_shell(cfg: &HostCfg, row: &TermRow, mem: &Mem, now: u64) -> (Option<Action>, Option<&'static str>) {
     let Some(empty) = row.prompt else { return (None, Some(OLD_TERMINAL)) };
     if mem.start_fails >= STARTS && within(mem.start_failed, mem.waits.starts_failed, now) {
@@ -852,6 +859,16 @@ mod tests {
 
     fn type_it() -> Action {
         Action::Type { term: "term:pty:1".into() }
+    }
+
+    #[test]
+    fn the_greeting_goes_to_the_one_host_not_at_a_question() {
+        let c = cfg();
+        assert_eq!(greet_to(&c, &[host("idle", 4, T0)]), Some(("term:pty:1".into(), 4)));
+        assert_eq!(greet_to(&c, &[host("blocked", 4, T0)]), None);
+        assert_eq!(greet_to(&c, &[host_without_status()]), None);
+        assert_eq!(greet_to(&c, &[host("idle", 4, T0), host("idle", 5, T0)]), None);
+        assert_eq!(greet_to(&c, &[]), None);
     }
 
     fn push(seq: u64) -> Action {
