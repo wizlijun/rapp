@@ -116,6 +116,30 @@ class Inputs(unittest.TestCase):
             with self.subTest(bad), self.assertRaises(cli.Fail):
                 cli.check_email(bad)
 
+    def test_trial_emails_follow_the_cases_shared_with_the_site(self):
+        with open(os.path.join(ROOT, "website", "trial-email-cases.json")) as f:
+            cases = json.load(f)
+        for given, want in cases["ok"]:
+            self.assertEqual(cli.check_email(given), want)
+        for bad in cases["bad"]:
+            with self.subTest(bad), self.assertRaises(cli.Fail):
+                cli.check_email(bad)
+
+    def test_trial_list_is_checked_line_by_line(self):
+        text = (
+            "2026-12-11T09:30:00.000Z bob@example.com\n"
+            "2026-12-11T09:31:00.000Z Amy@Example.org\n"
+            "2026-12-11T09:32:00.000Z bob@example.com\n"
+            "garbage\n"
+            "2026-12-11T09:33:00.000Z a@b.c\r\nBcc: x@y.z\n"
+            "\n"
+            "2026-12-11T09:34:00.000Z eve@example.com extra\n"
+        )
+        rows, bad = cli.parse_trial(text)
+        # A line broken in two: the first half is a plain address; the second has no time.
+        self.assertEqual(rows, [("2026-12-11T09:30:00.000Z", "bob@example.com"), ("2026-12-11T09:31:00.000Z", "amy@example.org"), ("2026-12-11T09:33:00.000Z", "a@b.c")])
+        self.assertEqual(bad, 3)
+
     def test_ssh_and_container(self):
         self.assertEqual(cli.check_ssh("ops@relay.example.com"), "ops@relay.example.com")
         self.assertEqual(cli.check_ssh("root@[2001:db8::1]"), "root@[2001:db8::1]")
@@ -661,6 +685,84 @@ class Flow(unittest.TestCase):
         code, out, took = self.login_after(answer("\x1b\n"))
         self.assertEqual((code, out), (1, said % "Google 没有说明原因"))
         self.assertLess(took, 5)
+
+    def trial_site(self, text, key="k" * 40):
+        """A stand-in for the site's /api/trial/file: the text for the right key, 401 otherwise."""
+
+        class H(BaseHTTPRequestHandler):
+            def do_GET(h):
+                if h.headers.get("Authorization") != "Bearer " + key:
+                    h.send_response(401)
+                    h.end_headers()
+                    return
+                body = text.encode()
+                h.send_response(200)
+                h.send_header("Content-Type", "text/plain; charset=utf-8")
+                h.send_header("Content-Length", str(len(body)))
+                h.end_headers()
+                h.wfile.write(body)
+
+            def log_message(h, *a):
+                pass
+
+        srv = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        saved = cli.TRIAL_URL
+        cli.TRIAL_URL = "http://127.0.0.1:%d/api/trial/file" % srv.server_address[1]
+        self.addCleanup(setattr, cli, "TRIAL_URL", saved)
+        typed = []
+        saved_secret = cli.ask_secret
+        cli.ask_secret = lambda prompt: typed.pop(0)
+        self.addCleanup(setattr, cli, "ask_secret", saved_secret)
+        return typed
+
+    def test_queue_lists_the_requests_and_opens_the_ones_said_yes_to(self):
+        self.configure()
+        code, out = self.run_cli("add", "old@example.com")
+        self.assertEqual(code, 0, out)
+        sent = len(self.google.sent)
+        typed = self.trial_site(
+            "2026-12-11T09:30:00.000Z old@example.com\n"
+            "2026-12-11T09:31:00.000Z bob@example.com\n"
+            "2026-12-11T09:32:00.000Z bad line here\n"
+            "2026-12-11T09:33:00.000Z amy@example.org\n"
+            "2026-12-11T09:34:00.000Z Bob@Example.com\n"
+            "2026-12-11T09:35:00.000Z cat@example.net\n"
+        )
+        typed.append("k" * 40)
+        code, out = self.run_cli("queue", answers=["y", "", "q"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("申请清单：4 个邮箱。另有 1 行格式不对，已跳过。", out)
+        self.assertIn("old@example.com  已发激活信，未激活", out)
+        self.assertIn("未开通 3 个", out)
+        self.assertEqual([p.split("？")[0] for p in self.prompts[-3:]], ["开通 bob@example.com（2026-12-11 09:31 申请）", "开通 amy@example.org（2026-12-11 09:33 申请）", "开通 cat@example.net（2026-12-11 09:35 申请）"])
+        self.assertEqual(self.state("bob@example.com")["state"], "pending")
+        self.assertEqual(self.state("amy@example.org")["state"], "none")
+        self.assertEqual(self.state("cat@example.net")["state"], "none")
+        self.assertEqual(len(self.google.sent), sent + 1)
+        self.assertEqual(self.google.mails()[-1]["to"], "bob@example.com")
+        self.assertIn("这次开通了 1 个", out)
+        # Nothing about the list or the key is kept on this computer.
+        for name in os.listdir(self.home):
+            with open(os.path.join(self.home, name), "rb") as f:
+                data = f.read()
+            self.assertNotIn(b"amy@example.org", data, name)
+            self.assertNotIn(b"k" * 40, data, name)
+
+    def test_queue_with_a_wrong_key_reads_nothing(self):
+        self.configure()
+        typed = self.trial_site("2026-12-11T09:30:00.000Z bob@example.com\n")
+        typed.append("wrong")
+        code, out = self.run_cli("queue")
+        self.assertEqual(code, 1)
+        self.assertIn("Admin Key 不对", out)
+        self.assertNotIn("bob@example.com", out)
+        typed.append("  ")
+        code, out = self.run_cli("queue")
+        self.assertEqual(code, 1)
+        self.assertIn("没有输入 Admin Key", out)
 
     def test_hash_prints_the_user_id(self):
         self.configure()

@@ -83,3 +83,17 @@ a.platform-card:hover{border-color:var(--on);background:var(--raise);color:var(-
 .activate-note{color:var(--muted)}
 .activate button.primary{cursor:pointer;font-family:inherit}
 .activate button.primary:disabled{opacity:.5;cursor:default}
+/* Public relay trial (spec 2026-12-11 public trial queue §7.4). */
+.trial{width:100%;margin:0;border-top:1px solid var(--line);padding:27px 0 42px}
+.trial-lead{font-size:11px;color:var(--muted);line-height:1.8;margin:-6px 0 15px;max-width:620px}
+.trial-form[hidden]{display:none}
+.trial-form:focus-within{border-color:var(--on)}
+.trial-form input{flex:1;min-width:0;min-height:56px;background:transparent;border:0;outline:0;color:var(--text);font:12px "SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace}
+.trial-form input::placeholder{color:var(--muted);opacity:.7}
+#trial-submit{flex:none;min-height:38px;margin-right:-6px;padding:0 16px;background:var(--text);color:var(--bg);border:1px solid var(--text);border-radius:var(--radius);font-size:12px;font-weight:600;cursor:pointer}
+#trial-submit:hover{background:var(--on);border-color:var(--on)}
+#trial-submit:disabled{opacity:.55;cursor:default}
+.trial-status{margin:14px 0 0;font-size:12px;line-height:1.8;color:var(--text)}
+.trial-status[data-kind=ok]{color:var(--on)}
+.trial .relay-note{margin-left:0}
+@media(max-width:640px){.trial{padding:24px 0 34px}.trial-form input{font-size:11px;min-height:52px}#trial-submit{padding:0 12px;font-size:11px}}

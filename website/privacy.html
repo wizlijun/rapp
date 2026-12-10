@@ -14,15 +14,21 @@
     </header>
     <main class="activate privacy">
       <h1>rApp 隐私政策</h1>
-      <p class="activate-note">生效日期：2026 年 12 月 8 日</p>
+      <p class="activate-note">生效日期：2026 年 12 月 11 日</p>
 
       <p class="intro">rApp 用来在你的手机、平板或电脑上，查看和操作你自己的电脑。我们尽量少碰你的数据：rApp 没有账号，不收集你的个人信息，也不含广告、统计或崩溃上报组件。</p>
 
       <h2>你的画面和输入去了哪里</h2>
       <ul>
         <li>屏幕画面、键盘和鼠标操作、你发送的文字，只在你自己的设备之间传输。</li>
-        <li>设备之间直接连接；不在同一网络时，经过你自己或你的管理员配置的中继服务器。我们不运营转发这些内容的服务器，也看不到这些内容。</li>
+        <li>设备之间直接连接；不在同一网络时，经过你自己或你的管理员配置的中继服务器，或者我们提供试用的公共中继。中继只转发加密后的内容，看不到内容本身。</li>
         <li>新设备第一次连接一台电脑时，要输入那台电脑上设置的密码。</li>
+      </ul>
+
+      <h2>申请公共中继试用</h2>
+      <ul>
+        <li>在 rapphub.com 申请试用时，你填的邮箱和申请时间保存在 rapphub.com 上（由 Cloudflare 托管），只用来给你开通试用、发激活信。</li>
+        <li>只有我们的管理员能读取这份申请记录，它不会给任何第三方。</li>
       </ul>
 
       <h2>rApp 会请求的权限</h2>
@@ -67,10 +73,11 @@
 
       <h1 lang="en">rApp Privacy Policy</h1>
       <div lang="en">
-        <p class="activate-note">Effective December 8, 2026</p>
+        <p class="activate-note">Effective December 11, 2026</p>
         <p class="intro">rApp lets you view and control your own computers from your phone, tablet or another computer. rApp has no accounts. We do not collect your personal information, and the app contains no advertising, analytics or crash-reporting SDKs.</p>
         <ul>
-          <li><strong>Your screen and input</strong> travel only between your own devices, either directly or through a relay server set up by you or your administrator. We do not run servers that carry this content and cannot see it.</li>
+          <li><strong>Your screen and input</strong> travel only between your own devices, either directly or through a relay server set up by you or your administrator, or the public trial relay we run. A relay only forwards encrypted content and cannot see it.</li>
+          <li><strong>Public relay trial.</strong> When you request the trial on rapphub.com, your email and the time you asked are stored on rapphub.com (hosted by Cloudflare) and used only to open your trial and send you the activation email. Only our administrators can read this list, and it is never shared with third parties.</li>
           <li><strong>Permissions.</strong> Screen Recording and Accessibility (on the computer being controlled) stream its screen to your devices and carry out your keyboard and mouse input. Local Network (iPhone, iPad) finds your computers on the same network. Microphone and Speech Recognition record only while you hold the voice button, to turn speech into text. Automation (Mac) opens a new tab in Terminal when you start a text terminal.</li>
           <li><strong>Voice input.</strong> On Apple devices, speech is transcribed by Apple's speech recognition by default, on device when supported; otherwise audio may be sent to Apple under <a href="https://www.apple.com/legal/privacy/">Apple's Privacy Policy</a>. You can also download an offline speech model, after which speech is transcribed on your device. On Mac, iPhone, iPad and Android it is downloaded only when you tap Download in settings; on other platforms, on first use. rapphub.com redirects the download to GitHub, Hugging Face or ModelScope depending on your country or region (the app tells it when the device's time zone is mainland China's); they may log access (such as IP addresses) under their own policies. Your recordings are never uploaded for this. If you enter your own language-model service in settings, transcribed text is sent to that service, which you choose and we do not operate.</li>
           <li><strong>Other network access.</strong> The desktop app checks GitHub for updates and downloads them; GitHub may log access (such as IP addresses) under its own policy. On Apple devices, rApp may contact an Apple address to check internet connectivity.</li>
