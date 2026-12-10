@@ -25,10 +25,7 @@
 | report | 交付报告 | 報告書 | 船员交回来的（`crew/<名>-report.md`） |
 | lab | 实验室 | ラボ | 试验和记录（`lab/`） |
 | log | 日志 | ログ | 巡检日志和日报（`log/`） |
-| daily | 日报 | 日報 | 每天一份（`log/daily-YYYY-MM-DD.md`） |
-| weekly | 周结 | 週報 | 每周一份（`log/weekly-YYYY-MM-DD.md`） |
-| notes | 笔记 | ノート | 实验里的随手记录（`lab/notes.md`） |
-| wake | 叫醒 | 呼び出し | 巡检发现要判断的事，送话给 Host |
+| daily | 日报 | 日報 | 每天一份（`log/daily-YYYY-MM-DD.md`） || wake | 叫醒 | 呼び出し | 巡检发现要判断的事，送话给 Host |
 | profile | 档案 | プロフィール | 名字、头像、入职日、版本 |
 
 ## 定名记录
