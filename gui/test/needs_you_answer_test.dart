@@ -169,6 +169,24 @@ void main() {
     expect(replies().single, containsPair('keys', ['Rapp-Allow-Once']));
   });
 
+  testWidgets('a press armed for one risky question does not allow the next one', (tester) async {
+    await setUp(tester, rapp(9, never: '删东西'));
+    await tap(tester, '允许这一次');
+    expect(inRow(find.text('再点一次确认')), findsOneWidget);
+    await emit(tester, termsEv(rapp(10, never: '删东西')));
+    expect(inRow(find.text('再点一次确认')), findsNothing);
+    await tap(tester, '允许这一次');
+    expect(replies(), isEmpty);
+  });
+
+  testWidgets('the plain words show with the command, as on the phone', (tester) async {
+    await setUp(tester, cc('approve Bash: cargo test'));
+    final phone = replyOfRow(const ReplyTarget('m1', target), listed(), deviceReply: true);
+    expect(phone.plain, isNotNull);
+    expect(inRow(find.text(phone.plain!)), findsOneWidget);
+    expect(inRow(find.text('cargo test')), findsOneWidget);
+  });
+
   testWidgets('Claude Code\'s own box: the phone\'s keys, the command on the row; 撤不回 needs a second press', (tester) async {
     await setUp(tester, cc('approve Bash: git push origin main'));
     final phone = replyOfRow(const ReplyTarget('m1', target), listed(), deviceReply: true);

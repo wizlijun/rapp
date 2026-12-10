@@ -317,20 +317,23 @@ class _NeedsList extends StatelessWidget {
       act = Wrap(spacing: 8, runSpacing: 4, children: [
         if (allow != null)
           risk != null
-              ? KeyedSubtree(key: Key('need-allow-${n.target}'), child: ConfirmButton(label: yesWord, onConfirmed: yes))
+              ? KeyedSubtree(
+                  key: Key('need-allow-${n.target}'),
+                  // A new question is a new, unarmed button: a press armed for the last one does not carry over.
+                  child: ConfirmButton(key: ValueKey(('need-confirm', id, reply.seq)), label: yesWord, onConfirmed: yes))
               : RappButton.accent(key: Key('need-allow-${n.target}'), label: yesWord, onPressed: yes),
         if (deny != null)
           RappButton.secondary(key: Key('need-deny-${n.target}'), label: '拒绝', onPressed: send('deny', deny, '已拒绝')),
       ]);
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      if (reply.plain case final plain?) Text(plain, style: small),
       // What 「允许」 allows: to its end when the card says so, whatever the sentence above cut off.
       if (quote != null && quote.trim().isNotEmpty)
         Text(quote,
             maxLines: reply.quoteAll ? null : 3,
             overflow: reply.quoteAll ? null : TextOverflow.ellipsis,
             style: t.monoOf(TextStyle(color: t.text, fontSize: t.textSize - 1))),
-      if (quote == null && reply.plain != null) Text(reply.plain!, style: small),
       if (riskLine != null) Text(riskLine, style: TextStyle(color: t.warn, fontSize: t.textSize - 1)),
       for (final l in (reply.note ?? '').split('\n'))
         if (l.isNotEmpty && l != riskLine) Text(l, maxLines: 2, overflow: TextOverflow.ellipsis, style: small),
