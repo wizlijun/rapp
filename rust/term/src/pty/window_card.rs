@@ -31,11 +31,12 @@ pub enum Take {
     Taken(WindowAnswer),
 }
 
-/// What one read `bytes` from the window's keyboard at `now_ms` is to `card` (the card shown, and the Unix millisecond
-/// it was): a lone y or n, once the card has been there for [`QUIET_MS`]. Never the window's own reports.
+/// What one read `bytes` from the window's keyboard at `now_ms` is to `card` (the card, and the Unix millisecond its line
+/// was first drawn in the window; 0 while it never was): a lone y or n, once the line has been there for [`QUIET_MS`].
+/// Never the window's own reports.
 pub fn take(card: Option<&(WindowCard, u64)>, bytes: &[u8], now_ms: u64) -> Take {
     let Some((c, at)) = card else { return Take::Pass };
-    if now_ms < at.saturating_add(QUIET_MS) || super::reports::only_reports(bytes) {
+    if *at == 0 || now_ms < at.saturating_add(QUIET_MS) || super::reports::only_reports(bytes) {
         return Take::Pass;
     }
     match bytes {
@@ -63,9 +64,9 @@ pub fn banner(line: &str, cols: u16, rows: u16) -> Vec<u8> {
     format!("\x1b7\x1b[{rows};1H\x1b[0m\x1b[7m{text}\x1b[0m\x1b8").into_bytes()
 }
 
-/// The bytes that put `row` (the emulator's last row, with its colour escapes) back over the last of `rows` rows.
-pub fn repaint(row: &str, rows: u16) -> Vec<u8> {
-    format!("\x1b7\x1b[{rows};1H\x1b[0m\x1b[2K{row}\x1b[0m\x1b8").into_bytes()
+/// The bytes that put `row` (the emulator's row, with its colour escapes) back over the window's row `at` (from 1).
+pub fn repaint(row: &str, at: u16) -> Vec<u8> {
+    format!("\x1b7\x1b[{at};1H\x1b[0m\x1b[2K{row}\x1b[0m\x1b8").into_bytes()
 }
 
 /// The bytes that set the window's title to `title`.
@@ -74,11 +75,14 @@ pub fn title(title: &str) -> Vec<u8> {
     format!("\x1b]2;{t}\x07").into_bytes()
 }
 
-/// What of a card is in the window, kept with it: the card whose title and bell went out, and whether its line is up.
+/// What of a card is in the window, kept with it: the card whose title and bell went out, whether its line is up, and
+/// the window's size it was drawn for (its row is the last of `rows`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Drawn {
     pub seq: Option<u64>,
     pub up: bool,
+    pub cols: u16,
+    pub rows: u16,
 }
 
 #[cfg(test)]
@@ -124,6 +128,8 @@ mod tests {
         assert_eq!(take(card, b"yy", 1600), Take::Pass);
         assert_eq!(take(card, b"y\r", 1600), Take::Pass);
         assert_eq!(take(None, b"y", 1600), Take::Pass);
+        // A card whose line was never drawn (0) takes nothing.
+        assert_eq!(take(Some(&(shown.0.clone(), 0)), b"y", 1 << 50), Take::Pass);
         assert_eq!(take(card, b"\x1b[I", 1600), Take::Pass);
     }
 
