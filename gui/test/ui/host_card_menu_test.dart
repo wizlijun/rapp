@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -33,7 +34,7 @@ class _State extends MainState {
 class _Source extends ChangeNotifier implements ComponentsSource {
   _Source(this.log, this.replies);
   final List<String> log;
-  final List<Object> replies; // ComponentSet or a thrown error
+  final List<Object> replies; // ComponentSet, a Future<ComponentSet>, or a thrown error
   @override
   String get deviceName => 'mini';
   @override
@@ -51,6 +52,7 @@ class _Source extends ChangeNotifier implements ComponentsSource {
     log.add('set $on rev=$rev');
     final r = replies.removeAt(0);
     if (r is ComponentSet) return r;
+    if (r is Future<ComponentSet>) return r;
     throw r;
   }
 }
@@ -79,10 +81,11 @@ void main() {
     })));
   }
 
-  Future<void> start(WidgetTester tester) {
-    final f = retireHost(ctx, st, 'd1', source: src);
-    return f;
-  }
+  Object? hubError;
+  Future<void> start(WidgetTester tester) => retireHost(ctx, st, 'd1', source: src, endOnDevice: (d, t) async {
+        st.log.add('hub-end $d/$t');
+        if (hubError != null) throw hubError!;
+      });
 
   testWidgets('menu has two items', (tester) async {
     final items = hostCardMenuItems('d1');
@@ -109,7 +112,7 @@ void main() {
     await tester.tap(find.byKey(const Key('host-retire-ok')));
     await tester.pumpAndSettle();
     await f;
-    expect(st.log, ['set false rev=3', 'end d1/term:pty:7']);
+    expect(st.log, ['set false rev=3', 'hub-end d1/term:pty:7', 'end d1/term:pty:7']);
   });
 
   testWidgets('stale retries once on the new rev', (tester) async {
@@ -119,7 +122,7 @@ void main() {
     await tester.tap(find.byKey(const Key('host-retire-ok')));
     await tester.pumpAndSettle();
     await f;
-    expect(st.log, ['set false rev=3', 'set false rev=5', 'end d1/term:pty:7']);
+    expect(st.log, ['set false rev=3', 'set false rev=5', 'hub-end d1/term:pty:7', 'end d1/term:pty:7']);
   });
 
   testWidgets('stale twice says why and ends nothing', (tester) async {
@@ -130,7 +133,7 @@ void main() {
     await tester.pumpAndSettle();
     await f;
     expect(st.log, ['set false rev=3', 'set false rev=5']);
-    expect(st.said, hasLength(1));
+    expect(st.said, ['没能下岗：组件刚被改过，请再试一次']);
   });
 
   testWidgets('set fails: no endTerm, says why', (tester) async {
@@ -144,26 +147,56 @@ void main() {
     expect(st.said.single, contains('离线'));
   });
 
-  testWidgets('endTerm fails says so', (tester) async {
+  testWidgets('the device refuses to end the terminal: says so, no record cleanup', (tester) async {
     await open(tester, [_ok()]);
-    st.endError = '忙';
+    hubError = '忙';
     final f = start(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('host-retire-ok')));
     await tester.pumpAndSettle();
     await f;
     expect(st.said, ['Host 已下岗，但它的终端没关掉：忙']);
+    expect(st.log.where((l) => l.startsWith('end ')), isEmpty);
   });
 
-  testWidgets('a second tap while one runs is one request', (tester) async {
-    await open(tester, [_ok(), _ok()]);
-    final f = start(tester);
+  testWidgets('no hub: says the terminal was not closed', (tester) async {
+    await open(tester, [_ok()]);
+    final f = retireHost(ctx, st, 'd1', source: src);
     await tester.pumpAndSettle();
-    final g = retireHost(ctx, st, 'd1', source: src);
     await tester.tap(find.byKey(const Key('host-retire-ok')));
     await tester.pumpAndSettle();
     await f;
-    await g;
+    expect(st.said.single, startsWith('Host 已下岗，但它的终端没关掉：'));
+  });
+
+  testWidgets('no components source: says so, no dialog', (tester) async {
+    await open(tester, []);
+    await retireHost(ctx, st, 'd1');
+    await tester.pumpAndSettle();
+    expect(st.said, ['没能下岗：连不上这台设备']);
+    expect(find.byKey(const Key('host-retire-ok')), findsNothing);
+  });
+
+  testWidgets('handleHostCardPick knows its two keys only', (tester) async {
+    await open(tester, []);
+    expect(await handleHostCardPick(ctx, st, 'd1', 'something-else'), isFalse);
+    expect(await handleHostCardPick(ctx, st, 'd1', null), isFalse);
+    // No hub here: 下岗 stops at once, but the pick is still the card menu's.
+    expect(await handleHostCardPick(ctx, st, 'd1', 'host-retire'), isTrue);
+    expect(st.said, ['没能下岗：连不上这台设备']);
+  });
+
+  testWidgets('a second request while one is in flight is one request', (tester) async {
+    final gate = Completer<ComponentSet>();
+    await open(tester, [gate.future, _ok()]);
+    final f = start(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('host-retire-ok')));
+    await tester.pump();
+    await start(tester); // set is still waiting
+    gate.complete(_ok());
+    await tester.pumpAndSettle();
+    await f;
     expect(st.log.where((l) => l.startsWith('set')), hasLength(1));
   });
 }

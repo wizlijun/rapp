@@ -40,10 +40,21 @@ String _why(Object e) => e is HubException ? e.message : '$e';
 
 /// 下岗: asks, switches the Host component off, then ends its terminal. One at a time per device. [source] is for
 /// tests; it is the device's components otherwise.
-Future<void> retireHost(BuildContext context, MainState state, String deviceId, {ComponentsSource? source}) async {
+Future<void> retireHost(
+  BuildContext context,
+  MainState state,
+  String deviceId, {
+  ComponentsSource? source,
+  Future<void> Function(String deviceId, String termId)? endOnDevice,
+}) async {
   if (_retiring.contains(deviceId)) return;
   final presence = state.hostPresenceOf(deviceId);
   if (presence == null) return;
+  final src = source ?? componentsSourceOf(state, deviceId);
+  if (src == null) {
+    state.say('没能下岗：连不上这台设备');
+    return;
+  }
   _retiring.add(deviceId);
   try {
     final ok = await showDialog<bool>(
@@ -51,9 +62,7 @@ Future<void> retireHost(BuildContext context, MainState state, String deviceId, 
       builder: (_) => _RetireDialog(name: presence.name),
     );
     if (ok != true) return;
-    final src = source ?? componentsSourceOf(state, deviceId);
-    if (src == null) return;
-    var rev = src.items?.where((c) => c.id == 'host').firstOrNull?.rev;
+    final rev = src.items?.where((c) => c.id == 'host').firstOrNull?.rev;
     try {
       var got = await src.set('host', on: false, rev: rev);
       if (got.stale) {
@@ -71,6 +80,16 @@ Future<void> retireHost(BuildContext context, MainState state, String deviceId, 
     final termId = presence.termId;
     if (termId == null) return;
     try {
+      // The device's own answer decides; a Host terminal usually has no SessionRecord for endTerm to go by.
+      final hub = state.hub;
+      if (endOnDevice != null) {
+        await endOnDevice(deviceId, termId);
+      } else if (hub == null) {
+        throw '没连上设备';
+      } else {
+        await hub.endTerm(deviceId, termId);
+      }
+      // A record of that terminal (a view open) goes the way 结束终端 takes it off.
       await state.endTerm('$deviceId/$termId');
     } catch (e) {
       state.say('Host 已下岗，但它的终端没关掉：${_why(e)}');
