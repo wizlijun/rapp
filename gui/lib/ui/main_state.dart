@@ -30,6 +30,7 @@ import '../history/input_history.dart';
 import '../history/input_recorder.dart';
 import '../ai_usage_model.dart';
 import '../components_model.dart';
+import '../host_presence.dart';
 import '../host_profile_model.dart';
 import '../hub_client.dart';
 import '../state/state_out.dart' show AppReport;
@@ -69,6 +70,7 @@ import '../term/term_wire.dart' show TermPane, noSuchTextTerminal;
 import '../view/beside.dart';
 import 'app_opens.dart';
 import 'card_memory.dart';
+import 'components_source.dart' show ComponentsSource, componentsSourceOf, switchComponent;
 import 'app_profile_store.dart';
 import 'device_apps.dart';
 import 'device_os.dart';
@@ -1543,6 +1545,239 @@ class MainState extends ChangeNotifier {
 
   static Map<String, dynamic> _body(Map b) => b.cast<String, dynamic>();
 
+  /// What `host_get` said about a device whose Host component is off (Host card spec §2), with the component's `rev`
+  /// it was asked at: a new `rev` or a device that went away asks again. [failed]: when the ask failed (no answer
+  /// either way), asked again [hostConfigRetry] after that.
+  final Map<String, ({bool? has, bool old, int rev, DateTime? failed})> _hostConfig = {};
+  final Map<String, int> _hostConfigAsk = {}; // device -> ticket of the `host_get` in flight
+
+  /// How long a failed `host_get` stands before it is asked again (the menu has no Host row meanwhile).
+  static const hostConfigRetry = Duration(seconds: 60);
+
+  /// The device went away: what was asked about its Host is out of date, and an answer still on its way is dropped
+  /// when it arrives.
+  void _forgetHostConfig(String id) {
+    _hostConfig.remove(id);
+    _hostConfigAsk.remove(id);
+    _hostModel.remove(id);
+    _hostModelAsk.remove(id);
+  }
+
+  /// How device [deviceId]'s Host is now; null while there is nothing to show (offline, no list yet, unsupported, or
+  /// `host_get` not answered yet: it is asked once in the background and listeners are told).
+  HostPresence? hostPresenceOf(String deviceId) {
+    final local = _isLocalDevice(deviceId);
+    final raw = local ? monitor?.components : hub?.components[deviceId];
+    final online = local ? monitor?.running ?? false : !deviceOffline(deviceId);
+    if (!online) _forgetHostConfig(deviceId);
+    final host = raw == null ? null : ComponentItem.listFrom(raw).where((c) => c.id == 'host').firstOrNull;
+    if (host == null) return null;
+    final known = _hostConfig[deviceId];
+    final failed = known?.failed;
+    final fresh = known != null &&
+        known.rev == host.rev &&
+        (failed == null || _now().difference(failed) < hostConfigRetry);
+    if (online && host.supported && !host.on && !fresh) _askHostConfig(deviceId, host.rev);
+    final dir = host.config?['dir'];
+    final row = hostRowOf(deviceId);
+    return decideHostPresence(
+      host: host,
+      online: online,
+      hasConfig: fresh ? known.has : null,
+      oldService: fresh && known.old,
+      configuredDir: dir is String && dir.isNotEmpty ? dir : null,
+      hostRow: row,
+      profileName: hostProfiles.profileOf(deviceId)?.name,
+      model: online && host.on && row != null ? _hostModelOf(deviceId, row.id, local: local) : null,
+    );
+  }
+
+  /// How often the Host card's model (host-card spec §4, 标题) is asked again, and how far back the tasks it is read
+  /// from go.
+  static const hostModelEvery = Duration(minutes: 5);
+  static const hostTasksSpan = Duration(days: 7);
+
+  /// The model of each device's Host terminal, as last asked: when, for which terminal, and the answer (null: none, or
+  /// the ask failed; either way kept until [hostModelEvery] has passed).
+  final Map<String, ({DateTime at, String term, String? model})> _hostModel = {};
+  final Map<String, ({int ticket, String term})> _hostModelAsk = {}; // device -> the tasks ask in flight
+
+  /// The model most of terminal [termId]'s tokens went through: what was asked last for it, asked again in the
+  /// background at most every [hostModelEvery] or when the Host's terminal is another one. Null while the device's
+  /// AI 用量 is off or not here, and before the first answer.
+  String? _hostModelOf(String deviceId, String termId, {required bool local}) {
+    if (aiUsageOf(local ? null : deviceId) == null) return null;
+    final known = _hostModel[deviceId];
+    final same = known != null && known.term == termId;
+    if (!same || _now().difference(known.at) >= hostModelEvery) _askHostModel(deviceId, termId, local: local);
+    return same ? known.model : null;
+  }
+
+  void _askHostModel(String deviceId, String termId, {required bool local}) {
+    if (_hostModelAsk[deviceId]?.term == termId) return;
+    final ticket = ++_seq;
+    _hostModelAsk[deviceId] = (ticket: ticket, term: termId);
+    final asked = _now();
+    final since = asked.subtract(hostTasksSpan).millisecondsSinceEpoch ~/ 1000;
+    unawaited(() async {
+      String? model;
+      try {
+        final tasks = local
+            ? await monitor!.aiUsageTasks(since: since)
+            : await hub!.aiUsageTasks(deviceId, since: since);
+        model = hostModelOf(tasks, termId);
+      } catch (_) {
+        // Says nothing (AI 用量 off, an old device, not trusted): no model, and not asked again within the window.
+      }
+      if (_hostModelAsk[deviceId]?.ticket != ticket) return; // a newer ask for another terminal took over
+      _hostModelAsk.remove(deviceId);
+      if (_disposed) return;
+      final before = _hostModel[deviceId];
+      _hostModel[deviceId] = (at: asked, term: termId, model: model);
+      // What [_hostModelOf] gave before this answer.
+      final shown = before != null && before.term == termId ? before.model : null;
+      if (shown != model) notifyListeners();
+    }());
+  }
+
+  void _askHostConfig(String deviceId, int rev) {
+    if (_hostConfigAsk.containsKey(deviceId)) return;
+    final ticket = _hostConfigAsk[deviceId] = ++_seq;
+    unawaited(() async {
+      ({bool? has, bool old, int rev, DateTime? failed}) answer;
+      try {
+        final got = await hostGet(deviceId);
+        answer = (has: got['config'] != null, old: false, rev: rev, failed: null);
+      } catch (e) {
+        final s = '$e';
+        final old = s == 'old version' || s.contains('unknown');
+        // Any other failure says nothing either: kept as that for [hostConfigRetry], or until the next `rev` or
+        // reconnect, so a rebuild does not ask again.
+        answer = (has: null, old: old, rev: rev, failed: old ? null : _now());
+      }
+      if (_hostConfigAsk[deviceId] != ticket) return; // the device went away meanwhile
+      _hostConfigAsk.remove(deviceId);
+      if (_disposed) return;
+      _hostConfig[deviceId] = answer;
+      notifyListeners();
+    }());
+  }
+
+  bool _isLocalDevice(String id) => caps.hasService && id == localLoadId;
+
+  /// Device [deviceId]'s Host terminal: the first listed that is a Host's and not dead.
+  TermRow? hostRowOf(String deviceId) {
+    final rows = _isLocalDevice(deviceId) ? localTermRows(monitor?.localTerms) : _termListOf(deviceId)?.terms ?? const <TermRow>[];
+    return rows.where((r) => r.hostAgent && !r.dead).firstOrNull;
+  }
+
+  /// Device [deviceId]'s components, for switching its Host: this machine's through its own service.
+  ComponentsSource? hostComponentsOf(String deviceId) =>
+      componentsSourceOf(this, _isLocalDevice(deviceId) ? null : deviceId);
+
+  /// How long 唤醒 waits for the Host's terminal (host-card spec §3).
+  static const hostWakeWait = Duration(seconds: 30);
+
+  /// Why a Host did not come up, when its component says nothing.
+  static const hostWakeNoTerm = '组件开了，但终端没出来';
+
+  final _waking = <String>{};
+
+  /// Stops each wake still waiting (on dispose).
+  final _wakeStops = <VoidCallback>{};
+
+  /// 唤醒 (host-card spec §3): switches device [deviceId]'s Host component on, nothing else changed, then waits up to
+  /// [hostWakeWait] for its terminal and jumps to its card; else says why not. A second tap meanwhile does nothing.
+  Future<void> wakeHost(String deviceId) async {
+    if (!_waking.add(deviceId)) return;
+    try {
+      final name = hostPresenceOf(deviceId)?.name ?? 'Host';
+      final src = hostComponentsOf(deviceId);
+      if (src == null) {
+        say('$name没起来：连不上这台设备');
+        return;
+      }
+      final bool stale;
+      try {
+        stale = (await switchComponent(src, 'host', on: true)).stale;
+      } catch (e) {
+        if (!_disposed) say('$name没起来：${e is HubException ? e.message : e}');
+        return;
+      }
+      if (_disposed) return;
+      if (stale) {
+        say('$name没起来：组件刚被改过，请再试一次');
+        return;
+      }
+      say('$name正在起来');
+      if (await _hostUp(deviceId)) {
+        revealCard('host-slot-$deviceId', device: deviceId);
+        return;
+      }
+      if (_disposed) return;
+      final why = hostPresenceOf(deviceId)?.reason;
+      say('$name没起来：${why == null || why.isEmpty ? hostWakeNoTerm : why}');
+    } finally {
+      _waking.remove(deviceId);
+    }
+  }
+
+  /// True once device [deviceId]'s Host is on (its terminal is there); false as soon as its component says it did not
+  /// come up, after [hostWakeWait], or on dispose.
+  Future<bool> _hostUp(String deviceId) {
+    HostKind? kind() => hostPresenceOf(deviceId)?.kind;
+    bool up() => kind() == HostKind.on;
+    final first = kind();
+    if (first == HostKind.on) return Future.value(true);
+    if (first == HostKind.failed) return Future.value(false);
+    final done = Completer<bool>();
+    final changes = Listenable.merge([this, ?monitor, ?hub]);
+    late final Timer timer;
+    late final VoidCallback check, stop;
+    void finish(bool v) {
+      if (done.isCompleted) return;
+      timer.cancel();
+      changes.removeListener(check);
+      _wakeStops.remove(stop);
+      done.complete(v);
+    }
+
+    check = () {
+      final k = kind();
+      if (k == HostKind.on || k == HostKind.failed) finish(k == HostKind.on);
+    };
+    stop = () => finish(false);
+    timer = Timer(hostWakeWait, () => finish(up()));
+    changes.addListener(check);
+    _wakeStops.add(stop);
+    return done.future;
+  }
+
+  /// The card asked to be shown: the [CardReveal] with this key scrolls to it, flashes and clears it. One that no
+  /// card takes within [revealHold] (全景 not on screen, say) is dropped then, so it does not jump later.
+  final revealing = ValueNotifier<String?>(null);
+  static const revealHold = Duration(seconds: 2);
+  Timer? _revealDrop;
+
+  /// 跳到一张卡 (host-card spec §5): the card [cardKey] on device [device]'s column. A folded column opens, the counts
+  /// row's filter goes, [column]'s 「还有 N 个」 opens when the card is under it; then the card scrolls into view.
+  void revealCard(String cardKey, {required String device, String? column}) {
+    if (_isLocalDevice(device)) {
+      if (localColumnPick == false) openLocalColumn(true);
+    } else if (deviceFolded(device)) {
+      foldDevice(device, false);
+    }
+    clearWallFilter();
+    if (column != null) openColumnMore(column, true);
+    // Asked again for the same card: it is told again.
+    revealing.value = null;
+    revealing.value = cardKey;
+    _revealDrop?.cancel();
+    _revealDrop = Timer(revealHold, () {
+      if (!_disposed && revealing.value == cardKey) revealing.value = null;
+    });
+  }
+
   /// 它叫你 not told yet, by device (Host settings spec §7): told again when that device is back. Kept in the prefs, so
   /// also after a restart.
   Map<String, String> get owedCalls => prefs.owedCalls;
@@ -1595,6 +1830,16 @@ class MainState extends ChangeNotifier {
       for (final e in hub?.components.entries ?? const <MapEntry<String, List<Map<String, dynamic>>>>[])
         if (on(e.value)) e.key,
     }.toList();
+  }
+
+  /// The devices whose Host is on now (its presence says so), by device name: the phone home's Host cards.
+  List<String> hostDevicesOn() {
+    final ids = [
+      for (final id in hostDevices())
+        if (hostPresenceOf(id)?.kind == HostKind.on) id,
+    ];
+    ids.sort((a, b) => switch (deviceName(a).compareTo(deviceName(b))) { 0 => a.compareTo(b), final c => c });
+    return ids;
   }
 
   /// 「所有 Host 都这么叫我」: tells every Host but [except]'s to call the owner [call] (`host_set {call}`): those on now
@@ -3054,6 +3299,7 @@ class MainState extends ChangeNotifier {
       probes[id] = DeviceProbe(Lamp.active, '在线', apps: apps ?? old?.apps);
     } else {
       _offlineSince.putIfAbsent(id, () => ++_seq);
+      _forgetHostConfig(id);
       probes[id] = DeviceProbe(Lamp.offline, '离线', apps: apps ?? old?.apps, error: error ?? old?.error);
     }
   }
@@ -3478,13 +3724,14 @@ class MainState extends ChangeNotifier {
   /// gone one's label (in the device's home: where it was is not kept yet), then goes to it. [into]: 「重开」 of that
   /// cell, which the new terminal takes before it opens (so it is never peeked at) while the cell is still as it was.
   /// An 「打开」 card keeps its key when it opens: it takes [into]'s cell at once, on the same terms.
-  Future<void> openStandby(SessionEntry e, {ReopenSlot? into}) async {
+  /// [tagCurrentProject] false: what opens is not put in the current project (the Host's, which belongs to none).
+  Future<void> openStandby(SessionEntry e, {ReopenSlot? into, bool tagCurrentProject = true}) async {
     if (e.standby != Standby.stopped) {
       if (into != null) _placeReopened(into, e.key);
-      return openOrSwitch(e.id, e.app, e.appName);
+      return openOrSwitch(e.id, e.app, e.appName, tagCurrentProject: tagCurrentProject);
     }
     if (!hubUsable) return;
-    final project = currentProject;
+    final project = tagCurrentProject ? currentProject : null;
     try {
       final launcher = _launcherOf(e.id);
       final term = await _waitTerm(e.id, into == null ? '正在新建终端…' : '正在重开终端…',
@@ -7028,6 +7275,7 @@ class MainState extends ChangeNotifier {
       probes.remove(id);
       _seenOnline.remove(id);
       _offlineSince.remove(id);
+      _forgetHostConfig(id);
       installedApps.remove(id);
       _installedAt.remove(id);
       if (deviceTab == id) deviceTab = null;
@@ -9082,6 +9330,11 @@ class MainState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final stop in [..._wakeStops]) {
+      stop();
+    }
+    _revealDrop?.cancel();
+    revealing.dispose();
     _hostSuggestTimer?.cancel();
     hostProfiles.dispose();
     for (final t in _screenWaits.values) {

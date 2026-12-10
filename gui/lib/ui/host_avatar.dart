@@ -4,13 +4,24 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import 'lamp.dart';
 import 'tokens.dart';
+import 'working_line.dart' show PantingLamp, Strain, WorkingLine;
+
+/// The avatar's size on a Host card (host-card spec §4) and in the device menu: its own maze ([MazePainter]).
+const hostCardAvatarSize = 22.0;
 
 /// The Host's picture in a circle; without one ([bytes] null, or not a picture) a maze drawn from its id
 /// ([id] ?? [name]) in the theme's own colour: the same Host always draws the same maze.
+///
+/// With a [lamp] (the Host card) the card's status lamp goes into the avatar: a 6 one in the maze's middle, in place
+/// of its own dot (空闲 there a dim solid dot, not the ring, which would read as one more ring of the maze); on a
+/// picture a 7 one at the bottom right, ringed in the card's ground. With [working] at 吃力 it pants, as on any card.
 class HostAvatar extends StatelessWidget {
-  const HostAvatar({super.key, required this.name, this.id, this.bytes, required this.size});
+  const HostAvatar({super.key, required this.name, this.id, this.bytes, required this.size, this.lamp, this.working});
   final String name;
+  final Lamp? lamp;
+  final WorkingLine? working;
 
   /// The Host's device id, when the caller knows it: the maze's seed.
   final String? id;
@@ -19,21 +30,64 @@ class HostAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final maze = CustomPaint(painter: MazePainter(RappTokens.of(context), name, id ?? name), size: Size.square(size));
+    final t = RappTokens.of(context);
+    final k = lamp;
+    final maze = CustomPaint(painter: MazePainter(t, name, id ?? name, dot: k == null), size: Size.square(size));
     final b = bytes;
+    if (k != null) {
+      return SizedBox.square(
+        dimension: size,
+        child: b == null
+            ? Stack(alignment: Alignment.center, children: [maze, _lamp(t, k, inMaze: true)])
+            : Stack(clipBehavior: Clip.none, children: [
+                _picture(b, maze),
+                Positioned(
+                  right: -3,
+                  bottom: -3,
+                  child: DecoratedBox(
+                    key: const Key('host-avatar-lamp-ring'),
+                    decoration: BoxDecoration(shape: BoxShape.circle, color: Color.alphaBlend(t.panel.first, t.bg)),
+                    child: Padding(padding: const EdgeInsets.all(1.5), child: _lamp(t, k, inMaze: false)),
+                  ),
+                ),
+              ]),
+      );
+    }
     return SizedBox.square(
       dimension: size,
-      child: b == null
-          ? maze
-          : ClipOval(
-              child: Image.memory(b, width: size, height: size, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => maze),
-            ),
+      child: b == null ? maze : _picture(b, maze),
     );
+  }
+
+  Widget _picture(Uint8List b, Widget maze) =>
+      ClipOval(child: Image.memory(b, width: size, height: size, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => maze));
+
+  Widget _lamp(RappTokens t, Lamp k, {required bool inMaze}) {
+    final lampSize = inMaze ? 6.0 : 7.0;
+    Widget l = inMaze && k == Lamp.idle
+        // As big as [StatusLamp]'s box, so it sits where the lamp would.
+        ? SizedBox.square(
+            dimension: lampSize * 1.3,
+            child: Center(
+              child: Container(
+                key: const Key('host-avatar-idle'),
+                width: lampSize * .8,
+                height: lampSize * .8,
+                decoration: BoxDecoration(shape: BoxShape.circle, color: t.on.withValues(alpha: .4)),
+              ),
+            ),
+          )
+        : StatusLamp(k, size: lampSize);
+    final w = working;
+    if (w != null) l = PantingLamp(active: w.strain == Strain.hard, pace: w.pace, child: l);
+    return l;
   }
 }
 
+bool _cardSize(double size) => (size - hostCardAvatarSize).abs() < .5;
+
 /// How many rings the maze has at [size] px.
-int mazeRings(double size) => size >= 100 ? 5 : (size >= 40 ? 4 : 2);
+int mazeRings(double size) => _cardSize(size) ? 3 : (size >= 100 ? 5 : (size >= 40 ? 4 : 2));
 
 /// FNV-1a 32 of the UTF-8 bytes.
 int _fnv(String s) {
@@ -63,9 +117,12 @@ class _Rng {
 
 /// The default avatar: concentric broken rings with walls between them and a dot in the middle.
 class MazePainter extends CustomPainter {
-  const MazePainter(this.t, this.name, this.id);
+  const MazePainter(this.t, this.name, this.id, {this.dot = true});
   final RappTokens t;
   final String name, id;
+
+  /// The dot in the middle; false where the Host card's lamp takes its place.
+  final bool dot;
 
   /// What the maze is drawn from.
   String get seed => id;
@@ -98,6 +155,7 @@ class MazePainter extends CustomPainter {
 
   @override
   void paint(Canvas c, Size s) {
+    if (_cardSize(s.width)) return _paintCard(c, s);
     final z = s.width, r = z / 2, o = s.center(Offset.zero);
     final rng = _Rng(id);
     final small = z < 30;
@@ -133,9 +191,56 @@ class MazePainter extends CustomPainter {
         }
       }
     }
-    lit(c, z, fill(t.on), (p) => c.drawCircle(o, small ? 1.8 : (z * .045).clamp(2.0, 6.0), p));
+    if (dot) lit(c, z, fill(t.on), (p) => c.drawCircle(o, small ? 1.8 : (z * .045).clamp(2.0, 6.0), p));
+  }
+
+  /// The [hostCardAvatarSize] maze (host-card spec §4): three thin rings, one opening each (the outer one's from the
+  /// id, the middle one's across from it, the inner one's to a side), two short walls between the outer two rings and
+  /// one between the inner two, away from the openings; the middle left clear (radius about 4.6) for the card's lamp.
+  void _paintCard(Canvas c, Size s) {
+    const w = 1.0;
+    const opening = 3.4; // along the ring
+    final z = s.width, r = z / 2, o = s.center(Offset.zero);
+    final rng = _Rng(id);
+    final radii = [r - w / 2 - .2, r * .71, r * .48];
+    double apart(double a, double b) {
+      final d = (a - b) % (2 * math.pi);
+      return math.min(d, 2 * math.pi - d);
+    }
+
+    final a0 = rng.d() * 2 * math.pi;
+    final opens = [
+      a0,
+      a0 + math.pi + (rng.d() - .5) * .6,
+      a0 + (rng.b() ? 1 : -1) * (math.pi / 2 + (rng.d() - .5) * .4),
+    ];
+    for (var i = 0; i < 3; i++) {
+      final rr = radii[i];
+      final gap = opening / rr;
+      final col = i == 0 ? a(.75) : a(.95);
+      lit(c, z, line(w, col), (p) => c.drawArc(Rect.fromCircle(center: o, radius: rr), opens[i] + gap / 2, 2 * math.pi - gap, false, p));
+    }
+    // A wall at [from], moved on until it is clear of the openings of the rings it joins.
+    double wallAt(double from, List<double> avoid) {
+      var ang = from;
+      for (var k = 0; k < 12 && avoid.any((g) => apart(ang, g) < .7); k++) {
+        ang += .5;
+      }
+      return ang;
+    }
+
+    final walls = <(double, int)>[
+      (wallAt(a0 + 1.0 + rng.d() * .5, [opens[0], opens[1]]), 0),
+      (wallAt(a0 - 1.9 - rng.d() * .5, [opens[0], opens[1]]), 0),
+      (wallAt(opens[1] + 1.4 + rng.d() * .5, [opens[1], opens[2]]), 1),
+    ];
+    for (final (ang, ring) in walls) {
+      final d = Offset(math.cos(ang), math.sin(ang));
+      lit(c, z, line(w, a(.95)), (p) => c.drawLine(o + d * radii[ring + 1], o + d * radii[ring], p));
+    }
+    if (dot) lit(c, z, fill(t.on), (p) => c.drawCircle(o, 1.6, p));
   }
 
   @override
-  bool shouldRepaint(covariant MazePainter o) => o.t != t || o.name != name || o.id != id;
+  bool shouldRepaint(covariant MazePainter o) => o.t != t || o.name != name || o.id != id || o.dot != dot;
 }

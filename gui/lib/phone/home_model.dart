@@ -208,7 +208,8 @@ String? _kindOfText(String text) {
 }
 
 /// [termByOf] and [parentLives] are [MainState]'s: the terminal that opened one, under the name it has now, and whether
-/// that still runs.
+/// that still runs. [hostCards]: the devices whose Host has its own card at the top of the page; their Host's working
+/// row is left out.
 HomeModel buildHome({
   required List<NeedItem> needs,
   required Map<String, TermList> lists,
@@ -221,6 +222,7 @@ HomeModel buildHome({
   required String? Function(String device, String term) sessionKeyOf,
   required TermBy? Function(String device, String term) termByOf,
   required bool? Function(TermBy) parentLives,
+  Set<String> hostCards = const {},
 }) {
   final svc = fromService ? serviceSessions.toList() : const <(String, _Row)>[];
   // The center's or a saved device's name for [dev], else the name the outbox reported, else the id.
@@ -479,6 +481,8 @@ HomeModel buildHome({
     bool hostAgent = false,
   }) {
     final device = deviceName(dev);
+    // A Host with its own card at the top of the page has no row here.
+    if (state == 'working' && hostAgent && hostCards.contains(dev)) return;
     if (state == 'working') {
       working.add((
         dev: dev,

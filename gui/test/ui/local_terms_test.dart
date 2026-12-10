@@ -31,10 +31,10 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('the Host Agent terminal has the Host mark, the others none', (tester) async {
+  testWidgets('a Host Agent terminal left here has no Host mark (the Host card is the overview\'s slot)', (tester) async {
     await show(tester, [_row('a', name: 'taichi', hostAgent: true), _row('b', name: 'zsh')], onNew: () {});
-    expect(find.descendant(of: find.byKey(const Key('local-term-term:pty:a')), matching: find.text('Host')), findsOneWidget);
-    expect(find.descendant(of: find.byKey(const Key('local-term-term:pty:b')), matching: find.text('Host')), findsNothing);
+    expect(find.text('Host'), findsNothing);
+    expect(find.byKey(const Key('host-badge')), findsNothing);
     expect(find.text('taichi'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

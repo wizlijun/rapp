@@ -6,115 +6,18 @@ import 'package:flutter/material.dart';
 
 import '../components_model.dart';
 import '../hub_client.dart';
-import '../platform_caps.dart';
-import '../service_client.dart';
 import 'ai_usage_settings.dart' show aiUsageSettingsBuilder;
+import 'components_source.dart';
 import 'controls.dart';
 import 'host_settings_page.dart' show hostSettingsBuilder;
 import 'main_state.dart';
 import 'tokens.dart';
 
+export 'components_source.dart';
+
 /// A device whose rApp predates components: only 系统资源, running as before (§8.2).
 const componentsTooOldText = '这台设备的 rApp 版本太旧，只有系统资源';
 const componentsOfflineText = '设备离线，开关暂时不能用';
-
-/// Where one device's components come from and where a switch goes: this machine's service or, through the hub,
-/// another device. It notifies when the list (or whether the device is online) changes.
-abstract class ComponentsSource implements Listenable {
-  /// The device's name, for 「<设备名> 的组件」.
-  String get deviceName;
-
-  /// The device's id; null while this machine's service has not said it.
-  String? get deviceId;
-
-  /// The list as last heard; null before one came (or never will: [old]).
-  List<ComponentItem>? get items;
-
-  /// The device is too old for components.
-  bool get old;
-
-  /// The device cannot be asked now: its switches are greyed.
-  bool get offline;
-
-  /// Asks for the list once; a failure is thrown.
-  Future<void> refresh();
-
-  /// `set_component`: a refusal or failure is thrown; a stale [config] comes back with `stale`.
-  Future<ComponentSet> set(String component, {bool? on, Map<String, dynamic>? config, int? rev});
-}
-
-abstract class _Source implements ComponentsSource {
-  _Source(this._changes);
-  final Listenable _changes;
-
-  @override
-  void addListener(VoidCallback l) => _changes.addListener(l);
-  @override
-  void removeListener(VoidCallback l) => _changes.removeListener(l);
-}
-
-/// Another device, through the hub: the list its watch keeps, and its switches.
-class HubComponents extends _Source {
-  HubComponents(this.hub, this.id, {required this.nameOf, required this.isOffline, Listenable? also})
-      : super(Listenable.merge([hub, ?also]));
-  final HubClient hub;
-  final String id;
-
-  /// The device's name and whether it is offline, as the screens know them now.
-  final String Function() nameOf;
-  final bool Function() isOffline;
-
-  @override
-  String get deviceName => nameOf();
-  @override
-  String get deviceId => id;
-  @override
-  List<ComponentItem>? get items => switch (hub.components[id]) { final l? => ComponentItem.listFrom(l), _ => null };
-  @override
-  bool get old => hub.componentsOld.contains(id);
-  @override
-  bool get offline => !hub.alive || isOffline();
-  @override
-  Future<void> refresh() => hub.askComponents(id);
-  @override
-  Future<ComponentSet> set(String component, {bool? on, Map<String, dynamic>? config, int? rev}) =>
-      hub.setComponent(id, component, on: on, config: config, rev: rev);
-}
-
-/// This machine, through its service: the list its `watch_components` keeps, and its switches.
-class LocalComponents extends _Source {
-  LocalComponents(this.monitor) : super(monitor);
-  final ServiceMonitor monitor;
-
-  @override
-  String get deviceName => switch (monitor.status?.name) { final n? when n.isNotEmpty => n, _ => '本机' };
-  @override
-  String? get deviceId => monitor.status?.id;
-  @override
-  List<ComponentItem>? get items => switch (monitor.components) { final l? => ComponentItem.listFrom(l), _ => null };
-  @override
-  bool get old => monitor.componentsOld;
-  @override
-  bool get offline => !monitor.running;
-  @override
-  Future<void> refresh() async {}
-  @override
-  Future<ComponentSet> set(String component, {bool? on, Map<String, dynamic>? config, int? rev}) =>
-      monitor.setComponent(component, on: on, config: config, rev: rev);
-}
-
-/// Device [id]'s components (this machine's when null); null where there is nothing to ask (no service on iOS and
-/// Android for 本机, no hub).
-ComponentsSource? componentsSourceOf(MainState state, String? id) {
-  if (id == null) {
-    final m = state.monitor;
-    return m == null || !caps.hasService ? null : LocalComponents(m);
-  }
-  final hub = state.hub;
-  return hub == null
-      ? null
-      : HubComponents(hub, id, nameOf: () => state.deviceName(id), isOffline: () => state.deviceOffline(id), also: state);
-}
 
 /// A component's own settings page, opened full screen from its 「设置 ›」.
 typedef ComponentSettingsBuilder = Widget Function(BuildContext context, ComponentsSource source, ComponentItem item);

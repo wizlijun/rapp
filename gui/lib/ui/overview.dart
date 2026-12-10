@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import '../embed/traffic_label.dart';
+import '../host_presence.dart';
+import '../host_profile_model.dart' show HostProfilesScope;
 import '../hub_client.dart' show TermRow;
 import '../service_client.dart';
 import 'access_setup.dart' show openAccessPage;
@@ -31,6 +33,9 @@ import 'open_apps_menu.dart';
 import 'overview_model.dart';
 import 'other_fold.dart';
 import 'fold_more.dart';
+import 'host_avatar.dart';
+import 'host_settings_page.dart' show openHostSettings, openHostSetUp;
+import 'host_slot.dart';
 import 'prefs.dart' show FirstLayer;
 import 'project_tags.dart' show showDeviceTagList;
 import 'projects.dart' show orderedProjects;
@@ -957,8 +962,16 @@ class _Column extends StatelessWidget {
             terms: state.hub?.termLists[id],
             apps: state.probes[id]?.apps);
     final shown = {defaults?.term?.key, defaults?.deskRef?.key};
-    final entries = [for (final e in col.entries) if (e.key != defaults?.desk?.key) e];
-    final outside = [for (final e in others) if (e.key != defaults?.desk?.key) e];
+    // The Host's card is first in its column, above everything (host-card spec §4.1): taken out of the lists here,
+    // before they are planned, so it is never under 「还有 N 个」 or 「其他 N」. Not under the counts row's filter.
+    final localId = monitor?.status?.id;
+    final hostDevice = filtered ? null : id ?? localId;
+    final hostTerm = hostDevice == null ? null : hostTermOf(state, hostDevice);
+    bool isHost(SessionEntry e) => isHostEntry(e, hostTerm);
+    final hostIn = pickHost([for (final e in col.entries) if (e.key != defaults?.desk?.key) e], isHost);
+    final hostOut = pickHost([for (final e in others) if (e.key != defaults?.desk?.key) e], isHost);
+    final entries = hostIn.rest;
+    final outside = hostOut.rest;
     final colKey = id ?? 'local';
     // 常用: in a scope only its own, as in the side panel.
     final favorites = id == null || filtered
@@ -971,10 +984,14 @@ class _Column extends StatelessWidget {
     final localTerms = id == null && monitor?.localTerms != null && !filtered;
     // In a scope 本机's terminals split by it as sessions do (`<its service id>/<term id>`); not before it says its id.
     final localRows = localTerms ? MainState.localTermRows(monitor!.localTerms) : const <TermRow>[];
-    final localId = monitor?.status?.id;
-    final localSplit = scoped && localId != null
+    final localAll = scoped && localId != null
         ? state.splitByScope(localRows, (r) => '$localId/${r.id}')
         : (inside: localRows, outside: const <TermRow>[]);
+    bool isHostRow(TermRow r) => id == null && hostTerm != null && r.id == hostTerm;
+    final localSplit = (
+      inside: pickHost(localAll.inside, isHostRow).rest,
+      outside: pickHost(localAll.outside, isHostRow).rest,
+    );
     // Which show and which fold under 「还有 N 个」: by what a person keeps in mind, each keeping its place.
     final plan = state.columnPlan('column-$colKey', entries, (e) => e.key, state.entryMatters);
     final localPlan = !localTerms
@@ -991,6 +1008,25 @@ class _Column extends StatelessWidget {
     // 余力 (device-load §7), read where 需要你 reads it.
     final load = state.columnLoad(id, local: monitor, offline: col.offline);
     final loadNow = columnLoadNow(state.hub, monitor, id);
+    // 本机's terminal rows and its Host card's row: one strain, one way to the front, one way to answer.
+    final LocalRowWiring? localWiring = id != null
+        ? null
+        : (
+            onFront: defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.windows
+                ? state.frontLocalTerm
+                : null,
+            onAnswer: localId == null
+                ? null
+                : (r, keys) => state.hub?.replyTerm(localId, r.id, seq: r.ps?.seq, keys: keys),
+          );
+    final localStrain = id == null ? state.strainOf(state.localLoadId ?? '', load?.headroom) : null;
+    final hostCard = hostDevice == null
+        ? null
+        : hostSlot(context, state, hostDevice,
+            strain: localStrain ?? state.deviceStrain(hostDevice),
+            local: localWiring,
+            // Found only in 「其他」, it is still not outside: the Host belongs to no project (spec §4.1).
+            entry: hostIn.host ?? hostOut.host);
     // 不锁屏 sits on this computer's 桌面 card; 本机 has none, so it shows nowhere there.
     Widget? noLock(String app) => id == null
         ? null
@@ -1026,7 +1062,10 @@ class _Column extends StatelessWidget {
     final components = componentsSourceOf(state, id);
     final tagId = filtered || state.projects.isEmpty ? null : id ?? monitor?.status?.id;
     final termApps = id == null && showsTermApps(state.localOs, monitor?.localTerms?.own?.launchers ?? const []);
-    final menu = id == null && components == null && tagId == null && !termApps
+    // Its Host (host-card spec §3): first in the menu wherever the device says how its Host is.
+    final hostId = id ?? localId;
+    final hostMenu = hostId != null && state.hostPresenceOf(hostId) != null ? hostId : null;
+    final menu = id == null && components == null && tagId == null && !termApps && hostMenu == null
         ? null
         : _ColumnMenu(
             keyName: id ?? 'local',
@@ -1035,7 +1074,8 @@ class _Column extends StatelessWidget {
             deviceId: id,
             tagId: tagId,
             components: components,
-            termApps: termApps);
+            termApps: termApps,
+            hostDevice: hostMenu);
     return SizedBox(
       key: Key('column-${id ?? 'local'}'),
       width: _colWidth,
@@ -1092,6 +1132,11 @@ class _Column extends StatelessWidget {
         // The sessions, then this device's favourites that are not open (one tap opens one). The page scrolls,
         // so the column is as tall as what it holds.
         Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          // The Host's card, first of all.
+          if (hostCard != null) ...[
+            hostCard,
+            SizedBox(height: localTerms ? 14 : 8),
+          ],
           // The text terminals rapp-term runs here, first: the ones other devices can open too.
           if (localTerms)
             Padding(
@@ -1110,14 +1155,10 @@ class _Column extends StatelessWidget {
                 parentLives: state.parentLives,
                 deviceName: state.loadDeviceName,
                 onNew: state.newLocalTermBusy ? null : state.newLocalTerm,
-                strain: state.strainOf(state.localLoadId ?? '', load?.headroom),
+                strain: localStrain!,
                 now: state.now(),
-                onFront: (defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.windows)
-                    ? state.frontLocalTerm
-                    : null,
-                onAnswer: localId == null
-                    ? null
-                    : (r, keys) => state.hub?.replyTerm(localId, r.id, seq: r.ps?.seq, keys: keys),
+                onFront: localWiring!.onFront,
+                onAnswer: localWiring.onAnswer,
               ),
             ),
           if (defaults?.term case final f?) ...[
@@ -1132,6 +1173,7 @@ class _Column extends StatelessWidget {
             const SizedBox(height: 8),
           ],
           if (entries.isEmpty &&
+              hostCard == null &&
               defaults?.term == null &&
               defaults?.desk == null &&
               defaults?.deskRef == null &&
@@ -1257,7 +1299,8 @@ class _ColumnMenu extends StatelessWidget {
       this.deviceId,
       this.tagId,
       this.components,
-      this.termApps = false});
+      this.termApps = false,
+      this.hostDevice});
   final String keyName;
   final String name;
   final MainState state;
@@ -1274,27 +1317,77 @@ class _ColumnMenu extends StatelessWidget {
   /// 「终端 app…」: 本机 only; another device's are under 设备 › 终端.
   final bool termApps;
 
+  /// The device whose Host has the first row (本机 by its service's id); null: no Host row.
+  final String? hostDevice;
+
+  /// The Host's row by how it is now (host-card spec §3), or null.
+  RappMenuItem<String>? _hostItem(BuildContext context, String id, HostPresence p) {
+    final key = Key('column-menu-host-$keyName');
+    Widget avatar({Lamp? lamp}) {
+      final profiles = HostProfilesScope.maybeOf(context);
+      profiles?.touch(id);
+      return HostAvatar(name: p.name, id: id, bytes: profiles?.avatarOf(id), size: 22, lamp: lamp);
+    }
+
+    return switch (p.kind) {
+      HostKind.none => RappMenuItem(value: 'host', label: '创建 Host…', key: key),
+      HostKind.off => RappMenuItem(value: 'host', label: '唤醒 ${p.name}', lead: avatar(), key: key),
+      HostKind.starting => RappMenuItem(value: 'host', label: '${p.name}正在起来', enabled: false, key: key),
+      HostKind.failed => RappMenuItem(value: 'host', label: '${p.name}没起来 · 打开设置', key: key),
+      HostKind.on => RappMenuItem(
+          value: 'host',
+          label: 'Host · ${p.name}',
+          lead: avatar(lamp: switch (state.hostRowOf(id)) { final r? => MainState.localTermLamp(r), _ => null }),
+          key: key),
+    };
+  }
+
+  /// A pick of the Host's row, by how it was when the menu opened.
+  Future<void> _host(BuildContext anchor, String id, HostKind kind) async {
+    switch (kind) {
+      case HostKind.none:
+        await openHostSetUp(anchor, id);
+      case HostKind.off:
+        await state.wakeHost(id);
+      case HostKind.failed:
+        await openHostSettings(anchor, id);
+      case HostKind.on:
+        state.revealCard('host-slot-$id', device: id);
+      case HostKind.starting:
+        break;
+    }
+  }
+
   Future<void> _open(BuildContext anchor) async {
     final box = anchor.findRenderObject()! as RenderBox;
     final at = box.localToGlobal(Offset(0, box.size.height));
     final n = tagId == null ? 0 : state.deviceTagCount(tagId!);
+    final hostId = hostDevice;
+    final host = hostId == null ? null : state.hostPresenceOf(hostId);
+    final hostItem = host == null ? null : _hostItem(anchor, hostId!, host);
+    final rest = <RappMenuItem<String>>[
+      if (deviceId case final id?)
+        RappMenuItem(
+            value: 'reconnect',
+            label: '重连',
+            enabled: state.hubUsable && state.probes[id]?.lamp != Lamp.connecting,
+            key: Key('column-menu-reconnect-$keyName')),
+      if (tagId != null)
+        RappMenuItem(value: 'projects', label: n == 0 ? '项目 ▸' : '项目（$n）▸', key: Key('column-menu-projects-$keyName')),
+      if (components != null)
+        RappMenuItem(value: 'components', label: '组件…', key: Key('column-menu-components-$keyName')),
+      if (termApps) RappMenuItem(value: 'term-apps', label: '终端 app…', key: Key('column-menu-term-apps-$keyName')),
+    ];
     final pick = await showRappMenu<String>(
       anchor,
       position: menuAt(anchor, at),
       items: [
-        if (deviceId case final id?)
-          RappMenuItem(
-              value: 'reconnect',
-              label: '重连',
-              enabled: state.hubUsable && state.probes[id]?.lamp != Lamp.connecting,
-              key: Key('column-menu-reconnect-$keyName')),
-        if (tagId != null)
-          RappMenuItem(value: 'projects', label: n == 0 ? '项目 ▸' : '项目（$n）▸', key: Key('column-menu-projects-$keyName')),
-        if (components != null)
-          RappMenuItem(value: 'components', label: '组件…', key: Key('column-menu-components-$keyName')),
-        if (termApps) RappMenuItem(value: 'term-apps', label: '终端 app…', key: Key('column-menu-term-apps-$keyName')),
+        ?hostItem,
+        if (hostItem != null && rest.isNotEmpty) const RappMenuItem.divider(),
+        ...rest,
       ],
     );
+    if (pick == 'host' && anchor.mounted) await _host(anchor, hostId!, host!.kind);
     if (pick == 'reconnect') await state.reconnectDevice(deviceId!);
     // 「项目」 opens the same tick list as a card's 「#」, where the menu was.
     if (pick == 'projects' && anchor.mounted) await showDeviceTagList(anchor, at, state: state, deviceId: tagId!);

@@ -21,6 +21,7 @@ HomeModel build({
   Set<String> gotIt = const {},
   TermBy? Function(String device, String term)? termByOf,
   bool? Function(TermBy)? parentLives,
+  Set<String> hostCards = const {},
 }) =>
     buildHome(
       needs: needs,
@@ -34,6 +35,7 @@ HomeModel build({
       sessionKeyOf: (d, t) => '$d/$t',
       termByOf: termByOf ?? (d, t) => lists[d]?.terms.where((r) => r.id == t).firstOrNull?.by,
       parentLives: parentLives ?? (by) => lists[by.dev]?.terms.any((r) => r.id == by.term && !r.dead),
+      hostCards: hostCards,
     );
 
 void main() {
@@ -54,11 +56,12 @@ void main() {
     expect(m.items.firstWhere((i) => i.kind == HomeKind.waiting).termAt, (device: 'A', term: 'w'));
   });
 
-  test('the Host Agent terminal is marked on its waiting, error, done and working rows', () {
+  test('the Host Agent terminal is marked on its rows; its working row goes where its Host has a card', () {
     TermRow marked(String id, String state, {bool host = true}) => TermRow(id, id, 'zsh', null, 1, 0, 100, false, true,
         ps: TermPs(state, since: 1, seq: 1), fg: 'codex', hostAgent: host);
-    final m = build(
+    HomeModel withCards(Set<String> cards) => build(
       needs: [blocked('A', 'w', 1)],
+      hostCards: cards,
       lists: {
         'A': TermList('A', terms: [
           marked('w', 'blocked'),
@@ -69,12 +72,16 @@ void main() {
         ]),
       },
     );
+    final m = withCards({'A'});
     bool host(HomeKind k, String term) => m.items.where((i) => i.kind == k && i.termAt?.term == term).single.hostAgent;
     expect([host(HomeKind.waiting, 'w'), host(HomeKind.error, 'e'), host(HomeKind.done, 'd'), host(HomeKind.done, 'o')],
         [true, true, true, false]);
-    expect(m.working.single.hostAgent, isTrue);
-    // From the center service's rows, when there is no list of the device.
-    final s = build(fromService: true, sessions: [
+    expect(m.working, isEmpty, reason: 'A\'s Host has its card');
+    // No card for A's Host (another device's has one): its working row stays, marked.
+    expect(withCards({'B'}).working.single.hostAgent, isTrue);
+    expect(withCards({}).working.single.hostAgent, isTrue);
+    // From the center service's rows, when there is no list of the device: no card can show for it.
+    final s = build(fromService: true, hostCards: {'A'}, sessions: [
       ('B', {'session': 'term:pty:h', 'state': 'working', 'at': 1, 'host_agent': true}),
       ('B', {'session': 'term:pty:o', 'state': 'working', 'at': 1}),
     ]);

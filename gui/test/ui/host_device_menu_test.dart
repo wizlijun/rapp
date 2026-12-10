@@ -1,0 +1,358 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/components_model.dart';
+import 'package:rapp/host_presence.dart';
+import 'package:rapp/hub_client.dart';
+import 'package:rapp/paths.dart';
+import 'package:rapp/platform_caps.dart';
+import 'package:rapp/service_client.dart';
+import 'package:rapp/ui/components_page.dart';
+import 'package:rapp/ui/host_onboard.dart';
+import 'package:rapp/ui/main_state.dart';
+import 'package:rapp/ui/overview.dart';
+import 'package:rapp/ui/overview_model.dart' show WallFilter;
+import 'package:rapp/ui/prefs.dart';
+
+import '../fakes.dart';
+import 'helpers.dart';
+
+/// Presence by hand; what is said and switched, recorded.
+class _State extends MainState {
+  _State({required super.hub, required super.data, required super.prefs, super.port, super.monitor});
+  final presence = <String, HostPresence>{};
+  final said = <String>[];
+  _Source? source;
+
+  @override
+  HostPresence? hostPresenceOf(String deviceId) => presence[deviceId];
+
+  @override
+  ComponentsSource? hostComponentsOf(String deviceId) => source;
+
+  @override
+  void say(String words) => said.add(words);
+
+  bool _gone = false;
+
+  @override
+  void dispose() {
+    // Once only: a test may dispose it before its tear-down does.
+    if (_gone) return;
+    _gone = true;
+    super.dispose();
+  }
+}
+
+/// The Host component of d1: off at rev 3; the replies a switch gets, in order (the last one again after that).
+class _Source extends ChangeNotifier implements ComponentsSource {
+  _Source([List<ComponentSet>? replies]) : replies = replies ?? [_on(4)];
+  final List<ComponentSet> replies;
+  final sets = <String>[];
+
+  /// When set, a switch waits for it.
+  Future<ComponentSet>? gate;
+  @override
+  String get deviceName => 'mini';
+  @override
+  String? get deviceId => 'd1';
+  @override
+  List<ComponentItem>? get items => const [ComponentItem(id: 'host', name: 'Host', rev: 3)];
+  @override
+  bool get old => false;
+  @override
+  bool get offline => false;
+  @override
+  Future<void> refresh() async {}
+  @override
+  Future<ComponentSet> set(String component, {bool? on, Map<String, dynamic>? config, int? rev}) async {
+    sets.add('$component $on rev=$rev');
+    final g = gate;
+    if (g != null) return g;
+    return replies.length > 1 ? replies.removeAt(0) : replies.first;
+  }
+}
+
+ComponentSet _on(int rev) => ComponentSet(ComponentItem(id: 'host', name: 'Host', on: true, rev: rev));
+ComponentSet _stale(int rev) => ComponentSet(ComponentItem(id: 'host', name: 'Host', rev: rev), stale: true);
+
+class _Mon extends ServiceMonitor {
+  _Mon() : super(readToken: () async => null);
+
+  void setStatus() {
+    status = const ServiceStatus(id: 'L1', name: 'Studio', sessions: []);
+    notifyListeners();
+  }
+}
+
+const _name = 'Taichi Mori';
+
+void main() {
+  late FakeTransport t;
+  late _State s;
+  late _Mon m;
+  late Directory tmp;
+
+  Future<void> flush() => Future<void>.delayed(Duration.zero);
+
+  setUp(() => tmp = Directory.systemTemp.createTempSync('host_device_menu_test'));
+  tearDown(() => tmp.deleteSync(recursive: true));
+
+  Future<void> boot(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1194, 834);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    t = FakeTransport();
+    t.onSend = (msg) {
+      if (msg['cmd'] == 'hosts') {
+        t.emit({
+          'event': 'hosts', 'req': msg['req'],
+          'hosts': [
+            {'id': 'd1', 'name': 'mini'},
+          ],
+        });
+      } else if (msg['cmd'] == 'apps') {
+        t.emit({'event': 'apps', 'req': msg['req'], 'id': msg['id'], 'path': 'lan', 'apps': []});
+      }
+    };
+    m = _Mon();
+    s = _State(hub: HubClient(t), data: DataDir(tmp.path), prefs: UiPrefs(), port: FakeSessionPort(), monitor: m);
+    addTearDown(() {
+      s.dispose();
+      m.dispose();
+    });
+    await tester.runAsync(() async {
+      for (var i = 0; i < 8; i++) {
+        await flush();
+      }
+    });
+    s.toggleOverview();
+    await tester.pumpWidget(wrap(SizedBox(width: 1194, height: 700, child: Overview(state: s, monitor: m))));
+    await tester.pump();
+  }
+
+  Future<void> present(WidgetTester tester, String id, HostPresence? p) async {
+    if (p == null) {
+      s.presence.remove(id);
+    } else {
+      s.presence[id] = p;
+    }
+    s.notifyListeners();
+    await tester.pump();
+  }
+
+  Future<void> openMenu(WidgetTester tester, [String column = 'd1']) async {
+    await tester.tap(find.byKey(Key('column-$column-menu')));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> closeMenu(WidgetTester tester) async {
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+  }
+
+  Finder hostItem([String column = 'd1']) => find.byKey(Key('column-menu-host-$column'));
+
+  testWidgets('menu_by_presence', (tester) async {
+    await boot(tester);
+    for (final (p, words) in [
+      (const HostPresence(HostKind.none, _name), '创建 Host…'),
+      (const HostPresence(HostKind.off, _name), '唤醒 Taichi Mori'),
+      (const HostPresence(HostKind.starting, _name), 'Taichi Mori正在起来'),
+      (const HostPresence(HostKind.failed, _name, reason: '桌面没登录'), 'Taichi Mori没起来 · 打开设置'),
+      (const HostPresence(HostKind.on, _name, termId: 'term:pty:h'), 'Host · Taichi Mori'),
+    ]) {
+      await present(tester, 'd1', p);
+      await openMenu(tester);
+      expect(find.descendant(of: hostItem(), matching: find.text(words)), findsOneWidget, reason: '${p.kind}');
+      // First of all, above 「重连」.
+      expect(tester.getTopLeft(hostItem()).dy,
+          lessThan(tester.getTopLeft(find.byKey(const Key('column-menu-reconnect-d1'))).dy));
+      if (p.kind == HostKind.starting) {
+        await tester.tap(hostItem(), warnIfMissed: false);
+        await tester.pumpAndSettle();
+        expect(hostItem(), findsOneWidget, reason: 'a grey row: the menu stays');
+        expect(s.said, isEmpty);
+      }
+      await closeMenu(tester);
+    }
+    // Offline or not supported: no row.
+    await present(tester, 'd1', null);
+    await openMenu(tester);
+    expect(find.byWidgetPredicate((w) => '${w.key}'.contains('column-menu-host-')), findsNothing);
+    expect(find.byKey(const Key('column-menu-reconnect-d1')), findsOneWidget);
+  });
+
+  testWidgets('only_host_item_still_shows_menu', (tester) async {
+    // No service of its own here: 本机 has no 组件…, 项目 or 终端 app….
+    final saved = caps;
+    caps = PlatformCaps.forOs('ios');
+    addTearDown(() => caps = saved);
+    await boot(tester);
+    m.setStatus();
+    s.openLocalColumn(true);
+    await tester.pump();
+    expect(find.byKey(const Key('column-local')), findsOneWidget);
+    expect(find.byKey(const Key('column-local-menu')), findsNothing);
+    await present(tester, 'L1', const HostPresence(HostKind.none, _name));
+    expect(find.byKey(const Key('column-local-menu')), findsOneWidget);
+    await openMenu(tester, 'local');
+    expect(find.descendant(of: hostItem('local'), matching: find.text('创建 Host…')), findsOneWidget);
+  });
+
+  testWidgets('none_opens_setup', (tester) async {
+    await boot(tester);
+    await present(tester, 'd1', const HostPresence(HostKind.none, _name));
+    await openMenu(tester);
+    await tester.tap(hostItem());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(HostOnboard), findsOneWidget);
+  });
+
+  testWidgets('wake_sets_on_then_reveals', (tester) async {
+    await boot(tester);
+    s.source = _Source();
+    await present(tester, 'd1', const HostPresence(HostKind.off, _name));
+    await openMenu(tester);
+    await tester.tap(hostItem());
+    await tester.pumpAndSettle();
+    expect(s.source!.sets, ['host true rev=3']);
+    expect(s.said, ['Taichi Mori正在起来']);
+    s.presence['d1'] = const HostPresence(HostKind.starting, _name);
+    s.notifyListeners();
+    await tester.pump(const Duration(seconds: 10));
+    expect(s.revealing.value, isNull);
+    s.presence['d1'] = const HostPresence(HostKind.on, _name, termId: 'term:pty:h');
+    s.notifyListeners();
+    await tester.pump();
+    // Nothing on the wall takes it (no row for the Host here): it waits for the card.
+    expect(s.revealing.value, 'host-slot-d1');
+    await tester.pump(const Duration(seconds: 30));
+    expect(s.said, ['Taichi Mori正在起来'], reason: 'up in time: no 没起来');
+  });
+
+  testWidgets('wake_stale_retries_once', (tester) async {
+    await boot(tester);
+    s.source = _Source([_stale(5), _on(6)]);
+    await present(tester, 'd1', const HostPresence(HostKind.off, _name));
+    s.wakeHost('d1');
+    await tester.pump();
+    expect(s.source!.sets, ['host true rev=3', 'host true rev=5']);
+    expect(s.said, ['Taichi Mori正在起来']);
+    await tester.pump(MainState.hostWakeWait);
+  });
+
+  testWidgets('wake_timeout_says_reason', (tester) async {
+    await boot(tester);
+    s.source = _Source();
+    await present(tester, 'd1', const HostPresence(HostKind.off, _name));
+    s.wakeHost('d1');
+    await tester.pump();
+    s.presence['d1'] = const HostPresence(HostKind.starting, _name);
+    await tester.pump(const Duration(seconds: 29));
+    expect(s.said, ['Taichi Mori正在起来']);
+    await tester.pump(const Duration(seconds: 1));
+    expect(s.said, ['Taichi Mori正在起来', 'Taichi Mori没起来：组件开了，但终端没出来']);
+    expect(s.revealing.value, isNull);
+
+    // The component says why: that is the reason.
+    s.said.clear();
+    s.presence['d1'] = const HostPresence(HostKind.off, _name);
+    s.wakeHost('d1');
+    await tester.pump();
+    s.presence['d1'] = const HostPresence(HostKind.failed, _name, reason: '桌面没登录');
+    await tester.pump(MainState.hostWakeWait);
+    expect(s.said, ['Taichi Mori正在起来', 'Taichi Mori没起来：桌面没登录']);
+  });
+
+  testWidgets('wake_twice_one_request', (tester) async {
+    await boot(tester);
+    s.source = _Source();
+    await present(tester, 'd1', const HostPresence(HostKind.off, _name));
+    s.wakeHost('d1');
+    s.wakeHost('d1');
+    await tester.pump();
+    s.wakeHost('d1');
+    await tester.pump();
+    expect(s.source!.sets, ['host true rev=3']);
+    expect(s.said, ['Taichi Mori正在起来']);
+    await tester.pump(MainState.hostWakeWait);
+  });
+
+  testWidgets('on_reveals_and_unfolds', (tester) async {
+    await boot(tester);
+    await present(tester, 'd1', const HostPresence(HostKind.on, _name, termId: 'term:pty:h'));
+    await openMenu(tester);
+    await tester.tap(hostItem());
+    await tester.pump();
+    expect(s.revealing.value, 'host-slot-d1');
+
+    // A folded column opens, the counts row's filter goes; 「还有 N 个」 opens when the card is under it.
+    s.revealing.value = null;
+    s.foldDevice('d1', true);
+    s.toggleWallFilter(WallFilter.streaming);
+    expect(s.deviceFolded('d1'), isTrue);
+    s.revealCard('host-slot-d1', device: 'd1');
+    expect(s.deviceFolded('d1'), isFalse);
+    expect(s.wallFilter, isNull);
+    expect(s.revealing.value, 'host-slot-d1');
+    expect(s.columnMoreOpen('d1'), isFalse);
+    s.revealCard('block-d1/x', device: 'd1', column: 'd1');
+    expect(s.columnMoreOpen('d1'), isTrue);
+    expect(s.revealing.value, 'block-d1/x');
+    await tester.pump(MainState.revealHold);
+  });
+
+  testWidgets('reveal_dropped_when_nothing_takes_it', (tester) async {
+    await boot(tester);
+    // No card on the wall has this key (全景 elsewhere, say): it is dropped after a moment, not kept for later.
+    s.revealCard('host-slot-d1', device: 'd1');
+    await tester.pump(MainState.revealHold - const Duration(milliseconds: 1));
+    expect(s.revealing.value, 'host-slot-d1');
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(s.revealing.value, isNull);
+
+    // A newer ask is not dropped by the older one's clock.
+    s.revealCard('host-slot-d1', device: 'd1');
+    await tester.pump(const Duration(seconds: 1));
+    s.revealCard('block-d1/x', device: 'd1');
+    await tester.pump(const Duration(seconds: 1, milliseconds: 500));
+    expect(s.revealing.value, 'block-d1/x');
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(s.revealing.value, isNull);
+  });
+
+  testWidgets('wake_failed_says_at_once', (tester) async {
+    await boot(tester);
+    s.source = _Source();
+    await present(tester, 'd1', const HostPresence(HostKind.off, _name));
+    s.wakeHost('d1');
+    await tester.pump();
+    s.presence['d1'] = const HostPresence(HostKind.failed, _name, reason: '同名终端');
+    s.notifyListeners();
+    await tester.pump();
+    expect(s.said, ['Taichi Mori正在起来', 'Taichi Mori没起来：同名终端']);
+    // Not said again when the wait would have ended.
+    await tester.pump(MainState.hostWakeWait);
+    expect(s.said, hasLength(2));
+  });
+
+  testWidgets('wake_stale_after_dispose_says_nothing', (tester) async {
+    await boot(tester);
+    final gate = Completer<ComponentSet>();
+    s.source = _Source([_stale(5)])..gate = gate.future;
+    await present(tester, 'd1', const HostPresence(HostKind.off, _name));
+    s.wakeHost('d1');
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox());
+    s.dispose();
+    gate.complete(_stale(5));
+    await tester.pump();
+    expect(s.said, isEmpty);
+  });
+}

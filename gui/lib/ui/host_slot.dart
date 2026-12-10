@@ -1,0 +1,94 @@
+// The Host's place in a device's column on 全景 (host-card spec §4.1): its card first, above the default cards and
+// the terminals, never under 「还有 N 个」 or 「其他 N」.
+import 'package:flutter/widgets.dart';
+
+import '../host_presence.dart';
+import '../host_profile_model.dart' show HostProfilesScope;
+import '../hub_client.dart' show TermRow;
+import '../term/term_id.dart' show isTermApp, termDisplayName;
+import 'card_reveal.dart';
+import 'host_card_menu.dart';
+import 'local_terms.dart' show termRowCard;
+import 'main_state.dart';
+import 'session_block.dart';
+import 'session_model.dart';
+import 'working_line.dart' show Strain;
+
+/// [items] with the first one that [isHost] taken out, which comes back on its own; the rest keep their order. The
+/// one place a column's Host card is picked out (spec §6), for every kind of column.
+({T? host, List<T> rest}) pickHost<T>(List<T> items, bool Function(T) isHost) {
+  final i = items.indexWhere(isHost);
+  if (i < 0) return (host: null, rest: items);
+  return (host: items[i], rest: [...items.take(i), ...items.skip(i + 1)]);
+}
+
+/// The terminal of device [deviceId]'s Host while it is on (its card then has the slot); null otherwise.
+String? hostTermOf(MainState state, String deviceId) {
+  final p = state.hostPresenceOf(deviceId);
+  return p != null && p.kind == HostKind.on ? p.termId : null;
+}
+
+/// Whether [e] is the session of device [deviceId]'s Host terminal [hostTerm] (a text terminal).
+bool isHostEntry(SessionEntry e, String? hostTerm) => hostTerm != null && isTermApp(e.app) && e.app == hostTerm;
+
+/// The Host look of device [deviceId]'s card for its presence [p]: the name and model it says, the avatar from the profile.
+HostLook hostLookOf(BuildContext context, HostPresence p, String deviceId) {
+  final profiles = HostProfilesScope.maybeOf(context);
+  profiles?.touch(deviceId);
+  return HostLook(deviceId: deviceId, name: p.name, model: p.model, avatar: profiles?.avatarOf(deviceId));
+}
+
+/// How 本机's column wires its terminal rows, which its Host card's row takes too: [onFront] brings a terminal's window
+/// to the front (null where that cannot be done), [onAnswer] answers the card of rapp on one.
+typedef LocalRowWiring = ({
+  void Function(String term)? onFront,
+  void Function(TermRow row, List<String> keys)? onAnswer,
+});
+
+/// Device [deviceId]'s Host card for the top of its column, keyed `host-slot-<deviceId>` and shown when asked
+/// ([CardReveal]); null unless its Host is on. With [entry] (its terminal is open in this window, or standing) the
+/// session's card, tapped as one in the scope even when it is not there: the Host belongs to no project, and opening it
+/// puts it in none. Else the terminal's row at [strain]: on this machine ([local], the column's own wiring) a tap
+/// brings its window to the front, elsewhere it opens it.
+Widget? hostSlot(
+  BuildContext context,
+  MainState state,
+  String deviceId, {
+  required Strain strain,
+  SessionEntry? entry,
+  LocalRowWiring? local,
+}) {
+  final p = state.hostPresenceOf(deviceId);
+  if (p == null || p.kind != HostKind.on) return null;
+  final look = hostLookOf(context, p, deviceId);
+  final Widget card;
+  if (entry != null) {
+    card = SessionBlock(state: state, entry: entry, host: look);
+  } else {
+    final row = state.hostRowOf(deviceId);
+    if (row == null) return null;
+    final canOpen = state.hubUsable && !state.deviceOffline(deviceId);
+    final front = local?.onFront, answer = local?.onAnswer;
+    card = termRowCard(
+      context,
+      row,
+      frameKey: Key('host-card-$deviceId'),
+      host: look,
+      onTap: local != null
+          ? (front == null ? null : () => front(row.id))
+          : (canOpen
+              // It belongs to no project: opening it puts it in none.
+              ? () => state.openOrSwitch(deviceId, row.id, termDisplayName(row.shown, row.host), tagCurrentProject: false)
+              : null),
+      strain: strain,
+      now: state.now(),
+      onAnswer: local != null
+          ? (answer == null ? null : (keys) => answer(row, keys))
+          : (keys) => state.hub?.replyTerm(deviceId, row.id, seq: row.ps?.seq, keys: keys),
+      onMenu: (c, at) => showHostCardMenu(c, state, deviceId, at),
+      detailActions: hostDetailActions(state, deviceId),
+    );
+  }
+  final key = 'host-slot-$deviceId';
+  return CardReveal(cardKey: key, revealing: state.revealing, child: KeyedSubtree(key: Key(key), child: card));
+}

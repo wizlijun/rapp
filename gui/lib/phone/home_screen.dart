@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 
 import '../ui/access_setup.dart' show openAccessPage;
 import '../ui/host_badge.dart';
+import '../ui/host_card_menu.dart' show hostDetailActions, showHostCardMenu;
+import '../ui/host_slot.dart' show hostLookOf;
+import '../ui/local_terms.dart' show termRowCard;
 import '../ui/host_settings_page.dart' show openHostSetUp;
 import '../ui/lan_start.dart';
 import '../ui/main_state.dart';
@@ -49,8 +52,14 @@ HomeModel phoneHomeModel(MainState s, PhoneNav nav) {
     sessionKeyOf: (d, t) => '$d/$t',
     termByOf: s.termByOf,
     parentLives: s.parentLives,
+    hostCards: phoneHostCards(s).toSet(),
   );
 }
+
+/// The devices whose Host has a card at the top of the phone home (host-card spec §4.3): on, and its terminal listed;
+/// by device name.
+List<String> phoneHostCards(MainState s) =>
+    [for (final id in s.hostDevicesOn()) if (s.hostPresenceOf(id) != null && s.hostRowOf(id) != null) id];
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.state, required this.nav});
@@ -243,6 +252,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             children: [
+              ..._hostCards(context),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: items.isEmpty
@@ -470,6 +480,33 @@ class _HomeScreenState extends State<HomeScreen> {
     if (key == null) return;
     _nav.pendingDraft = (key: key, text: text);
     _goLook(item);
+  }
+
+  /// Each device's Host, a card across the top of the page, above what waits (host-card spec §4.3).
+  List<Widget> _hostCards(BuildContext context) {
+    final out = <Widget>[];
+    for (final id in phoneHostCards(_s)) {
+      final p = _s.hostPresenceOf(id)!, row = _s.hostRowOf(id)!;
+      final key = '$id/${row.id}';
+      out.add(Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: SizedBox(
+          width: double.infinity,
+          child: termRowCard(
+            context,
+            row,
+            frameKey: Key('phone-host-$id'),
+            host: hostLookOf(context, p, id),
+            onTap: () => _nav.enter(key),
+            now: _s.now(),
+            onAnswer: (keys) => _s.hub?.replyTerm(id, row.id, seq: row.ps?.seq, keys: keys),
+            onMenu: (c, at) => showHostCardMenu(c, _s, id, at),
+            detailActions: hostDetailActions(_s, id),
+          ),
+        ),
+      ));
+    }
+    return out;
   }
 
   Widget _heading(String s, TextStyle style, RappTokens t) => Padding(
