@@ -52,10 +52,10 @@ pub fn check(start: &[String], dir: &Path, home: &Path) -> Check {
 
 pub const OSASCRIPT_WARN: &str = "建议在 Host 的拒绝名单里加 Bash(osascript *)：它能用 osascript 往终端里模拟按键，冒充你按允许";
 
-/// Whether one of Claude Code's settings files denies all of `osascript` in `permissions.deny`: the Host directory's, or
-/// the user's (`settings.local.json` beside each too).
+/// Whether one of Claude Code's settings files denies all of `osascript` in `permissions.deny`: the Host directory's two,
+/// or the user's `~/.claude/settings.json` (the only file of the user's scope).
 fn claude_denies_osascript(dir: &Path, home: &Path) -> bool {
-    let files = [dir.join(".claude/settings.json"), dir.join(".claude/settings.local.json"), home.join(".claude/settings.json"), home.join(".claude/settings.local.json")];
+    let files = [dir.join(".claude/settings.json"), dir.join(".claude/settings.local.json"), home.join(".claude/settings.json")];
     files.iter().any(|f| {
         let Ok(text) = std::fs::read_to_string(f) else { return false };
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return false };
@@ -121,19 +121,24 @@ mod tests {
         }
     }
 
-    /// The deny entry counts in any of the files Claude Code reads it from: the Host directory's two, and the user's two.
+    /// The deny entry counts in the files Claude Code reads it from: the Host directory's two, and the user's
+    /// `~/.claude/settings.json`. A `settings.local.json` in the user's `~/.claude` is none of them.
     #[cfg(target_os = "macos")]
     #[test]
-    fn the_osascript_entry_counts_in_every_settings_file() {
-        for f in [".claude/settings.json", ".claude/settings.local.json"] {
-            for at_home in [false, true] {
-                let t = tempfile::tempdir().unwrap();
-                let (home, dir) = (t.path().join("home"), t.path().join("host"));
-                let file = if at_home { home.join(f) } else { dir.join(f) };
-                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-                std::fs::write(&file, r#"{"permissions":{"deny":["Bash(osascript *)"]}}"#).unwrap();
-                assert_eq!(check(&argv(&["claude"]), &dir, &home), Check::Fine, "{}", file.display());
-            }
+    fn the_osascript_entry_counts_in_the_settings_files_claude_reads() {
+        for (f, at_home, counts) in [
+            (".claude/settings.json", false, true),
+            (".claude/settings.local.json", false, true),
+            (".claude/settings.json", true, true),
+            (".claude/settings.local.json", true, false),
+        ] {
+            let t = tempfile::tempdir().unwrap();
+            let (home, dir) = (t.path().join("home"), t.path().join("host"));
+            let file = if at_home { home.join(f) } else { dir.join(f) };
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, r#"{"permissions":{"deny":["Bash(osascript *)"]}}"#).unwrap();
+            let got = check(&argv(&["claude"]), &dir, &home);
+            assert_eq!(got == Check::Fine, counts, "{}: {got:?}", file.display());
         }
     }
 
