@@ -162,8 +162,9 @@ impl Grants {
     }
 
     /// False when `g.path` is already in `term`'s list and the entry there is kept as it is.
-    /// The one exception: a listed `Screen` item that a program now hands over (`Said` or `Put`) is
-    /// upgraded (how, by, at; `seen` kept) and gives true.
+    /// The exceptions give true: a listed `Screen` item that a program now hands over (`Said` or `Put`) is
+    /// upgraded (how, by, at; `seen` kept); and a listed item handed over as a folder when it was a file, or the
+    /// reverse, takes `dir` from `g` and is no longer tapped: what a person tapped was the other one.
     /// A full list first drops the oldest untapped `Screen` item, else the one handed over longest ago; handing a
     /// listed file over again counts, so nothing that one `res_add` reports is dropped by the rest of it.
     /// A `Screen` item only ever takes the place of an untapped one: false too when a full list has none. An untapped
@@ -190,11 +191,15 @@ impl Grants {
         *turn += u64::from(lasting(term));
         if let Some(i) = listed {
             let mut x = v.remove(i);
+            let counted = |x: &Grant| x.how == How::Said && !x.dir;
+            let was = counted(&x);
             let upgrade = x.how == How::Screen;
             if upgrade { (x.how, x.by, x.at) = (g.how, g.by, g.at); }
+            let flipped = x.dir != g.dir;
+            if flipped { (x.dir, x.ok) = (g.dir, false); }
+            if counted(&x) != was { self.wake.fire(); }
             v.push(x);
-            if upgrade && said { self.wake.fire(); }
-            return upgrade;
+            return upgrade || flipped;
         }
         self.make_room(v);
         v.push(g);
@@ -337,6 +342,31 @@ mod tests {
         let (r, why) = Grants::load(t.path());
         assert!(why.is_none());
         assert_eq!(r.list(A), [g("/old", How::Said, 1)]);
+    }
+
+    #[test]
+    fn a_folder_in_the_place_of_a_file_is_one() {
+        let s = Grants::default();
+        let mut wake = s.said_changes();
+        // Tapped as a file on the screen, then handed over as a folder: the folder is nobody's tap.
+        s.add("t", g("/x", How::Screen, 1));
+        assert!(s.mark_ok("t", Path::new("/x")));
+        wake.mark_unchanged();
+        assert!(s.add("t", folder("/x", How::Said)));
+        assert_eq!(s.list("t"), [Grant { dir: true, ok: false, ..g("/x", How::Said, 1) }]);
+        assert!(!wake.has_changed().unwrap(), "no file more or less");
+        // Handed over as a file again: one more file.
+        assert!(s.add("t", g("/x", How::Said, 2)));
+        assert_eq!((s.list("t")[0].dir, s.said("t", Path::new("/data"))), (false, 1));
+        assert!(wake.has_changed().unwrap());
+        // The same once more changes nothing but its place.
+        assert!(!s.add("t", g("/x", How::Said, 3)));
+        // A folder put there, by another device: not counted either way.
+        wake.mark_unchanged();
+        assert!(s.add("t", folder("/x", How::Put)));
+        assert!(s.list("t")[0].dir);
+        assert_eq!(s.said("t", Path::new("/data")), 0);
+        assert!(wake.has_changed().unwrap(), "the item is still a said one, and no longer a file");
     }
 
     #[test]

@@ -944,7 +944,7 @@ mod tests {
 
     #[test]
     fn only_a_session_s_list_may_be_a_long_reply() {
-        assert_eq!(reply_limit(&Op::ResList { term: "t".into() }), 4 << 20);
+        assert_eq!(reply_limit(&Op::ResList { term: "t".into(), dirs: false }), 4 << 20);
         assert_eq!(reply_limit(&Op::ResGet { term: "t".into(), path: "/p".into(), offset: 0, ui: false }), MAX_LINE);
         assert_eq!(reply_limit(&Op::Ping), MAX_LINE);
         assert_eq!(reply_limit(&Op::HostProfile { avatar: Some("t".into()) }), rapp_net::line::PROFILE_LINE);
@@ -961,7 +961,7 @@ mod tests {
             assert_eq!(reply_limit(&term_cmd(cmd)), 8 << 20, "{cmd}");
         }
         assert_eq!(reply_wait(&Op::Ping), REPLY_WAIT);
-        assert_eq!(reply_wait(&Op::ResList { term: "t".into() }), REPLY_WAIT);
+        assert_eq!(reply_wait(&Op::ResList { term: "t".into(), dirs: false }), REPLY_WAIT);
     }
 
     #[test]
@@ -982,7 +982,7 @@ mod tests {
     #[test]
     fn only_an_app_that_starts_may_take_longer() {
         assert_eq!(reply_wait(&Op::ResOpen { term: "t".into(), path: "/p".into() }), RES_OPEN_WAIT);
-        assert_eq!(reply_wait(&Op::ResList { term: "t".into() }), REPLY_WAIT);
+        assert_eq!(reply_wait(&Op::ResList { term: "t".into(), dirs: false }), REPLY_WAIT);
         assert_eq!(reply_wait(&Op::Ping), REPLY_WAIT);
     }
 

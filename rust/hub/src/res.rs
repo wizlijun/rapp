@@ -1,5 +1,5 @@
 //! Files that terminal sessions of other devices hand over (session-resources spec), for an app with no service (iOS,
-//! Android): `{"cmd":"res_ls","id","term"}` lists those of a session,
+//! Android): `{"cmd":"res_ls","id","term","dirs"?}` lists those of a session, folders too with `dirs`,
 //! `{"cmd":"res_get","id","addr","ask_over"?,"refs"?}` gets one, with `{"event":"res_get_progress","addr","got","size"}` for
 //! the document at most 4 times a second. `{"cmd":"res_preview","id","addr"}` gets a preview of a picture or video instead,
 //! and tells as well how far the other device is with making it. `{"cmd":"res_stop","addr"}` breaks either off.
@@ -156,7 +156,8 @@ fn data_root(home: &Path) -> Option<PathBuf> {
 pub(crate) async fn list(hub: &Hub, v: &Value) -> Result<Value> {
     let id = v["id"].as_str().context("missing id")?;
     let term = v["term"].as_str().context("missing term")?;
-    let reply = match hub.request(&hub.host(id)?, &Op::ResList { term: term.into() }).await {
+    let op = Op::ResList { term: term.into(), dirs: v["dirs"] == true };
+    let reply = match hub.request(&hub.host(id)?, &op).await {
         Ok((_, r, _)) => made_anew(&r, id, term),
         Err(e) => err(&why(&e)),
     };

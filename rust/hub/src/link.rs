@@ -1364,7 +1364,7 @@ mod tests {
         let open = Op::ResOpen { term: "t".into(), path: "/a".into() };
         let preview = Op::ResPreview { term: "t".into(), path: "/a.png".into(), offset: 0, ui: true };
         assert!(super::aside(&preview) && repeatable(&preview));
-        for op in [Op::ResList { term: "t".into() }, get, put, open, preview] {
+        for op in [Op::ResList { term: "t".into(), dirs: false }, get, put, open, preview] {
             assert!(spares(&op, &Link::Relay, &late) && !spares(&op, &Link::Relay, &lost), "{op:?}");
         }
         assert!(!spares(&Op::ListApps, &Link::Relay, &late));

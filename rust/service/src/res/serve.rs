@@ -38,10 +38,10 @@ const TAKE_FILE_WAIT: Duration = Duration::from_secs(300);
 /// has the op and the result only: never a session, path or name; of a list only a refusal.
 pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyhow::Result<()> {
     let r = match op {
-        Op::ResList { term } => {
+        Op::ResList { term, dirs } => {
             let r = match crate::term::allowed(state) {
                 Err(e) => err(&e),
-                Ok(_) => in_time(ANSWER_WAIT, async { Ok(list(state, &term).await) }).await.unwrap_or_else(|r| r),
+                Ok(_) => in_time(ANSWER_WAIT, async { Ok(list(state, &term, dirs).await) }).await.unwrap_or_else(|r| r),
             };
             // Asked again and again while a terminal is in view, so a success writes nothing.
             if r["ok"] != true {
@@ -306,9 +306,9 @@ async fn keep(s: &mut Pipe, i: Inbox, size: u64, mtime: u64, activity: &Activity
 }
 
 /// What session `term` of the device `id` has handed over, in the shape of this device's own list, or why not: its
-/// refusal as it is (`unknown op` from an older version), or what kept it from being asked.
-pub async fn list_of(state: &State, id: &str, term: &str) -> Value {
-    let op = Op::ResList { term: term.to_string() };
+/// refusal as it is (`unknown op` from an older version), or what kept it from being asked. `dirs`: folders too.
+pub async fn list_of(state: &State, id: &str, term: &str, dirs: bool) -> Value {
+    let op = Op::ResList { term: term.to_string(), dirs };
     match tokio::time::timeout(LIST_WAIT, crate::pipe::request(state, id, &op)).await {
         Ok(Ok(r)) => made_anew(&r, id, term),
         Ok(Err(e)) => err(e.as_str()),

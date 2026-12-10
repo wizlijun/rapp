@@ -253,7 +253,9 @@ async fn add_then_ls_on_this_device() {
 async fn add_skips_what_cannot_be_read() {
     let a = Rig::start().await;
     let (_win, t) = a.term("res", &[]).await;
-    let paths = [a.files.join("none.md"), a.files.clone(), a.home.join("x")].map(|p| p.to_str().unwrap().to_string());
+    // A folder is handed over as one (`local::add`); an app bundle is not.
+    std::fs::create_dir(a.files.join("Foo.app")).unwrap();
+    let paths = [a.files.join("none.md"), a.files.join("Foo.app"), a.home.join("x")].map(|p| p.to_str().unwrap().to_string());
     let r = a.ipc(json!({"cmd":"res_add","term":t,"paths":paths})).await;
     assert_eq!((&r["ok"], &r["added"]), (&json!(true), &json!([])), "{r}");
     let want: Vec<Value> = paths.iter().zip(["no file", "not a file", "denied"]).map(|(p, w)| json!({"path": p, "why": w})).collect();
@@ -1963,11 +1965,16 @@ async fn cli_add_takes_the_references_and_tells_what_it_skipped() {
     let names: Vec<&str> = r.out.lines().map(|l| l.rsplit('/').next().unwrap()).collect();
     assert_eq!(names, ["b.md", "1.png"]);
 
-    let r = rapp(&a, Some(&t), &["add", ".", "--json"]).await;
+    std::fs::create_dir(a.files.join("Foo.app")).unwrap();
+    let r = rapp(&a, Some(&t), &["add", "Foo.app", "--json"]).await;
     let v: Value = serde_json::from_str(&r.out).unwrap();
     assert_eq!((r.code, r.err.as_str()), (1, ""));
-    assert_eq!((&v["added"], &v["skipped"]), (&json!([]), &json!([{"path": a.files, "why": "not a file"}])), "{v}");
+    assert_eq!((&v["added"], &v["skipped"]), (&json!([]), &json!([{"path": a.files.join("Foo.app"), "why": "not a file"}])), "{v}");
     assert_eq!((&v["ok"], &v["error"], &v["message"]), (&json!(false), &json!("skipped"), &json!("有 1 个文件没有交出去")), "{v}");
+    // A folder is handed over as one.
+    let r = rapp(&a, Some(&t), &["add", ".", "--json"]).await;
+    let v: Value = serde_json::from_str(&r.out).unwrap();
+    assert_eq!((r.code, &v["added"][0]["path"], &v["added"][0]["dir"]), (0, &json!(a.files), &json!(true)), "{v}");
 }
 
 #[tokio::test]

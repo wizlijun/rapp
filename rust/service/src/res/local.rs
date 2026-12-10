@@ -1,7 +1,7 @@
 //! What this device answers about its own sessions: `res_add` (a program hands files over), the list of a session, and
 //! opening a file on it.
 
-use super::check::{denied, lexical, may_read, nearest, Ask, Refuse};
+use super::check::{denied, excluded_dir, lexical, may_read, nearest, Ask, Refuse};
 use super::grants::{Grant, How, MAX_GRANTS};
 use crate::state::State;
 use rapp_conn::res::refs::refs_of;
@@ -129,9 +129,32 @@ pub(super) fn fit(path: &Path, home: &Path, data: &Path) -> Result<(PathBuf, u64
     }
 }
 
+/// `path` as a folder goes on a list (links followed), or the `why` it is skipped, in the words of `fit`. Home, the root and
+/// the system's own places are `denied` (`excluded_dir`); an app bundle is `not a file`, as it is to a person.
+pub(super) fn fit_dir(path: &Path, home: &Path, data: &Path) -> Result<PathBuf, &'static str> {
+    if !path.is_absolute() {
+        return Err("no file");
+    }
+    let canon = std::fs::canonicalize(path).ok();
+    if denied(canon.as_deref().unwrap_or(&nearest(&lexical(path))), home, data) {
+        return Err(Refuse::Denied.as_str());
+    }
+    let canon = canon.ok_or("no file")?;
+    if excluded_dir(&canon, home) {
+        return Err(Refuse::Denied.as_str());
+    }
+    let Some(text) = canon.to_str() else { return Err("no file") };
+    let bundle = text.trim_end_matches(std::path::is_separator).to_lowercase().ends_with(".app");
+    match std::fs::metadata(&canon) {
+        Ok(m) if m.is_dir() && !bundle => Ok(canon),
+        Ok(_) => Err("not a file"),
+        Err(_) => Err("no file"),
+    }
+}
+
 /// IPC `res_add` `{"term","paths"}`: puts the files on the session's list, the last one as the last to go when it is
-/// full (in `list` one already there keeps its time and place). Each path tried is one line in the trace. More paths than
-/// a list holds are refused: the first would be gone before the reply.
+/// full (in `list` one already there keeps its time and place). A folder goes on it as one, with `dir` in `added`. Each
+/// path tried is one line in the trace. More paths than a list holds are refused: the first would be gone before the reply.
 pub async fn add(state: &Arc<State>, cmd: &Value) -> Value {
     let (data, device) = match here(state) {
         Ok(h) => h,
@@ -155,11 +178,19 @@ pub async fn add(state: &Arc<State>, cmd: &Value) -> Value {
         let (mut added, mut skipped) = (Vec::new(), Vec::new());
         for asked in paths {
             let at = now_ms();
-            let (path, bytes, result) = match fit(Path::new(&asked), &home, &data) {
-                Ok((canon, size)) => {
+            let fitted = match fit(Path::new(&asked), &home, &data) {
+                Err("not a file") => fit_dir(Path::new(&asked), &home, &data).map(|canon| (canon, 0, true)),
+                f => f.map(|(canon, size)| (canon, size, false)),
+            };
+            let (path, bytes, result) = match fitted {
+                Ok((canon, size, dir)) => {
                     let path = canon.to_string_lossy().into_owned();
-                    added.push(json!({"path": path, "addr": rapp_net::res_addr::format(&device, &term, &path)}));
-                    state.res.add(&term, Grant { path: canon, how: How::Said, by: term.clone(), at, seen: None, ok: false, dir: false });
+                    let mut one = json!({"path": path, "addr": rapp_net::res_addr::format(&device, &term, &path)});
+                    if dir {
+                        one["dir"] = json!(true);
+                    }
+                    added.push(one);
+                    state.res.add(&term, Grant { path: canon, how: How::Said, by: term.clone(), at, seen: None, ok: false, dir });
                     (path, size, "ok")
                 }
                 Err(why) => {
@@ -179,12 +210,16 @@ pub async fn add(state: &Arc<State>, cmd: &Value) -> Value {
 
 /// `fit`.
 type Fit = fn(&Path, &Path, &Path) -> Result<(PathBuf, u64), &'static str>;
+/// `fit_dir`.
+type FitDir = fn(&Path, &Path, &Path) -> Result<PathBuf, &'static str>;
 
-/// What looks at the files of a list. A test has one that hangs, as on a mount whose server is gone.
+/// What looks at the files and folders of a list. A test has one that hangs, as on a mount whose server is gone.
 #[derive(Clone, Copy)]
 pub(super) struct Disk {
     pub fit: Fit,
+    pub fit_dir: FitDir,
     pub size_of: fn(&Path) -> Option<u64>,
+    pub dir_there: fn(&Path) -> bool,
 }
 
 /// What `work` gives, off the async threads; None when it has not ended by `until`. One that hangs cannot be stopped: it
@@ -201,15 +236,16 @@ pub(super) async fn in_turn<T: Send + 'static>(until: tokio::time::Instant, turn
     tokio::time::timeout_at(until, work).await.ok().flatten()
 }
 
-/// The sizes of the files at `paths` (none: gone), as far as they are known after `SIZE_WAIT`.
-async fn sizes(disk: Disk, turn: Arc<Mutex<()>>, paths: Vec<PathBuf>) -> HashMap<PathBuf, Option<u64>> {
+/// The sizes of the files at `paths` (none: gone), as far as they are known after `SIZE_WAIT`. A folder (`true` beside
+/// its path) that is still there has size 0.
+async fn sizes(disk: Disk, turn: Arc<Mutex<()>>, paths: Vec<(PathBuf, bool)>) -> HashMap<PathBuf, Option<u64>> {
     if paths.is_empty() {
         return HashMap::new();
     }
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let work = move || {
-        for p in paths {
-            let size = (disk.size_of)(&p);
+        for (p, dir) in paths {
+            let size = if dir { (disk.dir_there)(&p).then_some(0) } else { (disk.size_of)(&p) };
             // Nobody waits any more.
             if tx.send((p, size)).is_err() {
                 break;
@@ -223,12 +259,13 @@ async fn sizes(disk: Disk, turn: Arc<Mutex<()>>, paths: Vec<PathBuf>) -> HashMap
 /// What session `term` of this device has handed over and what files are on its screen, oldest first; `size` is null once
 /// the file is gone, and when the disk does not tell in time. `seen`: the ways it is written on the screen now; not there
 /// when it is not. `looked`: the screen was read and checked for this; else nothing is known of what is there. `opens`, only
-/// where it is so: the files can be opened on this device (`there`).
-pub async fn list(state: &Arc<State>, term: &str) -> Value {
-    list_on(Disk { fit, size_of }, state, term).await
+/// where it is so: the files can be opened on this device (`there`). `dirs`: the asker knows folders, so they are on it too,
+/// with `dir` and no `size`; one that does not would take them for files.
+pub async fn list(state: &Arc<State>, term: &str, dirs: bool) -> Value {
+    list_on(Disk { fit, fit_dir, size_of, dir_there }, state, term, dirs).await
 }
 
-async fn list_on(disk: Disk, state: &Arc<State>, term: &str) -> Value {
+async fn list_on(disk: Disk, state: &Arc<State>, term: &str, dirs: bool) -> Value {
     let (data, device) = match here(state) {
         Ok(h) => h,
         Err(r) => return r,
@@ -239,17 +276,21 @@ async fn list_on(disk: Disk, state: &Arc<State>, term: &str) -> Value {
     }
     let (shown, looked) = super::screen::look(disk, state, term).await;
     let mut grants = state.res.list(term);
+    grants.retain(|g| dirs || !g.dir);
     // One handed over again has a new place but its old time.
     grants.sort_by_key(|g| g.at);
     // What only the screen names is `look`'s to look at: anything can be written there.
-    let rest = grants.iter().filter(|g| !g.untapped() && !shown.contains_key(&g.path)).map(|g| g.path.clone()).collect();
+    let rest = grants.iter().filter(|g| !g.untapped() && !shown.contains_key(&g.path)).map(|g| (g.path.clone(), g.dir)).collect();
     let sizes = sizes(disk, state.res.turns(term).sizes, rest).await;
     let item = |g: &Grant| {
         let path = g.path.to_string_lossy();
         let on = shown.get(&g.path);
         let size = on.map_or_else(|| sizes.get(&g.path).copied().flatten(), |s| s.size);
         let mut item = json!({"addr": rapp_net::res_addr::format(&device, term, &path), "path": path, "how": g.how.as_str(), "by": g.by,
-            "at": g.at, "size": size, "exists": size.is_some()});
+            "at": g.at, "size": size.filter(|_| !g.dir), "exists": size.is_some()});
+        if g.dir {
+            item["dir"] = json!(true);
+        }
         if let Some(s) = on.filter(|s| !s.seen.is_empty()) {
             item["seen"] = json!(s.seen);
         }
@@ -329,6 +370,11 @@ pub(super) fn size_of(path: &Path) -> Option<u64> {
     (std::fs::canonicalize(path).ok()? == path).then_some(m.len())
 }
 
+/// Whether a folder is still at `path` (canonical when it was listed), as `size_of` for a file: not a link in its place.
+pub(super) fn dir_there(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_dir()) && std::fs::canonicalize(path).is_ok_and(|c| c == path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,7 +404,7 @@ mod tests {
     /// The items of the list of `T`, by file name: size, whether it is there, and `seen`. `looked`: what the list has to say
     /// about that.
     async fn items(d: &Dev, disk: Disk, looked: bool) -> Vec<(String, Value, Value, Value)> {
-        let r = tokio::time::timeout(Duration::from_secs(10), list_on(disk, &d.svc.state, T)).await.expect("held up");
+        let r = tokio::time::timeout(Duration::from_secs(10), list_on(disk, &d.svc.state, T, false)).await.expect("held up");
         assert_eq!(r["looked"], looked, "{r}");
         let name = |i: &Value| Path::new(i["path"].as_str().unwrap()).file_name().unwrap().to_str().unwrap().to_string();
         let mut all: Vec<_> = r["items"].as_array().unwrap_or_else(|| panic!("{r}")).iter().map(|i| (name(i), i["size"].clone(), i["exists"].clone(), i["seen"].clone())).collect();
@@ -377,12 +423,118 @@ mod tests {
         }
     }
 
+    const DISK: Disk = Disk { fit, fit_dir, size_of, dir_there };
+
+    /// The items of the list of `T` for one that knows folders (`dirs`) or not, by name, without `addr`, `path`, `how`,
+    /// `by` and `at`.
+    async fn listing(d: &Dev, dirs: bool) -> Vec<(String, Value)> {
+        let r = tokio::time::timeout(Duration::from_secs(10), list_on(DISK, &d.svc.state, T, dirs)).await.expect("held up");
+        let item = |i: &Value| {
+            let name = Path::new(i["path"].as_str().unwrap()).file_name().unwrap().to_str().unwrap().to_string();
+            let mut i = i.clone();
+            for k in ["addr", "path", "how", "by", "at"] {
+                i.as_object_mut().unwrap().remove(k);
+            }
+            (name, i)
+        };
+        let mut all: Vec<_> = r["items"].as_array().unwrap_or_else(|| panic!("{r}")).iter().map(item).collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all
+    }
+
+    /// A directory for files outside the data root, links followed.
+    fn elsewhere() -> (tempfile::TempDir, PathBuf) {
+        let t = tempfile::tempdir().unwrap();
+        let at = fs::canonicalize(t.path()).unwrap();
+        (t, at)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn folders_only_for_who_asks() {
+        let (_t, cwd) = elsewhere();
+        for dir in ["docs", "out/images", "old"] {
+            fs::create_dir_all(cwd.join(dir)).unwrap();
+        }
+        fs::write(cwd.join("a.md"), "x").unwrap();
+        let (d, _) = service(Some(json!({"ok": true, "term": T, "cwd": cwd, "paths": ["docs/", "out/images", "./a.md"]}))).await;
+        // Found on the screen earlier, not there any more, and nobody opened it.
+        d.svc.state.res.add(T, Grant { path: cwd.join("old"), how: How::Screen, by: T.into(), at: 1, seen: None, ok: false, dir: true });
+        let folder = |seen: &[&str]| {
+            let mut v = json!({"size": null, "exists": true, "dir": true});
+            if !seen.is_empty() {
+                v["seen"] = json!(seen);
+            }
+            v
+        };
+        let file = ("a.md".to_string(), json!({"size": 1, "exists": true, "seen": ["./a.md"]}));
+        let all = [file.clone(), ("docs".into(), folder(&["docs/"])), ("images".into(), folder(&["out/images"])), ("old".into(), folder(&[]))];
+        assert_eq!(listing(&d, true).await, all);
+        assert_eq!(listing(&d, false).await, [file]);
+        assert_eq!(d.svc.state.res.list(T).len(), 4);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn no_system_folder_or_bundle_is_listed() {
+        let (_t, cwd) = elsewhere();
+        fs::create_dir(cwd.join("Foo.app")).unwrap();
+        let (d, _) = service(Some(json!({"ok": true, "term": T, "cwd": cwd, "paths": ["/usr/bin", "/", "~/", "./Foo.app"]}))).await;
+        assert_eq!(listing(&d, true).await, []);
+        let bundle = cwd.join("Foo.app");
+        let r = add(&d.svc.state, &json!({"term": T, "paths": [bundle, "/usr"]})).await;
+        assert_eq!(r["added"], json!([]), "{r}");
+        assert_eq!(r["skipped"], json!([{"path": bundle, "why": "not a file"}, {"path": "/usr", "why": "denied"}]));
+        assert_eq!(d.svc.state.res.list(T), []);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_handed_over_folder() {
+        let (_t, at) = elsewhere();
+        let out = at.join("out");
+        fs::create_dir(&out).unwrap();
+        let (d, _) = service(Some(json!({"ok": true, "term": T, "cwd": null, "paths": []}))).await;
+        let r = add(&d.svc.state, &json!({"term": T, "paths": [out]})).await;
+        assert_eq!((&r["added"][0]["path"], &r["added"][0]["dir"]), (&json!(out), &json!(true)), "{r}");
+        assert_eq!(d.svc.state.res.said(T, d.dir.path()), 0);
+        assert_eq!(listing(&d, true).await, [("out".into(), json!({"size": null, "exists": true, "dir": true}))]);
+        fs::remove_dir(&out).unwrap();
+        assert_eq!(listing(&d, true).await, [("out".into(), json!({"size": null, "exists": false, "dir": true}))]);
+        // A link in its place is not the folder.
+        std::os::unix::fs::symlink(&at, &out).unwrap();
+        assert_eq!(listing(&d, true).await, [("out".into(), json!({"size": null, "exists": false, "dir": true}))]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fit_dir_table() {
+        let t = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(t.path()).unwrap();
+        let (home, data) = (root.join("home"), root.join("data"));
+        for dir in [home.join(".ssh/d"), data.join("local"), root.join("d/e"), root.join("B.APP")] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(root.join("a.md"), "abc").unwrap();
+        let f = |p: PathBuf| fit_dir(&p, &home, &data);
+        assert_eq!(f(root.join("d/../d/e")), Ok(root.join("d/e")));
+        assert_eq!(f("d".into()), Err("no file"));
+        assert_eq!(f(root.join("none")), Err("no file"));
+        assert_eq!(f(root.join("a.md")), Err("not a file"));
+        assert_eq!(f(root.join("B.APP")), Err("not a file"));
+        assert_eq!(f(home.join(".ssh/d")), Err("denied"));
+        assert_eq!(f(home.join(".ssh/none")), Err("denied"));
+        assert_eq!(f(data.join("local")), Err("denied"));
+        // Home itself.
+        assert_eq!(f(home.clone()), Err("denied"));
+    }
+
     #[tokio::test]
     async fn a_worker_that_finds_no_paths_still_gives_the_list() {
         let one = |paths: Option<Value>| async move {
             let (d, files) = service(paths.clone()).await;
             listed(&d, &files, "said.md", How::Said);
-            assert_eq!(items(&d, Disk { fit, size_of }, false).await, [row("said.md", Some(1), Value::Null)], "{paths:?}");
+            assert_eq!(items(&d, DISK, false).await, [row("said.md", Some(1), Value::Null)], "{paths:?}");
         };
         // An older worker, an older terminal, nonsense, and no answer at all.
         tokio::join!(
@@ -403,7 +555,7 @@ mod tests {
             }
             fit(p, home, data)
         };
-        let disk = Disk { fit, size_of };
+        let disk = Disk { fit, ..DISK };
         let t = tempfile::tempdir().unwrap();
         let cwd = fs::canonicalize(t.path()).unwrap();
         let (d, _) = service(Some(json!({"ok": true, "term": T, "cwd": cwd, "paths": ["./stuck.md", "./said.md"]}))).await;
@@ -428,6 +580,8 @@ mod tests {
         static SIZES: AtomicUsize = AtomicUsize::new(0);
         let disk = Disk {
             fit,
+            fit_dir,
+            dir_there,
             size_of: |p| {
                 if p.ends_with("stuck.md") {
                     SIZES.fetch_add(1, Ordering::SeqCst);

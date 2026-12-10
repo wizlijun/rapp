@@ -15,22 +15,23 @@ use tokio::time::{timeout_at, Instant};
 
 /// How long all of `look` has, the worker and the disk: without it the list only says less.
 const LOOK_WAIT: Duration = Duration::from_secs(3);
-/// Most files of one screen.
+/// Most files and folders of one screen.
 const MAX_FILES: usize = 50;
 
-/// A file as `look` found it.
+/// A file or folder as `look` found it.
 #[derive(Debug, PartialEq)]
 pub(super) struct Shown {
-    /// None: gone.
+    /// None: gone. A folder that is there has 0.
     pub size: Option<u64>,
     /// The ways it is written on the screen; empty when it is not there any more.
     pub seen: Vec<String>,
+    pub dir: bool,
 }
 
-/// Puts the files on the screen of session `term` on its list, and gives them as they are now, also those that were handed
-/// over; and the ones found earlier that nobody tapped. The second value is whether the screen was read and checked: not
-/// when the worker cannot tell (it is busy or an older one, or the terminal is from before it could be read), and when a file
-/// check hangs: a path on the screen can lead to a mount whose server is gone.
+/// Puts the files and folders on the screen of session `term` on its list, and gives them as they are now, also those that
+/// were handed over; and the ones found earlier that nobody tapped. The second value is whether the screen was read and
+/// checked: not when the worker cannot tell (it is busy or an older one, or the terminal is from before it could be read),
+/// and when a file check hangs: a path on the screen can lead to a mount whose server is gone.
 pub(super) async fn look(disk: Disk, state: &Arc<State>, term: &str) -> (HashMap<PathBuf, Shown>, bool) {
     let until = Instant::now() + LOOK_WAIT;
     let (Ok((data, _)), Ok(home)) = (here(state), user_home()) else { return (HashMap::new(), false) };
@@ -38,35 +39,42 @@ pub(super) async fn look(disk: Disk, state: &Arc<State>, term: &str) -> (HashMap
     let r = timeout_at(until, crate::term::local(state, &req, LOOK_WAIT)).await.unwrap_or_default();
     let read = r["ok"] == true && r["paths"].is_array();
     let written: Vec<String> = r["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
-    let before: Vec<PathBuf> = state.res.list(term).into_iter().filter(Grant::untapped).map(|g| g.path).collect();
+    let before: Vec<(PathBuf, bool)> = state.res.list(term).into_iter().filter(Grant::untapped).map(|g| (g.path, g.dir)).collect();
     if written.is_empty() && before.is_empty() {
         return (HashMap::new(), read);
     }
     let cwd = r["cwd"].as_str().map(PathBuf::from);
     let work = move || {
         let files = found(disk, &written, cwd.as_deref(), &home, &data);
-        let off: Vec<PathBuf> = before.into_iter().filter(|p| !files.iter().any(|(f, _)| f == p)).collect();
-        (files, off.into_iter().map(|p| ((disk.size_of)(&p), p)).collect::<Vec<_>>())
+        let off = before.into_iter().filter(|(p, _)| !files.iter().any(|(f, _)| f == p));
+        let off: Vec<_> = off.map(|(p, dir)| (if dir { (disk.dir_there)(&p).then_some(0) } else { (disk.size_of)(&p) }, p, dir)).collect();
+        (files, off)
     };
     let Some((files, off)) = in_turn(until, state.res.turns(term).screen, work).await else { return (HashMap::new(), false) };
     let at = now_ms();
     // Only now: one that hung may end when the session has long done so. The lowest on the screen last: where there is no
     // room for all, it stays.
     for (path, s) in files.iter().rev() {
-        state.res.add(term, Grant { path: path.clone(), how: How::Screen, by: term.into(), at, seen: s.seen.first().cloned(), ok: false, dir: false });
+        state.res.add(term, Grant { path: path.clone(), how: How::Screen, by: term.into(), at, seen: s.seen.first().cloned(), ok: false, dir: s.dir });
     }
-    let off = off.into_iter().map(|(size, p)| (p, Shown { size, seen: Vec::new() }));
+    let off = off.into_iter().map(|(size, p, dir)| (p, Shown { size, seen: Vec::new(), dir }));
     (files.into_iter().chain(off).collect(), read)
 }
 
-/// The files that `written` means and that may be handed over, links followed, in the order of `written`. Blocks.
+/// The files and folders that `written` means and that may be handed over, links followed, in the order of `written`.
+/// Blocks.
 fn found(disk: Disk, written: &[String], cwd: Option<&Path>, home: &Path, data: &Path) -> Vec<(PathBuf, Shown)> {
     let mut files: Vec<(PathBuf, Shown)> = Vec::new();
     for w in written {
-        let Some((path, size)) = resolve(w, cwd, home).and_then(|p| (disk.fit)(&p, home, data).ok()) else { continue };
+        let Some(path) = resolve(w, cwd, home) else { continue };
+        let fitted = match (disk.fit)(&path, home, data) {
+            Err("not a file") => (disk.fit_dir)(&path, home, data).map(|p| (p, 0, true)),
+            f => f.map(|(p, size)| (p, size, false)),
+        };
+        let Ok((path, size, dir)) = fitted else { continue };
         match files.iter().position(|(p, _)| *p == path) {
             Some(i) if files[i].1.seen.len() < MAX_SEEN => files[i].1.seen.push(w.clone()),
-            None if files.len() < MAX_FILES => files.push((path, Shown { size: Some(size), seen: vec![w.clone()] })),
+            None if files.len() < MAX_FILES => files.push((path, Shown { size: Some(size), seen: vec![w.clone()], dir })),
             _ => {}
         }
     }
@@ -226,13 +234,14 @@ mod tests {
         for f in [home.join(".ssh/id"), home.join("h.md"), data.join("local/t"), d.join("docs/a.md"), d.join("b.md")] {
             fs::write(f, "x").unwrap();
         }
-        let disk = Disk { fit: crate::res::local::fit, size_of: |_| None };
+        let disk = Disk { fit: crate::res::local::fit, fit_dir: crate::res::local::fit_dir, size_of: |_| None, dir_there: |_| false };
         let look = |w: &[String], cwd| found(disk, w, cwd, &home, &data);
         let w = ["./b.md", "docs/a.md", "docs/none.md", "./docs", "~/.ssh/id", "../data/local/t", "~/h.md", "./docs/a.md"].map(String::from);
-        let s = |seen: &[&str]| Shown { size: Some(1), seen: seen.iter().map(|s| s.to_string()).collect() };
-        let want = [(d.join("b.md"), s(&["./b.md"])), (d.join("docs/a.md"), s(&["docs/a.md", "./docs/a.md"])), (home.join("h.md"), s(&["~/h.md"]))];
+        let s = |seen: &[&str]| Shown { size: Some(1), seen: seen.iter().map(|s| s.to_string()).collect(), dir: false };
+        let folder = Shown { size: Some(0), seen: vec!["./docs".into()], dir: true };
+        let want = [(d.join("b.md"), s(&["./b.md"])), (d.join("docs/a.md"), s(&["docs/a.md", "./docs/a.md"])), (d.join("docs"), folder), (home.join("h.md"), s(&["~/h.md"]))];
         assert_eq!(look(&w, Some(&d)), want);
-        assert_eq!(look(&w, None), want[2..]);
+        assert_eq!(look(&w, None), want[3..]);
 
         // At most 50 files, and 8 ways for each; those of a file that is in are still taken after the 50th.
         let mut w: Vec<String> = (0..60).map(|i| format!("./{i}.md")).collect();

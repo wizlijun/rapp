@@ -110,7 +110,6 @@ pub fn may_list(a: &Ask) -> Result<PathBuf, Refuse> {
 
 /// Whether `canon` is a folder nobody may open (spec §19 item 1): the root, home, a drive root and a few system places.
 /// Home is compared as given and resolved, since `canon` is resolved and home may be a link.
-#[allow(dead_code, reason = "folders found on the screen (Task 3) are checked with it")]
 pub fn excluded_dir(canon: &Path, home: &Path) -> bool {
     let (windows, blind) = (cfg!(windows), cfg!(any(target_os = "macos", windows)));
     let path = canon.to_string_lossy();
