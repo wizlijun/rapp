@@ -92,6 +92,9 @@ type Cut = (u16, Option<Fp>);
 /// Live forwards: the count per visiting device, and the way to cut a port's connections.
 pub struct Forwards {
     live: Mutex<HashMap<Fp, usize>>,
+    /// Per port: forwards open now, and when the last one ended (or a lease touched it).
+    ports: Mutex<HashMap<u16, (usize, Option<Instant>)>>,
+    born: Instant,
     /// The port, and the one device whose forwards end (None: everyone's).
     cut: broadcast::Sender<Cut>,
 }
@@ -100,10 +103,18 @@ pub struct Forwards {
 pub struct ForwardGuard<'a> {
     forwards: &'a Forwards,
     fp: Fp,
+    port: u16,
 }
 
 impl Drop for ForwardGuard<'_> {
     fn drop(&mut self) {
+        {
+            let mut ports = self.forwards.ports.lock().unwrap();
+            if let Some(p) = ports.get_mut(&self.port) {
+                p.0 = p.0.saturating_sub(1);
+                p.1 = Some(Instant::now());
+            }
+        }
         let mut live = self.forwards.live.lock().unwrap();
         if let Some(n) = live.get_mut(&self.fp) {
             *n -= 1;
@@ -116,18 +127,40 @@ impl Drop for ForwardGuard<'_> {
 
 impl Forwards {
     pub fn new() -> Forwards {
-        Forwards { live: Mutex::default(), cut: broadcast::channel(64).0 }
+        Forwards { live: Mutex::default(), ports: Mutex::default(), born: Instant::now(), cut: broadcast::channel(64).0 }
     }
 
     /// None at MAX_PER_PEER. The guard gives the slot back when dropped.
-    pub fn enter(&self, fp: &Fp) -> Option<ForwardGuard<'_>> {
+    pub fn enter(&self, fp: &Fp, port: u16) -> Option<ForwardGuard<'_>> {
         let mut live = self.live.lock().unwrap();
         let n = live.entry(*fp).or_insert(0);
         if *n >= MAX_PER_PEER {
             return None;
         }
         *n += 1;
-        Some(ForwardGuard { forwards: self, fp: *fp })
+        drop(live);
+        self.ports.lock().unwrap().entry(port).or_insert((0, None)).0 += 1;
+        Some(ForwardGuard { forwards: self, fp: *fp, port })
+    }
+
+    /// Counts as "a forward just ended" for `port` (a lease was made or joined).
+    pub fn touch(&self, port: u16) {
+        self.ports.lock().unwrap().entry(port).or_insert((0, None)).1 = Some(Instant::now());
+    }
+
+    /// None while a forward of `port` is open; else how long since the last one ended,
+    /// or since the port was touched, or since these forwards began.
+    pub fn idle_at(&self, port: u16, now: Instant) -> Option<Duration> {
+        let ports = self.ports.lock().unwrap();
+        let (n, last) = ports.get(&port).copied().unwrap_or((0, None));
+        if n > 0 {
+            return None;
+        }
+        Some(now.saturating_duration_since(last.unwrap_or(self.born)))
+    }
+
+    pub fn idle(&self, port: u16) -> Option<Duration> {
+        self.idle_at(port, Instant::now())
     }
 
     /// Ends every forward of `port` that is running now.
@@ -186,7 +219,7 @@ pub async fn serve_forward(state: &Arc<State>, mut s: Pipe, port: u16, peer: Pee
         Ok(fp) => fp,
         Err(d) => return refuse(state, s, &peer, port, d.as_str()).await,
     };
-    let Some(_slot) = state.forwards.enter(&fp) else {
+    let Some(_slot) = state.forwards.enter(&fp, port) else {
         return refuse(state, s, &peer, port, LIMIT).await;
     };
     let Some(mut tcp) = connect_local(&local_addrs(port), LOCAL_CONNECT_WAIT).await else {
@@ -307,11 +340,32 @@ mod tests {
     #[test]
     fn the_257th_forward_of_one_device_is_refused_and_slots_come_back() {
         let f = Forwards::new();
-        let held: Vec<_> = (0..256).map(|_| f.enter(&A).unwrap()).collect();
-        assert!(f.enter(&A).is_none());
-        assert!(f.enter(&B).is_some()); // another device has its own count
+        let held: Vec<_> = (0..256).map(|_| f.enter(&A, 1).unwrap()).collect();
+        assert!(f.enter(&A, 1).is_none());
+        assert!(f.enter(&B, 1).is_some()); // another device has its own count
         drop(held);
-        assert!(f.enter(&A).is_some());
+        assert!(f.enter(&A, 1).is_some());
+    }
+
+    #[test]
+    fn idle_counts_from_the_last_forward_of_the_port() {
+        let s5 = Duration::from_secs(5);
+        let s7 = Duration::from_secs(7);
+        let f = Forwards::new();
+        let t0 = Instant::now();
+        assert!(f.idle_at(9, t0 + s5).unwrap() >= s5);
+        let ga = f.enter(&A, 9).unwrap();
+        assert_eq!(f.idle_at(9, t0 + s5), None);
+        assert!(f.idle_at(10, t0 + s5).is_some());
+        let gb = f.enter(&B, 9).unwrap();
+        drop(ga);
+        assert_eq!(f.idle_at(9, t0 + s5), None);
+        drop(gb);
+        let i = f.idle_at(9, Instant::now() + s7).unwrap();
+        assert!(i >= s7 && i < s7 + Duration::from_secs(1));
+        f.touch(9);
+        let i = f.idle_at(9, Instant::now() + s7).unwrap();
+        assert!(i >= s7 && i < s7 + Duration::from_secs(1));
     }
 
     #[test]
