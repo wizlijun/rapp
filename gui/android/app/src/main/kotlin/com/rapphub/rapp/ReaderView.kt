@@ -1,9 +1,7 @@
 package com.rapphub.rapp
 
 import android.annotation.SuppressLint
-import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.view.View
@@ -12,7 +10,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Toast
 import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
@@ -23,19 +20,20 @@ import java.io.File
  * document [doc] (JSON for rapp.show) of the copy [file]'s directory, in the app's colours [theme]. It reads only the pictures
  * of that directory and nothing from the network, leaves nothing behind, and nothing of the app is in its reach (no
  * addJavascriptInterface): the page draws no button, the bar over it is Flutter's; a tapped link is all it can say, by
- * [told] (`readerOpen`, `readerFailed`). [leave] starts another app's screen; [gone] is called once it is disposed.
+ * [told]: a file of the directory (`readerOpen`) or an address, for a web page on top (`pageUrl`); and `readerFailed`. It
+ * uses the default store ([DefaultWebData]). [gone] is called once it is disposed.
  */
 internal class ReaderPane(
     context: Context,
     file: File,
     private val doc: String,
     private val theme: String,
-    private val leave: (Intent) -> Unit,
     private val told: (String, Map<String, Any>) -> Unit,
     private val gone: () -> Unit,
 ) : PlatformView {
     private val dir = file.parentFile!!
     private val web = WebView(context)
+    private val hold = DefaultWebData.hold()
 
     /** The latest state of its card and outline, and whether the page has its document. */
     private var besideState: String? = null
@@ -54,10 +52,15 @@ internal class ReaderPane(
     override fun getView(): View = web
 
     override fun dispose() {
-        if (!dead) web.clearCache(true)
+        release()
         web.destroy()
-        forgetWebData()
         gone()
+    }
+
+    /** Its use of the default store ends, once: when its process ends, or when it is disposed. */
+    private fun release() = hold.release {
+        if (!dead) web.clearCache(true)
+        forgetWebData()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -80,8 +83,7 @@ internal class ReaderPane(
         // Flutter's page shows through until the document is in: no white flash on a dark app.
         web.setBackgroundColor(Color.TRANSPARENT)
         web.webViewClient = Client()
-        web.webChromeClient = QuietChrome
-        forgetWebData() // what a run that was killed left
+        web.webChromeClient = QuietChrome()
         web.loadUrl(READER_URL)
     }
 
@@ -111,24 +113,14 @@ internal class ReaderPane(
         if (!dead) web.evaluateJavascript(script, null)
     }
 
-    private fun go(intent: Intent) {
-        try {
-            leave(intent)
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(web.context, "没有能打开网址的应用", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     private inner class Client : WebViewClient() {
-        /** A tapped link to the web goes to the browser, one to a file of the directory to the app. */
+        /** A tapped link to the web or to a file of the directory goes to the app. */
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url
             return when (val d = decide(PageKind.READER, url.toString(), url.scheme, url.path, request.isForMainFrame, request.hasGesture(), dir)) {
                 Decision.Allow -> false
                 Decision.Cancel -> true
-                is Decision.Browser -> true.also {
-                    go(Intent(Intent.ACTION_VIEW, Uri.parse(d.url)).addCategory(Intent.CATEGORY_BROWSABLE))
-                }
+                is Decision.Web -> true.also { told("pageUrl", mapOf("url" to d.url)) }
                 is Decision.Open -> true.also { told("readerOpen", mapOf("rel" to d.rel)) }
             }
         }
@@ -151,6 +143,7 @@ internal class ReaderPane(
         /** Without this the whole app ends with the page's process, and the hub with it. The app shows the document its way. */
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             dead = true
+            release()
             gone()
             told("readerFailed", emptyMap())
             return true
@@ -165,7 +158,7 @@ internal class NoReader(context: Context) : PlatformView {
     override fun dispose() {}
 }
 
-/** Makes the readers Flutter asks for (`rapp/reader`): [make] gets the creation arguments. */
+/** Makes the pages Flutter asks for (`rapp/reader`, `rapp/copy`, `rapp/web`), each with its own [make], which gets the creation arguments. */
 internal class ReaderFactory(private val make: (Context, Map<*, *>) -> PlatformView) :
     PlatformViewFactory(StandardMessageCodec.INSTANCE) {
     override fun create(context: Context, viewId: Int, args: Any?): PlatformView = make(context, args as? Map<*, *> ?: emptyMap<Any, Any>())

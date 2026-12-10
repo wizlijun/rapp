@@ -1,0 +1,335 @@
+package com.rapphub.rapp
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.net.Uri
+import android.net.http.SslError
+import android.view.View
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import io.flutter.plugin.platform.PlatformView
+import java.io.File
+
+/** The web pages' own store (built-in browser spec §16 item 5): it keeps their logins, and no page of a file sees it. */
+internal const val WEB_PROFILE = "rapp-web"
+
+/**
+ * The default store of web data, which the pages of files use (reader, copy page), and the web pages too on a device without
+ * profiles. It is cleared when the first of them opens (what a run that was killed left) and when the last of them closes, not
+ * when each closes: the others still use it (built-in browser spec §16 item 5). On the main thread only.
+ */
+internal object DefaultWebData {
+    /** The pages that use it now. */
+    var open = 0
+
+    fun opened(clear: () -> Unit = ::forgetWebData) {
+        if (open++ == 0) clear()
+    }
+
+    fun closed(clear: () -> Unit) {
+        if (open == 0) return
+        if (--open == 0) clear()
+    }
+
+    /** A page's use of it ([opened]), given back by [Hold.release]. */
+    fun hold(clear: () -> Unit = ::forgetWebData): Hold = Hold().also { opened(clear) }
+
+    /** Given back once, however often its page ends (its process, then Flutter disposing it). */
+    class Hold internal constructor() {
+        private var held = true
+
+        fun release(clear: () -> Unit) {
+            if (!held) return
+            held = false
+            closed(clear)
+        }
+    }
+}
+
+/** The web pages' store, for 全局设置's 清除网页数据. On the main thread only. */
+internal object WebData {
+    /** Whether the web pages have a store of their own that keeps their logins (a profile). */
+    fun keepsLogin(): Boolean = try {
+        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+    } catch (e: Exception) { // no web view on this device, or it is being updated
+        false
+    }
+
+    /**
+     * Clears the web pages' store; false when nothing was cleared: without profiles the web pages use the default store,
+     * which is cleared once no page is up, and not while one is.
+     */
+    fun clear(context: Context): Boolean {
+        if (!keepsLogin()) {
+            if (DefaultWebData.open > 0) return false
+            forgetWebData()
+            return true
+        }
+        clearProfile(context)
+        return true
+    }
+
+    @SuppressLint("RequiresFeature") // [keepsLogin] said yes
+    private fun clearProfile(context: Context) {
+        val profile = ProfileStore.getInstance().getOrCreateProfile(WEB_PROFILE)
+        profile.cookieManager.removeAllCookies(null)
+        profile.webStorage.deleteAllData()
+        // The cache is the profile's, and only a web view of it clears it.
+        WebView(context).apply {
+            use(this)
+            clearCache(true)
+            destroy()
+        }
+    }
+
+    /** Gives [web] the web pages' store; first of all, before anything else is asked of it. */
+    @SuppressLint("RequiresFeature") // [keepsLogin] said yes
+    fun use(web: WebView) {
+        ProfileStore.getInstance().getOrCreateProfile(WEB_PROFILE)
+        WebViewCompat.setProfile(web, WEB_PROFILE)
+    }
+}
+
+/**
+ * Where a page is (`webState`: url, canBack, canForward), said once for what changes together. A load that failed has no
+ * address: the last one stays, and with none yet nothing is said.
+ */
+internal class PageState(private val told: (String, Map<String, Any>) -> Unit) {
+    private var last: Map<String, Any>? = null
+
+    fun changed(url: String?, canBack: Boolean, canForward: Boolean) {
+        val now = url ?: last?.get("url") ?: return
+        val state = mapOf("url" to now, "canBack" to canBack, "canForward" to canForward)
+        if (state == last) return
+        last = state
+        told("webState", state)
+    }
+}
+
+/**
+ * What a copy page and a web page share: where the page is ([state]), its use of the default store ([hold], null when it has
+ * a store of its own), and its end. A page whose process ended cannot be loaded again (Android's rule): the app is told
+ * `pageFailed` and opens it its own way. [gone] and the store's release come once, whichever end comes first.
+ */
+private class PageLife(
+    private val web: WebView,
+    private val hold: DefaultWebData.Hold?,
+    private val told: (String, Map<String, Any>) -> Unit,
+    private val gone: () -> Unit,
+) {
+    val state = PageState(told)
+
+    /** The page's process ended: the web view is not to be used any more, only destroyed. */
+    var dead = false
+        private set
+    private var ended = false
+
+    fun history(view: WebView, url: String?) = state.changed(url ?: view.url, view.canGoBack(), view.canGoForward())
+
+    fun processGone(): Boolean {
+        dead = true
+        end()
+        told("pageFailed", emptyMap())
+        return true
+    }
+
+    fun dispose() {
+        end()
+        web.destroy()
+    }
+
+    private fun end() {
+        if (ended) return
+        ended = true
+        hold?.release {
+            if (!dead) web.clearCache(true)
+            forgetWebData()
+        }
+        gone()
+    }
+}
+
+private fun forbidden() = WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArray(0).inputStream())
+
+/**
+ * A copy page (built-in browser spec §4.1, §16): the web page [file] (from [fileIn]), got from another device, as a view
+ * inside Flutter, under the app's bar. It is not trusted: its scripts run, but it reads no file outside its own directory, and
+ * nothing of the app is in its reach (no addJavascriptInterface). It uses the default store ([DefaultWebData]). It tells the
+ * app [told]: `pageUrl` (url) for a tapped address, which the app opens as a web page on top, `webState`, `pageFailed`.
+ * [gone] is called once it ends.
+ */
+internal class CopyPane(
+    context: Context,
+    file: File,
+    private val told: (String, Map<String, Any>) -> Unit,
+    gone: () -> Unit,
+) : PlatformView {
+    private val dir = file.parentFile!!
+    private val web = WebView(context)
+    private val life = PageLife(web, DefaultWebData.hold(), told, gone)
+
+    init {
+        load(file)
+    }
+
+    override fun getView(): View = web
+
+    override fun dispose() = life.dispose()
+
+    fun back() {
+        if (!life.dead) web.goBack()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Suppress("DEPRECATION") // the two FromFileURLs: off by default, and it must stay so
+    private fun load(file: File) {
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = true // the page itself is one; [Client] refuses the others
+            allowFileAccessFromFileURLs = false
+            allowUniversalAccessFromFileURLs = false
+            allowContentAccess = false
+            // A page made for a wide screen is shown whole, and can be zoomed.
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            builtInZoomControls = true
+            displayZoomControls = false
+        }
+        web.webViewClient = Client()
+        web.webChromeClient = QuietChrome()
+        web.loadUrl(Uri.fromFile(file).toString())
+    }
+
+    private inner class Client : WebViewClient() {
+        private fun isWeb(url: Uri) = url.scheme == "https" || url.scheme == "http"
+
+        /** A tapped link to the web goes to the app. Not asked for a POST, nor for what a page uses. */
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val url = request.url
+            return when (val d = decide(PageKind.COPY, url.toString(), url.scheme, url.path, request.isForMainFrame, request.hasGesture(), dir)) {
+                Decision.Allow -> false
+                Decision.Cancel, is Decision.Open -> true
+                is Decision.Web -> true.also { told("pageUrl", mapOf("url" to d.url)) }
+            }
+        }
+
+        /**
+         * Every file comes by here, on a thread of the web view's, but for what a page uses of file:///android_asset and
+         * android_res, which the web view never asks about: those are in the APK, the same for everyone.
+         */
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val url = request.url
+            if (allowed(url.scheme, url.path, dir) && !(request.isForMainFrame && isWeb(url))) return null
+            return forbidden()
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) = life.history(view, url)
+
+        /** Without this the whole app ends with the page's process, and the hub with it. */
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = life.processGone()
+    }
+}
+
+/**
+ * A page of the web (built-in browser spec §16): links go on in it, and it keeps its logins in a store of its own
+ * ([WEB_PROFILE]), which no page of a file sees; a device without profiles gives it the default store, which keeps nothing
+ * once the pages are closed. No file, no other app, no download; the microphone, the camera and where the person is are
+ * refused, dialogs answered no at once. It tells the app [told]: `webState`, `webTell` (text), `pageFailed`. [url]: http
+ * or https. [gone] is called once it ends.
+ */
+internal class WebPane(
+    context: Context,
+    url: String,
+    private val told: (String, Map<String, Any>) -> Unit,
+    gone: () -> Unit,
+) : PlatformView {
+    private val web = WebView(context)
+    private val life: PageLife
+
+    /** The address the page itself is loading now, to tell its certificate from that of something it uses. */
+    @Volatile private var loading: String? = null
+
+    init {
+        val own = WebData.keepsLogin()
+        if (own) WebData.use(web)
+        life = PageLife(web, if (own) null else DefaultWebData.hold(), told, gone)
+        load(url)
+    }
+
+    override fun getView(): View = web
+
+    override fun dispose() = life.dispose()
+
+    fun back() {
+        if (!life.dead) web.goBack()
+    }
+
+    fun forward() {
+        if (!life.dead) web.goForward()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun load(url: String) {
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            builtInZoomControls = true
+            displayZoomControls = false
+        }
+        web.webViewClient = Client()
+        web.webChromeClient = WebChrome()
+        // Nothing is saved: the person is told to open it in the browser.
+        web.setDownloadListener { _, _, _, _, _ -> tell("这里不能下载，点「在浏览器打开」") }
+        web.loadUrl(url)
+    }
+
+    private fun tell(text: String) = told("webTell", mapOf("text" to text))
+
+    private inner class Client : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val url = request.url
+            // No directory: none is read on the web.
+            return decide(PageKind.WEB, url.toString(), url.scheme, url.path, request.isForMainFrame, request.hasGesture(), File("/")) != Decision.Allow
+        }
+
+        /** What a page uses comes from the web or from the page itself; nothing of the device's or the app's. */
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val url = request.url
+            if (request.isForMainFrame) loading = url.toString()
+            return if (url.scheme in setOf("https", "http", "data", "blob")) null else forbidden()
+        }
+
+        /** The system judges the certificate; a bad one is not opened. Said for the page itself; a part's is only left out. */
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+            handler.cancel()
+            if (error.url == loading) tell("这个网站的证书有问题，没有打开")
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) = life.history(view, url)
+
+        /** Without this the whole app ends with the page's process, and the hub with it. */
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = life.processGone()
+    }
+}
+
+/** [QuietChrome], and no microphone, camera or place either. */
+private class WebChrome : QuietChrome() {
+    override fun onPermissionRequest(request: PermissionRequest) = request.deny()
+
+    override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback) =
+        callback.invoke(origin, false, false)
+}
