@@ -33,7 +33,7 @@ class HostBadge extends StatelessWidget {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: open,
-          child: p != null && bytes != null ? HostAvatar(name: p.name, bytes: bytes, size: 20) : _word(context),
+          child: p != null && bytes != null ? HostAvatar(name: p.name, id: id, bytes: bytes, size: 20) : _word(context),
         ),
       ),
     );

@@ -46,13 +46,14 @@ class _HostProfilePageState extends State<HostProfilePage> {
                       child: Text(problem, textAlign: TextAlign.center, style: TextStyle(color: t.muted)),
                     ),
             )
-          : _ProfileView(profile: p, avatar: profiles?.avatarOf(widget.deviceId), problem: problem),
+          : _ProfileView(profile: p, deviceId: widget.deviceId, avatar: profiles?.avatarOf(widget.deviceId), problem: problem),
     );
   }
 }
 
 class _ProfileView extends StatelessWidget {
-  const _ProfileView({required this.profile, this.avatar, this.problem});
+  const _ProfileView({required this.profile, required this.deviceId, this.avatar, this.problem});
+  final String deviceId;
   final HostProfile profile;
   final Uint8List? avatar;
 
@@ -71,7 +72,7 @@ class _ProfileView extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       children: [
         Row(children: [
-          HostAvatar(name: p.name, bytes: avatar, size: 56),
+          HostAvatar(name: p.name, id: deviceId, bytes: avatar, size: 56),
           const SizedBox(width: 12),
           Expanded(child: Text(p.name, style: text.titleLarge?.copyWith(color: t.text))),
         ]),
