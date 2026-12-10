@@ -931,11 +931,32 @@ impl Worker {
         if st.key.is_none() {
             return refused(code::OLD_WINDOW, &st);
         }
-        let (path, token) = match self.reach(&st) {
-            Ok(r) => r,
-            Err(e) => return refused(e, &st),
+        self.park_as(&st, Some(&who), force).await
+    }
+
+    /// Put the terminal `term` away for a person, whoever opened it: as [`Worker::park_cmd`] does, and `end.by` says no one. Not
+    /// on Windows.
+    pub(super) async fn park(&self, term: &str, force: bool) -> Value {
+        if cfg!(windows) {
+            return json!({ "error": code::UNSUPPORTED });
+        }
+        let st = match self.resolve(term).await {
+            Ok(st) => st,
+            Err(e) => return e,
         };
-        match park_answer(local::park(&path, &token, Some(&who), force).await, &st) {
+        if st.key.is_none() {
+            return refused(code::OLD_WINDOW, &st);
+        }
+        self.park_as(&st, None, force).await
+    }
+
+    /// Put the terminal `st` away ([`local::park`]) as `by` asked, a person when none; the answer once its holder is gone.
+    async fn park_as(&self, st: &Status, by: Option<&By>, force: bool) -> Value {
+        let (path, token) = match self.reach(st) {
+            Ok(r) => r,
+            Err(e) => return refused(e, st),
+        };
+        match park_answer(local::park(&path, &token, by, force).await, st) {
             Ok(()) => {
                 self.rescan.send_modify(|g| *g += 1);
                 self.sweep_later();
@@ -944,7 +965,7 @@ impl Worker {
                 while path.exists() && saved::pid_alive(st.pid) && tokio::time::Instant::now() < end {
                     tokio::time::sleep(PARK_GONE_EVERY).await;
                 }
-                json!({ "ok": true, "term": pty_id(&st) })
+                json!({ "ok": true, "term": pty_id(st) })
             }
             Err(e) => {
                 // It may end yet.
@@ -978,6 +999,35 @@ impl Worker {
             Ok(by) => by,
             Err(e) => return e,
         };
+        self.resume_key(&key, snap, Some(&by), run, None, who).await
+    }
+
+    /// Take the terminal `term`, which is not alive, up again for a person, whoever opened it: as [`Worker::resume_cmd`] does, but
+    /// only by its key or its id, never a name; in a window of `app` when that is one this machine has, else of its first app; its
+    /// command pre-typed, never run. Who opened it stays who did; it counts among no one's terminals. Not on Windows.
+    pub(super) async fn resume(&self, term: &str, app: Option<&str>) -> Value {
+        if cfg!(windows) {
+            return json!({ "error": code::UNSUPPORTED });
+        }
+        let Some(key) = key::named(term) else { return json!({ "error": code::NOT_FOUND }) };
+        // As an id, which is never looked up as a name.
+        let key = match self.ended_key(&id_of(&key)).await {
+            Ok(key) => key,
+            Err(e) => return e,
+        };
+        let snap = match saved::load(&self.opts.pty_dir, &key) {
+            Loaded::Snap(s) => *s,
+            Loaded::Unreadable => return refused_id(code::UNREADABLE, &id_of(&key)),
+            Loaded::Missing | Loaded::Bad => return json!({ "error": code::NOT_FOUND }),
+        };
+        self.resume_key(&key, snap, None, false, app, None).await
+    }
+
+    /// Take the terminal `key`, whose snapshot is `snap`, up again ([`Worker::resume_cmd`]) as `by` asked, a person when none. Its
+    /// window is one of `app` when that is one this machine has; else beside the one of `who`, whose terminals it then counts
+    /// among. The answer.
+    async fn resume_key(&self, key: &str, snap: Snapshot, by: Option<&By>, run: bool, app: Option<&str>, who: Option<Asker<'_>>) -> Value {
+        let id = id_of(key);
         // Its shell when it is still installed, else the default one; its directory when it still is one.
         let shells = self.shells();
         let shell = shells.iter().find(|s| s.path == snap.shell).or_else(|| shells.iter().find(|s| s.default));
@@ -986,14 +1036,14 @@ impl Worker {
         let launchers = self.available_launchers().await;
         let _one = self.opening.lock().await;
         // Taken up by another meanwhile.
-        match self.by_id(&key).await {
+        match self.by_id(key).await {
             Ok(st) => return refused(code::LIVE, &st),
             Err(true) => return refused_id(code::BUSY, &id),
             Err(false) => {}
         }
         // A restore (or another resume) of it is under way, or one of them timed out and its window may come yet: a window now
         // would be a second one.
-        if super::starting(&mut super::lock(&self.restoring), std::time::Instant::now()).contains_key(&key) {
+        if super::starting(&mut super::lock(&self.restoring), std::time::Instant::now()).contains_key(key) {
             return refused_id(code::BUSY, &id);
         }
         let opener = match who {
@@ -1003,26 +1053,31 @@ impl Worker {
             },
             None => None,
         };
-        let (app, tty) = match self.beside(opener.as_ref(), &launchers) {
+        let placed = match app.filter(|a| self.app_ok(a, &launchers).is_ok()) {
+            // Beside no one.
+            Some(app) => Ok((app.to_string(), None)),
+            None => self.beside(opener.as_ref(), &launchers),
+        };
+        let (app, tty) = match placed {
             Ok(b) => b,
             Err(e) => return refused_id(e, &id),
         };
         // As for a restore: who clears or deletes it meanwhile sees this.
-        super::lock(&self.restoring).insert(key.clone(), None);
-        let new = NewTerm { by: Some(&by), background: true, enter: run, ..NewTerm::default() };
-        let started = self.start_named(&app, &shell, cwd.as_deref(), Some(&key), tty.as_deref(), new).await;
+        super::lock(&self.restoring).insert(key.to_string(), None);
+        let new = NewTerm { by, background: true, enter: run, ..NewTerm::default() };
+        let started = self.start_named(&app, &shell, cwd.as_deref(), Some(key), tty.as_deref(), new).await;
         if let Ok(st) = &started {
             super::lock(&self.seen).insert(st.key.clone().unwrap_or_else(|| st.name.clone()), st.pid);
         }
         match &started {
             Err(e) if super::may_come(e) => {
                 let until = std::time::Instant::now() + super::LAUNCH_KEEP;
-                super::lock(&self.restoring).insert(key.clone(), Some(until))
+                super::lock(&self.restoring).insert(key.to_string(), Some(until))
             }
-            _ => super::lock(&self.restoring).remove(&key),
+            _ => super::lock(&self.restoring).remove(key),
         };
         match started {
-            Ok(st) if st.key.as_deref() == Some(key.as_str()) => json!({ "ok": true, "term": pty_id(&st), "convo": st.filled() }),
+            Ok(st) if st.key.as_deref() == Some(key) => json!({ "ok": true, "term": pty_id(&st), "convo": st.filled() }),
             // The key came alive between the lookup and the window (a restore, say), which then started as a new terminal: not
             // the one asked for, so it is ended again.
             Ok(st) => match self.end_new(&st).await {

@@ -325,6 +325,19 @@ enum Req {
         #[serde(default)]
         from: u64,
     },
+    /// A person puts the terminal away, whoever opened it; with `force` also while its program works or asks.
+    Park {
+        term: String,
+        #[serde(default)]
+        force: bool,
+    },
+    /// A person takes a terminal that is not alive up again, named by its key or its id, in a window of `app` when that is one
+    /// this machine has.
+    Resume {
+        term: String,
+        #[serde(default)]
+        app: Option<String>,
+    },
 }
 
 /// The session list: this machine's sessions, and what it offers.
@@ -826,6 +839,20 @@ impl Worker {
             Req::Record { term, from } => {
                 let v = match cfg {
                     Ok(_) => self.record_for_peer(&term, from).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Park { term, force } => {
+                let v = match cfg {
+                    Ok(_) => self.park(&term, force).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Resume { term, app } => {
+                let v = match cfg {
+                    Ok(_) => self.resume(&term, app.as_deref()).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -2220,6 +2247,14 @@ mod tests {
         assert!(matches!(r, Req::Record { ref term, from: 5 } if term == "x"), "{r:?}");
         let r: Req = serde_json::from_str(r#"{"op":"record","term":"x"}"#).unwrap();
         assert!(matches!(r, Req::Record { from: 0, .. }), "{r:?}");
+        let r: Req = serde_json::from_str(r#"{"op":"park","term":"x"}"#).unwrap();
+        assert!(matches!(r, Req::Park { ref term, force: false } if term == "x"), "{r:?}");
+        let r: Req = serde_json::from_str(r#"{"op":"park","term":"x","force":true}"#).unwrap();
+        assert!(matches!(r, Req::Park { force: true, .. }), "{r:?}");
+        let r: Req = serde_json::from_str(r#"{"op":"resume","term":"x"}"#).unwrap();
+        assert!(matches!(r, Req::Resume { ref term, app: None } if term == "x"), "{r:?}");
+        let r: Req = serde_json::from_str(r#"{"op":"resume","term":"x","app":"Terminal"}"#).unwrap();
+        assert!(matches!(r, Req::Resume { app: Some(ref a), .. } if a == "Terminal"), "{r:?}");
         for bad in [
             r#"{"op":"nope"}"#,
             r#"{"op":"new","host":null,"command":["sh"],"cols":1,"rows":2}"#,
