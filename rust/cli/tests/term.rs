@@ -1,4 +1,4 @@
-//! `rapp term ls|open|send|read|wait|end|hist|show` and `restore --forget` against a fake service IPC: what is asked, what is printed, the exit codes.
+//! `rapp term ls|open|send|read|wait|end|park|resume|hist|show` and `restore --forget` against a fake service IPC: what is asked, what is printed, the exit codes.
 
 use serde_json::{json, Value};
 use std::path::Path;
@@ -130,6 +130,7 @@ async fn each_command_asks_and_prints() {
     let sent = json!({"ok": true, "device": ID, "term": W, "seq": 7});
     let page = json!({"ok": true, "device": ID, "term": W, "st": null, "cols": 80, "rows": 24, "cx": 0, "cy": 1, "text": "a\n b", "cut": "c"});
     let ended = json!({"ok": true, "device": ID, "term": W});
+    let resumed = json!({"ok": true, "device": ID, "term": W, "convo": "id"});
     for (args, reply, want, out) in [
         (&["ls"][..], &all, json!({"cmd": "term_ls", "device": null}), format!("{W}\tw\t-\t-\t-\t-\t-\n")),
         (&["ls", "mini"], &all, json!({"cmd": "term_ls", "device": "mini"}), format!("{W}\tw\t-\t-\t-\t-\t-\n")),
@@ -162,6 +163,26 @@ async fn each_command_asks_and_prints() {
         ),
         (&["read", W, "--lines", "3"], &page, json!({"cmd": "term_read", "device": null, "term": W, "lines": 3}), "a\n b\n".into()),
         (&["end", "w"], &ended, json!({"cmd": "term_end", "device": null, "caller": ME, "term": "w"}), String::new()),
+        (&["park", "w"], &ended, json!({"cmd": "term_park", "device": null, "caller": ME, "term": "w"}), format!("{ID}/{W}\n")),
+        (
+            &["park", "mini/w", "--force"],
+            &ended,
+            json!({"cmd": "term_park", "device": "mini", "caller": ME, "term": "w", "force": true}),
+            format!("{ID}/{W}\n"),
+        ),
+        (&["resume", "w"], &resumed, json!({"cmd": "term_resume", "device": null, "caller": ME, "term": "w"}), format!("{ID}/{W}\nconvo=id\n")),
+        (
+            &["resume", "w", "--run"],
+            &resumed,
+            json!({"cmd": "term_resume", "device": null, "caller": ME, "term": "w", "run": true}),
+            format!("{ID}/{W}\nconvo=id\n"),
+        ),
+        (
+            &["open", "--no-pin", "--", "claude"],
+            &opened,
+            json!({"cmd": "term_open_cmd", "device": null, "caller": ME, "name": null, "cwd": null, "cwd_here": ".", "argv": ["claude"], "no_pin": true}),
+            format!("{ID}/{W}\n"),
+        ),
     ] {
         let reply = reply.clone();
         let again = reply.clone();
@@ -257,6 +278,10 @@ async fn a_failure_is_one_line_and_one_object() {
         (&["end", "w"], json!({"ok": false, "error": "a\nb"}), "failed", 3),
         (&["read", "mac-b/w"], far(json!({"ok": false, "error": "offline"})), "offline", 3),
         (&["open", "--on", "mac-b", "--", SECRET], far(json!({"ok": false, "error": "old device"})), "old device", 3),
+        (&["park", "w"], json!({"ok": false, "error": "busy", "term": W, "device": ID}), "busy", 3),
+        (&["resume", "w"], json!({"ok": false, "error": "live", "term": W, "device": ID}), "live", 3),
+        (&["resume", "w"], json!({"ok": false, "error": "not own", "term": W, "device": ID}), "not own", 5),
+        (&["park", "mac-b/w"], far(json!({"ok": false, "error": "old device"})), "old device", 3),
     ] {
         let (ids, name) = (reply["ids"].clone(), reply["device_name"].clone());
         let f = fake(move |_, _| vec![reply.clone()]).await;
@@ -850,4 +875,17 @@ async fn what_was_not_deleted_is_told() {
             assert!(r.code == 1 && r.stdout.is_empty() && r.stderr.contains(words), "{args:?}: {} {}", r.code, r.stderr);
         }
     }
+}
+
+/// A resume that took up the last conversation there says so on stderr, and is a success all the same.
+#[tokio::test]
+async fn a_resume_of_the_latest_says_it_may_be_another() {
+    let reply = json!({"ok": true, "device": ID, "term": W, "convo": "latest"});
+    let again = reply.clone();
+    let f = fake(move |_, _| vec![reply.clone()]).await;
+    let r = f.rapp(&["resume", "w"]).await;
+    let warn = "接的是这个目录最近一次对话，可能不是原来那次\n";
+    assert_eq!((r.code, r.stdout, r.stderr.as_str()), (0, format!("{ID}/{W}\nconvo=latest\n"), warn));
+    let r = f.rapp(&["resume", "--json", "w"]).await;
+    assert_eq!((r.code, object(&r), r.stderr.as_str()), (0, again, ""));
 }

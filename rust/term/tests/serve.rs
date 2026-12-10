@@ -2880,22 +2880,37 @@ fn fake_holder(
     status: Value,
     answer: impl Fn(&str) -> Option<String> + Send + 'static,
 ) -> (JoinHandle<()>, mpsc::UnboundedReceiver<rapp_term::pty::local::Head>) {
+    fake_holder_with(w, move || status.clone(), answer)
+}
+
+/// [`fake_holder`] whose status is what `status` gives each time it is asked, on top of the least there is.
+fn fake_holder_with(
+    w: &Worker,
+    status: impl Fn() -> Value + Send + 'static,
+    answer: impl Fn(&str) -> Option<String> + Send + 'static,
+) -> (JoinHandle<()>, mpsc::UnboundedReceiver<rapp_term::pty::local::Head>) {
     let dir = w.pty_dir();
     let token = rapp_term::pty::local::token(&dir).unwrap();
     let pid = std::process::id();
     let sock = dir.join(format!("pty/{pid}.sock"));
     let _ = std::fs::remove_file(&sock);
     let l = tokio::net::UnixListener::bind(sock).unwrap();
-    let mut st = json!({"v": 2, "name": "fake", "command": "zsh -l", "cols": 80, "rows": 24, "activity": 5, "viewers": 0,
+    let least = json!({"v": 2, "name": "fake", "command": "zsh -l", "cols": 80, "rows": 24, "activity": 5, "viewers": 0,
         "pid": pid, "key": "0123456789abcdef", "reply": true});
-    st.as_object_mut().unwrap().extend(status.as_object().unwrap().clone());
     let (tx, asked) = mpsc::unbounded_channel();
     let task = tokio::spawn(async move {
         let mut held = Vec::new();
         loop {
             let (mut s, _) = l.accept().await.unwrap();
             let Ok(head) = rapp_term::pty::local::read_head(&mut BufReader::new(&mut s), &token).await else { continue };
-            let line = if head.op == "status" { Some(format!("{st}\n")) } else { answer(&head.op) };
+            let line = match head.op == "status" {
+                true => {
+                    let mut st = least.clone();
+                    st.as_object_mut().unwrap().extend(status().as_object().unwrap().clone());
+                    Some(format!("{st}\n"))
+                }
+                false => answer(&head.op),
+            };
             if head.op != "status" {
                 let _ = tx.send(head);
             }
@@ -3744,7 +3759,8 @@ fn resume_cmd(who: Option<&str>, term: &str, run: bool) -> Value {
     json!({"op": "resume_cmd", "here": DEV, "caller": who.map(caller), "term": term, "run": run})
 }
 
-/// A worker that opens real windows ([`launcher`]), whose shells find a fake `claude` and `codex` ([`fake::fake_bin`]) first;
+/// A worker that opens real windows ([`launcher`]), whose shells find a fake `claude` ([`fake::fake_claude`]) and `codex`
+/// ([`fake::fake_bin`]) first;
 /// and the logs those two write.
 async fn parking_worker() -> (Worker, std::path::PathBuf, std::path::PathBuf) {
     let dir = short_dir();
@@ -3752,7 +3768,7 @@ async fn parking_worker() -> (Worker, std::path::PathBuf, std::path::PathBuf) {
     let (bin, home) = (dir.path().join("bin"), dir.path().join("home"));
     std::fs::create_dir(&bin).unwrap();
     let (claude, codex) = (dir.path().join("claude.log"), dir.path().join("codex.log"));
-    fake::fake_bin(&bin, "claude", &claude);
+    fake::fake_claude(&bin, &claude);
     fake::fake_bin(&bin, "codex", &codex);
     for f in [".zshrc", ".bash_profile"] {
         let rc = std::fs::read_to_string(home.join(f)).unwrap();
@@ -4082,5 +4098,115 @@ async fn an_old_holder_cannot_park() {
     let (_task, mut asked) = fake_holder(&w, by, |_| Some("{\"error\":\"unsupported\",\"v\":2}\n".into()));
     assert_eq!(one(&w, park_cmd(Some(&boss), FAKE, false)).await, json!({"error": "old window", "term": FAKE}));
     assert_eq!(asked.try_recv().unwrap().op, "park");
+    w.stop().await;
+}
+
+/// `open_cmd` with `no_pin`.
+fn open_unpinned(who: &str, name: &str, cwd: &str, argv: &[&str]) -> Value {
+    let mut req = open_cmd(Some(who), Some(name), cwd, argv);
+    req["no_pin"] = json!(true);
+    req
+}
+
+/// Whether `s` is a version 4 UUID.
+fn uuid4(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    parts.iter().map(|p| p.len()).eq([8, 4, 4, 4, 12])
+        && parts.iter().all(|p| p.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+        && parts[2].starts_with('4')
+        && parts[3].starts_with(['8', '9', 'a', 'b'])
+}
+
+/// §11 第 2 段第 2 条: two of one program in one directory each take their own conversation up again: claude by the id it was
+/// opened with, codex by the tag it got when it was put away. One opened with `no_pin` has no id, and is tagged.
+#[tokio::test]
+async fn two_in_one_dir_each_get_their_own() {
+    let (w, claude, codex) = parking_worker().await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let mut ids: Vec<(String, String)> = Vec::new();
+    for name in ["c1", "c2"] {
+        let v = one(&w, open_cmd(Some(&boss), Some(name), &cwd, &["claude"])).await;
+        let kid = v["term"].as_str().unwrap_or_else(|| panic!("{v}")).to_string();
+        let before = ids.last().map(|(_, id)| format!("--session-id {id}"));
+        let first = wait_log(&claude, |l| l.first().is_some_and(|f| Some(f) != before.as_ref())).await.remove(0);
+        let id = first.strip_prefix("--session-id ").unwrap_or_else(|| panic!("{first}")).to_string();
+        assert!(uuid4(&id), "{id}");
+        wait_st(&w, &kid, "idle").await;
+        ids.push((kid, id));
+    }
+    assert_ne!(ids[0].1, ids[1].1);
+    for (kid, _) in &ids {
+        assert_eq!(one(&w, park_cmd(Some(&boss), kid, false)).await, json!({"ok": true, "term": kid}));
+        wait_gone(&w, kid).await;
+    }
+    for (kid, id) in &ids {
+        assert_eq!(one(&w, resume_cmd(Some(&boss), kid, false)).await, json!({"ok": true, "term": kid, "convo": "id"}));
+        wait_screen(&w, kid, &format!("claude --resume {id}")).await;
+    }
+    let mut tagged = Vec::new();
+    for name in ["x1", "x2"] {
+        let v = one(&w, open_cmd(Some(&boss), Some(name), &cwd, &["codex", "-a", "on-request"])).await;
+        let kid = v["term"].as_str().unwrap_or_else(|| panic!("{v}")).to_string();
+        // Codex takes no id of ours.
+        assert_eq!(wait_log(&codex, |l| !l.is_empty()).await[0], "-a on-request");
+        std::fs::remove_file(&codex).unwrap();
+        wait_st(&w, &kid, "idle").await;
+        tagged.push(kid);
+    }
+    for kid in &tagged {
+        assert_eq!(one(&w, park_cmd(Some(&boss), kid, false)).await, json!({"ok": true, "term": kid}));
+        wait_gone(&w, kid).await;
+    }
+    for kid in &tagged {
+        assert_eq!(one(&w, resume_cmd(Some(&boss), kid, false)).await, json!({"ok": true, "term": kid, "convo": "tag"}));
+        wait_screen(&w, kid, &format!("codex resume rapp-{} -a on-request", key_in(kid))).await;
+    }
+    let v = one(&w, open_unpinned(&boss, "n", &cwd, &["claude"])).await;
+    let kid = v["term"].as_str().unwrap_or_else(|| panic!("{v}")).to_string();
+    wait_log(&claude, |l| l.first().is_some_and(String::is_empty)).await;
+    wait_st(&w, &kid, "idle").await;
+    assert_eq!(one(&w, park_cmd(Some(&boss), &kid, false)).await, json!({"ok": true, "term": kid}));
+    wait_gone(&w, &kid).await;
+    let tag = format!("rapp-{}", key_in(&kid));
+    assert!(log_lines(&claude).contains(&format!("/rename {tag}")), "{:?}", log_lines(&claude));
+    let convo = wait_snap(&w, &kid, |s| s.end.is_some()).await.convo.map(|c| (c.how, c.value));
+    assert_eq!(convo, Some(("tag".into(), tag)));
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
+/// The key came alive while its window opened: the window is another terminal, which is ended again, and the answer is that
+/// the one asked for is live.
+#[tokio::test]
+async fn a_resume_whose_key_came_alive_meanwhile_is_live() {
+    let dir = short_dir();
+    let script = launcher(dir.path(), "");
+    // The launcher copies the window's script here just before it opens the window.
+    let launched = dir.path().join("launched").join("body.txt");
+    let w = Worker::start_with(dir, None, None, Some(&script)).await;
+    let pty = w.pty_dir();
+    let shell = default_shell(&w).await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let by = json!({"dev": DEV, "term": boss, "name": "boss"});
+    write_record(&pty, json!({"key": K1, "name": "kid", "shell": shell, "cwd": cwd, "by": by, "end": {"how": "parked", "at": 20}}), OPENED);
+    let id = format!("term:pty:{K1}");
+    let (task, _asked) = fake_holder_with(&w, move || if launched.exists() { json!({"key": K1}) } else { json!({}) }, |_| None);
+    assert_eq!(one(&w, resume_cmd(Some(&boss), &id, false)).await, json!({"error": "live", "term": id}));
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let told = one(&w, json!({"op": "told"})).await;
+        let ids: Vec<&str> = told["terms"].as_array().unwrap().iter().filter_map(|t| t["id"].as_str()).collect();
+        if ids.iter().all(|t| *t == boss || *t == id) {
+            break;
+        }
+        assert!(Instant::now() < end, "the other one stayed: {told}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    task.abort();
     w.stop().await;
 }

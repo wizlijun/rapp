@@ -159,6 +159,10 @@ fn run_opts(a: &Args) -> Res<RunOpts> {
     if a.restore.as_deref().is_some_and(|k| !saved::key_ok(k)) {
         return Err(usage("invalid --restore key"));
     }
+    // Only a restored terminal has a command pre-typed to press Enter for.
+    if a.enter && a.restore.is_none() {
+        return Err(usage("--enter goes with --restore"));
+    }
     let dir = a.dir.as_ref().map_or_else(local::default_dir, PathBuf::from);
     // Read once, at start; only `history` is looked at again later. A broken file means the defaults, all on (serve already refuses
     // requests then, so it is seen). But for `history`: the file may have said that nothing is to be recorded.
@@ -368,5 +372,8 @@ mod tests {
         assert!(o.enter);
         assert_eq!((o.restore.as_deref(), &o.command[..]), (Some("0123456789abcdef"), &s(&["/bin/zsh"])[..]));
         assert!(!run_opts(&parse_args(RUN_ALLOWED, &args(&[])).ok().unwrap()).ok().unwrap().enter);
+        // Only a restored terminal has a command pre-typed to press Enter for.
+        let a = parse_args(RUN_ALLOWED, &args(&["--enter", "--", "/bin/zsh"])).ok().unwrap();
+        assert!(matches!(run_opts(&a), Err(Fail::Usage(_))));
     }
 }

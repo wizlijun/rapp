@@ -4,7 +4,7 @@
 //! Whose a terminal is, its own device decides. What that one cannot look up, the device of the caller tells it: what the
 //! caller is called now, and whether the terminal that opened another is gone. Which device that is, only its hello says.
 
-use super::{caller, is_id, outcome, request, term_id, trace, Verb, NO_ID, OFFLINE, OLD_DEVICE, UNKNOWN_DEVICE, VERBS};
+use super::{caller, is_id, outcome, request, term_id, trace, Verb, NO_ID, OFFLINE, OLD_DEVICE, OPEN_WAIT, UNKNOWN_DEVICE, VERBS};
 use crate::peer::log_request;
 use crate::pipe::PipeErr;
 use crate::res::serve::taken;
@@ -27,7 +27,7 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::timeout;
 
-/// How long one command may take in all: the CLI waits 150 s for an open and 75 s for any other.
+/// How long one command may take in all: the CLI waits 150 s for an open or a resume and 75 s for any other.
 const OPEN_ALL: Duration = Duration::from_secs(146);
 const ALL: Duration = Duration::from_secs(72);
 /// How long serve here has to say whether a terminal is there, its start included; that takes it about 8 s at most.
@@ -70,7 +70,7 @@ pub async fn ask(state: &Arc<State>, id: &str, cmd: &Value, left: impl Future<Ou
     let v = if own.is_none() && traced.is_some() {
         err(NO_ID)
     } else {
-        let all = if verb.word == "open" { OPEN_ALL } else { ALL };
+        let all = if verb.wait() == OPEN_WAIT { OPEN_ALL } else { ALL };
         tokio::select! {
             biased;
             () = left => silent(LEFT),
@@ -93,7 +93,7 @@ async fn done_there(state: &Arc<State>, id: &str, verb: &Verb, cmd: &Value, sent
         Some(term) => called(state, term).await?.map(|name| FarCaller { term: term.into(), name, gone: None }),
         None => None,
     };
-    if who.is_none() && matches!(traced, Some("end" | "answer")) {
+    if who.is_none() && matches!(traced, Some("end" | "answer" | "park" | "resume")) {
         return Err(code::NO_CALLER.into());
     }
     let op = |caller: Option<FarCaller>| Op::TermCmd { cmd: verb.word.into(), caller, args: verb.args(cmd) };
@@ -451,6 +451,14 @@ mod tests {
         json!({"cmd": "term_send", "device": OTHER, "caller": ME, "term": "w", "text": "1", "answer": 7})
     }
 
+    fn park() -> Value {
+        json!({"cmd": "term_park", "device": OTHER, "caller": ME, "term": "w"})
+    }
+
+    fn resume() -> Value {
+        json!({"cmd": "term_resume", "device": OTHER, "caller": ME, "term": "w"})
+    }
+
     #[tokio::test]
     async fn a_far_command_is_one_request() {
         let mut b = fake(done);
@@ -482,6 +490,8 @@ mod tests {
             ),
             (json!({"cmd": "term_read", "term": "w", "lines": 3}), "read", Value::Null, json!({"term": "w", "lines": 3})),
             (json!({"cmd": "term_end", "caller": ME, "term": "w"}), "end", me.clone(), json!({"term": "w"})),
+            (json!({"cmd": "term_park", "caller": ME, "term": "w", "force": true}), "park", me.clone(), json!({"term": "w", "force": true})),
+            (json!({"cmd": "term_resume", "caller": ME, "term": "w", "run": true}), "resume", me.clone(), json!({"term": "w", "run": true})),
         ] {
             let mut want = json!({"op": "term_cmd", "cmd": word, "args": args});
             let looked = !caller.is_null();
@@ -494,7 +504,7 @@ mod tests {
                 let r = a.ask(cmd.clone()).await;
                 assert_eq!((&r["ok"], &r["device"], &r["device_name"]), (&json!(true), &json!(OTHER), &json!("Mac-B")), "{cmd}: {r}");
                 let want = match word {
-                    "open" | "send" | "end" => vec![json!("ping"), want.clone()],
+                    "open" | "send" | "end" | "park" | "resume" => vec![json!("ping"), want.clone()],
                     _ => vec![want.clone()],
                 };
                 assert_eq!(all(&mut b.asked), want, "{cmd}");
@@ -510,7 +520,7 @@ mod tests {
             let mut b = fake(done);
             let a = dev(move |_| Some(json!({"error": found}))).await;
             knows(&a, &b.key, b.port);
-            for cmd in [end(), answer()] {
+            for cmd in [end(), answer(), park(), resume()] {
                 assert_eq!(a.ask(cmd).await["error"], want, "{found}");
             }
             assert!(all(&mut b.asked).is_empty(), "{found}");
@@ -528,7 +538,8 @@ mod tests {
         let mut a = dev(boss).await;
         knows(&a, &b.key, b.port);
         for caller in [Value::Null, json!("w"), json!("term:pty:w"), json!(1)] {
-            for (mut cmd, want) in [(end(), json!(code::NO_CALLER)), (answer(), json!(code::NO_CALLER)), (open(), Value::Null)] {
+            let none = json!(code::NO_CALLER);
+            for (mut cmd, want) in [(end(), none.clone()), (answer(), none.clone()), (park(), none.clone()), (resume(), none.clone()), (open(), Value::Null)] {
                 cmd["caller"] = caller.clone();
                 assert_eq!(a.ask(cmd).await["error"], want, "{caller}");
             }
@@ -805,11 +816,12 @@ mod tests {
             let a = dev(boss).await;
             knows(&a, &b.key, b.port);
             let others = ["term_ls", "term_find", "term_read"].map(|cmd| json!({"cmd": cmd, "device": OTHER, "term": "w"}));
-            for cmd in others.into_iter().chain([open(), end(), answer()]) {
+            // One from before `park` and `resume` says `unknown op` of them too.
+            for cmd in others.into_iter().chain([open(), end(), answer(), park(), resume()]) {
                 let want = json!({"ok": false, "error": OLD_DEVICE, "device": OTHER, "device_name": "Mac-B"});
                 assert_eq!(a.ask(cmd.clone()).await, want, "{said}: {cmd}");
             }
-            assert!(a.results().iter().all(|l| l.2 == OLD_DEVICE) && a.results().len() == 3, "{:?}", a.results());
+            assert!(a.results().iter().all(|l| l.2 == OLD_DEVICE) && a.results().len() == 5, "{:?}", a.results());
         }
         // One of this version that cannot read the arguments does not pass for one.
         let b = dev_as(OTHER, "Mac-B", |_| Some(json!({"error": BAD_REQUEST}))).await;
@@ -1015,7 +1027,7 @@ mod tests {
     /// The first try always has its whole time, and the answer is there before the CLI gives up.
     #[test]
     fn the_times_fit_into_each_other() {
-        for (word, all, cli) in [("open", OPEN_ALL, 150), ("send", ALL, 75), ("end", ALL, 75)] {
+        for (word, all, cli) in [("open", OPEN_ALL, 150), ("send", ALL, 75), ("end", ALL, 75), ("park", ALL, 75), ("resume", OPEN_ALL, 150)] {
             let op = Op::TermCmd { cmd: word.into(), caller: None, args: json!({}) };
             let first = LOOK_WAIT + PING_WAIT + reply_wait(&op);
             assert!(first < all && all < Duration::from_secs(cli), "{word}: {first:?}");

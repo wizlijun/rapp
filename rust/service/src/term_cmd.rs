@@ -1,10 +1,10 @@
 //! The `rapp term` commands at the local IPC: `term_ls`, `term_find`, `term_open_cmd`, `term_send`, `term_read`,
-//! `term_end`, `term_hist` and `term_show`, each one request to this device's `rapp-term serve`, with this device's id put to
-//! the caller. One for another device goes to that one's service, which makes the request to its own ([`far`]); but the
+//! `term_end`, `term_park`, `term_resume`, `term_hist` and `term_show`, each one request to this device's `rapp-term serve`,
+//! with this device's id put to the caller. One for another device goes to that one's service, which makes the request to its own ([`far`]); but the
 //! history is told to nobody but this device ([`HERE`]).
 //!
-//! An open, an end and an answer each leave one line in `devices/<id>/term-log/<date>.jsonl` of the data root: who did
-//! what to which terminal, and what came of it; between two devices, on both. What was typed, run or shown, now or in the
+//! An open, an end, an answer, a park and a resume each leave one line in `devices/<id>/term-log/<date>.jsonl` of the data
+//! root: who did what to which terminal, and what came of it; between two devices, on both. What was typed, run or shown, now or in the
 //! history, is in no line and no log.
 
 pub mod far;
@@ -37,7 +37,7 @@ const NO_KEY: &str = "no key";
 /// This device has no id yet, so nobody can be said to have done this.
 const NO_ID: &str = "no id yet";
 
-/// How long serve has for an open: its turn, the window (20 s), the first prompt (20 s), and ending it again.
+/// How long serve has for an open, and for a resume: its turn, the window (20 s), the first prompt (20 s), and ending it again.
 const OPEN_WAIT: Duration = Duration::from_secs(90);
 /// The same for the others, which take it about 8 s at most.
 const WAIT: Duration = Duration::from_secs(20);
@@ -70,6 +70,7 @@ const KNOWN: &[&str] = &[
     code::UNSURE,
     code::GONE,
     code::UNREADABLE,
+    code::LIVE,
     rapp_term::serve::gate::code::DENIED,
     rapp_term::serve::gate::code::WAITING,
     rapp_term::serve::gate::code::ONLY_PERSON,
@@ -94,10 +95,10 @@ struct Verb {
 }
 
 /// Those that another device may be asked for, and may ask this one for.
-static VERBS: [Verb; 6] = [
+static VERBS: [Verb; 8] = [
     Verb { ipc: "term_ls", word: "ls", op: "told", fields: &[], acts: false, told: &["busy", "terms"] },
     Verb { ipc: "term_find", word: "find", op: "find", fields: &["term"], acts: false, told: &["term", "name", "st"] },
-    Verb { ipc: "term_open_cmd", word: "open", op: "open_cmd", fields: &["name", "cwd", "argv", "hold"], acts: true, told: &["term", "name"] },
+    Verb { ipc: "term_open_cmd", word: "open", op: "open_cmd", fields: &["name", "cwd", "argv", "hold", "no_pin"], acts: true, told: &["term", "name"] },
     Verb {
         ipc: "term_send",
         word: "send",
@@ -115,6 +116,8 @@ static VERBS: [Verb; 6] = [
         told: &["term", "st", "cols", "rows", "cx", "cy", "text", "cut"],
     },
     Verb { ipc: "term_end", word: "end", op: "end_own", fields: &["term"], acts: true, told: &["term"] },
+    Verb { ipc: "term_park", word: "park", op: "park_cmd", fields: &["term", "force"], acts: true, told: &["term"] },
+    Verb { ipc: "term_resume", word: "resume", op: "resume_cmd", fields: &["term", "run"], acts: true, told: &["term", "convo"] },
 ];
 
 /// Those for this device only (session-history spec §7.1): no other is asked for its history, and none gets this one's.
@@ -141,6 +144,8 @@ impl Verb {
         match self.word {
             "open" => Some("open"),
             "end" => Some("end"),
+            "park" => Some("park"),
+            "resume" => Some("resume"),
             "send" if !args["answer"].is_null() => Some("answer"),
             _ => None,
         }
@@ -157,12 +162,11 @@ impl Verb {
         args
     }
 
-    /// How long serve has for it.
+    /// How long serve has for it: a resume opens a window too.
     fn wait(&self) -> Duration {
-        if self.word == "open" {
-            OPEN_WAIT
-        } else {
-            WAIT
+        match self.word {
+            "open" | "resume" => OPEN_WAIT,
+            _ => WAIT,
         }
     }
 
@@ -503,6 +507,19 @@ pub(crate) mod tests {
             ),
             (json!({"cmd": "term_read", "term": "w", "lines": 3}), json!({"op": "read", "term": "w", "lines": 3})),
             (json!({"cmd": "term_end", "caller": ME, "term": "w"}), json!({"op": "end_own", "here": ID, "caller": me, "term": "w"})),
+            (
+                json!({"cmd": "term_open_cmd", "caller": ME, "cwd": "/", "no_pin": true}),
+                json!({"op": "open_cmd", "here": ID, "caller": me, "cwd": "/", "no_pin": true}),
+            ),
+            (
+                json!({"cmd": "term_park", "caller": ME, "term": "w", "force": true, "run": true}),
+                json!({"op": "park_cmd", "here": ID, "caller": me, "term": "w", "force": true}),
+            ),
+            (json!({"cmd": "term_park", "term": "w"}), json!({"op": "park_cmd", "here": ID, "caller": null, "term": "w"})),
+            (
+                json!({"cmd": "term_resume", "caller": ME, "term": "w", "run": true, "force": true}),
+                json!({"op": "resume_cmd", "here": ID, "caller": me, "term": "w", "run": true}),
+            ),
             (json!({"cmd": "term_hist"}), json!({"op": "hist"})),
             (json!({"cmd": "term_show", "term": "w"}), json!({"op": "show", "term": "w"})),
             (json!({"cmd": "term_show", "term": "w", "from": 9}), json!({"op": "show", "term": "w", "from": 9})),
@@ -515,7 +532,29 @@ pub(crate) mod tests {
         let mut c = d.client(&[json!({"cmd": "term_open", "app": "Terminal", "from": "last", "cwd": "/"})]).await;
         assert_eq!(reply(&mut c).await, json!({"ok": true, "op": "open"}));
         assert_eq!(d.next().await, json!({"op": "open", "app": "Terminal", "from": "last"}));
-        assert_eq!(d.lines().len(), 7, "{:?}", d.lines());
+        assert_eq!(d.lines().len(), 11, "{:?}", d.lines());
+    }
+
+    /// A park and a resume each leave a line, which says which way the conversation was taken up no more than what it was.
+    #[tokio::test]
+    async fn park_and_resume_leave_a_line_without_the_conversation() {
+        let d = dev(|req| {
+            Some(match (req["op"].as_str(), req["term"].as_str()) {
+                (_, Some("on")) => json!({"error": code::LIVE, "term": CHILD}),
+                (Some("park_cmd"), _) => json!({"ok": true, "term": CHILD}),
+                _ => json!({"ok": true, "term": CHILD, "convo": "latest"}),
+            })
+        })
+        .await;
+        assert_eq!(d.ask(json!({"cmd": "term_park", "caller": ME, "term": "w"})).await, json!({"ok": true, "term": CHILD, "device": ID}));
+        let r = d.ask(json!({"cmd": "term_resume", "caller": ME, "term": "w"})).await;
+        assert_eq!(r, json!({"ok": true, "term": CHILD, "convo": "latest", "device": ID}));
+        let r = d.ask(json!({"cmd": "term_resume", "caller": ME, "term": "on"})).await;
+        assert_eq!(r, json!({"ok": false, "error": code::LIVE, "term": CHILD, "device": ID}));
+        let ok = |op: &str, result: &str| (op.to_string(), json!(CHILD), result.to_string());
+        assert_eq!(d.results(), [ok("park", "ok"), ok("resume", "ok"), ok("resume", code::LIVE)]);
+        assert!(d.lines().iter().all(|l| l.as_object().unwrap().len() == 5 && l["caller"] == json!({"dev": ID, "term": ME})));
+        assert!(!d.trace_text().contains("latest") && !d.trace_text().contains("convo"), "{}", d.trace_text());
     }
 
     #[tokio::test]

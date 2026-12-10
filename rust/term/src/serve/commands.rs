@@ -12,6 +12,7 @@ use crate::pty::hist;
 use crate::pty::launch;
 use crate::pty::local::{self, Probe, Status};
 use crate::pty::reply::{When, MAX_KEYS, MAX_TEXT, NOT_AT_PROMPT};
+use crate::pty::resume;
 use crate::pty::saved::{self, Loaded, Snapshot};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -673,7 +674,8 @@ impl Worker {
     }
 
     /// Open a terminal in `cwd` for `who` (one that is gone opens it as nobody does) and run `argv` in it; just
-    /// the shell for none, and the shell itself when `argv` is only the name or path of an installed one. It leaves the
+    /// the shell for none, and the shell itself when `argv` is only the name or path of an installed one. A program that can
+    /// be told which conversation to start gets an id of ours for it ([`resume::pin`]), unless `no_pin`. It leaves the
     /// front alone. The answer comes once the command is typed, or once the shell has a state for the next command to count
     /// from (or did not get one in [`STATE_WAIT`]). When `gone` completes before its turn, no window is opened; when it does
     /// while the window opens, the terminal is ended again.
@@ -685,6 +687,7 @@ impl Worker {
         cwd: &str,
         argv: &[String],
         hold: Option<u64>,
+        no_pin: bool,
         gone: impl Future<Output = ()>,
     ) -> Value {
         tokio::pin!(gone);
@@ -692,7 +695,7 @@ impl Worker {
         if let Some(card) = self.gate.same(who.map(|w| w.caller), None, None, Some(&key)) {
             return self.open_result(&card.target.id, hold, gone.as_mut()).await;
         }
-        let (st, line) = match self.open_for(who, name, cwd, argv, gone.as_mut()).await {
+        let (st, line) = match self.open_for(who, name, cwd, argv, no_pin, gone.as_mut()).await {
             Ok(x) => x,
             Err(e) => return json!({ "error": e }),
         };
@@ -715,6 +718,7 @@ impl Worker {
         name: Option<&str>,
         cwd: &str,
         argv: &[String],
+        no_pin: bool,
         gone: Pin<&mut impl Future<Output = ()>>,
     ) -> Result<(Status, Option<String>), String> {
         // As for `open_named`: one that `run` would change is no good.
@@ -735,6 +739,10 @@ impl Worker {
         let shell = asked
             .or_else(|| if argv.is_empty() { shells.iter().find(|s| s.default) } else { preferred_hooked_shell(&shells) })
             .ok_or(NO_SHELL)?;
+        // Not on Windows, where a terminal is not taken up again (session-history spec R11).
+        let hex32 = &mut || local::random16() + &local::random16();
+        let pinned = (!no_pin && !cfg!(windows)).then(|| resume::pin(argv, hex32)).flatten();
+        let argv = pinned.as_ref().map_or(argv, |(argv, _)| argv.as_slice());
         let line = match asked.is_some() || argv.is_empty() {
             true => None,
             false => Some(quote_words_for(argv, &shell.path).ok_or(code::INVALID_COMMAND)?),
@@ -867,12 +875,18 @@ impl Worker {
         match &started {
             Err(e) if super::may_come(e) => {
                 let until = std::time::Instant::now() + super::LAUNCH_KEEP;
-                super::lock(&self.restoring).insert(key, Some(until))
+                super::lock(&self.restoring).insert(key.clone(), Some(until))
             }
             _ => super::lock(&self.restoring).remove(&key),
         };
         match started {
-            Ok(st) => json!({ "ok": true, "term": pty_id(&st), "convo": st.filled() }),
+            Ok(st) if st.key.as_deref() == Some(key.as_str()) => json!({ "ok": true, "term": pty_id(&st), "convo": st.filled() }),
+            // The key came alive between the lookup and the window (a restore, say), which then started as a new terminal: not
+            // the one asked for, so it is ended again.
+            Ok(st) => {
+                self.end_new(&st).await;
+                refused_id(code::LIVE, &id)
+            }
             Err(e) => refused_id(&e, &id),
         }
     }

@@ -1,4 +1,5 @@
 //! Programs that stand in for claude, codex and the like in tests: none of the real ones, nor their files, is touched.
+#![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 
@@ -6,17 +7,31 @@ use std::path::{Path, PathBuf};
 /// `idle` (OSC 7501); then for each line it reads it adds that to `log`, says it is `working`, prints `got: <the line>` and
 /// says it is `done`. Gives its path.
 pub fn fake_bin(dir: &Path, name: &str, log: &Path) -> PathBuf {
+    fake(dir, name, log, "")
+}
+
+/// [`fake_bin`] for `claude` that also draws Claude Code's input box with nothing in it before it says it stopped: only then is
+/// it tagged when it is put away.
+pub fn fake_claude(dir: &Path, log: &Path) -> PathBuf {
+    let rule = "─".repeat(30);
+    fake(dir, "claude", log, &format!("printf '\\033[2J\\033[H%s\\r\\n❯ \\r\\n%s\\033[2;3H' '{rule}' '{rule}'\n"))
+}
+
+/// [`fake_bin`], which runs `waits` (lines of `sh`) each time before it says it stopped.
+fn fake(dir: &Path, name: &str, log: &Path, waits: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt as _;
     let log = log.display().to_string().replace('\'', r"'\''");
     let script = format!(
         "#!/bin/sh\n\
          is() {{ printf '\\033]7501;state=%s\\007' \"$1\"; }}\n\
          printf '%s\\n' \"$*\" >'{log}'\n\
+         {waits}\
          is idle\n\
          while IFS= read -r line; do\n\
          \x20 printf '%s\\n' \"$line\" >>'{log}'\n\
          \x20 is working\n\
          \x20 printf 'got: %s\\n' \"$line\"\n\
+         {waits}\
          \x20 is done\n\
          done\n"
     );

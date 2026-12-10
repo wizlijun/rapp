@@ -182,13 +182,19 @@ pub fn not_deleted(r: &Value) -> Vec<String> {
     r["left"].as_array().into_iter().flatten().map(line).collect()
 }
 
-/// What `restore` ended with: the line, and whether it is a failure.
+/// What `restore` ended with: the line, and whether it is a failure. Below it, which took up the last conversation where they
+/// start, which may be another one (`latest`).
 pub fn restored(r: &Value) -> (String, bool) {
     let n = r["ids"].as_array().map_or(0, Vec::len);
-    match r["error"].as_str() {
+    let (mut line, failed) = match r["error"].as_str() {
         Some(e) => (format!("恢复到第 {} 个时停下了：{}", n + 1, plain(e)), true),
         None => (format!("已恢复 {n} 个终端"), false),
+    };
+    let latest: Vec<String> = r["latest"].as_array().into_iter().flatten().filter_map(Value::as_str).map(plain).collect();
+    if !latest.is_empty() {
+        line += &format!("\n其中 {} 个接的是这个目录最近一次对话，可能不是原来那次：{}", latest.len(), latest.join("、"));
     }
+    (line, failed)
 }
 
 /// `rapp share` with no ports: this device's shares.
@@ -410,6 +416,11 @@ mod tests {
     fn restore_outcomes() {
         assert_eq!(restored(&json!({"ok":true,"ids":["1","2"]})), ("已恢复 2 个终端".into(), false));
         assert_eq!(restored(&json!({"error":"busy","ids":["1"]})), ("恢复到第 2 个时停下了：busy".into(), true));
+        // Some took up the last conversation where they start, which may be another one.
+        let r = json!({"ok":true,"ids":["term:pty:a","term:pty:b"],"latest":["term:pty:b"]});
+        assert_eq!(restored(&r), ("已恢复 2 个终端\n其中 1 个接的是这个目录最近一次对话，可能不是原来那次：term:pty:b".into(), false));
+        let r = json!({"error":"busy","ids":["term:pty:a"],"latest":["term:pty:a"]});
+        assert_eq!(restored(&r).0, "恢复到第 2 个时停下了：busy\n其中 1 个接的是这个目录最近一次对话，可能不是原来那次：term:pty:a");
     }
 
     #[test]

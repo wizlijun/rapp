@@ -249,6 +249,9 @@ enum Req {
         /// How long to wait for a person when the command must be let through (exec-permission spec §4.6).
         #[serde(default)]
         hold: Option<u64>,
+        /// The program's conversation is not given an id of ours ([`pin`](crate::pty::resume::pin)).
+        #[serde(default)]
+        no_pin: bool,
     },
     Say {
         here: String,
@@ -707,10 +710,10 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::OpenCmd { here, caller, far, name, cwd, argv, hold } => {
+            Req::OpenCmd { here, caller, far, name, cwd, argv, hold, no_pin } => {
                 let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => self.open_cmd(who, name.as_deref(), &cwd, &argv, hold, closed(&mut r)).await,
+                    Ok(_) => self.open_cmd(who, name.as_deref(), &cwd, &argv, hold, no_pin, closed(&mut r)).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await

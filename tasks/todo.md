@@ -81,7 +81,7 @@
 - [ ] 5. `rapp term park` 一个正在干活的：报错、退出码 3、终端还在；`--force` 收得掉
 - [ ] 6. 「结束终端」的和收起的都能 `resume`；重启后恢复提示里没有收起的
 - [ ] 7. 界面上恢复一个只能接最近一次的：提示行有那句提醒
-- [ ] 8. 别的设备上 `rapp term park`、`resume` 这台的终端；旧版本那台回 `unknown cmd`
+- [ ] 8. 别的设备上 `rapp term park`、`resume` 这台的终端；旧版本那台回 `old device`（「版本旧，不支持这条 rapp term 命令，什么都没做」，退出码 3；它在 `term_cmd` 里回的是 `unknown op`，这边转成 `old device`）
 - [ ] **R7** agy 按名字接：收起时 `/rename rapp-<编号>`，接回前用 `agy conversations list --limit 0` 查成 ID，再 `agy --conversation=<ID>`；agy 找不到时不报错、开空对话，必须先查
 - [ ] **R12** 执行权限的放行卡片常作废（「终端变了，什么都没有送」）：带 `zsh -c` 的 `open` 3 次全作废、只按键的 5 次全作废，作废那一刻时间线里有一行 `in keys -`，见探查文件「顺带看到的」
 
