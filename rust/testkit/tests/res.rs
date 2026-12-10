@@ -557,6 +557,16 @@ async fn old_device_says_so() {
 }
 
 #[tokio::test]
+async fn old_device_has_no_res_dir() {
+    let key = Key::new_local();
+    let (addr, _ep) = fake_device(&key, err("unknown op"));
+    let b = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    b.lists("123456789", &[addr]);
+    let r = b.ipc(json!({"cmd":"res_dir","addr":res_addr::format("123456789", "term:pty:a", "/d")})).await;
+    assert_eq!(r, err("unknown op"));
+}
+
+#[tokio::test]
 async fn what_another_device_answers_is_not_taken_at_its_word() {
     let key = Key::new_local();
     let item = json!({"addr":"rapp://999999999/x/y","path":"/tmp/\u{1b}[31m a.md","how":"\u{1b}[2J","by":7,"at":"x","size":3,"exists":true,"more":1});
@@ -606,13 +616,22 @@ async fn a_full_list_of_long_paths_reaches_another_device() {
 impl Rig {
     /// A new session in the scratch dir with `rows` on its screen, its id, and its list once that has `n` items.
     async fn shows(&self, rows: &[&str], n: usize) -> (Win, String, Vec<Value>) {
+        self.showing(rows, n, false).await
+    }
+
+    /// `shows`, with the folders on the list too.
+    async fn shows_dirs(&self, rows: &[&str], n: usize) -> (Win, String, Vec<Value>) {
+        self.showing(rows, n, true).await
+    }
+
+    async fn showing(&self, rows: &[&str], n: usize, dirs: bool) -> (Win, String, Vec<Value>) {
         let script = r#"cd "$0" && printf '%s\n' "$@"; exec cat"#;
         let cmd = [&["/bin/sh", "-c", script, self.files.to_str().unwrap()], rows].concat();
         let win = Win::run(&self.home.join("term"), &self.files, "screen", &cmd);
         let t = self.term_id("screen", &[]).await;
         let end = Instant::now() + WAIT;
         loop {
-            let l = self.ipc(json!({"cmd":"res_ls","term":t})).await;
+            let l = self.ipc(json!({"cmd":"res_ls","term":t,"dirs":dirs})).await;
             let items = l["items"].as_array().cloned().unwrap_or_default();
             if items.len() >= n {
                 return (win, t, items);
@@ -689,6 +708,57 @@ async fn a_screen_item_needs_a_person() {
     a.traced("ok", 2).await;
     c.traced("ok", 0).await;
     a.log_has_no("one.md");
+}
+
+/// A folder written on the screen: another device that knows folders lists what is right in it, and a person there can
+/// get a file of it, which then joins the list. Nothing deeper, and nothing hidden.
+#[tokio::test]
+async fn a_folder_on_the_screen_opens_one_level() {
+    let key = Key::new_local();
+    let a = Rig::start_with(bins_real(), json!({"key": key.to_string()})).await;
+    let c = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    c.knows(&a, &key, &[a_addr(&a.svc).to_string()]).await;
+    let (doc, docs) = (a.doc("a.md"), a.files.join("docs"));
+    a.file("docs/.env", "secret");
+    std::fs::create_dir(docs.join("sub")).unwrap();
+    let (_win, t, _) = a.shows_dirs(&["docs/"], 1).await;
+    let addr = |p: &Path| res_addr::format(&a.id, &t, p.to_str().unwrap());
+
+    // Only one that asks for folders is told of them.
+    let l = c.ipc(json!({"cmd":"res_ls","device":"mini","term":t,"dirs":true})).await;
+    let item = &l["items"][0];
+    assert_eq!((&item["path"], &item["dir"], &item["seen"], &item["size"]), (&json!(docs), &json!(true), &json!(["docs/"]), &Value::Null), "{l}");
+    assert_eq!(c.ipc(json!({"cmd":"res_ls","device":"mini","term":t})).await["items"], json!([]));
+
+    let r = c.ipc(json!({"cmd":"res_dir","addr":addr(&docs)})).await;
+    let names: Vec<&str> = r["items"].as_array().unwrap_or_else(|| panic!("{r}")).iter().map(|i| i["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["sub", "a.md"], "{r}");
+    assert_eq!((&r["path"], &r["more"], r["items"][0].get("enter")), (&json!(docs), &json!(0), None), "{r}");
+    let file = addr(Path::new(&doc));
+    assert_eq!((&r["items"][1]["addr"], &r["items"][1]["size"]), (&json!(file), &json!(5)), "{r}");
+
+    // A file of it needs a person, and is on the list from then on.
+    assert_eq!(c.get(&file).await, err("not handed over"));
+    let got = c.tap(&json!(file)).await;
+    assert_eq!(got["ok"], true, "{got}");
+    assert_eq!(std::fs::read(c.copy(&a.id, Path::new(&doc))).unwrap(), b"hello");
+    let l = a.ipc(json!({"cmd":"res_ls","term":t})).await;
+    assert!(l["items"].as_array().unwrap().iter().any(|i| i["path"] == doc.as_str() && i["how"] == "screen"), "{l}");
+    let kept: Value = serde_json::from_str(&a.kept()).unwrap();
+    let kept_ok = kept["lists"][&t].as_array().into_iter().flatten().any(|g| g["path"] == doc.as_str() && g["how"] == "screen" && g["ok"] == true);
+    assert!(kept_ok, "{kept}");
+    assert_eq!(c.get(&file).await["ok"], true);
+
+    // What is hidden, and what lies deeper, is not.
+    assert_eq!(c.tap(&json!(addr(&docs.join(".env")))).await, err("not handed over"));
+    assert_eq!(c.ipc(json!({"cmd":"res_dir","addr":addr(&docs.join("sub"))})).await, err("not handed over"));
+    let lists = a.traced("dir", 2).await;
+    let lists: Vec<(&Value, &Value, &Value)> = lists.iter().map(|l| (&l["path"], &l["peer"], &l["result"])).collect();
+    assert_eq!(lists, [(&json!(docs), &json!(c.id), &json!("ok")), (&json!(docs.join("sub")), &json!(c.id), &json!("not handed over"))]);
+    let taps = a.traced("ok", 2).await;
+    let taps: Vec<(&Value, &Value)> = taps.iter().map(|l| (&l["path"], &l["how"])).collect();
+    assert_eq!(taps, [(&json!(docs), &json!("screen")), (&json!(doc), &json!("screen"))]);
+    a.log_has_no("a.md");
 }
 
 /// The deny list is about places in the home directory: run in a process of its own, with a home of its own.
@@ -2541,6 +2611,24 @@ async fn hub_lists_and_gets_a_file() {
 }
 
 #[tokio::test]
+async fn hub_lists_a_folder() {
+    let key = Key::new_local();
+    let a = Rig::start_with(bins_real(), json!({"key": key.to_string()})).await;
+    let (doc, docs) = (a.doc("a.md"), a.files.join("docs"));
+    let (_win, t, _) = a.shows_dirs(&["docs/"], 1).await;
+    let mut p = Phone::of(&a, &key).await;
+    let addr = |p: &Path| res_addr::format(&a.id, &t, p.to_str().unwrap());
+    let r = p.call(json!({"cmd":"res_dir","id":a.id,"addr":addr(&docs)})).await;
+    let item = json!({"name":"a.md","path":doc,"addr":addr(Path::new(&doc)),"size":5,"mtime":r["items"][0]["mtime"]});
+    assert_eq!(r, json!({"event":"res_dir","id":a.id,"path":docs,"items":[item],"more":0}));
+    // Here it is always a person who gets it.
+    let r = p.get(&a.id, &addr(Path::new(&doc))).await;
+    assert_eq!((&r["event"], &r["fresh"]), (&json!("res_get"), &json!(true)), "{r}");
+    assert_eq!(p.call(json!({"cmd":"res_dir","id":a.id,"addr":addr(&a.files)})).await, failed("not handed over"));
+    p.log_has_no("a.md");
+}
+
+#[tokio::test]
 async fn hub_gets_the_old_copy_when_the_device_is_gone() {
     let key = Key::new_local();
     let a = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
@@ -2840,6 +2928,7 @@ async fn an_old_device_is_unsupported() {
     let mut p = Phone::start(&key, "123456789", &at);
     let r = p.call(json!({"cmd":"res_ls","id":"123456789","term":WORK})).await;
     assert_eq!(r, json!({"event":"res_ls","id":"123456789","term":WORK,"unsupported":true}));
+    assert_eq!(p.call(json!({"cmd":"res_dir","id":"123456789","addr":"rapp://123456789/t/d"})).await, failed("unknown op"));
     // One from before `seen` only says less, and no device is taken at its word.
     let (at, _ep) = fake_device(&key, json!({"ok":true,"items":[{"addr":"rapp://1/2/3","path":"/a","how":"said","by":"t","at":1,"size":2,"exists":true,"more":1}, 5]}));
     let mut p = Phone::start(&key, "123456789", &at);

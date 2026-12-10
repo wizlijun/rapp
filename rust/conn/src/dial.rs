@@ -766,11 +766,12 @@ fn is_older(why: Option<&str>) -> bool {
     matches!(why, Some("unknown op" | "bad request"))
 }
 
-/// The longest reply line read for `op` (the hub's `reply_limit`): a session's list, what a terminal shows and the Host's
+/// The longest reply line read for `op` (the hub's `reply_limit`): a session's list or folder, what a terminal shows and the Host's
 /// profile with its avatar are longer than an ordinary reply.
 fn reply_limit(op: &Op) -> usize {
     match op {
         Op::ResList { .. } => RES_LIST_LINE,
+        Op::ResDir { .. } => crate::res::dir::RES_DIR_LINE,
         Op::TermCmd { .. } => TERM_CMD_LINE,
         Op::HostProfile { .. } => rapp_net::line::PROFILE_LINE,
         _ => MAX_LINE,
@@ -945,6 +946,7 @@ mod tests {
     #[test]
     fn only_a_session_s_list_may_be_a_long_reply() {
         assert_eq!(reply_limit(&Op::ResList { term: "t".into(), dirs: false }), 4 << 20);
+        assert_eq!(reply_limit(&Op::ResDir { term: "t".into(), path: "/p".into() }), 8 << 20);
         assert_eq!(reply_limit(&Op::ResGet { term: "t".into(), path: "/p".into(), offset: 0, ui: false }), MAX_LINE);
         assert_eq!(reply_limit(&Op::Ping), MAX_LINE);
         assert_eq!(reply_limit(&Op::HostProfile { avatar: Some("t".into()) }), rapp_net::line::PROFILE_LINE);

@@ -322,16 +322,16 @@ pub struct Open {
 pub async fn open(state: &Arc<State>, term: &str, path: &str, ui: bool, from: (&'static str, Option<String>)) -> Result<Open, Value> {
     let (data, device) = here(state)?;
     alive(state, term).await?;
-    // In an address a `/` stands before the drive.
-    let path = PathBuf::from(if cfg!(windows) { path.strip_prefix('/').unwrap_or(path) } else { path });
+    let path = asked_path(path);
     let (state, term) = (state.clone(), term.to_string());
     let work = move || {
         let (home, grants) = (user_home()?, state.res.list(&term));
         let path = may_read(&Ask { alive: true, grants: &grants, path: &path, ui, home: &home, data: &data }).map_err(Refuse::as_str)?;
         let (file, m) = open_file(&path)?;
-        if ui && state.res.mark_ok(&term, &path) {
+        // One from a folder that was opened joins the list as one tapped.
+        if ui && (state.res.mark_ok(&term, &path) || state.res.add_tapped(&term, path.clone(), now_ms())) {
             // Here, not by whoever asked: that one may have given up by now, and the tap counts all the same.
-            super::log::tapped(&state, &data, &device, (from.0, from.1.as_deref()), &term, &path);
+            super::log::tapped(&state, &data, &device, (from.0, from.1.as_deref()), &term, &path, How::Screen);
             save(&state);
         }
         if ui {
@@ -344,6 +344,11 @@ pub async fn open(state: &Arc<State>, term: &str, path: &str, ui: bool, from: (&
     };
     let opened: Result<Open, &str> = tokio::task::spawn_blocking(work).await.map_err(|_| err("failed"))?;
     opened.map_err(err)
+}
+
+/// `path` as in an address, as a path here: on Windows a `/` stands before the drive.
+pub(super) fn asked_path(path: &str) -> PathBuf {
+    PathBuf::from(if cfg!(windows) { path.strip_prefix('/').unwrap_or(path) } else { path })
 }
 
 /// The regular file at `path`. What may have taken its place since it was checked is not opened: a link is not
@@ -376,17 +381,17 @@ pub(super) fn dir_there(path: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::term_cmd::tests::{dev, Dev, ID};
     use std::fs;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    const T: &str = "term:pty:00000000000000aa";
+    pub(in crate::res) const T: &str = "term:pty:00000000000000aa";
 
     /// A service with the session `T`, whose terminal worker answers `paths` with `paths` (none: not at all), and a
     /// directory for files, links followed.
-    async fn service(paths: Option<Value>) -> (Dev, PathBuf) {
+    pub(in crate::res) async fn service(paths: Option<Value>) -> (Dev, PathBuf) {
         let d = dev(move |req| if req["op"] == "list" { Some(json!({"terms": [{"id": T}]})) } else { paths.clone() }).await;
         let files = fs::canonicalize(d.dir.path()).unwrap().join("files");
         fs::create_dir(&files).unwrap();

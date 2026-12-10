@@ -91,7 +91,6 @@ fn in_opened_folder(a: &Ask, p: &Path) -> bool {
 
 /// The canonical path of a folder to list, or why not. `a.ui` plays no part: what is in a listed folder is told to whoever
 /// asks, as its items' sizes are.
-#[allow(dead_code, reason = "the folder listing (Task 4) calls it")]
 pub fn may_list(a: &Ask) -> Result<PathBuf, Refuse> {
     if !a.alive { return Err(Refuse::NoSession); }
     let folder = |p: &Path| a.grants.iter().any(|g| g.dir && g.path == p);

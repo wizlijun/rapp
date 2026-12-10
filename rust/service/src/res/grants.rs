@@ -65,12 +65,13 @@ struct List {
     turns: Turns,
 }
 
-/// Held by whoever looks at files for the list of a session: those on its screen, and the sizes of those handed over.
-/// Looking can hang, so each has its own turn, and at most one thread hangs for it.
+/// Held by whoever looks at files for the list of a session: those on its screen, the sizes of those handed over, and
+/// what is in one of its folders. Looking can hang, so each has its own turn, and at most one thread hangs for it.
 #[derive(Clone, Default)]
 pub(super) struct Turns {
     pub screen: Arc<tokio::sync::Mutex<()>>,
     pub sizes: Arc<tokio::sync::Mutex<()>>,
+    pub dir: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// Counts the changes after which a session's number of files handed over (`Grants::said`) can be another.

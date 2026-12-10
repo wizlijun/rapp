@@ -121,6 +121,11 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         dirs: bool,
     },
+    /// What is right in the folder `path` of the list of `term`, one level: `{"ok":true,"path","items":[{"name","path",
+    /// "dir"?,"size"?,"mtime","enter"?}],"more"?}`, `path` the folder's with links followed, `enter` on a folder that is
+    /// on the list itself, and `more` how many are left out. Listing it counts as a person's tap on the folder. An older
+    /// device answers "unknown op".
+    ResDir { term: String, path: String },
     /// The bytes of `path`, which `term` has handed over, from `offset` on. `ui`: a person tapped it.
     ResGet {
         term: String,
@@ -411,6 +416,9 @@ mod tests {
         let dirs = json!({"op":"res_list","term":"t","dirs":true});
         assert_eq!(serde_json::from_value::<Op>(dirs.clone()).unwrap(), Op::ResList { term: "t".into(), dirs: true });
         assert_eq!(serde_json::to_value(Op::ResList { term: "t".into(), dirs: true }).unwrap(), dirs);
+        let dir = json!({"op":"res_dir","term":"t","path":"/p"});
+        assert_eq!(serde_json::from_value::<Op>(dir.clone()).unwrap(), Op::ResDir { term: "t".into(), path: "/p".into() });
+        assert_eq!(serde_json::to_value(Op::ResDir { term: "t".into(), path: "/p".into() }).unwrap(), dir);
         let open = json!({"op":"res_open","term":"t","path":"/p"});
         assert_eq!(serde_json::from_value::<Op>(open.clone()).unwrap(), Op::ResOpen { term: "t".into(), path: "/p".into() });
         assert_eq!(serde_json::to_value(Op::ResOpen { term: "t".into(), path: "/p".into() }).unwrap(), open);

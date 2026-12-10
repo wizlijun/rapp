@@ -34,7 +34,7 @@ const TAKE_WAIT: Duration = Duration::from_secs(20);
 /// The same after the bytes of a file: what is still on its way (1 MiB in a channel) can take minutes through a slow relay.
 const TAKE_FILE_WAIT: Duration = Duration::from_secs(300);
 
-/// `res_list`, `res_get`, `res_preview`, `res_put` or `res_open` from another device, behind the gate of the terminal requests. The access record
+/// `res_list`, `res_dir`, `res_get`, `res_preview`, `res_put` or `res_open` from another device, behind the gate of the terminal requests. The access record
 /// has the op and the result only: never a session, path or name; of a list only a refusal.
 pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyhow::Result<()> {
     let r = match op {
@@ -47,6 +47,14 @@ pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> an
             if r["ok"] != true {
                 log_request(state, peer, json!({"op": "res_list"}), &r);
             }
+            r
+        }
+        Op::ResDir { term, path } => {
+            let r = match crate::term::allowed(state) {
+                Err(e) => err(&e),
+                Ok(_) => in_time(ANSWER_WAIT, async { Ok(super::dir::list(state, &term, &path, ("out", peer.id.clone())).await) }).await.unwrap_or_else(|r| r),
+            };
+            log_request(state, peer, json!({"op": "res_dir"}), &r);
             r
         }
         Op::ResOpen { term, path } => {

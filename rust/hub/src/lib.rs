@@ -603,6 +603,7 @@ impl Hub {
             Some("res_get") => Box::pin(res::get(self, v, stop.unwrap_or_default())).await?,
             Some("res_preview") => Box::pin(res::preview(self, v, stop.unwrap_or_default())).await?,
             Some("res_open") => res::open(self, v).await?,
+            Some("res_dir") => res::dir(self, v).await?,
             Some("res_put") => res::put(self, v, stop.unwrap_or_default()).await?,
             Some("res_stop") => res::stop(self, v)?,
             Some("set_service") => services::command(self, v).await?,
