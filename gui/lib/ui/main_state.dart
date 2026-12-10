@@ -5313,7 +5313,7 @@ class MainState extends ChangeNotifier {
       notifyListeners();
       return ParkOutcome.failed;
     }
-    final acting = '$device/$app';
+    final acting = '$device/${_ptyTerm(app)}';
     if (!_inventoryActing.add(acting)) return ParkOutcome.failed;
     notifyListeners();
     // Before the park: the list without it comes with the answer.
@@ -5342,7 +5342,11 @@ class MainState extends ChangeNotifier {
   /// and selects it here; the hint says when it took up the directory's latest conversation instead of its own.
   Future<void> resumeTerm(String device, String key) async {
     final h = hub;
-    if (h == null || !hubUsable) return;
+    if (h == null || !hubUsable) {
+      hint = hubGoneWords;
+      notifyListeners();
+      return;
+    }
     final term = _ptyTerm(key);
     final acting = '$device/$term';
     if (!_inventoryActing.add(acting)) return;

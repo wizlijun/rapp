@@ -223,6 +223,10 @@ void main() {
     expect(await s.parkTerm('111', 'term:pty:b'), ParkOutcome.failed);
     expect(s.hint, 'rapp-hub 没有在运行');
     expect(t.sent.where((m) => m['cmd'] == 'park_term'), isEmpty);
+    s.hint = '';
+    await s.resumeTerm('111', 'k1');
+    expect(s.hint, 'rapp-hub 没有在运行');
+    expect(t.sent.where((m) => m['cmd'] == 'resume_term'), isEmpty);
   });
 
   test('set_grouping_leaves_the_inventory', () async {

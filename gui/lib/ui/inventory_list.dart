@@ -221,15 +221,8 @@ class _InventoryListState extends State<InventoryList> {
         return c != 0 ? c : a.$1.compareTo(b.$1);
       });
     final more = f.pages.values.any((p) => p.next != null);
-    // A device's numbers cannot be split by project: in a project or 自由区 the fold says how many it lists.
-    final String label;
-    if (!state.scope.filters) {
-      label = '$word ${_total(k)} ›';
-    } else if (!f.open || f.pages.values.any((p) => p.waiting && p.rows.isEmpty)) {
-      label = '$word ›';
-    } else {
-      label = '$word ${shown.length}${more ? '+' : ''} ›';
-    }
+    // A device's numbers cannot be split by project: in a project or 自由区 the fold has none.
+    final label = state.scope.filters ? '$word ›' : '$word ${_total(k)} ›';
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
     return FoldMore(
       key: ValueKey('inventory-folded-${k.name}'),

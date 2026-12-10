@@ -293,8 +293,10 @@ void main() {
     await boot(tester);
     await tap(tester, key('group-inventory'));
     // 222's card is in its tier, without buttons.
-    expect(find.descendant(of: key('inventory-tier-working'), matching: find.byType(Text)), findsWidgets);
     expect(key('inventory-222/term:pty:z'), findsOneWidget);
+    final z = tester.getTopLeft(key('inventory-222/term:pty:z')).dy;
+    expect(z, greaterThan(tester.getTopLeft(key('inventory-tier-working')).dy));
+    expect(z, lessThan(tester.getTopLeft(key('inventory-tier-idle')).dy));
     expect(key('inventory-park-222/term:pty:z'), findsNothing);
     expect(key('inventory-record-222/term:pty:z'), findsNothing);
     expect(key('inventory-park-111/term:pty:a'), findsOneWidget);
@@ -311,6 +313,28 @@ void main() {
       expect(sentOf(cmd).where((m) => m['id'] == '222'), isEmpty, reason: cmd);
     }
     expect(sentOf('ended_terms').single['id'], '111');
+  });
+
+  testWidgets('in_a_project_the_folds_carry_no_number', (tester) async {
+    records['111'] = {'parked': 2, 'ended': 0};
+    ended[('111', true)] = [
+      {'key': 'p1', 'name': 'p1', 'how': 'parked', 'at': now - 60},
+      {'key': 'p2', 'name': 'p2', 'how': 'parked', 'at': now - 30},
+    ];
+    await boot(tester);
+    await tap(tester, key('group-inventory'));
+    expect(find.text('已收起 2 ›'), findsOneWidget);
+    final p = s.createProject('P')!;
+    s.addMember(p.id, const AppRef('111', 'term:pty:p1', 'p1'));
+    s.switchProject(p.id);
+    await settle(tester);
+    expect(find.descendant(of: key('inventory-fold-parked'), matching: find.text('已收起 ›')), findsOneWidget);
+    await tap(tester, key('inventory-fold-parked'));
+    expect(key('inventory-ended-111/p1'), findsOneWidget);
+    expect(key('inventory-ended-111/p2'), findsNothing);
+    expect(find.descendant(of: key('inventory-fold-parked'), matching: find.text('已收起 ›')), findsOneWidget);
+    expect(find.textContaining('已收起 1'), findsNothing);
+    expect(find.textContaining('已收起 2'), findsNothing);
   });
 
   testWidgets('a_device_that_fails_keeps_the_others', (tester) async {
