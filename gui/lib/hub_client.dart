@@ -1067,7 +1067,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   Future<({String term, String? convo})> resumeTerm(String id, String term, {required String app}) async {
     try {
       final m = await _request({'cmd': 'resume_term', 'id': id, 'term': term, 'app': app}, 'term_resumed');
-      return (term: '${m['term']}', convo: _str(m['convo']));
+      return (term: _str(m['term']) ?? term, convo: _str(m['convo']));
     } finally {
       try {
         await terms(id);

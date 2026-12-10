@@ -468,6 +468,18 @@ List<({SessionEntry entry, int depth, String? by})> nestEntries(MainState state,
         (entry: item, depth: depth, by: by),
     ];
 
+/// What [e]'s terminal program says it is doing, while the session itself is up (it takes the lamp's word's place);
+/// null otherwise.
+TermPs? shownPs(SessionEntry e) {
+  final ps = e.ps;
+  if (ps == null) return null;
+  return switch (e.lamp) {
+    Lamp.disconnected || Lamp.connecting || Lamp.offline => null,
+    Lamp.notOpened when e.standby != Standby.open => null,
+    _ => ps,
+  };
+}
+
 class SessionBlock extends StatelessWidget {
   const SessionBlock({
     super.key,
@@ -481,9 +493,18 @@ class SessionBlock extends StatelessWidget {
     this.outside = false,
     this.depth = 0,
     this.by,
+    this.title,
+    this.more = const [],
   });
   final MainState state;
   final SessionEntry entry;
+
+  /// The first line in place of the label, the window's title and the name, when there is one (盘点: what it is
+  /// for).
+  final String? title;
+
+  /// More on the second line, after the rest (盘点: how long it has been open).
+  final List<String> more;
 
   /// How many levels in the card is, under the terminal that opened it; and who did, in words, where it is not under
   /// that one ([nestEntries]).
@@ -511,16 +532,7 @@ class SessionBlock extends StatelessWidget {
 
   bool get _cli => isTermApp(entry.app);
 
-  /// What a terminal's program says it is doing, while the session itself is up; it takes the lamp's word's place.
-  TermPs? get _ps {
-    final ps = entry.ps;
-    if (ps == null) return null;
-    return switch (entry.lamp) {
-      Lamp.disconnected || Lamp.connecting || Lamp.offline => null,
-      Lamp.notOpened when entry.standby != Standby.open => null,
-      _ => ps,
-    };
-  }
+  TermPs? get _ps => shownPs(entry);
 
   CardPart get _status {
     if (entry.viewOnly) return const CardPart(otherUserCardText);
@@ -546,14 +558,14 @@ class SessionBlock extends StatelessWidget {
     final row = _cli ? state.termRowFor(entry.id, entry.app) : null;
     final ps = _ps;
     return cardLines(
-      title: firstTitle([label, window], entry.title),
+      title: firstTitle([title, label, window], entry.title),
       kind: _cli ? CardKind.cli : CardKind.gui,
       program: _cli ? (entry.program ?? ps?.app) : guiAppName(entry.app, entry.appName),
       // A card open elsewhere says where in place of 没有打开.
       status: entry.openOn != null && ps == null ? null : _status,
       extraStatus: [if (ps != null && entry.inferred) const CardPart('推断')],
       where: _cli ? (row == null ? null : termDisplayName(row.name, row.host)) : windowsWord(windows),
-      others: [if (showDevice || entry.openOn != null) entry.device, ?entry.openOn],
+      others: [if (showDevice || entry.openOn != null) entry.device, ?entry.openOn, ...more],
       message: programMessage(ps),
     );
   }

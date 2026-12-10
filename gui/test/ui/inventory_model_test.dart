@@ -58,6 +58,8 @@ void main() {
   test('endedWords', () {
     expect(endedWords(20000, const TermEnded('k', 'n', how: 'parked', at: 20000 - 3 * 3600 - 5)), '3 小时前收起');
     expect(endedWords(100, const TermEnded('k', 'n', at: 50)), '不到 1 分钟前断开');
+    // No end time: no time either (not 1970).
+    expect(endedWords(1800000000, const TermEnded('k', 'n', how: 'parked')), '收起');
   });
 
   test('recordLine', () {
@@ -85,5 +87,8 @@ void main() {
     expect(recordLine({'t': 'open', 'at': at})!.body, isNull);
     expect(recordLine({'t': 'nope', 'at': at}), isNull);
     expect(recordLine({'at': at}), isNull);
+    // A line without a time: its words alone.
+    expect(recordLine({'t': 'open'})!.head, '打开');
+    expect(recordLine({'t': 'open', 'at': 0})!.head, '打开');
   });
 }

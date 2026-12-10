@@ -187,6 +187,44 @@ void main() {
     expect(s.hint, 'no shell to start');
   });
 
+  test('park_and_resume_send_once_while_on_their_way', () async {
+    final first = s.parkTerm('111', 'term:pty:b');
+    expect(s.inventoryActing('111', 'term:pty:b'), isTrue);
+    expect(s.inventoryActing('111', 'b'), isTrue);
+    expect(await s.parkTerm('111', 'term:pty:b'), ParkOutcome.failed);
+    expect(await first, ParkOutcome.done);
+    expect(s.inventoryActing('111', 'term:pty:b'), isFalse);
+    expect(t.sent.where((m) => m['cmd'] == 'park_term'), hasLength(1));
+
+    final resume = s.resumeTerm('111', 'k1');
+    expect(s.inventoryActing('111', 'k1'), isTrue);
+    await s.resumeTerm('111', 'term:pty:k1');
+    await resume;
+    await settle();
+    expect(s.inventoryActing('111', 'k1'), isFalse);
+    expect(t.sent.where((m) => m['cmd'] == 'resume_term'), hasLength(1));
+  });
+
+  test('a_record_by_its_bare_key', () async {
+    t.onSend = (m) {
+      if (m['cmd'] == 'term_record') {
+        t.emit({'event': 'term_record', 'req': m['req'], 'id': m['id'], 'term': m['term'], 'row': {'key': 'k1', 'name': 'n'}});
+      }
+    };
+    final r = await s.termRecord('111', 'k1');
+    expect(t.sent.last['term'], 'term:pty:k1');
+    expect(r.row.key, 'k1');
+  });
+
+  test('parking_without_the_hub_says_so', () async {
+    await t.die();
+    await settle();
+    expect(s.hubUsable, isFalse);
+    expect(await s.parkTerm('111', 'term:pty:b'), ParkOutcome.failed);
+    expect(s.hint, 'rapp-hub 没有在运行');
+    expect(t.sent.where((m) => m['cmd'] == 'park_term'), isEmpty);
+  });
+
   test('set_grouping_leaves_the_inventory', () async {
     expect(s.inventory, isFalse);
     s.setInventory(true);

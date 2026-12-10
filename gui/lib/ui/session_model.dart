@@ -113,6 +113,9 @@ String openVerb(Lamp? lamp, {bool takenOver = false}) => switch (lamp) {
       _ => '切到',
     };
 
+/// What the 会话 tab (and its 盘点) says when there is nothing to list.
+const noSessionsWords = '没有打开的会话。到「设备」里打开一个 app。';
+
 enum Grouping { device, app, project }
 
 String groupingLabel(Grouping g) => switch (g) {

@@ -1274,6 +1274,12 @@ void main() {
       expect(t.sent.last['cmd'], 'terms');
       t.emit({'event': 'terms', 'id': 'd1', 'terms': [], 'req': t.sent.last['req']});
       expect(await r, (term: 'term:pty:k', convo: 'latest'));
+      // An answer without its term: the one asked for, not "null".
+      final r2 = hub.resumeTerm('d1', 'term:pty:k2', app: 'Terminal');
+      t.emit({'event': 'term_resumed', 'id': 'd1', 'req': t.sent.last['req']});
+      await Future<void>.delayed(Duration.zero);
+      t.emit({'event': 'terms', 'id': 'd1', 'terms': [], 'req': t.sent.last['req']});
+      expect(await r2, (term: 'term:pty:k2', convo: null));
 
       // ended_terms
       var e = hub.endedTerms('d1', parked: true);

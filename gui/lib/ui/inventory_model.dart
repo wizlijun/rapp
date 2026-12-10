@@ -1,6 +1,6 @@
 // 盘点 (session history part 3, spec §9): the tiers sessions are listed in, and the words for how long and for a
 // record's lines. Pure functions only.
-import '../hub_client.dart' show TermEnded;
+import '../hub_client.dart' show HubException, TermEnded;
 
 /// The tiers of 盘点, in the order they are listed (S7).
 enum Tier { waiting, fault, done, working, idle }
@@ -64,11 +64,19 @@ String howWord(String? how) => switch (how) {
       _ => '断开',
     };
 
-/// 「3 小时前收起」 for ended terminal [r]: [spanWords] since it ended, then [howWord].
-String endedWords(int now, TermEnded r) => '${spanWords(now - r.at)}前${howWord(r.how)}';
+/// 「3 小时前收起」 for ended terminal [r]: [spanWords] since it ended, then [howWord]; only the latter when its end
+/// time is not known.
+String endedWords(int now, TermEnded r) => r.at <= 0 ? howWord(r.how) : '${spanWords(now - r.at)}前${howWord(r.how)}';
 
-/// A record's timeline [line] in words: [head] is its local time (`MM-dd HH:mm:ss`) and what happened; a `stop`
-/// has the screen's text as [body]. Null for a line not shown.
+/// A request's failure in the device's or the hub's own words.
+String failureWords(Object e) => switch (e) {
+      HubException(:final message) => message,
+      StateError(:final message) => message,
+      _ => '$e',
+    };
+
+/// A record's timeline [line] in words: [head] is its local time (`MM-dd HH:mm:ss`, none when the line has no time)
+/// and what happened; a `stop` has the screen's text as [body]. Null for a line not shown.
 ({String head, String? body})? recordLine(Map<String, dynamic> line) {
   String? str(String k) => line[k] is String ? line[k] as String : null;
   final what = switch (str('t')) {
@@ -88,11 +96,12 @@ String endedWords(int now, TermEnded r) => '${spanWords(now - r.at)}前${howWord
     _ => null,
   };
   if (what == null) return null;
-  return (head: '${_stamp(line['at'])} $what', body: str('t') == 'stop' ? str('text') ?? '' : null);
+  final at = line['at'] is num ? (line['at'] as num).toInt() : 0;
+  return (head: at <= 0 ? what : '${_stamp(at)} $what', body: str('t') == 'stop' ? str('text') ?? '' : null);
 }
 
-String _stamp(Object? at) {
-  final t = DateTime.fromMillisecondsSinceEpoch((at is num ? at.toInt() : 0) * 1000);
+String _stamp(int at) {
+  final t = DateTime.fromMillisecondsSinceEpoch(at * 1000);
   String two(int n) => n.toString().padLeft(2, '0');
   return '${two(t.month)}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}:${two(t.second)}';
 }

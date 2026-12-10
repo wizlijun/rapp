@@ -5304,10 +5304,18 @@ class MainState extends ChangeNotifier {
 
   /// 收起 text terminal [app] of [device] (a person does: not asked who opened it). [ParkOutcome.busy]: its program
   /// works or asks, nothing said yet (the caller asks, then parks with [force]). Parked, a card of it open here goes
-  /// as 结束终端 takes it, with 「已收起 <名字>」; a refusal is the hint.
+  /// as 结束终端 takes it, with 「已收起 <名字>」; a refusal is the hint. While one is on its way ([inventoryActing])
+  /// another is [ParkOutcome.failed] at once, nothing sent.
   Future<ParkOutcome> parkTerm(String device, String app, {bool force = false}) async {
     final h = hub;
-    if (h == null || !hubUsable) return ParkOutcome.failed;
+    if (h == null || !hubUsable) {
+      hint = hubGoneWords;
+      notifyListeners();
+      return ParkOutcome.failed;
+    }
+    final acting = '$device/$app';
+    if (!_inventoryActing.add(acting)) return ParkOutcome.failed;
+    notifyListeners();
     // Before the park: the list without it comes with the answer.
     final name = _inventoryTitle(device, app);
     try {
@@ -5317,8 +5325,10 @@ class MainState extends ChangeNotifier {
       final words = e is HubException ? e.message : '$e';
       if (words == 'busy') return ParkOutcome.busy;
       hint = ['unknown op', 'unsupported'].any(words.contains) ? '这台设备的 rApp 太旧，不能收起终端' : words;
-      notifyListeners();
       return ParkOutcome.failed;
+    } finally {
+      _inventoryActing.remove(acting);
+      if (!_disposed) notifyListeners();
     }
     if (_disposed) return ParkOutcome.done;
     final r = _records['$device/$app'];
@@ -5333,7 +5343,10 @@ class MainState extends ChangeNotifier {
   Future<void> resumeTerm(String device, String key) async {
     final h = hub;
     if (h == null || !hubUsable) return;
-    final term = key.startsWith('term:pty:') ? key : 'term:pty:$key';
+    final term = _ptyTerm(key);
+    final acting = '$device/$term';
+    if (!_inventoryActing.add(acting)) return;
+    notifyListeners();
     final project = currentProject;
     try {
       final r = await _waitTerm(device, '正在接回终端…', () => h.resumeTerm(device, term, app: _launcherOf(device)),
@@ -5349,9 +5362,21 @@ class MainState extends ChangeNotifier {
       if (_disposed) return;
       hint = _resumeWords(e);
       _showConsentPrompt(device, e);
+    } finally {
+      _inventoryActing.remove(acting);
     }
     if (!_disposed) notifyListeners();
   }
+
+  /// 收起 or 接回 of text terminal [term] (`term:pty:<key>`, or its key) on [device] is on its way: its buttons wait.
+  bool inventoryActing(String device, String term) => _inventoryActing.contains('$device/${_ptyTerm(term)}');
+  final _inventoryActing = <String>{};
+
+  /// Text terminal [key] as `term:pty:<key>`, whether it is the key or that already.
+  static String _ptyTerm(String key) => key.startsWith('term:pty:') ? key : 'term:pty:$key';
+
+  /// What 盘点 says when there is no hub to ask.
+  static const hubGoneWords = 'rapp-hub 没有在运行';
 
   /// What the hint says when 接回 failed with [e].
   static String _resumeWords(Object e) => switch (e) {
@@ -5364,15 +5389,16 @@ class MainState extends ChangeNotifier {
   /// A page of [device]'s ended text terminals from row [from]: the [parked] ones, or all the others.
   Future<TermEndedPage> endedTerms(String device, {required bool parked, int from = 0}) async {
     final h = hub;
-    if (h == null || !hubUsable) throw StateError('rapp-hub 没有在运行');
+    if (h == null || !hubUsable) throw StateError(hubGoneWords);
     return h.endedTerms(device, parked: parked, from: from);
   }
 
-  /// A page of text terminal [term]'s (`term:pty:<key>`) record on [device], from byte [from] of its timeline.
+  /// A page of text terminal [term]'s (`term:pty:<key>`, or its key) record on [device], from byte [from] of its
+  /// timeline.
   Future<TermRecord> termRecord(String device, String term, {int from = 0}) async {
     final h = hub;
-    if (h == null || !hubUsable) throw StateError('rapp-hub 没有在运行');
-    return h.termRecord(device, term, from: from);
+    if (h == null || !hubUsable) throw StateError(hubGoneWords);
+    return h.termRecord(device, _ptyTerm(term), from: from);
   }
 
   /// 全部清掉: forgets the saved terminals [keys] of [device].
