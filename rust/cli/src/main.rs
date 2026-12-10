@@ -9,6 +9,7 @@ mod emit;
 // Called on Windows only; its tests run everywhere.
 #[cfg_attr(not(windows), allow(dead_code))]
 mod gui;
+mod host;
 mod ipc;
 mod components;
 mod ctx;
@@ -103,7 +104,7 @@ async fn main() {
             }
             // An agent asking for JSON gets its usage error as JSON too.
             let own = argv.iter().take_while(|a| *a != "--").any(|a| a == "--json");
-            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth" | "trust" | "audit")) && own {
+            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth" | "trust" | "audit" | "host")) && own {
                 out::Out { json: true }.fail("usage", &line, None);
             }
             eprintln!("{line}\n{}", args::USAGE);
@@ -203,6 +204,7 @@ async fn main() {
         Cmd::Tokens { what, json } => tokens::run(what, json).await,
         Cmd::Trust { what, json } => trust::run(what, json).await,
         Cmd::Audit { days, json } => audit::run(days, json),
+        Cmd::Host { what, opts } => host::run(what, opts).await,
         Cmd::Statusline { agy } => statusline::run(agy),
         Cmd::Emit { .. } => emit::run(cmd).await,
         Cmd::Res { what, json } => res::run(what, json).await,

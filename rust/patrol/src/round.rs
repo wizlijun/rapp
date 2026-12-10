@@ -71,6 +71,11 @@ impl Emit {
     pub fn sent(&mut self, sink: bool, said: String) {
         self.result = Some((sink, said));
     }
+
+    /// What [`Emit::sent`] was told.
+    pub fn result(&self) -> Option<(bool, String)> {
+        self.result.clone()
+    }
 }
 
 pub struct Round {
