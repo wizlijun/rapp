@@ -7,7 +7,7 @@ mod fake;
 #[path = "common/pty.rs"]
 mod pty;
 
-use fake::{fake_bin_unrenamed, fake_bin_waits, fake_codex_keys};
+use fake::{fake_agy, fake_bin_unrenamed, fake_bin_waits, fake_codex_keys};
 use pty::{key_of, short_dir, socket_of, wait_dir, wait_status, zsh_setup, zsh_window, Viewer, Window, WAIT};
 use rapp_term::by::By;
 use rapp_term::pty::saved::{self, Snapshot};
@@ -116,6 +116,11 @@ async fn with_codex_waits(waits: &str) -> Option<(tempfile::TempDir, PathBuf, te
 
 /// [`with_codex`] whose `codex` `make` writes into the directory it is given, with the log it is given.
 async fn with_codex_made(make: impl FnOnce(&Path, &Path)) -> Option<(tempfile::TempDir, PathBuf, tempfile::TempDir, Window, String, PathBuf)> {
+    with_made("codex -a on-request", make).await
+}
+
+/// [`with_codex_made`] that runs `cmd`, a program `make` wrote.
+async fn with_made(cmd: &str, make: impl FnOnce(&Path, &Path)) -> Option<(tempfile::TempDir, PathBuf, tempfile::TempDir, Window, String, PathBuf)> {
     let (d, term, home) = zsh_setup()?;
     std::fs::write(d.path().join("term.json"), json!({ "history": true }).to_string()).unwrap();
     let (bin, log) = (home.path().join("bin"), home.path().join("codex.log"));
@@ -126,7 +131,7 @@ async fn with_codex_made(make: impl FnOnce(&Path, &Path)) -> Option<(tempfile::T
     let key = key_of(&term, "t").await;
     let mut v = viewer(&term, "%").await;
     at_prompt(&term).await;
-    say(&mut v, "codex -a on-request").await;
+    say(&mut v, cmd).await;
     wait_log(&log, 1).await;
     wait_state(&term, "idle").await;
     Some((d, term, home, w, key, log))
@@ -223,6 +228,44 @@ async fn a_tag_that_does_not_show_is_not_kept() {
     assert_eq!(read_log(&log), ["-a on-request".to_string(), format!("/rename rapp-{key}")]);
     let s = snapshot(&term, &key);
     assert_eq!((s.end.unwrap().how.as_str(), s.convo), ("parked", None));
+}
+
+/// Antigravity takes up a conversation by its id only: the tag that took is looked up in its own list, and that id kept.
+#[tokio::test]
+async fn park_keeps_the_id_an_agy_tag_names() {
+    let id = "5238833b-f43e-4d70-bbf0-314fda88c1a5";
+    let Some((_d, term, _home, mut w, key, log)) = with_made("agy --effort low", |bin, log| {
+        fake_agy(bin, log, Some(id));
+    })
+    .await
+    else {
+        return;
+    };
+    let at = Instant::now();
+    assert_eq!(park(&term, None, false).await, json!({ "ok": true }));
+    gone_within(&mut w, at, Duration::from_millis(5000));
+    assert_eq!(read_log(&log), ["--effort low".to_string(), format!("/rename rapp-{key}")]);
+    let s = snapshot(&term, &key);
+    let want = saved::Convo { prog: "agy".into(), how: "id".into(), value: id.into() };
+    assert_eq!((s.end.unwrap().how.as_str(), s.convo), ("parked", Some(want)));
+}
+
+/// A tag the list does not show is not kept: Antigravity would open an empty conversation by it.
+#[tokio::test]
+async fn an_agy_tag_not_in_its_list_is_not_kept() {
+    let Some((_d, term, _home, mut w, key, log)) = with_made("agy", |bin, log| {
+        fake_agy(bin, log, None);
+    })
+    .await
+    else {
+        return;
+    };
+    let at = Instant::now();
+    assert_eq!(park(&term, None, false).await, json!({ "ok": true }));
+    let took = gone_within(&mut w, at, Duration::from_millis(5500));
+    assert_eq!(read_log(&log), [String::new(), format!("/rename rapp-{key}")]);
+    let s = snapshot(&term, &key);
+    assert_eq!((s.end.unwrap().how.as_str(), s.convo), ("parked", None), "took {took:?}");
 }
 
 #[tokio::test]

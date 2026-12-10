@@ -24,6 +24,9 @@ struct Resume {
     rename: Option<&'static str>,
     /// How it takes up one conversation by its handle.
     back: Option<Back>,
+    /// The arguments that have it list its conversations, a row each that begins with the id and ends with the name: for a
+    /// program that takes up an id only, the id of the one a tag named is looked up there ([`id_named`]).
+    list: Option<&'static [&'static str]>,
 }
 
 /// How a program takes up one conversation by its handle ([`saved::Convo`]).
@@ -80,6 +83,7 @@ const TABLE: &[Resume] = &[
         pin: Some("--session-id"),
         rename: Some("/rename"),
         back: Some(Back::Opt { opt: "--resume", name: true }),
+        list: None,
     },
     Resume {
         prog: "codex",
@@ -104,6 +108,7 @@ const TABLE: &[Resume] = &[
         pin: None,
         rename: Some("/rename"),
         back: Some(Back::Sub { word: "resume" }),
+        list: None,
     },
     Resume {
         prog: "opencode",
@@ -119,6 +124,44 @@ const TABLE: &[Resume] = &[
         pin: Some("-s"),
         rename: None,
         back: Some(Back::Opt { opt: "-s", name: false }),
+        list: None,
+    },
+    // Antigravity: `--continue` is the last conversation in the directory it starts in. It takes a name, but no name will
+    // take one up: `--conversation <name>` opens an empty one and says nothing.
+    Resume {
+        prog: "agy",
+        how: How::Append("--continue", &["-c", "--continue", "--conversation", "-r", "--resume"]),
+        value_options: &[
+            "--add-dir",
+            "--agent",
+            "--effort",
+            "--mode",
+            "--model",
+            "--project",
+            "--settings",
+            "--log-file",
+            "--input-format",
+            "--output-format",
+            "--json-schema",
+            "--print-timeout",
+            "-i",
+            "--prompt-interactive",
+            "-p",
+            "--print",
+            "--prompt",
+        ],
+        // It takes no word of its own; a prompt is the value of an option.
+        words: Words::Dir {
+            subs: &[
+                "acp", "agent", "agents", "changelog", "conversations", "help", "install", "login", "logout", "mcp", "mic-serve",
+                "models", "plugin", "plugins", "remote-control", "update", "usage",
+            ],
+            prompt: &["-i", "--prompt-interactive", "-p", "--print", "--prompt"],
+        },
+        pin: None,
+        rename: Some("/rename"),
+        back: Some(Back::Opt { opt: "--conversation", name: false }),
+        list: Some(&["conversations", "list", "--limit", "0"]),
     },
 ];
 
@@ -197,6 +240,30 @@ pub fn tag_ok(name: &str) -> bool {
 /// The command that names the conversation of the program `prog` (a name, or a path to it), if it has one.
 pub fn rename_of(prog: &str) -> Option<&'static str> {
     entry(prog)?.rename
+}
+
+/// The arguments that have the program `prog` list its conversations, when a name it was given will not take one up: the id
+/// is looked up there ([`id_named`]).
+pub fn list_of(prog: &str) -> Option<&'static [&'static str]> {
+    entry(prog)?.list
+}
+
+/// The id of the one conversation named `name` in `rows`, what [`list_of`] printed: the first word of the only row that has
+/// the shape of a UUID there and ends in the name, after a blank. None when no row does, or more than one.
+pub fn id_named(rows: &str, name: &str) -> Option<String> {
+    let mut found = rows.lines().map(str::trim_end).filter_map(|row| {
+        let id = row.split_whitespace().next().filter(|w| is_uuid(w))?;
+        row.strip_suffix(name).filter(|r| r.ends_with(char::is_whitespace) && r.len() > id.len()).map(|_| id.to_string())
+    });
+    let id = found.next()?;
+    found.next().is_none().then_some(id)
+}
+
+/// The variables a command line sets for its program ([`prefix`]): each name and its value, quotes taken off.
+pub fn variables(cmd: &str) -> Vec<(String, String)> {
+    let words = split(cmd);
+    let at = prefix(&words).unwrap_or(0);
+    words[..at].iter().filter(|w| sets_variable(w)).filter_map(|w| w.split_once('=')).map(|(n, v)| (n.to_string(), unquote(v))).collect()
 }
 
 /// `argv` with an id of ours for its conversation right after the program, and that id; none when its program takes none,
@@ -442,7 +509,7 @@ pub enum Asked {
 }
 
 /// The options whose next word is a session, beside the `value_options`: `prefill` leaves a command with one of them alone.
-const SESSION: [&str; 5] = ["-r", "--resume", "-s", "--session", "--session-id"];
+const SESSION: [&str; 6] = ["-r", "--resume", "-s", "--session", "--session-id", "--conversation"];
 
 /// What the command line `cmd` is for.
 pub fn asked(cmd: &str) -> Asked {
@@ -879,8 +946,10 @@ mod tests {
         assert_eq!(cols("claude"), Some((Some("--session-id"), Some("/rename"), Some(Back::Opt { opt: "--resume", name: true }))));
         assert_eq!(cols("codex"), Some((None, Some("/rename"), Some(Back::Sub { word: "resume" }))));
         assert_eq!(cols("opencode"), Some((Some("-s"), None, Some(Back::Opt { opt: "-s", name: false }))));
-        assert_eq!(cols("agy"), None);
-        assert_eq!([rename_of("claude"), rename_of("/opt/bin/codex"), rename_of("opencode"), rename_of("agy")], [Some("/rename"), Some("/rename"), None, None]);
+        assert_eq!(cols("agy"), Some((None, Some("/rename"), Some(Back::Opt { opt: "--conversation", name: false }))));
+        assert_eq!([rename_of("claude"), rename_of("/opt/bin/codex"), rename_of("opencode"), rename_of("agy")], [Some("/rename"), Some("/rename"), None, Some("/rename")]);
+        assert_eq!([list_of("claude"), list_of("codex"), list_of("opencode")], [None, None, None]);
+        assert_eq!(list_of("/Users/x/.local/bin/agy"), Some(&["conversations", "list", "--limit", "0"][..]));
     }
 
     #[test]
@@ -1179,5 +1248,59 @@ mod tests {
         for c in ["npm run dev", "python train.py --epochs 3", "", "vim 'a b'"] {
             assert_eq!(prefill(c), c);
         }
+    }
+
+    /// Antigravity takes up the last conversation in its directory with `--continue`, and one by its id only; a name is looked
+    /// up in its list ([`id_named`]).
+    #[test]
+    fn agy_goes_on_by_id_or_with_the_last_one() {
+        assert_eq!(prefill("agy --effort low"), "agy --effort low --continue");
+        assert_eq!(prefill("agy -i 'fix it' --model m"), "agy --model m --continue");
+        assert_eq!(prefill("agy --prompt-interactive=hi"), "agy --continue");
+        for stays in ["agy -c", "agy --conversation=x", "agy conversations list", "agy usage", "agy -- x"] {
+            assert_eq!(prefill(stays), stays);
+        }
+        assert_eq!(asked("agy mcp list"), Asked::Other);
+        assert_eq!(asked("agy -i 'fix it'"), Asked::Program(Some("fix it".into())));
+        assert_eq!(split_convo(&format!("agy --conversation={U} --effort low")), ("agy --effort low".into(), Some(convo("agy", "id", U))));
+        assert_eq!(split_convo(&format!("agy -r {U}")), ("agy".into(), Some(convo("agy", "id", U))));
+        let snap = |cmd: &str, convo: Option<saved::Convo>| Snapshot { cmd: Some(cmd.into()), prog: saved::clean_cmd(cmd).1, convo, ..Default::default() };
+        let got = |s: &Snapshot| fill(s, "/bin/zsh", UTF8, |_| true).map(|f| (f.text, f.how));
+        let want = |text: &str, how: &'static str| Some((text.to_string(), how));
+        assert_eq!(got(&snap("agy --effort low", Some(convo("agy", "id", U)))), want(&format!("agy --effort low --conversation {U}"), "id"));
+        assert_eq!(got(&snap(&format!("agy -c --conversation {U}"), Some(convo("agy", "id", U)))), want(&format!("agy --conversation {U}"), "id"));
+        // A name will not do.
+        assert_eq!(got(&snap("agy --effort low", Some(convo("agy", "tag", "rapp-x")))), want("agy --effort low --continue", "latest"));
+        assert_eq!(got(&snap("env HOME=/h agy", None)), want("env HOME=/h agy --continue", "latest"));
+    }
+
+    #[test]
+    fn id_named_finds_only_the_one_row() {
+        let rows = format!(
+            "Saved conversations: 4 (total 1 MB)\n\nID                                    SIZE      MODIFIED          STATUS  TITLE\n\
+             {U}  480.0 KB  2026-12-11 03:55  idle    rapp-1796734500T00\n\
+             840e4324-7753-4eab-b579-eace2a6fa6fb  12.4 MB   2026-11-26 15:16  idle    Gemini 订阅余额 rapp-x\n\
+             b74a25e3-28e2-42f0-8c2c-cf7ce7ca5403  384.0 KB  2026-11-26 15:48  idle    (untitled)\n\
+             99566865-95ca-4cee-b538-1c90c641df52  384.0 KB  2026-11-26 15:48  idle    xrapp-y  \n"
+        );
+        assert_eq!(id_named(&rows, "rapp-1796734500T00").as_deref(), Some(U));
+        assert_eq!(id_named(&rows, "rapp-x").as_deref(), Some("840e4324-7753-4eab-b579-eace2a6fa6fb"));
+        // Only a whole name, after a blank.
+        assert_eq!(id_named(&rows, "rapp-y"), None);
+        assert_eq!(id_named(&rows, "rapp-1796734500T0"), None);
+        assert_eq!(id_named(&rows, "TITLE"), None);
+        // Two of that name: neither.
+        let twice = format!("{rows}11111111-2222-4333-8444-555555555555  1 KB  2026-12-11 03:56  idle    rapp-1796734500T00\n");
+        assert_eq!(id_named(&twice, "rapp-1796734500T00"), None);
+        assert_eq!(id_named("", "rapp-x"), None);
+    }
+
+    #[test]
+    fn variables_are_the_ones_set_before_the_program() {
+        let v = |n: &str, val: &str| (n.to_string(), val.to_string());
+        assert_eq!(variables("env HOME=/h XDG_DATA_HOME='/a b' agy -c"), [v("HOME", "/h"), v("XDG_DATA_HOME", "/a b")]);
+        assert_eq!(variables("FOO=1 agy X=2"), [v("FOO", "1")]);
+        assert_eq!(variables("agy"), []);
+        assert_eq!(variables("env -i HOME=/h agy"), []);
     }
 }

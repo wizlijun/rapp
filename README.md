@@ -46,7 +46,7 @@ Upgrades preserve the data directory and saved hosts. The legacy relay configura
 ### Pick up your text terminals after a restart
 
 - After the host restarts, reopen your text terminals in the same directories. Where possible, the command that was running is already filled in. Click 「恢复…」 (Restore) in the device's terminal list, or run `rapp term restore` on the host
-- Return to the exact session you left, even with two open in one directory, when the program tells rApp how to resume it (macOS and Linux hosts). Otherwise, for Claude Code, Codex and OpenCode, rApp fills in the command that continues the latest conversation
+- Return to the exact session you left, even with two open in one directory, when the program tells rApp how to resume it (macOS and Linux hosts). Otherwise, for Claude Code, Codex, OpenCode and Antigravity (agy), rApp fills in the command that continues the latest conversation
 - The command never runs by itself: read it, then press Enter
 - Run only programs you trust: rApp trusts every program under your user account, and any of them can change the command that is filled in
 - Set `"programResume": false` in `local/term.json` on the host to stop using commands that programs report; this applies to terminals opened afterwards
