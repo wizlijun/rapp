@@ -198,7 +198,7 @@ impl Worker {
             self.audit_open(audit::via::SEND, who, st, &verdict, &trust, &text, t.note.as_deref());
             return Ok(());
         }
-        let card = Card {
+        let mut card = Card {
             seq: st.st().map_or(0, |s| s.seq) + 1,
             target: term_of(st),
             caller,
@@ -218,7 +218,9 @@ impl Worker {
             told: false,
             window: None,
             wid: 0,
+            head: Default::default(),
         };
+        card.reword();
         self.gate.put(card);
         drop(step);
         self.show_card(st).await;
@@ -606,7 +608,7 @@ impl Worker {
                 return Some(refused(if ended { &e } else { code::LEFT_OPEN }, st));
             }
         };
-        let card = Card {
+        let mut card = Card {
             seq: at.st().map_or(0, |s| s.seq) + 1,
             target: Term { id: pty_id(&at), name: at.name.clone(), cwd: at.cwd.clone().or(Some(cwd.into())) },
             caller,
@@ -626,7 +628,9 @@ impl Worker {
             told: false,
             window: None,
             wid: 0,
+            head: Default::default(),
         };
+        card.reword();
         let id = card.target.id.clone();
         self.gate.put(card);
         self.show_card(&at).await;
@@ -777,6 +781,7 @@ mod tests {
             told: false,
             window: None,
             wid: 0,
+            head: Default::default(),
         }
     }
 
