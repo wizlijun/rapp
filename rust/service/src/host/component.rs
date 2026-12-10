@@ -298,13 +298,7 @@ impl Host {
             _ => None,
         });
         let why = why.or_else(|| self.patrol_why.clone().filter(|_| self.cfg.patrol));
-        let why = match checked {
-            Check::AllowAll(w) => Some(w),
-            Check::Unknown(p) => why.or(Some(format!("不认识 {p} 的权限配置，没有检查"))),
-            Check::Warn(w) => why.or(Some(w)),
-            Check::Fine => why,
-        };
-        match why {
+        match reason(checked, why) {
             Some(why) => ctx.degraded(&why),
             None => ctx.running(),
         }
@@ -629,6 +623,19 @@ async fn unless_stopped<F: Future>(ctx: &Ctx, f: F) -> Option<F::Output> {
     }
 }
 
+/// What the status says: the other reason, then a hint that does not stop the Host (it is not a notice: status text only).
+fn reason(checked: Check, why: Option<String>) -> Option<String> {
+    match checked {
+        Check::AllowAll(w) => Some(w),
+        Check::Unknown(p) => why.or(Some(format!("不认识 {p} 的权限配置，没有检查"))),
+        Check::Warn(w) => Some(match why {
+            Some(y) => format!("{y}；{w}"),
+            None => w,
+        }),
+        Check::Fine => why,
+    }
+}
+
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -640,6 +647,16 @@ mod tests {
 
     fn host(dir: &str) -> HostComponent {
         HostComponent { opts: HostOpts::system(), dir: dir.into(), old_key: Arc::default(), allow_all: Arc::default() }
+    }
+
+    #[test]
+    fn a_warning_is_said_with_the_other_reason_and_not_instead_of_it() {
+        let w = || Check::Warn("W".into());
+        assert_eq!(reason(w(), None), Some("W".into()));
+        assert_eq!(reason(w(), Some("patrol".into())), Some("patrol；W".into()));
+        assert_eq!(reason(Check::Fine, Some("patrol".into())), Some("patrol".into()));
+        assert_eq!(reason(Check::Unknown("x".into()), Some("patrol".into())), Some("patrol".into()));
+        assert_eq!(reason(Check::AllowAll("A".into()), Some("patrol".into())), Some("A".into()));
     }
 
     #[test]
