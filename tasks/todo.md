@@ -131,6 +131,8 @@ iPhone、iPad、安卓手机、安卓平板各过一遍：
 - [ ] 8. Windows 设备：没有收起、接回按钮，没有折叠
 - [ ] 9. 发一句带 `API_KEY=abc123` 的话当第一句：盘点里是 `API_KEY=‹密钥›`；本机 `rapp term show` 的起因照旧
 - [ ] 10. 新装、没项目、没历史：「会话」里只多一个「盘点」芯片，点进去和「会话」一样空
+- [ ] 11. Windows 机器同步这一段时跑一次 `scripts/check-windows.ps1`：`rust/term/src/pty/local.rs` 的 `Status::first`、`Status::started` 新加了 2 处 `cfg(not(unix))` 的分支（本机只用假 C 编译器过了 Windows 目标的 clippy）
+- [ ] 12. 收起时那个终端没回话（比如 holder 卡住）：不弹确认框，提示「终端没有回应，稍后再试」；展开「已收起」时一台设备没问到，点那行灰字能重问
 
 ### Host 能力分层第 1 段：`rapp host`、组件巡检、跨 harness 技能（feat/host-cli-p1，2026-12-10）
 
