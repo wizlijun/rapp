@@ -35,7 +35,11 @@ impl Track {
     pub fn cmd(&mut self, raw: &str) {
         let (_, found) = resume::split_convo(raw);
         self.prog = saved::clean_cmd(raw).1;
-        (self.id, self.tag, self.no_tag) = (None, None, false);
+        // The last conversation there may be the one the user named.
+        let goes_on = found.is_none()
+            && self.prog.as_deref().is_some_and(|p| resume::rename_of(p).is_some())
+            && raw.split_whitespace().skip(1).any(|w| matches!(w, "-c" | "--continue" | "--last"));
+        (self.id, self.tag, self.no_tag) = (None, None, self.no_tag && goes_on);
         self.take(found);
     }
 
@@ -184,6 +188,25 @@ mod tests {
         t.cmd("codex -a on-request");
         t.text("/rename mine");
         assert_eq!(t.now(), now(Some(saved::Convo { prog: "codex".into(), how: "tag".into(), value: "mine".into() }), true));
+    }
+
+    #[test]
+    fn going_on_with_the_last_one_keeps_the_users_name() {
+        for goes_on in ["claude -c", "claude --continue --model haiku", "codex resume --last"] {
+            let mut t = Track::new(None);
+            t.cmd("claude");
+            t.text("/rename mine");
+            t.cmd(goes_on);
+            assert_eq!(t.now(), now(None, true), "{goes_on}");
+        }
+        // Not a new one, nor one by its handle, nor another program.
+        for other in ["claude", "claude --resume rapp-x", "npm test -c", "opencode --continue"] {
+            let mut t = Track::new(None);
+            t.cmd("claude");
+            t.text("/rename mine");
+            t.cmd(other);
+            assert!(!t.now().no_tag, "{other}");
+        }
     }
 
     #[test]

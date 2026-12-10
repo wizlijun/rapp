@@ -197,10 +197,9 @@ impl Tap {
             return;
         }
         self.put(What::State(ps.map(State::of)));
-        // Only now: a key told in between would be in the queue before the stop, and the next one not be told.
-        if ps.is_some_and(|p| p.state != "working") {
-            self.keyed.store(false, Ordering::Release);
-        }
+        // Only now: a key told in between would be in the queue before the status, and the next one not be told. Each status
+        // has its first key told, also `working`: typed then, it is no answer to a question any more.
+        self.keyed.store(false, Ordering::Release);
     }
 
     /// The terminal ends: what was told before this call is written, then `end`, and nothing after it. The future has all that
@@ -310,7 +309,7 @@ pub struct Recorder {
     /// Which conversation the program is in, and what was said of that last.
     convo: convo::Track,
     told: convo::Now,
-    /// Notes were lost since the last one: what they said is not known.
+    /// Notes were lost, and some told before them may still come: what the lost ones said is not known until those are in.
     blind: bool,
 }
 
@@ -384,20 +383,13 @@ impl Recorder {
             What::State(s) => self.state(at, s, now, &mut acts),
         }
         self.write_held(now, &mut acts);
-        let convo = self.convo.now();
-        if convo != self.told {
-            self.told = convo.clone();
-            acts.push(Act::Convo(convo));
-        }
+        acts.append(&mut self.tell());
         acts
     }
 
     /// What `what` says of the conversation the program is in. From the text as it was sent: the words of a command are only
     /// looked at, not kept.
     fn follow(&mut self, what: &What) {
-        if std::mem::take(&mut self.blind) {
-            self.convo.blind();
-        }
         match what {
             What::Text { text: Some(t), .. } => self.convo.text(t),
             // In a program that reads lines, that is how a text to it is told. What is behind something in its line is no command.
@@ -406,6 +398,26 @@ impl Recorder {
             What::Keys => self.convo.keys(self.was.as_ref().map(|w| w.state.as_str())),
             _ => {}
         }
+        // Lost notes are newer than all that were in the queue: none of those may give back what they may have voided.
+        if self.blind {
+            self.convo.blind();
+        }
+    }
+
+    /// No note waits any more: those that were lost are behind all that came. What is known now is said, if that is news.
+    pub fn caught_up(&mut self) -> Vec<Act> {
+        self.blind = false;
+        self.tell()
+    }
+
+    /// [`Act::Convo`] when the handle is not the one said last.
+    fn tell(&mut self) -> Vec<Act> {
+        let now = self.convo.now();
+        if now == self.told {
+            return Vec::new();
+        }
+        self.told = now.clone();
+        vec![Act::Convo(now)]
     }
 
     /// What of `what` is in no line. Also to be called for a note that comes too late to be written: the screen may show it.
@@ -437,10 +449,13 @@ impl Recorder {
         self.stop.is_some()
     }
 
-    /// `n` notes did not get here, or lines not into the file.
+    /// `n` notes did not get here, or lines not into the file. Until [`Recorder::caught_up`] the handle is void after each note.
     pub fn lose(&mut self, n: u64) {
         self.lost += n;
-        self.blind |= n > 0;
+        if n > 0 {
+            self.blind = true;
+            self.convo.blind();
+        }
     }
 
     /// When [`Recorder::tick`] is to be called, if nothing happens before.
@@ -712,10 +727,7 @@ async fn keep(shared: &Shared, dir: &Path, start: Line, mut inbox: Inbox, shot: 
                 out.all(|| vec![Act::Write(l)]);
             }
             if let Some(n) = note.take() {
-                if !rec.waits() {
-                    rev.mark_unchanged();
-                }
-                out.all(|| rec.on(n, t0.elapsed()));
+                take(n, &inbox, &mut rec, &mut out, &mut rev, t0);
             }
             if tick {
                 if rec.waits() && rev.has_changed().unwrap_or(false) {
@@ -731,6 +743,10 @@ async fn keep(shared: &Shared, dir: &Path, start: Line, mut inbox: Inbox, shot: 
         let due = rec.due().map(|d| if rec.waits() { d.min(t0.elapsed() + PEEK) } else { d });
         let look = switch.looked.unwrap_or(t0) + LOOK;
         rec.lose(inbox.lost.swap(0, Ordering::Relaxed));
+        // Lost while nothing more comes: it is said all the same.
+        if switch.on && inbox.notes.is_empty() {
+            out.all(|| rec.caught_up());
+        }
         tokio::select! {
             biased;
             ctl = inbox.ctl.recv() => {
@@ -740,11 +756,9 @@ async fn keep(shared: &Shared, dir: &Path, start: Line, mut inbox: Inbox, shot: 
                         if switch.on {
                             rec.lose(inbox.lost.swap(0, Ordering::Relaxed));
                             while let Ok(n) = inbox.notes.try_recv() {
-                                if !rec.waits() {
-                                    rev.mark_unchanged();
-                                }
-                                out.all(|| rec.on(n, t0.elapsed()));
+                                take(n, &inbox, &mut rec, &mut out, &mut rev, t0);
                             }
+                            out.all(|| rec.caught_up());
                         }
                         let _ = done.send(());
                         continue;
@@ -755,6 +769,7 @@ async fn keep(shared: &Shared, dir: &Path, start: Line, mut inbox: Inbox, shot: 
                 if switch.on {
                     drain(None, &mut inbox, &mut rec, &mut out, &mut switch, t0);
                     rec.lose(inbox.lost.swap(0, Ordering::Relaxed));
+                    out.all(|| rec.caught_up());
                     if switch.covers(end.line.at()) {
                         out.all(|| rec.finish(end.line));
                     }
@@ -768,6 +783,17 @@ async fn keep(shared: &Shared, dir: &Path, start: Line, mut inbox: Inbox, shot: 
             _ = tokio::time::sleep_until(t0 + due.unwrap_or_default()), if due.is_some() => tick = true,
             _ = tokio::time::sleep_until(look) => {}
         }
+    }
+}
+
+/// Has `rec` take the note `n` in; with that, all that was lost before is behind once nothing else waits.
+fn take(n: Note, inbox: &Inbox, rec: &mut Recorder, out: &mut Out, rev: &mut tokio::sync::watch::Receiver<u64>, t0: Instant) {
+    if !rec.waits() {
+        rev.mark_unchanged();
+    }
+    out.all(|| rec.on(n, t0.elapsed()));
+    if inbox.notes.is_empty() {
+        out.all(|| rec.caught_up());
     }
 }
 
@@ -1264,7 +1290,7 @@ mod tests {
     }
 
     #[test]
-    fn keys_are_of_interest_once_after_each_stop() {
+    fn keys_are_of_interest_once_after_each_status() {
         let (tap, mut inbox) = Tap::new();
         let ps = |state: &str| serde_json::from_value::<Ps>(serde_json::json!({ "state": state, "seq": 1 })).unwrap();
         let mut keys = || {
@@ -1273,8 +1299,10 @@ mod tests {
         };
         assert_eq!((keys(), tap.wants_keys(), keys()), (1, false, 0));
         tap.state(Some(&ps("working")));
-        assert_eq!(keys(), 0);
+        assert_eq!(keys(), 1);
         tap.state(Some(&ps("blocked")));
+        assert_eq!(keys(), 1);
+        tap.state(None);
         assert_eq!(keys(), 1);
     }
 
@@ -1538,12 +1566,18 @@ mod tests {
         assert_eq!(acts, [kept, Act::Convo(id.clone())]);
         assert_eq!(convos(&rec.on(started.clone(), ms(10))), None);
         assert_eq!(convos(&rec.on(note(What::Text { text: Some("/clear".into()), cut: false }), ms(20))), Some(none.clone()));
-        // Notes that did not come may have said anything.
+        // Notes that did not come may have said anything. They are newer than all that still come: what came before them gives
+        // the handle not back, until all of that is in.
         assert_eq!(convos(&rec.on(started.clone(), ms(30))), Some(id.clone()));
         rec.lose(2);
-        assert_eq!(convos(&rec.on(note(What::Text { text: Some("hi".into()), cut: false }), ms(40))), Some(none.clone()));
+        assert_eq!(convos(&rec.on(started.clone(), ms(40))), Some(none.clone()));
         rec.lose(0);
         assert_eq!(convos(&rec.on(note(What::Text { text: Some("hi".into()), cut: false }), ms(50))), None);
+        assert_eq!(convos(&rec.caught_up()), None);
+        assert_eq!(convos(&rec.on(started.clone(), ms(55))), Some(id.clone()));
+        // Lost when nothing more comes.
+        rec.lose(1);
+        assert_eq!(convos(&rec.caught_up()), Some(none.clone()));
         // So may what happened while it was switched off.
         assert_eq!(convos(&rec.on(started.clone(), ms(60))), Some(id.clone()));
         assert_eq!(convos(&rec.again(None)), Some(none.clone()));
@@ -1557,6 +1591,67 @@ mod tests {
         // Typed ahead in a program that reads lines.
         assert_eq!(convos(&rec.on(started.clone(), ms(120))), Some(id.clone()));
         assert_eq!(convos(&rec.on(note(What::Ahead { line: "/clear".into(), rest: false, cut: false }), ms(130))), Some(none));
+    }
+
+    /// A thread that runs `steps` beside the keeping of `sh`'s timeline, from `inbox` on.
+    async fn beside(sh: &Shared, inbox: Inbox, steps: impl Future<Output = ()>) {
+        let d = tempfile::tempdir().unwrap();
+        tokio::select! {
+            _ = keep(sh, d.path(), Line::Open { at: 1, by: None }, inbox, hist::shot, true) => panic!("it ended"),
+            _ = steps => {}
+        }
+    }
+
+    fn known(sh: &Shared) -> Option<String> {
+        sh.convo.lock().unwrap().known.as_ref().map(|c| c.value.clone())
+    }
+
+    /// The queue was full, and `/clear` found no place: the command before it, still in the queue, gives the id not back.
+    #[tokio::test]
+    async fn what_came_before_a_lost_note_gives_no_handle_back() {
+        const U: &str = "22c8464d-35c8-454b-9bfe-739267c093a4";
+        let (mut sh, _rx) = crate::pty::reply::tests::shared();
+        sh.meta.key = "0123456789abcdef".into();
+        let (tap, inbox) = Tap::new();
+        assert!(sh.tap.set(tap).is_ok());
+        let tap = sh.tap.get().unwrap();
+        tap.cmd(&format!("claude --session-id {U}"));
+        (1..QUEUE).for_each(|_| tap.text("x"));
+        tap.text("/clear");
+        assert_eq!(tap.lost.load(Ordering::Relaxed), 1);
+        beside(&sh, inbox, async {
+            tap.sync(Duration::from_secs(5)).await;
+            assert_eq!(*sh.convo.lock().unwrap(), convo::Now::default());
+            // All of those are in: what comes now counts again.
+            tap.cmd(&format!("claude --session-id {U}"));
+            tap.sync(Duration::from_secs(5)).await;
+            assert_eq!(known(&sh).as_deref(), Some(U));
+        })
+        .await;
+    }
+
+    /// The first key of each status is told: typed while the program works, it is no answer to its question any more.
+    #[tokio::test]
+    async fn keys_while_it_works_void_the_handle() {
+        const U: &str = "22c8464d-35c8-454b-9bfe-739267c093a4";
+        let (mut sh, _rx) = crate::pty::reply::tests::shared();
+        sh.meta.key = "0123456789abcdef".into();
+        let (tap, inbox) = Tap::new();
+        assert!(sh.tap.set(tap).is_ok());
+        let tap = sh.tap.get().unwrap();
+        let ps = |state: &str, seq: u64| serde_json::from_value::<Ps>(serde_json::json!({ "state": state, "seq": seq })).unwrap();
+        beside(&sh, inbox, async {
+            tap.cmd(&format!("claude --session-id {U}"));
+            tap.state(Some(&ps("blocked", 1)));
+            tap.keys();
+            tap.sync(Duration::from_secs(5)).await;
+            assert_eq!(known(&sh).as_deref(), Some(U), "an answer");
+            tap.state(Some(&ps("working", 2)));
+            tap.keys();
+            tap.sync(Duration::from_secs(5)).await;
+            assert_eq!(known(&sh), None);
+        })
+        .await;
     }
 
     #[tokio::test]
