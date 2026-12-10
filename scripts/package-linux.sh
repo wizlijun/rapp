@@ -229,6 +229,7 @@ terminal resume commands (`programResume` in `term.json`), OpenCode AI tool
 status/restore/command-strip/button support (including >120-column windows and
 scope-previewed Always Allow), clickable terminal files and URLs via `xdg-open`
 with linked document assets, remote Mac default-app open for large files,
+file-fetch progress/speed/ETA and compressed image/video preview support,
 customizable ask-before-download threshold, the `资源` fetched-files list,
 and document card/outline companions (`rapp res card`/`toc`, stored in
 `files/cards/` and shown/generated from the viewer),
@@ -249,7 +250,7 @@ close-line delivery).
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.172); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.173); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity
