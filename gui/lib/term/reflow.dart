@@ -596,6 +596,18 @@ class _Builder {
     return a.width + sep + textWidth(word) > wrapAt;
   }
 
+  /// Did the CLI break a word between [a] and [b]? Greedy wrapping breaks only a word too long for a row (a long
+  /// path): [a] reaches the edge and its last word with [b]'s first is wider than a row holds. Only a word with a
+  /// separator, so prose that happens to end at the edge keeps its blank.
+  bool _broke(_Line a, _Line b) {
+    if (a.width < wrapAt) return false;
+    final last = a.text.substring(a.text.lastIndexOf(' ') + 1);
+    final sp = b.text.indexOf(' ');
+    final word = last + (sp < 0 ? b.text : b.text.substring(0, sp));
+    if (!word.contains('/') && !word.contains(r'\')) return false;
+    return textWidth(word) > wrapAt - b.indent;
+  }
+
   void _prose(int a, int b) {
     var cur = <String>[];
     var buf = StringBuffer();
@@ -621,7 +633,7 @@ class _Builder {
         final joined = _wraps(prev, l);
         trace?.call(prev.text, t, joined);
         if (joined) {
-          final sep = _wide(prev.text.runes.last) && _wide(t.runes.first) ? '' : ' ';
+          final sep = (_wide(prev.text.runes.last) && _wide(t.runes.first)) || _broke(prev, l) ? '' : ' ';
           buf.write(sep);
           buf.write(t);
           continue;

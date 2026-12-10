@@ -327,8 +327,9 @@ class TermFiles extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The lines of the current screen that can have a path in them, wrapped rows joined.
-  Iterable<String> _lines() sync* {
+  /// The lines of the current screen that can have a path in them, wrapped rows joined; with [broken], also the words a
+  /// program broke across rows itself, joined as the device joins them (no reason to ask: their pieces are asked for).
+  Iterable<String> _lines({bool broken = false}) sync* {
     final screen = model.screen, wrapped = model.wrapped;
     final line = StringBuffer();
     for (var y = 0; y < screen.length; y++) {
@@ -338,11 +339,15 @@ class TermFiles extends ChangeNotifier {
       line.clear();
       if (hasSeparator(text)) yield text;
     }
+    if (!broken) return;
+    for (final w in brokenWords([for (final l in screen) l.text])) {
+      if (hasSeparator(w.text)) yield w.text;
+    }
   }
 
   /// The known writings on the current screen.
   Set<String> _written() => {
-        for (final text in _lines())
+        for (final text in _lines(broken: true))
           for (final t in targetsIn(text, files: _files))
             if (t.target case FileTarget(:final written)) written,
       };
