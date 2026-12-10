@@ -214,7 +214,7 @@ pub async fn share(state: &State, cmd: &Value) -> Value {
         Ok(Some((id, _))) => {
             let note = cmd["note"].as_str().map(str::to_string);
             let proto = cmd["proto"].as_str().map(str::to_string);
-            let op = Op::Share { ports: cmd["ports"].clone(), note, allow: cmd["allow"].clone(), proto };
+            let op = Op::Share { ports: cmd["ports"].clone(), note, allow: cmd["allow"].clone(), proto, lease: None };
             return match ask_there(state, &id, &op).await {
                 Ok((reply, _)) => ok(json!({"shared": reply["shared"]})),
                 Err(e) => e,
@@ -257,7 +257,7 @@ pub async fn unshare(state: &State, cmd: &Value) -> Value {
     match target(state, cmd) {
         Err(e) => return e,
         Ok(Some((id, _))) => {
-            return match ask_there(state, &id, &Op::Unshare { port: cmd["port"].clone() }).await {
+            return match ask_there(state, &id, &Op::Unshare { port: cmd["port"].clone(), lease: false }).await {
                 Ok((reply, _)) => ok(json!({"was": reply["was"]})),
                 Err(e) => e,
             };

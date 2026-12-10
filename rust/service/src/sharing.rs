@@ -291,7 +291,7 @@ async fn answer(state: &Arc<State>, op: &Op, peer: &Peer) -> Value {
             let known: Vec<Value> = state.paired.list().iter().map(|(fp, n)| device(fp, n)).collect();
             ok(json!({"shares": shares, "known": known}))
         }
-        Op::Share { ports, note, allow, proto } => {
+        Op::Share { ports, note, allow, proto, .. } => {
             let mut req = json!({"ports": ports, "allow": allow, "proto": proto});
             if let Some(note) = note {
                 req["note"] = json!(note);
@@ -317,7 +317,7 @@ async fn answer(state: &Arc<State>, op: &Op, peer: &Peer) -> Value {
                 Err(e) => refused(state, peer, name, e),
             }
         }
-        Op::Unshare { port } => match unshare(state, port, &by) {
+        Op::Unshare { port, .. } => match unshare(state, port, &by) {
             Ok(was) => ok(json!({"was": was})),
             Err(e) => refused(state, peer, name, e),
         },
