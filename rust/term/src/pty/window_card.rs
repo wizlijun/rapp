@@ -3,14 +3,15 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The card serve asks the holder to show; `seq` is the card's, `line` the whole text of the line.
+/// The card serve asks the holder to show; `seq` is the number serve gave the card for windows (unique in that serve,
+/// never the card's own `seq`), `line` the whole text of the line.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct WindowCard {
     pub seq: u64,
     pub line: String,
 }
 
-/// What was typed in the window to the card `seq`: y allows this once, n refuses.
+/// What was typed in the window to the card shown as `seq` ([`WindowCard::seq`]): y allows this once, n refuses.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct WindowAnswer {
     pub seq: u64,

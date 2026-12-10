@@ -350,7 +350,7 @@ impl Gate {
         shown_in(&lock(&self.cards), window).cloned()
     }
 
-    /// What was typed in the windows of `live` to the card each shows, by its [`Card::wid`]: its target, its `seq`, and the
+    /// What was typed in the windows of `live` to the card each shows, by its [`Card::wid`]: its target, that number, and the
     /// key of a person's reply it stands for ([`ALLOW`] or [`DENY`]). An answer to a card the window does not show (now)
     /// is none.
     pub fn window_answers(&self, live: &[Status], id_of: impl Fn(&Status) -> String) -> Vec<(String, u64, &'static str)> {
@@ -359,7 +359,7 @@ impl Gate {
             .filter_map(|s| {
                 let a = s.answer()?;
                 let c = shown_in(&cards, &id_of(s)).filter(|c| c.wid == a.seq)?;
-                Some((c.target.id.clone(), c.seq, if a.allow { ALLOW } else { DENY }))
+                Some((c.target.id.clone(), c.wid, if a.allow { ALLOW } else { DENY }))
             })
             .collect()
     }
@@ -592,14 +592,14 @@ mod tests {
         g.put(other);
         let (a, b) = (g.card("term:pty:a").unwrap().wid, g.card("term:pty:b").unwrap().wid);
         assert_ne!(a, b, "both have seq 1, but not the same number in a window");
-        assert_eq!(g.window_answers(&[st("a", true, Some((a, true)))], id), [("term:pty:a".to_string(), 1, ALLOW)]);
-        assert_eq!(g.window_answers(&[st("a", true, Some((a, false)))], id), [("term:pty:a".to_string(), 1, DENY)]);
+        assert_eq!(g.window_answers(&[st("a", true, Some((a, true)))], id), [("term:pty:a".to_string(), a, ALLOW)]);
+        assert_eq!(g.window_answers(&[st("a", true, Some((a, false)))], id), [("term:pty:a".to_string(), a, DENY)]);
         assert!(g.window_answers(&[st("a", true, Some((1, true)))], id).is_empty(), "the card's seq is not its number");
         assert!(g.window_answers(&[st("a", true, Some((b, true)))], id).is_empty(), "another card's number");
         assert!(g.window_answers(&[st("a", true, None)], id).is_empty());
         assert!(g.window_answers(&[st("c", true, Some((a, true)))], id).is_empty(), "a window that shows no card");
         // b's window answers b, never a.
-        assert_eq!(g.window_answers(&[st("b", true, Some((b, true)))], id), [("term:pty:b".to_string(), 1, ALLOW)]);
+        assert_eq!(g.window_answers(&[st("b", true, Some((b, true)))], id), [("term:pty:b".to_string(), b, ALLOW)]);
         // Once it has a result, nothing answers it.
         g.settle("term:pty:a", Outcome::Allowed);
         assert!(g.window_answers(&[st("a", true, Some((a, true)))], id).is_empty());
@@ -621,12 +621,12 @@ mod tests {
         let (wa, wb) = (g.card("term:pty:a").unwrap().wid, g.card("term:pty:b").unwrap().wid);
         assert_eq!(g.shown_in("term:pty:host").map(|c| c.wid), Some(wb));
         let y_b = [st("host", true, Some((wb, true)))];
-        assert_eq!(g.window_answers(&y_b, id), [("term:pty:b".to_string(), 1, ALLOW)]);
+        assert_eq!(g.window_answers(&y_b, id), [("term:pty:b".to_string(), wb, ALLOW)]);
         g.settle("term:pty:b", Outcome::Allowed);
         assert_eq!(g.shown_in("term:pty:host").map(|c| c.wid), Some(wa));
         assert!(g.window_answers(&y_b, id).is_empty(), "b's y, still in the status, is not a's");
         assert!(g.waiting("term:pty:a").is_some());
-        assert_eq!(g.window_answers(&[st("host", true, Some((wa, true)))], id), [("term:pty:a".to_string(), 1, ALLOW)]);
+        assert_eq!(g.window_answers(&[st("host", true, Some((wa, true)))], id), [("term:pty:a".to_string(), wa, ALLOW)]);
     }
 
     /// A number in a window is never one an earlier serve gave: they start at the clock.

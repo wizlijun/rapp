@@ -286,9 +286,9 @@ impl Worker {
     /// Takes what was typed in a window to the card it shows as a person's reply from this device; then voids and expires
     /// what must be, audits it, and ends a terminal that was opened for a card that came to nothing.
     pub(crate) async fn sweep_cards(&self, live: &[Status], partial: bool) {
-        for (target, seq, key) in self.gate.window_answers(live, pty_id) {
+        for (target, wid, key) in self.gate.window_answers(live, pty_id) {
             let here = self.here.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            self.answer_card_at(&target, Some(seq), &[key.to_string()], None, here, Some(audit::at::WINDOW)).await;
+            self.answer_card_at(&target, None, Some(wid), &[key.to_string()], None, here, Some(audit::at::WINDOW)).await;
         }
         for (card, outcome) in self.gate.sweep(live, partial, pty_id) {
             self.settled(&card, &outcome, None, None).await;
@@ -351,13 +351,24 @@ impl Worker {
     /// A person's answer to the card on `term`, through `reply` (§4.7): `ALLOW` sends what waits if the terminal is as it
     /// was; `DENY` sends nothing, with `said` for the one who asked. Anything else is refused, and nothing is sent.
     pub(crate) async fn answer_card(&self, term: &str, seq: Option<u64>, keys: &[String], said: Option<&str>, by: Option<String>) -> Value {
-        self.answer_card_at(term, seq, keys, said, by, None).await
+        self.answer_card_at(term, seq, None, keys, said, by, None).await
     }
 
-    /// [`Self::answer_card`], given where the person answered (`at`, for the audit) when that is not the app.
-    async fn answer_card_at(&self, term: &str, seq: Option<u64>, keys: &[String], said: Option<&str>, by: Option<String>, at: Option<&str>) -> Value {
+    /// [`Self::answer_card`], given where the person answered (`at`, for the audit) when that is not the app. `wid`: the
+    /// number of the card a window answered ([`Card::wid`]); another card waiting on `term` by then is not answered.
+    #[allow(clippy::too_many_arguments)]
+    async fn answer_card_at(
+        &self,
+        term: &str,
+        seq: Option<u64>,
+        wid: Option<u64>,
+        keys: &[String],
+        said: Option<&str>,
+        by: Option<String>,
+        at: Option<&str>,
+    ) -> Value {
         let Some(card) = self.gate.waiting(term) else { return json!({ "error": code::CHANGED }) };
-        if seq.is_some_and(|s| s != card.seq) {
+        if seq.is_some_and(|s| s != card.seq) || wid.is_some_and(|w| w != card.wid) {
             return json!({ "error": code::CHANGED });
         }
         let outcome = match keys {
@@ -747,5 +758,24 @@ mod tests {
         assert!(w.gate.waiting("term:pty:a").is_some(), "another window");
         w.sweep_cards(&[window_st(&host_name, Some((wid, false)))], true).await;
         assert_eq!(w.gate.card("term:pty:a").unwrap().result.map(|r| r.0), Some(Outcome::Denied(None)));
+    }
+
+    /// A window's answer is to the card it was shown with: once that card settled and another of the same seq was put on
+    /// the same target, the old answer answers nothing.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_window_answer_to_a_settled_card_answers_not_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = Worker::new("t".into(), crate::serve::ServeOpts::new(dir.path().join("term.json")), tokio::sync::mpsc::unbounded_channel().0);
+        let t = "term:pty:a";
+        w.gate.put(waiting_card(t, "term:pty:host"));
+        let old = w.gate.card(t).unwrap().wid;
+        w.gate.settle(t, Outcome::Void);
+        w.gate.put(waiting_card(t, "term:pty:host"));
+        let new = w.gate.card(t).unwrap().wid;
+        assert_eq!(w.answer_card_at(t, None, Some(old), &[gate::DENY.into()], None, None, Some(audit::at::WINDOW)).await, json!({"error": code::CHANGED}));
+        assert!(w.gate.waiting(t).is_some(), "the new card still waits");
+        assert_eq!(w.answer_card_at(t, None, Some(new), &[gate::DENY.into()], None, None, Some(audit::at::WINDOW)).await, json!({"ok": true}));
+        assert_eq!(w.gate.card(t).unwrap().result.map(|r| r.0), Some(Outcome::Denied(None)));
     }
 }
