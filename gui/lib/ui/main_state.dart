@@ -5202,10 +5202,16 @@ class MainState extends ChangeNotifier {
     }
 
     try {
-      final ids = await _waitTerm(device, '正在恢复终端…', () => hub!.restoreTerms(device, keys, app: _launcherOf(device)));
+      final r = await _waitTerm(device, '正在恢复终端…', () => hub!.restoreTerms(device, keys, app: _launcherOf(device)));
       if (_disposed) return;
-      stage(ids);
-      hint = '已恢复 ${ids.length} 个终端';
+      stage(r.ids);
+      const why = '接的是这个目录最近一次对话，可能不是原来那次';
+      final n = r.ids.length, m = r.latest.length;
+      hint = m == 0
+          ? '已恢复 $n 个终端'
+          : n == 1
+              ? '已恢复 1 个终端；$why'
+              : '已恢复 $n 个终端；其中 $m 个$why';
     } catch (e) {
       if (_disposed) return;
       hint = newTermWords(e);
