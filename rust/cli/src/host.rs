@@ -6,6 +6,7 @@ use crate::out::Out;
 use rapp_patrol::config::{Config, NO_CONFIG};
 use rapp_patrol::install::{self, Harness};
 use rapp_patrol::round::{self, Emit, Patrol};
+use rapp_patrol::summary;
 use rapp_patrol::{terms, Now, Row};
 use serde_json::{json, Value};
 use std::ffi::OsString;
@@ -13,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const CALL: Duration = Duration::from_secs(30);
+/// How long the Host's name is asked of the service.
+const NAME_WAIT: Duration = Duration::from_secs(2);
 /// The exit code of a patrol after which the Host is to look (as bin/host's).
 pub const WAKE: i32 = 10;
 
@@ -26,6 +29,7 @@ pub enum What {
     Emit { key: String, text: String, level: String, force: bool },
     Patrol { dry: bool },
     Install { harness: Harness },
+    Profile,
 }
 
 #[derive(Debug, PartialEq, Default)]
@@ -34,7 +38,7 @@ pub struct Opts {
     pub json: bool,
 }
 
-pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol 或 install";
+pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install 或 profile";
 
 pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
     let Some((verb, rest)) = args.split_first() else { return Err(format!("要写 {VERBS}")) };
@@ -64,6 +68,7 @@ pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
         "decide" => none(What::Decide, &words)?,
         "rules" => none(What::Rules, &words)?,
         "patrol" => none(What::Patrol { dry }, &words)?,
+        "profile" => none(What::Profile, &words)?,
         "install" => {
             let h = harness.ok_or("要写 --harness claude 或 --harness codex")?;
             let harness = Harness::parse(&h).ok_or(format!("--harness 只能是 claude 或 codex：{h}"))?;
@@ -125,6 +130,16 @@ async fn component_patrols() -> bool {
     }
 }
 
+/// The Host's name when its profile has none: the Host component's `name` (`host` when its settings have none, or the
+/// service does not answer).
+async fn component_name() -> String {
+    let named = match ipc::call(json!({"cmd": "components"}), NAME_WAIT).await {
+        Ok(r) => r["components"].as_array().into_iter().flatten().find(|c| c["id"] == "host").and_then(|c| c["config"]["name"].as_str().map(String::from)),
+        Err(Gone) => None,
+    };
+    named.filter(|n| !n.is_empty()).unwrap_or_else(|| "host".into())
+}
+
 /// Sends one report as `rapp emit` does: whether the center service has it, and what it said, as `--json` prints it.
 async fn send(level: &str, key: &str, text: &str) -> (bool, String) {
     let mut c = json!({"cmd": "emit", "level": level, "text": text, "key": key});
@@ -180,7 +195,8 @@ pub async fn run(what: What, o: Opts) {
                 out.fail("usage", &format!("{} 不是目录", dir.display()), None);
             }
             let rows = terms().await.unwrap_or_else(|e| out.fail("failed", &format!("没看成终端：{e}"), None));
-            let i = round::init(&dir, &rows).unwrap_or_else(|e| fail_of(out, &e));
+            let name = component_name().await;
+            let i = round::init(&dir, &rows, &name, chrono::Local::now().date_naive()).unwrap_or_else(|e| fail_of(out, &e));
             let mut lines = Vec::new();
             if i.config_written {
                 lines.push(format!("已写出默认配置：{}", dir.join(rapp_patrol::config::FILE).display()));
@@ -260,6 +276,17 @@ pub async fn run(what: What, o: Opts) {
                 out.ok(json!({"line": o.line, "wakes": o.wakes}), &o.line)
             }
             say_wake(out, &o.line, &o.wakes)
+        }
+        What::Profile => {
+            let cfg = needs_config(out, &dir);
+            let name = match cfg.profile.and_then(|p| p.name) {
+                Some(n) => n,
+                None => component_name().await,
+            };
+            let now = chrono::Local::now();
+            let v = summary::build(&dir, now.date_naive(), now.timestamp().max(0) as u64, &name).unwrap_or_else(|e| fail_of(out, &e));
+            let text = summary::text(&v);
+            out.ok(v, &text)
         }
         What::Install { harness } => {
             let w = install::install(&dir, harness).unwrap_or_else(|e| out.fail("failed", &e, None));
@@ -348,6 +375,8 @@ mod tests {
         assert_eq!(p("diff --dir /h").unwrap().1.dir, Some(PathBuf::from("/h")));
         assert_eq!(p("patrol --dry-run").unwrap().0, What::Patrol { dry: true });
         assert_eq!(p("install --harness codex").unwrap().0, What::Install { harness: Harness::Codex });
+        assert_eq!(p("profile").unwrap().0, What::Profile);
+        assert_eq!(p("profile --json --dir x").unwrap(), (What::Profile, Opts { dir: Some(PathBuf::from("x")), json: true }));
         assert_eq!(
             p("emit decide-7 问题 --level ask --force").unwrap().0,
             What::Emit { key: "decide-7".into(), text: "问题".into(), level: "ask".into(), force: true }
@@ -360,6 +389,7 @@ mod tests {
             ("install --harness agy", "只能是 claude 或 codex"),
             ("patrol --force", "不认识的选项"),
             ("diff x", "多写了"),
+            ("profile zq", "多写了"),
             ("emit Key t", "键只能"),
             ("emit k", "要写文字"),
             ("emit k t --level done", "--level 只能"),
@@ -382,7 +412,7 @@ mod tests {
 
     #[test]
     fn the_usage_has_the_host_lines() {
-        for w in ["rapp host init", "rapp host patrol", "rapp host install --harness claude|codex", "rapp host emit"] {
+        for w in ["rapp host init", "rapp host patrol", "rapp host install --harness claude|codex", "rapp host emit", "rapp host profile"] {
             assert!(crate::args::USAGE.contains(w), "{w}");
         }
     }

@@ -52,6 +52,17 @@ fn saved(home: &Path) -> Value {
     serde_json::from_slice(&std::fs::read(home.join("components.json")).unwrap()).unwrap()
 }
 
+/// The Host's profile (Host profile spec §4.7): as `ai_usage_tasks`, not for a device logged in by password; asked over
+/// the IPC while the Host component is off, `component_off`.
+#[tokio::test]
+async fn the_host_profile_takes_a_trusted_device() {
+    let a = service().await;
+    let (_ep, conn) = b(&a).await;
+    assert_eq!(req(&conn, json!({"op":"host_profile"})).await, json!({"ok":false,"error":"not supported"}));
+    let r = ipc_once(&a.svc, a.home.path(), json!({"cmd":"host_profile"})).await;
+    assert_eq!(r, json!({"ok":false,"error":"component_off","component":"host"}));
+}
+
 #[tokio::test]
 async fn load_is_a_component_on_by_default() {
     let a = service().await;

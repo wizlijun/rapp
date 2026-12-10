@@ -242,6 +242,13 @@ pub enum Op {
     AiUsageLink { provider: String, on: bool },
     /// Drop the device's AI usage records. A key-trusted device only.
     AiUsageClear,
+    /// The Host's profile (Host profile spec 2026-12-10 §4.7): what `rapp host profile --json` prints, with
+    /// `"avatar": {"tag","mime","data"?}` (data in base64, left out when `avatar` is the tag the asker has already).
+    /// `component_off` while the Host component is off. A key-trusted device only. An older device answers "unknown op".
+    HostProfile {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        avatar: Option<String>,
+    },
     /// What is open for the Host Agent terminal, the 4 classes there are, and the audit lines of the last 7 days
     /// (exec-permission spec §4.3, §4.9): `{"ok":true,"open":[..],"builtin":[..],"recent":[..],"why"?}`. A key-trusted
     /// device only: the lines have what was run, word for word.
@@ -479,6 +486,16 @@ mod tests {
             serde_json::from_value::<Op>(json!({"op":"set_component","id":"ai_usage","config":{"a":1},"rev":3})).unwrap(),
             Op::SetComponent { id: "ai_usage".into(), on: None, config: Some(json!({"a":1})), rev: Some(3) }
         );
+    }
+
+    #[test]
+    fn host_profile_roundtrip() {
+        assert_eq!(serde_json::to_value(Op::HostProfile { avatar: None }).unwrap(), json!({"op":"host_profile"}));
+        let op = Op::HostProfile { avatar: Some("0123456789abcdef".into()) };
+        let j = json!({"op":"host_profile","avatar":"0123456789abcdef"});
+        assert_eq!(serde_json::to_value(&op).unwrap(), j);
+        assert_eq!(serde_json::from_value::<Op>(j).unwrap(), op);
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_profile"})).unwrap(), Op::HostProfile { avatar: None });
     }
 
     #[test]
