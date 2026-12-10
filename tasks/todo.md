@@ -112,6 +112,120 @@
 - [ ] 5 Safari Web 检查器 / `chrome://inspect`：阅读页没有任何网络请求
 - [ ] 6 「生成卡片」整条：会话收到一句话、顶栏按钮消失、栏下写「已经请它写了…」，写好后顶栏出现「卡片」，点开在页面里
 - [ ] 7 大纲：手机从下面弹出、平板在右边；再点一下「大纲」收起
+- [ ] 8 （顺带发现，改前就有）行内公式 `$E = mc^2# rapp 平台实现计划
+
+规格：`docs/superpowers/specs/2026-11-11-rapp-platform-design.md`（下文的"§"都指这份规格）。
+原则：`~/git/note.md/AGENTS.md`：KISS、YAGNI；每个里程碑验证通过后单独提交，并记下提交号。
+执行方式：M1、M2、M3 的接口都已经在规格里定死，三者互不依赖，各派一个子代理在各自的 git worktree 里同时做。我负责合并、做端到端测试，再接着做 M4、M5。
+
+## M1 Swift worker CLI（§5）：`Sources/`
+- [x] `rapp-host serve --app … --bind … --port 0 (--token|--token-env) --json`。事件 listening、session、rejected、stats、exit；stdin 接收 kick、quit，stdin 关闭（EOF）就退出
+- [x] 绑定 app 之后，Hello 里 appID 为空表示用绑定的那个；appID 不一致就回 `this host shares <appID>`；旧写法照常能用
+- [x] `list-apps [--json]`、`check [--json]`（退出码 3）、`version [--json]`
+- [x] `rapp-client [connect] <地址> [--token-env] [--json]`：地址可以不带 app；事件 ready、exit；stdin 接收 quit 和 EOF；`version`
+- [x] 把参数解析和 JSON 事件格式放进 RappCore，并写单元测试
+- 验证：`./scripts/check.sh` 末行是 `EXIT=0`，并且测试数大于 91；`rapp-host version --json`、`list-apps --json`、`check --json` 实际跑一遍；用 `serve --port 0 --json` 加 `rapp-client --json` 在本机连上 Safari
+- 结果：合并后 EXIT=0，108 个测试；提交 93adf58、e57fb20、a865b3a。未经实机验证：缺少权限时退出码 3 的分支（本机已授权）
+
+## M2 Rust：relay、service、hub（§1–4）：`rust/`
+- [x] 建 workspace，crate 有 `net`、`relay`、`service`、`hub`
+- [x] relay：register、connect、incoming、限速、relay 对接、`relay.json`
+- [x] service：配置文件、登记加重连、认证（令牌和局域网密码两种）、list_apps、open、worker 生命周期、IPC 加 subscribe、拉起 `--cm`
+- [x] hub：hosts.json、选路（lan → direct → relay，可以用 `RAPP_FORCE_PATH` 强制）、open 时拉起 rapp-client 并对接、事件
+- 验证：`cargo test` 全部通过，集成测试覆盖 §7 列的 8 种情况，测试里用一个假的 rapp-host 脚本；`cargo clippy` 没有警告
+- 结果：合并后 `cargo test` 50 个全部通过，clippy 干净；提交 1510f14..43d0917（合并 36275d2）。只对假的 worker 跑过，没跑真 v3 的 rapp-host 和 rapp-client；没跨真 NAT 打洞，只测了 IPv4
+
+## M3 Flutter GUI（§4）：`gui/`
+- [x] 本机、主机、会话三块界面，托盘或菜单栏图标，关闭窗口只隐藏
+- [x] 作为子进程拉起 rapp-hub，用 JSON 行通信；通过 IPC 连 service
+- [x] `--cm` 模式
+- [x] 服务的启动、停止、重启；macOS 上用 LaunchAgent
+- 验证：`flutter analyze` 没有问题，`flutter test` 通过，`flutter build macos` 成功，并能实际启动
+- 结果：合并后 `flutter analyze` 没有问题，49 个测试通过；release 只能构建 arm64（这台机器上的 Xcode 做 universal 时 lipo 出错），部署目标提到 macOS 12；提交 ad26352..7d10467（合并 54988c9）。断开按钮没实际点过；Linux 和 Windows 没构建（Windows 的构建现在归 `docs/superpowers/specs/2026-11-26-rapp-windows-design.md`）
+
+## M4 合并与本机端到端
+- [x] 合并 M1、M2、M3
+- [x] 本机：relay 加 service（单独设一个 `RAPP_HOME`）加 hub。lan 和 relay 两条路都能打开 Safari；`--cm` 能断开会话
+- 验证：分别记下两条路上 hub 输出的 `opened` 和 `path`，再截图确认窗口确实显示出来
+- 结果：`scripts/e2e-local.py` 两条路都通过。lan：`opened` path=lan sid=1；relay：`opened` path=relay sid=1；两张截图里客户端窗口都在播 Safari 里的 bilibili 视频（relay 那路 2.2 MB/s）。断开走的是 `--cm` 断开按钮发的同一个 IPC `kick{sid}`，hub 随后收到 `closed`。`--cm` 窗口上的按钮本身没有点过
+
+## M5 macOS 打包
+- [x] `scripts/package-macos.sh` 生成 `dist/rapp.dmg`，再交叉编译 relay，另附 systemd 单元示例
+- 验证：从 dmg 里拿出来的 rapp.app 能启动，并能拉起服务
+- 结果：dmg 13 MB，里面的 rapp.app 带 rapp、rapp-service、rapp-hub、rapp-host、rapp-client，全是 arm64，ad-hoc 签名通过 `codesign --verify --deep --strict`，沙盒关闭。从 dmg 拷出来的 app：GUI 能启动并拉起自带的 rapp-hub（截图确认三块界面）；用 `RAPP_E2E_BUNDLE` 跑 e2e，service、hub、host、client 全用包里的，不设 `RAPP_BIN_DIR`，lan 和 relay 两条路都通过。没点 GUI 的"启动"（那会往 `~/Library/LaunchAgents` 写常驻服务）。relay 编成 x86_64 musl 静态二进制（4.4 MB，规格 §6 已改），没在 Linux 上跑过
+- [x] `rapp-0.2.0.pkg`：pkgbuild + productbuild，不可重定位；postinstall 给控制台用户写 LaunchAgent（与 GUI 的 `launchAgentPlist` 逐字节相同）、`launchctl bootstrap`、打开 GUI；`scripts/uninstall-macos.sh`
+- 结果：用户用 Installer 在本机装上。`launchctl print` 显示 state = running、program 是 /Applications/rapp.app/Contents/MacOS/rapp-service、keepalive | runatload；plist 和 GUI 生成的 `cmp` 相同、属主是用户；服务生成了 service.json 和 ipc.token（都是 600）；GUI 已打开；签名校验通过；盘上没有 `._` 文件。没测：卸载脚本（要 sudo，且会删掉刚装好的）、覆盖重装（postinstall 先 bootout 再 bootstrap）
+- [ ] Developer ID 签名与公证：脚本已支持（按 SHA-1 找 "Developer ID Application/Installer"，hardened runtime + 时间戳，由内向外签 frameworks → 辅助程序 → app；pkg 用 productbuild --sign；有 notarytool 档案就 submit --wait + staple）。钥匙串里只有 "Apple Distribution: Wuhan Fulin Technology Co., Ltd. (T5G56DH47L)"，它签不了 pkg（productsign 报 Could not find appropriate signing identity），签出的 app 在 App Store 外也过不了 Gatekeeper。缺两张 Developer ID 证书，只能由该团队 Account Holder 登录 Apple ID 创建
+- 结果（替身验证）：用 Apple Development 证书走同一条签名路径，pkg 里 7 个代码对象都是 flags=runtime、带时间戳，`codesign --verify --deep --strict` 通过；用 pkg 里的 app 跑 e2e（`RAPP_E2E_BUNDLE`，目标 Finder），lan、relay、id@ip 三轮都过。没测：productbuild --sign、公证、hardened runtime 下的 GUI 本身
+
+## 无 relay：自生成 ID 与 `id@ip`
+- [x] service 首次启动自己生成 9 位 ID（relay 接受合法的新 ID）；status 加 `lan_ids`（每个可用 IPv4 一个 `id@ip`，跳过 198.18.0.0/15 代理假 IP）；密码认证成功回 `id`、`name`
+- [x] hub `add_host` 接受 `id@ip[:port]`：直连做密码认证、核对 ID 后保存；relay 回 `unknown id`/`offline` 时退到局域网地址
+- [x] GUI：relay 未连上时 ID 显示为 `lan_ids`，添加主机输入框写明可填 `ID@IP`
+- 结果：cargo test、clippy、flutter analyze/test 全过；e2e 第三轮用没有 relay 的 hub 按 `686712053@10.17.0.235:<port>` 加主机并打开 Safari，路径 lan，踢掉会话后 hub 收到 closed。第一次跑时 A 报的第一个地址是 198.18.0.1（本机 TUN 代理的假 IP），连不上，于是加了过滤
+
+## 多窗口（RAIL 式，协议 v4，只做 macOS）
+规格：`docs/superpowers/specs/2026-11-11-rapp-multiwindow-design.md`；计划：`docs/superpowers/plans/2026-11-11-rapp-multiwindow.md`；分支 `multiwindow`。
+- [x] Task 1 探查（结果在规格附录）；Task 2 协议 v4；Task 3 纯函数（父窗口、摆放）；Task 4 host 窗口表、按窗口注入、focus/close/move/resize；Task 5 client 每个 A 窗口一个 B 窗口；Task 6 菜单栏镜像；Task 7 e2e 和文档
+- 结果：`swift test` 160 个全过。e2e 三轮（lan、relay、id@ip，目标 Calculator）都过，每轮 client 都报 `windows: 1`（client 在 `--json` 时把窗口数写 stderr，hub 日志里能看到；hub 本身不转发事件）。
+  实机（TextEdit，空文档、不打字、最后不存关掉）：右键菜单、格式菜单、字体面板、存储 sheet 在 B 上各是独立窗口且位置对；B 上挪窗口 0.5 秒内 A 跟着挪；B 菜单栏和 A 一致（灰掉、快捷键文字），B 上选"File ▸ New"在 A 上开出第二个窗口，B 上也多一个。
+- 没测：Windows（现在见 Windows 设计）、Omarchy 端（当时仍是 v3，和新 Mac 端连不上）；多块屏；A 上全屏窗口；打开时才填内容的子菜单（Open Recent、Share）在 B 上可能是空的；只有打开面板时按"新建"，2.5 秒内没出新窗口（原因没查）；Safari 读整个菜单栏的耗时只在探查时量过。
+
+## 有期限：2027-01-08 起发的版本，完全去掉 `workspace` 的同步写
+
+用户 2026-12-08 定的，到期就做，不推迟。规格 `docs/superpowers/specs/2026-12-08-rapp-projects-json-design.md` §5。
+
+- [ ] 先列出哪些设备还没升级到带 `projects` 的版本，告诉用户
+- [ ] 中心服务不再应答、推送、存 `workspace`（`services/center/src/prefs/mod.rs` 的 `PROJECTS_BEFORE`），单独读写回 404；`prefs.json` 里只有 `workspace` 时仍当成 `projects` 读一次
+- [ ] app 的 `WorkspaceDoc.wire` 去掉，一律用 `projects`；`shared/projects.json` 写好后，删掉不更晚的旧 `workspace.json`（两处）；没有 `projects.json` 时仍读一次旧文件
+- [ ] `rapp ctx`、`rapp center prefs` 不再看 `workspace`
+- [ ] §8 的 7、8 两条验收
+- [ ] 另写一份：`rapp ctx` 的仓库地址（`context` 文档）并进项目里
+
+## 未经实机验证（交给用户验收）
+
+### Host 能力分层第 1 段：`rapp host`、组件巡检、跨 harness 技能（feat/host-cli-p1，2026-12-10）
+
+规格 `docs/superpowers/specs/2026-12-10-rapp-host-cli-design.md`，计划 `docs/superpowers/plans/2026-12-10-rapp-host-cli-p1.md`。库、CLI、组件都有单测；组件在 testkit 里用真 rapp-term 和脚本 Host 跑过“等你定答复 → 送‘巡检：…’、手机收到 clear”。Windows、Linux 只做了 `cargo check` 交叉编译，没跑测试。迁移步骤在规格 §11。
+
+- [ ] 1 Host 目录 `rapp host init` → 写出 rapp-host.json，导入 实验/已发.md；`rapp host patrol --dry-run` 和 `bin/host patrol --dry-run` 说的变化、要发的 key 一样
+- [ ] 2 组件设置加 `"patrol": true`、`say` 改成 240 分钟 → 15 分钟后 实验/巡检日志.md 多一行“（rapp）”；Host 终端里没有被送字
+- [ ] 3 让一个终端停在确认框 → 下一轮手机收到 patrol；答掉后再一轮收到“已从 blocked 恢复”
+- [ ] 4 在 等你定.md 里把一条改成 `- [x]` 并写答复 → 下一轮 Host 终端里出现“巡检：等你定第 N 条有了答复：…”，手机上这条的提醒消失
+- [ ] 5 改一下 巡检清单.md → 下一轮 Host 被叫醒，原因列出这个文件；Host 在忙时等它停下才送
+- [ ] 6 `rapp host install --harness claude` 后 Host 用新的 rapp-host-patrol 技能处理“巡检：…”；Codex 的 Host 用 `--harness codex` 写出的 AGENTS.md 一节
+- [ ] 7 Windows 机器：`rapp host init/patrol --dry-run` 能跑，组件巡检能叫醒 Host（Windows 的门禁和真机）
+- [ ] 8 Linux：`rapp host patrol` 能跑（组件在 Linux 上不支持，巡检靠手动或 cron）
+
+### 内置浏览器第 1 段：手机和平板的阅读页（feat/browser-p1，2026-12-10）
+
+规格 `docs/superpowers/specs/2026-12-09-rapp-built-in-browser-design.md` §10 第 1 段，计划 `docs/superpowers/plans/2026-12-10-rapp-browser-p1.md`。iOS 在模拟器里跑过真加载（RunnerTests 的 ReaderTests），安卓只跑了 JVM 单测和 `build-android.sh debug`，**安卓整条链路没有在任何设备上开过**。
+
+- [ ] 1 iPhone（Duo）和安卓平板：点一份带流程图和时序图的 `.md` → 图在正文里，中文不出框；系统切深色，图的颜色跟着变；转屏后图按新宽度重画
+- [ ] 2 公式、代码高亮、表格、任务列表、脚注都对；开头的 YAML 折成「属性」，点了展开
+- [ ] 3 文档引用旁边目录里的两张图 → 都显示；引用一张网上的图 → 不取，显示「网上的图：网址」一行，点了交给系统浏览器
+- [ ] 4 文档里写 `<script>` 和 `<img src=x onerror=…>` → 都不执行（自动测试已覆盖：Node + iOS 模拟器；安卓没测过）
+- [ ] 5 「大纲」：手机从下面弹出、平板在右边；点一个标题正文到那里；滚动时当前标题在大纲里标出来；有 `.toc.md` 时显示的是它，里面的 `#标题` 链接能跳
+- [ ] 6 有卡片时点「卡片」看得到（每一行都留着）；没有时点「生成卡片」→ 那个会话收到一句话、按钮变灰、写好后「卡片」自己出现；会话在等人回答时不送，底部提示原因
+- [ ] 7 原设备离线时点取过的文件 → 顶上写「这是某时取的」
+- [ ] 8 阅读页开着时网页视图没发任何网络请求：iOS 用 Safari 的 Web 检查器（调试包）看 Network；安卓用 `chrome://inspect`（调试包）看。iOS 另有内容规则、安卓另有 blockNetworkLoads 兜底
+- [ ] 9 iPad 接键盘，阅读页开着时打字 → 终端里不多出字
+- [ ] 10 一份 1 MB 的 Markdown → 2 秒内能看到开头（jsdom 里第一批 318 ms，真机没量过）
+- [ ] 11 阅读页里点同目录另一份 `.md` → 再盖一张阅读页，「完成」回到原来那张；点一张图片的链接 → 系统预览（这一段的做法，第 2 段换成图片页）；点 `../` 出了目录的链接 → 提示「这里打不开这个链接」
+- [ ] 12 安卓：阅读页上再开一个取来的 HTML → 叠在上面，关掉回到阅读页（以前开 HTML 会先关掉下面那张）
+- [ ] 13 包体：安卓 APK、iOS 包各多了多少（阅读页产物 1.5 MB，估计值）
+
+### 阅读页顶栏和系统操作统一（feat/reader-toolbar，2026-12-10）
+
+规格 `docs/superpowers/specs/2026-12-10-rapp-reader-toolbar-design.md`。阅读页改成嵌在 Flutter 里的网页视图，顶栏是应用的 DocBar。模拟器上看过顶栏；下面这些只能真机看。
+
+- [ ] 1 iPhone（Duo）、iPad：阅读页顶栏和主程序的工具栏一样高、同底色、同分隔线；返回、大纲、卡片、生成卡片、分享都能点；颜色跟着「全局设置」里的主题
+- [ ] 2 安卓平板：同上；网页滚动不卡、不花屏（TLHC 合成）；转屏、分屏后网页大小对
+- [ ] 3 网页里点同目录的 `.md` 一下就开新的一页；点网址交给系统浏览器；长按选字不会误开链接；返回一层层退回
+- [ ] 4 iPad 接键盘：阅读页开着时打字，终端里不多出字（以前靠原生外壳挡，现在靠 Flutter 的 KeepKeys）
+- [ ] 5 Safari Web 检查器 / `chrome://inspect`：阅读页没有任何网络请求
+- [ ] 6 「生成卡片」整条：会话收到一句话、顶栏按钮消失、栏下写「已经请它写了…」，写好后顶栏出现「卡片」，点开在页面里
+ 在两个模拟器的阅读页里都没排成公式，原样显示；块公式 `$…$` 没看。查 KaTeX 行内规则
 
 ### 机主的桌面跟着屏幕走（feat/login-window，2026-12-09）
 

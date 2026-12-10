@@ -191,8 +191,14 @@ enum DocAction { back, outline, card, askCard, original, share }
 
 ## 10. 截图
 
-| | iOS 模拟器（iPhone 18 Pro） | 安卓模拟器 |
+用 `gui/lib/dev/reader_demo.dart` 打开同一份示例文档。iOS 是 iPhone 18 Pro 模拟器；安卓是用 rapp-small-36 同一个系统镜像临时建的模拟器（已有的两个模拟器里装着别的签名的 rApp，没动它们，截完就删了）。安卓「改之前，主程序」截到的是启动画面，主程序这次没改，看「改之后」那张即可。
+
+| | iOS 模拟器 | 安卓模拟器 |
 | --- | --- | --- |
-| 改之前，主程序 | ![](2026-12-10-rapp-reader-toolbar-shots/before-ios-main.png) | 见下 |
-| 改之前，阅读页 | ![](2026-12-10-rapp-reader-toolbar-shots/before-ios-reader.png) | 见下 |
-| 改之后，阅读页 | ![](2026-12-10-rapp-reader-toolbar-shots/after-ios-reader.png) | 见下 |
+| 改之前，主程序 | ![](2026-12-10-rapp-reader-toolbar-shots/before-ios-main.png) | ![](2026-12-10-rapp-reader-toolbar-shots/before-android-main.png) |
+| 改之前，阅读页：原生一栏 + 网页一栏 | ![](2026-12-10-rapp-reader-toolbar-shots/before-ios-reader.png) | ![](2026-12-10-rapp-reader-toolbar-shots/before-android-reader.png) |
+| 改之后，主程序 | ![](2026-12-10-rapp-reader-toolbar-shots/after-ios-main.png) | ![](2026-12-10-rapp-reader-toolbar-shots/after-android-main.png) |
+| 改之后，阅读页：一条 DocBar，颜色跟主题 | ![](2026-12-10-rapp-reader-toolbar-shots/after-ios-reader.png) | ![](2026-12-10-rapp-reader-toolbar-shots/after-android-reader.png) |
+| 改之后，点顶栏「大纲」 | — | ![](2026-12-10-rapp-reader-toolbar-shots/after-android-outline.png) |
+
+顺带看到的（不是这次的事）：示例里的行内公式 `$E = mc^2$` 两个平台改前改后都没排成公式，原样显示。记进 todo。
