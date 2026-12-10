@@ -4034,6 +4034,23 @@ async fn resume_refuses() {
     w.stop().await;
 }
 
+/// A restore whose window was too slow may still bring it: a resume of the same one meanwhile is `busy`, and opens no second window.
+#[tokio::test]
+async fn resume_is_busy_while_a_restored_window_may_come() {
+    let (w, log) = logging_worker(false, None).await;
+    let dir = w.pty_dir();
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let by = json!({"dev": DEV, "term": boss, "name": "boss"});
+    write_record(&dir, json!({"key": K1, "name": "r1", "by": by, "started": now_secs() - 100, "saved": now_secs() - 5}), OPENED);
+    let mut c = w.connect(&json!({"op": "restore", "keys": [K1]}), TOKEN).await;
+    assert!(c.line(Duration::from_secs(20)).await.unwrap()["error"].is_string());
+    assert_eq!(launches(&log), 1);
+    let id = format!("term:pty:{K1}");
+    assert_eq!(one(&w, resume_cmd(Some(&boss), &id, false)).await, json!({"error": "busy", "term": id}));
+    assert_eq!(launches(&log), 1, "no second window");
+    w.stop().await;
+}
+
 /// A codex tagged when it is put away is taken up by its tag, and is not tagged again.
 #[tokio::test]
 async fn park_resume_park_again() {

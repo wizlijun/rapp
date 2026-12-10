@@ -854,6 +854,11 @@ impl Worker {
             Err(true) => return refused_id(code::BUSY, &id),
             Err(false) => {}
         }
+        // A restore (or another resume) of it is under way, or one of them timed out and its window may come yet: a window now
+        // would be a second one.
+        if super::starting(&mut super::lock(&self.restoring), std::time::Instant::now()).contains_key(&key) {
+            return refused_id(code::BUSY, &id);
+        }
         let opener = match who {
             Some(who) => match self.opener(who).await {
                 Ok(o) => o.and_then(|(_, st)| st),
