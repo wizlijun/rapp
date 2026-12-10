@@ -11,6 +11,7 @@ pub mod ledger;
 pub mod profile;
 pub mod round;
 pub mod rules;
+pub mod scaffold;
 pub mod sent;
 pub mod summary;
 pub mod store;

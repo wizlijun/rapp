@@ -8,6 +8,7 @@ use std::path::Path;
 
 pub const NAME_MAX: usize = 40;
 pub const NOTE_MAX: usize = 60;
+pub const CALL_MAX: usize = 20;
 pub const VERSIONS_MAX: usize = 50;
 pub const AVATAR_MAX: u64 = 524_288;
 
@@ -20,6 +21,8 @@ pub struct Version {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Profile {
     pub name: Option<String>,
+    /// What the Host calls its owner; the owner writes it.
+    pub call: Option<String>,
     pub since: Option<NaiveDate>,
     pub avatar: Option<String>,
     pub versions: Vec<Version>,
@@ -57,6 +60,13 @@ impl Profile {
         for (k, v) in o {
             match k.as_str() {
                 "name" => p.name = Some(text(v, "profile.name", NAME_MAX)?),
+                "call" => {
+                    let s = text(v, "profile.call", CALL_MAX)?;
+                    if s.chars().any(|c| c.is_control()) {
+                        return Err("profile.call 不能有换行等控制字符".into());
+                    }
+                    p.call = Some(s);
+                }
                 "since" => {
                     let d = date(v, "profile.since")?;
                     if d > today {
@@ -208,6 +218,16 @@ mod tests {
         }
         let ok = json!({"name": "名".repeat(40), "versions": vec![json!({"since": "2026-12-05", "note": "字".repeat(60)}); 50]});
         assert!(Profile::parse(&ok, today()).is_ok());
+    }
+
+    #[test]
+    fn call_parsed_and_limited() {
+        let p = Profile::parse(&json!({"call": "峻哥"}), today()).unwrap();
+        assert_eq!(p.call.as_deref(), Some("峻哥"));
+        assert!(Profile::parse(&json!({"call": "名".repeat(20)}), today()).is_ok());
+        let e = Profile::parse(&json!({"call": "名".repeat(21)}), today()).unwrap_err();
+        assert!(e.contains("profile.call 最多 20 个字"), "{e}");
+        assert!(Profile::parse(&json!({"call": "a\nb"}), today()).is_err());
     }
 
     #[test]

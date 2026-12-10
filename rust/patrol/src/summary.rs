@@ -97,6 +97,7 @@ pub fn build(dir: &Path, today: NaiveDate, now: u64, fallback_name: &str) -> Res
     Ok(json!({
         "name": p.name.clone().unwrap_or_else(|| fallback_name.to_string()),
         "named": p.name.is_some(),
+        "call": p.call,
         "since": p.since.map(|s| s.to_string()),
         "day": p.since.map(|s| (today - s).num_days() + 1),
         "version": version,
@@ -179,7 +180,8 @@ pub fn text(v: &Value) -> String {
         }
         None => head += "    入职日没写",
     }
-    let mut out = head + "\n";
+    let call = v["call"].as_str().unwrap_or("东家");
+    let mut out = format!("{head}\n称呼东家：{call}\n");
     if v["ledger"] != json!(true) {
         return out + "\n还没有日账\n";
     }
@@ -261,6 +263,19 @@ mod tests {
         put(t.path(), "days.jsonl", &[r]);
         let v = build(t.path(), date("2026-12-10"), 0, "host").unwrap();
         assert_eq!(v["today"]["up_pct"], 90);
+    }
+
+    #[test]
+    fn summary_has_call() {
+        let t = tempfile::tempdir().unwrap();
+        config(t.path(), r#"{"profile":{"call":"峻哥"}}"#);
+        let v = build(t.path(), date("2026-12-10"), 0, "host").unwrap();
+        assert_eq!(v["call"], "峻哥");
+        assert!(text(&v).contains("称呼东家：峻哥"));
+        config(t.path(), "{}");
+        let v = build(t.path(), date("2026-12-10"), 0, "host").unwrap();
+        assert!(v["call"].is_null());
+        assert!(text(&v).contains("称呼东家：东家"));
     }
 
     #[test]
@@ -367,7 +382,7 @@ mod tests {
         let s = text(&v);
         let words = |l: &str| l.split_whitespace().map(String::from).collect::<Vec<_>>();
         assert!(s.lines().next().unwrap().starts_with("Taichi Mori    入职 2026-12-04 · 第 7 天 · 第 2 版（2026-12-07 起：换成 Fable 5.2）"), "{s}");
-        assert_eq!(words(s.lines().nth(2).unwrap()), ["今天", "这一期", "累计"], "{s}");
+        assert_eq!(words(s.lines().nth(3).unwrap()), ["今天", "这一期", "累计"], "{s}");
         assert!(s.contains("派出去的") && s.contains("整台设备"), "{s}");
         assert_eq!(s.lines().last().unwrap(), "数算到 10:15。工资是这台设备订阅的全部月费，没有按 Host 和你拆。");
         let line = |k: &str| words(s.lines().find(|l| l.starts_with(k)).unwrap());
