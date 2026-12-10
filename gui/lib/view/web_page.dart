@@ -1,0 +1,162 @@
+// A web page of the built-in browser on a phone or tablet (built-in browser spec §16): the app's bar (DocBar) over the page's
+// own web view (`rapp/web`), which tells where it is (WebState), a sentence for the person (WebTell), or that it cannot be
+// (PageFailed). 返回 goes back in the page while it can, then takes the page, as the system's back and the edge swipe do.
+// [openLink] is the one way in for an address: what this browser does not open goes to the system's.
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+import '../loopback_http.dart';
+import '../mobile_channel.dart';
+import '../shares.dart';
+import '../system_open.dart';
+import '../ui/tokens.dart';
+import 'browser.dart';
+import 'doc_actions.dart';
+import 'viewer_page.dart' show KeepKeys;
+
+/// Whether this platform has the browser; elsewhere addresses go to the system's.
+@visibleForTesting
+bool browserHere = Platform.isIOS || Platform.isAndroid;
+
+/// Makes a web page's platform view with its creation [params] (`id`, `url`). Tests put their own in.
+@visibleForTesting
+Widget Function(Map<String, Object?> params) webView = (params) => platformPane('rapp/web', params);
+
+/// Opens an address in this device's own browser.
+@visibleForTesting
+Future<void> Function(String url) systemBrowser = openUrl;
+
+/// The bar's title for [url]: its host without a leading `www.`; [url] itself when it has none.
+String webTitle(String url) {
+  final host = Uri.tryParse(url)?.host ?? '';
+  if (host.isEmpty) return url;
+  return host.toLowerCase().startsWith('www.') ? host.substring(4) : host;
+}
+
+/// What is said when an address is [device]'s own (§7.3); [device] '' when its name is not known.
+String loopbackWords(String device) =>
+    device.isNotEmpty ? '这个地址在 $device 上，这里打不开' : '这个地址在那台设备上，这里打不开';
+
+/// Opens [url]: http and https in the browser on a phone or tablet, as a page on top of it; what else, and every address on
+/// a computer, in the system's browser. [device]: the display name of the device it came from ('' when not known), null
+/// when it is this one's; on a phone or tablet an address that is that device's own is not opened. [deviceId] is that
+/// device's id, unused for now: the port lease (localhost-lease spec) goes in before the computer's shortcut below,
+/// comparing it with this device's id, so that another device's own address is lent there too. Done when the page leaves.
+Future<void> openLink(BuildContext context, String url, {String? device, String? deviceId, MobileChannel? channel}) async {
+  final uri = Uri.tryParse(url);
+  if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return systemBrowser(url);
+  // A computer's browser: [deviceId] tells this device's own sessions from another's, which needs the port lease first.
+  if (!browserHere) return systemBrowser(url);
+  // A share number is the same address on every device, this one's hub too: it is opened here like any page.
+  if (device != null && isLoopbackHost(uri.host) && !isSharePort(uri.port)) return _anotherDevicesOwn(context, device);
+  return openInBrowser(context, (_) => WebPage(url, channel: channel ?? mobileChannel));
+}
+
+/// An address that is the device's of [device] itself, on a phone or tablet. Here the port lease (localhost-lease spec) will
+/// lend that device's port; until then the person is told it cannot be opened here.
+void _anotherDevicesOwn(BuildContext context, String device) =>
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(loopbackWords(device))));
+
+var _made = 0;
+
+class WebPage extends StatefulWidget {
+  const WebPage(this.url, {super.key, required this.channel});
+
+  /// The address it opens with.
+  final String url;
+  final MobileChannel channel;
+
+  @override
+  State<WebPage> createState() => _WebPageState();
+}
+
+class _WebPageState extends State<WebPage> {
+  final _id = 'w${DateTime.now().microsecondsSinceEpoch}-${_made++}';
+  late final StreamSubscription<PageEvent> _events;
+
+  /// Where the page is now: the last WebState's address, else the one it opened with.
+  late String _url = widget.url;
+  var _canBack = false;
+  var _canForward = false;
+
+  /// Its creation parameters, made once: the view is not made again when the page is built again.
+  late final Map<String, Object?> _params = {'id': _id, 'url': widget.url};
+
+  MobileChannel get _ch => widget.channel;
+
+  @override
+  void initState() {
+    super.initState();
+    _events = _ch.pageEvents.where((e) => e.id == _id).listen(_on);
+  }
+
+  @override
+  void dispose() {
+    unawaited(_events.cancel());
+    super.dispose();
+  }
+
+  void _tell(String text) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  void _on(PageEvent e) {
+    if (!mounted) return;
+    switch (e) {
+      case WebState(:final url, :final canBack, :final canForward):
+        setState(() {
+          _url = url;
+          _canBack = canBack;
+          _canForward = canForward;
+        });
+      case WebTell(:final text):
+        _tell(text);
+      case PageFailed():
+        // The page on top leaves and the system's browser opens where it was; any other is made again where it stands (on
+        // Android every page's process ends at once: [leaveFailed]). Once only: a second word comes while it is still going.
+        final route = ModalRoute.of(context);
+        if (route == null || !route.isActive) return;
+        final url = _url;
+        if (leaveFailed(context, route, (_) => WebPage(url, channel: _ch))) unawaited(systemBrowser(url));
+      case _:
+        break;
+    }
+  }
+
+  Future<void> _share() async {
+    try {
+      await _ch.shareUrl(_url);
+    } catch (_) {
+      _tell('没有分享出去');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    return PopScope(
+      canPop: !_canBack,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_ch.pageBack(_id).catchError((_) {}));
+      },
+      child: Scaffold(
+        backgroundColor: t.bg,
+        body: KeepKeys(
+          child: SafeArea(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              DocBar(title: webTitle(_url), onBack: () => Navigator.of(context).maybePop(), items: [
+                DocBarItem(DocAction.forward,
+                    _canForward ? () => unawaited(_ch.pageForward(_id).catchError((_) {})) : null),
+                DocBarItem(DocAction.browser, () => unawaited(systemBrowser(_url))),
+                DocBarItem(DocAction.share, _share),
+              ], onDone: () => closeBrowser(context)),
+              Expanded(child: webView(_params)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}

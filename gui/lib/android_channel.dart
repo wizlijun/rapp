@@ -28,7 +28,7 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
   static const _held = Duration(minutes: 2);
   StreamController<String>? _events;
   StreamController<InstallResult>? _installResults;
-  StreamController<ReaderEvent>? _readers;
+  StreamController<PageEvent>? _readers;
 
   @override
   Future<MobilePaths> paths() async {
@@ -98,11 +98,6 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
 
   /// In the app's own window: not a system screen.
   @override
-  Future<void> openHtml(String path, {String? note}) =>
-      _channel.invokeMethod<void>('openHtml', {'path': path, 'note': ?note});
-
-  /// In the app's own window too.
-  @override
   Future<void> readerBeside(String id, String state) => _channel.invokeMethod<void>('readerBeside', {'id': id, 'state': state});
 
   @override
@@ -110,9 +105,33 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
       _channel.invokeMethod<void>('readerPanel', {'id': id, 'panel': panel});
 
   @override
-  Stream<ReaderEvent> get readerEvents {
+  Stream<PageEvent> get pageEvents {
     _listen();
     return _readers!.stream;
+  }
+
+  @override
+  Future<void> pageBack(String id) => _channel.invokeMethod<void>('pageBack', {'id': id});
+
+  @override
+  Future<void> pageForward(String id) => _channel.invokeMethod<void>('pageForward', {'id': id});
+
+  /// The share sheet for the address [url].
+  @override
+  Future<void> shareUrl(String url) =>
+      withSystemUi(() => _channel.invokeMethod<void>('shareUrl', {'url': url}), hold: _held);
+
+  @override
+  Future<void> clearWebData() => _channel.invokeMethod<void>('clearWebData');
+
+  /// Only where the system has more than one web profile do logins stay apart; an old shell says nothing: false.
+  @override
+  Future<bool> webKeepsLogin() async {
+    try {
+      return await _channel.invokeMethod<bool>('webKeepsLogin') ?? false;
+    } on MissingPluginException {
+      return false;
+    }
   }
 
   /// The system Downloads list.
@@ -199,15 +218,15 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
     if (_events != null) return;
     final events = _events = StreamController<String>.broadcast();
     final installs = _installResults = StreamController<InstallResult>.broadcast();
-    final readers = _readers = StreamController<ReaderEvent>.broadcast();
+    final readers = _readers = StreamController<PageEvent>.broadcast();
     _channel.setMethodCallHandler((call) async {
-      if (call.method.startsWith('reader')) {
-        if (ReaderEvent.of(call.method, call.arguments) case final e?) readers.add(e);
+      if (RegExp(r'^(reader|page|web)[A-Z]').hasMatch(call.method)) {
+        if (PageEvent.of(call.method, call.arguments) case final e?) readers.add(e);
       } else if (call.method == 'installResult') {
         final args = call.arguments;
         installs.add(InstallResult.fromMap(args is Map ? Map<Object?, Object?>.from(args) : const {}));
       } else if (call.method == 'systemUi') {
-        // The web page of [openHtml] opens the share sheet or a browser.
+        // A page of the browser (a copy page or a web page) opens the share sheet or a browser.
         await withSystemUi(() async {}, hold: _held);
       } else {
         events.add(call.method);

@@ -15,9 +15,12 @@ import 'package:rapp/platform_caps.dart';
 import 'package:rapp/term/files_api.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/view/beside.dart';
+import 'package:rapp/view/copy_page.dart';
 import 'package:rapp/view/md_view.dart';
+import 'package:rapp/view/reader.dart' show readerHere;
 import 'package:rapp/view/show_copy.dart';
 import 'package:rapp/view/viewer_page.dart';
+import 'package:rapp/view/web_page.dart';
 
 class _Net extends HttpOverrides {
   var clients = 0;
@@ -611,6 +614,22 @@ void main() {
       expect(calls, [('openUrl', 'https://example.com/x')]);
     });
 
+    testWidgets('a web address opens a web page over it where there is the browser', (t) async {
+      final (savedHere, savedView) = (browserHere, webView);
+      addTearDown(() {
+        browserHere = savedHere;
+        webView = savedView;
+      });
+      browserHere = true;
+      webView = (params) => const SizedBox.expand();
+      await show(t, 'see [x](https://e.test/a)');
+      await t.tapOnText(find.textRange.ofSubstring('x'));
+      await settle(t);
+      expect(find.byType(WebPage), findsOneWidget);
+      expect(find.text('e.test'), findsOneWidget);
+      expect(calls, isEmpty);
+    });
+
     testWidgets('a copy that is there opens in the viewer, or where its kind opens', (t) async {
       File('$dir/img/b.md').writeAsStringSync('# The other one');
       File('$dir/c.pdf').writeAsStringSync('x');
@@ -634,6 +653,35 @@ void main() {
       await tap('to e');
       expect(find.text('这个文件没有取来'), findsOneWidget);
       expect(calls, hasLength(2));
+    });
+
+    testWidgets('a web page beside it opens a copy page over it', (t) async {
+      final (savedHere, savedView) = (readerHere, copyView);
+      addTearDown(() {
+        readerHere = savedHere;
+        copyView = savedView;
+      });
+      readerHere = true;
+      copyView = (params) => const SizedBox.expand();
+      File('$dir/b.html').writeAsStringSync('<p>b</p>');
+      await show(t, '[to b](b.html)');
+      await t.tapOnText(find.textRange.ofSubstring('to b'));
+      await settle(t);
+      expect(find.byType(CopyPage), findsOneWidget);
+      expect(find.text('b.html'), findsOneWidget);
+      expect(calls, isEmpty);
+    });
+
+    testWidgets('完成 closes every page it opened and leaves what was under', (t) async {
+      File('$dir/img/b.md').writeAsStringSync('# The other one');
+      await show(t, '[to b](img/b.md)');
+      await t.tapOnText(find.textRange.ofSubstring('to b'));
+      await settle(t);
+      expect(has('The other one'), findsOneWidget);
+      await t.tap(find.byKey(const Key('doc-done')));
+      await settle(t);
+      expect(find.text('go'), findsOneWidget);
+      expect(find.byType(ViewerPage, skipOffstage: false), findsNothing);
     });
 
     testWidgets('one that leads out of the directory says that it cannot be opened here', (t) async {

@@ -10,22 +10,24 @@ import 'package:flutter/material.dart';
 import '../files/came.dart';
 import '../mobile_channel.dart';
 import '../phone/widgets.dart' show phoneTap;
-import '../system_open.dart' show openUrl;
 import '../ui/controls.dart';
 import '../ui/load_row.dart' show memBytes;
 import '../ui/tokens.dart';
 import 'beside.dart' show isCard;
+import 'browser.dart';
 import 'doc_actions.dart';
 import 'doc_companions.dart';
 import 'md_blocks.dart';
 import 'md_view.dart';
+import 'reader.dart' show openView;
 import 'show_copy.dart';
 import 'video_page.dart';
+import 'web_page.dart' show openLink;
 
 /// Shows [f], which is Markdown, a picture or text ([viewKindOf]), or the preview of a video, over everything; done when
-/// the person leaves it.
-Future<void> openViewer(BuildContext context, ViewFile f) => Navigator.of(context).push(MaterialPageRoute<void>(
-    builder: (_) => f.preview?.kind == PreviewKind.video ? VideoPreviewPage(f) : ViewerPage(f)));
+/// its page, one of the browser's, leaves.
+Future<void> openViewer(BuildContext context, ViewFile f) =>
+    openInBrowser(context, (_) => f.preview?.kind == PreviewKind.video ? VideoPreviewPage(f) : ViewerPage(f));
 
 /// Whether the person wants all [size] bytes of the file [name] of a preview; [key] begins the keys of the buttons.
 /// 「在远端打开」 is on the page.
@@ -138,7 +140,13 @@ class _ViewerPageState extends State<ViewerPage> {
     setState(() => _waiting = false);
     final note = p.original.note.value;
     if (path == null) return note == null ? null : _tell(note);
-    final f = ViewFile(path: path, source: _file.source, device: _file.device, staleLine: note, beside: _file.beside);
+    final f = ViewFile(
+        path: path,
+        source: _file.source,
+        device: _file.device,
+        deviceName: _file.deviceName,
+        staleLine: note,
+        beside: _file.beside);
     try {
       await showCopy(f, view: (f) async {
         if (mounted) setState(() => _file = f);
@@ -209,7 +217,9 @@ class _ViewerPageState extends State<ViewerPage> {
 
   /// To the web, to a heading, or to a copy beside this one.
   Future<void> _follow(String ref) async {
-    if (RegExp('^https?:', caseSensitive: false).hasMatch(ref)) return openUrl(ref);
+    if (RegExp('^https?:', caseSensitive: false).hasMatch(ref)) {
+      return openLink(context, ref, device: _file.deviceName, deviceId: _file.device);
+    }
     final heading = ref.startsWith('#') ? _headingAt(ref) : null;
     if (heading != null) return _at.jumpTo(heading);
     final to = copyAt(_dir, ref);
@@ -219,8 +229,9 @@ class _ViewerPageState extends State<ViewerPage> {
     // It need not be from the same time as this one.
     final stale = _file.staleLine == null ? null : gotWords(cameAt(to.path));
     try {
-      await showCopy(ViewFile(path: to.path, source: source, device: _file.device, staleLine: stale), view: (f) async {
-        if (mounted) await openViewer(context, f);
+      final next = ViewFile(path: to.path, source: source, device: _file.device, deviceName: _file.deviceName, staleLine: stale);
+      await showCopy(next, view: (f) async {
+        if (mounted) await openView(context, f);
       });
     } catch (_) {
       _tell('没有打开');
@@ -265,7 +276,7 @@ class _ViewerPageState extends State<ViewerPage> {
               if (c.canAsk) DocBarItem(DocAction.askCard, c.asking ? null : c.ask),
               if (preview != null) DocBarItem(DocAction.original, _waiting ? null : () => _getOriginal(preview)),
               DocBarItem(DocAction.share, _share),
-            ]),
+            ], onDone: () => closeBrowser(context)),
             if (preview != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),

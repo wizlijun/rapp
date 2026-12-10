@@ -11,7 +11,10 @@ enum DocAction {
   card('card', Icons.style_outlined, '卡片'),
   askCard('ask-card', Icons.auto_awesome_outlined, '生成卡片'),
   original('original', Icons.hd_outlined, '原图'),
-  share('share', Icons.ios_share, '分享');
+  share('share', Icons.ios_share, '分享'),
+  forward('forward', Icons.chevron_right, '前进'),
+  browser('browser', Icons.open_in_browser, '在浏览器打开'),
+  done('done', Icons.close, '完成');
 
   const DocAction(this.id, this.icon, this.label);
   final String id;
@@ -31,13 +34,16 @@ class DocBarItem {
 }
 
 /// The bar over a document: as high as the main window's TopBar, on its ground, with its line below. 返回 on the left, the
-/// name, then [items] in their order.
+/// name, then [items] in their order, and 「完成」 at the right end when there is [onDone].
 class DocBar extends StatelessWidget {
-  const DocBar({super.key, required this.title, required this.onBack, required this.items});
+  const DocBar({super.key, required this.title, required this.onBack, required this.items, this.onDone});
 
   final String title;
   final VoidCallback? onBack;
   final List<DocBarItem> items;
+
+  /// Closes the whole browser (built-in browser spec §16, 4); null: no 「完成」.
+  final VoidCallback? onDone;
 
   Widget _button(DocAction a, VoidCallback? onTap) => barIcon(key: a.key, icon: a.icon, tip: a.label, onTap: onTap);
 
@@ -60,6 +66,7 @@ class DocBar extends StatelessWidget {
           ),
         ),
         for (final i in items) _button(i.action, i.onTap),
+        if (onDone case final done?) _button(DocAction.done, done),
       ]),
     );
   }

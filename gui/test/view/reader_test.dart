@@ -11,16 +11,18 @@ import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/term/files_api.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/view/beside.dart';
+import 'package:rapp/view/copy_page.dart';
 import 'package:rapp/view/doc_actions.dart';
 import 'package:rapp/view/reader.dart';
 import 'package:rapp/view/show_copy.dart';
 import 'package:rapp/view/viewer_page.dart';
+import 'package:rapp/view/web_page.dart';
 
 class _Channel extends Fake implements MobileChannel {
   final states = <(String, Map<String, Object?>)>[];
   final panels = <String?>[];
   final files = <String>[], shared = <String>[];
-  final bus = StreamController<ReaderEvent>.broadcast(sync: true);
+  final bus = StreamController<PageEvent>.broadcast(sync: true);
 
   @override
   Future<void> readerBeside(String id, String state) async => states.add((id, jsonDecode(state) as Map<String, Object?>));
@@ -29,7 +31,7 @@ class _Channel extends Fake implements MobileChannel {
   Future<void> readerPanel(String id, String? panel) async => panels.add(panel);
 
   @override
-  Stream<ReaderEvent> get readerEvents => bus.stream;
+  Stream<PageEvent> get pageEvents => bus.stream;
 
   @override
   Future<void> openFile(String path) async => files.add(path);
@@ -78,6 +80,10 @@ void main() {
       WidgetsBinding.instance.addPostFrameCallback((_) => created());
       return const SizedBox.expand(key: Key('web'));
     };
+    copyView = (params) => const SizedBox.expand(key: Key('copy'));
+    browserHere = true;
+    webView = (params) => const SizedBox.expand(key: Key('a web page'));
+    systemBrowser = (_) async => fail('not for the system browser');
   });
   tearDown(() async {
     for (var i = 0; i < 10; i++) {
@@ -213,6 +219,37 @@ void main() {
     expect(find.byType(ReaderPage), findsNothing);
   });
 
+  testWidgets('完成 closes every page it opened and leaves what was under', (t) async {
+    File('$dir/b.md').writeAsStringSync('# b');
+    await open(t, doc('a.md', '# a'));
+    ch.bus.add(ReaderOpen(id(), 'b.md'));
+    await t.pumpAndSettle();
+    expect(find.byKey(DocAction.done.key), findsOneWidget);
+    await t.tap(find.byKey(DocAction.done.key));
+    await t.pumpAndSettle();
+    expect(find.text('open'), findsOneWidget);
+    expect(find.byType(ReaderPage, skipOffstage: false), findsNothing);
+  });
+
+  group('a tapped address', () {
+    testWidgets('opens a web page over it', (t) async {
+      await open(t, doc('a.md', 'x'));
+      ch.bus.add(PageUrl(id(), 'https://e.test/a'));
+      await t.pumpAndSettle();
+      expect(find.byType(WebPage), findsOneWidget);
+      expect(find.text('e.test'), findsOneWidget);
+    });
+
+    testWidgets('one that is its device\'s own is said to be there, and not opened', (t) async {
+      File('$dir/a.md').writeAsStringSync('x');
+      await open(t, ViewFile(path: '$dir/a.md', source: '/w/docs/a.md', device: '111', deviceName: 'mac-mini'));
+      ch.bus.add(PageUrl(id(), 'http://localhost:3000'));
+      await t.pumpAndSettle();
+      expect(find.text('这个地址在 mac-mini 上，这里打不开'), findsOneWidget);
+      expect(find.byType(WebPage), findsNothing);
+    });
+  });
+
   group('a tapped link to a file of the directory', () {
     testWidgets('one that is not here is said to be so', (t) async {
       await open(t, doc('a.md', 'x'));
@@ -234,17 +271,30 @@ void main() {
       expect(find.text('图 b.md'), findsOneWidget);
     });
 
-    testWidgets('a picture goes to the system preview', (t) async {
+    testWidgets('a picture opens on the viewer\'s page over it, not in the system preview', (t) async {
       File('$dir/p.png').writeAsBytesSync([0x89, 0x50]);
       await open(t, doc('a.md', 'x'));
       // Whether it is too high to show is read from the picture: real time.
       await t.runAsync(() async {
         ch.bus.add(ReaderOpen(id(), 'p.png'));
-        for (var i = 0; i < 50 && ch.files.isEmpty; i++) {
+        for (var i = 0; i < 50 && find.byType(ViewerPage).evaluate().isEmpty; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 20));
+          await t.pump();
         }
       });
-      expect(ch.files, [[dir, 'p.png'].join(Platform.pathSeparator)]);
+      await t.pump();
+      expect(find.byType(ViewerPage), findsOneWidget);
+      expect(ch.files, isEmpty);
+    });
+
+    testWidgets('a web page opens a copy page over it', (t) async {
+      File('$dir/b.html').writeAsStringSync('<p>b</p>');
+      await open(t, doc('a.md', 'x'));
+      ch.bus.add(ReaderOpen(id(), 'b.html'));
+      await t.pumpAndSettle();
+      expect(find.byType(CopyPage), findsOneWidget);
+      expect(find.text('b.html'), findsOneWidget);
+      expect(ch.files, isEmpty);
     });
 
     testWidgets('one that a link leads out of the directory is not opened', (t) async {

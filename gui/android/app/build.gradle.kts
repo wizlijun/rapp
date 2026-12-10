@@ -71,6 +71,8 @@ flutter {
 }
 
 dependencies {
+    // Profiles only: the web pages' own store (built-in browser spec §16 item 5).
+    implementation("androidx.webkit:webkit:1.18.0")
     testImplementation("junit:junit:4.13.2")
 }
 

@@ -14,6 +14,13 @@ void main() {
     expect(isLoopbackHost('::1'), isTrue);
     expect(isLoopbackHost('[::1]'), isTrue);
     expect(isLoopbackHost('0:0:0:0:0:0:0:1'), isTrue);
+    for (final h in ['LOCALHOST', 'foo.localhost', 'foo.localhost.', '127.5.0.1', '0.0.0.0', '::', '[::]', '::ffff:127.0.0.1',
+        '[::ffff:127.0.0.1]']) {
+      expect(isLoopbackHost(h), isTrue, reason: h);
+    }
+    for (final h in ['10.0.0.1', 'localhost.example.com', '128.0.0.1', '::ffff:10.0.0.1', '::2', 'mylocalhost']) {
+      expect(isLoopbackHost(h), isFalse, reason: h);
+    }
 
     expect(isLoopbackHost('example.com'), isFalse);
     expect(isLoopbackHost('127.0.0.1.example.com'), isFalse);
