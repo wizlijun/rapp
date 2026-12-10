@@ -93,6 +93,8 @@
 - [ ] **R7** agy 按名字接：收起时 `/rename rapp-<编号>`，接回前用 `agy conversations list --limit 0` 查成 ID，再 `agy --conversation=<ID>`；agy 找不到时不报错、开空对话，必须先查
 - [ ] **性能重测** 机器闲时（没有别的会话在编译、跑测试）跑 `cargo test --release -p rapp-term --test perf -- --ignored --nocapture --test-threads 1 f3_f5_states` 和 `f1_output`：2026-12-10 合并前吞吐几轮都作废（关对关差 2.4%–33%），没测到超线也没干净地过；超线就回来查第 2 段（规格 §8.2）
 - [ ] **R12** 执行权限的放行卡片常作废（「终端变了，什么都没有送」）：带 `zsh -c` 的 `open` 3 次全作废、只按键的 5 次全作废，作废那一刻时间线里有一行 `in keys -`，见探查文件「顺带看到的」
+- [ ] **验收后修了（fix/session-park-accept，规格 D54–D58），发版后重测**：第 3 条 codex 手敲、park、`resume --run` 是 `convo=tag` 并答得出暗号（屏上出现名字以后才收；3 秒内没出现就是 `convo=latest`）；opencode 用 `rapp term open -- env XDG_…=… opencode …` 开：进程带 `--session ses_rapp…`，接回预填的命令带着 `env XDG_…`，`convo=id`；park 回来立刻 `resume` 不再报「还开着」；`rapp term show` 的 resume 行有 `convo=…` 和预填的命令
+- [ ] **不修（记下）** 没有调用方（`env -u RAPP_TERM`）时，对还开着的终端 `resume` 先回「这个终端还开着，不用接回」（退出码 3），没先回 `no caller`：`resume_cmd` 先查编号活没活，再查调用方（验收第 7 条小问题）
 
 ### Host 能力分层第 1 段：`rapp host`、组件巡检、跨 harness 技能（feat/host-cli-p1，2026-12-10）
 

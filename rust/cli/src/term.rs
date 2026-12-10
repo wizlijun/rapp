@@ -627,7 +627,13 @@ fn record(r: &Value) -> String {
 /// One line of a timeline, as `record` has it.
 fn happened(l: &Value) -> String {
     let what = match l["t"].as_str().unwrap_or_default() {
-        "open" | "resume" => who(&l["by"], shown),
+        "open" => who(&l["by"], shown),
+        // Which way it took the conversation up, and what it pre-typed.
+        "resume" => {
+            let convo = l["convo"].as_str().map(|c| format!(" convo={}", shown(&json!(c)))).unwrap_or_default();
+            let cmd = l["cmd"].as_str().map(|c| format!(" {}", shown(&json!(c)))).unwrap_or_default();
+            format!("{}{convo}{cmd}", who(&l["by"], shown))
+        }
         "in" => {
             // All of it on this line.
             let text = l["text"].as_str().map(|t| json!(t.replace(['\n', '\t'], " ")));
