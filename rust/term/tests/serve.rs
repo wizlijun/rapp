@@ -3482,7 +3482,12 @@ async fn a_card_reaches_the_targets_window() {
     let w = Worker::start_gated(root.path()).await;
     let (_d, cwd) = real_dir();
     let cwd = Path::new(&cwd);
-    let Some((mut win, id)) = prompt_window(&w, "acc", cwd).await else { return };
+    // The only test of y and n typed in a real window: where zsh is, it runs, and a zsh with no hook is a failure.
+    let Some((mut win, id)) = prompt_window(&w, "acc", cwd).await else {
+        assert!(!Path::new("/bin/zsh").exists(), "zsh is here but never came to a hooked prompt: the window's y/n went untested");
+        eprintln!("note: no zsh here; the window's y/n is not tested");
+        return;
+    };
     assert_eq!(one(&w, send(None, &id, "touch made", 1)).await["error"], "waiting");
     win.wait_output("rApp：一个不在 rapp 终端里的程序 想在这里运行 touch made —— 按 y");
     tokio::time::sleep(Duration::from_millis(700)).await;

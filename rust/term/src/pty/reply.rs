@@ -364,6 +364,10 @@ pub(super) mod tests {
             #[cfg(unix)]
             window_card: Mutex::new(None),
             #[cfg(unix)]
+            window_off: AtomicU64::new(0),
+            #[cfg(unix)]
+            nested: false,
+            #[cfg(unix)]
             window_answer: Mutex::new(None),
         };
         (sh, rx)

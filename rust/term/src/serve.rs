@@ -398,7 +398,8 @@ pub async fn serve(
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(1)).await;
-                if w.gate.any_waiting() {
+                // And until every window sent a card was sent none.
+                if w.gate.any_waiting() || w.gate.any_lit() {
                     let (live, partial) = w.pty_scan().await;
                     w.sweep_cards(&live, partial).await;
                 }
@@ -2161,6 +2162,10 @@ mod tests {
             resume: false,
             #[cfg(unix)]
             answer: None,
+            #[cfg(unix)]
+            shown: None,
+            #[cfg(unix)]
+            nested: false,
         }
     }
 

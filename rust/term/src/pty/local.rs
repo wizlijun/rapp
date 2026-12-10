@@ -133,6 +133,14 @@ pub struct Status {
     #[cfg(unix)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<super::window_card::WindowAnswer>,
+    /// The card the window shows now ([`super::window_card::WindowCard::seq`]). Read it with [`Status::shown`].
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<u64>,
+    /// The holder runs under another one: its window never answers a card. Read it with [`Status::answerable`].
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nested: bool,
 }
 
 impl Status {
@@ -178,6 +186,27 @@ impl Status {
         }
         #[cfg(not(unix))]
         None
+    }
+
+    /// The card the window shows now; none where no window shows one.
+    pub fn shown(&self) -> Option<u64> {
+        #[cfg(unix)]
+        {
+            self.shown
+        }
+        #[cfg(not(unix))]
+        None
+    }
+
+    /// Whether keys typed in the window may answer a card there, as the holder says: not where no window answers, nor in
+    /// a holder run under another one.
+    pub fn answerable(&self) -> bool {
+        #[cfg(unix)]
+        {
+            !self.nested
+        }
+        #[cfg(not(unix))]
+        false
     }
 
     /// Whether the run keeps `by` and `st` (not one started by an older version).
@@ -658,6 +687,8 @@ mod tests {
                     base: None,
                     resume: false,
                     answer: None,
+                    shown: None,
+                    nested: false,
                 };
                 w.write_all(format!("{}\n", serde_json::to_string(&st).unwrap()).as_bytes()).await.unwrap();
             }

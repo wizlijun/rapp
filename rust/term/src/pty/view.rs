@@ -415,6 +415,10 @@ mod tests {
             window_card: std::sync::Mutex::new(None),
             #[cfg(unix)]
             window_answer: std::sync::Mutex::new(None),
+            #[cfg(unix)]
+            window_off: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(unix)]
+            nested: false,
         };
         (Arc::new(sh), rx)
     }
