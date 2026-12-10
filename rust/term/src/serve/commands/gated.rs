@@ -6,6 +6,7 @@
 use super::*;
 use crate::gate::{decide::opened_by, kind::literal, Decision, Verdict};
 use crate::pty::reply::{ALLOW_ONCE as OPENCODE_ALLOW, REJECT as OPENCODE_REJECT};
+use crate::pty::window_card::WindowCard;
 use crate::serve::gate::{self, now, Card, Outcome};
 use rapp_net::audit::{self, Line, Term};
 use rapp_net::trust::Trust;
@@ -214,9 +215,11 @@ impl Worker {
             open: None,
             result: None,
             told: false,
+            window: None,
         };
         self.gate.put(card);
         drop(step);
+        self.show_card(&target).await;
         self.rescan.send_modify(|g| *g += 1);
         Err(self.wait_card(&target, t.hold, gone).await)
     }
@@ -279,18 +282,52 @@ impl Worker {
         }
     }
 
-    /// Voids and expires what must be, audits it, and ends a terminal that was opened for a card that came to nothing.
+    /// Takes what was typed in a window to the card it shows as a person's reply from this device; then voids and expires
+    /// what must be, audits it, and ends a terminal that was opened for a card that came to nothing.
     pub(crate) async fn sweep_cards(&self, live: &[Status], partial: bool) {
+        for (target, seq, key) in self.gate.window_answers(live, pty_id) {
+            let here = self.here.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            self.answer_card_at(&target, Some(seq), &[key.to_string()], None, here, Some(audit::at::WINDOW)).await;
+        }
         for (card, outcome) in self.gate.sweep(live, partial, pty_id) {
-            self.settled(&card, &outcome, None).await;
+            self.settled(&card, &outcome, None, None).await;
         }
     }
 
-    /// What follows a card's result: its audit line, and the end of the terminal it opened when that came to nothing.
-    /// `by`: the device of the person who answered it, if one did.
-    async fn settled(&self, card: &Card, outcome: &Outcome, by: Option<String>) {
+    /// Shows the card just put on `target` in the window it goes to ([`gate::window_of`]), and notes that window. Only
+    /// where a window answers (unix).
+    async fn show_card(&self, target: &str) {
+        if !cfg!(unix) {
+            return;
+        }
+        let Some(card) = self.gate.card(target) else { return };
+        let live = self.pty_statuses().await;
+        let window = gate::window_of(&card, &live, pty_id);
+        self.gate.set_window(target, window.clone());
+        if let Some(w) = window {
+            self.show_window(&w, &live).await;
+        }
+    }
+
+    /// Brings the window of `window` (a terminal of `live`) to the card it is to show now, or none. Errors are let be: the
+    /// card is answered in the app and on the phone all the same.
+    async fn show_window(&self, window: &str, live: &[Status]) {
+        let Some(st) = live.iter().find(|s| pty_id(s) == window) else { return };
+        let Ok((path, token)) = self.reach(st) else { return };
+        let shown = self.gate.shown_in(window).map(|c| WindowCard { seq: c.seq, line: c.window_line(c.target.id == window) });
+        let _ = local::card(&path, &token, shown.as_ref()).await;
+    }
+
+    /// What follows a card's result: its audit line, its window let go, and the end of the terminal it opened when that
+    /// came to nothing. `by`: the device of the person who answered it, if one did; `at`: where, when not the app.
+    async fn settled(&self, card: &Card, outcome: &Outcome, by: Option<String>, at: Option<&str>) {
+        if let Some(w) = &card.window {
+            let live = self.pty_statuses().await;
+            self.show_window(w, &live).await;
+        }
         let via = if card.open.is_some() { audit::via::OPEN } else { audit::via::SEND };
         let mut line = card.line(via, outcome, by);
+        line.at = at.map(String::from);
         // A card is the Host's when the Host sent what waits on it.
         let caller = card.caller.as_ref().filter(|_| card.caller_here).map(|c| c.term.as_str());
         line.host = Some(caller.is_some() && caller == self.host_id().as_deref());
@@ -306,6 +343,11 @@ impl Worker {
     /// A person's answer to the card on `term`, through `reply` (§4.7): `ALLOW` sends what waits if the terminal is as it
     /// was; `DENY` sends nothing, with `said` for the one who asked. Anything else is refused, and nothing is sent.
     pub(crate) async fn answer_card(&self, term: &str, seq: Option<u64>, keys: &[String], said: Option<&str>, by: Option<String>) -> Value {
+        self.answer_card_at(term, seq, keys, said, by, None).await
+    }
+
+    /// [`Self::answer_card`], given where the person answered (`at`, for the audit) when that is not the app.
+    async fn answer_card_at(&self, term: &str, seq: Option<u64>, keys: &[String], said: Option<&str>, by: Option<String>, at: Option<&str>) -> Value {
         let Some(card) = self.gate.waiting(term) else { return json!({ "error": code::CHANGED }) };
         if seq.is_some_and(|s| s != card.seq) {
             return json!({ "error": code::CHANGED });
@@ -332,7 +374,7 @@ impl Worker {
             _ => return json!({ "error": code::ASKING }),
         };
         let Some(card) = self.gate.settle(term, outcome.clone()) else { return json!({ "error": code::CHANGED }) };
-        self.settled(&card, &outcome, by).await;
+        self.settled(&card, &outcome, by, at).await;
         match outcome {
             Outcome::Void => json!({ "error": code::CHANGED }),
             _ => json!({ "ok": true }),
@@ -517,9 +559,11 @@ impl Worker {
             open: Some(key.into()),
             result: None,
             told: false,
+            window: None,
         };
         let id = card.target.id.clone();
         self.gate.put(card);
+        self.show_card(&id).await;
         self.rescan.send_modify(|g| *g += 1);
         Some(self.open_result(&id, hold, gone).await)
     }

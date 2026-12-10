@@ -3474,6 +3474,49 @@ async fn a_command_waits_for_a_person_and_runs_once_allowed() {
     w.stop().await;
 }
 
+/// A card is shown in its target's window, and y or n typed there (half a second after the line came) is a person's
+/// answer from this device, audited `at: window`.
+#[tokio::test]
+async fn a_card_reaches_the_targets_window() {
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let (_d, cwd) = real_dir();
+    let cwd = Path::new(&cwd);
+    let Some((mut win, id)) = prompt_window(&w, "acc", cwd).await else { return };
+    assert_eq!(one(&w, send(None, &id, "touch made", 1)).await["error"], "waiting");
+    win.wait_output("rApp：一个不在 rapp 终端里的程序 想在这里运行 touch made —— 按 y");
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    win.type_in(b"y");
+    let made = cwd.join("made");
+    let end = Instant::now() + Duration::from_secs(10);
+    while !made.exists() {
+        assert!(Instant::now() < end, "never ran");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let r = one(&w, send(None, &id, "touch made", 1)).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let l = audit_lines(root.path()).pop().unwrap();
+    assert_eq!((&l["decision"], &l["who"], &l["device"], &l["at"], &l["via"]), (&json!("allowed_once"), &json!("person"), &json!(DEV), &json!("window"), &json!("send")), "{l}");
+    // n: refused, and nothing runs.
+    wait_named_prompt(&w, "acc").await;
+    let before = win.output().matches("想在这里运行 touch nope").count();
+    assert_eq!(one(&w, send(None, &id, "touch nope", 1)).await["error"], "waiting");
+    let end = Instant::now() + Duration::from_secs(10);
+    while win.output().matches("想在这里运行 touch nope").count() == before {
+        assert!(Instant::now() < end, "the line never came");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    win.type_in(b"n");
+    let r = one(&w, send(None, &id, "touch nope", 5)).await;
+    assert_eq!((&r["error"], &r["why"], &r["said"]), (&json!("denied"), &json!("denied"), &Value::Null), "{r}");
+    assert!(!cwd.join("nope").exists());
+    let l = audit_lines(root.path()).pop().unwrap();
+    assert_eq!((&l["decision"], &l["at"]), (&json!("denied"), &json!("window")), "{l}");
+    assert!(row_of(&w, &id).await["card"].is_null(), "the card is gone");
+    w.stop().await;
+}
+
 /// Waits until the shell `name` is at its empty prompt again.
 async fn wait_named_prompt(w: &Worker, name: &str) {
     let end = Instant::now() + Duration::from_secs(10);
