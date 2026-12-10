@@ -2041,10 +2041,16 @@ async fn cli_add_takes_the_references_and_tells_what_it_skipped() {
     assert_eq!((r.code, r.err.as_str()), (1, ""));
     assert_eq!((&v["added"], &v["skipped"]), (&json!([]), &json!([{"path": a.files.join("Foo.app"), "why": "not a file"}])), "{v}");
     assert_eq!((&v["ok"], &v["error"], &v["message"]), (&json!(false), &json!("skipped"), &json!("有 1 个文件没有交出去")), "{v}");
-    // A folder is handed over as one.
-    let r = rapp(&a, Some(&t), &["add", ".", "--json"]).await;
+    // A folder is handed over as one (not the rig's own: a temp folder's name starts with `.`).
+    std::fs::create_dir(a.files.join("out")).unwrap();
+    let r = rapp(&a, Some(&t), &["add", "out", "--json"]).await;
     let v: Value = serde_json::from_str(&r.out).unwrap();
-    assert_eq!((r.code, &v["added"][0]["path"], &v["added"][0]["dir"]), (0, &json!(a.files), &json!(true)), "{v}");
+    assert_eq!((r.code, &v["added"][0]["path"], &v["added"][0]["dir"]), (0, &json!(a.files.join("out")), &json!(true)), "{v}");
+    // A hidden one is not, as a bundle is not.
+    std::fs::create_dir(a.files.join(".git")).unwrap();
+    let r = rapp(&a, Some(&t), &["add", ".git", "--json"]).await;
+    let v: Value = serde_json::from_str(&r.out).unwrap();
+    assert_eq!((&v["added"], &v["skipped"]), (&json!([]), &json!([{"path": a.files.join(".git"), "why": "not a file"}])), "{v}");
 }
 
 #[tokio::test]

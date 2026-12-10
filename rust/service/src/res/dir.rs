@@ -55,7 +55,7 @@ async fn list_on(read: Read, wait: Duration, state: &Arc<State>, term: &str, pat
         Err(r) => (r, asked),
     };
     let how = state.res.list(term).iter().find(|g| g.dir && g.path == path).map(|g| g.how);
-    let tapped = how.filter(|_| r["ok"] == true && state.res.mark_ok(term, &path));
+    let tapped = how.filter(|_| r["ok"] == true && state.res.mark_ok(term, &path, true));
     let line = json!({"ts": ts, "op": "dir", "dir": from.0, "peer": from.1, "term": term, "path": path.to_string_lossy(), "bytes": 0,
         "how": how.map(How::as_str), "ui": true, "result": r["error"].as_str().unwrap_or("ok")});
     let (state2, term) = (state.clone(), term.to_string());

@@ -1,7 +1,7 @@
 //! What this device answers about its own sessions: `res_add` (a program hands files over), the list of a session, and
 //! opening a file on it.
 
-use super::check::{denied, excluded_dir, lexical, may_read, nearest, Ask, Refuse};
+use super::check::{denied, excluded_dir, hidden, lexical, may_read, nearest, Ask, Refuse};
 use super::grants::{Grant, How, MAX_GRANTS};
 use crate::state::State;
 use rapp_conn::res::refs::refs_of;
@@ -130,7 +130,8 @@ pub(super) fn fit(path: &Path, home: &Path, data: &Path) -> Result<(PathBuf, u64
 }
 
 /// `path` as a folder goes on a list (links followed), or the `why` it is skipped, in the words of `fit`. Home, the root and
-/// the system's own places are `denied` (`excluded_dir`); an app bundle is `not a file`, as it is to a person.
+/// the system's own places are `denied` (`excluded_dir`); an app bundle is `not a file`, as it is to a person, and so is a
+/// hidden folder (its resolved name starts with `.`: `.git`, `.config`), never one of the list.
 pub(super) fn fit_dir(path: &Path, home: &Path, data: &Path) -> Result<PathBuf, &'static str> {
     if !path.is_absolute() {
         return Err("no file");
@@ -146,7 +147,7 @@ pub(super) fn fit_dir(path: &Path, home: &Path, data: &Path) -> Result<PathBuf, 
     let Some(text) = canon.to_str() else { return Err("no file") };
     let bundle = text.trim_end_matches(std::path::is_separator).to_lowercase().ends_with(".app");
     match std::fs::metadata(&canon) {
-        Ok(m) if m.is_dir() && !bundle => Ok(canon),
+        Ok(m) if m.is_dir() && !bundle && !hidden(&canon) => Ok(canon),
         Ok(_) => Err("not a file"),
         Err(_) => Err("no file"),
     }
@@ -329,7 +330,7 @@ pub async fn open(state: &Arc<State>, term: &str, path: &str, ui: bool, from: (&
         let path = may_read(&Ask { alive: true, grants: &grants, path: &path, ui, home: &home, data: &data }).map_err(Refuse::as_str)?;
         let (file, m) = open_file(&path)?;
         // One from a folder that was opened joins the list as one tapped.
-        if ui && (state.res.mark_ok(&term, &path) || state.res.add_tapped(&term, path.clone(), now_ms())) {
+        if ui && (state.res.mark_ok(&term, &path, false) || state.res.add_tapped(&term, path.clone(), now_ms())) {
             // Here, not by whoever asked: that one may have given up by now, and the tap counts all the same.
             super::log::tapped(&state, &data, &device, (from.0, from.1.as_deref()), &term, &path, How::Screen);
             save(&state);
@@ -517,7 +518,7 @@ pub(super) mod tests {
         let t = tempfile::tempdir().unwrap();
         let root = fs::canonicalize(t.path()).unwrap();
         let (home, data) = (root.join("home"), root.join("data"));
-        for dir in [home.join(".ssh/d"), data.join("local"), root.join("d/e"), root.join("B.APP")] {
+        for dir in [home.join(".ssh/d"), data.join("local"), root.join("d/e"), root.join("B.APP"), root.join("p/.git")] {
             fs::create_dir_all(dir).unwrap();
         }
         fs::write(root.join("a.md"), "abc").unwrap();
@@ -527,6 +528,12 @@ pub(super) mod tests {
         assert_eq!(f(root.join("none")), Err("no file"));
         assert_eq!(f(root.join("a.md")), Err("not a file"));
         assert_eq!(f(root.join("B.APP")), Err("not a file"));
+        // Hidden, by the name links lead to: no folder of the list, as a file is not.
+        std::os::unix::fs::symlink(root.join("p/.git"), root.join("g")).unwrap();
+        std::os::unix::fs::symlink(root.join("d/e"), root.join(".e")).unwrap();
+        assert_eq!(f(root.join("p/.git")), Err("not a file"));
+        assert_eq!(f(root.join("g")), Err("not a file"));
+        assert_eq!(f(root.join(".e")), Ok(root.join("d/e")));
         assert_eq!(f(home.join(".ssh/d")), Err("denied"));
         assert_eq!(f(home.join(".ssh/none")), Err("denied"));
         assert_eq!(f(data.join("local")), Err("denied"));

@@ -252,23 +252,24 @@ impl Grants {
         self.lists.lock().unwrap().of.entry(term.to_string()).or_default().turns.clone()
     }
 
-    /// A person tapped this item. True when it is a `Screen` one, or a folder however it got there, that nobody had tapped
-    /// before.
-    pub fn mark_ok(&self, term: &str, path: &Path) -> bool {
+    /// A person tapped this item, a folder when `dir` and a file when not. True when it is a `Screen` one, or a folder
+    /// however it got there, that nobody had tapped before.
+    pub fn mark_ok(&self, term: &str, path: &Path, dir: bool) -> bool {
         let Lists { of, turn } = &mut *self.lists.lock().unwrap();
-        let tapped = of.get_mut(term).is_some_and(|l| tap(&mut l.items, path));
+        let tapped = of.get_mut(term).is_some_and(|l| tap(&mut l.items, path, dir));
         *turn += u64::from(tapped && lasting(term));
         tapped
     }
 
     /// A person opened `path`, a file in a folder of `term`'s list: it joins the list as a tapped `Screen` item, so what
-    /// follows from a listed file (pictures it refers to, its card) follows from it too. Already listed: as `mark_ok`. A
-    /// full list makes room as for a file handed over.
+    /// follows from a listed file (pictures it refers to, its card) follows from it too. Already listed: as `mark_ok` for a
+    /// file, and a folder item at `path` (one that was there before) stays as it is. A full list makes room as for a file
+    /// handed over.
     pub fn add_tapped(&self, term: &str, path: PathBuf, at: u64) -> bool {
         let Lists { of, turn } = &mut *self.lists.lock().unwrap();
         let v = &mut of.entry(term.to_string()).or_default().items;
         let tapped = if v.iter().any(|x| x.path == path) {
-            tap(v, &path)
+            tap(v, &path, false)
         } else {
             self.make_room(v);
             v.push(Grant { path, how: How::Screen, by: term.to_string(), at, seen: None, ok: true, dir: false });
@@ -297,9 +298,9 @@ impl Grants {
     }
 }
 
-/// Marks the item at `path` tapped, if it waits for that (`Grant::tappable`).
-fn tap(items: &mut [Grant], path: &Path) -> bool {
-    let Some(g) = items.iter_mut().find(|x| x.path == path && x.tappable()) else { return false };
+/// Marks the item at `path`, a folder when `dir`, tapped, if it waits for that (`Grant::tappable`).
+fn tap(items: &mut [Grant], path: &Path, dir: bool) -> bool {
+    let Some(g) = items.iter_mut().find(|x| x.path == path && x.dir == dir && x.tappable()) else { return false };
     g.ok = true;
     true
 }
@@ -351,7 +352,7 @@ mod tests {
         let mut wake = s.said_changes();
         // Tapped as a file on the screen, then handed over as a folder: the folder is nobody's tap.
         s.add("t", g("/x", How::Screen, 1));
-        assert!(s.mark_ok("t", Path::new("/x")));
+        assert!(s.mark_ok("t", Path::new("/x"), false));
         wake.mark_unchanged();
         assert!(s.add("t", folder("/x", How::Said)));
         assert_eq!(s.list("t"), [Grant { dir: true, ok: false, ..g("/x", How::Said, 1) }]);
@@ -377,11 +378,15 @@ mod tests {
         s.add(A, folder("/d", How::Said));
         s.add(A, g("/f", How::Said, 1));
         s.save().unwrap();
-        assert!(s.mark_ok(A, Path::new("/d")));
+        // A file opened at the path of a folder item (the folder became a file) does not open the folder.
+        assert!(!s.mark_ok(A, Path::new("/d"), false));
+        assert!(!s.add_tapped(A, PathBuf::from("/d"), 2));
+        assert!(!s.list(A)[0].ok && s.list(A).len() == 2 && !s.unsaved());
+        assert!(s.mark_ok(A, Path::new("/d"), true));
         assert!(s.list(A)[0].ok && s.unsaved());
         s.save().unwrap();
-        assert!(!s.mark_ok(A, Path::new("/d")));
-        assert!(!s.mark_ok(A, Path::new("/f")));
+        assert!(!s.mark_ok(A, Path::new("/d"), true));
+        assert!(!s.mark_ok(A, Path::new("/f"), false));
         assert!(!s.unsaved());
     }
 
@@ -517,11 +522,11 @@ mod tests {
     fn mark_ok_sets_the_flag() {
         let s = Grants::default();
         s.add("t", g("/a", How::Screen, 1));
-        assert!(s.mark_ok("t", Path::new("/a")));
+        assert!(s.mark_ok("t", Path::new("/a"), false));
         assert!(s.list("t")[0].ok);
         // Only the first tap, and only on what needs one.
         s.add("t", g("/b", How::Said, 1));
-        for p in ["/a", "/b", "/none"] { assert!(!s.mark_ok("t", Path::new(p)), "{p}"); }
+        for p in ["/a", "/b", "/none"] { assert!(!s.mark_ok("t", Path::new(p), false), "{p}"); }
     }
 
     #[test]
@@ -534,7 +539,7 @@ mod tests {
         // A tapped one stays as well; an untapped one makes room.
         let s = Grants::default();
         for p in ["/tapped", "/old"] { s.add("t", g(p, How::Screen, 1)); }
-        s.mark_ok("t", Path::new("/tapped"));
+        s.mark_ok("t", Path::new("/tapped"), false);
         for i in 2..MAX_GRANTS { s.add("t", g(&format!("/s{i}"), How::Said, 1)); }
         assert!(s.add("t", g("/new", How::Screen, 2)));
         let l = s.list("t");
@@ -549,7 +554,7 @@ mod tests {
         assert!(!s.add("t", g("/1", How::Screen, 5)));
         assert_eq!(s.list("t"), [g("/2", How::Screen, 1), g("/1", How::Screen, 1)]);
         // Those that others put there keep their place.
-        s.mark_ok("t", Path::new("/2"));
+        s.mark_ok("t", Path::new("/2"), false);
         s.add("t", g("/3", How::Said, 1));
         let before = s.list("t");
         for p in ["/2", "/3"] { assert!(!s.add("t", g(p, How::Screen, 9))); }
@@ -568,7 +573,7 @@ mod tests {
         s.keep_only(&[A.to_string()], MISSING_MS);
         assert!(s.list(B).is_empty() && !s.unsaved());
         s.add(B, g("/b", How::Screen, 1));
-        s.mark_ok(A, Path::new("/a"));
+        s.mark_ok(A, Path::new("/a"), false);
         assert!(s.unsaved());
         s.save().unwrap();
         let (r, why) = Grants::load(t.path());
@@ -619,7 +624,7 @@ mod tests {
         s.add(A, g("/2", How::Said, 2));
         s.add(A, Grant { seen: Some("./1".into()), ..g("/1", How::Screen, 1) });
         s.add(B, g("/3", How::Put, 3));
-        s.mark_ok(A, Path::new("/1"));
+        s.mark_ok(A, Path::new("/1"), false);
         assert!(s.unsaved() && !t.path().join(FILE).exists(), "written once, not by every change");
         s.save().unwrap();
         assert!(!s.unsaved());
@@ -630,7 +635,7 @@ mod tests {
         let text = std::fs::read_to_string(t.path().join(FILE)).unwrap();
         assert!(!text.contains("/no") && !text.contains("work"), "{text}");
         // A tap and a new place in the line are changes; a second tap is none.
-        s.mark_ok(A, Path::new("/1"));
+        s.mark_ok(A, Path::new("/1"), false);
         assert!(!s.unsaved());
         s.add(A, g("/2", How::Said, 9));
         assert!(s.unsaved());

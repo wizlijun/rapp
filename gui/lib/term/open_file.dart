@@ -501,21 +501,22 @@ class _Original implements Original {
 
 /// Opens what a person tapped in a terminal: a url, the page of a folder, or a file that [opener] gets (null: nobody can),
 /// after a question when it is big. [phoneEnter], on the phone only: goes into the session with this key, which is being
-/// opened for a file that its device opened.
-void openTarget(BuildContext context, TermTarget target, FileOpener? opener, {void Function(String key)? phoneEnter}) {
+/// opened for a file that its device opened. [phone]: laid out for a phone or tablet; by default when [phoneEnter] is given.
+void openTarget(BuildContext context, TermTarget target, FileOpener? opener,
+    {void Function(String key)? phoneEnter, bool? phone}) {
   switch (target) {
     case UrlTarget(:final url):
       unawaited(openUrl(url));
     case FileTarget(:final file) when file.dir:
       if (opener != null) unawaited(openFolder(context, opener, file, phoneEnter: phoneEnter));
     case FileTarget():
-      if (opener != null) unawaited(_openFile(context, opener, target, phoneEnter));
+      if (opener != null) unawaited(_openFile(context, opener, target, phoneEnter, phone ?? phoneEnter != null));
   }
 }
 
-Future<void> _openFile(BuildContext context, FileOpener opener, FileTarget t, void Function(String key)? phoneEnter) {
+Future<void> _openFile(BuildContext context, FileOpener opener, FileTarget t, void Function(String key)? phoneEnter, bool phone) {
   // The phone has no hint line. Found now: the page that was tapped on is gone when it is needed.
-  final bar = phoneEnter == null ? null : ScaffoldMessenger.maybeOf(context);
+  final bar = phone ? ScaffoldMessenger.maybeOf(context) : null;
   return opener.open(
     t,
     entering: phoneEnter,
@@ -534,7 +535,7 @@ Future<void> _openFile(BuildContext context, FileOpener opener, FileTarget t, vo
             builder: (c) {
               void pick(BigFile b) => Navigator.pop(c, b);
               return ControlMetrics(
-                minHeight: phoneEnter == null ? null : phoneTap,
+                minHeight: phone ? phoneTap : null,
                 child: AlertDialog(
                   title: Text('${nameOf(f.path)} 有 ${memBytes(f.size ?? 0)}'),
                   // Where they do not fit side by side, the first choice is at the top.

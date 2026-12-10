@@ -223,6 +223,23 @@ void main() {
     expect(entered, ['m1/com.x']);
   });
 
+  testWidgets('在远端打开 on a computer from a page deeper down leaves no folder page over the app\'s session', (tester) async {
+    await show(tester);
+    await tester.tap(find.text('sub'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('deep.md'));
+    await tester.pump();
+    api.gets.single.big(6 * 1024 * 1024);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('在远端打开'));
+    await tester.pumpAndSettle();
+    api.theres.single.complete((app: 'com.x', name: 'X'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FolderPage), findsNothing);
+    expect(find.text('go'), findsOneWidget);
+    expect(entered, isEmpty, reason: 'nothing to enter on a computer: the app switched itself');
+  });
+
   testWidgets('twice the text size on a narrow phone: everything fits', (tester) async {
     api.listing = (_) async => DirListing('/w/out/report', [
           ...rows,

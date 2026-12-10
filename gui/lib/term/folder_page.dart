@@ -29,29 +29,33 @@ String dirWords(String? why) => switch (why) {
     };
 
 /// Shows the page of [folder], whose files [opener] gets, over where it was tapped: on a phone, tablet and computer alike.
-/// [phoneEnter], on a phone or tablet only: as in [openTarget]; every folder page this opened is gone before it is told.
+/// [phoneEnter], on a phone or tablet only: as in [openTarget]. When a file is opened in an app on its device and the app
+/// goes to that session, on a computer too, every folder page this opened is gone first.
 Future<void> openFolder(BuildContext context, FileOpener opener, TermFile folder, {void Function(String key)? phoneEnter}) {
   final nav = Navigator.of(context);
   final under = ModalRoute.of(context);
-  final enter = phoneEnter == null
-      ? null
-      : (String key) {
-          // The pages of folders, those deeper down too, are above the one it was tapped on.
-          if (under != null && under.isActive) nav.popUntil((r) => r == under);
-          phoneEnter(key);
-        };
-  return nav.push(MaterialPageRoute<void>(builder: (_) => FolderPage(opener: opener, folder: folder, phoneEnter: enter)));
+  void entering(String key) {
+    // The pages of folders, those deeper down too, are above the one it was tapped on.
+    if (under != null && under.isActive) nav.popUntil((r) => r == under);
+    phoneEnter?.call(key);
+  }
+
+  return nav.push(MaterialPageRoute<void>(
+      builder: (_) => FolderPage(opener: opener, folder: folder, phone: phoneEnter != null, entering: entering)));
 }
 
 /// What is in [folder], as its device lists it: folders it lets in open on a page of their own, files as in the terminal.
 class FolderPage extends StatefulWidget {
-  const FolderPage({super.key, required this.opener, required this.folder, this.phoneEnter});
+  const FolderPage({super.key, required this.opener, required this.folder, this.phone = false, this.entering});
 
   final FileOpener opener;
   final TermFile folder;
 
-  /// As in [openTarget]; null: not on a phone or tablet.
-  final void Function(String key)? phoneEnter;
+  /// Laid out for a phone or tablet.
+  final bool phone;
+
+  /// Told the key of the session the app goes to, for a file opened in an app on its device ([FileOpener.open]).
+  final void Function(String key)? entering;
 
   @override
   State<FolderPage> createState() => _FolderPageState();
@@ -69,7 +73,7 @@ class _FolderPageState extends State<FolderPage> {
   String? _hint;
   Timer? _hintTimer;
 
-  bool get _phone => widget.phoneEnter != null;
+  bool get _phone => widget.phone;
 
   @override
   void initState() {
@@ -109,12 +113,16 @@ class _FolderPageState extends State<FolderPage> {
     if (!e.dir) {
       return openTarget(context, FileTarget(TermFile(addr: e.addr, path: e.path, size: e.size), e.path, inFolder: true),
           widget.opener,
-          phoneEnter: widget.phoneEnter);
+          phoneEnter: widget.entering,
+          phone: _phone);
     }
     if (!e.enter) return _say('这个文件夹没在屏幕上出现过');
     unawaited(Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => FolderPage(
-            opener: widget.opener, folder: TermFile(addr: e.addr, path: e.path, dir: true), phoneEnter: widget.phoneEnter))));
+            opener: widget.opener,
+            folder: TermFile(addr: e.addr, path: e.path, dir: true),
+            phone: _phone,
+            entering: widget.entering))));
   }
 
   @override

@@ -82,11 +82,17 @@ fn file_item<'a>(grants: &'a [Grant], p: &Path) -> Option<&'a Grant> {
 }
 
 /// Row 3 widened (spec §19 item 6): a person asks for `p` (resolved) right in a folder of the list that somebody opened,
-/// and its name is not hidden. One level only.
+/// and neither its name nor the folder's is hidden. One level only.
 fn in_opened_folder(a: &Ask, p: &Path) -> bool {
     a.ui
-        && p.file_name().is_some_and(|n| !n.to_string_lossy().starts_with('.'))
-        && p.parent().is_some_and(|up| a.grants.iter().any(|g| g.dir && g.ok && g.path == up))
+        && !hidden(p)
+        && p.parent().is_some_and(|up| !hidden(up) && a.grants.iter().any(|g| g.dir && g.ok && g.path == up))
+}
+
+/// Whether the name of `p` (resolved, so a link's target counts) starts with `.`: such a folder is never one of the list
+/// (`.git`, `.config`), and such a file is not read from an opened folder.
+pub(super) fn hidden(p: &Path) -> bool {
+    p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
 }
 
 /// The canonical path of a folder to list, or why not. `a.ui` plays no part: what is in a listed folder is told to whoever
@@ -102,12 +108,13 @@ pub fn may_list(a: &Ask) -> Result<PathBuf, Refuse> {
         }
     };
     if !folder(&canon) { return Err(Refuse::NotHandedOver); }
-    if denied(&canon, a.home, a.data) || excluded_dir(&canon, a.home) { return Err(Refuse::Denied); }
+    if denied(&canon, a.home, a.data) || excluded_dir(&canon, a.home) || hidden(&canon) { return Err(Refuse::Denied); }
     if !std::fs::metadata(&canon).map(|m| m.is_dir()).unwrap_or(false) { return Err(Refuse::Gone); }
     Ok(canon)
 }
 
-/// Whether `canon` is a folder nobody may open (spec §19 item 1): the root, home, a drive root and a few system places.
+/// Whether `canon` is a folder nobody may open (spec §19 item 1): the root, home, a drive or network share root and a few
+/// system places.
 /// Home is compared as given and resolved, since `canon` is resolved and home may be a link.
 pub fn excluded_dir(canon: &Path, home: &Path) -> bool {
     let (windows, blind) = (cfg!(windows), cfg!(any(target_os = "macos", windows)));
@@ -129,6 +136,12 @@ fn excluded_on(path: &str, home: &str, windows: bool, blind: bool) -> bool {
     };
     let p = parts(path);
     if p == parts(home) { return true; }
+    if windows {
+        // A network share: its root (`\\server\share`), as a drive's; all below it is anybody's.
+        let unc = path.get(..8).filter(|s| s.eq_ignore_ascii_case(r"\\?\UNC\")).map(|_| &path[8..])
+            .or_else(|| path.strip_prefix(r"\\").filter(|_| !path.starts_with(r"\\?\")));
+        if let Some(rest) = unc { return rest.split(['\\', '/']).filter(|p| !p.is_empty()).count() <= 2; }
+    }
     let is = |want: &[&str]| p.len() == want.len() && p.iter().zip(want).all(|(x, w)| same(x, w, blind));
     let starts = |want: &[&str]| p.len() >= want.len() && p.iter().zip(want).all(|(x, w)| same(x, w, blind));
     let first = p.first().map(String::as_str).unwrap_or("");
@@ -377,6 +390,13 @@ mod tests {
         for p in [r"C:\Program Files\App", r"C:\Users\u\proj", r"D:\work", r"\\?\D:\work"] {
             assert!(!excluded_on(p, home, true, true), "{p}");
         }
+        // A network share's root, not what is below it.
+        for p in [r"\\?\UNC\server\share", r"\\?\unc\Server\Share\", r"\\server\share", r"\\server\share\", r"\\server"] {
+            assert!(excluded_on(p, home, true, true), "{p}");
+        }
+        for p in [r"\\?\UNC\server\share\proj", r"\\server\share\proj", r"\\server\share\a\b"] {
+            assert!(!excluded_on(p, home, true, true), "{p}");
+        }
         // Case counts only where the file system ignores it.
         assert!(excluded_on("/SYSTEM/x", "/Users/u", false, true));
         assert!(!excluded_on("/SYSTEM/x", "/Users/u", false, false));
@@ -429,6 +449,11 @@ mod tests {
         assert_eq!(run(&e, true, &[folder(d.clone(), How::Said, false)], &b, true), Err(Refuse::NotHandedOver));
         // 10 a folder in it is no file
         assert_eq!(run(&e, true, &tapped, &d.join("x"), true), Err(Refuse::Gone));
+        // 11 a hidden folder, though somebody opened it
+        let git = e.root.join(".git");
+        fs::create_dir_all(&git).unwrap();
+        fs::write(git.join("config"), "c").unwrap();
+        assert_eq!(run(&e, true, &[folder(git.clone(), How::Screen, true)], &git.join("config"), true), Err(Refuse::NotHandedOver));
         // 9 gone
         fs::remove_file(&b).unwrap();
         assert_eq!(run(&e, true, &tapped, &b, true), Err(Refuse::Gone));
@@ -456,6 +481,15 @@ mod tests {
         let link = e.root.join("l");
         symlink(&d, &link).unwrap();
         assert_eq!(list(true, &untapped, &link), Ok(d.clone()));
+        // A hidden folder, also through a link with a plain name; a link with a hidden name to a plain folder is the folder.
+        let git = e.root.join(".git");
+        fs::create_dir_all(&git).unwrap();
+        symlink(&git, e.root.join("g")).unwrap();
+        symlink(&d, e.root.join(".l")).unwrap();
+        let hid = [folder(git.clone(), How::Screen, true)];
+        assert_eq!(list(true, &hid, &git), Err(Refuse::Denied));
+        assert_eq!(list(true, &hid, &e.root.join("g")), Err(Refuse::Denied));
+        assert_eq!(list(true, &untapped, &e.root.join(".l")), Ok(d.clone()));
         fs::remove_dir_all(&d).unwrap();
         assert_eq!(list(true, &untapped, &d), Err(Refuse::Gone));
         assert_eq!(list(true, &untapped, &d.join("..").join("d")), Err(Refuse::Gone));
