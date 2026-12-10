@@ -59,7 +59,7 @@ class _StepSliderState extends State<StepSlider> {
           SizedBox(
             width: 140,
             child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(widget.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium?.copyWith(color: t.text)),
+              Text(widget.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyLarge?.copyWith(color: t.text)),
               Text(
                 widget.en,
                 maxLines: 1,
@@ -92,7 +92,7 @@ class _StepSliderState extends State<StepSlider> {
           const SizedBox(width: 18),
           SizedBox(
             width: 110,
-            child: Text(word, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.right, style: text.bodyMedium?.copyWith(color: t.on)),
+            child: Text(word, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.right, style: text.bodyLarge?.copyWith(color: t.on)),
           ),
         ]),
       ),
@@ -113,13 +113,15 @@ class _TrackPainter extends CustomPainter {
     final x0 = inset, x1 = s.width - inset;
     final x = x0 + (x1 - x0) * frac;
     final on = enabled ? t.on : t.muted;
-    c.drawLine(Offset(x0, y), Offset(x1, y), Paint()..color = t.line..strokeWidth = 2..strokeCap = StrokeCap.round);
-    c.drawLine(Offset(x0, y), Offset(x, y), Paint()..color = on..strokeWidth = 2..strokeCap = StrokeCap.round);
+    c.drawLine(Offset(x0, y), Offset(x1, y), Paint()..color = t.line..strokeWidth = 8..strokeCap = StrokeCap.round);
+    c.drawLine(Offset(x0, y), Offset(x, y), Paint()..color = on..strokeWidth = 8..strokeCap = StrokeCap.round);
     for (var i = 0; i < 5; i++) {
       final sx = x0 + (x1 - x0) * i / 4;
-      c.drawCircle(Offset(sx, y), 2.5, Paint()..color = sx <= x + .5 ? on : t.line);
+      c.drawCircle(Offset(sx, y), 4.5, Paint()..color = sx <= x + .5 ? on : t.line);
     }
-    c.drawCircle(Offset(x, y), 7, Paint()..color = on);
+    // knob: flat ring, outer diameter 28, stroke 5, centre in the background colour
+    c.drawCircle(Offset(x, y), 14, Paint()..color = t.bg);
+    c.drawCircle(Offset(x, y), 11.5, Paint()..color = on..style = PaintingStyle.stroke..strokeWidth = 5);
   }
 
   @override
