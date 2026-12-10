@@ -6,6 +6,7 @@ pub mod kind;
 pub mod never;
 pub mod prompt;
 pub mod split;
+pub mod words;
 
 use std::path::{Component, Path, PathBuf};
 
@@ -13,6 +14,7 @@ pub use decide::{decide, Decision};
 pub use kind::{classify_line, in_read_only, Verdict, BIG};
 pub use never::{allow_all, Never};
 pub use prompt::classify_prompt;
+pub use words::{headline, project_of, Who};
 
 /// Where the command would run, and the places that matter.
 pub struct Where<'a> {
