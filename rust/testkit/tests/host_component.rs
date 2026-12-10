@@ -644,6 +644,31 @@ async fn a_host_that_would_ask_for_nothing_is_not_started() {
     assert_eq!((&line["via"], &line["decision"]), (&json!("host_start"), &json!("refused")), "{line}");
 }
 
+/// A Claude Code Host with no `osascript` deny entry is told about it in the status (and nowhere else), and starts all
+/// the same.
+#[tokio::test]
+async fn a_host_without_the_osascript_deny_is_hinted_and_still_started() {
+    // The check also reads the user's own settings; with the entry there, there is nothing to see.
+    let own = std::env::var("HOME").map(|h| std::fs::read_to_string(format!("{h}/.claude/settings.json")).unwrap_or_default());
+    if own.is_ok_and(|t| t.contains("osascript")) {
+        return;
+    }
+    let port = free_port();
+    let opts = HostOpts { checks: true, ..host_opts() };
+    let a = Rig::start(opts, |root| {
+        let v = json!({"state": {"on": true, "port": port, "store": "memory"}});
+        std::fs::write(root.join("l/services.json"), v.to_string()).unwrap();
+        script(&root.join("claude"), "exec /bin/bash \"$(dirname \"$0\")/host.sh\"\n");
+        saved(root, json!({"start": [root.join("claude")], "say": {"every_minutes": 2, "text": "巡检"}}));
+    })
+    .await;
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    a.wait_item("degraded", Some("建议在 Host 的拒绝名单里加 Bash(osascript *)：它能用 osascript 往终端里模拟按键，冒充你按允许")).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let got = emits(port).await;
+    assert!(got.iter().all(|e| e["level"] == "clear" && !e["text"].as_str().unwrap_or("").contains("osascript")), "a hint is status text only: {got:?}");
+}
+
 // ---- the patrol (host-cli spec §8) ----
 
 /// With `patrol` on, the component runs the rounds of `rapp-host.json` itself, tells the phone, and wakes the Host only

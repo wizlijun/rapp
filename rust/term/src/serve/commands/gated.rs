@@ -6,6 +6,7 @@
 use super::*;
 use crate::gate::{decide::opened_by, kind::literal, Decision, Verdict};
 use crate::pty::reply::{ALLOW_ONCE as OPENCODE_ALLOW, REJECT as OPENCODE_REJECT};
+use crate::pty::window_card::WindowCard;
 use crate::serve::gate::{self, now, Card, Outcome};
 use rapp_net::audit::{self, Line, Term};
 use rapp_net::trust::Trust;
@@ -214,9 +215,12 @@ impl Worker {
             open: None,
             result: None,
             told: false,
+            window: None,
+            wid: 0,
         };
         self.gate.put(card);
         drop(step);
+        self.show_card(st).await;
         self.rescan.send_modify(|g| *g += 1);
         Err(self.wait_card(&target, t.hold, gone).await)
     }
@@ -279,18 +283,102 @@ impl Worker {
         }
     }
 
-    /// Voids and expires what must be, audits it, and ends a terminal that was opened for a card that came to nothing.
+    /// Takes what was typed in a window to the card it shows as a person's reply from this device; then voids and expires
+    /// what must be, audits it, and ends a terminal that was opened for a card that came to nothing. Last, brings every
+    /// window of `live` to what it is to show now: a show or a clear that was missed, or a holder that still shows a card of
+    /// an earlier serve, is put right here; and a card shown is sent again, or the holder lets it go.
     pub(crate) async fn sweep_cards(&self, live: &[Status], partial: bool) {
+        for (target, wid, key) in self.gate.window_answers(live, pty_id, |s| self.keys_answer(s)) {
+            let here = self.here.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            self.answer_card_at(&target, None, Some(wid), &[key.to_string()], None, here, Some(audit::at::WINDOW)).await;
+        }
         for (card, outcome) in self.gate.sweep(live, partial, pty_id) {
-            self.settled(&card, &outcome, None).await;
+            self.settled(&card, &outcome, None, None).await;
+        }
+        if !cfg!(unix) {
+            return;
+        }
+        for st in live {
+            self.show_window(st).await;
+        }
+        if !partial {
+            self.gate.keep_lit(|id| live.iter().any(|s| pty_id(s) == id));
         }
     }
 
-    /// What follows a card's result: its audit line, and the end of the terminal it opened when that came to nothing.
-    /// `by`: the device of the person who answered it, if one did.
-    async fn settled(&self, card: &Card, outcome: &Outcome, by: Option<String>) {
+    /// Whether keys typed in the window of `st` may answer a card there: it has a tty, the holder says so, and it is no
+    /// holder started under another of this device ([`crate::pty::window_card::under_holder`]; a Host could start one
+    /// under a pty it drives, and type y). Never where no window answers (Windows).
+    pub(crate) fn keys_answer(&self, st: &Status) -> bool {
+        #[cfg(unix)]
+        {
+            st.tty.is_some() && st.answerable() && !crate::pty::window_card::under_holder(st.pid, &self.opts.pty_dir)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = st;
+            false
+        }
+    }
+
+    /// Shows the card just put on the terminal of `st` (as it was a moment ago) in its own window, where that answers
+    /// ([`gate::window_of`]). One not shown now (the target's window not known yet) is shown by a later sweep.
+    async fn show_card(&self, st: &Status) {
+        if !cfg!(unix) {
+            return;
+        }
+        let Some(card) = self.gate.card(&pty_id(st)) else { return };
+        if gate::window_of(&card, std::slice::from_ref(st), pty_id, |s| self.keys_answer(s)).is_some() {
+            self.show_window(st).await;
+        }
+    }
+
+    /// Brings the window of `st` to the card it is to show now ([`gate::Gate::shown_in`], where its keys answer), or none.
+    /// Nothing is sent to a window that shows none and was sent none. What to show is read under
+    /// [`gate::Gate::windows`], so the last send is the state as it is. Errors are let be: the next sweep sends again, and
+    /// the card is answered in the app and on the phone all the same.
+    async fn show_window(&self, st: &Status) {
+        let id = pty_id(st);
+        let _one = self.gate.windows.lock().await;
+        let want = self.gate.shown_in(&id).filter(|_| self.keys_answer(st)).map(|c| {
+            let (line, deny_only) = c.window_line(st.cols);
+            WindowCard { seq: c.wid, line, deny_only }
+        });
+        if want.is_none() && st.shown().is_none() && !self.gate.lit(&id) {
+            return;
+        }
+        let Ok((path, token)) = self.reach(st) else { return };
+        if local::card(&path, &token, want.as_ref()).await.is_ok() {
+            if want.is_some() {
+                self.gate.set_window(&id, Some(st.pid));
+            }
+            self.gate.light(&id, want.is_some());
+        }
+    }
+
+    /// Takes the card that settled on `target` from the window of holder `pid` it was sent to, at once; unless another
+    /// card waits there by now, which has taken its place. One missed is put right by the next sweep.
+    async fn unshow(&self, target: &str, pid: u32) {
+        let _one = self.gate.windows.lock().await;
+        if self.gate.shown_in(target).is_some() {
+            return;
+        }
+        let Ok(path) = local::endpoint_path(&self.opts.pty_dir, pid) else { return };
+        let Ok(token) = local::token(&self.opts.pty_dir) else { return };
+        if local::card(&path, &token, None).await.is_ok() {
+            self.gate.light(target, false);
+        }
+    }
+
+    /// What follows a card's result: its audit line, its window let go, and the end of the terminal it opened when that
+    /// came to nothing. `by`: the device of the person who answered it, if one did; `at`: where, when not the app.
+    async fn settled(&self, card: &Card, outcome: &Outcome, by: Option<String>, at: Option<&str>) {
+        if let Some(pid) = card.window {
+            self.unshow(&card.target.id, pid).await;
+        }
         let via = if card.open.is_some() { audit::via::OPEN } else { audit::via::SEND };
         let mut line = card.line(via, outcome, by);
+        line.at = at.map(String::from);
         // A card is the Host's when the Host sent what waits on it.
         let caller = card.caller.as_ref().filter(|_| card.caller_here).map(|c| c.term.as_str());
         line.host = Some(caller.is_some() && caller == self.host_id().as_deref());
@@ -306,8 +394,24 @@ impl Worker {
     /// A person's answer to the card on `term`, through `reply` (§4.7): `ALLOW` sends what waits if the terminal is as it
     /// was; `DENY` sends nothing, with `said` for the one who asked. Anything else is refused, and nothing is sent.
     pub(crate) async fn answer_card(&self, term: &str, seq: Option<u64>, keys: &[String], said: Option<&str>, by: Option<String>) -> Value {
+        self.answer_card_at(term, seq, None, keys, said, by, None).await
+    }
+
+    /// [`Self::answer_card`], given where the person answered (`at`, for the audit) when that is not the app. `wid`: the
+    /// number of the card a window answered ([`Card::wid`]); another card waiting on `term` by then is not answered.
+    #[allow(clippy::too_many_arguments)]
+    async fn answer_card_at(
+        &self,
+        term: &str,
+        seq: Option<u64>,
+        wid: Option<u64>,
+        keys: &[String],
+        said: Option<&str>,
+        by: Option<String>,
+        at: Option<&str>,
+    ) -> Value {
         let Some(card) = self.gate.waiting(term) else { return json!({ "error": code::CHANGED }) };
-        if seq.is_some_and(|s| s != card.seq) {
+        if seq.is_some_and(|s| s != card.seq) || wid.is_some_and(|w| w != card.wid) {
             return json!({ "error": code::CHANGED });
         }
         let outcome = match keys {
@@ -332,7 +436,7 @@ impl Worker {
             _ => return json!({ "error": code::ASKING }),
         };
         let Some(card) = self.gate.settle(term, outcome.clone()) else { return json!({ "error": code::CHANGED }) };
-        self.settled(&card, &outcome, by).await;
+        self.settled(&card, &outcome, by, at).await;
         match outcome {
             Outcome::Void => json!({ "error": code::CHANGED }),
             _ => json!({ "ok": true }),
@@ -517,9 +621,12 @@ impl Worker {
             open: Some(key.into()),
             result: None,
             told: false,
+            window: None,
+            wid: 0,
         };
         let id = card.target.id.clone();
         self.gate.put(card);
+        self.show_card(&at).await;
         self.rescan.send_modify(|g| *g += 1);
         Some(self.open_result(&id, hold, gone).await)
     }
@@ -642,5 +749,186 @@ mod tests {
         assert_eq!(ahead(&run, &cmd), Ahead::Pass);
         run.ps = None;
         assert_eq!(ahead(&run, &cmd), Ahead::Literal);
+    }
+
+    fn waiting_card(target: &str) -> Card {
+        Card {
+            seq: 1,
+            target: Term { id: target.into(), name: "t".into(), cwd: None },
+            caller: Some(Caller { dev: "1".into(), term: "term:pty:host".into() }),
+            caller_here: true,
+            caller_name: "host".into(),
+            text: "touch x".into(),
+            enter: true,
+            keys: vec![],
+            verdict: kinds(&["touch"]),
+            note: None,
+            // As the terminal of [`window_st`] is: no `st`.
+            st_seq: None,
+            input: 0,
+            since: now(),
+            open: None,
+            result: None,
+            told: false,
+            window: None,
+            wid: 0,
+        }
+    }
+
+    /// [`waiting_card`] from a caller on another device: a whole scan without the caller voids nothing.
+    fn far_card(target: &str) -> Card {
+        Card { caller_here: false, ..waiting_card(target) }
+    }
+
+    /// A window's status with `answer`.
+    fn window_st(name: &str, answer: Option<(u64, bool)>) -> Status {
+        let mut v = json!({"v": 3, "name": name, "key": name, "command": "zsh", "cols": 200, "rows": 24, "activity": 0, "viewers": 0, "pid": 1, "tty": "/dev/ttys001"});
+        if let Some((seq, allow)) = answer {
+            v["answer"] = json!({"seq": seq, "allow": allow});
+        }
+        serde_json::from_value(v).unwrap()
+    }
+
+    /// n typed in the target's own window that shows a card is a person's no, with nothing said; an answer by another
+    /// number, from another window (the caller's), or from a holder under another one leaves it waiting. (y, which sends to
+    /// a live terminal, is in `tests/serve.rs`.)
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_window_answer_settles_its_card_as_a_persons_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = Worker::new("t".into(), crate::serve::ServeOpts::new(dir.path().join("term.json")), tokio::sync::mpsc::unbounded_channel().0);
+        let t = "term:pty:a";
+        w.gate.put(waiting_card(t));
+        let wid = w.gate.card(t).unwrap().wid;
+        // Partial: other terminals are not in the scan, and that voids nothing.
+        w.sweep_cards(&[window_st("a", Some((wid + 1, false)))], true).await;
+        assert!(w.gate.waiting(t).is_some(), "another number");
+        w.sweep_cards(&[window_st("host", Some((wid, false)))], true).await;
+        assert!(w.gate.waiting(t).is_some(), "the caller's window");
+        let mut nested = window_st("a", Some((wid, false)));
+        nested.nested = true;
+        w.sweep_cards(&[nested], true).await;
+        assert!(w.gate.waiting(t).is_some(), "a holder under another one");
+        w.sweep_cards(&[window_st("a", Some((wid, false)))], true).await;
+        assert_eq!(w.gate.card(t).unwrap().result.map(|r| r.0), Some(Outcome::Denied(None)));
+    }
+
+    /// A window's answer is to the card it was shown with: once that card settled and another of the same seq was put on
+    /// the same target, the old answer answers nothing.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_window_answer_to_a_settled_card_answers_not_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = Worker::new("t".into(), crate::serve::ServeOpts::new(dir.path().join("term.json")), tokio::sync::mpsc::unbounded_channel().0);
+        let t = "term:pty:a";
+        w.gate.put(waiting_card(t));
+        let old = w.gate.card(t).unwrap().wid;
+        w.gate.settle(t, Outcome::Void);
+        w.gate.put(waiting_card(t));
+        let new = w.gate.card(t).unwrap().wid;
+        assert_eq!(w.answer_card_at(t, None, Some(old), &[gate::DENY.into()], None, None, Some(audit::at::WINDOW)).await, json!({"error": code::CHANGED}));
+        assert!(w.gate.waiting(t).is_some(), "the new card still waits");
+        assert_eq!(w.answer_card_at(t, None, Some(new), &[gate::DENY.into()], None, None, Some(audit::at::WINDOW)).await, json!({"ok": true}));
+        assert_eq!(w.gate.card(t).unwrap().result.map(|r| r.0), Some(Outcome::Denied(None)));
+    }
+
+    /// A holder of a pid no process has, at `dir`, that answers every `card` and keeps what it was sent.
+    #[cfg(unix)]
+    type Got = std::sync::Arc<std::sync::Mutex<Vec<Option<WindowCard>>>>;
+
+    #[cfg(unix)]
+    async fn fake_holder(dir: &std::path::Path, pid: u32) -> Got {
+        use tokio::io::{AsyncWriteExt, BufReader};
+        crate::pty::local::ensure_dirs(dir).unwrap();
+        let token = crate::pty::local::token(dir).unwrap();
+        let (l, _) = crate::pty::local::listen(dir, pid).await.unwrap();
+        let got: Got = Default::default();
+        let kept = got.clone();
+        tokio::spawn(async move {
+            while let Ok((s, _)) = l.accept().await {
+                let (r, mut w) = s.into_split();
+                let head = crate::pty::local::read_head(&mut BufReader::new(r), &token).await.unwrap();
+                assert_eq!(head.op, "card");
+                kept.lock().unwrap().push(head.card);
+                w.write_all(b"{\"ok\":true}\n").await.unwrap();
+            }
+        });
+        got
+    }
+
+    /// Every sweep brings each window to what it is to show: a card waiting on its own terminal is sent again and again
+    /// (the holder lets go of one not sent), and a window still showing one that is no longer to be shown is sent none,
+    /// whether the clear was missed or an earlier serve sent it. A holder under another one is sent nothing.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_sweep_puts_every_window_right() {
+        let dir = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        let opts = || crate::serve::ServeOpts::new(dir.path().join("term.json"));
+        let w = Worker::new("t".into(), opts(), tokio::sync::mpsc::unbounded_channel().0);
+        // No process has it: no holder above it either.
+        let pid = 0x7fff_fff0;
+        let got = fake_holder(&w.opts.pty_dir, pid).await;
+        let mut st = window_st("a", None);
+        st.pid = pid;
+        let t = pty_id(&st);
+        let sent = || std::mem::take(&mut *got.lock().unwrap());
+        // Nothing waits, nothing shown: nothing is sent.
+        w.sweep_cards(std::slice::from_ref(&st), false).await;
+        assert_eq!(sent(), []);
+        w.gate.put(far_card(&t));
+        let wid = w.gate.card(&t).unwrap().wid;
+        w.sweep_cards(std::slice::from_ref(&st), false).await;
+        w.sweep_cards(std::slice::from_ref(&st), false).await;
+        let shown = sent();
+        assert_eq!(shown.len(), 2, "sent at every sweep: {shown:?}");
+        assert!(shown.iter().all(|c| c.as_ref().is_some_and(|c| c.seq == wid && c.line.contains("touch x") && !c.deny_only)), "{shown:?}");
+        assert_eq!(w.gate.card(&t).unwrap().window, Some(pid));
+        // Settled with no word to the window (a clear that was missed): the next sweep sends none, once.
+        w.gate.settle(&t, Outcome::Void);
+        st.shown = Some(wid);
+        w.sweep_cards(std::slice::from_ref(&st), false).await;
+        assert_eq!(sent(), [None]);
+        st.shown = None;
+        w.sweep_cards(std::slice::from_ref(&st), false).await;
+        assert_eq!(sent(), []);
+        // A serve that never sent it: the holder still shows a card of an earlier one.
+        let fresh = Worker::new("t".into(), opts(), tokio::sync::mpsc::unbounded_channel().0);
+        st.shown = Some(12);
+        fresh.sweep_cards(std::slice::from_ref(&st), true).await;
+        assert_eq!(sent(), [None]);
+        // A narrow window: the line says to read the command elsewhere, and n alone answers.
+        st.shown = None;
+        st.cols = 40;
+        fresh.gate.put(far_card(&t));
+        fresh.sweep_cards(std::slice::from_ref(&st), false).await;
+        let narrow = sent();
+        assert!(matches!(narrow.as_slice(), [Some(c)] if c.deny_only && !c.line.contains("touch x")), "{narrow:?}");
+        // Under another holder: its window is sent nothing but none.
+        st.nested = true;
+        st.shown = None;
+        fresh.sweep_cards(std::slice::from_ref(&st), false).await;
+        assert_eq!(sent(), [None]);
+        fresh.sweep_cards(std::slice::from_ref(&st), false).await;
+        assert_eq!(sent(), []);
+    }
+
+    /// The card is shown at once in its target's own window when put, and taken from there at once when it settles.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_card_is_shown_when_put_and_taken_away_when_settled() {
+        let dir = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        let w = Worker::new("t".into(), crate::serve::ServeOpts::new(dir.path().join("term.json")), tokio::sync::mpsc::unbounded_channel().0);
+        let pid = 0x7fff_fff1;
+        let got = fake_holder(&w.opts.pty_dir, pid).await;
+        let mut st = window_st("a", None);
+        st.pid = pid;
+        let t = pty_id(&st);
+        w.gate.put(waiting_card(&t));
+        w.show_card(&st).await;
+        assert_eq!(got.lock().unwrap().iter().map(|c| c.as_ref().map(|c| c.seq)).collect::<Vec<_>>(), [Some(w.gate.card(&t).unwrap().wid)]);
+        let card = w.gate.settle(&t, Outcome::Void).unwrap();
+        w.settled(&card, &Outcome::Void, None, None).await;
+        assert_eq!(got.lock().unwrap().last(), Some(&None));
+        assert!(!w.gate.any_lit());
     }
 }

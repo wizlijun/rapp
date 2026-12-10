@@ -35,6 +35,8 @@ pub struct Titles {
     scanner: Scanner,
     tab: Option<String>,
     window: Option<String>,
+    /// The last [`Titles::feed`] had a title in it, changed or not.
+    wrote: bool,
 }
 
 impl Titles {
@@ -46,6 +48,7 @@ impl Titles {
                 titles.push((slot, clean(&text)));
             }
         });
+        self.wrote = !titles.is_empty();
         if titles.is_empty() {
             return false;
         }
@@ -59,6 +62,11 @@ impl Titles {
             }
         }
         before != self.shown()
+    }
+
+    /// Whether the bytes of the last [`Titles::feed`] set a title, the one there already included.
+    pub fn wrote(&self) -> bool {
+        self.wrote
     }
 
     pub fn shown(&self) -> Option<String> {
@@ -104,5 +112,14 @@ mod tests {
         assert!(t.feed(b"\x1b]0;\xe2\xa0\x82 task\x07")); // ⠂
         assert!(!t.feed(b"\x1b]0;\xe2\xa0\x90 task\x07")); // ⠐
         assert!(!t.feed(b"plain output"));
+    }
+
+    #[test]
+    fn the_same_title_again_is_no_change_but_was_written() {
+        let mut t = Titles::default();
+        assert!(t.feed(b"\x1b]2;vim\x07") && t.wrote());
+        assert!(!t.feed(b"\x1b]2;vim\x07"));
+        assert!(t.wrote());
+        assert!(!t.feed(b"plain output") && !t.wrote());
     }
 }

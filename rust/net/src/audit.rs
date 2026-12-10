@@ -19,6 +19,12 @@ pub mod via {
     pub const HOST_START: &str = "host_start";
 }
 
+/// Where a person answered, when that is not the app or the phone.
+pub mod at {
+    /// In the terminal window the card was shown in, with its own keyboard.
+    pub const WINDOW: &str = "window";
+}
+
 /// Who did it: a person at the app or the phone, or a command run in a terminal.
 pub mod who {
     pub const PERSON: &str = "person";
@@ -95,6 +101,9 @@ pub struct Line {
     /// Whether the Host was the one that acted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<bool>,
+    /// Where the person answered ([`at`]); none in the app or on the phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
 }
 
 pub fn dir(root: &Path) -> PathBuf {
@@ -177,14 +186,15 @@ mod tests {
 
     #[test]
     fn new_fields_round_trip() {
-        let full = Line { ts: 1, decision: decision::REGRETTED.into(), of: Some(7), by: vec!["touch".into()], host: Some(true), ..Default::default() };
+        let full = Line { ts: 1, decision: decision::REGRETTED.into(), of: Some(7), by: vec!["touch".into()], host: Some(true), at: Some(at::WINDOW.into()), ..Default::default() };
         let v = serde_json::to_value(&full).unwrap();
         assert_eq!(v["of"], 7);
         assert_eq!(v["by"], serde_json::json!(["touch"]));
         assert_eq!(v["host"], true);
+        assert_eq!(v["at"], "window");
         assert_eq!(serde_json::from_value::<Line>(v).unwrap(), full);
         let bare = serde_json::to_value(Line { ts: 1, decision: "open".into(), ..Default::default() }).unwrap();
-        for k in ["of", "by", "host"] {
+        for k in ["of", "by", "host", "at"] {
             assert!(bare.get(k).is_none(), "{k} is not written when empty");
         }
     }

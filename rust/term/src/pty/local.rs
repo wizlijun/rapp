@@ -1,6 +1,6 @@
 //! The local protocol between `rapp-term run`, which holds a pty in a terminal window, and `rapp-term serve`, which
 //! reaches it over a unix socket `pty/<pid>.sock` (unix) or loopback TCP via `pty\<pid>.port` (Windows). A client
-//! writes a request line `{"op":…,"v":2}` (`rename` adds `"name"`, `reply` `"reply"`, `say` `"say"`, `read` `"lines"`) and
+//! writes a request line `{"op":…,"v":2}` (`rename` adds `"name"`, `reply` `"reply"`, `say` `"say"`, `read` `"lines"`, `card` `"card"`) and
 //! then a line holding the token. A run of version 1 answers `status` and `view` whatever version the request names,
 //! and `rename` as an unsupported op, as any run does an op it does not know. The token only keeps other local users
 //! out (the directory is 0700 / private ACL, the token 0600 / private ACL).
@@ -130,6 +130,19 @@ pub struct Status {
     #[cfg(unix)]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resume: bool,
+    /// What was typed in the window to the card shown there ([`card`]); kept until another card or none is shown. Read it
+    /// with [`Status::answer`].
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<super::window_card::WindowAnswer>,
+    /// The card the window shows now ([`super::window_card::WindowCard::seq`]). Read it with [`Status::shown`].
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<u64>,
+    /// The holder runs under another one: its window never answers a card. Read it with [`Status::answerable`].
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nested: bool,
     /// Restored, how the command it pre-typed takes its program's conversation up (`reported`, `id`, `tag`, `latest`, `none`);
     /// none when it was not restored, or by a run without the field. Read it with [`Status::filled`].
     #[cfg(unix)]
@@ -172,6 +185,16 @@ impl Status {
         false
     }
 
+    /// What was typed in the window to the card shown there; none where no window answers.
+    pub fn answer(&self) -> Option<super::window_card::WindowAnswer> {
+        #[cfg(unix)]
+        {
+            self.answer
+        }
+        #[cfg(not(unix))]
+        None
+    }
+
     /// Restored, how the command it pre-typed takes its program's conversation up; none where terminals are not taken up again.
     pub fn filled(&self) -> Option<&str> {
         #[cfg(unix)]
@@ -180,6 +203,27 @@ impl Status {
         }
         #[cfg(not(unix))]
         None
+    }
+
+    /// The card the window shows now; none where no window shows one.
+    pub fn shown(&self) -> Option<u64> {
+        #[cfg(unix)]
+        {
+            self.shown
+        }
+        #[cfg(not(unix))]
+        None
+    }
+
+    /// Whether keys typed in the window may answer a card there, as the holder says: not where no window answers, nor in
+    /// a holder run under another one.
+    pub fn answerable(&self) -> bool {
+        #[cfg(unix)]
+        {
+            !self.nested
+        }
+        #[cfg(not(unix))]
+        false
     }
 
     /// Whether the run keeps `by` and `st` (not one started by an older version).
@@ -335,6 +379,13 @@ pub async fn say(path: &Path, token: &str, s: &serde_json::Value) -> Result<serd
     ask(path, token, serde_json::json!({ "op": "say", "v": LOCAL_V, "say": s }), PAGE_WAIT, MAX_PAGE).await
 }
 
+/// Shows `card` in the window of the run at `path`, over its last row, or takes the one there away (none). The answer
+/// typed there is in the status ([`Status::answer`]) until another card or none is shown. An old run refuses with
+/// `unsupported`.
+pub async fn card(path: &Path, token: &str, card: Option<&super::window_card::WindowCard>) -> Result<(), Probe> {
+    ask_ok(path, token, serde_json::json!({ "op": "card", "v": LOCAL_V, "card": card })).await
+}
+
 /// The screen of the run at `path` as plain text (a `pty::grid::Page`, and `st`), with `lines` rows of history before
 /// it. Nobody counts as watching, and no size changes. An old run refuses with `unsupported`.
 pub async fn read(path: &Path, token: &str, lines: u32) -> Result<serde_json::Value, Probe> {
@@ -407,6 +458,8 @@ pub struct Head {
     pub lines: u32,
     /// The terminal whose command an `end` or a `park` is; none for a person's.
     pub by: Option<crate::by::By>,
+    /// The card a `card` shows; none takes it away.
+    pub card: Option<super::window_card::WindowCard>,
     /// A `park` goes on though the program works or asks.
     pub force: bool,
 }
@@ -425,6 +478,8 @@ struct Request {
     #[serde(default)]
     by: Option<crate::by::By>,
     #[serde(default)]
+    card: Option<super::window_card::WindowCard>,
+    #[serde(default)]
     force: bool,
 }
 
@@ -441,7 +496,7 @@ pub async fn read_head<R: AsyncBufRead + Unpin>(r: &mut R, token: &str) -> Resul
         if sent.strip_suffix(b"\r").unwrap_or(&sent) != token.as_bytes() {
             return Err("bad token");
         }
-        Ok(Head { op: req.op, v: req.v, name: req.name, reply: req.reply, say: req.say, lines: req.lines, by: req.by, force: req.force })
+        Ok(Head { op: req.op, v: req.v, name: req.name, reply: req.reply, say: req.say, lines: req.lines, by: req.by, card: req.card, force: req.force })
     };
     tokio::time::timeout(HEAD_WAIT, both).await.unwrap_or(Err("timeout"))
 }
@@ -674,6 +729,9 @@ mod tests {
                     say: false,
                     base: None,
                     resume: false,
+                    answer: None,
+                    shown: None,
+                    nested: false,
                     filled: None,
                 };
                 w.write_all(format!("{}\n", serde_json::to_string(&st).unwrap()).as_bytes()).await.unwrap();

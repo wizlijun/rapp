@@ -225,6 +225,13 @@ pub struct Window<W: Write> {
     tty: bool,
     /// Present when the window's title is ours (spec §4.2): the program's own OSC 0/1/2 are taken out.
     titles: Option<Titles>,
+    /// A title of our own is up ([`Window::hold_title`]): no other is written until it is let go.
+    title_held: Option<String>,
+    /// The program set a title in the window since ours went up ([`Window::title_seen`]).
+    title_due: bool,
+    /// What of a rApp card is in the window.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub card: super::window_card::Drawn,
 }
 
 /// The title writer of a window.
@@ -251,6 +258,9 @@ impl<W: Write> Window<W> {
             seq: SeqTracker::default(),
             tty: true,
             titles: None,
+            title_held: None,
+            title_due: false,
+            card: Default::default(),
         }
     }
 
@@ -284,6 +294,60 @@ impl<W: Write> Window<W> {
         Ok(())
     }
 
+    /// Whether the output is a terminal.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn is_tty(&self) -> bool {
+        self.tty
+    }
+
+    /// Writes bytes of our own, whole sequences only, past the title filter. Only while [`Window::at_rest`].
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn own(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.out.write_all(bytes)?;
+        self.out.flush()
+    }
+
+    /// Writes `title` and keeps every other title out until [`Window::release_title`]. Only while [`Window::at_rest`].
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn hold_title(&mut self, title: &str) -> std::io::Result<()> {
+        (self.title_held, self.title_due) = (Some(title.to_string()), false);
+        self.own(&super::window_card::title(title))
+    }
+
+    /// The program's output that just went by set a title. Where the program's titles reach the window (it is not ours),
+    /// that one has replaced the title held.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn title_seen(&mut self) {
+        self.title_due |= self.title_held.is_some() && self.titles.is_none();
+    }
+
+    /// Writes the held title again if the program wrote over it. Only while [`Window::at_rest`].
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn title_again(&mut self) -> std::io::Result<()> {
+        match self.title_held.clone().filter(|_| std::mem::take(&mut self.title_due)) {
+            Some(t) => self.own(&super::window_card::title(&t)),
+            None => Ok(()),
+        }
+    }
+
+    /// Lets the held title go: the window's own comes back at once, when it is ours; else the program's `own` title.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn release_title(&mut self, fg: &Fg, own: Option<&str>, now: Instant) -> std::io::Result<()> {
+        self.title_due = false;
+        if self.title_held.take().is_none() {
+            return Ok(());
+        }
+        if let Some(t) = self.titles.as_mut() {
+            (t.written, t.at) = (None, None);
+            self.refresh_title(fg, now)?;
+            if self.titles.as_ref().is_some_and(|t| t.written.is_some()) {
+                return Ok(());
+            }
+        }
+        let own = own.or_else(|| self.titles.as_ref().and_then(|t| t.prog.as_deref())).unwrap_or("").to_string();
+        self.own(&super::window_card::title(&own))
+    }
+
     /// True when the stream is between sequences, where bytes of our own can go in.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub fn at_rest(&self) -> bool {
@@ -299,6 +363,9 @@ impl<W: Write> Window<W> {
     /// sequences; otherwise a later call does it.
     pub fn refresh_title(&mut self, fg: &Fg, now: Instant) -> std::io::Result<()> {
         let Some(t) = self.titles.as_mut() else { return Ok(()) };
+        if self.title_held.is_some() {
+            return Ok(());
+        }
         if t.fresh {
             t.owner = fg.prog.clone();
             t.fresh = false;
