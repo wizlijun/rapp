@@ -188,7 +188,12 @@ fn table(reply: &Value, time: &dyn Fn(u64) -> String) -> String {
     let Some(items) = reply["items"].as_array().filter(|l| !l.is_empty()) else { return "这个会话还没有交出文件".into() };
     let mut rows = vec![["时间", "来源", "大小", "地址"].map(String::from).to_vec()];
     for i in items {
-        let size = if i["exists"] == true { size_word(i["size"].as_u64().unwrap_or(0)) } else { "文件没了".into() };
+        let size = match (i["dir"] == true, i["exists"] == true) {
+            (true, true) => "文件夹".into(),
+            (true, false) => "文件夹没了".into(),
+            (false, true) => size_word(i["size"].as_u64().unwrap_or(0)),
+            (false, false) => "文件没了".into(),
+        };
         rows.push(vec![time(i["at"].as_u64().unwrap_or(0)), how_word(i["how"].as_str().unwrap_or("")).into(), size, plain(i["addr"].as_str().unwrap_or(""))]);
     }
     columns(&rows).trim_end().to_string()
@@ -239,7 +244,7 @@ pub async fn run(what: What, json: bool) {
             let Some(at) = at.or_else(|| own_term().map(|term| Target { device: None, term })) else {
                 out.fail("usage", "不在 rApp 的终端里，要写会话", None)
             };
-            let mut cmd = json!({"cmd":"res_ls","term":at.term});
+            let mut cmd = json!({"cmd":"res_ls","term":at.term,"dirs":true});
             if let Some(d) = &at.device {
                 cmd["device"] = json!(d);
             }
@@ -408,6 +413,14 @@ mod tests {
             "时间  来源      大小      地址\nT1    交出的    12 字节   rapp://1/t/a.md\nT2    送来的    1.5 KB    rapp://1/t/b.md\nT3    屏幕上的  文件没了  rapp://1/t/c.md"
         );
         assert_eq!(size_word(5 << 20), "5.0 MB");
+        let r = json!({"items":[
+            {"addr":"rapp://1/t/docs","how":"screen","at":1,"size":null,"exists":true,"dir":true},
+            {"addr":"rapp://1/t/out","how":"said","at":2,"size":null,"exists":false,"dir":true},
+        ]});
+        assert_eq!(
+            table(&r, &|ms| format!("T{ms}")),
+            "时间  来源      大小        地址\nT1    屏幕上的  文件夹      rapp://1/t/docs\nT2    交出的    文件夹没了  rapp://1/t/out"
+        );
         assert_eq!(table(&json!({"items":[]}), &|_| String::new()), "这个会话还没有交出文件");
     }
 

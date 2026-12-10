@@ -1112,7 +1112,7 @@ class ServiceFiles implements FilesApi {
   Future<FileList?> list(String device, String term) async {
     final c = await monitor.ownConnection();
     try {
-      return FileList.from(await c.request({'cmd': 'res_ls', 'device': device, 'term': term}));
+      return FileList.from(await c.request({'cmd': 'res_ls', 'device': device, 'term': term, 'dirs': true}));
     } on ServiceException catch (e) {
       if (_old.contains(e.message)) return null;
       rethrow;
@@ -1132,6 +1132,21 @@ class ServiceFiles implements FilesApi {
   FilePreviewGet preview(String device, String addr,
           {void Function(int pct, int ahead)? onMaking, void Function(int got, int size)? onProgress}) =>
       const _NoPreview();
+
+  /// The address names the device.
+  @override
+  Future<DirListing> listDir(String device, String addr) async {
+    ServiceConnection? c;
+    try {
+      c = await monitor.ownConnection();
+      return DirListing.from(await c.request({'cmd': 'res_dir', 'addr': addr}));
+    } on ServiceException catch (e) {
+      // Only this computer's own service answers `unknown cmd`.
+      throw FileError(e.message == 'unknown cmd' ? oldService : e.message);
+    } finally {
+      c?.close();
+    }
+  }
 
   @override
   Future<({String app, String name})> openThere(String device, String addr) async {

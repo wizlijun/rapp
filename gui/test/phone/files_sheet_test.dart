@@ -8,6 +8,7 @@ import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/phone/files_sheet.dart';
 import 'package:rapp/phone/widgets.dart';
+import 'package:rapp/term/folder_page.dart';
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/term/files_api.dart';
 import 'package:rapp/ui/main_state.dart';
@@ -58,13 +59,22 @@ class _Files implements FilesApi {
   @override
   Future<({String app, String name})> openThere(String device, String addr) => there.future;
 
+  Future<DirListing> Function(String addr) dirListing = (_) async => throw const FileError('unknown op');
+  final listed = <String>[];
+
+  @override
+  Future<DirListing> listDir(String device, String addr) {
+    listed.add(addr);
+    return dirListing(addr);
+  }
+
   @override
   FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false}) =>
       throw UnimplementedError();
 }
 
-TermFile _f(String name, String how, int at, {int? size = 2048}) =>
-    TermFile(addr: 'rapp://m1/term:pty:a/w/$name', path: '/w/$name', size: size, how: how, at: at);
+TermFile _f(String name, String how, int at, {int? size = 2048, bool dir = false}) =>
+    TermFile(addr: 'rapp://m1/term:pty:a/w/$name', path: '/w/$name', size: size, how: how, at: at, dir: dir);
 
 void main() {
   late Directory tmp;
@@ -118,6 +128,44 @@ void main() {
     expect(find.textContaining('2.0 KB'), findsNWidgets(2));
     expect(find.text('2.0 KB  ${phoneWhen(base ~/ 1000, DateTime.now())}'), findsOneWidget);
     expect(tester.getSize(find.byKey(Key('file-${_f('new.md', 'said', 0).addr}'))).height, greaterThanOrEqualTo(phoneTap));
+  });
+
+  testWidgets('a_folder_in_the_list_opens_the_folder_page', (tester) async {
+    final out = _f('out', 'said', base, size: null, dir: true);
+    api.listing = () async => FileList([out, _f('a.md', 'said', base - 1000)]);
+    api.dirListing = (_) async => DirListing('/w/out', const []);
+    await show(tester);
+    expect(find.text('out'), findsOneWidget);
+    expect(find.text('a.md'), findsOneWidget);
+    expect(find.text('文件夹  ${phoneWhen(base ~/ 1000, DateTime.now())}'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('out')).dy, lessThan(tester.getTopLeft(find.text('a.md')).dy));
+    await tester.tap(find.text('out'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FolderPage), findsOneWidget);
+    expect(api.listed, [out.addr]);
+    expect(api.got, isEmpty);
+  });
+
+  testWidgets('在远端打开 from a folder page opened from the sheet leaves neither the page nor the sheet', (tester) async {
+    api.listing = () async => FileList([_f('out', 'said', base, size: null, dir: true)], opens: true);
+    api.dirListing = (_) async => DirListing('/w/out', [
+          const DirEntry(name: 'm.mov', path: '/w/out/m.mov', addr: 'rapp://m1/term:pty:a/w/out/m.mov', size: 9),
+        ]);
+    await show(tester);
+    await tester.tap(find.text('out'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('m.mov'));
+    await tester.pump();
+    api.gets.single.big();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('在远端打开'));
+    await tester.pumpAndSettle();
+    api.there.complete((app: 'com.x', name: 'X'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FolderPage), findsNothing);
+    expect(find.text('out'), findsNothing);
+    expect(find.text('go'), findsOneWidget);
+    expect(entered, ['m1/com.x']);
   });
 
   testWidgets('a tap on a row gets that file', (tester) async {

@@ -19,6 +19,18 @@ pub fn fit(tty: &str, pid: u32, cols: u16, rows: u16) {
     let _ = (tty, pid, cols, rows);
 }
 
+/// The grid `want` shrunk as a whole, both sides by one factor, to fit in `most` columns and rows (fractions
+/// allowed); as it is when it fits. Never below 2×2.
+pub fn within(want: (u16, u16), most: (f64, f64)) -> (u16, u16) {
+    let (c, r) = (f64::from(want.0.max(1)), f64::from(want.1.max(1)));
+    let k = (most.0 / c).min(most.1 / r);
+    if !k.is_finite() || k >= 1.0 {
+        return want;
+    }
+    let k = k.max(0.0);
+    (((c * k).floor() as u16).max(2), ((r * k).floor() as u16).max(2))
+}
+
 /// The window length (points) that gives `want` cells of `cell` points, from `len` that gives `now`: what is
 /// left over beyond the cells stays as it is.
 pub fn length(len: f64, now: u16, want: u16, cell: f64) -> f64 {
@@ -35,9 +47,13 @@ pub fn learned(a: (f64, u16), b: (f64, u16)) -> Option<f64> {
 }
 
 /// Which of the windows (by title, front to back) holds the tty, as `(place among those of its title, title)`, from
-/// the locate script's output: the place on the first line, the title after it.
+/// the locate script's output: the place on the first line, how many terminals the tty's tab holds on the second, the
+/// title after them. None for a tab split between terminals: the window's size is not this one's alone. Tabs share
+/// the window's size as they do in Terminal, which resizes the window for any of them.
 pub fn located(out: &str) -> Option<(usize, String)> {
-    let (n, title) = out.trim_end_matches('\n').split_once('\n')?;
+    let (n, rest) = out.trim_end_matches('\n').split_once('\n')?;
+    let (alone, title) = rest.split_once('\n')?;
+    (alone.trim() == "1").then_some(())?;
     Some((n.trim().parse().ok()?, title.to_string()))
 }
 
@@ -138,6 +154,7 @@ mod mac {
 	tell application "Ghostty"
 		set names to {}
 		set hit to 0
+		set alone to 0
 		set i to 0
 		repeat with w in windows
 			set i to i + 1
@@ -146,7 +163,10 @@ mod mac {
 				repeat with tb in tabs of w
 					repeat with t in terminals of tb
 						try
-							if (tty of t) is wanted then set hit to i
+							if (tty of t) is wanted then
+								set hit to i
+								set alone to count of terminals of tb
+							end if
 						end try
 					end repeat
 				end repeat
@@ -157,7 +177,7 @@ mod mac {
 		repeat with j from 1 to hit - 1
 			if item j of names is (item hit of names) then set n to n + 1
 		end repeat
-		return (n as text) & linefeed & (item hit of names)
+		return (n as text) & linefeed & (alone as text) & linefeed & (item hit of names)
 	end tell
 end run
 "#;
@@ -187,8 +207,21 @@ end run
             }
             let cell_w = cw.unwrap_or(size.w / f64::from(now.0.max(1)));
             let cell_h = ch.unwrap_or(size.h / f64::from(now.1.max(1)));
-            let mut want = Size { w: length(size.w, now.0, cols, cell_w), h: length(size.h, now.1, rows, cell_h) };
-            if let Some(room) = room(pos) {
+            let room = room(pos);
+            // Too big for the screen: the grid shrinks as a whole, so the window keeps the console's proportions
+            // and the console's font fills it, rather than a full width over a cut height.
+            let goal = match room {
+                Some(r) => super::within(
+                    (cols, rows),
+                    (f64::from(now.0) + (r.w - size.w) / cell_w, f64::from(now.1) + (r.h - size.h) / cell_h),
+                ),
+                None => (cols, rows),
+            };
+            if now == goal {
+                return;
+            }
+            let mut want = Size { w: length(size.w, now.0, goal.0, cell_w), h: length(size.h, now.1, goal.1, cell_h) };
+            if let Some(room) = room {
                 want.w = want.w.min(room.w);
                 want.h = want.h.min(room.h);
             }
@@ -343,6 +376,15 @@ mod tests {
     }
 
     #[test]
+    fn a_grid_too_big_for_the_screen_shrinks_as_a_whole() {
+        assert_eq!(within((100, 30), (200.0, 60.0)), (100, 30), "fits: as asked");
+        // 33 rows at most: 120×50 keeps its proportions, not 120×33.
+        assert_eq!(within((120, 50), (190.0, 33.4)), (80, 33));
+        assert_eq!(within((300, 40), (150.5, 60.0)), (150, 20));
+        assert_eq!(within((10, 10), (0.5, 0.5)), (2, 2), "never below 2×2");
+    }
+
+    #[test]
     fn the_cell_is_learned_from_a_change_only() {
         assert_eq!(learned((561.0, 33), (850.0, 50)), Some(17.0));
         assert_eq!(learned((850.0, 50), (561.0, 33)), Some(17.0));
@@ -352,8 +394,10 @@ mod tests {
 
     #[test]
     fn the_locate_answer_is_a_place_and_a_title() {
-        assert_eq!(located("0\n~/x · zsh\n"), Some((0, "~/x · zsh".into())));
-        assert_eq!(located("2\n👻\n"), Some((2, "👻".into())));
+        assert_eq!(located("0\n1\n~/x · zsh\n"), Some((0, "~/x · zsh".into())));
+        assert_eq!(located("2\n1\n👻\n"), Some((2, "👻".into())));
+        assert_eq!(located("0\n2\n~ · zsh\n"), None, "a split tab: the window is not this terminal's alone");
+        assert_eq!(located("0\n~/x · zsh\n"), None);
         assert_eq!(located("\n"), None);
         assert_eq!(located(""), None);
     }

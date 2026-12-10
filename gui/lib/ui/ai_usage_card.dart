@@ -1,5 +1,7 @@
 // AI 用量's card in a device column (device-tokens spec §11.1), right under the 余力 row: what is left of each
 // subscription's quota, coloured by the tightest level, and today's tasks, busy time and cost. A tap opens the detail.
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
@@ -13,22 +15,61 @@ import 'tokens.dart';
 
 /// The two lines: 「额度 Claude 剩 38% · Codex 剩 71%」 and 「今天 7 个任务 · 忙碌 6.2h · ≈$41.3」. Offline it shows no
 /// quota (it would be out of date), only the last today's numbers with 「离线 · 截至 18:20」.
-class AiUsageCard extends StatelessWidget {
-  const AiUsageCard({super.key, required this.id, required this.usage, this.offline = false, this.onTap});
+///
+/// Numbers more than 30 minutes old are grey: a subscription whose quota reading is that old, and the whole card when
+/// the device has sent nothing for that long (the detail says when it last did). It turns grey on its own as time
+/// passes, without a new snapshot.
+class AiUsageCard extends StatefulWidget {
+  const AiUsageCard({super.key, required this.id, required this.usage, this.offline = false, this.onTap, this.now});
 
   /// The device id, or `local`, for the keys.
   final String id;
   final AiUsage usage;
   final bool offline;
   final VoidCallback? onTap;
+  final DateTime Function()? now;
+
+  @override
+  State<AiUsageCard> createState() => _AiUsageCardState();
+}
+
+class _AiUsageCardState extends State<AiUsageCard> {
+  Timer? _greying;
+
+  @override
+  void dispose() {
+    _greying?.cancel();
+    super.dispose();
+  }
+
+  /// Builds again when the next of the card's times goes out of date.
+  void _scheduleGreying(DateTime now) {
+    _greying?.cancel();
+    _greying = null;
+    final u = widget.usage;
+    DateTime? next;
+    for (final t in [u.at, for (final s in u.subs) s.quotaReadAt]) {
+      final at = aiStaleAt(t, now);
+      if (at != null && (next == null || at.isBefore(next))) next = at;
+    }
+    if (next == null) return;
+    _greying = Timer(next.difference(now), () {
+      if (mounted) setState(() {});
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final small = Theme.of(context).textTheme.bodySmall;
-    final quota = offline ? null : aiQuotaLine(usage);
-    final today = aiTodayLine(usage, offline: offline);
-    final label = [?quota?.text, today].join('，');
+    final now = (widget.now ?? DateTime.now)();
+    _scheduleGreying(now);
+    final usage = widget.usage, id = widget.id, onTap = widget.onTap;
+    final stale = aiIsStale(usage.at, now);
+    final quota = widget.offline ? null : aiQuotaLine(usage, now: now);
+    final today = aiTodayLine(usage, offline: widget.offline);
+    final label = [?quota?.text, today, if (stale) '最后刷新 ${aiRefreshWord(usage.at, now)}，已过期'].join('，');
+    final fresh = quota == null || quota.level == AiLevel.ok ? t.text : aiColour(t, quota.level);
     return Semantics(
       button: onTap != null,
       label: 'AI 用量，$label',
@@ -43,21 +84,33 @@ class AiUsageCard extends StatelessWidget {
           child: Container(
             decoration: t.panelBox(border: t.line),
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: Row(children: [
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                  if (quota != null)
-                    Text(quota.text,
+            child: Opacity(
+              key: Key('ai-card-body-$id'),
+              opacity: stale ? 0.5 : 1,
+              child: Row(children: [
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    if (quota != null)
+                      Text.rich(
+                        TextSpan(children: [
+                          const TextSpan(text: '额度 '),
+                          for (final (i, p) in quota.parts.indexed) ...[
+                            if (i > 0) const TextSpan(text: ' · '),
+                            TextSpan(text: p.text, style: TextStyle(color: stale || p.stale ? t.muted : fresh)),
+                          ],
+                        ]),
                         key: Key('ai-quota-$id'),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: small?.copyWith(color: quota.level == AiLevel.ok ? t.text : aiColour(t, quota.level))),
-                  Text(today,
-                      key: Key('ai-today-$id'), maxLines: 2, overflow: TextOverflow.ellipsis, style: small?.copyWith(color: t.muted)),
-                ]),
-              ),
-              if (onTap != null) Icon(Icons.chevron_right, size: 16, color: t.muted),
-            ]),
+                        style: small?.copyWith(color: stale ? t.muted : fresh),
+                      ),
+                    Text(today,
+                        key: Key('ai-today-$id'), maxLines: 2, overflow: TextOverflow.ellipsis, style: small?.copyWith(color: t.muted)),
+                  ]),
+                ),
+                if (onTap != null) Icon(Icons.chevron_right, size: 16, color: t.muted),
+              ]),
+            ),
           ),
         ),
       ),
@@ -77,6 +130,7 @@ Widget aiUsageCardOf(BuildContext context, MainState state, String? id, {bool fu
       id: id ?? 'local',
       usage: view.usage,
       offline: view.offline,
+      now: state.now,
       onTap: () => openAiUsageDetail(context, state, id, fullScreen: fullScreen),
     ),
   );

@@ -1,6 +1,7 @@
-//! Files that programs in a terminal session hand over (session-resources spec): each session's list, the one check every read passes, what this device's own programs ask (`local`), what is found on its screen (`screen`), what goes between devices (`serve`, `fetch`, `send`) and the previews of pictures and videos made for them (`preview`), opening a file here for a person elsewhere (`there`) and the trace (`log`). What the hub of an app without a service does too is `rapp_conn::res`: getting a file, sending one, and where files from other devices are kept.
+//! Files that programs in a terminal session hand over (session-resources spec): each session's list, the one check every read passes, what this device's own programs ask (`local`), what is in a folder of a list (`dir`), what is found on its screen (`screen`), what goes between devices (`serve`, `fetch`, `send`) and the previews of pictures and videos made for them (`preview`), opening a file here for a person elsewhere (`there`) and the trace (`log`). What the hub of an app without a service does too is `rapp_conn::res`: getting a file, sending one, and where files from other devices are kept.
 
 pub mod check;
+pub mod dir;
 pub mod fetch;
 pub mod grants;
 pub mod local;

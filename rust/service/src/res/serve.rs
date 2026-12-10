@@ -34,19 +34,27 @@ const TAKE_WAIT: Duration = Duration::from_secs(20);
 /// The same after the bytes of a file: what is still on its way (1 MiB in a channel) can take minutes through a slow relay.
 const TAKE_FILE_WAIT: Duration = Duration::from_secs(300);
 
-/// `res_list`, `res_get`, `res_preview`, `res_put` or `res_open` from another device, behind the gate of the terminal requests. The access record
+/// `res_list`, `res_dir`, `res_get`, `res_preview`, `res_put` or `res_open` from another device, behind the gate of the terminal requests. The access record
 /// has the op and the result only: never a session, path or name; of a list only a refusal.
 pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyhow::Result<()> {
     let r = match op {
-        Op::ResList { term } => {
+        Op::ResList { term, dirs } => {
             let r = match crate::term::allowed(state) {
                 Err(e) => err(&e),
-                Ok(_) => in_time(ANSWER_WAIT, async { Ok(list(state, &term).await) }).await.unwrap_or_else(|r| r),
+                Ok(_) => in_time(ANSWER_WAIT, async { Ok(list(state, &term, dirs).await) }).await.unwrap_or_else(|r| r),
             };
             // Asked again and again while a terminal is in view, so a success writes nothing.
             if r["ok"] != true {
                 log_request(state, peer, json!({"op": "res_list"}), &r);
             }
+            r
+        }
+        Op::ResDir { term, path } => {
+            let r = match crate::term::allowed(state) {
+                Err(e) => err(&e),
+                Ok(_) => in_time(ANSWER_WAIT, async { Ok(super::dir::list(state, &term, &path, ("out", peer.id.clone())).await) }).await.unwrap_or_else(|r| r),
+            };
+            log_request(state, peer, json!({"op": "res_dir"}), &r);
             r
         }
         Op::ResOpen { term, path } => {
@@ -254,7 +262,7 @@ async fn take(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, name): (&str,
                 Ok((p, claim)) => {
                     path = p.to_string_lossy().into_owned();
                     let by = peer.id.clone().unwrap_or_default();
-                    state.res.add(term, Grant { path: p, how: How::Put, by, at: now_ms(), seen: None, ok: false });
+                    state.res.add(term, Grant { path: p, how: How::Put, by, at: now_ms(), seen: None, ok: false, dir: false });
                     drop(claim);
                     saved(state).await;
                     there(&path)
@@ -306,9 +314,9 @@ async fn keep(s: &mut Pipe, i: Inbox, size: u64, mtime: u64, activity: &Activity
 }
 
 /// What session `term` of the device `id` has handed over, in the shape of this device's own list, or why not: its
-/// refusal as it is (`unknown op` from an older version), or what kept it from being asked.
-pub async fn list_of(state: &State, id: &str, term: &str) -> Value {
-    let op = Op::ResList { term: term.to_string() };
+/// refusal as it is (`unknown op` from an older version), or what kept it from being asked. `dirs`: folders too.
+pub async fn list_of(state: &State, id: &str, term: &str, dirs: bool) -> Value {
+    let op = Op::ResList { term: term.to_string(), dirs };
     match tokio::time::timeout(LIST_WAIT, crate::pipe::request(state, id, &op)).await {
         Ok(Ok(r)) => made_anew(&r, id, term),
         Ok(Err(e)) => err(e.as_str()),
@@ -327,7 +335,7 @@ mod tests {
         let (state, long) = (&d.svc.state, Duration::from_secs(600));
         let f = std::fs::canonicalize(d.dir.path()).unwrap().join("a.md");
         std::fs::write(&f, "hello").unwrap();
-        state.res.add("t", Grant { path: f.clone(), how: How::Said, by: "t".into(), at: 1, seen: None, ok: false });
+        state.res.add("t", Grant { path: f.clone(), how: How::Said, by: "t".into(), at: 1, seen: None, ok: false, dir: false });
         let peer = Peer { addr: String::new(), name: None, id: None, path: "lan", fp: None, guest: false };
         let (near, mut far) = tokio::io::duplex(1000);
         assert!(state.activity.quiet_for(long));
@@ -374,7 +382,7 @@ mod tests {
         }
         std::fs::write(&txt, "hello").unwrap();
         for p in [&png, &txt] {
-            state.res.add("t", Grant { path: p.clone(), how: How::Said, by: "t".into(), at: 1, seen: None, ok: false });
+            state.res.add("t", Grant { path: p.clone(), how: How::Said, by: "t".into(), at: 1, seen: None, ok: false, dir: false });
         }
         let peer = Peer { addr: String::new(), name: None, id: None, path: "lan", fp: None, guest: false };
         assert_eq!(preview_of(state, &peer, &png, 0).await, (ok(json!({"making": true, "pct": 0, "ahead": 0})), vec![]));
@@ -493,7 +501,7 @@ mod tests {
             far.write_all(b"hello").await.unwrap();
             let (path, claim) = keep(&mut near, i, 5, 1_700_000_000_123, &used, &mut moved).await.1.ok().unwrap();
             tokio::time::sleep(Duration::from_millis(300)).await;
-            state.res.add("t", Grant { path: path.clone(), how: How::Put, by: "123456789".into(), at: 1, seen: None, ok: false });
+            state.res.add("t", Grant { path: path.clone(), how: How::Put, by: "123456789".into(), at: 1, seen: None, ok: false, dir: false });
             drop(claim);
             path
         };
@@ -509,7 +517,7 @@ mod tests {
             let path = dir.join(name);
             std::fs::write(&path, "hello").unwrap();
             File::options().write(true).open(&path).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_millis(1_700_000_000_123)).unwrap();
-            Grant { path, how, by: "123456789".into(), at: 1, seen: None, ok: false }
+            Grant { path, how, by: "123456789".into(), at: 1, seen: None, ok: false, dir: false }
         };
         let find = |g: &[Grant], from, size, mtime| taken_before(g, from, "a.md", size, mtime).map(|p| p.file_name().unwrap().to_str().unwrap().to_string());
         let put = [grant("a.md", How::Put), grant("a-2.md", How::Put), grant("b.md", How::Put)];

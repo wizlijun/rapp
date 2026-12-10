@@ -139,25 +139,19 @@ fn keep(s: &str, windows: bool) -> bool {
         return false;
     }
     let sep = |c: char| c == '/' || (windows && c == '\\');
-    if s.ends_with(sep) {
+    // Only a prefix (or only separators) names nothing.
+    if matches!(s.trim_end_matches(sep), "" | "~" | "." | "..") {
         return false;
-    }
-    if ["/", "~/", "./", "../"].iter().any(|p| s.starts_with(p)) {
-        return true;
     }
     if windows {
         let b = s.as_bytes();
         if b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/') {
-            return true;
+            // A bare drive root is no folder worth listing.
+            return b.len() > 3;
         }
     }
-    match s.rfind(sep) {
-        Some(i) => {
-            let last = &s[i + 1..];
-            matches!(last.rfind('.'), Some(d) if d > 0 && d + 1 < last.len())
-        }
-        None => false,
-    }
+    // A prefix or a separator anywhere: files and folders alike, the service decides what is real.
+    s.contains(sep)
 }
 
 /// The columns `s` takes on a screen.
@@ -194,9 +188,23 @@ mod tests {
         for p in ["/tmp/a.md", "~/x", "./run", "../b/c", "docs/a.md"] {
             assert_eq!(w(&format!("see {p} now")), [p]);
         }
-        for no in ["a.md", "and/or", "https://x.com/a.md", "//a/b.md", "docs/", "1/2"] {
+        for no in ["a.md", "https://x.com/a.md", "//a/b.md"] {
             assert!(w(no).is_empty(), "{no}");
         }
+    }
+    #[test]
+    fn folders_are_written_four_ways() {
+        for p in ["docs/", "out/images", "/tmp/x", "~/proj", "out/images/"] {
+            assert_eq!(w(&format!("see {p} now")), [p]);
+        }
+        for t in ["docs/.", "(docs/)"] {
+            assert_eq!(w(t), ["docs/"], "{t}");
+        }
+        for no in ["reports", "a.md", "/", "~/", "./", "../", "//a/b", "https://x.com/a/"] {
+            assert!(w(no).is_empty(), "{no}");
+        }
+        assert_eq!(written(r"C:\a\b\", 80, true), [r"C:\a\b\"]);
+        assert_eq!(written(r"out\img", 80, true), [r"out\img"]);
     }
     #[test]
     fn line_numbers_and_punctuation_go() {

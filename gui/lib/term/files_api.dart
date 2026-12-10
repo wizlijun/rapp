@@ -7,7 +7,8 @@ import '../view/show_copy.dart' show PreviewKind;
 /// One file of a session's list.
 @immutable
 class TermFile {
-  const TermFile({required this.addr, required this.path, this.size, this.seen = const [], this.how = '', this.at, this.own = false});
+  const TermFile(
+      {required this.addr, required this.path, this.size, this.seen = const [], this.how = '', this.at, this.own = false, this.dir = false});
 
   /// `rapp://device/session/path`: what it is got by.
   final String addr;
@@ -30,11 +31,15 @@ class TermFile {
   /// It is in the service's own data (a program handed over one of the service's files): not for a person to be shown.
   final bool own;
 
+  /// A folder: it is not got, its page shows what is in it ([FilesApi.listDir]).
+  final bool dir;
+
   static TermFile? fromJson(Object? v) {
     if (v is! Map) return null;
     final addr = v['addr'], path = v['path'], size = v['size'], seen = v['seen'], how = v['how'], at = v['at'], own = v['own'];
+    final dir = v['dir'];
     if (addr is! String || path is! String) return null;
-    return TermFile(addr: addr, path: path, size: size is int ? size : null, how: how is String ? how : '', at: at is int ? at : null, own: own == true, seen: [
+    return TermFile(addr: addr, path: path, size: size is int ? size : null, how: how is String ? how : '', at: at is int ? at : null, own: own == true, dir: dir == true, seen: [
       if (seen is List)
         for (final s in seen)
           if (s is String && s.isNotEmpty) s,
@@ -49,10 +54,18 @@ class TermFile {
 
   @override
   bool operator ==(Object other) =>
-      other is TermFile && other.addr == addr && other.path == path && other.size == size && other.how == how && other.at == at && other.own == own && listEquals(other.seen, seen);
+      other is TermFile &&
+      other.addr == addr &&
+      other.path == path &&
+      other.size == size &&
+      other.how == how &&
+      other.at == at &&
+      other.own == own &&
+      other.dir == dir &&
+      listEquals(other.seen, seen);
 
   @override
-  int get hashCode => Object.hash(addr, path, size, how, at, own, Object.hashAll(seen));
+  int get hashCode => Object.hash(addr, path, size, how, at, own, dir, Object.hashAll(seen));
 }
 
 /// The files of a session, as one answer told them.
@@ -72,6 +85,64 @@ class FileList {
   static FileList? from(Map<String, dynamic> m) => switch (m['looked']) {
         final bool looked => FileList(TermFile.listFrom(m['items']), looked: looked, opens: m['opens'] == true),
         _ => null,
+      };
+}
+
+/// One thing in a folder ([DirListing]).
+@immutable
+class DirEntry {
+  const DirEntry({required this.name, required this.path, required this.addr, this.dir = false, this.enter = false, this.size, this.mtime});
+
+  /// Its name in the folder.
+  final String name;
+
+  /// Where it is on its own device.
+  final String path;
+
+  /// `rapp://device/session/path`: what it is got or listed by.
+  final String addr;
+
+  /// A folder.
+  final bool dir;
+
+  /// A folder its device lists too.
+  final bool enter;
+
+  /// Bytes, and when it was last changed (Unix ms); null when the device did not tell.
+  final int? size, mtime;
+
+  static DirEntry? fromJson(Object? v) => switch (v) {
+        {'name': final String name, 'path': final String path, 'addr': final String addr} => DirEntry(
+            name: name,
+            path: path,
+            addr: addr,
+            dir: v['dir'] == true,
+            enter: v['enter'] == true,
+            size: v['size'] is int ? v['size'] as int : null,
+            mtime: v['mtime'] is int ? v['mtime'] as int : null),
+        _ => null,
+      };
+}
+
+/// What is in one folder, one level, as its device told it.
+@immutable
+class DirListing {
+  const DirListing(this.path, this.entries, {this.more = 0});
+
+  /// The folder, on its own device.
+  final String path;
+
+  final List<DirEntry> entries;
+
+  /// How many more there are than [entries].
+  final int more;
+
+  /// Of a `res_dir` reply. Fails with a [FileError] (`bad reply`) without a path or items; an entry without a name, a path or
+  /// an address is left out.
+  static DirListing from(Map<String, dynamic> m) => switch (m) {
+        {'path': final String path, 'items': final List items} => DirListing(path, [for (final i in items) ?DirEntry.fromJson(i)],
+            more: m['more'] is int ? m['more'] as int : 0),
+        _ => throw const FileError('bad reply'),
       };
 }
 
@@ -184,9 +255,13 @@ abstract class FilePut {
 }
 
 abstract class FilesApi {
-  /// The files of session [term] of [device]; null when that device is too old to find any on its screen. Throws when it could not be
-  /// asked, or refused.
+  /// The files and folders of session [term] of [device]; null when that device is too old to find any on its screen. Throws when it
+  /// could not be asked, or refused.
   Future<FileList?> list(String device, String term);
+
+  /// What is in the folder at [addr] of [device], one level, for a person who opened it. Fails with a [FileError] in the device's
+  /// words (`not handed over`, `denied`, `gone`, `cannot read`, …; [oldService], `unknown op`: from before folders were listed).
+  Future<DirListing> listDir(String device, String addr);
 
   /// Gets a file for a person who tapped it. The card and the outline of a document (`view/beside.dart`) are got with it too: a
   /// person opened the document, so these are asked for as by one. Nothing else may call this (spec §4.4). When more than

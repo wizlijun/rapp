@@ -1,10 +1,10 @@
 //! Files that terminal sessions of other devices hand over (session-resources spec), for an app with no service (iOS,
-//! Android): `{"cmd":"res_ls","id","term"}` lists those of a session,
+//! Android): `{"cmd":"res_ls","id","term","dirs"?}` lists those of a session, folders too with `dirs`,
 //! `{"cmd":"res_get","id","addr","ask_over"?,"refs"?}` gets one, with `{"event":"res_get_progress","addr","got","size"}` for
 //! the document at most 4 times a second. `{"cmd":"res_preview","id","addr"}` gets a preview of a picture or video instead,
 //! and tells as well how far the other device is with making it. `{"cmd":"res_stop","addr"}` breaks either off.
-//! `{"cmd":"res_open","id","addr"}` opens one on its device. `{"cmd":"res_put","id","term","file","tag","again"?}`
-//! sends one into a session, with `{"event":"res_put_progress","tag","sent","size"}` at most 4 times a second, and
+//! `{"cmd":"res_open","id","addr"}` opens one on its device, and `{"cmd":"res_dir","id","addr"}` lists a folder there.
+//! `{"cmd":"res_put","id","term","file","tag","again"?}` sends one into a session, with `{"event":"res_put_progress","tag","sent","size"}` at most 4 times a second, and
 //! `{"cmd":"res_stop","tag"}` breaks that off. Where a file goes, how it gets there and the trace are the service's
 //! (`rapp_conn::res`), and so are the words of the errors.
 
@@ -12,6 +12,7 @@ use crate::hosts::Host;
 use crate::link::Refused;
 use crate::Hub;
 use anyhow::{bail, Context, Result};
+use rapp_conn::res::dir::listed_anew;
 use rapp_conn::res::fetch::{fetch, fetch_refs, made_anew, opened_anew, unasked, Giver, Want, BIG};
 use rapp_conn::res::preview::{fetch_preview, kind_of, Kind, NO_PREVIEW};
 use rapp_conn::res::send::{self, Source, Taker};
@@ -156,7 +157,8 @@ fn data_root(home: &Path) -> Option<PathBuf> {
 pub(crate) async fn list(hub: &Hub, v: &Value) -> Result<Value> {
     let id = v["id"].as_str().context("missing id")?;
     let term = v["term"].as_str().context("missing term")?;
-    let reply = match hub.request(&hub.host(id)?, &Op::ResList { term: term.into() }).await {
+    let op = Op::ResList { term: term.into(), dirs: v["dirs"] == true };
+    let reply = match hub.request(&hub.host(id)?, &op).await {
         Ok((_, r, _)) => made_anew(&r, id, term),
         Err(e) => err(&why(&e)),
     };
@@ -172,6 +174,21 @@ pub(crate) async fn list(hub: &Hub, v: &Value) -> Result<Value> {
             Ok(ev)
         }
         Some("unknown op") => Ok(json!({"event":"res_ls","id":id,"term":term,"unsupported":true})),
+        Some(e) => bail!("{e}"),
+    }
+}
+
+/// What is right in the folder of `addr` on device `id`: `{"event":"res_dir","id","path","items","more"}` as
+/// `listed_anew` has them; a refusal, `unknown op` from an older device too, is the error.
+pub(crate) async fn dir(hub: &Hub, v: &Value) -> Result<Value> {
+    let id = v["id"].as_str().context("missing id")?;
+    let (term, path) = place(v, id)?;
+    let reply = match hub.request(&hub.host(id)?, &Op::ResDir { term: term.clone(), path }).await {
+        Ok((_, r, _)) => listed_anew(&r, id, &term),
+        Err(e) => err(&why(&e)),
+    };
+    match reply["error"].as_str() {
+        None => Ok(json!({"event":"res_dir","id":id,"path":reply["path"],"items":reply["items"],"more":reply["more"]})),
         Some(e) => bail!("{e}"),
     }
 }

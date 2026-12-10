@@ -124,6 +124,10 @@ pub async fn run(out: Out, kind: Kind, file: String) {
     let text = text.unwrap_or_else(|line| out.fail("usage", &line, None));
     let Some(root) = data_root() else { out.fail("failed", "找不到 rApp 的数据目录", None) };
 
+    // A folder would be handed over as one: it has no card or outline.
+    if std::fs::metadata(absolute(&file)).is_ok_and(|m| m.is_dir()) {
+        out.fail("skipped", &format!("{}：{}", plain(&file), why_word("not a file")), None);
+    }
     // The document alone first: the service says whether it may be handed over, and where its links lead, before anything
     // is written.
     let doc = add(out, &term, &[&absolute(&file)], &plain(&file)).await;

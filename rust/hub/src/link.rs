@@ -15,6 +15,7 @@ use crate::Hub;
 use anyhow::{anyhow, bail, Context, Result};
 use quinn::{Connection, Endpoint};
 use rapp_conn::dial::{RES_LIST_LINE, RES_OPEN_WAIT};
+use rapp_conn::res::dir::RES_DIR_LINE;
 use rapp_conn::relay::{refused_key, Found, RelayConn};
 use rapp_conn::{e2e_connect, quic_facts, read_welcome, send_hello_with, Accepted, Me, Pipe, Role};
 use rapp_net::addr::{is_private, split_host_ref};
@@ -144,12 +145,13 @@ fn reply_wait(op: &Op) -> Duration {
     }
 }
 
-/// The longest reply line read for `op`: the load history, a session's list and the Host's profile with its avatar are
+/// The longest reply line read for `op`: the load history, a session's list or folder and the Host's profile with its avatar are
 /// longer than an ordinary reply.
 fn reply_limit(op: &Op) -> usize {
     match op {
         Op::WatchLoad | Op::Load { history: true, .. } => HISTORY_LINE,
         Op::ResList { .. } => RES_LIST_LINE,
+        Op::ResDir { .. } => RES_DIR_LINE,
         Op::HostProfile { .. } => PROFILE_LINE,
         _ => MAX_LINE,
     }
@@ -171,7 +173,7 @@ fn repeatable(op: &Op) -> bool {
 /// Whether the app sends `op` by itself, or for a file, while the user works in a session on the same link: no failure of it
 /// may end a link that is still up.
 fn aside(op: &Op) -> bool {
-    matches!(op, Op::ResList { .. } | Op::ResGet { .. } | Op::ResPreview { .. } | Op::ResPut { .. } | Op::ResOpen { .. })
+    matches!(op, Op::ResList { .. } | Op::ResDir { .. } | Op::ResGet { .. } | Op::ResPreview { .. } | Op::ResPut { .. } | Op::ResOpen { .. })
 }
 
 /// The host has the request, and its reply did not come in time.
@@ -1364,7 +1366,8 @@ mod tests {
         let open = Op::ResOpen { term: "t".into(), path: "/a".into() };
         let preview = Op::ResPreview { term: "t".into(), path: "/a.png".into(), offset: 0, ui: true };
         assert!(super::aside(&preview) && repeatable(&preview));
-        for op in [Op::ResList { term: "t".into() }, get, put, open, preview] {
+        let dir = Op::ResDir { term: "t".into(), path: "/a".into() };
+        for op in [Op::ResList { term: "t".into(), dirs: false }, dir, get, put, open, preview] {
             assert!(spares(&op, &Link::Relay, &late) && !spares(&op, &Link::Relay, &lost), "{op:?}");
         }
         assert!(!spares(&Op::ListApps, &Link::Relay, &late));
@@ -1499,6 +1502,7 @@ mod tests {
         assert_eq!(reply_limit(&Op::Load { history: false, top: false }), MAX_LINE);
         assert_eq!(reply_limit(&Op::Ping), MAX_LINE);
         assert_eq!(reply_limit(&Op::HostProfile { avatar: None }), PROFILE_LINE);
+        assert_eq!(reply_limit(&Op::ResDir { term: "t".into(), path: "/a".into() }), super::RES_DIR_LINE);
     }
 
     #[test]

@@ -9,6 +9,7 @@ import 'package:rapp/android_channel.dart';
 import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/phone/widgets.dart' show phoneTap;
 import 'package:rapp/platform_caps.dart';
+import 'package:rapp/term/folder_page.dart';
 import 'package:rapp/term/get_progress.dart';
 import 'package:rapp/term/open_file.dart';
 import 'package:rapp/term/term_files.dart';
@@ -97,6 +98,15 @@ class FakeFiles implements FilesApi {
   Future<({String app, String name})> openThere(String device, String addr) {
     theres.add((addr, Completer()));
     return theres.last.$2.future;
+  }
+
+  /// The folders asked for.
+  final dirs = <String>[];
+
+  @override
+  Future<DirListing> listDir(String device, String addr) async {
+    dirs.add(addr);
+    throw const FileError('unknown op');
   }
 
   @override
@@ -303,6 +313,37 @@ void main() {
     await t.pumpAndSettle();
     expect(api.gets, hasLength(3));
   });
+
+  testWidgets('a folder opens its page, and nothing is got; nobody to ask: nothing', (t) async {
+    late BuildContext context;
+    await t.pumpWidget(wrap(Builder(builder: (c) {
+      context = c;
+      return const SizedBox();
+    })));
+    const out = TermFile(addr: 'rapp://111/t/w/out', path: '/w/out', seen: ['out/'], dir: true);
+    openTarget(context, const FileTarget(out, 'out/'), null);
+    await t.pumpAndSettle();
+    expect(find.byType(FolderPage), findsNothing);
+    openTarget(context, const FileTarget(out, 'out/'), o);
+    await t.pumpAndSettle();
+    expect(find.byType(FolderPage), findsOneWidget);
+    expect(api.dirs, ['rapp://111/t/w/out']);
+    expect((api.gets.length, api.previews.length, lists), (0, 0, 0));
+  });
+
+  test('a file from a folder page is not looked for on the screen', () => fakeAsync((a) {
+        final asked = <String>[];
+        meant = (w) async {
+          asked.add(w);
+          return file('b.md');
+        };
+        o.open(FileTarget(file('a.md'), '/w/a.md', inFolder: true), view: view, confirm: (_, {required there}) async => BigFile.cancel);
+        a.flushMicrotasks();
+        expect(asked, isEmpty);
+        expect(api.asked, [('111', 'rapp://111/t/w/a.md')]);
+        api.gets.single.got(const GotFile('/c/a.md'));
+        a.flushMicrotasks();
+      }));
 
   testWidgets('the question offers to open it there too, on a phone with buttons high enough', (t) async {
     late BuildContext context;
