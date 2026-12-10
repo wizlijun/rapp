@@ -107,11 +107,13 @@ enum Standby {
 }
 
 /// The open button's word for a row in [lamp]'s state (K10).
-String openVerb(Lamp? lamp, {bool takenOver = false}) => switch (lamp) {
-      null || Lamp.notOpened => '打开',
-      Lamp.disconnected => takenOver ? '拿回来' : '重连',
-      _ => '切到',
-    };
+String openVerb(Lamp? lamp, {bool takenOver = false}) => takenOver
+    ? '拿回来'
+    : switch (lamp) {
+        null || Lamp.notOpened => '打开',
+        Lamp.disconnected => '重连',
+        _ => '切到',
+      };
 
 enum Grouping { device, app, project }
 

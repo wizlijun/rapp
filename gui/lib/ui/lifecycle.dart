@@ -93,6 +93,13 @@ String _takenWords(String raw) {
   return name.isEmpty ? '这个窗口在另一台设备上打开了' : '这个窗口在 $name 上打开了';
 }
 
+/// A taken-over session's card word: 「在 X 上开着」, unnamed 「在别的设备上开着」.
+String takenOverWhere(String raw) {
+  final r = _stripClient(raw);
+  final name = r.startsWith(_takenOverBy) ? r.substring(_takenOverBy.length).trim() : '';
+  return name.isEmpty ? '在别的设备上开着' : '在 $name 上开着';
+}
+
 /// The device wants its password (again): none was sent, it was wrong, or the device changed it and closed
 /// the link. The way back is 「输入密码」; nothing retries by itself.
 bool needsPassword(String? raw) =>

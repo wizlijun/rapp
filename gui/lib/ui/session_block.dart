@@ -529,9 +529,9 @@ class SessionBlock extends StatelessWidget {
     return switch (entry.standby) {
       Standby.stopped => const CardPart('已停止'),
       Standby.open => const CardPart('没有打开'),
+      // Another device has it open: not open here, plainly (the next part says where); nothing takes it back by itself.
+      null when entry.takenOver => const CardPart('没在本机打开'),
       null => switch (entry.lamp) {
-        // Another device has it open: say where, not that it dropped (nothing takes it back by itself).
-        Lamp.disconnected when entry.takenOver && entry.reason != null => CardPart(entry.reason!),
         Lamp.disconnected => CardPart(entry.reason == null ? '已断开' : '已断开：${entry.reason}'),
         final l => lampPart(l),
       },
@@ -551,7 +551,10 @@ class SessionBlock extends StatelessWidget {
       program: _cli ? (entry.program ?? ps?.app) : guiAppName(entry.app, entry.appName),
       // A card open elsewhere says where in place of 没有打开.
       status: entry.openOn != null && ps == null ? null : _status,
-      extraStatus: [if (ps != null && entry.inferred) const CardPart('推断')],
+      extraStatus: [
+        if (ps != null && entry.inferred) const CardPart('推断'),
+        if (entry.takenOver && entry.reason != null) CardPart(entry.reason!),
+      ],
       where: _cli ? (row == null ? null : termDisplayName(row.name, row.host)) : windowsWord(windows),
       others: [if (showDevice || entry.openOn != null) entry.device, ?entry.openOn],
       message: programMessage(ps),
