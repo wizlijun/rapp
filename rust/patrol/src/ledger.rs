@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 pub const DAYS: &str = "days.jsonl";
 pub const ATTENDANCE: &str = "attendance.jsonl";
+/// The heartbeat file: its modification time is the heartbeat (written by the attendance code).
 pub const BEAT: &str = "beat";
 
 /// Minutes of one day spent down, by why.
@@ -193,15 +194,6 @@ pub fn down_in(gaps: &[Gap], day: NaiveDate, now: u64) -> Down {
     Down { service: service / 60, term: term / 60, off: off / 60 }
 }
 
-/// The heartbeat: when the Host was last there, seconds since the Unix epoch.
-pub fn write_beat(dir: &Path, now: u64) -> Result<(), String> {
-    write_atomic(&path(dir, BEAT), now.to_string().as_bytes())
-}
-
-pub fn read_beat(dir: &Path) -> Option<u64> {
-    std::fs::read_to_string(path(dir, BEAT)).ok()?.trim().parse().ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,13 +276,5 @@ mod tests {
         assert_eq!(down_in(&g, date("2026-12-10"), now).term, 20);
         let open = [Gap { from: at("2026-12-10", 11, 0), to: None, why: Why::Service, back: None }];
         assert_eq!(down_in(&open, date("2026-12-10"), now), Down { service: 60, term: 0, off: 0 });
-    }
-
-    #[test]
-    fn beat_round_trips() {
-        let t = tempfile::tempdir().unwrap();
-        assert_eq!(read_beat(t.path()), None);
-        write_beat(t.path(), 1234).unwrap();
-        assert_eq!(read_beat(t.path()), Some(1234));
     }
 }

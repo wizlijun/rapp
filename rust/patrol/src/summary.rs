@@ -37,8 +37,11 @@ fn tense(all: &[(NaiveDate, &DayRow)], gaps: &[Gap], from: NaiveDate, to: NaiveD
     let rows: Vec<&DayRow> = all.iter().filter(|(d, _)| *d >= from && *d <= to).map(|(_, r)| *r).collect();
     let (a, b) = (ledger::day_start(from), ledger::day_end(to));
     let mine: Vec<&Gap> = gaps.iter().filter(|g| g.why == Why::Term && g.from >= a && g.from < b).collect();
-    let work: u64 = rows.iter().filter_map(|r| r.work_min).sum();
-    let busy: u64 = rows.iter().filter_map(|r| r.busy_min).sum();
+    let sum_u = |f: fn(&DayRow) -> Option<u64>| {
+        let v: Vec<u64> = rows.iter().filter_map(|r| f(r)).collect();
+        (!v.is_empty()).then(|| v.iter().sum::<u64>())
+    };
+    let (work, busy) = (sum_u(|r| r.work_min), sum_u(|r| r.busy_min));
     let own: u64 = rows.iter().filter(|r| r.work_min.is_some()).filter_map(|r| r.self_min).sum();
     let usd = sum_f(&rows, |r| r.usd);
     let fee = sum_f(&rows, |r| r.fee_usd);
@@ -54,7 +57,7 @@ fn tense(all: &[(NaiveDate, &DayRow)], gaps: &[Gap], from: NaiveDate, to: NaiveD
         "drops_back": mine.iter().filter(|g| g.back == Some(Back::Rapp)).count(),
         "work_min": work,
         "busy_min": busy,
-        "sent_pct": (work > 0).then(|| (work.saturating_sub(own) as f64 * 100.0 / work as f64).round() as u64),
+        "sent_pct": work.filter(|w| *w > 0).map(|w| (w.saturating_sub(own) as f64 * 100.0 / w as f64).round() as u64),
         "usd": usd.map(|x| round(x, 2)),
         "partial": rows.iter().any(|r| r.partial),
         "fee_usd": fee.map(|x| round(x, 2)),
@@ -316,6 +319,8 @@ mod tests {
         let s = text(&v);
         let line = |k: &str| s.lines().find(|l| l.starts_with(k)).unwrap().to_string();
         assert!(line("工作量").contains('—') && line("用满率").contains('—') && line("派出去的").contains('—'), "{s}");
+        assert!(line("工时").contains('—') && line("忙碌时长").contains('—'), "{s}");
+        assert!(v["today"]["work_min"].is_null() && v["today"]["busy_min"].is_null());
         assert!(line("掉线").trim_end().ends_with('0'), "{s}");
     }
 
