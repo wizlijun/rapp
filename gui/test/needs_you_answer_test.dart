@@ -109,6 +109,14 @@ void main() {
           'ask': {'kind': 'command', 'text': 'ls', 'whole': true},
         },
       };
+  Map<String, dynamic> plainRapp(int seq) => {
+        'reply': true,
+        'card': {'by': 'zsh-11', 'host': true, 'plain': true, 'note': '清理磁盘', 'cwd': '/w', 'kinds': ['rm']},
+        'ps': {
+          'state': 'blocked', 'app': 'rapp', 'kind': 'permission', 'msg': 'Host 要在 a 里删文件', 'seq': seq,
+          'ask': {'kind': 'command', 'text': 'rm -rf /tmp/x', 'whole': true},
+        },
+      };
   Map<String, dynamic> cc(String msg, {int seq = 7}) => {
         'reply': true,
         'ps': {'state': 'blocked', 'app': 'claude-code', 'kind': 'permission', 'msg': msg, 'seq': seq},
@@ -160,6 +168,16 @@ void main() {
     expect(inRow(find.text('允许这一次')), findsOneWidget);
   });
 
+  testWidgets('a plain card of rapp: the headline, Host says, the command behind 看命令', (tester) async {
+    await setUp(tester, plainRapp(9));
+    expect(inRow(find.text('Host 要在 a 里删文件')), findsOneWidget);
+    expect(inRow(find.text('Host 说：「清理磁盘」')), findsOneWidget);
+    expect(inRow(find.text('rm -rf /tmp/x')), findsNothing);
+    await tap(tester, '看命令 ▾');
+    expect(inRow(find.text('rm -rf /tmp/x')), findsOneWidget);
+    expect(inRow(find.text('目录：/w')), findsOneWidget);
+  });
+
   testWidgets('a risky yes needs a second press, and the row says why', (tester) async {
     await setUp(tester, rapp(9, never: '删东西'));
     expect(inRow(find.text('永远要问：删东西')), findsOneWidget);
@@ -192,7 +210,7 @@ void main() {
     final phone = replyOfRow(const ReplyTarget('m1', target), listed(), deviceReply: true);
     expect(phone.allow, isNotNull);
     expect(inRow(find.text('git push origin main')), findsOneWidget);
-    expect(inRow(find.text('撤不回：推上去以后收不回来')), findsOneWidget);
+    expect(inRow(find.text('撤不回：推上去收不回来')), findsOneWidget);
     expect(inRow(find.text('打开')), findsOneWidget);
     await tap(tester, '允许这一次');
     expect(replies(), isEmpty);

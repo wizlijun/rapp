@@ -23,7 +23,7 @@ const TWO_WORDS: [&str; 16] =
     ["git", "cargo", "npm", "pnpm", "yarn", "pip", "pip3", "uv", "brew", "docker", "kubectl", "gh", "go", "flutter", "swift", "rapp"];
 
 /// The options of those programs, before their first word, that take the next word: `git -C dir status` is `git status`.
-fn value_option(prog: &str, opt: &str) -> bool {
+pub(crate) fn value_option(prog: &str, opt: &str) -> bool {
     let takes: &[&str] = match prog {
         "git" => &["-C", "-c", "--git-dir", "--work-tree", "--namespace"],
         "cargo" => &["--manifest-path", "--config", "-Z", "--color"],

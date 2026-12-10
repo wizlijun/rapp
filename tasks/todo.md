@@ -4094,6 +4094,20 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 9. 会话在本机时点 localhost 链接：照原样打开，不借。
 - [ ] 10. Windows 被分享方（门禁过后）：第 1、5 条。
 
+## 卡片说人话
+
+这一节是 feat/card-plain-words 的真机检查（规格「实机检查」1–5）。
+
+- [ ] 1. Host 删 `rust/target`：标题写「删了找不回来」，Host 说的三句显示出来，命令收着。
+- [ ] 2. Host 送一条认不出的命令：标题写「认不出」，「看命令」默认展开。
+- [ ] 3. Host 不带 `--note`：显示「Host 没说为什么」。
+- [ ] 4. 终端窗口：宽窗口看到标题和命令，能按 y；窄窗口只能按 n。
+- [ ] 5. 手机装旧版 app：看到新标题，按钮照常能用。
+
+## Host 目录里两份 skill 要重新复制
+
+- [ ] `integrations/host/rapp-host-dispatch.md` 和 `integrations/host/rapp-host-patrol.md` 改了（加了「写给东家的话」）。Host 目录里的两份是复制品，要重新复制，Host 才会照新写法说话。
+
 ## Linux 0.15.180 版本跟随对齐与发布（合并覆盖 0.15.176–0.15.180，2026-12-11）
 
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.180`（`01219e9e` / `f71df31c`，合并覆盖因白天/傍晚 `uploads.github.com` 408 拥塞顺延且已核验零残留的 `v0.15.176`–`v0.15.179` 与 `v0.15.180`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.180](https://github.com/wizlijun/rapp/releases/tag/v0.15.180) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、Windows `.exe`/`.zip`、`latest.json` 共 11 项资产及 `Latest` 标记）。

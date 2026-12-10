@@ -836,6 +836,7 @@ impl Worker {
         argv: &[String],
         hold: Option<u64>,
         no_pin: bool,
+        note: Option<&str>,
         gone: impl Future<Output = ()>,
     ) -> Value {
         tokio::pin!(gone);
@@ -848,7 +849,7 @@ impl Worker {
             Err(e) => return json!({ "error": e }),
         };
         if let Some(line) = line.as_deref() {
-            if let Some(v) = self.open_gated(who, &st, line, cwd, &key, hold, gone.as_mut()).await {
+            if let Some(v) = self.open_gated(who, &st, line, cwd, &key, hold, note, gone.as_mut()).await {
                 return v;
             }
         }

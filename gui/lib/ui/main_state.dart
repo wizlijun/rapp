@@ -2776,6 +2776,8 @@ class MainState extends ChangeNotifier {
   /// run what, where (answer-in-place spec §2); it needs the device's list [row] (a service row carries no card).
   String _termNeedText(String title, String device, TermPs ps, TermRow? row) {
     final by = row?.card?.by;
+    final head = ps.msg;
+    if (ps.app == 'rapp' && row?.card?.plain == true && head != null && head.isNotEmpty) return head;
     final what = ps.ask?.line;
     if (ps.app == 'rapp' && by != null && what != null && what.isNotEmpty) return '$by 想在 $title 运行 $what · 要你允许';
     return '$title @ ${deviceName(device)}：${termAskWord(ps)}';

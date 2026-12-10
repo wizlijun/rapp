@@ -48,7 +48,7 @@ pub enum What {
     /// `cwd` as it was typed; none is the current directory, on another device the home there.
     /// `hold`: how long to wait for a person when the command must be let through (exec-permission spec §4.6).
     /// `no_pin`: its program's conversation gets no id of rApp's.
-    Open { device: Option<String>, name: Option<String>, cwd: Option<String>, argv: Vec<String>, hold: Option<u64>, no_pin: bool },
+    Open { device: Option<String>, name: Option<String>, cwd: Option<String>, argv: Vec<String>, hold: Option<u64>, no_pin: bool, note: Option<String> },
     /// `allow_once`, `deny`: the answers to a permission question (§4.5); `note`: why, or an opinion (§4.4, §4.8).
     Send { at: Session, text: String, enter: bool, keys: Vec<String>, answer: Option<u64>, gate: Gate },
     Read { at: Session, lines: u32 },
@@ -134,7 +134,7 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
                 }
                 gate.hold = Some(h);
             }
-            ("send", "--note") => {
+            ("send" | "open", "--note") => {
                 let n = value(&mut it, "--note 后面要写一句话")?;
                 if n.trim().is_empty() || n.chars().count() > NOTE_MAX {
                     return Err(format!("--note 要写 1 到 {NOTE_MAX} 个字"));
@@ -170,7 +170,7 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
     }
     let what = match verb {
         "open" if !words.is_empty() => return Err("要运行的命令写在 -- 后面".into()),
-        "open" => What::Open { device, name, cwd, argv: tail.unwrap_or_default().to_vec(), hold: gate.hold, no_pin },
+        "open" => What::Open { device, name, cwd, argv: tail.unwrap_or_default().to_vec(), hold: gate.hold, no_pin, note: gate.note },
         "send" => {
             words.extend(tail.filter(|t| !t.is_empty()).map(|t| t.join(" ")));
             let mut words = words.into_iter();
@@ -917,7 +917,7 @@ pub async fn run(what: What, json: bool) {
             }
             done(json, &r, &table(&r))
         }
-        What::Open { device, name, cwd, argv, hold, no_pin } => {
+        What::Open { device, name, cwd, argv, hold, no_pin, note } => {
             // Another device goes by what was typed. Which one `device` means, the service knows.
             let here = absolute(cwd.as_deref());
             if here.is_none() && device.is_none() {
@@ -933,6 +933,9 @@ pub async fn run(what: What, json: bool) {
             }
             if no_pin {
                 cmd["no_pin"] = json!(true);
+            }
+            if let Some(n) = &note {
+                cmd["note"] = json!(n);
             }
             let r = must(json, "open", cmd, OPEN_CALL + held(hold)).await;
             done(json, &r, &at_line(&r))
@@ -1032,6 +1035,7 @@ mod tests {
             argv: words(argv),
             hold: None,
             no_pin: false,
+            note: None,
         };
         for (args, what, json) in [
             (&["ls"][..], What::Ls { device: None }, false),
@@ -1067,7 +1071,7 @@ mod tests {
             (&["resume", "w", "--json"], What::Resume { at: here("w"), run: false }, true),
             (
                 &["open", "--no-pin", "--", "claude"],
-                What::Open { device: None, name: None, cwd: None, argv: words(&["claude"]), hold: None, no_pin: true },
+                What::Open { device: None, name: None, cwd: None, argv: words(&["claude"]), hold: None, no_pin: true, note: None },
                 false,
             ),
         ] {
@@ -1106,6 +1110,8 @@ mod tests {
         let (text, enter, g) = gate(&["send", "w", "ls", "--hold", "5", "--note", "看一眼"]);
         assert_eq!((text.as_str(), enter, g.hold), ("ls", true, Some(5)));
         assert!(matches!(p(&["open", "--hold", "9", "--", "claude"]), Ok((What::Open { hold: Some(9), .. }, _))));
+        assert!(matches!(p(&["open", "--note", "为什么", "--", "claude"]), Ok((What::Open { note: Some(n), .. }, _)) if n == "为什么"));
+        assert!(p(&["open", "--note", "", "--", "claude"]).is_err());
         for bad in [
             &["send", "w", "--allow-once"][..],
             &["send", "w", "--allow-once", "--deny", "--answer", "1"],

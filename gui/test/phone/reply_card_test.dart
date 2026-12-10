@@ -125,6 +125,25 @@ void main() {
         expect(r.said, ['别动这个终端', null]);
       });
 
+      testWidgets('a plain card of rapp: headline, folded command, new question opens an unreadable one', (tester) async {
+        CardReply c(String cmd, bool open, int seq) => CardReply(ReplyKind.approve,
+            target: _target,
+            seq: seq,
+            allow: const ['Rapp-Allow-Once'],
+            deny: const ['Rapp-Deny'],
+            plain: 'Host 要在 w 里删文件',
+            fold: (command: cmd, open: open, more: const ['目录：/w']),
+            note: 'Host 说：「清盘」');
+        await tester.pumpWidget(host(th, actions(item(), c('ls', false, 1))));
+        expect(find.text('Host 要在 w 里删文件'), findsOneWidget);
+        expect(find.text('ls'), findsNothing);
+        await tester.tap(find.text('看命令 ▾'));
+        await tester.pump();
+        expect(find.text('ls'), findsOneWidget);
+        await tester.pumpWidget(host(th, actions(item(), c('zz', true, 2))));
+        expect(find.text('zz'), findsOneWidget);
+      });
+
       testWidgets('a card without allow shows only deny, and its note', (tester) async {
         const c = CardReply(ReplyKind.approve, target: _target, seq: 1, deny: ['Esc'], quote: 'ls', note: '看不全');
         await tester.pumpWidget(host(th, actions(item(), c)));

@@ -163,27 +163,47 @@ String? plainWordsForTool(String toolName) => switch (toolName) {
     };
 
 const _risky = <(String, String)>[
-  ('rm', '删掉的找不回来'),
-  ('git clean', '删掉的找不回来'),
-  ('git reset --hard', '删掉的找不回来'),
-  ('git push', '推上去以后收不回来'),
+  ('rm', '删了找不回来'),
+  ('git clean', '删了找不回来'),
+  ('git reset --hard', '删了找不回来'),
+  ('git push', '推上去收不回来'),
   ('npm publish', '发布出去就收不回来'),
   ('cargo publish', '发布出去就收不回来'),
   ('gh pr merge', '合并以后要另做一次才能撤'),
   ('gh release', '发布了别人马上能看到'),
 ];
 
-final _curlMethod = RegExp(r'^-X(POST|PUT|PATCH|DELETE)$');
 final _dataWords = RegExp(r'\b(drop|delete|truncate)\b', caseSensitive: false);
 
+/// Short options of curl that take a value, glued on or as the next word.
+const _curlShortValue = 'AbcCdDeEFHKmoPQrtTuUwxXyYz';
+final _curlWrites = RegExp(r'^(POST|PUT|PATCH|DELETE)$');
+
+/// Whether a `curl` sends data: a body, a form, a file, or a method that writes. Short options may be glued together
+/// and to their value (`-sSd@f`, `-Fx=y`, `-XPOST`). Read as the serve's card headline reads it.
 bool _curlSends(String seg) {
   if (!_starts(seg, 'curl')) return false;
   final toks = seg.split(RegExp(r'\s+'));
+  bool next(int i) => i + 1 < toks.length && _curlWrites.hasMatch(toks[i + 1]);
   for (var i = 1; i < toks.length; i++) {
     final x = toks[i];
-    if (x == '-d' || x == '-F' || x.startsWith('--data')) return true;
-    if (_curlMethod.hasMatch(x)) return true;
-    if (x == '-X' && i + 1 < toks.length && RegExp(r'^(POST|PUT|PATCH|DELETE)$').hasMatch(toks[i + 1])) return true;
+    if (x.startsWith('--')) {
+      final eq = x.indexOf('=');
+      final name = eq < 0 ? x.substring(2) : x.substring(2, eq);
+      if (name.startsWith('data') || const {'form', 'form-string', 'json', 'upload-file'}.contains(name)) return true;
+      if (name == 'request' && (eq < 0 ? next(i) : _curlWrites.hasMatch(x.substring(eq + 1)))) return true;
+      continue;
+    }
+    if (!x.startsWith('-')) continue;
+    for (var j = 1; j < x.length; j++) {
+      final ch = x[j];
+      if (ch == 'd' || ch == 'F' || ch == 'T') return true;
+      if (_curlShortValue.contains(ch)) {
+        final rest = x.substring(j + 1);
+        if (ch == 'X' && (rest.isEmpty ? next(i) : _curlWrites.hasMatch(rest))) return true;
+        break;
+      }
+    }
   }
   return false;
 }
