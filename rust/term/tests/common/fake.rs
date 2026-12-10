@@ -7,19 +7,36 @@ use std::path::{Path, PathBuf};
 /// says it is `done`. A line `/rename <name>` it shows it took, as claude and codex do: `renamed to <name>`. Gives its path.
 #[allow(dead_code)]
 pub fn fake_bin(dir: &Path, name: &str, log: &Path) -> PathBuf {
-    fake(dir, name, log, "", true)
+    fake(dir, name, log, "", "", true)
 }
 
 /// [`fake_bin`] that runs `waits` (lines of `sh`; the line it read is `$line`) each time before it says it stopped.
 #[allow(dead_code)]
 pub fn fake_bin_waits(dir: &Path, name: &str, log: &Path, waits: &str) -> PathBuf {
-    fake(dir, name, log, waits, true)
+    fake(dir, name, log, "", waits, true)
 }
 
 /// [`fake_bin`] that does not show it took a `/rename`: nothing tells that the name is there.
 #[allow(dead_code)]
 pub fn fake_bin_unrenamed(dir: &Path, name: &str, log: &Path) -> PathBuf {
-    fake(dir, name, log, "", false)
+    fake(dir, name, log, "", "", false)
+}
+
+/// [`fake_bin`] for `agy`: it keeps the name a `/rename` gave in `agy.name` beside it. Run as `agy conversations …` it writes
+/// nothing to `log` and lists, as Antigravity does, one conversation by that name, with the id `id`; none without an id.
+#[allow(dead_code)]
+pub fn fake_agy(dir: &Path, log: &Path, id: Option<&str>) -> PathBuf {
+    let name = dir.join("agy.name").display().to_string().replace('\'', r"'\''");
+    let row = id.map(|id| format!("{id}  480.0 KB  2026-12-11 03:55  idle    ")).unwrap_or_default();
+    let head = format!(
+        "if [ \"$1\" = conversations ]; then\n\
+         \x20 printf 'ID                                    SIZE      MODIFIED          STATUS  TITLE\\n'\n\
+         \x20 [ -n '{row}' ] && [ -f '{name}' ] && printf '%s%s\\n' '{row}' \"$(cat '{name}')\"\n\
+         \x20 exit 0\n\
+         fi\n"
+    );
+    let waits = format!("\x20 case \"$line\" in \"/rename \"*) printf '%s' \"${{line#/rename }}\" >'{name}';; esac\n");
+    fake(dir, "agy", log, &head, &waits, true)
 }
 
 /// A `codex` that reads key by key, as the real one does, and is told a paste by brackets (it asks for them) or by keys that
@@ -67,16 +84,18 @@ pub fn fake_codex_keys(dir: &Path, log: &Path) -> PathBuf {
 #[allow(dead_code)]
 pub fn fake_claude(dir: &Path, log: &Path) -> PathBuf {
     let rule = "─".repeat(30);
-    fake(dir, "claude", log, &format!("printf '\\033[2J\\033[H%s\\r\\n❯ \\r\\n%s\\033[2;3H' '{rule}' '{rule}'\n"), true)
+    fake(dir, "claude", log, "", &format!("printf '\\033[2J\\033[H%s\\r\\n❯ \\r\\n%s\\033[2;3H' '{rule}' '{rule}'\n"), true)
 }
 
-/// [`fake_bin`], which runs `waits` (lines of `sh`) each time before it says it stopped; with `renamed`, it shows a name it took.
-fn fake(dir: &Path, name: &str, log: &Path, waits: &str, renamed: bool) -> PathBuf {
+/// [`fake_bin`], which runs `head` (lines of `sh`) first of all, and `waits` each time before it says it stopped; with
+/// `renamed`, it shows a name it took.
+fn fake(dir: &Path, name: &str, log: &Path, head: &str, waits: &str, renamed: bool) -> PathBuf {
     let renamed = if renamed { "\x20 case \"$line\" in \"/rename \"*) printf 'renamed to %s\\n' \"${line#/rename }\";; esac\n" } else { "" };
     use std::os::unix::fs::PermissionsExt as _;
     let log = log.display().to_string().replace('\'', r"'\''");
     let script = format!(
         "#!/bin/sh\n\
+         {head}\
          is() {{ printf '\\033]7501;state=%s\\007' \"$1\"; }}\n\
          printf '%s\\n' \"$*\" >'{log}'\n\
          {waits}\

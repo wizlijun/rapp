@@ -17,6 +17,11 @@ const SYNC_WAIT: Duration = Duration::from_millis(500);
 const QUIET: Duration = Duration::from_millis(300);
 /// ... but no longer than this, from when the tag is sent.
 const SETTLE_MAX: Duration = Duration::from_secs(3);
+/// Of a program that takes up only an id, its list of conversations is asked for the one the tag named, for so long at most
+/// from when the screen showed it took: the whole of it stays within what `local::park` waits for an answer.
+const LOOKUP_MAX: Duration = Duration::from_millis(1500);
+/// Between two askings.
+const LOOKUP_EVERY: Duration = Duration::from_millis(300);
 /// Between the tag and its Enter. A program that reads key by key may take keys that come at once with an Enter among them for a
 /// paste, whose Enter is a new line in its box (codex): the Enter comes on its own, as a person would press it.
 const ENTER_GAP: Duration = Duration::from_millis(200);
@@ -86,7 +91,8 @@ pub async fn park(shared: &Arc<Shared>, by: Option<crate::by::By>, force: bool) 
             tap.sync(SYNC_WAIT).await;
         }
         // One the program did not show it took is not trusted: it would not find a conversation by it.
-        shared.convo.lock().unwrap_or_else(|e| e.into_inner()).known = took.then_some(sent.convo);
+        let known = if took { handle(shared, sent.convo).await } else { None };
+        shared.convo.lock().unwrap_or_else(|e| e.into_inner()).known = known;
         shared.touch();
     }
     // The end takes the handle from here: the last snapshot may be from before the program ran, or was tagged. One of a program
@@ -169,6 +175,41 @@ fn shows(screen: &str, value: &str, rename: &str) -> Vec<String> {
 /// renamed to: …`, the name in codex's status line).
 fn took(sent: &Sent, screen: &str) -> bool {
     shows(screen, &sent.convo.value, sent.rename).iter().any(|r| !sent.before.contains(r))
+}
+
+/// What a tag that took is kept as: itself; of a program that takes up an id only, the id of the conversation of that name
+/// in the program's own list ([`resume::list_of`]), asked as the terminal runs it: the same file, directory and environment
+/// (where that cannot be read, this one's with the variables its command line set). None when it is not found there in time:
+/// taken up as the last one there.
+async fn handle(shared: &Shared, tag: saved::Convo) -> Option<saved::Convo> {
+    let Some(args) = resume::list_of(&tag.prog) else { return Some(tag) };
+    let end = tokio::time::Instant::now() + LOOKUP_MAX;
+    let pid = shared.fg.lock().unwrap_or_else(|e| e.into_inner()).pgrp?;
+    let exe = super::fg::program_path(pid, &tag.prog)?;
+    let cwd = super::fg::cwd(pid);
+    let env = super::fg::program_env(pid);
+    let vars = shared.shell.lock().unwrap_or_else(|e| e.into_inner()).running.as_deref().map(resume::variables).unwrap_or_default();
+    loop {
+        let mut c = tokio::process::Command::new(&exe);
+        match &env {
+            Some(env) => c.env_clear().envs(env.iter().map(|(n, v)| (n, v))),
+            None => c.envs(vars.iter().map(|(n, v)| (n, v))),
+        };
+        c.args(args).stdin(std::process::Stdio::null());
+        c.stderr(std::process::Stdio::null()).kill_on_drop(true);
+        if let Some(d) = &cwd {
+            c.current_dir(d);
+        }
+        if let Ok(Ok(out)) = tokio::time::timeout_at(end, c.output()).await {
+            if let Some(id) = resume::id_named(&String::from_utf8_lossy(&out.stdout), &tag.value) {
+                return Some(saved::Convo { prog: tag.prog, how: "id".into(), value: id });
+            }
+        }
+        if tokio::time::Instant::now() + LOOKUP_EVERY >= end {
+            return None;
+        }
+        tokio::time::sleep(LOOKUP_EVERY).await;
+    }
 }
 
 /// Whether somebody typed since the program last went to `working`; not when it never did.
