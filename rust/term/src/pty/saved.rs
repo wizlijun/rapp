@@ -57,6 +57,9 @@ pub struct Snapshot {
     /// The command the program itself reported to take its session up again with.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "resume_or_none")]
     pub resume: Option<Resume>,
+    /// The conversation its program had, to take that one up again; none when that is not known for sure.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "convo_or_none")]
+    pub convo: Option<Convo>,
     /// How the terminal ended; none while it lives, and when its holder had no time to say.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "end_or_unknown")]
     pub end: Option<End>,
@@ -71,7 +74,8 @@ pub struct Snapshot {
 /// How a terminal ended.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct End {
-    /// `exited`: its program did by itself. `ended`: somebody ended it. `signal`: a closed window, a shutdown, a kill.
+    /// `exited`: its program did by itself. `ended`: somebody ended it. `parked`: somebody put it away, to take it up
+    /// again later. `signal`: a closed window, a shutdown, a kill.
     #[serde(default)]
     pub how: String,
     /// The Unix second.
@@ -115,6 +119,22 @@ impl Resume {
     pub fn ok(&self) -> bool {
         resume_ok(&self.argv) && self.cwd.as_ref().is_none_or(|d| d.len() <= MAX_CWD && !d.chars().any(char::is_control))
     }
+}
+
+/// The handle of a conversation of a program in [`super::resume`]'s table.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Convo {
+    /// The program's name in the table.
+    pub prog: String,
+    /// `id`: the id the program knows it by. `tag`: a name it was given.
+    pub how: String,
+    pub value: String,
+}
+
+/// One that cannot be read (of a later version, or edited), or of another kind, is none, and the rest is still good.
+fn convo_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Convo>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value::<Convo>(v).ok().filter(|c| ["id", "tag"].contains(&c.how.as_str())))
 }
 
 /// One that cannot be read (of a later version, or edited) is none, and the rest of the snapshot is still good.
@@ -788,6 +808,40 @@ mod tests {
         ] {
             assert_eq!(with(odd), Some((None, rest())), "{odd}");
         }
+    }
+
+    #[test]
+    fn a_convo_is_kept_and_a_strange_one_is_none() {
+        let d = tempfile::tempdir().unwrap();
+        let convo = Convo { prog: "claude".into(), how: "id".into(), value: "22c8464d-35c8-454b-9bfe-739267c093a4".into() };
+        let s = Snapshot { convo: Some(convo.clone()), cmd: Some("claude --model haiku".into()), ..snap(&k(1), 5, 6) };
+        write(d.path(), &s).unwrap();
+        assert_eq!(read(d.path(), &s.key), Some(s.clone()));
+        // Without one it is not in the file at all, as in those of older versions.
+        write(d.path(), &snap(&k(2), 5, 6)).unwrap();
+        assert!(!std::fs::read_to_string(path(d.path(), &k(2))).unwrap().contains("convo"));
+        // One of a newer version, or edited by hand.
+        let with = |convo: &str| {
+            let text = serde_json::to_string(&snap(&k(3), 5, 6)).unwrap();
+            std::fs::write(path(d.path(), &k(3)), format!("{},\"convo\":{convo}}}", text.strip_suffix('}').unwrap())).unwrap();
+            read(d.path(), &k(3)).map(|s| (s.convo.clone(), Snapshot { convo: None, ..s }))
+        };
+        let rest = || snap(&k(3), 5, 6);
+        let tag = Convo { prog: "codex".into(), how: "tag".into(), value: "rapp-1".into() };
+        assert_eq!(with(r#"{"prog":"codex","how":"tag","value":"rapp-1","later":[1]}"#), Some((Some(tag), rest())));
+        for odd in [
+            r#""x""#,
+            r#"{"prog":1}"#,
+            "null",
+            "5",
+            "{}",
+            r#"{"prog":"claude","how":"id"}"#,
+            r#"{"prog":"claude","how":"latest","value":"x"}"#,
+        ] {
+            assert_eq!(with(odd), Some((None, rest())), "{odd}");
+        }
+        // One put away is not offered after a restart.
+        assert!(!Snapshot { end: Some(End { how: "parked".into(), at: 9, ..Default::default() }), ..s }.restorable());
     }
 
     #[test]

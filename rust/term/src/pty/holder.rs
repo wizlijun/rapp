@@ -1108,6 +1108,7 @@ fn snapshot_with(
         by: shared.meta.by.clone(),
         base,
         resume: shared.resume(),
+        convo: None,
         end: None,
         first: shared.first.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         cleared: false,
