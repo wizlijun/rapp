@@ -293,6 +293,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         end: tokio::sync::Notify::new(),
         end_by: Default::default(),
         parking: AtomicBool::new(false),
+        parked: AtomicBool::new(false),
         prompted: tokio::sync::Notify::new(),
         secret_asked: AtomicBool::new(false),
         #[cfg(unix)]
@@ -992,7 +993,7 @@ fn close_timeline(shared: &Shared, end: &End, by: &Option<By>) -> impl std::futu
 /// [`End::told`], and `parked` for an `end` that a `park` asked for.
 fn how_ended(end: &End, shared: &Shared, by: Option<By>) -> (&'static str, Option<By>) {
     match end {
-        End::Ended if shared.parking.load(Ordering::Acquire) => ("parked", by),
+        End::Ended if shared.parked.load(Ordering::Acquire) => ("parked", by),
         _ => end.told(by),
     }
 }
@@ -1096,14 +1097,11 @@ fn snapshot_with(
     let (mut venv, mut conda, mut conda_name) = (st.venv.clone(), st.conda.clone(), st.conda_name.clone());
     // The words of the conversation go before the rest is looked at: an id would have all of it taken for a secret.
     let clean = |line: &str| saved::clean_cmd(&super::resume::split_convo(line).0);
-    // `runs`: which program the command is for. The one the conversation is of has to be that.
-    let (cmd, prog, runs) = if let Some(p) = &st.pending {
-        let prog = saved::clean_cmd(p).1;
-        (Some(p.clone()), prog.clone(), prog)
+    let (cmd, prog) = if let Some(p) = &st.pending {
+        (Some(p.clone()), saved::clean_cmd(p).1)
     } else if let Some(r) = &st.running {
-        let (cmd, prog) = clean(r);
-        (cmd, prog.clone(), prog)
-    } else if (!st.hooked || st.norun) && fg.probed && !fg.shell {
+        clean(r)
+    } else if from_fg(&st, &fg) {
         // No hook, or a hook that cannot report runs (bash with a DEBUG trap of the user's): what the program in front
         // was started with. Not when the hook reports runs: it keeps out what it does not report (a command kept out
         // of history).
@@ -1111,14 +1109,15 @@ fn snapshot_with(
             Some((argv, env)) => {
                 let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
                 (venv, conda, conda_name) = (get("VIRTUAL_ENV"), get("CONDA_PREFIX"), get("CONDA_DEFAULT_ENV"));
-                let (cmd, prog) = clean(&argv.join(" "));
-                (cmd, prog, fg.prog.clone())
+                clean(&argv.join(" "))
             }
-            None => (None, None, fg.prog.clone()),
+            None => (None, None),
         }
     } else {
-        (None, None, None)
+        (None, None)
     };
+    // The one the conversation is of has to be the program the command is for.
+    let runs = runs_now(&st, &fg);
     let convo = shared.convo.lock().unwrap_or_else(|e| e.into_inner()).known.clone();
     let convo = convo.filter(|c| runs.as_deref() == Some(c.prog.as_str()));
     let (name, base) = shared.meta.names();
@@ -1145,6 +1144,23 @@ fn snapshot_with(
         first: shared.first.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         cleared: false,
     }
+}
+
+/// Which program the command is for (`st` is what `shell` holds): the one pre-typed to be taken up again, before it runs; the one the
+/// hook reported to run; or, where no runs are reported, the one in front.
+pub(super) fn runs_now(st: &super::shell::ShellState, fg: &super::fg::Fg) -> Option<String> {
+    if let Some(p) = &st.pending {
+        return saved::clean_cmd(p).1;
+    }
+    if let Some(r) = &st.running {
+        return saved::clean_cmd(&super::resume::split_convo(r).0).1;
+    }
+    from_fg(st, fg).then(|| fg.prog.clone()).flatten()
+}
+
+/// Whether what runs is only to be seen in front: there is no hook, or one that cannot report runs, and the shell is not there.
+fn from_fg(st: &super::shell::ShellState, fg: &super::fg::Fg) -> bool {
+    (!st.hooked || st.norun) && fg.probed && !fg.shell
 }
 
 fn now() -> u64 {
@@ -1758,7 +1774,7 @@ mod tests {
         for (end, how, convo) in [(End::Ended, "parked", Some(tag.clone())), (End::Signal(SIGTERM), "signal", None)] {
             let d = tempfile::tempdir().unwrap();
             let sh = shared(30, 4);
-            sh.parking.store(true, Ordering::Relaxed);
+            sh.parked.store(true, Ordering::Relaxed);
             saved::write(d.path(), &snapshot_with(&sh, "/bin/zsh", 10, 20, no_info)).unwrap();
             sh.convo.lock().unwrap().known = Some(tag.clone());
             finish_record(&end, &sh, d.path(), Some(by.clone()), None);
@@ -1766,6 +1782,40 @@ mod tests {
             assert_eq!((got.end.unwrap().how.as_str(), got.convo), (how, convo), "{end:?}");
         }
         assert_eq!(how_ended(&End::Ended, &shared(30, 4), Some(by.clone())), ("ended", Some(by)));
+    }
+
+    /// Taken up again and put away before its command ran: the handle it was taken up with stays. Nothing is sent to the shell.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn parked_before_the_resumed_command_ran_keeps_its_handle() {
+        let u = "22c8464d-35c8-454b-9bfe-739267c093a4";
+        let id = saved::Convo { prog: "claude".into(), how: "id".into(), value: u.into() };
+        let d = tempfile::tempdir().unwrap();
+        let (sh, mut rx) = shared_with_input(30, 4);
+        let sh = Arc::new(sh);
+        sh.convo.lock().unwrap().known = Some(id.clone());
+        {
+            let mut st = sh.shell.lock().unwrap();
+            (st.hooked, st.marked, st.pending) = (true, true, Some(format!("claude --resume {u}")));
+        }
+        saved::write(d.path(), &snapshot_with(&sh, "/bin/zsh", 10, 20, no_info)).unwrap();
+        assert_eq!(super::super::park::park(&sh, None, false).await, serde_json::json!({ "ok": true }));
+        assert!(rx.try_recv().is_err(), "nothing is typed behind the pre-typed command");
+        // One at a time.
+        assert_eq!(super::super::park::park(&sh, None, false).await["error"], "busy");
+        finish_record(&End::Ended, &sh, d.path(), None, None);
+        let got = saved::read(d.path(), &sh.meta.key).unwrap();
+        assert_eq!((got.end.unwrap().how.as_str(), got.convo), ("parked", Some(id)));
+    }
+
+    /// An `end` that came while a `park` waited is what it ends as.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_end_that_came_first_is_no_park() {
+        let sh = Arc::new(shared(30, 4));
+        let _ = sh.end_by.set(None);
+        assert_eq!(super::super::park::park(&sh, None, false).await["error"], "ended");
+        assert_eq!(how_ended(&End::Ended, &sh, None).0, "ended");
     }
 
     #[cfg(unix)]
@@ -2073,6 +2123,7 @@ mod tests {
             end: tokio::sync::Notify::new(),
             end_by: Default::default(),
             parking: AtomicBool::new(false),
+            parked: AtomicBool::new(false),
             prompted: tokio::sync::Notify::new(),
             secret_asked: AtomicBool::new(false),
             #[cfg(unix)]

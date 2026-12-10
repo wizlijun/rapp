@@ -3,7 +3,7 @@
 //! Nothing is typed over what the user has begun; nor does it wait for long: then it is taken up as the last one there.
 
 use super::reply;
-use super::{convo, input_box, resume, saved, Heard, Shared};
+use super::{convo, holder, input_box, resume, saved, Heard, Shared};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -39,17 +39,19 @@ pub fn tag_now(m: &Moment, key: &str) -> Option<String> {
     let rename = resume::rename_of(prog)?;
     let at_rest = matches!(m.state, Some("idle" | "done" | "error"));
     // Only Claude Code's box can be read; of another one, that nobody typed since it stopped has to do.
-    let box_ok = match saved::clean_cmd(prog).1.as_deref() {
-        Some("claude") => m.box_empty == Some(true),
+    let box_ok = match prog {
+        "claude" => m.box_empty == Some(true),
         _ => m.box_empty != Some(false),
     };
-    let free = m.now.known.is_none() && !m.now.no_tag;
+    // A handle of another program, that ran before, is none of this one's; nor is a name the user gave that one.
+    let theirs = m.now.known.as_ref().is_some_and(|c| c.prog != prog);
+    let free = theirs || m.now.known.is_none() && !m.now.no_tag;
     (at_rest && !m.typed_since_stop && box_ok && !m.hides && free).then(|| format!("{rename} rapp-{key}"))
 }
 
 /// Puts the terminal away, for whose command `by` it is (none for a person's). The answer is `{"ok":true}`, and then the
 /// caller ends the run; or `{"error":"busy","state":…}`: the program works or asks (unless `force`), or it is being put away
-/// already.
+/// already; or `{"error":"ended"}`: an `end` came while it waited, and it ends as that.
 pub async fn park(shared: &Arc<Shared>, by: Option<crate::by::By>, force: bool) -> Value {
     let st = {
         let ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
@@ -80,7 +82,11 @@ pub async fn park(shared: &Arc<Shared>, by: Option<crate::by::By>, force: bool) 
         now.known = None;
     }
     drop(now);
-    let _ = shared.end_by.set(by);
+    // Whoever is first: an `end` that came while this waited ends it as `ended`.
+    if shared.end_by.set(by).is_err() {
+        return json!({ "error": "ended" });
+    }
+    shared.parked.store(true, Ordering::Release);
     json!({ "ok": true })
 }
 
@@ -91,7 +97,8 @@ fn send_tag(shared: &Shared) -> Option<saved::Convo> {
     let ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
     let mut line = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
     let st = shared.st_told(&ps, &line);
-    let prog = prog_now(shared, &line);
+    // A command pre-typed to be taken up again does not run yet: the tag would go behind it, to the shell.
+    let prog = line.pending.is_none().then(|| prog_now(shared, &line)).flatten();
     let box_empty = (prog.as_deref() == Some("claude")).then(|| claude_box_empty(shared)).flatten();
     let m = Moment {
         prog: prog.as_deref(),
@@ -108,28 +115,14 @@ fn send_tag(shared: &Shared) -> Option<saved::Convo> {
     Some(saved::Convo { prog: prog?, how: "tag".into(), value })
 }
 
-/// The program that runs, for who has `shell` locked (`line`): what the hook reported, else, where it reports no runs, the
-/// one in front.
+/// Which program the command is for, as the snapshot has it ([`holder::runs_now`]), for who has `shell` locked (`line`).
 fn prog_now(shared: &Shared, line: &super::shell::ShellState) -> Option<String> {
-    if let Some(r) = &line.running {
-        return saved::clean_cmd(r).1;
-    }
-    let fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner());
-    ((!line.hooked || line.norun) && fg.probed && !fg.shell).then(|| fg.prog.clone()).flatten()
+    holder::runs_now(line, &shared.fg.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 /// Whether Claude Code's input box is on the screen with nothing in it; none while a redraw is under way.
 fn claude_box_empty(shared: &Shared) -> Option<bool> {
-    // Nothing the program draws may end this.
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let emu = shared.emu.lock().unwrap_or_else(|e| e.into_inner());
-        (!emu.sync_pending()).then(|| {
-            let p = emu.page(0);
-            input_box::is_empty(&p.text, p.cx, p.cy)
-        })
-    }))
-    .ok()
-    .flatten()
+    shared.on_page(|p| input_box::is_empty(&p.text, p.cx, p.cy))
 }
 
 /// Waits until there was no output for `QUIET` and the program is not `working`; at most `SETTLE_MAX`. `rev` is the output's.
@@ -190,5 +183,30 @@ mod tests {
         ] {
             assert_eq!(tag_now(&m, KEY), None, "{what}");
         }
+        // What another program that ran before left is none of this one's: neither its handle nor the name given to it.
+        let codex = |now| Moment { prog: Some("codex"), box_empty: None, ..base(now) };
+        for (what, now) in [("an id", &id), ("a tag", &tag)] {
+            assert_eq!(tag_now(&codex(now), KEY).as_deref(), Some("/rename rapp-1796734500T00"), "{what}");
+        }
+    }
+
+    #[test]
+    fn claude_box_empty_reads_the_screen() {
+        let (sh, _rx) = reply::tests::shared();
+        let rule = "─".repeat(30);
+        let show = |rows: &[&str], cx: u16| {
+            let mut e = sh.emu.lock().unwrap();
+            e.feed(b"\x1b[2J\x1b[H");
+            e.feed(rows.join("\r\n").as_bytes());
+            e.feed(format!("\x1b[2;{}H", cx + 1).as_bytes());
+        };
+        show(&[&rule, "❯ ", &rule], 2);
+        assert_eq!(claude_box_empty(&sh), Some(true));
+        // A draft: no tag goes behind it.
+        show(&[&rule, "❯ half a line", &rule], 13);
+        assert_eq!(claude_box_empty(&sh), Some(false));
+        let none = convo::Now::default();
+        let m = Moment { box_empty: claude_box_empty(&sh), ..base(&none) };
+        assert_eq!(tag_now(&m, KEY), None);
     }
 }

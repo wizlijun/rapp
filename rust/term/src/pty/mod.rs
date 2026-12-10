@@ -122,9 +122,11 @@ pub struct Shared {
     pub end: tokio::sync::Notify,
     /// Whose command the first `end` op came from; none in it for a person's.
     pub end_by: std::sync::OnceLock<Option<crate::by::By>>,
-    /// The run ends as it was put away (`park`), to be taken up again: told as `parked` rather than `ended`. Set by the first
-    /// `park` that is not refused, which a second one then is.
+    /// A `park` is under way (it may tag the conversation and wait for that): a second one is refused.
     pub parking: AtomicBool,
+    /// The run ends as it was put away (`park`), to be taken up again: told as `parked` rather than `ended`. Set only once the
+    /// `park` is done and answers, and only when no `end` came first.
+    pub parked: AtomicBool,
     /// Notified at each shell prompt (`OSC 133;A`); a restored terminal pre-types its command after the first.
     pub prompted: tokio::sync::Notify,
     /// The line the cursor is in ends as a question for a secret does ([`grid::asks`]). Set whenever `emu` changed, so that
@@ -133,8 +135,8 @@ pub struct Shared {
     /// Where what happens is told for the timeline; empty when this terminal has none.
     #[cfg(unix)]
     pub tap: std::sync::OnceLock<record::Tap>,
-    /// Which conversation the program is in, as the timeline's thread found it; empty without a timeline, or while it is
-    /// switched off.
+    /// Which conversation the program is in, as the timeline's thread found it, and as `park` tagged it (also without a timeline).
+    /// Otherwise empty without a timeline, or while it is switched off.
     pub convo: Mutex<convo::Now>,
 }
 
@@ -375,11 +377,21 @@ impl Shared {
 
     /// `f` of the screen; none while a redraw is under way. `emu` is locked after `ps` and `shell`.
     pub fn on_screen<T>(&self, f: impl FnOnce(&crate::screen::Screen) -> T) -> Option<T> {
+        self.settled(grid::Emu::screen, f)
+    }
+
+    /// [`Shared::on_screen`] for the screen as plain text, with the cursor ([`grid::Emu::page`] with no history).
+    pub fn on_page<T>(&self, f: impl FnOnce(&grid::Page) -> T) -> Option<T> {
+        self.settled(|e| e.page(0), f)
+    }
+
+    /// `f` of what `take` takes of the emulator, unless a redraw is under way; none as well when either panics.
+    fn settled<S, T>(&self, take: impl FnOnce(&grid::Emu) -> S, f: impl FnOnce(&S) -> T) -> Option<T> {
         // Nothing the program draws may end the output pump.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let s = {
                 let emu = self.emu.lock().unwrap_or_else(|e| e.into_inner());
-                (!emu.sync_pending()).then(|| emu.screen())
+                (!emu.sync_pending()).then(|| take(&emu))
             };
             s.map(|s| f(&s))
         }))

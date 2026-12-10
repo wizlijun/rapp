@@ -174,6 +174,21 @@ async fn park_tags_a_codex_at_rest() {
 }
 
 #[tokio::test]
+async fn a_second_park_at_once_is_busy() {
+    let Some((_d, term, _home, mut w, key, log)) = with_codex().await else { return };
+    let at = Instant::now();
+    // The first tags the conversation and waits for the program to take that in; the second comes meanwhile.
+    let (a, b) = tokio::join!(park(&term, None, false), async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        park(&term, None, false).await
+    });
+    assert_eq!((a, b["error"].as_str()), (json!({ "ok": true }), Some("busy")));
+    gone_within(&mut w, at, Duration::from_millis(3500));
+    assert_eq!(read_log(&log), ["-a on-request".to_string(), format!("/rename rapp-{key}")]);
+    assert_eq!(snapshot(&term, &key).end.unwrap().how, "parked");
+}
+
+#[tokio::test]
 async fn park_leaves_a_draft_alone() {
     let Some((_d, term, _home, mut w, key, log)) = with_codex().await else { return };
     w.type_in(b"ab");

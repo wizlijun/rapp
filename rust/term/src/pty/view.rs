@@ -408,6 +408,7 @@ mod tests {
             end: tokio::sync::Notify::new(),
             end_by: Default::default(),
             parking: Default::default(),
+            parked: Default::default(),
             prompted: tokio::sync::Notify::new(),
             secret_asked: std::sync::atomic::AtomicBool::new(false),
             #[cfg(unix)]
