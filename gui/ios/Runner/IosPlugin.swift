@@ -12,7 +12,7 @@ final class IosPlugin: NSObject, FlutterPlugin {
   private var lastPath: NWPath?
   private let attach = AttachPicker()
   /// The readers that are up, by the id Dart gave them.
-  private var readers: [String: WebPreview] = [:]
+  private let readers = NSMapTable<NSString, ReaderPane>.strongToWeakObjects()
 
   init(channel: FlutterMethodChannel) {
     self.channel = channel
@@ -36,6 +36,25 @@ final class IosPlugin: NSObject, FlutterPlugin {
     let plugin = IosPlugin(channel: channel)
     registrar.addMethodCallDelegate(plugin, channel: channel)
     registrar.addApplicationDelegate(plugin)
+    registrar.register(ReaderFactory { [weak plugin] in plugin?.reader($0) ?? NoReader() }, withId: "rapp/reader")
+  }
+
+  /// A reader for Flutter (reader-toolbar spec §4.3): `id`, `path` (a copy in `files/from/`), `doc` and `theme` (JSON for
+  /// `rapp.show`). One that cannot be says `readerFailed` and is nothing.
+  private func reader(_ args: [String: Any]) -> FlutterPlatformView {
+    guard let id = args["id"] as? String else { return NoReader() }
+    guard let doc = args["doc"] as? String, let theme = args["theme"] as? String, let path = args["path"] as? String,
+      let from = Self.fromOthers, let file = Self.fetched(path, in: from)
+    else {
+      DispatchQueue.main.async { [weak self] in self?.channel.invokeMethod("readerFailed", arguments: ["id": id]) }
+      return NoReader()
+    }
+    let pane = ReaderPane(file, doc: doc, theme: theme)
+    pane.told = { [weak self] name, more in
+      self?.channel.invokeMethod(name, arguments: more.merging(["id": id]) { a, _ in a })
+    }
+    readers.setObject(pane, forKey: id as NSString)
+    return pane
   }
 
   /// The root controller; the storyboard makes it a `RappViewController`.
@@ -111,27 +130,11 @@ final class IosPlugin: NSObject, FlutterPlugin {
       WebPreview.show(WebPreview(file, note: args["note"] as? String), over: top) {
         result($0 ? true : FlutterError(code: "openHtml", message: "not presented", details: nil))
       }
-    case "openReader":
-      guard let id = args["id"] as? String, let doc = args["doc"] as? String, let path = args["path"] as? String,
-        let from = Self.fromOthers, let file = Self.fetched(path, in: from), let top = Self.root
-      else {
-        return result(FlutterError(code: "openReader", message: "not a file from another device, or no view controller", details: nil))
-      }
-      let page = WebPreview(file, note: args["note"] as? String, kind: .reader, doc: doc)
-      page.told = { [weak self] name, more in
-        if name == "readerClosed" { self?.readers[id] = nil }
-        self?.channel.invokeMethod(name, arguments: more.merging(["id": id]) { a, _ in a })
-      }
-      readers[id] = page
-      WebPreview.show(page, over: top) { [weak self] up in
-        if !up { self?.readers[id] = nil }
-        result(up ? true : FlutterError(code: "openReader", message: "not presented", details: nil))
-      }
     case "readerBeside":
-      if let id = args["id"] as? String, let state = args["state"] as? String { readers[id]?.beside(state) }
+      if let id = args["id"] as? String, let state = args["state"] as? String { readers.object(forKey: id as NSString)?.beside(state) }
       result(true)
-    case "readerTell":
-      if let id = args["id"] as? String, let text = args["text"] as? String { readers[id]?.tell(text) }
+    case "readerPanel":
+      if let id = args["id"] as? String { readers.object(forKey: id as NSString)?.panel(args["panel"] as? String) }
       result(true)
     case "openUrl":
       guard let text = args["url"] as? String, let url = URL(string: text) else {

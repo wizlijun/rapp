@@ -103,16 +103,11 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
 
   /// In the app's own window too.
   @override
-  Future<void> openReader(String id, String path, {String? note, required String doc}) {
-    _listen();
-    return _channel.invokeMethod<void>('openReader', {'id': id, 'path': path, 'note': ?note, 'doc': doc});
-  }
-
-  @override
   Future<void> readerBeside(String id, String state) => _channel.invokeMethod<void>('readerBeside', {'id': id, 'state': state});
 
   @override
-  Future<void> readerTell(String id, String text) => _channel.invokeMethod<void>('readerTell', {'id': id, 'text': text});
+  Future<void> readerPanel(String id, String? panel) =>
+      _channel.invokeMethod<void>('readerPanel', {'id': id, 'panel': panel});
 
   @override
   Stream<ReaderEvent> get readerEvents {

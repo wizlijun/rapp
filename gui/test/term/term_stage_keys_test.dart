@@ -216,7 +216,7 @@ void main() {
 
       await t.pump();
       await type();
-      for (var i = 0; i < 500 && (i < 8 || find.text('卡片').evaluate().isEmpty); i++) {
+      for (var i = 0; i < 500 && (i < 8 || find.byTooltip('卡片').evaluate().isEmpty); i++) {
         await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
         await t.pump(const Duration(milliseconds: 100));
       }
@@ -226,7 +226,7 @@ void main() {
       await t.pump();
       expect(stage.hasFocus, isFalse);
       await type();
-      await t.tap(find.text('大纲'));
+      await t.tap(find.byTooltip('大纲'));
       await t.pumpAndSettle();
       stage.requestFocus();
       await t.pump();
@@ -237,7 +237,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byKey(const Key('viewer-outline-list')), findsNothing);
       await type();
-      await t.tap(find.text('卡片'));
+      await t.tap(find.byTooltip('卡片'));
       await t.pumpAndSettle();
       expect(find.byKey(const Key('viewer-companion')), findsOneWidget);
       stage.requestFocus();
@@ -249,7 +249,7 @@ void main() {
       await type();
       expect([...sent(), ...fired.keys], isEmpty);
       // Back, and they are the terminal's again.
-      await t.tap(find.byKey(const Key('viewer-back')));
+      await t.tap(find.byKey(const Key('doc-back')));
       await t.pumpAndSettle();
       await chord(t, [], LogicalKeyboardKey.keyX);
       expect(sent(), ['type:x']);

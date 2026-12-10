@@ -1,31 +1,59 @@
-// The reader on a phone or tablet: Markdown and text of a copy in the app's own page in the shell's web view (built-in browser
-// spec §5.1, §6). Dart reads the document and its card and outline, and hands them over; the shell tells what the person
-// tapped. The card and the outline behave as on the Flutter viewer (session-resources spec §17). Of the session it knows only
-// [Beside].
+// The reader on a phone or tablet (built-in browser spec §5.1, §6; reader-toolbar spec §4.3): a Flutter page with the app's
+// bar (DocBar) over the app's own web page in a platform view (`rapp/reader`). Dart reads the document, gives it and the
+// app's colours to the view when it is made, and opens the page's outline and card panels; the view tells only what the
+// person tapped (a file of the directory) or that it cannot be. The card and the outline are DocCompanions', as on the
+// Flutter viewer.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/services.dart' show MissingPluginException, PlatformException;
-import 'package:flutter/widgets.dart' show BuildContext;
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../files/came.dart';
 import '../mobile_channel.dart';
-import '../term/files_api.dart';
-import 'beside.dart';
+import '../ui/tokens.dart';
+import 'beside.dart' show isCard;
+import 'doc_actions.dart';
+import 'doc_companions.dart';
 import 'md_view.dart' show copyAt, leadsOut;
 import 'show_copy.dart';
-import 'viewer_page.dart' show openViewer;
+import 'viewer_page.dart' show KeepKeys, ViewerPage, openViewer;
 
-/// How often a card that was asked for is looked for, and how long.
-const _lookEvery = Duration(seconds: 5), _lookFor = Duration(minutes: 3);
+export 'doc_companions.dart' show readCopy;
+
+/// Whether this platform has the reader view; elsewhere the Flutter viewer shows Markdown and text.
+@visibleForTesting
+bool readerHere = Platform.isIOS || Platform.isAndroid;
+
+/// Makes the reader's platform view with its creation [params]; [created] once it is there. Tests put their own in.
+@visibleForTesting
+Widget Function(Map<String, Object?> params, VoidCallback created) readerView = _platformView;
+
+const _viewType = 'rapp/reader';
+
+/// The web view takes every touch on it at once: it scrolls and taps itself, and nothing of Flutter's is under it.
+final _gestures = <Factory<OneSequenceGestureRecognizer>>{Factory(EagerGestureRecognizer.new)};
+
+Widget _platformView(Map<String, Object?> params, VoidCallback created) => Platform.isIOS
+    ? UiKitView(
+        viewType: _viewType,
+        creationParams: params,
+        creationParamsCodec: const StandardMessageCodec(),
+        gestureRecognizers: _gestures,
+        onPlatformViewCreated: (_) => created(),
+      )
+    : AndroidView(
+        viewType: _viewType,
+        creationParams: params,
+        creationParamsCodec: const StandardMessageCodec(),
+        gestureRecognizers: _gestures,
+        onPlatformViewCreated: (_) => created(),
+      );
 
 var _made = 0;
-
-/// The text of the copy [path], as the viewer reads it: a byte order mark dropped, any line end a `\n`, what is no UTF-8 shown
-/// as such. Read at once: at most 2 MB ([viewKindOf]), a few milliseconds.
-String readCopy(String path) =>
-    const Utf8Decoder(allowMalformed: true).convert(File(path).readAsBytesSync()).replaceAll(RegExp(r'\r\n?'), '\n');
 
 /// The extension of [name], in small letters; '' when it has none.
 String _extOf(String name) {
@@ -33,18 +61,14 @@ String _extOf(String name) {
   return dot <= 0 ? '' : name.substring(dot + 1).toLowerCase();
 }
 
-/// Shows [f], which is Markdown, a picture or text ([viewKindOf]), over everything; done when it is up (the reader) or when
-/// the person leaves it (the Flutter viewer). Markdown and text are the reader's (built-in browser spec §10, segment 1);
-/// pictures, and what the reader cannot show, the Flutter viewer's.
+/// Shows [f], which is Markdown, a picture or text ([viewKindOf]), over everything; done when the person leaves it.
+/// Markdown and text are the reader's where there is one (built-in browser spec §10, segment 1); pictures, and what the reader
+/// cannot show, the Flutter viewer's.
 Future<void> openView(BuildContext context, ViewFile f, {MobileChannel? channel}) async {
   final kind = viewKindOf(f.path, 0);
-  if (kind == ViewKind.markdown || kind == ViewKind.text) {
+  if (readerHere && (kind == ViewKind.markdown || kind == ViewKind.text)) {
     try {
-      return await openReader(f, kind, channel: channel);
-    } on PlatformException {
-      // The viewer shows it.
-    } on MissingPluginException {
-      // The same.
+      return await openReader(context, f, kind, channel: channel);
     } on FileSystemException {
       // The viewer says what is wrong with it.
     }
@@ -52,214 +76,204 @@ Future<void> openView(BuildContext context, ViewFile f, {MobileChannel? channel}
   if (context.mounted) await openViewer(context, f);
 }
 
-/// Shows [f], Markdown or text ([kind]), in the reader; done once it is up. Its card and outline follow as they come. Throws
-/// what the shell throws when it is not up.
-Future<void> openReader(ViewFile f, ViewKind kind, {MobileChannel? channel}) async {
-  final ch = channel ?? mobileChannel;
-  final name = nameOf(f.source);
-  final doc = jsonEncode({
-    'kind': kind == ViewKind.markdown ? 'markdown' : 'text',
-    'name': name,
-    'ext': _extOf(name),
-    'text': readCopy(f.path),
-    // A card keeps its lines, as on the viewer.
-    'lines': isCard(f.source),
-  });
-  final id = 'r${DateTime.now().microsecondsSinceEpoch}-${_made++}';
-  final session = ReaderSession._(f, kind, id, ch);
-  try {
-    await ch.openReader(id, f.path, note: f.staleLine, doc: doc);
-  } catch (_) {
-    session.close();
-    rethrow;
-  }
-  unawaited(session._look());
+/// Shows [f], Markdown or text ([kind]), in the reader; done when the person leaves it. Throws FileSystemException when it
+/// cannot be read.
+Future<void> openReader(BuildContext context, ViewFile f, ViewKind kind, {MobileChannel? channel}) {
+  final text = readCopy(f.path);
+  return Navigator.of(context).push(MaterialPageRoute<void>(
+    builder: (_) => ReaderPage(f, kind: kind, text: text, channel: channel ?? mobileChannel),
+  ));
 }
 
-/// A card or an outline that is here, for the page. [old]: the document was changed after it was written.
-typedef _Companion = ({String text, bool old, bool lines});
+/// Whether [text], Markdown, has at least two headings: an outline worth showing. ATX and setext headings outside fenced
+/// code, as the page counts them near enough; the page lists them itself.
+bool hasOutline(String text) {
+  var count = 0;
+  String? fence;
+  String? last;
+  for (final line in const LineSplitter().convert(text)) {
+    final trimmed = line.trimLeft();
+    final open = RegExp(r'^(`{3,}|~{3,})').firstMatch(trimmed)?.group(1);
+    if (fence != null) {
+      if (open != null && open[0] == fence[0] && open.length >= fence.length) fence = null;
+    } else if (open != null) {
+      fence = open;
+    } else if (RegExp(r'^#{1,6}(\s|$)').hasMatch(trimmed) ||
+        (last != null && last.trim().isNotEmpty && RegExp(r'^(=+|-+)\s*$').hasMatch(trimmed) && !last.startsWith('#'))) {
+      if (++count > 1) return true;
+    }
+    last = fence == null ? line : null;
+  }
+  return false;
+}
 
-/// What one reader is about while it is up.
-class ReaderSession {
-  ReaderSession._(this._file, this._kind, this._id, this._ch) {
+/// The app's colours, for the page (gui/pages/src/reader.ts `Theme`).
+Map<String, String> pageTheme(RappTokens t) {
+  String hex(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+  return {
+    'bg': hex(t.bg), 'text': hex(t.text), 'muted': hex(t.muted), 'line': hex(t.line),
+    'raise': hex(t.float.first), 'link': hex(t.accent), 'warn': hex(t.warn),
+  };
+}
+
+class ReaderPage extends StatefulWidget {
+  const ReaderPage(this.file, {super.key, required this.kind, required this.text, required this.channel});
+
+  final ViewFile file;
+  final ViewKind kind;
+
+  /// The document, read ([readCopy]).
+  final String text;
+  final MobileChannel channel;
+
+  @override
+  State<ReaderPage> createState() => _ReaderPageState();
+}
+
+class _ReaderPageState extends State<ReaderPage> {
+  final _id = 'r${DateTime.now().microsecondsSinceEpoch}-${_made++}';
+  late final _companions = DocCompanions(() => widget.file, markdown: _markdown, tell: _tell)..addListener(_changed);
+  late final StreamSubscription<ReaderEvent> _events;
+  late final bool _outline = _markdown && hasOutline(widget.text);
+
+  /// The view is there to be told.
+  var _up = false;
+
+  /// Its creation parameters, made once: the view is not made again when the page is built again.
+  Map<String, Object?>? _params;
+
+  bool get _markdown => widget.kind == ViewKind.markdown;
+  MobileChannel get _ch => widget.channel;
+  String get _dir => File(widget.file.path).parent.path;
+
+  @override
+  void initState() {
+    super.initState();
     _events = _ch.readerEvents.where((e) => e.id == _id).listen(_on);
+    unawaited(_companions.look());
   }
 
-  final ViewFile _file;
-  final ViewKind _kind;
-  final String _id;
-  final MobileChannel _ch;
-  late final StreamSubscription<ReaderEvent> _events;
-  var _closed = false;
+  @override
+  void dispose() {
+    unawaited(_events.cancel());
+    _companions.dispose();
+    super.dispose();
+  }
 
-  _Companion? _card, _toc;
+  void _changed() {
+    if (!mounted) return;
+    setState(() {});
+    _beside();
+  }
 
-  /// The outline that did not come, as it was listed: too big, or gone.
-  TermFile? _noToc;
+  /// Tells the page what there is beside the document.
+  void _beside() {
+    if (!_up) return;
+    Map<String, Object?>? of(Companion? c) => c == null ? null : {'text': c.text, 'old': c.old, 'lines': c.lines};
+    final c = _companions;
+    unawaited(_ch.readerBeside(_id, jsonEncode({'card': of(c.card), 'toc': of(c.toc)})).catchError((_) {}));
+  }
 
-  /// The session has said that there is no card.
-  var _noCard = false;
+  void _created() {
+    _up = true;
+    _beside();
+  }
 
-  /// The session is being asked for one.
-  var _asking = false;
+  void _panel(String name) => unawaited(_ch.readerPanel(_id, name).catchError((_) {}));
 
-  /// What came of asking it; null: it was not asked.
-  String? _asked;
-
-  /// Run while a card that was asked for is looked for.
-  Timer? _again, _end;
-  var _looking = false;
-
-  String get _dir => File(_file.path).parent.path;
+  void _tell(String text) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
 
   void _on(ReaderEvent e) {
     switch (e) {
       case ReaderOpen(:final rel):
         unawaited(_follow(rel));
-      case ReaderAsk():
-        unawaited(_askForCard());
-      case ReaderClosed():
-        close();
+      case ReaderFailed():
+        // This page gives way where it stands, which need not be on top: a reader opened from it may be.
+        final route = mounted ? ModalRoute.of(context) : null;
+        if (route != null && route.isActive) {
+          Navigator.of(context).replace(oldRoute: route, newRoute: MaterialPageRoute<void>(builder: (_) => ViewerPage(widget.file)));
+        }
     }
   }
 
-  /// The reader is gone: nothing is looked for any more.
-  void close() {
-    _closed = true;
-    _stopLooking();
-    unawaited(_events.cancel());
-  }
-
-  /// Tells the page what there is beside the document.
-  void _show() {
-    if (_closed) return;
-    Map<String, Object?>? of(_Companion? c) => c == null ? null : {'text': c.text, 'old': c.old, 'lines': c.lines};
-    final canAsk = _file.beside != null && _noCard && _kind == ViewKind.markdown;
-    unawaited(_ch
-        .readerBeside(
-            _id,
-            jsonEncode({
-              'card': of(_card),
-              'toc': of(_toc),
-              'ask': canAsk ? (_asking ? 'asking' : 'can') : null,
-              'said': _asked,
-            }))
-        .catchError((_) {}));
-  }
-
-  void _tell(String text) {
-    if (!_closed) unawaited(_ch.readerTell(_id, text).catchError((_) {}));
-  }
-
-  /// Asks what there is beside the document, and gets what is not here yet. When that fails nothing is said, and all stays as
-  /// it is; but when the session has ended, no card is waited for any more.
-  Future<void> _look() async {
-    final beside = _file.beside;
-    if (beside == null || _looking || _closed) return;
-    _looking = true;
+  Future<void> _share() async {
     try {
-      final (:card, :toc) = await beside.look();
-      if (_closed) return;
-      try {
-        await Future.wait([
-          if (_card == null)
-            _bring(beside, card, (c) {
-              _card = c;
-              _noCard = c == null;
-              if (c != null) _stopLooking();
-            }),
-          if (_toc == null && toc != _noToc)
-            _bring(beside, toc, (c) {
-              _toc = c;
-              _noToc = c == null ? toc : null;
-            }),
-        ]);
-      } finally {
-        // What came is shown even when the other did not come.
-        _show();
-      }
-    } on FileError catch (e) {
-      if (e.why != 'no session' || _closed || !(_again?.isActive ?? false)) return;
-      _stopLooking();
-      _asked = '那个会话已经结束';
-      _show();
+      await _ch.share(widget.file.path);
     } catch (_) {
-      // The document is here: that is what was asked for.
-    } finally {
-      _looking = false;
+      _tell('没有分享出去');
     }
-  }
-
-  /// Gives [keep] what [f] is, or null when there is none: one that is too big, or has gone since, counts as none.
-  Future<void> _bring(Beside beside, TermFile? f, void Function(_Companion? c) keep) async {
-    _Companion? c;
-    try {
-      if (f != null) {
-        final path = await beside.fetch(f);
-        // A copy has the time of its source.
-        DateTime changed(String path) => FileStat.statSync(path).modified;
-        c = (text: readCopy(path), old: changed(path).isBefore(changed(_file.path)), lines: isCard(f.path));
-      }
-    } on FileError catch (e) {
-      if (e is! FileTooBig && e.why != 'gone') rethrow;
-    }
-    if (!_closed) keep(c);
-  }
-
-  void _stopLooking() {
-    _again?.cancel();
-    _end?.cancel();
-  }
-
-  Future<void> _askForCard() async {
-    final beside = _file.beside;
-    if (beside == null || _asking || _closed) return;
-    final why = beside.whyNotAsk();
-    if (why != null) return _tell(why);
-    _asking = true;
-    _show();
-    String? refused;
-    try {
-      await beside.askForCard();
-    } on NotAsked catch (e) {
-      refused = e.words;
-    }
-    _asking = false;
-    if (_closed) return;
-    if (refused != null) {
-      _show();
-      return _tell(refused);
-    }
-    _asked = '已经请它写了，写好会出现在这里';
-    _show();
-    _again = Timer.periodic(_lookEvery, (_) => _look());
-    _end = Timer(_lookFor, () {
-      _stopLooking();
-      _asked = '还没有写好，可以去那个会话看看';
-      _show();
-    });
   }
 
   /// A copy beside this one: Markdown and text in another reader, what else by [showCopy], a picture by the system's preview
   /// this segment.
   Future<void> _follow(String rel) async {
+    final f = widget.file;
     final to = copyAt(_dir, rel);
     if (to == null) return _tell(leadsOut(_dir, rel) ? '这里打不开这个链接' : '这个文件没有取来');
-    final source = _file.source, sep = source.contains('/') ? '/' : r'\';
+    final source = f.source, sep = source.contains('/') ? '/' : r'\';
     // It need not be from the same time as this one.
     final next = ViewFile(
       path: to.path,
       source: source.substring(0, source.length - nameOf(source).length) + to.below.join(sep),
-      device: _file.device,
-      staleLine: _file.staleLine == null ? null : gotWords(cameAt(to.path)),
+      device: f.device,
+      staleLine: f.staleLine == null ? null : gotWords(cameAt(to.path)),
     );
     try {
-      await showCopy(next, view: (f) async {
-        final kind = viewKindOf(f.path, 0);
-        await (kind == ViewKind.image ? _ch.openFile(f.path) : openReader(f, kind, channel: _ch));
+      await showCopy(next, view: (n) async {
+        final kind = viewKindOf(n.path, 0);
+        if (kind == ViewKind.image) return _ch.openFile(n.path);
+        if (mounted) await openReader(context, n, kind, channel: _ch);
       });
     } catch (_) {
       _tell('没有打开');
     }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final style = Theme.of(context).textTheme.bodyMedium;
+    final c = _companions, card = c.card, said = c.said, stale = widget.file.staleLine;
+    final params = _params ??= {
+      'id': _id,
+      'path': widget.file.path,
+      'doc': jsonEncode({
+        'kind': _markdown ? 'markdown' : 'text',
+        'name': nameOf(widget.file.source),
+        'ext': _extOf(nameOf(widget.file.source)),
+        'text': widget.text,
+        // A card keeps its lines, as on the viewer.
+        'lines': isCard(widget.file.source),
+      }),
+      'theme': jsonEncode(pageTheme(t)),
+    };
+    return Scaffold(
+      backgroundColor: t.bg,
+      body: KeepKeys(
+        child: SafeArea(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            DocBar(title: nameOf(widget.file.source), onBack: () => Navigator.of(context).maybePop(), items: [
+              if (c.toc != null || _outline) DocBarItem(DocAction.outline, () => _panel('outline')),
+              if (card != null) DocBarItem(DocAction.card, () => _panel('card')),
+              if (c.canAsk) DocBarItem(DocAction.askCard, c.asking ? null : c.ask),
+              DocBarItem(DocAction.share, _share),
+            ]),
+            if (stale != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: Text(stale, style: style?.copyWith(color: t.warn)),
+              ),
+            if (said != null && card == null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: Text(said, key: const Key('doc-said'), style: style?.copyWith(color: t.muted)),
+              ),
+            Expanded(child: readerView(params, _created)),
+          ]),
+        ),
+      ),
+    );
   }
 }

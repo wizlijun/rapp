@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/ios_channel.dart';
 import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/phone/widgets.dart' show phoneTap;
+import 'package:rapp/ui/bar_icon.dart' show barIconTap;
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/term/files_api.dart';
 import 'package:rapp/ui/tokens.dart';
@@ -299,7 +300,7 @@ void main() {
       await t.drag(find.byType(MdView), const Offset(0, -2000));
       await t.pump();
       expect(t.takeException(), isNull);
-      await t.tap(find.text('大纲'));
+      await t.tap(find.byTooltip('大纲'));
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);
     }
@@ -421,7 +422,7 @@ void main() {
       await open(t, 'p.png');
       expect(find.text('p.png'), findsOneWidget);
       expect(find.byType(RawImage), findsOneWidget);
-      expect(find.text('大纲'), findsNothing);
+      expect(find.byTooltip('大纲'), findsNothing);
       double scale() => t.renderObject<RenderBox>(find.byType(RawImage)).getTransformTo(null).getMaxScaleOnAxis();
       expect(scale(), 1);
       final at = t.getCenter(find.byType(InteractiveViewer));
@@ -441,7 +442,7 @@ void main() {
   group('a preview', () {
     const mb = 1024 * 1024, orig = 62 * mb ~/ 10, label = '预览图 · 原图 6.2 MB';
     late _Original original;
-    final button = find.byKey(const Key('viewer-original')), stop = find.byKey(const Key('viewer-original-stop'));
+    final button = find.byKey(const Key('doc-original')), stop = find.byKey(const Key('viewer-original-stop'));
     final there = find.byKey(const Key('viewer-there'));
     setUp(() => original = _Original());
 
@@ -465,8 +466,8 @@ void main() {
       expect(find.text('a.png'), findsOneWidget);
       expect(find.text(label), findsOneWidget);
       expect(button, findsOneWidget);
-      expect(t.getTopLeft(button).dy, t.getTopLeft(find.byKey(const Key('viewer-share'))).dy);
-      expect(t.getSize(button).height, greaterThanOrEqualTo(phoneTap));
+      expect(t.getTopLeft(button).dy, t.getTopLeft(find.byKey(const Key('doc-share'))).dy);
+      expect(t.getSize(button).height, greaterThanOrEqualTo(barIconTap), reason: 'the top bar\'s tap target');
       expect(there, findsNothing);
       expect(decoded(t).aspectRatio, 2);
       await preview(t, opens: true, size: null);
@@ -524,7 +525,7 @@ void main() {
       await settle(t);
       expect(decoded(t).aspectRatio, 1);
       expect((button.evaluate().length, there.evaluate().length, find.text(label).evaluate().length), (0, 0, 0));
-      await t.tap(find.text('分享'));
+      await t.tap(find.byTooltip('分享'));
       await t.pump();
       expect(calls, [('share', '$dir/a.png')]);
     });
@@ -575,7 +576,7 @@ void main() {
       await preview(t);
       await t.tap(button);
       await t.pump();
-      await t.tap(find.byKey(const Key('viewer-back')));
+      await t.tap(find.byKey(const Key('doc-back')));
       await t.pumpAndSettle();
       expect(original.stops, 1);
     });
@@ -623,7 +624,7 @@ void main() {
       await tap('to b');
       expect(has('The other one'), findsOneWidget);
       expect(find.text('b.md'), findsOneWidget);
-      await t.tap(find.byKey(const Key('viewer-back')));
+      await t.tap(find.byKey(const Key('doc-back')));
       await settle(t);
       expect(has('The other one'), findsNothing);
       await tap('to c');
@@ -660,10 +661,10 @@ void main() {
   group('大纲', () {
     testWidgets('is there with two headings or more', (t) async {
       await show(t, '# One\n\nwords');
-      expect(find.text('大纲'), findsNothing);
+      expect(find.byTooltip('大纲'), findsNothing);
       await show(t, '# One\n\n## Two');
-      expect(find.text('大纲'), findsOneWidget);
-      expect(t.getSize(find.byKey(const Key('viewer-outline'))).height, greaterThanOrEqualTo(phoneTap));
+      expect(find.byTooltip('大纲'), findsOneWidget);
+      expect(t.getSize(find.byKey(const Key('doc-outline'))).height, greaterThanOrEqualTo(barIconTap), reason: 'the top bar\'s tap target');
     });
 
     testWidgets('lists them by level, and a tap brings one to the top, in a long document too', (t) async {
@@ -673,7 +674,7 @@ void main() {
       final top = t.getTopLeft(page).dy;
       final list = find.byKey(const Key('viewer-outline-list'));
       Future<void> pick(int i) async {
-        await t.tap(find.text('大纲'));
+        await t.tap(find.byTooltip('大纲'));
         await t.pumpAndSettle();
         final row = find.byKey(Key('outline-${i * 2}'));
         final position = t.state<ScrollableState>(find.descendant(of: list, matching: find.byType(Scrollable))).position;
@@ -686,7 +687,7 @@ void main() {
         expect(list, findsNothing);
       }
 
-      await t.tap(find.text('大纲'));
+      await t.tap(find.byTooltip('大纲'));
       await t.pumpAndSettle();
       double left(int i) => t.getTopLeft(find.descendant(of: list, matching: find.text('第 $i 节'))).dx;
       expect(left(1), greaterThan(left(0)));
@@ -712,7 +713,7 @@ void main() {
   });
 
   group('卡片', () {
-    final card = find.byKey(const Key('viewer-card')), ask = find.byKey(const Key('viewer-ask-card'));
+    final card = find.byKey(const Key('doc-card')), ask = find.byKey(const Key('doc-ask-card'));
     final sheet = find.byKey(const Key('viewer-companion'));
     Finder inSheet(String words) => find.descendant(of: sheet, matching: find.textContaining(words, findRichText: true));
     const changed = '文档后来改过';
@@ -736,8 +737,8 @@ void main() {
       await settle(t);
       expect(card, findsOneWidget);
       expect(ask, findsNothing);
-      expect(t.getSize(card).height, greaterThanOrEqualTo(phoneTap));
-      expect(t.getTopLeft(card).dy, greaterThanOrEqualTo(t.getBottomLeft(find.byKey(const Key('viewer-share'))).dy));
+      expect(t.getSize(card).height, greaterThanOrEqualTo(barIconTap), reason: 'the top bar\'s tap target');
+      expect(t.getTopLeft(card).dy, t.getTopLeft(find.byKey(const Key('doc-share'))).dy, reason: 'in the bar, as on the reader');
     });
 
     testWidgets('a tap shows it as Markdown, each line on its own', (t) async {
@@ -772,7 +773,7 @@ void main() {
         await show(t, '# One\n\n## Two',
             beside: _Beside(card: companion('card.md', '结论', after: after), toc: companion('toc.md', '- 一', after: after)));
         for (final button in ['卡片', '大纲']) {
-          await t.tap(find.text(button));
+          await t.tap(find.byTooltip(button));
           await t.pumpAndSettle();
           expect(sheet, findsOneWidget);
           expect(find.text(changed), says ? findsOneWidget : findsNothing);
@@ -800,7 +801,7 @@ void main() {
         await show(t, '# One\n\n## Two', beside: _Beside(card: companion('card.md', 'x'), toc: companion('toc.md', 'x'))..fetchFails = e);
         expect(card, findsNothing);
         expect(ask, findsOneWidget);
-        await t.tap(find.text('大纲'));
+        await t.tap(find.byTooltip('大纲'));
         await t.pumpAndSettle();
         expect(find.byKey(const Key('viewer-outline-list')), findsOneWidget);
       }
@@ -824,7 +825,7 @@ void main() {
     testWidgets('「大纲」 shows the one that was written; a heading in it jumps in the document', (t) async {
       final toc = companion('toc.md', '- [第二节](#第-2-节) 说的是二\n- [没有](#没有)');
       await show(t, '# 第 1 节\n\n${'word\n\n' * 200}# 第 2 节\n\n${'word\n\n' * 200}', beside: _Beside(toc: toc));
-      await t.tap(find.text('大纲'));
+      await t.tap(find.byTooltip('大纲'));
       await t.pumpAndSettle();
       expect(inSheet('说的是二'), findsWidgets);
       expect(find.byKey(const Key('viewer-outline-list')), findsNothing);
@@ -834,7 +835,7 @@ void main() {
       expect(t.getTopLeft(has('第 2 节').first).dy - t.getTopLeft(find.byType(MdView)).dy, inInclusiveRange(0, 30));
       // It is there without any heading in the document, too.
       await show(t, 'words', beside: _Beside(toc: toc));
-      await t.tap(find.text('大纲'));
+      await t.tap(find.byTooltip('大纲'));
       await t.pumpAndSettle();
       await t.tapOnText(find.textRange.ofSubstring('没有'));
       await t.pumpAndSettle();
@@ -844,7 +845,7 @@ void main() {
     testWidgets('「生成卡片」 asks once; the card appears by itself, and that is the end of looking', (t) async {
       final b = _Beside()..askHeld = Completer();
       await show(t, 'words', beside: b);
-      expect(t.getSize(ask).height, greaterThanOrEqualTo(phoneTap));
+      expect(t.getSize(ask).height, greaterThanOrEqualTo(barIconTap), reason: 'the top bar\'s tap target');
       await t.tap(ask);
       await t.pump();
       await t.tap(ask);
@@ -928,7 +929,7 @@ void main() {
         await t.pump(const Duration(seconds: 5));
         await settle(t);
         expect(b.fetched, [toc, toc]);
-        expect(find.text('大纲'), findsOneWidget);
+        expect(find.byTooltip('大纲'), findsOneWidget);
       }
     });
 
@@ -956,7 +957,7 @@ void main() {
       b.lookHeld = Completer();
       await t.pump(const Duration(seconds: 5));
       b.card = companion('card.md', 'x');
-      await t.tap(find.byKey(const Key('viewer-back')));
+      await t.tap(find.byKey(const Key('doc-back')));
       await t.pumpAndSettle();
       b.lookHeld!.complete();
       await t.pump(const Duration(minutes: 1));
@@ -966,7 +967,7 @@ void main() {
       await show(t, 'words', beside: c);
       await t.tap(ask);
       await t.pump();
-      await t.tap(find.byKey(const Key('viewer-back')));
+      await t.tap(find.byKey(const Key('doc-back')));
       await t.pumpAndSettle();
       c.askHeld!.complete();
       await t.pump(const Duration(minutes: 1));
@@ -1011,7 +1012,7 @@ void main() {
           if (b.card == null) continue;
           await t.tapAt(const Offset(160, 10));
           await t.pumpAndSettle();
-          await t.tap(find.text('大纲'));
+          await t.tap(find.byTooltip('大纲'));
           await t.pumpAndSettle();
           expect(t.getSize(sheet).height, lessThan(480));
           expect(t.takeException(), isNull);
@@ -1082,8 +1083,8 @@ void main() {
 
   testWidgets('分享 shares the copy', (t) async {
     await show(t, 'words');
-    expect(t.getSize(find.byKey(const Key('viewer-share'))).height, greaterThanOrEqualTo(phoneTap));
-    await t.tap(find.text('分享'));
+    expect(t.getSize(find.byKey(const Key('doc-share'))).height, greaterThanOrEqualTo(barIconTap), reason: 'the top bar\'s tap target');
+    await t.tap(find.byTooltip('分享'));
     await t.pump();
     expect(calls, [('share', '$dir/a.md')]);
   });
@@ -1100,7 +1101,7 @@ void main() {
     await open(t, 'gone.md');
     expect(find.text('文件已经不在了'), findsOneWidget);
     expect(t.takeException(), isNull);
-    await t.tap(find.byKey(const Key('viewer-back')));
+    await t.tap(find.byKey(const Key('doc-back')));
     await t.pumpAndSettle();
     expect(find.text('go'), findsOneWidget);
   });

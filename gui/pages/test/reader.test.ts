@@ -3,33 +3,23 @@ import { extractTocHeadings } from '../src/headings'
 import { createReader, type Reader } from '../src/reader'
 
 const base = 'rapp-copy://page/'
-let dark = false
-const themeListeners: Array<() => void> = []
+/** The app's colours, as Dart gives them (reader-toolbar spec §4.3). */
+const theme = { bg: '#101010', text: '#eeeeee', muted: '#999999', line: '#333333', raise: '#1a1a1a', link: '#ff5500', warn: '#ffaa00' }
 let reader: Reader
 
 beforeAll(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
-  Object.defineProperty(window, 'matchMedia', {
-    configurable: true,
-    value: (q: string) => ({
-      get matches() { return q.includes('dark') ? dark : false },
-      media: q,
-      addEventListener: (_: string, f: () => void) => themeListeners.push(f),
-      removeEventListener: () => {},
-    }),
-  })
   Element.prototype.scrollIntoView = vi.fn()
 })
 
 beforeEach(() => {
   document.body.innerHTML = ''
-  dark = false
-  themeListeners.length = 0
+  document.documentElement.removeAttribute('style')
   reader = createReader(document)
 })
 afterEach(() => vi.useRealTimers())
 
-const md = (text: string, name = 'a.md') => reader.show({ kind: 'markdown', name, ext: 'md', text }, base)
+const md = (text: string, name = 'a.md') => reader.show({ kind: 'markdown', name, ext: 'md', text }, base, theme)
 const main = () => document.querySelector('#doc')!
 async function settle() { await new Promise(r => setTimeout(r, 0)); await new Promise(r => setTimeout(r, 0)) }
 
@@ -78,9 +68,9 @@ describe('a document cannot reach into the page around it', () => {
     for (const el of main().querySelectorAll('[style]')) expect(el.getAttribute('style'), el.outerHTML).not.toMatch(/position|z-index|inset/)
   })
   it('its ids are not the page\'s', () => {
-    md('<div id="toast">x</div>\n\n<p id="outline-button">y</p>')
+    md('<div id="toast">x</div>\n\n<p id="outline">y</p>')
     expect(document.querySelectorAll('#toast').length).toBe(1)
-    expect(document.querySelectorAll('#outline-button').length).toBe(1)
+    expect(document.querySelectorAll('#outline').length).toBe(1)
   })
   it('a footnote still goes to its note', () => {
     md('正文[^1]\n\n[^1]: 注释')
@@ -133,13 +123,12 @@ describe('diagrams', () => {
     expect(main().querySelector('figure.diagram svg')).toBeNull()
     expect(main().querySelector('.diagram-error')).not.toBeNull()
   })
-  it('follows the system into dark', () => {
+  it('takes the app\'s colours, not the system\'s', () => {
     md(flow)
-    const before = (main().querySelector('figure.diagram svg') as SVGElement).style.getPropertyValue('--pele-bg')
-    dark = true
-    for (const f of themeListeners) f()
-    const after = (main().querySelector('figure.diagram svg') as SVGElement).style.getPropertyValue('--pele-bg')
-    expect(after).not.toBe(before)
+    const bg = () => (main().querySelector('figure.diagram svg') as SVGElement).style.getPropertyValue('--pele-bg')
+    expect(bg()).toBe(theme.bg)
+    reader.show({ kind: 'markdown', name: 'a.md', ext: 'md', text: flow }, base, { ...theme, bg: '#000000' })
+    expect(bg()).toBe('#000000')
   })
 })
 
@@ -148,9 +137,8 @@ describe('the outline', () => {
   it('lists the headings that headings.ts finds', async () => {
     md(doc)
     await settle()
-    const button = document.querySelector('#outline-button') as HTMLElement
-    expect(button.hidden).toBe(false)
-    button.click()
+    reader.panel('outline')
+    expect((document.querySelector('#outline') as HTMLElement).hidden).toBe(false)
     const items = document.querySelectorAll('#outline li')
     expect(items.length).toBe(extractTocHeadings(doc).length)
     ;(items[2].querySelector('a') as HTMLElement).click()
@@ -161,22 +149,28 @@ describe('the outline', () => {
   it('a heading written in HTML does not shift the outline', async () => {
     md('<h1 align="center">名字</h1>\n\n# 甲\n\n# 乙')
     await settle()
-    ;(document.querySelector('#outline-button') as HTMLElement).click()
+    reader.panel('outline')
     vi.mocked(Element.prototype.scrollIntoView).mockClear()
     ;([...document.querySelectorAll('#outline a')].find(a => a.textContent === '乙') as HTMLElement).click()
     const target = vi.mocked(Element.prototype.scrollIntoView).mock.contexts.at(-1) as Element
     expect(target.textContent).toBe('乙')
   })
-  it('one heading has no outline', async () => {
-    md('# 只有一个')
+  it('the same panel again closes it, and null closes any', async () => {
+    md(doc)
     await settle()
-    expect((document.querySelector('#outline-button') as HTMLElement).hidden).toBe(true)
+    const outline = document.querySelector('#outline') as HTMLElement
+    reader.panel('outline')
+    reader.panel('outline')
+    expect(outline.hidden).toBe(true)
+    reader.panel('outline')
+    reader.panel(null)
+    expect(outline.hidden).toBe(true)
   })
   it('a .toc.md takes its place, and its links go to the headings', async () => {
     md(doc)
-    reader.beside({ card: null, toc: { text: '- [第三](#三)', old: true }, ask: null, said: null })
+    reader.beside({ card: null, toc: { text: '- [第三](#三)', old: true } })
     await settle()
-    ;(document.querySelector('#outline-button') as HTMLElement).click()
+    reader.panel('outline')
     expect(document.querySelector('#outline')?.textContent).toContain('文档后来改过')
     vi.mocked(Element.prototype.scrollIntoView).mockClear()
     ;([...document.querySelectorAll('#outline a')].find(a => a.textContent === '第三') as HTMLElement).click()
@@ -186,34 +180,18 @@ describe('the outline', () => {
 })
 
 describe('the card', () => {
-  it('is behind 「卡片」', () => {
+  it('opens when the app says so', () => {
     md('# x')
-    reader.beside({ card: { text: '**结论**', old: true }, toc: null, ask: null, said: null })
-    const button = [...document.querySelectorAll('#bar button')].find(b => b.textContent === '卡片') as HTMLElement
-    button.click()
+    reader.beside({ card: { text: '**结论**', old: true }, toc: null })
+    reader.panel('card')
     const sheet = document.querySelector('#sheet')!
     expect(sheet.querySelector('strong')?.textContent).toBe('结论')
     expect(sheet.textContent).toContain('文档后来改过')
   })
-  it('「生成卡片」 is a rapp-do: link', () => {
+  it('there is none: nothing opens', () => {
     md('# x')
-    reader.beside({ card: null, toc: null, ask: 'can', said: null })
-    const ask = document.querySelector('#bar a[href="rapp-do:ask-card"]')
-    expect(ask?.textContent).toBe('生成卡片')
-  })
-  it('cannot be tapped again while asking', () => {
-    md('# x')
-    reader.beside({ card: null, toc: null, ask: 'asking', said: null })
-    const ask = document.querySelector('#bar a[href="rapp-do:ask-card"]') as HTMLElement
-    expect(ask.getAttribute('aria-disabled')).toBe('true')
-    const click = new MouseEvent('click', { bubbles: true, cancelable: true })
-    ask.dispatchEvent(click)
-    expect(click.defaultPrevented).toBe(true)
-  })
-  it('says what came of asking', () => {
-    md('# x')
-    reader.beside({ card: null, toc: null, ask: null, said: '已经请它写了，写好会出现在这里' })
-    expect(document.querySelector('#bar')?.textContent).toContain('已经请它写了')
+    reader.panel('card')
+    expect((document.querySelector('#sheet') as HTMLElement).hidden).toBe(true)
   })
 })
 
@@ -260,13 +238,13 @@ describe('a big document', () => {
 
 describe('a card keeps its lines, as on the viewer', () => {
   it('opened by itself', () => {
-    reader.show({ kind: 'markdown', name: 'x.card.md', ext: 'md', text: '结论\n第二行', lines: true }, base)
+    reader.show({ kind: 'markdown', name: 'x.card.md', ext: 'md', text: '结论\n第二行', lines: true }, base, theme)
     expect(main().querySelector('p')?.innerHTML).toBe('结论<br>第二行')
   })
   it('behind 「卡片」', () => {
     md('# x')
-    reader.beside({ card: { text: '一\n二', old: false, lines: true }, toc: null, ask: null, said: null })
-    ;([...document.querySelectorAll('#bar button')].find(b => b.textContent === '卡片') as HTMLElement).click()
+    reader.beside({ card: { text: '一\n二', old: false, lines: true }, toc: null })
+    reader.panel('card')
     expect(document.querySelector('#sheet p')?.innerHTML).toBe('一<br>二')
   })
   it('a document does not', () => {
@@ -277,20 +255,36 @@ describe('a card keeps its lines, as on the viewer', () => {
 
 describe('text', () => {
   it('is coloured by its extension and not read as Markdown', () => {
-    reader.show({ kind: 'text', name: 'a.rs', ext: 'rs', text: '# x\nfn main() {}' }, base)
+    reader.show({ kind: 'text', name: 'a.rs', ext: 'rs', text: '# x\nfn main() {}' }, base, theme)
     expect(main().querySelector('.hljs-keyword')).not.toBeNull()
     expect(main().querySelector('h1')).toBeNull()
     expect(main().textContent).toContain('# x')
   })
 })
 
-describe('tell', () => {
-  it('shows a line for a while', () => {
+describe('the page draws no bar of its own (reader-toolbar spec §4.3)', () => {
+  it('no bar, no button but the panels\' 「关闭」, no rapp-do: anywhere', async () => {
+    md('# 一\n\n## 二\n\n[写卡片](rapp-do:ask-card)')
+    reader.beside({ card: { text: '卡', old: false }, toc: null })
+    await settle()
+    expect(document.querySelector('#bar, header')).toBeNull()
+    reader.panel('card')
+    expect([...document.querySelectorAll('button')].map(b => b.textContent)).toEqual(['关闭'])
+    expect(document.documentElement.outerHTML).not.toContain('rapp-do:')
+  })
+  it('the app\'s colours are the page\'s', () => {
+    md('# x')
+    const style = document.documentElement.style
+    expect(style.getPropertyValue('--bg')).toBe(theme.bg)
+    expect(style.getPropertyValue('--link')).toBe(theme.link)
+    expect(style.getPropertyValue('--raise')).toBe(theme.raise)
+  })
+  it('a line out of the directory is said for a while', () => {
     vi.useFakeTimers()
-    reader.tell('这个文件没有取来')
+    md('[上面](../x.md)')
+    ;(main().querySelector('a') as HTMLElement).click()
     const toast = document.querySelector('#toast') as HTMLElement
     expect(toast.hidden).toBe(false)
-    expect(toast.textContent).toBe('这个文件没有取来')
     vi.advanceTimersByTime(3500)
     expect(toast.hidden).toBe(true)
   })
