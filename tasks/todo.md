@@ -3922,6 +3922,17 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 实机 5 Terminal 照旧跟（还是 `ESC[8t`）
 - 没做：Ghostty 全屏或贴边平铺时改不了大小，就不跟；Linux 上的 Ghostty 照旧写 `ESC[8t`
 
+### 按比例跟（分支 `fix/ghostty-aspect`，2026-12-10）
+
+用户在 0.15.17x 上「还是没修好」。本机经 serve 实测：辅助功能改窗口是通的（100×30、90×20、90×28 都准确到位），但这台屏最多 33 行；主控台要的行数更多时只卡高度、宽度照给，比例变了，主控台在「跟着我的窗口」下又不放大字，下面一大块空白。用户要的是：主控台按自己的长宽比要窗口，Ghostty 自己重排行列。
+
+- [x] serve：要的格子放不下屏幕时，宽高按同一比例一起缩（`within`），窗口保持主控台的长宽比
+- [x] 主控台：「跟着我的窗口」开着也按长宽比放大字号（`gridScale up: true`），铺满一边
+- [x] 一个标签里分了屏的终端不改窗口（窗口大小不只是它的）；标签照样改，和 Terminal 一样
+- [x] 单测、rapp-term 全部测试、clippy、`flutter test test/term`；本机跑了新的找窗口脚本：独占的标签数 1，6 个标签的窗口里也是 1
+- 测试时开的终端成了用户主 Ghostty 窗口（15 个标签）的一页，改乱了那个窗口。以后本机测要先单开一个窗口
+- [ ] 实机 6 主控台比 Mac 屏高：Ghostty 窗口按主控台的长宽比缩小，主控台里字放大铺满，不留大块空白
+
 ## 执行权限（2026-12-09，规格 `docs/superpowers/specs/2026-12-09-rapp-exec-permission-design.md`）
 
 - [x] 第 ①：判定、放行记录 `local/trust.json`、审计 `local/audit/`、`rapp trust ls|close`、`rapp audit`（feat/exec-permission-1）。行为不变，没有实机检查

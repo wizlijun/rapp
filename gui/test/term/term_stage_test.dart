@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
@@ -496,10 +498,11 @@ void main() {
     expect(painter(t).metrics.style.fontSize, 14);
   });
 
-  testWidgets('fit on and a smaller pane stays at 14', (t) async {
+  testWidgets('fit on and a smaller pane is scaled up by its proportions', (t) async {
+    // A window that could not take the stage's size (a screen too small): its grid fills the stage all the same.
     model.apply(scr(['r0', 'r1'], cols: 10));
     await show(t, w: 40 * cw, h: 20 * ch);
-    expect(painter(t).metrics.style.fontSize, 14);
+    expect(painter(t).metrics.style.fontSize, closeTo(56, 1));
   });
 
   testWidgets('fit on and a larger pane is scaled down', (t) async {
@@ -1379,7 +1382,7 @@ void main() {
         await f1.up();
         await f2.up();
         await t.pump();
-        expect(model.offset, closeTo(60 / ch, 1e-9));
+        expect(model.offset, closeTo(60 / painter(t).metrics.cellH, 1e-9));
         expect(find.byKey(const Key('term-copy')), findsNothing);
       });
     });
@@ -1510,14 +1513,17 @@ void main() {
         await f1.up();
         await f2.up();
         await t.pump(const Duration(seconds: 5));
-        // Off the grid (right of its 40 columns, below its 10 rows): the nearest cell on the screen.
+        // Off the grid (below its 10 rows): the nearest cell on the screen.
         port.calls.clear();
-        const c = Offset(500, 400), e = Offset(600, 400);
+        const c = Offset(500, 470), e = Offset(600, 470);
         await f1.down(origin(t) + c);
         await f2.down(origin(t) + e);
         await moveBoth(t, c, e, Offset(0, -2 * m.cellH));
         await t.pump();
-        expect(wheels().single, {'sid': 1, 'x': 39, 'y': 9, 'lines': -2});
+        final off = (c + e) / 2 - Offset(0, 2 * m.cellH) - g;
+        expect(off.dy / m.cellH, greaterThanOrEqualTo(10), reason: 'below the grid');
+        expect(wheels().single,
+            {'sid': 1, 'x': math.min(39, (off.dx / m.cellW).floor()), 'y': 9, 'lines': -2});
         await f1.up();
         await f2.up();
         await t.pump(const Duration(seconds: 5));
@@ -1799,9 +1805,10 @@ void main() {
         await t.pump(const Duration(milliseconds: 400));
         final asked = views();
         expect(asked, isNotEmpty);
+        final fitted = painter(t).metrics.style.fontSize!;
         await pinch(t, to: 300);
         expect(session.zoomOf(3).z, 3.0);
-        expect(painter(t).metrics.style.fontSize, 42);
+        expect(painter(t).metrics.style.fontSize, closeTo(3 * fitted, 1e-9));
         await t.pump(const Duration(milliseconds: 400));
         expect(views(), asked);
       });
