@@ -252,6 +252,9 @@ enum Req {
         /// The program's conversation is not given an id of ours ([`pin`](crate::pty::resume::pin)).
         #[serde(default)]
         no_pin: bool,
+        /// Why it is opened, for the card (`--note`).
+        #[serde(default)]
+        note: Option<String>,
     },
     Say {
         here: String,
@@ -726,11 +729,11 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::OpenCmd { here, caller, far, name, cwd, argv, hold, no_pin } => {
+            Req::OpenCmd { here, caller, far, name, cwd, argv, hold, no_pin, note } => {
                 self.heard_here(&here);
                 let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
-                    Ok(_) => self.open_cmd(who, name.as_deref(), &cwd, &argv, hold, no_pin, closed(&mut r)).await,
+                    Ok(_) => self.open_cmd(who, name.as_deref(), &cwd, &argv, hold, no_pin, note.as_deref(), closed(&mut r)).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await

@@ -3506,7 +3506,8 @@ async fn a_card_reaches_the_targets_window() {
         return;
     };
     assert_eq!(one(&w, send(None, &id, "touch made", 1)).await["error"], "waiting");
-    win.wait_output("rApp：一个不在 rapp 终端里的程序 想在这里运行 touch made —— 按 y");
+    win.wait_output("rApp：一个不在 rapp 终端里的程序 要在 ");
+    win.wait_output("里改 made · touch made —— 按 y");
     tokio::time::sleep(Duration::from_millis(700)).await;
     win.type_in(b"y");
     let made = cwd.join("made");
@@ -3521,10 +3522,10 @@ async fn a_card_reaches_the_targets_window() {
     assert_eq!((&l["decision"], &l["who"], &l["device"], &l["at"], &l["via"]), (&json!("allowed_once"), &json!("person"), &json!(DEV), &json!("window"), &json!("send")), "{l}");
     // n: refused, and nothing runs.
     wait_named_prompt(&w, "acc").await;
-    let before = win.output().matches("想在这里运行 touch nope").count();
+    let before = win.output().matches("里改 nope · touch nope").count();
     assert_eq!(one(&w, send(None, &id, "touch nope", 1)).await["error"], "waiting");
     let end = Instant::now() + Duration::from_secs(10);
-    while win.output().matches("想在这里运行 touch nope").count() == before {
+    while win.output().matches("里改 nope · touch nope").count() == before {
         assert!(Instant::now() < end, "the line never came");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
