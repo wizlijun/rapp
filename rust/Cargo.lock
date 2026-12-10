@@ -2153,7 +2153,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-patrol"
-version = "0.15.172"
+version = "0.15.173"
 dependencies = [
  "chrono",
  "serde",
