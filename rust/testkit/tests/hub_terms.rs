@@ -122,6 +122,38 @@ async fn open_and_rename_go_through_the_hub() {
 }
 
 #[tokio::test]
+async fn inventory_goes_through_the_hub() {
+    let a = service().await;
+    let home = tempfile::tempdir().unwrap();
+    let mut hub = hub_with_host(&a, home.path()).await;
+    let park = json!({"cmd":"park_term","id":a.id,"term":"term:pty:k","req":2});
+    assert_eq!(hub.call(park).await, json!({"event":"term_parked","id":a.id,"term":"term:pty:k","req":2}));
+    let resume = json!({"cmd":"resume_term","id":a.id,"term":"k","app":"Terminal","req":3});
+    let r = hub.call(resume).await;
+    assert_eq!((&r["event"], &r["term"], &r["convo"]), (&json!("term_resumed"), &json!("term:pty:k"), &json!("latest")), "{r}");
+    let r = hub.call(json!({"cmd":"ended_terms","id":a.id,"parked":true,"req":4})).await;
+    assert_eq!((&r["event"], &r["next"], &r["req"]), (&json!("ended_terms"), &json!(1), &json!(4)), "{r}");
+    assert_eq!(r["rows"].as_array().map(Vec::len), Some(1), "{r}");
+    let r = hub.call(json!({"cmd":"term_record","id":a.id,"term":"k","req":5})).await;
+    assert_eq!((&r["event"], &r["live"], &r["row"]["key"]), (&json!("term_record"), &json!(false), &json!("k")), "{r}");
+    assert_eq!(r["lines"].as_array().map(Vec::len), Some(1), "{r}");
+    hub.finish().await;
+}
+
+/// A park refused as its program works keeps that state on its way to the GUI; one whose holder did not answer has none.
+#[tokio::test]
+async fn a_busy_park_says_its_state_through_the_hub() {
+    let a = service().await;
+    let home = tempfile::tempdir().unwrap();
+    let mut hub = hub_with_host(&a, home.path()).await;
+    let park = json!({"cmd":"park_term","id":a.id,"term":"term:pty:busy","req":2});
+    assert_eq!(hub.call(park).await, json!({"event":"error","error":"busy","state":"working","req":2}));
+    let park = json!({"cmd":"park_term","id":a.id,"term":"term:pty:stuck","req":3});
+    assert_eq!(hub.call(park).await, json!({"event":"error","error":"busy","req":3}));
+    hub.finish().await;
+}
+
+#[tokio::test]
 async fn new_term_is_an_unknown_cmd() {
     let a = service().await;
     let home = tempfile::tempdir().unwrap();

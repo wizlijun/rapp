@@ -448,6 +448,8 @@ impl Shared {
         // Before any lock below: it takes `shell` and `resumes` itself.
         #[cfg(unix)]
         let resume = self.resume().is_some();
+        #[cfg(unix)]
+        let first = self.first.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let fg = self.fg.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let s = self.emu.lock().unwrap_or_else(|e| e.into_inner()).screen();
         let held = self.ps.lock().unwrap_or_else(|e| e.into_inner());
@@ -494,6 +496,10 @@ impl Shared {
             nested: self.nested,
             #[cfg(unix)]
             filled: self.filled.get().map(|f| f.to_string()),
+            #[cfg(unix)]
+            first,
+            #[cfg(unix)]
+            started: self.meta.started,
         }
     }
 }

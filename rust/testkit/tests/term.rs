@@ -96,6 +96,10 @@ async fn with_terminals_off_nothing_starts() {
         json!({"op":"restore_terms","keys":["k"]}),
         json!({"op":"forget_terms","keys":["k"]}),
         json!({"op":"set_term_apps","apps":[]}),
+        json!({"op":"park_term","term":"term:pty:work"}),
+        json!({"op":"resume_term","term":"k"}),
+        json!({"op":"ended_terms"}),
+        json!({"op":"term_record","term":"k"}),
     ] {
         assert_eq!(req(&conn, op.clone()).await, json!({"ok":false,"error":OFF}), "{op}");
     }
@@ -266,6 +270,43 @@ async fn restore_and_forget_terms_reach_the_worker() {
     assert_eq!(logged["keys"], 1, "{logged}");
     wait_log(a.home.path(), "request", |v| v["op"] == "forget_terms" && v["keys"] == 2).await;
     assert!(!service_log_text(a.home.path()).contains("-secret"));
+}
+
+/// A park refused as its program works keeps that state through the service; one whose holder did not answer has none.
+#[tokio::test]
+async fn a_busy_park_keeps_its_state_through_the_service() {
+    let a = service().await;
+    let (_ep, conn) = b(&a).await;
+    let r = req(&conn, json!({"op":"park_term","term":"term:pty:busy"})).await;
+    assert_eq!(r, json!({"ok":false,"error":"busy","state":"working"}));
+    let r = req(&conn, json!({"op":"park_term","term":"term:pty:stuck"})).await;
+    assert_eq!(r, json!({"ok":false,"error":"busy"}));
+}
+
+#[tokio::test]
+async fn inventory_requests_reach_the_worker() {
+    let a = service().await;
+    let (_ep, conn) = b(&a).await;
+    let r = req(&conn, json!({"op":"park_term","term":"term:pty:k-secret","force":true})).await;
+    assert_eq!(r, json!({"ok":true}));
+    let r = req(&conn, json!({"op":"resume_term","term":"k-secret","app":"Terminal"})).await;
+    assert_eq!(r, json!({"ok":true,"term":"term:pty:k-secret","convo":"latest"}));
+    let r = req(&conn, json!({"op":"ended_terms","parked":true,"from":2})).await;
+    assert_eq!(r, json!({"ok":true,"rows":[{"key":"1796734500T00","name":"n","how":"parked","at":1}],"next":1}));
+    let r = req(&conn, json!({"op":"term_record","term":"k-secret","from":5})).await;
+    let want = json!({"ok":true,"term":"term:pty:k-secret","live":false,"row":{"key":"k-secret","name":"n"},"lines":[{"t":"open","at":1}]});
+    assert_eq!(r, want);
+    let bins = a.bins.path();
+    assert_eq!(term_requests(bins, "park"), [json!({"op":"park","term":"term:pty:k-secret","force":true})]);
+    assert_eq!(term_requests(bins, "resume"), [json!({"op":"resume","term":"k-secret","app":"Terminal"})]);
+    assert_eq!(term_requests(bins, "ended"), [json!({"op":"ended","parked":true,"from":2})]);
+    assert_eq!(term_requests(bins, "record"), [json!({"op":"record","term":"k-secret","from":5})]);
+    let home = a.home.path();
+    wait_log(home, "request", |v| v["op"] == "park_term" && v["force"] == true && v["result"] == "ok").await;
+    wait_log(home, "request", |v| v["op"] == "resume_term" && v["result"] == "ok").await;
+    wait_log(home, "request", |v| v["op"] == "ended_terms" && v["parked"] == true && v["result"] == "ok").await;
+    wait_log(home, "request", |v| v["op"] == "term_record" && v["result"] == "ok").await;
+    assert!(!service_log_text(home).contains("k-secret"));
 }
 
 /// These are serve's local requests (they return cmd, cwd and history, or delete it): no peer reaches them.

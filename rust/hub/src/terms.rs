@@ -91,7 +91,8 @@ pub(crate) fn due(w: Option<&Watch>, now: Instant) -> Option<Option<Duration>> {
 }
 
 /// The terminal commands; `cmd` is one of `terms`, `open_term`, `rename_term`, `end_term`, `reply_term`, `restore_terms`,
-/// `forget_terms`, `set_term_apps`, whose fields (other than `cmd`, `id`, `req`) are the device request's.
+/// `forget_terms`, `set_term_apps`, `park_term`, `resume_term`, `ended_terms`, `term_record`, whose fields (other than
+/// `cmd`, `id`, `req`) are the device request's.
 pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Value> {
     let id = v.get("id").and_then(Value::as_str).context("missing id")?;
     let host = hub.host(id)?;
@@ -109,8 +110,17 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Valu
     let op: Op = serde_json::from_value(op).with_context(|| format!("bad {cmd}"))?;
     match hub.request(&host, &op).await {
         Ok((_, r, _)) => Ok(event(&op, id, &r)),
-        Err(e) => stopped(&op, id, &e).ok_or(e),
+        Err(e) => stopped(&op, id, &e).or_else(|| busy(&op, &e)).ok_or(e),
     }
+}
+
+/// A park refused as the terminal's program works or asks: the error with that state, so the GUI asks whether to force it.
+/// A `busy` with no state (its holder did not answer) is a plain error.
+fn busy(op: &Op, e: &anyhow::Error) -> Option<Value> {
+    let Op::ParkTerm { .. } = op else { return None };
+    let r = e.downcast_ref::<crate::link::Refused>()?;
+    let state = r.reply.get("state").filter(|s| s.is_string())?;
+    Some(json!({"event":"error","error":r.error,"state":state}))
 }
 
 /// A restore that stopped part way: the terminals it opened, with why it stopped, so the GUI can show them.
@@ -130,6 +140,14 @@ fn with_latest(e: &mut Value, reply: &Value) {
     }
 }
 
+/// `e` with the reply's `next` (where the next page begins), when it has one.
+fn with_next(mut e: Value, reply: &Value) -> Value {
+    if let Some(n) = reply.get("next").filter(|n| !n.is_null()) {
+        e["next"] = n.clone();
+    }
+    e
+}
+
 /// The event that tells the GUI how its terminal command `op` went on device `id`, `r` being the reply.
 fn event(op: &Op, id: &str, r: &Value) -> Value {
     match op {
@@ -143,6 +161,13 @@ fn event(op: &Op, id: &str, r: &Value) -> Value {
         }
         Op::ForgetTerms { .. } => json!({"event":"terms_forgotten","id":id}),
         Op::SetTermApps { .. } => json!({"event":"term_apps_set","id":id}),
+        Op::ParkTerm { term, .. } => json!({"event":"term_parked","id":id,"term":term}),
+        Op::ResumeTerm { .. } => json!({"event":"term_resumed","id":id,"term":r["term"],"convo":r["convo"]}),
+        Op::EndedTerms { .. } => with_next(json!({"event":"ended_terms","id":id,"rows":r["rows"]}), r),
+        Op::TermRecord { .. } => with_next(
+            json!({"event":"term_record","id":id,"term":r["term"],"live":r["live"],"row":r["row"],"lines":r["lines"]}),
+            r,
+        ),
         _ => {
             let mut e = json!({"event":"term_created","id":id,"term":r["id"]});
             // It is in Terminal, as macOS there refuses rApp control of the app asked for.
@@ -267,7 +292,7 @@ async fn follow(hub: &Hub, host: &Host, listed: &mut bool, path: &mut &'static s
 
 #[cfg(test)]
 mod tests {
-    use super::{after_end, again_now, due, ended, event, stopped, Next, Watch, OFF_RECHECK, RETRY_FIRST};
+    use super::{after_end, again_now, busy, due, ended, event, stopped, Next, Watch, OFF_RECHECK, RETRY_FIRST};
     use rapp_net::msg::Op;
     use serde_json::{json, Value};
     use std::time::{Duration, Instant};
@@ -316,6 +341,32 @@ mod tests {
     }
 
     #[test]
+    fn inventory_commands_have_their_events() {
+        let op = Op::ParkTerm { term: "term:pty:k".into(), force: false };
+        assert_eq!(event(&op, "d1", &json!({"ok": true})), json!({"event":"term_parked","id":"d1","term":"term:pty:k"}));
+        let op = Op::ResumeTerm { term: "k".into(), app: None };
+        let r = json!({"ok": true, "term": "term:pty:k", "convo": "latest"});
+        assert_eq!(event(&op, "d1", &r), json!({"event":"term_resumed","id":"d1","term":"term:pty:k","convo":"latest"}));
+        let op = Op::EndedTerms { parked: false, from: 0 };
+        let rows = json!([{"key": "k", "name": "n", "how": "parked", "at": 1}]);
+        let e = event(&op, "d1", &json!({"ok": true, "rows": rows}));
+        assert_eq!(e, json!({"event":"ended_terms","id":"d1","rows":rows}));
+        assert!(e.get("next").is_none(), "{e}");
+        let e = event(&op, "d1", &json!({"ok": true, "rows": rows, "next": 1}));
+        assert_eq!(e, json!({"event":"ended_terms","id":"d1","rows":rows,"next":1}));
+        let op = Op::TermRecord { term: "k".into(), from: 0 };
+        let (row, lines) = (json!({"key": "k", "name": "n"}), json!([{"t": "open", "at": 1}]));
+        let r = json!({"ok": true, "term": "term:pty:k", "live": false, "row": row, "lines": lines});
+        let want = json!({"event":"term_record","id":"d1","term":"term:pty:k","live":false,"row":row,"lines":lines});
+        assert_eq!(event(&op, "d1", &r), want);
+        let mut r = r;
+        r["next"] = json!(9);
+        let mut want = want;
+        want["next"] = json!(9);
+        assert_eq!(event(&op, "d1", &r), want);
+    }
+
+    #[test]
     fn a_restore_stopped_part_way_still_names_what_opened() {
         let op = Op::RestoreTerms { keys: vec![], app: None };
         let refused = |r: Value| crate::link::accepted(r).unwrap_err();
@@ -336,6 +387,20 @@ mod tests {
         let forget = Op::ForgetTerms { keys: vec![] };
         assert_eq!(stopped(&forget, "d1", &e), None);
         assert_eq!(stopped(&op, "d1", &anyhow::anyhow!("timed out")), None);
+    }
+
+    /// A park refused as its program works or asks keeps that state for the GUI; a busy with none, another refusal, another
+    /// command or no reply at all is the error as it was.
+    #[test]
+    fn a_busy_park_says_its_state() {
+        let park = Op::ParkTerm { term: "term:pty:k".into(), force: false };
+        let refused = |r: Value| crate::link::accepted(r).unwrap_err();
+        let e = refused(json!({"ok": false, "error": "busy", "state": "blocked"}));
+        assert_eq!(busy(&park, &e), Some(json!({"event":"error","error":"busy","state":"blocked"})));
+        assert_eq!(busy(&park, &refused(json!({"ok": false, "error": "busy"}))), None);
+        assert_eq!(busy(&park, &refused(json!({"ok": false, "error": "gone"}))), None);
+        assert_eq!(busy(&Op::EndTerm { term: "term:pty:k".into() }, &e), None);
+        assert_eq!(busy(&park, &anyhow::anyhow!("timed out")), None);
     }
 
     #[test]

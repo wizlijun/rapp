@@ -4,9 +4,11 @@
 //! `term.json` is read afresh for each request and polled by `watch`: `allow:false` answers "terminal sessions
 //! are off". The data: one session `term:pty:work`, and one `term:pty:<key>` for each key in `term.json`'s
 //! `fake_rows`; one host with the launcher `Terminal` and the shell `zsh`. `open` answers `term:pty:opened`,
-//! `rename` `{"ok":true}`. `view` says hello and echoes every line back. `term.log` next to argv[0] gets
+//! `rename` `{"ok":true}`. `view` says hello and echoes every line back. `park`, `resume`, `ended` and `record` answer
+//! one fixed line each, a resumed or recorded terminal being `term:pty:<term>`; `park` of `term:pty:busy` is refused `busy`
+//! with the state `working`, of `term:pty:stuck` `busy` with none. `term.log` next to argv[0] gets
 //! `argv <arguments>` per start, `view <term> <lines>` per view (never the lines), `open <request>`,
-//! `rename <request>`, `end <request>`, `watch open` and `watch closed`. A `fake_rows` item is a key, or
+//! `rename <request>`, `end <request>` (also `park`, `resume`, `ended`, `record`), `watch open` and `watch closed`. A `fake_rows` item is a key, or
 //! `{"key","ps"?,"title"?,"fg"?,"name"?}`: the row then carries those fields. While `miss-lists` next to argv[0] holds
 //! a number above 0, `list` takes one off it and answers with no session, as the real worker does for busy ones.
 //! While `cut-watches` next to argv[0] holds a number above 0, a watch takes one off it after its first list and
@@ -214,6 +216,16 @@ fn conn(mut s: TcpStream, token: &str, config_path: &str) {
             };
             send(&mut s, &v);
         }
+        Some(verb @ ("park" | "resume" | "ended" | "record")) => {
+            let v = match cfg {
+                Err(e) => json!({"error":e}),
+                Ok(_) => {
+                    log(&format!("{verb} {req}"));
+                    inventory(verb, req["term"].as_str().unwrap_or_default())
+                }
+            };
+            send(&mut s, &v);
+        }
         Some(verb @ ("restore" | "forget")) => {
             let v = match cfg {
                 Err(e) => json!({"error":e}),
@@ -248,6 +260,20 @@ fn conn(mut s: TcpStream, token: &str, config_path: &str) {
         _ => {
             send(&mut s, &json!({"error":"bad request"}));
         }
+    }
+}
+
+/// The answer to `park`, `resume`, `ended` or `record` (`verb`) of `term`.
+fn inventory(verb: &str, term: &str) -> Value {
+    let id = format!("term:pty:{term}");
+    match verb {
+        // As a run whose program works, and as one whose holder did not answer.
+        "park" if term == "term:pty:busy" => json!({"error":"busy","state":"working","term":term}),
+        "park" if term == "term:pty:stuck" => json!({"error":"busy","term":term}),
+        "park" => json!({"ok":true}),
+        "resume" => json!({"ok":true,"term":id,"convo":"latest"}),
+        "ended" => json!({"ok":true,"rows":[{"key":"1796734500T00","name":"n","how":"parked","at":1}],"next":1}),
+        _ => json!({"ok":true,"term":id,"live":false,"row":{"key":term,"name":"n"},"lines":[{"t":"open","at":1}]}),
     }
 }
 
