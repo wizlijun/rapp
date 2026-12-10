@@ -4193,6 +4193,66 @@ async fn park_resume_park_again() {
     w.stop().await;
 }
 
+/// A command behind `env` and variables (验收第 2、3、5 条): its program gets an id of ours all the same, right behind its name;
+/// taken up again, the command has them still; and the timeline says what was pre-typed, without the id.
+#[tokio::test]
+async fn a_command_behind_env_keeps_it() {
+    let (w, claude, _) = parking_worker().await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    let v = one(&w, open_cmd(Some(&boss), Some("kid"), &cwd, &["env", "RAPP_X=/tmp/rapp-x", "claude", "--model", "haiku"])).await;
+    let kid = v["term"].as_str().unwrap().to_string();
+    let first = wait_log(&claude, |l| !l.is_empty()).await[0].clone();
+    let id = first.strip_prefix("--session-id ").and_then(|r| r.strip_suffix(" --model haiku")).unwrap_or_else(|| panic!("no id: {first}"));
+    wait_st(&w, &kid, "idle").await;
+    assert_eq!(one(&w, park_cmd(Some(&boss), &kid, false)).await, json!({"ok": true, "term": kid}));
+    wait_gone(&w, &kid).await;
+    let s = wait_snap(&w, &kid, |s| s.end.is_some()).await;
+    let held = s.convo.map(|c| (c.how, c.value));
+    assert_eq!((s.cmd.as_deref(), held), (Some("env RAPP_X=/tmp/rapp-x claude --model haiku"), Some(("id".into(), id.to_string()))));
+    assert_eq!(one(&w, resume_cmd(Some(&boss), &kid, false)).await, json!({"ok": true, "term": kid, "convo": "id"}));
+    // The line is longer than the window is wide.
+    let typed = format!("env RAPP_X=/tmp/rapp-x claude --model haiku --resume {id}");
+    let end = Instant::now() + Duration::from_secs(15);
+    loop {
+        let v = one(&w, json!({"op": "read", "term": kid, "lines": 0})).await;
+        if v["text"].as_str().is_some_and(|s| s.replace('\n', "").contains(&typed)) {
+            break;
+        }
+        assert!(Instant::now() < end, "never {typed:?}: {v}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let lines = rapp_term::pty::hist::page(&w.pty_dir(), key_in(&kid), 0).map(|(l, _)| l).unwrap_or_default();
+    let resumed = lines.iter().rev().find(|l| l["t"] == "resume").cloned().unwrap_or_default();
+    assert_eq!((&resumed["convo"], &resumed["cmd"]), (&json!("id"), &json!("env RAPP_X=/tmp/rapp-x claude --model haiku")), "{resumed}");
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
+/// Put away, it is gone by the time that is answered: taken up again at once, it is not `live` (验收第 4 条).
+#[tokio::test]
+async fn resume_right_after_park() {
+    let (w, _, _) = parking_worker().await;
+    if !hooked(&w).await {
+        return;
+    }
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_d, cwd) = real_dir();
+    // It takes its time to go: a program that a hang-up does not end.
+    let slow = ["/bin/sh", "-c", "trap '' HUP; printf '\\033]7501;state=idle\\007'; while :; do sleep 1; done"];
+    let v = one(&w, open_cmd(Some(&boss), Some("kid"), &cwd, &slow)).await;
+    let kid = v["term"].as_str().unwrap().to_string();
+    wait_st(&w, &kid, "idle").await;
+    assert_eq!(one(&w, park_cmd(Some(&boss), &kid, false)).await, json!({"ok": true, "term": kid}));
+    let v = one(&w, resume_cmd(Some(&boss), &kid, false)).await;
+    assert_eq!((&v["ok"], &v["term"]), (&json!(true), &json!(kid)), "{v}");
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
 /// A restore says which of the terminals it opened take up the last conversation there, which may be another one.
 #[tokio::test]
 async fn restore_tells_which_took_the_latest() {

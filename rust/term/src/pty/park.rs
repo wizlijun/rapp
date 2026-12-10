@@ -12,10 +12,14 @@ use std::time::Duration;
 /// How long the timeline's thread gets to have taken what it was told, for the handle to be up to date.
 #[cfg(unix)]
 const SYNC_WAIT: Duration = Duration::from_millis(500);
-/// After the tag is sent, the end waits for so long without output, and for the program not to be `working`...
+/// After the tag is sent, the end waits for the screen to show it took, for so long without output, and for the program not to
+/// be `working`...
 const QUIET: Duration = Duration::from_millis(300);
-/// ... but no longer than this.
+/// ... but no longer than this, from when the tag is sent.
 const SETTLE_MAX: Duration = Duration::from_secs(3);
+/// Between the tag and its Enter. A program that reads key by key may take keys that come at once with an Enter among them for a
+/// paste, whose Enter is a new line in its box (codex): the Enter comes on its own, as a person would press it.
+const ENTER_GAP: Duration = Duration::from_millis(200);
 
 /// What a tag is sent by: the terminal as it is at the moment.
 pub struct Moment<'a> {
@@ -73,10 +77,17 @@ pub async fn park(shared: &Arc<Shared>, by: Option<crate::by::By>, force: bool) 
     }
     let mut rev = shared.rev.subscribe();
     rev.mark_unchanged();
-    if let Some(tag) = send_tag(shared) {
-        shared.convo.lock().unwrap_or_else(|e| e.into_inner()).known = Some(tag);
+    let end = tokio::time::Instant::now() + SETTLE_MAX;
+    if let Some(sent) = send_tag(shared) {
+        let took = press_enter(shared, sent.at).await && settle(shared, rev, &sent, end).await;
+        // What the timeline's thread made of the tag is in before it is put right.
+        #[cfg(unix)]
+        if let Some(tap) = shared.tap.get() {
+            tap.sync(SYNC_WAIT).await;
+        }
+        // One the program did not show it took is not trusted: it would not find a conversation by it.
+        shared.convo.lock().unwrap_or_else(|e| e.into_inner()).known = took.then_some(sent.convo);
         shared.touch();
-        settle(shared, rev).await;
     }
     // The end takes the handle from here: the last snapshot may be from before the program ran, or was tagged. One of a program
     // that does not run any more is none.
@@ -94,8 +105,22 @@ pub async fn park(shared: &Arc<Shared>, by: Option<crate::by::By>, force: bool) 
     json!({ "ok": true })
 }
 
-/// Sends the tag when [`tag_now`] says so, and gives the handle it is then.
-fn send_tag(shared: &Shared) -> Option<saved::Convo> {
+/// A tag that was typed, its Enter still to come.
+struct Sent {
+    /// The handle it is, once it took.
+    convo: saved::Convo,
+    /// The rows that showed it before ([`shows`]): they do not tell it took.
+    before: Vec<String>,
+    /// The command it was typed with (`/rename`).
+    rename: &'static str,
+    /// The `input_ms` it was typed at.
+    at: u64,
+}
+
+/// Types the tag when [`tag_now`] says so, as `rapp term send` types a text (in a paste's brackets when the program asked for
+/// them), without its Enter.
+fn send_tag(shared: &Shared) -> Option<Sent> {
+    let modes = shared.emu.lock().unwrap_or_else(|e| e.into_inner()).modes();
     let now = shared.convo.lock().unwrap_or_else(|e| e.into_inner()).clone();
     // Both held until the bytes are queued, as in `reply::say`: what is looked at is what they go to.
     let ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
@@ -114,10 +139,34 @@ fn send_tag(shared: &Shared) -> Option<saved::Convo> {
         now: &now,
     };
     let text = tag_now(&m, &shared.meta.key)?;
+    let (rename, value) = text.split_once(' ').map(|(r, v)| (resume::rename_of(r).unwrap_or("/rename"), v.to_string()))?;
+    let b = reply::bytes(Some(&text), false, &[], modes).ok()?;
+    let before = shared.on_page(|p| shows(&p.text, &value, rename)).unwrap_or_default();
     shared.hear(&line, Heard::Text(&text));
-    reply::send(shared, &mut line, format!("{text}\r").into_bytes()).ok()?;
-    let value = text.split_once(' ').map_or_else(String::new, |(_, v)| v.to_string());
-    Some(saved::Convo { prog: prog?, how: "tag".into(), value })
+    reply::send(shared, &mut line, b).ok()?;
+    let at = shared.input_ms.load(Ordering::Relaxed);
+    Some(Sent { convo: saved::Convo { prog: prog?, how: "tag".into(), value }, before, rename, at })
+}
+
+/// Presses Enter behind the tag typed at `at`, once [`ENTER_GAP`] is over; not when anybody typed since: that would go too.
+/// Whether it did.
+async fn press_enter(shared: &Shared, at: u64) -> bool {
+    tokio::time::sleep(ENTER_GAP).await;
+    let _ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
+    let mut line = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
+    // Part of the text that was heard: no keys of its own.
+    shared.input_ms.load(Ordering::Relaxed) == at && reply::send(shared, &mut line, b"\r".to_vec()).is_ok()
+}
+
+/// The rows of `screen` that show the tag `value`: not the one it was typed in, with `rename` before it.
+fn shows(screen: &str, value: &str, rename: &str) -> Vec<String> {
+    screen.lines().map(str::trim_end).filter(|r| r.contains(value) && !r.contains(rename)).map(String::from).collect()
+}
+
+/// Whether `screen` shows the tag of `sent` took: a row with it that was not there before it was typed (claude's `Session
+/// renamed to: …`, the name in codex's status line).
+fn took(sent: &Sent, screen: &str) -> bool {
+    shows(screen, &sent.convo.value, sent.rename).iter().any(|r| !sent.before.contains(r))
 }
 
 /// Whether somebody typed since the program last went to `working`; not when it never did.
@@ -136,19 +185,20 @@ fn claude_box_empty(shared: &Shared) -> Option<bool> {
     shared.on_page(|p| input_box::is_empty(&p.text, p.cx, p.cy))
 }
 
-/// Waits until there was no output for `QUIET` and the program is not `working`; at most `SETTLE_MAX`. `rev` is the output's.
-async fn settle(shared: &Shared, mut rev: tokio::sync::watch::Receiver<u64>) {
-    let end = tokio::time::Instant::now() + SETTLE_MAX;
+/// Waits until the screen shows the tag of `sent` took ([`took`]), there was no output for `QUIET`, and the program is not
+/// `working`; until `end` at most. Whether it took. `rev` is the output's.
+async fn settle(shared: &Shared, mut rev: tokio::sync::watch::Receiver<u64>, sent: &Sent, end: tokio::time::Instant) -> bool {
+    let took_now = || shared.on_page(|p| took(sent, &p.text)) == Some(true);
     loop {
         let quiet = (tokio::time::Instant::now() + QUIET).min(end);
         match tokio::time::timeout_at(quiet, rev.changed()).await {
             Ok(Ok(())) => {}
-            Ok(Err(_)) => return,
-            Err(_) if shared.st().is_none_or(|s| s.state != "working") => return,
+            Ok(Err(_)) => return took_now(),
+            Err(_) if shared.st().is_none_or(|s| s.state != "working") && took_now() => return true,
             Err(_) => {}
         }
         if tokio::time::Instant::now() >= end {
-            return;
+            return took_now();
         }
     }
 }
@@ -210,6 +260,30 @@ mod tests {
         for (what, now) in [("an id", &id), ("a tag", &tag)] {
             assert_eq!(tag_now(&codex(now), KEY).as_deref(), Some("/rename rapp-1796734500T00"), "{what}");
         }
+    }
+
+    /// 验收第 1 条: only a row that shows the name, and was not there before it was typed, tells it took.
+    #[test]
+    fn a_tag_took_when_a_new_row_shows_it() {
+        let tag = format!("rapp-{KEY}");
+        let screen = |rows: &[&str]| rows.join("\n");
+        let sent = |before: &str| Sent {
+            convo: saved::Convo { prog: "codex".into(), how: "tag".into(), value: tag.clone() },
+            before: shows(before, &tag, "/rename"),
+            rename: "/rename",
+            at: 0,
+        };
+        let shell = format!("% codex resume {tag} -a on-request");
+        let s = sent(&screen(&[&shell, "› "]));
+        // Typed, its Enter taken for a new line: no.
+        assert!(!took(&s, &screen(&[&shell, &format!("› /rename {tag}"), "  "])));
+        // What was there before tells nothing.
+        assert!(!took(&s, &screen(&[&shell, "› "])));
+        // Claude's answer, codex's status line.
+        assert!(took(&s, &screen(&[&shell, &format!("❯ /rename {tag}"), &format!("  ⎿  Session renamed to: {tag}")])));
+        assert!(took(&s, &screen(&[&shell, "› ", &format!("  gpt-6-luna · 100% left · {tag}  ")])));
+        // Another key that only begins like it is not it.
+        assert!(!took(&sent(""), &format!("renamed to rapp-{}", &KEY[..8])));
     }
 
     #[test]

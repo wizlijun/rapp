@@ -7,7 +7,7 @@ mod fake;
 #[path = "common/pty.rs"]
 mod pty;
 
-use fake::fake_bin_waits;
+use fake::{fake_bin_unrenamed, fake_bin_waits, fake_codex_keys};
 use pty::{key_of, short_dir, socket_of, wait_dir, wait_status, zsh_setup, zsh_window, Viewer, Window, WAIT};
 use rapp_term::by::By;
 use rapp_term::pty::saved::{self, Snapshot};
@@ -108,11 +108,19 @@ async fn with_codex() -> Option<(tempfile::TempDir, PathBuf, tempfile::TempDir, 
 
 /// [`with_codex`] whose `codex` runs `waits` before it stops ([`fake_bin_waits`]).
 async fn with_codex_waits(waits: &str) -> Option<(tempfile::TempDir, PathBuf, tempfile::TempDir, Window, String, PathBuf)> {
+    with_codex_made(|bin, log| {
+        fake_bin_waits(bin, "codex", log, waits);
+    })
+    .await
+}
+
+/// [`with_codex`] whose `codex` `make` writes into the directory it is given, with the log it is given.
+async fn with_codex_made(make: impl FnOnce(&Path, &Path)) -> Option<(tempfile::TempDir, PathBuf, tempfile::TempDir, Window, String, PathBuf)> {
     let (d, term, home) = zsh_setup()?;
     std::fs::write(d.path().join("term.json"), json!({ "history": true }).to_string()).unwrap();
     let (bin, log) = (home.path().join("bin"), home.path().join("codex.log"));
     std::fs::create_dir(&bin).unwrap();
-    fake_bin_waits(&bin, "codex", &log, waits);
+    make(&bin, &log);
     std::fs::write(home.path().join(".zshrc"), format!("PS1='%# '\nPATH={}:$PATH\n", bin.display())).unwrap();
     let w = zsh_window(&term, home.path(), &["--name", "t"]);
     let key = key_of(&term, "t").await;
@@ -176,6 +184,45 @@ async fn park_tags_a_codex_at_rest() {
     assert_eq!(read_log(&log), ["-a on-request".to_string(), format!("/rename {tag}")], "took {took:?}");
     let s = snapshot(&term, &key);
     assert_eq!((s.end.unwrap().how.as_str(), s.convo), ("parked", codex_tag(&tag)));
+}
+
+/// Codex reads key by key: what comes in one piece with an Enter in it is a paste, whose Enter is a new line in its box. The tag
+/// goes as `rapp term send` sends a text, and the Enter that sends it on its own (验收第 1 条).
+#[tokio::test]
+async fn park_tags_a_codex_that_reads_keys() {
+    let Some((_d, term, _home, mut w, key, log)) = with_codex_made(|bin, log| {
+        fake_codex_keys(bin, log);
+    })
+    .await
+    else {
+        return;
+    };
+    let at = Instant::now();
+    assert_eq!(park(&term, None, false).await, json!({ "ok": true }));
+    let took = gone_within(&mut w, at, Duration::from_millis(4000));
+    let tag = format!("rapp-{key}");
+    assert_eq!(read_log(&log), ["-a on-request".to_string(), format!("/rename {tag}")], "took {took:?}: {}", w.output());
+    let s = snapshot(&term, &key);
+    assert_eq!((s.end.unwrap().how.as_str(), s.convo), ("parked", codex_tag(&tag)));
+}
+
+/// A tag the program does not show it took is not trusted: taken up by it, the program would find no such conversation. The
+/// end waits for it no longer than 3 s, and it is taken up as the last one there.
+#[tokio::test]
+async fn a_tag_that_does_not_show_is_not_kept() {
+    let Some((_d, term, _home, mut w, key, log)) = with_codex_made(|bin, log| {
+        fake_bin_unrenamed(bin, "codex", log);
+    })
+    .await
+    else {
+        return;
+    };
+    let at = Instant::now();
+    assert_eq!(park(&term, None, false).await, json!({ "ok": true }));
+    gone_within(&mut w, at, Duration::from_millis(5000));
+    assert_eq!(read_log(&log), ["-a on-request".to_string(), format!("/rename rapp-{key}")]);
+    let s = snapshot(&term, &key);
+    assert_eq!((s.end.unwrap().how.as_str(), s.convo), ("parked", None));
 }
 
 #[tokio::test]

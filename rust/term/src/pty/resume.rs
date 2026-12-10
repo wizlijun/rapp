@@ -166,7 +166,8 @@ pub fn fill(s: &Snapshot, shell: &str, utf8: &dyn Fn() -> bool, is_dir: impl Fn(
 /// `cmd` rewritten to take up the conversation `c` in `shell`, and of which kind the handle is; none when its program is
 /// not `c`'s, does not take that kind, or the handle cannot be typed.
 fn by_handle(cmd: &str, c: &saved::Convo, shell: &str) -> Option<(String, &'static str)> {
-    let r = known(split(cmd).first()?)?;
+    let words = split(cmd);
+    let r = known(words.get(prog_at(&words)?)?)?;
     let back = r.back.filter(|_| c.prog == r.prog)?;
     let how = ["id", "tag"].into_iter().find(|h| *h == c.how)?;
     if !back.takes(how) || !tag_ok(&c.value) {
@@ -201,16 +202,20 @@ pub fn rename_of(prog: &str) -> Option<&'static str> {
 /// `argv` with an id of ours for its conversation right after the program, and that id; none when its program takes none,
 /// or is told which conversation already, or is not started for one (a subcommand). `hex32` gives 32 random hex digits.
 pub fn pin(argv: &[String], hex32: &mut dyn FnMut() -> String) -> Option<(Vec<String>, saved::Convo)> {
-    let (first, args) = argv.split_first()?;
+    // As the shell gets them: a word that has to be quoted sets no variable.
+    let typed = argv.iter().map(|a| crate::serve::commands::quote_words(std::slice::from_ref(a), false)).collect::<Option<Vec<_>>>()?;
+    let at = prog_at(&typed)?;
+    let (first, args) = argv[at..].split_first()?;
     let r = entry(first)?;
     let opt = r.pin?;
-    if args.iter().any(|a| is_flag(a, convo_flags(r))) || asked(&crate::serve::commands::quote_words(argv, false)?) == Asked::Other {
+    if args.iter().any(|a| is_flag(a, convo_flags(r))) || asked(&typed.join(" ")) == Asked::Other {
         return None;
     }
     let hex = Some(hex32().to_ascii_lowercase()).filter(|h| h.len() == 32 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
     // What each takes: claude a UUID, opencode its own kind of id.
     let id = if r.prog == "opencode" { format!("ses_rapp{hex}") } else { uuid4(&hex) };
-    let mut out = vec![first.clone(), opt.to_string(), id.clone()];
+    let mut out = argv[..=at].to_vec();
+    out.extend([opt.to_string(), id.clone()]);
     out.extend(args.iter().cloned());
     Some((out, saved::Convo { prog: r.prog.into(), how: "id".into(), value: id }))
 }
@@ -242,11 +247,12 @@ fn convo_flags(r: &Resume) -> &'static [&'static str] {
 pub fn split_convo(line: &str) -> (String, Option<saved::Convo>) {
     let words = split(line);
     let found = (|| {
-        let (first, args) = words.split_first()?;
+        let at = prog_at(&words)?;
+        let (first, args) = words[at..].split_first()?;
         let r = known(first)?;
         let back = r.back?;
         let convo = |how: &str, value: String| saved::Convo { prog: r.prog.into(), how: how.into(), value };
-        let mut out = vec![*first];
+        let mut out = words[..=at].to_vec();
         let mut found = None;
         let mut i = 0;
         while let Some(&w) = args.get(i) {
@@ -380,6 +386,31 @@ fn known(first: &str) -> Option<&'static Resume> {
     entry(&unquote(first))
 }
 
+/// Where the program is among the words of a command line (as written, quotes kept): behind a leading `env` and the
+/// `NAME=value` words that set variables for it. None when no program follows, or `env` is given an option (`-i`,
+/// `-u NAME`…), which is not followed here.
+fn prog_at<S: AsRef<str>>(words: &[S]) -> Option<usize> {
+    let mut env = false;
+    for (i, w) in words.iter().enumerate() {
+        let w = w.as_ref();
+        if i == 0 && matches!(unquote(w).rsplit('/').next(), Some("env")) {
+            env = true;
+        } else if env && w.starts_with('-') {
+            return None;
+        } else if !sets_variable(w) {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// Whether the word, as written, sets a variable: a name of letters, digits and `_` that does not begin with a digit, then `=`.
+fn sets_variable(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        name.bytes().next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_') && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    })
+}
+
 /// The program in the table called `name`, or with a path to it.
 fn entry(name: &str) -> Option<&'static Resume> {
     TABLE.iter().find(|r| name.rsplit('/').next() == Some(r.prog))
@@ -400,7 +431,7 @@ const SESSION: [&str; 5] = ["-r", "--resume", "-s", "--session", "--session-id"]
 /// What the command line `cmd` is for.
 pub fn asked(cmd: &str) -> Asked {
     let words = split(cmd);
-    let Some((first, args)) = words.split_first() else { return Asked::Other };
+    let Some((first, args)) = prog_at(&words).and_then(|at| words[at..].split_first()) else { return Asked::Other };
     let Some(r) = known(first) else { return Asked::Other };
     let prompt = |p: String| Asked::Program(Some(p).filter(|p| !p.trim().is_empty()));
     // What follows an operator is another command, or a file.
@@ -443,7 +474,8 @@ pub fn prefill(cmd: &str) -> String {
 /// (another program, a subcommand, a longer line; or, without `back`, it says how to go on already).
 fn rewrite(cmd: &str, back: Option<(Back, &str)>) -> Option<String> {
     let words = split(cmd);
-    let (first, mut args) = words.split_first()?;
+    let at = prog_at(&words)?;
+    let (first, mut args) = words[at..].split_first()?;
     let r = known(first)?;
     match r.how {
         How::Append(_, already) if back.is_none() && args.iter().any(|w| is_one_of(w, already)) => return None,
@@ -455,7 +487,8 @@ fn rewrite(cmd: &str, back: Option<(Back, &str)>) -> Option<String> {
         }
         _ => {}
     }
-    let mut out = vec![first.to_string()];
+    // What sets the program's variables stays as it was written.
+    let mut out: Vec<String> = words[..=at].iter().map(|w| w.to_string()).collect();
     match (back, &r.how) {
         (Some((Back::Sub { word }, value)), _) => out.extend([word.to_string(), value.to_string()]),
         (None, How::Sub(sub)) => out.extend(sub.iter().map(|w| w.to_string())),
@@ -961,6 +994,43 @@ mod tests {
         // A line with the handle that would be cut: the next there is.
         let long = format!("claude --model {}", "x".repeat(960));
         assert_eq!(got(&snap(&long, Some(convo("claude", "id", U)))), want(&format!("{long} --continue"), "latest"));
+    }
+
+    /// A command behind `env` and variables it sets for the program: the program is the word behind them, its id goes after
+    /// it, and they stay as they were written. An option of `env`'s is not followed: such a command is no program of the table.
+    #[test]
+    fn a_program_behind_env_and_variables() {
+        let ses = "ses_rapp797c67f9a2454d5687fd126c83b98e43";
+        let hex = "797c67f9a2454d5687fd126c83b98e43";
+        let pinned = |argv: &[&str]| pin(&words(argv), &mut || hex.to_string()).map(|(a, c)| (a, c.how, c.value));
+        let (argv, how, id) = pinned(&["FOO=1", "claude", "--model", "x"]).expect("an id behind the variable");
+        assert_eq!((argv[..3].to_vec(), &argv[4..], how.as_str()), (words(&["FOO=1", "claude", "--session-id"]), &words(&["--model", "x"])[..], "id"));
+        assert_eq!(argv[3], id);
+        assert_eq!(
+            pinned(&["env", "XDG_DATA_HOME=/x/d", "opencode", "--standalone"]),
+            Some((words(&["env", "XDG_DATA_HOME=/x/d", "opencode", "-s", ses, "--standalone"]), "id".into(), ses.into()))
+        );
+        for none in [&["env", "-i", "X=1", "claude"][..], &["env", "-u", "X", "claude"], &["env"], &["FOO=1"], &["env", "X=1"], &["FOO=1", "npm", "test"]] {
+            assert_eq!(pinned(none), None, "{none:?}");
+        }
+        assert_eq!(split_convo(&format!("FOO=1 claude --session-id {U} --model x")), ("FOO=1 claude --model x".to_string(), Some(convo("claude", "id", U))));
+        assert_eq!(split_convo(&format!("env X=1 opencode -s {ses} --standalone")), ("env X=1 opencode --standalone".to_string(), Some(convo("opencode", "id", ses))));
+        assert_eq!(split_convo("env -i X=1 claude --resume x"), ("env -i X=1 claude --resume x".to_string(), None));
+        assert_eq!(asked("FOO=1 claude 'fix it'"), Asked::Program(Some("fix it".into())));
+        assert_eq!(asked("env X=1 Y='a b' opencode ~/p"), Asked::Program(None));
+        for other in ["env -i claude", "FOO=1 npm test", "env", "FOO=1"] {
+            assert_eq!(asked(other), Asked::Other, "{other}");
+        }
+        assert_eq!(prefill("env X=1 opencode --standalone"), "env X=1 opencode --standalone --continue");
+        assert_eq!(prefill("FOO=1 claude --model x 'fix it'"), "FOO=1 claude --model x --continue");
+        assert_eq!(prefill("env X=1 codex -m o3 'hi'"), "env X=1 codex resume --last -m o3");
+        assert_eq!(prefill("env -i claude"), "env -i claude");
+        let snap = |cmd: &str, convo: Option<saved::Convo>| Snapshot { cmd: Some(cmd.into()), prog: saved::clean_cmd(cmd).1, convo, ..Default::default() };
+        let got = |s: &Snapshot| fill(s, "/bin/zsh", UTF8, |_| true).map(|f| (f.text, f.how));
+        let env = "env XDG_DATA_HOME=/x/d opencode --standalone";
+        assert_eq!(got(&snap(env, Some(convo("opencode", "id", ses)))), Some((format!("{env} -s {ses}"), "id")));
+        assert_eq!(got(&snap(env, None)), Some((format!("{env} --continue"), "latest")));
+        assert_eq!(got(&snap("FOO=1 codex -a on-request", Some(convo("codex", "tag", "rapp-x")))), Some(("FOO=1 codex resume rapp-x -a on-request".into(), "tag")));
     }
 
     #[test]

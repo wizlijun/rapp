@@ -209,6 +209,18 @@ mod tests {
         }
     }
 
+    /// The handle of a program started behind variables, and `env`.
+    #[test]
+    fn behind_variables() {
+        let mut t = Track::new(None);
+        t.cmd(&format!("FOO=1 claude --session-id {U}"));
+        assert_eq!(t.now(), now(id(U), false));
+        t.cmd(&format!("env XDG_DATA_HOME=/x claude --model haiku --resume {V}"));
+        assert_eq!(t.now(), now(id(V), false));
+        t.cmd("env -i claude --resume mine");
+        assert_eq!(t.now(), Now::default());
+    }
+
     #[test]
     fn blind_forgets() {
         let mut t = Track::new(None);

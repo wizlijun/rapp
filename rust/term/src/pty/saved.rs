@@ -162,8 +162,10 @@ const PASSWORD_P: [&str; 5] = ["mysql", "mysqldump", "mysqladmin", "psql", "sshp
 /// Word prefixes of well-known token formats.
 pub(super) const SECRET_PREFIXES: [&str; 8] = ["sk-", "ghp_", "gho_", "github_pat_", "xox", "AKIA", "eyJ", "Bearer"];
 
-/// Removes leading `NAME=value` words (values may be quoted or hold `\`-escaped blanks), also after a leading `env`.
-fn strip_assignments(line: &str) -> &str {
+/// The values of the leading `NAME=value` words (also after a leading `env`), as written, and what follows them. A value may be
+/// quoted or hold `\\`-escaped blanks.
+fn split_assignments(line: &str) -> (Vec<&str>, &str) {
+    let mut values = Vec::new();
     let mut rest = line.trim_start();
     loop {
         if let Some(r) = rest.strip_prefix("env") {
@@ -178,9 +180,10 @@ fn strip_assignments(line: &str) -> &str {
             i += 1;
         }
         if i == 0 || b[0].is_ascii_digit() || i >= b.len() || b[i] != b'=' {
-            return rest;
+            return (values, rest);
         }
         i += 1;
+        let start = i;
         while i < b.len() && !b[i].is_ascii_whitespace() {
             if b[i] == b'\\' {
                 // An escaped character (a blank among them) is part of the value.
@@ -196,8 +199,16 @@ fn strip_assignments(line: &str) -> &str {
             }
             i += 1;
         }
+        values.push(rest.get(start..i.min(rest.len())).unwrap_or(""));
         rest = rest.get(i.min(rest.len())..).unwrap_or("").trim_start();
     }
+}
+
+/// Whether the value of a variable, as written, is a path: where a program is to keep its files (`XDG_DATA_HOME=/x`). Any other
+/// value may be a password, which nothing tells from another word (`K=hunter2`).
+fn is_path(value: &str) -> bool {
+    let v = value.trim_start_matches(['\'', '"']);
+    v.starts_with('/') || v.starts_with('~') || v.starts_with("./") || v.starts_with("../")
 }
 
 fn has_url_password(line: &str) -> bool {
@@ -266,15 +277,20 @@ fn is_secret(line: &str) -> bool {
     false
 }
 
-/// `(cmd, prog)` for a command line about to be saved: leading assignments stripped; `cmd` is None when the line may hold
-/// a secret or is not a plain line; `prog` is the basename of the first word (none for an empty line).
+/// `(cmd, prog)` for a command line about to be saved: `cmd` is None when the line may hold a secret or is not a plain line;
+/// `prog` is the basename of the first word behind the leading assignments (none for an empty line). The assignments, and an
+/// `env` before them, stay in `cmd` when each sets a path ([`is_path`]): the program is to run with them again. Else they are
+/// all left out, as any other value may be a password.
 pub fn clean_cmd(raw: &str) -> (Option<String>, Option<String>) {
     let bad_chars = raw.chars().any(|c| c.is_control());
-    let line = strip_assignments(raw).trim();
-    let first = line.split_whitespace().next().map(|w| w.trim_matches(|c| c == '\'' || c == '"'));
+    let (values, rest) = split_assignments(raw);
+    let (whole, rest) = (raw.trim(), rest.trim());
+    let paths = values.iter().all(|v| is_path(v)) && !is_secret(&whole[..whole.len() - rest.len()]);
+    let line = if paths { whole } else { rest };
+    let first = rest.split_whitespace().next().map(|w| w.trim_matches(|c| c == '\'' || c == '"'));
     let prog = first.map(|w| w.rsplit('/').next().unwrap_or(w).chars().filter(|c| !c.is_control()).collect::<String>())
         .filter(|p| !p.is_empty());
-    if line.is_empty() {
+    if rest.is_empty() {
         return (None, None);
     }
     if bad_chars || raw.chars().count() > MAX_CMD || is_secret(line) {
@@ -582,11 +598,30 @@ mod tests {
     }
 
     #[test]
-    fn clean_cmd_strips_assignments() {
+    fn clean_cmd_strips_assignments_with_a_secret() {
         assert_eq!(
             clean_cmd("KEY=xx FOO='a b' claude --model x"),
             (Some("claude --model x".into()), Some("claude".into()))
         );
+    }
+
+    /// What the program is to run with is kept: taken up again without it, it would use other files (an `XDG_DATA_HOME` of its
+    /// own), or another account.
+    #[test]
+    fn clean_cmd_keeps_the_variables_of_a_command() {
+        let line = "env XDG_DATA_HOME=/x/o1/xdg/data XDG_STATE_HOME='/x/o 1' opencode --standalone";
+        assert_eq!(clean_cmd(line), (Some(line.into()), Some("opencode".into())));
+        for kept in ["  HOME=~/h CODEX_HOME=./c X=../x claude -c ", "env ls"] {
+            assert_eq!(clean_cmd(kept).0.as_deref(), Some(kept.trim()), "{kept}");
+        }
+        // A value that is not a path may be a password: all of them go.
+        for (line, rest) in [
+            ("XDG_DATA_HOME=/x FOO=1 claude -c", "claude -c"),
+            ("env XDG_DATA_HOME=/x K=hunter2 ls", "ls"),
+            ("API_KEY=/x claude", "claude"),
+        ] {
+            assert_eq!(clean_cmd(line).0.as_deref(), Some(rest), "{line}");
+        }
     }
 
     #[test]

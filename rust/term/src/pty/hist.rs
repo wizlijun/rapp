@@ -42,6 +42,9 @@ pub enum Line {
         /// `none` when it pre-types none.
         #[serde(skip_serializing_if = "Option::is_none")]
         convo: Option<String>,
+        /// The command it pre-types, as a command is kept (no handle of a conversation in it, nothing that may be a secret).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cmd: Option<String>,
     },
     /// The user's input. A command without a text is one that was not kept, as it may hold a secret.
     In {
@@ -439,8 +442,9 @@ mod tests {
         let some = |s: &str| Some(s.to_string());
         for (line, want) in [
             (Line::Open { at: 1, by: None }, r#"{"t":"open","at":1}"#),
-            (Line::Resume { at: 1, by: Some(by), convo: None }, r#"{"t":"resume","at":1,"by":{"dev":"d","term":"term:pty:x","name":"boss"}}"#),
-            (Line::Resume { at: 1, by: None, convo: some("latest") }, r#"{"t":"resume","at":1,"convo":"latest"}"#),
+            (Line::Resume { at: 1, by: Some(by), convo: None, cmd: None }, r#"{"t":"resume","at":1,"by":{"dev":"d","term":"term:pty:x","name":"boss"}}"#),
+            (Line::Resume { at: 1, by: None, convo: some("latest"), cmd: None }, r#"{"t":"resume","at":1,"convo":"latest"}"#),
+            (Line::Resume { at: 1, by: None, convo: some("id"), cmd: some("claude --model haiku") }, r#"{"t":"resume","at":1,"convo":"id","cmd":"claude --model haiku"}"#),
             (Line::In { at: 1, src: Src::Text, text: some("a\nb"), cut: true }, r#"{"t":"in","at":1,"src":"text","text":"a\nb","cut":true}"#),
             (Line::In { at: 1, src: Src::Cmd, text: None, cut: false }, r#"{"t":"in","at":1,"src":"cmd"}"#),
             (Line::In { at: 1, src: Src::Keys, text: None, cut: false }, r#"{"t":"in","at":1,"src":"keys"}"#),
@@ -546,7 +550,7 @@ mod tests {
         let before = MAX_LOG - 100;
         let key = long(d.path(), before);
         let mut log = Log::open(d.path(), &key).unwrap();
-        let (resume, end) = (Line::Resume { at: NOW, by: None, convo: None }, Line::End { at: NOW, how: "exited".into(), by: None });
+        let (resume, end) = (Line::Resume { at: NOW, by: None, convo: None, cmd: None }, Line::End { at: NOW, how: "exited".into(), by: None });
         (0..10).for_each(|n| log.add(&said(n)).unwrap());
         log.add(&end).unwrap();
         let mut log = Log::open(d.path(), &key).unwrap();

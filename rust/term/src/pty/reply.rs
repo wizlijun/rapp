@@ -203,7 +203,7 @@ pub fn finish(shared: &Shared) {
 }
 
 /// The bytes of one reply, in their order. The error is the answer line for the client.
-fn bytes(text: Option<&str>, enter: bool, keys: &[String], modes: Modes) -> Result<Vec<u8>, Value> {
+pub(super) fn bytes(text: Option<&str>, enter: bool, keys: &[String], modes: Modes) -> Result<Vec<u8>, Value> {
     if text.is_some_and(|t| t.len() > MAX_TEXT) {
         return Err(json!({ "error": "too long" }));
     }
