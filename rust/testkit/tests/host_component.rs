@@ -669,7 +669,7 @@ async fn the_patrol_runs_in_the_service_and_wakes_the_host_with_the_facts() {
 
     std::fs::write(dir.join("等你定.md"), "- [x] 一 答复：好\n").unwrap();
     a.until("the Host is woken", |a| !a.lines("got").is_empty()).await;
-    assert_eq!(a.lines("got"), ["巡检：等你定第 1 条有了答复：一 答复：好"]);
+    assert_eq!(a.lines("got"), ["巡检：等你定第 1 条（一）有了答复：好"]);
     until_emit(&a, port, |e| e["key"] == "decide-1" && e["level"] == "clear").await;
     a.until("the queue is empty", |_| std::fs::read_to_string(dir.join(".rapp-host/wake.json")).is_ok_and(|t| t.trim() == "[]")).await;
     let log = std::fs::read_to_string(dir.join("实验/巡检日志.md")).unwrap();

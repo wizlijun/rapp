@@ -160,6 +160,8 @@ pub fn diff(old: Option<&Snap>, new: &[Row], blocked_rounds: u32) -> Diff {
     // With rounds to wait, a question counts once it has stood that many, at the same number.
     let late = |r: &Row| blocked_rounds > 0 && r.state == "blocked" && d.streak.get(&r.id) == Some(&blocked_rounds);
     let soon = |r: &Row| is_bad(&r.state) && (r.state == "error" || blocked_rounds == 0);
+    // A question that waited for rounds and was never said is not said to be over either.
+    let said = |r: &Row| r.state != "blocked" || blocked_rounds == 0 || old.streak.get(&r.id).is_some_and(|n| *n >= blocked_rounds);
     let gone: Vec<&Row> = old.rows.iter().filter(|o| find(new, &o.id).is_none()).collect();
     for r in &gone {
         d.changes.push(format!("{} 没了", r.name));
@@ -180,7 +182,7 @@ pub fn diff(old: Option<&Snap>, new: &[Row], blocked_rounds: u32) -> Diff {
             if soon(b) {
                 d.bad.push(b.clone());
             }
-            if is_bad(&a.state) && !is_bad(&b.state) {
+            if is_bad(&a.state) && !is_bad(&b.state) && said(a) {
                 d.back.push(Back { row: b.clone(), was: a.state.clone(), gone: false });
             }
         } else if b.state == "blocked" && a.seq != b.seq {
@@ -192,7 +194,7 @@ pub fn diff(old: Option<&Snap>, new: &[Row], blocked_rounds: u32) -> Diff {
             d.bad.push(r.clone());
         }
     }
-    for r in gone.into_iter().filter(|r| is_bad(&r.state)) {
+    for r in gone.into_iter().filter(|r| is_bad(&r.state) && said(r)) {
         d.back.push(Back { row: r.clone(), was: r.state.clone(), gone: true });
     }
     d
@@ -277,6 +279,10 @@ pub(crate) mod tests {
         assert!(diff(Some(&s2), &r3, 1).bad.is_empty());
         // An error is said at once all the same.
         assert_eq!(diff(Some(&s0), &[row("1", "error", "3", "claude")], 1).bad.len(), 1);
+        // Over before it was said: not said to be over.
+        assert!(diff(Some(&s1), &[row("1", "idle", "5", "claude")], 1).back.is_empty());
+        assert!(diff(Some(&s1), &[], 1).back.is_empty());
+        assert_eq!(diff(Some(&s2), &[row("1", "idle", "5", "claude")], 1).back.len(), 1);
     }
 
     #[test]

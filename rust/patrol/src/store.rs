@@ -65,6 +65,19 @@ impl Store {
 
 pub const BUSY: &str = "另一轮巡检正在跑";
 
+impl Store {
+    /// [`Store::lock`], waiting up to `wait` for a round that holds it.
+    pub fn lock_wait(&self, wait: Duration) -> Result<Lock, String> {
+        let end = std::time::Instant::now() + wait;
+        loop {
+            match self.lock() {
+                Err(e) if e == BUSY && std::time::Instant::now() < end => std::thread::sleep(Duration::from_millis(100)),
+                r => return r,
+            }
+        }
+    }
+}
+
 /// Held while a round runs; let go when dropped.
 pub struct Lock {
     path: PathBuf,

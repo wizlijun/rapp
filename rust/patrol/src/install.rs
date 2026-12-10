@@ -66,7 +66,7 @@ pub fn install(dir: &Path, harness: Harness) -> Result<Vec<PathBuf>, String> {
             wrote.push(p);
         }
     }
-    crate::round::refresh_rules(dir)?;
+    crate::round::refresh_rules(dir, &wrote)?;
     Ok(wrote)
 }
 

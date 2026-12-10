@@ -99,17 +99,29 @@ pub fn dir_of(given: Option<PathBuf>, env: Option<OsString>, cwd: PathBuf) -> Pa
     std::path::absolute(&d).unwrap_or(d)
 }
 
-/// The terminals of this device, as `rapp term ls` has them; the error says why not.
-async fn terms() -> Result<Vec<Row>, String> {
+/// The terminals of this device, as `rapp term ls` has them, and whether some did not answer; the error says why not.
+async fn terms_busy() -> Result<(Vec<Row>, bool), String> {
     match ipc::call(json!({"cmd": "term_ls"}), CALL).await {
         Ok(r) if r["ok"] == true => {
             if r["busy"] == true && r["terms"].as_array().is_none_or(Vec::is_empty) {
                 return Err("有终端没有回应，看不清有哪些终端".into());
             }
-            Ok(terms::rows_from_ls(&r))
+            Ok((terms::rows_from_ls(&r), r["busy"] == true))
         }
         Ok(r) => Err(format!("没有成功：{}", crate::say::plain(r["error"].as_str().unwrap_or("")))),
         Err(Gone) => Err(crate::NOT_RUNNING.into()),
+    }
+}
+
+async fn terms() -> Result<Vec<Row>, String> {
+    terms_busy().await.map(|(rows, _)| rows)
+}
+
+/// Whether this device's Host component runs the patrol: then a round run here queues its reasons for it to send.
+async fn component_patrols() -> bool {
+    match ipc::call(json!({"cmd": "components"}), CALL).await {
+        Ok(r) => r["components"].as_array().into_iter().flatten().any(|c| c["id"] == "host" && c["on"] == true && c["config"]["patrol"] == true),
+        Err(Gone) => false,
     }
 }
 
@@ -215,7 +227,10 @@ pub async fn run(what: What, o: Opts) {
             let Some(mut e) = e else { out.ok(json!({"sent": false}), "和上次一样，上次也送到了，没发") };
             send_twice(&mut e).await;
             let (sink, said) = sent_of(&e);
-            round::emit_record(&dir, &e, sink, &said, &now).unwrap_or_else(|er| out.fail("failed", &er, None));
+            if let Err(er) = round::emit_record(&dir, &e, sink, &said, &now) {
+                // It went out all the same: not a failure, or it would be sent again.
+                eprintln!("发了，但没记下（{er}）：同样的话下次还会再发");
+            }
             if !sink {
                 out.fail_with("not_running", &format!("没送到：{said}"), json!({"sent": true, "result": said}));
             }
@@ -227,14 +242,20 @@ pub async fn run(what: What, o: Opts) {
                 drop(p);
                 say_wake(out, "", &["还没有上一轮的快照，先运行 rapp host init".into()]);
             }
-            let rows = terms().await;
+            let rows = terms_busy().await.map(|(mut rows, busy)| {
+                if busy {
+                    p.fill_missing(&mut rows);
+                }
+                rows
+            });
+            let queue = !dry && component_patrols().await;
             let mut r = p.round(rows);
             if !dry {
                 for e in &mut r.emits {
                     send_twice(e).await;
                 }
             }
-            let o = p.finish(r, dry, false).unwrap_or_else(|e| fail_of(out, &e));
+            let o = p.finish(r, dry, queue).unwrap_or_else(|e| fail_of(out, &e));
             if o.wakes.is_empty() {
                 out.ok(json!({"line": o.line, "wakes": o.wakes}), &o.line)
             }

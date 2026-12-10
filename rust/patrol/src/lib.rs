@@ -22,12 +22,27 @@ pub const WAKE_PREFIX: &str = "巡检：";
 /// The longest wake line, in bytes: what rapp-term takes in one reply.
 pub const WAKE_MAX: usize = 3000;
 
-/// The line the Host is woken with: the reasons after [`WAKE_PREFIX`], cut at a character boundary to [`WAKE_MAX`]
-/// bytes, without control characters.
-pub fn wake_line(reasons: &[String]) -> String {
+/// The line the Host is woken with: the reasons after [`WAKE_PREFIX`], without control characters, in at most
+/// [`WAKE_MAX`] bytes; and how many reasons it carries. Those that do not fit wait for the next line; a first one too
+/// long alone is cut at a character boundary.
+pub fn wake_line(reasons: &[String]) -> (String, usize) {
     let clean = |s: &str| s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>();
-    let line = format!("{WAKE_PREFIX}{}", reasons.iter().map(|r| clean(r)).collect::<Vec<_>>().join("；"));
-    cut(&line, WAKE_MAX)
+    let mut line = WAKE_PREFIX.to_string();
+    let mut n = 0;
+    for r in reasons {
+        let r = clean(r);
+        let sep = if n == 0 { "" } else { "；" };
+        if line.len() + sep.len() + r.len() > WAKE_MAX {
+            if n == 0 {
+                return (cut(&format!("{line}{r}"), WAKE_MAX), 1);
+            }
+            break;
+        }
+        line += sep;
+        line += &r;
+        n += 1;
+    }
+    (line, n)
 }
 
 /// `s` in at most `max` bytes, ending in "…" when cut.
@@ -54,10 +69,14 @@ mod tests {
 
     #[test]
     fn wake_line_cut_at_char_boundary() {
-        assert_eq!(wake_line(&["a".into(), "b\nc".into()]), "巡检：a；b c");
-        let long = wake_line(&["中".repeat(2000)]);
-        assert!(long.len() <= WAKE_MAX, "{}", long.len());
+        assert_eq!(wake_line(&["a".into(), "b\nc".into()]), ("巡检：a；b c".to_string(), 2));
+        let (long, n) = wake_line(&["中".repeat(2000), "b".into()]);
+        assert!(long.len() <= WAKE_MAX && n == 1, "{}", long.len());
         assert!(long.ends_with('…') && long.starts_with(WAKE_PREFIX));
+        // Those that do not fit are left for the next line, whole.
+        let (line, n) = wake_line(&["中".repeat(900), "文".repeat(200), "x".into()]);
+        assert_eq!(n, 1, "{line}");
+        assert!(!line.contains('…'));
         assert_eq!(cut("abc", 3), "abc");
         assert_eq!(cut("中文字", 7), "中…");
     }

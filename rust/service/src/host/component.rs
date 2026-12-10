@@ -194,7 +194,7 @@ struct Host {
     allow_all: Arc<std::sync::Mutex<Option<String>>>,
     /// When the next patrol is due (Unix seconds); none: look at `round.json` first.
     next_round: Option<u64>,
-    /// How many queued reasons `Mem::wake` holds.
+    /// How many of the queued reasons `Mem::wake` carries.
     wake_n: usize,
     /// Why the patrol is not doing its work, while it is not.
     patrol_why: Option<String>,
@@ -499,9 +499,16 @@ impl Host {
             if v["busy"] == true && v["terms"].as_array().is_none_or(Vec::is_empty) {
                 return Err("有终端没有回应，看不清有哪些终端".into());
             }
-            Ok(patrol_terms::rows_from_ls(&v))
+            Ok((patrol_terms::rows_from_ls(&v), v["busy"] == true))
         });
         let Some((p, mut r)) = off_thread(move || {
+            // Those that did not answer are as they were: not gone.
+            let told = told.map(|(mut rows, busy)| {
+                if busy {
+                    p.fill_missing(&mut rows);
+                }
+                rows
+            });
             let r = p.round(told);
             (p, r)
         })
@@ -510,10 +517,16 @@ impl Host {
             self.patrol_why = Some(PATROL_SLOW.into());
             return;
         };
+        // As the Host's own `rapp emit` did: the reports are of its terminal.
+        let session = self.marked.clone().flatten();
         for e in &mut r.emits {
             let mut sink = false;
+            let mut body = json!({"level": e.level, "text": e.text});
+            if let Some(s) = &session {
+                body["session"] = json!(s);
+            }
             for _ in 0..Emit::TRIES {
-                sink = emit(&self.state, "host_report", &e.key, json!({"level": e.level, "text": e.text}));
+                sink = emit(&self.state, "host_report", &e.key, body.clone());
                 if sink {
                     break;
                 }
@@ -555,8 +568,9 @@ impl Host {
 
     /// What is queued to wake the Host.
     fn set_wake(&mut self, queued: Vec<String>) {
-        self.wake_n = queued.len();
-        self.mem.wake = (!queued.is_empty()).then(|| wake_line(&queued));
+        let (line, n) = wake_line(&queued);
+        self.wake_n = n;
+        self.mem.wake = (n > 0).then_some(line);
     }
 
     /// The answer of this machine's own rapp-term; the error is its text.

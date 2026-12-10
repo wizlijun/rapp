@@ -160,7 +160,7 @@ impl Patrol {
             None => (Vec::new(), Vec::new()),
         };
         for i in &answered {
-            wakes.push(format!("等你定第 {} 条有了答复：{}", i.n, chars(&i.text, 200)));
+            wakes.push(answered_reason(i));
         }
         let marks = rules::marks(&self.dir, &cfg.watch);
         let changed = rules::diff(self.marks_old.as_ref(), &marks);
@@ -211,7 +211,12 @@ impl Patrol {
         }
         if cfg.report.decide {
             for i in &new_q {
-                add(&format!("decide-{}", i.n), "ask", &chars(&i.text, 200), false);
+                let key = format!("decide-{}", i.n);
+                // Asked already, maybe in other words (`rapp host emit` when it was urgent): not again.
+                let asked = self.sent.get(&key).is_some_and(|s| s.sink && s.content != CLEARED);
+                if !asked {
+                    add(&key, "ask", &chars(&i.text, 200), false);
+                }
             }
             for i in &answered {
                 add(&format!("decide-{}", i.n), "clear", "", true);
@@ -261,7 +266,21 @@ impl Patrol {
         daily_text(&log, &events, &day)
     }
 
+    /// The terminals of the last round that are not in `rows`, put back: for a list some terminals did not answer to.
+    pub fn fill_missing(&self, rows: &mut Vec<Row>) {
+        for o in self.snap.iter().flat_map(|s| &s.rows) {
+            if !rows.iter().any(|r| r.id == o.id) {
+                rows.push(o.clone());
+            }
+        }
+    }
+
+    /// Writes the round. `queue`: the reasons to wake the Host go to `wake.json` too, before anything else is kept, so
+    /// that a round that fails halfway finds them again.
     pub fn finish(mut self, round: Round, dry: bool, queue: bool) -> Result<Outcome, String> {
+        if !dry && queue && !round.wakes.is_empty() {
+            push_wakes(&self.store, &round.wakes)?;
+        }
         let now = self.now.clone();
         let when = format!("{} {}", now.full(), now.zone);
         let mut errors = round.errors.clone();
@@ -331,21 +350,44 @@ impl Patrol {
             }
         }
         let error = (!errors.is_empty()).then(|| errors.join("；"));
+        let new_error = error.clone().filter(|_| error != self.info.last_error);
         let mut wakes = round.wakes;
-        if error.is_some() && error != self.info.last_error {
-            wakes.extend(error.clone());
-        }
         if !dry {
+            if let (true, Some(e)) = (queue, &new_error) {
+                push_wakes(&self.store, std::slice::from_ref(e))?;
+            }
             let info = RoundInfo { at: when, epoch: now.epoch, who: self.who.clone(), line: line.clone(), last_error: error };
             self.store.save(ROUND, &info)?;
-            if queue && !wakes.is_empty() {
-                let mut q: Vec<String> = self.store.load(WAKE).unwrap_or_default();
-                q.extend(wakes.iter().cloned());
-                self.store.save(WAKE, &q)?;
-            }
         }
+        wakes.extend(new_error);
         Ok(Outcome { line, wakes })
     }
+}
+
+/// What a `clear` is kept as.
+const CLEARED: &str = "（clear，空）";
+
+/// How long a command waits for a round that holds the lock.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// `reasons` at the end of the queue; the lock is held.
+fn push_wakes(s: &Store, reasons: &[String]) -> Result<(), String> {
+    let mut q: Vec<String> = s.load(WAKE).unwrap_or_default();
+    q.extend(reasons.iter().cloned());
+    s.save(WAKE, &q)
+}
+
+/// Why an answered item wakes the Host: the answer whole when it says `答复：`, the question short.
+fn answered_reason(i: &Item) -> String {
+    match i.text.split_once("答复：") {
+        Some((q, a)) => format!("等你定第 {} 条（{}）有了答复：{}", i.n, chars(q.trim(), 60), chars(a.trim(), 400)),
+        None => format!("等你定第 {} 条有了答复：{}", i.n, chars(&i.text, 200)),
+    }
+}
+
+/// A line of a round in the log: `时间 | 终端数 | 一句话 | 发了什么`.
+fn is_round(line: &str) -> bool {
+    line.matches(" | ").count() >= 3
 }
 
 /// The first of 现状.md's 手上的事.
@@ -378,6 +420,7 @@ fn is_date(s: &str) -> bool {
 /// The last day before `today` (YYYY-MM-DD) with a line in the log.
 pub fn last_patrol_day(log: &str, today: &str) -> Option<String> {
     log.lines()
+        .filter(|l| is_round(l))
         .filter_map(|l| l.get(..11).filter(|p| p.ends_with(' ') && is_date(&p[..10])).map(|p| p[..10].to_string()))
         .filter(|d| d.as_str() < today)
         .max()
@@ -385,7 +428,7 @@ pub fn last_patrol_day(log: &str, today: &str) -> Option<String> {
 
 /// The daily line of `day`: rounds, and which terminals were at a question or an error.
 pub fn daily_text(log: &str, events: &[Event], day: &str) -> Option<String> {
-    let lines: Vec<&str> = log.lines().filter(|l| l.starts_with(day) && l[day.len()..].starts_with(' ')).collect();
+    let lines: Vec<&str> = log.lines().filter(|l| l.starts_with(day) && l[day.len()..].starts_with(' ') && is_round(l)).collect();
     if lines.is_empty() {
         return None;
     }
@@ -444,6 +487,7 @@ pub fn wakes(dir: &Path) -> Vec<String> {
 /// The first `n` of [`wakes`] were sent.
 pub fn take_wakes(dir: &Path, n: usize) -> Result<(), String> {
     let s = Store::of(dir);
+    let _lock = s.lock_wait(LOCK_WAIT)?;
     let mut q: Vec<String> = s.load(WAKE).unwrap_or_default();
     q.drain(..n.min(q.len()));
     s.save(WAKE, &q)
@@ -453,6 +497,7 @@ pub fn take_wakes(dir: &Path, n: usize) -> Result<(), String> {
 /// Host when it is not what was said last time. True when it is new.
 pub fn note_error(dir: &Path, now: &Now, who: &str, error: &str) -> bool {
     let s = Store::of(dir);
+    let Ok(_lock) = s.lock_wait(LOCK_WAIT) else { return false };
     let mut info: RoundInfo = s.load(ROUND).unwrap_or_default();
     if info.last_error.as_deref() == Some(error) {
         return false;
@@ -462,10 +507,7 @@ pub fn note_error(dir: &Path, now: &Now, who: &str, error: &str) -> bool {
     info.at = format!("{} {}", now.full(), now.zone);
     // The time of the last round that ran stays: a round is due as before.
     let _ = s.save(ROUND, &info);
-    let mut q: Vec<String> = s.load(WAKE).unwrap_or_default();
-    q.push(format!("巡检自己出错：{error}"));
-    let _ = s.save(WAKE, &q);
-    true
+    push_wakes(&s, &[format!("巡检自己出错：{error}")]).is_ok()
 }
 
 /// The last round, if any.
@@ -510,15 +552,23 @@ pub fn view_rules(dir: &Path) -> Result<Vec<String>, String> {
     Ok(rules::diff(old.as_ref(), &rules::marks(dir, &cfg.watch)))
 }
 
-/// The rule files as they are now become the last round's: what `rapp host install` wrote wakes nobody. Only once
-/// there was a round.
-pub fn refresh_rules(dir: &Path) -> Result<(), String> {
+/// The files `written` (by `rapp host install`) as they are now become the last round's, so that they wake nobody;
+/// other changes still do. Only once there was a round.
+pub fn refresh_rules(dir: &Path, written: &[PathBuf]) -> Result<(), String> {
     let s = Store::of(dir);
     if !s.has(RULES) {
         return Ok(());
     }
+    let _lock = s.lock_wait(LOCK_WAIT)?;
     let cfg = Config::load(dir).unwrap_or_default();
-    s.save(RULES, &rules::marks(dir, &cfg.watch))
+    let mut old: Marks = s.load(RULES).unwrap_or_default();
+    for (k, v) in rules::marks(dir, &cfg.watch) {
+        let path = crate::config::rel(dir, &k).unwrap_or_default();
+        if written.contains(&path) {
+            old.insert(k, v);
+        }
+    }
+    s.save(RULES, &old)
 }
 
 /// What `rapp host init` did.
@@ -568,14 +618,14 @@ pub fn init(dir: &Path, rows: &[Row]) -> Result<Init, String> {
 pub fn emit_prepare(dir: &Path, key: &str, level: &str, content: &str, force: bool, now: &Now) -> Result<Option<Emit>, String> {
     Config::load(dir)?;
     let m: SentMap = Store::of(dir).load(sent::FILE).unwrap_or_default();
-    let kept = if level == "clear" { "（clear，空）" } else { content };
+    let kept = if level == "clear" { CLEARED } else { content };
     Ok((force || level == "clear" || sent::should_send(&m, key, kept, false)).then(|| Emit::new(key, level, content, now)))
 }
 
 /// `rapp host emit`, after: what came of it is kept.
 pub fn emit_record(dir: &Path, e: &Emit, sink: bool, said: &str, now: &Now) -> Result<(), String> {
     let s = Store::of(dir);
-    let _lock = s.lock()?;
+    let _lock = s.lock_wait(LOCK_WAIT)?;
     let mut m: SentMap = s.load(sent::FILE).unwrap_or_default();
     m.insert(e.key.clone(), Sent { time: now.stamp(), content: e.content.clone(), sink, result: said.into() });
     s.save(sent::FILE, &m)
@@ -693,7 +743,7 @@ mod tests {
     #[test]
     fn daily_once_a_day() {
         let h = Host::new();
-        std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:00 JST | 1 | a | b\n2026-12-09 10:00 JST | 1 | x 从 working 变成 blocked | b\n2026-12-09 10:15 JST | 1 | c | b\n").unwrap();
+std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:00 JST | 1 | a | b\n2026-12-09 10:00 JST | 1 | x 从 working 变成 blocked | b\n2026-12-09 10:15 JST | 1 | c | b\n").unwrap();
         init(h.dir(), &[]).unwrap();
         let (_, sent) = h.round(at(10, 0, 5), Ok(vec![]), true);
         assert_eq!(keys(&sent), ["daily"]);
@@ -737,12 +787,58 @@ mod tests {
         std::fs::write(h.dir().join("等你定.md"), "- [x] 一 答复：好\n- [x] 二 答复：可以\n- [ ] 三\n").unwrap();
         std::fs::write(h.dir().join("巡检清单.md"), "new rules").unwrap();
         let (o, sent) = h.round(at(10, 9, 0), Ok(vec![]), true);
-        assert_eq!(o.wakes, ["等你定第 2 条有了答复：二 答复：可以", "Host 的规则文件被改了：巡检清单.md 被改了"]);
+        assert_eq!(o.wakes, ["等你定第 2 条（二）有了答复：可以", "Host 的规则文件被改了：巡检清单.md 被改了"]);
         let k = keys(&sent);
         assert!(k.contains(&"decide-3") && k.contains(&"decide-2"), "{k:?}");
         let clear = sent.iter().find(|(k, _)| k == "decide-2").unwrap();
         assert_eq!(clear.1, "");
         assert!(sent.iter().any(|(k, t)| k == "decide-3" && t == "12-10 09:00 三"));
+    }
+
+    #[test]
+    fn an_urgent_ask_is_not_asked_again() {
+        let h = Host::new();
+        init(h.dir(), &[]).unwrap();
+        let n = at(10, 9, 0);
+        let e = emit_prepare(h.dir(), "decide-3", "ask", "急：要不要重启？", false, &n).unwrap().unwrap();
+        emit_record(h.dir(), &e, true, "{}", &n).unwrap();
+        std::fs::write(h.dir().join("等你定.md"), "- [x] 一 答复：好\n- [ ] 二\n- [ ] 2026-12-10 要不要重启（建议：重启）\n").unwrap();
+        let (_, sent) = h.round(at(10, 9, 15), Ok(vec![]), true);
+        assert!(!keys(&sent).contains(&"decide-3"), "{sent:?}");
+    }
+
+    #[test]
+    fn a_failed_round_keeps_its_wakes() {
+        let h = Host::new();
+        init(h.dir(), &[]).unwrap();
+        std::fs::write(h.dir().join("等你定.md"), "- [x] 一 答复：好\n- [x] 二 答复：行\n").unwrap();
+        let p = Patrol::begin(h.dir(), at(10, 9, 0), "component").unwrap();
+        let r = p.round(Ok(vec![]));
+        // round.json cannot be written: the wake is queued all the same.
+        std::fs::create_dir_all(h.dir().join(".rapp-host/round.json")).unwrap();
+        assert!(p.finish(r, false, true).is_err());
+        assert_eq!(wakes(h.dir())[0], "等你定第 2 条（二）有了答复：行");
+    }
+
+    #[test]
+    fn a_terminal_that_did_not_answer_is_not_gone() {
+        let h = Host::new();
+        init(h.dir(), &[row("1", "blocked", "3", "c"), row("2", "idle", "1", "c")]).unwrap();
+        let p = Patrol::begin(h.dir(), at(10, 9, 0), "cli").unwrap();
+        let mut rows = vec![row("2", "idle", "1", "c")];
+        p.fill_missing(&mut rows);
+        let r = p.round(Ok(rows));
+        assert!(r.emits.iter().all(|e| e.key != "patrol"));
+        drop(p.finish(r, true, false));
+    }
+
+    #[test]
+    fn install_hides_only_what_it_wrote() {
+        let h = Host::new();
+        init(h.dir(), &[]).unwrap();
+        std::fs::write(h.dir().join("巡检清单.md"), "owner changed it").unwrap();
+        crate::install::install(h.dir(), crate::install::Harness::Claude).unwrap();
+        assert_eq!(view_rules(h.dir()).unwrap(), ["巡检清单.md 被改了"]);
     }
 
     #[test]
@@ -790,7 +886,10 @@ mod tests {
     fn helpers() {
         assert_eq!(first_task("- 手上的事：\n  1. 第 1 轮实验。\n  2. x\n").as_deref(), Some("第 1 轮实验。"));
         assert_eq!(first_task("没有"), None);
-        assert_eq!(last_patrol_day("2026-12-08 x\n2026-12-10 y\nzz\n2026-12-09 z\n", "2026-12-10").as_deref(), Some("2026-12-09"));
+        let l = |d: &str| format!("{d} 10:00 JST | 1 | a | b\n");
+        let log = format!("{}{}zz\n{}2026-12-09 我处理了等你定第 7 条\n", l("2026-12-08"), l("2026-12-10"), l("2026-12-09"));
+        assert_eq!(last_patrol_day(&log, "2026-12-10").as_deref(), Some("2026-12-09"));
+        assert_eq!(daily_text(&log, &[], "2026-12-09").unwrap(), "12-09（上一个有巡检的日子）巡检了 1 轮，没有终端 blocked 或 error");
         assert_eq!(went_bad("21 个终端，zsh-2-2 从 done 变成 blocked；a.b 从 x 变成 error；c 从 blocked 变成 working"), [("zsh-2-2".to_string(), "blocked".to_string()), ("a.b".into(), "error".into())]);
     }
 }
