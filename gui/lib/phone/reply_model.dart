@@ -108,12 +108,23 @@ class CardReply {
 CardReply replyOf(HomeItem item, {required TermRow? row, required bool deviceReply}) {
   if (item.kind != HomeKind.waiting && item.kind != HomeKind.done) return const CardReply.none();
   final parts = item.id.split('\n');
-  if (parts.length != 3 || parts[0] != 'term' || row == null || !row.reply || !deviceReply) return const CardReply.none();
+  if (parts.length != 3 || parts[0] != 'term' || row == null) return const CardReply.none();
   final target = ReplyTarget(parts[1], parts[2]);
+  if (item.kind == HomeKind.done) {
+    if (!row.reply || !deviceReply) return const CardReply.none();
+    return CardReply(ReplyKind.done, target: target, seq: row.ps?.seq, voice: true);
+  }
+  return replyOfRow(target, row, deviceReply: deviceReply, points: item.points);
+}
+
+/// The buttons of the question [row] of [target] waits on, for anywhere it is answered (the phone's card, the desktop's
+/// 「需要你」 row): none unless the device can answer without a view. [points]: a plan's review points, without which a
+/// plan gets none.
+CardReply replyOfRow(ReplyTarget target, TermRow row, {required bool deviceReply, List<String>? points}) {
+  if (!row.reply || !deviceReply) return const CardReply.none();
   final seq = row.ps?.seq;
-  if (item.kind == HomeKind.done) return CardReply(ReplyKind.done, target: target, seq: seq, voice: true);
   if (row.ps?.app == 'rapp') return _rapp(target, seq, row);
-  return _ofTool(item, row, target, seq).withNotes(noteLines(row.notes));
+  return _ofTool(points, row, target, seq).withNotes(noteLines(row.notes));
 }
 
 /// A card of rapp (exec-permission spec §4.7): what a terminal asks to run, allowed once or not, by a person only.
@@ -132,7 +143,7 @@ CardReply _rapp(ReplyTarget target, int? seq, TermRow row) {
       denySays: true);
 }
 
-CardReply _ofTool(HomeItem item, TermRow row, ReplyTarget target, int? seq) {
+CardReply _ofTool(List<String>? points, TermRow row, ReplyTarget target, int? seq) {
   final tool = toolOf(row);
   if (tool?.id == 'opencode') return _opencode(target, row.ps!);
   if (tool?.id == 'codex' && row.ps?.kind == 'permission' && row.ps?.ask?.kind == 'command') return _codex(target, seq, row.ps!.ask!);
@@ -157,7 +168,6 @@ CardReply _ofTool(HomeItem item, TermRow row, ReplyTarget target, int? seq) {
       if (!keys.options) return const CardReply.none();
       return CardReply(ReplyKind.options, target: target, seq: seq, options: o.options);
     case AskPlan _:
-      final points = item.points;
       if (keys.planOk == null || keys.planRevise == null || points == null || points.isEmpty) {
         return const CardReply.none();
       }

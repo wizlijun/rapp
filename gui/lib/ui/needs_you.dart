@@ -4,8 +4,11 @@
 // warning or an AI quota is only a reminder, with no button; ✕ on a load warning is for good (§12). The only thing
 // that may come looking for the person is 等你 (§0), so nothing here opens by itself. 「已忽略 N」 at the bottom holds
 // what was ignored.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../phone/reply_model.dart';
 import 'components_page.dart' show componentsRoute, componentsSourceOf;
 import 'controls.dart';
 import 'corner_popover.dart';
@@ -186,6 +189,7 @@ class _NeedsList extends StatelessWidget {
     final grey = n.greyWord;
     final text = grey != null ? '${n.text} · $grey' : n.text;
     final button = grey != null ? null : _button(n, go);
+    final answers = grey != null ? null : _answers(n);
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
@@ -201,20 +205,23 @@ class _NeedsList extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
           child: Row(children: [
             Expanded(
-              child: Semantics(
-                container: true,
-                button: grey == null,
-                label: grey != null ? '${n.text}，$grey' : '${n.text}，$where',
-                excludeSemantics: true,
-                onTap: grey != null
-                    ? null
-                    : () {
-                        state.logNeedAct(n, 'go');
-                        go();
-                      },
-                child: Text(text,
-                    maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: grey != null ? t.muted : t.text)),
-              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                Semantics(
+                  container: true,
+                  button: grey == null,
+                  label: grey != null ? '${n.text}，$grey' : '${n.text}，$where',
+                  excludeSemantics: true,
+                  onTap: grey != null
+                      ? null
+                      : () {
+                          state.logNeedAct(n, 'go');
+                          go();
+                        },
+                  child: Text(text,
+                      maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: grey != null ? t.muted : t.text)),
+                ),
+                ?answers,
+              ]),
             ),
             if (button != null) ...[const SizedBox(width: 8), button],
             _ignore(c, t, n),
@@ -265,6 +272,40 @@ class _NeedsList extends StatelessWidget {
       case NeedKind.resource || NeedKind.aiUsage:
         return null;
     }
+  }
+
+  /// 「允许这一次」 and 「拒绝」 under a terminal row's sentence, with the phone's keys (answer-in-place spec §2); null when
+  /// the phone would give neither. A refusal (the question moved, someone typed) is left alone: the row goes when the
+  /// question does.
+  Widget? _answers(NeedItem n) {
+    if (n.kind != NeedKind.terminal) return null;
+    final reply = _replyOf(n);
+    final allow = reply.allow, deny = reply.deny;
+    if (reply.kind != ReplyKind.approve || (allow == null && deny == null)) return null;
+    VoidCallback? send(String action, List<String> keys) => !state.hubUsable
+        ? null
+        : () {
+            state.logNeedAct(n, action);
+            unawaited(state.hub?.replyTerm(n.device!, n.target, seq: reply.seq, keys: keys).catchError((Object _) {}));
+          };
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Wrap(spacing: 8, runSpacing: 4, children: [
+        if (allow != null)
+          RappButton.accent(key: Key('need-allow-${n.target}'), label: '允许这一次', onPressed: send('allow', allow)),
+        if (deny != null) RappButton.secondary(key: Key('need-deny-${n.target}'), label: '拒绝', onPressed: send('deny', deny)),
+      ]),
+    );
+  }
+
+  /// The phone's buttons for terminal row [n] (answer-in-place spec §2): only while its device lists it, and the
+  /// device answers without a view (this machine's own always does).
+  CardReply _replyOf(NeedItem n) {
+    final device = n.device;
+    final row = state.hub?.termLists[device]?.terms.where((r) => r.id == n.target).firstOrNull;
+    if (device == null || row == null || row.ps?.state != 'blocked') return const CardReply.none();
+    final reply = deviceCanReply(state.probes, device) || device == state.monitor?.status?.id;
+    return replyOfRow(ReplyTarget(device, n.target), row, deviceReply: reply);
   }
 
   /// ✕: 忽略这一条 (needs-ignore spec §4); for a load row, for good (§12).
