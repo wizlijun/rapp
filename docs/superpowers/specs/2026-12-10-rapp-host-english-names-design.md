@@ -43,6 +43,8 @@
 | `派活/<名>-任务单.md` | `crew/<名>-task.md` | |
 | `派活/<名>-交付总结.md` | `crew/<名>-report.md` | |
 | `实验/已发.md`、`已发.md` | `lab/sent.md` | 只用来导入旧的发送记录 |
+| `实验/周结-<日期>.md` | `log/weekly-<日期>.md` | 用户 2026-12-11 补定 |
+| `实验/记录.md` | `lab/notes.md` | 用户 2026-12-11 补定 |
 
 用户否掉的：`TRAITS`（不认识）、`MEMORY`（和通用记忆混淆）、`ATTRIBUTES`。
 
