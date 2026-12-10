@@ -62,7 +62,7 @@ void main() {
 
       test('lists them; an item without seen is one that is not on the screen', () async {
         final f = files.list('111', 'term:pty:a');
-        expect(t.sent.last, {'cmd': 'res_ls', 'id': '111', 'term': 'term:pty:a', 'req': anything});
+        expect(t.sent.last, {'cmd': 'res_ls', 'id': '111', 'term': 'term:pty:a', 'dirs': true, 'req': anything});
         answer({
           'event': 'res_ls',
           'id': '111',
@@ -129,6 +129,26 @@ void main() {
         f = files.openThere('111', 'rapp://1');
         answer({'event': 'error', 'error': 'no app'});
         await expectLater(f, throwsA(isA<FileError>().having((e) => e.why, 'why', 'no app')));
+      });
+
+      test('says what is in a folder, and why not', () async {
+        var f = files.listDir('111', 'rapp://111/t/w/docs');
+        expect(t.sent.last, {'cmd': 'res_dir', 'id': '111', 'addr': 'rapp://111/t/w/docs', 'req': anything});
+        answer({
+          'event': 'res_dir',
+          'id': '111',
+          'path': '/w/docs',
+          'items': [
+            {'name': 'sub', 'path': '/w/docs/sub', 'addr': 'rapp://111/t/w/docs/sub', 'dir': true, 'enter': true},
+          ],
+          'more': 4,
+        });
+        final l = await f;
+        expect((l.path, l.more), ('/w/docs', 4));
+        expect([for (final e in l.entries) (e.name, e.dir, e.enter)], [('sub', true, true)]);
+        f = files.listDir('111', 'rapp://1');
+        answer({'event': 'error', 'error': 'unknown op'});
+        await expectLater(f, throwsA(isA<FileError>().having((e) => e.why, 'why', 'unknown op')));
       });
 
       test('stop names the address', () async {

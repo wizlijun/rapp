@@ -53,6 +53,9 @@ class FakeFiles implements FilesApi {
 
   @override
   Future<({String app, String name})> openThere(String device, String addr) => throw UnimplementedError();
+
+  @override
+  Future<DirListing> listDir(String device, String addr) async => throw const FileError('unknown op');
   @override
   FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false}) {
     puts.add(FakePut(device, term, file, again, onProgress));

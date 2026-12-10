@@ -178,7 +178,7 @@ class FakeService {
         case 'res_ls' || 'res_get' when holdFiles:
           s.done.then((_) {}, onError: (_) {});
           filesHeld.add(s);
-        case 'res_ls' || 'res_get' || 'res_open' when replies[m['cmd']] != null:
+        case 'res_ls' || 'res_get' || 'res_open' || 'res_dir' when replies[m['cmd']] != null:
           s.write('${jsonEncode(replies[m['cmd']])}\n');
         case 'set_component':
           s.write('${jsonEncode(replies['set_component'] ?? {'ok': true, 'component': {'id': m['id'], 'on': m['on']}})}\n');
@@ -1179,7 +1179,7 @@ void main() {
         expect(l.looked, isFalse);
         expect(l.items, const [TermFile(addr: 'rapp://1', path: '/w/a.md', size: 5, seen: ['a.md'])]);
         expect(svc.received, [
-          {'cmd': 'res_ls', 'device': '111', 'term': 'term:pty:a'},
+          {'cmd': 'res_ls', 'device': '111', 'term': 'term:pty:a', 'dirs': true},
         ]);
         expect(l.opens, isFalse);
         svc.replies['res_ls']!['opens'] = true;
@@ -1198,6 +1198,29 @@ void main() {
         }
         svc.replies['res_open'] = {'ok': true};
         await expectLater(files.openThere('111', 'rapp://1'), throwsA(isA<FileError>()));
+      });
+
+      test('says what is in a folder, and why not', () async {
+        svc.replies['res_dir'] = {
+          'ok': true,
+          'path': '/w/docs',
+          'items': [
+            {'name': 'a.md', 'path': '/w/docs/a.md', 'addr': 'rapp://111/t/w/docs/a.md', 'size': 3},
+          ],
+          'more': 0,
+        };
+        final l = await files.listDir('111', 'rapp://111/t/w/docs');
+        expect((l.path, l.more), ('/w/docs', 0));
+        expect([for (final e in l.entries) (e.name, e.size)], [('a.md', 3)]);
+        expect(svc.received, [
+          {'cmd': 'res_dir', 'addr': 'rapp://111/t/w/docs'},
+        ]);
+        for (final (e, why) in [('denied', 'denied'), ('unknown op', 'unknown op'), ('unknown cmd', 'old service')]) {
+          svc.replies['res_dir'] = {'ok': false, 'error': e};
+          await expectLater(files.listDir('111', 'rapp://1'), throwsA(isA<FileError>().having((e) => e.why, 'why', why)));
+        }
+        svc.replies['res_dir'] = {'ok': true, 'items': []};
+        await expectLater(files.listDir('111', 'rapp://1'), throwsA(isA<FileError>().having((e) => e.why, 'why', 'bad reply')));
       });
 
       test('an older device has no list, any other error is thrown', () async {

@@ -305,14 +305,14 @@ class TermFiles extends ChangeNotifier {
     final byAddr = {for (final f in got) f.addr: f};
     final now = {
       for (final f in got)
-        for (final w in f.seen) w: TermFile(addr: f.addr, path: f.path, size: f.size),
+        for (final w in f.seen) w: TermFile(addr: f.addr, path: f.path, size: f.size, dir: f.dir),
     };
     // Still there, and no file any more.
     final gone = _written().intersection(written).difference(now.keys.toSet());
     final next = <String, TermFile>{
       for (final MapEntry(key: w, value: f) in _known.entries)
         if (!now.containsKey(w) && !gone.contains(w))
-          w: TermFile(addr: f.addr, path: f.path, size: byAddr[f.addr]?.size ?? f.size),
+          w: TermFile(addr: f.addr, path: f.path, size: byAddr[f.addr]?.size ?? f.size, dir: f.dir),
       ...now,
     };
     while (next.length > _maxWritings) {
@@ -323,7 +323,7 @@ class TermFiles extends ChangeNotifier {
     if (same) return;
     final seen = <TermFile, List<String>>{};
     next.forEach((w, f) => (seen[f] ??= []).add(w));
-    _files = [for (final MapEntry(key: f, value: s) in seen.entries) TermFile(addr: f.addr, path: f.path, size: f.size, seen: s)];
+    _files = [for (final MapEntry(key: f, value: s) in seen.entries) TermFile(addr: f.addr, path: f.path, size: f.size, seen: s, dir: f.dir)];
     notifyListeners();
   }
 

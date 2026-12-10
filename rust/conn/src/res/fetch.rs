@@ -313,7 +313,7 @@ async fn referred(giver: &impl Giver, device: &str, term: &str, path: &str, got:
         Some(files)
     };
     let mut files = tokio::task::spawn_blocking(look).await.ok()?.filter(|f| !f.is_empty())?;
-    let (_, list) = giver.ask(&Op::ResList { term: term.into() }).await.ok()?;
+    let (_, list) = giver.ask(&Op::ResList { term: term.into(), dirs: false }).await.ok()?;
     let list = made_anew(&list, device, term);
     let listed: HashSet<String> = list["items"].as_array()?.iter().filter_map(|i| in_addr(i["addr"].as_str()?)).collect();
     files.retain(|f| listed.contains(f));
@@ -338,6 +338,9 @@ pub fn made_anew(reply: &Value, id: &str, term: &str) -> Value {
         }
         if i["own"] == true {
             item["own"] = json!(true);
+        }
+        if i["dir"] == true {
+            item["dir"] = json!(true);
         }
         Some(item)
     };
@@ -429,6 +432,15 @@ mod tests {
         assert_eq!(opens(json!(true)), Some(json!(true)));
         for none in [json!(false), json!(null), json!(1), json!("true")] {
             assert_eq!(opens(none.clone()), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn made_anew_tells_which_items_are_folders() {
+        let dir = |d: Value| made_anew(&ok(json!({"items": [{"path": "/a", "dir": d}]})), "123456789", "t")["items"][0].get("dir").cloned();
+        assert_eq!(dir(json!(true)), Some(json!(true)));
+        for none in [json!(false), json!(null), json!(1), json!("yes"), json!("true")] {
+            assert_eq!(dir(none.clone()), None, "{none}");
         }
     }
 

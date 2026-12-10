@@ -271,6 +271,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                         telling(work, at, &mut w, "got", cmd["progress"] == true).await
                     }
                     "res_open" => crate::res::there::ask(state, &cmd).await,
+                    "res_dir" => crate::res::dir::ask(state, &cmd).await,
                     "res_put" => {
                         let (far, at) = tokio::sync::watch::channel((0, 0));
                         let work = attended(lines.get_mut(), |asker| res_put(state, &cmd, far, asker));
@@ -548,21 +549,22 @@ pub(crate) fn device_or_id(state: &State, name: &str) -> Device {
     }
 }
 
-/// `res_ls` `{"term","device"?}`: what a session has handed over; without `device`, a session of this device. With it,
-/// this device's own answer or the other one's, with its `device` and `name`.
+/// `res_ls` `{"term","device"?,"dirs"?}`: what a session has handed over; without `device`, a session of this device. With
+/// it, this device's own answer or the other one's, with its `device` and `name`. `dirs`: folders too.
 async fn res_ls(state: &Arc<State>, cmd: &Value) -> Value {
     let term = &rapp_term::key::stored_id(cmd["term"].as_str().unwrap_or(""));
-    let Some(name) = cmd["device"].as_str() else { return crate::res::local::list(state, term).await };
+    let dirs = cmd["dirs"] == true;
+    let Some(name) = cmd["device"].as_str() else { return crate::res::local::list(state, term, dirs).await };
     let (mut r, id, dname) = match device_or_id(state, name) {
         Device::Local => {
             let (id, dname) = {
                 let cfg = state.cfg.lock().unwrap();
                 (cfg.id.clone().unwrap_or_default(), cfg.name.clone())
             };
-            (crate::res::local::list(state, term).await, id, dname)
+            (crate::res::local::list(state, term, dirs).await, id, dname)
         }
         Device::Unknown => return err("unknown name"),
-        Device::Remote(id, dname) => (crate::res::serve::list_of(state, &id, term).await, id, dname),
+        Device::Remote(id, dname) => (crate::res::serve::list_of(state, &id, term, dirs).await, id, dname),
     };
     r["device"] = json!(id);
     r["name"] = json!(dname);

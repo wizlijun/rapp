@@ -1355,7 +1355,7 @@ class HubFiles implements FilesApi {
 
   @override
   Future<FileList?> list(String device, String term) async {
-    final m = await hub._request({'cmd': 'res_ls', 'id': device, 'term': term}, 'res_ls');
+    final m = await hub._request({'cmd': 'res_ls', 'id': device, 'term': term, 'dirs': true}, 'res_ls');
     return m['unsupported'] == true ? null : FileList.from(m);
   }
 
@@ -1367,6 +1367,15 @@ class HubFiles implements FilesApi {
   FilePreviewGet preview(String device, String addr,
           {void Function(int pct, int ahead)? onMaking, void Function(int got, int size)? onProgress}) =>
       _HubPreview(hub, device, addr, onMaking, onProgress);
+
+  @override
+  Future<DirListing> listDir(String device, String addr) async {
+    try {
+      return DirListing.from(await hub._request({'cmd': 'res_dir', 'id': device, 'addr': addr}, 'res_dir'));
+    } on HubException catch (e) {
+      throw FileError(e.message);
+    }
+  }
 
   @override
   Future<({String app, String name})> openThere(String device, String addr) async {
