@@ -266,6 +266,8 @@ Host 有了自己的档案：干了多久、干了多少、钱花得值不值，
 
 先在 Mac 上 `sudo rapp screen install`，人在机器前。
 
+**已知问题（2026-12-10，用户在另一台 Mac 上遇到）**：用过 rApp 的「登录窗口」/测试程序后，那台 Mac 的快速切换用户点了没反应，loginwindow 日志 `switchToUser called with mSwitchInProgress already, exiting`；注销一次恢复。怀疑 `CGSCreateLoginSession` 绕过了 loginwindow 的 FUS 状态。待用户贴 `log show --last 2d … loginwindow | grep FUSServer…` 确认后，改成请 loginwindow 自己切（SACSwitchToLoginWindow），并在切换后核对屏幕确实到了登录窗口。修好前别在那台 Mac 上用「登录窗口」。
+
 **合并时还没做的**：计划 Task 1（正式签名的 rapp-host 在登录窗口和 rapptest 里能不能抓到画面）用户 2026-12-09 决定先合并、第二天再测：`sudo .worktrees/login-window/scripts/probe-login-entry/start.sh rapptest --host`。抓不到就改走规格 §3 的 C（系统「屏幕共享」）。规格 `docs/superpowers/specs/2026-12-08-rapp-login-window-design.md` §7。
 
 - [ ] 0 没装组件时，屏幕在登录窗口 →「桌面」那一行写「屏幕上是登录窗口，要装系统组件才能看到」并给出命令
@@ -3548,6 +3550,14 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 6b. 手机走 5G，锁屏一分钟再打开 rApp，进 OpenCode 终端：「⋯」里的命令几秒内就能点，不再灰半分钟（分支 `fix/terms-rewatch`：要终端列表的连接断了就马上重要一次，不再先等 30 秒）。「用量」弹的是 OpenCode 自己的窗口，用户说进终端操作即可，不用处理。
 - [x] 7. 开着 OpenCode 重启电脑，恢复终端：提示符上预填的是 `opencode … --continue`。（2026-12-09 0.15.164 模拟重启：强杀 oc-read2 的 `rapp-term run` 后 `rapp term restore oc-read2`，提示符是 `opencode --continue`。注意：账户不在屏幕前台（屏幕停在登录窗口）时，恢复卡在「macOS 正在询问」，可屏幕上根本没有弹框；登录回前台后才成功。）
 - [ ] 8. Linux、Windows 没试过：前台程序名、确认框的样子。
+
+## 账户不在屏幕上时开终端（分支 `fix/term-offscreen-consent`，2026-12-10，issue RAPP-261210-02）实机检查
+
+起因：CC001 屏幕停在登录窗口时恢复终端，报「macOS 正在问…去那台 Mac 上答」，可屏幕上没有框。现在 macOS 要问、而本账户不在屏幕上（`/dev/console` 不属于本账户）时，改说「屏幕上不是这个账户，先登录」。授权框照旧会请求，登录后应能看到。
+
+- [ ] 1. 一台 Mac 上还没允许 rApp 控制 Ghostty（或在「自动化」里关掉），切到登录窗口（先问用户、人在机器前），从另一台设备新建终端：提示「被控 Mac 的屏幕上现在不是这个账户…先在那台 Mac 上登录这个账户」，并切到它的桌面，看到的是登录窗口。
+- [ ] 2. 同上用 `rapp term restore <名字>`：说「这台 Mac 的屏幕上现在不是这个账户…」，不再是英文。
+- [ ] 3. 登录回去后：授权框在不在屏幕上；点「允许」后再新建能开。
 
 ## X-ASR 离线语音实机检查（分支 `feat/xasr`，规格 `docs/superpowers/specs/2026-12-08-rapp-xasr-design.md`）
 

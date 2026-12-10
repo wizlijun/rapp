@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 pub const NO_DIR: &str = "Host 的目录不见了";
 pub const NO_DESKTOP: &str = "桌面没有登录，开不出终端窗口";
 pub const ASKING: &str = "系统在问能不能控制终端，请在这台电脑上点允许";
+pub const NOT_ON_SCREEN: &str = "这台电脑的屏幕上不是这个账户，系统没法问授权；先在这台电脑上登录这个账户";
 pub const DIALOG: &str = "这台电脑上弹出了系统的询问，请去看一下";
 pub const DENIED: &str = "系统不让 rApp 控制终端，请在“系统设置 › 隐私与安全性 › 自动化”里允许";
 pub const UNCLEAR: &str = "有终端没有应答，看不清 Host 在不在，先不开新的";
@@ -584,6 +585,7 @@ impl Mem {
             Some(launch::NO_DESKTOP) => NO_DESKTOP.into(),
             Some(rapp_term::config::OFF) => TERM_OFF.into(),
             Some(launch::GHOSTTY_DENIED | launch::ITERM_DENIED) => DENIED.into(),
+            Some(launch::OFFSCREEN) => NOT_ON_SCREEN.into(),
             Some(e) if is_asking(e) => ASKING.into(),
             // It may be about anything.
             Some(e) if sysdialog::is_message(e) => DIALOG.into(),
@@ -1098,6 +1100,7 @@ mod tests {
             (launch::GHOSTTY_NO_ANSWER, asking),
             (launch::ITERM_ASKING, asking),
             (launch::ITERM_NO_ANSWER, asking),
+            (launch::OFFSCREEN, "这台电脑的屏幕上不是这个账户，系统没法问授权；先在这台电脑上登录这个账户"),
             (&dialog, "这台电脑上弹出了系统的询问，请去看一下"),
             (launch::GHOSTTY_DENIED, "系统不让 rApp 控制终端，请在“系统设置 › 隐私与安全性 › 自动化”里允许"),
             // Allowed, only slow: nothing for the user to click.
