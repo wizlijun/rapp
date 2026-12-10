@@ -5,6 +5,7 @@
 pub mod config;
 pub mod decide;
 pub mod install;
+pub mod profile;
 pub mod round;
 pub mod rules;
 pub mod sent;
