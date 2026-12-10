@@ -1,5 +1,7 @@
 //! `rapp-host.json` (spec §4): the owner's rules. Every field may be left out; one not known is refused.
 
+use crate::profile::Profile;
+use chrono::{Local, NaiveDate};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -31,6 +33,7 @@ pub struct Config {
     pub files: Files,
     pub watch: Vec<String>,
     pub max_events: usize,
+    pub profile: Option<Profile>,
 }
 
 impl Default for Config {
@@ -48,6 +51,7 @@ impl Default for Config {
                 .map(String::from)
                 .to_vec(),
             max_events: 2000,
+            profile: None,
         }
     }
 }
@@ -55,8 +59,19 @@ impl Default for Config {
 impl Config {
     /// The whole default, as `rapp host init` writes it.
     pub fn default_json() -> String {
+        Config::default_json_inner(None)
+    }
+
+    /// The default with a `profile` of the Host's name and today as the start day.
+    /// A name longer than a profile's (a terminal's may be) is cut to fit: `check` would refuse it.
+    pub fn default_json_with(name: &str, today: NaiveDate) -> String {
+        let name: String = name.chars().take(crate::profile::NAME_MAX).collect();
+        Config::default_json_inner(Some(json!({"name": name, "since": today.format("%Y-%m-%d").to_string()})))
+    }
+
+    fn default_json_inner(profile: Option<Value>) -> String {
         let c = Config::default();
-        let v = json!({
+        let mut v = json!({
             "version": 1,
             "every_minutes": c.every_minutes,
             "report": {"bad": true, "recovered": true, "status": true, "decide": true, "daily": true},
@@ -65,6 +80,9 @@ impl Config {
             "watch": c.watch,
             "max_events": c.max_events,
         });
+        if let Some(p) = profile {
+            v["profile"] = p;
+        }
         serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"
     }
 
@@ -79,6 +97,11 @@ impl Config {
     }
 
     pub fn parse(v: &Value) -> Result<Config, String> {
+        Config::parse_at(v, Local::now().date_naive())
+    }
+
+    /// `parse` with the local date given.
+    pub fn parse_at(v: &Value, today: NaiveDate) -> Result<Config, String> {
         let mut c = Config::default();
         let o = v.as_object().ok_or("要是一个 JSON 对象")?;
         for (k, v) in o {
@@ -140,6 +163,7 @@ impl Config {
                 "max_events" => {
                     c.max_events = v.as_u64().filter(|n| (10..=100_000).contains(n)).ok_or("max_events 要是 10 到 100000 的整数")? as usize;
                 }
+                "profile" => c.profile = Some(Profile::parse(v, today)?),
                 _ => return Err(format!("不认识的字段：{k}")),
             }
         }

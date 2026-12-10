@@ -242,6 +242,13 @@ pub enum Op {
     AiUsageLink { provider: String, on: bool },
     /// Drop the device's AI usage records. A key-trusted device only.
     AiUsageClear,
+    /// The Host's profile (Host profile spec 2026-12-10 §4.7): what `rapp host profile --json` prints, with
+    /// `"avatar": {"tag","mime","data"?}` (data in base64, left out when `avatar` is the tag the asker has already).
+    /// `component_off` while the Host component is off. A key-trusted device only. An older device answers "unknown op".
+    HostProfile {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        avatar: Option<String>,
+    },
     /// What is open for the Host Agent terminal, the 4 classes there are, and the audit lines of the last 7 days
     /// (exec-permission spec §4.3, §4.9): `{"ok":true,"open":[..],"builtin":[..],"recent":[..],"why"?}`. A key-trusted
     /// device only: the lines have what was run, word for word.
@@ -274,7 +281,7 @@ pub enum Op {
 impl Op {
     /// Whether it may go out at most once: done twice, an `open` makes two terminals and a `send` types twice.
     pub fn once(&self) -> bool {
-        matches!(self, Op::TermCmd { cmd, .. } if matches!(cmd.as_str(), "open" | "send" | "end"))
+        matches!(self, Op::TermCmd { cmd, .. } if matches!(cmd.as_str(), "open" | "send" | "end" | "park" | "resume"))
     }
 }
 
@@ -482,6 +489,16 @@ mod tests {
     }
 
     #[test]
+    fn host_profile_roundtrip() {
+        assert_eq!(serde_json::to_value(Op::HostProfile { avatar: None }).unwrap(), json!({"op":"host_profile"}));
+        let op = Op::HostProfile { avatar: Some("0123456789abcdef".into()) };
+        let j = json!({"op":"host_profile","avatar":"0123456789abcdef"});
+        assert_eq!(serde_json::to_value(&op).unwrap(), j);
+        assert_eq!(serde_json::from_value::<Op>(j).unwrap(), op);
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_profile"})).unwrap(), Op::HostProfile { avatar: None });
+    }
+
+    #[test]
     fn trust_ops_have_their_json_shape() {
         assert_eq!(serde_json::to_value(Op::Trust).unwrap(), json!({"op":"trust"}));
         assert_eq!(
@@ -537,12 +554,12 @@ mod tests {
 
     #[test]
     fn term_cmd_wire() {
-        for cmd in ["ls", "find", "open", "send", "read", "end"] {
+        for cmd in ["ls", "find", "open", "send", "read", "end", "park", "resume"] {
             let v = json!({"op":"term_cmd","cmd":cmd,"args":{"name":"w"}});
             let op = Op::TermCmd { cmd: cmd.into(), caller: None, args: json!({"name":"w"}) };
             assert_eq!(serde_json::to_value(&op).unwrap(), v);
             assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
-            assert_eq!(op.once(), matches!(cmd, "open" | "send" | "end"), "{cmd}");
+            assert_eq!(op.once(), matches!(cmd, "open" | "send" | "end" | "park" | "resume"), "{cmd}");
         }
         let v = json!({"op":"term_cmd","cmd":"end","caller":{"term":"term:pty:a","name":"boss"},"args":{"term":"term:pty:k"}});
         let caller = FarCaller { term: "term:pty:a".into(), name: "boss".into(), gone: None };

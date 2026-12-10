@@ -396,6 +396,7 @@ mod tests {
             input_at: AtomicU64::new(0),
             input_ms: AtomicU64::new(0),
             seq_ms: AtomicU64::new(0),
+            working_ms: AtomicU64::new(0),
             next: Mutex::new(None),
             ps_seq: AtomicU64::new(0),
             shell_last: std::sync::atomic::AtomicBool::new(false),
@@ -407,6 +408,9 @@ mod tests {
             first: Mutex::default(),
             end: tokio::sync::Notify::new(),
             end_by: Default::default(),
+            parking: Default::default(),
+            parked: Default::default(),
+            filled: Default::default(),
             prompted: tokio::sync::Notify::new(),
             secret_asked: std::sync::atomic::AtomicBool::new(false),
             #[cfg(unix)]
@@ -419,6 +423,7 @@ mod tests {
             window_off: std::sync::atomic::AtomicU64::new(0),
             #[cfg(unix)]
             nested: false,
+            convo: Mutex::default(),
         };
         (Arc::new(sh), rx)
     }

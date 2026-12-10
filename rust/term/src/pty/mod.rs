@@ -3,6 +3,7 @@ pub mod ask;
 pub mod conpty;
 pub mod consent;
 pub mod console;
+pub mod convo;
 pub mod fg;
 pub mod fit;
 pub mod ghostty_size;
@@ -14,6 +15,7 @@ pub mod launch;
 pub mod launch_win;
 pub mod local;
 pub mod mask;
+pub mod park;
 pub mod saved;
 #[cfg(unix)]
 pub mod pr;
@@ -100,6 +102,8 @@ pub struct Shared {
     pub input_ms: AtomicU64,
     /// The Unix millisecond at which the current `ps.seq` was set; 0 when there is no status.
     pub seq_ms: AtomicU64,
+    /// The Unix millisecond at which the program last went to `working`, after the last input before that; 0 for never.
+    pub working_ms: AtomicU64,
     /// The rest of a reply that takes more than one step. Locked after `ps` and `shell`.
     pub next: Mutex<Option<reply::Step>>,
     /// How often `ps` changed (`ps.seq`), its going away counted: the program's part of [`st::St::seq`]. Set under `ps`.
@@ -121,6 +125,14 @@ pub struct Shared {
     pub end: tokio::sync::Notify,
     /// Whose command the first `end` op came from; none in it for a person's.
     pub end_by: std::sync::OnceLock<Option<crate::by::By>>,
+    /// A `park` is under way (it may tag the conversation and wait for that): a second one is refused.
+    pub parking: AtomicBool,
+    /// The run ends as it was put away (`park`), to be taken up again: told as `parked` rather than `ended`. Set only once the
+    /// `park` is done and answers, and only when no `end` came first.
+    pub parked: AtomicBool,
+    /// How a restored terminal's pre-typed command takes its program's conversation up ([`resume::Fill::how`]), `none` when it
+    /// pre-types none; set once, before the first status. Empty for a terminal that was not restored.
+    pub filled: std::sync::OnceLock<&'static str>,
     /// Notified at each shell prompt (`OSC 133;A`); a restored terminal pre-types its command after the first.
     pub prompted: tokio::sync::Notify,
     /// The line the cursor is in ends as a question for a secret does ([`grid::asks`]). Set whenever `emu` changed, so that
@@ -141,6 +153,9 @@ pub struct Shared {
     /// This holder runs under another one ([`window_card::under_holder`]): its window never shows or answers a card.
     #[cfg(unix)]
     pub nested: bool,
+    /// Which conversation the program is in, as the timeline's thread found it, and as `park` tagged it (also without a timeline).
+    /// Otherwise empty without a timeline, or while it is switched off.
+    pub convo: Mutex<convo::Now>,
 }
 
 /// What is sent to the program, for the timeline.
@@ -354,17 +369,22 @@ impl Shared {
             (None, Some(o)) => self.ps_seq.store(o.seq + 1, Ordering::Relaxed),
             (None, None) => {}
         }
+        // Never at or before the last input: that input came earlier, so it must not count as typed over this question (or
+        // while it works) even when both land in one millisecond.
+        let after_input = || {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            now.max(self.input_ms.load(Ordering::Relaxed) + 1)
+        };
         let ms = match &new {
             None => 0,
             Some(n) if ps.as_ref().is_some_and(|o| o.seq == n.seq) => self.seq_ms.load(Ordering::Relaxed),
-            // Never at or before the last input: that input came earlier, so it must not count as typed over this
-            // question even when both land in one millisecond.
-            Some(_) => {
-                let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-                now.max(self.input_ms.load(Ordering::Relaxed) + 1)
-            }
+            Some(_) => after_input(),
         };
         self.seq_ms.store(ms, Ordering::Relaxed);
+        let works = |p: Option<&ps::Ps>| p.is_some_and(|p| p.state == "working");
+        if works(new.as_ref()) && !works(ps.as_ref()) {
+            self.working_ms.store(after_input(), Ordering::Relaxed);
+        }
         *ps = new;
     }
 
@@ -380,11 +400,21 @@ impl Shared {
 
     /// `f` of the screen; none while a redraw is under way. `emu` is locked after `ps` and `shell`.
     pub fn on_screen<T>(&self, f: impl FnOnce(&crate::screen::Screen) -> T) -> Option<T> {
+        self.settled(grid::Emu::screen, f)
+    }
+
+    /// [`Shared::on_screen`] for the screen as plain text, with the cursor ([`grid::Emu::page`] with no history).
+    pub fn on_page<T>(&self, f: impl FnOnce(&grid::Page) -> T) -> Option<T> {
+        self.settled(|e| e.page(0), f)
+    }
+
+    /// `f` of what `take` takes of the emulator, unless a redraw is under way; none as well when either panics.
+    fn settled<S, T>(&self, take: impl FnOnce(&grid::Emu) -> S, f: impl FnOnce(&S) -> T) -> Option<T> {
         // Nothing the program draws may end the output pump.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let s = {
                 let emu = self.emu.lock().unwrap_or_else(|e| e.into_inner());
-                (!emu.sync_pending()).then(|| emu.screen())
+                (!emu.sync_pending()).then(|| take(&emu))
             };
             s.map(|s| f(&s))
         }))
@@ -462,6 +492,8 @@ impl Shared {
             answer: *self.window_answer.lock().unwrap_or_else(|e| e.into_inner()),
             #[cfg(unix)]
             nested: self.nested,
+            #[cfg(unix)]
+            filled: self.filled.get().map(|f| f.to_string()),
         }
     }
 }

@@ -10,6 +10,7 @@ use crate::store::{self, Lock, Store};
 use crate::terms::{self, Diff, Row, Snap};
 use crate::time::Now;
 use crate::chars;
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -582,15 +583,15 @@ pub struct Init {
     pub imported: Option<(String, usize)>,
 }
 
-/// Writes the default config if there is none, and keeps the terminals, 等你定 and the rule files as the last round.
-/// Nothing is sent.
-pub fn init(dir: &Path, rows: &[Row]) -> Result<Init, String> {
+/// Writes the default config if there is none (its `profile`: `name`, starting `today`, the local date), and keeps
+/// the terminals, 等你定 and the rule files as the last round. Nothing is sent.
+pub fn init(dir: &Path, rows: &[Row], name: &str, today: NaiveDate) -> Result<Init, String> {
     let s = Store::of(dir);
     let _lock = s.lock()?;
     let path = dir.join(crate::config::FILE);
     let config_written = !path.exists();
     if config_written {
-        store::write_atomic(&path, Config::default_json().as_bytes())?;
+        store::write_atomic(&path, Config::default_json_with(name, today).as_bytes())?;
     }
     let cfg = Config::load(dir)?;
     let snap = Snap { rows: rows.to_vec(), streak: terms::diff(None, rows, 0).streak };
@@ -679,6 +680,24 @@ mod tests {
         }
     }
 
+    fn today() -> chrono::NaiveDate {
+        chrono::Local::now().date_naive()
+    }
+
+    #[test]
+    fn init_writes_profile() {
+        let t = tempfile::tempdir().unwrap();
+        init(t.path(), &[], "work", today()).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(t.path().join(crate::config::FILE)).unwrap()).unwrap();
+        assert_eq!(v["profile"]["name"], "work");
+        assert_eq!(v["profile"]["since"], today().format("%Y-%m-%d").to_string());
+        // A config there already stays as it is, byte for byte.
+        let h = Host::new();
+        let old = std::fs::read(h.dir().join(crate::config::FILE)).unwrap();
+        assert!(!init(h.dir(), &[], "work", today()).unwrap().config_written);
+        assert_eq!(std::fs::read(h.dir().join(crate::config::FILE)).unwrap(), old);
+    }
+
     fn keys(sent: &[(String, String)]) -> Vec<&str> {
         sent.iter().map(|(k, _)| k.as_str()).collect()
     }
@@ -686,7 +705,7 @@ mod tests {
     #[test]
     fn patrol_round_log_line_and_status_time() {
         let h = Host::new();
-        init(h.dir(), &[row("1", "working", "1", "claude"), row("2", "-", "-", "zsh")]).unwrap();
+        init(h.dir(), &[row("1", "working", "1", "claude"), row("2", "-", "-", "zsh")], "host", today()).unwrap();
         // The daily of a day before is out of the way: it is checked on its own.
         std::fs::write(h.dir().join(".rapp-host/sent.json"), r#"{"daily":{"time":"12-10 00:01","content":"x","sink":true,"result":""}}"#).unwrap();
         let (o, sent) = h.round(at(10, 9, 15), Ok(vec![row("1", "blocked", "4", "claude"), row("2", "-", "-", "zsh")]), true);
@@ -719,7 +738,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(h.dir().join("等你定.md"), "- [x] 一\n").unwrap();
-        let i = init(h.dir(), &[row("1", "idle", "1", "claude")]).unwrap();
+        let i = init(h.dir(), &[row("1", "idle", "1", "claude")], "host", today()).unwrap();
         assert_eq!(i.imported, Some(("实验/已发.md".into(), 3)));
         assert!(!i.config_written);
         // 二 shows up again as it was: asked before, so not asked again; daily went today; status is the same.
@@ -728,7 +747,7 @@ mod tests {
         assert!(sent.is_empty(), "{sent:?}");
         // A sent.json there already is not replaced.
         std::fs::write(h.dir().join("实验/已发.md"), "patrol | t | c | {\"sink\":true}\n").unwrap();
-        assert_eq!(init(h.dir(), &[]).unwrap().imported, None);
+        assert_eq!(init(h.dir(), &[], "host", today()).unwrap().imported, None);
     }
 
     #[test]
@@ -744,7 +763,7 @@ mod tests {
     fn daily_once_a_day() {
         let h = Host::new();
 std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:00 JST | 1 | a | b\n2026-12-09 10:00 JST | 1 | x 从 working 变成 blocked | b\n2026-12-09 10:15 JST | 1 | c | b\n").unwrap();
-        init(h.dir(), &[]).unwrap();
+        init(h.dir(), &[], "host", today()).unwrap();
         let (_, sent) = h.round(at(10, 0, 5), Ok(vec![]), true);
         assert_eq!(keys(&sent), ["daily"]);
         assert_eq!(sent[0].1, "12-10 00:05 12-09（上一个有巡检的日子）巡检了 2 轮，blocked 过：x");
@@ -757,7 +776,7 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
     #[test]
     fn same_error_wakes_once() {
         let h = Host::new();
-        init(h.dir(), &[]).unwrap();
+        init(h.dir(), &[], "host", today()).unwrap();
         let (o, _) = h.round(at(10, 9, 0), Err("没有回应".into()), true);
         assert_eq!(o.wakes, ["rapp term ls 失败：没有回应"]);
         assert_eq!(o.line, "2026-12-10 09:00 JST | ? | 没看成：没有回应（rapp） | 没发");
@@ -771,7 +790,7 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
         assert_eq!(wakes(h.dir()).len(), 1);
         // Not delivered twice over: a reason to wake.
         let h = Host::new();
-        init(h.dir(), &[row("1", "idle", "1", "c")]).unwrap();
+        init(h.dir(), &[row("1", "idle", "1", "c")], "host", today()).unwrap();
         let (o, _) = h.round(at(10, 9, 0), Ok(vec![row("1", "error", "2", "c")]), false);
         assert!(o.wakes.iter().any(|w| w.starts_with("汇报 patrol 没送到")), "{:?}", o.wakes);
         // A round that cannot begin.
@@ -783,7 +802,7 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
     #[test]
     fn answered_decide_wakes_with_text() {
         let h = Host::new();
-        init(h.dir(), &[]).unwrap();
+        init(h.dir(), &[], "host", today()).unwrap();
         std::fs::write(h.dir().join("等你定.md"), "- [x] 一 答复：好\n- [x] 二 答复：可以\n- [ ] 三\n").unwrap();
         std::fs::write(h.dir().join("巡检清单.md"), "new rules").unwrap();
         let (o, sent) = h.round(at(10, 9, 0), Ok(vec![]), true);
@@ -798,7 +817,7 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
     #[test]
     fn an_urgent_ask_is_not_asked_again() {
         let h = Host::new();
-        init(h.dir(), &[]).unwrap();
+        init(h.dir(), &[], "host", today()).unwrap();
         let n = at(10, 9, 0);
         let e = emit_prepare(h.dir(), "decide-3", "ask", "急：要不要重启？", false, &n).unwrap().unwrap();
         emit_record(h.dir(), &e, true, "{}", &n).unwrap();
@@ -810,7 +829,7 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
     #[test]
     fn a_failed_round_keeps_its_wakes() {
         let h = Host::new();
-        init(h.dir(), &[]).unwrap();
+        init(h.dir(), &[], "host", today()).unwrap();
         std::fs::write(h.dir().join("等你定.md"), "- [x] 一 答复：好\n- [x] 二 答复：行\n").unwrap();
         let p = Patrol::begin(h.dir(), at(10, 9, 0), "component").unwrap();
         let r = p.round(Ok(vec![]));
@@ -823,7 +842,7 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
     #[test]
     fn a_terminal_that_did_not_answer_is_not_gone() {
         let h = Host::new();
-        init(h.dir(), &[row("1", "blocked", "3", "c"), row("2", "idle", "1", "c")]).unwrap();
+        init(h.dir(), &[row("1", "blocked", "3", "c"), row("2", "idle", "1", "c")], "host", today()).unwrap();
         let p = Patrol::begin(h.dir(), at(10, 9, 0), "cli").unwrap();
         let mut rows = vec![row("2", "idle", "1", "c")];
         p.fill_missing(&mut rows);
@@ -835,7 +854,7 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
     #[test]
     fn install_hides_only_what_it_wrote() {
         let h = Host::new();
-        init(h.dir(), &[]).unwrap();
+        init(h.dir(), &[], "host", today()).unwrap();
         std::fs::write(h.dir().join("巡检清单.md"), "owner changed it").unwrap();
         crate::install::install(h.dir(), crate::install::Harness::Claude).unwrap();
         assert_eq!(view_rules(h.dir()).unwrap(), ["巡检清单.md 被改了"]);
@@ -844,7 +863,7 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
     #[test]
     fn dry_run_writes_nothing() {
         let h = Host::new();
-        init(h.dir(), &[row("1", "idle", "1", "claude")]).unwrap();
+        init(h.dir(), &[row("1", "idle", "1", "claude")], "host", today()).unwrap();
         let before: Vec<(String, String)> =
             ["实验/巡检日志.md", "现状.md", ".rapp-host/terms.json", ".rapp-host/sent.json"].iter().map(|f| (f.to_string(), h.read(f))).collect();
         let p = Patrol::begin(h.dir(), at(10, 9, 0), "cli").unwrap();
@@ -863,7 +882,7 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
     fn the_report_rules_can_be_turned_off() {
         let h = Host::new();
         std::fs::write(h.dir().join("rapp-host.json"), r#"{"report": {"bad": false, "daily": false}, "files": {"log": null}}"#).unwrap();
-        init(h.dir(), &[row("1", "idle", "1", "c")]).unwrap();
+        init(h.dir(), &[row("1", "idle", "1", "c")], "host", today()).unwrap();
         let (o, sent) = h.round(at(10, 9, 0), Ok(vec![row("1", "error", "2", "c")]), true);
         assert!(sent.is_empty(), "{sent:?}");
         assert_eq!(h.read("实验/巡检日志.md"), "# 巡检日志\n", "no log file: none is written");

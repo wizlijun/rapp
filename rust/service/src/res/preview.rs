@@ -625,16 +625,23 @@ impl Convert for MacConvert {
         Self::run(Self::SIPS, &args, until, &|_| {}).map(drop)
     }
 
-    /// At most 1280×720, never larger than the original.
+    /// At most 1280×720 H.264, never larger than the original. `Preset1280x720` keeps a high bit rate whatever is shown: a
+    /// 4.3 MB HEVC clip came out at 11.8 MB, where `PresetAppleM4V720pHD` made 1.9 MB of it, and 28 MB of a 60 MB 1080p
+    /// one (35 MB). That preset writes only `.m4v`, an MP4 by another name: it is written beside `dst` and renamed.
     fn video(&self, src: &Path, dst: &Path, until: Instant, pct: &(dyn Fn(u8) + Sync)) -> Result<(), String> {
         let o = std::ffi::OsStr::new;
-        let args = [o("-p"), o("Preset1280x720"), o("-s"), src.as_os_str(), o("-o"), dst.as_os_str(), o("--progress"), o("--replace")];
+        let m4v = dst.with_extension("m4v");
+        let args = [o("-p"), o("PresetAppleM4V720pHD"), o("-s"), src.as_os_str(), o("-o"), m4v.as_os_str(), o("--progress"), o("--replace")];
         let seen = |text: &str| {
             if let Some(p) = avconvert_pct(text) {
                 pct(p);
             }
         };
-        Self::run(Self::AVCONVERT, &args, until, &seen).map(drop)
+        let made = Self::run(Self::AVCONVERT, &args, until, &seen).and_then(|_| fs::rename(&m4v, dst).map_err(|e| e.to_string()));
+        if made.is_err() {
+            let _ = fs::remove_file(&m4v);
+        }
+        made.map(drop)
     }
 }
 

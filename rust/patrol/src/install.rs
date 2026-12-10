@@ -164,7 +164,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let d = t.path();
         std::fs::write(d.join("rapp-host.json"), "{}").unwrap();
-        crate::round::init(d, &[]).unwrap();
+        crate::round::init(d, &[], "host", chrono::Local::now().date_naive()).unwrap();
         install(d, Harness::Claude).unwrap();
         assert!(crate::round::view_rules(d).unwrap().is_empty());
     }

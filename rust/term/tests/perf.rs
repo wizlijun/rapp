@@ -199,15 +199,28 @@ impl Seen {
             all.bytes.extend_from_slice(b);
             all.pieces.push((all.bytes.len(), now));
         }
-        // A mark is the last thing that is written for a while, or near it.
+        // A mark may be anywhere in a piece, with much after it (the flood right behind `=BEGIN=`), and may begin in the piece
+        // before: it is looked for in what that one left and the whole of this one. Every mark ends in '=', so a piece without
+        // one completes none, and is not searched; one with is gone through once, from '=' to '='. The same with and without
+        // what is measured.
         let keep = 256;
-        self.tail.extend_from_slice(&b[b.len().saturating_sub(keep)..]);
-        self.tail.drain(..self.tail.len().saturating_sub(keep));
-        for m in MARKS {
-            if !self.marks.contains_key(m) && find(&self.tail, m.as_bytes()).is_some() {
-                self.marks.insert(m, (now, self.bytes));
+        if b.contains(&b'=') {
+            let longest = MARKS.iter().map(|m| m.len()).max().unwrap_or(0);
+            // Where the last piece and this one meet: a mark that begins in the one and ends in the other.
+            let mut seam = self.tail.clone();
+            seam.extend_from_slice(&b[..b.len().min(longest - 1)]);
+            for at in [&seam[..], b] {
+                for i in (0..at.len()).filter(|&i| at[i] == b'=') {
+                    for m in MARKS {
+                        if !self.marks.contains_key(m) && at[i..].starts_with(m.as_bytes()) {
+                            self.marks.insert(m, (now, self.bytes));
+                        }
+                    }
+                }
             }
         }
+        self.tail.extend_from_slice(&b[b.len().saturating_sub(keep)..]);
+        self.tail.drain(..self.tail.len().saturating_sub(keep));
     }
 }
 

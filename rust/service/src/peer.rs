@@ -376,6 +376,8 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
             | Op::AiUsageLink { .. }
             | Op::AiUsageClear),
         ) => crate::ai_usage::serve::request(state, s, &peer, op).await,
+        // The Host's profile (Host profile spec §4.7): a key-trusted device only.
+        Ok(Op::HostProfile { avatar }) => crate::host::serve::request(state, s, &peer, avatar.as_deref()).await,
         _ => reply_and_finish(&mut s, err("unknown op")).await,
     }
 }

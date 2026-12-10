@@ -42,7 +42,7 @@ pub const REPLY_WAIT: Duration = Duration::from_secs(20);
 pub const RES_LIST_LINE: usize = 4 << 20;
 /// Longest reply to `term_cmd`: a screen with its history.
 pub const TERM_CMD_LINE: usize = 8 << 20;
-/// How long the reply to `term_cmd` may take: an `open` waits for the window. The other device
+/// How long the reply to `term_cmd` may take: an `open` and a `resume` wait for the window. The other device
 /// answers 4 s sooner, whatever comes of it.
 const TERM_OPEN_WAIT: Duration = Duration::from_secs(100);
 const TERM_CMD_WAIT: Duration = Duration::from_secs(25);
@@ -766,12 +766,13 @@ fn is_older(why: Option<&str>) -> bool {
     matches!(why, Some("unknown op" | "bad request"))
 }
 
-/// The longest reply line read for `op` (the hub's `reply_limit`): a session's list and what a terminal shows are longer
-/// than an ordinary reply.
+/// The longest reply line read for `op` (the hub's `reply_limit`): a session's list, what a terminal shows and the Host's
+/// profile with its avatar are longer than an ordinary reply.
 fn reply_limit(op: &Op) -> usize {
     match op {
         Op::ResList { .. } => RES_LIST_LINE,
         Op::TermCmd { .. } => TERM_CMD_LINE,
+        Op::HostProfile { .. } => rapp_net::line::PROFILE_LINE,
         _ => MAX_LINE,
     }
 }
@@ -779,7 +780,7 @@ fn reply_limit(op: &Op) -> usize {
 /// How long a request waits for the reply to `op`.
 pub fn reply_wait(op: &Op) -> Duration {
     match op {
-        Op::TermCmd { cmd, .. } if cmd == "open" => TERM_OPEN_WAIT,
+        Op::TermCmd { cmd, .. } if cmd == "open" || cmd == "resume" => TERM_OPEN_WAIT,
         Op::TermCmd { .. } => TERM_CMD_WAIT,
         Op::ResOpen { .. } => RES_OPEN_WAIT,
         _ => REPLY_WAIT,
@@ -946,6 +947,7 @@ mod tests {
         assert_eq!(reply_limit(&Op::ResList { term: "t".into() }), 4 << 20);
         assert_eq!(reply_limit(&Op::ResGet { term: "t".into(), path: "/p".into(), offset: 0, ui: false }), MAX_LINE);
         assert_eq!(reply_limit(&Op::Ping), MAX_LINE);
+        assert_eq!(reply_limit(&Op::HostProfile { avatar: Some("t".into()) }), rapp_net::line::PROFILE_LINE);
     }
 
     fn term_cmd(cmd: &str) -> Op {
@@ -954,7 +956,7 @@ mod tests {
 
     #[test]
     fn a_term_cmd_may_take_long_and_be_long() {
-        for (cmd, secs) in [("open", 100), ("ls", 25), ("find", 25), ("send", 25), ("read", 25), ("end", 25)] {
+        for (cmd, secs) in [("open", 100), ("resume", 100), ("ls", 25), ("find", 25), ("send", 25), ("read", 25), ("end", 25), ("park", 25)] {
             assert_eq!(reply_wait(&term_cmd(cmd)), Duration::from_secs(secs), "{cmd}");
             assert_eq!(reply_limit(&term_cmd(cmd)), 8 << 20, "{cmd}");
         }

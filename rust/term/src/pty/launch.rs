@@ -45,6 +45,17 @@ pub const GHOSTTY_SLOW: &str = "Ghostty did not answer in time: that Mac is busy
 /// [`GHOSTTY_ASKING`] for iTerm.
 pub const ITERM_ASKING: &str =
     "macOS is asking on that Mac whether rApp may control iTerm: answer it there, then open again";
+/// macOS would ask whether rApp may control the terminal app, but this account is not on the screen of that Mac (the
+/// login window or another account is): the prompt cannot be seen there, and the terminal was not opened.
+pub const OFFSCREEN: &str =
+    "this account is not on the screen of that Mac, so macOS cannot ask for permission: log in to it there, then open again";
+
+/// What an open refused because macOS would ask says: `asking` (that app's) when this account is `on_screen`, else
+/// [`OFFSCREEN`], since the prompt is then nowhere to be seen.
+pub fn asking_here(asking: &'static str, on_screen: bool) -> &'static str {
+    if on_screen { asking } else { OFFSCREEN }
+}
+
 /// [`GHOSTTY_NO_ANSWER`] for iTerm.
 pub const ITERM_NO_ANSWER: &str = "iTerm did not answer: on that Mac, allow rApp to control iTerm";
 /// [`GHOSTTY_DENIED`] for iTerm.
@@ -108,7 +119,8 @@ pub fn quote(s: &str) -> String {
 
 /// The content of a `.command` file that runs `bin run` in `dir` for `ticket`, with `shell` as a login shell.
 /// With `cwd`, the shell starts in that directory; with `restore`, `run` restores the saved terminal of that key;
-/// with `name`, the terminal is called that; with `by`, it remembers who opened it.
+/// with `name`, the terminal is called that; with `by`, it remembers who opened it; with `enter`, the command a restored
+/// terminal pre-types is run at once (only with `restore`: `run` takes `--enter` with nothing else).
 #[cfg(unix)]
 #[allow(clippy::too_many_arguments)]
 pub fn command_file(
@@ -120,8 +132,10 @@ pub fn command_file(
     restore: Option<&str>,
     name: Option<&str>,
     by: Option<&By>,
+    enter: bool,
 ) -> String {
     let restore = restore.map(|k| format!(" --restore {}", quote(k))).unwrap_or_default();
+    let restore = if enter && !restore.is_empty() { format!("{restore} --enter") } else { restore };
     let name = name.map(|n| format!(" --name {}", quote(n))).unwrap_or_default();
     let by = by.map(|b| serde_json::to_string(b).expect("always serializes"));
     let by = by.map(|b| format!("export {}={}\n", by::ENV, quote(&b))).unwrap_or_default();
@@ -884,7 +898,7 @@ fn ghostty_open(file: &Path, source_tty: Option<&str>, rapp_ttys: &[String], how
     // Asked first (Ghostty started if it is not running, so macOS can ask): the script would only hang on the
     // prompt, and after a refusal it could only fail, so then Terminal is used.
     match super::consent::app_open(GHOSTTY_BUNDLE) {
-        super::consent::Open::Ask => bail!(GHOSTTY_ASKING),
+        super::consent::Open::Ask => bail!(asking_here(GHOSTTY_ASKING, super::consent::on_screen())),
         super::consent::Open::Denied => return terminal_instead(file, how, GHOSTTY_DENIED),
         super::consent::Open::Go => {}
     }
@@ -901,7 +915,7 @@ fn ghostty_open(file: &Path, source_tty: Option<&str>, rapp_ttys: &[String], how
 #[cfg(unix)]
 fn iterm_open(file: &Path, source_tty: Option<&str>, rapp_ttys: &[String], how: How) -> anyhow::Result<Launched> {
     match super::consent::app_open(ITERM_BUNDLE) {
-        super::consent::Open::Ask => bail!(ITERM_ASKING),
+        super::consent::Open::Ask => bail!(asking_here(ITERM_ASKING, super::consent::on_screen())),
         super::consent::Open::Denied => return terminal_instead(file, how, ITERM_DENIED),
         super::consent::Open::Go => {}
     }
@@ -942,7 +956,7 @@ fn terminal_instead(file: &Path, how: How, denied: &'static str) -> anyhow::Resu
 #[cfg(unix)]
 fn terminal_background(file: &Path) -> anyhow::Result<Launched> {
     match super::consent::terminal_open() {
-        super::consent::Open::Ask => bail!(ASKING),
+        super::consent::Open::Ask => bail!(asking_here(ASKING, super::consent::on_screen())),
         super::consent::Open::Denied => bail!(TERMINAL_DENIED),
         super::consent::Open::Go => {}
     }
@@ -981,7 +995,7 @@ pub fn open(
     }
     if cfg!(target_os = "macos") && launch_with.is_none() && app == "Terminal" {
         // Asked first: the script would only hang on the prompt.
-        if super::consent::asking() { bail!(ASKING); }
+        if super::consent::asking() { bail!(asking_here(ASKING, super::consent::on_screen())); }
         match terminal_tab(file, source_tty) {
             TabOutcome::Opened => return Ok(Launched::Yes),
             TabOutcome::Unsure => return Ok(Launched::CutOff),
@@ -1100,13 +1114,13 @@ mod tests {
 
     #[test]
     fn the_command_file_runs_the_shell_as_a_login_shell() {
-        let f = command_file(Path::new("/A pp/rapp-term"), Path::new("/r/local/term"), "t1", "/opt/my shells/fish", None, None, None, None);
+        let f = command_file(Path::new("/A pp/rapp-term"), Path::new("/r/local/term"), "t1", "/opt/my shells/fish", None, None, None, None, false);
         assert_eq!(f, "#!/bin/sh\nexec '/A pp/rapp-term' run --dir '/r/local/term' --ticket 't1' -- '/opt/my shells/fish' -l\n");
     }
 
     #[test]
     fn command_file_with_cwd() {
-        let f = command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", Some(Path::new("/w x/it's")), None, None, None);
+        let f = command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", Some(Path::new("/w x/it's")), None, None, None, false);
         assert_eq!(f, "#!/bin/sh\nexec '/b' run --dir '/d' --ticket 't' --cwd '/w x/it'\\''s' -- '/bin/zsh' -l\n");
     }
 
@@ -1121,25 +1135,31 @@ mod tests {
             Some("0123456789abcdef"),
             None,
             None,
+            false,
         );
         assert_eq!(
             f,
             "#!/bin/sh\nexec '/b' run --dir '/d' --ticket 't' --restore '0123456789abcdef' --cwd '/w x' -- '/bin/zsh' -l\n"
         );
-        let f = command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", None, Some("0123456789abcdef"), None, None);
+        let f = command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", None, Some("0123456789abcdef"), None, None, false);
         assert_eq!(f, "#!/bin/sh\nexec '/b' run --dir '/d' --ticket 't' --restore '0123456789abcdef' -- '/bin/zsh' -l\n");
+        let f = command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", None, Some("0123456789abcdef"), None, None, true);
+        assert_eq!(f, "#!/bin/sh\nexec '/b' run --dir '/d' --ticket 't' --restore '0123456789abcdef' --enter -- '/bin/zsh' -l\n");
+        // `run` takes `--enter` only with `--restore`.
+        let f = command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", None, None, None, None, true);
+        assert_eq!(f, "#!/bin/sh\nexec '/b' run --dir '/d' --ticket 't' -- '/bin/zsh' -l\n");
     }
 
     #[test]
     fn command_file_with_name() {
-        let f = command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", Some(Path::new("/w")), None, Some("it's $x"), None);
+        let f = command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", Some(Path::new("/w")), None, Some("it's $x"), None, false);
         assert_eq!(f, "#!/bin/sh\nexec '/b' run --dir '/d' --ticket 't' --name 'it'\\''s $x' --cwd '/w' -- '/bin/zsh' -l\n");
     }
 
     #[test]
     fn command_file_with_by() {
         let by = By { dev: "d1".into(), term: "term:pty:ab".into(), name: "it's $x".into() };
-        let f = command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", None, None, Some("w"), Some(&by));
+        let f = command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", None, None, Some("w"), Some(&by), false);
         assert_eq!(
             f,
             "#!/bin/sh\nexport RAPP_TERM_BY='{\"dev\":\"d1\",\"term\":\"term:pty:ab\",\"name\":\"it'\\''s $x\"}'\n\
@@ -1169,7 +1189,7 @@ mod tests {
 
     #[test]
     fn launch_script_quotes_every_argument() {
-        let f = command_file(Path::new("/x'y"), Path::new("/a b"), "t;$USER", "/shell's/bash", None, None, None, None);
+        let f = command_file(Path::new("/x'y"), Path::new("/a b"), "t;$USER", "/shell's/bash", None, None, None, None, false);
         assert_eq!(f, "#!/bin/sh\nexec '/x'\\''y' run --dir '/a b' --ticket 't;$USER' -- '/shell'\\''s/bash' -l\n");
     }
 
@@ -1310,6 +1330,17 @@ mod tests {
         assert_eq!(no_answer("Ghostty", false), GHOSTTY_NO_ANSWER);
         assert_eq!(no_answer("iTerm", false), ITERM_NO_ANSWER);
         assert_eq!(no_answer("Terminal", false), NO_ANSWER);
+    }
+
+    /// 2026-12-09: with the screen at the login window, the restore said macOS was asking; nothing was on the screen.
+    #[test]
+    fn an_account_off_the_screen_is_told_to_log_in_not_to_answer() {
+        for a in [ASKING, GHOSTTY_ASKING, ITERM_ASKING] {
+            assert_eq!(asking_here(a, true), a);
+            assert_eq!(asking_here(a, false), OFFSCREEN);
+        }
+        // Not read as a prompt that is up.
+        assert!(!OFFSCREEN.contains("whether rApp may control") && !is_no_answer(OFFSCREEN));
     }
 
     /// 2026-12-08: a Mac so busy that osascript took 10 s to start was told to allow what it had allowed.

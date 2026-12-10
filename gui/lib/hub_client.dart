@@ -80,8 +80,18 @@ class HubGone extends HubException {
 
 /// A restore that stopped part way: [ids] opened before [message] stopped it.
 class RestoreStopped extends HubException {
-  RestoreStopped(super.message, this.ids);
+  RestoreStopped(super.message, this.ids, [this.latest = const []]);
   final List<String> ids;
+
+  /// Those of [ids] that resumed the directory's latest conversation, not the saved one.
+  final List<String> latest;
+}
+
+/// A finished restore: the new term [ids] in the order opened, and [latest] of them that resumed the directory's latest
+/// conversation, not the saved one.
+class RestoredTerms {
+  const RestoredTerms(this.ids, this.latest);
+  final List<String> ids, latest;
 }
 
 class HubHost {
@@ -863,6 +873,11 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   Future<AiUsage> aiUsageClear(String id) async =>
       AiUsage.fromJson(await _request({'cmd': 'ai_usage_clear', 'id': id}, 'ai_usage'));
 
+  /// Device [id]'s Host profile (`host_profile`, as `rapp host profile --json` prints it there); [avatar] is the tag of
+  /// the picture already held, whose data then does not come again. Refusals (`component_off`, `old version`) are thrown.
+  Future<Map<String, dynamic>> hostProfile(String id, {String? avatar}) =>
+      _request({'cmd': 'host_profile', 'id': id, 'avatar': ?avatar}, 'host_profile');
+
   /// Device [id]'s load once, as the hub answers `load` (`ok` stripped); [top] asks for the process list too. The
   /// device's refusal (`unknown op`, `no data`) is thrown.
   Future<Map<String, dynamic>> loadNow(String id, {bool top = false}) =>
@@ -951,14 +966,15 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   }
 
   /// Reopens the saved text terminals [keys] of device [id] in terminal app [app]; answers the new term ids, in the
-  /// order opened. [keys] must be explicit (an empty list would make the hub wait for one terminal only). The device's
+  /// order opened, with those that resumed the latest conversation. [keys] must be explicit (an empty list would make the hub wait for one terminal only). The device's
   /// refusal is thrown with its words. Refreshes the device's list afterwards.
-  Future<List<String>> restoreTerms(String id, List<String> keys, {required String app}) async {
+  Future<RestoredTerms> restoreTerms(String id, List<String> keys, {required String app}) async {
     try {
       final m = await _request({'cmd': 'restore_terms', 'id': id, 'keys': keys, 'app': app}, 'terms_restored');
       final ids = [for (final x in (m['terms'] as List? ?? const [])) '$x'];
-      if (m['error'] case final String e) throw RestoreStopped(e, ids);
-      return ids;
+      final latest = [for (final x in (m['latest'] as List? ?? const [])) '$x'];
+      if (m['error'] case final String e) throw RestoreStopped(e, ids, latest);
+      return RestoredTerms(ids, latest);
     } finally {
       try {
         await terms(id);

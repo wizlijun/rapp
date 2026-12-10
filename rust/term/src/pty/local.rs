@@ -42,6 +42,8 @@ const STATUS_WAIT: Duration = Duration::from_millis(500);
 const STATUS_WAIT: Duration = Duration::from_millis(2500);
 /// How long `say` and `read` wait for the answer before calling the endpoint busy.
 const PAGE_WAIT: Duration = Duration::from_secs(5);
+/// How long a `park` may take: the run may first tag the conversation, and wait for the program to take that in.
+const PARK_WAIT: Duration = Duration::from_secs(6);
 /// The longest answer line to a `say` or `read`: a screen with `wire::MAX_HISTORY` rows before it.
 const MAX_PAGE: usize = 8 * 1024 * 1024;
 /// The length of a token: 16 random bytes in hex.
@@ -141,6 +143,11 @@ pub struct Status {
     #[cfg(unix)]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nested: bool,
+    /// Restored, how the command it pre-typed takes its program's conversation up (`reported`, `id`, `tag`, `latest`, `none`);
+    /// none when it was not restored, or by a run without the field. Read it with [`Status::filled`].
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filled: Option<String>,
 }
 
 impl Status {
@@ -183,6 +190,16 @@ impl Status {
         #[cfg(unix)]
         {
             self.answer
+        }
+        #[cfg(not(unix))]
+        None
+    }
+
+    /// Restored, how the command it pre-typed takes its program's conversation up; none where terminals are not taken up again.
+    pub fn filled(&self) -> Option<&str> {
+        #[cfg(unix)]
+        {
+            self.filled.as_deref()
         }
         #[cfg(not(unix))]
         None
@@ -294,6 +311,20 @@ async fn ask_ok(path: &Path, token: &str, req: serde_json::Value) -> Result<(), 
 /// Sends `req` with the token and reads one line of at most `limit` bytes, `{"ok":true,…}` or `{"error":…}`, within
 /// `wait`; the error is the run's reason.
 async fn ask(path: &Path, token: &str, req: serde_json::Value, wait: Duration, limit: usize) -> Result<serde_json::Value, Probe> {
+    answer(path, token, req, wait, limit).await.and_then(judge)
+}
+
+/// `Ok` for `{"ok":true,…}`; the reason of `{"error":…}`.
+fn judge(v: serde_json::Value) -> Result<serde_json::Value, Probe> {
+    match (v.get("ok"), v.get("error")) {
+        (Some(serde_json::Value::Bool(true)), _) => Ok(v),
+        (_, Some(e)) => Err(Probe::Refused(e.as_str().unwrap_or("error").to_string())),
+        _ => Err(Probe::Refused("bad reply".into())),
+    }
+}
+
+/// [`ask`] that gives the answer as it is, whatever it says.
+async fn answer(path: &Path, token: &str, req: serde_json::Value, wait: Duration, limit: usize) -> Result<serde_json::Value, Probe> {
     let end = tokio::time::Instant::now() + wait;
     // Linux lets a caller wait while the backlog is full.
     let dialed = tokio::time::timeout_at(end, imp::dial(path)).await.map_err(|_| Probe::Unsent)?;
@@ -307,12 +338,7 @@ async fn ask(path: &Path, token: &str, req: serde_json::Value, wait: Duration, l
         let Ok(Got::Line(line)) = got else {
             return Err(Probe::Refused("bad reply".into()));
         };
-        let v: serde_json::Value = serde_json::from_slice(&line).map_err(|_| Probe::Refused("bad reply".into()))?;
-        match (v.get("ok"), v.get("error")) {
-            (Some(serde_json::Value::Bool(true)), _) => Ok(v),
-            (_, Some(e)) => Err(Probe::Refused(e.as_str().unwrap_or("error").to_string())),
-            _ => Err(Probe::Refused("bad reply".into())),
-        }
+        serde_json::from_slice(&line).map_err(|_| Probe::Refused("bad reply".into()))
     };
     tokio::time::timeout_at(end, ask).await.unwrap_or(Err(Probe::Busy))
 }
@@ -326,6 +352,19 @@ pub async fn rename(path: &Path, token: &str, name: &str) -> Result<(), Probe> {
 /// command does; none for a person. An old run refuses with `unsupported`.
 pub async fn end(path: &Path, token: &str, by: Option<&crate::by::By>) -> Result<(), Probe> {
     ask_ok(path, token, serde_json::json!({ "op": "end", "v": LOCAL_V, "by": by })).await
+}
+
+/// Asks the run at `path` to be put away, to be taken up again later: it may first tag its program's conversation, then answers
+/// and ends. `by` is as for [`end`]. `Ok` is the answer: `{"ok":true}`, or `{"error":"busy","state":…}` when it would not, as its
+/// program works or asks (unless `force`). An old run refuses with `unsupported`, as does one on Windows; one that an `end` reached
+/// while it waited refuses with `ended`, and ends as that.
+pub async fn park(path: &Path, token: &str, by: Option<&crate::by::By>, force: bool) -> Result<serde_json::Value, Probe> {
+    let req = serde_json::json!({ "op": "park", "v": LOCAL_V, "by": by, "force": force });
+    let v = answer(path, token, req, PARK_WAIT, MAX_IN_LINE).await?;
+    match v.get("error").and_then(|e| e.as_str()) {
+        Some("busy") => Ok(v),
+        _ => judge(v),
+    }
 }
 
 /// Sends `r` (a `pty::reply::Reply` as JSON) to the run at `path` with no view. The refusal is the run's reason
@@ -417,10 +456,12 @@ pub struct Head {
     pub say: Option<super::reply::Say>,
     /// The rows of history a `read` wants before the screen.
     pub lines: u32,
-    /// The terminal whose command an `end` is; none for a person's.
+    /// The terminal whose command an `end` or a `park` is; none for a person's.
     pub by: Option<crate::by::By>,
     /// The card a `card` shows; none takes it away.
     pub card: Option<super::window_card::WindowCard>,
+    /// A `park` goes on though the program works or asks.
+    pub force: bool,
 }
 
 #[derive(Deserialize)]
@@ -438,6 +479,7 @@ struct Request {
     by: Option<crate::by::By>,
     #[serde(default)]
     card: Option<super::window_card::WindowCard>,
+    force: bool,
 }
 
 /// Reads the request line and the token line, both within `HEAD_WAIT`. The error is what to tell the client.
@@ -453,7 +495,7 @@ pub async fn read_head<R: AsyncBufRead + Unpin>(r: &mut R, token: &str) -> Resul
         if sent.strip_suffix(b"\r").unwrap_or(&sent) != token.as_bytes() {
             return Err("bad token");
         }
-        Ok(Head { op: req.op, v: req.v, name: req.name, reply: req.reply, say: req.say, lines: req.lines, by: req.by, card: req.card })
+        Ok(Head { op: req.op, v: req.v, name: req.name, reply: req.reply, say: req.say, lines: req.lines, by: req.by, card: req.card, force: req.force })
     };
     tokio::time::timeout(HEAD_WAIT, both).await.unwrap_or(Err("timeout"))
 }
@@ -689,6 +731,7 @@ mod tests {
                     answer: None,
                     shown: None,
                     nested: false,
+                    filled: None,
                 };
                 w.write_all(format!("{}\n", serde_json::to_string(&st).unwrap()).as_bytes()).await.unwrap();
             }

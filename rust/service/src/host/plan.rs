@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 pub const NO_DIR: &str = "Host 的目录不见了";
 pub const NO_DESKTOP: &str = "桌面没有登录，开不出终端窗口";
 pub const ASKING: &str = "系统在问能不能控制终端，请在这台电脑上点允许";
+pub const NOT_ON_SCREEN: &str = "这台电脑的屏幕上不是这个账户，系统没法问授权；先在这台电脑上登录这个账户";
 pub const DIALOG: &str = "这台电脑上弹出了系统的询问，请去看一下";
 pub const DENIED: &str = "系统不让 rApp 控制终端，请在“系统设置 › 隐私与安全性 › 自动化”里允许";
 pub const UNCLEAR: &str = "有终端没有应答，看不清 Host 在不在，先不开新的";
@@ -339,6 +340,8 @@ pub struct Mem {
     term: Option<(String, u64)>,
     /// Whether the Host was ever seen not running: one that runs from then on started in sight.
     watched: bool,
+    /// Whether one terminal, and only one, has the name; none before the first clear answer.
+    one: Option<bool>,
 
     /// Failed opens in a row, and why the last one failed.
     open_fails: u32,
@@ -394,6 +397,7 @@ impl Mem {
             dir_ok: true,
             term: None,
             watched: false,
+            one: None,
             open_fails: 0,
             open_why: None,
             open_wait: None,
@@ -428,6 +432,9 @@ impl Mem {
         (self.busy, self.dir_ok) = (busy, dir_ok);
         let rows = named(cfg, terms);
         self.unclear = (busy && rows.is_empty()).then(|| self.unclear.unwrap_or(now));
+        if !(busy && rows.is_empty()) {
+            self.one = Some(rows.len() == 1);
+        }
         match rows[..] {
             [] if busy => {}
             [] => {
@@ -501,6 +508,12 @@ impl Mem {
         self.working = here(working, self.working);
     }
 
+    /// Whether the Host is there: its one terminal runs it, as for sending it a line (`at_host`). None while no look
+    /// has told yet whether there is one: a first look that got no answer is not a drop.
+    pub fn present(&self) -> Option<bool> {
+        self.one.map(|one| one && self.run.is_some())
+    }
+
     /// Whether input at `t` is what the component sent last.
     fn is_own(&self, t: u64) -> bool {
         self.sent.is_some_and(|(asked, answered)| t >= asked.saturating_sub(ROUNDING) && t <= answered + ROUNDING)
@@ -572,6 +585,7 @@ impl Mem {
             Some(launch::NO_DESKTOP) => NO_DESKTOP.into(),
             Some(rapp_term::config::OFF) => TERM_OFF.into(),
             Some(launch::GHOSTTY_DENIED | launch::ITERM_DENIED) => DENIED.into(),
+            Some(launch::OFFSCREEN) => NOT_ON_SCREEN.into(),
             Some(e) if is_asking(e) => ASKING.into(),
             // It may be about anything.
             Some(e) if sysdialog::is_message(e) => DIALOG.into(),
@@ -952,6 +966,46 @@ mod tests {
     }
 
     #[test]
+    fn present_follows_the_host_run() {
+        let present = |terms: &[&[TermRow]]| {
+            let mut s = Sim::new(cfg());
+            for (i, t) in terms.iter().enumerate() {
+                s.at(i as u64 * 30, t);
+            }
+            s.mem.present() == Some(true)
+        };
+        assert!(present(&[&[host("idle", 3, T0)]]));
+        assert!(present(&[&[host("blocked", 3, T0)]]));
+        assert!(!present(&[&[prompt()]]));
+        assert!(!present(&[&[host("idle", 3, T0)], &[prompt()]]));
+        // An editor the Host opened.
+        assert!(present(&[&[host("idle", 3, T0)], &[vim()]]));
+        assert!(!present(&[&[vim()]]));
+        assert!(!present(&[&[host("idle", 3, T0)], &[]]));
+        let two = [host("idle", 3, T0), TermRow { id: "term:pty:2".into(), ..host("idle", 3, T0) }];
+        assert!(!present(&[&[host("idle", 3, T0)], &two]));
+        assert!(!present(&[&two]));
+    }
+
+    #[test]
+    fn present_is_unknown_until_a_clear_answer() {
+        let mut s = Sim::new(cfg());
+        s.busy = true;
+        s.at(0, &[]);
+        assert_eq!(s.mem.present(), None);
+        s.busy = false;
+        s.at(30, &[host("idle", 3, T0)]);
+        assert_eq!(s.mem.present(), Some(true));
+        // No answer again later: the last one stands.
+        s.busy = true;
+        s.at(60, &[]);
+        assert_eq!(s.mem.present(), Some(true));
+        s.busy = false;
+        s.at(90, &[]);
+        assert_eq!(s.mem.present(), Some(false));
+    }
+
+    #[test]
     fn patrol_setting_parses_and_old_configs_stay() {
         assert!(cfg_of(json!({"patrol": true})).patrol);
         assert!(!cfg_of(json!({})).patrol);
@@ -1046,6 +1100,7 @@ mod tests {
             (launch::GHOSTTY_NO_ANSWER, asking),
             (launch::ITERM_ASKING, asking),
             (launch::ITERM_NO_ANSWER, asking),
+            (launch::OFFSCREEN, "这台电脑的屏幕上不是这个账户，系统没法问授权；先在这台电脑上登录这个账户"),
             (&dialog, "这台电脑上弹出了系统的询问，请去看一下"),
             (launch::GHOSTTY_DENIED, "系统不让 rApp 控制终端，请在“系统设置 › 隐私与安全性 › 自动化”里允许"),
             // Allowed, only slow: nothing for the user to click.

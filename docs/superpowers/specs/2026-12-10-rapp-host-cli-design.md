@@ -61,7 +61,8 @@ Host 现在一天巡检花 $11–24，几乎都花在“叫醒模型看一眼终
   "blocked_rounds": 0,
   "files": {"decide": "等你定.md", "status": "现状.md", "log": "实验/巡检日志.md"},
   "watch": ["巡检清单.md", "角色说明.md", "CLAUDE.md", "AGENTS.md", ".claude/settings.json", ".claude/skills", "rapp-host.json"],
-  "max_events": 2000
+  "max_events": 2000,
+  "profile": {"name": "taichi-mori", "since": "2026-12-10"}
 }
 ```
 
@@ -77,6 +78,7 @@ Host 现在一天巡检花 $11–24，几乎都花在“叫醒模型看一眼终
 | `files.decide/status/log` | 等你定、现状、巡检日志的位置，相对 Host 目录；写 `null` 就不用这份文件 | 如上 |
 | `watch` | 要盯的规则文件或目录，相对 Host 目录 | 如上 |
 | `max_events` | 事件记录最多留几条 | 2000 |
+| `profile` | Host 的档案设定：`name`（最多 40 个字）、`since`（入职日，本地日期，不能晚于今天）、`avatar`（Host 目录里的相对路径，PNG 或 JPEG，不超过 512 KB）、`versions`（最多 50 条，每条 `since` 和最多 60 个字的 `note`）。写法和检查见 `2026-12-10-rapp-host-profile-p1-design.md` §4.1；`rapp host init` 写新配置时带上，`name` 是终端的名字、`since` 是今天 | 不写就没有档案设定 |
 
 路径只能是 Host 目录里的相对路径：不许绝对路径、不许 `..`。
 
@@ -94,6 +96,9 @@ Host 目录下的隐藏目录，只由 `rapp host` 和组件读写。原型的 `
 | `round.json` | 上一轮的时间、谁跑的（cli/组件）、结果一句话、上一次的错误（叫醒去重用） |
 | `wake.json` | 排队等送进 Host 终端的叫醒原因 |
 | `lock` | 一轮巡检的锁（`create_new` 建，10 分钟没动算过期） |
+| `days.jsonl` | 日账：每个本地日一行（工时、忙碌时长、自己干的、任务数、token、工作量、工资、整台设备的工作量、在岗和停工分钟）。永不清。只由 Host 组件写，写法同上 |
+| `attendance.jsonl` | 考勤：断档一行一段，`from`、`to`（没回来时没有）、`why`（`service`、`off`、`term`）、`back`（`rapp`、`start`）。只由 Host 组件写 |
+| `beat` | 心跳：内容 `{"day","up_s"}`，文件的修改时间就是最后一次心跳，每分钟一次 |
 
 所有写都是“写临时文件再改名”，改名失败（Windows 上文件被别的进程开着）重试 5 次、每次隔 100 ms。日志文件是追加写。
 
@@ -111,6 +116,7 @@ Host 目录下的隐藏目录，只由 `rapp host` 和组件读写。原型的 `
 | `rapp host emit <key> <文字> [--level info\|ask\|clear] [--force]` | 以时间开头发一句；和上次一样且上次送达就不发；没送达重发 1 次；记进 `sent.json` | 写 | `host emit` |
 | `rapp host patrol [--dry-run]` | 一轮巡检（§7）。退出码 0 = 没有要 Host 判断的事，10 = 要（原因打在最后一行），1 = 没跑成 | `--dry-run` 不写、不发 | `host patrol` |
 | `rapp host install --harness claude\|codex` | 生成技能（§9） | 写 | — |
+| `rapp host profile [--json]` | 看 Host 的档案：名字、入职、版本，今天、这一期和累计的出勤、工时、工作量、工资。只读 `rapp-host.json`、`days.jsonl`、`attendance.jsonl`，不需要服务在跑 | 不写 | — |
 
 不搬：`usage`（用量记录不在第 1 段）、`watch`（第 2 段的 `term watch`）、`loop`、`start`（由组件代替）。
 
