@@ -1,0 +1,228 @@
+// A folder written on a terminal screen, opened: what is in it, one level (session-resources spec §19). Tokens only.
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../phone/widgets.dart' show phoneTap, phoneWhen;
+import '../ui/controls.dart';
+import '../ui/load_row.dart' show memBytes;
+import '../ui/tokens.dart';
+import 'file_row.dart';
+import 'files_api.dart';
+import 'open_file.dart';
+import 'term_select.dart' show FileTarget;
+
+/// How long the page's own word stands at its bottom.
+const _hintFor = Duration(seconds: 5);
+
+/// Why a folder was not listed, in the app's words.
+String dirWords(String? why) => switch (why) {
+      'unknown op' || 'old version' => '对方版本太旧',
+      oldService => '本机的 rApp 服务太旧，重启 rApp 再试',
+      'not handed over' || 'needs a person' => '这个文件夹不在清单里了',
+      'gone' => '文件夹已经不在了',
+      'denied' => '这个位置的文件夹不能看',
+      'cannot read' => '这个文件夹读不了',
+      'offline' => '连不上对方',
+      'no session' => '那个终端已经结束',
+      _ => '没有列出来',
+    };
+
+/// Shows the page of [folder], whose files [opener] gets, over where it was tapped: on a phone, tablet and computer alike.
+/// [phoneEnter], on a phone or tablet only: as in [openTarget]; every folder page this opened is gone before it is told.
+Future<void> openFolder(BuildContext context, FileOpener opener, TermFile folder, {void Function(String key)? phoneEnter}) {
+  final nav = Navigator.of(context);
+  final under = ModalRoute.of(context);
+  final enter = phoneEnter == null
+      ? null
+      : (String key) {
+          // The pages of folders, those deeper down too, are above the one it was tapped on.
+          if (under != null && under.isActive) nav.popUntil((r) => r == under);
+          phoneEnter(key);
+        };
+  return nav.push(MaterialPageRoute<void>(builder: (_) => FolderPage(opener: opener, folder: folder, phoneEnter: enter)));
+}
+
+/// What is in [folder], as its device lists it: folders it lets in open on a page of their own, files as in the terminal.
+class FolderPage extends StatefulWidget {
+  const FolderPage({super.key, required this.opener, required this.folder, this.phoneEnter});
+
+  final FileOpener opener;
+  final TermFile folder;
+
+  /// As in [openTarget]; null: not on a phone or tablet.
+  final void Function(String key)? phoneEnter;
+
+  @override
+  State<FolderPage> createState() => _FolderPageState();
+}
+
+class _FolderPageState extends State<FolderPage> {
+  /// Null while it is asked, or when that failed: then [_failed] says why.
+  DirListing? _listing;
+  String? _failed;
+
+  /// Counts the asks: only the last one's answer is shown.
+  var _asks = 0;
+
+  /// What the page itself says for a while, at its bottom.
+  String? _hint;
+  Timer? _hintTimer;
+
+  bool get _phone => widget.phoneEnter != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _hintTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final n = ++_asks;
+    setState(() {
+      _listing = null;
+      _failed = null;
+    });
+    try {
+      final l = await widget.opener.listDir(widget.folder.addr);
+      if (mounted && n == _asks) setState(() => _listing = l);
+    } catch (e) {
+      if (mounted && n == _asks) setState(() => _failed = dirWords(e is FileError ? e.why : null));
+    }
+  }
+
+  void _say(String words) {
+    _hintTimer?.cancel();
+    setState(() => _hint = words);
+    _hintTimer = Timer(_hintFor, () {
+      if (mounted) setState(() => _hint = null);
+    });
+  }
+
+  void _tap(DirEntry e) {
+    if (!e.dir) {
+      return openTarget(context, FileTarget(TermFile(addr: e.addr, path: e.path, size: e.size), e.path, inFolder: true),
+          widget.opener,
+          phoneEnter: widget.phoneEnter);
+    }
+    if (!e.enter) return _say('这个文件夹没在屏幕上出现过');
+    unawaited(Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => FolderPage(
+            opener: widget.opener, folder: TermFile(addr: e.addr, path: e.path, dir: true), phoneEnter: widget.phoneEnter))));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final style = Theme.of(context).textTheme.bodyMedium;
+    final tap = _phone ? phoneTap : 40.0;
+    final now = DateTime.now();
+    String when(int? ms) => ms == null ? '' : phoneWhen(ms ~/ 1000, now);
+    Widget row(DirEntry e) => FileRow(
+          key: Key('dir-${e.addr}'),
+          name: e.name,
+          detail: e.dir ? when(e.mtime) : [if (e.size != null) memBytes(e.size!), if (e.mtime != null) when(e.mtime)].join('  '),
+          greyed: e.dir && !e.enter,
+          phone: _phone,
+          onTap: () => _tap(e),
+        );
+    Widget line(String text, {Key? key, VoidCallback? onTap}) => InkWell(
+          key: key,
+          onTap: onTap,
+          child: Container(
+            constraints: BoxConstraints(minHeight: tap, minWidth: double.infinity),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: t.line))),
+            alignment: Alignment.centerLeft,
+            child: Text(text, style: style?.copyWith(color: t.text)),
+          ),
+        );
+    Widget muted(String text) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Text(text, style: style?.copyWith(color: t.muted)),
+        );
+    final listing = _listing, failed = _failed, hint = _hint;
+    final Widget body;
+    if (failed != null) {
+      body = ListView(padding: const EdgeInsets.all(16), children: [
+        Text(failed, style: style?.copyWith(color: t.text)),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: ControlMetrics(
+            minHeight: _phone ? phoneTap : null,
+            child: RappButton.secondary(key: const Key('folder-again'), label: '再试一次', onPressed: _load),
+          ),
+        ),
+      ]);
+    } else if (listing == null) {
+      body = const SizedBox.shrink();
+    } else if (listing.entries.isEmpty && listing.more <= 0) {
+      body = ListView(children: [muted('这个文件夹是空的')]);
+    } else {
+      body = ListView(children: [
+        for (final e in listing.entries) row(e),
+        if (listing.more > 0) muted('还有 ${listing.more} 项没列出'),
+      ]);
+    }
+    return Scaffold(
+      backgroundColor: t.bg,
+      body: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: t.line))),
+              child: Row(children: [
+                InkWell(
+                  key: const Key('folder-back'),
+                  onTap: () => Navigator.of(context).maybePop(),
+                  child: Container(
+                    constraints: BoxConstraints(minWidth: tap, minHeight: tap),
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Text('返回', style: style?.copyWith(color: t.text)),
+                  ),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(0, 8, 16, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(_name(widget.folder.path), style: style?.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+                        if (widget.opener.deviceName.isNotEmpty)
+                          Text(widget.opener.deviceName, style: style?.copyWith(color: t.muted)),
+                      ],
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+            Expanded(child: body),
+            if (hint != null) line(hint, key: const Key('folder-hint')),
+            // What the opener tells; a tap stops what it waits for.
+            ValueListenableBuilder(
+              valueListenable: widget.opener.note,
+              builder: (context, text, _) =>
+                  text == null ? const SizedBox.shrink() : line(text, key: const Key('folder-note'), onTap: widget.opener.stop),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The last part of [path], without the separators it ends in; the path itself when that is all there is (`/`).
+String _name(String path) {
+  final name = path.replaceFirst(RegExp(r'[/\\]+$'), '').split(RegExp(r'[/\\]')).last;
+  return name.isEmpty ? path : name;
+}

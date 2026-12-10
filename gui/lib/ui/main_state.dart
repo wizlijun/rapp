@@ -717,6 +717,7 @@ class MainState extends ChangeNotifier {
           return told;
         },
         tell: say,
+        deviceName: deviceName(id),
         ended: copiesChanged,
         previews: caps.systemOpen);
   }
@@ -774,6 +775,7 @@ class MainState extends ChangeNotifier {
           return null;
         },
         tell: say,
+        deviceName: deviceName(device),
         ended: copiesChanged,
         previews: caps.systemOpen);
   }

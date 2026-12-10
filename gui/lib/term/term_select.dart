@@ -157,11 +157,14 @@ class UrlTarget extends TermTarget {
 }
 
 class FileTarget extends TermTarget {
-  const FileTarget(this.file, this.written);
+  const FileTarget(this.file, this.written, {this.inFolder = false});
   final TermFile file;
 
   /// The way it is written there, one of the file's `seen`.
   final String written;
+
+  /// Tapped on a folder page: it is on no screen, so nothing newer is looked for there.
+  final bool inFolder;
 }
 
 class LinkSpan {

@@ -178,6 +178,12 @@ void main() {
       ['./a/b.md', 'a/b.md'],
     );
   });
+  test('a folder is found where it is written', () {
+    const f = TermFile(addr: 'rapp://1/t/w/docs', path: '/w/docs', seen: ['docs/'], dir: true);
+    final t = targetsIn('see docs/ now', files: [f]);
+    expect([for (final x in t) (x.start, x.end)], [(4, 9)]);
+    expect((t.single.target as FileTarget).file.dir, isTrue);
+  });
   test('a url comes before a file in it', () {
     final f = [
       file('/a/b.md', ['/a/b.md']),

@@ -14,6 +14,7 @@ import '../view/beside.dart';
 import '../view/show_copy.dart';
 import '../view/reader.dart';
 import 'files_api.dart';
+import 'folder_page.dart' show openFolder;
 import 'get_progress.dart';
 import 'term_select.dart' show FileTarget, TermTarget, UrlTarget;
 
@@ -73,6 +74,7 @@ class FileOpener {
     required this.opens,
     required this.openApp,
     required this.tell,
+    this.deviceName = '',
     this.ended,
     this.beside,
     this.os,
@@ -86,6 +88,9 @@ class FileOpener {
 
   /// The id of the device the session is on.
   final String device;
+
+  /// What [device] is called, for the page of a folder of it; empty: nothing to show.
+  final String deviceName;
 
   /// The file a writing on the terminal means now; null: nothing newer is known.
   final Future<TermFile?> Function(String written) meant;
@@ -150,6 +155,9 @@ class FileOpener {
   /// A tap is being worked on.
   bool get fetching => _busy;
 
+  /// What is in the folder at [addr] of [device], one level, for a person who opened it ([FilesApi.listDir]).
+  Future<DirListing> listDir(String addr) => api.listDir(device, addr);
+
   /// Gets the file of [t] and opens it, for a person who tapped it. While one is on its way, another tap does nothing.
   /// When more than [askOver] must come, [confirm] is asked first, with the size the device tells now, and `there`: the
   /// device can open it. Then [entering] is told the key of the session that is opened, or [away] what [openApp] gave.
@@ -178,7 +186,8 @@ class FileOpener {
     Future<bool>? opensThere;
     try {
       sayIfSlow();
-      f = await _unlessStopped(meant(t.written)) ?? f;
+      // One on a folder page is on no screen.
+      if (!t.inFolder) f = await _unlessStopped(meant(t.written)) ?? f;
       if (_stopped) return;
       GotPreview? preview;
       if (previews && previewKindOf(f.path) != null) {
@@ -490,13 +499,15 @@ class _Original implements Original {
   }
 }
 
-/// Opens what a person tapped in a terminal: a url, or a file that [opener] gets (null: nobody can), after a question when
-/// it is big. [phoneEnter], on the phone only: goes into the session with this key, which is being opened for a file that
-/// its device opened.
+/// Opens what a person tapped in a terminal: a url, the page of a folder, or a file that [opener] gets (null: nobody can),
+/// after a question when it is big. [phoneEnter], on the phone only: goes into the session with this key, which is being
+/// opened for a file that its device opened.
 void openTarget(BuildContext context, TermTarget target, FileOpener? opener, {void Function(String key)? phoneEnter}) {
   switch (target) {
     case UrlTarget(:final url):
       unawaited(openUrl(url));
+    case FileTarget(:final file) when file.dir:
+      if (opener != null) unawaited(openFolder(context, opener, file, phoneEnter: phoneEnter));
     case FileTarget():
       if (opener != null) unawaited(_openFile(context, opener, target, phoneEnter));
   }

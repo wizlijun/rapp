@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../term/file_row.dart';
 import '../term/files_api.dart';
 import '../term/open_file.dart' show FileOpener, openTarget;
 import '../term/term_select.dart' show FileTarget;
@@ -79,27 +80,15 @@ class _FilesSheetState extends State<_FilesSheet> {
     final opener = widget.state.fileOpenerFor(widget.device, widget.term);
     final files = _files;
     final now = DateTime.now();
-    Widget row(TermFile f) => InkWell(
+    Widget row(TermFile f) => FileRow(
           key: Key('file-${f.addr}'),
+          name: f.path.split(RegExp(r'[/\\]')).last,
+          detail: [
+            if (f.size != null) memBytes(f.size!),
+            if (f.at != null) phoneWhen(f.at! ~/ 1000, now),
+          ].join('  '),
+          phone: true,
           onTap: opener == null ? null : () => _open(f, opener),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: phoneTap),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            alignment: Alignment.centerLeft,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(f.path.split(RegExp(r'[/\\]')).last, style: style?.copyWith(color: t.text)),
-                Text(
-                  [
-                    if (f.size != null) memBytes(f.size!),
-                    if (f.at != null) phoneWhen(f.at! ~/ 1000, now),
-                  ].join('  '),
-                  style: style?.copyWith(color: t.muted),
-                ),
-              ],
-            ),
-          ),
         );
     // What the opener tells, at the bottom edge; a tap stops what it waits for.
     Widget note(FileOpener opener) => ValueListenableBuilder(
