@@ -9,6 +9,7 @@ import '../labels.dart';
 import 'controls.dart' show DashedOutline, RappButton, RappMenuItem, menuAt, showRappMenu;
 import 'host_avatar.dart';
 import 'host_card_menu.dart' show hostDetailActions, showHostCardMenu;
+import 'host_settings_page.dart' show openHostSettings;
 import 'lamp.dart';
 import 'main_state.dart';
 import 'overview_model.dart' show windowsWord;
@@ -30,6 +31,10 @@ const sessionBlockHeight = 56.0;
 
 /// How wide the Host card's 「⋯」 is to the touch, down the card's right edge: at least 44 by 44.
 const hostMenuWidth = 44.0;
+
+/// How wide the Host card's avatar is to the touch, from the card's left edge (inside its frame) to where its text
+/// starts: the padding, the lamp's column and the gap after it.
+const hostAvatarTouchWidth = 10.0 + 13 + 10;
 
 /// What makes a [SessionCard] the Host's card (host-card spec §4): whose it is, its name, the model it is on (short:
 /// Opus 5.5; null when not known), its picture (null: the maze).
@@ -506,6 +511,23 @@ class SessionCard extends StatelessWidget {
           ),
         ),
         if (w != null) Positioned(left: 0, right: 0, bottom: 0, child: WorkingLineBar(w)),
+        // The avatar opens the Host's settings (spec §4), touched down the card's whole height from the edge to where
+        // the text starts; that tap does not open the card.
+        if (h != null)
+          Positioned(
+            left: 0,
+            top: 0,
+            bottom: 0,
+            width: hostAvatarTouchWidth,
+            child: Semantics(
+              button: true,
+              label: '${h.name} 的设置',
+              child: InkWell(
+                key: Key('host-card-avatar-${h.deviceId}'),
+                onTap: () => openHostSettings(context, h.deviceId),
+              ),
+            ),
+          ),
         if (hostMenu)
           Positioned(
             right: 0,
@@ -753,7 +775,8 @@ class SessionBlock extends StatelessWidget {
     void onTap() {
       if (standby != null) {
         if (outside) state.enterScopeOf(entry.key);
-        state.openStandby(entry);
+        // The Host belongs to no project: opening it puts it in none.
+        state.openStandby(entry, tagCurrentProject: host == null);
       } else if (outside) {
         state.openOutside(entry.key);
       } else {
@@ -796,6 +819,11 @@ class SessionBlock extends StatelessWidget {
             ],
     );
     final h = host;
+    // The Host's card not open here still waits as an open one does (its frame, backdrop and bar in the warning
+    // colour): by its terminal's own state.
+    final hostStandbyLamp = h == null || standby == null
+        ? null
+        : switch (state.hostRowOf(h.deviceId)) { final r? => MainState.localTermLamp(r), _ => null };
     final detailActions = [
       if (h != null) ...hostDetailActions(state, h.deviceId),
       if (tagged) CardDetailAction(key: const Key('detail-tags'), label: '项目…', onPick: (c, at) => tagList(c, at)),
@@ -814,8 +842,11 @@ class SessionBlock extends StatelessWidget {
         second: second,
         selected: selected,
         dashed: standby != null,
-        backdrop: standby == null ? rowBackdrop(entry.lamp, t) : null,
-        border: standby == null ? rowBorder(entry.lamp, t, selected: selected) : null,
+        backdrop: switch (standby == null ? entry.lamp : hostStandbyLamp) { final l? => rowBackdrop(l, t), _ => null },
+        border: switch (standby == null ? entry.lamp : hostStandbyLamp) {
+          final l? => rowBorder(l, t, selected: selected),
+          _ => null,
+        },
         titleColor: canAct ? null : t.muted,
         middle: middle,
         trailing: verb == null || !canAct

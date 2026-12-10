@@ -70,7 +70,7 @@ import '../term/term_wire.dart' show TermPane, noSuchTextTerminal;
 import '../view/beside.dart';
 import 'app_opens.dart';
 import 'card_memory.dart';
-import 'components_page.dart' show ComponentsSource, componentsSourceOf, switchComponent;
+import 'components_source.dart' show ComponentsSource, componentsSourceOf, switchComponent;
 import 'app_profile_store.dart';
 import 'device_apps.dart';
 import 'device_os.dart';
@@ -1542,14 +1542,21 @@ class MainState extends ChangeNotifier {
   static Map<String, dynamic> _body(Map b) => b.cast<String, dynamic>();
 
   /// What `host_get` said about a device whose Host component is off (Host card spec §2), with the component's `rev`
-  /// it was asked at: a new `rev` or a device that went away asks again.
-  final Map<String, ({bool? has, bool old, int rev})> _hostConfig = {};
+  /// it was asked at: a new `rev` or a device that went away asks again. [failed]: when the ask failed (no answer
+  /// either way), asked again [hostConfigRetry] after that.
+  final Map<String, ({bool? has, bool old, int rev, DateTime? failed})> _hostConfig = {};
   final Map<String, int> _hostConfigAsk = {}; // device -> ticket of the `host_get` in flight
 
-  /// The device went away: its answer is out of date, and one still on its way is dropped when it arrives.
+  /// How long a failed `host_get` stands before it is asked again (the menu has no Host row meanwhile).
+  static const hostConfigRetry = Duration(seconds: 60);
+
+  /// The device went away: what was asked about its Host is out of date, and an answer still on its way is dropped
+  /// when it arrives.
   void _forgetHostConfig(String id) {
     _hostConfig.remove(id);
     _hostConfigAsk.remove(id);
+    _hostModel.remove(id);
+    _hostModelAsk.remove(id);
   }
 
   /// How device [deviceId]'s Host is now; null while there is nothing to show (offline, no list yet, unsupported, or
@@ -1562,7 +1569,10 @@ class MainState extends ChangeNotifier {
     final host = raw == null ? null : ComponentItem.listFrom(raw).where((c) => c.id == 'host').firstOrNull;
     if (host == null) return null;
     final known = _hostConfig[deviceId];
-    final fresh = known != null && known.rev == host.rev;
+    final failed = known?.failed;
+    final fresh = known != null &&
+        known.rev == host.rev &&
+        (failed == null || _now().difference(failed) < hostConfigRetry);
     if (online && host.supported && !host.on && !fresh) _askHostConfig(deviceId, host.rev);
     final dir = host.config?['dir'];
     final row = hostRowOf(deviceId);
@@ -1630,14 +1640,16 @@ class MainState extends ChangeNotifier {
     if (_hostConfigAsk.containsKey(deviceId)) return;
     final ticket = _hostConfigAsk[deviceId] = ++_seq;
     unawaited(() async {
-      ({bool? has, bool old, int rev}) answer;
+      ({bool? has, bool old, int rev, DateTime? failed}) answer;
       try {
         final got = await hostGet(deviceId);
-        answer = (has: got['config'] != null, old: false, rev: rev);
+        answer = (has: got['config'] != null, old: false, rev: rev, failed: null);
       } catch (e) {
         final s = '$e';
-        // Any other failure says nothing either, and is kept as that: asked again only at the next `rev` or reconnect.
-        answer = (has: null, old: s == 'old version' || s.contains('unknown'), rev: rev);
+        final old = s == 'old version' || s.contains('unknown');
+        // Any other failure says nothing either: kept as that for [hostConfigRetry], or until the next `rev` or
+        // reconnect, so a rebuild does not ask again.
+        answer = (has: null, old: old, rev: rev, failed: old ? null : _now());
       }
       if (_hostConfigAsk[deviceId] != ticket) return; // the device went away meanwhile
       _hostConfigAsk.remove(deviceId);
@@ -1681,16 +1693,18 @@ class MainState extends ChangeNotifier {
         say('$name没起来：连不上这台设备');
         return;
       }
+      final bool stale;
       try {
-        if ((await switchComponent(src, 'host', on: true)).stale) {
-          say('$name没起来：组件刚被改过，请再试一次');
-          return;
-        }
+        stale = (await switchComponent(src, 'host', on: true)).stale;
       } catch (e) {
         if (!_disposed) say('$name没起来：${e is HubException ? e.message : e}');
         return;
       }
       if (_disposed) return;
+      if (stale) {
+        say('$name没起来：组件刚被改过，请再试一次');
+        return;
+      }
       say('$name正在起来');
       if (await _hostUp(deviceId)) {
         revealCard('host-slot-$deviceId', device: deviceId);
@@ -1704,10 +1718,14 @@ class MainState extends ChangeNotifier {
     }
   }
 
-  /// True once device [deviceId]'s Host is on (its terminal is there), false after [hostWakeWait] or on dispose.
+  /// True once device [deviceId]'s Host is on (its terminal is there); false as soon as its component says it did not
+  /// come up, after [hostWakeWait], or on dispose.
   Future<bool> _hostUp(String deviceId) {
-    bool up() => hostPresenceOf(deviceId)?.kind == HostKind.on;
-    if (up()) return Future.value(true);
+    HostKind? kind() => hostPresenceOf(deviceId)?.kind;
+    bool up() => kind() == HostKind.on;
+    final first = kind();
+    if (first == HostKind.on) return Future.value(true);
+    if (first == HostKind.failed) return Future.value(false);
     final done = Completer<bool>();
     final changes = Listenable.merge([this, ?monitor, ?hub]);
     late final Timer timer;
@@ -1721,7 +1739,8 @@ class MainState extends ChangeNotifier {
     }
 
     check = () {
-      if (up()) finish(true);
+      final k = kind();
+      if (k == HostKind.on || k == HostKind.failed) finish(k == HostKind.on);
     };
     stop = () => finish(false);
     timer = Timer(hostWakeWait, () => finish(up()));
@@ -1730,8 +1749,11 @@ class MainState extends ChangeNotifier {
     return done.future;
   }
 
-  /// The card asked to be shown: the [CardReveal] with this key scrolls to it, flashes and clears it.
+  /// The card asked to be shown: the [CardReveal] with this key scrolls to it, flashes and clears it. One that no
+  /// card takes within [revealHold] (全景 not on screen, say) is dropped then, so it does not jump later.
   final revealing = ValueNotifier<String?>(null);
+  static const revealHold = Duration(seconds: 2);
+  Timer? _revealDrop;
 
   /// 跳到一张卡 (host-card spec §5): the card [cardKey] on device [device]'s column. A folded column opens, the counts
   /// row's filter goes, [column]'s 「还有 N 个」 opens when the card is under it; then the card scrolls into view.
@@ -1746,6 +1768,10 @@ class MainState extends ChangeNotifier {
     // Asked again for the same card: it is told again.
     revealing.value = null;
     revealing.value = cardKey;
+    _revealDrop?.cancel();
+    _revealDrop = Timer(revealHold, () {
+      if (!_disposed && revealing.value == cardKey) revealing.value = null;
+    });
   }
 
   /// 它叫你 not told yet, by device (Host settings spec §7): told again when that device is back. Kept in the prefs, so
@@ -1808,7 +1834,7 @@ class MainState extends ChangeNotifier {
       for (final id in hostDevices())
         if (hostPresenceOf(id)?.kind == HostKind.on) id,
     ];
-    ids.sort((a, b) => deviceName(a).compareTo(deviceName(b)));
+    ids.sort((a, b) => switch (deviceName(a).compareTo(deviceName(b))) { 0 => a.compareTo(b), final c => c });
     return ids;
   }
 
@@ -3666,13 +3692,14 @@ class MainState extends ChangeNotifier {
   /// gone one's label (in the device's home: where it was is not kept yet), then goes to it. [into]: 「重开」 of that
   /// cell, which the new terminal takes before it opens (so it is never peeked at) while the cell is still as it was.
   /// An 「打开」 card keeps its key when it opens: it takes [into]'s cell at once, on the same terms.
-  Future<void> openStandby(SessionEntry e, {ReopenSlot? into}) async {
+  /// [tagCurrentProject] false: what opens is not put in the current project (the Host's, which belongs to none).
+  Future<void> openStandby(SessionEntry e, {ReopenSlot? into, bool tagCurrentProject = true}) async {
     if (e.standby != Standby.stopped) {
       if (into != null) _placeReopened(into, e.key);
-      return openOrSwitch(e.id, e.app, e.appName);
+      return openOrSwitch(e.id, e.app, e.appName, tagCurrentProject: tagCurrentProject);
     }
     if (!hubUsable) return;
-    final project = currentProject;
+    final project = tagCurrentProject ? currentProject : null;
     try {
       final launcher = _launcherOf(e.id);
       final term = await _waitTerm(e.id, into == null ? '正在新建终端…' : '正在重开终端…',
@@ -9139,6 +9166,7 @@ class MainState extends ChangeNotifier {
     for (final stop in [..._wakeStops]) {
       stop();
     }
+    _revealDrop?.cancel();
     revealing.dispose();
     _hostSuggestTimer?.cancel();
     hostProfiles.dispose();

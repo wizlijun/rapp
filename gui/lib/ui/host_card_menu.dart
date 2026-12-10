@@ -98,6 +98,9 @@ Future<void> retireHost(
       builder: (_) => _RetireDialog(name: presence.name),
     );
     if (ok != true) return;
+    // Its terminal as it is now, not when the menu opened: the component may have opened another one meanwhile. Read
+    // before step 1, since switching the component off takes the Host mark off the terminal's row.
+    final termId = state.hostRowOf(deviceId)?.id ?? presence.termId;
     try {
       if ((await switchComponent(src, 'host', on: false)).stale) {
         state.say('没能下岗：组件刚被改过，请再试一次');
@@ -107,7 +110,6 @@ Future<void> retireHost(
       state.say('没能下岗：${_why(e)}');
       return;
     }
-    final termId = presence.termId;
     if (termId == null) return;
     try {
       // The device's own answer decides; a Host terminal usually has no SessionRecord for endTerm to go by.

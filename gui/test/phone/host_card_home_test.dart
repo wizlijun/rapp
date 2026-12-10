@@ -7,6 +7,7 @@ import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/phone/home_screen.dart';
 import 'package:rapp/phone/phone_nav.dart';
+import 'package:rapp/ui/host_badge.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/tokens.dart';
@@ -85,6 +86,50 @@ void main() {
     expect(card('ma'), findsOneWidget);
     expect(find.text('在干活的'), findsNothing);
     expect(find.textContaining('个在干活'), findsNothing);
+  });
+
+  testWidgets('working_host_without_card_keeps_its_row', (tester) async {
+    await boot(tester, state: 'working');
+    // B 机's Host has no card (its presence not known here): its working row stays, marked Host.
+    s.presence.remove('mb');
+    s.notifyListeners();
+    await tester.pump();
+    expect(card('ma'), findsOneWidget);
+    expect(card('mb'), findsNothing);
+    expect(find.text('在干活的'), findsOneWidget);
+    expect(find.textContaining('1 个在干活'), findsOneWidget);
+    expect(find.textContaining('B 机'), findsWidgets);
+    expect(find.byType(HostBadge), findsOneWidget);
+  });
+
+  Color bar(WidgetTester tester, String id) => tester
+      .widget<Container>(find.descendant(of: card(id), matching: find.byKey(const Key('host-card-bar'))))
+      .color!;
+
+  testWidgets('waiting_host_bar', (tester) async {
+    await boot(tester, state: 'blocked', kind: 'permission');
+    final tk = RappTokens.of(tester.element(card('ma')));
+    expect(bar(tester, 'ma'), tk.accent);
+    expect(bar(tester, 'mb'), tk.accent);
+  });
+
+  testWidgets('idle_host_bar', (tester) async {
+    await boot(tester);
+    final tk = RappTokens.of(tester.element(card('ma')));
+    expect(bar(tester, 'ma'), tk.on);
+  });
+
+  testWidgets('same_device_names_by_id', (tester) async {
+    await boot(tester);
+    t.emit({
+      'event': 'hosts',
+      'hosts': [
+        {'id': 'mb', 'name': '同名'},
+        {'id': 'ma', 'name': '同名'},
+      ],
+    });
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    expect(s.hostDevicesOn(), ['ma', 'mb']);
   });
 
   testWidgets('host_waiting_shows_both', (tester) async {

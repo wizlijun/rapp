@@ -52,8 +52,14 @@ HomeModel phoneHomeModel(MainState s, PhoneNav nav) {
     sessionKeyOf: (d, t) => '$d/$t',
     termByOf: s.termByOf,
     parentLives: s.parentLives,
+    hostCards: phoneHostCards(s).toSet(),
   );
 }
+
+/// The devices whose Host has a card at the top of the phone home (host-card spec §4.3): on, and its terminal listed;
+/// by device name.
+List<String> phoneHostCards(MainState s) =>
+    [for (final id in s.hostDevicesOn()) if (s.hostPresenceOf(id) != null && s.hostRowOf(id) != null) id];
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.state, required this.nav});
@@ -479,9 +485,8 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Each device's Host, a card across the top of the page, above what waits (host-card spec §4.3).
   List<Widget> _hostCards(BuildContext context) {
     final out = <Widget>[];
-    for (final id in _s.hostDevicesOn()) {
-      final p = _s.hostPresenceOf(id), row = _s.hostRowOf(id);
-      if (p == null || row == null) continue;
+    for (final id in phoneHostCards(_s)) {
+      final p = _s.hostPresenceOf(id)!, row = _s.hostRowOf(id)!;
       final key = '$id/${row.id}';
       out.add(Padding(
         padding: const EdgeInsets.only(top: 8),
@@ -554,6 +559,8 @@ class _HomeScreenState extends State<HomeScreen> {
             line: '干了 ${_elapsed(nowSec - w.since, w.since)}${w.progress == null ? '' : ' · ${w.progress!.round()}%'}',
             by: w.by,
             depth: w.depth,
+            hostAgent: w.hostAgent,
+            deviceId: termAtOf(w.id)?.device,
             tail: w.progress == null
                 ? null
                 : Padding(

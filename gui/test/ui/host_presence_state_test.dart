@@ -64,7 +64,7 @@ void main() {
     expect(asks(), 2);
   });
 
-  test('a failed host_get is not asked again until the rev changes', () async {
+  test('a failed host_get is asked again after a minute, or at once for a new rev', () async {
     host();
     st.hostPresenceOf('111');
     t.emit({'event': 'error', 'req': lastReq(), 'error': 'boom'});
@@ -73,9 +73,35 @@ void main() {
       expect(st.hostPresenceOf('111'), isNull);
     }
     expect(asks(), 1);
+    now = now.add(MainState.hostConfigRetry - const Duration(seconds: 1));
+    st.hostPresenceOf('111');
+    expect(asks(), 1, reason: 'not before the minute is up');
+    now = now.add(const Duration(seconds: 1));
+    expect(st.hostPresenceOf('111'), isNull);
+    st.hostPresenceOf('111');
+    expect(asks(), 2, reason: 'once, not on every look');
+    t.emit({'event': 'host_get', 'req': lastReq(), 'ok': true, 'config': {'version': 1}});
+    await pump();
+    expect(st.hostPresenceOf('111')!.kind, HostKind.off);
+    // A new rev asks at once, even within a minute of a failure.
     host(rev: 2);
     st.hostPresenceOf('111');
-    expect(asks(), 2);
+    expect(asks(), 3);
+    t.emit({'event': 'error', 'req': lastReq(), 'error': 'boom'});
+    await pump();
+    host(rev: 3);
+    st.hostPresenceOf('111');
+    expect(asks(), 4);
+  });
+
+  test('an old service is not asked again', () async {
+    host();
+    st.hostPresenceOf('111');
+    t.emit({'event': 'error', 'req': lastReq(), 'error': 'old version'});
+    await pump();
+    now = now.add(const Duration(minutes: 5));
+    expect(st.hostPresenceOf('111')!.kind, HostKind.none);
+    expect(asks(), 1);
   });
 
   test('old version counts by the configured dir', () async {
@@ -154,6 +180,26 @@ void main() {
       await answer([task('term:pty:h', 'claude-opus-5-5', 900)]);
       on(term: 'term:pty:h2');
       expect(st.hostPresenceOf('111')!.model, isNull, reason: 'the old terminal\'s model is not this one\'s');
+      expect(taskAsks(), 2);
+    });
+
+    test('a device that went away forgets the model and asks again when back', () async {
+      on();
+      st.hostPresenceOf('111');
+      await answer([task('term:pty:h', 'claude-opus-5-5', 900)]);
+      expect(st.hostPresenceOf('111')!.model, 'Opus 5.5');
+      t.emit({'event': 'hosts', 'hosts': <Object>[]});
+      await pump();
+      expect(st.hostPresenceOf('111'), isNull);
+      t.emit({
+        'event': 'hosts',
+        'hosts': [
+          {'id': '111', 'name': 'mini'},
+        ],
+      });
+      await pump();
+      on();
+      expect(st.hostPresenceOf('111')!.model, isNull, reason: 'not the answer from before it went away');
       expect(taskAsks(), 2);
     });
 

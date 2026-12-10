@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -34,6 +35,16 @@ class _State extends MainState {
 
   @override
   void say(String words) => said.add(words);
+
+  bool _gone = false;
+
+  @override
+  void dispose() {
+    // Once only: a test may dispose it before its tear-down does.
+    if (_gone) return;
+    _gone = true;
+    super.dispose();
+  }
 }
 
 /// The Host component of d1: off at rev 3; the replies a switch gets, in order (the last one again after that).
@@ -41,6 +52,9 @@ class _Source extends ChangeNotifier implements ComponentsSource {
   _Source([List<ComponentSet>? replies]) : replies = replies ?? [_on(4)];
   final List<ComponentSet> replies;
   final sets = <String>[];
+
+  /// When set, a switch waits for it.
+  Future<ComponentSet>? gate;
   @override
   String get deviceName => 'mini';
   @override
@@ -56,6 +70,8 @@ class _Source extends ChangeNotifier implements ComponentsSource {
   @override
   Future<ComponentSet> set(String component, {bool? on, Map<String, dynamic>? config, int? rev}) async {
     sets.add('$component $on rev=$rev');
+    final g = gate;
+    if (g != null) return g;
     return replies.length > 1 ? replies.removeAt(0) : replies.first;
   }
 }
@@ -289,5 +305,54 @@ void main() {
     s.revealCard('block-d1/x', device: 'd1', column: 'd1');
     expect(s.columnMoreOpen('d1'), isTrue);
     expect(s.revealing.value, 'block-d1/x');
+    await tester.pump(MainState.revealHold);
+  });
+
+  testWidgets('reveal_dropped_when_nothing_takes_it', (tester) async {
+    await boot(tester);
+    // No card on the wall has this key (全景 elsewhere, say): it is dropped after a moment, not kept for later.
+    s.revealCard('host-slot-d1', device: 'd1');
+    await tester.pump(MainState.revealHold - const Duration(milliseconds: 1));
+    expect(s.revealing.value, 'host-slot-d1');
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(s.revealing.value, isNull);
+
+    // A newer ask is not dropped by the older one's clock.
+    s.revealCard('host-slot-d1', device: 'd1');
+    await tester.pump(const Duration(seconds: 1));
+    s.revealCard('block-d1/x', device: 'd1');
+    await tester.pump(const Duration(seconds: 1, milliseconds: 500));
+    expect(s.revealing.value, 'block-d1/x');
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(s.revealing.value, isNull);
+  });
+
+  testWidgets('wake_failed_says_at_once', (tester) async {
+    await boot(tester);
+    s.source = _Source();
+    await present(tester, 'd1', const HostPresence(HostKind.off, _name));
+    s.wakeHost('d1');
+    await tester.pump();
+    s.presence['d1'] = const HostPresence(HostKind.failed, _name, reason: '同名终端');
+    s.notifyListeners();
+    await tester.pump();
+    expect(s.said, ['Taichi Mori正在起来', 'Taichi Mori没起来：同名终端']);
+    // Not said again when the wait would have ended.
+    await tester.pump(MainState.hostWakeWait);
+    expect(s.said, hasLength(2));
+  });
+
+  testWidgets('wake_stale_after_dispose_says_nothing', (tester) async {
+    await boot(tester);
+    final gate = Completer<ComponentSet>();
+    s.source = _Source([_stale(5)])..gate = gate.future;
+    await present(tester, 'd1', const HostPresence(HostKind.off, _name));
+    s.wakeHost('d1');
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox());
+    s.dispose();
+    gate.complete(_stale(5));
+    await tester.pump();
+    expect(s.said, isEmpty);
   });
 }

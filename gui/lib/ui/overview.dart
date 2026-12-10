@@ -1025,8 +1025,8 @@ class _Column extends StatelessWidget {
         : hostSlot(context, state, hostDevice,
             strain: localStrain ?? state.deviceStrain(hostDevice),
             local: localWiring,
-            entry: hostIn.host ?? hostOut.host,
-            outside: hostIn.host == null && hostOut.host != null);
+            // Found only in 「其他」, it is still not outside: the Host belongs to no project (spec §4.1).
+            entry: hostIn.host ?? hostOut.host);
     // 不锁屏 sits on this computer's 桌面 card; 本机 has none, so it shows nowhere there.
     Widget? noLock(String app) => id == null
         ? null

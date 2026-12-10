@@ -46,8 +46,9 @@ typedef LocalRowWiring = ({
 });
 
 /// Device [deviceId]'s Host card for the top of its column, keyed `host-slot-<deviceId>` and shown when asked
-/// ([CardReveal]); null unless its Host is on. With [entry] (its terminal is open in this window, [outside] the scope)
-/// the session's card; else the terminal's row at [strain]: on this machine ([local], the column's own wiring) a tap
+/// ([CardReveal]); null unless its Host is on. With [entry] (its terminal is open in this window, or standing) the
+/// session's card, tapped as one in the scope even when it is not there: the Host belongs to no project, and opening it
+/// puts it in none. Else the terminal's row at [strain]: on this machine ([local], the column's own wiring) a tap
 /// brings its window to the front, elsewhere it opens it.
 Widget? hostSlot(
   BuildContext context,
@@ -55,7 +56,6 @@ Widget? hostSlot(
   String deviceId, {
   required Strain strain,
   SessionEntry? entry,
-  bool outside = false,
   LocalRowWiring? local,
 }) {
   final p = state.hostPresenceOf(deviceId);
@@ -63,7 +63,7 @@ Widget? hostSlot(
   final look = hostLookOf(context, p, deviceId);
   final Widget card;
   if (entry != null) {
-    card = SessionBlock(state: state, entry: entry, host: look, outside: outside);
+    card = SessionBlock(state: state, entry: entry, host: look);
   } else {
     final row = state.hostRowOf(deviceId);
     if (row == null) return null;
@@ -76,7 +76,10 @@ Widget? hostSlot(
       host: look,
       onTap: local != null
           ? (front == null ? null : () => front(row.id))
-          : (canOpen ? () => state.openOrSwitch(deviceId, row.id, termDisplayName(row.shown, row.host)) : null),
+          : (canOpen
+              // It belongs to no project: opening it puts it in none.
+              ? () => state.openOrSwitch(deviceId, row.id, termDisplayName(row.shown, row.host), tagCurrentProject: false)
+              : null),
       strain: strain,
       now: state.now(),
       onAnswer: local != null

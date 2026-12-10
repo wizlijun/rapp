@@ -6,6 +6,7 @@ import '../hub_client.dart' show TermBy, TermRow;
 import '../term/term_id.dart' show termDisplayName;
 import 'controls.dart' show RappButton;
 import 'fold_more.dart';
+import 'lamp.dart' show rowBackdrop, rowBorder;
 import 'rapp_card.dart';
 import 'main_state.dart' show MainState;
 import 'card_detail.dart';
@@ -188,18 +189,19 @@ Widget termRowCard(
   final t = RappTokens.of(context);
   final muted = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
   final ps = r.ps;
+  final lamp = MainState.localTermLamp(r);
   final lines = cardLines(
     title: termDisplayName(r.shown, r.host),
     kind: CardKind.cli,
     program: r.fg ?? ps?.app,
-    status: r.dead ? const CardPart('已退出') : (ps == null ? lampPart(MainState.localTermLamp(r)) : programPart(ps)),
+    status: r.dead ? const CardPart('已退出') : (ps == null ? lampPart(lamp) : programPart(ps)),
     where: termDisplayName(r.name, r.host),
     others: [if (r.attached > 0) '${r.attached} 个在看'],
     message: programMessage(ps),
   );
   final card = SessionCard(
     frameKey: frameKey ?? Key('local-term-${r.id}'),
-    lamp: MainState.localTermLamp(r),
+    lamp: lamp,
     title: lines.title,
     titleWrap: true,
     second: CardSecondLine(lines, style: muted),
@@ -211,6 +213,10 @@ Widget termRowCard(
     detailActions: detailActions,
     host: host,
     onMenu: onMenu,
+    // The Host's card waits as the overview's cards do (边框、底色、竖条 in the warning colour); the 本机 rows keep their
+    // plain frame.
+    border: host == null ? null : rowBorder(lamp, t),
+    backdrop: host == null ? null : rowBackdrop(lamp, t),
   );
   final notes = r.card == null ? noteLines(r.notes) : const <String>[];
   if (r.card == null && notes.isEmpty) return card;

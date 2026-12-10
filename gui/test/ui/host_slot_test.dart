@@ -7,11 +7,13 @@ import 'package:rapp/host_presence.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/service_client.dart';
+import 'package:rapp/ui/host_profile_page.dart' show HostProfilePage;
 import 'package:rapp/ui/host_slot.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/overview.dart';
 import 'package:rapp/ui/overview_model.dart' show WallFilter;
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/ui/workspace_store.dart' show AppRef;
 
 import '../fakes.dart';
@@ -47,8 +49,8 @@ class _Mon extends ServiceMonitor {
   Future<void> termFront(String term) async => fronted.add(term);
 }
 
-TermRow _row(String id, {bool host = false}) =>
-    TermRow(id, id.substring(9), 'zsh', null, 1, 0, 1, false, false, hostAgent: host);
+TermRow _row(String id, {bool host = false, bool waiting = false}) => TermRow(id, id.substring(9), 'zsh', null, 1, 0, 1, false, false,
+    hostAgent: host, ps: waiting ? const TermPs('blocked', kind: 'permission', msg: 'ok?', since: 1, seq: 1) : null);
 
 void main() {
   late FakeTransport t;
@@ -110,9 +112,9 @@ void main() {
     await tester.pump();
   }
 
-  void localTerms() {
+  void localTerms({bool waiting = false}) {
     // Ten here, the Host the 7th.
-    m.setTerms(TermList('local', terms: [for (var i = 1; i <= 10; i++) _row('term:pty:l$i', host: i == 7)]));
+    m.setTerms(TermList('local', terms: [for (var i = 1; i <= 10; i++) _row('term:pty:l$i', host: i == 7, waiting: waiting && i == 7)]));
     s.presence['L1'] = const HostPresence(HostKind.on, '小明', termId: 'term:pty:l7');
   }
 
@@ -224,6 +226,98 @@ void main() {
     expect(find.text('设置…'), findsOneWidget);
     expect(find.text('下岗…'), findsOneWidget);
     expect(tester.getTopLeft(find.text('设置…')).dy, lessThan(tester.getTopLeft(find.text('项目…')).dy));
+  });
+
+  Color bar(WidgetTester tester, String id) =>
+      tester.widget<Container>(inSlot(id, find.byKey(const Key('host-card-bar')))).color!;
+
+  testWidgets('waiting_host_bar_local_and_remote_rows', (tester) async {
+    await boot(tester);
+    localTerms();
+    s.presence['m1'] = const HostPresence(HostKind.on, '阿远', termId: 'term:pty:h');
+    s.notifyListeners();
+    await tester.pump();
+    final tk = RappTokens.of(tester.element(slot('L1')));
+    expect(bar(tester, 'L1'), tk.on);
+    expect(bar(tester, 'm1'), tk.on);
+    // 等你: the bar takes the warning colour, on 本机's row card and on another device's card not open here.
+    localTerms(waiting: true);
+    s.hub!.termLists['m1'] = TermList('m1',
+        hosts: const [TermHost(null, launchers: ['Terminal'])],
+        terms: [_row('term:pty:a'), _row('term:pty:h', host: true, waiting: true)]);
+    s.notifyListeners();
+    await tester.pump();
+    expect(bar(tester, 'L1'), tk.accent);
+    // ignore: avoid_print
+    expect(bar(tester, 'm1'), tk.accent);
+    // The 本机 column's other rows keep their plain frame.
+    final plain = tester.widget<Container>(find.byKey(const Key('local-term-term:pty:l1')));
+    expect(((plain.decoration! as BoxDecoration).border! as Border).top.color, tk.line);
+  });
+
+  testWidgets('avatar_opens_settings_not_the_terminal', (tester) async {
+    await boot(tester);
+    s.presence['m1'] = const HostPresence(HostKind.on, '阿远', termId: 'term:pty:h');
+    s.notifyListeners();
+    await tester.pump();
+    final avatar = find.byKey(const Key('host-card-avatar-m1'));
+    expect(avatar, findsOneWidget);
+    expect(tester.getRect(avatar).center.dx - tester.getRect(slot('m1')).left, closeTo(17.5, 1),
+        reason: 'over the avatar');
+    expect(find.bySemanticsLabel('阿远 的设置'), findsOneWidget);
+    await tester.tap(avatar);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(s.opened, isEmpty, reason: 'the terminal does not open');
+    expect(find.byType(HostProfilePage), findsOneWidget);
+  });
+
+  testWidgets('avatar_on_open_host_entry', (tester) async {
+    await boot(tester, apps: ['m1/term:pty:h']);
+    s.presence['m1'] = const HostPresence(HostKind.on, '阿远', termId: 'term:pty:h');
+    s.notifyListeners();
+    await tester.pump();
+    final before = s.currentKey;
+    await tester.tap(find.byKey(const Key('host-card-avatar-m1')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(s.currentKey, before);
+    expect(find.byType(HostProfilePage), findsOneWidget);
+  });
+
+  testWidgets('host_only_in_other_taps_as_in_scope', (tester) async {
+    // Not open here: its card is the terminal's standing one, found only in 「其他」.
+    await boot(tester);
+    s.presence['m1'] = const HostPresence(HostKind.on, '阿远', termId: 'term:pty:h');
+    final a = s.createProject('甲')!;
+    s.addMember(a.id, const AppRef('m1', 'term:pty:a', 'a'));
+    s.switchProject(a.id);
+    await tester.pump();
+    expect(slot('m1'), findsOneWidget);
+    await tester.tap(slot('m1'));
+    await tester.runAsync(() async {
+      for (var i = 0; i < 4; i++) {
+        await flush();
+      }
+    });
+    await tester.pump();
+    expect(s.opened, ['m1/term:pty:h']);
+    // It belongs to no project: opening it does not put it in this one.
+    expect(s.projects.single.members.map((m) => m.key), ['m1/term:pty:a']);
+  });
+
+  testWidgets('open_host_only_in_other_selects', (tester) async {
+    await boot(tester, apps: ['m1/term:pty:a', 'm1/term:pty:h']);
+    s.presence['m1'] = const HostPresence(HostKind.on, '阿远', termId: 'term:pty:h');
+    final a = s.createProject('甲')!;
+    s.addMember(a.id, const AppRef('m1', 'term:pty:a', 'a'));
+    s.switchProject(a.id);
+    await tester.pump();
+    expect(inSlot('m1', find.byKey(const Key('block-m1/term:pty:h'))), findsOneWidget);
+    await tester.tap(slot('m1'));
+    await tester.pump();
+    expect(s.currentKey, 'm1/term:pty:h');
+    expect(s.projects.single.members.map((m) => m.key), ['m1/term:pty:a']);
   });
 
   testWidgets('no_slot_unless_on', (tester) async {

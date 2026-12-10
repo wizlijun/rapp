@@ -46,18 +46,21 @@ HostPresence? decideHostPresence({
 
 final _dateTail = RegExp(r'-\d{8}$');
 
-/// 'claude-opus-5-5' to 'Opus 5.5'; what it does not know it gives back as it is; null for an empty id.
+/// 'claude-opus-5-5' to 'Opus 5.5', 'claude-opus-5' to 'Opus 5', 'gpt-5.2-codex' to 'GPT-5.2', 'gemini-3-pro-preview'
+/// to 'Gemini 3 Pro Preview'; what it does not know it gives back as it is; null for an empty id.
 String? shortModelName(String id) {
   if (id.isEmpty) return null;
   final s = id.replaceFirst(_dateTail, '');
-  final c = RegExp(r'^claude-(opus|sonnet|haiku|fable)-(\d+)-(\d+)$').firstMatch(s);
-  if (c != null) return '${c[1]![0].toUpperCase()}${c[1]!.substring(1)} ${c[2]}.${c[3]}';
+  final c = RegExp(r'^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d+))?$').firstMatch(s);
+  if (c != null) return '${_capital(c[1]!)} ${c[2]}${c[3] == null ? '' : '.${c[3]}'}';
   final g = RegExp(r'^gpt-(\d+(?:\.\d+)?)(?:-.*)?$').firstMatch(s);
   if (g != null) return 'GPT-${g[1]}';
-  final m = RegExp(r'^gemini-(\d+(?:\.\d+)?)-(\w+)$').firstMatch(s);
-  if (m != null) return 'Gemini ${m[1]} ${m[2]![0].toUpperCase()}${m[2]!.substring(1)}';
+  final m = RegExp(r'^gemini-(\d+(?:\.\d+)?)((?:-[a-z]+)+)$').firstMatch(s);
+  if (m != null) return 'Gemini ${m[1]} ${m[2]!.substring(1).split('-').map(_capital).join(' ')}';
   return s;
 }
+
+String _capital(String w) => '${w[0].toUpperCase()}${w.substring(1)}';
 
 /// The model most tokens went through in the tasks that ran in terminal [termId]; null when there are none.
 /// (The snapshot carries no task list; callers pass the tasks they have.)

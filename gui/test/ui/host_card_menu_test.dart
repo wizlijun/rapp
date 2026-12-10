@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/components_model.dart';
 import 'package:rapp/host_presence.dart';
+import 'package:rapp/hub_client.dart' show TermRow;
 import 'package:rapp/paths.dart';
 import 'package:rapp/ui/components_page.dart';
 import 'package:rapp/ui/host_card_menu.dart';
@@ -18,8 +19,17 @@ class _State extends MainState {
   final said = <String>[];
   Object? endError;
 
+  /// The Host's terminal as the device lists it now.
+  String? hostTerm = 'term:pty:7';
+
   @override
   HostPresence? hostPresenceOf(String deviceId) => const HostPresence(HostKind.on, '小明', termId: 'term:pty:7');
+
+  @override
+  TermRow? hostRowOf(String deviceId) => switch (hostTerm) {
+        final id? => TermRow(id, 'host', 'claude', null, 1, 0, 1, false, false, hostAgent: true),
+        _ => null,
+      };
 
   @override
   Future<void> endTerm(String key) async {
@@ -113,6 +123,21 @@ void main() {
     await tester.pumpAndSettle();
     await f;
     expect(st.log, ['set false rev=3', 'hub-end d1/term:pty:7', 'end d1/term:pty:7']);
+  });
+
+  testWidgets('ends the Host terminal there is at the confirm, not the one when the menu opened', (tester) async {
+    await open(tester, [_ok()]);
+    final f = start(tester);
+    await tester.pumpAndSettle();
+    // The component opened another one meanwhile.
+    st.hostTerm = 'term:pty:8';
+    await tester.tap(find.byKey(const Key('host-retire-ok')));
+    await tester.pump();
+    // Switched off, its row is no longer marked: the one read before is still the one ended.
+    st.hostTerm = null;
+    await tester.pumpAndSettle();
+    await f;
+    expect(st.log, ['set false rev=3', 'hub-end d1/term:pty:8', 'end d1/term:pty:8']);
   });
 
   testWidgets('stale retries once on the new rev', (tester) async {
