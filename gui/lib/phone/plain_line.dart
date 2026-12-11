@@ -14,13 +14,16 @@ String cleanAgentLine(String raw) {
   s = s.replaceAllMapped(RegExp(r'\*\*(?=\S)(.+?)(?<=\S)\*\*'), (m) => m[1]!);
   s = s.replaceAllMapped(RegExp(r'(?<![A-Za-z0-9_])__(?=\S)(.+?)(?<=\S)__(?![A-Za-z0-9_.])'), (m) => m[1]!);
   // Line starts: # heading, - / * bullet, 1. numbering, > quote.
-  s = s.split('\n').map((l) => l.replaceFirst(RegExp(r'^\s*(?:#+\s+|[-*]\s+|\d+\.\s+|>\s*)'), '')).join(' ');
+  s = s.split('\n').map((l) => l.replaceFirst(RegExp(r'^\s*(?:#+\s+|[-*]\s+|\d+\.\s+|> )'), '')).join(' ');
   final tokens = s.trim().split(RegExp(r'\s+')).where((t) => t.isNotEmpty).map(_plainToken);
   s = tokens.join(' ');
   final runes = s.runes.toList();
   if (runes.length > agentLineMax) s = '${String.fromCharCodes(runes.take(agentLineMax))}…';
   return s;
 }
+
+/// The original to keep one tap away: null unless it says more than [line] once spaces and line breaks are ignored.
+String? plainRaw(String raw, String line) => raw.trim().split(RegExp(r'\s+')).join(' ') == line ? null : raw;
 
 final _edge = RegExp(r'^([「『“"\x27(（\[]*)(.*?)([，。,.;:；：!?！？)）\]」』”"\x27]*)$');
 

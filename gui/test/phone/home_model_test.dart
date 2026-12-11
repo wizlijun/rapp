@@ -63,6 +63,33 @@ void main() {
     expect(of('p').raw, isNull);
   });
 
+  test('a command waiting for approval is shown exactly, never cleaned', () {
+    const cmd = 'rm -rf `pwd`/a/b/c';
+    TermRow asked(String id) => TermRow(id, id, 'zsh', null, 1, 0, 100, false, true,
+        ps: TermPs('blocked', app: 'codex', kind: 'permission', msg: cmd, since: 1, seq: 1, ask: TermAsk('command', cmd, whole: true)), fg: 'codex');
+    final m = build(needs: [blocked('A', 'q', 1)], lists: {'A': TermList('A', terms: [asked('q')])});
+    final it = m.items.where((i) => i.termAt?.term == 'q').single;
+    expect(it.line, cmd);
+    expect(it.raw, isNull);
+    final s = build(
+      needs: [blocked('A', 'z', 1)],
+      lists: {'A': const TermList('A')},
+      fromService: true,
+      rows: [
+        {'kind': 'permission', 'app': 'codex', 'msg': cmd, 'id': 'z', 'ask': {'kind': 'command', 'text': cmd}}
+      ],
+    );
+    expect(s.items.where((i) => i.line.contains('rm -rf')).every((i) => i.raw == null), isTrue);
+  });
+
+  test('outer spaces and a trailing newline alone give no original', () {
+    final m = build(
+      needs: [blocked('A', 'w', 1)],
+      lists: {'A': TermList('A', terms: [TermRow('w', 'w', 'zsh', null, 1, 0, 100, false, true, ps: TermPs('blocked', app: 'claude-code', msg: '要改 d.txt \n', since: 1, seq: 1), fg: 'codex')])},
+    );
+    expect(m.items.where((i) => i.termAt?.term == 'w').single.raw, isNull);
+  });
+
   test('the files a terminal handed over are on its waiting, error and done items', () {
     TermRow filed(String id, String state, int files) => TermRow(id, id, 'zsh', null, 1, 0, 100, false, true,
         ps: TermPs(state, since: 1, seq: 1), fg: 'codex', files: files);

@@ -72,7 +72,7 @@ const goLookLine = '它没说要做什么。点上面的字进去看。';
 ({String line, String? raw}) _said(String? app, String msg) {
   if (app == 'rapp') return (line: msg, raw: null);
   final line = cleanAgentLine(msg);
-  return (line: line, raw: line == msg ? null : msg);
+  return (line: line, raw: plainRaw(msg, line));
 }
 
 class HomeItem {
@@ -351,7 +351,8 @@ HomeModel buildHome({
         taken.add(id);
         final pts = isTerm ? pointsOf['$dev\n${n.target}'] : null;
         final planWait = isTerm && msg == 'approve plan';
-        final said = planWait || msg.isEmpty ? (line: msg, raw: null) : _said(local?.ps?.app ?? _s(sr?['app']), msg);
+        final asking = local != null ? local.ps?.ask != null : sr?['ask'] != null;
+        final said = planWait || asking || msg.isEmpty ? (line: msg, raw: null) : _said(local?.ps?.app ?? _s(sr?['app']), msg);
         add(
           HomeItem(
             kind: HomeKind.waiting,

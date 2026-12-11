@@ -3204,15 +3204,15 @@ class MainState extends ChangeNotifier {
     if (ps.app == 'rapp' && row?.card?.plain == true && head != null && head.isNotEmpty) return head;
     final what = ps.ask?.line;
     if (ps.app == 'rapp' && by != null && what != null && what.isNotEmpty) return '$by 想在 $title 运行 $what · 要你允许';
-    final said = ps.msg == null || ps.msg!.isEmpty || ps.app == 'rapp' ? null : cleanAgentLine(ps.msg!);
+    final said = ps.msg == null || ps.msg!.isEmpty || ps.app == 'rapp' || ps.ask != null ? null : cleanAgentLine(ps.msg!);
     return '$title @ ${deviceName(device)}：${termAskWord(ps, msg: said)}';
   }
 
   /// What the program said, when its row shows a cleaned-up version of it ([cleanAgentLine]); else null.
   String? _termNeedRaw(TermPs ps) {
     final m = ps.msg;
-    if (m == null || m.isEmpty || ps.app == 'rapp') return null;
-    return cleanAgentLine(m) == m ? null : m;
+    if (m == null || m.isEmpty || ps.app == 'rapp' || ps.ask != null) return null;
+    return plainRaw(m, cleanAgentLine(m));
   }
 
   /// Everything waiting for the person, newest first, but what 忽略 or 这类以后不提醒 put in 「已忽略」 ([quietNeeds]).

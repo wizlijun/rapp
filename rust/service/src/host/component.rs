@@ -768,7 +768,13 @@ pub(crate) fn reason(checked: Check, why: Option<Why>) -> Option<Why> {
         Check::AllowAll(w) => Some(w),
         Check::Unknown(p) => why.or(Some(Why::from(format!("rApp 看不懂 {p} 的权限设置，没检查它会不会不问你就做")))),
         Check::Warn(w) => Some(match why {
-            Some(y) => Why { say: format!("{}；{}", y.say, w.say), fix: w.fix },
+            Some(y) => Why {
+                say: format!("{}；{}", y.say, w.say),
+                fix: match (y.fix, w.fix) {
+                    (Some(a), Some(b)) => Some(format!("{a}；{b}")),
+                    (a, b) => a.or(b),
+                },
+            },
             None => w,
         }),
         Check::Fine => why,
@@ -816,6 +822,7 @@ mod tests {
         let w = || Check::Warn(Why::with_fix("W", "f"));
         assert_eq!(reason(w(), None), Some(Why::with_fix("W", "f")));
         assert_eq!(reason(w(), Some("patrol".into())), Some(Why::with_fix("patrol；W", "f")));
+        assert_eq!(reason(w(), Some(Why::with_fix("p", "g"))), Some(Why::with_fix("p；W", "g；f")));
         assert_eq!(reason(Check::Fine, Some("patrol".into())), Some("patrol".into()));
         assert_eq!(reason(Check::Unknown("x".into()), Some("patrol".into())), Some("patrol".into()));
         assert_eq!(reason(Check::AllowAll("A".into()), Some("patrol".into())), Some("A".into()));

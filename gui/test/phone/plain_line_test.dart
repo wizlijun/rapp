@@ -21,6 +21,14 @@ void main() {
     expect(cleanAgentLine('**做完了**'), '做完了');
     expect(cleanAgentLine('src/**/*.dart'), '*.dart');
   });
+  test('only "> " is a quote', () {
+    expect(cleanAgentLine('>50% 过了'), '>50% 过了');
+    expect(cleanAgentLine('> 引用'), '引用');
+  });
+  test('plainRaw ignores spacing only', () {
+    expect(plainRaw('做完了 \n', '做完了'), isNull);
+    expect(plainRaw('**做完了**', '做完了'), '**做完了**');
+  });
   test('cut at 80', () {
     expect(cleanAgentLine('字' * 81), '${'字' * 80}…');
     expect(cleanAgentLine('字' * 80), '字' * 80);

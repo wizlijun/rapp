@@ -216,6 +216,16 @@ pub fn speak_at(cwd: &Path, on: bool) -> Result<Vec<PathBuf>, InitErr> {
             continue;
         };
         if m.file_type().is_symlink() {
+            // One of the two pointing at the other, inside the repo: the target is handled once, as itself.
+            let other = if f.file_name().is_some_and(|n| n == "AGENTS.md") { root.join("CLAUDE.md") } else { root.join("AGENTS.md") };
+            let other_plain = std::fs::symlink_metadata(&other).is_ok_and(|o| o.is_file());
+            if other_plain && matches!((std::fs::canonicalize(&f), std::fs::canonicalize(&other)), (Ok(a), Ok(b)) if a == b) {
+                continue;
+            }
+            // Off with no section in it: nothing to change, whatever it is.
+            if !on && std::fs::read_to_string(&f).is_ok_and(|t| speak_span(&t).is_none()) {
+                continue;
+            }
             return Err(InitErr::Refused(format!("{} 是符号链接，不改它", f.display())));
         }
         let old = String::from_utf8(std::fs::read(&f).map_err(io)?).map_err(|_| InitErr::Io(format!("不是文本：{}", f.display())))?;
@@ -1176,18 +1186,47 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn speak_refuses_a_symlink_and_changes_nothing() {
         let t = repo();
         let a = t.path().join("AGENTS.md");
         let real = t.path().join("real.md");
         fs::write(&a, "好的\n").unwrap();
-        fs::write(&real, "目标\n").unwrap();
+        let target = speak_put("目标\n");
+        fs::write(&real, &target).unwrap();
         std::os::unix::fs::symlink(&real, t.path().join("CLAUDE.md")).unwrap();
         for on in [true, false] {
             assert!(matches!(speak_at(t.path(), on), Err(InitErr::Refused(_))));
             assert_eq!(fs::read_to_string(&a).unwrap(), "好的\n");
-            assert_eq!(fs::read_to_string(&real).unwrap(), "目标\n");
+            assert_eq!(fs::read_to_string(&real).unwrap(), target);
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn speak_writes_the_target_of_a_link_between_the_two_once() {
+        for (real_name, link_name) in [("AGENTS.md", "CLAUDE.md"), ("CLAUDE.md", "AGENTS.md")] {
+            let t = repo();
+            let real = t.path().join(real_name);
+            fs::write(&real, "好的\n").unwrap();
+            std::os::unix::fs::symlink(real_name, t.path().join(link_name)).unwrap();
+            assert_eq!(speak_at(t.path(), true).unwrap(), vec![real.clone()]);
+            assert!(fs::read_to_string(&real).unwrap().contains("rapp speak"));
+            assert!(fs::symlink_metadata(t.path().join(link_name)).unwrap().file_type().is_symlink());
+            assert_eq!(speak_at(t.path(), false).unwrap(), vec![real.clone()]);
+            assert_eq!(fs::read_to_string(&real).unwrap(), "好的\n");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn speak_off_with_no_section_in_a_symlink_changes_nothing() {
+        let t = repo();
+        let real = t.path().join("real.md");
+        fs::write(&real, "目标\n").unwrap();
+        fs::write(t.path().join("AGENTS.md"), "好的\n").unwrap();
+        std::os::unix::fs::symlink(&real, t.path().join("CLAUDE.md")).unwrap();
+        assert_eq!(speak_at(t.path(), false), Ok(vec![]));
     }
 
     #[test]
