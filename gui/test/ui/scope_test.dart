@@ -33,10 +33,6 @@ void main() {
     expect(inScope(const Scope.freeZone(), ['a', freeZoneTag], ps), isTrue);
     expect(inScope(const Scope.project('a'), ['a', freeZoneTag], ps), isTrue);
     expect(inScope(const Scope.project('b'), [freeZoneTag], ps), isFalse);
-    expect(tagCount(['a', 'b', freeZoneTag], ps), 3);
-    expect(tagCount(['a'], ps), 1);
-    expect(tagCount([freeZoneTag], ps), 0, reason: 'in no project it is plain 自由区');
-    expect(tagCount(['gone', freeZoneTag], ps), 0);
     expect(scopeFor(['b', freeZoneTag], ps), const Scope.project('b'));
     final back = Workspace.fromJson(Workspace(projects: free).toJson());
     expect([for (final p in back.projects) p.members.single.free], [true, false]);

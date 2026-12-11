@@ -338,7 +338,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('a reset takes a labelled session that is not open off the list; a device without labels has no menu', (
+  testWidgets('a reset takes a labelled session that is not open off the list; a device without labels has 详情… first', (
     tester,
   ) async {
     await boot(tester, apps: ['a']);
@@ -354,6 +354,7 @@ void main() {
     await settle(tester);
     await rightClick(tester, 'block-m1/a');
     expect(find.byKey(const Key('label-edit')), findsNothing);
+    expect(find.byKey(const Key('menu-detail')), findsOneWidget, reason: 'the first menu row is 详情…');
   });
 
   testWidgets('the side panel shows the same title and note, and the label-less default name on standby', (

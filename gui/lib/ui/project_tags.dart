@@ -2,95 +2,19 @@
 // latter every project and 自由区, each ticked on its own (ticks take at once, the menu stays open), and 「新项目…」, which
 // asks for a name in a small dialog. More than [projectsInlineMax] projects fold into one row, 「显示在 ▸」. While the menu
 // is open the card stays where it is in every scope split; when it closes having left the current scope, the foot of
-// the stage says so with 撤销 ([withProjectHold], [ScopeToast]). Until every card has its menu, the 「#」 ([TagMark]) still
-// opens one with only this part in it ([showTagList], [showDeviceTagList]).
+// the stage says so with 撤销 ([withProjectHold], [ScopeToast]).
 import 'dart:async' show unawaited;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'card_menu.dart' show CardMenu, CardMenuAction, openCardMenuPage, showCardMenu, showCardSubmenu;
-import 'controls.dart' show RappButton, RappMenuItem;
+import 'card_menu.dart' show openCardMenuPage, showCardSubmenu;
+import 'controls.dart' show RappButton;
 import 'main_state.dart';
 import 'projects.dart' show orderedProjects;
 import 'scope.dart' show Scope, allProjectsTag, freeZoneTag, hasProject, inScope;
 import 'tokens.dart';
 import 'workspace_store.dart' show AppRef, Project;
-
-/// The quiet mark: 「#」 for one project, 「#N」 for N ≥ 2, a 「#」 in the line colour for none; 44 square to touch.
-class TagMark extends StatelessWidget {
-  const TagMark({super.key, required this.count, required this.onTap, this.markKey});
-
-  /// The projects the card is tagged with.
-  final int count;
-
-  /// A tap, at its global position (where the list opens).
-  final ValueChanged<Offset> onTap;
-
-  /// The key of the tap target.
-  final Key? markKey;
-
-  static const size = 44.0;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = RappTokens.of(context);
-    final word = count >= 2 ? '#$count' : '#';
-    return Semantics(
-      button: true,
-      label: count == 0 ? '项目：没有' : '项目：$count 个',
-      child: GestureDetector(
-        key: markKey,
-        behavior: HitTestBehavior.opaque,
-        onTapUp: (d) => onTap(d.globalPosition),
-        child: SizedBox.square(
-          dimension: size,
-          child: Center(
-            child: ExcludeSemantics(
-              child: Text(word, style: TextStyle(color: count == 0 ? t.line : t.muted)),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Opens the menu at [at] (global) with only the projects part for a session card ([sessionKey], [app]) or a layout
-/// card ([layoutId]), and [extras] (the label menu's rows) as its own items; picking one closes it and hands its value
-/// to [onExtra]. Goes once every card hands [showCardMenu] its whole menu.
-Future<void> showTagList(BuildContext context, Offset at,
-        {required MainState state,
-        String? sessionKey,
-        AppRef? app,
-        String? layoutId,
-        List<RappMenuItem<Object>> extras = const [],
-        Future<void> Function(Object value)? onExtra}) =>
-    showCardMenu(
-      context,
-      at,
-      CardMenu(
-        projects: layoutId != null
-            ? ProjectTarget.layout(state, layoutId)
-            : ProjectTarget.session(state, sessionKey!, app!),
-        actions: [
-          for (final it in extras)
-            if (!it.divider)
-              CardMenuAction(
-                key: it.key ?? ValueKey(it.label),
-                label: it.label,
-                enabled: it.enabled && it.value != null,
-                onPick: (_, _) => onExtra!(it.value!),
-              ),
-        ],
-      ),
-      preview: false,
-    );
-
-/// Opens the menu at [at] (global) with only the projects part, for device [deviceId]. Goes once the device column
-/// hands [showCardMenu] its whole menu.
-Future<void> showDeviceTagList(BuildContext context, Offset at, {required MainState state, required String deviceId}) =>
-    showCardMenu(context, at, CardMenu(projects: ProjectTarget.device(state, deviceId)), preview: false);
 
 /// Whose projects a menu's projects part ticks: a session card's ([ProjectTarget.session]), a layout card's
 /// ([ProjectTarget.layout]) or a device column's ([ProjectTarget.device]).

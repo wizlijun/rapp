@@ -46,12 +46,6 @@ List<String> sessionTags(List<Project> projects, String key, {Set<String> everyw
 /// Some existing project is among [tags].
 bool hasProject(Iterable<String> tags, List<Project> projects) => tags.any((t) => projects.any((p) => p.id == t));
 
-/// How many places the card's 「#」 counts: its existing projects, and 自由区 when it is there beside them.
-int tagCount(Iterable<String> tags, List<Project> projects) {
-  final n = tags.where((t) => projects.any((p) => p.id == t)).length;
-  return n == 0 ? 0 : n + (tags.contains(freeZoneTag) ? 1 : 0);
-}
-
 /// Tags of a record that remembers its project: [project] alone when set (empty if it is gone), else the session's.
 List<String> recordTags(List<Project> projects,
     {String? project, required String sessionKey, Set<String> everywhere = const {}}) {

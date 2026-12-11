@@ -7989,8 +7989,6 @@ class MainState extends ChangeNotifier {
   /// Device [id] is tagged with 自由区.
   bool deviceInFreeZone(String id) => workspace.freeZoneDevices.contains(id);
 
-  /// What device [id]'s 「#」 counts: its projects, and 自由区 when it is tagged with it.
-  int deviceTagCount(String id) => projectsOfDevice(id).length + (deviceInFreeZone(id) ? 1 : 0);
 
   /// 「自由区」 in a device's tick list: device [id] is tagged with 自由区 ([on]) or not.
   void setDeviceFreeZone(String id, bool on) {
@@ -8102,7 +8100,7 @@ class MainState extends ChangeNotifier {
     _saveWorkspace();
   }
 
-  /// The 「#」 tick list on a session card: [key]'s session ([app]) joins project [projectId] ([on]) or leaves it.
+  /// The projects part of a session card's menu: [key]'s session ([app]) joins project [projectId] ([on]) or leaves it.
   void tagSession(String key, AppRef app, String projectId, bool on) =>
       on ? addMember(projectId, app) : removeMember(projectId, key);
 
@@ -8641,7 +8639,7 @@ class MainState extends ChangeNotifier {
     }
   }
 
-  /// A window the scope hid shows again once its session is in the scope without a switch (ticked in with 「#」, a
+  /// A window the scope hid shows again once its session is in the scope without a switch (ticked in from the card's menu, a
   /// project deleted while in 自由区, a member added any other way). Shows only: hiding is [_scopeDetachedWindows]'s,
   /// on a scope change, so an unticked card's window never vanishes under the user. Runs on every notify; touches
   /// nothing (and calls no port) unless a hidden window is now in scope.

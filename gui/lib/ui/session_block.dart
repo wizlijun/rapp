@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../embed/traffic_label.dart' show LevelBars, formatRate;
 import '../labels.dart';
-import 'controls.dart' show DashedOutline, RappButton, RappMenuItem, menuAt, showRappMenu;
+import 'controls.dart' show DashedOutline, RappButton;
 import 'host_avatar.dart';
 import 'host_card_menu.dart' show hostCardMenu;
 import 'lamp.dart';
@@ -21,7 +21,7 @@ import '../terminal_apps.dart' show guiAppName;
 import 'card_detail.dart';
 import 'card_lines.dart';
 import 'card_menu.dart'
-    show CardControl, CardGestures, CardMenu, CardMoreGlyph, detailAction, labelEditAction, moreKeyOf, openAction, resetLabel;
+    show CardControl, CardGestures, CardMenu, CardMoreGlyph, detailAction, labelEditAction, moreKeyOf, openAction;
 import 'term_tree.dart';
 import 'terms_entry.dart' show termsEntry;
 import 'tokens.dart';
@@ -96,7 +96,7 @@ class HostTitle extends StatelessWidget {
 /// A card with a note line (spec §4.6): each card in a list takes the height its content needs.
 const sessionBlockNoteHeight = 72.0;
 
-/// The second line's row when a card has controls at its right end (the verb, the 「#」, 不锁屏): their tap targets
+/// The second line's row when a card has controls at its right end (the verb, 不锁屏): their tap targets
 /// are this tall, the line's text centred in it.
 const accessoryRowHeight = 26.0;
 
@@ -124,61 +124,6 @@ class LabelEdit {
 
   /// The device is off line: the items are grey, with 「设备离线，连上后再改」.
   final bool offline;
-}
-
-/// An item a card adds to its label menu after the label's own (a layout's 复制一份 and 删除).
-class LabelMenuExtra {
-  const LabelMenuExtra({required this.key, required this.label, required this.onPick});
-  final Key key;
-  final String label;
-  final Future<void> Function() onPick;
-}
-
-/// The label menu's rows: 改标题和备注… (a dialog), and 还原 when there is a label (at once, no confirming: one tap),
-/// then [extras]. What a row gives goes to [onLabelPick].
-List<RappMenuItem<Object>> labelMenuItems(LabelEdit edit, {List<LabelMenuExtra> extras = const []}) => [
-      RappMenuItem(key: const Key('label-edit'), value: 'edit', label: '改标题和备注…', enabled: !edit.offline),
-      if (edit.label != null)
-        RappMenuItem(key: const Key('label-reset'), value: 'reset', label: '还原', enabled: !edit.offline),
-      for (final x in extras) RappMenuItem(key: x.key, value: x, label: x.label),
-      if (edit.offline) const RappMenuItem.caption(label: '设备离线，连上后再改'),
-    ];
-
-/// The label menu's rows as buttons under a card's long-press detail ([CardDetailAction]), same keys.
-List<CardDetailAction> labelDetailActions(LabelEdit edit) => [
-      CardDetailAction(
-        key: const Key('label-edit'),
-        label: '改标题和备注…',
-        enabled: !edit.offline,
-        onPick: (c, _) => onLabelPick(c, 'edit', edit),
-      ),
-      if (edit.label != null)
-        CardDetailAction(
-          key: const Key('label-reset'),
-          label: '还原',
-          enabled: !edit.offline,
-          onPick: (c, _) => onLabelPick(c, 'reset', edit),
-        ),
-    ];
-
-/// Opens the label menu ([labelMenuItems]) at [at] (global).
-Future<void> showLabelMenu(BuildContext context, Offset at, LabelEdit edit,
-    {List<LabelMenuExtra> extras = const []}) async {
-  final pick = await showRappMenu<Object>(
-    context,
-    position: menuAt(context, at),
-    items: labelMenuItems(edit, extras: extras),
-  );
-  if (pick == null || !context.mounted) return;
-  return onLabelPick(context, pick, edit);
-}
-
-/// Does what a row of [labelMenuItems] gave ([pick]).
-Future<void> onLabelPick(BuildContext context, Object pick, LabelEdit edit) async {
-  if (!context.mounted) return;
-  if (pick is LabelMenuExtra) return pick.onPick();
-  if (pick == 'edit') return labelEditAction(edit).onPick(context, Offset.zero);
-  return resetLabel(edit);
 }
 
 /// 改标题和备注: a title line and a note line, the default title in grey under them; a refusal stays in red under
@@ -281,9 +226,8 @@ class _LabelDialogState extends State<LabelDialog> {
 /// line when there is a [note], the line [by] (who opened it) when there is one, and [trailing] at the right. Dashed for
 /// a session that is not open here. [middle] sits between the text and [trailing], on the card's own line (the 桌面 card's
 /// 不锁屏); a long-press on a control in them is the control's ([CardControl]). With [menu] the card takes every gesture
-/// through [CardGestures] (card-menu spec §2) and draws its 「⋯」 at the second line's right end. A card not on a
-/// [menu] yet: with [labels] a right-click or a long-press opens the label menu, with [menuExtras] after its own items;
-/// [onMenu] opens something else there instead (the 「#」 tick list). [mark] (the 「#」) is the right end.
+/// through [CardGestures] (card-menu spec §2) and draws its 「⋯」 at the second line's right end. A card with no [menu]
+/// only takes a tap.
 /// With [working] a line flows along the bottom (the program is working), and at 吃力 the lamp pants.
 class SessionCard extends StatelessWidget {
   const SessionCard({
@@ -302,17 +246,11 @@ class SessionCard extends StatelessWidget {
     this.middle,
     this.onTap,
     this.menu,
-    this.labels,
-    this.menuExtras = const [],
-    this.onMenu,
-    this.mark,
     this.backdrop,
     this.border,
     this.titleColor,
     this.titleWrap = false,
     this.working,
-    this.detail,
-    this.detailActions = const [],
     this.host,
   });
   final Key frameKey;
@@ -334,17 +272,8 @@ class SessionCard extends StatelessWidget {
   final Widget? middle;
   final VoidCallback? onTap;
 
-  /// The card's menu, which its 「⋯」, a long-press, a right-click and a screen reader open. With it [labels],
-  /// [menuExtras], [onMenu], [mark], [detail] and [detailActions] stay empty.
+  /// The card's menu, which its 「⋯」, a long-press, a right-click and a screen reader open.
   final CardMenu? menu;
-  final LabelEdit? labels;
-  final List<LabelMenuExtra> menuExtras;
-
-  /// A right-click or a long-press, at the global position: in place of the label menu.
-  final void Function(BuildContext context, Offset at)? onMenu;
-
-  /// The 「#」 ([TagMark]), after [trailing]; null where there are no projects.
-  final Widget? mark;
   final Decoration? backdrop;
   final Color? border;
   final Color? titleColor;
@@ -355,13 +284,6 @@ class SessionCard extends StatelessWidget {
   /// The program is working: the line along the bottom; null for every other card.
   final WorkingLine? working;
 
-  /// What a long-press shows (card-lines spec, 长按): the card in full, with [detailActions] under it. A right-click
-  /// still opens the menu ([onMenu], [labels]); with no menu it shows the detail too. Null: a long-press is the menu.
-  final CardDetail? detail;
-
-  /// The menu's actions, under the detail (项目…, 改标题和备注…).
-  final List<CardDetailAction> detailActions;
-
   /// This is the Host's card (host-card spec §4): a bar down the left edge, the avatar (with the lamp in it) in the
   /// lamp's place, the Host's name and model for the title across the whole line. The avatar is the card's: a tap on
   /// it is the card's tap (card-menu spec §4).
@@ -369,17 +291,7 @@ class SessionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final m = this.menu;
-    assert(
-      m == null ||
-          (labels == null &&
-              menuExtras.isEmpty &&
-              onMenu == null &&
-              mark == null &&
-              detail == null &&
-              detailActions.isEmpty),
-      'a card with a menu opens nothing else',
-    );
+    final m = menu;
     final t = RappTokens.of(context);
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
     final w = working;
@@ -399,11 +311,10 @@ class SessionCard extends StatelessWidget {
             ? 0.0
             : height - (dashed ? 0 : (selected ? 4 : 2));
     // The title has the card's whole width: what the card is about is what is read first. The controls (不锁屏,
-    // the verb, the 「#」, the 「⋯」) sit at the right end of the second line, in a row a little taller than its text.
+    // the verb, the 「⋯」) sit at the right end of the second line, in a row a little taller than its text.
     final accessories = [
       if (middle case final c?) CardControl(child: c),
       if (trailing case final c?) CardControl(child: c),
-      ?mark,
       if (m != null) const CardMoreGlyph(),
     ];
     final h = host;
@@ -521,39 +432,17 @@ class SessionCard extends StatelessWidget {
       );
       return titleWrap || by != null ? card : SizedBox(height: height, child: card);
     }
-    final d = detail;
-    final show = d == null ? null : (BuildContext c, Offset at) => showCardDetail(c, d, at: at, actions: detailActions);
-    Widget card = Semantics(
+    final card = Semantics(
       button: onTap != null,
       selected: selected,
       label: label,
       container: true,
       onTap: onTap,
-      // A screen reader's long-press opens the detail too, from the card's middle.
-      onLongPress: show == null
-          ? null
-          : () {
-              final box = context.findRenderObject() as RenderBox?;
-              show(context, box == null ? Offset.zero : box.localToGlobal(box.size.center(Offset.zero)));
-            },
       child: Material(
         type: MaterialType.transparency,
         child: onTap == null ? framed : InkWell(onTap: onTap, borderRadius: radius, child: framed),
       ),
     );
-    final l = labels;
-    final menu = onMenu ?? (l == null ? null : (c, at) => showLabelMenu(c, at, l, extras: menuExtras));
-    final press = show ?? menu;
-    final secondary = menu ?? show;
-    if (press != null) {
-      card = GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onSecondaryTapUp: secondary == null ? null : (e) => secondary(context, e.globalPosition),
-        onLongPressStart: (e) => press(context, e.globalPosition),
-        child: card,
-      );
-    }
-
     return titleWrap || by != null ? card : SizedBox(height: height, child: card);
   }
 }

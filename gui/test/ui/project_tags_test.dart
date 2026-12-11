@@ -1,5 +1,4 @@
-// The projects part of every card's menu (scope spec §5.1, card-menu spec §3.3), opened from the card's 「⋯」 (a layout
-// card's 「#」 until it has its menu): a tick list of the projects and 自由区, ticks at once, 新项目…, the undo toast when
+// The projects part of every card's menu (scope spec §5.1, card-menu spec §3.3), opened from the card's 「⋯」: a tick list of the projects and 自由区, ticks at once, 新项目…, the undo toast when
 // the current project comes off, the same on a right-click; and the MainState calls under it.
 import 'dart:async' show unawaited;
 import 'dart:io';

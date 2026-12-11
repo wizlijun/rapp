@@ -90,7 +90,8 @@ void main() {
     expect(st.deviceInScope('222'), isFalse, reason: 'tagged with A, not 自由区');
     st.setDeviceFreeZone('222', true);
     expect(st.deviceInScope('222'), isTrue);
-    expect(st.deviceTagCount('222'), 2);
+    expect(st.projectsOfDevice('222').length, 1);
+    expect(st.deviceInFreeZone('222'), isTrue);
     st.switchProject(b.id);
     expect(st.deviceInScope('222'), isFalse);
     final saved = WorkspaceDoc(deviceDir: () => null, sharedDir: () => DataDir(tmp.path).sharedDir).workspace;
