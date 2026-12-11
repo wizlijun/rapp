@@ -881,6 +881,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
             onTap: () => _editCron(d, j),
             onSwitch: (v) => d.setCronEnabled(j.id, v),
             answered: _cronAnswered.contains(j.id),
+            edited: d.cronEdited(j.id),
             onApprove: () => _approveCron(j),
             onReject: () => _rejectCron(d, j),
           ),
@@ -1477,13 +1478,23 @@ class _StatusBar extends StatelessWidget {
 /// One job (cron spec §7): when, what, who added it and how it last went, its switch; a command the Host added that
 /// waits for its owner has 「批准」「不要」 under it.
 class _CronRow extends StatelessWidget {
-  const _CronRow({required this.job, required this.onTap, required this.onSwitch, required this.answered, required this.onApprove, required this.onReject});
+  const _CronRow(
+      {required this.job,
+      required this.onTap,
+      required this.onSwitch,
+      required this.answered,
+      required this.onApprove,
+      required this.onReject,
+      this.edited = false});
   final CronJob job;
   final VoidCallback onTap, onApprove, onReject;
   final ValueChanged<bool> onSwitch;
 
   /// Approved or refused here already.
   final bool answered;
+
+  /// Changed on the page and not written: what shows is not what 批准 would be for.
+  final bool edited;
 
   @override
   Widget build(BuildContext context) {
@@ -1522,7 +1533,10 @@ class _CronRow extends StatelessWidget {
           child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
             RappButton.secondary(key: Key('cron-reject-${job.id}'), label: '不要', onPressed: onReject),
             const SizedBox(width: 8),
-            RappButton.accent(key: Key('cron-approve-${job.id}'), label: '批准', onPressed: onApprove),
+            if (edited || job.sig == null)
+              Text(cronWriteFirstText, key: Key('cron-write-first-${job.id}'), style: base.copyWith(color: t.warn))
+            else
+              RappButton.accent(key: Key('cron-approve-${job.id}'), label: '批准', onPressed: onApprove),
           ]),
         ),
     ]);

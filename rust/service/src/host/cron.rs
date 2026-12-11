@@ -41,6 +41,8 @@ pub const CHANGED: &str = "这条任务的命令刚改过，再看一眼";
 pub const NO_REV: &str = "批准要带上看到的那条命令（rev）";
 /// Where commands cannot run yet.
 pub const NO_COMMANDS: &str = "这台设备上还不能跑命令任务";
+/// A command once that was running when the service went away.
+const CUT_SHORT: &str = "没跑完：rApp 服务中途重启了";
 /// A command stopped because the Host component was.
 const STOPPED: &str = "Host 组件关了，已停掉";
 
@@ -53,8 +55,11 @@ impl Approved {
     pub fn load(dir: Option<&Path>) -> Approved {
         let mut out = BTreeMap::new();
         for e in dir.and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten() {
-            let (Ok(name), Ok(sig)) = (e.file_name().into_string(), std::fs::read_to_string(e.path())) else { continue };
-            if !name.starts_with('.') {
+            let Ok(name) = e.file_name().into_string() else { continue };
+            if !cron::valid_id(&name) {
+                continue;
+            }
+            if let Ok(sig) = std::fs::read_to_string(e.path()) {
                 out.insert(name, sig.trim().to_string());
             }
         }
@@ -67,9 +72,9 @@ impl Approved {
 
     /// `j` approved as it is now, written into `dir`.
     pub fn add(dir: &Path, j: &Job) -> Result<(), String> {
+        let path = record(dir, &j.id)?;
         let sig = j.command_sig().ok_or("送话的任务不用批准")?;
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let path = dir.join(&j.id);
         rapp_patrol::store::write_atomic(&path, sig.as_bytes())?;
         #[cfg(unix)]
         {
@@ -82,11 +87,23 @@ impl Approved {
 
     /// The approval of job `id` gone.
     pub fn revoke(dir: &Path, id: &str) -> Result<(), String> {
-        match std::fs::remove_file(dir.join(id)) {
+        match std::fs::remove_file(record(dir, id)?) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
             _ => Ok(()),
         }
     }
+}
+
+/// The record of job `id` in `dir`: a job's id only (checked first), so the path never leaves `dir`.
+fn record(dir: &Path, id: &str) -> Result<PathBuf, String> {
+    if !cron::valid_id(id) {
+        return Err(format!("{}：{id:?}", cron::ID_RULE));
+    }
+    let path = dir.join(id);
+    if path.parent() != Some(dir) {
+        return Err(format!("{}：{id:?}", cron::ID_RULE));
+    }
+    Ok(path)
 }
 
 /// Where this service keeps `Approved`; none without a data root.
@@ -174,11 +191,21 @@ pub fn look(dir: &Path, approved: Option<&Path>, say: Option<&Value>, first: boo
             problem = Some(e);
         }
     }
-    let Changed::Done { out: a, .. } = cron::change(dir, None, |f| settle(dir, approved, f, now_ms))? else { unreachable!("no rev asked") };
+    let Changed::Done { out: (a, ignored), .. } = cron::change(dir, None, |f| Ok((settle(dir, approved, f, now_ms)?, f.ignored)))? else { unreachable!("no rev asked") };
+    if ignored > 0 && problem.is_none() {
+        problem = Some(format!("cron.json 里有 {ignored} 条任务写得不对，没有管它们；用 rapp host cron 或 Host 设置重新加"));
+    }
     let mut acts = Vec::new();
     let mut held: Vec<String> = busy.to_vec();
+    let mut cut = Vec::new();
     let (d, sends) = cron::change_state(dir, |st, file| {
         if first {
+            // A command once that started and is not running: the service went away mid-run (§12 D24).
+            for j in file.jobs.iter().filter(|j| j.enabled && j.payload.is_command() && matches!(j.schedule, Schedule::At { .. }) && !busy.contains(&j.id)) {
+                if st.jobs.get(&j.id).is_some_and(|s| s.done) {
+                    cut.push((j.id.clone(), j.delete_after_run.unwrap_or(true)));
+                }
+            }
             for j in file.jobs.iter().filter(|j| j.enabled && !busy.contains(&j.id)) {
                 if let Some(message) = st.jobs.get(&j.id).and_then(|s| s.queued.clone()) {
                     held.push(j.id.clone());
@@ -189,15 +216,19 @@ pub fn look(dir: &Path, approved: Option<&Path>, say: Option<&Value>, first: boo
         let d = cron::decide(file, st, now_ms, &|j| a.has(j), &|id| held.iter().any(|q| q == id), free);
         (d, file.jobs.iter().any(|j| j.enabled && !j.payload.is_command()))
     })?;
+    for (id, _) in &cut {
+        let line = RunLine { job_id: id.clone(), status: "error".into(), started_at_ms: now_ms, ended_at_ms: now_ms, exit: None, summary: Some(CUT_SHORT.into()) };
+        cron::record_run(dir, &line)?;
+    }
     for act in &d.acts {
         if let Act::Skip { id, why } = act {
             let line = RunLine { job_id: id.clone(), status: "skipped".into(), started_at_ms: now_ms, ended_at_ms: now_ms, exit: None, summary: Some(why.clone()) };
             cron::record_run(dir, &line)?;
         }
     }
-    if !d.spent.is_empty() {
+    if !d.spent.is_empty() || !cut.is_empty() {
         cron::change(dir, None, |f| {
-            for (id, delete) in &d.spent {
+            for (id, delete) in d.spent.iter().chain(&cut) {
                 spend(f, id, *delete);
             }
             Ok(())
@@ -359,6 +390,32 @@ fn started(id: &str, pid: u32) -> bool {
     }
 }
 
+/// A run of job `id` under way: its place in `RUNNING` is given back when it ends, whichever way (a panic too).
+pub struct Holding {
+    id: String,
+    done: bool,
+}
+
+impl Holding {
+    pub fn new(id: &str) -> Holding {
+        Holding { id: id.into(), done: false }
+    }
+
+    /// It ended: whether its component had stopped it.
+    pub fn finish(mut self) -> bool {
+        self.done = true;
+        release(&self.id)
+    }
+}
+
+impl Drop for Holding {
+    fn drop(&mut self) {
+        if !self.done {
+            release(&self.id);
+        }
+    }
+}
+
 /// Job `id`'s command ended; whether its component had stopped it.
 pub fn release(id: &str) -> bool {
     running().remove(id).is_some_and(|r| r.stopped)
@@ -379,10 +436,10 @@ fn kill_group(pid: u32) {
 /// stopped it. Whether a wake was queued.
 /// `fast`: how much faster than the wall clock the jobs' clock runs (1 but in tests).
 pub async fn run_for(dir: PathBuf, job: Job, fast: i64) -> (Ran, bool) {
-    let id = job.id.clone();
+    let held = Holding::new(&job.id);
     let mut r = run(dir.clone(), job).await;
     (r.started_ms, r.ended_ms) = (r.started_ms.saturating_mul(fast), r.ended_ms.saturating_mul(fast));
-    let stopped = release(&id);
+    let stopped = held.finish();
     if stopped {
         (r.ok, r.how) = (false, Some(STOPPED.into()));
     }
@@ -522,7 +579,12 @@ pub async fn answer(state: &State, dir: Option<PathBuf>, op: Op, local: bool) ->
 
 /// `host_cron` in `dir`, at `now_ms`. Only `approve` approves, and only what the person saw (`rev`, its sig).
 pub fn act_at(dir: &Path, approved: Option<&Path>, act: &str, id: Option<&str>, rev: Option<&str>, jobs: Option<Value>, now_ms: i64) -> Result<Value, String> {
-    let need_id = || id.filter(|i| !i.is_empty()).ok_or("要写任务的 id");
+    // A job's id, checked before anything is done with it.
+    let need_id = || match id {
+        None | Some("") => Err("要写任务的 id".to_string()),
+        Some(i) if !cron::valid_id(i) => Err(format!("{}：{i:?}", cron::ID_RULE)),
+        Some(i) => Ok(i),
+    };
     match act {
         "list" => {}
         "put" => {

@@ -49,7 +49,7 @@ pub const NO_REPLY: &str = "NO_REPLY";
 
 /// Said when the Host would switch on, or add again, a job its owner stopped (§6).
 pub const OWNER_STOPPED: &str = "这条任务是东家停掉的，你不能再打开或重加；要用就写进 ASK.md 问东家";
-const ID_RULE: &str = "id 只能用小写字母开头，由小写字母、数字、- 和 _ 组成，最多 40 个字符";
+pub const ID_RULE: &str = "id 只能用小写字母开头，由小写字母、数字、- 和 _ 组成，最多 40 个字符";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -285,11 +285,12 @@ impl Job {
     }
 
     /// What its owner approves when a command job is approved: its id and its command, whole (through the shell or
-    /// as argv, where, with what in its environment), as the SHA-256 of that, in hex. None for a line.
+    /// as argv, where, with what in its environment, how long it may take), as the SHA-256 of that, in hex. None for a
+    /// line.
     pub fn command_sig(&self) -> Option<String> {
         use sha2::{Digest, Sha256};
         let Payload::Command { command, argv, cwd, env } = &self.payload else { return None };
-        let whole = json!({"v": 1, "id": self.id, "shell": command, "argv": argv, "cwd": cwd, "env": env});
+        let whole = json!({"v": 1, "id": self.id, "shell": command, "argv": argv, "cwd": cwd, "env": env, "timeout": self.timeout()});
         let sum = Sha256::digest(whole.to_string().as_bytes());
         Some(sum.iter().map(|b| format!("{b:02x}")).collect())
     }
@@ -390,6 +391,10 @@ pub struct CronFile {
     /// Jobs the owner stopped and the Host then removed: the Host may not add them again (§6).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owner_stopped: Vec<String>,
+    /// How many jobs the file had that fail their check (a bad id, a bad time, an id twice): left out, never acted on
+    /// (written by hand; an id is a file's name in places).
+    #[serde(skip)]
+    pub ignored: usize,
 }
 
 fn one() -> u32 {
@@ -398,7 +403,7 @@ fn one() -> u32 {
 
 impl Default for CronFile {
     fn default() -> Self {
-        CronFile { version: 1, skip_missed: false, jobs: Vec::new(), say_migrated: None, owner_stopped: Vec::new() }
+        CronFile { version: 1, skip_missed: false, jobs: Vec::new(), say_migrated: None, owner_stopped: Vec::new(), ignored: 0 }
     }
 }
 
@@ -620,7 +625,17 @@ fn approval_after(old: &Job, new: &Job) -> Option<Approval> {
 pub fn load(dir: &Path) -> Result<(CronFile, Option<String>), String> {
     match std::fs::read(dir.join(FILE)) {
         Ok(b) => {
-            let f: CronFile = serde_json::from_slice(&b).map_err(|e| format!("{FILE} 不对：{e}"))?;
+            let mut f: CronFile = serde_json::from_slice(&b).map_err(|e| format!("{FILE} 不对：{e}"))?;
+            // What fails its check is left out before anything is done with it.
+            let all = std::mem::take(&mut f.jobs);
+            let n = all.len();
+            for j in all {
+                if j.check().is_ok() && f.find(&j.id).is_none() {
+                    f.jobs.push(j);
+                }
+            }
+            f.ignored = n - f.jobs.len();
+            f.owner_stopped.retain(|id| valid_id(id));
             Ok((f, Some(tag(&b))))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((CronFile::default(), None)),

@@ -300,3 +300,59 @@ async fn commands_run_and_end() {
     let r = run(dir.clone(), Job { payload: Payload::Command { command: None, argv: Some(vec!["/zq/none".into()]), cwd: None, env: None }, ..line_job("g", "1h") }).await;
     assert!(!r.ok && r.how.as_deref().is_some_and(|h| h.starts_with("启动不了")), "{r:?}");
 }
+
+#[test]
+fn an_id_never_leaves_its_folder() {
+    let r = rig();
+    let local = r.ap.parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(&local).unwrap();
+    std::fs::write(local.join("trust.json"), "{}").unwrap();
+    // The Host writes a job whose id climbs out, and says no to it through the local IPC.
+    let bad = Job { id: "../trust.json".into(), ..cmd_job("x", "true") };
+    let raw = json!({"version": 1, "jobs": [serde_json::to_value(&bad).unwrap()]});
+    std::fs::write(r.dir.join(cron::FILE), raw.to_string()).unwrap();
+    assert!(r.act("reject", Some("../trust.json"), None, None).is_err());
+    assert!(r.act("approve", Some("../trust.json"), Some("x"), None).is_err());
+    assert!(r.act("run", Some("../trust.json"), None, None).is_err());
+    assert!(local.join("trust.json").exists(), "left alone");
+    for id in ["../trust.json", "/tmp/x", "", &"a".repeat(41), "a/b", "A"] {
+        assert!(Approved::revoke(&r.ap, id).is_err(), "{id}");
+        assert!(Approved::add(&r.ap, &Job { id: id.into(), ..cmd_job("x", "true") }).is_err(), "{id}");
+    }
+    assert!(local.join("trust.json").exists());
+    // A file there that is no job's is not one.
+    std::fs::create_dir_all(&r.ap).unwrap();
+    std::fs::write(r.ap.join("Bad.Name"), "x").unwrap();
+    assert!(r.approved().0.is_empty());
+}
+
+#[test]
+fn a_command_once_cut_short_by_a_restart_is_not_left_hanging() {
+    let r = rig();
+    let at = chrono::DateTime::from_timestamp_millis(T + 10 * 60_000).unwrap().with_timezone(&chrono::Local).format("%Y-%m-%dT%H:%M:%S").to_string();
+    let once = Job { schedule: Schedule::At { at }, ..cmd_job("o", "sleep 100") };
+    r.host(|f| f.add(once, Who::Host, T));
+    r.approve("o").unwrap();
+    r.look(T);
+    // Its time: it starts, then the service goes away before it ends.
+    assert!(matches!(&r.look(T + 10 * 60_000).acts[..], [Act::Command { .. }]));
+    // A new component, and it is not running: it ran as far as it got.
+    let l = look(&r.dir, Some(&r.ap), None, true, T + 11 * 60_000, &[], 2).unwrap();
+    assert!(l.acts.is_empty(), "{:?}", l.acts);
+    assert!(cron::load(&r.dir).unwrap().0.find("o").is_none());
+    assert_eq!(cron::runs(&r.dir, Some("o"), 5)[0].status, "error");
+}
+
+#[test]
+fn a_command_that_ends_any_way_frees_its_place() {
+    let _one = RUNNING_TESTS.blocking_lock();
+    let g = Guard::new();
+    assert!(g.claim("zq-panic"));
+    {
+        let _held = Holding::new("zq-panic");
+        // As if its run panicked: dropped without finishing.
+    }
+    assert!(!running_ids().contains(&"zq-panic".to_string()));
+    assert!(g.claim("zq-panic"));
+    assert!(!Holding::new("zq-panic").finish());
+}

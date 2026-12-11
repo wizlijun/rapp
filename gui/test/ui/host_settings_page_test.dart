@@ -380,6 +380,24 @@ void main() {
       expect(find.text('改了 1 处'), findsOneWidget);
     });
 
+    testWidgets('a command changed here and not written: no 批准 until it is', (tester) async {
+      final link = FakeLink()..cron = jobs();
+      await show(tester, link);
+      await tester.tap(find.byKey(const Key('cron-row-backup')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('cron-text')), 'make');
+      await tester.tap(find.byKey(const Key('cron-save')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('cron-approve-backup')), findsNothing);
+      expect(find.text(cronWriteFirstText), findsOneWidget);
+      // Put back: what shows is what the device has, and 批准 is for it.
+      await tester.tap(find.byKey(const Key('host-revert')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('cron-approve-backup')));
+      await tester.pumpAndSettle();
+      expect(link.approved, ['backup@s1']);
+    });
+
     testWidgets('a new time for a command: what it runs stays as it was, argv and all', (tester) async {
       final link = FakeLink()..cron = jobs();
       await show(tester, link);

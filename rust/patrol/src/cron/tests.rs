@@ -492,3 +492,39 @@ fn a_command_said_no_to_never_runs() {
     let d = decide(&f, &mut st, t0() + 5 * HOUR, &yes, &no, 2);
     assert!(d.acts.is_empty() && d.pending.is_empty(), "{d:?}");
 }
+
+#[test]
+fn a_job_that_fails_its_check_is_left_out() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path();
+    let ok = every("ok", "1h");
+    let bad = |id: &str| Job { id: id.into(), ..command("x", "rm -rf /") };
+    let jobs = vec![
+        serde_json::to_value(&ok).unwrap(),
+        serde_json::to_value(bad("../trust.json")).unwrap(),
+        serde_json::to_value(bad("/etc/passwd")).unwrap(),
+        serde_json::to_value(bad("")).unwrap(),
+        serde_json::to_value(bad(&"a".repeat(41))).unwrap(),
+        serde_json::to_value(Job { schedule: Schedule::Every { every: "0m".into() }, ..bad("zero") }).unwrap(),
+        serde_json::to_value(&ok).unwrap(),
+    ];
+    std::fs::write(dir.join(FILE), json!({"version": 1, "jobs": jobs}).to_string()).unwrap();
+    let (f, _) = load(dir).unwrap();
+    assert_eq!(f.jobs.iter().map(|j| j.id.as_str()).collect::<Vec<_>>(), ["ok"]);
+    assert_eq!(f.ignored, 6, "the bad ones and the second ok");
+    // Nothing reaches a change but what passed.
+    change(dir, None, |f| {
+        assert!(f.find("../trust.json").is_none());
+        f.reject("../trust.json", 1).map(drop)
+    })
+    .unwrap_err();
+}
+
+#[test]
+fn the_time_a_command_may_take_is_approved_too() {
+    let a = command("c", "make");
+    let b = Job { timeout_seconds: Some(0), ..a.clone() };
+    assert_ne!(a.command_sig(), b.command_sig());
+    let c = Job { timeout_seconds: Some(TIMEOUT_DEFAULT), ..a.clone() };
+    assert_eq!(a.command_sig(), c.command_sig(), "the default, written or not");
+}

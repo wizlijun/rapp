@@ -180,6 +180,9 @@ class CronJob {
 String _shellWord(String w) =>
     w.isNotEmpty && RegExp(r'^[A-Za-z0-9_./:=@%+,-]+$').hasMatch(w) ? w : "'${w.replaceAll("'", r"'\''")}'";
 
+/// A command that waits, changed on the page and not written: 批准 is for what the device has.
+const cronWriteFirstText = '改过了，先写入再批准';
+
 /// Under a command that waits: what 批准 also lets through.
 const cronScriptNote = '批准后，命令里用到的脚本 Host 以后还能改，改了不用再批准';
 
@@ -367,9 +370,20 @@ class HostSettingsDraft extends ChangeNotifier {
     if (i < 0) {
       jobs.add(job);
     } else {
-      jobs[i] = {...jobs[i], ...job};
+      final was = jobs[i];
+      jobs[i] = {...was, ...job};
+      // Another command is not the one the device's fingerprint names.
+      if (!_eq(was['payload'], job['payload'])) jobs[i].remove('sig');
     }
     _setCron(jobs);
+  }
+
+  /// Whether job [id] on the page differs from what the device said (or is not there): its 批准 waits for 写入.
+  bool cronEdited(String id) {
+    final base = _cronBase, edit = _cronEdit;
+    if (base == null || edit == null) return false;
+    final was = _defs(base)[id], now = _defs(edit)[id];
+    return was == null || !_eq(was, now);
   }
 
   void removeCronJob(String id) => _setCron([for (final j in cronJobs) if (j.id != id) j.raw]);
