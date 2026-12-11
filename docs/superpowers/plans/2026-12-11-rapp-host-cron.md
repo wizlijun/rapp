@@ -21,6 +21,10 @@
 | D11 | `at` 一次性任务错过了不在当天：带 `deleteAfterRun` 的删掉，不带的停掉（记 `skipped`） | 「过了当天就不补」 |
 | D12 | `activeHours` 外到点：这一次记 `skipped`，算下一次 | 和 OpenClaw 的心跳一样「不在时段就不跑」 |
 | D13 | 设置页的任务编辑框：时刻用「每天 / 工作日 / 每周几 / 每隔 N 分钟 / 一次 / cron 表达式」六选一；做什么「送一句话 / 跑一条命令」二选一 | 东家不用会写 cron 表达式；Host 写的复杂表达式照样显示成原文 |
+| D14 | 「批准」带上东家看到的那条命令的指纹（`host_cron approve` 的 `rev`）；命令在这之间被 Host 改过，就回「这条任务的命令刚改过，再看一眼」，不批准 | 东家批准的必须是他看到的那条命令 |
+| D15 | 旧服务（`host_get` 没有 `cron`）：「定时任务」块灰着显示原来那条定时送话，下面写「这台设备的 rApp 版本太旧，升级后才能加定时任务」，没有「＋ 加一条」 | 旧服务上没有任务可改，但东家还能看到原来的设置在 |
+| D16 | Op 里任务的字段叫 `job`，不叫 `id` | hub 的请求里 `id` 已经是设备 id |
+| D17 | 命令任务的子进程单独一个进程组，超时把整组杀掉；环境里加 `RAPP_HOST_DIR`、`RAPP_CRON_JOB` | 命令里 `a & b` 起的子进程也要停掉；脚本能知道自己是哪条任务 |
 
 ## 1. 任务拆分（每步先写失败的测试）
 
@@ -50,13 +54,13 @@
   - `deleteAfterRun` 的跑完删掉。
   - 待批准的放进 `detail.cron_pending`（`components` 注册表加 `Ctx::detail`）。
 - `plan.rs`：`HostCfg.say` 不再驱动送话；`Mem` 加 `lines`；测试按队列改写（行为：叫醒优先、等空、输入框有字提醒照旧）。
-- 请求 `host_cron`（`rapp_net::msg::Op::HostCron {act, id?, rev?, jobs?}`）：`list`、`put`（东家整份，带 rev）、`approve`、`reject`、`run`。本机接口、设备间、hub 三条路接上；本机接口的 `approve` 拒绝（D3）。`host_get` 回带 `cron`（任务、rev、待批准）。
+- 请求 `host_cron`（`rapp_net::msg::Op::HostCron {act, job?, rev?, jobs?}`（D16））：`list`、`put`（东家整份，带 rev）、`approve`、`reject`、`run`。本机接口、设备间、hub 三条路接上；本机接口的 `approve` 拒绝（D3）。`host_get` 回带 `cron`（任务、rev、待批准）。
 - 测试：请求逐个；`approve` 走 IPC 被拒；过期；旧服务（没有这个请求）hub 回 `old version`。
 
 ### 1.4 app：设置页「巡检」tab 的任务列表、「需要你」
 
 - `host_settings_model.dart`：`CronJob` 解析、`cronWhen()` 人话、`CronDraft`（加、改、删、开关，算改了几处），`writeDraft` 加第三份 `host_cron put`。
-- 页面：「定时任务 SCHEDULE」一行一条（时刻、做什么、谁加的、上次结果、开关），点开改，「＋ 加一条」；待批准的行带「批准」「不要」；旧服务灰着写「这台设备的 rApp 版本太旧，升级后才能在这里改」。
+- 页面：「定时任务 SCHEDULE」一行一条（时刻、做什么、谁加的、上次结果、开关），点开改，「＋ 加一条」；待批准的行带「批准」「不要」；旧服务灰着显示原来的定时送话，写「这台设备的 rApp 版本太旧，升级后才能加定时任务」（D15）。
 - 「需要你」：`NeedKind.hostCron`，从组件列表的 `detail.cron_pending` 生成，按钮「批准」「不要」；手机首页同一张卡。本机批准直接写 `local/host-cron.json`；别的设备在电脑上只能「不要」，「批准」提示到手机上或那台电脑上点（D3）；手机经 hub 批准。
 - 测试：模型（解析、人话、草稿、写入三份、过期）、页面（列表、加一条、开关、旧服务灰）、需要你一行。
 

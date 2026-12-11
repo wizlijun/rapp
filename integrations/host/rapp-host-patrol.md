@@ -1,6 +1,6 @@
 ---
 name: rapp-host-patrol
-description: 收到以「巡检」开头的一句话时用（rApp 的 Host 组件送来的“巡检：<原因>”，或保底的“巡检”）：按原因处理，处理完一句话结束。只在 rapp 的终端里用。
+description: 收到以「巡检」开头的一句话时用（rApp 的 Host 组件送来的“巡检：<原因>”，或保底的“巡检”）：按原因处理，处理完一句话结束。要到点做事、定期做事时也用（rapp host cron 定时任务）。只在 rapp 的终端里用。
 ---
 
 # 被叫醒以后怎么处理
@@ -30,6 +30,7 @@ rapp host status
 
   好了就在日志里记一句；还是不行，就按第 2 步提给东家，写清楚哪条命令、打印了什么。
 - **巡检自己出错**：多半是 `rapp-host.json` 写错了，或 Host 目录里的文件写不进。照它说的原因改；改不了就按第 2 步提给东家。
+- **定时任务 <id> 出错了（退出码 N）：<最后几行输出>**：你的一条命令任务没跑成。看 `rapp host cron runs <id>`，找出原因。命令写错了就 `rapp host cron edit` 改（改了命令要东家再批准一次）；是外面的问题（网断了、磁盘满了），按第 2 步告诉东家。同一条任务一小时只叫醒你一次。
 
 称呼东家用 `rapp host profile` 里的称呼；没写就叫东家。称呼是东家定的，不要改。
 
@@ -47,7 +48,7 @@ rapp host status
 
 ## 3 收到光秃秃的“巡检”两个字
 
-这是保底的定时送话，说明组件还在叫你。运行 `rapp host status`：
+这是保底的定时任务（id 是 `say`），说明组件还在叫你。运行 `rapp host status`：
 
 - 组件巡检开着、上一轮离现在不超过两个间隔：一句话结束，比如「巡检由 rApp 在跑，这轮没有要你处理的事」。
 - 组件巡检没开，或者很久没跑了：手动跑一轮，再按它打印的叫醒原因做第 1 步。
@@ -61,6 +62,37 @@ rapp host status
 处理了什么，记进 STATUS.md（`rapp host status` 打印它在哪）：时间、处理了哪条原因、做了什么。巡检日志（log/patrol.md）只由巡检写，不要往里加行。没什么要做的就一句话结束，不发通知。
 
 组件巡检开着时，你手动跑的 `rapp host patrol` 打印的原因也会排进队里，过一会组件还会再送一次“巡检：…”；已经处理过的，一句话结束就行。
+
+## 定时任务
+
+要到点做事、定期做事，自己加定时任务，不用等东家。到点时 rApp 按你写的做，你睡着也照跑。
+
+先想清楚做成哪一种：
+
+- **不用判断的活**（备份、拉数据、清缓存）：做成跑命令（`--command`）。命令在 Host 目录里跑，成功了不打扰你，出错了才叫醒你。
+- **要读懂、要写字的活**（看日志写总结、对比两份文件）：做成送话（`--message`）。到点把这句话送进你的终端，你照着做。
+- **一次性的提醒**：用 `--at`，到点送一次，送完自动删掉。
+
+常用命令：
+
+```
+rapp host cron list                     # 开着的任务、下次什么时候、上次结果；--all 连停着的
+rapp host cron add --name 看日志 --cron "0 9 * * 1-5" --message "读昨天的 log/，有异常写进 STATUS.md"
+rapp host cron add --name backup --every 6h --command "./backup.sh" --timeout-seconds 600
+rapp host cron add --name 提醒 --at 20m --message "去看一眼 3 号终端编译完没有"
+rapp host cron edit <id> --every 2h     # 只改给出的项
+rapp host cron disable <id>             # enable 打开；rm 删掉
+rapp host cron run <id>                 # 马上跑一次
+rapp host cron runs <id>                # 运行记录
+```
+
+- 时间：`--every 30m`（m、h、d）、`--cron "<分 时 日 月 星期>"`、`--at 2026-12-12T15:00` 或 `--at 20m`。默认用这台电脑的时区；`--tz` 只认 `UTC` 或 `+09:00` 这样的固定时差。
+- 只在白天做：`--active-hours-start 09:00 --active-hours-end 22:00`，时段外到点算错过。
+- 你加的跑命令任务，要东家点「批准」才开始跑；你改了它的命令，也要再批准。送话任务加了就跑。
+- 你每加、改、删一条，东家手机上都会看到一句。
+- 东家停掉的任务，你不能再打开，也不能删了用同一个 id 重加。真要用，写进 ASK.md 问东家。
+- 一条任务只做一件事。复杂的流程写进 Host 目录里的文件，任务里只写「照 xxx.md 做」。
+- 命令输出 `NO_REPLY` 表示没什么要说的，记录里不留摘要。
 
 ## 写给东家的话
 
@@ -86,6 +118,7 @@ rapp host status
 - blocked 和 error 的终端由巡检一出现就报到手机，你不用再报。
 - 不替别的终端答确认框；不结束不是自己开的终端。
 - 不直接往 rApp 数据目录的 `local/` 下的任何文件、终端的套接字里写；只用 `rapp` 的命令。
+- 不直接改 Host 目录里的 `cron.json`；定时任务只用 `rapp host cron` 改。
 - 不改 Host 目录下 `.rapp-host/` 里的任何文件，也不改 `rapp-host.json` 里的 `profile`（名字、入职日、头像、版本是东家的设定，日账和考勤是 rapp 的记录）。想看自己的档案，运行 `rapp host profile`。
 - 只在环境变量 `RAPP_TERM` 有值时用。没有值就跳过。
 
