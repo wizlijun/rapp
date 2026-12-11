@@ -85,6 +85,17 @@ pub fn run_main() -> i32 {
             return code;
         }
     }
+    if args.first().map(String::as_str) == Some("list-installed") {
+        if let Ok(rapp_host_core::cli::HostCommand::ListInstalled { json }) =
+            rapp_host_core::cli::parse_host_arguments(&args, &env)
+        {
+            let code = apps::run_list_installed(json);
+            if com_ok {
+                unsafe { CoUninitialize() };
+            }
+            return code;
+        }
+    }
     let platform = Arc::new(platform::WindowsPlatform::new());
     let io = WorkerIo {
         stdin: Box::new(BufReader::new(io::stdin())),

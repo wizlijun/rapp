@@ -17,8 +17,8 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
-    KEY_READ, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
+    RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER,
+    HKEY_LOCAL_MACHINE, KEY_READ, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
 };
 use windows::Win32::System::Threading::{
     CreateProcessW, CREATE_BREAKAWAY_FROM_JOB, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
@@ -27,7 +27,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
-use crate::appid::{app_id, fallback_name, same_app};
+use crate::appid::{app_id, fallback_name, is_frame_host, is_never_close, same_app};
 use crate::launchplan::{sources, valid_app_id, Source};
 use crate::win::displays::{
     enumerate_monitors, find_monitor, monitor_for_pixel_rect, utf16_slice_to_string,
@@ -474,6 +474,196 @@ impl TargetOps for AppTargetOps {
     }
 }
 
+const INSTALLED_MAX: usize = 300;
+
+/// Excludes system tools, uninstallers/updaters, shell helpers, and rApp's own binaries from `list-installed`.
+fn is_ignored_installed(id: &str, name: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    if is_never_close(&id) || is_frame_host(&id) || id.starts_with("rapp") {
+        return true;
+    }
+    const SKIP_EXES: &[&str] = &[
+        "cmd.exe",
+        "powershell.exe",
+        "pwsh.exe",
+        "conhost.exe",
+        "openconsole.exe",
+        "msiexec.exe",
+        "rundll32.exe",
+        "regedit.exe",
+        "mmc.exe",
+        "control.exe",
+        "wscript.exe",
+        "cscript.exe",
+        "setup.exe",
+        "install.exe",
+        "installer.exe",
+        "update.exe",
+        "updater.exe",
+        "uninstall.exe",
+        "uninst.exe",
+        "unins000.exe",
+        "unins001.exe",
+        "hh.exe",
+        "winhlp32.exe",
+        "squirrel.exe",
+    ];
+    if SKIP_EXES.contains(&id.as_str())
+        || id.starts_with("unins")
+        || id.contains("uninstall")
+        || id.contains("updater")
+    {
+        return true;
+    }
+    let low_name = name.to_ascii_lowercase();
+    low_name.contains("uninstall")
+        || name.contains("卸载")
+        || low_name.contains("readme")
+        || low_name.ends_with(" help")
+        || low_name == "help"
+        || name.contains("帮助")
+        || low_name.contains("documentation")
+        || low_name.contains("manual")
+}
+
+fn collect_start_menu_dir(dir: &Path, depth: usize, by_id: &mut HashMap<String, String>) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_start_menu_dir(&path, depth + 1, by_id);
+        } else if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+        {
+            let Some(target) = resolve_lnk_target(&path) else {
+                continue;
+            };
+            let id = app_id(&target.to_string_lossy());
+            if !valid_app_id(&id) || by_id.contains_key(&id) {
+                continue;
+            }
+            let stem = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().trim().to_string())
+                .unwrap_or_default();
+            let name = if !stem.is_empty() {
+                stem
+            } else {
+                let (desc, prod) = exe_metadata(&target.to_string_lossy());
+                desc.or(prod)
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| fallback_name(&id))
+            };
+            if is_ignored_installed(&id, &name) {
+                continue;
+            }
+            by_id.insert(id, name);
+        }
+    }
+}
+
+fn collect_app_paths_in_root(root: HKEY, by_id: &mut HashMap<String, String>) {
+    let subkey = to_wide_null(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths");
+    let mut hkey = HKEY::default();
+    if unsafe { RegOpenKeyExW(root, PCWSTR(subkey.as_ptr()), Some(0), KEY_READ, &mut hkey).is_err() }
+    {
+        return;
+    }
+    let mut index = 0u32;
+    let mut name_buf = [0u16; 260];
+    loop {
+        let mut name_len = name_buf.len() as u32;
+        let res = unsafe {
+            RegEnumKeyExW(
+                hkey,
+                index,
+                Some(PWSTR(name_buf.as_mut_ptr())),
+                &mut name_len,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        if res.is_err() {
+            break;
+        }
+        index += 1;
+        let sub = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+        let id = sub.to_ascii_lowercase();
+        if !valid_app_id(&id) || by_id.contains_key(&id) {
+            continue;
+        }
+        let Some(target) = query_app_paths_in_root(root, &sub) else {
+            continue;
+        };
+        let (desc, prod) = exe_metadata(&target.to_string_lossy());
+        let name = desc
+            .or(prod)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| fallback_name(&id));
+        if is_ignored_installed(&id, &name) {
+            continue;
+        }
+        by_id.insert(id, name);
+    }
+    let _ = unsafe { RegCloseKey(hkey) };
+}
+
+/// Lists installed GUI applications discoverable via Start Menu shortcuts and Registry App Paths.
+pub fn list_installed() -> Vec<SharedApp> {
+    let mut by_id: HashMap<String, String> = HashMap::new();
+    let mut roots = Vec::new();
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        roots.push(PathBuf::from(appdata).join(r"Microsoft\Windows\Start Menu\Programs"));
+    }
+    if let Some(progdata) = std::env::var_os("ProgramData") {
+        roots.push(PathBuf::from(progdata).join(r"Microsoft\Windows\Start Menu\Programs"));
+    }
+    for root in roots {
+        collect_start_menu_dir(&root, 0, &mut by_id);
+    }
+    collect_app_paths_in_root(HKEY_CURRENT_USER, &mut by_id);
+    collect_app_paths_in_root(HKEY_LOCAL_MACHINE, &mut by_id);
+
+    let mut apps: Vec<SharedApp> = by_id
+        .into_iter()
+        .map(|(app, name)| SharedApp { app, name })
+        .collect();
+    apps.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.app.cmp(&b.app))
+    });
+    apps.truncate(INSTALLED_MAX);
+    apps
+}
+
+/// CLI entrypoint for `rapp-host list-installed [--json]`.
+pub fn run_list_installed(json_mode: bool) -> i32 {
+    let apps = list_installed();
+    if json_mode {
+        let rows: Vec<serde_json::Value> = apps
+            .into_iter()
+            .map(|a| serde_json::json!({ "app": a.app, "name": a.name }))
+            .collect();
+        println!("{}", serde_json::json!({ "apps": rows }));
+    } else {
+        for a in apps {
+            println!("{}\t{}", a.app, a.name);
+        }
+    }
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -484,5 +674,34 @@ mod tests {
         let missing = "rapp-nonexistent-probe-test-9f8e7d6c.exe";
         let err = ensure_app_running_quiet(missing).unwrap_err();
         assert_eq!(err, OpenError::Other(format!("{missing} is not running")));
+    }
+
+    #[test]
+    fn ignored_installed_filters_uninstallers_system_and_rapp() {
+        for (id, name) in [
+            ("rapp-gui.exe", "rApp"),
+            ("unins000.exe", "Foo"),
+            ("foo.exe", "Uninstall Foo"),
+            ("foo.exe", "卸载 Foo"),
+            ("explorer.exe", "Explorer"),
+            ("cmd.exe", "Command Prompt"),
+        ] {
+            assert!(is_ignored_installed(id, name), "should ignore {id} / {name}");
+        }
+        assert!(!is_ignored_installed("notepad.exe", "Notepad"));
+        assert!(!is_ignored_installed("code.exe", "Visual Studio Code"));
+    }
+
+    #[test]
+    fn list_installed_returns_valid_deduped_entries() {
+        let apps = list_installed();
+        assert!(apps.len() <= INSTALLED_MAX);
+        let mut seen = std::collections::HashSet::new();
+        for a in &apps {
+            assert!(valid_app_id(&a.app), "invalid id: {}", a.app);
+            assert!(!a.name.is_empty(), "empty name for {}", a.app);
+            assert!(seen.insert(a.app.clone()), "duplicate id: {}", a.app);
+            assert!(!is_ignored_installed(&a.app, &a.name), "ignored leaked: {} / {}", a.app, a.name);
+        }
     }
 }
