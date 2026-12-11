@@ -8,6 +8,50 @@ use std::path::{Path, PathBuf};
 /// The skills, as the repository has them: front matter (`name`, `description`), then the text.
 pub const SKILLS: [&str; 2] = [include_str!("../../../integrations/host/rapp-host-patrol.md"), include_str!("../../../integrations/host/rapp-host-dispatch.md")];
 
+/// Every text of the skills rApp has shipped, by `digest`, from the repository's history (2026-12-11): what an older
+/// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
+/// tag goes here too (`the_skills_are_shipped`).
+const SHIPPED: [&str; 24] = [
+    "c10e46dbd628b3d3",
+    "69bfb3a2e133b7bd",
+    "77eb6820aa9945cc",
+    "608cf334348fed1e",
+    "b916da30c60c4363",
+    "41429fa1064e480c",
+    "343156c023d35ab2",
+    "67969ffa85ce6cd2",
+    "0824f4665a0f387a",
+    "f8e34ba731e7561f",
+    "02e516df980168d1",
+    "276037941bbfa7c1",
+    "559de1fc8634ff6c",
+    "824b5ae3dbad738b",
+    "a73d0a2ea0c2df0b",
+    "3b20bc22ac65263f",
+    "5a7e5d4a609bc140",
+    "521ca02c89d65023",
+    "2f7ea9e01cd71da0",
+    "f7b6d4deb91d7b0a",
+    "70065acba254f4c4",
+    "35aa78092482dc68",
+    "9ccee7478dd70569",
+    "576be3471c276385",
+];
+
+/// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.
+const WRITTEN: &str = "skills.json";
+
+/// FNV-1a 64 of a text, `\r\n` read as `\n` (a checkout on Windows, or an editor, may have changed only that).
+fn digest(bytes: &[u8]) -> String {
+    let mut v = Vec::with_capacity(bytes.len());
+    for (i, b) in bytes.iter().enumerate() {
+        if !(*b == b'\r' && bytes.get(i + 1) == Some(&b'\n')) {
+            v.push(*b);
+        }
+    }
+    crate::profile::tag(&v)
+}
+
 pub const BEGIN: &str = "<!-- rapp host install: begin -->";
 pub const END: &str = "<!-- rapp host install: end -->";
 
@@ -59,6 +103,9 @@ pub fn install(dir: &Path, harness: &Harness) -> Result<Installed, String> {
         return Err(format!("{} 不是目录", dir.display()));
     }
     let skills: Vec<Skill> = SKILLS.iter().filter_map(|s| skill(s)).collect();
+    let store = crate::store::Store::of(dir);
+    let mut record: std::collections::BTreeMap<String, String> = store.load(WRITTEN).unwrap_or_default();
+    let key = |p: &Path| p.strip_prefix(dir).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default();
     let mut wrote = Vec::new();
     let mut removed = Vec::new();
     let to = harness.skills();
@@ -67,6 +114,7 @@ pub fn install(dir: &Path, harness: &Harness) -> Result<Installed, String> {
             for (s, src) in skills.iter().zip(SKILLS) {
                 let p = dir.join(k.place()).join(s.name).join("SKILL.md");
                 store::write_atomic(&p, src.as_bytes())?;
+                record.insert(key(&p), digest(src.as_bytes()));
                 wrote.push(p);
             }
         }
@@ -84,7 +132,12 @@ pub fn install(dir: &Path, harness: &Harness) -> Result<Installed, String> {
     for k in [Skills::ClaudeSkills, Skills::AgentsSkills].into_iter().filter(|k| *k != to) {
         for s in &skills {
             let p = dir.join(k.place()).join(s.name).join("SKILL.md");
-            let ours = std::fs::read_to_string(&p).is_ok_and(|t| t.starts_with(&format!("---\nname: {}\n", s.name)));
+            // As install wrote it, whole: what it recorded, or a text rApp shipped.
+            let ours = std::fs::read(&p).is_ok_and(|t| {
+                let d = digest(&t);
+                record.get(&key(&p)) == Some(&d) || SHIPPED.contains(&d.as_str())
+            });
+            record.remove(&key(&p));
             if ours {
                 std::fs::remove_file(&p).map_err(|e| format!("删不了 {}：{e}", p.display()))?;
                 // Its folder only when nothing else is in it.
@@ -103,10 +156,20 @@ pub fn install(dir: &Path, harness: &Harness) -> Result<Installed, String> {
             removed.push(p);
         }
     }
+    if record.is_empty() {
+        if store.has(WRITTEN) {
+            let _ = std::fs::remove_file(store.root.join(WRITTEN));
+        }
+    } else {
+        store.save(WRITTEN, &record)?;
+    }
+    let mut touched: Vec<PathBuf> = Vec::new();
     if watch_place(dir, to.place())? {
         wrote.push(dir.join(crate::config::FILE));
+        // Newly watched: what is in it already is taken as it is.
+        touched.push(dir.join(to.place()));
     }
-    let touched: Vec<PathBuf> = wrote.iter().chain(&removed).cloned().collect();
+    touched.extend(wrote.iter().chain(&removed).cloned());
     crate::round::refresh_rules(dir, &touched)?;
     Ok(Installed { wrote, removed })
 }
@@ -313,6 +376,58 @@ mod tests {
         install(t.path(), &h("codex")).unwrap();
         assert_eq!(install(t.path(), &h("claude")).unwrap().removed, [t.path().join("AGENTS.md")]);
         assert!(!t.path().join("AGENTS.md").exists());
+    }
+
+    /// Review R5: a place newly watched is taken as it is; what was in it already wakes nobody.
+    #[test]
+    fn a_newly_watched_place_is_taken_as_it_is() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        std::fs::write(d.join("rapp-host.json"), "{\n  \"version\": 1,\n  \"watch\": [\"rapp-host.json\"]\n}\n").unwrap();
+        crate::round::init(d, &[], "host", chrono::Local::now().date_naive()).unwrap();
+        std::fs::create_dir_all(d.join(".agents/skills/mine")).unwrap();
+        std::fs::write(d.join(".agents/skills/mine/SKILL.md"), "我的\n").unwrap();
+        install(d, &Harness::parse("agy").unwrap()).unwrap();
+        assert_eq!(crate::round::view_rules(d).unwrap(), Vec::<String>::new());
+        // What comes in later does.
+        std::fs::write(d.join(".agents/skills/mine/more.md"), "再加\n").unwrap();
+        assert_eq!(crate::round::view_rules(d).unwrap().len(), 1);
+    }
+
+    /// Review R3: a skill file is install's only while it is, whole, a text install wrote (`\r\n` read as `\n`); one the
+    /// user changed anywhere is theirs.
+    #[test]
+    fn only_a_skill_as_written_whole_is_taken_away() {
+        let h = |p: &str| Harness::parse(p).unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        install(d, &h("claude")).unwrap();
+        let patrol = d.join(".claude/skills/rapp-host-patrol/SKILL.md");
+        let dispatch = d.join(".claude/skills/rapp-host-dispatch/SKILL.md");
+        std::fs::write(&patrol, format!("{}\n我加的一句\n", SKILLS[0])).unwrap();
+        std::fs::write(&dispatch, SKILLS[1].replace('\n', "\r\n")).unwrap();
+        let got = install(d, &h("codex")).unwrap();
+        assert_eq!(got.removed, std::slice::from_ref(&dispatch), "the changed one stays, the CRLF one goes");
+        assert!(patrol.is_file());
+        // What an older rApp wrote, with nothing recorded: one of the texts it shipped.
+        let t = tempfile::tempdir().unwrap();
+        let old = t.path().join(".claude/skills/rapp-host-patrol/SKILL.md");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, SKILLS[0]).unwrap();
+        let mine = t.path().join(".claude/skills/rapp-host-dispatch/SKILL.md");
+        std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+        std::fs::write(&mine, "---\nname: rapp-host-dispatch\ndescription: 我的\n---\n我自己写的\n").unwrap();
+        assert_eq!(install(t.path(), &h("codex")).unwrap().removed, [old]);
+        assert!(mine.is_file());
+    }
+
+    /// Every text of the skills is in `SHIPPED`: a Host that has it from an older rApp, with nothing recorded, still
+    /// gets it taken away. A skill changed: add the new text's tag.
+    #[test]
+    fn the_skills_are_shipped() {
+        for src in SKILLS {
+            assert!(SHIPPED.contains(&digest(src.as_bytes()).as_str()), "add {} to SHIPPED", digest(src.as_bytes()));
+        }
     }
 
     /// A Host whose rapp-host.json names what it watches gets the place of its new skills watched too.
