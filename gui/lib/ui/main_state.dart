@@ -1789,7 +1789,9 @@ class MainState extends ChangeNotifier {
   Timer? _revealDrop;
 
   /// 跳到一张卡 (host-card spec §5): the card [cardKey] on device [device]'s column. A folded column opens, the counts
-  /// row's filter goes, [column]'s 「还有 N 个」 opens when the card is under it; then the card scrolls into view.
+  /// row's filter goes, the 「还有 N 个」 [column] opens when the card is under it; then the card scrolls into view.
+  /// [column] is the fold's key as [columnMoreOpen] takes it: `<col>-host` / `<col>-term` / `<col>-desk` for a group
+  /// of a column (`<col>` a device id, `local` for 本机), `<col>` alone for the column under the counts row's filter.
   void revealCard(String cardKey, {required String device, String? column}) {
     if (_isLocalDevice(device)) {
       if (localColumnPick == false) openLocalColumn(true);
