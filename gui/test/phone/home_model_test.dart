@@ -39,6 +39,23 @@ HomeModel build({
     );
 
 void main() {
+  test('a 小弟\'s done and error stay off the home page while the Host lives', () {
+    TermRow t(String id, String state, {TermBy? by, bool host = false, bool dead = false}) => TermRow(id, id, 'zsh', null, 1, 0, 100, dead, true,
+        ps: TermPs(state, since: 1, seq: 1), fg: 'codex', by: by, hostAgent: host);
+    List<TermRow> rows({bool dead = false}) => [
+          t('h', 'working', host: true, dead: dead),
+          t('d', 'done', by: const TermBy('A', 'h', 'h')),
+          t('e', 'error', by: const TermBy('A', 'h', 'h')),
+          t('p', 'done'),
+        ];
+    Set<String> shown(List<TermRow> rs) => {
+          for (final i in build(lists: {'A': TermList('A', terms: rs)}).items)
+            if (i.termAt != null) i.termAt!.term,
+        };
+    expect(shown(rows()), {'p'});
+    expect(shown(rows(dead: true)), {'d', 'e', 'p'});
+  });
+
   test('an agent\'s words are cleaned and the original kept; a card of rapp is left alone', () {
     TermRow said(String id, String app, String state, String msg) => TermRow(id, id, 'zsh', null, 1, 0, 100, false, true,
         ps: TermPs(state, app: app, msg: msg, since: 1, seq: 1), fg: 'codex');

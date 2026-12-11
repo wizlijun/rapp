@@ -29,6 +29,7 @@ library;
 
 import '../hub_client.dart';
 import '../term/term_id.dart';
+import '../ui/crew.dart';
 import '../ui/lamp.dart';
 import '../ui/main_state.dart';
 import '../ui/term_tree.dart';
@@ -495,6 +496,7 @@ HomeModel buildHome({
     TermBy? by,
     int files = 0,
     bool hostAgent = false,
+    bool crew = false,
   }) {
     final device = deviceName(dev);
     // A Host with its own card at the top of the page has no row here.
@@ -510,6 +512,8 @@ HomeModel buildHome({
       ));
       return;
     }
+    // A 小弟's finishing and failing go to the Host, not here.
+    if (crew) return;
     if (!unseen || taken.contains(id)) return;
     final isErr = state == 'error';
     final said = _said(program, msg);
@@ -559,6 +563,7 @@ HomeModel buildHome({
         by: termByOf(e.key, r.id),
         files: r.files,
         hostAgent: r.hostAgent,
+        crew: isCrew(r, e.value.terms, e.key),
       );
     }
   }

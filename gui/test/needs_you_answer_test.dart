@@ -300,4 +300,36 @@ void main() {
     expect(inRow(find.text('拒绝')), findsNothing);
     expect(inRow(find.text('打开')), findsOneWidget);
   });
+
+  group('小弟', () {
+    Map<String, dynamic> ev({bool hostDead = false, Map<String, dynamic>? ps, String? by = 'term:pty:h'}) => {
+          'event': 'terms', 'id': 'm1', 'hosts': [],
+          'terms': [
+            {'id': 'term:pty:h', 'name': 'h', 'command': 'zsh', 'activity': 1, 'host_agent': true, 'dead': hostDead,
+             'ps': {'state': 'blocked', 'msg': 'host asks', 'seq': 1}},
+            {'id': 'term:pty:w', 'name': 'w', 'command': 'zsh', 'activity': 1,
+             if (by != null) 'by': {'dev': 'm1', 'term': by, 'name': 'h'},
+             'ps': ps ?? {'state': 'blocked', 'msg': 'stuck', 'seq': 2}},
+          ],
+        };
+    Future<Set<String>> targets(WidgetTester tester, Map<String, dynamic> e) async {
+      await setUp(tester, null);
+      await emit(tester, e);
+      return {for (final n in s.needs) if (n.kind == NeedKind.terminal) n.target};
+    }
+
+    testWidgets('a 小弟 blocked without a question is not a need; the Host is', (tester) async {
+      expect(await targets(tester, ev()), {'term:pty:h'});
+    });
+    testWidgets('a 小弟 with a permission is still a need', (tester) async {
+      final r = await targets(tester, ev(ps: {'state': 'blocked', 'kind': 'permission', 'msg': 'rm?', 'seq': 2}));
+      expect(r, {'term:pty:h', 'term:pty:w'});
+    });
+    testWidgets('with the Host dead, a 小弟 blocked is a need', (tester) async {
+      expect(await targets(tester, ev(hostDead: true)), {'term:pty:w'});
+    });
+    testWidgets('one the owner opened is a need', (tester) async {
+      expect(await targets(tester, ev(by: null)), {'term:pty:h', 'term:pty:w'});
+    });
+  });
 }
