@@ -15,7 +15,6 @@ use super::console::{self, ConsoleEvent};
 use super::fg::LaunchInfo;
 use super::fit::Window;
 use super::grid::Emu;
-#[cfg(unix)]
 use super::pr;
 use super::ps::{Ps, Tracker, MAX_REPLIES, PROBE_REPLY};
 use super::record;
@@ -117,7 +116,6 @@ pub struct RunOpts {
     /// Answer the OSC 7501 probe and track the program's status (`programStatus` in term.json).
     pub program_status: bool,
     /// Give the program an OSC 7577 token and take its reports (`programResume` in term.json).
-    #[cfg(unix)]
     pub program_resume: bool,
     /// Start zsh, bash and fish through the shell hook (`shellHook` in term.json).
     pub shell_hook: bool,
@@ -238,7 +236,6 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         restoring = None;
     }
     // Switched off since: what was reported before is not used either.
-    #[cfg(unix)]
     if let Some(r) = restoring.as_mut().filter(|_| !opts.program_resume) {
         r.resume = None;
     }
@@ -292,7 +289,6 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         fg: Mutex::default(),
         fg_rev: watch::channel(0).0,
         shell: Mutex::default(),
-        #[cfg(unix)]
         resumes: Mutex::default(),
         input_at: AtomicU64::new(0),
         input_ms: AtomicU64::new(0),
@@ -306,6 +302,8 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         term_program: term_program(),
         #[cfg(unix)]
         pty: std::sync::OnceLock::new(),
+        #[cfg(windows)]
+        child_pid: std::sync::OnceLock::new(),
         first: Mutex::new(restoring.as_ref().and_then(|r| r.first.clone())),
         end: tokio::sync::Notify::new(),
         end_by: Default::default(),
@@ -356,7 +354,6 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
             (st.venv, st.conda, st.conda_name) = (r.venv.clone(), r.conda.clone(), r.conda_name.clone());
         }
     }
-    #[cfg(unix)]
     let reported = fill.as_ref().is_some_and(|f| f.reported);
     let prefill_text = fill.map(|f| f.text);
     let start_dir = restoring.as_ref().and_then(|r| r.cwd.as_ref()).map(PathBuf::from).filter(|d| d.is_dir());
@@ -367,7 +364,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     }
     #[cfg(windows)]
     {
-        run_win(opts, con, events, shared, bound, cols, rows, hook, prefill_text, start_dir, start, input_rx).await
+        run_win(opts, con, events, shared, bound, cols, rows, hook, prefill_text, reported, start_dir, start, input_rx).await
     }
 }
 
@@ -606,12 +603,13 @@ async fn run_win(
     rows: u16,
     hook: Option<super::shell::Launch>,
     prefill_text: Option<String>,
+    reported: bool,
     start_dir: Option<PathBuf>,
     start: hist::Line,
     input_rx: mpsc::UnboundedReceiver<Vec<u8>>,
 ) -> anyhow::Result<i32> {
     let mut pty = super::conpty::ConPty::open_beside_exe(cols, rows)?;
-    let (program, args, mut env_set, env_unset) = match opts.command.split_first() {
+    let (program, args, mut env_set, mut env_unset) = match opts.command.split_first() {
         None => (default_shell(), Vec::new(), Vec::new(), Vec::new()),
         Some((prog, rest)) => match &hook {
             Some(l) => (prog.clone(), l.args.clone(), l.set.clone(), l.unset.clone()),
@@ -622,6 +620,19 @@ async fn run_win(
         "RAPP_TERM".into(),
         TermId { backend: "pty".into(), host: None, name: shared.meta.key.clone() }.to_string(),
     ));
+    env_unset.push(crate::by::ENV.into());
+    let uid = super::fg::own_uid();
+    match resume_token(opts.program_resume, uid) {
+        Some(token) => {
+            env_set.push((pr::TOKEN_ENV.into(), token.as_str().into()));
+            let mut table = pr::Table::new(token, uid);
+            if reported {
+                table.restored();
+            }
+            *shared.resumes.lock().unwrap_or_else(|e| e.into_inner()) = Some(table);
+        }
+        None => env_unset.push(pr::TOKEN_ENV.into()),
+    }
     let cwd_dir = opts.cwd.clone().or(start_dir).or_else(home_dir);
     // Seed the foreground directory with the starting directory so unhooked shells (cmd.exe) report it immediately.
     if let Some(initial_cwd) = cwd_dir.clone().or_else(|| std::env::current_dir().ok()) {
@@ -632,6 +643,7 @@ async fn run_win(
         .map_err(|_| anyhow!("could not start the program"))?;
     let child = Arc::new(child);
     let child_pid = child.pid();
+    let _ = shared.child_pid.set(child_pid);
     let (from_pty, to_pty) = match (pty.take_reader(), pty.take_writer()) {
         (Some(r), Some(w)) => (r, w),
         _ => {
@@ -703,6 +715,7 @@ async fn run_win(
                 probe_fg(&shared, super::fg::foreground(child_pid), child_pid);
                 clear_leftovers(&window, &shared, &mut leftover_probes);
                 drop_stale(&shared, &mut stale);
+                sweep_resumes(&shared, Instant::now());
             }
             _ = tick.tick() => {
                 tick_sync(&shared, Emu::tick);
@@ -930,14 +943,12 @@ fn drop_stale(shared: &Shared, stale: &mut Stale) {
 }
 
 /// The OSC 7577 token of this terminal; none when that is off, and none for root.
-#[cfg(unix)]
 fn resume_token(on: bool, euid: u32) -> Option<pr::Token> {
     if on && euid != 0 { pr::Token::new() } else { None }
 }
 
 /// Runs `f` on what the programs reported to be taken up again with; it says whether the choice changed. False when
 /// there is no such table (any more): one that `f` panicked on is dropped, as nothing a program prints may end run.
-#[cfg(unix)]
 fn with_resumes(shared: &Shared, f: impl FnOnce(&mut pr::Table) -> bool) -> bool {
     let mut resumes = shared.resumes.lock().unwrap_or_else(|e| e.into_inner());
     let Some(t) = resumes.as_mut() else { return false };
@@ -954,12 +965,15 @@ fn with_resumes(shared: &Shared, f: impl FnOnce(&mut pr::Table) -> bool) -> bool
 
 /// Takes the OSC 7577 reports in a chunk of output. Without a table the scanner goes too. With the first record the
 /// restored command has run, so `pending_resume` goes: it must not come back when the record does not last.
-#[cfg(unix)]
 fn feed_resumes(scan: &mut Option<pr::Scanner>, shared: &Shared, bytes: &[u8], procs: &dyn pr::Procs) {
-    let (Some(sc), Some((_, root))) = (scan.as_mut(), shared.pty.get()) else { return };
+    #[cfg(unix)]
+    let root = shared.pty.get().map(|(_, r)| *r);
+    #[cfg(windows)]
+    let root = shared.child_pid.get().copied();
+    let (Some(sc), Some(root)) = (scan.as_mut(), root) else { return };
     let mut changed = false;
     let on = with_resumes(shared, |t| {
-        sc.feed(bytes, |body| changed |= t.report(body, *root, now(), Instant::now(), procs));
+        sc.feed(bytes, |body| changed |= t.report(body, root, now(), Instant::now(), procs));
         changed
     });
     // With `resumes` free again.
@@ -973,7 +987,6 @@ fn feed_resumes(scan: &mut Option<pr::Scanner>, shared: &Shared, bytes: &[u8], p
 
 /// Once a second: the reports of processes that are gone go. Not called any more once run ends: what is there then is
 /// what to restore.
-#[cfg(unix)]
 fn sweep_resumes(shared: &Shared, at: Instant) {
     with_resumes(shared, |t| t.to_sweep() && t.sweep(at, &pr::System));
 }
@@ -1317,7 +1330,6 @@ pub(super) fn pump_output<W: Write>(
     let mut b = vec![0u8; 64 * 1024];
     let mut titles = Some(super::title::Titles::default());
     let mut shell_scan = Some(super::ps::Scanner::default());
-    #[cfg(unix)]
     let mut resume_scan = Some(pr::Scanner::default());
     loop {
         let n = match pty.read(&mut b) {
@@ -1437,7 +1449,6 @@ pub(super) fn pump_output<W: Write>(
             }
         }
         drop(ps);
-        #[cfg(unix)]
         feed_resumes(&mut resume_scan, shared, &b[..n], &pr::System);
         // A window that is gone is no reason to stop: viewers still see the screen.
         {
@@ -2346,7 +2357,6 @@ mod tests {
             fg: Mutex::default(),
             fg_rev: watch::channel(0).0,
             shell: Mutex::default(),
-            #[cfg(unix)]
             resumes: Mutex::default(),
             input_at: AtomicU64::new(0),
             input_ms: AtomicU64::new(0),
@@ -2360,6 +2370,8 @@ mod tests {
             term_program: None,
             #[cfg(unix)]
             pty: std::sync::OnceLock::new(),
+            #[cfg(windows)]
+            child_pid: std::sync::OnceLock::new(),
             first: Mutex::default(),
             end: tokio::sync::Notify::new(),
             end_by: Default::default(),

@@ -2296,7 +2296,6 @@ mod tests {
             st: None,
             say: false,
             base: None,
-            #[cfg(unix)]
             resume: false,
             #[cfg(unix)]
             answer: None,
@@ -2311,7 +2310,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn rows_carry_resume_and_a_change_of_it_makes_a_new_row() {
         let (with, without) = (Status { resume: true, ..status_with(None) }, status_with(None));

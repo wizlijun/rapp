@@ -164,6 +164,7 @@ fn run_opts(a: &Args) -> Res<RunOpts> {
         ticket: a.ticket.clone(),
         command: a.command.clone().unwrap_or_default(),
         program_status: cfg.program_status,
+        program_resume: cfg.program_resume,
         shell_hook: cfg.shell_hook,
         history,
         restore: a.restore.clone(),

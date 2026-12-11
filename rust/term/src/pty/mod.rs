@@ -5,6 +5,8 @@ pub mod consent;
 pub mod console;
 pub mod convo;
 pub mod fg;
+#[cfg(windows)]
+mod fg_win;
 pub mod fit;
 pub mod ghostty_size;
 pub mod grid;
@@ -17,7 +19,6 @@ pub mod local;
 pub mod mask;
 pub mod park;
 pub mod saved;
-#[cfg(unix)]
 pub mod pr;
 pub mod ps;
 pub mod record;
@@ -92,7 +93,6 @@ pub struct Shared {
     pub shell: Mutex<shell::ShellState>,
     /// How the programs say their sessions are taken up again (OSC 7577); none when that is off, or failed. No other
     /// lock is taken while it is held.
-    #[cfg(unix)]
     pub resumes: Mutex<Option<pr::Table>>,
     /// The Unix second of the last input (keyboard or viewer); 0 for never.
     pub input_at: AtomicU64,
@@ -117,6 +117,9 @@ pub struct Shared {
     /// The pty's master and the pid of the program the holder started in it: who is in front is looked up there.
     #[cfg(unix)]
     pub pty: std::sync::OnceLock<(std::os::fd::OwnedFd, u32)>,
+    /// The pid of the program the holder started inside ConPTY on Windows (root of OSC 7577 ancestry checks).
+    #[cfg(windows)]
+    pub child_pid: std::sync::OnceLock<u32>,
     /// What the snapshot has as [`first`](saved::Snapshot::first).
     pub first: Mutex<Option<String>>,
     /// Notified by the `end` op; the run loop then ends like a closed window.
@@ -422,18 +425,13 @@ impl Shared {
     /// How to take this terminal up again, as its programs reported it: for the snapshot and the status. None when that
     /// may not be stored. With no report, the one it was restored with, while that still waits for the user.
     pub fn resume(&self) -> Option<saved::Resume> {
-        #[cfg(unix)]
-        {
-            // Before the records: it goes only after the first of them is in, so one of the two is always seen.
-            let waiting = self.shell.lock().unwrap_or_else(|e| e.into_inner()).pending_resume.clone();
-            let resumes = self.resumes.lock().unwrap_or_else(|e| e.into_inner());
-            match resumes.as_ref().and_then(|t| t.choice()) {
-                Some(r) => saved::Resume::of(&r.argv, r.cwd.as_deref(), r.at),
-                None => waiting,
-            }
+        // Before the records: it goes only after the first of them is in, so one of the two is always seen.
+        let waiting = self.shell.lock().unwrap_or_else(|e| e.into_inner()).pending_resume.clone();
+        let resumes = self.resumes.lock().unwrap_or_else(|e| e.into_inner());
+        match resumes.as_ref().and_then(|t| t.choice()) {
+            Some(r) => saved::Resume::of(&r.argv, r.cwd.as_deref(), r.at),
+            None => waiting,
         }
-        #[cfg(not(unix))]
-        None
     }
 
     /// Tells snapshot writers something changed.
@@ -443,7 +441,6 @@ impl Shared {
 
     pub fn status(&self) -> local::Status {
         // Before any lock below: it takes `shell` and `resumes` itself.
-        #[cfg(unix)]
         let resume = self.resume().is_some();
         let first = self.first.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let fg = self.fg.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -482,7 +479,6 @@ impl Shared {
             st,
             say: true,
             base,
-            #[cfg(unix)]
             resume,
             #[cfg(unix)]
             shown: self.window_card.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|u| u.card.seq),
