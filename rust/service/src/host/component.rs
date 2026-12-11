@@ -71,6 +71,8 @@ const ROUND_BUSY: &str = "另一轮巡检正在跑，等一会儿再试";
 /// Why 立即上岗 and 重新上岗 did not take effect, when nothing else is known.
 const NO_TERM: &str = "终端没出来";
 const NOT_BACK: &str = "终端没回来";
+/// 重新上岗 that could not end the Host's terminal, or saw it still there after `GONE_WAIT`.
+const END_FAILED: &str = "没能关掉 Host 的终端，再试一次";
 
 /// How long switching the component off waits for the heartbeat to say so.
 const OFF_WAIT: Duration = Duration::from_secs(1);
@@ -213,11 +215,19 @@ impl Component<State> for HostComponent {
                 round_now: false,
                 round_end: None,
                 reread: Vec::new(),
+                no_open: false,
+                open_put_off: false,
                 seen: Vec::new(),
                 why: None,
                 settings_why: None,
             };
             let (gen, mut orders) = host.state.host_ctl.open();
+            // What an earlier run was still to tell the Host (new settings start a new run).
+            let dir = host.cfg.dir.clone();
+            let left = off_thread(move || load_reread(&dir)).await.unwrap_or_default();
+            if !left.is_empty() {
+                host.queue_reread(left).await;
+            }
             host.watch(&ctx, &mut orders).await;
             host.state.host_ctl.close(gen);
             if host.mem.reminder_stands() {
@@ -299,8 +309,12 @@ struct Host {
     /// A round is asked for now, whenever the last one was (`apply`); how it ended, once it did.
     round_now: bool,
     round_end: Option<Result<Value, String>>,
-    /// The parts of the settings the Host is still to be told of (`act::line`), while their line waits.
+    /// The parts of the settings the Host is still to be told of (`act::line`), while their line waits; kept in
+    /// `.rapp-host/reread` too, so that the next run tells it when this one ends first.
     reread: Vec<String>,
+    /// The look of an `apply`: a terminal to open is left to the next look (it can take most of a minute), and whether one was.
+    no_open: bool,
+    open_put_off: bool,
     /// The terminals with the Host's name at the last look.
     seen: Vec<TermRow>,
     /// Why the component is not fully at work, as the last look showed it; and of that, what is down to the settings
@@ -431,7 +445,7 @@ impl Host {
         match o.what {
             Do::Apply(parts) => {
                 self.apply(ctx, &parts, o.reply).await?;
-                Some(false)
+                Some(std::mem::take(&mut self.open_put_off))
             }
             Do::Onboard => {
                 match self.up() {
@@ -455,20 +469,13 @@ impl Host {
     async fn apply(&mut self, ctx: &Ctx, parts: &[String], reply: oneshot::Sender<Value>) -> Option<()> {
         let mut all = std::mem::take(&mut self.reread);
         all.extend(parts.iter().filter(|p| !all.contains(p)).cloned().collect::<Vec<_>>());
-        let dir = self.cfg.dir.clone();
-        let soul = off_thread(move || rapp_patrol::soul::file_name(&dir)).await.unwrap_or("SOUL.md");
-        let prog = self.cfg.start.first().map(|p| rapp_term::pty::fg::prog_name(p)).unwrap_or_default();
-        let (line, later) = act::line(&all, soul, rapp_patrol::tools::skills_of(&prog).place());
-        let told = line.is_some();
-        // One line about the settings waits at a time: the newest, with all the parts it is still to hear of.
-        self.mem.lines.retain(|(id, _)| !id.is_empty());
-        if let Some(line) = line {
-            self.mem.lines.push_back((String::new(), line));
-            self.reread = all;
-        }
+        let (told, later) = self.queue_reread(all).await;
         let patrol = parts.iter().any(|p| p == "patrol");
         (self.round_now, self.round_end) = (patrol, None);
-        self.look(ctx).await?;
+        self.no_open = true;
+        let looked = self.look(ctx).await;
+        self.no_open = false;
+        looked?;
         self.settle();
         self.round_now = false;
         let mut out = json!({"ok": true, "told": told, "later": later, "round": null});
@@ -483,6 +490,31 @@ impl Host {
         }
         let _ = reply.send(out);
         Some(())
+    }
+
+    /// The line that tells the Host to read `all` again (one waits at a time: the newest, with every part it is still to
+    /// hear of), queued and kept; whether there is one, and whether some of it waits for 重新上岗.
+    async fn queue_reread(&mut self, all: Vec<String>) -> (bool, bool) {
+        let dir = self.cfg.dir.clone();
+        let soul = off_thread(move || rapp_patrol::soul::file_name(&dir)).await.unwrap_or("SOUL.md");
+        let prog = self.cfg.start.first().map(|p| rapp_term::pty::fg::prog_name(p)).unwrap_or_default();
+        let (line, later) = act::line(&all, soul, rapp_patrol::tools::skills_of(&prog).place());
+        let told = line.is_some();
+        self.mem.lines.retain(|(id, _)| !id.is_empty());
+        if let Some(line) = line {
+            self.mem.lines.push_back((String::new(), line));
+            self.reread = all;
+        }
+        self.keep_reread().await;
+        (told, later)
+    }
+
+    /// `reread` in the Host's directory (none: the file goes).
+    async fn keep_reread(&self) {
+        let (dir, parts) = (self.cfg.dir.clone(), self.reread.clone());
+        if !matches!(off_thread(move || save_reread(&dir, &parts)).await, Some(Ok(()))) {
+            self.state.log.event(Lvl::Warn, "host_reread_kept", json!({}));
+        }
     }
 
     /// 重新上岗 (apply-now spec §4): the Host's terminal ended, and opened again at the next look with the settings as they are;
@@ -501,16 +533,27 @@ impl Host {
         if let Some(id) = &old {
             let r = unless_stopped(ctx, self.ask(json!({"op": "end", "term": id}), term::ASK_WAIT)).await?;
             self.ended("host_end", &r.as_ref().map(drop).map_err(Clone::clone));
-            if let Err(e) = r {
+            if r.is_err() {
+                // What rapp-term said is in the log (`host_end`); the app shows words of its own.
                 self.resume = None;
-                let _ = o.reply.send(act::failed("restart", &format!("没能关掉 Host 的终端：{e}")));
+                let _ = o.reply.send(act::failed("restart", END_FAILED));
                 return Some(());
             }
             // Gone before another is opened: else the next look takes the old one for the Host's.
+            // One still there then is not opened beside: two terminals with the Host's name would stop it.
             let end = Instant::now() + GONE_WAIT;
             loop {
                 let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
-                if (!busy && !terms.iter().any(|t| t.id == *id)) || Instant::now() >= end {
+                let there = terms.iter().any(|t| t.id == *id);
+                if !busy && !there {
+                    break;
+                }
+                if Instant::now() >= end {
+                    if there {
+                        self.resume = None;
+                        let _ = o.reply.send(act::failed("restart", END_FAILED));
+                        return Some(());
+                    }
                     break;
                 }
                 unless_stopped(ctx, tokio::time::sleep(Duration::from_millis(200))).await?;
@@ -665,6 +708,10 @@ impl Host {
             if blocked && matches!(action, Action::Open | Action::Type { .. }) {
                 continue;
             }
+            if self.no_open && matches!(action, Action::Open) {
+                self.open_put_off = true;
+                continue;
+            }
             self.act(ctx, action).await?;
         }
         if self.greet_due && !blocked && self.mem.present() == Some(true) {
@@ -769,6 +816,7 @@ impl Host {
                 // The line about written settings (`apply`): no job's.
                 if sent.as_deref() == Some("") {
                     self.reread.clear();
+                    self.keep_reread().await;
                 }
                 if let Some(id) = sent.filter(|id| !id.is_empty()) {
                     let dir = self.cfg.dir.clone();
@@ -1224,6 +1272,34 @@ fn load_convo(dir: &Path) -> Option<Convo> {
     serde_json::from_slice(&std::fs::read(convo_path(dir)).ok()?).ok()
 }
 
+/// Where the parts of the settings the Host is still to be told of are kept (`.rapp-host/reread`).
+fn reread_path(dir: &Path) -> PathBuf {
+    rapp_patrol::store::Store::of(dir).root.join("reread")
+}
+
+/// What the Host is still to be told of; none when nothing was kept, or it cannot be read.
+fn load_reread(dir: &Path) -> Vec<String> {
+    std::fs::read(reread_path(dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// Keeps `parts`; none: the file goes. A Host directory that is not there is not made (its disk may not be mounted).
+fn save_reread(dir: &Path, parts: &[String]) -> Result<(), String> {
+    let p = reread_path(dir);
+    if parts.is_empty() {
+        return match std::fs::remove_file(&p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        };
+    }
+    if !dir.is_dir() {
+        return Err("no directory".into());
+    }
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    rapp_patrol::store::write_atomic(&p, &serde_json::to_vec(parts).map_err(|e| e.to_string())?)
+}
+
 fn save_convo(dir: &Path, c: &Convo) -> Result<(), String> {
     let p = convo_path(dir);
     if let Some(d) = p.parent() {
@@ -1287,6 +1363,23 @@ mod tests {
         s.save(round::ROUND, &last).unwrap();
         assert!(matches!(begin(t.path(), Now::local(), 60, false), Begun::Later(_)));
         assert!(matches!(begin(t.path(), Now::local(), 60, true), Begun::Run(..)));
+    }
+
+    #[test]
+    fn what_the_host_is_still_to_hear_of_is_kept() {
+        let t = tempfile::tempdir().unwrap();
+        let gone = t.path().join("gone");
+        assert!(save_reread(&gone, &["call".into()]).is_err());
+        assert!(!gone.exists(), "a Host directory that is not there is not made");
+        assert!(load_reread(t.path()).is_empty());
+        save_reread(t.path(), &["call".into(), "soul".into()]).unwrap();
+        assert_eq!(load_reread(t.path()), ["call", "soul"]);
+        save_reread(t.path(), &[]).unwrap();
+        assert!(!reread_path(t.path()).exists());
+        save_reread(t.path(), &[]).unwrap();
+        std::fs::create_dir_all(reread_path(t.path()).parent().unwrap()).unwrap();
+        std::fs::write(reread_path(t.path()), "{").unwrap();
+        assert!(load_reread(t.path()).is_empty(), "one that cannot be read is none");
     }
 
     #[test]

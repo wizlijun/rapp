@@ -907,6 +907,58 @@ async fn apply_runs_a_round_now_and_tells_the_host() {
     assert_eq!((&r["ok"], &r["round"], &r["told"]), (&json!(true), &Value::Null, &json!(false)), "{r}");
 }
 
+/// The line about written settings waits while the Host is busy, and is not lost when the component starts again with
+/// new settings (each 写入 of 目录、终端名、巡检开关… does that): the next run still tells it, with what a later 写入 adds, in one
+/// line; and an `apply` right after new settings reaches the new run.
+#[tokio::test]
+async fn the_line_to_reread_outlives_new_settings() {
+    let a = Rig::start(host_opts(), |root| saved(root, settings(root))).await;
+    a.until("a line", |a| !a.lines("got").is_empty()).await;
+    let ask = a.root.join("ask");
+    std::fs::write(&ask, "").unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let r = a.ipc(json!({"cmd": "host_act", "act": "apply", "parts": ["call"]})).await;
+    assert_eq!((&r["ok"], &r["told"]), (&json!(true), &json!(true)), "{r}");
+    let mut s = settings(&a.root);
+    s["say"]["every_minutes"] = json!(3);
+    let r = a.set(json!({"config": s, "rev": 1})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let r = a.ipc(json!({"cmd": "host_act", "act": "apply", "parts": ["name"]})).await;
+    assert_eq!((&r["ok"], &r["told"]), (&json!(true), &json!(true)), "{r}");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    std::fs::remove_file(&ask).unwrap();
+    let line = "你的设置改了：名字、它叫你。去重读 rapp-host.json。";
+    a.until("the Host is told both", |a| a.lines("got").iter().any(|l| l == line)).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(a.lines("got").iter().filter(|l| l.starts_with("你的设置改了")).count(), 1, "{:?}", a.lines("got"));
+}
+
+/// An `apply` while the Host's terminal is gone answers once its settings are seen to: the terminal is opened at the next
+/// look, not in the apply's own, which could take most of a minute.
+#[tokio::test]
+async fn apply_does_not_wait_for_a_terminal_to_open() {
+    // Looks only after an open and when asked; a terminal that is gone is opened again at once.
+    let opts = HostOpts { tick: Duration::from_secs(120), waits: Waits { opened: 0, ..host_opts().waits }, ..host_opts() };
+    let a = Rig::start(opts, |root| saved(root, json!({"start": ["/bin/bash", root.join("host.sh"), WORD]}))).await;
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    // The looks that follow an open (2, 5 and 10 s).
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    std::fs::write(a.root.join("no-window"), "").unwrap();
+    for g in a.lines("groups") {
+        kill("-TERM", &format!("-{g}"));
+    }
+    let end = Instant::now() + LONG;
+    while !a.terminals().await.is_empty() {
+        assert!(Instant::now() < end, "the window stays");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let began = Instant::now();
+    let r = a.ipc(json!({"cmd": "host_act", "act": "apply", "parts": ["call"]})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+    a.until("a window is asked for again", |a| a.lines("launches").len() == 2).await;
+}
+
 /// Settings that leave the Host without its directory did not take effect, and it says why.
 #[tokio::test]
 async fn apply_says_what_did_not_take_effect() {
