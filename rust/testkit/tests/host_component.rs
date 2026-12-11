@@ -83,13 +83,18 @@ impl Rig {
     }
 
     async fn wait_item(&self, status: &str, reason: Option<&str>) {
+        self.wait_item_fix(status, reason, None).await;
+    }
+
+    /// Like `wait_item`; with `fix` set, the item's `fix` (the technical how-to) must match too.
+    async fn wait_item_fix(&self, status: &str, reason: Option<&str>, fix: Option<&str>) {
         let end = Instant::now() + LONG;
         loop {
             let c = self.item().await;
-            if c["status"] == status && c["reason"].as_str() == reason {
+            if c["status"] == status && c["reason"].as_str() == reason && (fix.is_none() || c["fix"].as_str() == fix) {
                 return;
             }
-            assert!(Instant::now() < end, "never {status} {reason:?}: {c}");
+            assert!(Instant::now() < end, "never {status} {reason:?} {fix:?}: {c}");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
@@ -381,7 +386,7 @@ async fn typing_holds_the_patrols_up_only_while_it_is_in_the_box() {
     a.wait_item("degraded", Some("Host 的输入框里有没发出去的字，定时送话先停了")).await;
     let n = a.lines("got").len();
     let got = wait_emits(&a, port, &["clear", "ask"]).await;
-    let text = "host 的定时送话停了，输入框里可能有没发出去的字，请去看一下";
+    let text = "host 的定时送话停了，输入框里可能有没发出去的字，去看一下";
     assert_eq!((&got[1]["key"], &got[1]["text"]), (&json!("host-say-stuck"), &json!(text)), "{got:?}");
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!((a.lines("got").len(), emits(port).await.len()), (n, 2), "nothing is sent, and it is told once");
@@ -417,7 +422,7 @@ async fn another_program_with_the_name_is_left_alone() {
 #[tokio::test]
 async fn bad_saved_settings_do_nothing_until_they_are_put_right() {
     let a = Rig::start(host_opts(), |root| saved(root, json!({"start": [], "name": WORD}))).await;
-    a.wait_item("degraded", Some("配置有误")).await;
+    a.wait_item("degraded", Some("设置有错，Host 先不动")).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(a.lines("launches").len(), 0, "not even with the defaults");
     let log = std::fs::read_to_string(a.home().join("logs/service.log")).unwrap();
@@ -647,7 +652,7 @@ async fn a_host_that_would_ask_for_nothing_is_not_started() {
         saved(root, json!({"start": [root.join("opencode"), "--auto"], "say": {"every_minutes": 2, "text": "巡检"}}));
     })
     .await;
-    a.wait_item("degraded", Some("启动命令里有让 opencode 不再请示的选项（--auto），去掉后再开")).await;
+    a.wait_item_fix("degraded", Some("启动的程序被设成什么都不问你就做，改回来再开"), Some("启动命令里去掉 --auto")).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(a.lines("launches").len(), 0, "no terminal");
     let told = |level: &'static str| move |e: &Value| e["key"] == "host-allow-all" && e["level"] == level;
@@ -682,7 +687,12 @@ async fn a_host_without_the_osascript_deny_is_hinted_and_still_started() {
     })
     .await;
     a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
-    a.wait_item("degraded", Some("建议在 Host 的拒绝名单里加 Bash(osascript *)：它能用 osascript 往终端里模拟按键，冒充你按允许")).await;
+    a.wait_item_fix(
+        "degraded",
+        Some("叫这个名字的终端里在跑别的程序；Host 能模拟按键替你点「允许」，建议关掉"),
+        Some("在 Host 的 .claude/settings.json 的 permissions.deny 里加 Bash(osascript *)"),
+    )
+    .await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     let got = emits(port).await;
     assert!(got.iter().all(|e| e["level"] == "clear" && !e["text"].as_str().unwrap_or("").contains("osascript")), "a hint is status text only: {got:?}");
@@ -734,7 +744,7 @@ async fn the_patrol_without_rules_says_so() {
     })
     .await;
     a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
-    a.wait_item("degraded", Some("Host 目录里没有 rapp-host.json，先运行 rapp host init")).await;
+    a.wait_item_fix("degraded", Some("Host 还没上岗，在 Host 卡片上点「上岗」"), Some("或者在 Host 目录里运行 rapp host init")).await;
 }
 
 /// Waits for an `emit` that `f` takes.
@@ -777,7 +787,7 @@ async fn bad_rules_file_still_starts_the_host() {
     })
     .await;
     a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
-    a.wait_item("degraded", Some("巡检出错了，原因已排进送给 Host 的“巡检：”")).await;
+    a.wait_item("degraded", Some("巡检出错了，已经告诉 Host")).await;
     assert_eq!(a.terminals().await, ["host"]);
 }
 
