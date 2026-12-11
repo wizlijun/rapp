@@ -312,14 +312,10 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         prompted: tokio::sync::Notify::new(),
         secret_asked: AtomicBool::new(false),
         tap: std::sync::OnceLock::new(),
-        #[cfg(unix)]
         window_card: Mutex::new(None),
-        #[cfg(unix)]
         window_answer: Mutex::new(None),
-        #[cfg(unix)]
         window_off: AtomicU64::new(0),
-        // Before this holder's own socket is there; one above it is another's.
-        #[cfg(unix)]
+        // Before this holder's own socket/port file is there; one above it is another's.
         nested: super::window_card::under_holder(pid, &opts.dir),
         // Where it went on with a timeline: only that tells what became of it. `run_unix`/`run_win` takes it back while that is off.
         convo: Mutex::new(super::convo::Now {
@@ -720,6 +716,7 @@ async fn run_win(
                 tick_sync(&shared, Emu::tick);
                 resize_window(&window, &shared);
                 refresh_title(&window, &shared);
+                card_tick(&window, &shared);
             }
         }
     };
@@ -1459,15 +1456,11 @@ pub(super) fn pump_output<W: Write>(
         {
             let mut w = window.lock().unwrap_or_else(|e| e.into_inner());
             // A card's line is not to scroll up with the output: it goes before it, and is drawn again after.
-            #[cfg(unix)]
             lift_card(&mut w, shared);
             let _ = w.output(&b[..n]);
-            #[cfg(unix)]
             if titled {
                 w.title_seen();
             }
-            #[cfg(not(unix))]
-            let _ = titled;
             if !ignores_resize(shared) {
                 let _ = w.resize_if_idle(&shared.fit);
             }
@@ -1479,7 +1472,6 @@ pub(super) fn pump_output<W: Write>(
             }
             // Under the window's lock, so bytes of our own (`clear_leftovers`) reach both in the same order.
             guarded(shared, None, |emu| feed(emu, &b[..n]));
-            #[cfg(unix)]
             put_card(&mut w, shared);
         }
         if let Some(tap) = shared.tap.get() {
@@ -1573,12 +1565,9 @@ fn pump_keyboard(input: mpsc::UnboundedSender<Vec<u8>>, shared: &Shared) {
 /// One read `bytes` from the window's keyboard at the Unix millisecond `now_ms`. A y or n to the card shown there is
 /// its answer and goes no further, not even as typing; the rest goes to the program. False once the queue is gone.
 fn from_keyboard(input: &mpsc::UnboundedSender<Vec<u8>>, shared: &Shared, bytes: &[u8], now_ms: u64) -> bool {
-    #[cfg(unix)]
     if answer_card(shared, bytes, now_ms) {
         return true;
     }
-    #[cfg(not(unix))]
-    let _ = now_ms;
     let typed = !super::reports::only_reports(bytes);
     let line = shared.fill_line(bytes);
     if typed {
@@ -1596,7 +1585,6 @@ fn from_keyboard(input: &mpsc::UnboundedSender<Vec<u8>>, shared: &Shared, bytes:
 /// Whether `bytes` from the window's keyboard answered the card shown there; the answer is then kept for the status and
 /// the card is gone (the line goes at the next tick). Other keys typed while its line is up put the card off there
 /// ([`super::window_card::puts_off`]): it goes too, is not shown again, and waits for the phone or the computer.
-#[cfg(unix)]
 fn answer_card(shared: &Shared, bytes: &[u8], now_ms: u64) -> bool {
     use super::window_card::{puts_off, take, Take};
     let mut card = shared.window_card.lock().unwrap_or_else(|e| e.into_inner());
@@ -1627,7 +1615,6 @@ fn answer_card(shared: &Shared, bytes: &[u8], now_ms: u64) -> bool {
 /// is shown again; it is not shown once more then, nor one typing put off. Keys answer it only once its line was drawn
 /// ([`put_card`]). Serve sends it again and again: what it was not sent for [`super::window_card::KEEP_MS`] goes. A
 /// holder under another one shows nothing.
-#[cfg(unix)]
 fn show_card(shared: &Shared, card: Option<super::window_card::WindowCard>) {
     use super::window_card::Up;
     let mut shown = shared.window_card.lock().unwrap_or_else(|e| e.into_inner());
@@ -1656,7 +1643,6 @@ fn show_card(shared: &Shared, card: Option<super::window_card::WindowCard>) {
 
 /// Takes the card's line off the row it is on, the row the emulator has put back, before more output reaches the window.
 /// `w` is the window, locked; the emulator has not been fed what is to come.
-#[cfg(unix)]
 fn lift_card<W: Write>(w: &mut Window<W>, shared: &Shared) {
     if !w.card.up || !w.at_rest() {
         return;
@@ -1666,7 +1652,6 @@ fn lift_card<W: Write>(w: &mut Window<W>, shared: &Shared) {
 }
 
 /// Writes the emulator's row `at` (from 1) over the window's; nothing when the screen has no such row now.
-#[cfg(unix)]
 fn put_back<W: Write>(w: &mut Window<W>, shared: &Shared, at: u16) {
     // Even inside a synchronized update: what the window shows now is what the emulator was fed.
     let row = guarded(shared, None, |emu| emu.screen().lines.get(usize::from(at).wrapping_sub(1)).cloned()).flatten();
@@ -1677,7 +1662,6 @@ fn put_back<W: Write>(w: &mut Window<W>, shared: &Shared, at: u16) {
 
 /// Brings the window to what `shared.window_card` holds: its line over the last row (with the title and one bell when
 /// it is new), or, with none, the row back and the title let go. Only between sequences. `w` is the window, locked.
-#[cfg(unix)]
 fn put_card<W: Write>(w: &mut Window<W>, shared: &Shared) {
     use super::window_card::{banner, Drawn, TITLE};
     if !w.is_tty() || !w.at_rest() {
@@ -1723,7 +1707,6 @@ fn put_card<W: Write>(w: &mut Window<W>, shared: &Shared) {
 
 /// [`put_card`] from the main loop, once a card serve stopped sending is let go. Never waits for the window, like
 /// `resize_window`.
-#[cfg(unix)]
 fn card_tick<W: Write>(window: &Mutex<Window<W>>, shared: &Shared) {
     {
         let mut shown = shared.window_card.lock().unwrap_or_else(|e| e.into_inner());
@@ -1817,7 +1800,6 @@ async fn client(s: local::Stream, shared: Arc<Shared>, token: Arc<str>) {
             let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
         }
         // A rApp card over the window's last row, answered with y or n typed there; none takes it away.
-        #[cfg(unix)]
         "card" => {
             show_card(&shared, head.card);
             let _ = w.write_all(b"{\"ok\":true}\n").await;
@@ -2382,13 +2364,9 @@ mod tests {
             prompted: tokio::sync::Notify::new(),
             secret_asked: AtomicBool::new(false),
             tap: std::sync::OnceLock::new(),
-            #[cfg(unix)]
             window_card: Mutex::new(None),
-            #[cfg(unix)]
             window_answer: Mutex::new(None),
-            #[cfg(unix)]
             window_off: AtomicU64::new(0),
-            #[cfg(unix)]
             nested: false,
             convo: Mutex::default(),
         };

@@ -2300,11 +2300,8 @@ mod tests {
             say: false,
             base: None,
             resume: false,
-            #[cfg(unix)]
             answer: None,
-            #[cfg(unix)]
             shown: None,
-            #[cfg(unix)]
             nested: false,
             filled: None,
             first: None,

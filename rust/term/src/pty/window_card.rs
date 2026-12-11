@@ -111,16 +111,14 @@ fn invisible(c: char) -> bool {
         | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF)
 }
 
-/// Whether the process `pid` runs under a holder of `term_dir` (one of its ancestors has a socket there): a holder
+/// Whether the process `pid` runs under a holder of `term_dir` (one of its ancestors has a socket/port file there): a holder
 /// started inside another one's terminal, as a Host could start one under a pty it drives. Its window never answers.
-#[cfg(unix)]
 pub fn under_holder(pid: u32, term_dir: &std::path::Path) -> bool {
     let holder = |p: u32| super::local::endpoint_path(term_dir, p).is_ok_and(|s| s.exists());
     descends(pid, |p| super::fg::proc_of(p).map(|p| p.ppid), holder)
 }
 
 /// Whether one of `pid`'s ancestors (by `parent`, up to the first process) is `holder`.
-#[cfg_attr(not(unix), allow(dead_code))]
 pub fn descends(pid: u32, parent: impl Fn(u32) -> Option<u32>, holder: impl Fn(u32) -> bool) -> bool {
     let mut p = pid;
     // Deeper than any real tree; a loop in what `parent` says ends too.

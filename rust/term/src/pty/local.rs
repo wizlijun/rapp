@@ -131,15 +131,12 @@ pub struct Status {
     pub resume: bool,
     /// What was typed in the window to the card shown there ([`card`]); kept until another card or none is shown. Read it
     /// with [`Status::answer`].
-    #[cfg(unix)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<super::window_card::WindowAnswer>,
     /// The card the window shows now ([`super::window_card::WindowCard::seq`]). Read it with [`Status::shown`].
-    #[cfg(unix)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown: Option<u64>,
     /// The holder runs under another one: its window never answers a card. Read it with [`Status::answerable`].
-    #[cfg(unix)]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nested: bool,
     /// Restored, how the command it pre-typed takes its program's conversation up (`reported`, `id`, `tag`, `latest`, `none`);
@@ -188,12 +185,7 @@ impl Status {
 
     /// What was typed in the window to the card shown there; none where no window answers.
     pub fn answer(&self) -> Option<super::window_card::WindowAnswer> {
-        #[cfg(unix)]
-        {
-            self.answer
-        }
-        #[cfg(not(unix))]
-        None
+        self.answer
     }
 
     /// Restored, how the command it pre-typed takes its program's conversation up; none where terminals are not taken up again.
@@ -213,23 +205,13 @@ impl Status {
 
     /// The card the window shows now; none where no window shows one.
     pub fn shown(&self) -> Option<u64> {
-        #[cfg(unix)]
-        {
-            self.shown
-        }
-        #[cfg(not(unix))]
-        None
+        self.shown
     }
 
     /// Whether keys typed in the window may answer a card there, as the holder says: not where no window answers, nor in
     /// a holder run under another one.
     pub fn answerable(&self) -> bool {
-        #[cfg(unix)]
-        {
-            !self.nested
-        }
-        #[cfg(not(unix))]
-        false
+        !self.nested
     }
 
     /// Whether the run keeps `by` and `st` (not one started by an older version).
