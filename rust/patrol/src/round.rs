@@ -185,8 +185,17 @@ impl Patrol {
                 emits.push(Emit::new(key, level, content, now));
             }
         };
-        let bad: &[Row] = if cfg.report.bad { &diff.bad } else { &[] };
-        let back: &[terms::Back] = if cfg.report.recovered { &diff.back } else { &[] };
+        // The Host's crew wakes the Host; the owner hears of the rest.
+        let crew = terms::crew(&rows);
+        let is_crew = |id: &str| crew.contains(id);
+        let bad: Vec<&Row> = if cfg.report.bad { diff.bad.iter().filter(|r| !is_crew(&r.id)).collect() } else { Vec::new() };
+        if cfg.report.bad {
+            for r in diff.bad.iter().filter(|r| is_crew(&r.id)) {
+                let what = if r.state == "blocked" { "在等回答" } else { "出错了" };
+                wakes.push(format!("小弟 {} 停在 {what}", r.name));
+            }
+        }
+        let back: Vec<&terms::Back> = if cfg.report.recovered { diff.back.iter().filter(|b| !is_crew(&b.row.id)).collect() } else { Vec::new() };
         if !bad.is_empty() || !back.is_empty() {
             let mut parts: Vec<String> = bad
                 .iter()
@@ -195,7 +204,7 @@ impl Patrol {
                     format!("终端 {}（{}，目录 {}）停在 {}，{what}", r.name, r.fg, terms::short(&r.cwd), r.state)
                 })
                 .collect();
-            for b in back {
+            for b in &back {
                 parts.push(if b.gone {
                     format!("终端 {} 原来 {}，现在已经没了", b.row.name, b.was)
                 } else {
@@ -204,7 +213,7 @@ impl Patrol {
             }
             let still: Vec<&str> = rows
                 .iter()
-                .filter(|r| (r.state == "blocked" || r.state == "error") && !bad.iter().any(|b| b.id == r.id))
+                .filter(|r| (r.state == "blocked" || r.state == "error") && !is_crew(&r.id) && !bad.iter().any(|b| b.id == r.id))
                 .map(|r| r.name.as_str())
                 .collect();
             let tail = if still.is_empty() { "没有别的 error 或 blocked".to_string() } else { format!("另有 {} 还没恢复", still.join("、")) };
@@ -929,6 +938,67 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
         let (o, sent) = h.round(at(10, 9, 0), Ok(vec![row("1", "error", "2", "c")]), true);
         assert!(sent.is_empty(), "{sent:?}");
         assert_eq!(h.read("实验/巡检日志.md"), "# 巡检日志\n", "no log file: none is written");
+        assert!(o.wakes.is_empty());
+    }
+
+    fn crew_rows(a: &str, c: &str) -> Vec<Row> {
+        use crate::terms::tests::crew_row;
+        vec![crew_row("h", "idle", None, true), crew_row("a", a, Some("h"), false), crew_row("c", c, Some("a"), false)]
+    }
+
+    fn crew_start(h: &Host) {
+        init(h.dir(), &[], "host", today()).unwrap();
+        h.round(at(10, 9, 0), Ok(crew_rows("working", "working")), true);
+    }
+
+    #[test]
+    fn crew_bad_wakes_host_not_owner() {
+        let h = Host::new();
+        crew_start(&h);
+        let (o, sent) = h.round(at(10, 9, 15), Ok(crew_rows("blocked", "error")), true);
+        assert!(sent.is_empty(), "{sent:?}");
+        assert_eq!(o.wakes, ["小弟 na 停在 在等回答", "小弟 nc 停在 出错了"]);
+        assert!(o.line.contains("na 从 working 变成 blocked"), "{}", o.line);
+        // Not crew (nobody opened it): the owner hears, and the crew's names are not in the tail.
+        let mut rows = crew_rows("blocked", "error");
+        rows.push(Row { by: "-".into(), ..row("z", "error", "1", "claude") });
+        let (o, sent) = h.round(at(10, 9, 30), Ok(rows), true);
+        assert_eq!(sent[0].1, "12-10 09:30 终端 nz（claude，目录 /w）停在 error，出错了，请去看一下；本机 4 个终端，没有别的 error 或 blocked");
+        assert!(o.wakes.is_empty());
+    }
+
+    #[test]
+    fn crew_back_not_reported() {
+        let h = Host::new();
+        crew_start(&h);
+        h.round(at(10, 9, 15), Ok(crew_rows("blocked", "working")), true);
+        let (_, sent) = h.round(at(10, 9, 30), Ok(crew_rows("working", "working")), true);
+        assert!(sent.is_empty(), "{sent:?}");
+    }
+
+    #[test]
+    fn host_itself_still_reported() {
+        let h = Host::new();
+        crew_start(&h);
+        let mut rows = crew_rows("working", "working");
+        rows[0].state = "blocked".into();
+        let (o, sent) = h.round(at(10, 9, 15), Ok(rows), true);
+        assert!(sent[0].1.contains("终端 nh"), "{sent:?}");
+        assert!(o.wakes.is_empty());
+    }
+
+    #[test]
+    fn no_host_means_old_behaviour() {
+        let h = Host::new();
+        init(h.dir(), &[], "host", today()).unwrap();
+        let rows = |s: &str| {
+            let mut r = crew_rows(s, "working");
+            r[0].host_agent = false;
+            r
+        };
+        h.round(at(10, 9, 0), Ok(rows("working")), true);
+        let (o, sent) = h.round(at(10, 9, 15), Ok(rows("blocked")), true);
+        assert!(sent[0].1.contains("终端 na"), "{sent:?}");
         assert!(o.wakes.is_empty());
     }
 

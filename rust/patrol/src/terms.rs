@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Row {
@@ -15,6 +15,9 @@ pub struct Row {
     pub cwd: String,
     /// Who opened it: `dev/term(name)`, or `-`.
     pub by: String,
+    /// The Host's own terminal (`host_agent` in `rapp term ls`).
+    #[serde(default)]
+    pub host_agent: bool,
 }
 
 /// The rows of a `term_ls` reply (or rapp-term's `told`).
@@ -37,9 +40,41 @@ pub fn rows_from_ls(v: &Value) -> Vec<Row> {
             fg: cell(&t["fg"]),
             cwd: cell(&t["cwd"]),
             by,
+            host_agent: t["host_agent"] == true,
         }
     };
     v["terms"].as_array().into_iter().flatten().map(row).collect()
+}
+
+/// The terminal in a `by` (`dev/term(name)`), if any.
+fn by_term(by: &str) -> Option<&str> {
+    let rest = by.split_once('/')?.1;
+    Some(rest.split_once('(').map_or(rest, |p| p.0))
+}
+
+/// The crew: terminals on this device whose `by` chain leads (in 8 steps at most) to the Host's terminal, which is not
+/// one itself. Empty when no Host terminal is in the list.
+pub fn crew(rows: &[Row]) -> BTreeSet<String> {
+    let hosts: BTreeSet<&str> = rows.iter().filter(|r| r.host_agent).map(|r| r.id.as_str()).collect();
+    let mut out = BTreeSet::new();
+    if hosts.is_empty() {
+        return out;
+    }
+    for r in rows.iter().filter(|r| !r.host_agent) {
+        let mut cur = r;
+        for _ in 0..8 {
+            let Some(p) = by_term(&cur.by) else { break };
+            if hosts.contains(p) {
+                out.insert(r.id.clone());
+                break;
+            }
+            match rows.iter().find(|x| x.id == p) {
+                Some(x) => cur = x,
+                None => break,
+            }
+        }
+    }
+    out
 }
 
 /// A terminal's shell, by the name of its foreground program (`.exe` and case aside).
@@ -206,7 +241,12 @@ pub(crate) mod tests {
     use serde_json::json;
 
     pub fn row(id: &str, state: &str, seq: &str, fg: &str) -> Row {
-        Row { id: id.into(), name: format!("n{id}"), state: state.into(), seq: seq.into(), fg: fg.into(), cwd: "/w".into(), by: "-".into() }
+        Row { id: id.into(), name: format!("n{id}"), state: state.into(), seq: seq.into(), fg: fg.into(), cwd: "/w".into(), by: "-".into(), host_agent: false }
+    }
+
+    /// A row opened by terminal `by` (or nobody), maybe the Host's own.
+    pub fn crew_row(id: &str, state: &str, by: Option<&str>, host: bool) -> Row {
+        Row { by: by.map_or("-".into(), |b| format!("1/{b}(x)")), host_agent: host, ..row(id, state, "1", "claude") }
     }
 
     fn snap(rows: Vec<Row>) -> Snap {
@@ -221,8 +261,44 @@ pub(crate) mod tests {
             {"id": "term:pty:b", "name": "b\tq", "fg": "", "cwd": "/a"},
         ]});
         let r = rows_from_ls(&v);
-        assert_eq!(r[0], Row { id: "term:pty:a".into(), name: "w".into(), state: "working".into(), seq: "12".into(), fg: "claude".into(), cwd: "/x".into(), by: "1/term:pty:b(boss)".into() });
+        assert_eq!(r[0], Row { id: "term:pty:a".into(), name: "w".into(), state: "working".into(), seq: "12".into(), fg: "claude".into(), cwd: "/x".into(), by: "1/term:pty:b(boss)".into(), host_agent: false });
         assert_eq!((r[1].name.as_str(), r[1].state.as_str(), r[1].fg.as_str(), r[1].by.as_str()), ("b q", "-", "-", "-"));
+    }
+
+    #[test]
+    fn rows_from_ls_reads_host_agent() {
+        let v = json!({"terms": [{"id": "h", "host_agent": true}, {"id": "a"}]});
+        let r = rows_from_ls(&v);
+        assert!(r[0].host_agent && !r[1].host_agent);
+    }
+
+    #[test]
+    fn old_snapshot_reads() {
+        let s: Snap = serde_json::from_str(r#"{"rows":[{"id":"a","name":"a","state":"-","seq":"-","fg":"-","cwd":"/","by":"-"}]}"#).unwrap();
+        assert!(!s.rows[0].host_agent);
+    }
+
+    #[test]
+    fn crew_follows_by_chain() {
+        let rows = [
+            crew_row("h", "idle", None, true),
+            crew_row("a", "idle", Some("h"), false),
+            crew_row("b", "idle", Some("a"), false),
+            crew_row("c", "idle", None, false),
+            crew_row("d", "idle", Some("x"), false),
+        ];
+        assert_eq!(crew(&rows), ["a".to_string(), "b".into()].into());
+    }
+
+    #[test]
+    fn crew_empty_without_host() {
+        assert!(crew(&[crew_row("a", "idle", Some("b"), false), crew_row("b", "idle", Some("a"), false)]).is_empty());
+    }
+
+    #[test]
+    fn crew_stops_on_loop() {
+        let rows = [crew_row("h", "idle", None, true), crew_row("a", "idle", Some("b"), false), crew_row("b", "idle", Some("a"), false)];
+        assert!(crew(&rows).is_empty());
     }
 
     #[test]
