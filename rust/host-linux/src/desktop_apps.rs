@@ -1,6 +1,9 @@
 //! Linux desktop application discovery (`list-installed`), default-app file opening (`open-file`),
 //! and `desktop-app:<desktop-id>` resolution/launching for `rapp-host`.
 
+// Most of this file only builds on Linux; on the Mac gate the helpers it uses would read as unused.
+#![cfg_attr(not(target_os = "linux"), allow(unused_imports, dead_code))]
+
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
