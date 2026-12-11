@@ -42,6 +42,9 @@ const OPEN_TERM_WAIT: Duration = Duration::from_secs(45);
 /// `resume_term`'s reply: the host's service waits 45 s for its terminal worker (rapp-service term.rs `restore_wait` of one
 /// key); the hub waits longer, so that the service's reason, not the hub's timeout, is what the GUI shows.
 const RESUME_TERM_WAIT: Duration = Duration::from_secs(60);
+/// `host_act`'s reply: the device answers within 52 s (重新上岗: 50 s for its Host, rapp-service host/act.rs); the hub waits
+/// longer, so that the device's reason, not the hub's timeout, is what the app shows.
+const HOST_ACT_WAIT: Duration = Duration::from_secs(60);
 /// The relay lookup of a connect: a hung relay must not hang the connect.
 const RELAY_WAIT: Duration = Duration::from_secs(5);
 /// After a relayed stream to a host ended, the host is asked at once (`Hub::recheck`) at most this
@@ -143,6 +146,7 @@ fn reply_wait(op: &Op) -> Duration {
         Op::OpenTerm { .. } => OPEN_TERM_WAIT,
         Op::ResumeTerm { .. } => RESUME_TERM_WAIT,
         Op::ResOpen { .. } => RES_OPEN_WAIT,
+        Op::HostAct { .. } => HOST_ACT_WAIT,
         Op::ResLink { .. } => RES_LINK_WAIT,
         // Each restored terminal may queue for its own open.
         Op::RestoreTerms { keys, .. } => OPEN_TERM_WAIT * u32::try_from(keys.len().max(1)).unwrap_or(u32::MAX),
@@ -171,7 +175,8 @@ fn link_kept(e: &anyhow::Error) -> bool {
 /// each `open_term` opens a terminal window, and a second `end_term` answers that the terminal is gone, and a second
 /// `reply_term` types the answer twice; a second `park_term` or `resume_term` is refused, the terminal being put away or
 /// taken up already. A second `res_open` does no harm: the app is asked for the file it already has, nothing that could run
-/// is opened, and the person still waits for it.
+/// is opened, and the person still waits for it. No `host_act` either: a second `restart` would end the terminal the first
+/// one opened, a second `apply` runs another round and a second `onboard` waits again.
 fn repeatable(op: &Op) -> bool {
     !matches!(
         op,
@@ -181,6 +186,7 @@ fn repeatable(op: &Op) -> bool {
             | Op::ReplyTerm { .. }
             | Op::ParkTerm { .. }
             | Op::ResumeTerm { .. }
+            | Op::HostAct { .. }
             | Op::ResLink { .. }
     )
 }
@@ -1429,6 +1435,19 @@ mod tests {
         assert!(reply_wait(&Op::OpenTerm { shell: None, from: None, app: "Terminal".into(), label_from: None }) > std::time::Duration::from_secs(30));
         assert_eq!(reply_wait(&Op::OpenTerm { shell: None, from: None, app: "x".into(), label_from: None }), OPEN_TERM_WAIT);
         assert_eq!(reply_wait(&Op::ListTerms), REPLY_WAIT);
+    }
+
+    /// 重新上岗 from the phone: the device answers `host_act` within 52 s (50 s for its Host, 2 s margin), and a slow answer
+    /// must neither end the link with its sessions nor go out again (a second apply runs a second round, a second
+    /// restart ends the terminal the first one opened).
+    #[test]
+    fn host_act_outwaits_the_devices_own_wait_and_goes_out_once() {
+        for act in ["apply", "onboard", "restart"] {
+            let op = Op::HostAct { act: act.into(), parts: Some(vec!["patrol".into()]) };
+            assert!(reply_wait(&op) >= std::time::Duration::from_secs(60), "{act}");
+            assert!(!repeatable(&op), "{act}");
+            assert!(!must_forget(repeatable(&op), false), "{act}: a link still up stays");
+        }
     }
 
     #[test]

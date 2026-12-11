@@ -3,18 +3,21 @@
 // the directory, the profile and the terminal's history stay.
 import 'package:flutter/material.dart';
 
+import '../host_presence.dart' show HostKind;
 import '../hub_client.dart' show HubException, TermRow;
 import '../term/term_id.dart' show termDisplayName;
 import 'card_detail.dart' show CardDetail;
 import 'card_menu.dart' show CardMenu, CardMenuAction;
 import 'components_page.dart';
 import 'controls.dart';
+import 'host_act_dialogs.dart' show onboardHostFromMenu, restartHostFromMenu;
 import 'host_settings_page.dart';
 import 'main_state.dart';
 import 'session_block.dart' show LabelEdit;
 
-/// The Host card's menu: 「设置…」 (the Host's settings page) is the default item, 「下岗…」 ([retireHost], which asks
-/// first and says what went wrong itself) the red one; [detail] and [labels] as on every card.
+/// The Host card's menu: 「设置…」 (the Host's settings page) is the default item, then 「重新上岗…」
+/// ([restartHostFromMenu]) while it is at work, else 「立即上岗」 ([onboardHostFromMenu], apply-now spec §4), 「下岗…」
+/// ([retireHost], which asks first and says what went wrong itself) the red one, last; [detail] and [labels] as on every card.
 CardMenu hostCardMenu(MainState state, String deviceId, {required CardDetail detail, LabelEdit? labels}) => CardMenu(
       detail: detail,
       primary: CardMenuAction(
@@ -22,6 +25,20 @@ CardMenu hostCardMenu(MainState state, String deviceId, {required CardDetail det
         label: '设置…',
         onPick: (c, _) => openHostSettings(c, deviceId),
       ),
+      actions: [
+        if (state.hostPresenceOf(deviceId)?.kind case final k? when k != HostKind.on && k != HostKind.none)
+          CardMenuAction(
+            key: const Key('host-menu-onboard'),
+            label: '立即上岗',
+            onPick: (c, _) => onboardHostFromMenu(c, state, deviceId),
+          )
+        else
+          CardMenuAction(
+            key: const Key('host-menu-restart'),
+            label: '重新上岗…',
+            onPick: (c, _) => restartHostFromMenu(c, state, deviceId),
+          ),
+      ],
       labels: labels,
       destructive: [
         CardMenuAction(

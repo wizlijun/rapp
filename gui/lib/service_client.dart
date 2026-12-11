@@ -726,6 +726,21 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
   /// The Host's scheduled jobs (`host_cron`, cron spec §7); a stale `put` is answered with the newest list.
   Future<Map<String, dynamic>> hostCron(Map<String, dynamic> body, {String? device}) => _hostAsk('host_cron', body, device);
 
+  /// `host_act` (apply-now spec §6.1): this machine's Host, or with [device] that one's. The device's answer comes
+  /// back, `ok` or not; a refusal without `act` (`component_off`, `old version`, `offline`, an older service's
+  /// `unknown cmd`) is thrown. On a connection of its own: 重新上岗 can take most of a minute, and the others (⌘T,
+  /// the Host's profile, 余力) must not queue behind it.
+  Future<Map<String, dynamic>> hostAct(Map<String, dynamic> body, {String? device}) async {
+    final c = await ownConnection();
+    try {
+      final r = await c.requestRaw({...body, 'cmd': 'host_act', 'device': ?device});
+      if (r['ok'] != true && r['act'] == null) throw ServiceException('${r['error'] ?? 'request failed'}');
+      return r;
+    } finally {
+      c.close();
+    }
+  }
+
   Future<Map<String, dynamic>> _hostAsk(String cmd, Map<String, dynamic> body, String? device) async {
     final r = await (await _remoteConnection()).requestRaw({...body, 'cmd': cmd, 'device': ?device});
     if (r['ok'] != true && r['error'] != 'stale' && r['steps'] is! List) throw ServiceException('${r['error'] ?? 'request failed'}');

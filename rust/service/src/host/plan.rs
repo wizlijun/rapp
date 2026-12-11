@@ -130,17 +130,22 @@ impl HostCfg {
 
     /// The command line that starts the Host, in its directory wherever the shell is by now.
     pub fn line(&self) -> String {
+        self.line_of(&self.start)
+    }
+
+    /// `line` with `start` in place of the settings' own: theirs with the conversation pinned or taken up.
+    pub fn line_of(&self, start: &[String]) -> String {
         #[cfg(windows)]
         {
             let quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
-            let start: Vec<String> = self.start.iter().map(|w| quote(w)).collect();
+            let start: Vec<String> = start.iter().map(|w| quote(w)).collect();
             format!("Set-Location -LiteralPath {}; if ($?) {{ & {} }}", quote(&self.dir.to_string_lossy()), start.join(" "))
         }
         #[cfg(not(windows))]
         {
             // As rapp-term's `launch::quote`, which is there on unix only.
             let quote = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
-            let start: Vec<String> = self.start.iter().map(|w| quote(w)).collect();
+            let start: Vec<String> = start.iter().map(|w| quote(w)).collect();
             format!("cd {} && {}", quote(&self.dir.to_string_lossy()), start.join(" "))
         }
     }
@@ -657,6 +662,18 @@ impl Mem {
         }
     }
 
+    /// 立即上岗 and 重新上岗 (apply-now spec §4): what waits before the terminal is opened or the start command is typed
+    /// again is let go, and the failed starts are forgotten. The next look does what is due as if nothing had failed.
+    pub fn hurry(&mut self) {
+        (self.open_wait, self.open_pending, self.typed) = (None, false, None);
+        (self.start_fails, self.start_failed, self.start_pending, self.start_unsure) = (0, None, false, false);
+    }
+
+    /// Failed starts in a row: one more after a start that took up a conversation is a start that could not.
+    pub fn start_fails(&self) -> u32 {
+        self.start_fails
+    }
+
     /// The reminder was sent.
     pub fn reminded(&mut self) {
         (self.reminded, self.may_stand) = (true, false);
@@ -986,6 +1003,39 @@ mod tests {
 
     fn wake(seq: u64) -> Action {
         Action::Wake { term: "term:pty:1".into(), seq }
+    }
+
+    /// 立即上岗: a terminal that is gone is opened again at once, not after the wait; a start that keeps failing is typed
+    /// again at once.
+    #[test]
+    fn hurry_lets_the_waits_go() {
+        let mut s = Sim::new(cfg());
+        assert_eq!(s.at(0, &[]), [Action::Open]);
+        s.open_err(0, "boom");
+        assert!(!s.at(5, &[]).contains(&Action::Open), "it waits");
+        s.mem.hurry();
+        assert_eq!(s.at(6, &[])[0], Action::Open);
+        s.open_ok(6);
+        s.types(7);
+        // Ended three times in a row: it waits 10 minutes.
+        for t in [8, 9, 10] {
+            s.at(t, &[host_without_status()]);
+            s.at(t, &[prompt()]);
+            s.mem.typed(Ok(()), T0 + t, T0 + t);
+        }
+        assert_eq!(s.mem.start_fails(), 3);
+        assert_eq!(s.at(11, &[prompt()]), [degraded(STARTS_FAILED)]);
+        s.mem.hurry();
+        assert_eq!(s.mem.start_fails(), 0);
+        s.types(12);
+    }
+
+    #[test]
+    fn the_line_takes_another_start() {
+        let c = cfg_of(json!({"start": ["claude", "--model", "x"]}));
+        assert_eq!(c.line(), c.line_of(&c.start));
+        let pinned = c.line_of(&["claude".into(), "--resume".into(), "id".into()]);
+        assert!(pinned.ends_with("'claude' '--resume' 'id'") || cfg!(windows), "{pinned}");
     }
 
     /// A Host seen at `t0`, then woken at `t`.

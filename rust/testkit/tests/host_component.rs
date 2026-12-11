@@ -1002,3 +1002,187 @@ async fn terminals_off_is_term() {
     let gaps = books(&a.root, "attendance.jsonl");
     assert!(gaps.iter().all(|g| g["why"] == "term"), "{gaps:?}");
 }
+
+// ---- 马上生效、立即上岗、重新上岗 (apply-now spec 2026-12-11) ----
+
+/// The epoch of the Host's last round, as `host_get` says it; 0 before the first.
+async fn last_round(a: &Rig) -> u64 {
+    a.ipc(json!({"cmd": "host_get"})).await["round"]["epoch"].as_u64().unwrap_or(0)
+}
+
+/// A Host called `claude` (argv[0], what the component looks for): it notes its arguments in `args`, then runs as `host.sh`.
+/// With `no-resume` there, it takes up no conversation: it ends at once, as Claude Code does with an id it does not have.
+fn claude(root: &Path) {
+    let at = root.display();
+    script(
+        &root.join("claude"),
+        &format!(
+            "#!/bin/bash\nprintf '%s\\n' \"$*\" >> '{at}/args'\n\
+             [ \"$1\" = --resume ] && [ -e '{at}/no-resume' ] && exit 1\nexec -a claude /bin/bash '{at}/host.sh'\n"
+        ),
+    );
+}
+
+/// Written settings take effect at once: a round now, though the last one was just before and the next is hours away; and
+/// the Host is told what to read again.
+#[tokio::test]
+async fn apply_runs_a_round_now_and_tells_the_host() {
+    let a = Rig::start(host_opts(), |root| {
+        let dir = root.join("agent").join(ID);
+        // 240 of its minutes: no round of its own during the test.
+        std::fs::write(dir.join("rapp-host.json"), r#"{"every_minutes": 240}"#).unwrap();
+        saved(root, json!({"start": ["/bin/bash", root.join("host.sh"), WORD], "patrol": true}));
+    })
+    .await;
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    let end = Instant::now() + LONG;
+    let first = loop {
+        match last_round(&a).await {
+            0 => assert!(Instant::now() < end, "no first round: {}", a.item().await),
+            n => break n,
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let r = a.ipc(json!({"cmd": "host_act", "act": "apply", "parts": ["patrol", "call"]})).await;
+    assert_eq!((&r["ok"], &r["told"], &r["later"]), (&json!(true), &json!(true), &json!(false)), "{r}");
+    assert!(r["round"]["epoch"].as_u64().unwrap_or(0) > first, "{r}");
+    assert_eq!(last_round(&a).await, r["round"]["epoch"].as_u64().unwrap());
+    let line = "你的设置改了：它叫你。去重读 rapp-host.json。";
+    a.until("the Host is told", |a| a.lines("got").iter().any(|l| l == line)).await;
+    // Nothing to run without the patrol's part, and nothing to say without the Host's own.
+    let r = a.ipc(json!({"cmd": "host_act", "act": "apply", "parts": []})).await;
+    assert_eq!((&r["ok"], &r["round"], &r["told"]), (&json!(true), &Value::Null, &json!(false)), "{r}");
+}
+
+/// The line about written settings waits while the Host is busy, and is not lost when the component starts again with
+/// new settings (each 写入 of 目录、终端名、巡检开关… does that): the next run still tells it, with what a later 写入 adds, in one
+/// line; and an `apply` right after new settings reaches the new run.
+#[tokio::test]
+async fn the_line_to_reread_outlives_new_settings() {
+    let a = Rig::start(host_opts(), |root| saved(root, settings(root))).await;
+    a.until("a line", |a| !a.lines("got").is_empty()).await;
+    let ask = a.root.join("ask");
+    std::fs::write(&ask, "").unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let r = a.ipc(json!({"cmd": "host_act", "act": "apply", "parts": ["call"]})).await;
+    assert_eq!((&r["ok"], &r["told"]), (&json!(true), &json!(true)), "{r}");
+    let mut s = settings(&a.root);
+    s["say"]["every_minutes"] = json!(3);
+    let r = a.set(json!({"config": s, "rev": 1})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let r = a.ipc(json!({"cmd": "host_act", "act": "apply", "parts": ["name"]})).await;
+    assert_eq!((&r["ok"], &r["told"]), (&json!(true), &json!(true)), "{r}");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    std::fs::remove_file(&ask).unwrap();
+    let line = "你的设置改了：名字、它叫你。去重读 rapp-host.json。";
+    a.until("the Host is told both", |a| a.lines("got").iter().any(|l| l == line)).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(a.lines("got").iter().filter(|l| l.starts_with("你的设置改了")).count(), 1, "{:?}", a.lines("got"));
+}
+
+/// An `apply` while the Host's terminal is gone answers once its settings are seen to: the terminal is opened at the next
+/// look, not in the apply's own, which could take most of a minute.
+#[tokio::test]
+async fn apply_does_not_wait_for_a_terminal_to_open() {
+    // Looks only after an open and when asked; a terminal that is gone is opened again at once.
+    let opts = HostOpts { tick: Duration::from_secs(120), waits: Waits { opened: 0, ..host_opts().waits }, ..host_opts() };
+    let a = Rig::start(opts, |root| saved(root, json!({"start": ["/bin/bash", root.join("host.sh"), WORD]}))).await;
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    // The looks that follow an open (2, 5 and 10 s).
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    std::fs::write(a.root.join("no-window"), "").unwrap();
+    for g in a.lines("groups") {
+        kill("-TERM", &format!("-{g}"));
+    }
+    let end = Instant::now() + LONG;
+    while !a.terminals().await.is_empty() {
+        assert!(Instant::now() < end, "the window stays");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let began = Instant::now();
+    let r = a.ipc(json!({"cmd": "host_act", "act": "apply", "parts": ["call"]})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+    a.until("a window is asked for again", |a| a.lines("launches").len() == 2).await;
+}
+
+/// Settings that leave the Host without its directory did not take effect, and it says why.
+#[tokio::test]
+async fn apply_says_what_did_not_take_effect() {
+    let a = Rig::start(host_opts(), |root| {
+        let mut s = settings(root);
+        s["dir"] = json!(root.join("gone"));
+        saved(root, s);
+    })
+    .await;
+    a.wait_item("degraded", Some("Host 的目录不见了")).await;
+    let r = a.ipc(json!({"cmd": "host_act", "act": "apply", "parts": ["call"]})).await;
+    assert_eq!((&r["ok"], &r["error"]), (&json!(false), &json!("Host 的目录不见了")), "{r}");
+    let r = a.ipc(json!({"cmd": "host_act", "act": "nope"})).await;
+    assert_eq!(r["ok"], false, "{r}");
+}
+
+/// 立即上岗: a Host whose terminal is gone, waiting before it opens one again, gets one at once.
+#[tokio::test]
+async fn onboard_opens_the_terminal_at_once() {
+    // After an open that worked, the next waits this long.
+    let opts = HostOpts { waits: Waits { opened: 600, ..host_opts().waits }, ..host_opts() };
+    let a = Rig::start(opts, |root| saved(root, json!({"start": ["/bin/bash", root.join("host.sh"), WORD]}))).await;
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    for g in a.lines("groups") {
+        kill("-TERM", &format!("-{g}"));
+    }
+    let end = Instant::now() + LONG;
+    while !a.terminals().await.is_empty() {
+        assert!(Instant::now() < end, "the window stays");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(a.lines("launches").len(), 1, "it waits");
+    let r = a.ipc(json!({"cmd": "host_act", "act": "onboard"})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(r["term"].as_str().is_some_and(|t| t.starts_with("term:pty:")), "{r}");
+    assert_eq!((a.lines("launches").len(), a.lines("starts").len()), (2, 2));
+    // One that is there already: nothing to do.
+    let r = a.ipc(json!({"cmd": "host_act", "act": "onboard"})).await;
+    assert_eq!((&r["ok"], &r["already"]), (&json!(true), &json!(true)), "{r}");
+    assert_eq!(a.lines("launches").len(), 2);
+}
+
+/// 重新上岗: the Host's terminal is ended and opened again, and it takes up the conversation rApp pinned.
+#[tokio::test]
+async fn restart_takes_up_the_same_conversation() {
+    let a = Rig::start(host_opts(), |root| {
+        claude(root);
+        saved(root, json!({"start": [root.join("claude")]}));
+    })
+    .await;
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    let first = a.lines("args")[0].clone();
+    let id = first.strip_prefix("--session-id ").unwrap_or_else(|| panic!("not pinned: {first}")).to_string();
+    let old = a.rows().await.into_iter().find(|r| r["name"] == "host").unwrap()["id"].clone();
+    let r = a.ipc(json!({"cmd": "host_act", "act": "restart"})).await;
+    assert_eq!((&r["ok"], &r["resumed"]), (&json!(true), &json!(true)), "{r}");
+    assert_eq!(a.lines("args"), [first, format!("--resume {id}")]);
+    assert_eq!((a.lines("launches").len(), a.terminals().await), (2, vec!["host".to_string()]), "a new window");
+    assert_ne!(a.rows().await.into_iter().find(|r| r["name"] == "host").unwrap()["id"], old);
+}
+
+/// 重新上岗 when the conversation cannot be taken up: a new one, and the answer says so.
+#[tokio::test]
+async fn restart_opens_a_new_conversation_when_the_old_one_is_gone() {
+    let a = Rig::start(host_opts(), |root| {
+        claude(root);
+        std::fs::write(root.join("no-resume"), "").unwrap();
+        saved(root, json!({"start": [root.join("claude")]}));
+    })
+    .await;
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    let r = a.ipc(json!({"cmd": "host_act", "act": "restart"})).await;
+    assert_eq!((&r["ok"], &r["resumed"]), (&json!(true), &json!(false)), "{r}");
+    assert_eq!(r["note"], "没能接上原来的对话，开了新的");
+    let args = a.lines("args");
+    assert_eq!(args.len(), 3, "{args:?}");
+    assert!(args[1].starts_with("--resume ") && args[2].starts_with("--session-id ") && args[2] != args[0], "{args:?}");
+}

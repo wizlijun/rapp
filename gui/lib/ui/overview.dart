@@ -37,6 +37,7 @@ import 'open_apps_menu.dart';
 import 'overview_model.dart';
 import 'other_fold.dart';
 import 'fold_more.dart';
+import 'host_act_dialogs.dart' show onboardHostFromMenu, restartHostFromMenu;
 import 'host_avatar.dart';
 import 'host_settings_page.dart' show openHostSettings, openHostSetUp;
 import 'host_slot.dart';
@@ -1345,7 +1346,8 @@ class _Column extends StatelessWidget {
 }
 
 /// A device column's menu (card-menu spec §4.1), the same on the open column and on its folded strip: the device in
-/// short on top; first its Host (host-card spec §3) wherever the device says how its Host is; then 「重连」 (another
+/// short on top; first its Host (host-card spec §3) wherever the device says how its Host is, with 「立即上岗」 while it
+/// is on without its terminal and 「重新上岗…」 while it is at work (apply-now spec §4); then 「重连」 (another
 /// device), 「改名…」 (本机, once its service has said its name), 「组件…」, 「终端 app…」 (本机), 「折叠」 ([onFold]) or 「展开」
 /// ([onOpen]); then the device's projects (本机 by its service's id; none without a project or under the counts row's
 /// filter). Null: nothing in it.
@@ -1362,6 +1364,19 @@ CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
   final host = hostId == null ? null : state.hostPresenceOf(hostId);
   final fold = onFold ?? onOpen;
   final actions = [
+    // 立即上岗 while it is on but has no terminal (apply-now spec §4); off, the Host's row wakes it.
+    if (host != null && (host.kind == HostKind.starting || host.kind == HostKind.failed))
+      CardMenuAction(
+        key: Key('column-menu-host-onboard-$k'),
+        label: '立即上岗',
+        onPick: (c, _) => onboardHostFromMenu(c, state, hostId!),
+      ),
+    if (host != null && host.kind == HostKind.on)
+      CardMenuAction(
+        key: Key('column-menu-host-restart-$k'),
+        label: '重新上岗…',
+        onPick: (c, _) => restartHostFromMenu(c, state, hostId!),
+      ),
     if (id != null)
       CardMenuAction(
         key: Key('column-menu-reconnect-$k'),

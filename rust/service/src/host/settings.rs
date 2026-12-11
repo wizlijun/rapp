@@ -466,12 +466,14 @@ async fn component_step(state: &Arc<State>, r: &InitReq, by: Value) -> Result<Op
 
 // ---- requests ----
 
-/// The answer to `op` (`host_get`, `host_set`, `host_init` or `host_cron`) for whoever `by` says (an object of log fields).
+/// The answer to `op` (`host_get`, `host_set`, `host_init`, `host_cron` or `host_act`) for whoever `by` says (an object of log
+/// fields).
 pub async fn answer(state: &Arc<State>, op: Op, by: Value) -> Value {
     match op {
         Op::HostGet => get(state).await,
         op @ Op::HostSet { .. } => set(state, op, by).await,
         op @ Op::HostInit { .. } => init(state, op, by).await,
+        op @ Op::HostAct { .. } => super::act::answer(state, op, by).await,
         op @ Op::HostCron { .. } => {
             let local = by["by"] == "local";
             let act = match &op {
@@ -488,12 +490,13 @@ pub async fn answer(state: &Arc<State>, op: Op, by: Value) -> Value {
     }
 }
 
-/// The request of an IPC command `{"cmd":"host_get"|"host_set"|"host_init",…}`: the same fields as the request.
+/// The request of an IPC command `{"cmd":"host_get"|"host_set"|"host_init"|"host_cron"|"host_act",…}`: the same fields as
+/// the request.
 pub fn op_of(cmd: &Value) -> Result<Op, String> {
     let mut v = cmd.clone();
     v["op"] = cmd["cmd"].clone();
     match serde_json::from_value(v) {
-        Ok(op @ (Op::HostGet | Op::HostSet { .. } | Op::HostInit { .. } | Op::HostCron { .. })) => Ok(op),
+        Ok(op @ (Op::HostGet | Op::HostSet { .. } | Op::HostInit { .. } | Op::HostCron { .. } | Op::HostAct { .. })) => Ok(op),
         _ => Err("bad request".into()),
     }
 }
@@ -515,6 +518,7 @@ pub async fn request(state: &Arc<State>, mut s: rapp_conn::Pipe, peer: &Peer, op
                 Op::HostGet => "host_get_refused",
                 Op::HostSet { .. } => "host_set_refused",
                 Op::HostCron { .. } => "host_cron_refused",
+                Op::HostAct { .. } => "host_act_refused",
                 _ => "host_init_refused",
             };
             state.log.event(Lvl::Warn, ev, By::Remote(peer).fields(json!({"reason": d.as_str()})));

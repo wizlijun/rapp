@@ -131,6 +131,13 @@ class FakeService {
               'permissions_reset' ||
               'lease':
           s.write('${jsonEncode(replies[m['cmd']] ?? {'ok': true})}\n');
+        case 'host_act':
+          final reply = '${jsonEncode(replies['host_act'] ?? {'ok': true, 'act': m['act']})}\n';
+          if (holdRemote != null) {
+            Future<void>.delayed(holdRemote!, () => s.write(reply));
+          } else {
+            s.write(reply);
+          }
         case 'shares' || 'share' || 'unshare':
           final reply = '${jsonEncode(replies[m['cmd']] ?? {'ok': true, 'shares': [], 'known': []})}\n';
           if (holdRemote != null && m['to'] != null) {
@@ -1075,6 +1082,27 @@ void main() {
       expect(done, isFalse);
       await call;
       expect(done, isTrue);
+      await svc.stop();
+      m.dispose();
+    });
+
+    test('host_act has a connection of its own: a 重新上岗 does not hold up the others', () async {
+      final svc = FakeService('tok-ha')..holdRemote = const Duration(seconds: 1);
+      await svc.start();
+      final m = ServiceMonitor(readToken: () async => 'tok-ha', port: svc.port, retry: const Duration(milliseconds: 50));
+      m.start();
+      await until(() => m.status != null);
+      // The shared connection for the others is open already.
+      await m.shares();
+      var done = false;
+      final call = m.hostAct({'act': 'restart'}).then((r) {
+        done = true;
+        return r;
+      });
+      await until(() => svc.received.any((r) => r['cmd'] == 'host_act'));
+      await m.shares().timeout(const Duration(milliseconds: 500));
+      expect(done, isFalse);
+      expect((await call)['act'], 'restart');
       await svc.stop();
       m.dispose();
     });

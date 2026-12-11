@@ -1,6 +1,7 @@
 //! Host as a component: looks at the terminals every `HostOpts::tick` and does what `plan` decides. What it sends to a
 //! terminal, the start command and the directory never go to the log; of each action only how it ended does.
 
+use super::act::{self, Do, Order};
 use super::check::{self, Check};
 use super::cron;
 use super::ledger::Books;
@@ -14,7 +15,8 @@ use rapp_net::log::Lvl;
 use rapp_patrol::config::{Config, NO_CONFIG};
 use rapp_patrol::round::{self, Emit, Patrol};
 use rapp_patrol::{store, terms as patrol_terms, wake_line, Now};
-use rapp_term::pty::{launch, sysdialog};
+use rapp_term::pty::saved::Convo;
+use rapp_term::pty::{launch, resume, sysdialog};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::future::Future;
@@ -22,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
 pub static SPEC: Spec = Spec {
@@ -72,6 +75,21 @@ pub(crate) const PATROL_FAILED: &str = "巡检出错了，已经告诉 Host";
 pub(crate) const PATROL_SLOW: &str = "这一轮巡检没跑完，Host 的文件读得太慢";
 /// Shown while `cron.json` cannot be read or written: no job runs.
 const CRON_FAILED: &str = "定时任务的文件 cron.json 读不了或不对，定时任务先停了";
+
+/// While the app waits on the component (`host_act`), it looks at least this often.
+const WAITING_LOOK: Duration = Duration::from_secs(1);
+/// 重新上岗: the Host runs this long in its new terminal before it counts as back; a conversation it could not take up
+/// ends it sooner.
+const BACK_SETTLE: Duration = Duration::from_secs(3);
+/// 重新上岗: how long the old terminal has to be gone before the new one is opened.
+const GONE_WAIT: Duration = Duration::from_secs(5);
+/// A round asked for now while `rapp host patrol` runs one.
+const ROUND_BUSY: &str = "另一轮巡检正在跑，等一会儿再试";
+/// Why 立即上岗 and 重新上岗 did not take effect, when nothing else is known.
+const NO_TERM: &str = "终端没出来";
+const NOT_BACK: &str = "终端没回来";
+/// 重新上岗 that could not end the Host's terminal, or saw it still there after `GONE_WAIT`.
+const END_FAILED: &str = "没能关掉 Host 的终端，再试一次";
 
 /// How long switching the component off waits for the heartbeat to say so.
 const OFF_WAIT: Duration = Duration::from_secs(1);
@@ -215,8 +233,28 @@ impl Component<State> for HostComponent {
                 cron_ok: true,
                 cron_problem: None,
                 osascript_tried: false,
+                waiting: Vec::new(),
+                resume: None,
+                resume_typed: None,
+                resume_lost: false,
+                round_now: false,
+                round_end: None,
+                reread: Vec::new(),
+                no_open: false,
+                open_put_off: false,
+                seen: Vec::new(),
+                why: None,
+                settings_why: None,
             };
-            host.watch(&ctx).await;
+            let (gen, mut orders) = host.state.host_ctl.open();
+            // What an earlier run was still to tell the Host (new settings start a new run).
+            let dir = host.cfg.dir.clone();
+            let left = off_thread(move || load_reread(&dir)).await.unwrap_or_default();
+            if !left.is_empty() {
+                host.queue_reread(left).await;
+            }
+            host.watch(&ctx, &mut orders).await;
+            host.state.host_ctl.close(gen);
             if host.mem.reminder_stands() {
                 host.clear();
             }
@@ -296,6 +334,43 @@ struct Host {
     /// `Bash(osascript *)` was put in the Host's deny list in this run, or tried: once a run, so that one the owner took
     /// out is left out until the settings change.
     osascript_tried: bool,
+    /// What the app asked for and waits on (`host_act`), settled after each look.
+    waiting: Vec<Waiting>,
+    /// 重新上岗: the conversation the next start takes up.
+    resume: Option<Convo>,
+    /// The failed starts counted when a start that takes it up was typed: one more, and it could not.
+    resume_typed: Option<u32>,
+    /// The conversation to take up was not there, or could not be taken up: a new one began.
+    resume_lost: bool,
+    /// A round is asked for now, whenever the last one was (`apply`); how it ended, once it did.
+    round_now: bool,
+    round_end: Option<Result<Value, String>>,
+    /// The parts of the settings the Host is still to be told of (`act::line`), while their line waits; kept in
+    /// `.rapp-host/reread` too, so that the next run tells it when this one ends first.
+    reread: Vec<String>,
+    /// The look of an `apply`: a terminal to open is left to the next look (it can take most of a minute), and whether one was.
+    no_open: bool,
+    open_put_off: bool,
+    /// The terminals with the Host's name at the last look.
+    seen: Vec<TermRow>,
+    /// Why the component is not fully at work, as the last look showed it; and of that, what is down to the settings
+    /// (the directory, the rules, the jobs, the start check, the text terminals): what keeps a write from taking effect.
+    why: Option<Why>,
+    settings_why: Option<Why>,
+}
+
+/// What the app waits on.
+struct Waiting {
+    until: Instant,
+    reply: oneshot::Sender<Value>,
+    kind: Wait,
+}
+
+enum Wait {
+    /// 立即上岗: the Host in its terminal.
+    Up,
+    /// 重新上岗: the Host in a terminal other than `old`, since when it has been there.
+    Back { old: Option<String>, since: Option<(String, Instant)> },
 }
 
 /// What a patrol that is due finds before it starts.
@@ -310,15 +385,16 @@ enum Begun {
     Failed(String),
 }
 
-/// Whether a patrol is due in `dir` at `now`, and if it is, the round, its lock taken. `minute`: seconds in one.
-fn begin(dir: &Path, now: Now, minute: u64) -> Begun {
+/// Whether a patrol is due in `dir` at `now`, and if it is, the round, its lock taken. `minute`: seconds in one. `force`:
+/// due whenever the last one was (asked for now).
+fn begin(dir: &Path, now: Now, minute: u64, force: bool) -> Begun {
     let cfg = match Config::load(dir) {
         Ok(c) => c,
         Err(e) if e == NO_CONFIG => return Begun::NoConfig,
         Err(e) => return Begun::Failed(e),
     };
     let every = cfg.every_minutes.saturating_mul(minute);
-    if let Some(last) = round::last_round(dir).filter(|l| l.epoch > 0) {
+    if let Some(last) = round::last_round(dir).filter(|l| l.epoch > 0 && !force) {
         if last.epoch.saturating_add(every) > now.epoch && last.epoch <= now.epoch {
             return Begun::Later(last.epoch + every);
         }
@@ -370,14 +446,228 @@ pub(super) async fn off_thread_for<T: Send + 'static>(wait: Duration, f: impl Fn
 }
 
 impl Host {
-    /// Looks until the component is to stop.
-    async fn watch(&mut self, ctx: &Ctx) {
-        while self.look(ctx).await.is_some() {
-            let tick = Instant::now() + self.opts.tick;
-            let next = self.soon.pop_front().map_or(tick, |t| t.min(tick));
-            if unless_stopped(ctx, tokio::time::sleep_until(next)).await.is_none() {
-                return;
+    /// Looks until the component is to stop, and does what the app asks (`host_act`) as it comes.
+    async fn watch(&mut self, ctx: &Ctx, orders: &mut mpsc::Receiver<Order>) {
+        let mut look = true;
+        loop {
+            if look {
+                if self.look(ctx).await.is_none() {
+                    return;
+                }
+                self.settle();
             }
+            let now = Instant::now();
+            while self.soon.front().is_some_and(|t| *t <= now) {
+                self.soon.pop_front();
+            }
+            let mut next = self.soon.front().map_or(now + self.opts.tick, |t| (*t).min(now + self.opts.tick));
+            if !self.waiting.is_empty() {
+                next = next.min(now + WAITING_LOOK);
+            }
+            look = tokio::select! {
+                biased;
+                _ = ctx.stopped() => return,
+                Some(o) = orders.recv() => match self.take(ctx, o).await {
+                    Some(look) => look,
+                    None => return,
+                },
+                _ = tokio::time::sleep_until(next) => true,
+            };
+        }
+    }
+
+    /// Does what the app asked, or begins to; whether to look now. None when the component is to stop.
+    async fn take(&mut self, ctx: &Ctx, o: Order) -> Option<bool> {
+        match o.what {
+            Do::Apply(parts) => {
+                self.apply(ctx, &parts, o.reply).await?;
+                Some(std::mem::take(&mut self.open_put_off))
+            }
+            Do::Onboard => {
+                match self.up() {
+                    Some(term) => drop(o.reply.send(json!({"ok": true, "term": term, "already": true}))),
+                    None => {
+                        self.mem.hurry();
+                        self.waiting.push(Waiting { until: o.until, reply: o.reply, kind: Wait::Up });
+                    }
+                }
+                Some(true)
+            }
+            Do::Restart => {
+                self.restart(ctx, o).await?;
+                Some(true)
+            }
+        }
+    }
+
+    /// After a write (apply-now spec §3): the Host is told what it reads again, a round runs now when the patrol's part
+    /// changed, and a look shows whether the settings work; the answer is sent then.
+    async fn apply(&mut self, ctx: &Ctx, parts: &[String], reply: oneshot::Sender<Value>) -> Option<()> {
+        let mut all = std::mem::take(&mut self.reread);
+        all.extend(parts.iter().filter(|p| !all.contains(p)).cloned().collect::<Vec<_>>());
+        let (told, later) = self.queue_reread(all).await;
+        let patrol = parts.iter().any(|p| p == "patrol");
+        (self.round_now, self.round_end) = (patrol, None);
+        self.no_open = true;
+        let looked = self.look(ctx).await;
+        self.no_open = false;
+        looked?;
+        self.settle();
+        self.round_now = false;
+        let mut out = json!({"ok": true, "told": told, "later": later, "round": null});
+        if let Some(why) = &self.settings_why {
+            out = act::failed("apply", &why.say);
+        } else if patrol && self.cfg.patrol {
+            match self.round_end.take() {
+                Some(Ok(r)) => out["round"] = r,
+                Some(Err(e)) => out = act::failed("apply", &e),
+                None => out = act::failed("apply", PATROL_SLOW),
+            }
+        }
+        let _ = reply.send(out);
+        Some(())
+    }
+
+    /// The line that tells the Host to read `all` again (one waits at a time: the newest, with every part it is still to
+    /// hear of), queued and kept; whether there is one, and whether some of it waits for 重新上岗.
+    async fn queue_reread(&mut self, all: Vec<String>) -> (bool, bool) {
+        let dir = self.cfg.dir.clone();
+        let soul = off_thread(move || rapp_patrol::soul::file_name(&dir)).await.unwrap_or("SOUL.md");
+        let prog = self.cfg.start.first().map(|p| rapp_term::pty::fg::prog_name(p)).unwrap_or_default();
+        let (line, later) = act::line(&all, soul, rapp_patrol::tools::skills_of(&prog).place());
+        let told = line.is_some();
+        self.mem.lines.retain(|(id, _)| !id.is_empty());
+        if let Some(line) = line {
+            self.mem.lines.push_back((String::new(), line));
+            self.reread = all;
+        }
+        self.keep_reread().await;
+        (told, later)
+    }
+
+    /// `reread` in the Host's directory (none: the file goes).
+    async fn keep_reread(&self) {
+        let (dir, parts) = (self.cfg.dir.clone(), self.reread.clone());
+        if !matches!(off_thread(move || save_reread(&dir, &parts)).await, Some(Ok(()))) {
+            self.state.log.event(Lvl::Warn, "host_reread_kept", json!({}));
+        }
+    }
+
+    /// 重新上岗 (apply-now spec §4): the Host's terminal ended, and opened again at the next look with the settings as they are;
+    /// its start takes up the conversation rApp pinned, when there is one its program can take up. `settle` answers.
+    async fn restart(&mut self, ctx: &Ctx, o: Order) -> Option<()> {
+        let rows: Vec<String> = self.seen.iter().map(|r| r.id.clone()).collect();
+        if rows.len() > 1 {
+            let _ = o.reply.send(act::failed("restart", plan::SAME_NAME));
+            return Some(());
+        }
+        let dir = self.cfg.dir.clone();
+        let saved = unless_stopped(ctx, off_thread(move || load_convo(&dir))).await?.flatten();
+        self.resume = saved.filter(|c| resume::back_argv(&self.cfg.start, c).is_some());
+        (self.resume_typed, self.resume_lost) = (None, self.resume.is_none());
+        let old = rows.into_iter().next();
+        if let Some(id) = &old {
+            let r = unless_stopped(ctx, self.ask(json!({"op": "end", "term": id}), term::ASK_WAIT)).await?;
+            self.ended("host_end", &r.as_ref().map(drop).map_err(Clone::clone));
+            if r.is_err() {
+                // What rapp-term said is in the log (`host_end`); the app shows words of its own.
+                self.resume = None;
+                let _ = o.reply.send(act::failed("restart", END_FAILED));
+                return Some(());
+            }
+            // Gone before another is opened: else the next look takes the old one for the Host's.
+            // One still there then is not opened beside: two terminals with the Host's name would stop it.
+            let end = Instant::now() + GONE_WAIT;
+            loop {
+                let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
+                let there = terms.iter().any(|t| t.id == *id);
+                if !busy && !there {
+                    break;
+                }
+                if Instant::now() >= end {
+                    if there {
+                        self.resume = None;
+                        let _ = o.reply.send(act::failed("restart", END_FAILED));
+                        return Some(());
+                    }
+                    break;
+                }
+                unless_stopped(ctx, tokio::time::sleep(Duration::from_millis(200))).await?;
+            }
+        }
+        self.mem.hurry();
+        self.waiting.push(Waiting { until: o.until, reply: o.reply, kind: Wait::Back { old, since: None } });
+        Some(())
+    }
+
+    /// The Host's terminal, while the Host runs in it.
+    fn up(&self) -> Option<String> {
+        match (self.mem.present(), &self.seen[..]) {
+            (Some(true), [row]) => Some(row.id.clone()),
+            _ => None,
+        }
+    }
+
+    /// Once a look saw it: a start that could not take up its conversation is followed at once by one without it.
+    fn resume_failed(&mut self) {
+        if self.resume_typed.is_some_and(|n| self.mem.start_fails() > n) {
+            (self.resume, self.resume_typed, self.resume_lost) = (None, None, true);
+            self.state.log.event(Lvl::Warn, "host_resume", json!({"ok": false}));
+            self.mem.hurry();
+        }
+    }
+
+    /// After a look: what the app waits on is answered once it is done, or by its time.
+    fn settle(&mut self) {
+        let (up, now) = (self.up(), Instant::now());
+        for mut w in std::mem::take(&mut self.waiting) {
+            let done = match &mut w.kind {
+                Wait::Up => up.as_ref().map(|t| json!({"ok": true, "term": t})),
+                Wait::Back { old, since } => match up.as_ref().filter(|t| Some(*t) != old.as_ref()) {
+                    Some(t) => {
+                        let at = match since {
+                            Some((id, at)) if id == t => *at,
+                            _ => since.insert((t.clone(), now)).1,
+                        };
+                        (now.duration_since(at) >= BACK_SETTLE).then(|| act::back(t, !self.resume_lost))
+                    }
+                    None => {
+                        *since = None;
+                        None
+                    }
+                },
+            };
+            let back = matches!(w.kind, Wait::Back { .. });
+            let out = match done {
+                Some(v) => v,
+                None if now >= w.until => match back {
+                    true => act::failed("restart", &act::say(&self.why, NOT_BACK)),
+                    false => act::failed("onboard", &act::say(&self.why, NO_TERM)),
+                },
+                None => {
+                    self.waiting.push(w);
+                    continue;
+                }
+            };
+            if back {
+                (self.resume, self.resume_typed) = (None, None);
+            }
+            let _ = w.reply.send(out);
+        }
+    }
+
+    /// The Host's start command for its next start, and the conversation it is in: the one to take up after 重新上岗,
+    /// else one pinned now, when its program takes that (`resume::pin`); else the settings' as it is.
+    fn start_words(&self) -> (Vec<String>, Option<Convo>) {
+        if let Some(c) = &self.resume {
+            if let Some(argv) = resume::back_argv(&self.cfg.start, c) {
+                return (argv, Some(c.clone()));
+            }
+        }
+        let hex = &mut || rapp_term::pty::local::random16() + &rapp_term::pty::local::random16();
+        match resume::pin(&self.cfg.start, hex) {
+            Some((argv, c)) => (argv, Some(c)),
+            None => (self.cfg.start.clone(), None),
         }
     }
 
@@ -394,6 +684,8 @@ impl Host {
         // Asked here first: `term::local` logs a `term.json` it cannot read each time.
         if !term::usable(&self.state) {
             ctx.degraded(plan::TERM_OFF);
+            self.seen.clear();
+            (self.why, self.settings_why) = (Some(plan::TERM_OFF.into()), Some(plan::TERM_OFF.into()));
             // The service and the component are up: the Host is off its terminal (`term`), from this look on.
             if unless_stopped(ctx, tokio::fs::metadata(&self.cfg.dir)).await?.is_ok_and(|m| m.is_dir()) {
                 unless_stopped(ctx, self.keep_books(now(), Some(false), false)).await?;
@@ -401,6 +693,7 @@ impl Host {
             return Some(());
         }
         let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
+        self.seen.clone_from(&terms);
         let dir_ok = unless_stopped(ctx, tokio::fs::metadata(&self.cfg.dir)).await?.is_ok_and(|m| m.is_dir());
         if let Some(want) = plan::mark(&self.cfg, &terms, busy, self.marked.as_ref(), self.cfg.patrol && dir_ok) {
             let r = unless_stopped(ctx, self.ask(json!({"op": "mark_host", "term": want}), term::ASK_WAIT)).await?;
@@ -420,6 +713,7 @@ impl Host {
         }
         let at = now();
         self.mem.see(&self.cfg, &terms, busy, dir_ok, at);
+        self.resume_failed();
         unless_stopped(ctx, self.look_login(&terms, busy)).await?;
         match self.login.now().flatten() {
             None => self.sign_in = SignIn::default(),
@@ -463,6 +757,10 @@ impl Host {
             if signing && matches!(action, Action::Push { .. } | Action::Wake { .. }) {
                 continue;
             }
+            if self.no_open && matches!(action, Action::Open) {
+                self.open_put_off = true;
+                continue;
+            }
             self.act(ctx, action).await?;
         }
         if signing && self.sign_in.release.is_some() {
@@ -482,7 +780,19 @@ impl Host {
         let why = why.or_else(|| self.patrol_why.clone().filter(|_| self.cfg.patrol));
         let why = why.or_else(|| (!self.cron_ok).then(|| Why::from(CRON_FAILED.to_string())));
         let why = why.or_else(|| self.cron_problem.clone().map(Why::from));
-        match reason(checked, why) {
+        // What keeps written settings from taking effect (`apply`).
+        let settings = match &checked {
+            Check::AllowAll(w) => Some(w.clone()),
+            _ => None,
+        };
+        let settings = settings
+            .or_else(|| (!dir_ok).then(|| plan::NO_DIR.into()))
+            .or_else(|| self.patrol_why.clone().filter(|_| self.cfg.patrol))
+            .or_else(|| (!self.cron_ok).then(|| Why::from(CRON_FAILED)))
+            .or_else(|| self.cron_problem.clone().map(Why::from));
+        self.settings_why = settings;
+        self.why = reason(checked, why);
+        match self.why.clone() {
             Some(why) => ctx.degraded(why),
             None => ctx.running(),
         }
@@ -533,9 +843,21 @@ impl Host {
             }
             Action::Type { term } => {
                 let asked = now();
-                let r = self.reply(ctx, json!({"term": term, "text": self.cfg.line(), "when": "prompt"})).await?;
+                let (start, convo) = self.start_words();
+                let r = self.reply(ctx, json!({"term": term, "text": self.cfg.line_of(&start), "when": "prompt"})).await?;
                 self.ended("host_type", &r);
+                let sent = plan::maybe_sent(&r);
                 self.mem.typed(r, asked, now());
+                if let Some(c) = convo.filter(|_| sent) {
+                    if self.resume.as_ref() == Some(&c) {
+                        self.resume_typed = Some(self.mem.start_fails());
+                    }
+                    // Where 重新上岗 finds it: what it says is the Host's, so it is not logged.
+                    let dir = self.cfg.dir.clone();
+                    if !matches!(off_thread(move || save_convo(&dir, &c)).await, Some(Ok(()))) {
+                        self.state.log.event(Lvl::Warn, "host_convo_kept", json!({}));
+                    }
+                }
             }
             Action::Push { term, seq } => {
                 let asked = now();
@@ -545,7 +867,13 @@ impl Host {
                     r = self.push_to_empty_box(ctx, &term, &text).await?;
                 }
                 self.ended("host_push", &r);
-                if let Some(id) = self.mem.line_sent(r, asked, now()) {
+                let sent = self.mem.line_sent(r, asked, now());
+                // The line about written settings (`apply`): no job's.
+                if sent.as_deref() == Some("") {
+                    self.reread.clear();
+                    self.keep_reread().await;
+                }
+                if let Some(id) = sent.filter(|id| !id.is_empty()) {
                     let dir = self.cfg.dir.clone();
                     let (at, ended) = (self.cron_ms(asked as i64 * 1000), self.cron_ms(cron::now_ms()));
                     let ran = cron::Ran { id, ok: true, started_ms: at, ended_ms: ended, exit: None, summary: None, how: None };
@@ -864,19 +1192,23 @@ impl Host {
     /// A round of the patrol, when one is due (host-cli spec §8.2); then what is queued to wake the Host.
     async fn patrol(&mut self) {
         let now = Now::local();
-        if self.next_round.is_some_and(|t| now.epoch < t) {
+        // Asked for now (`apply`): how it ends is told.
+        let forced = std::mem::take(&mut self.round_now);
+        if !forced && self.next_round.is_some_and(|t| now.epoch < t) {
             return;
         }
         let (dir, minute) = (self.cfg.dir.clone(), self.opts.minute);
         let at = now.clone();
         let begun = off_thread(move || {
-            let b = begin(&dir, at, minute);
+            let b = begin(&dir, at, minute, forced);
             (b, round::wakes(&dir))
         })
         .await;
+        let ended = |r: Result<Value, String>| forced.then_some(r);
         let Some((begun, queued)) = begun else {
             self.patrol_why = Some(PATROL_SLOW.into());
             self.next_round = Some(now.epoch + 15 * minute);
+            self.round_end = ended(Err(PATROL_SLOW.into()));
             return;
         };
         self.set_wake(queued);
@@ -887,13 +1219,18 @@ impl Host {
             }
             Begun::NoConfig => {
                 (self.next_round, self.patrol_why) = (Some(now.epoch + minute), Some(no_rules()));
+                self.round_end = ended(Err(NO_RULES_SAY.into()));
                 return;
             }
             Begun::Busy => {
                 self.next_round = Some(now.epoch + minute);
+                self.round_end = ended(Err(ROUND_BUSY.into()));
                 return;
             }
-            Begun::Failed(e) => return self.patrol_failed(now, e, 15 * minute).await,
+            Begun::Failed(e) => {
+                self.round_end = ended(Err(PATROL_FAILED.into()));
+                return self.patrol_failed(now, e, 15 * minute).await;
+            }
             Begun::Run(p, every) => (p, every),
         };
         self.next_round = Some(now.epoch + every);
@@ -912,6 +1249,7 @@ impl Host {
         .await
         else {
             self.patrol_why = Some(PATROL_SLOW.into());
+            self.round_end = ended(Err(PATROL_SLOW.into()));
             return;
         };
         // As the Host's own `rapp emit` did: the reports are of its terminal.
@@ -934,18 +1272,26 @@ impl Host {
         let dir = self.cfg.dir.clone();
         let done = off_thread(move || {
             let o = p.finish(r, false, true);
-            (o, round::wakes(&dir))
+            let last = round::last_round(&dir).map(|l| json!({"at": l.at, "epoch": l.epoch}));
+            (o, round::wakes(&dir), last)
         })
         .await;
         match done {
-            Some((Ok(o), queued)) => {
+            Some((Ok(o), queued, last)) => {
                 self.state.log.event(Lvl::Info, "host_patrol", json!({"reports": sent, "wakes": o.wakes.len()}));
                 self.set_wake(queued);
                 self.patrol_why = None;
                 self.round_done = true;
+                self.round_end = ended(Ok(last.unwrap_or_else(|| json!({"epoch": now.epoch}))));
             }
-            Some((Err(e), _)) => self.patrol_failed(now, e, every).await,
-            None => self.patrol_why = Some(PATROL_SLOW.into()),
+            Some((Err(e), ..)) => {
+                self.round_end = ended(Err(PATROL_FAILED.into()));
+                self.patrol_failed(now, e, every).await;
+            }
+            None => {
+                self.patrol_why = Some(PATROL_SLOW.into());
+                self.round_end = ended(Err(PATROL_SLOW.into()));
+            }
         }
     }
 
@@ -1149,6 +1495,52 @@ pub(crate) fn remind_text(name: &str) -> String {
     format!("{name} 的定时任务停了，输入框里可能有没发出去的字，去看一下")
 }
 
+/// Where the conversation of the Host's last start is kept (`.rapp-host/convo`), for 重新上岗.
+fn convo_path(dir: &Path) -> PathBuf {
+    rapp_patrol::store::Store::of(dir).root.join("convo")
+}
+
+/// The conversation of the Host's last start; none when none was kept, or it cannot be read.
+fn load_convo(dir: &Path) -> Option<Convo> {
+    serde_json::from_slice(&std::fs::read(convo_path(dir)).ok()?).ok()
+}
+
+/// Where the parts of the settings the Host is still to be told of are kept (`.rapp-host/reread`).
+fn reread_path(dir: &Path) -> PathBuf {
+    rapp_patrol::store::Store::of(dir).root.join("reread")
+}
+
+/// What the Host is still to be told of; none when nothing was kept, or it cannot be read.
+fn load_reread(dir: &Path) -> Vec<String> {
+    std::fs::read(reread_path(dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// Keeps `parts`; none: the file goes. A Host directory that is not there is not made (its disk may not be mounted).
+fn save_reread(dir: &Path, parts: &[String]) -> Result<(), String> {
+    let p = reread_path(dir);
+    if parts.is_empty() {
+        return match std::fs::remove_file(&p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        };
+    }
+    if !dir.is_dir() {
+        return Err("no directory".into());
+    }
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    rapp_patrol::store::write_atomic(&p, &serde_json::to_vec(parts).map_err(|e| e.to_string())?)
+}
+
+fn save_convo(dir: &Path, c: &Convo) -> Result<(), String> {
+    let p = convo_path(dir);
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    rapp_patrol::store::write_atomic(&p, &serde_json::to_vec(c).map_err(|e| e.to_string())?)
+}
+
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -1196,6 +1588,49 @@ mod tests {
         assert_eq!(reason(Check::Fine, Some("patrol".into())), Some("patrol".into()));
         assert_eq!(reason(Check::Unknown("x".into()), Some("patrol".into())), Some("patrol".into()));
         assert_eq!(reason(Check::AllowAll("A".into()), Some("patrol".into())), Some("A".into()));
+    }
+
+    /// A round asked for now runs whenever the last one was; else it waits for its time.
+    #[test]
+    fn a_forced_round_does_not_wait() {
+        let t = tempfile::tempdir().unwrap();
+        let today = chrono::Local::now().date_naive();
+        round::init(t.path(), &[], "host", today).unwrap();
+        // A round just now.
+        let s = rapp_patrol::store::Store::of(t.path());
+        let mut last = round::last_round(t.path()).unwrap_or_default();
+        last.epoch = Now::local().epoch;
+        s.save(round::ROUND, &last).unwrap();
+        assert!(matches!(begin(t.path(), Now::local(), 60, false), Begun::Later(_)));
+        assert!(matches!(begin(t.path(), Now::local(), 60, true), Begun::Run(..)));
+    }
+
+    #[test]
+    fn what_the_host_is_still_to_hear_of_is_kept() {
+        let t = tempfile::tempdir().unwrap();
+        let gone = t.path().join("gone");
+        assert!(save_reread(&gone, &["call".into()]).is_err());
+        assert!(!gone.exists(), "a Host directory that is not there is not made");
+        assert!(load_reread(t.path()).is_empty());
+        save_reread(t.path(), &["call".into(), "soul".into()]).unwrap();
+        assert_eq!(load_reread(t.path()), ["call", "soul"]);
+        save_reread(t.path(), &[]).unwrap();
+        assert!(!reread_path(t.path()).exists());
+        save_reread(t.path(), &[]).unwrap();
+        std::fs::create_dir_all(reread_path(t.path()).parent().unwrap()).unwrap();
+        std::fs::write(reread_path(t.path()), "{").unwrap();
+        assert!(load_reread(t.path()).is_empty(), "one that cannot be read is none");
+    }
+
+    #[test]
+    fn the_conversation_is_kept_for_a_restart() {
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(load_convo(t.path()), None);
+        let c = Convo { prog: "claude".into(), how: "id".into(), value: "01234567-89ab-4def-8123-456789abcdef".into() };
+        save_convo(t.path(), &c).unwrap();
+        assert_eq!(load_convo(t.path()), Some(c));
+        std::fs::write(convo_path(t.path()), "{").unwrap();
+        assert_eq!(load_convo(t.path()), None, "one that cannot be read is none");
     }
 
     #[test]

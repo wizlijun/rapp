@@ -380,6 +380,16 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         jobs: Option<Value>,
     },
+    /// Have the Host component act now (Host apply-now spec 2026-12-11): `act` is `apply` (after a write: look now, a
+    /// round now when `parts` has `patrol`, a line to the Host for the parts it reads itself), `onboard` (立即上岗: open its
+    /// terminal now) or `restart` (重新上岗: end its terminal and open it again, taking up its conversation). The answer
+    /// comes once it took effect, `{"ok":true,…}`, or `{"ok":false,"error"}` in plain words after a bounded wait;
+    /// `component_off` while the component is off. A key-trusted device only. An older device answers "unknown op".
+    HostAct {
+        act: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parts: Option<Vec<String>>,
+    },
     /// What is open for the Host Agent terminal, the 4 classes there are, and the audit lines of the last 7 days
     /// (exec-permission spec §4.3, §4.9): `{"ok":true,"open":[..],"builtin":[..],"recent":[..],"why"?}`. A key-trusted
     /// device only: the lines have what was run, word for word.
@@ -410,11 +420,13 @@ pub enum Op {
 }
 
 impl Op {
-    /// Whether it may go out at most once: done twice, an `open` makes two terminals and a `send` types twice.
+    /// Whether it may go out at most once: done twice, an `open` makes two terminals and a `send` types twice; a second
+    /// `host_act` restarts the Host again or runs another round.
     pub fn once(&self) -> bool {
         match self {
             Op::TermCmd { cmd, .. } => matches!(cmd.as_str(), "open" | "send" | "end" | "park" | "resume"),
             Op::ResLink { .. } => true,
+            Op::HostAct { .. } => true,
             _ => false,
         }
     }
@@ -686,6 +698,19 @@ mod tests {
         assert_eq!(serde_json::to_value(&cron).unwrap(), json!({"op":"host_cron","act":"put","rev":"","jobs":[]}));
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_cron","act":"list"})).unwrap(), Op::HostCron { act: "list".into(), job: None, rev: None, jobs: None });
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_get"})).unwrap(), Op::HostGet);
+    }
+
+    #[test]
+    fn host_act_roundtrip() {
+        let apply = Op::HostAct { act: "apply".into(), parts: Some(vec!["patrol".into(), "call".into()]) };
+        let j = json!({"op":"host_act","act":"apply","parts":["patrol","call"]});
+        assert_eq!((serde_json::to_value(&apply).unwrap(), serde_json::from_value::<Op>(j.clone()).unwrap()), (j, apply.clone()));
+        let restart = Op::HostAct { act: "restart".into(), parts: None };
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_act","act":"restart"})).unwrap(), restart);
+        // Done twice, a restart ends the terminal it just opened; an apply runs a second round and an onboard waits
+        // again: none is sent a second time after it may have arrived.
+        let onboard = Op::HostAct { act: "onboard".into(), parts: None };
+        assert!(restart.once() && apply.once() && onboard.once());
     }
 
     #[test]
