@@ -2,6 +2,7 @@
 //! terminal, the start command and the directory never go to the log; of each action only how it ended does.
 
 use super::check::{self, Check};
+use super::cron;
 use super::ledger::Books;
 use super::plan::{self, Action, HostCfg, Mem, TermRow, Waits};
 use super::upgrade;
@@ -25,7 +26,7 @@ use tokio::time::Instant;
 pub static SPEC: Spec = Spec {
     id: "host",
     name: "Host",
-    desc: "开机后让这台电脑的 Host 回到岗位，按你写的时间给它送一句话",
+    desc: "开机后让这台电脑的 Host 回到岗位，到点做它的定时任务",
     default_on: false,
     run_as: RunAs::User,
     config_version: 2,
@@ -52,6 +53,8 @@ pub fn no_rules() -> Why {
 /// Shown while the patrol fails; why went to the Host.
 pub(crate) const PATROL_FAILED: &str = "巡检出错了，已经告诉 Host";
 pub(crate) const PATROL_SLOW: &str = "这一轮巡检没跑完，Host 的文件读得太慢";
+/// Shown while `cron.json` cannot be read or written: no job runs.
+const CRON_FAILED: &str = "定时任务的文件 cron.json 读不了或不对，定时任务先停了";
 
 /// How long switching the component off waits for the heartbeat to say so.
 const OFF_WAIT: Duration = Duration::from_secs(1);
@@ -181,6 +184,11 @@ impl Component<State> for HostComponent {
                 round_done: false,
                 books_ok: true,
                 greet_due: true,
+                cron_migrated: false,
+                cron_guard: cron::Guard::new(),
+                cron_woke: Arc::default(),
+                cron_ok: true,
+                cron_problem: None,
             };
             host.watch(&ctx).await;
             if host.mem.reminder_stands() {
@@ -238,6 +246,16 @@ struct Host {
     books_ok: bool,
     /// Whether the Host's first line after `host_init` may still be due: until it went, or there was none.
     greet_due: bool,
+    /// `say` was made the job `say` in this run (cron spec §7).
+    cron_migrated: bool,
+    /// The commands of scheduled jobs it started: stopped when it goes.
+    cron_guard: cron::Guard,
+    /// A command that failed queued a reason to wake the Host.
+    cron_woke: Arc<AtomicBool>,
+    /// Whether the last look at the jobs went well: a failure is logged once, and shown while it lasts.
+    cron_ok: bool,
+    /// Why `say` could not be made a job, shown until it is.
+    cron_problem: Option<String>,
 }
 
 /// What a patrol that is due finds before it starts.
@@ -344,7 +362,7 @@ impl Host {
         }
         let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
         let dir_ok = unless_stopped(ctx, tokio::fs::metadata(&self.cfg.dir)).await?.is_ok_and(|m| m.is_dir());
-        if let Some(want) = plan::mark(&self.cfg, &terms, busy, self.marked.as_ref()) {
+        if let Some(want) = plan::mark(&self.cfg, &terms, busy, self.marked.as_ref(), self.cfg.patrol && dir_ok) {
             let r = unless_stopped(ctx, self.ask(json!({"op": "mark_host", "term": want}), term::ASK_WAIT)).await?;
             if r.is_ok() {
                 if let Some(h) = self.state.host_now.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
@@ -356,6 +374,9 @@ impl Host {
         }
         if self.cfg.patrol && dir_ok {
             unless_stopped(ctx, self.patrol()).await?;
+        }
+        if dir_ok {
+            unless_stopped(ctx, self.cron(ctx)).await?;
         }
         let at = now();
         self.mem.see(&self.cfg, &terms, busy, dir_ok, at);
@@ -383,6 +404,8 @@ impl Host {
             _ => None,
         });
         let why = why.or_else(|| self.patrol_why.clone().filter(|_| self.cfg.patrol));
+        let why = why.or_else(|| (!self.cron_ok).then(|| Why::from(CRON_FAILED.to_string())));
+        let why = why.or_else(|| self.cron_problem.clone().map(Why::from));
         match reason(checked, why) {
             Some(why) => ctx.degraded(why),
             None => ctx.running(),
@@ -440,13 +463,20 @@ impl Host {
             }
             Action::Push { term, seq } => {
                 let asked = now();
-                let Some(text) = self.cfg.say.as_ref().map(|s| s.text.clone()) else { return Some(()) };
+                let Some(text) = self.mem.lines.front().map(|(_, t)| t.clone()) else { return Some(()) };
                 let mut r = self.reply(ctx, json!({"term": term, "text": text, "seq": seq})).await?;
                 if r.as_ref().is_err_and(|e| e == plan::TYPED) {
                     r = self.push_to_empty_box(ctx, &term, &text).await?;
                 }
                 self.ended("host_push", &r);
-                self.mem.pushed(r, asked, now());
+                if let Some(id) = self.mem.line_sent(r, asked, now()) {
+                    let dir = self.cfg.dir.clone();
+                    let (at, ended) = (self.cron_ms(asked as i64 * 1000), self.cron_ms(cron::now_ms()));
+                    let ran = cron::Ran { id, ok: true, started_ms: at, ended_ms: ended, exit: None, summary: None, how: None };
+                    if !matches!(off_thread(move || cron::finished(&dir, &ran, true)).await, Some(Ok(_))) {
+                        self.state.log.event(Lvl::Warn, "host_cron_record", json!({}));
+                    }
+                }
             }
             Action::Wake { term, seq } => {
                 let asked = now();
@@ -586,6 +616,85 @@ impl Host {
             }
             _ => {}
         }
+    }
+
+    /// The scheduled jobs at this look (cron spec §4): `say` made a job once a run, what is due, the lines queued, the
+    /// commands started (each records its own end), the jobs that wait for their owner shown beside the status.
+    async fn cron(&mut self, ctx: &Ctx) {
+        let dir = self.cfg.dir.clone();
+        let minute = self.opts.minute.max(1);
+        let say = self.cfg.say.as_ref().map(|s| json!({"every_minutes": s.every / minute, "text": s.text}));
+        let migrate = !self.cron_migrated;
+        let approved = cron::approved_path(&self.state);
+        // Still at it: a line waiting, a command running (whichever component started it).
+        let mut queued: Vec<String> = self.mem.lines.iter().map(|(id, _)| id.clone()).collect();
+        queued.extend(cron::running_ids());
+        let free = cron::free();
+        let woke = self.cron_woke.swap(false, Ordering::SeqCst);
+        let now = self.cron_ms(cron::now_ms());
+        let d = dir.clone();
+        let r = off_thread(move || {
+            let looked = cron::look(&d, approved.as_deref(), say.as_ref(), migrate, now, &queued, free);
+            (looked, woke.then(|| round::wakes(&d)))
+        })
+        .await;
+        let Some((looked, wakes)) = r else { return self.cron_failed("slow") };
+        if let Some(q) = wakes {
+            self.set_wake(q);
+        }
+        let l = match looked {
+            Ok(l) => l,
+            Err(_) => return self.cron_failed("failed"),
+        };
+        if !self.cron_ok {
+            self.state.log.event(Lvl::Info, "host_cron_look", json!({"ok": true}));
+        }
+        if l.problem.is_some() && l.problem != self.cron_problem {
+            self.state.log.event(Lvl::Warn, "host_cron_say", json!({"migrated": false}));
+        }
+        // An old `say` that could not be made a job is tried again at each look, until it can.
+        (self.cron_ok, self.cron_migrated, self.mem.sends) = (true, l.problem.is_none(), l.sends);
+        self.cron_problem = l.problem;
+        for a in l.acts {
+            match a {
+                rapp_patrol::cron::Act::Line { id, message } => self.mem.lines.push_back((id, message)),
+                rapp_patrol::cron::Act::Command { job } => self.start_command(dir.clone(), *job),
+                rapp_patrol::cron::Act::Skip { .. } => {}
+            }
+        }
+        ctx.detail(if l.pending.is_empty() { Value::Null } else { json!({"cron_pending": l.pending}) });
+    }
+
+    /// The jobs' clock at `ms`: the wall clock, faster when a minute of the settings is shorter than 60 s (in tests),
+    /// so that `every 2m` is two of those minutes.
+    fn cron_ms(&self, ms: i64) -> i64 {
+        ms.saturating_mul(60) / self.opts.minute.clamp(1, 60) as i64
+    }
+
+    /// The jobs could not be looked at: why (never what the file says) is logged once.
+    fn cron_failed(&mut self, how: &str) {
+        if self.cron_ok {
+            self.state.log.event(Lvl::Warn, "host_cron_look", json!({"ok": false, "how": how}));
+        }
+        self.cron_ok = false;
+    }
+
+    /// Runs command job `job` on a task of its own; its end is recorded there, and a failure that queued a reason to wake
+    /// the Host says so to the next look. What it runs and prints never goes to the log.
+    fn start_command(&mut self, dir: PathBuf, job: rapp_patrol::cron::Job) {
+        // One run of a job at a time, and `MAX_RUNNING` in all, whichever component started them.
+        if !self.cron_guard.claim(&job.id) {
+            return;
+        }
+        let (woke, log) = (self.cron_woke.clone(), self.state.log.clone());
+        let fast = 60 / self.opts.minute.clamp(1, 60) as i64;
+        tokio::spawn(async move {
+            let (r, alert) = cron::run_for(dir, job, fast).await;
+            log.event(if r.ok { Lvl::Info } else { Lvl::Warn }, "host_cron_run", json!({"ok": r.ok, "exit": r.exit}));
+            if alert {
+                woke.store(true, Ordering::SeqCst);
+            }
+        });
     }
 
     /// A round of the patrol, when one is due (host-cli spec §8.2); then what is queued to wake the Host.
@@ -783,7 +892,7 @@ pub(crate) fn reason(checked: Check, why: Option<Why>) -> Option<Why> {
 
 /// The reminder that the Host's input line may hold words that were not sent.
 pub(crate) fn remind_text(name: &str) -> String {
-    format!("{name} 的定时送话停了，输入框里可能有没发出去的字，去看一下")
+    format!("{name} 的定时任务停了，输入框里可能有没发出去的字，去看一下")
 }
 
 fn now() -> u64 {
