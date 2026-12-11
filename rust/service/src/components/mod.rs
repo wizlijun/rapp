@@ -595,7 +595,16 @@ mod says {
     fn says_have_no_jargon() {
         use crate::host::{check, component, plan};
         let mut all: Vec<String> = vec![BAD_CONFIG.into(), component::NO_RULES_SAY.into(), check::OSASCRIPT_SAY.into()];
-        all.extend([plan::ASKING, plan::DIALOG, plan::DENIED, plan::LINE_NOT_EMPTY].map(String::from));
+        all.extend(
+            [
+                plan::NO_DIR, plan::NO_DESKTOP, plan::ASKING, plan::NOT_ON_SCREEN, plan::DIALOG, plan::DENIED, plan::UNCLEAR,
+                plan::OTHER_PROGRAM, plan::SAME_NAME, plan::LINE_NOT_EMPTY, plan::OLD_TERMINAL, plan::STARTS_FAILED, plan::NO_STATUS,
+                plan::UNSENT_INPUT, plan::TERM_OFF, component::PATROL_FAILED, component::PATROL_SLOW, component::BAD_CONFIG,
+                crate::host::serve::SLOW,
+            ]
+            .map(String::from),
+        );
+        all.push(component::remind_text("Host"));
         let t = tempfile::tempdir().unwrap();
         let (home, dir) = (t.path().join("home"), t.path().join("host"));
         std::fs::create_dir_all(dir.join(".claude")).unwrap();

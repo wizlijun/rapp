@@ -84,7 +84,7 @@ fn agy(start: &[String], dir: &Path, home: &Path) -> Check {
     }
 }
 
-const ALLOW_ALL_SAY: &str = "Host 被设成什么都不问你就做，改回来再开";
+const ALLOW_ALL_SAY: &str = "启动的程序被设成什么都不问你就做，改回来再开";
 
 pub const OSASCRIPT_SAY: &str = "Host 能模拟按键替你点「允许」，建议关掉";
 pub const OSASCRIPT_FIX: &str = "在 Host 的 .claude/settings.json 的 permissions.deny 里加 Bash(osascript *)";

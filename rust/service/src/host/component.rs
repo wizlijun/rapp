@@ -32,7 +32,7 @@ pub static SPEC: Spec = Spec {
 };
 
 /// The reason while its saved settings are bad: it does nothing, where others run on their defaults.
-const BAD_CONFIG: &str = "设置有错，Host 先不动";
+pub(crate) const BAD_CONFIG: &str = "设置有错，Host 先不动";
 /// The reminder's key in the center service.
 const KEY: &str = "host-say-stuck";
 /// The key of the notice that the Host is not started for a harness set to ask for nothing.
@@ -50,8 +50,8 @@ pub fn no_rules() -> Why {
     Why::with_fix(NO_RULES_SAY, NO_RULES_FIX)
 }
 /// Shown while the patrol fails; why went to the Host.
-const PATROL_FAILED: &str = "巡检出错了，已经告诉 Host";
-const PATROL_SLOW: &str = "这一轮巡检没跑完，Host 的文件读得太慢";
+pub(crate) const PATROL_FAILED: &str = "巡检出错了，已经告诉 Host";
+pub(crate) const PATROL_SLOW: &str = "这一轮巡检没跑完，Host 的文件读得太慢";
 
 /// How long switching the component off waits for the heartbeat to say so.
 const OFF_WAIT: Duration = Duration::from_secs(1);
@@ -466,7 +466,7 @@ impl Host {
                 self.mem.pushed(r, asked, now());
             }
             Action::Remind { term } => {
-                let text = format!("{} 的定时送话停了，输入框里可能有没发出去的字，去看一下", self.cfg.name);
+                let text = remind_text(&self.cfg.name);
                 if self.emit("host_remind", json!({"level": "ask", "text": text, "session": term})) {
                     self.mem.reminded();
                 }
@@ -561,17 +561,17 @@ impl Host {
         let told = self.allow_all.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let set = |v: Option<String>| *self.allow_all.lock().unwrap_or_else(|e| e.into_inner()) = v;
         match checked {
-            Check::AllowAll(why) if told.as_deref() != Some(why.say.as_str()) => {
-                let text = format!("{} 没有启动：{}", self.cfg.name, why.say);
+            Check::AllowAll(why) if told.as_deref() != Some(allow_all_text(why).as_str()) => {
+                let text = format!("{} 没有启动：{}", self.cfg.name, allow_all_text(why));
                 if emit(&self.state, "host_allow_all", ALLOW_ALL_KEY, json!({"level": "ask", "text": text})) {
-                    set(Some(why.say.clone()));
+                    set(Some(allow_all_text(why)));
                 }
                 if let Some(root) = self.state.own_name.data_root() {
                     let line = rapp_net::audit::Line {
                         ts: rapp_net::audit::now_ms(),
                         via: rapp_net::audit::via::HOST_START.into(),
                         who: rapp_net::audit::who::TERM.into(),
-                        text: Some(why.say.clone()),
+                        text: Some(allow_all_text(why)),
                         decision: rapp_net::audit::decision::REFUSED.into(),
                         ..Default::default()
                     };
@@ -753,6 +753,15 @@ async fn unless_stopped<F: Future>(ctx: &Ctx, f: F) -> Option<F::Output> {
     }
 }
 
+/// What the user is told, and what is audited, of a harness set to ask for nothing: the cause too, so that another cause is
+/// told again.
+fn allow_all_text(why: &Why) -> String {
+    match &why.fix {
+        Some(f) => format!("{}（{}）", why.say, f),
+        None => why.say.clone(),
+    }
+}
+
 /// What the status says: the other reason, then a hint that does not stop the Host (it is not a notice: status text only).
 pub(crate) fn reason(checked: Check, why: Option<Why>) -> Option<Why> {
     match checked {
@@ -766,6 +775,11 @@ pub(crate) fn reason(checked: Check, why: Option<Why>) -> Option<Why> {
     }
 }
 
+/// The reminder that the Host's input line may hold words that were not sent.
+pub(crate) fn remind_text(name: &str) -> String {
+    format!("{name} 的定时送话停了，输入框里可能有没发出去的字，去看一下")
+}
+
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -777,6 +791,24 @@ mod tests {
 
     fn host(dir: &str) -> HostComponent {
         HostComponent { opts: HostOpts::system(), dir: dir.into(), old_key: Arc::default(), allow_all: Arc::default(), last_dir: Arc::default() }
+    }
+
+    #[test]
+    fn another_cause_is_told_again() {
+        let a = Why::with_fix("s", "启动命令里去掉 --x");
+        let b = Why::with_fix("s", "~/.claude/settings.json 里的 permissions.defaultMode 不要用 bypassPermissions");
+        assert_ne!(allow_all_text(&a), allow_all_text(&b));
+        assert!(allow_all_text(&a).contains("--x") && allow_all_text(&b).contains("defaultMode"));
+        // What `told_allow_all` compares: the same cause once, another cause again.
+        let mut told: Option<String> = None;
+        let mut notices = 0;
+        for w in [&a, &a, &b, &b] {
+            if told.as_deref() != Some(allow_all_text(w).as_str()) {
+                notices += 1;
+                told = Some(allow_all_text(w));
+            }
+        }
+        assert_eq!(notices, 2);
     }
 
     #[test]
