@@ -460,13 +460,40 @@ fn scan(dir: &Path) -> Result<(Plan, Words), String> {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(rel(dir, &f)?) else { continue };
-        let (_, count) = rewrite_with(&text, &w);
+        let (_, count) = rewrite_file(&f, &text, &w);
         if count > 0 {
             let to = p.moves.iter().find(|m| m.from == f).map_or_else(|| f.clone(), |m| m.to.clone());
             p.edits.push(Edit { file: f, to, count });
         }
     }
     Ok((p, w))
+}
+
+/// The directories named bare in `rapp-host.json` (`"watch": ["派活"]`), as JSON strings, and what they become.
+const BARE_DIRS: [(&str, &str); 2] = [("\"派活\"", "\"crew\""), ("\"实验\"", "\"lab\"")];
+
+/// `rewrite_with`, and in `rapp-host.json` the old directories named bare too: they are paths there, not words.
+fn rewrite_file(file: &str, text: &str, w: &Words) -> (String, usize) {
+    let (mut out, mut n) = rewrite_with(text, w);
+    if file == crate::config::FILE {
+        for (old, new) in BARE_DIRS {
+            n += out.matches(old).count();
+            out = out.replace(old, new);
+        }
+    }
+    (out, n)
+}
+
+/// Where a path the config uses goes: a file moved, a directory renamed (`派活` → `crew`, `实验/规则` → `lab/规则`).
+fn renamed(path: &str, plan: &Plan, w: &Words) -> String {
+    if let Some(m) = plan.moves.iter().find(|m| m.from == path) {
+        return m.to.clone();
+    }
+    match path.trim_end_matches('/') {
+        CREW_OLD => "crew".into(),
+        LAB_OLD => "lab".into(),
+        p => rewrite_with(p, w).0,
+    }
 }
 
 /// What `rapp host rename` would do in `dir`; nothing is written.
@@ -571,7 +598,7 @@ fn apply_with(dir: &Path, tag: &str, hook: &mut dyn FnMut(usize) -> Result<(), S
     let want: Vec<String> = config_files(dir)
         .map_err(failed)?
         .into_iter()
-        .map(|f| plan.moves.iter().find(|m| m.from == f).map_or(f, |m| m.to.clone()))
+        .map(|f| renamed(&f, &plan, &words))
         .collect();
     // The new text of each file (with its size and time as read), and rapp-host.json read back, before anything is
     // touched.
@@ -580,7 +607,7 @@ fn apply_with(dir: &Path, tag: &str, hook: &mut dyn FnMut(usize) -> Result<(), S
         let p = path(&e.file)?;
         let was = stamp(&p);
         let old = std::fs::read_to_string(&p).map_err(|er| failed(format!("读不了 {}：{er}", e.file)))?;
-        texts.push((was, rewrite_with(&old, &words).0));
+        texts.push((was, rewrite_file(&e.file, &old, &words).0));
     }
     for (e, (_, t)) in plan.edits.iter().zip(&texts) {
         if e.to == crate::config::FILE {
@@ -657,6 +684,10 @@ fn apply_with(dir: &Path, tag: &str, hook: &mut dyn FnMut(usize) -> Result<(), S
         }
         what = format!("核对 {}", crate::config::FILE);
         hook(step)?;
+        // The directories emptied go first: a config naming one is then caught.
+        for old in [CREW_OLD, LAB_OLD] {
+            remove_emptied(&dir.join(old), &empty_before);
+        }
         config_ok(dir, &want)
     };
     let result = run();
@@ -692,9 +723,6 @@ fn apply_with(dir: &Path, tag: &str, hook: &mut dyn FnMut(usize) -> Result<(), S
         return Err(failed(format!("第 {} 步（{what}）没做成：{e}。{back}", step + 1)));
     }
     let _ = std::fs::remove_dir_all(&staging);
-    for old in [CREW_OLD, LAB_OLD] {
-        remove_emptied(&dir.join(old), &empty_before);
-    }
     let warnings = after(dir, &s, &plan, &words).err().into_iter().collect();
     Ok(Applied::Done { plan, backup, warnings })
 }
@@ -1134,5 +1162,30 @@ mod tests {
         let Applied::Done { backup, .. } = apply(t.path(), "t").unwrap() else { panic!() };
         assert_eq!(std::fs::read(backup.join(".rapp-host/env.json")).unwrap(), env);
         assert!(backup.join(".rapp-host/decide.json").is_file());
+    }
+
+    /// Re-review R1, R2: a directory the watch list names goes along with the directory.
+    #[test]
+    fn watched_directories_follow() {
+        let t = old_host();
+        let d = t.path();
+        put(d, "rapp-host.json", r#"{"files": {"decide": "等你定.md"}, "watch": ["派活", "实验/规则", "巡检清单.md"]}"#);
+        put(d, "实验/规则/r.md", "r\n");
+        let p = plan(d).unwrap();
+        assert!(p.edits.iter().any(|e| e.file == "rapp-host.json" && e.count == 4), "{:?}", p.edits);
+        apply(d, "t").unwrap();
+        let cfg = crate::Config::load(d).unwrap();
+        assert_eq!(cfg.watch, ["crew", "lab/规则", "PATROL.md"]);
+        assert!(d.join("lab/规则/r.md").is_file() && !d.join("派活").exists() && d.join("crew").is_dir());
+    }
+
+    /// Re-review R2: the check looks at directories too, after the emptied ones are gone.
+    #[test]
+    fn the_config_check_looks_at_directories() {
+        let t = tempfile::tempdir().unwrap();
+        put(t.path(), "rapp-host.json", r#"{"watch": ["crew"]}"#);
+        assert!(config_ok(t.path(), &["crew".into()]).is_err());
+        std::fs::create_dir_all(t.path().join("crew")).unwrap();
+        assert!(config_ok(t.path(), &["crew".into()]).is_ok());
     }
 }
