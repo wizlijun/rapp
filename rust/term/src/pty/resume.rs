@@ -451,7 +451,8 @@ fn arrives(text: &str, shell: &str, utf8: &dyn Fn() -> bool) -> bool {
 }
 
 fn base(shell: &str) -> &str {
-    shell.rsplit('/').next().unwrap_or_default()
+    let b = shell.rsplit(['/', '\\']).next().unwrap_or_default();
+    crate::id::without_exe(b)
 }
 
 /// Whether nothing, or only a blank, shows where `c` is: Unicode's Default_Ignorable_Code_Point, and the two that end a
@@ -466,13 +467,16 @@ fn hidden(c: char) -> bool {
 /// `argv` as a line to type in `shell`, which hands the words on as they are. None for a shell whose quotes are not
 /// known here, and for what does not show as what it is, would be a key, or is too long.
 pub fn line(argv: &[String], shell: &str, utf8: &dyn Fn() -> bool) -> Option<String> {
-    let name = Some(base(shell)).filter(|s| ["zsh", "bash", "fish"].contains(s))?;
+    let name = base(shell).to_ascii_lowercase();
+    if !matches!(name.as_str(), "zsh" | "bash" | "fish" | "powershell" | "pwsh" | "cmd") {
+        return None;
+    }
     // With a `=` the first word would set a variable, and the next one be run.
     argv.first().filter(|p| !p.is_empty() && !p.contains('='))?;
     if argv.iter().flat_map(|a| a.chars()).any(|c| c.is_control() || hidden(c)) {
         return None;
     }
-    crate::serve::commands::quote_words(argv, name == "fish").filter(|l| arrives(l, shell, utf8))
+    crate::serve::commands::quote_words_for(argv, shell).filter(|l| arrives(l, shell, utf8))
 }
 
 /// The program in the table that a command with the first word `first` starts.
@@ -780,17 +784,29 @@ mod tests {
     #[test]
     fn each_shell_has_its_quotes() {
         let argv = words(&["claude", "--resume=x", "a b", r"a\b", "it's"]);
-        for shell in ["zsh", "/bin/bash"] {
+        for shell in ["zsh", "/bin/bash", r"C:\Git\bin\bash.exe"] {
             assert_eq!(line(&argv, shell, UNASKED).unwrap(), r"claude --resume=x 'a b' 'a\b' 'it'\''s'", "{shell}");
         }
         assert_eq!(line(&argv, "/opt/bin/fish", UNASKED).unwrap(), r"claude --resume=x 'a b' 'a\\b' 'it\'s'");
+        assert_eq!(
+            line(&words(&["claude", "--resume", "id-1"]), r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", UTF8),
+            Some("claude --resume id-1".into())
+        );
+        assert_eq!(
+            line(&words(&[r"C:\Program Files\claude.exe", "--resume", "a b"]), r"C:\Program Files\PowerShell\7\pwsh.exe", UTF8),
+            Some("& 'C:\\Program Files\\claude.exe' --resume 'a b'".into())
+        );
+        assert_eq!(
+            line(&words(&["claude", "--resume", "a b"]), r"C:\Windows\System32\cmd.exe", UTF8),
+            Some("claude --resume \"a b\"".into())
+        );
     }
 
     #[test]
     fn what_is_not_filled() {
         let line = |argv: &[String], shell: &str| line(argv, shell, UTF8);
         assert_eq!(line(&words(&["claude", "x"]), "/bin/zsh").as_deref(), Some("claude x"));
-        for shell in ["/bin/sh", "tcsh", "", "/bin/zsh/", r"C:\Git\bin\bash.exe"] {
+        for shell in ["/bin/sh", "tcsh", "", "/bin/zsh/", r"C:\Git\bin\tcsh.exe"] {
             assert_eq!(line(&words(&["claude", "x"]), shell), None, "{shell}");
         }
         for bad in ["a\nb", "a\rb", "\t", "\x1b[A", "\u{9b}", "a\u{202e}b", "a\u{200b}b"] {

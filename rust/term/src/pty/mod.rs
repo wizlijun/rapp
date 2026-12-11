@@ -486,7 +486,6 @@ impl Shared {
             answer: *self.window_answer.lock().unwrap_or_else(|e| e.into_inner()),
             #[cfg(unix)]
             nested: self.nested,
-            #[cfg(unix)]
             filled: self.filled.get().map(|f| f.to_string()),
             first,
             started: self.meta.started,

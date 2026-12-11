@@ -144,7 +144,6 @@ pub struct Status {
     pub nested: bool,
     /// Restored, how the command it pre-typed takes its program's conversation up (`reported`, `id`, `tag`, `latest`, `none`);
     /// none when it was not restored, or by a run without the field. Read it with [`Status::filled`].
-    #[cfg(unix)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filled: Option<String>,
     /// What the terminal is for ([`first`](super::saved::Snapshot::first)); none while that is not known, or by a run without
@@ -199,12 +198,7 @@ impl Status {
 
     /// Restored, how the command it pre-typed takes its program's conversation up; none where terminals are not taken up again.
     pub fn filled(&self) -> Option<&str> {
-        #[cfg(unix)]
-        {
-            self.filled.as_deref()
-        }
-        #[cfg(not(unix))]
-        None
+        self.filled.as_deref()
     }
 
     /// What the terminal is for; none while that is not known, or where no timeline is kept.

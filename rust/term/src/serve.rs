@@ -1542,6 +1542,9 @@ impl Worker {
         if let Some(k) = restore {
             run_args.push("--restore".into());
             run_args.push(k.into());
+            if new.enter {
+                run_args.push("--enter".into());
+            }
         }
         if let Some(c) = cwd {
             run_args.push("--cwd".into());
@@ -2303,7 +2306,6 @@ mod tests {
             shown: None,
             #[cfg(unix)]
             nested: false,
-            #[cfg(unix)]
             filled: None,
             first: None,
             started: 0,
