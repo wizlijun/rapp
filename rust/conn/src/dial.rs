@@ -48,6 +48,9 @@ const TERM_OPEN_WAIT: Duration = Duration::from_secs(100);
 const TERM_CMD_WAIT: Duration = Duration::from_secs(25);
 /// How long the reply to `res_open` may take: the device has 15 s for its check, and 25 s for the app to start.
 pub const RES_OPEN_WAIT: Duration = Duration::from_secs(45);
+/// How long the reply to `host_act` may take: the device waits up to 50 s for its Host to come back after 重新上岗, and
+/// answers then whatever came of it.
+const HOST_ACT_WAIT: Duration = Duration::from_secs(60);
 /// At most this many LAN addresses are tried, from each list.
 const MAX_LAN: usize = 3;
 /// How long the relay's answer about a device (`connect`) serves the relayed requests that
@@ -784,6 +787,7 @@ pub fn reply_wait(op: &Op) -> Duration {
         Op::TermCmd { cmd, .. } if cmd == "open" || cmd == "resume" => TERM_OPEN_WAIT,
         Op::TermCmd { .. } => TERM_CMD_WAIT,
         Op::ResOpen { .. } => RES_OPEN_WAIT,
+        Op::HostAct { .. } => HOST_ACT_WAIT,
         _ => REPLY_WAIT,
     }
 }
@@ -964,6 +968,7 @@ mod tests {
         }
         assert_eq!(reply_wait(&Op::Ping), REPLY_WAIT);
         assert_eq!(reply_wait(&Op::ResList { term: "t".into(), dirs: false }), REPLY_WAIT);
+        assert_eq!(reply_wait(&Op::HostAct { act: "restart".into(), parts: None }), Duration::from_secs(60));
     }
 
     #[test]

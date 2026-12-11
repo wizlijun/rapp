@@ -170,7 +170,7 @@ fn link_kept(e: &anyhow::Error) -> bool {
 /// each `open_term` opens a terminal window, and a second `end_term` answers that the terminal is gone, and a second
 /// `reply_term` types the answer twice; a second `park_term` or `resume_term` is refused, the terminal being put away or
 /// taken up already. A second `res_open` does no harm: the app is asked for the file it already has, nothing that could run
-/// is opened, and the person still waits for it.
+/// is opened, and the person still waits for it. A second `host_act` `restart` would end the terminal the first one opened.
 fn repeatable(op: &Op) -> bool {
     !matches!(
         op,
@@ -180,7 +180,7 @@ fn repeatable(op: &Op) -> bool {
             | Op::ReplyTerm { .. }
             | Op::ParkTerm { .. }
             | Op::ResumeTerm { .. }
-    )
+    ) && !matches!(op, Op::HostAct { act, .. } if act == "restart")
 }
 
 /// Whether the app sends `op` by itself, or for a file, while the user works in a session on the same link: no failure of it
@@ -1364,6 +1364,8 @@ mod tests {
         assert!(!repeatable(&Op::EndTerm { term: "term:pty:k".into() }));
         assert!(!repeatable(&Op::RestoreTerms { keys: vec![], app: None }));
         assert!(repeatable(&Op::ForgetTerms { keys: vec!["k".into()] }));
+        assert!(!repeatable(&Op::HostAct { act: "restart".into(), parts: None }));
+        assert!(repeatable(&Op::HostAct { act: "apply".into(), parts: None }));
         assert!(repeatable(&Op::ResOpen { term: "term:pty:k".into(), path: "/a".into() }));
         assert!(repeatable(&Op::ListTerms));
         assert!(repeatable(&Op::Ping));
