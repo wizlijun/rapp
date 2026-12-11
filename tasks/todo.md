@@ -4146,6 +4146,16 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 4. 终端窗口：宽窗口看到标题和命令，能按 y；窄窗口只能按 n。
 - [ ] 5. 手机装旧版 app：看到新标题，按钮照常能用。
 
+## 给人看的字都说人话
+
+这一节是 feat/plain-everywhere 的真机检查（规格 docs/superpowers/specs/2026-12-11-rapp-plain-words-everywhere-design.md「实机检查」1–5）。
+
+- [ ] 1. 组件页里 Host 的原因读起来没有文件名和命令；有「怎么改 ▾」的展开能看到要改的设置。
+- [ ] 2. Agent 做完时最后一句带 Markdown 和长路径：手机首页和电脑「需要你」显示清理后的话，「看原文 ▾」能展开。
+- [ ] 3. 确认卡片上的字和以前完全一样。
+- [ ] 4. 在一个项目里 `rapp ctx speak on`：`AGENTS.md` / `CLAUDE.md` 多一节；再跑一次不重复；`off` 后恢复原样。
+- [ ] 5. 没跑 `speak on` 的项目：一切照旧能用。
+
 ## Host 目录里两份 skill 要重新复制
 
 - [ ] `integrations/host/rapp-host-dispatch.md` 和 `integrations/host/rapp-host-patrol.md` 改了（加了「写给东家的话」）。Host 目录里的两份是复制品，要重新复制，Host 才会照新写法说话。
