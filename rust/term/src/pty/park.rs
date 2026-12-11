@@ -187,6 +187,9 @@ fn took(sent: &Sent, screen: &str) -> bool {
 async fn handle(shared: &Shared, tag: saved::Convo, until: tokio::time::Instant) -> Option<saved::Convo> {
     let Some(args) = resume::list_of(&tag.prog) else { return Some(tag) };
     let end = (tokio::time::Instant::now() + LOOKUP_MAX).min(until);
+    // The program just answered, so it is in front; what was probed may be from before it started (once a second).
+    #[cfg(unix)]
+    super::holder::fresh_fg(shared);
     let pid = shared.fg.lock().unwrap_or_else(|e| e.into_inner()).pgrp?;
     let cwd = super::fg::cwd(pid);
     let exe = super::fg::program_path(pid, &tag.prog, cwd.as_deref())?;
