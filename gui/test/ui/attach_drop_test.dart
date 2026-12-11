@@ -75,7 +75,7 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
-  /// A test on a desktop: Linux, whose editor is Flutter's own.
+  /// A test on a desktop: Linux/Windows, whose editor is Flutter's own.
   void testDrop(String name, Future<void> Function(WidgetTester tester) body) => testWidgets(name, (tester) async {
         tester.view.physicalSize = const Size(1194, 834);
         tester.view.devicePixelRatio = 1;
@@ -83,7 +83,7 @@ void main() {
         await body(tester);
         await tester.pumpWidget(const SizedBox());
         await tester.pump(const Duration(seconds: 6)); // the saves and the notes run out
-      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+      }, variant: TargetPlatformVariant(const {TargetPlatform.linux, TargetPlatform.windows}));
 
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 3; i++) {
