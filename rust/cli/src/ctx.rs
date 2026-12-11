@@ -99,6 +99,7 @@ pub enum InitErr {
     Exists(PathBuf),
     UnknownPreset(String),
     Io(String),
+    Refused(String),
 }
 
 /// All of `init`, without the process or the terminal: Ok is the file written. Never overwrites.
@@ -140,13 +141,23 @@ fn speak_span(text: &str) -> Option<(usize, usize)> {
     Some((b, e))
 }
 
+/// The markers must be one begin followed by one end, or none at all.
+fn speak_paired(text: &str) -> bool {
+    let (nb, ne) = (text.matches(SPEAK_BEGIN).count(), text.matches(SPEAK_END).count());
+    match (nb, ne) {
+        (0, 0) => true,
+        (1, 1) => text.find(SPEAK_BEGIN) < text.find(SPEAK_END),
+        _ => false,
+    }
+}
+
 /// The text after `speak on`: the old section replaced in place, or a new one appended.
 fn speak_put(text: &str) -> String {
     if let Some((b, e)) = speak_span(text) {
         return format!("{}{}{}", &text[..b], SPEAK_SECTION, &text[e..]);
     }
     if text.is_empty() {
-        format!("{SPEAK_SECTION}\n")
+        SPEAK_SECTION.to_string()
     } else if text.ends_with('\n') {
         format!("{text}\n{SPEAK_SECTION}\n")
     } else {
@@ -160,42 +171,67 @@ fn speak_cut(text: &str) -> Option<String> {
     let (mut head, mut tail) = (&text[..b], &text[e..]);
     if let Some(t) = tail.strip_prefix('\n') {
         tail = t;
-        head = head.strip_suffix('\n').unwrap_or(head);
+        // the blank line `speak_put` added, not a line break of the user's
+        if let Some(h) = head.strip_suffix("\n\n") {
+            head = &text[..h.len() + 1];
+        }
     } else if tail.is_empty() {
-        head = head.strip_suffix("\n\n").or_else(|| head.strip_suffix('\n')).unwrap_or(head);
+        head = head.strip_suffix("\n\n").unwrap_or(head);
     }
     Some(format!("{head}{tail}"))
 }
 
-/// All of `speak on|off`: Ok is the files changed. Only the repo root's AGENTS.md and CLAUDE.md are touched.
+/// Write through a temp file next to the target, then rename over it.
+fn write_whole(path: &Path, data: &str) -> std::io::Result<()> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = path.with_file_name(format!(".{name}.rapp-tmp"));
+    let res = (|| {
+        std::fs::write(&tmp, data)?;
+        if let Ok(m) = std::fs::metadata(path) {
+            let _ = std::fs::set_permissions(&tmp, m.permissions());
+        }
+        std::fs::rename(&tmp, path)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res
+}
+
+/// All of `speak on|off`: Ok is the files changed. Only the repo root's AGENTS.md and CLAUDE.md are touched,
+/// and nothing is written unless both files can be handled.
 pub fn speak_at(cwd: &Path, on: bool) -> Result<Vec<PathBuf>, InitErr> {
     let root = repo_root(cwd).ok_or(InitErr::NotARepo)?;
     let files: Vec<PathBuf> = ["AGENTS.md", "CLAUDE.md"].iter().map(|n| root.join(n)).collect();
-    let exists = |p: &PathBuf| std::fs::symlink_metadata(p).is_ok();
-    let none = !files.iter().any(exists);
     let io = |e: std::io::Error| InitErr::Io(e.to_string());
-    let mut changed = vec![];
-    for f in files {
-        if !exists(&f) {
+    let metas: Vec<Option<std::fs::Metadata>> = files.iter().map(|p| std::fs::symlink_metadata(p).ok()).collect();
+    let none = metas.iter().all(|m| m.is_none());
+    // (file, new text, delete instead of write)
+    let mut plan: Vec<(PathBuf, String, bool)> = vec![];
+    for (f, m) in files.into_iter().zip(metas) {
+        let Some(m) = m else {
             if on && none {
-                std::fs::write(&f, format!("{SPEAK_SECTION}\n")).map_err(io)?;
-                changed.push(f);
+                plan.push((f, format!("{SPEAK_SECTION}\n"), false));
             }
             continue;
+        };
+        if m.file_type().is_symlink() {
+            return Err(InitErr::Refused(format!("{} 是符号链接，不改它", f.display())));
         }
         let old = String::from_utf8(std::fs::read(&f).map_err(io)?).map_err(|_| InitErr::Io(format!("不是文本：{}", f.display())))?;
-        let new = if on { Some(speak_put(&old)) } else { speak_cut(&old) };
-        match new {
-            Some(n) if n != old => {
-                if !on && n.trim().is_empty() {
-                    std::fs::remove_file(&f).map_err(io)?;
-                } else {
-                    std::fs::write(&f, n).map_err(io)?;
-                }
-                changed.push(f);
-            }
-            _ => {}
+        if !speak_paired(&old) {
+            return Err(InitErr::Refused(format!("{} 里 rapp speak 的标记不成对，先手动修好", f.display())));
         }
+        let new = if on { Some(speak_put(&old)) } else { speak_cut(&old) };
+        if let Some(n) = new.filter(|n| *n != old) {
+            let gone = !on && n.is_empty() && old == format!("{SPEAK_SECTION}\n");
+            plan.push((f, n, gone));
+        }
+    }
+    let mut changed = vec![];
+    for (f, n, gone) in plan {
+        if gone { std::fs::remove_file(&f) } else { write_whole(&f, &n) }.map_err(io)?;
+        changed.push(f);
     }
     Ok(changed)
 }
@@ -210,6 +246,7 @@ pub fn init_message(e: &InitErr) -> (&'static str, String) {
             ("usage", format!("没有叫 {} 的预设。可用：{}", crate::say::plain(&shown(w)), all.join("、")))
         }
         InitErr::Io(e) => ("failed", format!("没写成：{}", crate::say::plain(e))),
+        InitErr::Refused(m) => ("failed", m.clone()),
     }
 }
 
@@ -1093,6 +1130,64 @@ mod tests {
         speak_at(t.path(), true).unwrap();
         assert_eq!(speak_at(t.path(), false).unwrap().len(), 2);
         assert!(!t.path().join("AGENTS.md").exists() && !t.path().join("CLAUDE.md").exists());
+    }
+
+    #[test]
+    fn speak_mid_file_section_keeps_lines_apart() {
+        let t = repo();
+        let a = t.path().join("CLAUDE.md");
+        fs::write(&a, format!("前\n{SPEAK_BEGIN}\n旧的字\n{SPEAK_END}\n后\n")).unwrap();
+        speak_at(t.path(), true).unwrap();
+        assert_eq!(speak_at(t.path(), false), Ok(vec![a.clone()]));
+        assert_eq!(fs::read_to_string(&a).unwrap(), "前\n后\n");
+    }
+
+    #[test]
+    fn speak_keeps_a_preexisting_empty_file() {
+        let t = repo();
+        let a = t.path().join("AGENTS.md");
+        fs::write(&a, "").unwrap();
+        speak_at(t.path(), true).unwrap();
+        assert!(fs::read_to_string(&a).unwrap().contains(SPEAK_BEGIN));
+        assert!(!t.path().join("CLAUDE.md").exists());
+        speak_at(t.path(), false).unwrap();
+        assert_eq!(fs::read(&a).unwrap(), b"");
+        fs::write(&a, "\n  \n").unwrap();
+        speak_at(t.path(), true).unwrap();
+        speak_at(t.path(), false).unwrap();
+        assert_eq!(fs::read(&a).unwrap(), b"\n  \n");
+    }
+
+    #[test]
+    fn speak_unpaired_markers_change_nothing() {
+        for bad in [format!("x\n{SPEAK_BEGIN}\n没有结尾\n"), format!("{SPEAK_END}\n先结尾\n{SPEAK_BEGIN}\n")] {
+            for on in [true, false] {
+                let t = repo();
+                let a = t.path().join("AGENTS.md");
+                let c = t.path().join("CLAUDE.md");
+                fs::write(&a, "好的\n").unwrap();
+                fs::write(&c, &bad).unwrap();
+                let e = speak_at(t.path(), on).unwrap_err();
+                assert!(matches!(&e, InitErr::Refused(m) if m.contains("标记不成对")), "{e:?}");
+                assert_eq!(fs::read_to_string(&a).unwrap(), "好的\n");
+                assert_eq!(fs::read_to_string(&c).unwrap(), bad);
+            }
+        }
+    }
+
+    #[test]
+    fn speak_refuses_a_symlink_and_changes_nothing() {
+        let t = repo();
+        let a = t.path().join("AGENTS.md");
+        let real = t.path().join("real.md");
+        fs::write(&a, "好的\n").unwrap();
+        fs::write(&real, "目标\n").unwrap();
+        std::os::unix::fs::symlink(&real, t.path().join("CLAUDE.md")).unwrap();
+        for on in [true, false] {
+            assert!(matches!(speak_at(t.path(), on), Err(InitErr::Refused(_))));
+            assert_eq!(fs::read_to_string(&a).unwrap(), "好的\n");
+            assert_eq!(fs::read_to_string(&real).unwrap(), "目标\n");
+        }
     }
 
     #[test]
