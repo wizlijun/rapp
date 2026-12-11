@@ -351,7 +351,7 @@ class _CardMenuBodyState extends State<_CardMenuBody> {
     final blocks = [
       for (final (list, danger) in groups)
         if (!danger) rowsOf(list, false),
-      if (target != null && target.state.projects.isNotEmpty) [ProjectSection(key: const Key('tag-list'), target: target)],
+      if (target != null && target.state.projects.isNotEmpty) [ProjectSection(target: target)],
       for (final (list, danger) in groups)
         if (danger) rowsOf(list, true),
     ];

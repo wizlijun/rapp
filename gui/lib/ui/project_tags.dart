@@ -247,12 +247,13 @@ Future<void> withProjectHold(ProjectTarget? target, String name, Future<void> Fu
 /// How many projects the menu lists in place; more fold into 「显示在 ▸」 (自由区 not counted).
 const projectsInlineMax = 6;
 
-/// The small words beside 「显示在 ▸」: 「所有项目」, the one project's name, 「N 个项目」, or 「自由区」 in none.
-String projectsSummary(List<String> tags, List<Project> projects) {
+/// The small words beside 「显示在 ▸」: 「所有项目」, the one project's name, 「N 个项目」, or in none 「自由区」 (a card's, or
+/// a device's with its own 自由区 tick, [freeOn]) or else 「没选项目」.
+String projectsSummary(List<String> tags, List<Project> projects, {bool Function()? freeOn}) {
   if (tags.contains(allProjectsTag)) return '所有项目';
   final mine = [for (final p in projects) if (tags.contains(p.id)) p];
   return switch (mine.length) {
-    0 => MainState.freeZoneLabel,
+    0 => freeOn == null || freeOn() ? MainState.freeZoneLabel : '没选项目',
     1 => mine.single.name,
     final n => '$n 个项目',
   };
@@ -413,7 +414,9 @@ class ProjectSection extends StatelessWidget {
         final projects = orderedProjects(state.projects);
         if (projects.isEmpty) return const SizedBox.shrink();
         final all = target.tags();
-        if (!expanded && projects.length > projectsInlineMax) return _more(context, projectsSummary(all, projects));
+        if (!expanded && projects.length > projectsInlineMax) {
+          return _more(context, projectsSummary(all, projects, freeOn: target.freeOn));
+        }
         final everywhere = target.everywhere;
         final tags = [for (final tag in all) if (tag != allProjectsTag) tag];
         final ownFree = target.freeOn;

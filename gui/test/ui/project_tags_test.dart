@@ -637,7 +637,7 @@ void main() {
       await done(tester);
     });
 
-    test('summary_words: 所有项目, 自由区, the one project, N 个项目', () async {
+    test('summary_words: 所有项目, 自由区, the one project, N 个项目; a device in neither: 没选项目', () async {
       await boot();
       final a = project('A', []);
       final b = project('B', []);
@@ -646,6 +646,10 @@ void main() {
       expect(projectsSummary(['gone'], s.projects), '自由区');
       expect(projectsSummary([a.id, freeZoneTag], s.projects), 'A');
       expect(projectsSummary([a.id, b.id], s.projects), '2 个项目');
+      // A device's 自由区 is a tick of its own: in no project and not ticked, it is in neither.
+      expect(projectsSummary([], s.projects, freeOn: () => false), '没选项目');
+      expect(projectsSummary([freeZoneTag], s.projects, freeOn: () => true), '自由区');
+      expect(projectsSummary([a.id], s.projects, freeOn: () => false), 'A');
     });
 
     testWidgets('back_to_chosen_leaves_scope_with_undo: 选中的项目 takes it out of A; 撤销 puts 所有项目 back',
