@@ -583,6 +583,10 @@ class HostSettingsDraft extends ChangeNotifier {
   /// What the device can install (`hostInstallable`); null: any program.
   Set<String>? installable;
 
+  /// What the last [writeDraft] wrote but has to tell (the service could not add a rule to the AI tool's settings):
+  /// not a failure (review N2).
+  final List<String> notes = [];
+
   /// Puts the edits on a new base (what the device says now, or what was just written); an edit the new base already
   /// has is no edit any more.
   void rebase({Map? hostConfig, String? hostRev, Map? component, int? componentRev, Map? soul}) {
@@ -626,6 +630,7 @@ Future<String?> writeDraft(
   Future<Map<String, dynamic>> Function(Map)? hostCron,
 }) async {
   final p = d.pending();
+  d.notes.clear();
   final failed = <String>[];
   var stale = false;
   // A part past its time may be written behind it: read again ([hostGet]) and see. Null: it is.
@@ -687,7 +692,7 @@ Future<String?> writeDraft(
         d.rebase(hostConfig: cfg, hostRev: r['rev'] as String?);
         // What installing could not add to the tool's settings (the rules that keep the Host off rApp's data): said,
         // as the service words it; the write itself went.
-        if (r['warnings'] case final List w) failed.addAll([for (final s in w) '$s']);
+        if (r['warnings'] case final List w) d.notes.addAll([for (final s in w) '$s']);
         // Installing may have put the place of the skills in `watch`: the draft takes the file as it is now, or a
         // later `watch` edit would drop it.
         if (h['install'] != null && hostGet != null) {
@@ -755,6 +760,9 @@ Future<String?> writeDraft(
   if (failed.isEmpty && !stale) return null;
   return [...failed, if (stale) _stale].join('；');
 }
+
+/// What the page says after a 写入 that went: with [notes], they come after it as a reminder, not as a failure.
+String writtenText(List<String> notes) => ['写好了，下一轮巡检生效', if (notes.isNotEmpty) '提醒：${notes.join('；')}'].join('。');
 
 /// The file the service writes [bytes] to (`edit::avatar_name`): by their first bytes.
 String avatarFileName(Uint8List bytes) =>

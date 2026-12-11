@@ -289,9 +289,16 @@ void main() {
     d.start = ['claude'];
     d.start = ['opencode'];
     final why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': true, 'rev': 'r2', 'warnings': ['opencode.json 读不懂，没改']});
-    expect(why, contains('opencode.json 读不懂，没改'));
-    expect(why, isNot(contains('没写成')));
+    // Written: no failure; the reminder on its own (review N2).
+    expect(why, isNull);
+    expect(d.notes, ['opencode.json 读不懂，没改']);
+    expect(writtenText(d.notes), '写好了，下一轮巡检生效。提醒：opencode.json 读不懂，没改');
+    expect(writtenText(const []), '写好了，下一轮巡检生效');
     expect(d.changes, 0);
+    // The next write starts with none.
+    d.everyMinutes = 30;
+    await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': true, 'rev': 'r3'});
+    expect(d.notes, isEmpty);
   });
 
   group('a write past its time (review: may be written behind)', () {

@@ -232,10 +232,10 @@ fn guard(dir: &Path, program: &str, local: &Path) -> (Vec<PathBuf>, Vec<String>)
             )
         }
         Some("opencode") => {
-            // The one that is there; opencode.json when neither is.
-            let json = dir.join("opencode.json");
+            // OpenCode reads opencode.jsonc after opencode.json (2.4.5, checked 2026-12-11) and the last rule that
+            // matches wins: opencode.jsonc when it is there, else opencode.json (review N4).
             let jsonc = dir.join("opencode.jsonc");
-            let p = if !json.exists() && jsonc.exists() { jsonc } else { json };
+            let p = if jsonc.exists() { jsonc } else { dir.join("opencode.json") };
             let rule = |action: &str| json!({"action": action, "resource": format!("{l}/*"), "effect": "deny"});
             (p, vec![(&["permissions"][..], rule("read")), (&["permissions"][..], rule("edit"))])
         }
@@ -542,6 +542,19 @@ mod tests {
                 {"action": "edit", "resource": "/u/rapp/local/*", "effect": "deny"}
             ])
         );
+        // A settings file nested too deep is said, not followed down (review N1).
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(t.path().join(".claude")).unwrap();
+        let deep = format!("{{\"a\": {}{}}}", "[".repeat(10_000), "]".repeat(10_000));
+        std::fs::write(t.path().join(".claude/settings.json"), &deep).unwrap();
+        let got = install(t.path(), &h("claude"), Some(local)).unwrap();
+        assert!(got.guarded.is_empty() && got.warnings.len() == 1, "{:?}", got.warnings);
+        // Both: OpenCode reads opencode.jsonc after opencode.json, so the rules go there, last (review N4).
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("opencode.json"), "{}").unwrap();
+        std::fs::write(t.path().join("opencode.jsonc"), "{}").unwrap();
+        assert_eq!(install(t.path(), &h("opencode"), Some(local)).unwrap().guarded, [t.path().join("opencode.jsonc")]);
+        assert_eq!(std::fs::read_to_string(t.path().join("opencode.json")).unwrap(), "{}");
         // Only opencode.jsonc: that one.
         let t = tempfile::tempdir().unwrap();
         std::fs::write(t.path().join("opencode.jsonc"), "// mine\n{}").unwrap();

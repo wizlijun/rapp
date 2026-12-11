@@ -30,7 +30,13 @@ struct P<'a> {
     s: &'a [u8],
     t: &'a str,
     i: usize,
+    /// How many objects and arrays deep it is now.
+    depth: usize,
 }
+
+/// How deep objects and arrays may nest, as serde_json allows: a deeper file is refused, not read down until the
+/// stack runs out (review N1).
+const MAX_DEPTH: usize = 128;
 
 impl P<'_> {
     /// Past spaces and comments.
@@ -68,6 +74,20 @@ impl P<'_> {
 
     fn value(&mut self) -> Result<Node, String> {
         self.space()?;
+        if matches!(self.s.get(self.i), Some(b'{' | b'[')) {
+            if self.depth >= MAX_DEPTH {
+                return Err(format!("嵌套超过 {MAX_DEPTH} 层"));
+            }
+            self.depth += 1;
+            let n = self.nested();
+            self.depth -= 1;
+            return n;
+        }
+        self.leaf()
+    }
+
+    /// An object or an array, at `self.i`.
+    fn nested(&mut self) -> Result<Node, String> {
         let start = self.i;
         match self.s.get(self.i) {
             None => Err("内容没写完".into()),
@@ -118,6 +138,15 @@ impl P<'_> {
                 self.i += 1;
                 Ok(Node::Arr { start, end: self.i, items })
             }
+            _ => unreachable!("nested is called at a bracket"),
+        }
+    }
+
+    /// A string, a number, true, false or null, at `self.i`.
+    fn leaf(&mut self) -> Result<Node, String> {
+        let start = self.i;
+        match self.s.get(self.i) {
+            None => Err("内容没写完".into()),
             Some(b'"') => {
                 let (v, _) = self.string()?;
                 Ok(Node::Leaf { start, end: self.i, value: Value::String(v) })
@@ -135,7 +164,7 @@ impl P<'_> {
 
 /// \`text\` read: JSON, with \`//\` and \`/* */\` comments and trailing commas allowed; a byte order mark is passed over.
 pub fn parse(text: &str) -> Result<Node, String> {
-    let mut p = P { s: text.as_bytes(), t: text, i: if text.starts_with('\u{feff}') { 3 } else { 0 } };
+    let mut p = P { s: text.as_bytes(), t: text, i: if text.starts_with('\u{feff}') { 3 } else { 0 }, depth: 0 };
     let n = p.value()?;
     p.space()?;
     if p.i != text.len() {
@@ -169,7 +198,7 @@ fn put_last(text: &str, n: &Node, last: Option<(usize, usize)>, piece: &str) -> 
             let piece = piece.replace('\n', &format!("\n{inner}"));
             // A trailing comma after the last member: the new one goes after it and keeps one of its own.
             let close = n.end() - 1;
-            let mut p = P { s: text.as_bytes(), t: text, i: end };
+            let mut p = P { s: text.as_bytes(), t: text, i: end, depth: 0 };
             let comma = p.space().is_ok() && p.i < close && text.as_bytes()[p.i] == b',';
             if comma {
                 let at = p.i + 1;
@@ -232,6 +261,17 @@ mod tests {
             assert!(parse(bad).is_err(), "{bad}");
         }
         assert_eq!(value(&parse("\u{feff}{}").unwrap()), json!({}));
+    }
+
+    /// Review N1: nesting past 128 levels is refused, not followed down until the stack runs out.
+    #[test]
+    fn deep_nesting_is_refused() {
+        let deep = |n: usize| format!("{{\"a\": {}{}}}", "[".repeat(n), "]".repeat(n));
+        assert!(parse(&deep(126)).is_ok());
+        for n in [200, 10_000] {
+            assert!(parse(&deep(n)).is_err(), "{n}");
+            assert!(add_item(&deep(n), &["b"], &json!(1)).is_err(), "{n}");
+        }
     }
 
     #[test]

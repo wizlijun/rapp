@@ -461,7 +461,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       if (profiles != null) unawaited(profiles.load(_id));
     }
     setState(() => _writing = false);
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(why ?? '写好了，下一轮巡检生效')));
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(why ?? writtenText(d.notes))));
   }
 
   Future<String?> _writeAll(HostSettingsDraft d, HostSettingsLink link) async {

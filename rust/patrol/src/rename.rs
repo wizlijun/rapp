@@ -747,7 +747,9 @@ fn apply_with(dir: &Path, tag: &str, hook: &mut dyn FnMut(usize) -> Result<(), S
             // One left at its new name (both are there): it goes back there, beside the one made meanwhile.
             let at = both.iter().find(|m| &m.from == f).map_or(f.as_str(), |m| m.to.as_str());
             if let (Ok(b), Ok(p)) = (rel(&backup, f), rel(dir, at)) {
-                if std::fs::read(&p).ok().as_deref() != Some(texts[*i].1.as_bytes()) {
+                // Written again: there, and not what was put in place. Not there (it could not be moved back, said
+                // above): the backup puts it back.
+                if std::fs::read(&p).is_ok_and(|now| now != texts[*i].1.as_bytes()) {
                     kept.push(at);
                     continue;
                 }
@@ -1214,6 +1216,26 @@ mod tests {
         assert!(m.contains("CLAUDE.md") && m.contains("又被写过") && m.contains("rename-backup-t"), "{m}");
         assert!(read(&d, "CLAUDE.md").ends_with("Host 刚写的一行\n"));
         assert_eq!(read(&d, ".rapp-host/rename-backup-t/CLAUDE.md").lines().next(), Some("# Host"));
+    }
+
+    /// Review N3: a file that could not be moved back (gone meanwhile) is not said to have been written again; it is
+    /// put back from the backup.
+    #[test]
+    fn a_file_gone_meanwhile_is_not_called_written() {
+        let t = old_host();
+        let d = t.path().to_path_buf();
+        let was = read(&d, "等你定.md");
+        let mut hook = |n: usize| {
+            if n == 22 {
+                std::fs::remove_file(d.join("ASK.md")).unwrap();
+                return Err("注入".to_string());
+            }
+            Ok(())
+        };
+        let e = apply_with(&d, "t", &mut hook).expect_err("fails");
+        let ApplyError::Failed(m) = &e else { panic!("{e:?}") };
+        assert!(!m.contains("又被写过") && m.contains("恢复时又出错"), "{m}");
+        assert_eq!(read(&d, "等你定.md"), was);
     }
 
     /// Review I2 again: a write that keeps the size and the time is still seen, by the content, just before the swap.
