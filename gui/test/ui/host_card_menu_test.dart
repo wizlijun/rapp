@@ -7,6 +7,9 @@ import 'package:rapp/components_model.dart';
 import 'package:rapp/host_presence.dart';
 import 'package:rapp/hub_client.dart' show TermRow;
 import 'package:rapp/paths.dart';
+import 'package:rapp/ui/card_detail.dart';
+import 'package:rapp/ui/card_lines.dart';
+import 'package:rapp/ui/card_menu.dart';
 import 'package:rapp/ui/components_page.dart';
 import 'package:rapp/ui/host_card_menu.dart';
 import 'package:rapp/ui/main_state.dart';
@@ -21,6 +24,12 @@ class _State extends MainState {
 
   /// The Host's terminal as the device lists it now.
   String? hostTerm = 'term:pty:7';
+
+  /// The device's components, as 下岗 from the menu reaches them.
+  ComponentsSource? components;
+
+  @override
+  ComponentsSource? hostComponentsOf(String deviceId) => components;
 
   @override
   HostPresence? hostPresenceOf(String deviceId) => const HostPresence(HostKind.on, '小明', termId: 'term:pty:7');
@@ -97,10 +106,29 @@ void main() {
         if (hubError != null) throw hubError!;
       });
 
-  testWidgets('menu has two items', (tester) async {
-    final items = hostCardMenuItems('d1');
-    expect(items.where((i) => !i.divider).map((i) => i.label), ['设置…', '下岗…']);
-    expect(items.last.divider, isTrue);
+  final detail = CardDetail(lines: cardLines(title: '小明', kind: CardKind.cli));
+
+  testWidgets('host_card_menu_shape', (tester) async {
+    final m = hostCardMenu(st, 'd1', detail: detail);
+    expect(m.primary!.key, const Key('host-menu-settings'));
+    expect(m.primary!.label, '设置…');
+    expect(m.destructive.map((a) => (a.key, a.label)), [(const Key('host-menu-retire'), '下岗…')]);
+    expect(m.actions, isEmpty);
+    // It follows its device's column: no projects part (card-menu spec §5.2).
+    expect(m.projects, isNull);
+  });
+
+  testWidgets('retire_from_menu_asks_first', (tester) async {
+    await open(tester, [_ok()]);
+    st.components = src;
+    unawaited(showCardMenu(ctx, const Offset(100, 100), hostCardMenu(st, 'd1', detail: detail)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('host-menu-retire')));
+    await tester.pumpAndSettle();
+    expect(find.text(hostRetireQuestion('小明')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('host-retire-cancel')));
+    await tester.pumpAndSettle();
+    expect(st.log, isEmpty);
   });
 
   testWidgets('retire confirm text; cancel does nothing', (tester) async {
@@ -200,15 +228,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(st.said, ['没能下岗：连不上这台设备']);
     expect(find.byKey(const Key('host-retire-ok')), findsNothing);
-  });
-
-  testWidgets('handleHostCardPick knows its two keys only', (tester) async {
-    await open(tester, []);
-    expect(await handleHostCardPick(ctx, st, 'd1', 'something-else'), isFalse);
-    expect(await handleHostCardPick(ctx, st, 'd1', null), isFalse);
-    // No hub here: 下岗 stops at once, but the pick is still the card menu's.
-    expect(await handleHostCardPick(ctx, st, 'd1', 'host-retire'), isTrue);
-    expect(st.said, ['没能下岗：连不上这台设备']);
   });
 
   testWidgets('a second request while one is in flight is one request', (tester) async {

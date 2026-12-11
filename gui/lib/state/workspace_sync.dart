@@ -1,5 +1,5 @@
 // 项目和常用 as a synced document (sync spec §7.3): one keyed item per project (`p:<id>`) and per favourite
-// (`f:<device>/<bundle>`), and one per device tagged with 自由区 (`z:<device>`). Kept in `shared/projects.json`
+// (`f:<device>/<bundle>`), and one per device tagged with 自由区 (`z:<device>`), one per session in 「所有项目」 (`e:<device>/<bundle>`) and one per device in it (`a:<device>`). Kept in `shared/projects.json`
 // (`{"at", "by": <the device that wrote it>, "doc"}`). Versions up to 0.15.147 called it `workspace`, in two files that are
 // now only read (projects spec 2026-12-08 §4.2).
 import 'dart:convert';
@@ -20,21 +20,27 @@ List<MapEntry<String, Object?>> workspaceItems(Workspace w) => [
       for (final p in w.projects) MapEntry('p:${p.id}', _projectJson(p)),
       for (final f in w.favorites) MapEntry('f:${f.key}', _favJson(f)),
       for (final d in w.freeZoneDevices) MapEntry('z:$d', {'device': d}),
+      for (final a in w.everywhere) MapEntry('e:${a.key}', _favJson(a)),
+      for (final d in w.everywhereDevices) MapEntry('a:$d', {'device': d}),
     ];
 
 /// The workspace in [d], items that do not read skipped.
 Workspace workspaceOf(KeyedDoc d) {
-  final projects = <Object?>[], favorites = <Object?>[];
-  final free = <String>{};
+  final projects = <Object?>[], favorites = <Object?>[], everywhere = <Object?>[];
+  final free = <String>{}, allDevices = <String>{};
   for (final k in d.keys) {
     final v = d.items[k]!.v;
     if (k.startsWith('p:')) projects.add(v);
     if (k.startsWith('f:')) favorites.add(v);
+    if (k.startsWith('e:')) everywhere.add(v);
+    if (k.startsWith('a:') && v is Map && v['device'] is String && (v['device'] as String).isNotEmpty) {
+      allDevices.add(v['device'] as String);
+    }
     if (k.startsWith('z:') && v is Map && v['device'] is String && (v['device'] as String).isNotEmpty) {
       free.add(v['device'] as String);
     }
   }
-  final w = Workspace(freeZoneDevices: free.toList());
+  final w = Workspace(freeZoneDevices: free.toList(), everywhereDevices: allDevices.toList());
   for (final p in projects) {
     try {
       w.projects.addAll(Workspace.fromJson({'version': workspaceVersion, 'projects': [p]}).projects);
@@ -43,6 +49,11 @@ Workspace workspaceOf(KeyedDoc d) {
   for (final f in favorites) {
     try {
       w.favorites.addAll(Workspace.fromJson({'version': workspaceVersion, 'favorites': [f]}).favorites);
+    } catch (_) {}
+  }
+  for (final e in everywhere) {
+    try {
+      w.everywhere.addAll(Workspace.fromJson({'version': workspaceVersion, 'favorites': [e]}).favorites);
     } catch (_) {}
   }
   return w;

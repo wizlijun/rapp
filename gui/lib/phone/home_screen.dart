@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../ui/access_setup.dart' show openAccessPage;
 import '../ui/host_badge.dart';
-import '../ui/host_card_menu.dart' show hostDetailActions, showHostCardMenu;
+import '../ui/host_card_menu.dart' show hostCardMenu, hostLabels;
 import '../ui/host_slot.dart' show hostLookOf;
 import '../ui/local_terms.dart' show termRowCard;
 import '../ui/host_settings_page.dart' show openHostSetUp;
@@ -500,8 +500,7 @@ class _HomeScreenState extends State<HomeScreen> {
             onTap: () => _nav.enter(key),
             now: _s.now(),
             onAnswer: (keys) => _s.hub?.replyTerm(id, row.id, seq: row.ps?.seq, keys: keys),
-            onMenu: (c, at) => showHostCardMenu(c, _s, id, at),
-            detailActions: hostDetailActions(_s, id),
+            menu: (d) => hostCardMenu(_s, id, detail: d, labels: hostLabels(_s, id, row)),
           ),
         ),
       ));

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/host_presence.dart';
 import 'package:rapp/hub_client.dart';
@@ -102,21 +103,26 @@ void main() {
     expect(find.byType(HostBadge), findsOneWidget);
   });
 
-  Color bar(WidgetTester tester, String id) => tester
-      .widget<Container>(find.descendant(of: card(id), matching: find.byKey(const Key('host-card-bar'))))
-      .color!;
+  Color frame(WidgetTester tester, String id) => ((tester
+          .widget<Container>(find.descendant(of: card(id), matchRoot: true, matching: find.byWidgetPredicate((w) => w is Container && w.decoration is BoxDecoration && (w.decoration! as BoxDecoration).border is Border)).first)
+          .decoration! as BoxDecoration)
+      .border! as Border)
+      .top
+      .color;
 
-  testWidgets('waiting_host_bar', (tester) async {
+  testWidgets('waiting_host_frame_accent', (tester) async {
     await boot(tester, state: 'blocked', kind: 'permission');
     final tk = RappTokens.of(tester.element(card('ma')));
-    expect(bar(tester, 'ma'), tk.accent);
-    expect(bar(tester, 'mb'), tk.accent);
+    expect(find.byKey(const Key('host-card-bar')), findsNothing);
+    expect(frame(tester, 'ma'), tk.accent);
+    expect(frame(tester, 'mb'), tk.accent);
   });
 
-  testWidgets('idle_host_bar', (tester) async {
+  testWidgets('idle_host_frame_plain', (tester) async {
     await boot(tester);
     final tk = RappTokens.of(tester.element(card('ma')));
-    expect(bar(tester, 'ma'), tk.on);
+    expect(find.byKey(const Key('host-card-bar')), findsNothing);
+    expect(frame(tester, 'ma'), tk.line);
   });
 
   testWidgets('same_device_names_by_id', (tester) async {
@@ -141,10 +147,26 @@ void main() {
 
   testWidgets('host_card_menu', (tester) async {
     await boot(tester);
+    List<Key?> rows() => [
+          for (final w in tester.widgetList<InkWell>(
+              find.descendant(of: find.byKey(const Key('card-menu')), matching: find.byType(InkWell))))
+            w.key,
+        ];
     await tester.longPress(card('ma'));
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('设置…'), findsOneWidget);
+    expect(rows().first, const Key('host-menu-settings'));
+    expect(rows().last, const Key('host-menu-retire'));
     expect(find.text('下岗…'), findsOneWidget);
+    // Closed, its 「⋯」 opens the same menu.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byKey(const Key('card-menu')), findsNothing);
+    await tester.tap(find.byKey(const Key('more-phone-host-ma')));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(rows().first, const Key('host-menu-settings'));
   });
 
   testWidgets('fits_phone', (tester) async {

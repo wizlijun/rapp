@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/labels.dart';
@@ -142,6 +143,9 @@ void main() {
 
   Finder inside(String key, Finder f) => find.descendant(of: find.byKey(Key(key)), matching: f);
 
+  /// The key of the open menu's first row.
+  Key? firstRow() => tt.widget<InkWell>(find.descendant(of: find.byKey(const Key('card-menu')), matching: find.byType(InkWell)).first).key;
+
   Future<void> rightClick(WidgetTester tester, String key) async {
     await tester.tap(find.byKey(Key(key)), buttons: kSecondaryButton);
     await tester.pumpAndSettle();
@@ -226,16 +230,18 @@ void main() {
     expect(s.hint, contains('原来的目录没有记下，已在家目录新开'));
   });
 
-  testWidgets('the card menu: none before the table comes; edit checks what is typed; 还原 clears the label', (
+  testWidgets('no_label_table_detail_first: before the table comes the menu leads with 详情…; edit checks what is '
+      'typed; 还原 clears the label', (
     tester,
   ) async {
     await boot(tester, apps: ['a']);
     await showOverview(tester);
     await rightClick(tester, 'block-m1/a');
+    // No label table yet: the menu still opens, 详情… first, nothing to change in it.
+    expect(find.byKey(const Key('card-menu')), findsOneWidget);
     expect(find.byKey(const Key('label-edit')), findsNothing);
-    // With no menu, a right-click shows the card's detail: nothing to change in it.
-    expect(find.byKey(const Key('card-detail')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('card-detail-close')));
+    expect(firstRow(), const Key('menu-detail'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
 
     await table(1, {});
@@ -276,7 +282,7 @@ void main() {
     expect(inside('block-m1/a', find.text('写作')), findsNothing);
   });
 
-  testWidgets('a long-press shows the card in full, the label rows under it; 改标题和备注… opens the dialog', (
+  testWidgets('a long-press opens the menu: the preview, 改标题和备注… first; 详情… shows it in full', (
     tester,
   ) async {
     await boot(tester, apps: ['a']);
@@ -286,20 +292,53 @@ void main() {
     await showOverview(tester);
     await tester.longPress(find.byKey(const Key('block-m1/a')));
     await tester.pumpAndSettle();
+    expect(inside('card-menu-preview', find.text('写作')), findsOneWidget);
+    expect(firstRow(), const Key('label-edit'));
+    await tester.tap(find.byKey(const Key('menu-detail')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('card-menu')), findsNothing);
     final detail = find.byKey(const Key('card-detail'));
     expect(detail, findsOneWidget);
     expect(find.descendant(of: detail, matching: find.text('写作')), findsOneWidget);
     expect(find.descendant(of: detail, matching: find.text('长期写那本书')), findsOneWidget);
     expect(find.descendant(of: detail, matching: find.text('备注')), findsOneWidget);
     expect(find.descendant(of: detail, matching: find.text('设备')), findsOneWidget);
-    expect(find.byKey(const Key('label-reset')), findsOneWidget, reason: 'the label menu rows are under the detail');
+    await tester.tap(find.byKey(const Key('card-detail-close')));
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.byKey(const Key('block-m1/a')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('label-edit')));
     await tester.pumpAndSettle();
-    expect(detail, findsNothing);
+    expect(find.byKey(const Key('card-menu')), findsNothing);
     expect(find.textContaining('留空用默认'), findsOneWidget);
   });
 
-  testWidgets('a reset takes a labelled session that is not open off the list; a device without labels has no menu', (
+  testWidgets('standby_card_menu_order: a labelled card not open, with a project: 改标题和备注…, 打开, 还原, 详情…, 显示在', (
+    tester,
+  ) async {
+    await boot(tester, apps: ['a']);
+    await table(1, {
+      'b': {'title': '查资料', 'note': ''},
+    });
+    s.createProject('A');
+    await showOverview(tester);
+    await tester.longPress(find.byKey(const Key('block-m1/b')));
+    await tester.pumpAndSettle();
+    final rows = [for (final k in ['label-edit', 'menu-open', 'label-reset', 'menu-detail', 'menu-projects-title']) find.byKey(Key(k))];
+    for (final r in rows) {
+      expect(r, findsOneWidget);
+    }
+    expect(firstRow(), const Key('label-edit'));
+    final ys = [for (final r in rows) tester.getTopLeft(r).dy];
+    expect(ys, orderedEquals([...ys]..sort()));
+    expect(ys.toSet(), hasLength(ys.length));
+    expect(inside('menu-open', find.text('打开')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a reset takes a labelled session that is not open off the list; a device without labels has 详情… first', (
     tester,
   ) async {
     await boot(tester, apps: ['a']);
@@ -315,6 +354,7 @@ void main() {
     await settle(tester);
     await rightClick(tester, 'block-m1/a');
     expect(find.byKey(const Key('label-edit')), findsNothing);
+    expect(find.byKey(const Key('menu-detail')), findsOneWidget, reason: 'the first menu row is 详情…');
   });
 
   testWidgets('the side panel shows the same title and note, and the label-less default name on standby', (
@@ -365,6 +405,8 @@ void main() {
       await rightClick(tester, 'local-label-com.apple.Safari');
       await tester.tap(find.byKey(const Key('label-reset')));
       await settle(tester);
+      // The row runs once the menu is gone, so the column rebuilds a frame later.
+      await tester.pumpAndSettle();
       expect(m.resets.single, 'com.apple.Safari');
       expect(find.byKey(const Key('local-label-com.apple.Safari')), findsNothing);
     },

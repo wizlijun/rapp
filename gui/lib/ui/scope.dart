@@ -22,9 +22,12 @@ class Scope {
 /// project's id: those are UUIDs. A layout keeps it among its project ids; a session as [Member.free].
 const freeZoneTag = 'free-zone';
 
+/// The tag of a card that is in 「所有项目」: it is inside every scope. Not a project: [hasProject] and [scopeFor] ignore it.
+const allProjectsTag = 'all-projects';
+
 /// The ids of the projects whose members include [key], in [projects] order; then [freeZoneTag] when it is in
-/// 自由区 too. A session in no project has no tags.
-List<String> sessionTags(List<Project> projects, String key) {
+/// 自由区 too; then [allProjectsTag] when [key] is in [everywhere]. A session in no project has no tags.
+List<String> sessionTags(List<Project> projects, String key, {Set<String> everywhere = const {}}) {
   final ids = <String>[];
   var free = false;
   for (final p in projects) {
@@ -36,38 +39,36 @@ List<String> sessionTags(List<Project> projects, String key) {
     }
   }
   if (free) ids.add(freeZoneTag);
+  if (everywhere.contains(key)) ids.add(allProjectsTag);
   return ids;
 }
 
 /// Some existing project is among [tags].
 bool hasProject(Iterable<String> tags, List<Project> projects) => tags.any((t) => projects.any((p) => p.id == t));
 
-/// How many places the card's 「#」 counts: its existing projects, and 自由区 when it is there beside them.
-int tagCount(Iterable<String> tags, List<Project> projects) {
-  final n = tags.where((t) => projects.any((p) => p.id == t)).length;
-  return n == 0 ? 0 : n + (tags.contains(freeZoneTag) ? 1 : 0);
-}
-
 /// Tags of a record that remembers its project: [project] alone when set (empty if it is gone), else the session's.
-List<String> recordTags(List<Project> projects, {String? project, required String sessionKey}) {
-  if (project == null) return sessionTags(projects, sessionKey);
+List<String> recordTags(List<Project> projects,
+    {String? project, required String sessionKey, Set<String> everywhere = const {}}) {
+  if (project == null) return sessionTags(projects, sessionKey, everywhere: everywhere);
   return projects.any((p) => p.id == project) ? [project] : const [];
 }
 
 /// [recordTags] with each session's tags read once: make one per pass over a list (a build), not per record.
-List<String> Function(String? project, String sessionKey) recordTagger(List<Project> projects) {
+List<String> Function(String? project, String sessionKey) recordTagger(List<Project> projects,
+    {Set<String> everywhere = const {}}) {
   final ids = {for (final p in projects) p.id};
   final bySession = <String, List<String>>{};
   return (project, key) => project == null
-      ? bySession.putIfAbsent(key, () => sessionTags(projects, key))
+      ? bySession.putIfAbsent(key, () => sessionTags(projects, key, everywhere: everywhere))
       : ids.contains(project)
           ? [project]
           : const [];
 }
 
 /// Only existing projects count: project P needs P in [tags]; free zone needs none of them, or [freeZoneTag];
-/// all always.
+/// all always; [allProjectsTag] is in every scope.
 bool inScope(Scope s, Iterable<String> tags, List<Project> projects) {
+  if (tags.contains(allProjectsTag)) return true;
   switch (s.kind) {
     case ScopeKind.all:
       return true;

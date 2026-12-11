@@ -85,8 +85,7 @@ Widget? hostSlot(
       onAnswer: local != null
           ? (answer == null ? null : (keys) => answer(row, keys))
           : (keys) => state.hub?.replyTerm(deviceId, row.id, seq: row.ps?.seq, keys: keys),
-      onMenu: (c, at) => showHostCardMenu(c, state, deviceId, at),
-      detailActions: hostDetailActions(state, deviceId),
+      menu: (d) => hostCardMenu(state, deviceId, detail: d, labels: hostLabels(state, deviceId, row)),
     );
   }
   final key = 'host-slot-$deviceId';
