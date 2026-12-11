@@ -97,9 +97,16 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
     std::fs::write(&tmp, bytes).map_err(|e| format!("写不了 {}：{e}", tmp.display()))?;
+    rename_retry(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+/// `from` to `to`, tried again a few times when refused (on Windows, while another program has a file open).
+pub fn rename_retry(from: &Path, to: &Path) -> Result<(), String> {
     let mut last = None;
     for i in 0..TRIES {
-        match std::fs::rename(&tmp, path) {
+        match std::fs::rename(from, to) {
             Ok(()) => return Ok(()),
             Err(e) => last = Some(e),
         }
@@ -107,8 +114,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
             std::thread::sleep(PAUSE);
         }
     }
-    let _ = std::fs::remove_file(&tmp);
-    Err(format!("换不了 {}：{}", path.display(), last.map(|e| e.to_string()).unwrap_or_default()))
+    Err(format!("换不了 {}：{}", to.display(), last.map(|e| e.to_string()).unwrap_or_default()))
 }
 
 /// `line` at the end of `path`, on a line of its own.

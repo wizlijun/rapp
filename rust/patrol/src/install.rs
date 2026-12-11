@@ -137,6 +137,24 @@ mod tests {
         }
     }
 
+    /// English-names spec §4.3, §5 item 7: the skills use the new names only, and leave the rename to the owner.
+    #[test]
+    fn the_skills_use_new_names_and_leave_the_rename_to_the_owner() {
+        for src in SKILLS {
+            for (_, old) in crate::names::DOCS {
+                assert!(!src.contains(old), "{old}");
+            }
+            for old in ["派活/", "实验/", "巡检日志.md", "已发.md"] {
+                assert!(!src.contains(old), "{old}");
+            }
+        }
+        let patrol = skill(SKILLS[0]).unwrap().body;
+        assert!(patrol.contains("不运行 `rapp host rename`") && patrol.contains("提给东家"), "{patrol}");
+        for why in ["Host 目录还在用中文文件名", "Host 目录的文件换成了英文名", "又出现了"] {
+            assert!(patrol.contains(why), "{why}");
+        }
+    }
+
     #[test]
     fn install_claude_and_codex_block_replaced() {
         let t = tempfile::tempdir().unwrap();
