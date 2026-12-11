@@ -2,7 +2,7 @@
 
 use rand::Rng;
 
-const BASE62: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+const BASE62: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 /// `<date>-<ASCII stem, at most 40>-<tail>`. A stem with no ASCII letter or digit (a Chinese name) gives
 /// `untitled-<8 hex of FNV-1a-64 of the file name>`. A name that begins with a date keeps that date.
@@ -59,7 +59,10 @@ pub fn edit_token(rng: &mut impl Rng) -> String {
 /// The Worker's `^\d{4}-\d{2}-\d{2}-[a-z0-9-]{1,50}(?:-[a-zA-Z0-9]{2,4})?$`.
 pub fn valid(slug: &str) -> bool {
     let b = slug.as_bytes();
-    if b.len() < 12 || split_date(&slug[..10.min(slug.len())]).is_none() || b[10] != b'-' || !slug.is_char_boundary(11) {
+    if b.len() < 12 || b.get(10) != Some(&b'-') || !slug.is_char_boundary(10) || !slug.is_char_boundary(11) {
+        return false;
+    }
+    if split_date(&slug[..10]).is_none() {
         return false;
     }
     let rest = &slug[11..];
@@ -81,6 +84,7 @@ mod tests {
         assert_eq!(slug("2026-01-02-notes.md", "2026-12-11", "x1y"), "2026-01-02-notes-x1y");
         let cn = slug("周报.md", "2026-12-11", "Zz9");
         assert!(cn.starts_with("2026-12-11-untitled-") && cn.ends_with("-Zz9"), "{cn}");
+        assert_eq!(cn, "2026-12-11-untitled-a57cdec2-Zz9", "NoteMD's FNV-1a-64, first 8 hex, of the name's UTF-8 bytes");
         assert_eq!(cn.len(), "2026-12-11-untitled-".len() + 8 + 4);
         assert_eq!(cn, slug("周报.md", "2026-12-11", "Zz9"), "the same name gives the same slug");
         let long = slug(&format!("{}.md", "a".repeat(80)), "2026-12-11", "abc");
@@ -89,6 +93,7 @@ mod tests {
         }
         assert!(!valid("2026-12-11-a-aB3-2"), "NoteMD's -2 retry is refused by the Worker");
         assert!(!valid("2026-12-11-") && !valid("x") && !valid("2026-12-11-周"));
+        assert!(!valid("2026-12-1周x") && !valid("2026-12-1周xyz") && !valid("周周周周周周周周周周周周"));
         let t = edit_token(&mut rand::rng());
         assert!(t.len() == 32 && t.bytes().all(|b| b.is_ascii_hexdigit()));
         let t = tail(&mut rand::rng());

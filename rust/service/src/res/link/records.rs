@@ -96,6 +96,7 @@ impl Records {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension("json.tmp");
+        let _ = std::fs::remove_file(&tmp);
         let mut o = std::fs::OpenOptions::new();
         o.write(true).create(true).truncate(true);
         #[cfg(unix)]

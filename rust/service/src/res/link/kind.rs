@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+#[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
     Markdown,
     Html,
