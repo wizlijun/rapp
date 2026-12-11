@@ -12,6 +12,7 @@ import 'load_model.dart';
 import 'log_view.dart';
 import 'state/service_switch.dart';
 import 'term/files_api.dart';
+import 'term/link_api.dart';
 import 'term/lease.dart' show LeaseApi;
 import 'term/term_id.dart';
 import 'terminal_apps.dart';
@@ -1514,7 +1515,7 @@ class HubLeases implements LeaseApi {
 }
 
 /// The files of sessions on a phone or tablet, which has no service: the hub asks the other device itself.
-class HubFiles implements FilesApi {
+class HubFiles implements FilesApi, LinkApi {
   HubFiles(this.hub);
   final HubClient hub;
 
@@ -1546,6 +1547,15 @@ class HubFiles implements FilesApi {
   Future<({String app, String name})> openThere(String device, String addr) async {
     try {
       return openedIn(await hub._request({'cmd': 'res_open', 'id': device, 'addr': addr}, 'res_open'));
+    } on HubException catch (e) {
+      throw FileError(e.message);
+    }
+  }
+
+  @override
+  Future<Linked> link(String device, {String? term, required String path, required Map<String, Object> settings}) async {
+    try {
+      return linkedIn(await hub._request({'cmd': 'res_link', 'id': device, 'term': ?term, 'path': path, ...settings}, 'res_link'));
     } on HubException catch (e) {
       throw FileError(e.message);
     }

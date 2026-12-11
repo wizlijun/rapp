@@ -164,6 +164,18 @@ void main() {
         await expectLater(f, throwsA(isA<FileError>().having((e) => e.why, 'why', 'no app')));
       });
 
+      test('has a link made on its device, and says why not', () async {
+        const s = <String, Object>{'base': 'https://s', 'key': 'k', 'days': 0};
+        var f = files.link('111', path: '/a', settings: s);
+        expect(t.sent.last, {'cmd': 'res_link', 'id': '111', 'path': '/a', 'base': 'https://s', 'key': 'k', 'days': 0, 'req': anything});
+        answer({'event': 'res_link', 'id': '111', 'url': 'https://s/x', 'expires_at': null, 'updated': false});
+        final l = await f;
+        expect((l.url, l.expiresAt, l.updated), ('https://s/x', null, false));
+        f = files.link('111', path: '/a', settings: s);
+        answer({'event': 'error', 'error': 'unknown op'});
+        await expectLater(f, throwsA(isA<FileError>().having((e) => e.why, 'why', 'unknown op')));
+      });
+
       test('says what is in a folder, and why not', () async {
         var f = files.listDir('111', 'rapp://111/t/w/docs');
         expect(t.sent.last, {'cmd': 'res_dir', 'id': '111', 'addr': 'rapp://111/t/w/docs', 'req': anything});

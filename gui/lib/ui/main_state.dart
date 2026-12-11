@@ -40,6 +40,7 @@ import '../state/apps_sync.dart';
 import '../state/doc_sync.dart';
 import '../state/host_call_doc.dart';
 import '../state/share_link_doc.dart';
+import '../term/link_api.dart';
 import '../state/inputs_sync.dart';
 import '../state/needs_quiet.dart';
 import '../state/panes_sync.dart';
@@ -705,6 +706,15 @@ class MainState extends ChangeNotifier {
   SessionPort? portOf(Object sid) => termPort?.owns(sid) == true ? termPort : port;
 
   final FilesApi? _filesApi;
+
+  /// Who has a device make a link; null when the files api cannot.
+  LinkApi? get linkApi => _filesApi is LinkApi ? _filesApi as LinkApi : null;
+
+  /// What a menu needs to make a link for [path]; null without a [linkApi].
+  ShareLinkTarget? linkTarget(String device, String? term, String path) {
+    final api = linkApi;
+    return api == null ? null : ShareLinkTarget(api: api, doc: shareLinkDoc, device: device, term: term, path: path);
+  }
 
   /// Whether a press only brings the app's window to the front; null on a phone or tablet, where none does.
   final WindowFront? windowFront;
