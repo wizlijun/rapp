@@ -52,19 +52,18 @@ final _menu = CardMenu(detail: CardDetail(lines: cardLines(title: 'Tessa', kind:
 final _png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=');
 
 void main() {
-  testWidgets('text_aligns_with_plain_card', (tester) async {
-    await tester.pumpWidget(_app(Column(mainAxisSize: MainAxisSize.min, children: [
-      _card(),
-      _card(host: _tessa, frame: const Key('h'), menu: _menu),
-    ])));
-    final plain = tester.getTopLeft(find.text('claude · rapp')).dx;
-    expect(tester.getTopLeft(_name).dx, plain);
-    // The second lines too.
-    expect(tester.getTopLeft(find.byKey(const Key('second-[<\'h\'>]'))).dx,
-        tester.getTopLeft(find.byKey(const Key('second-[<\'f\'>]'))).dx);
-    // The avatar's centre is where the plain card's lamp's is.
-    expect(tester.getCenter(find.byType(HostAvatar)).dx, tester.getCenter(find.byType(StatusLamp).first).dx);
-    expect(tester.getCenter(find.byType(HostAvatar)).dx - tester.getTopLeft(find.byKey(const Key('h'))).dx, 17.5);
+  testWidgets('avatar_even_room_both_sides', (tester) async {
+    // User 2026-12-11: 「Host 卡片上的图标靠左了一些，请保持左右间隔」.
+    await tester.pumpWidget(_app(_card(host: _tessa, frame: const Key('h'), menu: _menu)));
+    final avatar = tester.getRect(find.byType(HostAvatar));
+    final card = tester.getRect(find.byKey(const Key('h')));
+    final left = avatar.left - (card.left + 1); // inside the 1 border
+    final toTitle = tester.getTopLeft(_name).dx - avatar.right;
+    final toSecond = tester.getTopLeft(find.byKey(const Key('second-[<\'h\'>]'))).dx - avatar.right;
+    expect(avatar.width, hostCardAvatarSize);
+    expect(left, hostAvatarGap);
+    expect(toTitle, hostAvatarGap);
+    expect(toSecond, hostAvatarGap);
   });
 
   testWidgets('second_line_not_cut', (tester) async {
