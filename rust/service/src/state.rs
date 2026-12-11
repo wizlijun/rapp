@@ -175,6 +175,8 @@ pub struct State {
     pub screen: Option<Arc<crate::screen::Follow>>,
     /// The Host, while the Host component runs one (set by it, read by the AI usage component).
     pub host_now: Mutex<Option<crate::host::HostNow>>,
+    /// The way in to the Host component's run, for `host_act` (Host apply-now spec).
+    pub host_ctl: crate::host::Ctl,
     /// When this service started, in Unix seconds.
     pub started_at: u64,
 }

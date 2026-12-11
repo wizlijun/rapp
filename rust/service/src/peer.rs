@@ -394,7 +394,9 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
         // The Host's profile (Host profile spec §4.7): a key-trusted device only.
         Ok(Op::HostProfile { avatar }) => crate::host::serve::request(state, s, &peer, avatar.as_deref()).await,
         // The Host's settings and putting a Host to work (Host settings spec §6): a key-trusted device only.
-        Ok(op @ (Op::HostGet | Op::HostSet { .. } | Op::HostInit { .. } | Op::HostCron { .. })) => crate::host::settings::request(state, s, &peer, op).await,
+        Ok(op @ (Op::HostGet | Op::HostSet { .. } | Op::HostInit { .. } | Op::HostCron { .. } | Op::HostAct { .. })) => {
+            crate::host::settings::request(state, s, &peer, op).await
+        }
         _ => reply_and_finish(&mut s, err("unknown op")).await,
     }
 }
