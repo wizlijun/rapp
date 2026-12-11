@@ -1246,6 +1246,15 @@ void main() {
         await expectLater(files.link('111', path: '/a', settings: s), throwsA(isA<FileError>().having((e) => e.why, 'why', 'bad reply')));
       });
 
+      test('a link from a service that is not running fails with its words, not an exception of the service', () async {
+        final dead = ServiceFiles(ServiceMonitor(readToken: () async => null, port: 1));
+        await expectLater(dead.link('111', path: '/a', settings: const {}),
+            throwsA(isA<FileError>().having((e) => e.why, 'why', 'service not running')));
+        svc.replies['res_link'] = {'ok': false};
+        await expectLater(files.link('111', path: '/a', settings: const {}),
+            throwsA(isA<LinkError>().having((e) => e.why, 'why', 'bad reply')));
+      });
+
       test('says what is in a folder, and why not', () async {
         svc.replies['res_dir'] = {
           'ok': true,

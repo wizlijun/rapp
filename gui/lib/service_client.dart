@@ -1204,9 +1204,11 @@ class ServiceFiles implements FilesApi, LinkApi {
       if (m['ok'] == false) {
         // Only this computer's own service answers `unknown cmd`.
         if (m['error'] == 'unknown cmd') throw const FileError(oldService);
-        throw LinkError('${m['error']}', name: m['name'] as String?);
+        throw LinkError(m['error']?.toString() ?? 'bad reply', name: m['name'] as String?);
       }
       return linkedIn(m);
+    } on ServiceException catch (e) {
+      throw FileError(e.message == 'unknown cmd' ? oldService : e.message);
     } finally {
       c?.close();
     }
