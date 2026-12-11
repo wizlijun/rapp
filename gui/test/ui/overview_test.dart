@@ -1086,7 +1086,9 @@ void main() {
       await show(tester);
       expect(card(1), findsNothing);
       for (final (i, word) in [(8, '由 boss 开的'), (7, '原来由 boss 开的')]) {
-        expect(tester.getSize(card(i)).width, 204);
+        // One level in: 16 narrower than its column (220 at the least; the wall stretches it).
+        expect(tester.getSize(card(i)).width, tester.getSize(find.byKey(const Key('column-m1'))).width - 16);
+        expect(tester.getSize(card(i)).width, greaterThanOrEqualTo(204));
         expect(find.descendant(of: card(i), matching: find.text('claude · 在干活 42% · terminal $i')), findsOneWidget);
         final words = find.descendant(of: card(i), matching: find.text(word));
         expect(tester.renderObject<RenderParagraph>(words).didExceedMaxLines, isFalse, reason: word);
@@ -2710,7 +2712,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump();
       expect(find.byKey(const Key('flight-m1')), findsNothing);
-      expect(tester.getSize(find.byKey(const Key('column-m1'))).width, 220);
+      expect(tester.getSize(find.byKey(const Key('column-m1'))).width, greaterThanOrEqualTo(220));
     });
 
     testWidgets('a column that a fold moves slides to its new place with the flight', (tester) async {
@@ -2733,6 +2735,34 @@ void main() {
       expect(mid, lessThan(was));
       expect(mid, greaterThan(now));
     });
+
+    for (final w in <double>[900, 1194, 1700, 2400]) {
+      testWidgets('open devices share the row and fill it at ${w.toInt()} wide', (tester) async {
+        hosts = [for (var i = 1; i <= 14; i++) {'id': 'm$i', 'name': 'dev$i'}];
+        await boot(tester);
+        tester.view.physicalSize = Size(w, 900);
+        s.toggleOverview();
+        await tester.pumpWidget(wrap(SizedBox(width: w, height: 700, child: Overview(state: s))));
+        await tester.pump();
+        final rects = [for (var i = 1; i <= 14; i++) tester.getRect(find.byKey(Key('column-m$i')))];
+        for (final r in rects) {
+          expect(r.width, greaterThanOrEqualTo(220));
+          expect(r.width, closeTo(rects.first.width, 0.001));
+        }
+        // The first row: gaps of 12 between, and its right edge meets the screen's right margin.
+        final first = [for (final r in rects) if (r.top == rects.first.top) r];
+        for (var i = 1; i < first.length; i++) {
+          expect(first[i].left - first[i - 1].right, closeTo(12, 0.001));
+        }
+        final perRow = first.length;
+        if (rects.length > perRow) {
+          final left = tester.getTopLeft(find.byType(Overview)).dx;
+          expect(first.last.right, closeTo(left + w - 12, 0.01));
+          // The next row starts at the same left edge.
+          expect(rects[perRow].left, closeTo(first.first.left, 0.001));
+        }
+      });
+    }
 
     testWidgets('with 本机 open, the cards stand under its column', (tester) async {
       await boot(tester);
@@ -2761,7 +2791,7 @@ void main() {
       expect(s.prefs.foldedDevices, {'m1'});
       await tester.tap(find.byKey(const Key('column-m1-folded')));
       await tester.pump();
-      expect(tester.getSize(find.byKey(const Key('column-m1'))).width, 220);
+      expect(tester.getSize(find.byKey(const Key('column-m1'))).width, greaterThanOrEqualTo(220));
       expect(s.prefs.foldedDevices, isEmpty);
     });
 
