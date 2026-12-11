@@ -123,6 +123,11 @@ impl Worker {
         Ok(Worker { base, key, tmp })
     }
 
+    /// The address it was given, as it is used: lowercase scheme, no trailing `/`.
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
     /// The page `slug` with `html`, for `ttl` seconds. The reply's address.
     pub async fn publish(&self, slug: &str, token: &str, html: &str, ttl: u64, name: &str) -> Result<String, WErr> {
         let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();

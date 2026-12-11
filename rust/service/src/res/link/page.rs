@@ -133,7 +133,7 @@ fn resolve(reference: &str, folder: &Path, home: &Path, data: &Path) -> Option<(
         return None;
     }
     if let (Some(colon), slash) = (reference.find(':'), reference.find('/')) {
-        if slash.map_or(true, |s| colon < s) {
+        if slash.is_none_or(|s| colon < s) {
             return None;
         }
     }
