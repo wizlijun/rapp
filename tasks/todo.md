@@ -4362,4 +4362,4 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 对方设备是旧版本：提示「对方的 rApp 要升级才能生成外链」
 - [ ] 终端里 `rapp res link <文件>`：有中心服务文档时出链接；没填时提示「先在 rApp 的中心服务设置里填分享外链」
 - [ ] Windows 机器：跑 `scripts/check-windows.ps1`（走 curl.exe 的路径）
-- 门禁（本分支，Mac）：cargo test、clippy -D warnings、flutter analyze、flutter test 通过；已知与本分支无关的环境失败：`the_host_is_marked_while_the_component_is_on`（host_component，本机稳定失败，本分支没动 Host 代码）
+- 门禁（本分支，Mac）：cargo test、clippy -D warnings、flutter analyze、flutter test 通过；`the_host_is_marked_while_the_component_is_on` 在合并 main 后通过（是 main 上修好的）；Windows 只在 Mac 上用 clippy 对 x86_64-pc-windows-msvc 做过类型检查，没在 Windows 机器上跑过门禁
