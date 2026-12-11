@@ -204,6 +204,7 @@ impl Component<State> for HostComponent {
                 cron_woke: Arc::default(),
                 cron_ok: true,
                 cron_problem: None,
+                osascript_tried: false,
             };
             host.watch(&ctx).await;
             if host.mem.reminder_stands() {
@@ -281,6 +282,9 @@ struct Host {
     cron_ok: bool,
     /// Why `say` could not be made a job, shown until it is.
     cron_problem: Option<String>,
+    /// `Bash(osascript *)` was put in the Host's deny list in this run, or tried: once a run, so that one the owner took
+    /// out is left out until the settings change.
+    osascript_tried: bool,
 }
 
 /// What a patrol that is due finds before it starts.
@@ -409,6 +413,23 @@ impl Host {
         // Not started, nor its program, while its harness is set to ask for nothing (exec-permission spec §4.10).
         let home = rapp_net::config::user_home().unwrap_or_default();
         let checked = if self.opts.checks { check::check(&self.cfg.start, &self.cfg.dir, &home) } else { Check::Fine };
+        let checked = match checked {
+            // Its settings were not there to read: the missing directory is what is said.
+            Check::Warn(_) if !dir_ok => Check::Fine,
+            Check::Warn(_) if !self.osascript_tried => {
+                self.osascript_tried = true;
+                let dir = self.cfg.dir.clone();
+                let r = unless_stopped(ctx, off_thread(move || rapp_patrol::install::deny_osascript(&dir))).await?;
+                // What failed names the Host's directory: only that it did goes to the log.
+                let ok = matches!(r, Some(Ok(_)));
+                self.state.log.event(if ok { Lvl::Info } else { Lvl::Warn }, "host_deny_osascript", json!({"ok": ok, "wrote": matches!(r, Some(Ok(true)))}));
+                match ok {
+                    true => check::check(&self.cfg.start, &self.cfg.dir, &home),
+                    false => Check::Warn(check::osascript_warn()),
+                }
+            }
+            c => c,
+        };
         self.told_allow_all(&checked);
         let blocked = matches!(checked, Check::AllowAll(_));
         // Not while its directory is not there: its disk may not be mounted.

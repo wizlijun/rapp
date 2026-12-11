@@ -288,6 +288,28 @@ fn guard(dir: &Path, program: &str, local: &Path) -> (Vec<PathBuf>, Vec<String>)
     }
 }
 
+/// The entry of Claude Code's deny list that keeps a Host on a Mac from driving other apps (exec-permission spec §4.10).
+pub const DENY_OSASCRIPT: &str = "Bash(osascript *)";
+
+/// Adds [`DENY_OSASCRIPT`] to `permissions.deny` of the Host directory's `.claude/settings.json`, in place (comments, order
+/// and the rest of the text kept; a file not there is made); whether it wrote. What it wrote wakes nobody
+/// (`refresh_rules`). A file it cannot read or understand is left, and why is the error.
+pub fn deny_osascript(dir: &Path) -> Result<bool, String> {
+    let p = dir.join(".claude").join("settings.json");
+    let text = match std::fs::read_to_string(&p) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("读不了 {}：{e}", p.display())),
+    };
+    let bom = if text.starts_with('\u{feff}') { "\u{feff}" } else { "" };
+    let body = &text[bom.len()..];
+    let Some(t) = jsonc::add_item(body, &["permissions", "deny"], &serde_json::json!(DENY_OSASCRIPT))? else { return Ok(false) };
+    store::write_atomic(&p, format!("{bom}{t}").as_bytes())?;
+    // Written all the same: at worst the next round reads it as the owner's change.
+    let _ = crate::round::refresh_rules(dir, &[p]);
+    Ok(true)
+}
+
 /// `text` without the block of the skills; none when it has none.
 fn without_block(text: &str) -> Option<String> {
     let (b, e) = (text.find(BEGIN)?, text.find(END)?);
@@ -667,6 +689,24 @@ mod tests {
     }
 
     /// A Host whose rapp-host.json names what it watches gets the place of its new skills watched too.
+    #[test]
+    fn deny_osascript_adds_the_entry_once_in_place() {
+        let t = tempfile::tempdir().unwrap();
+        let (d, f) = (t.path(), t.path().join(".claude/settings.json"));
+        assert_eq!(deny_osascript(d), Ok(true), "no file: made");
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+        assert_eq!(v["permissions"]["deny"], serde_json::json!([DENY_OSASCRIPT]));
+        assert_eq!(deny_osascript(d), Ok(false), "there already");
+        std::fs::write(&f, "{\n  // mine\n  \"permissions\": {\"deny\": [\"Read(./.env)\"]},\n  \"model\": \"x\"\n}\n").unwrap();
+        assert_eq!(deny_osascript(d), Ok(true));
+        let got = std::fs::read_to_string(&f).unwrap();
+        assert!(got.contains("// mine") && got.contains("\"model\": \"x\""), "{got}");
+        assert_eq!(jsonc::value(&jsonc::parse(&got).unwrap())["permissions"]["deny"], serde_json::json!(["Read(./.env)", DENY_OSASCRIPT]));
+        std::fs::write(&f, "{ not json").unwrap();
+        assert!(deny_osascript(d).is_err());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "{ not json", "left as it was");
+    }
+
     #[test]
     fn install_watches_where_it_wrote() {
         let h = |p: &str| Harness::parse(p).unwrap();

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart' show PlatformException;
 import '../mobile_channel.dart';
 import '../platform_caps.dart';
 import '../system_open.dart';
+import '../term/link_api.dart' show ShareLinkTarget;
 import '../ui/resources_state.dart' show hhmm;
 import 'beside.dart';
 import 'md_view.dart' show isTooHigh;
@@ -88,7 +89,8 @@ class ViewFile {
       this.deviceName = '',
       this.staleLine,
       this.beside,
-      this.preview});
+      this.preview,
+      this.link});
 
   /// Of the preview, when there is one: the file itself is not here.
   final String path;
@@ -107,6 +109,9 @@ class ViewFile {
 
   /// What [path] is a smaller copy of; null: it is the file itself.
   final PreviewOf? preview;
+
+  /// Who makes a link for [source] on its device (分享外链); null: none can be made from here.
+  final ShareLinkTarget? link;
 }
 
 /// The preview of a picture or video, of [bytes]. The file itself has [orig] bytes and is [width] × [height] (null: not

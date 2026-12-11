@@ -7,6 +7,7 @@ import '../data_relocate.dart';
 import '../paths.dart';
 import '../platform_caps.dart';
 import '../service_client.dart';
+import '../state/share_link_doc.dart';
 import '../state/state_sync.dart';
 import 'data_section.dart';
 import 'linux_update_section.dart';
@@ -22,6 +23,7 @@ class GlobalSections extends StatelessWidget {
     this.relocate,
     this.hooks,
     this.stateSync,
+    this.shareLink,
     this.openPage = openInstallerPage,
     this.platform,
   });
@@ -30,6 +32,9 @@ class GlobalSections extends StatelessWidget {
 
   /// Null (tests): no 中心服务 block.
   final StateSync? stateSync;
+
+  /// Null (tests): no 分享外链 row.
+  final ShareLinkDoc? shareLink;
 
   /// The current data root; the caller rebuilds when it changes.
   final DataDir data;
@@ -71,7 +76,7 @@ class GlobalSections extends StatelessWidget {
               onSetAuto: (on) => m.setUpdate(autoUpdate: on),
               onOpenPage: (page) => openPage(page).catchError((_) {}),
             ),
-          if (stateSync != null) StateSection(sync: stateSync!),
+          if (stateSync != null) StateSection(sync: stateSync!, shareLink: shareLink),
           DataSection(data: data, relocate: relocate),
         ]);
       },

@@ -247,10 +247,13 @@ fn bad_requests_are_logged_once_per_window() {
     assert_eq!(h.log().matches("bad request from").count(), 1, "{}", h.log());
 }
 
-/// A connection the daemon closed on its own: EOF (or reset) well before the first-line timeout.
-fn closed_soon(s: &mut std::os::unix::net::UnixStream) -> bool {
+/// Whether the daemon has closed `s`, waiting up to `wait` for it. macOS will not set a timeout on a socket that is
+/// closed already (EINVAL): that one is closed.
+fn closed_within(s: &mut std::os::unix::net::UnixStream, wait: Duration) -> bool {
     use std::io::Read;
-    s.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+    if s.set_read_timeout(Some(wait)).is_err() {
+        return true;
+    }
     match s.read(&mut [0u8; 16]) {
         Ok(0) => true,
         Ok(_) => false,
@@ -258,37 +261,72 @@ fn closed_soon(s: &mut std::os::unix::net::UnixStream) -> bool {
     }
 }
 
+/// Long enough for anything the daemon does at once, however busy the machine.
+const WAIT: Duration = Duration::from_secs(10);
+
+/// A connection the daemon may close the moment it takes it (past the cap of idle ones), so no timeout is set here:
+/// macOS will not set one on a socket that is closed already (EINVAL). `closed_within` sets its own.
+fn connect_maybe_closed(h: &H) -> std::os::unix::net::UnixStream {
+    std::os::unix::net::UnixStream::connect(&h.sock).unwrap()
+}
+
+/// Until a `status` is answered: connections may still be closing.
+fn wait_status_ok(h: &H, what: &str) {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let mut s = connect_maybe_closed(h);
+        let mut line = String::new();
+        if s.set_read_timeout(Some(WAIT)).is_ok() && s.write_all(b"{\"cmd\":\"status\"}\n").is_ok() {
+            let _ = BufReader::new(s).read_line(&mut line);
+        }
+        if line.contains("\"ok\":true") {
+            return;
+        }
+        assert!(Instant::now() < deadline, "status never answered {what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// F1: at most 64 connections may sit without a first line; more are closed at once, and an
-/// authenticated long-lived connection (hello) does not use one of the 64.
+/// authenticated long-lived connection (hello) does not use one of the 64. A slot comes back when its connection goes.
 #[test]
 fn idle_connections_are_capped() {
-    let first_line = Duration::from_secs(2);
+    // Far beyond the test: no idle connection times out while it runs, so a close here is the cap's, however slow
+    // the machine is.
     let h = H::start(Setup {
-        first_line_timeout: first_line,
+        first_line_timeout: Duration::from_secs(600),
         ..Setup::default()
     });
     let (v, _hello) = h.ask(json!({"cmd":"hello"}));
     assert_eq!(v, json!({"ok":true}));
-    let started = Instant::now();
-    let mut idle: Vec<_> = (0..64).map(|_| h.connect()).collect();
-    let mut extra = h.connect();
-    assert!(closed_soon(&mut extra), "the 65th idle connection was kept");
-    assert!(!closed_soon(idle.last_mut().unwrap()), "the 64th idle connection was closed");
-    assert!(started.elapsed() < first_line, "too slow to tell the cap from the timeout");
-    // Once the idle ones time out, ordinary requests are answered again.
-    let deadline = Instant::now() + first_line + Duration::from_secs(5);
-    loop {
-        let mut s = h.connect();
-        s.write_all(b"{\"cmd\":\"status\"}\n").unwrap();
-        let mut line = String::new();
-        let _ = BufReader::new(s).read_line(&mut line);
-        if line.contains("\"ok\":true") {
-            break;
-        }
-        assert!(Instant::now() < deadline, "status never answered after the flood");
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    let mut idle: Vec<_> = (0..64).map(|_| connect_maybe_closed(&h)).collect();
+    let mut extra = connect_maybe_closed(&h);
+    assert!(closed_within(&mut extra, WAIT), "the 65th idle connection was kept");
+    // Taken in order: the 64th was in before the 65th was turned away, and nothing but its timeout would close it.
+    assert!(!closed_within(idle.last_mut().unwrap(), Duration::from_millis(100)), "the 64th idle connection was closed");
     assert!(h.log().contains("too many connections"), "{}", h.log());
+    drop(idle);
+    wait_status_ok(&h, "after the idle connections went");
+}
+
+/// An idle connection is closed once the first-line timeout is up, and its slot comes back then.
+#[test]
+fn idle_connections_time_out() {
+    let first_line = Duration::from_millis(500);
+    let h = H::start(Setup {
+        first_line_timeout: first_line,
+        ..Setup::default()
+    });
+    let started = Instant::now();
+    let mut idle: Vec<_> = (0..64).map(|_| connect_maybe_closed(&h)).collect();
+    for (n, s) in idle.iter_mut().enumerate() {
+        assert!(closed_within(s, WAIT), "idle connection {n} was kept past its timeout");
+    }
+    // The daemon's clock starts when it takes the connection, after it was made.
+    assert!(started.elapsed() >= first_line, "closed before the timeout: {:?}", started.elapsed());
+    // Each slot is given back before its connection is closed.
+    let (v, _) = h.ask(json!({"cmd":"status"}));
+    assert_eq!(v["ok"], json!(true), "{v}");
 }
 
 #[test]

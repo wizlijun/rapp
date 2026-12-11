@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/mobile_channel.dart';
+import 'package:rapp/state/share_link_doc.dart';
+import 'package:rapp/term/link_api.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/view/browser.dart';
 import 'package:rapp/view/copy_page.dart';
@@ -15,6 +17,16 @@ import 'package:rapp/view/doc_actions.dart';
 import 'package:rapp/view/reader.dart';
 import 'package:rapp/view/show_copy.dart';
 import 'package:rapp/view/web_page.dart';
+
+/// Makes links and remembers whom it was asked for what.
+class _Links implements LinkApi {
+  final calls = <(String, String?, String)>[];
+  @override
+  Future<Linked> link(String device, {String? term, required String path, required Map<String, Object> settings}) async {
+    calls.add((device, term, path));
+    return const Linked('https://s.example/x');
+  }
+}
 
 class _Channel extends Fake implements MobileChannel {
   final backs = <String>[], shared = <String>[], files = <String>[];
@@ -104,6 +116,21 @@ void main() {
     await open(t, page());
     await t.tap(find.byKey(DocAction.share.key));
     expect(ch.shared, ['$dir/a.html']);
+  });
+
+  testWidgets('分享 offers 分享外链 for a page of a session', (t) async {
+    final links = _Links();
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (c) async => null);
+    addTearDown(() => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final doc = ShareLinkDoc(localDir: () => dir)..set(base: 'https://s.example', key: 'k', expiry: ShareExpiry.d30);
+    final f = page();
+    await open(t, ViewFile(path: f.path, source: f.source, device: '1', link: ShareLinkTarget(api: links, doc: doc, device: '1', path: f.source)));
+    await t.tap(find.byKey(DocAction.share.key));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('share-link')));
+    await t.pumpAndSettle();
+    expect(links.calls, [('1', null, '/w/a.html')]);
+    expect(ch.shared, isEmpty);
   });
 
   testWidgets('a tapped address opens a web page over it', (t) async {

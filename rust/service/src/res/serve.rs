@@ -1,5 +1,5 @@
 //! Session files between devices: what another device asks of this one (`request`), and asking another for a session's
-//! list (`list_of`). Getting a file from another is `fetch`, sending it one is `send`.
+//! list (`list_of`). Getting a file from another is `fetch`, sending it one is `send`, making one into a link `link`.
 
 use super::grants::{Grant, How};
 use super::local::{alive, here, in_time, list, now_ms, open, saved, size_of};
@@ -34,7 +34,7 @@ const TAKE_WAIT: Duration = Duration::from_secs(20);
 /// The same after the bytes of a file: what is still on its way (1 MiB in a channel) can take minutes through a slow relay.
 const TAKE_FILE_WAIT: Duration = Duration::from_secs(300);
 
-/// `res_list`, `res_dir`, `res_get`, `res_preview`, `res_put` or `res_open` from another device, behind the gate of the terminal requests. The access record
+/// `res_list`, `res_dir`, `res_get`, `res_preview`, `res_put`, `res_open` or `res_link` from another device, behind the gate of the terminal requests. The access record
 /// has the op and the result only: never a session, path or name; of a list only a refusal.
 pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyhow::Result<()> {
     let r = match op {
@@ -60,6 +60,11 @@ pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> an
         Op::ResOpen { term, path } => {
             let r = open_there(state, &term, &path, ("out", peer.id.clone())).await;
             log_request(state, peer, json!({"op": "res_open"}), &r);
+            r
+        }
+        Op::ResLink { term, path, base, key, days } => {
+            let r = super::link::serve(state, peer, &term, &path, (base, key, days)).await;
+            log_request(state, peer, json!({"op": "res_link"}), &r);
             r
         }
         Op::ResGet { term, path, offset, ui } => {

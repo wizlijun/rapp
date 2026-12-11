@@ -6,6 +6,7 @@ import 'package:rapp/pages/global_sections.dart';
 import 'package:rapp/pages/state_section.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/service_client.dart';
+import 'package:rapp/state/share_link_doc.dart';
 import 'package:rapp/state/state_config.dart';
 import 'package:rapp/state/state_sync.dart';
 import 'package:rapp/ui/tokens.dart';
@@ -120,6 +121,33 @@ void main() {
     sync.notifyListeners();
     await t.pump();
     expect(find.text('已连上 http://localhost:28003'), findsOneWidget);
+  });
+
+  testWidgets('the 中心服务 card has a 分享外链 row that opens the dialog', (t) async {
+    final doc = ShareLinkDoc(localDir: () => dir.path);
+    await t.pumpWidget(MaterialApp(
+      theme: themeDataFor(RappTheme.matrix),
+      home: Scaffold(body: SingleChildScrollView(child: StateSection(sync: sync, shareLink: doc))),
+    ));
+    expect(find.text('分享外链'), findsOneWidget);
+    expect(find.text('还没填'), findsOneWidget);
+    await t.tap(find.byKey(const Key('share-link-edit')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('share-link-base')), findsOneWidget);
+    await t.tap(find.text('取消'));
+    await t.pumpAndSettle();
+    doc.set(base: 'https://s.example', key: 'k', expiry: ShareExpiry.d90);
+    await t.pump();
+    expect(find.text('默认 90 天'), findsOneWidget);
+    doc.set(base: 'https://s.example', key: 'k', expiry: ShareExpiry.never);
+    await t.pump();
+    expect(find.text('默认永久'), findsOneWidget);
+
+    await t.pumpWidget(MaterialApp(
+      theme: themeDataFor(RappTheme.matrix),
+      home: Scaffold(body: SingleChildScrollView(child: StateSection(sync: sync))),
+    ));
+    expect(find.byKey(const Key('share-link-row')), findsNothing);
   });
 
   testWidgets('GlobalSections on Linux shows LinuxUpdateSection, StateSection and 0600 state.json', (t) async {

@@ -10,6 +10,7 @@ import '../mobile_channel.dart';
 import '../ui/tokens.dart';
 import 'browser.dart';
 import 'doc_actions.dart';
+import 'share_link.dart' show shareMenu;
 import 'show_copy.dart';
 import 'viewer_page.dart' show KeepKeys;
 import 'web_page.dart';
@@ -81,7 +82,9 @@ class _CopyPageState extends State<CopyPage> {
     }
   }
 
-  Future<void> _share() async {
+  Future<void> _share() => shareMenu(context, file: _shareFile, link: widget.file.link);
+
+  Future<void> _shareFile() async {
     try {
       await _ch.share(widget.file.path);
     } catch (_) {

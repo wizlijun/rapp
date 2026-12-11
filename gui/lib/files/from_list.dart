@@ -9,12 +9,14 @@ import '../mobile_channel.dart';
 import '../phone/widgets.dart' show phoneTap, phoneWhen;
 import '../platform_caps.dart';
 import '../system_open.dart';
+import '../term/link_api.dart' show ShareLinkTarget;
 import '../ui/controls.dart';
 import '../ui/main_state.dart';
 import '../ui/resources_state.dart' show sizeText;
 import '../ui/tokens.dart';
 import '../view/show_copy.dart';
 import '../view/reader.dart';
+import '../view/share_link.dart' show boxOf, linkable, shareMenu;
 import 'from_store.dart';
 
 /// So many files of one device are shown before the person asks for the rest.
@@ -147,7 +149,8 @@ class _FromListState extends _OfFilesState<FromList, List<FromFile>> {
           source: source ?? f.path,
           device: f.device,
           deviceName: _state.knownName(f.device) ?? '',
-          staleLine: gotWords(f.at, sent: source == null)),
+          staleLine: gotWords(f.at, sent: source == null),
+          link: _linkOf(f)),
       openLocal: widget.openLocal,
       reveal: widget.reveal,
       view: (v) async {
@@ -155,6 +158,13 @@ class _FromListState extends _OfFilesState<FromList, List<FromFile>> {
       },
     );
     if (words != null) _tell(words);
+  }
+
+  /// Who has the device [f] came from make a link for it (分享外链); null when it was sent here, or that device is not known
+  /// or out of reach.
+  ShareLinkTarget? _linkOf(FromFile f) {
+    final source = f.source;
+    return source == null || _state.deviceOffline(f.device) ? null : _state.linkTarget(f.device, null, source);
   }
 
   Future<void> _share(FromFile f) async {
@@ -189,6 +199,11 @@ class _FromListState extends _OfFilesState<FromList, List<FromFile>> {
     final when = phoneWhen(f.at.millisecondsSinceEpoch ~/ 1000, DateTime.now());
     Widget button(String name, String label, Future<void> Function(FromFile f) act) =>
         RappButton.secondary(key: Key('from-$name-${f.path}'), label: label, onPressed: () => unawaited(act(f)));
+    final link = _linkOf(f);
+    // 分享 with 分享外链 under it; on a computer, where 显示位置 takes its place, only for a file a link can be made of.
+    Widget share(Future<void> Function(FromFile f) first, String label) => Builder(
+        builder: (at) => button('share', '分享',
+            (f) => shareMenu(context, file: () => first(f), link: link, at: boxOf(at), fileLabel: label)));
     return Container(
       key: Key('from-${f.path}'),
       margin: EdgeInsets.only(bottom: gap),
@@ -208,7 +223,12 @@ class _FromListState extends _OfFilesState<FromList, List<FromFile>> {
             runSpacing: gap,
             children: [
               button('open', '打开', _open),
-              caps.systemOpen ? button('share', '分享', _share) : button('reveal', '显示位置', _reveal),
+              if (caps.systemOpen)
+                share(_share, '分享文件')
+              else if (link != null && linkable(link.path))
+                share(_reveal, '显示位置')
+              else
+                button('reveal', '显示位置', _reveal),
               button('delete', '删除', _delete),
             ],
           ),

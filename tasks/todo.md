@@ -4078,7 +4078,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] Windows 的窗口提示行（holder 在 Windows 上还没有）。
 - [ ] ESC7/ESC8：提示行存取光标会盖掉程序自己存的光标，想办法不碰。
 - [ ] vim 这类设了滚动区的程序里看一眼提示行确实在最下面一行（已加 `ESC[?6l`，没在实机上看过）。
-- [ ] Host 启动检查提醒：Claude Code Host 没有 `Bash(osascript *)` 拒绝名单时，状态里看到那句建议，Host 照常启动。
+- [ ] Host 启动检查自动补规则：把 Host 目录 `.claude/settings.json` 里的 `Bash(osascript *)` 删掉，重开 Host 组件（或改一次设置）：这一条被加回去，原来的注释和别的规则都在，组件状态里不再出现 osascript 的建议，Host 照常启动。把 Host 目录改名（让它不见）：状态只说「Host 的目录不见了」，不连带 osascript 那句。
 
 ## Host 默认放开安全操作（feat/safe-defaults，2026-12-10，规格一期 §4.3「默认放开」）
 
@@ -4363,3 +4363,25 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 6. Host 还没登录时改一次 Host 组件的设置（组件重开一轮）：手机上不多出第二条。重启整个 rApp 服务会再发一次，已知。
 - [ ] 7. Windows：Claude Code 的 Host 同样能认出来（屏幕原文一样）；npm 装的 `claude.cmd` 不读屏（已知）。
 - [ ] 8. 核对各工具报错的行首：Claude Code 在 `⎿` 下面、Codex 以 `■` 开头；OpenCode、agy 的报错行长什么样，对不上就改 `host/login.rs` 的 marks 和规格表。
+
+## 分享外链（feat/share-link，2026-12-11）
+
+规格 `2026-12-11-rapp-share-link-design.md`；计划 `docs/superpowers/plans/2026-12-11-rapp-share-link.md`。全程用假 Worker 测过，没有任何测试连过真的 NoteMD Worker，下面都要上真机、连真 Worker。
+
+- [ ] Mac：「中心服务」那一行填 NoteMD Worker 的地址和密钥 → 打开一个带图片的会话 Markdown → 分享外链 → 链接在浏览器里能打开，图片显示，深色模式跟着系统
+- [ ] 同一份文档改过再分享：链接不变，内容是新的
+- [ ] 选「永久」连真 Worker：第二天页面和图片仍能打开（KV 和 R2 的 100 年有效期生效）
+- [ ] iPhone Duo 和安卓平板：文档页 → 分享外链 → 提示里的「分享」能拉起系统分享面板
+- [ ] 资源页里的 jpg、mp4、PDF 各分享一次（PDF 应提示「这种文件还不能生成链接」）
+- [ ] 对方设备是旧版本：提示「对方的 rApp 要升级才能生成外链」
+- [ ] 终端里 `rapp res link <文件>`：有中心服务文档时出链接；没填时提示「先在 rApp 的中心服务设置里填分享外链」
+- [ ] Windows 机器：跑 `scripts/check-windows.ps1`（走 curl.exe 的路径）
+- 门禁（本分支，Mac）：cargo test、clippy -D warnings、flutter analyze、flutter test 通过；`the_host_is_marked_while_the_component_is_on` 在合并 main 后通过（是 main 上修好的）；Windows 只在 Mac 上用 clippy 对 x86_64-pc-windows-msvc 做过类型检查，没在 Windows 机器上跑过门禁
+
+## 偶发测试修复（fix/flaky-rust-tests）真机验收
+
+只有一处改了产品代码：rapp-term 看前台程序时，刚 fork、还没 exec 完的子进程（名字还是 rapp-term）不算数（`term/src/pty/fg.rs` 的 `Fg::update_with`）。
+
+- [ ] 1. Mac 上反复新开文本终端（⌘T 或 `rapp term open`，开 10 次以上）：窗口标题一开始就是「~ · zsh」这类，不会先闪一下「rapp-term」。
+- [ ] 2. 开着历史记录的终端：`hist/<key>.jsonl` 里没有 `"t":"prog"` 且程序名是 `rapp-term` 的行。
+- [ ] 3. 在终端里再跑一层 `rapp-term run -- zsh`：外层窗口标题照常显示里面那个程序的名字（进程组里别的进程叫 rapp-term 照常认）。再试 `exec rapp-term run -- zsh`：外层标题变成 rapp-term，里面跑 claude 时外层不再当成 shell 在前台（发进来的字不按 shell 命令处理）。

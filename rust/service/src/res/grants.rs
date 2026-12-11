@@ -242,6 +242,16 @@ impl Grants {
         self.wake.0.subscribe()
     }
 
+    /// The sessions whose list has `path` (links followed): as a file, or in a folder of it; the one that handed it over
+    /// last first. A session that has ended may still be among them.
+    pub fn terms_with(&self, path: &Path) -> Vec<String> {
+        let has = |g: &&Grant| if g.dir { super::check::under(path, &g.path) } else { g.path == path };
+        let l = self.lists.lock().unwrap();
+        let mut found: Vec<(u64, &String)> = l.of.iter().filter_map(|(id, l)| l.items.iter().filter(has).map(|g| g.at).max().map(|at| (at, id))).collect();
+        found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+        found.into_iter().map(|(_, id)| id.clone()).collect()
+    }
+
     /// In the order they would go.
     pub fn list(&self, term: &str) -> Vec<Grant> {
         self.lists.lock().unwrap().of.get(term).map(|l| l.items.clone()).unwrap_or_default()
@@ -317,6 +327,18 @@ mod tests {
 
     fn g(p: &str, how: How, at: u64) -> Grant { Grant { path: PathBuf::from(p), how, by: "t".into(), at, seen: None, ok: false, dir: false } }
     fn folder(p: &str, how: How) -> Grant { Grant { dir: true, ..g(p, how, 1) } }
+
+    #[test]
+    fn terms_with_finds_a_file_and_what_is_in_a_folder() {
+        let s = Grants::default();
+        s.add("a", g("/w/x.md", How::Said, 2));
+        s.add("b", folder("/w", How::Said));
+        s.add("c", g("/w/y.md", How::Put, 1));
+        s.add("d", g("/w/x.md", How::Screen, 1));
+        assert_eq!(s.terms_with(Path::new("/w/x.md")), ["a", "b", "d"]);
+        assert_eq!(s.terms_with(Path::new("/w/d/z.md")), ["b"]);
+        assert!(s.terms_with(Path::new("/v/x.md")).is_empty());
+    }
 
     #[test]
     fn said_counts_no_folders() {
