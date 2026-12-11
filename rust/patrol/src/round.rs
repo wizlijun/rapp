@@ -91,6 +91,8 @@ pub struct Round {
     names: Option<NameState>,
     wakes: Vec<String>,
     errors: Vec<String>,
+    /// The Host's crew this round: left out of what is written for the owner.
+    crew: std::collections::BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -155,6 +157,7 @@ impl Patrol {
                     names: None,
                     wakes: Vec::new(),
                     errors: vec![format!("rapp term ls 失败：{e}")],
+                    crew: Default::default(),
                 }
             }
         };
@@ -186,12 +189,17 @@ impl Patrol {
             }
         };
         // The Host's crew wakes the Host; the owner hears of the rest.
-        let crew = terms::crew_with(&rows, self.snap.as_ref().map_or(&[], |s| s.rows.as_slice()));
+        let mut crew = terms::crew_with(&rows, self.snap.as_ref().map_or(&[], |s| s.rows.as_slice()));
+        // A question a person has to answer goes to the owner, crew or not.
+        crew.retain(|id| !rows.iter().any(|r| &r.id == id && r.ask_like && (r.state == "blocked" || r.state == "error")));
         let is_crew = |id: &str| crew.contains(id);
         let bad: Vec<&Row> = if cfg.report.bad { diff.bad.iter().filter(|r| !is_crew(&r.id)).collect() } else { Vec::new() };
         for r in diff.bad.iter().filter(|r| is_crew(&r.id)) {
             let what = if r.state == "blocked" { "在等回答" } else { "出错了" };
             wakes.push(format!("小弟 {} 停在 {what}", r.name));
+        }
+        for r in diff.done.iter().filter(|r| is_crew(&r.id)) {
+            wakes.push(format!("小弟 {} 做完了", r.name));
         }
         let back: Vec<&terms::Back> = if cfg.report.recovered { diff.back.iter().filter(|b| !is_crew(&b.row.id)).collect() } else { Vec::new() };
         if !bad.is_empty() || !back.is_empty() {
@@ -248,7 +256,7 @@ impl Patrol {
                 }
             }
         }
-        Round { emits, rows, fail: None, diff, items, marks, names, wakes, errors }
+        Round { emits, rows, fail: None, diff, items, marks, names, wakes, errors, crew }
     }
 
     /// The items of the ask file (`ASK.md`); none when it is not used. One that cannot be read keeps the last ones.
@@ -353,8 +361,16 @@ impl Patrol {
                 }
                 let mut events: Vec<Event> = self.store.load(EVENTS).unwrap_or_default();
                 let day = now.day();
-                events.extend(round.diff.bad.iter().map(|r| Event { date: day.clone(), name: r.name.clone(), what: r.state.clone() }));
-                events.extend(round.diff.back.iter().map(|b| Event { date: day.clone(), name: b.row.name.clone(), what: "recovered".into() }));
+                // The crew's are kept apart, so that the daily line does not name them.
+                let crew = |id: &str| round.crew.contains(id);
+                events.extend(round.diff.bad.iter().map(|r| {
+                    let what = if crew(&r.id) { format!("crew-{}", r.state) } else { r.state.clone() };
+                    Event { date: day.clone(), name: r.name.clone(), what }
+                }));
+                events.extend(round.diff.back.iter().map(|b| {
+                    let what = if crew(&b.row.id) { "crew-recovered" } else { "recovered" };
+                    Event { date: day.clone(), name: b.row.name.clone(), what: what.into() }
+                }));
                 let over = events.len().saturating_sub(self.cfg.max_events);
                 events.drain(..over);
                 let snap = Snap { rows: round.rows.clone(), streak: round.diff.streak.clone() };
@@ -973,6 +989,48 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
         let (o, sent) = h.round(at(10, 9, 15), Ok(crew_rows("blocked", "working")), true);
         assert!(!keys(&sent).contains(&"patrol"), "{sent:?}");
         assert_eq!(o.wakes, ["小弟 na 停在 在等回答"]);
+    }
+
+    #[test]
+    fn crew_done_wakes_host_even_when_bad_reports_are_off() {
+        let h = Host::new();
+        std::fs::write(h.dir().join("rapp-host.json"), r#"{"report": {"bad": false}}"#).unwrap();
+        crew_start(&h);
+        let (o, sent) = h.round(at(10, 9, 15), Ok(crew_rows("done", "working")), true);
+        assert!(sent.is_empty(), "{sent:?}");
+        assert_eq!(o.wakes, ["小弟 na 做完了"]);
+        let (o, _) = h.round(at(10, 9, 30), Ok(crew_rows("done", "working")), true);
+        assert!(o.wakes.is_empty(), "once");
+        // Someone else's terminal finishing is nobody's wake.
+        let h = Host::new();
+        init(h.dir(), &[], "host", today()).unwrap();
+        let rows = |s: &str| vec![crate::terms::tests::crew_row("h", "idle", None, true), crate::terms::tests::crew_row("z", s, None, false)];
+        h.round(at(10, 9, 0), Ok(rows("working")), true);
+        assert!(h.round(at(10, 9, 15), Ok(rows("done")), true).0.wakes.is_empty());
+    }
+
+    #[test]
+    fn crew_blocked_by_a_question_for_a_person_goes_to_the_owner() {
+        let h = Host::new();
+        crew_start(&h);
+        let mut rows = crew_rows("blocked", "working");
+        rows[1].ask_like = true;
+        let (o, sent) = h.round(at(10, 9, 15), Ok(rows), true);
+        assert!(o.wakes.is_empty(), "{:?}", o.wakes);
+        assert!(sent[0].1.contains("终端 na"), "{sent:?}");
+    }
+
+    #[test]
+    fn daily_does_not_name_crew() {
+        let h = Host::new();
+        crew_start(&h);
+        h.round(at(10, 9, 15), Ok(crew_rows("blocked", "error")), true);
+        h.round(at(10, 9, 30), Ok(crew_rows("working", "working")), true);
+        let events: Vec<Event> = Store::of(h.dir()).load(EVENTS).unwrap();
+        assert!(events.iter().all(|e| e.what.starts_with("crew-")), "{events:?}");
+        let log = h.read("实验/巡检日志.md");
+        let t = daily_text(&log, &events, "2026-12-10").unwrap();
+        assert!(!t.contains("na") && !t.contains("nc") && !t.contains("blocked 过"), "{t}");
     }
 
     #[test]

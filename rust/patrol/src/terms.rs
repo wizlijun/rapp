@@ -18,6 +18,9 @@ pub struct Row {
     /// The Host's own terminal (`host_agent` in `rapp term ls`).
     #[serde(default)]
     pub host_agent: bool,
+    /// A question to a person (a rApp ask, a permission, a question, an auth): the Host does not answer it.
+    #[serde(default)]
+    pub ask_like: bool,
 }
 
 /// The rows of a `term_ls` reply (or rapp-term's `told`).
@@ -41,9 +44,15 @@ pub fn rows_from_ls(v: &Value) -> Vec<Row> {
             cwd: cell(&t["cwd"]),
             by,
             host_agent: t["host_agent"] == true,
+            ask_like: ask_like(&t["ps"]),
         }
     };
     v["terms"].as_array().into_iter().flatten().map(row).collect()
+}
+
+/// Whether a `ps` (the program's own words) is a question for a person.
+fn ask_like(ps: &Value) -> bool {
+    ps["app"] == "rapp" || !ps["ask"].is_null() || matches!(ps["kind"].as_str(), Some("permission" | "question" | "auth"))
 }
 
 /// The terminal in a `by` (`dev/term(name)`), if any.
@@ -179,6 +188,8 @@ pub struct Diff {
     /// Newly at a question or an error, as `blocked_rounds` counts it.
     pub bad: Vec<Row>,
     pub back: Vec<Back>,
+    /// Changed into `done` from something else.
+    pub done: Vec<Row>,
     pub streak: BTreeMap<String, u32>,
 }
 
@@ -223,6 +234,9 @@ pub fn diff(old: Option<&Snap>, new: &[Row], blocked_rounds: u32) -> Diff {
             if soon(b) {
                 d.bad.push(b.clone());
             }
+            if b.state == "done" {
+                d.done.push(b.clone());
+            }
             if is_bad(&a.state) && !is_bad(&b.state) && said(a) {
                 d.back.push(Back { row: b.clone(), was: a.state.clone(), gone: false });
             }
@@ -247,7 +261,7 @@ pub(crate) mod tests {
     use serde_json::json;
 
     pub fn row(id: &str, state: &str, seq: &str, fg: &str) -> Row {
-        Row { id: id.into(), name: format!("n{id}"), state: state.into(), seq: seq.into(), fg: fg.into(), cwd: "/w".into(), by: "-".into(), host_agent: false }
+        Row { id: id.into(), name: format!("n{id}"), state: state.into(), seq: seq.into(), fg: fg.into(), cwd: "/w".into(), by: "-".into(), host_agent: false, ask_like: false }
     }
 
     /// A row opened by terminal `by` (or nobody), maybe the Host's own.
@@ -267,7 +281,7 @@ pub(crate) mod tests {
             {"id": "term:pty:b", "name": "b\tq", "fg": "", "cwd": "/a"},
         ]});
         let r = rows_from_ls(&v);
-        assert_eq!(r[0], Row { id: "term:pty:a".into(), name: "w".into(), state: "working".into(), seq: "12".into(), fg: "claude".into(), cwd: "/x".into(), by: "1/term:pty:b(boss)".into(), host_agent: false });
+        assert_eq!(r[0], Row { id: "term:pty:a".into(), name: "w".into(), state: "working".into(), seq: "12".into(), fg: "claude".into(), cwd: "/x".into(), by: "1/term:pty:b(boss)".into(), host_agent: false, ask_like: false });
         assert_eq!((r[1].name.as_str(), r[1].state.as_str(), r[1].fg.as_str(), r[1].by.as_str()), ("b q", "-", "-", "-"));
     }
 
@@ -279,9 +293,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn rows_from_ls_reads_ask_like() {
+        let v = json!({"terms": [
+            {"id": "a", "ps": {"app": "rapp"}}, {"id": "b", "ps": {"ask": {"q": 1}}}, {"id": "c", "ps": {"kind": "permission"}},
+            {"id": "d", "ps": {"kind": "auth"}}, {"id": "e", "ps": {"kind": "work", "ask": null}}, {"id": "f"},
+        ]});
+        let r: Vec<bool> = rows_from_ls(&v).iter().map(|r| r.ask_like).collect();
+        assert_eq!(r, [true, true, true, true, false, false]);
+    }
+
+    #[test]
     fn old_snapshot_reads() {
         let s: Snap = serde_json::from_str(r#"{"rows":[{"id":"a","name":"a","state":"-","seq":"-","fg":"-","cwd":"/","by":"-"}]}"#).unwrap();
-        assert!(!s.rows[0].host_agent);
+        assert!(!s.rows[0].host_agent && !s.rows[0].ask_like);
     }
 
     #[test]
