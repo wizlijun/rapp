@@ -1,10 +1,12 @@
 //! 分享外链 on the device that has the file (spec 2026-12-11-rapp-share-link): which files can be linked (`kind`), the
 //! address names of pages (`slug`) and what was uploaded before (`records`).
 
+pub mod fake;
 pub mod kind;
 pub mod page;
 pub mod records;
 pub mod slug;
+pub mod worker;
 
 use rapp_net::line::err;
 use serde_json::{json, Value};
