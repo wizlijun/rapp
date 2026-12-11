@@ -30,6 +30,11 @@ const ID: &str = "host";
 /// A write not done in time: it goes on behind, so it may well be done (the app reads again, `hostWriteSlow`).
 pub(crate) const WRITE_SLOW: &str = "写得太慢，没等到结果：可能已经写进去了，刷新看看";
 
+/// rApp's `local/` of this service (its device key, trust, audit, IPC token): what the Host is kept off.
+fn data_local() -> PathBuf {
+    rapp_net::config::local(&rapp_net::config::home())
+}
+
 /// `out` of a `host_set`: one that ran out of time says it may have been written.
 fn slow_write(out: Value) -> Value {
     if out["error"] == SLOW {
@@ -239,7 +244,7 @@ fn set_at(dir: &Path, r: SetReq, today: NaiveDate) -> Value {
         }
     }
     if let Some(h) = harness {
-        if let Err(e) = install::install(dir, &h) {
+        if let Err(e) = install::install(dir, &h, Some(&data_local())) {
             return err(&e);
         }
     }
@@ -331,7 +336,7 @@ fn file_step(step: &str, r: &InitReq, rows: &[Row], today: NaiveDate) -> Result<
             round::refresh_rules(&r.dir, &written)?;
             Ok(None)
         }
-        "skills" => install::install(&r.dir, &r.harness).map(|_| None),
+        "skills" => install::install(&r.dir, &r.harness, Some(&data_local())).map(|_| None),
         _ => Err("unknown step".into()),
     }
 }

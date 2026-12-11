@@ -923,7 +923,7 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
         let h = Host::new();
         init(h.dir(), &[], "host", today()).unwrap();
         std::fs::write(h.dir().join("巡检清单.md"), "owner changed it").unwrap();
-        crate::install::install(h.dir(), &crate::install::Harness::parse("claude").unwrap()).unwrap();
+        crate::install::install(h.dir(), &crate::install::Harness::parse("claude").unwrap(), None).unwrap();
         assert_eq!(view_rules(h.dir()).unwrap(), ["巡检清单.md 被改了"]);
     }
 

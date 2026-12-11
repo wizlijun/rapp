@@ -181,6 +181,7 @@ Host 组件的设置加一个字段 `"patrol": true|false`，默认 false。其�
 - `--harness` 收任何合法的程序名（字母、数字、`.`、`_`、`-`，不以 `-` 或 `.` 开头，最长 64），写法查工具表 `rapp_patrol::tools`（Host 设置规格 §3.3）；不在表里的按 `AGENTS.md` 写。
 - `rapp host install --harness claude`：写 `<Host 目录>/.claude/skills/<name>/SKILL.md`（源文件原样）。
 - `rapp host install --harness agy`：写 `<Host 目录>/.agents/skills/<name>/SKILL.md`（源文件原样；agy 1.5.28 实测读得到工作目录里的这份技能）。
+- 每次 install 还按工具往 Host 目录的配置里补上「不碰 rApp 数据目录的 `local/`」的规则（Claude Code 的 `.claude/settings.json`、OpenCode 的 `opencode.json`；规格 exec-permission §4.12），`--json` 里是 `guarded`。
 - `rapp host install --harness codex`（`opencode` 和表外的程序同样）：在 `<Host 目录>/AGENTS.md` 里写一节，夹在 `<!-- rapp host install: begin -->` 和 `<!-- rapp host install: end -->` 之间；有这一节就整节替换，没有就加在末尾，没有文件就新建。每个技能一个 `## <name>` 小节，第一行写“什么时候用：<description>”，正文的标题往下降一级。
 - 换工具时去掉给别的工具装过的技能（只删仍是原样的 `rapp-host-*` 技能文件和 `AGENTS.md` 里那一节），`rapp-host.json` 写了 `watch` 的，把新技能的位置补进去（Host 设置规格 §3.3）。
 - 装完如果已经有 `.rapp-host/env.json`，就把规则文件的标记更新到现在（写的、删的、补进 `watch` 的都算），免得自己装的技能把 Host 叫醒。

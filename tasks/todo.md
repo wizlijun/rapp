@@ -4285,3 +4285,11 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] Linux（分大小写的文件系统）上：`派活/A-task.md` 和 `派活/a-任务单.md` 同时在，`rapp host rename` 预览不算冲突，`--yes` 后 crew/ 里两份都在；macOS 上照旧算冲突
 - [ ] rename 跑的时候 Host 新建了 `等你定.md` 又让 rename 失败（不好造，有单元测试 `both_copies_left_are_named`）：输出列出两份各在哪、怎么合
 - [ ] 发版后把 `integrations/host/` 的技能用 `rapp host install` 重装一次，生成 `.rapp-host/skills.json`
+
+### 第 14 条：Host 不碰 rApp 数据目录（同一分支）
+
+- [ ] 发版后在真 Host 目录跑一次 `rapp host install --harness claude`：`.claude/settings.json` 补上 denyRead/denyWrite/allowRead(ipc.token)/allowUnixSockets(ipc.sock) 和 Read/Edit 的 deny，原来的配置一项不少（/Users/bruce/rapp/agent 下那份由协调方处理，别的机器同样要跑）
+- [ ] 开着沙箱的 Host 里：`rapp term ls`、`rapp host status`、`rapp res add` 照常；`cat <数据目录>/local/trust.json` 被沙箱拒；Read 工具读 `local/` 被拒；Write/Edit 写 `local/` 被拒
+- [ ] 沙箱只开在用户级 `~/.claude/settings.json`（不在 Host 目录）时，Host 目录里补的 allowUnixSockets 算不算：`rapp term ls` 能不能用（实测过只用 `--settings` 开沙箱时不行）
+- [ ] OpenCode 当 Host：`opencode.json` 里多两条 deny；它的读写工具碰 `local/` 被拒（shell 挡不住，规格写明）
+- [ ] Windows：Claude Code 的规则路径写成 `//c/Users/…/rapp/local/**`，看 Read 工具确实被拒

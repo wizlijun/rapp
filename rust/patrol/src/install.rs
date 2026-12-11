@@ -94,11 +94,15 @@ pub struct Installed {
     pub wrote: Vec<PathBuf>,
     /// What it had written for another tool and took away: a skill's file, or `AGENTS.md` its block was taken out of.
     pub removed: Vec<PathBuf>,
+    /// The tool's settings given the rules that keep the Host off rApp's `local/` (`guard`), when they lacked some.
+    pub guarded: Vec<PathBuf>,
 }
 
 /// Writes the skills into the Host's directory `dir` the way `harness` reads them, and takes away what it wrote for
 /// another tool (only that: a skill file no longer as install writes it, and the rest of `AGENTS.md`, are left).
-pub fn install(dir: &Path, harness: &Harness) -> Result<Installed, String> {
+/// `local`: rApp's `local/` (device key, trust, audit, IPC token): the tool's settings in `dir` keep the Host off it
+/// (`guard`); none: they are left.
+pub fn install(dir: &Path, harness: &Harness, local: Option<&Path>) -> Result<Installed, String> {
     if !dir.is_dir() {
         return Err(format!("{} 不是目录", dir.display()));
     }
@@ -163,7 +167,11 @@ pub fn install(dir: &Path, harness: &Harness) -> Result<Installed, String> {
     } else {
         store.save(WRITTEN, &record)?;
     }
-    let mut touched: Vec<PathBuf> = Vec::new();
+    let guarded = match local {
+        Some(l) => guard(dir, harness.program(), l)?,
+        None => Vec::new(),
+    };
+    let mut touched: Vec<PathBuf> = guarded.clone();
     if watch_place(dir, to.place())? {
         wrote.push(dir.join(crate::config::FILE));
         // Newly watched: what is in it already is taken as it is.
@@ -171,7 +179,118 @@ pub fn install(dir: &Path, harness: &Harness) -> Result<Installed, String> {
     }
     touched.extend(wrote.iter().chain(&removed).cloned());
     crate::round::refresh_rules(dir, &touched)?;
-    Ok(Installed { wrote, removed })
+    Ok(Installed { wrote, removed, guarded })
+}
+
+/// `p` with forward slashes (OpenCode matches them on Windows too).
+fn slashed(p: &str) -> String {
+    p.replace('\\', "/")
+}
+
+/// `p` as Claude Code's permission rules name an absolute path: `//` and the path; on Windows `C:\x` is `//c/x`.
+fn rule_path(p: &str) -> String {
+    let s = slashed(p);
+    let b = s.as_bytes();
+    if b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic() {
+        return format!("//{}{}", (b[0] as char).to_ascii_lowercase(), &s[2..]);
+    }
+    format!("/{s}")
+}
+
+/// Puts `item` at the end of the array at `path` in `v` (made where missing) unless it is there; whether it did. A
+/// value of another type on the way: none (the user's, left).
+fn add_to(v: &mut serde_json::Value, path: &[&str], item: serde_json::Value) -> bool {
+    let mut at = v;
+    for k in path {
+        if !at.is_object() {
+            return false;
+        }
+        at = at.as_object_mut().unwrap().entry(k.to_string()).or_insert_with(|| if *k == path[path.len() - 1] { serde_json::json!([]) } else { serde_json::json!({}) });
+    }
+    match at.as_array_mut() {
+        Some(a) if !a.contains(&item) => {
+            a.push(item);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Reads a JSON object keeping its keys in order (the top level), or none when there is no file.
+fn read_object(p: &Path) -> Result<Option<indexmap::IndexMap<String, serde_json::Value>>, String> {
+    match std::fs::read_to_string(p) {
+        Ok(t) => serde_json::from_str(t.trim_start_matches('\u{feff}')).map(Some).map_err(|e| format!("{} 不是合法的 JSON（{e}），没改；改好再装一次", p.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("读不了 {}：{e}", p.display())),
+    }
+}
+
+/// Gives the settings of `program` in the Host directory `dir` the rules that keep it off rApp's `local` (exec-permission
+/// spec §4.12), adding only what is missing; the files written. Claude Code: its sandbox neither reads nor writes
+/// `local`, except the token and the socket the `rapp` commands use, and its Read and Edit tools (Edit covers Write)
+/// are denied there. OpenCode: its read and edit rules (its shell has no sandbox). The others have no such settings in
+/// the Host directory.
+fn guard(dir: &Path, program: &str, local: &Path) -> Result<Vec<PathBuf>, String> {
+    let l = slashed(&local.to_string_lossy()).trim_end_matches('/').to_string();
+    let native = local.to_string_lossy().trim_end_matches(['/', '\\']).to_string();
+    let sep = if native.contains('\\') && !native.contains('/') { "\\" } else { "/" };
+    let write = |p: &Path, m: &indexmap::IndexMap<String, serde_json::Value>| -> Result<(), String> {
+        let text = serde_json::to_string_pretty(m).map_err(|e| e.to_string())? + "\n";
+        store::write_atomic(p, text.as_bytes())
+    };
+    match tools::find(program).map(|t| t.program) {
+        Some("claude") => {
+            let p = dir.join(".claude").join("settings.json");
+            let mut m = read_object(&p)?.unwrap_or_default();
+            let mut v = serde_json::Value::Object(std::mem::take(&mut m).into_iter().collect());
+            let mut changed = false;
+            let rule = rule_path(&native);
+            for (path, item) in [
+                (&["sandbox", "filesystem", "denyRead"][..], native.clone()),
+                (&["sandbox", "filesystem", "denyWrite"][..], native.clone()),
+                (&["sandbox", "filesystem", "allowRead"][..], format!("{native}{sep}ipc.token")),
+                (&["sandbox", "network", "allowUnixSockets"][..], format!("{native}{sep}ipc.sock")),
+                (&["permissions", "deny"][..], format!("Read({rule}/**)")),
+                (&["permissions", "deny"][..], format!("Edit({rule}/**)")),
+            ] {
+                changed |= add_to(&mut v, path, serde_json::json!(item));
+            }
+            if !changed {
+                return Ok(Vec::new());
+            }
+            // The user's keys in their order, the new ones after.
+            let mut out = read_object(&p)?.unwrap_or_default();
+            for (k, val) in v.as_object().unwrap() {
+                out.insert(k.clone(), val.clone());
+            }
+            write(&p, &out)?;
+            Ok(vec![p])
+        }
+        Some("opencode") => {
+            // One with comments cannot be rewritten as it is; one with rules of the older shape (`permission`) is
+            // the user's to change.
+            if dir.join("opencode.jsonc").exists() {
+                return Ok(Vec::new());
+            }
+            let p = dir.join("opencode.json");
+            let mut m = read_object(&p)?.unwrap_or_default();
+            if m.contains_key("permission") {
+                return Ok(Vec::new());
+            }
+            let mut v = serde_json::json!({"permissions": m.get("permissions").cloned().unwrap_or(serde_json::json!([]))});
+            let mut changed = false;
+            for action in ["read", "edit"] {
+                changed |= add_to(&mut v, &["permissions"], serde_json::json!({"action": action, "resource": format!("{l}/*"), "effect": "deny"}));
+            }
+            if !changed {
+                return Ok(Vec::new());
+            }
+            m.insert("permissions".into(), v["permissions"].take());
+            write(&p, &m)?;
+            Ok(vec![p])
+        }
+        _ => Ok(Vec::new()),
+    }
 }
 
 /// `text` without the block of the skills; none when it has none.
@@ -296,18 +415,18 @@ mod tests {
     fn install_claude_and_codex_block_replaced() {
         let t = tempfile::tempdir().unwrap();
         let d = t.path();
-        let w = install(d, &Harness::parse("claude").unwrap()).unwrap().wrote;
+        let w = install(d, &Harness::parse("claude").unwrap(), None).unwrap().wrote;
         assert_eq!(w.len(), 2);
         assert_eq!(std::fs::read_to_string(d.join(".claude/skills/rapp-host-patrol/SKILL.md")).unwrap(), SKILLS[0]);
         std::fs::write(d.join("AGENTS.md"), "# 我的说明\n\n别动这句。").unwrap();
-        install(d, &Harness::parse("codex").unwrap()).unwrap();
+        install(d, &Harness::parse("codex").unwrap(), None).unwrap();
         let a = std::fs::read_to_string(d.join("AGENTS.md")).unwrap();
         assert!(a.starts_with("# 我的说明\n\n别动这句。\n\n<!-- rapp host install: begin -->"), "{a}");
         assert!(a.contains("## rapp-host-patrol\n\n什么时候用：") && a.contains("\n### 被叫醒以后怎么处理\n") && a.contains("\n#### 1 按原因处理\n"));
         assert!(a.contains("```\nrapp host status\n```"), "code is left alone");
         // Again, with words after the block: one block, the rest kept.
         std::fs::write(d.join("AGENTS.md"), format!("{a}\n后面的话\n")).unwrap();
-        install(d, &Harness::parse("codex").unwrap()).unwrap();
+        install(d, &Harness::parse("codex").unwrap(), None).unwrap();
         let b = std::fs::read_to_string(d.join("AGENTS.md")).unwrap();
         assert_eq!(b.matches(BEGIN).count(), 1);
         assert!(b.ends_with(&format!("{END}\n\n后面的话\n")), "{b}");
@@ -319,13 +438,13 @@ mod tests {
         let h = |p: &str| Harness::parse(p).unwrap();
         let t = tempfile::tempdir().unwrap();
         let d = t.path();
-        let w = install(d, &h("agy")).unwrap().wrote;
+        let w = install(d, &h("agy"), None).unwrap().wrote;
         assert_eq!(w, [d.join(".agents/skills/rapp-host-patrol/SKILL.md"), d.join(".agents/skills/rapp-host-dispatch/SKILL.md")]);
         assert_eq!(std::fs::read_to_string(&w[1]).unwrap(), SKILLS[1]);
         assert!(!d.join("AGENTS.md").exists());
         for p in ["opencode", "gemini"] {
             let t = tempfile::tempdir().unwrap();
-            assert_eq!(install(t.path(), &h(p)).unwrap().wrote, [t.path().join("AGENTS.md")], "{p}");
+            assert_eq!(install(t.path(), &h(p), None).unwrap().wrote, [t.path().join("AGENTS.md")], "{p}");
             assert!(!t.path().join(".claude").exists() && !t.path().join(".agents").exists());
         }
         assert_eq!(h("/usr/local/bin/claude.exe".rsplit('/').next().unwrap()).program(), "claude.exe");
@@ -340,11 +459,11 @@ mod tests {
         let d = t.path();
         std::fs::write(d.join("rapp-host.json"), "{}").unwrap();
         crate::round::init(d, &[], "host", chrono::Local::now().date_naive()).unwrap();
-        install(d, &Harness::parse("claude").unwrap()).unwrap();
+        install(d, &Harness::parse("claude").unwrap(), None).unwrap();
         assert!(crate::round::view_rules(d).unwrap().is_empty());
         // Nor what a switch of tools takes away.
         for p in ["agy", "codex", "claude"] {
-            install(d, &Harness::parse(p).unwrap()).unwrap();
+            install(d, &Harness::parse(p).unwrap(), None).unwrap();
             assert_eq!(crate::round::view_rules(d).unwrap(), Vec::<String>::new(), "{p}");
         }
     }
@@ -356,26 +475,96 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let d = t.path();
         std::fs::write(d.join("AGENTS.md"), "# 我的说明\n").unwrap();
-        install(d, &h("codex")).unwrap();
+        install(d, &h("codex"), None).unwrap();
         std::fs::create_dir_all(d.join(".agents/skills/mine")).unwrap();
         std::fs::write(d.join(".agents/skills/mine/SKILL.md"), "x").unwrap();
-        let got = install(d, &h("agy")).unwrap();
+        let got = install(d, &h("agy"), None).unwrap();
         assert_eq!(got.removed, [d.join("AGENTS.md")]);
         assert_eq!(std::fs::read_to_string(d.join("AGENTS.md")).unwrap(), "# 我的说明\n");
-        let got = install(d, &h("claude")).unwrap();
+        let got = install(d, &h("claude"), None).unwrap();
         assert_eq!(got.removed, [d.join(".agents/skills/rapp-host-patrol/SKILL.md"), d.join(".agents/skills/rapp-host-dispatch/SKILL.md")]);
         assert!(!d.join(".agents/skills/rapp-host-patrol").exists());
         assert!(d.join(".agents/skills/mine/SKILL.md").is_file(), "not install's: kept");
         // One the user changed into their own is not install's any more.
         std::fs::write(d.join(".claude/skills/rapp-host-patrol/SKILL.md"), "我自己的").unwrap();
-        let got = install(d, &h("codex")).unwrap();
+        let got = install(d, &h("codex"), None).unwrap();
         assert_eq!(got.removed, [d.join(".claude/skills/rapp-host-dispatch/SKILL.md")]);
         assert_eq!(std::fs::read_to_string(d.join(".claude/skills/rapp-host-patrol/SKILL.md")).unwrap(), "我自己的");
         // An AGENTS.md that held only the skills goes with them.
         let t = tempfile::tempdir().unwrap();
-        install(t.path(), &h("codex")).unwrap();
-        assert_eq!(install(t.path(), &h("claude")).unwrap().removed, [t.path().join("AGENTS.md")]);
+        install(t.path(), &h("codex"), None).unwrap();
+        assert_eq!(install(t.path(), &h("claude"), None).unwrap().removed, [t.path().join("AGENTS.md")]);
         assert!(!t.path().join("AGENTS.md").exists());
+    }
+
+    /// Item 14: the Host is kept off rApp's `local/`: Claude Code's sandbox and permission rules in the Host directory,
+    /// OpenCode's rules; the socket and the token the `rapp` commands need stay open. What the user wrote stays.
+    #[test]
+    fn the_host_is_kept_off_the_data_dir() {
+        let h = |p: &str| Harness::parse(p).unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        let local = Path::new("/u/rapp/local");
+        std::fs::create_dir_all(d.join(".claude")).unwrap();
+        std::fs::write(d.join(".claude/settings.json"), r#"{"model":"x","permissions":{"allow":["Bash(ls)"],"deny":["Read(./.env)"]},"sandbox":{"enabled":true}}"#).unwrap();
+        let got = install(d, &h("claude"), Some(local)).unwrap();
+        assert_eq!(got.guarded, [d.join(".claude/settings.json")]);
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(d.join(".claude/settings.json")).unwrap()).unwrap();
+        assert_eq!((&v["model"], &v["permissions"]["allow"], &v["sandbox"]["enabled"]), (&serde_json::json!("x"), &serde_json::json!(["Bash(ls)"]), &serde_json::json!(true)));
+        assert_eq!(v["permissions"]["deny"], serde_json::json!(["Read(./.env)", "Read(//u/rapp/local/**)", "Edit(//u/rapp/local/**)"]));
+        assert_eq!(v["sandbox"]["filesystem"]["denyRead"], serde_json::json!(["/u/rapp/local"]));
+        assert_eq!(v["sandbox"]["filesystem"]["denyWrite"], serde_json::json!(["/u/rapp/local"]));
+        assert_eq!(v["sandbox"]["filesystem"]["allowRead"], serde_json::json!(["/u/rapp/local/ipc.token"]));
+        assert_eq!(v["sandbox"]["network"]["allowUnixSockets"], serde_json::json!(["/u/rapp/local/ipc.sock"]));
+        let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+        assert_eq!(keys[0], "model", "the user's keys keep their order");
+        // Again: nothing to add, nothing written.
+        let before = std::fs::read(d.join(".claude/settings.json")).unwrap();
+        assert!(install(d, &h("claude"), Some(local)).unwrap().guarded.is_empty());
+        assert_eq!(std::fs::read(d.join(".claude/settings.json")).unwrap(), before);
+        // A file that is no JSON object is not overwritten.
+        std::fs::write(d.join(".claude/settings.json"), "{broken").unwrap();
+        assert!(install(d, &h("claude"), Some(local)).is_err());
+        assert_eq!(std::fs::read_to_string(d.join(".claude/settings.json")).unwrap(), "{broken");
+        // OpenCode: its rules in opencode.json, last, as the last that matches wins.
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("opencode.json"), r#"{"model":"m","permissions":[{"action":"read","resource":"*","effect":"allow"}]}"#).unwrap();
+        assert_eq!(install(t.path(), &h("opencode"), Some(local)).unwrap().guarded, [t.path().join("opencode.json")]);
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(t.path().join("opencode.json")).unwrap()).unwrap();
+        assert_eq!(v["model"], "m");
+        assert_eq!(
+            v["permissions"],
+            serde_json::json!([
+                {"action": "read", "resource": "*", "effect": "allow"},
+                {"action": "read", "resource": "/u/rapp/local/*", "effect": "deny"},
+                {"action": "edit", "resource": "/u/rapp/local/*", "effect": "deny"}
+            ])
+        );
+        // One with comments, or rules of the older shape: left as it is.
+        for (f, text) in [("opencode.jsonc", "// mine
+{}"), ("opencode.json", r#"{"permission":{"edit":"ask"}}"#)] {
+            let t = tempfile::tempdir().unwrap();
+            std::fs::write(t.path().join(f), text).unwrap();
+            assert!(install(t.path(), &h("opencode"), Some(local)).unwrap().guarded.is_empty(), "{f}");
+            assert_eq!(std::fs::read_to_string(t.path().join(f)).unwrap(), text);
+        }
+        // Codex, Antigravity and the others have nothing in the Host directory for it; no data directory, nothing.
+        for p in ["codex", "agy", "gemini"] {
+            let t = tempfile::tempdir().unwrap();
+            assert!(install(t.path(), &h(p), Some(local)).unwrap().guarded.is_empty(), "{p}");
+            assert!(!t.path().join(".claude/settings.json").exists() && !t.path().join("opencode.json").exists());
+        }
+        let t = tempfile::tempdir().unwrap();
+        assert!(install(t.path(), &h("claude"), None).unwrap().guarded.is_empty());
+        assert!(!t.path().join(".claude/settings.json").exists());
+    }
+
+    /// A Windows path as Claude Code's rules write it.
+    #[test]
+    fn rule_paths() {
+        assert_eq!(rule_path("/u/rapp/local"), "//u/rapp/local");
+        assert_eq!(rule_path(r"C:\Users\a\rapp\local"), "//c/Users/a/rapp/local");
+        assert_eq!(slashed(r"C:\Users\a\rapp\local"), "C:/Users/a/rapp/local");
     }
 
     /// Review R5: a place newly watched is taken as it is; what was in it already wakes nobody.
@@ -387,7 +576,7 @@ mod tests {
         crate::round::init(d, &[], "host", chrono::Local::now().date_naive()).unwrap();
         std::fs::create_dir_all(d.join(".agents/skills/mine")).unwrap();
         std::fs::write(d.join(".agents/skills/mine/SKILL.md"), "我的\n").unwrap();
-        install(d, &Harness::parse("agy").unwrap()).unwrap();
+        install(d, &Harness::parse("agy").unwrap(), None).unwrap();
         assert_eq!(crate::round::view_rules(d).unwrap(), Vec::<String>::new());
         // What comes in later does.
         std::fs::write(d.join(".agents/skills/mine/more.md"), "再加\n").unwrap();
@@ -401,12 +590,12 @@ mod tests {
         let h = |p: &str| Harness::parse(p).unwrap();
         let t = tempfile::tempdir().unwrap();
         let d = t.path();
-        install(d, &h("claude")).unwrap();
+        install(d, &h("claude"), None).unwrap();
         let patrol = d.join(".claude/skills/rapp-host-patrol/SKILL.md");
         let dispatch = d.join(".claude/skills/rapp-host-dispatch/SKILL.md");
         std::fs::write(&patrol, format!("{}\n我加的一句\n", SKILLS[0])).unwrap();
         std::fs::write(&dispatch, SKILLS[1].replace('\n', "\r\n")).unwrap();
-        let got = install(d, &h("codex")).unwrap();
+        let got = install(d, &h("codex"), None).unwrap();
         assert_eq!(got.removed, std::slice::from_ref(&dispatch), "the changed one stays, the CRLF one goes");
         assert!(patrol.is_file());
         // What an older rApp wrote, with nothing recorded: one of the texts it shipped.
@@ -417,7 +606,7 @@ mod tests {
         let mine = t.path().join(".claude/skills/rapp-host-dispatch/SKILL.md");
         std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
         std::fs::write(&mine, "---\nname: rapp-host-dispatch\ndescription: 我的\n---\n我自己写的\n").unwrap();
-        assert_eq!(install(t.path(), &h("codex")).unwrap().removed, [old]);
+        assert_eq!(install(t.path(), &h("codex"), None).unwrap().removed, [old]);
         assert!(mine.is_file());
     }
 
@@ -437,18 +626,18 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let d = t.path();
         std::fs::write(d.join("rapp-host.json"), "{\n  \"version\": 1,\n  \"watch\": [\"AGENTS.md\", \"rapp-host.json\"]\n}\n").unwrap();
-        let got = install(d, &h("agy")).unwrap();
+        let got = install(d, &h("agy"), None).unwrap();
         assert!(got.wrote.contains(&d.join("rapp-host.json")), "{got:?}");
         let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(d.join("rapp-host.json")).unwrap()).unwrap();
         assert_eq!(v["watch"], serde_json::json!(["AGENTS.md", "rapp-host.json", ".agents/skills"]));
-        assert!(!install(d, &h("agy")).unwrap().wrote.contains(&d.join("rapp-host.json")), "already watched");
+        assert!(!install(d, &h("agy"), None).unwrap().wrote.contains(&d.join("rapp-host.json")), "already watched");
         // None named (the defaults watch it), or no rapp-host.json: left alone.
         let t = tempfile::tempdir().unwrap();
         std::fs::write(t.path().join("rapp-host.json"), "{}").unwrap();
-        install(t.path(), &h("agy")).unwrap();
+        install(t.path(), &h("agy"), None).unwrap();
         assert_eq!(std::fs::read_to_string(t.path().join("rapp-host.json")).unwrap(), "{}");
         let t = tempfile::tempdir().unwrap();
-        install(t.path(), &h("agy")).unwrap();
+        install(t.path(), &h("agy"), None).unwrap();
         assert!(!t.path().join("rapp-host.json").exists());
     }
 }

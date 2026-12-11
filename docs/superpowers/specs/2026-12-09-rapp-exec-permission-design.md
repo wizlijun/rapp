@@ -345,6 +345,23 @@ rapp term send <会话> --note "<意见>" --answer <状态号>
 - 「不许做的」加一条：不直接往 `local/` 下的任何文件、终端的套接字里写；只用 `rapp` 的命令。
 - 安装说明里加一句：Host 目录的沙箱配置只放行 `local/ipc.sock`，不放行 `local/term/` 下的套接字。
 
+### 4.12 Host 碰不到 rApp 的数据目录（2026-12-11）
+
+rApp 数据目录里的 `local/`（设备私钥 `device.key`、`trust.json`、审计记录、`ipc.token`、`host-cron/` 这些）是密钥位置（§4.2）。Host 不该读，更不该写：拿到 `device.key` 就能冒充这台设备去连别的设备；写 `host-cron/` 等于批准一条命令。
+
+- **在哪写**：`rapp host install`（上岗时的 host_init、设置页换工具时的 host_set 都走它）按 Host 用的工具，往 Host 目录里那个工具的配置里补规则。只补缺的，用户写的别的内容和顺序不动；补过了就不再写。路径按装的那台机器实际的数据目录算（`RAPP_HOME`，或默认位置），不写死。
+- **Claude Code**（`<Host 目录>/.claude/settings.json`）：
+  - `sandbox.filesystem.denyRead`、`denyWrite` 加 `<local>`；`allowRead` 加 `<local>/ipc.token`；`sandbox.network.allowUnixSockets` 加 `<local>/ipc.sock`。Host 的 `rapp` 命令要读令牌、连套接字，这两样单独放开。
+  - `permissions.deny` 加 `Read(//<local>/**)`、`Edit(//<local>/**)`（Edit 规则也管 Write 工具）。Windows 上路径写成 `//c/…`。
+  - 实测（Claude Code 2.1.345，2026-12-11）：开沙箱、照上面配，`rapp term ls` 照常（连上 `ipc.sock`、读到 `ipc.token`）；沙箱里写 `local/` 被拒；Read、Write 工具读写 `local/` 被权限规则拒。沙箱里读 `local/` 别的文件：用一个假目录（同样的 denyRead + allowRead 令牌）实测，令牌读得到、别的文件读不了、写不了；真目录上没试（读真密钥的测试不做）。
+  - 又一次实测：沙箱写在 Host 目录的 `.claude/settings.json` 里开（`sandbox.enabled: true`）时，install 生成的这份配置下 `rapp term ls` 照常；只用命令行 `--settings` 开沙箱时，`rapp term ls` 说服务没在运行（项目文件里的套接字放行像是没算上），没再细查。Host 的沙箱要开在 Host 目录的配置里。
+  - 沙箱本身开不开不归 install 管（`sandbox.enabled` 不动）。沙箱没开时，Bash 里的命令不受 `denyRead` 管，只剩 Read/Edit 规则挡工具；要挡 Bash，东家得开沙箱。
+- **OpenCode**（`<Host 目录>/opencode.json`）：`permissions` 末尾加 `read`、`edit` 对 `<local>/*` 的 `deny`（最后匹配的算数，放最后）。只管它的读写工具；它的 shell 没有沙箱，`cat` 挡不住。有 `opencode.jsonc`（带注释，没法原样改写），或者用的是旧写法的 `permission`：不动，要用户自己加。
+- **Codex**：沙箱只能限写（`workspace-write` 本来就只让写工作目录和临时目录，`local/` 写不了），没有禁读的设置。读挡不住。
+- **Antigravity**：有 `read_file(...)`/`write_file(...)` 的拒绝规则，但只在用户自己的 `~/.gemini/antigravity-cli/settings.json` 和 `~/.gemini/config/projects/` 里，不在 Host 目录；install 不改用户的全局配置。要挡，东家自己加。
+- 「其他…」里自己填的程序：不认识它的配置，什么都不写。
+- 已经在用的 Host 目录：重新 `rapp host install` 一次就补上（发版后做一次）。
+
 ## 5. 第二期：信任放开（只定方向）
 
 - **数。** 按种类数人的「允许这一次」，数据就是第一期的审计记录。永远要问的不数。字面类要原文一字不差才算同一类。
