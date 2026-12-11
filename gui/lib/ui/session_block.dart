@@ -8,8 +8,7 @@ import '../embed/traffic_label.dart' show LevelBars, formatRate;
 import '../labels.dart';
 import 'controls.dart' show DashedOutline, RappButton, RappMenuItem, menuAt, showRappMenu;
 import 'host_avatar.dart';
-import 'host_card_menu.dart' show hostDetailActions, showHostCardMenu;
-import 'host_settings_page.dart' show openHostSettings;
+import 'host_card_menu.dart' show hostCardMenu;
 import 'lamp.dart';
 import 'main_state.dart';
 import 'overview_model.dart' show windowsWord;
@@ -30,13 +29,6 @@ import 'working_line.dart';
 import 'workspace_store.dart' show AppRef;
 
 const sessionBlockHeight = 56.0;
-
-/// How wide the Host card's 「⋯」 is to the touch, down the card's right edge: at least 44 by 44.
-const hostMenuWidth = 44.0;
-
-/// How wide the Host card's avatar is to the touch, from the card's left edge (inside its frame) to where its text
-/// starts: the padding, the lamp's column and the gap after it.
-const hostAvatarTouchWidth = 10.0 + 13 + 10;
 
 /// What makes a [SessionCard] the Host's card (host-card spec §4): whose it is, its name, the model it is on (short:
 /// Opus 5.5; null when not known), its picture (null: the maze).
@@ -371,7 +363,8 @@ class SessionCard extends StatelessWidget {
   final List<CardDetailAction> detailActions;
 
   /// This is the Host's card (host-card spec §4): a bar down the left edge, the avatar (with the lamp in it) in the
-  /// lamp's place, the Host's name and model for the title, and with [onMenu] a 「⋯」 at the title's end.
+  /// lamp's place, the Host's name and model for the title across the whole line. The avatar is the card's: a tap on
+  /// it is the card's tap (card-menu spec §4).
   final HostLook? host;
 
   @override
@@ -414,20 +407,18 @@ class SessionCard extends StatelessWidget {
       if (m != null) const CardMoreGlyph(),
     ];
     final h = host;
-    final hostOnMenu = onMenu;
-    // The Host card's 「⋯」: drawn at the title's end, touched in a [hostMenuWidth] square at the card's top right
-    // corner. The second line keeps the card's width and padding; only its controls keep clear of the square.
-    final hostMenu = h != null && hostOnMenu != null;
     final rightPad = accessories.isEmpty ? 10.0 : 2.0;
-    final menuSlot = hostMenu ? hostMenuWidth - rightPad : 0.0;
     // The text is in the card's own label ([spoken]); the controls keep theirs.
     final quiet = ExcludeSemantics(child: second);
+    final row = Row(children: [Expanded(child: quiet), ...accessories]);
+    // The row is a touch target's height where it has a control. On a card that grows with its text (the 本机 rows,
+    // the Host's row card) the 「⋯」 alone is only drawn (its touch is [CardGestures]'): the line keeps its text's
+    // height, so the card is as tall as it was without it.
     final Widget secondRow = accessories.isEmpty
         ? quiet
-        : SizedBox(
-            height: accessoryRowHeight,
-            child: Row(children: [Expanded(child: quiet), ...accessories, if (hostMenu) SizedBox(width: menuSlot)]),
-          );
+        : titleWrap && accessories.length == 1 && m != null
+            ? row
+            : SizedBox(height: accessoryRowHeight, child: row);
     final titleStyle = TextStyle(color: titleColor ?? t.text, fontWeight: dashed ? null : FontWeight.w600);
     final Widget titleText = h == null
         ? Text(
@@ -485,23 +476,8 @@ class SessionCard extends StatelessWidget {
                     ExcludeSemantics(
                       child: Padding(
                         // Lined up with the second line's text, not the controls' row.
-                        padding: EdgeInsets.only(right: accessories.isEmpty || hostMenu ? 0 : 8),
-                        child: hostMenu
-                            ? Row(children: [
-                                Expanded(child: titleText),
-                                SizedBox(
-                                  width: menuSlot,
-                                  child: Padding(
-                                    // Centred in the touch square.
-                                    padding: EdgeInsets.only(right: hostMenuWidth / 2 - 9 - rightPad),
-                                    child: Align(
-                                      alignment: Alignment.centerRight,
-                                      child: Icon(Icons.more_horiz, size: 18, color: t.muted),
-                                    ),
-                                  ),
-                                ),
-                              ])
-                            : titleText,
+                        padding: EdgeInsets.only(right: accessories.isEmpty ? 0 : 8),
+                        child: titleText,
                       ),
                     ),
                     secondRow,
@@ -525,43 +501,6 @@ class SessionCard extends StatelessWidget {
           ),
         ),
         if (w != null) Positioned(left: 0, right: 0, bottom: 0, child: WorkingLineBar(w)),
-        // The avatar opens the Host's settings (spec §4), touched down the card's whole height from the edge to where
-        // the text starts; that tap does not open the card.
-        if (h != null)
-          Positioned(
-            left: 0,
-            top: 0,
-            bottom: 0,
-            width: hostAvatarTouchWidth,
-            child: Semantics(
-              button: true,
-              label: '${h.name} 的设置',
-              child: InkWell(
-                key: Key('host-card-avatar-${h.deviceId}'),
-                onTap: () => openHostSettings(context, h.deviceId),
-              ),
-            ),
-          ),
-        if (hostMenu)
-          Positioned(
-            right: 0,
-            top: 0,
-            width: hostMenuWidth,
-            height: hostMenuWidth,
-            child: Semantics(
-              button: true,
-              label: '${h.name} 的菜单',
-              child: Builder(
-                builder: (strip) => InkWell(
-                  key: Key('host-card-menu-${h.deviceId}'),
-                  onTap: () {
-                    final box = strip.findRenderObject()! as RenderBox;
-                    hostOnMenu(context, box.localToGlobal(box.size.center(Offset.zero)));
-                  },
-                ),
-              ),
-            ),
-          ),
       ],
       ),
     );
@@ -691,7 +630,7 @@ class SessionBlock extends StatelessWidget {
   final MainState state;
   final SessionEntry entry;
 
-  /// The Host's card (host-card spec §4): its look, and its menu ([showHostCardMenu]) before the card's own rows.
+  /// The Host's card (host-card spec §4): its look, and its menu ([hostCardMenu]).
   final HostLook? host;
 
   /// The first line in place of the label, the window's title and the name, when there is one (盘点: what it is
@@ -829,10 +768,8 @@ class SessionBlock extends StatelessWidget {
     }
 
     final labels = _labels();
-    // With projects: the projects part of the menu (the Host's card: still its 「#」 and tick list).
+    // With projects: the projects part of the menu.
     final tagged = state.projects.isNotEmpty;
-    Future<void> tagList(BuildContext context, Offset at) =>
-        showTagList(context, at, state: state, sessionKey: entry.key, app: MainState.appRefOf(entry));
 
     final verb = switch (standby) {
       Standby.stopped => '启动',
@@ -860,10 +797,10 @@ class SessionBlock extends StatelessWidget {
         ? null
         : switch (state.hostRowOf(h.deviceId)) { final r? => MainState.localTermLamp(r), _ => null };
     final detail = _detail(lines, rate: rate);
-    // Every card but the Host's: one menu (card-menu spec §4), 改标题和备注… first where the device keeps labels,
-    // else 详情….
+    // One menu (card-menu spec §4). The Host's: 设置… first, 下岗… last, no projects part (it follows its device's
+    // column). Every other card's: 改标题和备注… first where the device keeps labels, else 详情….
     final menu = h != null
-        ? null
+        ? hostCardMenu(state, h.deviceId, detail: detail, labels: labels)
         : CardMenu(
             detail: detail,
             primary: labels != null ? labelEditAction(labels) : detailAction(detail),
@@ -875,15 +812,6 @@ class SessionBlock extends StatelessWidget {
       key: Key('$keyPrefix-${entry.key}'),
       child: SessionCard(
         menu: menu,
-        detail: h == null ? null : detail,
-        detailActions: h == null
-            ? const []
-            : [
-                ...hostDetailActions(state, h.deviceId),
-                if (tagged)
-                  CardDetailAction(key: const Key('detail-tags'), label: '项目…', onPick: (c, at) => tagList(c, at)),
-                if (labels != null) ...labelDetailActions(labels),
-              ],
         frameKey: Key('frame-$keyPrefix-${entry.key}'),
         lamp: entry.lamp,
         title: lines.title,
@@ -911,26 +839,6 @@ class SessionBlock extends StatelessWidget {
           if (verb != null && canAct) '点按$verb',
         ].join('，'),
         onTap: canAct ? onTap : null,
-        labels: h == null ? null : labels,
-        mark: h != null && tagged
-            ? TagMark(
-                count: state.tagsOfSession(entry.key).length,
-                markKey: Key('tag-$keyPrefix-${entry.key}'),
-                onTap: (at) => tagList(context, at),
-              )
-            : null,
-        onMenu: h != null
-            ? (c, at) => showHostCardMenu(c, state, h.deviceId, at,
-                    rest: [
-                      if (tagged)
-                        const RappMenuItem<Object>(key: Key('host-menu-tags'), value: _tagsPick, label: '项目…'),
-                      if (labels != null) ...labelMenuItems(labels),
-                    ],
-                    onRest: (pick) async {
-                      if (pick == _tagsPick) return tagList(c, at);
-                      if (labels != null) return onLabelPick(c, pick, labels);
-                    })
-            : null,
         host: h,
         titleWrap: grow,
         working: _ps == null
@@ -942,9 +850,6 @@ class SessionBlock extends StatelessWidget {
     return Padding(padding: EdgeInsets.only(left: termIndent * depth), child: card);
   }
 }
-
-/// The Host card menu's 项目… row: the tick list, as the 「#」 opens it.
-const _tagsPick = 'tags';
 
 /// A launcher's kind: a text terminal and the device's 终端 entry are CLI, the rest GUI.
 CardKind _launcherKind(String bundle) => isTermApp(bundle) || bundle == termsEntry ? CardKind.cli : CardKind.gui;

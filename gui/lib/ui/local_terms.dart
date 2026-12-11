@@ -11,6 +11,7 @@ import 'rapp_card.dart';
 import 'main_state.dart' show MainState;
 import 'card_detail.dart';
 import 'card_lines.dart';
+import 'card_menu.dart' show CardMenu, detailAction;
 import 'session_block.dart' show HostLook, SessionCard;
 import 'term_tree.dart';
 import 'tokens.dart';
@@ -171,8 +172,9 @@ class LocalTerms extends StatelessWidget {
 
 /// A rapp terminal's card from its row (a [TermRow]), as the 本机 column shows it: keyed `local-term-<id>` unless
 /// [frameKey] says otherwise. [by]: who opened it, in words. [onAnswer]: answers the card of rapp on it; null: the
-/// card shows without buttons. With [host] it is the Host's card (host-card spec §4), with [onMenu] its 「⋯」 and
-/// [detailActions] under its long-press detail: the overview's Host slot and the phone home show it so.
+/// card shows without buttons. [menu]: the card's menu for its detail; null: 「详情…」 alone (a 本机 row keeps no label
+/// and joins projects with its session, card-menu spec §4). With [host] it is the Host's card (host-card spec §4): the
+/// overview's Host slot and the phone home show it so.
 Widget termRowCard(
   BuildContext context,
   TermRow r, {
@@ -183,8 +185,7 @@ Widget termRowCard(
   void Function(List<String> keys)? onAnswer,
   Key? frameKey,
   HostLook? host,
-  void Function(BuildContext context, Offset at)? onMenu,
-  List<CardDetailAction> detailActions = const [],
+  CardMenu Function(CardDetail detail)? menu,
 }) {
   final t = RappTokens.of(context);
   final muted = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
@@ -199,6 +200,7 @@ Widget termRowCard(
     others: [if (r.attached > 0) '${r.attached} 个在看'],
     message: programMessage(ps),
   );
+  final detail = CardDetail(lines: lines, facts: [if (by != null) CardFact(null, by)]);
   final card = SessionCard(
     frameKey: frameKey ?? Key('local-term-${r.id}'),
     lamp: lamp,
@@ -209,10 +211,8 @@ Widget termRowCard(
     spoken: lines.spoken,
     onTap: onTap,
     working: workingLineFor(ps, up: !r.dead, strain: strain, now: now ?? DateTime.now()),
-    detail: CardDetail(lines: lines, facts: [if (by != null) CardFact(null, by)]),
-    detailActions: detailActions,
+    menu: menu?.call(detail) ?? CardMenu(detail: detail, primary: detailAction(detail)),
     host: host,
-    onMenu: onMenu,
     // The Host's card waits as the overview's cards do (边框、底色、竖条 in the warning colour); the 本机 rows keep their
     // plain frame.
     border: host == null ? null : rowBorder(lamp, t),

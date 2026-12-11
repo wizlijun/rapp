@@ -1,71 +1,50 @@
-// The Host card's menu (Host card spec §4.2): 设置… and 下岗…. 下岗 turns the component off first, then ends the Host's
-// terminal; the directory, the profile and the terminal's history stay.
+// The Host card's menu (card-menu spec §4): 设置… first, its label rows and 详情…, 下岗… last in red; no projects part,
+// the card follows its device's column (spec §5.2). 下岗 turns the component off first, then ends the Host's terminal;
+// the directory, the profile and the terminal's history stay.
 import 'package:flutter/material.dart';
 
-import '../hub_client.dart' show HubException;
-import 'card_detail.dart' show CardDetailAction;
+import '../hub_client.dart' show HubException, TermRow;
+import '../term/term_id.dart' show termDisplayName;
+import 'card_detail.dart' show CardDetail;
+import 'card_menu.dart' show CardMenu, CardMenuAction;
 import 'components_page.dart';
 import 'controls.dart';
 import 'host_settings_page.dart';
 import 'main_state.dart';
+import 'session_block.dart' show LabelEdit;
 
-const _pickSettings = 'host-settings';
-const _pickRetire = 'host-retire';
-
-/// The card menu's two Host rows and a rule after them.
-List<RappMenuItem<Object>> hostCardMenuItems(String deviceId) => const [
-      RappMenuItem<Object>(key: Key('host-menu-settings'), value: _pickSettings, label: '设置…'),
-      RappMenuItem<Object>(key: Key('host-menu-retire'), value: _pickRetire, label: '下岗…'),
-      RappMenuItem<Object>.divider(),
-    ];
-
-/// Acts on a pick of [hostCardMenuItems]; true when [pick] was one of them.
-Future<bool> handleHostCardPick(BuildContext context, MainState state, String deviceId, Object? pick) async {
-  switch (pick) {
-    case _pickSettings:
-      await openHostSettings(context, deviceId);
-      return true;
-    case _pickRetire:
-      await retireHost(context, state, deviceId);
-      return true;
-  }
-  return false;
-}
-
-/// The Host card's menu at [at] (global): [hostCardMenuItems] first, then the card's own rows [rest] after the rule
-/// (none: no rule); a pick among [rest] goes to [onRest].
-Future<void> showHostCardMenu(
-  BuildContext context,
-  MainState state,
-  String deviceId,
-  Offset at, {
-  List<RappMenuItem<Object>> rest = const [],
-  Future<void> Function(Object pick)? onRest,
-}) async {
-  final own = hostCardMenuItems(deviceId);
-  final pick = await showRappMenu<Object>(
-    context,
-    position: menuAt(context, at),
-    items: rest.isEmpty ? [for (final i in own) if (!i.divider) i] : [...own, ...rest],
-  );
-  if (pick == null || !context.mounted) return;
-  if (await handleHostCardPick(context, state, deviceId, pick)) return;
-  await onRest?.call(pick);
-}
-
-/// The same two rows as buttons under the Host card's long-press detail.
-List<CardDetailAction> hostDetailActions(MainState state, String deviceId) => [
-      CardDetailAction(
-        key: const Key('host-detail-settings'),
+/// The Host card's menu: 「设置…」 (the Host's settings page) is the default item, 「下岗…」 ([retireHost], which asks
+/// first and says what went wrong itself) the red one; [detail] and [labels] as on every card.
+CardMenu hostCardMenu(MainState state, String deviceId, {required CardDetail detail, LabelEdit? labels}) => CardMenu(
+      detail: detail,
+      primary: CardMenuAction(
+        key: const Key('host-menu-settings'),
         label: '设置…',
-        onPick: (c, _) => handleHostCardPick(c, state, deviceId, _pickSettings),
+        onPick: (c, _) => openHostSettings(c, deviceId),
       ),
-      CardDetailAction(
-        key: const Key('host-detail-retire'),
-        label: '下岗…',
-        onPick: (c, _) => handleHostCardPick(c, state, deviceId, _pickRetire),
-      ),
-    ];
+      labels: labels,
+      destructive: [
+        CardMenuAction(
+          key: const Key('host-menu-retire'),
+          label: '下岗…',
+          onPick: (c, _) => retireHost(c, state, deviceId),
+        ),
+      ],
+    );
+
+/// The label rows of the Host's terminal [row] on device [deviceId], where the device's table has come (an older
+/// device: none).
+LabelEdit? hostLabels(MainState state, String deviceId, TermRow row) {
+  if (!state.labelsReady(deviceId)) return null;
+  return LabelEdit(
+    label: state.labelFor(deviceId, row.id),
+    defaultTitle: termDisplayName(row.shown, row.host),
+    offline: state.deviceOffline(deviceId),
+    save: (t, n) => state.setLabel(deviceId, row.id, title: t, note: n),
+    reset: () => state.resetLabel(deviceId, row.id),
+    say: state.say,
+  );
+}
 
 String hostRetireQuestion(String name) =>
     '让$name下岗？它的终端会关掉，正在做的会停下。目录、档案、它开的终端都留着，以后在设备菜单里点『唤醒』就回来。';

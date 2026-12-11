@@ -119,6 +119,17 @@ void main() {
   }
 
   Finder slot(String id) => find.byKey(Key('host-slot-$id'));
+  // The open card menu's rows, top to bottom.
+  List<Key?> menuRows(WidgetTester tester) => [
+        for (final w in tester.widgetList<InkWell>(
+            find.descendant(of: find.byKey(const Key('card-menu')), matching: find.byType(InkWell))))
+          w.key,
+      ];
+  // Over the Host's avatar: 17.5 in from the card's left edge, half way down.
+  Offset avatarOf(WidgetTester tester, String id) {
+    final r = tester.getRect(slot(id));
+    return Offset(r.left + 17.5, r.center.dy);
+  }
   Finder inSlot(String id, Finder f) => find.descendant(of: slot(id), matching: f);
 
   test('pick_host_keeps_order', () {
@@ -218,14 +229,16 @@ void main() {
     expect(inSlot('m1', find.byKey(const Key('block-m1/term:pty:h'))), findsOneWidget);
     expect(find.byKey(const Key('block-m1/term:pty:a')), findsOneWidget);
     expect(inSlot('m1', find.byKey(const Key('block-m1/term:pty:a'))), findsNothing);
-    // Its 「⋯」: the Host's two rows first, then the card's own.
+    // Its 「⋯」: 设置… first, 下岗… last, and no projects part (it follows its device's column) even with a project.
     s.createProject('甲');
     await tester.pump();
-    await tester.tap(find.byKey(const Key('host-card-menu-m1')));
+    await tester.tap(find.byKey(const Key('more-block-m1/term:pty:h')));
     await tester.pumpAndSettle();
+    expect(menuRows(tester).first, const Key('host-menu-settings'));
+    expect(menuRows(tester).last, const Key('host-menu-retire'));
     expect(find.text('设置…'), findsOneWidget);
     expect(find.text('下岗…'), findsOneWidget);
-    expect(tester.getTopLeft(find.text('设置…')).dy, lessThan(tester.getTopLeft(find.text('项目…')).dy));
+    expect(find.text('显示在'), findsNothing);
   });
 
   Color bar(WidgetTester tester, String id) =>
@@ -255,34 +268,60 @@ void main() {
     expect(((plain.decoration! as BoxDecoration).border! as Border).top.color, tk.line);
   });
 
-  testWidgets('avatar_opens_settings_not_the_terminal', (tester) async {
+  testWidgets('avatar_opens_the_terminal', (tester) async {
     await boot(tester);
     s.presence['m1'] = const HostPresence(HostKind.on, '阿远', termId: 'term:pty:h');
     s.notifyListeners();
     await tester.pump();
-    final avatar = find.byKey(const Key('host-card-avatar-m1'));
-    expect(avatar, findsOneWidget);
-    expect(tester.getRect(avatar).center.dx - tester.getRect(slot('m1')).left, closeTo(17.5, 1),
-        reason: 'over the avatar');
-    expect(find.bySemanticsLabel('阿远 的设置'), findsOneWidget);
-    await tester.tap(avatar);
+    expect(find.byKey(const Key('host-card-avatar-m1')), findsNothing);
+    expect(find.bySemanticsLabel('阿远 的设置'), findsNothing);
+    await tester.tapAt(avatarOf(tester, 'm1'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(s.opened, isEmpty, reason: 'the terminal does not open');
-    expect(find.byType(HostProfilePage), findsOneWidget);
+    expect(s.opened, ['m1/term:pty:h'], reason: 'the avatar is the card: the terminal opens');
+    expect(find.byType(HostProfilePage), findsNothing);
   });
 
   testWidgets('avatar_on_open_host_entry', (tester) async {
-    await boot(tester, apps: ['m1/term:pty:h']);
+    await boot(tester, apps: ['m1/term:pty:h', 'm1/term:pty:a']);
     s.presence['m1'] = const HostPresence(HostKind.on, '阿远', termId: 'term:pty:h');
     s.notifyListeners();
     await tester.pump();
-    final before = s.currentKey;
-    await tester.tap(find.byKey(const Key('host-card-avatar-m1')));
+    expect(s.currentKey, isNot('m1/term:pty:h'));
+    await tester.tapAt(avatarOf(tester, 'm1'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(s.currentKey, before);
+    expect(s.currentKey, 'm1/term:pty:h');
+    expect(find.byType(HostProfilePage), findsNothing);
+  });
+
+  testWidgets('long_press_host_menu_settings_first', (tester) async {
+    await boot(tester);
+    s.presence['m1'] = const HostPresence(HostKind.on, '阿远', termId: 'term:pty:h');
+    s.notifyListeners();
+    await tester.pump();
+    await tester.longPress(slot('m1'));
+    await tester.pumpAndSettle();
+    expect(menuRows(tester).first, const Key('host-menu-settings'));
+    expect(menuRows(tester).last, const Key('host-menu-retire'));
+    expect(s.opened, isEmpty);
+    await tester.tap(find.byKey(const Key('host-menu-settings')));
+    await tester.pumpAndSettle();
     expect(find.byType(HostProfilePage), findsOneWidget);
+  });
+
+  testWidgets('local_row_menu_detail_only', (tester) async {
+    await boot(tester);
+    localTerms();
+    s.createProject('甲');
+    s.notifyListeners();
+    await tester.pump();
+    await tester.longPress(find.byKey(const Key('local-term-term:pty:l1')));
+    await tester.pumpAndSettle();
+    expect(menuRows(tester).first, const Key('menu-detail'));
+    expect(find.text('详情…'), findsOneWidget);
+    expect(find.text('改标题和备注…'), findsNothing);
+    expect(find.text('显示在'), findsNothing);
   });
 
   testWidgets('host_only_in_other_taps_as_in_scope', (tester) async {

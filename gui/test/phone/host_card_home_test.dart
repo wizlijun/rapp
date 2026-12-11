@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/host_presence.dart';
 import 'package:rapp/hub_client.dart';
@@ -141,10 +142,26 @@ void main() {
 
   testWidgets('host_card_menu', (tester) async {
     await boot(tester);
+    List<Key?> rows() => [
+          for (final w in tester.widgetList<InkWell>(
+              find.descendant(of: find.byKey(const Key('card-menu')), matching: find.byType(InkWell))))
+            w.key,
+        ];
     await tester.longPress(card('ma'));
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('设置…'), findsOneWidget);
+    expect(rows().first, const Key('host-menu-settings'));
+    expect(rows().last, const Key('host-menu-retire'));
     expect(find.text('下岗…'), findsOneWidget);
+    // Closed, its 「⋯」 opens the same menu.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byKey(const Key('card-menu')), findsNothing);
+    await tester.tap(find.byKey(const Key('more-phone-host-ma')));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(rows().first, const Key('host-menu-settings'));
   });
 
   testWidgets('fits_phone', (tester) async {
