@@ -45,8 +45,39 @@ pub fn check(start: &[String], dir: &Path, home: &Path) -> Check {
                 false => Check::Fine,
             }
         }
+        // OpenCode's own rules are an ordered list over several files where the last match wins: only its option is
+        // checked (spec §4.10).
         "opencode" => Check::Fine,
+        "agy" => agy(start, dir, home),
         _ => Check::Unknown(prog),
+    }
+}
+
+/// Antigravity's settings of the user.
+const AGY_SETTINGS: &str = ".gemini/antigravity-cli/settings.json";
+
+/// Antigravity: the settings for the session (`--settings`, a file from the Host directory or inline) when they name a
+/// `toolPermission`, else the user's. `always-proceed` approves every tool without asking.
+fn agy(start: &[String], dir: &Path, home: &Path) -> Check {
+    let read = |f: &Path| std::fs::read_to_string(f).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    let given = start.iter().enumerate().find_map(|(i, a)| match a.strip_prefix("--settings") {
+        Some("") => start.get(i + 1).cloned(),
+        Some(v) => v.strip_prefix('=').map(String::from),
+        None => None,
+    });
+    let session = given.map(|v| match v.trim_start().starts_with('{') {
+        true => (None, serde_json::from_str::<serde_json::Value>(&v).ok()),
+        false => (Some(dir.join(&v)), read(&dir.join(&v))),
+    });
+    let user = home.join(AGY_SETTINGS);
+    let (file, mode) = match session {
+        Some((f, Some(v))) if v["toolPermission"].is_string() => (f, v["toolPermission"].clone()),
+        _ => (Some(user.clone()), read(&user).map_or(serde_json::Value::Null, |v| v["toolPermission"].clone())),
+    };
+    match (mode == "always-proceed", file) {
+        (true, Some(f)) => Check::AllowAll(format!("{} 里 toolPermission 是 always-proceed，改掉后再开", shown(&f, home))),
+        (true, None) => Check::AllowAll("启动命令的 --settings 里 toolPermission 是 always-proceed，去掉后再开".into()),
+        _ => Check::Fine,
     }
 }
 
@@ -169,6 +200,10 @@ mod tests {
         assert!(matches!(c(&["opencode", "--auto"]), Check::AllowAll(_)));
         assert_eq!(c(&["opencode"]), Check::Fine);
         assert_eq!(c(&["aider"]), Check::Unknown("aider".into()));
+        assert!(matches!(c(&["agy", "--dangerously-skip-permissions"]), Check::AllowAll(w) if w.contains("--dangerously-skip-permissions")));
+        assert!(matches!(c(&["agy", "--settings", r#"{"toolPermission":"always-proceed"}"#]), Check::AllowAll(_)));
+        assert_eq!(c(&["agy", "--mode", "auto"]), Check::Fine, "auto mode still asks before leaving its sandbox");
+        assert_eq!(c(&["agy"]), Check::Fine);
         assert_eq!(c(&["/usr/local/bin/claude"]), Check::Fine);
         // The files: the setting itself, or another one beside it.
         let local = dir.join(".claude/settings.local.json");
@@ -188,5 +223,34 @@ mod tests {
         assert_eq!(c(&["codex"]), Check::Fine, "only at its top");
         std::fs::write(&toml, "sandbox_mode = \"workspace-write\"\n").unwrap();
         assert_eq!(c(&["codex"]), Check::Fine);
+    }
+
+    #[test]
+    fn antigravity_settings() {
+        let t = tempfile::tempdir().unwrap();
+        let (home, dir) = (t.path().join("home"), t.path().join("host"));
+        let user = home.join(".gemini/antigravity-cli/settings.json");
+        std::fs::create_dir_all(user.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let c = |a: &[&str]| check(&argv(a), &dir, &home);
+        std::fs::write(&user, r#"{"toolPermission":"proceed-in-sandbox","model":"zqsecret"}"#).unwrap();
+        assert_eq!(c(&["agy"]), Check::Fine);
+        std::fs::write(&user, r#"{"toolPermission":"always-proceed","model":"zqsecret"}"#).unwrap();
+        let Check::AllowAll(why) = c(&["agy"]) else { panic!() };
+        assert!(why.contains("~/.gemini/antigravity-cli/settings.json") && why.contains("always-proceed") && !why.contains("zqsecret"), "{why}");
+        std::fs::write(&user, "{not json").unwrap();
+        assert_eq!(c(&["agy"]), Check::Fine, "one that cannot be read does not stop it");
+        // A settings file for the one session, by its path (from the Host directory) or inline.
+        std::fs::write(dir.join("s.json"), r#"{"toolPermission":"always-proceed"}"#).unwrap();
+        assert!(matches!(c(&["agy", "--settings", "s.json"]), Check::AllowAll(w) if w.contains("s.json")));
+        assert!(matches!(c(&["agy", &format!("--settings={}", dir.join("s.json").display())]), Check::AllowAll(_)));
+        std::fs::write(dir.join("s.json"), r#"{"toolPermission":"strict"}"#).unwrap();
+        assert_eq!(c(&["agy", "--settings", "s.json"]), Check::Fine);
+        // The session's own setting goes before the user's.
+        std::fs::write(&user, r#"{"toolPermission":"always-proceed"}"#).unwrap();
+        assert_eq!(c(&["agy", "--settings", "s.json"]), Check::Fine);
+        assert_eq!(c(&["agy", "--settings", r#"{"toolPermission":"strict"}"#]), Check::Fine);
+        assert!(matches!(c(&["agy", "--settings", r#"{"model":"x"}"#]), Check::AllowAll(_)), "none named: the user's");
+        assert_eq!(c(&["gemini", "--yolo"]), Check::Unknown("gemini".into()), "one the user named: not checked");
     }
 }

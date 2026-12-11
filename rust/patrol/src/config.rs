@@ -47,7 +47,7 @@ impl Default for Config {
                 status: Some("STATUS.md".into()),
                 log: Some(crate::names::LOG.0.into()),
             },
-            watch: ["PATROL.md", "MISSION.md", "CORE.md", "SOUL.md", "CLAUDE.md", "AGENTS.md", ".claude/settings.json", ".claude/skills", FILE]
+            watch: ["PATROL.md", "MISSION.md", "CORE.md", "SOUL.md", "CLAUDE.md", "AGENTS.md", ".claude/settings.json", ".claude/skills", ".agents/skills", FILE]
                 .map(String::from)
                 .to_vec(),
             max_events: 2000,
@@ -270,7 +270,7 @@ mod tests {
         assert_eq!(c.files.decide.as_deref(), Some("ASK.md"));
         assert_eq!(c.files.status.as_deref(), Some("STATUS.md"));
         assert_eq!(c.files.log.as_deref(), Some("log/patrol.md"));
-        let want = ["PATROL.md", "MISSION.md", "CORE.md", "SOUL.md", "CLAUDE.md", "AGENTS.md", ".claude/settings.json", ".claude/skills", "rapp-host.json"];
+        let want = ["PATROL.md", "MISSION.md", "CORE.md", "SOUL.md", "CLAUDE.md", "AGENTS.md", ".claude/settings.json", ".claude/skills", ".agents/skills", "rapp-host.json"];
         assert_eq!(c.watch, want);
     }
 

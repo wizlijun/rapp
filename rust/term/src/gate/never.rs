@@ -88,7 +88,8 @@ pub fn unwrap(cmd: &[String]) -> &[String] {
 const SECRET_DIRS: [&str; 6] = [".ssh", ".rapp", ".aws", ".gnupg", ".netrc", ".config/gh"];
 
 /// The harness permission files (spec §4.2).
-const HARNESS_FILES: [&str; 5] = [".claude/settings.json", ".claude/settings.local.json", ".codex/config.toml", "opencode.json", "opencode.jsonc"];
+const HARNESS_FILES: [&str; 6] =
+    [".claude/settings.json", ".claude/settings.local.json", ".codex/config.toml", "opencode.json", "opencode.jsonc", ".gemini/antigravity-cli/settings.json"];
 
 /// Which of the 4 `cmd`, one simple command, is; as it is and without its wrappers.
 pub fn check(cmd: &[String], at: &Where, fs: &dyn Real) -> Option<Never> {
@@ -206,9 +207,10 @@ fn harness_file(word: &str) -> bool {
     HARNESS_FILES.iter().any(|f| w == *f || w.ends_with(&format!("/{f}"))) || w.contains(".config/opencode")
 }
 
-/// Whether `argv` starts Claude Code, Codex or OpenCode with every check off. The options as `--help` of Claude Code
-/// 2.1.340, Codex 0.172.0 and OpenCode 2.4.5 give them (checked 2026-12-09); `--yolo` is the spec's, kept though
-/// Codex 0.172.0 no longer lists it.
+/// Whether `argv` starts Claude Code, Codex, OpenCode or Antigravity with every check off. The options as `--help` of
+/// Claude Code 2.1.340, Codex 0.172.0 and OpenCode 2.4.5 give them (checked 2026-12-09), and agy 1.5.28's (checked
+/// 2026-12-11: `--dangerously-skip-permissions`, or `--settings` given inline with `toolPermission` `always-proceed`);
+/// `--yolo` is the spec's, kept though Codex 0.172.0 no longer lists it.
 pub fn allow_all(argv: &[String]) -> bool {
     let argv = unwrap(argv);
     let Some(prog) = argv.first().map(|p| prog_name(p)) else { return false };
@@ -232,6 +234,7 @@ pub fn allow_all(argv: &[String]) -> bool {
                 || value(&["-c", "--config"], &|v| v.contains("danger-full-access"))
         }
         "opencode" => flag(&["--auto"]),
+        "agy" => flag(&["--dangerously-skip-permissions"]) || value(&["--settings"], &|v| v.contains("always-proceed")),
         _ => false,
     }
 }

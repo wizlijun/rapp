@@ -67,7 +67,7 @@ rapp host init [--dir 目录]            把这个目录设成 Host 目录：写
 rapp host patrol [--dry-run] [--dir 目录] [--json]   巡检一轮：比上一轮、发汇报（去重）、写日志；退出码 10 = 要 Host 判断
 rapp host status|diff|decide|rules [--dir 目录] [--json]   看上一轮和叫醒、终端的变化、待定（ASK.md）、规则文件的改动（都不写文件）
 rapp host emit <键> <文字> [--level info|ask|clear] [--force] [--dir 目录]   以时间开头发一句：和上次一样且送到了就不发，没送到重发 1 次
-rapp host install --harness claude|codex [--dir 目录]   把 Host 的技能写进这个目录（Claude Code 的 skill，或 Codex 的 AGENTS.md 一节）
+rapp host install --harness <程序名> [--dir 目录]   把 Host 的技能写进这个目录（claude 写 .claude/skills，agy 写 .agents/skills，别的写进 AGENTS.md 一节）
 rapp host profile [--dir 目录] [--json]   看 Host 的档案：名字、入职、版本，今天、这一期和累计的出勤、工时、工作量和工资
                                      （档案写在 rapp-host.json 的 \"profile\" 里，名字、入职日、头像、版本都写在它里面，不要写在最外层：
                                       \"profile\": {\"name\": \"Taichi Mori\", \"since\": \"2026-12-04\", \"avatar\": \"头像.png\", \"versions\": [{\"since\": \"2026-12-07\", \"note\": \"换成 Fable 5.2\"}]}
