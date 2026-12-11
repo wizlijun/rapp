@@ -4174,3 +4174,8 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.183`（`10c7b17d` / `aa671472`，覆盖 `feat/host-settings` Host 设置页、上岗三步、超过 5 个终端提醒开 Host、迷宫默认头像、5 档平滑块、`host_get`/`host_set`/`host_init` 远程配置上岗与默认英文文件名兼容旧中文名，以及 `feat/agy-resume` agy 收起接回原对话）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.183](https://github.com/wizlijun/rapp/releases/tag/v0.15.183) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
 - [x] 通过 26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code`（0 警告）、`rapp-patrol`（91/91）、`rapp-hub --lib`（88/88）、`rapp-service --lib -- host::`（82/82）、`rapp-term --test park`（12/12）、`rapp-testkit --test components`（11/11）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及全部 14 个受影响 Flutter 测试套件（`+220` 零失败）；`v0.15.183`（源码 `4865c568`）双格式包逐字节对比（87 文件含 15 份许可文件 + 5 个终端字体 + 24 个阅读器资产 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd `rapp-term` 驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.183` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-11-linux-015183-parity.md`。
+
+## 待查：agy 收起存编号的测试在发版机上稳定失败（2026-12-11）
+- `rust/term/tests/park.rs` 的 `park_keeps_the_id_an_agy_tag_names`：0.15.185 门禁失败，单独重跑 3 次都失败；期望存下 `Convo { prog: "agy", how: "id", … }`，实际是 None。
+- 0.15.184 门禁时这个测试是过的，两版之间 Rust 没改。怀疑和这台 Mac 上 12-10 16:51 换的新版 `~/.local/bin/agy` 有关（测试本该用自己造的假 agy）。
+- 0.15.185 照发（用户同意），release 提交里注明。交给做 agy 收起（R7，92d82ed6）的 session 查。
