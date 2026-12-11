@@ -910,14 +910,15 @@ void main() {
     // The most recently active first.
     expect(find.byKey(const Key('block-m1/term:pty:t8')), findsOneWidget);
     expect(find.byKey(const Key('block-m1/term:pty:t1')), findsNothing);
-    final more = find.byKey(const Key('column-m1-more'));
+    final more = find.byKey(const Key('column-m1-term-more'));
     expect(find.descendant(of: more, matching: find.text('还有 2 个')), findsOneWidget);
     await tester.ensureVisible(more);
     await tester.tap(more);
     await tester.pump();
     expect(shown(), 8);
     expect(find.descendant(of: more, matching: find.text('收起')), findsOneWidget);
-    expect(s.columnMoreOpen('m1'), isTrue);
+    // The terminals' own 「还有 N 个」, under 终端 (card-groups spec: each group folds alone).
+    expect(s.columnMoreOpen('m1-term'), isTrue);
     s.notifyListeners();
     await tester.pump();
     expect(shown(), 8, reason: 'it stays open');
@@ -938,7 +939,7 @@ void main() {
         hosts: [TermHost(null, launchers: const ['Terminal'])]);
     Finder card(int i) => find.byKey(Key('block-m1/term:pty:t$i'));
     String moreText(WidgetTester tester) => tester
-        .widgetList<Text>(find.descendant(of: find.byKey(const Key('column-m1-more')), matching: find.byType(Text)))
+        .widgetList<Text>(find.descendant(of: find.byKey(const Key('column-m1-term-more')), matching: find.byType(Text)))
         .first
         .data!;
 
@@ -1058,14 +1059,16 @@ void main() {
       expect(tester.getTopLeft(card(8)).dx, tester.getTopLeft(card(7)).dx);
       expect(says(8, '由 t1 开的'), findsOneWidget);
       // Unfolded, the two are still in two parts.
-      s.openColumnMore('m1', true);
+      // The terminals fold under 终端 on their own (card-groups spec).
+      s.openColumnMore('m1-term', true);
       await tester.pump();
       expect(card(1), findsOneWidget);
       expect(tester.getTopLeft(card(8)).dx, tester.getTopLeft(card(1)).dx);
       expect(says(8, '由 t1 开的'), findsOneWidget);
     });
 
-    testWidgets('the words are whole on a 220 card beside program, status and name; the others are as tall as before',
+    // The cards under 终端 are one level in (card-groups spec): 204 wide, not 220.
+    testWidgets('the words are whole on a 204 card beside program, status and name; the others are as tall as before',
         (tester) async {
       await boot(tester);
       s.prefs.termOpen['m1'] = 'text';
@@ -1083,7 +1086,7 @@ void main() {
       await show(tester);
       expect(card(1), findsNothing);
       for (final (i, word) in [(8, '由 boss 开的'), (7, '原来由 boss 开的')]) {
-        expect(tester.getSize(card(i)).width, 220);
+        expect(tester.getSize(card(i)).width, 204);
         expect(find.descendant(of: card(i), matching: find.text('claude · 在干活 42% · terminal $i')), findsOneWidget);
         final words = find.descendant(of: card(i), matching: find.text(word));
         expect(tester.renderObject<RenderParagraph>(words).didExceedMaxLines, isFalse, reason: word);

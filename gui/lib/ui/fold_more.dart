@@ -15,6 +15,7 @@ class FoldMore extends StatelessWidget {
     this.closeLabel,
     this.waiting = false,
     this.dim = false,
+    this.indent = 0,
   });
 
   /// The row's key.
@@ -37,12 +38,15 @@ class FoldMore extends StatelessWidget {
   /// What unfolds is dimmed one step (it is outside the scope).
   final bool dim;
 
+  /// How far in the row goes (it closes a group under its card, card-groups spec); what unfolds places itself.
+  final double indent;
+
   @override
   Widget build(BuildContext context) {
     final tk = Theme.of(context).extension<RappTokens>()!;
     final touch = touchPlatform(Theme.of(context).platform);
     final closing = open && closeLabel != null;
-    final row = InkWell(
+    final Widget inkRow = InkWell(
       key: Key(foldKey),
       onTap: onToggle,
       child: SizedBox(
@@ -69,6 +73,7 @@ class FoldMore extends StatelessWidget {
         ),
       ),
     );
+    final row = indent == 0 ? inkRow : Padding(padding: EdgeInsets.only(left: indent), child: inkRow);
     Widget body() {
       final c = Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: children);
       return dim ? Opacity(opacity: 0.6, child: c) : c;
