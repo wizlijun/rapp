@@ -120,27 +120,33 @@ holder 在收到 shell 钩子自己的提示符标记（`OSC 133;A;rapp=1`，钩
 
 AI 工具要重新登录时（没登录、登录过期、token 失效、快到期），Host 自己办不了，也不能换办法绕，只能如实找东家：哪台设备、哪个工具、东家要运行的命令。分两层：
 
-**小弟的、Host 自己还能动时看到的：Host 报。** 上岗样板 `CORE.md` 的底线下面加一句；技能 `rapp-host-patrol`（第 1 步「看到要重新登录」）和 `rapp-host-dispatch`（规则）各加一条：写进 ASK.md，马上 `rapp host emit decide-<序号> … --level ask`，不自己试。组件不管小弟的登录。
+**小弟的：Host 报。** 上岗样板 `CORE.md` 的底线下面加一句；技能 `rapp-host-patrol`（第 1 步「看到小弟要重新登录」）和 `rapp-host-dispatch`（规则）各加一条：写进 ASK.md，马上 `rapp host emit decide-<序号> … --level ask`，不自己试；用中文说，不原样贴英文报错。Host 自己的不用它报（组件报，免得东家收到两条）。组件不管小弟的登录。
 
 **Host 自己的：组件报。** Host 的 CLI 掉线了它什么都做不了，所以由组件读 Host 终端的屏幕（`host/login.rs`，纯函数）。
 
 - 什么时候读：每次判断，名字对得上的终端只有一个、它的状态不是 `working`，并且启动命令的程序在下表里。用 rapp-term 的 `read`（只要可见的屏幕，不要历史）。
-- 读哪里：屏幕最后 10 个非空行，拼起来、去掉所有空白、转小写，再找下表里的字（同样去空白、转小写）。折行（TUI 在空格处折、原样输出在任意处折）都能对上。只看底部：Host 用 `rapp term read` 读来的小弟屏幕在上面，后面跟着 Host 自己的字，就不算。只认工具自己的英文错误原文，不认命令名（Host 给东家写的话里会有 `codex login` 这样的命令）。
-- 两次判断一致才算：连续 2 次看到才算要登录，连续 2 次没看到才算好了；没读（没有终端、在干活、读失败）不打断计数。组件刚起来、还没有 2 次一致时什么都不变。
-- 要登录时：组件状态 `degraded`，原因「Host 用的 <工具> 要重新登录」，`fix`「运行 <命令>」（Claude Code 多一句「或者在 Host 的终端里输入 /login」）。这条原因排在所有别的原因前面。往中心服务发一次 `ask`，`key` 是 `host-relogin`，文字「<设备名> 上的 Host 用的 <工具> 要重新登录，Host 自己登录不了。在<设备名> 上运行 <命令>。」，带 Host 终端的 `session`（标记过时）。发过的文字记在组件上（和 `host-allow-all` 一样跨重启组件的 run 保留），同样的文字不再发。
-- 好了：同一个 `key` 发 `clear`。东家在别的终端里登录后，Host 屏幕上的旧错误要等下一句（巡检、定时任务）把它顶上去才消失，所以 `clear` 可能晚一会儿。
-- 日志只有 `host_relogin`、`host_relogin_clear`，不写屏幕内容。
+- 怎么认（审查 I2 后，2026-12-11）：只看屏幕最后 10 个非空行。某一行（去掉行首空白）要以该工具自己的报错标记开头，紧跟着是表里的一句开头；这一行连同它折进去的最多 3 行（到下一个带标记的行为止）里，要有该工具的登录办法（Claude Code 的 `/login` 等）；它下面不能再有工具自己说的话（Claude Code 以 `⏺` 开头的行）。比较时只在行首对齐，去掉空白、转小写，所以折行也对得上。不做任意位置的子串匹配：`gh auth status` 的 "You are not logged into…"、Host 自己的话里引的原文（行首是 `⏺` 或缩进，没有 `⎿`）、Host 读来的小弟屏幕（下面跟着 Host 自己的话）、输入框里打的字，都不算。
+- 两次判断一致才算：连续 2 次看到才算要登录，连续 2 次没看到才算好了；没读（在干活、有终端没应答、不止一个同名终端、读失败）不打断计数。Host 的终端不在了，算一次没看到。启动程序换成不在表里的，马上算好了。组件刚起来、还没有 2 次一致时什么都不变。
+- 要登录时：组件状态 `degraded`，原因「Host 用的 <工具> 要重新登录」，`fix`「运行 <命令>」（Claude Code 多一句「或者在 Host 的终端里输入 /login」）。这条原因排在所有别的原因前面。往中心服务发一次 `ask`，`key` 是 `host-relogin`，文字「<设备名> 上的 Host 用的 <工具> 要重新登录，Host 自己登录不了。在<设备名> 上运行 <命令>。」；设备名还没读到时说「Host 用的 <工具> 要重新登录……在 Host 所在的电脑上运行 <命令>。」。带 Host 终端的 `session`（标记过时）。
+- 这期间不往 Host 送：唤醒（Wake）和定时任务的话（Push）、上岗后的第一句都先不送，也不算送到：唤醒原因留在队里，定时任务的话留在队里，登录好了再送。开终端、打启动命令照旧。只有每 5 分钟送一句光秃秃的「巡检」（第一句在认出来 5 分钟后，用 Host 当时的状态号送），不带排队的东西：东家在别的终端里登录后，Host 屏幕上的旧错误要等它回一句话才被顶走，这一句就是让它回话的；还没登录，它只是再报一次错。
+- 发过什么记在数据目录的 `local/host-relogin.json`（`{"text": …}`，没发就没有这个文件），组件和服务重启后照样认得：同样的文字不再发；好了就撤。读不了这个文件时当作不知道，发一次（`ask` 或 `clear` 都是幂等的）。
+- 撤（同一个 `key` 发 `clear`）：屏幕上不再有了；Host 的终端不在了；启动程序换成不在表里的；组件被关掉（包括「下岗」）。东家在别的终端里登录后，要等下一句「巡检」（最多 5 分钟）Host 回了话，再过 2 次判断才撤。
+- 日志只有 `host_relogin`、`host_relogin_clear`、`host_relogin_kept`（文件写不进），不写屏幕内容。
 
-| 程序 | 工具 | 东家运行 | 认的字（2026-12-11 本机查证） |
-|---|---|---|---|
-| `claude` | Claude Code | `claude auth login`，或在 Host 终端里 `/login` | `Please run /login`、`Not logged in`、`OAuth token revoked`、`OAuth token has expired`、`Invalid API key`、`Login expired`、`Your sign-in wasn't accepted`、`Select login method` |
-| `codex` | Codex | `codex login` | `Missing bearer or basic authentication`、`Please log out and sign in again`、`Please sign in again`、`Sign in with ChatGPT to use Codex` |
-| `opencode` | OpenCode | `opencode auth login` | `Sign in again`、`Please reauthenticate`、`Re-authenticate with 'opencode auth login`、`Claude Code is not logged in` |
-| `agy` | Antigravity | `agy login` | `You are currently not signed in`、`not signed in; run`、`not signed in (`、`credentials are expired or revoked`、`authentication expired; please sign in again`、`OAuth session expired or revoked` |
+| 程序 | 工具 | 东家运行 | 行首标记 | 一句的开头（2026-12-11 本机查证） | 还要有 |
+|---|---|---|---|---|---|
+| `claude` | Claude Code | `claude auth login`，或在 Host 终端里 `/login` | `⎿` | `Not logged in`、`Invalid API key`、`OAuth token revoked`、`OAuth token has expired`、`OAuth refresh token is no longer valid`、`Login expired`、`API Error: 401`、`Failed to authenticate`、`Your sign-in ended`、`Your sign-in wasn't accepted`、`Your session has expired`、`Your login has expired`、`Please run /login` | `/login`、`log in again` 或 `claude auth login`；下面没有 `⏺` |
+| `codex` | Codex | `codex login` | `■`、`ERROR:`、`Error:` 或没有 | `unexpected status 401 Unauthorized`、`Your access token could not be refreshed`、`Sign in with ChatGPT to use Codex` | `Missing bearer or basic authentication`、`sign in again`、`codex login`，或首屏那句本身 |
+| `opencode` | OpenCode | `opencode auth login` | `Error:`、`┃`、`│` 或没有 | `Sign in again to keep using`、`Your session has expired. Please reauthenticate`、`Claude Code is not logged in` | — |
+| `agy` | Antigravity | `agy login` | `Error:`、`error:`、`✗`、`⚠` 或没有 | `Welcome back! You are currently not signed in`、`You are currently not signed in`、`not signed in; run`、`not signed in (`、`stored CLI credentials are expired or revoked`、`authentication expired; please sign in again`、`OAuth session expired or revoked` | — |
 
-查证方法：Claude Code 2.1.345 在临时 HOME、临时 `CLAUDE_CONFIG_DIR` 下跑 `claude -p hi`，打印 `Not logged in · Please run /login`；Codex 0.172.0 在临时 `CODEX_HOME` 下跑 `codex exec`，打印 `unexpected status 401 Unauthorized: Missing bearer or basic authentication in header`，`codex login status` 打印 `Not logged in`；其余的字取自各程序本身的字符串（agy、OpenCode 2.4.5 没有跑：agy 会复用钥匙串里的登录，OpenCode 默认连用户自己的后台服务）。登录命令取自各自的 `--help`。不在表里的程序不读屏。
+查证方法：Claude Code 2.1.345 在临时 HOME、临时 `CLAUDE_CONFIG_DIR` 下跑 `claude -p hi`，打印 `Not logged in · Please run /login`；其余开头取自它二进制里以 `/login`、`log in again` 收尾的原文（审查 M1 补齐了 `Your sign-in ended. Run /login.`、`OAuth refresh token is no longer valid; run /login …` 等）。Codex 0.172.0 在临时 `CODEX_HOME` 下跑 `codex exec`，打印 `unexpected status 401 Unauthorized: Missing bearer or basic authentication in header`，`codex login status` 打印 `Not logged in`；刷新失败的原文取自二进制。agy、OpenCode 2.4.5 只取了二进制字符串，没有跑（agy 会复用钥匙串里的登录，OpenCode 默认连用户自己的后台服务）。登录命令取自各自的 `--help`。不在表里的程序不读屏。
 
-已知的限制：Host 最后一句话原样引用了上表的英文原文、又停在那里时，会被当成 Host 自己要登录（报错了，东家看一眼就知道）。工具改了措辞就认不出来，表要跟着版本更新。发过的文字只记在内存里，重启整个 rApp 服务后还没登录会再发一次。
+已知的限制：
+- Claude Code 报错在 `⎿` 下面、Codex 报错行以 `■` 开头，是按它们的界面写的，Codex、OpenCode、agy 的行首标记没在真机上看过（todo 里核对）。工具改了措辞或排版就认不出来，表要跟着版本更新。
+- Host 用一条命令读到小弟的报错、然后什么都不说就停住，会被当成 Host 自己要登录（极少见：Claude Code 停之前几乎总会说话）。
+- Windows 上用 npm 装的 `claude.cmd`、`codex.cmd`、`opencode.cmd`：程序名只去掉 `.exe`，带 `.cmd` 的不在表里，不读屏、不报。
+- 手机上对这条 ask 的回复会送进 Host 的终端（带了 `session`），这时它在登录报错或登录菜单上。
 
 ## 谁能改
 

@@ -41,6 +41,12 @@ const KEY: &str = "host-say-stuck";
 const ALLOW_ALL_KEY: &str = "host-allow-all";
 /// The key of the notice that the Host's AI tool wants a sign-in.
 const RELOGIN_KEY: &str = "host-relogin";
+/// While the Host waits for a sign-in, a bare 巡检 goes to it this many minutes apart: a sign-in the user made in
+/// another terminal shows on the Host's screen only once it answers something.
+const PROBE_MINUTES: u64 = 5;
+const PROBE: &str = "巡检";
+/// What the user was told of it, in the data directory's `local/`: a service started again takes it back too.
+const RELOGIN_FILE: &str = "host-relogin.json";
 /// The looks after a terminal was opened, beside those at every tick: its shell is soon ready for the start command.
 const AFTER_OPEN: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10)];
 
@@ -110,8 +116,8 @@ pub struct HostComponent {
     old_key: Arc<AtomicBool>,
     /// What the user was told of a harness set to ask for nothing (`Host::allow_all`).
     allow_all: Arc<std::sync::Mutex<Option<String>>>,
-    /// What the user was told of a sign-in the Host waits for (`Host::relogin`).
-    relogin: Arc<std::sync::Mutex<Option<String>>>,
+    /// What the user was told of a sign-in the Host waits for (`Host::tell_login`); None until read from its file.
+    relogin: Told,
     /// The Host's directory of the last run that had one: where `off` marks the switch.
     last_dir: Arc<std::sync::Mutex<Option<PathBuf>>>,
 }
@@ -185,6 +191,7 @@ impl Component<State> for HostComponent {
                 allow_all,
                 login: login::Watch::default(),
                 relogin,
+                probed: None,
                 next_round: None,
                 wake_n: 0,
                 patrol_why: None,
@@ -213,7 +220,11 @@ impl Component<State> for HostComponent {
     /// Switched off (not stopped with the service, nor started again with new settings): the heartbeat says so, so the
     /// stretch until it is on again is `off` even across a service restart. On a thread of its own, waited for a
     /// moment only: the disk may hang.
-    fn off(&self, _state: &State) {
+    fn off(&self, state: &State) {
+        // What was told of a sign-in goes with it: nobody looks at the Host's screen any more.
+        if relogin_told(&self.relogin, state) != Some(None) && emit(state, "host_relogin_clear", RELOGIN_KEY, clear_body()) {
+            set_relogin_told(&self.relogin, state, None);
+        }
         let Some(dir) = self.last_dir.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
         let (tx, rx) = std::sync::mpsc::channel();
         let _ = std::thread::Builder::new().name("host-off".into()).spawn(move || {
@@ -242,8 +253,10 @@ struct Host {
     allow_all: Arc<std::sync::Mutex<Option<String>>>,
     /// What the looks at the Host's screen found of a sign-in it waits for.
     login: login::Watch,
-    /// What the user was told of that sign-in; kept by the component across its runs, as `allow_all`.
-    relogin: Arc<std::sync::Mutex<Option<String>>>,
+    /// What the user was told of that sign-in; kept by the component across its runs and in a file.
+    relogin: Told,
+    /// When the last `PROBE` went, while the Host waits for a sign-in.
+    probed: Option<u64>,
     /// When the next patrol is due (Unix seconds); none: look at `round.json` first.
     next_round: Option<u64>,
     /// How many of the queued reasons `Mem::wake` carries.
@@ -392,7 +405,7 @@ impl Host {
         }
         let at = now();
         self.mem.see(&self.cfg, &terms, busy, dir_ok, at);
-        unless_stopped(ctx, self.look_login(&terms)).await?;
+        unless_stopped(ctx, self.look_login(&terms, busy)).await?;
         // Not started, nor its program, while its harness is set to ask for nothing (exec-permission spec §4.10).
         let home = rapp_net::config::user_home().unwrap_or_default();
         let checked = if self.opts.checks { check::check(&self.cfg.start, &self.cfg.dir, &home) } else { Check::Fine };
@@ -402,13 +415,24 @@ impl Host {
         if dir_ok {
             unless_stopped(ctx, self.keep_books(at, self.mem.present(), blocked)).await?;
         }
+        // A Host that waits for a sign-in cannot take a line: what is due waits (a job's line stays queued, a reason to
+        // wake it stays in the queue) until it can.
+        let signing = matches!(self.login.now(), Some(Some(_)));
         for action in plan::next(&self.cfg, &terms, &self.mem, at) {
             if blocked && matches!(action, Action::Open | Action::Type { .. }) {
                 continue;
             }
+            if signing && matches!(action, Action::Push { .. } | Action::Wake { .. }) {
+                continue;
+            }
             self.act(ctx, action).await?;
         }
-        if self.greet_due && !blocked && self.mem.present() == Some(true) {
+        if signing {
+            self.probe(ctx, &terms, busy, at).await?;
+        } else {
+            self.probed = None;
+        }
+        if self.greet_due && !blocked && !signing && self.mem.present() == Some(true) {
             self.greet(ctx, &terms).await?;
         }
         // Asked again, so that a window that did not open is said now and not at the next look.
@@ -601,22 +625,27 @@ impl Host {
         Some(r.map(drop))
     }
 
-    /// A look at the Host's screen for a sign-in its AI tool wants (host-component spec, AI 工具要重新登录), while it is not at work;
-    /// then the user is told once, or it is taken back. A 小弟's is the Host's to tell.
-    async fn look_login(&mut self, terms: &[TermRow]) {
+    /// A look at the Host's screen for a sign-in its AI tool wants (host-component spec, AI 工具要重新登录), while it is
+    /// not at work; then the user is told once, or it is taken back: also once the Host runs a program whose screen is
+    /// not read, or has no terminal. A 小弟's is the Host's to tell.
+    async fn look_login(&mut self, terms: &[TermRow], busy: bool) {
         let program = self.cfg.start.first().map(String::as_str).unwrap_or_default();
-        let seen = match plan::at_rest(&self.cfg, terms) {
-            Some(row) if login::watched(program) => {
-                let page = self.ask(json!({"op": "read", "term": row.id}), term::ASK_WAIT).await;
-                page.ok().and_then(|p| p["text"].as_str().map(|t| login::need(program, t)))
-            }
-            _ => None,
-        };
-        self.login.look(seen);
+        if !login::watched(program) {
+            self.login.none();
+        } else {
+            let seen = match plan::at_rest(&self.cfg, terms, busy) {
+                plan::Rest::At(row) => {
+                    let page = self.ask(json!({"op": "read", "term": row.id}), term::ASK_WAIT).await;
+                    page.ok().and_then(|p| p["text"].as_str().map(|t| login::need(program, t)))
+                }
+                plan::Rest::Gone => Some(None),
+                plan::Rest::Unsure => None,
+            };
+            self.login.look(seen);
+        }
         let Some(now) = self.login.now() else { return };
         let want = now.map(|n| login::ask_text(&self.state.own_name.name.get(), n));
-        let told = self.relogin.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if want == told {
+        if relogin_told(&self.relogin, &self.state).as_ref() == Some(&want) {
             return;
         }
         let sent = match &want {
@@ -627,11 +656,30 @@ impl Host {
                 }
                 emit(&self.state, "host_relogin", RELOGIN_KEY, body)
             }
-            None => emit(&self.state, "host_relogin_clear", RELOGIN_KEY, json!({"level": "clear", "text": ""})),
+            None => emit(&self.state, "host_relogin_clear", RELOGIN_KEY, clear_body()),
         };
         if sent {
-            *self.relogin.lock().unwrap_or_else(|e| e.into_inner()) = want;
+            set_relogin_told(&self.relogin, &self.state, want);
         }
+    }
+
+    /// While the Host waits for a sign-in: a bare `PROBE` every `PROBE_MINUTES`, the first that long after it was seen.
+    /// Nothing queued goes with it. None when the component is to stop.
+    async fn probe(&mut self, ctx: &Ctx, terms: &[TermRow], busy: bool, at: u64) -> Option<()> {
+        let Some(last) = self.probed else {
+            self.probed = Some(at);
+            return Some(());
+        };
+        if at < last.saturating_add(PROBE_MINUTES.saturating_mul(self.opts.minute)) {
+            return Some(());
+        }
+        let plan::Rest::At(row) = plan::at_rest(&self.cfg, terms, busy) else { return Some(()) };
+        let Some(seq) = row.ps.as_ref().map(|ps| ps.seq) else { return Some(()) };
+        self.probed = Some(at);
+        let r = self.reply(ctx, json!({"term": row.id, "text": PROBE, "seq": seq})).await?;
+        self.ended("host_probe", &r);
+        self.mem.pushed(r, at, now());
+        Some(())
     }
 
     /// Tells the user once that the Host is not started for a harness set to ask for nothing, and audits it; takes it back
@@ -900,6 +948,47 @@ fn emit(state: &State, ev: &str, key: &str, mut body: Value) -> bool {
         state.log.event(Lvl::Info, ev, json!({}));
     }
     sent
+}
+
+/// What the user was told of a sign-in the Host waits for: none told, a text, or (outer None) not read yet.
+type Told = Arc<std::sync::Mutex<Option<Option<String>>>>;
+
+fn clear_body() -> Value {
+    json!({"level": "clear", "text": ""})
+}
+
+/// Where `Told` is kept; none without a data directory.
+fn told_path(state: &State) -> Option<PathBuf> {
+    Some(rapp_net::config::local(state.own_name.data_root()?).join(RELOGIN_FILE))
+}
+
+/// What was told, read from its file the first time; None when that cannot be known (no data directory, a file that
+/// cannot be read): then it is said again, a `clear` as much as an `ask`.
+fn relogin_told(t: &Told, state: &State) -> Option<Option<String>> {
+    let mut g = t.lock().unwrap_or_else(|e| e.into_inner());
+    if g.is_none() {
+        *g = told_path(state).and_then(|p| match std::fs::read_to_string(p) {
+            Ok(s) => serde_json::from_str::<Value>(&s).ok().map(|v| v["text"].as_str().map(String::from)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(None),
+            Err(_) => None,
+        });
+    }
+    g.clone()
+}
+
+/// What was told now; kept in its file too (none: the file goes). A file that cannot be written is only logged: the
+/// next service says it once more.
+fn set_relogin_told(t: &Told, state: &State, text: Option<String>) {
+    if let Some(p) = told_path(state) {
+        let r = match &text {
+            Some(s) => std::fs::create_dir_all(p.parent().unwrap_or(&p)).and_then(|_| std::fs::write(&p, json!({"text": s}).to_string())),
+            None => std::fs::remove_file(&p).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
+        };
+        if r.is_err() {
+            state.log.event(Lvl::Warn, "host_relogin_kept", json!({}));
+        }
+    }
+    *t.lock().unwrap_or_else(|e| e.into_inner()) = Some(text);
 }
 
 /// What `f` gives; None, with `f` given up, once the component is to stop.
