@@ -11,6 +11,7 @@ import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/platform_caps.dart';
+import 'package:rapp/term/link_api.dart';
 import 'package:rapp/term/open_file.dart';
 import 'package:rapp/term/term_files.dart';
 import 'package:rapp/term/term_model.dart';
@@ -42,7 +43,11 @@ class _Get implements FileGet {
   }
 }
 
-class _Files implements FilesApi {
+class _Files implements FilesApi, LinkApi {
+  @override
+  Future<Linked> link(String device, {String? term, required String path, required Map<String, Object> settings}) =>
+      throw UnimplementedError();
+
   final lists = <(String, String)>[];
   final gets = <_Get>[];
   final overs = <int?>[];
@@ -212,6 +217,15 @@ void main() {
   test('an opener knows the terminal id its device lists the session by', () async {
     await open(app);
     expect((s.fileOpenerOf(1)!.term, s.fileOpenerFor('111', app)!.term), (app, app));
+  });
+
+  test('an opener makes links on its device, in its session', () async {
+    await open(app);
+    for (final o in [s.fileOpenerOf(1)!, s.fileOpenerFor('111', app)!]) {
+      final link = o.linkOf!('/w/docs/a.md')!;
+      expect((link.device, link.term, link.path), ('111', app, '/w/docs/a.md'));
+      expect(link.doc, same(s.shareLinkDoc));
+    }
   });
 
   test('a get goes on over a reconnect, and ends with the session', () async {

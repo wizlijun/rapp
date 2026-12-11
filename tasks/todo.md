@@ -4078,7 +4078,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] Windows 的窗口提示行（holder 在 Windows 上还没有）。
 - [ ] ESC7/ESC8：提示行存取光标会盖掉程序自己存的光标，想办法不碰。
 - [ ] vim 这类设了滚动区的程序里看一眼提示行确实在最下面一行（已加 `ESC[?6l`，没在实机上看过）。
-- [ ] Host 启动检查提醒：Claude Code Host 没有 `Bash(osascript *)` 拒绝名单时，状态里看到那句建议，Host 照常启动。
+- [ ] Host 启动检查自动补规则：把 Host 目录 `.claude/settings.json` 里的 `Bash(osascript *)` 删掉，重开 Host 组件（或改一次设置）：这一条被加回去，原来的注释和别的规则都在，组件状态里不再出现 osascript 的建议，Host 照常启动。把 Host 目录改名（让它不见）：状态只说「Host 的目录不见了」，不连带 osascript 那句。
 
 ## Host 默认放开安全操作（feat/safe-defaults，2026-12-10，规格一期 §4.3「默认放开」）
 
@@ -4283,6 +4283,30 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 旧版服务的设备：灵魂矩阵 tab 能打开，滑块灰着，写「这台设备的 rApp 版本太旧，升级后才能在这里改」
 - [ ] 这台 Mac 的 `脾气.md` 迁移（规格 §6）：装上含灵魂矩阵的版本以后，按 §6 的表在 Host 目录上做一次，**先给东家过目再写**（没做）
 
+## Host 审查小问题一起修（fix/host-minors，2026-12-11）
+
+改了命令闸、Host 启动检查、install、rename、host_set 超时和设置页写入。只跑过单元测试和 widget 测试，没上真机。
+
+- [ ] 命令闸：东家放开过 agy 这一类后，经 `rapp term` 发 `cd sub && agy --settings x.json`（x.json 是 strict）：出确认卡片，算「改安全设置本身」；`agy --settings /绝对路径/x.json` 照常放行
+- [ ] Host 启动命令写 `agy --settings ~/agy.json`：检查读的是 `<Host 目录>/~/agy.json`（不在就报「读不了」不启动），不是家目录下的
+- [ ] 换工具 claude → agy：`.claude/skills/rapp-host-*` 原样的被删；改过一个字的留着；`.rapp-host/skills.json` 记下 `.agents/skills` 两份的标记；老目录（没有 skills.json、技能是旧版本原样）也能删掉
+- [ ] 写了 `watch` 的 Host 换成 agy：`watch` 补上 `.agents/skills`；那里原来就有的技能不叫醒 Host；不刷新页面再改「盯着的文件」写入，`.agents/skills` 还在
+- [ ] 在慢盘或很大的 Host 目录上写入设置：超过 5 秒时页面不说「没写成」；写进去了就当写好，还没看到就说「可能还在写」
+- [ ] Linux（分大小写的文件系统）上：`派活/A-task.md` 和 `派活/a-任务单.md` 同时在，`rapp host rename` 预览不算冲突，`--yes` 后 crew/ 里两份都在；macOS 上照旧算冲突
+- [ ] rename 跑的时候 Host 新建了 `等你定.md` 又让 rename 失败（不好造，有单元测试 `both_copies_left_are_named`）：输出列出两份各在哪、怎么合
+- [ ] 发版后把 `integrations/host/` 的技能用 `rapp host install` 重装一次，生成 `.rapp-host/skills.json`
+
+### 第 14 条：Host 不碰 rApp 数据目录（同一分支）
+
+- [ ] 发版后在真 Host 目录跑一次 `rapp host install --harness claude`：`.claude/settings.json` 补上 denyRead/denyWrite/allowRead(ipc.token)/allowUnixSockets(ipc.sock) 和 Read/Edit 的 deny，原来的配置一项不少（/Users/bruce/rapp/agent 下那份由协调方处理，别的机器同样要跑）
+- [ ] 开着沙箱的 Host 里：`rapp term ls`、`rapp host status`、`rapp res add` 照常；`cat <数据目录>/local/trust.json` 被沙箱拒；Read 工具读 `local/` 被拒；Write/Edit 写 `local/` 被拒
+- [ ] 沙箱只开在用户级 `~/.claude/settings.json`（不在 Host 目录）时，Host 目录里补的 allowUnixSockets 算不算：`rapp term ls` 能不能用（实测过只用 `--settings` 开沙箱时不行）
+- [ ] OpenCode 当 Host：`opencode.json` 里多两条 deny；它的读写工具碰 `local/` 被拒（shell 挡不住，规格写明）
+- [ ] Windows：Claude Code 的规则路径写成 `//c/Users/…/rapp/local/**`，看 Read 工具确实被拒
+- [ ] Linux：Claude Code 沙箱里 `allowUnixSockets` 按路径放行 `ipc.sock` 是否生效（据说 Linux 版是整类挡）；不生效时 `rapp` 会改走 TCP，去读被挡住的 `ports.json`，退回默认端口 22029——看 Host 的 `rapp term ls` 还能不能用
+- [ ] 带注释、尾逗号的 `opencode.json` 换成 OpenCode：规则补进去、注释还在；`opencode debug agents` 里有两条 deny，读 `local/audit/` 下的文件真的被拒
+- [ ] Host 目录的 `.claude/settings.json` 写坏了时换成 Claude Code：设置页写入成功，提示里说读不懂、要自己加哪几条；技能装好、巡检不报「被改了」
+
 ## Host 定时任务（feat/host-cron，2026-12-11，cron 规格 §12 验收）
 
 未经实机验证。命令在 Host 终端里跑（`RAPP_TERM` 有值）。
@@ -4314,6 +4338,31 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 20. Host 手写 cron.json 一条 id 为 `../trust.json` 的任务，再经本机接口发 `host_cron reject`：被拒，`local/trust.json` 还在；组件状态写「cron.json 里有 1 条任务写得不对…」。
 - [ ] 21. 设置页改一条待批准命令的文字、不写入：那一行没有「批准」，写「改过了，先写入再批准」；「还原」后「批准」回来。
 - [ ] 22. 一次性命令任务跑着时重启 rApp 服务：起来后这条记一次出错「没跑完：rApp 服务中途重启了」并删掉。
+
+## 卡片分组（feat/card-groups，2026-12-11，规格 2026-12-11-rapp-card-groups-design.md）
+
+- [ ] 远程设备栏：Host 卡下面缩进是 Host 开的终端，「终端」卡下面是人开的终端，桌面卡下面是其他 app
+- [ ] crew 再开的终端再缩一级；Host 开的不再显示「由 … 开的」
+- [ ] 每组各自「还有 N 个」，在组尾、缩进；一栏露出的卡比以前多，看是否太长
+- [ ] 本机栏：本机 Host 开的终端在 Host 卡下面，不在本机终端列表里重复
+- [ ] 项目范围外的 crew 仍跟着 Host 卡，不进「其他 N」
+- [ ] 顶上计数筛选时照原来平排，只有一个「还有 N 个」
+- [ ] 手机首页：crew 紧跟 Host 卡、缩进；只有 crew 在干活时不出「我的设备」，「N 个在干活」点了滚到 crew
+- [ ] 已知：Host 换了终端（下岗再上岗、唤醒）后，旧 Host 终端开的 crew 掉进终端组；「由…开的」窄卡上最多两行
+
+## 分享外链（feat/share-link，2026-12-11）
+
+规格 `2026-12-11-rapp-share-link-design.md`；计划 `docs/superpowers/plans/2026-12-11-rapp-share-link.md`。全程用假 Worker 测过，没有任何测试连过真的 NoteMD Worker，下面都要上真机、连真 Worker。
+
+- [ ] Mac：「中心服务」那一行填 NoteMD Worker 的地址和密钥 → 打开一个带图片的会话 Markdown → 分享外链 → 链接在浏览器里能打开，图片显示，深色模式跟着系统
+- [ ] 同一份文档改过再分享：链接不变，内容是新的
+- [ ] 选「永久」连真 Worker：第二天页面和图片仍能打开（KV 和 R2 的 100 年有效期生效）
+- [ ] iPhone Duo 和安卓平板：文档页 → 分享外链 → 提示里的「分享」能拉起系统分享面板
+- [ ] 资源页里的 jpg、mp4、PDF 各分享一次（PDF 应提示「这种文件还不能生成链接」）
+- [ ] 对方设备是旧版本：提示「对方的 rApp 要升级才能生成外链」
+- [ ] 终端里 `rapp res link <文件>`：有中心服务文档时出链接；没填时提示「先在 rApp 的中心服务设置里填分享外链」
+- [ ] Windows 机器：跑 `scripts/check-windows.ps1`（走 curl.exe 的路径）
+- 门禁（本分支，Mac）：cargo test、clippy -D warnings、flutter analyze、flutter test 通过；`the_host_is_marked_while_the_component_is_on` 在合并 main 后通过（是 main 上修好的）；Windows 只在 Mac 上用 clippy 对 x86_64-pc-windows-msvc 做过类型检查，没在 Windows 机器上跑过门禁
 
 ## 偶发测试修复（fix/flaky-rust-tests）真机验收
 

@@ -48,6 +48,8 @@ import 'session_block.dart';
 import 'session_model.dart' show SessionEntry;
 import 'term_apps.dart' show TermAppsPage, showsTermApps;
 import 'term_restore_dialog.dart' show showTermRestore;
+import 'term_tree.dart' show openedByHost, termIndent;
+import '../term/term_id.dart' show isTermApp;
 import 'workspace_store.dart';
 import 'tokens.dart';
 
@@ -965,8 +967,6 @@ class _Column extends StatelessWidget {
     bool isHost(SessionEntry e) => isHostEntry(e, hostTerm);
     final hostIn = pickHost([for (final e in col.entries) if (e.key != defaults?.desk?.key) e], isHost);
     final hostOut = pickHost([for (final e in others) if (e.key != defaults?.desk?.key) e], isHost);
-    final entries = hostIn.rest;
-    final outside = hostOut.rest;
     final colKey = id ?? 'local';
     // 常用: in a scope only its own, as in the side panel.
     final favorites = id == null || filtered
@@ -983,26 +983,12 @@ class _Column extends StatelessWidget {
         ? state.splitByScope(localRows, (r) => '$localId/${r.id}')
         : (inside: localRows, outside: const <TermRow>[]);
     bool isHostRow(TermRow r) => id == null && hostTerm != null && r.id == hostTerm;
-    final localSplit = (
+    final localHost = (
       inside: pickHost(localAll.inside, isHostRow).rest,
       outside: pickHost(localAll.outside, isHostRow).rest,
     );
-    // Which show and which fold under 「还有 N 个」: by what a person keeps in mind, each keeping its place.
-    final plan = state.columnPlan('column-$colKey', entries, (e) => e.key, state.entryMatters);
-    final localPlan = !localTerms
-        ? null
-        : localId == null
-            ? (
-                shown: localSplit.inside.take(MainState.wallShown).toList(),
-                folded: localSplit.inside.skip(MainState.wallShown).toList(),
-              )
-            : state.columnPlan('local-terms', localSplit.inside, (r) => '$localId/${r.id}',
-                (r) => state.localTermMatters(localId, r));
-    final inbound = id == null && monitor != null && !filtered;
-    final localBusy = localTerms || (inbound && (monitor!.status?.sessions.isNotEmpty ?? false));
-    // 余力 (device-load §7), read where 需要你 reads it.
+    // The column's Host card, worked out before the groups: its crew gather under it only while it shows.
     final load = state.columnLoad(id, local: monitor, offline: col.offline);
-    final loadNow = columnLoadNow(state.hub, monitor, id);
     // 本机's terminal rows and its Host card's row: one strain, one way to the front, one way to answer.
     final LocalRowWiring? localWiring = id != null
         ? null
@@ -1022,11 +1008,147 @@ class _Column extends StatelessWidget {
             local: localWiring,
             // Found only in 「其他」, it is still not outside: the Host belongs to no project (spec §4.1).
             entry: hostIn.host ?? hostOut.host);
+    // 卡片分组 (card-groups spec): the column in three groups, each under its fixed card, one level in. The Host's crew
+    // (what its terminal opened, however many steps on) under its card, whatever project they are in; the other text
+    // terminals under 终端; the other apps under 桌面. A group without its card stands flat where it is.
+    final crewOf = hostCard == null || hostDevice == null ? null : hostTerm;
+    bool crew(String term) =>
+        crewOf != null &&
+        isTermApp(term) &&
+        openedByHost(term, device: hostDevice!, hostTerm: crewOf, byOf: (x) => state.termByOf(hostDevice, x));
+    final crewOut = [for (final e in hostOut.rest) if (crew(e.app)) e];
+    final outsideCrew = {for (final e in crewOut) e.key};
+    final outside = [for (final e in hostOut.rest) if (!outsideCrew.contains(e.key)) e];
+    final crewIn = [for (final e in hostIn.rest) if (crew(e.app)) e];
+    final rest = [for (final e in hostIn.rest) if (!crew(e.app)) e];
+    // 本机's crew: its terminal rows, taken out of 「终端」.
+    final localCrew = [
+      for (final r in [...localHost.inside, ...localHost.outside]) if (id == null && crew(r.id)) r,
+    ];
+    final localSplit = (
+      inside: [for (final r in localHost.inside) if (!localCrew.contains(r)) r],
+      outside: [for (final r in localHost.outside) if (!localCrew.contains(r)) r],
+    );
+    final localPlan = !localTerms
+        ? null
+        : localId == null
+            ? (
+                shown: localSplit.inside.take(MainState.wallShown).toList(),
+                folded: localSplit.inside.skip(MainState.wallShown).toList(),
+              )
+            : state.columnPlan('local-terms', localSplit.inside, (r) => '$localId/${r.id}',
+                (r) => state.localTermMatters(localId, r));
+    final inbound = id == null && monitor != null && !filtered;
+    final localBusy = localTerms || (inbound && (monitor!.status?.sessions.isNotEmpty ?? false));
+    // 余力 (device-load §7), read where 需要你 reads it.
+    final loadNow = columnLoadNow(state.hub, monitor, id);
     // 不锁屏 sits on this computer's 桌面 card; 本机 has none, so it shows nowhere there.
     Widget? noLock(String app) => id == null
         ? null
         : noLockFor(app,
             id: id, load: load, mac: col.os == DeviceOs.macos, onSet: (on) => state.setNoLock(id, on), say: state.say);
+    // One group: its card, what is under it (each in its kept place, by what a person keeps in mind, the rest under
+    // its own 「还有 N 个」 at its end). [cards] builds the cards of a part, [less] levels less far in (under the fold
+    // row, which is in already). Null when it has neither card nor anything. With no [name], the one flat list of the
+    // column under the counts row's filter, keyed as it was before the groups (`column-<col>`).
+    Widget? group<T>(
+      String? name, {
+      Widget? card,
+      required List<T> items,
+      required String Function(T) keyOf,
+      required bool Function(T) matters,
+      required List<Widget> Function(List<T> part, {required bool under}) cards,
+    }) {
+      if (card == null && items.isEmpty) return null;
+      // Which show and which fold under 「还有 N 个」: by what a person keeps in mind, each keeping its place.
+      final plan = state.columnPlan(name == null ? 'column-$colKey' : 'column-$colKey-$name', items, keyOf, matters);
+      final under = card != null;
+      final more = name == null ? colKey : '$colKey-$name';
+      return Column(
+          key: name == null ? null : Key('column-$colKey-$name'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+        ?card,
+        for (final (i, w) in cards(plan.shown, under: under).indexed) ...[
+          if (i > 0 || card != null) const SizedBox(height: 8),
+          w,
+        ],
+        if (plan.folded.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: FoldMore(
+              foldKey: 'column-$more-more',
+              label: '还有 ${plan.folded.length} 个',
+              closeLabel: '收起',
+              indent: under ? termIndent : 0,
+              open: state.columnMoreOpen(more),
+              onToggle: () => state.openColumnMore(more, !state.columnMoreOpen(more)),
+              children: [
+                for (final w in cards(plan.folded, under: under)) ...[const SizedBox(height: 8), w],
+              ],
+            ),
+          ),
+      ]);
+    }
+
+    List<Widget> blocks(List<SessionEntry> part, {required bool under, String? host}) => [
+          for (final (entry: e, :depth, :by) in nestEntries(state, part, under: under, host: host))
+            SessionBlock(
+                state: state,
+                entry: e,
+                middle: noLock(e.app),
+                depth: depth,
+                by: by,
+                outside: outsideCrew.contains(e.key)),
+        ];
+    final hostGroup = id == null
+        ? group<TermRow>('host',
+            card: hostCard,
+            items: localCrew,
+            keyOf: (r) => '$localId/${r.id}',
+            matters: (r) => state.localTermMatters(localId!, r),
+            cards: (part, {required under}) => [
+                  for (final (item: r, :depth, :by)
+                      in nestItems(state, part, device: (_) => localId!, term: (r) => r.id, under: under, host: crewOf))
+                    Padding(
+                      padding: EdgeInsets.only(left: termIndent * depth),
+                      child: termRowCard(
+                        context,
+                        r,
+                        by: by,
+                        onTap: switch (localWiring?.onFront) { final f? => () => f(r.id), _ => null },
+                        strain: localStrain!,
+                        now: state.now(),
+                        onAnswer: switch (localWiring?.onAnswer) { final a? => (keys) => a(r, keys), _ => null },
+                      ),
+                    ),
+                ])
+        : group<SessionEntry>('host',
+            card: hostCard,
+            items: [...crewIn, ...crewOut],
+            keyOf: (e) => e.key,
+            matters: state.entryMatters,
+            cards: (part, {required under}) => blocks(part, under: under, host: crewOf));
+    // Under the counts row's filter there are no cards: one list, as before the groups (spec: 照原来的位置平排).
+    final termGroup = group<SessionEntry>(filtered ? null : 'term',
+        card: switch (defaults?.term) { final f? => _defaultCard(context, f, noLock), _ => null },
+        items: [for (final e in rest) if (filtered || isTermApp(e.app)) e],
+        keyOf: (e) => e.key,
+        matters: state.entryMatters,
+        cards: blocks);
+    final deskGroup = filtered
+        ? null
+        : group<SessionEntry>('desk',
+        card: switch (defaults) {
+          (desk: final e?, deskRef: _, term: _) => SessionBlock(state: state, entry: e, middle: noLock(e.app)),
+          (deskRef: final f?, desk: _, term: _) => _defaultCard(context, f, noLock),
+          _ => null,
+        },
+        items: [for (final e in rest) if (!isTermApp(e.app)) e],
+        keyOf: (e) => e.key,
+        matters: state.entryMatters,
+        cards: blocks);
+    final groups = [?hostGroup, ?termGroup, ?deskGroup];
     final name = Text(
       col.name,
       maxLines: 1,
@@ -1099,10 +1221,10 @@ class _Column extends StatelessWidget {
         // The sessions, then this device's favourites that are not open (one tap opens one). The page scrolls,
         // so the column is as tall as what it holds.
         Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          // The Host's card, first of all.
-          if (hostCard != null) ...[
-            hostCard,
-            SizedBox(height: localTerms ? 14 : 8),
+          // The Host's group, first of all.
+          if (hostGroup != null) ...[
+            hostGroup,
+            if (localTerms || termGroup != null || deskGroup != null) const SizedBox(height: 14),
           ],
           // The text terminals rapp-term runs here, first: the ones other devices can open too.
           if (localTerms)
@@ -1128,47 +1250,12 @@ class _Column extends StatelessWidget {
                 onAnswer: localWiring.onAnswer,
               ),
             ),
-          if (defaults?.term case final f?) ...[
-            _defaultCard(context, f, noLock),
-            const SizedBox(height: 8),
+          // 终端's group, then 桌面's, 14 apart (8 between the cards in one).
+          for (final (i, g) in [?termGroup, ?deskGroup].indexed) ...[
+            if (i > 0) const SizedBox(height: 14),
+            g,
           ],
-          if (defaults?.desk case final e?) ...[
-            SessionBlock(state: state, entry: e, middle: noLock(e.app)),
-            const SizedBox(height: 8),
-          ] else if (defaults?.deskRef case final f?) ...[
-            _defaultCard(context, f, noLock),
-            const SizedBox(height: 8),
-          ],
-          if (entries.isEmpty &&
-              hostCard == null &&
-              defaults?.term == null &&
-              defaults?.desk == null &&
-              defaults?.deskRef == null &&
-              !localBusy)
-            Text('没有打开的 app', style: TextStyle(color: t.muted)),
-          // What is open on the device: what a person keeps in mind (and enough to fill), each in its kept place;
-          // the rest under 「还有 N 个」.
-          for (final (i, (entry: e, :depth, :by)) in nestEntries(state, plan.shown).indexed) ...[
-            if (i > 0) const SizedBox(height: 8),
-            SessionBlock(state: state, entry: e, middle: noLock(e.app), depth: depth, by: by),
-          ],
-          if (plan.folded.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: FoldMore(
-                foldKey: 'column-$colKey-more',
-                label: '还有 ${plan.folded.length} 个',
-                closeLabel: '收起',
-                open: state.columnMoreOpen(colKey),
-                onToggle: () => state.openColumnMore(colKey, !state.columnMoreOpen(colKey)),
-                children: [
-                  for (final (entry: e, :depth, :by) in nestEntries(state, plan.folded)) ...[
-                    const SizedBox(height: 8),
-                    SessionBlock(state: state, entry: e, middle: noLock(e.app), depth: depth, by: by),
-                  ],
-                ],
-              ),
-            ),
+          if (groups.isEmpty && !localBusy) Text('没有打开的 app', style: TextStyle(color: t.muted)),
           // Who is in on this machine: not tasks, so they follow the sessions and open nothing.
           if (inbound)
             InboundGroup(

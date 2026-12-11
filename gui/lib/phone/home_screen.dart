@@ -82,6 +82,9 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _allWorking = false;
   final _workKey = GlobalKey();
 
+  /// The first working row under a Host card: where 「N 个在干活」 takes you when the 「在干活的」 list is not shown.
+  final _crewKey = GlobalKey();
+
   late final EnterWhenOpen _enter;
   late final PhoneCardKit _kit = PhoneCardKit(_s, _nav);
 
@@ -206,7 +209,7 @@ class _HomeScreenState extends State<HomeScreen> {
     // Something to look at: cards and rows. Nothing but finished ones: the H7 lists instead.
     final h7 = m.items.every((i) => i.kind == HomeKind.done);
     final items = h7 ? const <HomeItem>[] : m.items;
-    final empty = h7 && m.working.isEmpty && m.recentDone.isEmpty;
+    final empty = h7 && m.working.isEmpty && m.recentDone.isEmpty && m.crew.isEmpty;
     HomeItem? card = items.where((i) => i.id == _open).firstOrNull ?? items.firstOrNull;
     if (card != null && card.id != _open && card.kind == HomeKind.message) {
       card = items.where((i) => i.id == _reading).firstOrNull ?? card;
@@ -219,8 +222,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final cap = _maxRows - (fromName != null ? 1 : 0);
     final shown = _all || rows.length <= cap + 1 ? rows : rows.take(cap).toList();
     final more = rows.length - shown.length;
+    // What works under the Host cards counts too.
+    final busy = m.working.length + m.crew.values.fold(0, (n, l) => n + l.length);
     final second = [
-      if (m.working.isNotEmpty) '${m.working.length} 个在干活',
+      if (busy > 0) '$busy 个在干活',
       if (m.doneUnseen > 0) '做完 ${m.doneUnseen} 件',
     ].join(' · ');
     final noMotion = MediaQuery.disableAnimationsOf(context);
@@ -252,7 +257,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             children: [
-              ..._hostCards(context),
+              ..._hostCards(context, m, style, t),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: items.isEmpty
@@ -281,10 +286,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   if (second.isNotEmpty)
                     InkWell(
-                      onTap: !listOn
+                      // To the 「在干活的」 list; without it, to what works under a Host card.
+                      onTap: !listOn && !m.crew.values.any((l) => l.isNotEmpty)
                           ? null
                           : () {
-                              final c = _workKey.currentContext;
+                              final c = (listOn ? _workKey : _crewKey).currentContext;
                               if (c != null) {
                                 Scrollable.ensureVisible(c, duration: noMotion ? Duration.zero : const Duration(milliseconds: 250));
                               }
@@ -506,9 +512,12 @@ class _HomeScreenState extends State<HomeScreen> {
     _goLook(item);
   }
 
-  /// Each device's Host, a card across the top of the page, above what waits (host-card spec §4.3).
-  List<Widget> _hostCards(BuildContext context) {
+  /// Each device's Host, a card across the top of the page, above what waits (host-card spec §4.3); right under it,
+  /// one level in, the terminals it opened that work (card-groups spec).
+  List<Widget> _hostCards(BuildContext context, HomeModel m, TextStyle style, RappTokens t) {
     final out = <Widget>[];
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    var crewSeen = 0;
     for (final id in phoneHostCards(_s)) {
       final p = _s.hostPresenceOf(id)!, row = _s.hostRowOf(id)!;
       final key = '$id/${row.id}';
@@ -520,7 +529,7 @@ class _HomeScreenState extends State<HomeScreen> {
             context,
             row,
             frameKey: Key('phone-host-$id'),
-            host: hostLookOf(context, p, id),
+            host: hostLookOf(context, p, id, deviceName: _s.deviceName(id)),
             onTap: () => _nav.enter(key),
             now: _s.now(),
             onAnswer: (keys) => _s.hub?.replyTerm(id, row.id, seq: row.ps?.seq, keys: keys),
@@ -528,6 +537,10 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       ));
+      for (final w in m.crew[id] ?? const <WorkRow>[]) {
+        final row = _workRow(w, style, t, nowSec, key: Key('phone-crew-${termAtOf(w.id)?.device}/${termAtOf(w.id)?.term}'));
+        out.add(crewSeen++ == 0 ? KeyedSubtree(key: _crewKey, child: row) : row);
+      }
     }
     return out;
   }
@@ -539,8 +552,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// [by]: who opened the terminal, in words; [depth]: how many levels in it is, under the one that did.
   Widget _small(String program, String term, String device, String? key, TextStyle style, RappTokens t,
-      {String? line, String? by, int depth = 0, Widget? tail, bool hostAgent = false, String? deviceId}) {
+      {String? line, String? by, int depth = 0, Widget? tail, bool hostAgent = false, String? deviceId, Key? rowKey}) {
     return InkWell(
+      key: rowKey,
       onTap: key == null ? null : () => _nav.enter(key),
       child: Container(
         constraints: const BoxConstraints(minHeight: phoneTap),
@@ -563,16 +577,9 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _working(BuildContext context, HomeModel m, TextStyle style, RappTokens t) {
-    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    final list = _allWorking ? m.working : m.working.take(_maxWorking).toList();
-    final rest = m.working.length - list.length;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _heading('在干活的', style, t),
-        for (final w in list)
-          _small(
+  /// A working row: what works, how long, how far.
+  Widget _workRow(WorkRow w, TextStyle style, RappTokens t, int nowSec, {Key? key}) =>
+    _small(
             w.program,
             w.term,
             w.device,
@@ -584,6 +591,7 @@ class _HomeScreenState extends State<HomeScreen> {
             depth: w.depth,
             hostAgent: w.hostAgent,
             deviceId: termAtOf(w.id)?.device,
+            rowKey: key,
             tail: w.progress == null
                 ? null
                 : Padding(
@@ -595,7 +603,17 @@ class _HomeScreenState extends State<HomeScreen> {
                       backgroundColor: t.line,
                     ),
                   ),
-          ),
+          );
+
+  Widget _working(BuildContext context, HomeModel m, TextStyle style, RappTokens t) {
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final list = _allWorking ? m.working : m.working.take(_maxWorking).toList();
+    final rest = m.working.length - list.length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _heading('在干活的', style, t),
+        for (final w in list) _workRow(w, style, t, nowSec),
         if (rest > 0)
           InkWell(
             onTap: () => setState(() => _allWorking = true),

@@ -4,6 +4,8 @@
 //! the document at most 4 times a second. `{"cmd":"res_preview","id","addr"}` gets a preview of a picture or video instead,
 //! and tells as well how far the other device is with making it. `{"cmd":"res_stop","addr"}` breaks either off.
 //! `{"cmd":"res_open","id","addr"}` opens one on its device, and `{"cmd":"res_dir","id","addr"}` lists a folder there.
+//! `{"cmd":"res_link","id","term"?,"path","base","key","days"}` has one made into a public link there:
+//! `{"event":"res_link","id","url","expires_at","updated"}`.
 //! `{"cmd":"res_put","id","term","file","tag","again"?}` sends one into a session, with `{"event":"res_put_progress","tag","sent","size"}` at most 4 times a second, and
 //! `{"cmd":"res_stop","tag"}` breaks that off. Where a file goes, how it gets there and the trace are the service's
 //! (`rapp_conn::res`), and so are the words of the errors.
@@ -13,14 +15,14 @@ use crate::link::Refused;
 use crate::Hub;
 use anyhow::{bail, Context, Result};
 use rapp_conn::res::dir::listed_anew;
-use rapp_conn::res::fetch::{fetch, fetch_refs, made_anew, opened_anew, unasked, Giver, Want, BIG};
+use rapp_conn::res::fetch::{fetch, fetch_refs, linked_anew, made_anew, opened_anew, unasked, Giver, Want, BIG};
 use rapp_conn::res::preview::{fetch_preview, kind_of, Kind, NO_PREVIEW};
 use rapp_conn::res::send::{self, Source, Taker};
 use rapp_conn::res::{log, store, BROKEN};
 use rapp_conn::Pipe;
 use rapp_net::line::err;
 use rapp_net::log::Lvl;
-use rapp_net::msg::Op;
+use rapp_net::msg::{Op, Secret};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
@@ -211,6 +213,30 @@ pub(crate) async fn open(hub: &Hub, v: &Value) -> Result<Value> {
     match reply["error"].as_str() {
         None => Ok(json!({"event":"res_open","id":id,"app":reply["app"],"name":reply["name"]})),
         Some(e) => bail!("{e}"),
+    }
+}
+
+/// The file `path` of device `id`, handed over by session `term` (none: any session there), made into a public link
+/// by that device with the settings `base`, `key` and `days`: `{"event":"res_link","id","url","expires_at","updated"}`.
+/// A file `too big` is named in the error event; any other refusal, `unknown op` from an older device too, is the error.
+pub(crate) async fn link(hub: &Hub, v: &Value) -> Result<Value> {
+    let id = v["id"].as_str().context("missing id")?;
+    let path = v["path"].as_str().filter(|p| !p.is_empty()).context("missing path")?;
+    let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+    let days = v["days"].as_u64().and_then(|d| u16::try_from(d).ok()).context("bad settings")?;
+    let op = Op::ResLink { term: text("term"), path: path.into(), base: text("base"), key: Secret(text("key")), days };
+    let reply = match hub.request(&hub.host(id)?, &op).await {
+        Ok((_, r, _)) => linked_anew(&r),
+        // Its name of a file that is too big too.
+        Err(e) => match e.downcast_ref::<Refused>() {
+            Some(r) => linked_anew(&r.reply),
+            None => err(&why(&e)),
+        },
+    };
+    match (reply["error"].as_str(), reply.get("name")) {
+        (None, _) => Ok(json!({"event":"res_link","id":id,"url":reply["url"],"expires_at":reply["expires_at"],"updated":reply["updated"]})),
+        (Some(e), Some(name)) => Ok(json!({"event":"error","error":e,"name":name})),
+        (Some(e), None) => bail!("{e}"),
     }
 }
 

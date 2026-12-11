@@ -5308,13 +5308,25 @@ void main() {
     late DataDir d;
     const key = '111/com.a';
     final sid = 'com.a'.length;
+    // Every MainState a test starts: the test waits for their recorders.
+    late List<MainState> states;
 
     setUp(() {
+      states = [];
       d = DataDir(tmp.path);
       Directory(d.localDir).createSync(recursive: true);
       File('${d.localDir}/service.json').writeAsStringSync('{"id":"dev1"}');
       Directory(d.deviceDir('dev1')).createSync(recursive: true);
       File('${d.deviceDir('dev1')}/device.json').writeAsStringSync('{"name":"bruce-tablet"}');
+    });
+
+    // An inner group's tearDown runs before the outer one that deletes the folder (package:test
+    // runs tearDowns innermost first): the recorders finish there first.
+    tearDown(() async {
+      expect(tmp.existsSync(), isTrue, reason: 'this runs before the outer tearDown deletes the folder');
+      for (final st in states) {
+        await st.recorder.idle();
+      }
     });
 
     DraftStore drafts() => DraftStore(() => d.draftsDir);
@@ -5329,13 +5341,21 @@ void main() {
       ];
     }
 
-    Future<void> until(bool Function() ok) async {
-      for (var i = 0; i < 200 && !ok(); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
+    // Every write the started states' recorders began (draft files, records, catching up, a
+    // session's end) has finished. Waits on the work, not on a clock: a busy machine only makes it later.
+    Future<void> settle() async {
+      await pump(); // what is queued to run next starts its work first
+      for (var i = 0; i < states.length; i++) {
+        await states[i].recorder.idle();
       }
+      await pump(); // and what a finished write tells is heard
     }
 
-    Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 100));
+    /// Once the recorders are done, [ok] holds.
+    Future<void> settledTo(bool Function() ok) async {
+      await settle();
+      expect(ok(), isTrue, reason: 'not so once every write had finished');
+    }
 
     RemoteWindow win(int id) => RemoteWindow(
           id: id,
@@ -5370,6 +5390,7 @@ void main() {
       });
       await pump();
       final st = MainState(hub: h, data: d, prefs: prefs ?? UiPrefs(), port: port, profiles: profiles);
+      states.add(st);
       var reconnects = 0;
       t.onSend = (m) {
         if (m['cmd'] != 'open') return;
@@ -5383,7 +5404,7 @@ void main() {
         }
       };
       await st.openOrSwitch('111', 'com.a', 'A');
-      if (live) await until(() => st.currentRemote != null);
+      if (live) await settledTo(() => st.currentRemote != null);
       return (st, port);
     }
 
@@ -5396,7 +5417,7 @@ void main() {
       rs.composer.setDraft('你好');
       await rs.composer.submit();
       rs.composer.done(1, null);
-      await until(() => lines().length == 1);
+      await settledTo(() => lines().length == 1);
       final r = lines().single;
       expect(r['host'], {'id': '111', 'name': 'mini'});
       expect(r['app'], {'id': 'com.a', 'name': 'A'});
@@ -5420,7 +5441,7 @@ void main() {
         rs.composer.setDraft(text);
         await rs.composer.submit();
         rs.composer.done(1, null);
-        await until(() => lines().length == n + 1);
+        await settledTo(() => lines().length == n + 1);
         return lines().firstWhere((r) => r['text'] == text);
       }
 
@@ -5449,7 +5470,7 @@ void main() {
       await rs.composer.submit();
       expect(st.recallOf(rs).map((e) => e.text), ['上一条'], reason: 'in memory from the handoff on');
       rs.composer.done(1, null);
-      await until(() => st.recallOf(rs).single.mine);
+      await settledTo(() => st.recallOf(rs).single.mine);
       expect(st.recallOf(rs).map((e) => e.text), ['上一条']);
       expect(st.history.forSession(key).single.session, key);
     });
@@ -5461,7 +5482,7 @@ void main() {
       rs.composer.setDraft('只在内存');
       await rs.composer.submit();
       rs.composer.done(1, null);
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await settle();
       expect(st.recallOf(rs).map((e) => e.text), ['只在内存']);
       expect(st.history.search(''), isEmpty);
       rs.composer.setDraft('写了一半');
@@ -5481,7 +5502,17 @@ void main() {
       })}\n{"v":1,\n');
       final (st, _) = await start();
       final rs = st.currentRemote!;
-      await until(() => st.recallOf(rs).isNotEmpty);
+      // Only the read MainState starts with (no refresh asked here): wait for what it tells, not for a time.
+      while (st.recallOf(rs).isEmpty) {
+        final told = Completer<void>();
+        void heard() {
+          if (!told.isCompleted) told.complete();
+        }
+
+        st.history.addListener(heard);
+        await told.future;
+        st.history.removeListener(heard);
+      }
       expect(st.recallOf(rs).single.text, '别处写的');
       expect(st.recallOf(rs).single.mine, isFalse);
     });
@@ -5491,7 +5522,7 @@ void main() {
       final rs = st.currentRemote!;
       rs.composer.setDraft('断在半路');
       await rs.composer.submit();
-      await until(() => drafts().load(key)?.pending.isNotEmpty ?? false);
+      await settledTo(() => drafts().load(key)?.pending.isNotEmpty ?? false);
       // Killed: no done, no dispose.
       final (st2, _) = await start();
       expect(st2.currentRemote!.composer.draft, '断在半路');
@@ -5527,9 +5558,9 @@ void main() {
       File(d.inputsDir('dev1')).deleteSync();
       st.endCurrent();
       port.emit(ClosedEvent(sid + 10, 'rapp-client: quit'));
-      await until(() => lines().length == 2);
+      await settledTo(() => lines().length == 2);
       expect([for (final r in lines()) (r['kind'], r['text'])], [('sent', '草稿'), ('draft', '还在写')]);
-      await until(() => drafts().load(key) == null);
+      await settledTo(() => drafts().load(key) == null);
       expect(drafts().load(key), isNull);
     });
 
@@ -5543,7 +5574,7 @@ void main() {
       // Stands in for a move's send, whose done never comes: the swap is the same `_dropOld`.
       old.composer.setDraft('在路上');
       await old.composer.submit();
-      await until(() => drafts().load(key)?.pending.isNotEmpty ?? false);
+      await settledTo(() => drafts().load(key)?.pending.isNotEmpty ?? false);
       await st.reconnect(key);
       await pump();
       port.emit(WindowsEvent(sid + 10, [win(3)]));
@@ -5554,7 +5585,7 @@ void main() {
       await settle();
       expect(drafts().load(key)!.pending, ['在路上'], reason: 'once');
       fresh.composer.done(1, null);
-      await until(() => lines().length == 1 && drafts().load(key) == null);
+      await settledTo(() => lines().length == 1 && drafts().load(key) == null);
       expect(lines().single['text'], '在路上');
       expect(lines().single['result'], 'sent');
     });
@@ -5579,8 +5610,8 @@ void main() {
       File(d.inputsDir('dev1')).deleteSync();
       answer!();
       await reconnected;
-      await until(() => st.currentRemote?.sid == sid + 10);
-      await until(() => lines().length == 1);
+      await settledTo(() => st.currentRemote?.sid == sid + 10);
+      await settledTo(() => lines().length == 1);
       expect(lines().single['text'], '断在路上');
       expect(lines().single['result'], 'failed');
       expect(st.currentRemote!.composer.draft, '', reason: 'a finished round is no draft');
@@ -5589,32 +5620,32 @@ void main() {
     test('ending a session that never went live turns its draft into a draft record', () async {
       await drafts().save(DraftFile(key: key, text: '上次的'));
       final (st, _) = await start(startError: 'boom', live: false);
-      await until(() => st.recordFor(key)?.phase == Phase.disconnected);
+      await settledTo(() => st.recordFor(key)?.phase == Phase.disconnected);
       expect(st.remote, isEmpty);
       st.endCurrent();
-      await until(() => lines().length == 1);
+      await settledTo(() => lines().length == 1);
       expect(lines().single['kind'], 'draft');
       expect(lines().single['text'], '上次的');
-      await until(() => drafts().load(key) == null);
+      await settledTo(() => drafts().load(key) == null);
       expect(drafts().load(key), isNull);
     });
 
     test('ending a session turns its draft into a draft record; disconnecting does not', () async {
       final (st, port) = await start();
       st.currentRemote!.composer.setDraft('没发的');
-      await until(() => drafts().load(key)?.text == '没发的');
+      await settledTo(() => drafts().load(key)?.text == '没发的');
       port.emit(DisconnectedEvent(sid, 'boom'));
       await settle();
       expect(lines(), isEmpty);
       expect(drafts().load(key)!.text, '没发的');
       st.endCurrent();
-      await until(() => lines().length == 1);
+      await settledTo(() => lines().length == 1);
       final r = lines().single;
       expect(r['kind'], 'draft');
       expect(r['text'], '没发的');
       expect(r['session'], key);
       expect(r['host'], {'id': '111', 'name': 'mini'});
-      await until(() => drafts().load(key) == null);
+      await settledTo(() => drafts().load(key) == null);
       expect(drafts().load(key), isNull);
     });
 
@@ -5624,12 +5655,12 @@ void main() {
       await drafts().save(DraftFile(key: '111/com.old', text: '一周前', meta: {...meta.toJson(), 'record': true}));
       File(drafts().pathFor('111/com.old')).setLastModifiedSync(DateTime.now().subtract(const Duration(days: 8)));
       await start();
-      await until(() => lines().length == 1);
+      await settledTo(() => lines().length == 1);
       final r = lines().single;
       expect(r['kind'], 'draft');
       expect(r['text'], '一周前');
       expect(r['session'], '111/com.old');
-      await until(() => drafts().load('111/com.old') == null);
+      await settledTo(() => drafts().load('111/com.old') == null);
       expect(drafts().load('111/com.old'), isNull);
     });
 

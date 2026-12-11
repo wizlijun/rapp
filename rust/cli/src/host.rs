@@ -306,14 +306,18 @@ pub async fn run(what: What, o: Opts) {
         }
         What::Rename { yes } => rename_cmd(out, &dir, yes),
         What::Install { harness } => {
-            let w = install::install(&dir, &harness).unwrap_or_else(|e| out.fail("failed", &e, None));
+            // The `local/` this rapp reads its token from and reaches the service through.
+            let local = crate::ipc::local_dir();
+            let w = install::install(&dir, &harness, Some(&local)).unwrap_or_else(|e| out.fail("failed", &e, None));
             let lines: Vec<String> = w
                 .wrote
                 .iter()
                 .map(|p| format!("已写：{}", p.display()))
                 .chain(w.removed.iter().map(|p| format!("已去掉旧工具的技能：{}", p.display())))
+                .chain(w.guarded.iter().map(|p| format!("已设好不让 Host 碰 rApp 的数据目录：{}", p.display())))
+                .chain(w.warnings.iter().map(|s| format!("提醒：{s}")))
                 .collect();
-            out.ok(json!({"wrote": w.wrote, "removed": w.removed}), &lines.join("\n"))
+            out.ok(json!({"wrote": w.wrote, "removed": w.removed, "guarded": w.guarded, "warnings": w.warnings}), &lines.join("\n"))
         }
     }
 }

@@ -11,6 +11,7 @@ import '../history/history_list.dart';
 import 'controls.dart';
 import 'lamp.dart';
 import '../platform_caps.dart';
+import '../view/share_link.dart' show boxOf, linkable, shareMenu;
 import 'main_state.dart';
 import 'other_fold.dart';
 import 'resources_state.dart';
@@ -321,6 +322,17 @@ class _EndedRow extends StatelessWidget {
             ? '已取消'
             : '没传完';
     final at = x.endedAt;
+    final path = x.path;
+    // A computer makes a link for what came to it; a phone or tablet cannot, nor say which file of the other device it was.
+    final me = caps.hasService && x.down && path != null && linkable(path) ? state.data.deviceId() : null;
+    final link = me == null ? null : state.linkTarget(me, null, path!);
+    Widget share(Future<void> Function() first, String label) => Builder(
+          builder: (box) => RappButton.secondary(
+            key: Key('share-${x.seq}'),
+            label: '分享',
+            onPressed: () => shareMenu(context, file: first, link: link, at: boxOf(box), fileLabel: label),
+          ),
+        );
     return _Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -355,17 +367,17 @@ class _EndedRow extends StatelessWidget {
                         label: '打开',
                         onPressed: () => state.openTransfer(x),
                       ),
-                      RappButton.secondary(
-                        key: Key('share-${x.seq}'),
-                        label: '分享',
-                        onPressed: () => state.shareTransfer(x),
-                      ),
+                      share(() => state.shareTransfer(x), '分享文件'),
                     ],
-                    RappButton.secondary(
-                      key: Key('reveal-${x.seq}'),
-                      label: '显示位置',
-                      onPressed: () => state.reveal(x),
-                    ),
+                    // A computer has no 分享 of its own: 显示位置 goes under the menu that has 分享外链.
+                    if (link != null && !caps.fileActions)
+                      share(() => state.reveal(x), '显示位置')
+                    else
+                      RappButton.secondary(
+                        key: Key('reveal-${x.seq}'),
+                        label: '显示位置',
+                        onPressed: () => state.reveal(x),
+                      ),
                   ],
                 ),
               ),

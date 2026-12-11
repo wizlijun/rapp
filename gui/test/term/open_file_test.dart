@@ -9,9 +9,11 @@ import 'package:rapp/android_channel.dart';
 import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/phone/widgets.dart' show phoneTap;
 import 'package:rapp/platform_caps.dart';
+import 'package:rapp/state/share_link_doc.dart';
 import 'package:rapp/term/folder_page.dart';
 import 'package:rapp/term/get_progress.dart';
 import 'package:rapp/term/lease.dart';
+import 'package:rapp/term/link_api.dart';
 import 'package:rapp/term/open_file.dart';
 import 'package:rapp/term/term_files.dart';
 import 'package:rapp/term/term_select.dart';
@@ -117,6 +119,13 @@ class FakeFiles implements FilesApi {
       throw UnimplementedError();
 }
 
+/// Never asked: the opener only hands it on.
+class _NoLinks implements LinkApi {
+  @override
+  Future<Linked> link(String device, {String? term, required String path, required Map<String, Object> settings}) =>
+      throw UnimplementedError();
+}
+
 const askOver = 5 * 1024 * 1024;
 
 /// A channel whose pages say nothing.
@@ -164,7 +173,12 @@ void main() {
   final savedCaps = caps, savedChannel = mobileChannel;
 
   FileOpener make(
-          {String os = 'macos', Future<bool> Function(String)? executable, bool previews = false, String deviceName = '', String? term}) =>
+          {String os = 'macos',
+          Future<bool> Function(String)? executable,
+          bool previews = false,
+          String deviceName = '',
+          String? term,
+          ShareLinkTarget? Function(String source)? linkOf}) =>
       FileOpener(
         api: api,
         device: '111',
@@ -195,6 +209,7 @@ void main() {
         },
         executable: executable,
         previews: previews,
+        linkOf: linkOf,
       );
 
   setUp(() {
@@ -962,6 +977,19 @@ void main() {
         ('/c/a.html', '连不上对方，这是 12月8日 13:20 取的'),
       ]);
       expect([...calls, ...opened], isEmpty);
+    });
+
+    test('the page can make a link for the file that was meant, in the opener\'s session', () async {
+      final doc = ShareLinkDoc(localDir: () => null);
+      ShareLinkTarget target(String source) => ShareLinkTarget(api: _NoLinks(), doc: doc, device: '111', term: 't', path: source);
+      o = make(os: 'android', term: 't', linkOf: target);
+      meant = (_) async => const TermFile(addr: 'other', path: '/v/a.md');
+      await get('a.md');
+      final link = viewed.single.link!;
+      expect((link.device, link.term, link.path), ('111', 't', '/v/a.md'));
+      o = make(os: 'android');
+      await get('b.md');
+      expect(viewed.last.link, isNull, reason: 'nobody to make one');
     });
 
     test('Markdown, pictures and text are shown on the app\'s own page', () async {

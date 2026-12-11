@@ -8,6 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/android_channel.dart';
 import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/platform_caps.dart';
+import 'package:rapp/state/share_link_doc.dart';
+import 'package:rapp/term/files_api.dart' show FilesApi;
+import 'package:rapp/term/link_api.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/history/history_list.dart';
@@ -22,6 +25,16 @@ import 'package:rapp/ui/workspace_store.dart';
 import '../fakes.dart';
 import 'helpers.dart';
 
+/// Makes links and remembers whom it was asked for what; nothing else is asked of it here.
+class _Links extends Fake implements FilesApi, LinkApi {
+  final calls = <(String, String?, String)>[];
+  @override
+  Future<Linked> link(String device, {String? term, required String path, required Map<String, Object> settings}) async {
+    calls.add((device, term, path));
+    return const Linked('https://s.example/x');
+  }
+}
+
 void main() {
   late FakeTransport t;
   late FakeSessionPort port;
@@ -30,7 +43,7 @@ void main() {
 
   Future<void> flush() => Future<void>.delayed(Duration.zero);
 
-  Future<void> boot(WidgetTester tester) async {
+  Future<void> boot(WidgetTester tester, {FilesApi? files}) async {
     tmp = Directory.systemTemp.createTempSync('resources_tab_test');
     t = FakeTransport();
     port = FakeSessionPort();
@@ -47,6 +60,7 @@ void main() {
       prefs: UiPrefs(),
       port: port,
       clock: () => DateTime(2026, 11, 12, 9, 5),
+      files: files,
     );
     t.onSend = (m) {
       if (m['cmd'] == 'open') {
@@ -432,6 +446,56 @@ void main() {
     await settle(tester);
     expect(s.hint, '文件不在了：a.log');
     expect(got.map((c) => c[0]), ['openFile'], reason: 'share never ran for a missing file');
+  });
+
+  group('分享外链 of an arrived file', () {
+    late _Links links;
+    Future<void> arrived(WidgetTester tester, List<String> names) async {
+      links = _Links();
+      await boot(tester, files: links);
+      Directory('${tmp.path}/local').createSync();
+      File('${tmp.path}/local/service.json').writeAsStringSync('{"id":"dev1"}');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (c) async => null);
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      s.shareLinkDoc.set(base: 'https://s.example', key: 'k', expiry: ShareExpiry.d30);
+      for (final (i, name) in names.indexed) {
+        final f = File('${tmp.path}/$name')..writeAsStringSync('x');
+        port.emit(TransferProgressEvent(1, 3 + i, true, name, 1, 1, TransferState.done, f.path, null));
+      }
+      await show(tester);
+      await settle(tester);
+    }
+
+    testWidgets('a computer makes it, for the file where it landed; 显示位置 is the first item', (tester) async {
+      final saved = caps;
+      caps = PlatformCaps.forOs('macos');
+      addTearDown(() => caps = saved);
+      await arrived(tester, ['a.md', 'b.log']);
+      expect(find.byKey(const Key('reveal-1')), findsNothing);
+      expect(find.byKey(const Key('reveal-2')), findsOneWidget, reason: 'no link is made of a log');
+      expect(find.byKey(const Key('share-2')), findsNothing);
+      await tester.tap(find.byKey(const Key('share-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('share-file')));
+      await settle(tester);
+      expect(called('reveal', {'path': '${tmp.path}/a.md'}), isTrue);
+      await tester.tap(find.byKey(const Key('share-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('share-link')));
+      await tester.pumpAndSettle();
+      expect(links.calls, [('dev1', null, '${tmp.path}/a.md')]);
+      expect(find.text('链接已复制，30 天后失效'), findsOneWidget);
+    });
+
+    testWidgets('a phone or tablet only shares it', (tester) async {
+      final got = androidRows(tester);
+      await arrived(tester, ['a.md']);
+      await tester.tap(find.byKey(const Key('share-1')));
+      await settle(tester);
+      expect(find.byKey(const Key('share-link')), findsNothing);
+      expect(got.map((c) => c[0]), ['share']);
+      expect(links.calls, isEmpty);
+    });
   });
 
   testWidgets('desktop rows have 显示位置 only', (tester) async {

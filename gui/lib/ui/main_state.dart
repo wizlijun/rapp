@@ -40,6 +40,8 @@ import '../pages/sync_section.dart' show sizeOver, bytesText;
 import '../state/apps_sync.dart';
 import '../state/doc_sync.dart';
 import '../state/host_call_doc.dart';
+import '../state/share_link_doc.dart';
+import '../term/link_api.dart';
 import '../state/inputs_sync.dart';
 import '../state/needs_quiet.dart';
 import '../state/panes_sync.dart';
@@ -457,6 +459,7 @@ class MainState extends ChangeNotifier {
     if (workspaceDoc.problem != null) hint = workspaceDoc.problem!;
     needsQuiet = NeedsQuietDoc(deviceDir: () => data.prefsDir(), onAdopt: notifyListeners, clock: clock);
     hostCallDoc = HostCallDoc(deviceDir: () => data.prefsDir(), clock: clock);
+    shareLinkDoc = ShareLinkDoc(localDir: () => data.localDir, clock: clock);
     needsLog = NeedsLog(
       dir: () {
         final id = data.deviceId();
@@ -584,6 +587,7 @@ class MainState extends ChangeNotifier {
     workspaceDoc.reload();
     needsQuiet.reload();
     hostCallDoc.reload();
+    shareLinkDoc.reload();
     workspace = workspaceDoc.workspace;
     if (workspaceDoc.problem != null) hint = workspaceDoc.problem!;
     _reloadProjectState();
@@ -726,6 +730,15 @@ class MainState extends ChangeNotifier {
 
   final FilesApi? _filesApi;
 
+  /// Who has a device make a link; null when the files api cannot.
+  LinkApi? get linkApi => _filesApi is LinkApi ? _filesApi as LinkApi : null;
+
+  /// What a menu needs to make a link for [path]; null without a [linkApi].
+  ShareLinkTarget? linkTarget(String device, String? term, String path) {
+    final api = linkApi;
+    return api == null ? null : ShareLinkTarget(api: api, doc: shareLinkDoc, device: device, term: term, path: path);
+  }
+
   /// Whether a press only brings the app's window to the front; null on a phone or tablet, where none does.
   final WindowFront? windowFront;
 
@@ -752,6 +765,7 @@ class MainState extends ChangeNotifier {
         askOver: _askOver,
         opens: () => id == data.deviceId() ? false : files()?.opens,
         beside: (source) => _besideOf(api, id, app, source),
+        linkOf: (source) => linkTarget(id, app, source),
         openApp: (app, name) {
           if (currentKey == key && !overview && !logs && !(phoneForm && !phoneInSession)) {
             unawaited(openOrSwitch(id, app, name));
@@ -815,6 +829,7 @@ class MainState extends ChangeNotifier {
         askOver: _askOver,
         opens: () => device == data.deviceId() ? false : opens,
         beside: (source) => _besideOf(api, device, term, source),
+        linkOf: (source) => linkTarget(device, term, source),
         // Who closes the list stops its opener.
         openApp: (app, name) {
           unawaited(openOrSwitch(device, app, name));
@@ -1789,7 +1804,9 @@ class MainState extends ChangeNotifier {
   Timer? _revealDrop;
 
   /// 跳到一张卡 (host-card spec §5): the card [cardKey] on device [device]'s column. A folded column opens, the counts
-  /// row's filter goes, [column]'s 「还有 N 个」 opens when the card is under it; then the card scrolls into view.
+  /// row's filter goes, the 「还有 N 个」 [column] opens when the card is under it; then the card scrolls into view.
+  /// [column] is the fold's key as [columnMoreOpen] takes it: `<col>-host` / `<col>-term` / `<col>-desk` for a group
+  /// of a column (`<col>` a device id, `local` for 本机), `<col>` alone for the column under the counts row's filter.
   void revealCard(String cardKey, {required String device, String? column}) {
     if (_isLocalDevice(device)) {
       if (localColumnPick == false) openLocalColumn(true);
@@ -1814,6 +1831,7 @@ class MainState extends ChangeNotifier {
 
   /// 它叫你 as the owner gave it last, on any device (spec §7: synced through the center service like 常用语).
   late final HostCallDoc hostCallDoc;
+  late final ShareLinkDoc shareLinkDoc;
 
   /// The default of 上岗's 它叫你: the call given last, else one some Host was not told yet (from before the synced one).
   String? get lastCall => hostCallDoc.call ?? owedCalls.values.lastOrNull;
@@ -9284,7 +9302,7 @@ class MainState extends ChangeNotifier {
     profiles.onCommit = appsDoc.saved;
     panesDoc = PanesSyncDoc(() => _layout, onAdopt: _onPanesAdopt);
     _layout.onPanesChanged = panesDoc.saved;
-    docSync = DocSync(localDir: data.localDir, docs: [panesDoc, workspaceDoc, appsDoc, needsQuiet, hostCallDoc], log: syncLog, clock: _now);
+    docSync = DocSync(localDir: data.localDir, docs: [panesDoc, workspaceDoc, appsDoc, needsQuiet, hostCallDoc, shareLinkDoc], log: syncLog, clock: _now);
     rulesSync = RulesSync(
         dir: () => data.stateRulesDir, localDir: data.localDir, device: () => data.deviceId(), onApplied: _reloadStateRules, log: syncLog);
     pinsSync = PinsSync(dir: () => data.clipboardDir, localDir: data.localDir, onFiles: _onPinFiles, log: syncLog);

@@ -27,6 +27,8 @@
 /// under the one that did.
 library;
 
+import 'dart:math' as math;
+
 import '../hub_client.dart';
 import '../term/term_id.dart';
 import '../ui/crew.dart';
@@ -186,10 +188,14 @@ class DoneRow {
 }
 
 class HomeModel {
-  const HomeModel(this.items, this.waiting, this.working, this.doneUnseen, this.recentDone);
+  const HomeModel(this.items, this.waiting, this.working, this.doneUnseen, this.recentDone, {this.crew = const {}});
   final List<HomeItem> items;
   final int waiting;
   final List<WorkRow> working;
+
+  /// By device: the working terminals its Host opened (straight or through others), right under its card at the top
+  /// of the page, one level in (card-groups spec); they are not in [working]. Only for a Host with its card.
+  final Map<String, List<WorkRow>> crew;
   final int doneUnseen;
   final List<DoneRow> recentDone;
 }
@@ -497,6 +503,12 @@ HomeModel buildHome({
 
   // 2. Error / done / working, from one list of candidates per terminal.
   final working = <_Working>[];
+  final crewWorking = <_Working>[];
+  // The Host terminal of each device whose Host has its card.
+  final hostTerms = <String, String>{
+    for (final dev in hostCards)
+      if (lists[dev]?.terms.where((r) => r.hostAgent && !r.dead).firstOrNull case final h?) dev: h.id,
+  };
 
   void candidate({
     required String id,
@@ -515,12 +527,14 @@ HomeModel buildHome({
     int files = 0,
     bool hostAgent = false,
     bool crew = false,
+    bool underHost = false,
   }) {
     final device = deviceName(dev);
     // A Host with its own card at the top of the page has no row here.
     if (state == 'working' && hostAgent && hostCards.contains(dev)) return;
     if (state == 'working') {
-      working.add((
+      // What that Host opened goes under its card (card-groups spec).
+      (underHost ? crewWorking : working).add((
         dev: dev,
         key: '$dev/$session',
         by: by,
@@ -582,6 +596,10 @@ HomeModel buildHome({
         files: r.files,
         hostAgent: r.hostAgent,
         crew: isCrew(r, e.value.terms, e.key),
+        underHost: switch (hostTerms[e.key]) {
+          final h? => openedByHost(r.id, device: e.key, hostTerm: h, byOf: (t) => termByOf(e.key, t)),
+          _ => false,
+        },
       );
     }
   }
@@ -669,11 +687,20 @@ HomeModel buildHome({
         DoneRow(i.id, i.program, i.device, i.line, i.since,
             term: i.term, by: i.by, sessionKey: i.sessionKey, hostAgent: i.hostAgent),
   ]..sort((a, b) => b.at.compareTo(a.at));
+  // Each Host's working crew, one level in under its card; one opened by the Host itself says nothing (the card does).
+  crewWorking.sort((a, b) => a.since.compareTo(b.since));
+  final crew = <String, List<WorkRow>>{};
+  for (final (item: w, :depth) in nestTerms(crewWorking,
+      keyOf: (w) => w.key, byOf: (w) => nestBy(w.by, device: w.dev, parentLives: lives(w.by)))) {
+    final byHost = w.by?.dev == w.dev && w.by?.term == hostTerms[w.dev];
+    (crew[w.dev] ??= []).add(w.row(math.min(depth + 1, 2), byHost ? null : openedBy(w.dev, w.by, nested: depth > 0)));
+  }
   return HomeModel(
     items,
     items.where((i) => i.kind == HomeKind.waiting).length,
     [for (final (item: w, :depth) in placed) w.row(depth, openedBy(w.dev, w.by, nested: depth > 0))],
     doneAll.length,
     doneAll.take(3).toList(),
+    crew: crew,
   );
 }

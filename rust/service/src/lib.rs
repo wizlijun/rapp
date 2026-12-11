@@ -74,6 +74,8 @@ pub use load::LoadOpts;
 pub use prelogin::{HostSpawner, Prelogin, SharedHostSpawner, SpawnedHost, REASON_OCCUPIED};
 pub use screen::ScreenOpts;
 pub use rapp_update::{Runner, SystemRunner};
+#[doc(hidden)]
+pub use res::link::fake as link_fake;
 pub use supervise::Resident;
 pub use update::Procs;
 

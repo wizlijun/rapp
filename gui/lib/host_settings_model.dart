@@ -583,6 +583,10 @@ class HostSettingsDraft extends ChangeNotifier {
   /// What the device can install (`hostInstallable`); null: any program.
   Set<String>? installable;
 
+  /// What the last [writeDraft] wrote but has to tell (the service could not add a rule to the AI tool's settings):
+  /// not a failure (review N2).
+  final List<String> notes = [];
+
   /// Puts the edits on a new base (what the device says now, or what was just written); an edit the new base already
   /// has is no edit any more.
   void rebase({Map? hostConfig, String? hostRev, Map? component, int? componentRev, Map? soul}) {
@@ -606,6 +610,14 @@ String hostOldWho({required bool ownService, required bool local, required Strin
 
 const _stale = '已被别处改过，已换成最新的，你的改动还在，再点一次写入';
 
+/// What a service says of a `host_set` past its time (`WRITE_SLOW`): the write goes on behind it.
+const hostWriteSlow = '写得太慢，没等到结果：可能已经写进去了，刷新看看';
+
+/// What an older service says then (`SLOW`): its write goes on behind it too.
+const _oldSlow = '读 Host 目录太慢，过一会儿再试';
+
+bool _isSlow(String why) => why.contains(hostWriteSlow) || why.contains(_oldSlow);
+
 /// Writes [d]'s edits in up to three parts, each if it has edits: the component settings through [comps], and
 /// `rapp-host.json` and then SOUL.md each through a [hostSet] of its own. Both are tried; null when all went, else the reason in Chinese, naming the part that did not.
 /// A part that went is the base now; a stale one is rebased onto what the device holds.
@@ -613,12 +625,38 @@ Future<String?> writeDraft(
   HostSettingsDraft d, {
   required ComponentsSource comps,
   required Future<Map<String, dynamic>> Function(Map) hostSet,
+  Future<Map<String, dynamic>> Function()? hostGet,
   String oldWho = '这台设备',
   Future<Map<String, dynamic>> Function(Map)? hostCron,
 }) async {
   final p = d.pending();
+  d.notes.clear();
   final failed = <String>[];
   var stale = false;
+  // A part past its time may be written behind it: read again ([hostGet]) and see. Null: it is.
+  Future<String?> slow(String part, {required bool soul}) async {
+    const maybe = '写得太慢：可能已经写进去了，过一会儿刷新看看';
+    if (hostGet == null) return '$part$maybe';
+    final Map<String, dynamic> got;
+    try {
+      got = await hostGet();
+    } catch (_) {
+      return '$part$maybe';
+    }
+    if (soul) {
+      if (got['soul'] case final Map s) d.rebase(soul: s);
+      return d._edits.keys.any((k) => k.startsWith('s.')) ? '$part写得太慢，还没看到写进去：可能还在写，过一会儿刷新看看' : null;
+    }
+    final cfg = got['config'];
+    d.rebase(hostConfig: cfg is Map ? cfg : null, hostRev: got['rev'] as String?);
+    final pic = d._avatar;
+    final picLeft = pic != null && _map(_map(cfg)['profile'])['avatar'] != avatarFileName(pic);
+    if (d._edits.keys.any((k) => k.startsWith('h.')) || picLeft) {
+      return '$part写得太慢，还没看到写进去：可能还在写，过一会儿刷新看看';
+    }
+    d._avatar = null;
+    return null;
+  }
   final c = p.component;
   if (c != null) {
     try {
@@ -638,7 +676,12 @@ Future<String?> writeDraft(
         stale = true;
         d.rebase(hostConfig: r['config'] is Map ? r['config'] as Map : null, hostRev: r['rev'] as String?);
       } else if (r['error'] != null || r['ok'] == false) {
-        failed.add('rapp-host.json 没写成：${r['error'] ?? '未知错误'}');
+        final why = '${r['error'] ?? '未知错误'}';
+        if (!_isSlow(why)) {
+          failed.add('rapp-host.json 没写成：$why');
+        } else if (await slow('rapp-host.json ', soul: false) case final w?) {
+          failed.add(w);
+        }
       } else {
         final cfg = {..._map(d._host), ..._map(h['set'])};
         // The service named the picture in the profile: so does the base, or a later profile edit would drop it.
@@ -647,9 +690,25 @@ Future<String?> writeDraft(
           d._avatar = null;
         }
         d.rebase(hostConfig: cfg, hostRev: r['rev'] as String?);
+        // What installing could not add to the tool's settings (the rules that keep the Host off rApp's data): said,
+        // as the service words it; the write itself went.
+        if (r['warnings'] case final List w) d.notes.addAll([for (final s in w) '$s']);
+        // Installing may have put the place of the skills in `watch`: the draft takes the file as it is now, or a
+        // later `watch` edit would drop it.
+        if (h['install'] != null && hostGet != null) {
+          try {
+            final got = await hostGet();
+            if (got['config'] case final Map now) d.rebase(hostConfig: now, hostRev: got['rev'] as String?);
+          } catch (_) {}
+        }
       }
     } catch (e) {
-      failed.add('rapp-host.json 没写成：${_why(e)}');
+      final why = _why(e);
+      if (!_isSlow(why)) {
+        failed.add('rapp-host.json 没写成：$why');
+      } else if (await slow('rapp-host.json ', soul: false) case final w?) {
+        failed.add(w);
+      }
     }
   }
   final j = p.cron;
@@ -677,7 +736,12 @@ Future<String?> writeDraft(
         stale = true;
         if (r['soul'] case final Map now) d.rebase(soul: now);
       } else if (r['error'] != null || r['ok'] == false) {
-        failed.add('灵魂矩阵没写成：${r['error'] ?? '未知错误'}');
+        final why = '${r['error'] ?? '未知错误'}';
+        if (!_isSlow(why)) {
+          failed.add('灵魂矩阵没写成：$why');
+        } else if (await slow('灵魂矩阵', soul: true) case final w?) {
+          failed.add(w);
+        }
       } else if (r['soul'] case final Map now) {
         d.rebase(soul: now);
       } else {
@@ -685,12 +749,20 @@ Future<String?> writeDraft(
         failed.add(soulOldText(oldWho));
       }
     } catch (e) {
-      failed.add('灵魂矩阵没写成：${_why(e)}');
+      final why = _why(e);
+      if (!_isSlow(why)) {
+        failed.add('灵魂矩阵没写成：$why');
+      } else if (await slow('灵魂矩阵', soul: true) case final w?) {
+        failed.add(w);
+      }
     }
   }
   if (failed.isEmpty && !stale) return null;
   return [...failed, if (stale) _stale].join('；');
 }
+
+/// What the page says after a 写入 that went: with [notes], they come after it as a reminder, not as a failure.
+String writtenText(List<String> notes) => ['写好了，下一轮巡检生效', if (notes.isNotEmpty) '提醒：${notes.join('；')}'].join('。');
 
 /// The file the service writes [bytes] to (`edit::avatar_name`): by their first bytes.
 String avatarFileName(Uint8List bytes) =>

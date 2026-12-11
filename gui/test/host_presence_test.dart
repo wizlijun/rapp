@@ -1,8 +1,11 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/ai_usage_model.dart';
 import 'package:rapp/components_model.dart';
 import 'package:rapp/host_presence.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/ui/host_slot.dart' show hostLookOf;
+import 'package:rapp/ui/session_block.dart' show HostLook;
 
 ComponentItem comp({bool on = false, String status = 'off', String? reason, bool supported = true, Map<String, dynamic>? config}) =>
     ComponentItem(id: 'host', name: 'Host', on: on, status: status, reason: reason, supported: supported, config: config);
@@ -13,12 +16,26 @@ HostPresence? decide({ComponentItem? host, bool online = true, bool? hasConfig, 
     decideHostPresence(
         host: host, online: online, hasConfig: hasConfig, oldService: old, configuredDir: dir, hostRow: r, profileName: name);
 
-AiTask task(String term, Map<String, int> models) => AiTask(
+AiTask task(String term, Map<String, int> models, {int last = 0}) => AiTask(
     id: 'a$term${models.keys.join()}',
     term: term,
+    last: last,
     byModel: [for (final e in models.entries) AiModelUse('x', e.key, AiTokens(input: e.value), null)]);
 
 void main() {
+  testWidgets('card_title_name_or_device_name', (tester) async {
+    HostLook? look;
+    Future<void> at(HostPresence p) => tester.pumpWidget(Builder(builder: (c) {
+          look = hostLookOf(c, p, 'd1', deviceName: '书房 Mac');
+          return const SizedBox();
+        }));
+    await at(const HostPresence(HostKind.on, 'Taichi Mori', model: 'Opus 5.5'));
+    expect((look!.name, look!.model), ('Taichi Mori', 'Opus 5.5'));
+    await at(const HostPresence(HostKind.on, 'Taichi Mori'));
+    expect((look!.name, look!.model), ('Taichi Mori', null));
+    await at(const HostPresence(HostKind.on, 'Host', named: false, model: 'Opus 5.5'));
+    expect(look!.name, '书房 Mac');
+  });
   test('unknown_until_heard', () {
     expect(decide(), isNull);
     expect(decide(host: comp()), isNull);
@@ -85,5 +102,20 @@ void main() {
     ];
     expect(hostModelOf(ts, 'h'), 'Opus 5.5');
     expect(hostModelOf(ts, 'none'), isNull);
+  });
+  test('model_follows_latest_task', () {
+    // The Host switched from Opus to Sonnet: the title says what it is on now, not what had most tokens all week.
+    final ts = [
+      task('h', {'claude-opus-5-5': 9000}, last: 100),
+      task('h', {'claude-sonnet-5-5': 10}, last: 200),
+    ];
+    expect(hostModelOf(ts, 'h'), 'Sonnet 5.5');
+  });
+  test('named_only_when_a_name_is_known', () {
+    expect(decide(host: comp(on: true, status: 'running'), r: row, name: 'Taichi Mori')!.named, isTrue);
+    expect(decide(host: comp(on: true, status: 'running', config: {'name': 'x'}), r: row)!.named, isTrue);
+    final p = decide(host: comp(on: true, status: 'running'), r: row)!;
+    expect(p.named, isFalse);
+    expect(p.name, 'Host');
   });
 }

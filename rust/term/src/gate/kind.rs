@@ -92,6 +92,9 @@ pub fn classify_line(line: &str, at: &Where, fs: &dyn Real) -> Verdict {
     if let Some(n) = lexed.cmds.iter().find_map(|c| never::check(c, at, fs)) {
         return Verdict::Never(n);
     }
+    if never::agy_settings_elsewhere(&lexed.cmds, lexed.opaque, at) {
+        return Verdict::Never(Never::Security);
+    }
     if lexed.opaque || lexed.cmds.is_empty() {
         return literal(line);
     }
@@ -147,6 +150,19 @@ mod tests {
         for miss in ["agy --settings ok.json", "agy", "claude --settings x.json"] {
             assert!(!n(miss), "{miss}");
         }
+        // A relative file after a change of directory on the same line is not the one read here (review R2).
+        let abs = cwd.join("ok.json").display().to_string();
+        for hit in ["cd sub && agy --settings ok.json", "pushd sub; agy --settings=ok.json", "agy --settings ok.json; cd ..", "env -C sub agy --settings ok.json", "env --chdir=sub agy --settings ok.json", "(cd sub; agy --settings ok.json)"] {
+            assert!(n(hit), "{hit}");
+        }
+        for miss in [format!("cd sub && agy --settings {abs}"), "cd sub && agy".into(), "cd sub && agy --settings ~/ok-home.json".into(), "cd sub && agy --settings '{\"toolPermission\":\"strict\"}'".into()] {
+            std::fs::write(home.join("ok-home.json"), r#"{"toolPermission":"strict"}"#).unwrap();
+            assert!(!n(&miss), "{miss}");
+        }
+        // Nor when the terminal's directory is not known.
+        let blind = Where { cwd: std::path::Path::new(""), home: &home, data_root: &home };
+        assert!(matches!(classify_line("agy --settings ok.json", &blind, &none()), Verdict::Never(Never::Security)));
+        assert!(!matches!(classify_line(&format!("agy --settings {abs}"), &blind, &none()), Verdict::Never(_)));
     }
 
     #[test]

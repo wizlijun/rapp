@@ -13,6 +13,9 @@ import 'package:rapp/phone/files_page.dart';
 import 'package:rapp/phone/phone_nav.dart';
 import 'package:rapp/phone/widgets.dart' show phoneTap, phoneWhen;
 import 'package:rapp/platform_caps.dart';
+import 'package:rapp/state/share_link_doc.dart';
+import 'package:rapp/term/files_api.dart' show FilesApi;
+import 'package:rapp/term/link_api.dart';
 import 'package:rapp/ui/controls.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
@@ -22,6 +25,16 @@ import 'package:rapp/view/doc_actions.dart';
 import 'package:rapp/view/reader.dart' show readerHere, readerView;
 
 import '../fakes.dart';
+
+/// Makes links and remembers whom it was asked for what; nothing else is asked of it here.
+class _Links extends Fake implements FilesApi, LinkApi {
+  final calls = <(String, String?, String)>[];
+  @override
+  Future<Linked> link(String device, {String? term, required String path, required Map<String, Object> settings}) async {
+    calls.add((device, term, path));
+    return const Linked('https://s.example/x');
+  }
+}
 
 class _Store implements FromStore {
   List<FromFile> files = [];
@@ -66,6 +79,9 @@ void main() {
   late List<String> opened, shown;
   late bool opens;
   late List<MethodCall> native;
+
+  /// Who the app asks for files and links; null: as on the machine.
+  FilesApi? files;
   final saved = caps;
   final at = DateTime(2026, 12, 8, 9, 5);
 
@@ -76,6 +92,7 @@ void main() {
     shown = [];
     opens = true;
     native = [];
+    files = null;
     caps = PlatformCaps.forOs('macos');
   });
   tearDown(() async {
@@ -115,7 +132,7 @@ void main() {
       ],
     });
     await tester.pump();
-    s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: FakeSessionPort());
+    s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: FakeSessionPort(), files: files);
   }
 
   Future<void> show(WidgetTester tester, {bool phone = false, Size size = const Size(700, 2000), double scale = 1, Widget? child}) async {
@@ -257,8 +274,97 @@ void main() {
       await tester.pumpAndSettle();
     }
     await press(tester, pdf, 'open');
+    // The hub can have the device make a link: 分享 is a menu.
     await press(tester, a, 'share');
+    await tester.tap(find.byKey(const Key('share-file')));
+    await tester.pumpAndSettle();
     expect([for (final c in native) c.method], ['openFile', 'share']);
+  });
+
+  group('分享外链', () {
+    late _Links links;
+    setUp(() {
+      links = _Links();
+      files = links;
+    });
+
+    Future<void> ready(WidgetTester tester) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (c) async => null);
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      s.shareLinkDoc.set(base: 'https://s.example', key: 'k', expiry: ShareExpiry.d30);
+    }
+
+    testWidgets('on a phone a copy asks the device it came from, by its path there', (tester) async {
+      caps = PlatformCaps.forOs('ios');
+      final a = file('a.md');
+      store.files = [a];
+      await show(tester, phone: true);
+      await ready(tester);
+      await press(tester, a, 'share');
+      expect(find.text('分享文件'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('share-link')));
+      await tester.pumpAndSettle();
+      expect(links.calls, [('111', null, '/w/a.md')]);
+      expect(find.text('链接已复制，30 天后失效'), findsOneWidget);
+      expect(native, isEmpty, reason: 'the file itself is not shared');
+      await press(tester, a, 'share');
+      await tester.tap(find.byKey(const Key('share-file')));
+      await tester.pumpAndSettle();
+      expect([for (final c in native) c.method], ['share']);
+    });
+
+    testWidgets('a copy sent here, or from a device not known or out of reach, is only shared', (tester) async {
+      caps = PlatformCaps.forOs('ios');
+      final sent = file('a.md', source: null), unknown = file('b.md', device: '999');
+      store.files = [sent, unknown];
+      await show(tester, phone: true);
+      await ready(tester);
+      for (final f in [sent, unknown]) {
+        await press(tester, f, 'share');
+        expect(find.byKey(const Key('share-link')), findsNothing);
+      }
+      expect([for (final c in native) c.method], ['share', 'share']);
+      expect(links.calls, isEmpty);
+    });
+
+    testWidgets('a computer has 显示位置 and 分享外链 under 分享, for a file a link can be made of', (tester) async {
+      final a = file('a.md'), pdf = file('c.pdf'), sent = file('b.md', source: null);
+      store.files = [a, pdf, sent];
+      await show(tester);
+      await ready(tester);
+      for (final f in [pdf, sent]) {
+        expect(find.byKey(Key('from-share-${f.path}')), findsNothing);
+        expect(find.byKey(Key('from-reveal-${f.path}')), findsOneWidget);
+      }
+      expect(find.byKey(Key('from-reveal-${a.path}')), findsNothing);
+      await press(tester, a, 'share');
+      await tester.tap(find.byKey(const Key('share-file')));
+      await tester.pumpAndSettle();
+      expect(shown, [a.path], reason: 'the first item is 显示位置');
+      await press(tester, a, 'share');
+      expect(find.text('显示位置'), findsNWidgets(3));
+      await tester.tap(find.byKey(const Key('share-link')));
+      await tester.pumpAndSettle();
+      expect(links.calls, [('111', null, '/w/a.md')]);
+    });
+
+    testWidgets('the page a copy opens on asks the same', (tester) async {
+      caps = PlatformCaps.forOs('ios');
+      readerHere = true;
+      readerView = (params, created) => const SizedBox.expand();
+      final a = file('a.md');
+      store.files = [a];
+      await show(tester, phone: true);
+      await ready(tester);
+      await tester.tap(find.byKey(Key('from-open-${a.path}')));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.byKey(DocAction.share.key));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('share-link')));
+      await tester.pumpAndSettle();
+      expect(links.calls, [('111', null, '/w/a.md')]);
+    });
   });
 
   testWidgets('deleting asks first', (tester) async {
