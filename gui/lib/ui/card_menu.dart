@@ -501,6 +501,10 @@ class CardPreview extends StatelessWidget {
 /// drawn on and kept inside the card; the card's height where that is less.
 const cardMoreSize = 44.0;
 
+/// How big the 「⋯」 is drawn, and how wide a slot it takes at the end of its line (the touch area stays [cardMoreSize]).
+const cardMoreGlyphSize = 14.0;
+const cardMoreGlyphWidth = 24.0;
+
 /// The key of a card's 「⋯」 touch area, from its frame's: 'frame-block-m1/a' → 'more-block-m1/a', 'host-card-m1' →
 /// 'more-host-card-m1'. Frame keys are string keys.
 Key moreKeyOf(Key frameKey) {
@@ -518,8 +522,8 @@ class CardMoreGlyph extends StatelessWidget {
         anchor: context.dependOnInheritedWidgetOfExactType<_MoreScope>()?.anchor,
         child: ExcludeSemantics(
           child: SizedBox(
-            width: cardMoreSize - 2,
-            child: Center(child: Icon(Icons.more_horiz, size: 18, color: RappTokens.of(context).muted)),
+            width: cardMoreGlyphWidth,
+            child: Center(child: Icon(Icons.more_horiz, size: cardMoreGlyphSize, color: RappTokens.of(context).muted)),
           ),
         ),
       );
