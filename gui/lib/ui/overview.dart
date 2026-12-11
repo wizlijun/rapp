@@ -56,6 +56,25 @@ import 'tokens.dart';
 
 const _gap = 12.0;
 const _colWidth = 220.0;
+
+/// How wide each open device column is in a row of [available] pixels: [min] ([_colWidth]) is the least, and the
+/// columns are stretched so a full row (as many as fit at the least width) fills [available] exactly, with [gap]
+/// between them. Every column has this width, so fewer columns than fit still sit on the same grid.
+double wallColumnWidth(double available, {double gap = _gap, double min = _colWidth}) {
+  if (!available.isFinite) return min;
+  final n = math.max(1, ((available + gap) / (min + gap)).floor());
+  return math.max(min, (available - (n - 1) * gap) / n);
+}
+
+/// The width the wall gave the open device columns; [_Column] reads it instead of the least width.
+class _ColumnWidth extends InheritedWidget {
+  const _ColumnWidth({required this.width, required super.child});
+  final double width;
+  static double of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_ColumnWidth>()?.width ?? _colWidth;
+  @override
+  bool updateShouldNotify(_ColumnWidth old) => old.width != width;
+}
 const _cellWidth = 150.0;
 
 /// Below this, the first row's blocks stop sharing the width and scroll sideways at [_cellWidth].
@@ -776,7 +795,12 @@ class _WallState extends State<_Wall> with SingleTickerProviderStateMixin {
         ?deck,
         if (deck != null && open.isNotEmpty) const SizedBox(width: _gap),
         Expanded(
-          child: Wrap(spacing: _gap, runSpacing: _gap, children: [for (final o in open) _place(o)]),
+          child: LayoutBuilder(
+            builder: (context, box) => _ColumnWidth(
+              width: wallColumnWidth(box.maxWidth),
+              child: Wrap(spacing: _gap, runSpacing: _gap, children: [for (final o in open) _place(o)]),
+            ),
+          ),
         ),
       ]),
       for (final f in _flights)
@@ -1201,7 +1225,8 @@ class _Column extends StatelessWidget {
     ]);
     return SizedBox(
       key: Key('column-${id ?? 'local'}'),
-      width: _colWidth,
+      // 本机's column heads the deck at the least width; the others take what the wall gives them.
+      width: id == null ? _colWidth : _ColumnWidth.of(context),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
