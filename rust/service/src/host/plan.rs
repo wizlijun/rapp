@@ -326,6 +326,26 @@ fn named<'a>(cfg: &HostCfg, terms: &'a [TermRow]) -> Vec<&'a TermRow> {
     terms.iter().filter(|t| t.name == cfg.name).collect()
 }
 
+/// Where a look at the Host's screen tells what it waits for (`login::need`).
+#[derive(Debug, PartialEq)]
+pub enum Rest<'a> {
+    /// Its one terminal, while what runs in it is not at work.
+    At(&'a TermRow),
+    /// There is no terminal with its name: it waits for nothing there.
+    Gone,
+    /// At work, more than one with the name, or a holder that did not answer: no telling.
+    Unsure,
+}
+
+/// The Host's terminal for a look at its screen, after a look at `terms` (`busy`: some holder did not answer).
+pub fn at_rest<'a>(cfg: &HostCfg, terms: &'a [TermRow], busy: bool) -> Rest<'a> {
+    match named(cfg, terms)[..] {
+        [] if !busy => Rest::Gone,
+        [row] if row.ps.as_ref().is_none_or(|ps| ps.state != WORKING) => Rest::At(row),
+        _ => Rest::Unsure,
+    }
+}
+
 /// One run of the Host.
 struct HostRun {
     began: u64,
@@ -883,6 +903,20 @@ mod tests {
 
     fn type_it() -> Action {
         Action::Type { term: "term:pty:1".into() }
+    }
+
+    #[test]
+    fn the_screen_is_read_only_of_the_one_host_not_at_work() {
+        let c = cfg();
+        let (idle, error, working) = (host("idle", 4, T0), host("error", 4, T0), host("working", 4, T0));
+        assert_eq!(at_rest(&c, std::slice::from_ref(&idle), false), Rest::At(&idle));
+        assert_eq!(at_rest(&c, std::slice::from_ref(&error), false), Rest::At(&error));
+        assert_eq!(at_rest(&c, &[host_without_status()], false), Rest::At(&host_without_status()));
+        assert_eq!(at_rest(&c, std::slice::from_ref(&working), false), Rest::Unsure, "at work");
+        assert_eq!(at_rest(&c, &[idle.clone(), TermRow { id: "term:pty:2".into(), ..idle.clone() }], false), Rest::Unsure);
+        assert_eq!(at_rest(&c, &[], true), Rest::Unsure, "a holder did not answer");
+        assert_eq!(at_rest(&c, &[], false), Rest::Gone);
+        assert_eq!(at_rest(&c, &[TermRow { name: "host-2".into(), ..idle }], false), Rest::Gone);
     }
 
     #[test]

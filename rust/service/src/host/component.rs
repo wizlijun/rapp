@@ -5,6 +5,7 @@ use super::act::{self, Do, Order};
 use super::check::{self, Check};
 use super::cron;
 use super::ledger::Books;
+use super::login;
 use super::plan::{self, Action, HostCfg, Mem, TermRow, Waits};
 use super::upgrade;
 use crate::components::{Component, Ctx, Run, RunAs, Spec, Upgrade, Why};
@@ -41,6 +42,22 @@ pub(crate) const BAD_CONFIG: &str = "设置有错，Host 先不动";
 const KEY: &str = "host-say-stuck";
 /// The key of the notice that the Host is not started for a harness set to ask for nothing.
 const ALLOW_ALL_KEY: &str = "host-allow-all";
+/// The key of the notice that the Host's AI tool wants a sign-in.
+const RELOGIN_KEY: &str = "host-relogin";
+/// While the Host waits for a sign-in, nothing is typed into it; its tool's own status command is asked this many
+/// minutes apart instead (host-component spec, AI 工具要重新登录).
+const STATUS_MINUTES: u64 = 2;
+/// How long that command may take.
+const STATUS_WAIT: Duration = Duration::from_secs(15);
+/// The bare line that tries whether the Host can answer again, at most this many minutes apart after the first: once its
+/// tool's status command says it is signed in, or (a tool with no such command, or one that cannot tell) while its
+/// error is the last thing on the screen and the input box is empty.
+const TRY_MINUTES: u64 = 10;
+/// That line. Nothing queued goes with it: a job's line or a reason to wake the Host waits until the screen shows the
+/// sign-in gone, so a Host that still cannot answer loses none of them.
+const TRY_LINE: &str = "巡检";
+/// What the user was told of it, in the data directory's `local/`: a service started again takes it back too.
+const RELOGIN_FILE: &str = "host-relogin.json";
 /// The looks after a terminal was opened, beside those at every tick: its shell is soon ready for the start command.
 const AFTER_OPEN: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10)];
 
@@ -95,11 +112,13 @@ pub struct HostOpts {
     /// Whether the harness is checked before it is started (exec-permission spec §4.10): always, but for tests of other
     /// things, whose Host is a script.
     pub checks: bool,
+    /// Where the Host's AI tool's status command runs (host-component spec, AI 工具要重新登录); none: the user's home.
+    pub home: Option<PathBuf>,
 }
 
 impl HostOpts {
     pub fn system() -> HostOpts {
-        HostOpts { tick: Duration::from_secs(30), minute: 60, waits: Waits::default(), desktop, checks: true }
+        HostOpts { tick: Duration::from_secs(30), minute: 60, waits: Waits::default(), desktop, checks: true, home: None }
     }
 }
 
@@ -125,6 +144,8 @@ pub struct HostComponent {
     old_key: Arc<AtomicBool>,
     /// What the user was told of a harness set to ask for nothing (`Host::allow_all`).
     allow_all: Arc<std::sync::Mutex<Option<String>>>,
+    /// What the user was told of a sign-in the Host waits for (`Host::tell_login`); None until read from its file.
+    relogin: Told,
     /// The Host's directory of the last run that had one: where `off` marks the switch.
     last_dir: Arc<std::sync::Mutex<Option<PathBuf>>>,
 }
@@ -134,7 +155,7 @@ impl HostComponent {
     pub fn new(opts: HostOpts, data_root: &Path, id: Option<&str>) -> HostComponent {
         let id = id.filter(|id| !id.is_empty());
         let dir = id.map(|id| data_root.join("agent").join(id)).unwrap_or_default();
-        HostComponent { opts, dir, old_key: Arc::default(), allow_all: Arc::default(), last_dir: Arc::default() }
+        HostComponent { opts, dir, old_key: Arc::default(), allow_all: Arc::default(), relogin: Arc::default(), last_dir: Arc::default() }
     }
 }
 
@@ -173,6 +194,7 @@ impl Component<State> for HostComponent {
         let cfg = HostCfg::parse(&ctx.config, &self.dir, opts.minute).ok().filter(|_| !ctx.bad_config());
         let old_key = self.old_key.clone();
         let allow_all = self.allow_all.clone();
+        let relogin = self.relogin.clone();
         let last_dir = self.last_dir.clone();
         Box::pin(async move {
             let Some(cfg) = cfg else {
@@ -195,6 +217,9 @@ impl Component<State> for HostComponent {
                 old_key,
                 marked: None,
                 allow_all,
+                login: login::Watch::default(),
+                relogin,
+                sign_in: SignIn::default(),
                 next_round: None,
                 wake_n: 0,
                 patrol_why: None,
@@ -244,7 +269,11 @@ impl Component<State> for HostComponent {
     /// Switched off (not stopped with the service, nor started again with new settings): the heartbeat says so, so the
     /// stretch until it is on again is `off` even across a service restart. On a thread of its own, waited for a
     /// moment only: the disk may hang.
-    fn off(&self, _state: &State) {
+    fn off(&self, state: &State) {
+        // What was told of a sign-in goes with it: nobody looks at the Host's screen any more.
+        if relogin_told(&self.relogin, state) != Some(None) && emit(state, "host_relogin_clear", RELOGIN_KEY, clear_body()) {
+            set_relogin_told(&self.relogin, state, None);
+        }
         let Some(dir) = self.last_dir.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
         let (tx, rx) = std::sync::mpsc::channel();
         let _ = std::thread::Builder::new().name("host-off".into()).spawn(move || {
@@ -271,6 +300,13 @@ struct Host {
     /// Why it is not started, as the user was told it; none while it may be. Kept by the component across its runs: new
     /// settings start a new run, and that one takes the notice back.
     allow_all: Arc<std::sync::Mutex<Option<String>>>,
+    /// What the looks at the Host's screen found of a sign-in it waits for.
+    login: login::Watch,
+    /// What the user was told of that sign-in; kept by the component across its runs and in a file.
+    relogin: Told,
+    /// While the Host waits for a sign-in: whether to try it with `TRY_LINE`, and when the status command and the last
+    /// try were.
+    sign_in: SignIn,
     /// When the next patrol is due (Unix seconds); none: look at `round.json` first.
     next_round: Option<u64>,
     /// How many of the queued reasons `Mem::wake` carries.
@@ -678,6 +714,13 @@ impl Host {
         let at = now();
         self.mem.see(&self.cfg, &terms, busy, dir_ok, at);
         self.resume_failed();
+        unless_stopped(ctx, self.look_login(&terms, busy)).await?;
+        match self.login.now().flatten() {
+            None => self.sign_in = SignIn::default(),
+            // Its sign-in page: nothing, ever (Return would pick a way to sign in).
+            Some(n) if n.menu => self.sign_in.release = None,
+            Some(_) => unless_stopped(ctx, self.may_release(at)).await?,
+        }
         // Not started, nor its program, while its harness is set to ask for nothing (exec-permission spec §4.10).
         let home = rapp_net::config::user_home().unwrap_or_default();
         let checked = if self.opts.checks { check::check(&self.cfg.start, &self.cfg.dir, &home) } else { Check::Fine };
@@ -704,8 +747,14 @@ impl Host {
         if dir_ok {
             unless_stopped(ctx, self.keep_books(at, self.mem.present(), blocked)).await?;
         }
+        // A Host that waits for a sign-in cannot take a line: what is due waits (a job's line stays queued, a reason to
+        // wake it stays in the queue) until it can.
+        let signing = matches!(self.login.now(), Some(Some(_)));
         for action in plan::next(&self.cfg, &terms, &self.mem, at) {
             if blocked && matches!(action, Action::Open | Action::Type { .. }) {
+                continue;
+            }
+            if signing && matches!(action, Action::Push { .. } | Action::Wake { .. }) {
                 continue;
             }
             if self.no_open && matches!(action, Action::Open) {
@@ -714,13 +763,19 @@ impl Host {
             }
             self.act(ctx, action).await?;
         }
-        if self.greet_due && !blocked && self.mem.present() == Some(true) {
+        if signing && self.sign_in.release.is_some() {
+            self.try_line(ctx, &terms, busy).await?;
+        }
+        if self.greet_due && !blocked && !signing && self.mem.present() == Some(true) {
             self.greet(ctx, &terms).await?;
         }
         // Asked again, so that a window that did not open is said now and not at the next look.
-        let why = plan::next(&self.cfg, &terms, &self.mem, now()).into_iter().find_map(|a| match a {
-            Action::Degraded(why) => Some(Why::from(why)),
-            _ => None,
+        let why = self.login.now().flatten().map(login::why);
+        let why = why.or_else(|| {
+            plan::next(&self.cfg, &terms, &self.mem, now()).into_iter().find_map(|a| match a {
+                Action::Degraded(why) => Some(Why::from(why)),
+                _ => None,
+            })
         });
         let why = why.or_else(|| self.patrol_why.clone().filter(|_| self.cfg.patrol));
         let why = why.or_else(|| (!self.cron_ok).then(|| Why::from(CRON_FAILED.to_string())));
@@ -932,6 +987,94 @@ impl Host {
             None => tokio::time::timeout(LAST_REPLY, ask).await.unwrap_or_else(|_| Err("stopped".into())),
         };
         Some(r.map(drop))
+    }
+
+    /// A look at the Host's screen for a sign-in its AI tool wants (host-component spec, AI 工具要重新登录), while it is
+    /// not at work; then the user is told once, or it is taken back: also once the Host runs a program whose screen is
+    /// not read, or has no terminal. A 小弟's is the Host's to tell.
+    async fn look_login(&mut self, terms: &[TermRow], busy: bool) {
+        let program = self.cfg.start.first().map(String::as_str).unwrap_or_default();
+        if !login::watched(program) {
+            self.login.none();
+        } else {
+            self.sign_in.error_at_rest = false;
+            let seen = match plan::at_rest(&self.cfg, terms, busy) {
+                plan::Rest::At(row) => {
+                    let page = self.ask(json!({"op": "read", "term": row.id}), term::ASK_WAIT).await;
+                    let seen = page.as_ref().ok().and_then(|p| p["text"].as_str().map(|t| login::need(program, t)));
+                    // Its error, and an empty box under it: a line typed now goes where the user's would.
+                    let empty = page.as_ref().is_ok_and(|p| plan::empty_box(p).is_some());
+                    self.sign_in.error_at_rest = empty && matches!(seen, Some(Some(n)) if !n.menu);
+                    seen
+                }
+                plan::Rest::Gone => Some(None),
+                plan::Rest::Unsure => None,
+            };
+            self.login.look(seen);
+        }
+        let Some(now) = self.login.now() else { return };
+        let want = now.map(|n| login::ask_text(&self.state.own_name.name.get(), n));
+        if relogin_told(&self.relogin, &self.state).as_ref() == Some(&want) {
+            return;
+        }
+        let sent = match &want {
+            Some(text) => {
+                let mut body = json!({"level": "ask", "text": text});
+                if let Some(s) = self.marked.clone().flatten() {
+                    body["session"] = json!(s);
+                }
+                emit(&self.state, "host_relogin", RELOGIN_KEY, body)
+            }
+            None => emit(&self.state, "host_relogin_clear", RELOGIN_KEY, clear_body()),
+        };
+        if sent {
+            set_relogin_told(&self.relogin, &self.state, want);
+        }
+    }
+
+    /// While the Host waits for a sign-in (not at its sign-in page): whether to try it with `TRY_LINE` now. Its tool's
+    /// status command says yes (asked every `STATUS_MINUTES`); without one that can tell, the screen: its error the last
+    /// thing on it and the input box empty. The first try at once, the next `TRY_MINUTES` after the last.
+    async fn may_release(&mut self, at: u64) {
+        if self.sign_in.release.is_some() {
+            return;
+        }
+        let minute = self.opts.minute;
+        let due = self.sign_in.tried_at.is_none_or(|t| at >= t.saturating_add(TRY_MINUTES.saturating_mul(minute)));
+        let program = self.cfg.start.first().cloned().unwrap_or_default();
+        if let Some(args) = login::status_args(&program) {
+            if self.sign_in.status_at.is_some_and(|t| at < t.saturating_add(STATUS_MINUTES.saturating_mul(minute))) {
+                return;
+            }
+            self.sign_in.status_at = Some(at);
+            let home = self.opts.home.clone().or_else(rapp_net::config::user_home).unwrap_or_default();
+            match signed_in(&program, args, &home).await {
+                Some(true) => {
+                    if due {
+                        self.sign_in.release = Some(Release::Status);
+                    }
+                    return;
+                }
+                Some(false) => return,
+                None => {}
+            }
+        }
+        if self.sign_in.error_at_rest && due {
+            self.sign_in.release = Some(Release::Screen);
+        }
+    }
+
+    /// The bare `TRY_LINE`, to a Host that may be signed in again: what it answers puts the old error out of sight, or
+    /// shows it again. None when the component is to stop.
+    async fn try_line(&mut self, ctx: &Ctx, terms: &[TermRow], busy: bool) -> Option<()> {
+        let plan::Rest::At(row) = plan::at_rest(&self.cfg, terms, busy) else { return Some(()) };
+        let Some(seq) = row.ps.as_ref().map(|ps| ps.seq) else { return Some(()) };
+        let asked = now();
+        (self.sign_in.release, self.sign_in.tried_at) = (None, Some(asked));
+        let r = self.reply(ctx, json!({"term": row.id, "text": TRY_LINE, "seq": seq})).await?;
+        self.ended("host_try_sign_in", &r);
+        self.mem.pushed(r, asked, now());
+        Some(())
     }
 
     /// Tells the user once that the Host is not started for a harness set to ask for nothing, and audits it; takes it back
@@ -1220,6 +1363,96 @@ fn emit(state: &State, ev: &str, key: &str, mut body: Value) -> bool {
     sent
 }
 
+/// Why a Host that waits for a sign-in is tried with `TRY_LINE`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Release {
+    /// Its tool's status command said it is signed in.
+    Status,
+    /// Its error is the last thing on its screen, with an empty input box.
+    Screen,
+}
+
+/// What is kept while the Host waits for a sign-in; all of it goes once it does not.
+#[derive(Debug, Default)]
+struct SignIn {
+    release: Option<Release>,
+    status_at: Option<u64>,
+    tried_at: Option<u64>,
+    /// At the last look: its error under nothing else, the input box empty.
+    error_at_rest: bool,
+}
+
+/// Whether the tool `program` is signed in, by its own read-only command `args`, run as this user in `home` (not the
+/// Host's directory, whose settings the Host can write): exit 0 yes, 1 no; None when it cannot tell (not found, another
+/// exit, past `STATUS_WAIT`).
+async fn signed_in(program: &str, args: &[&str], home: &Path) -> Option<bool> {
+    let path = login::find_program(program, std::env::var_os("PATH").as_deref(), home)?;
+    let mut c = tokio::process::Command::new(path);
+    c.args(args).current_dir(home).kill_on_drop(true);
+    c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    // A group of its own: past its time, what it started (node, say) goes with it.
+    #[cfg(unix)]
+    c.process_group(0);
+    let mut child = c.spawn().ok()?;
+    let pid = child.id();
+    match tokio::time::timeout(STATUS_WAIT, child.wait()).await {
+        Ok(Ok(s)) => match s.code() {
+            Some(0) => Some(true),
+            Some(1) => Some(false),
+            _ => None,
+        },
+        Ok(Err(_)) => None,
+        Err(_) => {
+            if let Some(p) = pid {
+                cron::kill_group(p);
+            }
+            let _ = child.kill().await;
+            None
+        }
+    }
+}
+
+/// What the user was told of a sign-in the Host waits for: none told, a text, or (outer None) not read yet.
+type Told = Arc<std::sync::Mutex<Option<Option<String>>>>;
+
+fn clear_body() -> Value {
+    json!({"level": "clear", "text": ""})
+}
+
+/// Where `Told` is kept; none without a data directory.
+fn told_path(state: &State) -> Option<PathBuf> {
+    Some(rapp_net::config::local(state.own_name.data_root()?).join(RELOGIN_FILE))
+}
+
+/// What was told, read from its file the first time; None when that cannot be known (no data directory, a file that
+/// cannot be read): then it is said again, a `clear` as much as an `ask`.
+fn relogin_told(t: &Told, state: &State) -> Option<Option<String>> {
+    let mut g = t.lock().unwrap_or_else(|e| e.into_inner());
+    if g.is_none() {
+        *g = told_path(state).and_then(|p| match std::fs::read_to_string(p) {
+            Ok(s) => serde_json::from_str::<Value>(&s).ok().map(|v| v["text"].as_str().map(String::from)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(None),
+            Err(_) => None,
+        });
+    }
+    g.clone()
+}
+
+/// What was told now; kept in its file too (none: the file goes). A file that cannot be written is only logged: the
+/// next service says it once more.
+fn set_relogin_told(t: &Told, state: &State, text: Option<String>) {
+    if let Some(p) = told_path(state) {
+        let r = match &text {
+            Some(s) => std::fs::create_dir_all(p.parent().unwrap_or(&p)).and_then(|_| std::fs::write(&p, json!({"text": s}).to_string())),
+            None => std::fs::remove_file(&p).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
+        };
+        if r.is_err() {
+            state.log.event(Lvl::Warn, "host_relogin_kept", json!({}));
+        }
+    }
+    *t.lock().unwrap_or_else(|e| e.into_inner()) = Some(text);
+}
+
 /// What `f` gives; None, with `f` given up, once the component is to stop.
 async fn unless_stopped<F: Future>(ctx: &Ctx, f: F) -> Option<F::Output> {
     tokio::select! {
@@ -1318,7 +1551,14 @@ mod tests {
     use serde_json::json;
 
     fn host(dir: &str) -> HostComponent {
-        HostComponent { opts: HostOpts::system(), dir: dir.into(), old_key: Arc::default(), allow_all: Arc::default(), last_dir: Arc::default() }
+        HostComponent {
+            opts: HostOpts::system(),
+            dir: dir.into(),
+            old_key: Arc::default(),
+            allow_all: Arc::default(),
+            relogin: Arc::default(),
+            last_dir: Arc::default(),
+        }
     }
 
     #[test]
