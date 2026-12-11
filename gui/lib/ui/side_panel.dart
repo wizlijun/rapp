@@ -270,8 +270,8 @@ class _Footer extends StatelessWidget {
                 note: '存在数据目录的 inputs/ 里，会同步到你所有的设备'),
             toggle(const Key('needs-log'), '记下提醒和我的处理', state.prefs.needsLog, state.setNeedsLog,
                 note: '「需要你」里出现了什么、你怎么处理的，存在数据目录的 needs-log/ 里，只在这台设备上'),
-            // Of this computer's service, not of this app. On Windows no history is kept yet.
-            if (state.termHistory case final on? when defaultTargetPlatform != TargetPlatform.windows)
+            // Of this computer's service, not of this app.
+            if (state.termHistory case final on?)
               toggle(const Key('term-history'), '记录终端历史', on, state.setTermHistory,
                   note: '这台电脑上的终端：你说过的话和程序每次停下的那一屏。只存在这台电脑上'),
             AskOverRow(state: state, style: small),

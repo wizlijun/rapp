@@ -12,8 +12,8 @@ use std::time::{Duration, Instant, SystemTime};
 /// live terminals must have room in it.
 const MAX_AGE: u64 = 30 * 86_400;
 const MAX_OFFERED: usize = 50;
-/// Whether the records of ended terminals are kept. Not on Windows yet: there is only what can be restored.
-pub(crate) const HISTORY: bool = !cfg!(windows);
+/// Whether the records of ended terminals are kept.
+pub(crate) const HISTORY: bool = true;
 /// How many records stay; past that the oldest go.
 const MAX_RECORDS: usize = 5000;
 /// File systems keep times in steps of up to this: a change less than this old may be followed by one with the same time.

@@ -331,9 +331,12 @@ pub(super) fn write_unsynced(term_dir: &Path, s: &Snapshot) -> std::io::Result<(
 }
 
 /// Waits until the snapshot of `key` is on the disk.
-#[cfg(unix)]
 pub(super) fn sync(term_dir: &Path, key: &str) {
-    let _ = std::fs::File::open(path(term_dir, key)).and_then(|f| f.sync_all());
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(windows)]
+    opts.write(true);
+    let _ = opts.open(path(term_dir, key)).and_then(|f| f.sync_all());
 }
 
 fn replace(term_dir: &Path, s: &Snapshot, sync: bool) -> std::io::Result<()> {

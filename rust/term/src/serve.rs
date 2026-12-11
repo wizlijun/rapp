@@ -2306,9 +2306,7 @@ mod tests {
             nested: false,
             #[cfg(unix)]
             filled: None,
-            #[cfg(unix)]
             first: None,
-            #[cfg(unix)]
             started: 0,
         }
     }
@@ -2328,7 +2326,6 @@ mod tests {
     }
 
     /// What it is for leaves the device masked once more, and without control characters; when it was opened goes as it is.
-    #[cfg(unix)]
     #[test]
     fn rows_carry_first_masked_and_started() {
         let told = Status { first: Some("修 API_KEY=abc 的 bug\u{7}".into()), started: 100, ..status_with(None) };

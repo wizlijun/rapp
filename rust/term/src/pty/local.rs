@@ -150,12 +150,10 @@ pub struct Status {
     pub filled: Option<String>,
     /// What the terminal is for ([`first`](super::saved::Snapshot::first)); none while that is not known, or by a run without
     /// the field. Read it with [`Status::first`].
-    #[cfg(unix)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first: Option<String>,
     /// The Unix second it was opened; of a restored one, the first time. 0 from a run without the field. Read it with
     /// [`Status::started`].
-    #[cfg(unix)]
     #[serde(default, skip_serializing_if = "is_zero")]
     pub started: u64,
 }
@@ -217,22 +215,12 @@ impl Status {
 
     /// What the terminal is for; none while that is not known, or where no timeline is kept.
     pub fn first(&self) -> Option<&str> {
-        #[cfg(unix)]
-        {
-            self.first.as_deref()
-        }
-        #[cfg(not(unix))]
-        None
+        self.first.as_deref()
     }
 
     /// The Unix second it was opened; 0 when an old run does not say, or where no timeline is kept.
     pub fn started(&self) -> u64 {
-        #[cfg(unix)]
-        {
-            self.started
-        }
-        #[cfg(not(unix))]
-        0
+        self.started
     }
 
     /// The card the window shows now; none where no window shows one.

@@ -16,8 +16,9 @@ use super::fg::LaunchInfo;
 use super::fit::Window;
 use super::grid::Emu;
 #[cfg(unix)]
-use super::{pr, record};
+use super::pr;
 use super::ps::{Ps, Tracker, MAX_REPLIES, PROBE_REPLY};
+use super::record;
 use super::saved::{self, Snapshot};
 use super::{hist, local, view, Heard, Meta, Shared};
 use crate::by::By;
@@ -61,7 +62,6 @@ const KILL_WAIT: Duration = Duration::from_secs(1);
 #[cfg(windows)]
 const WIN_KILL_WAIT: Duration = Duration::from_secs(2);
 /// How long the end of run waits for the disk.
-#[cfg(unix)]
 const DISK_WAIT: Duration = Duration::from_millis(500);
 /// The size when the window's cannot be read.
 const DEFAULT_SIZE: (u16, u16) = (80, 24);
@@ -122,7 +122,6 @@ pub struct RunOpts {
     /// Start zsh, bash and fish through the shell hook (`shellHook` in term.json).
     pub shell_hook: bool,
     /// Whether the timeline is switched on at the start (`history` in term.json).
-    #[cfg(unix)]
     pub history: bool,
     /// The key of the terminal to restore (`saved/<key>.json`): its key, name, directory, environments and command.
     pub restore: Option<String>,
@@ -269,7 +268,6 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     });
     let filled = restoring.as_ref().map(|_| fill.as_ref().map_or("none", |f| f.how));
     // Whoever opens it again, which `by` does not tell.
-    #[cfg(unix)]
     let start = match (now(), opts.by.clone().or_else(crate::by::from_env)) {
         (at, by) if restoring.is_some() => {
             // What it pre-types, as a command is kept: without the handle of the conversation (`convo` says by which).
@@ -316,7 +314,6 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         filled: filled.map_or_else(std::sync::OnceLock::new, std::sync::OnceLock::from),
         prompted: tokio::sync::Notify::new(),
         secret_asked: AtomicBool::new(false),
-        #[cfg(unix)]
         tap: std::sync::OnceLock::new(),
         #[cfg(unix)]
         window_card: Mutex::new(None),
@@ -327,9 +324,9 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         // Before this holder's own socket is there; one above it is another's.
         #[cfg(unix)]
         nested: super::window_card::under_holder(pid, &opts.dir),
-        // Where it went on with a timeline: only that tells what became of it. `run_unix` takes it back while that is off.
+        // Where it went on with a timeline: only that tells what became of it. `run_unix`/`run_win` takes it back while that is off.
         convo: Mutex::new(super::convo::Now {
-            known: restoring.as_ref().and_then(|r| r.convo.clone()).filter(|_| timeline && cfg!(unix)),
+            known: restoring.as_ref().and_then(|r| r.convo.clone()).filter(|_| timeline),
             no_tag: false,
         }),
     });
@@ -370,7 +367,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     }
     #[cfg(windows)]
     {
-        run_win(opts, con, events, shared, bound, cols, rows, hook, prefill_text, start_dir, input_rx).await
+        run_win(opts, con, events, shared, bound, cols, rows, hook, prefill_text, start_dir, start, input_rx).await
     }
 }
 
@@ -610,6 +607,7 @@ async fn run_win(
     hook: Option<super::shell::Launch>,
     prefill_text: Option<String>,
     start_dir: Option<PathBuf>,
+    start: hist::Line,
     input_rx: mpsc::UnboundedReceiver<Vec<u8>>,
 ) -> anyhow::Result<i32> {
     let mut pty = super::conpty::ConPty::open_beside_exe(cols, rows)?;
@@ -658,6 +656,12 @@ async fn run_win(
     let window = Arc::new(Mutex::new(win_obj));
     let (sh, win) = (shared.clone(), window.clone());
     let tracker = opts.program_status.then(Tracker::default);
+    if !opts.history {
+        *shared.convo.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
+    }
+    if shared.meta.timeline {
+        record::spawn(shared.clone(), opts.dir.clone(), start, opts.history);
+    }
     let fresh_fg = move |sh: &Shared| {
         probe_fg(sh, super::fg::foreground(child_pid), child_pid);
     };
@@ -708,6 +712,12 @@ async fn run_win(
         }
     };
     snapshots.abort();
+    if matches!(end, End::Ended) && shared.parked.load(Ordering::Acquire) {
+        let _ = saved::write_unsynced(&opts.dir, &snapshot_of(&shared, &shared.meta.shell, shared.meta.started, now()));
+    }
+    let state = shared.ps.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.state.clone());
+    let by = shared.end_by.get().cloned().flatten();
+    let closing = end.stop_signal().is_some().then(|| close_timeline(&shared, &end, &by));
     // Closing the pseudo console ends attached processes and tells OpenConsole.exe to flush remaining output to
     // `pump_output` and close its write pipe, so `drained` completes without stalling.
     let closer = pty.clone();
@@ -730,14 +740,29 @@ async fn run_win(
             128 + *sig
         }
     };
-    finish_record(&end, &shared, &opts.dir, None, None);
+    let end = Arc::new(end);
+    let cut_off = end.cut_off();
+    if cut_off {
+        let (end, sh, dir, by) = (end.clone(), shared.clone(), opts.dir.clone(), by.clone());
+        on_disk(move || finish_record(&end, &sh, &dir, by, state)).await;
+    } else {
+        finish_record(&end, &shared, &opts.dir, by.clone(), state);
+    }
     let _ = tokio::time::timeout(DRAIN_WAIT, drained).await;
+    let closing = closing.unwrap_or_else(|| close_timeline(&shared, &end, &by));
     shared.ended.send_replace(true);
     let until = Instant::now() + VIEWERS_WAIT;
     while shared.viewers.load(Ordering::Relaxed) > 0 && Instant::now() < until {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     drop(bound);
+    let synced = async {
+        if !cut_off {
+            let (dir, key) = (opts.dir.clone(), shared.meta.key.clone());
+            on_disk(move || saved::sync(&dir, &key)).await;
+        }
+    };
+    tokio::join!(closing, synced);
     drop(con);
     Ok(code)
 }
@@ -796,10 +821,8 @@ fn term_program() -> Option<String> {
 /// Reads the foreground group into `shared.fg`; on a change bumps `shared.fg_rev`.
 fn probe_fg(shared: &Shared, pgrp: Option<i32>, child_pid: u32) {
     let mut fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner());
-    #[cfg(unix)]
     let was = fg.prog.clone();
     let changed = fg.update(pgrp, child_pid);
-    #[cfg(unix)]
     if let Some(tap) = shared.tap.get().filter(|_| fg.prog != was) {
         tap.prog(fg.prog.as_deref());
     }
@@ -1014,13 +1037,11 @@ async fn settle(end: End, late: impl std::future::Future<Output = i32>) -> End {
 
 /// Does `f`, which waits for the disk, on another thread: who asks for the status meanwhile gets an answer. After
 /// `DISK_WAIT` the end of run goes on without it.
-#[cfg(unix)]
 async fn on_disk(f: impl FnOnce() + Send + 'static) {
     let _ = tokio::time::timeout(DISK_WAIT, tokio::task::spawn_blocking(f)).await;
 }
 
 /// Ends the timeline. It is told with the call; the future waits for the disk, up to `DISK_WAIT`, and is for when the endpoint is gone.
-#[cfg(unix)]
 fn close_timeline(shared: &Shared, end: &End, by: &Option<By>) -> impl std::future::Future<Output = ()> {
     let (how, by) = how_ended(end, shared, by.clone());
     let closing = shared.tap.get().map(|t| t.close(hist::Line::End { at: now(), how: how.into(), by }, DISK_WAIT));
@@ -1044,13 +1065,6 @@ fn how_ended(end: &End, shared: &Shared, by: Option<By>) -> (&'static str, Optio
 /// a signal) the terminal is offered to be restored; one the user ended (the program exited by itself, or `end`) is not.
 fn finish_record(end: &End, shared: &Shared, dir: &Path, by: Option<By>, state: Option<String>) {
     let (how, by) = how_ended(end, shared, by);
-    // No history is kept there yet: a snapshot that is left is one to restore.
-    if cfg!(windows) {
-        if !end.cut_off() {
-            drop_record(shared, dir);
-        }
-        return;
-    }
     let (meta, at) = (&shared.meta, now());
     let mut s = saved::read(dir, &meta.key).unwrap_or_else(|| snapshot_of(shared, &meta.shell, meta.started, at));
     (s.name, s.base) = meta.names();
@@ -1075,6 +1089,7 @@ fn finish_record(end: &End, shared: &Shared, dir: &Path, by: Option<By>, state: 
 }
 
 /// Deletes the snapshot, and the timeline the terminal took its key with if it is empty.
+#[cfg(test)]
 fn drop_record(shared: &Shared, dir: &Path) {
     let key = &shared.meta.key;
     saved::remove(dir, key);
@@ -1320,7 +1335,6 @@ pub(super) fn pump_output<W: Write>(
         let mut tracker = shared.tracker.lock().unwrap_or_else(|e| e.into_inner());
         let on = tracker.is_some();
         let at = now();
-        #[cfg(unix)]
         let seq = ps.as_ref().map(|p| p.seq);
         let fed = track(&mut tracker, |t| t.feed(&b[..n], at));
         match (&fed, tracker.as_ref()) {
@@ -1352,7 +1366,6 @@ pub(super) fn pump_output<W: Write>(
         }
         // The timeline has the new status already. The runs in this chunk are told once the emulator has it as well: the screen of
         // the status would be taken without it. Each with whether the program reported after it.
-        #[cfg(unix)]
         let (turned, mut runs) = (ps.as_ref().map(|p| p.seq) != seq, Vec::new());
         // 7502 reports and prompts keep the shell state. The bytes still go to the window below. A panic there only
         // ends the shell state.
@@ -1365,7 +1378,6 @@ pub(super) fn pump_output<W: Write>(
                             super::shell::Report::State { cwd, .. } => cwd.clone(),
                             _ => None,
                         };
-                        #[cfg(unix)]
                         if let (Some(tap), super::shell::Report::Run(c)) = (shared.tap.get(), &r) {
                             if turned {
                                 runs.push((c.clone(), false));
@@ -1386,7 +1398,6 @@ pub(super) fn pump_output<W: Write>(
                         }
                         shared.touch();
                     }
-                    #[cfg(unix)]
                     super::ps::Event::Report(_) => runs.iter_mut().for_each(|(_, before)| *before = true),
                     #[cfg(windows)]
                     super::ps::Event::Cwd(d) if !d.is_empty() => {
@@ -1455,7 +1466,6 @@ pub(super) fn pump_output<W: Write>(
             #[cfg(unix)]
             put_card(&mut w, shared);
         }
-        #[cfg(unix)]
         if let Some(tap) = shared.tap.get() {
             runs.iter().for_each(|(c, before)| if *before { tap.cmd_before(c) } else { tap.cmd(c) });
         }
@@ -2358,7 +2368,6 @@ mod tests {
             filled: Default::default(),
             prompted: tokio::sync::Notify::new(),
             secret_asked: AtomicBool::new(false),
-            #[cfg(unix)]
             tap: std::sync::OnceLock::new(),
             #[cfg(unix)]
             window_card: Mutex::new(None),

@@ -413,7 +413,6 @@ mod tests {
             filled: Default::default(),
             prompted: tokio::sync::Notify::new(),
             secret_asked: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(unix)]
             tap: std::sync::OnceLock::new(),
             #[cfg(unix)]
             window_card: std::sync::Mutex::new(None),

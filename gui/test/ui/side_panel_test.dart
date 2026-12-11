@@ -406,12 +406,13 @@ void main() {
       });
     });
 
-    testWidgets('not on Windows, where no history is kept yet', (tester) async {
+    testWidgets('also shown on Windows', (tester) async {
       await onPlatform(TargetPlatform.windows, () async {
         mon.tell(true);
         await tester.pumpWidget(wrap(panel()));
         expect(find.byKey(const Key('needs-log')), findsOneWidget);
-        expect(find.byKey(row), findsNothing);
+        expect(find.byKey(row), findsOneWidget);
+        expect(on(tester), true);
       });
     });
 

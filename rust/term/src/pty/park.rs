@@ -10,7 +10,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// How long the timeline's thread gets to have taken what it was told, for the handle to be up to date.
-#[cfg(unix)]
 const SYNC_WAIT: Duration = Duration::from_millis(500);
 /// After the tag is sent, the end waits for the screen to show it took, for so long without output, and for the program not to
 /// be `working`...
@@ -79,7 +78,6 @@ pub async fn park(shared: &Arc<Shared>, by: Option<crate::by::By>, force: bool) 
     if busy || shared.parking.swap(true, Ordering::AcqRel) {
         return json!({ "error": "busy", "state": state });
     }
-    #[cfg(unix)]
     if let Some(tap) = shared.tap.get() {
         tap.sync(SYNC_WAIT).await;
     }
@@ -89,7 +87,6 @@ pub async fn park(shared: &Arc<Shared>, by: Option<crate::by::By>, force: bool) 
     if let Some(sent) = send_tag(shared) {
         let took = press_enter(shared, sent.at).await && settle(shared, rev, &sent, end).await;
         // What the timeline's thread made of the tag is in before it is put right.
-        #[cfg(unix)]
         if let Some(tap) = shared.tap.get() {
             tap.sync(SYNC_WAIT).await;
         }
