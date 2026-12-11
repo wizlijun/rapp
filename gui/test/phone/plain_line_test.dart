@@ -14,6 +14,8 @@ void main() {
     expect(cleanAgentLine('v1.2/3'), 'v1.2/3');
     expect(cleanAgentLine('a/b'), 'a/b');
     expect(cleanAgentLine('rust/target/debug'), 'debug');
+    expect(cleanAgentLine('跑 /compact 再看'), '跑 /compact 再看');
+    expect(cleanAgentLine('/Users/x'), 'x');
   });
   test('cut at 80', () {
     expect(cleanAgentLine('字' * 81), '${'字' * 80}…');

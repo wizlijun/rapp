@@ -26,7 +26,7 @@ String _plainToken(String tok) {
   if (m == null) return tok;
   final core = m[2]!;
   final parts = core.split('/').where((p) => p.isNotEmpty).toList();
-  final isPath = core.startsWith('/') || core.startsWith('~/') || core.startsWith('./') || parts.length >= 3;
+  final isPath = (core.startsWith('/') && parts.length >= 2) || core.startsWith('~/') || core.startsWith('./') || parts.length >= 3;
   if (!isPath || parts.isEmpty || !core.contains('/')) return tok;
   return '${m[1]}${parts.last}${m[3]}';
 }
