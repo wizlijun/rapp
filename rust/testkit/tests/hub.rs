@@ -17,8 +17,8 @@ fn caps(graphical: bool) -> Value {
     c["res"] = json!(true);
     // So does `rapp term` from another device.
     c["term_cmd"] = json!(true);
-    // Installed apps: a graphical Mac only (plan 2026-12-04-rapp-installed-apps).
-    if graphical && cfg!(target_os = "macos") {
+    // Installed apps: graphical macOS and Windows hosts (Linux requires host permissions `platform: linux` + `applications: true`).
+    if graphical && cfg!(any(target_os = "macos", windows)) {
         c["installed"] = json!(true);
     }
     c
