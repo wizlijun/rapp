@@ -68,9 +68,49 @@ class HostTense {
 
 /// One of the last 14 days.
 class HostDay {
-  const HostDay({required this.date, this.upPct, this.workMin, this.usd});
+  const HostDay({required this.date, this.upPct, this.workMin, this.usd, this.soul});
   final String date;
   final num? upPct, workMin, usd;
+
+  /// What the soul matrix changed that day (「话少 2→4」); null when nothing.
+  final String? soul;
+}
+
+/// The last soul change: its day and what it changed.
+class HostSoulChange {
+  const HostSoulChange(this.date, this.words);
+  final String date, words;
+
+  static HostSoulChange? fromJson(Object? v) => v is Map && v['date'] is String && v['words'] is String
+      ? HostSoulChange(v['date'] as String, v['words'] as String)
+      : null;
+}
+
+/// A week next to the last soul change: how many days have numbers, hours worked a day, the fill, the asks opened.
+class HostSoulWeek {
+  const HostSoulWeek({this.days, this.workH, this.fill, this.asks});
+  final num? days, workH, fill, asks;
+
+  static HostSoulWeek fromJson(Object? v) => v is Map
+      ? HostSoulWeek(days: _num(v['days']), workH: _num(v['work_h']), fill: _num(v['fill']), asks: _num(v['asks']))
+      : const HostSoulWeek();
+}
+
+/// The 7 days before the last soul change and the 7 after it (soul matrix spec §7); [missing] of those after are to come.
+class HostSoulCompare {
+  const HostSoulCompare({required this.date, required this.missing, required this.before, required this.after});
+  final String date;
+  final int missing;
+  final HostSoulWeek before, after;
+
+  static HostSoulCompare? fromJson(Object? v) => v is Map && v['date'] is String
+      ? HostSoulCompare(
+          date: v['date'] as String,
+          missing: _int(v['missing']) ?? 0,
+          before: HostSoulWeek.fromJson(v['before']),
+          after: HostSoulWeek.fromJson(v['after']),
+        )
+      : null;
 }
 
 /// What `rapp host profile --json` prints (spec 2026-12-10-rapp-host-profile-p1 §4.5, §4.6).
@@ -90,6 +130,8 @@ class HostProfile {
     this.period,
     this.total,
     this.recent = const [],
+    this.soulLast,
+    this.soulCompare,
   });
   final String name;
 
@@ -121,6 +163,10 @@ class HostProfile {
   /// Newest first.
   final List<HostDay> recent;
 
+  /// The last soul change, and the weeks around it; null when the soul was never changed.
+  final HostSoulChange? soulLast;
+  final HostSoulCompare? soulCompare;
+
   static HostProfile fromJson(Map m) => HostProfile(
         name: _str(m['name']) ?? 'Host',
         named: m['named'] == true,
@@ -139,8 +185,15 @@ class HostProfile {
           if (m['recent'] case final List l)
             for (final d in l)
               if (d is Map && d['date'] is String)
-                HostDay(date: d['date'] as String, upPct: _num(d['up_pct']), workMin: _num(d['work_min']), usd: _num(d['usd'])),
+                HostDay(
+                    date: d['date'] as String,
+                    upPct: _num(d['up_pct']),
+                    workMin: _num(d['work_min']),
+                    usd: _num(d['usd']),
+                    soul: _str(d['soul'])),
         ],
+        soulLast: HostSoulChange.fromJson(m['soul_last']),
+        soulCompare: HostSoulCompare.fromJson(m['soul_compare']),
       );
 }
 
