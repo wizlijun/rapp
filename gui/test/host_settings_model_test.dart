@@ -297,8 +297,12 @@ void main() {
     test('an ok without the soul back is no write: an old service on the way dropped it', () async {
       final d = withSoul(soulOf({'brevity': 2}));
       d.setSoul('humor', 5);
-      final why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': true, 'rev': 'r2'});
-      expect(why, soulOldText);
+      final why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': true, 'rev': 'r2'}, oldWho: '「mini」');
+      expect(why, '灵魂矩阵没写成：「mini」的 rApp 版本太旧，升级后再写入');
+      // Who that is: this computer's own service, the device, or either.
+      expect(hostOldWho(ownService: true, local: true, name: 'mac'), '这台电脑');
+      expect(hostOldWho(ownService: true, local: false, name: 'mini'), '这台电脑或「mini」');
+      expect(hostOldWho(ownService: false, local: false, name: 'mini'), '「mini」');
       expect((d.changes, d.soulRev, d.soulLevel('humor')), (1, 's1', 5));
     });
 

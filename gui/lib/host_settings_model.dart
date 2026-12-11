@@ -357,8 +357,13 @@ class HostSettingsDraft extends ChangeNotifier {
   }
 }
 
-/// A 写入 of the soul matrix that a service on the way did not pass on.
-const soulOldText = '灵魂矩阵没写成：这台电脑上的 rApp 版本太旧，升级后再写入';
+/// A 写入 of the soul matrix that a service on the way did not pass on; [who] is whose rApp that is ([hostOldWho]).
+String soulOldText(String who) => '灵魂矩阵没写成：$who的 rApp 版本太旧，升级后再写入';
+
+/// Whose rApp may have dropped the soul matrix: this computer's own service passes the request on ([ownService]) to
+/// the device named [name], unless it is this one ([local]); without one, the device alone.
+String hostOldWho({required bool ownService, required bool local, required String name}) =>
+    ownService ? (local ? '这台电脑' : '这台电脑或「$name」') : '「$name」';
 
 const _stale = '已被别处改过，已换成最新的，你的改动还在，再点一次写入';
 
@@ -369,6 +374,7 @@ Future<String?> writeDraft(
   HostSettingsDraft d, {
   required ComponentsSource comps,
   required Future<Map<String, dynamic>> Function(Map) hostSet,
+  String oldWho = '这台设备',
 }) async {
   final p = d.pending();
   final failed = <String>[];
@@ -419,7 +425,7 @@ Future<String?> writeDraft(
         d.rebase(soul: now);
       } else {
         // An ok with no soul back: a service on the way (this device's own, older) dropped it, nothing was written.
-        failed.add(soulOldText);
+        failed.add(soulOldText(oldWho));
       }
     } catch (e) {
       failed.add('灵魂矩阵没写成：${_why(e)}');

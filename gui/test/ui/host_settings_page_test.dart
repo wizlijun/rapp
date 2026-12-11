@@ -92,6 +92,8 @@ const hostToolsFixture = [
     ];
 
 class FakeLink implements HostSettingsLink {
+  @override
+  String oldWho(String deviceId) => '「mini」';
   FakeLink({FakeComps? comps}) : comps = comps ?? FakeComps();
   final FakeComps comps;
   Map<String, dynamic>? config = hostConfig();

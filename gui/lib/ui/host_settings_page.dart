@@ -14,6 +14,7 @@ import '../components_model.dart';
 import '../host_profile_model.dart';
 import '../host_settings_model.dart';
 import '../host_soul.dart';
+import '../platform_caps.dart';
 import '../term/attach_source.dart';
 import 'components_page.dart';
 import 'host_avatar.dart';
@@ -42,6 +43,9 @@ abstract class HostSettingsLink {
   /// The Host component's list of device [deviceId]; null when there is nothing to ask.
   ComponentsSource? componentsOf(String deviceId);
   String deviceName(String deviceId);
+
+  /// Whose rApp it is when a 写入 to [deviceId] comes back without what it wrote ([hostOldWho]).
+  String oldWho(String deviceId);
   Future<Map<String, dynamic>> hostGet(String deviceId);
   Future<Map<String, dynamic>> hostSet(String deviceId, Map body);
   Future<Map<String, dynamic>> hostInit(String deviceId, Map body);
@@ -109,6 +113,8 @@ class MainStateHostLink implements HostSettingsLink {
   String deviceName(String deviceId) => _local(deviceId)
       ? switch (state.monitor?.status?.name) { final n? when n.isNotEmpty => n, _ => '本机' }
       : state.deviceName(deviceId);
+  @override
+  String oldWho(String deviceId) => hostOldWho(ownService: caps.hasService, local: _local(deviceId), name: deviceName(deviceId));
   @override
   Future<Map<String, dynamic>> hostGet(String deviceId) => state.hostGet(deviceId);
   @override
@@ -490,7 +496,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
           hostRev: got['rev'] as String?,
           soul: got['soul'] is Map ? got['soul'] as Map : null);
     }
-    return writeDraft(d, comps: comps, hostSet: (body) => link.hostSet(_id, body));
+    return writeDraft(d, comps: comps, hostSet: (body) => link.hostSet(_id, body), oldWho: link.oldWho(_id));
   }
 
   /// The whole [profile] (and the picture [pic], when it is one the service takes) into the new directory's

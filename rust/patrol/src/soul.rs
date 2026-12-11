@@ -342,7 +342,8 @@ pub struct Soul {
 /// The name in use in `dir`: SOUL.md, or 脾气.md while only that one is there.
 pub fn file_name(dir: &Path) -> &'static str {
     let (new, old) = DOCS[2];
-    if !dir.join(new).exists() && dir.join(old).exists() {
+    // A link to nothing is still the file in use (and refused when written), not a reason to take the old name.
+    if std::fs::symlink_metadata(dir.join(new)).is_err() && dir.join(old).exists() {
         old
     } else {
         new
@@ -402,23 +403,43 @@ pub fn set(dir: &Path, rev: &str, l: &Levels, now: NaiveDateTime) -> Result<Writ
     let mut all = was;
     all.extend(to.clone());
     let new = apply(&text, &all)?;
+    let target = target_of(dir, name)?;
     // The record first, then the file: a record that cannot be written leaves the file as it was, and a file that
     // cannot be written takes its record back. Either way an error means nothing changed.
     let log = Store::of(dir).root.join(LOG);
     let had = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
     let line = json!({"at": now.format("%Y-%m-%d %H:%M").to_string(), "from": from, "to": to});
     append_line(&log, &line.to_string())?;
-    // A link (into the owner's notes, say) is written where it points and stays a link.
-    let path = dir.join(name);
-    let target = match std::fs::symlink_metadata(&path) {
-        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(&path).unwrap_or(path),
-        _ => path,
-    };
+    let perms = std::fs::metadata(&target).ok().map(|m| m.permissions());
     if let Err(e) = write_atomic(&target, new.as_bytes()) {
         let _ = std::fs::OpenOptions::new().write(true).open(&log).and_then(|f| f.set_len(had));
         return Err(e);
     }
+    // The new file has the old one's permissions.
+    if let Some(p) = perms {
+        let _ = std::fs::set_permissions(&target, p);
+    }
     Ok(Write::Done(Soul { file: name.into(), rev: tag(new.as_bytes()), levels: all }))
+}
+
+/// Where SOUL.md (named `name` in `dir`) is written: itself, or where it links when that is a file in the Host's
+/// directory; a link out of the directory, or to nothing, is not followed (nor replaced).
+fn target_of(dir: &Path, name: &str) -> Result<std::path::PathBuf, String> {
+    let path = dir.join(name);
+    match std::fs::symlink_metadata(&path) {
+        Ok(m) if m.file_type().is_symlink() => {
+            let to = std::fs::canonicalize(&path).map_err(|_| format!("{name} 是个断了的链接，没写；先把链接修好"))?;
+            let home = std::fs::canonicalize(dir).map_err(|e| format!("Host 目录读不了：{e}"))?;
+            if !to.starts_with(&home) {
+                return Err(format!("{name} 链到了 Host 目录外面，没写；要在这里改，把文件放回 Host 目录"));
+            }
+            if !to.is_file() {
+                return Err(format!("{name} 链到的不是一个文件，没写"));
+            }
+            Ok(to)
+        }
+        _ => Ok(path),
+    }
 }
 
 /// One write that changed levels: when (local time), and each changed trait's level before (none: 未设) and after.
@@ -660,20 +681,59 @@ mod tests {
         assert!(changes(t.path()).is_empty());
     }
 
-    /// A SOUL.md that links elsewhere is written where it links: the link stays.
+    /// A SOUL.md that links inside the Host's directory is written where it links: the link stays, so do the file's
+    /// permissions. One that links outside it, or nowhere, is not written.
     #[cfg(unix)]
     #[test]
-    fn a_linked_file_stays_linked() {
+    fn links_inside_only() {
+        use std::os::unix::fs::PermissionsExt;
         let t = tempfile::tempdir().unwrap();
-        let notes = t.path().join("notes.md");
-        std::fs::write(&notes, "# SOUL\n").unwrap();
         let host = t.path().join("h");
-        std::fs::create_dir(&host).unwrap();
-        std::os::unix::fs::symlink(&notes, host.join("SOUL.md")).unwrap();
+        std::fs::create_dir_all(host.join("docs")).unwrap();
+        let real = host.join("docs/soul.md");
+        std::fs::write(&real, "# SOUL\n").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink("docs/soul.md", host.join("SOUL.md")).unwrap();
         let r = rev_of(&host);
         set(&host, &r, &lv(&[("humor", 2)]), now()).unwrap();
         assert!(std::fs::symlink_metadata(host.join("SOUL.md")).unwrap().file_type().is_symlink());
-        assert!(std::fs::read_to_string(&notes).unwrap().contains("<!-- humor=2 -->"));
+        assert!(std::fs::read_to_string(&real).unwrap().contains("<!-- humor=2 -->"));
+        assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
+
+        // Outside the Host's directory: refused, the file there untouched.
+        let notes = t.path().join("notes.md");
+        std::fs::write(&notes, "# SOUL\n").unwrap();
+        let out = t.path().join("o");
+        std::fs::create_dir(&out).unwrap();
+        std::os::unix::fs::symlink(&notes, out.join("SOUL.md")).unwrap();
+        let e = set(&out, &rev_of(&out), &lv(&[("humor", 2)]), now()).unwrap_err();
+        assert!(e.contains("Host 目录外面"), "{e}");
+        assert_eq!(std::fs::read_to_string(&notes).unwrap(), "# SOUL\n");
+        assert!(changes(&out).is_empty());
+
+        // A link to nothing: refused, still a link; it is the file in use even beside the old name.
+        let gone = t.path().join("g");
+        std::fs::create_dir(&gone).unwrap();
+        std::os::unix::fs::symlink("nothing.md", gone.join("SOUL.md")).unwrap();
+        std::fs::write(gone.join("脾气.md"), "# 脾气\n").unwrap();
+        assert_eq!(file_name(&gone), "SOUL.md");
+        let e = set(&gone, &rev_of(&gone), &lv(&[("humor", 2)]), now()).unwrap_err();
+        assert!(e.contains("断"), "{e}");
+        assert!(std::fs::symlink_metadata(gone.join("SOUL.md")).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(gone.join("脾气.md")).unwrap(), "# 脾气\n");
+    }
+
+    /// A plain SOUL.md keeps its permissions.
+    #[cfg(unix)]
+    #[test]
+    fn permissions_stay() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("SOUL.md");
+        std::fs::write(&p, "# SOUL\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+        set(t.path(), &rev_of(t.path()), &lv(&[("humor", 2)]), now()).unwrap();
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
     #[test]
