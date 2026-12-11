@@ -263,10 +263,27 @@ void main() {
               'name': '备份',
               'enabled': true,
               'schedule': {'kind': 'cron', 'expr': '0 3 * * *'},
-              'payload': {'kind': 'command', 'command': './backup.sh'},
+              'payload': {
+                'kind': 'command',
+                'command': './backup.sh',
+                'cwd': 'tools',
+                'env': {'BASH_ENV': './x.sh'},
+              },
               'createdBy': 'host',
               'approval': 'pending',
               'sig': 's1',
+            },
+            {
+              'id': 'pull',
+              'enabled': true,
+              'schedule': {'kind': 'every', 'every': '1h'},
+              'payload': {
+                'kind': 'command',
+                'argv': ['git', 'pull', 'a b'],
+              },
+              'createdBy': 'host',
+              'approval': 'ok',
+              'sig': 's2',
             },
           ],
         };
@@ -280,6 +297,11 @@ void main() {
       expect(find.text('每天 03:00'), findsOneWidget);
       expect(find.text('Host 加的 · 还没跑过 · 等你批准'), findsOneWidget);
       expect(find.byKey(const Key('cron-approve-say')), findsNothing);
+      // Everything that runs shows before 批准: where, with what.
+      expect(find.text('在 tools 里跑'), findsOneWidget);
+      expect(find.text('环境变量 BASH_ENV=./x.sh'), findsOneWidget);
+      expect(find.text(cronScriptNote), findsOneWidget);
+      expect(find.text("跑 git pull 'a b'"), findsOneWidget);
       await tester.tap(find.byKey(const Key('cron-approve-backup')));
       await tester.pumpAndSettle();
       expect(link.approved, ['backup@s1']);
@@ -316,11 +338,11 @@ void main() {
       final put = link.cronAsks.single;
       expect((put['act'], put['rev']), ('put', 'c1'));
       final sent = [for (final j in put['jobs'] as List) j as Map];
-      expect(sent.map((j) => j['id']), ['say', 'backup', 'morning-look']);
+      expect(sent.map((j) => j['id']), ['say', 'backup', 'pull', 'morning-look']);
       expect(sent[0]['enabled'], false);
       expect(sent[0].containsKey('state'), isFalse);
-      expect(sent[2]['schedule'], {'kind': 'cron', 'expr': '5 9 * * *'});
-      expect(sent[2]['payload'], {'kind': 'agentTurn', 'message': '看看昨天的日志'});
+      expect(sent[3]['schedule'], {'kind': 'cron', 'expr': '5 9 * * *'});
+      expect(sent[3]['payload'], {'kind': 'agentTurn', 'message': '看看昨天的日志'});
       expect(link.hostSets, isEmpty);
       expect(find.byKey(const Key('host-changes')), findsNothing);
     });
@@ -341,6 +363,22 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('cron-row-say')), findsNothing);
       expect(find.text('改了 1 处'), findsOneWidget);
+    });
+
+    testWidgets('a new time for a command: what it runs stays as it was, argv and all', (tester) async {
+      final link = FakeLink()..cron = jobs();
+      await show(tester, link);
+      await tester.tap(find.byKey(const Key('cron-row-pull')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('cron-every')), '2');
+      await tester.tap(find.byKey(const Key('cron-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('host-write')));
+      await tester.pumpAndSettle();
+      final pull = (link.cronAsks.single['jobs'] as List).cast<Map>().firstWhere((j) => j['id'] == 'pull');
+      expect(pull['payload'], {'kind': 'command', 'argv': ['git', 'pull', 'a b']});
+      expect(pull['schedule'], {'kind': 'every', 'every': '2h'});
+      expect(link.approved, isEmpty, reason: 'a change is not a 批准');
     });
 
     testWidgets('an older service: its 定时送话 greyed, and why', (tester) async {

@@ -1368,7 +1368,11 @@ class _CronRow extends StatelessWidget {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                 Text(job.when, maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: color)),
-                Text(job.what, maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: color)),
+                // A command waiting shows whole, as it will run.
+                Text(job.what, maxLines: waits ? null : 1, overflow: waits ? null : TextOverflow.ellipsis, style: base.copyWith(color: color)),
+                if (job.isCommand)
+                  for (final l in job.runs)
+                    Text(l, maxLines: waits ? null : 1, overflow: waits ? null : TextOverflow.ellipsis, style: base.copyWith(color: color)),
                 Text(waits ? '${job.note} · 等你批准' : job.note,
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: waits ? t.warn : t.muted)),
               ]),
@@ -1377,6 +1381,7 @@ class _CronRow extends StatelessWidget {
           ]),
         ),
       ),
+      if (waits) Text(cronScriptNote, style: base.copyWith(color: t.muted)),
       if (waits)
         Padding(
           padding: const EdgeInsets.only(bottom: 8),

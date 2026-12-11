@@ -1,30 +1,32 @@
-//! The Host's scheduled jobs in the service (cron spec 2026-12-10 §4, §5, §10): what the Host component does about
+//! The Host's scheduled jobs in the service (cron spec 2026-12-10 §4, §5, §10, §12): what the Host component does about
 //! them at each look (the lines into `Mem::lines`, the commands run here), and `host_cron`, the owner's request.
 //!
-//! A command job runs only when this service has its owner's approval on record: the job's `command_sig` in
-//! `local/host-cron.json`. `cron.json`'s `approval` only says so for people to read; the Host, as the same system user,
-//! can write that file, but its sandbox does not open `local/`. Approving goes through the app only (exec-permission
-//! spec §4.3, as 放行): this machine's app writes the record itself, another device asks over the device link. The local
-//! IPC may say no, never yes: the Host's harness reaches it.
+//! A command job runs only when a person approved it as it is now: the SHA-256 of its command, whole (`command_sig`), in
+//! this service's own `local/host-cron/<id>`. `cron.json`'s `approval` is never taken: the Host, as the same system user,
+//! writes that file, but its sandbox does not open `local/`. Nothing the Host reaches makes or keeps an approval: writing a
+//! job (`put` too, from any path) approves nothing; the local IPC may not approve, nor forward an approval; a record
+//! goes when its job goes, changes in any way, is stopped by its owner or said no to. Approving is a person's: this
+//! machine's app writes the record itself, a phone or another key-trusted device asks over the device link.
 
 use super::component::off_thread_for;
 use super::serve::{READ_WAIT, SLOW};
 use crate::state::State;
 use rapp_net::line::err;
 use rapp_net::msg::Op;
-use rapp_patrol::cron::{self, Act, Approval, Changed, Job, Payload, RunLine, Who};
+use rapp_patrol::cron::{self, Act, Approval, Changed, CronFile, Job, Payload, RunLine, Schedule, Who};
 use rapp_patrol::round;
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-/// The record of approved command jobs, in the data root's `local/`.
-pub const APPROVED: &str = "host-cron.json";
-/// Commands at once (§4).
+/// The approvals, one file a job, in the data root's `local/`.
+pub const APPROVED: &str = "host-cron";
+/// Commands at once (§4), whichever component started them.
 pub const MAX_RUNNING: usize = 2;
 /// The bytes of a command's output kept: its end.
 const OUT_KEEP: usize = 4000;
@@ -35,45 +37,99 @@ const WAKE_BYTES: usize = 800;
 pub const APPROVE_IN_APP: &str = "approve in the app";
 /// The command was changed after the person saw it.
 pub const CHANGED: &str = "这条任务的命令刚改过，再看一眼";
+/// An approval names what the person saw: its `sig`.
+pub const NO_REV: &str = "批准要带上看到的那条命令（rev）";
+/// Where commands cannot run yet.
+pub const NO_COMMANDS: &str = "这台设备上还不能跑命令任务";
+/// A command stopped because the Host component was.
+const STOPPED: &str = "Host 组件关了，已停掉";
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Approved {
-    /// A job's id, and the `command_sig` its owner approved.
-    #[serde(default)]
-    pub approved: BTreeMap<String, String>,
-}
+/// The jobs a person approved: each job's id, and the `command_sig` approved.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Approved(pub BTreeMap<String, String>);
 
 impl Approved {
-    pub fn load(path: Option<&Path>) -> Approved {
-        path.and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    /// What `dir` (this service's `local/host-cron`) holds; none without one.
+    pub fn load(dir: Option<&Path>) -> Approved {
+        let mut out = BTreeMap::new();
+        for e in dir.and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten() {
+            let (Ok(name), Ok(sig)) = (e.file_name().into_string(), std::fs::read_to_string(e.path())) else { continue };
+            if !name.starts_with('.') {
+                out.insert(name, sig.trim().to_string());
+            }
+        }
+        Approved(out)
     }
 
     pub fn has(&self, j: &Job) -> bool {
-        j.command_sig().is_some_and(|s| self.approved.get(&j.id) == Some(&s))
+        j.command_sig().is_some_and(|s| self.0.get(&j.id) == Some(&s))
     }
 
-    /// `jobs` approved as they are now, and written.
-    pub fn add(path: &Path, jobs: &[&Job]) -> Result<(), String> {
-        let mut a = Approved::load(Some(path));
-        for j in jobs {
-            if let Some(s) = j.command_sig() {
-                a.approved.insert(j.id.clone(), s);
-            }
-        }
-        let b = serde_json::to_vec_pretty(&a).map_err(|e| e.to_string())?;
-        rapp_patrol::store::write_atomic(path, &b)?;
+    /// `j` approved as it is now, written into `dir`.
+    pub fn add(dir: &Path, j: &Job) -> Result<(), String> {
+        let sig = j.command_sig().ok_or("送话的任务不用批准")?;
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let path = dir.join(&j.id);
+        rapp_patrol::store::write_atomic(&path, sig.as_bytes())?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
         }
         Ok(())
+    }
+
+    /// The approval of job `id` gone.
+    pub fn revoke(dir: &Path, id: &str) -> Result<(), String> {
+        match std::fs::remove_file(dir.join(id)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        }
     }
 }
 
 /// Where this service keeps `Approved`; none without a data root.
 pub fn approved_path(state: &State) -> Option<PathBuf> {
     Some(rapp_net::config::local(state.own_name.data_root()?).join(APPROVED))
+}
+
+/// The record and the file agree (under `cron.json`'s lock, with `f` as it is): an approval goes when its job went, was
+/// changed in any way, stopped by its owner or said no to; each command job's `approval` says what the record says (one
+/// said no to stays so), and one approved since the last look is noted as its owner's (the app wrote the record).
+fn settle(dir: &Path, approved: Option<&Path>, f: &mut CronFile, now_ms: i64) -> Result<Approved, String> {
+    let mut a = Approved::load(approved);
+    if let Some(ap) = approved {
+        let stale: Vec<String> = a
+            .0
+            .keys()
+            .filter(|id| match f.find(id) {
+                None => true,
+                Some(j) => j.command_sig().as_deref() != a.0.get(*id).map(String::as_str) || j.owner_stopped() || j.approval == Some(Approval::Rejected),
+            })
+            .cloned()
+            .collect();
+        for id in stale {
+            Approved::revoke(ap, &id)?;
+            a.0.remove(&id);
+        }
+    }
+    for j in f.jobs.iter_mut().filter(|j| j.payload.is_command()) {
+        let want = if a.has(j) {
+            Approval::Ok
+        } else if j.approval == Some(Approval::Rejected) {
+            Approval::Rejected
+        } else {
+            Approval::Pending
+        };
+        if j.approval != Some(want) {
+            if want == Approval::Ok {
+                cron::record_edit(dir, Who::Owner, "approve", &j.id, &j.when(), now_ms)?;
+            }
+            j.approval = Some(want);
+        }
+    }
+    Ok(a)
 }
 
 /// The jobs as lists and pages show them (`cron::view`), each command job with its `sig`: what an approval names.
@@ -90,18 +146,10 @@ pub fn view(dir: &Path, approved: Option<&Path>) -> Result<Value, String> {
     Ok(json!({"rev": rev, "skipMissed": file.skip_missed, "jobs": jobs}))
 }
 
-/// The command jobs that wait for their owner, as the component shows them (§10): what 「需要你」 makes its row of.
+/// The command jobs that wait for a person, as the component's list shows them to any device (§10): what they are
+/// called and when, never what they run (that is for key-trusted devices, through `host_cron` and `host_get`).
 pub fn pending_of(jobs: &[Job]) -> Vec<Value> {
-    jobs.iter()
-        .map(|j| {
-            let cmd = match &j.payload {
-                Payload::Command { command: Some(c), .. } => c.clone(),
-                Payload::Command { argv: Some(a), .. } => a.join(" "),
-                _ => String::new(),
-            };
-            json!({"id": j.id, "name": j.name, "when": j.when(), "command": cmd, "sig": j.command_sig()})
-        })
-        .collect()
+    jobs.iter().map(|j| json!({"id": j.id, "name": j.name, "when": j.when(), "sig": j.command_sig()})).collect()
 }
 
 /// What one look of the component found.
@@ -111,27 +159,34 @@ pub struct Looked {
     /// Whether some job that is on sends lines.
     pub sends: bool,
     pub pending: Vec<Value>,
+    /// The component's old `say` could not be made a job: why, for the person to put right.
+    pub problem: Option<String>,
 }
 
-/// One look (§4): first `say` made the job `say` when `migrate` (§7), then what is due at `now_ms`. `queued`: the jobs
-/// whose line still waits; `free`: how many commands may start. Skips are recorded here; jobs that do not repeat and
-/// had their time are removed when they say so.
-pub fn look(dir: &Path, approved: Option<&Path>, say: Option<&Value>, migrate: bool, now_ms: i64, queued: &[String], free: usize) -> Result<Looked, String> {
-    if migrate {
-        cron::change(dir, None, |f| Ok(f.migrate_say(say, now_ms)))?;
+/// One look (§4). `first`: the first of this component: `say` made the job `say` (§7), and the lines decided before and
+/// not sent queued again. Then what is due at `now_ms`. `busy`: the jobs still at it (a line waiting, a command running);
+/// `free`: how many commands may start. Skips are recorded here; jobs that do not repeat and whose time went by are
+/// removed or stopped.
+pub fn look(dir: &Path, approved: Option<&Path>, say: Option<&Value>, first: bool, now_ms: i64, busy: &[String], free: usize) -> Result<Looked, String> {
+    let mut problem = None;
+    if first {
+        if let Changed::Done { out: Err(e), .. } = cron::change(dir, None, |f| Ok(f.migrate_say(say, now_ms)))? {
+            problem = Some(e);
+        }
     }
-    let a = Approved::load(approved);
-    // What the file says of approval follows the record (the app wrote it, or another device asked).
-    cron::change(dir, None, |f| {
-        for j in f.jobs.iter_mut().filter(|j| j.payload.is_command() && j.approval == Some(Approval::Pending)) {
-            if a.has(j) {
-                j.approval = Some(Approval::Ok);
+    let Changed::Done { out: a, .. } = cron::change(dir, None, |f| settle(dir, approved, f, now_ms))? else { unreachable!("no rev asked") };
+    let mut acts = Vec::new();
+    let mut held: Vec<String> = busy.to_vec();
+    let (d, sends) = cron::change_state(dir, |st, file| {
+        if first {
+            for j in file.jobs.iter().filter(|j| j.enabled && !busy.contains(&j.id)) {
+                if let Some(message) = st.jobs.get(&j.id).and_then(|s| s.queued.clone()) {
+                    held.push(j.id.clone());
+                    acts.push(Act::Line { id: j.id.clone(), message });
+                }
             }
         }
-        Ok(())
-    })?;
-    let (d, sends) = cron::change_state(dir, |st, file| {
-        let d = cron::decide(file, st, now_ms, &|j| a.has(j), &|id| queued.iter().any(|q| q == id), free);
+        let d = cron::decide(file, st, now_ms, &|j| a.has(j), &|id| held.iter().any(|q| q == id), free);
         (d, file.jobs.iter().any(|j| j.enabled && !j.payload.is_command()))
     })?;
     for act in &d.acts {
@@ -142,13 +197,23 @@ pub fn look(dir: &Path, approved: Option<&Path>, say: Option<&Value>, migrate: b
     }
     if !d.spent.is_empty() {
         cron::change(dir, None, |f| {
-            for id in &d.spent {
-                let _ = f.remove(id, Who::Owner);
+            for (id, delete) in &d.spent {
+                spend(f, id, *delete);
             }
             Ok(())
         })?;
     }
-    Ok(Looked { pending: pending_of(&d.pending), acts: d.acts, sends })
+    acts.extend(d.acts);
+    Ok(Looked { pending: pending_of(&d.pending), acts, sends, problem })
+}
+
+/// A job that does not repeat, done with: removed, or stopped (§12 D11).
+fn spend(f: &mut CronFile, id: &str, delete: bool) {
+    if delete {
+        let _ = f.remove(id, Who::Owner);
+    } else if let Some(j) = f.jobs.iter_mut().find(|j| j.id == id) {
+        j.enabled = false;
+    }
 }
 
 /// How a run of one job ended.
@@ -165,9 +230,10 @@ pub struct Ran {
     pub how: Option<String>,
 }
 
-/// `r` recorded (§4): a line of the runs, what runs left; and, when it failed and the Host has not been woken for this
-/// job within the hour, the reason to wake it queued. Whether one was.
-pub fn finished(dir: &Path, r: &Ran) -> Result<bool, String> {
+/// `r` recorded (§4): a line of the runs, what runs left; a job that does not repeat removed or stopped; and, when it
+/// failed, `wake` says so and the Host has not been woken for this job within the hour, the reason to wake it queued.
+/// Whether one was.
+pub fn finished(dir: &Path, r: &Ran, wake: bool) -> Result<bool, String> {
     let line = RunLine {
         job_id: r.id.clone(),
         status: if r.ok { "ok" } else { "error" }.into(),
@@ -177,18 +243,28 @@ pub fn finished(dir: &Path, r: &Ran) -> Result<bool, String> {
         summary: r.summary.clone().or_else(|| r.how.clone()),
     };
     cron::record_run(dir, &line)?;
-    let alert = cron::change_state(dir, |st, file| file.find(&r.id).map(|j| cron::ran(st, j, r.ok, r.ended_ms)).unwrap_or(false))?;
+    let (alert, once) = cron::change_state(dir, |st, file| match file.find(&r.id) {
+        Some(j) => (cron::ran(st, j, r.ok, r.ended_ms), matches!(j.schedule, Schedule::At { .. }).then(|| j.delete_after_run.unwrap_or(true))),
+        None => (false, None),
+    })?;
+    if let Some(delete) = once {
+        cron::change(dir, None, |f| {
+            spend(f, &r.id, delete);
+            Ok(())
+        })?;
+    }
+    let alert = alert && wake;
     if alert {
         round::queue_wake(dir, &wake_reason(r))?;
     }
     Ok(alert)
 }
 
-/// 「定时任务 backup 出错了（退出码 1）：<its last lines>」.
+/// 「定时任务 backup 出错了（退出码 1）：<its last lines>」, one line with nothing in it that moves the Host's cursor.
 pub fn wake_reason(r: &Ran) -> String {
     let how = r.how.clone().unwrap_or_else(|| "出错".into());
     let text = r.summary.as_deref().unwrap_or("").trim();
-    let lines: Vec<&str> = text.lines().collect();
+    let lines: Vec<String> = text.lines().map(|l| l.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string()).collect();
     let tail = lines[lines.len().saturating_sub(WAKE_LINES)..].join(" ⏎ ");
     let tail = if tail.len() > WAKE_BYTES {
         let mut start = tail.len() - WAKE_BYTES;
@@ -204,6 +280,118 @@ pub fn wake_reason(r: &Ran) -> String {
     } else {
         format!("定时任务 {} 出错了（{how}）：{tail}", r.id)
     }
+}
+
+// ---- the commands running ----
+
+/// A command running: started by the component of `gen`; `pid` leads its process group once it started; `stopped` when
+/// that component stopped it.
+struct Running {
+    gen: u64,
+    pid: Option<u32>,
+    stopped: bool,
+}
+
+/// The commands running in this service, by job: one at a time each, `MAX_RUNNING` in all, across components.
+static RUNNING: Mutex<BTreeMap<String, Running>> = Mutex::new(BTreeMap::new());
+static GEN: AtomicU64 = AtomicU64::new(1);
+
+fn running() -> std::sync::MutexGuard<'static, BTreeMap<String, Running>> {
+    RUNNING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The jobs whose command runs now.
+pub fn running_ids() -> Vec<String> {
+    running().keys().cloned().collect()
+}
+
+/// How many more commands may start.
+pub fn free() -> usize {
+    MAX_RUNNING.saturating_sub(running().len())
+}
+
+/// One component's hold on the commands it starts: they are stopped when it goes (§4: the component off, nothing runs).
+pub struct Guard(u64);
+
+impl Guard {
+    pub fn new() -> Guard {
+        Guard(GEN.fetch_add(1, Ordering::SeqCst))
+    }
+
+    /// Job `id`'s command taken as running for this component; false when it already runs, or there is no room.
+    pub fn claim(&self, id: &str) -> bool {
+        let mut r = running();
+        if r.contains_key(id) || r.len() >= MAX_RUNNING {
+            return false;
+        }
+        r.insert(id.into(), Running { gen: self.0, pid: None, stopped: false });
+        true
+    }
+}
+
+impl Default for Guard {
+    fn default() -> Guard {
+        Guard::new()
+    }
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        for r in running().values_mut().filter(|r| r.gen == self.0) {
+            r.stopped = true;
+            if let Some(pid) = r.pid {
+                kill_group(pid);
+            }
+        }
+    }
+}
+
+/// Job `id`'s command started as `pid`; false when its component stopped meanwhile (then it is stopped too).
+fn started(id: &str, pid: u32) -> bool {
+    let mut r = running();
+    match r.get_mut(id) {
+        Some(x) if x.stopped => false,
+        Some(x) => {
+            x.pid = Some(pid);
+            true
+        }
+        None => true,
+    }
+}
+
+/// Job `id`'s command ended; whether its component had stopped it.
+pub fn release(id: &str) -> bool {
+    running().remove(id).is_some_and(|r| r.stopped)
+}
+
+/// Stops the process group `pid` leads.
+fn kill_group(pid: u32) {
+    #[cfg(unix)]
+    if let Ok(pid) = i32::try_from(pid) {
+        // SAFETY: a signal to a job's own process group, which it leads.
+        unsafe { libc::kill(-pid, libc::SIGKILL) };
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
+}
+
+/// Runs `job` for a component (`guard` claimed it): its end recorded, the Host woken when it failed, unless the component
+/// stopped it. Whether a wake was queued.
+/// `fast`: how much faster than the wall clock the jobs' clock runs (1 but in tests).
+pub async fn run_for(dir: PathBuf, job: Job, fast: i64) -> (Ran, bool) {
+    let id = job.id.clone();
+    let mut r = run(dir.clone(), job).await;
+    (r.started_ms, r.ended_ms) = (r.started_ms.saturating_mul(fast), r.ended_ms.saturating_mul(fast));
+    let stopped = release(&id);
+    if stopped {
+        (r.ok, r.how) = (false, Some(STOPPED.into()));
+    }
+    let done = off_thread_for(READ_WAIT, {
+        let (dir, r) = (dir, r.clone());
+        move || finished(&dir, &r, !stopped)
+    })
+    .await;
+    (r, matches!(done, Some(Ok(true))))
 }
 
 /// The end of what `r` gives, at most `OUT_KEEP` bytes.
@@ -227,11 +415,15 @@ async fn tail<R: AsyncRead + Unpin>(r: Option<R>) -> Vec<u8> {
     keep
 }
 
-/// The command of `job`, to run in `dir` (or its own `cwd`, from `dir`).
+/// The command of `job`, to run in `dir` (or its own `cwd`, from `dir`): `command` through `sh -lc`, `argv` as it is.
 fn command_of(dir: &Path, job: &Job) -> Result<tokio::process::Command, String> {
     let Payload::Command { command, argv, cwd, env } = &job.payload else { return Err("not a command".into()) };
     let mut c = match (command, argv) {
-        (Some(line), _) => shell(line),
+        (Some(line), _) => {
+            let mut c = tokio::process::Command::new("sh");
+            c.arg("-lc").arg(line);
+            c
+        }
         (None, Some(a)) if !a.is_empty() => {
             let mut c = tokio::process::Command::new(&a[0]);
             c.args(&a[1..]);
@@ -250,34 +442,29 @@ fn command_of(dir: &Path, job: &Job) -> Result<tokio::process::Command, String> 
     Ok(c)
 }
 
-#[cfg(not(windows))]
-fn shell(line: &str) -> tokio::process::Command {
-    let mut c = tokio::process::Command::new("sh");
-    c.arg("-lc").arg(line);
-    c
-}
-
-#[cfg(windows)]
-fn shell(line: &str) -> tokio::process::Command {
-    let mut c = tokio::process::Command::new("cmd.exe");
-    c.args(["/d", "/s", "/c"]).raw_arg(format!("\"{line}\""));
-    c
-}
-
 pub fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
 /// Runs command job `job` in `dir` (§4): ok on exit 0; an error on another, on a signal, past its time (then it is
-/// stopped, with whatever it started), or when it cannot start. What it printed: stdout, else stderr, its end.
+/// stopped, with whatever it started), or when it cannot start. What it printed: stdout, else stderr, its end. Only
+/// where there are process groups to stop (not Windows, yet).
 pub async fn run(dir: PathBuf, job: Job) -> Ran {
     let started_ms = now_ms();
     let fail = |how: String| Ran { id: job.id.clone(), ok: false, started_ms, ended_ms: now_ms(), exit: None, summary: None, how: Some(how) };
+    if !cfg!(unix) {
+        return fail(NO_COMMANDS.into());
+    }
     let mut child = match command_of(&dir, &job).and_then(|mut c| c.spawn().map_err(|e| e.to_string())) {
         Ok(c) => c,
         Err(e) => return fail(format!("启动不了：{e}")),
     };
     let pid = child.id();
+    if let Some(p) = pid {
+        if !started(&job.id, p) {
+            kill_group(p);
+        }
+    }
     let (out, errs) = (tokio::spawn(tail(child.stdout.take())), tokio::spawn(tail(child.stderr.take())));
     let limit = job.timeout();
     let status = if limit == 0 {
@@ -286,13 +473,9 @@ pub async fn run(dir: PathBuf, job: Job) -> Ran {
         match tokio::time::timeout(Duration::from_secs(limit), child.wait()).await {
             Ok(s) => Some(s),
             Err(_) => {
-                #[cfg(unix)]
-                if let Some(pid) = pid.and_then(|p| i32::try_from(p).ok()) {
-                    // SAFETY: a signal to the job's own process group, which it leads.
-                    unsafe { libc::kill(-pid, libc::SIGKILL) };
+                if let Some(p) = pid {
+                    kill_group(p);
                 }
-                #[cfg(not(unix))]
-                let _ = pid;
                 let _ = child.kill().await;
                 None
             }
@@ -319,7 +502,8 @@ pub async fn run(dir: PathBuf, job: Job) -> Ran {
 
 // ---- host_cron ----
 
-/// Whether `op` is an approval that came through the local IPC (`local`): refused, as only the app approves (§10).
+/// Whether `op` is an approval that came through the local IPC (`local`), which the Host reaches: refused, here and
+/// before it is forwarded to another device (§10).
 pub fn refused(op: &Op, local: bool) -> bool {
     local && matches!(op, Op::HostCron { act, .. } if act == "approve")
 }
@@ -336,7 +520,7 @@ pub async fn answer(state: &State, dir: Option<PathBuf>, op: Op, local: bool) ->
     r.unwrap_or_else(|| Err(SLOW.into())).unwrap_or_else(|e| err(&e))
 }
 
-/// `host_cron` in `dir`, at `now_ms`.
+/// `host_cron` in `dir`, at `now_ms`. Only `approve` approves, and only what the person saw (`rev`, its sig).
 pub fn act_at(dir: &Path, approved: Option<&Path>, act: &str, id: Option<&str>, rev: Option<&str>, jobs: Option<Value>, now_ms: i64) -> Result<Value, String> {
     let need_id = || id.filter(|i| !i.is_empty()).ok_or("要写任务的 id");
     match act {
@@ -345,7 +529,12 @@ pub fn act_at(dir: &Path, approved: Option<&Path>, act: &str, id: Option<&str>, 
             let rev = rev.ok_or("rev required")?;
             let list: Vec<Job> = serde_json::from_value(jobs.unwrap_or(Value::Null)).map_err(|e| format!("任务列表不对：{e}"))?;
             let at = Some(Some(rev).filter(|r| !r.is_empty()));
-            match cron::change(dir, at, |f| f.put(list, now_ms))? {
+            let put = cron::change(dir, at, |f| {
+                let touched = f.put(list, now_ms)?;
+                settle(dir, approved, f, now_ms)?;
+                Ok(touched)
+            })?;
+            match put {
                 Changed::Stale { .. } => {
                     let mut v = view(dir, approved)?;
                     v["ok"] = json!(false);
@@ -354,11 +543,6 @@ pub fn act_at(dir: &Path, approved: Option<&Path>, act: &str, id: Option<&str>, 
                 }
                 Changed::Done { out: touched, .. } => {
                     let (file, _) = cron::load(dir)?;
-                    // The owner's own commands, written now, are approved as they are.
-                    let mine: Vec<&Job> = file.jobs.iter().filter(|j| touched.contains(&j.id) && j.approval == Some(Approval::Ok)).collect();
-                    if let (Some(p), false) = (approved, mine.is_empty()) {
-                        Approved::add(p, &mine)?;
-                    }
                     for t in &touched {
                         let when = file.find(t).map(|j| j.when()).unwrap_or_default();
                         let act = if file.find(t).is_some() { "put" } else { "rm" };
@@ -369,21 +553,24 @@ pub fn act_at(dir: &Path, approved: Option<&Path>, act: &str, id: Option<&str>, 
         }
         "approve" => {
             let id = need_id()?;
+            let want = rev.filter(|r| !r.is_empty()).ok_or(NO_REV)?;
             let path = approved.ok_or("这台设备没有数据目录，记不下批准")?;
-            // `rev`: the job's command as the person saw it; one changed since is not approved.
-            let Changed::Done { out: job, .. } = cron::change(dir, None, |f| {
-                if let (Some(want), Some(j)) = (rev, f.find(id)) {
-                    if j.command_sig().as_deref() != Some(want) {
-                        return Err(CHANGED.into());
-                    }
+            let done = cron::change(dir, None, |f| {
+                let j = f.find(id).ok_or_else(|| format!("没有 id 是 {id} 的任务"))?;
+                if j.command_sig().as_deref() != Some(want) {
+                    return Err(CHANGED.to_string());
                 }
-                f.approve(id).cloned()
-            })?
-            else {
+                if j.owner_stopped() {
+                    return Err("这条任务停着，先打开再批准".into());
+                }
+                Approved::add(path, j)?;
+                let j = f.approve(id)?.clone();
+                cron::record_edit(dir, Who::Owner, "approve", id, &j.when(), now_ms)?;
+                Ok(())
+            })?;
+            if !matches!(done, Changed::Done { .. }) {
                 return Err("cron.json 刚被改过，再点一次".into());
-            };
-            Approved::add(path, &[&job])?;
-            cron::record_edit(dir, Who::Owner, "approve", id, &job.when(), now_ms)?;
+            }
             cron::change_state(dir, |st, _| {
                 if let Some(s) = st.jobs.get_mut(id) {
                     (s.next_run_at_ms, s.sig) = (None, None);
@@ -392,7 +579,13 @@ pub fn act_at(dir: &Path, approved: Option<&Path>, act: &str, id: Option<&str>, 
         }
         "reject" => {
             let id = need_id()?;
-            cron::change(dir, None, |f| f.reject(id, now_ms))?;
+            cron::change(dir, None, |f| {
+                f.reject(id, now_ms)?;
+                if let Some(p) = approved {
+                    Approved::revoke(p, id)?;
+                }
+                Ok(())
+            })?;
             cron::record_edit(dir, Who::Owner, "reject", id, "", now_ms)?;
         }
         "run" => cron::run_now(dir, need_id()?)?,

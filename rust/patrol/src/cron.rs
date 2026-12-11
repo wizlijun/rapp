@@ -23,6 +23,8 @@ pub const EDITS: &str = "log/cron-edits.jsonl";
 const STATE: &str = "cron-state.json";
 /// One edit at a time; not the patrol's lock, which a round holds while it asks for the terminals.
 const LOCK: &str = "cron-lock";
+/// Held while the runs are added to and pruned.
+const RUNS_LOCK: &str = "cron-runs-lock";
 const LOCK_WAIT: Duration = Duration::from_secs(3);
 
 pub const ID_MAX: usize = 40;
@@ -260,6 +262,11 @@ impl Job {
                 }
             }
         }
+        if let Schedule::Cron { expr, .. } = &self.schedule {
+            if Cron::parse(expr)?.next_after(chrono::Local::now().naive_local()).is_none() {
+                return Err(format!("cron {expr} 永远不会到点"));
+            }
+        }
         if let Some(h) = &self.active_hours {
             let (a, b) = (hm(&h.start)?, hm(&h.end)?);
             if a == b {
@@ -277,9 +284,14 @@ impl Job {
         !self.enabled && self.updated_by == Who::Owner
     }
 
-    /// What its owner approves when a command job is approved: its id and its command, whole. None for a line.
+    /// What its owner approves when a command job is approved: its id and its command, whole (through the shell or
+    /// as argv, where, with what in its environment), as the SHA-256 of that, in hex. None for a line.
     pub fn command_sig(&self) -> Option<String> {
-        self.payload.is_command().then(|| tag(json!({"id": self.id, "payload": self.payload}).to_string().as_bytes()))
+        use sha2::{Digest, Sha256};
+        let Payload::Command { command, argv, cwd, env } = &self.payload else { return None };
+        let whole = json!({"v": 1, "id": self.id, "shell": command, "argv": argv, "cwd": cwd, "env": env});
+        let sum = Sha256::digest(whole.to_string().as_bytes());
+        Some(sum.iter().map(|b| format!("{b:02x}")).collect())
     }
 
     pub fn timeout(&self) -> u64 {
@@ -434,7 +446,8 @@ impl CronFile {
             Who::Owner => self.owner_stopped.retain(|i| *i != job.id),
         }
         (job.created_by, job.updated_by, job.created_at_ms, job.updated_at_ms) = (who, who, now_ms, now_ms);
-        job.approval = job.payload.is_command().then_some(if who == Who::Host { Approval::Pending } else { Approval::Ok });
+        // Writing a job approves nothing, whoever writes it: only 批准 does (§10).
+        job.approval = job.payload.is_command().then_some(Approval::Pending);
         self.jobs.push(job);
         Ok(())
     }
@@ -474,7 +487,7 @@ impl CronFile {
         if j == old {
             return Ok(());
         }
-        j.approval = approval_after(&old, &j, who);
+        j.approval = approval_after(&old, &j);
         (j.updated_by, j.updated_at_ms) = (who, now_ms);
         self.jobs[i] = j;
         Ok(())
@@ -512,11 +525,7 @@ impl CronFile {
                         return Err(format!("有两条任务的 id 都是 {}", j.id));
                     }
                     if j != *old {
-                        j.approval = approval_after(old, &j, Who::Owner);
-                        // The owner switching on a command they said no to: that is a yes.
-                        if j.payload.is_command() && j.enabled && !old.enabled && old.approval == Some(Approval::Rejected) {
-                            j.approval = Some(Approval::Ok);
-                        }
+                        j.approval = approval_after(old, &j);
                         (j.updated_by, j.updated_at_ms) = (Who::Owner, now_ms);
                         touched.push(j.id.clone());
                     }
@@ -557,14 +566,17 @@ impl CronFile {
 
     /// The Host component's `say` (§7) as the job `say`: made or changed when `say` is not what was made last time; stopped
     /// when `say` was taken away since. Whether the file changed.
-    pub fn migrate_say(&mut self, say: Option<&Value>, now_ms: i64) -> bool {
+    pub fn migrate_say(&mut self, say: Option<&Value>, now_ms: i64) -> Result<bool, String> {
+        let cannot = |why: String| Err(format!("原来的定时送话没能变成定时任务（{why}），到 Host 设置里重新加一条"));
         match (say.filter(|s| !s.is_null()), self.say_migrated.clone()) {
             (Some(s), last) if last.as_ref() != Some(s) => {
-                let (Some(every), Some(text)) = (s["every_minutes"].as_u64().filter(|n| *n >= 1), s["text"].as_str()) else { return false };
+                let (Some(every), Some(text)) = (s["every_minutes"].as_u64().filter(|n| *n >= 1), s["text"].as_str()) else {
+                    return cannot("间隔或要说的话不对".into());
+                };
                 let schedule = Schedule::Every { every: format!("{every}m") };
                 let job = Job { created_at_ms: now_ms, updated_at_ms: now_ms, ..Job::line("say", "定时送话", schedule, text) };
-                if job.check().is_err() {
-                    return false;
+                if let Err(e) = job.check() {
+                    return cannot(e);
                 }
                 match self.jobs.iter_mut().find(|j| j.id == "say") {
                     Some(j) => {
@@ -575,28 +587,29 @@ impl CronFile {
                 }
                 self.owner_stopped.retain(|i| i != "say");
                 self.say_migrated = Some(s.clone());
-                true
+                Ok(true)
             }
             (None, Some(_)) => {
                 if let Some(j) = self.jobs.iter_mut().find(|j| j.id == "say") {
                     (j.enabled, j.updated_by, j.updated_at_ms) = (false, Who::Owner, now_ms);
                 }
                 self.say_migrated = None;
-                true
+                Ok(true)
             }
-            _ => false,
+            _ => Ok(false),
         }
     }
 }
 
-/// The approval of `new`, changed from `old` by `who`: a command written or changed is the writer's own (the owner's
-/// needs nothing; the Host's waits); anything else keeps what it had.
-fn approval_after(old: &Job, new: &Job, who: Who) -> Option<Approval> {
+/// The approval of `new`, changed from `old`: a command written or changed waits for 批准, whoever wrote it, and so
+/// does one said no to and switched on again; anything else keeps what it had. Only for people to read: what lets a
+/// command run is the service's own record (§10).
+fn approval_after(old: &Job, new: &Job) -> Option<Approval> {
     if !new.payload.is_command() {
         return None;
     }
-    if old.payload != new.payload {
-        return Some(if who == Who::Host { Approval::Pending } else { Approval::Ok });
+    if old.payload != new.payload || (new.enabled && !old.enabled && old.approval == Some(Approval::Rejected)) {
+        return Some(Approval::Pending);
     }
     old.approval
 }
@@ -671,6 +684,9 @@ pub struct JobState {
     /// A job that does not repeat has had its time.
     #[serde(default, skip_serializing_if = "is_false")]
     pub done: bool,
+    /// Its line, decided and not yet sent: queued again after a restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -725,8 +741,9 @@ pub enum Act {
 pub struct Decided {
     pub acts: Vec<Act>,
     pub pending: Vec<Job>,
-    /// Jobs that do not repeat and had their time, to be removed (`deleteAfterRun`).
-    pub spent: Vec<String>,
+    /// Jobs that do not repeat and whose time went by without them: removed (`true`, `deleteAfterRun`) or stopped. One
+    /// that ran is removed or stopped once its run ends.
+    pub spent: Vec<(String, bool)>,
 }
 
 /// The first time of `job` after `now_ms`: `every` from now, `at` its own (passed or not).
@@ -758,13 +775,24 @@ fn last_slot(job: &Job, next: i64, now_ms: i64) -> i64 {
 
 /// What is due at `now_ms` (§2.2, §4): each job that is on and approved, at most one time each however many were missed;
 /// a time missed on an earlier day is skipped (or any passed by more than `MISSED_GRACE_MS`, with `skipMissed`), as is
-/// one outside the job's hours. `approved`: whether a command job's owner said yes; `queued`: a line of this job is still
-/// waiting to be sent; `free`: how many commands may start now. `st` is moved on for what is decided.
+/// one outside the job's hours. `approved`: whether a command job's owner said yes; `queued`: this job is still at it (a
+/// line of it waits to be sent, its command runs): a time that comes meanwhile is that one; `free`: how many commands
+/// may start now. `st` is moved on for what is decided.
 pub fn decide(file: &CronFile, st: &mut CronState, now_ms: i64, approved: &dyn Fn(&Job) -> bool, queued: &dyn Fn(&str) -> bool, mut free: usize) -> Decided {
     let mut d = Decided::default();
+    // One switched off starts over when it is on again: from then, nothing made up.
+    for job in file.jobs.iter().filter(|j| !j.enabled) {
+        if let Some(s) = st.jobs.get_mut(&job.id) {
+            (s.next_run_at_ms, s.sig, s.run_now) = (None, None, false);
+        }
+    }
     for job in file.jobs.iter().filter(|j| j.enabled) {
+        let cmd = job.payload.is_command();
+        if cmd && job.approval == Some(Approval::Rejected) {
+            continue;
+        }
         let s = st.jobs.entry(job.id.clone()).or_default();
-        if job.payload.is_command() && !approved(job) {
+        if cmd && !approved(job) {
             // From its next time once approved, not from one it waited through.
             (s.next_run_at_ms, s.sig, s.run_now) = (None, None, false);
             d.pending.push(job.clone());
@@ -774,11 +802,15 @@ pub fn decide(file: &CronFile, st: &mut CronState, now_ms: i64, approved: &dyn F
         if s.sig.as_deref() != Some(sig.as_str()) {
             (s.sig, s.next_run_at_ms, s.done) = (Some(sig), None, false);
         }
-        let busy = job.payload.is_command() && free == 0;
-        if s.run_now && !busy {
+        let busy = cmd && free == 0;
+        let held = queued(&job.id);
+        if s.run_now && held && !cmd {
+            // The line asked for is the one still waiting.
             s.run_now = false;
-            d.acts.push(act_of(job));
-            free -= usize::from(job.payload.is_command());
+        } else if s.run_now && !held && !busy {
+            s.run_now = false;
+            d.acts.push(act_of(job, s));
+            free -= usize::from(cmd);
             continue;
         }
         if s.done {
@@ -797,8 +829,8 @@ pub fn decide(file: &CronFile, st: &mut CronState, now_ms: i64, approved: &dyn F
             Outcome::Skip("错过了（设了错过不补）")
         } else if job.active_hours.as_ref().is_some_and(|h| !h.holds(zone.wall(now_ms).time())) {
             Outcome::Skip("不在时段里")
-        } else if matches!(job.payload, Payload::AgentTurn { .. }) && queued(&job.id) {
-            // Its last line still waits for the Host: this time is that line.
+        } else if held {
+            // Its last line still waits for the Host, or its command still runs: this time is that one.
             Outcome::Merged
         } else {
             Outcome::Run
@@ -807,8 +839,8 @@ pub fn decide(file: &CronFile, st: &mut CronState, now_ms: i64, approved: &dyn F
         match &job.schedule {
             Schedule::At { .. } => {
                 (s.next_run_at_ms, s.done) = (None, true);
-                if job.delete_after_run.unwrap_or(true) {
-                    d.spent.push(job.id.clone());
+                if !matches!(outcome, Outcome::Run) {
+                    d.spent.push((job.id.clone(), job.delete_after_run.unwrap_or(true)));
                 }
             }
             Schedule::Every { every } => s.next_run_at_ms = parse_every(every).ok().map(|ms| now_ms + ms),
@@ -821,8 +853,8 @@ pub fn decide(file: &CronFile, st: &mut CronState, now_ms: i64, approved: &dyn F
                 d.acts.push(Act::Skip { id: job.id.clone(), why: w.into() });
             }
             Outcome::Run => {
-                d.acts.push(act_of(job));
-                free -= usize::from(job.payload.is_command());
+                d.acts.push(act_of(job, s));
+                free -= usize::from(cmd);
             }
         }
     }
@@ -835,9 +867,13 @@ enum Outcome {
     Merged,
 }
 
-fn act_of(job: &Job) -> Act {
+/// What to do about `job` now; a line is kept in `s` until it went.
+fn act_of(job: &Job, s: &mut JobState) -> Act {
     match &job.payload {
-        Payload::AgentTurn { message } => Act::Line { id: job.id.clone(), message: message.clone() },
+        Payload::AgentTurn { message } => {
+            s.queued = Some(message.clone());
+            Act::Line { id: job.id.clone(), message: message.clone() }
+        }
         Payload::Command { .. } => Act::Command { job: Box::new(job.clone()) },
     }
 }
@@ -846,7 +882,7 @@ fn act_of(job: &Job) -> Act {
 /// errors in a row (§4). Whether the Host is to be woken for it (an error, at most once an hour).
 pub fn ran(st: &mut CronState, job: &Job, ok: bool, ended_ms: i64) -> bool {
     let s = st.jobs.entry(job.id.clone()).or_default();
-    (s.last_run_at_ms, s.last_run_status) = (Some(ended_ms), Some(if ok { "ok" } else { "error" }.into()));
+    (s.last_run_at_ms, s.last_run_status, s.queued) = (Some(ended_ms), Some(if ok { "ok" } else { "error" }.into()), None);
     if ok {
         s.errors = 0;
         return false;
@@ -882,6 +918,8 @@ pub struct RunLine {
 
 /// `line` added to the runs, and those older than 7 days, or past 200 of one job, dropped.
 pub fn record_run(dir: &Path, line: &RunLine) -> Result<(), String> {
+    // Two commands ending at once each add their line.
+    let _lock = Store::of(dir).lock_named(RUNS_LOCK, LOCK_WAIT)?;
     let path = dir.join(RUNS);
     append_line(&path, &serde_json::to_string(line).map_err(|e| e.to_string())?)?;
     let text = std::fs::read_to_string(&path).unwrap_or_default();

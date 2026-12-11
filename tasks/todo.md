@@ -4234,19 +4234,23 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 2. 设置页「巡检」tab：「定时任务 SCHEDULE」一行一条（时刻人话、做什么、谁加的、上次结果、开关）；点一行改、「＋ 加一条」新加；改完「改了 N 处」，「写入」后列表换成服务回来的。横竖屏都不出滚动条（任务多时竖屏可滚，记下几条开始滚）。
 - [ ] 3. 两台设备同时开同一个 Host 的设置页，先后写入：后写的提示「已被别处改过…」，列表换成最新的、自己的改动还在，再点一次写入成功。
 - [ ] 4. Host 跑 `rapp host cron add --name 提醒 --at 2m --message "到点了"`：东家手机收到「Host 加了定时任务…」；2 分钟后（Host 空着时）输入框里收到「到点了」并回车；送完任务自动删掉。Host 正在回复时，等它停下来再送。
-- [ ] 5. Host 加命令任务 `rapp host cron add --name t --every 1m --command "date"`：电脑「需要你」和手机首页各一条「Host 想加定时任务 t：每 1 分钟跑「date」」，带「批准」「不要」；没批准前 `rapp host cron runs t` 是空的。
-- [ ] 6. 本机电脑上点「批准」：`<数据目录>/local/host-cron.json` 里记了 t；半分钟内开始跑，`rapp host cron runs t` 有 ok 行。手机上点「批准」（经 hub）：同样生效。电脑上批准别的设备的任务：提示去手机或那台电脑。
+- [ ] 5. Host 加命令任务 `rapp host cron add --name t --every 1m --command "date" --env A=1`：电脑「需要你」和手机首页各一条「Host 加了一条定时命令「t」（每 1 分钟），等你看过再批准」，带「不要」「去看看」，行里看不到命令；「去看看」进 Host 设置，那一条下面写全命令和「环境变量 A=1」，再点「批准」；没批准前 `rapp host cron runs t` 是空的。
+- [ ] 6. 本机电脑上在设置页点「批准」：`<数据目录>/local/host-cron/t` 里是一串 64 位十六进制；半分钟内开始跑，`rapp host cron runs t` 有 ok 行，`log/cron-edits.jsonl` 有一行 approve。手机上点「批准」（经 hub）：同样生效。电脑上批准别的设备的任务：提示去手机或那台电脑。东家在设置页新加的命令任务也要点「批准」。
 - [ ] 7. Host 在终端里跑 `rapp host cron edit t --command "date; exit 3"`：任务回到待批准、停跑；批准后每次出错，Host 被叫醒「巡检：定时任务 t 出错了（退出码 3）…」，一小时最多一次；下次运行时间按 30s/1m/5m/15m/60m 退避。
 - [ ] 8. 点「不要」：任务停掉；Host 再 `rapp host cron enable t` 被拒，`rm` 后用同一个 id 重加也被拒。
-- [ ] 9. Host 手改 `cron.json` 把 `approval` 写成 `ok`：不跑，「需要你」那条还在（只认 `local/host-cron.json`）。Host 跑 `rapp host cron ...` 以外的办法（比如经本机接口发 `host_cron approve`）批准：被拒「approve in the app」。
+- [ ] 9. Host 手改 `cron.json` 把 `approval` 写成 `ok`：不跑，下一次看就被改回 pending。Host 经本机接口发 `host_cron approve`（带不带 `device`）：被拒「approve in the app」；经本机接口发 `host_cron put` 加命令任务：任务是待批准，不跑。东家停掉一条已批准的、Host 手改 `enabled: true`：不跑。东家删掉一条已批准的、Host 用同一 id 同一命令重加：要再批准。
 - [ ] 10. 超时：`--command "sleep 100" --timeout-seconds 5` 5 秒后停掉、记 error「超过 5 秒，已停掉」；`sleep 100 & sleep 100` 两个子进程都没了（`ps`）。
 - [ ] 11. 关机过夜：每天 09:00 的任务早上 10 点开机后补跑一次；昨天错过的不补。设置 `skipMissed: true` 后都不补。
 - [ ] 12. `--active-hours-start 09:00 --active-hours-end 18:00` 的 `--every 30m` 任务：时段外记 skipped，不送。
 - [ ] 13. 旧版服务的设备：新 app 的设置页「定时任务」灰着显示原来那条定时送话，写「…升级后才能加定时任务」。旧版 app 连新服务：设置页照旧显示定时送话；在旧版里改 `say`，新服务的 `say` 任务跟着变，清空 `say` 任务停掉。
 - [ ] 14. 手机（经 hub）打开 Host 设置：列表、加一条、写入、批准、不要都能用。
-- [ ] 15. Windows：命令任务（`cmd.exe /d /s /c`）能跑、超时能停；过 Windows 门禁再合并。
+- [ ] 15. Windows：命令任务记一次出错「这台设备上还不能跑命令任务」，送话任务照常。
 
 这次没做：
 - [ ] 设置页里看一条任务的运行记录（现在只有 `rapp host cron runs`）。
 - [ ] 电脑上批准别的设备的命令任务（现在要到手机上或那台电脑上点，D3）。
 - [ ] `tz` 认 IANA 时区名（现在只认本机、UTC、固定时差，D5）。
+- [ ] 16. 一条要跑 3 分钟的 `--every 1m` 命令任务：同一时间只有一份在跑（`ps`）；改一次组件设置（组件重启）：正在跑的命令被停掉，记一次出错「Host 组件关了，已停掉」，不叫醒 Host；关掉 Host 组件后什么都不跑。
+- [ ] 17. 送话排在队里时（Host 正忙）改一次组件设置：组件起来后那一句照样送出去，不多送一句。
+- [ ] 18. 组件设置里的 `say` 文字带控制字符（旧版 app 写进去的）：组件状态写「原来的定时送话没能变成定时任务…」。
+- [ ] 19. Windows 上跑命令任务（单独做，过 Windows 门禁）。

@@ -430,25 +430,26 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _focusCard(HomeItem card) {
     final reply = _replyOf(card);
     if (card.need case final n? when n.kind == NeedKind.hostCron) {
-      Future<void> answer(bool approve) async {
-        _s.logNeedAct(n, approve ? 'approve' : 'reject');
-        final device = n.device!, job = n.title!;
-        final why = approve
-            ? await _s.approveHostCron(device, job, _s.hostCronSig(device, job) ?? '')
-            : await _s.rejectHostCron(device, job);
+      Future<void> reject() async {
+        _s.logNeedAct(n, 'reject');
+        final why = await _s.rejectHostCron(n.device!, n.title!);
         if (why != null) _s.say(why);
+      }
+
+      // 批准 only where the whole command shows: the Host's settings (cron spec §12).
+      void look() {
+        _s.logNeedAct(n, 'look');
+        openHostSettings(context, n.device!);
       }
 
       return PhoneCard(
         item: card,
-        onOpen: () => openHostSettings(context, n.device!),
+        onOpen: look,
         onButton: null,
         actions: Row(children: [
-          Expanded(child: PhoneButton(key: Key('phone-cron-reject-${n.target}'), label: '不要', tall: true, onPressed: _offline ? null : () => answer(false))),
+          Expanded(child: PhoneButton(key: Key('phone-cron-reject-${n.target}'), label: '不要', tall: true, onPressed: _offline ? null : reject)),
           const SizedBox(width: 8),
-          Expanded(
-              child: PhoneButton(
-                  key: Key('phone-cron-approve-${n.target}'), label: '批准', primary: true, tall: true, onPressed: _offline ? null : () => answer(true))),
+          Expanded(child: PhoneButton(key: Key('phone-cron-look-${n.target}'), label: '去看看', primary: true, tall: true, onPressed: _offline ? null : look)),
         ]),
       );
     }

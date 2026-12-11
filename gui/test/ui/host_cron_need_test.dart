@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -33,7 +32,8 @@ void main() {
     ];
   }
 
-  final backup = {'id': 'backup', 'name': '备份', 'when': '每天 03:00', 'command': './backup.sh', 'sig': 's1'};
+  // What any device sees of a job that waits: never what it runs.
+  final backup = {'id': 'backup', 'name': '备份', 'when': '每天 03:00', 'sig': 's1'};
 
   List<NeedItem> rows() => st.needs.where((n) => n.kind == NeedKind.hostCron).toList();
 
@@ -62,7 +62,7 @@ void main() {
     host([backup, {'no': 'id'}]);
     final n = rows().single;
     expect((n.target, n.device, n.title), ('hostcron\n111\nbackup', '111', 'backup'));
-    expect(n.text, 'Host 想加定时任务 备份：每天 03:00跑「./backup.sh」');
+    expect(n.text, 'Host 加了一条定时命令「备份」（每天 03:00），等你看过再批准');
     expect(st.hostCronSig('111', 'backup'), 's1');
     final card = phoneHomeModel(st, PhoneNav(st)).items.where((i) => i.need?.kind == NeedKind.hostCron).single;
     expect(card.device, 'mini');
@@ -108,21 +108,16 @@ void main() {
     expect(t.sent.where((m) => m['cmd'] == 'host_cron'), isEmpty);
   });
 
-  test("this machine's approval: written beside the service's own, the others kept, private", () {
+  test("this machine's approval: one file a job in the service's own folder, private", () {
     final local = '${tmp.path}/local';
     Directory(local).createSync(recursive: true);
     approveLocalHostCron(local, 'a', 'x1');
     approveLocalHostCron(local, 'b', 'y1');
     approveLocalHostCron(local, 'a', 'x2');
-    final f = File('$local/host-cron.json');
-    expect(jsonDecode(f.readAsStringSync()), {
-      'approved': {'a': 'x2', 'b': 'y1'},
-    });
-    expect(f.statSync().mode & 0x3f, 0, reason: 'no one else reads it');
-    f.writeAsStringSync('not json');
-    approveLocalHostCron(local, 'c', 'z');
-    expect(jsonDecode(f.readAsStringSync()), {
-      'approved': {'c': 'z'},
-    });
+    expect(File('$local/host-cron/a').readAsStringSync(), 'x2');
+    expect(File('$local/host-cron/b').readAsStringSync(), 'y1');
+    expect(File('$local/host-cron/a').statSync().mode & 0x3f, 0, reason: 'no one else reads it');
+    expect(Directory('$local/host-cron').statSync().mode & 0x3f, 0);
+    expect(() => approveLocalHostCron(local, '../x', 's'), throwsArgumentError);
   });
 }

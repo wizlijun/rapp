@@ -152,9 +152,13 @@ class _CronJobDialogState extends State<CronJobDialog> {
     if (error != null) return setState(() => _error = error);
     final old = widget.job;
     final keep = old != null && old.isCommand ? old.payload : const <String, dynamic>{};
-    final payload = _command
-        ? (<String, dynamic>{...keep, 'kind': 'command', 'command': text}..remove('argv'))
-        : <String, dynamic>{'kind': 'agentTurn', 'message': text};
+    // The same command text: what runs stays exactly as it was (argv stays argv). A change approves nothing.
+    final same = old != null && old.isCommand && _command && text == old.command.trim();
+    final payload = same
+        ? old.payload
+        : _command
+            ? (<String, dynamic>{...keep, 'kind': 'command', 'command': text}..remove('argv'))
+            : <String, dynamic>{'kind': 'agentTurn', 'message': text};
     final id = old?.id ?? cronIdFor(_name.text, widget.taken);
     Navigator.of(context).pop(<String, dynamic>{
       ...?old?.definition,

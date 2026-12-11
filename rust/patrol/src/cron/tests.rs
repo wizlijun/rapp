@@ -160,13 +160,18 @@ fn run_now_and_at_jobs() {
     assert_eq!(decide(&f, &mut st, t0(), &yes, &no, 2).acts, []);
     let d = decide(&f, &mut st, t0() + 10 * MIN, &yes, &no, 2);
     assert_eq!(d.acts, [Act::Line { id: "o".into(), message: "提醒".into() }]);
-    assert_eq!(d.spent, ["o"]);
+    assert!(d.spent.is_empty(), "removed once it went, not before");
+    assert_eq!(st.jobs["o"].queued.as_deref(), Some("提醒"), "a line waiting is kept over a restart");
     assert_eq!(decide(&f, &mut st, t0() + 11 * MIN, &yes, &no, 2).acts, [], "once");
     // Kept: it does not run again.
     let f = file_of(vec![Job { delete_after_run: Some(false), ..once }]);
     let mut st = CronState::default();
     let d = decide(&f, &mut st, t0() + 2 * DAY, &yes, &no, 2);
-    assert!(matches!(&d.acts[..], [Act::Skip { .. }]) && d.spent.is_empty(), "{d:?}");
+    assert!(matches!(&d.acts[..], [Act::Skip { .. }]), "{d:?}");
+    assert_eq!(d.spent, [("o".to_string(), false)], "missed: stopped, not removed");
+    let f = file_of(vec![Job { delete_after_run: None, ..f.jobs[0].clone() }]);
+    let mut st = CronState::default();
+    assert_eq!(decide(&f, &mut st, t0() + 2 * DAY, &yes, &no, 2).spent, [("o".to_string(), true)]);
 }
 
 #[test]
@@ -206,9 +211,9 @@ fn who_may_change_what() {
     f.add(every("e", "1h"), Who::Host, 5).unwrap();
     assert_eq!(f.find("e").unwrap().approval, None, "a line needs no approval");
     assert!(f.add(every("e", "1h"), Who::Host, 5).unwrap_err().contains("已经有"));
-    // The owner's own command needs nothing.
+    // The owner's own command waits too: writing a job approves nothing, whoever writes it.
     f.add(command("o", "ls"), Who::Owner, 5).unwrap();
-    assert_eq!(f.find("o").unwrap().approval, Some(Approval::Ok));
+    assert_eq!(f.find("o").unwrap().approval, Some(Approval::Pending));
 
     f.approve("c").unwrap();
     // A new time keeps the approval; a new command does not.
@@ -257,17 +262,23 @@ fn the_owners_whole_list() {
     assert_eq!(f.find("e").unwrap().updated_at_ms, 1, "unchanged");
     assert_eq!(f.find("new").unwrap().created_by, Who::Owner);
     assert!(f.find("gone").is_none());
-    // The owner's own new command is approved.
+    // The owner's own new command waits for 批准 like any other: a list written approves nothing.
+    f.approve("c").unwrap();
     let mut c = f.find("c").unwrap().clone();
     c.payload = command("c", "make all").payload;
+    f.put(vec![c.clone()], 3).unwrap();
+    assert_eq!(f.find("c").unwrap().approval, Some(Approval::Pending));
+    // Nor does the file's own word count: an "ok" written into the list is not taken.
+    c.approval = Some(Approval::Ok);
+    c.payload = command("c", "make more").payload;
     f.put(vec![c], 3).unwrap();
-    assert_eq!(f.find("c").unwrap().approval, Some(Approval::Ok));
-    // Switched on again by the owner after 不要: approved.
+    assert_eq!(f.find("c").unwrap().approval, Some(Approval::Pending));
+    // Switched on again by the owner after 不要: it waits again.
     f.reject("c", 4).unwrap();
     let mut c = f.find("c").unwrap().clone();
     c.enabled = true;
     f.put(vec![c], 4).unwrap();
-    assert_eq!(f.find("c").unwrap().approval, Some(Approval::Ok));
+    assert_eq!(f.find("c").unwrap().approval, Some(Approval::Pending));
     assert!(f.put(vec![every("x", "1h"), every("x", "2h")], 4).is_err());
     assert!(f.put(vec![every("Bad id", "1h")], 4).is_err());
 }
@@ -294,6 +305,7 @@ fn jobs_are_checked() {
         Job { active_hours: Some(ActiveHours { start: "9".into(), end: "10:00".into() }), ..ok.clone() },
         Job { active_hours: Some(ActiveHours { start: "10:00".into(), end: "10:00".into() }), ..ok.clone() },
         Job { timeout_seconds: Some(TIMEOUT_MAX + 1), ..ok.clone() },
+        Job { schedule: Schedule::Cron { expr: "0 9 31 2 *".into(), tz: None }, ..ok.clone() },
     ];
     for j in bad {
         assert!(j.check().is_err(), "{j:?}");
@@ -323,23 +335,26 @@ fn how_times_read() {
 fn say_becomes_a_job_once() {
     let mut f = CronFile::default();
     let say = json!({"every_minutes": 15, "text": "巡检"});
-    assert!(f.migrate_say(Some(&say), 1));
+    assert!(f.migrate_say(Some(&say), 1).unwrap());
     let j = f.find("say").unwrap();
     assert_eq!((&j.schedule, &j.payload, j.created_by), (&Schedule::Every { every: "15m".into() }, &Payload::AgentTurn { message: "巡检".into() }, Who::Owner));
-    assert!(!f.migrate_say(Some(&say), 2), "the same again changes nothing");
+    assert!(!f.migrate_say(Some(&say), 2).unwrap(), "the same again changes nothing");
     // The owner deleted it on the new page: it stays deleted.
     f.remove("say", Who::Owner).unwrap();
-    assert!(!f.migrate_say(Some(&say), 3));
+    assert!(!f.migrate_say(Some(&say), 3).unwrap());
     assert!(f.find("say").is_none());
     // An old app changed the line: the job follows.
     let new = json!({"every_minutes": 30, "text": "看看"});
-    assert!(f.migrate_say(Some(&new), 4));
+    assert!(f.migrate_say(Some(&new), 4).unwrap());
     assert_eq!(f.find("say").unwrap().schedule, Schedule::Every { every: "30m".into() });
     // An old app took it away: stopped.
-    assert!(f.migrate_say(None, 5));
+    assert!(f.migrate_say(None, 5).unwrap());
     assert!(f.find("say").unwrap().owner_stopped() && f.say_migrated.is_none());
-    assert!(!f.migrate_say(None, 6));
-    assert!(!f.migrate_say(Some(&json!({"every_minutes": 0, "text": "x"})), 7), "not a line");
+    assert!(!f.migrate_say(None, 6).unwrap());
+    // What a new check refuses is said, not dropped.
+    assert!(f.migrate_say(Some(&json!({"every_minutes": 0, "text": "x"})), 7).is_err(), "not a line");
+    let bad = f.migrate_say(Some(&json!({"every_minutes": 5, "text": "a[2Jb"})), 7).unwrap_err();
+    assert!(bad.contains("定时送话"), "{bad}");
 }
 
 #[test]
@@ -404,6 +419,76 @@ fn the_view_says_what_the_service_approved() {
     assert_eq!(view(&f, &st, &|_| false)[0]["approval"], "pending");
     assert_eq!(view(&f, &st, &|_| true)[0]["approval"], "ok");
     assert_ne!(command("c", "a").command_sig(), command("c", "b").command_sig());
+    let sig = command("c", "a").command_sig().unwrap();
+    assert!(sig.len() == 64 && sig.chars().all(|c| c.is_ascii_hexdigit()), "SHA-256: {sig}");
+    let with = |argv: Option<Vec<&str>>, cmd: Option<&str>, cwd: Option<&str>, env: Option<(&str, &str)>| {
+        Job {
+            payload: Payload::Command {
+                command: cmd.map(Into::into),
+                argv: argv.map(|a| a.into_iter().map(Into::into).collect()),
+                cwd: cwd.map(Into::into),
+                env: env.map(|(k, v)| [(k.to_string(), v.to_string())].into()),
+            },
+            ..command("c", "x")
+        }
+        .command_sig()
+    };
+    // How it runs, where and with what are all approved.
+    assert_ne!(with(Some(vec!["a", "b"]), None, None, None), with(None, Some("a b"), None, None));
+    assert_ne!(with(None, Some("a"), None, None), with(None, Some("a"), Some("sub"), None));
+    assert_ne!(with(None, Some("a"), None, Some(("A", "1"))), with(None, Some("a"), None, Some(("A", "2"))));
+    assert_ne!(with(None, Some("a"), None, Some(("A", "1"))), with(None, Some("a"), None, None));
     assert_ne!(command("c", "a").command_sig(), command("d", "a").command_sig());
     assert_eq!(every("e", "1h").command_sig(), None);
+}
+
+#[test]
+fn a_job_switched_off_starts_over_when_switched_on() {
+    let mut f = file_of(vec![daily("d", "0 10 * * *"), every("e", "1h")]);
+    let mut st = CronState::default();
+    look(&f, &mut st, t0());
+    for j in &mut f.jobs {
+        j.enabled = false;
+    }
+    look(&f, &mut st, t0() + MIN);
+    for j in &mut f.jobs {
+        j.enabled = true;
+    }
+    // On again past 10:00 and past the hour: from now on, nothing made up.
+    assert_eq!(look(&f, &mut st, t0() + 3 * HOUR), []);
+    assert_eq!(st.jobs["d"].next_run_at_ms, Some(t0() + DAY + HOUR));
+    assert_eq!(st.jobs["e"].next_run_at_ms, Some(t0() + 4 * HOUR));
+}
+
+#[test]
+fn a_job_never_runs_twice_at_once() {
+    let f = file_of(vec![every("e", "1h"), command("c", "make")]);
+    let mut st = CronState::default();
+    let busy = |_: &str| true;
+    decide(&f, &mut st, t0(), &yes, &busy, 2);
+    // Its line still waits, its command still runs: run now is that one.
+    for id in ["e", "c"] {
+        st.jobs.get_mut(id).unwrap().run_now = true;
+    }
+    let d = decide(&f, &mut st, t0() + MIN, &yes, &busy, 2);
+    assert_eq!(d.acts, []);
+    assert!(!st.jobs["e"].run_now, "the line waiting is the one asked for");
+    assert!(st.jobs["c"].run_now, "the command runs once this one ended");
+    // Its time comes while it runs: that time is this run.
+    let d = decide(&f, &mut st, t0() + HOUR + MIN, &yes, &busy, 2);
+    assert_eq!(d.acts, []);
+    assert_eq!(st.jobs["c"].next_run_at_ms, Some(t0() + 2 * HOUR + MIN));
+    let d = decide(&f, &mut st, t0() + HOUR + 2 * MIN, &yes, &no, 2);
+    assert!(matches!(&d.acts[..], [Act::Command { job }] if job.id == "c"), "{:?}", d.acts);
+}
+
+#[test]
+fn a_command_said_no_to_never_runs() {
+    let mut c = command("c", "make");
+    c.approval = Some(Approval::Rejected);
+    let f = file_of(vec![c]);
+    let mut st = CronState::default();
+    st.jobs.insert("c".into(), JobState { run_now: true, ..Default::default() });
+    let d = decide(&f, &mut st, t0() + 5 * HOUR, &yes, &no, 2);
+    assert!(d.acts.is_empty() && d.pending.is_empty(), "{d:?}");
 }

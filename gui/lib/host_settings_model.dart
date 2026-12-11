@@ -134,7 +134,19 @@ class CronJob {
   bool get isCommand => payload['kind'] == 'command';
   String get message => '${payload['message'] ?? ''}';
   String get command =>
-      payload['command'] is String ? payload['command'] as String : [for (final w in _list(payload['argv'])) '$w'].join(' ');
+      payload['command'] is String ? payload['command'] as String : [for (final w in _list(payload['argv'])) _shellWord('$w')].join(' ');
+
+  /// Where it runs, from the Host's directory; null: there.
+  String? get cwd => payload['cwd'] is String ? payload['cwd'] as String : null;
+
+  /// What it sets in its environment.
+  Map<String, String> get env => {for (final e in _map(payload['env']).entries) e.key: '${e.value}'};
+
+  /// All that runs besides the command, line by line, for a person to read before 批准: where, and with what.
+  List<String> get runs => [
+        if (cwd case final w?) '在 $w 里跑',
+        for (final e in env.entries) '环境变量 ${e.key}=${e.value}',
+      ];
 
   /// The Host added it (else its owner).
   bool get byHost => raw['createdBy'] == 'host';
@@ -162,6 +174,13 @@ class CronJob {
     return '$who · $last';
   }
 }
+
+/// A word of an argv as it reads: quoted when it holds what a shell would take apart.
+String _shellWord(String w) =>
+    w.isNotEmpty && RegExp(r'^[A-Za-z0-9_./:=@%+,-]+$').hasMatch(w) ? w : "'${w.replaceAll("'", r"'\''")}'";
+
+/// Under a command that waits: what 批准 also lets through.
+const cronScriptNote = '批准后，命令里用到的脚本 Host 以后还能改，改了不用再批准';
 
 const _week = ['日', '一', '二', '三', '四', '五', '六'];
 const _dayNames = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];

@@ -141,33 +141,25 @@ class HintRecord {
 
 enum NeedKind { session, device, terminal, app, resource, component, aiUsage, hostSuggest, hostCron }
 
-/// 「需要你」's row for a command job the Host added (cron spec §10): [NeedItem.target] `hostcron\n<device>\n<job>`,
-/// [NeedItem.title] the job's id, [NeedItem.device] its device.
+/// 「需要你」's row for a command job that waits for 批准 (cron spec §10, §12): [NeedItem.target] `hostcron\n<device>\n<job>`,
+/// [NeedItem.title] the job's id, [NeedItem.device] its device. What it runs is not in the component list every device
+/// sees: the row only says one waits, and its settings (for key-trusted devices) show the rest.
 String hostCronText(Map pending) {
   final name = '${pending['name'] ?? ''}'.isEmpty ? '${pending['id']}' : '${pending['name']}';
-  return 'Host 想加定时任务 $name：${pending['when'] ?? ''}跑「${pending['command'] ?? ''}」';
+  return 'Host 加了一条定时命令「$name」（${pending['when'] ?? ''}），等你看过再批准';
 }
 
 /// Why a computer cannot approve another device's job: the Host's harness reaches this machine's service.
 const hostCronElsewhereText = '这台设备的定时任务要在手机上批准，或者到那台电脑上批准';
 
-/// Writes this machine's approval of job [job] at [sig] into [localDir]'s `host-cron.json`, the service's record (its
-/// `local/`, which the Host's sandbox does not open), keeping the others.
+/// Writes this machine's approval of job [job] at [sig] (a person's, in this app) as the service's record: one file a
+/// job in [localDir]'s `host-cron/`, which the Host's sandbox does not open. One file each: nothing another writer
+/// wrote at the same time is lost.
 void approveLocalHostCron(String localDir, String job, String sig) {
-  final path = '$localDir/host-cron.json';
-  var v = <String, dynamic>{};
-  try {
-    final got = jsonDecode(File(path).readAsStringSync());
-    if (got is Map) v = got.cast<String, dynamic>();
-  } on FileSystemException {
-    // none yet
-  } on FormatException {
-    // a broken one is replaced
-  }
-  final approved = v['approved'] is Map ? (v['approved'] as Map).cast<String, dynamic>() : <String, dynamic>{};
-  approved[job] = sig;
-  v['approved'] = approved;
-  writePrivate(path, utf8.encode(const JsonEncoder.withIndent('  ').convert(v)));
+  if (!RegExp(r'^[a-z][a-z0-9_-]{0,39}$').hasMatch(job)) throw ArgumentError.value(job, 'job');
+  final dir = Directory('$localDir/host-cron')..createSync(recursive: true);
+  if (!Platform.isWindows) Process.runSync('chmod', ['700', dir.path]);
+  writePrivate('${dir.path}/$job', utf8.encode(sig));
 }
 
 /// Working text terminals on one device (the program state `working`, the one that draws the card's 流光) that make

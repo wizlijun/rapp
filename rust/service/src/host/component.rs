@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -180,9 +180,10 @@ impl Component<State> for HostComponent {
                 books_ok: true,
                 greet_due: true,
                 cron_migrated: false,
-                cron_running: Arc::default(),
+                cron_guard: cron::Guard::new(),
                 cron_woke: Arc::default(),
                 cron_ok: true,
+                cron_problem: None,
             };
             host.watch(&ctx).await;
             if host.mem.reminder_stands() {
@@ -242,12 +243,14 @@ struct Host {
     greet_due: bool,
     /// `say` was made the job `say` in this run (cron spec §7).
     cron_migrated: bool,
-    /// Commands of scheduled jobs running now.
-    cron_running: Arc<AtomicUsize>,
+    /// The commands of scheduled jobs it started: stopped when it goes.
+    cron_guard: cron::Guard,
     /// A command that failed queued a reason to wake the Host.
     cron_woke: Arc<AtomicBool>,
     /// Whether the last look at the jobs went well: a failure is logged once, and shown while it lasts.
     cron_ok: bool,
+    /// Why `say` could not be made a job, shown until it is.
+    cron_problem: Option<String>,
 }
 
 /// What a patrol that is due finds before it starts.
@@ -397,6 +400,7 @@ impl Host {
         });
         let why = why.or_else(|| self.patrol_why.clone().filter(|_| self.cfg.patrol));
         let why = why.or_else(|| (!self.cron_ok).then(|| CRON_FAILED.to_string()));
+        let why = why.or_else(|| self.cron_problem.clone());
         match reason(checked, why) {
             Some(why) => ctx.degraded(&why),
             None => ctx.running(),
@@ -464,7 +468,7 @@ impl Host {
                     let dir = self.cfg.dir.clone();
                     let (at, ended) = (self.cron_ms(asked as i64 * 1000), self.cron_ms(cron::now_ms()));
                     let ran = cron::Ran { id, ok: true, started_ms: at, ended_ms: ended, exit: None, summary: None, how: None };
-                    if !matches!(off_thread(move || cron::finished(&dir, &ran)).await, Some(Ok(_))) {
+                    if !matches!(off_thread(move || cron::finished(&dir, &ran, true)).await, Some(Ok(_))) {
                         self.state.log.event(Lvl::Warn, "host_cron_record", json!({}));
                     }
                 }
@@ -617,8 +621,10 @@ impl Host {
         let say = self.cfg.say.as_ref().map(|s| json!({"every_minutes": s.every / minute, "text": s.text}));
         let migrate = !self.cron_migrated;
         let approved = cron::approved_path(&self.state);
-        let queued: Vec<String> = self.mem.lines.iter().map(|(id, _)| id.clone()).collect();
-        let free = cron::MAX_RUNNING.saturating_sub(self.cron_running.load(Ordering::SeqCst));
+        // Still at it: a line waiting, a command running (whichever component started it).
+        let mut queued: Vec<String> = self.mem.lines.iter().map(|(id, _)| id.clone()).collect();
+        queued.extend(cron::running_ids());
+        let free = cron::free();
         let woke = self.cron_woke.swap(false, Ordering::SeqCst);
         let now = self.cron_ms(cron::now_ms());
         let d = dir.clone();
@@ -638,7 +644,12 @@ impl Host {
         if !self.cron_ok {
             self.state.log.event(Lvl::Info, "host_cron_look", json!({"ok": true}));
         }
-        (self.cron_ok, self.cron_migrated, self.mem.sends) = (true, true, l.sends);
+        if l.problem.is_some() && l.problem != self.cron_problem {
+            self.state.log.event(Lvl::Warn, "host_cron_say", json!({"migrated": false}));
+        }
+        // An old `say` that could not be made a job is tried again at each look, until it can.
+        (self.cron_ok, self.cron_migrated, self.mem.sends) = (true, l.problem.is_none(), l.sends);
+        self.cron_problem = l.problem;
         for a in l.acts {
             match a {
                 rapp_patrol::cron::Act::Line { id, message } => self.mem.lines.push_back((id, message)),
@@ -666,18 +677,18 @@ impl Host {
     /// Runs command job `job` on a task of its own; its end is recorded there, and a failure that queued a reason to wake
     /// the Host says so to the next look. What it runs and prints never goes to the log.
     fn start_command(&mut self, dir: PathBuf, job: rapp_patrol::cron::Job) {
-        let (running, woke, log) = (self.cron_running.clone(), self.cron_woke.clone(), self.state.log.clone());
+        // One run of a job at a time, and `MAX_RUNNING` in all, whichever component started them.
+        if !self.cron_guard.claim(&job.id) {
+            return;
+        }
+        let (woke, log) = (self.cron_woke.clone(), self.state.log.clone());
         let fast = 60 / self.opts.minute.clamp(1, 60) as i64;
-        running.fetch_add(1, Ordering::SeqCst);
         tokio::spawn(async move {
-            let mut r = cron::run(dir.clone(), job).await;
-            (r.started_ms, r.ended_ms) = (r.started_ms.saturating_mul(fast), r.ended_ms.saturating_mul(fast));
+            let (r, alert) = cron::run_for(dir, job, fast).await;
             log.event(if r.ok { Lvl::Info } else { Lvl::Warn }, "host_cron_run", json!({"ok": r.ok, "exit": r.exit}));
-            let done = off_thread(move || cron::finished(&dir, &r)).await;
-            if matches!(done, Some(Ok(true))) {
+            if alert {
                 woke.store(true, Ordering::SeqCst);
             }
-            running.fetch_sub(1, Ordering::SeqCst);
         });
     }
 

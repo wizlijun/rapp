@@ -266,11 +266,11 @@ class _NeedsList extends StatelessWidget {
           RappButton.accent(key: Key('need-host-${n.target}'), label: '设置 Host ›', onPressed: act('host', go)),
         ]);
       case NeedKind.hostCron:
+        // 批准 only where the whole command shows: the Host's settings (cron spec §12).
         return Row(mainAxisSize: MainAxisSize.min, children: [
-          RappButton.secondary(
-              key: Key('need-cron-reject-${n.target}'), label: '不要', onPressed: act('reject', () => _cron(n, approve: false))),
+          RappButton.secondary(key: Key('need-cron-reject-${n.target}'), label: '不要', onPressed: act('reject', () => _reject(n))),
           const SizedBox(width: 8),
-          RappButton.accent(key: Key('need-cron-approve-${n.target}'), label: '批准', onPressed: act('approve', () => _cron(n, approve: true))),
+          RappButton.accent(key: Key('need-cron-look-${n.target}'), label: '去看看', onPressed: act('look', go)),
         ]);
       case NeedKind.component:
         return RappButton.secondary(key: const Key('need-components'), label: '去看看', onPressed: act('components', go));
@@ -418,12 +418,9 @@ class _NeedsList extends StatelessWidget {
     );
   }
 
-  /// 「批准」「不要」 of a command job the Host added (cron spec §10); what came of it is said on the screen under it.
-  Future<void> _cron(NeedItem n, {required bool approve}) async {
-    final device = n.device!, job = n.title!;
-    final why = approve
-        ? await state.approveHostCron(device, job, state.hostCronSig(device, job) ?? '')
-        : await state.rejectHostCron(device, job);
+  /// 「不要」 of a command job that waits (cron spec §10); what came of it is said on the screen under it.
+  Future<void> _reject(NeedItem n) async {
+    final why = await state.rejectHostCron(n.device!, n.title!);
     if (why != null) state.say(why);
   }
 
