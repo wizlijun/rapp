@@ -10,6 +10,7 @@ pub mod install;
 pub mod names;
 pub mod ledger;
 pub mod profile;
+pub mod rename;
 pub mod round;
 pub mod rules;
 pub mod scaffold;

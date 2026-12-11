@@ -4,6 +4,7 @@
 
 use crate::config::Config;
 use crate::decide::{self, Item};
+use crate::rename::{self, NameState};
 use crate::rules::{self, Marks};
 use crate::sent::{self, Sent, SentMap};
 use crate::store::{self, Lock, Store};
@@ -86,6 +87,8 @@ pub struct Round {
     diff: Diff,
     items: Option<Vec<Item>>,
     marks: Marks,
+    /// What is kept about the old names, when it changed.
+    names: Option<NameState>,
     wakes: Vec<String>,
     errors: Vec<String>,
 }
@@ -107,6 +110,7 @@ pub struct Patrol {
     snap: Option<Snap>,
     decide_old: Option<Vec<Item>>,
     marks_old: Option<Marks>,
+    names_old: NameState,
     sent: SentMap,
     info: RoundInfo,
 }
@@ -122,6 +126,7 @@ impl Patrol {
             snap: store.load(TERMS),
             decide_old: store.load(DECIDE),
             marks_old: store.load(RULES),
+            names_old: store.load(rename::STATE).unwrap_or_default(),
             sent: store.load(sent::FILE).unwrap_or_default(),
             info: store.load(ROUND).unwrap_or_default(),
             store,
@@ -147,6 +152,7 @@ impl Patrol {
                     diff: Diff::default(),
                     items: None,
                     marks: Marks::new(),
+                    names: None,
                     wakes: Vec::new(),
                     errors: vec![format!("rapp term ls 失败：{e}")],
                 }
@@ -169,6 +175,9 @@ impl Patrol {
         if !changed.is_empty() {
             wakes.push(format!("Host 的规则文件被改了：{}", changed.join("；")));
         }
+        let (named, names) = rename::check(&self.dir, cfg, &self.names_old);
+        wakes.extend(named);
+        let names = (names != self.names_old).then_some(names);
 
         let mut emits = Vec::new();
         let mut add = |key: &str, level: &str, content: &str, force: bool| {
@@ -232,7 +241,7 @@ impl Patrol {
                 }
             }
         }
-        Round { emits, rows, fail: None, diff, items, marks, wakes, errors }
+        Round { emits, rows, fail: None, diff, items, marks, names, wakes, errors }
     }
 
     /// The items of the ask file (`ASK.md`); none when it is not used. One that cannot be read keeps the last ones.
@@ -348,6 +357,7 @@ impl Patrol {
                     round.items.as_ref().map_or(Ok(()), |i| self.store.save(DECIDE, i)),
                     self.store.save(RULES, &round.marks),
                     self.store.save(sent::FILE, &self.sent),
+                    round.names.as_ref().map_or(Ok(()), |n| self.store.save(rename::STATE, n)),
                 ];
                 errors.extend(saved.into_iter().filter_map(Result::err));
             }
@@ -586,6 +596,8 @@ pub struct Init {
     pub rules: usize,
     /// The file the report keys were taken from, and how many.
     pub imported: Option<(String, usize)>,
+    /// The old Chinese names the directory still uses (spec english-names §4.2).
+    pub old_names: Vec<String>,
 }
 
 /// Writes the default config if there is none (its `profile`: `name`, starting `today`, the local date), and keeps
@@ -617,7 +629,7 @@ pub fn init(dir: &Path, rows: &[Row], name: &str, today: NaiveDate) -> Result<In
             }
         }
     }
-    Ok(Init { config_written, terms: rows.len(), decide: items.len(), rules: marks.len(), imported })
+    Ok(Init { config_written, terms: rows.len(), decide: items.len(), rules: marks.len(), imported, old_names: rename::old_in_use(dir, &cfg) })
 }
 
 /// `rapp host emit`, before sending: the report to send, or none when it is the same as last time and was delivered.
@@ -661,6 +673,8 @@ mod tests {
             std::fs::write(d.join("巡检清单.md"), "rules").unwrap();
             std::fs::create_dir_all(d.join("实验")).unwrap();
             std::fs::write(d.join("实验/巡检日志.md"), "# 巡检日志\n").unwrap();
+            // Told to rename once already: the reminder is checked on its own (rename.rs).
+            Store::of(d).save(rename::STATE, &NameState { reminded: true, ..Default::default() }).unwrap();
             Host { t }
         }
 
