@@ -20,9 +20,9 @@
 | STATUS | 现状 | ステータス（現況） | 手上的事和最近一次巡检（`STATUS.md`） |
 | LESSONS | 经验 | 教訓 | Host 学到的做法（`LESSONS.md`） |
 | RECORD | 记录 | 記録 | Host 担过、办过的事（`RECORD.md`） |
-| crew | crew（不译） | クルー | Host 派出去干活的终端和 agent；任务上的 `crew` 也是它 |
-| task | 任务单 | タスク票 | 派给 crew 的活（`crew/<名>-task.md`） |
-| report | 交付报告 | 報告書 | crew 交回来的（`crew/<名>-report.md`） |
+| crew | 小弟 | 子分 | Host 开终端派去分担并行活的 AI：没有人格、不和东家打交道、用完就收；任务上的 `crew` 也是它。和 AI 工具自己的 subagent 不是一回事（见 2026-12-11-rapp-host-xiaodi-design.md） |
+| task | 任务单 | タスク票 | 派给小弟的活（`crew/<名>-task.md`） |
+| report | 交付报告 | 報告書 | 小弟交回来的（`crew/<名>-report.md`） |
 | lab | 实验室 | ラボ | 试验和记录（`lab/`） |
 | log | 日志 | ログ | 巡检日志和日报（`log/`） |
 | daily | 日报 | 日報 | 巡检每天往手机发的一条汇总 |
