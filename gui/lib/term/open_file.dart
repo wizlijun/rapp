@@ -14,6 +14,7 @@ import '../view/show_copy.dart';
 import '../view/reader.dart';
 import '../view/web_page.dart' show openLink;
 import 'files_api.dart';
+import 'link_api.dart' show ShareLinkTarget;
 import 'folder_page.dart' show openFolder;
 import 'get_progress.dart';
 import 'term_select.dart' show FileTarget, TermTarget, UrlTarget;
@@ -44,6 +45,9 @@ String _words(String? why) => switch (why) {
       'no session' => '那个终端已经结束',
       _ => '没有取到',
     };
+
+/// [_words], for 分享外链.
+String fileWords(String? why) => _words(why);
 
 /// Why its device did not open a file.
 String _thereWords(String? why) => switch (why) {
@@ -83,6 +87,7 @@ class FileOpener {
     this.reveal,
     this.executable,
     this.previews = false,
+    this.linkOf,
   });
 
   final FilesApi api;
@@ -128,6 +133,9 @@ class FileOpener {
   /// A picture or video is got as a preview first, which its page can get the file itself from (spec §18): on a phone or
   /// tablet.
   final bool previews;
+
+  /// Who makes a link for the file that has this path on [device] (分享外链); null: none can be made.
+  final ShareLinkTarget? Function(String source)? linkOf;
 
   final _note = ValueNotifier<String?>(null);
   Timer? _noteTimer;
@@ -250,7 +258,8 @@ class FileOpener {
             deviceName: deviceName,
             staleLine: stale,
             beside: beside?.call(f.path),
-            preview: preview),
+            preview: preview,
+            link: linkOf?.call(f.path)),
         os: os, openLocal: openLocal, reveal: reveal, executable: executable, view: (f) async {
       if (await view(f)) return;
       final told = '${nameOf(f.source)} 取到了，再点一次就打开';

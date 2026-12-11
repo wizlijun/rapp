@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/labels.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/term/files_api.dart';
+import 'package:rapp/term/link_api.dart';
 
 /// A tiny fake of rapp-service's IPC (§3), bound to an ephemeral port.
 class FakeService {
@@ -186,7 +187,7 @@ class FakeService {
         case 'res_ls' || 'res_get' when holdFiles:
           s.done.then((_) {}, onError: (_) {});
           filesHeld.add(s);
-        case 'res_ls' || 'res_get' || 'res_open' || 'res_dir' when replies[m['cmd']] != null:
+        case 'res_ls' || 'res_get' || 'res_open' || 'res_dir' || 'res_link' when replies[m['cmd']] != null:
           s.write('${jsonEncode(replies[m['cmd']])}\n');
         case 'set_component':
           s.write('${jsonEncode(replies['set_component'] ?? {'ok': true, 'component': {'id': m['id'], 'on': m['on']}})}\n');
@@ -1256,6 +1257,30 @@ void main() {
         }
         svc.replies['res_open'] = {'ok': true};
         await expectLater(files.openThere('111', 'rapp://1'), throwsA(isA<FileError>()));
+      });
+
+      test('asks its service for a link, and says why not', () async {
+        const s = <String, Object>{'base': 'https://s', 'key': 'k', 'days': 30};
+        svc.replies['res_link'] = {'ok': true, 'url': 'https://s/x', 'expires_at': 5, 'updated': true};
+        final l = await files.link('111', term: 't', path: '/w/a.md', settings: s);
+        expect((l.url, l.expiresAt, l.updated), ('https://s/x', 5, true));
+        expect(svc.received.last, {'cmd': 'res_link', 'device': '111', 'term': 't', 'path': '/w/a.md', 'base': 'https://s', 'key': 'k', 'days': 30});
+        svc.replies['res_link'] = {'ok': false, 'error': 'too big', 'name': 'a.png'};
+        await expectLater(files.link('111', path: '/a', settings: s),
+            throwsA(isA<LinkError>().having((e) => (e.why, e.name), 'why', ('too big', 'a.png'))));
+        svc.replies['res_link'] = {'ok': false, 'error': 'unknown cmd'};
+        await expectLater(files.link('111', path: '/a', settings: s), throwsA(isA<FileError>().having((e) => e.why, 'why', 'old service')));
+        svc.replies['res_link'] = {'ok': true};
+        await expectLater(files.link('111', path: '/a', settings: s), throwsA(isA<FileError>().having((e) => e.why, 'why', 'bad reply')));
+      });
+
+      test('a link from a service that is not running fails with its words, not an exception of the service', () async {
+        final dead = ServiceFiles(ServiceMonitor(readToken: () async => null, port: 1));
+        await expectLater(dead.link('111', path: '/a', settings: const {}),
+            throwsA(isA<FileError>().having((e) => e.why, 'why', 'service not running')));
+        svc.replies['res_link'] = {'ok': false};
+        await expectLater(files.link('111', path: '/a', settings: const {}),
+            throwsA(isA<LinkError>().having((e) => e.why, 'why', 'bad reply')));
       });
 
       test('says what is in a folder, and why not', () async {

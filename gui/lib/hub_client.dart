@@ -12,6 +12,7 @@ import 'load_model.dart';
 import 'log_view.dart';
 import 'state/service_switch.dart';
 import 'term/files_api.dart';
+import 'term/link_api.dart';
 import 'term/lease.dart' show LeaseApi;
 import 'term/term_id.dart';
 import 'terminal_apps.dart';
@@ -68,8 +69,11 @@ class ProcessHubTransport implements HubTransport {
 }
 
 class HubException implements Exception {
-  HubException(this.message, {this.state});
+  HubException(this.message, {this.state, this.name});
   final String message;
+
+  /// With `too big` from 分享外链: the file that is too big, when the device said.
+  final String? name;
 
   /// With a `busy` 收起: the state its program is in (`working`, `blocked`…), when the device said; none when its
   /// terminal did not answer.
@@ -1431,7 +1435,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     if (p != null) {
       if (event == 'error') {
         p.completer.completeError(
-            HubException('${m['error'] ?? 'unknown error'}', state: m['state'] is String ? m['state'] as String : null));
+            HubException('${m['error'] ?? 'unknown error'}',
+                state: m['state'] is String ? m['state'] as String : null, name: m['name'] is String ? m['name'] as String : null));
       } else {
         p.completer.complete(m);
       }
@@ -1523,7 +1528,7 @@ class HubLeases implements LeaseApi {
 }
 
 /// The files of sessions on a phone or tablet, which has no service: the hub asks the other device itself.
-class HubFiles implements FilesApi {
+class HubFiles implements FilesApi, LinkApi {
   HubFiles(this.hub);
   final HubClient hub;
 
@@ -1557,6 +1562,15 @@ class HubFiles implements FilesApi {
       return openedIn(await hub._request({'cmd': 'res_open', 'id': device, 'addr': addr}, 'res_open'));
     } on HubException catch (e) {
       throw FileError(e.message);
+    }
+  }
+
+  @override
+  Future<Linked> link(String device, {String? term, required String path, required Map<String, Object> settings}) async {
+    try {
+      return linkedIn(await hub._request({'cmd': 'res_link', 'id': device, 'term': ?term, 'path': path, ...settings}, 'res_link'));
+    } on HubException catch (e) {
+      throw LinkError(e.message, name: e.name);
     }
   }
 

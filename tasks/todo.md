@@ -4367,3 +4367,25 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 10. 手机（iPhone、安卓手机）：Host 卡片菜单有「重新上岗…」；「设置…」进去页脚有「重新上岗…」/「立即上岗」，窄屏不挤、不溢出；横幅的两个按钮点得到。
 - [ ] 11. 设置页：横幅点「退回上次」后消失，页上说「退回了上次的设置，已生效」；横幅在时切页签还在，关掉页面再开就没了；之后一次写入成功横幅也没了。
 - [ ] 12. 旧版设备（没有 `host_act`）：写入后说「写好了，这台设备的 rApp 版本旧，要等下一轮巡检才用上」，不出横幅；「重新上岗…」说版本太旧。
+
+## 分享外链（feat/share-link，2026-12-11）
+
+规格 `2026-12-11-rapp-share-link-design.md`；计划 `docs/superpowers/plans/2026-12-11-rapp-share-link.md`。全程用假 Worker 测过，没有任何测试连过真的 NoteMD Worker，下面都要上真机、连真 Worker。
+
+- [ ] Mac：「中心服务」那一行填 NoteMD Worker 的地址和密钥 → 打开一个带图片的会话 Markdown → 分享外链 → 链接在浏览器里能打开，图片显示，深色模式跟着系统
+- [ ] 同一份文档改过再分享：链接不变，内容是新的
+- [ ] 选「永久」连真 Worker：第二天页面和图片仍能打开（KV 和 R2 的 100 年有效期生效）
+- [ ] iPhone Duo 和安卓平板：文档页 → 分享外链 → 提示里的「分享」能拉起系统分享面板
+- [ ] 资源页里的 jpg、mp4、PDF 各分享一次（PDF 应提示「这种文件还不能生成链接」）
+- [ ] 对方设备是旧版本：提示「对方的 rApp 要升级才能生成外链」
+- [ ] 终端里 `rapp res link <文件>`：有中心服务文档时出链接；没填时提示「先在 rApp 的中心服务设置里填分享外链」
+- [ ] Windows 机器：跑 `scripts/check-windows.ps1`（走 curl.exe 的路径）
+- 门禁（本分支，Mac）：cargo test、clippy -D warnings、flutter analyze、flutter test 通过；`the_host_is_marked_while_the_component_is_on` 在合并 main 后通过（是 main 上修好的）；Windows 只在 Mac 上用 clippy 对 x86_64-pc-windows-msvc 做过类型检查，没在 Windows 机器上跑过门禁
+
+## 偶发测试修复（fix/flaky-rust-tests）真机验收
+
+只有一处改了产品代码：rapp-term 看前台程序时，刚 fork、还没 exec 完的子进程（名字还是 rapp-term）不算数（`term/src/pty/fg.rs` 的 `Fg::update_with`）。
+
+- [ ] 1. Mac 上反复新开文本终端（⌘T 或 `rapp term open`，开 10 次以上）：窗口标题一开始就是「~ · zsh」这类，不会先闪一下「rapp-term」。
+- [ ] 2. 开着历史记录的终端：`hist/<key>.jsonl` 里没有 `"t":"prog"` 且程序名是 `rapp-term` 的行。
+- [ ] 3. 在终端里再跑一层 `rapp-term run -- zsh`：外层窗口标题照常显示里面那个程序的名字（进程组里别的进程叫 rapp-term 照常认）。再试 `exec rapp-term run -- zsh`：外层标题变成 rapp-term，里面跑 claude 时外层不再当成 shell 在前台（发进来的字不按 shell 命令处理）。

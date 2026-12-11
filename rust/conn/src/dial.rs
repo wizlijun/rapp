@@ -51,6 +51,8 @@ pub const RES_OPEN_WAIT: Duration = Duration::from_secs(45);
 /// How long the reply to `host_act` may take: the device waits up to 50 s for its Host to come back after 重新上岗, and
 /// answers then whatever came of it.
 const HOST_ACT_WAIT: Duration = Duration::from_secs(60);
+/// How long the reply to `res_link` may take: the device reads the file and sends it to the sharing service.
+pub const RES_LINK_WAIT: Duration = Duration::from_secs(300);
 /// At most this many LAN addresses are tried, from each list.
 const MAX_LAN: usize = 3;
 /// How long the relay's answer about a device (`connect`) serves the relayed requests that
@@ -788,6 +790,7 @@ pub fn reply_wait(op: &Op) -> Duration {
         Op::TermCmd { .. } => TERM_CMD_WAIT,
         Op::ResOpen { .. } => RES_OPEN_WAIT,
         Op::HostAct { .. } => HOST_ACT_WAIT,
+        Op::ResLink { .. } => RES_LINK_WAIT,
         _ => REPLY_WAIT,
     }
 }
@@ -989,6 +992,8 @@ mod tests {
     #[test]
     fn only_an_app_that_starts_may_take_longer() {
         assert_eq!(reply_wait(&Op::ResOpen { term: "t".into(), path: "/p".into() }), RES_OPEN_WAIT);
+        let link = Op::ResLink { term: "t".into(), path: "/p".into(), base: "b".into(), key: rapp_net::msg::Secret("k".into()), days: 30 };
+        assert_eq!(reply_wait(&link), RES_LINK_WAIT);
         assert_eq!(reply_wait(&Op::ResList { term: "t".into(), dirs: false }), REPLY_WAIT);
         assert_eq!(reply_wait(&Op::Ping), REPLY_WAIT);
     }

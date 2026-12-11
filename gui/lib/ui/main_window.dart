@@ -300,7 +300,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
         builder: (context, _) => StateServiceRow(
             key: const ValueKey('state-service-local'), api: m, nameOf: state.deviceName, localId: m.status?.id),
       ),
-      if (state.stateSync != null) StateSection(sync: state.stateSync!),
+      if (state.stateSync != null) StateSection(sync: state.stateSync!, shareLink: state.shareLinkDoc),
       if (state.stateSync != null)
         SyncSection(
           state: state,
@@ -336,7 +336,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
               IosLocalSection(hub: hub, prefs: state.prefs, onPrefs: state.savePrefs, data: state.data, names: state.names),
         ),
       // Whether the pad found the network's 中心服务 (through its share), as on the desktop's 本机.
-      if (state.stateSync != null) StateSection(sync: state.stateSync!),
+      if (state.stateSync != null) StateSection(sync: state.stateSync!, shareLink: state.shareLinkDoc),
       if (state.stateSync != null)
         SyncSection(
           state: state,
@@ -490,6 +490,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                                           relocate: widget.relocator,
                                           hooks: widget.hooks,
                                           stateSync: state.stateSync,
+                                          shareLink: state.shareLinkDoc,
                                         ),
                                       ),
                                 // The shell never pops anything up for an update: just the dot (K27).

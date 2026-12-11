@@ -18,6 +18,7 @@ import 'copy_page.dart';
 import 'doc_actions.dart';
 import 'doc_companions.dart';
 import 'md_view.dart' show copyAt, leadsOut;
+import 'share_link.dart' show shareMenu;
 import 'show_copy.dart';
 import 'viewer_page.dart' show KeepKeys, ViewerPage, openViewer;
 import 'web_page.dart';
@@ -185,7 +186,9 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  Future<void> _share() async {
+  Future<void> _share() => shareMenu(context, file: _shareFile, link: widget.file.link);
+
+  Future<void> _shareFile() async {
     try {
       await _ch.share(widget.file.path);
     } catch (_) {
@@ -199,13 +202,15 @@ class _ReaderPageState extends State<ReaderPage> {
     final to = copyAt(_dir, rel);
     if (to == null) return _tell(leadsOut(_dir, rel) ? '这里打不开这个链接' : '这个文件没有取来');
     final source = f.source, sep = source.contains('/') ? '/' : r'\';
+    final there = source.substring(0, source.length - nameOf(source).length) + to.below.join(sep);
     // It need not be from the same time as this one.
     final next = ViewFile(
       path: to.path,
-      source: source.substring(0, source.length - nameOf(source).length) + to.below.join(sep),
+      source: there,
       device: f.device,
       deviceName: f.deviceName,
       staleLine: f.staleLine == null ? null : gotWords(cameAt(to.path)),
+      link: f.link?.withPath(there),
     );
     try {
       await showCopy(next, view: (n) async {

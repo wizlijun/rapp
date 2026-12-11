@@ -68,7 +68,7 @@ class SettingsPage extends StatelessWidget {
                   children: [
                     if (hub != null)
                       IosLocalSection(hub: hub, prefs: state.prefs, onPrefs: state.savePrefs, data: state.data, names: state.names),
-                    if (state.stateSync != null) StateSection(sync: state.stateSync!),
+                    if (state.stateSync != null) StateSection(sync: state.stateSync!, shareLink: state.shareLinkDoc),
                     if (state.stateSync != null)
                       SyncSection(
                         state: state,

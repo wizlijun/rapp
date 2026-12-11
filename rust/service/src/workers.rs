@@ -175,7 +175,7 @@ fn capabilities_base(graphical: bool, terminal: bool, perms: &Value, prelogin: b
     if reply_capable(caps["terminal"] == true) {
         caps["reply"] = json!(true);
     }
-    // Sessions' handed-over files (res_list/res_dir/res_get/res_put/res_open) and `rapp term` from another device (term_cmd) go with
+    // Sessions' handed-over files (res_list/res_dir/res_get/res_put/res_open/res_link) and `rapp term` from another device (term_cmd) go with
     // terminals.
     if terminal {
         caps["res"] = json!(true);

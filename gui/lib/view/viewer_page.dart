@@ -20,6 +20,7 @@ import 'doc_companions.dart';
 import 'md_blocks.dart';
 import 'md_view.dart';
 import 'reader.dart' show openView;
+import 'share_link.dart' show shareMenu;
 import 'show_copy.dart';
 import 'video_page.dart';
 import 'web_page.dart' show openLink;
@@ -146,7 +147,8 @@ class _ViewerPageState extends State<ViewerPage> {
         device: _file.device,
         deviceName: _file.deviceName,
         staleLine: note,
-        beside: _file.beside);
+        beside: _file.beside,
+        link: _file.link);
     try {
       await showCopy(f, view: (f) async {
         if (mounted) setState(() => _file = f);
@@ -196,7 +198,9 @@ class _ViewerPageState extends State<ViewerPage> {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
-  Future<void> _share() async {
+  Future<void> _share() => shareMenu(context, file: _shareFile, link: _file.link);
+
+  Future<void> _shareFile() async {
     try {
       await mobileChannel.share(_file.path);
     } catch (_) {
@@ -229,7 +233,13 @@ class _ViewerPageState extends State<ViewerPage> {
     // It need not be from the same time as this one.
     final stale = _file.staleLine == null ? null : gotWords(cameAt(to.path));
     try {
-      final next = ViewFile(path: to.path, source: source, device: _file.device, deviceName: _file.deviceName, staleLine: stale);
+      final next = ViewFile(
+          path: to.path,
+          source: source,
+          device: _file.device,
+          deviceName: _file.deviceName,
+          staleLine: stale,
+          link: _file.link?.withPath(source));
       await showCopy(next, view: (f) async {
         if (mounted) await openView(context, f);
       });
