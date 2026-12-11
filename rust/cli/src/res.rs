@@ -30,6 +30,7 @@ pub enum What {
     Ls { at: Option<Target> },
     Get { addr: String },
     Put { files: Vec<String>, to: Target },
+    Link { file: String },
 }
 
 /// A session, of this device without `device`.
@@ -64,21 +65,22 @@ pub fn parse(args: &[String]) -> Result<(What, bool), String> {
     if let Some(flag) = words.iter().find(|a| a.starts_with("--")) {
         return Err(format!("不认识的选项：{flag}"));
     }
-    let Some((verb, rest)) = words.split_first() else { return Err("要写 add、card、toc、ls、get 或 put".into()) };
+    let Some((verb, rest)) = words.split_first() else { return Err("要写 add、card、toc、ls、get、put 或 link".into()) };
     if to.is_some() && *verb != "put" {
         return Err("不认识的选项：--to".into());
     }
     let what = match (verb.as_str(), rest) {
-        ("add" | "card" | "toc" | "put", []) => return Err("要写文件".into()),
+        ("add" | "card" | "toc" | "put" | "link", []) => return Err("要写文件".into()),
         ("add", files) => What::Add { files: files.iter().map(|f| f.to_string()).collect() },
         ("card", [f]) => What::Beside { kind: Kind::Card, file: f.to_string() },
         ("toc", [f]) => What::Beside { kind: Kind::Toc, file: f.to_string() },
+        ("link", [f]) => What::Link { file: f.to_string() },
         ("ls", []) => What::Ls { at: None },
         ("ls", [t]) => What::Ls { at: Some(target(t)?) },
         ("get", []) => return Err("要写地址".into()),
         ("get", [a]) => What::Get { addr: a.to_string() },
         ("put", files) => What::Put { files: files.iter().map(|f| f.to_string()).collect(), to: target(&to.ok_or("要写 --to <设备>/<会话>")?)? },
-        ("card" | "toc" | "ls" | "get", [_, extra, ..]) => return Err(format!("多写了：{extra}")),
+        ("card" | "toc" | "ls" | "get" | "link", [_, extra, ..]) => return Err(format!("多写了：{extra}")),
         (other, _) => return Err(format!("不认识的命令：res {other}")),
     };
     Ok((what, json))
@@ -267,7 +269,77 @@ pub async fn run(what: What, json: bool) {
             out.ok(r, &path);
         }
         What::Put { files, to } => put(out, files, to).await,
+        What::Link { file } => link(out, file).await,
     }
+}
+
+const NO_SETTINGS: &str = "先在 rApp 的中心服务设置里填分享外链";
+/// A link may take long: the service gives up after 280 s, this after 300.
+const LINK_CALL: Duration = Duration::from_secs(300);
+
+/// The 分享外链 settings the center document `share-link` holds, as the service takes them: base and key not empty,
+/// days one of 0 (永久), 7, 30, 90.
+pub(crate) fn settings_of(doc: &Value) -> Option<Value> {
+    let text = |k: &str| doc[k].as_str().filter(|s| !s.is_empty());
+    let days = doc["days"].as_u64().filter(|d| [0, 7, 30, 90].contains(d))?;
+    Some(json!({"base": text("base")?, "key": text("key")?, "days": days}))
+}
+
+/// What is printed for a link: its address and, when it expires, in how many days.
+fn link_lines(r: &Value, days: u64) -> String {
+    let url = plain(r["url"].as_str().unwrap_or(""));
+    if r["expires_at"].is_null() || days == 0 {
+        url
+    } else {
+        format!("{url}\n{days} 天后失效")
+    }
+}
+
+/// Why a link was not made, when it is about the link; `name` is the file that is too big.
+fn link_word(error: &str, name: Option<&str>) -> Option<(&'static str, String)> {
+    Some(match error {
+        "unsupported kind" => ("unsupported", "这种文件还不能生成链接".into()),
+        "too big" => ("failed", format!("{} 太大了：网页最多 25 MB，图片和视频最多 50 MB", plain(name.unwrap_or("这个文件")))),
+        "bad key" => ("refused", "分享外链的密钥不对，在中心服务设置里改".into()),
+        "unknown op" => ("unsupported", "对方的 rApp 要升级才能生成外链".into()),
+        "bad settings" => ("usage", NO_SETTINGS.into()),
+        _ => return None,
+    })
+}
+
+/// `rapp res link <文件>`: the file as a link, with the settings of the center service.
+async fn link(out: Out, file: String) {
+    let url = match crate::center::url().await {
+        Ok(u) => u,
+        Err(crate::center::Why::NoService) => out.fail("not_running", NOT_RUNNING, None),
+        Err(crate::center::Why::NoCenter | crate::center::Why::TooOld) => out.fail("usage", NO_SETTINGS, None),
+        Err(e) => out.fail("failed", &e.to_string(), None),
+    };
+    let settings = match crate::center::get_doc(&url, "share-link").await {
+        Ok((_, doc)) => settings_of(&doc),
+        Err(crate::center::Why::TooOld) => None,
+        Err(e) => out.fail("failed", &e.to_string(), None),
+    };
+    let Some(settings) = settings else { out.fail("usage", NO_SETTINGS, None) };
+    let days = settings["days"].as_u64().unwrap_or(0);
+    let mut cmd = json!({"cmd":"res_link","path":absolute(&file)});
+    cmd.as_object_mut().unwrap().extend(settings.as_object().unwrap().clone());
+    let r = match ipc::call(cmd, LINK_CALL).await {
+        Ok(r) => r,
+        Err(Gone) => out.fail("not_running", NOT_RUNNING, None),
+    };
+    if r["ok"] != true {
+        let e = r["error"].as_str().unwrap_or("");
+        let (code, line) = match link_word(e, r["name"].as_str()) {
+            Some(w) => w,
+            // This device's own service, from before the command.
+            None if e == "unknown cmd" => failure("old version", HERE),
+            None => failure(e, HERE),
+        };
+        out.fail(code, &line, None);
+    }
+    let v = json!({"url": r["url"], "expires_at": r["expires_at"], "updated": r["updated"]});
+    out.ok(v, &link_lines(&r, days))
 }
 
 /// `f` from here as an absolute path: the service has another working directory.
@@ -396,9 +468,37 @@ mod tests {
         assert_eq!(p("put a --to --json"), Err("--to 后面要写 <设备>/<会话>".into()));
         assert_eq!(p("put a --to mini"), Err("要写成 <设备>/<会话>：mini".into()));
         assert_eq!(p("add a --to mini/t"), Err("不认识的选项：--to".into()));
-        assert_eq!(p(""), Err("要写 add、card、toc、ls、get 或 put".into()));
+        assert_eq!(p(""), Err("要写 add、card、toc、ls、get、put 或 link".into()));
         assert_eq!(p("rm x"), Err("不认识的命令：res rm".into()));
         assert_eq!(p("add --bad"), Err("不认识的选项：--bad".into()));
+    }
+
+    #[test]
+    fn link_parses() {
+        assert_eq!(p("link a.md"), Ok((What::Link { file: "a.md".into() }, false)));
+        assert_eq!(p("link a.md --json"), Ok((What::Link { file: "a.md".into() }, true)));
+        assert_eq!(p("link"), Err("要写文件".into()));
+        assert_eq!(p("link a b"), Err("多写了：b".into()));
+    }
+
+    #[test]
+    fn settings_come_from_the_center_document() {
+        let doc = json!({"base":"https://s","key":"k","days":30,"set":1});
+        assert_eq!(settings_of(&doc), Some(json!({"base":"https://s","key":"k","days":30})));
+        for no in [json!(null), json!({}), json!({"base":"","key":"k","days":30}), json!({"base":"https://s","key":"k","days":5})] {
+            assert_eq!(settings_of(&no), None, "{no}");
+        }
+    }
+
+    #[test]
+    fn what_is_printed() {
+        assert_eq!(link_lines(&json!({"ok":true,"url":"https://s/x","expires_at":1}), 30), "https://s/x\n30 天后失效");
+        assert_eq!(link_lines(&json!({"ok":true,"url":"https://s/x","expires_at":null}), 0), "https://s/x");
+        assert_eq!(link_word("unsupported kind", None).unwrap().1, "这种文件还不能生成链接");
+        assert_eq!(link_word("too big", Some("a.png")).unwrap().1, "a.png 太大了：网页最多 25 MB，图片和视频最多 50 MB");
+        assert_eq!(link_word("bad key", None).unwrap().1, "分享外链的密钥不对，在中心服务设置里改");
+        assert_eq!(link_word("unknown op", None).unwrap().1, "对方的 rApp 要升级才能生成外链");
+        assert!(link_word("gone", None).is_none());
     }
 
     #[test]
