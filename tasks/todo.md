@@ -4115,7 +4115,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 12. 手机上走一遍提醒 → 上岗 → 设置。
 - [ ] Windows 门禁：在 Windows 机器上跑 `scripts/check-windows.ps1`，过了再合并。
 - 说明：这台 Mac 的 ~/rapp Host 目录 2026-12-11 已手工迁成英文名；里面的技能还是旧说法，要等发版后跑 `rapp host install` 才更新。
-- 没做：`rapp host rename` 和旧名提醒（英文名规格 §4.2/§4.3）。
+- `rapp host rename` 和旧名提醒（英文名规格 §4.2/§4.3）已在 feat/host-rename 做完，真机检查见「Host 目录改英文名：rename 和旧名提醒」一节。
 
 ## Host 卡片（feat/host-card，2026-12-11，规格 §8 验收）
 
@@ -4145,6 +4145,16 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 3. Host 不带 `--note`：显示「Host 没说为什么」。
 - [ ] 4. 终端窗口：宽窗口看到标题和命令，能按 y；窄窗口只能按 n。
 - [ ] 5. 手机装旧版 app：看到新标题，按钮照常能用。
+
+## 给人看的字都说人话
+
+这一节是 feat/plain-everywhere 的真机检查（规格 docs/superpowers/specs/2026-12-11-rapp-plain-words-everywhere-design.md「实机检查」1–5）。
+
+- [ ] 1. 组件页里 Host 的原因读起来没有文件名和命令；有「怎么改 ▾」的展开能看到要改的设置。
+- [ ] 2. Agent 做完时最后一句带 Markdown 和长路径：手机首页和电脑「需要你」显示清理后的话，「看原文 ▾」能展开。
+- [ ] 3. 确认卡片上的字和以前完全一样。
+- [ ] 4. 在一个项目里 `rapp ctx speak on`：`AGENTS.md` / `CLAUDE.md` 多一节；再跑一次不重复；`off` 后恢复原样。
+- [ ] 5. 没跑 `speak on` 的项目：一切照旧能用。
 
 ## Host 目录里两份 skill 要重新复制
 
@@ -4187,6 +4197,17 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.184`（`16676c92` / `02ebf04b`，覆盖 `feat/host-card` Host 独立卡片样式、左侧竖条状态色、头像合并状态点、标题带模型名、总览设备列置顶、设备菜单创建/唤醒/定位、卡片菜单设置与下岗，及手机首页顶置 Host 卡片）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.184](https://github.com/wizlijun/rapp/releases/tag/v0.15.184) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
 - [x] 通过 26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code`（0 警告）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及全部 11 个受影响 Flutter 测试套件（`+125` 零失败）；`v0.15.184`（源码 `ec988128`）双格式包逐字节对比（87 文件含 15 份许可文件 + 5 个终端字体 + 24 个阅读器资产 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd `rapp-term` 驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.184` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-11-linux-015184-parity.md`。
+
+## Host 目录改英文名：rename 和旧名提醒（feat/host-rename，2026-12-11，英文名规格 §5 验收）
+
+自动测试已覆盖第 2–7 条（`rust/patrol/src/rename.rs`、`rust/cli/tests/host_rename.rs`）。下面是在真目录上看的。**不要在 `~/rapp/agent/250068177` 上直接跑 `--yes`**：它已经手工迁过，要试就复制一份。
+
+- [ ] 1. 在临时目录造一份旧式 Host 目录（8 个中文名说明文件、`派活/`、`实验/`，`rapp-host.json` 写明中文名），`cp -R` 一份当副本，`rapp host rename --dir <副本>`：清单里有 §2 的各项、每个文件改几处、`lab/` 里认不出的中文名；`diff -r` 原件和副本一个字节不差。
+- [ ] 2. 同一份 `--yes`：`rapp host patrol --dir <副本> --dry-run` 照跑；`CLAUDE.md` 里没有 `等你定.md`；`.rapp-host/rename-backup-*` 里是原样。
+- [ ] 3. 副本上开组件巡检（或手动 `rapp host patrol`）：下一轮叫醒里有「Host 目录的文件换成了英文名」，没有「规则文件被改了」；再手动建 `等你定.md`，下一轮有「又出现了 等你定.md」。
+- [ ] 4. 这台 Mac 的真目录（已手工迁）：发版后第一轮巡检不提醒改名；`rapp host rename` 只列出 `lab/` 里认不出的中文名，说「没有要改的」。
+- [ ] 5. 发版后在真目录跑 `rapp host install --harness claude`：技能里有「不运行 `rapp host rename`」和三条新的叫醒原因。
+- [ ] 6. Windows 门禁（`scripts/check-windows.ps1`）过：rename 的测试在 Windows 上照样过（路径、改名重试）。
 
 ## Host 的 AI 工具：一张表 + 「其他…」（feat/host-ai-tools，2026-12-11）
 

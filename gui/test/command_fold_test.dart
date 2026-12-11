@@ -21,6 +21,13 @@ void main() {
     await tester.pumpWidget(f('weird \$(x)', true));
     expect(find.text('weird \$(x)'), findsOneWidget);
   });
+  testWidgets('the label is the caller\'s', (tester) async {
+    await tester.pumpWidget(_app(const CommandFold(command: 'x', label: '看原文')));
+    expect(find.text('看原文 ▾'), findsOneWidget);
+    await tester.tap(find.text('看原文 ▾'));
+    await tester.pump();
+    expect(find.text('看原文 ▴'), findsOneWidget);
+  });
   testWidgets('open shows the command at once', (tester) async {
     await tester.pumpWidget(_app(const CommandFold(command: 'foo', open: true)));
     expect(find.text('foo'), findsOneWidget);

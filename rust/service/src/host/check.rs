@@ -2,6 +2,7 @@
 //! do everything without asking? Then it is not started. What is read of a harness's own files is only the one setting
 //! the table names; nothing else of them goes anywhere.
 
+use crate::components::Why;
 use rapp_term::gate::split::prog_name;
 use std::path::Path;
 
@@ -10,9 +11,9 @@ use std::path::Path;
 pub enum Check {
     Fine,
     /// Every check off: why, for the user, in words that name the place and not what else is there.
-    AllowAll(String),
+    AllowAll(Why),
     /// Started, but one thing is worth saying (Claude Code without `Bash(osascript *)` in its deny list).
-    Warn(String),
+    Warn(Why),
     /// A program not in the table: started, but nothing was checked.
     Unknown(String),
 }
@@ -23,26 +24,26 @@ pub fn check(start: &[String], dir: &Path, home: &Path) -> Check {
     let Some(prog) = start.first().map(|p| prog_name(p).to_ascii_lowercase()) else { return Check::Fine };
     if rapp_term::gate::allow_all(start) {
         let flag = start[1..].iter().find(|a| a.starts_with('-')).cloned().unwrap_or_default();
-        return Check::AllowAll(format!("启动命令里有让 {prog} 不再请示的选项（{flag}），去掉后再开"));
+        return Check::AllowAll(Why::with_fix(ALLOW_ALL_SAY, format!("启动命令里去掉 {flag}")));
     }
     match prog.as_str() {
         "claude" => {
             for f in [dir.join(".claude/settings.json"), dir.join(".claude/settings.local.json"), home.join(".claude/settings.json")] {
                 if claude_bypass(&f) {
-                    return Check::AllowAll(format!("{} 里 permissions.defaultMode 是 bypassPermissions，改掉后再开", shown(&f, home)));
+                    return Check::AllowAll(Why::with_fix(ALLOW_ALL_SAY, format!("{} 里的 permissions.defaultMode 不要用 bypassPermissions", shown(&f, home))));
                 }
             }
             // osascript is a Mac's: nothing to say elsewhere.
             if !cfg!(target_os = "macos") || claude_denies_osascript(dir, home) {
                 Check::Fine
             } else {
-                Check::Warn(OSASCRIPT_WARN.into())
+                Check::Warn(osascript_warn())
             }
         }
         "codex" => {
             let f = home.join(".codex/config.toml");
             match codex_full_access(&f) {
-                true => Check::AllowAll(format!("{} 里 sandbox_mode 是 danger-full-access，改掉后再开", shown(&f, home))),
+                true => Check::AllowAll(Why::with_fix(ALLOW_ALL_SAY, format!("{} 里的 sandbox_mode 不要用 danger-full-access", shown(&f, home)))),
                 false => Check::Fine,
             }
         }
@@ -68,7 +69,7 @@ fn agy(start: &[String], dir: &Path, home: &Path) -> Check {
         Some(v) if v.trim_start().starts_with('{') => Some((None, serde_json::from_str::<serde_json::Value>(v).ok())),
         Some(v) => match rapp_term::gate::agy_settings_path(v, &at) {
             Some(f) if read(&f).is_some() => Some((Some(f.clone()), read(&f))),
-            _ => return Check::AllowAll(format!("读不了启动命令里 --settings 指的文件（{v}），看不出它放不放行，改好后再开")),
+            _ => return Check::AllowAll(Why::with_fix(ALLOW_ALL_SAY, format!("启动命令的 --settings 指向的文件（{v}）读不了，改成能读的"))),
         },
     };
     let user = home.join(AGY_SETTINGS);
@@ -77,13 +78,20 @@ fn agy(start: &[String], dir: &Path, home: &Path) -> Check {
         _ => (Some(user.clone()), read(&user).map_or(serde_json::Value::Null, |v| v["toolPermission"].clone())),
     };
     match (mode == "always-proceed", file) {
-        (true, Some(f)) => Check::AllowAll(format!("{} 里 toolPermission 是 always-proceed，改掉后再开", shown(&f, home))),
-        (true, None) => Check::AllowAll("启动命令的 --settings 里 toolPermission 是 always-proceed，去掉后再开".into()),
+        (true, Some(f)) => Check::AllowAll(Why::with_fix(ALLOW_ALL_SAY, format!("{} 里的 toolPermission 不要用 always-proceed", shown(&f, home)))),
+        (true, None) => Check::AllowAll(Why::with_fix(ALLOW_ALL_SAY, "启动命令的 --settings 里的 toolPermission 不要用 always-proceed")),
         _ => Check::Fine,
     }
 }
 
-pub const OSASCRIPT_WARN: &str = "建议在 Host 的拒绝名单里加 Bash(osascript *)：它能用 osascript 往终端里模拟按键，冒充你按允许";
+const ALLOW_ALL_SAY: &str = "启动的程序被设成什么都不问你就做，改回来再开";
+
+pub const OSASCRIPT_SAY: &str = "Host 能模拟按键替你点「允许」，建议关掉";
+pub const OSASCRIPT_FIX: &str = "在 Host 的 .claude/settings.json 的 permissions.deny 里加 Bash(osascript *)";
+
+pub fn osascript_warn() -> Why {
+    Why::with_fix(OSASCRIPT_SAY, OSASCRIPT_FIX)
+}
 
 /// Whether one of Claude Code's settings files denies all of `osascript` in `permissions.deny`: the Host directory's two,
 /// or the user's `~/.claude/settings.json` (the only file of the user's scope).
@@ -184,7 +192,7 @@ mod tests {
         std::fs::create_dir_all(home.join(".codex")).unwrap();
         let c = |a: &[&str]| check(&argv(a), &dir, &home);
         if cfg!(target_os = "macos") {
-            assert_eq!(c(&["claude"]), Check::Warn(OSASCRIPT_WARN.into()), "no deny list: a warning, not a stop");
+            assert_eq!(c(&["claude"]), Check::Warn(osascript_warn()), "no deny list: a warning, not a stop");
         } else {
             assert_eq!(c(&["claude"]), Check::Fine, "osascript is a Mac's");
         }
@@ -193,7 +201,7 @@ mod tests {
         std::fs::write(dir.join(".claude/settings.json"), r#"{"permissions":{"deny":["Bash(osascript *)"]}}"#).unwrap();
         assert_eq!(c(&["codex"]), Check::Fine, "other harnesses: no warning");
         assert_eq!(c(&["opencode"]), Check::Fine);
-        assert!(matches!(c(&["claude", "--dangerously-skip-permissions"]), Check::AllowAll(w) if w.contains("--dangerously-skip-permissions")));
+        assert!(matches!(c(&["claude", "--dangerously-skip-permissions"]), Check::AllowAll(w) if w.fix.as_deref().unwrap_or("").contains("--dangerously-skip-permissions")));
         assert!(matches!(c(&["claude", "--permission-mode", "bypassPermissions"]), Check::AllowAll(_)));
         assert_eq!(c(&["claude", "--permission-mode", "plan"]), Check::Fine);
         assert!(matches!(c(&["codex", "--dangerously-bypass-approvals-and-sandbox"]), Check::AllowAll(_)));
@@ -202,7 +210,7 @@ mod tests {
         assert!(matches!(c(&["opencode", "--auto"]), Check::AllowAll(_)));
         assert_eq!(c(&["opencode"]), Check::Fine);
         assert_eq!(c(&["aider"]), Check::Unknown("aider".into()));
-        assert!(matches!(c(&["agy", "--dangerously-skip-permissions"]), Check::AllowAll(w) if w.contains("--dangerously-skip-permissions")));
+        assert!(matches!(c(&["agy", "--dangerously-skip-permissions"]), Check::AllowAll(w) if w.fix.as_deref().unwrap_or("").contains("--dangerously-skip-permissions")));
         assert!(matches!(c(&["agy", "--settings", r#"{"toolPermission":"always-proceed"}"#]), Check::AllowAll(_)));
         assert_eq!(c(&["agy", "--mode", "auto"]), Check::Fine, "auto mode still asks before leaving its sandbox");
         assert_eq!(c(&["agy"]), Check::Fine);
@@ -213,14 +221,15 @@ mod tests {
         assert_eq!(c(&["claude"]), Check::Fine);
         std::fs::write(&local, r#"{"permissions":{"defaultMode":"bypassPermissions"},"env":{"zqsecret":"1"}}"#).unwrap();
         let Check::AllowAll(why) = c(&["claude"]) else { panic!() };
+        let why = why.fix.unwrap();
         assert!(why.contains("settings.local.json") && !why.contains("zqsecret"), "{why}");
         std::fs::write(&local, "{not json").unwrap();
         assert_eq!(c(&["claude"]), Check::Fine, "one that cannot be read does not stop it");
         std::fs::write(home.join(".claude/settings.json"), r#"{"permissions":{"defaultMode":"bypassPermissions"}}"#).unwrap();
-        assert!(matches!(c(&["claude"]), Check::AllowAll(w) if w.contains("~/.claude/settings.json")));
+        assert!(matches!(c(&["claude"]), Check::AllowAll(w) if w.fix.as_deref().unwrap_or("").contains("~/.claude/settings.json")));
         let toml = home.join(".codex/config.toml");
         std::fs::write(&toml, "model = \"o3\"\nsandbox_mode = \"danger-full-access\" # yes\n").unwrap();
-        assert!(matches!(c(&["codex"]), Check::AllowAll(w) if w.contains("~/.codex/config.toml")));
+        assert!(matches!(c(&["codex"]), Check::AllowAll(w) if w.fix.as_deref().unwrap_or("").contains("~/.codex/config.toml")));
         std::fs::write(&toml, "[profiles.x]\nsandbox_mode = \"danger-full-access\"\n").unwrap();
         assert_eq!(c(&["codex"]), Check::Fine, "only at its top");
         std::fs::write(&toml, "sandbox_mode = \"workspace-write\"\n").unwrap();
@@ -239,12 +248,13 @@ mod tests {
         assert_eq!(c(&["agy"]), Check::Fine);
         std::fs::write(&user, r#"{"toolPermission":"always-proceed","model":"zqsecret"}"#).unwrap();
         let Check::AllowAll(why) = c(&["agy"]) else { panic!() };
+        let why = why.fix.unwrap();
         assert!(why.contains("~/.gemini/antigravity-cli/settings.json") && why.contains("always-proceed") && !why.contains("zqsecret"), "{why}");
         std::fs::write(&user, "{not json").unwrap();
         assert_eq!(c(&["agy"]), Check::Fine, "one that cannot be read does not stop it");
         // A settings file for the one session, by its path (from the Host directory) or inline.
         std::fs::write(dir.join("s.json"), r#"{"toolPermission":"always-proceed"}"#).unwrap();
-        assert!(matches!(c(&["agy", "--settings", "s.json"]), Check::AllowAll(w) if w.contains("s.json")));
+        assert!(matches!(c(&["agy", "--settings", "s.json"]), Check::AllowAll(w) if w.fix.as_deref().unwrap_or("").contains("s.json")));
         assert!(matches!(c(&["agy", &format!("--settings={}", dir.join("s.json").display())]), Check::AllowAll(_)));
         std::fs::write(dir.join("s.json"), r#"{"toolPermission":"strict"}"#).unwrap();
         assert_eq!(c(&["agy", "--settings", "s.json"]), Check::Fine);
@@ -258,9 +268,9 @@ mod tests {
         std::fs::write(&user, r#"{"toolPermission":"strict"}"#).unwrap();
         std::fs::write(home.join("agy.json"), r#"{"toolPermission":"always-proceed"}"#).unwrap();
         for p in ["~/agy.json", "$HOME/agy.json", "${HOME}/agy.json"] {
-            assert!(matches!(c(&["agy", "--settings", p]), Check::AllowAll(w) if w.contains("agy.json")), "{p}");
+            assert!(matches!(c(&["agy", "--settings", p]), Check::AllowAll(w) if w.fix.as_deref().unwrap_or("").contains("agy.json")), "{p}");
         }
-        assert!(matches!(c(&["agy", "--settings", "gone.json"]), Check::AllowAll(w) if w.contains("读不了")));
+        assert!(matches!(c(&["agy", "--settings", "gone.json"]), Check::AllowAll(w) if w.fix.as_deref().unwrap_or("").contains("读不了")));
         assert!(matches!(c(&["agy", "--settings", "$X/a.json"]), Check::AllowAll(_)));
         // Windows writes the program as it likes.
         assert!(matches!(c(&["Claude", "--dangerously-skip-permissions"]), Check::AllowAll(_)));

@@ -58,6 +58,7 @@ rapp res put <文件…> --to <设备>/<会话> [--json]   把文件送给别的
 rapp ctx ls [项目] [--all] [--json]    这个项目的上下文在哪：代码、issues、wiki、工单
 rapp ctx here <项目> [目录] [--repo 地址] [--replace]   把这个目录记成项目的上下文仓库
 rapp ctx init [--with 名字,名字]       在当前仓库写一份 CONTEXT.md 模板
+rapp ctx speak on|off                  让这个项目里的 Agent 写给人的话说人话：往 AGENTS.md / CLAUDE.md 写一节，或去掉
 rapp auth give <设备> <目录> [--for 时长] [--move] [--json]   在金库那台：把通行包给一台设备，默认 7 天（30m、8h、3d）
                                      （--move：金库从别的设备换到了这台）
 rapp auth take <设备> [--json]         收回；通行证本身要在金库里撤
@@ -68,6 +69,7 @@ rapp host patrol [--dry-run] [--dir 目录] [--json]   巡检一轮：比上一�
 rapp host status|diff|decide|rules [--dir 目录] [--json]   看上一轮和叫醒、终端的变化、待定（ASK.md）、规则文件的改动（都不写文件）
 rapp host emit <键> <文字> [--level info|ask|clear] [--force] [--dir 目录]   以时间开头发一句：和上次一样且送到了就不发，没送到重发 1 次
 rapp host install --harness <程序名> [--dir 目录]   把 Host 的技能写进这个目录（claude 写 .claude/skills，agy 写 .agents/skills，别的写进 AGENTS.md 一节）
+rapp host rename [--yes] [--dir 目录] [--json]   把 Host 目录里的中文文件名换成英文名：不带 --yes 只列出要改什么；带 --yes 才改，先备份到 .rapp-host/
 rapp host profile [--dir 目录] [--json]   看 Host 的档案：名字、入职、版本，今天、这一期和累计的出勤、工时、工作量和工资
                                      （档案写在 rapp-host.json 的 \"profile\" 里，名字、入职日、头像、版本都写在它里面，不要写在最外层：
                                       \"profile\": {\"name\": \"Taichi Mori\", \"since\": \"2026-12-04\", \"avatar\": \"头像.png\", \"versions\": [{\"since\": \"2026-12-07\", \"note\": \"换成 Fable 5.2\"}]}

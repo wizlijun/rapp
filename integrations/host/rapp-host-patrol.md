@@ -30,6 +30,9 @@ rapp host status
 
   好了就在日志里记一句；还是不行，就按第 2 步提给东家，写清楚哪条命令、打印了什么。
 - **巡检自己出错**：多半是 `rapp-host.json` 写错了，或 Host 目录里的文件写不进。照它说的原因改；改不了就按第 2 步提给东家。
+- **Host 目录还在用中文文件名**：按第 2 步提给东家，请东家运行 `rapp host rename`。待定文件还没改名时，就写进它的中文旧名那一份（`rapp host status` 打印它在哪）。不要自己运行这条命令，也不要自己改文件名。
+- **Host 目录的文件换成了英文名**：东家刚运行了 `rapp host rename`。重读 CLAUDE.md 和技能，以后只用新名字：MISSION.md、CORE.md、SOUL.md、PATROL.md、ASK.md、STATUS.md、LESSONS.md、RECORD.md，目录 crew/、lab/、log/。
+- **又出现了 <旧文件名>**：你或别的程序照老习惯写了旧名字的文件。把它的内容挪进原因里说的新文件，再删掉旧文件。
 
 称呼东家用 `rapp host profile` 里的称呼；没写就叫东家。称呼是东家定的，不要改。
 
@@ -87,6 +90,7 @@ rapp host status
 - 不替别的终端答确认框；不结束不是自己开的终端。
 - 不直接往 rApp 数据目录的 `local/` 下的任何文件、终端的套接字里写；只用 `rapp` 的命令。
 - 不改 Host 目录下 `.rapp-host/` 里的任何文件，也不改 `rapp-host.json` 里的 `profile`（名字、入职日、头像、版本是东家的设定，日账和考勤是 rapp 的记录）。想看自己的档案，运行 `rapp host profile`。
+- 不运行 `rapp host rename`：它改的是东家的设定文件。要换文件名就写进 ASK.md，提给东家。
 - 只在环境变量 `RAPP_TERM` 有值时用。没有值就跳过。
 
 - 被叫醒先读 STATUS.md 和 ASK.md。
