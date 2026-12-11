@@ -71,4 +71,17 @@ void main() {
     expect(const Scope.all().filters, isFalse);
     expect(const Scope.freeZone().filters, isTrue);
   });
+  test('all_projects_tag', () {
+    const all = allProjectsTag;
+    expect(inScope(const Scope.project('a'), [all], ps), isTrue);
+    expect(inScope(const Scope.freeZone(), ['a', all], ps), isTrue);
+    expect(inScope(const Scope.all(), [all], ps), isTrue);
+    expect(sessionTags(ps, '111/t3', everywhere: {'111/t3'}), [all]);
+    expect(sessionTags(ps, '111/claude', everywhere: {'111/claude'}), ['a', 'b', all]);
+    expect(hasProject([all], ps), isFalse);
+    expect(scopeFor([all], ps), const Scope.freeZone());
+    final tag = recordTagger(ps, everywhere: {'111/t3'});
+    expect(tag(null, '111/t3'), contains(all));
+    expect(tag('a', '111/t3'), ['a']);
+  });
 }
