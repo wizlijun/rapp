@@ -922,6 +922,8 @@ impl Worker {
             Some("Apple_Terminal") => Some("Terminal"),
             Some("ghostty") => Some("Ghostty"),
             Some("iTerm.app") => Some("iTerm"),
+            Some("Windows Terminal") => Some("Windows Terminal"),
+            Some("控制台窗口") => Some("控制台窗口"),
             _ => None,
         };
         let app = app.filter(|a| self.app_ok(a, launchers).is_ok()).map(String::from);
