@@ -236,13 +236,23 @@ and document card/outline companions (`rapp res card`/`toc`, stored in
 `files/cards/` and shown/generated from the viewer),
 terminal composer image/file attachments (up to 256 MB via `rapp-conn`),
 `rapp auth` revocable key-vault passes (`local/auth/`, with IPv6 exposure check
-and open-port/broken-pack diagnostics), `rapp host init/status/diff/decide/rules/emit/patrol/install/profile`
-Host patrol CLI, component-side Host patrol, Host settings & 3-step onboarding
-(`host_get`/`host_set`/`host_init`, >5 busy-terminals Host reminder, labyrinth default
-avatar, English default filenames with Chinese fallback), Host profile/attendance/daily ledger &
-always-first Host cards (vertical status bar, merged avatar status dot, model title, device-menu
-create/wake/jump & card-menu settings/off-duty),
-and cross-harness skill generation, `rapp ctx` project
+and open-port/broken-pack diagnostics), `rapp host init/status/diff/decide/rules/emit/patrol/install/rename/cron/profile`
+Host patrol CLI, component-side Host patrol (crew/sub-agent stop & error wake Host while keeping
+crew chatter out of `需要你` / phone home when patrol is enabled, Host AI-tool re-login detection,
+plus scheduled `rapp host cron` message & owner-approved command tasks via `host_cron`), Host settings
+& 3-step onboarding (`host_get`/`host_set`/`host_init`/`host_act` immediate apply with retry/rollback
+& conversation-preserving `立即上岗`/`重新上岗…`, 12-slider 4-group Soul Matrix tab synced to `SOUL.md`
+with 7-day before/after profile comparison, scheduled tasks tab, unified AI tool table with Claude Code /
+Codex / OpenCode / Antigravity / custom `其他…` + `agy` permission check, JSONC harness `local/` protection
+& skill cleanup on tool switch, >5 busy-terminals Host reminder, labyrinth default avatar, English default
+filenames with `rapp host rename` migration), Host profile/attendance/daily ledger & always-first grouped
+Host/终端/桌面 overview & phone cards (Host-launched terminals indented under Host, device-menu
+create/wake/jump & unified `⋯` card/device menu with `所有项目` scope), plain-language Agent message
+cleanup (`看原文`) & component reasons (`怎么改`), Linux desktop parity additions (ffmpeg/ffprobe
+compressed image/video `res_preview`, `rapp-host open-file` remote default-app file opening,
+`rapp-host list-installed` & `desktop-app:` launching, Hyprland/X11 local terminal click-to-front,
+Linux `voiceSwitchable` with dictation-app detection such as Superwhisper, and GTK drag-and-drop
+into terminals via `rapp/attach`), and cross-harness skill generation, `rapp ctx` (`ls`/`here`/`init`/`speak on|off`) project
 context discovery with center and vault status, `rapp term` local and
 cross-device (`--on <device>`, `term_cmd` capability) terminal automation
 with execution-permission gates (`--allow-once`/`--deny`/`--note`/`--hold`,
@@ -252,15 +262,16 @@ inline terminal-window `y/n` confirmation bar & desktop `需要你` direct appro
 14 default safe operations for Host, `rapp trust ls|close`, and `rapp audit`), terminal park/resume,
 side-panel `盘点` session inventory, & history (`rapp term park`/`resume`/`hist`/`show`, `记录终端历史`), bundled JetBrains Mono & Symbols
 Nerd Font Mono terminal fonts (fancy underlines, Powerline, Braille & Nerd
-glyphs), and parent/child terminal tree grouping, and `rapp res add/card/toc/ls/get/put`
-session resource sharing, alongside hardened multi-user & TCP relay support in
+glyphs), and parent/child terminal tree grouping, and `rapp res add/card/toc/ls/get/put/link`
+session resource & external share-link sharing (`res_link`, Markdown-to-HTML / image / video links
+configured under 中心服务), alongside hardened multi-user & TCP relay support in
 `rapp-relay`, with 99 default relayed streams per device and reliable TCP
 close-line delivery).
 
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.184); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.192); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity
@@ -296,7 +307,7 @@ Run `rapp share`, `rapp unshare`, `rapp hosts`, `rapp connect`, `rapp pipe`, `ra
 `--json`), `rapp components` (`on` / `off` / `set` / `--json`), `rapp tokens`
 (`tasks` / `daily` / `pick` / `--refresh` / `--json`), `rapp statusline`
 (`--agy`), `rapp emit` (`done` / `ask` / `info` / `clear`, with `--key` / `--json` / `--strict`),
-`rapp res` (`add` / `card` / `toc` / `ls` / `get` / `put`, with `--json`), `rapp ctx` (`ls` / `here` / `init`),
+`rapp res` (`add` / `card` / `toc` / `ls` / `get` / `put` / `link`, with `--json`), `rapp ctx` (`ls` / `here` / `init` / `speak on|off`),
 `rapp auth` (`give` / `take` / `ls` / `run`), `rapp trust` (`ls` / `close`), `rapp audit` (`--days N` / `--json`),
 `rapp screen` (`status` / `install` / `uninstall`, macOS),
 or `rapp update` (`status` / `check` / `rollback`, with `--json`) for CLI access; on Linux

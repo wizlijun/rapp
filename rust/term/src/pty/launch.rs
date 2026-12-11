@@ -110,7 +110,17 @@ pub const NO_DESKTOP: &str = "no graphical desktop session is available";
 #[cfg(unix)]
 const LINUX_APPS: &[&str] = &["ghostty", "kitty", "alacritty", "foot", "wezterm", "gnome-terminal", "konsole", "xterm"];
 #[cfg(unix)]
-const DESKTOP_ENV: &[&str] = &["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_ID", "XDG_SESSION_TYPE", "DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY", "PATH"];
+const DESKTOP_ENV: &[&str] = &[
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "HYPRLAND_INSTANCE_SIGNATURE",
+    "XDG_RUNTIME_DIR",
+    "XDG_SESSION_ID",
+    "XDG_SESSION_TYPE",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "XAUTHORITY",
+    "PATH",
+];
 
 /// `s` in single quotes for `sh`.
 pub fn quote(s: &str) -> String {
@@ -480,6 +490,7 @@ end run
 /// Bring the Terminal tab on the tty in item 1 to the front: its window un-minimized and first, the tab selected,
 /// Terminal active. Answers `front` when it found the tab; anything else means there is no such tab.
 #[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const TERMINAL_FRONT: &str = r#"on run argv
 	set wanted to item 1 of argv
 	if not (application "Terminal" is running) then return "none"
@@ -507,6 +518,7 @@ end run
 /// Bring the Ghostty terminal on the tty in item 1 to the front: `focus` raises its window and selects its tab, then
 /// Ghostty is made active. Answers `front` when it found the terminal; anything else means there is none.
 #[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const GHOSTTY_FRONT: &str = r#"on run argv
 	set wanted to item 1 of argv
 	if not (application "Ghostty" is running) then return "none"
@@ -522,6 +534,7 @@ end run
 
 /// [`GHOSTTY_FRONT`] for iTerm: its session on the tty in item 1 is selected, with its tab and window.
 #[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const ITERM_FRONT: &str = r#"on run argv
 	set wanted to item 1 of argv
 	if not (application "iTerm" is running) then return "none"
@@ -580,27 +593,170 @@ pub fn front(tty: &str, app: Option<&str>, launch_with: Option<&Path>) -> Result
         c.arg("--front").arg(tty);
         return bounded_command(&mut c, limit).map(|_| ()).map_err(|_| FrontRefused::NotFound);
     }
-    if !cfg!(target_os = "macos") {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = app;
+        front_linux(tty, limit)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (tty, app);
+        Err(FrontRefused::Unsupported)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let (bundle, script) = match app {
+            Some("ghostty") => (GHOSTTY_BUNDLE, GHOSTTY_FRONT),
+            Some("iTerm.app") => (ITERM_BUNDLE, ITERM_FRONT),
+            _ => (super::consent::TERMINAL, TERMINAL_FRONT),
+        };
+        // Asked first, about that app alone (the script talks to nothing else): it would only hang on the prompt, and
+        // when the user refused, fail as if there were no such tab.
+        match super::consent::front_of(bundle) {
+            super::consent::Front::Ask => return Err(FrontRefused::Consent),
+            super::consent::Front::Denied => return Err(FrontRefused::Denied),
+            super::consent::Front::Go => {}
+        }
+        let mut c = Command::new("osascript");
+        c.arg("-e").arg(script).arg(tty);
+        match bounded_command(&mut c, limit) {
+            Ok(out) if String::from_utf8_lossy(&out).trim() == "front" => Ok(()),
+            _ => Err(FrontRefused::NotFound),
+        }
+    }
+}
+
+/// Parses `(ppid, tty_nr)` from a Linux `/proc/<pid>/stat` line (handling spaces and `)` inside `comm`).
+#[cfg(target_os = "linux")]
+fn proc_ppid_and_tty(stat: &str) -> Option<(u32, i64)> {
+    let tail = stat.rsplit_once(')')?.1;
+    let mut fields = tail.split_whitespace();
+    let _state = fields.next()?;
+    let ppid = fields.next()?.parse::<u32>().ok()?;
+    let _pgrp = fields.next()?;
+    let _session = fields.next()?;
+    let tty_nr = fields.next()?.parse::<i64>().ok()?;
+    Some((ppid, tty_nr))
+}
+
+/// Collects ancestor PIDs (closest first) of all current-user processes attached to `tty`.
+#[cfg(target_os = "linux")]
+fn linux_tty_ancestors(tty: &str) -> Vec<u32> {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(meta) = std::fs::metadata(tty) else { return Vec::new() };
+    let target_rdev = meta.rdev() as i64;
+    let tty_path = Path::new(tty);
+    // SAFETY: libc::getuid is always safe to call.
+    let my_uid = unsafe { libc::getuid() };
+    let mut seeds = Vec::new();
+    let Ok(rd) = std::fs::read_dir("/proc") else { return Vec::new() };
+    for ent in rd.flatten() {
+        let Some(pid) = ent.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
+        let p = ent.path();
+        if !std::fs::metadata(&p).is_ok_and(|m| m.uid() == my_uid) {
+            continue;
+        }
+        let fd0_match = std::fs::read_link(p.join("fd/0")).is_ok_and(|l| l == tty_path);
+        let stat_match = !fd0_match
+            && target_rdev != 0
+            && std::fs::read_to_string(p.join("stat"))
+                .ok()
+                .and_then(|s| proc_ppid_and_tty(&s))
+                .is_some_and(|(_, nr)| nr == target_rdev);
+        if fd0_match || stat_match {
+            seeds.push(pid);
+        }
+    }
+    let mut ancestors = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for seed in seeds {
+        let mut cur = seed;
+        for _ in 0..32 {
+            if cur <= 1 || !seen.insert(cur) {
+                break;
+            }
+            ancestors.push(cur);
+            let Some((ppid, _)) = std::fs::read_to_string(format!("/proc/{cur}/stat"))
+                .ok()
+                .and_then(|s| proc_ppid_and_tty(&s))
+            else {
+                break;
+            };
+            cur = ppid;
+        }
+    }
+    ancestors
+}
+
+/// Picks the Hyprland client address whose `pid` appears earliest in `ancestors`.
+#[cfg(target_os = "linux")]
+fn hyprland_client_address(clients_json: &[u8], ancestors: &[u32]) -> Option<String> {
+    let list: serde_json::Value = serde_json::from_slice(clients_json).ok()?;
+    let arr = list.as_array()?;
+    let mut best: Option<(usize, String)> = None;
+    for c in arr {
+        let Some(pid) = c["pid"].as_u64().and_then(|p| u32::try_from(p).ok()) else { continue };
+        let Some(rank) = ancestors.iter().position(|&a| a == pid) else { continue };
+        let Some(addr) = c["address"].as_str() else { continue };
+        let Some(hex) = addr.strip_prefix("0x") else { continue };
+        if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        if best.as_ref().is_none_or(|(r, _)| rank < *r) {
+            best = Some((rank, addr.to_string()));
+        }
+    }
+    best.map(|(_, addr)| addr)
+}
+
+#[cfg(target_os = "linux")]
+fn front_linux(tty: &str, limit: Duration) -> Result<(), FrontRefused> {
+    let env = desktop_env();
+    if !has_desktop(&env) {
         return Err(FrontRefused::Unsupported);
     }
-    let (bundle, script) = match app {
-        Some("ghostty") => (GHOSTTY_BUNDLE, GHOSTTY_FRONT),
-        Some("iTerm.app") => (ITERM_BUNDLE, ITERM_FRONT),
-        _ => (super::consent::TERMINAL, TERMINAL_FRONT),
-    };
-    // Asked first, about that app alone (the script talks to nothing else): it would only hang on the prompt, and
-    // when the user refused, fail as if there were no such tab.
-    match super::consent::front_of(bundle) {
-        super::consent::Front::Ask => return Err(FrontRefused::Consent),
-        super::consent::Front::Denied => return Err(FrontRefused::Denied),
-        super::consent::Front::Go => {}
+    let ancestors = linux_tty_ancestors(tty);
+    if ancestors.is_empty() {
+        return Err(FrontRefused::NotFound);
     }
-    let mut c = Command::new("osascript");
-    c.arg("-e").arg(script).arg(tty);
-    match bounded_command(&mut c, limit) {
-        Ok(out) if String::from_utf8_lossy(&out).trim() == "front" => Ok(()),
-        _ => Err(FrontRefused::NotFound),
+    let path = std::ffi::OsStr::new(env.get("PATH").map(String::as_str).unwrap_or(""));
+    if env.contains_key("HYPRLAND_INSTANCE_SIGNATURE") {
+        if let Some(hyprctl) = executable_in("hyprctl", path) {
+            let mut list_cmd = Command::new(&hyprctl);
+            list_cmd.args(["-j", "clients"]).envs(&env);
+            if let Ok(out) = bounded_command(&mut list_cmd, limit) {
+                if let Some(addr) = hyprland_client_address(&out, &ancestors) {
+                    let mut focus_cmd = Command::new(&hyprctl);
+                    focus_cmd.args(["dispatch", "focuswindow", &format!("address:{addr}")]).envs(&env);
+                    if bounded_command(&mut focus_cmd, limit).is_ok() {
+                        return Ok(());
+                    }
+                }
+            }
+        }
     }
+    if env.contains_key("DISPLAY") {
+        if let Some(xdotool) = executable_in("xdotool", path) {
+            for pid in &ancestors {
+                let mut search = Command::new(&xdotool);
+                search.args(["search", "--pid", &pid.to_string()]).envs(&env);
+                if let Ok(out) = bounded_command(&mut search, limit) {
+                    if let Some(wid) = String::from_utf8_lossy(&out)
+                        .lines()
+                        .map(str::trim)
+                        .find(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_digit()))
+                    {
+                        let mut act = Command::new(&xdotool);
+                        act.args(["windowactivate", wid]).envs(&env);
+                        if bounded_command(&mut act, limit).is_ok() {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Err(FrontRefused::NotFound)
 }
 
 #[cfg(windows)]
@@ -1430,9 +1586,11 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn linux_cannot_front() {
-        assert_eq!(front("/dev/pts/1", None, None), Err(FrontRefused::Unsupported));
-        assert_eq!(front("/dev/pts/1", Some("ghostty"), None), Err(FrontRefused::Unsupported));
+    fn linux_front_refuses_nonexistent_tty() {
+        let r1 = front("/dev/pts/999999", None, None);
+        assert!(matches!(r1, Err(FrontRefused::NotFound | FrontRefused::Unsupported)), "{r1:?}");
+        let r2 = front("/dev/pts/999999", Some("ghostty"), None);
+        assert!(matches!(r2, Err(FrontRefused::NotFound | FrontRefused::Unsupported)), "{r2:?}");
     }
 
     #[cfg(target_os = "macos")]
@@ -1489,6 +1647,21 @@ mod tests {
     #[ignore]
     #[test]
     fn this_mac_lists_ghostty() { assert!(launchers(&[]).contains(&"Ghostty".into())); }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_front_parses_proc_stat_and_picks_closest_hyprland_client() {
+        assert_eq!(proc_ppid_and_tty("1234 (my (app) 2) S 567 1234 567 34818 1234"), Some((567, 34818)));
+        assert_eq!(proc_ppid_and_tty("invalid"), None);
+        let clients = br#"[
+            {"address": "0xdeadbeef", "pid": 900},
+            {"address": "0xbad;rm", "pid": 567},
+            {"address": "0x1234abcd", "pid": 567}
+        ]"#;
+        assert_eq!(hyprland_client_address(clients, &[1234, 567, 900]), Some("0x1234abcd".into()));
+        assert_eq!(hyprland_client_address(clients, &[900, 567]), Some("0xdeadbeef".into()));
+        assert_eq!(hyprland_client_address(clients, &[9999]), None);
+    }
 }
 
 #[cfg(all(test, windows))]

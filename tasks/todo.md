@@ -4406,3 +4406,19 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 1. Mac 上反复新开文本终端（⌘T 或 `rapp term open`，开 10 次以上）：窗口标题一开始就是「~ · zsh」这类，不会先闪一下「rapp-term」。
 - [ ] 2. 开着历史记录的终端：`hist/<key>.jsonl` 里没有 `"t":"prog"` 且程序名是 `rapp-term` 的行。
 - [ ] 3. 在终端里再跑一层 `rapp-term run -- zsh`：外层窗口标题照常显示里面那个程序的名字（进程组里别的进程叫 rapp-term 照常认）。再试 `exec rapp-term run -- zsh`：外层标题变成 rapp-term，里面跑 claude 时外层不再当成 shell 在前台（发进来的字不按 shell 命令处理）。
+
+## Linux 0.15.192 版本跟随对齐与功能缺口补全发布（合并覆盖 0.15.185–0.15.192，2026-12-12）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.192`（GitHub Release ID `478497567`，未抢先抬版本号、未新建 tag），并完成 macOS→Linux/Omarchy 功能缺口清查与 6 项可落地功能补全（清单：`docs/superpowers/plans/2026-12-11-linux-macos-parity-gaps.md`，发布计划：`docs/superpowers/plans/2026-12-11-linux-015192-parity.md`）。
+- 补全的 6 项 Linux / Omarchy 功能：
+  - [x] `res_preview`：Linux `ffmpeg`/`ffprobe` 图片缩放与 720p H.264/AAC MP4 压缩预览（无依赖时优雅退回 `None`）。
+  - [x] `open-file` / `res_open`：Linux `rapp-host open-file` 默认桌面应用打开远端大文件（`gio`/`xdg-open`、屏蔽 runner/终端、解析窗口句柄或 `desktop-app:`、不回显路径）。
+  - [x] 本地终端 `front()`：`rapp-term` 在 Linux 上通过 `/proc` 追溯祖先窗口并调用 Hyprland `hyprctl` / X11 `xdotool` 聚焦，开放全景本机终端与 AI 用量卡片点击前置。
+  - [x] `list-installed` 与 `desktop-app:` 拉起：扫描 XDG `.desktop`（过滤 `Hidden`/`NoDisplay`/`Terminal`/自身），`rapp-host serve` 支持从 `desktop-app:<id>` 激活或拉起后再进入串流，图形会话 Linux 主机开放 `capabilities.installed`。
+  - [x] 语音输入切换检测：`voiceSwitchable` 开放 `TargetPlatform.linux`，检测 XDG `.desktop` 与 `superwhisper`/`voxtype`/`nerd-dictation`/`hyprvoice`。
+  - [x] GTK `FileDrops`：`gui/linux/runner/rapp_desktop.cc` 注册 `rapp/attach`（`drag`/`drag_end`/`drop` 含坐标），未命中终端时优雅回退到 `rapp/linux` `drop_files`。
+- 验证结果：26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 单测/集成测试全过（`rapp-host-linux` 58/58、`rapp-service` `host::` 121/121 + `res::preview::` 20/20 + `workers::` 14/14、`rapp-term` `pty::launch::` 29/29、`rapp-testkit` `res_open` 2/2 + `components` 11/11）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误、6 个核心测试集 +316/316 通过；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`87` 文件、`15` 许可证、`5` 字体、`24` 阅读器资产、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.192`（Release ID `478497567`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.192-omarchy-x86_64.tar.gz`（40,607,433 bytes，`c425d22ebfcb4b122241eb2821361bc8ef86ff98e8e01f741fef4722ed40f3bb`）
+  - `rapp-omarchy-0.15.192-1-x86_64.pkg.tar.zst`（38,293,044 bytes，`d82eee092aeb9c5a6ded4bd6cbee2123fdebe813a351f0efd97356b1419006b6`）
+  - `rapp-0.15.192-omarchy-x86_64-SHA256SUMS`（211 bytes，`24fe96f01d86ef46c5020cdada1886ba79e05249d863a8608e84ca1d916e97c2`）

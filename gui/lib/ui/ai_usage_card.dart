@@ -148,7 +148,9 @@ Future<void> openAiUsageDetail(BuildContext context, MainState state, String? id
         // A task running in a rapp terminal now: that terminal, opened or brought up (this machine's in its terminal app).
         onTerm: id != null
             ? (task) => state.openOrSwitch(id, task.term!, task.title.isEmpty ? task.term! : task.title)
-            : (defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.windows)
+            : (defaultTargetPlatform == TargetPlatform.macOS ||
+                    defaultTargetPlatform == TargetPlatform.linux ||
+                    defaultTargetPlatform == TargetPlatform.windows)
                 ? (task) => state.frontLocalTerm(task.term!)
                 : null,
         onSettings: switch (componentsSourceOf(state, id)) {

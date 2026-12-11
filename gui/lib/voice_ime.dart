@@ -9,6 +9,7 @@ const _voiceImes = [
   'doubaoime', '豆包输入法', //
   'iflyime', '讯飞输入法', '讯飞语音输入法',
   'typeless', 'wispr flow', 'wisprflow', '闪电说',
+  'superwhisper', 'voxtype', 'nerd-dictation', 'hyprvoice',
 ];
 
 bool isVoiceIme(String name) {
@@ -30,6 +31,11 @@ List<String> voiceImeDirs(Map<String, String> env, String os) {
         if (v('LOCALAPPDATA') case final l?) '$l\\Programs',
         for (final k in ['ProgramData', 'APPDATA'])
           if (v(k) case final d?) '$d\\Microsoft\\Windows\\Start Menu\\Programs',
+      ],
+    'linux' => [
+        if (v('XDG_DATA_HOME') case final x?) '$x/applications' else if (v('HOME') case final h?) '$h/.local/share/applications',
+        '/usr/local/share/applications',
+        '/usr/share/applications',
       ],
     _ => const [],
   };

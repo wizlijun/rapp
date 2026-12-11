@@ -147,10 +147,11 @@ fn capabilities_from(graphical: bool, terminal: bool, perms: &Value, prelogin: b
     let caps = capabilities_base(graphical, terminal, perms, prelogin);
     let mac = cfg!(target_os = "macos") && perms["platform"].is_null();
     let win = cfg!(windows) && (perms["platform"].is_null() || perms["platform"] == "windows");
-    with_installed(caps, graphical && !prelogin && (mac || win))
+    let linux_apps = cfg!(target_os = "linux") && perms["platform"] == "linux" && perms["applications"] == true;
+    with_installed(caps, graphical && !prelogin && (mac || win || linux_apps))
 }
 
-/// `installed`: `list_installed` works here (macOS and Windows graphical hosts).
+/// `installed`: `list_installed` works here (macOS, Windows, and Linux desktop hosts with application capture).
 fn with_installed(mut caps: Value, supported: bool) -> Value {
     if supported {
         caps["installed"] = json!(true);
@@ -398,9 +399,9 @@ pub async fn list_installed(state: &State) -> Result<Value> {
 /// How long `rapp-host open-file` may take: it waits 20 s for the app itself.
 const OPEN_FILE_WAIT: Duration = Duration::from_secs(25);
 
-/// Whether `open_file` works here: macOS and Windows hosts open files.
+/// Whether `open_file` works here: macOS, Linux and Windows hosts open files.
 pub fn opens_files(state: &State) -> bool {
-    cfg!(any(target_os = "macos", windows)) && !state.prelogin && host_bin(state).is_ok()
+    cfg!(any(target_os = "macos", target_os = "linux", windows)) && !state.prelogin && host_bin(state).is_ok()
 }
 
 /// Opens the file at `path` with this device's default app for it: `{"app","name"}`, or why not, in words without the
@@ -931,13 +932,20 @@ mod os_tests {
         assert_eq!(caps["applications"], json!(cfg!(target_os = "linux")));
     }
 
-    /// Installed apps are listed on macOS and Windows by a graphical non-prelogin host.
+    /// Installed apps are listed on macOS, Windows, and Linux hosts with application capture.
     #[test]
     fn installed_only_on_a_graphical_mac() {
         use super::capabilities_from;
         use serde_json::json;
         let caps = capabilities_from(true, true, &json!({}), false);
         assert_eq!(caps.get("installed").cloned(), cfg!(any(target_os = "macos", windows)).then(|| json!(true)));
+        let linux_apps = json!({"platform": "linux", "applications": true});
+        assert_eq!(
+            capabilities_from(true, true, &linux_apps, false).get("installed").cloned(),
+            cfg!(target_os = "linux").then(|| json!(true))
+        );
+        let linux_desktop_only = json!({"platform": "linux", "applications": false});
+        assert!(capabilities_from(true, true, &linux_desktop_only, false).get("installed").is_none());
         assert!(capabilities_from(false, true, &json!({}), false).get("installed").is_none());
         assert!(capabilities_from(true, true, &json!({}), true).get("installed").is_none());
         let windows = json!({"platform": "windows", "applications": true});

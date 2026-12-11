@@ -130,7 +130,8 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                         pass
                     time.sleep(.1)
                 assert status and status.get('ok'), 'bundled service did not become ready'
-                assert status['capabilities'] == {'graphical': True, 'desktop': True, 'applications': status['permissions'].get('applications') is True, 'terminal': True, 'ports': True, 'reply': True, 'res': True, 'term_cmd': True}, status['capabilities']
+                has_apps = status['permissions'].get('applications') is True
+                assert status['capabilities'] == {'graphical': True, 'desktop': True, 'applications': has_apps, 'installed': has_apps, 'terminal': True, 'ports': True, 'reply': True, 'res': True, 'term_cmd': True}, status['capabilities']
                 assert status['permissions']['platform'] == 'linux', status['permissions']
                 # Exercise the real hub -> QUIC service path: device-password login & rotation (0.15.83),
                 # capability/OS advertisement, and live Linux desktop capture when screen_recording is ready.
@@ -165,7 +166,8 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                     apps = ask({'cmd': 'apps', 'id': host})
                     expected_os = 'omarchy' if Path('/usr/share/omarchy/shell').exists() else 'linux'
                     assert apps.get('os') == expected_os, apps
-                    assert apps['capabilities']['applications'] is (status['permissions'].get('applications') is True), apps
+                    assert apps['capabilities']['applications'] is has_apps, apps
+                    assert apps['capabilities']['installed'] is has_apps, apps
                     if status['permissions']['screen_recording']:
                         assert any(a['app'] == 'desktop:' and a['displays'] for a in apps['apps']), apps
                         opened = ask({'cmd': 'open', 'id': host, 'app': 'desktop:', 'embed': True})

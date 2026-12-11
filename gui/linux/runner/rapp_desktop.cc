@@ -16,11 +16,40 @@ constexpr size_t kLimit = 256 * 1024 * 1024;
 struct Desktop {
   FlMethodChannel *channel;
   FlMethodChannel *system;
+  FlMethodChannel *attach;
   std::unique_ptr<rapp::Visibility> visibility;
   bool visible = true;
   GtkWindow *main;
   RappWindows *windows;
 };
+struct DropFallback {
+  FlMethodChannel *channel;
+  std::vector<std::string> paths;
+};
+void drop_reply_cb(GObject *source, GAsyncResult *res, gpointer user_data) {
+  std::unique_ptr<DropFallback> fb(static_cast<DropFallback *>(user_data));
+  g_autoptr(FlMethodResponse) response =
+      fl_method_channel_invoke_method_finish(FL_METHOD_CHANNEL(source), res,
+                                             nullptr);
+  bool handled = false;
+  if (response && FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
+    FlValue *val = fl_method_success_response_get_result(
+        FL_METHOD_SUCCESS_RESPONSE(response));
+    handled = val && fl_value_get_type(val) == FL_VALUE_TYPE_BOOL &&
+              fl_value_get_bool(val);
+  }
+  if (!handled && !fb->paths.empty()) {
+    g_autoptr(FlValue) args = fl_value_new_map();
+    FlValue *files = fl_value_new_list();
+    for (const auto &path : fb->paths) {
+      fl_value_append_take(files, fl_value_new_string(path.c_str()));
+    }
+    fl_value_set_string_take(args, "files", files);
+    fl_method_channel_invoke_method(fb->channel, "drop_files", args, nullptr,
+                                    nullptr, nullptr);
+  }
+  g_object_unref(fb->channel);
+}
 FlValue *at(FlValue *m, const char *k) {
   return m && fl_value_get_type(m) == FL_VALUE_TYPE_MAP
              ? fl_value_lookup_string(m, k)
@@ -289,6 +318,9 @@ void rapp_desktop_register(FlView *view, GtkWindow *window) {
   d->system = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)), "rapp/system",
       FL_METHOD_CODEC(codec));
+  d->attach = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)), "rapp/attach",
+      FL_METHOD_CODEC(codec));
   d->visibility = std::make_unique<rapp::Visibility>(GTK_WIDGET(window), [d] {
     const bool visible = d->visibility->visible();
     if (d->visible == visible) return;
@@ -304,28 +336,61 @@ void rapp_desktop_register(FlView *view, GtkWindow *window) {
   gtk_drag_dest_set(GTK_WIDGET(view), GTK_DEST_DEFAULT_ALL, targets, 1,
                     GDK_ACTION_COPY);
   g_signal_connect(
-      view, "drag-data-received",
-      reinterpret_cast<GCallback>(+[](GtkWidget *, GdkDragContext *context,
-                                      gint, gint, GtkSelectionData *selection,
-                                      guint, guint time, gpointer p) {
+      view, "drag-motion",
+      reinterpret_cast<GCallback>(+[](GtkWidget *, GdkDragContext *, gint x,
+                                      gint y, guint, gpointer p) -> gboolean {
         auto *d = static_cast<Desktop *>(p);
         g_autoptr(FlValue) args = fl_value_new_map();
-        auto *files = fl_value_new_list();
+        put(args, "x", fl_value_new_float(static_cast<double>(x)));
+        put(args, "y", fl_value_new_float(static_cast<double>(y)));
+        fl_method_channel_invoke_method(d->attach, "drag", args, nullptr,
+                                        nullptr, nullptr);
+        return FALSE;
+      }),
+      d);
+  g_signal_connect(
+      view, "drag-leave",
+      reinterpret_cast<GCallback>(
+          +[](GtkWidget *, GdkDragContext *, guint, gpointer p) {
+            auto *d = static_cast<Desktop *>(p);
+            fl_method_channel_invoke_method(d->attach, "drag_end", nullptr,
+                                            nullptr, nullptr, nullptr);
+          }),
+      d);
+  g_signal_connect(
+      view, "drag-data-received",
+      reinterpret_cast<GCallback>(+[](GtkWidget *, GdkDragContext *context,
+                                      gint x, gint y,
+                                      GtkSelectionData *selection, guint,
+                                      guint time, gpointer p) {
+        auto *d = static_cast<Desktop *>(p);
+        std::vector<std::string> paths;
         gchar **uris = gtk_selection_data_get_uris(selection);
         if (uris) {
           for (int i = 0; uris[i]; i++) {
             gchar *path = g_filename_from_uri(uris[i], nullptr, nullptr);
             if (path) {
-              fl_value_append_take(files, fl_value_new_string(path));
+              paths.emplace_back(path);
               g_free(path);
             }
           }
           g_strfreev(uris);
         }
-        bool ok = fl_value_get_length(files) > 0;
-        put(args, "files", files);
-        fl_method_channel_invoke_method(d->channel, "drop_files", args, nullptr,
-                                        nullptr, nullptr);
+        bool ok = !paths.empty();
+        if (ok) {
+          g_autoptr(FlValue) args = fl_value_new_map();
+          FlValue *list = fl_value_new_list();
+          for (const auto &path : paths) {
+            fl_value_append_take(list, fl_value_new_string(path.c_str()));
+          }
+          put(args, "x", fl_value_new_float(static_cast<double>(x)));
+          put(args, "y", fl_value_new_float(static_cast<double>(y)));
+          put(args, "paths", list);
+          auto *fb = new DropFallback{
+              FL_METHOD_CHANNEL(g_object_ref(d->channel)), std::move(paths)};
+          fl_method_channel_invoke_method(d->attach, "drop", args, nullptr,
+                                          drop_reply_cb, fb);
+        }
         gtk_drag_finish(context, ok, FALSE, time);
       }),
       d);
@@ -333,6 +398,7 @@ void rapp_desktop_register(FlView *view, GtkWindow *window) {
       G_OBJECT(view), "rapp-desktop", d, +[](gpointer p) {
         auto *d = static_cast<Desktop *>(p);
         d->visibility.reset();
+        g_object_unref(d->attach);
         g_object_unref(d->system);
         rapp_windows_free(d->windows);
         g_object_unref(d->channel);

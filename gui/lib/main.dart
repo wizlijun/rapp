@@ -148,7 +148,7 @@ Future<void> main(List<String> args) async {
   final quick = QuickPrefs.load(data.prefsDir(), legacy: prefs.phrases);
   final built = buildSessionPorts(platformCaps: caps, bin: bin, os: os, data: () => mainState?.data ?? data);
   built.termPort?.emptySending();
-  if (Platform.isMacOS || Platform.isWindows) FileDrops().listen();
+  if (Platform.isMacOS || Platform.isLinux || Platform.isWindows) FileDrops().listen();
   SessionPort? port;
   var doubleClick = const Duration(milliseconds: 500);
   if (built.port != null) {
