@@ -31,6 +31,7 @@ pub enum What {
     Patrol { dry: bool },
     Install { harness: Harness },
     Profile,
+    Cron(crate::host_cron::Cmd),
 }
 
 #[derive(Debug, PartialEq, Default)]
@@ -39,11 +40,15 @@ pub struct Opts {
     pub json: bool,
 }
 
-pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install 或 profile";
+pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile 或 cron";
 
 pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
     let Some((verb, rest)) = args.split_first() else { return Err(format!("要写 {VERBS}")) };
     let mut o = Opts::default();
+    if verb == "cron" {
+        let (cmd, dir, json) = crate::host_cron::parse(rest)?;
+        return Ok((What::Cron(cmd), Opts { dir: dir.map(PathBuf::from), json }));
+    }
     let (mut dry, mut force, mut level, mut harness, mut words) = (false, false, None, None, Vec::new());
     let mut it = rest.iter();
     while let Some(a) = it.next() {
@@ -213,6 +218,7 @@ pub async fn run(what: What, o: Opts) {
             )
         }
         What::Status => status(out, &dir).await,
+        What::Cron(cmd) => crate::host_cron::run(out, &dir, cmd).await,
         What::Diff => {
             needs_config(out, &dir);
             let rows = terms().await.unwrap_or_else(|e| out.fail("failed", &format!("没看成终端：{e}"), None));
@@ -440,7 +446,7 @@ mod tests {
 
     #[test]
     fn the_usage_has_the_host_lines() {
-        for w in ["rapp host init", "rapp host patrol", "rapp host install --harness <程序名>", "rapp host emit", "rapp host profile"] {
+        for w in ["rapp host init", "rapp host patrol", "rapp host install --harness <程序名>", "rapp host emit", "rapp host profile", "rapp host cron list", "rapp host cron add", "rapp host cron runs"] {
             assert!(crate::args::USAGE.contains(w), "{w}");
         }
     }
