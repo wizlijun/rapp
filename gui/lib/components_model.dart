@@ -11,6 +11,7 @@ class ComponentItem {
     this.isDefault = false,
     this.status = 'off',
     this.reason,
+    this.fix,
     this.supported = true,
     this.configVersion = 0,
     this.rev = 0,
@@ -28,6 +29,9 @@ class ComponentItem {
 
   /// Why it is `degraded` or in `error`; null when it says nothing.
   final String? reason;
+
+  /// What to do about it, for 「怎么改 ▾」; null when there is nothing to say.
+  final String? fix;
   final bool supported;
 
   /// Above 0: it has settings of its own (「设置 ›」).
@@ -46,7 +50,7 @@ class ComponentItem {
     if (v is! Map) return null;
     final id = v['id'];
     if (id is! String || id.isEmpty) return null;
-    final name = v['name'], desc = v['desc'], status = v['status'], reason = v['reason'];
+    final name = v['name'], desc = v['desc'], status = v['status'], reason = v['reason'], fix = v['fix'];
     final cv = v['config_version'], rev = v['rev'], config = v['config'];
     return ComponentItem(
       id: id,
@@ -56,6 +60,7 @@ class ComponentItem {
       isDefault: v['default'] == true,
       status: status is String ? status : (v['on'] == true ? 'running' : 'off'),
       reason: reason is String && reason.isNotEmpty ? reason : null,
+      fix: fix is String && fix.isNotEmpty ? fix : null,
       supported: v['supported'] != false,
       configVersion: cv is num ? cv.toInt() : 0,
       rev: rev is num ? rev.toInt() : 0,

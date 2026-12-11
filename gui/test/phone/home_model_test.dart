@@ -39,6 +39,30 @@ HomeModel build({
     );
 
 void main() {
+  test('an agent\'s words are cleaned and the original kept; a card of rapp is left alone', () {
+    TermRow said(String id, String app, String state, String msg) => TermRow(id, id, 'zsh', null, 1, 0, 100, false, true,
+        ps: TermPs(state, app: app, msg: msg, since: 1, seq: 1), fg: 'codex');
+    final m = build(
+      needs: [blocked('A', 'w', 1), blocked('A', 'r', 1)],
+      lists: {
+        'A': TermList('A', terms: [
+          said('w', 'claude-code', 'blocked', '**要改** `/a/b/c/d.txt`'),
+          said('r', 'rapp', 'blocked', '**要改** `/a/b/c/d.txt`'),
+          said('d', 'claude-code', 'done', '**做完了**'),
+          said('p', 'claude-code', 'done', '周报写好了'),
+        ]),
+      },
+    );
+    HomeItem of(String term) => m.items.where((i) => i.termAt?.term == term).single;
+    expect(of('w').line, '要改 d.txt');
+    expect(of('w').raw, '**要改** `/a/b/c/d.txt`');
+    expect(of('r').line, '**要改** `/a/b/c/d.txt`');
+    expect(of('r').raw, isNull);
+    expect(of('d').line, '做完了');
+    expect(of('d').raw, '**做完了**');
+    expect(of('p').raw, isNull);
+  });
+
   test('the files a terminal handed over are on its waiting, error and done items', () {
     TermRow filed(String id, String state, int files) => TermRow(id, id, 'zsh', null, 1, 0, 100, false, true,
         ps: TermPs(state, since: 1, seq: 1), fg: 'codex', files: files);

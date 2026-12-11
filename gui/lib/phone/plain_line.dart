@@ -1,0 +1,32 @@
+// What an agent says about itself, as one plain line: no Markdown, long paths and links cut to the part a person
+// recognises, at most 80 characters. Used wherever a program's own words (ps.msg, emit text) are shown; the original
+// stays one tap away (「看原文 ▾」). Nothing here asks a model or the network.
+
+const agentLineMax = 80;
+
+String cleanAgentLine(String raw) {
+  var s = raw;
+  // [text](link) -> text, then bare links -> their host.
+  s = s.replaceAllMapped(RegExp(r'\[([^\]]*)\]\([^)\s]*\)'), (m) => m[1]!);
+  s = s.replaceAllMapped(RegExp(r'https?://([^/\s?#)\]>，。]+)[^\s)\]>，。]*'), (m) => m[1]!);
+  s = s.replaceAll('`', '').replaceAll('**', '').replaceAll('__', '');
+  // Line starts: # heading, - / * bullet, 1. numbering, > quote.
+  s = s.split('\n').map((l) => l.replaceFirst(RegExp(r'^\s*(?:#+\s+|[-*]\s+|\d+\.\s+|>\s*)'), '')).join(' ');
+  final tokens = s.trim().split(RegExp(r'\s+')).where((t) => t.isNotEmpty).map(_plainToken);
+  s = tokens.join(' ');
+  final runes = s.runes.toList();
+  if (runes.length > agentLineMax) s = '${String.fromCharCodes(runes.take(agentLineMax))}…';
+  return s;
+}
+
+final _edge = RegExp(r'^([「『“"\x27(（\[]*)(.*?)([，。,.;:；：!?！？)）\]」』”"\x27]*)$');
+
+String _plainToken(String tok) {
+  final m = _edge.firstMatch(tok);
+  if (m == null) return tok;
+  final core = m[2]!;
+  final parts = core.split('/').where((p) => p.isNotEmpty).toList();
+  final isPath = core.startsWith('/') || core.startsWith('~/') || core.startsWith('./') || parts.length >= 3;
+  if (!isPath || parts.isEmpty || !core.contains('/')) return tok;
+  return '${m[1]}${parts.last}${m[3]}';
+}

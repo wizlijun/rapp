@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../components_model.dart';
 import '../hub_client.dart';
+import 'command_fold.dart';
 import 'ai_usage_settings.dart' show aiUsageSettingsBuilder;
 import 'components_source.dart';
 import 'controls.dart';
@@ -188,6 +189,8 @@ class _ComponentRowState extends State<ComponentRow> {
               Text(status,
                   key: Key('component-status-${c.id}'),
                   style: small?.copyWith(color: want == null && c.status == 'error' ? t.accent : t.muted)),
+              if (want == null && trouble && c.fix != null)
+                CommandFold(key: Key('component-fix-${c.id}'), label: '怎么改', command: c.fix!, fontSize: small?.fontSize),
             ]),
           ),
           const SizedBox(width: 8),
