@@ -1114,6 +1114,9 @@ void main() {
       await tester.longPress(card(3));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const Key('menu-detail')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
       expect(inside('card-detail', find.text('原来由 boss 开的')), findsOneWidget);
     });
 
@@ -3077,7 +3080,9 @@ void main() {
       expect(find.byKey(const Key('no-lock-word-m1')), findsNothing);
       // A long press shows what it does now.
       expect(tester.widget<Tooltip>(find.byKey(const Key('no-lock-m1'))).message, '没人连着时，会按系统设置熄屏、锁屏');
-      // A tap on the lock flips it through the hub and does not open the desktop.
+      // A tap on the lock flips it through the hub and does not open the desktop. Once the columns have landed: a card
+      // still flying is painted where it was and tapped where it is.
+      await landed(tester);
       await tester.tap(find.byKey(const Key('no-lock-switch-m1')));
       await tester.pump();
       expect(t.sent.where((x) => x['cmd'] == 'no_lock').map((x) => (x['id'], x['on'])), [('m1', true)]);

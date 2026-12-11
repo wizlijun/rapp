@@ -8,7 +8,9 @@ import 'dart:async' show unawaited;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/gestures.dart' show LongPressGestureRecognizer;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show BoxHitTestEntry, BoxHitTestResult, RenderPointerListener, RenderProxyBox;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 
@@ -614,5 +616,43 @@ class CardGestures extends StatelessWidget {
       },
       child: card,
     );
+  }
+}
+
+/// Around a control a card carries (不锁屏, 断开): a long-press on something in it that takes the pointer itself (a
+/// button, a switch, a tooltip) is that control's, never the card's menu; on plain words in it the card's long-press
+/// still opens the menu. A control that takes long-presses itself keeps them (it is asked first).
+class CardControl extends SingleChildRenderObjectWidget {
+  const CardControl({super.key, required Widget super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderCardControl();
+}
+
+class _RenderCardControl extends RenderProxyBox {
+  /// Joins a long-press ahead of the card's, and having won it does nothing.
+  final _hold = LongPressGestureRecognizer()..onLongPress = () {};
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (!size.contains(position)) return false;
+    final before = result.path.length;
+    if (!hitTestChildren(result, position: position)) return false;
+    // Only where the pointer lands on something that listens for it.
+    if (result.path.skip(before).any((e) => e.target is RenderPointerListener)) {
+      result.add(BoxHitTestEntry(this, position));
+    }
+    return true;
+  }
+
+  @override
+  void handleEvent(PointerEvent event, covariant BoxHitTestEntry entry) {
+    if (event is PointerDownEvent) _hold.addPointer(event);
+  }
+
+  @override
+  void dispose() {
+    _hold.dispose();
+    super.dispose();
   }
 }

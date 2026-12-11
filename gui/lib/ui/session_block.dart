@@ -21,7 +21,8 @@ import '../term/term_id.dart' show isTermApp, termDisplayName;
 import '../terminal_apps.dart' show guiAppName;
 import 'card_detail.dart';
 import 'card_lines.dart';
-import 'card_menu.dart' show labelEditAction, resetLabel;
+import 'card_menu.dart'
+    show CardControl, CardGestures, CardMenu, CardMoreGlyph, detailAction, labelEditAction, moreKeyOf, openAction, resetLabel;
 import 'term_tree.dart';
 import 'terms_entry.dart' show termsEntry;
 import 'tokens.dart';
@@ -287,7 +288,9 @@ class _LabelDialogState extends State<LabelDialog> {
 /// The one card frame every session card is (spec §7.8): the lamp (or [leading]), the title, [second] under it, the note
 /// line when there is a [note], the line [by] (who opened it) when there is one, and [trailing] at the right. Dashed for
 /// a session that is not open here. [middle] sits between the text and [trailing], on the card's own line (the 桌面 card's
-/// 不锁屏). With [labels] a right-click or a long-press opens the label menu, with [menuExtras] after its own items;
+/// 不锁屏); a long-press on a control in them is the control's ([CardControl]). With [menu] the card takes every gesture
+/// through [CardGestures] (card-menu spec §2) and draws its 「⋯」 at the second line's right end. A card not on a
+/// [menu] yet: with [labels] a right-click or a long-press opens the label menu, with [menuExtras] after its own items;
 /// [onMenu] opens something else there instead (the 「#」 tick list). [mark] (the 「#」) is the right end.
 /// With [working] a line flows along the bottom (the program is working), and at 吃力 the lamp pants.
 class SessionCard extends StatelessWidget {
@@ -306,6 +309,7 @@ class SessionCard extends StatelessWidget {
     this.trailing,
     this.middle,
     this.onTap,
+    this.menu,
     this.labels,
     this.menuExtras = const [],
     this.onMenu,
@@ -337,6 +341,10 @@ class SessionCard extends StatelessWidget {
   final Widget? trailing;
   final Widget? middle;
   final VoidCallback? onTap;
+
+  /// The card's menu, which its 「⋯」, a long-press, a right-click and a screen reader open. With it [labels],
+  /// [menuExtras], [onMenu], [mark], [detail] and [detailActions] stay empty.
+  final CardMenu? menu;
   final LabelEdit? labels;
   final List<LabelMenuExtra> menuExtras;
 
@@ -368,6 +376,17 @@ class SessionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final m = this.menu;
+    assert(
+      m == null ||
+          (labels == null &&
+              menuExtras.isEmpty &&
+              onMenu == null &&
+              mark == null &&
+              detail == null &&
+              detailActions.isEmpty),
+      'a card with a menu opens nothing else',
+    );
     final t = RappTokens.of(context);
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
     final w = working;
@@ -387,8 +406,13 @@ class SessionCard extends StatelessWidget {
             ? 0.0
             : height - (dashed ? 0 : (selected ? 4 : 2));
     // The title has the card's whole width: what the card is about is what is read first. The controls (不锁屏,
-    // the verb, the 「#」) sit at the right end of the second line, in a row a little taller than its text.
-    final accessories = [?middle, ?trailing, ?mark];
+    // the verb, the 「#」, the 「⋯」) sit at the right end of the second line, in a row a little taller than its text.
+    final accessories = [
+      if (middle case final c?) CardControl(child: c),
+      if (trailing case final c?) CardControl(child: c),
+      ?mark,
+      if (m != null) const CardMoreGlyph(),
+    ];
     final h = host;
     final hostOnMenu = onMenu;
     // The Host card's 「⋯」: drawn at the title's end, touched in a [hostMenuWidth] square at the card's top right
@@ -550,12 +574,25 @@ class SessionCard extends StatelessWidget {
             ),
             child: body,
           );
+    final label = [if (h != null) 'Host，$spoken' else spoken, if (note.isNotEmpty) note, ?by].join('，');
+    if (m != null) {
+      final card = CardGestures(
+        label: label,
+        onTap: onTap,
+        menu: m,
+        moreKey: moreKeyOf(frameKey),
+        selected: selected,
+        radius: radius,
+        child: framed,
+      );
+      return titleWrap || by != null ? card : SizedBox(height: height, child: card);
+    }
     final d = detail;
     final show = d == null ? null : (BuildContext c, Offset at) => showCardDetail(c, d, at: at, actions: detailActions);
     Widget card = Semantics(
       button: onTap != null,
       selected: selected,
-      label: [if (h != null) 'Host，$spoken' else spoken, if (note.isNotEmpty) note, ?by].join('，'),
+      label: label,
       container: true,
       onTap: onTap,
       // A screen reader's long-press opens the detail too, from the card's middle.
@@ -792,17 +829,10 @@ class SessionBlock extends StatelessWidget {
     }
 
     final labels = _labels();
-    // With projects: the 「#」 and its tick list, which a right-click opens too, the label items under it.
+    // With projects: the projects part of the menu (the Host's card: still its 「#」 and tick list).
     final tagged = state.projects.isNotEmpty;
-    Future<void> tagList(BuildContext context, Offset at, {LabelEdit? labels}) => showTagList(
-          context,
-          at,
-          state: state,
-          sessionKey: entry.key,
-          app: MainState.appRefOf(entry),
-          extras: labels == null ? const [] : labelMenuItems(labels),
-          onExtra: labels == null ? null : (v) => onLabelPick(context, v, labels),
-        );
+    Future<void> tagList(BuildContext context, Offset at) =>
+        showTagList(context, at, state: state, sessionKey: entry.key, app: MainState.appRefOf(entry));
 
     final verb = switch (standby) {
       Standby.stopped => '启动',
@@ -829,16 +859,31 @@ class SessionBlock extends StatelessWidget {
     final hostStandbyLamp = h == null || standby == null
         ? null
         : switch (state.hostRowOf(h.deviceId)) { final r? => MainState.localTermLamp(r), _ => null };
-    final detailActions = [
-      if (h != null) ...hostDetailActions(state, h.deviceId),
-      if (tagged) CardDetailAction(key: const Key('detail-tags'), label: '项目…', onPick: (c, at) => tagList(c, at)),
-      if (labels != null) ...labelDetailActions(labels),
-    ];
+    final detail = _detail(lines, rate: rate);
+    // Every card but the Host's: one menu (card-menu spec §4), 改标题和备注… first where the device keeps labels,
+    // else 详情….
+    final menu = h != null
+        ? null
+        : CardMenu(
+            detail: detail,
+            primary: labels != null ? labelEditAction(labels) : detailAction(detail),
+            actions: [if (verb != null && canAct) openAction(verb, onTap)],
+            labels: labels,
+            projects: tagged ? ProjectTarget.session(state, entry.key, MainState.appRefOf(entry)) : null,
+          );
     final card = KeyedSubtree(
       key: Key('$keyPrefix-${entry.key}'),
       child: SessionCard(
-        detail: _detail(lines, rate: rate),
-        detailActions: detailActions,
+        menu: menu,
+        detail: h == null ? null : detail,
+        detailActions: h == null
+            ? const []
+            : [
+                ...hostDetailActions(state, h.deviceId),
+                if (tagged)
+                  CardDetailAction(key: const Key('detail-tags'), label: '项目…', onPick: (c, at) => tagList(c, at)),
+                if (labels != null) ...labelDetailActions(labels),
+              ],
         frameKey: Key('frame-$keyPrefix-${entry.key}'),
         lamp: entry.lamp,
         title: lines.title,
@@ -866,8 +911,8 @@ class SessionBlock extends StatelessWidget {
           if (verb != null && canAct) '点按$verb',
         ].join('，'),
         onTap: canAct ? onTap : null,
-        labels: labels,
-        mark: tagged
+        labels: h == null ? null : labels,
+        mark: h != null && tagged
             ? TagMark(
                 count: state.tagsOfSession(entry.key).length,
                 markKey: Key('tag-$keyPrefix-${entry.key}'),
@@ -885,9 +930,7 @@ class SessionBlock extends StatelessWidget {
                       if (pick == _tagsPick) return tagList(c, at);
                       if (labels != null) return onLabelPick(c, pick, labels);
                     })
-            : tagged
-                ? (c, at) => tagList(c, at, labels: labels)
-                : null,
+            : null,
         host: h,
         titleWrap: grow,
         working: _ps == null
@@ -923,8 +966,9 @@ class FavoriteBlock extends StatelessWidget {
   });
   final AppRef favorite;
 
-  /// With projects, its 「#」 ([TagMark], keyed `tag-<keyPrefix>-<key>`) and the tick list on a right-click or a
-  /// long-press too (scope spec §5.1): a 常用 tile not open is tagged as its session is.
+  /// With it the tile has its menu ([CardGestures]; its 「⋯」 keyed `more-<keyPrefix>-<key>`): 打开, 详情…, and with
+  /// projects the projects part (a 常用 tile not open is tagged as its session is). Without it (a device's default
+  /// 终端 and 桌面 cards) a tap is all it takes.
   final MainState? state;
   final String label, verb;
   final VoidCallback? onTap;
@@ -945,82 +989,74 @@ class FavoriteBlock extends StatelessWidget {
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
     final radius = BorderRadius.circular(t.r);
     final s = state;
-    final tagged = s != null && s.projects.isNotEmpty;
-    Future<void> tagList(BuildContext context, Offset at) =>
-        showTagList(context, at, state: s!, sessionKey: favorite.key, app: favorite);
-    Widget block = SizedBox(
-      key: Key('$keyPrefix-${favorite.key}'),
-      height: device == null ? 48 : sessionBlockHeight,
-      child: Semantics(
-        button: true,
-        enabled: onTap != null,
-        label: '${role.isEmpty ? '' : '$role '}$label，${cardKindWord(_launcherKind(favorite.bundle))}，${device == null ? '' : '$device，'}${onTap != null ? '点按$verb' : '现在打不开'}',
-        excludeSemantics: middle == null && !tagged,
-        container: true,
-        onTap: onTap,
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: radius,
-            child: CustomPaint(
-              foregroundPainter: DashedOutline(t.line, t.r),
-              child: Padding(
-                padding: EdgeInsets.only(left: 10, right: tagged ? 2 : 10),
-                child: Row(
+    final kind = _launcherKind(favorite.bundle);
+    // A 常用 tile's menu (card-menu spec §4): 打开 first, 详情… (it is no session yet: no label), the projects part.
+    final menu = s == null
+        ? null
+        : CardMenu(
+            detail: CardDetail(lines: cardLines(title: label, kind: kind, others: [?device])),
+            primary: openAction('打开', onTap ?? () {}, enabled: onTap != null),
+            projects: s.projects.isEmpty ? null : ProjectTarget.session(s, favorite.key, favorite),
+          );
+    final spoken =
+        '${role.isEmpty ? '' : '$role '}$label，${cardKindWord(kind)}，${device == null ? '' : '$device，'}${onTap != null ? '点按$verb' : '现在打不开'}';
+    final content = CustomPaint(
+      foregroundPainter: DashedOutline(t.line, t.r),
+      child: Padding(
+        padding: EdgeInsets.only(left: 10, right: menu != null ? 2 : 10),
+        child: Row(
+          children: [
+            const ExcludeSemantics(child: StatusLamp(Lamp.notOpened)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: ExcludeSemantics(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const ExcludeSemantics(child: StatusLamp(Lamp.notOpened)),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ExcludeSemantics(
-                        child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // A launcher has no status yet: the CLI / GUI glyph stands in front of its name.
-                          Row(children: [
-                            Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: CardKindIcon(_launcherKind(favorite.bundle)),
-                            ),
-                            Flexible(
-                              child: Text(
-                                label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(color: onTap != null ? t.text : t.muted),
-                              ),
-                            ),
-                          ]),
-                          if (device != null) Text(device!, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
-                        ],
+                    // A launcher has no status yet: the CLI / GUI glyph stands in front of its name.
+                    Row(children: [
+                      Padding(padding: const EdgeInsets.only(right: 6), child: CardKindIcon(kind)),
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: onTap != null ? t.text : t.muted),
                         ),
                       ),
-                    ),
-                    ?middle,
-                    if (onTap != null) ExcludeSemantics(child: Text(verb, style: small)),
-                    if (tagged)
-                      TagMark(
-                        count: s.tagsOfSession(favorite.key).length,
-                        markKey: Key('tag-$keyPrefix-${favorite.key}'),
-                        onTap: (at) => tagList(context, at),
-                      ),
+                    ]),
+                    if (device != null) Text(device!, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
                   ],
                 ),
               ),
             ),
-          ),
+            if (middle case final c?) CardControl(child: c),
+            if (onTap != null) ExcludeSemantics(child: Text(verb, style: small)),
+            if (menu != null) const CardMoreGlyph(),
+          ],
         ),
       ),
     );
-    if (tagged) {
-      block = GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onSecondaryTapUp: (d) => tagList(context, d.globalPosition),
-        onLongPressStart: (d) => tagList(context, d.globalPosition),
-        child: block,
-      );
-    }
-    return block;
+    final key = Key('$keyPrefix-${favorite.key}');
+    return SizedBox(
+      key: key,
+      height: device == null ? 48 : sessionBlockHeight,
+      child: menu != null
+          ? CardGestures(label: spoken, onTap: onTap, menu: menu, moreKey: moreKeyOf(key), radius: radius, child: content)
+          // A device's default 终端 and 桌面 cards: a tap opens, nothing else (card-menu spec §4).
+          : Semantics(
+              button: true,
+              enabled: onTap != null,
+              label: spoken,
+              excludeSemantics: middle == null,
+              container: true,
+              onTap: onTap,
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(onTap: onTap, borderRadius: radius, child: content),
+              ),
+            ),
+    );
   }
 }

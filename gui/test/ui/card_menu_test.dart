@@ -13,7 +13,9 @@ import 'package:rapp/labels.dart';
 import 'package:rapp/ui/card_detail.dart';
 import 'package:rapp/ui/card_lines.dart';
 import 'package:rapp/ui/card_menu.dart';
-import 'package:rapp/ui/session_block.dart' show LabelDialog, LabelEdit;
+import 'package:rapp/ui/controls.dart' show RappButton;
+import 'package:rapp/ui/lamp.dart';
+import 'package:rapp/ui/session_block.dart' show LabelDialog, LabelEdit, SessionCard;
 import 'package:rapp/ui/tokens.dart';
 
 import 'helpers.dart';
@@ -336,6 +338,70 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('card-menu')), findsNothing);
     expect(picked, 1);
+  });
+
+  group('a SessionCard with a menu', () {
+    /// A 320-wide card keyed 'f'.
+    Widget session({CardMenu? menu, Widget? middle, Widget? trailing, VoidCallback? onTap}) => SizedBox(
+          width: 320,
+          child: SessionCard(
+            frameKey: const Key('f'),
+            lamp: Lamp.active,
+            title: 'a title',
+            second: const Text('second'),
+            spoken: 'a title',
+            menu: menu,
+            middle: middle,
+            trailing: trailing,
+            onTap: onTap,
+          ),
+        );
+
+    testWidgets('title_width_unchanged_by_menu', (tester) async {
+      size(tester, 1000);
+      double titleWidth() => tester.renderObject<RenderBox>(find.text('a title')).constraints.maxWidth;
+      await tester.pumpWidget(wrap(session()));
+      final plain = titleWidth();
+      expect(find.byIcon(Icons.more_horiz), findsNothing);
+      await tester.pumpWidget(wrap(session(menu: CardMenu(detail: detail()))));
+      expect(titleWidth(), plain);
+      final more = tester.getRect(find.byKey(moreKeyOf(const Key('f'))));
+      expect(more.size, const Size(44, 44));
+      expect(more.bottomRight, tester.getRect(find.byKey(const Key('f'))).bottomRight);
+      final glyph = tester.getCenter(find.byIcon(Icons.more_horiz));
+      expect(more.contains(glyph), isTrue);
+      expect(glyph.dy, greaterThan(tester.getRect(find.text('a title')).bottom));
+    });
+
+    testWidgets('inner_controls_keep_their_gestures', (tester) async {
+      size(tester, 1000);
+      var cuts = 0, taps = 0;
+      await tester.pumpWidget(wrap(session(
+        menu: CardMenu(detail: detail()),
+        onTap: () => taps++,
+        middle: const Tooltip(message: 'x', triggerMode: TooltipTriggerMode.longPress, child: Text('不锁屏')),
+        trailing: RappButton.quiet(label: '断开', onPressed: () => cuts++),
+      )));
+      // 不锁屏's long-press shows its words, not the card's menu.
+      await tester.longPress(find.text('不锁屏'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('x'), findsOneWidget);
+      expect(find.byKey(const Key('card-menu')), findsNothing);
+      await tester.pumpAndSettle(const Duration(seconds: 2));
+      // A button that only takes taps: a long-press on it opens nothing and does nothing.
+      await tester.longPress(find.text('断开'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('card-menu')), findsNothing);
+      expect((cuts, taps), (0, 0));
+      // A tap on it is its own, not the card's.
+      await tester.tap(find.text('断开'));
+      await tester.pumpAndSettle();
+      expect((cuts, taps), (1, 0));
+      // Plain words beside them still open the menu.
+      await tester.longPress(find.text('second'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('card-menu')), findsOneWidget);
+    });
   });
 
   test('more_key_of', () {

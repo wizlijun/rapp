@@ -1,5 +1,6 @@
-// The 「#」 on every card (scope spec §5.1): a tick list of the projects and 自由区, ticks at once, 新项目…, the undo toast
-// when the current project comes off, the same list on a right-click; and the MainState calls under it.
+// The projects part of every card's menu (scope spec §5.1, card-menu spec §3.3), opened from the card's 「⋯」 (a layout
+// card's 「#」 until it has its menu): a tick list of the projects and 自由区, ticks at once, 新项目…, the undo toast when
+// the current project comes off, the same on a right-click; and the MainState calls under it.
 import 'dart:async' show unawaited;
 import 'dart:io';
 
@@ -16,9 +17,7 @@ import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/project_tags.dart';
 import 'package:rapp/ui/scope.dart';
-import 'package:rapp/ui/session_block.dart' show accessoryRowHeight;
 import 'package:rapp/ui/sessions_tab.dart';
-import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/ui/workspace_store.dart';
 
 import '../fakes.dart';
@@ -84,35 +83,34 @@ void main() {
   /// Lets the position saves, the cue and the toast run out before the test ends.
   Future<void> done(WidgetTester tester) => tester.pump(const Duration(seconds: 10));
 
-  Finder mark(String prefix, String app) => find.byKey(Key('tag-$prefix-111/$app'));
+  Finder more(String prefix, String app) => find.byKey(Key('more-$prefix-111/$app'));
   Finder card(String prefix, String app) => find.byKey(Key('$prefix-111/$app'));
   Finder row(Project p) => find.byKey(Key('tag-row-${p.id}'));
   Finder tick(Project p) => find.byKey(Key('tag-on-${p.id}'));
 
-  group('the mark', () {
-    testWidgets('Claude says #2, t3 a # in the line colour; with no project there is none', (tester) async {
+  group('the 「⋯」', () {
+    testWidgets('no_hash_one_more: no 「#」 anywhere, one 44×44 「⋯」; with no project left it stays, its menu without 显示在',
+        (tester) async {
       final (a!, b!) = await scoped(tester);
-      expect(find.descendant(of: mark('session', 'claude'), matching: find.text('#2')), findsOneWidget);
-      expect(find.descendant(of: mark('session', 't1'), matching: find.text('#')), findsOneWidget);
-      final hash = find.descendant(of: mark('session', 't3'), matching: find.text('#'));
-      expect(hash, findsOneWidget);
-      final tk = RappTokens.of(tester.element(hash));
-      expect(tester.widget<Text>(hash).style?.color, tk.line);
-      expect(tester.widget<Text>(find.descendant(of: mark('session', 't1'), matching: find.text('#'))).style?.color,
-          isNot(tk.line));
-      // On the second line's row, so the title keeps the card's width (card-lines spec).
-      expect(tester.getSize(mark('session', 't3')), const Size(44, accessoryRowHeight));
+      expect(find.text('#'), findsNothing);
+      expect(find.textContaining('#2'), findsNothing);
+      expect(tester.getSize(more('session', 't3')), const Size(44, 44));
       s.deleteProject(a.id);
       s.deleteProject(b.id);
       await tester.pump();
-      expect(mark('session', 't3'), findsNothing);
-      expect(mark('session', 'claude'), findsNothing);
+      expect(more('session', 't3'), findsOneWidget);
+      await tester.tap(more('session', 't3'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('menu-detail')), findsOneWidget);
+      expect(find.text('显示在'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
       await done(tester);
     });
 
     testWidgets('a tap lists the projects in order, ticks at once and stays open; Esc closes it', (tester) async {
       final (a!, b!) = await scoped(tester);
-      await tester.tap(mark('session', 't3'));
+      await tester.tap(more('session', 't3'));
       await tester.pump();
       expect(row(a), findsOneWidget);
       expect(row(b), findsOneWidget);
@@ -138,7 +136,7 @@ void main() {
 
     testWidgets('a tap outside closes it', (tester) async {
       final (a!, _) = await scoped(tester);
-      await tester.tap(mark('session', 't3'));
+      await tester.tap(more('session', 't3'));
       await tester.pump();
       expect(row(a), findsOneWidget);
       await tester.tapAt(const Offset(2, 2));
@@ -152,7 +150,7 @@ void main() {
       final (a!, b!) = await scoped(tester);
       bool freeOn() => find.byKey(const Key('tag-on-free-zone')).evaluate().isNotEmpty;
       // t3 has no project: 自由区 is ticked and cannot come off (it would be nowhere but 全部).
-      await tester.tap(mark('session', 't3'));
+      await tester.tap(more('session', 't3'));
       await tester.pump();
       expect(find.byKey(const Key('tag-row-free-zone')), findsOneWidget);
       expect(freeOn(), isTrue);
@@ -184,7 +182,7 @@ void main() {
       await tester.pump();
 
       // claude is in A and B: ticking 自由区 keeps both projects.
-      await tester.tap(mark('session', 'claude'));
+      await tester.tap(more('session', 'claude'));
       await tester.pump();
       expect(freeOn(), isFalse);
       await tester.tap(find.byKey(const Key('tag-row-free-zone')));
@@ -195,7 +193,7 @@ void main() {
       expect(freeOn(), isTrue);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
-      expect(find.descendant(of: mark('session', 'claude'), matching: find.text('#3')), findsOneWidget);
+      expect(s.tagsOfSession('111/claude'), [a.id, b.id, freeZoneTag]);
       await done(tester);
     });
 
@@ -204,7 +202,7 @@ void main() {
       s.setSessionFreeZone('111/t1', true);
       s.switchFreeZone();
       await tester.pump();
-      await tester.tap(mark('session', 't1'));
+      await tester.tap(more('session', 't1'));
       await tester.pump();
       await tester.tap(find.byKey(const Key('tag-row-free-zone')));
       await tester.pump();
@@ -227,7 +225,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const Key('other-fold')));
       await tester.pump();
-      await tester.tap(mark('other', 't3'));
+      await tester.tap(more('other', 't3'));
       await tester.pump();
       await tester.tap(row(a));
       await tester.pump();
@@ -246,7 +244,7 @@ void main() {
       s.select('111/t1');
       await tester.pump();
       final title = s.entryFor('111/t1')!.title;
-      await tester.tap(mark('session', 't1'));
+      await tester.tap(more('session', 't1'));
       await tester.pump();
       await tester.tap(row(a));
       await tester.pump();
@@ -277,7 +275,7 @@ void main() {
       s.setTask(a.id, '111/t1', '写周报');
       s.switchProject(a.id);
       await tester.pump();
-      await tester.tap(mark('session', 't1'));
+      await tester.tap(more('session', 't1'));
       await tester.pump();
       await tester.tap(row(a));
       await tester.pump();
@@ -298,7 +296,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const Key('other-fold')));
       await tester.pump();
-      await tester.tap(mark('other', 't3'));
+      await tester.tap(more('other', 't3'));
       await tester.pump();
       expect(find.text('新项目…'), findsOneWidget);
       await tester.tap(find.byKey(const Key('tag-new')));
@@ -346,16 +344,15 @@ void main() {
   });
 
   group('常用', () {
-    testWidgets('a 常用 tile not open has its 「#」; a tap or a right-click ticks it into a project', (tester) async {
+    testWidgets('a 常用 tile not open has its 「⋯」; a tap on it or a right-click ticks it into a project', (tester) async {
       final (a!, b!) = await scoped(tester);
       s.toggleFavorite('111', 'notes', 'Notes');
       await tester.pump();
-      final m = mark('favorite', 'notes');
-      expect(find.descendant(of: m, matching: find.text('#')), findsOneWidget);
+      final m = more('favorite', 'notes');
       expect(tester.getSize(m), const Size(44, 44));
       await tester.tap(m);
       await tester.pump();
-      expect(s.favorites.single.key, '111/notes', reason: 'the tap on 「#」 did not open it');
+      expect(s.favorites.single.key, '111/notes', reason: 'the tap on 「⋯」 did not open it');
       await tester.tap(row(a));
       await tester.pump();
       expect(s.projectsOf('111/notes').map((p) => p.id), [a.id]);
@@ -370,16 +367,21 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
       // A and B, and 自由区 it kept when it got its first project.
-      expect(find.descendant(of: mark('favorite', 'notes'), matching: find.text('#3')), findsOneWidget);
+      expect(s.tagsOfSession('111/notes'), [a.id, b.id, freeZoneTag]);
       await done(tester);
     });
 
-    testWidgets('with no project a 常用 tile has no 「#」', (tester) async {
+    testWidgets('with no project a 常用 tile still has its menu, with no 显示在', (tester) async {
       await scoped(tester, projects: false);
       s.toggleFavorite('111', 'notes', 'Notes');
       await tester.pump();
       expect(card('favorite', 'notes'), findsOneWidget);
-      expect(mark('favorite', 'notes'), findsNothing);
+      await tester.tap(more('favorite', 'notes'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('menu-open')), findsOneWidget);
+      expect(find.text('显示在'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
       await done(tester);
     });
   });
