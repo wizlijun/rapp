@@ -321,13 +321,15 @@ rapp term send <会话> --note "<意见>" --answer <状态号>
 | Claude Code（`claude`） | 启动命令带 `--dangerously-skip-permissions`，或 `--permission-mode bypassPermissions`；Host 目录的 `.claude/settings.json`、`.claude/settings.local.json`，或 `~/.claude/settings.json` 里 `permissions.defaultMode` 是 `bypassPermissions` |
 | Codex（`codex`） | 启动命令带 `--dangerously-bypass-approvals-and-sandbox`、`--yolo`，或 `--sandbox danger-full-access`；`~/.codex/config.toml` 里 `sandbox_mode` 是 `danger-full-access` |
 | OpenCode（`opencode`） | 启动命令带 `--auto`。它的配置（`opencode.json(c)` 的 `permission`）是多层、按顺序、最后一条算数的规则表，认不准，不读 |
-| Antigravity（`agy`） | 启动命令带 `--dangerously-skip-permissions`，或 `--settings` 里 `toolPermission` 是 `always-proceed`（写在命令里的 JSON，或从 Host 目录算起的文件）；`--settings` 没写 `toolPermission` 时看 `~/.gemini/antigravity-cli/settings.json` 的 `toolPermission` 是不是 `always-proceed`。`--mode auto` 不算：出沙箱的命令它还要问（选项对过 agy 1.5.28 的 `agy help` 和 changelog，2026-12-11）。`--settings` 的文件按 shell 的找法：相对路径从 Host 目录（命令闸里是终端的目录）算，`~`、`$HOME`、`${HOME}` 开头的展开成家目录；别的 `$` 和读不了的文件看不出放不放行，当作全部放行（不启动；命令闸里算永远要问） |
+| Antigravity（`agy`） | 启动命令带 `--dangerously-skip-permissions`，或 `--settings` 里 `toolPermission` 是 `always-proceed`（写在命令里的 JSON，或从 Host 目录算起的文件）；`--settings` 没写 `toolPermission` 时看 `~/.gemini/antigravity-cli/settings.json` 的 `toolPermission` 是不是 `always-proceed`。`--mode auto` 不算：出沙箱的命令它还要问（选项对过 agy 1.5.28 的 `agy help` 和 changelog，2026-12-11）。`--settings` 的会话设置是**叠在**用户的 `settings.json` 上的，不是整份替换：会话里没写 `toolPermission` 就沿用用户的（agy 1.5.29 实测，2026-12-11：`--settings '{"colorScheme":"dark"}'` 和只写别的键的文件，`stream-json` 的 `init.permission_mode` 都是用户的 `always-proceed`；写了 `strict` 就是 `strict`）。`--settings` 的文件：Host 启动前的检查按 agy 实际拿到的认——启动命令每个词都加了单引号，shell 不展开，agy 自己也不展开 `~`、`$HOME`（1.5.29 实测，`~/p.json` 读的是工作目录下的 `~` 目录），所以相对路径（包括 `~`、`$` 开头的）一律从 Host 目录算；命令闸里命令是敲进 shell 的，按 shell 的找法：相对路径从终端的目录算，`~`、`$HOME`、`${HOME}` 开头的展开成家目录。别的 `$` 和读不了的文件看不出放不放行，当作全部放行（不启动；命令闸里算永远要问）。带 BOM 的文件照读（agy 也认） |
 
 - 这张表是模型从各家文档里读来的，**实现时对照各家当前的文档逐项核对**，对不上以文档为准，并把改动写进计划。
 - 没通过：组件状态是「配置有误」一类，原因写明是哪一处，比如「启动命令里有 `--dangerously-skip-permissions`，去掉后再开」。发 1 条通知，`key` 是 `host-allow-all`；改好了发 `clear`。记 1 行审计。
 - **读各家配置文件的范围**：只读表里列的那几个文件、那几项。文件里别的内容（里面可能有密钥）不进日志、不进审计、不进组件状态。读不了、格式不对：当作没有这一项，不算全部放行，也不拦。
 - `start` 里的程序不在表里（包括用户在「其他…」里自己填的）：照常启动，组件状态里写「不认识 <程序> 的权限配置，没有检查」。
 - 这张表同时用在 §4.2 和 §4.6。命令闸只看命令本身和 `--settings` 指的文件，不读用户自己的配置文件（`~/.claude/settings.json`、`~/.codex/config.toml`、`~/.gemini/antigravity-cli/settings.json`），各家一样。
+- 命令闸读 `--settings` 的相对路径时，同一行里改了目录（`cd`、`pushd`、`popd`、`env -C`/`--chdir`，在 agy 前后都算）、这一行有看不透的部分、或者不知道终端在哪个目录，就认不准 agy 读的是哪个文件：算永远要问。绝对路径、`~`/`$HOME` 开头的照常读。
+- 挡不住的：命令闸只在放行那一刻读文件。同一行先改文件再开 agy（`echo '{"toolPermission":"always-proceed"}' > ok.json; agy --settings ok.json`），或者放行以后别的命令再改那个文件，闸读到的都是改之前的。要东家放开过 agy 这一类才会碰到；`rm` 的路径检查也有同样的局限。
 - 程序名不分大小写（Windows 的 `Claude.exe` 就是 `claude`）。
 
 ### 4.11 skill 和说明跟着改

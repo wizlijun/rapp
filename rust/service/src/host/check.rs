@@ -58,17 +58,20 @@ pub fn check(start: &[String], dir: &Path, home: &Path) -> Check {
 /// Antigravity's settings of the user.
 const AGY_SETTINGS: &str = ".gemini/antigravity-cli/settings.json";
 
-/// Antigravity: the settings for the session (`--settings`, inline or a file as the shell finds it from the Host
-/// directory) when they name a `toolPermission`, else the user's. `always-proceed` approves every tool without asking.
+/// Antigravity: the settings for the session (`--settings`, inline or a file from the Host directory, taken as written)
+/// when they name a `toolPermission`, else the user's: agy 1.5.29 lays the session's over them (checked 2026-12-11).
+/// `always-proceed` approves every tool without asking.
 /// A session file that cannot be read cannot be told: not started, as the command gate asks.
 fn agy(start: &[String], dir: &Path, home: &Path) -> Check {
-    let read = |f: &Path| std::fs::read_to_string(f).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-    let at = rapp_term::gate::Where { cwd: dir, home, data_root: dir };
+    // agy takes a file with a byte order mark too.
+    let read = |f: &Path| std::fs::read_to_string(f).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(t.trim_start_matches('\u{feff}')).ok());
     let session = match rapp_term::gate::agy_settings_arg(start) {
         None => None,
         Some(v) if v.trim_start().starts_with('{') => Some((None, serde_json::from_str::<serde_json::Value>(v).ok())),
-        Some(v) => match rapp_term::gate::agy_settings_path(v, &at) {
-            Some(f) if read(&f).is_some() => Some((Some(f.clone()), read(&f))),
+        // As agy gets it: the start command's words are quoted, so `~` and `$HOME` stay as they are (agy does not
+        // expand them either); a relative path is from the Host directory, where the command runs.
+        Some(v) => match dir.join(v) {
+            f if read(&f).is_some() => Some((Some(f.clone()), read(&f))),
             _ => return Check::AllowAll(Why::with_fix(ALLOW_ALL_SAY, format!("启动命令的 --settings 指向的文件（{v}）读不了，改成能读的"))),
         },
     };
@@ -264,16 +267,29 @@ mod tests {
         assert_eq!(c(&["agy", "--settings", r#"{"toolPermission":"strict"}"#]), Check::Fine);
         assert!(matches!(c(&["agy", "--settings", r#"{"model":"x"}"#]), Check::AllowAll(_)), "none named: the user's");
         assert_eq!(c(&["gemini", "--yolo"]), Check::Unknown("gemini".into()), "one the user named: not checked");
-        // The path as the shell has it; one that cannot be read cannot be told.
+        // The path as agy gets it: each word of the start command is quoted, so no shell expands `~` or `$HOME`, and
+        // agy 1.5.29 does not either (review R1): it is a file under the Host directory. One that cannot be read cannot
+        // be told.
         std::fs::write(&user, r#"{"toolPermission":"strict"}"#).unwrap();
-        std::fs::write(home.join("agy.json"), r#"{"toolPermission":"always-proceed"}"#).unwrap();
-        for p in ["~/agy.json", "$HOME/agy.json", "${HOME}/agy.json"] {
+        std::fs::write(home.join("agy.json"), r#"{"toolPermission":"strict"}"#).unwrap();
+        std::fs::create_dir_all(dir.join("~")).unwrap();
+        std::fs::create_dir_all(dir.join("$HOME")).unwrap();
+        std::fs::write(dir.join("~/agy.json"), r#"{"toolPermission":"always-proceed"}"#).unwrap();
+        std::fs::write(dir.join("$HOME/agy.json"), r#"{"toolPermission":"always-proceed"}"#).unwrap();
+        for p in ["~/agy.json", "$HOME/agy.json"] {
             assert!(matches!(c(&["agy", "--settings", p]), Check::AllowAll(w) if w.fix.as_deref().unwrap_or("").contains("agy.json")), "{p}");
         }
+        std::fs::write(home.join("agy.json"), r#"{"toolPermission":"always-proceed"}"#).unwrap();
+        std::fs::write(dir.join("~/agy.json"), r#"{"toolPermission":"strict"}"#).unwrap();
+        assert_eq!(c(&["agy", "--settings", "~/agy.json"]), Check::Fine, "the home's is not the one agy reads");
+        std::fs::write(dir.join("bom.json"), "\u{feff}{\"toolPermission\":\"strict\"}").unwrap();
+        assert_eq!(c(&["agy", "--settings", "bom.json"]), Check::Fine, "agy reads one with a byte order mark");
+        assert!(matches!(c(&["agy", "--settings", "${HOME}/agy.json"]), Check::AllowAll(w) if w.fix.as_deref().unwrap_or("").contains("读不了")));
         assert!(matches!(c(&["agy", "--settings", "gone.json"]), Check::AllowAll(w) if w.fix.as_deref().unwrap_or("").contains("读不了")));
         assert!(matches!(c(&["agy", "--settings", "$X/a.json"]), Check::AllowAll(_)));
         // Windows writes the program as it likes.
         assert!(matches!(c(&["Claude", "--dangerously-skip-permissions"]), Check::AllowAll(_)));
+        std::fs::write(dir.join("~/agy.json"), r#"{"toolPermission":"always-proceed"}"#).unwrap();
         assert!(matches!(c(&["AGY", "--settings", "~/agy.json"]), Check::AllowAll(_)));
     }
 }
