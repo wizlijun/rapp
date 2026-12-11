@@ -1049,9 +1049,10 @@ class _Column extends StatelessWidget {
             id: id, load: load, mac: col.os == DeviceOs.macos, onSet: (on) => state.setNoLock(id, on), say: state.say);
     // One group: its card, what is under it (each in its kept place, by what a person keeps in mind, the rest under
     // its own 「还有 N 个」 at its end). [cards] builds the cards of a part, [less] levels less far in (under the fold
-    // row, which is in already). Null when it has neither card nor anything.
+    // row, which is in already). Null when it has neither card nor anything. With no [name], the one flat list of the
+    // column under the counts row's filter, keyed as it was before the groups (`column-<col>`).
     Widget? group<T>(
-      String name, {
+      String? name, {
       Widget? card,
       required List<T> items,
       required String Function(T) keyOf,
@@ -1060,10 +1061,13 @@ class _Column extends StatelessWidget {
     }) {
       if (card == null && items.isEmpty) return null;
       // Which show and which fold under 「还有 N 个」: by what a person keeps in mind, each keeping its place.
-      final plan = state.columnPlan('column-$colKey-$name', items, keyOf, matters);
+      final plan = state.columnPlan(name == null ? 'column-$colKey' : 'column-$colKey-$name', items, keyOf, matters);
       final under = card != null;
-      final more = '$colKey-$name';
-      return Column(key: Key('column-$colKey-$name'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      final more = name == null ? colKey : '$colKey-$name';
+      return Column(
+          key: name == null ? null : Key('column-$colKey-$name'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
         ?card,
         for (final (i, w) in cards(plan.shown, under: under).indexed) ...[
           if (i > 0 || card != null) const SizedBox(height: 8),
@@ -1125,13 +1129,16 @@ class _Column extends StatelessWidget {
             keyOf: (e) => e.key,
             matters: state.entryMatters,
             cards: (part, {required under}) => blocks(part, under: under, host: crewOf));
-    final termGroup = group<SessionEntry>('term',
+    // Under the counts row's filter there are no cards: one list, as before the groups (spec: 照原来的位置平排).
+    final termGroup = group<SessionEntry>(filtered ? null : 'term',
         card: switch (defaults?.term) { final f? => _defaultCard(context, f, noLock), _ => null },
-        items: [for (final e in rest) if (isTermApp(e.app)) e],
+        items: [for (final e in rest) if (filtered || isTermApp(e.app)) e],
         keyOf: (e) => e.key,
         matters: state.entryMatters,
         cards: blocks);
-    final deskGroup = group<SessionEntry>('desk',
+    final deskGroup = filtered
+        ? null
+        : group<SessionEntry>('desk',
         card: switch (defaults) {
           (desk: final e?, deskRef: _, term: _) => SessionBlock(state: state, entry: e, middle: noLock(e.app)),
           (deskRef: final f?, desk: _, term: _) => _defaultCard(context, f, noLock),

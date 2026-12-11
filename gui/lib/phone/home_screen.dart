@@ -82,6 +82,9 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _allWorking = false;
   final _workKey = GlobalKey();
 
+  /// The first working row under a Host card: where 「N 个在干活」 takes you when the 「在干活的」 list is not shown.
+  final _crewKey = GlobalKey();
+
   late final EnterWhenOpen _enter;
   late final PhoneCardKit _kit = PhoneCardKit(_s, _nav);
 
@@ -206,7 +209,7 @@ class _HomeScreenState extends State<HomeScreen> {
     // Something to look at: cards and rows. Nothing but finished ones: the H7 lists instead.
     final h7 = m.items.every((i) => i.kind == HomeKind.done);
     final items = h7 ? const <HomeItem>[] : m.items;
-    final empty = h7 && m.working.isEmpty && m.recentDone.isEmpty;
+    final empty = h7 && m.working.isEmpty && m.recentDone.isEmpty && m.crew.isEmpty;
     HomeItem? card = items.where((i) => i.id == _open).firstOrNull ?? items.firstOrNull;
     if (card != null && card.id != _open && card.kind == HomeKind.message) {
       card = items.where((i) => i.id == _reading).firstOrNull ?? card;
@@ -283,10 +286,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   if (second.isNotEmpty)
                     InkWell(
-                      onTap: !listOn
+                      // To the 「在干活的」 list; without it, to what works under a Host card.
+                      onTap: !listOn && !m.crew.values.any((l) => l.isNotEmpty)
                           ? null
                           : () {
-                              final c = _workKey.currentContext;
+                              final c = (listOn ? _workKey : _crewKey).currentContext;
                               if (c != null) {
                                 Scrollable.ensureVisible(c, duration: noMotion ? Duration.zero : const Duration(milliseconds: 250));
                               }
@@ -513,6 +517,7 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Widget> _hostCards(BuildContext context, HomeModel m, TextStyle style, RappTokens t) {
     final out = <Widget>[];
     final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    var crewSeen = 0;
     for (final id in phoneHostCards(_s)) {
       final p = _s.hostPresenceOf(id)!, row = _s.hostRowOf(id)!;
       final key = '$id/${row.id}';
@@ -533,7 +538,8 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ));
       for (final w in m.crew[id] ?? const <WorkRow>[]) {
-        out.add(_workRow(w, style, t, nowSec, key: Key('phone-crew-${termAtOf(w.id)?.device}/${termAtOf(w.id)?.term}')));
+        final row = _workRow(w, style, t, nowSec, key: Key('phone-crew-${termAtOf(w.id)?.device}/${termAtOf(w.id)?.term}'));
+        out.add(crewSeen++ == 0 ? KeyedSubtree(key: _crewKey, child: row) : row);
       }
     }
     return out;
