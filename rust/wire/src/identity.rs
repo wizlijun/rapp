@@ -17,6 +17,31 @@ fn lock_age(lock: &Path) -> Option<Duration> {
     std::fs::metadata(lock).and_then(|m| m.modified()).ok()?.elapsed().ok()
 }
 
+#[cfg(windows)]
+fn lock_for_takeover(lock: &Path) -> Option<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 0x0000_0001;
+    const FILE_SHARE_DELETE: u32 = 0x0000_0004;
+
+    // On Windows, `std::fs::rename` opens the source with `FILE_SHARE_DELETE` and calls
+    // `SetFileInformationByHandle(FileRenameInfo)`. Two threads racing `rename(lock, unique)` can
+    // both open `lock` before either renames it, then the second thread renames the already-renamed
+    // file to its own unique name and both return `Ok(())`. Opening `lock` for write without
+    // `FILE_SHARE_WRITE` serializes competing takeovers while still allowing `metadata` readers and
+    // our own `rename` (`DELETE` access).
+    for attempt in 0..20 {
+        match std::fs::OpenOptions::new().write(true).share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE).open(lock) {
+            Ok(f) => return Some(f),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) if attempt < 19 && matches!(e.raw_os_error(), Some(5 | 32)) => {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
 /// Removes a crash-left lock. The lock is renamed to a unique name first, so of several waiters
 /// exactly one gets it (the others see NotFound) and nobody can delete a lock someone else has
 /// just created in its place. True when this caller removed a stale lock.
@@ -27,6 +52,16 @@ fn take_over_stale(lock: &Path) -> bool {
     if !lock.exists() || !lock_age(lock).is_some_and(|age| age > LOCK_STALE) {
         return false;
     }
+    #[cfg(windows)]
+    let guard = match lock_for_takeover(lock) {
+        Some(f) => {
+            if !f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > LOCK_STALE) {
+                return false;
+            }
+            f
+        }
+        None => return false,
+    };
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let seq = STALE_SEQ.fetch_add(1, Ordering::Relaxed);
     let mut name = lock.as_os_str().to_owned();
@@ -49,6 +84,8 @@ fn take_over_stale(lock: &Path) -> bool {
             Err(_) => return false,
         }
     }
+    #[cfg(windows)]
+    drop(guard);
     if !renamed {
         return false;
     }
