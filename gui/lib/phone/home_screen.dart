@@ -8,7 +8,7 @@ import '../ui/host_badge.dart';
 import '../ui/host_card_menu.dart' show hostCardMenu, hostLabels;
 import '../ui/host_slot.dart' show hostLookOf;
 import '../ui/local_terms.dart' show termRowCard;
-import '../ui/host_settings_page.dart' show openHostSetUp;
+import '../ui/host_settings_page.dart' show openHostSettings, openHostSetUp;
 import '../ui/lan_start.dart';
 import '../ui/main_state.dart';
 import '../ui/password_prompt.dart' show enterDevicePassword, enterPasswordFor;
@@ -429,6 +429,29 @@ class _HomeScreenState extends State<HomeScreen> {
   /// The focus card: with reply buttons when it has any, else today's single button.
   Widget _focusCard(HomeItem card) {
     final reply = _replyOf(card);
+    if (card.need case final n? when n.kind == NeedKind.hostCron) {
+      Future<void> answer(bool approve) async {
+        _s.logNeedAct(n, approve ? 'approve' : 'reject');
+        final device = n.device!, job = n.title!;
+        final why = approve
+            ? await _s.approveHostCron(device, job, _s.hostCronSig(device, job) ?? '')
+            : await _s.rejectHostCron(device, job);
+        if (why != null) _s.say(why);
+      }
+
+      return PhoneCard(
+        item: card,
+        onOpen: () => openHostSettings(context, n.device!),
+        onButton: null,
+        actions: Row(children: [
+          Expanded(child: PhoneButton(key: Key('phone-cron-reject-${n.target}'), label: '不要', tall: true, onPressed: _offline ? null : () => answer(false))),
+          const SizedBox(width: 8),
+          Expanded(
+              child: PhoneButton(
+                  key: Key('phone-cron-approve-${n.target}'), label: '批准', primary: true, tall: true, onPressed: _offline ? null : () => answer(true))),
+        ]),
+      );
+    }
     if (reply.kind == ReplyKind.none) {
       final suggest = card.need?.kind == NeedKind.hostSuggest ? card.need : null;
       return PhoneCard(

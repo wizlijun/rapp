@@ -14,7 +14,9 @@ import '../host_profile_model.dart';
 import '../host_settings_model.dart';
 import '../term/attach_source.dart';
 import 'components_page.dart';
+import 'controls.dart' show RappButton;
 import 'host_avatar.dart';
+import 'host_cron_dialog.dart';
 import 'host_onboard.dart';
 import 'host_profile_page.dart';
 import 'main_state.dart';
@@ -23,6 +25,9 @@ import 'tokens.dart';
 
 const hostOldText = '这台设备的 rApp 版本太旧，升级后才能在这里改';
 const hostNoneText = '这台设备还没有 Host';
+
+/// The 定时任务 of a device whose service does not know them: its old 定时送话 shows, greyed.
+const hostCronOldText = '这台设备的 rApp 版本太旧，升级后才能加定时任务';
 
 /// From this width the page is laid out in landscape: no 档案 tab, two columns per tab.
 const hostWideAt = 1000.0;
@@ -37,6 +42,12 @@ abstract class HostSettingsLink {
   Future<Map<String, dynamic>> hostGet(String deviceId);
   Future<Map<String, dynamic>> hostSet(String deviceId, Map body);
   Future<Map<String, dynamic>> hostInit(String deviceId, Map body);
+
+  /// The Host's scheduled jobs (`host_cron`, cron spec §7).
+  Future<Map<String, dynamic>> hostCron(String deviceId, Map body);
+
+  /// Approves command job [job] as it is at [sig] (cron spec §10); null when done, else why not.
+  Future<String?> approveHostCron(String deviceId, String job, String sig);
 
   /// 「所有 Host 都这么叫我」: every other Host is told [call].
   void callEveryHost(String call, {String? except});
@@ -107,6 +118,10 @@ class MainStateHostLink implements HostSettingsLink {
   Future<Map<String, dynamic>> hostSet(String deviceId, Map body) => state.hostSet(deviceId, body);
   @override
   Future<Map<String, dynamic>> hostInit(String deviceId, Map body) => state.hostInit(deviceId, body);
+  @override
+  Future<Map<String, dynamic>> hostCron(String deviceId, Map body) => state.hostCron(deviceId, body);
+  @override
+  Future<String?> approveHostCron(String deviceId, String job, String sig) => state.approveHostCron(deviceId, job, sig);
   @override
   void callEveryHost(String call, {String? except}) => state.callEveryHost(call, except: except);
   @override
@@ -355,7 +370,9 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     setState(() {
       _got = got;
       _fromItem = item != null;
-      _draft = HostSettingsDraft(item?.config ?? const {}, item?.rev ?? 0, config is Map ? config : null, got?['rev'] as String?)
+      final cron = got?['cron'];
+      _draft = HostSettingsDraft(item?.config ?? const {}, item?.rev ?? 0, config is Map ? config : null, got?['rev'] as String?,
+          cron: cron is Map ? cron : null)
         ..installable = hostInstallable(got)
         ..addListener(_redraw);
     });
@@ -466,7 +483,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       _got = got;
       d.rebase(hostConfig: got['config'] is Map ? got['config'] as Map : null, hostRev: got['rev'] as String?);
     }
-    return writeDraft(d, comps: comps, hostSet: (body) => link.hostSet(_id, body));
+    return writeDraft(d, comps: comps, hostSet: (body) => link.hostSet(_id, body), hostCron: (body) => link.hostCron(_id, body));
   }
 
   /// The whole [profile] (and the picture [pic], when it is one the service takes) into the new directory's
@@ -708,18 +725,73 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     ]);
   }
 
+  /// 定时任务 (cron spec §7): one row a job, 「＋ 加一条」; a command the Host added waits with 「批准」「不要」.
   Widget _schedule(BuildContext context, HostSettingsDraft d) {
-    final say = d.say;
-    final text = '${say?['text'] ?? ''}';
+    final t = RappTokens.of(context);
+    final ok = !_old && d.hasCron;
+    final jobs = d.cronJobs;
+    final muted = _base(context).copyWith(color: t.muted);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const _Head('定时送话', 'SCHEDULE'),
-      _ListRow(
-        id: 'say',
-        label: '定时送话',
-        value: say == null || text.isEmpty ? '没有' : '每 ${say['every_minutes'] ?? '—'} 分钟 · $text',
-        onTap: _compEditable ? () => _editSay(d) : null,
+      _Head(
+        '定时任务',
+        'SCHEDULE',
+        trailing: ok ? TextButton(key: const Key('cron-add'), onPressed: () => _editCron(d, null), child: const Text('＋ 加一条')) : null,
       ),
+      if (!ok) ...[
+        if (d.say case final say? when '${say['text'] ?? ''}'.isNotEmpty)
+          _ListRow(id: 'say', label: '每 ${say['every_minutes'] ?? '—'} 分钟', value: '送话：${say['text']}'),
+        Text(d.cronProblem != null ? '定时任务读不出来：${d.cronProblem}' : hostCronOldText, key: const Key('cron-old'), style: muted),
+      ] else if (jobs.isEmpty)
+        Text('还没有定时任务', key: const Key('cron-none'), style: muted)
+      else
+        for (final j in jobs)
+          _CronRow(
+            job: j,
+            onTap: () => _editCron(d, j),
+            onSwitch: (v) => d.setCronEnabled(j.id, v),
+            answered: _cronAnswered.contains(j.id),
+            onApprove: () => _approveCron(j),
+            onReject: () => _rejectCron(d, j),
+          ),
     ]);
+  }
+
+  /// Jobs approved or refused here: their buttons go at once.
+  final _cronAnswered = <String>{};
+
+  Future<void> _approveCron(CronJob j) async {
+    final link = _link;
+    if (link == null) return;
+    final why = await link.approveHostCron(_id, j.id, j.sig ?? '');
+    if (!mounted) return;
+    if (why == null) setState(() => _cronAnswered.add(j.id));
+    _say(why ?? '批准了，半分钟内开始按时跑');
+  }
+
+  Future<void> _rejectCron(HostSettingsDraft d, CronJob j) async {
+    final link = _link;
+    if (link == null) return;
+    String? why;
+    try {
+      final r = await link.hostCron(_id, {'act': 'reject', 'job': j.id});
+      if (r['ok'] == false) {
+        why = '没停成：${r['error'] ?? '未知错误'}';
+      } else {
+        d.rebaseCron(r);
+      }
+    } catch (e) {
+      why = '没停成：$e';
+    }
+    if (!mounted) return;
+    if (why == null) setState(() => _cronAnswered.add(j.id));
+    _say(why ?? '这条任务停了，Host 不能再打开它');
+  }
+
+  Future<void> _editCron(HostSettingsDraft d, CronJob? j) async {
+    final r = await showDialog<Object>(context: context, builder: (_) => CronJobDialog(job: j, taken: {for (final x in d.cronJobs) x.id}));
+    if (r == null || !mounted) return;
+    if (r == CronJobDialog.delete && j != null) return d.removeCronJob(j.id);
+    if (r is Map<String, dynamic>) d.putCronJob(r);
   }
 
   // 岗位
@@ -1007,22 +1079,6 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     _callAll = a.box && d.callChanged ? v : null;
   }
 
-  Future<void> _editSay(HostSettingsDraft d) async {
-    final say = d.say;
-    final a = await _askForm(context, '定时送话', [
-      _Field('host-say-minutes', '${say?['every_minutes'] ?? 60}', label: '每隔几分钟', number: true),
-      _Field('host-say-text', '${say?['text'] ?? ''}', label: '说什么（空着就不送）'),
-    ]);
-    if (a == null || !mounted) return;
-    final m = int.tryParse(a.values[0].trim());
-    final s = a.values[1].trim();
-    if (s.isEmpty) {
-      d.say = null;
-    } else if (m != null && m > 0) {
-      d.say = {...?say, 'every_minutes': m, 'text': s};
-    }
-  }
-
   Future<void> _versionUp(HostSettingsDraft d) async {
     final note = await _askText(context, '这一版改了什么', '', hint: '一行，可以空着');
     if (note == null) return;
@@ -1059,11 +1115,10 @@ Future<String?> _askText(BuildContext context, String title, String initial, {St
 
 /// One text field of [_FormDialog].
 class _Field {
-  const _Field(this.key, this.initial, {this.label, this.hint, this.maxLength, this.number = false});
+  const _Field(this.key, this.initial, {this.hint, this.maxLength});
   final String key, initial;
-  final String? label, hint;
+  final String? hint;
   final int? maxLength;
-  final bool number;
 }
 
 /// Asks for [fields] (and a box ticked or not, when [box] names one); null when cancelled.
@@ -1113,8 +1168,7 @@ class _FormDialogState extends State<_FormDialog> {
             controller: _controllers[i],
             autofocus: i == 0,
             maxLength: f.maxLength,
-            keyboardType: f.number ? TextInputType.number : null,
-            decoration: InputDecoration(labelText: f.label, hintText: f.hint),
+            decoration: InputDecoration(hintText: f.hint),
             onSubmitted: (_) => _done(),
           ),
         ],
@@ -1286,6 +1340,56 @@ class _StatusBar extends StatelessWidget {
 }
 
 /// A section's head: its name and its English tag, something at the right.
+/// One job (cron spec §7): when, what, who added it and how it last went, its switch; a command the Host added that
+/// waits for its owner has 「批准」「不要」 under it.
+class _CronRow extends StatelessWidget {
+  const _CronRow({required this.job, required this.onTap, required this.onSwitch, required this.answered, required this.onApprove, required this.onReject});
+  final CronJob job;
+  final VoidCallback onTap, onApprove, onReject;
+  final ValueChanged<bool> onSwitch;
+
+  /// Approved or refused here already.
+  final bool answered;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final base = _base(context);
+    final waits = job.pending && !answered;
+    final color = job.enabled ? t.text : t.muted;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      InkWell(
+        key: Key('cron-row-${job.id}'),
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(t.r),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 56),
+          child: Row(children: [
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(job.when, maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: color)),
+                Text(job.what, maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: color)),
+                Text(waits ? '${job.note} · 等你批准' : job.note,
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: waits ? t.warn : t.muted)),
+              ]),
+            ),
+            Switch(key: Key('cron-switch-${job.id}'), value: job.enabled, onChanged: onSwitch),
+          ]),
+        ),
+      ),
+      if (waits)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            RappButton.secondary(key: Key('cron-reject-${job.id}'), label: '不要', onPressed: onReject),
+            const SizedBox(width: 8),
+            RappButton.accent(key: Key('cron-approve-${job.id}'), label: '批准', onPressed: onApprove),
+          ]),
+        ),
+    ]);
+  }
+}
+
 class _Head extends StatelessWidget {
   const _Head(this.name, this.en, {this.trailing});
   final String name, en;

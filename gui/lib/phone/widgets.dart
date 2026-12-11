@@ -279,7 +279,7 @@ class PhoneCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(t.r),
       border: Border.all(color: waiting ? t.accent : t.line),
     );
-    final open = item.sessionKey == null && item.need?.kind != NeedKind.hostSuggest ? null : onOpen;
+    final open = item.sessionKey == null && item.need?.kind != NeedKind.hostSuggest && item.need?.kind != NeedKind.hostCron ? null : onOpen;
     return Semantics(
       container: true,
       label: _spoken(item),

@@ -34,6 +34,10 @@ class OnboardLink implements HostSettingsLink {
   final hostSets = <Map>[];
 
   @override
+  Future<Map<String, dynamic>> hostCron(String deviceId, Map body) async => {'ok': true, 'rev': null, 'jobs': []};
+  @override
+  Future<String?> approveHostCron(String deviceId, String job, String sig) async => null;
+  @override
   ComponentsSource? componentsOf(String deviceId) => null;
   @override
   String deviceName(String deviceId) => 'mini';

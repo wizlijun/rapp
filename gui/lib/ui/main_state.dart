@@ -30,6 +30,7 @@ import '../history/input_history.dart';
 import '../history/input_recorder.dart';
 import '../ai_usage_model.dart';
 import '../components_model.dart';
+import '../data_dir.dart' show writePrivate;
 import '../host_presence.dart';
 import '../host_profile_model.dart';
 import '../hub_client.dart';
@@ -138,7 +139,36 @@ class HintRecord {
   bool get goes => device != null && app != null;
 }
 
-enum NeedKind { session, device, terminal, app, resource, component, aiUsage, hostSuggest }
+enum NeedKind { session, device, terminal, app, resource, component, aiUsage, hostSuggest, hostCron }
+
+/// 「需要你」's row for a command job the Host added (cron spec §10): [NeedItem.target] `hostcron\n<device>\n<job>`,
+/// [NeedItem.title] the job's id, [NeedItem.device] its device.
+String hostCronText(Map pending) {
+  final name = '${pending['name'] ?? ''}'.isEmpty ? '${pending['id']}' : '${pending['name']}';
+  return 'Host 想加定时任务 $name：${pending['when'] ?? ''}跑「${pending['command'] ?? ''}」';
+}
+
+/// Why a computer cannot approve another device's job: the Host's harness reaches this machine's service.
+const hostCronElsewhereText = '这台设备的定时任务要在手机上批准，或者到那台电脑上批准';
+
+/// Writes this machine's approval of job [job] at [sig] into [localDir]'s `host-cron.json`, the service's record (its
+/// `local/`, which the Host's sandbox does not open), keeping the others.
+void approveLocalHostCron(String localDir, String job, String sig) {
+  final path = '$localDir/host-cron.json';
+  var v = <String, dynamic>{};
+  try {
+    final got = jsonDecode(File(path).readAsStringSync());
+    if (got is Map) v = got.cast<String, dynamic>();
+  } on FileSystemException {
+    // none yet
+  } on FormatException {
+    // a broken one is replaced
+  }
+  final approved = v['approved'] is Map ? (v['approved'] as Map).cast<String, dynamic>() : <String, dynamic>{};
+  approved[job] = sig;
+  v['approved'] = approved;
+  writePrivate(path, utf8.encode(const JsonEncoder.withIndent('  ').convert(v)));
+}
 
 /// Working text terminals on one device (the program state `working`, the one that draws the card's 流光) that make
 /// 「需要你」 suggest a Host (Host settings spec §4), and how long that has to hold before it is said.
@@ -188,6 +218,7 @@ class NeedItem {
         NeedKind.aiUsage => target,
         NeedKind.component => 'components',
         NeedKind.hostSuggest => target,
+        NeedKind.hostCron => target,
       };
 
   /// This time it happened, for 忽略这一条 (spec §3): a terminal's ask is its [key] and the program's `seq`; the rest are
@@ -1490,8 +1521,8 @@ class MainState extends ChangeNotifier {
         }
       case NeedKind.device:
         showDevice(n.target);
-      case NeedKind.hostSuggest:
-        // 「设置 Host ›」 needs a screen to open on: the row's own button does that (needs_you.dart).
+      case NeedKind.hostSuggest || NeedKind.hostCron:
+        // 「设置 Host ›」 and the Host's settings need a screen to open on: the row's own buttons do that (needs_you.dart).
         corner = null;
         notifyListeners();
       case NeedKind.component:
@@ -2226,6 +2257,86 @@ class MainState extends ChangeNotifier {
       yield NeedItem(NeedKind.aiUsage, 'ai\n${n.key}', n.text, _termNeedSeq.putIfAbsent(key, () => ++_seq),
           title: n.key, level: level, at: _firstSeen(key));
     }
+  }
+
+  /// The approvals given here (`<device>\n<job>\n<sig>`): their rows go at once, before the device says so.
+  final _cronApproved = <String>{};
+
+  /// The command jobs Hosts added that wait for their owner (cron spec §10), from each device's component list.
+  Iterable<NeedItem> _hostCronNeeds(Set<String> seen) sync* {
+    final me = localLoadId;
+    final ids = <String>{?me, ...?hub?.components.keys};
+    for (final id in ids) {
+      final comps = id == me ? monitor?.components : hub?.components[id];
+      final host = comps?.where((c) => c['id'] == 'host' && c['on'] == true).firstOrNull;
+      final detail = host?['detail'];
+      final pending = detail is Map ? detail['cron_pending'] : null;
+      if (pending is! List) continue;
+      for (final p in pending) {
+        if (p is! Map || p['id'] is! String) continue;
+        final job = p['id'] as String, sig = '${p['sig'] ?? ''}';
+        if (_cronApproved.contains('$id\n$job\n$sig')) continue;
+        final key = 'hostcron\n$id\n$job';
+        seen.add(key);
+        yield NeedItem(NeedKind.hostCron, key, hostCronText(p), _termNeedSeq.putIfAbsent(key, () => ++_seq),
+            device: id, title: job, at: _firstSeen(key), sit: '$key\n$sig', key: key);
+      }
+    }
+  }
+
+  /// The sig of device [deviceId]'s pending job [job], as its component list says it now; null when it does not wait.
+  String? hostCronSig(String deviceId, String job) {
+    final comps = deviceId == localLoadId ? monitor?.components : hub?.components[deviceId];
+    final detail = comps?.where((c) => c['id'] == 'host').firstOrNull?['detail'];
+    final pending = detail is Map ? detail['cron_pending'] : null;
+    if (pending is! List) return null;
+    final p = pending.whereType<Map>().where((p) => p['id'] == job).firstOrNull;
+    return p?['sig'] as String?;
+  }
+
+  /// Device [deviceId]'s Host's scheduled jobs (`host_cron`): a computer asks its service, a phone or tablet its hub.
+  Future<Map<String, dynamic>> hostCron(String deviceId, Map body) =>
+      _hostAsk(deviceId, (m, dev) => m.hostCron(_body(body), device: dev), (h) => h.hostCron(deviceId, _body(body)));
+
+  /// Approves device [deviceId]'s command job [job] as it is at [sig] (cron spec §10): this machine's here, in its own
+  /// data directory (not through its service, which the Host's harness reaches); another device's through the hub,
+  /// which that device takes from a key-trusted one only. A computer does not approve another device's. Null when it
+  /// is done, else why not.
+  Future<String?> approveHostCron(String deviceId, String job, String sig) async {
+    if (sig.isEmpty) return '这条任务不用批准';
+    if (caps.hasService) {
+      if (deviceId != localLoadId) return hostCronElsewhereText;
+      try {
+        approveLocalHostCron(data.localDir, job, sig);
+      } catch (e) {
+        return '没批准成：$e';
+      }
+    } else {
+      final h = hub;
+      if (h == null) return '没连上，等连上再批准';
+      try {
+        final r = await h.hostCron(deviceId, {'act': 'approve', 'job': job, 'rev': sig});
+        if (r['ok'] == false) return '没批准成：${r['error'] ?? '未知错误'}';
+      } catch (e) {
+        return '没批准成：$e';
+      }
+    }
+    _cronApproved.add('$deviceId\n$job\n$sig');
+    notifyListeners();
+    return null;
+  }
+
+  /// 「不要」: the job is stopped, as its owner's. Null when it is done, else why not.
+  Future<String?> rejectHostCron(String deviceId, String job) async {
+    try {
+      final r = await hostCron(deviceId, {'act': 'reject', 'job': job});
+      if (r['ok'] == false) return '没停成：${r['error'] ?? '未知错误'}';
+    } catch (e) {
+      return '没停成：$e';
+    }
+    _cronApproved.add('$deviceId\n$job\n${hostCronSig(deviceId, job) ?? ''}');
+    notifyListeners();
+    return null;
   }
 
   /// When each device was first seen with [hostSuggestAt] terminals working; gone when it drops below.
@@ -3272,6 +3383,7 @@ class MainState extends ChangeNotifier {
     }
     out.addAll(_aiNeeds(seen));
     out.addAll(_hostSuggestNeeds(seen));
+    out.addAll(_hostCronNeeds(seen));
     if (_fromService) out.addAll(_serviceNeeds());
     for (final r in _records.values) {
       if (r.phase == Phase.disconnected) seen.add('sess\n${r.key}');
@@ -8735,7 +8847,7 @@ class MainState extends ChangeNotifier {
         NeedKind.session || NeedKind.app => tagsOfSession(n.target),
         // A terminal row's target is the terminal's id: [goToNeed] opens it as `<device>/<id>`.
         NeedKind.terminal => tagsOfSession('${n.device}/${n.target}'),
-        NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest => null,
+        NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest || NeedKind.hostCron => null,
       };
 
   bool needInScope(NeedItem n) {
@@ -8782,7 +8894,7 @@ class MainState extends ChangeNotifier {
     return outsideNeeds.any((n) => switch (n.kind) {
           NeedKind.session || NeedKind.app => ks.contains(n.target),
           NeedKind.terminal => ks.contains('${n.device}/${n.target}'),
-          NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest => false,
+          NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest || NeedKind.hostCron => false,
         });
   }
 
