@@ -1,15 +1,21 @@
 // 设置里的“中心服务”：这台设备怎么找中心服务（rapp-center）（自动 / 关 / 手填地址），以及现在连得怎么样。
 import 'package:flutter/material.dart';
 
+import '../state/share_link_doc.dart';
 import '../state/state_config.dart';
-import '../state/state_sync.dart';
-import '../ui/tokens.dart' show ControlMetrics;
+import '../state/state_sync.dart' hide Row;
+import '../ui/controls.dart' show RappButton;
+import '../ui/tokens.dart' show ControlMetrics, RappTokens;
 import 'section_card.dart';
+import 'share_link_dialog.dart';
 
 class StateSection extends StatefulWidget {
-  const StateSection({super.key, required this.sync});
+  const StateSection({super.key, required this.sync, this.shareLink});
 
   final StateSync sync;
+
+  /// Null (tests): no 分享外链 row.
+  final ShareLinkDoc? shareLink;
 
   @override
   State<StateSection> createState() => _StateSectionState();
@@ -77,6 +83,30 @@ class _StateSectionState extends State<StateSection> {
     return gap == null ? tile : Padding(padding: EdgeInsets.only(bottom: gap), child: tile);
   }
 
+  Widget _shareRow(ShareLinkDoc doc) => ListenableBuilder(
+    listenable: doc,
+    builder: (context, _) => Padding(
+      key: const Key('share-link-row'),
+      padding: const EdgeInsets.only(top: 12),
+      child: Row(children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('分享外链'),
+            Text(
+              doc.ready ? doc.expiry == ShareExpiry.never ? '默认永久' : '默认 ${doc.expiry.days} 天' : '还没填',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: RappTokens.of(context).muted),
+            ),
+          ]),
+        ),
+        RappButton.secondary(
+          key: const Key('share-link-edit'),
+          label: '设置',
+          onPressed: () => showShareLinkDialog(context, doc),
+        ),
+      ]),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _sync,
@@ -95,6 +125,7 @@ class _StateSectionState extends State<StateSection> {
           ),
         const SizedBox(height: 4),
         Text(_status(), style: Theme.of(context).textTheme.bodySmall),
+        if (widget.shareLink case final doc?) _shareRow(doc),
       ]);
     },
   );
