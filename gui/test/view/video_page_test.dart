@@ -10,10 +10,22 @@ import 'package:rapp/ios_channel.dart';
 import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/phone/widgets.dart' show phoneTap;
 import 'package:rapp/platform_caps.dart';
+import 'package:rapp/state/share_link_doc.dart';
+import 'package:rapp/term/link_api.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/view/show_copy.dart';
 import 'package:rapp/view/video_page.dart';
 import 'package:rapp/view/viewer_page.dart';
+
+/// Makes links and remembers whom it was asked for what.
+class _Links implements LinkApi {
+  final calls = <(String, String?, String)>[];
+  @override
+  Future<Linked> link(String device, {String? term, required String path, required Map<String, Object> settings}) async {
+    calls.add((device, term, path));
+    return const Linked('https://s.example/x');
+  }
+}
 
 /// Gets the original when the test says so.
 class _Original implements Original {
@@ -105,7 +117,8 @@ void main() {
       String? stale,
       Size screen = const Size(390, 844),
       double scale = 1,
-      Widget? below}) async {
+      Widget? below,
+      ShareLinkTarget? link}) async {
     t.view.physicalSize = screen;
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -124,7 +137,8 @@ void main() {
                     source: '/w/a.mov',
                     device: '111',
                     staleLine: stale,
-                    preview: previewOf(opens: opens, size: size, width: width, height: height))),
+                    preview: previewOf(opens: opens, size: size, width: width, height: height),
+                    link: link)),
             child: const Text('go'),
           ),
           ?below,
@@ -178,6 +192,23 @@ void main() {
     expect(find.text('预览视频 · 12 MB（原视频 340 MB）'), findsOneWidget);
     await open(t, size: null);
     expect(find.text('预览视频 · 720p · 12 MB'), findsOneWidget);
+  });
+
+  testWidgets('「分享」 offers 分享外链 under the button, for the video on its device', (t) async {
+    final links = _Links();
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (c) async => null);
+    addTearDown(() => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final doc = ShareLinkDoc(localDir: () => dir)..set(base: 'https://s.example', key: 'k', expiry: ShareExpiry.d30);
+    await open(t, link: ShareLinkTarget(api: links, doc: doc, device: '111', term: 't', path: '/w/a.mov'));
+    await tap(t, share);
+    final item = find.byKey(const Key('share-link'));
+    final (menu, button) = (t.getRect(item), t.getRect(share));
+    expect((menu.top >= button.bottom, menu.left < button.right, menu.right > button.left), (true, true, true),
+        reason: 'under the button');
+    await tap(t, item);
+    expect(links.calls, [('111', 't', '/w/a.mov')]);
+    expect(calls, isEmpty, reason: 'the preview itself is not shared');
+    expect(find.text('链接已复制，30 天后失效'), findsOneWidget);
   });
 
   testWidgets('「播放」 plays the preview; 「分享」 shares it', (t) async {

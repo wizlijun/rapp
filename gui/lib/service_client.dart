@@ -14,6 +14,7 @@ import 'state/service_switch.dart';
 import 'load_model.dart';
 import 'shares.dart';
 import 'term/files_api.dart';
+import 'term/link_api.dart';
 import 'term/lease.dart' show LeaseApi;
 import 'update.dart';
 
@@ -1136,7 +1137,7 @@ class ServiceLeases implements LeaseApi {
 }
 
 /// The files of sessions on a computer: its service asks the other device, each time on a connection of its own.
-class ServiceFiles implements FilesApi {
+class ServiceFiles implements FilesApi, LinkApi {
   ServiceFiles(this.monitor);
   final ServiceMonitor monitor;
 
@@ -1191,6 +1192,25 @@ class ServiceFiles implements FilesApi {
       return openedIn(await c.request({'cmd': 'res_open', 'addr': addr}));
     } on ServiceException catch (e) {
       // Only this computer's own service answers `unknown cmd`.
+      throw FileError(e.message == 'unknown cmd' ? oldService : e.message);
+    } finally {
+      c?.close();
+    }
+  }
+
+  @override
+  Future<Linked> link(String device, {String? term, required String path, required Map<String, Object> settings}) async {
+    ServiceConnection? c;
+    try {
+      c = await monitor.ownConnection();
+      final m = await c.requestRaw({'cmd': 'res_link', 'device': device, 'term': ?term, 'path': path, ...settings});
+      if (m['ok'] == false) {
+        // Only this computer's own service answers `unknown cmd`.
+        if (m['error'] == 'unknown cmd') throw const FileError(oldService);
+        throw LinkError(m['error']?.toString() ?? 'bad reply', name: m['name'] as String?);
+      }
+      return linkedIn(m);
+    } on ServiceException catch (e) {
       throw FileError(e.message == 'unknown cmd' ? oldService : e.message);
     } finally {
       c?.close();

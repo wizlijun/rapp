@@ -48,6 +48,8 @@ const TERM_OPEN_WAIT: Duration = Duration::from_secs(100);
 const TERM_CMD_WAIT: Duration = Duration::from_secs(25);
 /// How long the reply to `res_open` may take: the device has 15 s for its check, and 25 s for the app to start.
 pub const RES_OPEN_WAIT: Duration = Duration::from_secs(45);
+/// How long the reply to `res_link` may take: the device reads the file and sends it to the sharing service.
+pub const RES_LINK_WAIT: Duration = Duration::from_secs(300);
 /// At most this many LAN addresses are tried, from each list.
 const MAX_LAN: usize = 3;
 /// How long the relay's answer about a device (`connect`) serves the relayed requests that
@@ -784,6 +786,7 @@ pub fn reply_wait(op: &Op) -> Duration {
         Op::TermCmd { cmd, .. } if cmd == "open" || cmd == "resume" => TERM_OPEN_WAIT,
         Op::TermCmd { .. } => TERM_CMD_WAIT,
         Op::ResOpen { .. } => RES_OPEN_WAIT,
+        Op::ResLink { .. } => RES_LINK_WAIT,
         _ => REPLY_WAIT,
     }
 }
@@ -984,6 +987,8 @@ mod tests {
     #[test]
     fn only_an_app_that_starts_may_take_longer() {
         assert_eq!(reply_wait(&Op::ResOpen { term: "t".into(), path: "/p".into() }), RES_OPEN_WAIT);
+        let link = Op::ResLink { term: "t".into(), path: "/p".into(), base: "b".into(), key: rapp_net::msg::Secret("k".into()), days: 30 };
+        assert_eq!(reply_wait(&link), RES_LINK_WAIT);
         assert_eq!(reply_wait(&Op::ResList { term: "t".into(), dirs: false }), REPLY_WAIT);
         assert_eq!(reply_wait(&Op::Ping), REPLY_WAIT);
     }

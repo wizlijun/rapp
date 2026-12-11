@@ -4,6 +4,8 @@
 pub mod devices;
 #[cfg(unix)]
 pub mod live_term;
+#[cfg(unix)]
+pub mod res_rig;
 pub mod sharing;
 #[cfg(target_os = "macos")]
 pub mod term_rig;

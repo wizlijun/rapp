@@ -366,6 +366,24 @@ pub fn opened_anew(reply: &Value) -> Value {
     }
 }
 
+/// A device's reply to `res_link`, in the same way: the address it made (a web address), when that ends (ms; null:
+/// never) and whether it was made before. A refusal of a file that is `too big` keeps the name of that file.
+pub fn linked_anew(reply: &Value) -> Value {
+    if reply["ok"] != true {
+        let mut r = err(&refusal(reply));
+        if let (Some("too big"), Some(name)) = (r["error"].as_str(), reply["name"].as_str()) {
+            r["name"] = json!(name);
+        }
+        return r;
+    }
+    let url = reply["url"].as_str().filter(|u| u.starts_with("https://") || u.starts_with("http://"));
+    let ends = &reply["expires_at"];
+    match (url, reply["updated"].as_bool()) {
+        (Some(url), Some(updated)) if ends.is_null() || ends.is_u64() => ok(json!({"url": url, "expires_at": ends, "updated": updated})),
+        _ => err("bad reply"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::preview::{fetch_preview, Kind, MAKING_MOST, NO_PREVIEW, POLL_EVERY};
@@ -460,6 +478,31 @@ mod tests {
         assert_eq!(opened_anew(&err("runnable")), err("runnable"));
         for bad in [json!({}), json!({"app": "a"}), json!({"name": "n"}), json!({"app": "", "name": "n"}), json!({"app": 1, "name": "n"})] {
             assert_eq!(opened_anew(&ok(bad.clone())), err("bad reply"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn linked_anew_takes_only_a_web_address_and_its_end() {
+        let r = linked_anew(&ok(json!({"url": "https://s/a", "expires_at": 5, "updated": true, "more": 1})));
+        assert_eq!(r, ok(json!({"url": "https://s/a", "expires_at": 5, "updated": true})));
+        let r = linked_anew(&ok(json!({"url": "http://127.0.0.1:9/f/x.png", "expires_at": null, "updated": false})));
+        assert_eq!(r, ok(json!({"url": "http://127.0.0.1:9/f/x.png", "expires_at": null, "updated": false})));
+        assert_eq!(linked_anew(&err("unknown op")), err("unknown op"));
+        let mut big = err("too big");
+        big["name"] = json!("a.png");
+        assert_eq!(linked_anew(&big), big);
+        let mut other = err("gone");
+        other["name"] = json!("a.png");
+        assert_eq!(linked_anew(&other), err("gone"));
+        for bad in [
+            json!({}),
+            json!({"url": "https://s/a", "expires_at": 5}),
+            json!({"url": "file:///etc/passwd", "expires_at": 5, "updated": true}),
+            json!({"url": "https://s/a", "expires_at": "5", "updated": true}),
+            json!({"url": "https://s/a", "expires_at": -1, "updated": true}),
+            json!({"expires_at": 5, "updated": true}),
+        ] {
+            assert_eq!(linked_anew(&ok(bad.clone())), err("bad reply"), "{bad}");
         }
     }
 
