@@ -30,6 +30,7 @@ rustls.workspace = true
 libc = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 data-encoding.workspace = true
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rapp-svc-macos = { workspace = true }

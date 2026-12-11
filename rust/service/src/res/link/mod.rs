@@ -2,6 +2,7 @@
 //! address names of pages (`slug`) and what was uploaded before (`records`).
 
 pub mod kind;
+pub mod page;
 pub mod records;
 pub mod slug;
 
