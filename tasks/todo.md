@@ -4272,3 +4272,17 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 上岗出来的新 Host：SOUL.md 带区块，12 条都在第 3 档
 - [ ] 旧版服务的设备：灵魂矩阵 tab 能打开，滑块灰着，写「这台设备的 rApp 版本太旧，升级后才能在这里改」
 - [ ] 这台 Mac 的 `脾气.md` 迁移（规格 §6）：装上含灵魂矩阵的版本以后，按 §6 的表在 Host 目录上做一次，**先给东家过目再写**（没做）
+
+## 分享外链（feat/share-link，2026-12-11）
+
+规格 `2026-12-11-rapp-share-link-design.md`；计划 `docs/superpowers/plans/2026-12-11-rapp-share-link.md`。全程用假 Worker 测过，没有任何测试连过真的 NoteMD Worker，下面都要上真机、连真 Worker。
+
+- [ ] Mac：「中心服务」那一行填 NoteMD Worker 的地址和密钥 → 打开一个带图片的会话 Markdown → 分享外链 → 链接在浏览器里能打开，图片显示，深色模式跟着系统
+- [ ] 同一份文档改过再分享：链接不变，内容是新的
+- [ ] 选「永久」连真 Worker：第二天页面和图片仍能打开（KV 和 R2 的 100 年有效期生效）
+- [ ] iPhone Duo 和安卓平板：文档页 → 分享外链 → 提示里的「分享」能拉起系统分享面板
+- [ ] 资源页里的 jpg、mp4、PDF 各分享一次（PDF 应提示「这种文件还不能生成链接」）
+- [ ] 对方设备是旧版本：提示「对方的 rApp 要升级才能生成外链」
+- [ ] 终端里 `rapp res link <文件>`：有中心服务文档时出链接；没填时提示「先在 rApp 的中心服务设置里填分享外链」
+- [ ] Windows 机器：跑 `scripts/check-windows.ps1`（走 curl.exe 的路径）
+- 门禁（本分支，Mac）：cargo test、clippy -D warnings、flutter analyze、flutter test 通过；已知与本分支无关的环境失败：`the_host_is_marked_while_the_component_is_on`（host_component，本机稳定失败，本分支没动 Host 代码）
