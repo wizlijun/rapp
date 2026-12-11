@@ -21,6 +21,7 @@ import '../term/term_id.dart' show isTermApp, termDisplayName;
 import '../terminal_apps.dart' show guiAppName;
 import 'card_detail.dart';
 import 'card_lines.dart';
+import 'card_menu.dart' show labelEditAction, resetLabel;
 import 'term_tree.dart';
 import 'terms_entry.dart' show termsEntry;
 import 'tokens.dart';
@@ -183,19 +184,8 @@ Future<void> showLabelMenu(BuildContext context, Offset at, LabelEdit edit,
 Future<void> onLabelPick(BuildContext context, Object pick, LabelEdit edit) async {
   if (!context.mounted) return;
   if (pick is LabelMenuExtra) return pick.onPick();
-  if (pick == 'edit') {
-    await showDialog<void>(
-      context: context,
-      builder: (_) => LabelDialog(edit: edit),
-    );
-    return;
-  }
-  try {
-    await edit.reset();
-    edit.say('已还原，标题回到 ${edit.defaultTitle}');
-  } catch (e) {
-    edit.say('还原失败：$e');
-  }
+  if (pick == 'edit') return labelEditAction(edit).onPick(context, Offset.zero);
+  return resetLabel(edit);
 }
 
 /// 改标题和备注: a title line and a note line, the default title in grey under them; a refusal stays in red under
