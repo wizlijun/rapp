@@ -231,7 +231,11 @@ impl History {
         if let Some(m) = s.mem.as_ref().filter(|m| m.total > 0) {
             let total = m.total as f64;
             let frac = m.avail as f64 / total;
-            let by_frac = lvl(frac < 0.05, frac < 0.10);
+            // macOS reports a kernel pressure level and it is the authority: with compressed and swapped pages
+            // "avail" runs low long before anything is short, so a Normal level mutes the fraction and the
+            // trend. Windows and Linux report none (None) and keep both.
+            let calm = m.pressure == Some(Pressure::Normal);
+            let by_frac = if calm { Level::Normal } else { lvl(frac < 0.05, frac < 0.10) };
             let by_press = match m.pressure {
                 Some(Pressure::Critical) => Level::Danger,
                 Some(Pressure::Warn) => Level::Warn,
@@ -239,7 +243,7 @@ impl History {
             };
             let pts = self.window(now, |x| x.mem.as_ref().map(|m| m.avail as f64));
             let eta = eta_min(&pts, min_used(total), total * 0.05).filter(|e| *e <= 30);
-            let by_trend = if eta.is_some() { Level::Warn } else { Level::Normal };
+            let by_trend = if eta.is_some() && !calm { Level::Warn } else { Level::Normal };
             let level = by_frac.max(by_press).max(by_trend);
             let (text, eta) = if level == Level::Normal {
                 (String::new(), None)
@@ -525,6 +529,14 @@ mod tests {
         assert_eq!(l(50, Some(Pressure::Critical)), Level::Danger);
         assert_eq!(one(mem(100, 9, None)).warnings()[0].text, "内存只剩 9%");
         assert_eq!(one(mem(100, 50, Some(Pressure::Warn))).warnings()[0].text, "内存压力高");
+        // macOS, pressure normal: low avail (lots of it compressed) is not a shortage.
+        assert_eq!(l(9, Some(Pressure::Normal)), Level::Normal);
+        assert_eq!(l(4, Some(Pressure::Normal)), Level::Normal);
+        assert_eq!(l(9, Some(Pressure::Warn)), Level::Warn);
+        assert_eq!(l(9, Some(Pressure::Critical)), Level::Danger);
+        let falling = |p| series(121, 5, move |i| mem(100 * GB, 40 * GB - GB * i as u64 / 12, p));
+        assert!(falling(Some(Pressure::Normal)).warnings().is_empty());
+        assert_eq!(falling(Some(Pressure::Warn)).warnings()[0].level, Level::Warn);
         // 1% per minute, ending at 30%: 25 minutes to 5%.
         let h = series(121, 5, |i| mem(100 * GB, 40 * GB - GB * i as u64 / 12, None));
         let w = &h.warnings()[0];
