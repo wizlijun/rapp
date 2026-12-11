@@ -102,7 +102,8 @@ fn claude_denies_osascript(dir: &Path, home: &Path) -> bool {
     let files = [dir.join(".claude/settings.json"), dir.join(".claude/settings.local.json"), home.join(".claude/settings.json")];
     files.iter().any(|f| {
         let Ok(text) = std::fs::read_to_string(f) else { return false };
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return false };
+        // As it is written in place (`deny_osascript`): comments kept.
+        let Ok(v) = rapp_patrol::jsonc::parse(text.trim_start_matches('\u{feff}')).map(|n| rapp_patrol::jsonc::value(&n)) else { return false };
         v["permissions"]["deny"].as_array().is_some_and(|a| a.iter().filter_map(|e| e.as_str()).any(|e| matches!(e, "Bash(osascript *)" | "Bash(osascript:*)" | "Bash(osascript)")))
     })
 }
