@@ -496,7 +496,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
           hostRev: got['rev'] as String?,
           soul: got['soul'] is Map ? got['soul'] as Map : null);
     }
-    return writeDraft(d, comps: comps, hostSet: (body) => link.hostSet(_id, body), oldWho: link.oldWho(_id));
+    return writeDraft(d, comps: comps, hostSet: (body) => link.hostSet(_id, body), hostGet: () => link.hostGet(_id), oldWho: link.oldWho(_id));
   }
 
   /// The whole [profile] (and the picture [pic], when it is one the service takes) into the new directory's

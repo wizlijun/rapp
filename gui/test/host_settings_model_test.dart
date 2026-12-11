@@ -166,6 +166,73 @@ void main() {
     expect(d.pending().hostSet!['set']['profile'], {'name': 'N', 'avatar': 'avatar.png', 'call': '老板'});
   });
 
+  test('an install read back: the watch it added is in the draft (review R4)', () async {
+    final d = draft();
+    d.start = ['agy'];
+    final bodies = <Map>[];
+    var gets = 0;
+    final why = await writeDraft(d, comps: _Comps(), hostSet: (b) async {
+      bodies.add(b);
+      return {'ok': true, 'rev': 'r2'};
+    }, hostGet: () async {
+      gets++;
+      return {'config': {'every_minutes': 15, 'watch': ['STATUS.md', '.agents/skills'], 'profile': {'name': 'H', 'call': '峻哥'}}, 'rev': 'r3'};
+    });
+    expect(why, isNull);
+    expect(bodies.single['install'], 'agy');
+    expect(gets, 1);
+    expect(d.watch, ['STATUS.md', '.agents/skills']);
+    expect((d.hostRev, d.changes), ('r3', 0));
+    // No install, nothing read again.
+    d.everyMinutes = 30;
+    await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': true, 'rev': 'r4'}, hostGet: () async {
+      gets++;
+      return {};
+    });
+    expect(gets, 1);
+  });
+
+  group('a write past its time (review: may be written behind)', () {
+    test('read again: written', () async {
+      final d = draft();
+      d.everyMinutes = 30;
+      final why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': false, 'error': hostWriteSlow},
+          hostGet: () async => {'config': {'every_minutes': 30, 'watch': ['STATUS.md'], 'profile': {'name': 'H', 'call': '峻哥'}}, 'rev': 'r5'});
+      expect(why, isNull);
+      expect((d.changes, d.hostRev), (0, 'r5'));
+    });
+
+    test('read again: not yet, and it says it may still be', () async {
+      final d = draft();
+      d.everyMinutes = 30;
+      // Through the hub a refusal comes as an exception; an older service says it in its own words.
+      final why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => throw Exception('读 Host 目录太慢，过一会儿再试'),
+          hostGet: () async => {'config': {'every_minutes': 15, 'watch': ['STATUS.md'], 'profile': {'name': 'H', 'call': '峻哥'}}, 'rev': 'r1'});
+      expect(why, contains('可能还在写'));
+      expect(why, isNot(contains('没写成')));
+      expect((d.changes, d.everyMinutes), (1, 30));
+    });
+
+    test('the soul, read again', () async {
+      final soul = {'file': 'SOUL.md', 'rev': 's1', 'levels': {for (final t in soulTraits) t.key: null}};
+      final d = HostSettingsDraft({'dir': '/h', 'start': ['claude']}, 3, {'every_minutes': 15}, 'r1', soul: soul);
+      d.setSoul('humor', 4);
+      final why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': false, 'error': hostWriteSlow},
+          hostGet: () async => {'soul': {...soul, 'rev': 's2', 'levels': {...soul['levels'] as Map, 'humor': 4}}});
+      expect(why, isNull);
+      expect((d.changes, d.soulRev), (0, 's2'));
+    });
+
+    test('read again fails: it says it may be written', () async {
+      final d = draft();
+      d.everyMinutes = 30;
+      final why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': false, 'error': hostWriteSlow},
+          hostGet: () async => throw Exception('设备不在'));
+      expect(why, contains('可能已经写进去了'));
+      expect(d.changes, 1);
+    });
+  });
+
   test('all_written_clears_edits', () async {
     final d = draft();
     d.dir = '/new';

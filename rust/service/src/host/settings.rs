@@ -27,6 +27,17 @@ use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
 
 const ID: &str = "host";
+/// A write not done in time: it goes on behind, so it may well be done (the app reads again, `hostWriteSlow`).
+pub(crate) const WRITE_SLOW: &str = "写得太慢，没等到结果：可能已经写进去了，刷新看看";
+
+/// `out` of a `host_set`: one that ran out of time says it may have been written.
+fn slow_write(out: Value) -> Value {
+    if out["error"] == SLOW {
+        err(WRITE_SLOW)
+    } else {
+        out
+    }
+}
 /// Neither set nor default: the Host component names no directory and the device has no id.
 pub const NO_DIR: &str = "no host dir";
 /// The note of the `config` step when the profile was there already.
@@ -172,6 +183,7 @@ async fn set(state: &State, op: Op, by: Value) -> Value {
         Some(dir) => reply(within(move || Ok(set_at(&dir, r, Local::now().date_naive()))).await),
         None => err(NO_DIR),
     };
+    let out = slow_write(out);
     fields["result"] = json!(match (out["ok"] == true, out["error"] == "stale") {
         (true, _) => "ok",
         (_, true) => "stale",
@@ -482,6 +494,18 @@ pub async fn request(state: &Arc<State>, mut s: rapp_conn::Pipe, peer: &Peer, op
 
 #[cfg(test)]
 mod tests {
+    /// Review: a write past its time goes on behind; the answer says so, in the app's words too.
+    #[test]
+    fn a_slow_write_says_it_may_be_written() {
+        let out = super::slow_write(err(SLOW));
+        assert_eq!(out["error"], WRITE_SLOW);
+        assert!(WRITE_SLOW.contains("可能已经写进去了"));
+        assert_eq!(super::slow_write(err("别的")), err("别的"));
+        let dart = include_str!("../../../../gui/lib/host_settings_model.dart");
+        assert!(dart.contains(&format!("'{WRITE_SLOW}'")), "hostWriteSlow in host_settings_model.dart");
+        assert!(dart.contains(&format!("'{SLOW}'")), "an older service's words too");
+    }
+
     use super::*;
     use rapp_patrol::names::DOCS;
 
