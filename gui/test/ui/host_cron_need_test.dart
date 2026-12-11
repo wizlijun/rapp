@@ -116,8 +116,10 @@ void main() {
     approveLocalHostCron(local, 'a', 'x2');
     expect(File('$local/host-cron/a').readAsStringSync(), 'x2');
     expect(File('$local/host-cron/b').readAsStringSync(), 'y1');
-    expect(File('$local/host-cron/a').statSync().mode & 0x3f, 0, reason: 'no one else reads it');
-    expect(Directory('$local/host-cron').statSync().mode & 0x3f, 0);
+    if (!Platform.isWindows) {
+      expect(File('$local/host-cron/a').statSync().mode & 0x3f, 0, reason: 'no one else reads it');
+      expect(Directory('$local/host-cron').statSync().mode & 0x3f, 0);
+    }
     expect(() => approveLocalHostCron(local, '../x', 's'), throwsArgumentError);
   });
 }

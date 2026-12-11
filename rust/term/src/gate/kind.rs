@@ -155,14 +155,14 @@ mod tests {
         for hit in ["cd sub && agy --settings ok.json", "pushd sub; agy --settings=ok.json", "agy --settings ok.json; cd ..", "env -C sub agy --settings ok.json", "env --chdir=sub agy --settings ok.json", "(cd sub; agy --settings ok.json)"] {
             assert!(n(hit), "{hit}");
         }
-        for miss in [format!("cd sub && agy --settings {abs}"), "cd sub && agy".into(), "cd sub && agy --settings ~/ok-home.json".into(), "cd sub && agy --settings '{\"toolPermission\":\"strict\"}'".into()] {
+        for miss in [format!("cd sub && agy --settings '{abs}'"), "cd sub && agy".into(), "cd sub && agy --settings ~/ok-home.json".into(), "cd sub && agy --settings '{\"toolPermission\":\"strict\"}'".into()] {
             std::fs::write(home.join("ok-home.json"), r#"{"toolPermission":"strict"}"#).unwrap();
             assert!(!n(&miss), "{miss}");
         }
         // Nor when the terminal's directory is not known.
         let blind = Where { cwd: std::path::Path::new(""), home: &home, data_root: &home };
         assert!(matches!(classify_line("agy --settings ok.json", &blind, &none()), Verdict::Never(Never::Security)));
-        assert!(!matches!(classify_line(&format!("agy --settings {abs}"), &blind, &none()), Verdict::Never(_)));
+        assert!(!matches!(classify_line(&format!("agy --settings '{abs}'"), &blind, &none()), Verdict::Never(_)));
     }
 
     #[test]
