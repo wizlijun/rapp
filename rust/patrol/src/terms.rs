@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Row {
@@ -15,6 +15,12 @@ pub struct Row {
     pub cwd: String,
     /// Who opened it: `dev/term(name)`, or `-`.
     pub by: String,
+    /// The Host's own terminal (`host_agent` in `rapp term ls`).
+    #[serde(default)]
+    pub host_agent: bool,
+    /// A question to a person (a rApp ask, a permission, a question, an auth): the Host does not answer it.
+    #[serde(default)]
+    pub ask_like: bool,
 }
 
 /// The rows of a `term_ls` reply (or rapp-term's `told`).
@@ -37,9 +43,53 @@ pub fn rows_from_ls(v: &Value) -> Vec<Row> {
             fg: cell(&t["fg"]),
             cwd: cell(&t["cwd"]),
             by,
+            host_agent: t["host_agent"] == true,
+            ask_like: ask_like(&t["ps"]),
         }
     };
     v["terms"].as_array().into_iter().flatten().map(row).collect()
+}
+
+/// Whether a `ps` (the program's own words) is a question for a person.
+fn ask_like(ps: &Value) -> bool {
+    ps["app"] == "rapp" || !ps["ask"].is_null() || matches!(ps["kind"].as_str(), Some("permission" | "question" | "auth"))
+}
+
+/// The terminal in a `by` (`dev/term(name)`), if any.
+fn by_term(by: &str) -> Option<&str> {
+    let rest = by.split_once('/')?.1;
+    Some(rest.split_once('(').map_or(rest, |p| p.0))
+}
+
+/// The crew: terminals on this device whose `by` chain leads (in 8 steps at most) to the Host's terminal, which is not
+/// one itself. Empty when no Host terminal is in the list.
+pub fn crew(rows: &[Row]) -> BTreeSet<String> {
+    crew_with(rows, &[])
+}
+
+/// `crew`, with the last round's rows (`old`) to follow a chain through: a terminal that has gone is still crew.
+pub fn crew_with(rows: &[Row], old: &[Row]) -> BTreeSet<String> {
+    let hosts: BTreeSet<&str> = rows.iter().filter(|r| r.host_agent).map(|r| r.id.as_str()).collect();
+    let mut out = BTreeSet::new();
+    if hosts.is_empty() {
+        return out;
+    }
+    let all: Vec<&Row> = rows.iter().chain(old.iter().filter(|o| !rows.iter().any(|r| r.id == o.id))).collect();
+    for r in all.iter().copied().filter(|r| !r.host_agent && !hosts.contains(r.id.as_str())) {
+        let mut cur = r;
+        for _ in 0..8 {
+            let Some(p) = by_term(&cur.by) else { break };
+            if hosts.contains(p) {
+                out.insert(r.id.clone());
+                break;
+            }
+            match all.iter().copied().find(|x| x.id == p) {
+                Some(x) => cur = x,
+                None => break,
+            }
+        }
+    }
+    out
 }
 
 /// A terminal's shell, by the name of its foreground program (`.exe` and case aside).
@@ -138,6 +188,8 @@ pub struct Diff {
     /// Newly at a question or an error, as `blocked_rounds` counts it.
     pub bad: Vec<Row>,
     pub back: Vec<Back>,
+    /// Changed into `done` from something else.
+    pub done: Vec<Row>,
     pub streak: BTreeMap<String, u32>,
 }
 
@@ -182,6 +234,9 @@ pub fn diff(old: Option<&Snap>, new: &[Row], blocked_rounds: u32) -> Diff {
             if soon(b) {
                 d.bad.push(b.clone());
             }
+            if b.state == "done" {
+                d.done.push(b.clone());
+            }
             if is_bad(&a.state) && !is_bad(&b.state) && said(a) {
                 d.back.push(Back { row: b.clone(), was: a.state.clone(), gone: false });
             }
@@ -206,7 +261,12 @@ pub(crate) mod tests {
     use serde_json::json;
 
     pub fn row(id: &str, state: &str, seq: &str, fg: &str) -> Row {
-        Row { id: id.into(), name: format!("n{id}"), state: state.into(), seq: seq.into(), fg: fg.into(), cwd: "/w".into(), by: "-".into() }
+        Row { id: id.into(), name: format!("n{id}"), state: state.into(), seq: seq.into(), fg: fg.into(), cwd: "/w".into(), by: "-".into(), host_agent: false, ask_like: false }
+    }
+
+    /// A row opened by terminal `by` (or nobody), maybe the Host's own.
+    pub fn crew_row(id: &str, state: &str, by: Option<&str>, host: bool) -> Row {
+        Row { by: by.map_or("-".into(), |b| format!("1/{b}(x)")), host_agent: host, ..row(id, state, "1", "claude") }
     }
 
     fn snap(rows: Vec<Row>) -> Snap {
@@ -221,8 +281,73 @@ pub(crate) mod tests {
             {"id": "term:pty:b", "name": "b\tq", "fg": "", "cwd": "/a"},
         ]});
         let r = rows_from_ls(&v);
-        assert_eq!(r[0], Row { id: "term:pty:a".into(), name: "w".into(), state: "working".into(), seq: "12".into(), fg: "claude".into(), cwd: "/x".into(), by: "1/term:pty:b(boss)".into() });
+        assert_eq!(r[0], Row { id: "term:pty:a".into(), name: "w".into(), state: "working".into(), seq: "12".into(), fg: "claude".into(), cwd: "/x".into(), by: "1/term:pty:b(boss)".into(), host_agent: false, ask_like: false });
         assert_eq!((r[1].name.as_str(), r[1].state.as_str(), r[1].fg.as_str(), r[1].by.as_str()), ("b q", "-", "-", "-"));
+    }
+
+    #[test]
+    fn rows_from_ls_reads_host_agent() {
+        let v = json!({"terms": [{"id": "h", "host_agent": true}, {"id": "a"}]});
+        let r = rows_from_ls(&v);
+        assert!(r[0].host_agent && !r[1].host_agent);
+    }
+
+    #[test]
+    fn rows_from_ls_reads_ask_like() {
+        let v = json!({"terms": [
+            {"id": "a", "ps": {"app": "rapp"}}, {"id": "b", "ps": {"ask": {"q": 1}}}, {"id": "c", "ps": {"kind": "permission"}},
+            {"id": "d", "ps": {"kind": "auth"}}, {"id": "e", "ps": {"kind": "work", "ask": null}}, {"id": "f"},
+        ]});
+        let r: Vec<bool> = rows_from_ls(&v).iter().map(|r| r.ask_like).collect();
+        assert_eq!(r, [true, true, true, true, false, false]);
+    }
+
+    #[test]
+    fn old_snapshot_reads() {
+        let s: Snap = serde_json::from_str(r#"{"rows":[{"id":"a","name":"a","state":"-","seq":"-","fg":"-","cwd":"/","by":"-"}]}"#).unwrap();
+        assert!(!s.rows[0].host_agent && !s.rows[0].ask_like);
+    }
+
+    #[test]
+    fn crew_follows_by_chain() {
+        let rows = [
+            crew_row("h", "idle", None, true),
+            crew_row("a", "idle", Some("h"), false),
+            crew_row("b", "idle", Some("a"), false),
+            crew_row("c", "idle", None, false),
+            crew_row("d", "idle", Some("x"), false),
+        ];
+        assert_eq!(crew(&rows), ["a".to_string(), "b".into()].into());
+    }
+
+    #[test]
+    fn crew_empty_without_host() {
+        assert!(crew(&[crew_row("a", "idle", Some("b"), false), crew_row("b", "idle", Some("a"), false)]).is_empty());
+    }
+
+    #[test]
+    fn crew_chain_stops_at_eight_hops() {
+        let mut rows = vec![crew_row("h", "idle", None, true)];
+        for i in 1..=9 {
+            let by = if i == 1 { "h".to_string() } else { format!("r{}", i - 1) };
+            rows.push(crew_row(&format!("r{i}"), "idle", Some(&by), false));
+        }
+        let c = crew(&rows);
+        assert!((1..=8).all(|i| c.contains(&format!("r{i}"))) && !c.contains("r9"), "{c:?}");
+    }
+
+    #[test]
+    fn crew_goes_through_old_rows() {
+        let old = [crew_row("a", "blocked", Some("h"), false)];
+        let rows = [crew_row("h", "idle", None, true), crew_row("b", "idle", Some("a"), false)];
+        assert_eq!(crew_with(&rows, &old), ["a".to_string(), "b".into()].into());
+        assert!(crew_with(&[crew_row("x", "idle", None, false)], &old).is_empty(), "no Host now: no crew");
+    }
+
+    #[test]
+    fn crew_stops_on_loop() {
+        let rows = [crew_row("h", "idle", None, true), crew_row("a", "idle", Some("b"), false), crew_row("b", "idle", Some("a"), false)];
+        assert!(crew(&rows).is_empty());
     }
 
     #[test]

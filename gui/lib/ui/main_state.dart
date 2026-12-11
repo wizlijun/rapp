@@ -70,6 +70,7 @@ import '../term/term_wire.dart' show TermPane, noSuchTextTerminal;
 import '../view/beside.dart';
 import 'app_opens.dart';
 import 'card_memory.dart';
+import 'crew.dart';
 import 'components_source.dart' show ComponentsSource, componentsSourceOf, switchComponent;
 import 'app_profile_store.dart';
 import 'device_apps.dart';
@@ -3248,7 +3249,7 @@ class MainState extends ChangeNotifier {
       for (final e in hub?.termLists.entries ?? const <MapEntry<String, TermList>>[])
         if (!_offlineSince.containsKey(e.key))
          for (final r in e.value.terms)
-          if (!r.dead && r.ps?.state == 'blocked')
+          if (!r.dead && r.ps?.state == 'blocked' && !(isCrew(r, e.value.terms, e.key) && !isAskLike(r.ps!)))
             () {
               final key = '${e.key}\n${r.id}\n${r.ps!.question}';
               seen.add(key);
