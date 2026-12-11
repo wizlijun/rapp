@@ -521,9 +521,15 @@ fn sets_variable(word: &str) -> bool {
     })
 }
 
-/// The program in the table called `name`, or with a path to it.
+/// The program in the table called `name`, or with a path to it; a Windows one by its path with `\\` too, and with an `.exe`
+/// or `.cmd` (npm's shim) after it.
 fn entry(name: &str) -> Option<&'static Resume> {
-    TABLE.iter().find(|r| name.rsplit('/').next() == Some(r.prog))
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let base = [".exe", ".cmd"]
+        .iter()
+        .find_map(|x| base.len().checked_sub(x.len()).filter(|&at| base.is_char_boundary(at) && base[at..].eq_ignore_ascii_case(x)).map(|at| &base[..at]))
+        .unwrap_or(base);
+    TABLE.iter().find(|r| base == r.prog)
 }
 
 /// What a command is for.
@@ -1020,6 +1026,20 @@ mod tests {
         ] {
             assert_eq!(pinned(argv), None, "{argv:?}");
         }
+    }
+
+    /// A Windows start command names its program by a full path with `\\` and an `.exe` or `.cmd` (npm's shim): it is pinned
+    /// and taken up as `claude` is.
+    #[test]
+    fn a_windows_path_is_the_program_it_names() {
+        let hex = &mut || "0123456789abcdef0123456789abcdef".to_string();
+        for start in [r"C:\Users\u\AppData\Roaming\npm\claude.cmd", r"C:\Tools\claude.EXE", "claude.exe", r"D:\bin\opencode.exe"] {
+            let (pinned, c) = pin(&words(&[start]), hex).unwrap_or_else(|| panic!("not pinned: {start}"));
+            assert_eq!(pinned[0], start);
+            let back = back_argv(&words(&[start]), &c).unwrap_or_else(|| panic!("not taken up: {start}"));
+            assert_eq!(back[..2], words(&[start, if c.prog == "claude" { "--resume" } else { "-s" }])[..], "{start}");
+        }
+        assert!(entry("claude.exe.bak").is_none() && entry(r"C:\x\claudex.cmd").is_none());
     }
 
     #[test]
