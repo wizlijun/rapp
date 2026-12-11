@@ -2,16 +2,20 @@
 
 #include "dictation_channel.h"
 
+#include <flutter/method_result_functions.h>
 #include <flutter/standard_method_codec.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <wincodec.h>
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace rapp {
@@ -19,6 +23,7 @@ namespace rapp {
 namespace {
 
 constexpr char kChannelName[] = "rapp/windows";
+constexpr char kAttachChannelName[] = "rapp/attach";
 constexpr size_t kMaxImageBytes = 64u * 1024u * 1024u;
 constexpr size_t kMaxTextBytes = 256u * 1024u * 1024u;
 constexpr int kClipboardRetries = 5;
@@ -440,16 +445,23 @@ class DesktopChannel::DropTarget final : public IDropTarget {
 
   // IDropTarget:
   HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* data_obj, DWORD /*grfKeyState*/,
-                                      POINTL /*pt*/, DWORD* effect) override {
+                                      POINTL pt, DWORD* effect) override {
     accept_ = HasFiles(data_obj);
+    has_last_pos_ = false;
+    if (accept_ && owner_ != nullptr) {
+      NotifyMove(pt);
+    }
     if (effect != nullptr) {
       *effect = accept_ ? DROPEFFECT_COPY : DROPEFFECT_NONE;
     }
     return S_OK;
   }
 
-  HRESULT STDMETHODCALLTYPE DragOver(DWORD /*grfKeyState*/, POINTL /*pt*/,
+  HRESULT STDMETHODCALLTYPE DragOver(DWORD /*grfKeyState*/, POINTL pt,
                                      DWORD* effect) override {
+    if (accept_ && owner_ != nullptr) {
+      NotifyMove(pt);
+    }
     if (effect != nullptr) {
       *effect = accept_ ? DROPEFFECT_COPY : DROPEFFECT_NONE;
     }
@@ -457,13 +469,19 @@ class DesktopChannel::DropTarget final : public IDropTarget {
   }
 
   HRESULT STDMETHODCALLTYPE DragLeave() override {
+    if (accept_ && owner_ != nullptr) {
+      owner_->OnDragEnd();
+    }
     accept_ = false;
+    has_last_pos_ = false;
     return S_OK;
   }
 
   HRESULT STDMETHODCALLTYPE Drop(IDataObject* data_obj, DWORD /*grfKeyState*/,
                                  POINTL pt, DWORD* effect) override {
+    const bool was_accept = accept_;
     accept_ = false;
+    has_last_pos_ = false;
     if (effect != nullptr) {
       *effect = DROPEFFECT_NONE;
     }
@@ -473,6 +491,9 @@ class DesktopChannel::DropTarget final : public IDropTarget {
     FORMATETC fmt = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
     STGMEDIUM stg = {};
     if (FAILED(data_obj->GetData(&fmt, &stg))) {
+      if (was_accept) {
+        owner_->OnDragEnd();
+      }
       return S_OK;
     }
     auto* hdrop = static_cast<HDROP>(stg.hGlobal);
@@ -480,23 +501,54 @@ class DesktopChannel::DropTarget final : public IDropTarget {
     ::ReleaseStgMedium(&stg);
 
     if (!paths.empty()) {
-      POINT client = {pt.x, pt.y};
-      ::ScreenToClient(hwnd_, &client);
-      UINT dpi = ::GetDpiForWindow(hwnd_);
-      if (dpi == 0) {
-        dpi = 96;
+      double x = 0.0;
+      double y = 0.0;
+      if (PointToLogical(pt, &x, &y)) {
+        owner_->OnDropFiles(paths, x, y);
+        if (effect != nullptr) {
+          *effect = DROPEFFECT_COPY;
+        }
+      } else if (was_accept) {
+        owner_->OnDragEnd();
       }
-      const double scale = static_cast<double>(dpi) / 96.0;
-      owner_->OnDropFiles(paths, static_cast<double>(client.x) / scale,
-                          static_cast<double>(client.y) / scale);
-      if (effect != nullptr) {
-        *effect = DROPEFFECT_COPY;
-      }
+    } else if (was_accept) {
+      owner_->OnDragEnd();
     }
     return S_OK;
   }
 
  private:
+  bool PointToLogical(POINTL pt, double* out_x, double* out_y) const {
+    POINT client = {pt.x, pt.y};
+    if (!::ScreenToClient(hwnd_, &client)) {
+      return false;
+    }
+    UINT dpi = ::GetDpiForWindow(hwnd_);
+    if (dpi == 0) {
+      dpi = 96;
+    }
+    const double scale = static_cast<double>(dpi) / 96.0;
+    *out_x = static_cast<double>(client.x) / scale;
+    *out_y = static_cast<double>(client.y) / scale;
+    return true;
+  }
+
+  void NotifyMove(POINTL pt) {
+    double x = 0.0;
+    double y = 0.0;
+    if (!PointToLogical(pt, &x, &y)) {
+      return;
+    }
+    if (has_last_pos_ && std::abs(x - last_x_) < 0.5 &&
+        std::abs(y - last_y_) < 0.5) {
+      return;
+    }
+    has_last_pos_ = true;
+    last_x_ = x;
+    last_y_ = y;
+    owner_->OnDragMove(x, y);
+  }
+
   static bool HasFiles(IDataObject* data_obj) {
     if (data_obj == nullptr) {
       return false;
@@ -509,6 +561,9 @@ class DesktopChannel::DropTarget final : public IDropTarget {
   HWND hwnd_;
   DesktopChannel* owner_;
   bool accept_ = false;
+  bool has_last_pos_ = false;
+  double last_x_ = 0.0;
+  double last_y_ = 0.0;
 };
 
 DesktopChannel::DesktopChannel(flutter::BinaryMessenger* messenger, HWND hwnd,
@@ -517,7 +572,11 @@ DesktopChannel::DesktopChannel(flutter::BinaryMessenger* messenger, HWND hwnd,
       is_cm_(is_cm),
       channel_(std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           messenger, kChannelName,
-          &flutter::StandardMethodCodec::GetInstance())) {
+          &flutter::StandardMethodCodec::GetInstance())),
+      attach_channel_(
+          std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+              messenger, kAttachChannelName,
+              &flutter::StandardMethodCodec::GetInstance())) {
   channel_->SetMethodCallHandler(
       [this](const auto& call, auto result) {
         HandleMethodCall(call, std::move(result));
@@ -535,6 +594,7 @@ DesktopChannel::DesktopChannel(flutter::BinaryMessenger* messenger, HWND hwnd,
 }
 
 DesktopChannel::~DesktopChannel() {
+  *alive_ = false;
   if (channel_) {
     channel_->SetMethodCallHandler(nullptr);
   }
@@ -549,8 +609,77 @@ DesktopChannel::~DesktopChannel() {
   }
 }
 
+void DesktopChannel::OnDragMove(double x, double y) {
+  if (!attach_channel_) {
+    return;
+  }
+  flutter::EncodableMap args;
+  args[flutter::EncodableValue("x")] = flutter::EncodableValue(x);
+  args[flutter::EncodableValue("y")] = flutter::EncodableValue(y);
+  attach_channel_->InvokeMethod(
+      "drag", std::make_unique<flutter::EncodableValue>(args));
+}
+
+void DesktopChannel::OnDragEnd() {
+  if (!attach_channel_) {
+    return;
+  }
+  attach_channel_->InvokeMethod("drag_end", nullptr);
+}
+
 void DesktopChannel::OnDropFiles(const std::vector<std::string>& paths,
                                  double x, double y) {
+  if (attach_channel_) {
+    flutter::EncodableList list;
+    list.reserve(paths.size());
+    for (const auto& p : paths) {
+      list.emplace_back(p);
+    }
+    flutter::EncodableMap args;
+    args[flutter::EncodableValue("paths")] = flutter::EncodableValue(list);
+    args[flutter::EncodableValue("x")] = flutter::EncodableValue(x);
+    args[flutter::EncodableValue("y")] = flutter::EncodableValue(y);
+
+    auto alive = alive_;
+    auto shared_paths = std::make_shared<std::vector<std::string>>(paths);
+    auto handler = std::make_unique<
+        flutter::MethodResultFunctions<flutter::EncodableValue>>(
+        [this, alive, shared_paths, x,
+         y](const flutter::EncodableValue* value) {
+          if (!*alive) {
+            return;
+          }
+          const auto* taken =
+              value == nullptr ? nullptr : std::get_if<bool>(value);
+          if (taken != nullptr && *taken) {
+            return;
+          }
+          ForwardDropToSession(*shared_paths, x, y);
+        },
+        [this, alive, shared_paths, x, y](const std::string&,
+                                          const std::string&,
+                                          const flutter::EncodableValue*) {
+          if (!*alive) {
+            return;
+          }
+          ForwardDropToSession(*shared_paths, x, y);
+        },
+        [this, alive, shared_paths, x, y]() {
+          if (!*alive) {
+            return;
+          }
+          ForwardDropToSession(*shared_paths, x, y);
+        });
+    attach_channel_->InvokeMethod(
+        "drop", std::make_unique<flutter::EncodableValue>(args),
+        std::move(handler));
+    return;
+  }
+  ForwardDropToSession(paths, x, y);
+}
+
+void DesktopChannel::ForwardDropToSession(const std::vector<std::string>& paths,
+                                          double x, double y) {
   if (!channel_) {
     return;
   }
