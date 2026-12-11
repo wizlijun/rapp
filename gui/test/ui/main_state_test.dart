@@ -295,11 +295,23 @@ void main() {
       st.loadInstalled('111');
       await pump();
       expect(asked, ['111', '111']);
-      // A Linux host never lists them, whatever it says.
-      caps('222', 'linux', {'graphical': true, 'installed': true});
+      // Desktop hosts (Windows, Linux) that advertise `installed` are also queried; hosts without the capability or unknown OS are not.
+      caps('222', 'linux', {'graphical': true});
       st.loadInstalled('222');
       await pump();
       expect(asked, ['111', '111']);
+      caps('222', 'linux', {'graphical': true, 'installed': true});
+      st.loadInstalled('222');
+      await pump();
+      expect(asked, ['111', '111', '222']);
+      caps('333', 'windows', {'graphical': true, 'installed': true});
+      st.loadInstalled('333');
+      await pump();
+      expect(asked, ['111', '111', '222', '333']);
+      caps('444', 'ios', {'graphical': true, 'installed': true});
+      st.loadInstalled('444');
+      await pump();
+      expect(asked, ['111', '111', '222', '333']);
     });
 
     test('apps opened before and not running now are offered on macOS and Windows, not on Linux', () {
