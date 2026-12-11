@@ -294,6 +294,14 @@ void main() {
       expect((d.changes, d.soulRev, d.soulLevel('brevity')), (0, 's2', 4));
     });
 
+    test('an ok without the soul back is no write: an old service on the way dropped it', () async {
+      final d = withSoul(soulOf({'brevity': 2}));
+      d.setSoul('humor', 5);
+      final why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': true, 'rev': 'r2'});
+      expect(why, soulOldText);
+      expect((d.changes, d.soulRev, d.soulLevel('humor')), (1, 's1', 5));
+    });
+
     test('stale_keeps_the_edit_and_failure_says_so', () async {
       final d = withSoul(soulOf({'brevity': 2}));
       d.setSoul('humor', 5);

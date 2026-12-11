@@ -203,6 +203,8 @@ const HEAD: &str = "东家在灵魂矩阵里调的。只有东家能改；你觉
 pub const MORE: &str = "## 补充";
 /// The record of changes, in `.rapp-host/`.
 pub const LOG: &str = "soul.jsonl";
+/// What 上岗 wrote as SOUL.md before the soul matrix: nothing of the owner's, so a first write puts the new seed there.
+const OLD_SEED: &str = "# 灵魂\n\n这份文件写你做事的倾向：谨慎还是主动，话多还是话少。\n东家在设置页的灵魂矩阵里调，调完会写在这里；你不要自己改。";
 
 /// The levels that are set, by key; a trait not in it is 未设.
 pub type Levels = BTreeMap<String, u8>;
@@ -284,20 +286,48 @@ pub fn fresh(l: &Levels) -> String {
 /// `text` with its block made `l`; everything outside the block keeps its bytes. A file without a block keeps its title
 /// and gets the block under it; the rest of it, word for word, goes under 补充.
 pub fn apply(text: &str, l: &Levels) -> Result<String, String> {
+    // What rApp writes follows the file's line ends.
+    let crlf = text.contains("\r\n");
+    let nl = |s: String| if crlf { s.replace("\r\n", "\n").replace('\n', "\r\n") } else { s };
     if let Some((s, e)) = span(text)? {
-        return Ok(format!("{}{}{}", &text[..s], block(l), &text[e..]));
+        return Ok(format!("{}{}{}", &text[..s], nl(block(l)), &text[e..]));
     }
-    if text.trim().is_empty() {
-        return Ok(fresh(l));
-    }
-    let (title, rest) = match text.split_once('\n') {
-        Some((first, rest)) if first.starts_with("# ") => (first.trim_end_matches('\r'), rest),
-        None if text.starts_with("# ") => (text.trim_end(), ""),
-        _ => ("# SOUL", text),
+    let (bom, body) = match text.strip_prefix('\u{feff}') {
+        Some(b) => ("\u{feff}", b),
+        None => ("", text),
     };
-    let rest = rest.trim_start_matches(['\n', '\r']);
-    let end = if rest.is_empty() || rest.ends_with('\n') { "" } else { "\n" };
-    Ok(format!("{title}\n\n{HEAD}\n{}\n\n{MORE}\n\n{rest}{end}", block(l)))
+    // Empty, or the seed 上岗 wrote before the soul matrix: nothing of the owner's to keep.
+    if body.trim().is_empty() || body.trim() == OLD_SEED.trim() {
+        return Ok(format!("{bom}{}", nl(fresh(l))));
+    }
+    let (title, rest) = match body.split_once('\n') {
+        Some((first, rest)) if first.starts_with("# ") => (first.trim_end_matches('\r'), rest),
+        None if body.starts_with("# ") => (body.trim_end(), ""),
+        _ => ("# SOUL", body),
+    };
+    let rest = without_more(rest.trim_start_matches(['\n', '\r']));
+    let end = if rest.is_empty() || rest.ends_with('\n') { "" } else if crlf { "\r\n" } else { "\n" };
+    Ok(format!("{bom}{title}{}{rest}{end}", nl(format!("\n\n{HEAD}\n{}\n\n{MORE}\n\n", block(l)))))
+}
+
+/// `rest` without its own 「## 补充」 heading (and the blank lines under it): one 补充 after a migration, with what was
+/// under that heading still in its place.
+fn without_more(rest: &str) -> String {
+    let mut at = 0;
+    for line in rest.split_inclusive('\n') {
+        if line.trim_end() == MORE {
+            let mut end = at + line.len();
+            for next in rest[end..].split_inclusive('\n') {
+                if !next.trim().is_empty() {
+                    break;
+                }
+                end += next.len();
+            }
+            return format!("{}{}", &rest[..at], &rest[end..]);
+        }
+        at += line.len();
+    }
+    rest.to_string()
 }
 
 /// SOUL.md as it is: the file in use (the old name while only it is there), its revision (of no content when there is
@@ -372,9 +402,22 @@ pub fn set(dir: &Path, rev: &str, l: &Levels, now: NaiveDateTime) -> Result<Writ
     let mut all = was;
     all.extend(to.clone());
     let new = apply(&text, &all)?;
-    write_atomic(&dir.join(name), new.as_bytes())?;
+    // The record first, then the file: a record that cannot be written leaves the file as it was, and a file that
+    // cannot be written takes its record back. Either way an error means nothing changed.
+    let log = Store::of(dir).root.join(LOG);
+    let had = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
     let line = json!({"at": now.format("%Y-%m-%d %H:%M").to_string(), "from": from, "to": to});
-    append_line(&Store::of(dir).root.join(LOG), &line.to_string())?;
+    append_line(&log, &line.to_string())?;
+    // A link (into the owner's notes, say) is written where it points and stays a link.
+    let path = dir.join(name);
+    let target = match std::fs::symlink_metadata(&path) {
+        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(&path).unwrap_or(path),
+        _ => path,
+    };
+    if let Err(e) = write_atomic(&target, new.as_bytes()) {
+        let _ = std::fs::OpenOptions::new().write(true).open(&log).and_then(|f| f.set_len(had));
+        return Err(e);
+    }
     Ok(Write::Done(Soul { file: name.into(), rev: tag(new.as_bytes()), levels: all }))
 }
 
@@ -565,23 +608,98 @@ mod tests {
     }
 
     #[test]
+    fn migration_keeps_one_more_section() {
+        // A file that has a 补充 of its own: still one, the rest all under it.
+        let text = "# 脾气\n\n偏稳。\n\n## 补充\n\n每天 1 条报平安\n";
+        let out = apply(text, &lv(&[("humor", 2)])).unwrap();
+        assert_eq!(out.matches("## 补充").count(), 1, "{out}");
+        assert!(out.ends_with("## 补充\n\n偏稳。\n\n每天 1 条报平安\n"), "{out}");
+    }
+
+    #[test]
+    fn the_old_seed_becomes_the_new_one() {
+        // What 上岗 wrote before the soul matrix: nothing of the owner's in it.
+        let out = apply(&format!("{OLD_SEED}\n"), &lv(&[("humor", 2)])).unwrap();
+        assert_eq!(out, fresh(&lv(&[("humor", 2)])));
+        assert_eq!(apply(OLD_SEED, &Levels::new()).unwrap(), fresh(&Levels::new()));
+    }
+
+    #[test]
+    fn bom_and_crlf_migrate_cleanly() {
+        let out = apply("\u{feff}# 脾气\r\n\r\n偏稳。\r\n", &lv(&[("humor", 2)])).unwrap();
+        assert!(out.starts_with("\u{feff}# 脾气\r\n\r\n"), "{out:?}");
+        assert!(!out.replace("\r\n", "").contains('\n'), "every line ends in CRLF: {out:?}");
+        assert!(out.ends_with("## 补充\r\n\r\n偏稳。\r\n"), "{out:?}");
+        assert_eq!(levels(&out), lv(&[("humor", 2)]));
+        // A later write keeps CRLF in the block too.
+        let again = apply(&out, &lv(&[("humor", 3), ("depth", 1)])).unwrap();
+        assert!(!again.replace("\r\n", "").contains('\n'), "{again:?}");
+        assert_eq!(levels(&again), lv(&[("humor", 3), ("depth", 1)]));
+    }
+
+    /// A failed write leaves no record, and a record that cannot be written leaves the file as it was.
+    #[cfg(unix)]
+    #[test]
+    fn written_means_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("SOUL.md"), "# SOUL\n").unwrap();
+        // The record cannot be written: a directory in its place.
+        std::fs::create_dir_all(Store::of(t.path()).root.join(LOG)).unwrap();
+        let r = rev_of(t.path());
+        assert!(set(t.path(), &r, &lv(&[("humor", 2)]), now()).is_err());
+        assert_eq!(std::fs::read_to_string(t.path().join("SOUL.md")).unwrap(), "# SOUL\n");
+        std::fs::remove_dir(Store::of(t.path()).root.join(LOG)).unwrap();
+        // The file cannot be written (its directory is read-only): no record of it.
+        std::fs::write(Store::of(t.path()).root.join(LOG), "").unwrap();
+        std::fs::set_permissions(t.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let out = set(t.path(), &r, &lv(&[("humor", 2)]), now());
+        std::fs::set_permissions(t.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(out.is_err(), "{out:?}");
+        assert_eq!(std::fs::read_to_string(Store::of(t.path()).root.join(LOG)).unwrap(), "");
+        assert!(changes(t.path()).is_empty());
+    }
+
+    /// A SOUL.md that links elsewhere is written where it links: the link stays.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_file_stays_linked() {
+        let t = tempfile::tempdir().unwrap();
+        let notes = t.path().join("notes.md");
+        std::fs::write(&notes, "# SOUL\n").unwrap();
+        let host = t.path().join("h");
+        std::fs::create_dir(&host).unwrap();
+        std::os::unix::fs::symlink(&notes, host.join("SOUL.md")).unwrap();
+        let r = rev_of(&host);
+        set(&host, &r, &lv(&[("humor", 2)]), now()).unwrap();
+        assert!(std::fs::symlink_metadata(host.join("SOUL.md")).unwrap().file_type().is_symlink());
+        assert!(std::fs::read_to_string(&notes).unwrap().contains("<!-- humor=2 -->"));
+    }
+
+    #[test]
     fn words_in_trait_order() {
         let from: BTreeMap<String, Option<u8>> = [("humor".to_string(), Some(3)), ("autonomy".to_string(), None)].into();
         let to = lv(&[("humor", 4), ("autonomy", 2)]);
         assert_eq!(words(&from, &to), "自主 未设→2、幽默 3→4");
     }
 
-    /// The app's copy of the table (`gui/lib/host_soul.dart`) says the same.
+    /// The app's copy of the table (`gui/lib/host_soul.dart`) says the same: the groups and traits in the same order,
+    /// each trait's five sentences in their levels.
     #[test]
     fn the_apps_table_matches() {
         let dart = include_str!("../../../gui/lib/host_soul.dart");
-        for g in &GROUPS {
-            assert!(dart.contains(&format!("'{}'", g.name)), "{}", g.name);
-            for t in &g.traits {
-                assert!(dart.contains(&format!("'{}', '{}', '{}'", t.key, t.name, t.en)), "{}", t.key);
-                for l in t.lines {
-                    assert!(dart.contains(&format!("'{l}'")), "{l}");
-                }
+        let quoted = |s: &str| -> Vec<String> { s.split('\'').skip(1).step_by(2).map(String::from).collect() };
+        let groups: Vec<&str> = dart.split("SoulGroup('").skip(1).collect();
+        assert_eq!(groups.len(), GROUPS.len());
+        for (g, src) in GROUPS.iter().zip(groups) {
+            assert!(src.starts_with(&format!("{}'", g.name)), "{}", g.name);
+            let traits: Vec<&str> = src.split("SoulTrait(").skip(1).collect();
+            assert_eq!(traits.len(), 3, "{}", g.name);
+            for (t, src) in g.traits.iter().zip(traits) {
+                // key, name, en, 5 short words, 5 sentences.
+                let q = quoted(src);
+                assert_eq!(q[..3], [t.key, t.name, t.en], "{}", t.key);
+                assert_eq!(q[8..13], t.lines, "{}", t.key);
             }
         }
     }

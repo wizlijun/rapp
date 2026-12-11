@@ -68,8 +68,9 @@ class _StepSliderState extends State<StepSlider> {
       value: word,
       increasedValue: word,
       decreasedValue: word,
-      onIncrease: enabled && widget.index < 4 ? () => widget.onChanged!(widget.index + 1) : null,
-      onDecrease: enabled && widget.index > 0 ? () => widget.onChanged!(widget.index - 1) : null,
+      // Unset, either way first sets the stop the knob sits on.
+      onIncrease: enabled && (widget.unset || widget.index < 4) ? () => widget.onChanged!(widget.unset ? widget.index : widget.index + 1) : null,
+      onDecrease: enabled && (widget.unset || widget.index > 0) ? () => widget.onChanged!(widget.unset ? widget.index : widget.index - 1) : null,
       excludeSemantics: true,
       child: SizedBox(
         height: h,

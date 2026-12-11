@@ -51,6 +51,15 @@ void main() {
     expect(got, [2]);
   });
 
+  testWidgets("unset: the screen reader's increase and decrease both set the middle stop", (tester) async {
+    final got = <int>[];
+    await tester.pumpWidget(_app(StepSlider(label: '话少', en: 'BREVITY', index: 2, word: '有变化才报', unset: true, onChanged: got.add)));
+    final s = tester.widget<Semantics>(find.descendant(of: find.byType(StepSlider), matching: find.byType(Semantics)).first);
+    s.properties.onIncrease!();
+    s.properties.onDecrease!();
+    expect(got, [2, 2]);
+  });
+
   testWidgets('detail_floats_up_when_held', (tester) async {
     await tester.pumpWidget(_app(StepSlider(label: '话少', en: 'BREVITY', index: 3, word: '少报', detail: '少报：只报结果和要东家定的事。', onChanged: (_) {})));
     expect(find.text('少报：只报结果和要东家定的事。'), findsNothing);

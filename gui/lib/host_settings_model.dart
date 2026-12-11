@@ -357,6 +357,9 @@ class HostSettingsDraft extends ChangeNotifier {
   }
 }
 
+/// A 写入 of the soul matrix that a service on the way did not pass on.
+const soulOldText = '灵魂矩阵没写成：这台电脑上的 rApp 版本太旧，升级后再写入';
+
 const _stale = '已被别处改过，已换成最新的，你的改动还在，再点一次写入';
 
 /// Writes [d]'s edits in up to three parts, each if it has edits: the component settings through [comps], and
@@ -414,6 +417,9 @@ Future<String?> writeDraft(
         failed.add('灵魂矩阵没写成：${r['error'] ?? '未知错误'}');
       } else if (r['soul'] case final Map now) {
         d.rebase(soul: now);
+      } else {
+        // An ok with no soul back: a service on the way (this device's own, older) dropped it, nothing was written.
+        failed.add(soulOldText);
       }
     } catch (e) {
       failed.add('灵魂矩阵没写成：${_why(e)}');
