@@ -72,14 +72,15 @@ void main() {
     expect(it.line, cmd);
     expect(it.raw, isNull);
     final s = build(
-      needs: [blocked('A', 'z', 1)],
-      lists: {'A': const TermList('A')},
+      needs: [blocked('B', 'z', 1)],
       fromService: true,
-      rows: [
-        {'kind': 'permission', 'app': 'codex', 'msg': cmd, 'id': 'z', 'ask': {'kind': 'command', 'text': cmd}}
+      sessions: [
+        ('B', {'session': 'z', 'state': 'blocked', 'kind': 'permission', 'app': 'codex', 'msg': cmd, 'seq': 1, 'since': 1, 'at': 1, 'ask': {'kind': 'command', 'text': cmd}}),
       ],
     );
-    expect(s.items.where((i) => i.line.contains('rm -rf')).every((i) => i.raw == null), isTrue);
+    final sit = s.items.where((i) => i.line.contains('rm -rf')).single;
+    expect(sit.line, cmd);
+    expect(sit.raw, isNull);
   });
 
   test('outer spaces and a trailing newline alone give no original', () {
