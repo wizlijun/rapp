@@ -75,7 +75,6 @@ mod tests {
     /// Like there.rs's `the_list_is_the_app_s`: `const linkKinds = {…}` in gui/lib/view/share_link.dart is md, markdown,
     /// html, htm and the extensions of MEDIA, in this order.
     #[test]
-    #[ignore = "until gui/lib/view/share_link.dart exists (Task 11)"]
     fn the_kinds_are_the_app_s() {
         let dart = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../gui/lib/view/share_link.dart")).unwrap();
         let list = dart.split_once("const linkKinds = {").unwrap().1.split_once('}').unwrap().0;
