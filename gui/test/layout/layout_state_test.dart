@@ -728,6 +728,20 @@ void main() {
       expect(st.hint, contains('原来的目录没有记下，已在家目录新开'));
     });
 
+    test('a stopped 所有项目 term reopened under a new key keeps 所有项目 there and drops the old key', () async {
+      final st = await ended(labels: {
+        'term:pty:old': {'title': '后端', 'note': ''},
+      });
+      st.setEverywhere('111/term:pty:old', true, app: const AppRef('111', 'term:pty:old', '后端'));
+      expect(st.isEverywhere('111/term:pty:old'), isTrue);
+      await st.reopenCell(2);
+      await settle();
+      expect(refOf(st, 2), '111/term:pty:new');
+      expect(st.isEverywhere('111/term:pty:new'), isTrue);
+      expect(st.isEverywhere('111/term:pty:old'), isFalse);
+      expect(st.workspace.everywhere.map((a) => a.key), ['111/term:pty:new']);
+    });
+
     test('reopen an unlabelled ended term opens from the old id', () async {
       final st = await ended();
       final peeks = <String?>[];

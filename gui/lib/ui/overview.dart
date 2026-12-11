@@ -1308,7 +1308,7 @@ CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
         onPick: (_, _) async => fold(),
       ),
   ];
-  final primary = host == null ? null : _hostAction(context, state, hostId!, k, host);
+  final primary = host == null ? null : _hostAction(state, hostId!, k, host);
   final projects = tagId == null ? null : ProjectTarget.device(state, tagId);
   if (primary == null && actions.isEmpty && projects == null) return null;
   return CardMenu(
@@ -1327,10 +1327,11 @@ CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
 }
 
 /// The Host's row of device [id]'s menu by how it is now (host-card spec §3); grey while it is starting.
-CardMenuAction _hostAction(BuildContext context, MainState state, String id, String keyName, HostPresence p) {
-  final profiles = HostProfilesScope.maybeOf(context);
-  // Asked for when the row shows, not every time the column does.
-  Widget avatar({bool lamp = false}) => Builder(builder: (_) {
+CardMenuAction _hostAction(MainState state, String id, String keyName, HostPresence p) {
+  // Asked for when the row shows, not every time the column does: the profiles are looked up from the row's own
+  // context, so the wall does not rebuild with them.
+  Widget avatar({bool lamp = false}) => Builder(builder: (c) {
+        final profiles = HostProfilesScope.maybeOf(c);
         profiles?.touch(id);
         return HostAvatar(
           name: p.name,

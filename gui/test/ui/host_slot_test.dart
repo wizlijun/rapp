@@ -259,7 +259,7 @@ void main() {
     return ((tester.widget<Container>(box.first).decoration! as BoxDecoration).border! as Border).top.color;
   }
 
-  testWidgets('waiting_host_bar_local_and_remote_rows', (tester) async {
+  testWidgets('waiting_host_frame_accent_local_and_remote_rows', (tester) async {
     await boot(tester);
     localTerms();
     s.presence['m1'] = const HostPresence(HostKind.on, '阿远', termId: 'term:pty:h');

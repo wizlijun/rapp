@@ -16,6 +16,7 @@ import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/project_tags.dart';
 import 'package:rapp/ui/scope.dart';
+import 'package:rapp/ui/session_block.dart' show FavoriteBlock;
 import 'package:rapp/ui/sessions_tab.dart';
 import 'package:rapp/ui/workspace_store.dart';
 
@@ -370,6 +371,38 @@ void main() {
       await done(tester);
     });
 
+    testWidgets('with a device line the 「⋯」 is on it, at its right end, and opens the menu', (tester) async {
+      await scoped(tester, projects: false);
+      s.toggleFavorite('111', 'notes', 'Notes');
+      var taps = 0;
+      await tester.pumpWidget(wrap(SizedBox(
+        width: 300,
+        child: FavoriteBlock(
+          favorite: s.favorites.single,
+          label: 'Notes',
+          verb: '打开',
+          onTap: () => taps++,
+          keyPrefix: 'fav',
+          device: 'mini',
+          state: s,
+        ),
+      )));
+      final line = tester.getRect(find.byKey(const Key('fav-second-111/notes')));
+      final glyph = tester.getCenter(find.byIcon(Icons.more_horiz));
+      expect(glyph.dy, inInclusiveRange(line.top, line.bottom));
+      expect(tester.getCenter(find.text('mini')).dy, inInclusiveRange(line.top, line.bottom));
+      expect(glyph.dy, greaterThan(tester.getRect(find.text('Notes')).bottom));
+      final m = tester.getRect(find.byKey(const Key('more-fav-111/notes')));
+      expect(m.size, const Size(44, 44));
+      expect(m.contains(glyph), isTrue);
+      await tester.tapAt(glyph);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('card-menu')), findsOneWidget);
+      expect(taps, 0);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('with no project a 常用 tile still has its menu, with no 显示在', (tester) async {
       await scoped(tester, projects: false);
       s.toggleFavorite('111', 'notes', 'Notes');
@@ -705,6 +738,25 @@ void main() {
       expect(s.projectsOfDevice('222'), isEmpty);
       await close(tester);
       expect(s.toast, isNull, reason: 'a device column says nothing as it leaves (as before)');
+      await done(tester);
+    });
+
+    testWidgets('device_untick_leaves_scope_no_undo: unticking A on a device column in A shows no 撤销 (F1)',
+        (tester) async {
+      final (a!, _) = await scoped(tester);
+      s.tagDevice('111', a.id, true);
+      s.switchProject(a.id);
+      await tester.pump();
+      await openMenu(tester, ProjectTarget.device(s, '111'));
+      expect(tick(a), findsOneWidget);
+      await tester.tap(row(a));
+      await tester.pump();
+      expect(s.projectsOfDevice('111'), isEmpty);
+      await close(tester);
+      await tester.pump();
+      expect(s.toast, isNull);
+      expect(find.byKey(const Key('toast')), findsNothing);
+      expect(find.text('撤销'), findsNothing);
       await done(tester);
     });
 

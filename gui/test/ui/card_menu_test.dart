@@ -9,12 +9,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction, SemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/hub_client.dart' show TermRow;
 import 'package:rapp/labels.dart';
 import 'package:rapp/ui/card_detail.dart';
 import 'package:rapp/ui/card_lines.dart';
 import 'package:rapp/ui/card_menu.dart';
 import 'package:rapp/ui/controls.dart' show RappButton;
 import 'package:rapp/ui/lamp.dart';
+import 'package:rapp/ui/local_terms.dart' show termRowCard;
 import 'package:rapp/ui/session_block.dart' show LabelDialog, LabelEdit, SessionCard;
 import 'package:rapp/ui/tokens.dart';
 
@@ -401,6 +403,89 @@ void main() {
       await tester.longPress(find.text('second'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('card-menu')), findsOneWidget);
+    });
+  });
+
+  group('the 「⋯」 touch area follows the drawn 「⋯」', () {
+    /// The glyph's middle is in the 「⋯」 area keyed off [frame]; a tap there opens the menu and does not go in.
+    Future<void> glyphOpensMenu(WidgetTester tester, Key frame, int Function() taps) async {
+      final glyph = tester.getCenter(find.byIcon(Icons.more_horiz));
+      final area = tester.getRect(find.byKey(moreKeyOf(frame)));
+      expect(area.size, const Size(44, 44));
+      expect(area.contains(glyph), isTrue, reason: 'glyph $glyph, area $area');
+      expect(tester.getRect(find.byKey(frame)).contains(area.topLeft), isTrue);
+      expect(area.bottom, lessThanOrEqualTo(tester.getRect(find.byKey(frame)).bottom));
+      await tester.tapAt(glyph);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('card-menu')), findsOneWidget);
+      expect(taps(), 0);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('plain_card', (tester) async {
+      size(tester, 1000);
+      var taps = 0;
+      await tester.pumpWidget(wrap(SizedBox(
+        width: 240,
+        child: SessionCard(
+          frameKey: const Key('f'),
+          lamp: Lamp.active,
+          title: 'a title',
+          second: const Text('second'),
+          spoken: 'a title',
+          menu: CardMenu(detail: detail()),
+          onTap: () => taps++,
+        ),
+      )));
+      await glyphOpensMenu(tester, const Key('f'), () => taps);
+      // A tap on the title still goes in.
+      await tester.tap(find.text('a title'));
+      expect(taps, 1);
+    });
+
+    testWidgets('note_and_by_lines_below', (tester) async {
+      size(tester, 1000);
+      var taps = 0;
+      await tester.pumpWidget(wrap(SizedBox(
+        width: 240,
+        child: SessionCard(
+          frameKey: const Key('f'),
+          lamp: Lamp.active,
+          title: 'a title',
+          second: const Text('second'),
+          spoken: 'a title',
+          note: 'a note under it',
+          by: '由 mini 上的 zsh 打开',
+          menu: CardMenu(detail: detail()),
+          onTap: () => taps++,
+        ),
+      )));
+      final glyph = tester.getCenter(find.byIcon(Icons.more_horiz));
+      expect(glyph.dy, lessThan(tester.getRect(find.text('a note under it')).top));
+      await glyphOpensMenu(tester, const Key('f'), () => taps);
+    });
+
+    testWidgets('term_row_card_wrapping_with_long_by', (tester) async {
+      size(tester, 1000);
+      var taps = 0;
+      const by = '由另一台设备上的一个名字很长很长的终端打开，它又是由更早的一个终端打开的，那个终端也已经不在了';
+      await tester.pumpWidget(wrap(SizedBox(
+        width: 240,
+        child: Builder(
+          builder: (c) => termRowCard(
+            c,
+            const TermRow('term:pty:a', 'zsh', 'zsh', null, 1, 0, 0, false, false),
+            by: by,
+            onTap: () => taps++,
+          ),
+        ),
+      )));
+      final byBox = tester.getRect(find.text(by));
+      expect(byBox.height, greaterThan(30), reason: 'the 由… line wraps onto 2 or more lines');
+      final glyph = tester.getCenter(find.byIcon(Icons.more_horiz));
+      expect(glyph.dy, lessThan(byBox.top));
+      await glyphOpensMenu(tester, const Key('local-term-term:pty:a'), () => taps);
     });
   });
 

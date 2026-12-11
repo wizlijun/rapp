@@ -75,7 +75,12 @@ class LayoutCard extends StatelessWidget {
             label: '删除…',
             onPick: (c, _) async {
               final yes = await showDialog<bool>(context: c, builder: (_) => DeleteLayoutDialog(name: title)) == true;
-              if (yes) state.deleteLayout(layout.id);
+              if (!yes) return;
+              try {
+                state.deleteLayout(layout.id);
+              } catch (e) {
+                state.say('删除失败：$e');
+              }
             },
           ),
         ],

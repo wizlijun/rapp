@@ -3328,11 +3328,11 @@ class MainState extends ChangeNotifier {
   List<SessionEntry> get outsideEntries =>
       scope.filters ? [for (final e in listed) if (!_sessionInScope(e.key)) e] : const [];
 
-  /// [key]'s session is in the [scope], or was when its card's tick list opened ([holdInScope]).
   /// The project a session opened as [key] is put in: the current one, unless it is in 「所有项目」 (it is in every one).
   String? _projectFor(String key, bool tagCurrentProject) =>
       tagCurrentProject && !isEverywhere(key) ? currentProject : null;
 
+  /// [key]'s session is in the [scope], or was when its card's tick list opened ([holdInScope]).
   bool _sessionInScope(String key) => _placed(key, () => inScope(scope, tagsOfSession(key), projects));
 
   /// Splits session-keyed [items] by the [scope], keeping order; in 全部 all are inside. A held card
@@ -3748,7 +3748,11 @@ class MainState extends ChangeNotifier {
       final row = hub?.termLists[e.id]?.terms.where((r) => r.id == term).firstOrNull;
       final shown = row == null ? e.appName : termDisplayName(row.shown, row.host);
       if (project != null) addMember(project, AppRef(e.id, term, shown));
-      if (everywhere) setEverywhere('${e.id}/$term', true, app: AppRef(e.id, term, shown));
+      if (everywhere) {
+        // The card keeps 「所有项目」 under its new key; the gone key's entry goes.
+        setEverywhere('${e.id}/$term', true, app: AppRef(e.id, term, shown));
+        setEverywhere(e.key, false);
+      }
       notifyListeners();
       if (into != null) _placeReopened(into, '${e.id}/$term');
       // Quiet: 已打开 … would cover why it starts in the home directory (a failed open still says so).

@@ -10,7 +10,8 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/gestures.dart' show LongPressGestureRecognizer;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show BoxHitTestEntry, BoxHitTestResult, RenderPointerListener, RenderProxyBox;
+import 'package:flutter/rendering.dart'
+    show BoxHitTestEntry, BoxHitTestResult, BoxParentData, PipelineOwner, RenderObjectWithChildMixin, RenderPointerListener, RenderProxyBox;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 
@@ -496,8 +497,8 @@ class CardPreview extends StatelessWidget {
   }
 }
 
-/// How wide and tall a card's 「⋯」 is to the touch: 44 by 44 in its bottom-right corner, the card's height where that
-/// is less.
+/// How wide and tall a card's 「⋯」 is to the touch: 44 by 44 at the card's right edge, centred on the line the 「⋯」 is
+/// drawn on and kept inside the card; the card's height where that is less.
 const cardMoreSize = 44.0;
 
 /// The key of a card's 「⋯」 touch area, from its frame's: 'frame-block-m1/a' → 'more-block-m1/a', 'host-card-m1' →
@@ -507,23 +508,161 @@ Key moreKeyOf(Key frameKey) {
   return ValueKey<String>('more-${v.startsWith('frame-') ? v.substring('frame-'.length) : v}');
 }
 
-/// The 「⋯」 as a card draws it, at the right end of its second line; the touch is [CardGestures]'.
+/// The 「⋯」 as a card draws it, at the right end of its second line; the touch is [CardGestures]', whose 44×44 area
+/// follows where this is drawn.
 class CardMoreGlyph extends StatelessWidget {
   const CardMoreGlyph({super.key});
 
   @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-        child: SizedBox(
-          width: cardMoreSize - 2,
-          child: Center(child: Icon(Icons.more_horiz, size: 18, color: RappTokens.of(context).muted)),
+  Widget build(BuildContext context) => _GlyphMark(
+        anchor: context.dependOnInheritedWidgetOfExactType<_MoreScope>()?.anchor,
+        child: ExcludeSemantics(
+          child: SizedBox(
+            width: cardMoreSize - 2,
+            child: Center(child: Icon(Icons.more_horiz, size: 18, color: RappTokens.of(context).muted)),
+          ),
         ),
       );
 }
 
-/// Every card's gestures in one place (spec §2): a tap is [onTap]; with a [menu], the 「⋯」 area (44×44 over the
-/// bottom-right corner, [moreKey]; not with [more] false), a long-press (a light buzz on a touch screen), a right-click
+/// Where a card's 「⋯」 is drawn: the box its [CardMoreGlyph] puts in, for the card's touch area to follow.
+class _MoreAnchor {
+  RenderBox? glyph;
+}
+
+/// Hands a card's [_MoreAnchor] down to its [CardMoreGlyph].
+class _MoreScope extends InheritedWidget {
+  const _MoreScope({required this.anchor, required super.child});
+  final _MoreAnchor anchor;
+
+  @override
+  bool updateShouldNotify(_MoreScope oldWidget) => oldWidget.anchor != anchor;
+}
+
+/// Puts the 「⋯」's box in its card's [anchor] while it is on screen.
+class _GlyphMark extends SingleChildRenderObjectWidget {
+  const _GlyphMark({required this.anchor, required Widget super.child});
+  final _MoreAnchor? anchor;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderGlyphMark(anchor);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderGlyphMark renderObject) => renderObject.anchor = anchor;
+}
+
+class _RenderGlyphMark extends RenderProxyBox {
+  _RenderGlyphMark(this._anchor);
+  _MoreAnchor? _anchor;
+
+  set anchor(_MoreAnchor? a) {
+    if (a == _anchor) return;
+    _leave();
+    _anchor = a;
+    if (attached) a?.glyph = this;
+  }
+
+  void _leave() {
+    if (_anchor?.glyph == this) _anchor!.glyph = null;
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _anchor?.glyph = this;
+  }
+
+  @override
+  void detach() {
+    _leave();
+    super.detach();
+  }
+}
+
+/// The 「⋯」's touch area over a card (the card's size): [child], [cardMoreSize] square (the card's height where that is
+/// less), at the right edge, its middle on the drawn 「⋯」's line and kept inside the card. Without a drawn 「⋯」 it sits in
+/// the bottom-right corner. Where the 「⋯」 is is read once the card is laid out (when it paints and when it is hit), so
+/// it takes no part in the layout.
+class _MoreArea extends SingleChildRenderObjectWidget {
+  const _MoreArea({required this.anchor, required Widget super.child});
+  final _MoreAnchor anchor;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderMoreArea(anchor);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderMoreArea renderObject) => renderObject.anchor = anchor;
+}
+
+class _RenderMoreArea extends RenderBox with RenderObjectWithChildMixin<RenderBox> {
+  _RenderMoreArea(this.anchor);
+  _MoreAnchor anchor;
+
+  @override
+  void setupParentData(RenderObject child) {
+    if (child.parentData is! BoxParentData) child.parentData = BoxParentData();
+  }
+
+  @override
+  void performLayout() {
+    size = constraints.biggest;
+    final c = child;
+    if (c == null) return;
+    c.layout(BoxConstraints.tight(Size(math.min(cardMoreSize, size.width), math.min(cardMoreSize, size.height))),
+        parentUsesSize: true);
+    (c.parentData! as BoxParentData).offset = Offset(size.width - c.size.width, size.height - c.size.height);
+  }
+
+  /// Moves the area onto the drawn 「⋯」's line.
+  void _follow() {
+    final c = child, g = anchor.glyph;
+    if (c == null || g == null || !g.attached || !g.hasSize || !attached) return;
+    final mid = globalToLocal(g.localToGlobal(g.size.center(Offset.zero))).dy;
+    final top = (mid - c.size.height / 2).clamp(0.0, size.height - c.size.height);
+    (c.parentData! as BoxParentData).offset = Offset(size.width - c.size.width, top);
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final c = child;
+    if (c == null) return;
+    _follow();
+    context.paintChild(c, offset + (c.parentData! as BoxParentData).offset);
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    final c = child;
+    if (c == null) return false;
+    _follow();
+    final at = (c.parentData! as BoxParentData).offset;
+    return result.addWithPaintOffset(
+      offset: at,
+      position: position,
+      hitTest: (result, transformed) => c.hitTest(result, position: transformed),
+    );
+  }
+
+  /// Only the area itself is hit, not the card under it.
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (!size.contains(position)) return false;
+    if (!hitTestChildren(result, position: position)) return false;
+    result.add(BoxHitTestEntry(this, position));
+    return true;
+  }
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    final o = (child.parentData! as BoxParentData).offset;
+    transform.translateByDouble(o.dx, o.dy, 0, 1);
+  }
+}
+
+/// Every card's gestures in one place (spec §2): a tap is [onTap]; with a [menu], the 「⋯」 area (44×44 at the right
+/// edge, centred on the line the card's [CardMoreGlyph] is drawn on, [moreKey]; not with [more] false), a long-press (a light buzz on a touch screen), a right-click
 /// (no preview) and a screen reader's long-press or 「菜单」 open it. Without [onTap] there is no ink on the card.
-class CardGestures extends StatelessWidget {
+class CardGestures extends StatefulWidget {
   const CardGestures({
     super.key,
     required this.child,
@@ -552,7 +691,16 @@ class CardGestures extends StatelessWidget {
   final bool more;
 
   @override
+  State<CardGestures> createState() => _CardGesturesState();
+}
+
+class _CardGesturesState extends State<CardGestures> {
+  /// Where this card's 「⋯」 is drawn.
+  final _anchor = _MoreAnchor();
+
+  @override
   Widget build(BuildContext context) {
+    final CardGestures(:child, :label, :onTap, :menu, :moreKey, :tapKey, :selected, :radius, :more) = widget;
     final m = menu;
     void open(Offset at, {bool preview = true}) => unawaited(showCardMenu(context, at, m!, preview: preview));
     Offset middle(BuildContext c) {
@@ -569,18 +717,12 @@ class CardGestures extends StatelessWidget {
     if (more && m != null) {
       body = Stack(fit: StackFit.passthrough, children: [
         body,
-        Positioned(
-          top: 0,
-          bottom: 0,
-          right: 0,
-          width: cardMoreSize,
-          child: Align(
-            alignment: Alignment.bottomCenter,
-            child: ExcludeSemantics(
+        Positioned.fill(
+          child: ExcludeSemantics(
+            child: _MoreArea(
+              anchor: _anchor,
               child: SizedBox(
                 key: moreKey,
-                width: cardMoreSize,
-                height: cardMoreSize,
                 child: Builder(
                   builder: (area) => GestureDetector(
                     behavior: HitTestBehavior.opaque,
@@ -601,7 +743,7 @@ class CardGestures extends StatelessWidget {
       onTap: onTap,
       onLongPress: m == null ? null : () => open(middle(context)),
       customSemanticsActions: m == null ? null : {const CustomSemanticsAction(label: '菜单'): () => open(middle(context))},
-      child: body,
+      child: _MoreScope(anchor: _anchor, child: body),
     );
     if (m == null) return card;
     return GestureDetector(

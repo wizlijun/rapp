@@ -789,6 +789,28 @@ class FavoriteBlock extends StatelessWidget {
           );
     final spoken =
         '${role.isEmpty ? '' : '$role '}$label，${cardKindWord(kind)}，${device == null ? '' : '$device，'}${onTap != null ? '点按$verb' : '现在打不开'}';
+    // The controls: 不锁屏, the verb, the 「⋯」. With a device line they sit at its right end (the second line, as on
+    // every card: card-menu spec §2) and the name has the whole first line; without one, at the right of the one line.
+    final controls = [
+      if (middle case final c?) CardControl(child: c),
+      if (onTap != null) ExcludeSemantics(child: Text(verb, style: small)),
+      if (menu != null) const CardMoreGlyph(),
+    ];
+    final d = device;
+    // A launcher has no status yet: the CLI / GUI glyph stands in front of its name.
+    final name = ExcludeSemantics(
+      child: Row(children: [
+        Padding(padding: const EdgeInsets.only(right: 6), child: CardKindIcon(kind)),
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: onTap != null ? t.text : t.muted),
+          ),
+        ),
+      ]),
+    );
     final content = CustomPaint(
       foregroundPainter: DashedOutline(t.line, t.r),
       child: Padding(
@@ -798,31 +820,28 @@ class FavoriteBlock extends StatelessWidget {
             const ExcludeSemantics(child: StatusLamp(Lamp.notOpened)),
             const SizedBox(width: 10),
             Expanded(
-              child: ExcludeSemantics(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // A launcher has no status yet: the CLI / GUI glyph stands in front of its name.
-                    Row(children: [
-                      Padding(padding: const EdgeInsets.only(right: 6), child: CardKindIcon(kind)),
-                      Flexible(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: onTap != null ? t.text : t.muted),
+              child: d == null
+                  ? name
+                  : Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(padding: EdgeInsets.only(right: controls.isEmpty ? 0 : 8), child: name),
+                        SizedBox(
+                          key: Key('$keyPrefix-second-${favorite.key}'),
+                          height: controls.isEmpty ? null : accessoryRowHeight,
+                          child: Row(children: [
+                            Expanded(
+                              child: ExcludeSemantics(
+                                  child: Text(d, maxLines: 1, overflow: TextOverflow.ellipsis, style: small)),
+                            ),
+                            ...controls,
+                          ]),
                         ),
-                      ),
-                    ]),
-                    if (device != null) Text(device!, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
-                  ],
-                ),
-              ),
+                      ],
+                    ),
             ),
-            if (middle case final c?) CardControl(child: c),
-            if (onTap != null) ExcludeSemantics(child: Text(verb, style: small)),
-            if (menu != null) const CardMoreGlyph(),
+            if (d == null) ...controls,
           ],
         ),
       ),

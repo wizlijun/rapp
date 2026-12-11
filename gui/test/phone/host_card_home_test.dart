@@ -110,7 +110,7 @@ void main() {
       .top
       .color;
 
-  testWidgets('waiting_host_bar', (tester) async {
+  testWidgets('waiting_host_frame_accent', (tester) async {
     await boot(tester, state: 'blocked', kind: 'permission');
     final tk = RappTokens.of(tester.element(card('ma')));
     expect(find.byKey(const Key('host-card-bar')), findsNothing);
@@ -118,7 +118,7 @@ void main() {
     expect(frame(tester, 'mb'), tk.accent);
   });
 
-  testWidgets('idle_host_bar', (tester) async {
+  testWidgets('idle_host_frame_plain', (tester) async {
     await boot(tester);
     final tk = RappTokens.of(tester.element(card('ma')));
     expect(find.byKey(const Key('host-card-bar')), findsNothing);
