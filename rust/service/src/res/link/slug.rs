@@ -56,7 +56,8 @@ pub fn edit_token(rng: &mut impl Rng) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// The Worker's `^\d{4}-\d{2}-\d{2}-[a-z0-9-]{1,50}(?:-[a-zA-Z0-9]{2,4})?$`.
+/// The Worker's `^\d{4}-\d{2}-\d{2}-[a-z0-9-]{1,50}(?:-[a-zA-Z0-9]{2,4})?$`: what the names made here are checked by.
+#[cfg(test)]
 pub fn valid(slug: &str) -> bool {
     let b = slug.as_bytes();
     if b.len() < 12 || b.get(10) != Some(&b'-') || !slug.is_char_boundary(10) || !slug.is_char_boundary(11) {

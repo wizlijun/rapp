@@ -1,6 +1,7 @@
 //! 分享外链 on the device that has the file (spec 2026-12-11-rapp-share-link): which files can be linked (`kind`), the
 //! address names of pages (`slug`), what was uploaded before (`records`), the page of a Markdown file (`page`), the
-//! Worker's HTTP (`worker`), and `make`, which puts it together.
+//! Worker's HTTP (`worker`), and `make`, which puts it together. `ask` is the IPC `res_link` (this device's own file,
+//! or another device asked), `serve` the same asked by another device.
 
 pub mod fake;
 pub mod kind;
@@ -9,13 +10,20 @@ pub mod records;
 pub mod slug;
 pub mod worker;
 
+use super::fetch::unasked;
+use super::local::{fit, here, in_time, now_ms, open, own_lack, user_home};
+use crate::state::{Peer, State};
 use kind::{expires_at, kind_of, ttl_secs, Kind, MAX_MEDIA, MAX_PAGE};
+use rapp_conn::res::fetch::linked_anew;
 use rapp_net::line::err;
-use rapp_net::msg::Secret;
+use rapp_net::log::{Log, Lvl};
+use rapp_net::msg::{Op, Secret};
 use records::{Media, Page, Records};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 use worker::{WErr, Worker};
 
 /// Why a link could not be made. `word` is what goes over the wire as `error`.
@@ -73,9 +81,17 @@ pub struct Settings {
 impl Settings {
     /// `{"base","key","days"}`: a non-empty address and key, and days 0, 7, 30 or 90.
     pub fn from_json(v: &Value) -> Result<Settings, Fail> {
-        let text = |k: &str| v[k].as_str().filter(|s| !s.is_empty()).map(str::to_string).ok_or(Fail::BadSettings);
-        let days = v["days"].as_u64().filter(|d| [0, 7, 30, 90].contains(d)).ok_or(Fail::BadSettings)?;
-        Ok(Settings { base: text("base")?, key: Secret(text("key")?), days: days as u16 })
+        let text = |k: &str| v[k].as_str().map(str::to_string).ok_or(Fail::BadSettings);
+        let days = v["days"].as_u64().and_then(|d| u16::try_from(d).ok()).ok_or(Fail::BadSettings)?;
+        Settings::new(text("base")?, Secret(text("key")?), days)
+    }
+
+    /// The same checks on settings that came apart (`Op::ResLink`).
+    pub fn new(base: String, key: Secret, days: u16) -> Result<Settings, Fail> {
+        if base.is_empty() || key.0.is_empty() || ![0, 7, 30, 90].contains(&days) {
+            return Err(Fail::BadSettings);
+        }
+        Ok(Settings { base, key, days })
     }
 }
 
@@ -95,11 +111,13 @@ impl Made {
     }
 }
 
-/// This device's folders: `data` holds the records (`local/`), `home` is what `res::local::fit` measures against.
-#[derive(Debug, Clone)]
+/// This device's folders: `data` holds the records (`local/`), `home` is what `res::local::fit` measures against; and
+/// where a records file that could not be written is told.
+#[derive(Clone)]
 pub struct Place {
     pub data: PathBuf,
     pub home: PathBuf,
+    pub log: Log,
 }
 
 /// One link at a time per service: two at once would race on the records file.
@@ -216,7 +234,9 @@ pub async fn make(at: &Place, file: &Path, s: &Settings, now_ms: u64, today: &st
     };
     // The link works whether or not it is remembered; a record that could not be written only means the next share
     // makes a new page.
-    let _ = blocking(move || recs.save(&path)).await;
+    if let Ok(Err(e)) = blocking(move || recs.save(&path)).await {
+        at.log.event(Lvl::Warn, "share_links_unsaved", json!({"err": e.kind().to_string()}));
+    }
     Ok(made)
 }
 
@@ -281,6 +301,105 @@ async fn publish(
     Err(Fail::WorkerFailed)
 }
 
+/// How long a link may take here, its checks included: the device that asks gives up after 300 s (`RES_LINK_WAIT`), and
+/// the answer that there is none must reach it before then.
+const LINK_WAIT: Duration = Duration::from_secs(280);
+
+/// IPC `res_link` `{"device"?,"term"?,"path","base","key","days"}`: the file `path` as a link, as `Made::reply` has it, or why
+/// not. Without `device` (or with this one's id) a file of this device: one that session `term` handed over, or without
+/// `term` any this user may read (the app and `rapp res link` run for the same user). With another `device` that one is
+/// asked, and its reply passed on.
+pub async fn ask(state: &Arc<State>, cmd: &Value) -> Value {
+    let s = match Settings::from_json(cmd) {
+        Ok(s) => s,
+        Err(f) => return f.reply(),
+    };
+    let Some(path) = cmd["path"].as_str().filter(|p| !p.is_empty()) else { return err("bad request") };
+    let term = cmd["term"].as_str().unwrap_or_default();
+    let own = match here(state) {
+        Ok((_, own)) => own,
+        Err(r) => return own_lack(r),
+    };
+    match cmd["device"].as_str().filter(|d| !d.is_empty() && *d != own) {
+        None => linked(state, term, path, &s, ("local", None)).await,
+        Some(device) => {
+            let op = Op::ResLink { term: term.into(), path: path.into(), base: s.base, key: s.key, days: s.days };
+            match crate::pipe::request(state, device, &op).await {
+                Ok(r) => linked_anew(&r),
+                Err(e) => err(&unasked(e)),
+            }
+        }
+    }
+}
+
+/// `res_link` from another device (`peer`), behind the gate of the terminal requests: the file `path`, handed over by
+/// session `term` or, when that is empty, by any running session whose list has it, as a link.
+pub async fn serve(state: &Arc<State>, peer: &Peer, term: &str, path: &str, (base, key, days): (String, Secret, u16)) -> Value {
+    match Settings::new(base, key, days) {
+        Ok(s) => linked(state, term, path, &s, ("out", peer.id.clone())).await,
+        Err(f) => f.reply(),
+    }
+}
+
+/// `path` as a link once it passed its `gate`. One line in the trace, with `from` (its `dir` and `peer`): never the
+/// address that was made, nor the key.
+async fn linked(state: &Arc<State>, term: &str, path: &str, s: &Settings, from: (&'static str, Option<String>)) -> Value {
+    let (ts, until) = (now_ms(), tokio::time::Instant::now() + LINK_WAIT);
+    let (data, device) = match here(state) {
+        Ok(h) => h,
+        Err(r) => return r,
+    };
+    let (mut traced, mut on) = (path.to_string(), term.to_string());
+    let r = match in_time(LINK_WAIT, gate(state, term, path, &from, &data)).await {
+        Err(r) => r,
+        Ok((file, home, t)) => {
+            (traced, on) = (file.to_string_lossy().into_owned(), t);
+            let at = Place { data: data.clone(), home, log: state.log.clone() };
+            let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+            match tokio::time::timeout_at(until, make(&at, &file, s, ts, &today)).await {
+                Ok(Ok(made)) => made.reply(),
+                Ok(Err(f)) => f.reply(),
+                Err(_) => Fail::NoWorker.reply(),
+            }
+        }
+    };
+    let result = r["error"].as_str().unwrap_or("ok");
+    let line = json!({"ts": ts, "op": "link", "dir": from.0, "peer": from.1, "term": on, "path": traced, "bytes": 0, "ui": true, "result": result});
+    super::log::noted(state, data, device, line).await;
+    r
+}
+
+/// The file `path` may be linked as (links followed), this user's home, and the session that handed it over ("" for
+/// a file of this device's own asking). For another device it must have been handed over: by `term`, or when that is
+/// empty by the first running session whose list has it; this device's own asking may name any file `fit` lets
+/// through. `Err` is the refusal as a reply.
+async fn gate(state: &Arc<State>, term: &str, path: &str, from: &(&'static str, Option<String>), data: &Path) -> Result<(PathBuf, PathBuf, String), Value> {
+    let home = user_home().map_err(err)?;
+    let far = from.0 != "local";
+    if far {
+        crate::term::allowed(state).map_err(|e| err(&e))?;
+    }
+    if !term.is_empty() {
+        let file = open(state, term, path, true, from.clone()).await?.path;
+        return Ok((file, home, term.to_string()));
+    }
+    let asked = super::local::asked_path(path);
+    if !far {
+        let (h, d) = (home.clone(), data.to_path_buf());
+        let fitted = tokio::task::spawn_blocking(move || fit(&asked, &h, &d)).await.map_err(|_| err("failed"))?;
+        return fitted.map(|(file, _)| (file, home, String::new())).map_err(err);
+    }
+    let canon = tokio::task::spawn_blocking(move || std::fs::canonicalize(&asked).unwrap_or(asked)).await.map_err(|_| err("failed"))?;
+    let mut refused = err("not handed over");
+    for t in state.res.terms_with(&canon) {
+        match open(state, &t, path, true, from.clone()).await {
+            Ok(f) => return Ok((f.path, home, t)),
+            Err(r) => refused = r,
+        }
+    }
+    Err(refused)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,7 +422,7 @@ mod tests {
     fn rig() -> Rig {
         let t = tempfile::tempdir().unwrap();
         let root = fs::canonicalize(t.path()).unwrap();
-        let at = Place { data: root.join("data"), home: root.join("home") };
+        let at = Place { data: root.join("data"), home: root.join("home"), log: Log::none() };
         let d = root.join("d");
         for p in [&at.data, &at.home, &d] {
             fs::create_dir_all(p).unwrap();
