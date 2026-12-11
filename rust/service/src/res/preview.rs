@@ -100,7 +100,9 @@ impl Default for Previews {
     fn default() -> Self {
         #[cfg(target_os = "macos")]
         let convert: Option<Arc<dyn Convert>> = Some(Arc::new(MacConvert));
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        let convert: Option<Arc<dyn Convert>> = Some(Arc::new(super::preview_win::WinConvert));
+        #[cfg(not(any(target_os = "macos", windows)))]
         let convert = None;
         Previews::with(convert, Limits::default())
     }
@@ -195,7 +197,9 @@ fn work(inner: &Mutex<Inner>) {
 
 /// Where the preview of the file at `path` is kept: its path below `root`, and the end of the preview's name.
 fn place(root: &Path, path: &str, kind: Kind) -> Option<PathBuf> {
-    let mut name = store::below(path).ok()?.into_os_string();
+    // Windows `canonicalize` prefixes local drive paths with `\\?\`; strip it so `store::below` maps `C:\...` to `C/...`.
+    let clean = path.strip_prefix(r"\\?\").unwrap_or(path);
+    let mut name = store::below(clean).ok()?.into_os_string();
     name.push(".");
     name.push(kind.ext());
     Some(root.join(name))
@@ -422,7 +426,7 @@ pub fn scale(w: u32, h: u32) -> Option<u32> {
 }
 
 /// The pixels of a picture of `w`×`h` made `z` on its longer side.
-fn scaled(w: u32, h: u32, z: u32) -> (u32, u32) {
+pub(super) fn scaled(w: u32, h: u32, z: u32) -> (u32, u32) {
     let side = |short: u32, long: u32| ((u64::from(short) * u64::from(z) + u64::from(long) / 2) / u64::from(long)).max(1) as u32;
     if w >= h {
         (z, side(h, w))

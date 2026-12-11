@@ -8,6 +8,8 @@ pub mod link;
 pub mod local;
 pub mod log;
 pub mod preview;
+#[cfg(windows)]
+mod preview_win;
 mod screen;
 pub mod send;
 pub mod serve;
