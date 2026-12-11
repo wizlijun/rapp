@@ -67,7 +67,7 @@ mod tests {
         assert_eq!(op_of("host_get", &json!({"cmd": "host_get", "id": "d"})).unwrap(), Op::HostGet);
         assert_eq!(
             op_of("host_set", &json!({"cmd": "host_set", "id": "d", "rev": "r", "set": {"every_minutes": 5}})).unwrap(),
-            Op::HostSet { rev: Some("r".into()), set: Some(json!({"every_minutes": 5})), call: None, avatar: None, install: None }
+            Op::HostSet { rev: Some("r".into()), set: Some(json!({"every_minutes": 5})), call: None, avatar: None, install: None, soul: None }
         );
         let init = json!({"cmd": "host_init", "id": "d", "dir": "/h", "harness": "claude", "name": "Host", "since": "2026-12-10"});
         assert!(matches!(op_of("host_init", &init).unwrap(), Op::HostInit { .. }));

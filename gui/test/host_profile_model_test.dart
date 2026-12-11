@@ -42,6 +42,21 @@ void main() {
     expect(hostMoney(25.84), '25.8');
   });
 
+  test('soul: the day it changed, the last change, the weeks around it', () {
+    final p = HostProfile.fromJson({
+      'name': 'H', 'ledger': true, 'at': 5, 'today': tense(),
+      'recent': [{'date': '2026-12-06', 'soul': '话少 2→4'}, {'date': '2026-12-05'}],
+      'soul_last': {'date': '2026-12-06', 'words': '话少 3→4'},
+      'soul_compare': {'date': '2026-12-06', 'missing': 4, 'before': {'days': 5, 'work_h': 1.0, 'fill': 5.0, 'asks': 2}, 'after': {'days': 0, 'work_h': null, 'fill': null, 'asks': 0}},
+    });
+    expect([for (final d in p.recent) d.soul], ['话少 2→4', null]);
+    expect((p.soulLast?.date, p.soulLast?.words), ('2026-12-06', '话少 3→4'));
+    final c = p.soulCompare!;
+    expect((c.date, c.missing, c.before.workH, c.before.asks, c.after.workH, c.after.days), ('2026-12-06', 4, 1.0, 2, null, 0));
+    final none = HostProfile.fromJson({'name': 'H'});
+    expect((none.soulLast, none.soulCompare), (null, null));
+  });
+
   test('errors in words', () {
     expect(hostProfileProblem('component_off'), '这台设备的 Host 没打开');
     expect(hostProfileProblem('old version'), '那台设备的 rApp 版本太旧，升级后才看得到档案');

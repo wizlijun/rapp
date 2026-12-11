@@ -51,6 +51,17 @@ class _HostProfilePageState extends State<HostProfilePage> {
   }
 }
 
+/// 「12-06」 of 「2026-12-06」.
+String _md(String date) => date.length == 10 ? date.substring(5) : date;
+
+String _hoursH(num? h) => h == null ? '—' : '${h.toStringAsFixed(1)}h';
+
+String _times(num? x) => x == null ? '—' : '${x.toStringAsFixed(1)} 倍';
+
+String _count(num? n) => n == null ? '—' : '$n 件';
+
+Widget _row(List<Widget> cells) => Row(crossAxisAlignment: CrossAxisAlignment.center, children: [for (final c in cells) Expanded(child: c)]);
+
 class _ProfileView extends StatelessWidget {
   const _ProfileView({required this.profile, required this.deviceId, this.avatar, this.problem});
   final String deviceId;
@@ -120,25 +131,30 @@ class _ProfileView extends StatelessWidget {
         const SizedBox(height: 16),
         Text('最近 14 天', style: text.titleSmall?.copyWith(color: t.text)),
         const SizedBox(height: 4),
-        Table(
-          defaultColumnWidth: const FlexColumnWidth(),
-          defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-          children: [
-            TableRow(children: [
-              cell('日期', style: muted, right: false),
-              cell('在岗', style: muted),
-              cell('工时', style: muted),
-              cell('工作量', style: muted),
-            ]),
-            for (final d in p.recent)
-              TableRow(children: [
-                cell(d.date.length == 10 ? d.date.substring(5) : d.date, right: false),
-                cell(hostPct(d.upPct)),
-                cell(hostHours(d.workMin)),
-                cell(hostUsd(d.usd)),
-              ]),
-          ],
-        ),
+        // Rows of four equal cells; a day the soul changed has a line of its own under it, across the row.
+        _row([cell('日期', style: muted, right: false), cell('在岗', style: muted), cell('工时', style: muted), cell('工作量', style: muted)]),
+        for (final d in p.recent) ...[
+          _row([
+            cell(_md(d.date), right: false),
+            cell(hostPct(d.upPct)),
+            cell(hostHours(d.workMin)),
+            cell(hostUsd(d.usd)),
+          ]),
+          if (d.soul case final s?)
+            Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 4), child: Text('灵魂改了：$s', style: muted)),
+        ],
+      ],
+      if (p.soulCompare case final c?) ...[
+        const SizedBox(height: 16),
+        Text('上次改灵魂前后', style: text.titleSmall?.copyWith(color: t.text)),
+        const SizedBox(height: 4),
+        if (p.soulLast case final l?) Text('${_md(l.date)} 改的：${l.words}', style: muted),
+        const SizedBox(height: 4),
+        _row([cell('', right: false), cell('前 7 天', style: muted), cell('后 7 天', style: muted)]),
+        _row([cell('每天工时', style: muted, right: false), cell(_hoursH(c.before.workH)), cell(_hoursH(c.after.workH))]),
+        _row([cell('用满率', style: muted, right: false), cell(_times(c.before.fill)), cell(_times(c.after.fill))]),
+        _row([cell('新开待定', style: muted, right: false), cell(_count(c.before.asks)), cell(_count(c.after.asks))]),
+        if (c.missing > 0) Padding(padding: const EdgeInsets.only(top: 4), child: Text('后 7 天还差 ${c.missing} 天', style: muted)),
       ],
     ];
   }

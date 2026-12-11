@@ -35,6 +35,22 @@ Map<String, dynamic> spec({bool total = true}) => {
       ],
     };
 
+/// A profile with a soul change on 12-06 (as `rapp host profile --json` has it).
+Map<String, dynamic> withSoul() => {
+      ...spec(),
+      'recent': [
+        for (var d = 10; d >= 4; d--)
+          {'date': '2026-12-${d.toString().padLeft(2, '0')}', 'up_pct': 90, 'work_min': 60, 'usd': 10.0, if (d == 6) 'soul': '话少 2→4'},
+      ],
+      'soul_last': {'date': '2026-12-06', 'words': '话少 3→4'},
+      'soul_compare': {
+        'date': '2026-12-06',
+        'missing': 4,
+        'before': {'days': 5, 'work_h': 1.0, 'fill': 5.0, 'asks': 2},
+        'after': {'days': 3, 'work_h': 1.3, 'fill': null, 'asks': 1},
+      },
+    };
+
 Future<void> show(WidgetTester tester, HostProfiles profiles) async {
   await tester.pumpWidget(MaterialApp(
     theme: themeDataFor(RappTheme.matrix),
@@ -84,6 +100,26 @@ void main() {
     addTearDown(tester.view.reset);
     await show(tester, HostProfiles((id, tag) async => spec()));
     expect(tester.getBottomLeft(find.text('整台设备')).dy, lessThanOrEqualTo(667));
+  });
+
+  testWidgets('a soul change: its day says so, and the weeks before and after', (tester) async {
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await show(tester, HostProfiles((id, tag) async => withSoul()));
+    expect(find.text('上次改灵魂前后'), findsOneWidget);
+    expect(find.text('灵魂改了：话少 2→4'), findsOneWidget);
+    expect(find.text('12-06 改的：话少 3→4'), findsOneWidget);
+    expect(find.text('前 7 天'), findsOneWidget);
+    expect(find.text('后 7 天还差 4 天'), findsOneWidget);
+    expect(find.text('1.3h'), findsOneWidget);
+    expect(find.text('2 件'), findsOneWidget);
+    expect(find.text('5.0 倍'), findsOneWidget);
+  });
+
+  testWidgets('no soul change, no such lines', (tester) async {
+    await show(tester, HostProfiles((id, tag) async => spec()));
+    expect(find.textContaining('灵魂'), findsNothing);
   });
 
   testWidgets('a Host switched off says so', (tester) async {
