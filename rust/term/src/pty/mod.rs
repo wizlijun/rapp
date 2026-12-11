@@ -5,6 +5,8 @@ pub mod consent;
 pub mod console;
 pub mod convo;
 pub mod fg;
+#[cfg(windows)]
+mod fg_win;
 pub mod fit;
 pub mod ghostty_size;
 pub mod grid;
@@ -17,11 +19,8 @@ pub mod local;
 pub mod mask;
 pub mod park;
 pub mod saved;
-#[cfg(unix)]
 pub mod pr;
 pub mod ps;
-// No history is kept on Windows yet.
-#[cfg(unix)]
 pub mod record;
 pub mod records;
 pub mod reply;
@@ -94,7 +93,6 @@ pub struct Shared {
     pub shell: Mutex<shell::ShellState>,
     /// How the programs say their sessions are taken up again (OSC 7577); none when that is off, or failed. No other
     /// lock is taken while it is held.
-    #[cfg(unix)]
     pub resumes: Mutex<Option<pr::Table>>,
     /// The Unix second of the last input (keyboard or viewer); 0 for never.
     pub input_at: AtomicU64,
@@ -119,6 +117,9 @@ pub struct Shared {
     /// The pty's master and the pid of the program the holder started in it: who is in front is looked up there.
     #[cfg(unix)]
     pub pty: std::sync::OnceLock<(std::os::fd::OwnedFd, u32)>,
+    /// The pid of the program the holder started inside ConPTY on Windows (root of OSC 7577 ancestry checks).
+    #[cfg(windows)]
+    pub child_pid: std::sync::OnceLock<u32>,
     /// What the snapshot has as [`first`](saved::Snapshot::first).
     pub first: Mutex<Option<String>>,
     /// Notified by the `end` op; the run loop then ends like a closed window.
@@ -139,19 +140,14 @@ pub struct Shared {
     /// nobody who types has to wait for that.
     pub secret_asked: AtomicBool,
     /// Where what happens is told for the timeline; empty when this terminal has none.
-    #[cfg(unix)]
     pub tap: std::sync::OnceLock<record::Tap>,
     /// The rApp card shown in the window; none when none waits there. Locked before `window_answer`.
-    #[cfg(unix)]
     pub window_card: Mutex<Option<window_card::Up>>,
     /// What the window's own keyboard answered to a card, until another card or none is shown.
-    #[cfg(unix)]
     pub window_answer: Mutex<Option<window_card::WindowAnswer>>,
     /// The card typing in the window put off there ([`window_card::puts_off`]): it is not shown again; 0 for none.
-    #[cfg(unix)]
     pub window_off: AtomicU64,
     /// This holder runs under another one ([`window_card::under_holder`]): its window never shows or answers a card.
-    #[cfg(unix)]
     pub nested: bool,
     /// Which conversation the program is in, as the timeline's thread found it, and as `park` tagged it (also without a timeline).
     /// Otherwise empty without a timeline, or while it is switched off.
@@ -199,7 +195,6 @@ impl Shared {
     /// Tells the timeline what is about to be sent to `input`; `line` is what `shell` holds, for a text before that is noted there
     /// ([`Shared::typed`]). Not after it was sent: a program that has its password may show its input again at once.
     pub fn hear(&self, line: &shell::ShellState, what: Heard) {
-        #[cfg(unix)]
         if let Some(tap) = self.tap.get() {
             match what {
                 Heard::Text(t) if !t.is_empty() => {
@@ -232,33 +227,35 @@ impl Shared {
                 Heard::Hidden => {}
             }
         }
-        #[cfg(not(unix))]
-        let _ = (line, what);
     }
 
     /// Whether a text that comes now may go into a timeline, and there is one.
     pub fn may_tell(&self) -> bool {
-        #[cfg(unix)]
-        return self.tap.get().is_some_and(|t| t.is_on()) && !self.hides_input();
-        #[cfg(not(unix))]
-        false
+        self.tap.get().is_some_and(|t| t.is_on()) && !self.hides_input()
     }
 
-    /// Whether the process group in front is that of the terminal's own shell, now. Processes are not looked at, unlike for `fg`:
-    /// that is too slow for who types, and too old in between.
-    #[cfg(unix)]
+    /// Whether the process group in front is that of the terminal's own shell, now. Processes are not looked at on Unix,
+    /// unlike for `fg`: that is too slow for who types, and too old in between.
     fn shell_in_front(&self) -> bool {
-        use std::os::fd::AsRawFd;
-        self.pty.get().is_some_and(|(fd, shell)| {
-            // SAFETY: the descriptor is open as long as `self`.
-            let g = unsafe { libc::tcgetpgrp(fd.as_raw_fd()) };
-            g > 0 && g as u32 == *shell
-        })
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            self.pty.get().is_some_and(|(fd, shell)| {
+                // SAFETY: the descriptor is open as long as `self`.
+                let g = unsafe { libc::tcgetpgrp(fd.as_raw_fd()) };
+                g > 0 && g as u32 == *shell
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let fg = self.fg.lock().unwrap_or_else(|e| e.into_inner());
+            fg.probed && fg.shell
+        }
     }
 
     /// Whether what is typed now may be a password: the terminal driver collects a line and does not show it; or it hands on key
     /// by key and shows none, as for every full-screen program and every prompt, and the program asks for something. That is how
-    /// a question on the other side of `ssh` looks, and one that shows stars. Also when it cannot be told.
+    /// a question on the other side of `ssh` looks, and one that shows stars. Also when it cannot be told on Unix.
     pub fn hides_input(&self) -> bool {
         #[cfg(unix)]
         return self.termios().is_none_or(|t| {
@@ -266,7 +263,7 @@ impl Shared {
             !on(libc::ECHO) && (on(libc::ICANON) || self.secret_asked.load(Ordering::Relaxed))
         });
         #[cfg(not(unix))]
-        true
+        self.secret_asked.load(Ordering::Relaxed)
     }
 
     /// Notes that `bytes` are about to be sent to `input`: the command line is not empty any more. Hold the guard
@@ -355,7 +352,6 @@ impl Shared {
     /// began.
     pub fn put_ps(&self, ps: &mut Option<ps::Ps>, new: Option<ps::Ps>, shell_last: bool) {
         self.shell_last.store(shell_last, Ordering::Relaxed);
-        #[cfg(unix)]
         if let Some(tap) = self.tap.get() {
             // While it works the number moves with its progress, which is of no interest. No status has the number 0.
             let turn = |p: &Option<ps::Ps>| p.as_ref().map(|p| if p.state == "working" { 0 } else { p.seq });
@@ -425,18 +421,13 @@ impl Shared {
     /// How to take this terminal up again, as its programs reported it: for the snapshot and the status. None when that
     /// may not be stored. With no report, the one it was restored with, while that still waits for the user.
     pub fn resume(&self) -> Option<saved::Resume> {
-        #[cfg(unix)]
-        {
-            // Before the records: it goes only after the first of them is in, so one of the two is always seen.
-            let waiting = self.shell.lock().unwrap_or_else(|e| e.into_inner()).pending_resume.clone();
-            let resumes = self.resumes.lock().unwrap_or_else(|e| e.into_inner());
-            match resumes.as_ref().and_then(|t| t.choice()) {
-                Some(r) => saved::Resume::of(&r.argv, r.cwd.as_deref(), r.at),
-                None => waiting,
-            }
+        // Before the records: it goes only after the first of them is in, so one of the two is always seen.
+        let waiting = self.shell.lock().unwrap_or_else(|e| e.into_inner()).pending_resume.clone();
+        let resumes = self.resumes.lock().unwrap_or_else(|e| e.into_inner());
+        match resumes.as_ref().and_then(|t| t.choice()) {
+            Some(r) => saved::Resume::of(&r.argv, r.cwd.as_deref(), r.at),
+            None => waiting,
         }
-        #[cfg(not(unix))]
-        None
     }
 
     /// Tells snapshot writers something changed.
@@ -446,9 +437,7 @@ impl Shared {
 
     pub fn status(&self) -> local::Status {
         // Before any lock below: it takes `shell` and `resumes` itself.
-        #[cfg(unix)]
         let resume = self.resume().is_some();
-        #[cfg(unix)]
         let first = self.first.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let fg = self.fg.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let s = self.emu.lock().unwrap_or_else(|e| e.into_inner()).screen();
@@ -486,19 +475,12 @@ impl Shared {
             st,
             say: true,
             base,
-            #[cfg(unix)]
             resume,
-            #[cfg(unix)]
             shown: self.window_card.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|u| u.card.seq),
-            #[cfg(unix)]
             answer: *self.window_answer.lock().unwrap_or_else(|e| e.into_inner()),
-            #[cfg(unix)]
             nested: self.nested,
-            #[cfg(unix)]
             filled: self.filled.get().map(|f| f.to_string()),
-            #[cfg(unix)]
             first,
-            #[cfg(unix)]
             started: self.meta.started,
         }
     }

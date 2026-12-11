@@ -10,7 +10,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// How long the timeline's thread gets to have taken what it was told, for the handle to be up to date.
-#[cfg(unix)]
 const SYNC_WAIT: Duration = Duration::from_millis(500);
 /// After the tag is sent, the end waits for the screen to show it took, for so long without output, and for the program not to
 /// be `working`...
@@ -79,7 +78,6 @@ pub async fn park(shared: &Arc<Shared>, by: Option<crate::by::By>, force: bool) 
     if busy || shared.parking.swap(true, Ordering::AcqRel) {
         return json!({ "error": "busy", "state": state });
     }
-    #[cfg(unix)]
     if let Some(tap) = shared.tap.get() {
         tap.sync(SYNC_WAIT).await;
     }
@@ -89,7 +87,6 @@ pub async fn park(shared: &Arc<Shared>, by: Option<crate::by::By>, force: bool) 
     if let Some(sent) = send_tag(shared) {
         let took = press_enter(shared, sent.at).await && settle(shared, rev, &sent, end).await;
         // What the timeline's thread made of the tag is in before it is put right.
-        #[cfg(unix)]
         if let Some(tap) = shared.tap.get() {
             tap.sync(SYNC_WAIT).await;
         }
@@ -188,7 +185,6 @@ async fn handle(shared: &Shared, tag: saved::Convo, until: tokio::time::Instant)
     let Some(args) = resume::list_of(&tag.prog) else { return Some(tag) };
     let end = (tokio::time::Instant::now() + LOOKUP_MAX).min(until);
     // The program just answered, so it is in front; what was probed may be from before it started (once a second).
-    #[cfg(unix)]
     super::holder::fresh_fg(shared);
     let pid = shared.fg.lock().unwrap_or_else(|e| e.into_inner()).pgrp?;
     let cwd = super::fg::cwd(pid);
@@ -196,7 +192,7 @@ async fn handle(shared: &Shared, tag: saved::Convo, until: tokio::time::Instant)
     let env = super::fg::program_env(pid);
     let vars = shared.shell.lock().unwrap_or_else(|e| e.into_inner()).running.as_deref().map(resume::variables).unwrap_or_default();
     loop {
-        let mut c = tokio::process::Command::new(&exe);
+        let mut c = rapp_net::proc::tokio_command(&exe);
         match &env {
             Some(env) => c.env_clear().envs(env.iter().map(|(n, v)| (n, v))),
             None => c.envs(vars.iter().map(|(n, v)| (n, v))),

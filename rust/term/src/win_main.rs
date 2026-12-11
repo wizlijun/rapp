@@ -57,6 +57,8 @@ struct Args {
     ticket: Option<String>,
     /// The key of the terminal to restore.
     restore: Option<String>,
+    /// Run the pre-typed command of a restored terminal at once (`--enter`).
+    enter: bool,
     /// Who opened this terminal (`By` JSON, passed when spawning across `rapp-svc`).
     by: Option<String>,
     /// Hidden: the program `serve` runs to open a window instead of WT/conhost, for tests.
@@ -100,6 +102,10 @@ fn parse_args(allowed: &[&str], argv: &[String]) -> Res<Args> {
             a.no_gates = true;
             continue;
         }
+        if opt == "enter" {
+            a.enter = true;
+            continue;
+        }
         let slot = match opt {
             "name" => &mut a.name,
             "token-env" => &mut a.token_env,
@@ -137,7 +143,7 @@ fn version(a: &Args) {
     }
 }
 
-const RUN_ALLOWED: &[&str] = &["name", "cwd", "dir", "ticket", "restore", "by", "--"];
+const RUN_ALLOWED: &[&str] = &["name", "cwd", "dir", "ticket", "restore", "enter", "by", "--"];
 
 fn run_opts(a: &Args) -> Res<RunOpts> {
     if !a.pos.is_empty() {
@@ -152,9 +158,14 @@ fn run_opts(a: &Args) -> Res<RunOpts> {
     if a.restore.as_deref().is_some_and(|k| !saved::key_ok(k)) {
         return Err(usage("invalid --restore key"));
     }
+    if a.enter && a.restore.is_none() {
+        return Err(usage("--enter goes with --restore"));
+    }
     let by = a.by.as_deref().and_then(|s| serde_json::from_str::<rapp_term::by::By>(s).ok());
     let dir = a.dir.as_ref().map_or_else(local::default_dir, PathBuf::from);
-    let cfg = config::load(&config::beside(&dir)).unwrap_or_default();
+    let read = config::load(&config::beside(&dir));
+    let history = read.as_ref().is_ok_and(|c| c.history);
+    let cfg = read.unwrap_or_default();
     Ok(RunOpts {
         name: a.name.clone(),
         cwd: a.cwd.as_ref().map(PathBuf::from),
@@ -162,8 +173,11 @@ fn run_opts(a: &Args) -> Res<RunOpts> {
         ticket: a.ticket.clone(),
         command: a.command.clone().unwrap_or_default(),
         program_status: cfg.program_status,
+        program_resume: cfg.program_resume,
         shell_hook: cfg.shell_hook,
+        history,
         restore: a.restore.clone(),
+        enter: a.enter,
         by,
     })
 }

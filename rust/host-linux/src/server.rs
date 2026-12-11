@@ -329,8 +329,9 @@ fn end(live: &mut Option<Live>, desktop: &mut Desktop, reason: &str) {
 pub fn serve(opts: Options) -> Result<()> {
     ensure!(!opts.token.is_empty(), "a token is required");
     let mut desktop = Desktop::connect()?;
-    let display = desktop.select(&opts.app)?;
-    let mut capture = CaptureWorker::start(opts.app.clone(), display.clone());
+    let target_app = crate::desktop_apps::resolve_or_launch(&desktop, &opts.app)?;
+    let display = desktop.select(&target_app)?;
+    let mut capture = CaptureWorker::start(target_app.clone(), display.clone());
     let title = if desktop.is_application() {
         desktop
             .windows()?
@@ -357,7 +358,7 @@ pub fn serve(opts: Options) -> Result<()> {
         }
         let _ = controls.send(Event::Eof);
     });
-    let clipboard_app = (!opts.app.starts_with("desktop:")).then(|| opts.app.clone());
+    let clipboard_app = (!target_app.starts_with("desktop:")).then(|| target_app.clone());
     let opts = Arc::new(opts);
     let transfers = Arc::new(Mutex::new(None::<Weak<Transfers>>));
     let side_transfers = transfers.clone();

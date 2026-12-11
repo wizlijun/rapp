@@ -33,6 +33,13 @@ fn sample_status(name: &str, pid: u32) -> Status {
         st: None,
         say: true,
         base: None,
+        resume: false,
+        answer: None,
+        shown: None,
+        nested: false,
+        filled: None,
+        first: None,
+        started: 0,
     }
 }
 

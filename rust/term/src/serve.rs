@@ -1542,6 +1542,9 @@ impl Worker {
         if let Some(k) = restore {
             run_args.push("--restore".into());
             run_args.push(k.into());
+            if new.enter {
+                run_args.push("--enter".into());
+            }
         }
         if let Some(c) = cwd {
             run_args.push("--cwd".into());
@@ -2296,24 +2299,16 @@ mod tests {
             st: None,
             say: false,
             base: None,
-            #[cfg(unix)]
             resume: false,
-            #[cfg(unix)]
             answer: None,
-            #[cfg(unix)]
             shown: None,
-            #[cfg(unix)]
             nested: false,
-            #[cfg(unix)]
             filled: None,
-            #[cfg(unix)]
             first: None,
-            #[cfg(unix)]
             started: 0,
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn rows_carry_resume_and_a_change_of_it_makes_a_new_row() {
         let (with, without) = (Status { resume: true, ..status_with(None) }, status_with(None));
@@ -2328,7 +2323,6 @@ mod tests {
     }
 
     /// What it is for leaves the device masked once more, and without control characters; when it was opened goes as it is.
-    #[cfg(unix)]
     #[test]
     fn rows_carry_first_masked_and_started() {
         let told = Status { first: Some("修 API_KEY=abc 的 bug\u{7}".into()), started: 100, ..status_with(None) };

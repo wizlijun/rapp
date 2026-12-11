@@ -391,7 +391,6 @@ mod tests {
             fg: Mutex::default(),
             fg_rev: watch::channel(0).0,
             shell: Mutex::default(),
-            #[cfg(unix)]
             resumes: Mutex::default(),
             input_at: AtomicU64::new(0),
             input_ms: AtomicU64::new(0),
@@ -405,6 +404,8 @@ mod tests {
             term_program: None,
             #[cfg(unix)]
             pty: std::sync::OnceLock::new(),
+            #[cfg(windows)]
+            child_pid: std::sync::OnceLock::new(),
             first: Mutex::default(),
             end: tokio::sync::Notify::new(),
             end_by: Default::default(),
@@ -413,15 +414,10 @@ mod tests {
             filled: Default::default(),
             prompted: tokio::sync::Notify::new(),
             secret_asked: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(unix)]
             tap: std::sync::OnceLock::new(),
-            #[cfg(unix)]
             window_card: std::sync::Mutex::new(None),
-            #[cfg(unix)]
             window_answer: std::sync::Mutex::new(None),
-            #[cfg(unix)]
             window_off: std::sync::atomic::AtomicU64::new(0),
-            #[cfg(unix)]
             nested: false,
             convo: Mutex::default(),
         };

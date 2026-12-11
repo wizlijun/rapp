@@ -6,6 +6,7 @@ mod capture;
 pub mod clipboard;
 #[cfg(target_os = "linux")]
 pub mod desktop;
+pub mod desktop_apps;
 pub mod encode;
 pub mod gate;
 // Shared so its tests run everywhere; only the Linux server uses it.

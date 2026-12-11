@@ -127,35 +127,28 @@ pub struct Status {
     pub base: Option<String>,
     /// Whether a program in it reported a command that takes its session up again (never the command). A run without
     /// the field has none. Read it with [`Status::resume`].
-    #[cfg(unix)]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resume: bool,
     /// What was typed in the window to the card shown there ([`card`]); kept until another card or none is shown. Read it
     /// with [`Status::answer`].
-    #[cfg(unix)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<super::window_card::WindowAnswer>,
     /// The card the window shows now ([`super::window_card::WindowCard::seq`]). Read it with [`Status::shown`].
-    #[cfg(unix)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown: Option<u64>,
     /// The holder runs under another one: its window never answers a card. Read it with [`Status::answerable`].
-    #[cfg(unix)]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nested: bool,
     /// Restored, how the command it pre-typed takes its program's conversation up (`reported`, `id`, `tag`, `latest`, `none`);
     /// none when it was not restored, or by a run without the field. Read it with [`Status::filled`].
-    #[cfg(unix)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filled: Option<String>,
     /// What the terminal is for ([`first`](super::saved::Snapshot::first)); none while that is not known, or by a run without
     /// the field. Read it with [`Status::first`].
-    #[cfg(unix)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first: Option<String>,
     /// The Unix second it was opened; of a restored one, the first time. 0 from a run without the field. Read it with
     /// [`Status::started`].
-    #[cfg(unix)]
     #[serde(default, skip_serializing_if = "is_zero")]
     pub started: u64,
 }
@@ -187,73 +180,38 @@ impl Status {
 
     /// Whether it can be taken up again by a command a program reported; always false where no program reports one.
     pub fn resume(&self) -> bool {
-        #[cfg(unix)]
-        {
-            self.resume
-        }
-        #[cfg(not(unix))]
-        false
+        self.resume
     }
 
     /// What was typed in the window to the card shown there; none where no window answers.
     pub fn answer(&self) -> Option<super::window_card::WindowAnswer> {
-        #[cfg(unix)]
-        {
-            self.answer
-        }
-        #[cfg(not(unix))]
-        None
+        self.answer
     }
 
     /// Restored, how the command it pre-typed takes its program's conversation up; none where terminals are not taken up again.
     pub fn filled(&self) -> Option<&str> {
-        #[cfg(unix)]
-        {
-            self.filled.as_deref()
-        }
-        #[cfg(not(unix))]
-        None
+        self.filled.as_deref()
     }
 
     /// What the terminal is for; none while that is not known, or where no timeline is kept.
     pub fn first(&self) -> Option<&str> {
-        #[cfg(unix)]
-        {
-            self.first.as_deref()
-        }
-        #[cfg(not(unix))]
-        None
+        self.first.as_deref()
     }
 
     /// The Unix second it was opened; 0 when an old run does not say, or where no timeline is kept.
     pub fn started(&self) -> u64 {
-        #[cfg(unix)]
-        {
-            self.started
-        }
-        #[cfg(not(unix))]
-        0
+        self.started
     }
 
     /// The card the window shows now; none where no window shows one.
     pub fn shown(&self) -> Option<u64> {
-        #[cfg(unix)]
-        {
-            self.shown
-        }
-        #[cfg(not(unix))]
-        None
+        self.shown
     }
 
     /// Whether keys typed in the window may answer a card there, as the holder says: not where no window answers, nor in
     /// a holder run under another one.
     pub fn answerable(&self) -> bool {
-        #[cfg(unix)]
-        {
-            !self.nested
-        }
-        #[cfg(not(unix))]
-        false
+        !self.nested
     }
 
     /// Whether the run keeps `by` and `st` (not one started by an older version).

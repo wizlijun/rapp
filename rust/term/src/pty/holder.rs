@@ -15,9 +15,9 @@ use super::console::{self, ConsoleEvent};
 use super::fg::LaunchInfo;
 use super::fit::Window;
 use super::grid::Emu;
-#[cfg(unix)]
-use super::{pr, record};
+use super::pr;
 use super::ps::{Ps, Tracker, MAX_REPLIES, PROBE_REPLY};
+use super::record;
 use super::saved::{self, Snapshot};
 use super::{hist, local, view, Heard, Meta, Shared};
 use crate::by::By;
@@ -61,7 +61,6 @@ const KILL_WAIT: Duration = Duration::from_secs(1);
 #[cfg(windows)]
 const WIN_KILL_WAIT: Duration = Duration::from_secs(2);
 /// How long the end of run waits for the disk.
-#[cfg(unix)]
 const DISK_WAIT: Duration = Duration::from_millis(500);
 /// The size when the window's cannot be read.
 const DEFAULT_SIZE: (u16, u16) = (80, 24);
@@ -117,17 +116,14 @@ pub struct RunOpts {
     /// Answer the OSC 7501 probe and track the program's status (`programStatus` in term.json).
     pub program_status: bool,
     /// Give the program an OSC 7577 token and take its reports (`programResume` in term.json).
-    #[cfg(unix)]
     pub program_resume: bool,
     /// Start zsh, bash and fish through the shell hook (`shellHook` in term.json).
     pub shell_hook: bool,
     /// Whether the timeline is switched on at the start (`history` in term.json).
-    #[cfg(unix)]
     pub history: bool,
     /// The key of the terminal to restore (`saved/<key>.json`): its key, name, directory, environments and command.
     pub restore: Option<String>,
     /// The command a restored terminal pre-types is run at once (`--enter`), not left for the user to press Enter.
-    #[cfg(unix)]
     pub enter: bool,
     /// Who opened this terminal (`--by`), overriding `RAPP_TERM_BY` when given (used on Windows across `rapp-svc`).
     pub by: Option<crate::by::By>,
@@ -239,7 +235,6 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         restoring = None;
     }
     // Switched off since: what was reported before is not used either.
-    #[cfg(unix)]
     if let Some(r) = restoring.as_mut().filter(|_| !opts.program_resume) {
         r.resume = None;
     }
@@ -269,7 +264,6 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     });
     let filled = restoring.as_ref().map(|_| fill.as_ref().map_or("none", |f| f.how));
     // Whoever opens it again, which `by` does not tell.
-    #[cfg(unix)]
     let start = match (now(), opts.by.clone().or_else(crate::by::from_env)) {
         (at, by) if restoring.is_some() => {
             // What it pre-types, as a command is kept: without the handle of the conversation (`convo` says by which).
@@ -294,7 +288,6 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         fg: Mutex::default(),
         fg_rev: watch::channel(0).0,
         shell: Mutex::default(),
-        #[cfg(unix)]
         resumes: Mutex::default(),
         input_at: AtomicU64::new(0),
         input_ms: AtomicU64::new(0),
@@ -308,6 +301,8 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         term_program: term_program(),
         #[cfg(unix)]
         pty: std::sync::OnceLock::new(),
+        #[cfg(windows)]
+        child_pid: std::sync::OnceLock::new(),
         first: Mutex::new(restoring.as_ref().and_then(|r| r.first.clone())),
         end: tokio::sync::Notify::new(),
         end_by: Default::default(),
@@ -316,20 +311,15 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         filled: filled.map_or_else(std::sync::OnceLock::new, std::sync::OnceLock::from),
         prompted: tokio::sync::Notify::new(),
         secret_asked: AtomicBool::new(false),
-        #[cfg(unix)]
         tap: std::sync::OnceLock::new(),
-        #[cfg(unix)]
         window_card: Mutex::new(None),
-        #[cfg(unix)]
         window_answer: Mutex::new(None),
-        #[cfg(unix)]
         window_off: AtomicU64::new(0),
-        // Before this holder's own socket is there; one above it is another's.
-        #[cfg(unix)]
+        // Before this holder's own socket/port file is there; one above it is another's.
         nested: super::window_card::under_holder(pid, &opts.dir),
-        // Where it went on with a timeline: only that tells what became of it. `run_unix` takes it back while that is off.
+        // Where it went on with a timeline: only that tells what became of it. `run_unix`/`run_win` takes it back while that is off.
         convo: Mutex::new(super::convo::Now {
-            known: restoring.as_ref().and_then(|r| r.convo.clone()).filter(|_| timeline && cfg!(unix)),
+            known: restoring.as_ref().and_then(|r| r.convo.clone()).filter(|_| timeline),
             no_tag: false,
         }),
     });
@@ -359,7 +349,6 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
             (st.venv, st.conda, st.conda_name) = (r.venv.clone(), r.conda.clone(), r.conda_name.clone());
         }
     }
-    #[cfg(unix)]
     let reported = fill.as_ref().is_some_and(|f| f.reported);
     let prefill_text = fill.map(|f| f.text);
     let start_dir = restoring.as_ref().and_then(|r| r.cwd.as_ref()).map(PathBuf::from).filter(|d| d.is_dir());
@@ -370,7 +359,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     }
     #[cfg(windows)]
     {
-        run_win(opts, con, events, shared, bound, cols, rows, hook, prefill_text, start_dir, input_rx).await
+        run_win(opts, con, events, shared, bound, cols, rows, hook, prefill_text, reported, start_dir, start, input_rx).await
     }
 }
 
@@ -609,11 +598,13 @@ async fn run_win(
     rows: u16,
     hook: Option<super::shell::Launch>,
     prefill_text: Option<String>,
+    reported: bool,
     start_dir: Option<PathBuf>,
+    start: hist::Line,
     input_rx: mpsc::UnboundedReceiver<Vec<u8>>,
 ) -> anyhow::Result<i32> {
     let mut pty = super::conpty::ConPty::open_beside_exe(cols, rows)?;
-    let (program, args, mut env_set, env_unset) = match opts.command.split_first() {
+    let (program, args, mut env_set, mut env_unset) = match opts.command.split_first() {
         None => (default_shell(), Vec::new(), Vec::new(), Vec::new()),
         Some((prog, rest)) => match &hook {
             Some(l) => (prog.clone(), l.args.clone(), l.set.clone(), l.unset.clone()),
@@ -624,6 +615,19 @@ async fn run_win(
         "RAPP_TERM".into(),
         TermId { backend: "pty".into(), host: None, name: shared.meta.key.clone() }.to_string(),
     ));
+    env_unset.push(crate::by::ENV.into());
+    let uid = super::fg::own_uid();
+    match resume_token(opts.program_resume, uid) {
+        Some(token) => {
+            env_set.push((pr::TOKEN_ENV.into(), token.as_str().into()));
+            let mut table = pr::Table::new(token, uid);
+            if reported {
+                table.restored();
+            }
+            *shared.resumes.lock().unwrap_or_else(|e| e.into_inner()) = Some(table);
+        }
+        None => env_unset.push(pr::TOKEN_ENV.into()),
+    }
     let cwd_dir = opts.cwd.clone().or(start_dir).or_else(home_dir);
     // Seed the foreground directory with the starting directory so unhooked shells (cmd.exe) report it immediately.
     if let Some(initial_cwd) = cwd_dir.clone().or_else(|| std::env::current_dir().ok()) {
@@ -634,6 +638,7 @@ async fn run_win(
         .map_err(|_| anyhow!("could not start the program"))?;
     let child = Arc::new(child);
     let child_pid = child.pid();
+    let _ = shared.child_pid.set(child_pid);
     let (from_pty, to_pty) = match (pty.take_reader(), pty.take_writer()) {
         (Some(r), Some(w)) => (r, w),
         _ => {
@@ -658,6 +663,12 @@ async fn run_win(
     let window = Arc::new(Mutex::new(win_obj));
     let (sh, win) = (shared.clone(), window.clone());
     let tracker = opts.program_status.then(Tracker::default);
+    if !opts.history {
+        *shared.convo.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
+    }
+    if shared.meta.timeline {
+        record::spawn(shared.clone(), opts.dir.clone(), start, opts.history);
+    }
     let fresh_fg = move |sh: &Shared| {
         probe_fg(sh, super::fg::foreground(child_pid), child_pid);
     };
@@ -673,7 +684,7 @@ async fn run_win(
     });
 
     let snapshots = tokio::spawn(keep_snapshot(shared.clone(), opts.dir.clone()));
-    spawn_prefill(&shared, prefill_text, hook.is_some());
+    spawn_prefill_with(&shared, prefill_text, hook.is_some(), opts.enter);
 
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -699,15 +710,23 @@ async fn run_win(
                 probe_fg(&shared, super::fg::foreground(child_pid), child_pid);
                 clear_leftovers(&window, &shared, &mut leftover_probes);
                 drop_stale(&shared, &mut stale);
+                sweep_resumes(&shared, Instant::now());
             }
             _ = tick.tick() => {
                 tick_sync(&shared, Emu::tick);
                 resize_window(&window, &shared);
                 refresh_title(&window, &shared);
+                card_tick(&window, &shared);
             }
         }
     };
     snapshots.abort();
+    if matches!(end, End::Ended) && shared.parked.load(Ordering::Acquire) {
+        let _ = saved::write_unsynced(&opts.dir, &snapshot_of(&shared, &shared.meta.shell, shared.meta.started, now()));
+    }
+    let state = shared.ps.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.state.clone());
+    let by = shared.end_by.get().cloned().flatten();
+    let closing = end.stop_signal().is_some().then(|| close_timeline(&shared, &end, &by));
     // Closing the pseudo console ends attached processes and tells OpenConsole.exe to flush remaining output to
     // `pump_output` and close its write pipe, so `drained` completes without stalling.
     let closer = pty.clone();
@@ -730,14 +749,29 @@ async fn run_win(
             128 + *sig
         }
     };
-    finish_record(&end, &shared, &opts.dir, None, None);
+    let end = Arc::new(end);
+    let cut_off = end.cut_off();
+    if cut_off {
+        let (end, sh, dir, by) = (end.clone(), shared.clone(), opts.dir.clone(), by.clone());
+        on_disk(move || finish_record(&end, &sh, &dir, by, state)).await;
+    } else {
+        finish_record(&end, &shared, &opts.dir, by.clone(), state);
+    }
     let _ = tokio::time::timeout(DRAIN_WAIT, drained).await;
+    let closing = closing.unwrap_or_else(|| close_timeline(&shared, &end, &by));
     shared.ended.send_replace(true);
     let until = Instant::now() + VIEWERS_WAIT;
     while shared.viewers.load(Ordering::Relaxed) > 0 && Instant::now() < until {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     drop(bound);
+    let synced = async {
+        if !cut_off {
+            let (dir, key) = (opts.dir.clone(), shared.meta.key.clone());
+            on_disk(move || saved::sync(&dir, &key)).await;
+        }
+    };
+    tokio::join!(closing, synced);
     drop(con);
     Ok(code)
 }
@@ -751,7 +785,7 @@ fn win_exit_end(status: Result<std::io::Result<u32>, oneshot::error::RecvError>)
 }
 
 /// [`spawn_prefill_with`], left for the user to run.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(test)]
 fn spawn_prefill(shared: &Arc<Shared>, prefill_text: Option<String>, hooked: bool) {
     spawn_prefill_with(shared, prefill_text, hooked, false);
 }
@@ -796,10 +830,8 @@ fn term_program() -> Option<String> {
 /// Reads the foreground group into `shared.fg`; on a change bumps `shared.fg_rev`.
 fn probe_fg(shared: &Shared, pgrp: Option<i32>, child_pid: u32) {
     let mut fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner());
-    #[cfg(unix)]
     let was = fg.prog.clone();
     let changed = fg.update(pgrp, child_pid);
-    #[cfg(unix)]
     if let Some(tap) = shared.tap.get().filter(|_| fg.prog != was) {
         tap.prog(fg.prog.as_deref());
     }
@@ -811,12 +843,18 @@ fn probe_fg(shared: &Shared, pgrp: Option<i32>, child_pid: u32) {
 }
 
 /// [`probe_fg`] now. Nothing before the pty is there.
-#[cfg(unix)]
 pub(super) fn fresh_fg(shared: &Shared) {
-    use std::os::fd::AsRawFd;
-    if let Some((fd, child_pid)) = shared.pty.get() {
-        let g = unsafe { libc::tcgetpgrp(fd.as_raw_fd()) };
-        probe_fg(shared, (g > 0).then_some(g), *child_pid);
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        if let Some((fd, child_pid)) = shared.pty.get() {
+            let g = unsafe { libc::tcgetpgrp(fd.as_raw_fd()) };
+            probe_fg(shared, (g > 0).then_some(g), *child_pid);
+        }
+    }
+    #[cfg(windows)]
+    if let Some(&child_pid) = shared.child_pid.get() {
+        probe_fg(shared, super::fg::foreground(child_pid), child_pid);
     }
 }
 
@@ -907,14 +945,12 @@ fn drop_stale(shared: &Shared, stale: &mut Stale) {
 }
 
 /// The OSC 7577 token of this terminal; none when that is off, and none for root.
-#[cfg(unix)]
 fn resume_token(on: bool, euid: u32) -> Option<pr::Token> {
     if on && euid != 0 { pr::Token::new() } else { None }
 }
 
 /// Runs `f` on what the programs reported to be taken up again with; it says whether the choice changed. False when
 /// there is no such table (any more): one that `f` panicked on is dropped, as nothing a program prints may end run.
-#[cfg(unix)]
 fn with_resumes(shared: &Shared, f: impl FnOnce(&mut pr::Table) -> bool) -> bool {
     let mut resumes = shared.resumes.lock().unwrap_or_else(|e| e.into_inner());
     let Some(t) = resumes.as_mut() else { return false };
@@ -931,12 +967,15 @@ fn with_resumes(shared: &Shared, f: impl FnOnce(&mut pr::Table) -> bool) -> bool
 
 /// Takes the OSC 7577 reports in a chunk of output. Without a table the scanner goes too. With the first record the
 /// restored command has run, so `pending_resume` goes: it must not come back when the record does not last.
-#[cfg(unix)]
 fn feed_resumes(scan: &mut Option<pr::Scanner>, shared: &Shared, bytes: &[u8], procs: &dyn pr::Procs) {
-    let (Some(sc), Some((_, root))) = (scan.as_mut(), shared.pty.get()) else { return };
+    #[cfg(unix)]
+    let root = shared.pty.get().map(|(_, r)| *r);
+    #[cfg(windows)]
+    let root = shared.child_pid.get().copied();
+    let (Some(sc), Some(root)) = (scan.as_mut(), root) else { return };
     let mut changed = false;
     let on = with_resumes(shared, |t| {
-        sc.feed(bytes, |body| changed |= t.report(body, *root, now(), Instant::now(), procs));
+        sc.feed(bytes, |body| changed |= t.report(body, root, now(), Instant::now(), procs));
         changed
     });
     // With `resumes` free again.
@@ -950,7 +989,6 @@ fn feed_resumes(scan: &mut Option<pr::Scanner>, shared: &Shared, bytes: &[u8], p
 
 /// Once a second: the reports of processes that are gone go. Not called any more once run ends: what is there then is
 /// what to restore.
-#[cfg(unix)]
 fn sweep_resumes(shared: &Shared, at: Instant) {
     with_resumes(shared, |t| t.to_sweep() && t.sweep(at, &pr::System));
 }
@@ -1014,13 +1052,11 @@ async fn settle(end: End, late: impl std::future::Future<Output = i32>) -> End {
 
 /// Does `f`, which waits for the disk, on another thread: who asks for the status meanwhile gets an answer. After
 /// `DISK_WAIT` the end of run goes on without it.
-#[cfg(unix)]
 async fn on_disk(f: impl FnOnce() + Send + 'static) {
     let _ = tokio::time::timeout(DISK_WAIT, tokio::task::spawn_blocking(f)).await;
 }
 
 /// Ends the timeline. It is told with the call; the future waits for the disk, up to `DISK_WAIT`, and is for when the endpoint is gone.
-#[cfg(unix)]
 fn close_timeline(shared: &Shared, end: &End, by: &Option<By>) -> impl std::future::Future<Output = ()> {
     let (how, by) = how_ended(end, shared, by.clone());
     let closing = shared.tap.get().map(|t| t.close(hist::Line::End { at: now(), how: how.into(), by }, DISK_WAIT));
@@ -1044,13 +1080,6 @@ fn how_ended(end: &End, shared: &Shared, by: Option<By>) -> (&'static str, Optio
 /// a signal) the terminal is offered to be restored; one the user ended (the program exited by itself, or `end`) is not.
 fn finish_record(end: &End, shared: &Shared, dir: &Path, by: Option<By>, state: Option<String>) {
     let (how, by) = how_ended(end, shared, by);
-    // No history is kept there yet: a snapshot that is left is one to restore.
-    if cfg!(windows) {
-        if !end.cut_off() {
-            drop_record(shared, dir);
-        }
-        return;
-    }
     let (meta, at) = (&shared.meta, now());
     let mut s = saved::read(dir, &meta.key).unwrap_or_else(|| snapshot_of(shared, &meta.shell, meta.started, at));
     (s.name, s.base) = meta.names();
@@ -1075,6 +1104,7 @@ fn finish_record(end: &End, shared: &Shared, dir: &Path, by: Option<By>, state: 
 }
 
 /// Deletes the snapshot, and the timeline the terminal took its key with if it is empty.
+#[cfg(test)]
 fn drop_record(shared: &Shared, dir: &Path) {
     let key = &shared.meta.key;
     saved::remove(dir, key);
@@ -1302,7 +1332,6 @@ pub(super) fn pump_output<W: Write>(
     let mut b = vec![0u8; 64 * 1024];
     let mut titles = Some(super::title::Titles::default());
     let mut shell_scan = Some(super::ps::Scanner::default());
-    #[cfg(unix)]
     let mut resume_scan = Some(pr::Scanner::default());
     loop {
         let n = match pty.read(&mut b) {
@@ -1320,7 +1349,6 @@ pub(super) fn pump_output<W: Write>(
         let mut tracker = shared.tracker.lock().unwrap_or_else(|e| e.into_inner());
         let on = tracker.is_some();
         let at = now();
-        #[cfg(unix)]
         let seq = ps.as_ref().map(|p| p.seq);
         let fed = track(&mut tracker, |t| t.feed(&b[..n], at));
         match (&fed, tracker.as_ref()) {
@@ -1352,7 +1380,6 @@ pub(super) fn pump_output<W: Write>(
         }
         // The timeline has the new status already. The runs in this chunk are told once the emulator has it as well: the screen of
         // the status would be taken without it. Each with whether the program reported after it.
-        #[cfg(unix)]
         let (turned, mut runs) = (ps.as_ref().map(|p| p.seq) != seq, Vec::new());
         // 7502 reports and prompts keep the shell state. The bytes still go to the window below. A panic there only
         // ends the shell state.
@@ -1365,7 +1392,6 @@ pub(super) fn pump_output<W: Write>(
                             super::shell::Report::State { cwd, .. } => cwd.clone(),
                             _ => None,
                         };
-                        #[cfg(unix)]
                         if let (Some(tap), super::shell::Report::Run(c)) = (shared.tap.get(), &r) {
                             if turned {
                                 runs.push((c.clone(), false));
@@ -1386,7 +1412,6 @@ pub(super) fn pump_output<W: Write>(
                         }
                         shared.touch();
                     }
-                    #[cfg(unix)]
                     super::ps::Event::Report(_) => runs.iter_mut().for_each(|(_, before)| *before = true),
                     #[cfg(windows)]
                     super::ps::Event::Cwd(d) if !d.is_empty() => {
@@ -1426,21 +1451,16 @@ pub(super) fn pump_output<W: Write>(
             }
         }
         drop(ps);
-        #[cfg(unix)]
         feed_resumes(&mut resume_scan, shared, &b[..n], &pr::System);
         // A window that is gone is no reason to stop: viewers still see the screen.
         {
             let mut w = window.lock().unwrap_or_else(|e| e.into_inner());
             // A card's line is not to scroll up with the output: it goes before it, and is drawn again after.
-            #[cfg(unix)]
             lift_card(&mut w, shared);
             let _ = w.output(&b[..n]);
-            #[cfg(unix)]
             if titled {
                 w.title_seen();
             }
-            #[cfg(not(unix))]
-            let _ = titled;
             if !ignores_resize(shared) {
                 let _ = w.resize_if_idle(&shared.fit);
             }
@@ -1452,10 +1472,8 @@ pub(super) fn pump_output<W: Write>(
             }
             // Under the window's lock, so bytes of our own (`clear_leftovers`) reach both in the same order.
             guarded(shared, None, |emu| feed(emu, &b[..n]));
-            #[cfg(unix)]
             put_card(&mut w, shared);
         }
-        #[cfg(unix)]
         if let Some(tap) = shared.tap.get() {
             runs.iter().for_each(|(c, before)| if *before { tap.cmd_before(c) } else { tap.cmd(c) });
         }
@@ -1547,12 +1565,9 @@ fn pump_keyboard(input: mpsc::UnboundedSender<Vec<u8>>, shared: &Shared) {
 /// One read `bytes` from the window's keyboard at the Unix millisecond `now_ms`. A y or n to the card shown there is
 /// its answer and goes no further, not even as typing; the rest goes to the program. False once the queue is gone.
 fn from_keyboard(input: &mpsc::UnboundedSender<Vec<u8>>, shared: &Shared, bytes: &[u8], now_ms: u64) -> bool {
-    #[cfg(unix)]
     if answer_card(shared, bytes, now_ms) {
         return true;
     }
-    #[cfg(not(unix))]
-    let _ = now_ms;
     let typed = !super::reports::only_reports(bytes);
     let line = shared.fill_line(bytes);
     if typed {
@@ -1570,7 +1585,6 @@ fn from_keyboard(input: &mpsc::UnboundedSender<Vec<u8>>, shared: &Shared, bytes:
 /// Whether `bytes` from the window's keyboard answered the card shown there; the answer is then kept for the status and
 /// the card is gone (the line goes at the next tick). Other keys typed while its line is up put the card off there
 /// ([`super::window_card::puts_off`]): it goes too, is not shown again, and waits for the phone or the computer.
-#[cfg(unix)]
 fn answer_card(shared: &Shared, bytes: &[u8], now_ms: u64) -> bool {
     use super::window_card::{puts_off, take, Take};
     let mut card = shared.window_card.lock().unwrap_or_else(|e| e.into_inner());
@@ -1601,7 +1615,6 @@ fn answer_card(shared: &Shared, bytes: &[u8], now_ms: u64) -> bool {
 /// is shown again; it is not shown once more then, nor one typing put off. Keys answer it only once its line was drawn
 /// ([`put_card`]). Serve sends it again and again: what it was not sent for [`super::window_card::KEEP_MS`] goes. A
 /// holder under another one shows nothing.
-#[cfg(unix)]
 fn show_card(shared: &Shared, card: Option<super::window_card::WindowCard>) {
     use super::window_card::Up;
     let mut shown = shared.window_card.lock().unwrap_or_else(|e| e.into_inner());
@@ -1630,7 +1643,6 @@ fn show_card(shared: &Shared, card: Option<super::window_card::WindowCard>) {
 
 /// Takes the card's line off the row it is on, the row the emulator has put back, before more output reaches the window.
 /// `w` is the window, locked; the emulator has not been fed what is to come.
-#[cfg(unix)]
 fn lift_card<W: Write>(w: &mut Window<W>, shared: &Shared) {
     if !w.card.up || !w.at_rest() {
         return;
@@ -1640,7 +1652,6 @@ fn lift_card<W: Write>(w: &mut Window<W>, shared: &Shared) {
 }
 
 /// Writes the emulator's row `at` (from 1) over the window's; nothing when the screen has no such row now.
-#[cfg(unix)]
 fn put_back<W: Write>(w: &mut Window<W>, shared: &Shared, at: u16) {
     // Even inside a synchronized update: what the window shows now is what the emulator was fed.
     let row = guarded(shared, None, |emu| emu.screen().lines.get(usize::from(at).wrapping_sub(1)).cloned()).flatten();
@@ -1651,7 +1662,6 @@ fn put_back<W: Write>(w: &mut Window<W>, shared: &Shared, at: u16) {
 
 /// Brings the window to what `shared.window_card` holds: its line over the last row (with the title and one bell when
 /// it is new), or, with none, the row back and the title let go. Only between sequences. `w` is the window, locked.
-#[cfg(unix)]
 fn put_card<W: Write>(w: &mut Window<W>, shared: &Shared) {
     use super::window_card::{banner, Drawn, TITLE};
     if !w.is_tty() || !w.at_rest() {
@@ -1697,7 +1707,6 @@ fn put_card<W: Write>(w: &mut Window<W>, shared: &Shared) {
 
 /// [`put_card`] from the main loop, once a card serve stopped sending is let go. Never waits for the window, like
 /// `resize_window`.
-#[cfg(unix)]
 fn card_tick<W: Write>(window: &Mutex<Window<W>>, shared: &Shared) {
     {
         let mut shown = shared.window_card.lock().unwrap_or_else(|e| e.into_inner());
@@ -1791,17 +1800,12 @@ async fn client(s: local::Stream, shared: Arc<Shared>, token: Arc<str>) {
             let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
         }
         // A rApp card over the window's last row, answered with y or n typed there; none takes it away.
-        #[cfg(unix)]
         "card" => {
             show_card(&shared, head.card);
             let _ = w.write_all(b"{\"ok\":true}\n").await;
         }
-        // Not on Windows yet, where nothing is taken up again.
         "park" => {
-            let reply = match cfg!(windows) {
-                true => serde_json::json!({ "error": "unsupported", "v": local::LOCAL_V }),
-                false => super::park::park(&shared, head.by, head.force).await,
-            };
+            let reply = super::park::park(&shared, head.by, head.force).await;
             // As for `end`: the answer first.
             let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
             let _ = w.flush().await;
@@ -2336,7 +2340,6 @@ mod tests {
             fg: Mutex::default(),
             fg_rev: watch::channel(0).0,
             shell: Mutex::default(),
-            #[cfg(unix)]
             resumes: Mutex::default(),
             input_at: AtomicU64::new(0),
             input_ms: AtomicU64::new(0),
@@ -2350,6 +2353,8 @@ mod tests {
             term_program: None,
             #[cfg(unix)]
             pty: std::sync::OnceLock::new(),
+            #[cfg(windows)]
+            child_pid: std::sync::OnceLock::new(),
             first: Mutex::default(),
             end: tokio::sync::Notify::new(),
             end_by: Default::default(),
@@ -2358,15 +2363,10 @@ mod tests {
             filled: Default::default(),
             prompted: tokio::sync::Notify::new(),
             secret_asked: AtomicBool::new(false),
-            #[cfg(unix)]
             tap: std::sync::OnceLock::new(),
-            #[cfg(unix)]
             window_card: Mutex::new(None),
-            #[cfg(unix)]
             window_answer: Mutex::new(None),
-            #[cfg(unix)]
             window_off: AtomicU64::new(0),
-            #[cfg(unix)]
             nested: false,
             convo: Mutex::default(),
         };

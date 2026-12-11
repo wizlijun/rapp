@@ -759,7 +759,6 @@ mod tests {
     }
 
     /// A window's answer is looked for first: the costly check of whether its keys may answer is made only then.
-    #[cfg(unix)]
     #[test]
     fn keys_are_checked_only_where_there_is_an_answer() {
         let id = |s: &Status| format!("term:pty:{}", s.name);
@@ -792,7 +791,6 @@ mod tests {
 
     /// What was typed in a window answers only the card shown there, by the number it was shown with, and only where
     /// that window's keys may answer.
-    #[cfg(unix)]
     #[test]
     fn a_window_answer_settles_only_its_card() {
         let id = |s: &Status| format!("term:pty:{}", s.name);

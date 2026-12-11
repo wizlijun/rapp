@@ -26,12 +26,28 @@ fn run() -> anyhow::Result<()> {
             };
             if cmd == "check" { emit(permissions); } else { emit(json!({"apps":apps,"permissions":permissions})); }
         }
+        Some("list-installed") => {
+            emit(rapp_host_linux::desktop_apps::list_installed_json());
+        }
+        Some("open-file") => {
+            let path = args
+                .get(1)
+                .filter(|s| !s.starts_with('-'))
+                .context("usage: rapp-host open-file <path> [--json]")?;
+            match rapp_host_linux::desktop_apps::open_file(path) {
+                Ok((app, name)) => emit(json!({"app": app, "name": name})),
+                Err(why) => {
+                    emit(json!({"error": why}));
+                    bail!("{why}");
+                }
+            }
+        }
         Some("lock") => match server::lock() { Ok(already) => emit(json!({"ok":true, "already":!already})), Err(e) => { emit(json!({"ok":false,"error":e.to_string()})); return Err(e); } },
         Some("serve") => {
             let token = if let Some(var) = value("--token-env") { std::env::var(var).context("missing token environment variable")? } else { value("--token").context("--token-env is required")? };
             server::serve(Options { app: value("--app").context("--app desktop: is required")?, token, bind: value("--bind").unwrap_or_else(|| "127.0.0.1".into()), port: value("--port").unwrap_or_else(|| "47800".into()).parse()? })?;
         }
-        _ => bail!("usage: rapp-host check|list-apps|lock|version [--json], or serve --app desktop: --token-env VAR [--bind 127.0.0.1] [--port 47800] --json"),
+        _ => bail!("usage: rapp-host check|list-apps|list-installed|open-file <path>|lock|version [--json], or serve --app desktop: --token-env VAR [--bind 127.0.0.1] [--port 47800] --json"),
     }
     Ok(())
 }

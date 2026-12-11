@@ -651,10 +651,12 @@ class MainState extends ChangeNotifier {
   /// A voice input method is installed here: rApp's own voice starts off.
   final bool voiceIme;
 
-  /// 「内置语音输入」 is offered: a Mac or a Windows PC, where other voice input methods live.
+  /// 「内置语音输入」 is offered on desktop platforms, where other voice input methods / dictation apps live.
   bool get voiceSwitchable =>
       _voice != null &&
-      (defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.windows);
+      (defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.linux ||
+          defaultTargetPlatform == TargetPlatform.windows);
 
   bool get builtinVoice => !voiceSwitchable || (prefs.builtinVoice ?? !voiceIme);
 
@@ -5805,9 +5807,13 @@ class MainState extends ChangeNotifier {
   /// How long a read of the installed apps is good for (the host keeps its own copy as long).
   static const installedKept = Duration(minutes: 1);
 
-  /// [id] lists the apps installed on it: a Mac whose service says so (an older one does not).
+  /// [id] lists the apps installed on it: a desktop device whose service says so.
   bool listsInstalled(String id) =>
-      deviceOs(id) == DeviceOs.macos && probes[id]?.apps?.capabilities?['installed'] == true;
+      (deviceOs(id) == DeviceOs.macos ||
+          deviceOs(id) == DeviceOs.windows ||
+          deviceOs(id) == DeviceOs.linux ||
+          deviceOs(id) == DeviceOs.omarchy) &&
+      probes[id]?.apps?.capabilities?['installed'] == true;
 
   /// Reads [id]'s installed apps in the background, when it lists them: [again] reads once more when the last read
   /// is over [installedKept] old (打开应用 opening); without it, only a device never read yet (the device page).

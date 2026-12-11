@@ -36,6 +36,8 @@ void main() {
     expect(voiceImeDirs(const {'HOME': '/Users/x'}, 'macos'), contains('/Users/x/Library/Input Methods'));
     expect(voiceImeDirs(const {'ProgramData': r'C:\ProgramData'}, 'windows'),
         [r'C:\ProgramData\Microsoft\Windows\Start Menu\Programs']);
-    expect(voiceImeDirs(const {'HOME': '/home/x'}, 'linux'), isEmpty);
+    expect(voiceImeDirs(const {'HOME': '/home/x'}, 'linux'),
+        ['/home/x/.local/share/applications', '/usr/local/share/applications', '/usr/share/applications']);
+    expect(isVoiceIme('superwhisper.desktop'), isTrue);
   });
 }
