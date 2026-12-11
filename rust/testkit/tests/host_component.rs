@@ -709,14 +709,21 @@ async fn a_host_without_the_osascript_deny_gets_it_and_still_starts() {
     assert!(got.iter().all(|e| !e["text"].as_str().unwrap_or("").contains("osascript")), "{got:?}");
 }
 
-/// A Host program called `claude` (a link to bash, so that it is what runs in front) that keeps every line it gets
+/// A Host program called `claude` that keeps every line it gets
 /// and answers it: with Claude Code's error for a line sent without a sign-in while `logout` is there, else with a
 /// word; while `menu` is there, its sign-in page. So a sign-in made meanwhile shows only once a line came. Its status
 /// command (`claude auth status`, run in the home directory, which is `root`: bash runs `auth` there) says no while
 /// `logout` is there, unless `says-yes` is (a status that does not know).
 fn relogin_script(root: &Path) {
     let at = root.display();
-    std::os::unix::fs::symlink("/bin/bash", root.join("claude")).unwrap();
+    // `claude` runs `bin/claude`, bash under that name, so that what runs in front is called claude; whatever words
+    // rApp adds to the start command (a conversation to pin) are left out. `claude auth status` runs `auth`.
+    std::fs::create_dir_all(root.join("bin")).unwrap();
+    std::os::unix::fs::symlink("/bin/bash", root.join("bin/claude")).unwrap();
+    script(
+        &root.join("claude"),
+        &format!("#!/bin/bash\n[ \"$1\" = auth ] && exec /bin/bash '{at}/auth' \"$@\"\nexec '{at}/bin/claude' '{at}/relogin.sh'\n"),
+    );
     script(&root.join("auth"), &format!("echo $@ >> '{at}/status'\n[ -e '{at}/says-yes' ] && exit 0\n[ -e '{at}/logout' ] && exit 1\nexit 0\n"));
     script(
         &root.join("relogin.sh"),
@@ -740,7 +747,7 @@ fn relogin_rig(root: &Path, port: u16) {
     std::fs::write(root.join("l/services.json"), v.to_string()).unwrap();
     relogin_script(root);
     std::fs::write(root.join("logout"), "").unwrap();
-    saved(root, json!({"start": [root.join("claude"), root.join("relogin.sh")], "say": {"every_minutes": 2, "text": "定时"}}));
+    saved(root, json!({"start": [root.join("claude")], "say": {"every_minutes": 2, "text": "定时"}}));
 }
 
 fn relogin(level: &'static str) -> impl Fn(&Value) -> bool {
@@ -763,7 +770,7 @@ async fn a_host_that_must_sign_in_again_is_told_once_and_taken_back() {
     let n = jobs(&a);
     tokio::time::sleep(Duration::from_secs(7)).await;
     assert!(a.lines("got").is_empty(), "nothing typed meanwhile: {:?}", a.lines("got"));
-    assert!(a.lines("status").iter().all(|l| l == "status") && !a.lines("status").is_empty(), "{:?}", a.lines("status"));
+    assert!(a.lines("status").iter().all(|l| l == "auth status") && !a.lines("status").is_empty(), "{:?}", a.lines("status"));
     let asks: Vec<Value> = emits(port).await.into_iter().filter(relogin("ask")).collect();
     assert_eq!(asks.len(), 1, "told once: {asks:?}");
     let text = asks[0]["text"].as_str().unwrap();
@@ -836,7 +843,7 @@ async fn a_sign_in_told_is_taken_back_by_other_settings_and_by_off() {
     assert_eq!(r["ok"], true, "{r}");
     until_emit(&a, port, relogin("clear")).await;
 
-    let r = a.set(json!({"config": {"start": [a.root.join("claude"), a.root.join("relogin.sh")]}, "rev": 2})).await;
+    let r = a.set(json!({"config": {"start": [a.root.join("claude")]}, "rev": 2})).await;
     assert_eq!(r["ok"], true, "{r}");
     let asks = || async { emits(port).await.into_iter().filter(relogin("ask")).count() };
     let end = Instant::now() + LONG;
