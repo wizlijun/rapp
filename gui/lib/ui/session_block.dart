@@ -222,6 +222,9 @@ class _LabelDialogState extends State<LabelDialog> {
   }
 }
 
+/// The room on each side of the Host card's avatar: from the card's border, and to the text.
+const hostAvatarGap = 8.0;
+
 /// The one card frame every session card is (spec §7.8): the lamp (or [leading]), the title, [second] under it, the note
 /// line when there is a [note], the line [by] (who opened it) when there is one, and [trailing] at the right. Dashed for
 /// a session that is not open here. [middle] sits between the text and [trailing], on the card's own line (the 桌面 card's
@@ -339,13 +342,12 @@ class SessionCard extends StatelessWidget {
             style: titleStyle,
           )
         : HostTitle(name: h.name, model: h.model, style: titleStyle);
-    // The Host's avatar has the lamp's column (13 wide, as on every card) with its centre where the lamp's is, so the
-    // text lines up with every other card's; the lamp itself goes into the avatar.
+    // The Host's avatar takes its own width, with as much room on its left (inside the border) as between it and the
+    // text ([hostAvatarGap]); the lamp itself goes into the avatar.
     final lead = h == null
         ? leading ?? lamp
-        : SizedBox(
-            width: 13,
-            height: hostCardAvatarSize,
+        : SizedBox.square(
+            dimension: hostCardAvatarSize,
             child: OverflowBox(
               maxWidth: hostCardAvatarSize,
               maxHeight: hostCardAvatarSize,
@@ -365,14 +367,18 @@ class SessionCard extends StatelessWidget {
       children: [
         if (backdrop != null) Positioned.fill(child: DecoratedBox(decoration: backdrop!)),
         Padding(
-          padding: EdgeInsets.only(left: 10, right: rightPad, top: titleWrap ? wrapPad : 0, bottom: titleWrap ? wrapPad : 0),
+          padding: EdgeInsets.only(
+              left: h == null ? 10 : hostAvatarGap,
+              right: rightPad,
+              top: titleWrap ? wrapPad : 0,
+              bottom: titleWrap ? wrapPad : 0),
           // A wrapping card is at least as tall as the others, its lamp and text centred in it; so is one with [by].
           child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: minText),
             child: Row(
             children: [
               ExcludeSemantics(child: lead),
-              const SizedBox(width: 10),
+              SizedBox(width: h == null ? 10 : hostAvatarGap),
               Expanded(
                 child: Column(
                   mainAxisSize: by == null ? MainAxisSize.max : MainAxisSize.min,
