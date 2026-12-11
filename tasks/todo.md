@@ -4179,3 +4179,4 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - `rust/term/tests/park.rs` 的 `park_keeps_the_id_an_agy_tag_names`：0.15.185 门禁失败，单独重跑 3 次都失败；期望存下 `Convo { prog: "agy", how: "id", … }`，实际是 None。
 - 0.15.184 门禁时这个测试是过的，两版之间 Rust 没改。怀疑和这台 Mac 上 12-10 16:51 换的新版 `~/.local/bin/agy` 有关（测试本该用自己造的假 agy）。
 - 0.15.185 照发（用户同意），release 提交里注明。交给做 agy 收起（R7，92d82ed6）的 session 查。
+- [x] 查清并修好（fix/agy-park-flaky）：不是 agy 换版本，是竞态。holder 每秒才看一次前台进程组（`FG_EVERY`），agy 刚起来不到 1 秒就收起时，记着的还是 shell（`/bin/zsh -l`），认不出 agy 就不查列表。测试里假 agy 一进 idle 就收起，12 个 park 测试并行、机器一忙就撞上（本机复现 4 次挂 3 次）。现在查列表前先现查一次前台（`fresh_fg`），修后连跑 10 次全过。实际使用里同样会撞上：agy 开起来 1 秒内就收起，会退到「接最近一次」。
