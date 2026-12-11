@@ -4187,3 +4187,16 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.184`（`16676c92` / `02ebf04b`，覆盖 `feat/host-card` Host 独立卡片样式、左侧竖条状态色、头像合并状态点、标题带模型名、总览设备列置顶、设备菜单创建/唤醒/定位、卡片菜单设置与下岗，及手机首页顶置 Host 卡片）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.184](https://github.com/wizlijun/rapp/releases/tag/v0.15.184) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
 - [x] 通过 26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code`（0 警告）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及全部 11 个受影响 Flutter 测试套件（`+125` 零失败）；`v0.15.184`（源码 `ec988128`）双格式包逐字节对比（87 文件含 15 份许可文件 + 5 个终端字体 + 24 个阅读器资产 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd `rapp-term` 驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.184` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-11-linux-015184-parity.md`。
+
+## Host 的 AI 工具：一张表 + 「其他…」（feat/host-ai-tools，2026-12-11）
+
+工具表在 `rust/patrol/src/tools.rs`（claude / codex / opencode / agy）；规格 host-settings §3.3、host-cli §9、exec-permission §4.10。真机验收：
+
+- [ ] 设置页「岗位 › AI 工具」：只列这台设备装了的（顺序 Claude Code、Codex、OpenCode、Antigravity），最后一项「其他…」；旧版服务的设备上照样能打开（按程序名显示）
+- [ ] 换成 OpenCode 写入：启动命令变 `opencode`，Host 目录的 `AGENTS.md` 多一节技能，Host 终端重开后能按「巡检：…」处理
+- [ ] 换成 Antigravity 写入：Host 目录出现 `.agents/skills/rapp-host-{patrol,dispatch}/SKILL.md`，agy 里 `/skills` 看得到这两个技能
+- [ ] **这台 Mac 的 `~/.gemini/antigravity-cli/settings.json` 现在是 `toolPermission: always-proceed`**：换成 agy 时 Host 不会起来，提示一次「…toolPermission 是 always-proceed，改掉后再开」（预期行为）；改成 `proceed-in-sandbox` 后能起来
+- [ ] 「其他…」填 `gemini`（或别的装了的 CLI）：小字「技能写进 AGENTS.md，这个工具要能读它」，写入后 `AGENTS.md` 有那一节，组件状态写「不认识 gemini 的权限配置，没有检查」；填 `a;b` 提示只能用字母数字
+- [ ] 上岗：一个工具都没找到时写「这台设备上没找到能用的 AI 工具，可以选「其他…」自己填」，选「其他…」填了才能下一步
+- [ ] `rapp host install --harness agy|opencode|gemini --dir …`：各写到对的位置；`--harness 'x;y'` 报程序名不合法
+- [ ] 命令闸：经 `rapp term` 跑 `agy --dangerously-skip-permissions` 或改 `~/.gemini/antigravity-cli/settings.json` 算永远要问

@@ -127,7 +127,7 @@ C10 的由来：D1 是用户当天 15:41 在开发会话里定的，已经发版
 | **以用户的名义对外** `publish` | `npm publish`、`pnpm publish`、`yarn publish`、`cargo publish`、`twine`、`gh release`、`gh pr`、`gh issue`、`gh gist`；`mail`、`sendmail`、`msmtp` |
 | **改安全设置本身** `security` | 提权：`sudo`、`doas`、`su` |
 | | 碰密钥位置（读、写、删，作为任何程序的参数，或者确认框里的路径）：`~/.ssh`、`~/.rapp`、数据目录的 `local/`、`~/.aws`、`~/.gnupg`、`~/.netrc`、`~/.config/gh`；程序 `security`；`rapp connect`；`gh auth` |
-| | 改 harness 的权限配置（写、删）：任何目录下的 `.claude/settings.json`、`.claude/settings.local.json`，`~/.codex/config.toml`，OpenCode 的配置文件 |
+| | 改 harness 的权限配置（写、删）：任何目录下的 `.claude/settings.json`、`.claude/settings.local.json`，`~/.codex/config.toml`，OpenCode 的配置文件，Antigravity 的 `~/.gemini/antigravity-cli/settings.json` |
 | | 带全部放行选项启动 harness（§4.10 的表） |
 | | 改 rapp 自己的闸：`rapp trust` 里除 `ls`、`close` 以外的；`rapp components` 里对 `host` 的 `on`、`off`、`set` |
 
@@ -320,12 +320,13 @@ rapp term send <会话> --note "<意见>" --answer <状态号>
 | --- | --- |
 | Claude Code（`claude`） | 启动命令带 `--dangerously-skip-permissions`，或 `--permission-mode bypassPermissions`；Host 目录的 `.claude/settings.json`、`.claude/settings.local.json`，或 `~/.claude/settings.json` 里 `permissions.defaultMode` 是 `bypassPermissions` |
 | Codex（`codex`） | 启动命令带 `--dangerously-bypass-approvals-and-sandbox`、`--yolo`，或 `--sandbox danger-full-access`；`~/.codex/config.toml` 里 `sandbox_mode` 是 `danger-full-access` |
-| OpenCode（`opencode`） | 启动命令带 `--auto` |
+| OpenCode（`opencode`） | 启动命令带 `--auto`。它的配置（`opencode.json(c)` 的 `permission`）是多层、按顺序、最后一条算数的规则表，认不准，不读 |
+| Antigravity（`agy`） | 启动命令带 `--dangerously-skip-permissions`，或 `--settings` 里 `toolPermission` 是 `always-proceed`（写在命令里的 JSON，或从 Host 目录算起的文件）；`--settings` 没写 `toolPermission` 时看 `~/.gemini/antigravity-cli/settings.json` 的 `toolPermission` 是不是 `always-proceed`。`--mode auto` 不算：出沙箱的命令它还要问（选项对过 agy 1.5.28 的 `agy help` 和 changelog，2026-12-11） |
 
 - 这张表是模型从各家文档里读来的，**实现时对照各家当前的文档逐项核对**，对不上以文档为准，并把改动写进计划。
 - 没通过：组件状态是「配置有误」一类，原因写明是哪一处，比如「启动命令里有 `--dangerously-skip-permissions`，去掉后再开」。发 1 条通知，`key` 是 `host-allow-all`；改好了发 `clear`。记 1 行审计。
 - **读各家配置文件的范围**：只读表里列的那几个文件、那几项。文件里别的内容（里面可能有密钥）不进日志、不进审计、不进组件状态。读不了、格式不对：当作没有这一项，不算全部放行，也不拦。
-- `start` 里的程序不在表里：照常启动，组件状态里写「不认识 <程序> 的权限配置，没有检查」。
+- `start` 里的程序不在表里（包括用户在「其他…」里自己填的）：照常启动，组件状态里写「不认识 <程序> 的权限配置，没有检查」。
 - 这张表同时用在 §4.2 和 §4.6。
 
 ### 4.11 skill 和说明跟着改

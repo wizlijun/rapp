@@ -1,4 +1,4 @@
-//! The AI tools a Host may run (Host settings spec §3.2 岗位): one table, in the order the app lists them. The
+//! The AI tools a Host may run (Host settings spec §3.3 岗位): one table, in the order the app lists them. The
 //! service and `rapp host install` read it from here; the app gets it through `host_get`. A program not in the table
 //! may run a Host too: the user names it, and its skills go into `AGENTS.md`.
 
