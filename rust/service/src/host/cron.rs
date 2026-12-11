@@ -315,12 +315,73 @@ pub fn wake_reason(r: &Ran) -> String {
 
 // ---- the commands running ----
 
-/// A command running: started by the component of `gen`; `pid` leads its process group once it started; `stopped` when
-/// that component stopped it.
+/// A command running: started by the component of `gen`; `pid` leads its process group once it started (on Windows,
+/// `job` holds its Win32 Job Object); `stopped` when that component stopped it.
 struct Running {
     gen: u64,
     pid: Option<u32>,
+    #[cfg(windows)]
+    job: Option<std::sync::Arc<WinJob>>,
     stopped: bool,
+}
+
+/// A Win32 Job Object configured with `KILL_ON_JOB_CLOSE` so timeouts, component stops, and handle drops terminate
+/// the command and every descendant process it spawned.
+#[cfg(windows)]
+struct WinJob(windows_sys::Win32::Foundation::HANDLE);
+
+// SAFETY: A Win32 Job Object handle can be terminated and closed from any thread; ownership is tracked by Arc.
+#[cfg(windows)]
+unsafe impl Send for WinJob {}
+#[cfg(windows)]
+unsafe impl Sync for WinJob {}
+
+#[cfg(windows)]
+impl WinJob {
+    fn attach(process: std::os::windows::io::RawHandle) -> Option<std::sync::Arc<WinJob>> {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+        // SAFETY: Valid Win32 Job Object creation, configuration, and assignment; closed on failure or in Drop.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return None;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&raw const info).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok == 0 || AssignProcessToJobObject(job, process) == 0 {
+                CloseHandle(job);
+                return None;
+            }
+            Some(std::sync::Arc::new(WinJob(job)))
+        }
+    }
+
+    fn terminate(&self) {
+        // SAFETY: `self.0` is a live Job Object handle until Drop runs after the last Arc is released.
+        unsafe {
+            windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0, 1);
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for WinJob {
+    fn drop(&mut self) {
+        // SAFETY: Closes the Job Object handle once the last Arc<WinJob> drops.
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
 }
 
 /// The commands running in this service, by job: one at a time each, `MAX_RUNNING` in all, across components.
@@ -355,7 +416,16 @@ impl Guard {
         if r.contains_key(id) || r.len() >= MAX_RUNNING {
             return false;
         }
-        r.insert(id.into(), Running { gen: self.0, pid: None, stopped: false });
+        r.insert(
+            id.into(),
+            Running {
+                gen: self.0,
+                pid: None,
+                #[cfg(windows)]
+                job: None,
+                stopped: false,
+            },
+        );
         true
     }
 }
@@ -370,6 +440,10 @@ impl Drop for Guard {
     fn drop(&mut self) {
         for r in running().values_mut().filter(|r| r.gen == self.0) {
             r.stopped = true;
+            #[cfg(windows)]
+            if let Some(job) = &r.job {
+                job.terminate();
+            }
             if let Some(pid) = r.pid {
                 kill_group(pid);
             }
@@ -378,12 +452,16 @@ impl Drop for Guard {
 }
 
 /// Job `id`'s command started as `pid`; false when its component stopped meanwhile (then it is stopped too).
-fn started(id: &str, pid: u32) -> bool {
+fn started(id: &str, pid: Option<u32>, #[cfg(windows)] job: Option<std::sync::Arc<WinJob>>) -> bool {
     let mut r = running();
     match r.get_mut(id) {
         Some(x) if x.stopped => false,
         Some(x) => {
-            x.pid = Some(pid);
+            x.pid = pid;
+            #[cfg(windows)]
+            {
+                x.job = job;
+            }
             true
         }
         None => true,
@@ -472,14 +550,24 @@ async fn tail<R: AsyncRead + Unpin>(r: Option<R>) -> Vec<u8> {
     keep
 }
 
-/// The command of `job`, to run in `dir` (or its own `cwd`, from `dir`): `command` through `sh -lc`, `argv` as it is.
+/// The command of `job`, to run in `dir` (or its own `cwd`, from `dir`): `command` through `sh -lc` (`cmd.exe /d /s /c`
+/// on Windows), `argv` as it is.
 fn command_of(dir: &Path, job: &Job) -> Result<tokio::process::Command, String> {
     let Payload::Command { command, argv, cwd, env } = &job.payload else { return Err("not a command".into()) };
     let mut c = match (command, argv) {
         (Some(line), _) => {
-            let mut c = tokio::process::Command::new("sh");
-            c.arg("-lc").arg(line);
-            c
+            #[cfg(windows)]
+            {
+                let mut c = tokio::process::Command::new("cmd.exe");
+                c.args(["/d", "/s", "/c"]).raw_arg(format!("\"{line}\""));
+                c
+            }
+            #[cfg(not(windows))]
+            {
+                let mut c = tokio::process::Command::new("sh");
+                c.arg("-lc").arg(line);
+                c
+            }
         }
         (None, Some(a)) if !a.is_empty() => {
             let mut c = tokio::process::Command::new(&a[0]);
@@ -496,6 +584,8 @@ fn command_of(dir: &Path, job: &Job) -> Result<tokio::process::Command, String> 
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(unix)]
     c.process_group(0);
+    #[cfg(windows)]
+    c.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     Ok(c)
 }
 
@@ -504,12 +594,12 @@ pub fn now_ms() -> i64 {
 }
 
 /// Runs command job `job` in `dir` (§4): ok on exit 0; an error on another, on a signal, past its time (then it is
-/// stopped, with whatever it started), or when it cannot start. What it printed: stdout, else stderr, its end. Only
-/// where there are process groups to stop (not Windows, yet).
+/// stopped, with whatever it started), or when it cannot start. What it printed: stdout, else stderr, its end. On
+/// Unix a process group stops the whole tree; on Windows a Win32 Job Object (`KILL_ON_JOB_CLOSE`) does the same.
 pub async fn run(dir: PathBuf, job: Job) -> Ran {
     let started_ms = now_ms();
     let fail = |how: String| Ran { id: job.id.clone(), ok: false, started_ms, ended_ms: now_ms(), exit: None, summary: None, how: Some(how) };
-    if !cfg!(unix) {
+    if !cfg!(any(unix, windows)) {
         return fail(NO_COMMANDS.into());
     }
     let mut child = match command_of(&dir, &job).and_then(|mut c| c.spawn().map_err(|e| e.to_string())) {
@@ -517,10 +607,21 @@ pub async fn run(dir: PathBuf, job: Job) -> Ran {
         Err(e) => return fail(format!("启动不了：{e}")),
     };
     let pid = child.id();
-    if let Some(p) = pid {
-        if !started(&job.id, p) {
+    #[cfg(windows)]
+    let win_job = child.raw_handle().and_then(WinJob::attach);
+    #[cfg(windows)]
+    let still_on = started(&job.id, pid, win_job.clone());
+    #[cfg(not(windows))]
+    let still_on = started(&job.id, pid);
+    if !still_on {
+        #[cfg(windows)]
+        if let Some(j) = &win_job {
+            j.terminate();
+        }
+        if let Some(p) = pid {
             kill_group(p);
         }
+        let _ = child.kill().await;
     }
     let (out, errs) = (tokio::spawn(tail(child.stdout.take())), tokio::spawn(tail(child.stderr.take())));
     let limit = job.timeout();
@@ -530,6 +631,10 @@ pub async fn run(dir: PathBuf, job: Job) -> Ran {
         match tokio::time::timeout(Duration::from_secs(limit), child.wait()).await {
             Ok(s) => Some(s),
             Err(_) => {
+                #[cfg(windows)]
+                if let Some(j) = &win_job {
+                    j.terminate();
+                }
                 if let Some(p) = pid {
                     kill_group(p);
                 }
@@ -538,6 +643,8 @@ pub async fn run(dir: PathBuf, job: Job) -> Ran {
             }
         }
     };
+    #[cfg(windows)]
+    drop(win_job);
     // Whatever it left behind may hold the pipes open: what came by then is what there is.
     let grab = |h: tokio::task::JoinHandle<Vec<u8>>| async move { tokio::time::timeout(Duration::from_secs(2), h).await.ok().and_then(Result::ok).unwrap_or_default() };
     let (out, errs) = (grab(out).await, grab(errs).await);

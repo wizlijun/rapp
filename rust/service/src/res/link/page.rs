@@ -216,6 +216,7 @@ mod tests {
 
     const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 13, 10, 26, 10, 0, 0, 0, 0];
 
+    #[cfg(unix)]
     fn written(got: &[(String, Local)]) -> Vec<&str> {
         got.iter().map(|g| g.0.as_str()).collect()
     }
