@@ -95,6 +95,8 @@ Host 目录下的隐藏目录，只由 `rapp host` 和组件读写。原型的 `
 | `events.json` | 事件：日期、终端名、what（blocked/error/recovered） |
 | `round.json` | 上一轮的时间、谁跑的（cli/组件）、结果一句话、上一次的错误（叫醒去重用） |
 | `wake.json` | 排队等送进 Host 终端的叫醒原因 |
+| `names.json` | 旧中文名的提醒（英文名规格 §4.2）：提醒过没有、`rename` 做过没有、下一轮要不要告诉 Host 改过名、哪些旧名文件又出现了已经说过 |
+| `rename-backup-<时间>/` | `rapp host rename --yes` 动手前的整份备份，按原来的相对路径放；不自动删 |
 | `lock` | 一轮巡检的锁（`create_new` 建，10 分钟没动算过期） |
 | `days.jsonl` | 日账：每个本地日一行（工时、忙碌时长、自己干的、任务数、token、工作量、工资、整台设备的工作量、在岗和停工分钟）。永不清。只由 Host 组件写，写法同上 |
 | `attendance.jsonl` | 考勤：断档一行一段，`from`、`to`（没回来时没有）、`why`（`service`、`off`、`term`）、`back`（`rapp`、`start`）。只由 Host 组件写 |
@@ -116,6 +118,7 @@ Host 目录下的隐藏目录，只由 `rapp host` 和组件读写。原型的 `
 | `rapp host emit <key> <文字> [--level info\|ask\|clear] [--force]` | 以时间开头发一句；和上次一样且上次送达就不发；没送达重发 1 次；记进 `sent.json` | 写 | `host emit` |
 | `rapp host patrol [--dry-run]` | 一轮巡检（§7）。退出码 0 = 没有要 Host 判断的事，10 = 要（原因打在最后一行），1 = 没跑成 | `--dry-run` 不写、不发 | `host patrol` |
 | `rapp host install --harness claude\|codex` | 生成技能（§9） | 写 | — |
+| `rapp host rename [--yes]` | 把目录里的中文文件名换成英文名（英文名规格 §4.3）。不带 `--yes` 只列出改名、改引用、认不出的中文名、冲突；带 `--yes` 先备份再改，失败全部恢复（退出码 1）；有冲突什么都不改（退出码 2） | 不带 `--yes` 不写 | — |
 | `rapp host profile [--json]` | 看 Host 的档案：名字、入职、版本，今天、这一期和累计的出勤、工时、工作量、工资。只读 `rapp-host.json`、`days.jsonl`、`attendance.jsonl`，不需要服务在跑 | 不写 | — |
 
 不搬：`usage`（用量记录不在第 1 段）、`watch`（第 2 段的 `term watch`）、`loop`、`start`（由组件代替）。
