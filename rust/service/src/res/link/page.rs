@@ -206,7 +206,7 @@ pub fn render(title: &str, md: &str, urls: &HashMap<String, (String, bool)>) -> 
 }
 
 fn swap(h: &str, urls: &HashMap<String, (String, bool)>) -> String {
-    rewrite_src(h, &|v| urls.get(v).map(|u| u.0.clone()))
+    rewrite_src(h, &|v| urls.get(v).map(|u| escape(&u.0)))
 }
 
 #[cfg(test)]
@@ -244,6 +244,19 @@ mod tests {
         assert_eq!(got[0].1.path, got[1].1.path);
         assert_eq!(got[2].1.size, PNG.len() as u64);
         assert!(matches!(got[2].1.kind, Kind::Media { ext: "mp4", .. }));
+    }
+
+    #[test]
+    fn a_picture_in_the_data_folder_is_not_taken() {
+        let t = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(t.path()).unwrap();
+        let (home, data) = (root.join("home"), root.join("data"));
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(data.join("local")).unwrap();
+        fs::write(data.join("local/k.png"), PNG).unwrap();
+        let doc = data.join("local/doc.md");
+        fs::write(&doc, "x").unwrap();
+        assert!(locals(&doc, "![](k.png)", &home, &data).unwrap().is_empty());
     }
 
     #[test]
