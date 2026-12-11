@@ -69,7 +69,7 @@ Host 送命令被 rApp 拦下时，卡片只出现在手机「需要你」里。
 - 电脑「需要你」上，有风险的「允许这一次」要按两下；「拒绝」不带话。
 - 只来自 service 的需要行（没有对应卡片）没有按钮。
 - Windows 还没有窗口提示行（只改了 `cfg(unix)` 的部分）。
-- Host 启动检查：Claude Code 的拒绝名单里没有 `Bash(osascript *)` 时只提醒（组件状态里一句），照常启动。看的文件：Host 目录的 `.claude/settings.json`、`.claude/settings.local.json`，用户的 `~/.claude/settings.json`（用户范围只有这一个；`~/.claude/settings.local.json` 不算，算了会在其实没拒绝时说没问题）。
+- Host 启动检查：Claude Code 的拒绝名单里没有 `Bash(osascript *)` 时，组件把它原地加进 Host 目录的 `.claude/settings.json`（只加不删，注释和其余内容不动，每次启动只试一次；东家 2026-12-11 定），加上了就不再提醒；加不上（文件读不懂、写不进）才在组件状态里提醒一句。都照常启动。Host 目录不在时只报目录不见了，不连带报这一条。看的文件：Host 目录的 `.claude/settings.json`、`.claude/settings.local.json`，用户的 `~/.claude/settings.json`（用户范围只有这一个；`~/.claude/settings.local.json` 不算，算了会在其实没拒绝时说没问题）。
 - 边界：提示行用 ESC7/ESC8 存取光标，程序自己存的光标可能被盖掉（记进 todo）。画行前关掉原点模式（`ESC[?6l`，ESC8 会把程序自己的设置还回去），所以程序设了滚动区、开了原点模式，行也画在屏幕最下面一行。
 
 ## 实机检查

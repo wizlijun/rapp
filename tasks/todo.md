@@ -4078,7 +4078,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] Windows 的窗口提示行（holder 在 Windows 上还没有）。
 - [ ] ESC7/ESC8：提示行存取光标会盖掉程序自己存的光标，想办法不碰。
 - [ ] vim 这类设了滚动区的程序里看一眼提示行确实在最下面一行（已加 `ESC[?6l`，没在实机上看过）。
-- [ ] Host 启动检查提醒：Claude Code Host 没有 `Bash(osascript *)` 拒绝名单时，状态里看到那句建议，Host 照常启动。
+- [ ] Host 启动检查自动补规则：把 Host 目录 `.claude/settings.json` 里的 `Bash(osascript *)` 删掉，重开 Host 组件（或改一次设置）：这一条被加回去，原来的注释和别的规则都在，组件状态里不再出现 osascript 的建议，Host 照常启动。把 Host 目录改名（让它不见）：状态只说「Host 的目录不见了」，不连带 osascript 那句。
 
 ## Host 默认放开安全操作（feat/safe-defaults，2026-12-10，规格一期 §4.3「默认放开」）
 
