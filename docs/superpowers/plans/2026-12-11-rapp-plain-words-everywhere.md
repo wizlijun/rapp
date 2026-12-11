@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 组件原因说人话（技术细节收进「怎么改 ▾」）；Agent 的话在手机和电脑上做机械清理；Host 派的船员按人话写；用户项目只在用户跑 `rapp ctx speak on` 时才写一节进 AGENTS.md / CLAUDE.md。
+**Goal:** 组件原因说人话（技术细节收进「怎么改 ▾」）；Agent 的话在手机和电脑上做机械清理；Host 派的 crew按人话写；用户项目只在用户跑 `rapp ctx speak on` 时才写一节进 AGENTS.md / CLAUDE.md。
 
 **Architecture:** Rust 的组件注册表把原因拆成 `say` + `fix`；Dart 加一个纯函数 `cleanAgentLine`，在首页和「需要你」显示 Agent 原话的三处调用；`CommandFold` 加 `label` 复用成「看原文 ▾」「怎么改 ▾」；CLI 的 `rapp ctx` 加 `speak on|off`。不调任何模型。
 
@@ -94,14 +94,14 @@
 - [ ] **Step 5: 跑** `flutter analyze` 和 `flutter test test/phone test/ui test/components_model_test.dart` —— 全过。
 - [ ] **Step 6: 提交** `feat(gui): Agent 的话清理后显示，原话收进「看原文」；组件「怎么改」`
 
-### Task 3: Host 派的船员按人话写
+### Task 3: Host 派的 crew按人话写
 
 **Files:**
 - Modify: `integrations/host/rapp-host-dispatch.md`（第 2 步）
 
 - [ ] **Step 1:** 第 2 步「任务里写明」下加一条，原文照抄：
   `- 任务里再加这一句，原样：「发给东家的话（rapp emit、rapp res add 的摘要、做完时最后一句）用人话写一两句：先说结论，不贴路径和命令，事实照抄。」`
-- [ ] **Step 2: 提交** `docs(host): 派活时让船员按人话写给东家的话`
+- [ ] **Step 2: 提交** `docs(host): 派活时让crew 按人话写给东家的话`
 
 ### Task 4: `rapp ctx speak on|off`（用户项目的初始化任务）
 
