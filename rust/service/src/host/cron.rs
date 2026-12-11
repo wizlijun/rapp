@@ -33,6 +33,8 @@ const WAKE_LINES: usize = 10;
 const WAKE_BYTES: usize = 800;
 /// The local IPC asked to approve: only the app does that.
 pub const APPROVE_IN_APP: &str = "approve in the app";
+/// The command was changed after the person saw it.
+pub const CHANGED: &str = "这条任务的命令刚改过，再看一眼";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Approved {
@@ -368,7 +370,16 @@ pub fn act_at(dir: &Path, approved: Option<&Path>, act: &str, id: Option<&str>, 
         "approve" => {
             let id = need_id()?;
             let path = approved.ok_or("这台设备没有数据目录，记不下批准")?;
-            let Changed::Done { out: job, .. } = cron::change(dir, None, |f| f.approve(id).cloned())? else {
+            // `rev`: the job's command as the person saw it; one changed since is not approved.
+            let Changed::Done { out: job, .. } = cron::change(dir, None, |f| {
+                if let (Some(want), Some(j)) = (rev, f.find(id)) {
+                    if j.command_sig().as_deref() != Some(want) {
+                        return Err(CHANGED.into());
+                    }
+                }
+                f.approve(id).cloned()
+            })?
+            else {
                 return Err("cron.json 刚被改过，再点一次".into());
             };
             Approved::add(path, &[&job])?;

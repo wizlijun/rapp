@@ -39,7 +39,8 @@ fn the_owners_list_and_approvals() {
     let b = v["jobs"].as_array().unwrap().iter().find(|j| j["id"] == "backup").unwrap().clone();
     assert_eq!(b["approval"], "pending");
     assert!(b["sig"].is_string());
-    let v = act_at(&dir, Some(&ap), "approve", Some("backup"), None, None, T).unwrap();
+    assert_eq!(act_at(&dir, Some(&ap), "approve", Some("backup"), Some("not-what-was-seen"), None, T), Err(CHANGED.into()));
+    let v = act_at(&dir, Some(&ap), "approve", Some("backup"), b["sig"].as_str(), None, T).unwrap();
     let b = v["jobs"].as_array().unwrap().iter().find(|j| j["id"] == "backup").unwrap().clone();
     assert_eq!(b["approval"], "ok", "{v}");
     // 不要 on another: stopped as the owner's.

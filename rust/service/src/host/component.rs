@@ -462,7 +462,7 @@ impl Host {
                 self.ended("host_push", &r);
                 if let Some(id) = self.mem.line_sent(r, asked, now()) {
                     let dir = self.cfg.dir.clone();
-                    let (at, ended) = (asked as i64 * 1000, cron::now_ms());
+                    let (at, ended) = (self.cron_ms(asked as i64 * 1000), self.cron_ms(cron::now_ms()));
                     let ran = cron::Ran { id, ok: true, started_ms: at, ended_ms: ended, exit: None, summary: None, how: None };
                     if !matches!(off_thread(move || cron::finished(&dir, &ran)).await, Some(Ok(_))) {
                         self.state.log.event(Lvl::Warn, "host_cron_record", json!({}));
@@ -620,7 +620,7 @@ impl Host {
         let queued: Vec<String> = self.mem.lines.iter().map(|(id, _)| id.clone()).collect();
         let free = cron::MAX_RUNNING.saturating_sub(self.cron_running.load(Ordering::SeqCst));
         let woke = self.cron_woke.swap(false, Ordering::SeqCst);
-        let now = cron::now_ms();
+        let now = self.cron_ms(cron::now_ms());
         let d = dir.clone();
         let r = off_thread(move || {
             let looked = cron::look(&d, approved.as_deref(), say.as_ref(), migrate, now, &queued, free);
@@ -649,6 +649,12 @@ impl Host {
         ctx.detail(if l.pending.is_empty() { Value::Null } else { json!({"cron_pending": l.pending}) });
     }
 
+    /// The jobs' clock at `ms`: the wall clock, faster when a minute of the settings is shorter than 60 s (in tests),
+    /// so that `every 2m` is two of those minutes.
+    fn cron_ms(&self, ms: i64) -> i64 {
+        ms.saturating_mul(60) / self.opts.minute.clamp(1, 60) as i64
+    }
+
     /// The jobs could not be looked at: why (never what the file says) is logged once.
     fn cron_failed(&mut self, how: &str) {
         if self.cron_ok {
@@ -661,9 +667,11 @@ impl Host {
     /// the Host says so to the next look. What it runs and prints never goes to the log.
     fn start_command(&mut self, dir: PathBuf, job: rapp_patrol::cron::Job) {
         let (running, woke, log) = (self.cron_running.clone(), self.cron_woke.clone(), self.state.log.clone());
+        let fast = 60 / self.opts.minute.clamp(1, 60) as i64;
         running.fetch_add(1, Ordering::SeqCst);
         tokio::spawn(async move {
-            let r = cron::run(dir.clone(), job).await;
+            let mut r = cron::run(dir.clone(), job).await;
+            (r.started_ms, r.ended_ms) = (r.started_ms.saturating_mul(fast), r.ended_ms.saturating_mul(fast));
             log.event(if r.ok { Lvl::Info } else { Lvl::Warn }, "host_cron_run", json!({"ok": r.ok, "exit": r.exit}));
             let done = off_thread(move || cron::finished(&dir, &r)).await;
             if matches!(done, Some(Ok(true))) {
