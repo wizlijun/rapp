@@ -299,10 +299,23 @@ fn link_lines(r: &Value, days: u64) -> String {
 fn link_word(error: &str, name: Option<&str>) -> Option<(&'static str, String)> {
     Some(match error {
         "unsupported kind" => ("unsupported", "这种文件还不能生成链接".into()),
-        "too big" => ("failed", format!("{} 太大了：网页最多 25 MB，图片和视频最多 50 MB", plain(name.unwrap_or("这个文件")))),
+        "too big" => {
+            // A name is set off from the Chinese behind it; 「这个文件」 is not.
+            let who = name.map(plain).filter(|n| !n.is_empty()).map_or_else(|| "这个文件".to_string(), |n| format!("{n} "));
+            ("failed", format!("{who}太大了：网页最多 25 MB，图片和视频最多 50 MB"))
+        }
         "bad key" => ("refused", "分享外链的密钥不对，在中心服务设置里改".into()),
-        "unknown op" => ("unsupported", "对方的 rApp 要升级才能生成外链".into()),
-        "bad settings" => ("usage", NO_SETTINGS.into()),
+        "unknown op" | "old version" => ("unsupported", "对方的 rApp 要升级才能生成外链".into()),
+        "not a worker" => ("usage", "分享外链的服务地址不对，在中心服务设置里改".into()),
+        "no worker" => ("offline", "连不上分享外链的服务".into()),
+        "worker failed" => ("failed", "分享外链的服务出错了，等一会再试".into()),
+        "bad settings" => ("usage", "分享外链的设置不对，在中心服务设置里改".into()),
+        // The app's words for the same (open_file.dart).
+        "not handed over" | "needs a person" => ("refused", "这个文件不在清单里了，等一下再点".into()),
+        "gone" => ("gone", "文件已经不在了".into()),
+        "denied" => ("refused", "这个位置的文件不能取".into()),
+        "offline" => ("offline", "连不上对方".into()),
+        "no session" => ("no_session", "那个终端已经结束".into()),
         _ => return None,
     })
 }
@@ -498,7 +511,25 @@ mod tests {
         assert_eq!(link_word("too big", Some("a.png")).unwrap().1, "a.png 太大了：网页最多 25 MB，图片和视频最多 50 MB");
         assert_eq!(link_word("bad key", None).unwrap().1, "分享外链的密钥不对，在中心服务设置里改");
         assert_eq!(link_word("unknown op", None).unwrap().1, "对方的 rApp 要升级才能生成外链");
-        assert!(link_word("gone", None).is_none());
+        assert_eq!(link_word("old version", None).unwrap().1, "对方的 rApp 要升级才能生成外链");
+        for name in [None, Some("")] {
+            assert_eq!(link_word("too big", name).unwrap().1, "这个文件太大了：网页最多 25 MB，图片和视频最多 50 MB");
+        }
+        for (e, code, line) in [
+            ("not a worker", "usage", "分享外链的服务地址不对，在中心服务设置里改"),
+            ("no worker", "offline", "连不上分享外链的服务"),
+            ("worker failed", "failed", "分享外链的服务出错了，等一会再试"),
+            ("bad settings", "usage", "分享外链的设置不对，在中心服务设置里改"),
+            ("not handed over", "refused", "这个文件不在清单里了，等一下再点"),
+            ("needs a person", "refused", "这个文件不在清单里了，等一下再点"),
+            ("gone", "gone", "文件已经不在了"),
+            ("denied", "refused", "这个位置的文件不能取"),
+            ("offline", "offline", "连不上对方"),
+            ("no session", "no_session", "那个终端已经结束"),
+        ] {
+            assert_eq!(link_word(e, None), Some((code, line.to_string())), "{e}");
+        }
+        assert!(link_word("zzz", None).is_none());
     }
 
     #[test]

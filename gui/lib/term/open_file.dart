@@ -46,6 +46,9 @@ String _words(String? why) => switch (why) {
       _ => '没有取到',
     };
 
+/// [_words], for 分享外链.
+String fileWords(String? why) => _words(why);
+
 /// Why its device did not open a file.
 String _thereWords(String? why) => switch (why) {
       'runnable' => '这个文件能运行，没有在远端打开',

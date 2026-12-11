@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../data_dir.dart' show writePrivate;
 import 'doc_sync.dart';
 
 const shareLinkFile = 'share-link.json';
@@ -110,10 +111,8 @@ class ShareLinkDoc extends SyncedDoc with ChangeNotifier {
     final dir = localDir();
     if (dir == null) return;
     try {
-      Directory(dir).createSync(recursive: true);
-      final tmp = File('$dir/$shareLinkFile.tmp');
-      tmp.writeAsStringSync(jsonEncode({'at': _at, 'doc': data}));
-      tmp.renameSync('$dir/$shareLinkFile');
+      // 0600: it holds the key.
+      writePrivate('$dir/$shareLinkFile', utf8.encode(jsonEncode({'at': _at, 'doc': data})));
     } catch (e) {
       saveError = e;
     }

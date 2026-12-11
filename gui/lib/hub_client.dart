@@ -69,8 +69,11 @@ class ProcessHubTransport implements HubTransport {
 }
 
 class HubException implements Exception {
-  HubException(this.message, {this.state});
+  HubException(this.message, {this.state, this.name});
   final String message;
+
+  /// With `too big` from 分享外链: the file that is too big, when the device said.
+  final String? name;
 
   /// With a `busy` 收起: the state its program is in (`working`, `blocked`…), when the device said; none when its
   /// terminal did not answer.
@@ -1427,7 +1430,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     if (p != null) {
       if (event == 'error') {
         p.completer.completeError(
-            HubException('${m['error'] ?? 'unknown error'}', state: m['state'] is String ? m['state'] as String : null));
+            HubException('${m['error'] ?? 'unknown error'}',
+                state: m['state'] is String ? m['state'] as String : null, name: m['name'] is String ? m['name'] as String : null));
       } else {
         p.completer.complete(m);
       }
@@ -1561,7 +1565,7 @@ class HubFiles implements FilesApi, LinkApi {
     try {
       return linkedIn(await hub._request({'cmd': 'res_link', 'id': device, 'term': ?term, 'path': path, ...settings}, 'res_link'));
     } on HubException catch (e) {
-      throw FileError(e.message);
+      throw LinkError(e.message, name: e.name);
     }
   }
 

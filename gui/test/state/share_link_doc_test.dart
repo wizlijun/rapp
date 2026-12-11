@@ -23,6 +23,9 @@ void main() {
     expect(d.at, now.millisecondsSinceEpoch);
     expect(doc().expiry, ShareExpiry.never, reason: 'read back from local/share-link.json');
     expect(doc().ready, isTrue);
+    if (!Platform.isWindows) {
+      expect(File('${tmp.path}/a/$shareLinkFile').statSync().modeString(), 'rw-------', reason: 'it holds the key');
+    }
     d.set(base: 'https://s.example', key: '', expiry: ShareExpiry.d7);
     expect(d.ready, isFalse);
   });

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/log_view.dart';
 import 'package:rapp/term/files_api.dart';
+import 'package:rapp/term/link_api.dart' show LinkError;
 import 'package:rapp/ui/lifecycle.dart' show disconnectWord;
 import 'package:rapp/view/show_copy.dart' show PreviewKind;
 
@@ -174,6 +175,10 @@ void main() {
         f = files.link('111', path: '/a', settings: s);
         answer({'event': 'error', 'error': 'unknown op'});
         await expectLater(f, throwsA(isA<FileError>().having((e) => e.why, 'why', 'unknown op')));
+        f = files.link('111', path: '/a', settings: s);
+        answer({'event': 'error', 'error': 'too big', 'name': 'a.mp4'});
+        await expectLater(
+            f, throwsA(isA<LinkError>().having((e) => e.why, 'why', 'too big').having((e) => e.name, 'name', 'a.mp4')));
       });
 
       test('says what is in a folder, and why not', () async {
