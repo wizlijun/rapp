@@ -142,16 +142,12 @@ pub struct Shared {
     /// Where what happens is told for the timeline; empty when this terminal has none.
     pub tap: std::sync::OnceLock<record::Tap>,
     /// The rApp card shown in the window; none when none waits there. Locked before `window_answer`.
-    #[cfg(unix)]
     pub window_card: Mutex<Option<window_card::Up>>,
     /// What the window's own keyboard answered to a card, until another card or none is shown.
-    #[cfg(unix)]
     pub window_answer: Mutex<Option<window_card::WindowAnswer>>,
     /// The card typing in the window put off there ([`window_card::puts_off`]): it is not shown again; 0 for none.
-    #[cfg(unix)]
     pub window_off: AtomicU64,
     /// This holder runs under another one ([`window_card::under_holder`]): its window never shows or answers a card.
-    #[cfg(unix)]
     pub nested: bool,
     /// Which conversation the program is in, as the timeline's thread found it, and as `park` tagged it (also without a timeline).
     /// Otherwise empty without a timeline, or while it is switched off.
@@ -480,11 +476,8 @@ impl Shared {
             say: true,
             base,
             resume,
-            #[cfg(unix)]
             shown: self.window_card.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|u| u.card.seq),
-            #[cfg(unix)]
             answer: *self.window_answer.lock().unwrap_or_else(|e| e.into_inner()),
-            #[cfg(unix)]
             nested: self.nested,
             filled: self.filled.get().map(|f| f.to_string()),
             first,

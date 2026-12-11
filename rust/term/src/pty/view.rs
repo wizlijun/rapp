@@ -415,13 +415,9 @@ mod tests {
             prompted: tokio::sync::Notify::new(),
             secret_asked: std::sync::atomic::AtomicBool::new(false),
             tap: std::sync::OnceLock::new(),
-            #[cfg(unix)]
             window_card: std::sync::Mutex::new(None),
-            #[cfg(unix)]
             window_answer: std::sync::Mutex::new(None),
-            #[cfg(unix)]
             window_off: std::sync::atomic::AtomicU64::new(0),
-            #[cfg(unix)]
             nested: false,
             convo: Mutex::default(),
         };
