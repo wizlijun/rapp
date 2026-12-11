@@ -301,6 +301,59 @@ async fn commands_run_and_end() {
     assert!(!r.ok && r.how.as_deref().is_some_and(|h| h.starts_with("启动不了")), "{r:?}");
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn a_component_that_goes_stops_its_commands_windows() {
+    let _one = RUNNING_TESTS.lock().await;
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().to_path_buf();
+    cron::change(&dir, None, |f| f.add(cmd_job("zq-slow", "ping -n 30 127.0.0.1 >nul"), Who::Host, T)).unwrap();
+    let g = Guard::new();
+    assert!(g.claim("zq-slow"));
+    let job = cron::load(&dir).unwrap().0.find("zq-slow").unwrap().clone();
+    let at = std::time::Instant::now();
+    let h = tokio::spawn(run_for(dir.clone(), job, 1));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    drop(g);
+    let (r, woke) = h.await.unwrap();
+    assert!(at.elapsed() < Duration::from_secs(10), "{:?}", at.elapsed());
+    assert_eq!((r.ok, r.how.as_deref(), woke), (false, Some(STOPPED), false));
+    assert!(round::wakes(&dir).is_empty());
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn commands_run_and_end_windows() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().to_path_buf();
+    let r = run(dir.clone(), cmd_job("a", "echo hi& echo %RAPP_CRON_JOB% 1>&2")).await;
+    assert_eq!((r.ok, r.exit, r.summary.as_deref()), (true, Some(0), Some("hi")));
+    let r = run(dir.clone(), cmd_job("b", "echo bad 1>&2& exit /b 3")).await;
+    assert_eq!((r.ok, r.exit, r.summary.as_deref(), r.how.as_deref()), (false, Some(3), Some("bad"), Some("退出码 3")));
+    let r = run(dir.clone(), cmd_job("c", "echo NO_REPLY")).await;
+    assert_eq!((r.ok, r.summary), (true, None));
+    let r = run(dir.clone(), cmd_job("d", "cd")).await;
+    assert_eq!(std::fs::canonicalize(r.summary.unwrap()).unwrap(), std::fs::canonicalize(&dir).unwrap(), "in the Host's directory");
+    let mut slow = cmd_job("e", "ping -n 30 127.0.0.1 >nul");
+    slow.timeout_seconds = Some(1);
+    let at = std::time::Instant::now();
+    let r = run(dir.clone(), slow).await;
+    assert!(!r.ok && r.how.as_deref() == Some("超过 1 秒，已停掉"), "{r:?}");
+    assert!(at.elapsed() < Duration::from_secs(10), "{:?}", at.elapsed());
+    let argv = Job {
+        payload: Payload::Command {
+            command: None,
+            argv: Some(vec!["cmd.exe".into(), "/d".into(), "/c".into(), "echo".into(), "a b".into()]),
+            cwd: None,
+            env: None,
+        },
+        ..line_job("f", "1h")
+    };
+    assert_eq!(run(dir.clone(), argv).await.summary.as_deref(), Some("\"a b\""));
+    let r = run(dir.clone(), Job { payload: Payload::Command { command: None, argv: Some(vec![r"C:\zq\none.exe".into()]), cwd: None, env: None }, ..line_job("g", "1h") }).await;
+    assert!(!r.ok && r.how.as_deref().is_some_and(|h| h.starts_with("启动不了")), "{r:?}");
+}
+
 #[test]
 fn an_id_never_leaves_its_folder() {
     let r = rig();
