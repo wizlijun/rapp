@@ -11,7 +11,7 @@ import 'package:rapp/hub_client.dart';
 import 'package:rapp/layout/layout_card.dart';
 import 'package:rapp/layout/layout_model.dart';
 import 'package:rapp/paths.dart';
-import 'package:rapp/ui/card_menu.dart' show CardMenu, showCardMenu;
+import 'package:rapp/ui/card_menu.dart' show CardMenu, CardMenuAction, showCardMenu;
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/project_tags.dart';
@@ -702,6 +702,31 @@ void main() {
       expect(s.projectsOfDevice('222'), isEmpty);
       await close(tester);
       expect(s.toast, isNull, reason: 'a device column says nothing as it leaves (as before)');
+      await done(tester);
+    });
+
+    testWidgets('a layout deleted from its menu in A: no 已移出 toast', (tester) async {
+      final (a!, _) = await scoped(tester);
+      s.switchProject(a.id);
+      final id = s.newLayout(LayoutPreset.one);
+      expect(s.layoutsInOrder.single.projects, [a.id]);
+      await tester.pump();
+      unawaited(showCardMenu(
+        tester.element(find.byType(SessionsTab)),
+        const Offset(10, 10),
+        CardMenu(
+          projects: ProjectTarget.layout(s, id),
+          destructive: [
+            CardMenuAction(key: const Key('delete'), label: '删除…', onPick: (_, _) async => s.deleteLayout(id)),
+          ],
+        ),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('delete')));
+      await tester.pumpAndSettle();
+      expect(s.layoutsInOrder, isEmpty);
+      expect(s.toast, isNull);
+      await tester.runAsync(s.flushLayout);
       await done(tester);
     });
 

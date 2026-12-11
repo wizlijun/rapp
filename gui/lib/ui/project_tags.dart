@@ -177,6 +177,14 @@ class ProjectTarget {
   /// The card stays where it is while its menu is open ([MainState.holdInScope]): a card's, not a device column's.
   bool get holds => _deviceId == null;
 
+  /// The card is still there: its layout not deleted, its session listed (open, standby or 常用). A device column
+  /// always is.
+  bool get exists {
+    if (_deviceId != null) return true;
+    if (_layoutId case final l?) return state.layoutsInOrder.any((x) => x.id == l);
+    return state.listed.any((e) => e.key == _key) || state.favorites.any((a) => a.key == _key);
+  }
+
   /// The card's title, as the toast names it (a device column has no toast: its id).
   String get name {
     if (_deviceId case final d?) return d;
@@ -192,7 +200,8 @@ class ProjectTarget {
 /// Runs [body] (the menu, open, and what was picked from it) with [target]'s card held where it is in every scope
 /// split ([ProjectTarget.holds]). When it has left the current project or 自由区 by then, the foot of the stage says so
 /// with 撤销 ([name] 已移出 〈项目〉): 撤销 puts 「所有项目」 back if that is what went, else the project's tag (a session's
-/// member with its 备注 and place, a layout's tag at its place) or 自由区. A device column says nothing (as before).
+/// member with its 备注 and place, a layout's tag at its place) or 自由区. A device column says nothing (as before), nor
+/// does a card that is gone (deleted, closed): it did not leave the scope, and there is nothing to put back.
 Future<void> withProjectHold(ProjectTarget? target, String name, Future<void> Function() body) async {
   if (target == null || !target.holds) return body();
   final state = target.state;
@@ -211,7 +220,7 @@ Future<void> withProjectHold(ProjectTarget? target, String name, Future<void> Fu
   } finally {
     state.releaseHold(cardId);
   }
-  if (!inside || state.scope != scope || inScope(scope, target.tags(), state.projects)) return;
+  if (!inside || state.scope != scope || !target.exists || inScope(scope, target.tags(), state.projects)) return;
   final String where;
   if (current == null) {
     where = MainState.freeZoneLabel;
