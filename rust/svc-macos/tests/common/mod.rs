@@ -483,7 +483,11 @@ impl H {
 
     pub fn connect(&self) -> UnixStream {
         let s = UnixStream::connect(&self.sock).unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        // The daemon may close a connection the moment it takes it (the cap of idle ones), and macOS will not set a
+        // timeout on a socket that is closed already (EINVAL). A read on it ends at once all the same.
+        if let Err(e) = s.set_read_timeout(Some(Duration::from_secs(5))) {
+            assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{e}");
+        }
         s
     }
 
