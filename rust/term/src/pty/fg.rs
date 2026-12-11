@@ -25,11 +25,8 @@ pub fn prog_name(argv0: &str) -> String {
 }
 
 /// The names this process goes by: its argv[0] and its executable's file name. A child of the holder that still has
-/// one of them has been forked but is not its program yet. None on Windows, where nothing is forked.
+/// one of them before it was ever seen has been forked but is not its program yet.
 fn own_names() -> &'static [String] {
-    if !cfg!(unix) {
-        return &[];
-    }
     static OWN: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     OWN.get_or_init(|| {
         let argv0 = std::env::args_os().next().map(PathBuf::from);
@@ -47,9 +44,10 @@ impl Fg {
     }
 
     /// `update` with the holder's own names and the reader given. Spawning returns once the child has begun its
-    /// exec, and on macOS a look just then can still find the holder's image (its name, `rapp-term`). That look
-    /// counts as a failed read: nothing in it is taken, so no title, timeline line or `shell` comes from a program
-    /// that never ran. A program in the group further on may have any name.
+    /// exec, and on macOS a look just then can still find the holder's image (its name, `rapp-term`). Before any look
+    /// has worked, that one counts as a failed read: nothing in it is taken, so no title, timeline line or `shell`
+    /// comes from a program that never ran. Once one has, any name is the program's (the shell may `exec rapp-term`),
+    /// and so is any name further on in the group.
     fn update_with(
         &mut self,
         pgrp: Option<i32>,
@@ -60,7 +58,7 @@ impl Fg {
         let before = self.clone();
         if let Some(g) = pgrp {
             let (prog, cwd) = probe(g);
-            if g as u32 == child_pid && prog.as_ref().is_some_and(|p| own.contains(p)) {
+            if !self.probed && g as u32 == child_pid && prog.as_ref().is_some_and(|p| own.contains(p)) {
                 return false;
             }
             if prog.is_some() {
@@ -649,6 +647,9 @@ mod tests {
         // A program of the same name further on is that program.
         assert!(fg.update_with(Some(9), 7, &own, seen("rapp-term")));
         assert_eq!((fg.prog.as_deref(), fg.shell), (Some("rapp-term"), false));
+        // So is the child itself once it has been seen as its program: `exec rapp-term run -- zsh` in the shell.
+        assert!(fg.update_with(Some(7), 7, &own, seen("rapp-term")));
+        assert_eq!((fg.prog.as_deref(), fg.shell, fg.pgrp), (Some("rapp-term"), true, Some(7)));
     }
 
     // Windows: no reader of another process yet (the fallbacks above answer None).

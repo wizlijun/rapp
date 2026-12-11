@@ -264,13 +264,19 @@ fn closed_within(s: &mut std::os::unix::net::UnixStream, wait: Duration) -> bool
 /// Long enough for anything the daemon does at once, however busy the machine.
 const WAIT: Duration = Duration::from_secs(10);
 
+/// A connection the daemon may close the moment it takes it (past the cap of idle ones), so no timeout is set here:
+/// macOS will not set one on a socket that is closed already (EINVAL). `closed_within` sets its own.
+fn connect_maybe_closed(h: &H) -> std::os::unix::net::UnixStream {
+    std::os::unix::net::UnixStream::connect(&h.sock).unwrap()
+}
+
 /// Until a `status` is answered: connections may still be closing.
 fn wait_status_ok(h: &H, what: &str) {
     let deadline = Instant::now() + WAIT;
     loop {
-        let mut s = h.connect();
+        let mut s = connect_maybe_closed(h);
         let mut line = String::new();
-        if s.write_all(b"{\"cmd\":\"status\"}\n").is_ok() {
+        if s.set_read_timeout(Some(WAIT)).is_ok() && s.write_all(b"{\"cmd\":\"status\"}\n").is_ok() {
             let _ = BufReader::new(s).read_line(&mut line);
         }
         if line.contains("\"ok\":true") {
@@ -293,8 +299,8 @@ fn idle_connections_are_capped() {
     });
     let (v, _hello) = h.ask(json!({"cmd":"hello"}));
     assert_eq!(v, json!({"ok":true}));
-    let mut idle: Vec<_> = (0..64).map(|_| h.connect()).collect();
-    let mut extra = h.connect();
+    let mut idle: Vec<_> = (0..64).map(|_| connect_maybe_closed(&h)).collect();
+    let mut extra = connect_maybe_closed(&h);
     assert!(closed_within(&mut extra, WAIT), "the 65th idle connection was kept");
     // Taken in order: the 64th was in before the 65th was turned away, and nothing but its timeout would close it.
     assert!(!closed_within(idle.last_mut().unwrap(), Duration::from_millis(100)), "the 64th idle connection was closed");
@@ -312,7 +318,7 @@ fn idle_connections_time_out() {
         ..Setup::default()
     });
     let started = Instant::now();
-    let mut idle: Vec<_> = (0..64).map(|_| h.connect()).collect();
+    let mut idle: Vec<_> = (0..64).map(|_| connect_maybe_closed(&h)).collect();
     for (n, s) in idle.iter_mut().enumerate() {
         assert!(closed_within(s, WAIT), "idle connection {n} was kept past its timeout");
     }

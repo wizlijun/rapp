@@ -1388,6 +1388,25 @@ async fn get_through_the_relay_goes_on_after_a_break() {
     assert!(!copy.exists() && part(&copy).exists());
 }
 
+/// A giver whose service stops says so to the relay as it goes: the next ask for its file is refused at once, not
+/// after the relay's idle timeout. With nothing on its way the close is not lost (cf. the transfer cut short above).
+#[tokio::test]
+async fn a_giver_that_stops_is_gone_through_the_relay_at_once() {
+    let rig = RelayRig::start().await;
+    let on = json!({"relay": rig.addr, "key": rig.key.to_string()});
+    let a = Rig::start_with(bins(), on.clone()).await;
+    wait_status(&mut Ipc::open(&a.svc, &a.home).await, |s| s["relay"] == "connected").await;
+    let c = Rig::start_with(bins(), on).await;
+    c.knows(&a, &rig.key, &[]).await;
+    let (_, addr) = a.hand(WORK, "a.md", b"one").await;
+    assert_eq!(c.get(&addr).await["fresh"], true);
+    a.svc.stop();
+    let asked = Instant::now();
+    let r = c.get(&addr).await;
+    assert_eq!((&r["stale"], &r["why"]), (&json!(true), &json!("offline")), "the copy it has, said to be old: {r}");
+    assert!(asked.elapsed() < WAIT, "{:?}", asked.elapsed());
+}
+
 /// In a channel the giver can be done while the last bytes still wait for the window: they must not go with its stream.
 #[tokio::test]
 async fn the_end_of_a_file_waits_for_a_slow_reader() {

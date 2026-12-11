@@ -124,9 +124,25 @@ async fn next(s: &mut BiStream) -> Value {
     tokio::time::timeout(WAIT, read_json(s)).await.expect("a watch line in time").unwrap()
 }
 
-/// `fake_load()`'s machine, whose first sample waits until the returned switch is set: until then every `load`
-/// answers `no data`, however fast or slow the machine is.
-fn gated_load() -> (rapp_service::LoadOpts, Arc<std::sync::atomic::AtomicBool>) {
+/// Holds back the first sample of `gated_load()` until `open`, or until it is dropped: a test that fails before it
+/// opens the gate still ends (its runtime waits for the sampler's thread).
+struct Gate(Arc<std::sync::atomic::AtomicBool>);
+
+impl Gate {
+    fn open(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        self.open();
+    }
+}
+
+/// `fake_load()`'s machine, whose first sample waits for the gate: until then every `load` answers `no data`,
+/// however fast or slow the machine is.
+fn gated_load() -> (rapp_service::LoadOpts, Gate) {
     use rapp_service::load::{Sample, Sampler};
     use std::sync::atomic::{AtomicBool, Ordering};
     struct Gated(Box<dyn Sampler>, Arc<AtomicBool>);
@@ -141,20 +157,20 @@ fn gated_load() -> (rapp_service::LoadOpts, Arc<std::sync::atomic::AtomicBool>) 
     let (mut opts, open) = (fake_load(), Arc::new(AtomicBool::new(false)));
     let (inner, gate) = (opts.sampler.clone(), open.clone());
     opts.sampler = Arc::new(move || Box::new(Gated(inner(), gate.clone())));
-    (opts, open)
+    (opts, Gate(open))
 }
 
 #[tokio::test]
 async fn load_answers_a_snapshot() {
     let (home, bins) = (tempfile::tempdir().unwrap(), bins());
     service_json(home.path());
-    let (load, open) = gated_load();
+    let (load, gate) = gated_load();
     let svc = service_with_load(home.path(), bins.path(), Some(load)).await;
     let a = TestService { id: String::new(), svc, home, bins };
     let (_ep, conn) = b(&a).await;
     // Asked before the first sample, as on a busy machine: a failure, which is logged.
     assert_eq!(req(&conn, json!({"op":"load"})).await, json!({"ok":false,"error":"no data"}));
-    open.store(true, std::sync::atomic::Ordering::SeqCst);
+    gate.open();
     let r = req_ok(&conn, json!({"op":"load"})).await;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let at = r["at"].as_u64().unwrap();
