@@ -610,7 +610,13 @@ async fn without_say_nothing_is_sent() {
 /// While the component is on, its terminal's row says that it is the Host Agent terminal, to other devices too.
 #[tokio::test]
 async fn the_host_is_marked_while_the_component_is_on() {
-    let a = Rig::start(host_opts(), |root| saved(root, settings(root))).await;
+    // Marked only while the patrol runs, in a Host directory that is there (host-xiaodi spec).
+    let a = Rig::start(host_opts(), |root| {
+        let mut s = settings(root);
+        (s["patrol"], s["dir"]) = (json!(true), json!(root));
+        saved(root, s)
+    })
+    .await;
     a.until("a line", |a| !a.lines("got").is_empty()).await;
     let end = Instant::now() + LONG;
     loop {
