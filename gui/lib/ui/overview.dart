@@ -15,7 +15,7 @@ import 'access_setup.dart' show openAccessPage;
 import 'ai_usage_card.dart' show aiUsageCardOf, openAiUsageDetail;
 import 'card_detail.dart' show CardDetail;
 import 'card_lines.dart' show cardLines;
-import 'card_menu.dart' show CardGestures, CardMenu, CardMenuAction, showCardMenu;
+import 'card_menu.dart' show CardGestures, CardMenu, CardMenuAction, cardMoreGlyphSize, showCardMenu;
 import 'components_page.dart' show componentsSourceOf, openComponentsPage;
 import 'controls.dart' show RappButton, RappMenuItem, menuAt, showRappMenu;
 import 'inbound.dart';
@@ -1398,7 +1398,7 @@ class _ColumnMore extends StatelessWidget {
           key: Key('column-$keyName-menu'),
           borderRadius: BorderRadius.circular(t.r),
           onTap: open,
-          child: SizedBox.square(dimension: 44, child: Icon(Icons.more_horiz, size: 18, color: t.muted)),
+          child: SizedBox.square(dimension: 44, child: Icon(Icons.more_horiz, size: cardMoreGlyphSize, color: t.muted)),
         ),
       );
     });
