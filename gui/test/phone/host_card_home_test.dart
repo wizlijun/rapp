@@ -114,6 +114,21 @@ void main() {
     expect(nav.now, PhoneView.session);
   });
 
+  testWidgets('only_crew_works_no_empty_list_and_the_count_row_takes_you_there', (tester) async {
+    // Nothing waits, nothing else works: only the Host's crew. No 「我的设备」 as if the page were empty, and
+    // 「1 个在干活」 is a row that does something: it scrolls to the crew under the Host card.
+    await boot(tester, crew: [
+      TermRow('term:pty:c1', 'c1', 'zsh', null, 1, 0, 1, false, false,
+          fg: 'codex', by: const TermBy('ma', 'term:pty:hma', 'h'), ps: const TermPs('working', since: 10, seq: 1)),
+    ]);
+    expect(find.text('我的设备'), findsNothing);
+    final count = find.ancestor(of: find.textContaining('1 个在干活'), matching: find.byType(InkWell)).first;
+    expect(tester.widget<InkWell>(count).onTap, isNotNull);
+    await tester.tap(count);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('phone-crew-ma/term:pty:c1')).hitTestable(), findsOneWidget);
+  });
+
   testWidgets('working_host_without_card_keeps_its_row', (tester) async {
     await boot(tester, state: 'working');
     // B 机's Host has no card (its presence not known here): its working row stays, marked Host.

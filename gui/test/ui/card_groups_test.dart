@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/embed/session_port.dart' show ReadyEvent, TrafficEvent;
 import 'package:rapp/host_presence.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
@@ -48,6 +49,7 @@ void main() {
   late _State s;
   late _Mon m;
   late Directory tmp;
+  late FakeSessionPort port;
   var sid = 0;
 
   Future<void> flush() => Future<void>.delayed(Duration.zero);
@@ -83,7 +85,8 @@ void main() {
       }
     };
     m = _Mon();
-    s = _State(hub: HubClient(t), data: DataDir(tmp.path), prefs: UiPrefs(), port: FakeSessionPort(), monitor: m);
+    port = FakeSessionPort();
+    s = _State(hub: HubClient(t), data: DataDir(tmp.path), prefs: UiPrefs(), port: port, monitor: m);
     addTearDown(() {
       s.dispose();
       m.dispose();
@@ -198,6 +201,35 @@ void main() {
     final col = at(tester, find.byKey(const Key('column-m1')));
     expect(at(tester, block('c1')).left, col.left);
     expect(at(tester, block('p1')).left, col.left);
+  });
+
+  testWidgets('filtered_one_flat_list_in_its_old_order_one_more', (tester) async {
+    // Under the counts row's filter the column is as it was before the groups: one list, terminals and apps mixed in
+    // their kept order, one 「还有 N 个」 (column-m1-more).
+    final opened = ['m1/term:pty:p1', 'm1/com.x.A', 'm1/term:pty:p2', 'm1/com.x.B', 'm1/term:pty:p3', 'm1/com.x.C', 'm1/term:pty:p4'];
+    await boot(tester, terms: [for (var i = 1; i <= 4; i++) _row('p$i', activity: i)], apps: opened);
+    for (var i = 1; i <= opened.length; i++) {
+      port.emit(ReadyEvent(i, 'x'));
+      port.emit(TrafficEvent(i, 0, 1));
+    }
+    await tester.pump();
+    s.toggleWallFilter(WallFilter.busy);
+    await tester.pump();
+    expect(find.byKey(const Key('column-m1-term-more')), findsNothing);
+    expect(find.byKey(const Key('column-m1-desk-more')), findsNothing);
+    expect(find.descendant(of: find.byKey(const Key('column-m1-more')), matching: find.text('还有 1 个')), findsOneWidget);
+    s.openColumnMore('m1', true);
+    await tester.pump();
+    Finder of(String a) => find.byKey(Key('block-$a'));
+    for (final a in opened) {
+      expect(of(a), findsOneWidget, reason: a);
+    }
+    final col = at(tester, find.byKey(const Key('column-m1')));
+    expect({for (final a in opened) at(tester, of(a)).left}, {col.left});
+    // Mixed, not terminals first: the apps are not all below the terminals.
+    final termTops = [for (final a in opened) if (a.contains('term:')) at(tester, of(a)).top];
+    final appTops = [for (final a in opened) if (!a.contains('term:')) at(tester, of(a)).top];
+    expect(appTops.reduce((a, b) => a < b ? a : b), lessThan(termTops.reduce((a, b) => a > b ? a : b)));
   });
 
   testWidgets('each_group_its_own_more_at_its_end_one_level_in', (tester) async {
