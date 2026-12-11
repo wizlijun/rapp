@@ -79,10 +79,13 @@ static SEQ: AtomicU64 = AtomicU64::new(0);
 /// Only https, or http to this machine (a test, a Worker run by hand).
 fn base_ok(base: &str) -> Option<String> {
     let base = base.trim().trim_end_matches('/');
-    let (https, rest) = match base.strip_prefix("https://") {
-        Some(r) => (true, r),
-        None => (false, base.strip_prefix("http://")?),
+    let (scheme, after) = base.split_once("://")?;
+    let https = match scheme.to_ascii_lowercase().as_str() {
+        "https" => true,
+        "http" => false,
+        _ => return None,
     };
+    let rest = after;
     if rest.is_empty() || rest.contains(['/', '?', '#', '@', ' ']) || !rest.is_ascii() {
         return None;
     }
@@ -90,10 +93,10 @@ fn base_ok(base: &str) -> Option<String> {
     if host.is_empty() {
         return None;
     }
-    if !https && !matches!(host, "127.0.0.1" | "localhost" | "::1") {
+    if !https && !matches!(host.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost" | "::1") {
         return None;
     }
-    Some(base.to_string())
+    Some(format!("{}://{after}", scheme.to_ascii_lowercase()))
 }
 
 fn quote(s: &str) -> String {
@@ -132,7 +135,7 @@ impl Worker {
         });
         let mut scratch = Scratch(Vec::new());
         let file = self.scratch_file(&mut scratch, "json")?;
-        std::fs::write(&file, body.to_string()).map_err(|_| WErr::Failed)?;
+        write_private(&file, body.to_string().as_bytes()).map_err(|_| WErr::Failed)?;
         let v = self.post("/publish", "application/json", &file, token, &[], &mut scratch).await?;
         v["url"].as_str().filter(|u| !u.is_empty()).map(str::to_string).ok_or(WErr::Failed)
     }
@@ -224,16 +227,32 @@ impl Worker {
 }
 
 fn make_dir(p: &Path) -> std::io::Result<()> {
-    if p.is_dir() {
-        return Ok(());
-    }
-    std::fs::create_dir_all(p)?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700))?;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(p)?;
+        if std::fs::metadata(p)?.permissions().mode() & 0o777 != 0o700 {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(())
     }
-    Ok(())
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(p)
+    }
+}
+
+/// A file only this user can read: it holds the edit token.
+fn write_private(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(p)?.write_all(bytes)
 }
 
 #[cfg(test)]
@@ -243,34 +262,32 @@ mod tests {
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 
-    fn tmp() -> PathBuf {
-        std::env::temp_dir().join(format!("rapp-worker-test-{}", std::process::id()))
+    /// A folder of its own for one test, removed with it.
+    fn dir() -> tempfile::TempDir {
+        tempfile::tempdir().unwrap()
     }
 
-    fn png() -> PathBuf {
-        let p = tmp().join("a.png");
-        make_dir(&tmp()).unwrap();
+    fn png(d: &Path) -> PathBuf {
+        let p = d.join("a.png");
         std::fs::write(&p, b"\x89PNG\r\n\x1a\nxxxx").unwrap();
         p
     }
 
-    fn out() -> PathBuf {
-        tmp().join("out")
-    }
-
-    fn client(w: &FakeWorker) -> Worker {
-        Worker::new(&w.base, Secret("K3y".into()), tmp()).unwrap()
+    fn client(w: &FakeWorker, d: &Path) -> Worker {
+        Worker::new(&w.base, Secret("K3y".into()), d.join("tmp")).unwrap()
     }
 
     #[tokio::test]
     async fn publishes_and_uploads_with_the_key_on_stdin_only() {
+        let d = dir();
         let w = FakeWorker::start("K3y").await;
-        let c = Worker::new(&w.base, Secret("K3y".into()), tmp()).unwrap();
+        let c = client(&w, d.path());
         assert_eq!(
             c.publish("2026-12-11-a-abc", TOKEN, "<p>x</p>", 2_592_000, "a.md").await.unwrap(),
             format!("{}/2026-12-11-a-abc", w.base)
         );
-        let up = c.upload(&png(), "image/png", TOKEN, 3_153_600_000, "a.png").await.unwrap();
+        let img = png(d.path());
+        let up = c.upload(&img, "image/png", TOKEN, 3_153_600_000, "a.png").await.unwrap();
         assert!(up.url.starts_with(&format!("{}/f/", w.base)) && up.ext == "png");
         assert_eq!(up.id.len(), 12);
         let s = w.seen();
@@ -279,33 +296,43 @@ mod tests {
         let body: Value = serde_json::from_slice(&s[0].body).unwrap();
         assert_eq!((body["html"].as_str(), body["expires_in_seconds"].as_u64()), (Some("<p>x</p>"), Some(2_592_000)));
         assert_eq!(body["metadata"]["source_ext"], "md");
-        let argv = c.args("/upload", "image/png", &png(), &out(), &[]).join(" ");
+        let argv = c.args("/upload", "image/png", &img, &d.path().join("out"), &[]).join(" ");
         assert!(!argv.contains("Bearer") && !argv.contains(TOKEN) && !argv.contains("K3y"));
         // Nothing of the request stays behind.
-        let left = std::fs::read_dir(tmp()).unwrap().filter_map(Result::ok).filter(|e| e.file_name().to_string_lossy().starts_with("link-")).count();
-        assert_eq!(left, 0);
+        assert_eq!(std::fs::read_dir(d.path().join("tmp")).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scratch_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir();
+        let tmp = d.path().join("tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+        make_dir(&tmp).unwrap();
+        assert_eq!(std::fs::metadata(&tmp).unwrap().permissions().mode() & 0o777, 0o700);
+        let f = tmp.join("x");
+        write_private(&f, b"t").unwrap();
+        assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
     #[tokio::test]
     async fn what_the_worker_answers_becomes_a_word() {
+        let d = dir();
+        let img = png(d.path());
         let w = FakeWorker::start("K3y").await;
-        let c = client(&w);
-        let bad = Worker::new(&w.base, Secret("other".into()), tmp()).unwrap();
+        let c = client(&w, d.path());
+        let bad = Worker::new(&w.base, Secret("other".into()), d.path().join("tmp")).unwrap();
         assert_eq!(bad.publish("2026-12-11-a-abc", TOKEN, "x", 60, "a.md").await, Err(WErr::BadKey));
-        let p = |c: &Worker| {
-            let c = c.base.clone();
-            let k = Secret("K3y".into());
-            Worker::new(&c, k, tmp()).unwrap()
-        };
-        let c = p(&c);
         w.next(409, r#"{"error":"slug_conflict"}"#);
         assert_eq!(c.publish("2026-12-11-a-abc", TOKEN, "x", 60, "a.md").await, Err(WErr::Conflict));
         w.next(413, "too big");
-        assert_eq!(c.upload(&png(), "image/png", TOKEN, 60, "a.png").await.unwrap_err(), WErr::TooBig);
+        assert_eq!(c.upload(&img, "image/png", TOKEN, 60, "a.png").await.unwrap_err(), WErr::TooBig);
         w.next(415, "no");
-        assert_eq!(c.upload(&png(), "image/png", TOKEN, 60, "a.png").await.unwrap_err(), WErr::Unsupported);
+        assert_eq!(c.upload(&img, "image/png", TOKEN, 60, "a.png").await.unwrap_err(), WErr::Unsupported);
         w.next(503, "down");
-        assert_eq!(c.upload(&png(), "image/png", TOKEN, 60, "a.png").await.unwrap_err(), WErr::Failed);
+        assert_eq!(c.upload(&img, "image/png", TOKEN, 60, "a.png").await.unwrap_err(), WErr::Failed);
         w.next(200, "<html>");
         assert_eq!(c.publish("2026-12-11-a-abc", TOKEN, "x", 60, "a.md").await, Err(WErr::Failed));
         w.next(404, "nope");
@@ -313,8 +340,8 @@ mod tests {
         w.next(405, "nope");
         assert_eq!(c.publish("2026-12-11-a-abc", TOKEN, "x", 60, "a.md").await, Err(WErr::NotWorker));
         // A Chinese name sends no X-Filename; an ASCII one does.
-        c.upload(&png(), "image/png", TOKEN, 60, "图.png").await.unwrap();
-        c.upload(&png(), "image/png", TOKEN, 60, "b.png").await.unwrap();
+        c.upload(&img, "image/png", TOKEN, 60, "图.png").await.unwrap();
+        c.upload(&img, "image/png", TOKEN, 60, "b.png").await.unwrap();
         let s = w.seen();
         let n = s.len();
         assert_eq!((s[n - 2].filename.clone(), s[n - 1].filename.clone()), (None, Some("b.png".to_string())));
@@ -326,34 +353,43 @@ mod tests {
             let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             l.local_addr().unwrap().port()
         };
-        let none = Worker::new(&format!("http://127.0.0.1:{port}"), Secret("K3y".into()), tmp()).unwrap();
+        let none = Worker::new(&format!("http://127.0.0.1:{port}"), Secret("K3y".into()), d.path().join("tmp")).unwrap();
         assert_eq!(none.publish("2026-12-11-a-abc", TOKEN, "x", 60, "a.md").await, Err(WErr::NoWorker));
     }
 
     #[test]
     fn only_https_or_loopback_http() {
-        for ok in ["https://s.example", "https://s.example/", "http://127.0.0.1:9", "http://localhost:9"] {
-            assert!(Worker::new(ok, Secret("k".into()), tmp()).is_ok(), "{ok}");
+        let t = || PathBuf::from("t");
+        for ok in ["https://s.example", "https://s.example/", "http://127.0.0.1:9", "http://localhost:9", "HTTPS://s.example", "Http://127.0.0.1:9"] {
+            assert!(Worker::new(ok, Secret("k".into()), t()).is_ok(), "{ok}");
         }
-        for no in ["http://s.example", "ftp://x", "s.example", "", "https://"] {
-            assert!(Worker::new(no, Secret("k".into()), tmp()).is_err(), "{no}");
+        for no in ["http://s.example", "HTTP://s.example", "ftp://x", "s.example", "", "https://"] {
+            assert!(Worker::new(no, Secret("k".into()), t()).is_err(), "{no}");
         }
-        assert!(Worker::new("https://s", Secret(String::new()), tmp()).is_err());
-        assert!(!format!("{:?}", Worker::new("https://s", Secret("SECRETKEY".into()), tmp()).unwrap()).contains("SECRETKEY"));
+        assert_eq!(Worker::new("HTTPS://s.example/", Secret("k".into()), t()).unwrap().base, "https://s.example");
+        assert!(Worker::new("https://s", Secret(String::new()), t()).is_err());
+        assert!(!format!("{:?}", Worker::new("https://s", Secret("SECRETKEY".into()), t()).unwrap()).contains("SECRETKEY"));
     }
 
     #[test]
     fn config_escapes() {
-        let c = Worker::new("https://s", Secret(r#"a"b\c"#.into()), tmp()).unwrap();
+        let c = Worker::new("https://s", Secret(r#"a"b\c"#.into()), PathBuf::from("t")).unwrap();
         assert_eq!(c.config("t"), "header = \"Authorization: Bearer a\\\"b\\\\c\"\nheader = \"X-Edit-Token: t\"\n");
-        assert!(Worker::new("https://s", Secret("a\nb".into()), tmp()).is_err());
+        assert!(Worker::new("https://s", Secret("a\nb".into()), PathBuf::from("t")).is_err());
     }
 
     #[test]
     fn errors_become_fails() {
-        assert_eq!(Fail::from(WErr::Conflict).word(), "worker failed");
-        assert_eq!(Fail::from(WErr::BadKey).word(), "bad key");
-        assert_eq!(Fail::from(WErr::Unsupported).word(), "unsupported kind");
-        assert_eq!(Fail::from(WErr::NoWorker).word(), "no worker");
+        for (e, word) in [
+            (WErr::Conflict, "worker failed"),
+            (WErr::BadKey, "bad key"),
+            (WErr::NotWorker, "not a worker"),
+            (WErr::Unsupported, "unsupported kind"),
+            (WErr::TooBig, "too big"),
+            (WErr::NoWorker, "no worker"),
+            (WErr::Failed, "worker failed"),
+        ] {
+            assert_eq!(Fail::from(e).word(), word, "{e:?}");
+        }
     }
 }
