@@ -37,7 +37,7 @@ void main() {
     return s;
   }
 
-  const desktop = TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.windows});
+  const desktop = TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.linux, TargetPlatform.windows});
 
   testWidgets('the default follows what is installed, a choice stays', (t) async {
     expect(make(ime: true).voice, isNull);
@@ -50,7 +50,7 @@ void main() {
     final s = make(ime: true, chosen: false);
     expect(s.voiceSwitchable, isFalse);
     expect(s.voice, isNotNull);
-  }, variant: const TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.iOS, TargetPlatform.android}));
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android}));
 
   testWidgets('the settings: only the switch while off, the rest with it', (t) async {
     final s = make();

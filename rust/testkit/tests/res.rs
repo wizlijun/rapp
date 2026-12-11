@@ -2737,7 +2737,7 @@ async fn an_old_device_is_unsupported() {
 
 /// `list`, and that files can be opened on the device it is of, where they can.
 fn with_opens(mut list: Value) -> Value {
-    if cfg!(target_os = "macos") {
+    if cfg!(any(target_os = "macos", target_os = "linux")) {
         list["opens"] = json!(true);
     }
     list
@@ -2750,7 +2750,7 @@ impl Rig {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tokio::test]
 async fn a_file_is_opened_on_its_device() {
     let rig = RelayRig::start().await;
@@ -2779,7 +2779,7 @@ async fn a_file_is_opened_on_its_device() {
     a.log_has_no("报告");
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tokio::test]
 async fn hub_opens_a_file_on_its_device() {
     let key = Key::new_local();
@@ -2801,7 +2801,7 @@ async fn hub_opens_a_file_on_its_device() {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 #[tokio::test]
 async fn no_file_is_opened_on_another_system() {
     let a = Rig::start_on(bins()).await;

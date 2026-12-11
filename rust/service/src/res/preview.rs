@@ -100,9 +100,11 @@ impl Default for Previews {
     fn default() -> Self {
         #[cfg(target_os = "macos")]
         let convert: Option<Arc<dyn Convert>> = Some(Arc::new(MacConvert));
+        #[cfg(target_os = "linux")]
+        let convert: Option<Arc<dyn Convert>> = LinuxConvert::detect().map(|c| Arc::new(c) as Arc<dyn Convert>);
         #[cfg(windows)]
         let convert: Option<Arc<dyn Convert>> = Some(Arc::new(super::preview_win::WinConvert));
-        #[cfg(not(any(target_os = "macos", windows)))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
         let convert = None;
         Previews::with(convert, Limits::default())
     }
@@ -649,6 +651,221 @@ impl Convert for MacConvert {
     }
 }
 
+/// The pixels in what `ffprobe -show_entries stream=width,height -of csv=p=0:s=x` prints (with optional rotation swap).
+#[cfg(target_os = "linux")]
+fn ffprobe_size(out: &str) -> Option<(u32, u32)> {
+    let mut dims = None;
+    let mut swap = false;
+    for raw in out.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if dims.is_none() {
+            if let Some((w, h)) = raw.split_once('x') {
+                if let (Ok(w), Ok(h)) = (w.trim().parse::<u32>(), h.trim().parse::<u32>()) {
+                    if w > 0 && h > 0 {
+                        dims = Some((w, h));
+                        continue;
+                    }
+                }
+            }
+        }
+        if let Ok(rot) = raw.parse::<i32>() {
+            if rot.abs() % 180 == 90 {
+                swap = true;
+            }
+        }
+    }
+    dims.map(|(w, h)| if swap { (h, w) } else { (w, h) })
+}
+
+/// The total duration in microseconds from `ffprobe -show_entries format=duration -of default=nw=1:nk=1`.
+#[cfg(target_os = "linux")]
+fn ffprobe_duration_us(out: &str) -> Option<u64> {
+    out.lines()
+        .find_map(|l| l.trim().parse::<f64>().ok())
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .map(|s| (s * 1_000_000.0) as u64)
+        .filter(|us| *us > 0)
+}
+
+/// The last percentage from `ffmpeg -progress pipe:1` output (`out_time_us=` / `progress=end`).
+#[cfg(target_os = "linux")]
+fn ffmpeg_pct(chunk: &str, total_us: u64) -> Option<u8> {
+    if total_us == 0 {
+        return None;
+    }
+    chunk.lines().rev().find_map(|l| {
+        let l = l.trim();
+        if l == "progress=end" {
+            return Some(100);
+        }
+        let us = l.strip_prefix("out_time_us=")?.trim().parse::<i64>().ok()?;
+        if us < 0 {
+            return None;
+        }
+        Some(((us as u128 * 100) / u128::from(total_us)).min(100) as u8)
+    })
+}
+
+/// Previews on Linux / Omarchy with `ffprobe` and `ffmpeg`, run at background CPU priority (`nice -n 10`).
+#[cfg(target_os = "linux")]
+pub struct LinuxConvert {
+    ffmpeg: PathBuf,
+    ffprobe: PathBuf,
+    nice: Option<PathBuf>,
+}
+
+#[cfg(target_os = "linux")]
+impl LinuxConvert {
+    const LOOK_WAIT: Duration = Duration::from_secs(60);
+    const OUT_MOST: usize = 64 << 10;
+
+    /// Returns `Some` when both `ffmpeg` and `ffprobe` are installed; `None` degrades gracefully to `no preview`.
+    pub fn detect() -> Option<Self> {
+        Some(Self {
+            ffmpeg: Self::find_tool("ffmpeg")?,
+            ffprobe: Self::find_tool("ffprobe")?,
+            nice: Self::find_tool("nice"),
+        })
+    }
+
+    fn find_tool(name: &str) -> Option<PathBuf> {
+        if let Some(path) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path) {
+                let p = dir.join(name);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+        let fallback = PathBuf::from("/usr/bin").join(name);
+        fallback.is_file().then_some(fallback)
+    }
+
+    fn run(&self, tool: &Path, args: &[&std::ffi::OsStr], until: Instant, seen: &(dyn Fn(&str) + Sync)) -> Result<String, String> {
+        use std::process::{Command, Stdio};
+        let mut cmd = match &self.nice {
+            Some(nice) => {
+                let mut c = Command::new(nice);
+                c.args(["-n", "10"]).arg(tool);
+                c
+            }
+            None => Command::new(tool),
+        };
+        cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| e.kind().to_string())?;
+        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+        std::thread::scope(|scope| {
+            let printed = scope.spawn(move || stdout.map(|s| Self::read(s, seen)).unwrap_or_default());
+            scope.spawn(move || stderr.map(|s| Self::read(s, &|_| {})));
+            let ended = loop {
+                match child.try_wait() {
+                    Ok(Some(status)) if status.success() => break Ok(()),
+                    Ok(Some(status)) => break Err(status.to_string()),
+                    Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(200)),
+                    Ok(None) => break Err("too long".to_string()),
+                    Err(e) => break Err(e.kind().to_string()),
+                }
+            };
+            if ended.is_err() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            let printed = printed.join().unwrap_or_default();
+            ended.map(|()| printed)
+        })
+    }
+
+    fn read(mut out: impl Read, seen: &(dyn Fn(&str) + Sync)) -> String {
+        let (mut all, mut line, mut buf) = (String::new(), String::new(), [0; 4096]);
+        while let Ok(n @ 1..) = out.read(&mut buf) {
+            let text = String::from_utf8_lossy(&buf[..n]);
+            if all.len() < Self::OUT_MOST {
+                all.push_str(&text);
+            }
+            line.push_str(&text);
+            seen(&line);
+            match line.rfind(['\r', '\n']) {
+                Some(end) => drop(line.drain(..=end)),
+                None if line.len() > Self::OUT_MOST => line.clear(),
+                None => {}
+            }
+        }
+        all
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Convert for LinuxConvert {
+    fn image_size(&self, src: &Path) -> Result<(u32, u32), String> {
+        let o = std::ffi::OsStr::new;
+        let args = [
+            o("-v"), o("error"),
+            o("-protocol_whitelist"), o("file"),
+            o("-select_streams"), o("v:0"),
+            o("-show_entries"), o("stream=width,height:stream_side_data=rotation"),
+            o("-of"), o("csv=p=0:s=x"),
+            src.as_os_str(),
+        ];
+        let out = self.run(&self.ffprobe, &args, Instant::now() + Self::LOOK_WAIT, &|_| {})?;
+        ffprobe_size(&out).ok_or_else(|| "no size".to_string())
+    }
+
+    fn image(&self, src: &Path, dst: &Path, longest: Option<u32>, until: Instant) -> Result<(), String> {
+        let o = std::ffi::OsStr::new;
+        let filter = longest.map(|z| format!("scale=w='min({z},iw)':h='min({z},ih)':force_original_aspect_ratio=decrease"));
+        let mut args: Vec<&std::ffi::OsStr> = vec![
+            o("-y"), o("-v"), o("error"),
+            o("-protocol_whitelist"), o("file"),
+            o("-i"), src.as_os_str(),
+            o("-frames:v"), o("1"),
+        ];
+        if let Some(vf) = &filter {
+            args.extend([o("-vf"), o(vf)]);
+        }
+        args.extend([o("-q:v"), o("3"), o("-f"), o("mjpeg"), dst.as_os_str()]);
+        self.run(&self.ffmpeg, &args, until, &|_| {}).map(drop)
+    }
+
+    fn video(&self, src: &Path, dst: &Path, until: Instant, pct: &(dyn Fn(u8) + Sync)) -> Result<(), String> {
+        let o = std::ffi::OsStr::new;
+        let probe_args = [
+            o("-v"), o("error"),
+            o("-protocol_whitelist"), o("file"),
+            o("-show_entries"), o("format=duration"),
+            o("-of"), o("default=nw=1:nk=1"),
+            src.as_os_str(),
+        ];
+        let total_us = self
+            .run(&self.ffprobe, &probe_args, Instant::now() + Self::LOOK_WAIT, &|_| {})
+            .ok()
+            .and_then(|s| ffprobe_duration_us(&s))
+            .unwrap_or(0);
+        let vf = "scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease,scale='max(2,trunc(iw/2)*2)':'max(2,trunc(ih/2)*2)'";
+        let args = [
+            o("-y"), o("-v"), o("error"),
+            o("-protocol_whitelist"), o("file"),
+            o("-i"), src.as_os_str(),
+            o("-vf"), o(vf),
+            o("-c:v"), o("libx264"),
+            o("-preset"), o("veryfast"),
+            o("-crf"), o("26"),
+            o("-pix_fmt"), o("yuv420p"),
+            o("-movflags"), o("+faststart"),
+            o("-c:a"), o("aac"),
+            o("-b:a"), o("96k"),
+            o("-progress"), o("pipe:1"),
+            o("-nostats"),
+            o("-f"), o("mp4"),
+            dst.as_os_str(),
+        ];
+        let seen = |text: &str| {
+            if let Some(p) = ffmpeg_pct(text, total_us) {
+                pct(p);
+            }
+        };
+        self.run(&self.ffmpeg, &args, until, &seen).map(drop)
+    }
+}
+
 /// What makes a preview is tested where previews are made: a Mac, and its parts on Linux. On Windows the paths of the
 /// temporary directories (`\\?\C:\…`) are not ones a preview is kept for.
 #[cfg(test)]
@@ -1133,5 +1350,58 @@ pub(crate) mod tests {
         MacConvert.image(&src, &dst, Some(150), Instant::now() + Duration::from_secs(30)).unwrap();
         assert_eq!(fs::read(&dst).unwrap()[..2], [0xFF, 0xD8]);
         assert_eq!(MacConvert.image_size(&dst), Ok((150, 100)));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ffprobe_and_ffmpeg_parsers() {
+        assert_eq!(ffprobe_size("4000x3000\n"), Some((4000, 3000)));
+        assert_eq!(ffprobe_size("4000x3000\n-90\n"), Some((3000, 4000)));
+        assert_eq!(ffprobe_size("4000x3000\n180\n"), Some((4000, 3000)));
+        assert_eq!(ffprobe_size("0x3000\n"), None);
+        assert_eq!(ffprobe_size(""), None);
+        assert_eq!(ffprobe_duration_us("12.500000\n"), Some(12_500_000));
+        assert_eq!(ffprobe_duration_us("N/A\n"), None);
+        assert_eq!(ffmpeg_pct("out_time_us=5000000\n", 10_000_000), Some(50));
+        assert_eq!(ffmpeg_pct("out_time_us=15000000\n", 10_000_000), Some(100));
+        assert_eq!(ffmpeg_pct("progress=end\n", 10_000_000), Some(100));
+        assert_eq!(ffmpeg_pct("out_time_us=5000000\n", 0), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_ffmpeg_reads_scales_image_and_transcodes_video() {
+        let Some(conv) = LinuxConvert::detect() else { return };
+        let t = tempfile::tempdir().unwrap();
+        let (w, h) = (300u32, 200u32);
+        let row = (w * 3).div_ceil(4) * 4;
+        let mut bmp = [&b"BM"[..], &(54 + row * h).to_le_bytes(), &[0; 4], &54u32.to_le_bytes()].concat();
+        bmp.extend([&40u32.to_le_bytes()[..], &w.to_le_bytes(), &h.to_le_bytes(), &1u16.to_le_bytes(), &24u16.to_le_bytes()].concat());
+        bmp.extend([0u32, row * h, 2835, 2835, 0, 0].iter().flat_map(|n| n.to_le_bytes()));
+        for y in 0..h {
+            let mut line: Vec<u8> = (0..w).flat_map(|x| [x as u8, y as u8, 128]).collect();
+            line.resize(row as usize, 0);
+            bmp.extend(line);
+        }
+        let (src, dst) = (t.path().join("a.bmp"), t.path().join("a.bmp.jpg.part"));
+        fs::write(&src, bmp).unwrap();
+        assert_eq!(conv.image_size(&src), Ok((300, 200)));
+        conv.image(&src, &dst, Some(150), Instant::now() + Duration::from_secs(30)).unwrap();
+        assert_eq!(fs::read(&dst).unwrap()[..2], [0xFF, 0xD8]);
+        assert_eq!(conv.image_size(&dst), Ok((150, 100)));
+
+        // Also verify video preview generation and faststart moov dimension parsing.
+        let vsrc = t.path().join("in.mp4");
+        let vdst = t.path().join("in.mp4.part");
+        let status = std::process::Command::new(&conv.ffmpeg)
+            .args(["-y", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=320x240:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .arg(&vsrc)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let pcts = Mutex::new(Vec::new());
+        conv.video(&vsrc, &vdst, Instant::now() + Duration::from_secs(30), &|p| pcts.lock().unwrap().push(p)).unwrap();
+        assert_eq!(mp4_sides(&vdst), Some((320, 240)));
+        assert!(pcts.lock().unwrap().iter().any(|&p| p > 0), "expected progress updates");
     }
 }

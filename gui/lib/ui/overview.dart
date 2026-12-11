@@ -994,7 +994,9 @@ class _Column extends StatelessWidget {
     final LocalRowWiring? localWiring = id != null
         ? null
         : (
-            onFront: defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.windows
+            onFront: defaultTargetPlatform == TargetPlatform.macOS ||
+                    defaultTargetPlatform == TargetPlatform.linux ||
+                    defaultTargetPlatform == TargetPlatform.windows
                 ? state.frontLocalTerm
                 : null,
             onAnswer: localId == null

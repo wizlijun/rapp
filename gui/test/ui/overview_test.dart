@@ -3182,10 +3182,11 @@ void main() {
       expect(find.byKey(const Key('column-local-fold')), findsOneWidget);
     });
 
-    testWidgets('Linux desktop: 本机 column shows non-clickable LocalTerms and no 不锁屏 switch',
+    testWidgets('Linux desktop: 本机 column shows clickable LocalTerms and no 不锁屏 switch',
         variant: TargetPlatformVariant.only(TargetPlatform.linux), (tester) async {
-      await boot(tester, localOs: DeviceOs.omarchy);
-      final m = await showPc(tester);
+      final m = _Mon();
+      await boot(tester, localOs: DeviceOs.omarchy, monitor: m);
+      await showPc(tester, m);
       m.load = DeviceLoad.fromJson(noLockLine('local', true));
       m.notifyListeners();
       await tester.pump();
@@ -3193,16 +3194,18 @@ void main() {
       expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
       expect(find.byKey(const Key('column-local-no-lock')), findsNothing);
 
-      // A local rapp terminal auto-opens the 本机 column with non-clickable rows on Linux and no 不锁屏 switch (no 桌面 card).
+      // A local rapp terminal auto-opens the 本机 column with clickable rows on Linux and no 不锁屏 switch (no 桌面 card).
       m.setTerms(terms([('term:pty:lin1', null)]));
       await tester.pump();
       expect(find.byKey(const Key('local-terms')), findsOneWidget);
       final row = find.byKey(const Key('local-term-term:pty:lin1'));
       expect(row, findsOneWidget);
-      expect(find.descendant(of: row, matching: find.byType(InkWell)), findsNothing);
-      expect(find.ancestor(of: row, matching: find.byType(InkWell)), findsNothing);
       // 本机 has no 桌面 card, so no 不锁屏 switch.
       expect(find.byKey(const Key('no-lock-local')), findsNothing);
+
+      await tester.tap(row);
+      await tester.pump();
+      expect(m.fronted, ['term:pty:lin1']);
     });
 
     testWidgets('Windows desktop: 本机 column shows clickable LocalTerms and no 不锁屏 switch',
