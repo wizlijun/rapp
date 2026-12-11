@@ -4283,6 +4283,30 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 旧版服务的设备：灵魂矩阵 tab 能打开，滑块灰着，写「这台设备的 rApp 版本太旧，升级后才能在这里改」
 - [ ] 这台 Mac 的 `脾气.md` 迁移（规格 §6）：装上含灵魂矩阵的版本以后，按 §6 的表在 Host 目录上做一次，**先给东家过目再写**（没做）
 
+## Host 审查小问题一起修（fix/host-minors，2026-12-11）
+
+改了命令闸、Host 启动检查、install、rename、host_set 超时和设置页写入。只跑过单元测试和 widget 测试，没上真机。
+
+- [ ] 命令闸：东家放开过 agy 这一类后，经 `rapp term` 发 `cd sub && agy --settings x.json`（x.json 是 strict）：出确认卡片，算「改安全设置本身」；`agy --settings /绝对路径/x.json` 照常放行
+- [ ] Host 启动命令写 `agy --settings ~/agy.json`：检查读的是 `<Host 目录>/~/agy.json`（不在就报「读不了」不启动），不是家目录下的
+- [ ] 换工具 claude → agy：`.claude/skills/rapp-host-*` 原样的被删；改过一个字的留着；`.rapp-host/skills.json` 记下 `.agents/skills` 两份的标记；老目录（没有 skills.json、技能是旧版本原样）也能删掉
+- [ ] 写了 `watch` 的 Host 换成 agy：`watch` 补上 `.agents/skills`；那里原来就有的技能不叫醒 Host；不刷新页面再改「盯着的文件」写入，`.agents/skills` 还在
+- [ ] 在慢盘或很大的 Host 目录上写入设置：超过 5 秒时页面不说「没写成」；写进去了就当写好，还没看到就说「可能还在写」
+- [ ] Linux（分大小写的文件系统）上：`派活/A-task.md` 和 `派活/a-任务单.md` 同时在，`rapp host rename` 预览不算冲突，`--yes` 后 crew/ 里两份都在；macOS 上照旧算冲突
+- [ ] rename 跑的时候 Host 新建了 `等你定.md` 又让 rename 失败（不好造，有单元测试 `both_copies_left_are_named`）：输出列出两份各在哪、怎么合
+- [ ] 发版后把 `integrations/host/` 的技能用 `rapp host install` 重装一次，生成 `.rapp-host/skills.json`
+
+### 第 14 条：Host 不碰 rApp 数据目录（同一分支）
+
+- [ ] 发版后在真 Host 目录跑一次 `rapp host install --harness claude`：`.claude/settings.json` 补上 denyRead/denyWrite/allowRead(ipc.token)/allowUnixSockets(ipc.sock) 和 Read/Edit 的 deny，原来的配置一项不少（/Users/bruce/rapp/agent 下那份由协调方处理，别的机器同样要跑）
+- [ ] 开着沙箱的 Host 里：`rapp term ls`、`rapp host status`、`rapp res add` 照常；`cat <数据目录>/local/trust.json` 被沙箱拒；Read 工具读 `local/` 被拒；Write/Edit 写 `local/` 被拒
+- [ ] 沙箱只开在用户级 `~/.claude/settings.json`（不在 Host 目录）时，Host 目录里补的 allowUnixSockets 算不算：`rapp term ls` 能不能用（实测过只用 `--settings` 开沙箱时不行）
+- [ ] OpenCode 当 Host：`opencode.json` 里多两条 deny；它的读写工具碰 `local/` 被拒（shell 挡不住，规格写明）
+- [ ] Windows：Claude Code 的规则路径写成 `//c/Users/…/rapp/local/**`，看 Read 工具确实被拒
+- [ ] Linux：Claude Code 沙箱里 `allowUnixSockets` 按路径放行 `ipc.sock` 是否生效（据说 Linux 版是整类挡）；不生效时 `rapp` 会改走 TCP，去读被挡住的 `ports.json`，退回默认端口 22029——看 Host 的 `rapp term ls` 还能不能用
+- [ ] 带注释、尾逗号的 `opencode.json` 换成 OpenCode：规则补进去、注释还在；`opencode debug agents` 里有两条 deny，读 `local/audit/` 下的文件真的被拒
+- [ ] Host 目录的 `.claude/settings.json` 写坏了时换成 Claude Code：设置页写入成功，提示里说读不懂、要自己加哪几条；技能装好、巡检不报「被改了」
+
 ## Host 定时任务（feat/host-cron，2026-12-11，cron 规格 §12 验收）
 
 未经实机验证。命令在 Host 终端里跑（`RAPP_TERM` 有值）。

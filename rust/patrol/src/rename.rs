@@ -363,8 +363,33 @@ fn is_link(dir: &Path, p: &str) -> bool {
     rel(dir, p).is_ok_and(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink()))
 }
 
+/// Whether the file system at `p` (the nearest directory of it that is there) takes names that differ only in case
+/// for one. Asked without writing: a name there with a letter in it is looked up in the other case. Nothing there to
+/// ask by: taken as blind, which only stops more.
+fn case_blind(p: &Path) -> bool {
+    let mut at = Some(p);
+    while let Some(d) = at {
+        if std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()) {
+            if let Ok(rd) = std::fs::read_dir(d) {
+                let names: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+                let flip = |n: &str| -> String { n.chars().map(|c| if c.is_ascii_lowercase() { c.to_ascii_uppercase() } else { c.to_ascii_lowercase() }).collect() };
+                if let Some(n) = names.iter().find(|n| { let f = flip(n); f != **n && !names.contains(&f) }) {
+                    return std::fs::symlink_metadata(d.join(flip(n))).is_ok();
+                }
+            }
+        }
+        at = d.parent();
+    }
+    true
+}
+
 /// The plan, and what the rewriting goes by.
 fn scan(dir: &Path) -> Result<(Plan, Words), String> {
+    scan_with(dir, &case_blind)
+}
+
+/// `scan`, with `blind` saying where names differing only in case are one.
+fn scan_with(dir: &Path, blind: &dyn Fn(&Path) -> bool) -> Result<(Plan, Words), String> {
     let rd = std::fs::read_dir(dir).map_err(|e| format!("读不了 {}：{e}", dir.display()))?;
     let mut top: Vec<(String, bool)> = rd
         .flatten()
@@ -373,9 +398,13 @@ fn scan(dir: &Path) -> Result<(Plan, Words), String> {
     top.sort();
     let mut p = Plan::default();
     let mut taken: BTreeSet<String> = BTreeSet::new();
+    let mut blind_at: std::collections::HashMap<PathBuf, bool> = std::collections::HashMap::new();
     let mut add = |p: &mut Plan, from: String, to: String| {
         let m = Move { from, to };
-        if there_any_case(dir, &m.to) || !taken.insert(m.to.to_lowercase()) {
+        let parent = rel(dir, &m.to).ok().and_then(|t| t.parent().map(Path::to_path_buf)).unwrap_or_else(|| dir.to_path_buf());
+        let blind = *blind_at.entry(parent.clone()).or_insert_with(|| blind(&parent));
+        let there = if blind { there_any_case(dir, &m.to) } else { there(dir, &m.to) };
+        if there || !taken.insert(if blind { m.to.to_lowercase() } else { m.to.clone() }) {
             p.conflicts.push(m);
         } else {
             p.moves.push(m);
@@ -607,7 +636,8 @@ fn apply_with(dir: &Path, tag: &str, hook: &mut dyn FnMut(usize) -> Result<(), S
         let p = path(&e.file)?;
         let was = stamp(&p);
         let old = std::fs::read_to_string(&p).map_err(|er| failed(format!("读不了 {}：{er}", e.file)))?;
-        texts.push((was, rewrite_file(&e.file, &old, &words).0));
+        let new = rewrite_file(&e.file, &old, &words).0;
+        texts.push(((was, old), new));
     }
     for (e, (_, t)) in plan.edits.iter().zip(&texts) {
         if e.to == crate::config::FILE {
@@ -671,15 +701,16 @@ fn apply_with(dir: &Path, tag: &str, hook: &mut dyn FnMut(usize) -> Result<(), S
             moved += 1;
             step += 1;
         }
-        for (i, (e, (was, _))) in plan.edits.iter().zip(&texts).enumerate() {
+        for (i, (e, ((was, old), _))) in plan.edits.iter().zip(&texts).enumerate() {
             what = format!("改 {} 里的引用", e.to);
             hook(step)?;
             let p = rel(dir, &e.to)?;
-            if stamp(&p) != *was {
+            // Last thing before the swap: the size, the time and the content as read (a write may keep the first two).
+            if stamp(&p) != *was || std::fs::read(&p).ok().as_deref() != Some(old.as_bytes()) {
                 return Err(format!("{} 在改名的时候被改了（多半是 Host 在写）；等 Host 空下来再运行", e.to));
             }
             store::rename_retry(&staging.join(i.to_string()), &p)?;
-            replaced.push(e.file.clone());
+            replaced.push((e.file.clone(), i));
             step += 1;
         }
         what = format!("核对 {}", crate::config::FILE);
@@ -693,19 +724,35 @@ fn apply_with(dir: &Path, tag: &str, hook: &mut dyn FnMut(usize) -> Result<(), S
     let result = run();
     if let Err(e) = result {
         let mut left = Vec::new();
+        // Moved back onto a name made meanwhile: not overwritten, both stay (review R4).
+        let mut both: Vec<&Move> = Vec::new();
         for m in plan.moves[..moved].iter().rev() {
             let (Ok(from), Ok(to)) = (rel(dir, &m.from), rel(dir, &m.to)) else { continue };
             if let Some(p) = from.parent() {
                 let _ = std::fs::create_dir_all(p);
             }
             if let Err(er) = store::move_new(&to, &from) {
-                left.push(er);
+                match std::fs::symlink_metadata(&from).is_ok() && std::fs::symlink_metadata(&to).is_ok() {
+                    true => both.push(m),
+                    false => left.push(er),
+                }
             }
         }
         // Only the files put in place go back from the backup: the others were not written (and may have been by the
         // Host meanwhile).
-        for f in &replaced {
-            if let (Ok(b), Ok(p)) = (rel(&backup, f), rel(dir, f)) {
+        // One written again after it was put in place (the Host, meanwhile) is not put back over: it stays as it is,
+        // the backup beside it (review M1).
+        let mut kept: Vec<&str> = Vec::new();
+        for (f, i) in &replaced {
+            // One left at its new name (both are there): it goes back there, beside the one made meanwhile.
+            let at = both.iter().find(|m| &m.from == f).map_or(f.as_str(), |m| m.to.as_str());
+            if let (Ok(b), Ok(p)) = (rel(&backup, f), rel(dir, at)) {
+                // Written again: there, and not what was put in place. Not there (it could not be moved back, said
+                // above): the backup puts it back.
+                if std::fs::read(&p).is_ok_and(|now| now != texts[*i].1.as_bytes()) {
+                    kept.push(at);
+                    continue;
+                }
                 if let Err(er) = copy_to(&b, &p) {
                     left.push(er);
                 }
@@ -715,11 +762,27 @@ fn apply_with(dir: &Path, tag: &str, hook: &mut dyn FnMut(usize) -> Result<(), S
         for d in &made {
             remove_emptied(d, &[]);
         }
-        let back = if left.is_empty() {
-            format!("已恢复原样（备份在 {}）", backup.display())
-        } else {
-            format!("恢复时又出错：{}；备份在 {}，请照它手动恢复", left.join("；"), backup.display())
+        let mut back = match (left.is_empty(), both.is_empty() && kept.is_empty()) {
+            (true, true) => format!("已恢复原样（备份在 {}）", backup.display()),
+            (true, false) => format!("别的都恢复原样了（备份在 {}）", backup.display()),
+            (false, _) => format!("恢复时又出错：{}；备份在 {}，请照它手动恢复", left.join("；"), backup.display()),
         };
+        if !both.is_empty() {
+            back += &format!("\n有 {} 个文件两份都在，没有互相覆盖，要你手动合：", both.len());
+            for m in &both {
+                back += &format!(
+                    "\n- {from}（改名期间又出现的，多半是 Host 新写的）和 {to}（原来 {from} 的内容）：比一下两份，要留的合进 {from}，再删掉 {to}",
+                    from = m.from,
+                    to = m.to
+                );
+            }
+        }
+        if !kept.is_empty() {
+            back += &format!("\n有 {} 个文件换上之后又被写过（多半是 Host），没拷回，留着现在的样子：", kept.len());
+            for f in &kept {
+                back += &format!("\n- {f}：改名前的样子在备份 {} 里，比一下，要留的合进 {f}", backup.join(f).display());
+            }
+        }
         return Err(failed(format!("第 {} 步（{what}）没做成：{e}。{back}", step + 1)));
     }
     let _ = std::fs::remove_dir_all(&staging);
@@ -1077,10 +1140,124 @@ mod tests {
         let t = old_host();
         put(t.path(), "派活/A-task.md", "B\n");
         let before = snapshot(t.path());
-        let p = plan(t.path()).unwrap();
+        let p = scan_with(t.path(), &|_| true).unwrap().0;
         assert_eq!(p.conflicts, [mv("派活/a-任务单.md", "crew/a-task.md")]);
-        assert!(matches!(apply(t.path(), "t"), Err(ApplyError::Conflicts(_))));
-        assert_eq!(snapshot(t.path()), before);
+        // Where the file system tells cases apart, only the same name is one (review R3).
+        let p = scan_with(t.path(), &|_| false).unwrap().0;
+        assert!(p.conflicts.is_empty(), "{:?}", p.conflicts);
+        assert!(p.moves.contains(&mv("派活/A-task.md", "crew/A-task.md")) && p.moves.contains(&mv("派活/a-任务单.md", "crew/a-task.md")));
+        if case_blind(t.path()) {
+            assert!(matches!(apply(t.path(), "t"), Err(ApplyError::Conflicts(_))));
+            assert_eq!(snapshot(t.path()), before);
+        }
+    }
+
+    /// The file system is asked, by a name that is there, in the other case.
+    #[test]
+    fn case_blindness_is_asked() {
+        let t = tempfile::tempdir().unwrap();
+        put(t.path(), "Probe.md", "x");
+        let truth = std::fs::symlink_metadata(t.path().join("pROBE.MD")).is_ok();
+        assert_eq!(case_blind(t.path()), truth);
+        assert_eq!(case_blind(&t.path().join("not/yet/there.md")), truth, "the nearest directory that is there");
+        assert_eq!(snapshot(t.path()).len(), 1, "nothing is written to ask");
+    }
+
+    /// Review R4: a file put back finds one of its old name made meanwhile: both stay, and the message says where and
+    /// what to do.
+    #[test]
+    fn both_copies_left_are_named() {
+        let t = old_host();
+        let d = t.path().to_path_buf();
+        let mut hook = |_: usize| {
+            if d.join("ASK.md").exists() {
+                std::fs::write(d.join("等你定.md"), "Host 新写的\n").unwrap();
+                return Err("注入".to_string());
+            }
+            Ok(())
+        };
+        let e = apply_with(&d, "t", &mut hook).expect_err("fails");
+        let ApplyError::Failed(m) = &e else { panic!("{e:?}") };
+        assert!(m.contains("两份都在") && m.contains("等你定.md") && m.contains("ASK.md") && m.contains("合进"), "{m}");
+        assert_eq!(read(&d, "等你定.md"), "Host 新写的\n");
+        assert!(read(&d, "ASK.md").starts_with("# 等你定"));
+        // Late, its references rewritten already: what goes back from the backup goes beside it, not over it.
+        let t = old_host();
+        let d = t.path().to_path_buf();
+        let was = read(&d, "等你定.md");
+        let mut hook = |n: usize| {
+            if n == 22 {
+                std::fs::write(d.join("等你定.md"), "Host 新写的\n").unwrap();
+                return Err("注入".to_string());
+            }
+            Ok(())
+        };
+        let e = apply_with(&d, "t", &mut hook).expect_err("fails");
+        assert!(matches!(&e, ApplyError::Failed(m) if m.contains("两份都在")), "{e:?}");
+        assert_eq!(read(&d, "等你定.md"), "Host 新写的\n");
+        assert_eq!(read(&d, "ASK.md"), was);
+    }
+
+    /// Review M1: a file put in place and written by the Host after that is not put back over; the message says so.
+    #[test]
+    fn a_file_written_after_its_swap_is_kept() {
+        let t = old_host();
+        let d = t.path().to_path_buf();
+        let mut hook = |n: usize| {
+            if n == 16 {
+                let now = read(&d, "CLAUDE.md");
+                std::fs::write(d.join("CLAUDE.md"), format!("{now}Host 刚写的一行\n")).unwrap();
+                return Err("注入".to_string());
+            }
+            Ok(())
+        };
+        let e = apply_with(&d, "t", &mut hook).expect_err("fails");
+        let ApplyError::Failed(m) = &e else { panic!("{e:?}") };
+        assert!(m.contains("CLAUDE.md") && m.contains("又被写过") && m.contains("rename-backup-t"), "{m}");
+        assert!(read(&d, "CLAUDE.md").ends_with("Host 刚写的一行\n"));
+        assert_eq!(read(&d, ".rapp-host/rename-backup-t/CLAUDE.md").lines().next(), Some("# Host"));
+    }
+
+    /// Review N3: a file that could not be moved back (gone meanwhile) is not said to have been written again; it is
+    /// put back from the backup.
+    #[test]
+    fn a_file_gone_meanwhile_is_not_called_written() {
+        let t = old_host();
+        let d = t.path().to_path_buf();
+        let was = read(&d, "等你定.md");
+        let mut hook = |n: usize| {
+            if n == 22 {
+                std::fs::remove_file(d.join("ASK.md")).unwrap();
+                return Err("注入".to_string());
+            }
+            Ok(())
+        };
+        let e = apply_with(&d, "t", &mut hook).expect_err("fails");
+        let ApplyError::Failed(m) = &e else { panic!("{e:?}") };
+        assert!(!m.contains("又被写过") && m.contains("恢复时又出错"), "{m}");
+        assert_eq!(read(&d, "等你定.md"), was);
+    }
+
+    /// Review I2 again: a write that keeps the size and the time is still seen, by the content, just before the swap.
+    #[test]
+    fn a_write_with_the_same_size_and_time_is_seen() {
+        let t = old_host();
+        let d = t.path().to_path_buf();
+        let p = d.join("CLAUDE.md");
+        let mut done = false;
+        let mut hook = |_: usize| {
+            if !done && d.join("ASK.md").exists() {
+                done = true;
+                let m = std::fs::metadata(&p).unwrap().modified().unwrap();
+                let text = std::fs::read_to_string(&p).unwrap().replacen("Host", "HOST", 1);
+                std::fs::write(&p, &text).unwrap();
+                std::fs::File::options().write(true).open(&p).unwrap().set_modified(m).unwrap();
+            }
+            Ok(())
+        };
+        let e = apply_with(&d, "t", &mut hook).expect_err("stops");
+        assert!(matches!(&e, ApplyError::Failed(m) if m.contains("被改了")), "{e:?}");
+        assert!(read(&d, "CLAUDE.md").starts_with("# HOST"));
     }
 
     /// Review I1: a new name that shows up after the scan is not overwritten.

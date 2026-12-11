@@ -263,10 +263,33 @@ pub fn agy_settings_path(v: &str, at: &Where) -> Option<std::path::PathBuf> {
     super::expand(&v, at)
 }
 
+/// Whether a line, its simple commands `cmds` (`opaque`: not all seen through), starts Antigravity with `--settings`
+/// naming a relative file that may not be the one read here: the line changes directory (`cd`, `pushd`, `popd`,
+/// `env -C`), is not seen through, or the terminal's directory is not known (review R2). What a file says when agy
+/// reads it, written by the same line before, is not seen either (spec §4.10).
+pub fn agy_settings_elsewhere(cmds: &[Vec<String>], opaque: bool, at: &Where) -> bool {
+    let relative = cmds.iter().any(|c| {
+        agy_settings_arg(c).is_some_and(|v| {
+            let v = v.trim_start();
+            !(v.starts_with('{') || v.starts_with('/') || v.starts_with('~') || v.starts_with('$') || std::path::Path::new(v).is_absolute())
+        })
+    });
+    relative && (opaque || !at.cwd.is_absolute() || cmds.iter().any(|c| changes_dir(c)))
+}
+
+/// Whether `cmd`, or a wrapper in front of it, changes the directory.
+fn changes_dir(cmd: &[String]) -> bool {
+    let named = |w: &String| ["cd", "pushd", "popd", "chdir"].contains(&prog_name(w.trim_start_matches('(')));
+    let env_c = cmd.iter().position(|w| prog_name(w) == "env").is_some_and(|i| {
+        cmd[i + 1..].iter().take_while(|w| w.starts_with('-') || is_assignment(w)).any(|w| w == "-C" || w == "--chdir" || w.starts_with("--chdir=") || (w.starts_with("-C") && !w.starts_with("--")))
+    });
+    cmd.first().is_some_and(named) || unwrap(cmd).first().is_some_and(named) || env_c
+}
+
 /// Whether `argv` starts Antigravity with `--settings` naming a file whose `toolPermission` is `always-proceed`, or
 /// one that cannot be read: what it says cannot be told (spec §4.10). Inline settings are `allow_all`'s.
 fn agy_settings_file(argv: &[String], at: &Where) -> bool {
     let Some(v) = agy_settings_arg(argv).filter(|v| !v.trim_start().starts_with('{')) else { return false };
-    let read = agy_settings_path(v, at).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    let read = agy_settings_path(v, at).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(t.trim_start_matches('\u{feff}')).ok());
     read.is_none_or(|j| j["toolPermission"] == "always-proceed")
 }

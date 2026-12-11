@@ -461,7 +461,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       if (profiles != null) unawaited(profiles.load(_id));
     }
     setState(() => _writing = false);
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(why ?? '写好了，下一轮巡检生效')));
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(why ?? writtenText(d.notes))));
   }
 
   Future<String?> _writeAll(HostSettingsDraft d, HostSettingsLink link) async {
@@ -512,7 +512,12 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
           hostRev: got['rev'] as String?,
           soul: got['soul'] is Map ? got['soul'] as Map : null);
     }
-    return writeDraft(d, comps: comps, hostSet: (body) => link.hostSet(_id, body), oldWho: link.oldWho(_id), hostCron: (body) => link.hostCron(_id, body));
+    return writeDraft(d,
+        comps: comps,
+        hostSet: (body) => link.hostSet(_id, body),
+        hostGet: () => link.hostGet(_id),
+        oldWho: link.oldWho(_id),
+        hostCron: (body) => link.hostCron(_id, body));
   }
 
   /// The whole [profile] (and the picture [pic], when it is one the service takes) into the new directory's
