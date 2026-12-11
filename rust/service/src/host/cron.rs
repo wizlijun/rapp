@@ -422,7 +422,7 @@ pub fn release(id: &str) -> bool {
 }
 
 /// Stops the process group `pid` leads.
-fn kill_group(pid: u32) {
+pub(super) fn kill_group(pid: u32) {
     #[cfg(unix)]
     if let Ok(pid) = i32::try_from(pid) {
         // SAFETY: a signal to a job's own process group, which it leads.

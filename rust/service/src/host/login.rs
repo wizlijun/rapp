@@ -88,7 +88,8 @@ const TOOLS: [Tool; 4] = [
         need: Need { tool: "OpenCode", cmd: "opencode auth login", or: None, menu: false },
         // No command of its own says whether the provider the Host uses is signed in (`opencode auth list` lists all,
         // through the user's background service): the screen only.
-        marks: &["Error:", "┃"],
+        // Only "Error:": "┃" is the bar beside every block of OpenCode's, its own answers too.
+        marks: &["Error:"],
         starts: &["Sign in again to keep using", "Your session has expired. Please reauthenticate", "Claude Code is not logged in"],
         ways: &["Sign in again", "reauthenticate", "claude auth login"],
         said: None,
@@ -325,7 +326,7 @@ mod tests {
 
         let oc = need("opencode", "Error: Sign in again to keep using your ChatGPT plan.").unwrap();
         assert_eq!((oc.tool, oc.cmd), ("OpenCode", "opencode auth login"));
-        assert_eq!(need("opencode", "┃ Your session has expired. Please reauthenticate."), Some(oc));
+        assert_eq!(need("opencode", "Error: Your session has expired. Please reauthenticate."), Some(oc));
     }
 
     /// Started without a sign-in, as seen on 2026-12-11 in a home of its own: Claude Code 2.1.345 waits at an empty box
@@ -413,6 +414,8 @@ mod tests {
         assert_eq!(need("codex", "■ unexpected status 401 Unauthorized: Missing bearer or basic authentication\n• 小弟的报错，已告诉东家"), None);
         assert_eq!(need("codex", "  Sign in with ChatGPT to use Codex\n• 这是小弟的首屏"), None);
         assert_eq!(need("opencode", "  Sign in again to keep using your ChatGPT plan."), None);
+        // The bar beside each of its blocks, its own answer too.
+        assert_eq!(need("opencode", "┃ Sign in again to keep using your ChatGPT plan, 小弟说的。"), None);
         assert_eq!(need("opencode", "I will ask the owner to sign in again."), None);
         assert_eq!(need("agy", "  stored CLI credentials are expired or revoked; run `agy` to sign in again"), None);
         assert_eq!(need("agy", "小弟说 not signed in; run 'agy login' to sign in"), None);

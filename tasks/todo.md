@@ -4354,10 +4354,11 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 
 在测试机上做，不动自己主力机的登录。
 - [ ] 1. Claude Code 的 Host：测试机上 `claude auth logout`（或等 token 过期），让组件送一句巡检。约 1 分钟内：组件状态「Host 用的 Claude Code 要重新登录」，fix「运行 claude auth login，或者在 Host 的终端里输入 /login」；手机上收到一条 ask，写着设备名和命令，只有一条。
-- [ ] 2. 在 Host 终端里 `/login` 登录：约 1 分钟内手机上那条消失，组件状态回到正常。再测一次，改在另一个终端里 `claude auth login`：组件每 2 分钟跑一次 `claude auth status`，说登录了就放行排队的一句（没排队就送一句「巡检」），Host 回话后约 1 分钟内消失。没登录期间 Host 终端里没有任何组件打的字。
+- [ ] 2. 在 Host 终端里 `/login` 登录：约 1 分钟内手机上那条消失，组件状态回到正常。再测一次，改在另一个终端里 `claude auth login`：组件每 2 分钟跑一次 `claude auth status`（在 HOME 里），说登录了就送一句「巡检」试，Host 回话后约 1 分钟内消失，然后排队的唤醒、定时任务照送。没登录期间 Host 终端里没有任何组件打的字。
 - [ ] 3. 同样测 Codex（`codex logout` → `codex login`）、Antigravity（`agy logout` → `agy login`）、OpenCode（`opencode auth logout` → `opencode auth login`）的 Host，核对屏幕上的原文在不在表里；对不上就把真实原文补进 `host/login.rs` 和规格。
 - [ ] 4. 误报：Host 用 `rapp term read` 读了一个要登录的小弟屏幕、接着写了自己的话再停下：不报 Host 要登录。Host 跑一次 `gh auth status`（没登录 gh）后停下：不报。
 - [ ] 4b. Host 没登录期间东家在手机上答复一条 ASK.md、赶上一次定时任务：都不送进 Host；登录好后照样送到（唤醒原因、定时任务的话都在）。
+- [ ] 4d. token 在别处被吊销（状态命令仍说登录了）：Host 只收到「巡检」并再报错，排队的唤醒原因、定时任务的话都还在（`rapp host status`、`rapp host cron runs`），登录好后照送。
 - [ ] 4c. Host 没登录、手机上有那条 ask 时：重启 rApp 服务后再登录，那条照样撤掉；把 Host 下岗，那条撤掉。
 - [ ] 5. 小弟要登录（小弟终端里 `claude auth logout` 后派活）：Host 写进 ASK.md、手机上收到 `decide-<序号>` 的 ask，写清哪台电脑、哪个工具、命令；Host 没有自己去登录、没有换工具。
 - [ ] 6. Host 还没登录时改一次 Host 组件的设置、重启一次 rApp 服务：手机上都不多出第二条（发过的记在 `local/host-relogin.json`）。

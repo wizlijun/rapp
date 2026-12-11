@@ -140,13 +140,13 @@ AI 工具要重新登录时（没登录、登录过期、token 失效、快到�
 - 往中心服务发一次 `ask`，`key` 是 `host-relogin`，文字「<设备名> 上的 Host 用的 <工具> 要重新登录，Host 自己登录不了。在<设备名> 上运行 <命令>。」；设备名还没读到时说「Host 用的 <工具> 要重新登录……在 Host 所在的电脑上运行 <命令>。」。带 Host 终端的 `session`（标记过时）。
 - **不往 Host 的终端打任何字**（复审后，2026-12-11）：唤醒（Wake）、定时任务的话（Push）、上岗后的第一句都不送，留在队里，不算送到。开终端、打启动命令照旧（那是在 shell 里）。停在登录页面时连下面说的这一句也不送：回车会替东家选一种登录方式。
 - 怎么知道登录好了（不是登录页面时）：
-  - 有状态命令的工具（下表），每 2 分钟在终端外面跑一次：在 Host 目录里、用这个用户、15 秒超时、标准输入输出都关掉，只读不改登录状态。程序按启动命令的第一个词找：是路径就用它；否则在服务的 PATH、`~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin` 里找。退出码 0 是登录了，1 是没登录，别的（找不到、超时、其他退出码）算说不准。
-  - 它说登录了：放行一句。排队的唤醒或定时任务的话照常送第一条（它的回答把旧报错顶走）；什么都没排队就送一句光秃秃的「巡检」。然后照旧由读屏确认、2 次以后撤提示。同一段等待里它第二次说登录了、屏幕还是报错（比如 token 在别处被吊销，本地查不出来）：以后不再信它，改用下面的读屏办法。
-  - 没有状态命令（OpenCode），或者状态命令说不准：只有本次读到的屏幕上报错就是最后的东西、输入框是空的（`plan::empty_box`，目前只认得 Claude Code 的输入框）时，才放行排队的第一句，最多 10 分钟一次。没排队的就不送。OpenCode 的输入框认不出来，所以只能等东家在 Host 的终端里动一下。
+  - 有状态命令的工具（下表），每 2 分钟在终端外面跑一次：在用户的 HOME 里（不在 Host 目录：Host 能改那里的设置文件）、用这个用户、15 秒超时（超时连它开的整组进程一起杀掉，包括 node 这类孙进程）、标准输入输出都关掉，只读不改登录状态。程序按启动命令的第一个词找：是路径就用它；否则在服务的 PATH、`~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin` 里找。退出码 0 是登录了，1 是没登录，别的（找不到、超时、其他退出码）算说不准。
+  - 它说登录了：送一句光秃秃的「巡检」试一下（二次复审 N1）。排队的唤醒原因、定时任务的话都不跟着送、不出队：Host 回了话、读屏确认报错没了（2 次判断）、提示撤掉以后，它们才照常送。Host 还是报错（比如 token 在别处被吊销，状态命令本地查不出来）也不丢任何东西。试过以后，下一次试至少隔 10 分钟。
+  - 没有状态命令（OpenCode），或者状态命令说不准：只有本次读到的屏幕上报错就是最后的东西、输入框是空的（`plan::empty_box`，目前只认得 Claude Code 的输入框）时，才同样送一句「巡检」试，最多 10 分钟一次。OpenCode 的输入框认不出来，所以只能等东家在 Host 的终端里动一下。
 - 因为不再定时往 Host 里送「巡检」，Host 的状态不会在 error 和 working 之间每几分钟来回翻（复审 R4），会话事件也不会因此多出来；只有放行的那一句会让它干一次活。
 - 发过什么记在数据目录的 `local/host-relogin.json`（`{"text": …}`，没发就没有这个文件），组件和服务重启后照样认得：同样的文字不再发；好了就撤。读不了这个文件时当作不知道，发一次（`ask` 或 `clear` 都是幂等的）。
 - 撤（同一个 `key` 发 `clear`）：屏幕上不再有了；Host 的终端不在了；启动程序换成不在表里的；组件被关掉（包括「下岗」）。
-- 日志只有 `host_relogin`、`host_relogin_clear`、`host_relogin_kept`（文件写不进）、`host_after_sign_in`，不写屏幕内容。
+- 日志只有 `host_relogin`、`host_relogin_clear`、`host_relogin_kept`（文件写不进）、`host_try_sign_in`，不写屏幕内容。
 
 ### 各工具（2026-12-11 本机查证）
 
@@ -154,7 +154,7 @@ AI 工具要重新登录时（没登录、登录过期、token 失效、快到�
 |---|---|---|---|---|---|---|---|---|
 | `claude` | Claude Code | `claude auth login`，或在 Host 终端里 `/login` | `claude auth status` | `Select login method` | `⎿` | `Not logged in`、`Invalid API key`、`OAuth token revoked`、`OAuth token has expired`、`OAuth refresh token is no longer valid`、`Login expired`、`API Error: 401`、`Failed to authenticate`、`Your sign-in ended`、`Your sign-in wasn't accepted`、`Your session has expired`、`Your login has expired`、`Please run /login` | `/login`、`log in again`、`claude auth login` | `⏺` |
 | `codex` | Codex | `codex login` | `codex login status` | `Choose how you want to use Codex`、`Sign in with ChatGPT to use Codex` | `■` | `unexpected status 401 Unauthorized`、`Your access token could not be refreshed` | `Missing bearer or basic authentication`、`sign in again`、`codex login` | `•` |
-| `opencode` | OpenCode | `opencode auth login` | 没有 | — | `Error:`、`┃` | `Sign in again to keep using`、`Your session has expired. Please reauthenticate`、`Claude Code is not logged in` | `Sign in again`、`reauthenticate`、`claude auth login` | — |
+| `opencode` | OpenCode | `opencode auth login` | 没有 | — | `Error:`（不用 `┃`：它每块话左边都有，自己的回答也有） | `Sign in again to keep using`、`Your session has expired. Please reauthenticate`、`Claude Code is not logged in` | `Sign in again`、`reauthenticate`、`claude auth login` | — |
 | `agy` | Antigravity | `agy login` | `agy login --status` | `Welcome back! You are currently not signed in`、`You are currently not signed in` | `Error:`、`error:`、`✗`、`⚠` | `not signed in; run`、`not signed in (`、`stored CLI credentials are expired or revoked`、`authentication expired; please sign in again` | `sign in`、`agy login` | — |
 
 查证方法（都在临时 HOME 里，没碰用户的登录）：
@@ -165,7 +165,7 @@ AI 工具要重新登录时（没登录、登录过期、token 失效、快到�
 
 已知的限制：
 - Codex、OpenCode、agy 的报错标记、agy 的登录页面没在真机上看过（todo 里核对）。工具改了措辞或排版就认不出来，表要跟着版本更新。
-- 状态命令只看本地：token 在别处被吊销时它可能还说登录了。那样会放走一句（唤醒或定时任务的话被吃掉一条），之后不再信它。
+- 状态命令只看本地：token 在别处被吊销时它可能还说登录了。那样 Host 每 10 分钟收到一句「巡检」、再报一次错，排队的东西不丢。
 - 启动命令里自带环境变量的（比如 `env CLAUDE_CONFIG_DIR=… claude`）第一个词不是工具名，整套都不做。
 - Host 用一条命令读到小弟的报错、然后什么都不说就停住，会被当成 Host 自己要登录（极少见）。
 - Windows 上用 npm 装的 `claude.cmd`、`codex.cmd`、`opencode.cmd`：程序名只去掉 `.exe`，带 `.cmd` 的不在表里，不读屏、不报。状态命令在 Windows 上找不到不带 `.exe` 的文件，算说不准，退回读屏办法。

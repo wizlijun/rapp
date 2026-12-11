@@ -46,12 +46,13 @@ const RELOGIN_KEY: &str = "host-relogin";
 const STATUS_MINUTES: u64 = 2;
 /// How long that command may take.
 const STATUS_WAIT: Duration = Duration::from_secs(15);
-/// A tool with no such command (or one that cannot tell): the first line queued goes at most this many minutes apart,
-/// and only while its error is the last thing on the screen and the input box is empty.
-const SCREEN_MINUTES: u64 = 10;
-/// Sent once the status command says it is signed in and nothing is queued: what the Host answers puts the old error
-/// out of sight.
-const AFTER_SIGN_IN: &str = "巡检";
+/// The bare line that tries whether the Host can answer again, at most this many minutes apart after the first: once its
+/// tool's status command says it is signed in, or (a tool with no such command, or one that cannot tell) while its
+/// error is the last thing on the screen and the input box is empty.
+const TRY_MINUTES: u64 = 10;
+/// That line. Nothing queued goes with it: a job's line or a reason to wake the Host waits until the screen shows the
+/// sign-in gone, so a Host that still cannot answer loses none of them.
+const TRY_LINE: &str = "巡检";
 /// What the user was told of it, in the data directory's `local/`: a service started again takes it back too.
 const RELOGIN_FILE: &str = "host-relogin.json";
 /// The looks after a terminal was opened, beside those at every tick: its shell is soon ready for the start command.
@@ -93,11 +94,13 @@ pub struct HostOpts {
     /// Whether the harness is checked before it is started (exec-permission spec §4.10): always, but for tests of other
     /// things, whose Host is a script.
     pub checks: bool,
+    /// Where the Host's AI tool's status command runs (host-component spec, AI 工具要重新登录); none: the user's home.
+    pub home: Option<PathBuf>,
 }
 
 impl HostOpts {
     pub fn system() -> HostOpts {
-        HostOpts { tick: Duration::from_secs(30), minute: 60, waits: Waits::default(), desktop, checks: true }
+        HostOpts { tick: Duration::from_secs(30), minute: 60, waits: Waits::default(), desktop, checks: true, home: None }
     }
 }
 
@@ -263,9 +266,8 @@ struct Host {
     login: login::Watch,
     /// What the user was told of that sign-in; kept by the component across its runs and in a file.
     relogin: Told,
-    /// While the Host waits for a sign-in: what lets one line through, the times of the last status command and of the
-    /// last line let through by the screen, and whether the status command said yes once already (a second yes in the
-    /// same wait: it does not know, as with a token revoked elsewhere).
+    /// While the Host waits for a sign-in: whether to try it with `TRY_LINE`, and when the status command and the last
+    /// try were.
     sign_in: SignIn,
     /// When the next patrol is due (Unix seconds); none: look at `round.json` first.
     next_round: Option<u64>,
@@ -459,15 +461,12 @@ impl Host {
                 continue;
             }
             if signing && matches!(action, Action::Push { .. } | Action::Wake { .. }) {
-                // One line, once the tool says it is signed in again: what the Host answers puts the old error away.
-                if self.sign_in.release.take().is_none() {
-                    continue;
-                }
+                continue;
             }
             self.act(ctx, action).await?;
         }
-        if signing && self.sign_in.release == Some(Release::Status) && self.mem.lines.is_empty() && self.mem.wake.is_none() {
-            self.after_sign_in(ctx, &terms, busy).await?;
+        if signing && self.sign_in.release.is_some() {
+            self.try_line(ctx, &terms, busy).await?;
         }
         if self.greet_due && !blocked && !signing && self.mem.present() == Some(true) {
             self.greet(ctx, &terms).await?;
@@ -705,45 +704,47 @@ impl Host {
         }
     }
 
-    /// While the Host waits for a sign-in (not at its sign-in page): whether one line may go now. Its tool's status command
-    /// says yes (asked every `STATUS_MINUTES`; one yes a wait: a second means it does not know); without one that can
-    /// tell, the screen: its error the last thing on it and the input box empty, every `SCREEN_MINUTES`.
+    /// While the Host waits for a sign-in (not at its sign-in page): whether to try it with `TRY_LINE` now. Its tool's
+    /// status command says yes (asked every `STATUS_MINUTES`); without one that can tell, the screen: its error the last
+    /// thing on it and the input box empty. The first try at once, the next `TRY_MINUTES` after the last.
     async fn may_release(&mut self, at: u64) {
         if self.sign_in.release.is_some() {
             return;
         }
         let minute = self.opts.minute;
+        let due = self.sign_in.tried_at.is_none_or(|t| at >= t.saturating_add(TRY_MINUTES.saturating_mul(minute)));
         let program = self.cfg.start.first().cloned().unwrap_or_default();
-        if let Some(args) = login::status_args(&program).filter(|_| !self.sign_in.lied) {
+        if let Some(args) = login::status_args(&program) {
             if self.sign_in.status_at.is_some_and(|t| at < t.saturating_add(STATUS_MINUTES.saturating_mul(minute))) {
                 return;
             }
             self.sign_in.status_at = Some(at);
-            match signed_in(&program, args, &self.cfg.dir).await {
-                Some(true) if self.sign_in.said_yes => self.sign_in.lied = true,
+            let home = self.opts.home.clone().or_else(rapp_net::config::user_home).unwrap_or_default();
+            match signed_in(&program, args, &home).await {
                 Some(true) => {
-                    (self.sign_in.release, self.sign_in.said_yes) = (Some(Release::Status), true);
+                    if due {
+                        self.sign_in.release = Some(Release::Status);
+                    }
                     return;
                 }
                 Some(false) => return,
                 None => {}
             }
         }
-        let due = self.sign_in.screen_at.is_none_or(|t| at >= t.saturating_add(SCREEN_MINUTES.saturating_mul(minute)));
         if self.sign_in.error_at_rest && due {
-            (self.sign_in.release, self.sign_in.screen_at) = (Some(Release::Screen), Some(at));
+            self.sign_in.release = Some(Release::Screen);
         }
     }
 
-    /// The tool says it is signed in and nothing is queued: one bare line, so that its answer puts the old error away.
-    /// None when the component is to stop.
-    async fn after_sign_in(&mut self, ctx: &Ctx, terms: &[TermRow], busy: bool) -> Option<()> {
+    /// The bare `TRY_LINE`, to a Host that may be signed in again: what it answers puts the old error out of sight, or
+    /// shows it again. None when the component is to stop.
+    async fn try_line(&mut self, ctx: &Ctx, terms: &[TermRow], busy: bool) -> Option<()> {
         let plan::Rest::At(row) = plan::at_rest(&self.cfg, terms, busy) else { return Some(()) };
         let Some(seq) = row.ps.as_ref().map(|ps| ps.seq) else { return Some(()) };
-        self.sign_in.release = None;
         let asked = now();
-        let r = self.reply(ctx, json!({"term": row.id, "text": AFTER_SIGN_IN, "seq": seq})).await?;
-        self.ended("host_after_sign_in", &r);
+        (self.sign_in.release, self.sign_in.tried_at) = (None, Some(asked));
+        let r = self.reply(ctx, json!({"term": row.id, "text": TRY_LINE, "seq": seq})).await?;
+        self.ended("host_try_sign_in", &r);
         self.mem.pushed(r, asked, now());
         Some(())
     }
@@ -1016,7 +1017,7 @@ fn emit(state: &State, ev: &str, key: &str, mut body: Value) -> bool {
     sent
 }
 
-/// What lets one line through to a Host that waits for a sign-in.
+/// Why a Host that waits for a sign-in is tried with `TRY_LINE`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Release {
     /// Its tool's status command said it is signed in.
@@ -1030,25 +1031,38 @@ enum Release {
 struct SignIn {
     release: Option<Release>,
     status_at: Option<u64>,
-    screen_at: Option<u64>,
-    said_yes: bool,
-    lied: bool,
+    tried_at: Option<u64>,
     /// At the last look: its error under nothing else, the input box empty.
     error_at_rest: bool,
 }
 
-/// Whether the tool `program` is signed in, by its own read-only command `args`, run in the Host's directory as this
-/// user: exit 0 yes, 1 no; None when it cannot tell (not found, another exit, past `STATUS_WAIT`).
-async fn signed_in(program: &str, args: &[&str], dir: &Path) -> Option<bool> {
-    let home = rapp_net::config::user_home().unwrap_or_default();
-    let path = login::find_program(program, std::env::var_os("PATH").as_deref(), &home)?;
+/// Whether the tool `program` is signed in, by its own read-only command `args`, run as this user in `home` (not the
+/// Host's directory, whose settings the Host can write): exit 0 yes, 1 no; None when it cannot tell (not found, another
+/// exit, past `STATUS_WAIT`).
+async fn signed_in(program: &str, args: &[&str], home: &Path) -> Option<bool> {
+    let path = login::find_program(program, std::env::var_os("PATH").as_deref(), home)?;
     let mut c = tokio::process::Command::new(path);
-    c.args(args).current_dir(dir).kill_on_drop(true);
+    c.args(args).current_dir(home).kill_on_drop(true);
     c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    match tokio::time::timeout(STATUS_WAIT, c.status()).await.ok()?.ok()?.code() {
-        Some(0) => Some(true),
-        Some(1) => Some(false),
-        _ => None,
+    // A group of its own: past its time, what it started (node, say) goes with it.
+    #[cfg(unix)]
+    c.process_group(0);
+    let mut child = c.spawn().ok()?;
+    let pid = child.id();
+    match tokio::time::timeout(STATUS_WAIT, child.wait()).await {
+        Ok(Ok(s)) => match s.code() {
+            Some(0) => Some(true),
+            Some(1) => Some(false),
+            _ => None,
+        },
+        Ok(Err(_)) => None,
+        Err(_) => {
+            if let Some(p) = pid {
+                cron::kill_group(p);
+            }
+            let _ = child.kill().await;
+            None
+        }
     }
 }
 
