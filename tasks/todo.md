@@ -4314,3 +4314,11 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 20. Host 手写 cron.json 一条 id 为 `../trust.json` 的任务，再经本机接口发 `host_cron reject`：被拒，`local/trust.json` 还在；组件状态写「cron.json 里有 1 条任务写得不对…」。
 - [ ] 21. 设置页改一条待批准命令的文字、不写入：那一行没有「批准」，写「改过了，先写入再批准」；「还原」后「批准」回来。
 - [ ] 22. 一次性命令任务跑着时重启 rApp 服务：起来后这条记一次出错「没跑完：rApp 服务中途重启了」并删掉。
+
+## 偶发测试修复（fix/flaky-rust-tests）真机验收
+
+只有一处改了产品代码：rapp-term 看前台程序时，刚 fork、还没 exec 完的子进程（名字还是 rapp-term）不算数（`term/src/pty/fg.rs` 的 `Fg::update_with`）。
+
+- [ ] 1. Mac 上反复新开文本终端（⌘T 或 `rapp term open`，开 10 次以上）：窗口标题一开始就是「~ · zsh」这类，不会先闪一下「rapp-term」。
+- [ ] 2. 开着历史记录的终端：`hist/<key>.jsonl` 里没有 `"t":"prog"` 且程序名是 `rapp-term` 的行。
+- [ ] 3. 在终端里再跑一层 `rapp-term run -- zsh`：外层窗口标题照常显示里面那个程序的名字（进程组里别的进程叫 rapp-term 照常认）。
