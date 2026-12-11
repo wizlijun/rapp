@@ -397,10 +397,11 @@ pub enum Op {
 }
 
 impl Op {
-    /// Whether it may go out at most once: done twice, an `open` makes two terminals and a `send` types twice.
+    /// Whether it may go out at most once: done twice, an `open` makes two terminals and a `send` types twice; a second
+    /// `host_act` restarts the Host again or runs another round.
     pub fn once(&self) -> bool {
         matches!(self, Op::TermCmd { cmd, .. } if matches!(cmd.as_str(), "open" | "send" | "end" | "park" | "resume"))
-            || matches!(self, Op::HostAct { act, .. } if act == "restart")
+            || matches!(self, Op::HostAct { .. })
     }
 }
 
@@ -664,8 +665,10 @@ mod tests {
         assert_eq!((serde_json::to_value(&apply).unwrap(), serde_json::from_value::<Op>(j.clone()).unwrap()), (j, apply.clone()));
         let restart = Op::HostAct { act: "restart".into(), parts: None };
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_act","act":"restart"})).unwrap(), restart);
-        // Done twice, a restart ends the terminal it just opened.
-        assert!(restart.once() && !apply.once());
+        // Done twice, a restart ends the terminal it just opened; an apply runs a second round and an onboard waits
+        // again: none is sent a second time after it may have arrived.
+        let onboard = Op::HostAct { act: "onboard".into(), parts: None };
+        assert!(restart.once() && apply.once() && onboard.once());
     }
 
     #[test]

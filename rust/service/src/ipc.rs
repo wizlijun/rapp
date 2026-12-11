@@ -20,8 +20,9 @@ use tokio::net::TcpListener;
 /// How long `hosts` waits for each device's list of shares: the LAN addresses in `hosts.json`
 /// and the ones the relay knows cost one `DIRECT_WAIT` each list, and the relayed request follows.
 pub(crate) const HOSTS_WAIT: Duration = Duration::from_secs(6);
-/// How long another device has to answer `host_act`: it waits up to 50 s for its Host.
-const HOST_ACT_WAIT: Duration = Duration::from_secs(60);
+/// How long another device has to answer `host_act`: it waits up to 50 s for its Host, and the request up to 60 s for its
+/// reply once it is on its way (`rapp_conn::dial::reply_wait`); the time to reach the device comes on top.
+const HOST_ACT_WAIT: Duration = Duration::from_secs(75);
 
 /// Numbers the IPC connections, so that each GUI's `gui_windows` count is its own.
 static CONN_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -900,6 +901,14 @@ fn emit_reply(outbox: &crate::outbox::Outbox, cmd: &Value) -> Value {
 mod tests {
     use super::*;
     use crate::outbox::Outbox;
+
+    /// The IPC gives the other device longer than the request itself waits for its reply (after the connection is made),
+    /// so the device's own reason, not `offline`, is what the app shows.
+    #[test]
+    fn host_act_at_a_device_outwaits_the_request() {
+        let op = rapp_net::msg::Op::HostAct { act: "restart".into(), parts: None };
+        assert!(HOST_ACT_WAIT >= rapp_conn::dial::reply_wait(&op) + Duration::from_secs(10));
+    }
 
     /// A path longer than `sun_path` (104 bytes on macOS, 108 on Linux) is an error: no panic, nothing made.
     #[cfg(unix)]
