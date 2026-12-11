@@ -121,16 +121,18 @@ class _Draft {
 
 class InputRecorder {
   /// [enabled]: the overall switch (`gui.json` `inputHistory`); each session's app has its own.
+  /// [inputLog]: makes the record's files (tests hand in a slow disk).
   InputRecorder(
       {required this.data,
       required this.enabled,
       this.recordsApp,
       void Function(String)? log,
-      DateTime Function()? clock})
+      DateTime Function()? clock,
+      InputLog Function(String Function() dir)? inputLog})
       : _log = log ?? ((_) {}),
         _clock = clock ?? DateTime.now {
     _store = DraftStore(() => data().draftsDir);
-    _input = InputLog(() => _inputsDir);
+    _input = (inputLog ?? InputLog.new)(() => _inputsDir);
   }
 
   final DataDir Function() data;
@@ -155,6 +157,26 @@ class InputRecorder {
 
   /// A failure was said and no write has gone since.
   bool _failSaid = false;
+
+  /// Work started here and not finished yet (draft files, records, catching up, a session's end,
+  /// a sweep). Never fails: each is caught where it starts.
+  final _work = <Future<void>>{};
+
+  Future<T> _track<T>(Future<T> f) {
+    final done = f.then<void>((_) {}, onError: (Object _) {});
+    _work.add(done);
+    done.whenComplete(() => _work.remove(done));
+    return f;
+  }
+
+  /// Completes once every write started here has finished, the ones those start included: the
+  /// draft files, the records, the catching up. Waits on the work itself, never on a clock, so a
+  /// slow disk only makes it later.
+  Future<void> idle() async {
+    while (_work.isNotEmpty) {
+      await Future.wait([..._work]);
+    }
+  }
 
   /// Every record, once it is written.
   Stream<Map<String, Object?>> get written => _written.stream;
@@ -224,11 +246,11 @@ class InputRecorder {
       _save(d, rs);
     };
     c.onFinished = (o, {required all}) {
-      final f = _finished(d, rs, o, all);
+      final f = _track(_finished(d, rs, o, all));
       d.busy.add(f);
       unawaited(f.whenComplete(() => d.busy.remove(f)));
     };
-    if (d.stored.isNotEmpty && enabled() && rs.recordsInput) unawaited(_flush(d));
+    if (d.stored.isNotEmpty && enabled() && rs.recordsInput) unawaited(_track(_flush(d)));
   }
 
   /// [rs] went for good. [to] goes on with its session (a reconnect's or a move's swap) and
@@ -263,7 +285,10 @@ class InputRecorder {
   /// unwritten go, what is left unsent becomes one `draft` record and the file goes; with it off,
   /// the file stays for the next open. [record]: the app's switch, else [rs]'s. [extra]: text that
   /// goes after what was typed (a voice tidy's original that was waiting).
-  Future<void> sessionEnded(RemoteSession? rs, SessionMeta meta, {bool? record, List<String> extra = const []}) async {
+  Future<void> sessionEnded(RemoteSession? rs, SessionMeta meta, {bool? record, List<String> extra = const []}) =>
+      _track(_sessionEnded(rs, meta, record: record, extra: extra));
+
+  Future<void> _sessionEnded(RemoteSession? rs, SessionMeta meta, {bool? record, List<String> extra = const []}) async {
     final d = _drafts.remove(meta.key) ?? _load(meta.key);
     for (final s in [for (final e in _attached.entries) if (e.value.key == meta.key) e.key]) {
       _attached.remove(s);
@@ -299,7 +324,9 @@ class InputRecorder {
   /// Drafts last touched more than [age] ago (a session never ended, an app quit) become `draft`
   /// records, after the records they kept; apps that do not record, and everything while the
   /// record is off, are left alone.
-  Future<void> sweep({Duration age = const Duration(days: 7)}) async {
+  Future<void> sweep({Duration age = const Duration(days: 7)}) => _track(_sweep(age));
+
+  Future<void> _sweep(Duration age) async {
     if (!enabled()) return;
     final List<(DraftFile, DateTime)> all;
     try {
@@ -376,7 +403,7 @@ class InputRecorder {
     if (!identical(_drafts[d.key], d)) return;
     final a = rs == null ? null : _attached[rs];
     if (rs != null && a != null) d.meta = {...a.meta().toJson(), 'record': rs.recordsInput};
-    unawaited(_persist(d));
+    unawaited(_track(_persist(d)));
   }
 
   Future<void> _persist(_Draft d) => _store
@@ -461,7 +488,7 @@ class InputRecorder {
     final why = await _append(rec, at);
     if (why == null) {
       _failSaid = false;
-      unawaited(_flushAll());
+      unawaited(_track(_flushAll()));
       return true;
     }
     _log('rapp: 输入记录 写入失败：$why');
@@ -529,7 +556,9 @@ class InputRecorder {
   /// A reply typed or spoken on a phone card, which answers without a view: one `sent` record with the text, then
   /// [onSent] (the history's ↑ list, whatever the switches say). The record is written only when the history and the
   /// app's 记录输入 are on.
-  Future<void> replied(SessionMeta m, String text, DateTime at) async {
+  Future<void> replied(SessionMeta m, String text, DateTime at) => _track(_replied(m, text, at));
+
+  Future<void> _replied(SessionMeta m, String text, DateTime at) async {
     if (text.isEmpty) return;
     if (enabled() && (recordsApp?.call(m.appId) ?? true)) {
       final o = Outgoing([text])

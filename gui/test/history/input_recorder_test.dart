@@ -10,12 +10,27 @@ import 'package:rapp/embed/remote_session.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/embed/voice_fix.dart' show VoiceHeard;
 import 'package:rapp/history/draft_store.dart';
+import 'package:rapp/history/input_log.dart';
 import 'package:rapp/history/input_recorder.dart';
 import 'package:rapp/paths.dart';
 
 import '../fakes.dart';
 
 const title = 'agent — zsh';
+
+/// A disk that takes its time: every append lands [delay] late (appends keep their order). The
+/// recorders here all write through one, so a test that reads the files before the recorder is
+/// done fails every time, not only on a busy machine.
+class SlowInputLog extends InputLog {
+  SlowInputLog(super.dir, {this.delay = const Duration(milliseconds: 50)});
+  final Duration delay;
+
+  @override
+  Future<void> append(Map<String, Object?> record, DateTime at) async {
+    await Future<void>.delayed(delay);
+    return super.append(record, at);
+  }
+}
 
 void main() {
   // flutter_test's default target is Android, a touch platform; these tests mean the desktop unless they say iOS.
@@ -27,8 +42,12 @@ void main() {
   late bool enabled;
   late FakeSessionPort port;
   late Set<String> appsOff;
+  // Every recorder a test makes: the test waits for them, and so does its tearDown, before the
+  // folder goes (their work reads `data`, which the next test points elsewhere).
+  late List<InputRecorder> made;
 
   setUp(() {
+    made = [];
     tmp = Directory.systemTemp.createTempSync('input_recorder_test');
     data = DataDir(tmp.path);
     Directory(data.localDir).createSync(recursive: true);
@@ -41,7 +60,18 @@ void main() {
     port = FakeSessionPort();
   });
 
+  // Every write the test's recorders started (draft files, records, catching up) has finished.
+  // Waits on the work, not on a clock: a busy machine only makes it later.
+  Future<void> settle() async {
+    await Future<void>.delayed(Duration.zero); // what is queued to run next (a recall's step) starts its work first
+    for (var i = 0; i < made.length; i++) {
+      await made[i].idle();
+    }
+    await Future<void>.delayed(Duration.zero); // and what a finished write tells (`written`) is heard
+  }
+
   tearDown(() async {
+    await settle();
     for (var i = 0; i < 10; i++) {
       try {
         tmp.deleteSync(recursive: true);
@@ -53,8 +83,16 @@ void main() {
     }
   });
 
-  InputRecorder recorder() => InputRecorder(
-      data: () => data, enabled: () => enabled, recordsApp: (a) => !appsOff.contains(a), log: logs.add);
+  InputRecorder recorder({bool Function(String)? recordsApp}) {
+    final r = InputRecorder(
+        data: () => data,
+        enabled: () => enabled,
+        recordsApp: recordsApp ?? (a) => !appsOff.contains(a),
+        log: logs.add,
+        inputLog: SlowInputLog.new);
+    made.add(r);
+    return r;
+  }
   DraftStore drafts() => DraftStore(() => data.draftsDir);
 
   RemoteSession session(int sid, String app, {AfterSend after = AfterSend.none, bool record = true}) =>
@@ -91,13 +129,25 @@ void main() {
     ];
   }
 
-  Future<void> until(bool Function() ok) async {
-    for (var i = 0; i < 200 && !ok(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
+  /// Once the recorders are done, [ok] holds.
+  Future<void> settledTo(bool Function() ok) async {
+    await settle();
+    expect(ok(), isTrue, reason: 'not so once every write had finished');
   }
 
-  Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 100));
+  test('idle waits for what a slow disk is still writing, an end nobody awaits included', () async {
+    final rec = recorder();
+    final rs = session(1, 'com.a');
+    rec.attach(rs, () => meta('h1', 'com.a'), restore: true);
+    await send(rs, '慢慢写');
+    rs.composer.done(1, null);
+    rs.composer.setDraft('没写完');
+    unawaited(rec.sessionEnded(rs, meta('h1', 'com.a')));
+    expect(lines(), isEmpty, reason: 'the disk is still on it');
+    await rec.idle();
+    expect([for (final l in lines()) '${l['kind']}:${l['text']}'], ['sent:慢慢写', 'draft:没写完']);
+    expect(drafts().load('h1/com.a'), isNull);
+  });
 
   test('the project typed in goes into the record; none, no key (scope spec §6.1)', () async {
     final rec = recorder();
@@ -143,7 +193,7 @@ void main() {
     expect(drafts().load('h1/com.a'), isNull);
     await send(rs, 'ordinary input');
     rs.composer.done(1, null);
-    await until(() => lines().isNotEmpty);
+    await settledTo(() => lines().isNotEmpty);
     expect(lines().single['text'], 'ordinary input');
   });
 
@@ -237,12 +287,12 @@ void main() {
       BlockChip(3, 'a.pdf', kind: 'file', bytes: 5, name: 'a.pdf'),
     ]);
     a.composer.done(4, null);
-    await until(() => lines().length == 1 && written.length == 1);
+    await settledTo(() => lines().length == 1 && written.length == 1);
     await send(a, '第二段');
     a.composer.done(1, null);
     await send(b, '第三段');
     b.composer.done(1, null);
-    await until(() => lines().length == 3 && written.length == 3);
+    await settledTo(() => lines().length == 3 && written.length == 3);
     final l = lines();
     expect(l.length, 3);
     expect(written.length, 3);
@@ -285,10 +335,10 @@ void main() {
     rec.attach(rs, () => meta('h1', 'com.a'), restore: true);
     await send(rs, '一半', blocks: const [BlockChip(1, '图片 #1', kind: 'image', bytes: 9)]);
     rs.composer.done(1, 'x');
-    await until(() => lines().length == 1);
+    await settledTo(() => lines().length == 1);
     await send(rs, '没发出');
     rs.linkDown();
-    await until(() => lines().length == 2);
+    await settledTo(() => lines().length == 2);
     final l = lines();
     expect(l[0]['result'], 'partial');
     expect(l[0]['sentPieces'], 1);
@@ -301,7 +351,7 @@ void main() {
     rs.composer.done(1, '回车没按上');
     await send(rs, '都发了也按了');
     rs.composer.done(1, null);
-    await until(() => lines().length == 4);
+    await settledTo(() => lines().length == 4);
     expect([for (final r in lines().skip(2)) (r['result'], r['after'])], [('sent', 'none'), ('sent', 'return')]);
   });
 
@@ -317,7 +367,7 @@ void main() {
     expect(f.meta['key'], 'h1/com.a');
     expect(f.meta['record'], true);
     rs.composer.done(1, null);
-    await until(() => lines().length == 1 && drafts().load('h1/com.a') == null);
+    await settledTo(() => lines().length == 1 && drafts().load('h1/com.a') == null);
     expect(lines().single['text'], '原文');
     expect(File(drafts().pathFor('h1/com.a')).existsSync(), false);
   });
@@ -419,7 +469,7 @@ void main() {
     rs.apply(const SecureFocusEvent(1, false));
     await send(rs, '普通的');
     rs.composer.done(1, null);
-    await until(() => lines().isNotEmpty);
+    await settledTo(() => lines().isNotEmpty);
     expect([for (final l in lines()) l['text']], ['普通的']);
   });
 
@@ -451,7 +501,7 @@ void main() {
     File(data.inputsDir('dev1')).deleteSync();
     await send(rs, '三');
     rs.composer.done(1, null);
-    await until(() => lines().length == 3);
+    await settledTo(() => lines().length == 3);
     await settle();
     expect(lines().map((r) => r['text']), ['三', '一', '二']);
     expect(lines()[1]['from'], {'id': 'dev1', 'name': 'bruce-tablet'});
@@ -503,7 +553,7 @@ void main() {
     File('${data.localDir}/service.json').writeAsStringSync('{"id":"dev1"}');
     await send(rs, '二');
     rs.composer.done(1, null);
-    await until(() => lines().length == 2);
+    await settledTo(() => lines().length == 2);
     expect(lines().map((r) => r['text']), ['二', '一']);
     expect(lines()[1]['from'], {'id': 'dev1', 'name': 'bruce-tablet'});
   });
@@ -516,7 +566,7 @@ void main() {
     await send(rs, '交出去');
     w = 8; // the tab changed before done
     rs.composer.done(1, null);
-    await until(() => lines().length == 1);
+    await settledTo(() => lines().length == 1);
     expect(lines().single['window'], {'id': 7, 'title': title});
     final o = (await send(rs, '再试'))!;
     rs.composer.done(0, 'x');
@@ -524,7 +574,7 @@ void main() {
     rs.composer.retry(o);
     w = 10;
     rs.composer.done(1, null);
-    await until(() => lines().length == 3);
+    await settledTo(() => lines().length == 3);
     expect([for (final r in lines()) (r['window'] as Map)['id']], [7, 8, 9]);
   });
 
@@ -543,7 +593,7 @@ void main() {
     await settle();
     expect(drafts().load('h1/com.a')!.pending, ['在路上'], reason: 'once');
     fresh.composer.done(1, null);
-    await until(() => lines().length == 1 && drafts().load('h1/com.a') == null);
+    await settledTo(() => lines().length == 1 && drafts().load('h1/com.a') == null);
     expect(lines().single['text'], '在路上');
     expect(lines().single['result'], 'sent');
   });
@@ -578,7 +628,7 @@ void main() {
     File(data.inputsDir('dev1')).deleteSync();
     await send(fresh, '下一段');
     fresh.composer.done(1, null);
-    await until(() => lines().length == 2);
+    await settledTo(() => lines().length == 2);
     expect(lines().map((r) => (r['text'], r['result'])), [('下一段', 'sent'), ('断了', 'failed')]);
   });
 
@@ -611,7 +661,7 @@ void main() {
     final again = session(2, 'com.a');
     recorder().attach(again, () => meta('h1', 'com.a'), restore: true);
     expect(again.composer.draft, '');
-    await until(() => lines().length == 1 && drafts().load('h1/com.a') == null);
+    await settledTo(() => lines().length == 1 && drafts().load('h1/com.a') == null);
     expect(lines().single['text'], '发出去了');
     expect(lines().single['result'], 'sent');
     expect(drafts().load('h1/com.a'), isNull);
@@ -662,7 +712,7 @@ void main() {
     rec.detach(b);
     await send(other, '发出去的');
     other.composer.done(1, null);
-    await until(() => lines().isNotEmpty);
+    await settledTo(() => lines().isNotEmpty);
     await settle();
     expect(lines().map((r) => r['text']), ['发出去的']);
     expect(drafts().load('h1/com.b')!.records, hasLength(1));
@@ -736,7 +786,10 @@ void main() {
     // And the draft after it is saved again.
     ed.value = 'a draft';
     rs.composer.editorChanged();
+    // The editor's copy is taken 1 s after the last change. A timer due later than that one fires
+    // after it, however busy the machine is; then its draft file is waited for, not timed.
     await Future<void>.delayed(const Duration(milliseconds: 1200));
+    await settle();
     expect(drafts().load('h1/com.a')?.text, 'a draft');
   });
 
@@ -774,7 +827,7 @@ void main() {
     final r = rs.composer.submitText('语音一句');
     if (r is SubmitPieces) port.composerSend(rs.sid, r.pieces);
     rs.composer.done(1, null);
-    await until(() => lines().isNotEmpty);
+    await settledTo(() => lines().isNotEmpty);
     final l = lines().single;
     expect(l['text'], '语音一句');
     expect(l['kind'], 'sent');
@@ -791,7 +844,7 @@ void main() {
     rs.secureFocus = false;
     rs.composer.submitText('x');
     rs.composer.done(1, null);
-    await until(() => lines().isNotEmpty);
+    await settledTo(() => lines().isNotEmpty);
     expect(lines().single['text'], 'x');
     await rec.sessionEnded(rs, meta('h1', 'com.a'), record: true);
     expect([for (final l in lines()) '${l['kind']}:${l['text']}'], ['sent:x']);
@@ -807,7 +860,7 @@ void main() {
     await settle();
     rs.composer.submitText('x');
     rs.composer.done(1, null);
-    await until(() => lines().isNotEmpty);
+    await settledTo(() => lines().isNotEmpty);
     await rec.sessionEnded(rs, meta('h1', 'com.a'), record: true);
     expect([for (final l in lines()) '${l['kind']}:${l['text']}'], ['sent:x']);
   });
@@ -899,7 +952,7 @@ void main() {
       rec.attach(a, () => meta('h1', 'com.a'), restore: true);
       go(a);
       a.composer.done(1, null);
-      await until(() => lines().length == 1);
+      await settledTo(() => lines().length == 1);
       return lines().single;
     }
 
@@ -947,7 +1000,7 @@ void main() {
       rec.attach(a, () => meta('h1', 'com.a'), restore: true);
       a.composer.submitText('继续', phrase: true);
       a.composer.done(1, null);
-      await until(() => lines().length == 1);
+      await settledTo(() => lines().length == 1);
       expect(lines().single['source'], 'phrase');
       expect(lines().single['after'], 'return');
       expect(got, isEmpty);
@@ -962,8 +1015,8 @@ void main() {
       a.composer.done(1, null);
       a.composer.submitText('继续', phrase: true); // a later write proves the first one is not just late
       a.composer.done(1, null);
-      await until(() => lines().isNotEmpty);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await settledTo(() => lines().isNotEmpty);
+      await settle();
       expect(lines().map((l) => l['source']), ['phrase']);
       expect(lines().any((l) => '$l'.contains('/clear')), isFalse);
       expect(got, isEmpty);
@@ -983,7 +1036,7 @@ void main() {
         ];
 
     test('app switch off writes no record but the up list still hears it', () async {
-      final r = InputRecorder(data: () => data, enabled: () => true, recordsApp: (a) => false, log: logs.add);
+      final r = recorder(recordsApp: (a) => false);
       final got = <String>[];
       r.onSent = (k, t, at) => got.add(t);
       await r.replied(meta('h1', 'com.a'), '好的', DateTime(2026, 11, 28));
