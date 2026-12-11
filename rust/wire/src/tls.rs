@@ -158,11 +158,15 @@ fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
-/// Keep-alive 10 s, idle 30 s: both sides.
+/// A connection to or from the relay that has heard nothing for this long is over. Also how long a side may take to
+/// learn that the other has closed, when the close itself was lost.
+pub const IDLE: Duration = Duration::from_secs(30);
+
+/// Keep-alive 10 s, idle `IDLE`: both sides.
 fn transport() -> quinn::TransportConfig {
     let mut t = quinn::TransportConfig::default();
     t.keep_alive_interval(Some(Duration::from_secs(10)));
-    t.max_idle_timeout(Some(Duration::from_secs(30).try_into().expect("idle timeout fits")));
+    t.max_idle_timeout(Some(IDLE.try_into().expect("idle timeout fits")));
     t
 }
 
