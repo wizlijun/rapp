@@ -338,7 +338,9 @@ pub fn launchers(last: &[String]) -> Vec<String> {
     #[cfg(windows)]
     {
         match super::launch_win::host_here() {
-            super::launch_win::Host::WindowsTerminal(_) => vec!["Windows Terminal".into()],
+            super::launch_win::Host::WindowsTerminal(_) => {
+                vec!["Windows Terminal".into(), "控制台窗口".into()]
+            }
             super::launch_win::Host::Console => vec!["控制台窗口".into()],
         }
     }
@@ -1508,5 +1510,14 @@ mod win_tests {
         assert_eq!(front("", None), Err(FrontRefused::NotFound));
         assert_eq!(front("not-an-hwnd", None), Err(FrontRefused::NotFound));
         assert_eq!(front("hwnd:0x1", None), Err(FrontRefused::NotFound));
+    }
+
+    #[test]
+    fn win_launchers_always_includes_console() {
+        let got = launchers(&[]);
+        assert!(got.contains(&"控制台窗口".to_string()), "{got:?}");
+        for app in &got {
+            assert!(known(app), "unknown launcher {app}");
+        }
     }
 }

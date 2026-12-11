@@ -824,7 +824,14 @@ fn marker_name(tty: &str) -> Option<String> {
 
 /// The holder's `TERM_PROGRAM`, read once: the app its window is in. Empty is none.
 fn term_program() -> Option<String> {
-    std::env::var("TERM_PROGRAM").ok().filter(|v| !v.is_empty())
+    if let Some(v) = std::env::var("TERM_PROGRAM").ok().filter(|v| !v.is_empty()) {
+        return Some(v);
+    }
+    #[cfg(windows)]
+    if std::env::var_os("WT_SESSION").is_some_and(|v| !v.is_empty()) {
+        return Some("Windows Terminal".into());
+    }
+    None
 }
 
 /// Reads the foreground group into `shared.fg`; on a change bumps `shared.fg_rev`.

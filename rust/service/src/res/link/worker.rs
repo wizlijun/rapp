@@ -241,7 +241,12 @@ fn make_dir(p: &Path) -> std::io::Result<()> {
         }
         Ok(())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        std::fs::create_dir_all(p)?;
+        rapp_net::private::dir(p)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         std::fs::create_dir_all(p)
     }
@@ -257,7 +262,14 @@ fn write_private(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600);
     }
-    o.open(p)?.write_all(bytes)
+    let mut f = o.open(p)?;
+    #[cfg(windows)]
+    if let Err(e) = rapp_net::private::file(p) {
+        drop(f);
+        let _ = std::fs::remove_file(p);
+        return Err(e);
+    }
+    f.write_all(bytes)
 }
 
 #[cfg(test)]
@@ -307,19 +319,32 @@ mod tests {
         assert_eq!(std::fs::read_dir(d.path().join("tmp")).unwrap().count(), 0);
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn scratch_is_private() {
-        use std::os::unix::fs::PermissionsExt;
         let d = dir();
         let tmp = d.path().join("tmp");
         std::fs::create_dir(&tmp).unwrap();
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
         make_dir(&tmp).unwrap();
-        assert_eq!(std::fs::metadata(&tmp).unwrap().permissions().mode() & 0o777, 0o700);
         let f = tmp.join("x");
         write_private(&f, b"t").unwrap();
-        assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&tmp).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        #[cfg(windows)]
+        {
+            let want = rapp_net::private::private_acl().unwrap();
+            assert_eq!(rapp_net::private::acl(&tmp).unwrap(), want);
+            assert_eq!(rapp_net::private::acl(&f).unwrap(), want);
+        }
     }
 
     #[tokio::test]
