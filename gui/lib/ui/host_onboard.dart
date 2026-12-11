@@ -368,12 +368,13 @@ class _HostOnboardState extends State<HostOnboard> {
               selected: _harness == h,
               onSelected: (_) => setState(() => _harness = h),
             ),
-          ChoiceChip(
-            key: const Key('onboard-tool-other'),
-            label: Text(hostOtherTool, style: base),
-            selected: false,
-            onSelected: (_) => _other(),
-          ),
+          if (hostOtherOk(_got))
+            ChoiceChip(
+              key: const Key('onboard-tool-other'),
+              label: Text(hostOtherTool, style: base),
+              selected: false,
+              onSelected: (_) => _other(),
+            ),
         ]),
         if (_programProblem case final p?)
           Padding(padding: const EdgeInsets.only(top: 8), child: Text(p, style: base.copyWith(color: t.warn)))

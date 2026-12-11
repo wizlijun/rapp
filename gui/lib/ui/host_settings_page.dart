@@ -356,6 +356,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       _got = got;
       _fromItem = item != null;
       _draft = HostSettingsDraft(item?.config ?? const {}, item?.rev ?? 0, config is Map ? config : null, got?['rev'] as String?)
+        ..installable = hostInstallable(got)
         ..addListener(_redraw);
     });
   }
@@ -444,7 +445,9 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         final tool = d.tool;
         final init = await link.hostInit(_id, {
           'dir': to,
-          'harness': hostProgramOk(tool) ? tool : (hostToolChoices(_got).firstOrNull?.program ?? 'claude'),
+          'harness': hostProgramOk(tool) && (d.installable?.contains(tool) ?? true)
+              ? tool
+              : (hostToolChoices(_got).firstOrNull?.program ?? 'claude'),
           'name': d.name.isEmpty ? 'Host' : d.name,
           'since': d.since.isEmpty ? hostToday() : d.since,
           if (d.call.isNotEmpty) 'call': d.call,
@@ -929,11 +932,12 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
               onPressed: () => Navigator.of(ctx).pop(h.program),
               child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(h.name)),
             ),
-          SimpleDialogOption(
-            key: const Key('host-tool-other'),
-            onPressed: () => Navigator.of(ctx).pop(''),
-            child: const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text(hostOtherTool)),
-          ),
+          if (hostOtherOk(_got))
+            SimpleDialogOption(
+              key: const Key('host-tool-other'),
+              onPressed: () => Navigator.of(ctx).pop(''),
+              child: const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text(hostOtherTool)),
+            ),
         ],
       ),
     );

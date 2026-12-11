@@ -40,9 +40,9 @@ pub const TOOLS: [Tool; 4] = [
     Tool { program: "agy", name: "Antigravity", skills: Skills::AgentsSkills },
 ];
 
-/// The table's row for `program`.
+/// The table's row for `program`, in any case (Windows takes `Claude.exe` for `claude`).
 pub fn find(program: &str) -> Option<&'static Tool> {
-    TOOLS.iter().find(|t| t.program == program)
+    TOOLS.iter().find(|t| t.program.eq_ignore_ascii_case(program))
 }
 
 /// Where `program` reads the skills from: the table's, else `AGENTS.md`.
@@ -84,6 +84,8 @@ mod tests {
         assert!(find("gemini").is_none());
         assert_eq!(skills_of("gemini"), Skills::AgentsMd, "one the table does not have: AGENTS.md");
         assert_eq!(skills_of("claude"), Skills::ClaudeSkills);
+        assert_eq!(skills_of("Claude"), Skills::ClaudeSkills, "Windows writes the program as it likes");
+        assert_eq!(find("AGY").map(|t| t.program), Some("agy"));
         assert_eq!([Skills::ClaudeSkills.place(), Skills::AgentsSkills.place(), Skills::AgentsMd.place()], [".claude/skills", ".agents/skills", "AGENTS.md"]);
     }
 

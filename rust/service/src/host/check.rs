@@ -19,7 +19,8 @@ pub enum Check {
 
 /// `start`: the Host's command; `dir`: its directory; `home`: the user's.
 pub fn check(start: &[String], dir: &Path, home: &Path) -> Check {
-    let Some(prog) = start.first().map(|p| prog_name(p).to_string()) else { return Check::Fine };
+    // In any case: Windows takes `Claude.exe` for `claude`.
+    let Some(prog) = start.first().map(|p| prog_name(p).to_ascii_lowercase()) else { return Check::Fine };
     if rapp_term::gate::allow_all(start) {
         let flag = start[1..].iter().find(|a| a.starts_with('-')).cloned().unwrap_or_default();
         return Check::AllowAll(format!("启动命令里有让 {prog} 不再请示的选项（{flag}），去掉后再开"));
@@ -56,19 +57,20 @@ pub fn check(start: &[String], dir: &Path, home: &Path) -> Check {
 /// Antigravity's settings of the user.
 const AGY_SETTINGS: &str = ".gemini/antigravity-cli/settings.json";
 
-/// Antigravity: the settings for the session (`--settings`, a file from the Host directory or inline) when they name a
-/// `toolPermission`, else the user's. `always-proceed` approves every tool without asking.
+/// Antigravity: the settings for the session (`--settings`, inline or a file as the shell finds it from the Host
+/// directory) when they name a `toolPermission`, else the user's. `always-proceed` approves every tool without asking.
+/// A session file that cannot be read cannot be told: not started, as the command gate asks.
 fn agy(start: &[String], dir: &Path, home: &Path) -> Check {
     let read = |f: &Path| std::fs::read_to_string(f).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-    let given = start.iter().enumerate().find_map(|(i, a)| match a.strip_prefix("--settings") {
-        Some("") => start.get(i + 1).cloned(),
-        Some(v) => v.strip_prefix('=').map(String::from),
+    let at = rapp_term::gate::Where { cwd: dir, home, data_root: dir };
+    let session = match rapp_term::gate::agy_settings_arg(start) {
         None => None,
-    });
-    let session = given.map(|v| match v.trim_start().starts_with('{') {
-        true => (None, serde_json::from_str::<serde_json::Value>(&v).ok()),
-        false => (Some(dir.join(&v)), read(&dir.join(&v))),
-    });
+        Some(v) if v.trim_start().starts_with('{') => Some((None, serde_json::from_str::<serde_json::Value>(v).ok())),
+        Some(v) => match rapp_term::gate::agy_settings_path(v, &at) {
+            Some(f) if read(&f).is_some() => Some((Some(f.clone()), read(&f))),
+            _ => return Check::AllowAll(format!("读不了启动命令里 --settings 指的文件（{v}），看不出它放不放行，改好后再开")),
+        },
+    };
     let user = home.join(AGY_SETTINGS);
     let (file, mode) = match session {
         Some((f, Some(v))) if v["toolPermission"].is_string() => (f, v["toolPermission"].clone()),
@@ -252,5 +254,16 @@ mod tests {
         assert_eq!(c(&["agy", "--settings", r#"{"toolPermission":"strict"}"#]), Check::Fine);
         assert!(matches!(c(&["agy", "--settings", r#"{"model":"x"}"#]), Check::AllowAll(_)), "none named: the user's");
         assert_eq!(c(&["gemini", "--yolo"]), Check::Unknown("gemini".into()), "one the user named: not checked");
+        // The path as the shell has it; one that cannot be read cannot be told.
+        std::fs::write(&user, r#"{"toolPermission":"strict"}"#).unwrap();
+        std::fs::write(home.join("agy.json"), r#"{"toolPermission":"always-proceed"}"#).unwrap();
+        for p in ["~/agy.json", "$HOME/agy.json", "${HOME}/agy.json"] {
+            assert!(matches!(c(&["agy", "--settings", p]), Check::AllowAll(w) if w.contains("agy.json")), "{p}");
+        }
+        assert!(matches!(c(&["agy", "--settings", "gone.json"]), Check::AllowAll(w) if w.contains("读不了")));
+        assert!(matches!(c(&["agy", "--settings", "$X/a.json"]), Check::AllowAll(_)));
+        // Windows writes the program as it likes.
+        assert!(matches!(c(&["Claude", "--dangerously-skip-permissions"]), Check::AllowAll(_)));
+        assert!(matches!(c(&["AGY", "--settings", "~/agy.json"]), Check::AllowAll(_)));
     }
 }

@@ -128,6 +128,27 @@ mod tests {
         }
     }
 
+    /// Antigravity's `--settings` naming a file: what the file says (spec §4.10), `~` and `$HOME` as the shell has them;
+    /// one that cannot be read cannot be told, so it is asked.
+    #[test]
+    fn agy_settings_by_file() {
+        let t = tempfile::tempdir().unwrap();
+        let (cwd, home) = (t.path().join("w"), t.path().join("u"));
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let at = Where { cwd: &cwd, home: &home, data_root: &home };
+        let n = |line: &str| matches!(classify_line(line, &at, &none()), Verdict::Never(Never::Security));
+        std::fs::write(cwd.join("x.json"), r#"{"toolPermission":"always-proceed"}"#).unwrap();
+        std::fs::write(home.join("s.json"), r#"{"toolPermission":"always-proceed"}"#).unwrap();
+        std::fs::write(cwd.join("ok.json"), r#"{"toolPermission":"strict"}"#).unwrap();
+        for hit in ["agy --settings x.json", "agy --settings=x.json", "agy --settings ~/s.json", "agy --settings $HOME/s.json", "agy --settings ${HOME}/s.json", "agy --settings gone.json", "agy --settings $OTHER/s.json", "env agy --settings x.json"] {
+            assert!(n(hit), "{hit}");
+        }
+        for miss in ["agy --settings ok.json", "agy", "claude --settings x.json"] {
+            assert!(!n(miss), "{miss}");
+        }
+    }
+
     #[test]
     fn never_table_row_by_row() {
         use Never::*;

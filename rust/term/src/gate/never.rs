@@ -113,6 +113,7 @@ fn check_one(argv: &[String], at: &Where, fs: &dyn Real) -> Option<Never> {
         || (prog == "rapp" && sub == Some("trust") && !matches!(word_after(argv, "trust"), None | Some("ls") | Some("close")))
         || (prog == "rapp" && sub == Some("components") && args.iter().any(|a| ["on", "off", "set"].contains(&a.as_str())) && has("host"))
         || allow_all(argv)
+        || agy_settings_file(argv, at)
         || args.iter().any(|a| secret(a, at, fs))
         || (!in_read_only(&kind_of(argv)) && args.iter().any(|a| harness_file(a)))
     {
@@ -213,7 +214,9 @@ fn harness_file(word: &str) -> bool {
 /// `--yolo` is the spec's, kept though Codex 0.172.0 no longer lists it.
 pub fn allow_all(argv: &[String]) -> bool {
     let argv = unwrap(argv);
-    let Some(prog) = argv.first().map(|p| prog_name(p)) else { return false };
+    // In any case: Windows takes `Claude.exe` for `claude`.
+    let Some(prog) = argv.first().map(|p| prog_name(p).to_ascii_lowercase()) else { return false };
+    let prog = prog.as_str();
     let args = &argv[1..];
     let value = |opts: &[&str], want: &dyn Fn(&str) -> bool| {
         args.iter().enumerate().any(|(i, a)| {
@@ -237,4 +240,33 @@ pub fn allow_all(argv: &[String]) -> bool {
         "agy" => flag(&["--dangerously-skip-permissions"]) || value(&["--settings"], &|v| v.contains("always-proceed")),
         _ => false,
     }
+}
+
+/// The value of Antigravity's `--settings` in `argv` (its wrappers taken off), as written; none when `argv` does not
+/// start agy or gives none.
+pub fn agy_settings_arg(argv: &[String]) -> Option<&str> {
+    let argv = unwrap(argv);
+    if !argv.first().is_some_and(|p| prog_name(p).eq_ignore_ascii_case("agy")) {
+        return None;
+    }
+    argv[1..].iter().enumerate().find_map(|(i, a)| match a.strip_prefix("--settings") {
+        Some("") => argv.get(i + 2).map(String::as_str),
+        Some(v) => v.strip_prefix('='),
+        None => None,
+    })
+}
+
+/// The file a `--settings` value names, as the shell has it: `~`, `$HOME` and `${HOME}` at its start are the home;
+/// another `$` cannot be told (none).
+pub fn agy_settings_path(v: &str, at: &Where) -> Option<std::path::PathBuf> {
+    let v = ["${HOME}", "$HOME"].iter().find_map(|h| v.strip_prefix(h).filter(|r| r.is_empty() || r.starts_with('/')).map(|r| format!("~{r}"))).unwrap_or_else(|| v.to_string());
+    super::expand(&v, at)
+}
+
+/// Whether `argv` starts Antigravity with `--settings` naming a file whose `toolPermission` is `always-proceed`, or
+/// one that cannot be read: what it says cannot be told (spec §4.10). Inline settings are `allow_all`'s.
+fn agy_settings_file(argv: &[String], at: &Where) -> bool {
+    let Some(v) = agy_settings_arg(argv).filter(|v| !v.trim_start().starts_with('{')) else { return false };
+    let read = agy_settings_path(v, at).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    read.is_none_or(|j| j["toolPermission"] == "always-proceed")
 }

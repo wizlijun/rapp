@@ -4200,3 +4200,6 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 上岗：一个工具都没找到时写「这台设备上没找到能用的 AI 工具，可以选「其他…」自己填」，选「其他…」填了才能下一步
 - [ ] `rapp host install --harness agy|opencode|gemini --dir …`：各写到对的位置；`--harness 'x;y'` 报程序名不合法
 - [ ] 命令闸：经 `rapp term` 跑 `agy --dangerously-skip-permissions` 或改 `~/.gemini/antigravity-cli/settings.json` 算永远要问
+- [ ] agy 的 `--settings <文件>` 是和 `~/.gemini/antigravity-cli/settings.json` 合并还是整份替换（没查证；现在按合并处理：会话文件没写 toolPermission 就看用户的）。整份替换的话，用户的是 always-proceed、会话文件没写时会误拦
+- [ ] 已经上岗的 Host（`rapp-host.json` 写了 watch）换成 agy：watch 里多了 `.agents/skills`，Host 改自己的技能巡检会提醒；codex → agy 后 `AGENTS.md` 里技能那一节没了，用户自己写的内容还在
+- [ ] 旧版服务的设备：设置页和上岗都没有「其他…」，换 Claude Code / Codex 照常

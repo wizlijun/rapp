@@ -291,8 +291,13 @@ pub async fn run(what: What, o: Opts) {
         }
         What::Install { harness } => {
             let w = install::install(&dir, &harness).unwrap_or_else(|e| out.fail("failed", &e, None));
-            let lines: Vec<String> = w.iter().map(|p| format!("已写：{}", p.display())).collect();
-            out.ok(json!({"wrote": w}), &lines.join("\n"))
+            let lines: Vec<String> = w
+                .wrote
+                .iter()
+                .map(|p| format!("已写：{}", p.display()))
+                .chain(w.removed.iter().map(|p| format!("已去掉旧工具的技能：{}", p.display())))
+                .collect();
+            out.ok(json!({"wrote": w.wrote, "removed": w.removed}), &lines.join("\n"))
         }
     }
 }

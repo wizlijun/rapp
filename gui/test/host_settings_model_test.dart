@@ -69,6 +69,7 @@ void main() {
     expect(toolOf(['claude', '--model', 'x']), 'claude');
     expect(toolOf(['/opt/bin/agy']), 'agy');
     expect(toolOf([r'C:\x\codex.exe']), 'codex');
+    expect(toolOf([r'C:\x\Claude.EXE']), 'claude', reason: 'Windows names a program in any case');
     expect(toolOf(const []), '');
     expect(toolOf(['bash']), 'bash');
     expect(startFor('codex', ['claude']), ['codex']);
@@ -104,6 +105,10 @@ void main() {
     expect([for (final t in hostToolChoices(old)) t.name], ['claude', 'codex']);
     expect(hostToolOwn('kimi', old), isFalse);
     expect(hostToolChoices(null), isEmpty);
+    // What the device can install: any program with the table; before it, only what it lists.
+    expect(hostInstallable(got), isNull);
+    expect(hostInstallable(old), {'claude', 'codex'});
+    expect(hostInstallable(null), isEmpty);
     expect(hostToolChoices({'tools': 'x', 'harnesses': 'y'}), isEmpty, reason: 'odd types never throw');
   });
 
@@ -185,6 +190,14 @@ void main() {
     expect(d.installTool, 'gemini');
     d.start = ['a;b'];
     expect(d.installTool, isNull);
+    // A device from before the table installs only what it lists: nothing is sent it would refuse.
+    d.installable = {'claude', 'codex'};
+    d.start = ['gemini'];
+    expect(d.installTool, isNull);
+    expect(d.pending().hostSet, isNull);
+    d.start = ['codex'];
+    expect(d.installTool, 'codex');
+    d.installable = null;
     // Back to the default: nothing to write.
     d.start = ['claude'];
     expect(d.changes, 0);

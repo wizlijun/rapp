@@ -57,6 +57,14 @@ List<HostTool> hostToolChoices(Map? got) {
   ];
 }
 
+/// What the device can install the skills for: null (any program) with the table; before it, only the programs it
+/// lists (`host_set` refuses the rest, and would leave the component written and the rest not).
+Set<String>? hostInstallable(Map? got) =>
+    _table(got).isNotEmpty ? null : {for (final h in _list(got?['harnesses'])) if (h is String && hostProgramOk(h)) h};
+
+/// Whether 其他… is offered: only a device with the table takes a program it does not know.
+bool hostOtherOk(Map? got) => _table(got).isNotEmpty;
+
 /// The name of [program] on screen: the table's, else the program; '—' for none.
 String hostToolName(String program, Map? got) {
   if (program.isEmpty) return '—';
@@ -74,7 +82,8 @@ bool hostToolOwn(String program, Map? got) {
 String toolOf(List<String> start) {
   if (start.isEmpty) return '';
   final base = start.first.split(RegExp(r'[/\\]')).last;
-  return base.toLowerCase().endsWith('.exe') && base.length > 4 ? base.substring(0, base.length - 4) : base;
+  // Windows: `Claude.EXE` is `claude`.
+  return base.toLowerCase().endsWith('.exe') && base.length > 4 ? base.substring(0, base.length - 4).toLowerCase() : base;
 }
 
 /// The start command after switching to [to]: the new tool's default when [current] is still a default (none, or just
@@ -289,8 +298,12 @@ class HostSettingsDraft extends ChangeNotifier {
     if (!_edits.containsKey('c.start')) return null;
     final now = toolOf(start);
     final was = _list(_base('c.start'));
+    if (installable case final only? when !only.contains(now)) return null;
     return !hostProgramOk(now) || now == toolOf(was.isEmpty ? hostDefaultStart : [for (final s in was) '$s']) ? null : now;
   }
+
+  /// What the device can install (`hostInstallable`); null: any program.
+  Set<String>? installable;
 
   /// Puts the edits on a new base (what the device says now, or what was just written); an edit the new base already
   /// has is no edit any more.

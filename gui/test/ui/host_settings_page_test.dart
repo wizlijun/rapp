@@ -114,6 +114,9 @@ class FakeLink implements HostSettingsLink {
   ComponentsSource? componentsOf(String deviceId) => comps;
   @override
   String deviceName(String deviceId) => 'mini';
+  /// A device from before the table of AI tools.
+  bool noTable = false;
+
   /// host_get answers once this completes, when set.
   Completer<void>? gate;
 
@@ -123,7 +126,7 @@ class FakeLink implements HostSettingsLink {
     if (getError != null) throw getError!;
     // Another directory has a rapp-host.json once it was put to work.
     final c = dir == '/Users/x/rapp/agent/dev1' ? config : (inits.isEmpty ? null : {'version': 1, 'profile': movedProfile ?? inits.last});
-    return {'ok': true, 'dir': dir, 'config': c, 'rev': c == null ? null : 'r1', 'harnesses': ['claude', 'codex'], 'tools': hostToolsFixture, ...extra};
+    return {'ok': true, 'dir': dir, 'config': c, 'rev': c == null ? null : 'r1', 'harnesses': ['claude', 'codex'], if (!noTable) 'tools': hostToolsFixture, ...extra};
   }
 
   @override
@@ -524,6 +527,23 @@ void main() {
     await tester.pump();
     expect(link.comps.sets.single?['start'], ['gemini']);
     expect(link.hostSets.single['install'], 'gemini');
+  });
+
+  testWidgets('a device from before the table: no 其他…, nothing half written', (tester) async {
+    final link = FakeLink()..noTable = true;
+    await show(tester, link);
+    await tester.tap(tab('岗位'));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('host-row-tool')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('host-tool-other')), findsNothing);
+    expect(find.text('codex'), findsWidgets, reason: 'its programs by their names');
+    await tester.tap(find.byKey(const Key('host-tool-codex')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('host-write')));
+    await tester.pump();
+    await tester.pump();
+    expect(link.hostSets.single['install'], 'codex');
   });
 
   testWidgets('a new directory without rapp-host.json is put to work there, with the profile as it is', (tester) async {

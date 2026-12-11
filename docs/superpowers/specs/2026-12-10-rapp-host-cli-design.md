@@ -179,7 +179,8 @@ Host 组件的设置加一个字段 `"patrol": true|false`，默认 false。其�
 - `rapp host install --harness claude`：写 `<Host 目录>/.claude/skills/<name>/SKILL.md`（源文件原样）。
 - `rapp host install --harness agy`：写 `<Host 目录>/.agents/skills/<name>/SKILL.md`（源文件原样；agy 1.5.28 实测读得到工作目录里的这份技能）。
 - `rapp host install --harness codex`（`opencode` 和表外的程序同样）：在 `<Host 目录>/AGENTS.md` 里写一节，夹在 `<!-- rapp host install: begin -->` 和 `<!-- rapp host install: end -->` 之间；有这一节就整节替换，没有就加在末尾，没有文件就新建。每个技能一个 `## <name>` 小节，第一行写“什么时候用：<description>”，正文的标题往下降一级。
-- 装完如果已经有 `.rapp-host/env.json`，就把规则文件的标记更新到现在，免得自己装的技能把 Host 叫醒。
+- 换工具时去掉给别的工具装过的技能（只删仍是原样的 `rapp-host-*` 技能文件和 `AGENTS.md` 里那一节），`rapp-host.json` 写了 `watch` 的，把新技能的位置补进去（Host 设置规格 §3.3）。
+- 装完如果已经有 `.rapp-host/env.json`，就把规则文件的标记更新到现在（写的、删的、补进 `watch` 的都算），免得自己装的技能把 Host 叫醒。
 - 技能内容：patrol 改成“被叫醒后怎么处理”：按“巡检：…”里的原因分别处理；收到光秃秃的“巡检”（保底）先 `rapp host status`，组件巡检没在跑就手动 `rapp host patrol`。dispatch 照旧，去掉和巡检矛盾的说法。
 
 ### 规则冲突的改法（Host 替东家定的第 1 条）

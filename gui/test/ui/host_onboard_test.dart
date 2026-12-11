@@ -16,6 +16,9 @@ class OnboardLink implements HostSettingsLink {
   Map<String, dynamic>? config;
   String dir = '/Users/x/rapp/agent/dev1';
   List<String> harnesses = ['claude', 'codex'];
+
+  /// A device from before the table of AI tools.
+  bool noTable = false;
   String? owed;
 
   /// What each host_init answers, in turn; the last one again after that.
@@ -40,7 +43,7 @@ class OnboardLink implements HostSettingsLink {
         'config': config,
         'rev': config == null ? null : 'r1',
         'harnesses': harnesses,
-        'tools': [
+        if (!noTable) 'tools': [
           for (final t in [
           {'program': 'claude', 'name': 'Claude Code', 'skills': '.claude/skills', 'found': true},
           {'program': 'codex', 'name': 'Codex', 'skills': 'AGENTS.md', 'found': true},
@@ -196,6 +199,13 @@ void main() {
     await tester.tap(find.byKey(const Key('onboard-go')));
     await tester.pumpAndSettle();
     expect(link.inits.single['harness'], 'qwen');
+  });
+
+  testWidgets('a device from before the table: its programs, no 其他…', (tester) async {
+    await open(tester, OnboardLink()..noTable = true);
+    await next(tester);
+    expect(find.byKey(const Key('onboard-tool-other')), findsNothing);
+    expect(find.byKey(const Key('onboard-tool-codex')), findsOneWidget);
   });
 
   testWidgets('the table names the tools, in its order', (tester) async {
