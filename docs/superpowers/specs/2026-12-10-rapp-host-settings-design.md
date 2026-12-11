@@ -66,7 +66,21 @@
 - 横屏：左边回路和开关，右边定时送话；竖屏上下排。
 
 **岗位**：Host 目录、AI 工具、启动命令、终端名（组件设置）；盯着的文件（`watch`，一个个小方块，可删可加）；一句「改了目录或 AI 工具，Host 的终端会重开一次」。
-- **AI 工具**不另存：从启动命令的第一个词认（`claude` → Claude Code，`codex` → Codex，别的显示「自定」）。换工具时：启动命令还是旧工具的默认（只有程序名）就换成新工具的默认；用户自己改过的就不动，提示「启动命令是你自己写的，没改」。写入时服务在那台设备上跑一次 `rapp host install --harness <新工具>` 装技能。只列那台设备上装了的工具（`host_get` 回）。
+- **AI 工具**不另存：从启动命令的第一个词认（程序名，去掉路径和 Windows 的 `.exe`）。换工具时：启动命令还是默认（空着，或只有一个不带路径的程序名）就换成新工具的程序名；用户自己改过的就不动，提示「启动命令是你自己写的，没改」。写入时服务在那台设备上跑一次 `rapp host install --harness <新程序>` 装技能。
+- **工具表**（2026-12-11 起）：只有一张，在 `rapp_patrol::tools`，服务和 `rapp host install` 都读它，app 从 `host_get` 的 `tools` 拿名字和顺序，不另写一份。顺序就是界面上列的顺序：
+
+  | 程序 | 界面上的名字 | 技能写到 |
+  | --- | --- | --- |
+  | `claude` | Claude Code | `.claude/skills/<name>/SKILL.md` |
+  | `codex` | Codex | `AGENTS.md` 一节 |
+  | `opencode` | OpenCode | `AGENTS.md` 一节（OpenCode 读项目里的 `AGENTS.md`） |
+  | `agy` | Antigravity | `.agents/skills/<name>/SKILL.md`（agy 1.5.28 实测：工作目录里的这份技能读得到；它也读 `AGENTS.md`/`GEMINI.md`） |
+
+- **列哪些**：表里这台设备找得到的（顺序照表），再加当前启动命令里自定、找得到的程序；最后一项「其他…」。都找不到时写「这台设备上没找到能用的 AI 工具，可以选「其他…」自己填」，「其他…」照样能选。
+- **「其他…」**：填一个程序名（`gemini`、`qwen`、`kimi` 这样一个词），它就是启动命令的第一个词。只收字母、数字、`.`、`_`、`-`，不能以 `-` 或 `.` 开头，最长 64（app 和服务各查一次，防注入）。不在表里的程序，技能一律写进 `AGENTS.md` 一节，界面上小字写「技能写进 AGENTS.md，这个工具要能读它」。不另存「用户加的工具列表」：填了就是启动命令。Windows 上程序名不分大小写（`Claude.EXE` 就是 `claude`）。
+- **旧版服务**（`host_get` 没有 `tools`）：不给「其他…」，只列它回的 `harnesses`；写入时也只对它列的程序装技能（它别的都拒），免得组件已改、`rapp-host.json` 没改的半写。
+- **换工具**：`rapp host install` 装新工具的技能，同时去掉它给别的工具装过的（`.claude/skills`、`.agents/skills` 下仍是原样的 `rapp-host-*` 技能文件，`AGENTS.md` 里那一节；只剩那一节的 `AGENTS.md` 整个删掉）。用户改过的技能文件、`AGENTS.md` 里别的内容不动。`rapp-host.json` 写了 `watch` 而没有新技能的位置时，把位置加进去（比如换成 agy 加 `.agents/skills`）。这些改动都记成 install 自己写的，不叫醒 Host。
+- **上岗前检查**（exec-permission §4.10）只认表里的 4 个；自定的程序不检查，照常启动，组件状态写「不认识 <程序> 的权限配置，没有检查」。
 - **改目录**：新目录没有 `rapp-host.json` 时，写入按上岗处理（`host_init` 的建目录、补文件、装技能三步，§5），档案用当前的。
 
 **灵魂矩阵**：第 3 件。本件只保留 tab 的位置和滑块组件（§3.4）。
@@ -115,13 +129,13 @@
 电脑上是弹窗，手机和 iPad 竖屏是整页。科幻感同设置页（身份带的头像环和大字）。
 
 1. **它叫什么**：头像（点了选图片；不选就用 §3.7 的默认头像）、名字（默认 `Host`，最多 40 字）、它叫你（默认取上一次在任何设备上填的称呼，没有就空着；空着 Host 就叫「东家」）。
-2. **在哪儿上岗**：Host 目录（默认 `~/rapp/agent/<设备号>`，已有 Host 目录就预选它）、AI 工具（Claude Code / Codex，只列这台设备上装了的）、巡检间隔（5 档滑块，默认 15 分钟）。其余照默认，上岗后在设置页调。
+2. **在哪儿上岗**：Host 目录（默认 `~/rapp/agent/<设备号>`，已有 Host 目录就预选它）、AI 工具（照 §3.3 的工具表，只列这台设备上找得到的，最后一项「其他…」自己填程序名）、巡检间隔（5 档滑块，默认 15 分钟）。其余照默认，上岗后在设置页调。
 3. **上岗**：入职日（默认今天）、第 1 版（备注默认空）。一句话列出 rApp 要做的：建目录和说明文件（MISSION、CORE、SOUL、PATROL、ASK、STATUS、LESSONS、RECORD）、装 Host 的技能、打开 Host 组件、开出它的终端。按钮「上岗 ›」。
 
 **上岗做什么**（按顺序，通过 §6 的 `host_init` 在那台设备上做）：
 - 目录不存在就建；已经有 `rapp-host.json` 的，不覆盖已有文件，只补缺的，并把这次填的档案写进 `profile`（已有 `profile` 的不改，提示「已有档案，没改」）。
 - 说明文件用 rApp 带的模板（每个一小段，告诉 Host 这个文件干什么）；已有同名文件不动。
-- `rapp host install --harness <AI 工具>` 装技能。
+- `rapp host install --harness <程序名>` 装技能（写法照 §3.3 的工具表，不在表里的写 `AGENTS.md`）。
 - 打开组件，设置写 dir、start、name、patrol: true。
 - 完成后页面落到这个 Host 的设置页，并显示「上岗了，Host 正在启动」。
 - 任何一步失败：停下，说哪一步、为什么，已做的不回滚（都是补文件，不会坏），可以再点一次「上岗」接着做。
@@ -150,7 +164,7 @@
   - `avatar`：图片字节（≤ 512 KB，png/jpeg），写到 Host 目录的 `avatar.<后缀>`，并把 `profile.avatar` 指过去。
   - 回：新的 `rev`。巡检下一轮读到新文件；规则文件的记录照常（`rapp-host.json` 在 `watch` 里时会叫醒 Host 一次，告诉它规矩变了；这是想要的）。
 - **`host_init`** `{dir, harness, profile, avatar?, note?}`（`note` 是第 1 版的备注，新档案写成 `versions: [{since, note}]`）：做 §5 的上岗步骤，逐步回报进度（`{step, ok, why?}`），最后回结果。
-- **`host_get`**：回 `rapp-host.json` 整份、`rev`、这台设备上装了的 AI 工具（`["claude","codex"]` 里找得到的）。设置页打开时，用现有的 `components` 拿组件设置，用 `host_profile` 拿档案和数字，用 `host_get` 拿这些。
+- **`host_get`**：回 `rapp-host.json` 整份、`rev`、工具表 `tools`（每行 `{program, name, skills, found}`，`skills` 是 `.claude/skills`、`.agents/skills` 或 `AGENTS.md`）和 `harnesses`（找得到的程序：表里的，再加启动命令里自定、找得到的那个）。旧版 app 只认 `claude`、`codex`，别的程序名它不列，不会出错；新版 app 碰到旧服务（没有 `tools`）就按程序名显示 `harnesses`。设置页打开时，用现有的 `components` 拿组件设置，用 `host_profile` 拿档案和数字，用 `host_get` 拿这些。
 - 旧版服务没有这些请求：设置页能看（档案和组件设置照旧），`rapp-host.json` 的部分灰着并写「这台设备的 rApp 版本太旧，升级后才能在这里改」；提醒卡的「设置 Host ›」同样提示升级。
 
 ## 7. 称呼（用户定）
@@ -207,7 +221,7 @@
 9. 上岗后第一句话的内容（§5）。
 10. 读 `rapp-host.json` 用单独的 `host_get`。
 11. 档案 tab 的工作量三行只读，点开现有的档案页；档案页保留。
-12. AI 工具从启动命令第一个词认；换工具只换默认命令、不动自己写的；写入时装技能；改到没有 Host 的目录按上岗处理。
+12. AI 工具从启动命令第一个词认；换工具只换默认命令、不动自己写的；写入时装技能；改到没有 Host 的目录按上岗处理。工具表一张（Claude Code、Codex、OpenCode、Antigravity），最后「其他…」填程序名，不在表里的技能写进 `AGENTS.md`（2026-12-11）。
 13. 称呼走 `host_set` 的 `{call}` 窄口子，不查 `rev`。
 14. 定时送话第一版保持一条（用户没回答这一问，先按现有功能做）。
 15. 「在干活」按流光（程序状态 working），不按 `Lamp.active`。

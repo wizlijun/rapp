@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/host_settings_model.dart';
 import 'package:rapp/components_model.dart';
 import 'package:rapp/host_profile_model.dart';
 import 'package:rapp/hub_client.dart';
@@ -82,6 +83,13 @@ Map<String, dynamic> hostConfig() => {
       'profile': {'name': 'Taichi Mori', 'since': '2026-12-04', 'call': '峻哥'},
     };
 
+const hostToolsFixture = [
+      {'program': 'claude', 'name': 'Claude Code', 'skills': '.claude/skills', 'found': true},
+      {'program': 'codex', 'name': 'Codex', 'skills': 'AGENTS.md', 'found': true},
+      {'program': 'opencode', 'name': 'OpenCode', 'skills': 'AGENTS.md', 'found': false},
+      {'program': 'agy', 'name': 'Antigravity', 'skills': '.agents/skills', 'found': false},
+    ];
+
 class FakeLink implements HostSettingsLink {
   FakeLink({FakeComps? comps}) : comps = comps ?? FakeComps();
   final FakeComps comps;
@@ -106,6 +114,9 @@ class FakeLink implements HostSettingsLink {
   ComponentsSource? componentsOf(String deviceId) => comps;
   @override
   String deviceName(String deviceId) => 'mini';
+  /// A device from before the table of AI tools.
+  bool noTable = false;
+
   /// host_get answers once this completes, when set.
   Completer<void>? gate;
 
@@ -115,7 +126,7 @@ class FakeLink implements HostSettingsLink {
     if (getError != null) throw getError!;
     // Another directory has a rapp-host.json once it was put to work.
     final c = dir == '/Users/x/rapp/agent/dev1' ? config : (inits.isEmpty ? null : {'version': 1, 'profile': movedProfile ?? inits.last});
-    return {'ok': true, 'dir': dir, 'config': c, 'rev': c == null ? null : 'r1', 'harnesses': ['claude', 'codex'], ...extra};
+    return {'ok': true, 'dir': dir, 'config': c, 'rev': c == null ? null : 'r1', 'harnesses': ['claude', 'codex'], if (!noTable) 'tools': hostToolsFixture, ...extra};
   }
 
   @override
@@ -485,6 +496,53 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(link.comps.sets.single?['start'], ['codex']);
+    expect(link.hostSets.single['install'], 'codex');
+  });
+
+  testWidgets('其他…: a program the user names, its skills into AGENTS.md', (tester) async {
+    final link = FakeLink();
+    await show(tester, link);
+    await tester.tap(tab('岗位'));
+    await tester.pump();
+    expect(find.byKey(const Key('host-tool-agents')), findsNothing);
+    Future<void> other(String name) async {
+      await tester.tap(find.byKey(const Key('host-row-tool')));
+      await tester.pumpAndSettle();
+      expect(find.text('OpenCode'), findsNothing, reason: 'not found on the device');
+      await tester.tap(find.byKey(const Key('host-tool-other')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('host-ask-field')), name);
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+    }
+
+    await other('a;b');
+    expect(find.text(hostProgramText), findsOneWidget);
+    expect(find.text('claude'), findsOneWidget, reason: 'the start command is left as it was');
+    await other(' gemini ');
+    expect(find.text('gemini'), findsNWidgets(2), reason: 'the tool and the start command');
+    expect(find.text(hostAgentsMdText), findsOneWidget);
+    await tester.tap(find.byKey(const Key('host-write')));
+    await tester.pump();
+    await tester.pump();
+    expect(link.comps.sets.single?['start'], ['gemini']);
+    expect(link.hostSets.single['install'], 'gemini');
+  });
+
+  testWidgets('a device from before the table: no 其他…, nothing half written', (tester) async {
+    final link = FakeLink()..noTable = true;
+    await show(tester, link);
+    await tester.tap(tab('岗位'));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('host-row-tool')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('host-tool-other')), findsNothing);
+    expect(find.text('codex'), findsWidgets, reason: 'its programs by their names');
+    await tester.tap(find.byKey(const Key('host-tool-codex')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('host-write')));
+    await tester.pump();
+    await tester.pump();
     expect(link.hostSets.single['install'], 'codex');
   });
 

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/host_settings_model.dart';
 import 'package:rapp/host_profile_model.dart';
 import 'package:rapp/ui/components_page.dart';
 import 'package:rapp/ui/host_onboard.dart';
@@ -15,6 +16,9 @@ class OnboardLink implements HostSettingsLink {
   Map<String, dynamic>? config;
   String dir = '/Users/x/rapp/agent/dev1';
   List<String> harnesses = ['claude', 'codex'];
+
+  /// A device from before the table of AI tools.
+  bool noTable = false;
   String? owed;
 
   /// What each host_init answers, in turn; the last one again after that.
@@ -39,6 +43,14 @@ class OnboardLink implements HostSettingsLink {
         'config': config,
         'rev': config == null ? null : 'r1',
         'harnesses': harnesses,
+        if (!noTable) 'tools': [
+          for (final t in [
+          {'program': 'claude', 'name': 'Claude Code', 'skills': '.claude/skills', 'found': true},
+          {'program': 'codex', 'name': 'Codex', 'skills': 'AGENTS.md', 'found': true},
+          {'program': 'opencode', 'name': 'OpenCode', 'skills': 'AGENTS.md', 'found': false},
+          {'program': 'agy', 'name': 'Antigravity', 'skills': '.agents/skills', 'found': false},
+        ]) {...t, 'found': harnesses.contains(t['program'])},
+        ],
       };
   @override
   Future<Map<String, dynamic>> hostSet(String deviceId, Map body) async {
@@ -163,10 +175,45 @@ void main() {
   });
 
   testWidgets('no_harness_blocks_next', (tester) async {
-    await open(tester, OnboardLink()..harnesses = []);
+    final link = OnboardLink()..harnesses = [];
+    await open(tester, link);
     await next(tester);
     expect(find.text(noHarnessText), findsOneWidget);
     expect(button(tester, 'onboard-next').onPressed, isNull);
+    // 其他…: a program the user names; its skills go into AGENTS.md.
+    await tester.tap(find.byKey(const Key('onboard-tool-other')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('host-ask-field')), 'x y');
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(find.text(hostProgramText), findsOneWidget);
+    expect(button(tester, 'onboard-next').onPressed, isNull);
+    await tester.tap(find.byKey(const Key('onboard-tool-other')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('host-ask-field')), 'qwen');
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ChoiceChip>(find.byKey(const Key('onboard-tool-qwen'))).selected, isTrue);
+    expect(find.text(hostAgentsMdText), findsOneWidget);
+    await next(tester);
+    await tester.tap(find.byKey(const Key('onboard-go')));
+    await tester.pumpAndSettle();
+    expect(link.inits.single['harness'], 'qwen');
+  });
+
+  testWidgets('a device from before the table: its programs, no 其他…', (tester) async {
+    await open(tester, OnboardLink()..noTable = true);
+    await next(tester);
+    expect(find.byKey(const Key('onboard-tool-other')), findsNothing);
+    expect(find.byKey(const Key('onboard-tool-codex')), findsOneWidget);
+  });
+
+  testWidgets('the table names the tools, in its order', (tester) async {
+    await open(tester, OnboardLink()..harnesses = ['agy', 'claude']);
+    await next(tester);
+    final chips = tester.widgetList<ChoiceChip>(find.byType(ChoiceChip)).map((c) => (c.label as Text).data).toList();
+    expect(chips, ['Claude Code', 'Antigravity', '其他…']);
+    expect(find.text(hostAgentsMdText), findsNothing);
   });
 
   testWidgets('a name is needed for the next step', (tester) async {

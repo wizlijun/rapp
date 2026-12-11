@@ -247,8 +247,6 @@ String hostToday() {
 /// A directory without its trailing separator.
 String _bare(String p) => p.length > 1 ? p.replaceFirst(RegExp(r'[/\\]+$'), '') : p;
 
-const _toolNames = {'claude': 'Claude Code', 'codex': 'Codex'};
-
 /// PNG or JPEG, by the first bytes: what `host_set` takes for an avatar.
 bool _isPicture(Uint8List b) =>
     b.length >= 4 && (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4e && b[3] == 0x47 || b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff);
@@ -358,6 +356,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       _got = got;
       _fromItem = item != null;
       _draft = HostSettingsDraft(item?.config ?? const {}, item?.rev ?? 0, config is Map ? config : null, got?['rev'] as String?)
+        ..installable = hostInstallable(got)
         ..addListener(_redraw);
     });
   }
@@ -444,10 +443,11 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       var got = await link.hostGet(_id);
       if (got['config'] == null) {
         final tool = d.tool;
-        final harnesses = [for (final h in (_got?['harnesses'] as List? ?? const [])) '$h'];
         final init = await link.hostInit(_id, {
           'dir': to,
-          'harness': tool == HostTool.custom ? (harnesses.firstOrNull ?? 'claude') : tool.name,
+          'harness': hostProgramOk(tool) && (d.installable?.contains(tool) ?? true)
+              ? tool
+              : (hostToolChoices(_got).firstOrNull?.program ?? 'claude'),
           'name': d.name.isEmpty ? 'Host' : d.name,
           'since': d.since.isEmpty ? hostToday() : d.since,
           if (d.call.isNotEmpty) 'call': d.call,
@@ -742,9 +742,14 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       _ListRow(
         id: 'tool',
         label: 'AI 工具',
-        value: switch (d.tool) { HostTool.custom => '自定', final x => _toolNames[x.name]! },
+        value: hostToolName(d.tool, _got),
         onTap: comp ? () => _pickTool(d) : null,
       ),
+      if (hostToolOwn(d.tool, _got))
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Text(hostAgentsMdText, key: const Key('host-tool-agents'), style: _base(context).copyWith(color: t.muted)),
+        ),
       _ListRow(
         id: 'start',
         label: '启动命令',
@@ -914,25 +919,32 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   // ---- dialogs ----
 
   Future<void> _pickTool(HostSettingsDraft d) async {
-    final harnesses = [for (final h in (_got?['harnesses'] as List? ?? const [])) '$h'].where(_toolNames.containsKey).toList();
+    final tools = hostToolChoices(_got);
     final picked = await showDialog<String>(
       context: context,
       builder: (ctx) => SimpleDialog(
         title: const Text('AI 工具'),
         children: [
-          if (harnesses.isEmpty)
-            const Padding(padding: EdgeInsets.all(16), child: Text('这台设备上没找到 Claude Code 或 Codex')),
-          for (final h in harnesses)
+          if (tools.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text(hostNoToolText)),
+          for (final h in tools)
             SimpleDialogOption(
-              key: Key('host-tool-$h'),
-              onPressed: () => Navigator.of(ctx).pop(h),
-              child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(_toolNames[h]!)),
+              key: Key('host-tool-${h.program}'),
+              onPressed: () => Navigator.of(ctx).pop(h.program),
+              child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(h.name)),
+            ),
+          if (hostOtherOk(_got))
+            SimpleDialogOption(
+              key: const Key('host-tool-other'),
+              onPressed: () => Navigator.of(ctx).pop(''),
+              child: const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text(hostOtherTool)),
             ),
         ],
       ),
     );
     if (picked == null || !mounted) return;
-    final to = HostTool.values.byName(picked);
+    final to = picked.isNotEmpty ? picked : await askHostProgram(context);
+    if (to == null || !mounted) return;
+    if (!hostProgramOk(to)) return setState(() => _toolNote = hostProgramText);
     if (to == d.tool) return;
     final start = startFor(to, d.start);
     setState(() => _toolNote = start == null ? '启动命令是你自己写的，没改' : null);
@@ -1033,6 +1045,12 @@ TextStyle _mono(BuildContext context, double size, Color color) {
 }
 
 TextStyle _tag(BuildContext context) => _mono(context, 12, RappTokens.of(context).muted).copyWith(letterSpacing: 1.4);
+
+const hostNoToolText = '这台设备上没找到能用的 AI 工具，可以选「其他…」自己填';
+
+/// 其他…: the program of an AI tool the user names, trimmed; null when cancelled.
+Future<String?> askHostProgram(BuildContext context) async =>
+    (await _askText(context, 'AI 工具', '', hint: '程序名，比如 gemini、qwen、kimi'))?.trim();
 
 Future<String?> _askText(BuildContext context, String title, String initial, {String? hint, int? maxLength}) async {
   final a = await _askForm(context, title, [_Field('host-ask-field', initial, hint: hint, maxLength: maxLength)]);
