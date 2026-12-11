@@ -16,6 +16,10 @@ void main() {
     expect(cleanAgentLine('rust/target/debug'), 'debug');
     expect(cleanAgentLine('跑 /compact 再看'), '跑 /compact 再看');
     expect(cleanAgentLine('/Users/x'), 'x');
+    expect(cleanAgentLine('是/否/不确定'), '是/否/不确定');
+    expect(cleanAgentLine('改 __init__.py'), '改 __init__.py');
+    expect(cleanAgentLine('**做完了**'), '做完了');
+    expect(cleanAgentLine('src/**/*.dart'), '*.dart');
   });
   test('cut at 80', () {
     expect(cleanAgentLine('字' * 81), '${'字' * 80}…');

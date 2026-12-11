@@ -9,7 +9,10 @@ String cleanAgentLine(String raw) {
   // [text](link) -> text, then bare links -> their host.
   s = s.replaceAllMapped(RegExp(r'\[([^\]]*)\]\([^)\s]*\)'), (m) => m[1]!);
   s = s.replaceAllMapped(RegExp(r'https?://([^/\s?#)\]>，。]+)[^\s)\]>，。]*'), (m) => m[1]!);
-  s = s.replaceAll('`', '').replaceAll('**', '').replaceAll('__', '');
+  s = s.replaceAll('`', '');
+  // Bold only as a balanced pair around text: __init__.py and src/**/*.dart keep their characters.
+  s = s.replaceAllMapped(RegExp(r'\*\*(?=\S)(.+?)(?<=\S)\*\*'), (m) => m[1]!);
+  s = s.replaceAllMapped(RegExp(r'(?<![A-Za-z0-9_])__(?=\S)(.+?)(?<=\S)__(?![A-Za-z0-9_.])'), (m) => m[1]!);
   // Line starts: # heading, - / * bullet, 1. numbering, > quote.
   s = s.split('\n').map((l) => l.replaceFirst(RegExp(r'^\s*(?:#+\s+|[-*]\s+|\d+\.\s+|>\s*)'), '')).join(' ');
   final tokens = s.trim().split(RegExp(r'\s+')).where((t) => t.isNotEmpty).map(_plainToken);
@@ -21,12 +24,14 @@ String cleanAgentLine(String raw) {
 
 final _edge = RegExp(r'^([「『“"\x27(（\[]*)(.*?)([，。,.;:；：!?！？)）\]」』”"\x27]*)$');
 
+final _ascii = RegExp(r'^[\x00-\x7f]+$');
+
 String _plainToken(String tok) {
   final m = _edge.firstMatch(tok);
   if (m == null) return tok;
   final core = m[2]!;
   final parts = core.split('/').where((p) => p.isNotEmpty).toList();
   final isPath = (core.startsWith('/') && parts.length >= 2) || core.startsWith('~/') || core.startsWith('./') || parts.length >= 3;
-  if (!isPath || parts.isEmpty || !core.contains('/')) return tok;
+  if (!isPath || !_ascii.hasMatch(core) || parts.isEmpty || !core.contains('/')) return tok;
   return '${m[1]}${parts.last}${m[3]}';
 }
