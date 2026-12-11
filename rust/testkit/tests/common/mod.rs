@@ -295,8 +295,13 @@ impl Ipc {
 
     /// Next line, or Null on EOF.
     pub async fn next(&mut self) -> Value {
-        let line = tokio::time::timeout(WAIT, self.lines.next_line()).await.expect("ipc reply").unwrap();
-        line.map(|l| serde_json::from_str(&l).unwrap()).unwrap_or(Value::Null)
+        self.next_within(WAIT).await.expect("ipc reply")
+    }
+
+    /// The next line if it comes within `d` (Null on EOF), else None; a line that comes later is still read then.
+    pub async fn next_within(&mut self, d: Duration) -> Option<Value> {
+        let line = tokio::time::timeout(d, self.lines.next_line()).await.ok()?.unwrap();
+        Some(line.map(|l| serde_json::from_str(&l).unwrap()).unwrap_or(Value::Null))
     }
 
     /// Sends a command and returns its reply, skipping pushed `changed` events.

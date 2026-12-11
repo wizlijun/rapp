@@ -4363,3 +4363,11 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 终端里 `rapp res link <文件>`：有中心服务文档时出链接；没填时提示「先在 rApp 的中心服务设置里填分享外链」
 - [ ] Windows 机器：跑 `scripts/check-windows.ps1`（走 curl.exe 的路径）
 - 门禁（本分支，Mac）：cargo test、clippy -D warnings、flutter analyze、flutter test 通过；`the_host_is_marked_while_the_component_is_on` 在合并 main 后通过（是 main 上修好的）；Windows 只在 Mac 上用 clippy 对 x86_64-pc-windows-msvc 做过类型检查，没在 Windows 机器上跑过门禁
+
+## 偶发测试修复（fix/flaky-rust-tests）真机验收
+
+只有一处改了产品代码：rapp-term 看前台程序时，刚 fork、还没 exec 完的子进程（名字还是 rapp-term）不算数（`term/src/pty/fg.rs` 的 `Fg::update_with`）。
+
+- [ ] 1. Mac 上反复新开文本终端（⌘T 或 `rapp term open`，开 10 次以上）：窗口标题一开始就是「~ · zsh」这类，不会先闪一下「rapp-term」。
+- [ ] 2. 开着历史记录的终端：`hist/<key>.jsonl` 里没有 `"t":"prog"` 且程序名是 `rapp-term` 的行。
+- [ ] 3. 在终端里再跑一层 `rapp-term run -- zsh`：外层窗口标题照常显示里面那个程序的名字（进程组里别的进程叫 rapp-term 照常认）。再试 `exec rapp-term run -- zsh`：外层标题变成 rapp-term，里面跑 claude 时外层不再当成 shell 在前台（发进来的字不按 shell 命令处理）。

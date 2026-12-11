@@ -24,12 +24,43 @@ pub fn prog_name(argv0: &str) -> String {
     crate::id::without_exe(base.trim_start_matches('-')).to_string()
 }
 
+/// The names this process goes by: its argv[0] and its executable's file name. A child of the holder that still has
+/// one of them before it was ever seen has been forked but is not its program yet.
+fn own_names() -> &'static [String] {
+    static OWN: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    OWN.get_or_init(|| {
+        let argv0 = std::env::args_os().next().map(PathBuf::from);
+        let exe = std::env::current_exe().ok();
+        let mut v: Vec<String> = argv0.into_iter().chain(exe).map(|p| prog_name(&p.to_string_lossy())).filter(|n| !n.is_empty()).collect();
+        v.dedup();
+        v
+    })
+}
+
 impl Fg {
     /// Reads the foreground group again; true when anything changed.
     pub fn update(&mut self, pgrp: Option<i32>, child_pid: u32) -> bool {
+        self.update_with(pgrp, child_pid, own_names(), probe)
+    }
+
+    /// `update` with the holder's own names and the reader given. Spawning returns once the child has begun its
+    /// exec, and on macOS a look just then can still find the holder's image (its name, `rapp-term`). Before any look
+    /// has worked, that one counts as a failed read: nothing in it is taken, so no title, timeline line or `shell`
+    /// comes from a program that never ran. Once one has, any name is the program's (the shell may `exec rapp-term`),
+    /// and so is any name further on in the group.
+    fn update_with(
+        &mut self,
+        pgrp: Option<i32>,
+        child_pid: u32,
+        own: &[String],
+        probe: impl Fn(i32) -> (Option<String>, Option<PathBuf>),
+    ) -> bool {
         let before = self.clone();
         if let Some(g) = pgrp {
             let (prog, cwd) = probe(g);
+            if !self.probed && g as u32 == child_pid && prog.as_ref().is_some_and(|p| own.contains(p)) {
+                return false;
+            }
             if prog.is_some() {
                 self.prog = prog;
             }
@@ -603,16 +634,35 @@ mod tests {
         assert!(probe(std::process::id() as i32).0.is_some_and(|n| !n.is_empty()));
     }
 
+    /// Forked, but not yet its program: the child still has the holder's name. Nothing is taken from that look.
+    #[test]
+    fn the_child_counts_once_it_runs_its_program() {
+        let own = ["rapp-term".to_string()];
+        let seen = |name: &'static str| move |_: i32| (Some(name.to_string()), Some(PathBuf::from("/h")));
+        let mut fg = Fg::default();
+        assert!(!fg.update_with(Some(7), 7, &own, seen("rapp-term")));
+        assert_eq!(fg, Fg::default());
+        assert!(fg.update_with(Some(7), 7, &own, seen("sh")));
+        assert_eq!((fg.prog.as_deref(), fg.shell, fg.probed), (Some("sh"), true, true));
+        // A program of the same name further on is that program.
+        assert!(fg.update_with(Some(9), 7, &own, seen("rapp-term")));
+        assert_eq!((fg.prog.as_deref(), fg.shell), (Some("rapp-term"), false));
+        // So is the child itself once it has been seen as its program: `exec rapp-term run -- zsh` in the shell.
+        assert!(fg.update_with(Some(7), 7, &own, seen("rapp-term")));
+        assert_eq!((fg.prog.as_deref(), fg.shell, fg.pgrp), (Some("rapp-term"), true, Some(7)));
+    }
+
     // Windows: no reader of another process yet (the fallbacks above answer None).
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn update_keeps_last_on_failure() {
         let mut fg = Fg::default();
         let me = std::process::id();
-        assert!(fg.update(Some(me as i32), me));
+        // This process stands in for the child: none of its names are the holder's.
+        assert!(fg.update_with(Some(me as i32), me, &[], probe));
         assert!(fg.shell);
         let good = fg.clone();
-        assert!(!fg.update(Some(i32::MAX), 1) || fg.shell != good.shell);
+        assert!(!fg.update_with(Some(i32::MAX), 1, &[], probe) || fg.shell != good.shell);
         assert_eq!((fg.prog.clone(), fg.cwd.clone()), (good.prog, good.cwd));
         assert!(!fg.shell);
     }

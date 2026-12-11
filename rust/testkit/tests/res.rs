@@ -734,6 +734,26 @@ impl Rig {
         self.ipc(json!({"cmd":"res_get","addr":addr})).await
     }
 
+    /// `get` of a file so big that how long it takes is up to the machine: waited for while `copy` grows, and given
+    /// up on only once it has stood still for `still`.
+    async fn get_while_it_grows(&self, addr: &str, copy: &Path, still: Duration) -> Value {
+        let mut ipc = Ipc::open(&self.svc, &self.home).await;
+        ipc.send(json!({"cmd":"res_get","addr":addr})).await;
+        let got = || (size(&part(copy)), size(copy));
+        let (mut had, mut since) = (got(), Instant::now());
+        loop {
+            match ipc.next_within(Duration::from_millis(100)).await {
+                Some(r) if r.get("event").is_none() => return r,
+                Some(_) => continue,
+                None => {}
+            }
+            if got() != had {
+                (had, since) = (got(), Instant::now());
+            }
+            assert!(since.elapsed() < still, "no reply for {addr}, and the copy stood still at {had:?}");
+        }
+    }
+
     /// Where it keeps what it got from `path` of device `id`.
     fn copy(&self, id: &str, path: &Path) -> PathBuf {
         self.root.join("files/from").join(id).join(path.strip_prefix("/").unwrap())
@@ -1172,7 +1192,8 @@ async fn get_through_the_relay_goes_on_after_a_break() {
     let (f, addr) = a.hand(WORK, "a.bin", &bytes).await;
     let copy = c.copy(&a.id, &f);
     // In the middle the giver loses its connection to the relay, and makes a new one.
-    let (r, ()) = tokio::join!(c.get(&addr), async {
+    // 32 MB: still on its way when the link goes, however fast the machine. How long it takes is up to the machine.
+    let (r, ()) = tokio::join!(c.get_while_it_grows(&addr, &copy, WAIT), async {
         until("some of it", || size(&part(&copy)) > 2 << 20).await;
         a.ipc(json!({"cmd":"set_relay","relay":rig.addr,"key":rig.key.to_string()})).await;
     });
@@ -1181,7 +1202,7 @@ async fn get_through_the_relay_goes_on_after_a_break() {
     assert!(!copy.exists() && had > 2 << 20 && had < 32 << 20, "{had}");
     assert_eq!(mtime_ms(&part(&copy)), mtime_ms(&f));
     wait_status(&mut Ipc::open(&a.svc, &a.home).await, connected).await;
-    let r = c.get(&addr).await;
+    let r = c.get_while_it_grows(&addr, &copy, WAIT).await;
     assert_eq!(r["fresh"], true, "{r}");
     assert!(std::fs::read(&copy).unwrap() == bytes && !part(&copy).exists());
     let l = c.gets(2).await;
@@ -1192,12 +1213,33 @@ async fn get_through_the_relay_goes_on_after_a_break() {
     // The giver itself goes away.
     let (f, addr) = a.hand(WORK, "b.bin", &bytes).await;
     let copy = c.copy(&a.id, &f);
-    let (r, ()) = tokio::join!(c.get(&addr), async {
+    // Its close may be lost among the bytes still coming (a loaded machine drops some on its loopback); then the relay
+    // learns only when the connection has been idle for long enough.
+    let (r, ()) = tokio::join!(c.get_while_it_grows(&addr, &copy, rapp_wire::tls::IDLE + WAIT), async {
         until("some of it", || size(&part(&copy)) > 0).await;
         a.svc.stop();
     });
     assert_eq!(r, err("broken off"));
     assert!(!copy.exists() && part(&copy).exists());
+}
+
+/// A giver whose service stops says so to the relay as it goes: the next ask for its file is refused at once, not
+/// after the relay's idle timeout. With nothing on its way the close is not lost (cf. the transfer cut short above).
+#[tokio::test]
+async fn a_giver_that_stops_is_gone_through_the_relay_at_once() {
+    let rig = RelayRig::start().await;
+    let on = json!({"relay": rig.addr, "key": rig.key.to_string()});
+    let a = Rig::start_with(bins(), on.clone()).await;
+    wait_status(&mut Ipc::open(&a.svc, &a.home).await, |s| s["relay"] == "connected").await;
+    let c = Rig::start_with(bins(), on).await;
+    c.knows(&a, &rig.key, &[]).await;
+    let (_, addr) = a.hand(WORK, "a.md", b"one").await;
+    assert_eq!(c.get(&addr).await["fresh"], true);
+    a.svc.stop();
+    let asked = Instant::now();
+    let r = c.get(&addr).await;
+    assert_eq!((&r["stale"], &r["why"]), (&json!(true), &json!("offline")), "the copy it has, said to be old: {r}");
+    assert!(asked.elapsed() < WAIT, "{:?}", asked.elapsed());
 }
 
 /// In a channel the giver can be done while the last bytes still wait for the window: they must not go with its stream.
