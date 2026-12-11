@@ -33,6 +33,46 @@ void main() {
     expect(find.text('20 分钟一轮（自定）'), findsOneWidget);
   });
 
+  testWidgets('unset_sits_in_the_middle_faded', (tester) async {
+    final got = <int>[];
+    await tester.pumpWidget(_app(StepSlider(label: '话少', en: 'BREVITY', index: 2, word: '有变化才报', unset: true, onChanged: got.add)));
+    expect(find.text('未设'), findsOneWidget);
+    expect(find.text('有变化才报'), findsNothing);
+    final cp = tester.widgetList<CustomPaint>(find.descendant(of: find.byType(StepSlider), matching: find.byType(CustomPaint))).firstWhere((w) => w.painter != null);
+    final rec = _Rec();
+    cp.painter!.paint(rec, const Size(400, 48));
+    final tokens = RappTokens.of(tester.element(find.byType(StepSlider)));
+    final knob = rec.circles.last;
+    expect(knob.c.dx, closeTo(200, .01), reason: 'the middle stop');
+    expect(knob.paint.color.a, lessThan(tokens.on.a), reason: 'faded');
+    // Tapping the middle sets it: 未设 is no stop.
+    final r = tester.getRect(find.byKey(const Key('step-track')));
+    await tester.tapAt(r.center);
+    expect(got, [2]);
+  });
+
+  testWidgets("unset: the screen reader's increase and decrease both set the middle stop", (tester) async {
+    final got = <int>[];
+    await tester.pumpWidget(_app(StepSlider(label: '话少', en: 'BREVITY', index: 2, word: '有变化才报', unset: true, onChanged: got.add)));
+    final s = tester.widget<Semantics>(find.descendant(of: find.byType(StepSlider), matching: find.byType(Semantics)).first);
+    s.properties.onIncrease!();
+    s.properties.onDecrease!();
+    expect(got, [2, 2]);
+  });
+
+  testWidgets('detail_floats_up_when_held', (tester) async {
+    await tester.pumpWidget(_app(StepSlider(label: '话少', en: 'BREVITY', index: 3, word: '少报', detail: '少报：只报结果和要东家定的事。', onChanged: (_) {})));
+    expect(find.text('少报：只报结果和要东家定的事。'), findsNothing);
+    await tester.longPress(find.byKey(const Key('step-track')));
+    await tester.pump();
+    expect(find.text('少报：只报结果和要东家定的事。'), findsOneWidget);
+  });
+
+  testWidgets('row_height_can_be_less', (tester) async {
+    await tester.pumpWidget(_app(const StepSlider(label: '话少', en: 'BREVITY', index: 2, word: '适中', height: 44)));
+    expect(tester.getSize(find.byType(StepSlider)).height, 44);
+  });
+
   testWidgets('row_is_48_tall', (tester) async {
     await tester.pumpWidget(_app(const StepSlider(label: '巡逻', en: 'patrol', index: 2, word: '适中')));
     expect(tester.getSize(find.byType(StepSlider)).height, 48);
@@ -74,9 +114,10 @@ class _Line {
 }
 
 class _Circle {
-  _Circle(this.r, this.paint);
+  _Circle(this.r, this.paint, [this.c = Offset.zero]);
   final double r;
   final Paint paint;
+  final Offset c;
 }
 
 class _Rec implements Canvas {
@@ -85,7 +126,7 @@ class _Rec implements Canvas {
   @override
   void drawLine(Offset p1, Offset p2, Paint paint) => lines.add(_Line(_copy(paint)));
   @override
-  void drawCircle(Offset c, double radius, Paint paint) => circles.add(_Circle(radius, _copy(paint)));
+  void drawCircle(Offset c, double radius, Paint paint) => circles.add(_Circle(radius, _copy(paint), c));
   Paint _copy(Paint p) => Paint()
     ..color = p.color
     ..strokeWidth = p.strokeWidth

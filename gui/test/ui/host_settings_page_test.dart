@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/host_settings_model.dart';
+import 'package:rapp/host_soul.dart';
 import 'package:rapp/components_model.dart';
 import 'package:rapp/host_profile_model.dart';
 import 'package:rapp/hub_client.dart';
@@ -91,6 +92,8 @@ const hostToolsFixture = [
     ];
 
 class FakeLink implements HostSettingsLink {
+  @override
+  String oldWho(String deviceId) => '「mini」';
   FakeLink({FakeComps? comps}) : comps = comps ?? FakeComps();
   final FakeComps comps;
   Map<String, dynamic>? config = hostConfig();
@@ -117,6 +120,9 @@ class FakeLink implements HostSettingsLink {
   /// A device from before the table of AI tools.
   bool noTable = false;
 
+  /// SOUL.md as host_get says it; null: a device from before the soul matrix.
+  Map<String, dynamic>? soul = soulFixture({'autonomy': 2, 'brevity': 2});
+
   /// host_get answers once this completes, when set.
   Completer<void>? gate;
 
@@ -126,12 +132,17 @@ class FakeLink implements HostSettingsLink {
     if (getError != null) throw getError!;
     // Another directory has a rapp-host.json once it was put to work.
     final c = dir == '/Users/x/rapp/agent/dev1' ? config : (inits.isEmpty ? null : {'version': 1, 'profile': movedProfile ?? inits.last});
-    return {'ok': true, 'dir': dir, 'config': c, 'rev': c == null ? null : 'r1', 'harnesses': ['claude', 'codex'], if (!noTable) 'tools': hostToolsFixture, ...extra};
+    return {'ok': true, 'dir': dir, 'config': c, 'rev': c == null ? null : 'r1', 'harnesses': ['claude', 'codex'], if (!noTable) 'tools': hostToolsFixture, 'soul': ?soul, ...extra};
   }
 
   @override
   Future<Map<String, dynamic>> hostSet(String deviceId, Map body) async {
     hostSets.add(body);
+    if (body['soul'] case final Map s) {
+      final levels = {...(soul!['levels'] as Map), ...(s['levels'] as Map)};
+      soul = {'file': 'SOUL.md', 'rev': 's2', 'levels': levels};
+      return {'ok': true, 'soul': soul};
+    }
     if (dir != '/Users/x/rapp/agent/dev1' && body['set'] is Map && body['set']['profile'] is Map) {
       movedProfile = {...body['set']['profile'] as Map, if (body['avatar'] != null) 'avatar': 'avatar.png'};
     }
@@ -168,6 +179,10 @@ class FakeLink implements HostSettingsLink {
     return f();
   }
 }
+
+/// SOUL.md's levels as host_get says them: every trait, null when not set.
+Map<String, dynamic> soulFixture(Map<String, int> set) =>
+    {'file': 'SOUL.md', 'rev': 's1', 'levels': {for (final t in soulTraits) t.key: set[t.key]}};
 
 Map<String, dynamic> profile() => {
       'name': 'Taichi Mori',
@@ -934,11 +949,88 @@ void main() {
     expect(find.byKey(const Key('host-row-version')), findsOneWidget);
   });
 
+  testWidgets('soul matrix: 12 sliders in 4 groups, the radar, one screen in landscape and portrait', (tester) async {
+    await show(tester, FakeLink());
+    expect(find.text('巡检频率'), findsOneWidget, reason: 'landscape lands on 巡检');
+    await tester.tap(tab('灵魂矩阵'));
+    await tester.pump();
+    expect(find.byType(StepSlider), findsNWidgets(12));
+    for (final g in soulGroups) {
+      expect(find.byKey(Key('soul-group-${g.name}')), findsOneWidget);
+    }
+    expect(find.text('多问我'), findsOneWidget, reason: '自主 at 2');
+    expect(find.text('常报'), findsOneWidget, reason: '话少 at 2');
+    expect(find.text('未设'), findsNWidgets(10));
+    expect(find.byKey(const Key('soul-radar')), findsOneWidget);
+    expect(find.text(soulNoteText), findsOneWidget);
+    expect(find.text('实验'), findsWidgets);
+    expectFits(tester, '灵魂矩阵 landscape');
+    await show(tester, FakeLink(), size: const Size(834, 1194));
+    expect([for (final w in tester.widgetList<InkWell>(find.byWidgetPredicate((w) => w is InkWell && '${w.key}'.contains('host-tab-')))) '${w.key}'],
+        ["[<'host-tab-档案'>]", "[<'host-tab-灵魂矩阵'>]", "[<'host-tab-巡检'>]", "[<'host-tab-岗位'>]"]);
+    await tester.tap(tab('灵魂矩阵'));
+    await tester.pump();
+    expect(find.byType(StepSlider), findsNWidgets(12));
+    expectFits(tester, '灵魂矩阵 portrait');
+  });
+
+  testWidgets('soul matrix: a slider is one change, and 写入 sends SOUL.md on its own', (tester) async {
+    final link = FakeLink();
+    await show(tester, link);
+    await tester.tap(tab('灵魂矩阵'));
+    await tester.pump();
+    final track = find.descendant(of: find.byKey(const Key('soul-brevity')), matching: find.byKey(const Key('step-track')));
+    final r = tester.getRect(track);
+    await tester.tapAt(Offset(r.right - 10, r.center.dy));
+    await tester.pump();
+    expect(find.text('只报出事'), findsOneWidget);
+    final humor = tester.getRect(find.descendant(of: find.byKey(const Key('soul-humor')), matching: find.byKey(const Key('step-track'))));
+    await tester.tapAt(humor.center);
+    await tester.pump();
+    expect(find.text('改了 2 处'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('host-write')));
+    await tester.pump();
+    await tester.pump();
+    expect(link.hostSets, [
+      {'soul': {'rev': 's1', 'levels': {'brevity': 5, 'humor': 3}}},
+    ]);
+    expect(link.comps.sets, isEmpty);
+    expect(find.byKey(const Key('host-changes')), findsNothing);
+    expect(find.text('只报出事'), findsOneWidget);
+  });
+
+  testWidgets('soul matrix: held, a slider shows its whole sentence', (tester) async {
+    await show(tester, FakeLink());
+    await tester.tap(tab('灵魂矩阵'));
+    await tester.pump();
+    await tester.longPress(find.descendant(of: find.byKey(const Key('soul-autonomy')), matching: find.byKey(const Key('step-track'))));
+    await tester.pump();
+    expect(find.text(soulTraits.first.lines[1]), findsOneWidget);
+  });
+
+  testWidgets('soul matrix: a device from before it greys the sliders and says to upgrade', (tester) async {
+    final link = FakeLink()..soul = null;
+    await show(tester, link);
+    await tester.tap(tab('灵魂矩阵'));
+    await tester.pump();
+    expect(find.text(hostOldText), findsOneWidget);
+    for (final s in tester.widgetList<StepSlider>(find.byType(StepSlider))) {
+      expect(s.onChanged, isNull, reason: s.label);
+    }
+    expect(find.text('未设'), findsNWidgets(12));
+    expectFits(tester, 'old 灵魂矩阵');
+    // An old rApp throws on host_get altogether: the same.
+    await show(tester, FakeLink()..getError = ServiceException('old version'));
+    await tester.tap(tab('灵魂矩阵'));
+    await tester.pump();
+    expect(find.text(hostOldText), findsOneWidget);
+  });
+
   testWidgets('a phone: every tab draws, the tabs on a row of their own', (tester) async {
     await show(tester, FakeLink(), size: const Size(390, 844));
     expect(tester.takeException(), isNull);
     expect(find.text('这一期工时'), findsOneWidget);
-    for (final name in ['巡检', '岗位', '档案']) {
+    for (final name in ['灵魂矩阵', '巡检', '岗位', '档案']) {
       await tester.tap(tab(name));
       await tester.pump();
       expect(tester.takeException(), isNull, reason: name);

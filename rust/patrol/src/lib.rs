@@ -15,6 +15,7 @@ pub mod round;
 pub mod rules;
 pub mod scaffold;
 pub mod sent;
+pub mod soul;
 pub mod summary;
 pub mod store;
 pub mod terms;

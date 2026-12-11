@@ -3,12 +3,15 @@
 
 use crate::config::Config;
 use crate::ledger::{self, Back, DayRow, Gap, Why};
-use crate::profile;
+use crate::{decide, profile, soul};
 use chrono::{Local, NaiveDate, TimeZone};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 const RECENT: usize = 14;
+/// Days on each side of the last soul change that the profile compares (soul matrix spec §7).
+const SOUL_WEEK: i64 = 7;
 
 fn round(x: f64, places: i32) -> f64 {
     let k = 10f64.powi(places);
@@ -70,7 +73,7 @@ fn tense(all: &[(NaiveDate, &DayRow)], gaps: &[Gap], from: NaiveDate, to: NaiveD
 /// profile has none. Err is `config::NO_CONFIG` when there is no rapp-host.json.
 pub fn build(dir: &Path, today: NaiveDate, now: u64, fallback_name: &str) -> Result<Value, String> {
     let cfg = Config::load(dir)?;
-    let p = cfg.profile.unwrap_or_default();
+    let p = cfg.profile.clone().unwrap_or_default();
     let rows = ledger::days(dir);
     let gaps = ledger::gaps(dir);
     let dated: Vec<(NaiveDate, &DayRow)> =
@@ -86,13 +89,36 @@ pub fn build(dir: &Path, today: NaiveDate, now: u64, fallback_name: &str) -> Res
         Ok(None) => (Value::Null, Value::Null),
         Err(e) => (Value::Null, json!(e)),
     };
+    let souls = soul::changes(dir);
     let mut newest: Vec<&(NaiveDate, &DayRow)> = dated.iter().collect();
     newest.sort_by_key(|a| std::cmp::Reverse(a.0));
     let recent: Vec<Value> = newest
         .iter()
         .take(RECENT)
-        .map(|(d, r)| json!({"date": d.to_string(), "up_pct": up_pct(std::iter::once(*r)), "work_min": r.work_min, "usd": r.usd}))
+        .map(|(d, r)| {
+            let mut v = json!({"date": d.to_string(), "up_pct": up_pct(std::iter::once(*r)), "work_min": r.work_min, "usd": r.usd});
+            if let Some(w) = soul_of_day(&souls, *d) {
+                v["soul"] = json!(w);
+            }
+            v
+        })
         .collect();
+    let soul_last = souls.last().map(|c| json!({"date": c.at.date().to_string(), "words": soul::words(&c.from, &c.to)}));
+    let soul_compare = souls.last().map(|c| {
+        let asks: Vec<NaiveDate> = cfg
+            .file(dir, &cfg.files.decide)
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|t| decide::parse(&t).iter().filter_map(|i| i.text.get(..10).and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())).collect())
+            .unwrap_or_default();
+        let at = c.at.date();
+        let done = ((today - at).num_days() - 1).clamp(0, SOUL_WEEK);
+        json!({
+            "date": at.to_string(),
+            "missing": SOUL_WEEK - done,
+            "before": soul_window(&dated, &asks, at - chrono::Days::new(SOUL_WEEK as u64), at - chrono::Days::new(1)),
+            "after": soul_window(&dated, &asks, at + chrono::Days::new(1), at + chrono::Days::new(done as u64)),
+        })
+    });
 
     Ok(json!({
         "name": p.name.clone().unwrap_or_else(|| fallback_name.to_string()),
@@ -109,7 +135,38 @@ pub fn build(dir: &Path, today: NaiveDate, now: u64, fallback_name: &str) -> Res
         "period": p.period_from().map(|f| tense(&dated, &gaps, f, today)),
         "total": p.since.map(|s| tense(&dated, &gaps, s, today)),
         "recent": recent,
+        "soul_last": soul_last,
+        "soul_compare": soul_compare,
     }))
+}
+
+/// What the soul changes of `day` came to, from the first level to the last (「话少 2→4」); none when nothing changed.
+fn soul_of_day(changes: &[soul::Change], day: NaiveDate) -> Option<String> {
+    let (mut from, mut to) = (BTreeMap::new(), soul::Levels::new());
+    for c in changes.iter().filter(|c| c.at.date() == day) {
+        for (k, n) in &c.to {
+            from.entry(k.clone()).or_insert_with(|| c.from.get(k).copied().flatten());
+            to.insert(k.clone(), *n);
+        }
+    }
+    to.retain(|k, n| from.get(k) != Some(&Some(*n)));
+    (!to.is_empty()).then(|| soul::words(&from, &to))
+}
+
+/// The days from `from` to `to`: how many have a row, the average hours worked a day, the fill, and the asks dated in it.
+fn soul_window(all: &[(NaiveDate, &DayRow)], asks: &[NaiveDate], from: NaiveDate, to: NaiveDate) -> Value {
+    let rows: Vec<&DayRow> = all.iter().filter(|(d, _)| *d >= from && *d <= to).map(|(_, r)| *r).collect();
+    let work: Vec<u64> = rows.iter().filter_map(|r| r.work_min).collect();
+    let fill = match (sum_f(&rows, |r| r.usd), sum_f(&rows, |r| r.fee_usd)) {
+        (Some(u), Some(f)) if f > 0.0 => Some(round(u / f, 1)),
+        _ => None,
+    };
+    json!({
+        "days": rows.len(),
+        "work_h": (!work.is_empty()).then(|| round(work.iter().sum::<u64>() as f64 / work.len() as f64 / 60.0, 1)),
+        "fill": fill,
+        "asks": asks.iter().filter(|d| **d >= from && **d <= to).count(),
+    })
 }
 
 /// Width of `s` on a terminal: Chinese characters take two columns.
@@ -182,6 +239,9 @@ pub fn text(v: &Value) -> String {
     }
     let call = v["call"].as_str().unwrap_or("东家");
     let mut out = format!("{head}\n称呼东家：{call}\n");
+    if let (Some(d), Some(w)) = (v["soul_last"]["date"].as_str(), v["soul_last"]["words"].as_str()) {
+        out += &format!("灵魂上次改：{}，{w}\n", d.get(5..).unwrap_or(d));
+    }
     if v["ledger"] != json!(true) {
         return out + "\n还没有日账\n";
     }
@@ -276,6 +336,38 @@ mod tests {
         let v = build(t.path(), date("2026-12-10"), 0, "host").unwrap();
         assert!(v["call"].is_null());
         assert!(text(&v).contains("称呼东家：东家"));
+    }
+
+    #[test]
+    fn soul_changes_in_profile() {
+        let t = tempfile::tempdir().unwrap();
+        config(t.path(), PROFILE);
+        let mut rows: Vec<Value> = (1..=10).map(|d| full_row(&format!("2026-12-{d:02}"))).collect();
+        rows[7]["work_min"] = json!(120);
+        put(t.path(), "days.jsonl", &rows);
+        let v = build(t.path(), date("2026-12-10"), 0, "host").unwrap();
+        assert!(v["soul_last"].is_null() && v["soul_compare"].is_null(), "{v}");
+        assert!(!text(&v).contains("灵魂"));
+        put(t.path(), "soul.jsonl", &[
+            json!({"at": "2026-12-06 09:00", "from": {"brevity": 2}, "to": {"brevity": 3}}),
+            json!({"at": "2026-12-06 18:00", "from": {"brevity": 3}, "to": {"brevity": 4}}),
+        ]);
+        std::fs::write(t.path().join("ASK.md"), "- [ ] 2026-12-01 a\n- [x] 2026-12-05 b 答复：好\n- [ ] 2026-12-07 c\n- [ ] 没日期\n").unwrap();
+        let v = build(t.path(), date("2026-12-10"), 0, "host").unwrap();
+        let day = |d: &str| v["recent"].as_array().unwrap().iter().find(|r| r["date"] == d).unwrap().clone();
+        assert_eq!(day("2026-12-06")["soul"], "话少 2→4", "{v}");
+        assert!(day("2026-12-07")["soul"].is_null());
+        assert_eq!(v["soul_last"], json!({"date": "2026-12-06", "words": "话少 3→4"}));
+        assert_eq!(
+            v["soul_compare"],
+            json!({"date": "2026-12-06", "missing": 4,
+                   "before": {"days": 5, "work_h": 1.0, "fill": 5.0, "asks": 2},
+                   "after": {"days": 3, "work_h": 1.3, "fill": 5.0, "asks": 1}})
+        );
+        assert!(text(&v).contains("\n灵魂上次改：12-06，话少 3→4\n"), "{}", text(&v));
+        // A week after, nothing is missing; the day of the change is in neither week.
+        let v = build(t.path(), date("2026-12-20"), 0, "host").unwrap();
+        assert_eq!((&v["soul_compare"]["missing"], &v["soul_compare"]["after"]["days"]), (&json!(0), &json!(4)));
     }
 
     #[test]

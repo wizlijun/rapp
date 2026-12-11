@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/components_model.dart';
 import 'package:rapp/host_settings_model.dart';
+import 'package:rapp/host_soul.dart';
 import 'package:rapp/ui/components_page.dart';
 
 class _Comps extends ChangeNotifier implements ComponentsSource {
@@ -240,5 +241,80 @@ void main() {
     });
     d.name = 'N';
     expect(d.profile, {'name': 'N', 'since': '2026-12-04', 'avatar': 'avatar.png', 'versions': [{'since': '2026-12-04', 'note': ''}], 'x': 1});
+  });
+
+  group('soul', () {
+    Map<String, dynamic> soulOf(Map<String, int?> l, {String rev = 's1'}) =>
+        {'file': 'SOUL.md', 'rev': rev, 'levels': {for (final t in soulTraits) t.key: l[t.key]}};
+    HostSettingsDraft withSoul(Map? soul) => HostSettingsDraft(
+        {'dir': '/h', 'start': ['claude']}, 3, {'every_minutes': 15}, 'r1', soul: soul);
+
+    test('levels_changes_and_pending', () {
+      final d = withSoul(soulOf({'brevity': 2}));
+      expect(d.hasSoul, isTrue);
+      expect((d.soulLevel('brevity'), d.soulLevel('humor')), (2, null));
+      d.setSoul('brevity', 4);
+      d.setSoul('humor', 3);
+      expect(d.changes, 2);
+      d.setSoul('brevity', 2);
+      expect(d.changes, 1, reason: 'back where it was is no change');
+      expect(d.pending().soul, {'rev': 's1', 'levels': {'humor': 3}});
+      expect(d.pending().hostSet, isNull);
+      expect(d.soulLevels['humor'], 3);
+      d.revert();
+      expect((d.changes, d.pending().soul), (0, null));
+    });
+
+    test('odd_levels_read_as_unset_and_old_service_has_none', () {
+      final d = withSoul({'rev': 's1', 'levels': {'humor': 9, 'brevity': '2', 'depth': 4}});
+      expect([d.soulLevel('humor'), d.soulLevel('brevity'), d.soulLevel('depth')], [null, null, 4]);
+      final old = withSoul(null);
+      expect((old.hasSoul, old.soulProblem), (false, null));
+      final broken = withSoul({'error': 'SOUL.md 读不了'});
+      expect((broken.hasSoul, broken.soulProblem), (false, 'SOUL.md 读不了'));
+    });
+
+    test('averages_by_group', () {
+      expect(soulAverages({'autonomy': 2, 'judgment': 4, 'brevity': 5}), [3.0, null, null, 5.0]);
+    });
+
+    test('written_alone_then_rebased', () async {
+      final d = withSoul(soulOf({'brevity': 2}));
+      d.setSoul('brevity', 4);
+      d.everyMinutes = 30;
+      final bodies = <Map>[];
+      final why = await writeDraft(d, comps: _Comps(), hostSet: (b) async {
+        bodies.add(b);
+        return b['soul'] != null ? {'ok': true, 'soul': soulOf({'brevity': 4}, rev: 's2')} : {'ok': true, 'rev': 'r2'};
+      });
+      expect(why, isNull);
+      expect(bodies.length, 2);
+      expect(bodies.first.containsKey('soul'), isFalse);
+      expect(bodies.last, {'soul': {'rev': 's1', 'levels': {'brevity': 4}}});
+      expect((d.changes, d.soulRev, d.soulLevel('brevity')), (0, 's2', 4));
+    });
+
+    test('an ok without the soul back is no write: an old service on the way dropped it', () async {
+      final d = withSoul(soulOf({'brevity': 2}));
+      d.setSoul('humor', 5);
+      final why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': true, 'rev': 'r2'}, oldWho: '「mini」');
+      expect(why, '灵魂矩阵没写成：「mini」的 rApp 版本太旧，升级后再写入');
+      // Who that is: this computer's own service, the device, or either.
+      expect(hostOldWho(ownService: true, local: true, name: 'mac'), '这台电脑');
+      expect(hostOldWho(ownService: true, local: false, name: 'mini'), '这台电脑或「mini」');
+      expect(hostOldWho(ownService: false, local: false, name: 'mini'), '「mini」');
+      expect((d.changes, d.soulRev, d.soulLevel('humor')), (1, 's1', 5));
+    });
+
+    test('stale_keeps_the_edit_and_failure_says_so', () async {
+      final d = withSoul(soulOf({'brevity': 2}));
+      d.setSoul('humor', 5);
+      var why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': false, 'error': 'stale', 'soul': soulOf({'brevity': 3}, rev: 's9')});
+      expect(why, contains('已被别处改过'));
+      expect((d.changes, d.soulRev, d.soulLevel('brevity'), d.soulLevel('humor')), (1, 's9', 3, 5));
+      why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => throw Exception('设备不在'));
+      expect(why, '灵魂矩阵没写成：设备不在');
+      expect(d.changes, 1);
+    });
   });
 }
