@@ -5805,9 +5805,10 @@ class MainState extends ChangeNotifier {
   /// How long a read of the installed apps is good for (the host keeps its own copy as long).
   static const installedKept = Duration(minutes: 1);
 
-  /// [id] lists the apps installed on it: a Mac whose service says so (an older one does not).
+  /// [id] lists the apps installed on it: a Mac or Windows device whose service says so.
   bool listsInstalled(String id) =>
-      deviceOs(id) == DeviceOs.macos && probes[id]?.apps?.capabilities?['installed'] == true;
+      (deviceOs(id) == DeviceOs.macos || deviceOs(id) == DeviceOs.windows) &&
+      probes[id]?.apps?.capabilities?['installed'] == true;
 
   /// Reads [id]'s installed apps in the background, when it lists them: [again] reads once more when the last read
   /// is over [installedKept] old (打开应用 opening); without it, only a device never read yet (the device page).

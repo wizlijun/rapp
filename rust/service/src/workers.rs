@@ -145,12 +145,14 @@ pub fn capabilities(state: &State) -> Value {
 
 fn capabilities_from(graphical: bool, terminal: bool, perms: &Value, prelogin: bool) -> Value {
     let caps = capabilities_base(graphical, terminal, perms, prelogin);
-    with_installed(caps, graphical && !prelogin && perms["platform"].is_null())
+    let mac = cfg!(target_os = "macos") && perms["platform"].is_null();
+    let win = cfg!(windows) && (perms["platform"].is_null() || perms["platform"] == "windows");
+    with_installed(caps, graphical && !prelogin && (mac || win))
 }
 
-/// `installed`: `list_installed` works here (plan 2026-12-04-rapp-installed-apps); only the macOS host lists them.
-fn with_installed(mut caps: Value, mac_host: bool) -> Value {
-    if mac_host && cfg!(target_os = "macos") {
+/// `installed`: `list_installed` works here (macOS and Windows graphical hosts).
+fn with_installed(mut caps: Value, supported: bool) -> Value {
+    if supported {
         caps["installed"] = json!(true);
     }
     caps
@@ -929,17 +931,17 @@ mod os_tests {
         assert_eq!(caps["applications"], json!(cfg!(target_os = "linux")));
     }
 
-    /// Installed apps are listed on macOS only, by a graphical host (plan 2026-12-04-rapp-installed-apps).
+    /// Installed apps are listed on macOS and Windows by a graphical non-prelogin host.
     #[test]
     fn installed_only_on_a_graphical_mac() {
         use super::capabilities_from;
         use serde_json::json;
         let caps = capabilities_from(true, true, &json!({}), false);
-        assert_eq!(caps.get("installed").cloned(), cfg!(target_os = "macos").then(|| json!(true)));
+        assert_eq!(caps.get("installed").cloned(), cfg!(any(target_os = "macos", windows)).then(|| json!(true)));
         assert!(capabilities_from(false, true, &json!({}), false).get("installed").is_none());
         assert!(capabilities_from(true, true, &json!({}), true).get("installed").is_none());
         let windows = json!({"platform": "windows", "applications": true});
-        assert!(capabilities_from(true, true, &windows, false).get("installed").is_none());
+        assert_eq!(capabilities_from(true, true, &windows, false).get("installed").cloned(), cfg!(windows).then(|| json!(true)));
     }
 
     #[test]
