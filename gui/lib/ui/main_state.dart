@@ -39,6 +39,7 @@ import '../pages/sync_section.dart' show sizeOver, bytesText;
 import '../state/apps_sync.dart';
 import '../state/doc_sync.dart';
 import '../state/host_call_doc.dart';
+import '../state/share_link_doc.dart';
 import '../state/inputs_sync.dart';
 import '../state/needs_quiet.dart';
 import '../state/panes_sync.dart';
@@ -434,6 +435,7 @@ class MainState extends ChangeNotifier {
     if (workspaceDoc.problem != null) hint = workspaceDoc.problem!;
     needsQuiet = NeedsQuietDoc(deviceDir: () => data.prefsDir(), onAdopt: notifyListeners, clock: clock);
     hostCallDoc = HostCallDoc(deviceDir: () => data.prefsDir(), clock: clock);
+    shareLinkDoc = ShareLinkDoc(localDir: () => data.localDir, clock: clock);
     needsLog = NeedsLog(
       dir: () {
         final id = data.deviceId();
@@ -561,6 +563,7 @@ class MainState extends ChangeNotifier {
     workspaceDoc.reload();
     needsQuiet.reload();
     hostCallDoc.reload();
+    shareLinkDoc.reload();
     workspace = workspaceDoc.workspace;
     if (workspaceDoc.problem != null) hint = workspaceDoc.problem!;
     _reloadProjectState();
@@ -1791,6 +1794,7 @@ class MainState extends ChangeNotifier {
 
   /// 它叫你 as the owner gave it last, on any device (spec §7: synced through the center service like 常用语).
   late final HostCallDoc hostCallDoc;
+  late final ShareLinkDoc shareLinkDoc;
 
   /// The default of 上岗's 它叫你: the call given last, else one some Host was not told yet (from before the synced one).
   String? get lastCall => hostCallDoc.call ?? owedCalls.values.lastOrNull;
@@ -9180,7 +9184,7 @@ class MainState extends ChangeNotifier {
     profiles.onCommit = appsDoc.saved;
     panesDoc = PanesSyncDoc(() => _layout, onAdopt: _onPanesAdopt);
     _layout.onPanesChanged = panesDoc.saved;
-    docSync = DocSync(localDir: data.localDir, docs: [panesDoc, workspaceDoc, appsDoc, needsQuiet, hostCallDoc], log: syncLog, clock: _now);
+    docSync = DocSync(localDir: data.localDir, docs: [panesDoc, workspaceDoc, appsDoc, needsQuiet, hostCallDoc, shareLinkDoc], log: syncLog, clock: _now);
     rulesSync = RulesSync(
         dir: () => data.stateRulesDir, localDir: data.localDir, device: () => data.deviceId(), onApplied: _reloadStateRules, log: syncLog);
     pinsSync = PinsSync(dir: () => data.clipboardDir, localDir: data.localDir, onFiles: _onPinFiles, log: syncLog);
