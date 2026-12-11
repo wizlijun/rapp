@@ -159,14 +159,17 @@ class InputRecorder {
   bool _failSaid = false;
 
   /// Work started here and not finished yet (draft files, records, catching up, a session's end,
-  /// a sweep). Never fails: each is caught where it starts.
+  /// a sweep), each as a copy that never fails.
   final _work = <Future<void>>{};
 
+  /// Registers [f] for [idle] and hands back a future with [f]'s outcome. The quiet copy that
+  /// [idle] waits on handles [f]'s error for itself only: the future handed back still carries it,
+  /// so an error nobody awaits comes out as uncaught, as it did before.
   Future<T> _track<T>(Future<T> f) {
     final done = f.then<void>((_) {}, onError: (Object _) {});
     _work.add(done);
     done.whenComplete(() => _work.remove(done));
-    return f;
+    return f.then((v) => v);
   }
 
   /// Completes once every write started here has finished, the ones those start included: the

@@ -149,6 +149,68 @@ void main() {
     expect(drafts().load('h1/com.a'), isNull);
   });
 
+  test('idle returns when the writes fail: no device id, then a folder in the way', () async {
+    File('${data.localDir}/service.json').deleteSync();
+    final rec = recorder();
+    final rs = session(1, 'com.a');
+    rec.attach(rs, () => meta('h1', 'com.a'), restore: true);
+    await send(rs, '没有 id');
+    rs.composer.done(1, null);
+    await rec.idle();
+    expect(drafts().load('h1/com.a')!.records.single['text'], '没有 id');
+    File('${data.localDir}/service.json').writeAsStringSync('{"id":"dev1"}');
+    File(data.inputsDir('dev1')).writeAsStringSync('in the way');
+    await send(rs, '挡住了');
+    rs.composer.done(1, null);
+    rs.composer.setDraft('没写完');
+    unawaited(rec.sessionEnded(rs, meta('h1', 'com.a')));
+    await rec.idle();
+    expect(lines(), isEmpty);
+    expect(drafts().load('h1/com.a')!.records.map((r) => r['text']), ['没有 id', '挡住了']);
+    expect(drafts().load('h1/com.a')!.text, '没写完');
+  });
+
+  test('idle waits for the kept records a write that went takes along', () async {
+    File(data.inputsDir('dev1')).writeAsStringSync('in the way');
+    final rec = recorder();
+    final rs = session(1, 'com.a');
+    rec.attach(rs, () => meta('h1', 'com.a'), restore: true);
+    await send(rs, '先挡住');
+    rs.composer.done(1, null);
+    await rec.idle();
+    File(data.inputsDir('dev1')).deleteSync();
+    await send(rs, '再写');
+    rs.composer.done(1, null);
+    await rec.idle(); // the write, then the catching up it starts
+    expect(lines().map((r) => r['text']), ['再写', '先挡住']);
+    expect(drafts().load('h1/com.a'), isNull);
+  });
+
+  test('a draft change is waited for by idle at once, before anything else runs', () async {
+    final rec = recorder();
+    final rs = session(1, 'com.a');
+    rec.attach(rs, () => meta('h1', 'com.a'), restore: true);
+    rs.composer.setDraft('刚打的');
+    // No pump: the draft callback has to start its save before it returns, or a change that
+    // comes from a timer (the editor's idle copy) would be missed by idle.
+    await rec.idle();
+    expect(drafts().load('h1/com.a')?.text, '刚打的');
+  });
+
+  test('an unexpected error in work nobody awaits still comes out, and idle still returns', () async {
+    final old = DateTime.now().subtract(const Duration(days: 8));
+    await drafts().save(DraftFile(key: 'h1/com.a', text: '旧的', meta: {...meta('h1', 'com.a').toJson(), 'record': true}));
+    File(drafts().pathFor('h1/com.a')).setLastModifiedSync(old);
+    final errors = <Object>[];
+    await runZonedGuarded(() async {
+      final rec = recorder(recordsApp: (a) => throw StateError('profiles broke'));
+      unawaited(rec.sweep()); // as MainState starts it
+      await rec.idle();
+      await Future<void>.delayed(Duration.zero);
+    }, (e, _) => errors.add(e));
+    expect(errors, [isA<StateError>()]);
+  });
+
   test('the project typed in goes into the record; none, no key (scope spec §6.1)', () async {
     final rec = recorder();
     final at = DateTime(2026, 12, 2, 9);

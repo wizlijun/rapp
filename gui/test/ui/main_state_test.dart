@@ -5320,6 +5320,15 @@ void main() {
       File('${d.deviceDir('dev1')}/device.json').writeAsStringSync('{"name":"bruce-tablet"}');
     });
 
+    // An inner group's tearDown runs before the outer one that deletes the folder (package:test
+    // runs tearDowns innermost first): the recorders finish there first.
+    tearDown(() async {
+      expect(tmp.existsSync(), isTrue, reason: 'this runs before the outer tearDown deletes the folder');
+      for (final st in states) {
+        await st.recorder.idle();
+      }
+    });
+
     DraftStore drafts() => DraftStore(() => d.draftsDir);
 
     List<Map<String, Object?>> lines() {
@@ -5382,7 +5391,6 @@ void main() {
       await pump();
       final st = MainState(hub: h, data: d, prefs: prefs ?? UiPrefs(), port: port, profiles: profiles);
       states.add(st);
-      addTearDown(() => st.recorder.idle()); // before the folder goes
       var reconnects = 0;
       t.onSend = (m) {
         if (m['cmd'] != 'open') return;
@@ -5494,8 +5502,17 @@ void main() {
       })}\n{"v":1,\n');
       final (st, _) = await start();
       final rs = st.currentRemote!;
-      await st.history.refresh(); // after the read MainState started with
-      expect(st.recallOf(rs), isNotEmpty);
+      // Only the read MainState starts with (no refresh asked here): wait for what it tells, not for a time.
+      while (st.recallOf(rs).isEmpty) {
+        final told = Completer<void>();
+        void heard() {
+          if (!told.isCompleted) told.complete();
+        }
+
+        st.history.addListener(heard);
+        await told.future;
+        st.history.removeListener(heard);
+      }
       expect(st.recallOf(rs).single.text, '别处写的');
       expect(st.recallOf(rs).single.mine, isFalse);
     });
