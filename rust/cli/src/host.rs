@@ -32,6 +32,7 @@ pub enum What {
     Patrol { dry: bool },
     Install { harness: Harness },
     Profile,
+    Cron(crate::host_cron::Cmd),
     /// `rapp host rename` (english-names spec §4.3): without `yes` only the list.
     Rename { yes: bool },
 }
@@ -42,11 +43,15 @@ pub struct Opts {
     pub json: bool,
 }
 
-pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile 或 rename";
+pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile、rename 或 cron";
 
 pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
     let Some((verb, rest)) = args.split_first() else { return Err(format!("要写 {VERBS}")) };
     let mut o = Opts::default();
+    if verb == "cron" {
+        let (cmd, dir, json) = crate::host_cron::parse(rest)?;
+        return Ok((What::Cron(cmd), Opts { dir: dir.map(PathBuf::from), json }));
+    }
     let (mut dry, mut force, mut level, mut harness, mut words) = (false, false, None, None, Vec::new());
     let mut yes = false;
     let mut it = rest.iter();
@@ -222,6 +227,7 @@ pub async fn run(what: What, o: Opts) {
             )
         }
         What::Status => status(out, &dir).await,
+        What::Cron(cmd) => crate::host_cron::run(out, &dir, cmd).await,
         What::Diff => {
             needs_config(out, &dir);
             let rows = terms().await.unwrap_or_else(|e| out.fail("failed", &format!("没看成终端：{e}"), None));
@@ -300,14 +306,18 @@ pub async fn run(what: What, o: Opts) {
         }
         What::Rename { yes } => rename_cmd(out, &dir, yes),
         What::Install { harness } => {
-            let w = install::install(&dir, &harness).unwrap_or_else(|e| out.fail("failed", &e, None));
+            // The `local/` this rapp reads its token from and reaches the service through.
+            let local = crate::ipc::local_dir();
+            let w = install::install(&dir, &harness, Some(&local)).unwrap_or_else(|e| out.fail("failed", &e, None));
             let lines: Vec<String> = w
                 .wrote
                 .iter()
                 .map(|p| format!("已写：{}", p.display()))
                 .chain(w.removed.iter().map(|p| format!("已去掉旧工具的技能：{}", p.display())))
+                .chain(w.guarded.iter().map(|p| format!("已设好不让 Host 碰 rApp 的数据目录：{}", p.display())))
+                .chain(w.warnings.iter().map(|s| format!("提醒：{s}")))
                 .collect();
-            out.ok(json!({"wrote": w.wrote, "removed": w.removed}), &lines.join("\n"))
+            out.ok(json!({"wrote": w.wrote, "removed": w.removed, "guarded": w.guarded, "warnings": w.warnings}), &lines.join("\n"))
         }
     }
 }
@@ -590,7 +600,7 @@ mod tests {
 
     #[test]
     fn the_usage_has_the_host_lines() {
-        for w in ["rapp host init", "rapp host patrol", "rapp host install --harness <程序名>", "rapp host emit", "rapp host profile", "rapp host rename [--yes]"] {
+        for w in ["rapp host init", "rapp host patrol", "rapp host install --harness <程序名>", "rapp host emit", "rapp host profile", "rapp host rename [--yes]", "rapp host cron list", "rapp host cron add", "rapp host cron runs"] {
             assert!(crate::args::USAGE.contains(w), "{w}");
         }
     }

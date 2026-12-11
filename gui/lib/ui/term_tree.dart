@@ -49,6 +49,22 @@ List<({T item, int depth})> nestTerms<T>(
   return out;
 }
 
+/// Whether terminal [term] on [device] was opened by the Host's terminal [hostTerm], straight or through terminals that
+/// one opened, however many (card-groups spec): [byOf] gives the one that opened a terminal there. Only openers on the
+/// same device count; a chain that leaves it, breaks or goes round is no crew.
+bool openedByHost(String term, {required String device, required String hostTerm, required TermBy? Function(String term) byOf}) {
+  final seen = <String>{term};
+  var cur = term;
+  for (var i = 0; i < 8; i++) {
+    final by = byOf(cur);
+    if (by == null || by.dev != device) return false;
+    if (by.term == hostTerm) return true;
+    if (!seen.add(by.term)) return false;
+    cur = by.term;
+  }
+  return false;
+}
+
 /// Who opened a terminal on [device], in words; null when no command did ([by]), or it is [nested] under that one.
 /// [parentLives]: whether that one still runs, null when not known.
 String? byWord(

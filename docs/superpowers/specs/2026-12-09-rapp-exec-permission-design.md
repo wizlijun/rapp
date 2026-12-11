@@ -321,13 +321,15 @@ rapp term send <会话> --note "<意见>" --answer <状态号>
 | Claude Code（`claude`） | 启动命令带 `--dangerously-skip-permissions`，或 `--permission-mode bypassPermissions`；Host 目录的 `.claude/settings.json`、`.claude/settings.local.json`，或 `~/.claude/settings.json` 里 `permissions.defaultMode` 是 `bypassPermissions` |
 | Codex（`codex`） | 启动命令带 `--dangerously-bypass-approvals-and-sandbox`、`--yolo`，或 `--sandbox danger-full-access`；`~/.codex/config.toml` 里 `sandbox_mode` 是 `danger-full-access` |
 | OpenCode（`opencode`） | 启动命令带 `--auto`。它的配置（`opencode.json(c)` 的 `permission`）是多层、按顺序、最后一条算数的规则表，认不准，不读 |
-| Antigravity（`agy`） | 启动命令带 `--dangerously-skip-permissions`，或 `--settings` 里 `toolPermission` 是 `always-proceed`（写在命令里的 JSON，或从 Host 目录算起的文件）；`--settings` 没写 `toolPermission` 时看 `~/.gemini/antigravity-cli/settings.json` 的 `toolPermission` 是不是 `always-proceed`。`--mode auto` 不算：出沙箱的命令它还要问（选项对过 agy 1.5.28 的 `agy help` 和 changelog，2026-12-11）。`--settings` 的文件按 shell 的找法：相对路径从 Host 目录（命令闸里是终端的目录）算，`~`、`$HOME`、`${HOME}` 开头的展开成家目录；别的 `$` 和读不了的文件看不出放不放行，当作全部放行（不启动；命令闸里算永远要问） |
+| Antigravity（`agy`） | 启动命令带 `--dangerously-skip-permissions`，或 `--settings` 里 `toolPermission` 是 `always-proceed`（写在命令里的 JSON，或从 Host 目录算起的文件）；`--settings` 没写 `toolPermission` 时看 `~/.gemini/antigravity-cli/settings.json` 的 `toolPermission` 是不是 `always-proceed`。`--mode auto` 不算：出沙箱的命令它还要问（选项对过 agy 1.5.28 的 `agy help` 和 changelog，2026-12-11）。`--settings` 的会话设置是**叠在**用户的 `settings.json` 上的，不是整份替换：会话里没写 `toolPermission` 就沿用用户的（agy 1.5.29 实测，2026-12-11：`--settings '{"colorScheme":"dark"}'` 和只写别的键的文件，`stream-json` 的 `init.permission_mode` 都是用户的 `always-proceed`；写了 `strict` 就是 `strict`）。`--settings` 的文件：Host 启动前的检查按 agy 实际拿到的认——启动命令每个词都加了单引号，shell 不展开，agy 自己也不展开 `~`、`$HOME`（1.5.29 实测，`~/p.json` 读的是工作目录下的 `~` 目录），所以相对路径（包括 `~`、`$` 开头的）一律从 Host 目录算；命令闸里命令是敲进 shell 的，按 shell 的找法：相对路径从终端的目录算，`~`、`$HOME`、`${HOME}` 开头的展开成家目录。别的 `$` 和读不了的文件看不出放不放行，当作全部放行（不启动；命令闸里算永远要问）。带 BOM 的文件照读（agy 也认） |
 
 - 这张表是模型从各家文档里读来的，**实现时对照各家当前的文档逐项核对**，对不上以文档为准，并把改动写进计划。
 - 没通过：组件状态是「配置有误」一类，原因写明是哪一处，比如「启动命令里有 `--dangerously-skip-permissions`，去掉后再开」。发 1 条通知，`key` 是 `host-allow-all`；改好了发 `clear`。记 1 行审计。
 - **读各家配置文件的范围**：只读表里列的那几个文件、那几项。文件里别的内容（里面可能有密钥）不进日志、不进审计、不进组件状态。读不了、格式不对：当作没有这一项，不算全部放行，也不拦。
 - `start` 里的程序不在表里（包括用户在「其他…」里自己填的）：照常启动，组件状态里写「不认识 <程序> 的权限配置，没有检查」。
 - 这张表同时用在 §4.2 和 §4.6。命令闸只看命令本身和 `--settings` 指的文件，不读用户自己的配置文件（`~/.claude/settings.json`、`~/.codex/config.toml`、`~/.gemini/antigravity-cli/settings.json`），各家一样。
+- 命令闸读 `--settings` 的相对路径时，同一行里改了目录（`cd`、`pushd`、`popd`、`env -C`/`--chdir`，在 agy 前后都算）、这一行有看不透的部分、或者不知道终端在哪个目录，就认不准 agy 读的是哪个文件：算永远要问。绝对路径、`~`/`$HOME` 开头的照常读。
+- 挡不住的：命令闸只在放行那一刻读文件。同一行先改文件再开 agy（`echo '{"toolPermission":"always-proceed"}' > ok.json; agy --settings ok.json`），或者放行以后别的命令再改那个文件，闸读到的都是改之前的。要东家放开过 agy 这一类才会碰到；`rm` 的路径检查也有同样的局限。
 - 程序名不分大小写（Windows 的 `Claude.exe` 就是 `claude`）。
 
 ### 4.11 skill 和说明跟着改
@@ -342,6 +344,24 @@ rapp term send <会话> --note "<意见>" --answer <状态号>
 - 巡检里加一条：别的终端停在权限确认框、跨了一轮还没人答时，除了在自己的终端里提（D2 不变），可以用 `--note` 把意见附上去。
 - 「不许做的」加一条：不直接往 `local/` 下的任何文件、终端的套接字里写；只用 `rapp` 的命令。
 - 安装说明里加一句：Host 目录的沙箱配置只放行 `local/ipc.sock`，不放行 `local/term/` 下的套接字。
+
+### 4.12 Host 碰不到 rApp 的数据目录（2026-12-11）
+
+rApp 数据目录里的 `local/`（设备私钥 `device.key`、`trust.json`、审计记录、`ipc.token`、`host-cron/` 这些）是密钥位置（§4.2）。Host 不该读，更不该写：拿到 `device.key` 就能冒充这台设备去连别的设备；写 `host-cron/` 等于批准一条命令。
+
+- **在哪写**：`rapp host install`（上岗时的 host_init、设置页换工具时的 host_set 都走它）按 Host 用的工具，往 Host 目录里那个工具的配置里补规则。只补缺的，原地插进去：用户写的内容、注释、每一层键的顺序都不动；补过了就不再写。路径按装的那台机器实际的数据目录算（服务用 `RAPP_HOME` 或默认位置；`rapp host install` 用它自己连服务的那个 `local/`，先看 `RAPP_LOCAL`），不写死。
+- **补不上不算装失败**（2026-12-11 审查后）：配置读不懂、某一层的类型不对（比如 `denyRead` 写成了字符串）、写不进去，都只当提醒：技能照装、`watch` 照补、规则文件的标记照刷新，提醒原样带回（CLI 打「提醒：…」、`--json` 的 `warnings`，`host_set` 回包的 `warnings` 由设置页在「写好了」后面当提醒显示（不当失败），上岗的那一步写在 `why` 里）。提醒里写清楚要自己加的那几条。嵌套超过 128 层的配置文件也当读不懂（和 serde_json 的默认一样），不往下读，免得把服务的栈用完。
+- **Claude Code**（`<Host 目录>/.claude/settings.json`）：
+  - `sandbox.filesystem.denyRead`、`denyWrite` 加 `<local>`；`allowRead` 加 `<local>/ipc.token`；`sandbox.network.allowUnixSockets` 加 `<local>/ipc.sock`。Host 的 `rapp` 命令要读令牌、连套接字，这两样单独放开。
+  - `permissions.deny` 加 `Read(//<local>/**)`、`Edit(//<local>/**)`（Edit 规则也管 Write 工具）。Windows 上路径写成 `//c/…`。
+  - 实测（Claude Code 2.1.345，2026-12-11）：开沙箱、照上面配，`rapp term ls` 照常（连上 `ipc.sock`、读到 `ipc.token`）；沙箱里写 `local/` 被拒；Read、Write 工具读写 `local/` 被权限规则拒。沙箱里读 `local/` 别的文件：用一个假目录（同样的 denyRead + allowRead 令牌）实测，令牌读得到、别的文件读不了、写不了；真目录上没试（读真密钥的测试不做）。
+  - 又一次实测：沙箱写在 Host 目录的 `.claude/settings.json` 里开（`sandbox.enabled: true`）时，install 生成的这份配置下 `rapp term ls` 照常；只用命令行 `--settings` 开沙箱时，`rapp term ls` 说服务没在运行（项目文件里的套接字放行像是没算上），没再细查。Host 的沙箱要开在 Host 目录的配置里。
+  - 沙箱本身开不开不归 install 管（`sandbox.enabled` 不动）。沙箱没开时，Bash 里的命令不受 `denyRead` 管，只剩 Read/Edit 规则挡工具；要挡 Bash，东家得开沙箱。
+- **OpenCode**（有 `opencode.jsonc` 就写它，没有写 `opencode.json`：opencode 2.4.5 实测两份都读、`.jsonc` 在后，最后匹配的规则算数）：`permissions` 末尾加 `read`、`edit` 对 `<local>/*` 的 `deny`（最后匹配的算数，放最后）。按 OpenCode 自己的读法读：注释、尾逗号都认（opencode 2.4.5 实测 `.json` 也这样读），原地插入，注释留着。只管它的读写工具；它的 shell 没有沙箱，`cat` 挡不住。用的是旧写法的 `permission`：不动，提醒用户自己加。
+- **Codex**：沙箱只能限写（`workspace-write` 本来就只让写工作目录和临时目录，`local/` 写不了），没有禁读的设置。读挡不住。
+- **Antigravity**：有 `read_file(...)`/`write_file(...)` 的拒绝规则，但只在用户自己的 `~/.gemini/antigravity-cli/settings.json` 和 `~/.gemini/config/projects/` 里，不在 Host 目录；install 不改用户的全局配置。要挡，东家自己加。
+- 「其他…」里自己填的程序：不认识它的配置，什么都不写。
+- 已经在用的 Host 目录：重新 `rapp host install` 一次就补上（发版后做一次）。
 
 ## 5. 第二期：信任放开（只定方向）
 

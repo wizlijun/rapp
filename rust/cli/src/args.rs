@@ -72,6 +72,10 @@ rapp host emit <键> <文字> [--level info|ask|clear] [--force] [--dir 目录] 
 rapp host install --harness <程序名> [--dir 目录]   把 Host 的技能写进这个目录（claude 写 .claude/skills，agy 写 .agents/skills，别的写进 AGENTS.md 一节）
 rapp host rename [--yes] [--dir 目录] [--json]   把 Host 目录里的中文文件名换成英文名：不带 --yes 只列出要改什么；带 --yes 才改，先备份到 .rapp-host/
 rapp host profile [--dir 目录] [--json]   看 Host 的档案：名字、入职、版本，今天、这一期和累计的出勤、工时、工作量和工资
+rapp host cron list [--all] [--json]   Host 的定时任务：时刻、做什么、谁加的、上次和下次
+rapp host cron add --name <名字> (--at <时刻> | --every 10m|1h|1d | --cron '<分 时 日 月 星期>' [--tz +09:00]) (--message '<话>' | --command '<命令>' | --command-argv '<JSON>') [--id <id>] [--active-hours-start 09:00 --active-hours-end 22:00] [--timeout-seconds N] [--delete-after-run | --keep-after-run]   加一条（命令任务要东家批准）
+rapp host cron edit <id> [同上的选项]|rm <id>|enable <id>|disable <id>|run <id>   改、删、开关、马上跑一次
+rapp host cron runs [<id>] [--limit N] [--json] | status   运行记录；调度开着没有、下一个是谁
                                      （档案写在 rapp-host.json 的 \"profile\" 里，名字、入职日、头像、版本都写在它里面，不要写在最外层：
                                       \"profile\": {\"name\": \"Taichi Mori\", \"since\": \"2026-12-04\", \"avatar\": \"头像.png\", \"versions\": [{\"since\": \"2026-12-07\", \"note\": \"换成 Fable 5.2\"}]}
                                       头像是 Host 目录里的 PNG 或 JPEG，不超过 512 KB；写完不用重启）

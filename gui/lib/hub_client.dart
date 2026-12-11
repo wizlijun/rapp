@@ -975,6 +975,10 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   Future<Map<String, dynamic>> hostInit(String id, Map<String, dynamic> body) =>
       _request({...body, 'cmd': 'host_init', 'id': id}, 'host_init');
 
+  /// Device [id]'s Host's scheduled jobs (`host_cron`, cron spec §7): the job is `job`, as `id` is the device's.
+  Future<Map<String, dynamic>> hostCron(String id, Map<String, dynamic> body) =>
+      _request({...body, 'cmd': 'host_cron', 'id': id}, 'host_cron');
+
   /// Device [id]'s load once, as the hub answers `load` (`ok` stripped); [top] asks for the process list too. The
   /// device's refusal (`unknown op`, `no data`) is thrown.
   Future<Map<String, dynamic>> loadNow(String id, {bool top = false}) =>

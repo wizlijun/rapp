@@ -1,6 +1,8 @@
 // A session as the overview shows it (lamp, title, and the card-lines second line), and a 常用 app that is not
 // open: the one card every list of sessions uses (overview columns, the top bar's list, the side panel's
 // 会话 tab), so they all say the same. Places differ only in the parameters.
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart' show Uint8List;
 import 'package:flutter/material.dart';
 
@@ -222,6 +224,9 @@ class _LabelDialogState extends State<LabelDialog> {
   }
 }
 
+/// The room on each side of the Host card's avatar: from the card's border, and to the text.
+const hostAvatarGap = 8.0;
+
 /// The one card frame every session card is (spec §7.8): the lamp (or [leading]), the title, [second] under it, the note
 /// line when there is a [note], the line [by] (who opened it) when there is one, and [trailing] at the right. Dashed for
 /// a session that is not open here. [middle] sits between the text and [trailing], on the card's own line (the 桌面 card's
@@ -339,13 +344,12 @@ class SessionCard extends StatelessWidget {
             style: titleStyle,
           )
         : HostTitle(name: h.name, model: h.model, style: titleStyle);
-    // The Host's avatar has the lamp's column (13 wide, as on every card) with its centre where the lamp's is, so the
-    // text lines up with every other card's; the lamp itself goes into the avatar.
+    // The Host's avatar takes its own width, with as much room on its left (inside the border) as between it and the
+    // text ([hostAvatarGap]); the lamp itself goes into the avatar.
     final lead = h == null
         ? leading ?? lamp
-        : SizedBox(
-            width: 13,
-            height: hostCardAvatarSize,
+        : SizedBox.square(
+            dimension: hostCardAvatarSize,
             child: OverflowBox(
               maxWidth: hostCardAvatarSize,
               maxHeight: hostCardAvatarSize,
@@ -365,14 +369,18 @@ class SessionCard extends StatelessWidget {
       children: [
         if (backdrop != null) Positioned.fill(child: DecoratedBox(decoration: backdrop!)),
         Padding(
-          padding: EdgeInsets.only(left: 10, right: rightPad, top: titleWrap ? wrapPad : 0, bottom: titleWrap ? wrapPad : 0),
+          padding: EdgeInsets.only(
+              left: h == null ? 10 : hostAvatarGap,
+              right: rightPad,
+              top: titleWrap ? wrapPad : 0,
+              bottom: titleWrap ? wrapPad : 0),
           // A wrapping card is at least as tall as the others, its lamp and text centred in it; so is one with [by].
           child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: minText),
             child: Row(
             children: [
               ExcludeSemantics(child: lead),
-              const SizedBox(width: 10),
+              SizedBox(width: h == null ? 10 : hostAvatarGap),
               Expanded(
                 child: Column(
                   mainAxisSize: by == null ? MainAxisSize.max : MainAxisSize.min,
@@ -387,16 +395,18 @@ class SessionCard extends StatelessWidget {
                       ),
                     ),
                     secondRow,
-                    for (final (line, wrap) in [
-                      if (note.isNotEmpty) (note, false),
-                      if (by case final words?) (words, titleWrap),
+                    // The words for who opened it may take a second line: under a group's card (card-groups spec)
+                    // the card is a level in, and the words are said whole.
+                    for (final (line, wrap, lines) in [
+                      if (note.isNotEmpty) (note, false, 1),
+                      if (by case final words?) (words, titleWrap, 2),
                     ])
                       ExcludeSemantics(
                         child: Tooltip(
                           message: line,
                           triggerMode: TooltipTriggerMode.manual,
                           child: Text(line,
-                              maxLines: wrap ? null : 1, overflow: wrap ? null : TextOverflow.ellipsis, style: small),
+                              maxLines: wrap ? null : lines, overflow: wrap ? null : TextOverflow.ellipsis, style: small),
                         ),
                       ),
                   ],
@@ -462,23 +472,42 @@ String? entryByWord(MainState state, SessionEntry e) => _openedBy(state, e.id, e
 
 /// One part of a list as it is shown: a terminal a command opened right under the one that opened it, `depth` in, or
 /// with the words for who did ([nestTerms]). The others keep their order. [device] and [term] are an item's ids.
+///
+/// [under]: the list is a group under its card (card-groups spec): each one level further in, at most 2 in all. [host]:
+/// that card is the Host's, whose terminal this is: one it opened is under it already, so it has no words either.
 List<({T item, int depth, String? by})> nestItems<T>(
   MainState state,
   List<T> items, {
   required String Function(T) device,
   required String Function(T) term,
+  bool under = false,
+  String? host,
 }) =>
     [
       for (final (:item, :depth) in nestTerms(items, keyOf: (x) => '${device(x)}/${term(x)}', byOf: (x) {
         final by = state.termByOf(device(x), term(x));
         return by == null ? null : nestBy(by, device: device(x), parentLives: state.parentLives(by));
       }))
-        (item: item, depth: depth, by: _openedBy(state, device(item), term(item), nested: depth > 0)),
+        (
+          item: item,
+          depth: under ? math.min(depth + 1, 2) : depth,
+          by: host != null && _byHost(state, device(item), term(item), host)
+              ? null
+              : _openedBy(state, device(item), term(item), nested: depth > 0),
+        ),
     ];
 
+/// Whether [term] on [device] was opened by [host] there itself.
+bool _byHost(MainState state, String device, String term, String host) {
+  final by = state.termByOf(device, term);
+  return by != null && by.dev == device && by.term == host;
+}
+
 /// [nestItems] of [SessionBlock]s' [entries].
-List<({SessionEntry entry, int depth, String? by})> nestEntries(MainState state, List<SessionEntry> entries) => [
-      for (final (:item, :depth, :by) in nestItems(state, entries, device: (e) => e.id, term: (e) => e.app))
+List<({SessionEntry entry, int depth, String? by})> nestEntries(MainState state, List<SessionEntry> entries,
+        {bool under = false, String? host}) =>
+    [
+      for (final (:item, :depth, :by) in nestItems(state, entries, device: (e) => e.id, term: (e) => e.app, under: under, host: host))
         (entry: item, depth: depth, by: by),
     ];
 

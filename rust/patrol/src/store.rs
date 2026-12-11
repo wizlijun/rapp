@@ -40,8 +40,23 @@ impl Store {
 
     /// One round at a time, whoever runs it. Err when another holds it.
     pub fn lock(&self) -> Result<Lock, String> {
+        self.lock_of(LOCK)
+    }
+
+    /// The lock `name`, waiting up to `wait` for whoever holds it.
+    pub fn lock_named(&self, name: &str, wait: Duration) -> Result<Lock, String> {
+        let end = std::time::Instant::now() + wait;
+        loop {
+            match self.lock_of(name) {
+                Err(e) if e == BUSY && std::time::Instant::now() < end => std::thread::sleep(Duration::from_millis(50)),
+                r => return r,
+            }
+        }
+    }
+
+    fn lock_of(&self, name: &str) -> Result<Lock, String> {
         std::fs::create_dir_all(&self.root).map_err(|e| format!("建不了 {}：{e}", self.root.display()))?;
-        let path = self.root.join(LOCK);
+        let path = self.root.join(name);
         for _ in 0..2 {
             match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(mut f) => {

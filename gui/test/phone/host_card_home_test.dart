@@ -40,7 +40,7 @@ void main() {
   TermRow hostRow(String id, String state, {String? kind}) => TermRow(id, id, 'claude', null, 1, 0, 1, false, false,
       hostAgent: true, ps: TermPs(state, kind: kind, msg: kind == null ? '' : 'ok?', since: 10, seq: 1));
 
-  Future<void> boot(WidgetTester tester, {String state = 'idle', String? kind}) async {
+  Future<void> boot(WidgetTester tester, {String state = 'idle', String? kind, List<TermRow> crew = const []}) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -59,7 +59,7 @@ void main() {
       hub.components[id] = [
         {'id': 'host', 'name': 'Host', 'on': true, 'supported': true, 'status': 'on'},
       ];
-      hub.termLists[id] = TermList(id, terms: [hostRow('term:pty:h$id', state, kind: kind)]);
+      hub.termLists[id] = TermList(id, terms: [hostRow('term:pty:h$id', state, kind: kind), if (id == 'ma') ...crew]);
       s.presence[id] = HostPresence(HostKind.on, id == 'ma' ? '小甲' : '小乙', termId: 'term:pty:h$id');
     }
     nav = PhoneNav(s);
@@ -87,6 +87,46 @@ void main() {
     expect(card('ma'), findsOneWidget);
     expect(find.text('在干活的'), findsNothing);
     expect(find.textContaining('个在干活'), findsNothing);
+  });
+
+  testWidgets('crew_right_under_its_host_card_one_level_in', (tester) async {
+    // A 机's Host opened c1, c1 opened c2; both work. They follow A 机's card, not the 「在干活的」 rows.
+    TermRow w(String id, String by) => TermRow(id, id, 'zsh', null, 1, 0, 1, false, false,
+        fg: 'codex', by: TermBy('ma', by, by), ps: const TermPs('working', since: 10, seq: 1));
+    await boot(tester, crew: [w('term:pty:c1', 'term:pty:hma'), w('term:pty:c2', 'term:pty:c1')]);
+    final c1 = find.byKey(const Key('phone-crew-ma/term:pty:c1')), c2 = find.byKey(const Key('phone-crew-ma/term:pty:c2'));
+    expect(c1, findsOneWidget);
+    expect(c2, findsOneWidget);
+    final a = tester.getRect(card('ma'));
+    expect(tester.getRect(c1).top, greaterThanOrEqualTo(a.bottom));
+    expect(tester.getRect(c2).top, greaterThan(tester.getRect(c1).top));
+    expect(tester.getRect(c2).bottom, lessThanOrEqualTo(tester.getRect(card('mb')).top));
+    // The row's text one level in under the card, what c1 opened one more.
+    double textLeft(Finder f) => tester.getTopLeft(find.descendant(of: f, matching: find.byType(Text)).first).dx;
+    expect(textLeft(c1), a.left + 16);
+    expect(textLeft(c2), a.left + 32);
+    expect(find.text('在干活的'), findsNothing);
+    expect(find.textContaining('由 '), findsNothing);
+    // Still counted as working.
+    expect(find.textContaining('2 个在干活'), findsOneWidget);
+    await tester.tap(c1);
+    await tester.pump();
+    expect(nav.now, PhoneView.session);
+  });
+
+  testWidgets('only_crew_works_no_empty_list_and_the_count_row_takes_you_there', (tester) async {
+    // Nothing waits, nothing else works: only the Host's crew. No 「我的设备」 as if the page were empty, and
+    // 「1 个在干活」 is a row that does something: it scrolls to the crew under the Host card.
+    await boot(tester, crew: [
+      TermRow('term:pty:c1', 'c1', 'zsh', null, 1, 0, 1, false, false,
+          fg: 'codex', by: const TermBy('ma', 'term:pty:hma', 'h'), ps: const TermPs('working', since: 10, seq: 1)),
+    ]);
+    expect(find.text('我的设备'), findsNothing);
+    final count = find.ancestor(of: find.textContaining('1 个在干活'), matching: find.byType(InkWell)).first;
+    expect(tester.widget<InkWell>(count).onTap, isNotNull);
+    await tester.tap(count);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('phone-crew-ma/term:pty:c1')).hitTestable(), findsOneWidget);
   });
 
   testWidgets('working_host_without_card_keeps_its_row', (tester) async {

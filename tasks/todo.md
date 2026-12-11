@@ -3983,6 +3983,16 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - 测试时开的终端成了用户主 Ghostty 窗口（15 个标签）的一页，改乱了那个窗口。以后本机测要先单开一个窗口
 - [ ] 实机 6 主控台比 Mac 屏高：Ghostty 窗口按主控台的长宽比缩小，主控台里字放大铺满，不留大块空白
 
+### 只为选中的标签改大小（分支 `fix/ghostty-resize`，2026-12-11）
+
+东家：远端文本终端是 Ghostty 时，跟着主控台调大小总失效，「突然只有顶部两行」「突然只有左侧很窄的几列」。原因：主控台看的终端不是 Ghostty 窗口里选中的那页时，Ghostty 只重排选中的那页，这页的 tty 停在旧行列；serve 拿「窗口尺寸 ÷ 旧行列」猜格子，一步就把整个窗口压成一行或几列。本机现场：Host 那页（没选中）tty 一直是 12×44，主窗口先成了 105×825（12 列），后来 1545×80（1 行）。
+
+- [x] 找窗口的脚本多答「这页是不是选中的」，不是就不改窗口；改了以后 tty 没跟上，窗口改回原样
+- [x] 单测用模拟的 Ghostty 窗口（本机量的格子 8.4×17.1、边框 4×73）：变大、变小、只改宽、只改高、连续拖、屏幕放不下都对得上；没跟上的标签 12 次请求窗口都不动。真 Ghostty 上跑了新脚本：选中的答 true，Host 那页答 false
+- [ ] 实机 1 装上新版后，主控台看 Ghostty 里选中的那页，拖主控台：变大、变小、快速拖、只改宽、只改高，Ghostty 窗口都跟上，不再变成两行或几列
+- [ ] 实机 2 主控台看一个没选中的标签页：Ghostty 窗口不动（主控台按比例缩放显示）
+- 没做：没选中的那页以后被选中时，不会再补一次大小（主控台的尺寸没变就不再发），要等主控台下一次改大小
+
 ## 执行权限（2026-12-09，规格 `docs/superpowers/specs/2026-12-09-rapp-exec-permission-design.md`）
 
 - [x] 第 ①：判定、放行记录 `local/trust.json`、审计 `local/audit/`、`rapp trust ls|close`、`rapp audit`（feat/exec-permission-1）。行为不变，没有实机检查
@@ -4272,6 +4282,73 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 上岗出来的新 Host：SOUL.md 带区块，12 条都在第 3 档
 - [ ] 旧版服务的设备：灵魂矩阵 tab 能打开，滑块灰着，写「这台设备的 rApp 版本太旧，升级后才能在这里改」
 - [ ] 这台 Mac 的 `脾气.md` 迁移（规格 §6）：装上含灵魂矩阵的版本以后，按 §6 的表在 Host 目录上做一次，**先给东家过目再写**（没做）
+
+## Host 审查小问题一起修（fix/host-minors，2026-12-11）
+
+改了命令闸、Host 启动检查、install、rename、host_set 超时和设置页写入。只跑过单元测试和 widget 测试，没上真机。
+
+- [ ] 命令闸：东家放开过 agy 这一类后，经 `rapp term` 发 `cd sub && agy --settings x.json`（x.json 是 strict）：出确认卡片，算「改安全设置本身」；`agy --settings /绝对路径/x.json` 照常放行
+- [ ] Host 启动命令写 `agy --settings ~/agy.json`：检查读的是 `<Host 目录>/~/agy.json`（不在就报「读不了」不启动），不是家目录下的
+- [ ] 换工具 claude → agy：`.claude/skills/rapp-host-*` 原样的被删；改过一个字的留着；`.rapp-host/skills.json` 记下 `.agents/skills` 两份的标记；老目录（没有 skills.json、技能是旧版本原样）也能删掉
+- [ ] 写了 `watch` 的 Host 换成 agy：`watch` 补上 `.agents/skills`；那里原来就有的技能不叫醒 Host；不刷新页面再改「盯着的文件」写入，`.agents/skills` 还在
+- [ ] 在慢盘或很大的 Host 目录上写入设置：超过 5 秒时页面不说「没写成」；写进去了就当写好，还没看到就说「可能还在写」
+- [ ] Linux（分大小写的文件系统）上：`派活/A-task.md` 和 `派活/a-任务单.md` 同时在，`rapp host rename` 预览不算冲突，`--yes` 后 crew/ 里两份都在；macOS 上照旧算冲突
+- [ ] rename 跑的时候 Host 新建了 `等你定.md` 又让 rename 失败（不好造，有单元测试 `both_copies_left_are_named`）：输出列出两份各在哪、怎么合
+- [ ] 发版后把 `integrations/host/` 的技能用 `rapp host install` 重装一次，生成 `.rapp-host/skills.json`
+
+### 第 14 条：Host 不碰 rApp 数据目录（同一分支）
+
+- [ ] 发版后在真 Host 目录跑一次 `rapp host install --harness claude`：`.claude/settings.json` 补上 denyRead/denyWrite/allowRead(ipc.token)/allowUnixSockets(ipc.sock) 和 Read/Edit 的 deny，原来的配置一项不少（/Users/bruce/rapp/agent 下那份由协调方处理，别的机器同样要跑）
+- [ ] 开着沙箱的 Host 里：`rapp term ls`、`rapp host status`、`rapp res add` 照常；`cat <数据目录>/local/trust.json` 被沙箱拒；Read 工具读 `local/` 被拒；Write/Edit 写 `local/` 被拒
+- [ ] 沙箱只开在用户级 `~/.claude/settings.json`（不在 Host 目录）时，Host 目录里补的 allowUnixSockets 算不算：`rapp term ls` 能不能用（实测过只用 `--settings` 开沙箱时不行）
+- [ ] OpenCode 当 Host：`opencode.json` 里多两条 deny；它的读写工具碰 `local/` 被拒（shell 挡不住，规格写明）
+- [ ] Windows：Claude Code 的规则路径写成 `//c/Users/…/rapp/local/**`，看 Read 工具确实被拒
+- [ ] Linux：Claude Code 沙箱里 `allowUnixSockets` 按路径放行 `ipc.sock` 是否生效（据说 Linux 版是整类挡）；不生效时 `rapp` 会改走 TCP，去读被挡住的 `ports.json`，退回默认端口 22029——看 Host 的 `rapp term ls` 还能不能用
+- [ ] 带注释、尾逗号的 `opencode.json` 换成 OpenCode：规则补进去、注释还在；`opencode debug agents` 里有两条 deny，读 `local/audit/` 下的文件真的被拒
+- [ ] Host 目录的 `.claude/settings.json` 写坏了时换成 Claude Code：设置页写入成功，提示里说读不懂、要自己加哪几条；技能装好、巡检不报「被改了」
+
+## Host 定时任务（feat/host-cron，2026-12-11，cron 规格 §12 验收）
+
+未经实机验证。命令在 Host 终端里跑（`RAPP_TERM` 有值）。
+
+- [ ] 1. 已经开着定时送话的 Host 升级后：`cron.json` 里多了 id 为 `say` 的任务（`every <N>m`、送话、你加的），送话间隔和以前一样；`rapp-host.json`、组件设置里的 `say` 原样没动。
+- [ ] 2. 设置页「巡检」tab：「定时任务 SCHEDULE」一行一条（时刻人话、做什么、谁加的、上次结果、开关）；点一行改、「＋ 加一条」新加；改完「改了 N 处」，「写入」后列表换成服务回来的。横竖屏都不出滚动条（任务多时竖屏可滚，记下几条开始滚）。
+- [ ] 3. 两台设备同时开同一个 Host 的设置页，先后写入：后写的提示「已被别处改过…」，列表换成最新的、自己的改动还在，再点一次写入成功。
+- [ ] 4. Host 跑 `rapp host cron add --name 提醒 --at 2m --message "到点了"`：东家手机收到「Host 加了定时任务…」；2 分钟后（Host 空着时）输入框里收到「到点了」并回车；送完任务自动删掉。Host 正在回复时，等它停下来再送。
+- [ ] 5. Host 加命令任务 `rapp host cron add --name t --every 1m --command "date" --env A=1`：电脑「需要你」和手机首页各一条「Host 加了一条定时命令「t」（每 1 分钟），等你看过再批准」，带「不要」「去看看」，行里看不到命令；「去看看」进 Host 设置，那一条下面写全命令和「环境变量 A=1」，再点「批准」；没批准前 `rapp host cron runs t` 是空的。
+- [ ] 6. 本机电脑上在设置页点「批准」：`<数据目录>/local/host-cron/t` 里是一串 64 位十六进制；半分钟内开始跑，`rapp host cron runs t` 有 ok 行，`log/cron-edits.jsonl` 有一行 approve。手机上点「批准」（经 hub）：同样生效。电脑上批准别的设备的任务：提示去手机或那台电脑。东家在设置页新加的命令任务也要点「批准」。
+- [ ] 7. Host 在终端里跑 `rapp host cron edit t --command "date; exit 3"`：任务回到待批准、停跑；批准后每次出错，Host 被叫醒「巡检：定时任务 t 出错了（退出码 3）…」，一小时最多一次；下次运行时间按 30s/1m/5m/15m/60m 退避。
+- [ ] 8. 点「不要」：任务停掉；Host 再 `rapp host cron enable t` 被拒，`rm` 后用同一个 id 重加也被拒。
+- [ ] 9. Host 手改 `cron.json` 把 `approval` 写成 `ok`：不跑，下一次看就被改回 pending。Host 经本机接口发 `host_cron approve`（带不带 `device`）：被拒「approve in the app」；经本机接口发 `host_cron put` 加命令任务：任务是待批准，不跑。东家停掉一条已批准的、Host 手改 `enabled: true`：不跑。东家删掉一条已批准的、Host 用同一 id 同一命令重加：要再批准。
+- [ ] 10. 超时：`--command "sleep 100" --timeout-seconds 5` 5 秒后停掉、记 error「超过 5 秒，已停掉」；`sleep 100 & sleep 100` 两个子进程都没了（`ps`）。
+- [ ] 11. 关机过夜：每天 09:00 的任务早上 10 点开机后补跑一次；昨天错过的不补。设置 `skipMissed: true` 后都不补。
+- [ ] 12. `--active-hours-start 09:00 --active-hours-end 18:00` 的 `--every 30m` 任务：时段外记 skipped，不送。
+- [ ] 13. 旧版服务的设备：新 app 的设置页「定时任务」灰着显示原来那条定时送话，写「…升级后才能加定时任务」。旧版 app 连新服务：设置页照旧显示定时送话；在旧版里改 `say`，新服务的 `say` 任务跟着变，清空 `say` 任务停掉。
+- [ ] 14. 手机（经 hub）打开 Host 设置：列表、加一条、写入、批准、不要都能用。
+- [ ] 15. Windows：命令任务记一次出错「这台设备上还不能跑命令任务」，送话任务照常。
+
+这次没做：
+- [ ] 设置页里看一条任务的运行记录（现在只有 `rapp host cron runs`）。
+- [ ] 电脑上批准别的设备的命令任务（现在要到手机上或那台电脑上点，D3）。
+- [ ] `tz` 认 IANA 时区名（现在只认本机、UTC、固定时差，D5）。
+- [ ] 16. 一条要跑 3 分钟的 `--every 1m` 命令任务：同一时间只有一份在跑（`ps`）；改一次组件设置（组件重启）：正在跑的命令被停掉，记一次出错「Host 组件关了，已停掉」，不叫醒 Host；关掉 Host 组件后什么都不跑。
+- [ ] 17. 送话排在队里时（Host 正忙）改一次组件设置：组件起来后那一句照样送出去，不多送一句。
+- [ ] 18. 组件设置里的 `say` 文字带控制字符（旧版 app 写进去的）：组件状态写「原来的定时送话没能变成定时任务…」。
+- [ ] 19. Windows 上跑命令任务（单独做，过 Windows 门禁）。
+- [ ] 20. Host 手写 cron.json 一条 id 为 `../trust.json` 的任务，再经本机接口发 `host_cron reject`：被拒，`local/trust.json` 还在；组件状态写「cron.json 里有 1 条任务写得不对…」。
+- [ ] 21. 设置页改一条待批准命令的文字、不写入：那一行没有「批准」，写「改过了，先写入再批准」；「还原」后「批准」回来。
+- [ ] 22. 一次性命令任务跑着时重启 rApp 服务：起来后这条记一次出错「没跑完：rApp 服务中途重启了」并删掉。
+
+## 卡片分组（feat/card-groups，2026-12-11，规格 2026-12-11-rapp-card-groups-design.md）
+
+- [ ] 远程设备栏：Host 卡下面缩进是 Host 开的终端，「终端」卡下面是人开的终端，桌面卡下面是其他 app
+- [ ] crew 再开的终端再缩一级；Host 开的不再显示「由 … 开的」
+- [ ] 每组各自「还有 N 个」，在组尾、缩进；一栏露出的卡比以前多，看是否太长
+- [ ] 本机栏：本机 Host 开的终端在 Host 卡下面，不在本机终端列表里重复
+- [ ] 项目范围外的 crew 仍跟着 Host 卡，不进「其他 N」
+- [ ] 顶上计数筛选时照原来平排，只有一个「还有 N 个」
+- [ ] 手机首页：crew 紧跟 Host 卡、缩进；只有 crew 在干活时不出「我的设备」，「N 个在干活」点了滚到 crew
+- [ ] 已知：Host 换了终端（下岗再上岗、唤醒）后，旧 Host 终端开的 crew 掉进终端组；「由…开的」窄卡上最多两行
 
 ## 分享外链（feat/share-link，2026-12-11）
 

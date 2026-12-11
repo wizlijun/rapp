@@ -14,7 +14,7 @@ import 'components_page.dart' show componentsRoute, componentsSourceOf;
 import 'command_fold.dart';
 import 'controls.dart';
 import 'corner_popover.dart';
-import 'host_settings_page.dart' show openHostSetUp;
+import 'host_settings_page.dart' show openHostSettings, openHostSetUp;
 import 'lamp.dart';
 import 'main_state.dart';
 import 'other_fold.dart';
@@ -197,11 +197,13 @@ class _NeedsList extends StatelessWidget {
       NeedKind.component => '打开本机的组件',
       NeedKind.aiUsage => '到全景看看',
       NeedKind.hostSuggest => '设置 Host',
+      NeedKind.hostCron => '打开 Host 设置',
       _ => '切到这个会话',
     };
     final go = switch (n.kind) {
       NeedKind.component => () => _components(c),
       NeedKind.hostSuggest => () => _setUpHost(c, n),
+      NeedKind.hostCron => () => _hostSettings(c, n),
       _ => () => state.goToNeed(n),
     };
     final grey = n.greyWord;
@@ -263,6 +265,13 @@ class _NeedsList extends StatelessWidget {
               key: Key('need-nothanks-${n.target}'), label: '不用', onPressed: act('nothanks', () => state.ignoreNeed(n, via: 'x'))),
           const SizedBox(width: 8),
           RappButton.accent(key: Key('need-host-${n.target}'), label: '设置 Host ›', onPressed: act('host', go)),
+        ]);
+      case NeedKind.hostCron:
+        // 批准 only where the whole command shows: the Host's settings (cron spec §12).
+        return Row(mainAxisSize: MainAxisSize.min, children: [
+          RappButton.secondary(key: Key('need-cron-reject-${n.target}'), label: '不要', onPressed: act('reject', () => _reject(n))),
+          const SizedBox(width: 8),
+          RappButton.accent(key: Key('need-cron-look-${n.target}'), label: '去看看', onPressed: act('look', go)),
         ]);
       case NeedKind.component:
         return RappButton.secondary(key: const Key('need-components'), label: '去看看', onPressed: act('components', go));
@@ -408,6 +417,19 @@ class _NeedsList extends StatelessWidget {
         RappButton.secondary(key: Key('need-restore-${n.target}'), label: '恢复', onPressed: () => state.restoreNeed(n)),
       ]),
     );
+  }
+
+  /// 「不要」 of a command job that waits (cron spec §10); what came of it is said on the screen under it.
+  Future<void> _reject(NeedItem n) async {
+    final why = await state.rejectHostCron(n.device!, n.title!);
+    if (why != null) state.say(why);
+  }
+
+  /// The Host's settings, where its jobs are listed.
+  void _hostSettings(BuildContext c, NeedItem n) {
+    final nav = Navigator.of(c);
+    state.closeCorner();
+    openHostSettings(nav.context, n.device!);
   }
 
   /// 「设置 Host ›」: 上岗 for the device, on the screen under the popover, then its settings.

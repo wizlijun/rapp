@@ -38,6 +38,98 @@ HostSettingsDraft draft({Map? host, Map? comp}) => HostSettingsDraft(
     'r1');
 
 void main() {
+  group('定时任务', () {
+    test('a schedule in words', () {
+      expect(cronWhen({'kind': 'cron', 'expr': '0 9 * * *'}), '每天 09:00');
+      expect(cronWhen({'kind': 'cron', 'expr': '30 18 * * 1-5'}), '工作日 18:30');
+      expect(cronWhen({'kind': 'cron', 'expr': '0 10 * * sat,sun'}), '周末 10:00');
+      expect(cronWhen({'kind': 'cron', 'expr': '0 9,21 * * 1'}), '每周一 09:00、21:00');
+      expect(cronWhen({'kind': 'cron', 'expr': '0 9 * * 7'}), '每周日 09:00');
+      expect(cronWhen({'kind': 'cron', 'expr': '0 9 * * *', 'tz': '+09:00'}), '每天 09:00（UTC+9）');
+      expect(cronWhen({'kind': 'cron', 'expr': '*/5 * * * *'}), 'cron */5 * * * *');
+      expect(cronWhen({'kind': 'cron', 'expr': '0 9 1 * *'}), 'cron 0 9 1 * *');
+      expect(cronWhen({'kind': 'every', 'every': '30m'}), '每 30 分钟');
+      expect(cronWhen({'kind': 'every', 'every': '120m'}), '每 2 小时');
+      expect(cronWhen({'kind': 'every', 'every': '1d'}), '每天一次');
+      expect(cronWhen({'kind': 'at', 'at': '2026-12-12T15:00'}), '12 月 12 日 15:00 一次');
+      expect(cronWhen({'kind': 'zq'}), '—');
+    });
+
+    test('a job: what it does, who added it, how it went, what put sends', () {
+      final j = CronJob({
+        'id': 'b',
+        'schedule': {'kind': 'every', 'every': '1h'},
+        'payload': {'kind': 'command', 'argv': ['make', 'backup']},
+        'createdBy': 'host',
+        'approval': 'pending',
+        'sig': 's1',
+        'when': '每 1 小时',
+        'state': {'lastRunStatus': 'error'},
+      });
+      expect((j.what, j.note, j.pending, j.sig), ('跑 make backup', 'Host 加的 · 上次出错了', true, 's1'));
+      expect(j.definition.keys.toSet(), {'id', 'schedule', 'payload', 'createdBy', 'approval'});
+      final line = CronJob({'id': 's', 'enabled': false, 'schedule': {}, 'payload': {'kind': 'agentTurn', 'message': '看看'}});
+      expect((line.what, line.note, line.approval, line.enabled), ('送话：看看', '你加的 · 还没跑过', null, false));
+      // Odd types never throw.
+      expect(CronJob({'id': 3, 'payload': 'x', 'schedule': 1, 'state': []}).what, '送话：');
+    });
+
+    test('an older service says nothing of jobs: none to change', () {
+      final d = HostSettingsDraft({}, 1, null, null);
+      expect(d.hasCron, isFalse);
+      expect(d.cronJobs, isEmpty);
+      expect(d.pending().cron, isNull);
+      final bad = HostSettingsDraft({}, 1, null, null, cron: {'error': 'cron.json 第 3 行不对'});
+      expect((bad.hasCron, bad.cronProblem), (false, 'cron.json 第 3 行不对'));
+    });
+
+    Map<String, dynamic> cron() => {
+          'rev': 'c1',
+          'jobs': [
+            {'id': 'say', 'enabled': true, 'schedule': {'kind': 'every', 'every': '30m'}, 'payload': {'kind': 'agentTurn', 'message': '看看'}, 'state': {'lastRunStatus': 'ok'}},
+          ],
+        };
+
+    test('edits count as changes, and undoing one is none', () {
+      final d = HostSettingsDraft({}, 1, null, null, cron: cron());
+      d.setCronEnabled('say', false);
+      expect(d.changes, 1);
+      d.setCronEnabled('say', true);
+      expect(d.changes, 0);
+      d.putCronJob({'id': 'x', 'schedule': {'kind': 'every', 'every': '1d'}, 'payload': {'kind': 'agentTurn', 'message': 'a'}});
+      d.removeCronJob('say');
+      expect(d.changes, 2);
+      final p = d.pending().cron!;
+      expect((p['act'], p['rev']), ('put', 'c1'));
+      expect([for (final j in p['jobs'] as List) j['id']], ['x']);
+      d.revert();
+      expect(d.changes, 0);
+      expect(d.cronJobs.map((j) => j.id), ['say']);
+    });
+
+    test('写入 puts the list; stale keeps the edit on the newest list', () async {
+      final d = HostSettingsDraft({}, 1, null, null, cron: cron());
+      d.setCronEnabled('say', false);
+      final asked = <Map>[];
+      final r = await writeDraft(d, comps: _Comps(), hostSet: (_) async => {}, hostCron: (b) async {
+        asked.add(b);
+        return {'ok': false, 'error': 'stale', 'rev': 'c2', 'jobs': [...cron()['jobs'] as List, {'id': 'new', 'schedule': {}, 'payload': {}}]};
+      });
+      expect(r, isNotNull);
+      expect(asked.single['rev'], 'c1');
+      expect(d.cronJobs.map((j) => j.id), ['say'], reason: 'the page still has its own list');
+      expect(d.pending().cron!['rev'], 'c2');
+      final ok = await writeDraft(d, comps: _Comps(), hostSet: (_) async => {}, hostCron: (b) async => {'ok': true, 'rev': 'c3', 'jobs': b['jobs']});
+      expect(ok, isNull);
+      expect(d.changes, 0);
+      expect(d.pending().cron, isNull);
+      d.setCronEnabled('say', true);
+      expect(await writeDraft(d, comps: _Comps(), hostSet: (_) async => {}, hostCron: (_) async => {'ok': false, 'error': 'bad job'}),
+          contains('定时任务没写成：bad job'));
+      expect(d.changes, 1, reason: 'kept to try again');
+    });
+  });
+
   test('stops_place', () {
     expect(frequencyStops.place(15), (index: 2, custom: false));
     expect(frequencyStops.place(20), (index: 2, custom: true));
@@ -164,6 +256,90 @@ void main() {
     // The file names the picture now: a later profile edit keeps it.
     d.call = '老板';
     expect(d.pending().hostSet!['set']['profile'], {'name': 'N', 'avatar': 'avatar.png', 'call': '老板'});
+  });
+
+  test('an install read back: the watch it added is in the draft (review R4)', () async {
+    final d = draft();
+    d.start = ['agy'];
+    final bodies = <Map>[];
+    var gets = 0;
+    final why = await writeDraft(d, comps: _Comps(), hostSet: (b) async {
+      bodies.add(b);
+      return {'ok': true, 'rev': 'r2'};
+    }, hostGet: () async {
+      gets++;
+      return {'config': {'every_minutes': 15, 'watch': ['STATUS.md', '.agents/skills'], 'profile': {'name': 'H', 'call': '峻哥'}}, 'rev': 'r3'};
+    });
+    expect(why, isNull);
+    expect(bodies.single['install'], 'agy');
+    expect(gets, 1);
+    expect(d.watch, ['STATUS.md', '.agents/skills']);
+    expect((d.hostRev, d.changes), ('r3', 0));
+    // No install, nothing read again.
+    d.everyMinutes = 30;
+    await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': true, 'rev': 'r4'}, hostGet: () async {
+      gets++;
+      return {};
+    });
+    expect(gets, 1);
+  });
+
+  test('what an install could not add is said (review I1)', () async {
+    final d = draft();
+    d.start = ['claude'];
+    d.start = ['opencode'];
+    final why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': true, 'rev': 'r2', 'warnings': ['opencode.json 读不懂，没改']});
+    // Written: no failure; the reminder on its own (review N2).
+    expect(why, isNull);
+    expect(d.notes, ['opencode.json 读不懂，没改']);
+    expect(writtenText(d.notes), '写好了，下一轮巡检生效。提醒：opencode.json 读不懂，没改');
+    expect(writtenText(const []), '写好了，下一轮巡检生效');
+    expect(d.changes, 0);
+    // The next write starts with none.
+    d.everyMinutes = 30;
+    await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': true, 'rev': 'r3'});
+    expect(d.notes, isEmpty);
+  });
+
+  group('a write past its time (review: may be written behind)', () {
+    test('read again: written', () async {
+      final d = draft();
+      d.everyMinutes = 30;
+      final why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': false, 'error': hostWriteSlow},
+          hostGet: () async => {'config': {'every_minutes': 30, 'watch': ['STATUS.md'], 'profile': {'name': 'H', 'call': '峻哥'}}, 'rev': 'r5'});
+      expect(why, isNull);
+      expect((d.changes, d.hostRev), (0, 'r5'));
+    });
+
+    test('read again: not yet, and it says it may still be', () async {
+      final d = draft();
+      d.everyMinutes = 30;
+      // Through the hub a refusal comes as an exception; an older service says it in its own words.
+      final why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => throw Exception('读 Host 目录太慢，过一会儿再试'),
+          hostGet: () async => {'config': {'every_minutes': 15, 'watch': ['STATUS.md'], 'profile': {'name': 'H', 'call': '峻哥'}}, 'rev': 'r1'});
+      expect(why, contains('可能还在写'));
+      expect(why, isNot(contains('没写成')));
+      expect((d.changes, d.everyMinutes), (1, 30));
+    });
+
+    test('the soul, read again', () async {
+      final soul = {'file': 'SOUL.md', 'rev': 's1', 'levels': {for (final t in soulTraits) t.key: null}};
+      final d = HostSettingsDraft({'dir': '/h', 'start': ['claude']}, 3, {'every_minutes': 15}, 'r1', soul: soul);
+      d.setSoul('humor', 4);
+      final why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': false, 'error': hostWriteSlow},
+          hostGet: () async => {'soul': {...soul, 'rev': 's2', 'levels': {...soul['levels'] as Map, 'humor': 4}}});
+      expect(why, isNull);
+      expect((d.changes, d.soulRev), (0, 's2'));
+    });
+
+    test('read again fails: it says it may be written', () async {
+      final d = draft();
+      d.everyMinutes = 30;
+      final why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': false, 'error': hostWriteSlow},
+          hostGet: () async => throw Exception('设备不在'));
+      expect(why, contains('可能已经写进去了'));
+      expect(d.changes, 1);
+    });
   });
 
   test('all_written_clears_edits', () async {

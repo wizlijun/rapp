@@ -546,6 +546,13 @@ pub fn note_error(dir: &Path, now: &Now, who: &str, error: &str) -> bool {
     push_wakes(&s, &[format!("巡检自己出错：{error}")]).is_ok()
 }
 
+/// `reason` queued to wake the Host, after what waits already (a scheduled command that failed, say).
+pub fn queue_wake(dir: &Path, reason: &str) -> Result<(), String> {
+    let s = Store::of(dir);
+    let _lock = s.lock_wait(LOCK_WAIT)?;
+    push_wakes(&s, &[reason.to_string()])
+}
+
 /// The last round, if any.
 pub fn last_round(dir: &Path) -> Option<RoundInfo> {
     Store::of(dir).load(ROUND)
@@ -588,9 +595,10 @@ pub fn view_rules(dir: &Path) -> Result<Vec<String>, String> {
     Ok(rules::diff(old.as_ref(), &rules::marks(dir, &cfg.watch_paths(dir))))
 }
 
-/// The files `written` (by `rapp host install`) as they are now become the last round's, so that they wake nobody;
-/// other changes still do. Only once there was a round.
+/// The files `written` (by `rapp host install`), and all under a directory in it (a place it began to watch), as they
+/// are now become the last round's, so that they wake nobody; other changes still do. Only once there was a round.
 pub fn refresh_rules(dir: &Path, written: &[PathBuf]) -> Result<(), String> {
+    let written = |p: &PathBuf| written.iter().any(|w| p.starts_with(w));
     let s = Store::of(dir);
     if !s.has(RULES) {
         return Ok(());
@@ -600,10 +608,10 @@ pub fn refresh_rules(dir: &Path, written: &[PathBuf]) -> Result<(), String> {
     let mut old: Marks = s.load(RULES).unwrap_or_default();
     let now = rules::marks(dir, &cfg.watch_paths(dir));
     // Gone of those written: taken away by whoever wrote them, not by the owner.
-    old.retain(|k, _| now.contains_key(k) || !written.contains(&crate::config::rel(dir, k).unwrap_or_default()));
+    old.retain(|k, _| now.contains_key(k) || !written(&crate::config::rel(dir, k).unwrap_or_default()));
     for (k, v) in now {
         let path = crate::config::rel(dir, &k).unwrap_or_default();
-        if written.contains(&path) {
+        if written(&path) {
             old.insert(k, v);
         }
     }
@@ -922,7 +930,7 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
         let h = Host::new();
         init(h.dir(), &[], "host", today()).unwrap();
         std::fs::write(h.dir().join("巡检清单.md"), "owner changed it").unwrap();
-        crate::install::install(h.dir(), &crate::install::Harness::parse("claude").unwrap()).unwrap();
+        crate::install::install(h.dir(), &crate::install::Harness::parse("claude").unwrap(), None).unwrap();
         assert_eq!(view_rules(h.dir()).unwrap(), ["巡检清单.md 被改了"]);
     }
 

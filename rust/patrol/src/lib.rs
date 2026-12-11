@@ -4,9 +4,11 @@
 
 pub mod attend;
 pub mod config;
+pub mod cron;
 pub mod decide;
 pub mod edit;
 pub mod install;
+pub mod jsonc;
 pub mod names;
 pub mod ledger;
 pub mod profile;

@@ -27,6 +27,22 @@ use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
 
 const ID: &str = "host";
+/// A write not done in time: it goes on behind, so it may well be done (the app reads again, `hostWriteSlow`).
+pub(crate) const WRITE_SLOW: &str = "写得太慢，没等到结果：可能已经写进去了，刷新看看";
+
+/// rApp's `local/` of this service (its device key, trust, audit, IPC token): what the Host is kept off.
+fn data_local() -> PathBuf {
+    rapp_net::config::local(&rapp_net::config::home())
+}
+
+/// `out` of a `host_set`: one that ran out of time says it may have been written.
+fn slow_write(out: Value) -> Value {
+    if out["error"] == SLOW {
+        err(WRITE_SLOW)
+    } else {
+        out
+    }
+}
 /// Neither set nor default: the Host component names no directory and the device has no id.
 pub const NO_DIR: &str = "no host dir";
 /// The note of the `config` step when the profile was there already.
@@ -53,7 +69,7 @@ fn host_start(state: &State) -> Vec<String> {
 }
 
 /// The Host's directory: the Host component's `dir`, else its default (`<data root>/agent/<device id>`).
-fn host_dir(state: &State) -> Option<PathBuf> {
+pub(super) fn host_dir(state: &State) -> Option<PathBuf> {
     let list = state.components.list_json();
     let set = list.as_array().into_iter().flatten().find(|c| c["id"] == ID).and_then(|c| c["config"]["dir"].as_str().map(PathBuf::from));
     set.or_else(|| {
@@ -77,7 +93,16 @@ pub async fn get(state: &State) -> Value {
     let Some(dir) = host_dir(state) else { return err(NO_DIR) };
     let home = rapp_net::config::user_home().unwrap_or_default();
     let start = host_start(state);
-    reply(within(move || get_at(&dir, &home, &start)).await)
+    let approved = super::cron::approved_path(state);
+    reply(
+        within(move || {
+            let mut v = get_at(&dir, &home, &start)?;
+            // The scheduled jobs (cron spec §7); a `cron.json` that cannot be read leaves the rest as it is.
+            v["cron"] = super::cron::view(&dir, approved.as_deref()).unwrap_or_else(|e| json!({"error": e}));
+            Ok(v)
+        })
+        .await,
+    )
 }
 
 /// `rapp-host.json` of `dir` as it is and its revision (both null when there is none); the table of AI tools, each
@@ -172,6 +197,7 @@ async fn set(state: &State, op: Op, by: Value) -> Value {
         Some(dir) => reply(within(move || Ok(set_at(&dir, r, Local::now().date_naive()))).await),
         None => err(NO_DIR),
     };
+    let out = slow_write(out);
     fields["result"] = json!(match (out["ok"] == true, out["error"] == "stale") {
         (true, _) => "ok",
         (_, true) => "stale",
@@ -226,12 +252,19 @@ fn set_at(dir: &Path, r: SetReq, today: NaiveDate) -> Value {
             return err(&e);
         }
     }
+    let mut warnings = Vec::new();
     if let Some(h) = harness {
-        if let Err(e) = install::install(dir, &h) {
-            return err(&e);
+        match install::install(dir, &h, Some(&data_local())) {
+            Ok(i) => warnings = i.warnings,
+            Err(e) => return err(&e),
         }
     }
-    json!({"ok": true, "rev": edit::rev(dir).ok()})
+    let mut out = json!({"ok": true, "rev": edit::rev(dir).ok()});
+    // What the install could not add to the tool's settings: said, the write done (review I1).
+    if !warnings.is_empty() {
+        out["warnings"] = json!(warnings);
+    }
+    out
 }
 
 /// `host_set` with `soul` in `dir` (soul matrix spec §5): SOUL.md only, at its own revision; `now` is local time.
@@ -319,7 +352,7 @@ fn file_step(step: &str, r: &InitReq, rows: &[Row], today: NaiveDate) -> Result<
             round::refresh_rules(&r.dir, &written)?;
             Ok(None)
         }
-        "skills" => install::install(&r.dir, &r.harness).map(|_| None),
+        "skills" => install::install(&r.dir, &r.harness, Some(&data_local())).map(|i| (!i.warnings.is_empty()).then(|| i.warnings.join("；"))),
         _ => Err("unknown step".into()),
     }
 }
@@ -433,12 +466,24 @@ async fn component_step(state: &Arc<State>, r: &InitReq, by: Value) -> Result<Op
 
 // ---- requests ----
 
-/// The answer to `op` (`host_get`, `host_set` or `host_init`) for whoever `by` says (an object of log fields).
+/// The answer to `op` (`host_get`, `host_set`, `host_init` or `host_cron`) for whoever `by` says (an object of log fields).
 pub async fn answer(state: &Arc<State>, op: Op, by: Value) -> Value {
     match op {
         Op::HostGet => get(state).await,
         op @ Op::HostSet { .. } => set(state, op, by).await,
         op @ Op::HostInit { .. } => init(state, op, by).await,
+        op @ Op::HostCron { .. } => {
+            let local = by["by"] == "local";
+            let act = match &op {
+                Op::HostCron { act, job, .. } => json!({"act": act, "job": job}),
+                _ => Value::Null,
+            };
+            let out = super::cron::answer(state, host_dir(state), op, local).await;
+            let mut fields = by;
+            (fields["act"], fields["job"], fields["ok"]) = (act["act"].clone(), act["job"].clone(), json!(out["ok"] == true));
+            state.log.event(if out["ok"] == true { Lvl::Info } else { Lvl::Warn }, "host_cron", fields);
+            out
+        }
         _ => err("unknown op"),
     }
 }
@@ -448,7 +493,7 @@ pub fn op_of(cmd: &Value) -> Result<Op, String> {
     let mut v = cmd.clone();
     v["op"] = cmd["cmd"].clone();
     match serde_json::from_value(v) {
-        Ok(op @ (Op::HostGet | Op::HostSet { .. } | Op::HostInit { .. })) => Ok(op),
+        Ok(op @ (Op::HostGet | Op::HostSet { .. } | Op::HostInit { .. } | Op::HostCron { .. })) => Ok(op),
         _ => Err("bad request".into()),
     }
 }
@@ -469,6 +514,7 @@ pub async fn request(state: &Arc<State>, mut s: rapp_conn::Pipe, peer: &Peer, op
             let ev = match op {
                 Op::HostGet => "host_get_refused",
                 Op::HostSet { .. } => "host_set_refused",
+                Op::HostCron { .. } => "host_cron_refused",
                 _ => "host_init_refused",
             };
             state.log.event(Lvl::Warn, ev, By::Remote(peer).fields(json!({"reason": d.as_str()})));
@@ -482,6 +528,18 @@ pub async fn request(state: &Arc<State>, mut s: rapp_conn::Pipe, peer: &Peer, op
 
 #[cfg(test)]
 mod tests {
+    /// Review: a write past its time goes on behind; the answer says so, in the app's words too.
+    #[test]
+    fn a_slow_write_says_it_may_be_written() {
+        let out = super::slow_write(err(SLOW));
+        assert_eq!(out["error"], WRITE_SLOW);
+        assert!(WRITE_SLOW.contains("可能已经写进去了"));
+        assert_eq!(super::slow_write(err("别的")), err("别的"));
+        let dart = include_str!("../../../../gui/lib/host_settings_model.dart");
+        assert!(dart.contains(&format!("'{WRITE_SLOW}'")), "hostWriteSlow in host_settings_model.dart");
+        assert!(dart.contains(&format!("'{SLOW}'")), "an older service's words too");
+    }
+
     use super::*;
     use rapp_patrol::names::DOCS;
 
@@ -692,6 +750,19 @@ mod tests {
             assert_eq!(std::fs::read(t.path().join("avatar.jpg")).unwrap(), jpg, "{what}");
             assert!(!t.path().join("avatar.png").exists(), "{what}");
         }
+    }
+
+    /// Review I1: settings the install cannot add to are said, and the write is still done.
+    #[test]
+    fn an_install_says_what_it_could_not_add() {
+        let t = host(FIXTURE);
+        std::fs::create_dir_all(t.path().join(".claude")).unwrap();
+        std::fs::write(t.path().join(".claude/settings.json"), "{broken").unwrap();
+        let out = set_at(t.path(), SetReq { install: Some("claude".into()), ..req(None, None) }, today());
+        assert_eq!(out["ok"], true, "{out}");
+        assert!(out["warnings"][0].as_str().is_some_and(|w| w.contains("读不懂")), "{out}");
+        let steps = InitReq { dir: t.path().to_path_buf(), harness: Harness::parse("claude").unwrap(), program: "claude".into(), name: "H".into(), since: today(), profile: json!({}), avatar: None };
+        assert!(file_step("skills", &steps, &[], today()).unwrap().is_some_and(|n| n.contains("读不懂")));
     }
 
     #[test]

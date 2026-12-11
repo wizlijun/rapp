@@ -120,17 +120,176 @@ const hostDefaultName = 'host';
 
 const _reportKeys = ['bad', 'recovered', 'status', 'decide', 'daily'];
 
+// ---- 定时任务 (cron spec 2026-12-10 §7) ----
+
+/// One of the Host's scheduled jobs, as `host_get` → `cron.jobs` (or `host_cron`) has it.
+class CronJob {
+  CronJob(Map raw) : raw = _map(raw);
+  final Map<String, dynamic> raw;
+
+  String get id => '${raw['id'] ?? ''}';
+  String get name => '${raw['name'] ?? ''}';
+  bool get enabled => raw['enabled'] != false;
+  Map<String, dynamic> get schedule => _map(raw['schedule']);
+  Map<String, dynamic> get payload => _map(raw['payload']);
+  bool get isCommand => payload['kind'] == 'command';
+  String get message => '${payload['message'] ?? ''}';
+  String get command =>
+      payload['command'] is String ? payload['command'] as String : [for (final w in _list(payload['argv'])) _shellWord('$w')].join(' ');
+
+  /// Where it runs, from the Host's directory; null: there.
+  String? get cwd => payload['cwd'] is String ? payload['cwd'] as String : null;
+
+  /// What it sets in its environment.
+  Map<String, String> get env => {for (final e in _map(payload['env']).entries) e.key: '${e.value}'};
+
+  /// All that runs besides the command, line by line, for a person to read before 批准: where, and with what.
+  List<String> get runs => [
+        if (cwd case final w?) '在 $w 里跑',
+        for (final e in env.entries) '环境变量 ${e.key}=${e.value}',
+      ];
+
+  /// The Host added it (else its owner).
+  bool get byHost => raw['createdBy'] == 'host';
+
+  /// A command job's `pending`, `ok` or `rejected`; null for a line.
+  String? get approval => isCommand ? raw['approval'] as String? : null;
+  bool get pending => approval == 'pending' && enabled;
+
+  /// What an approval names: the service's fingerprint of the job's command.
+  String? get sig => raw['sig'] as String?;
+  String get when => cronWhen(schedule);
+  String get what => isCommand ? '跑 $command' : '送话：$message';
+
+  /// `ok`, `error` or `skipped`; null before it ran.
+  String? get lastStatus => _map(raw['state'])['lastRunStatus'] as String?;
+
+  /// The job itself, as `host_cron put` takes it: not what runs left nor what the service works out.
+  Map<String, dynamic> get definition =>
+      {for (final e in raw.entries) if (!const {'state', 'when', 'what', 'sig'}.contains(e.key)) e.key: e.value};
+
+  /// 「Host 加的 · 上次没跑成」.
+  String get note {
+    final who = byHost ? 'Host 加的' : '你加的';
+    final last = switch (lastStatus) { 'ok' => '上次跑了', 'error' => '上次出错了', 'skipped' => '上次错过了', _ => '还没跑过' };
+    return '$who · $last';
+  }
+}
+
+/// A word of an argv as it reads: quoted when it holds what a shell would take apart.
+String _shellWord(String w) =>
+    w.isNotEmpty && RegExp(r'^[A-Za-z0-9_./:=@%+,-]+$').hasMatch(w) ? w : "'${w.replaceAll("'", r"'\''")}'";
+
+/// A command that waits, changed on the page and not written: 批准 is for what the device has.
+const cronWriteFirstText = '改过了，先写入再批准';
+
+/// Under a command that waits: what 批准 also lets through.
+const cronScriptNote = '批准后，命令里用到的脚本 Host 以后还能改，改了不用再批准';
+
+const _week = ['日', '一', '二', '三', '四', '五', '六'];
+const _dayNames = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+/// A cron field's numbers (`*`, lists, ranges, steps, day names); null when it is not one.
+Set<int>? _cronField(String f, int lo, int hi, {bool days = false}) {
+  final out = <int>{};
+  int? val(String s) {
+    final n = int.tryParse(s);
+    if (n != null) return n;
+    final i = days ? _dayNames.indexOf(s.toLowerCase()) : -1;
+    return i < 0 ? null : i;
+  }
+
+  for (final part in f.split(',')) {
+    final bits = part.split('/');
+    final step = bits.length == 2 ? int.tryParse(bits[1]) : 1;
+    if (step == null || step < 1 || bits.length > 2) return null;
+    final range = bits[0];
+    int? a, b;
+    if (range == '*') {
+      (a, b) = (lo, hi);
+    } else if (range.contains('-')) {
+      final r = range.split('-');
+      if (r.length != 2) return null;
+      (a, b) = (val(r[0]), val(r[1]));
+    } else {
+      a = val(range);
+      b = bits.length == 2 ? hi : a;
+    }
+    if (a == null || b == null || a < lo || b > hi || a > b) return null;
+    for (var v = a; v <= b; v += step) {
+      out.add(days && v == 7 ? 0 : v);
+    }
+  }
+  return out;
+}
+
+/// `+09:00`, `UTC+9` as the service says it (`UTC+9`); null for this device's own.
+String? _zoneLabel(Object? tz) {
+  final s = '${tz ?? ''}'.trim();
+  if (s.isEmpty || s.toLowerCase() == 'local') return null;
+  final m = RegExp(r'^(?:UTC|GMT)?(?:([+-])(\d{1,2})(?::?(\d{2}))?)?$', caseSensitive: false).firstMatch(s);
+  if (m == null) return s;
+  if (m.group(1) == null) return 'UTC+0';
+  final mm = int.tryParse(m.group(3) ?? '0') ?? 0;
+  return 'UTC${m.group(1)}${int.parse(m.group(2)!)}${mm == 0 ? '' : ':${mm.toString().padLeft(2, '0')}'}';
+}
+
+String _two(int n) => n.toString().padLeft(2, '0');
+
+/// How a schedule reads (§7): 「每天 09:00」「工作日 10:00」「每 30 分钟」「12 月 12 日 15:00 一次」; the expression itself when
+/// it is not one of those.
+String cronWhen(Map schedule) {
+  switch (schedule['kind']) {
+    case 'every':
+      final m = RegExp(r'^(\d+)([mhd])$').firstMatch('${schedule['every'] ?? ''}'.trim());
+      if (m == null) return '每 ${schedule['every']}';
+      final n = int.parse(m.group(1)!);
+      final minutes = n * switch (m.group(2)) { 'h' => 60, 'd' => 1440, _ => 1 };
+      if (minutes % 1440 == 0) return minutes == 1440 ? '每天一次' : '每 ${minutes ~/ 1440} 天';
+      if (minutes % 60 == 0) return '每 ${minutes ~/ 60} 小时';
+      return '每 $minutes 分钟';
+    case 'at':
+      final at = '${schedule['at'] ?? ''}';
+      final t = DateTime.tryParse(at)?.toLocal();
+      return t == null ? '$at 一次' : '${t.month} 月 ${t.day} 日 ${_two(t.hour)}:${_two(t.minute)} 一次';
+    case 'cron':
+      final expr = '${schedule['expr'] ?? ''}'.trim();
+      final zone = _zoneLabel(schedule['tz']);
+      final tail = zone == null ? '' : '（$zone）';
+      final f = expr.split(RegExp(r'\s+'));
+      final words = () {
+        if (f.length != 5 || f[2] != '*' || f[3] != '*') return null;
+        final minute = int.tryParse(f[0]);
+        final hours = _cronField(f[1], 0, 23);
+        final days = _cronField(f[4], 0, 7, days: true);
+        if (minute == null || minute > 59 || hours == null || hours.isEmpty || hours.length > 4 || days == null) return null;
+        final times = (hours.toList()..sort()).map((h) => '${_two(h)}:${_two(minute)}').join('、');
+        final d = days.toList()..sort();
+        final day = d.length == 7
+            ? '每天'
+            : (d.join(',') == '1,2,3,4,5' ? '工作日' : (d.join(',') == '0,6' ? '周末' : '每周${d.map((x) => _week[x]).join('、')}'));
+        return '$day $times';
+      }();
+      return (words ?? 'cron $expr') + tail;
+  }
+  return '—';
+}
+
+/// The fields of [jobs] that are the jobs, by id.
+Map<String, Map<String, dynamic>> _defs(List<Map<String, dynamic>> jobs) => {for (final j in jobs) '${j['id']}': CronJob(j).definition};
+
 /// The Host settings page's edits, held until 「写入」 (spec §3.5). The base is what the device last said; an edit is
 /// kept only while it differs from the base, so a value the page never touched is written back as it was.
 class HostSettingsDraft extends ChangeNotifier {
   /// [soul]: what `host_get` said of SOUL.md (`{file, rev, levels}`, or `{error}`); null from a service before the
-  /// soul matrix.
-  HostSettingsDraft(Map component, int componentRev, Map? hostConfig, String? hostRev, {Map? soul})
+  /// soul matrix. [cron]: what it said of the scheduled jobs.
+  HostSettingsDraft(Map component, int componentRev, Map? hostConfig, String? hostRev, {Map? soul, Map? cron})
       : _component = _map(component),
         _componentRev = componentRev,
         _host = hostConfig == null ? null : _map(hostConfig),
         _hostRev = hostRev {
     _takeSoul(soul);
+    _cronFrom(cron);
   }
 
   /// SOUL.md's levels by key (null: 未设); null when the device said nothing of it.
@@ -164,6 +323,81 @@ class HostSettingsDraft extends ChangeNotifier {
   int? soulLevel(String key) => _get('s.$key') as int?;
   void setSoul(String key, int level) => _put('s.$key', level);
   Map<String, int?> get soulLevels => {for (final t in soulTraits) t.key: soulLevel(t.key)};
+
+  /// The jobs the device said (`host_get` → `cron`); null: it says nothing of them (an older service) or could not read them.
+  List<Map<String, dynamic>>? _cronBase;
+  String? _cronRev;
+
+  /// Why the jobs cannot be read, when the device said so.
+  String? cronProblem;
+
+  /// The jobs as the page has them; null: as the device said.
+  List<Map<String, dynamic>>? _cronEdit;
+
+  void _cronFrom(Map? cron) {
+    if (cron == null || cron['jobs'] is! List) {
+      cronProblem = cron?['error'] as String?;
+      return;
+    }
+    cronProblem = null;
+    _cronBase = [for (final j in cron['jobs'] as List) if (j is Map) _map(j)];
+    _cronRev = cron['rev'] as String?;
+  }
+
+  /// Whether the device has scheduled jobs to show (a service that knows them).
+  bool get hasCron => _cronBase != null;
+
+  List<CronJob> get cronJobs => [for (final j in _cronEdit ?? _cronBase ?? const <Map<String, dynamic>>[]) CronJob(j)];
+
+  /// How many jobs differ from what the device said: added, removed or changed.
+  int get cronChanges {
+    final edit = _cronEdit, base = _cronBase;
+    if (edit == null || base == null) return 0;
+    final a = _defs(base), b = _defs(edit);
+    return {...a.keys, ...b.keys}.where((k) => !_eq(a[k], b[k])).length;
+  }
+
+  void _setCron(List<Map<String, dynamic>> jobs) {
+    final base = _cronBase;
+    _cronEdit = base != null && _eq(_defs(jobs), _defs(base)) && jobs.length == base.length ? null : jobs;
+    notifyListeners();
+  }
+
+  /// [job] in place of the one with its id, or added at the end.
+  void putCronJob(Map<String, dynamic> job) {
+    final jobs = [for (final j in cronJobs) j.raw];
+    final i = jobs.indexWhere((j) => j['id'] == job['id']);
+    if (i < 0) {
+      jobs.add(job);
+    } else {
+      final was = jobs[i];
+      jobs[i] = {...was, ...job};
+      // Another command is not the one the device's fingerprint names.
+      if (!_eq(was['payload'], job['payload'])) jobs[i].remove('sig');
+    }
+    _setCron(jobs);
+  }
+
+  /// Whether job [id] on the page differs from what the device said (or is not there): its 批准 waits for 写入.
+  bool cronEdited(String id) {
+    final base = _cronBase, edit = _cronEdit;
+    if (base == null || edit == null) return false;
+    final was = _defs(base)[id], now = _defs(edit)[id];
+    return was == null || !_eq(was, now);
+  }
+
+  void removeCronJob(String id) => _setCron([for (final j in cronJobs) if (j.id != id) j.raw]);
+
+  void setCronEnabled(String id, bool on) => _setCron([for (final j in cronJobs) j.id == id ? {...j.raw, 'enabled': on} : j.raw]);
+
+  /// Puts the jobs on what the device says now (`host_get` → `cron`, or a `host_cron` answer); the page's own list stays
+  /// while it differs.
+  void rebaseCron(Map cron) {
+    _cronFrom(cron);
+    final edit = _cronEdit, base = _cronBase;
+    if (edit != null && base != null && _eq(_defs(edit), _defs(base)) && edit.length == base.length) _cronEdit = null;
+    notifyListeners();
+  }
 
   Map<String, dynamic> _component;
   int _componentRev;
@@ -218,12 +452,13 @@ class HostSettingsDraft extends ChangeNotifier {
   }
 
   /// How many fields differ from the base: 「改了 N 处」.
-  int get changes => _edits.length + (_avatar == null ? 0 : 1);
+  int get changes => _edits.length + (_avatar == null ? 0 : 1) + cronChanges;
 
   void revert() {
     if (changes == 0) return;
     _edits.clear();
     _avatar = null;
+    _cronEdit = null;
     notifyListeners();
   }
 
@@ -300,7 +535,7 @@ class HostSettingsDraft extends ChangeNotifier {
   /// Only what changed: the component settings (the whole config, its edits on top, at its `rev`) and the
   /// `host_set` body (the changed top-level keys of rapp-host.json, whole, and the new avatar, at its `rev`; `install`
   /// when the AI tool changed).
-  ({Map<String, dynamic>? component, Map<String, dynamic>? hostSet, Map<String, dynamic>? soul}) pending() {
+  ({Map<String, dynamic>? component, Map<String, dynamic>? hostSet, Map<String, dynamic>? soul, Map<String, dynamic>? cron}) pending() {
     final c = {for (final e in _edits.entries) if (e.key.startsWith('c.')) e.key.substring(2): e.value};
     Map<String, dynamic>? component;
     if (c.isNotEmpty) {
@@ -329,7 +564,11 @@ class HostSettingsDraft extends ChangeNotifier {
       };
     }
     final levels = {for (final e in _edits.entries) if (e.key.startsWith('s.')) e.key.substring(2): e.value};
-    return (component: component, hostSet: hostSet, soul: levels.isEmpty ? null : {'rev': _soulRev, 'levels': levels});
+    final jobs = _cronEdit;
+    final cron = jobs == null || cronChanges == 0
+        ? null
+        : <String, dynamic>{'act': 'put', 'rev': _cronRev ?? '', 'jobs': [for (final j in jobs) CronJob(j).definition]};
+    return (component: component, hostSet: hostSet, soul: levels.isEmpty ? null : {'rev': _soulRev, 'levels': levels}, cron: cron);
   }
 
   /// The AI tool to install when the start command's tool changed; null when it did not (or it is no program's name).
@@ -343,6 +582,10 @@ class HostSettingsDraft extends ChangeNotifier {
 
   /// What the device can install (`hostInstallable`); null: any program.
   Set<String>? installable;
+
+  /// What the last [writeDraft] wrote but has to tell (the service could not add a rule to the AI tool's settings):
+  /// not a failure (review N2).
+  final List<String> notes = [];
 
   /// Puts the edits on a new base (what the device says now, or what was just written); an edit the new base already
   /// has is no edit any more.
@@ -367,6 +610,14 @@ String hostOldWho({required bool ownService, required bool local, required Strin
 
 const _stale = '已被别处改过，已换成最新的，你的改动还在，再点一次写入';
 
+/// What a service says of a `host_set` past its time (`WRITE_SLOW`): the write goes on behind it.
+const hostWriteSlow = '写得太慢，没等到结果：可能已经写进去了，刷新看看';
+
+/// What an older service says then (`SLOW`): its write goes on behind it too.
+const _oldSlow = '读 Host 目录太慢，过一会儿再试';
+
+bool _isSlow(String why) => why.contains(hostWriteSlow) || why.contains(_oldSlow);
+
 /// Writes [d]'s edits in up to three parts, each if it has edits: the component settings through [comps], and
 /// `rapp-host.json` and then SOUL.md each through a [hostSet] of its own. Both are tried; null when all went, else the reason in Chinese, naming the part that did not.
 /// A part that went is the base now; a stale one is rebased onto what the device holds.
@@ -374,11 +625,38 @@ Future<String?> writeDraft(
   HostSettingsDraft d, {
   required ComponentsSource comps,
   required Future<Map<String, dynamic>> Function(Map) hostSet,
+  Future<Map<String, dynamic>> Function()? hostGet,
   String oldWho = '这台设备',
+  Future<Map<String, dynamic>> Function(Map)? hostCron,
 }) async {
   final p = d.pending();
+  d.notes.clear();
   final failed = <String>[];
   var stale = false;
+  // A part past its time may be written behind it: read again ([hostGet]) and see. Null: it is.
+  Future<String?> slow(String part, {required bool soul}) async {
+    const maybe = '写得太慢：可能已经写进去了，过一会儿刷新看看';
+    if (hostGet == null) return '$part$maybe';
+    final Map<String, dynamic> got;
+    try {
+      got = await hostGet();
+    } catch (_) {
+      return '$part$maybe';
+    }
+    if (soul) {
+      if (got['soul'] case final Map s) d.rebase(soul: s);
+      return d._edits.keys.any((k) => k.startsWith('s.')) ? '$part写得太慢，还没看到写进去：可能还在写，过一会儿刷新看看' : null;
+    }
+    final cfg = got['config'];
+    d.rebase(hostConfig: cfg is Map ? cfg : null, hostRev: got['rev'] as String?);
+    final pic = d._avatar;
+    final picLeft = pic != null && _map(_map(cfg)['profile'])['avatar'] != avatarFileName(pic);
+    if (d._edits.keys.any((k) => k.startsWith('h.')) || picLeft) {
+      return '$part写得太慢，还没看到写进去：可能还在写，过一会儿刷新看看';
+    }
+    d._avatar = null;
+    return null;
+  }
   final c = p.component;
   if (c != null) {
     try {
@@ -398,7 +676,12 @@ Future<String?> writeDraft(
         stale = true;
         d.rebase(hostConfig: r['config'] is Map ? r['config'] as Map : null, hostRev: r['rev'] as String?);
       } else if (r['error'] != null || r['ok'] == false) {
-        failed.add('rapp-host.json 没写成：${r['error'] ?? '未知错误'}');
+        final why = '${r['error'] ?? '未知错误'}';
+        if (!_isSlow(why)) {
+          failed.add('rapp-host.json 没写成：$why');
+        } else if (await slow('rapp-host.json ', soul: false) case final w?) {
+          failed.add(w);
+        }
       } else {
         final cfg = {..._map(d._host), ..._map(h['set'])};
         // The service named the picture in the profile: so does the base, or a later profile edit would drop it.
@@ -407,9 +690,42 @@ Future<String?> writeDraft(
           d._avatar = null;
         }
         d.rebase(hostConfig: cfg, hostRev: r['rev'] as String?);
+        // What installing could not add to the tool's settings (the rules that keep the Host off rApp's data): said,
+        // as the service words it; the write itself went.
+        if (r['warnings'] case final List w) d.notes.addAll([for (final s in w) '$s']);
+        // Installing may have put the place of the skills in `watch`: the draft takes the file as it is now, or a
+        // later `watch` edit would drop it.
+        if (h['install'] != null && hostGet != null) {
+          try {
+            final got = await hostGet();
+            if (got['config'] case final Map now) d.rebase(hostConfig: now, hostRev: got['rev'] as String?);
+          } catch (_) {}
+        }
       }
     } catch (e) {
-      failed.add('rapp-host.json 没写成：${_why(e)}');
+      final why = _why(e);
+      if (!_isSlow(why)) {
+        failed.add('rapp-host.json 没写成：$why');
+      } else if (await slow('rapp-host.json ', soul: false) case final w?) {
+        failed.add(w);
+      }
+    }
+  }
+  final j = p.cron;
+  if (j != null && hostCron != null) {
+    try {
+      final r = await hostCron(j);
+      if (r['error'] == 'stale') {
+        stale = true;
+        d.rebaseCron(r);
+      } else if (r['error'] != null || r['ok'] == false) {
+        failed.add('定时任务没写成：${r['error'] ?? '未知错误'}');
+      } else {
+        d._cronEdit = null;
+        d.rebaseCron(r);
+      }
+    } catch (e) {
+      failed.add('定时任务没写成：${_why(e)}');
     }
   }
   // SOUL.md on its own: a service takes `soul` only alone.
@@ -420,7 +736,12 @@ Future<String?> writeDraft(
         stale = true;
         if (r['soul'] case final Map now) d.rebase(soul: now);
       } else if (r['error'] != null || r['ok'] == false) {
-        failed.add('灵魂矩阵没写成：${r['error'] ?? '未知错误'}');
+        final why = '${r['error'] ?? '未知错误'}';
+        if (!_isSlow(why)) {
+          failed.add('灵魂矩阵没写成：$why');
+        } else if (await slow('灵魂矩阵', soul: true) case final w?) {
+          failed.add(w);
+        }
       } else if (r['soul'] case final Map now) {
         d.rebase(soul: now);
       } else {
@@ -428,12 +749,20 @@ Future<String?> writeDraft(
         failed.add(soulOldText(oldWho));
       }
     } catch (e) {
-      failed.add('灵魂矩阵没写成：${_why(e)}');
+      final why = _why(e);
+      if (!_isSlow(why)) {
+        failed.add('灵魂矩阵没写成：$why');
+      } else if (await slow('灵魂矩阵', soul: true) case final w?) {
+        failed.add(w);
+      }
     }
   }
   if (failed.isEmpty && !stale) return null;
   return [...failed, if (stale) _stale].join('；');
 }
+
+/// What the page says after a 写入 that went: with [notes], they come after it as a reminder, not as a failure.
+String writtenText(List<String> notes) => ['写好了，下一轮巡检生效', if (notes.isNotEmpty) '提醒：${notes.join('；')}'].join('。');
 
 /// The file the service writes [bytes] to (`edit::avatar_name`): by their first bytes.
 String avatarFileName(Uint8List bytes) =>

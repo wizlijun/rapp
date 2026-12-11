@@ -3,6 +3,7 @@
 
 pub(crate) mod check;
 pub(crate) mod component;
+pub(crate) mod cron;
 mod ledger;
 pub(crate) mod plan;
 pub(crate) mod serve;
