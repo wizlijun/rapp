@@ -157,6 +157,32 @@ void main() {
     expect(s.working.map((w) => w.hostAgent), unorderedEquals([true, false]));
   });
 
+  test('card groups: a Host\'s crew that work go under its card, out of the working rows', () {
+    TermRow t(String id, String state, {TermBy? by, bool host = false, int since = 1}) => TermRow(id, id, 'zsh', null, 1, 0, 100, false, false,
+        ps: TermPs(state, since: since, seq: 1), fg: 'codex', by: by, hostAgent: host);
+    TermBy of(String id) => TermBy('A', id, id);
+    HomeModel at(Set<String> cards, {String c1 = 'working'}) => build(hostCards: cards, lists: {
+          'A': TermList('A', terms: [
+            t('h', 'working', host: true, since: 1),
+            t('c1', c1, by: of('h'), since: 2),
+            t('c2', 'working', by: of('c1'), since: 3),
+            t('x', 'working', since: 4),
+          ]),
+        });
+    List<(String, int, String?)> rows(List<WorkRow> l) => [for (final w in l) (w.id.split('\n').last, w.depth, w.by)];
+    final m = at({'A'});
+    expect(rows(m.working), [('x', 0, null)]);
+    // One level in under the Host card, what a crew opened one more; no words: the card above says who.
+    expect(rows(m.crew['A']!), [('c1', 1, null), ('c2', 2, null)]);
+    expect(m.crew['A']!.first.sessionKey, 'A/c1');
+    // c1 does not work: c2 is still the Host's (隔一层), one level in, and says who opened it.
+    expect(rows(at({'A'}, c1: 'idle').crew['A']!), [('c2', 1, '由 c1 开的')]);
+    // No card for A's Host: they work in the rows as before, under the Host's own row.
+    final plain = at({});
+    expect(plain.crew, isEmpty);
+    expect(rows(plain.working), [('h', 0, null), ('c1', 1, null), ('c2', 2, null), ('x', 0, null)]);
+  });
+
   test('order follows H5', () {
     final m = build(
       needs: [
