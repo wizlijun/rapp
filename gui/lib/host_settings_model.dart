@@ -26,25 +26,63 @@ const frequencyStops = Stops([60, 30, 15, 10, 5], ['60 分钟一轮', '30 分钟
 /// 卡住就报: `blocked_rounds`.
 const promptStops = Stops([5, 3, 2, 1, 0], ['等 5 轮', '等 3 轮', '等 2 轮', '等 1 轮', '马上报']);
 
-enum HostTool { claude, codex, custom }
-
-/// The AI tool a start command is for: the program it starts.
-HostTool toolOf(List<String> start) {
-  if (start.isEmpty) return HostTool.custom;
-  return switch (start.first.split(RegExp(r'[/\\]')).last) {
-    'claude' => HostTool.claude,
-    'codex' => HostTool.codex,
-    _ => HostTool.custom,
-  };
+/// One AI tool a Host may run, as the device's table has it (`host_get` → `tools`), or one the device found that the
+/// table does not have (named by its program).
+class HostTool {
+  const HostTool(this.program, this.name);
+  final String program, name;
 }
 
-/// The start command after switching to [to]: the new tool's default when [current] is still an old tool's default
-/// (just the program), else null: the user wrote it, keep it.
-List<String>? startFor(HostTool to, List<String> current) {
-  if (to == HostTool.custom) return null;
+/// What a program the user names may be, as the device checks it: letters, digits, `.`, `_` and `-`, not starting
+/// with `-` or `.`, at most 64.
+bool hostProgramOk(String s) => RegExp(r'^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$').hasMatch(s);
+
+const hostProgramText = '程序名只能用字母、数字、.、_ 和 -，比如 gemini';
+const hostAgentsMdText = '技能写进 AGENTS.md，这个工具要能读它';
+const hostOtherTool = '其他…';
+
+/// The rows of the device's table; none from a service before it.
+List<Map> _table(Map? got) => [for (final t in _list(got?['tools'])) if (t is Map && t['program'] is String) t];
+
+/// The AI tools to pick from on the device: the table's it found, in the table's order, then the programs it found
+/// that the table does not have. A service before the table: the programs it found, by their names.
+List<HostTool> hostToolChoices(Map? got) {
+  final table = _table(got);
+  final found = [for (final h in _list(got?['harnesses'])) if (h is String && hostProgramOk(h)) h];
+  return [
+    for (final t in table)
+      if (t['found'] == true) HostTool('${t['program']}', '${t['name'] ?? t['program']}'),
+    for (final h in found)
+      if (!table.any((t) => t['program'] == h)) HostTool(h, h),
+  ];
+}
+
+/// The name of [program] on screen: the table's, else the program; '—' for none.
+String hostToolName(String program, Map? got) {
+  if (program.isEmpty) return '—';
+  final row = _table(got).where((t) => t['program'] == program).firstOrNull;
+  return '${row?['name'] ?? program}';
+}
+
+/// Whether [program] is one the user named: the device has a table and it is not in it (its skills go into AGENTS.md).
+bool hostToolOwn(String program, Map? got) {
+  final table = _table(got);
+  return program.isNotEmpty && table.isNotEmpty && !table.any((t) => t['program'] == program);
+}
+
+/// The AI tool a start command is for: the program it starts ('' for none).
+String toolOf(List<String> start) {
+  if (start.isEmpty) return '';
+  final base = start.first.split(RegExp(r'[/\\]')).last;
+  return base.toLowerCase().endsWith('.exe') && base.length > 4 ? base.substring(0, base.length - 4) : base;
+}
+
+/// The start command after switching to [to]: the new tool's default when [current] is still a default (none, or just
+/// a program by its name), else null: the user wrote it, keep it.
+List<String>? startFor(String to, List<String> current) {
   // None written: the service starts its default, the bare program.
-  final plain = current.isEmpty || current.length == 1 && (current.first == 'claude' || current.first == 'codex');
-  return plain ? [to.name] : null;
+  final plain = current.isEmpty || current.length == 1 && !current.first.contains(RegExp(r'[/\\]'));
+  return plain ? [to] : null;
 }
 
 bool _eq(Object? a, Object? b) => jsonEncode(_sorted(a)) == jsonEncode(_sorted(b));
@@ -183,7 +221,7 @@ class HostSettingsDraft extends ChangeNotifier {
 
   List<String> get start => [for (final s in _list(_get('c.start'))) '$s'];
   set start(List<String> v) => _put('c.start', v);
-  HostTool get tool => toolOf(start);
+  String get tool => toolOf(start);
 
   String get termName => '${_get('c.name') ?? ''}';
   set termName(String v) => _put('c.name', v);
@@ -246,11 +284,12 @@ class HostSettingsDraft extends ChangeNotifier {
     return (component: component, hostSet: hostSet);
   }
 
-  /// The AI tool to install when the start command's tool changed; null when it did not (or is not one we know).
+  /// The AI tool to install when the start command's tool changed; null when it did not (or it is no program's name).
   String? get installTool {
     if (!_edits.containsKey('c.start')) return null;
     final now = toolOf(start);
-    return now == HostTool.custom || now == toolOf([for (final s in _list(_base('c.start'))) '$s']) ? null : now.name;
+    final was = _list(_base('c.start'));
+    return !hostProgramOk(now) || now == toolOf(was.isEmpty ? hostDefaultStart : [for (final s in was) '$s']) ? null : now;
   }
 
   /// Puts the edits on a new base (what the device says now, or what was just written); an edit the new base already

@@ -295,14 +295,16 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         avatar: Option<String>,
     },
-    /// The Host's `rapp-host.json` (Host settings spec 2026-12-10 §6): `{"ok":true,"dir","config","rev","harnesses"}`,
-    /// `config` and `rev` null while the directory has none; `harnesses`: those of `claude`, `codex` this device has.
+    /// The Host's `rapp-host.json` (Host settings spec 2026-12-10 §6):
+    /// `{"ok":true,"dir","config","rev","harnesses","tools"}`, `config` and `rev` null while the directory has none;
+    /// `tools`: the table of AI tools (`rapp_patrol::tools`), each `{program, name, skills, found}`; `harnesses`: the
+    /// programs this device has, the table's then the Host's own start program when the table does not have it.
     /// Read in the directory the Host component is set to, else its default, also while it is off. A key-trusted device
     /// only. An older device answers "unknown op".
     HostGet,
     /// Change the Host's `rapp-host.json`, in this order: `avatar` (PNG or JPEG in base64) is written beside it and
     /// `set.profile.avatar` names it; `set` (top-level keys, each whole) needs the `rev` it was read at, or `call` alone
-    /// sets `profile.call` with no `rev`; `install` (`claude` or `codex`) writes that harness's skills. `{"ok":true,"rev"}`,
+    /// sets `profile.call` with no `rev`; `install` (a program's name, `rapp_patrol::tools::valid_program`) writes its skills. `{"ok":true,"rev"}`,
     /// or `{"ok":false,"error":"stale","rev","config"}` with nothing written. A key-trusted device only.
     HostSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]

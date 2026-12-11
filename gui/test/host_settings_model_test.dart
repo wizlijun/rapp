@@ -66,10 +66,45 @@ void main() {
   });
 
   test('tool_of_and_switch', () {
-    expect(toolOf(['claude', '--model', 'x']), HostTool.claude);
-    expect(startFor(HostTool.codex, ['claude']), ['codex']);
-    expect(startFor(HostTool.codex, ['claude', '--model', 'x']), isNull);
-    expect(toolOf(['bash']), HostTool.custom);
+    expect(toolOf(['claude', '--model', 'x']), 'claude');
+    expect(toolOf(['/opt/bin/agy']), 'agy');
+    expect(toolOf([r'C:\x\codex.exe']), 'codex');
+    expect(toolOf(const []), '');
+    expect(toolOf(['bash']), 'bash');
+    expect(startFor('codex', ['claude']), ['codex']);
+    expect(startFor('gemini', ['agy']), ['gemini']);
+    expect(startFor('codex', ['claude', '--model', 'x']), isNull);
+    expect(startFor('codex', ['/opt/bin/claude']), isNull, reason: 'a path the user wrote');
+    for (final ok in ['gemini', 'qwen-code', 'kimi_2', 'cli.js', 'A1']) {
+      expect(hostProgramOk(ok), isTrue, reason: ok);
+    }
+    for (final bad in ['', '-x', 'a b', 'x;y', r'$(x)', '/usr/bin/claude', '..', '.x', '名字', 'a' * 65]) {
+      expect(hostProgramOk(bad), isFalse, reason: bad);
+    }
+  });
+
+  test("the device's table of AI tools", () {
+    final got = {
+      'harnesses': ['claude', 'agy', 'gemini'],
+      'tools': [
+        {'program': 'claude', 'name': 'Claude Code', 'skills': '.claude/skills', 'found': true},
+        {'program': 'codex', 'name': 'Codex', 'skills': 'AGENTS.md', 'found': false},
+        {'program': 'opencode', 'name': 'OpenCode', 'skills': 'AGENTS.md', 'found': false},
+        {'program': 'agy', 'name': 'Antigravity', 'skills': '.agents/skills', 'found': true},
+      ],
+    };
+    expect([for (final t in hostToolChoices(got)) t.program], ['claude', 'agy', 'gemini']);
+    expect([for (final t in hostToolChoices(got)) t.name], ['Claude Code', 'Antigravity', 'gemini']);
+    expect(hostToolName('opencode', got), 'OpenCode');
+    expect(hostToolName('kimi', got), 'kimi');
+    expect(hostToolName('', got), '—');
+    expect([for (final p in ['claude', 'codex', 'agy', 'kimi', '']) hostToolOwn(p, got)], [false, false, false, true, false]);
+    // A service from before the table: its programs as they are, nothing said of AGENTS.md; odd entries left out.
+    final old = {'harnesses': ['claude', 'codex', 7, 'a b']};
+    expect([for (final t in hostToolChoices(old)) t.name], ['claude', 'codex']);
+    expect(hostToolOwn('kimi', old), isFalse);
+    expect(hostToolChoices(null), isEmpty);
+    expect(hostToolChoices({'tools': 'x', 'harnesses': 'y'}), isEmpty, reason: 'odd types never throw');
   });
 
   test('stale_rebases_draft', () async {
@@ -139,15 +174,21 @@ void main() {
   test('a Host component with no stored settings: the service defaults, and the AI tool can be switched', () {
     final d = HostSettingsDraft(const {}, 0, {'every_minutes': 15}, 'r1');
     expect(d.start, ['claude']);
-    expect((d.termName, d.tool), ('host', HostTool.claude));
-    expect(startFor(HostTool.codex, const []), ['codex']);
-    expect(startFor(HostTool.codex, d.start), ['codex']);
+    expect((d.termName, d.tool), ('host', 'claude'));
+    expect(startFor('codex', const []), ['codex']);
+    expect(startFor('codex', d.start), ['codex']);
     d.start = ['codex'];
     expect(d.pending().component, {'config': {'start': ['codex']}, 'rev': 0});
     expect(d.installTool, 'codex');
+    // One the user named is installed too (its skills go into AGENTS.md); a word that is no program's is not.
+    d.start = ['gemini', '--yolo'];
+    expect(d.installTool, 'gemini');
+    d.start = ['a;b'];
+    expect(d.installTool, isNull);
     // Back to the default: nothing to write.
     d.start = ['claude'];
     expect(d.changes, 0);
+    expect(d.installTool, isNull);
   });
 
   test('hand-edited rapp-host.json: wrong types never throw', () {
