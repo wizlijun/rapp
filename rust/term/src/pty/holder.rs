@@ -250,9 +250,14 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     let taken: Vec<String> = live.into_iter().map(|s| s.name).collect();
     let base = restoring.as_ref().and_then(|r| session_name(&r.name)).unwrap_or(base);
     let name = local::pick_name(&base, &taken);
-    // One restored under its own name is the copy it was.
-    let base = if name == base { restoring.as_ref().and_then(|r| r.base.clone()) } else { Some(base) };
     let named = restoring.as_ref().map_or(opts.name.is_some(), |r| r.named);
+    // Only a name somebody asked for makes a copy: a shell called after its program asked for none. One restored under
+    // its own name is the copy it was.
+    let base = match () {
+        _ if !named => None,
+        _ if name == base => restoring.as_ref().and_then(|r| r.base.clone()),
+        _ => Some(base),
+    };
     let by = restoring
         .as_ref()
         .map_or_else(|| opts.by.clone().or_else(crate::by::from_env), |r| r.by.clone());

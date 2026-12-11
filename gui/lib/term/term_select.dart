@@ -359,14 +359,17 @@ List<LinkSpan> linksIn(
     }
     y = bottom + 1;
   }
-  if (files.isNotEmpty) _brokenLinks(fromY, toY, line, wrapped, files, out);
+  _brokenLinks(fromY, toY, line, wrapped, files, out);
   return out;
 }
 
 /// A row's text, and each UTF-16 unit's column and width.
 typedef _Row = (String, List<int>, List<int>);
 
-/// Adds to [out] the files written across rows a program broke itself ([brokenWord]); a shorter link they cover goes.
+/// Adds to [out] the files and urls written across rows a program broke itself ([brokenWord]); a shorter link they
+/// cover goes. A file is one the device found real. A url nobody checked, so it is joined only where a word was surely
+/// broken: greedy wrapping breaks only a word too long for a row, so every row but the last reaches the edge the
+/// program wraps at, and the join is wider than a row holds.
 void _brokenLinks(int fromY, int toY, LineAt line, WrappedAt wrapped, List<TermFile> files, List<LinkSpan> out) {
   final rows = <int, _Row>{};
   _Row row(int y) => rows[y] ??= () {
@@ -383,6 +386,24 @@ void _brokenLinks(int fromY, int toY, LineAt line, WrappedAt wrapped, List<TermF
     }
     return (buf.toString(), colOf, widthOf);
   }();
+  // Where the text of row [y] ends, the edge after it left out.
+  int end(int y) {
+    final (s, colOf, widthOf) = row(y);
+    for (var i = s.length - 1; i >= 0; i--) {
+      if (!_isEdge(s.codeUnitAt(i))) return colOf[i] + widthOf[i];
+    }
+    return 0;
+  }
+
+  // The edge: the widest row's text (programs keep a margin), or the screen's width when no row comes near it.
+  var cols = 0, edge = 0;
+  for (var y = fromY - _maxBroken; y <= toY + _maxBroken; y++) {
+    final l = line(y);
+    if (l == null) continue;
+    if (l.columns > cols) cols = l.columns;
+    if (end(y) > edge) edge = end(y);
+  }
+  if (edge < cols * 0.85) edge = cols;
   final added = <LinkSpan>[];
   for (var y = fromY - _maxBroken; y <= toY; y++) {
     // A row the terminal wrapped goes on in the next one: the first pass joined those.
@@ -393,15 +414,21 @@ void _brokenLinks(int fromY, int toY, LineAt line, WrappedAt wrapped, List<TermF
     final buf = StringBuffer();
     final at = <(int, int)>[]; // each UTF-16 unit of the join: its row, its index in that row
     final first = w.first.$3 - w.first.$2;
+    var width = 0, reaches = end(ys[0]) >= edge;
     // Over two rows, three, and so on: a longer join puts letters right after a shorter one's file.
     for (final (k, a, b) in w) {
       buf.write(row(ys[k]).$1.substring(a, b));
       for (var i = a; i < b; i++) {
         at.add((ys[k], i));
       }
+      final (_, colOf, widthOf) = row(ys[k]);
+      width += colOf[b - 1] + widthOf[b - 1] - colOf[a];
       if (k == 0) continue;
+      final urls = reaches && width > edge - row(ys[1]).$2[w[1].$2];
+      reaches = reaches && end(ys[k]) >= edge;
       for (final t in targetsIn(buf.toString(), files: files)) {
-        if (t.target is! FileTarget || t.start >= first || t.end <= first) continue;
+        if (t.start >= first || t.end <= first) continue;
+        if (t.target is UrlTarget && !urls) continue;
         var i = t.start;
         while (i < t.end) {
           final r = at[i].$1;

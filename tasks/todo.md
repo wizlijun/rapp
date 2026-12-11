@@ -114,7 +114,9 @@ iPhone、iPad、安卓手机、安卓平板各过一遍：
 - [x] **R7** agy 按名字接：收起时 `/rename rapp-<编号>`，接回前用 `agy conversations list --limit 0` 查成 ID，再 `agy --conversation=<ID>`；agy 找不到时不报错、开空对话，必须先查（feat/agy-resume，规格 D82–D85：收起时就查成 UUID 存下；开发版 rapp-term 配真 agy 1.5.28 收起过一次，存下的是原来那次的 UUID）
 - [ ] **R7 发版后实测**：`rapp term open -- agy`，问一句暗号，`rapp term park`，`rapp term resume --run`：第 2 行 `convo=id`，命令是 `agy --conversation <UUID>`，答得出暗号；agy 里自己 `/rename` 过的，接回是 `convo=latest` 和那句提醒
 - [ ] **性能重测** 机器闲时（没有别的会话在编译、跑测试）跑 `cargo test --release -p rapp-term --test perf -- --ignored --nocapture --test-threads 1 f3_f5_states` 和 `f1_output`：2026-12-10 合并前吞吐几轮都作废（关对关差 2.4%–33%），没测到超线也没干净地过；超线就回来查第 2 段（规格 §8.2）
-- [ ] **R12** 执行权限的放行卡片常作废（「终端变了，什么都没有送」）：带 `zsh -c` 的 `open` 3 次全作废、只按键的 5 次全作废，作废那一刻时间线里有一行 `in keys -`，见探查文件「顺带看到的」
+- [x] **R12** 执行权限的放行卡片常作废（「终端变了，什么都没有送」）：带 `zsh -c` 的 `open` 3 次全作废、只按键的 5 次全作废，作废那一刻时间线里有一行 `in keys -`，见探查文件「顺带看到的」
+  - 2026-12-11 查明并修了（fix/gate-answer-race）：东家点「允许这一次」后，serve 先让终端送命令、送完才把卡片记成已允许；送的那一下本身就是输入，这期间 serve 的任何一次巡查（发命令那边的等待每秒一次、状态有变也会触发）都会把卡片当成「终端有人打了字」作废，命令其实已经送到（所以作废那一刻有 `in keys -`、屏上多了空提示符；带 `zsh -c` 的 `open` 作废后新终端被结束）。直接带程序的 `open` 不往 shell 里送，所以不受影响。现在开始送之前先把卡片标成「正在送」，巡查跳过它，第二个答复也进不来（以前两个「允许」同时到会送两遍）。
+  - [ ] 发版后重测：`rapp term open … -- zsh -c '…; exec zsh -i'`、`send '' --no-enter --keys esc`、往空闲 shell 送命令，东家批后都应「成了」，`rapp term show` 里有送进去的那一行、不再被结束
 - [ ] **验收后修了（fix/session-park-accept，规格 D54–D58），发版后重测**：第 3 条 codex 手敲、park、`resume --run` 是 `convo=tag` 并答得出暗号（屏上出现名字以后才收；3 秒内没出现就是 `convo=latest`）；opencode 用 `rapp term open -- env XDG_…=… opencode …` 开：进程带 `--session ses_rapp…`，接回预填的命令带着 `env XDG_…`，`convo=id`；park 回来立刻 `resume` 不再报「还开着」；`rapp term show` 的 resume 行有 `convo=…` 和预填的命令
 - [ ] **不修（记下）** 没有调用方（`env -u RAPP_TERM`）时，对还开着的终端 `resume` 先回「这个终端还开着，不用接回」（退出码 3），没先回 `no caller`：`resume_cmd` 先查编号活没活，再查调用方（验收第 7 条小问题）
 
@@ -4180,6 +4182,11 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - 0.15.184 门禁时这个测试是过的，两版之间 Rust 没改。怀疑和这台 Mac 上 12-10 16:51 换的新版 `~/.local/bin/agy` 有关（测试本该用自己造的假 agy）。
 - 0.15.185 照发（用户同意），release 提交里注明。交给做 agy 收起（R7，92d82ed6）的 session 查。
 - [x] 查清并修好（fix/agy-park-flaky）：不是 agy 换版本，是竞态。holder 每秒才看一次前台进程组（`FG_EVERY`），agy 刚起来不到 1 秒就收起时，记着的还是 shell（`/bin/zsh -l`），认不出 agy 就不查列表。测试里假 agy 一进 idle 就收起，12 个 park 测试并行、机器一忙就撞上（本机复现 4 次挂 3 次）。现在查列表前先现查一次前台（`fresh_fg`），修后连跑 10 次全过。实际使用里同样会撞上：agy 开起来 1 秒内就收起，会退到「接最近一次」。
+
+## Linux 0.15.184 版本跟随对齐与发布（2026-12-11）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.184`（`16676c92` / `02ebf04b`，覆盖 `feat/host-card` Host 独立卡片样式、左侧竖条状态色、头像合并状态点、标题带模型名、总览设备列置顶、设备菜单创建/唤醒/定位、卡片菜单设置与下岗，及手机首页顶置 Host 卡片）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.184](https://github.com/wizlijun/rapp/releases/tag/v0.15.184) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 通过 26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code`（0 警告）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及全部 11 个受影响 Flutter 测试套件（`+125` 零失败）；`v0.15.184`（源码 `ec988128`）双格式包逐字节对比（87 文件含 15 份许可文件 + 5 个终端字体 + 24 个阅读器资产 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd `rapp-term` 驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.184` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-11-linux-015184-parity.md`。
 
 ## 卡片统一菜单（feat/card-menu，2026-12-11，规格 §9 验收）
 
