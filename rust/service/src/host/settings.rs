@@ -18,6 +18,7 @@ use rapp_patrol::edit::{self, Set};
 use rapp_patrol::install::{self, Harness};
 use rapp_patrol::profile::{tag, Profile, NAME_MAX};
 use rapp_patrol::store::{write_atomic, Store};
+use rapp_patrol::tools::{self, PROGRAM_RULE, TOOLS};
 use rapp_patrol::terms::Row;
 use rapp_patrol::{decide, round, scaffold};
 use serde_json::{json, Value};
@@ -26,8 +27,6 @@ use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
 
 const ID: &str = "host";
-/// The harnesses a Host may run, by their programs' names.
-const HARNESSES: [&str; 2] = ["claude", "codex"];
 /// Neither set nor default: the Host component names no directory and the device has no id.
 pub const NO_DIR: &str = "no host dir";
 /// The note of the `config` step when the profile was there already.
@@ -44,6 +43,13 @@ pub(super) fn greet_path(dir: &Path) -> PathBuf {
 fn greet_line(call: Option<&str>) -> String {
     let who = call.filter(|c| !c.is_empty()).unwrap_or("东家");
     format!("你刚上岗。读 MISSION.md、CORE.md、SOUL.md，然后用你自己的口吻跟{who}打个招呼，一两句就好")
+}
+
+/// The Host component's start command as set; none when it names none.
+fn host_start(state: &State) -> Vec<String> {
+    let list = state.components.list_json();
+    let item = list.as_array().into_iter().flatten().find(|c| c["id"] == ID);
+    item.and_then(|c| c["config"]["start"].as_array()).into_iter().flatten().filter_map(|w| w.as_str().map(String::from)).collect()
 }
 
 /// The Host's directory: the Host component's `dir`, else its default (`<data root>/agent/<device id>`).
@@ -70,13 +76,24 @@ fn reply(r: Result<Value, String>) -> Value {
 pub async fn get(state: &State) -> Value {
     let Some(dir) = host_dir(state) else { return err(NO_DIR) };
     let home = rapp_net::config::user_home().unwrap_or_default();
-    reply(within(move || get_at(&dir, &home)).await)
+    let start = host_start(state);
+    reply(within(move || get_at(&dir, &home, &start)).await)
 }
 
-/// `rapp-host.json` of `dir` as it is and its revision (both null when there is none), and the harnesses found for
-/// `home`.
-fn get_at(dir: &Path, home: &Path) -> Result<Value, String> {
-    let harnesses: Vec<&str> = HARNESSES.into_iter().filter(|h| crate::ai_usage::config::on_path(h, home)).collect();
+/// `rapp-host.json` of `dir` as it is and its revision (both null when there is none); the table of AI tools, each
+/// with whether it is found for `home`; and the programs found (`harnesses`): the table's, then the one `start`
+/// runs when the table does not have it.
+fn get_at(dir: &Path, home: &Path, start: &[String]) -> Result<Value, String> {
+    let on_path = |p: &str| crate::ai_usage::config::on_path(p, home);
+    let table: Vec<Value> = TOOLS
+        .iter()
+        .map(|t| json!({"program": t.program, "name": t.name, "skills": t.skills.place(), "found": on_path(t.program)}))
+        .collect();
+    let mut harnesses: Vec<String> = TOOLS.iter().filter(|t| on_path(t.program)).map(|t| t.program.to_string()).collect();
+    let own = start.first().map(|p| rapp_term::pty::fg::prog_name(p));
+    if let Some(p) = own.filter(|p| tools::find(p).is_none() && tools::valid_program(p) && on_path(p)) {
+        harnesses.push(p);
+    }
     let (config, rev) = match std::fs::read(dir.join(FILE)) {
         Ok(b) => {
             let v: Value = serde_json::from_slice(&b).map_err(|e| format!("{FILE} 不是合法的 JSON：{e}"))?;
@@ -91,7 +108,7 @@ fn get_at(dir: &Path, home: &Path) -> Result<Value, String> {
         false => asks(dir),
     };
     Ok(json!({
-        "ok": true, "dir": dir, "config": config, "rev": rev, "harnesses": harnesses,
+        "ok": true, "dir": dir, "config": config, "rev": rev, "harnesses": harnesses, "tools": table,
         "round": last, "ask_file": ask_file, "ask_open": ask_open,
     }))
 }
@@ -158,7 +175,7 @@ async fn set(state: &State, op: Op, by: Value) -> Value {
 
 /// `host_set` in `dir`: the avatar, then `set` (at `rev`) and/or `call`, then the skills.
 fn set_at(dir: &Path, r: SetReq, today: NaiveDate) -> Value {
-    let harness = match r.install.as_deref().map(|h| Harness::parse(h).ok_or("install 只能是 claude 或 codex")).transpose() {
+    let harness = match r.install.as_deref().map(|h| Harness::parse(h).ok_or(PROGRAM_RULE)).transpose() {
         Ok(h) => h,
         Err(e) => return err(e),
     };
@@ -202,7 +219,7 @@ fn set_at(dir: &Path, r: SetReq, today: NaiveDate) -> Value {
         }
     }
     if let Some(h) = harness {
-        if let Err(e) = install::install(dir, h) {
+        if let Err(e) = install::install(dir, &h) {
             return err(&e);
         }
     }
@@ -237,7 +254,7 @@ struct InitReq {
 /// Checks what `host_init` was given, before anything is written: why not is the `dir` step's.
 fn check_init(op: Op, today: NaiveDate) -> Result<InitReq, String> {
     let Op::HostInit { dir, harness, name, since, call, avatar, note } = op else { return Err("unknown op".into()) };
-    let h = Harness::parse(&harness).ok_or("AI 工具只能是 claude 或 codex")?;
+    let h = Harness::parse(&harness).ok_or(format!("AI 工具的{PROGRAM_RULE}"))?;
     let path = PathBuf::from(&dir);
     if !path.is_absolute() || dir.chars().any(char::is_control) {
         return Err("目录要写完整的路径".into());
@@ -269,7 +286,7 @@ fn file_step(step: &str, r: &InitReq, rows: &[Row], today: NaiveDate) -> Result<
             round::refresh_rules(&r.dir, &written)?;
             Ok(None)
         }
-        "skills" => install::install(&r.dir, r.harness).map(|_| None),
+        "skills" => install::install(&r.dir, &r.harness).map(|_| None),
         _ => Err("unknown step".into()),
     }
 }
@@ -483,46 +500,82 @@ mod tests {
     #[test]
     fn get_without_config() {
         let t = tempfile::tempdir().unwrap();
-        let v = get_at(t.path(), t.path()).unwrap();
+        let v = get_at(t.path(), t.path(), &[]).unwrap();
         assert_eq!((&v["ok"], &v["config"], &v["rev"]), (&json!(true), &Value::Null, &Value::Null), "{v}");
         assert_eq!(v["dir"], json!(t.path()));
         assert!(v["harnesses"].is_array());
     }
 
     #[test]
+    fn get_lists_the_table_and_the_own_program() {
+        let t = tempfile::tempdir().unwrap();
+        let bin = t.path().join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join(if cfg!(windows) { "zqtool.exe" } else { "zqtool" }), "").unwrap();
+        let v = get_at(t.path(), t.path(), &["/x/zqtool".into(), "--a".into()]).unwrap();
+        let tools = v["tools"].as_array().unwrap();
+        let rows: Vec<_> = tools.iter().map(|r| (r["program"].as_str().unwrap(), r["name"].as_str().unwrap(), r["skills"].as_str().unwrap())).collect();
+        assert_eq!(
+            rows,
+            [("claude", "Claude Code", ".claude/skills"), ("codex", "Codex", "AGENTS.md"), ("opencode", "OpenCode", "AGENTS.md"), ("agy", "Antigravity", ".agents/skills")]
+        );
+        let h = v["harnesses"].as_array().unwrap();
+        assert_eq!(h.last(), Some(&json!("zqtool")), "{v}");
+        for r in tools {
+            assert_eq!(r["found"].as_bool().unwrap(), h.contains(&r["program"]), "{r}");
+        }
+        // One not found is not listed, nor one that is no program's name.
+        for start in [vec!["zqgone".to_string()], vec!["zq tool".into()], vec![]] {
+            let v = get_at(t.path(), t.path(), &start).unwrap();
+            assert!(v["harnesses"].as_array().unwrap().iter().all(|p| rapp_patrol::tools::find(p.as_str().unwrap()).is_some()), "{v}");
+        }
+    }
+
+    #[test]
+    fn init_agy_and_one_of_the_users() {
+        let t = tempfile::tempdir().unwrap();
+        let steps = init_files(init_op(&t.path().join("a"), "agy", None));
+        assert!(steps.iter().all(|s| s["ok"] == true), "{steps:?}");
+        assert!(t.path().join("a/.agents/skills/rapp-host-patrol/SKILL.md").is_file());
+        let steps = init_files(init_op(&t.path().join("q"), "qwen", None));
+        assert!(steps.iter().all(|s| s["ok"] == true), "{steps:?}");
+        assert!(t.path().join("q/AGENTS.md").is_file());
+    }
+
+    #[test]
     fn get_round_and_open_asks() {
         let t = host(FIXTURE);
         // No round yet, no ASK.md yet: no round, nothing open.
-        let v = get_at(t.path(), t.path()).unwrap();
+        let v = get_at(t.path(), t.path(), &[]).unwrap();
         assert_eq!((&v["round"], &v["ask_open"], &v["ask_file"]), (&Value::Null, &json!(0), &json!("ASK.md")), "{v}");
         let store = Store::of(t.path()).root;
         std::fs::create_dir_all(&store).unwrap();
         let round = json!({"at": "2026-12-11 09:30", "epoch": 1_800_000_000u64, "who": "component", "line": "ok"});
         std::fs::write(store.join(round::ROUND), round.to_string()).unwrap();
         std::fs::write(t.path().join("ASK.md"), "# ASK\n\n- [ ] 一\n- [x] 二 答复：好\n- [ ] 三\n  - [ ] 缩进的不算\n").unwrap();
-        let v = get_at(t.path(), t.path()).unwrap();
+        let v = get_at(t.path(), t.path(), &[]).unwrap();
         assert_eq!(v["round"], json!({"at": "2026-12-11 09:30", "epoch": 1_800_000_000u64}), "{v}");
         assert_eq!(v["ask_open"], 2);
         // The old Chinese name is the one in use while only it is there.
         let old = host(FIXTURE);
         std::fs::write(old.path().join("等你定.md"), "- [ ] 一\n").unwrap();
-        let v = get_at(old.path(), old.path()).unwrap();
+        let v = get_at(old.path(), old.path(), &[]).unwrap();
         assert_eq!((&v["ask_open"], &v["ask_file"]), (&json!(1), &json!("等你定.md")), "{v}");
         // Without rapp-host.json there is nothing to count.
         let none = tempfile::tempdir().unwrap();
-        let v = get_at(none.path(), none.path()).unwrap();
+        let v = get_at(none.path(), none.path(), &[]).unwrap();
         assert_eq!((&v["round"], &v["ask_open"], &v["ask_file"]), (&Value::Null, &Value::Null, &Value::Null), "{v}");
     }
 
     #[test]
     fn set_then_get_rev_matches() {
         let t = host(FIXTURE);
-        let got = get_at(t.path(), t.path()).unwrap();
+        let got = get_at(t.path(), t.path(), &[]).unwrap();
         let rev = got["rev"].as_str().unwrap().to_string();
         assert_eq!(got["config"]["every_minutes"], 15);
         let r = set_at(t.path(), req(Some(&rev), Some(json!({"every_minutes": 30}))), today());
         assert_eq!(r["ok"], true, "{r}");
-        let again = get_at(t.path(), t.path()).unwrap();
+        let again = get_at(t.path(), t.path(), &[]).unwrap();
         assert_eq!(again["rev"], r["rev"]);
         assert_ne!(again["rev"], json!(rev));
         assert_eq!((&again["config"]["every_minutes"], &again["config"]["max_events"]), (&json!(30), &json!(50)));
@@ -534,7 +587,7 @@ mod tests {
         let r = set_at(t.path(), req(Some("nope"), Some(json!({"every_minutes": 30}))), today());
         assert_eq!((&r["ok"], &r["error"]), (&json!(false), &json!("stale")), "{r}");
         assert_eq!(r["config"]["every_minutes"], 15);
-        assert_eq!(r["rev"], get_at(t.path(), t.path()).unwrap()["rev"]);
+        assert_eq!(r["rev"], get_at(t.path(), t.path(), &[]).unwrap()["rev"]);
         assert_eq!(std::fs::read_to_string(t.path().join(FILE)).unwrap(), FIXTURE);
         // `set` without the revision it was read at is not taken.
         assert_eq!(set_at(t.path(), req(None, Some(json!({"every_minutes": 30}))), today()), err("rev required"));
@@ -546,7 +599,7 @@ mod tests {
         let jpg = vec![0xff, 0xd8, 0xff, 0xe0, 0];
         std::fs::write(t.path().join("avatar.jpg"), &jpg).unwrap();
         let png = b"\x89PNG\r\n\x1a\nrest".to_vec();
-        let rev = get_at(t.path(), t.path()).unwrap()["rev"].as_str().unwrap().to_string();
+        let rev = get_at(t.path(), t.path(), &[]).unwrap()["rev"].as_str().unwrap().to_string();
         let cases = [
             (req(Some("nope"), None), "stale"),
             (req(Some(&rev), Some(json!({"nosuchkey": 1}))), "bad key"),
@@ -564,12 +617,12 @@ mod tests {
     #[test]
     fn set_avatar_call_and_install() {
         let t = host(FIXTURE);
-        let rev = get_at(t.path(), t.path()).unwrap()["rev"].as_str().unwrap().to_string();
+        let rev = get_at(t.path(), t.path(), &[]).unwrap()["rev"].as_str().unwrap().to_string();
         let png = b"\x89PNG\r\n\x1a\nrest".to_vec();
         let r = SetReq { avatar: Some(png.clone()), call: Some("峻哥".into()), install: Some("claude".into()), ..req(Some(&rev), None) };
         let out = set_at(t.path(), r, today());
         assert_eq!(out["ok"], true, "{out}");
-        let v = get_at(t.path(), t.path()).unwrap();
+        let v = get_at(t.path(), t.path(), &[]).unwrap();
         assert_eq!(v["config"]["profile"], json!({"avatar": "avatar.png", "call": "峻哥"}));
         assert_eq!(v["rev"], out["rev"]);
         assert_eq!(std::fs::read(t.path().join("avatar.png")).unwrap(), png);
@@ -577,9 +630,14 @@ mod tests {
         // The call alone takes no revision.
         let out = set_at(t.path(), SetReq { call: Some(String::new()), ..req(None, None) }, today());
         assert_eq!(out["ok"], true, "{out}");
-        assert_eq!(get_at(t.path(), t.path()).unwrap()["config"]["profile"], json!({"avatar": "avatar.png"}));
-        let bad = set_at(t.path(), SetReq { install: Some("agy".into()), ..req(None, None) }, today());
+        assert_eq!(get_at(t.path(), t.path(), &[]).unwrap()["config"]["profile"], json!({"avatar": "avatar.png"}));
+        let bad = set_at(t.path(), SetReq { install: Some("x;rm".into()), ..req(None, None) }, today());
         assert_eq!(bad["ok"], false, "{bad}");
+        assert!(bad["error"].as_str().unwrap().contains("程序名"), "{bad}");
+        // One the table does not have: its skills go into AGENTS.md.
+        let out = set_at(t.path(), SetReq { install: Some("gemini".into()), ..req(None, None) }, today());
+        assert_eq!(out["ok"], true, "{out}");
+        assert!(std::fs::read_to_string(t.path().join("AGENTS.md")).unwrap().contains(install::BEGIN));
     }
 
     #[test]
@@ -668,10 +726,10 @@ mod tests {
     fn init_bad_harness() {
         let t = tempfile::tempdir().unwrap();
         let dir = t.path().join("h");
-        let steps = init_files(init_op(&dir, "agy", None));
+        let steps = init_files(init_op(&dir, "a b", None));
         assert_eq!(steps.len(), 1);
         assert_eq!((&steps[0]["step"], &steps[0]["ok"]), (&json!("dir"), &json!(false)));
-        assert!(steps[0]["why"].as_str().unwrap().contains("claude"), "{steps:?}");
+        assert!(steps[0]["why"].as_str().unwrap().contains("程序名"), "{steps:?}");
         assert!(!dir.exists());
         // Neither a relative directory nor a date to come.
         assert_eq!(init_files(init_op(Path::new("rel"), "claude", None))[0]["ok"], false);

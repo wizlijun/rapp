@@ -5,6 +5,7 @@ use crate::ipc::{self, Gone};
 use crate::out::Out;
 use rapp_patrol::config::{Config, NO_CONFIG};
 use rapp_patrol::install::{self, Harness};
+use rapp_patrol::tools::PROGRAM_RULE;
 use rapp_patrol::round::{self, Emit, Patrol};
 use rapp_patrol::summary;
 use rapp_patrol::{terms, Now, Row};
@@ -52,7 +53,7 @@ pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
             "--dry-run" if verb == "patrol" => dry = true,
             "--force" if verb == "emit" => force = true,
             "--level" if verb == "emit" => level = Some(it.next().ok_or("--level 后面要写 info、ask 或 clear")?.clone()),
-            "--harness" if verb == "install" => harness = Some(it.next().ok_or("--harness 后面要写 claude 或 codex")?.clone()),
+            "--harness" if verb == "install" => harness = Some(it.next().ok_or("--harness 后面要写 AI 工具的程序名，比如 claude")?.clone()),
             f if f.starts_with("--") => return Err(format!("不认识的选项：{f}")),
             w => words.push(w.to_string()),
         }
@@ -70,8 +71,8 @@ pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
         "patrol" => none(What::Patrol { dry }, &words)?,
         "profile" => none(What::Profile, &words)?,
         "install" => {
-            let h = harness.ok_or("要写 --harness claude 或 --harness codex")?;
-            let harness = Harness::parse(&h).ok_or(format!("--harness 只能是 claude 或 codex：{h}"))?;
+            let h = harness.ok_or("要写 --harness <程序名>，比如 --harness claude")?;
+            let harness = Harness::parse(&h).ok_or(format!("{PROGRAM_RULE}：{h}"))?;
             none(What::Install { harness }, &words)?
         }
         "emit" => {
@@ -289,9 +290,14 @@ pub async fn run(what: What, o: Opts) {
             out.ok(v, &text)
         }
         What::Install { harness } => {
-            let w = install::install(&dir, harness).unwrap_or_else(|e| out.fail("failed", &e, None));
-            let lines: Vec<String> = w.iter().map(|p| format!("已写：{}", p.display())).collect();
-            out.ok(json!({"wrote": w}), &lines.join("\n"))
+            let w = install::install(&dir, &harness).unwrap_or_else(|e| out.fail("failed", &e, None));
+            let lines: Vec<String> = w
+                .wrote
+                .iter()
+                .map(|p| format!("已写：{}", p.display()))
+                .chain(w.removed.iter().map(|p| format!("已去掉旧工具的技能：{}", p.display())))
+                .collect();
+            out.ok(json!({"wrote": w.wrote, "removed": w.removed}), &lines.join("\n"))
         }
     }
 }
@@ -379,7 +385,10 @@ mod tests {
         assert_eq!(p("status --json").unwrap(), (What::Status, Opts { dir: None, json: true }));
         assert_eq!(p("diff --dir /h").unwrap().1.dir, Some(PathBuf::from("/h")));
         assert_eq!(p("patrol --dry-run").unwrap().0, What::Patrol { dry: true });
-        assert_eq!(p("install --harness codex").unwrap().0, What::Install { harness: Harness::Codex });
+        let h = |s: &str| What::Install { harness: Harness::parse(s).unwrap() };
+        assert_eq!(p("install --harness codex").unwrap().0, h("codex"));
+        assert_eq!(p("install --harness agy").unwrap().0, h("agy"));
+        assert_eq!(p("install --harness gemini").unwrap().0, h("gemini"), "one the table does not have");
         assert_eq!(p("profile").unwrap().0, What::Profile);
         assert_eq!(p("profile --json --dir x").unwrap(), (What::Profile, Opts { dir: Some(PathBuf::from("x")), json: true }));
         assert_eq!(
@@ -391,7 +400,8 @@ mod tests {
             ("", "要写"),
             ("zq", "不认识的命令"),
             ("install", "--harness"),
-            ("install --harness agy", "只能是 claude 或 codex"),
+            ("install --harness x;rm", "程序名只能用字母"),
+            ("install --harness -x", "程序名只能用字母"),
             ("patrol --force", "不认识的选项"),
             ("diff x", "多写了"),
             ("profile zq", "多写了"),
@@ -430,7 +440,7 @@ mod tests {
 
     #[test]
     fn the_usage_has_the_host_lines() {
-        for w in ["rapp host init", "rapp host patrol", "rapp host install --harness claude|codex", "rapp host emit", "rapp host profile"] {
+        for w in ["rapp host init", "rapp host patrol", "rapp host install --harness <程序名>", "rapp host emit", "rapp host profile"] {
             assert!(crate::args::USAGE.contains(w), "{w}");
         }
     }

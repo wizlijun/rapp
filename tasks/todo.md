@@ -4128,10 +4128,10 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 4b. 这台 Mac（组件设置里没写目录、默认目录里有 `rapp-host.json`）关掉组件后：菜单是「唤醒 〈名字〉」，不是「创建 Host…」。
 - [ ] 5. 在岗时点「Host · 〈名字〉」：那一栏折着会展开，滚到 Host 卡片并闪一下。
 - [ ] 6. 一栏里开 10 个终端：Host 卡片仍是第一张，没有被折进「还有 N 个」。本机列和别的设备那几栏都是。切到一个项目范围，Host 仍是那一栏第一张。
-- [ ] 7. Hologram、Terminal、Ink 三个主题下，Host 卡的竖条和头像都跟着主题变；「等你」时竖条换成提示色；空闲时头像正中是暗的实心点。
+- [ ] 7. Hologram、Terminal、Ink 三个主题下，Host 卡的头像跟着主题变；空闲时头像正中是暗的实心点。竖条 2026-12-11 应用户要求去掉了，只靠头像分辨 Host。
 - [ ] 7b. 全景里 Host 卡和同一栏普通卡的标题左边对齐（widget 测试量 x 坐标，差 0）；状态行不被截断。
 - [ ] 7c. 标题：「Tessa (GPT-5.2)」完整；很长的名字截名字、模型完整；AI 用量关着时没有括号。
-- [ ] 8. 手机首页：最上面是 Host 卡（竖条、头像、名字和模型、「⋯」里有「设置…」「下岗…」）；「在干活的」文字行里没有这个 Host。
+- [ ] 8. 手机首页：最上面是 Host 卡（头像、名字和模型；「⋯」在第二行，长按也出菜单，第一项「设置…」，里面还有「下岗…」）；「在干活的」文字行里没有这个 Host。
 - [ ] 9. iPhone、Android 这类不支持 Host 组件的设备，那一栏的「⋯」里没有 Host 这一项。
 - [ ] 10. 旧版服务的设备，组件设置里有目录：菜单写「唤醒 〈名字〉」，不是「创建 Host…」。
 - [ ] 11. 全景、本机列、手机首页的 Host 卡片都是 `SessionCard` 画的（代码里没有第二个 Host 卡片部件）。
@@ -4187,3 +4187,41 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.184`（`16676c92` / `02ebf04b`，覆盖 `feat/host-card` Host 独立卡片样式、左侧竖条状态色、头像合并状态点、标题带模型名、总览设备列置顶、设备菜单创建/唤醒/定位、卡片菜单设置与下岗，及手机首页顶置 Host 卡片）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.184](https://github.com/wizlijun/rapp/releases/tag/v0.15.184) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
 - [x] 通过 26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code`（0 警告）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及全部 11 个受影响 Flutter 测试套件（`+125` 零失败）；`v0.15.184`（源码 `ec988128`）双格式包逐字节对比（87 文件含 15 份许可文件 + 5 个终端字体 + 24 个阅读器资产 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd `rapp-term` 驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.184` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-11-linux-015184-parity.md`。
+
+## Host 的 AI 工具：一张表 + 「其他…」（feat/host-ai-tools，2026-12-11）
+
+工具表在 `rust/patrol/src/tools.rs`（claude / codex / opencode / agy）；规格 host-settings §3.3、host-cli §9、exec-permission §4.10。真机验收：
+
+- [ ] 设置页「岗位 › AI 工具」：只列这台设备装了的（顺序 Claude Code、Codex、OpenCode、Antigravity），最后一项「其他…」；旧版服务的设备上照样能打开（按程序名显示）
+- [ ] 换成 OpenCode 写入：启动命令变 `opencode`，Host 目录的 `AGENTS.md` 多一节技能，Host 终端重开后能按「巡检：…」处理
+- [ ] 换成 Antigravity 写入：Host 目录出现 `.agents/skills/rapp-host-{patrol,dispatch}/SKILL.md`，agy 里 `/skills` 看得到这两个技能
+- [ ] **这台 Mac 的 `~/.gemini/antigravity-cli/settings.json` 现在是 `toolPermission: always-proceed`**：换成 agy 时 Host 不会起来，提示一次「…toolPermission 是 always-proceed，改掉后再开」（预期行为）；改成 `proceed-in-sandbox` 后能起来
+- [ ] 「其他…」填 `gemini`（或别的装了的 CLI）：小字「技能写进 AGENTS.md，这个工具要能读它」，写入后 `AGENTS.md` 有那一节，组件状态写「不认识 gemini 的权限配置，没有检查」；填 `a;b` 提示只能用字母数字
+- [ ] 上岗：一个工具都没找到时写「这台设备上没找到能用的 AI 工具，可以选「其他…」自己填」，选「其他…」填了才能下一步
+- [ ] `rapp host install --harness agy|opencode|gemini --dir …`：各写到对的位置；`--harness 'x;y'` 报程序名不合法
+- [ ] 命令闸：经 `rapp term` 跑 `agy --dangerously-skip-permissions` 或改 `~/.gemini/antigravity-cli/settings.json` 算永远要问
+- [ ] agy 的 `--settings <文件>` 是和 `~/.gemini/antigravity-cli/settings.json` 合并还是整份替换（没查证；现在按合并处理：会话文件没写 toolPermission 就看用户的）。整份替换的话，用户的是 always-proceed、会话文件没写时会误拦
+- [ ] 已经上岗的 Host（`rapp-host.json` 写了 watch）换成 agy：watch 里多了 `.agents/skills`，Host 改自己的技能巡检会提醒；codex → agy 后 `AGENTS.md` 里技能那一节没了，用户自己写的内容还在
+- [ ] 旧版服务的设备：设置页和上岗都没有「其他…」，换 Claude Code / Codex 照常
+
+## 卡片统一菜单（feat/card-menu，2026-12-11，规格 §9 验收）
+
+电脑、iPad、手机各过一遍；未经实机验证。
+
+- [ ] 1. 每种卡片（§4 表里的 8 种）：单击进会话；长按、「⋯」、右键打开同一个菜单（右键的不带预览）；第一项是表里的默认项。
+- [ ] 2. 卡片上看不到「#」；每张卡第二行最右边有一个「⋯」；标题行的宽度和没有「⋯」时一样（量标题文字可用的宽度）；「⋯」的点击区是 44×44。
+- [ ] 3. 菜单顶上的预览不会滚，标题最多 2 行、第二行最多 2 行、备注 1 行；「详情…」打开完整详情。
+- [ ] 4. 默认项不加粗、不带「长按」字样。
+- [ ] 5. 「下岗…」「删除…」「断开」在菜单最后一组、红字；下岗、删除先问一句。
+- [ ] 6. 项目段：「所有项目 / 选中的项目」二选一；选「所有项目」时项目列表收起、原来的勾记着，改回后勾还在；点选、勾选时菜单不关。
+- [ ] 7. 「新项目…」弹小对话框，建好后新项目已勾上，菜单还在。
+- [ ] 8. 项目多于 6 个时，项目段收成一行「显示在 ▸」带当前状态；6 个以内直接展开。
+- [ ] 9. 选了「所有项目」的卡，切到每个项目、自由区、全部都看得到；新建一个项目也看得到；它的设备栏跟着出现在每个项目里。
+- [ ] 10. Host 卡：长按出菜单、第一项「设置…」；点头像进 Host 终端；菜单里没有项目段；设备栏在哪个项目出现，它就在那里排第一。
+- [ ] 11. 旧版 app 打开同一份数据不报错；旧版保存一次后，「所有项目」的卡回到原来勾的项目。
+- [ ] 12. 读屏：读屏的长按打开菜单；有一个「菜单」动作。
+- [ ] 13. 手机首页顶上的 Host 卡：长按、「⋯」出菜单，单击进 Host 终端。
+- [ ] 14. 设备栏标题：「⋯」、长按、右键出同一个菜单，第一项是 Host 那一项；本机菜单里有「改名…」，点名字不再改名；菜单里有「折叠」。
+- [ ] 15. 折起的竖条：单击展开；长按、右键出同一个菜单（不只是项目）。
+- [ ] 16. 设备选「所有项目」后，这一栏在每个项目和自由区都留着；改回「选中的项目」回到原来的勾。
+- [ ] 发版说明兼容那一句要写：旧版 app 保存一次后，「所有项目」的卡回到原来勾的项目（规格 §5.1）。

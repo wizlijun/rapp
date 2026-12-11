@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -187,21 +188,62 @@ void main() {
     expect(find.byKey(const Key('column-menu-reconnect-d1')), findsOneWidget);
   });
 
-  testWidgets('only_host_item_still_shows_menu', (tester) async {
+  testWidgets('local_menu_always_has_fold', (tester) async {
     // No service of its own here: 本机 has no 组件…, 项目 or 终端 app….
     final saved = caps;
     caps = PlatformCaps.forOs('ios');
     addTearDown(() => caps = saved);
     await boot(tester);
-    m.setStatus();
     s.openLocalColumn(true);
     await tester.pump();
     expect(find.byKey(const Key('column-local')), findsOneWidget);
-    expect(find.byKey(const Key('column-local-menu')), findsNothing);
+    // No Host either: the menu is there all the same, with 折叠 alone.
+    await openMenu(tester, 'local');
+    final rows = find.descendant(of: find.byKey(const Key('card-menu')), matching: find.byType(InkWell));
+    expect(rows, findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('column-menu-fold-local')), matching: find.text('折叠')), findsOneWidget);
+    await closeMenu(tester);
+    m.setStatus();
     await present(tester, 'L1', const HostPresence(HostKind.none, _name));
-    expect(find.byKey(const Key('column-local-menu')), findsOneWidget);
     await openMenu(tester, 'local');
     expect(find.descendant(of: hostItem('local'), matching: find.text('创建 Host…')), findsOneWidget);
+    expect(tester.getTopLeft(hostItem('local')).dy, tester.getTopLeft(rows.first).dy, reason: 'first of all');
+  });
+
+  testWidgets('device_menu_host_first', (tester) async {
+    await boot(tester);
+    await present(tester, 'd1', const HostPresence(HostKind.on, _name, termId: 'term:pty:h'));
+    final name = find.descendant(of: find.byKey(const Key('column-d1')), matching: find.text('mini')).first;
+    final rows = find.descendant(of: find.byKey(const Key('card-menu')), matching: find.byType(InkWell));
+    void hostFirst() {
+      expect(find.descendant(of: hostItem(), matching: find.text('Host · Taichi Mori')), findsOneWidget);
+      expect(tester.getTopLeft(hostItem()).dy, tester.getTopLeft(rows.first).dy);
+    }
+
+    // A long-press on the name: the device in short on top, the Host first.
+    await tester.longPress(name);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('card-menu-preview')), findsOneWidget);
+    hostFirst();
+    await closeMenu(tester);
+    // A tap on the name does nothing.
+    await tester.tap(name);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('card-menu')), findsNothing);
+    // A right-click: the same rows, no preview.
+    await tester.tapAt(tester.getCenter(name), buttons: kSecondaryMouseButton);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('card-menu-preview')), findsNothing);
+    hostFirst();
+    // 折叠 from the menu; the strip's menu still has the Host first.
+    await tester.tap(find.byKey(const Key('column-menu-fold-d1')));
+    await tester.pumpAndSettle();
+    expect(s.deviceFolded('d1'), isTrue);
+    await tester.tapAt(tester.getCenter(find.byKey(const Key('column-d1-folded'))), buttons: kSecondaryMouseButton);
+    await tester.pumpAndSettle();
+    hostFirst();
+    expect(find.descendant(of: find.byKey(const Key('column-menu-fold-d1')), matching: find.text('展开')), findsOneWidget);
+    await closeMenu(tester);
   });
 
   testWidgets('none_opens_setup', (tester) async {

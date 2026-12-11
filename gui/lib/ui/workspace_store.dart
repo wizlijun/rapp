@@ -73,8 +73,15 @@ List<Object?> _list(Object? v) {
 }
 
 class Workspace {
-  Workspace({List<AppRef>? favorites, List<Project>? projects, List<String>? freeZoneDevices})
+  Workspace(
+      {List<AppRef>? favorites,
+      List<Project>? projects,
+      List<String>? freeZoneDevices,
+      List<AppRef>? everywhere,
+      List<String>? everywhereDevices})
       : favorites = favorites ?? [],
+        everywhere = everywhere ?? [],
+        everywhereDevices = everywhereDevices ?? [],
         projects = projects ?? [],
         freeZoneDevices = freeZoneDevices ?? [];
   final List<AppRef> favorites;
@@ -83,6 +90,12 @@ class Workspace {
   /// The devices (9-digit ids) tagged with 自由区: their columns stay on its 全景 even with none of its sessions
   /// (project-devices spec). Order means nothing.
   final List<String> freeZoneDevices;
+
+  /// The sessions in 「所有项目」: in every project's scope. Synced as `e:` items, not in [toJson].
+  final List<AppRef> everywhere;
+
+  /// The devices in 「所有项目」: their columns stay on every scope's 全景. Synced as `a:` items, not in [toJson].
+  final List<String> everywhereDevices;
 
   Map<String, Object?> toJson() => {
         'version': workspaceVersion,

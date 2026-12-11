@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/ui/card_detail.dart';
 import 'package:rapp/ui/card_lines.dart';
+import 'package:rapp/ui/card_menu.dart' show CardMenu, CardMoreGlyph;
+import 'package:rapp/ui/controls.dart' show RappButton;
 import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/session_block.dart' show SessionCard, sessionBlockHeight, sessionBlockNoteHeight;
 import 'package:rapp/ui/system_font.dart' show fallbackTextSize;
@@ -162,30 +164,21 @@ void main() {
       expect(tester.widget<Text>(find.byKey(const Key('card-detail-title'))).maxLines, isNull);
     });
 
-    testWidgets('a long-press opens it; a button closes it, then does its work', (tester) async {
-      var picked = 0;
-      final l = cardLines(title: 't', kind: CardKind.gui, program: 'Safari');
-      await tester.pumpWidget(wrap(SizedBox(
-        width: 400,
-        child: SessionCard(
-          frameKey: const Key('f'),
-          lamp: Lamp.active,
-          title: 't',
-          second: const Text('Safari'),
-          spoken: 't',
-          detail: CardDetail(lines: l),
-          detailActions: [
-            CardDetailAction(key: const Key('act'), label: '做', onPick: (_, _) async => picked++),
-          ],
+    testWidgets('detail_has_only_close', (tester) async {
+      await tester.pumpWidget(wrap(Builder(
+        builder: (c) => TextButton(
+          key: const Key('open'),
+          onPressed: () => showCardDetail(c, CardDetail(lines: cardLines(title: 't', kind: CardKind.gui, program: 'Safari')), at: Offset.zero),
+          child: const Text('open'),
         ),
       )));
-      await tester.longPress(find.byKey(const Key('f')));
+      await tester.tap(find.byKey(const Key('open')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('card-detail')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('act')));
+      expect(find.descendant(of: find.byKey(const Key('card-detail')), matching: find.byType(RappButton)), findsOneWidget);
+      await tester.tap(find.byKey(const Key('card-detail-close')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('card-detail')), findsNothing);
-      expect(picked, 1);
     });
   });
 
@@ -267,14 +260,14 @@ void main() {
         spoken: 't',
         dashed: true,
         trailing: const Text('打开', key: Key('verb')),
-        mark: const SizedBox(key: Key('mark'), width: 44, height: 44),
+        menu: CardMenu(detail: CardDetail(lines: cardLines(title: 't', kind: CardKind.gui))),
       ),
     )));
     final title = tester.getRect(find.text(long));
     final verb = tester.getRect(find.byKey(const Key('verb')));
-    final mark = tester.getRect(find.byKey(const Key('mark')));
-    expect(title.right, greaterThan(mark.left), reason: 'the title runs over the controls\' column');
+    final more = tester.getRect(find.byKey(const Key('more-f')));
+    expect(title.right, greaterThan(more.left), reason: 'the title runs over the controls\' column');
     expect(verb.top, greaterThanOrEqualTo(title.bottom), reason: 'the verb is under the title, on the second line');
-    expect(mark.top, greaterThanOrEqualTo(title.bottom));
+    expect(tester.getRect(find.byType(CardMoreGlyph)).top, greaterThanOrEqualTo(title.bottom), reason: 'the 「⋯」 is on the second line');
   });
 }

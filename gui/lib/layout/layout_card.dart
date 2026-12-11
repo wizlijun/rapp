@@ -1,18 +1,20 @@
 // A layout as the session dropdown lists it (design §6.10): the one session card frame ([SessionCard]) with the
-// layout's own grid in small where the lamp goes, its title, and 「k 格 · 设备名…」 under it. Its ⋯, a right-click and a
-// long-press open the session cards' label menu (D11: 「改标题和备注…」, 「还原」 once it is named), with 「复制一份」
-// and 「删除」 after. With projects, its 「#」 (after ⋯) ticks them, and a right-click opens that list over the menu.
+// layout's own grid in small where the lamp goes, its title, and 「k 格 · 设备名…」 under it. A tap loads it; its 「⋯」, a
+// right-click and a long-press open the cards' one menu (card-menu spec §4): 「改标题和备注…」 first, 「复制一份」, 「还原」
+// once it is named, 「详情…」, the projects part while there are projects, and 「删除…」 last in red (it asks first).
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import '../labels.dart';
+import '../ui/card_detail.dart' show CardDetail;
+import '../ui/card_lines.dart' show cardLines;
+import '../ui/card_menu.dart';
 import '../ui/controls.dart' show RappButton;
 import '../ui/lamp.dart';
 import '../ui/main_state.dart';
-import '../ui/project_tags.dart';
-import '../ui/scope.dart' show tagCount;
-import '../ui/session_block.dart';
+import '../ui/project_tags.dart' show ProjectTarget;
+import '../ui/session_block.dart' show LabelEdit, SessionCard;
 import '../ui/tokens.dart';
 import 'layout_geometry.dart';
 import 'layout_model.dart';
@@ -56,40 +58,41 @@ class LayoutCard extends StatelessWidget {
     );
   }
 
-  /// 复制一份 and 删除, after the label's items.
-  List<LabelMenuExtra> _extras(BuildContext context, String title) => [
-        LabelMenuExtra(
-          key: const Key('layout-copy'),
-          label: '复制一份',
-          onPick: () async => state.copyLayout(layout.id),
-        ),
-        LabelMenuExtra(
-          key: const Key('layout-delete'),
-          label: '删除',
-          onPick: () async {
-            final yes =
-                await showDialog<bool>(context: context, builder: (_) => DeleteLayoutDialog(name: title)) == true;
-            if (yes) state.deleteLayout(layout.id);
-          },
-        ),
-      ];
+  /// The card's menu: the label rows, 复制一份, 详情…, the projects part, and 删除… (asked first) last.
+  CardMenu _menu(String title, String second, LabelEdit labels) => CardMenu(
+        detail: CardDetail(lines: cardLines(title: title, kind: null, others: [second]), note: layout.note),
+        primary: labelEditAction(labels),
+        actions: [
+          CardMenuAction(
+            key: const Key('layout-copy'),
+            label: '复制一份',
+            onPick: (_, _) async => state.copyLayout(layout.id),
+          ),
+        ],
+        destructive: [
+          CardMenuAction(
+            key: const Key('layout-delete'),
+            label: '删除…',
+            onPick: (c, _) async {
+              final yes = await showDialog<bool>(context: c, builder: (_) => DeleteLayoutDialog(name: title)) == true;
+              if (!yes) return;
+              try {
+                state.deleteLayout(layout.id);
+              } catch (e) {
+                state.say('删除失败：$e');
+              }
+            },
+          ),
+        ],
+        labels: labels,
+        projects: state.projects.isNotEmpty ? ProjectTarget.layout(state, layout.id) : null,
+      );
 
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final title = state.layoutName(layout, index);
     final second = layoutSecondLine(state, layout);
-    final labels = _labels, extras = _extras(context, title);
-    // With projects: the 「#」 after ⋯, and a right-click opens its tick list with the label items under it.
-    final tagged = state.projects.isNotEmpty;
-    Future<void> tagList(BuildContext context, Offset at, {bool withLabels = false}) => showTagList(
-          context,
-          at,
-          state: state,
-          layoutId: layout.id,
-          extras: withLabels ? labelMenuItems(labels, extras: extras) : const [],
-          onExtra: withLabels ? (v) => onLabelPick(context, v, labels) : null,
-        );
     return SessionCard(
       frameKey: Key('frame-layout-${layout.id}'),
       lamp: Lamp.idle,
@@ -106,30 +109,7 @@ class LayoutCard extends StatelessWidget {
         outside ? state.openLayoutOutside(layout.id) : state.loadLayout(layout.id);
         onTap?.call();
       },
-      // Right-click and long-press open the same menu as ⋯.
-      labels: labels,
-      menuExtras: extras,
-      onMenu: tagged ? (c, at) => tagList(c, at, withLabels: true) : null,
-      mark: tagged
-          ? TagMark(
-              count: tagCount(layout.projects, state.projects),
-              markKey: Key('tag-layout-${layout.id}'),
-              onTap: (at) => tagList(context, at),
-            )
-          : null,
-      trailing: Semantics(
-        button: true,
-        label: '布局 $title 的菜单',
-        child: GestureDetector(
-          key: Key('layout-more-${layout.id}'),
-          behavior: HitTestBehavior.opaque,
-          onTapUp: (d) => showLabelMenu(context, d.globalPosition, labels, extras: extras),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-            child: ExcludeSemantics(child: Text('⋯', style: TextStyle(color: t.muted))),
-          ),
-        ),
-      ),
+      menu: _menu(title, second, _labels),
     );
   }
 }

@@ -12,7 +12,7 @@ use std::path::{Component, Path, PathBuf};
 
 pub use decide::{decide, Decision};
 pub use kind::{classify_line, in_read_only, Verdict, BIG};
-pub use never::{allow_all, Never};
+pub use never::{agy_settings_arg, agy_settings_path, allow_all, Never};
 pub use prompt::classify_prompt;
 pub use words::{headline, project_of, Headline, Who};
 

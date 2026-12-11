@@ -1,6 +1,5 @@
-// A session card's long-press (card-lines spec, 长按): the card in full. The title unclipped, each part of the second
-// line named and whole, the program's own message, the note; then what the card's menu offers, so a touch screen
-// loses nothing it had on the long-press before. A right-click still opens the menu straight away.
+// The card in full (card-lines spec, 长按), which the card's menu opens with 「详情…」. The title unclipped, each part of
+// the second line named and whole, the program's own message, the note. One button, 「关闭」.
 import 'package:flutter/material.dart';
 
 import 'card_lines.dart';
@@ -26,58 +25,32 @@ class CardDetail {
       ].join('，');
 }
 
-/// A button under the detail: the detail closes, then [onPick] runs with the card's context and where it was
-/// pressed (a list opens there).
-class CardDetailAction {
-  const CardDetailAction({required this.label, required this.onPick, this.key, this.enabled = true});
-  final String label;
-  final Key? key;
-  final bool enabled;
-  final Future<void> Function(BuildContext context, Offset at) onPick;
-}
-
 /// Wider than this, the detail is a dialog; narrower (a phone), a sheet from the bottom.
 const cardDetailSheetBelow = 600.0;
 
-/// Shows [detail] with [actions] under it; [at] (global) is where the card was pressed.
-Future<void> showCardDetail(
-  BuildContext context,
-  CardDetail detail, {
-  required Offset at,
-  List<CardDetailAction> actions = const [],
-}) async {
+/// Shows [detail], with one button, 「关闭」; [at] (global) is where the card was pressed.
+Future<void> showCardDetail(BuildContext context, CardDetail detail, {required Offset at}) async {
   final wide = MediaQuery.sizeOf(context).width >= cardDetailSheetBelow;
-  Widget buttons(BuildContext c) => Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        alignment: WrapAlignment.end,
-        children: [
-          for (final a in actions)
-            RappButton.secondary(
-              key: a.key,
-              label: a.label,
-              onPressed: a.enabled ? () => Navigator.pop(c, a) : null,
-            ),
-          RappButton.secondary(
-            key: const Key('card-detail-close'),
-            label: '关闭',
-            onPressed: () => Navigator.pop(c),
-          ),
-        ],
+  Widget close(BuildContext c) => Align(
+        alignment: Alignment.centerRight,
+        child: RappButton.secondary(
+          key: const Key('card-detail-close'),
+          label: '关闭',
+          onPressed: () => Navigator.pop(c),
+        ),
       );
-  final CardDetailAction? picked;
   if (wide) {
-    picked = await showDialog<CardDetailAction>(
+    await showDialog<void>(
       context: context,
       builder: (c) => AlertDialog(
         key: const Key('card-detail'),
         scrollable: true,
         content: SizedBox(width: 380, child: CardDetailView(detail)),
-        actions: [buttons(c)],
+        actions: [close(c)],
       ),
     );
   } else {
-    picked = await showModalBottomSheet<CardDetailAction>(
+    await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
@@ -88,13 +61,12 @@ Future<void> showCardDetail(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [CardDetailView(detail), const SizedBox(height: 16), buttons(c)],
+            children: [CardDetailView(detail), const SizedBox(height: 16), close(c)],
           ),
         ),
       ),
     );
   }
-  if (picked != null && context.mounted) await picked.onPick(context, at);
 }
 
 /// The detail's body: the kind with its glyph, the title (wraps, selectable), the named rows, the message.
