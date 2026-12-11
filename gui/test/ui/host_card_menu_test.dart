@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/components_model.dart';
 import 'package:rapp/host_presence.dart';
-import 'package:rapp/hub_client.dart' show TermRow;
+import 'package:rapp/host_settings_model.dart';
+import 'package:rapp/hub_client.dart' show TermPs, TermRow;
 import 'package:rapp/paths.dart';
 import 'package:rapp/ui/card_detail.dart';
 import 'package:rapp/ui/card_lines.dart';
@@ -22,8 +23,19 @@ class _State extends MainState {
   final said = <String>[];
   Object? endError;
 
-  /// The Host's terminal as the device lists it now.
+  /// The Host's terminal as the device lists it now, and its state.
   String? hostTerm = 'term:pty:7';
+  TermPs? ps;
+
+  /// What each 重新上岗 answers, in turn.
+  final restartReplies = <HostActResult>[];
+  final restarts = <String>[];
+
+  @override
+  Future<HostActResult?> restartHost(String deviceId, {bool reveal = true}) async {
+    restarts.add(deviceId);
+    return restartReplies.removeAt(0);
+  }
 
   /// The device's components, as 下岗 from the menu reaches them.
   ComponentsSource? components;
@@ -36,7 +48,7 @@ class _State extends MainState {
 
   @override
   TermRow? hostRowOf(String deviceId) => switch (hostTerm) {
-        final id? => TermRow(id, 'host', 'claude', null, 1, 0, 1, false, false, hostAgent: true),
+        final id? => TermRow(id, 'host', 'claude', null, 1, 0, 1, false, false, hostAgent: true, ps: ps),
         _ => null,
       };
 
@@ -113,7 +125,8 @@ void main() {
     expect(m.primary!.key, const Key('host-menu-settings'));
     expect(m.primary!.label, '设置…');
     expect(m.destructive.map((a) => (a.key, a.label)), [(const Key('host-menu-retire'), '下岗…')]);
-    expect(m.actions, isEmpty);
+    // 重新上岗… among its own rows; 下岗… stays last.
+    expect(m.actions.map((a) => (a.key, a.label)), [(const Key('host-menu-restart'), '重新上岗…')]);
     // It follows its device's column: no projects part (card-menu spec §5.2).
     expect(m.projects, isNull);
   });
@@ -242,5 +255,35 @@ void main() {
     await tester.pumpAndSettle();
     await f;
     expect(st.log.where((l) => l.startsWith('set')), hasLength(1));
+  });
+
+  testWidgets('重新上岗 from the menu: asks (saying what it cuts off), then says how it went', (tester) async {
+    await open(tester, const []);
+    st.ps = const TermPs('blocked');
+    unawaited(showCardMenu(ctx, const Offset(100, 100), hostCardMenu(st, 'd1', detail: detail)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('host-menu-restart')));
+    await tester.pumpAndSettle();
+    expect(find.text(hostRestartQuestion('小明', '等你确认')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('host-restart-cancel')));
+    await tester.pumpAndSettle();
+    expect(st.restarts, isEmpty);
+
+    st.ps = null;
+    st.restartReplies.addAll(const [HostActResult(ok: false, error: '终端没回来'), HostActResult(ok: true, resumed: true)]);
+    unawaited(showCardMenu(ctx, const Offset(100, 100), hostCardMenu(st, 'd1', detail: detail)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('host-menu-restart')));
+    await tester.pumpAndSettle();
+    expect(find.text(hostRestartQuestion('小明', null)), findsOneWidget);
+    await tester.tap(find.byKey(const Key('host-restart-ok')));
+    await tester.pumpAndSettle();
+    // Not taken: why, and 重试.
+    expect(find.text('没生效：终端没回来'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('host-act-retry')));
+    await tester.pumpAndSettle();
+    expect(st.restarts, ['d1', 'd1']);
+    expect(st.said, ['小明重新上岗了，接着刚才的对话']);
+    expect(find.byKey(const Key('host-act-problem')), findsNothing);
   });
 }
