@@ -12,7 +12,9 @@ import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/phone/widgets.dart' show phoneTap;
 import 'package:rapp/ui/bar_icon.dart' show barIconTap;
 import 'package:rapp/platform_caps.dart';
+import 'package:rapp/state/share_link_doc.dart';
 import 'package:rapp/term/files_api.dart';
+import 'package:rapp/term/link_api.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/view/beside.dart';
 import 'package:rapp/view/copy_page.dart';
@@ -29,6 +31,27 @@ class _Net extends HttpOverrides {
     clients++;
     return super.createHttpClient(context);
   }
+}
+
+/// Makes links and remembers whom it was asked for what.
+class _Links implements LinkApi {
+  final calls = <(String, String?, String)>[];
+  @override
+  Future<Linked> link(String device, {String? term, required String path, required Map<String, Object> settings}) async {
+    calls.add((device, term, path));
+    return const Linked('https://s.example/x');
+  }
+}
+
+/// What is copied, from now on.
+List<String> clipboard(WidgetTester t) {
+  final copied = <String>[];
+  t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (c) async {
+    if (c.method == 'Clipboard.setData') copied.add((c.arguments as Map)['text'] as String);
+    return null;
+  });
+  addTearDown(() => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+  return copied;
 }
 
 /// The path of a file on the list is the path of its copy here.
@@ -202,7 +225,8 @@ void main() {
       double scale = 1,
       RappTheme theme = RappTheme.matrix,
       String? source,
-      PreviewOf? preview}) async {
+      PreviewOf? preview,
+      ShareLinkTarget? link}) async {
     t.view.physicalSize = size;
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -221,7 +245,8 @@ void main() {
                   device: '111',
                   staleLine: stale,
                   beside: beside,
-                  preview: preview)),
+                  preview: preview,
+                  link: link)),
           child: const Text('go'),
         ),
       ),
@@ -1133,6 +1158,27 @@ void main() {
     await show(t, 'words');
     expect(t.getSize(find.byKey(const Key('doc-share'))).height, greaterThanOrEqualTo(barIconTap), reason: 'the top bar\'s tap target');
     await t.tap(find.byTooltip('分享'));
+    await t.pump();
+    expect(calls, [('share', '$dir/a.md')]);
+  });
+
+  testWidgets('the DocBar 分享 offers 分享外链 for a file of a session', (t) async {
+    final links = _Links(), copied = clipboard(t);
+    final doc = ShareLinkDoc(localDir: () => dir)..set(base: 'https://s.example', key: 'k', expiry: ShareExpiry.d30);
+    File('$dir/a.md').writeAsStringSync('words');
+    await open(t, 'a.md', link: ShareLinkTarget(api: links, doc: doc, device: '111', term: 't', path: '/w/docs/a.md'));
+    await t.tap(find.byKey(const Key('doc-share')));
+    await t.pumpAndSettle();
+    expect(find.text('分享文件'), findsOneWidget);
+    await t.tap(find.byKey(const Key('share-link')));
+    await t.pumpAndSettle();
+    expect(links.calls, [('111', 't', '/w/docs/a.md')]);
+    expect(copied, ['https://s.example/x']);
+    expect(find.text('链接已复制，30 天后失效'), findsOneWidget);
+    expect(calls, isEmpty, reason: 'the file itself is not shared');
+    await t.tap(find.byKey(const Key('doc-share')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('share-file')));
     await t.pump();
     expect(calls, [('share', '$dir/a.md')]);
   });

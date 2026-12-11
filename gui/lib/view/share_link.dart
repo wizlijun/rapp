@@ -77,17 +77,29 @@ Future<void> shareAsLink(
   }
 }
 
-/// The 分享 menu: both ways when a link can be made, else [file] at once.
-Future<void> shareMenu(BuildContext context, {required Future<void> Function() file, ShareLinkTarget? link, Rect? at}) async {
+/// Where [context]'s box is on the screen, for a menu under it; null when it has none.
+Rect? boxOf(BuildContext context) {
+  final box = context.findRenderObject();
+  return box is RenderBox && box.hasSize ? box.localToGlobal(Offset.zero) & box.size : null;
+}
+
+/// The 分享 menu: both ways when a link can be made, else [file] at once. [fileLabel] names [file] in the menu.
+Future<void> shareMenu(BuildContext context,
+    {required Future<void> Function() file, ShareLinkTarget? link, Rect? at, String fileLabel = '分享文件'}) async {
   if (link == null) return file();
   final size = MediaQuery.sizeOf(context);
-  final p = at?.bottomLeft ?? Offset(size.width - 8, MediaQuery.paddingOf(context).top + kToolbarHeight);
+  // Under the button, toward the middle of the screen.
+  final p = at == null
+      ? Offset(size.width - 8, MediaQuery.paddingOf(context).top + kToolbarHeight)
+      : at.center.dx > size.width / 2
+          ? at.bottomRight
+          : at.bottomLeft;
   final pick = await showRappMenu<String>(
     context,
     position: menuAt(context, p),
-    items: const [
-      RappMenuItem(value: 'file', label: '分享文件', key: Key('share-file')),
-      RappMenuItem(value: 'link', label: '分享外链', key: Key('share-link')),
+    items: [
+      RappMenuItem(value: 'file', label: fileLabel, key: const Key('share-file')),
+      const RappMenuItem(value: 'link', label: '分享外链', key: Key('share-link')),
     ],
   );
   if (pick == 'file') return file();

@@ -9,6 +9,7 @@ import '../ui/controls.dart';
 import '../ui/load_row.dart' show memBytes;
 import '../ui/tokens.dart';
 import 'browser.dart';
+import 'share_link.dart' show boxOf, shareMenu;
 import 'show_copy.dart';
 import 'viewer_page.dart' show KeepKeys, askForOriginal;
 
@@ -68,7 +69,10 @@ class _VideoPreviewPageState extends State<VideoPreviewPage> {
     }
   }
 
-  Future<void> _share() async {
+  /// The menu under the button, whose [at] is given.
+  Future<void> _share(BuildContext at) => shareMenu(context, file: _shareFile, link: widget.file.link, at: boxOf(at));
+
+  Future<void> _shareFile() async {
     try {
       await mobileChannel.share(_original ?? widget.file.path);
     } catch (_) {
@@ -142,7 +146,7 @@ class _VideoPreviewPageState extends State<VideoPreviewPage> {
                   child: Text(nameOf(widget.file.source),
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: style?.copyWith(fontWeight: FontWeight.w600)),
                 ),
-                _top('share', '分享', _share, style),
+                Builder(builder: (at) => _top('share', '分享', () => _share(at), style)),
                 _top('done', '完成', () => closeBrowser(context), style),
               ]),
             ),

@@ -742,6 +742,7 @@ class MainState extends ChangeNotifier {
         askOver: _askOver,
         opens: () => id == data.deviceId() ? false : files()?.opens,
         beside: (source) => _besideOf(api, id, app, source),
+        linkOf: (source) => linkTarget(id, app, source),
         openApp: (app, name) {
           if (currentKey == key && !overview && !logs && !(phoneForm && !phoneInSession)) {
             unawaited(openOrSwitch(id, app, name));
@@ -805,6 +806,7 @@ class MainState extends ChangeNotifier {
         askOver: _askOver,
         opens: () => device == data.deviceId() ? false : opens,
         beside: (source) => _besideOf(api, device, term, source),
+        linkOf: (source) => linkTarget(device, term, source),
         // Who closes the list stops its opener.
         openApp: (app, name) {
           unawaited(openOrSwitch(device, app, name));

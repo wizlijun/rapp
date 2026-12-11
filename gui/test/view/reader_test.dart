@@ -6,8 +6,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/mobile_channel.dart';
+import 'package:rapp/state/share_link_doc.dart';
+import 'package:rapp/term/link_api.dart';
 import 'package:rapp/term/files_api.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/view/beside.dart';
@@ -38,6 +41,27 @@ class _Channel extends Fake implements MobileChannel {
 
   @override
   Future<void> share(String path) async => shared.add(path);
+}
+
+/// Makes links and remembers whom it was asked for what.
+class _Links implements LinkApi {
+  final calls = <(String, String?, String)>[];
+  @override
+  Future<Linked> link(String device, {String? term, required String path, required Map<String, Object> settings}) async {
+    calls.add((device, term, path));
+    return const Linked('https://s.example/x');
+  }
+}
+
+/// What is copied, from now on.
+List<String> clipboard(WidgetTester t) {
+  final copied = <String>[];
+  t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (c) async {
+    if (c.method == 'Clipboard.setData') copied.add((c.arguments as Map)['text'] as String);
+    return null;
+  });
+  addTearDown(() => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+  return copied;
 }
 
 class _Beside implements Beside {
@@ -217,6 +241,25 @@ void main() {
     await t.tap(find.byKey(DocAction.back.key));
     await t.pumpAndSettle();
     expect(find.byType(ReaderPage), findsNothing);
+  });
+
+  testWidgets('a followed link keeps 分享外链, with the path the file has on its device', (t) async {
+    final links = _Links(), copied = clipboard(t);
+    final doc = ShareLinkDoc(localDir: () => dir)..set(base: 'https://s.example', key: 'k', expiry: ShareExpiry.d7);
+    File('$dir/a.md').writeAsStringSync('# a');
+    File('$dir/b.md').writeAsStringSync('# b');
+    final link = ShareLinkTarget(api: links, doc: doc, device: '111', term: 't', path: '/w/docs/a.md');
+    await open(t, ViewFile(path: '$dir/a.md', source: '/w/docs/a.md', device: '111', link: link));
+    ch.bus.add(ReaderOpen(id(), 'b.md'));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(DocAction.share.key));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('share-link')));
+    await t.pumpAndSettle();
+    expect(links.calls, [('111', 't', '/w/docs/b.md')]);
+    expect(copied, ['https://s.example/x']);
+    expect(ch.shared, isEmpty);
+    expect(find.text('链接已复制，7 天后失效'), findsOneWidget);
   });
 
   testWidgets('完成 closes every page it opened and leaves what was under', (t) async {
