@@ -12,6 +12,11 @@ class StepSlider extends StatefulWidget {
     required this.index,
     required this.word,
     this.custom = false,
+    this.unset = false,
+    this.detail,
+    this.height = 48,
+    this.labelWidth = 140,
+    this.wordWidth = 110,
     this.onChanged,
   });
   final String label, en, word;
@@ -21,6 +26,18 @@ class StepSlider extends StatefulWidget {
 
   /// The value is the owner's own, not one of the five stops: the word gets 「（自定）」.
   final bool custom;
+
+  /// Not set yet (the soul matrix's 未设): the knob sits faded on the middle stop and the word is 「未设」; any tap sets it.
+  final bool unset;
+
+  /// The whole sentence of this stop, floated up while the slider is held (and on hover); none: nothing floats.
+  final String? detail;
+
+  /// The row's height: 48 (the touch size) unless the page is short of room.
+  final double height;
+
+  /// The name's column and the word's: narrower on a phone, where the track would be left too short.
+  final double labelWidth, wordWidth;
   final ValueChanged<int>? onChanged;
 
   @override
@@ -35,7 +52,7 @@ class _StepSliderState extends State<StepSlider> {
   int _stop(double f) => (f * 4).round();
 
   void _set(int i) {
-    if (i != widget.index) widget.onChanged?.call(i);
+    if (i != widget.index || widget.unset) widget.onChanged?.call(i);
   }
 
   @override
@@ -44,20 +61,21 @@ class _StepSliderState extends State<StepSlider> {
     final text = Theme.of(context).textTheme;
     final enabled = widget.onChanged != null;
     final shown = _drag ?? widget.index / 4;
-    final word = widget.custom ? '${widget.word}（自定）' : widget.word;
+    final word = widget.unset ? unsetWord : (widget.custom ? '${widget.word}（自定）' : widget.word);
+    final h = widget.height;
     return Semantics(
       slider: true,
-      value: widget.word,
-      increasedValue: widget.word,
-      decreasedValue: widget.word,
+      value: word,
+      increasedValue: word,
+      decreasedValue: word,
       onIncrease: enabled && widget.index < 4 ? () => widget.onChanged!(widget.index + 1) : null,
       onDecrease: enabled && widget.index > 0 ? () => widget.onChanged!(widget.index - 1) : null,
       excludeSemantics: true,
       child: SizedBox(
-        height: 48,
+        height: h,
         child: Row(children: [
           SizedBox(
-            width: 140,
+            width: widget.labelWidth,
             child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(widget.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyLarge?.copyWith(color: t.text)),
               Text(
@@ -71,7 +89,7 @@ class _StepSliderState extends State<StepSlider> {
           Expanded(
             child: LayoutBuilder(builder: (context, box) {
               final w = box.maxWidth;
-              return GestureDetector(
+              final track = GestureDetector(
                 key: const Key('step-track'),
                 behavior: HitTestBehavior.opaque,
                 onTapUp: enabled ? (d) => _set(_stop(_frac(d.localPosition.dx, w))) : null,
@@ -85,13 +103,17 @@ class _StepSliderState extends State<StepSlider> {
                       }
                     : null,
                 onHorizontalDragCancel: enabled ? () => setState(() => _drag = null) : null,
-                child: CustomPaint(size: Size(w, 48), painter: _TrackPainter(t, shown, enabled)),
+                child: CustomPaint(size: Size(w, h), painter: _TrackPainter(t, shown, enabled, faded: widget.unset && _drag == null)),
               );
+              final detail = widget.detail;
+              return detail == null
+                  ? track
+                  : Tooltip(message: detail, triggerMode: TooltipTriggerMode.longPress, preferBelow: false, child: track);
             }),
           ),
           const SizedBox(width: 18),
           SizedBox(
-            width: 110,
+            width: widget.wordWidth,
             child: Text(word, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.right, style: text.bodyLarge?.copyWith(color: t.on)),
           ),
         ]),
@@ -100,11 +122,17 @@ class _StepSliderState extends State<StepSlider> {
   }
 }
 
+/// What an unset slider says on the right.
+const unsetWord = '未设';
+
 class _TrackPainter extends CustomPainter {
-  const _TrackPainter(this.t, this.frac, this.enabled);
+  const _TrackPainter(this.t, this.frac, this.enabled, {this.faded = false});
   final RappTokens t;
   final double frac;
   final bool enabled;
+
+  /// Not set: the knob and the filled part faded.
+  final bool faded;
 
   @override
   void paint(Canvas c, Size s) {
@@ -112,7 +140,8 @@ class _TrackPainter extends CustomPainter {
     final y = s.height / 2;
     final x0 = inset, x1 = s.width - inset;
     final x = x0 + (x1 - x0) * frac;
-    final on = enabled ? t.on : t.muted;
+    final solid = enabled ? t.on : t.muted;
+    final on = faded ? solid.withValues(alpha: solid.a * .35) : solid;
     c.drawLine(Offset(x0, y), Offset(x1, y), Paint()..color = t.line..strokeWidth = 8..strokeCap = StrokeCap.round);
     c.drawLine(Offset(x0, y), Offset(x, y), Paint()..color = on..strokeWidth = 8..strokeCap = StrokeCap.round);
     for (var i = 0; i < 5; i++) {
@@ -125,5 +154,5 @@ class _TrackPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _TrackPainter o) => o.t != t || o.frac != frac || o.enabled != enabled;
+  bool shouldRepaint(covariant _TrackPainter o) => o.t != t || o.frac != frac || o.enabled != enabled || o.faded != faded;
 }
