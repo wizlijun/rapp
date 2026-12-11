@@ -127,7 +127,6 @@ pub struct Status {
     pub base: Option<String>,
     /// Whether a program in it reported a command that takes its session up again (never the command). A run without
     /// the field has none. Read it with [`Status::resume`].
-    #[cfg(unix)]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resume: bool,
     /// What was typed in the window to the card shown there ([`card`]); kept until another card or none is shown. Read it
@@ -185,12 +184,7 @@ impl Status {
 
     /// Whether it can be taken up again by a command a program reported; always false where no program reports one.
     pub fn resume(&self) -> bool {
-        #[cfg(unix)]
-        {
-            self.resume
-        }
-        #[cfg(not(unix))]
-        false
+        self.resume
     }
 
     /// What was typed in the window to the card shown there; none where no window answers.

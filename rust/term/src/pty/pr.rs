@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+#[cfg(unix)]
 use std::io::Read;
 use std::time::{Duration, Instant};
 
@@ -56,7 +57,13 @@ impl Token {
     /// 32 random bytes as 43 characters of `A-Z a-z 0-9 _ -`; none when the system gives no random bytes.
     pub fn new() -> Option<Token> {
         let mut raw = [0u8; 32];
+        #[cfg(unix)]
         std::fs::File::open("/dev/urandom").ok()?.read_exact(&mut raw).ok()?;
+        #[cfg(windows)]
+        {
+            use rand::RngCore;
+            rand::rng().fill_bytes(&mut raw);
+        }
         Some(Token(URL_SAFE_NO_PAD.encode(raw)))
     }
 
@@ -246,9 +253,14 @@ fn text(v: &[u8]) -> Option<String> {
     (!s.chars().any(char::is_control)).then_some(s)
 }
 
+fn is_abs(s: &str) -> bool {
+    s.starts_with('/')
+        || (cfg!(windows) && matches!(s.as_bytes(), [d, b':', b'\\' | b'/', ..] if d.is_ascii_alphabetic()))
+}
+
 /// Whether `s` can be the first word: a name, or an absolute path.
 fn program(s: &str) -> bool {
-    s.starts_with('/') || !(s.is_empty() || s.starts_with('-') || s.contains(['/', '\\']))
+    is_abs(s) || !(s.is_empty() || s.starts_with('-') || s.contains(['/', '\\']))
 }
 
 /// Parses what is before `:mac=`. `pid` and `time` are read by [`number`].
@@ -272,7 +284,7 @@ fn parse(signed: &[u8]) -> Option<Said> {
         }
     }
     let cwd = match get(b"cwd") {
-        Some(v) => Some(text(v).filter(|d| d.starts_with('/'))?),
+        Some(v) => Some(text(v).filter(|d| is_abs(d))?),
         None => None,
     };
     let argv = match (get(b"argv"), get(b"clear")) {

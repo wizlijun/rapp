@@ -127,7 +127,7 @@ fn parse_procargs2(buf: &[u8], env: bool) -> Option<LaunchInfo> {
 }
 
 /// Of `KEY=value` entries, only the `ENV_KEPT` ones.
-fn kept_env<'a>(entries: impl Iterator<Item = &'a [u8]>) -> Vec<(String, String)> {
+pub(super) fn kept_env<'a>(entries: impl Iterator<Item = &'a [u8]>) -> Vec<(String, String)> {
     entries
         .filter_map(|e| {
             let eq = e.iter().position(|&b| b == b'=')?;
@@ -323,7 +323,12 @@ pub(super) fn cwd(pid: i32) -> Option<PathBuf> {
     std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
+pub(super) fn cwd(pid: i32) -> Option<PathBuf> {
+    super::fg_win::cwd(pid)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub(super) fn cwd(_pid: i32) -> Option<PathBuf> {
     None
 }
@@ -353,7 +358,17 @@ pub fn proc_of(pid: u32) -> Option<super::pr::Proc> {
     parse_proc(&read("stat")?, &read("status")?)
 }
 
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
+#[cfg(windows)]
+pub fn proc_of(pid: u32) -> Option<super::pr::Proc> {
+    super::fg_win::proc_of(pid)
+}
+
+#[cfg(windows)]
+pub fn own_uid() -> u32 {
+    super::fg_win::own_uid()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub fn proc_of(_pid: u32) -> Option<super::pr::Proc> {
     None
 }
@@ -407,7 +422,16 @@ pub fn launch_info(pid: i32) -> Option<LaunchInfo> {
 }
 
 /// The argv of process `pid` and, of its starting environment, only the `ENV_KEPT` entries; none when unreadable.
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
+pub fn launch_info(pid: i32) -> Option<LaunchInfo> {
+    if pid <= 0 {
+        return None;
+    }
+    super::fg_win::launch_info(pid)
+}
+
+/// The argv of process `pid` and, of its starting environment, only the `ENV_KEPT` entries; none when unreadable.
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub fn launch_info(_pid: i32) -> Option<LaunchInfo> {
     None
 }
@@ -415,18 +439,22 @@ pub fn launch_info(_pid: i32) -> Option<LaunchInfo> {
 /// The file process `pid` runs the program `prog` from, to run it again for something else: what it was started as, or for a
 /// script the file its interpreter was given; one given from `cwd` (`./agy`) there. None when that cannot be read, or it is
 /// no file of that name.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub fn program_path(pid: i32, prog: &str, cwd: Option<&std::path::Path>) -> Option<PathBuf> {
     if pid <= 0 {
         return None;
     }
     let (argv, _) = launch_info(pid)?;
     let whole = |p: PathBuf| if p.is_absolute() { Some(p) } else { cwd.map(|d| d.join(p)) };
-    exe_path(pid).into_iter().chain(argv.get(1).map(PathBuf::from)).filter_map(whole).find(|p| prog_name(&p.to_string_lossy()) == prog)
+    exe_path(pid)
+        .into_iter()
+        .chain(argv.get(1).map(PathBuf::from))
+        .filter_map(whole)
+        .find(|p| prog_name(&p.to_string_lossy()).eq_ignore_ascii_case(prog))
 }
 
 /// The file process `pid` runs the program `prog` from: none here, where that is not read.
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub fn program_path(_pid: i32, _prog: &str, _cwd: Option<&std::path::Path>) -> Option<PathBuf> {
     None
 }
@@ -459,8 +487,17 @@ pub fn program_env(pid: i32) -> Option<Vec<(std::ffi::OsString, std::ffi::OsStri
     (!env.is_empty()).then_some(env)
 }
 
+/// The whole starting environment of process `pid`, to run its program again as it runs; kept nowhere. None when unreadable.
+#[cfg(windows)]
+pub fn program_env(pid: i32) -> Option<Vec<(std::ffi::OsString, std::ffi::OsString)>> {
+    if pid <= 0 {
+        return None;
+    }
+    super::fg_win::program_env(pid)
+}
+
 /// The whole starting environment of process `pid`: none here, where it is not read.
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub fn program_env(_pid: i32) -> Option<Vec<(std::ffi::OsString, std::ffi::OsString)>> {
     None
 }
@@ -492,6 +529,12 @@ fn exe_path(pid: i32) -> Option<PathBuf> {
     std::fs::read_link(format!("/proc/{pid}/exe")).ok()
 }
 
+/// The path process `pid` was started from.
+#[cfg(windows)]
+fn exe_path(pid: i32) -> Option<PathBuf> {
+    super::fg_win::exe_path(pid)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -519,8 +562,7 @@ mod tests {
         }
     }
 
-    // Windows: no reader of another process yet (the fallbacks above answer None).
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     #[test]
     fn launch_info_reads_argv_and_only_the_kept_env() {
         // This test binary, not /bin/sleep: macOS keeps the environment of its own (platform) programs unreadable.
@@ -536,7 +578,7 @@ mod tests {
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         let got = {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
             loop {
@@ -547,7 +589,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         };
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", windows)))]
         let got = launch_info(child.id() as i32);
         let all = program_env(child.id() as i32).unwrap_or_default();
         let _ = child.kill();
