@@ -425,6 +425,21 @@ mod tests {
         assert!(u.bytes <= MAX_BYTES && u.lines.len() == 7, "{} {}", u.bytes, u.lines.len());
     }
 
+    /// The time this thread has been running: what the work cost, however busy the machine is with other things.
+    fn cpu_time() -> std::time::Duration {
+        #[cfg(unix)]
+        {
+            let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+            assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) }, 0);
+            std::time::Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
+        }
+        #[cfg(not(unix))]
+        {
+            static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+            START.get_or_init(std::time::Instant::now).elapsed()
+        }
+    }
+
     /// With one character over and over there are too many ways to tell where the command is: nothing of the screen is kept.
     #[test]
     fn a_search_that_takes_too_long_masks_all() {
@@ -434,11 +449,12 @@ mod tests {
                 let mut u = Unkept::default();
                 // It ends nowhere on the screen.
                 (0..7).for_each(|i| u.add(&format!("{}{i}", &line[i + 1..]), false));
-                let t = std::time::Instant::now();
+                let t = cpu_time();
                 let found = u.find(&rows(row, n));
-                println!("{cols} × {n}: {:?}", t.elapsed());
+                let took = cpu_time() - t;
+                println!("{cols} × {n}: {took:?}");
                 assert_eq!(found, [(0, n - 1)]);
-                assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+                assert!(took.as_secs() < 5, "{took:?}");
             }
         }
         // Not so with a screen full of other things, and as many commands as are remembered.
@@ -447,9 +463,9 @@ mod tests {
         u.add(SQL, false);
         let mut screen = rows("curl: (6) could not resolve host example.com; see https://curl.se/c".repeat(3), 300);
         screen[200].0 = format!("$ {SQL}");
-        let t = std::time::Instant::now();
+        let t = cpu_time();
         assert_eq!(u.find(&screen), [(200, 200)]);
-        println!("a full screen: {:?}", t.elapsed());
+        println!("a full screen: {:?}", cpu_time() - t);
     }
 
     /// The screens of a program that stops each second must not keep the thread busy.
@@ -458,8 +474,9 @@ mod tests {
         let mut u = Unkept::default();
         (0..MAX_LINES).for_each(|i| u.add(&format!("K={i} {}", "ab ".repeat(200)), false));
         let rows: Vec<(String, bool)> = (0..250).map(|_| ("ab ".repeat(66), true)).collect();
-        let t = std::time::Instant::now();
+        let t = cpu_time();
         u.find(&rows);
-        assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+        let took = cpu_time() - t;
+        assert!(took.as_secs() < 5, "{took:?}");
     }
 }
