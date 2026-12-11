@@ -44,6 +44,14 @@ void main() {
     expect(c.single.text, endsWith(' and more'));
   });
 
+  test('a url the CLI broke at the edge joins with no blank', () {
+    const head = '⏺ see https://github.com/';
+    const rest = 'acme/proj/pull/12345';
+    final cut = 30 - textWidth(head);
+    final b = _rf([head + rest.substring(0, cut), '  ${rest.substring(cut)}，好了'], cols: 30);
+    expect(b.single.text, 'see https://github.com/$rest，好了');
+  });
+
   test('protocol wrapped marks glue rows before guessing', () {
     final b = reflow(['⏺ abc', 'def'], wrapped: [true, false], cols: 5);
     expect(b.single.text, 'abcdef');

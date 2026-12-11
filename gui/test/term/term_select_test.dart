@@ -240,6 +240,26 @@ void main() {
     // Words that are no known file are not joined.
     expect(linksIn(0, 1, at({0: 'see a/b', 1: 'c.md'}), (_) => false, files: g), isEmpty);
   });
+  test('a url a program broke at the edge is one link; one that fit is not joined', () {
+    // A 30-column screen; the program wraps at 28 and indents by 2.
+    final rows = {
+      0: '⏺ see https://github.com/acme',
+      1: '  /proj/pull/12345，好了',
+      2: '  done',
+    };
+    final pad = {for (final e in rows.entries) e.key: e.value.padRight(30)};
+    final links = linksIn(0, 2, at(pad), (_) => false);
+    expect(links.map((l) => (l.y, l.x0, l.x1, what(l.target))).toList(), [
+      (0, 6, 29, 'https://github.com/acme/proj/pull/12345'),
+      (1, 2, 18, 'https://github.com/acme/proj/pull/12345'),
+    ]);
+    // Short of the edge: the row ended for real, the next word is its own.
+    final short = {0: '⏺ see https://a.io/x'.padRight(30), 1: '  /etc is a folder'.padRight(30), 2: 'x' * 29};
+    expect(linksIn(0, 1, at(short), (_) => false).map((l) => what(l.target)).toList(), ['https://a.io/x']);
+    // At the edge but the two words would fit a row: not one word.
+    final fits = {0: 'abcdefghijklmnopq https://a.io'.padRight(30), 1: '  /b more'.padRight(30)};
+    expect(linksIn(0, 1, at(fits), (_) => false).map((l) => what(l.target)).toList(), ['https://a.io']);
+  });
   test('broken words are joined as the device joins them', () {
     expect(brokenWords(['│ docs/lo │', '│ ng.md   │', 'x y']).map((w) => (w.text, w.first)).toList(), [
       ('docs/long.md', 7),
