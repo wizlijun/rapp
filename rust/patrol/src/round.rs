@@ -189,11 +189,9 @@ impl Patrol {
         let crew = terms::crew(&rows);
         let is_crew = |id: &str| crew.contains(id);
         let bad: Vec<&Row> = if cfg.report.bad { diff.bad.iter().filter(|r| !is_crew(&r.id)).collect() } else { Vec::new() };
-        if cfg.report.bad {
-            for r in diff.bad.iter().filter(|r| is_crew(&r.id)) {
-                let what = if r.state == "blocked" { "在等回答" } else { "出错了" };
-                wakes.push(format!("小弟 {} 停在 {what}", r.name));
-            }
+        for r in diff.bad.iter().filter(|r| is_crew(&r.id)) {
+            let what = if r.state == "blocked" { "在等回答" } else { "出错了" };
+            wakes.push(format!("小弟 {} 停在 {what}", r.name));
         }
         let back: Vec<&terms::Back> = if cfg.report.recovered { diff.back.iter().filter(|b| !is_crew(&b.row.id)).collect() } else { Vec::new() };
         if !bad.is_empty() || !back.is_empty() {
@@ -965,6 +963,16 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
         let (o, sent) = h.round(at(10, 9, 30), Ok(rows), true);
         assert_eq!(sent[0].1, "12-10 09:30 终端 nz（claude，目录 /w）停在 error，出错了，请去看一下；本机 4 个终端，没有别的 error 或 blocked");
         assert!(o.wakes.is_empty());
+    }
+
+    #[test]
+    fn crew_wakes_even_when_bad_reports_are_off() {
+        let h = Host::new();
+        std::fs::write(h.dir().join("rapp-host.json"), r#"{"report": {"bad": false}}"#).unwrap();
+        crew_start(&h);
+        let (o, sent) = h.round(at(10, 9, 15), Ok(crew_rows("blocked", "working")), true);
+        assert!(!keys(&sent).contains(&"patrol"), "{sent:?}");
+        assert_eq!(o.wakes, ["小弟 na 停在 在等回答"]);
     }
 
     #[test]
