@@ -2428,6 +2428,19 @@ async fn a_name_is_never_another_terminals() {
     w.stop().await;
 }
 
+/// A name nobody asked for, the program's own, makes no copy: the second `cat` is `cat-2`, and `cat` is the first alone.
+#[tokio::test]
+async fn a_default_name_makes_no_copy() {
+    let w = Worker::start(None).await;
+    let _first = Window::start(&w.pty_dir(), &["--", "/bin/cat"]);
+    let first = id_of(&w.pty_dir(), "cat").await;
+    let _second = Window::start(&w.pty_dir(), &["--", "/bin/cat"]);
+    let second = id_of(&w.pty_dir(), "cat-2").await;
+    assert_eq!(find(&w, "cat").await["term"], json!(first));
+    assert_eq!(find(&w, "cat-2").await["term"], json!(second));
+    w.stop().await;
+}
+
 /// After a restart of the service nobody knows which holder has which id. Its snapshot says: a terminal whose holder is
 /// there but gives no status is not gone.
 #[tokio::test]
