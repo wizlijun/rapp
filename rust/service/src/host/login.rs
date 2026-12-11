@@ -14,6 +14,8 @@ pub struct Need {
     pub tool: &'static str,
     pub cmd: &'static str,
     pub or: Option<&'static str>,
+    /// The screen is the tool's own sign-in page (a menu): nothing may be typed into it, Return would pick for the user.
+    pub menu: bool,
 }
 
 /// One tool: its program, what it is to do, and how its own error looks on screen.
@@ -28,14 +30,22 @@ struct Tool {
     ways: &'static [&'static str],
     /// A row the tool begins its own answer with: an error above one is older than what the Host said since.
     said: Option<&'static str>,
+    /// What a row of the tool's own sign-in page begins with (no mark): the screen is that page.
+    menus: &'static [&'static str],
+    /// What a row under the input box says while there is no sign-in (with one of `ways`): only the tool draws there.
+    footer: &'static [&'static str],
+    /// The tool's own command that says whether it is signed in, read-only: exit 0 yes, 1 no.
+    status: Option<&'static [&'static str]>,
 }
 
 const TOOLS: [Tool; 4] = [
     Tool {
         program: "claude",
-        need: Need { tool: "Claude Code", cmd: "claude auth login", or: Some("/login") },
+        need: Need { tool: "Claude Code", cmd: "claude auth login", or: Some("/login"), menu: false },
         // Under the line sent: "  ⎿  Not logged in · Please run /login" (a run without a sign-in); the others are the
-        // program's own words of 2.1.345 that end in a sign-in.
+        // program's own words of 2.1.345 that end in a sign-in. Started without one (2.1.345, onboarding done) it waits
+        // at an empty input box with "Not logged in · run /login" under it; /login and a first start show "Select login
+        // method:".
         marks: &["⎿"],
         starts: &[
             "Not logged in",
@@ -54,41 +64,54 @@ const TOOLS: [Tool; 4] = [
         ],
         ways: &["/login", "log in again", "claude auth login"],
         said: Some("⏺"),
+        menus: &["Select login method"],
+        footer: &["Not logged in"],
+        status: Some(&["auth", "status"]),
     },
     Tool {
         program: "codex",
-        need: Need { tool: "Codex", cmd: "codex login", or: None },
+        need: Need { tool: "Codex", cmd: "codex login", or: None, menu: false },
         // Its errors are rows that begin with ■: without a sign-in, "unexpected status 401 Unauthorized: Missing bearer
         // or basic authentication in header" (a run of 0.172.0); a refresh token that expired, was used or was revoked
-        // "Your access token could not be refreshed … sign in again". Its first screen without one says the last.
-        marks: &["■", "ERROR:", "Error:", ""],
-        starts: &["unexpected status 401 Unauthorized", "Your access token could not be refreshed", "Sign in with ChatGPT to use Codex"],
-        ways: &["Missing bearer or basic authentication", "sign in again", "codex login", "Sign in with ChatGPT to use Codex"],
-        said: None,
+        // "Your access token could not be refreshed … sign in again". Started without one (0.172.0) it shows "Welcome to
+        // Codex … Choose how you want to use Codex. > 1. Sign in with ChatGPT … Press enter to continue".
+        marks: &["■"],
+        starts: &["unexpected status 401 Unauthorized", "Your access token could not be refreshed"],
+        ways: &["Missing bearer or basic authentication", "sign in again", "codex login"],
+        said: Some("•"),
+        menus: &["Choose how you want to use Codex", "Sign in with ChatGPT to use Codex"],
+        footer: &[],
+        status: Some(&["login", "status"]),
     },
     Tool {
         program: "opencode",
-        need: Need { tool: "OpenCode", cmd: "opencode auth login", or: None },
-        marks: &["Error:", "┃", "│", ""],
+        need: Need { tool: "OpenCode", cmd: "opencode auth login", or: None, menu: false },
+        // No command of its own says whether the provider the Host uses is signed in (`opencode auth list` lists all,
+        // through the user's background service): the screen only.
+        marks: &["Error:", "┃"],
         starts: &["Sign in again to keep using", "Your session has expired. Please reauthenticate", "Claude Code is not logged in"],
-        ways: &[],
+        ways: &["Sign in again", "reauthenticate", "claude auth login"],
         said: None,
+        menus: &[],
+        footer: &[],
+        status: None,
     },
     Tool {
         program: "agy",
-        need: Need { tool: "Antigravity", cmd: "agy login", or: None },
-        marks: &["Error:", "error:", "✗", "⚠", ""],
+        need: Need { tool: "Antigravity", cmd: "agy login", or: None, menu: false },
+        // `agy login --status`: "exit 0 if signed in, 1 otherwise" (its --help).
+        marks: &["Error:", "error:", "✗", "⚠"],
         starts: &[
-            "Welcome back! You are currently not signed in",
-            "You are currently not signed in",
             "not signed in; run",
             "not signed in (",
             "stored CLI credentials are expired or revoked",
             "authentication expired; please sign in again",
-            "OAuth session expired or revoked",
         ],
-        ways: &[],
+        ways: &["sign in", "agy login"],
         said: None,
+        menus: &["Welcome back! You are currently not signed in", "You are currently not signed in"],
+        footer: &[],
+        status: Some(&["login", "--status"]),
     },
 ];
 
@@ -104,50 +127,88 @@ pub fn watched(program: &str) -> bool {
 
 /// What the status says while the Host waits for `n`.
 pub fn why(n: Need) -> Why {
-    Why::with_fix(format!("Host 用的 {} 要重新登录", n.tool), how(n))
+    Why::with_fix(format!("Host 用的 {} {}", n.tool, what(n)), how(n))
 }
 
 /// What the user is told, once: on the phone, of the device `device` (empty: none known).
 pub fn ask_text(device: &str, n: Need) -> String {
-    let tool = n.tool;
+    let (tool, what, how) = (n.tool, what(n), how(n));
     match device {
-        "" => format!("Host 用的 {tool} 要重新登录，Host 自己登录不了。在 Host 所在的电脑上{}。", how(n)),
-        d => format!("{d} 上的 Host 用的 {tool} 要重新登录，Host 自己登录不了。在{d} 上{}。", how(n)),
+        "" => format!("Host 用的 {tool} {what}，Host 自己登录不了。在 Host 所在的电脑上{how}。"),
+        d => format!("{d} 上的 Host 用的 {tool} {what}，Host 自己登录不了。在{d} 上{how}。"),
     }
 }
 
-/// What to do, in words.
+fn what(n: Need) -> &'static str {
+    if n.menu {
+        "停在登录页面"
+    } else {
+        "要重新登录"
+    }
+}
+
+/// What to do, in words. At its sign-in page only there will do: another terminal's sign-in leaves the page as it is.
 fn how(n: Need) -> String {
     match n.or {
+        _ if n.menu => "到 Host 的终端里登录".into(),
         Some(or) => format!("运行 {}，或者在 Host 的终端里输入 {or}", n.cmd),
         None => format!("运行 {}", n.cmd),
     }
 }
 
+/// The tool's own read-only command that says whether it is signed in (after the program): none for a tool without one.
+pub fn status_args(program: &str) -> Option<&'static [&'static str]> {
+    let program = prog_name(program);
+    TOOLS.iter().find(|t| t.program.eq_ignore_ascii_case(&program))?.status
+}
+
+/// Where `program` is: as given when it names a path; else the first of `path`'s directories, then those AI tools
+/// are put in by their installers (the service may have a shorter PATH than the user's terminal), that has it.
+pub fn find_program(program: &str, path: Option<&std::ffi::OsStr>, home: &std::path::Path) -> Option<std::path::PathBuf> {
+    let p = std::path::Path::new(program);
+    if p.components().count() > 1 {
+        return p.is_file().then(|| p.to_path_buf());
+    }
+    let more = [home.join(".local/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into()];
+    let dirs: Vec<std::path::PathBuf> = path.map(|p| std::env::split_paths(p).collect()).unwrap_or_default();
+    dirs.into_iter().chain(more).map(|d| d.join(program)).find(|f| f.is_file())
+}
+
 /// How many rows after its first an error may run on into.
 const WRAPS: usize = 3;
 
-/// What `program` (the first word of the Host's start command) wants, from the screen `text` (rows split by `\n`): a row
-/// among the last `ROWS` that are not empty begins with the tool's mark and its words (the rows it wraps into read
-/// with it), names the way to sign in, and the tool has not answered since.
+/// What `program` (the first word of the Host's start command) wants, from the screen `text` (rows split by `\n`), among
+/// the last `ROWS` rows that are not empty, the tool not having answered since: a row of its sign-in page (`menu`); a
+/// row that begins with the tool's mark and its words (the rows it wraps into read with it) and names the way to sign
+/// in; a row under the input box that says so.
 pub fn need(program: &str, text: &str) -> Option<Need> {
     let program = prog_name(program);
     let tool = TOOLS.iter().find(|t| t.program.eq_ignore_ascii_case(&program))?;
     let rows: Vec<&str> = text.split('\n').map(str::trim).filter(|r| !r.is_empty()).collect();
-    let marked = |r: &str| tool.marks.iter().any(|m| !m.is_empty() && r.starts_with(m)) || tool.said.is_some_and(|s| r.starts_with(s));
+    let marked = |r: &str| tool.marks.iter().any(|m| r.starts_with(m)) || tool.said.is_some_and(|s| r.starts_with(s));
     let from = rows.len().saturating_sub(ROWS);
-    (from..rows.len()).find_map(|i| {
-        if tool.said.is_some_and(|s| rows[i + 1..].iter().any(|r| r.starts_with(s))) {
-            return None;
+    let answered = |i: usize| tool.said.is_some_and(|s| rows[i + 1..].iter().any(|r| r.starts_with(s)));
+    let way = |error: &str| tool.ways.iter().any(|w| error.contains(&squeeze(w)));
+    let menu = (from..rows.len()).any(|i| !answered(i) && tool.menus.iter().any(|m| squeeze(rows[i]).starts_with(&squeeze(m))));
+    if menu {
+        return Some(Need { menu: true, ..tool.need });
+    }
+    let error = (from..rows.len()).any(|i| {
+        if answered(i) {
+            return false;
         }
-        let rest = tool.marks.iter().find_map(|m| rows[i].strip_prefix(m))?;
+        let Some(rest) = tool.marks.iter().find_map(|m| rows[i].strip_prefix(m)) else { return false };
         // The rows it wraps into: up to the next that begins one of the tool's own.
         let more = rows[i + 1..].iter().take(WRAPS).take_while(|r| !marked(r));
         let error = squeeze(&std::iter::once(rest).chain(more.copied()).collect::<String>());
-        let begins = tool.starts.iter().any(|w| error.starts_with(&squeeze(w)));
-        let way = tool.ways.is_empty() || tool.ways.iter().any(|w| error.contains(&squeeze(w)));
-        (begins && way).then_some(tool.need)
-    })
+        tool.starts.iter().any(|w| error.starts_with(&squeeze(w))) && way(&error)
+    });
+    // Under the input box: the rows after the rule that follows its last prompt row (Claude Code's ❯).
+    let under = rows.iter().rposition(|r| r.starts_with('❯')).and_then(|p| rows[p..].iter().position(|r| r.starts_with('─')).map(|q| p + q + 1));
+    let footer = under.is_some_and(|u| {
+        rows[u..].iter().map(|r| squeeze(r)).any(|r| tool.footer.iter().any(|f| r.contains(&squeeze(f))) && way(&r))
+    });
+    (error || footer).then_some(tool.need)
 }
 
 /// `s` in lower case, with nothing blank in it: a word broken where a row ended is whole again. Only ever compared from
@@ -255,16 +316,57 @@ mod tests {
         assert_eq!((n.tool, n.cmd, n.or), ("Codex", "codex login", None));
         let refresh = "■ Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.";
         assert_eq!(need("codex", refresh), Some(n));
-        assert_eq!(need("codex", "  Sign in with ChatGPT to use Codex as part of your paid plan"), Some(n));
+        assert!(!n.menu);
 
-        let agy = need("agy", "Welcome back! You are currently not signed in.").unwrap();
-        assert_eq!((agy.tool, agy.cmd), ("Antigravity", "agy login"));
-        assert_eq!(need("agy", "Error: stored CLI credentials are expired or revoked; run `agy login` to sign in again"), Some(agy));
-        assert_eq!(need("agy", "authentication expired; please sign in again"), Some(agy));
+        let agy = need("agy", "Error: stored CLI credentials are expired or revoked; run `agy` to sign in again").unwrap();
+        assert_eq!((agy.tool, agy.cmd, agy.menu), ("Antigravity", "agy login", false));
+        assert_eq!(need("agy", "Error: not signed in; run 'agy login' to sign in"), Some(agy));
+        assert_eq!(need("agy", "✗ authentication expired; please sign in again"), Some(agy));
 
         let oc = need("opencode", "Error: Sign in again to keep using your ChatGPT plan.").unwrap();
         assert_eq!((oc.tool, oc.cmd), ("OpenCode", "opencode auth login"));
-        assert_eq!(need("opencode", "Your session has expired. Please reauthenticate."), Some(oc));
+        assert_eq!(need("opencode", "┃ Your session has expired. Please reauthenticate."), Some(oc));
+    }
+
+    /// Started without a sign-in, as seen on 2026-12-11 in a home of its own: Claude Code 2.1.345 waits at an empty box
+    /// with the hint under it; Codex 0.172.0 at its sign-in page.
+    #[test]
+    fn a_tool_started_without_a_sign_in_is_read() {
+        let rule = "─".repeat(60);
+        let claude = [
+            " ▐▛███▜▌   Claude Code v2.1.345",
+            "▝▜█████▛▘  Opus 5.5 · API Usage Billing",
+            &rule,
+            "❯ ",
+            &rule,
+            "  ⏵⏵ auto mode on                                   Not logged in · run /login",
+            "  ◐ medium · /effort",
+        ]
+        .join("\n");
+        let n = need("claude", &claude).unwrap();
+        assert_eq!((n.tool, n.menu), ("Claude Code", false));
+        // The same words typed into the box are not under it.
+        let typed = [&rule, "❯ Not logged in · run /login", &rule, "  ⏵⏵ auto mode on"].join("\n");
+        assert_eq!(need("claude", &typed), None);
+
+        let codex = [
+            "  Welcome to Codex, OpenAI's command-line coding agent",
+            "  Choose how you want to use Codex.",
+            "> 1. Sign in with ChatGPT",
+            "     Usage included with Plus, Pro, Business, and Enterprise plans",
+            "  2. Sign in with Device Code",
+            "     Sign in from another device with a one-time code",
+            "  3. Sign in another way",
+            "     Use an API key or another provider",
+            "  Press enter to continue",
+        ]
+        .join("\n");
+        let n = need("codex", &codex).unwrap();
+        assert_eq!((n.tool, n.menu), ("Codex", true));
+        let n = need("claude", "Select login method:\n\n ❯ 1. Claude account with subscription\n   2. Anthropic Console account").unwrap();
+        assert!(n.menu);
+        let n = need("agy", "Welcome back! You are currently not signed in.").unwrap();
+        assert!(n.menu);
     }
 
     #[test]
@@ -303,10 +405,19 @@ mod tests {
         // What the user typed into the box.
         let typed = format!("> 巡检\n  ⎿  好\n{}\n❯ Not logged in · Please run /login\n{}", "─".repeat(60), "─".repeat(60));
         assert_eq!(need("claude", &typed), None);
-        // Codex quoting, and words of another kind.
-        assert_eq!(need("codex", "• 小弟要登录：Please log out and sign in again."), None);
-        assert_eq!(need("codex", "  Please log out and sign in again."), None);
+        // Codex, OpenCode, agy quoting a 小弟's error (what `rapp term read` printed, or their own words): no mark.
+        let quote = "  Your access token could not be refreshed. Please log out and sign in again.";
+        assert_eq!(need("codex", quote), None);
+        assert_eq!(need("codex", &format!("• 小弟 build 要重新登录：\n{quote}")), None);
+        // Its own error, with its answer under it: older than what it said since.
+        assert_eq!(need("codex", "■ unexpected status 401 Unauthorized: Missing bearer or basic authentication\n• 小弟的报错，已告诉东家"), None);
+        assert_eq!(need("codex", "  Sign in with ChatGPT to use Codex\n• 这是小弟的首屏"), None);
+        assert_eq!(need("opencode", "  Sign in again to keep using your ChatGPT plan."), None);
         assert_eq!(need("opencode", "I will ask the owner to sign in again."), None);
+        assert_eq!(need("agy", "  stored CLI credentials are expired or revoked; run `agy` to sign in again"), None);
+        assert_eq!(need("agy", "小弟说 not signed in; run 'agy login' to sign in"), None);
+        // The mark and the words, but no way to sign in.
+        assert_eq!(need("agy", "Error: not signed in (enterprise)"), None);
     }
 
     #[test]
@@ -378,5 +489,29 @@ mod tests {
         );
         let c = need("codex", "■ Your access token could not be refreshed because you have since logged out or signed in to another account. Please sign in again.").unwrap();
         assert_eq!(ask_text("", c), "Host 用的 Codex 要重新登录，Host 自己登录不了。在 Host 所在的电脑上运行 codex login。");
+        let m = need("codex", "Choose how you want to use Codex.").unwrap();
+        assert_eq!(why(m), Why::with_fix("Host 用的 Codex 停在登录页面", "到 Host 的终端里登录"));
+        assert_eq!(ask_text("书房 Mac", m), "书房 Mac 上的 Host 用的 Codex 停在登录页面，Host 自己登录不了。在书房 Mac 上到 Host 的终端里登录。");
+    }
+
+    #[test]
+    fn the_tools_own_status_command_is_found() {
+        assert_eq!(status_args("claude"), Some(&["auth", "status"][..]));
+        assert_eq!(status_args("/x/codex"), Some(&["login", "status"][..]));
+        assert_eq!(status_args("agy"), Some(&["login", "--status"][..]));
+        assert_eq!(status_args("opencode"), None, "no command of its own");
+        assert_eq!(status_args("gemini"), None);
+        let t = tempfile::tempdir().unwrap();
+        let (a, home) = (t.path().join("a"), t.path().join("home"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(home.join(".local/bin")).unwrap();
+        std::fs::write(home.join(".local/bin/claude"), "").unwrap();
+        std::fs::write(a.join("codex"), "").unwrap();
+        let path = std::ffi::OsString::from(a.as_os_str());
+        assert_eq!(find_program("codex", Some(&path), &home), Some(a.join("codex")));
+        assert_eq!(find_program("claude", Some(&path), &home), Some(home.join(".local/bin/claude")), "where installers put it");
+        assert_eq!(find_program("agy-zq", Some(&path), &home), None);
+        let full = a.join("codex");
+        assert_eq!(find_program(full.to_str().unwrap(), None, &home), Some(full));
     }
 }

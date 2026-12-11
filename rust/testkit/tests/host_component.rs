@@ -708,15 +708,18 @@ async fn a_host_without_the_osascript_deny_gets_it_and_still_starts() {
 
 /// A Host program called `claude` (a link to bash, so that it is what runs in front) that keeps every line it gets
 /// and answers it: with Claude Code's error for a line sent without a sign-in while `logout` is there, else with a
-/// word. So a sign-in made meanwhile shows only once a line came.
+/// word; while `menu` is there, its sign-in page. So a sign-in made meanwhile shows only once a line came. Its status
+/// command (`claude auth status`: bash runs `auth` of the Host's directory) says no while `logout` is there.
 fn relogin_script(root: &Path) {
     let at = root.display();
     std::os::unix::fs::symlink("/bin/bash", root.join("claude")).unwrap();
+    script(&root.join("agent").join(ID).join("auth"), &format!("echo $@ >> '{at}/status'\n[ -e '{at}/logout' ] && exit 1\nexit 0\n"));
     script(
         &root.join("relogin.sh"),
         &format!(
             "echo $$ >> '{at}/pids'\npwd >> '{at}/starts'\n\
-             show() {{ if [ -e '{at}/logout' ]; then printf '\\033[2J\\033[H  ⎿  Not logged in · Please run /login\\r\\n'; \
+             show() {{ if [ -e '{at}/menu' ]; then printf '\\033[2J\\033[HSelect login method:\\r\\n\\r\\n ❯ 1. Claude account with subscription\\r\\n   2. Anthropic Console account\\r\\n'; \
+             elif [ -e '{at}/logout' ]; then printf '\\033[2J\\033[H  ⎿  Not logged in · Please run /login\\r\\n'; \
              else printf '\\033[2J\\033[H⏺ 好的\\r\\n'; fi; }}\n\
              show\nprintf '\\033]7501;state=idle\\007'\n\
              while [ -t 0 ]; do\n\
@@ -750,19 +753,21 @@ async fn a_host_that_must_sign_in_again_is_told_once_and_taken_back() {
     a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
     a.wait_item_fix("degraded", Some("Host 用的 Claude Code 要重新登录"), Some("运行 claude auth login，或者在 Host 的终端里输入 /login")).await;
     until_emit(&a, port, relogin("ask")).await;
-    // More looks, and more lines due: told once, and no job's line goes to a Host that cannot answer (only the bare
-    // 巡检 that tells when it can again).
+    // More looks, and more lines due: told once, and nothing at all is typed into a Host that cannot answer; its own
+    // status command is asked instead.
     let jobs = |a: &Rig| a.lines("got").iter().filter(|l| *l == "定时").count();
     let n = jobs(&a);
-    tokio::time::sleep(Duration::from_secs(4)).await;
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    assert!(a.lines("got").is_empty(), "nothing typed meanwhile: {:?}", a.lines("got"));
+    assert!(a.lines("status").iter().all(|l| l == "status") && !a.lines("status").is_empty(), "{:?}", a.lines("status"));
     let asks: Vec<Value> = emits(port).await.into_iter().filter(relogin("ask")).collect();
     assert_eq!(asks.len(), 1, "told once: {asks:?}");
     let text = asks[0]["text"].as_str().unwrap();
     assert!(text.contains("Claude Code") && text.contains("claude auth login") && text.contains("/login"), "{text}");
     assert_eq!(jobs(&a), n, "no job's line meanwhile: {:?}", a.lines("got"));
 
-    // The service starts again (an update): what was told is still known. The sign-in is made elsewhere: the screen
-    // shows it once the Host answers the next bare 巡检.
+    // The service starts again (an update): what was told is still known. The sign-in is made elsewhere: the status
+    // command says so, the line due goes, and the screen shows it once the Host answers.
     let Rig { svc, windows } = a;
     drop(svc);
     let a = Rig { svc: windows.service(Some(host_opts())).await, windows };
@@ -775,6 +780,23 @@ async fn a_host_that_must_sign_in_again_is_told_once_and_taken_back() {
     }
     a.until("a job's line again", |a| jobs(a) > n).await;
     assert_eq!(emits(port).await.into_iter().filter(relogin("ask")).count(), 0, "not told again");
+}
+
+/// A Host at its tool's sign-in page gets nothing typed, whatever its status command says: Return would pick a way to
+/// sign in for the user. The user is told to sign in there.
+#[tokio::test]
+async fn a_host_at_its_sign_in_page_gets_nothing_typed() {
+    let port = free_port();
+    let a = Rig::start(host_opts(), |root| {
+        relogin_rig(root, port);
+        std::fs::remove_file(root.join("logout")).unwrap();
+        std::fs::write(root.join("menu"), "").unwrap();
+    })
+    .await;
+    a.wait_item_fix("degraded", Some("Host 用的 Claude Code 停在登录页面"), Some("到 Host 的终端里登录")).await;
+    until_emit(&a, port, relogin("ask")).await;
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    assert!(a.lines("got").is_empty(), "nothing typed: {:?}", a.lines("got"));
 }
 
 /// What was told is taken back once the Host runs a program whose screen is not read, and once the component is off.

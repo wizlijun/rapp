@@ -41,10 +41,17 @@ const KEY: &str = "host-say-stuck";
 const ALLOW_ALL_KEY: &str = "host-allow-all";
 /// The key of the notice that the Host's AI tool wants a sign-in.
 const RELOGIN_KEY: &str = "host-relogin";
-/// While the Host waits for a sign-in, a bare 巡检 goes to it this many minutes apart: a sign-in the user made in
-/// another terminal shows on the Host's screen only once it answers something.
-const PROBE_MINUTES: u64 = 5;
-const PROBE: &str = "巡检";
+/// While the Host waits for a sign-in, nothing is typed into it; its tool's own status command is asked this many
+/// minutes apart instead (host-component spec, AI 工具要重新登录).
+const STATUS_MINUTES: u64 = 2;
+/// How long that command may take.
+const STATUS_WAIT: Duration = Duration::from_secs(15);
+/// A tool with no such command (or one that cannot tell): the first line queued goes at most this many minutes apart,
+/// and only while its error is the last thing on the screen and the input box is empty.
+const SCREEN_MINUTES: u64 = 10;
+/// Sent once the status command says it is signed in and nothing is queued: what the Host answers puts the old error
+/// out of sight.
+const AFTER_SIGN_IN: &str = "巡检";
 /// What the user was told of it, in the data directory's `local/`: a service started again takes it back too.
 const RELOGIN_FILE: &str = "host-relogin.json";
 /// The looks after a terminal was opened, beside those at every tick: its shell is soon ready for the start command.
@@ -191,7 +198,7 @@ impl Component<State> for HostComponent {
                 allow_all,
                 login: login::Watch::default(),
                 relogin,
-                probed: None,
+                sign_in: SignIn::default(),
                 next_round: None,
                 wake_n: 0,
                 patrol_why: None,
@@ -256,8 +263,10 @@ struct Host {
     login: login::Watch,
     /// What the user was told of that sign-in; kept by the component across its runs and in a file.
     relogin: Told,
-    /// When the last `PROBE` went, while the Host waits for a sign-in.
-    probed: Option<u64>,
+    /// While the Host waits for a sign-in: what lets one line through, the times of the last status command and of the
+    /// last line let through by the screen, and whether the status command said yes once already (a second yes in the
+    /// same wait: it does not know, as with a token revoked elsewhere).
+    sign_in: SignIn,
     /// When the next patrol is due (Unix seconds); none: look at `round.json` first.
     next_round: Option<u64>,
     /// How many of the queued reasons `Mem::wake` carries.
@@ -410,6 +419,12 @@ impl Host {
         let at = now();
         self.mem.see(&self.cfg, &terms, busy, dir_ok, at);
         unless_stopped(ctx, self.look_login(&terms, busy)).await?;
+        match self.login.now().flatten() {
+            None => self.sign_in = SignIn::default(),
+            // Its sign-in page: nothing, ever (Return would pick a way to sign in).
+            Some(n) if n.menu => self.sign_in.release = None,
+            Some(_) => unless_stopped(ctx, self.may_release(at)).await?,
+        }
         // Not started, nor its program, while its harness is set to ask for nothing (exec-permission spec §4.10).
         let home = rapp_net::config::user_home().unwrap_or_default();
         let checked = if self.opts.checks { check::check(&self.cfg.start, &self.cfg.dir, &home) } else { Check::Fine };
@@ -444,14 +459,15 @@ impl Host {
                 continue;
             }
             if signing && matches!(action, Action::Push { .. } | Action::Wake { .. }) {
-                continue;
+                // One line, once the tool says it is signed in again: what the Host answers puts the old error away.
+                if self.sign_in.release.take().is_none() {
+                    continue;
+                }
             }
             self.act(ctx, action).await?;
         }
-        if signing {
-            self.probe(ctx, &terms, busy, at).await?;
-        } else {
-            self.probed = None;
+        if signing && self.sign_in.release == Some(Release::Status) && self.mem.lines.is_empty() && self.mem.wake.is_none() {
+            self.after_sign_in(ctx, &terms, busy).await?;
         }
         if self.greet_due && !blocked && !signing && self.mem.present() == Some(true) {
             self.greet(ctx, &terms).await?;
@@ -654,10 +670,15 @@ impl Host {
         if !login::watched(program) {
             self.login.none();
         } else {
+            self.sign_in.error_at_rest = false;
             let seen = match plan::at_rest(&self.cfg, terms, busy) {
                 plan::Rest::At(row) => {
                     let page = self.ask(json!({"op": "read", "term": row.id}), term::ASK_WAIT).await;
-                    page.ok().and_then(|p| p["text"].as_str().map(|t| login::need(program, t)))
+                    let seen = page.as_ref().ok().and_then(|p| p["text"].as_str().map(|t| login::need(program, t)));
+                    // Its error, and an empty box under it: a line typed now goes where the user's would.
+                    let empty = page.as_ref().is_ok_and(|p| plan::empty_box(p).is_some());
+                    self.sign_in.error_at_rest = empty && matches!(seen, Some(Some(n)) if !n.menu);
+                    seen
                 }
                 plan::Rest::Gone => Some(None),
                 plan::Rest::Unsure => None,
@@ -684,22 +705,46 @@ impl Host {
         }
     }
 
-    /// While the Host waits for a sign-in: a bare `PROBE` every `PROBE_MINUTES`, the first that long after it was seen.
-    /// Nothing queued goes with it. None when the component is to stop.
-    async fn probe(&mut self, ctx: &Ctx, terms: &[TermRow], busy: bool, at: u64) -> Option<()> {
-        let Some(last) = self.probed else {
-            self.probed = Some(at);
-            return Some(());
-        };
-        if at < last.saturating_add(PROBE_MINUTES.saturating_mul(self.opts.minute)) {
-            return Some(());
+    /// While the Host waits for a sign-in (not at its sign-in page): whether one line may go now. Its tool's status command
+    /// says yes (asked every `STATUS_MINUTES`; one yes a wait: a second means it does not know); without one that can
+    /// tell, the screen: its error the last thing on it and the input box empty, every `SCREEN_MINUTES`.
+    async fn may_release(&mut self, at: u64) {
+        if self.sign_in.release.is_some() {
+            return;
         }
+        let minute = self.opts.minute;
+        let program = self.cfg.start.first().cloned().unwrap_or_default();
+        if let Some(args) = login::status_args(&program).filter(|_| !self.sign_in.lied) {
+            if self.sign_in.status_at.is_some_and(|t| at < t.saturating_add(STATUS_MINUTES.saturating_mul(minute))) {
+                return;
+            }
+            self.sign_in.status_at = Some(at);
+            match signed_in(&program, args, &self.cfg.dir).await {
+                Some(true) if self.sign_in.said_yes => self.sign_in.lied = true,
+                Some(true) => {
+                    (self.sign_in.release, self.sign_in.said_yes) = (Some(Release::Status), true);
+                    return;
+                }
+                Some(false) => return,
+                None => {}
+            }
+        }
+        let due = self.sign_in.screen_at.is_none_or(|t| at >= t.saturating_add(SCREEN_MINUTES.saturating_mul(minute)));
+        if self.sign_in.error_at_rest && due {
+            (self.sign_in.release, self.sign_in.screen_at) = (Some(Release::Screen), Some(at));
+        }
+    }
+
+    /// The tool says it is signed in and nothing is queued: one bare line, so that its answer puts the old error away.
+    /// None when the component is to stop.
+    async fn after_sign_in(&mut self, ctx: &Ctx, terms: &[TermRow], busy: bool) -> Option<()> {
         let plan::Rest::At(row) = plan::at_rest(&self.cfg, terms, busy) else { return Some(()) };
         let Some(seq) = row.ps.as_ref().map(|ps| ps.seq) else { return Some(()) };
-        self.probed = Some(at);
-        let r = self.reply(ctx, json!({"term": row.id, "text": PROBE, "seq": seq})).await?;
-        self.ended("host_probe", &r);
-        self.mem.pushed(r, at, now());
+        self.sign_in.release = None;
+        let asked = now();
+        let r = self.reply(ctx, json!({"term": row.id, "text": AFTER_SIGN_IN, "seq": seq})).await?;
+        self.ended("host_after_sign_in", &r);
+        self.mem.pushed(r, asked, now());
         Some(())
     }
 
@@ -969,6 +1014,42 @@ fn emit(state: &State, ev: &str, key: &str, mut body: Value) -> bool {
         state.log.event(Lvl::Info, ev, json!({}));
     }
     sent
+}
+
+/// What lets one line through to a Host that waits for a sign-in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Release {
+    /// Its tool's status command said it is signed in.
+    Status,
+    /// Its error is the last thing on its screen, with an empty input box.
+    Screen,
+}
+
+/// What is kept while the Host waits for a sign-in; all of it goes once it does not.
+#[derive(Debug, Default)]
+struct SignIn {
+    release: Option<Release>,
+    status_at: Option<u64>,
+    screen_at: Option<u64>,
+    said_yes: bool,
+    lied: bool,
+    /// At the last look: its error under nothing else, the input box empty.
+    error_at_rest: bool,
+}
+
+/// Whether the tool `program` is signed in, by its own read-only command `args`, run in the Host's directory as this
+/// user: exit 0 yes, 1 no; None when it cannot tell (not found, another exit, past `STATUS_WAIT`).
+async fn signed_in(program: &str, args: &[&str], dir: &Path) -> Option<bool> {
+    let home = rapp_net::config::user_home().unwrap_or_default();
+    let path = login::find_program(program, std::env::var_os("PATH").as_deref(), &home)?;
+    let mut c = tokio::process::Command::new(path);
+    c.args(args).current_dir(dir).kill_on_drop(true);
+    c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    match tokio::time::timeout(STATUS_WAIT, c.status()).await.ok()?.ok()?.code() {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
+    }
 }
 
 /// What the user was told of a sign-in the Host waits for: none told, a text, or (outer None) not read yet.
