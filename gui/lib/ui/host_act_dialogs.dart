@@ -40,13 +40,13 @@ Future<void> onboardHostFromMenu(BuildContext context, MainState state, String d
 }
 
 /// 「重新上岗…」 from a menu: asks first ([confirmHostRestart]), then [MainState.restartHost]; says how it went, or why
-/// not with 「重试」. The settings stay as they are either way.
+/// not with 「重试」, which asks again (the Host may be back and at work by then). The settings stay as they are either way.
 Future<void> restartHostFromMenu(BuildContext context, MainState state, String deviceId) async {
   final p = state.hostPresenceOf(deviceId);
   if (p == null) return;
   final nav = Navigator.of(context);
-  if (!await confirmHostRestart(context, p.name, state.hostBusy(deviceId))) return;
   while (true) {
+    if (!nav.mounted || !await confirmHostRestart(nav.context, p.name, state.hostBusy(deviceId))) return;
     final r = await state.restartHost(deviceId);
     if (r == null) return;
     if (r.ok) {

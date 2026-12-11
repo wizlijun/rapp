@@ -43,8 +43,19 @@ class _State extends MainState {
   @override
   ComponentsSource? hostComponentsOf(String deviceId) => components;
 
+  /// How the Host is now.
+  HostKind kind = HostKind.on;
+
+  final onboards = <String>[];
+
   @override
-  HostPresence? hostPresenceOf(String deviceId) => const HostPresence(HostKind.on, '小明', termId: 'term:pty:7');
+  Future<HostActResult?> onboardHost(String deviceId, {bool reveal = true}) async {
+    onboards.add(deviceId);
+    return const HostActResult(ok: true);
+  }
+
+  @override
+  HostPresence? hostPresenceOf(String deviceId) => HostPresence(kind, '小明', termId: 'term:pty:7');
 
   @override
   TermRow? hostRowOf(String deviceId) => switch (hostTerm) {
@@ -129,6 +140,22 @@ void main() {
     expect(m.actions.map((a) => (a.key, a.label)), [(const Key('host-menu-restart'), '重新上岗…')]);
     // It follows its device's column: no projects part (card-menu spec §5.2).
     expect(m.projects, isNull);
+  });
+
+  // apply-now spec §4: 重新上岗 while it is at work, 立即上岗 while it is not.
+  testWidgets('a Host not at work: 立即上岗, not 重新上岗', (tester) async {
+    for (final k in [HostKind.starting, HostKind.failed, HostKind.off]) {
+      st.kind = k;
+      expect(hostCardMenu(st, 'd1', detail: detail).actions.map((a) => (a.key, a.label)), [(const Key('host-menu-onboard'), '立即上岗')], reason: '$k');
+    }
+    await open(tester, const []);
+    st.kind = HostKind.failed;
+    unawaited(showCardMenu(ctx, const Offset(100, 100), hostCardMenu(st, 'd1', detail: detail)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('host-menu-onboard')));
+    await tester.pumpAndSettle();
+    expect(st.onboards, ['d1']);
+    expect(st.said, ['小明上岗了']);
   });
 
   testWidgets('retire_from_menu_asks_first', (tester) async {
@@ -280,7 +307,13 @@ void main() {
     await tester.pumpAndSettle();
     // Not taken: why, and 重试.
     expect(find.text('没生效：终端没回来'), findsOneWidget);
+    // 重试 asks again: the Host may be back, and at work.
+    st.ps = const TermPs('working');
     await tester.tap(find.byKey(const Key('host-act-retry')));
+    await tester.pumpAndSettle();
+    expect(find.text(hostRestartQuestion('小明', '干活')), findsOneWidget);
+    expect(st.restarts, ['d1']);
+    await tester.tap(find.byKey(const Key('host-restart-ok')));
     await tester.pumpAndSettle();
     expect(st.restarts, ['d1', 'd1']);
     expect(st.said, ['小明重新上岗了，接着刚才的对话']);

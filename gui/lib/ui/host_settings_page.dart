@@ -473,7 +473,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
 
   Future<void> _write() async {
     final d = _draft, link = _link;
-    if (d == null || link == null || _writing) return;
+    if (d == null || link == null || _writing || _apply.busy) return;
     setState(() => _writing = true);
     final call = _callAll, typed = _callTyped, callChanged = d.callChanged;
     final profiles = HostProfilesScope.maybeOf(context);
@@ -520,8 +520,20 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     final name = _shownName;
     if (restart && (!await confirmHostRestart(context, name, link.hostBusy(_id)) || !mounted)) return;
     final said = restart
-        ? await _apply.act(() => link.restartHost(_id), (r) => hostRestartedText(name, r))
+        ? await _apply.act(() => link.restartHost(_id), (r) => hostRestartedText(name, r), restart: true)
         : await _apply.act(() => link.onboardHost(_id), (_) => hostOnboardedText(name));
+    _acted(said);
+  }
+
+  /// The act banner's 「重试」: 重新上岗 is asked again, with what the Host is doing now (it may be back and at work).
+  Future<void> _retryAct() async {
+    final link = _link;
+    if (link == null || _writing || _apply.busy) return;
+    if (_apply.retryAsks && (!await confirmHostRestart(context, _shownName, link.hostBusy(_id)) || !mounted)) return;
+    _acted(await _apply.retryAct());
+  }
+
+  void _acted(String? said) {
     if (!mounted) return;
     _comps?.refresh().catchError((_) {});
     if (said != null) _say(said);
@@ -723,7 +735,8 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
                 tab: tab,
                 onTab: (x) => setState(() => _tab = x),
                 changes: d?.changes ?? 0,
-                writing: _writing,
+                // Not while 立即上岗 / 重新上岗 runs either: the two would answer into one banner.
+                writing: _writing || _apply.busy,
                 onBack: _leave,
                 onRevert: _revert,
                 onWrite: _write,
@@ -736,6 +749,15 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
                   busy: _writing || _apply.busy,
                   onRetry: () => _fix(back: false),
                   onBack: () => _fix(back: true),
+                ),
+              // 立即上岗 / 重新上岗's, under the 写入's: 「重试」 only.
+              if (_apply.actProblem case final p?)
+                _ApplyBanner(
+                  problem: p,
+                  busy: _writing || _apply.busy,
+                  onRetry: _retryAct,
+                  onBack: () {},
+                  keys: 'host-act-banner',
                 ),
               Expanded(child: body),
             ]);
@@ -1538,17 +1560,26 @@ class _NoHost extends StatelessWidget {
 /// What a 写入 (or 立即上岗 / 重新上岗) left that did not take effect, across the page under its bar (apply-now spec §3):
 /// the reason, 「重试」 and 「退回上次」 as [problem] offers them; grey while one is under way.
 class _ApplyBanner extends StatelessWidget {
-  const _ApplyBanner({required this.problem, required this.busy, required this.onRetry, required this.onBack});
+  const _ApplyBanner({
+    required this.problem,
+    required this.busy,
+    required this.onRetry,
+    required this.onBack,
+    this.keys = 'host-apply',
+  });
   final HostApplyProblem problem;
   final bool busy;
   final VoidCallback onRetry, onBack;
+
+  /// What its keys begin with: `-problem`, `-why`, `-retry`, `-back` follow.
+  final String keys;
 
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final base = _base(context);
     return Container(
-      key: const Key('host-apply-problem'),
+      key: Key('$keys-problem'),
       width: double.infinity,
       decoration: BoxDecoration(
         color: t.warn.withValues(alpha: 0.12),
@@ -1560,11 +1591,9 @@ class _ApplyBanner extends StatelessWidget {
         spacing: 12,
         runSpacing: 4,
         children: [
-          Text(problem.why, key: const Key('host-apply-why'), style: base.copyWith(color: t.warn, fontWeight: FontWeight.w600)),
-          if (problem.retry)
-            TextButton(key: const Key('host-apply-retry'), onPressed: busy ? null : onRetry, child: const Text('重试')),
-          if (problem.back)
-            TextButton(key: const Key('host-apply-back'), onPressed: busy ? null : onBack, child: const Text('退回上次')),
+          Text(problem.why, key: Key('$keys-why'), style: base.copyWith(color: t.warn, fontWeight: FontWeight.w600)),
+          if (problem.retry) TextButton(key: Key('$keys-retry'), onPressed: busy ? null : onRetry, child: const Text('重试')),
+          if (problem.back) TextButton(key: Key('$keys-back'), onPressed: busy ? null : onBack, child: const Text('退回上次')),
         ],
       ),
     );

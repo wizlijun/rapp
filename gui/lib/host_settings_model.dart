@@ -860,7 +860,7 @@ class HostActResult {
 
   factory HostActResult.from(Map m) => HostActResult(
         ok: m['ok'] == true,
-        error: m['ok'] == true ? null : '${m['error'] ?? '没生效'}',
+        error: m['ok'] == true ? null : hostActWhy('${m['error'] ?? '没生效'}'),
         told: m['told'] == true,
         later: m['later'] == true,
         resumed: m['resumed'] is bool ? m['resumed'] as bool : null,
@@ -898,8 +898,35 @@ const hostActNoAnswer = '等了很久没有回音';
 /// After 「退回上次」 took effect.
 const hostBackText = '退回了上次的设置，已生效';
 
-/// How long the app waits for a `host_act`: past the device's own wait (30 s, restart 50 s) and the hub's (60 s).
-Duration hostActWait(String act) => Duration(seconds: act == 'restart' ? 90 : 75);
+/// How long the app waits for a `host_act`: past the device's own wait (30 s, restart 50 s), the hub's (60 s) and the
+/// service's for another device (75 s).
+Duration hostActWait(String act) => Duration(seconds: act == 'restart' ? 95 : 85);
+
+/// What a device that has no `host_act` answers: these words only (not every error with `unknown` in it).
+const _oldWords = {'old version', 'unknown cmd', 'unknown op'};
+
+/// The words the services and the hub refuse with, as the page says them.
+const _actWords = {
+  'no reply': '那台设备没及时回话，可能已经办了，过一会儿看看 Host 卡片',
+  'unsure': '那台设备没及时回话，可能已经办了，过一会儿看看 Host 卡片',
+  'offline': '这台设备不在线',
+  'timed out': '这台设备不在线',
+  'service not running': '这台电脑的 rApp 服务没在运行',
+  'not trusted': '这台设备不让你改它的 Host',
+  'component_off': 'Host 已经下岗了',
+  'unknown name': '找不到这台设备',
+  'unknown host': '找不到这台设备',
+  'bad request': '这台设备看不懂这个请求，可能要升级 rApp',
+  'not supported': '这台设备不支持 Host',
+};
+
+/// [why] in words for the page: a refusal it knows in its own words, another without a Chinese character with what it said.
+String hostActWhy(String why) {
+  final w = why.trim();
+  if (_actWords[w] case final s?) return s;
+  if (w.runes.any((r) => r >= 0x4e00 && r <= 0x9fff)) return w;
+  return '这台设备没办成（$w）';
+}
 
 /// Asks [ask] (a `host_act` [act]) and reads its answer; a refusal or no answer within [wait] is a result too. An
 /// apply a device cannot be asked (an older rApp, the Host off) is no failure: the write went.
@@ -909,15 +936,14 @@ Future<HostActResult> askHostAct(String act, Future<Map<String, dynamic>> Functi
   } on TimeoutException {
     return const HostActResult(ok: false, error: hostActNoAnswer);
   } catch (e) {
-    final why = _why(e);
-    if (why == 'old version' || why.contains('unknown')) {
+    final why = _why(e).trim();
+    if (_oldWords.contains(why)) {
       return act == 'apply'
           ? const HostActResult(ok: true, old: true, instead: hostApplyOldText)
           : const HostActResult(ok: false, old: true, error: hostActOldText);
     }
     if (why == 'component_off' && act == 'apply') return const HostActResult(ok: true, instead: hostApplyOffText);
-    if (why == 'offline') return const HostActResult(ok: false, error: '这台设备不在线');
-    return HostActResult(ok: false, error: why);
+    return HostActResult(ok: false, error: hostActWhy(why));
   }
 }
 
@@ -952,7 +978,8 @@ class HostApplyProblem {
 
 /// 写入 then 生效 (spec §3): [write] writes the page's draft (null: all of it went, else why not), then [apply] asks
 /// the device to take it up now. What did not take effect stays in [problem] until a button is used or a later 写入
-/// takes; 「退回上次」 goes to what the device had before the 写入 that left it.
+/// takes; 「退回上次」 goes to what the device had before the 写入 that left it. 立即上岗 / 重新上岗 leave a banner of their
+/// own ([actProblem], 「重试」 only), so that the 写入's and its 「退回上次」 stay.
 class HostApply extends ChangeNotifier {
   HostApply({required this.write, required this.apply});
   final Future<String?> Function() write;
@@ -961,24 +988,36 @@ class HostApply extends ChangeNotifier {
   HostApplyProblem? _problem;
   HostApplyProblem? get problem => _problem;
 
+  /// What a 立即上岗 / 重新上岗 left that did not take effect.
+  HostApplyProblem? _actProblem;
+  HostApplyProblem? get actProblem => _actProblem;
+
   bool _busy = false;
   bool get busy => _busy;
 
   HostSettingsSnapshot? _snap;
 
-  /// The act the banner is about, and how its success reads.
-  ({Future<HostActResult?> Function() f, String Function(HostActResult) ok})? _act;
+  /// The act [actProblem] is about, how its success reads, and whether it is 重新上岗 (asked again before a 重试).
+  ({Future<HostActResult?> Function() f, String Function(HostActResult) ok, bool restart})? _act;
+
+  /// 「重试」 of [actProblem] is 重新上岗: the page asks first, as it did the first time.
+  bool get retryAsks => _act?.restart == true;
 
   /// 「写入」: [wrote] when every part went (and nothing was stale); [said] what to say when it took effect.
   Future<({bool wrote, String? said})> save(HostSettingsDraft d, {Uint8List? avatarBefore}) {
     final s = _snap = d.snapshot(avatarBefore: avatarBefore);
-    _act = null;
     return _run(d, s, back: false);
   }
 
-  /// 「重试」: the same 写入 again (or the same act).
+  /// [actProblem]'s 「重试」: the same act again.
+  Future<String?> retryAct() async {
+    final a = _act;
+    if (a == null) return null;
+    return act(a.f, a.ok, restart: a.restart);
+  }
+
+  /// 「重试」: the same 写入 again.
   Future<({bool wrote, String? said})> retry(HostSettingsDraft d) async {
-    if (_act case final a?) return (wrote: false, said: await act(a.f, a.ok));
     final s = _snap;
     if (s == null) return (wrote: false, said: null);
     d.restore(s, back: false);
@@ -1021,9 +1060,10 @@ class HostApply extends ChangeNotifier {
     return (wrote: !back && wrote == null, said: said);
   }
 
-  /// 立即上岗 / 重新上岗 from the page: [f] (null: one is already under way); what [ok] says when it took effect, else
-  /// null and a banner with 「重试」 only (a failed 重新上岗 does not take the settings back).
-  Future<String?> act(Future<HostActResult?> Function() f, String Function(HostActResult) ok) async {
+  /// 立即上岗 / 重新上岗 ([restart]) from the page: [f] (null: one is already under way); what [ok] says when it took
+  /// effect, else null and [actProblem] with 「重试」 only (a failed 重新上岗 does not take the settings back). The 写入's
+  /// banner is left as it is.
+  Future<String?> act(Future<HostActResult?> Function() f, String Function(HostActResult) ok, {bool restart = false}) async {
     _busy = true;
     notifyListeners();
     final r = await f();
@@ -1032,12 +1072,12 @@ class HostApply extends ChangeNotifier {
     if (r == null) {
       // Nothing was asked.
     } else if (r.ok) {
-      _problem = null;
+      _actProblem = null;
       _act = null;
       said = ok(r);
     } else {
-      _problem = HostApplyProblem(hostNotAppliedText(r.error ?? '没生效'), retry: true);
-      _act = (f: f, ok: ok);
+      _actProblem = HostApplyProblem(hostNotAppliedText(r.error ?? '没生效'), retry: true);
+      _act = (f: f, ok: ok, restart: restart);
     }
     notifyListeners();
     return said;

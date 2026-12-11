@@ -104,10 +104,25 @@ void main() {
     final oldRestart = await askHostAct('restart', () => refuse('unknown op'));
     expect((oldRestart.ok, oldRestart.old, oldRestart.error), (false, true, hostActOldText));
     expect((await askHostAct('apply', () => refuse('offline'))).error, '这台设备不在线');
+    // Only what an older rApp answers is an older rApp: a device that is not found did not take the 写入.
+    final lost = await askHostAct('apply', () => refuse('unknown name'));
+    expect((lost.ok, lost.old, lost.error), (false, false, '找不到这台设备'));
+    expect((await askHostAct('apply', () => refuse('unknown cmd'))).old, isTrue);
+    // No English reaches the page: the hub's and the service's words are said in the page's.
+    final late0 = await askHostAct('restart', () => refuse('no reply'));
+    expect(late0.error, '那台设备没及时回话，可能已经办了，过一会儿看看 Host 卡片');
+    expect((await askHostAct('onboard', () => refuse('unsure'))).error, late0.error);
+    expect((await askHostAct('onboard', () => refuse('service not running'))).error, '这台电脑的 rApp 服务没在运行');
+    expect((await askHostAct('onboard', () => refuse('component_off'))).error, 'Host 已经下岗了');
+    expect((await askHostAct('restart', () => refuse('broken pipe'))).error, '这台设备没办成（broken pipe）');
+    expect(HostActResult.from({'ok': false, 'act': 'restart', 'error': 'no reply'}).error, late0.error);
+    expect(HostActResult.from({'ok': false, 'act': 'restart', 'error': '终端没回来'}).error, '终端没回来');
     final never = Completer<Map<String, dynamic>>();
     final late = await askHostAct('apply', () => never.future, wait: Duration.zero);
     expect((late.ok, late.error), (false, hostActNoAnswer));
     expect(hostActWait('restart') > hostActWait('apply'), isTrue);
+    // Past the 75 s the service gives another device, so that its reason, not the app's own, is said.
+    expect(hostActWait('apply') > const Duration(seconds: 75), isTrue);
   });
 
   test('写入 then apply: the parts written, 已生效, no banner', () async {
@@ -221,8 +236,25 @@ void main() {
       n++;
       return answers.removeAt(0);
     }, okText);
-    expect((first, f.problem!.why, f.problem!.retry, f.problem!.back), (null, '没生效：终端没回来', true, false));
-    final again = await f.retry(_draft());
-    expect((n, again.said, f.problem), (2, '小明重新上岗了，接着刚才的对话', null));
+    expect((first, f.actProblem!.why, f.actProblem!.retry, f.actProblem!.back, f.retryAsks), (null, '没生效：终端没回来', true, false, false));
+    expect(f.problem, isNull);
+    final again = await f.retryAct();
+    expect((n, again, f.actProblem), (2, '小明重新上岗了，接着刚才的对话', null));
+  });
+
+  test('立即上岗 / 重新上岗 leave the 写入 banner and its 退回上次 as they are', () async {
+    final dev = _Device();
+    final d = _draft()..everyMinutes = 5;
+    dev.applyReplies.add(const HostActResult(ok: false, error: 'Host 的目录不见了'));
+    final f = dev.flow(d);
+    await f.save(d);
+    final wrote = f.problem!;
+    expect((wrote.retry, wrote.back), (true, true));
+    // One that takes: the 写入's banner stays.
+    expect(await f.act(() async => const HostActResult(ok: true), (_) => '小明上岗了'), '小明上岗了');
+    expect(identical(f.problem, wrote), isTrue);
+    // One that does not: a banner of its own, 重试 asks again for 重新上岗.
+    await f.act(() async => const HostActResult(ok: false, error: '终端没回来'), (_) => 'x', restart: true);
+    expect((identical(f.problem, wrote), f.actProblem?.why, f.retryAsks), (true, '没生效：终端没回来', true));
   });
 }

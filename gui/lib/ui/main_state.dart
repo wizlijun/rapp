@@ -33,7 +33,7 @@ import '../components_model.dart';
 import '../data_dir.dart' show writePrivate;
 import '../host_presence.dart';
 import '../host_profile_model.dart';
-import '../host_settings_model.dart' show HostActResult, askHostAct, hostBusyWord;
+import '../host_settings_model.dart' show HostActResult, askHostAct, hostActWhy, hostBusyWord;
 import '../hub_client.dart';
 import '../state/state_out.dart' show AppReport;
 import '../state/device_names.dart';
@@ -1776,7 +1776,7 @@ class MainState extends ChangeNotifier {
             return const HostActResult(ok: false, error: '组件刚被改过，请再试一次');
           }
         } catch (e) {
-          return HostActResult(ok: false, error: e is HubException ? e.message : '$e');
+          return HostActResult(ok: false, error: hostActWhy(e is HubException ? e.message : '$e'));
         }
         if (_disposed) return null;
       }
