@@ -235,7 +235,9 @@ void main() {
       });
     }
 
-    testWidgets('a long device and terminal name: wraps where the title does, else one line', (tester) async {
+    // card-groups spec: the cards under a group's card are a level in (204, not 220), so the words may take a second
+    // line where the title does not wrap; before, one.
+    testWidgets('a long device and terminal name: wraps where the title does, else at most two lines', (tester) async {
       final by = '由 ${'工作室的电脑' * 4} 的 ${'night build ' * 4}开的';
       final one = await show(tester, wraps: true);
       final card = await show(tester, by: by, wraps: true);
@@ -244,7 +246,7 @@ void main() {
       expect(tester.getRect(words).bottom, lessThanOrEqualTo(card.bottom));
       expect(card.height, greaterThan(one.height));
       await show(tester, by: by);
-      expect(tester.widget<Text>(words).maxLines, 1);
+      expect(tester.widget<Text>(words).maxLines, 2);
     });
   });
 
