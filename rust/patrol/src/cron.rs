@@ -225,9 +225,9 @@ impl Job {
         }
         zone_of(&self.schedule)?;
         match &self.schedule {
-            Schedule::At { at } => drop(at_instant(at)?),
-            Schedule::Every { every } => drop(parse_every(every)?),
-            Schedule::Cron { expr, .. } => drop(Cron::parse(expr)?),
+            Schedule::At { at } => at_instant(at).map(|_| ())?,
+            Schedule::Every { every } => parse_every(every).map(|_| ())?,
+            Schedule::Cron { expr, .. } => Cron::parse(expr).map(|_| ())?,
         }
         match &self.payload {
             Payload::AgentTurn { message } => {
@@ -513,6 +513,10 @@ impl CronFile {
                     }
                     if j != *old {
                         j.approval = approval_after(old, &j, Who::Owner);
+                        // The owner switching on a command they said no to: that is a yes.
+                        if j.payload.is_command() && j.enabled && !old.enabled && old.approval == Some(Approval::Rejected) {
+                            j.approval = Some(Approval::Ok);
+                        }
                         (j.updated_by, j.updated_at_ms) = (Who::Owner, now_ms);
                         touched.push(j.id.clone());
                     }

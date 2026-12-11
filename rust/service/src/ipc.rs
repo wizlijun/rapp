@@ -198,8 +198,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                     "tokens_all" => tokens_all(state, &cmd).await,
                     "host_profile" if cmd["device"].is_string() => host_profile_at(state, &cmd).await,
                     "host_profile" => crate::host::serve::reply(state, cmd["avatar"].as_str()).await,
-                    "host_get" | "host_set" | "host_init" if cmd["device"].is_string() => host_settings_at(state, &cmd).await,
-                    "host_get" | "host_set" | "host_init" => crate::host::settings::ipc(state, &cmd).await,
+                    "host_get" | "host_set" | "host_init" | "host_cron" if cmd["device"].is_string() => host_settings_at(state, &cmd).await,
+                    "host_get" | "host_set" | "host_init" | "host_cron" => crate::host::settings::ipc(state, &cmd).await,
                     "watch_ai_usage" => {
                         watching_ai = true;
                         continue;
@@ -409,7 +409,8 @@ fn in_history(v: &Value) -> bool {
     let shown = match v["ev"].as_str() {
         Some("session_start" | "session_end" | "term_inputs" | "auth_fail" | "rejected" | "input_blocked" | "unlock" | "auto_lock" | "auto_lock_failed"
             | "no_lock_set" | "no_lock_refused" | "no_lock_hold_failed" | "component_set" | "component_refused" | "ai_usage_link" | "ai_usage_link_failed" | "ai_usage_clear" | "ai_usage_refused" | "host_profile_refused"
-            | "host_set" | "host_init" | "host_get_refused" | "host_set_refused" | "host_init_refused") => true,
+            | "host_set" | "host_init" | "host_get_refused" | "host_set_refused" | "host_init_refused" | "host_cron"
+            | "host_cron_refused") => true,
         Some("request") => v["result"] != "ok" && !matches!(v["op"].as_str(), Some("watch_terms" | "watch_labels" | "load" | "watch_load" | "components" | "watch_components" | "ai_usage" | "watch_ai_usage" | "ai_usage_daily" | "ai_usage_refresh")),
         _ => false,
     };
@@ -670,6 +671,10 @@ async fn host_settings_at(state: &Arc<State>, cmd: &Value) -> Value {
         Ok(op) => op,
         Err(e) => return err(&e),
     };
+    // Not passed on either: another device would take it as a person's yes from a key-trusted device.
+    if crate::host::cron::refused(&op, true) {
+        return err(crate::host::cron::APPROVE_IN_APP);
+    }
     let here = crate::host::settings::answer(state, op.clone(), crate::sharing::By::Local.fields(json!({})));
     let Some((mut r, id, dname)) = at_device(state, cmd, here, op).await else {
         return err("unknown name");

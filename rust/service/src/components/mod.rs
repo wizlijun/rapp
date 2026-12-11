@@ -189,11 +189,18 @@ impl Ctx {
     pub fn degraded(&self, why: &str) {
         self.reg.set_status(self.id, Some(self.gen), Status::Degraded, Some(why.into()));
     }
+
+    /// What it shows beside its status (the `components` item's `detail`, an object), while it runs; Null: nothing.
+    pub fn detail(&self, v: Value) {
+        self.reg.set_detail(self.id, Some(self.gen), v);
+    }
 }
 
 struct Slot {
     status: Status,
     reason: Option<String>,
+    /// `Ctx::detail`: Null when there is none, and while it is off.
+    detail: Value,
     /// Bumped at each start and stop: a status from a run that was already stopped is dropped.
     gen: u64,
     run: Option<Running>,
@@ -225,6 +232,17 @@ impl Reg {
         }
         s.status = status;
         s.reason = reason;
+        drop(slots);
+        self.bump();
+    }
+
+    fn set_detail(&self, id: &str, gen: Option<u64>, v: Value) {
+        let mut slots = self.slots.lock().unwrap();
+        let Some(s) = slots.get_mut(id) else { return };
+        if gen.is_some_and(|g| g != s.gen) || s.detail == v {
+            return;
+        }
+        s.detail = v;
         drop(slots);
         self.bump();
     }
@@ -262,7 +280,7 @@ impl<E: Send + Sync + 'static> Components<E> {
             .iter()
             .map(|c| {
                 let status = if c.supported() { Status::Off } else { Status::Unsupported };
-                (c.spec().id, Slot { status, reason: None, gen: 0, run: None })
+                (c.spec().id, Slot { status, reason: None, detail: Value::Null, gen: 0, run: None })
             })
             .collect();
         let reg = Reg { file: Mutex::new(file), slots: Mutex::new(slots), changed: watch::channel(0).0, log, timing };
@@ -387,6 +405,7 @@ impl<E: Send + Sync + 'static> Components<E> {
             c.off(env);
         }
         self.reg.set_status(id, None, Status::Off, None);
+        self.reg.set_detail(id, None, Value::Null);
         self.reg.log.event(Lvl::Info, "component_stop", json!({"id": id}));
     }
 
@@ -410,9 +429,9 @@ impl<E: Send + Sync + 'static> Components<E> {
     fn item(&self, c: &dyn Component<E>) -> Value {
         let spec = c.spec();
         let entry = self.reg.file.lock().unwrap().entry(spec.id);
-        let (status, reason) = {
+        let (status, reason, detail) = {
             let slots = self.reg.slots.lock().unwrap();
-            slots.get(spec.id).map_or((Status::Off, None), |s| (s.status, s.reason.clone()))
+            slots.get(spec.id).map_or((Status::Off, None, Value::Null), |s| (s.status, s.reason.clone(), s.detail.clone()))
         };
         let mut v = json!({
             "id": spec.id, "name": spec.name, "desc": spec.desc,
@@ -422,6 +441,9 @@ impl<E: Send + Sync + 'static> Components<E> {
         });
         if let Some(r) = reason {
             v["reason"] = json!(r);
+        }
+        if !detail.is_null() && status != Status::Off {
+            v["detail"] = detail;
         }
         if !entry.config.is_null() {
             v["config"] = entry.config;

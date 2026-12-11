@@ -1,5 +1,6 @@
 //! What the Host component does next (spec 2026-12-07, 判断 and 时间): its settings, and a decision made from the
-//! terminals seen and what is remembered. No IO; every time is in Unix seconds.
+//! terminals seen and what is remembered. No IO; every time is in Unix seconds. The lines to send come from the Host's
+//! scheduled jobs (cron spec 2026-12-10): `Mem::lines`, filled by the component; `say` is only read, to be made a job.
 
 use rapp_term::id::session_name;
 use rapp_term::pty::fg::prog_name;
@@ -7,6 +8,7 @@ use rapp_term::pty::{input_box, launch, sysdialog};
 use rapp_term::serve::commands::code;
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 // Shown as the component's reason.
@@ -22,8 +24,8 @@ pub const SAME_NAME: &str = "有不止一个终端叫这个名字";
 pub const LINE_NOT_EMPTY: &str = "命令行里有没执行的字，或者看不出是不是空的，没有启动 Host";
 pub const OLD_TERMINAL: &str = "这个终端是旧版本开的，关掉它就会重新开一个";
 pub const STARTS_FAILED: &str = "启动命令连续 3 次没能跑起来，10 分钟后再试";
-pub const NO_STATUS: &str = "看不到 Host 的状态，没有定时送话";
-pub const UNSENT_INPUT: &str = "Host 的输入框里有没发出去的字，定时送话先停了";
+pub const NO_STATUS: &str = "看不到 Host 的状态，定时任务的话先不送";
+pub const UNSENT_INPUT: &str = "Host 的输入框里有没发出去的字，定时任务的话先停了";
 pub const TERM_OFF: &str = "文字终端没有打开";
 
 /// The component's settings. No `Debug`: the directory and the start command must not reach a log.
@@ -34,14 +36,14 @@ pub struct HostCfg {
     pub start: Vec<String>,
     /// The terminal's name.
     pub name: String,
-    /// What the Host is told, and how often; none: nothing.
+    /// The line of the settings of before (cron spec §7): made the job `say` by the component, never sent from here.
     pub say: Option<Say>,
     /// Whether the component runs the patrol of `rapp-host.json` in the Host's directory, and wakes the Host when there is
     /// something to judge (host-cli spec §8).
     pub patrol: bool,
 }
 
-/// A line the Host is sent now and again (`say` of the settings); the user writes it.
+/// A line the Host was sent now and again (`say` of the settings), before the Host had scheduled jobs.
 pub struct Say {
     /// Seconds between two.
     pub every: u64,
@@ -195,7 +197,7 @@ pub enum Action {
     Open,
     /// Send the start command, if the prompt is still empty.
     Type { term: String },
-    /// Send the line of `say`, if the status is still `seq`.
+    /// Send the first of `Mem::lines`, if the status is still `seq`.
     Push { term: String, seq: u64 },
     /// Send the line that wakes the Host (`Mem::wake`), if the status is still `seq`.
     Wake { term: String, seq: u64 },
@@ -319,9 +321,6 @@ fn named<'a>(cfg: &HostCfg, terms: &'a [TermRow]) -> Vec<&'a TermRow> {
 /// One run of the Host.
 struct HostRun {
     began: u64,
-    /// Whether it was seen to start, and not running already when the component started.
-    in_sight: bool,
-    pushed: Option<u64>,
     /// Since when it has no status.
     no_status: Option<u64>,
 }
@@ -385,6 +384,11 @@ pub struct Mem {
     cleared: Option<u64>,
     /// The line that wakes the Host, while there is one to send.
     pub wake: Option<String>,
+    /// The lines of scheduled jobs due, oldest first: the job's id and its line.
+    pub lines: VecDeque<(String, String)>,
+    /// Whether the Host has jobs that send lines: then a Host without a status is said, and a reminder an earlier run
+    /// left is taken back.
+    pub sends: bool,
 }
 
 impl Mem {
@@ -421,6 +425,8 @@ impl Mem {
             may_stand: true,
             cleared: None,
             wake: None,
+            lines: VecDeque::new(),
+            sends: false,
         }
     }
 
@@ -480,7 +486,7 @@ impl Mem {
                         _ if self.watched => now,
                         _ => self.started,
                     };
-                    HostRun { began, in_sight: self.watched, pushed: None, no_status: Some(began) }
+                    HostRun { began, no_status: Some(began) }
                 });
                 run.no_status = if row.ps.is_some() { None } else { run.no_status.or(Some(now)) };
                 if past(Some(run.began), self.waits.ran, now) {
@@ -540,7 +546,6 @@ impl Mem {
         self.started = self.started.min(now);
         if let Some(run) = &mut self.run {
             run.began = run.began.min(now);
-            run.pushed = run.pushed.map(|t| t.min(now));
             run.no_status = run.no_status.map(|t| t.min(now));
         }
         let times = [
@@ -613,10 +618,19 @@ impl Mem {
             Err(e) if NOT_SENT.contains(&e) => self.unsent = None,
             Ok(()) | Err(_) => {
                 (self.unsent, self.pushed_seq, self.sent) = (None, self.seq, Some((asked, now)));
-                if let Some(run) = &mut self.run {
-                    run.pushed = Some(now);
-                }
             }
+        }
+    }
+
+    /// The first of `lines` was sent, or not, as for `pushed`; the job whose line it was, when it may have gone (then
+    /// it is not sent again).
+    pub fn line_sent(&mut self, r: Result<(), String>, asked: u64, now: u64) -> Option<String> {
+        let sent = maybe_sent(&r);
+        self.pushed(r, asked, now);
+        if sent {
+            self.lines.pop_front().map(|(id, _)| id)
+        } else {
+            None
         }
     }
 
@@ -707,7 +721,7 @@ pub fn next(cfg: &HostCfg, terms: &[TermRow], mem: &Mem, now: u64) -> Vec<Action
     let over = match mem.reminded {
         true => !mem.held_up(now),
         // Only one with lines to send can have left one.
-        false => mem.may_stand && cfg.say.is_some(),
+        false => mem.may_stand && mem.sends,
     };
     if over && !(rows.is_empty() && mem.busy) {
         out.push(Action::Clear);
@@ -744,31 +758,21 @@ fn settling(mem: &Mem, now: u64) -> bool {
 }
 
 fn at_host(cfg: &HostCfg, row: &TermRow, mem: &Mem, now: u64) -> (Option<Action>, Option<&'static str>) {
+    let _ = cfg;
     let Some(run) = mem.run.as_ref() else { return (None, None) };
-    let every = cfg.say.as_ref().map(|s| s.every);
-    if every.is_none() && mem.wake.is_none() {
+    if !mem.sends && mem.wake.is_none() && mem.lines.is_empty() {
         return (None, None);
     }
-    let others = within(mem.others, mem.waits.others, now);
     // Without a status there is no telling a question from an input box; a question is never answered.
     let ps = row.ps.as_ref().filter(|ps| ps.state != "blocked");
-    // A wake goes as soon as the Host is free; one at work long may have a stuck status.
-    let wake = mem.wake.is_some()
-        && !others
+    // A wake, then a line, goes as soon as the Host is free: nobody typed lately, it is not just starting, and it is
+    // not at work (at work, a question may be up that the status does not tell yet). Not for ever: a status may be stuck.
+    let free = !within(mem.others, mem.waits.others, now)
         && !within(Some(run.began), mem.waits.first_push, now)
         && !within(mem.working.map(|w| w.1), WAKE_WORKING_MAX, now);
-    let due = every.is_some_and(|every| {
-        let due = match run.pushed {
-            Some(t) => past(Some(t), every, now),
-            None => past(Some(run.began), if run.in_sight { mem.waits.first_push } else { every }, now),
-        };
-        // At work, a question may be up that the status does not tell yet: it waits for the end of that. Not for ever,
-        // the status may be stuck.
-        due && !others && !within(mem.working.map(|w| w.1), every, now)
-    });
-    let push = ps.and_then(|ps| match (wake, due) {
+    let push = ps.filter(|_| free).and_then(|ps| match (mem.wake.is_some(), mem.lines.is_empty()) {
         (true, _) => Some(Action::Wake { term: row.id.clone(), seq: ps.seq }),
-        (false, true) => Some(Action::Push { term: row.id.clone(), seq: ps.seq }),
+        (false, false) => Some(Action::Push { term: row.id.clone(), seq: ps.seq }),
         _ => None,
     });
     let why = if mem.held_up(now) {
@@ -883,12 +887,14 @@ mod tests {
         Action::Degraded(why.into())
     }
 
-    /// The component over time, in seconds since it started.
+    /// The component over time, in seconds since it started. A line of `say` in the settings stands for a job every so
+    /// often: it is queued as the scheduler would (from the start, then from each time it was due), once at a time.
     struct Sim {
         cfg: HostCfg,
         mem: Mem,
         busy: bool,
         dir_ok: bool,
+        next_line: u64,
     }
 
     impl Sim {
@@ -900,11 +906,27 @@ mod tests {
         }
 
         fn started(cfg: HostCfg) -> Sim {
-            Sim { cfg, mem: Mem::new(Waits::default(), T0), busy: false, dir_ok: true }
+            let every = cfg.say.as_ref().map_or(0, |s| s.every);
+            let mut mem = Mem::new(Waits::default(), T0);
+            mem.sends = cfg.say.is_some();
+            Sim { cfg, mem, busy: false, dir_ok: true, next_line: T0 + every }
+        }
+
+        /// A line due now.
+        fn queue(&mut self) {
+            self.mem.lines.push_back(("j".into(), "x".into()));
         }
 
         /// What is decided at `t`; nothing is done about it.
         fn at(&mut self, t: u64, terms: &[TermRow]) -> Vec<Action> {
+            if let Some(every) = self.cfg.say.as_ref().map(|s| s.every) {
+                if T0 + t >= self.next_line {
+                    if self.mem.lines.is_empty() {
+                        self.queue();
+                    }
+                    self.next_line = T0 + t + every;
+                }
+            }
             self.mem.see(&self.cfg, terms, self.busy, self.dir_ok, T0 + t);
             next(&self.cfg, terms, &self.mem, T0 + t)
         }
@@ -970,15 +992,22 @@ mod tests {
     }
 
     #[test]
-    fn a_wake_resets_say() {
-        let mut s = Sim::new(cfg_of(json!({"say": {"every_minutes": 15, "text": "x"}, "patrol": true})));
+    fn a_wake_goes_before_a_line_and_the_line_next() {
+        let mut s = Sim::new(cfg_of(json!({"say": null, "patrol": true})));
         s.at(0, &[host("idle", 3, T0)]);
         s.mem.wake = Some("巡检：x".into());
+        s.queue();
         assert_eq!(s.at(10 * MIN, &[host("idle", 3, T0)]), [wake(3)]);
         s.mem.pushed(Ok(()), T0 + 10 * MIN, T0 + 10 * MIN);
         s.mem.wake = None;
-        assert_eq!(s.at(15 * MIN, &[host("idle", 4, T0)]), [], "the line waits 15 minutes from the wake");
-        assert_eq!(s.at(25 * MIN, &[host("idle", 4, T0)]), [push(4)]);
+        assert_eq!(s.at(10 * MIN + 30, &[host("idle", 4, T0)]), [push(4)]);
+        assert_eq!(s.mem.line_sent(Ok(()), T0 + 10 * MIN + 30, T0 + 10 * MIN + 30).as_deref(), Some("j"));
+        assert_eq!(s.at(11 * MIN, &[host("idle", 5, T0)]), [], "one line, sent once");
+        // One that was surely not sent stays first.
+        s.queue();
+        assert_eq!(s.at(12 * MIN, &[host("idle", 5, T0)]), [push(5)]);
+        assert_eq!(s.mem.line_sent(Err("changed".into()), T0 + 12 * MIN, T0 + 12 * MIN), None);
+        assert_eq!(s.mem.lines.len(), 1);
         assert!(maybe_sent(&Ok(())) && maybe_sent(&Err("stopped".into())) && !maybe_sent(&Err(TYPED.into())) && !maybe_sent(&Err("changed".into())));
     }
 
@@ -1301,32 +1330,34 @@ mod tests {
         assert_eq!(s.at(0, &[host("idle", 3, 5)]), []);
         assert_eq!(s.at(899, &[host("idle", 3, 5)]), []);
         assert_eq!(s.at(900, &[host("idle", 3, 5)]), [push(3)]);
-        s.mem.pushed(Ok(()), T0 + 900, T0 + 900);
+        s.mem.line_sent(Ok(()), T0 + 900, T0 + 900);
         assert_eq!(s.at(1799, &[host("idle", 5, 5)]), []);
         assert_eq!(s.at(1800, &[host("idle", 5, 5)]), [push(5)]);
     }
 
     #[test]
-    fn a_host_the_component_started_gets_its_first_patrol_after_20_s() {
+    fn a_host_the_component_started_gets_its_first_line_after_20_s() {
         let mut s = Sim::new(cfg());
         s.types(0);
+        s.queue();
         assert_eq!(s.at(19, &[host("idle", 3, T0)]), []);
         assert_eq!(s.at(20, &[host("idle", 3, T0)]), [push(3)]);
     }
 
     #[test]
-    fn a_host_started_by_hand_in_sight_gets_its_first_patrol_soon() {
+    fn a_host_started_by_hand_gets_a_line_soon() {
         let mut s = Sim::new(cfg());
         s.at(0, &[half_typed()]);
+        s.queue();
         assert_eq!(s.at(30, &[host("idle", 3, T0)]), []);
         assert_eq!(s.at(50, &[host("idle", 3, T0)]), [push(3)]);
-        s.mem.pushed(Ok(()), T0 + 50, T0 + 50);
+        s.mem.line_sent(Ok(()), T0 + 50, T0 + 50);
         // An editor over it is not a new start.
         assert_eq!(s.at(80, &[vim()]), [degraded(OTHER_PROGRAM)]);
         assert_eq!(s.at(110, &[host("idle", 4, T0)]), []);
-        assert_eq!(s.at(140, &[host("idle", 4, T0)]), []);
         // Another terminal is.
         let other = TermRow { id: "term:pty:2".into(), ..host("idle", 1, T0) };
+        s.queue();
         assert_eq!(s.at(170, std::slice::from_ref(&other)), []);
         assert_eq!(s.at(190, &[other]), [Action::Push { term: "term:pty:2".into(), seq: 1 }]);
     }
@@ -1336,10 +1367,10 @@ mod tests {
         let mut s = Sim::new(cfg());
         s.at(0, &[host("idle", 3, T0)]);
         assert_eq!(s.at(900, &[host("idle", 3, T0)]), [push(3)]);
-        s.mem.pushed(Err("changed".into()), T0 + 900, T0 + 900);
-        assert_eq!(s.at(930, &[host("working", 4, T0)]), [push(4)]);
+        s.mem.line_sent(Err("changed".into()), T0 + 900, T0 + 900);
+        assert_eq!(s.at(930, &[host("idle", 4, T0)]), [push(4)]);
         // It became a question: nothing until that is over.
-        s.mem.pushed(Err("changed".into()), T0 + 930, T0 + 930);
+        s.mem.line_sent(Err("changed".into()), T0 + 930, T0 + 930);
         assert_eq!(s.at(960, &[host("blocked", 5, T0 + 940)]), []);
         assert_eq!(s.at(990, &[host("idle", 6, T0 + 980)]), [push(6)]);
     }
@@ -1351,9 +1382,9 @@ mod tests {
         s.at(0, &idle(3));
         for t in [900, 930, 1499] {
             assert_eq!(s.at(t, &idle(3)), [push(3)], "at {t}");
-            s.mem.pushed(Err("typed".into()), T0 + t, T0 + t);
+            s.mem.line_sent(Err("typed".into()), T0 + t, T0 + t);
         }
-        let why = degraded("Host 的输入框里有没发出去的字，定时送话先停了");
+        let why = degraded(UNSENT_INPUT);
         assert_eq!(s.at(1500, &idle(3)), [remind_unsent(), push(3), why.clone()]);
         // It could not be sent: tried again. Then once.
         assert_eq!(s.at(1510, &idle(3)), [remind_unsent(), push(3), why.clone()]);
@@ -1362,17 +1393,17 @@ mod tests {
         // Sent, so the status moved on: what was typed is gone.
         assert_eq!(s.at(1530, &idle(4)), [Action::Clear, push(4)]);
         s.mem.cleared(T0 + 1530);
-        s.mem.pushed(Err("typed".into()), T0 + 1530, T0 + 1530);
+        s.mem.line_sent(Err("typed".into()), T0 + 1530, T0 + 1530);
         assert_eq!(s.at(1560, &idle(4)), [push(4)]);
-        s.mem.pushed(Ok(()), T0 + 1560, T0 + 1560);
-        assert_eq!(s.at(2200, &idle(4)), []);
+        s.mem.line_sent(Ok(()), T0 + 1560, T0 + 1560);
+        assert_eq!(s.at(1799, &idle(4)), []);
     }
 
     /// One that is held up since 900, and whose reminder was sent at 1500.
     fn held_up() -> Sim {
         let mut s = Sim::new(cfg());
         s.at(0, &[host("idle", 3, T0)]);
-        s.mem.pushed(Err("typed".into()), T0 + 900, T0 + 900);
+        s.mem.line_sent(Err("typed".into()), T0 + 900, T0 + 900);
         assert_eq!(s.at(1500, &[host("idle", 3, T0)]), [remind_unsent(), push(3), degraded(UNSENT_INPUT)]);
         s.mem.reminded();
         s
@@ -1382,7 +1413,7 @@ mod tests {
     fn the_reminder_of_unsent_input_goes_with_its_reason() {
         // The box was emptied, and the patrol sent at the same status.
         let mut s = held_up();
-        s.mem.pushed(Ok(()), T0 + 1530, T0 + 1530);
+        s.mem.line_sent(Ok(()), T0 + 1530, T0 + 1530);
         assert_eq!(s.at(1560, &[host("idle", 3, T0)]), [Action::Clear]);
         // The Host ended, or its terminal.
         assert_eq!(held_up().at(1530, &[prompt()])[0], Action::Clear);
@@ -1403,7 +1434,7 @@ mod tests {
         let mut s = Sim::new(cfg());
         let typed = |t: u64| [TermRow { input: Some(T0 + t), ..host("idle", 3, T0) }];
         s.at(0, &typed(0));
-        s.mem.pushed(Err("typed".into()), T0 + 900, T0 + 900);
+        s.mem.line_sent(Err("typed".into()), T0 + 900, T0 + 900);
         assert_eq!(s.at(1500, &typed(1490)), [degraded(UNSENT_INPUT)]);
         assert_eq!(s.at(1790, &typed(1490)), [remind_unsent(), push(3), degraded(UNSENT_INPUT)]);
     }
@@ -1452,13 +1483,13 @@ mod tests {
             let mut s = Sim::new(cfg());
             s.at(0, &[host("idle", 3, T0)]);
             assert_eq!(s.at(900, &[host("idle", 3, T0)]), [push(3)]);
-            s.mem.pushed(r.map_err(String::from), T0 + 900, T0 + 900);
+            s.mem.line_sent(r.map_err(String::from), T0 + 900, T0 + 900);
             // The status moved on: rapp-term would take a second one.
             for t in [930, 1799] {
                 let want = if sent { vec![] } else { vec![push(4)] };
-                assert_eq!(s.at(t, &[host("working", 4, T0)]), want, "{r:?} at {t}");
+                assert_eq!(s.at(t, &[host("idle", 4, T0)]), want, "{r:?} at {t}");
             }
-            assert_eq!(s.at(1800, &[host("working", 4, T0)]), [push(4)], "{r:?}");
+            assert_eq!(s.at(1800, &[host("idle", 4, T0)]), [push(4)], "{r:?}");
         }
     }
 
@@ -1467,15 +1498,15 @@ mod tests {
         for first in [Ok(()), Err("text terminal busy".to_string())] {
             let mut s = Sim::new(cfg());
             s.at(0, &[host("idle", 3, T0)]);
-            s.mem.pushed(first, T0 + 900, T0 + 900);
+            s.mem.line_sent(first, T0 + 900, T0 + 900);
             // The Host says nothing new: the last patrol is what was typed at this status.
             for t in [1800, 1830, 2400, 9000] {
                 assert_eq!(s.at(t, &[host("idle", 3, T0)]), [push(3)], "at {t}");
-                s.mem.pushed(Err("typed".into()), T0 + t, T0 + t);
+                s.mem.line_sent(Err("typed".into()), T0 + t, T0 + t);
             }
             // At another status it was somebody else.
             assert_eq!(s.at(9030, &[host("idle", 4, T0)]), [push(4)]);
-            s.mem.pushed(Err("typed".into()), T0 + 9030, T0 + 9030);
+            s.mem.line_sent(Err("typed".into()), T0 + 9030, T0 + 9030);
             assert_eq!(s.at(9630, &[host("idle", 4, T0)]), [remind_unsent(), push(4), degraded(UNSENT_INPUT)]);
         }
     }
@@ -1507,76 +1538,56 @@ mod tests {
         let typed = |seq, t: u64| [TermRow { input: Some(T0 + t), ..host("idle", seq, T0) }];
         // How long before the answer it was noted, and asked for.
         for (off, took) in [(0, 0), (0, 1), (1, 1), (4, 4), (2, 9), (9, 9)] {
-            let mut s = Sim::new(cfg_of(json!({"say": {"every_minutes": 1, "text": "x"}})));
+            let mut s = Sim::new(cfg_of(json!({"say": null})));
             s.at(0, &[prompt()]);
             s.mem.typed(Ok(()), T0 + 10 - took, T0 + 10);
+            s.at(10, &typed(3, 10 - off));
+            s.queue();
             assert_eq!(s.at(30, &typed(3, 10 - off)), [push(3)], "{off}");
-            s.mem.pushed(Ok(()), T0 + 40 - took, T0 + 40);
-            assert_eq!(s.at(99, &typed(4, 40 - off)), [], "{off}");
+            s.mem.line_sent(Ok(()), T0 + 40 - took, T0 + 40);
+            s.queue();
             assert_eq!(s.at(100, &typed(4, 40 - off)), [push(4)], "{off}");
-            s.mem.pushed(Ok(()), T0 + 100, T0 + 100);
+            s.mem.line_sent(Ok(()), T0 + 100, T0 + 100);
             // Then somebody types.
+            s.queue();
             assert_eq!(s.at(160, &typed(5, 110)), [], "{off}");
             assert_eq!(s.at(409, &typed(5, 110)), [], "{off}");
             assert_eq!(s.at(410, &typed(5, 110)), [push(5)], "{off}");
         }
         // Somebody's right after, or right before: not the component's, however short the wait for its answer was.
         for (t, own) in [(37, false), (39, true), (41, true), (42, false)] {
-            let mut s = Sim::new(cfg_of(json!({"say": {"every_minutes": 1, "text": "x"}})));
+            let mut s = Sim::new(cfg_of(json!({"say": null})));
             s.at(0, &[prompt()]);
             s.at(10, &typed(3, 0));
-            s.mem.pushed(Ok(()), T0 + 40, T0 + 40);
+            s.mem.line_sent(Ok(()), T0 + 40, T0 + 40);
+            s.queue();
             assert_eq!(s.at(100, &typed(4, t)), if own { vec![push(4)] } else { vec![] }, "{t}");
         }
         // It is the component's also once the Host it went to has ended.
-        let mut s = Sim::new(cfg_of(json!({"say": {"every_minutes": 1, "text": "x"}})));
+        let mut s = Sim::new(cfg_of(json!({"say": null})));
         s.at(0, &typed(3, 0));
-        s.mem.pushed(Ok(()), T0 + 60, T0 + 60);
+        s.mem.line_sent(Ok(()), T0 + 60, T0 + 60);
         s.at(90, &[TermRow { input: Some(T0 + 60), ..half_typed() }]);
         s.at(91, &typed(4, 60));
+        s.queue();
         assert_eq!(s.at(111, &typed(4, 60)), [push(4)]);
     }
 
     #[test]
-    fn a_patrol_waits_for_the_host_to_stop_working() {
-        // (minutes between patrols, when the work began, when it is looked at, whether the patrol goes)
-        for (patrol, since, t, goes) in [
-            (15, 899, 900, false),
-            (15, 600, 900, false),
-            (15, 600, 1499, false),
-            (15, 600, 1500, true),
-            // Working for an interval already when it is due.
-            (15, 0, 900, true),
-            (1, 30, 60, false),
-            (1, 30, 89, false),
-            (1, 30, 90, true),
-            (4, 100, 240, false),
-            (4, 100, 339, false),
-            (4, 100, 340, true),
-        ] {
-            let mut s = Sim::new(cfg_of(json!({"say": {"every_minutes": patrol, "text": "x"}})));
-            s.at(0, &[host("idle", 3, T0)]);
-            let want = if goes { vec![push(4)] } else { vec![] };
-            assert_eq!(s.at(t, &[host("working", 4, T0 + since)]), want, "{patrol} {since} {t}");
-            // It stops: at once.
-            assert_eq!(s.at(t, &[host("idle", 5, T0 + t)]), [push(5)], "{patrol} {since} {t}");
-        }
-        // A status that stays at that gets one an interval.
-        let mut s = Sim::new(cfg_of(json!({"say": {"every_minutes": 1, "text": "x"}})));
-        let stuck = [host("working", 4, T0)];
-        s.at(0, &stuck);
-        for t in [60, 120, 180] {
-            assert_eq!(s.at(t - 1, &stuck), [], "at {t}");
-            assert_eq!(s.at(t, &stuck), [push(4)], "at {t}");
-            s.mem.pushed(Ok(()), T0 + t, T0 + t);
-        }
-        // Work that began in what is now the future.
-        let mut s = Sim::new(cfg_of(json!({"say": {"every_minutes": 1, "text": "x"}})));
-        s.at(0, &stuck);
-        for (t, want) in [(T0 - 5000, vec![]), (T0 - 4941, vec![]), (T0 - 4940, vec![push(4)])] {
-            s.mem.see(&s.cfg, &stuck, false, true, t);
-            assert_eq!(next(&s.cfg, &stuck, &s.mem, t), want, "at {t}");
-        }
+    fn a_line_waits_for_the_host_to_stop_working_but_not_for_ever() {
+        let mut s = Sim::new(cfg_of(json!({"say": null})));
+        s.at(0, &[host("idle", 3, T0)]);
+        s.queue();
+        assert_eq!(s.at(60, &[host("working", 4, T0 + 60)]), []);
+        assert_eq!(s.at(29 * MIN, &[host("working", 4, T0 + 60)]), []);
+        // A status stuck at work: after 30 minutes it goes all the same.
+        assert_eq!(s.at(31 * MIN + 60, &[host("working", 4, T0 + 60)]), [push(4)]);
+        // It stops: at once.
+        let mut s = Sim::new(cfg_of(json!({"say": null})));
+        s.at(0, &[host("idle", 3, T0)]);
+        s.queue();
+        assert_eq!(s.at(60, &[host("working", 4, T0 + 60)]), []);
+        assert_eq!(s.at(90, &[host("idle", 5, T0 + 90)]), [push(5)]);
     }
 
     #[test]
@@ -1626,15 +1637,18 @@ mod tests {
         assert_eq!(look(&mut s, back, &[prompt()]), []);
         assert_eq!(look(&mut s, back + 30, &[prompt()]), [type_it()]);
 
+        // A Host first seen in what is now the future: its 20 s start over.
         let mut s = Sim::new(cfg());
         s.at(0, &[host("idle", 3, T0)]);
+        s.queue();
         assert_eq!(look(&mut s, back, &[host("idle", 3, T0)]), []);
-        assert_eq!(look(&mut s, back + 900, &[host("idle", 3, T0)]), [push(3)]);
+        assert_eq!(look(&mut s, back + 20, &[host("idle", 3, T0)]), [push(3)]);
 
         // Somebody typed in what is now the future.
         let mut s = Sim::new(cfg_of(json!({"say": {"every_minutes": 1, "text": "x"}})));
         let typed = [TermRow { input: Some(T0), ..host("idle", 3, T0) }];
         s.at(0, &typed);
+        s.queue();
         assert_eq!(look(&mut s, back, &typed), []);
         assert_eq!(look(&mut s, back + 299, &typed), []);
         assert_eq!(look(&mut s, back + 300, &typed), [push(3)]);
@@ -1652,7 +1666,7 @@ mod tests {
         let mut s = Sim::new(cfg());
         s.at(0, &[host("idle", 3, T0)]);
         assert_eq!(s.at(100_000, &[host("idle", 3, T0)]), [push(3)]);
-        s.mem.pushed(Ok(()), T0 + 100_000, T0 + 100_000);
+        s.mem.line_sent(Ok(()), T0 + 100_000, T0 + 100_000);
         assert_eq!(s.at(100_030, &[host("idle", 5, T0)]), []);
     }
 

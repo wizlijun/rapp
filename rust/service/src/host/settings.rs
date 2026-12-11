@@ -53,7 +53,7 @@ fn host_start(state: &State) -> Vec<String> {
 }
 
 /// The Host's directory: the Host component's `dir`, else its default (`<data root>/agent/<device id>`).
-fn host_dir(state: &State) -> Option<PathBuf> {
+pub(super) fn host_dir(state: &State) -> Option<PathBuf> {
     let list = state.components.list_json();
     let set = list.as_array().into_iter().flatten().find(|c| c["id"] == ID).and_then(|c| c["config"]["dir"].as_str().map(PathBuf::from));
     set.or_else(|| {
@@ -77,7 +77,16 @@ pub async fn get(state: &State) -> Value {
     let Some(dir) = host_dir(state) else { return err(NO_DIR) };
     let home = rapp_net::config::user_home().unwrap_or_default();
     let start = host_start(state);
-    reply(within(move || get_at(&dir, &home, &start)).await)
+    let approved = super::cron::approved_path(state);
+    reply(
+        within(move || {
+            let mut v = get_at(&dir, &home, &start)?;
+            // The scheduled jobs (cron spec §7); a `cron.json` that cannot be read leaves the rest as it is.
+            v["cron"] = super::cron::view(&dir, approved.as_deref()).unwrap_or_else(|e| json!({"error": e}));
+            Ok(v)
+        })
+        .await,
+    )
 }
 
 /// `rapp-host.json` of `dir` as it is and its revision (both null when there is none); the table of AI tools, each
@@ -400,12 +409,24 @@ async fn component_step(state: &Arc<State>, r: &InitReq, by: Value) -> Result<Op
 
 // ---- requests ----
 
-/// The answer to `op` (`host_get`, `host_set` or `host_init`) for whoever `by` says (an object of log fields).
+/// The answer to `op` (`host_get`, `host_set`, `host_init` or `host_cron`) for whoever `by` says (an object of log fields).
 pub async fn answer(state: &Arc<State>, op: Op, by: Value) -> Value {
     match op {
         Op::HostGet => get(state).await,
         op @ Op::HostSet { .. } => set(state, op, by).await,
         op @ Op::HostInit { .. } => init(state, op, by).await,
+        op @ Op::HostCron { .. } => {
+            let local = by["by"] == "local";
+            let act = match &op {
+                Op::HostCron { act, job, .. } => json!({"act": act, "job": job}),
+                _ => Value::Null,
+            };
+            let out = super::cron::answer(state, host_dir(state), op, local).await;
+            let mut fields = by;
+            (fields["act"], fields["job"], fields["ok"]) = (act["act"].clone(), act["job"].clone(), json!(out["ok"] == true));
+            state.log.event(if out["ok"] == true { Lvl::Info } else { Lvl::Warn }, "host_cron", fields);
+            out
+        }
         _ => err("unknown op"),
     }
 }
@@ -415,7 +436,7 @@ pub fn op_of(cmd: &Value) -> Result<Op, String> {
     let mut v = cmd.clone();
     v["op"] = cmd["cmd"].clone();
     match serde_json::from_value(v) {
-        Ok(op @ (Op::HostGet | Op::HostSet { .. } | Op::HostInit { .. })) => Ok(op),
+        Ok(op @ (Op::HostGet | Op::HostSet { .. } | Op::HostInit { .. } | Op::HostCron { .. })) => Ok(op),
         _ => Err("bad request".into()),
     }
 }
@@ -436,6 +457,7 @@ pub async fn request(state: &Arc<State>, mut s: rapp_conn::Pipe, peer: &Peer, op
             let ev = match op {
                 Op::HostGet => "host_get_refused",
                 Op::HostSet { .. } => "host_set_refused",
+                Op::HostCron { .. } => "host_cron_refused",
                 _ => "host_init_refused",
             };
             state.log.event(Lvl::Warn, ev, By::Remote(peer).fields(json!({"reason": d.as_str()})));

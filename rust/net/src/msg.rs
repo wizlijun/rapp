@@ -336,6 +336,21 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     },
+    /// The Host's scheduled jobs (cron spec 2026-12-10 §7, §10): `act` is `list`; `put` (the owner's whole list,
+    /// `jobs`, at `rev`, `""` while there is no `cron.json`), `approve`, `reject` or `run` (job `job`; not `id`, which the hub takes for the device's). The answer is
+    /// `{"ok":true,"rev","skipMissed","jobs"}` (each job with its `state`, `when`, `what`, a command's `approval` and
+    /// `sig`), or `stale` with the same fields and nothing written. `approve` is refused from the local IPC (the Host's
+    /// harness reaches it): this machine's app writes the approval itself. A key-trusted device only. An older device
+    /// answers "unknown op".
+    HostCron {
+        act: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        job: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rev: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        jobs: Option<Value>,
+    },
     /// What is open for the Host Agent terminal, the 4 classes there are, and the audit lines of the last 7 days
     /// (exec-permission spec §4.3, §4.9): `{"ok":true,"open":[..],"builtin":[..],"recent":[..],"why"?}`. A key-trusted
     /// device only: the lines have what was run, word for word.
@@ -619,6 +634,9 @@ mod tests {
     #[test]
     fn host_get_roundtrip() {
         assert_eq!(serde_json::to_value(Op::HostGet).unwrap(), json!({"op":"host_get"}));
+        let cron = Op::HostCron { act: "put".into(), job: None, rev: Some(String::new()), jobs: Some(json!([])) };
+        assert_eq!(serde_json::to_value(&cron).unwrap(), json!({"op":"host_cron","act":"put","rev":"","jobs":[]}));
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_cron","act":"list"})).unwrap(), Op::HostCron { act: "list".into(), job: None, rev: None, jobs: None });
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_get"})).unwrap(), Op::HostGet);
     }
 

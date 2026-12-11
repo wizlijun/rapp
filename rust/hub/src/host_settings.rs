@@ -1,4 +1,4 @@
-//! The Host's settings (Host settings spec 2026-12-10 §6): `{"cmd":"host_get"|"host_set"|"host_init","id",…}` with the
+//! The Host's settings (Host settings spec 2026-12-10 §6) and scheduled jobs (cron spec §7): `{"cmd":"host_get"|"host_set"|"host_init"|"host_cron","id",…}` with the
 //! request's own fields asks device `id` once and answers an event of the same name with its reply. A `stale` `host_set`
 //! and a `host_init` that stopped at a step are answers too: the event has the newest file, or the steps.
 
@@ -14,7 +14,7 @@ fn op_of(cmd: &str, v: &Value) -> Result<Op> {
     let mut o = v.clone();
     o["op"] = json!(cmd);
     match serde_json::from_value(o) {
-        Ok(op @ (Op::HostGet | Op::HostSet { .. } | Op::HostInit { .. })) => Ok(op),
+        Ok(op @ (Op::HostGet | Op::HostSet { .. } | Op::HostInit { .. } | Op::HostCron { .. })) => Ok(op),
         _ => anyhow::bail!("bad request"),
     }
 }
@@ -72,6 +72,11 @@ mod tests {
         let init = json!({"cmd": "host_init", "id": "d", "dir": "/h", "harness": "claude", "name": "Host", "since": "2026-12-10"});
         assert!(matches!(op_of("host_init", &init).unwrap(), Op::HostInit { .. }));
         assert!(op_of("host_init", &json!({"id": "d"})).is_err());
+        assert_eq!(
+            op_of("host_cron", &json!({"cmd": "host_cron", "id": "d", "act": "approve", "job": "backup"})).unwrap(),
+            Op::HostCron { act: "approve".into(), job: Some("backup".into()), rev: None, jobs: None },
+            "the device's id is not the job's"
+        );
         assert_eq!(event("host_get", "d", json!({"ok": true, "rev": "r"})), json!({"event": "host_get", "id": "d", "rev": "r"}));
         assert_eq!(
             event("host_init", "d", json!({"ok": false, "steps": [{"step": "dir", "ok": false}]})),

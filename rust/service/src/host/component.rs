@@ -2,6 +2,7 @@
 //! terminal, the start command and the directory never go to the log; of each action only how it ended does.
 
 use super::check::{self, Check};
+use super::cron;
 use super::ledger::Books;
 use super::plan::{self, Action, HostCfg, Mem, TermRow, Waits};
 use super::upgrade;
@@ -17,7 +18,7 @@ use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -25,7 +26,7 @@ use tokio::time::Instant;
 pub static SPEC: Spec = Spec {
     id: "host",
     name: "Host",
-    desc: "开机后让这台电脑的 Host 回到岗位，按你写的时间给它送一句话",
+    desc: "开机后让这台电脑的 Host 回到岗位，到点做它的定时任务",
     default_on: false,
     run_as: RunAs::User,
     config_version: 2,
@@ -47,6 +48,8 @@ pub const NO_RULES: &str = "Host 目录里没有 rapp-host.json，先运行 rapp
 /// Shown while the patrol fails; why went to the Host.
 const PATROL_FAILED: &str = "巡检出错了，原因已排进送给 Host 的“巡检：”";
 const PATROL_SLOW: &str = "巡检读写 Host 目录太慢，这一轮没跑完";
+/// Shown while `cron.json` cannot be read or written: no job runs.
+const CRON_FAILED: &str = "定时任务的文件 cron.json 读不了或不对，定时任务先停了";
 
 /// How long switching the component off waits for the heartbeat to say so.
 const OFF_WAIT: Duration = Duration::from_secs(1);
@@ -176,6 +179,10 @@ impl Component<State> for HostComponent {
                 round_done: false,
                 books_ok: true,
                 greet_due: true,
+                cron_migrated: false,
+                cron_running: Arc::default(),
+                cron_woke: Arc::default(),
+                cron_ok: true,
             };
             host.watch(&ctx).await;
             if host.mem.reminder_stands() {
@@ -233,6 +240,14 @@ struct Host {
     books_ok: bool,
     /// Whether the Host's first line after `host_init` may still be due: until it went, or there was none.
     greet_due: bool,
+    /// `say` was made the job `say` in this run (cron spec §7).
+    cron_migrated: bool,
+    /// Commands of scheduled jobs running now.
+    cron_running: Arc<AtomicUsize>,
+    /// A command that failed queued a reason to wake the Host.
+    cron_woke: Arc<AtomicBool>,
+    /// Whether the last look at the jobs went well: a failure is logged once, and shown while it lasts.
+    cron_ok: bool,
 }
 
 /// What a patrol that is due finds before it starts.
@@ -352,6 +367,9 @@ impl Host {
         if self.cfg.patrol && dir_ok {
             unless_stopped(ctx, self.patrol()).await?;
         }
+        if dir_ok {
+            unless_stopped(ctx, self.cron(ctx)).await?;
+        }
         let at = now();
         self.mem.see(&self.cfg, &terms, busy, dir_ok, at);
         // Not started, nor its program, while its harness is set to ask for nothing (exec-permission spec §4.10).
@@ -378,6 +396,7 @@ impl Host {
             _ => None,
         });
         let why = why.or_else(|| self.patrol_why.clone().filter(|_| self.cfg.patrol));
+        let why = why.or_else(|| (!self.cron_ok).then(|| CRON_FAILED.to_string()));
         match reason(checked, why) {
             Some(why) => ctx.degraded(&why),
             None => ctx.running(),
@@ -435,13 +454,20 @@ impl Host {
             }
             Action::Push { term, seq } => {
                 let asked = now();
-                let Some(text) = self.cfg.say.as_ref().map(|s| s.text.clone()) else { return Some(()) };
+                let Some(text) = self.mem.lines.front().map(|(_, t)| t.clone()) else { return Some(()) };
                 let mut r = self.reply(ctx, json!({"term": term, "text": text, "seq": seq})).await?;
                 if r.as_ref().is_err_and(|e| e == plan::TYPED) {
                     r = self.push_to_empty_box(ctx, &term, &text).await?;
                 }
                 self.ended("host_push", &r);
-                self.mem.pushed(r, asked, now());
+                if let Some(id) = self.mem.line_sent(r, asked, now()) {
+                    let dir = self.cfg.dir.clone();
+                    let (at, ended) = (asked as i64 * 1000, cron::now_ms());
+                    let ran = cron::Ran { id, ok: true, started_ms: at, ended_ms: ended, exit: None, summary: None, how: None };
+                    if !matches!(off_thread(move || cron::finished(&dir, &ran)).await, Some(Ok(_))) {
+                        self.state.log.event(Lvl::Warn, "host_cron_record", json!({}));
+                    }
+                }
             }
             Action::Wake { term, seq } => {
                 let asked = now();
@@ -461,7 +487,7 @@ impl Host {
                 self.mem.pushed(r, asked, now());
             }
             Action::Remind { term } => {
-                let text = format!("{} 的定时送话停了，输入框里可能有没发出去的字，请去看一下", self.cfg.name);
+                let text = format!("{} 的输入框里可能有没发出去的字，定时任务的话送不进去，请去看一下", self.cfg.name);
                 if self.emit("host_remind", json!({"level": "ask", "text": text, "session": term})) {
                     self.mem.reminded();
                 }
@@ -581,6 +607,70 @@ impl Host {
             }
             _ => {}
         }
+    }
+
+    /// The scheduled jobs at this look (cron spec §4): `say` made a job once a run, what is due, the lines queued, the
+    /// commands started (each records its own end), the jobs that wait for their owner shown beside the status.
+    async fn cron(&mut self, ctx: &Ctx) {
+        let dir = self.cfg.dir.clone();
+        let minute = self.opts.minute.max(1);
+        let say = self.cfg.say.as_ref().map(|s| json!({"every_minutes": s.every / minute, "text": s.text}));
+        let migrate = !self.cron_migrated;
+        let approved = cron::approved_path(&self.state);
+        let queued: Vec<String> = self.mem.lines.iter().map(|(id, _)| id.clone()).collect();
+        let free = cron::MAX_RUNNING.saturating_sub(self.cron_running.load(Ordering::SeqCst));
+        let woke = self.cron_woke.swap(false, Ordering::SeqCst);
+        let now = cron::now_ms();
+        let d = dir.clone();
+        let r = off_thread(move || {
+            let looked = cron::look(&d, approved.as_deref(), say.as_ref(), migrate, now, &queued, free);
+            (looked, woke.then(|| round::wakes(&d)))
+        })
+        .await;
+        let Some((looked, wakes)) = r else { return self.cron_failed("slow") };
+        if let Some(q) = wakes {
+            self.set_wake(q);
+        }
+        let l = match looked {
+            Ok(l) => l,
+            Err(_) => return self.cron_failed("failed"),
+        };
+        if !self.cron_ok {
+            self.state.log.event(Lvl::Info, "host_cron_look", json!({"ok": true}));
+        }
+        (self.cron_ok, self.cron_migrated, self.mem.sends) = (true, true, l.sends);
+        for a in l.acts {
+            match a {
+                rapp_patrol::cron::Act::Line { id, message } => self.mem.lines.push_back((id, message)),
+                rapp_patrol::cron::Act::Command { job } => self.start_command(dir.clone(), *job),
+                rapp_patrol::cron::Act::Skip { .. } => {}
+            }
+        }
+        ctx.detail(if l.pending.is_empty() { Value::Null } else { json!({"cron_pending": l.pending}) });
+    }
+
+    /// The jobs could not be looked at: why (never what the file says) is logged once.
+    fn cron_failed(&mut self, how: &str) {
+        if self.cron_ok {
+            self.state.log.event(Lvl::Warn, "host_cron_look", json!({"ok": false, "how": how}));
+        }
+        self.cron_ok = false;
+    }
+
+    /// Runs command job `job` on a task of its own; its end is recorded there, and a failure that queued a reason to wake
+    /// the Host says so to the next look. What it runs and prints never goes to the log.
+    fn start_command(&mut self, dir: PathBuf, job: rapp_patrol::cron::Job) {
+        let (running, woke, log) = (self.cron_running.clone(), self.cron_woke.clone(), self.state.log.clone());
+        running.fetch_add(1, Ordering::SeqCst);
+        tokio::spawn(async move {
+            let r = cron::run(dir.clone(), job).await;
+            log.event(if r.ok { Lvl::Info } else { Lvl::Warn }, "host_cron_run", json!({"ok": r.ok, "exit": r.exit}));
+            let done = off_thread(move || cron::finished(&dir, &r)).await;
+            if matches!(done, Some(Ok(true))) {
+                woke.store(true, Ordering::SeqCst);
+            }
+            running.fetch_sub(1, Ordering::SeqCst);
+        });
     }
 
     /// A round of the patrol, when one is due (host-cli spec §8.2); then what is queued to wake the Host.

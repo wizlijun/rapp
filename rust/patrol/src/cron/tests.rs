@@ -262,6 +262,12 @@ fn the_owners_whole_list() {
     c.payload = command("c", "make all").payload;
     f.put(vec![c], 3).unwrap();
     assert_eq!(f.find("c").unwrap().approval, Some(Approval::Ok));
+    // Switched on again by the owner after 不要: approved.
+    f.reject("c", 4).unwrap();
+    let mut c = f.find("c").unwrap().clone();
+    c.enabled = true;
+    f.put(vec![c], 4).unwrap();
+    assert_eq!(f.find("c").unwrap().approval, Some(Approval::Ok));
     assert!(f.put(vec![every("x", "1h"), every("x", "2h")], 4).is_err());
     assert!(f.put(vec![every("Bad id", "1h")], 4).is_err());
 }
