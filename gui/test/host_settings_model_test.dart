@@ -292,8 +292,8 @@ void main() {
     // Written: no failure; the reminder on its own (review N2).
     expect(why, isNull);
     expect(d.notes, ['opencode.json 读不懂，没改']);
-    expect(writtenText(d.notes), '写好了，下一轮巡检生效。提醒：opencode.json 读不懂，没改');
-    expect(writtenText(const []), '写好了，下一轮巡检生效');
+    expect(appliedText(const HostActResult(ok: true), d.notes), '已生效。提醒：opencode.json 读不懂，没改');
+    expect(appliedText(const HostActResult(ok: true), const []), '已生效');
     expect(d.changes, 0);
     // The next write starts with none.
     d.everyMinutes = 30;

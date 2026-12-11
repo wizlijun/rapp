@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/host_presence.dart' show HostKind;
 import 'package:rapp/host_settings_model.dart';
 import 'package:rapp/host_profile_model.dart';
 import 'package:rapp/ui/components_page.dart';
@@ -39,6 +40,16 @@ class OnboardLink implements HostSettingsLink {
   Future<Map<String, dynamic>> hostCron(String deviceId, Map body) async => {'ok': true, 'rev': null, 'jobs': []};
   @override
   Future<String?> approveHostCron(String deviceId, String job, String sig) async => null;
+  @override
+  Future<Map<String, dynamic>> hostAct(String deviceId, Map body) async => {'ok': true, 'act': body['act']};
+  @override
+  Future<HostActResult?> onboardHost(String deviceId) async => const HostActResult(ok: true);
+  @override
+  Future<HostActResult?> restartHost(String deviceId) async => const HostActResult(ok: true);
+  @override
+  HostKind? hostKind(String deviceId) => null;
+  @override
+  String? hostBusy(String deviceId) => null;
   @override
   ComponentsSource? componentsOf(String deviceId) => null;
   @override

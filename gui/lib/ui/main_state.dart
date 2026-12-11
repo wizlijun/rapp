@@ -33,6 +33,7 @@ import '../components_model.dart';
 import '../data_dir.dart' show writePrivate;
 import '../host_presence.dart';
 import '../host_profile_model.dart';
+import '../host_settings_model.dart' show HostActResult, askHostAct, hostBusyWord;
 import '../hub_client.dart';
 import '../state/state_out.dart' show AppReport;
 import '../state/device_names.dart';
@@ -1750,6 +1751,73 @@ class MainState extends ChangeNotifier {
       _waking.remove(deviceId);
     }
   }
+
+  /// Device [deviceId]'s Host `host_act` (apply-now spec §6.1): a computer asks its service, a phone or tablet its hub.
+  /// The device's answer comes back, `ok` or not; a refusal is thrown.
+  Future<Map<String, dynamic>> hostAct(String deviceId, Map body) =>
+      _hostAsk(deviceId, (m, dev) => m.hostAct(_body(body), device: dev), (h) => h.hostAct(deviceId, _body(body)));
+
+  /// The devices whose Host is being put to work or back to work now.
+  final _acting = <String>{};
+
+  /// 立即上岗 (apply-now spec §4): a Host that is off is switched on first, as 唤醒 does; then the device opens its
+  /// terminal at once, without waiting out a retry. Once it is up the wall goes to its card ([reveal]). An older
+  /// device is waited for as after 唤醒. Null: one is already under way for this device (or the app went away).
+  Future<HostActResult?> onboardHost(String deviceId, {bool reveal = true}) async {
+    if (_waking.contains(deviceId) || !_acting.add(deviceId)) return null;
+    try {
+      final p = hostPresenceOf(deviceId);
+      final name = p?.name ?? 'Host';
+      if (p?.kind == HostKind.off) {
+        final src = hostComponentsOf(deviceId);
+        if (src == null) return const HostActResult(ok: false, error: '连不上这台设备');
+        try {
+          if ((await switchComponent(src, 'host', on: true)).stale) {
+            return const HostActResult(ok: false, error: '组件刚被改过，请再试一次');
+          }
+        } catch (e) {
+          return HostActResult(ok: false, error: e is HubException ? e.message : '$e');
+        }
+        if (_disposed) return null;
+      }
+      say('$name正在起来');
+      var r = await askHostAct('onboard', () => hostAct(deviceId, {'act': 'onboard'}));
+      if (_disposed) return null;
+      if (r.old) {
+        final up = await _hostUp(deviceId);
+        if (_disposed) return null;
+        final why = hostPresenceOf(deviceId)?.reason;
+        r = up ? const HostActResult(ok: true) : HostActResult(ok: false, error: why == null || why.isEmpty ? hostWakeNoTerm : why);
+      } else if (r.ok) {
+        // The device answered once the Host runs; its terminal comes to this app's list a moment later.
+        await _hostUp(deviceId);
+        if (_disposed) return null;
+      }
+      if (r.ok && reveal) revealCard('host-slot-$deviceId', device: deviceId);
+      return r;
+    } finally {
+      _acting.remove(deviceId);
+    }
+  }
+
+  /// 重新上岗 (apply-now spec §4): the device ends the Host's terminal and opens it again with the settings as they are
+  /// now, on the conversation it had. Once it is back the wall goes to its card ([reveal]). Null: one is already under
+  /// way for this device (or the app went away).
+  Future<HostActResult?> restartHost(String deviceId, {bool reveal = true}) async {
+    if (_waking.contains(deviceId) || !_acting.add(deviceId)) return null;
+    try {
+      say('${hostPresenceOf(deviceId)?.name ?? 'Host'}正在重新上岗');
+      final r = await askHostAct('restart', () => hostAct(deviceId, {'act': 'restart'}));
+      if (_disposed) return null;
+      if (r.ok && reveal) revealCard('host-slot-$deviceId', device: deviceId);
+      return r;
+    } finally {
+      _acting.remove(deviceId);
+    }
+  }
+
+  /// What device [deviceId]'s Host is doing that 重新上岗 would cut off (「干活」「等你确认」); null: nothing.
+  String? hostBusy(String deviceId) => hostBusyWord(hostRowOf(deviceId)?.ps?.state);
 
   /// True once device [deviceId]'s Host is on (its terminal is there); false as soon as its component says it did not
   /// come up, after [hostWakeWait], or on dispose.

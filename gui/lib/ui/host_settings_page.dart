@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import '../components_model.dart';
+import '../host_presence.dart' show HostKind;
 import '../host_profile_model.dart';
 import '../host_settings_model.dart';
 import '../host_soul.dart';
@@ -18,6 +19,7 @@ import '../platform_caps.dart';
 import '../term/attach_source.dart';
 import 'components_page.dart';
 import 'controls.dart' show RappButton;
+import 'host_act_dialogs.dart' show confirmHostRestart;
 import 'host_avatar.dart';
 import 'host_cron_dialog.dart';
 import 'host_onboard.dart';
@@ -41,8 +43,6 @@ const hostCronOldText = '这台设备的 rApp 版本太旧，升级后才能加�
 /// From this width the page is laid out in landscape: no 档案 tab, two columns per tab.
 const hostWideAt = 1000.0;
 
-const _staleText = '已被别处改过，已换成最新的，你的改动还在，再点一次写入';
-
 /// What the page asks through: [MainState] in the app ([MainStateHostLink]).
 abstract class HostSettingsLink {
   /// The Host component's list of device [deviceId]; null when there is nothing to ask.
@@ -60,6 +60,19 @@ abstract class HostSettingsLink {
 
   /// Approves command job [job] as it is at [sig] (cron spec §10); null when done, else why not.
   Future<String?> approveHostCron(String deviceId, String job, String sig);
+
+  /// `host_act` (apply-now spec §6.1): the device's answer, `ok` or not; a refusal is thrown.
+  Future<Map<String, dynamic>> hostAct(String deviceId, Map body);
+
+  /// 立即上岗 and 重新上岗 (apply-now spec §4), the page staying where it is; null: one is already under way.
+  Future<HostActResult?> onboardHost(String deviceId);
+  Future<HostActResult?> restartHost(String deviceId);
+
+  /// How the Host is now; null: not known.
+  HostKind? hostKind(String deviceId);
+
+  /// What the Host is doing that 重新上岗 would cut off (「干活」「等你确认」); null: nothing.
+  String? hostBusy(String deviceId);
 
   /// 「所有 Host 都这么叫我」: every other Host is told [call].
   void callEveryHost(String call, {String? except});
@@ -136,6 +149,16 @@ class MainStateHostLink implements HostSettingsLink {
   Future<Map<String, dynamic>> hostCron(String deviceId, Map body) => state.hostCron(deviceId, body);
   @override
   Future<String?> approveHostCron(String deviceId, String job, String sig) => state.approveHostCron(deviceId, job, sig);
+  @override
+  Future<Map<String, dynamic>> hostAct(String deviceId, Map body) => state.hostAct(deviceId, body);
+  @override
+  Future<HostActResult?> onboardHost(String deviceId) => state.onboardHost(deviceId, reveal: false);
+  @override
+  Future<HostActResult?> restartHost(String deviceId) => state.restartHost(deviceId, reveal: false);
+  @override
+  HostKind? hostKind(String deviceId) => state.hostPresenceOf(deviceId)?.kind;
+  @override
+  String? hostBusy(String deviceId) => state.hostBusy(deviceId);
   @override
   void callEveryHost(String call, {String? except}) => state.callEveryHost(call, except: except);
   @override
@@ -320,6 +343,12 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   /// Redraws the status bar's minutes.
   Timer? _clock;
 
+  /// 写入 then 生效, and the banner of what did not take effect (apply-now spec §3).
+  late final HostApply _apply = HostApply(
+    write: () => _writeAll(_draft!, _link!),
+    apply: (parts) => askHostAct('apply', () => _link!.hostAct(_id, {'act': 'apply', 'parts': parts})),
+  )..addListener(_redraw);
+
   String get _id => widget.deviceId;
 
   ComponentItem? get _item => _comps?.items?.where((c) => c.id == 'host').firstOrNull;
@@ -364,6 +393,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   @override
   void dispose() {
     _clock?.cancel();
+    _apply.dispose();
     _comps?.removeListener(_onComps);
     _draft?.dispose();
     super.dispose();
@@ -446,23 +476,59 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     if (d == null || link == null || _writing) return;
     setState(() => _writing = true);
     final call = _callAll, typed = _callTyped, callChanged = d.callChanged;
-    String? why;
-    try {
-      why = await _writeAll(d, link);
-    } catch (e) {
-      why = '没写成：$e';
-    }
+    final profiles = HostProfilesScope.maybeOf(context);
+    // The picture the Host has now, for 退回上次 when a new one goes.
+    final had = d.avatar == null ? null : profiles?.avatarOf(_id);
+    final out = await _apply.save(d, avatarBefore: had);
     if (!mounted) return;
-    if (why == null) {
+    if (out.wrote) {
       if (call != null && callChanged) link.callEveryHost(call, except: _id);
       if (typed != null) link.noteCall(typed);
       _callAll = _callTyped = null;
-      final profiles = HostProfilesScope.maybeOf(context);
-      if (profiles != null) unawaited(profiles.load(_id));
     }
-    setState(() => _writing = false);
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(why ?? writtenText(d.notes))));
+    _written(out.said);
   }
+
+  /// After a 写入, a 重试 or a 退回上次: the button back, what took effect said, the profile read again.
+  void _written(String? said) {
+    final profiles = HostProfilesScope.maybeOf(context);
+    if (profiles != null) unawaited(profiles.load(_id));
+    setState(() => _writing = false);
+    if (said != null) _say(said);
+  }
+
+  /// The banner's 「重试」 ([back]: false) or 「退回上次」.
+  Future<void> _fix({required bool back}) async {
+    final d = _draft;
+    if (d == null || _link == null || _writing || _apply.busy) return;
+    setState(() => _writing = true);
+    final out = back ? await _apply.back(d) : await _apply.retry(d);
+    if (!mounted) return;
+    _written(out.said);
+  }
+
+  /// The Host's name as the page shows it.
+  String get _shownName => switch (_draft?.name) {
+        final n? when n.isNotEmpty => n,
+        _ => HostProfilesScope.maybeOf(context)?.profileOf(_id)?.name ?? 'Host',
+      };
+
+  /// 「立即上岗」 (not at work) or 「重新上岗…」 (at work, asked first) from the status area (apply-now spec §4).
+  Future<void> _act({required bool restart}) async {
+    final link = _link;
+    if (link == null || _writing || _apply.busy) return;
+    final name = _shownName;
+    if (restart && (!await confirmHostRestart(context, name, link.hostBusy(_id)) || !mounted)) return;
+    final said = restart
+        ? await _apply.act(() => link.restartHost(_id), (r) => hostRestartedText(name, r))
+        : await _apply.act(() => link.onboardHost(_id), (_) => hostOnboardedText(name));
+    if (!mounted) return;
+    _comps?.refresh().catchError((_) {});
+    if (said != null) _say(said);
+  }
+
+  /// The Host is at work: as the app sees it, else as its component says.
+  bool get _atWork => switch (_link?.hostKind(_id)) { final k? => k == HostKind.on, _ => _item?.status == 'running' };
 
   Future<String?> _writeAll(HostSettingsDraft d, HostSettingsLink link) async {
     final comps = _comps ?? _NoComponents();
@@ -479,7 +545,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       try {
         final r = await comps.set('host', config: (c['config'] as Map).cast<String, dynamic>(), rev: c['rev'] as int);
         d.rebase(component: r.item.config ?? const {}, componentRev: r.item.rev);
-        if (r.stale) return _staleText;
+        if (r.stale) return hostStaleText;
       } catch (e) {
         return '组件设置没写成：$e';
       }
@@ -644,7 +710,11 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
                 Divider(height: 1, color: t.line),
                 Expanded(child: _tabBody(context, tab, wide, d, profiles?.profileOf(_id))),
                 Divider(height: 1, color: t.line),
-                _StatusBar(_rounds),
+                _StatusBar(
+                  _rounds,
+                  atWork: _atWork,
+                  onAct: _writing || _apply.busy ? null : (restart) => _act(restart: restart),
+                ),
               ]);
             }
             return Column(children: [
@@ -659,6 +729,14 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
                 onWrite: _write,
               ),
               Divider(height: 1, color: t.line),
+              // What did not take effect: until a button is used, the page closes or a later 写入 takes.
+              if (_apply.problem case final p?)
+                _ApplyBanner(
+                  problem: p,
+                  busy: _writing || _apply.busy,
+                  onRetry: () => _fix(back: false),
+                  onBack: () => _fix(back: true),
+                ),
               Expanded(child: body),
             ]);
           }),
@@ -1457,9 +1535,78 @@ class _NoHost extends StatelessWidget {
   }
 }
 
+/// What a 写入 (or 立即上岗 / 重新上岗) left that did not take effect, across the page under its bar (apply-now spec §3):
+/// the reason, 「重试」 and 「退回上次」 as [problem] offers them; grey while one is under way.
+class _ApplyBanner extends StatelessWidget {
+  const _ApplyBanner({required this.problem, required this.busy, required this.onRetry, required this.onBack});
+  final HostApplyProblem problem;
+  final bool busy;
+  final VoidCallback onRetry, onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final base = _base(context);
+    return Container(
+      key: const Key('host-apply-problem'),
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: t.warn.withValues(alpha: 0.12),
+        border: Border(bottom: BorderSide(color: t.warn)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        runSpacing: 4,
+        children: [
+          Text(problem.why, key: const Key('host-apply-why'), style: base.copyWith(color: t.warn, fontWeight: FontWeight.w600)),
+          if (problem.retry)
+            TextButton(key: const Key('host-apply-retry'), onPressed: busy ? null : onRetry, child: const Text('重试')),
+          if (problem.back)
+            TextButton(key: const Key('host-apply-back'), onPressed: busy ? null : onBack, child: const Text('退回上次')),
+        ],
+      ),
+    );
+  }
+}
+
+/// 「立即上岗」 / 「重新上岗…」 beside the 在岗 chip, drawn like it with the accent border; grey without [onTap].
+class _ActChip extends StatelessWidget {
+  const _ActChip({super.key, required this.label, required this.onTap});
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final on = onTap != null;
+    return Semantics(
+      button: true,
+      enabled: on,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(t.r),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: Border.all(color: on ? t.accent : t.line)),
+          child: Text(label, maxLines: 1, style: _base(context).copyWith(color: on ? t.accent : t.muted)),
+        ),
+      ),
+    );
+  }
+}
+
+/// The page's foot: the last and next round, 「立即上岗」 or 「重新上岗…」 (apply-now spec §4), and that the Host cannot
+/// change this page.
 class _StatusBar extends StatelessWidget {
-  const _StatusBar(this.rounds);
+  const _StatusBar(this.rounds, {required this.atWork, required this.onAct});
   final String rounds;
+
+  /// The Host is at work: 「重新上岗…」 is offered, else 「立即上岗」 ([onAct] with whether it is 重新上岗; null: grey
+  /// while something is under way).
+  final bool atWork;
+  final ValueChanged<bool>? onAct;
 
   @override
   Widget build(BuildContext context) {
@@ -1471,8 +1618,14 @@ class _StatusBar extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 24),
         child: Row(children: [
           Expanded(child: Text(rounds, key: const Key('host-rounds'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
-          const SizedBox(width: 16),
-          Flexible(child: Text('Host 不能改这一页 · 写入后下一轮生效', maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
+          const SizedBox(width: 12),
+          _ActChip(
+            key: Key(atWork ? 'host-restart' : 'host-onboard-now'),
+            label: atWork ? '重新上岗…' : '立即上岗',
+            onTap: switch (onAct) { final f? => () => f(atWork), _ => null },
+          ),
+          const SizedBox(width: 12),
+          Flexible(child: Text('Host 不能改这一页', maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
         ]),
       ),
     );
