@@ -7,7 +7,6 @@
 //! the window and the tty's size, the next ones learn it from how the tty's size followed.
 
 /// How many resizes one request may take to land on the size.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const TRIES: usize = 4;
 
 /// Make the Ghostty window holding `tty` (of the holder `pid`) `cols`×`rows`. Done on a thread of its own; while
@@ -47,14 +46,81 @@ pub fn learned(a: (f64, u16), b: (f64, u16)) -> Option<f64> {
 }
 
 /// Which of the windows (by title, front to back) holds the tty, as `(place among those of its title, title)`, from
-/// the locate script's output: the place on the first line, how many terminals the tty's tab holds on the second, the
-/// title after them. None for a tab split between terminals: the window's size is not this one's alone. Tabs share
-/// the window's size as they do in Terminal, which resizes the window for any of them.
+/// the locate script's output: the place on the first line, how many terminals the tty's tab holds on the second,
+/// whether that tab is the one shown on the third, the title after them. None for a tab split between terminals (the
+/// window's size is not this one's alone) and for a tab not shown: Ghostty lays out only the tab shown, so the tty
+/// would not follow the window, and the window's size is the shown tab's. Tabs share the window's size as they do
+/// in Terminal, which resizes the window for any of them.
 pub fn located(out: &str) -> Option<(usize, String)> {
-    let (n, rest) = out.trim_end_matches('\n').split_once('\n')?;
-    let (alone, title) = rest.split_once('\n')?;
-    (alone.trim() == "1").then_some(())?;
+    let mut lines = out.trim_end_matches('\n').splitn(4, '\n');
+    let (n, alone, shown, title) = (lines.next()?, lines.next()?, lines.next()?, lines.next()?);
+    (alone.trim() == "1" && shown.trim() == "true").then_some(())?;
     Some((n.trim().parse().ok()?, title.to_string()))
+}
+
+/// A width and a height, in points.
+pub type Pts = (f64, f64);
+
+/// A window and the terminal in it, as [`steps`] sees them; the real one is a Ghostty window through accessibility.
+/// Sizes are `(width, height)` in points, grids `(columns, rows)`.
+pub trait Target {
+    /// The terminal's columns and rows, as its tty says.
+    fn grid(&mut self) -> Option<(u16, u16)>;
+    /// The window's size, and how large it can get on its display (none when not known).
+    fn frame(&mut self) -> Option<(Pts, Option<Pts>)>;
+    /// Asks for a window size; false when refused.
+    fn set(&mut self, size: Pts) -> bool;
+    /// Waits a little for the grid to leave `was`; false when it did not.
+    fn follows(&mut self, was: (u16, u16)) -> bool;
+}
+
+/// Resizes the window of `t` toward `cols`×`rows`, at most [`TRIES`] times. The cell size is not known: the first
+/// step guesses it from the window and the grid, the next ones learn it from how the grid followed.
+pub fn steps(t: &mut impl Target, cols: u16, rows: u16) {
+    let (mut cw, mut ch) = (None, None);
+    let mut last: Option<(Pts, (u16, u16))> = None;
+    for _ in 0..TRIES {
+        let Some(now) = t.grid() else { return };
+        if now == (cols, rows) {
+            return;
+        }
+        let Some((size, room)) = t.frame() else { return };
+        if let Some((s, n)) = last {
+            cw = learned((s.0, n.0), (size.0, now.0)).or(cw);
+            ch = learned((s.1, n.1), (size.1, now.1)).or(ch);
+        }
+        let cell_w = cw.unwrap_or(size.0 / f64::from(now.0.max(1)));
+        let cell_h = ch.unwrap_or(size.1 / f64::from(now.1.max(1)));
+        // Too big for the screen: the grid shrinks as a whole, so the window keeps the console's proportions
+        // and the console's font fills it, rather than a full width over a cut height.
+        let goal = match room {
+            Some(r) => within(
+                (cols, rows),
+                (f64::from(now.0) + (r.0 - size.0) / cell_w, f64::from(now.1) + (r.1 - size.1) / cell_h),
+            ),
+            None => (cols, rows),
+        };
+        if now == goal {
+            return;
+        }
+        let mut want = (length(size.0, now.0, goal.0, cell_w), length(size.1, now.1, goal.1, cell_h));
+        if let Some(r) = room {
+            want = (want.0.min(r.0), want.1.min(r.1));
+        }
+        if (want.0 - size.0).abs() < 1.0 && (want.1 - size.1).abs() < 1.0 {
+            return;
+        }
+        if !t.set(want) {
+            return;
+        }
+        last = Some((size, now));
+        // A grid that did not follow is not this window's (a tab not shown, a window taken for another): the window
+        // goes back, or the next request would read the same old grid against the new size and move it again.
+        if !t.follows(now) {
+            t.set(size);
+            return;
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -95,7 +161,7 @@ mod queue {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::{learned, length, located, TRIES};
+    use super::{located, Pts};
     use crate::pty::sysdialog::mac::{attr, items, string, CFTypeRef, Owned, Str};
     use std::ffi::c_void;
     use std::process::Command;
@@ -146,8 +212,9 @@ mod mac {
         fn CFRetain(x: CFTypeRef) -> CFTypeRef;
     }
 
-    /// Finds the window holding the tty (`item 1 of argv`): its place among the windows of its title, then the title.
-    /// Empty when Ghostty is not running or no window holds it.
+    /// Finds the window holding the tty (`item 1 of argv`): its place among the windows of its title, how many
+    /// terminals its tab holds, whether its tab is the one shown, then the title. Empty when Ghostty is not running or
+    /// no window holds it.
     const LOCATE: &str = r#"on run argv
 	set wanted to item 1 of argv
 	if not (application "Ghostty" is running) then return ""
@@ -155,6 +222,7 @@ mod mac {
 		set names to {}
 		set hit to 0
 		set alone to 0
+		set shown to false
 		set i to 0
 		repeat with w in windows
 			set i to i + 1
@@ -166,6 +234,7 @@ mod mac {
 							if (tty of t) is wanted then
 								set hit to i
 								set alone to count of terminals of tb
+								set shown to selected of tb
 							end if
 						end try
 					end repeat
@@ -177,7 +246,7 @@ mod mac {
 		repeat with j from 1 to hit - 1
 			if item j of names is (item hit of names) then set n to n + 1
 		end repeat
-		return (n as text) & linefeed & (alone as text) & linefeed & (item hit of names)
+		return (n as text) & linefeed & (alone as text) & linefeed & (shown as text) & linefeed & (item hit of names)
 	end tell
 end run
 "#;
@@ -193,48 +262,31 @@ end run
         let Ok(out) = crate::pty::launch::bounded_command(&mut c, Duration::from_secs(3)) else { return };
         let Some((place, title)) = located(&String::from_utf8_lossy(&out)) else { return };
         let Some(win) = window(app, &title, place) else { return };
-        let (mut cw, mut ch) = (None, None);
-        let mut last: Option<(Size, (u16, u16))> = None;
-        for _ in 0..TRIES {
-            let Some(now) = winsize(tty) else { return };
-            if now == (cols, rows) {
-                return;
-            }
-            let (Some(pos), Some(size)) = (point(&win), size(&win)) else { return };
-            if let Some((s, n)) = last {
-                cw = learned((s.w, n.0), (size.w, now.0)).or(cw);
-                ch = learned((s.h, n.1), (size.h, now.1)).or(ch);
-            }
-            let cell_w = cw.unwrap_or(size.w / f64::from(now.0.max(1)));
-            let cell_h = ch.unwrap_or(size.h / f64::from(now.1.max(1)));
-            let room = room(pos);
-            // Too big for the screen: the grid shrinks as a whole, so the window keeps the console's proportions
-            // and the console's font fills it, rather than a full width over a cut height.
-            let goal = match room {
-                Some(r) => super::within(
-                    (cols, rows),
-                    (f64::from(now.0) + (r.w - size.w) / cell_w, f64::from(now.1) + (r.h - size.h) / cell_h),
-                ),
-                None => (cols, rows),
-            };
-            if now == goal {
-                return;
-            }
-            let mut want = Size { w: length(size.w, now.0, goal.0, cell_w), h: length(size.h, now.1, goal.1, cell_h) };
-            if let Some(room) = room {
-                want.w = want.w.min(room.w);
-                want.h = want.h.min(room.h);
-            }
-            if (want.w - size.w).abs() < 1.0 && (want.h - size.h).abs() < 1.0 {
-                return;
-            }
-            if !set_size(&win, want) {
-                return;
-            }
-            last = Some((size, now));
-            if !follows(tty, now) {
-                return;
-            }
+        super::steps(&mut Ghostty { tty, win }, cols, rows);
+    }
+
+    /// The window holding `tty`, through accessibility.
+    struct Ghostty<'a> {
+        tty: &'a str,
+        win: Owned,
+    }
+
+    impl super::Target for Ghostty<'_> {
+        fn grid(&mut self) -> Option<(u16, u16)> {
+            winsize(self.tty)
+        }
+
+        fn frame(&mut self) -> Option<(Pts, Option<Pts>)> {
+            let (p, s) = (point(&self.win)?, size(&self.win)?);
+            Some(((s.w, s.h), room(p).map(|r| (r.w, r.h))))
+        }
+
+        fn set(&mut self, s: Pts) -> bool {
+            set_size(&self.win, Size { w: s.0, h: s.1 })
+        }
+
+        fn follows(&mut self, was: (u16, u16)) -> bool {
+            follows(self.tty, was)
         }
     }
 
@@ -394,12 +446,100 @@ mod tests {
 
     #[test]
     fn the_locate_answer_is_a_place_and_a_title() {
-        assert_eq!(located("0\n1\n~/x · zsh\n"), Some((0, "~/x · zsh".into())));
-        assert_eq!(located("2\n1\n👻\n"), Some((2, "👻".into())));
-        assert_eq!(located("0\n2\n~ · zsh\n"), None, "a split tab: the window is not this terminal's alone");
-        assert_eq!(located("0\n~/x · zsh\n"), None);
+        assert_eq!(located("0\n1\ntrue\n~/x · zsh\n"), Some((0, "~/x · zsh".into())));
+        assert_eq!(located("2\n1\ntrue\n👻\n"), Some((2, "👻".into())));
+        assert_eq!(located("0\n2\ntrue\n~ · zsh\n"), None, "a split tab: the window is not this terminal's alone");
+        assert_eq!(located("0\n1\nfalse\n~ · zsh\n"), None, "a tab not shown: the window is another tab's");
+        assert_eq!(located("0\n1\n~/x · zsh\n"), None);
         assert_eq!(located("\n"), None);
         assert_eq!(located(""), None);
+    }
+
+    /// A Ghostty window and one terminal in it, with what was measured on a Mac (2026-12-11): cells 8.4×17.1 pt,
+    /// 4×73 pt around the grid (padding, title and tab bars), the window's top left at 338,61 of a 1920×1080 screen.
+    /// The grid is what fits the window in whole cells. A terminal in a tab that is not the one shown keeps its grid
+    /// whatever the window does: Ghostty lays out only the selected tab (its tty stayed 12×44 while the window went
+    /// to 1545×80).
+    struct Sim {
+        size: (f64, f64),
+        shown: bool,
+        grid: (u16, u16),
+    }
+
+    const CELL: (f64, f64) = (8.4, 17.1);
+    const AROUND: (f64, f64) = (4.0, 73.0);
+    const ROOM: (f64, f64) = (1582.0, 1019.0);
+    /// The smallest window macOS lets Ghostty have (seen: 105 pt wide, 80 pt tall).
+    const LEAST: (f64, f64) = (100.0, 80.0);
+
+    impl Sim {
+        /// A window that shows `cols`×`rows`, with a little left over as a real one has.
+        fn shown(cols: u16, rows: u16) -> Sim {
+            let size = (AROUND.0 + f64::from(cols) * CELL.0 + 3.0, AROUND.1 + f64::from(rows) * CELL.1 + 5.0);
+            Sim { size, shown: true, grid: (cols, rows) }
+        }
+
+        fn fits(&self) -> (u16, u16) {
+            (((self.size.0 - AROUND.0) / CELL.0).floor() as u16, ((self.size.1 - AROUND.1) / CELL.1).floor() as u16)
+        }
+    }
+
+    impl Target for Sim {
+        fn grid(&mut self) -> Option<(u16, u16)> {
+            Some(self.grid)
+        }
+
+        fn frame(&mut self) -> Option<(Pts, Option<Pts>)> {
+            Some((self.size, Some(ROOM)))
+        }
+
+        fn set(&mut self, s: (f64, f64)) -> bool {
+            self.size = (s.0.clamp(LEAST.0, ROOM.0), s.1.clamp(LEAST.1, ROOM.1));
+            if self.shown {
+                self.grid = self.fits();
+            }
+            true
+        }
+
+        fn follows(&mut self, was: (u16, u16)) -> bool {
+            self.grid != was
+        }
+    }
+
+    #[test]
+    fn a_shown_terminal_follows_bigger_smaller_one_side_and_a_drag() {
+        let mut w = Sim::shown(80, 24);
+        for want in [(120, 40), (60, 15), (100, 15), (100, 45), (100, 20), (20, 5), (150, 50)] {
+            steps(&mut w, want.0, want.1);
+            assert_eq!(w.grid, want, "asked {want:?}");
+        }
+        // A drag: a size every step, each landed on.
+        for n in 0..40u16 {
+            let want = (140 - 2 * n, 50 - n);
+            steps(&mut w, want.0, want.1);
+            assert_eq!(w.grid, want, "dragging, asked {want:?}");
+        }
+        // More rows than the screen holds: the grid shrinks as a whole and keeps its proportions.
+        steps(&mut w, 120, 80);
+        let (c, r) = w.grid;
+        assert!(r <= 55 && (f64::from(c) / f64::from(r) - 1.5).abs() < 0.1, "{:?}", w.grid);
+    }
+
+    /// The cause of a window gone to one row or a few columns: the terminal asked for sits in a tab that is not
+    /// shown, so its tty never follows, and each request moved the window again by the same difference.
+    #[test]
+    fn a_terminal_that_does_not_follow_leaves_the_window_as_it_was() {
+        // The terminal a console looks at is in another tab, left at a size from earlier: 12×44 (the window went to
+        // one row) or 192×1 (it went to a few columns), both seen on the Mac.
+        for stale in [(12, 44), (192, 1)] {
+            let mut w = Sim::shown(120, 40);
+            let before = w.size;
+            (w.shown, w.grid) = (false, stale);
+            for n in 0..12u16 {
+                steps(&mut w, 100 + n, 30);
+                assert_eq!(w.size, before, "{stale:?}, request {n}: the window moved for a terminal that did not follow");
+            }
+        }
     }
 
     /// `cargo test -p rapp-term --lib -- --ignored ghostty_size_probe --nocapture` with RAPP_PROBE_TTY set to a
