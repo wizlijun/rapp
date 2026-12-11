@@ -297,6 +297,9 @@ pub struct Gate {
     next_wid: AtomicU64,
     /// The windows (by terminal id) sent a card and not sent none since.
     lit: Mutex<HashSet<String>>,
+    /// By target id: the cards a person allowed whose text is on its way to the terminal ([`Gate::begin_send`]). The
+    /// sending is itself input, so a sweep then must not take it for someone typing; nor may a second answer come in.
+    sending: Mutex<HashSet<String>>,
     root: Option<PathBuf>,
     home: PathBuf,
 }
@@ -319,6 +322,7 @@ impl Gate {
             // From the clock: a holder may still keep an answer to a number an earlier serve gave.
             next_wid: AtomicU64::new(audit::now_ms()),
             lit: Default::default(),
+            sending: Default::default(),
             root,
             home,
         }
@@ -359,6 +363,18 @@ impl Gate {
     /// The card waiting on `target`.
     pub fn waiting(&self, target: &str) -> Option<Card> {
         self.card(target).filter(Card::waiting)
+    }
+
+    /// Takes the card `seq` waiting on `target` for sending what it holds, once: false when it is not waiting, is another,
+    /// or is being sent already. Until it settles, no sweep voids it.
+    pub fn begin_send(&self, target: &str, seq: u64) -> bool {
+        let cards = lock(&self.cards);
+        cards.get(target).is_some_and(|c| c.waiting() && c.seq == seq) && lock(&self.sending).insert(target.into())
+    }
+
+    /// Whether what the card on `target` holds is on its way to the terminal ([`Gate::begin_send`]).
+    pub fn is_sending(&self, target: &str) -> bool {
+        lock(&self.sending).contains(target)
     }
 
     /// The card a command run again means: the same terminal asked, for the same thing, on the same target (or `open`).
@@ -438,6 +454,7 @@ impl Gate {
         let mut cards = lock(&self.cards);
         let c = cards.get_mut(target).filter(|c| c.waiting())?;
         c.result = Some((outcome, now()));
+        lock(&self.sending).remove(target);
         let c = c.clone();
         drop(cards);
         self.decided.notify_waiters();
@@ -459,7 +476,8 @@ impl Gate {
         let mut out = Vec::new();
         let mut cards = lock(&self.cards);
         cards.retain(|_, c| c.result.as_ref().is_none_or(|(_, at)| now.saturating_sub(*at) < KEEP));
-        for c in cards.values_mut().filter(|c| c.waiting()) {
+        let sending = lock(&self.sending).clone();
+        for c in cards.values_mut().filter(|c| c.waiting() && !sending.contains(&c.target.id)) {
             let target = live.iter().find(|s| id_of(s) == c.target.id);
             let changed = match target {
                 None => !partial,
@@ -595,6 +613,28 @@ mod tests {
         let out = g.sweep(&[], false, |s| s.name.clone());
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].1, Outcome::Void);
+    }
+
+    /// A card a person allowed is not voided by the input its own sending makes, nor answered twice: a sweep while its
+    /// text is on the way (the caller's wait, the watch) used to void it, and the terminal got the text all the same
+    /// (seen on 0.15.176: allowed sends of keys were all voided).
+    #[test]
+    fn a_card_being_sent_is_neither_voided_nor_taken_twice() {
+        let g = Gate::new(None);
+        g.put(card("term:pty:a", "term:pty:host"));
+        let mut typed = st("term:pty:a", false, None);
+        typed.input = 7;
+        assert!(!g.begin_send("term:pty:a", 2), "another card");
+        assert!(g.begin_send("term:pty:a", 1));
+        assert!(!g.begin_send("term:pty:a", 1), "a second answer");
+        assert!(g.is_sending("term:pty:a"));
+        assert!(g.sweep(std::slice::from_ref(&typed), false, |s| s.name.clone()).is_empty());
+        assert!(g.sweep(&[], false, |s| s.name.clone()).is_empty());
+        assert_eq!(g.settle("term:pty:a", Outcome::Allowed).map(|c| c.seq), Some(1));
+        assert!(!g.is_sending("term:pty:a"));
+        // Another card on the same terminal is swept as ever.
+        g.put(card("term:pty:a", "term:pty:host"));
+        assert_eq!(g.sweep(std::slice::from_ref(&typed), false, |s| s.name.clone()).len(), 1);
     }
 
     fn st(name: &str, tty: bool, answer: Option<(u64, bool)>) -> Status {

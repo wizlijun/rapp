@@ -414,11 +414,15 @@ impl Worker {
         at: Option<&str>,
     ) -> Value {
         let Some(card) = self.gate.waiting(term) else { return json!({ "error": code::CHANGED }) };
-        if seq.is_some_and(|s| s != card.seq) || wid.is_some_and(|w| w != card.wid) {
+        if seq.is_some_and(|s| s != card.seq) || wid.is_some_and(|w| w != card.wid) || self.gate.is_sending(term) {
             return json!({ "error": code::CHANGED });
         }
         let outcome = match keys {
             [k] if k == gate::ALLOW => {
+                // From here no sweep takes the input this sending makes for typing, and no other answer comes in.
+                if !self.gate.begin_send(term, card.seq) {
+                    return json!({ "error": code::CHANGED });
+                }
                 let now_st = self.resolve(term).await.ok();
                 let same = now_st.as_ref().is_some_and(|s| s.st().map(|x| x.seq) == card.st_seq && s.input == card.input);
                 match (now_st, same) {
