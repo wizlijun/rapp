@@ -112,13 +112,20 @@ pub struct Plan {
     pub edits: Vec<Edit>,
     /// Chinese names not in the table: kept, moved with their directory.
     pub unknown: Vec<Move>,
-    /// Moves whose new name is there already (or taken by another): with one, nothing is done.
+    /// Moves whose new name is there already (or taken by another, in any case): with one, nothing is done.
     pub conflicts: Vec<Move>,
+    /// Links among the files to move (and `rapp-host.json` when it is one): not moved; with one, nothing is done.
+    pub links: Vec<String>,
 }
 
 impl Plan {
     pub fn is_empty(&self) -> bool {
-        self.moves.is_empty() && self.edits.is_empty() && self.conflicts.is_empty()
+        self.moves.is_empty() && self.edits.is_empty() && self.conflicts.is_empty() && self.links.is_empty()
+    }
+
+    /// Whether it cannot be done as it is.
+    pub fn blocked(&self) -> bool {
+        !self.conflicts.is_empty() || !self.links.is_empty()
     }
 
     pub fn replaced(&self) -> usize {
@@ -146,6 +153,8 @@ const DIRS: [(&str, &str); 2] = [("派活/", "crew/"), ("实验/", "lab/")];
 /// The ends of the crew's files: `<名>-任务单.md`.
 const ENDS: [(&str, &str); 2] = [("-任务单.md", "-task.md"), ("-交付总结.md", "-report.md")];
 const DAILY_OLD: &str = "日报-";
+/// How many files of the directory are looked at for names to leave alone.
+const MAX_FILES: usize = 50_000;
 
 fn is_date(s: &str) -> bool {
     let b = s.as_bytes();
@@ -157,6 +166,11 @@ fn daily_at(s: &str) -> Option<(usize, &str)> {
     let rest = s.strip_prefix(DAILY_OLD)?;
     let date = rest.get(..10).filter(|d| is_date(d))?;
     rest[10..].starts_with(".md").then_some((DAILY_OLD.len() + 10 + 3, date))
+}
+
+/// Whether a file named `name` (the last part of a path) is one the table names.
+fn table_name(name: &str) -> bool {
+    DOCS.iter().any(|(_, o)| *o == name) || name == "巡检日志.md" || name == SENT_OLD || daily_at(name).is_some_and(|(n, _)| n == name.len())
 }
 
 /// The replacement at the start of `s`: how much it takes and what it becomes.
@@ -180,14 +194,39 @@ fn replacement(s: &str) -> Option<(usize, String)> {
     DIRS.iter().find(|(old, _)| s.starts_with(old)).map(|(old, new)| (old.len(), new.to_string()))
 }
 
+/// What the rewriting goes by, besides the table: the paths of the files moved out of subdirectories (to where they
+/// go), and the names in the directory that are not in the table (left whole), the longest first.
+#[derive(Debug, Default, Clone)]
+pub struct Words {
+    pub paths: Vec<(String, String)>,
+    pub keep: Vec<String>,
+}
+
 /// `text` with the old names put in the new ones, and how many. A name of `keep` starting somewhere is left whole:
 /// names in the directory not in the table that end like one that is.
 pub fn rewrite(text: &str, keep: &[String]) -> (String, usize) {
+    rewrite_with(text, &Words { paths: Vec::new(), keep: keep.to_vec() })
+}
+
+/// `rewrite` with the paths of the files moved too: `实验/现状.md` becomes `lab/现状.md`, where it goes.
+pub fn rewrite_with(text: &str, w: &Words) -> (String, usize) {
     let mut out = String::with_capacity(text.len());
     let (mut i, mut n) = (0, 0);
     'next: while i < text.len() {
         let rest = &text[i..];
-        for k in keep {
+        // Not inside a name written in letters: `x等你定.md` is another file.
+        let glued = text[..i].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric() || "_-.".contains(c));
+        if !glued {
+            for (from, to) in &w.paths {
+                if rest.starts_with(from.as_str()) {
+                    out += to;
+                    i += from.len();
+                    n += 1;
+                    continue 'next;
+                }
+            }
+        }
+        for k in &w.keep {
             if !k.is_empty() && rest.starts_with(k.as_str()) {
                 out += k;
                 i += k.len();
@@ -202,8 +241,6 @@ pub fn rewrite(text: &str, keep: &[String]) -> (String, usize) {
                 continue 'next;
             }
         }
-        // Not inside a name written in letters: `x等你定.md` is another file.
-        let glued = text[..i].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric() || "_-.".contains(c));
         if !glued {
             if let Some((len, new)) = replacement(rest) {
                 out += &new;
@@ -219,26 +256,53 @@ pub fn rewrite(text: &str, keep: &[String]) -> (String, usize) {
     (out, n)
 }
 
-/// The files under `dir`/`sub` (links as files, not followed), as paths from `dir` with `/`.
-fn files_under(dir: &Path, sub: &str) -> Vec<String> {
-    fn walk(p: &Path, key: &str, depth: usize, out: &mut Vec<String>) {
+/// What is under `dir`/`sub` (links not followed), as paths from `dir` with `/`.
+#[derive(Default)]
+struct Tree {
+    files: Vec<String>,
+    links: Vec<String>,
+    /// Directories with nothing in them.
+    empty: Vec<String>,
+}
+
+fn tree(dir: &Path, sub: &str, skip: &[&str], max: usize) -> Tree {
+    fn walk(p: &Path, key: &str, depth: usize, skip: &[&str], max: usize, t: &mut Tree) {
+        if t.files.len() >= max {
+            return;
+        }
         let Ok(meta) = std::fs::symlink_metadata(p) else { return };
-        if meta.is_dir() {
-            if depth > 16 {
+        if meta.is_symlink() {
+            t.links.push(key.to_string());
+        } else if meta.is_dir() {
+            if depth > 16 || skip.contains(&key) {
                 return;
             }
             let Ok(rd) = std::fs::read_dir(p) else { return };
+            let mut any = false;
             for e in rd.flatten() {
-                walk(&e.path(), &format!("{key}/{}", e.file_name().to_string_lossy()), depth + 1, out);
+                any = true;
+                let name = e.file_name().to_string_lossy().into_owned();
+                let k = if key.is_empty() { name } else { format!("{key}/{name}") };
+                walk(&e.path(), &k, depth + 1, skip, max, t);
+            }
+            if !any && !key.is_empty() {
+                t.empty.push(key.to_string());
             }
         } else {
-            out.push(key.to_string());
+            t.files.push(key.to_string());
         }
     }
-    let mut out = Vec::new();
-    walk(&dir.join(sub), sub, 0, &mut out);
-    out.sort();
-    out
+    let mut t = Tree::default();
+    let p = if sub.is_empty() { dir.to_path_buf() } else { dir.join(sub) };
+    walk(&p, sub, 0, skip, max, &mut t);
+    t.files.sort();
+    t.links.sort();
+    t.empty.sort();
+    t
+}
+
+fn files_under(dir: &Path, sub: &str) -> Vec<String> {
+    tree(dir, sub, &[], usize::MAX).files
 }
 
 fn base(p: &str) -> &str {
@@ -280,12 +344,27 @@ fn there(dir: &Path, p: &str) -> bool {
     rel(dir, p).is_ok_and(|p| std::fs::symlink_metadata(p).is_ok())
 }
 
+/// `there`, or a name in the same directory that differs only in case.
+fn there_any_case(dir: &Path, p: &str) -> bool {
+    if there(dir, p) {
+        return true;
+    }
+    let Ok(path) = rel(dir, p) else { return false };
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return false };
+    let name = name.to_string_lossy().to_lowercase();
+    std::fs::read_dir(parent).is_ok_and(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().to_lowercase() == name))
+}
+
 fn is_file(dir: &Path, p: &str) -> bool {
     rel(dir, p).is_ok_and(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file()))
 }
 
-/// The plan, and the names left whole when rewriting.
-fn scan(dir: &Path) -> Result<(Plan, Vec<String>), String> {
+fn is_link(dir: &Path, p: &str) -> bool {
+    rel(dir, p).is_ok_and(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink()))
+}
+
+/// The plan, and what the rewriting goes by.
+fn scan(dir: &Path) -> Result<(Plan, Words), String> {
     let rd = std::fs::read_dir(dir).map_err(|e| format!("读不了 {}：{e}", dir.display()))?;
     let mut top: Vec<(String, bool)> = rd
         .flatten()
@@ -296,27 +375,34 @@ fn scan(dir: &Path) -> Result<(Plan, Vec<String>), String> {
     let mut taken: BTreeSet<String> = BTreeSet::new();
     let mut add = |p: &mut Plan, from: String, to: String| {
         let m = Move { from, to };
-        if there(dir, &m.to) || !taken.insert(m.to.clone()) {
+        if there_any_case(dir, &m.to) || !taken.insert(m.to.to_lowercase()) {
             p.conflicts.push(m);
         } else {
             p.moves.push(m);
         }
     };
     for (new, old) in DOCS {
-        if is_file(dir, old) {
+        if is_link(dir, old) {
+            p.links.push(old.into());
+        } else if is_file(dir, old) {
             add(&mut p, old.into(), new.into());
         }
     }
-    for f in files_under(dir, CREW_OLD).into_iter().filter(|f| f != CREW_OLD) {
-        let to = crew_to(&f);
-        add(&mut p, f, to);
+    for sub in [CREW_OLD, LAB_OLD] {
+        let t = tree(dir, sub, &[], usize::MAX);
+        p.links.extend(t.links);
+        for f in t.files {
+            let to = if sub == CREW_OLD { crew_to(&f) } else { lab_to(&f) };
+            add(&mut p, f, to);
+        }
     }
-    for f in files_under(dir, LAB_OLD).into_iter().filter(|f| f != LAB_OLD) {
-        let to = lab_to(&f);
-        add(&mut p, f, to);
-    }
-    if is_file(dir, SENT_OLD) {
+    if is_link(dir, SENT_OLD) {
+        p.links.push(SENT_OLD.into());
+    } else if is_file(dir, SENT_OLD) {
         add(&mut p, SENT_OLD.into(), SENT.into());
+    }
+    if is_link(dir, crate::config::FILE) {
+        p.links.push(crate::config::FILE.into());
     }
     // Chinese names not in the table: of the files moved, of those in crew/ and lab/, and at the top.
     for m in p.moves.iter().chain(&p.conflicts) {
@@ -325,7 +411,7 @@ fn scan(dir: &Path) -> Result<(Plan, Vec<String>), String> {
         }
     }
     for sub in ["crew", "lab"] {
-        for f in files_under(dir, sub).into_iter().filter(|f| f != sub && chinese(base(f))) {
+        for f in files_under(dir, sub).into_iter().filter(|f| chinese(base(f))) {
             p.unknown.push(Move { from: f.clone(), to: f });
         }
     }
@@ -336,12 +422,26 @@ fn scan(dir: &Path) -> Result<(Plan, Vec<String>), String> {
         }
     }
     p.unknown.sort_by(|a, b| a.from.cmp(&b.from));
-    let keep: Vec<String> = {
-        let mut k: Vec<String> = p.unknown.iter().map(|m| base(&m.to).to_string()).collect();
-        k.sort();
-        k.dedup();
-        k
-    };
+
+    // The words: the paths moved out of subdirectories; the Chinese names of the directory not in the table (by the
+    // last part of the path), and the paths of those not moved.
+    let mut paths: Vec<(String, String)> = p.moves.iter().chain(&p.conflicts).filter(|m| m.from.contains('/')).map(|m| (m.from.clone(), m.to.clone())).collect();
+    let moved: BTreeSet<&str> = p.moves.iter().chain(&p.conflicts).map(|m| m.from.as_str()).collect();
+    let mut keep: Vec<String> = Vec::new();
+    for f in tree(dir, "", &SKIP, MAX_FILES).files.iter().filter(|f| chinese(f)) {
+        let b = base(f);
+        if chinese(b) && !table_name(b) {
+            keep.push(b.to_string());
+        }
+        if f.contains('/') && !moved.contains(f.as_str()) {
+            keep.push(f.clone());
+        }
+    }
+    keep.sort();
+    keep.dedup();
+    paths.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then(a.0.cmp(&b.0)));
+    keep.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
+    let w = Words { paths, keep };
 
     // The files whose old names are rewritten, where they are now.
     let mut texts: Vec<String> = top.iter().filter(|(n, dir)| !dir && (n.ends_with(".md") || n == crate::config::FILE)).map(|(n, _)| n.clone()).collect();
@@ -360,13 +460,13 @@ fn scan(dir: &Path) -> Result<(Plan, Vec<String>), String> {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(rel(dir, &f)?) else { continue };
-        let (_, count) = rewrite(&text, &keep);
+        let (_, count) = rewrite_with(&text, &w);
         if count > 0 {
             let to = p.moves.iter().find(|m| m.from == f).map_or_else(|| f.clone(), |m| m.to.clone());
             p.edits.push(Edit { file: f, to, count });
         }
     }
-    Ok((p, keep))
+    Ok((p, w))
 }
 
 /// What `rapp host rename` would do in `dir`; nothing is written.
@@ -374,10 +474,11 @@ pub fn plan(dir: &Path) -> Result<Plan, String> {
     scan(dir).map(|(p, _)| p)
 }
 
-/// `rapp host rename --yes`: holds the patrol's lock, backs up every file it touches in
-/// `.rapp-host/rename-backup-<tag>/`, renames, rewrites, and tells the next round. Any step that fails puts it all back.
+/// `rapp host rename --yes`: holds the patrol's lock (the one `rapp-host.json`'s edits take too), backs up every file
+/// it touches and the state it rewrites in `.rapp-host/rename-backup-<tag>/`, moves without overwriting, rewrites, checks
+/// that the files the config names are there, and tells the next round. Any step that fails puts it all back.
 pub fn apply(dir: &Path, tag: &str) -> Result<Applied, ApplyError> {
-    apply_failing(dir, tag, None)
+    apply_with(dir, tag, &mut |_| Ok(()))
 }
 
 fn copy_to(from: &Path, to: &Path) -> Result<(), String> {
@@ -401,38 +502,87 @@ fn missing_dirs(dir: &Path, p: &Path) -> Vec<PathBuf> {
     v
 }
 
-/// Removes the empty directories under and including `p`.
-fn remove_empty(p: &Path) {
+/// Removes the directories under and including `p` left empty, but not those in `keep` (empty before).
+fn remove_emptied(p: &Path, keep: &[PathBuf]) {
+    if keep.iter().any(|k| k == p) {
+        return;
+    }
     if let Ok(rd) = std::fs::read_dir(p) {
         for e in rd.flatten() {
             if std::fs::symlink_metadata(e.path()).is_ok_and(|m| m.is_dir()) {
-                remove_empty(&e.path());
+                remove_emptied(&e.path(), keep);
             }
         }
     }
     let _ = std::fs::remove_dir(p);
 }
 
-fn apply_failing(dir: &Path, tag: &str, fail: Option<usize>) -> Result<Applied, ApplyError> {
+/// The size and the time a file was last changed: what tells that someone wrote it.
+fn stamp(p: &Path) -> Option<(u64, std::time::SystemTime)> {
+    std::fs::symlink_metadata(p).ok().and_then(|m| Some((m.len(), m.modified().ok()?)))
+}
+
+/// That the files the config in `dir` uses include each of `want` and that it is there.
+fn config_ok(dir: &Path, want: &[String]) -> Result<(), String> {
+    let cfg = Config::load(dir)?;
+    let mut used: Vec<String> = [&cfg.files.decide, &cfg.files.status, &cfg.files.log].into_iter().filter_map(|f| cfg.file_name(dir, f)).collect();
+    used.extend(cfg.watch_paths(dir));
+    let bad: Vec<&String> = want.iter().filter(|w| !used.contains(w) || !there(dir, w)).collect();
+    if bad.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("改完以后 {} 里用的文件对不上：{}", crate::config::FILE, bad.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("、")))
+    }
+}
+
+/// The files the config uses that are there, as named now.
+fn config_files(dir: &Path) -> Result<Vec<String>, String> {
+    let cfg = Config::load(dir)?;
+    let mut used: Vec<String> = [&cfg.files.decide, &cfg.files.status, &cfg.files.log].into_iter().filter_map(|f| cfg.file_name(dir, f)).collect();
+    used.extend(cfg.watch_paths(dir));
+    used.retain(|u| there(dir, u));
+    used.dedup();
+    Ok(used)
+}
+
+/// `apply`; `hook` is called before each step with its number (tests make a step fail, or write meanwhile).
+fn apply_with(dir: &Path, tag: &str, hook: &mut dyn FnMut(usize) -> Result<(), String>) -> Result<Applied, ApplyError> {
     let failed = ApplyError::Failed;
     Config::load(dir).map_err(failed)?;
+    // What cannot be done is said before anything is written, the lock too.
+    let (first, _) = scan(dir).map_err(failed)?;
+    if first.blocked() {
+        return Err(ApplyError::Conflicts(first));
+    }
+    if first.moves.is_empty() && first.edits.is_empty() {
+        return Ok(Applied::Nothing);
+    }
     let s = Store::of(dir);
     let _lock = s.lock_wait(LOCK_WAIT).map_err(failed)?;
-    let (plan, keep) = scan(dir).map_err(failed)?;
-    if !plan.conflicts.is_empty() {
+    let (plan, words) = scan(dir).map_err(failed)?;
+    if plan.blocked() {
         return Err(ApplyError::Conflicts(plan));
     }
     if plan.moves.is_empty() && plan.edits.is_empty() {
         return Ok(Applied::Nothing);
     }
     let path = |p: &str| rel(dir, p).map_err(ApplyError::Failed);
-    // The new text of each file, and rapp-host.json read back before anything is touched.
+    // The files the config uses, by the names they will have.
+    let want: Vec<String> = config_files(dir)
+        .map_err(failed)?
+        .into_iter()
+        .map(|f| plan.moves.iter().find(|m| m.from == f).map_or(f, |m| m.to.clone()))
+        .collect();
+    // The new text of each file (with its size and time as read), and rapp-host.json read back, before anything is
+    // touched.
     let mut texts = Vec::new();
     for e in &plan.edits {
-        let old = std::fs::read_to_string(path(&e.file)?).map_err(|er| failed(format!("读不了 {}：{er}", e.file)))?;
-        texts.push(rewrite(&old, &keep).0);
+        let p = path(&e.file)?;
+        let was = stamp(&p);
+        let old = std::fs::read_to_string(&p).map_err(|er| failed(format!("读不了 {}：{er}", e.file)))?;
+        texts.push((was, rewrite_with(&old, &words).0));
     }
-    for (e, t) in plan.edits.iter().zip(&texts) {
+    for (e, (_, t)) in plan.edits.iter().zip(&texts) {
         if e.to == crate::config::FILE {
             let v: serde_json::Value = serde_json::from_str(t).map_err(|er| failed(format!("改过的 {} 不是合法的 JSON：{er}；什么也没改", e.to)))?;
             Config::parse(&v).map_err(|er| failed(format!("改过的 {} 不对：{er}；什么也没改", e.to)))?;
@@ -453,8 +603,13 @@ fn apply_failing(dir: &Path, tag: &str, fail: Option<usize>) -> Result<Applied, 
         for f in &saved {
             copy_to(&rel(dir, f)?, &rel(&backup, f)?)?;
         }
+        for st in [crate::round::RULES, crate::round::DECIDE, STATE] {
+            if s.has(st) {
+                copy_to(&s.root.join(st), &backup.join(store::STATE).join(st))?;
+            }
+        }
         let _ = std::fs::remove_dir_all(&staging);
-        for (i, t) in texts.iter().enumerate() {
+        for (i, (_, t)) in texts.iter().enumerate() {
             store::write_atomic(&staging.join(i.to_string()), t.as_bytes())?;
         }
         Ok(())
@@ -472,41 +627,53 @@ fn apply_failing(dir: &Path, tag: &str, fail: Option<usize>) -> Result<Applied, 
             }
         }
     }
-    // Moves done: the first `step` of them.
-    let mut step = 0;
+    let empty_before: Vec<PathBuf> = [CREW_OLD, LAB_OLD].iter().flat_map(|sub| tree(dir, sub, &[], usize::MAX).empty).filter_map(|e| rel(dir, &e).ok()).collect();
+    // Steps: each move, each file put in place, then the config checked.
+    let (mut moved, mut replaced) = (0, Vec::new());
     let mut what = String::new();
-    let run = |step: &mut usize, what: &mut String| -> Result<(), String> {
-        let hit = |n: usize| if fail == Some(n) { Err("（测试）这一步故意失败".to_string()) } else { Ok(()) };
+    let mut step = 0;
+    let mut run = || -> Result<(), String> {
         for m in &plan.moves {
-            *what = format!("改名 {} → {}", m.from, m.to);
-            hit(*step)?;
+            what = format!("改名 {} → {}", m.from, m.to);
+            hook(step)?;
             let to = rel(dir, &m.to)?;
             if let Some(p) = to.parent() {
                 std::fs::create_dir_all(p).map_err(|e| format!("建不了 {}：{e}", p.display()))?;
             }
-            store::rename_retry(&rel(dir, &m.from)?, &to)?;
-            *step += 1;
+            store::move_new(&rel(dir, &m.from)?, &to)?;
+            moved += 1;
+            step += 1;
         }
-        for (i, e) in plan.edits.iter().enumerate() {
-            *what = format!("改 {} 里的引用", e.to);
-            hit(*step)?;
-            store::rename_retry(&staging.join(i.to_string()), &rel(dir, &e.to)?)?;
-            *step += 1;
+        for (i, (e, (was, _))) in plan.edits.iter().zip(&texts).enumerate() {
+            what = format!("改 {} 里的引用", e.to);
+            hook(step)?;
+            let p = rel(dir, &e.to)?;
+            if stamp(&p) != *was {
+                return Err(format!("{} 在改名的时候被改了（多半是 Host 在写）；等 Host 空下来再运行", e.to));
+            }
+            store::rename_retry(&staging.join(i.to_string()), &p)?;
+            replaced.push(e.file.clone());
+            step += 1;
         }
-        Ok(())
+        what = format!("核对 {}", crate::config::FILE);
+        hook(step)?;
+        config_ok(dir, &want)
     };
-    if let Err(e) = run(&mut step, &mut what) {
+    let result = run();
+    if let Err(e) = result {
         let mut left = Vec::new();
-        for m in plan.moves[..step.min(plan.moves.len())].iter().rev() {
+        for m in plan.moves[..moved].iter().rev() {
             let (Ok(from), Ok(to)) = (rel(dir, &m.from), rel(dir, &m.to)) else { continue };
             if let Some(p) = from.parent() {
                 let _ = std::fs::create_dir_all(p);
             }
-            if let Err(er) = store::rename_retry(&to, &from) {
+            if let Err(er) = store::move_new(&to, &from) {
                 left.push(er);
             }
         }
-        for f in &saved {
+        // Only the files put in place go back from the backup: the others were not written (and may have been by the
+        // Host meanwhile).
+        for f in &replaced {
             if let (Ok(b), Ok(p)) = (rel(&backup, f), rel(dir, f)) {
                 if let Err(er) = copy_to(&b, &p) {
                     left.push(er);
@@ -515,10 +682,10 @@ fn apply_failing(dir: &Path, tag: &str, fail: Option<usize>) -> Result<Applied, 
         }
         let _ = std::fs::remove_dir_all(&staging);
         for d in &made {
-            remove_empty(d);
+            remove_emptied(d, &[]);
         }
         let back = if left.is_empty() {
-            format!("已按备份恢复原样（备份在 {}）", backup.display())
+            format!("已恢复原样（备份在 {}）", backup.display())
         } else {
             format!("恢复时又出错：{}；备份在 {}，请照它手动恢复", left.join("；"), backup.display())
         };
@@ -526,15 +693,15 @@ fn apply_failing(dir: &Path, tag: &str, fail: Option<usize>) -> Result<Applied, 
     }
     let _ = std::fs::remove_dir_all(&staging);
     for old in [CREW_OLD, LAB_OLD] {
-        remove_empty(&dir.join(old));
+        remove_emptied(&dir.join(old), &empty_before);
     }
-    let warnings = after(dir, &s, &plan, &keep).err().into_iter().collect();
+    let warnings = after(dir, &s, &plan, &words).err().into_iter().collect();
     Ok(Applied::Done { plan, backup, warnings })
 }
 
 /// After the files: the rule files of the last round by their new names (the rename wakes nobody for them), the asks
 /// with their words rewritten, and the next round told to tell the Host. The lock is held.
-fn after(dir: &Path, s: &Store, plan: &Plan, keep: &[String]) -> Result<(), String> {
+fn after(dir: &Path, s: &Store, plan: &Plan, words: &Words) -> Result<(), String> {
     use crate::round::{DECIDE, RULES};
     let mut errors = Vec::new();
     if let Some(old) = s.load::<crate::rules::Marks>(RULES) {
@@ -553,7 +720,7 @@ fn after(dir: &Path, s: &Store, plan: &Plan, keep: &[String]) -> Result<(), Stri
     }
     if let Some(mut items) = s.load::<Vec<crate::decide::Item>>(DECIDE) {
         for i in &mut items {
-            i.text = rewrite(&i.text, keep).0;
+            i.text = rewrite_with(&i.text, words).0;
         }
         if let Err(e) = s.save(DECIDE, &items) {
             errors.push(e);
@@ -739,10 +906,10 @@ mod tests {
     /// Acceptance 5: a step that fails puts everything back.
     #[test]
     fn a_failed_step_restores_all() {
-        for fail in [0, 1, 7, 14, 15, 20] {
+        for fail in [0, 1, 7, 14, 15, 20, 22] {
             let t = old_host();
             let before = snapshot(t.path());
-            let e = apply_failing(t.path(), "20261211-090000", Some(fail)).expect_err("fails");
+            let e = apply_with(t.path(), "20261211-090000", &mut |n| if n == fail { Err("注入".into()) } else { Ok(()) }).expect_err("fails");
             assert!(matches!(&e, ApplyError::Failed(m) if m.contains("恢复")), "{fail}: {e:?}");
             assert_eq!(snapshot(t.path()), before, "step {fail}");
         }
@@ -759,7 +926,7 @@ mod tests {
         let e = apply(t.path(), "20261211-090000").err().unwrap();
         assert!(matches!(e, ApplyError::Conflicts(ref p) if p.conflicts.len() == 1), "{e:?}");
         assert_eq!(snapshot(t.path()), before);
-        assert!(!t.path().join(".rapp-host").exists() || std::fs::read_dir(t.path().join(".rapp-host")).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("rename-")));
+        assert!(!t.path().join(".rapp-host").exists(), "nothing is written, not even the lock");
     }
 
     fn round(d: &Path, now: Now) -> Vec<String> {
@@ -840,5 +1007,132 @@ mod tests {
         assert_eq!(i.old_names, ["等你定.md", "现状.md", "实验/巡检日志.md", "巡检清单.md", "角色说明.md", "责任清单.md"]);
         let t = tempfile::tempdir().unwrap();
         assert!(round::init(t.path(), &[], "host", today()).unwrap().old_names.is_empty());
+    }
+
+    fn no_hook() -> impl FnMut(usize) -> Result<(), String> {
+        |_| Ok(())
+    }
+
+    /// Review C1: a file in a subdirectory named as an old document does not keep the top one's references.
+    #[test]
+    fn an_old_name_in_a_subdirectory_does_not_stop_the_top_ones() {
+        let t = old_host();
+        let d = t.path();
+        put(d, "实验/现状.md", "旧现状\n");
+        put(d, "派活/等你定.md", "旧问题\n");
+        let claude = read(d, "CLAUDE.md") + "旧现状在 实验/现状.md。\n";
+        put(d, "CLAUDE.md", &claude);
+        let p = plan(d).unwrap();
+        assert!(p.edits.iter().any(|e| e.file == "rapp-host.json" && e.count == 6), "{:?}", p.edits);
+        let mut hook = no_hook();
+        apply_with(d, "t", &mut hook).unwrap();
+        let cfg = crate::Config::load(d).unwrap();
+        assert_eq!((cfg.files.decide.as_deref(), cfg.files.status.as_deref()), (Some("ASK.md"), Some("STATUS.md")));
+        let claude = read(d, "CLAUDE.md");
+        assert!(claude.contains("先读 STATUS.md 和 ASK.md") && claude.contains("旧现状在 lab/现状.md。"), "{claude}");
+        assert_eq!((read(d, "lab/现状.md"), read(d, "crew/等你定.md")), ("旧现状\n".to_string(), "旧问题\n".to_string()));
+    }
+
+    /// Review C1: after the change every file the config names that was there is there.
+    #[test]
+    fn the_config_is_checked_after() {
+        let t = tempfile::tempdir().unwrap();
+        put(t.path(), "rapp-host.json", r#"{"files": {"decide": "ASK.md"}}"#);
+        assert!(config_ok(t.path(), &["ASK.md".into()]).unwrap_err().contains("ASK.md"));
+        put(t.path(), "ASK.md", "");
+        assert!(config_ok(t.path(), &["ASK.md".into()]).is_ok());
+    }
+
+    /// Review I1: two new names that differ only in case are a conflict.
+    #[test]
+    fn names_differing_in_case_conflict() {
+        let t = old_host();
+        put(t.path(), "派活/A-task.md", "B\n");
+        let before = snapshot(t.path());
+        let p = plan(t.path()).unwrap();
+        assert_eq!(p.conflicts, [mv("派活/a-任务单.md", "crew/a-task.md")]);
+        assert!(matches!(apply(t.path(), "t"), Err(ApplyError::Conflicts(_))));
+        assert_eq!(snapshot(t.path()), before);
+    }
+
+    /// Review I1: a new name that shows up after the scan is not overwritten.
+    #[test]
+    fn a_name_made_meanwhile_is_not_overwritten() {
+        let t = old_host();
+        let d = t.path().to_path_buf();
+        let mut before = snapshot(&d);
+        let mut hook = |n: usize| {
+            if n == 0 {
+                std::fs::write(d.join("CORE.md"), "别人的\n").unwrap();
+            }
+            Ok(())
+        };
+        let e = apply_with(&d, "t", &mut hook).expect_err("stops");
+        assert!(matches!(&e, ApplyError::Failed(m) if m.contains("CORE.md")), "{e:?}");
+        assert_eq!(read(&d, "CORE.md"), "别人的\n");
+        before.insert("CORE.md".into(), Some("别人的\n".as_bytes().to_vec()));
+        assert_eq!(snapshot(&d), before);
+    }
+
+    /// Review I2: what the Host writes meanwhile is not lost.
+    #[test]
+    fn a_file_written_meanwhile_stops_it_and_is_kept() {
+        let t = old_host();
+        let d = t.path().to_path_buf();
+        let mut before = snapshot(&d);
+        let mut hook = |n: usize| {
+            if n == 15 {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                std::fs::write(d.join("CLAUDE.md"), "Host 刚写的，等你定.md\n").unwrap();
+            }
+            Ok(())
+        };
+        let e = apply_with(&d, "t", &mut hook).expect_err("stops");
+        assert!(matches!(&e, ApplyError::Failed(m) if m.contains("被改了")), "{e:?}");
+        assert_eq!(read(&d, "CLAUDE.md"), "Host 刚写的，等你定.md\n");
+        before.insert("CLAUDE.md".into(), Some("Host 刚写的，等你定.md\n".as_bytes().to_vec()));
+        assert_eq!(snapshot(&d), before);
+    }
+
+    /// Review M1, M2, M6: empty directories stay, suffixed old names move as they are, other Chinese names are left.
+    #[test]
+    fn empty_dirs_suffixes_and_other_names() {
+        let t = old_host();
+        let d = t.path();
+        std::fs::create_dir_all(d.join("实验/空的/更深")).unwrap();
+        put(d, "实验/巡检日志.md.old", "旧\n");
+        put(d, "实验/sub/f.md", "f\n");
+        put(d, "docs/巡检经验.md", "e\n");
+        let claude = read(d, "CLAUDE.md") + "见 实验/巡检日志.md.old 和 docs/巡检经验.md。\n";
+        put(d, "CLAUDE.md", &claude);
+        apply(d, "t").unwrap();
+        assert!(d.join("实验/空的/更深").is_dir(), "empty ones stay");
+        assert!(!d.join("实验/sub").exists() && d.join("lab/sub/f.md").is_file());
+        assert_eq!(read(d, "lab/巡检日志.md.old"), "旧\n");
+        assert!(read(d, "CLAUDE.md").contains("见 lab/巡检日志.md.old 和 docs/巡检经验.md。"), "{}", read(d, "CLAUDE.md"));
+    }
+
+    /// Review M3: links are not moved; they stop it.
+    #[cfg(unix)]
+    #[test]
+    fn links_stop_it() {
+        let t = old_host();
+        std::os::unix::fs::symlink("../等你定.md", t.path().join("实验/x.md")).unwrap();
+        let before = snapshot(t.path());
+        let p = plan(t.path()).unwrap();
+        assert_eq!(p.links, ["实验/x.md"]);
+        assert!(matches!(apply(t.path(), "t"), Err(ApplyError::Conflicts(_))));
+        assert_eq!(snapshot(t.path()), before);
+    }
+
+    /// Review M5: the state it rewrites is in the backup too.
+    #[test]
+    fn the_backup_has_the_state() {
+        let t = old_host();
+        round::init(t.path(), &[], "host", today()).unwrap();
+        let env = std::fs::read(t.path().join(".rapp-host/env.json")).unwrap();
+        let Applied::Done { backup, .. } = apply(t.path(), "t").unwrap() else { panic!() };
+        assert_eq!(std::fs::read(backup.join(".rapp-host/env.json")).unwrap(), env);
+        assert!(backup.join(".rapp-host/decide.json").is_file());
     }
 }

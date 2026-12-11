@@ -102,6 +102,46 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     })
 }
 
+/// `from` to `to`, which must not be there (in any case, where the file system does not tell cases apart): never
+/// overwrites. A hard link is made first, which fails when `to` is there; where links cannot be made, it is looked for
+/// just before the rename.
+pub fn move_new(from: &Path, to: &Path) -> Result<(), String> {
+    let taken = || format!("{} 已经有了，不覆盖", to.display());
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err(taken());
+    }
+    let is_file = std::fs::symlink_metadata(from).map_err(|e| format!("找不到 {}：{e}", from.display()))?.is_file();
+    if is_file {
+        match std::fs::hard_link(from, to) {
+            Ok(()) => {
+                return remove_retry(from).inspect_err(|_| {
+                    let _ = std::fs::remove_file(to);
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(taken()),
+            Err(_) => {}
+        }
+    }
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err(taken());
+    }
+    rename_retry(from, to)
+}
+
+fn remove_retry(p: &Path) -> Result<(), String> {
+    let mut last = None;
+    for i in 0..TRIES {
+        match std::fs::remove_file(p) {
+            Ok(()) => return Ok(()),
+            Err(e) => last = Some(e),
+        }
+        if i + 1 < TRIES {
+            std::thread::sleep(PAUSE);
+        }
+    }
+    Err(format!("删不了 {}：{}", p.display(), last.map(|e| e.to_string()).unwrap_or_default()))
+}
+
 /// `from` to `to`, tried again a few times when refused (on Windows, while another program has a file open).
 pub fn rename_retry(from: &Path, to: &Path) -> Result<(), String> {
     let mut last = None;

@@ -316,6 +316,7 @@ fn plan_json(p: &Plan) -> Value {
         "edits": p.edits.iter().map(|e| json!({"file": e.file, "to": e.to, "count": e.count})).collect::<Vec<_>>(),
         "unknown": moves_json(&p.unknown),
         "conflicts": moves_json(&p.conflicts),
+        "links": p.links,
     })
 }
 
@@ -352,12 +353,19 @@ fn rename_preview(p: &Plan) -> String {
         l.extend(p.edits.iter().map(|e| format!("  {}：{} 处", e.file, e.count)));
     }
     l.extend(unknown_lines(p, "认不出的中文名，只挪位置、不改名："));
-    if p.conflicts.is_empty() {
-        l.push("只是列出来，没有改动。确认后运行：rapp host rename --yes".into());
-    } else {
-        l.push("这些新名字已经有了，不能改：".into());
+    if !p.conflicts.is_empty() {
+        l.push("这些新名字已经有了（大小写不同也算），不能改：".into());
         l.extend(p.conflicts.iter().map(move_line));
-        l.push("只是列出来，没有改动。先处理上面这几个（合并内容、删掉一个），再运行 rapp host rename --yes".into());
+    }
+    if !p.links.is_empty() {
+        l.push("这些是链接，不会跟着改：".into());
+        l.extend(p.links.iter().map(|f| format!("  {f}")));
+    }
+    if p.blocked() {
+        l.push("只是列出来，没有改动。先处理上面这几个（合并内容、删掉一个，链接换成普通文件），再运行 rapp host rename --yes".into());
+    } else {
+        l.push("只是列出来，没有改动。确认后运行：rapp host rename --yes".into());
+        l.push("改的时候最好等 Host 空下来：它正在写的文件变了，rename 会停下并恢复原样。".into());
     }
     l.join("\n")
 }
@@ -377,7 +385,7 @@ fn rename_cmd(out: Out, dir: &Path, yes: bool) -> ! {
         let p = rename::plan(dir).unwrap_or_else(|e| out.fail("failed", &e, None));
         let mut v = plan_json(&p);
         v["done"] = json!(false);
-        if !p.conflicts.is_empty() {
+        if p.blocked() {
             out.fail_with("conflict", &rename_preview(&p), v);
         }
         out.ok(v, &rename_preview(&p))
@@ -541,6 +549,7 @@ mod tests {
             edits: vec![Edit { file: "CLAUDE.md".into(), to: "CLAUDE.md".into(), count: 3 }, Edit { file: "等你定.md".into(), to: "ASK.md".into(), count: 1 }],
             unknown: vec![mv("实验/监看-A.md", "lab/监看-A.md"), mv("lab/用量.csv", "lab/用量.csv")],
             conflicts: vec![],
+            links: vec![],
         };
         let t = rename_preview(&p);
         for want in ["要改名 2 个", "  等你定.md → ASK.md", "要改引用 4 处，在 2 个文件里", "  CLAUDE.md：3 处", "认不出的中文名", "  实验/监看-A.md → lab/监看-A.md", "  lab/用量.csv", "rapp host rename --yes"] {
@@ -550,6 +559,9 @@ mod tests {
         p.conflicts.push(mv("现状.md", "STATUS.md"));
         let t = rename_preview(&p);
         assert!(t.contains("已经有了") && t.contains("  现状.md → STATUS.md") && t.contains("先处理"), "{t}");
+        p.links.push("实验/x.md".into());
+        let t = rename_preview(&p);
+        assert!(t.contains("是链接") && t.contains("  实验/x.md"), "{t}");
         let t = rename_preview(&Plan::default());
         assert!(t.starts_with("没有要改的"), "{t}");
         let t = rename_done(&p, Path::new("/h/.rapp-host/rename-backup-1"), &["记录没更新".into()]);
