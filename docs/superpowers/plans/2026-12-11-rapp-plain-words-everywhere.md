@@ -74,7 +74,7 @@
 **Files:**
 - Create: `gui/lib/phone/plain_line.dart`
 - Modify: `gui/lib/ui/command_fold.dart`（加 `label`）、`gui/lib/components_model.dart`（`fix`）、`gui/lib/ui/components_page.dart`、`gui/lib/phone/home_model.dart`（`HomeItem.raw`，三处 line）、`gui/lib/phone/widgets.dart`（显示「看原文 ▾」）、`gui/lib/ui/main_state.dart`（`_termNeedText` 及 `NeedItem` 的原话）、`gui/lib/ui/needs_you.dart`
-- Test: `gui/test/phone/plain_line_test.dart`、`gui/test/components_model_test.dart`（或现有同名文件）、`gui/test/phone/home_model_test.dart`、`gui/test/ui/command_fold_test.dart`
+- Test: `gui/test/phone/plain_line_test.dart`、`gui/test/components_model_test.dart`（或现有同名文件）、`gui/test/phone/home_model_test.dart`、`gui/test/command_fold_test.dart`
 
 **Interfaces:**
 - Consumes: Task 1 的 `fix` 键。
@@ -89,7 +89,7 @@
   - 81 个「字」→ 80 个「字」+「…」
   - `'v1.2/3'` 这类不是路径的（没有两节以上、或含空格）原样。
 - [ ] **Step 2: 写测试**：`ComponentItem.fromJson` 读 `fix`，空串当 null；`CommandFold(label: '看原文')` 显示「看原文 ▾」；首页模型里 `ps.app == 'rapp'` 的在等行 line 与 `ps.msg` 完全相同、`raw == null`；Agent 的做完行带 Markdown 时 `line` 是清理后的、`raw` 是原话。
-- [ ] **Step 3: 跑** `flutter test test/phone/plain_line_test.dart test/phone/home_model_test.dart test/ui/command_fold_test.dart` —— 失败。
+- [ ] **Step 3: 跑** `flutter test test/phone/plain_line_test.dart test/phone/home_model_test.dart test/command_fold_test.dart` —— 失败。
 - [ ] **Step 4: 实现**。清理放在显示用的模型里（`home_model.dart` 的 351、509、597 三处 line；`main_state.dart` 里放 Agent 原话进 `NeedItem` 文字的地方），`ps.app == 'rapp'` 跳过。组件页：出问题且 `fix != null` 时，原因下面放 `CommandFold(label: '怎么改', command: fix)`。手机首页和电脑「需要你」：`raw != null` 时 line 下面放 `CommandFold(label: '看原文', command: raw)`。
 - [ ] **Step 5: 跑** `flutter analyze` 和 `flutter test test/phone test/ui test/components_model_test.dart` —— 全过。
 - [ ] **Step 6: 提交** `feat(gui): Agent 的话清理后显示，原话收进「看原文」；组件「怎么改」`
