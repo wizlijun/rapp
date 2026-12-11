@@ -4293,6 +4293,9 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 沙箱只开在用户级 `~/.claude/settings.json`（不在 Host 目录）时，Host 目录里补的 allowUnixSockets 算不算：`rapp term ls` 能不能用（实测过只用 `--settings` 开沙箱时不行）
 - [ ] OpenCode 当 Host：`opencode.json` 里多两条 deny；它的读写工具碰 `local/` 被拒（shell 挡不住，规格写明）
 - [ ] Windows：Claude Code 的规则路径写成 `//c/Users/…/rapp/local/**`，看 Read 工具确实被拒
+- [ ] Linux：Claude Code 沙箱里 `allowUnixSockets` 按路径放行 `ipc.sock` 是否生效（据说 Linux 版是整类挡）；不生效时 `rapp` 会改走 TCP，去读被挡住的 `ports.json`，退回默认端口 22029——看 Host 的 `rapp term ls` 还能不能用
+- [ ] 带注释、尾逗号的 `opencode.json` 换成 OpenCode：规则补进去、注释还在；`opencode debug agents` 里有两条 deny，读 `local/audit/` 下的文件真的被拒
+- [ ] Host 目录的 `.claude/settings.json` 写坏了时换成 Claude Code：设置页写入成功，提示里说读不懂、要自己加哪几条；技能装好、巡检不报「被改了」
 
 ## Host 定时任务（feat/host-cron，2026-12-11，cron 规格 §12 验收）
 

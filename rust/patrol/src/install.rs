@@ -1,17 +1,23 @@
 //! `rapp host install` (spec §9): the Host's skills, kept once in the repository and built into the command, written
 //! the way each harness reads them (`tools::TOOLS`; one not in the table reads `AGENTS.md`).
 
-use crate::store;
+use crate::{jsonc, store};
 use crate::tools::{self, Skills};
 use std::path::{Path, PathBuf};
 
 /// The skills, as the repository has them: front matter (`name`, `description`), then the text.
 pub const SKILLS: [&str; 2] = [include_str!("../../../integrations/host/rapp-host-patrol.md"), include_str!("../../../integrations/host/rapp-host-dispatch.md")];
 
-/// Every text of the skills rApp has shipped, by `digest`, from the repository's history (2026-12-11): what an older
+/// Every text of the skills rApp has shipped, by `digest`: every version of the two files in the repository's history,
+/// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 24] = [
+const SHIPPED: [&str; 29] = [
+    "681597e70d2c37d1",
+    "a89df0c2efd0d562",
+    "5fb5e82d238ca167",
+    "4a44e5b4c7937328",
+    "4d9124e9caa4432e",
     "c10e46dbd628b3d3",
     "69bfb3a2e133b7bd",
     "77eb6820aa9945cc",
@@ -96,6 +102,8 @@ pub struct Installed {
     pub removed: Vec<PathBuf>,
     /// The tool's settings given the rules that keep the Host off rApp's `local/` (`guard`), when they lacked some.
     pub guarded: Vec<PathBuf>,
+    /// What of those rules could not be added, and why, for the user: the install itself went on (review I1).
+    pub warnings: Vec<String>,
 }
 
 /// Writes the skills into the Host's directory `dir` the way `harness` reads them, and takes away what it wrote for
@@ -167,9 +175,9 @@ pub fn install(dir: &Path, harness: &Harness, local: Option<&Path>) -> Result<In
     } else {
         store.save(WRITTEN, &record)?;
     }
-    let guarded = match local {
-        Some(l) => guard(dir, harness.program(), l)?,
-        None => Vec::new(),
+    let (guarded, warnings) = match local {
+        Some(l) => guard(dir, harness.program(), l),
+        None => Default::default(),
     };
     let mut touched: Vec<PathBuf> = guarded.clone();
     if watch_place(dir, to.place())? {
@@ -179,7 +187,7 @@ pub fn install(dir: &Path, harness: &Harness, local: Option<&Path>) -> Result<In
     }
     touched.extend(wrote.iter().chain(&removed).cloned());
     crate::round::refresh_rules(dir, &touched)?;
-    Ok(Installed { wrote, removed, guarded })
+    Ok(Installed { wrote, removed, guarded, warnings })
 }
 
 /// `p` with forward slashes (OpenCode matches them on Windows too).
@@ -197,99 +205,82 @@ fn rule_path(p: &str) -> String {
     format!("/{s}")
 }
 
-/// Puts `item` at the end of the array at `path` in `v` (made where missing) unless it is there; whether it did. A
-/// value of another type on the way: none (the user's, left).
-fn add_to(v: &mut serde_json::Value, path: &[&str], item: serde_json::Value) -> bool {
-    let mut at = v;
-    for k in path {
-        if !at.is_object() {
-            return false;
-        }
-        at = at.as_object_mut().unwrap().entry(k.to_string()).or_insert_with(|| if *k == path[path.len() - 1] { serde_json::json!([]) } else { serde_json::json!({}) });
-    }
-    match at.as_array_mut() {
-        Some(a) if !a.contains(&item) => {
-            a.push(item);
-            true
-        }
-        _ => false,
-    }
-}
-
-/// Reads a JSON object keeping its keys in order (the top level), or none when there is no file.
-fn read_object(p: &Path) -> Result<Option<indexmap::IndexMap<String, serde_json::Value>>, String> {
-    match std::fs::read_to_string(p) {
-        Ok(t) => serde_json::from_str(t.trim_start_matches('\u{feff}')).map(Some).map_err(|e| format!("{} 不是合法的 JSON（{e}），没改；改好再装一次", p.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("读不了 {}：{e}", p.display())),
-    }
-}
-
-/// Gives the settings of `program` in the Host directory `dir` the rules that keep it off rApp's `local` (exec-permission
-/// spec §4.12), adding only what is missing; the files written. Claude Code: its sandbox neither reads nor writes
-/// `local`, except the token and the socket the `rapp` commands use, and its Read and Edit tools (Edit covers Write)
-/// are denied there. OpenCode: its read and edit rules (its shell has no sandbox). The others have no such settings in
-/// the Host directory.
-fn guard(dir: &Path, program: &str, local: &Path) -> Result<Vec<PathBuf>, String> {
+/// Gives the settings of \`program\` in the Host directory \`dir\` the rules that keep it off rApp's \`local\` (exec-permission
+/// spec §4.12), adding only what is missing, in place (comments, order and the rest of the text kept); the files
+/// written, and what could not be added, for the user. Never fails: a file it cannot read is left (review I1, I2).
+/// Claude Code: its sandbox neither reads nor writes \`local\`, except the token and the socket the \`rapp\` commands use,
+/// and its Read and Edit tools (Edit covers Write) are denied there. OpenCode: its read and edit rules (its shell has
+/// no sandbox). The others have no such settings in the Host directory.
+fn guard(dir: &Path, program: &str, local: &Path) -> (Vec<PathBuf>, Vec<String>) {
+    use serde_json::json;
     let l = slashed(&local.to_string_lossy()).trim_end_matches('/').to_string();
     let native = local.to_string_lossy().trim_end_matches(['/', '\\']).to_string();
     let sep = if native.contains('\\') && !native.contains('/') { "\\" } else { "/" };
-    let write = |p: &Path, m: &indexmap::IndexMap<String, serde_json::Value>| -> Result<(), String> {
-        let text = serde_json::to_string_pretty(m).map_err(|e| e.to_string())? + "\n";
-        store::write_atomic(p, text.as_bytes())
-    };
-    match tools::find(program).map(|t| t.program) {
+    let (p, items): (PathBuf, Vec<(&[&str], serde_json::Value)>) = match tools::find(program).map(|t| t.program) {
         Some("claude") => {
-            let p = dir.join(".claude").join("settings.json");
-            let mut m = read_object(&p)?.unwrap_or_default();
-            let mut v = serde_json::Value::Object(std::mem::take(&mut m).into_iter().collect());
-            let mut changed = false;
             let rule = rule_path(&native);
-            for (path, item) in [
-                (&["sandbox", "filesystem", "denyRead"][..], native.clone()),
-                (&["sandbox", "filesystem", "denyWrite"][..], native.clone()),
-                (&["sandbox", "filesystem", "allowRead"][..], format!("{native}{sep}ipc.token")),
-                (&["sandbox", "network", "allowUnixSockets"][..], format!("{native}{sep}ipc.sock")),
-                (&["permissions", "deny"][..], format!("Read({rule}/**)")),
-                (&["permissions", "deny"][..], format!("Edit({rule}/**)")),
-            ] {
-                changed |= add_to(&mut v, path, serde_json::json!(item));
-            }
-            if !changed {
-                return Ok(Vec::new());
-            }
-            // The user's keys in their order, the new ones after.
-            let mut out = read_object(&p)?.unwrap_or_default();
-            for (k, val) in v.as_object().unwrap() {
-                out.insert(k.clone(), val.clone());
-            }
-            write(&p, &out)?;
-            Ok(vec![p])
+            (
+                dir.join(".claude").join("settings.json"),
+                vec![
+                    (&["sandbox", "filesystem", "denyRead"][..], json!(native)),
+                    (&["sandbox", "filesystem", "denyWrite"][..], json!(native)),
+                    (&["sandbox", "filesystem", "allowRead"][..], json!(format!("{native}{sep}ipc.token"))),
+                    (&["sandbox", "network", "allowUnixSockets"][..], json!(format!("{native}{sep}ipc.sock"))),
+                    (&["permissions", "deny"][..], json!(format!("Read({rule}/**)"))),
+                    (&["permissions", "deny"][..], json!(format!("Edit({rule}/**)"))),
+                ],
+            )
         }
         Some("opencode") => {
-            // One with comments cannot be rewritten as it is; one with rules of the older shape (`permission`) is
-            // the user's to change.
-            if dir.join("opencode.jsonc").exists() {
-                return Ok(Vec::new());
-            }
-            let p = dir.join("opencode.json");
-            let mut m = read_object(&p)?.unwrap_or_default();
-            if m.contains_key("permission") {
-                return Ok(Vec::new());
-            }
-            let mut v = serde_json::json!({"permissions": m.get("permissions").cloned().unwrap_or(serde_json::json!([]))});
-            let mut changed = false;
-            for action in ["read", "edit"] {
-                changed |= add_to(&mut v, &["permissions"], serde_json::json!({"action": action, "resource": format!("{l}/*"), "effect": "deny"}));
-            }
-            if !changed {
-                return Ok(Vec::new());
-            }
-            m.insert("permissions".into(), v["permissions"].take());
-            write(&p, &m)?;
-            Ok(vec![p])
+            // The one that is there; opencode.json when neither is.
+            let json = dir.join("opencode.json");
+            let jsonc = dir.join("opencode.jsonc");
+            let p = if !json.exists() && jsonc.exists() { jsonc } else { json };
+            let rule = |action: &str| json!({"action": action, "resource": format!("{l}/*"), "effect": "deny"});
+            (p, vec![(&["permissions"][..], rule("read")), (&["permissions"][..], rule("edit"))])
         }
-        _ => Ok(Vec::new()),
+        _ => return Default::default(),
+    };
+    let wanted = || items.iter().map(|(path, item)| format!("{}: {item}", path.join("."))).collect::<Vec<_>>().join("；");
+    let text = match std::fs::read_to_string(&p) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return (Vec::new(), vec![format!("读不了 {}（{e}），没加不让 Host 碰 rApp 数据目录的规则。要加的是：{}", p.display(), wanted())]),
+    };
+    let bom = if text.starts_with('\u{feff}') { "\u{feff}" } else { "" };
+    let body = &text[bom.len()..];
+    if !body.trim().is_empty() {
+        match jsonc::parse(body).map(|n| jsonc::value(&n)) {
+            Err(e) => return (Vec::new(), vec![format!("{} 读不懂（{e}），没改。要让 Host 碰不到 rApp 的数据目录，自己加上：{}", p.display(), wanted())]),
+            // OpenCode's rules of the older shape: the user's to change.
+            Ok(v) if v.get("permission").is_some() && v.get("permissions").is_none() && program.eq_ignore_ascii_case("opencode") => {
+                return (Vec::new(), vec![format!("{} 用的是旧写法 permission，没改。要让 Host 碰不到 rApp 的数据目录，自己加上：{}", p.display(), wanted())]);
+            }
+            Ok(_) => {}
+        }
+    }
+    let mut cur = body.to_string();
+    let mut warnings = Vec::new();
+    let mut changed = false;
+    for (path, item) in &items {
+        match jsonc::add_item(&cur, path, item) {
+            Ok(Some(t)) => {
+                cur = t;
+                changed = true;
+            }
+            Ok(None) => {}
+            Err(e) => warnings.push(format!("{} 里加不了 {}（{e}），要自己加", p.display(), path.join("."))),
+        }
+    }
+    if !changed {
+        return (Vec::new(), warnings);
+    }
+    match store::write_atomic(&p, format!("{bom}{cur}").as_bytes()) {
+        Ok(()) => (vec![p], warnings),
+        Err(e) => {
+            warnings.push(format!("写不了 {}（{e}），没加不让 Host 碰 rApp 数据目录的规则", p.display()));
+            (Vec::new(), warnings)
+        }
     }
 }
 
@@ -506,31 +497,42 @@ mod tests {
         let d = t.path();
         let local = Path::new("/u/rapp/local");
         std::fs::create_dir_all(d.join(".claude")).unwrap();
-        std::fs::write(d.join(".claude/settings.json"), r#"{"model":"x","permissions":{"allow":["Bash(ls)"],"deny":["Read(./.env)"]},"sandbox":{"enabled":true}}"#).unwrap();
+        let mine = "{\n  \"model\": \"x\",\n  \"permissions\": {\n    \"deny\": [\"Read(./.env)\"],\n    \"allow\": [\"Bash(ls)\"]\n  },\n  \"sandbox\": {\"enabled\": true}\n}\n";
+        std::fs::write(d.join(".claude/settings.json"), mine).unwrap();
         let got = install(d, &h("claude"), Some(local)).unwrap();
-        assert_eq!(got.guarded, [d.join(".claude/settings.json")]);
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(d.join(".claude/settings.json")).unwrap()).unwrap();
+        assert_eq!((got.guarded.as_slice(), got.warnings.as_slice()), (std::slice::from_ref(&d.join(".claude/settings.json")), &[][..]));
+        let text = std::fs::read_to_string(d.join(".claude/settings.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!((&v["model"], &v["permissions"]["allow"], &v["sandbox"]["enabled"]), (&serde_json::json!("x"), &serde_json::json!(["Bash(ls)"]), &serde_json::json!(true)));
         assert_eq!(v["permissions"]["deny"], serde_json::json!(["Read(./.env)", "Read(//u/rapp/local/**)", "Edit(//u/rapp/local/**)"]));
         assert_eq!(v["sandbox"]["filesystem"]["denyRead"], serde_json::json!(["/u/rapp/local"]));
         assert_eq!(v["sandbox"]["filesystem"]["denyWrite"], serde_json::json!(["/u/rapp/local"]));
         assert_eq!(v["sandbox"]["filesystem"]["allowRead"], serde_json::json!(["/u/rapp/local/ipc.token"]));
         assert_eq!(v["sandbox"]["network"]["allowUnixSockets"], serde_json::json!(["/u/rapp/local/ipc.sock"]));
-        let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
-        assert_eq!(keys[0], "model", "the user's keys keep their order");
+        // The user's keys keep their order, under the top too (review M2).
+        assert!(text.starts_with("{\n  \"model\"") && text.find("\"deny\"") < text.find("\"allow\""), "{text}");
         // Again: nothing to add, nothing written.
         let before = std::fs::read(d.join(".claude/settings.json")).unwrap();
         assert!(install(d, &h("claude"), Some(local)).unwrap().guarded.is_empty());
         assert_eq!(std::fs::read(d.join(".claude/settings.json")).unwrap(), before);
-        // A file that is no JSON object is not overwritten.
+        // A value of another type on the way: the rest goes in, that one is said.
+        std::fs::write(d.join(".claude/settings.json"), r#"{"sandbox":{"filesystem":{"denyRead":"/x"}}}"#).unwrap();
+        let got = install(d, &h("claude"), Some(local)).unwrap();
+        assert!(got.warnings.len() == 1 && got.warnings[0].contains("denyRead"), "{:?}", got.warnings);
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(d.join(".claude/settings.json")).unwrap()).unwrap()["sandbox"]["filesystem"]["denyRead"], "/x");
+        // A file that cannot be read is left, and said; the install goes on (review I1).
         std::fs::write(d.join(".claude/settings.json"), "{broken").unwrap();
-        assert!(install(d, &h("claude"), Some(local)).is_err());
+        let got = install(d, &h("claude"), Some(local)).unwrap();
+        assert!(got.guarded.is_empty() && got.warnings.len() == 1 && got.warnings[0].contains("读不懂"), "{:?}", got.warnings);
         assert_eq!(std::fs::read_to_string(d.join(".claude/settings.json")).unwrap(), "{broken");
-        // OpenCode: its rules in opencode.json, last, as the last that matches wins.
+        // OpenCode: its rules in its config, last, as the last that matches wins; comments and trailing commas are its
+        // (review I2), and stay.
         let t = tempfile::tempdir().unwrap();
-        std::fs::write(t.path().join("opencode.json"), r#"{"model":"m","permissions":[{"action":"read","resource":"*","effect":"allow"}]}"#).unwrap();
+        std::fs::write(t.path().join("opencode.json"), "{\n  // mine\n  \"model\": \"m\",\n  \"permissions\": [\n    {\"action\": \"read\", \"resource\": \"*\", \"effect\": \"allow\"},\n  ],\n}\n").unwrap();
         assert_eq!(install(t.path(), &h("opencode"), Some(local)).unwrap().guarded, [t.path().join("opencode.json")]);
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(t.path().join("opencode.json")).unwrap()).unwrap();
+        let text = std::fs::read_to_string(t.path().join("opencode.json")).unwrap();
+        let v = crate::jsonc::value(&crate::jsonc::parse(&text).unwrap());
+        assert!(text.contains("// mine"), "{text}");
         assert_eq!(v["model"], "m");
         assert_eq!(
             v["permissions"],
@@ -540,13 +542,18 @@ mod tests {
                 {"action": "edit", "resource": "/u/rapp/local/*", "effect": "deny"}
             ])
         );
-        // One with comments, or rules of the older shape: left as it is.
-        for (f, text) in [("opencode.jsonc", "// mine
-{}"), ("opencode.json", r#"{"permission":{"edit":"ask"}}"#)] {
+        // Only opencode.jsonc: that one.
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("opencode.jsonc"), "// mine\n{}").unwrap();
+        assert_eq!(install(t.path(), &h("opencode"), Some(local)).unwrap().guarded, [t.path().join("opencode.jsonc")]);
+        assert!(!t.path().join("opencode.json").exists());
+        // Rules of the older shape, or a file it cannot read: left, and said; nothing fails.
+        for text in [r#"{"permission":{"edit":"ask"}}"#, "{ nope"] {
             let t = tempfile::tempdir().unwrap();
-            std::fs::write(t.path().join(f), text).unwrap();
-            assert!(install(t.path(), &h("opencode"), Some(local)).unwrap().guarded.is_empty(), "{f}");
-            assert_eq!(std::fs::read_to_string(t.path().join(f)).unwrap(), text);
+            std::fs::write(t.path().join("opencode.json"), text).unwrap();
+            let got = install(t.path(), &h("opencode"), Some(local)).unwrap();
+            assert!(got.guarded.is_empty() && got.warnings.len() == 1, "{text}: {:?}", got.warnings);
+            assert_eq!(std::fs::read_to_string(t.path().join("opencode.json")).unwrap(), text);
         }
         // Codex, Antigravity and the others have nothing in the Host directory for it; no data directory, nothing.
         for p in ["codex", "agy", "gemini"] {
@@ -557,6 +564,25 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         assert!(install(t.path(), &h("claude"), None).unwrap().guarded.is_empty());
         assert!(!t.path().join(".claude/settings.json").exists());
+    }
+
+    /// Review I1: settings it cannot add to do not leave the switch half done: `watch` gets the new place and the rule
+    /// files' marks are refreshed all the same.
+    #[test]
+    fn settings_it_cannot_read_leave_no_half_install() {
+        let h = |p: &str| Harness::parse(p).unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        std::fs::write(d.join("rapp-host.json"), "{\n  \"version\": 1,\n  \"watch\": [\"AGENTS.md\", \"rapp-host.json\"]\n}\n").unwrap();
+        install(d, &h("codex"), None).unwrap();
+        crate::round::init(d, &[], "host", chrono::Local::now().date_naive()).unwrap();
+        std::fs::create_dir_all(d.join(".claude")).unwrap();
+        std::fs::write(d.join(".claude/settings.json"), "{broken").unwrap();
+        let got = install(d, &h("claude"), Some(Path::new("/u/rapp/local"))).unwrap();
+        assert_eq!(got.warnings.len(), 1);
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(d.join("rapp-host.json")).unwrap()).unwrap();
+        assert_eq!(v["watch"], serde_json::json!(["AGENTS.md", "rapp-host.json", ".claude/skills"]));
+        assert_eq!(crate::round::view_rules(d).unwrap(), Vec::<String>::new());
     }
 
     /// A Windows path as Claude Code's rules write it.
@@ -614,6 +640,10 @@ mod tests {
     /// gets it taken away. A skill changed: add the new text's tag.
     #[test]
     fn the_skills_are_shipped() {
+        // What 0.15.184–0.15.188 shipped: made in a merge, which `git log -- <file>` does not list (review I3).
+        for d in ["4a44e5b4c7937328", "4d9124e9caa4432e"] {
+            assert!(SHIPPED.contains(&d), "{d}");
+        }
         for src in SKILLS {
             assert!(SHIPPED.contains(&digest(src.as_bytes()).as_str()), "add {} to SHIPPED", digest(src.as_bytes()));
         }

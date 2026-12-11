@@ -284,6 +284,16 @@ void main() {
     expect(gets, 1);
   });
 
+  test('what an install could not add is said (review I1)', () async {
+    final d = draft();
+    d.start = ['claude'];
+    d.start = ['opencode'];
+    final why = await writeDraft(d, comps: _Comps(), hostSet: (b) async => {'ok': true, 'rev': 'r2', 'warnings': ['opencode.json 读不懂，没改']});
+    expect(why, contains('opencode.json 读不懂，没改'));
+    expect(why, isNot(contains('没写成')));
+    expect(d.changes, 0);
+  });
+
   group('a write past its time (review: may be written behind)', () {
     test('read again: written', () async {
       final d = draft();

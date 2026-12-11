@@ -710,7 +710,7 @@ fn apply_with(dir: &Path, tag: &str, hook: &mut dyn FnMut(usize) -> Result<(), S
                 return Err(format!("{} 在改名的时候被改了（多半是 Host 在写）；等 Host 空下来再运行", e.to));
             }
             store::rename_retry(&staging.join(i.to_string()), &p)?;
-            replaced.push(e.file.clone());
+            replaced.push((e.file.clone(), i));
             step += 1;
         }
         what = format!("核对 {}", crate::config::FILE);
@@ -740,10 +740,17 @@ fn apply_with(dir: &Path, tag: &str, hook: &mut dyn FnMut(usize) -> Result<(), S
         }
         // Only the files put in place go back from the backup: the others were not written (and may have been by the
         // Host meanwhile).
-        for f in &replaced {
+        // One written again after it was put in place (the Host, meanwhile) is not put back over: it stays as it is,
+        // the backup beside it (review M1).
+        let mut kept: Vec<&str> = Vec::new();
+        for (f, i) in &replaced {
             // One left at its new name (both are there): it goes back there, beside the one made meanwhile.
             let at = both.iter().find(|m| &m.from == f).map_or(f.as_str(), |m| m.to.as_str());
             if let (Ok(b), Ok(p)) = (rel(&backup, f), rel(dir, at)) {
+                if std::fs::read(&p).ok().as_deref() != Some(texts[*i].1.as_bytes()) {
+                    kept.push(at);
+                    continue;
+                }
                 if let Err(er) = copy_to(&b, &p) {
                     left.push(er);
                 }
@@ -753,7 +760,7 @@ fn apply_with(dir: &Path, tag: &str, hook: &mut dyn FnMut(usize) -> Result<(), S
         for d in &made {
             remove_emptied(d, &[]);
         }
-        let mut back = match (left.is_empty(), both.is_empty()) {
+        let mut back = match (left.is_empty(), both.is_empty() && kept.is_empty()) {
             (true, true) => format!("已恢复原样（备份在 {}）", backup.display()),
             (true, false) => format!("别的都恢复原样了（备份在 {}）", backup.display()),
             (false, _) => format!("恢复时又出错：{}；备份在 {}，请照它手动恢复", left.join("；"), backup.display()),
@@ -766,6 +773,12 @@ fn apply_with(dir: &Path, tag: &str, hook: &mut dyn FnMut(usize) -> Result<(), S
                     from = m.from,
                     to = m.to
                 );
+            }
+        }
+        if !kept.is_empty() {
+            back += &format!("\n有 {} 个文件换上之后又被写过（多半是 Host），没拷回，留着现在的样子：", kept.len());
+            for f in &kept {
+                back += &format!("\n- {f}：改名前的样子在备份 {} 里，比一下，要留的合进 {f}", backup.join(f).display());
             }
         }
         return Err(failed(format!("第 {} 步（{what}）没做成：{e}。{back}", step + 1)));
@@ -1181,6 +1194,26 @@ mod tests {
         assert!(matches!(&e, ApplyError::Failed(m) if m.contains("两份都在")), "{e:?}");
         assert_eq!(read(&d, "等你定.md"), "Host 新写的\n");
         assert_eq!(read(&d, "ASK.md"), was);
+    }
+
+    /// Review M1: a file put in place and written by the Host after that is not put back over; the message says so.
+    #[test]
+    fn a_file_written_after_its_swap_is_kept() {
+        let t = old_host();
+        let d = t.path().to_path_buf();
+        let mut hook = |n: usize| {
+            if n == 16 {
+                let now = read(&d, "CLAUDE.md");
+                std::fs::write(d.join("CLAUDE.md"), format!("{now}Host 刚写的一行\n")).unwrap();
+                return Err("注入".to_string());
+            }
+            Ok(())
+        };
+        let e = apply_with(&d, "t", &mut hook).expect_err("fails");
+        let ApplyError::Failed(m) = &e else { panic!("{e:?}") };
+        assert!(m.contains("CLAUDE.md") && m.contains("又被写过") && m.contains("rename-backup-t"), "{m}");
+        assert!(read(&d, "CLAUDE.md").ends_with("Host 刚写的一行\n"));
+        assert_eq!(read(&d, ".rapp-host/rename-backup-t/CLAUDE.md").lines().next(), Some("# Host"));
     }
 
     /// Review I2 again: a write that keeps the size and the time is still seen, by the content, just before the swap.

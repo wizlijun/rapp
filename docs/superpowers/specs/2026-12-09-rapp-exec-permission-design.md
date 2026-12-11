@@ -349,14 +349,15 @@ rapp term send <会话> --note "<意见>" --answer <状态号>
 
 rApp 数据目录里的 `local/`（设备私钥 `device.key`、`trust.json`、审计记录、`ipc.token`、`host-cron/` 这些）是密钥位置（§4.2）。Host 不该读，更不该写：拿到 `device.key` 就能冒充这台设备去连别的设备；写 `host-cron/` 等于批准一条命令。
 
-- **在哪写**：`rapp host install`（上岗时的 host_init、设置页换工具时的 host_set 都走它）按 Host 用的工具，往 Host 目录里那个工具的配置里补规则。只补缺的，用户写的别的内容和顺序不动；补过了就不再写。路径按装的那台机器实际的数据目录算（`RAPP_HOME`，或默认位置），不写死。
+- **在哪写**：`rapp host install`（上岗时的 host_init、设置页换工具时的 host_set 都走它）按 Host 用的工具，往 Host 目录里那个工具的配置里补规则。只补缺的，原地插进去：用户写的内容、注释、每一层键的顺序都不动；补过了就不再写。路径按装的那台机器实际的数据目录算（服务用 `RAPP_HOME` 或默认位置；`rapp host install` 用它自己连服务的那个 `local/`，先看 `RAPP_LOCAL`），不写死。
+- **补不上不算装失败**（2026-12-11 审查后）：配置读不懂、某一层的类型不对（比如 `denyRead` 写成了字符串）、写不进去，都只当提醒：技能照装、`watch` 照补、规则文件的标记照刷新，提醒原样带回（CLI 打「提醒：…」、`--json` 的 `warnings`，`host_set` 回包的 `warnings` 由设置页显示，上岗的那一步写在 `why` 里）。提醒里写清楚要自己加的那几条。
 - **Claude Code**（`<Host 目录>/.claude/settings.json`）：
   - `sandbox.filesystem.denyRead`、`denyWrite` 加 `<local>`；`allowRead` 加 `<local>/ipc.token`；`sandbox.network.allowUnixSockets` 加 `<local>/ipc.sock`。Host 的 `rapp` 命令要读令牌、连套接字，这两样单独放开。
   - `permissions.deny` 加 `Read(//<local>/**)`、`Edit(//<local>/**)`（Edit 规则也管 Write 工具）。Windows 上路径写成 `//c/…`。
   - 实测（Claude Code 2.1.345，2026-12-11）：开沙箱、照上面配，`rapp term ls` 照常（连上 `ipc.sock`、读到 `ipc.token`）；沙箱里写 `local/` 被拒；Read、Write 工具读写 `local/` 被权限规则拒。沙箱里读 `local/` 别的文件：用一个假目录（同样的 denyRead + allowRead 令牌）实测，令牌读得到、别的文件读不了、写不了；真目录上没试（读真密钥的测试不做）。
   - 又一次实测：沙箱写在 Host 目录的 `.claude/settings.json` 里开（`sandbox.enabled: true`）时，install 生成的这份配置下 `rapp term ls` 照常；只用命令行 `--settings` 开沙箱时，`rapp term ls` 说服务没在运行（项目文件里的套接字放行像是没算上），没再细查。Host 的沙箱要开在 Host 目录的配置里。
   - 沙箱本身开不开不归 install 管（`sandbox.enabled` 不动）。沙箱没开时，Bash 里的命令不受 `denyRead` 管，只剩 Read/Edit 规则挡工具；要挡 Bash，东家得开沙箱。
-- **OpenCode**（`<Host 目录>/opencode.json`）：`permissions` 末尾加 `read`、`edit` 对 `<local>/*` 的 `deny`（最后匹配的算数，放最后）。只管它的读写工具；它的 shell 没有沙箱，`cat` 挡不住。有 `opencode.jsonc`（带注释，没法原样改写），或者用的是旧写法的 `permission`：不动，要用户自己加。
+- **OpenCode**（`<Host 目录>/opencode.json`；只有 `opencode.jsonc` 时写它）：`permissions` 末尾加 `read`、`edit` 对 `<local>/*` 的 `deny`（最后匹配的算数，放最后）。按 OpenCode 自己的读法读：注释、尾逗号都认（opencode 2.4.5 实测 `.json` 也这样读），原地插入，注释留着。只管它的读写工具；它的 shell 没有沙箱，`cat` 挡不住。用的是旧写法的 `permission`：不动，提醒用户自己加。
 - **Codex**：沙箱只能限写（`workspace-write` 本来就只让写工作目录和临时目录，`local/` 写不了），没有禁读的设置。读挡不住。
 - **Antigravity**：有 `read_file(...)`/`write_file(...)` 的拒绝规则，但只在用户自己的 `~/.gemini/antigravity-cli/settings.json` 和 `~/.gemini/config/projects/` 里，不在 Host 目录；install 不改用户的全局配置。要挡，东家自己加。
 - 「其他…」里自己填的程序：不认识它的配置，什么都不写。

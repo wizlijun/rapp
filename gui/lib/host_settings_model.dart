@@ -685,6 +685,9 @@ Future<String?> writeDraft(
           d._avatar = null;
         }
         d.rebase(hostConfig: cfg, hostRev: r['rev'] as String?);
+        // What installing could not add to the tool's settings (the rules that keep the Host off rApp's data): said,
+        // as the service words it; the write itself went.
+        if (r['warnings'] case final List w) failed.addAll([for (final s in w) '$s']);
         // Installing may have put the place of the skills in `watch`: the draft takes the file as it is now, or a
         // later `watch` edit would drop it.
         if (h['install'] != null && hostGet != null) {

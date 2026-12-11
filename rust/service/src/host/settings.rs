@@ -252,12 +252,19 @@ fn set_at(dir: &Path, r: SetReq, today: NaiveDate) -> Value {
             return err(&e);
         }
     }
+    let mut warnings = Vec::new();
     if let Some(h) = harness {
-        if let Err(e) = install::install(dir, &h, Some(&data_local())) {
-            return err(&e);
+        match install::install(dir, &h, Some(&data_local())) {
+            Ok(i) => warnings = i.warnings,
+            Err(e) => return err(&e),
         }
     }
-    json!({"ok": true, "rev": edit::rev(dir).ok()})
+    let mut out = json!({"ok": true, "rev": edit::rev(dir).ok()});
+    // What the install could not add to the tool's settings: said, the write done (review I1).
+    if !warnings.is_empty() {
+        out["warnings"] = json!(warnings);
+    }
+    out
 }
 
 /// `host_set` with `soul` in `dir` (soul matrix spec §5): SOUL.md only, at its own revision; `now` is local time.
@@ -345,7 +352,7 @@ fn file_step(step: &str, r: &InitReq, rows: &[Row], today: NaiveDate) -> Result<
             round::refresh_rules(&r.dir, &written)?;
             Ok(None)
         }
-        "skills" => install::install(&r.dir, &r.harness, Some(&data_local())).map(|_| None),
+        "skills" => install::install(&r.dir, &r.harness, Some(&data_local())).map(|i| (!i.warnings.is_empty()).then(|| i.warnings.join("；"))),
         _ => Err("unknown step".into()),
     }
 }
@@ -743,6 +750,19 @@ mod tests {
             assert_eq!(std::fs::read(t.path().join("avatar.jpg")).unwrap(), jpg, "{what}");
             assert!(!t.path().join("avatar.png").exists(), "{what}");
         }
+    }
+
+    /// Review I1: settings the install cannot add to are said, and the write is still done.
+    #[test]
+    fn an_install_says_what_it_could_not_add() {
+        let t = host(FIXTURE);
+        std::fs::create_dir_all(t.path().join(".claude")).unwrap();
+        std::fs::write(t.path().join(".claude/settings.json"), "{broken").unwrap();
+        let out = set_at(t.path(), SetReq { install: Some("claude".into()), ..req(None, None) }, today());
+        assert_eq!(out["ok"], true, "{out}");
+        assert!(out["warnings"][0].as_str().is_some_and(|w| w.contains("读不懂")), "{out}");
+        let steps = InitReq { dir: t.path().to_path_buf(), harness: Harness::parse("claude").unwrap(), program: "claude".into(), name: "H".into(), since: today(), profile: json!({}), avatar: None };
+        assert!(file_step("skills", &steps, &[], today()).unwrap().is_some_and(|n| n.contains("读不懂")));
     }
 
     #[test]
