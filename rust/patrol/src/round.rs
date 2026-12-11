@@ -546,6 +546,13 @@ pub fn note_error(dir: &Path, now: &Now, who: &str, error: &str) -> bool {
     push_wakes(&s, &[format!("巡检自己出错：{error}")]).is_ok()
 }
 
+/// `reason` queued to wake the Host, after what waits already (a scheduled command that failed, say).
+pub fn queue_wake(dir: &Path, reason: &str) -> Result<(), String> {
+    let s = Store::of(dir);
+    let _lock = s.lock_wait(LOCK_WAIT)?;
+    push_wakes(&s, &[reason.to_string()])
+}
+
 /// The last round, if any.
 pub fn last_round(dir: &Path) -> Option<RoundInfo> {
     Store::of(dir).load(ROUND)

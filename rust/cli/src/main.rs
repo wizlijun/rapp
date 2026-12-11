@@ -10,6 +10,7 @@ mod emit;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod gui;
 mod host;
+mod host_cron;
 mod ipc;
 mod components;
 mod ctx;

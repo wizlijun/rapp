@@ -17,6 +17,7 @@ import 'package:rapp/service_client.dart';
 import 'package:rapp/ui/components_page.dart';
 import 'package:rapp/ui/host_onboard.dart';
 import 'package:rapp/ui/host_profile_page.dart';
+import 'package:rapp/ui/host_cron_dialog.dart';
 import 'package:rapp/ui/host_settings_page.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
@@ -132,7 +133,7 @@ class FakeLink implements HostSettingsLink {
     if (getError != null) throw getError!;
     // Another directory has a rapp-host.json once it was put to work.
     final c = dir == '/Users/x/rapp/agent/dev1' ? config : (inits.isEmpty ? null : {'version': 1, 'profile': movedProfile ?? inits.last});
-    return {'ok': true, 'dir': dir, 'config': c, 'rev': c == null ? null : 'r1', 'harnesses': ['claude', 'codex'], if (!noTable) 'tools': hostToolsFixture, 'soul': ?soul, ...extra};
+    return {'ok': true, 'dir': dir, 'config': c, 'rev': c == null ? null : 'r1', 'harnesses': ['claude', 'codex'], if (!noTable) 'tools': hostToolsFixture, 'soul': ?soul, 'cron': ?cron, ...extra};
   }
 
   @override
@@ -154,6 +155,30 @@ class FakeLink implements HostSettingsLink {
     inits.add(body);
     comps.putToWork('${body['dir']}', '${body['harness']}', '${body['name']}');
     return {'ok': true, 'steps': []};
+  }
+
+  /// What host_get says of the jobs (`cron`); null: an older service, which says nothing.
+  Map<String, dynamic>? cron = {'rev': null, 'jobs': <Map<String, dynamic>>[]};
+  final cronAsks = <Map>[];
+  final approved = <String>[];
+
+  @override
+  Future<Map<String, dynamic>> hostCron(String deviceId, Map body) async {
+    cronAsks.add(body);
+    final c = cron!;
+    if (body['act'] == 'put') {
+      if (body['rev'] != (c['rev'] ?? '')) return {...c, 'ok': false, 'error': 'stale'};
+      cron = {'rev': 'c${cronAsks.length}', 'jobs': [for (final j in body['jobs'] as List) {...(j as Map).cast<String, dynamic>(), 'approval': 'ok'}]};
+    } else if (body['act'] == 'reject') {
+      cron = {...c, 'jobs': [for (final j in c['jobs'] as List) j['id'] == body['job'] ? {...j as Map, 'enabled': false, 'approval': 'rejected'} : j]};
+    }
+    return {...cron!, 'ok': true};
+  }
+
+  @override
+  Future<String?> approveHostCron(String deviceId, String job, String sig) async {
+    approved.add('$job@$sig');
+    return null;
   }
 
   @override
@@ -236,6 +261,175 @@ Widget opener({bool setUp = false}) => Builder(
     );
 
 void main() {
+  group('定时任务', () {
+    Map<String, dynamic> jobs() => {
+          'rev': 'c1',
+          'jobs': [
+            {
+              'id': 'say',
+              'enabled': true,
+              'schedule': {'kind': 'every', 'every': '30m'},
+              'payload': {'kind': 'agentTurn', 'message': '看看进度'},
+              'createdBy': 'owner',
+              'state': {'lastRunStatus': 'ok'},
+            },
+            {
+              'id': 'backup',
+              'name': '备份',
+              'enabled': true,
+              'schedule': {'kind': 'cron', 'expr': '0 3 * * *'},
+              'payload': {
+                'kind': 'command',
+                'command': './backup.sh',
+                'cwd': 'tools',
+                'env': {'BASH_ENV': './x.sh'},
+              },
+              'createdBy': 'host',
+              'approval': 'pending',
+              'sig': 's1',
+            },
+            {
+              'id': 'pull',
+              'enabled': true,
+              'schedule': {'kind': 'every', 'every': '1h'},
+              'payload': {
+                'kind': 'command',
+                'argv': ['git', 'pull', 'a b'],
+              },
+              'createdBy': 'host',
+              'approval': 'ok',
+              'sig': 's2',
+            },
+          ],
+        };
+
+    testWidgets('the list: when, what, who and how it went; a Host command waits for 批准 or 不要', (tester) async {
+      final link = FakeLink()..cron = jobs();
+      await show(tester, link);
+      expect(find.text('每 30 分钟'), findsOneWidget);
+      expect(find.text('送话：看看进度'), findsOneWidget);
+      expect(find.text('你加的 · 上次跑了'), findsOneWidget);
+      expect(find.text('每天 03:00'), findsOneWidget);
+      expect(find.text('Host 加的 · 还没跑过 · 等你批准'), findsOneWidget);
+      expect(find.byKey(const Key('cron-approve-say')), findsNothing);
+      // Everything that runs shows before 批准: where, with what.
+      expect(find.text('在 tools 里跑'), findsOneWidget);
+      expect(find.text('环境变量 BASH_ENV=./x.sh'), findsOneWidget);
+      expect(find.text(cronScriptNote), findsOneWidget);
+      expect(find.text("跑 git pull 'a b'"), findsOneWidget);
+      await tester.tap(find.byKey(const Key('cron-approve-backup')));
+      await tester.pumpAndSettle();
+      expect(link.approved, ['backup@s1']);
+      expect(find.byKey(const Key('cron-approve-backup')), findsNothing);
+      expect(find.text('批准了，半分钟内开始按时跑'), findsOneWidget);
+    });
+
+    testWidgets('不要 stops it, as the owner\'s', (tester) async {
+      final link = FakeLink()..cron = jobs();
+      await show(tester, link);
+      await tester.tap(find.byKey(const Key('cron-reject-backup')));
+      await tester.pumpAndSettle();
+      expect(link.cronAsks.single, {'act': 'reject', 'job': 'backup'});
+      expect(tester.widget<Switch>(find.byKey(const Key('cron-switch-backup'))).value, isFalse);
+      expect(find.byKey(const Key('host-changes')), findsNothing, reason: 'nothing left to write');
+    });
+
+    testWidgets('a switch and a new job are changes; 写入 puts the list at its revision', (tester) async {
+      final link = FakeLink()..cron = jobs();
+      await show(tester, link);
+      await tester.tap(find.byKey(const Key('cron-switch-say')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('cron-add')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('cron-name')), 'Morning look');
+      await tester.enterText(find.byKey(const Key('cron-time')), '9:05');
+      await tester.enterText(find.byKey(const Key('cron-text')), '看看昨天的日志');
+      await tester.tap(find.byKey(const Key('cron-save')));
+      await tester.pumpAndSettle();
+      expect(find.text('每天 09:05'), findsOneWidget);
+      expect(find.text('改了 2 处'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('host-write')));
+      await tester.pumpAndSettle();
+      final put = link.cronAsks.single;
+      expect((put['act'], put['rev']), ('put', 'c1'));
+      final sent = [for (final j in put['jobs'] as List) j as Map];
+      expect(sent.map((j) => j['id']), ['say', 'backup', 'pull', 'morning-look']);
+      expect(sent[0]['enabled'], false);
+      expect(sent[0].containsKey('state'), isFalse);
+      expect(sent[3]['schedule'], {'kind': 'cron', 'expr': '5 9 * * *'});
+      expect(sent[3]['payload'], {'kind': 'agentTurn', 'message': '看看昨天的日志'});
+      expect(link.hostSets, isEmpty);
+      expect(find.byKey(const Key('host-changes')), findsNothing);
+    });
+
+    testWidgets('editing a job: its form filled in; 删掉 takes it off', (tester) async {
+      final link = FakeLink()..cron = jobs();
+      await show(tester, link);
+      await tester.tap(find.byKey(const Key('cron-row-say')));
+      await tester.pumpAndSettle();
+      expect(find.text('改定时任务'), findsOneWidget);
+      expect(tester.widget<TextField>(find.byKey(const Key('cron-every'))).controller!.text, '30');
+      expect(tester.widget<TextField>(find.byKey(const Key('cron-text'))).controller!.text, '看看进度');
+      await tester.enterText(find.byKey(const Key('cron-every')), '0');
+      await tester.tap(find.byKey(const Key('cron-save')));
+      await tester.pump();
+      expect(find.text('间隔要写一个大于 0 的数'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('cron-delete')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('cron-row-say')), findsNothing);
+      expect(find.text('改了 1 处'), findsOneWidget);
+    });
+
+    testWidgets('a command changed here and not written: no 批准 until it is', (tester) async {
+      final link = FakeLink()..cron = jobs();
+      await show(tester, link);
+      await tester.tap(find.byKey(const Key('cron-row-backup')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('cron-text')), 'make');
+      await tester.tap(find.byKey(const Key('cron-save')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('cron-approve-backup')), findsNothing);
+      expect(find.text(cronWriteFirstText), findsOneWidget);
+      // Put back: what shows is what the device has, and 批准 is for it.
+      await tester.tap(find.byKey(const Key('host-revert')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('cron-approve-backup')));
+      await tester.pumpAndSettle();
+      expect(link.approved, ['backup@s1']);
+    });
+
+    testWidgets('a new time for a command: what it runs stays as it was, argv and all', (tester) async {
+      final link = FakeLink()..cron = jobs();
+      await show(tester, link);
+      await tester.tap(find.byKey(const Key('cron-row-pull')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('cron-every')), '2');
+      await tester.tap(find.byKey(const Key('cron-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('host-write')));
+      await tester.pumpAndSettle();
+      final pull = (link.cronAsks.single['jobs'] as List).cast<Map>().firstWhere((j) => j['id'] == 'pull');
+      expect(pull['payload'], {'kind': 'command', 'argv': ['git', 'pull', 'a b']});
+      expect(pull['schedule'], {'kind': 'every', 'every': '2h'});
+      expect(link.approved, isEmpty, reason: 'a change is not a 批准');
+    });
+
+    testWidgets('an older service: its 定时送话 greyed, and why', (tester) async {
+      final link = FakeLink()..cron = null;
+      await show(tester, link);
+      expect(find.text(hostCronOldText), findsOneWidget);
+      expect(find.text('送话：看看进度'), findsOneWidget);
+      expect(find.byKey(const Key('cron-add')), findsNothing);
+      expectFits(tester, 'old 定时任务');
+    });
+
+    test('an id from the name, else from the time; never one taken', () {
+      expect(cronIdFor('Morning look!', {}), 'morning-look');
+      expect(cronIdFor('看日志', {}, now: DateTime.fromMillisecondsSinceEpoch(0xabc)), 'job-abc');
+      expect(cronIdFor('a', {'a', 'a-2'}), 'a-3');
+    });
+  });
+
   testWidgets('landscape_fits_without_scroll', (tester) async {
     await show(tester, FakeLink());
     expect(tab('档案'), findsNothing);

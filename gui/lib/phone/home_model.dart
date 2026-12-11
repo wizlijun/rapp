@@ -471,6 +471,24 @@ HomeModel buildHome({
           ),
           5,
         );
+      case NeedKind.hostCron:
+        // 「批准」「不要」 on the card (cron spec §10); a tap opens the Host's settings.
+        add(
+          HomeItem(
+            kind: HomeKind.resource,
+            id: n.target,
+            lamp: Lamp.waiting,
+            what: 'Host',
+            program: '',
+            device: deviceName(n.device ?? ''),
+            line: n.text,
+            since: n.at,
+            need: n,
+            button: HomeButton.gotIt,
+            seq: n.seq,
+          ),
+          5,
+        );
       case NeedKind.component:
         // Only this machine's service reports it; the phone has none.
         break;

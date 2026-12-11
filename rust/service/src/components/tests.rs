@@ -94,6 +94,7 @@ impl Component<Env> for Fake {
                 Kind::Panics => panic!("boom"),
                 Kind::Good => {
                     ctx.running();
+                    ctx.detail(json!({"shown": 1}));
                     ctx.stopped().await;
                 }
                 Kind::Stuck => {
@@ -172,9 +173,11 @@ async fn switching_on_and_off_starts_and_ends_the_task() {
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(r["component"]["on"], true);
     until("running", || item(&c, "fake")["status"] == "running").await;
+    until("its detail", || item(&c, "fake")["detail"] == json!({"shown": 1})).await;
     assert_eq!(env.live.load(Ordering::SeqCst), 1);
     let r = c.set(&env, "fake", Some(false), None, None, json!({})).await;
     assert_eq!(r["component"]["status"], "off");
+    assert!(r["component"].get("detail").is_none(), "none while off");
     assert_eq!(env.live.load(Ordering::SeqCst), 0, "the run ended");
     assert_eq!(env.offs.load(Ordering::SeqCst), 1, "what it kept was dropped");
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(d.path().join(file::NAME)).unwrap()).unwrap();

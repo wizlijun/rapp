@@ -383,10 +383,10 @@ async fn typing_holds_the_patrols_up_only_while_it_is_in_the_box() {
     let send = |text: &str, keys: &[&str]| json!({"cmd": "term_send", "term": "host", "text": text, "enter": false, "keys": keys});
     let r = a.ipc(send("x", &[])).await;
     assert_eq!(r["ok"], true, "{r}");
-    a.wait_item("degraded", Some("Host 的输入框里有没发出去的字，定时送话先停了")).await;
+    a.wait_item("degraded", Some("Host 的输入框里有没发出去的字，定时任务的话先停了")).await;
     let n = a.lines("got").len();
     let got = wait_emits(&a, port, &["clear", "ask"]).await;
-    let text = "host 的定时送话停了，输入框里可能有没发出去的字，去看一下";
+    let text = "host 的定时任务停了，输入框里可能有没发出去的字，去看一下";
     assert_eq!((&got[1]["key"], &got[1]["text"]), (&json!("host-say-stuck"), &json!(text)), "{got:?}");
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!((a.lines("got").len(), emits(port).await.len()), (n, 2), "nothing is sent, and it is told once");
@@ -494,7 +494,7 @@ async fn it_is_off_by_default_and_takes_no_bad_settings() {
     let a = Rig::start(host_opts(), |_| {}).await;
     let c = a.item().await;
     let want = json!({
-        "id": "host", "name": "Host", "desc": "开机后让这台电脑的 Host 回到岗位，按你写的时间给它送一句话",
+        "id": "host", "name": "Host", "desc": "开机后让这台电脑的 Host 回到岗位，到点做它的定时任务",
         "on": false, "default": false, "status": "off", "supported": true, "config_version": 2, "rev": 0,
     });
     assert_eq!(c, want);

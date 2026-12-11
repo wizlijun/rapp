@@ -722,6 +722,9 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
   Future<Map<String, dynamic>> hostSet(Map<String, dynamic> body, {String? device}) => _hostAsk('host_set', body, device);
   Future<Map<String, dynamic>> hostInit(Map<String, dynamic> body, {String? device}) => _hostAsk('host_init', body, device);
 
+  /// The Host's scheduled jobs (`host_cron`, cron spec §7); a stale `put` is answered with the newest list.
+  Future<Map<String, dynamic>> hostCron(Map<String, dynamic> body, {String? device}) => _hostAsk('host_cron', body, device);
+
   Future<Map<String, dynamic>> _hostAsk(String cmd, Map<String, dynamic> body, String? device) async {
     final r = await (await _remoteConnection()).requestRaw({...body, 'cmd': cmd, 'device': ?device});
     if (r['ok'] != true && r['error'] != 'stale' && r['steps'] is! List) throw ServiceException('${r['error'] ?? 'request failed'}');
