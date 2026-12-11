@@ -124,7 +124,6 @@ pub struct RunOpts {
     /// The key of the terminal to restore (`saved/<key>.json`): its key, name, directory, environments and command.
     pub restore: Option<String>,
     /// The command a restored terminal pre-types is run at once (`--enter`), not left for the user to press Enter.
-    #[cfg(unix)]
     pub enter: bool,
     /// Who opened this terminal (`--by`), overriding `RAPP_TERM_BY` when given (used on Windows across `rapp-svc`).
     pub by: Option<crate::by::By>,
@@ -689,7 +688,7 @@ async fn run_win(
     });
 
     let snapshots = tokio::spawn(keep_snapshot(shared.clone(), opts.dir.clone()));
-    spawn_prefill(&shared, prefill_text, hook.is_some());
+    spawn_prefill_with(&shared, prefill_text, hook.is_some(), opts.enter);
 
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -789,7 +788,7 @@ fn win_exit_end(status: Result<std::io::Result<u32>, oneshot::error::RecvError>)
 }
 
 /// [`spawn_prefill_with`], left for the user to run.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(test)]
 fn spawn_prefill(shared: &Arc<Shared>, prefill_text: Option<String>, hooked: bool) {
     spawn_prefill_with(shared, prefill_text, hooked, false);
 }
@@ -847,12 +846,18 @@ fn probe_fg(shared: &Shared, pgrp: Option<i32>, child_pid: u32) {
 }
 
 /// [`probe_fg`] now. Nothing before the pty is there.
-#[cfg(unix)]
 pub(super) fn fresh_fg(shared: &Shared) {
-    use std::os::fd::AsRawFd;
-    if let Some((fd, child_pid)) = shared.pty.get() {
-        let g = unsafe { libc::tcgetpgrp(fd.as_raw_fd()) };
-        probe_fg(shared, (g > 0).then_some(g), *child_pid);
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        if let Some((fd, child_pid)) = shared.pty.get() {
+            let g = unsafe { libc::tcgetpgrp(fd.as_raw_fd()) };
+            probe_fg(shared, (g > 0).then_some(g), *child_pid);
+        }
+    }
+    #[cfg(windows)]
+    if let Some(&child_pid) = shared.child_pid.get() {
+        probe_fg(shared, super::fg::foreground(child_pid), child_pid);
     }
 }
 
@@ -1817,12 +1822,8 @@ async fn client(s: local::Stream, shared: Arc<Shared>, token: Arc<str>) {
             show_card(&shared, head.card);
             let _ = w.write_all(b"{\"ok\":true}\n").await;
         }
-        // Not on Windows yet, where nothing is taken up again.
         "park" => {
-            let reply = match cfg!(windows) {
-                true => serde_json::json!({ "error": "unsupported", "v": local::LOCAL_V }),
-                false => super::park::park(&shared, head.by, head.force).await,
-            };
+            let reply = super::park::park(&shared, head.by, head.force).await;
             // As for `end`: the answer first.
             let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
             let _ = w.flush().await;

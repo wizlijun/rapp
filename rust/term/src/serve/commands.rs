@@ -888,9 +888,8 @@ impl Worker {
         let shell = asked
             .or_else(|| if argv.is_empty() { shells.iter().find(|s| s.default) } else { preferred_hooked_shell(&shells) })
             .ok_or(NO_SHELL)?;
-        // Not on Windows, where a terminal is not taken up again (session-history spec R11).
         let hex32 = &mut || local::random16() + &local::random16();
-        let pinned = (!no_pin && !cfg!(windows)).then(|| resume::pin(argv, hex32)).flatten();
+        let pinned = (!no_pin).then(|| resume::pin(argv, hex32)).flatten();
         let argv = pinned.as_ref().map_or(argv, |(argv, _)| argv.as_slice());
         let line = match asked.is_some() || argv.is_empty() {
             true => None,
@@ -932,11 +931,8 @@ impl Worker {
     }
 
     /// Put the terminal `term` away for the one who opened it ([`local::park`]): not while its program works or asks, unless
-    /// `force`. Not on Windows.
+    /// `force`.
     pub(super) async fn park_cmd(&self, who: Option<Asker<'_>>, term: &str, force: bool) -> Value {
-        if cfg!(windows) {
-            return json!({ "error": code::UNSUPPORTED });
-        }
         let st = match self.resolve(term).await {
             Ok(st) => st,
             Err(e) => return e,
@@ -951,12 +947,8 @@ impl Worker {
         self.park_as(&st, Some(&who), force).await
     }
 
-    /// Put the terminal `term` away for a person, whoever opened it: as [`Worker::park_cmd`] does, and `end.by` says no one. Not
-    /// on Windows.
+    /// Put the terminal `term` away for a person, whoever opened it: as [`Worker::park_cmd`] does, and `end.by` says no one.
     pub(super) async fn park(&self, term: &str, force: bool) -> Value {
-        if cfg!(windows) {
-            return json!({ "error": code::UNSUPPORTED });
-        }
         let st = match self.resolve(term).await {
             Ok(st) => st,
             Err(e) => return e,
@@ -997,11 +989,8 @@ impl Worker {
     /// Take the terminal `term`, which is not alive, up again for the one who opened it, in a window beside the caller's: in its
     /// directory, with its environments, and its program's command pre-typed; with `run`, run at once. `convo` in the answer is
     /// which way that takes the program's conversation up ([`Fill::how`](crate::pty::resume::Fill::how)). It counts among the caller's
-    /// terminals as one `open_cmd` opens does. Not on Windows.
+    /// terminals as one `open_cmd` opens does.
     pub(super) async fn resume_cmd(&self, who: Option<Asker<'_>>, term: &str, run: bool) -> Value {
-        if cfg!(windows) {
-            return json!({ "error": code::UNSUPPORTED });
-        }
         let key = match self.ended_key(term).await {
             Ok(key) => key,
             Err(e) => return e,
@@ -1021,11 +1010,8 @@ impl Worker {
 
     /// Take the terminal `term`, which is not alive, up again for a person, whoever opened it: as [`Worker::resume_cmd`] does, but
     /// only by its key or its id, never a name; in a window of `app` when that is one this machine has, else of its first app; its
-    /// command pre-typed, never run. Who opened it stays who did; it counts among no one's terminals. Not on Windows.
+    /// command pre-typed, never run. Who opened it stays who did; it counts among no one's terminals.
     pub(super) async fn resume(&self, term: &str, app: Option<&str>) -> Value {
-        if cfg!(windows) {
-            return json!({ "error": code::UNSUPPORTED });
-        }
         let Some(key) = key::named(term) else { return json!({ "error": code::NOT_FOUND }) };
         // As an id, which is never looked up as a name.
         let key = match self.ended_key(&id_of(&key)).await {

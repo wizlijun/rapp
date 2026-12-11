@@ -34,6 +34,7 @@ fn sample_status(name: &str, pid: u32) -> Status {
         say: true,
         base: None,
         resume: false,
+        filled: None,
         first: None,
         started: 0,
     }
