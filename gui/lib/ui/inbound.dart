@@ -13,7 +13,8 @@ import 'card_lines.dart';
 import 'controls.dart';
 import 'lamp.dart';
 import 'card_detail.dart';
-import 'session_block.dart' show LabelEdit, SessionCard, labelDetailActions;
+import 'card_menu.dart';
+import 'session_block.dart' show LabelEdit, SessionCard;
 import 'tokens.dart';
 
 /// The card's first line with no label: a text terminal by its name, as it is titled everywhere else; the desktop
@@ -203,12 +204,15 @@ class _InboundGroupState extends State<InboundGroup> {
               second: CardSecondLine(inboundLines(app, _titled(labels, app)), style: small),
               spoken: '有标注，${inboundLines(app, _titled(labels, app)).spoken}',
               dashed: true,
-              labels: labels.edit(app),
-              detail: CardDetail(
-                lines: inboundLines(app, _titled(labels, app)),
-                note: labels.table.labels[app]?.note ?? '',
+              // Its menu (card-menu spec §4): 改标题和备注… first, 还原, 详情….
+              menu: CardMenu(
+                detail: CardDetail(
+                  lines: inboundLines(app, _titled(labels, app)),
+                  note: labels.table.labels[app]?.note ?? '',
+                ),
+                primary: labelEditAction(labels.edit(app)),
+                labels: labels.edit(app),
               ),
-              detailActions: labelDetailActions(labels.edit(app)),
             ),
           ),
         ],
@@ -223,7 +227,8 @@ String _titled(LocalLabels? labels, String app) {
   return t == null || t.isEmpty ? inboundTitle(app) : t;
 }
 
-/// A dashed, inert card: it reads 正在被接入 to a screen reader and only its 断开 does anything (and its label menu).
+/// A dashed card a tap does nothing on: it reads 正在被接入 to a screen reader; its 断开 cuts the session off, and its
+/// menu (card-menu spec §4) holds the label rows, 详情… and 断开 last in red (at once, as the button).
 class _InboundCard extends StatelessWidget {
   const _InboundCard({
     required this.session,
@@ -249,6 +254,11 @@ class _InboundCard extends StatelessWidget {
     final t = RappTokens.of(context);
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
     final shown = _titled(labels, session.app);
+    final edit = labels?.edit(session.app);
+    final detail = CardDetail(
+      lines: inboundLines(session.app, shown, others: others),
+      note: labels?.table.labels[session.app]?.note ?? '',
+    );
     return KeyedSubtree(
       key: Key('inbound-${session.sid}'),
       child: SessionCard(
@@ -263,15 +273,12 @@ class _InboundCard extends StatelessWidget {
         dashed: true,
         border: t.muted,
         trailing: RappButton.quiet(key: Key('inbound-kick-${session.sid}'), label: '断开', onPressed: onKick),
-        labels: labels?.edit(session.app),
-        detail: CardDetail(
-          lines: inboundLines(session.app, shown, others: others),
-          note: labels?.table.labels[session.app]?.note ?? '',
+        menu: CardMenu(
+          detail: detail,
+          primary: edit != null ? labelEditAction(edit) : detailAction(detail),
+          labels: edit,
+          destructive: [CardMenuAction(key: const Key('menu-kick'), label: '断开', onPick: (_, _) async => onKick())],
         ),
-        detailActions: [
-          CardDetailAction(key: const Key('detail-kick'), label: '断开', onPick: (_, _) async => onKick()),
-          if (labels != null) ...labelDetailActions(labels!.edit(session.app)),
-        ],
       ),
     );
   }

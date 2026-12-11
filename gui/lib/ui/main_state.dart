@@ -3328,6 +3328,10 @@ class MainState extends ChangeNotifier {
   List<SessionEntry> get outsideEntries =>
       scope.filters ? [for (final e in listed) if (!_sessionInScope(e.key)) e] : const [];
 
+  /// The project a session opened as [key] is put in: the current one, unless it is in 「所有项目」 (it is in every one).
+  String? _projectFor(String key, bool tagCurrentProject) =>
+      tagCurrentProject && !isEverywhere(key) ? currentProject : null;
+
   /// [key]'s session is in the [scope], or was when its card's tick list opened ([holdInScope]).
   bool _sessionInScope(String key) => _placed(key, () => inScope(scope, tagsOfSession(key), projects));
 
@@ -3726,12 +3730,13 @@ class MainState extends ChangeNotifier {
   /// An 「打开」 card keeps its key when it opens: it takes [into]'s cell at once, on the same terms.
   /// [tagCurrentProject] false: what opens is not put in the current project (the Host's, which belongs to none).
   Future<void> openStandby(SessionEntry e, {ReopenSlot? into, bool tagCurrentProject = true}) async {
+    final everywhere = isEverywhere(e.key);
     if (e.standby != Standby.stopped) {
       if (into != null) _placeReopened(into, e.key);
       return openOrSwitch(e.id, e.app, e.appName, tagCurrentProject: tagCurrentProject);
     }
     if (!hubUsable) return;
-    final project = tagCurrentProject ? currentProject : null;
+    final project = _projectFor(e.key, tagCurrentProject);
     try {
       final launcher = _launcherOf(e.id);
       final term = await _waitTerm(e.id, into == null ? '正在新建终端…' : '正在重开终端…',
@@ -3743,6 +3748,11 @@ class MainState extends ChangeNotifier {
       final row = hub?.termLists[e.id]?.terms.where((r) => r.id == term).firstOrNull;
       final shown = row == null ? e.appName : termDisplayName(row.shown, row.host);
       if (project != null) addMember(project, AppRef(e.id, term, shown));
+      if (everywhere) {
+        // The card keeps 「所有项目」 under its new key; the gone key's entry goes.
+        setEverywhere('${e.id}/$term', true, app: AppRef(e.id, term, shown));
+        setEverywhere(e.key, false);
+      }
       notifyListeners();
       if (into != null) _placeReopened(into, '${e.id}/$term');
       // Quiet: 已打开 … would cover why it starts in the home directory (a failed open still says so).
@@ -6350,7 +6360,7 @@ class MainState extends ChangeNotifier {
       }
     }
     if (_pending.containsKey(key)) return;
-    final project = tagCurrentProject ? currentProject : null;
+    final project = _projectFor(key, tagCurrentProject);
     _appNames[key] = appName;
     _pending[key] = SessionEntry(
       sid: null,
@@ -6567,7 +6577,7 @@ class MainState extends ChangeNotifier {
     _appNames[key] = appName;
     final r = _records[key];
     if (r == null) {
-      final project = tagCurrentProject ? currentProject : null;
+      final project = _projectFor(key, tagCurrentProject);
       final fresh = SessionRecord(id, app, appName, '');
       fresh.choice = profiles.resolve(app).stream;
       if (isDesktopScreen(app)) {
@@ -7983,13 +7993,53 @@ class MainState extends ChangeNotifier {
   /// Device [id] is tagged with 自由区.
   bool deviceInFreeZone(String id) => workspace.freeZoneDevices.contains(id);
 
-  /// What device [id]'s 「#」 counts: its projects, and 自由区 when it is tagged with it.
-  int deviceTagCount(String id) => projectsOfDevice(id).length + (deviceInFreeZone(id) ? 1 : 0);
 
   /// 「自由区」 in a device's tick list: device [id] is tagged with 自由区 ([on]) or not.
   void setDeviceFreeZone(String id, bool on) {
     if (deviceInFreeZone(id) == on) return;
     on ? workspace.freeZoneDevices.add(id) : workspace.freeZoneDevices.remove(id);
+    _saveWorkspace();
+  }
+
+  /// Device [id] is in 「所有项目」: its column stays on every scope's 全景.
+  bool deviceEverywhere(String id) => workspace.everywhereDevices.contains(id);
+
+  void setDeviceEverywhere(String id, bool on) {
+    if (deviceEverywhere(id) == on) return;
+    on ? workspace.everywhereDevices.add(id) : workspace.everywhereDevices.remove(id);
+    _saveWorkspace();
+  }
+
+  /// Card [cardId] (a session key, or `layout:<id>`) is in 「所有项目」.
+  bool isEverywhere(String cardId) {
+    if (cardId.startsWith('layout:')) {
+      final id = cardId.substring(7);
+      return layoutsInOrder.any((l) => l.id == id && l.projects.contains(allProjectsTag));
+    }
+    return workspace.everywhere.any((a) => a.key == cardId);
+  }
+
+  /// Puts card [cardId] in 「所有项目」 ([on]) or takes it out; other tags stay. A session needs [app] (default: its open
+  /// entry's) to be put in; without either nothing happens. No change, no save.
+  void setEverywhere(String cardId, bool on, {AppRef? app}) {
+    if (isEverywhere(cardId) == on) return;
+    if (cardId.startsWith('layout:')) {
+      final id = cardId.substring(7);
+      final l = layoutsInOrder.where((l) => l.id == id).firstOrNull;
+      if (l == null) return;
+      final next = on ? [...l.projects, allProjectsTag] : [for (final p in l.projects) if (p != allProjectsTag) p];
+      if (!_layout.setProjects(id, next)) return;
+      notifyListeners();
+      return;
+    }
+    if (on) {
+      final e = entryOfKey(cardId);
+      final ref = app ?? (e == null ? null : appRefOf(e));
+      if (ref == null) return;
+      workspace.everywhere.add(ref);
+    } else {
+      workspace.everywhere.removeWhere((a) => a.key == cardId);
+    }
     _saveWorkspace();
   }
 
@@ -8003,6 +8053,7 @@ class MainState extends ChangeNotifier {
 
   /// Device [id]'s column stays on the current project's (or 自由区's) 全景 though none of its sessions are in it.
   bool deviceInScope(String id) {
+    if (deviceEverywhere(id)) return true;
     if (scope.kind == ScopeKind.freeZone) return deviceInFreeZone(id);
     final pid = scope.projectId;
     return pid != null && (_project(pid)?.devices.contains(id) ?? false);
@@ -8053,7 +8104,7 @@ class MainState extends ChangeNotifier {
     _saveWorkspace();
   }
 
-  /// The 「#」 tick list on a session card: [key]'s session ([app]) joins project [projectId] ([on]) or leaves it.
+  /// The projects part of a session card's menu: [key]'s session ([app]) joins project [projectId] ([on]) or leaves it.
   void tagSession(String key, AppRef app, String projectId, bool on) =>
       on ? addMember(projectId, app) : removeMember(projectId, key);
 
@@ -8592,7 +8643,7 @@ class MainState extends ChangeNotifier {
     }
   }
 
-  /// A window the scope hid shows again once its session is in the scope without a switch (ticked in with 「#」, a
+  /// A window the scope hid shows again once its session is in the scope without a switch (ticked in from the card's menu, a
   /// project deleted while in 自由区, a member added any other way). Shows only: hiding is [_scopeDetachedWindows]'s,
   /// on a scope change, so an unticked card's window never vanishes under the user. Runs on every notify; touches
   /// nothing (and calls no port) unless a hidden window is now in scope.
@@ -8667,14 +8718,15 @@ class MainState extends ChangeNotifier {
   }
 
   /// The projects [key]'s session is a member of, in project order.
-  List<String> tagsOfSession(String key) => sessionTags(projects, key);
+  List<String> tagsOfSession(String key) =>
+      sessionTags(projects, key, everywhere: {for (final a in workspace.everywhere) a.key});
 
   /// Which input-history records sit inside the current scope (null in 全部: all of them). Each session's tags are
   /// read once per call, so make one per list build.
   bool Function(InputEntry)? historyScope() {
     final s = scope;
     if (!s.filters) return null;
-    final ps = projects, tags = recordTagger(ps);
+    final ps = projects, tags = recordTagger(ps, everywhere: {for (final a in workspace.everywhere) a.key});
     return (e) => inScope(s, tags(e.projectId, e.session), ps);
   }
 
@@ -8698,7 +8750,10 @@ class MainState extends ChangeNotifier {
   List<NeedItem> get outsideNeeds => [for (final n in needs) if (!needInScope(n)) n];
 
   /// Some session, terminal or app row of 需要你 belongs to project [id].
-  bool projectWaiting(String id) => needs.any((n) => tagsOfNeed(n)?.contains(id) ?? false);
+  bool projectWaiting(String id) => needs.any((n) {
+        final tags = tagsOfNeed(n);
+        return tags != null && inScope(Scope.project(id), tags, projects);
+      });
 
   /// Some session, terminal or app row of 需要你 belongs to no project.
   bool get freeZoneWaiting => needs.any((n) {
@@ -8841,7 +8896,12 @@ class MainState extends ChangeNotifier {
     if (!s.filters) return null;
     final p = s.projectId == null ? null : _project(s.projectId!);
     if (s.kind == ScopeKind.project && p == null) return null;
-    return [for (final k in p == null ? listed : projectKeys(p)) if (inScope(s, tagsOfSession(k), projects)) k];
+    if (p == null) return [for (final k in listed) if (inScope(s, tagsOfSession(k), projects)) k];
+    final members = projectKeys(p);
+    final seen = {...members};
+    // 「所有项目」 sessions that are not members still take part: the neighbours step through them too.
+    final extra = [for (final k in listed) if (isEverywhere(k) && seen.add(k)) k];
+    return [for (final k in [...members, ...extra]) if (inScope(s, tagsOfSession(k), projects)) k];
   }
 
   /// Records where the current project was left; it becomes the previous one; the caller sets the

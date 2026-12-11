@@ -1114,6 +1114,9 @@ void main() {
       await tester.longPress(card(3));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const Key('menu-detail')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
       expect(inside('card-detail', find.text('原来由 boss 开的')), findsOneWidget);
     });
 
@@ -2260,20 +2263,24 @@ void main() {
     expect(find.byKey(const Key('ov-default-m2/terms:')), findsOneWidget);
   });
 
-  testWidgets('a device column\'s 「⋯」 → 项目 ticks its projects, 自由区 and a 新项目; the list stays open', (tester) async {
+  testWidgets('device_menu_projects_inline: the column\'s menu ticks its projects in place; 所有项目 keeps it in every project; the strip opens the same menu',
+      (tester) async {
     final p = await twoProjects(tester);
     await show(tester);
     expect(find.byKey(const Key('column-m2-tags')), findsNothing, reason: 'no 「#」 beside the ⋯');
-    Future<void> openProjects(String label) async {
+    Future<void> openMenu() async {
       await tester.tap(find.byKey(const Key('column-m2-menu')));
-      await tester.pumpAndSettle();
-      expect(inside('column-menu-projects-m2', find.text(label)), findsOneWidget);
-      await tester.tap(find.byKey(const Key('column-menu-projects-m2')));
       await tester.pumpAndSettle();
     }
 
-    await openProjects('项目 ▸');
-    expect(find.byKey(const Key('tag-list')), findsOneWidget);
+    Future<void> close() async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('card-menu')), findsNothing);
+    }
+
+    await openMenu();
+    expect(find.byKey(const Key('column-menu-projects-m2')), findsNothing, reason: 'no 项目 ▸: the ticks are in place');
     expect(find.byKey(Key('tag-row-${p.a}')), findsOneWidget);
     expect(find.byKey(Key('tag-row-${p.b}')), findsOneWidget);
     expect(find.byKey(const Key('tag-row-free-zone')), findsOneWidget);
@@ -2283,15 +2290,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(s.projectsOfDevice('m2'), [p.a]);
     expect(find.byKey(Key('tag-on-${p.a}')), findsOneWidget);
-    expect(find.byKey(const Key('tag-list')), findsOneWidget, reason: 'stays open');
+    expect(find.byKey(const Key('card-menu')), findsOneWidget, reason: 'stays open');
     await tester.tap(find.byKey(Key('tag-row-${p.b}')));
     await tester.pumpAndSettle();
     expect(s.projectsOfDevice('m2'), [p.a, p.b]);
-    await tester.tapAt(const Offset(5, 690));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('tag-list')), findsNothing);
-    // 自由区 ticks on its own, and 「新项目…」 makes a project with the device in it.
-    await openProjects('项目（2）▸');
+    // 自由区 ticks on its own, and 「新项目…」 asks for a name and makes a project with the device in it.
     await tester.tap(find.byKey(const Key('tag-row-free-zone')));
     await tester.pumpAndSettle();
     expect(s.deviceInFreeZone('m2'), isTrue);
@@ -2299,29 +2302,68 @@ void main() {
     await tester.tap(find.byKey(const Key('tag-new')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('tag-new-name')), '丙');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.tap(find.byKey(const Key('tag-new-ok')));
     await tester.pumpAndSettle();
     final c = s.projects.firstWhere((x) => x.name == '丙');
     expect(s.projectsOfDevice('m2'), [p.a, p.b, c.id]);
     expect(find.byKey(Key('tag-on-${c.id}')), findsOneWidget);
-    await tester.tapAt(const Offset(5, 690));
+    // 所有项目: the column is in a project it is not tagged with.
+    await tester.tap(find.byKey(const Key('menu-everywhere')));
     await tester.pumpAndSettle();
-    await openProjects('项目（4）▸');
-    await tester.tap(find.byKey(Key('tag-row-${c.id}')));
-    await tester.tap(find.byKey(const Key('tag-row-free-zone')));
+    expect(s.deviceEverywhere('m2'), isTrue);
+    expect(find.byKey(Key('tag-row-${p.a}')), findsNothing, reason: 'the ticks fold away');
+    await close();
+    final d = s.createProject('丁')!;
+    s.switchProject(d.id);
+    await tester.pump();
+    expect(find.byKey(const Key('column-m2')), findsOneWidget);
+    // 选中的项目: the ticks as they were, and the column leaves 丁.
+    await openMenu();
+    await tester.tap(find.byKey(const Key('menu-chosen')));
     await tester.pumpAndSettle();
-    await tester.tapAt(const Offset(5, 690));
-    await tester.pumpAndSettle();
-    // A folded badge: right-click opens the same list.
+    expect(s.deviceEverywhere('m2'), isFalse);
+    expect(s.projectsOfDevice('m2'), [p.a, p.b, c.id]);
+    expect(find.byKey(Key('tag-on-${p.a}')), findsOneWidget);
+    expect(find.byKey(Key('tag-on-${d.id}')), findsNothing);
+    await close();
+    expect(find.byKey(const Key('column-m2')), findsNothing);
+    // The strip: a right-click opens the same menu (no preview), with 展开; a long-press too; a tap opens the column.
+    s.switchProject(p.a);
     s.foldDevice('m2', true);
     await tester.pump();
-    final badge = tester.getCenter(find.byKey(const Key('column-m2-folded')));
-    await tester.tapAt(badge, buttons: kSecondaryMouseButton);
+    final strip = find.byKey(const Key('column-m2-folded'));
+    await tester.tapAt(tester.getCenter(strip), buttons: kSecondaryMouseButton);
     await tester.pumpAndSettle();
     expect(find.byKey(Key('tag-on-${p.b}')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('column-menu-fold-m2')), matching: find.text('展开')), findsOneWidget);
+    expect(find.byKey(const Key('card-menu-preview')), findsNothing);
+    await close();
+    await tester.longPress(strip);
+    await tester.pumpAndSettle();
+    expect(find.byKey(Key('tag-on-${p.b}')), findsOneWidget);
+    expect(find.byKey(const Key('column-menu-fold-m2')), findsOneWidget);
+    expect(find.byKey(const Key('card-menu-preview')), findsOneWidget);
     await tester.tap(find.byKey(Key('tag-row-${p.b}')));
     await tester.pumpAndSettle();
-    expect(s.projectsOfDevice('m2'), [p.a]);
+    expect(s.projectsOfDevice('m2'), [p.a, c.id]);
+    await close();
+    expect(s.deviceFolded('m2'), isTrue);
+    await tester.tap(strip);
+    await tester.pump();
+    expect(s.deviceFolded('m2'), isFalse);
+  });
+
+  testWidgets('all_projects_session_brings_its_device: a session in 所有项目 brings its column into a project the device is not tagged with',
+      (tester) async {
+    final p = await twoProjects(tester);
+    s.switchProject(p.a);
+    await show(tester);
+    expect(find.byKey(const Key('column-m2')), findsNothing);
+    s.setEverywhere('m2/free', true, app: const AppRef('m2', 'free', 'free'));
+    await tester.pump();
+    expect(find.byKey(const Key('column-m2')), findsOneWidget);
+    expect(find.byKey(const Key('block-m2/free')), findsOneWidget);
+    expect(find.byKey(const Key('block-m2/b1')), findsNothing, reason: 'b1 is in 乙 only');
   });
 
   testWidgets('a device column\'s 「⋯」 → 重连 connects anew, reads the device again and brings back what the network took down',
@@ -2375,7 +2417,13 @@ void main() {
     await boot(tester, apps: ['m1/a1']);
     await show(tester);
     expect(find.byKey(const Key('column-m1-tags')), findsNothing);
-    expect(find.byKey(const Key('column-menu-projects-m1')), findsNothing);
+    // Not pumpAndSettle: the lamp of what is connecting never settles.
+    await tester.tap(find.byKey(const Key('column-m1-menu')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const Key('card-menu')), findsOneWidget);
+    expect(find.byKey(const Key('menu-projects-title')), findsNothing);
+    expect(find.byKey(const Key('column-menu-fold-m1')), findsOneWidget);
   });
 
   testWidgets('in the free zone: only the sessions in no project; 其他 N 个项目 counts the projects', (tester) async {
@@ -2773,7 +2821,12 @@ void main() {
       expect(find.byKey(const Key('version-local')), findsOneWidget);
       // No service here (iOS, Android): nothing to rename it with, so the name is plain 本机.
       expect(inside('column-local', find.text('本机')), findsOneWidget);
-      expect(find.byKey(const Key('column-local-name')), findsNothing);
+      await tester.tap(find.byKey(const Key('column-local-menu')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('column-menu-fold-local')), findsOneWidget);
+      expect(find.byKey(const Key('column-menu-rename-local')), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('column-local-fold')));
       await tester.pump();
       expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
@@ -2822,10 +2875,19 @@ void main() {
       return m;
     }
 
+    /// 「改名…」 in the open 本机's menu.
+    Future<void> renameFromMenu(WidgetTester tester) async {
+      await tester.tap(find.byKey(const Key('column-local-menu')));
+      await tester.pumpAndSettle();
+      expect(inside('column-menu-rename-local', find.text('改名…')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('column-menu-rename-local')));
+      await tester.pumpAndSettle();
+    }
+
     final one = [const ServiceSession(1, 'm1', 'desktop:', 'relay', null)];
     final two = [...one, const ServiceSession(2, 'm1', 'term:', 'relay', null)];
 
-    testWidgets('the open 本机 shows this computer\'s name; a tap on it renames it, and the column follows',
+    testWidgets('the open 本机 shows this computer\'s name; 改名… in its menu renames it, and the column follows',
         (tester) async {
       await boot(tester);
       final m = await showPc(tester);
@@ -2840,10 +2902,12 @@ void main() {
       expect(local.style?.color, other.style?.color);
       expect(tester.getTopLeft(find.byKey(const Key('os-mark-local'))).dy,
           tester.getTopLeft(find.byKey(const Key('os-mark-m1'))).dy);
-      expect(find.bySemanticsLabel('改名 Studio'), findsOneWidget);
-
-      await tester.tap(find.byKey(const Key('column-local-name')));
+      // A tap on the name does nothing: renaming is in the menu.
+      await tester.tap(inside('column-local', find.text('Studio')));
       await tester.pumpAndSettle();
+      expect(find.text('修改本机名'), findsNothing);
+
+      await renameFromMenu(tester);
       expect(find.text('修改本机名'), findsOneWidget);
       final field = find.widgetWithText(TextField, 'Studio');
       expect(field, findsOneWidget);
@@ -2866,8 +2930,7 @@ void main() {
       m.setStatus(ServiceStatus(name: 'Studio', sessions: one));
       m.refuse = ServiceException('bad name');
       await tester.pump();
-      await tester.tap(find.byKey(const Key('column-local-name')));
-      await tester.pumpAndSettle();
+      await renameFromMenu(tester);
       await tester.enterText(find.widgetWithText(TextField, 'Studio'), '   ');
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
@@ -2884,8 +2947,7 @@ void main() {
       final m = await showPc(tester);
       m.setStatus(ServiceStatus(name: 'Studio', sessions: one));
       await tester.pump();
-      await tester.tap(find.byKey(const Key('column-local-name')));
-      await tester.pumpAndSettle();
+      await renameFromMenu(tester);
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       expect(m.named, isEmpty);
@@ -3077,7 +3139,9 @@ void main() {
       expect(find.byKey(const Key('no-lock-word-m1')), findsNothing);
       // A long press shows what it does now.
       expect(tester.widget<Tooltip>(find.byKey(const Key('no-lock-m1'))).message, '没人连着时，会按系统设置熄屏、锁屏');
-      // A tap on the lock flips it through the hub and does not open the desktop.
+      // A tap on the lock flips it through the hub and does not open the desktop. Once the columns have landed: a card
+      // still flying is painted where it was and tapped where it is.
+      await landed(tester);
       await tester.tap(find.byKey(const Key('no-lock-switch-m1')));
       await tester.pump();
       expect(t.sent.where((x) => x['cmd'] == 'no_lock').map((x) => (x['id'], x['on'])), [('m1', true)]);

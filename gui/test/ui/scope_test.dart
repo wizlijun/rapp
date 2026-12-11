@@ -33,10 +33,6 @@ void main() {
     expect(inScope(const Scope.freeZone(), ['a', freeZoneTag], ps), isTrue);
     expect(inScope(const Scope.project('a'), ['a', freeZoneTag], ps), isTrue);
     expect(inScope(const Scope.project('b'), [freeZoneTag], ps), isFalse);
-    expect(tagCount(['a', 'b', freeZoneTag], ps), 3);
-    expect(tagCount(['a'], ps), 1);
-    expect(tagCount([freeZoneTag], ps), 0, reason: 'in no project it is plain 自由区');
-    expect(tagCount(['gone', freeZoneTag], ps), 0);
     expect(scopeFor(['b', freeZoneTag], ps), const Scope.project('b'));
     final back = Workspace.fromJson(Workspace(projects: free).toJson());
     expect([for (final p in back.projects) p.members.single.free], [true, false]);
@@ -70,5 +66,18 @@ void main() {
     expect(const Scope.project('a').hashCode, const Scope.project('a').hashCode);
     expect(const Scope.all().filters, isFalse);
     expect(const Scope.freeZone().filters, isTrue);
+  });
+  test('all_projects_tag', () {
+    const all = allProjectsTag;
+    expect(inScope(const Scope.project('a'), [all], ps), isTrue);
+    expect(inScope(const Scope.freeZone(), ['a', all], ps), isTrue);
+    expect(inScope(const Scope.all(), [all], ps), isTrue);
+    expect(sessionTags(ps, '111/t3', everywhere: {'111/t3'}), [all]);
+    expect(sessionTags(ps, '111/claude', everywhere: {'111/claude'}), ['a', 'b', all]);
+    expect(hasProject([all], ps), isFalse);
+    expect(scopeFor([all], ps), const Scope.freeZone());
+    final tag = recordTagger(ps, everywhere: {'111/t3'});
+    expect(tag(null, '111/t3'), contains(all));
+    expect(tag('a', '111/t3'), ['a']);
   });
 }

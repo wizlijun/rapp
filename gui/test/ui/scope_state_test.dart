@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -89,7 +90,8 @@ void main() {
     expect(st.deviceInScope('222'), isFalse, reason: 'tagged with A, not 自由区');
     st.setDeviceFreeZone('222', true);
     expect(st.deviceInScope('222'), isTrue);
-    expect(st.deviceTagCount('222'), 2);
+    expect(st.projectsOfDevice('222').length, 1);
+    expect(st.deviceInFreeZone('222'), isTrue);
     st.switchProject(b.id);
     expect(st.deviceInScope('222'), isFalse);
     final saved = WorkspaceDoc(deviceDir: () => null, sharedDir: () => DataDir(tmp.path).sharedDir).workspace;
@@ -312,5 +314,77 @@ void main() {
     expect(st.panes.layouts.firstWhere((l) => l.id == aLayout).projects, [a.id]);
     final copied = st.copyLayout(bLayout);
     expect(st.panes.layouts.firstWhere((l) => l.id == copied).projects, containsAll([b.id, a.id]));
+  });
+
+  group('all projects', () {
+    const t3 = AppRef('111', 't3', 't3');
+
+    test('everywhere_session_in_every_scope', () async {
+      final (st, a, b) = await setup();
+      st.setEverywhere('111/t3', true, app: t3);
+      final c = st.createProject('C')!;
+      bool inside() => st.splitByScope(st.listed, (e) => e.key).inside.any((e) => e.key == '111/t3');
+      for (final go in <void Function()>[
+        () => st.switchProject(a.id),
+        () => st.switchProject(c.id),
+        st.switchFreeZone,
+        st.leaveProject,
+      ]) {
+        go();
+        expect(inside(), isTrue);
+      }
+      expect(st.isEverywhere('111/t3'), isTrue);
+      expect(make().isEverywhere('111/t3'), isTrue, reason: 'read back from the data dir');
+      st.setEverywhere('111/t3', false);
+      expect(st.isEverywhere('111/t3'), isFalse);
+      st.switchProject(a.id);
+      expect(inside(), isFalse);
+      st.switchFreeZone();
+      expect(inside(), isTrue);
+      expect(st.projectsOf('111/t3'), isEmpty);
+      expect(b.id, isNotEmpty);
+    });
+
+    test('stale_everywhere_adds_nothing', () async {
+      final (st, _, _) = await setup();
+      st.setEverywhere('111/gone', true, app: const AppRef('111', 'gone', 'gone'));
+      expect(st.listed.any((e) => e.key == '111/gone'), isFalse);
+    });
+
+    test('everywhere_layout', () async {
+      final (st, a, b) = await setup();
+      st.switchProject(a.id);
+      final id = st.newLayout(LayoutPreset.leftRight);
+      st.setEverywhere('layout:$id', true);
+      expect(st.layoutsInOrder.firstWhere((l) => l.id == id).projects, [a.id, allProjectsTag]);
+      st.switchProject(b.id);
+      expect(st.scopedLayouts.any((l) => l.id == id), isTrue);
+      st.setEverywhere('layout:$id', false);
+      expect(st.layoutsInOrder.firstWhere((l) => l.id == id).projects, [a.id]);
+    });
+
+    test('everywhere_device', () async {
+      final (st, _, b) = await setup();
+      st.setDeviceEverywhere('222', true);
+      st.switchProject(b.id);
+      expect(st.deviceInScope('222'), isTrue);
+      st.switchFreeZone();
+      expect(st.deviceInScope('222'), isTrue);
+      expect(st.projectsOfDevice('222'), isEmpty);
+      final saved = WorkspaceDoc(deviceDir: () => null, sharedDir: () => DataDir(tmp.path).sharedDir).workspace;
+      expect(saved.everywhereDevices, ['222']);
+      st.setDeviceEverywhere('222', false);
+      expect(st.deviceInScope('222'), isFalse);
+    });
+
+    test('open_everywhere_not_tagged', () async {
+      final (st, a, _) = await setup();
+      st.setEverywhere('111/notes', true, app: const AppRef('111', 'notes', 'notes'));
+      st.switchProject(a.id);
+      unawaited(st.openFavorite(const AppRef('111', 'notes', 'notes')));
+      await pump();
+      expect(st.entryOfKey('111/notes'), isNotNull, reason: 'it opened');
+      expect(st.projectsOf('111/notes'), isEmpty);
+    });
   });
 }

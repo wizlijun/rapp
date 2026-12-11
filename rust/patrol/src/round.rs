@@ -575,7 +575,10 @@ pub fn refresh_rules(dir: &Path, written: &[PathBuf]) -> Result<(), String> {
     let _lock = s.lock_wait(LOCK_WAIT)?;
     let cfg = Config::load(dir).unwrap_or_default();
     let mut old: Marks = s.load(RULES).unwrap_or_default();
-    for (k, v) in rules::marks(dir, &cfg.watch_paths(dir)) {
+    let now = rules::marks(dir, &cfg.watch_paths(dir));
+    // Gone of those written: taken away by whoever wrote them, not by the owner.
+    old.retain(|k, _| now.contains_key(k) || !written.contains(&crate::config::rel(dir, k).unwrap_or_default()));
+    for (k, v) in now {
         let path = crate::config::rel(dir, &k).unwrap_or_default();
         if written.contains(&path) {
             old.insert(k, v);
@@ -896,7 +899,7 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
         let h = Host::new();
         init(h.dir(), &[], "host", today()).unwrap();
         std::fs::write(h.dir().join("巡检清单.md"), "owner changed it").unwrap();
-        crate::install::install(h.dir(), crate::install::Harness::Claude).unwrap();
+        crate::install::install(h.dir(), &crate::install::Harness::parse("claude").unwrap()).unwrap();
         assert_eq!(view_rules(h.dir()).unwrap(), ["巡检清单.md 被改了"]);
     }
 

@@ -13,7 +13,7 @@ import 'step_slider.dart';
 import 'tokens.dart';
 
 const onboardDoesText = 'rApp 会：建目录和 8 个说明文件、装 Host 的技能、打开 Host 组件、开出它的终端';
-const noHarnessText = '这台设备上没找到 Claude Code 或 Codex';
+const noHarnessText = hostNoToolText;
 
 /// What the settings page says when it opens right after 上岗.
 const onboardDoneText = '上岗了，Host 正在启动';
@@ -28,8 +28,6 @@ const _stepNames = {
   'skills': '装 Host 的技能',
   'component': '打开 Host 组件、开出它的终端',
 };
-
-const _toolNames = {'claude': 'Claude Code', 'codex': 'Codex'};
 
 /// Whether `host_init` put the Host to work: its `ok`, else (the hub leaves `ok` out) every step it reports done.
 bool hostInitOk(Map r) => switch (r['ok']) {
@@ -98,6 +96,9 @@ class _HostOnboardState extends State<HostOnboard> {
   Map<String, dynamic>? _got;
   String? _getProblem;
   String? _harness;
+
+  /// What was wrong with the program last named under 其他….
+  String? _programProblem;
   int _frequency = 2;
 
   bool _running = false;
@@ -159,10 +160,13 @@ class _HostOnboardState extends State<HostOnboard> {
     }
   }
 
-  static List<String> _harnesses(Map? got) => [
-        for (final h in (got?['harnesses'] as List? ?? const []))
-          if (_toolNames.containsKey(h)) '$h',
-      ];
+  static List<String> _harnesses(Map? got) => [for (final t in hostToolChoices(got)) t.program];
+
+  Future<void> _other() async {
+    final p = await askHostProgram(context);
+    if (p == null || !mounted) return;
+    setState(() => hostProgramOk(p) ? (_harness = p, _programProblem = null) : _programProblem = hostProgramText);
+  }
 
   bool get _canNext => switch (_step) {
         0 => _name.text.trim().isNotEmpty,
@@ -343,7 +347,8 @@ class _HostOnboardState extends State<HostOnboard> {
   List<Widget> _where(BuildContext context) {
     final t = RappTokens.of(context);
     final base = _base(context);
-    final tools = _harnesses(_got);
+    final found = _harnesses(_got);
+    final tools = [...found, if (_harness case final h? when !found.contains(h)) h];
     return [
       _field(context, 'onboard-dir', 'Host 目录', _dir),
       const SizedBox(height: 16),
@@ -353,18 +358,29 @@ class _HostOnboardState extends State<HostOnboard> {
         Text(p, style: base.copyWith(color: t.warn))
       else if (_got == null)
         Text('正在读这台设备…', style: base.copyWith(color: t.muted))
-      else if (tools.isEmpty)
-        Text(noHarnessText, style: base.copyWith(color: t.warn))
-      else
-        Wrap(spacing: 8, children: [
+      else ...[
+        if (tools.isEmpty) ...[Text(noHarnessText, style: base.copyWith(color: t.warn)), const SizedBox(height: 8)],
+        Wrap(spacing: 8, runSpacing: 8, children: [
           for (final h in tools)
             ChoiceChip(
               key: Key('onboard-tool-$h'),
-              label: Text(_toolNames[h]!, style: base),
+              label: Text(hostToolName(h, _got), style: base),
               selected: _harness == h,
               onSelected: (_) => setState(() => _harness = h),
             ),
+          if (hostOtherOk(_got))
+            ChoiceChip(
+              key: const Key('onboard-tool-other'),
+              label: Text(hostOtherTool, style: base),
+              selected: false,
+              onSelected: (_) => _other(),
+            ),
         ]),
+        if (_programProblem case final p?)
+          Padding(padding: const EdgeInsets.only(top: 8), child: Text(p, style: base.copyWith(color: t.warn)))
+        else if (_harness case final h? when hostToolOwn(h, _got))
+          Padding(padding: const EdgeInsets.only(top: 8), child: Text(hostAgentsMdText, style: base.copyWith(color: t.muted))),
+      ],
       const SizedBox(height: 16),
       StepSlider(
         label: '巡检频率',

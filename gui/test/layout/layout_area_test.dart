@@ -17,6 +17,7 @@ import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/scope.dart';
 import 'package:rapp/ui/session_block.dart';
+import 'package:rapp/ui/tokens.dart' show RappTokens;
 import 'package:rapp/ui/top_bar.dart';
 import 'package:rapp/ui/workspace_store.dart';
 
@@ -269,7 +270,7 @@ void main() {
 
   /// Opens card [id]'s ⋯ menu.
   Future<void> more(WidgetTester tester, String id) async {
-    await tester.tap(find.byKey(Key('layout-more-$id')));
+    await tester.tap(find.byKey(Key('more-layout-$id')));
     await tester.pumpAndSettle();
   }
 
@@ -284,7 +285,7 @@ void main() {
     // Right-click opens the same menu as ⋯, with no 还原 while the layout has no title of its own.
     await tester.tap(find.byKey(Key('layout-$id')), buttons: kSecondaryButton);
     await tester.pumpAndSettle();
-    for (final w in ['改标题和备注…', '复制一份', '删除']) {
+    for (final w in ['改标题和备注…', '复制一份', '删除…']) {
       expect(find.text(w), findsOneWidget);
     }
     expect(find.byKey(const Key('label-reset')), findsNothing);
@@ -365,7 +366,7 @@ void main() {
 
     // 取消 keeps it.
     await more(tester, id);
-    await tester.tap(find.text('删除'));
+    await tester.tap(find.text('删除…'));
     await tester.pumpAndSettle();
     expect(find.text('删除布局「前端调试」？'), findsOneWidget);
     expect(find.text('里面的会话不会关掉'), findsOneWidget);
@@ -375,7 +376,7 @@ void main() {
     expect(s.loadedLayout!.id, id);
 
     await more(tester, id);
-    await tester.tap(find.text('删除'));
+    await tester.tap(find.text('删除…'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('layout-delete-ok')));
     await tester.pumpAndSettle();
@@ -393,6 +394,33 @@ void main() {
     expect(merged.order, [keep]);
   });
 
+  testArea('layout_menu_order', (tester) async {
+    await four(tester);
+    final id = s.newLayout(LayoutPreset.leftRight);
+    s.renameLayout(id, '前端调试', '');
+    await tester.pump();
+    await openList(tester);
+    await tester.longPress(find.byKey(Key('layout-$id')));
+    await tester.pumpAndSettle();
+    final rows = ['改标题和备注…', '复制一份', '还原', '详情…', '删除…'];
+    final ys = [for (final w in rows) tester.getTopLeft(find.text(w)).dy];
+    for (var i = 1; i < ys.length; i++) {
+      expect(ys[i], greaterThan(ys[i - 1]), reason: rows[i]);
+    }
+    final t = RappTokens.of(tester.element(find.byKey(const Key('card-menu'))));
+    expect(tester.widget<Text>(find.text('删除…')).style?.color, t.danger);
+    expect(tester.widget<Text>(find.text('复制一份')).style?.color, isNot(t.danger));
+
+    // 删除… asks first; 取消 keeps the layout.
+    await tester.tap(find.text('删除…'));
+    await tester.pumpAndSettle();
+    expect(find.text('删除布局「前端调试」？'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('layout-delete-cancel')));
+    await tester.pumpAndSettle();
+    expect(s.panes.layouts.map((l) => l.id), [id]);
+    expect(cardIds(tester), [id]);
+  });
+
   testArea('a long-press on touch opens the card menu, and does not drag', (tester) async {
     await four(tester); // the tests' platform is Android: a finger
     final a = s.newLayout(LayoutPreset.one);
@@ -404,7 +432,7 @@ void main() {
     // Held still: the menu, as on the session cards.
     await tester.longPress(find.byKey(Key('layout-$b')));
     await tester.pumpAndSettle();
-    for (final w in ['改标题和备注…', '复制一份', '删除']) {
+    for (final w in ['改标题和备注…', '复制一份', '删除…']) {
       expect(find.text(w), findsOneWidget);
     }
     await tester.tapAt(Offset.zero);
@@ -450,7 +478,7 @@ void main() {
 
       // Its ⋯ too: a jittered click opens the menu.
       await openList(tester);
-      final more = await tester.startGesture(tester.getCenter(find.byKey(Key('layout-more-$b'))),
+      final more = await tester.startGesture(tester.getCenter(find.byKey(Key('more-layout-$b'))),
           kind: PointerDeviceKind.mouse);
       await more.moveBy(const Offset(0, 3));
       await tester.pump();
