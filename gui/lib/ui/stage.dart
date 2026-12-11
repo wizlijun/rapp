@@ -88,23 +88,45 @@ class Stage extends StatelessWidget {
       builder: (context, _) {
         final view = CellBody.resolve(context, state, state.currentKey, fullscreen: fullscreen);
         final rec = view.rec, rs = view.rs;
-        return LayoutBuilder(builder: (context, c) {
+        return aboveStage(state.screenLineBar(rec, term: view.term && rs != null), LayoutBuilder(builder: (context, c) {
           // The stage's size drives A's window size (R12); overlays never change it, nor does the soft keyboard.
           state.stageSize(c.biggest);
           final keyboard = keyboardLift(MediaQuery.of(context), fullscreen: fullscreen);
           final stage = CellBody.frame(t, view);
           final overlays = stageOverlays(context,
               state: state, rec: rec, rs: rs, term: view.term, picture: view.picture, full: view.full, keyboard: keyboard,
-              editor: composerEditor);
+              editor: composerEditor, screenLine: false);
           if (view.term && rs != null) {
             // The same tree whether the panel is open or not: the terminal stage is never remounted (its focus
             // would fight the panel's caret), and never moves (input-dock spec): the input dock floats over it.
             return Stack(children: [Positioned.fill(child: stage), ...overlays]);
           }
           return Stack(children: [stage, ...overlays]);
-        });
+        }));
       },
     );
+  }
+}
+
+/// [stage] under [bar] (SF-261211-04): the line that says who is on the screen takes its own row above the picture
+/// instead of floating over its top, where A's menu bar or a window's toolbar is (and, on a layout, the cells' title
+/// strips). With no bar the stage has the whole height, as before. The tree is the same either way, so the stage is
+/// never remounted when the bar comes or goes.
+Widget aboveStage(Widget? bar, Widget stage) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ?bar,
+        Expanded(key: const ValueKey('stage-body'), child: stage),
+      ],
+    );
+
+extension ScreenLineBarOf on MainState {
+  /// The bar over [rec]'s stage that says who is on the screen; null when there is none to show. Never over a live
+  /// terminal ([term]).
+  Widget? screenLineBar(SessionRecord? rec, {bool term = false}) {
+    if (term) return null;
+    final line = screenLine(rec);
+    return line == null ? null : _ScreenLineBar(line: line);
   }
 }
 
@@ -114,6 +136,8 @@ class Stage extends StatelessWidget {
 /// [term] is a live or frozen terminal on show; [picture] a picture (live or frozen); [full] a body that fills the
 /// stage (a terminal, the disconnected stage). [quick] false: no 快捷区 in the composer layer (the phone, 8a);
 /// [bannerTop]: the offline bar, lock banner and host notice stand this far down (under the phone's floating 返回, 7c).
+/// [screenLine] false: the line that says who is on the screen is not among them; the caller lays it above the stage
+/// with [aboveStage] (the Pad's [Stage] and the layout do, so it never covers the picture's top).
 List<Widget> stageOverlays(
   BuildContext context, {
   required MainState state,
@@ -127,6 +151,7 @@ List<Widget> stageOverlays(
   Widget Function(BuildContext context, VoiceHold? hold, double bottom)? phoneStack,
   bool quick = true,
   double bannerTop = 0,
+  bool screenLine = true,
 }) {
   if (term && rs != null) {
     final bar = rec != null && rec.frozen ? offlineBarFor(state, rec) : null;
@@ -140,7 +165,7 @@ List<Widget> stageOverlays(
   final banner = state.lockBanner;
   final notice = state.hostNotice;
   final offline = rec != null && rec.frozen && picture ? offlineBarFor(state, rec) : null;
-  final screen = state.screenLine(rec);
+  final screen = screenLine ? state.screenLine(rec) : null;
   final layer = !full && (picture || (rs != null && rs.detached)) && rs != null && port != null;
   return [
     if (layer)

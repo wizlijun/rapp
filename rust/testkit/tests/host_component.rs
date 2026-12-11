@@ -43,6 +43,7 @@ fn host_opts() -> HostOpts {
         waits: Waits { open_failed: [1; 3], typed: 1, ran: 1, first_push: 1, others: 0, ..Waits::default() },
         desktop: || true,
         checks: false,
+        home: None,
     }
 }
 
@@ -63,6 +64,8 @@ impl Rig {
             ),
         );
         prepare(root);
+        // The AI tool's status command runs here, not in the user's own home.
+        let opts = HostOpts { home: Some(root.clone()), ..opts };
         let svc = windows.service(Some(opts)).await;
         Rig { svc, windows }
     }
@@ -704,6 +707,158 @@ async fn a_host_without_the_osascript_deny_gets_it_and_still_starts() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     let got = emits(port).await;
     assert!(got.iter().all(|e| !e["text"].as_str().unwrap_or("").contains("osascript")), "{got:?}");
+}
+
+/// A Host program called `claude` that keeps every line it gets
+/// and answers it: with Claude Code's error for a line sent without a sign-in while `logout` is there, else with a
+/// word; while `menu` is there, its sign-in page. So a sign-in made meanwhile shows only once a line came. Its status
+/// command (`claude auth status`, run in the home directory, which is `root`: bash runs `auth` there) says no while
+/// `logout` is there, unless `says-yes` is (a status that does not know).
+fn relogin_script(root: &Path) {
+    let at = root.display();
+    // `claude` runs `bin/claude`, bash under that name, so that what runs in front is called claude; whatever words
+    // rApp adds to the start command (a conversation to pin) are left out. `claude auth status` runs `auth`.
+    std::fs::create_dir_all(root.join("bin")).unwrap();
+    std::os::unix::fs::symlink("/bin/bash", root.join("bin/claude")).unwrap();
+    script(
+        &root.join("claude"),
+        &format!("#!/bin/bash\n[ \"$1\" = auth ] && exec /bin/bash '{at}/auth' \"$@\"\nexec '{at}/bin/claude' '{at}/relogin.sh'\n"),
+    );
+    script(&root.join("auth"), &format!("echo $@ >> '{at}/status'\n[ -e '{at}/says-yes' ] && exit 0\n[ -e '{at}/logout' ] && exit 1\nexit 0\n"));
+    script(
+        &root.join("relogin.sh"),
+        &format!(
+            "echo $$ >> '{at}/pids'\npwd >> '{at}/starts'\n\
+             show() {{ if [ -e '{at}/menu' ]; then printf '\\033[2J\\033[HSelect login method:\\r\\n\\r\\n ❯ 1. Claude account with subscription\\r\\n   2. Anthropic Console account\\r\\n'; \
+             elif [ -e '{at}/logout' ]; then printf '\\033[2J\\033[H  ⎿  Not logged in · Please run /login\\r\\n'; \
+             else printf '\\033[2J\\033[H⏺ 好的\\r\\n'; fi; }}\n\
+             show\nprintf '\\033]7501;state=idle\\007'\n\
+             while [ -t 0 ]; do\n\
+             if IFS= read -r -t 1 line; then printf '%s\\n' \"$line\" >> '{at}/got'\n\
+             printf '\\033]7501;state=working\\007'\nshow\nprintf '\\033]7501;state=idle\\007'\nfi\ndone\n"
+        ),
+    );
+}
+
+/// The center service on `port`, the sign-in wanted, and the `claude` script as the Host with a job's line (定时) every 2
+/// seconds.
+fn relogin_rig(root: &Path, port: u16) {
+    let v = json!({"state": {"on": true, "port": port, "store": "memory"}});
+    std::fs::write(root.join("l/services.json"), v.to_string()).unwrap();
+    relogin_script(root);
+    std::fs::write(root.join("logout"), "").unwrap();
+    saved(root, json!({"start": [root.join("claude")], "say": {"every_minutes": 2, "text": "定时"}}));
+}
+
+fn relogin(level: &'static str) -> impl Fn(&Value) -> bool {
+    move |e: &Value| e["key"] == "host-relogin" && e["level"] == level
+}
+
+/// A Host whose AI tool wants a sign-in (here Claude Code's words on its screen) is said in the status, and the user is
+/// told once; nothing is sent to it meanwhile. Once the screen shows it no more, it is taken back, also by a service
+/// that started again in between, and the lines go on.
+#[tokio::test]
+async fn a_host_that_must_sign_in_again_is_told_once_and_taken_back() {
+    let port = free_port();
+    let a = Rig::start(host_opts(), |root| relogin_rig(root, port)).await;
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    a.wait_item_fix("degraded", Some("Host 用的 Claude Code 要重新登录"), Some("运行 claude auth login，或者在 Host 的终端里输入 /login")).await;
+    until_emit(&a, port, relogin("ask")).await;
+    // More looks, and more lines due: told once, and nothing at all is typed into a Host that cannot answer; its own
+    // status command is asked instead.
+    let jobs = |a: &Rig| a.lines("got").iter().filter(|l| *l == "定时").count();
+    let n = jobs(&a);
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    assert!(a.lines("got").is_empty(), "nothing typed meanwhile: {:?}", a.lines("got"));
+    assert!(a.lines("status").iter().all(|l| l == "auth status") && !a.lines("status").is_empty(), "{:?}", a.lines("status"));
+    let asks: Vec<Value> = emits(port).await.into_iter().filter(relogin("ask")).collect();
+    assert_eq!(asks.len(), 1, "told once: {asks:?}");
+    let text = asks[0]["text"].as_str().unwrap();
+    assert!(text.contains("Claude Code") && text.contains("claude auth login") && text.contains("/login"), "{text}");
+    assert_eq!(jobs(&a), n, "no job's line meanwhile: {:?}", a.lines("got"));
+
+    // The service starts again (an update): what was told is still known. The sign-in is made elsewhere: the status
+    // command says so, the line due goes, and the screen shows it once the Host answers.
+    let Rig { svc, windows } = a;
+    drop(svc);
+    let opts = HostOpts { home: Some(windows.root.clone()), ..host_opts() };
+    let a = Rig { svc: windows.service(Some(opts)).await, windows };
+    std::fs::remove_file(a.root.join("logout")).unwrap();
+    until_emit(&a, port, relogin("clear")).await;
+    let end = Instant::now() + LONG;
+    while a.item().await["reason"].as_str().is_some_and(|r| r.contains("重新登录")) {
+        assert!(Instant::now() < end, "{}", a.item().await);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    a.until("a job's line again", |a| jobs(a) > n).await;
+    assert_eq!(emits(port).await.into_iter().filter(relogin("ask")).count(), 0, "not told again");
+}
+
+/// The status command says yes while the Host still cannot sign in (a token revoked elsewhere): it gets a bare 巡检 to
+/// try, and nothing queued is taken: once it can, the job's lines go.
+#[tokio::test]
+async fn a_status_that_says_yes_wrongly_loses_nothing_queued() {
+    let port = free_port();
+    let a = Rig::start(host_opts(), |root| {
+        relogin_rig(root, port);
+        std::fs::write(root.join("says-yes"), "").unwrap();
+    })
+    .await;
+    until_emit(&a, port, relogin("ask")).await;
+    a.until("a bare 巡检 to try", |a| a.lines("got").iter().any(|l| l == "巡检")).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(a.lines("got").iter().all(|l| l == "巡检"), "nothing queued went: {:?}", a.lines("got"));
+    a.wait_item_fix("degraded", Some("Host 用的 Claude Code 要重新登录"), Some("运行 claude auth login，或者在 Host 的终端里输入 /login")).await;
+    std::fs::remove_file(a.root.join("logout")).unwrap();
+    until_emit(&a, port, relogin("clear")).await;
+    a.until("the job's lines", |a| a.lines("got").iter().any(|l| l == "定时")).await;
+}
+
+/// A Host at its tool's sign-in page gets nothing typed, whatever its status command says: Return would pick a way to
+/// sign in for the user. The user is told to sign in there.
+#[tokio::test]
+async fn a_host_at_its_sign_in_page_gets_nothing_typed() {
+    let port = free_port();
+    let a = Rig::start(host_opts(), |root| {
+        relogin_rig(root, port);
+        std::fs::remove_file(root.join("logout")).unwrap();
+        std::fs::write(root.join("menu"), "").unwrap();
+    })
+    .await;
+    a.wait_item_fix("degraded", Some("Host 用的 Claude Code 停在登录页面"), Some("到 Host 的终端里登录")).await;
+    until_emit(&a, port, relogin("ask")).await;
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    assert!(a.lines("got").is_empty(), "nothing typed: {:?}", a.lines("got"));
+}
+
+/// What was told is taken back once the Host runs a program whose screen is not read, and once the component is off.
+#[tokio::test]
+async fn a_sign_in_told_is_taken_back_by_other_settings_and_by_off() {
+    let port = free_port();
+    let a = Rig::start(host_opts(), |root| relogin_rig(root, port)).await;
+    until_emit(&a, port, relogin("ask")).await;
+    // The same script, under a name not in the table.
+    std::os::unix::fs::symlink("/bin/bash", a.root.join("mytool")).unwrap();
+    let r = a.set(json!({"config": {"start": [a.root.join("mytool"), a.root.join("relogin.sh")]}, "rev": 1})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    until_emit(&a, port, relogin("clear")).await;
+
+    let r = a.set(json!({"config": {"start": [a.root.join("claude")]}, "rev": 2})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let asks = || async { emits(port).await.into_iter().filter(relogin("ask")).count() };
+    let end = Instant::now() + LONG;
+    while asks().await < 2 {
+        assert!(Instant::now() < end, "told again: {:?}", emits(port).await);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let clears = emits(port).await.into_iter().filter(relogin("clear")).count();
+    let r = a.set(json!({"on": false})).await;
+    assert_eq!(r["component"]["status"], "off", "{r}");
+    let end = Instant::now() + LONG;
+    while emits(port).await.into_iter().filter(relogin("clear")).count() == clears {
+        assert!(Instant::now() < end, "taken back when off: {:?}", emits(port).await);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 // ---- the patrol (host-cli spec §8) ----

@@ -4350,6 +4350,23 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 手机首页：crew 紧跟 Host 卡、缩进；只有 crew 在干活时不出「我的设备」，「N 个在干活」点了滚到 crew
 - [ ] 已知：Host 换了终端（下岗再上岗、唤醒）后，旧 Host 终端开的 crew 掉进终端组；「由…开的」窄卡上最多两行
 
+## Host 要重新登录（feat/host-relogin，2026-12-11，规格 2026-12-07-rapp-host-component-design.md「AI 工具要重新登录」）
+
+在测试机上做，不动自己主力机的登录。
+- [ ] 1. Claude Code 的 Host：测试机上 `claude auth logout`（或等 token 过期），让组件送一句巡检。约 1 分钟内：组件状态「Host 用的 Claude Code 要重新登录」，fix「运行 claude auth login，或者在 Host 的终端里输入 /login」；手机上收到一条 ask，写着设备名和命令，只有一条。
+- [ ] 2. 在 Host 终端里 `/login` 登录：约 1 分钟内手机上那条消失，组件状态回到正常。再测一次，改在另一个终端里 `claude auth login`：组件每 2 分钟跑一次 `claude auth status`（在 HOME 里），说登录了就送一句「巡检」试，Host 回话后约 1 分钟内消失，然后排队的唤醒、定时任务照送。没登录期间 Host 终端里没有任何组件打的字。
+- [ ] 3. 同样测 Codex（`codex logout` → `codex login`）、Antigravity（`agy logout` → `agy login`）、OpenCode（`opencode auth logout` → `opencode auth login`）的 Host，核对屏幕上的原文在不在表里；对不上就把真实原文补进 `host/login.rs` 和规格。
+- [ ] 4. 误报：Host 用 `rapp term read` 读了一个要登录的小弟屏幕、接着写了自己的话再停下：不报 Host 要登录。Host 跑一次 `gh auth status`（没登录 gh）后停下：不报。
+- [ ] 4b. Host 没登录期间东家在手机上答复一条 ASK.md、赶上一次定时任务：都不送进 Host；登录好后照样送到（唤醒原因、定时任务的话都在）。
+- [ ] 4d. token 在别处被吊销（状态命令仍说登录了）：Host 只收到「巡检」并再报错，排队的唤醒原因、定时任务的话都还在（`rapp host status`、`rapp host cron runs`），登录好后照送。
+- [ ] 4c. Host 没登录、手机上有那条 ask 时：重启 rApp 服务后再登录，那条照样撤掉；把 Host 下岗，那条撤掉。
+- [ ] 5. 小弟要登录（小弟终端里 `claude auth logout` 后派活）：Host 写进 ASK.md、手机上收到 `decide-<序号>` 的 ask，写清哪台电脑、哪个工具、命令；Host 没有自己去登录、没有换工具。
+- [ ] 6. Host 还没登录时改一次 Host 组件的设置、重启一次 rApp 服务：手机上都不多出第二条（发过的记在 `local/host-relogin.json`）。
+- [ ] 7. Windows：Claude Code 的 Host 同样能认出来（屏幕原文一样）；npm 装的 `claude.cmd` 不读屏（已知）。
+- [ ] 7b. Host 没登录时重启 Host（或让组件重开它的终端）：Claude Code 一上来停在哪一屏（预期：主界面、输入框下面「Not logged in · run /login」）；Codex 停在「Choose how you want to use Codex」登录页面——组件报「停在登录页面」，并且不往里送任何字（看终端里没有多出「巡检」、没有开浏览器）。
+- [ ] 7c. Host 在 Claude Code 的 /login 选择页面上：同上，报「停在登录页面」，不送字。
+- [ ] 8. 核对各工具报错的行首：Claude Code 在 `⎿` 下面、Codex 以 `■` 开头；OpenCode、agy 的报错行长什么样，对不上就改 `host/login.rs` 的 marks 和规格表。
+
 ## Host 设置马上生效（feat/host-apply-now，2026-12-11，规格 2026-12-11-rapp-host-apply-now-design.md）
 
 服务、hub、协议这一半已做（`host_act`，裁定在规格 §6.1）；app 那一半也做了（设置页横幅、页脚「立即上岗 / 重新上岗…」、设备菜单、Host 卡片菜单）。真机验收（规格 §7，加 app 的 8–12）：

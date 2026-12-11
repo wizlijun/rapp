@@ -298,6 +298,58 @@ void main() {
       expect(find.byKey(const Key('screen-line-action')), findsNothing);
     });
 
+    // SF-261211-04: the line used to float over the picture's top, where A's menu bar or a window's toolbar is.
+    testWidgets('screen_line_above_picture: the line and the picture top are both whole and both take a press',
+        (tester) async {
+      await openFollowing(tester, {'who': 'loginwindow', 'own': false, 'installed': true});
+      final line = tester.getRect(find.byKey(const Key('screen-line')));
+      final stage = tester.getRect(find.byKey(const Key('stage')));
+      expect(line.top, 0);
+      expect(line.height, greaterThan(0));
+      expect(stage.top, line.bottom, reason: 'the stage starts under the line');
+      expect(stage.bottom, 600);
+      expect(stage.overlaps(line), isFalse);
+      // The line's button is on top where it is drawn.
+      expect(find.byKey(const Key('screen-line-action')).hitTestable(), findsOneWidget);
+      // The picture's top row (A's menu bar) gets the press: nothing lies over it.
+      final pic = find.byType(Texture);
+      final top = tester.getRect(pic);
+      expect(top.top, greaterThanOrEqualTo(line.bottom));
+      port.calls.clear();
+      await tester.tapAt(Offset(top.center.dx, top.top + 2));
+      await tester.pump();
+      final downs = port.calls.where((c) => c.$1 == 'mouse' && c.$2['kind'] == 'down').toList();
+      expect(downs, hasLength(1));
+      // 28 is the window's title bar: y right under it is the top of A's content.
+      expect(downs.single.$2['y'] as double, lessThan(28 + 6));
+    });
+
+    testWidgets('no_line_same_stage: without the line the stage has the whole height, as before', (tester) async {
+      await tester.pumpWidget(wrap(embedded()));
+      await openEmbedded(tester, app: 'desktop:');
+      port.emit(const ReadyEvent(1, 'desktop:'));
+      port.emit(WindowsEvent(1, [rw(5, 400, 328)]));
+      await tester.pump();
+      expect(find.byKey(const Key('screen-line')), findsNothing);
+      expect(tester.getRect(find.byKey(const Key('stage'))), const Rect.fromLTWH(0, 0, 800, 600));
+      // The picture: 400×300 fitted in 800×600, centred, nothing pushed down.
+      expect(tester.getRect(find.byType(Texture)), const Rect.fromLTWH(0, 0, 800, 600));
+    });
+
+    testWidgets('screen_line_comes_and_goes: the picture is not remounted', (tester) async {
+      await openFollowing(tester, {'who': 'user', 'name': 'bruce', 'own': true, 'installed': true});
+      expect(find.byKey(const Key('screen-line')), findsOneWidget);
+      final before = tester.state(find.byType(Picture));
+      es.probes['111'] = DeviceProbe(Lamp.idle, '',
+          apps: AppList('111', 'lan', const [HubApp('desktop:', '桌面')], os: 'macos', capabilities: {'graphical': true}));
+      es.notifyListeners();
+      await tester.pump();
+      expect(find.byKey(const Key('screen-line')), findsNothing);
+      expect(tester.state(find.byType(Picture)), same(before));
+      expect(tester.getRect(find.byKey(const Key('stage'))), const Rect.fromLTWH(0, 0, 800, 600));
+      await tester.pump(const Duration(seconds: 1)); // the resize policy's wait for the new stage size
+    });
+
     testWidgets('old_device_unchanged: no line on a device that does not follow the screen', (tester) async {
       await tester.pumpWidget(wrap(embedded()));
       await openEmbedded(tester, app: 'desktop:');
