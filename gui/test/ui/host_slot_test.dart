@@ -7,6 +7,7 @@ import 'package:rapp/host_presence.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/service_client.dart';
+import 'package:rapp/ui/controls.dart' show DashedOutline;
 import 'package:rapp/ui/host_profile_page.dart' show HostProfilePage;
 import 'package:rapp/ui/host_slot.dart';
 import 'package:rapp/ui/main_state.dart';
@@ -241,8 +242,22 @@ void main() {
     expect(find.text('显示在'), findsNothing);
   });
 
-  Color bar(WidgetTester tester, String id) =>
-      tester.widget<Container>(inSlot(id, find.byKey(const Key('host-card-bar')))).color!;
+  // The card's frame colour: its border, or the dashed outline of a card not open here.
+  Color frame(WidgetTester tester, String id) {
+    final dashed = find.descendant(
+        of: slot(id),
+        matchRoot: true,
+        matching: find.byWidgetPredicate((w) => w is CustomPaint && w.foregroundPainter is DashedOutline));
+    if (dashed.evaluate().isNotEmpty) {
+      return ((tester.widget<CustomPaint>(dashed.first)).foregroundPainter! as DashedOutline).color;
+    }
+    final box = find.descendant(
+        of: slot(id),
+        matchRoot: true,
+        matching: find.byWidgetPredicate(
+            (w) => w is Container && w.decoration is BoxDecoration && (w.decoration! as BoxDecoration).border is Border));
+    return ((tester.widget<Container>(box.first).decoration! as BoxDecoration).border! as Border).top.color;
+  }
 
   testWidgets('waiting_host_bar_local_and_remote_rows', (tester) async {
     await boot(tester);
@@ -251,18 +266,19 @@ void main() {
     s.notifyListeners();
     await tester.pump();
     final tk = RappTokens.of(tester.element(slot('L1')));
-    expect(bar(tester, 'L1'), tk.on);
-    expect(bar(tester, 'm1'), tk.on);
-    // 等你: the bar takes the warning colour, on 本机's row card and on another device's card not open here.
+    expect(inSlot('L1', find.byKey(const Key('host-card-bar'))), findsNothing);
+    expect(inSlot('m1', find.byKey(const Key('host-card-bar'))), findsNothing);
+    expect(frame(tester, 'L1'), tk.line);
+    expect(frame(tester, 'm1'), tk.line);
+    // 等你: the border takes the warning colour, on 本机's row card and on another device's card not open here.
     localTerms(waiting: true);
     s.hub!.termLists['m1'] = TermList('m1',
         hosts: const [TermHost(null, launchers: ['Terminal'])],
         terms: [_row('term:pty:a'), _row('term:pty:h', host: true, waiting: true)]);
     s.notifyListeners();
     await tester.pump();
-    expect(bar(tester, 'L1'), tk.accent);
-    // ignore: avoid_print
-    expect(bar(tester, 'm1'), tk.accent);
+    expect(frame(tester, 'L1'), tk.accent);
+    expect(frame(tester, 'm1'), tk.accent);
     // The 本机 column's other rows keep their plain frame.
     final plain = tester.widget<Container>(find.byKey(const Key('local-term-term:pty:l1')));
     expect(((plain.decoration! as BoxDecoration).border! as Border).top.color, tk.line);

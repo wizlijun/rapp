@@ -213,7 +213,7 @@ Widget termRowCard(
     working: workingLineFor(ps, up: !r.dead, strain: strain, now: now ?? DateTime.now()),
     menu: menu?.call(detail) ?? CardMenu(detail: detail, primary: detailAction(detail)),
     host: host,
-    // The Host's card waits as the overview's cards do (边框、底色、竖条 in the warning colour); the 本机 rows keep their
+    // The Host's card waits as the overview's cards do (边框、底色 in the warning colour); the 本机 rows keep their
     // plain frame.
     border: host == null ? null : rowBorder(lamp, t),
     backdrop: host == null ? null : rowBackdrop(lamp, t),

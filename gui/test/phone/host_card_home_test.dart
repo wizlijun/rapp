@@ -103,21 +103,26 @@ void main() {
     expect(find.byType(HostBadge), findsOneWidget);
   });
 
-  Color bar(WidgetTester tester, String id) => tester
-      .widget<Container>(find.descendant(of: card(id), matching: find.byKey(const Key('host-card-bar'))))
-      .color!;
+  Color frame(WidgetTester tester, String id) => ((tester
+          .widget<Container>(find.descendant(of: card(id), matchRoot: true, matching: find.byWidgetPredicate((w) => w is Container && w.decoration is BoxDecoration && (w.decoration! as BoxDecoration).border is Border)).first)
+          .decoration! as BoxDecoration)
+      .border! as Border)
+      .top
+      .color;
 
   testWidgets('waiting_host_bar', (tester) async {
     await boot(tester, state: 'blocked', kind: 'permission');
     final tk = RappTokens.of(tester.element(card('ma')));
-    expect(bar(tester, 'ma'), tk.accent);
-    expect(bar(tester, 'mb'), tk.accent);
+    expect(find.byKey(const Key('host-card-bar')), findsNothing);
+    expect(frame(tester, 'ma'), tk.accent);
+    expect(frame(tester, 'mb'), tk.accent);
   });
 
   testWidgets('idle_host_bar', (tester) async {
     await boot(tester);
     final tk = RappTokens.of(tester.element(card('ma')));
-    expect(bar(tester, 'ma'), tk.on);
+    expect(find.byKey(const Key('host-card-bar')), findsNothing);
+    expect(frame(tester, 'ma'), tk.line);
   });
 
   testWidgets('same_device_names_by_id', (tester) async {

@@ -118,13 +118,12 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('waiting_bar_takes_warn', (tester) async {
+  testWidgets('host_card_has_no_bar', (tester) async {
+    // The avatar alone tells the Host card apart: no bar, waiting or not; 等你 shows in the border.
     await tester.pumpWidget(_app(_card(host: _tessa, lamp: Lamp.waiting, border: _tokens.warn)));
-    expect(tester.widget<Container>(_bar).color, _tokens.warn);
-    expect(tester.getSize(_bar).width, 4);
+    expect(_bar, findsNothing);
     await tester.pumpWidget(_app(_card(host: _tessa)));
-    expect(tester.widget<Container>(_bar).color, _tokens.on);
-    // A plain card has no bar.
+    expect(_bar, findsNothing);
     await tester.pumpWidget(_app(_card()));
     expect(_bar, findsNothing);
   });

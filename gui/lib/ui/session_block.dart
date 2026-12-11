@@ -448,16 +448,11 @@ class SessionCard extends StatelessWidget {
               ),
             ),
           );
-    // 等你 and the like: the bar takes the border's warning colour.
-    final b = border;
-    final barColor = b != null && (b == t.accent || b == t.warn || b == t.danger) ? b : t.on;
     final body = ClipRRect(
       borderRadius: radius,
       child: Stack(
       children: [
         if (backdrop != null) Positioned.fill(child: DecoratedBox(decoration: backdrop!)),
-        if (h != null)
-          Positioned(left: 0, top: 0, bottom: 0, width: 4, child: Container(key: const Key('host-card-bar'), color: barColor)),
         Padding(
           padding: EdgeInsets.only(left: 10, right: rightPad, top: titleWrap ? wrapPad : 0, bottom: titleWrap ? wrapPad : 0),
           // A wrapping card is at least as tall as the others, its lamp and text centred in it; so is one with [by].
