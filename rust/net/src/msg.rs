@@ -8,6 +8,17 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
+/// A key that must never reach a log: it travels in a request, and its `Debug` shows nothing of it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(…)")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Op {
@@ -179,6 +190,18 @@ pub enum Op {
     /// Open `path`, which `term` has handed over, on the device asked, in its default app, for a person who wants to see
     /// it there: the reply names that `app`. A device that can says `opens` in its `res_list`.
     ResOpen { term: String, path: String },
+    /// Make `path`, which `term` has handed over, a public link, on the device asked: it sends the file to the sharing
+    /// service at `base` with `key`, for `days` days (0: for good). The reply has the `url`. An older device answers
+    /// "unknown op".
+    ResLink {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        term: String,
+        path: String,
+        base: String,
+        key: Secret,
+        #[serde(default)]
+        days: u16,
+    },
     /// A file for `term`: `size` bytes follow the reply, from `offset` on. `mtime` (ms) is the source file's
     /// modification time, so a resumed upload never continues a different file of the same name and size.
     /// `again`: not the first one of this file, and none before succeeded for the sender. When one was taken, the reply has
@@ -374,7 +397,11 @@ pub enum Op {
 impl Op {
     /// Whether it may go out at most once: done twice, an `open` makes two terminals and a `send` types twice.
     pub fn once(&self) -> bool {
-        matches!(self, Op::TermCmd { cmd, .. } if matches!(cmd.as_str(), "open" | "send" | "end" | "park" | "resume"))
+        match self {
+            Op::TermCmd { cmd, .. } => matches!(cmd.as_str(), "open" | "send" | "end" | "park" | "resume"),
+            Op::ResLink { .. } => true,
+            _ => false,
+        }
     }
 }
 
@@ -400,6 +427,20 @@ pub mod mark {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn res_link_round_trips_and_hides_its_key() {
+        let j = json!({"op":"res_link","term":"t","path":"/a.md","base":"https://s.example","key":"K3y","days":30});
+        let op = Op::ResLink { term: "t".into(), path: "/a.md".into(), base: "https://s.example".into(), key: Secret("K3y".into()), days: 30 };
+        assert_eq!(serde_json::from_value::<Op>(j.clone()).unwrap(), op);
+        assert_eq!(serde_json::to_value(&op).unwrap(), j);
+        let bare = json!({"op":"res_link","path":"/a.md","base":"b","key":"k"});
+        let want = Op::ResLink { term: String::new(), path: "/a.md".into(), base: "b".into(), key: Secret("k".into()), days: 0 };
+        assert_eq!(serde_json::from_value::<Op>(bare.clone()).unwrap(), want);
+        assert_eq!(serde_json::to_value(&want).unwrap(), json!({"op":"res_link","path":"/a.md","base":"b","key":"k","days":0}));
+        assert!(!format!("{op:?}").contains("K3y"));
+        assert!(op.once());
+    }
+
     use serde_json::json;
 
     #[test]
@@ -528,6 +569,7 @@ mod tests {
         assert_eq!(serde_json::from_value::<Op>(dir.clone()).unwrap(), Op::ResDir { term: "t".into(), path: "/p".into() });
         assert_eq!(serde_json::to_value(Op::ResDir { term: "t".into(), path: "/p".into() }).unwrap(), dir);
         let open = json!({"op":"res_open","term":"t","path":"/p"});
+        // (res_link has its own test below)
         assert_eq!(serde_json::from_value::<Op>(open.clone()).unwrap(), Op::ResOpen { term: "t".into(), path: "/p".into() });
         assert_eq!(serde_json::to_value(Op::ResOpen { term: "t".into(), path: "/p".into() }).unwrap(), open);
         let put = json!({"op":"res_put","term":"t","name":"a.png","size":9});
