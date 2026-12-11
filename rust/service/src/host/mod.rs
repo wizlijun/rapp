@@ -1,6 +1,7 @@
 //! The Host component (spec 2026-12-07, changed by 2026-12-09): keeps one named text terminal running the Host, sends
 //! it the line the user wrote now and again, and tells the user when typing holds those lines up.
 
+pub(crate) mod act;
 pub(crate) mod check;
 pub(crate) mod component;
 pub(crate) mod cron;
@@ -10,6 +11,7 @@ pub(crate) mod serve;
 pub(crate) mod settings;
 mod upgrade;
 
+pub use act::Ctl;
 pub use component::{HostComponent, HostOpts};
 pub use plan::Waits;
 

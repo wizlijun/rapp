@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -587,6 +588,48 @@ class HostSettingsDraft extends ChangeNotifier {
   /// not a failure (review N2).
   final List<String> notes = [];
 
+  /// What a 写入 now is about (apply-now spec §3): the edits, each one's value before it, and the parts `host_act apply`
+  /// names; kept for 「重试」 and 「退回上次」. [avatarBefore]: the picture the Host has now, when a new one is on the page.
+  HostSettingsSnapshot snapshot({Uint8List? avatarBefore}) {
+    final cron = cronChanges > 0 ? _cronEdit : null;
+    final parts = <String>{
+      for (final k in _edits.keys)
+        if (k.startsWith('s.'))
+          'soul'
+        else if (k.startsWith('h.report.') || const {'h.every_minutes', 'h.blocked_rounds', 'h.watch', 'c.patrol'}.contains(k))
+          'patrol'
+        else if (k.startsWith('h.profile.'))
+          k.substring('h.profile.'.length)
+        else if (k == 'c.start')
+          'start',
+      if (installTool != null) ...['harness', 'skills'],
+      if (cron != null) 'cron',
+      if (_avatar != null) 'avatar',
+    };
+    return HostSettingsSnapshot._(
+      edits: Map.of(_edits),
+      before: {for (final k in _edits.keys) k: _base(k)},
+      cronEdit: cron == null ? null : [for (final j in cron) Map.of(j)],
+      cronBefore: cron == null ? null : [for (final j in _cronBase ?? const <Map<String, dynamic>>[]) Map.of(j)],
+      avatar: _avatar,
+      avatarBefore: _avatar == null ? null : avatarBefore,
+      parts: [for (final p in _applyParts) if (parts.contains(p)) p],
+    );
+  }
+
+  /// Puts [s]'s edits back on the page ([back]: false, for 「重试」), or the values before them ([back]: true, for
+  /// 「退回上次」); whatever else the page held is dropped. What the device has already is no edit.
+  void restore(HostSettingsSnapshot s, {required bool back}) {
+    _edits.clear();
+    (back ? s.before : s.edits).forEach((k, v) {
+      if (!_eq(v, _base(k))) _edits[k] = v;
+    });
+    _cronEdit = null;
+    if (back ? s.cronBefore : s.cronEdit case final jobs?) _setCron([for (final j in jobs) Map.of(j)]);
+    _avatar = back ? (s.avatarWritten ? s.avatarBefore : null) : (s.avatarWritten ? null : s.avatar);
+    notifyListeners();
+  }
+
   /// Puts the edits on a new base (what the device says now, or what was just written); an edit the new base already
   /// has is no edit any more.
   void rebase({Map? hostConfig, String? hostRev, Map? component, int? componentRev, Map? soul}) {
@@ -608,7 +651,8 @@ String soulOldText(String who) => '灵魂矩阵没写成：$who的 rApp 版本�
 String hostOldWho({required bool ownService, required bool local, required String name}) =>
     ownService ? (local ? '这台电脑' : '这台电脑或「$name」') : '「$name」';
 
-const _stale = '已被别处改过，已换成最新的，你的改动还在，再点一次写入';
+/// A 写入 that found the files changed elsewhere: the page has the newest, with its edits on top.
+const hostStaleText = '已被别处改过，已换成最新的，你的改动还在，再点一次写入';
 
 /// What a service says of a `host_set` past its time (`WRITE_SLOW`): the write goes on behind it.
 const hostWriteSlow = '写得太慢，没等到结果：可能已经写进去了，刷新看看';
@@ -758,14 +802,284 @@ Future<String?> writeDraft(
     }
   }
   if (failed.isEmpty && !stale) return null;
-  return [...failed, if (stale) _stale].join('；');
+  return [...failed, if (stale) hostStaleText].join('；');
 }
-
-/// What the page says after a 写入 that went: with [notes], they come after it as a reminder, not as a failure.
-String writtenText(List<String> notes) => ['写好了，下一轮巡检生效', if (notes.isNotEmpty) '提醒：${notes.join('；')}'].join('。');
 
 /// The file the service writes [bytes] to (`edit::avatar_name`): by their first bytes.
 String avatarFileName(Uint8List bytes) =>
     bytes.length >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff ? 'avatar.jpg' : 'avatar.png';
 
 String _why(Object e) => '$e'.replaceFirst(RegExp(r'^[A-Za-z]*Exception: '), '');
+
+// ---- 写入即生效、立即上岗、重新上岗 (apply-now spec 2026-12-11 §3–§4, §6.1) ----
+
+/// The parts `host_act apply` knows, in the order they are sent.
+const _applyParts = ['name', 'call', 'since', 'versions', 'soul', 'skills', 'start', 'harness', 'patrol', 'cron', 'avatar'];
+
+/// A 写入 as it was asked ([HostSettingsDraft.snapshot]).
+class HostSettingsSnapshot {
+  HostSettingsSnapshot._({
+    required this.edits,
+    required this.before,
+    required this.cronEdit,
+    required this.cronBefore,
+    required this.avatar,
+    required this.avatarBefore,
+    required this.parts,
+  });
+
+  /// The edits by field key, and what each field was before them.
+  final Map<String, Object?> edits, before;
+
+  /// The jobs as the page had them, and as the device had them; null: the jobs were not changed.
+  final List<Map<String, dynamic>>? cronEdit, cronBefore;
+
+  /// The new picture, and the one the Host had (null: not known, it stays as it is on 退回).
+  final Uint8List? avatar, avatarBefore;
+
+  /// What `host_act apply` is told changed.
+  final List<String> parts;
+
+  /// The new picture went (a 重试 sends it no more; a 退回 sends the old one).
+  bool avatarWritten = false;
+}
+
+/// What a device answered `host_act` (or what came instead: a refusal, no answer).
+class HostActResult {
+  const HostActResult({
+    required this.ok,
+    this.error,
+    this.told = false,
+    this.later = false,
+    this.resumed,
+    this.note,
+    this.term,
+    this.old = false,
+    this.instead,
+  });
+
+  factory HostActResult.from(Map m) => HostActResult(
+        ok: m['ok'] == true,
+        error: m['ok'] == true ? null : hostActWhy('${m['error'] ?? '没生效'}'),
+        told: m['told'] == true,
+        later: m['later'] == true,
+        resumed: m['resumed'] is bool ? m['resumed'] as bool : null,
+        note: m['note'] is String ? m['note'] as String : null,
+        term: m['term'] is String ? m['term'] as String : null,
+      );
+
+  final bool ok;
+
+  /// Why it did not take effect, in the device's words.
+  final String? error;
+
+  /// apply: the Host was told to read its files again; the new start command waits for 重新上岗.
+  final bool told, later;
+
+  /// restart: whether it took up the conversation it had; [note] says so when not.
+  final bool? resumed;
+  final String? note;
+
+  /// The Host's terminal now.
+  final String? term;
+
+  /// The device's rApp has no `host_act`.
+  final bool old;
+
+  /// An apply that could not be asked but needs none: what the page says after 「写好了，」.
+  final String? instead;
+}
+
+const hostApplyOldText = '这台设备的 rApp 版本旧，要等下一轮巡检才用上';
+const hostApplyOffText = 'Host 没在岗，下次上岗时用上';
+const hostActOldText = '这台设备的 rApp 版本太旧，升级后才能用';
+const hostActNoAnswer = '等了很久没有回音';
+
+/// After 「退回上次」 took effect.
+const hostBackText = '退回了上次的设置，已生效';
+
+/// How long the app waits for a `host_act`: past the device's own wait (30 s, restart 50 s), the hub's (60 s) and the
+/// service's for another device (75 s).
+Duration hostActWait(String act) => Duration(seconds: act == 'restart' ? 95 : 85);
+
+/// What a device that has no `host_act` answers: these words only (not every error with `unknown` in it).
+const _oldWords = {'old version', 'unknown cmd', 'unknown op'};
+
+/// The words the services and the hub refuse with, as the page says them.
+const _actWords = {
+  'no reply': '那台设备没及时回话，可能已经办了，过一会儿看看 Host 卡片',
+  'unsure': '那台设备没及时回话，可能已经办了，过一会儿看看 Host 卡片',
+  'offline': '这台设备不在线',
+  'timed out': '这台设备不在线',
+  'service not running': '这台电脑的 rApp 服务没在运行',
+  'not trusted': '这台设备不让你改它的 Host',
+  'component_off': 'Host 已经下岗了',
+  'unknown name': '找不到这台设备',
+  'unknown host': '找不到这台设备',
+  'bad request': '这台设备看不懂这个请求，可能要升级 rApp',
+  'not supported': '这台设备不支持 Host',
+};
+
+/// [why] in words for the page: a refusal it knows in its own words, another without a Chinese character with what it said.
+String hostActWhy(String why) {
+  final w = why.trim();
+  if (_actWords[w] case final s?) return s;
+  if (w.runes.any((r) => r >= 0x4e00 && r <= 0x9fff)) return w;
+  return '这台设备没办成（$w）';
+}
+
+/// Asks [ask] (a `host_act` [act]) and reads its answer; a refusal or no answer within [wait] is a result too. An
+/// apply a device cannot be asked (an older rApp, the Host off) is no failure: the write went.
+Future<HostActResult> askHostAct(String act, Future<Map<String, dynamic>> Function() ask, {Duration? wait}) async {
+  try {
+    return HostActResult.from(await ask().timeout(wait ?? hostActWait(act)));
+  } on TimeoutException {
+    return const HostActResult(ok: false, error: hostActNoAnswer);
+  } catch (e) {
+    final why = _why(e).trim();
+    if (_oldWords.contains(why)) {
+      return act == 'apply'
+          ? const HostActResult(ok: true, old: true, instead: hostApplyOldText)
+          : const HostActResult(ok: false, old: true, error: hostActOldText);
+    }
+    if (why == 'component_off' && act == 'apply') return const HostActResult(ok: true, instead: hostApplyOffText);
+    return HostActResult(ok: false, error: hostActWhy(why));
+  }
+}
+
+/// What the page says after a 写入 that took effect: with [notes], they come after it as a reminder, not as a failure.
+String appliedText(HostActResult r, List<String> notes) {
+  final head = r.instead != null
+      ? '写好了，${r.instead}'
+      : ['已生效', if (r.told) '已告诉 Host 重读', if (r.later) '新的启动命令要重新上岗后才用上'].join(' · ');
+  return [head, if (notes.isNotEmpty) '提醒：${notes.join('；')}'].join('。');
+}
+
+/// What a Host in state [state] (its terminal's `ps`) is doing that 重新上岗 cuts off; null: nothing.
+String? hostBusyWord(String? state) => switch (state) { 'working' => '干活', 'blocked' => '等你确认', _ => null };
+
+String hostRestartQuestion(String name, String? busy) =>
+    '让$name重新上岗？它的终端会关掉再开，接着刚才的对话，用现在的设置。${busy == null ? '' : '它正在$busy，会被打断。'}';
+
+String hostRestartedText(String name, HostActResult r) =>
+    r.resumed == false ? '$name重新上岗了。${r.note ?? '没能接上原来的对话，开了新的'}' : '$name重新上岗了，接着刚才的对话';
+
+String hostOnboardedText(String name) => '$name上岗了';
+
+/// A 写入, 立即上岗 or 重新上岗 that did not take effect.
+String hostNotAppliedText(String why) => '没生效：$why';
+
+/// The banner a 写入 (or an act) that did not take effect leaves on the page (spec §3): [why], and which buttons.
+class HostApplyProblem {
+  const HostApplyProblem(this.why, {this.retry = false, this.back = false});
+  final String why;
+  final bool retry, back;
+}
+
+/// 写入 then 生效 (spec §3): [write] writes the page's draft (null: all of it went, else why not), then [apply] asks
+/// the device to take it up now. What did not take effect stays in [problem] until a button is used or a later 写入
+/// takes; 「退回上次」 goes to what the device had before the 写入 that left it. 立即上岗 / 重新上岗 leave a banner of their
+/// own ([actProblem], 「重试」 only), so that the 写入's and its 「退回上次」 stay.
+class HostApply extends ChangeNotifier {
+  HostApply({required this.write, required this.apply});
+  final Future<String?> Function() write;
+  final Future<HostActResult> Function(List<String> parts) apply;
+
+  HostApplyProblem? _problem;
+  HostApplyProblem? get problem => _problem;
+
+  /// What a 立即上岗 / 重新上岗 left that did not take effect.
+  HostApplyProblem? _actProblem;
+  HostApplyProblem? get actProblem => _actProblem;
+
+  bool _busy = false;
+  bool get busy => _busy;
+
+  HostSettingsSnapshot? _snap;
+
+  /// The act [actProblem] is about, how its success reads, and whether it is 重新上岗 (asked again before a 重试).
+  ({Future<HostActResult?> Function() f, String Function(HostActResult) ok, bool restart})? _act;
+
+  /// 「重试」 of [actProblem] is 重新上岗: the page asks first, as it did the first time.
+  bool get retryAsks => _act?.restart == true;
+
+  /// 「写入」: [wrote] when every part went (and nothing was stale); [said] what to say when it took effect.
+  Future<({bool wrote, String? said})> save(HostSettingsDraft d, {Uint8List? avatarBefore}) {
+    final s = _snap = d.snapshot(avatarBefore: avatarBefore);
+    return _run(d, s, back: false);
+  }
+
+  /// [actProblem]'s 「重试」: the same act again.
+  Future<String?> retryAct() async {
+    final a = _act;
+    if (a == null) return null;
+    return act(a.f, a.ok, restart: a.restart);
+  }
+
+  /// 「重试」: the same 写入 again.
+  Future<({bool wrote, String? said})> retry(HostSettingsDraft d) async {
+    final s = _snap;
+    if (s == null) return (wrote: false, said: null);
+    d.restore(s, back: false);
+    return _run(d, s, back: false);
+  }
+
+  /// 「退回上次」: what the device had before, written back and taken up.
+  Future<({bool wrote, String? said})> back(HostSettingsDraft d) {
+    final s = _snap;
+    if (s == null) return Future.value((wrote: false, said: null));
+    d.restore(s, back: true);
+    return _run(d, s, back: true);
+  }
+
+  Future<({bool wrote, String? said})> _run(HostSettingsDraft d, HostSettingsSnapshot s, {required bool back}) async {
+    _busy = true;
+    notifyListeners();
+    String? wrote;
+    try {
+      wrote = await write();
+    } catch (e) {
+      wrote = '没写成：${_why(e)}';
+    }
+    if (!back && s.avatar != null && d.avatar == null) s.avatarWritten = true;
+    final notes = [...d.notes];
+    final r = await apply(s.parts);
+    _busy = false;
+    final failed = wrote != null && wrote != hostStaleText;
+    String? said;
+    if (!failed && r.ok) {
+      _problem = null;
+      if (back) _snap = null;
+      said = wrote ?? (back ? hostBackText : appliedText(r, notes));
+    } else {
+      final why = [?(failed ? wrote : null), if (!r.ok) r.error ?? '没生效'].join('；');
+      _problem = back ? HostApplyProblem('没退回去：$why') : HostApplyProblem(hostNotAppliedText(why), retry: true, back: true);
+      if (back) _snap = null;
+    }
+    notifyListeners();
+    return (wrote: !back && wrote == null, said: said);
+  }
+
+  /// 立即上岗 / 重新上岗 ([restart]) from the page: [f] (null: one is already under way); what [ok] says when it took
+  /// effect, else null and [actProblem] with 「重试」 only (a failed 重新上岗 does not take the settings back). The 写入's
+  /// banner is left as it is.
+  Future<String?> act(Future<HostActResult?> Function() f, String Function(HostActResult) ok, {bool restart = false}) async {
+    _busy = true;
+    notifyListeners();
+    final r = await f();
+    _busy = false;
+    String? said;
+    if (r == null) {
+      // Nothing was asked.
+    } else if (r.ok) {
+      _actProblem = null;
+      _act = null;
+      said = ok(r);
+    } else {
+      _actProblem = HostApplyProblem(hostNotAppliedText(r.error ?? '没生效'), retry: true);
+      _act = (f: f, ok: ok, restart: restart);
+    }
+    notifyListeners();
+    return said;
+  }
+}

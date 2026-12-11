@@ -978,6 +978,11 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   Future<Map<String, dynamic>> hostInit(String id, Map<String, dynamic> body) =>
       _request({...body, 'cmd': 'host_init', 'id': id}, 'host_init');
 
+  /// Device [id]'s Host `host_act` (apply-now spec §6.1): its answer keeps `ok` (false: did not take effect, with
+  /// `error`); a refusal (`old version`, `component_off`, `offline`) is thrown.
+  Future<Map<String, dynamic>> hostAct(String id, Map<String, dynamic> body) =>
+      _request({...body, 'cmd': 'host_act', 'id': id}, 'host_act');
+
   /// Device [id]'s Host's scheduled jobs (`host_cron`, cron spec §7): the job is `job`, as `id` is the device's.
   Future<Map<String, dynamic>> hostCron(String id, Map<String, dynamic> body) =>
       _request({...body, 'cmd': 'host_cron', 'id': id}, 'host_cron');

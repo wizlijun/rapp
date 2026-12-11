@@ -20,6 +20,9 @@ use tokio::net::TcpListener;
 /// How long `hosts` waits for each device's list of shares: the LAN addresses in `hosts.json`
 /// and the ones the relay knows cost one `DIRECT_WAIT` each list, and the relayed request follows.
 pub(crate) const HOSTS_WAIT: Duration = Duration::from_secs(6);
+/// How long another device has to answer `host_act`: it waits up to 50 s for its Host, and the request up to 60 s for its
+/// reply once it is on its way (`rapp_conn::dial::reply_wait`); the time to reach the device comes on top.
+const HOST_ACT_WAIT: Duration = Duration::from_secs(75);
 
 /// Numbers the IPC connections, so that each GUI's `gui_windows` count is its own.
 static CONN_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -198,8 +201,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                     "tokens_all" => tokens_all(state, &cmd).await,
                     "host_profile" if cmd["device"].is_string() => host_profile_at(state, &cmd).await,
                     "host_profile" => crate::host::serve::reply(state, cmd["avatar"].as_str()).await,
-                    "host_get" | "host_set" | "host_init" | "host_cron" if cmd["device"].is_string() => host_settings_at(state, &cmd).await,
-                    "host_get" | "host_set" | "host_init" | "host_cron" => crate::host::settings::ipc(state, &cmd).await,
+                    "host_get" | "host_set" | "host_init" | "host_cron" | "host_act" if cmd["device"].is_string() => host_settings_at(state, &cmd).await,
+                    "host_get" | "host_set" | "host_init" | "host_cron" | "host_act" => crate::host::settings::ipc(state, &cmd).await,
                     "watch_ai_usage" => {
                         watching_ai = true;
                         continue;
@@ -677,7 +680,9 @@ async fn host_settings_at(state: &Arc<State>, cmd: &Value) -> Value {
         return err(crate::host::cron::APPROVE_IN_APP);
     }
     let here = crate::host::settings::answer(state, op.clone(), crate::sharing::By::Local.fields(json!({})));
-    let Some((mut r, id, dname)) = at_device(state, cmd, here, op).await else {
+    // `host_act` waits for the Host there (apply-now spec): up to 50 s, answered within the 60 s the request is given.
+    let wait = if matches!(op, rapp_net::msg::Op::HostAct { .. }) { HOST_ACT_WAIT } else { HOSTS_WAIT };
+    let Some((mut r, id, dname)) = at_device_for(state, cmd, here, op, wait).await else {
         return err("unknown name");
     };
     r["device"] = json!(id);
@@ -693,6 +698,17 @@ async fn at_device(
     local: impl std::future::Future<Output = Value>,
     op: rapp_net::msg::Op,
 ) -> Option<(Value, String, String)> {
+    at_device_for(state, cmd, local, op, HOSTS_WAIT).await
+}
+
+/// `at_device`, another device given `wait` to answer.
+async fn at_device_for(
+    state: &Arc<State>,
+    cmd: &Value,
+    local: impl std::future::Future<Output = Value>,
+    op: rapp_net::msg::Op,
+    wait: Duration,
+) -> Option<(Value, String, String)> {
     let name = cmd["device"].as_str().unwrap_or("");
     Some(match device_of(state, name) {
         Device::Local => {
@@ -704,7 +720,7 @@ async fn at_device(
         }
         Device::Unknown => return None,
         Device::Remote(id, dname) => {
-            let r = match tokio::time::timeout(HOSTS_WAIT, crate::pipe::request(state, &id, &op)).await {
+            let r = match tokio::time::timeout(wait, crate::pipe::request(state, &id, &op)).await {
                 Ok(Ok(r)) if r["error"] == "unknown op" => err("old version"),
                 Ok(Ok(r)) => r,
                 Ok(Err(e)) => err(e.as_str()),
@@ -886,6 +902,14 @@ fn emit_reply(outbox: &crate::outbox::Outbox, cmd: &Value) -> Value {
 mod tests {
     use super::*;
     use crate::outbox::Outbox;
+
+    /// The IPC gives the other device longer than the request itself waits for its reply (after the connection is made),
+    /// so the device's own reason, not `offline`, is what the app shows.
+    #[test]
+    fn host_act_at_a_device_outwaits_the_request() {
+        let op = rapp_net::msg::Op::HostAct { act: "restart".into(), parts: None };
+        assert!(HOST_ACT_WAIT >= rapp_conn::dial::reply_wait(&op) + Duration::from_secs(10));
+    }
 
     /// A path longer than `sun_path` (104 bytes on macOS, 108 on Linux) is an error: no panic, nothing made.
     #[cfg(unix)]

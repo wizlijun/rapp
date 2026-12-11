@@ -1,6 +1,8 @@
-//! The Host's settings (Host settings spec 2026-12-10 §6) and scheduled jobs (cron spec §7): `{"cmd":"host_get"|"host_set"|"host_init"|"host_cron","id",…}` with the
-//! request's own fields asks device `id` once and answers an event of the same name with its reply. A `stale` `host_set`
-//! and a `host_init` that stopped at a step are answers too: the event has the newest file, or the steps.
+//! The Host's settings (Host settings spec 2026-12-10 §6), scheduled jobs (cron spec §7) and acting now (apply-now spec
+//! 2026-12-11): `{"cmd":"host_get"|"host_set"|"host_init"|"host_cron"|"host_act","id",…}` with the request's own fields asks
+//! device `id` once and answers an event of the same name with its reply. A `stale` `host_set`, a `host_init` that stopped
+//! at a step and a `host_act` that did not take effect are answers too: the event has the newest file, the steps, or
+//! `"ok": false` and why (a `host_act` event keeps its `ok`).
 
 use crate::link::Refused;
 use crate::Hub;
@@ -14,7 +16,7 @@ fn op_of(cmd: &str, v: &Value) -> Result<Op> {
     let mut o = v.clone();
     o["op"] = json!(cmd);
     match serde_json::from_value(o) {
-        Ok(op @ (Op::HostGet | Op::HostSet { .. } | Op::HostInit { .. } | Op::HostCron { .. })) => Ok(op),
+        Ok(op @ (Op::HostGet | Op::HostSet { .. } | Op::HostInit { .. } | Op::HostCron { .. } | Op::HostAct { .. })) => Ok(op),
         _ => anyhow::bail!("bad request"),
     }
 }
@@ -32,15 +34,18 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Valu
     }
 }
 
-/// A refusal that is an answer: the file changed meanwhile, or a step of putting the Host to work failed.
+/// A refusal that is an answer: the file changed meanwhile, a step of putting the Host to work failed, or what the Host
+/// component was asked to do did not take effect (its reply names the `act`).
 fn answered(r: &Value) -> bool {
-    r["error"] == "stale" || r["steps"].is_array()
+    r["error"] == "stale" || r["steps"].is_array() || r["act"].is_string()
 }
 
-/// The device's reply as an event named `cmd`.
+/// The device's reply as an event named `cmd`; `host_act`'s keeps `ok`, whether it took effect.
 fn event(cmd: &str, id: &str, mut r: Value) -> Value {
     if let Some(o) = r.as_object_mut() {
-        o.remove("ok");
+        if cmd != "host_act" {
+            o.remove("ok");
+        }
         o.insert("event".into(), json!(cmd));
         o.insert("id".into(), json!(id));
     }
@@ -60,6 +65,10 @@ mod tests {
             assert!(refused(r.clone()).downcast_ref::<Refused>().is_some_and(|e| answered(&e.reply)), "{r}");
         }
         assert!(!answered(&rapp_net::line::err("no host dir")));
+        let not_yet = json!({"ok": false, "act": "restart", "error": "Host 的终端没回来"});
+        assert!(refused(not_yet.clone()).downcast_ref::<Refused>().is_some_and(|e| answered(&e.reply)));
+        // Not asked at all: an error of the command, as for the others.
+        assert!(!answered(&json!({"ok": false, "error": "component_off", "component": "host"})));
     }
 
     #[test]
@@ -78,6 +87,15 @@ mod tests {
             "the device's id is not the job's"
         );
         assert_eq!(event("host_get", "d", json!({"ok": true, "rev": "r"})), json!({"event": "host_get", "id": "d", "rev": "r"}));
+        assert_eq!(
+            op_of("host_act", &json!({"cmd": "host_act", "id": "d", "act": "apply", "parts": ["patrol"]})).unwrap(),
+            Op::HostAct { act: "apply".into(), parts: Some(vec!["patrol".into()]) }
+        );
+        assert!(op_of("host_act", &json!({"cmd": "host_act", "id": "d"})).is_err());
+        assert_eq!(
+            event("host_act", "d", json!({"ok": false, "act": "restart", "error": "e"})),
+            json!({"event": "host_act", "id": "d", "ok": false, "act": "restart", "error": "e"})
+        );
         assert_eq!(
             event("host_init", "d", json!({"ok": false, "steps": [{"step": "dir", "ok": false}]})),
             json!({"event": "host_init", "id": "d", "steps": [{"step": "dir", "ok": false}]})

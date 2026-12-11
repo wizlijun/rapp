@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/host_presence.dart' show HostKind;
 import 'package:rapp/host_settings_model.dart';
 import 'package:rapp/host_soul.dart';
 import 'package:rapp/components_model.dart';
@@ -180,6 +181,41 @@ class FakeLink implements HostSettingsLink {
     approved.add('$job@$sig');
     return null;
   }
+
+  /// What host_act got, and what it answers (in turn; ok once they run out).
+  final acts = <Map>[];
+  final actReplies = <Map<String, dynamic>>[];
+  @override
+  Future<Map<String, dynamic>> hostAct(String deviceId, Map body) async {
+    acts.add(body);
+    return actReplies.isNotEmpty ? actReplies.removeAt(0) : {'ok': true, 'act': body['act']};
+  }
+
+  HostKind? kind = HostKind.on;
+  String? busy;
+  final onboards = <String>[];
+  final restarts = <String>[];
+  final restartReplies = <HostActResult>[];
+  @override
+  Future<HostActResult?> onboardHost(String deviceId) async {
+    onboards.add(deviceId);
+    return const HostActResult(ok: true);
+  }
+
+  /// Held until completed, when set: a 重新上岗 still under way.
+  Completer<HostActResult>? restartGate;
+
+  @override
+  Future<HostActResult?> restartHost(String deviceId) async {
+    restarts.add(deviceId);
+    if (restartGate case final g?) return g.future;
+    return restartReplies.isNotEmpty ? restartReplies.removeAt(0) : const HostActResult(ok: true, resumed: true);
+  }
+
+  @override
+  HostKind? hostKind(String deviceId) => kind;
+  @override
+  String? hostBusy(String deviceId) => busy;
 
   @override
   bool get canPickAvatar => canPick;
@@ -814,7 +850,7 @@ void main() {
     });
     expect(link.comps.on, isFalse);
     expect(find.byKey(const Key('host-changes')), findsNothing);
-    expect(find.text('写好了，下一轮巡检生效'), findsOneWidget);
+    expect(find.text('已生效'), findsOneWidget);
   });
 
   testWidgets('the last and next round, and the open asks in the warning colour', (tester) async {
@@ -1231,4 +1267,167 @@ void main() {
     }
     expect(find.text('14 天在岗 · 平均 88%'), findsOneWidget);
   });
+
+  group('写入即生效 (apply-now spec §3)', () {
+
+    testWidgets('写入 then apply: 已生效, and the footer no longer says 下一轮', (tester) async {
+      final link = FakeLink()..actReplies.add({'ok': true, 'act': 'apply', 'told': true});
+      await show(tester, link);
+      expect(find.textContaining('下一轮生效'), findsNothing);
+      expect(find.text('Host 不能改这一页'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('host-patrol')));
+      await tester.pump();
+      await writeOnce(tester);
+      await pumpUntil(tester, () => find.text('已生效 · 已告诉 Host 重读').evaluate().isNotEmpty);
+      expect(link.acts, [
+        {'act': 'apply', 'parts': ['patrol']},
+      ]);
+      expect(find.byKey(const Key('host-apply-problem')), findsNothing);
+    });
+
+    testWidgets('not taken: a banner with 重试 and 退回上次; 退回上次 writes back what was there', (tester) async {
+      final link = FakeLink()..actReplies.add({'ok': false, 'act': 'apply', 'error': 'Host 的目录不见了'});
+      await show(tester, link);
+      expect(link.comps.config['patrol'], true);
+      await tester.tap(find.byKey(const Key('host-patrol')));
+      await tester.pump();
+      await writeOnce(tester);
+      await pumpUntil(tester, () => find.byKey(const Key('host-apply-problem')).evaluate().isNotEmpty);
+      expect(find.text('没生效：Host 的目录不见了'), findsOneWidget);
+      expect(link.comps.config['patrol'], false);
+      // It stays while the page is used.
+      await tester.tap(tab('岗位'));
+      await tester.pump();
+      expect(find.byKey(const Key('host-apply-retry')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('host-apply-back')));
+      await pumpUntil(tester, () => find.byKey(const Key('host-apply-problem')).evaluate().isEmpty);
+      expect(link.comps.config['patrol'], true);
+      expect(link.acts.last, {'act': 'apply', 'parts': ['patrol']});
+      expect(link.acts, hasLength(2));
+      await pumpUntil(tester, () => find.text(hostBackText).evaluate().isNotEmpty);
+    });
+
+    testWidgets('重试 applies again; the banner goes once it takes', (tester) async {
+      final link = FakeLink()
+        ..actReplies.addAll([
+          {'ok': false, 'act': 'apply', 'error': '文字终端没有打开'},
+          {'ok': true, 'act': 'apply'},
+        ]);
+      await show(tester, link);
+      await tester.tap(find.byKey(const Key('host-patrol')));
+      await tester.pump();
+      await writeOnce(tester);
+      await pumpUntil(tester, () => find.text('没生效：文字终端没有打开').evaluate().isNotEmpty);
+      await tester.tap(find.byKey(const Key('host-apply-retry')));
+      await pumpUntil(tester, () => find.byKey(const Key('host-apply-problem')).evaluate().isEmpty);
+      expect(link.acts, hasLength(2));
+      expect(link.comps.sets, hasLength(1), reason: 'the component part went the first time');
+      await pumpUntil(tester, () => find.text('已生效').evaluate().isNotEmpty);
+    });
+
+    testWidgets('a 退回 that fails too: only the reason', (tester) async {
+      final link = FakeLink()
+        ..actReplies.addAll([
+          {'ok': false, 'act': 'apply', 'error': '巡检出错了，已经告诉 Host'},
+          {'ok': false, 'act': 'apply', 'error': '另一轮巡检正在跑，等一会儿再试'},
+        ]);
+      await show(tester, link);
+      await tester.tap(find.byKey(const Key('host-patrol')));
+      await tester.pump();
+      await writeOnce(tester);
+      await pumpUntil(tester, () => find.byKey(const Key('host-apply-back')).evaluate().isNotEmpty);
+      await tester.tap(find.byKey(const Key('host-apply-back')));
+      await pumpUntil(tester, () => find.text('没退回去：另一轮巡检正在跑，等一会儿再试').evaluate().isNotEmpty);
+      expect(find.byKey(const Key('host-apply-retry')), findsNothing);
+      expect(find.byKey(const Key('host-apply-back')), findsNothing);
+    });
+  });
+
+  group('立即上岗 / 重新上岗 (apply-now spec §4)', () {
+    testWidgets('at work: 重新上岗… asks, says it would cut off the work, and says how it went', (tester) async {
+      final link = FakeLink()..busy = '干活';
+      await show(tester, link);
+      expect(find.byKey(const Key('host-onboard-now')), findsNothing);
+      await tester.tap(find.byKey(const Key('host-restart')));
+      await tester.pumpAndSettle();
+      final q = tester.widget<Text>(find.byKey(const Key('host-restart-question'))).data!;
+      expect(q, endsWith('它的终端会关掉再开，接着刚才的对话，用现在的设置。它正在干活，会被打断。'));
+      await tester.tap(find.byKey(const Key('host-restart-cancel')));
+      await tester.pumpAndSettle();
+      expect(link.restarts, isEmpty);
+      link.restartReplies.add(const HostActResult(ok: true, resumed: false, note: '没能接上原来的对话，开了新的'));
+      await tester.tap(find.byKey(const Key('host-restart')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('host-restart-ok')));
+      await pumpUntil(tester, () => find.textContaining('重新上岗了。没能接上原来的对话，开了新的').evaluate().isNotEmpty);
+      expect(link.restarts, ['dev1']);
+    });
+
+    testWidgets('a 重新上岗 that did not take: 重试 only, which asks again, and it runs it again', (tester) async {
+      final link = FakeLink()..restartReplies.add(const HostActResult(ok: false, error: '终端没回来'));
+      await show(tester, link);
+      await tester.tap(find.byKey(const Key('host-restart')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(find.byKey(const Key('host-restart-question'))).data, isNot(contains('会被打断')));
+      await tester.tap(find.byKey(const Key('host-restart-ok')));
+      await pumpUntil(tester, () => find.text('没生效：终端没回来').evaluate().isNotEmpty);
+      expect(find.byKey(const Key('host-act-banner-back')), findsNothing);
+      expect(find.byKey(const Key('host-apply-problem')), findsNothing);
+      // By now the Host may be back, and at work: 重试 asks first, saying so.
+      link.busy = '干活';
+      await tester.tap(find.byKey(const Key('host-act-banner-retry')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(find.byKey(const Key('host-restart-question'))).data, endsWith('它正在干活，会被打断。'));
+      expect(link.restarts, ['dev1']);
+      await tester.tap(find.byKey(const Key('host-restart-ok')));
+      await pumpUntil(tester, () => find.byKey(const Key('host-act-banner-problem')).evaluate().isEmpty);
+      expect(link.restarts, ['dev1', 'dev1']);
+    });
+
+    testWidgets('写入 waits while a 重新上岗 runs; a 写入 banner stays through one', (tester) async {
+      final link = FakeLink()..actReplies.add({'ok': false, 'act': 'apply', 'error': 'Host 的目录不见了'});
+      await show(tester, link);
+      await tester.tap(find.byKey(const Key('host-patrol')));
+      await tester.pump();
+      await writeOnce(tester);
+      await pumpUntil(tester, () => find.byKey(const Key('host-apply-back')).evaluate().isNotEmpty);
+      await tester.tap(find.byKey(const Key('host-patrol')));
+      await tester.pump();
+      final gate = link.restartGate = Completer<HostActResult>();
+      await tester.tap(find.byKey(const Key('host-restart')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('host-restart-ok')));
+      await tester.pump();
+      expect(writeButton(tester).onPressed, isNull, reason: 'no 写入 while it runs');
+      gate.complete(const HostActResult(ok: true, resumed: true));
+      await pumpUntil(tester, () => find.textContaining('重新上岗了').evaluate().isNotEmpty);
+      expect(writeButton(tester).onPressed, isNotNull);
+      // The 写入's banner, and its 退回上次, are still there.
+      expect(find.text('没生效：Host 的目录不见了'), findsOneWidget);
+      expect(find.byKey(const Key('host-apply-back')), findsOneWidget);
+    });
+
+    testWidgets('not at work: 立即上岗', (tester) async {
+      final link = FakeLink()..kind = HostKind.starting;
+      await show(tester, link);
+      expect(find.byKey(const Key('host-restart')), findsNothing);
+      await tester.tap(find.byKey(const Key('host-onboard-now')));
+      await pumpUntil(tester, () => find.textContaining('上岗了').evaluate().isNotEmpty);
+      expect(link.onboards, ['dev1']);
+    });
+  });
+}
+
+/// One 写入 from the bar, waited out.
+  Future<void> writeOnce(WidgetTester tester) async {
+    await tester.tap(find.byKey(const Key('host-write')));
+    await pumpUntil(tester, () => !tester.widget<FilledButton>(find.byKey(const Key('host-write'))).child.toString().contains('写入中'));
+  }
+
+/// Pumps frames (without waiting out any clock) until [done]; fails after many.
+Future<void> pumpUntil(WidgetTester tester, bool Function() done) async {
+  for (var i = 0; i < 200 && !done(); i++) {
+    await tester.pump();
+  }
+  expect(done(), isTrue, reason: 'never came');
 }

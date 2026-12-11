@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/components_model.dart';
 import 'package:rapp/host_presence.dart';
+import 'package:rapp/host_settings_model.dart' show HostActResult;
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/platform_caps.dart';
@@ -26,6 +27,18 @@ class _State extends MainState {
   _State({required super.hub, required super.data, required super.prefs, super.port, super.monitor});
   final presence = <String, HostPresence>{};
   final said = <String>[];
+
+  /// 立即上岗 by hand (null: as the app does it), and the devices it was asked for.
+  HostActResult? onboardAnswer;
+  final onboards = <String>[];
+
+  @override
+  Future<HostActResult?> onboardHost(String deviceId, {bool reveal = true}) {
+    final a = onboardAnswer;
+    if (a == null) return super.onboardHost(deviceId, reveal: reveal);
+    onboards.add(deviceId);
+    return Future.value(a);
+  }
   _Source? source;
 
   @override
@@ -396,5 +409,89 @@ void main() {
     gate.complete(_stale(5));
     await tester.pump();
     expect(s.said, isEmpty);
+  });
+
+  testWidgets('on but no terminal: 立即上岗 in the menu; at work: 重新上岗…', (tester) async {
+    await boot(tester);
+    s.onboardAnswer = const HostActResult(ok: true);
+    for (final kind in [HostKind.starting, HostKind.failed]) {
+      await present(tester, 'd1', HostPresence(kind, _name, reason: '桌面没登录'));
+      await openMenu(tester);
+      expect(find.byKey(const Key('column-menu-host-restart-d1')), findsNothing);
+      await tester.tap(find.byKey(const Key('column-menu-host-onboard-d1')));
+      await tester.pumpAndSettle();
+    }
+    expect(s.onboards, ['d1', 'd1']);
+    expect(s.said, ['Taichi Mori上岗了', 'Taichi Mori上岗了']);
+    await present(tester, 'd1', const HostPresence(HostKind.on, _name, termId: 'term:pty:h'));
+    await openMenu(tester);
+    expect(find.byKey(const Key('column-menu-host-onboard-d1')), findsNothing);
+    expect(find.descendant(of: find.byKey(const Key('column-menu-host-restart-d1')), matching: find.text('重新上岗…')), findsOneWidget);
+    await closeMenu(tester);
+    // Off: the Host's row wakes it, no second row.
+    await present(tester, 'd1', const HostPresence(HostKind.off, _name));
+    await openMenu(tester);
+    expect(find.byKey(const Key('column-menu-host-onboard-d1')), findsNothing);
+    await closeMenu(tester);
+  });
+
+  testWidgets('立即上岗 through the hub: switched on when off, then host_act onboard, then its card', (tester) async {
+    final saved = caps;
+    caps = PlatformCaps.forOs('ios');
+    addTearDown(() => caps = saved);
+    await boot(tester);
+    final acts = <Map<String, dynamic>>[];
+    final before = t.onSend;
+    var answer = <String, dynamic>{'ok': true, 'act': 'onboard', 'term': 'term:pty:h'};
+    t.onSend = (msg) {
+      if (msg['cmd'] != 'host_act') return before?.call(msg);
+      acts.add(msg);
+      t.emit({...answer, 'event': 'host_act', 'req': msg['req'], 'id': msg['id']});
+    };
+    s.source = _Source();
+    await present(tester, 'd1', const HostPresence(HostKind.off, _name));
+    HostActResult? got;
+    unawaited(s.onboardHost('d1').then((r) => got = r));
+    await tester.runAsync(() async {
+      for (var i = 0; i < 20 && acts.isEmpty; i++) {
+        await flush();
+      }
+    });
+    expect(s.source!.sets, ['host true rev=3']);
+    expect(acts.single, containsPair('act', 'onboard'));
+    expect(acts.single, containsPair('id', 'd1'));
+    await tester.runAsync(() async {
+      for (var i = 0; i < 20 && got == null; i++) {
+        await flush();
+      }
+    });
+    // Answered, but its terminal is not in the list yet: it waits for it, then goes to its card.
+    expect(got, isNull);
+    s.presence['d1'] = const HostPresence(HostKind.on, _name, termId: 'term:pty:h');
+    s.notifyListeners();
+    await tester.pump();
+    await tester.runAsync(() async {
+      for (var i = 0; i < 20 && got == null; i++) {
+        await flush();
+      }
+    });
+    expect(got!.ok, isTrue);
+    expect(s.revealing.value, 'host-slot-d1');
+
+    // The device says why it did not come up: that is the result; no card.
+    s.revealing.value = null;
+    answer = {'ok': false, 'act': 'onboard', 'error': '终端没出来'};
+    s.presence['d1'] = const HostPresence(HostKind.starting, _name);
+    got = null;
+    unawaited(s.onboardHost('d1').then((r) => got = r));
+    await tester.runAsync(() async {
+      for (var i = 0; i < 20 && got == null; i++) {
+        await flush();
+      }
+    });
+    expect((got!.ok, got!.error), (false, '终端没出来'));
+    expect(s.source!.sets, hasLength(1), reason: 'already on: not switched again');
+    expect(s.revealing.value, isNull);
+    await tester.pump(MainState.revealHold);
   });
 }

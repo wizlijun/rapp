@@ -287,6 +287,33 @@ pub fn pin(argv: &[String], hex32: &mut dyn FnMut() -> String) -> Option<(Vec<St
     Some((out, saved::Convo { prog: r.prog.into(), how: "id".into(), value: id }))
 }
 
+/// `argv` (a program's words, as `pin` takes them) made to take up the conversation `c` by its handle, where the table's way
+/// back puts it: with the Host's start command, the one rApp pinned (Host apply-now spec §4). None when its program is not `c`'s,
+/// takes no handle of that kind, is told which conversation already, is not started for one (a subcommand), or is given a
+/// prompt, which would be sent again.
+pub fn back_argv(argv: &[String], c: &saved::Convo) -> Option<Vec<String>> {
+    let typed = argv.iter().map(|a| crate::serve::commands::quote_words(std::slice::from_ref(a), false)).collect::<Option<Vec<_>>>()?;
+    let at = prog_at(&typed)?;
+    let (first, args) = argv[at..].split_first()?;
+    let r = entry(first).filter(|r| r.prog == c.prog)?;
+    let back = r.back.filter(|b| b.takes(&c.how))?;
+    if !tag_ok(&c.value) || args.iter().any(|a| is_flag(a, convo_flags(r))) || asked(&typed.join(" ")) != Asked::Program(None) {
+        return None;
+    }
+    let mut out = argv[..=at].to_vec();
+    match back {
+        Back::Opt { opt, .. } => {
+            out.extend(args.iter().cloned());
+            out.extend([opt.to_string(), c.value.clone()]);
+        }
+        Back::Sub { word } => {
+            out.extend([word.to_string(), c.value.clone()]);
+            out.extend(args.iter().cloned());
+        }
+    }
+    Some(out)
+}
+
 /// A version 4 UUID of 32 lowercase hex digits: the version and variant digits put in.
 fn uuid4(hex: &str) -> String {
     let mut h = hex.as_bytes().to_vec();
@@ -494,9 +521,15 @@ fn sets_variable(word: &str) -> bool {
     })
 }
 
-/// The program in the table called `name`, or with a path to it.
+/// The program in the table called `name`, or with a path to it; a Windows one by its path with `\\` too, and with an `.exe`
+/// or `.cmd` (npm's shim) after it.
 fn entry(name: &str) -> Option<&'static Resume> {
-    TABLE.iter().find(|r| name.rsplit('/').next() == Some(r.prog))
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let base = [".exe", ".cmd"]
+        .iter()
+        .find_map(|x| base.len().checked_sub(x.len()).filter(|&at| base.is_char_boundary(at) && base[at..].eq_ignore_ascii_case(x)).map(|at| &base[..at]))
+        .unwrap_or(base);
+    TABLE.iter().find(|r| base == r.prog)
 }
 
 /// What a command is for.
@@ -992,6 +1025,48 @@ mod tests {
             &[],
         ] {
             assert_eq!(pinned(argv), None, "{argv:?}");
+        }
+    }
+
+    /// A Windows start command names its program by a full path with `\\` and an `.exe` or `.cmd` (npm's shim): it is pinned
+    /// and taken up as `claude` is.
+    #[test]
+    fn a_windows_path_is_the_program_it_names() {
+        let hex = &mut || "0123456789abcdef0123456789abcdef".to_string();
+        for start in [r"C:\Users\u\AppData\Roaming\npm\claude.cmd", r"C:\Tools\claude.EXE", "claude.exe", r"D:\bin\opencode.exe"] {
+            let (pinned, c) = pin(&words(&[start]), hex).unwrap_or_else(|| panic!("not pinned: {start}"));
+            assert_eq!(pinned[0], start);
+            let back = back_argv(&words(&[start]), &c).unwrap_or_else(|| panic!("not taken up: {start}"));
+            assert_eq!(back[..2], words(&[start, if c.prog == "claude" { "--resume" } else { "-s" }])[..], "{start}");
+        }
+        assert!(entry("claude.exe.bak").is_none() && entry(r"C:\x\claudex.cmd").is_none());
+    }
+
+    #[test]
+    fn back_argv_takes_up_a_pinned_conversation() {
+        let hex = &mut || "0123456789abcdef0123456789abcdef".to_string();
+        for start in [&["claude"][..], &["/opt/bin/claude", "--model", "haiku"], &["opencode", "~/p"]] {
+            let (_, c) = pin(&words(start), hex).unwrap();
+            let back = back_argv(&words(start), &c).unwrap();
+            let mut want = words(start);
+            want.extend(words(&[if c.prog == "claude" { "--resume" } else { "-s" }, &c.value]));
+            assert_eq!(back, want, "{start:?}");
+        }
+        let id = convo("claude", "id", "01234567-89ab-4def-8123-456789abcdef");
+        assert_eq!(back_argv(&words(&["env", "A=1", "claude"]), &id), Some(words(&["env", "A=1", "claude", "--resume", &id.value])));
+        assert_eq!(back_argv(&words(&["codex"]), &convo("codex", "tag", "t")), Some(words(&["codex", "resume", "t"])));
+        for (argv, c) in [
+            (&["opencode"][..], id.clone()),
+            (&["claude", "--continue"], id.clone()),
+            (&["claude", "--resume", "x"], id.clone()),
+            (&["claude", "mcp", "list"], id.clone()),
+            (&["claude", "hello"], id.clone()),
+            (&["codex"], convo("codex", "id", "x")),
+            (&["claude"], convo("claude", "id", "-x")),
+            (&["npm"], id.clone()),
+            (&[], id.clone()),
+        ] {
+            assert_eq!(back_argv(&words(argv), &c), None, "{argv:?} {c:?}");
         }
     }
 
