@@ -7,6 +7,7 @@ import '../hub_client.dart' show TermEnded, TermRow;
 import '../term/term_id.dart' show isTermApp;
 import 'card_detail.dart' show CardDetail;
 import 'card_lines.dart';
+import 'card_menu.dart' show CardMenu, detailAction;
 import 'controls.dart' show RappButton;
 import 'fold_more.dart';
 import 'inventory_model.dart';
@@ -276,6 +277,7 @@ class _InventoryListState extends State<InventoryList> {
       status: r.state == null ? null : CardPart(tierLabel(tierOf(r.state))),
       others: [state.deviceName(device), endedWords(now, r)],
     );
+    final detail = CardDetail(lines: lines);
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: SessionCard(
@@ -286,7 +288,8 @@ class _InventoryListState extends State<InventoryList> {
         second: CardSecondLine(lines, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
         spoken: lines.spoken,
         dashed: true,
-        detail: CardDetail(lines: lines),
+        // Its menu (card-menu spec §2): 详情… only; no label, no projects.
+        menu: CardMenu(detail: detail, primary: detailAction(detail)),
         middle: _Action(
           key: Key('inventory-record-$device/${r.key}'),
           label: '看记录',

@@ -404,6 +404,8 @@ void main() {
       await rightClick(tester, 'local-label-com.apple.Safari');
       await tester.tap(find.byKey(const Key('label-reset')));
       await settle(tester);
+      // The row runs once the menu is gone, so the column rebuilds a frame later.
+      await tester.pumpAndSettle();
       expect(m.resets.single, 'com.apple.Safari');
       expect(find.byKey(const Key('local-label-com.apple.Safari')), findsNothing);
     },

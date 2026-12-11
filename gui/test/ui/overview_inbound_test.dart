@@ -4,11 +4,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/labels.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/overview.dart';
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/tokens.dart' show RappTokens;
 
 import '../fakes.dart';
 import 'helpers.dart';
@@ -172,6 +174,29 @@ void main() {
     final sem = tester.getSemantics(inside('inbound-1', find.byType(Semantics)).first);
     expect(sem.label, '正在被接入，a，图形界面，mini', reason: 'app and who, no age: the label must not change every second');
     expect(sem.getSemanticsData().flagsCollection.isButton, isFalse);
+  });
+
+  testWidgets('inbound_menu', (tester) async {
+    final m = _Mon()
+      ..set([inbound(1, 'm1', 'a')])
+      ..labels = const LabelTable(1, {'b': SessionLabel(title: '查文档')});
+    await show(tester, monitor: m);
+    await tester.longPress(find.byKey(const Key('inbound-1')));
+    await tester.pumpAndSettle();
+    final rows = [
+      for (final w in tester.widgetList<InkWell>(
+          find.descendant(of: find.byKey(const Key('card-menu')), matching: find.byType(InkWell))))
+        w.key,
+    ];
+    expect(rows.first, const Key('label-edit'));
+    expect(rows.last, const Key('menu-kick'));
+    final t = RappTokens.of(tester.element(find.byKey(const Key('card-menu'))));
+    expect(tester.widget<Text>(find.descendant(of: find.byKey(const Key('menu-kick')), matching: find.text('断开'))).style?.color,
+        t.danger);
+    // 断开 at once, nothing asked.
+    await tester.tap(find.byKey(const Key('menu-kick')));
+    await tester.pumpAndSettle();
+    expect(m.kicked, [1]);
   });
 
   testWidgets('inbound sessions do not change the counts', (tester) async {

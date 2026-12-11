@@ -399,15 +399,13 @@ void main() {
           builder: (context, _) => LayoutCard(state: s, layout: s.layoutsInOrder.single, index: 0),
         ),
       )));
-      final m = find.byKey(Key('tag-layout-$id'));
-      expect(find.descendant(of: m, matching: find.text('#')), findsOneWidget);
+      final m = find.byKey(Key('more-layout-$id'));
       await tester.tap(m);
       await tester.pump();
       await tester.tap(row(b));
       await tester.pump();
       // Its first project: it stays in 自由区 too.
       expect(s.layoutsInOrder.single.projects, [b.id, freeZoneTag]);
-      expect(find.descendant(of: m, matching: find.text('#2')), findsOneWidget);
       await tester.tap(find.byKey(const Key('tag-row-free-zone')));
       await tester.pump();
       expect(s.layoutsInOrder.single.projects, [b.id]);
@@ -438,7 +436,7 @@ void main() {
           ScopeToast(state: s),
         ]),
       )));
-      await tester.tap(find.byKey(Key('tag-layout-$id')));
+      await tester.tap(find.byKey(Key('more-layout-$id')));
       await tester.pump();
       await tester.tap(row(a));
       await tester.pump();
@@ -449,7 +447,7 @@ void main() {
       await tester.pump();
       expect(s.layoutsInOrder.single.projects, [a.id, b.id]);
       // Tapping 自由区 adds it beside A and B, and takes nothing off; again, and it goes.
-      await tester.tap(find.byKey(Key('tag-layout-$id')));
+      await tester.tap(find.byKey(Key('more-layout-$id')));
       await tester.pump();
       await tester.tap(find.byKey(const Key('tag-row-free-zone')));
       await tester.pump();
