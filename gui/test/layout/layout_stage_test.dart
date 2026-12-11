@@ -449,4 +449,41 @@ void main() {
       expect(find.byKey(Key('cell-$n')), findsOneWidget);
     }
   });
+
+  // SF-261211-04: the line that says who is on the screen stood over the top of the grid, on the cells' title strips.
+  testStage('screen line above the grid: every title strip whole and pressable', (tester) async {
+    final (s, _) = await pictures(tester, ['desktop:', 'b']);
+    s.probes['111'] = DeviceProbe(Lamp.idle, '',
+        apps: AppList('111', 'lan', const [HubApp('desktop:', '桌面')], os: 'macos', capabilities: {'follows_screen': true}));
+    await tester.runAsync(() async {
+      t.emit({'event': 'screen', 'id': '111', 'screen': {'who': 'loginwindow', 'own': false, 'installed': true}});
+      await flush();
+    });
+    s.select('111/desktop:');
+    s.newLayout(LayoutPreset.leftRight);
+    s.placeInCell(2, '111/b');
+    s.focusCellN(1);
+    await show(tester, s);
+    await tester.pump(MainState.screenWait + const Duration(seconds: 1));
+    expect(find.text('屏幕：登录窗口'), findsOneWidget);
+    final line = tester.getRect(find.byKey(const Key('screen-line')));
+    expect(line.top, 0);
+    for (final n in [1, 2]) {
+      final cell = tester.getRect(find.byKey(Key('cell-$n')));
+      expect(cell.top, greaterThanOrEqualTo(line.bottom), reason: 'cell $n starts under the line');
+      expect(cell.overlaps(line), isFalse);
+      expect(inCell(n, find.byKey(const Key('cell-more'))).hitTestable(), findsOneWidget);
+      expect(inCell(n, find.byKey(const Key('cell-title'))).hitTestable(), findsOneWidget);
+    }
+    expect(tester.getRect(find.byKey(const Key('cell-1'))).bottom, 600);
+    expect(find.byKey(const Key('screen-line-action')).hitTestable(), findsOneWidget);
+  });
+
+  testStage('no screen line: the grid has the whole stage, as before', (tester) async {
+    final s = await quad(tester);
+    await show(tester, s);
+    expect(find.byKey(const Key('screen-line')), findsNothing);
+    expect(tester.getRect(find.byKey(const Key('cell-1'))).top, 0);
+    expect(tester.getRect(find.byKey(const Key('cell-4'))).bottom, 600);
+  });
 }

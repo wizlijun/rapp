@@ -14,7 +14,7 @@ import '../term/term_stage.dart' show termTextStyle;
 import '../ui/controls.dart';
 import '../ui/lamp.dart';
 import '../ui/main_state.dart';
-import '../ui/stage.dart' show keyboardLift, stageOverlays;
+import '../ui/stage.dart' show ScreenLineBarOf, aboveStage, keyboardLift, stageOverlays;
 import '../ui/tokens.dart';
 import 'cell_body.dart';
 import 'cell_menu.dart';
@@ -49,7 +49,9 @@ class _LayoutStageState extends State<LayoutStage> {
           if (l == null) return const SizedBox.shrink();
           final drag = _drag;
           final root = drag == null ? l.root : l.setRatio(drag.path, drag.ratio, l.shapeAt).root;
-          return LayoutBuilder(builder: (context, c) {
+          // Who is on the screen of the focus cell's desktop: a row above the grid, clear of the title strips.
+          final bar = state.screenLineBar(state.recordFor(state.currentKey ?? ''));
+          return aboveStage(bar, LayoutBuilder(builder: (context, c) {
             final size = c.biggest;
             final focus = state.focusCell;
             final one = state.layoutZoom || narrowStage(size);
@@ -59,7 +61,8 @@ class _LayoutStageState extends State<LayoutStage> {
             final view = CellBody.resolve(context, state, state.currentKey, fullscreen: widget.fullscreen);
             final overlays = stageOverlays(context,
                 state: state, rec: view.rec, rs: view.rs, term: view.term, picture: view.picture, full: view.full,
-                keyboard: keyboardLift(MediaQuery.of(context), fullscreen: widget.fullscreen));
+                keyboard: keyboardLift(MediaQuery.of(context), fullscreen: widget.fullscreen),
+                screenLine: false);
             return Stack(children: [
               for (final cell in cellsOf(root))
                 if (rects[cell.n] case final r?)
@@ -96,7 +99,7 @@ class _LayoutStageState extends State<LayoutStage> {
                 ),
               ...overlays,
             ]);
-          });
+          }));
         },
       );
 }
