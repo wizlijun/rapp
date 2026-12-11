@@ -5,6 +5,7 @@ use crate::ipc::{self, Gone};
 use crate::out::Out;
 use rapp_patrol::config::{Config, NO_CONFIG};
 use rapp_patrol::install::{self, Harness};
+use rapp_patrol::rename::{self, Applied, ApplyError, Move, Plan};
 use rapp_patrol::tools::PROGRAM_RULE;
 use rapp_patrol::round::{self, Emit, Patrol};
 use rapp_patrol::summary;
@@ -31,6 +32,8 @@ pub enum What {
     Patrol { dry: bool },
     Install { harness: Harness },
     Profile,
+    /// `rapp host rename` (english-names spec §4.3): without `yes` only the list.
+    Rename { yes: bool },
 }
 
 #[derive(Debug, PartialEq, Default)]
@@ -39,18 +42,20 @@ pub struct Opts {
     pub json: bool,
 }
 
-pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install 或 profile";
+pub const VERBS: &str = "init、status、diff、decide、rules、emit、patrol、install、profile 或 rename";
 
 pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
     let Some((verb, rest)) = args.split_first() else { return Err(format!("要写 {VERBS}")) };
     let mut o = Opts::default();
     let (mut dry, mut force, mut level, mut harness, mut words) = (false, false, None, None, Vec::new());
+    let mut yes = false;
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => o.json = true,
             "--dir" => o.dir = Some(it.next().ok_or("--dir 后面要写目录")?.into()),
             "--dry-run" if verb == "patrol" => dry = true,
+            "--yes" if verb == "rename" => yes = true,
             "--force" if verb == "emit" => force = true,
             "--level" if verb == "emit" => level = Some(it.next().ok_or("--level 后面要写 info、ask 或 clear")?.clone()),
             "--harness" if verb == "install" => harness = Some(it.next().ok_or("--harness 后面要写 AI 工具的程序名，比如 claude")?.clone()),
@@ -70,6 +75,7 @@ pub fn parse(args: &[String]) -> Result<(What, Opts), String> {
         "rules" => none(What::Rules, &words)?,
         "patrol" => none(What::Patrol { dry }, &words)?,
         "profile" => none(What::Profile, &words)?,
+        "rename" => none(What::Rename { yes }, &words)?,
         "install" => {
             let h = harness.ok_or("要写 --harness <程序名>，比如 --harness claude")?;
             let harness = Harness::parse(&h).ok_or(format!("{PROGRAM_RULE}：{h}"))?;
@@ -206,9 +212,12 @@ pub async fn run(what: What, o: Opts) {
             if let Some((f, n)) = &i.imported {
                 lines.push(format!("已从 {f} 导入 {n} 个汇报 key 的发送记录"));
             }
+            if !i.old_names.is_empty() {
+                lines.push(format!("这个目录还在用中文文件名（{}）。想换成英文名，运行 rapp host rename 先看要改什么", i.old_names.join("、")));
+            }
             let imported = i.imported.as_ref().map(|(f, n)| json!({"file": f, "keys": n}));
             out.ok(
-                json!({"dir": dir, "config_written": i.config_written, "terms": i.terms, "decide": i.decide, "rules": i.rules, "imported": imported}),
+                json!({"dir": dir, "config_written": i.config_written, "terms": i.terms, "decide": i.decide, "rules": i.rules, "imported": imported, "old_names": i.old_names}),
                 &lines.join("\n"),
             )
         }
@@ -289,6 +298,7 @@ pub async fn run(what: What, o: Opts) {
             let text = summary::text(&v);
             out.ok(v, &text)
         }
+        What::Rename { yes } => rename_cmd(out, &dir, yes),
         What::Install { harness } => {
             let w = install::install(&dir, &harness).unwrap_or_else(|e| out.fail("failed", &e, None));
             let lines: Vec<String> = w
@@ -299,6 +309,114 @@ pub async fn run(what: What, o: Opts) {
                 .collect();
             out.ok(json!({"wrote": w.wrote, "removed": w.removed}), &lines.join("\n"))
         }
+    }
+}
+
+fn moves_json(m: &[Move]) -> Value {
+    json!(m.iter().map(|m| json!({"from": m.from, "to": m.to})).collect::<Vec<_>>())
+}
+
+fn plan_json(p: &Plan) -> Value {
+    json!({
+        "moves": moves_json(&p.moves),
+        "edits": p.edits.iter().map(|e| json!({"file": e.file, "to": e.to, "count": e.count})).collect::<Vec<_>>(),
+        "unknown": moves_json(&p.unknown),
+        "conflicts": moves_json(&p.conflicts),
+        "links": p.links,
+    })
+}
+
+fn move_line(m: &Move) -> String {
+    if m.from == m.to {
+        format!("  {}", m.from)
+    } else {
+        format!("  {} → {}", m.from, m.to)
+    }
+}
+
+/// The lines of the names not in the table, when there are any.
+fn unknown_lines(p: &Plan, head: &str) -> Vec<String> {
+    if p.unknown.is_empty() {
+        return Vec::new();
+    }
+    std::iter::once(head.to_string()).chain(p.unknown.iter().map(move_line)).collect()
+}
+
+/// What `rapp host rename` without `--yes` prints.
+fn rename_preview(p: &Plan) -> String {
+    if p.is_empty() {
+        let mut l = vec!["没有要改的：这个目录已经用英文名了。".to_string()];
+        l.extend(unknown_lines(p, "认不出的中文名，留着没动："));
+        return l.join("\n");
+    }
+    let mut l = Vec::new();
+    if !p.moves.is_empty() {
+        l.push(format!("要改名 {} 个：", p.moves.len()));
+        l.extend(p.moves.iter().map(move_line));
+    }
+    if !p.edits.is_empty() {
+        l.push(format!("要改引用 {} 处，在 {} 个文件里：", p.replaced(), p.edits.len()));
+        l.extend(p.edits.iter().map(|e| format!("  {}：{} 处", e.file, e.count)));
+    }
+    l.extend(unknown_lines(p, "认不出的中文名，只挪位置、不改名："));
+    if !p.conflicts.is_empty() {
+        l.push("这些新名字已经有了（大小写不同也算），不能改：".into());
+        l.extend(p.conflicts.iter().map(move_line));
+    }
+    if !p.links.is_empty() {
+        l.push("这些是链接，不会跟着改：".into());
+        l.extend(p.links.iter().map(|f| format!("  {f}")));
+    }
+    if p.blocked() {
+        l.push("只是列出来，没有改动。先处理上面这几个（合并内容、删掉一个，链接换成普通文件），再运行 rapp host rename --yes".into());
+    } else {
+        l.push("只是列出来，没有改动。确认后运行：rapp host rename --yes".into());
+        l.push("改的时候最好等 Host 空下来：它正在写的文件变了，rename 会停下并恢复原样。".into());
+    }
+    l.join("\n")
+}
+
+/// What `rapp host rename --yes` prints when it is done.
+fn rename_done(p: &Plan, backup: &Path, warnings: &[String]) -> String {
+    let mut l = vec![format!("改了 {} 个名、{} 处引用。", p.moves.len(), p.replaced()), format!("备份在：{}", backup.display())];
+    l.extend(unknown_lines(p, "认不出的中文名还在："));
+    l.push("Host 下一轮巡检会收到通知，重读 CLAUDE.md 和技能。".into());
+    l.extend(warnings.iter().cloned());
+    l.join("\n")
+}
+
+fn rename_cmd(out: Out, dir: &Path, yes: bool) -> ! {
+    needs_config(out, dir);
+    if !yes {
+        let p = rename::plan(dir).unwrap_or_else(|e| out.fail("failed", &e, None));
+        let mut v = plan_json(&p);
+        v["done"] = json!(false);
+        if p.blocked() {
+            out.fail_with("conflict", &rename_preview(&p), v);
+        }
+        out.ok(v, &rename_preview(&p))
+    }
+    let tag = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    match rename::apply(dir, &tag) {
+        Ok(Applied::Nothing) => {
+            let p = rename::plan(dir).unwrap_or_default();
+            let mut v = plan_json(&p);
+            v["done"] = json!(false);
+            out.ok(v, &rename_preview(&p))
+        }
+        Ok(Applied::Done { plan, backup, warnings }) => {
+            let mut v = plan_json(&plan);
+            v["done"] = json!(true);
+            v["backup"] = json!(backup);
+            v["warnings"] = json!(warnings);
+            out.ok(v, &rename_done(&plan, &backup, &warnings))
+        }
+        Err(ApplyError::Conflicts(p)) => {
+            let mut v = plan_json(&p);
+            v["done"] = json!(false);
+            out.fail_with("conflict", &rename_preview(&p), v)
+        }
+        Err(ApplyError::Failed(e)) => fail_of(out, &e),
     }
 }
 
@@ -390,6 +508,8 @@ mod tests {
         assert_eq!(p("install --harness agy").unwrap().0, h("agy"));
         assert_eq!(p("install --harness gemini").unwrap().0, h("gemini"), "one the table does not have");
         assert_eq!(p("profile").unwrap().0, What::Profile);
+        assert_eq!(p("rename").unwrap().0, What::Rename { yes: false });
+        assert_eq!(p("rename --yes --json --dir x").unwrap(), (What::Rename { yes: true }, Opts { dir: Some(PathBuf::from("x")), json: true }));
         assert_eq!(p("profile --json --dir x").unwrap(), (What::Profile, Opts { dir: Some(PathBuf::from("x")), json: true }));
         assert_eq!(
             p("emit decide-7 问题 --level ask --force").unwrap().0,
@@ -405,6 +525,8 @@ mod tests {
             ("patrol --force", "不认识的选项"),
             ("diff x", "多写了"),
             ("profile zq", "多写了"),
+            ("rename x", "多写了"),
+            ("patrol --yes", "不认识的选项"),
             ("emit Key t", "键只能"),
             ("emit k", "要写文字"),
             ("emit k t --level done", "--level 只能"),
@@ -429,6 +551,34 @@ mod tests {
     }
 
     #[test]
+    fn rename_text_lists_what_it_does() {
+        use rapp_patrol::rename::{Edit, Move, Plan};
+        let mv = |f: &str, t: &str| Move { from: f.into(), to: t.into() };
+        let mut p = Plan {
+            moves: vec![mv("等你定.md", "ASK.md"), mv("实验/监看-A.md", "lab/监看-A.md")],
+            edits: vec![Edit { file: "CLAUDE.md".into(), to: "CLAUDE.md".into(), count: 3 }, Edit { file: "等你定.md".into(), to: "ASK.md".into(), count: 1 }],
+            unknown: vec![mv("实验/监看-A.md", "lab/监看-A.md"), mv("lab/用量.csv", "lab/用量.csv")],
+            conflicts: vec![],
+            links: vec![],
+        };
+        let t = rename_preview(&p);
+        for want in ["要改名 2 个", "  等你定.md → ASK.md", "要改引用 4 处，在 2 个文件里", "  CLAUDE.md：3 处", "认不出的中文名", "  实验/监看-A.md → lab/监看-A.md", "  lab/用量.csv", "rapp host rename --yes"] {
+            assert!(t.contains(want), "{want}\n{t}");
+        }
+        assert!(t.contains("没有改动"), "{t}");
+        p.conflicts.push(mv("现状.md", "STATUS.md"));
+        let t = rename_preview(&p);
+        assert!(t.contains("已经有了") && t.contains("  现状.md → STATUS.md") && t.contains("先处理"), "{t}");
+        p.links.push("实验/x.md".into());
+        let t = rename_preview(&p);
+        assert!(t.contains("是链接") && t.contains("  实验/x.md"), "{t}");
+        let t = rename_preview(&Plan::default());
+        assert!(t.starts_with("没有要改的"), "{t}");
+        let t = rename_done(&p, Path::new("/h/.rapp-host/rename-backup-1"), &["记录没更新".into()]);
+        assert!(t.contains("改了 2 个名、4 处引用") && t.contains("/h/.rapp-host/rename-backup-1") && t.contains("重读") && t.contains("记录没更新"), "{t}");
+    }
+
+    #[test]
     fn dir_order() {
         let cwd = std::env::temp_dir();
         let (a, b) = if cfg!(windows) { (r"C:\a", r"C:\b") } else { ("/a", "/b") };
@@ -440,7 +590,7 @@ mod tests {
 
     #[test]
     fn the_usage_has_the_host_lines() {
-        for w in ["rapp host init", "rapp host patrol", "rapp host install --harness <程序名>", "rapp host emit", "rapp host profile"] {
+        for w in ["rapp host init", "rapp host patrol", "rapp host install --harness <程序名>", "rapp host emit", "rapp host profile", "rapp host rename [--yes]"] {
             assert!(crate::args::USAGE.contains(w), "{w}");
         }
     }
