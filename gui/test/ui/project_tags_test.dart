@@ -1,5 +1,6 @@
 // The 「#」 on every card (scope spec §5.1): a tick list of the projects and 自由区, ticks at once, 新项目…, the undo toast
 // when the current project comes off, the same list on a right-click; and the MainState calls under it.
+import 'dart:async' show unawaited;
 import 'dart:io';
 
 import 'package:flutter/gestures.dart' show kSecondaryButton;
@@ -10,6 +11,7 @@ import 'package:rapp/hub_client.dart';
 import 'package:rapp/layout/layout_card.dart';
 import 'package:rapp/layout/layout_model.dart';
 import 'package:rapp/paths.dart';
+import 'package:rapp/ui/card_menu.dart' show CardMenu, showCardMenu;
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/project_tags.dart';
@@ -300,10 +302,10 @@ void main() {
       await tester.pump();
       expect(find.text('新项目…'), findsOneWidget);
       await tester.tap(find.byKey(const Key('tag-new')));
-      await tester.pump();
+      await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('tag-new-name')), 'C');
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await tester.pump();
+      await tester.tap(find.byKey(const Key('tag-new-ok')));
+      await tester.pumpAndSettle();
       final c = s.projects.singleWhere((p) => p.name == 'C');
       expect(s.projectsOf('111/t3').map((p) => p.id), [c.id]);
       expect(s.scope, Scope.project(a.id));
@@ -474,6 +476,246 @@ void main() {
       final inFree = s.newLayout(LayoutPreset.one);
       expect(s.layoutsInOrder.firstWhere((l) => l.id == inFree).projects, isEmpty);
       await s.flushLayout();
+    });
+  });
+
+  group('menu project section', () {
+    ProjectTarget t3() => ProjectTarget.session(s, '111/t3', const AppRef('111', 't3', 't3'));
+    Finder inMenu(Finder f) => find.descendant(of: find.byKey(const Key('card-menu')), matching: f);
+    Finder anyRow() => find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('tag-row-'));
+
+    /// The window [width] wide: under 600 the menu is a sheet from the bottom.
+    void window(WidgetTester tester, double width) {
+      tester.view.physicalSize = Size(width, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+
+    Future<void> openMenu(WidgetTester tester, ProjectTarget target) async {
+      unawaited(showCardMenu(tester.element(find.byType(SessionsTab)), const Offset(10, 10), CardMenu(projects: target)));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> close(WidgetTester tester) async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('card-menu')), findsNothing);
+    }
+
+    testWidgets('either_or: 所有项目 hides the ticks and keeps them; 选中的项目 brings them back', (tester) async {
+      window(tester, 360);
+      final (a!, _) = await scoped(tester);
+      await openMenu(tester, t3());
+      expect(inMenu(find.byKey(const Key('menu-projects-title'))), findsOneWidget);
+      expect(inMenu(find.text('显示在')), findsOneWidget);
+      expect(inMenu(find.text('所有项目')), findsOneWidget);
+      expect(inMenu(find.text('选中的项目')), findsOneWidget);
+      expect(find.byKey(const Key('menu-chosen-on')), findsOneWidget);
+      expect(find.byKey(const Key('menu-everywhere-on')), findsNothing);
+      await tester.tap(row(a));
+      await tester.pump();
+      expect(tick(a), findsOneWidget);
+      await tester.tap(find.byKey(const Key('menu-everywhere')));
+      await tester.pump();
+      expect(s.isEverywhere('111/t3'), isTrue);
+      expect(find.byKey(const Key('menu-everywhere-on')), findsOneWidget);
+      expect(find.byKey(const Key('menu-chosen-on')), findsNothing);
+      expect(row(a), findsNothing);
+      expect(find.byKey(const Key('tag-new')), findsNothing);
+      expect(find.byKey(const Key('card-menu')), findsOneWidget, reason: 'a pick in the section keeps the menu');
+      expect(s.projectsOf('111/t3').map((p) => p.id), [a.id]);
+      await tester.tap(find.byKey(const Key('menu-chosen')));
+      await tester.pump();
+      expect(s.isEverywhere('111/t3'), isFalse);
+      expect(tick(a), findsOneWidget);
+      expect(s.projectsOf('111/t3').map((p) => p.id), [a.id]);
+      await close(tester);
+      await done(tester);
+    });
+
+    testWidgets('new_project_dialog: 新项目… asks for a name, makes it, ticks it; the menu and the scope stay',
+        (tester) async {
+      final (a!, _) = await scoped(tester);
+      s.switchProject(a.id);
+      await tester.pump();
+      await openMenu(tester, t3());
+      await tester.tap(find.byKey(const Key('tag-new')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byKey(const Key('tag-new-name')), findsOneWidget);
+      expect(find.text('新项目的名字'), findsOneWidget);
+      // An empty name does not close it.
+      await tester.tap(find.byKey(const Key('tag-new-ok')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('tag-new-name')), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('tag-new-name')), 'C');
+      await tester.tap(find.byKey(const Key('tag-new-ok')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      final c = s.projects.singleWhere((p) => p.name == 'C');
+      expect(s.projectsOf('111/t3').map((p) => p.id), [c.id]);
+      expect(tick(c), findsOneWidget);
+      expect(find.byKey(const Key('card-menu')), findsOneWidget);
+      expect(s.scope, Scope.project(a.id));
+      // 取消 makes nothing; Enter makes it as 建立 does.
+      await tester.tap(find.byKey(const Key('tag-new')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('tag-new-name')), 'X');
+      await tester.tap(find.byKey(const Key('tag-new-cancel')));
+      await tester.pumpAndSettle();
+      expect(s.projects.where((p) => p.name == 'X'), isEmpty);
+      await tester.tap(find.byKey(const Key('tag-new')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('tag-new-name')), 'D');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      final d = s.projects.singleWhere((p) => p.name == 'D');
+      expect(s.projectsOf('111/t3').map((p) => p.id), [c.id, d.id]);
+      await close(tester);
+      await done(tester);
+    });
+
+    testWidgets('more_than_six_collapses: 7 projects fold into 「显示在 ▸」; a sheet turns a page, a window opens beside',
+        (tester) async {
+      window(tester, 360);
+      final (a!, _) = await scoped(tester);
+      for (final n in ['C', 'D', 'E', 'F']) {
+        project(n, []);
+      }
+      await tester.pump();
+      // Six: listed in the menu.
+      await openMenu(tester, t3());
+      expect(find.byKey(const Key('menu-projects-more')), findsNothing);
+      expect(anyRow(), findsNWidgets(7), reason: 'six projects and 自由区');
+      await close(tester);
+      project('G', []);
+      await tester.pump();
+      await openMenu(tester, t3());
+      final more = find.byKey(const Key('menu-projects-more'));
+      expect(more, findsOneWidget);
+      expect(find.descendant(of: more, matching: find.text('显示在 ▸')), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const Key('menu-projects-summary'))).data, '自由区');
+      expect(anyRow(), findsNothing);
+      expect(find.byKey(const Key('menu-everywhere')), findsNothing);
+      // A sheet: the next page in it, a back arrow on top.
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      expect(anyRow(), findsNWidgets(8));
+      expect(more, findsNothing);
+      final back = find.byTooltip(MaterialLocalizations.of(tester.element(anyRow().first)).backButtonTooltip);
+      expect(back, findsOneWidget);
+      await tester.tap(row(a));
+      await tester.pump();
+      expect(tick(a), findsOneWidget, reason: 'a tick keeps the page');
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(more, findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const Key('menu-projects-summary'))).data, 'A');
+      await close(tester);
+
+      // A wide window: the right arrow opens it beside the row, the left arrow goes back; a tap opens it too.
+      window(tester, 1000);
+      await tester.pump();
+      await openMenu(tester, t3());
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(anyRow(), findsNWidgets(8));
+      expect(more, findsOneWidget, reason: 'the menu stays under it');
+      expect(tester.getTopLeft(row(a)).dx, greaterThanOrEqualTo(tester.getTopRight(more).dx - 1));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      expect(anyRow(), findsNothing);
+      expect(more, findsOneWidget);
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      expect(anyRow(), findsNWidgets(8));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      expect(anyRow(), findsNothing);
+      await close(tester);
+      await done(tester);
+    });
+
+    test('summary_words: 所有项目, 自由区, the one project, N 个项目', () async {
+      await boot();
+      final a = project('A', []);
+      final b = project('B', []);
+      expect(projectsSummary([a.id, allProjectsTag], s.projects), '所有项目');
+      expect(projectsSummary([], s.projects), '自由区');
+      expect(projectsSummary(['gone'], s.projects), '自由区');
+      expect(projectsSummary([a.id, freeZoneTag], s.projects), 'A');
+      expect(projectsSummary([a.id, b.id], s.projects), '2 个项目');
+    });
+
+    testWidgets('back_to_chosen_leaves_scope_with_undo: 选中的项目 takes it out of A; 撤销 puts 所有项目 back',
+        (tester) async {
+      window(tester, 360);
+      final (a!, _) = await scoped(tester);
+      s.switchProject(a.id);
+      s.setEverywhere('111/t3', true);
+      await tester.pump();
+      expect(card('session', 't3'), findsOneWidget);
+      await openMenu(tester, t3());
+      expect(find.byKey(const Key('menu-everywhere-on')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('menu-chosen')));
+      await tester.pump();
+      expect(s.isEverywhere('111/t3'), isFalse);
+      expect(card('session', 't3'), findsOneWidget, reason: 'it moves only once the menu closes');
+      await close(tester);
+      expect(card('session', 't3'), findsNothing);
+      expect(s.toast?.text, 't3 已移出 A');
+      expect(find.byKey(const Key('toast')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('toast-undo')));
+      await tester.pump();
+      expect(s.isEverywhere('111/t3'), isTrue);
+      expect(card('session', 't3'), findsOneWidget);
+      await done(tester);
+    });
+
+    testWidgets('device_target: its own 自由区 tick, its own 所有项目; no toast', (tester) async {
+      final (a!, _) = await scoped(tester);
+      s.switchProject(a.id);
+      await tester.pump();
+      await openMenu(tester, ProjectTarget.device(s, '222'));
+      expect(find.byKey(const Key('tag-on-free-zone')), findsNothing, reason: 'no project does not put a device in 自由区');
+      await tester.tap(find.byKey(const Key('tag-row-free-zone')));
+      await tester.pump();
+      expect(s.deviceInFreeZone('222'), isTrue);
+      expect(find.byKey(const Key('tag-on-free-zone')), findsOneWidget);
+      await tester.tap(row(a));
+      await tester.pump();
+      expect(s.projectsOfDevice('222'), [a.id]);
+      await tester.tap(find.byKey(const Key('tag-row-free-zone')));
+      await tester.pump();
+      expect(s.deviceInFreeZone('222'), isFalse);
+      await tester.tap(find.byKey(const Key('menu-everywhere')));
+      await tester.pump();
+      expect(s.deviceEverywhere('222'), isTrue);
+      expect(row(a), findsNothing);
+      await tester.tap(find.byKey(const Key('menu-chosen')));
+      await tester.pump();
+      expect(s.deviceEverywhere('222'), isFalse);
+      expect(tick(a), findsOneWidget);
+      await tester.tap(row(a));
+      await tester.pump();
+      expect(s.projectsOfDevice('222'), isEmpty);
+      await close(tester);
+      expect(s.toast, isNull, reason: 'a device column says nothing as it leaves (as before)');
+      await done(tester);
+    });
+
+    testWidgets('a layout: 所有项目 is its tag', (tester) async {
+      await scoped(tester);
+      final id = s.newLayout(LayoutPreset.one);
+      await openMenu(tester, ProjectTarget.layout(s, id));
+      await tester.tap(find.byKey(const Key('menu-everywhere')));
+      await tester.pump();
+      expect(s.layoutsInOrder.single.projects, [allProjectsTag]);
+      expect(s.isEverywhere('layout:$id'), isTrue);
+      await close(tester);
+      await tester.runAsync(s.flushLayout);
+      await done(tester);
     });
   });
 

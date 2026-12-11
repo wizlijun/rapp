@@ -2299,7 +2299,7 @@ void main() {
     await tester.tap(find.byKey(const Key('tag-new')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('tag-new-name')), '丙');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.tap(find.byKey(const Key('tag-new-ok')));
     await tester.pumpAndSettle();
     final c = s.projects.firstWhere((x) => x.name == '丙');
     expect(s.projectsOfDevice('m2'), [p.a, p.b, c.id]);

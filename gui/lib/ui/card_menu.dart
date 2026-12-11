@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 
 import 'card_detail.dart';
 import 'card_lines.dart' show CardKindIcon;
+import 'project_tags.dart' show ProjectSection, ProjectTarget, withProjectHold;
 import 'session_block.dart' show LabelDialog, LabelEdit;
 import 'tokens.dart';
 
@@ -33,7 +34,8 @@ class CardMenuAction {
 }
 
 /// What a card's menu holds (spec §3.2): [detail] for the preview and 「详情…」, the default item [primary] first, the
-/// card's own [actions], the label rows ([labels]) and 「详情…」 (when [offerDetail]), then [destructive] last in red.
+/// card's own [actions], the label rows ([labels]) and 「详情…」 (when [offerDetail]), the projects part for [projects]
+/// (spec §3.3; none while there is no project), then [destructive] last in red.
 class CardMenu {
   const CardMenu({
     this.detail,
@@ -42,6 +44,7 @@ class CardMenu {
     this.destructive = const [],
     this.labels,
     this.offerDetail = true,
+    this.projects,
   });
   final CardDetail? detail;
   final CardMenuAction? primary;
@@ -49,6 +52,7 @@ class CardMenu {
   final List<CardMenuAction> destructive;
   final LabelEdit? labels;
   final bool offerDetail;
+  final ProjectTarget? projects;
 }
 
 /// The menu's groups in order, each under a thin rule; an empty one is not drawn. The default item is not repeated
@@ -121,7 +125,8 @@ const _menuWidth = 280.0;
 
 /// Opens [menu] at [at] (global): beside it on a window at least [cardDetailSheetBelow] wide, else a sheet from the
 /// bottom. [preview]: the card's fixed preview on top (not on a right-click). A tap outside or Esc closes it; a row
-/// closes it, and once it is gone the row's [CardMenuAction.onPick] runs. Done once that is done.
+/// closes it, and once it is gone the row's [CardMenuAction.onPick] runs. Done once that is done. Until then the card
+/// of [CardMenu.projects] stays where it is ([withProjectHold]).
 Future<void> showCardMenu(BuildContext context, Offset at, CardMenu menu, {bool preview = true}) async {
   final nav = Navigator.of(context);
   final wide = MediaQuery.sizeOf(context).width >= cardDetailSheetBelow;
@@ -130,7 +135,7 @@ Future<void> showCardMenu(BuildContext context, Offset at, CardMenu menu, {bool 
   final TransitionRoute<CardMenuAction> route;
   if (wide) {
     final box = nav.context.findRenderObject() as RenderBox?;
-    route = _CardMenuRoute(
+    route = _CardMenuRoute<CardMenuAction>(
       at: box == null ? at : box.globalToLocal(at),
       label: MaterialLocalizations.of(context).modalBarrierDismissLabel,
       builder: (_) => themes.wrap(body),
@@ -146,15 +151,46 @@ Future<void> showCardMenu(BuildContext context, Offset at, CardMenu menu, {bool 
       ),
     );
   }
-  final picked = await nav.push(route);
-  if (picked == null) return;
-  // Off the screen first: what the row opens (a dialog, a list) comes up over the card, not over the menu.
-  await route.completed;
-  await picked.onPick(context.mounted ? context : nav.context, at);
+  final target = menu.projects;
+  await withProjectHold(target, target?.name ?? '', () async {
+    final picked = await nav.push(route);
+    if (picked == null) return;
+    // Off the screen first: what the row opens (a dialog, a list) comes up over the card, not over the menu.
+    await route.completed;
+    await picked.onPick(context.mounted ? context : nav.context, at);
+  });
+}
+
+/// A next level of the menu on a wide window ([child]: the projects part folded into 「显示在 ▸」), laid at [at]
+/// (global: the right end of the row that opened it). A tap outside, Esc or the left arrow closes it.
+Future<void> showCardSubmenu(BuildContext context, Offset at, Widget child) {
+  final nav = Navigator.of(context);
+  final themes = InheritedTheme.capture(from: context, to: nav.context);
+  final box = nav.context.findRenderObject() as RenderBox?;
+  return nav.push(_CardMenuRoute<void>(
+    at: box == null ? at : box.globalToLocal(at),
+    label: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    builder: (c) => themes.wrap(_MenuPanel(
+      key: const Key('card-submenu'),
+      child: _MenuKeys(
+        back: () => Navigator.pop(c),
+        child: SingleChildScrollView(padding: const EdgeInsets.symmetric(vertical: 4), child: child),
+      ),
+    )),
+  ));
+}
+
+/// Turns the menu's sheet (a phone) to [page], a back arrow on top that turns it back. False where the menu is not a
+/// sheet (a wide window: open a submenu, [showCardSubmenu]).
+bool openCardMenuPage(BuildContext context, Widget page) {
+  final menu = context.findAncestorStateOfType<_CardMenuBodyState>();
+  if (menu == null || menu.widget.wide) return false;
+  menu.open(page);
+  return true;
 }
 
 /// The menu on a wide window: no shade, gone on a tap outside or Esc, laid at [at] and kept on screen.
-class _CardMenuRoute extends PopupRoute<CardMenuAction> {
+class _CardMenuRoute<T> extends PopupRoute<T> {
   _CardMenuRoute({required this.at, required this.label, required this.builder});
   final Offset at;
   final String label;
@@ -199,8 +235,9 @@ class _At extends SingleChildLayoutDelegate {
 }
 
 /// The menu itself: the preview (fixed), then the rows (they scroll when they do not fit). Focus starts on the first
-/// row; up and down walk the rows, Enter picks.
-class _CardMenuBody extends StatelessWidget {
+/// row; up and down walk the rows, Enter picks. On a phone's sheet the projects part folded into 「显示在 ▸」 opens as
+/// a page of the sheet ([openCardMenuPage]).
+class _CardMenuBody extends StatefulWidget {
   const _CardMenuBody({required this.menu, required this.preview, required this.wide});
   final CardMenu menu;
   final bool preview, wide;
@@ -208,7 +245,48 @@ class _CardMenuBody extends StatelessWidget {
   static const rowHeight = 44.0;
 
   @override
+  State<_CardMenuBody> createState() => _CardMenuBodyState();
+}
+
+class _CardMenuBodyState extends State<_CardMenuBody> {
+  /// The page the sheet is turned to; null: the menu.
+  Widget? _page;
+
+  void open(Widget page) => setState(() => _page = page);
+
+  void _back() => setState(() => _page = null);
+
+  /// [page] in the sheet, a back arrow (and the left arrow) to the menu.
+  Widget _sheetPage(BuildContext context, Widget page) => SafeArea(
+        key: const Key('card-menu'),
+        child: _MenuKeys(
+          back: _back,
+          focus: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: IconButton(
+                  key: const Key('card-menu-back'),
+                  autofocus: true,
+                  tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: _back,
+                ),
+              ),
+              Flexible(child: SingleChildScrollView(padding: const EdgeInsets.only(bottom: 4), child: page)),
+            ],
+          ),
+        ),
+      );
+
+  @override
   Widget build(BuildContext context) {
+    if (_page case final page?) return _sheetPage(context, page);
+    final menu = widget.menu;
+    final wide = widget.wide;
     final t = RappTokens.of(context);
     final theme = Theme.of(context);
     final rule = Divider(height: 9, thickness: 1, color: t.line);
@@ -235,7 +313,7 @@ class _CardMenuBody extends StatelessWidget {
           autofocus: autofocus,
           onTap: a.enabled ? () => Navigator.pop(context, a) : null,
           child: SizedBox(
-            height: rowHeight,
+            height: _CardMenuBody.rowHeight,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Row(children: [
@@ -255,21 +333,34 @@ class _CardMenuBody extends StatelessWidget {
       );
     }
 
+    List<Widget> rowsOf(List<CardMenuAction> list, bool danger) => [
+          for (final a in list) ...[
+            row(a, danger),
+            if (identical(a, lastLabel))
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: Text('设备离线，连上后再改', style: theme.textTheme.bodySmall?.copyWith(color: t.muted)),
+              ),
+          ],
+        ];
+
+    // The projects part goes after the label rows and 「详情…」, before the red ones.
+    final target = menu.projects;
+    final blocks = [
+      for (final (list, danger) in groups)
+        if (!danger) rowsOf(list, false),
+      if (target != null && target.state.projects.isNotEmpty) [ProjectSection(key: const Key('tag-list'), target: target)],
+      for (final (list, danger) in groups)
+        if (danger) rowsOf(list, true),
+    ];
     final rows = <Widget>[
-      for (final (i, (list, danger)) in groups.indexed) ...[
+      for (final (i, block) in blocks.indexed) ...[
         if (i > 0) rule,
-        for (final a in list) ...[
-          row(a, danger),
-          if (identical(a, lastLabel))
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-              child: Text('设备离线，连上后再改', style: theme.textTheme.bodySmall?.copyWith(color: t.muted)),
-            ),
-        ],
+        ...block,
       ],
     ];
     final d = menu.detail;
-    final top = preview && d != null;
+    final top = widget.preview && d != null;
     final side = wide ? 12.0 : 20.0;
     final content = Column(
       mainAxisSize: MainAxisSize.min,
@@ -287,23 +378,57 @@ class _CardMenuBody extends StatelessWidget {
         ),
       ],
     );
-    final walk = Shortcuts(
+    // No row to start on (only the projects part, or every row grey): the menu as a whole, so the keys still work.
+    final walk = _MenuKeys(focus: !focused, child: content);
+    if (!wide) return SafeArea(key: const Key('card-menu'), child: walk);
+    return _MenuPanel(key: const Key('card-menu'), child: walk);
+  }
+}
+
+/// The menu's keys: up and down walk the rows; the left arrow goes [back] (from a page or a submenu). With [focus],
+/// focus starts on the whole, for when no row takes it.
+class _MenuKeys extends StatelessWidget {
+  const _MenuKeys({required this.child, this.back, this.focus = true});
+  final Widget child;
+  final VoidCallback? back;
+  final bool focus;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget keys = Shortcuts(
       shortcuts: const {
         SingleActivator(LogicalKeyboardKey.arrowDown): NextFocusIntent(),
         SingleActivator(LogicalKeyboardKey.arrowUp): PreviousFocusIntent(),
       },
-      child: FocusTraversalGroup(child: content),
+      child: Focus(
+        autofocus: focus,
+        canRequestFocus: focus,
+        skipTraversal: true,
+        child: FocusTraversalGroup(child: child),
+      ),
     );
-    if (!wide) return SafeArea(key: const Key('card-menu'), child: walk);
-    final popup = theme.popupMenuTheme;
+    if (back case final back?) {
+      keys = CallbackShortcuts(bindings: {const SingleActivator(LogicalKeyboardKey.arrowLeft): back}, child: keys);
+    }
+    return keys;
+  }
+}
+
+/// The menu's panel on a wide window: the popup menu's colour, shape and shadow, [_menuWidth] wide.
+class _MenuPanel extends StatelessWidget {
+  const _MenuPanel({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final popup = Theme.of(context).popupMenuTheme;
     return Material(
-      key: const Key('card-menu'),
-      color: popup.color ?? t.bg,
+      color: popup.color ?? RappTokens.of(context).bg,
       shape: popup.shape,
       elevation: popup.elevation ?? 8,
       shadowColor: popup.shadowColor,
       clipBehavior: Clip.antiAlias,
-      child: SizedBox(width: _menuWidth, child: walk),
+      child: SizedBox(width: _menuWidth, child: child),
     );
   }
 }
