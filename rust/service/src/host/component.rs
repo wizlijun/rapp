@@ -344,7 +344,7 @@ impl Host {
         }
         let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
         let dir_ok = unless_stopped(ctx, tokio::fs::metadata(&self.cfg.dir)).await?.is_ok_and(|m| m.is_dir());
-        if let Some(want) = plan::mark(&self.cfg, &terms, busy, self.marked.as_ref()) {
+        if let Some(want) = plan::mark(&self.cfg, &terms, busy, self.marked.as_ref(), self.cfg.patrol && dir_ok) {
             let r = unless_stopped(ctx, self.ask(json!({"op": "mark_host", "term": want}), term::ASK_WAIT)).await?;
             if r.is_ok() {
                 if let Some(h) = self.state.host_now.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
