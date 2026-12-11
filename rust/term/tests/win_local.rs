@@ -33,6 +33,8 @@ fn sample_status(name: &str, pid: u32) -> Status {
         st: None,
         say: true,
         base: None,
+        first: None,
+        started: 0,
     }
 }
 

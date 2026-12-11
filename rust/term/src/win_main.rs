@@ -154,7 +154,9 @@ fn run_opts(a: &Args) -> Res<RunOpts> {
     }
     let by = a.by.as_deref().and_then(|s| serde_json::from_str::<rapp_term::by::By>(s).ok());
     let dir = a.dir.as_ref().map_or_else(local::default_dir, PathBuf::from);
-    let cfg = config::load(&config::beside(&dir)).unwrap_or_default();
+    let read = config::load(&config::beside(&dir));
+    let history = read.as_ref().is_ok_and(|c| c.history);
+    let cfg = read.unwrap_or_default();
     Ok(RunOpts {
         name: a.name.clone(),
         cwd: a.cwd.as_ref().map(PathBuf::from),
@@ -163,6 +165,7 @@ fn run_opts(a: &Args) -> Res<RunOpts> {
         command: a.command.clone().unwrap_or_default(),
         program_status: cfg.program_status,
         shell_hook: cfg.shell_hook,
+        history,
         restore: a.restore.clone(),
         by,
     })
