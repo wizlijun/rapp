@@ -16,6 +16,7 @@ pub enum What {
     Init { with: Vec<String> },
     Here { project: String, dir: Option<String>, repo: Option<String>, replace: bool },
     Ls { project: Option<String>, all: bool },
+    Speak { on: bool },
 }
 
 /// A word safe to show in a usage error: an address with a password is not echoed.
@@ -40,7 +41,7 @@ fn names(v: &str) -> Result<Vec<String>, String> {
 
 /// `ctx init|here|ls …`; the bool is `--json`.
 pub fn parse(args: &[String]) -> Result<(What, bool), String> {
-    let (sub, rest) = args.split_first().ok_or("要写 init、here 或 ls")?;
+    let (sub, rest) = args.split_first().ok_or("要写 init、here、ls 或 speak")?;
     let mut json = false;
     let mut words: Vec<&String> = vec![];
     let (mut with, mut repo, mut replace, mut all) = (None, None, false, false);
@@ -77,6 +78,16 @@ pub fn parse(args: &[String]) -> Result<(What, bool), String> {
             }
             What::Ls { project: words.first().map(|p| p.to_string()), all }
         }
+        "speak" => {
+            let on = match words.first().map(|w| w.as_str()) {
+                Some("on") => true,
+                Some("off") => false,
+                Some(w) => return Err(format!("要写 on 或 off，不是：{}", shown(w))),
+                None => return Err("要写 on 或 off".into()),
+            };
+            extra(1)?;
+            What::Speak { on }
+        }
         other => return Err(format!("不认识的命令：ctx {}", shown(other))),
     };
     Ok((what, json))
@@ -105,6 +116,88 @@ pub fn init_at(cwd: &Path, with: &[String]) -> Result<PathBuf, InitErr> {
         return Err(InitErr::Io(e.to_string()));
     }
     Ok(file)
+}
+
+const SPEAK_BEGIN: &str = "<!-- rapp speak: begin -->";
+const SPEAK_END: &str = "<!-- rapp speak: end -->";
+const SPEAK_SECTION: &str = "<!-- rapp speak: begin -->
+## 写给人看的话
+
+发给人的消息（rapp emit、rapp res add 的摘要、做完时的最后一句）照这几条写：
+
+- 像一个人对另一个人说话，先说结论，一两句。
+- 不贴路径、命令和代码；要提文件，只写文件名。
+- 名字、数字照抄，不估算。
+- 不客套，不用 Markdown 标题和列表。
+
+这一节由 rapp ctx speak on 写入，rapp ctx speak off 去掉。
+<!-- rapp speak: end -->";
+
+/// Byte range of the marked section, end marker included.
+fn speak_span(text: &str) -> Option<(usize, usize)> {
+    let b = text.find(SPEAK_BEGIN)?;
+    let e = text[b..].find(SPEAK_END)? + b + SPEAK_END.len();
+    Some((b, e))
+}
+
+/// The text after `speak on`: the old section replaced in place, or a new one appended.
+fn speak_put(text: &str) -> String {
+    if let Some((b, e)) = speak_span(text) {
+        return format!("{}{}{}", &text[..b], SPEAK_SECTION, &text[e..]);
+    }
+    if text.is_empty() {
+        format!("{SPEAK_SECTION}\n")
+    } else if text.ends_with('\n') {
+        format!("{text}\n{SPEAK_SECTION}\n")
+    } else {
+        format!("{text}\n\n{SPEAK_SECTION}")
+    }
+}
+
+/// The text after `speak off`, undoing exactly what `speak_put` added around the section.
+fn speak_cut(text: &str) -> Option<String> {
+    let (b, e) = speak_span(text)?;
+    let (mut head, mut tail) = (&text[..b], &text[e..]);
+    if let Some(t) = tail.strip_prefix('\n') {
+        tail = t;
+        head = head.strip_suffix('\n').unwrap_or(head);
+    } else if tail.is_empty() {
+        head = head.strip_suffix("\n\n").or_else(|| head.strip_suffix('\n')).unwrap_or(head);
+    }
+    Some(format!("{head}{tail}"))
+}
+
+/// All of `speak on|off`: Ok is the files changed. Only the repo root's AGENTS.md and CLAUDE.md are touched.
+pub fn speak_at(cwd: &Path, on: bool) -> Result<Vec<PathBuf>, InitErr> {
+    let root = repo_root(cwd).ok_or(InitErr::NotARepo)?;
+    let files: Vec<PathBuf> = ["AGENTS.md", "CLAUDE.md"].iter().map(|n| root.join(n)).collect();
+    let exists = |p: &PathBuf| std::fs::symlink_metadata(p).is_ok();
+    let none = !files.iter().any(exists);
+    let io = |e: std::io::Error| InitErr::Io(e.to_string());
+    let mut changed = vec![];
+    for f in files {
+        if !exists(&f) {
+            if on && none {
+                std::fs::write(&f, format!("{SPEAK_SECTION}\n")).map_err(io)?;
+                changed.push(f);
+            }
+            continue;
+        }
+        let old = String::from_utf8(std::fs::read(&f).map_err(io)?).map_err(|_| InitErr::Io(format!("不是文本：{}", f.display())))?;
+        let new = if on { Some(speak_put(&old)) } else { speak_cut(&old) };
+        match new {
+            Some(n) if n != old => {
+                if !on && n.trim().is_empty() {
+                    std::fs::remove_file(&f).map_err(io)?;
+                } else {
+                    std::fs::write(&f, n).map_err(io)?;
+                }
+                changed.push(f);
+            }
+            _ => {}
+        }
+    }
+    Ok(changed)
 }
 
 /// The error code and the line `init` prints for a failure; an address with a password is never echoed.
@@ -854,8 +947,30 @@ pub async fn run(what: What, json: bool) {
             match init_at(&cwd, &with) {
                 Ok(f) => out.ok(
                     json!({"file": f.display().to_string()}),
-                    &format!("已写好 {}\n下一步：rapp ctx here <项目>", f.display()),
+                    &format!(
+                        "已写好 {}\n下一步：rapp ctx here <项目>\n想让这个项目里的 Agent 写给人的话说人话，可以运行 rapp ctx speak on（可以不做）",
+                        f.display()
+                    ),
                 ),
+                Err(e) => {
+                    let (code, line) = init_message(&e);
+                    out.fail(code, &line, None)
+                }
+            }
+        }
+        What::Speak { on } => {
+            let cwd = std::env::current_dir().unwrap_or_else(|e| out.fail("failed", &format!("看不到当前目录：{e}"), None));
+            match speak_at(&cwd, on) {
+                Ok(files) => {
+                    let list: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
+                    let mut text: Vec<String> = list.iter().map(|f| format!("改了：{f}")).collect();
+                    if text.is_empty() {
+                        text.push("没有要改的".into());
+                    } else if on {
+                        text.push("这个项目里的 Agent 写给人的话会照这一节写；不想要就运行 rapp ctx speak off".into());
+                    }
+                    out.ok(json!({"changed": list}), &text.join("\n"))
+                }
                 Err(e) => {
                     let (code, line) = init_message(&e);
                     out.fail(code, &line, None)
@@ -911,6 +1026,88 @@ mod tests {
         assert!(!e.contains("secret"), "{e}");
         let e = parse(&s(&["init", "https://u:secret@h/x"])).unwrap_err();
         assert!(!e.contains("secret"), "{e}");
+    }
+
+    fn repo() -> tempfile::TempDir {
+        let t = tempfile::tempdir().unwrap();
+        fs::create_dir_all(t.path().join(".git")).unwrap();
+        t
+    }
+
+    #[test]
+    fn speak_parses() {
+        assert_eq!(parse(&s(&["speak", "on"])), Ok((What::Speak { on: true }, false)));
+        assert_eq!(parse(&s(&["speak", "off", "--json"])), Ok((What::Speak { on: false }, true)));
+        assert!(parse(&s(&["speak"])).is_err());
+        assert!(parse(&s(&["speak", "x"])).is_err());
+        assert!(parse(&s(&["speak", "on", "off"])).is_err());
+    }
+
+    #[test]
+    fn speak_on_appends_once() {
+        let t = repo();
+        let a = t.path().join("AGENTS.md");
+        fs::write(&a, "# 规则\n- 一\n").unwrap();
+        assert_eq!(speak_at(t.path(), true), Ok(vec![a.clone()]));
+        assert_eq!(speak_at(t.path(), true), Ok(vec![]));
+        let got = fs::read_to_string(&a).unwrap();
+        assert!(got.starts_with("# 规则\n- 一\n"));
+        assert!(got.contains(SPEAK_SECTION));
+        assert_eq!(got.matches(SPEAK_BEGIN).count(), 1);
+        assert!(!t.path().join("CLAUDE.md").exists());
+    }
+
+    #[test]
+    fn speak_on_creates_both_when_none() {
+        let t = repo();
+        let got = speak_at(t.path(), true).unwrap();
+        assert_eq!(got, vec![t.path().join("AGENTS.md"), t.path().join("CLAUDE.md")]);
+        for f in got {
+            assert_eq!(fs::read_to_string(f).unwrap().trim_end(), SPEAK_SECTION);
+        }
+    }
+
+    #[test]
+    fn speak_on_replaces_old_section() {
+        let t = repo();
+        let a = t.path().join("CLAUDE.md");
+        fs::write(&a, format!("前\n{SPEAK_BEGIN}\n旧的字\n{SPEAK_END}\n后\n")).unwrap();
+        assert_eq!(speak_at(t.path(), true), Ok(vec![a.clone()]));
+        assert_eq!(fs::read_to_string(&a).unwrap(), format!("前\n{SPEAK_SECTION}\n后\n"));
+    }
+
+    #[test]
+    fn speak_off_removes_and_deletes_empty() {
+        let t = repo();
+        let a = t.path().join("AGENTS.md");
+        let c = t.path().join("CLAUDE.md");
+        fs::write(&a, "# 规则\n- 一\n").unwrap();
+        fs::write(&c, "没有换行结尾").unwrap();
+        speak_at(t.path(), true).unwrap();
+        assert!(fs::read_to_string(&c).unwrap().contains(SPEAK_BEGIN));
+        assert_eq!(speak_at(t.path(), false), Ok(vec![a.clone(), c.clone()]));
+        assert_eq!(fs::read(&a).unwrap(), "# 规则\n- 一\n".as_bytes());
+        assert_eq!(fs::read(&c).unwrap(), "没有换行结尾".as_bytes());
+
+        let t = repo();
+        speak_at(t.path(), true).unwrap();
+        assert_eq!(speak_at(t.path(), false).unwrap().len(), 2);
+        assert!(!t.path().join("AGENTS.md").exists() && !t.path().join("CLAUDE.md").exists());
+    }
+
+    #[test]
+    fn speak_off_without_section_is_noop() {
+        let t = repo();
+        let a = t.path().join("AGENTS.md");
+        fs::write(&a, "原样\n").unwrap();
+        assert_eq!(speak_at(t.path(), false), Ok(vec![]));
+        assert_eq!(fs::read_to_string(&a).unwrap(), "原样\n");
+    }
+
+    #[test]
+    fn speak_outside_repo() {
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(speak_at(t.path(), true), Err(InitErr::NotARepo));
     }
 
     #[test]
