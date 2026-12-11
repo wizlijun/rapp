@@ -4182,3 +4182,8 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - 0.15.184 门禁时这个测试是过的，两版之间 Rust 没改。怀疑和这台 Mac 上 12-10 16:51 换的新版 `~/.local/bin/agy` 有关（测试本该用自己造的假 agy）。
 - 0.15.185 照发（用户同意），release 提交里注明。交给做 agy 收起（R7，92d82ed6）的 session 查。
 - [x] 查清并修好（fix/agy-park-flaky）：不是 agy 换版本，是竞态。holder 每秒才看一次前台进程组（`FG_EVERY`），agy 刚起来不到 1 秒就收起时，记着的还是 shell（`/bin/zsh -l`），认不出 agy 就不查列表。测试里假 agy 一进 idle 就收起，12 个 park 测试并行、机器一忙就撞上（本机复现 4 次挂 3 次）。现在查列表前先现查一次前台（`fresh_fg`），修后连跑 10 次全过。实际使用里同样会撞上：agy 开起来 1 秒内就收起，会退到「接最近一次」。
+
+## Linux 0.15.184 版本跟随对齐与发布（2026-12-11）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.184`（`16676c92` / `02ebf04b`，覆盖 `feat/host-card` Host 独立卡片样式、左侧竖条状态色、头像合并状态点、标题带模型名、总览设备列置顶、设备菜单创建/唤醒/定位、卡片菜单设置与下岗，及手机首页顶置 Host 卡片）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.184](https://github.com/wizlijun/rapp/releases/tag/v0.15.184) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 通过 26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code`（0 警告）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及全部 11 个受影响 Flutter 测试套件（`+125` 零失败）；`v0.15.184`（源码 `ec988128`）双格式包逐字节对比（87 文件含 15 份许可文件 + 5 个终端字体 + 24 个阅读器资产 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`（Flutter 3.50.0）、systemd `rapp-term` 驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.184` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-11-linux-015184-parity.md`。
