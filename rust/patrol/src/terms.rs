@@ -55,12 +55,18 @@ fn by_term(by: &str) -> Option<&str> {
 /// The crew: terminals on this device whose `by` chain leads (in 8 steps at most) to the Host's terminal, which is not
 /// one itself. Empty when no Host terminal is in the list.
 pub fn crew(rows: &[Row]) -> BTreeSet<String> {
+    crew_with(rows, &[])
+}
+
+/// `crew`, with the last round's rows (`old`) to follow a chain through: a terminal that has gone is still crew.
+pub fn crew_with(rows: &[Row], old: &[Row]) -> BTreeSet<String> {
     let hosts: BTreeSet<&str> = rows.iter().filter(|r| r.host_agent).map(|r| r.id.as_str()).collect();
     let mut out = BTreeSet::new();
     if hosts.is_empty() {
         return out;
     }
-    for r in rows.iter().filter(|r| !r.host_agent) {
+    let all: Vec<&Row> = rows.iter().chain(old.iter().filter(|o| !rows.iter().any(|r| r.id == o.id))).collect();
+    for r in all.iter().copied().filter(|r| !r.host_agent && !hosts.contains(r.id.as_str())) {
         let mut cur = r;
         for _ in 0..8 {
             let Some(p) = by_term(&cur.by) else { break };
@@ -68,7 +74,7 @@ pub fn crew(rows: &[Row]) -> BTreeSet<String> {
                 out.insert(r.id.clone());
                 break;
             }
-            match rows.iter().find(|x| x.id == p) {
+            match all.iter().copied().find(|x| x.id == p) {
                 Some(x) => cur = x,
                 None => break,
             }
@@ -293,6 +299,25 @@ pub(crate) mod tests {
     #[test]
     fn crew_empty_without_host() {
         assert!(crew(&[crew_row("a", "idle", Some("b"), false), crew_row("b", "idle", Some("a"), false)]).is_empty());
+    }
+
+    #[test]
+    fn crew_chain_stops_at_eight_hops() {
+        let mut rows = vec![crew_row("h", "idle", None, true)];
+        for i in 1..=9 {
+            let by = if i == 1 { "h".to_string() } else { format!("r{}", i - 1) };
+            rows.push(crew_row(&format!("r{i}"), "idle", Some(&by), false));
+        }
+        let c = crew(&rows);
+        assert!((1..=8).all(|i| c.contains(&format!("r{i}"))) && !c.contains("r9"), "{c:?}");
+    }
+
+    #[test]
+    fn crew_goes_through_old_rows() {
+        let old = [crew_row("a", "blocked", Some("h"), false)];
+        let rows = [crew_row("h", "idle", None, true), crew_row("b", "idle", Some("a"), false)];
+        assert_eq!(crew_with(&rows, &old), ["a".to_string(), "b".into()].into());
+        assert!(crew_with(&[crew_row("x", "idle", None, false)], &old).is_empty(), "no Host now: no crew");
     }
 
     #[test]

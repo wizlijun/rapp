@@ -186,7 +186,7 @@ impl Patrol {
             }
         };
         // The Host's crew wakes the Host; the owner hears of the rest.
-        let crew = terms::crew(&rows);
+        let crew = terms::crew_with(&rows, self.snap.as_ref().map_or(&[], |s| s.rows.as_slice()));
         let is_crew = |id: &str| crew.contains(id);
         let bad: Vec<&Row> = if cfg.report.bad { diff.bad.iter().filter(|r| !is_crew(&r.id)).collect() } else { Vec::new() };
         for r in diff.bad.iter().filter(|r| is_crew(&r.id)) {
@@ -973,6 +973,28 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
         let (o, sent) = h.round(at(10, 9, 15), Ok(crew_rows("blocked", "working")), true);
         assert!(!keys(&sent).contains(&"patrol"), "{sent:?}");
         assert_eq!(o.wakes, ["小弟 na 停在 在等回答"]);
+    }
+
+    #[test]
+    fn crew_gone_is_not_reported() {
+        let h = Host::new();
+        crew_start(&h);
+        h.round(at(10, 9, 15), Ok(crew_rows("blocked", "working")), true);
+        let rows = vec![crate::terms::tests::crew_row("h", "idle", None, true)];
+        let (o, sent) = h.round(at(10, 9, 30), Ok(rows), true);
+        assert!(sent.iter().all(|(_, t)| !t.contains("na")), "{sent:?}");
+        assert!(o.wakes.is_empty());
+    }
+
+    #[test]
+    fn host_without_crew_changes_nothing() {
+        let h = Host::new();
+        init(h.dir(), &[], "host", today()).unwrap();
+        let rows = |s: &str| vec![crate::terms::tests::crew_row("h", "idle", None, true), crate::terms::tests::crew_row("z", s, None, false)];
+        h.round(at(10, 9, 0), Ok(rows("working")), true);
+        let (o, sent) = h.round(at(10, 9, 15), Ok(rows("blocked")), true);
+        assert!(sent[0].1.contains("终端 nz"), "{sent:?}");
+        assert!(o.wakes.is_empty());
     }
 
     #[test]
