@@ -124,10 +124,37 @@ async fn next(s: &mut BiStream) -> Value {
     tokio::time::timeout(WAIT, read_json(s)).await.expect("a watch line in time").unwrap()
 }
 
+/// `fake_load()`'s machine, whose first sample waits until the returned switch is set: until then every `load`
+/// answers `no data`, however fast or slow the machine is.
+fn gated_load() -> (rapp_service::LoadOpts, Arc<std::sync::atomic::AtomicBool>) {
+    use rapp_service::load::{Sample, Sampler};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct Gated(Box<dyn Sampler>, Arc<AtomicBool>);
+    impl Sampler for Gated {
+        fn sample(&mut self) -> Sample {
+            while !self.1.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            self.0.sample()
+        }
+    }
+    let (mut opts, open) = (fake_load(), Arc::new(AtomicBool::new(false)));
+    let (inner, gate) = (opts.sampler.clone(), open.clone());
+    opts.sampler = Arc::new(move || Box::new(Gated(inner(), gate.clone())));
+    (opts, open)
+}
+
 #[tokio::test]
 async fn load_answers_a_snapshot() {
-    let a = service().await;
+    let (home, bins) = (tempfile::tempdir().unwrap(), bins());
+    service_json(home.path());
+    let (load, open) = gated_load();
+    let svc = service_with_load(home.path(), bins.path(), Some(load)).await;
+    let a = TestService { id: String::new(), svc, home, bins };
     let (_ep, conn) = b(&a).await;
+    // Asked before the first sample, as on a busy machine: a failure, which is logged.
+    assert_eq!(req(&conn, json!({"op":"load"})).await, json!({"ok":false,"error":"no data"}));
+    open.store(true, std::sync::atomic::Ordering::SeqCst);
     let r = req_ok(&conn, json!({"op":"load"})).await;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let at = r["at"].as_u64().unwrap();
@@ -150,7 +177,10 @@ async fn load_answers_a_snapshot() {
     // Polled: a success is not logged.
     let h = ipc_once(&a.svc, a.home.path(), json!({"cmd":"history","limit":50})).await;
     assert!(!h.to_string().contains("\"load\""), "{h}");
-    assert!(!std::fs::read_to_string(a.home.path().join("logs/service.log")).unwrap_or_default().contains("\"op\":\"load\""));
+    // Only the `no data` from before the first sample is in the log: failures stay visible, a success writes nothing.
+    let results: Vec<Value> =
+        log_events(a.home.path()).into_iter().filter(|v| v["op"] == "load").map(|v| v["result"].clone()).collect();
+    assert_eq!(results, [json!("no data")]);
 }
 
 #[tokio::test]
