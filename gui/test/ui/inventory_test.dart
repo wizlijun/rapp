@@ -402,6 +402,25 @@ void main() {
     expect(key('inventory-error-parked-222'), findsNothing);
   });
 
+  testWidgets('ended_card_menu_detail', (tester) async {
+    records['111'] = {'parked': 1, 'ended': 0};
+    ended[('111', true)] = [
+      {'key': 'p1', 'name': 'p1', 'first': '修崩溃', 'how': 'parked', 'at': now - 60},
+    ];
+    await boot(tester);
+    await tap(tester, key('group-inventory'));
+    await tap(tester, key('inventory-fold-parked'));
+    await tester.longPressAt(tester.getTopLeft(key('inventory-ended-111/p1')) + const Offset(40, 12));
+    await tester.pumpAndSettle();
+    final rows = [
+      for (final w in tester.widgetList<InkWell>(
+          find.descendant(of: find.byKey(const Key('card-menu')), matching: find.byType(InkWell))))
+        w.key,
+    ];
+    expect(rows, [const Key('menu-detail')]);
+    expect(find.text('详情…'), findsOneWidget);
+  });
+
   testWidgets('the_record_dialog_pages', (tester) async {
     rows['111'] = [row('d1', state: 'done', first: '修崩溃')];
     await boot(tester);

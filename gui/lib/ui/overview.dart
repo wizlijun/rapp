@@ -1,5 +1,6 @@
 // The overview (全景): status counts, the device wall, and (Task 4) the project/resource layer.
 // It takes the stage's place; the top bar and overlays stay as they are.
+import 'dart:async' show unawaited;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
@@ -12,7 +13,10 @@ import '../hub_client.dart' show TermRow;
 import '../service_client.dart';
 import 'access_setup.dart' show openAccessPage;
 import 'ai_usage_card.dart' show aiUsageCardOf, openAiUsageDetail;
-import 'components_page.dart' show ComponentsSource, componentsSourceOf, openComponentsPage;
+import 'card_detail.dart' show CardDetail;
+import 'card_lines.dart' show cardLines;
+import 'card_menu.dart' show CardGestures, CardMenu, CardMenuAction, showCardMenu;
+import 'components_page.dart' show componentsSourceOf, openComponentsPage;
 import 'controls.dart' show RappButton, RappMenuItem, menuAt, showRappMenu;
 import 'inbound.dart';
 import 'lan_start.dart';
@@ -37,7 +41,7 @@ import 'host_avatar.dart';
 import 'host_settings_page.dart' show openHostSettings, openHostSetUp;
 import 'host_slot.dart';
 import 'prefs.dart' show FirstLayer;
-import 'project_tags.dart' show showDeviceTagList;
+import 'project_tags.dart' show ProjectTarget;
 import 'projects.dart' show orderedProjects;
 import 'scope.dart' show Scope, ScopeKind, inScope;
 import 'session_block.dart';
@@ -107,10 +111,6 @@ class Overview extends StatelessWidget {
         final includeFreeZone = scope.kind == ScopeKind.project;
         final otherCount = outProjects.length + (includeFreeZone ? 1 : 0);
         final projectsFirst = state.prefs.first == FirstLayer.project;
-        // A folded badge's right-click or long-press opens its device's 「所属项目」 list (none without a project).
-        ValueChanged<Offset>? deviceTags(BuildContext context, String? id) => id == null || state.projects.isEmpty
-            ? null
-            : (at) => showDeviceTagList(context, at, state: state, deviceId: id);
         return Stack(children: [
           Positioned.fill(child: OverviewArt(projectsFirst: projectsFirst)),
           // The page scrolls up and down; the wall wraps its columns into rows when they do not fit across
@@ -186,7 +186,8 @@ class Overview extends StatelessWidget {
                                   col: c,
                                   alert: badgeAlert(state.columnLoad(null, local: monitor), state.aiUsageOf(null)),
                                   onOpen: () => state.openLocalColumn(true),
-                                  onTags: deviceTags(context, monitor?.status?.id)),
+                                  menu: _columnMenu(context, state, c,
+                                      monitor: monitor, onOpen: () => state.openLocalColumn(true))),
                             )
                     else if (state.deviceFolded(c.id!))
                       (
@@ -196,7 +197,8 @@ class Overview extends StatelessWidget {
                             col: c,
                             alert: badgeAlert(state.columnLoad(c.id, offline: c.offline), state.aiUsageOf(c.id)),
                             onOpen: () => state.foldDevice(c.id!, false),
-                            onTags: deviceTags(context, c.id)),
+                            menu: _columnMenu(context, state, c,
+                                monitor: monitor, onOpen: () => state.foldDevice(c.id!, false))),
                       )
                     else
                       (
@@ -831,14 +833,15 @@ BadgeAlert? badgeAlert(DeviceLoad? load, ({AiUsage usage, bool offline})? usage)
 }
 
 /// A folded column, as a badge: the system mark as its photo, the name's initials, and the lamp (a warning sign in
-/// 注意 orange or 危险 red while the load or the AI quota is tight). One tap opens it.
+/// 注意 orange or 危险 red while the load or the AI quota is tight). One tap opens it; a long-press, a right-click or a
+/// screen reader's 「菜单」 opens the column's menu ([_columnMenu]).
 class _FoldedColumn extends StatelessWidget {
-  const _FoldedColumn({required this.col, required this.onOpen, this.alert, this.onTags});
+  const _FoldedColumn({required this.col, required this.onOpen, this.alert, this.menu});
   final DeviceColumn col;
   final VoidCallback onOpen;
 
-  /// A right-click or long-press: the device's 「所属项目」 list at that point; null: none.
-  final ValueChanged<Offset>? onTags;
+  /// The column's menu, the same as when it is open; null: none.
+  final CardMenu? menu;
   final BadgeAlert? alert;
 
   @override
@@ -858,46 +861,38 @@ class _FoldedColumn extends StatelessWidget {
       child: Tooltip(
         message: '$name · $state',
         excludeFromSemantics: true,
-        child: Semantics(
-          button: true,
+        child: CardGestures(
           label: '展开 $name，$state',
-          excludeSemantics: true,
           onTap: onOpen,
-          child: GestureDetector(
-            onSecondaryTapUp: onTags == null ? null : (d) => onTags!(d.globalPosition),
-            onLongPressStart: onTags == null ? null : (d) => onTags!(d.globalPosition),
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                key: Key('column-$key-folded'),
-                onTap: onOpen,
-                borderRadius: BorderRadius.circular(t.r),
-                child: Container(
-                  decoration: t.panelBox(border: warn == null ? t.line : (warn.danger ? t.danger : t.warn)),
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-                  child: Column(children: [
-                    const Spacer(),
-                    // About the name's height (15) and the warning sign's (16), so no part outweighs the rest.
-                    OsMark(col.os, key: Key('os-mark-$key'), size: 13),
-                    const Spacer(),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        short,
-                        key: Key('column-$key-badge-name'),
-                        maxLines: 1,
-                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: face),
-                      ),
-                    ),
-                    const Spacer(),
-                    if (warn != null)
-                      Icon(Icons.warning_amber_rounded,
-                          key: Key('column-$key-alert'), size: 16, color: warn.danger ? t.danger : t.warn)
-                    else
-                      StatusLamp(col.lamp),
-                  ]),
+          tapKey: Key('column-$key-folded'),
+          menu: menu,
+          more: false,
+          radius: BorderRadius.circular(t.r),
+          child: ExcludeSemantics(
+            child: Container(
+              decoration: t.panelBox(border: warn == null ? t.line : (warn.danger ? t.danger : t.warn)),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+              child: Column(children: [
+                const Spacer(),
+                // About the name's height (15) and the warning sign's (16), so no part outweighs the rest.
+                OsMark(col.os, key: Key('os-mark-$key'), size: 13),
+                const Spacer(),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    short,
+                    key: Key('column-$key-badge-name'),
+                    maxLines: 1,
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: face),
+                  ),
                 ),
-              ),
+                const Spacer(),
+                if (warn != null)
+                  Icon(Icons.warning_amber_rounded,
+                      key: Key('column-$key-alert'), size: 16, color: warn.danger ? t.danger : t.warn)
+                else
+                  StatusLamp(col.lamp),
+              ]),
             ),
           ),
         ),
@@ -1038,44 +1033,47 @@ class _Column extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       style: TextStyle(fontWeight: FontWeight.w600, color: col.offline ? t.muted : t.text),
     );
-    // 本机's name is where it is renamed: a tap opens the same box as 名称 on the 本机 settings page. Only with a
-    // service that has said its name (not on iOS/Android).
-    final m = monitor;
-    final current = m?.status?.name ?? '';
-    final title = id != null || m == null || current.isEmpty
-        ? name
-        : Semantics(
+    // The column's menu (card-menu spec §4.1): the ⋯ beside the name, and a long-press or right-click on the name and
+    // the lines under it. A tap there does nothing: the column has no session to go into.
+    final menu = _columnMenu(context, state, col, monitor: monitor, filtered: filtered, onFold: onFold);
+    final heading = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (onFold == null && menu == null)
+        name
+      else
+        Row(children: [
+          // The column's label says the name already.
+          Expanded(child: ExcludeSemantics(child: name)),
+          if (menu != null) _ColumnMore(keyName: colKey, name: col.name, menu: menu),
+          // A touch-sized target.
+          if (onFold != null) Semantics(
             button: true,
-            label: '改名 ${col.name}',
+            label: '折叠 ${col.name}',
             excludeSemantics: true,
-            onTap: () => askDeviceName(context, current: current, save: (n) => _saveLocalName(state, m, n)),
+            onTap: onFold,
             child: InkWell(
-              key: const Key('column-local-name'),
+              key: Key('column-$colKey-fold'),
               borderRadius: BorderRadius.circular(t.r),
-              onTap: () => askDeviceName(context, current: current, save: (n) => _saveLocalName(state, m, n)),
-              child: Align(alignment: Alignment.centerLeft, child: name),
+              onTap: onFold,
+              child: SizedBox.square(dimension: 44, child: Icon(Icons.chevron_left, size: 18, color: t.muted)),
             ),
-          );
-    // The column's 「⋯」: 「重连」 connects to another device anew, 「项目」 ticks the projects this device is tagged with (project-devices spec; 本机 by its
-    // service's id, none without a project), 「组件…」 asks for the device's components (本机 only with a service),
-    // 「终端 app…」 orders 本机's terminal apps.
-    final components = componentsSourceOf(state, id);
-    final tagId = filtered || state.projects.isEmpty ? null : id ?? monitor?.status?.id;
-    final termApps = id == null && showsTermApps(state.localOs, monitor?.localTerms?.own?.launchers ?? const []);
-    // Its Host (host-card spec §3): first in the menu wherever the device says how its Host is.
-    final hostId = id ?? localId;
-    final hostMenu = hostId != null && state.hostPresenceOf(hostId) != null ? hostId : null;
-    final menu = id == null && components == null && tagId == null && !termApps && hostMenu == null
-        ? null
-        : _ColumnMenu(
-            keyName: id ?? 'local',
-            name: col.name,
-            state: state,
-            deviceId: id,
-            tagId: tagId,
-            components: components,
-            termApps: termApps,
-            hostDevice: hostMenu);
+          ),
+        ]),
+      const SizedBox(height: 2),
+      Row(children: [
+        OsMark(col.os, key: Key('os-mark-$colKey')),
+        const SizedBox(width: 6),
+        StatusLamp(col.lamp),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            col.path.isEmpty ? col.word : '${col.word} · ${col.path}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: small?.copyWith(color: t.muted),
+          ),
+        ),
+      ]),
+    ]);
     return SizedBox(
       key: Key('column-${id ?? 'local'}'),
       width: _colWidth,
@@ -1083,41 +1081,10 @@ class _Column extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (onFold == null && menu == null)
-              title
+            if (menu == null)
+              heading
             else
-              Row(children: [
-                Expanded(child: title),
-                ?menu,
-                // A touch-sized target.
-                if (onFold != null) Semantics(
-                  button: true,
-                  label: '折叠 ${col.name}',
-                  excludeSemantics: true,
-                  onTap: onFold,
-                  child: InkWell(
-                    key: Key('column-${id ?? 'local'}-fold'),
-                    borderRadius: BorderRadius.circular(t.r),
-                    onTap: onFold,
-                    child: SizedBox.square(dimension: 44, child: Icon(Icons.chevron_left, size: 18, color: t.muted)),
-                  ),
-                ),
-              ]),
-            const SizedBox(height: 2),
-            Row(children: [
-              OsMark(col.os, key: Key('os-mark-${id ?? 'local'}')),
-              const SizedBox(width: 6),
-              StatusLamp(col.lamp),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  col.path.isEmpty ? col.word : '${col.word} · ${col.path}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: small?.copyWith(color: t.muted),
-                ),
-              ),
-            ]),
+              CardGestures(label: col.name, menu: menu, more: false, child: heading),
             if (col.prelogin)
               Padding(
                 padding: const EdgeInsets.only(top: 2),
@@ -1290,130 +1257,151 @@ class _Column extends StatelessWidget {
   }
 }
 
-/// The ⋯ beside a column's name: its menu. 「组件…」 (components spec §8.3) opens the device's 组件 page.
-class _ColumnMenu extends StatelessWidget {
-  const _ColumnMenu(
-      {required this.keyName,
-      required this.name,
-      required this.state,
-      this.deviceId,
-      this.tagId,
-      this.components,
-      this.termApps = false,
-      this.hostDevice});
+/// A device column's menu (card-menu spec §4.1), the same on the open column and on its folded strip: the device in
+/// short on top; first its Host (host-card spec §3) wherever the device says how its Host is; then 「重连」 (another
+/// device), 「改名…」 (本机, once its service has said its name), 「组件…」, 「终端 app…」 (本机), 「折叠」 ([onFold]) or 「展开」
+/// ([onOpen]); then the device's projects (本机 by its service's id; none without a project or under the counts row's
+/// filter). Null: nothing in it.
+CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
+    {ServiceMonitor? monitor, bool filtered = false, VoidCallback? onFold, VoidCallback? onOpen}) {
+  final id = col.id;
+  final k = id ?? 'local';
+  final m = monitor;
+  final localName = id == null ? m?.status?.name ?? '' : '';
+  final components = componentsSourceOf(state, id);
+  final termApps = id == null && showsTermApps(state.localOs, m?.localTerms?.own?.launchers ?? const []);
+  final tagId = filtered || state.projects.isEmpty ? null : id ?? m?.status?.id;
+  final hostId = id ?? m?.status?.id;
+  final host = hostId == null ? null : state.hostPresenceOf(hostId);
+  final fold = onFold ?? onOpen;
+  final actions = [
+    if (id != null)
+      CardMenuAction(
+        key: Key('column-menu-reconnect-$k'),
+        label: '重连',
+        enabled: state.hubUsable && state.probes[id]?.lamp != Lamp.connecting,
+        onPick: (_, _) => state.reconnectDevice(id),
+      ),
+    if (m != null && localName.isNotEmpty)
+      CardMenuAction(
+        key: const Key('column-menu-rename-local'),
+        label: '改名…',
+        onPick: (c, _) => askDeviceName(c,
+            current: m.status?.name ?? localName, save: (n) => _saveLocalName(state, m, n)),
+      ),
+    if (components != null)
+      CardMenuAction(
+        key: Key('column-menu-components-$k'),
+        label: '组件…',
+        onPick: (c, _) => openComponentsPage(c, components),
+      ),
+    if (termApps)
+      CardMenuAction(
+        key: Key('column-menu-term-apps-$k'),
+        label: '终端 app…',
+        onPick: (c, _) => Navigator.of(c).push(MaterialPageRoute<void>(builder: (_) => TermAppsPage(state: state))),
+      ),
+    if (fold != null)
+      CardMenuAction(
+        key: Key('column-menu-fold-$k'),
+        label: onFold != null ? '折叠' : '展开',
+        onPick: (_, _) async => fold(),
+      ),
+  ];
+  final primary = host == null ? null : _hostAction(state, hostId!, k, host);
+  final projects = tagId == null ? null : ProjectTarget.device(state, tagId);
+  if (primary == null && actions.isEmpty && projects == null) return null;
+  return CardMenu(
+    detail: CardDetail(
+      lines: cardLines(
+        title: id == null ? (localName.isEmpty ? '本机' : localName) : col.name,
+        kind: null,
+        others: [osWord(col.os), col.word, col.path],
+      ),
+    ),
+    offerDetail: false,
+    primary: primary,
+    actions: actions,
+    projects: projects,
+  );
+}
+
+/// The Host's row of device [id]'s menu by how it is now (host-card spec §3); grey while it is starting.
+CardMenuAction _hostAction(MainState state, String id, String keyName, HostPresence p) {
+  // Asked for when the row shows, not every time the column does: the profiles are looked up from the row's own
+  // context, so the wall does not rebuild with them.
+  Widget avatar({bool lamp = false}) => Builder(builder: (c) {
+        final profiles = HostProfilesScope.maybeOf(c);
+        profiles?.touch(id);
+        return HostAvatar(
+          name: p.name,
+          id: id,
+          bytes: profiles?.avatarOf(id),
+          size: 22,
+          lamp: !lamp ? null : switch (state.hostRowOf(id)) { final r? => MainState.localTermLamp(r), _ => null },
+        );
+      });
+  final (label, lead) = switch (p.kind) {
+    HostKind.none => ('创建 Host…', null),
+    HostKind.off => ('唤醒 ${p.name}', avatar()),
+    HostKind.starting => ('${p.name}正在起来', null),
+    HostKind.failed => ('${p.name}没起来 · 打开设置', null),
+    HostKind.on => ('Host · ${p.name}', avatar(lamp: true)),
+  };
+  return CardMenuAction(
+    key: Key('column-menu-host-$keyName'),
+    label: label,
+    lead: lead,
+    enabled: p.kind != HostKind.starting,
+    onPick: (c, _) => _pickHost(c, state, id, p.kind),
+  );
+}
+
+/// A pick of the Host's row, by how it was when the menu opened.
+Future<void> _pickHost(BuildContext context, MainState state, String id, HostKind kind) async {
+  switch (kind) {
+    case HostKind.none:
+      await openHostSetUp(context, id);
+    case HostKind.off:
+      await state.wakeHost(id);
+    case HostKind.failed:
+      await openHostSettings(context, id);
+    case HostKind.on:
+      state.revealCard('host-slot-$id', device: id);
+    case HostKind.starting:
+      break;
+  }
+}
+
+/// The ⋯ beside a column's name, 44 square: the column's [menu], under it.
+class _ColumnMore extends StatelessWidget {
+  const _ColumnMore({required this.keyName, required this.name, required this.menu});
   final String keyName;
   final String name;
-  final MainState state;
-
-  /// The other device 「重连」 connects to anew; null on 本机.
-  final String? deviceId;
-
-  /// The device's id for 「项目」; null: no 「项目」 (no project yet, or 本机 without a service).
-  final String? tagId;
-
-  /// Null: no 「组件…」.
-  final ComponentsSource? components;
-
-  /// 「终端 app…」: 本机 only; another device's are under 设备 › 终端.
-  final bool termApps;
-
-  /// The device whose Host has the first row (本机 by its service's id); null: no Host row.
-  final String? hostDevice;
-
-  /// The Host's row by how it is now (host-card spec §3), or null.
-  RappMenuItem<String>? _hostItem(BuildContext context, String id, HostPresence p) {
-    final key = Key('column-menu-host-$keyName');
-    Widget avatar({Lamp? lamp}) {
-      final profiles = HostProfilesScope.maybeOf(context);
-      profiles?.touch(id);
-      return HostAvatar(name: p.name, id: id, bytes: profiles?.avatarOf(id), size: 22, lamp: lamp);
-    }
-
-    return switch (p.kind) {
-      HostKind.none => RappMenuItem(value: 'host', label: '创建 Host…', key: key),
-      HostKind.off => RappMenuItem(value: 'host', label: '唤醒 ${p.name}', lead: avatar(), key: key),
-      HostKind.starting => RappMenuItem(value: 'host', label: '${p.name}正在起来', enabled: false, key: key),
-      HostKind.failed => RappMenuItem(value: 'host', label: '${p.name}没起来 · 打开设置', key: key),
-      HostKind.on => RappMenuItem(
-          value: 'host',
-          label: 'Host · ${p.name}',
-          lead: avatar(lamp: switch (state.hostRowOf(id)) { final r? => MainState.localTermLamp(r), _ => null }),
-          key: key),
-    };
-  }
-
-  /// A pick of the Host's row, by how it was when the menu opened.
-  Future<void> _host(BuildContext anchor, String id, HostKind kind) async {
-    switch (kind) {
-      case HostKind.none:
-        await openHostSetUp(anchor, id);
-      case HostKind.off:
-        await state.wakeHost(id);
-      case HostKind.failed:
-        await openHostSettings(anchor, id);
-      case HostKind.on:
-        state.revealCard('host-slot-$id', device: id);
-      case HostKind.starting:
-        break;
-    }
-  }
-
-  Future<void> _open(BuildContext anchor) async {
-    final box = anchor.findRenderObject()! as RenderBox;
-    final at = box.localToGlobal(Offset(0, box.size.height));
-    final n = tagId == null ? 0 : state.deviceTagCount(tagId!);
-    final hostId = hostDevice;
-    final host = hostId == null ? null : state.hostPresenceOf(hostId);
-    final hostItem = host == null ? null : _hostItem(anchor, hostId!, host);
-    final rest = <RappMenuItem<String>>[
-      if (deviceId case final id?)
-        RappMenuItem(
-            value: 'reconnect',
-            label: '重连',
-            enabled: state.hubUsable && state.probes[id]?.lamp != Lamp.connecting,
-            key: Key('column-menu-reconnect-$keyName')),
-      if (tagId != null)
-        RappMenuItem(value: 'projects', label: n == 0 ? '项目 ▸' : '项目（$n）▸', key: Key('column-menu-projects-$keyName')),
-      if (components != null)
-        RappMenuItem(value: 'components', label: '组件…', key: Key('column-menu-components-$keyName')),
-      if (termApps) RappMenuItem(value: 'term-apps', label: '终端 app…', key: Key('column-menu-term-apps-$keyName')),
-    ];
-    final pick = await showRappMenu<String>(
-      anchor,
-      position: menuAt(anchor, at),
-      items: [
-        ?hostItem,
-        if (hostItem != null && rest.isNotEmpty) const RappMenuItem.divider(),
-        ...rest,
-      ],
-    );
-    if (pick == 'host' && anchor.mounted) await _host(anchor, hostId!, host!.kind);
-    if (pick == 'reconnect') await state.reconnectDevice(deviceId!);
-    // 「项目」 opens the same tick list as a card's 「#」, where the menu was.
-    if (pick == 'projects' && anchor.mounted) await showDeviceTagList(anchor, at, state: state, deviceId: tagId!);
-    if (pick == 'components' && anchor.mounted) await openComponentsPage(anchor, components!);
-    if (pick == 'term-apps' && anchor.mounted) {
-      await Navigator.of(anchor).push(MaterialPageRoute<void>(builder: (_) => TermAppsPage(state: state)));
-    }
-  }
+  final CardMenu menu;
 
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
-    return Builder(
-      builder: (anchor) => Semantics(
+    return Builder(builder: (anchor) {
+      void open() {
+        final box = anchor.findRenderObject()! as RenderBox;
+        unawaited(showCardMenu(anchor, box.localToGlobal(Offset(0, box.size.height)), menu));
+      }
+
+      return Semantics(
         button: true,
         label: '$name 的菜单',
         excludeSemantics: true,
-        onTap: () => _open(anchor),
+        onTap: open,
         child: InkWell(
           key: Key('column-$keyName-menu'),
           borderRadius: BorderRadius.circular(t.r),
-          onTap: () => _open(anchor),
+          onTap: open,
           child: SizedBox.square(dimension: 44, child: Icon(Icons.more_horiz, size: 18, color: t.muted)),
         ),
-      ),
-    );
+      );
+    });
   }
 }
 

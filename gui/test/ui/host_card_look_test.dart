@@ -4,6 +4,9 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/ui/card_detail.dart';
+import 'package:rapp/ui/card_lines.dart';
+import 'package:rapp/ui/card_menu.dart';
 import 'package:rapp/ui/host_avatar.dart';
 import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/session_block.dart';
@@ -27,7 +30,7 @@ SessionCard _card({
   String second = '在干活',
   Lamp lamp = Lamp.active,
   Color? border,
-  void Function(BuildContext, Offset)? onMenu,
+  CardMenu? menu,
   Key frame = const Key('f'),
 }) =>
     SessionCard(
@@ -38,10 +41,12 @@ SessionCard _card({
       spoken: '$title，$second',
       border: border,
       host: host,
-      onMenu: onMenu,
+      menu: menu,
     );
 
 const _tessa = HostLook(deviceId: 'd1', name: 'Tessa', model: 'GPT-5.2');
+
+final _menu = CardMenu(detail: CardDetail(lines: cardLines(title: 'Tessa', kind: CardKind.cli)));
 
 /// A 1×1 PNG.
 final _png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=');
@@ -50,7 +55,7 @@ void main() {
   testWidgets('text_aligns_with_plain_card', (tester) async {
     await tester.pumpWidget(_app(Column(mainAxisSize: MainAxisSize.min, children: [
       _card(),
-      _card(host: _tessa, frame: const Key('h'), onMenu: (_, _) {}),
+      _card(host: _tessa, frame: const Key('h'), menu: _menu),
     ])));
     final plain = tester.getTopLeft(find.text('claude · rapp')).dx;
     expect(tester.getTopLeft(_name).dx, plain);
@@ -63,8 +68,9 @@ void main() {
   });
 
   testWidgets('second_line_not_cut', (tester) async {
-    // 240: the test font needs 183 for it, more than a plain card has at 220 (175).
-    await tester.pumpWidget(_app(_card(host: _tessa, second: 'claude · 在干活', onMenu: (_, _) {}), width: 240));
+    // 290: the test font needs 183 for it; the 「⋯」 at the second line's end takes 42 of the card's width, as on every
+    // card.
+    await tester.pumpWidget(_app(_card(host: _tessa, second: 'claude · 在干活', menu: _menu), width: 290));
     final second = find.byKey(const Key('second-[<\'f\'>]'));
     final p = TextPainter(
       text: TextSpan(text: 'claude · 在干活', style: DefaultTextStyle.of(tester.element(second)).style),
@@ -94,7 +100,7 @@ void main() {
 
   testWidgets('long_name_cut_keeps_model', (tester) async {
     await tester.pumpWidget(
-        _app(_card(host: const HostLook(deviceId: 'd1', name: 'Alexandria Whitmore', model: 'Opus 5.5'), onMenu: (_, _) {}),
+        _app(_card(host: const HostLook(deviceId: 'd1', name: 'Alexandria Whitmore', model: 'Opus 5.5'), menu: _menu),
             width: 320));
     final shown = tester.widget<Text>(_name).data!;
     expect(shown, endsWith('…'));
@@ -105,80 +111,43 @@ void main() {
 
   testWidgets('tiny_width_drops_model', (tester) async {
     await tester.pumpWidget(_app(
-        _card(host: const HostLook(deviceId: 'd1', name: 'Alexandria Whitmore', model: 'Opus 5.5'), onMenu: (_, _) {}),
+        _card(host: const HostLook(deviceId: 'd1', name: 'Alexandria Whitmore', model: 'Opus 5.5'), menu: _menu),
         width: 120));
     expect(find.textContaining('('), findsNothing);
     expect(_name, findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('waiting_bar_takes_warn', (tester) async {
+  testWidgets('host_card_has_no_bar', (tester) async {
+    // The avatar alone tells the Host card apart: no bar, waiting or not; 等你 shows in the border.
     await tester.pumpWidget(_app(_card(host: _tessa, lamp: Lamp.waiting, border: _tokens.warn)));
-    expect(tester.widget<Container>(_bar).color, _tokens.warn);
-    expect(tester.getSize(_bar).width, 4);
+    expect(_bar, findsNothing);
     await tester.pumpWidget(_app(_card(host: _tessa)));
-    expect(tester.widget<Container>(_bar).color, _tokens.on);
-    // A plain card has no bar.
+    expect(_bar, findsNothing);
     await tester.pumpWidget(_app(_card()));
     expect(_bar, findsNothing);
   });
 
-  testWidgets('menu_dot_opens', (tester) async {
-    var opened = 0;
-    await tester.pumpWidget(_app(_card(host: _tessa, onMenu: (_, _) => opened++)));
-    final dot = find.byKey(const Key('host-card-menu-d1'));
-    expect(tester.getSize(dot).width, greaterThanOrEqualTo(44));
-    expect(tester.getSize(dot).height, greaterThanOrEqualTo(44));
-    expect(find.descendant(of: find.byType(SessionCard), matching: find.byIcon(Icons.more_horiz)), findsOneWidget);
-    await tester.tap(dot);
-    await tester.pump();
-    expect(opened, 1);
-    // No menu: no 「⋯」.
+  testWidgets('host_title_full_width', (tester) async {
+    double room() => tester.renderObject<RenderBox>(find.byType(HostTitle)).constraints.maxWidth;
     await tester.pumpWidget(_app(_card(host: _tessa)));
+    final without = room();
+    await tester.pumpWidget(_app(_card(host: _tessa, menu: _menu)));
+    expect(room(), without);
+    // No 「⋯」 at the title's end any more, and the avatar is the card's (no touch of its own).
     expect(find.byKey(const Key('host-card-menu-d1')), findsNothing);
-    expect(find.byIcon(Icons.more_horiz), findsNothing);
+    expect(find.byKey(const Key('host-card-avatar-d1')), findsNothing);
   });
 
-  testWidgets('the second line\'s controls keep clear of the 「⋯」', (tester) async {
-    await tester.pumpWidget(_app(SessionCard(
-      frameKey: const Key('f'),
-      lamp: Lamp.active,
-      title: 't',
-      second: const Text('在干活'),
-      spoken: 't',
-      host: _tessa,
-      onMenu: (_, _) {},
-      mark: const SizedBox(key: Key('mark'), width: 20, height: 20),
-    ), width: 300));
-    final strip = tester.getRect(find.byKey(const Key('host-card-menu-d1')));
-    expect(tester.getRect(find.byKey(const Key('mark'))).right, lessThanOrEqualTo(strip.left));
-  });
-
-  testWidgets('the second line\'s right end is the card, not the 「⋯」', (tester) async {
-    var tapped = 0, opened = 0;
-    await tester.pumpWidget(_app(SessionCard(
-      frameKey: const Key('f'),
-      lamp: Lamp.active,
-      title: 't',
-      second: const Text('在干活'),
-      spoken: 't',
-      host: _tessa,
-      onTap: () => tapped++,
-      onMenu: (_, _) => opened++,
-    )));
-    final square = tester.getRect(find.byKey(const Key('host-card-menu-d1')));
-    expect(square.size, const Size(44, 44));
+  testWidgets('host_more_on_second_line', (tester) async {
+    await tester.pumpWidget(_app(_card(host: _tessa, menu: _menu)));
+    final more = tester.getRect(find.byKey(const Key('more-f')));
     final card = tester.getRect(find.byKey(const Key('f')));
-    // Below the square, where the full-height strip used to be.
-    final at = Offset(card.right - 10, card.bottom - 4);
-    expect(at.dy, greaterThan(square.bottom));
-    await tester.tapAt(at);
-    await tester.pump(const Duration(milliseconds: 500));
-    expect((tapped, opened), (1, 0));
-    // The 「⋯」 drawn is in the square, and the second line keeps a plain card's right padding.
-    expect(square.contains(tester.getCenter(find.byIcon(Icons.more_horiz))), isTrue);
-    final secondBox = tester.renderObject<RenderBox>(find.text('在干活'));
-    expect(secondBox.constraints.maxWidth, card.width - 34 - 10 - 1);
+    expect(more.size, const Size(44, 44));
+    expect((more.right, more.bottom), (card.right, card.bottom));
+    final dot = tester.getCenter(find.descendant(of: find.byType(SessionCard), matching: find.byIcon(Icons.more_horiz)));
+    expect(more.contains(dot), isTrue);
+    expect(dot.dy, greaterThan(tester.getRect(_name).bottom));
   });
 
   testWidgets('a screen reader hears it is the Host', (tester) async {

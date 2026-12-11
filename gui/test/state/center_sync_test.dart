@@ -318,6 +318,41 @@ void main() {
     List<String> atCenter(FakeCenter c, [String name = 'projects']) =>
         [for (final p in workspaceOf(KeyedDoc.fromJson(c.docs[name]!.data)!).projects) p.name];
 
+    test('everywhere_items_round_trip', () {
+      final w = Workspace(everywhere: [const AppRef('111', 't1', 'T1')], everywhereDevices: ['222']);
+      final items = {for (final e in workspaceItems(w)) e.key: e.value};
+      expect(items['e:111/t1'], {'device': '111', 'bundle': 't1', 'name': 'T1'});
+      expect(items['a:222'], {'device': '222'});
+      final d = KeyedDoc()..stamp(workspaceItems(w), 10);
+      final back = workspaceOf(d);
+      expect([for (final a in back.everywhere) a.key], ['111/t1']);
+      expect(back.everywhereDevices, ['222']);
+    });
+
+    test('malformed_items_skipped', () {
+      final d = KeyedDoc()
+        ..stamp([
+          ...workspaceItems(ws(['A'])),
+          const MapEntry<String, Object?>('e:x', 'junk'),
+          const MapEntry<String, Object?>('e:y', {'device': ''}),
+          const MapEntry<String, Object?>('a:z', <String, Object?>{}),
+        ], 10);
+      final back = workspaceOf(d);
+      expect(back.everywhere, isEmpty);
+      expect(back.everywhereDevices, isEmpty);
+      expect([for (final p in back.projects) p.name], ['A']);
+    });
+
+    test('older_save_drops_them', () {
+      final p = ws(['A']);
+      final d = KeyedDoc()..stamp(workspaceItems(Workspace(projects: p.projects, everywhere: [const AppRef('111', 't1', 'T1')])), 10);
+      d.stamp(workspaceItems(Workspace(projects: p.projects)), 20);
+      expect(d.gone.containsKey('e:111/t1'), isTrue);
+      final back = workspaceOf(d);
+      expect(back.everywhere, isEmpty);
+      expect([for (final x in back.projects) x.id], [for (final x in p.projects) x.id]);
+    });
+
     test('nothing there: empty, and no file', () {
       final d = open();
       expect([d.at, d.problem, names(d)], [0, null, isEmpty]);
