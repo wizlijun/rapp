@@ -674,10 +674,11 @@ async fn a_host_that_would_ask_for_nothing_is_not_started() {
     assert_eq!((&line["via"], &line["decision"]), (&json!("host_start"), &json!("refused")), "{line}");
 }
 
-/// A Claude Code Host with no `osascript` deny entry is told about it in the status (and nowhere else), and starts all
-/// the same.
+/// A Claude Code Host with no `osascript` deny entry gets it in its `.claude/settings.json` (the owner's 2026-12-11
+/// choice), starts all the same, and nothing is said of it.
+#[cfg(target_os = "macos")]
 #[tokio::test]
-async fn a_host_without_the_osascript_deny_is_hinted_and_still_started() {
+async fn a_host_without_the_osascript_deny_gets_it_and_still_starts() {
     // The check also reads the user's own settings; with the entry there, there is nothing to see.
     let own = std::env::var("HOME").map(|h| std::fs::read_to_string(format!("{h}/.claude/settings.json")).unwrap_or_default());
     if own.is_ok_and(|t| t.contains("osascript")) {
@@ -693,15 +694,16 @@ async fn a_host_without_the_osascript_deny_is_hinted_and_still_started() {
     })
     .await;
     a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
-    a.wait_item_fix(
-        "degraded",
-        Some("叫这个名字的终端里在跑别的程序；Host 能模拟按键替你点「允许」，建议关掉"),
-        Some("在 Host 的 .claude/settings.json 的 permissions.deny 里加 Bash(osascript *)"),
-    )
-    .await;
+    let settings = a.root.join("agent").join(ID).join(".claude/settings.json");
+    let text = std::fs::read_to_string(&settings).unwrap_or_default();
+    let v: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"));
+    assert_eq!(v["permissions"]["deny"], json!(["Bash(osascript *)"]));
+    a.wait_item("degraded", Some("叫这个名字的终端里在跑别的程序")).await;
+    let c = a.item().await;
+    assert!(!c.to_string().contains("osascript"), "nothing said of it: {c}");
     tokio::time::sleep(Duration::from_secs(1)).await;
     let got = emits(port).await;
-    assert!(got.iter().all(|e| e["level"] == "clear" && !e["text"].as_str().unwrap_or("").contains("osascript")), "a hint is status text only: {got:?}");
+    assert!(got.iter().all(|e| !e["text"].as_str().unwrap_or("").contains("osascript")), "{got:?}");
 }
 
 // ---- the patrol (host-cli spec §8) ----
