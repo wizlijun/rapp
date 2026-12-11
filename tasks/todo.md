@@ -4422,3 +4422,12 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
   - `rapp-0.15.192-omarchy-x86_64.tar.gz`（40,607,433 bytes，`c425d22ebfcb4b122241eb2821361bc8ef86ff98e8e01f741fef4722ed40f3bb`）
   - `rapp-omarchy-0.15.192-1-x86_64.pkg.tar.zst`（38,293,044 bytes，`d82eee092aeb9c5a6ded4bd6cbee2123fdebe813a351f0efd97356b1419006b6`）
   - `rapp-0.15.192-omarchy-x86_64-SHA256SUMS`（211 bytes，`24fe96f01d86ef46c5020cdada1886ba79e05249d863a8608e84ca1d916e97c2`）
+
+## Linux 0.15.193 版本跟随对齐发布（2026-12-12）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.193`（GitHub Release ID `478686465`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-12-linux-015193-parity.md`），本版额外包含 GUI 侧 `listsInstalled` 对 Linux/Omarchy 远端主机的放行（`de3c1a0d`）与上游已合并的 Windows 对齐提交。
+- 验证结果：26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 核心测试全过（`rapp-host-linux` 58/58、`rapp-service` `workers::` 14/14 + `res::preview::` 20/20、`rapp-term` `pty::launch::` 29/29）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误、+231/231 通过；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`87` 文件、`15` 许可证、`5` 字体、`24` 阅读器资产、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.193`（Release ID `478686465`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.193-omarchy-x86_64.tar.gz`（40,611,693 bytes，`92b5fd5006b3436a16fdd87eb7270472e7b08a769e1f18cb6a37dfa35d2da962`）
+  - `rapp-omarchy-0.15.193-1-x86_64.pkg.tar.zst`（38,287,773 bytes，`fc65e03f9e6c14e31578818742fa996912e57035a38acf3e4e6275d4a19ff733`）
+  - `rapp-0.15.193-omarchy-x86_64-SHA256SUMS`（211 bytes，`4f69a8b906a71bd2a3e2573d7b1005ec3a02ab11ea82d78556b1c452feece571`）
