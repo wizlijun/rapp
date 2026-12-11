@@ -29,9 +29,11 @@ library;
 
 import '../hub_client.dart';
 import '../term/term_id.dart';
+import '../ui/crew.dart';
 import '../ui/lamp.dart';
 import '../ui/main_state.dart';
 import '../ui/term_tree.dart';
+import 'plain_line.dart';
 
 enum HomeKind { waiting, error, done, disconnected, device, resource, message }
 
@@ -66,6 +68,14 @@ const goLookLine = '它没说要做什么。点上面的字进去看。';
   return p.length == 3 && p[0] == 'term' ? (device: p[1], term: p[2]) : null;
 }
 
+/// An agent's own words as a line: cleaned, with the original kept when it differs. A card of rapp (`app == 'rapp'`)
+/// is not an agent's talk: its words stay as they are.
+({String line, String? raw}) _said(String? app, String msg) {
+  if (app == 'rapp') return (line: msg, raw: null);
+  final line = cleanAgentLine(msg);
+  return (line: line, raw: plainRaw(msg, line));
+}
+
 class HomeItem {
   const HomeItem({
     required this.kind,
@@ -88,6 +98,7 @@ class HomeItem {
     this.pointsEid,
     this.files = 0,
     this.hostAgent = false,
+    this.raw,
   });
 
   final HomeKind kind;
@@ -99,6 +110,9 @@ class HomeItem {
   /// Which kind of thing: 在等确认 / 在问你 / 出错了 / 做完了 / 断开了 / 离线 / 资源 / 消息.
   final String what;
   final String program, device, line;
+
+  /// What the program said, when [line] is a cleaned-up version of it; null when they are the same ([cleanAgentLine]).
+  final String? raw;
 
   /// Which terminal: its name; empty for other things, or when the name only says the program ([termWord]).
   final String term;
@@ -338,6 +352,8 @@ HomeModel buildHome({
         taken.add(id);
         final pts = isTerm ? pointsOf['$dev\n${n.target}'] : null;
         final planWait = isTerm && msg == 'approve plan';
+        final asking = local != null ? local.ps?.ask != null : sr?['ask'] != null;
+        final said = planWait || asking || msg.isEmpty ? (line: msg, raw: null) : _said(local?.ps?.app ?? _s(sr?['app']), msg);
         add(
           HomeItem(
             kind: HomeKind.waiting,
@@ -348,7 +364,8 @@ HomeModel buildHome({
             term: term,
             by: local == null ? null : openedBy(dev, termByOf(dev, n.target)),
             device: deviceName(dev),
-            line: planWait ? _planWaitingLine : (msg.isEmpty ? goLookLine : msg),
+            line: planWait ? _planWaitingLine : (msg.isEmpty ? goLookLine : said.line),
+            raw: said.raw,
             since: since,
             sessionKey: isTerm ? sessionKeyOf(dev, n.target) : n.target,
             need: n,
@@ -497,6 +514,7 @@ HomeModel buildHome({
     TermBy? by,
     int files = 0,
     bool hostAgent = false,
+    bool crew = false,
   }) {
     final device = deviceName(dev);
     // A Host with its own card at the top of the page has no row here.
@@ -512,8 +530,11 @@ HomeModel buildHome({
       ));
       return;
     }
+    // A 小弟's finishing and failing go to the Host, not here.
+    if (crew) return;
     if (!unseen || taken.contains(id)) return;
     final isErr = state == 'error';
+    final said = _said(program, msg);
     add(
       HomeItem(
         kind: isErr ? HomeKind.error : HomeKind.done,
@@ -524,7 +545,8 @@ HomeModel buildHome({
         term: term,
         by: openedBy(dev, by),
         device: device,
-        line: msg.isEmpty ? (isErr ? '出错了' : '做完了') : msg,
+        line: msg.isEmpty ? (isErr ? '出错了' : '做完了') : said.line,
+        raw: said.raw,
         since: since,
         sessionKey: key,
         button: isErr ? HomeButton.goLook : HomeButton.gotIt,
@@ -559,6 +581,7 @@ HomeModel buildHome({
         by: termByOf(e.key, r.id),
         files: r.files,
         hostAgent: r.hostAgent,
+        crew: isCrew(r, e.value.terms, e.key),
       );
     }
   }
@@ -604,6 +627,7 @@ HomeModel buildHome({
       final dev = _s(r['id']) ?? '';
       final session = _s(r['session']);
       final text = _s(r['text']) ?? '';
+      final said = text.isEmpty ? (line: text, raw: null) : _said(_s(r['app']), text);
       add(
         HomeItem(
           kind: HomeKind.message,
@@ -612,7 +636,8 @@ HomeModel buildHome({
           what: '消息',
           program: '',
           device: dev.isEmpty ? _s(r['device']) ?? '' : namedFor(dev, _s(r['device'])),
-          line: text.isEmpty ? (level == 'done' ? '做完了' : goLookLine) : text,
+          line: text.isEmpty ? (level == 'done' ? '做完了' : goLookLine) : said.line,
+          raw: said.raw,
           since: _int(r['at']),
           sessionKey: session == null || dev.isEmpty ? null : sessionKeyOf(dev, session),
           button: level == 'ask' ? HomeButton.goLook : HomeButton.gotIt,

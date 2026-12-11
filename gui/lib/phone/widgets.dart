@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../ui/command_fold.dart';
 import '../ui/host_badge.dart';
 import '../ui/lamp.dart';
 import '../ui/main_state.dart' show NeedKind;
@@ -319,6 +320,8 @@ class PhoneCard extends StatelessWidget {
                             padding: const EdgeInsets.only(top: 8),
                             child: Text(item.line, style: style?.copyWith(color: t.text)),
                           ),
+                        if (item.raw case final raw?)
+                          CommandFold(key: const Key('card-raw'), label: '看原文', command: raw, fontSize: style?.fontSize),
                         if (item.by case final words?)
                           Padding(
                             padding: const EdgeInsets.only(top: 4),

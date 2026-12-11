@@ -13,6 +13,8 @@ import 'package:rapp/ui/tokens.dart';
 
 /// host_get / host_init / host_set of device dev1 as the onboarding asks them.
 class OnboardLink implements HostSettingsLink {
+  @override
+  String oldWho(String deviceId) => '「mini」';
   Map<String, dynamic>? config;
   String dir = '/Users/x/rapp/agent/dev1';
   List<String> harnesses = ['claude', 'codex'];

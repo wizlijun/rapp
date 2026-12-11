@@ -262,6 +262,17 @@ async fn bad_saved_settings_run_on_the_defaults() {
 }
 
 #[tokio::test]
+async fn item_carries_fix() {
+    let d = tempfile::tempdir().unwrap();
+    let (c, _env) = registry(d.path(), Kind::Good);
+    c.reg.set_status("fake", None, Status::Degraded, Some(Why { say: "s".into(), fix: Some("f".into()) }));
+    let it = item(&c, "fake");
+    assert_eq!((it["reason"].as_str(), it["fix"].as_str()), (Some("s"), Some("f")));
+    c.reg.set_status("fake", None, Status::Degraded, Some("s".into()));
+    assert!(item(&c, "fake").get("fix").is_none());
+}
+
+#[tokio::test]
 async fn a_broken_file_runs_the_defaults() {
     let d = tempfile::tempdir().unwrap();
     std::fs::write(d.path().join(file::NAME), "{oops").unwrap();

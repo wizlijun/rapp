@@ -461,7 +461,7 @@ async fn run(state: Arc<State>, shared: Arc<Shared>, ctx: Ctx) -> anyhow::Result
         if missing.is_empty() {
             ctx.running();
         } else {
-            ctx.degraded(&missing.join("，"));
+            ctx.degraded(missing.join("，"));
         }
         set_snapshot(&shared, snap);
         scan = Some(s);

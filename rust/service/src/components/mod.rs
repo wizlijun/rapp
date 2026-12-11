@@ -23,7 +23,32 @@ use tokio::task::JoinHandle;
 /// 「未开启」 from 「版本太旧」.
 pub const OFF: &str = "component_off";
 /// The reason of a component running on its defaults because its saved settings are bad.
-pub const BAD_CONFIG: &str = "配置有误，已用默认";
+pub const BAD_CONFIG: &str = "设置有错，先按默认的跑";
+
+/// What a component says about itself: `say` is for everybody; `fix` is the technical way out, for who wants it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Why {
+    pub say: String,
+    pub fix: Option<String>,
+}
+
+impl Why {
+    pub fn with_fix(say: impl Into<String>, fix: impl Into<String>) -> Why {
+        Why { say: say.into(), fix: Some(fix.into()) }
+    }
+}
+
+impl From<String> for Why {
+    fn from(say: String) -> Why {
+        Why { say, fix: None }
+    }
+}
+
+impl From<&str> for Why {
+    fn from(say: &str) -> Why {
+        Why { say: say.into(), fix: None }
+    }
+}
 
 /// `{"ok":false,"error":"component_off","component":id}`.
 pub fn off_reply(id: &str) -> Value {
@@ -186,7 +211,7 @@ impl Ctx {
     }
 
     /// Some of its data cannot be read: `why` is shown.
-    pub fn degraded(&self, why: &str) {
+    pub fn degraded(&self, why: impl Into<Why>) {
         self.reg.set_status(self.id, Some(self.gen), Status::Degraded, Some(why.into()));
     }
 
@@ -198,7 +223,7 @@ impl Ctx {
 
 struct Slot {
     status: Status,
-    reason: Option<String>,
+    reason: Option<Why>,
     /// `Ctx::detail`: Null when there is none, and while it is off.
     detail: Value,
     /// Bumped at each start and stop: a status from a run that was already stopped is dropped.
@@ -224,7 +249,7 @@ pub struct Reg {
 
 impl Reg {
     /// `gen`: only if the slot is still at that run (None: whatever it is at).
-    fn set_status(&self, id: &str, gen: Option<u64>, status: Status, reason: Option<String>) {
+    fn set_status(&self, id: &str, gen: Option<u64>, status: Status, reason: Option<Why>) {
         let mut slots = self.slots.lock().unwrap();
         let Some(s) = slots.get_mut(id) else { return };
         if gen.is_some_and(|g| g != s.gen) || (s.status == status && s.reason == reason) {
@@ -440,7 +465,10 @@ impl<E: Send + Sync + 'static> Components<E> {
             "config_version": spec.config_version, "rev": entry.rev,
         });
         if let Some(r) = reason {
-            v["reason"] = json!(r);
+            v["reason"] = json!(r.say);
+            if let Some(f) = r.fix {
+                v["fix"] = json!(f);
+            }
         }
         if !detail.is_null() && status != Status::Off {
             v["detail"] = detail;
@@ -559,7 +587,7 @@ async fn supervise<E: Send + Sync + 'static>(c: Arc<dyn Component<E>>, env: Arc<
         let wait = reg.timing.backoff[fails.min(2)];
         fails += 1;
         reg.log.event(Lvl::Warn, "component_error", json!({"id": id, "err": why, "retry_s": wait.as_secs()}));
-        reg.set_status(id, Some(ctx.gen), Status::Error, Some(why));
+        reg.set_status(id, Some(ctx.gen), Status::Error, Some(why.into()));
         tokio::select! {
             _ = tokio::time::sleep(wait) => {}
             _ = stop.wait_for(|s| *s) => return,
@@ -570,3 +598,56 @@ async fn supervise<E: Send + Sync + 'static>(c: Arc<dyn Component<E>>, env: Arc<
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod says {
+    use super::*;
+
+    /// The first thing in `s` a reason must not have.
+    fn jargon(s: &str) -> Option<&'static str> {
+        [".json", ".md", ".toml", "rapp ", "`", "Bash(", "_", "请"].into_iter().find(|j| s.contains(j))
+    }
+
+    #[test]
+    fn jargon_is_caught() {
+        assert_eq!(jargon("先运行 rapp host init"), Some("rapp "));
+    }
+
+    #[test]
+    fn says_have_no_jargon() {
+        use crate::host::{check, component, plan};
+        let mut all: Vec<String> = vec![BAD_CONFIG.into(), component::NO_RULES_SAY.into(), check::OSASCRIPT_SAY.into()];
+        all.extend(
+            [
+                plan::NO_DIR, plan::NO_DESKTOP, plan::ASKING, plan::NOT_ON_SCREEN, plan::DIALOG, plan::DENIED, plan::UNCLEAR,
+                plan::OTHER_PROGRAM, plan::SAME_NAME, plan::LINE_NOT_EMPTY, plan::OLD_TERMINAL, plan::STARTS_FAILED, plan::NO_STATUS,
+                plan::UNSENT_INPUT, plan::TERM_OFF, component::PATROL_FAILED, component::PATROL_SLOW, component::BAD_CONFIG,
+                crate::host::serve::SLOW,
+            ]
+            .map(String::from),
+        );
+        all.push(component::remind_text("Host"));
+        let t = tempfile::tempdir().unwrap();
+        let (home, dir) = (t.path().join("home"), t.path().join("host"));
+        std::fs::create_dir_all(dir.join(".claude")).unwrap();
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut checks = vec![check::check(&argv(&["claude", "--dangerously-skip-permissions"]), &dir, &home)];
+        std::fs::write(dir.join(".claude/settings.json"), r#"{"permissions":{"defaultMode":"bypassPermissions"}}"#).unwrap();
+        checks.push(check::check(&argv(&["claude"]), &dir, &home));
+        std::fs::remove_file(dir.join(".claude/settings.json")).unwrap();
+        std::fs::write(home.join(".codex/config.toml"), "sandbox_mode = \"danger-full-access\"\n").unwrap();
+        checks.push(check::check(&argv(&["codex"]), &dir, &home));
+        checks.push(check::Check::Warn(check::osascript_warn()));
+        for c in checks {
+            match c {
+                check::Check::AllowAll(w) | check::Check::Warn(w) => all.push(w.say),
+                other => panic!("{other:?}"),
+            }
+        }
+        all.push(component::reason(check::Check::Unknown("opencode".into()), None).unwrap().say);
+        for s in &all {
+            assert_eq!(jargon(s), None, "{s}");
+        }
+    }
+}

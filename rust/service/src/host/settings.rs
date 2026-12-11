@@ -9,7 +9,7 @@ use crate::forward::{admit, Caller};
 use crate::sharing::By;
 use crate::state::{Peer, State};
 use anyhow::Result;
-use chrono::{Local, NaiveDate};
+use chrono::{Local, NaiveDate, NaiveDateTime};
 use rapp_net::line::{err, write_json};
 use rapp_net::log::Lvl;
 use rapp_net::msg::Op;
@@ -20,7 +20,7 @@ use rapp_patrol::profile::{tag, Profile, NAME_MAX};
 use rapp_patrol::store::{write_atomic, Store};
 use rapp_patrol::tools::{self, PROGRAM_RULE, TOOLS};
 use rapp_patrol::terms::Row;
-use rapp_patrol::{decide, round, scaffold};
+use rapp_patrol::{decide, round, scaffold, soul};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -116,9 +116,13 @@ fn get_at(dir: &Path, home: &Path, start: &[String]) -> Result<Value, String> {
         true => (Value::Null, Value::Null),
         false => asks(dir),
     };
+    let soul = match soul::read(dir) {
+        Ok(s) => soul::json(&s),
+        Err(e) => json!({"error": e}),
+    };
     Ok(json!({
         "ok": true, "dir": dir, "config": config, "rev": rev, "harnesses": harnesses, "tools": table,
-        "round": last, "ask_file": ask_file, "ask_open": ask_open,
+        "round": last, "ask_file": ask_file, "ask_open": ask_open, "soul": soul,
     }))
 }
 
@@ -142,13 +146,16 @@ struct SetReq {
     call: Option<String>,
     avatar: Option<Vec<u8>>,
     install: Option<String>,
+    /// The soul matrix's `{rev, levels}`: sent alone.
+    soul: Option<Value>,
 }
 
 impl SetReq {
     /// The keys it changes, for the log: never what they are set to.
     fn keys(&self) -> Vec<String> {
         let mut k: Vec<String> = self.set.as_ref().and_then(Value::as_object).map(|o| o.keys().cloned().collect()).unwrap_or_default();
-        for (name, given) in [("call", self.call.is_some()), ("avatar", self.avatar.is_some()), ("install", self.install.is_some())] {
+        let given = [("call", self.call.is_some()), ("avatar", self.avatar.is_some()), ("install", self.install.is_some()), ("soul", self.soul.is_some())];
+        for (name, given) in given {
             if given {
                 k.push(name.into());
             }
@@ -162,14 +169,15 @@ fn decode(avatar: Option<&str>) -> Result<Option<Vec<u8>>, String> {
 }
 
 async fn set(state: &State, op: Op, by: Value) -> Value {
-    let Op::HostSet { rev, set, call, avatar, install } = op else { return err("unknown op") };
+    let Op::HostSet { rev, set, call, avatar, install, soul } = op else { return err("unknown op") };
     let r = match decode(avatar.as_deref()) {
-        Ok(avatar) => SetReq { rev, set, call, avatar, install },
+        Ok(avatar) => SetReq { rev, set, call, avatar, install, soul },
         Err(e) => return err(&e),
     };
     let mut fields = by;
     fields["keys"] = json!(r.keys());
     let out = match host_dir(state) {
+        Some(dir) if r.soul.is_some() => reply(within(move || Ok(soul_at(&dir, r, Local::now().naive_local()))).await),
         Some(dir) => reply(within(move || Ok(set_at(&dir, r, Local::now().date_naive()))).await),
         None => err(NO_DIR),
     };
@@ -233,6 +241,31 @@ fn set_at(dir: &Path, r: SetReq, today: NaiveDate) -> Value {
         }
     }
     json!({"ok": true, "rev": edit::rev(dir).ok()})
+}
+
+/// `host_set` with `soul` in `dir` (soul matrix spec §5): SOUL.md only, at its own revision; `now` is local time.
+fn soul_at(dir: &Path, r: SetReq, now: NaiveDateTime) -> Value {
+    if r.set.is_some() || r.call.is_some() || r.avatar.is_some() || r.install.is_some() {
+        return err("灵魂矩阵要单独写");
+    }
+    let Some(s) = r.soul else { return err("unknown op") };
+    let Some(rev) = s["rev"].as_str() else { return err("rev required") };
+    let Some(given) = s["levels"].as_object() else { return err("levels 要是一个对象") };
+    let mut levels = soul::Levels::new();
+    for (k, n) in given {
+        match n.as_u64().and_then(|n| u8::try_from(n).ok()) {
+            Some(n) => levels.insert(k.clone(), n),
+            None => return err(&format!("{k} 的档位要是 1 到 5 的整数")),
+        };
+    }
+    if !dir.is_dir() {
+        return err("Host 目录还不在");
+    }
+    match soul::set(dir, rev, &levels, now) {
+        Ok(soul::Write::Done(s)) => json!({"ok": true, "soul": soul::json(&s)}),
+        Ok(soul::Write::Stale(s)) => json!({"ok": false, "error": "stale", "soul": soul::json(&s)}),
+        Err(e) => err(&e),
+    }
 }
 
 /// The `profile` of `rapp-host.json` as it is; none is an empty one.
@@ -487,7 +520,7 @@ mod tests {
     }
 
     fn req(rev: Option<&str>, set: Option<Value>) -> SetReq {
-        SetReq { rev: rev.map(String::from), set, call: None, avatar: None, install: None }
+        SetReq { rev: rev.map(String::from), set, call: None, avatar: None, install: None, soul: None }
     }
 
     fn init_op(dir: &Path, harness: &str, call: Option<&str>) -> Op {
@@ -601,6 +634,53 @@ mod tests {
         assert_eq!(again["rev"], r["rev"]);
         assert_ne!(again["rev"], json!(rev));
         assert_eq!((&again["config"]["every_minutes"], &again["config"]["max_events"]), (&json!(30), &json!(50)));
+    }
+
+    fn soul_req(soul: Value) -> SetReq {
+        SetReq { soul: Some(soul), ..req(None, None) }
+    }
+
+    fn noon() -> NaiveDateTime {
+        today().and_hms_opt(12, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn get_and_set_the_soul() {
+        let t = host(FIXTURE);
+        let v = get_at(t.path(), t.path(), &[]).unwrap();
+        let s = &v["soul"];
+        assert_eq!((&s["file"], s["levels"].as_object().unwrap().len()), (&json!("SOUL.md"), 12), "{v}");
+        assert!(s["levels"].as_object().unwrap().values().all(Value::is_null));
+        let rev = s["rev"].as_str().unwrap().to_string();
+        let out = soul_at(t.path(), soul_req(json!({"rev": rev, "levels": {"brevity": 4}})), noon());
+        assert_eq!((&out["ok"], &out["soul"]["levels"]["brevity"]), (&json!(true), &json!(4)), "{out}");
+        let again = get_at(t.path(), t.path(), &[]).unwrap();
+        assert_eq!(again["soul"], out["soul"]);
+        assert!(std::fs::read_to_string(t.path().join("SOUL.md")).unwrap().contains("<!-- brevity=4 -->"));
+        // rapp-host.json is not touched.
+        assert_eq!(std::fs::read_to_string(t.path().join(FILE)).unwrap(), FIXTURE);
+        // At the old revision: stale, with SOUL.md as it is now.
+        let stale = soul_at(t.path(), soul_req(json!({"rev": rev, "levels": {"brevity": 2}})), noon());
+        assert_eq!((&stale["ok"], &stale["error"], &stale["soul"]), (&json!(false), &json!("stale"), &out["soul"]), "{stale}");
+    }
+
+    #[test]
+    fn soul_alone_and_well_formed() {
+        let t = host(FIXTURE);
+        let rev = get_at(t.path(), t.path(), &[]).unwrap()["soul"]["rev"].as_str().unwrap().to_string();
+        let ok = json!({"rev": rev, "levels": {"humor": 2}});
+        let with_set = SetReq { set: Some(json!({"every_minutes": 30})), rev: Some("x".into()), ..soul_req(ok.clone()) };
+        assert_eq!(soul_at(t.path(), with_set, noon())["ok"], false);
+        assert_eq!(soul_at(t.path(), SetReq { call: Some("峻哥".into()), ..soul_req(ok.clone()) }, noon())["ok"], false);
+        for bad in [json!({"levels": {"humor": 2}}), json!({"rev": rev, "levels": {"humor": 9}}), json!({"rev": rev, "levels": {"humor": "2"}}), json!({"rev": rev, "levels": {"nosuch": 2}}), json!({"rev": rev})] {
+            let out = soul_at(t.path(), soul_req(bad.clone()), noon());
+            assert_eq!(out["ok"], false, "{bad}: {out}");
+        }
+        assert!(!t.path().join("SOUL.md").exists());
+        // Not into a directory that is not there.
+        let gone = t.path().join("gone");
+        assert_eq!(soul_at(&gone, soul_req(ok), noon())["ok"], false);
+        assert!(!gone.exists());
     }
 
     #[test]
@@ -772,8 +852,9 @@ mod tests {
         assert_eq!(op_of(&json!({"cmd": "host_get", "device": "d"})), Ok(Op::HostGet));
         assert_eq!(
             op_of(&json!({"cmd": "host_set", "call": "峻哥"})),
-            Ok(Op::HostSet { rev: None, set: None, call: Some("峻哥".into()), avatar: None, install: None })
+            Ok(Op::HostSet { rev: None, set: None, call: Some("峻哥".into()), avatar: None, install: None, soul: None })
         );
+        assert!(matches!(op_of(&json!({"cmd": "host_set", "soul": {"rev": "r", "levels": {}}})), Ok(Op::HostSet { soul: Some(_), .. })));
         assert!(op_of(&json!({"cmd": "host_init", "dir": "/h"})).is_err());
         assert!(op_of(&json!({"cmd": "host_profile"})).is_err());
     }

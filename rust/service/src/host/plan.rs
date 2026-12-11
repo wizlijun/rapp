@@ -14,14 +14,14 @@ use std::path::{Path, PathBuf};
 // Shown as the component's reason.
 pub const NO_DIR: &str = "Host 的目录不见了";
 pub const NO_DESKTOP: &str = "桌面没有登录，开不出终端窗口";
-pub const ASKING: &str = "系统在问能不能控制终端，请在这台电脑上点允许";
+pub const ASKING: &str = "系统在问能不能控制终端，到这台电脑上点「允许」";
 pub const NOT_ON_SCREEN: &str = "这台电脑的屏幕上不是这个账户，系统没法问授权；先在这台电脑上登录这个账户";
-pub const DIALOG: &str = "这台电脑上弹出了系统的询问，请去看一下";
-pub const DENIED: &str = "系统不让 rApp 控制终端，请在“系统设置 › 隐私与安全性 › 自动化”里允许";
+pub const DIALOG: &str = "这台电脑上弹出了系统的询问，去看一下";
+pub const DENIED: &str = "系统不让 rApp 控制终端，到「系统设置 › 隐私与安全性 › 自动化」里打开";
 pub const UNCLEAR: &str = "有终端没有应答，看不清 Host 在不在，先不开新的";
 pub const OTHER_PROGRAM: &str = "叫这个名字的终端里在跑别的程序";
 pub const SAME_NAME: &str = "有不止一个终端叫这个名字";
-pub const LINE_NOT_EMPTY: &str = "命令行里有没执行的字，或者看不出是不是空的，没有启动 Host";
+pub const LINE_NOT_EMPTY: &str = "命令行里有没执行的字，或者看不清是不是空的，Host 没启动";
 pub const OLD_TERMINAL: &str = "这个终端是旧版本开的，关掉它就会重新开一个";
 pub const STARTS_FAILED: &str = "启动命令连续 3 次没能跑起来，10 分钟后再试";
 pub const NO_STATUS: &str = "看不到 Host 的状态，定时任务的话先不送";
@@ -1136,7 +1136,7 @@ mod tests {
 
     #[test]
     fn why_a_window_did_not_open() {
-        let asking = "系统在问能不能控制终端，请在这台电脑上点允许";
+        let asking = "系统在问能不能控制终端，到这台电脑上点「允许」";
         let dialog = format!("{} (SecurityAgent): x", sysdialog::PREFIX);
         for (e, why) in [
             (launch::NO_DESKTOP, "桌面没有登录，开不出终端窗口"),
@@ -1147,12 +1147,12 @@ mod tests {
             (launch::ITERM_ASKING, asking),
             (launch::ITERM_NO_ANSWER, asking),
             (launch::OFFSCREEN, "这台电脑的屏幕上不是这个账户，系统没法问授权；先在这台电脑上登录这个账户"),
-            (&dialog, "这台电脑上弹出了系统的询问，请去看一下"),
-            (launch::GHOSTTY_DENIED, "系统不让 rApp 控制终端，请在“系统设置 › 隐私与安全性 › 自动化”里允许"),
+            (&dialog, "这台电脑上弹出了系统的询问，去看一下"),
+            (launch::GHOSTTY_DENIED, "系统不让 rApp 控制终端，到「系统设置 › 隐私与安全性 › 自动化」里打开"),
             // Allowed, only slow: nothing for the user to click.
             (launch::TERMINAL_SLOW, "终端窗口没有开出来，1 分钟后再试"),
             (launch::GHOSTTY_SLOW, "终端窗口没有开出来，1 分钟后再试"),
-            (launch::ITERM_DENIED, "系统不让 rApp 控制终端，请在“系统设置 › 隐私与安全性 › 自动化”里允许"),
+            (launch::ITERM_DENIED, "系统不让 rApp 控制终端，到「系统设置 › 隐私与安全性 › 自动化」里打开"),
             (launch::ITERM_SLOW, "终端窗口没有开出来，1 分钟后再试"),
             (rapp_term::config::OFF, "文字终端没有打开"),
             ("/h: anything else", "终端窗口没有开出来，1 分钟后再试"),

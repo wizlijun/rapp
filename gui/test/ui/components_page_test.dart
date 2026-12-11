@@ -129,6 +129,21 @@ void main() {
     expect(switchOf(tester, 'load').onChanged, isNull);
   });
 
+  testWidgets('a trouble with a fix: 怎么改 ▾ opens it', (tester) async {
+    final j = item('load', status: 'error', reason: '采样失败');
+    j['fix'] = 'rapp doctor';
+    src.show([j]);
+    await page(tester);
+    expect(find.text('rapp doctor'), findsNothing);
+    await tester.tap(find.text('怎么改 ▾'));
+    await tester.pump();
+    expect(find.text('rapp doctor'), findsOneWidget);
+  });
+  test('fix is read; an empty one is none', () {
+    expect(ComponentItem.fromJson({'id': 'a', 'fix': '先升级'})!.fix, '先升级');
+    expect(ComponentItem.fromJson({'id': 'a', 'fix': ''})!.fix, isNull);
+    expect(ComponentItem.fromJson({'id': 'a'})!.fix, isNull);
+  });
   testWidgets('error: the reason and 重试, which switches it on again', (tester) async {
     src.show([item('load', status: 'error', reason: '采样失败')]);
     await page(tester);

@@ -240,6 +240,7 @@ class _NeedsList extends StatelessWidget {
                   child: Text(text,
                       maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: grey != null ? t.muted : t.text)),
                 ),
+                if (n.raw case final raw?) CommandFold(key: Key('need-raw-${n.target}'), label: '看原文', command: raw, fontSize: t.textSize - 1),
                 ?answers,
               ]),
             ),

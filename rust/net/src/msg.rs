@@ -296,7 +296,8 @@ pub enum Op {
         avatar: Option<String>,
     },
     /// The Host's `rapp-host.json` (Host settings spec 2026-12-10 §6):
-    /// `{"ok":true,"dir","config","rev","harnesses","tools"}`, `config` and `rev` null while the directory has none;
+    /// `{"ok":true,"dir","config","rev","harnesses","tools","soul"}`, `config` and `rev` null while the directory has none;
+    /// `soul`: SOUL.md's `{file, rev, levels}` (every trait, null when not set), `{error}` when it cannot be read;
     /// `tools`: the table of AI tools (`rapp_patrol::tools`), each `{program, name, skills, found}`; `harnesses`: the
     /// programs this device has, the table's then the Host's own start program when the table does not have it.
     /// Read in the directory the Host component is set to, else its default, also while it is off. A key-trusted device
@@ -317,6 +318,11 @@ pub enum Op {
         avatar: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         install: Option<String>,
+        /// The soul matrix (soul matrix spec §5): `{rev, levels: {key: 1–5}}`, the changed traits only, `rev` that of
+        /// SOUL.md as `host_get` read it. Sent alone. `{"ok":true,"soul"}`, or `{"ok":false,"error":"stale","soul"}` with
+        /// nothing written. An older device ignores it: send it only to one whose `host_get` has `soul`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        soul: Option<Value>,
     },
     /// Put a Host to work in `dir` (Host settings spec §5): the directory, `rapp-host.json` with the profile, the
     /// documents, the skills of `harness`, the Host component on. `{"ok","steps":[{"step","ok","why"?,"note"?}]}`, ending
@@ -642,7 +648,7 @@ mod tests {
 
     #[test]
     fn host_set_roundtrip() {
-        let none = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None };
+        let none = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None, soul: None };
         assert_eq!(serde_json::to_value(&none).unwrap(), json!({"op":"host_set"}));
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_set"})).unwrap(), none);
         let op = Op::HostSet {
@@ -651,10 +657,15 @@ mod tests {
             call: Some("峻哥".into()),
             avatar: Some("aGk=".into()),
             install: Some("codex".into()),
+            soul: None,
         };
         let j = json!({"op":"host_set","rev":"r1","set":{"every_minutes":30},"call":"峻哥","avatar":"aGk=","install":"codex"});
         assert_eq!(serde_json::to_value(&op).unwrap(), j);
         assert_eq!(serde_json::from_value::<Op>(j).unwrap(), op);
+        let soul = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None, soul: Some(json!({"rev": "s1", "levels": {"brevity": 4}})) };
+        let j = json!({"op":"host_set","soul":{"rev":"s1","levels":{"brevity":4}}});
+        assert_eq!(serde_json::to_value(&soul).unwrap(), j);
+        assert_eq!(serde_json::from_value::<Op>(j).unwrap(), soul);
     }
 
     #[test]

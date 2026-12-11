@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import 'host_soul.dart';
 import 'ui/components_page.dart';
 
 /// A slider's stops (Host settings spec §3.4): [values] on the file's side, [words] what each stop says.
@@ -277,13 +278,48 @@ Map<String, Map<String, dynamic>> _defs(List<Map<String, dynamic>> jobs) => {for
 /// The Host settings page's edits, held until 「写入」 (spec §3.5). The base is what the device last said; an edit is
 /// kept only while it differs from the base, so a value the page never touched is written back as it was.
 class HostSettingsDraft extends ChangeNotifier {
-  HostSettingsDraft(Map component, int componentRev, Map? hostConfig, String? hostRev, {Map? cron})
+  /// [soul]: what `host_get` said of SOUL.md (`{file, rev, levels}`, or `{error}`); null from a service before the
+  /// soul matrix. [cron]: what it said of the scheduled jobs.
+  HostSettingsDraft(Map component, int componentRev, Map? hostConfig, String? hostRev, {Map? soul, Map? cron})
       : _component = _map(component),
         _componentRev = componentRev,
         _host = hostConfig == null ? null : _map(hostConfig),
         _hostRev = hostRev {
+    _takeSoul(soul);
     _cronFrom(cron);
   }
+
+  /// SOUL.md's levels by key (null: 未设); null when the device said nothing of it.
+  Map<String, int?>? _soul;
+  String? _soulRev;
+  String? _soulProblem;
+
+  void _takeSoul(Map? v) {
+    _soulProblem = v?['error'] is String ? v!['error'] as String : null;
+    final levels = v?['levels'];
+    if (levels is! Map) {
+      _soul = null;
+      _soulRev = null;
+      return;
+    }
+    _soul = {
+      for (final t in soulTraits)
+        t.key: switch (levels[t.key]) { final num n when n == n.toInt() && n >= 1 && n <= 5 => n.toInt(), _ => null },
+    };
+    _soulRev = v!['rev'] as String?;
+  }
+
+  /// The device can have the soul matrix written.
+  bool get hasSoul => _soul != null;
+
+  /// Why SOUL.md could not be read, as the device said it.
+  String? get soulProblem => _soulProblem;
+  String? get soulRev => _soulRev;
+
+  /// The level (1–5) of trait [key] as the page has it; null: 未设.
+  int? soulLevel(String key) => _get('s.$key') as int?;
+  void setSoul(String key, int level) => _put('s.$key', level);
+  Map<String, int?> get soulLevels => {for (final t in soulTraits) t.key: soulLevel(t.key)};
 
   /// The jobs the device said (`host_get` → `cron`); null: it says nothing of them (an older service) or could not read them.
   List<Map<String, dynamic>>? _cronBase;
@@ -372,6 +408,7 @@ class HostSettingsDraft extends ChangeNotifier {
   // Field keys: 'c.x' is a component setting, 'h.x' a top-level key of rapp-host.json, 'h.report.x' and 'h.profile.x' inside.
   Object? _base(String key) {
     final p = key.split('.');
+    if (p[0] == 's') return _soul?[p[1]];
     if (p[0] == 'c') {
       return _component[p[1]] ??
           switch (p[1]) { 'patrol' => false, 'start' => hostDefaultStart, 'name' => hostDefaultName, _ => null };
@@ -484,7 +521,7 @@ class HostSettingsDraft extends ChangeNotifier {
   /// Only what changed: the component settings (the whole config, its edits on top, at its `rev`) and the
   /// `host_set` body (the changed top-level keys of rapp-host.json, whole, and the new avatar, at its `rev`; `install`
   /// when the AI tool changed).
-  ({Map<String, dynamic>? component, Map<String, dynamic>? hostSet, Map<String, dynamic>? cron}) pending() {
+  ({Map<String, dynamic>? component, Map<String, dynamic>? hostSet, Map<String, dynamic>? soul, Map<String, dynamic>? cron}) pending() {
     final c = {for (final e in _edits.entries) if (e.key.startsWith('c.')) e.key.substring(2): e.value};
     Map<String, dynamic>? component;
     if (c.isNotEmpty) {
@@ -512,11 +549,12 @@ class HostSettingsDraft extends ChangeNotifier {
         'install': ?tool,
       };
     }
+    final levels = {for (final e in _edits.entries) if (e.key.startsWith('s.')) e.key.substring(2): e.value};
     final jobs = _cronEdit;
     final cron = jobs == null || cronChanges == 0
         ? null
         : <String, dynamic>{'act': 'put', 'rev': _cronRev ?? '', 'jobs': [for (final j in jobs) CronJob(j).definition]};
-    return (component: component, hostSet: hostSet, cron: cron);
+    return (component: component, hostSet: hostSet, soul: levels.isEmpty ? null : {'rev': _soulRev, 'levels': levels}, cron: cron);
   }
 
   /// The AI tool to install when the start command's tool changed; null when it did not (or it is no program's name).
@@ -533,7 +571,8 @@ class HostSettingsDraft extends ChangeNotifier {
 
   /// Puts the edits on a new base (what the device says now, or what was just written); an edit the new base already
   /// has is no edit any more.
-  void rebase({Map? hostConfig, String? hostRev, Map? component, int? componentRev}) {
+  void rebase({Map? hostConfig, String? hostRev, Map? component, int? componentRev, Map? soul}) {
+    if (soul != null) _takeSoul(soul);
     if (hostConfig != null) _host = _map(hostConfig);
     if (hostRev != null) _hostRev = hostRev;
     if (component != null) _component = _map(component);
@@ -543,15 +582,24 @@ class HostSettingsDraft extends ChangeNotifier {
   }
 }
 
+/// A 写入 of the soul matrix that a service on the way did not pass on; [who] is whose rApp that is ([hostOldWho]).
+String soulOldText(String who) => '灵魂矩阵没写成：$who的 rApp 版本太旧，升级后再写入';
+
+/// Whose rApp may have dropped the soul matrix: this computer's own service passes the request on ([ownService]) to
+/// the device named [name], unless it is this one ([local]); without one, the device alone.
+String hostOldWho({required bool ownService, required bool local, required String name}) =>
+    ownService ? (local ? '这台电脑' : '这台电脑或「$name」') : '「$name」';
+
 const _stale = '已被别处改过，已换成最新的，你的改动还在，再点一次写入';
 
-/// Writes [d]'s edits in two parts, each if it has edits: the component settings through [comps] and `rapp-host.json`
-/// through [hostSet]. Both are tried; null when all went, else the reason in Chinese, naming the part that did not.
+/// Writes [d]'s edits in up to three parts, each if it has edits: the component settings through [comps], and
+/// `rapp-host.json` and then SOUL.md each through a [hostSet] of its own. Both are tried; null when all went, else the reason in Chinese, naming the part that did not.
 /// A part that went is the base now; a stale one is rebased onto what the device holds.
 Future<String?> writeDraft(
   HostSettingsDraft d, {
   required ComponentsSource comps,
   required Future<Map<String, dynamic>> Function(Map) hostSet,
+  String oldWho = '这台设备',
   Future<Map<String, dynamic>> Function(Map)? hostCron,
 }) async {
   final p = d.pending();
@@ -605,6 +653,25 @@ Future<String?> writeDraft(
       }
     } catch (e) {
       failed.add('定时任务没写成：${_why(e)}');
+    }
+  }
+  // SOUL.md on its own: a service takes `soul` only alone.
+  if (p.soul case final s?) {
+    try {
+      final r = await hostSet({'soul': s});
+      if (r['error'] == 'stale') {
+        stale = true;
+        if (r['soul'] case final Map now) d.rebase(soul: now);
+      } else if (r['error'] != null || r['ok'] == false) {
+        failed.add('灵魂矩阵没写成：${r['error'] ?? '未知错误'}');
+      } else if (r['soul'] case final Map now) {
+        d.rebase(soul: now);
+      } else {
+        // An ok with no soul back: a service on the way (this device's own, older) dropped it, nothing was written.
+        failed.add(soulOldText(oldWho));
+      }
+    } catch (e) {
+      failed.add('灵魂矩阵没写成：${_why(e)}');
     }
   }
   if (failed.isEmpty && !stale) return null;

@@ -19,6 +19,8 @@ rapp host status
 
 “巡检：”后面可能有几条原因，用「；」分开。每条照下面做。
 
+- **小弟 <名字> 停在 在等回答 / 出错了**：用 `rapp term read <编号>` 看它停在哪。任务里能答的就答（`rapp term send`）；出错就看能不能重来；都不行就按第 2 步写进 ASK.md 问东家。
+- **小弟 <名字> 做完了**：用 `rapp term read <编号>` 看它最后说了什么，收回结果；要给东家看的，按 rapp-host-dispatch 第 5 步处理。
 - **ASK.md 第 N 条有了答复**：读 ASK.md 里这一条的答复，照办。办完在 STATUS.md 里记一句。不用改 ASK.md，也不用再发 clear，巡检已经发了。
 - **Host 的规则文件被改了**：读被改的那几份（PATROL.md、MISSION.md、CORE.md、SOUL.md、CLAUDE.md、AGENTS.md、技能），看懂新规矩，以后照做。规矩改了巡检的做法（比如间隔、要报什么），就看 `rapp-host.json` 是不是也要跟着改；要改就提给东家（见第 2 步），不要自己改。
 - **rapp term ls 失败**、**汇报没送到**：rapp 出了错。用下面两条看一眼：
@@ -31,6 +33,9 @@ rapp host status
   好了就在日志里记一句；还是不行，就按第 2 步提给东家，写清楚哪条命令、打印了什么。
 - **巡检自己出错**：多半是 `rapp-host.json` 写错了，或 Host 目录里的文件写不进。照它说的原因改；改不了就按第 2 步提给东家。
 - **定时任务 <id> 出错了（退出码 N）：<最后几行输出>**：你的一条命令任务没跑成。看 `rapp host cron runs <id>`，找出原因。命令写错了就 `rapp host cron edit` 改（改了命令要东家再批准一次）；是外面的问题（网断了、磁盘满了），按第 2 步告诉东家。同一条任务一小时只叫醒你一次。
+- **Host 目录还在用中文文件名**：按第 2 步提给东家，请东家运行 `rapp host rename`。待定文件还没改名时，就写进它的中文旧名那一份（`rapp host status` 打印它在哪）。不要自己运行这条命令，也不要自己改文件名。
+- **Host 目录的文件换成了英文名**：东家刚运行了 `rapp host rename`。重读 CLAUDE.md 和技能，以后只用新名字：MISSION.md、CORE.md、SOUL.md、PATROL.md、ASK.md、STATUS.md、LESSONS.md、RECORD.md，目录 crew/、lab/、log/。
+- **又出现了 <旧文件名>**：你或别的程序照老习惯写了旧名字的文件。把它的内容挪进原因里说的新文件，再删掉旧文件。
 
 称呼东家用 `rapp host profile` 里的称呼；没写就叫东家。称呼是东家定的，不要改。
 
@@ -117,11 +122,12 @@ rapp host cron runs <id>                # 运行记录
 
 ## 规矩
 
-- blocked 和 error 的终端由巡检一出现就报到手机，你不用再报。
+- 别人开的终端停在 blocked、error，巡检一出现就报到手机，你不用再报；你派的小弟不报给东家，会叫醒你。
 - 不替别的终端答确认框；不结束不是自己开的终端。
 - 不直接往 rApp 数据目录的 `local/` 下的任何文件、终端的套接字里写；只用 `rapp` 的命令。
 - 不直接改 Host 目录里的 `cron.json`；定时任务只用 `rapp host cron` 改。
 - 不改 Host 目录下 `.rapp-host/` 里的任何文件，也不改 `rapp-host.json` 里的 `profile`（名字、入职日、头像、版本是东家的设定，日账和考勤是 rapp 的记录）。想看自己的档案，运行 `rapp host profile`。
+- 不运行 `rapp host rename`：它改的是东家的设定文件。要换文件名就写进 ASK.md，提给东家。
 - 只在环境变量 `RAPP_TERM` 有值时用。没有值就跳过。
 
 - 被叫醒先读 STATUS.md 和 ASK.md。

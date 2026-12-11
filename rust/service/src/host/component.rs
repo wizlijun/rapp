@@ -6,7 +6,7 @@ use super::cron;
 use super::ledger::Books;
 use super::plan::{self, Action, HostCfg, Mem, TermRow, Waits};
 use super::upgrade;
-use crate::components::{Component, Ctx, Run, RunAs, Spec, Upgrade};
+use crate::components::{Component, Ctx, Run, RunAs, Spec, Upgrade, Why};
 use crate::state::State;
 use crate::term;
 use rapp_net::log::Lvl;
@@ -33,7 +33,7 @@ pub static SPEC: Spec = Spec {
 };
 
 /// The reason while its saved settings are bad: it does nothing, where others run on their defaults.
-const BAD_CONFIG: &str = "配置有误";
+pub(crate) const BAD_CONFIG: &str = "设置有错，Host 先不动";
 /// The reminder's key in the center service.
 const KEY: &str = "host-say-stuck";
 /// The key of the notice that the Host is not started for a harness set to ask for nothing.
@@ -44,10 +44,15 @@ const AFTER_OPEN: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(5
 /// How long the patrol's work on the Host's files may take: a disk that hangs keeps no look waiting longer.
 const FILES_WAIT: Duration = Duration::from_secs(10);
 /// Shown while the patrol is on and the Host's directory has no rules.
-pub const NO_RULES: &str = "Host 目录里没有 rapp-host.json，先运行 rapp host init";
+pub const NO_RULES_SAY: &str = "Host 还没上岗，在 Host 卡片上点「上岗」";
+pub const NO_RULES_FIX: &str = "或者在 Host 目录里运行 rapp host init";
+
+pub fn no_rules() -> Why {
+    Why::with_fix(NO_RULES_SAY, NO_RULES_FIX)
+}
 /// Shown while the patrol fails; why went to the Host.
-const PATROL_FAILED: &str = "巡检出错了，原因已排进送给 Host 的“巡检：”";
-const PATROL_SLOW: &str = "巡检读写 Host 目录太慢，这一轮没跑完";
+pub(crate) const PATROL_FAILED: &str = "巡检出错了，已经告诉 Host";
+pub(crate) const PATROL_SLOW: &str = "这一轮巡检没跑完，Host 的文件读得太慢";
 /// Shown while `cron.json` cannot be read or written: no job runs.
 const CRON_FAILED: &str = "定时任务的文件 cron.json 读不了或不对，定时任务先停了";
 
@@ -232,7 +237,7 @@ struct Host {
     /// How many of the queued reasons `Mem::wake` carries.
     wake_n: usize,
     /// Why the patrol is not doing its work, while it is not.
-    patrol_why: Option<String>,
+    patrol_why: Option<Why>,
     /// Attendance and the ledger, worked on off this thread.
     books: Arc<std::sync::Mutex<Books>>,
     /// A round of the patrol ended since the last look at the books.
@@ -395,14 +400,14 @@ impl Host {
         }
         // Asked again, so that a window that did not open is said now and not at the next look.
         let why = plan::next(&self.cfg, &terms, &self.mem, now()).into_iter().find_map(|a| match a {
-            Action::Degraded(why) => Some(why),
+            Action::Degraded(why) => Some(Why::from(why)),
             _ => None,
         });
         let why = why.or_else(|| self.patrol_why.clone().filter(|_| self.cfg.patrol));
-        let why = why.or_else(|| (!self.cron_ok).then(|| CRON_FAILED.to_string()));
-        let why = why.or_else(|| self.cron_problem.clone());
+        let why = why.or_else(|| (!self.cron_ok).then(|| Why::from(CRON_FAILED.to_string())));
+        let why = why.or_else(|| self.cron_problem.clone().map(Why::from));
         match reason(checked, why) {
-            Some(why) => ctx.degraded(&why),
+            Some(why) => ctx.degraded(why),
             None => ctx.running(),
         }
         Some(())
@@ -491,7 +496,7 @@ impl Host {
                 self.mem.pushed(r, asked, now());
             }
             Action::Remind { term } => {
-                let text = format!("{} 的输入框里可能有没发出去的字，定时任务的话送不进去，请去看一下", self.cfg.name);
+                let text = remind_text(&self.cfg.name);
                 if self.emit("host_remind", json!({"level": "ask", "text": text, "session": term})) {
                     self.mem.reminded();
                 }
@@ -586,17 +591,17 @@ impl Host {
         let told = self.allow_all.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let set = |v: Option<String>| *self.allow_all.lock().unwrap_or_else(|e| e.into_inner()) = v;
         match checked {
-            Check::AllowAll(why) if told.as_deref() != Some(why) => {
-                let text = format!("{} 没有启动：{why}", self.cfg.name);
+            Check::AllowAll(why) if told.as_deref() != Some(allow_all_text(why).as_str()) => {
+                let text = format!("{} 没有启动：{}", self.cfg.name, allow_all_text(why));
                 if emit(&self.state, "host_allow_all", ALLOW_ALL_KEY, json!({"level": "ask", "text": text})) {
-                    set(Some(why.clone()));
+                    set(Some(allow_all_text(why)));
                 }
                 if let Some(root) = self.state.own_name.data_root() {
                     let line = rapp_net::audit::Line {
                         ts: rapp_net::audit::now_ms(),
                         via: rapp_net::audit::via::HOST_START.into(),
                         who: rapp_net::audit::who::TERM.into(),
-                        text: Some(why.clone()),
+                        text: Some(allow_all_text(why)),
                         decision: rapp_net::audit::decision::REFUSED.into(),
                         ..Default::default()
                     };
@@ -717,7 +722,7 @@ impl Host {
                 return;
             }
             Begun::NoConfig => {
-                (self.next_round, self.patrol_why) = (Some(now.epoch + minute), Some(NO_RULES.into()));
+                (self.next_round, self.patrol_why) = (Some(now.epoch + minute), Some(no_rules()));
                 return;
             }
             Begun::Busy => {
@@ -857,17 +862,37 @@ async fn unless_stopped<F: Future>(ctx: &Ctx, f: F) -> Option<F::Output> {
     }
 }
 
+/// What the user is told, and what is audited, of a harness set to ask for nothing: the cause too, so that another cause is
+/// told again.
+fn allow_all_text(why: &Why) -> String {
+    match &why.fix {
+        Some(f) => format!("{}（{}）", why.say, f),
+        None => why.say.clone(),
+    }
+}
+
 /// What the status says: the other reason, then a hint that does not stop the Host (it is not a notice: status text only).
-fn reason(checked: Check, why: Option<String>) -> Option<String> {
+pub(crate) fn reason(checked: Check, why: Option<Why>) -> Option<Why> {
     match checked {
         Check::AllowAll(w) => Some(w),
-        Check::Unknown(p) => why.or(Some(format!("不认识 {p} 的权限配置，没有检查"))),
+        Check::Unknown(p) => why.or(Some(Why::from(format!("rApp 看不懂 {p} 的权限设置，没检查它会不会不问你就做")))),
         Check::Warn(w) => Some(match why {
-            Some(y) => format!("{y}；{w}"),
+            Some(y) => Why {
+                say: format!("{}；{}", y.say, w.say),
+                fix: match (y.fix, w.fix) {
+                    (Some(a), Some(b)) => Some(format!("{a}；{b}")),
+                    (a, b) => a.or(b),
+                },
+            },
             None => w,
         }),
         Check::Fine => why,
     }
+}
+
+/// The reminder that the Host's input line may hold words that were not sent.
+pub(crate) fn remind_text(name: &str) -> String {
+    format!("{name} 的定时任务停了，输入框里可能有没发出去的字，去看一下")
 }
 
 fn now() -> u64 {
@@ -884,10 +909,29 @@ mod tests {
     }
 
     #[test]
+    fn another_cause_is_told_again() {
+        let a = Why::with_fix("s", "启动命令里去掉 --x");
+        let b = Why::with_fix("s", "~/.claude/settings.json 里的 permissions.defaultMode 不要用 bypassPermissions");
+        assert_ne!(allow_all_text(&a), allow_all_text(&b));
+        assert!(allow_all_text(&a).contains("--x") && allow_all_text(&b).contains("defaultMode"));
+        // What `told_allow_all` compares: the same cause once, another cause again.
+        let mut told: Option<String> = None;
+        let mut notices = 0;
+        for w in [&a, &a, &b, &b] {
+            if told.as_deref() != Some(allow_all_text(w).as_str()) {
+                notices += 1;
+                told = Some(allow_all_text(w));
+            }
+        }
+        assert_eq!(notices, 2);
+    }
+
+    #[test]
     fn a_warning_is_said_with_the_other_reason_and_not_instead_of_it() {
-        let w = || Check::Warn("W".into());
-        assert_eq!(reason(w(), None), Some("W".into()));
-        assert_eq!(reason(w(), Some("patrol".into())), Some("patrol；W".into()));
+        let w = || Check::Warn(Why::with_fix("W", "f"));
+        assert_eq!(reason(w(), None), Some(Why::with_fix("W", "f")));
+        assert_eq!(reason(w(), Some("patrol".into())), Some(Why::with_fix("patrol；W", "f")));
+        assert_eq!(reason(w(), Some(Why::with_fix("p", "g"))), Some(Why::with_fix("p；W", "g；f")));
         assert_eq!(reason(Check::Fine, Some("patrol".into())), Some("patrol".into()));
         assert_eq!(reason(Check::Unknown("x".into()), Some("patrol".into())), Some("patrol".into()));
         assert_eq!(reason(Check::AllowAll("A".into()), Some("patrol".into())), Some("A".into()));

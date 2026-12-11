@@ -4,6 +4,7 @@
 
 use crate::config::Config;
 use crate::decide::{self, Item};
+use crate::rename::{self, NameState};
 use crate::rules::{self, Marks};
 use crate::sent::{self, Sent, SentMap};
 use crate::store::{self, Lock, Store};
@@ -86,8 +87,12 @@ pub struct Round {
     diff: Diff,
     items: Option<Vec<Item>>,
     marks: Marks,
+    /// What is kept about the old names, when it changed.
+    names: Option<NameState>,
     wakes: Vec<String>,
     errors: Vec<String>,
+    /// The Host's crew this round: left out of what is written for the owner.
+    crew: std::collections::BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -107,6 +112,7 @@ pub struct Patrol {
     snap: Option<Snap>,
     decide_old: Option<Vec<Item>>,
     marks_old: Option<Marks>,
+    names_old: NameState,
     sent: SentMap,
     info: RoundInfo,
 }
@@ -122,6 +128,7 @@ impl Patrol {
             snap: store.load(TERMS),
             decide_old: store.load(DECIDE),
             marks_old: store.load(RULES),
+            names_old: store.load(rename::STATE).unwrap_or_default(),
             sent: store.load(sent::FILE).unwrap_or_default(),
             info: store.load(ROUND).unwrap_or_default(),
             store,
@@ -147,8 +154,10 @@ impl Patrol {
                     diff: Diff::default(),
                     items: None,
                     marks: Marks::new(),
+                    names: None,
                     wakes: Vec::new(),
                     errors: vec![format!("rapp term ls 失败：{e}")],
+                    crew: Default::default(),
                 }
             }
         };
@@ -169,6 +178,9 @@ impl Patrol {
         if !changed.is_empty() {
             wakes.push(format!("Host 的规则文件被改了：{}", changed.join("；")));
         }
+        let (named, names) = rename::check(&self.dir, cfg, &self.names_old);
+        wakes.extend(named);
+        let names = (names != self.names_old).then_some(names);
 
         let mut emits = Vec::new();
         let mut add = |key: &str, level: &str, content: &str, force: bool| {
@@ -176,8 +188,20 @@ impl Patrol {
                 emits.push(Emit::new(key, level, content, now));
             }
         };
-        let bad: &[Row] = if cfg.report.bad { &diff.bad } else { &[] };
-        let back: &[terms::Back] = if cfg.report.recovered { &diff.back } else { &[] };
+        // The Host's crew wakes the Host; the owner hears of the rest.
+        let mut crew = terms::crew_with(&rows, self.snap.as_ref().map_or(&[], |s| s.rows.as_slice()));
+        // A question a person has to answer goes to the owner, crew or not.
+        crew.retain(|id| !rows.iter().any(|r| &r.id == id && r.ask_like && (r.state == "blocked" || r.state == "error")));
+        let is_crew = |id: &str| crew.contains(id);
+        let bad: Vec<&Row> = if cfg.report.bad { diff.bad.iter().filter(|r| !is_crew(&r.id)).collect() } else { Vec::new() };
+        for r in diff.bad.iter().filter(|r| is_crew(&r.id)) {
+            let what = if r.state == "blocked" { "在等回答" } else { "出错了" };
+            wakes.push(format!("小弟 {} 停在 {what}", r.name));
+        }
+        for r in diff.done.iter().filter(|r| is_crew(&r.id)) {
+            wakes.push(format!("小弟 {} 做完了", r.name));
+        }
+        let back: Vec<&terms::Back> = if cfg.report.recovered { diff.back.iter().filter(|b| !is_crew(&b.row.id)).collect() } else { Vec::new() };
         if !bad.is_empty() || !back.is_empty() {
             let mut parts: Vec<String> = bad
                 .iter()
@@ -186,7 +210,7 @@ impl Patrol {
                     format!("终端 {}（{}，目录 {}）停在 {}，{what}", r.name, r.fg, terms::short(&r.cwd), r.state)
                 })
                 .collect();
-            for b in back {
+            for b in &back {
                 parts.push(if b.gone {
                     format!("终端 {} 原来 {}，现在已经没了", b.row.name, b.was)
                 } else {
@@ -195,7 +219,7 @@ impl Patrol {
             }
             let still: Vec<&str> = rows
                 .iter()
-                .filter(|r| (r.state == "blocked" || r.state == "error") && !bad.iter().any(|b| b.id == r.id))
+                .filter(|r| (r.state == "blocked" || r.state == "error") && !is_crew(&r.id) && !bad.iter().any(|b| b.id == r.id))
                 .map(|r| r.name.as_str())
                 .collect();
             let tail = if still.is_empty() { "没有别的 error 或 blocked".to_string() } else { format!("另有 {} 还没恢复", still.join("、")) };
@@ -232,7 +256,7 @@ impl Patrol {
                 }
             }
         }
-        Round { emits, rows, fail: None, diff, items, marks, wakes, errors }
+        Round { emits, rows, fail: None, diff, items, marks, names, wakes, errors, crew }
     }
 
     /// The items of the ask file (`ASK.md`); none when it is not used. One that cannot be read keeps the last ones.
@@ -337,8 +361,16 @@ impl Patrol {
                 }
                 let mut events: Vec<Event> = self.store.load(EVENTS).unwrap_or_default();
                 let day = now.day();
-                events.extend(round.diff.bad.iter().map(|r| Event { date: day.clone(), name: r.name.clone(), what: r.state.clone() }));
-                events.extend(round.diff.back.iter().map(|b| Event { date: day.clone(), name: b.row.name.clone(), what: "recovered".into() }));
+                // The crew's are kept apart, so that the daily line does not name them.
+                let crew = |id: &str| round.crew.contains(id);
+                events.extend(round.diff.bad.iter().map(|r| {
+                    let what = if crew(&r.id) { format!("crew-{}", r.state) } else { r.state.clone() };
+                    Event { date: day.clone(), name: r.name.clone(), what }
+                }));
+                events.extend(round.diff.back.iter().map(|b| {
+                    let what = if crew(&b.row.id) { "crew-recovered" } else { "recovered" };
+                    Event { date: day.clone(), name: b.row.name.clone(), what: what.into() }
+                }));
                 let over = events.len().saturating_sub(self.cfg.max_events);
                 events.drain(..over);
                 let snap = Snap { rows: round.rows.clone(), streak: round.diff.streak.clone() };
@@ -348,6 +380,7 @@ impl Patrol {
                     round.items.as_ref().map_or(Ok(()), |i| self.store.save(DECIDE, i)),
                     self.store.save(RULES, &round.marks),
                     self.store.save(sent::FILE, &self.sent),
+                    round.names.as_ref().map_or(Ok(()), |n| self.store.save(rename::STATE, n)),
                 ];
                 errors.extend(saved.into_iter().filter_map(Result::err));
             }
@@ -593,6 +626,8 @@ pub struct Init {
     pub rules: usize,
     /// The file the report keys were taken from, and how many.
     pub imported: Option<(String, usize)>,
+    /// The old Chinese names the directory still uses (spec english-names §4.2).
+    pub old_names: Vec<String>,
 }
 
 /// Writes the default config if there is none (its `profile`: `name`, starting `today`, the local date), and keeps
@@ -624,7 +659,7 @@ pub fn init(dir: &Path, rows: &[Row], name: &str, today: NaiveDate) -> Result<In
             }
         }
     }
-    Ok(Init { config_written, terms: rows.len(), decide: items.len(), rules: marks.len(), imported })
+    Ok(Init { config_written, terms: rows.len(), decide: items.len(), rules: marks.len(), imported, old_names: rename::old_in_use(dir, &cfg) })
 }
 
 /// `rapp host emit`, before sending: the report to send, or none when it is the same as last time and was delivered.
@@ -668,6 +703,8 @@ mod tests {
             std::fs::write(d.join("巡检清单.md"), "rules").unwrap();
             std::fs::create_dir_all(d.join("实验")).unwrap();
             std::fs::write(d.join("实验/巡检日志.md"), "# 巡检日志\n").unwrap();
+            // Told to rename once already: the reminder is checked on its own (rename.rs).
+            Store::of(d).save(rename::STATE, &NameState { reminded: true, ..Default::default() }).unwrap();
             Host { t }
         }
 
@@ -922,6 +959,141 @@ std::fs::write(h.dir().join("实验/巡检日志.md"), "# 日志\n2026-12-08 10:
         let (o, sent) = h.round(at(10, 9, 0), Ok(vec![row("1", "error", "2", "c")]), true);
         assert!(sent.is_empty(), "{sent:?}");
         assert_eq!(h.read("实验/巡检日志.md"), "# 巡检日志\n", "no log file: none is written");
+        assert!(o.wakes.is_empty());
+    }
+
+    fn crew_rows(a: &str, c: &str) -> Vec<Row> {
+        use crate::terms::tests::crew_row;
+        vec![crew_row("h", "idle", None, true), crew_row("a", a, Some("h"), false), crew_row("c", c, Some("a"), false)]
+    }
+
+    fn crew_start(h: &Host) {
+        init(h.dir(), &[], "host", today()).unwrap();
+        h.round(at(10, 9, 0), Ok(crew_rows("working", "working")), true);
+    }
+
+    #[test]
+    fn crew_bad_wakes_host_not_owner() {
+        let h = Host::new();
+        crew_start(&h);
+        let (o, sent) = h.round(at(10, 9, 15), Ok(crew_rows("blocked", "error")), true);
+        assert!(sent.is_empty(), "{sent:?}");
+        assert_eq!(o.wakes, ["小弟 na 停在 在等回答", "小弟 nc 停在 出错了"]);
+        assert!(o.line.contains("na 从 working 变成 blocked"), "{}", o.line);
+        // Not crew (nobody opened it): the owner hears, and the crew's names are not in the tail.
+        let mut rows = crew_rows("blocked", "error");
+        rows.push(Row { by: "-".into(), ..row("z", "error", "1", "claude") });
+        let (o, sent) = h.round(at(10, 9, 30), Ok(rows), true);
+        assert_eq!(sent[0].1, "12-10 09:30 终端 nz（claude，目录 /w）停在 error，出错了，请去看一下；本机 4 个终端，没有别的 error 或 blocked");
+        assert!(o.wakes.is_empty());
+    }
+
+    #[test]
+    fn crew_wakes_even_when_bad_reports_are_off() {
+        let h = Host::new();
+        std::fs::write(h.dir().join("rapp-host.json"), r#"{"report": {"bad": false}}"#).unwrap();
+        crew_start(&h);
+        let (o, sent) = h.round(at(10, 9, 15), Ok(crew_rows("blocked", "working")), true);
+        assert!(!keys(&sent).contains(&"patrol"), "{sent:?}");
+        assert_eq!(o.wakes, ["小弟 na 停在 在等回答"]);
+    }
+
+    #[test]
+    fn crew_done_wakes_host_even_when_bad_reports_are_off() {
+        let h = Host::new();
+        std::fs::write(h.dir().join("rapp-host.json"), r#"{"report": {"bad": false}}"#).unwrap();
+        crew_start(&h);
+        let (o, sent) = h.round(at(10, 9, 15), Ok(crew_rows("done", "working")), true);
+        assert!(sent.is_empty(), "{sent:?}");
+        assert_eq!(o.wakes, ["小弟 na 做完了"]);
+        let (o, _) = h.round(at(10, 9, 30), Ok(crew_rows("done", "working")), true);
+        assert!(o.wakes.is_empty(), "once");
+        // Someone else's terminal finishing is nobody's wake.
+        let h = Host::new();
+        init(h.dir(), &[], "host", today()).unwrap();
+        let rows = |s: &str| vec![crate::terms::tests::crew_row("h", "idle", None, true), crate::terms::tests::crew_row("z", s, None, false)];
+        h.round(at(10, 9, 0), Ok(rows("working")), true);
+        assert!(h.round(at(10, 9, 15), Ok(rows("done")), true).0.wakes.is_empty());
+    }
+
+    #[test]
+    fn crew_blocked_by_a_question_for_a_person_goes_to_the_owner() {
+        let h = Host::new();
+        crew_start(&h);
+        let mut rows = crew_rows("blocked", "working");
+        rows[1].ask_like = true;
+        let (o, sent) = h.round(at(10, 9, 15), Ok(rows), true);
+        assert!(o.wakes.is_empty(), "{:?}", o.wakes);
+        assert!(sent[0].1.contains("终端 na"), "{sent:?}");
+    }
+
+    #[test]
+    fn daily_does_not_name_crew() {
+        let h = Host::new();
+        crew_start(&h);
+        h.round(at(10, 9, 15), Ok(crew_rows("blocked", "error")), true);
+        h.round(at(10, 9, 30), Ok(crew_rows("working", "working")), true);
+        let events: Vec<Event> = Store::of(h.dir()).load(EVENTS).unwrap();
+        assert!(events.iter().all(|e| e.what.starts_with("crew-")), "{events:?}");
+        let log = h.read("实验/巡检日志.md");
+        let t = daily_text(&log, &events, "2026-12-10").unwrap();
+        assert!(!t.contains("na") && !t.contains("nc") && !t.contains("blocked 过"), "{t}");
+    }
+
+    #[test]
+    fn crew_gone_is_not_reported() {
+        let h = Host::new();
+        crew_start(&h);
+        h.round(at(10, 9, 15), Ok(crew_rows("blocked", "working")), true);
+        let rows = vec![crate::terms::tests::crew_row("h", "idle", None, true)];
+        let (o, sent) = h.round(at(10, 9, 30), Ok(rows), true);
+        assert!(sent.iter().all(|(_, t)| !t.contains("na")), "{sent:?}");
+        assert!(o.wakes.is_empty());
+    }
+
+    #[test]
+    fn host_without_crew_changes_nothing() {
+        let h = Host::new();
+        init(h.dir(), &[], "host", today()).unwrap();
+        let rows = |s: &str| vec![crate::terms::tests::crew_row("h", "idle", None, true), crate::terms::tests::crew_row("z", s, None, false)];
+        h.round(at(10, 9, 0), Ok(rows("working")), true);
+        let (o, sent) = h.round(at(10, 9, 15), Ok(rows("blocked")), true);
+        assert!(sent[0].1.contains("终端 nz"), "{sent:?}");
+        assert!(o.wakes.is_empty());
+    }
+
+    #[test]
+    fn crew_back_not_reported() {
+        let h = Host::new();
+        crew_start(&h);
+        h.round(at(10, 9, 15), Ok(crew_rows("blocked", "working")), true);
+        let (_, sent) = h.round(at(10, 9, 30), Ok(crew_rows("working", "working")), true);
+        assert!(sent.is_empty(), "{sent:?}");
+    }
+
+    #[test]
+    fn host_itself_still_reported() {
+        let h = Host::new();
+        crew_start(&h);
+        let mut rows = crew_rows("working", "working");
+        rows[0].state = "blocked".into();
+        let (o, sent) = h.round(at(10, 9, 15), Ok(rows), true);
+        assert!(sent[0].1.contains("终端 nh"), "{sent:?}");
+        assert!(o.wakes.is_empty());
+    }
+
+    #[test]
+    fn no_host_means_old_behaviour() {
+        let h = Host::new();
+        init(h.dir(), &[], "host", today()).unwrap();
+        let rows = |s: &str| {
+            let mut r = crew_rows(s, "working");
+            r[0].host_agent = false;
+            r
+        };
+        h.round(at(10, 9, 0), Ok(rows("working")), true);
+        let (o, sent) = h.round(at(10, 9, 15), Ok(rows("blocked")), true);
+        assert!(sent[0].1.contains("终端 na"), "{sent:?}");
         assert!(o.wakes.is_empty());
     }
 

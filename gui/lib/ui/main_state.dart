@@ -71,12 +71,14 @@ import '../term/term_wire.dart' show TermPane, noSuchTextTerminal;
 import '../view/beside.dart';
 import 'app_opens.dart';
 import 'card_memory.dart';
+import 'crew.dart';
 import 'components_source.dart' show ComponentsSource, componentsSourceOf, switchComponent;
 import 'app_profile_store.dart';
 import 'device_apps.dart';
 import 'device_os.dart';
 import 'ime_intent.dart';
 import 'lamp.dart';
+import '../phone/plain_line.dart';
 import 'term_status.dart' show programLamp, programWord, termAskWord, termLamp;
 import 'card_lines.dart' show firstTitle;
 import 'lifecycle.dart';
@@ -189,6 +191,7 @@ class NeedItem {
       this.at = 0,
       this.greyWord,
       this.password = false,
+      this.raw,
       this.level = LoadLevel.normal,
       String? key,
       String? sit})
@@ -230,6 +233,9 @@ class NeedItem {
 
   /// Why it cannot be followed (设备离线 / 已断开); null when it can. A grey row is counted but does nothing.
   final String? greyWord;
+
+  /// What the program said, when [text] carries a cleaned-up version of it; shown under 「看原文 ▾」.
+  final String? raw;
 
   /// A device need whose device turned this one away for its password, or a session need that dropped for it:
   /// 「输入密码」 follows it.
@@ -3288,6 +3294,7 @@ class MainState extends ChangeNotifier {
       final host = row?['host'] ?? n['host'];
       final title = termDisplayName(nm, host is String ? host : null);
       yield NeedItem(NeedKind.terminal, session, _termNeedText(title, id, ps, null), seq is num ? seq.toInt() : 0,
+          raw: _termNeedRaw(ps),
           device: id, title: title, at: since is num ? since.toInt() : 0, greyWord: offlineWord(id, session),
           sit: 'term\n$id\n$session\n${seq is num ? seq.toInt() : 0}');
     }
@@ -3301,7 +3308,15 @@ class MainState extends ChangeNotifier {
     if (ps.app == 'rapp' && row?.card?.plain == true && head != null && head.isNotEmpty) return head;
     final what = ps.ask?.line;
     if (ps.app == 'rapp' && by != null && what != null && what.isNotEmpty) return '$by 想在 $title 运行 $what · 要你允许';
-    return '$title @ ${deviceName(device)}：${termAskWord(ps)}';
+    final said = ps.msg == null || ps.msg!.isEmpty || ps.app == 'rapp' || ps.ask != null ? null : cleanAgentLine(ps.msg!);
+    return '$title @ ${deviceName(device)}：${termAskWord(ps, msg: said)}';
+  }
+
+  /// What the program said, when its row shows a cleaned-up version of it ([cleanAgentLine]); else null.
+  String? _termNeedRaw(TermPs ps) {
+    final m = ps.msg;
+    if (m == null || m.isEmpty || ps.app == 'rapp' || ps.ask != null) return null;
+    return plainRaw(m, cleanAgentLine(m));
   }
 
   /// Everything waiting for the person, newest first, but what 忽略 or 这类以后不提醒 put in 「已忽略」 ([quietNeeds]).
@@ -3337,13 +3352,14 @@ class MainState extends ChangeNotifier {
       for (final e in hub?.termLists.entries ?? const <MapEntry<String, TermList>>[])
         if (!_offlineSince.containsKey(e.key))
          for (final r in e.value.terms)
-          if (!r.dead && r.ps?.state == 'blocked')
+          if (!r.dead && r.ps?.state == 'blocked' && !(isCrew(r, e.value.terms, e.key) && !isAskLike(r.ps!)))
             () {
               final key = '${e.key}\n${r.id}\n${r.ps!.question}';
               seen.add(key);
               final title = termDisplayName(r.shown, r.host);
               return NeedItem(NeedKind.terminal, r.id, _termNeedText(title, e.key, r.ps!, r),
                   _termNeedSeq.putIfAbsent(key, () => ++_seq),
+                  raw: _termNeedRaw(r.ps!),
                   device: e.key, title: title, at: _serviceSince(e.key, r.id) ?? _firstSeen(key), sit: 'term\n$key');
             }(),
       // An app whose screen shows a sure block waits for the person; a guess (or out-of-date rules) does not.

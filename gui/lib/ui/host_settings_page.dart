@@ -7,11 +7,14 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import '../components_model.dart';
 import '../host_profile_model.dart';
 import '../host_settings_model.dart';
+import '../host_soul.dart';
+import '../platform_caps.dart';
 import '../term/attach_source.dart';
 import 'components_page.dart';
 import 'controls.dart' show RappButton;
@@ -26,6 +29,12 @@ import 'tokens.dart';
 const hostOldText = '这台设备的 rApp 版本太旧，升级后才能在这里改';
 const hostNoneText = '这台设备还没有 Host';
 
+/// Under the soul matrix (soul matrix spec §8).
+const soulNoteText = '这些话 Host 会照着做，但不保证次次照做。';
+
+/// The soul matrix's tab.
+const soulTab = '灵魂矩阵';
+
 /// The 定时任务 of a device whose service does not know them: its old 定时送话 shows, greyed.
 const hostCronOldText = '这台设备的 rApp 版本太旧，升级后才能加定时任务';
 
@@ -39,6 +48,9 @@ abstract class HostSettingsLink {
   /// The Host component's list of device [deviceId]; null when there is nothing to ask.
   ComponentsSource? componentsOf(String deviceId);
   String deviceName(String deviceId);
+
+  /// Whose rApp it is when a 写入 to [deviceId] comes back without what it wrote ([hostOldWho]).
+  String oldWho(String deviceId);
   Future<Map<String, dynamic>> hostGet(String deviceId);
   Future<Map<String, dynamic>> hostSet(String deviceId, Map body);
   Future<Map<String, dynamic>> hostInit(String deviceId, Map body);
@@ -112,6 +124,8 @@ class MainStateHostLink implements HostSettingsLink {
   String deviceName(String deviceId) => _local(deviceId)
       ? switch (state.monitor?.status?.name) { final n? when n.isNotEmpty => n, _ => '本机' }
       : state.deviceName(deviceId);
+  @override
+  String oldWho(String deviceId) => hostOldWho(ownService: caps.hasService, local: _local(deviceId), name: deviceName(deviceId));
   @override
   Future<Map<String, dynamic>> hostGet(String deviceId) => state.hostGet(deviceId);
   @override
@@ -372,7 +386,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       _fromItem = item != null;
       final cron = got?['cron'];
       _draft = HostSettingsDraft(item?.config ?? const {}, item?.rev ?? 0, config is Map ? config : null, got?['rev'] as String?,
-          cron: cron is Map ? cron : null)
+          soul: got?['soul'] is Map ? got!['soul'] as Map : null, cron: cron is Map ? cron : null)
         ..installable = hostInstallable(got)
         ..addListener(_redraw);
     });
@@ -396,6 +410,18 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   }
 
   bool get _hostEditable => !_old && _getProblem == null && (_draft?.hasHostFile ?? false);
+
+  /// The soul matrix can be written: the device reads SOUL.md for it.
+  bool get _soulEditable => !_old && _getProblem == null && (_draft?.hasSoul ?? false);
+
+  /// The line that says why the soul matrix is greyed.
+  String? get _soulLine {
+    if (_old) return hostOldText;
+    if (_getProblem case final p?) return p;
+    if (_draft?.soulProblem case final p?) return '读不到灵魂：$p';
+    if (!(_draft?.hasSoul ?? false)) return hostOldText;
+    return null;
+  }
 
   bool get _compEditable {
     final c = _comps;
@@ -481,9 +507,12 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         got = await link.hostGet(_id);
       }
       _got = got;
-      d.rebase(hostConfig: got['config'] is Map ? got['config'] as Map : null, hostRev: got['rev'] as String?);
+      d.rebase(
+          hostConfig: got['config'] is Map ? got['config'] as Map : null,
+          hostRev: got['rev'] as String?,
+          soul: got['soul'] is Map ? got['soul'] as Map : null);
     }
-    return writeDraft(d, comps: comps, hostSet: (body) => link.hostSet(_id, body), hostCron: (body) => link.hostCron(_id, body));
+    return writeDraft(d, comps: comps, hostSet: (body) => link.hostSet(_id, body), oldWho: link.oldWho(_id), hostCron: (body) => link.hostCron(_id, body));
   }
 
   /// The whole [profile] (and the picture [pic], when it is one the service takes) into the new directory's
@@ -581,8 +610,9 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         body: SafeArea(
           child: LayoutBuilder(builder: (context, box) {
             final wide = box.maxWidth >= hostWideAt;
-            final tabs = wide ? const ['巡检', '岗位'] : const ['档案', '巡检', '岗位'];
-            final tab = tabs.contains(_tab) ? _tab! : tabs.first;
+            final tabs = wide ? const [soulTab, '巡检', '岗位'] : const ['档案', soulTab, '巡检', '岗位'];
+            // Landscape lands on 巡检, portrait on 档案 (spec §2).
+            final tab = tabs.contains(_tab) ? _tab! : (wide ? '巡检' : tabs.first);
             final none = d != null && _got != null && _got!['config'] == null && !(_item?.on ?? false);
             Widget body;
             if (link == null) {
@@ -636,6 +666,13 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       Center(child: Text(s, style: _base(context).copyWith(color: RappTokens.of(context).muted)));
 
   Widget _tabBody(BuildContext context, String tab, bool wide, HostSettingsDraft d, HostProfile? p) {
+    if (tab == soulTab) {
+      return LayoutBuilder(
+        builder: (context, box) => SingleChildScrollView(
+          child: ConstrainedBox(constraints: BoxConstraints(minHeight: box.maxHeight), child: _soul(context, d, wide, box.maxHeight)),
+        ),
+      );
+    }
     final line = _hostLine;
     final (left, right) = switch (tab) {
       '档案' => (_profileTab(context, d, p), null),
@@ -670,6 +707,100 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
       // A phone scrolls; an iPad has room for every tab.
       return SingleChildScrollView(child: ConstrainedBox(constraints: BoxConstraints(minHeight: box.maxHeight), child: content));
     });
+  }
+
+  // 灵魂矩阵
+  /// 12 sliders in 4 groups, each group under a line and its name; the groups' averages on a radar, and what it is
+  /// (soul matrix spec §8). In landscape the 12 rows share the height there is (48 each when it fits, at least 40).
+  Widget _soul(BuildContext context, HostSettingsDraft d, bool wide, double height) {
+    final t = RappTokens.of(context);
+    final base = _base(context);
+    final narrow = MediaQuery.sizeOf(context).width < _narrowAt;
+    final line = _soulLine;
+    final edit = _soulEditable;
+    const gap = 4.0, lineH = 28.0;
+    final pad = wide ? 4.0 : 12.0;
+    final rowH = wide ? ((height - 2 * pad - (line == null ? 0 : lineH) - 3 * gap) / 12).floorToDouble().clamp(40.0, 48.0) : 48.0;
+    final levels = d.soulLevels;
+    Widget slider(SoulTrait s) {
+      final level = levels[s.key];
+      return StepSlider(
+        key: Key('soul-${s.key}'),
+        label: s.name,
+        en: s.en,
+        index: (level ?? 3) - 1,
+        word: level == null ? unsetWord : s.short[level - 1],
+        unset: level == null,
+        detail: level == null ? null : s.lines[level - 1],
+        height: rowH,
+        labelWidth: narrow ? 84 : 140,
+        wordWidth: narrow ? 96 : 110,
+        onChanged: edit ? (i) => d.setSoul(s.key, i + 1) : null,
+      );
+    }
+
+    final sliders = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      for (final (i, g) in soulGroups.indexed) ...[
+        if (i > 0) const SizedBox(height: gap),
+        SizedBox(
+          key: Key('soul-group-${g.name}'),
+          height: rowH * 3,
+          child: Row(children: [
+            Container(width: 2, color: t.line),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 22,
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                for (final ch in g.name.characters) Text(ch, style: base.copyWith(color: t.muted, height: 1.2)),
+              ]),
+            ),
+            const SizedBox(width: 10),
+            Expanded(child: Column(children: [for (final s in g.traits) slider(s)])),
+          ]),
+        ),
+      ],
+    ]);
+    final radar = SoulRadar(key: const Key('soul-radar'), values: soulAverages(levels), names: [for (final g in soulGroups) g.name]);
+    final note = Text(soulNoteText, style: base.copyWith(color: t.muted));
+    final Widget body;
+    if (wide) {
+      body = Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(flex: 3, child: sliders),
+        const SizedBox(width: 32),
+        Expanded(
+          flex: 2,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const _Head('四组平均', 'AVERAGE', trailing: _Experiment()),
+            SizedBox(height: 260, child: radar),
+            const SizedBox(height: 8),
+            note,
+          ]),
+        ),
+      ]);
+    } else {
+      body = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        sliders,
+        const SizedBox(height: 12),
+        Row(children: [
+          SizedBox.square(dimension: 140, child: radar),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const _Experiment(), const SizedBox(height: 8), note]),
+          ),
+        ]),
+      ]);
+    }
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: wide ? 28 : (narrow ? 16 : 24), vertical: pad),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (line != null)
+          SizedBox(
+            height: lineH,
+            child: Text(line, key: const Key('soul-line'), maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: t.warn)),
+          ),
+        body,
+      ]),
+    );
   }
 
   // 巡检
@@ -1248,9 +1379,12 @@ class _TopBar extends StatelessWidget {
                       onTap: () => onTab(x),
                       child: Container(
                         alignment: Alignment.center,
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        padding: EdgeInsets.symmetric(horizontal: narrow ? 12 : 18),
                         decoration: x == tab ? t.raiseBox(border: t.text) : null,
-                        child: Text(x, style: base.copyWith(color: t.text, fontWeight: x == tab ? FontWeight.w600 : FontWeight.w400)),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Text(x, style: base.copyWith(color: t.text, fontWeight: x == tab ? FontWeight.w600 : FontWeight.w400)),
+                          if (x == soulTab) ...[const SizedBox(width: 6), const _Experiment()],
+                        ]),
                       ),
                     ),
                   ),
@@ -1691,4 +1825,99 @@ class _RingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RingPainter o) => o.t != t || o.lit != lit || o.label != label || o.style != style;
+}
+
+/// The 「实验」 label: the soul matrix is an experiment (spec §1).
+class _Experiment extends StatelessWidget {
+  const _Experiment();
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: Border.all(color: t.warn)),
+      child: Text('实验', maxLines: 1, style: _base(context).copyWith(color: t.warn, height: 1.3)),
+    );
+  }
+}
+
+/// The soul matrix's 4 groups on a radar: each axis is a group (top, right, bottom, left), its point the average level
+/// (1–5) of the traits set in it. A group with none set sits in the middle (3), its point hollow and its edges dashed.
+class SoulRadar extends StatelessWidget {
+  const SoulRadar({super.key, required this.values, required this.names});
+  final List<double?> values;
+  final List<String> names;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+        painter: SoulRadarPainter(RappTokens.of(context), values, names, _base(context).copyWith(color: RappTokens.of(context).muted)),
+        child: const SizedBox.expand(),
+      );
+}
+
+class SoulRadarPainter extends CustomPainter {
+  SoulRadarPainter(this.t, this.values, this.names, this.style);
+  final RappTokens t;
+  final List<double?> values;
+  final List<String> names;
+  final TextStyle style;
+
+  @override
+  void paint(Canvas c, Size s) {
+    final n = values.length;
+    if (n < 3) return;
+    final o = s.center(Offset.zero);
+    final r = math.max(0.0, math.min(s.width, s.height) / 2 - (style.fontSize ?? 15) * 1.8);
+    Offset dir(int i) => Offset(math.cos(-math.pi / 2 + 2 * math.pi * i / n), math.sin(-math.pi / 2 + 2 * math.pi * i / n));
+    final grid = Paint()
+      ..color = t.line
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    for (var level = 1; level <= 5; level++) {
+      c.drawPath(Path()..addPolygon([for (var i = 0; i < n; i++) o + dir(i) * (r * level / 5)], true), grid);
+    }
+    for (var i = 0; i < n; i++) {
+      c.drawLine(o, o + dir(i) * r, grid);
+    }
+    final pts = [for (var i = 0; i < n; i++) o + dir(i) * (r * (values[i] ?? 3).clamp(1, 5) / 5)];
+    c.drawPath(Path()..addPolygon(pts, true), Paint()..color = t.on.withValues(alpha: t.on.a * .15));
+    final edge = Paint()
+      ..color = t.on
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i < n; i++) {
+      final j = (i + 1) % n;
+      if (values[i] == null || values[j] == null) {
+        _dashed(c, pts[i], pts[j], edge);
+      } else {
+        c.drawLine(pts[i], pts[j], edge);
+      }
+    }
+    for (var i = 0; i < n; i++) {
+      final set = values[i] != null;
+      c.drawCircle(pts[i], 4, Paint()
+        ..color = set ? t.on : t.on.withValues(alpha: t.on.a * .6)
+        ..style = set ? PaintingStyle.fill : PaintingStyle.stroke
+        ..strokeWidth = 1.5);
+      if (i < names.length) {
+        final tp = TextPainter(text: TextSpan(text: names[i], style: style), textDirection: TextDirection.ltr)..layout();
+        final at = o + dir(i) * (r + tp.height * .9);
+        tp.paint(c, at - Offset(tp.width / 2, tp.height / 2));
+      }
+    }
+  }
+
+  static void _dashed(Canvas c, Offset a, Offset b, Paint p) {
+    final len = (b - a).distance;
+    if (len == 0) return;
+    final step = (b - a) / len;
+    for (var d = 0.0; d < len; d += 10) {
+      c.drawLine(a + step * d, a + step * math.min(d + 6, len), p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant SoulRadarPainter o) =>
+      o.t != t || !listEquals(o.values, values) || !listEquals(o.names, names) || o.style != style;
 }

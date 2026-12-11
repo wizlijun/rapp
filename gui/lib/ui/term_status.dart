@@ -51,14 +51,14 @@ Lamp programLamp(TermPs ps) => switch (ps.state) {
     };
 
 /// The line of a blocked program: what it waits for, then its message (plain text).
-String termAskWord(TermPs ps) {
+String termAskWord(TermPs ps, {String? msg}) {
   final word = switch (ps.kind) {
     'permission' => '等确认',
     'question' => '在提问',
     'auth' => '要登录',
     _ => '在等你',
   };
-  return _msg(ps) == null ? word : '$word · ${ps.msg}';
+  return _msg(ps) == null ? word : '$word · ${msg ?? ps.msg}';
 }
 
 String? _msg(TermPs ps) => ps.msg != null && ps.msg!.isNotEmpty ? ps.msg : null;
