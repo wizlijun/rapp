@@ -4,6 +4,7 @@
 use super::check::{self, Check};
 use super::cron;
 use super::ledger::Books;
+use super::login;
 use super::plan::{self, Action, HostCfg, Mem, TermRow, Waits};
 use super::upgrade;
 use crate::components::{Component, Ctx, Run, RunAs, Spec, Upgrade, Why};
@@ -38,6 +39,8 @@ pub(crate) const BAD_CONFIG: &str = "设置有错，Host 先不动";
 const KEY: &str = "host-say-stuck";
 /// The key of the notice that the Host is not started for a harness set to ask for nothing.
 const ALLOW_ALL_KEY: &str = "host-allow-all";
+/// The key of the notice that the Host's AI tool wants a sign-in.
+const RELOGIN_KEY: &str = "host-relogin";
 /// The looks after a terminal was opened, beside those at every tick: its shell is soon ready for the start command.
 const AFTER_OPEN: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10)];
 
@@ -107,6 +110,8 @@ pub struct HostComponent {
     old_key: Arc<AtomicBool>,
     /// What the user was told of a harness set to ask for nothing (`Host::allow_all`).
     allow_all: Arc<std::sync::Mutex<Option<String>>>,
+    /// What the user was told of a sign-in the Host waits for (`Host::relogin`).
+    relogin: Arc<std::sync::Mutex<Option<String>>>,
     /// The Host's directory of the last run that had one: where `off` marks the switch.
     last_dir: Arc<std::sync::Mutex<Option<PathBuf>>>,
 }
@@ -116,7 +121,7 @@ impl HostComponent {
     pub fn new(opts: HostOpts, data_root: &Path, id: Option<&str>) -> HostComponent {
         let id = id.filter(|id| !id.is_empty());
         let dir = id.map(|id| data_root.join("agent").join(id)).unwrap_or_default();
-        HostComponent { opts, dir, old_key: Arc::default(), allow_all: Arc::default(), last_dir: Arc::default() }
+        HostComponent { opts, dir, old_key: Arc::default(), allow_all: Arc::default(), relogin: Arc::default(), last_dir: Arc::default() }
     }
 }
 
@@ -155,6 +160,7 @@ impl Component<State> for HostComponent {
         let cfg = HostCfg::parse(&ctx.config, &self.dir, opts.minute).ok().filter(|_| !ctx.bad_config());
         let old_key = self.old_key.clone();
         let allow_all = self.allow_all.clone();
+        let relogin = self.relogin.clone();
         let last_dir = self.last_dir.clone();
         Box::pin(async move {
             let Some(cfg) = cfg else {
@@ -177,6 +183,8 @@ impl Component<State> for HostComponent {
                 old_key,
                 marked: None,
                 allow_all,
+                login: login::Watch::default(),
+                relogin,
                 next_round: None,
                 wake_n: 0,
                 patrol_why: None,
@@ -232,6 +240,10 @@ struct Host {
     /// Why it is not started, as the user was told it; none while it may be. Kept by the component across its runs: new
     /// settings start a new run, and that one takes the notice back.
     allow_all: Arc<std::sync::Mutex<Option<String>>>,
+    /// What the looks at the Host's screen found of a sign-in it waits for.
+    login: login::Watch,
+    /// What the user was told of that sign-in; kept by the component across its runs, as `allow_all`.
+    relogin: Arc<std::sync::Mutex<Option<String>>>,
     /// When the next patrol is due (Unix seconds); none: look at `round.json` first.
     next_round: Option<u64>,
     /// How many of the queued reasons `Mem::wake` carries.
@@ -380,6 +392,7 @@ impl Host {
         }
         let at = now();
         self.mem.see(&self.cfg, &terms, busy, dir_ok, at);
+        unless_stopped(ctx, self.look_login(&terms)).await?;
         // Not started, nor its program, while its harness is set to ask for nothing (exec-permission spec §4.10).
         let home = rapp_net::config::user_home().unwrap_or_default();
         let checked = if self.opts.checks { check::check(&self.cfg.start, &self.cfg.dir, &home) } else { Check::Fine };
@@ -399,9 +412,12 @@ impl Host {
             self.greet(ctx, &terms).await?;
         }
         // Asked again, so that a window that did not open is said now and not at the next look.
-        let why = plan::next(&self.cfg, &terms, &self.mem, now()).into_iter().find_map(|a| match a {
-            Action::Degraded(why) => Some(Why::from(why)),
-            _ => None,
+        let why = self.login.now().flatten().map(login::why);
+        let why = why.or_else(|| {
+            plan::next(&self.cfg, &terms, &self.mem, now()).into_iter().find_map(|a| match a {
+                Action::Degraded(why) => Some(Why::from(why)),
+                _ => None,
+            })
         });
         let why = why.or_else(|| self.patrol_why.clone().filter(|_| self.cfg.patrol));
         let why = why.or_else(|| (!self.cron_ok).then(|| Why::from(CRON_FAILED.to_string())));
@@ -583,6 +599,39 @@ impl Host {
             None => tokio::time::timeout(LAST_REPLY, ask).await.unwrap_or_else(|_| Err("stopped".into())),
         };
         Some(r.map(drop))
+    }
+
+    /// A look at the Host's screen for a sign-in its AI tool wants (host-component spec, AI 工具要重新登录), while it is not at work;
+    /// then the user is told once, or it is taken back. A 小弟's is the Host's to tell.
+    async fn look_login(&mut self, terms: &[TermRow]) {
+        let program = self.cfg.start.first().map(String::as_str).unwrap_or_default();
+        let seen = match plan::at_rest(&self.cfg, terms) {
+            Some(row) if login::watched(program) => {
+                let page = self.ask(json!({"op": "read", "term": row.id}), term::ASK_WAIT).await;
+                page.ok().and_then(|p| p["text"].as_str().map(|t| login::need(program, t)))
+            }
+            _ => None,
+        };
+        self.login.look(seen);
+        let Some(now) = self.login.now() else { return };
+        let want = now.map(|n| login::ask_text(&self.state.own_name.name.get(), n));
+        let told = self.relogin.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if want == told {
+            return;
+        }
+        let sent = match &want {
+            Some(text) => {
+                let mut body = json!({"level": "ask", "text": text});
+                if let Some(s) = self.marked.clone().flatten() {
+                    body["session"] = json!(s);
+                }
+                emit(&self.state, "host_relogin", RELOGIN_KEY, body)
+            }
+            None => emit(&self.state, "host_relogin_clear", RELOGIN_KEY, json!({"level": "clear", "text": ""})),
+        };
+        if sent {
+            *self.relogin.lock().unwrap_or_else(|e| e.into_inner()) = want;
+        }
     }
 
     /// Tells the user once that the Host is not started for a harness set to ask for nothing, and audits it; takes it back
@@ -905,7 +954,14 @@ mod tests {
     use serde_json::json;
 
     fn host(dir: &str) -> HostComponent {
-        HostComponent { opts: HostOpts::system(), dir: dir.into(), old_key: Arc::default(), allow_all: Arc::default(), last_dir: Arc::default() }
+        HostComponent {
+            opts: HostOpts::system(),
+            dir: dir.into(),
+            old_key: Arc::default(),
+            allow_all: Arc::default(),
+            relogin: Arc::default(),
+            last_dir: Arc::default(),
+        }
     }
 
     #[test]

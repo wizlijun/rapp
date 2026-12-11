@@ -4349,3 +4349,14 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 顶上计数筛选时照原来平排，只有一个「还有 N 个」
 - [ ] 手机首页：crew 紧跟 Host 卡、缩进；只有 crew 在干活时不出「我的设备」，「N 个在干活」点了滚到 crew
 - [ ] 已知：Host 换了终端（下岗再上岗、唤醒）后，旧 Host 终端开的 crew 掉进终端组；「由…开的」窄卡上最多两行
+
+## Host 要重新登录（feat/host-relogin，2026-12-11，规格 2026-12-07-rapp-host-component-design.md「AI 工具要重新登录」）
+
+在测试机上做，不动自己主力机的登录。
+- [ ] 1. Claude Code 的 Host：测试机上 `claude auth logout`（或等 token 过期），让组件送一句巡检。约 1 分钟内：组件状态「Host 用的 Claude Code 要重新登录」，fix「运行 claude auth login，或者在 Host 的终端里输入 /login」；手机上收到一条 ask，写着设备名和命令，只有一条。
+- [ ] 2. 在 Host 终端里 `/login` 登录：约 1 分钟内手机上那条消失，组件状态回到正常。再测一次，改在另一个终端里 `claude auth login`：等下一次巡检或定时任务送进去后消失。
+- [ ] 3. 同样测 Codex（`codex logout` → `codex login`）、Antigravity（`agy logout` → `agy login`）、OpenCode（`opencode auth logout` → `opencode auth login`）的 Host，核对屏幕上的原文在不在表里；对不上就把真实原文补进 `host/login.rs` 和规格。
+- [ ] 4. 误报：Host 用 `rapp term read` 读了一个要登录的小弟屏幕、接着写了自己的话再停下：不报 Host 要登录。
+- [ ] 5. 小弟要登录（小弟终端里 `claude auth logout` 后派活）：Host 写进 ASK.md、手机上收到 `decide-<序号>` 的 ask，写清哪台电脑、哪个工具、命令；Host 没有自己去登录、没有换工具。
+- [ ] 6. Host 还没登录时改一次 Host 组件的设置（组件重开一轮）：手机上不多出第二条。重启整个 rApp 服务会再发一次，已知。
+- [ ] 7. Windows：Claude Code 的 Host 同样能认出来（屏幕原文一样）。

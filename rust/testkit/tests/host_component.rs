@@ -704,6 +704,50 @@ async fn a_host_without_the_osascript_deny_is_hinted_and_still_started() {
     assert!(got.iter().all(|e| e["level"] == "clear" && !e["text"].as_str().unwrap_or("").contains("osascript")), "a hint is status text only: {got:?}");
 }
 
+/// A Host whose AI tool wants a sign-in (here Claude Code's words on its screen) is said in the status, and the user is
+/// told once; once the screen shows it no more, it is taken back.
+#[tokio::test]
+async fn a_host_that_must_sign_in_again_is_told_once_and_taken_back() {
+    let port = free_port();
+    let a = Rig::start(host_opts(), |root| {
+        let v = json!({"state": {"on": true, "port": port, "store": "memory"}});
+        std::fs::write(root.join("l/services.json"), v.to_string()).unwrap();
+        let at = root.display();
+        script(
+            &root.join("claude"),
+            &format!(
+                "#!/bin/bash\necho $$ >> '{at}/pids'\npwd >> '{at}/starts'\nprintf '\\033]7501;state=idle\\007'\ns=\n\
+                 while [ -t 0 ]; do\n\
+                 if [ -e '{at}/logout' ]; then [ \"$s\" = out ] || printf '\\033[2J\\033[H  ⎿  Not logged in · Please run /login\\r\\n'; s=out\n\
+                 else [ \"$s\" = in ] || printf '\\033[2J\\033[HLogin successful.\\r\\n'; s=in; fi\n\
+                 read -r -t 1 line\ndone\n"
+            ),
+        );
+        std::fs::write(root.join("logout"), "").unwrap();
+        saved(root, json!({"start": [root.join("claude")]}));
+    })
+    .await;
+    a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
+    a.wait_item_fix("degraded", Some("Host 用的 Claude Code 要重新登录"), Some("运行 claude auth login，或者在 Host 的终端里输入 /login")).await;
+    let told = |level: &'static str| move |e: &Value| e["key"] == "host-relogin" && e["level"] == level;
+    until_emit(&a, port, told("ask")).await;
+    // More looks: still once.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let asks: Vec<Value> = emits(port).await.into_iter().filter(told("ask")).collect();
+    assert_eq!(asks.len(), 1, "told once: {asks:?}");
+    let text = asks[0]["text"].as_str().unwrap();
+    assert!(text.contains("Claude Code") && text.contains("claude auth login") && text.contains("/login"), "{text}");
+
+    std::fs::remove_file(a.root.join("logout")).unwrap();
+    until_emit(&a, port, told("clear")).await;
+    let end = Instant::now() + LONG;
+    while a.item().await["reason"].as_str().is_some_and(|r| r.contains("重新登录")) {
+        assert!(Instant::now() < end, "{}", a.item().await);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(emits(port).await.into_iter().filter(told("ask")).count(), 1);
+}
+
 // ---- the patrol (host-cli spec §8) ----
 
 /// With `patrol` on, the component runs the rounds of `rapp-host.json` itself, tells the phone, and wakes the Host only

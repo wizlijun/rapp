@@ -20,6 +20,7 @@ rapp host status
 “巡检：”后面可能有几条原因，用「；」分开。每条照下面做。
 
 - **小弟 <名字> 停在 在等回答 / 出错了**：用 `rapp term read <编号>` 看它停在哪。任务里能答的就答（`rapp term send`）；出错就看能不能重来；都不行就按第 2 步写进 ASK.md 问东家。
+- **看到要重新登录**（小弟的屏幕上、或你自己的终端里，AI 工具说没登录、登录过期、token 失效）：只有东家能办，不要自己试，也不要换工具绕。按第 2 步写进 ASK.md，马上用 `--level ask` 发，写清哪台电脑、哪个工具、要运行的命令（`claude auth login`、`codex login`、`opencode auth login`、`agy login`）。
 - **小弟 <名字> 做完了**：用 `rapp term read <编号>` 看它最后说了什么，收回结果；要给东家看的，按 rapp-host-dispatch 第 5 步处理。
 - **ASK.md 第 N 条有了答复**：读 ASK.md 里这一条的答复，照办。办完在 STATUS.md 里记一句。不用改 ASK.md，也不用再发 clear，巡检已经发了。
 - **Host 的规则文件被改了**：读被改的那几份（PATROL.md、MISSION.md、CORE.md、SOUL.md、CLAUDE.md、AGENTS.md、技能），看懂新规矩，以后照做。规矩改了巡检的做法（比如间隔、要报什么），就看 `rapp-host.json` 是不是也要跟着改；要改就提给东家（见第 2 步），不要自己改。

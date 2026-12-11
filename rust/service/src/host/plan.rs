@@ -321,6 +321,15 @@ fn named<'a>(cfg: &HostCfg, terms: &'a [TermRow]) -> Vec<&'a TermRow> {
     terms.iter().filter(|t| t.name == cfg.name).collect()
 }
 
+/// The one terminal with the Host's name, while what runs in it is not at work: where a look at the screen tells what
+/// it waits for (`login::need`). None with no such terminal, or more than one.
+pub fn at_rest<'a>(cfg: &HostCfg, terms: &'a [TermRow]) -> Option<&'a TermRow> {
+    match named(cfg, terms)[..] {
+        [row] if row.ps.as_ref().is_none_or(|ps| ps.state != WORKING) => Some(row),
+        _ => None,
+    }
+}
+
 /// One run of the Host.
 struct HostRun {
     began: u64,

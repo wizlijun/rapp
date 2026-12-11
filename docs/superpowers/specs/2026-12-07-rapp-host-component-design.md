@@ -116,6 +116,32 @@ holder 在收到 shell 钩子自己的提示符标记（`OSC 133;A;rapp=1`，钩
 
 旧 holder 不认识 `when`，会把它当成没有条件直接送。所以 `serve` 看到 `status` 里没有 `prompt` 就拒绝带条件的 `reply`。旧 holder 里正在跑的 Host 照常收巡检（`seq` 旧版本就支持），只是退出以后组件不能在原地重启它。
 
+## AI 工具要重新登录（2026-12-11，东家定的规则）
+
+AI 工具要重新登录时（没登录、登录过期、token 失效、快到期），Host 自己办不了，也不能换办法绕，只能如实找东家：哪台设备、哪个工具、东家要运行的命令。分两层：
+
+**小弟的、Host 自己还能动时看到的：Host 报。** 上岗样板 `CORE.md` 的底线下面加一句；技能 `rapp-host-patrol`（第 1 步「看到要重新登录」）和 `rapp-host-dispatch`（规则）各加一条：写进 ASK.md，马上 `rapp host emit decide-<序号> … --level ask`，不自己试。组件不管小弟的登录。
+
+**Host 自己的：组件报。** Host 的 CLI 掉线了它什么都做不了，所以由组件读 Host 终端的屏幕（`host/login.rs`，纯函数）。
+
+- 什么时候读：每次判断，名字对得上的终端只有一个、它的状态不是 `working`，并且启动命令的程序在下表里。用 rapp-term 的 `read`（只要可见的屏幕，不要历史）。
+- 读哪里：屏幕最后 10 个非空行，拼起来、去掉所有空白、转小写，再找下表里的字（同样去空白、转小写）。折行（TUI 在空格处折、原样输出在任意处折）都能对上。只看底部：Host 用 `rapp term read` 读来的小弟屏幕在上面，后面跟着 Host 自己的字，就不算。只认工具自己的英文错误原文，不认命令名（Host 给东家写的话里会有 `codex login` 这样的命令）。
+- 两次判断一致才算：连续 2 次看到才算要登录，连续 2 次没看到才算好了；没读（没有终端、在干活、读失败）不打断计数。组件刚起来、还没有 2 次一致时什么都不变。
+- 要登录时：组件状态 `degraded`，原因「Host 用的 <工具> 要重新登录」，`fix`「运行 <命令>」（Claude Code 多一句「或者在 Host 的终端里输入 /login」）。这条原因排在所有别的原因前面。往中心服务发一次 `ask`，`key` 是 `host-relogin`，文字「<设备名> 上的 Host 用的 <工具> 要重新登录，Host 自己登录不了。在<设备名> 上运行 <命令>。」，带 Host 终端的 `session`（标记过时）。发过的文字记在组件上（和 `host-allow-all` 一样跨重启组件的 run 保留），同样的文字不再发。
+- 好了：同一个 `key` 发 `clear`。东家在别的终端里登录后，Host 屏幕上的旧错误要等下一句（巡检、定时任务）把它顶上去才消失，所以 `clear` 可能晚一会儿。
+- 日志只有 `host_relogin`、`host_relogin_clear`，不写屏幕内容。
+
+| 程序 | 工具 | 东家运行 | 认的字（2026-12-11 本机查证） |
+|---|---|---|---|
+| `claude` | Claude Code | `claude auth login`，或在 Host 终端里 `/login` | `Please run /login`、`Not logged in`、`OAuth token revoked`、`OAuth token has expired`、`Invalid API key`、`Login expired`、`Your sign-in wasn't accepted`、`Select login method` |
+| `codex` | Codex | `codex login` | `Missing bearer or basic authentication`、`Please log out and sign in again`、`Please sign in again`、`Sign in with ChatGPT to use Codex` |
+| `opencode` | OpenCode | `opencode auth login` | `Sign in again`、`Please reauthenticate`、`Re-authenticate with 'opencode auth login`、`Claude Code is not logged in` |
+| `agy` | Antigravity | `agy login` | `You are currently not signed in`、`not signed in; run`、`not signed in (`、`credentials are expired or revoked`、`authentication expired; please sign in again`、`OAuth session expired or revoked` |
+
+查证方法：Claude Code 2.1.345 在临时 HOME、临时 `CLAUDE_CONFIG_DIR` 下跑 `claude -p hi`，打印 `Not logged in · Please run /login`；Codex 0.172.0 在临时 `CODEX_HOME` 下跑 `codex exec`，打印 `unexpected status 401 Unauthorized: Missing bearer or basic authentication in header`，`codex login status` 打印 `Not logged in`；其余的字取自各程序本身的字符串（agy、OpenCode 2.4.5 没有跑：agy 会复用钥匙串里的登录，OpenCode 默认连用户自己的后台服务）。登录命令取自各自的 `--help`。不在表里的程序不读屏。
+
+已知的限制：Host 最后一句话原样引用了上表的英文原文、又停在那里时，会被当成 Host 自己要登录（报错了，东家看一眼就知道）。工具改了措辞就认不出来，表要跟着版本更新。发过的文字只记在内存里，重启整个 rApp 服务后还没登录会再发一次。
+
 ## 谁能改
 
 组件的配置可以由别的设备改（组件框架现有的规则）。能改的设备本来就能在这台上开终端打字，没有多给权限。文字终端关着时，组件什么都做不了。
