@@ -37,6 +37,14 @@ rapp-svc-macos = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 rapp-svc-windows = { path = "../svc-windows" }
+windows = { version = "0.61.3", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+] }
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_System_Diagnostics_ToolHelp",
