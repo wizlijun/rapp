@@ -5,9 +5,12 @@ import 'package:flutter/material.dart';
 import 'tokens.dart';
 
 class CommandFold extends StatefulWidget {
-  const CommandFold({super.key, required this.command, this.open = false, this.more = const [], this.fontSize});
+  const CommandFold({super.key, required this.command, this.label = '看命令', this.open = false, this.more = const [], this.fontSize});
 
   final String command;
+
+  /// What the toggle says before its arrow: 看命令, 看原文, 怎么改.
+  final String label;
 
   /// Starts open (a command rapp could not read).
   final bool open;
@@ -25,7 +28,7 @@ class _CommandFoldState extends State<CommandFold> {
   @override
   void didUpdateWidget(CommandFold old) {
     super.didUpdateWidget(old);
-    if (old.command != widget.command || old.open != widget.open) _open = widget.open;
+    if (old.command != widget.command || old.label != widget.label || old.open != widget.open) _open = widget.open;
   }
 
   @override
@@ -39,7 +42,7 @@ class _CommandFoldState extends State<CommandFold> {
         onTap: () => setState(() => _open = !_open),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Text(_open ? '看命令 ▴' : '看命令 ▾', style: base.copyWith(color: t.muted)),
+          child: Text(_open ? '${widget.label} ▴' : '${widget.label} ▾', style: base.copyWith(color: t.muted)),
         ),
       ),
       if (_open) ...[
