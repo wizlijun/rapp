@@ -56,11 +56,40 @@ pub struct KnownHost {
     /// The fingerprint of the device's key, once seen.
     #[serde(default)]
     pub fp: Option<Fp>,
+    /// The name `hosts.json` saved, when the center's name stands in its place (`known_hosts`): a
+    /// device can still be asked for by the name it had.
+    #[serde(skip)]
+    pub saved_name: Option<String>,
 }
 
-/// Every entry of `<home>/hosts.json`; empty when the file is missing or unreadable.
+/// Every entry of `<home>/hosts.json`; empty when the file is missing or unreadable. A device
+/// renamed in the center service goes by that name (`center_names`), as everywhere in the app;
+/// the name `hosts.json` saved when it was added only when the center has none.
 pub fn known_hosts(home: &Path) -> Vec<KnownHost> {
-    rapp_net::config::read_json(&home.join("hosts.json")).ok().flatten().unwrap_or_default()
+    let mut hosts: Vec<KnownHost> = rapp_net::config::read_json(&home.join("hosts.json")).ok().flatten().unwrap_or_default();
+    let names = center_names(home);
+    for h in &mut hosts {
+        if let Some(n) = names.get(&h.id).filter(|n| **n != h.name) {
+            h.saved_name = Some(std::mem::replace(&mut h.name, n.clone()));
+        }
+    }
+    hosts
+}
+
+/// The names the center service keeps for devices, by id, as this device's app last heard them
+/// (`<home>/device-names.json`, the app's `DeviceNames` cache: `{"store","names":{"<id>":{"name","at"}}}`).
+/// Empty when there is no such file or it cannot be read; a blank name is no name.
+pub fn center_names(home: &Path) -> std::collections::HashMap<String, String> {
+    let v: Value = std::fs::read(home.join("device-names.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    v["names"]
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .filter_map(|(id, e)| Some((id.clone(), e["name"].as_str()?.trim().to_string())))
+                .filter(|(_, n)| !n.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The IDs of the devices in `<home>/hosts.json`; None when the file is missing or unreadable
@@ -223,6 +252,26 @@ mod tests {
     use serde_json::json;
     use std::sync::Arc;
     use std::time::Duration;
+
+    /// SF-261212-18: a device renamed in the center goes by that name; without one, by the name
+    /// saved when it was added. A broken or missing cache changes nothing.
+    #[test]
+    fn known_hosts_go_by_the_center_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let hosts = json!([{"id": "111111111", "name": "Mac-mini"}, {"id": "222222222", "name": "MacBook"}]);
+        std::fs::write(dir.path().join("hosts.json"), hosts.to_string()).unwrap();
+        let names = |h: Vec<KnownHost>| h.into_iter().map(|h| h.name).collect::<Vec<_>>();
+        assert_eq!(names(known_hosts(dir.path())), ["Mac-mini", "MacBook"]);
+        std::fs::write(dir.path().join("device-names.json"), "{ not json").unwrap();
+        assert_eq!(names(known_hosts(dir.path())), ["Mac-mini", "MacBook"]);
+        let cache = json!({"store": "s", "names": {"111111111": {"name": "书房", "at": 1}, "222222222": {"name": "  ", "at": 1}, "333333333": {"name": "x", "at": 1}}});
+        std::fs::write(dir.path().join("device-names.json"), cache.to_string()).unwrap();
+        assert_eq!(names(known_hosts(dir.path())), ["书房", "MacBook"]);
+        let saved: Vec<_> = known_hosts(dir.path()).into_iter().map(|h| h.saved_name).collect();
+        assert_eq!(saved, [Some("Mac-mini".to_string()), None]);
+        assert_eq!(center_names(dir.path()).get("333333333").map(String::as_str), Some("x"));
+        assert_eq!(known_ids(dir.path()), Some(vec!["111111111".to_string(), "222222222".to_string()]));
+    }
 
     #[test]
     fn capable_and_echoed() {

@@ -450,7 +450,8 @@ class MainState extends ChangeNotifier {
     hub?.fold(prefs.foldedDevices);
     hub?.addListener(_onHub);
     monitor?.addListener(_onMonitor);
-    names?.addListener(notifyListeners);
+    _tellHubName(monitor?.status?.name);
+    names?.addListener(_onNames);
     stateSync?.addListener(_onStateSync);
     _tellMe();
     hub?.askNet();
@@ -1385,7 +1386,29 @@ class MainState extends ChangeNotifier {
     }
     _markPushedRows(sync);
     _checkCenterSize(sync.centerSize);
+    _renamed();
     notifyListeners();
+  }
+
+  void _onNames() {
+    _renamed(always: true);
+    notifyListeners();
+  }
+
+  /// A device's name may have changed (the center's names, or the state service's): the cards, the tray and Dock
+  /// menus and the top bar read [SessionEntry.device], so the entries that name a device otherwise than [deviceName]
+  /// now are made again (SF-261212-18). Nothing when every one still matches, unless [always] (the names changed: a
+  /// card open elsewhere names that device too).
+  void _renamed({bool always = false}) {
+    var pending = false;
+    for (final e in _pending.entries.toList()) {
+      final n = deviceName(e.value.id);
+      if (e.value.device != n) {
+        _pending[e.key] = e.value.withDevice(n);
+        pending = true;
+      }
+    }
+    if (always || pending || _entries.any((e) => e.device != deviceName(e.id))) _remap();
   }
 
   /// The size lines crossed and already told (sync spec §7.10: once per line crossed, kept across starts).
@@ -2650,6 +2673,7 @@ class MainState extends ChangeNotifier {
   /// This machine's service changed: only a new load, id or 「记录终端历史」 is news here.
   void _onMonitor() {
     final m = monitor!;
+    _tellHubName(m.status?.name);
     _stampLoads();
     final switched = m.termHistory != _termHistorySeen;
     _termHistorySeen = m.termHistory;
@@ -2665,6 +2689,25 @@ class MainState extends ChangeNotifier {
     _trackLoads();
     notifyListeners();
   }
+  /// The name last given to the hub; null before any.
+  String? _hubNameTold;
+
+  /// This computer's name as its service keeps it ([name], 本机名): the hub of this app introduces itself to other
+  /// devices by it too, not by the computer's host name, so they see the name the user gave (SF-261212-18).
+  void _tellHubName(String? name) {
+    final n = name?.trim() ?? '';
+    final h = hub;
+    if (h == null || n.isEmpty || n == _hubNameTold) return;
+    _hubNameTold = n;
+    unawaited(() async {
+      try {
+        await h.setName(n);
+      } catch (e) {
+        debugPrint('rapp: hub set_name failed: $e');
+      }
+    }());
+  }
+
   final Map<String, DeviceProbe> probes = {};
   String? deviceTab;
 
@@ -2930,9 +2973,14 @@ class MainState extends ChangeNotifier {
     if (rs == null) return null;
     final cur = rs.tabs.current;
     final w = rs.tabs.tabs.where((w) => w.id == cur).firstOrNull ?? rs.tabs.tabs.firstOrNull;
-    final title = w?.title.trim();
+    final title = w == null ? null : shownWindowTitle(r!.id, r.app, w.title).trim();
     return title == null || title.isEmpty ? null : title;
   }
+
+  /// A window's [title] on [device]'s session of [app] as rApp shows it: a desktop's names the device by [deviceName],
+  /// not by the computer name the device put in it (SF-261212-18); any other title as the device sent it.
+  String shownWindowTitle(String device, String app, String title) =>
+      isDesktopApp(app) ? desktopWindowTitle(deviceName(device), title) : title;
 
   /// A text terminal's row on [device] (its name, its program's title, who watches); null when not listed.
   TermRow? termRowFor(String device, String app) {
@@ -5721,7 +5769,12 @@ class MainState extends ChangeNotifier {
       appName: r.appName,
       run: r.run,
       windowId: w,
-      windowTitle: w == null ? null : rs!.windows.where((x) => x.id == w).firstOrNull?.title,
+      windowTitle: w == null
+          ? null
+          : switch (rs!.windows.where((x) => x.id == w).firstOrNull?.title) {
+              final t? => shownWindowTitle(r.id, r.app, t),
+              null => null,
+            },
       projects: [for (final p in projectsOf(r.key)) p.name],
       project: _recordProject,
     );
@@ -9973,7 +10026,7 @@ class MainState extends ChangeNotifier {
     hub?.removeListener(_onHub);
     monitor?.removeListener(_onMonitor);
     stateSync?.removeListener(_onStateSync);
-    names?.removeListener(notifyListeners);
+    names?.removeListener(_onNames);
     names?.dispose();
     quickSync?.dispose();
     for (final p in [docSync, rulesSync, pinsSync, inputsSync]) {

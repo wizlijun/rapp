@@ -10,8 +10,16 @@ use serde_json::Value;
 
 use crate::state::State;
 
-pub use rapp_ports::{known_hosts, known_ids, Leased, PipeErr};
+pub use rapp_ports::{known_hosts, known_ids, KnownHost, Leased, PipeErr};
 use rapp_ports::reply_err;
+
+/// The name to show for the paired device `fp`: the center's (`rapp_ports::center_names`) for the
+/// id it gave in its hello, as everywhere in the app; else the one `paired.json` saved when it
+/// paired. None when neither knows it.
+pub fn paired_name(state: &State, fp: &Fp) -> Option<String> {
+    let center = state.paired.id_of(fp).and_then(|id| rapp_ports::center_names(&state.home).remove(&id));
+    center.or_else(|| state.paired.name_of(fp))
+}
 
 /// The device a name means, in this step: the 9-digit ID that is the last label before `.rapp`
 /// (or the whole name, when it is just the ID). Anything else is None.
