@@ -55,6 +55,9 @@ class AndroidSessionHost implements SessionHost {
   }
 
   @override
+  Future<Object?> clipboardMark() async => clipboardSignature(await readClipboard());
+
+  @override
   Future<bool> writeClipboard(SessionCopy copy) async {
     final bytes = copy.bytes;
     if (copy.kind == 'image' && bytes != null && bytes.isNotEmpty) return channel.clipboardWrite(bytes);

@@ -2603,7 +2603,7 @@ class MainState extends ChangeNotifier {
 
   // ---- clipboard (SF-261212-04) ----
   bool _appInFront = true;
-  (Object?, Object?) _clipboardSent = (null, null);
+  (Object?, Object?, bool) _clipboardSent = (null, null, false);
   AppLifecycleListener? _clipboardLife;
 
   /// Away (another app or window has the keys), no session is in use: nothing of a remote's clipboard comes here.
@@ -2627,9 +2627,10 @@ class MainState extends ChangeNotifier {
         }
       }
     }
-    if ((sid, carrier) == _clipboardSent) return;
-    _clipboardSent = (sid, carrier);
-    p.clipboardActive(sid, carrier: carrier);
+    final canSet = sid != null && probes[r?.id]?.apps?.capabilities?['clip_set'] == true;
+    if ((sid, carrier, canSet) == _clipboardSent) return;
+    _clipboardSent = (sid, carrier, canSet);
+    p.clipboardActive(sid, carrier: carrier, canSet: canSet);
   }
 
   // ---- phone form ----

@@ -59,6 +59,18 @@ class SessionCopy {
   }
 }
 
+/// What a clipboard holds, in short: the change mark where the system gives no change number. Copying the very same
+/// content again is not seen. FNV-1a over the text, bytes or paths.
+String clipboardSignature(SessionCopy? copy) {
+  if (copy == null) return 'empty';
+  final data = copy.bytes ?? utf8.encode(copy.text ?? copy.files.join('\n'));
+  var hash = 0x811c9dc5;
+  for (final b in data) {
+    hash = (hash ^ b) * 0x01000193 & 0xffffffff;
+  }
+  return '${copy.kind}:${data.length}:$hash';
+}
+
 Future<String> saveSessionCopy(
   SessionCopy copy,
   String textDir,

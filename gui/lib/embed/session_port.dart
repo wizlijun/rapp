@@ -718,8 +718,9 @@ abstract class SessionPort {
 
   /// The session being used now: its window is in front. Only then does a copy made there come to this device
   /// (SF-261212-04). [carrier] has the machine's clipboard when [sid] is another of its screens; null [sid] for none.
-  void clipboardActive(Object? sid, {Object? carrier}) =>
-      _send('clipboard_active', {'sid': sid, 'carrier': carrier ?? sid});
+  /// [canSet]: that machine takes `clip_set` (capability `clip_set`), so a right click may hand it this device's text.
+  void clipboardActive(Object? sid, {Object? carrier, bool canSet = false}) =>
+      _send('clipboard_active', {'sid': sid, 'carrier': carrier ?? sid, if (canSet) 'set': true});
 
   void clipPick(Object sid, int clip, bool insert) =>
       _send('clip_pick', {'sid': sid, 'clip': clip, 'insert': insert});

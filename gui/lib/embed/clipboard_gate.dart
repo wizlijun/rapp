@@ -30,17 +30,30 @@ bool isPasteKey(int code, int modifiers) => code == _pasteKey && modifiers & _mo
 
 enum ClipAction { write, tooLong, none }
 
+/// ⌘C / ⌘X as the wire carries them.
+bool isCopyKey(int code, int modifiers) => (code == _copyKey || code == _cutKey) && modifiers & _command != 0;
+
 /// [key]: send the paste key alone. [push]: put this device's text there, then paste. The others send nothing.
 enum PasteStep { key, push, secret, tooLong }
 
+/// The copy made in the remote, the last one the person made there. [text]: null when it is not plain text (an image,
+/// a password that was not sent). [mark]: this device's clipboard change mark once that copy had been dealt with: while
+/// it is the same, the remote's copy is the later one. [gone]: a program changed the remote's clipboard since.
+class _Remote {
+  _Remote(this.text);
+  final String? text;
+  Object? mark;
+  bool gone = false;
+}
+
+/// Who copied last is told by change marks (`SessionHost.clipboardMark`), never by time or by leaving the window.
 class ClipboardGate {
   ClipboardGate({DateTime Function()? now}) : _now = now ?? DateTime.now;
 
   final DateTime Function() _now;
   DateTime? _activeAt, _leftAt, _copyAt, _touchedAt;
-
-  /// The copy made in the remote during this use of its window: its text, or null for anything else.
-  ({String? text})? _remote;
+  Object? _copyMark, _synced;
+  _Remote? _remote;
 
   bool get active => _activeAt != null;
 
@@ -48,27 +61,28 @@ class ClipboardGate {
     if (active) return;
     _activeAt = _now();
     _copyAt = null;
-    _remote = null;
   }
 
   void deactivate() {
     if (!active) return;
     _leftAt = _now();
     _activeAt = null;
-    _remote = null;
   }
 
   void touched() => _touchedAt = _now();
 
-  /// rApp put something on this device's clipboard at the person's request (a history entry).
-  void localWrote() => _remote = null;
-
   /// A key sent to the remote.
   void key(int code, int modifiers) {
-    if ((code == _copyKey || code == _cutKey) && modifiers & _command != 0) _copyAt = _now();
+    if (isCopyKey(code, modifiers)) {
+      _copyAt = _now();
+      _copyMark = null;
+    }
   }
 
-  /// The remote clipboard changed. [text]: null when it is not plain text.
+  /// This device's clipboard mark when that copy key went.
+  void keyMark(Object? mark) => _copyMark = mark;
+
+  /// The remote clipboard changed. [text]: null when it is not plain text. On the person's copy, [mark] must follow.
   ClipAction clip(String? text, {bool truncated = false}) {
     final now = _now(), copy = _copyAt, since = _activeAt, left = _leftAt, touched = _touchedAt;
     final human = since != null
@@ -77,28 +91,51 @@ class ClipboardGate {
             (copy != null && left != null && !copy.isAfter(left) && left.difference(copy) <= _late &&
                 now.difference(left) <= _late);
     _copyAt = null;
+    _synced = null;
     if (!human) {
-      _remote = null;
+      _remote?.gone = true;
       return ClipAction.none;
     }
-    _remote = (text: truncated ? null : text);
+    _remote = _Remote(truncated ? null : text);
     if (truncated) return ClipAction.tooLong;
     return text == null ? ClipAction.none : ClipAction.write;
   }
 
-  /// Whether a paste needs this device's clipboard at all: not while the remote's own copy is the last one. Asked
-  /// first, so a phone shows its "允许粘贴" only when the content is wanted.
-  bool readsLocal() {
-    final copy = _copyAt;
-    if (copy != null && _now().difference(copy) < _answer) return false;
-    return _remote == null || _remote!.text != null;
+  /// The remote's copy just recorded, still without its mark; null when the last change was not the person's.
+  Object? get unmarked => _remote != null && !_remote!.gone && _remote!.mark == null ? _remote : null;
+
+  /// This device's clipboard mark after the remote's copy ([of], when another may have come since) was dealt with:
+  /// written here, or not.
+  void mark(Object? mark, {Object? of}) {
+    if (of == null || identical(of, _remote)) _remote?.mark = mark;
   }
 
-  /// [text]: this device's clipboard as plain text, null when it holds something else or nothing.
-  PasteStep paste(String? text, {bool concealed = false}) {
+  bool _unchanged(Object? mark) => mark != null && mark == _remote?.mark;
+
+  /// Whether a paste needs this device's clipboard at all: not while the remote's own copy is the last one. Asked
+  /// first, so a phone shows its "允许粘贴" only when the content is wanted.
+  bool readsLocal([Object? mark]) {
+    final copy = _copyAt;
+    if (copy != null && _now().difference(copy) < _answer && (_copyMark == null || mark == _copyMark)) return false;
+    if (!_unchanged(mark)) return true;
+    // Nothing copied here since. A text that the remote no longer holds is put back from here.
+    return _remote!.gone && _remote!.text != null;
+  }
+
+  /// [text]: this device's clipboard as plain text, null when it holds something else or nothing. [mark]: its change
+  /// mark now.
+  PasteStep paste(String? text, {bool concealed = false, Object? mark}) {
+    if (_unchanged(mark) && !(_remote!.gone && _remote!.text != null)) return PasteStep.key;
     if (concealed) return PasteStep.secret;
-    if (text == null || text.isEmpty || text == _remote?.text) return PasteStep.key;
+    if (text == null || text.isEmpty || (_remote?.gone == false && text == _remote?.text)) return PasteStep.key;
     if (utf8.encode(text).length > clipboardTextLimit) return PasteStep.tooLong;
     return PasteStep.push;
   }
+
+  /// A right click in the remote may paste from its menu: whether to look at this device's clipboard for it. Not again
+  /// for what was already given, and not while the remote's own copy is the last one.
+  bool wantsSync(Object? mark) => !(mark != null && mark == _synced) && readsLocal(mark);
+
+  /// This device's text (at [mark]) was written to the remote's clipboard.
+  void synced(Object? mark) => _synced = mark;
 }

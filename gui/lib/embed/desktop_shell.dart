@@ -10,6 +10,7 @@ import '../system_open.dart';
 import 'session_copy.dart';
 import 'session_host.dart';
 import 'session_worker.dart';
+import 'windows_clipboard_number.dart';
 
 /// Platform ties needed by [WorkerSessionPort] and the main window: clipboard, file picker,
 /// file drop channel, window hide/close, file reveal, graceful worker shutdown, and paths.
@@ -232,6 +233,9 @@ class WindowsSessionHost implements SessionHost {
 
   @override
   Future<SessionCopy?> readClipboard() => shell.readClipboard();
+
+  @override
+  Future<Object?> clipboardMark() async => windowsClipboardNumber() ?? clipboardSignature(await readClipboard());
 
   @override
   Future<bool> writeClipboard(SessionCopy copy) => shell.writeClipboard(copy);
