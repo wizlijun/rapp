@@ -4527,3 +4527,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
 - [ ] 9. 三套主题（Terminal、Hologram、Ink）在 Mac、iPad、手机首页上看标记：右边离边框 8、标题先截、四档分得出、「?」淡注意色框。
 - [ ] 10. 用 Bedrock、网关（`ANTHROPIC_BASE_URL`）或 codex 本地服务商的人：敲 `claude` / `codex` 不加默认模型。
 - 没做：fish 的包装函数这台没装 fish，没实跑；agy、claude 的「套餐用不了默认模型」只有 codex 做了检查；新建终端没有选模型的地方（只用默认）；会话里置顶的那张卡（`session_view.dart`）没加标记。
+
+## Linux 0.15.207 版本跟随对齐发布（合并覆盖 0.15.196–0.15.207，2026-12-13）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.207`（GitHub Release ID `479688741`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-13-linux-015207-parity.md`），合并覆盖 `0.15.196–0.15.207`（两轮剪贴板与 `ClipSync`/`clip_sync`/`clip_link`/`rust/client-gtk` Linux 原生编译验证通过、语音防丢话重做、未知文件 8 KB UTF-8 嗅探、长按右键、折叠设备重做、常用/系统应用归入「桌面」分组、单桌面卡片、`agy` Host 沙箱/小弟放行、终端「复位窗口」、Claude 5 小时额度保留、设备改名全局生效）。
+- 验证结果：26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 核心测试全过（`rapp-hub --test folded` 4/4、`rapp-client-core` 61/61、`rapp-client-gtk` 8/8、`rapp-host-linux` 60/60、`rapp-service` `workers::`）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误、+487/487 通过；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py`（含 `clip_set: true` 与 `installed: true`）全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`87` 文件、`15` 许可证、`5` 字体、`24` 阅读器资产、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.207`（Release ID `479688741`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.207-omarchy-x86_64.tar.gz`（40,756,052 bytes，`1989ad7004b5fc4e23db3f9e2d72aebf196c216bd83d6ee23ef06f46070c4fa4`）
+  - `rapp-omarchy-0.15.207-1-x86_64.pkg.tar.zst`（38,397,790 bytes，`e43a720c6366a46352ac9ebe33a07be509450d75d93f623e6c95a5796e93187b`）
+  - `rapp-0.15.207-omarchy-x86_64-SHA256SUMS`（211 bytes，`f402515ad089d6a90d8f1fd77a2af30404d40bc78f21fc5f4650df63a84d44f5`）
