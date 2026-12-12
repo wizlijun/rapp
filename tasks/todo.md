@@ -4471,7 +4471,8 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 
 ## rapp app 第 0 段试验（2026-12-12 做完）
 
-结果见 `docs/superpowers/specs/2026-12-12-rapp-app-commands-probe-results.md`。第一期只提供实测可靠的部分，范围见规格 0.1。第 1 段（动作层纯逻辑，`Sources/RappCore/AppActions/`）2026-12-12 做完。下一步是写第 2 段计划，接着这几件：
+结果见 `docs/superpowers/specs/2026-12-12-rapp-app-commands-probe-results.md`。第一期只提供实测可靠的部分，范围见规格 0.1。第 2 段（`rapp-host app`）2026-12-12 做完并在三个真 app 上验过（见 specs 里的 `…-2-acceptance.md`）。第 3 段要接：发话到取回之间回「在忙」；记住 `wasMinimized || restored` 传给 `read`；Grok 没有忙标志靠这条兜住。
+  第 1 段（动作层纯逻辑，`Sources/RappCore/AppActions/`）2026-12-12 做完。下一步是写第 2 段计划，接着这几件：
   - 第 2 段（真实执行器）：打包 `gui/assets/app_actions.json`；节点的 name 取 description、没有再取 title；`humanUsingApp`/`humanIdleSeconds` 不算自己投的事件；喂给 `ReplyWatch` 的时间用单调时钟。
   - 第 2 段在真实控件树上核对：新对话第一句后标题会不会自己改（改了会报「切走」）；Claude 对话名标题、Grok 的 bot 名前面有没有别的标题；Antigravity 我方时间后面是不是总有按钮；窗口标题稳不稳；回复里有没有行内按钮（会漏字）；读回是否连缩进都一致。
   - 第 3 段：调 `performSend` 前自己记下窗口是否最小化（失败时也要最小化回去）；把发话返回的对话名传给 `ReplyWatch`。
