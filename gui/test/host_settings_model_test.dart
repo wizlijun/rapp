@@ -166,6 +166,9 @@ void main() {
     expect(toolOf(const []), '');
     expect(toolOf(['bash']), 'bash');
     expect(startFor('codex', ['claude']), ['codex']);
+    expect(startFor('agy', ['claude']), ['agy', '--settings', agyDefaultSettings]);
+    expect(startFor('claude', ['agy', '--settings', agyDefaultSettings]), ['claude']);
+    expect(startFor('claude', ['agy', '--settings', '{"toolPermission":"strict"}']), isNull);
     expect(startFor('gemini', ['agy']), ['gemini']);
     expect(startFor('codex', ['claude', '--model', 'x']), isNull);
     expect(startFor('codex', ['/opt/bin/claude']), isNull, reason: 'a path the user wrote');

@@ -31,6 +31,7 @@ import '../fakes.dart';
 class FakeComps extends ChangeNotifier implements ComponentsSource {
   FakeComps({this.on = true});
   bool on;
+  String? status, reason, fix;
   int rev = 3;
   Map<String, dynamic> config = {
     'dir': '/Users/x/rapp/agent/dev1',
@@ -40,7 +41,15 @@ class FakeComps extends ChangeNotifier implements ComponentsSource {
     'say': {'every_minutes': 30, 'text': '看看进度'},
   };
   ComponentItem get item => ComponentItem(
-      id: 'host', name: 'Host', on: on, status: on ? 'running' : 'off', configVersion: 1, rev: rev, config: config);
+      id: 'host',
+      name: 'Host',
+      on: on,
+      status: status ?? (on ? 'running' : 'off'),
+      reason: reason,
+      fix: fix,
+      configVersion: 1,
+      rev: rev,
+      config: config);
   @override
   String get deviceName => 'mini';
   @override
@@ -789,6 +798,18 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(link.hostSets.single['install'], 'codex');
+  });
+
+  testWidgets('degraded component shows its reason and fix on the page', (tester) async {
+    final link = FakeLink();
+    link.comps
+      ..status = 'degraded'
+      ..reason = '启动的程序被设成什么都不问你就做，改回来再开'
+      ..fix = '~/.gemini/antigravity-cli/settings.json 里的 toolPermission 不要用 always-proceed';
+    await show(tester, link);
+    expect(find.byKey(const Key('host-status-problem')), findsOneWidget);
+    expect(find.text('启动的程序被设成什么都不问你就做，改回来再开'), findsOneWidget);
+    expect(find.text('~/.gemini/antigravity-cli/settings.json 里的 toolPermission 不要用 always-proceed'), findsOneWidget);
   });
 
   testWidgets('a new directory without rapp-host.json is put to work there, with the profile as it is', (tester) async {

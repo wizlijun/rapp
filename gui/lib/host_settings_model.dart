@@ -88,12 +88,22 @@ String toolOf(List<String> start) {
   return base.toLowerCase().endsWith('.exe') && base.length > 4 ? base.substring(0, base.length - 4).toLowerCase() : base;
 }
 
-/// The start command after switching to [to]: the new tool's default when [current] is still a default (none, or just
-/// a program by its name), else null: the user wrote it, keep it.
+/// Antigravity's default session settings override: keeps the Host out of `always-proceed` even when the user's own
+/// `~/.gemini/antigravity-cli/settings.json` sets it.
+const agyDefaultSettings = '{"toolPermission":"proceed-in-sandbox"}';
+
+/// The default start command for AI tool [program].
+List<String> defaultStartFor(String program) =>
+    program.toLowerCase() == 'agy' ? [program, '--settings', agyDefaultSettings] : [program];
+
+/// The start command after switching to [to]: the new tool's default when [current] is still a default (none, a bare
+/// program by its name, or a tool's own default), else null: the user wrote it, keep it.
 List<String>? startFor(String to, List<String> current) {
   // None written: the service starts its default, the bare program.
-  final plain = current.isEmpty || current.length == 1 && !current.first.contains(RegExp(r'[/\\]'));
-  return plain ? [to] : null;
+  final plain = current.isEmpty ||
+      (current.length == 1 && !current.first.contains(RegExp(r'[/\\]'))) ||
+      _eq(current, defaultStartFor(toolOf(current)));
+  return plain ? defaultStartFor(to) : null;
 }
 
 bool _eq(Object? a, Object? b) => jsonEncode(_sorted(a)) == jsonEncode(_sorted(b));
