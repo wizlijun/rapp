@@ -1,3 +1,4 @@
+import 'dart:async';
 // A device the user folded on 全景 is left alone (SF-261212-11): no connection, nothing read, no window of it, no
 // 需要你; opening it again is the device menu's 「重连」.
 import 'dart:io';
@@ -10,6 +11,7 @@ import 'package:rapp/phone/devices_page.dart';
 import 'package:rapp/phone/phone_nav.dart';
 import 'package:rapp/state/state_sync.dart';
 import 'package:rapp/ui/devices_tab.dart';
+import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/lifecycle.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/overview.dart';
@@ -202,6 +204,71 @@ void main() {
     expect(s.recordFor('m1/a')!.phase, Phase.disconnected);
     expect(port.calls.where((c) => c.$1 == 'start'), isEmpty);
     expect(dials('m1', from), isEmpty);
+  });
+
+  test('a new terminal still coming when the device is folded does not open it again', () async {
+    await boot();
+    s.hub!.termLists['m1'] = const TermList('m1', hosts: [TermHost(null, launchers: ['Terminal'])]);
+    final answer = t.onSend!;
+    Map<String, dynamic>? asked;
+    t.onSend = (m) => m['cmd'] == 'open_term' ? asked = m : answer(m);
+    final opening = s.openText('m1');
+    await pump();
+    s.foldDevice('m1', true);
+    await pump();
+    final from = t.sent.length;
+    t.emit({'event': 'term_created', 'req': asked!['req'], 'id': 'm1', 'term': 'term:pty:n'});
+    await opening;
+    await pump();
+    expect(s.deviceFolded('m1'), isTrue);
+    expect(dials('m1', from).where((c) => c != 'terms'), isEmpty);
+  });
+
+  test('folded and opened again before an old read fails: the old failure is not heard', () async {
+    await boot();
+    final answer = t.onSend!;
+    Map<String, dynamic>? old;
+    t.onSend = (m) => m['cmd'] == 'apps' && m['id'] == 'm1' && old == null ? old = m : answer(m);
+    unawaited(s.probe('m1'));
+    await pump();
+    s.foldDevice('m1', true);
+    s.foldDevice('m1', false);
+    await pump();
+    t.emit({'event': 'error', 'req': old!['req'], 'error': 'connect timed out'});
+    await pump();
+    expect(s.probes['m1']!.lamp, Lamp.active);
+    expect(s.needs.where((n) => n.target.contains('m1')), isEmpty);
+  });
+
+  test('folded while it is being reconnected: no failure is said', () async {
+    await boot();
+    final answer = t.onSend!;
+    Map<String, dynamic>? asked;
+    t.onSend = (m) => m['cmd'] == 'apps' ? asked = m : answer(m);
+    final again = s.reconnectDevice('m1');
+    await pump();
+    s.foldDevice('m1', true);
+    answer(asked!);
+    await again;
+    expect(s.hint, isNot(contains('没连上')));
+  });
+
+  test('opened while the device is off: its sessions wait for it, not for a press', () async {
+    await boot();
+    await s.openOrSwitch('m1', 'a', 'A');
+    await pump();
+    s.foldDevice('m1', true);
+    await pump();
+    final answer = t.onSend!;
+    t.onSend = (m) => m['cmd'] == 'apps' || m['cmd'] == 'open'
+        ? t.emit({'event': 'error', 'req': m['req'], 'error': 'host offline'})
+        : answer(m);
+    s.foldDevice('m1', false);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await pump();
+    final r = s.recordFor('m1/a')!;
+    expect(r.reason, isNot(deviceFoldedReason));
+    expect(s.waitsForPeer(r), isTrue);
   });
 
   test('a restarted hub hears the folded devices first', () async {

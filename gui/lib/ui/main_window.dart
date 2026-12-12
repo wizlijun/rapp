@@ -33,7 +33,6 @@ import '../update.dart';
 import 'backdrop.dart';
 import 'devices_tab.dart';
 import 'fullscreen.dart';
-import 'lamp.dart';
 import 'log_model.dart';
 import 'log_screen.dart';
 import '../phone/form.dart' show FormChoice;

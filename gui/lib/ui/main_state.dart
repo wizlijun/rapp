@@ -1807,6 +1807,7 @@ class MainState extends ChangeNotifier {
   /// [hostWakeWait] for its terminal and jumps to its card; else says why not. A second tap meanwhile does nothing.
   Future<void> wakeHost(String deviceId) async {
     if (!_waking.add(deviceId)) return;
+    final folds = _folds[deviceId] ?? 0;
     try {
       final name = hostPresenceOf(deviceId)?.name ?? 'Host';
       final src = hostComponentsOf(deviceId);
@@ -1828,7 +1829,7 @@ class MainState extends ChangeNotifier {
       }
       say('$name正在起来');
       if (await _hostUp(deviceId)) {
-        revealCard('host-slot-$deviceId', device: deviceId);
+        revealCard('host-slot-$deviceId', device: deviceId, since: folds);
         return;
       }
       if (_disposed) return;
@@ -1852,6 +1853,7 @@ class MainState extends ChangeNotifier {
   /// device is waited for as after 唤醒. Null: one is already under way for this device (or the app went away).
   Future<HostActResult?> onboardHost(String deviceId, {bool reveal = true}) async {
     if (_waking.contains(deviceId) || !_acting.add(deviceId)) return null;
+    final folds = _folds[deviceId] ?? 0;
     try {
       final p = hostPresenceOf(deviceId);
       final name = p?.name ?? 'Host';
@@ -1880,7 +1882,7 @@ class MainState extends ChangeNotifier {
         await _hostUp(deviceId);
         if (_disposed) return null;
       }
-      if (r.ok && reveal) revealCard('host-slot-$deviceId', device: deviceId);
+      if (r.ok && reveal) revealCard('host-slot-$deviceId', device: deviceId, since: folds);
       return r;
     } finally {
       _acting.remove(deviceId);
@@ -1892,11 +1894,12 @@ class MainState extends ChangeNotifier {
   /// way for this device (or the app went away).
   Future<HostActResult?> restartHost(String deviceId, {bool reveal = true}) async {
     if (_waking.contains(deviceId) || !_acting.add(deviceId)) return null;
+    final folds = _folds[deviceId] ?? 0;
     try {
       say('${hostPresenceOf(deviceId)?.name ?? 'Host'}正在重新上岗');
       final r = await askHostAct('restart', () => hostAct(deviceId, {'act': 'restart'}));
       if (_disposed) return null;
-      if (r.ok && reveal) revealCard('host-slot-$deviceId', device: deviceId);
+      if (r.ok && reveal) revealCard('host-slot-$deviceId', device: deviceId, since: folds);
       return r;
     } finally {
       _acting.remove(deviceId);
@@ -1947,7 +1950,9 @@ class MainState extends ChangeNotifier {
   /// row's filter goes, the 「还有 N 个」 [column] opens when the card is under it; then the card scrolls into view.
   /// [column] is the fold's key as [columnMoreOpen] takes it: `<col>-host` / `<col>-term` / `<col>-desk` for a group
   /// of a column (`<col>` a device id, `local` for 本机), `<col>` alone for the column under the counts row's filter.
-  void revealCard(String cardKey, {required String device, String? column}) {
+  /// [since]: the fold count of [device] when what led here was asked; folded since, it stays as the user left it.
+  void revealCard(String cardKey, {required String device, String? column, int? since}) {
+    if (since != null && since != (_folds[device] ?? 0)) return;
     if (_isLocalDevice(device)) {
       if (localColumnPick == false) openLocalColumn(true);
     } else if (deviceFolded(device)) {
@@ -4123,8 +4128,10 @@ class MainState extends ChangeNotifier {
     final project = _projectFor(e.key, tagCurrentProject);
     try {
       final launcher = _launcherOf(e.id);
+      final folds = _folds[e.id];
       final term = await _waitTerm(e.id, into == null ? '正在新建终端…' : '正在重开终端…',
           () => hub!.openTerm(e.id, app: launcher, labelFrom: e.app));
+      if (_disposed || folds != _folds[e.id]) return; // folded meanwhile: it waits on the device
       try {
         await hub?.terms(e.id);
       } catch (_) {}
@@ -5238,6 +5245,14 @@ class MainState extends ChangeNotifier {
     ]);
   }
 
+  /// [_retryEach], also for those with no retry due.
+  void _retryNow(List<SessionRecord> rs) {
+    for (final r in rs) {
+      r.retry ??= (0, DateTime.now());
+    }
+    _retryEach(rs);
+  }
+
   /// Reconnects [rs] automatically, the first at once, each next one 200 ms later, so they do not
   /// all ask the relay in the same instant.
   void _retryEach(List<SessionRecord> rs) {
@@ -6112,8 +6127,10 @@ class MainState extends ChangeNotifier {
   Future<void> restoreSaved(String device, List<String> keys) async {
     if (!hubUsable || keys.isEmpty) return;
     final project = currentProject;
+    final folds = _folds[device];
     // The terminals that came up are opened, the first one selected; also when the restore stopped part way.
     void stage(List<String> ids) {
+      if (folds != _folds[device]) return; // folded meanwhile: they wait on the device
       for (final (i, id) in ids.indexed) {
         final row = hub?.termLists[device]?.terms.where((r) => r.id == id).firstOrNull;
         final shown = row == null ? '已结束' : termDisplayName(row.shown, row.host);
@@ -6214,10 +6231,11 @@ class MainState extends ChangeNotifier {
     if (!_inventoryActing.add(acting)) return;
     notifyListeners();
     final project = currentProject;
+    final folds = _folds[device];
     try {
       final r = await _waitTerm(device, '正在接回终端…', () => h.resumeTerm(device, term, app: _launcherOf(device)),
           words: _resumeWords);
-      if (_disposed) return;
+      if (_disposed || folds != _folds[device]) return;
       final row = h.termLists[device]?.terms.where((x) => x.id == r.term).firstOrNull;
       final shown = row == null ? parseTermId(r.term)?.name ?? r.term : termDisplayName(row.shown, row.host);
       if (project != null) addMember(project, AppRef(device, r.term, shown));
@@ -6567,10 +6585,12 @@ class MainState extends ChangeNotifier {
     final project = tagCurrentProject ? currentProject : null;
     final app = _launcherOf(id);
     String? refused;
+    final folds = _folds[id];
     final term = await hub!.openTerm(id, shell: shell, app: app, from: from, onInstead: (a) => refused = a);
     try {
       await hub?.terms(id);
     } catch (_) {}
+    if (_disposed || folds != _folds[id]) return; // folded meanwhile: it waits on the device
     final row = hub?.termLists[id]?.terms.where((r) => r.id == term).firstOrNull;
     final shown = row == null ? '已结束' : termDisplayName(row.shown, row.host);
     if (project != null) addMember(project, AppRef(id, term, shown));
@@ -7607,9 +7627,10 @@ class MainState extends ChangeNotifier {
     probes[id] = DeviceProbe(Lamp.connecting, lampWord(Lamp.connecting),
         apps: probes[id]?.apps);
     notifyListeners();
+    final folds = _folds[id];
     try {
       final apps = await hub!.apps(id, fresh: fresh);
-      if (deviceFolded(id)) return; // folded while it was asked: nothing of it is wanted
+      if (folds != _folds[id]) return; // folded while it was asked: this answer is of before
       for (final a in apps.apps) {
         _appNames['$id/${a.app}'] = a.name;
       }
@@ -7617,7 +7638,7 @@ class MainState extends ChangeNotifier {
       unawaited(hub!.terms(id).then((_) {}, onError: (_) {}));
       if (apps.followsScreen && hub != null) _trackScreens(); // it may follow its screen now: a desktop opened before moves
     } catch (e) {
-      if (deviceFolded(id)) return;
+      if (folds != _folds[id]) return;
       _setOnline(id, false, error: '$e');
     }
     _remap();
@@ -7633,10 +7654,16 @@ class MainState extends ChangeNotifier {
     if (!hubUsable || probes[id]?.lamp == Lamp.connecting) return;
     final name = deviceName(id);
     hint = '正在重连 $name…';
+    final folds = _folds[id];
     await probe(id, fresh: true);
-    if (_disposed) return;
+    if (_disposed || folds != _folds[id]) return;
     final p = probes[id];
     if (p?.lamp != Lamp.active) {
+      // What folding closed tries once by itself, so it then waits for the device like any dropped session.
+      _retryNow([
+        for (final r in _records.values)
+          if (r.id == id && r.phase == Phase.disconnected && r.reason == deviceFoldedReason) r,
+      ]);
       hint = '没连上 $name：${disconnectWord(p?.error)}';
       notifyListeners();
       return;
@@ -7649,10 +7676,7 @@ class MainState extends ChangeNotifier {
       for (final r in _records.values)
         if (r.id == id && r.phase == Phase.disconnected && !r.userDisconnect && autoReconnects(r.reason)) r,
     ];
-    for (final r in down) {
-      r.retry ??= (0, DateTime.now());
-    }
-    _retryEach(down);
+    _retryNow(down);
     final path = pathLabels[p?.apps?.path];
     hint = path == null ? '已重连 $name' : '已重连 $name · $path';
     notifyListeners();
