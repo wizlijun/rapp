@@ -19,7 +19,7 @@ rapp host status
 
 “巡检：”后面可能有几条原因，用「；」分开。每条照下面做。
 
-- **小弟 <名字> 停在 在等回答 / 出错了**：用 `rapp term read <编号>` 看它停在哪。任务里能答的就答（`rapp term send`）；出错就看能不能重来；都不行就按第 2 步写进 ASK.md 问东家。
+- **小弟 <名字> 停在 在等回答 / 出错了**：用 `rapp term read <编号>` 看它停在哪，对照 `crew/<名>-task.md` 主动做判断、做选择并处理：权限确认按 rapp-host-dispatch 第 5 步决定 `--allow-once` 或 `--deny`（报 6 就立刻附 `--note` 给出明确建议）；提问或选项在你职权内直接替它选定并回复（`rapp term send`）；出错就看能不能纠偏重来；只有必须东家拍板或处理不了的，才按第 2 步写进 ASK.md 并给出选项和你的明确推荐。
 - **看到小弟要重新登录**（它的 AI 工具说没登录、登录过期、token 失效）：只有东家能办，不要自己试，也不要换工具绕。按第 2 步写进 ASK.md，马上用 `--level ask` 发，写清哪台电脑、哪个工具、要运行的命令（`claude auth login`、`codex login`、`opencode auth login`、`agy login`）。用中文说，不要原样贴英文报错。你自己要重新登录时，rApp 会替你告诉东家，你不用报。
 - **小弟 <名字> 做完了**：用 `rapp term read <编号>` 看它最后说了什么，收回结果；要给东家看的，按 rapp-host-dispatch 第 5 步处理。
 - **ASK.md 第 N 条有了答复**：读 ASK.md 里这一条的答复，照办。办完在 STATUS.md 里记一句。不用改 ASK.md，也不用再发 clear，巡检已经发了。

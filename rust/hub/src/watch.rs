@@ -92,6 +92,9 @@ async fn watch(hub: &Arc<Hub>, id: &str) {
             continue;
         }
         let Some(host) = hub.hosts.get(id) else { return };
+        if hub.folded(id) {
+            return;
+        }
         let r = QUIET.scope(true, hub.probe(&host)).await;
         if online(&r) {
             hub.log.event(Lvl::Info, "presence", json!({"id":id,"online":true,"by":"watch"}));

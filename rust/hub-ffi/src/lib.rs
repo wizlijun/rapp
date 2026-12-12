@@ -225,6 +225,7 @@ fn start_hub(home: *const c_char, log_dir: *const c_char, name: *const c_char, o
         // Android: in the background the hub holds no connection at all (Android spec §2.3). iOS keeps
         // its connections and lets the system suspend it.
         quiet_paused: cfg!(target_os = "android"),
+        await_folded: true,
     };
     let exited = Arc::new(AtomicBool::new(false));
     let done = exited.clone();

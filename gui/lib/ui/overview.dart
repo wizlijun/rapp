@@ -111,6 +111,7 @@ class Overview extends StatelessWidget {
         List<DeviceColumn> columnsOf(List<SessionEntry> es) => deviceColumns(
               hosts: hosts,
               probes: state.probes,
+              folded: state.prefs.foldedDevices,
               // The labelled sessions that are not open stand at the end of their device's column (not counted).
               entries: es,
               name: state.deviceName,
@@ -1385,7 +1386,8 @@ CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
   final k = id ?? 'local';
   final m = monitor;
   final localName = id == null ? m?.status?.name ?? '' : '';
-  final components = componentsSourceOf(state, id);
+  // A folded device is not connected: what needs it is offered once it is open.
+  final components = id != null && state.deviceFolded(id) ? null : componentsSourceOf(state, id);
   final termApps = id == null && showsTermApps(state.localOs, m?.localTerms?.own?.launchers ?? const []);
   final tagId = filtered || state.projects.isEmpty ? null : id ?? m?.status?.id;
   final hostId = id ?? m?.status?.id;

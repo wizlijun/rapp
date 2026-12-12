@@ -24,6 +24,7 @@ fn opts(home: &Path, presence_every: Option<Duration>) -> Opts {
         log_dir: None,
         map_ports: None,
         quiet_paused: true,
+        await_folded: false,
     }
 }
 

@@ -70,7 +70,7 @@ impl Hub {
     }
 
     /// Stops all that is watched on host `id`.
-    async fn stop_watches(&self, id: &str) {
+    pub(crate) async fn stop_watches(&self, id: &str) {
         terms::stop_watch(self, id);
         crate::labels::stop_watch(self, id);
         crate::components::stop_watch(self, id);
@@ -86,6 +86,7 @@ pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
     let mut last: HashMap<String, bool> = HashMap::new();
     let mut wake = hub.net.wake.subscribe();
     let mut pause = hub.pause_watch();
+    hub.folded_said().await;
     loop {
         // The network changed (`Hub::rebind`), or a quiet pause ended: a round now, and the next one
         // `every` after it. A host asked for out of the round (`Hub::presence_now`): that host now, and
@@ -119,6 +120,11 @@ pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
             if hub.quiet() {
                 break;
             }
+            // Folded: left alone, and reported as a change when it is probed again.
+            if hub.folded(&host.id) {
+                last.remove(&host.id);
+                continue;
+            }
             // A host a session waits for is asked by its watch, on its own cadence.
             if hub.probe_halt.lock().unwrap().contains(&host.id) || hub.watches.has(&host.id) {
                 continue;
@@ -127,9 +133,9 @@ pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
             if hub.quiet() || r.as_ref().is_err_and(crate::pause::is_background) {
                 break;
             }
-            if hub.hosts.get(&host.id).is_none() {
+            if hub.hosts.get(&host.id).is_none() || hub.folded(&host.id) {
                 last.remove(&host.id);
-                continue; // removed while the probe was in flight
+                continue; // removed or folded while the probe was in flight
             }
             let online = online(&r);
             if online {
