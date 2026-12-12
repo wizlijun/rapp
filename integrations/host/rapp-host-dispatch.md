@@ -10,10 +10,11 @@ description: 东家交来一件要另开终端去做的活时用：用 rapp term
 ## 1 开终端，记下编号
 
 ```
-rapp term open --name <短名字> --cwd <目录> --note '<为什么开>' -- claude
+rapp term open --name <短名字> --cwd <目录> --note '<为什么开>' -- <AI 工具>
 ```
 
-它打印新终端的**编号**。之后一律用编号，不用名字：名字会重，编号不会。
+- 东家没指定用哪个 AI 工具时，**默认用你自己正在用的 AI 工具**（比如你是 `agy` 就开 `agy`，你是 `claude` 就开 `claude`，你是 `codex` 就开 `codex`，你是 `opencode` 就开 `opencode`）。
+- 它打印新终端的**编号**。之后一律用编号，不用名字：名字会重，编号不会。
 
 ## 2 把任务送进去
 
