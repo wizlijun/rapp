@@ -741,6 +741,40 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// The link to the relay as last pushed; null when no relay is set or nothing is known yet.
   NetStatus? net;
 
+  /// The devices the user folded on 全景 (SF-261212-11), as the hub was last told: it dials none of them by itself, and
+  /// what is pushed about them is not kept here.
+  Set<String> get folded => _folded;
+  Set<String> _folded = const {};
+
+  /// Folds exactly [ids]. The hub hears it before any command sent after this one; what was kept of a device just
+  /// folded goes, so nothing shows its old state. A hub started again ([restart]) is told first thing.
+  void fold(Set<String> ids) {
+    _folded = Set.unmodifiable(ids);
+    bool gone(String id, Object? _) => _folded.contains(id);
+    termLists.removeWhere(gone);
+    loads.removeWhere(gone);
+    components.removeWhere(gone);
+    aiUsage.removeWhere(gone);
+    labels.removeWhere(gone);
+    screens.removeWhere(gone);
+    hostPaths.removeWhere(gone);
+    componentsOld.removeAll(_folded);
+    aiUsageGone.removeAll(_folded);
+    aiUsageOld.removeAll(_folded);
+    labelsUnsupported.removeAll(_folded);
+    _labelsAfresh.removeAll(_folded);
+    _presence.removeWhere((p) => _folded.contains(p.id));
+    _paths.removeWhere((p) => _folded.contains(p.id));
+    _sendFolded();
+    notifyListeners();
+  }
+
+  void _sendFolded() => _send({'cmd': 'folded', 'ids': [..._folded]..sort()});
+
+  /// What a device pushes about itself, or the hub about it: not kept for a [folded] one. An answer to a request still
+  /// answers it (below the switch in [_onLine]).
+  static const _aboutDevice = {'presence', 'path', 'screen', 'terms', 'load', 'components', 'ai_usage', 'labels'};
+
   /// Asks the hub for the `net` event as it stands (sent once the GUI is attached, §7).
   void askNet() => _send({'cmd': 'net'});
 
@@ -1280,6 +1314,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     _sub = _t.lines.listen(_onLine, onDone: _onDone);
     alive = true;
     lastError = null;
+    // The new hub waits for the list before it dials anything by itself.
+    _sendFolded();
     notifyListeners();
   }
 
@@ -1336,7 +1372,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         if (m case {'addr': final String addr, 'pct': final int pct, 'ahead': final int ahead}) _previews[addr]?.call(pct, ahead);
         return;
     }
-    switch (event) {
+    // About a folded device: not kept.
+    switch (_aboutDevice.contains(event) && _folded.contains('${m['id']}') ? null : event) {
       case 'hosts':
         hostsKnown = true;
         version = _word(m['version']);

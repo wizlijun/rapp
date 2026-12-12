@@ -111,6 +111,7 @@ class Overview extends StatelessWidget {
         List<DeviceColumn> columnsOf(List<SessionEntry> es) => deviceColumns(
               hosts: hosts,
               probes: state.probes,
+              folded: state.prefs.foldedDevices,
               // The labelled sessions that are not open stand at the end of their device's column (not counted).
               entries: es,
               name: state.deviceName,
@@ -1388,7 +1389,10 @@ CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
   final k = id ?? 'local';
   final m = monitor;
   final localName = id == null ? m?.status?.name ?? '' : '';
-  final components = componentsSourceOf(state, id);
+  // A device the user folded (SF-261212-11) is not connected: what needs it waits until it is open, and 「展开」 is its
+  // 「重连」 (the same action), so the menu does not offer both.
+  final leftAlone = id != null && state.deviceFolded(id);
+  final components = leftAlone ? null : componentsSourceOf(state, id);
   final termApps = id == null && showsTermApps(state.localOs, m?.localTerms?.own?.launchers ?? const []);
   final tagId = filtered || state.projects.isEmpty ? null : id ?? m?.status?.id;
   final hostId = id ?? m?.status?.id;
@@ -1408,7 +1412,7 @@ CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
         label: '重新上岗…',
         onPick: (c, _) => restartHostFromMenu(c, state, hostId!),
       ),
-    if (id != null)
+    if (id != null && !leftAlone)
       CardMenuAction(
         key: Key('column-menu-reconnect-$k'),
         label: '重连',

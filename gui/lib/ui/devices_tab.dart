@@ -253,7 +253,7 @@ class _DevicesTabState extends State<DevicesTab> {
     ]);
   }
 
-  Lamp _lamp(String id) => state.probes[id]?.lamp ?? Lamp.connecting;
+  Lamp _lamp(String id) => state.lampOf(id);
 
   SessionEntry? _session(String id, String app) {
     // Every listed session, whatever the scope: devices are not filtered (scope spec §3.2).
@@ -268,6 +268,26 @@ class _DevicesTabState extends State<DevicesTab> {
     final p = state.probes[id];
     final apps = p?.apps;
     final name = state.deviceName(id);
+    // Folded on 全景 (SF-261212-11): nothing is read of it here either; 「重连」 opens it.
+    if (state.deviceFolded(id)) {
+      return [
+        Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 10, runSpacing: 4, children: [
+          Text(name, style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
+          Text(id, style: _mono(t)),
+        ]),
+        const SizedBox(height: 6),
+        Text(MainState.foldedWords,
+            key: Key('folded-words-$id'), style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: RappButton.secondary(
+              key: Key('folded-reconnect-$id'),
+              label: '重连',
+              onPressed: state.hubUsable ? () => state.reconnectDevice(id) : null),
+        ),
+      ];
+    }
     final graphical = apps?.capabilities?['graphical'] != false;
     final applications = graphical && apps?.capabilities?['applications'] != false;
     final missing = graphical ? missingPermissions(apps?.permissions) : <Permission>[];

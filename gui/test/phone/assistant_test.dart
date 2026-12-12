@@ -148,7 +148,7 @@ void main() {
     expect(nav.assistant.notes.map((n) => n.text), ['记一下这个']);
     expect(nav.assistant.notes.single.project, isNull);
     expect(sent, isEmpty);
-    expect(tr.sent.where((m) => m['cmd'] != 'net' && m['cmd'] != 'hosts'), isEmpty);
+    expect(tr.sent.where((m) => m['cmd'] != 'net' && m['cmd'] != 'hosts' && m['cmd'] != 'folded'), isEmpty);
     // nothing heard saves nothing
     await say(tester, '');
     expect(nav.assistant.notes.length, 1);
