@@ -17,6 +17,7 @@ import '../host_settings_model.dart';
 import '../host_soul.dart';
 import '../platform_caps.dart';
 import '../term/attach_source.dart';
+import 'command_fold.dart';
 import 'components_page.dart';
 import 'controls.dart' show RappButton;
 import 'host_act_dialogs.dart' show confirmHostRestart;
@@ -759,6 +760,9 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
                   onBack: () {},
                   keys: 'host-act-banner',
                 ),
+              // Why the Host component itself is degraded / in error (e.g. arrived from 「没起来 · 打开设置」).
+              if (_item case final item? when !none && (item.status == 'degraded' || item.status == 'error') && item.reason != null)
+                _TroubleBanner(reason: item.reason!, fix: item.fix),
               Expanded(child: body),
             ]);
           }),
@@ -1594,6 +1598,37 @@ class _ApplyBanner extends StatelessWidget {
           Text(problem.why, key: Key('$keys-why'), style: base.copyWith(color: t.warn, fontWeight: FontWeight.w600)),
           if (problem.retry) TextButton(key: Key('$keys-retry'), onPressed: busy ? null : onRetry, child: const Text('重试')),
           if (problem.back) TextButton(key: Key('$keys-back'), onPressed: busy ? null : onBack, child: const Text('退回上次')),
+        ],
+      ),
+    );
+  }
+}
+
+/// Why the Host component is degraded or in error, and how to fix it.
+class _TroubleBanner extends StatelessWidget {
+  const _TroubleBanner({required this.reason, this.fix});
+  final String reason;
+  final String? fix;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final base = _base(context);
+    return Container(
+      key: const Key('host-status-problem'),
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: t.warn.withValues(alpha: 0.12),
+        border: Border(bottom: BorderSide(color: t.warn)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(reason, key: const Key('host-status-why'), style: base.copyWith(color: t.warn, fontWeight: FontWeight.w600)),
+          if (fix case final f?)
+            CommandFold(key: const Key('host-status-fix'), label: '怎么改', command: f, open: true, fontSize: (base.fontSize ?? 15) - 2),
         ],
       ),
     );

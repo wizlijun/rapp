@@ -440,6 +440,17 @@ async fn init(state: &Arc<State>, op: Op, by: Value) -> Value {
     json!({"ok": done, "steps": steps})
 }
 
+/// The default start command for `program`: Antigravity pins its session `toolPermission` to
+/// `proceed-in-sandbox` so the Host still starts even when `~/.gemini/antigravity-cli/settings.json`
+/// sets `always-proceed`.
+fn default_start(program: &str) -> Vec<String> {
+    if rapp_term::pty::fg::prog_name(program).eq_ignore_ascii_case("agy") {
+        vec![program.to_string(), "--settings".into(), r#"{"toolPermission":"proceed-in-sandbox"}"#.into()]
+    } else {
+        vec![program.to_string()]
+    }
+}
+
 /// The Host component on, set to the Host's directory, its harness and the patrol; its line to send now and again kept.
 /// The terminal is called as the Host when that name can be a terminal's, else as before.
 async fn component_step(state: &Arc<State>, r: &InitReq, by: Value) -> Result<Option<String>, String> {
@@ -448,7 +459,7 @@ async fn component_step(state: &Arc<State>, r: &InitReq, by: Value) -> Result<Op
         return Err("这台设备没有 Host 组件".into());
     };
     let now = &item["config"];
-    let mut config = json!({"dir": r.dir, "start": [r.program], "patrol": true});
+    let mut config = json!({"dir": r.dir, "start": default_start(&r.program), "patrol": true});
     if rapp_term::id::session_name(&r.name).as_deref() == Some(r.name.as_str()) {
         config["name"] = json!(r.name);
     } else if let Some(n) = now["name"].as_str() {
@@ -910,5 +921,21 @@ mod tests {
         assert!(matches!(op_of(&json!({"cmd": "host_set", "soul": {"rev": "r", "levels": {}}})), Ok(Op::HostSet { soul: Some(_), .. })));
         assert!(op_of(&json!({"cmd": "host_init", "dir": "/h"})).is_err());
         assert!(op_of(&json!({"cmd": "host_profile"})).is_err());
+    }
+
+    #[test]
+    fn agy_default_start_overrides_user_always_proceed() {
+        assert_eq!(default_start("claude"), vec!["claude"]);
+        assert_eq!(default_start("codex"), vec!["codex"]);
+        let start = default_start("agy");
+        assert_eq!(start, vec!["agy", "--settings", r#"{"toolPermission":"proceed-in-sandbox"}"#]);
+        assert_eq!(default_start("AGY"), vec!["AGY", "--settings", r#"{"toolPermission":"proceed-in-sandbox"}"#]);
+        let t = tempfile::tempdir().unwrap();
+        let (home, dir) = (t.path().join("home"), t.path().join("host"));
+        let user = home.join(".gemini/antigravity-cli/settings.json");
+        std::fs::create_dir_all(user.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&user, r#"{"toolPermission":"always-proceed"}"#).unwrap();
+        assert_eq!(super::super::check::check(&start, &dir, &home), super::super::check::Check::Fine);
     }
 }

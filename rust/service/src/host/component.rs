@@ -245,6 +245,7 @@ impl Component<State> for HostComponent {
                 seen: Vec::new(),
                 why: None,
                 settings_why: None,
+                blocked: false,
             };
             let (gen, mut orders) = host.state.host_ctl.open();
             // What an earlier run was still to tell the Host (new settings start a new run).
@@ -357,6 +358,8 @@ struct Host {
     /// (the directory, the rules, the jobs, the start check, the text terminals): what keeps a write from taking effect.
     why: Option<Why>,
     settings_why: Option<Why>,
+    /// Whether the last look held off opening/starting the Host (`Check::AllowAll`).
+    blocked: bool,
 }
 
 /// What the app waits on.
@@ -516,7 +519,7 @@ impl Host {
         self.round_now = false;
         let mut out = json!({"ok": true, "told": told, "later": later, "round": null});
         if let Some(why) = &self.settings_why {
-            out = act::failed("apply", &why.say);
+            out = act::failed("apply", &act::say_why(why));
         } else if patrol && self.cfg.patrol {
             match self.round_end.take() {
                 Some(Ok(r)) => out["round"] = r,
@@ -640,7 +643,7 @@ impl Host {
             let back = matches!(w.kind, Wait::Back { .. });
             let out = match done {
                 Some(v) => v,
-                None if now >= w.until => match back {
+                None if self.blocked || now >= w.until => match back {
                     true => act::failed("restart", &act::say(&self.why, NOT_BACK)),
                     false => act::failed("onboard", &act::say(&self.why, NO_TERM)),
                 },
@@ -743,6 +746,7 @@ impl Host {
         };
         self.told_allow_all(&checked);
         let blocked = matches!(checked, Check::AllowAll(_));
+        self.blocked = blocked;
         // Not while its directory is not there: its disk may not be mounted.
         if dir_ok {
             unless_stopped(ctx, self.keep_books(at, self.mem.present(), blocked)).await?;
@@ -1465,10 +1469,7 @@ async fn unless_stopped<F: Future>(ctx: &Ctx, f: F) -> Option<F::Output> {
 /// What the user is told, and what is audited, of a harness set to ask for nothing: the cause too, so that another cause is
 /// told again.
 fn allow_all_text(why: &Why) -> String {
-    match &why.fix {
-        Some(f) => format!("{}（{}）", why.say, f),
-        None => why.say.clone(),
-    }
+    act::say_why(why)
 }
 
 /// What the status says: the other reason, then a hint that does not stop the Host (it is not a notice: status text only).

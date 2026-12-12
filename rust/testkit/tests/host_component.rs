@@ -664,6 +664,13 @@ async fn a_host_that_would_ask_for_nothing_is_not_started() {
     a.wait_item_fix("degraded", Some("启动的程序被设成什么都不问你就做，改回来再开"), Some("启动命令里去掉 --auto")).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(a.lines("launches").len(), 0, "no terminal");
+    // 立即上岗 does not wait 30 s when the start check itself blocks opening, and says how to fix it.
+    let t0 = Instant::now();
+    let r = a.ipc(json!({"cmd": "host_act", "act": "onboard"})).await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(t0.elapsed() < Duration::from_secs(10), "onboard waited: {:?}", t0.elapsed());
+    let err = r["error"].as_str().unwrap_or("");
+    assert!(err.contains("什么都不问") && err.contains("去掉 --auto"), "{r}");
     let told = |level: &'static str| move |e: &Value| e["key"] == "host-allow-all" && e["level"] == level;
     until_emit(&a, port, told("ask")).await;
     let r = a.set(json!({"config": {"start": [a.root.join("opencode")], "say": {"every_minutes": 2, "text": "巡检"}}, "rev": 1})).await;
