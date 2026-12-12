@@ -160,8 +160,9 @@ class _PinInputState extends State<PinInput>
     if (!mounted) return;
     setState(() => _busy = false);
     _setTyped('');
-    if (refused && !MediaQuery.disableAnimationsOf(context))
+    if (refused && !MediaQuery.disableAnimationsOf(context)) {
       _shake.forward(from: 0);
+    }
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
@@ -169,12 +170,13 @@ class _PinInputState extends State<PinInput>
     final hw = HardwareKeyboard.instance;
     // The app's own shortcuts pass: ⌘ anything, Ctrl without Alt. Ctrl+Alt is AltGr on Windows (@ € { on many
     // layouts), so its characters are typed.
-    if (hw.isMetaPressed || (hw.isControlPressed && !hw.isAltPressed))
+    if (hw.isMetaPressed || (hw.isControlPressed && !hw.isAltPressed)) {
       return KeyEventResult.ignored;
-    if (widget.touch && _keys == _Keys.digits)
-      setState(
-        () => _keys = _Keys.none,
-      ); // a real keyboard: the pad steps aside
+    }
+    if (widget.touch && _keys == _Keys.digits) {
+      // a real keyboard: the pad steps aside
+      setState(() => _keys = _Keys.none);
+    }
     final k = e.logicalKey;
     if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
       if (e is KeyDownEvent) _submit();

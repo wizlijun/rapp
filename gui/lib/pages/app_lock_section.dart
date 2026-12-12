@@ -72,8 +72,9 @@ class _AppLockSectionState extends State<AppLockSection> {
       _ask('输入密码', (p) => _done(() => _lock.setQuick(on, p)));
 
   void _say(String text) {
-    if (mounted)
+    if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    }
   }
 
   /// The password, checked by [check]: null takes it, a note keeps asking. Null when cancelled.

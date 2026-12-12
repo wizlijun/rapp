@@ -233,8 +233,9 @@ class AppLock extends ChangeNotifier {
 
   void _lockIfPast(DateTime since) {
     final secs = _status?.lockAfterSecs ?? 0;
-    if (secs <= 0 || _clock.now().difference(since) < Duration(seconds: secs))
+    if (secs <= 0 || _clock.now().difference(since) < Duration(seconds: secs)) {
       return;
+    }
     if (touch && public) {
       // A public phone or tablet away this long has been left: that is quitting, which wipes.
       _wipeDue();

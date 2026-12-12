@@ -111,12 +111,13 @@ class _CoverState extends State<_Cover> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.blocked)
+    if (widget.blocked) {
       return LockScreen(
         lock: widget.lock,
         onForgot: widget.onForgot,
         onWipe: widget.onWipe,
       );
+    }
     return AnimatedBuilder(
       animation: _doors,
       builder: (context, _) {
@@ -282,8 +283,9 @@ class _LockScreenState extends State<LockScreen> {
     } on HubException {
       return false;
     }
-    if (mounted)
+    if (mounted) {
       setState(() => _note = r.result == 'wrong' ? '密码不对，再试一次' : null);
+    }
     return r.result == 'wrong' || r.result == 'waiting';
   }
 
