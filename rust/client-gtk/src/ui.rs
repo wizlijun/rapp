@@ -14,6 +14,8 @@ use glib::translate::IntoGlib;
 use gtk::{cairo, gdk, gio, glib, prelude::*};
 use rapp_client_core::transfer::{self, Cancel, Copy, Downloads};
 use rapp_client_core::{
+    clip_link::{self, ClipLink, Press, PushWay},
+    clip_sync::{ClipKeys, ClipSync, PastePlan, RemoteCopyStep, Stamp, COPY_TOO_LONG_WHY},
     codec::Decoder,
     probe::PathProbe,
     geometry,
@@ -89,9 +91,26 @@ struct State {
     last_stream: Option<(u8, u8, f32, bool, bool)>,
     geometry_changed: Instant,
     last_size: (i32, i32, i32),
+    /// The clipboard with this remote machine (SF-261212-04): copies made there, pastes there, and the input that
+    /// waits behind a paste.
+    clip: RefCell<ClipLink>,
+    /// A line for the person, shown by the next tick.
+    notice: RefCell<Option<String>>,
 }
 impl State {
+    /// Input for the remote. While a paste there is being decided it waits behind it, in order; pings do not.
     fn send(&self, bytes: Vec<u8>) {
+        let bytes = if bytes.first() == Some(&31) {
+            bytes
+        } else {
+            match self.clip.borrow_mut().input(bytes) {
+                Some(b) => b,
+                None => return,
+            }
+        };
+        self.send_now(bytes);
+    }
+    fn send_now(&self, bytes: Vec<u8>) {
         if matches!(bytes.first(), Some(5 | 6 | 7 | 8 | 18 | 20)) {
             self.probe.borrow_mut().input(self.began.elapsed().as_secs_f64());
         }
@@ -357,6 +376,10 @@ fn build(app: &gtk::Application, address: Option<Address>, json_mode: bool, stat
         last_stream: None,
         geometry_changed: Instant::now(),
         last_size: (0, 0, 0),
+        // This client learns neither the remote's system nor its capabilities: Mac keys (this client sends Ctrl
+        // as ⌘, which every remote reads as its shortcut key) and no `clip_set` (an older host drops the link on it).
+        clip: RefCell::new(ClipLink::new(ClipSync::new(), ClipKeys::Mac, false)),
+        notice: RefCell::new(None),
     }));
     let window = gtk::ApplicationWindow::builder()
         .application(app)
@@ -474,12 +497,10 @@ fn build(app: &gtk::Application, address: Option<Address>, json_mode: bool, stat
     root.append(&input);
     let s = state.clone();
     copy.connect_clicked(move |_| {
-        let s = s.borrow();
-        if let Some(id) = s.focused {
-            s.send(p::id_packet(14, id));
+        if let Some(id) = s.borrow().focused {
+            s.borrow().send(p::id_packet(14, id));
         }
-        s.send(p::key(8, 1 << 20, true));
-        s.send(p::key(8, 1 << 20, false));
+        tap_key(&s, u32::MAX, 8, 1 << 20);
     });
     let e = entry.clone();
     send.connect_clicked(move |_| {
@@ -526,6 +547,8 @@ fn build(app: &gtk::Application, address: Option<Address>, json_mode: bool, stat
         }
     });
     window.add_controller(keys);
+    let (a, s) = (app.clone(), state.clone());
+    window.connect_is_active_notify(move |_| active_changed(&a, &s));
     let s = state.clone();
     let ev = events.clone();
     let meter = bytes.clone();
@@ -603,6 +626,11 @@ fn build(app: &gtk::Application, address: Option<Address>, json_mode: bool, stat
             status.set(1);
             finish(&app, &state, json_mode, 1, "connection input queue stalled");
             return glib::ControlFlow::Break;
+        }
+        if let Some(text) = state.borrow().notice.take() {
+            info.set_text(&text);
+            info.set_visible(true);
+            notice_deadline = Some(Instant::now() + Duration::from_secs(3));
         }
         for _ in 0..4 {
             let Ok(event) = rx.try_recv() else {
@@ -697,20 +725,38 @@ fn build(app: &gtk::Application, address: Option<Address>, json_mode: bool, stat
                     truncated,
                     info: clip_info,
                 }) => {
-                    controls.add_clip(id, text.clone(), truncated, clip_info, events.clone());
-                    info.set_visible(true);
-                    notice_deadline = Some(Instant::now() + Duration::from_secs(3));
-                    if let Some(text) = text {
-                        if !truncated {
-                            gtk::prelude::WidgetExt::display(&window)
-                                .clipboard()
-                                .set_text(&text);
-                            info.set_text("远程文字已复制到本地剪贴板");
-                        } else {
-                            info.set_text("已收到远端的文字摘要");
+                    // 0: copied there, the content not sent (a password): nothing to list.
+                    if id != 0 {
+                        controls.add_clip(id, text.clone(), truncated, clip_info, events.clone());
+                    }
+                    // SF-261212-04: written here only when it is the person's copy; never on its own.
+                    let cb = gtk::prelude::WidgetExt::display(&window).clipboard();
+                    let copy = state.borrow().clip.borrow_mut().remote_copy(text.as_deref(), truncated);
+                    let said = match (copy.step, text) {
+                        (RemoteCopyStep::Ignore, _) => None,
+                        (RemoteCopyStep::Write, Some(text)) => {
+                            cb.set_text(&text);
+                            let stamp = Some(clip_link::local_stamp(&[], Some(&text)));
+                            state.borrow().clip.borrow_mut().settled(copy.ticket, stamp);
+                            Some("远程文字已复制到本地剪贴板")
                         }
-                    } else {
-                        info.set_text("已收到远程剪贴板，可在“A 的剪贴板”中取用");
+                        (step, _) => {
+                            let s = state.clone();
+                            glib::spawn_future_local(async move {
+                                let stamp = read_local(&cb).await.stamp;
+                                s.borrow().clip.borrow_mut().settled(copy.ticket, stamp);
+                            });
+                            if step == RemoteCopyStep::TooLong {
+                                Some(COPY_TOO_LONG_WHY)
+                            } else {
+                                (id != 0).then_some("已收到远程剪贴板，可在“A 的剪贴板”中取用")
+                            }
+                        }
+                    };
+                    if let Some(said) = said {
+                        info.set_text(said);
+                        info.set_visible(true);
+                        notice_deadline = Some(Instant::now() + Duration::from_secs(3));
                     }
                 }
                 Event::Message(Incoming::InputBlocked(by)) => {
@@ -882,6 +928,9 @@ fn build(app: &gtk::Application, address: Option<Address>, json_mode: bool, stat
                     }
                 }
                 Event::Message(Incoming::Pasted { seq, error }) => {
+                    if let Some(why) = state.borrow().clip.borrow_mut().answered(seq, &error) {
+                        tell(&state, why);
+                    }
                     let pending = {
                         let mut s = state.borrow_mut();
                         if s.pending_text.as_ref().is_some_and(|p| p.seq == seq) {
@@ -1244,8 +1293,8 @@ fn install_input(
     let s = state.clone();
     let e = entry.clone();
     let app = app.clone();
-    key.connect_key_pressed(move |_, key, _, mods| {
-        if secure_key(&s, key, mods) { return glib::Propagation::Stop; }
+    key.connect_key_pressed(move |_, key, hw, mods| {
+        if secure_key(&s, key, hw, mods) { return glib::Propagation::Stop; }
         if mods.intersects(gdk::ModifierType::SUPER_MASK | gdk::ModifierType::META_MASK) {
             return glib::Propagation::Proceed;
         }
@@ -1285,8 +1334,7 @@ fn install_input(
                     } else {
                         0
                     });
-                s.borrow().send(p::key(code, flags, true));
-                s.borrow().send(p::key(code, flags, false));
+                tap_key(&s, hw, code, flags);
                 return glib::Propagation::Stop;
             }
         }
@@ -1295,17 +1343,192 @@ fn install_input(
     entry.add_controller(key);
 }
 /// Password focus bypasses the local IM context and draft, even when a draft already exists.
-fn secure_key(state: &Shared, key: gdk::Key, mods: gdk::ModifierType) -> bool {
-    let s = state.borrow();
-    if !s.remote_secure { return false; }
-    if s.ready {
+fn secure_key(state: &Shared, key: gdk::Key, hw: u32, mods: gdk::ModifierType) -> bool {
+    let (secure, ready) = { let s = state.borrow(); (s.remote_secure, s.ready) };
+    if !secure { return false; }
+    if ready {
         if let Some(code) = secure_keycode(key.to_lower().into_glib()) {
-            let flags = windows::flags(mods);
-            s.send(p::key(code, flags, true));
-            s.send(p::key(code, flags, false));
+            tap_key(state, hw, code, windows::flags(mods));
         }
     }
     true
+}
+
+// SF-261212-04: keys for the remote go through the clipboard link. A paste key there first looks at this device's
+// clipboard (see `paste`); what the link holds back is sent once the paste is decided.
+
+/// A press and its release at once. `hw`: the hardware key code (u32::MAX for a button).
+fn tap_key(state: &Shared, hw: u32, code: u16, flags: u64) {
+    let (press, release) = state.borrow().clip.borrow_mut().key_tap(hw, code, flags);
+    pressed(state, press);
+    if let Some(b) = release {
+        state.borrow().send_now(b);
+    }
+}
+fn key_down(state: &Shared, hw: u32, code: u16, flags: u64) {
+    let press = state.borrow().clip.borrow_mut().key_down(hw, code, flags);
+    pressed(state, press);
+}
+fn key_up(state: &Shared, hw: u32, code: u16, flags: u64) {
+    let release = state.borrow().clip.borrow_mut().key_up(hw, code, flags);
+    if let Some(b) = release {
+        state.borrow().send_now(b);
+    }
+}
+fn pressed(state: &Shared, press: Press) {
+    match press {
+        Press::Send(b) => state.borrow().send_now(b),
+        Press::Wait => {}
+        Press::Paste => paste(state),
+    }
+}
+fn tell(state: &Shared, text: impl Into<String>) {
+    *state.borrow().notice.borrow_mut() = Some(text.into());
+}
+
+/// The remote is in use while one of this client's windows is the active one. Looked at a moment later, so moving
+/// between this client's own windows is not leaving it.
+fn active_changed(app: &gtk::Application, state: &Shared) {
+    let (app, state) = (app.clone(), state.clone());
+    glib::timeout_add_local_once(Duration::from_millis(50), move || {
+        let on = app.windows().iter().any(|w| w.is_active());
+        state.borrow().clip.borrow_mut().sync.set_active(on);
+    });
+}
+
+/// This device's clipboard: its stamp (None when it could not be read), its text, and its kinds.
+struct Local {
+    stamp: Stamp,
+    text: Option<String>,
+    kinds: clip_link::LocalKinds,
+}
+async fn read_local(cb: &gdk::Clipboard) -> Local {
+    let formats = cb.formats();
+    let mimes: Vec<String> = formats.mime_types().iter().map(|m| m.to_string()).collect();
+    let mut kinds = clip_link::local_kinds(&mimes);
+    kinds.files |= formats.contains_type(gdk::FileList::static_type());
+    kinds.any |= !formats.types().is_empty();
+    // A password is not read; files go as files or not at all.
+    if kinds.concealed || kinds.files || !formats.contains_type(glib::Type::STRING) {
+        return Local { stamp: Some(clip_link::local_stamp(&mimes, None)), text: None, kinds };
+    }
+    match cb.read_text_future().await {
+        Ok(text) => {
+            let text = text.map(String::from);
+            Local { stamp: Some(clip_link::local_stamp(&mimes, text.as_deref())), text, kinds }
+        }
+        Err(_) => Local { stamp: None, text: None, kinds },
+    }
+}
+
+/// A paste key there: decide it, then send it, or this device's text and it, or nothing.
+fn paste(state: &Shared) {
+    let Some(display) = gdk::Display::default() else {
+        let out = state.borrow().clip.borrow_mut().resolve(true);
+        out.into_iter().for_each(|b| state.borrow().send_now(b));
+        return;
+    };
+    let cb = display.clipboard();
+    let state = state.clone();
+    glib::spawn_future_local(async move {
+        // Remote copies still being written here come first (at most 2 s: a reader may hang on a dead owner).
+        let start = Instant::now();
+        while state.borrow().clip.borrow().settling() > 0 && start.elapsed() < Duration::from_secs(2) {
+            glib::timeout_future(Duration::from_millis(10)).await;
+        }
+        let local = read_local(&cb).await;
+        let mut plan = state.borrow().clip.borrow().plan(local.stamp);
+        if plan == PastePlan::Read {
+            plan = state.borrow().clip.borrow().sync.with_local(local.text.as_deref(), local.kinds.any, local.kinds.concealed);
+        }
+        let send = match plan {
+            PastePlan::Key | PastePlan::Read => true,
+            PastePlan::Refuse(why) => {
+                tell(&state, why);
+                false
+            }
+            PastePlan::Push(text) => {
+                let way = state.borrow().clip.borrow().push_way();
+                match way {
+                    PushWay::Key => true,
+                    PushWay::ClipSet => clip_set(&state, text, local.stamp).await,
+                    PushWay::Paste => {
+                        plain_paste(&state, text).await;
+                        false
+                    }
+                }
+            }
+        };
+        let out = state.borrow().clip.borrow_mut().resolve(send);
+        for b in out {
+            state.borrow().send_now(b);
+        }
+    });
+}
+
+/// The next paste number, and where to upload long text.
+fn next_seq(state: &Shared) -> Option<(Address, u32)> {
+    let mut s = state.borrow_mut();
+    let address = s.address.clone()?;
+    let seq = s.next_seq;
+    s.next_seq = seq.checked_add(1).filter(|n| *n < 0x80000000)?;
+    Some((address, seq))
+}
+
+/// `clip_set`, then its answer: true when the text is there and stays.
+async fn clip_set(state: &Shared, text: String, stamp: Stamp) -> bool {
+    let Some((address, seq)) = next_seq(state) else { return false };
+    let body = text.clone();
+    let packet = gio::spawn_blocking(move || clip_link::prepare_clip_set(&address, seq, &body)).await;
+    match packet {
+        Ok(Ok(packet)) => {
+            state.borrow().clip.borrow_mut().await_answer(seq);
+            state.borrow().send_now(packet);
+        }
+        Ok(Err(e)) => {
+            tell(state, clip_link::paste_failed_why(&e.to_string()));
+            return false;
+        }
+        Err(_) => {
+            tell(state, clip_link::paste_failed_why("准备文字时出错"));
+            return false;
+        }
+    }
+    let start = Instant::now();
+    loop {
+        let answer = state.borrow().clip.borrow_mut().take_answer(seq);
+        match answer {
+            Some(Ok(())) => {
+                state.borrow().clip.borrow_mut().sync.pushed(&text, stamp);
+                return true;
+            }
+            Some(Err(e)) => {
+                tell(state, clip_link::paste_failed_why(&e));
+                return false;
+            }
+            None if start.elapsed() >= clip_link::ANSWER_TIMEOUT => {
+                state.borrow().clip.borrow_mut().give_up(seq);
+                tell(state, clip_link::paste_failed_why("远程没有回应"));
+                return false;
+            }
+            None => glib::timeout_future(Duration::from_millis(20)).await,
+        }
+    }
+}
+
+/// An older host: `paste` writes the text there, presses its own paste key and puts its old clipboard back.
+async fn plain_paste(state: &Shared, text: String) {
+    let Some((address, seq)) = next_seq(state) else { return };
+    let packet =
+        gio::spawn_blocking(move || rapp_client_core::text::prepare_paste(&address, seq, &text)).await;
+    match packet {
+        Ok(Ok(packet)) => {
+            state.borrow().clip.borrow_mut().plain_sent(seq);
+            state.borrow().send_now(packet);
+        }
+        Ok(Err(e)) => tell(state, clip_link::paste_failed_why(&e.to_string())),
+        Err(_) => tell(state, clip_link::paste_failed_why("准备文字时出错")),
+    }
 }
 fn secure_keycode(raw: u32) -> Option<u16> {
     // GDK reports the shifted symbol, while the wire needs the unshifted Mac

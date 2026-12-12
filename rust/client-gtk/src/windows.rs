@@ -104,7 +104,9 @@ impl Windows {
                             .build();
                         let focused_state = self.state.clone();
                         let focused_id = remote.id;
+                        let app = self.app.clone();
                         win.connect_is_active_notify(move |w| {
+                            super::active_changed(&app, &focused_state);
                             if w.is_active() {
                                 let mut s = focused_state.borrow_mut();
                                 s.focused = Some(focused_id);
@@ -145,8 +147,8 @@ impl Windows {
                         let draft = self.editor.clone();
                         let state = self.state.clone();
                         let candidate_ime = Rc::downgrade(&panel);
-                        key.connect_key_pressed(move |_, k, _, m| {
-                            if super::secure_key(&state, k, m) { return glib::Propagation::Stop; }
+                        key.connect_key_pressed(move |_, k, hw, m| {
+                            if super::secure_key(&state, k, hw, m) { return glib::Propagation::Stop; }
                             let ime = composing.get()
                                 || candidate_ime.upgrade().is_some_and(|p| p.composing());
                             if !ime
@@ -181,8 +183,7 @@ impl Windows {
                             {
                                 use glib::translate::IntoGlib;
                                 if let Some(code) = geometry::keycode(k.to_lower().into_glib()) {
-                                    state.borrow().send(p::key(code, flags(m), true));
-                                    state.borrow().send(p::key(code, flags(m), false));
+                                    super::tap_key(&state, hw, code, flags(m));
                                     return glib::Propagation::Stop;
                                 }
                             }
@@ -473,7 +474,7 @@ fn install(
         let code = geometry::keycode(k.to_lower().into_glib());
         if let Some(code) = code {
             keys.borrow_mut().insert(hardware, code);
-            s.borrow().send(p::key(code, flags(mods), true));
+            super::key_down(&s, hardware, code, flags(mods));
             glib::Propagation::Stop
         } else {
             glib::Propagation::Proceed
@@ -482,16 +483,18 @@ fn install(
     let s = state.clone();
     let keys = held.clone();
     key.connect_key_released(move |_, _, hardware, mods| {
-        if let Some(code) = keys.borrow_mut().remove(&hardware) {
-            s.borrow().send(p::key(code, flags(mods), false));
+        let code = keys.borrow_mut().remove(&hardware);
+        if let Some(code) = code {
+            super::key_up(&s, hardware, code, flags(mods));
         }
     });
     area.add_controller(key);
     let focus = gtk::EventControllerFocus::new();
     let s = state.clone();
     focus.connect_leave(move |_| {
-        for (_, code) in held.borrow_mut().drain() {
-            s.borrow().send(p::key(code, 0, false));
+        let keys: Vec<_> = held.borrow_mut().drain().collect();
+        for (hardware, code) in keys {
+            super::key_up(&s, hardware, code, 0);
         }
     });
     let s = state.clone();
