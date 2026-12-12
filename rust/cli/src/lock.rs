@@ -1,0 +1,409 @@
+//! `rapp lock [set|off|public on|off]` and `rapp wipe` (app-lock spec §3): the rules and the wiping are
+//! `rapp-applock`'s; this is the command line around them. The password is read from the terminal without
+//! an echo, or one line of stdin when stdin is not a terminal (for scripts); it is never an argument.
+
+use crate::ipc::{self, Gone};
+use crate::out::Out;
+use rapp_applock::wipe::{self, Places};
+use rapp_applock::{Checked, Lock, Owner, State, Status};
+use serde_json::{json, Value};
+use std::io::{BufRead, IsTerminal, Write};
+use std::path::Path;
+use std::time::Duration;
+
+const CALL: Duration = Duration::from_secs(10);
+/// How long the running service gets to stop, wipe and go.
+const SERVICE_DONE: Duration = Duration::from_secs(30);
+
+#[derive(Debug, PartialEq)]
+pub enum What {
+    Status,
+    Set,
+    Off,
+    Public(bool),
+}
+
+pub fn parse(args: &[String]) -> Result<(What, bool), String> {
+    let json = args.iter().any(|a| a == "--json");
+    let words: Vec<&str> = args.iter().filter(|a| *a != "--json").map(String::as_str).collect();
+    if let Some(flag) = words.iter().find(|a| a.starts_with('-')) {
+        return Err(format!("不认识的选项：{flag}"));
+    }
+    let what = match words.as_slice() {
+        [] => What::Status,
+        ["set"] => What::Set,
+        ["off"] => What::Off,
+        ["public", "on"] => What::Public(true),
+        ["public", "off"] => What::Public(false),
+        ["public"] | ["public", _] => return Err("要写 on 或 off：rapp lock public on|off".into()),
+        ["set" | "off", extra, ..] | ["public", _, extra, ..] => return Err(format!("多写了：{extra}")),
+        [w, ..] => return Err(format!("不认识的命令：lock {w}")),
+    };
+    Ok((what, json))
+}
+
+fn state_name(s: State) -> &'static str {
+    match s {
+        State::None => "none",
+        State::Skipped => "skipped",
+        State::Locked => "locked",
+        State::Waiting => "waiting",
+        State::Broken => "broken",
+    }
+}
+
+fn owner_name(o: Option<Owner>) -> Value {
+    match o {
+        Some(Owner::Mine) => json!("mine"),
+        Some(Owner::Public) => json!("public"),
+        Some(Owner::Skipped) => json!("skipped"),
+        None => Value::Null,
+    }
+}
+
+pub fn status_json(s: &Status) -> Value {
+    json!({"state": state_name(s.state), "owner": owner_name(s.owner), "fails": s.fails, "wait_secs": s.wait_secs})
+}
+
+/// The status in words, one or two sentences.
+pub fn status_line(s: &Status) -> String {
+    let who = match s.owner {
+        Some(Owner::Public) => "这台有锁，是公共电脑。",
+        _ => "这台有锁，是你自己的电脑。",
+    };
+    match s.state {
+        State::None | State::Skipped => "这台没有上锁。".into(),
+        State::Locked => who.into(),
+        State::Waiting => format!("{who}\n连错 {} 次，还要等 {} 秒。", s.fails, s.wait_secs),
+        State::Broken => "这台的锁记录坏了，只能清除（rapp wipe）。".into(),
+    }
+}
+
+/// The device ID the lock is tied to: `id` in `<local>/service.json`.
+fn device_id(local: &Path) -> Option<String> {
+    let v: Value = serde_json::from_slice(&std::fs::read(local.join("service.json")).ok()?).ok()?;
+    match &v["id"] {
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+/// A password: from the terminal without an echo, else one line of stdin.
+fn read_secret(prompt: &str) -> Result<String, String> {
+    if std::io::stdin().is_terminal() {
+        return rpassword::prompt_password(prompt).map_err(|e| format!("读不了密码：{e}"));
+    }
+    read_line()
+}
+
+fn read_line() -> Result<String, String> {
+    let mut line = String::new();
+    match std::io::stdin().lock().read_line(&mut line) {
+        Ok(0) => Err("没有读到输入".into()),
+        Ok(_) => Ok(line.trim_end_matches(['\r', '\n']).to_string()),
+        Err(e) => Err(format!("读不了输入：{e}")),
+    }
+}
+
+/// An interrupted wipe is finished before anything else: it is not done while it leaves things behind.
+fn finish_interrupted(out: &Out, marker_dir: &Path) {
+    if let Some(left) = wipe::resume_if_marked(marker_dir) {
+        if !left.is_empty() {
+            out.fail_with("failed", &format!("上一次清除没做完：\n{}", left.join("\n")), json!({"left": left}));
+        }
+    }
+}
+
+pub async fn run(what: What, json: bool) {
+    let out = Out { json };
+    let marker_dir = rapp_net::config::platform_config_dir();
+    finish_interrupted(&out, &marker_dir);
+    let local = ipc::local_dir();
+    if what == What::Status {
+        let s = Lock::new(&local, "").status();
+        out.ok(status_json(&s), &status_line(&s));
+    }
+    let Some(id) = device_id(&local) else {
+        out.fail("failed", "这台还没有设备 ID，先打开一次 rApp", None);
+    };
+    let lock = Lock::new(&local, &id);
+    let st = lock.status();
+    match what {
+        What::Status => unreachable!(),
+        What::Set => set(&out, &lock, &st, &marker_dir).await,
+        What::Off => {
+            if matches!(st.state, State::None | State::Skipped) {
+                out.ok(json!({"state": "none"}), "这台没有上锁。");
+            }
+            let pin = need_pin(&out, &lock, &st, &marker_dir, "密码：").await;
+            match lock.off(&pin) {
+                Ok(true) => {}
+                Ok(false) => out.fail("failed", "没有成功：密码对不上", None),
+                Err(e) => out.fail("failed", &format!("没有成功：{e}"), None),
+            }
+            // A device without a lock is nobody's public machine: the service lets people in again.
+            if let Err(e) = wipe::set_public(&marker_dir, false) {
+                out.fail("failed", &format!("锁关了，但公共电脑标记没能去掉：{e}"), None);
+            }
+            out.ok(json!({"state": "skipped"}), "已关掉锁。");
+        }
+        What::Public(on) => {
+            if matches!(st.state, State::None | State::Skipped) {
+                out.fail("failed", "这台还没有设密码，先用 rapp lock set", None);
+            }
+            let pin = need_pin(&out, &lock, &st, &marker_dir, "密码：").await;
+            let owner = if on { Owner::Public } else { Owner::Mine };
+            match lock.set_owner(owner, &pin) {
+                Ok(true) => {}
+                Ok(false) => out.fail("failed", "没有成功：密码对不上", None),
+                Err(e) => out.fail("failed", &format!("没有成功：{e}"), None),
+            }
+            if let Err(e) = wipe::set_public(&marker_dir, on) {
+                out.fail("failed", &format!("归属改了，但公共电脑标记没能写下：{e}"), None);
+            }
+            let line = if on { "这台现在是公共电脑。" } else { "这台现在是你自己的电脑。" };
+            out.ok(json!({"owner": if on { "public" } else { "mine" }}), line);
+        }
+    }
+}
+
+async fn set(out: &Out, lock: &Lock, st: &Status, marker_dir: &Path) -> ! {
+    let old = match st.state {
+        State::None | State::Skipped => None,
+        _ => Some(need_pin(out, lock, st, marker_dir, "旧密码：").await),
+    };
+    let new = read_secret("新密码：").unwrap_or_else(|e| out.fail("failed", &e, None));
+    match rapp_applock::check_rules(&new) {
+        Err(_) => out.fail("failed", "密码要 4 到 20 个字符", None),
+        Ok(Some(warn)) => out.progress(&format!("提醒：{warn}")),
+        Ok(None) => {}
+    }
+    let again = read_secret("再输一遍：").unwrap_or_else(|e| out.fail("failed", &e, None));
+    if again != new {
+        out.fail("failed", "两次输入不一样", None);
+    }
+    let done = match &old {
+        Some(old) => lock.change(old, &new).map(|ok| ok.then_some(())),
+        None => lock.setup(Owner::Mine, Some(&new)).map(|()| Some(())),
+    };
+    match done {
+        Ok(Some(())) => out.ok(json!({"state": "locked"}), "密码设好了。"),
+        Ok(None) => out.fail("failed", "没有成功：旧密码对不上", None),
+        Err(e) => out.fail("failed", &format!("没有成功：{e}"), None),
+    }
+}
+
+/// Reads the password and has the lock check it, which counts a wrong one. Returns it when right.
+async fn need_pin(out: &Out, lock: &Lock, st: &Status, marker_dir: &Path, prompt: &str) -> String {
+    match st.state {
+        State::Broken => out.fail("failed", &status_line(st), None),
+        State::Waiting => out.fail("waiting", &format!("连错 {} 次，还要等 {} 秒。", st.fails, st.wait_secs), None),
+        _ => {}
+    }
+    let pin = read_secret(prompt).unwrap_or_else(|e| out.fail("failed", &e, None));
+    match lock.check(&pin) {
+        Checked::Open => pin,
+        Checked::Wrong { left_before_wait } => {
+            let rest = if st.owner == Some(Owner::Public) {
+                format!("再错 {left_before_wait} 次，这台会被清除。")
+            } else {
+                format!("再错 {left_before_wait} 次要等一会儿。")
+            };
+            out.fail("wrong_pin", &format!("密码不对。{rest}"), None)
+        }
+        Checked::Waiting { secs } => out.fail("waiting", &format!("连错太多次，还要等 {secs} 秒。"), None),
+        Checked::Wipe => {
+            out.progress("连错 5 次，这台是公共电脑，现在清除。");
+            do_wipe(out, marker_dir).await
+        }
+        Checked::Broken => out.fail("failed", "这台的锁记录坏了，只能清除（rapp wipe）。", None),
+        Checked::NotAllowed => out.fail("failed", "没有成功：这里不能这样验证", None),
+    }
+}
+
+pub async fn wipe(yes: bool, json: bool) {
+    let out = Out { json };
+    let marker_dir = rapp_net::config::platform_config_dir();
+    finish_interrupted(&out, &marker_dir);
+    if !yes {
+        eprint!("要清除本机 rApp 的数据，下次打开是一台新设备。要继续，请输入 wipe：");
+        let _ = std::io::stderr().flush();
+        if read_line().map(|l| l.trim() != "wipe").unwrap_or(true) {
+            out.fail("failed", "没有清除", None);
+        }
+    }
+    do_wipe(&out, &marker_dir).await
+}
+
+const OLD_SERVICE: &str = "后台服务版本太旧，先升级 rApp 再清除";
+
+/// The running service wipes itself (it must stop first: it would migrate the old data back); with none
+/// running, this does it.
+async fn do_wipe(out: &Out, marker_dir: &Path) -> ! {
+    let local = ipc::local_dir();
+    let token = std::fs::read_to_string(local.join("ipc.token")).ok();
+    let mut left = match ipc::call(json!({"cmd": "wipe"}), CALL).await {
+        Ok(r) if r["ok"] == true => {
+            wait_service_gone(&local, token).await;
+            wipe::resume_if_marked(marker_dir).unwrap_or_default()
+        }
+        Ok(r) if r["error"] == "unknown cmd" => out.fail("failed", OLD_SERVICE, None),
+        Ok(r) => {
+            let e = r["error"].as_str().unwrap_or("");
+            out.fail("failed", &format!("后台服务没有清除：{e}"), None)
+        }
+        Err(Gone) => wipe_here(&places(marker_dir), forget_unlock),
+    };
+    if left.is_empty() {
+        // The service's wipe leaves the keychain to us, and a wipe that ran here has done it already (idempotent).
+        left = forget_unlock();
+    }
+    if left.is_empty() {
+        out.ok(json!({"left": []}), "已清除，下次打开是一台新设备。");
+    }
+    out.fail_with("failed", &format!("没有清除干净：\n{}", left.join("\n")), json!({"left": left}))
+}
+
+fn places(marker_dir: &Path) -> Places {
+    Places {
+        data_root: ipc::data_root().unwrap_or_else(rapp_net::config::home),
+        marker_dir: marker_dir.to_path_buf(),
+        log_dir: rapp_net::log::log_dir(),
+        legacy_dir: rapp_net::config::legacy_dir(),
+    }
+}
+
+/// The wipe with no service running; `keychain` forgets what the system keeps. What is left comes back.
+fn wipe_here(p: &Places, keychain: impl FnOnce() -> Vec<String>) -> Vec<String> {
+    let mut left = wipe::run(p);
+    left.extend(keychain());
+    left
+}
+
+/// The service stops and comes back as a new device: gone from the socket, or answering with another token.
+async fn wait_service_gone(local: &Path, token: Option<String>) {
+    let end = std::time::Instant::now() + SERVICE_DONE;
+    while std::time::Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let now = std::fs::read_to_string(local.join("ipc.token")).ok();
+        if now != token || ipc::call(json!({"cmd": "state"}), Duration::from_secs(2)).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// The unlock passwords the system keeps for remote devices; what could not be forgotten, in words.
+#[cfg(target_os = "macos")]
+fn forget_unlock() -> Vec<String> {
+    const SERVICE: &str = "com.rapp.rapp.system-password";
+    // errSecItemNotFound: nothing more of ours.
+    const NOT_FOUND: i32 = 44;
+    for _ in 0..500 {
+        match std::process::Command::new("security").args(["delete-generic-password", "-s", SERVICE]).output() {
+            Ok(o) if o.status.success() => {}
+            Ok(o) if o.status.code() == Some(NOT_FOUND) => return Vec::new(),
+            Ok(o) => return vec![format!("钥匙串里记住的远端密码没能删掉：{}", String::from_utf8_lossy(&o.stderr).trim())],
+            Err(e) => return vec![format!("钥匙串里记住的远端密码没能删掉：跑不了 security（{e}）")],
+        }
+    }
+    vec!["钥匙串里记住的远端密码没删完".into()]
+}
+
+#[cfg(windows)]
+fn forget_unlock() -> Vec<String> {
+    let listed = match std::process::Command::new("cmdkey").arg("/list").output() {
+        Ok(o) => String::from_utf8_lossy(&o.stdout).into_owned(),
+        Err(e) => return vec![format!("凭据管理器里记住的远端密码没能删掉：跑不了 cmdkey（{e}）")],
+    };
+    let mut left = Vec::new();
+    for target in unlock_targets(&listed) {
+        match std::process::Command::new("cmdkey").arg(format!("/delete:{target}")).output() {
+            Ok(o) if o.status.success() => {}
+            _ => left.push(format!("凭据 {target} 没能删掉，请在 rApp 里清")),
+        }
+    }
+    left
+}
+
+/// Linux keeps no unlock passwords.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn forget_unlock() -> Vec<String> {
+    Vec::new()
+}
+
+/// The targets `rapp/unlock/…` in the output of `cmdkey /list`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn unlock_targets(listed: &str) -> Vec<String> {
+    const PREFIX: &str = "rapp/unlock/";
+    listed
+        .lines()
+        .filter_map(|l| {
+            let at = l.find(PREFIX)?;
+            l[at..].split_whitespace().next().map(str::to_string)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn st(state: State, owner: Option<Owner>, fails: u32, wait_secs: u64) -> Status {
+        Status { state, owner, fails, wait_secs, lock_after_secs: 0, quick: false }
+    }
+
+    #[test]
+    fn every_status_has_its_sentence() {
+        assert_eq!(status_line(&st(State::None, None, 0, 0)), "这台没有上锁。");
+        assert_eq!(status_line(&st(State::Skipped, Some(Owner::Skipped), 0, 0)), "这台没有上锁。");
+        assert_eq!(status_line(&st(State::Locked, Some(Owner::Mine), 0, 0)), "这台有锁，是你自己的电脑。");
+        assert_eq!(status_line(&st(State::Locked, Some(Owner::Public), 0, 0)), "这台有锁，是公共电脑。");
+        assert_eq!(
+            status_line(&st(State::Waiting, Some(Owner::Mine), 5, 30)),
+            "这台有锁，是你自己的电脑。\n连错 5 次，还要等 30 秒。"
+        );
+        assert!(status_line(&st(State::Broken, None, 0, 0)).contains("rapp wipe"));
+    }
+
+    #[test]
+    fn status_json_has_the_four_fields() {
+        assert_eq!(
+            status_json(&st(State::Waiting, Some(Owner::Public), 6, 60)),
+            json!({"state": "waiting", "owner": "public", "fails": 6, "wait_secs": 60})
+        );
+        assert_eq!(status_json(&st(State::None, None, 0, 0)), json!({"state": "none", "owner": null, "fails": 0, "wait_secs": 0}));
+    }
+
+    #[test]
+    fn device_id_comes_from_service_json() {
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(device_id(t.path()), None);
+        std::fs::write(t.path().join("service.json"), r#"{"id":"123456789","secret":"s"}"#).unwrap();
+        assert_eq!(device_id(t.path()).as_deref(), Some("123456789"));
+        std::fs::write(t.path().join("service.json"), r#"{"id":""}"#).unwrap();
+        assert_eq!(device_id(t.path()), None);
+    }
+
+    #[test]
+    fn unlock_targets_are_found_in_cmdkey_output() {
+        let listed = "Currently stored credentials:\n\n    Target: LegacyGeneric:target=rapp/unlock/12345\n    Type: Generic\n\n    Target: Domain:target=other\n";
+        assert_eq!(unlock_targets(listed), vec!["rapp/unlock/12345".to_string()]);
+    }
+
+    #[test]
+    fn wipe_here_wipes_and_adds_what_the_keychain_could_not() {
+        let t = tempfile::tempdir().unwrap();
+        let p = Places {
+            data_root: t.path().join("root"),
+            marker_dir: t.path().join("cfg"),
+            log_dir: t.path().join("logs"),
+            legacy_dir: t.path().join("legacy"),
+        };
+        std::fs::create_dir_all(p.data_root.join("local")).unwrap();
+        std::fs::write(p.data_root.join("local/service.json"), "{}").unwrap();
+        assert_eq!(wipe_here(&p, || vec!["钥匙串没删掉".into()]), vec!["钥匙串没删掉".to_string()]);
+        assert!(!p.data_root.join("local").exists());
+        assert!(p.data_root.is_dir());
+    }
+}

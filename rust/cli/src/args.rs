@@ -83,6 +83,11 @@ rapp host cron runs [<id>] [--limit N] [--json] | status   运行记录；调度
 rapp trust ls [--json]               列出放开给 Host 的种类（放开只能在「全局设置 › 放行」里做）
 rapp trust close <种类> [--json]      收回一个种类，以后这一类又要问人
 rapp audit [--days N] [--json]       本机的审计记录：终端经 rapp 做的每一件事；不能在 rApp 的终端里运行
+rapp lock                  看状态：有没有锁、是谁的电脑、错了几次、还要等多久
+rapp lock set              设密码；已有就先问旧的
+rapp lock off              关掉锁（要密码）
+rapp lock public on|off    这台是不是公共电脑（要密码）
+rapp wipe                  清除本机 rApp 数据（要手打 wipe 确认；--yes 跳过，给脚本用）
 rapp owner                           看这台 Mac 的机主（macOS）
 sudo rapp owner <名字>               把机主换成这个用户（macOS）
 sudo rapp screen install|uninstall   装上/去掉跟着屏幕要的系统组件（macOS）
@@ -128,6 +133,10 @@ pub enum Cmd {
     Owner { name: Option<String> },
     /// `rapp screen install|uninstall|status` (macOS): the parts the desktop needs to follow the screen.
     Screen { what: crate::screen::What },
+    /// `rapp lock [set|off|public on|off]` (app-lock spec §3): the app lock of this device.
+    Lock { what: crate::lock::What, json: bool },
+    /// `rapp wipe [--yes] [--json]`: forget everything this device keeps, as a new device.
+    Wipe { yes: bool, json: bool },
     /// `rapp host …` (host-cli spec §6).
     Host { what: crate::host::What, opts: crate::host::Opts },
     /// `rapp trust ls|close` (exec-permission spec §4.3).
@@ -208,6 +217,8 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "res" => crate::res::parse(rest).map(|(what, json)| Cmd::Res { what, json }),
         "trust" => crate::trust::parse(rest).map(|(what, json)| Cmd::Trust { what, json }),
         "host" => crate::host::parse(rest).map(|(what, opts)| Cmd::Host { what, opts }),
+        "lock" => crate::lock::parse(rest).map(|(what, json)| Cmd::Lock { what, json }),
+        "wipe" => wipe(rest),
         "audit" => crate::audit::parse(rest).map(|(days, json)| Cmd::Audit { days, json }),
         "owner" => match rest {
             [] => Ok(Cmd::Owner { name: None }),
@@ -218,6 +229,19 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "screen" => crate::screen::parse(rest).map(|what| Cmd::Screen { what }),
         other => Err(format!("不认识的命令：{other}")),
     }
+}
+
+fn wipe(args: &[String]) -> Result<Cmd, String> {
+    let (mut yes, mut json) = (false, false);
+    for a in args {
+        match a.as_str() {
+            "--yes" => yes = true,
+            "--json" => json = true,
+            flag if flag.starts_with('-') => return Err(format!("不认识的选项：{flag}")),
+            extra => return Err(format!("多写了：{extra}")),
+        }
+    }
+    Ok(Cmd::Wipe { yes, json })
 }
 
 fn emit(args: &[String]) -> Result<Cmd, String> {
@@ -370,6 +394,24 @@ mod tests {
 
     fn p(s: &str) -> Result<Cmd, String> {
         parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn lock_and_wipe_commands() {
+        use crate::lock::What;
+        assert_eq!(p("lock"), Ok(Cmd::Lock { what: What::Status, json: false }));
+        assert_eq!(p("lock --json"), Ok(Cmd::Lock { what: What::Status, json: true }));
+        assert_eq!(p("lock set"), Ok(Cmd::Lock { what: What::Set, json: false }));
+        assert_eq!(p("lock off"), Ok(Cmd::Lock { what: What::Off, json: false }));
+        assert_eq!(p("lock public on"), Ok(Cmd::Lock { what: What::Public(true), json: false }));
+        assert_eq!(p("lock public off --json"), Ok(Cmd::Lock { what: What::Public(false), json: true }));
+        assert!(p("lock public maybe").is_err());
+        assert!(p("lock public").is_err());
+        assert!(p("lock set 1234").is_err());
+        assert!(p("lock --pin 1234").is_err());
+        assert_eq!(p("wipe"), Ok(Cmd::Wipe { yes: false, json: false }));
+        assert_eq!(p("wipe --yes --json"), Ok(Cmd::Wipe { yes: true, json: true }));
+        assert!(p("wipe now").is_err());
     }
 
     #[test]
