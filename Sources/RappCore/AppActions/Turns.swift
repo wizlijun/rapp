@@ -67,7 +67,9 @@ private func headingSpans(_ node: UINode) -> [Turn] {
         if child.role == "AXHeading", child.name == "You said" || child.name == "Agent said" {
             close()
             mine = child.name == "You said"
-        } else if child.role == "AXGroup", child.name == "Response actions" {
+        } else if (child.role == "AXGroup" && child.name == "Response actions")
+                    || (child.role == "AXHeading" && child.name == "Agent working") {
+            // 干活状态后面的不是谁的话。
             close()
         } else if mine != nil {
             span.append(child)

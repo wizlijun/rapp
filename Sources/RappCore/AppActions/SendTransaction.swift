@@ -73,6 +73,10 @@ private struct SendTransaction {
         guard let start = waitForInput() else {
             return .failed(.input, .rejected, detail: "没找到唯一的输入框，一个字都没写")
         }
+        if let title = profile.conversationTitle(in: start.window),
+           profile.newChatTitles.contains(where: { $0.caseInsensitiveCompare(title) == .orderedSame }) {
+            return .failed(.chat, .rejected, detail: "这是还没开始的新对话，发出第一句后名字会变。先在里面发一句，再用改后的名字")
+        }
         if let problem = chatProblem(start.window) { return .failed(.chat, .rejected, detail: problem) }
         if profile.isBusy(start.window) { return .appBusy }
         if !start.empty { return .humanBusy }

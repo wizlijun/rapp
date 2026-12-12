@@ -10,6 +10,7 @@
       "send": { "role": "AXButton", "text": "Send message" },
       "write": "setValue",
       "title": { "rule": "headingAfter", "after": "Claude" },
+      "newChatTitles": ["New session", "New chat"],
       "multiline": true,
       "bmpOnly": false,
       "reply": "turns",

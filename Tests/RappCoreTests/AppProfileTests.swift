@@ -20,7 +20,7 @@ final class AppProfileTests: XCTestCase {
                        write: .setValue, title: .headingAfter("Claude"), multiline: true, bmpOnly: false,
                        reply: .turns, busy: [NodeSpec(role: "AXButton", text: "Stop response"),
                               NodeSpec(role: "AXButton", text: "Allow for this session")],
-                       activateAfterRestore: false),
+                       activateAfterRestore: false, newChatTitles: ["New session", "New chat"]),
             AppProfile(id: "antigravity-app", name: "Antigravity", bundleId: "com.google.antigravity", tested: "2.39.0",
                        input: NodeSpec(role: "AXTextArea", text: "Message input"), send: send,
                        write: .type, title: .window, multiline: false, bmpOnly: true,
@@ -79,6 +79,22 @@ final class AppProfileTests: XCTestCase {
         XCTAssertEqual(try AppProfile.decodeAll(document("")).first?.send.prefix, false)
         XCTAssertEqual(try AppProfile.decodeAll(document(#","prefix":true"#)).first?.send.prefix, true)
         for bad in [#","prefix":"true""#, #","prefix":1"#, #","prefix":null"#] {
+            XCTAssertThrowsError(try AppProfile.decodeAll(document(bad)), bad)
+        }
+    }
+
+    func testNewChatTitlesIsOptionalButTyped() throws {
+        func document(_ extra: String) -> Data {
+            Data("""
+            {"version":1,"apps":[{"id":"x","name":"X","bundleId":"b","tested":"1",
+              "input":{"role":"AXTextArea","text":"i"},"send":{"role":"AXButton","text":"s"},
+              "write":"type","title":{"rule":"window"},"multiline":true,"bmpOnly":false,
+              "reply":"turns","busy":[],"activateAfterRestore":false\(extra)}]}
+            """.utf8)
+        }
+        XCTAssertEqual(try AppProfile.decodeAll(document("")).first?.newChatTitles, [])
+        XCTAssertEqual(try AppProfile.decodeAll(document(#","newChatTitles":["新"]"#)).first?.newChatTitles, ["新"])
+        for bad in [#","newChatTitles":"新""#, #","newChatTitles":[1]"#, #","newChatTitles":null"#] {
             XCTAssertThrowsError(try AppProfile.decodeAll(document(bad)), bad)
         }
     }

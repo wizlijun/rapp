@@ -31,6 +31,26 @@ final class AppSendTests: XCTestCase {
         XCTAssertEqual(driver.calls, ["setValue", "press"])
     }
 
+    func testAntigravityStartsWorkingRightAfterSend() throws {
+        let driver = FakeDriver("antigravity-app")
+        driver.onPause = { _ in if driver.calls.contains("press") { driver.replying = true } }
+        XCTAssertEqual(try send(to: driver), .sent(title: "编出来的会话", wasMinimized: false))
+        XCTAssertTrue(driver.replying)
+    }
+
+    func testUnstartedChatWritesNothing() throws {
+        for title in ["New session", "new CHAT"] {
+            let driver = FakeDriver()
+            driver.title = title
+            assertFailed(try send(to: driver), .chat, .rejected, detail: "还没开始的新对话")
+            XCTAssertEqual(driver.calls, [], title)
+        }
+        // 名字里只是带着这几个字的对话照发。
+        let driver = FakeDriver()
+        driver.title = "New chat 设计"
+        XCTAssertEqual(try send(to: driver), .sent(title: "New chat 设计", wasMinimized: false))
+    }
+
     func testMultilineToAntigravityNeverTouchesApp() throws {
         let driver = FakeDriver("antigravity-app")
         driver.isMinimized = true

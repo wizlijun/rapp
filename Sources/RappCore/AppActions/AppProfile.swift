@@ -23,14 +23,17 @@ public struct AppProfile: Equatable {
     public var reply: ReplyStyle
     public var busy: [NodeSpec]
     public var activateAfterRestore: Bool
+    /// 还没开始的新对话叫什么；发出第一句后名字会变，回复就跟不住了。
+    public var newChatTitles: [String]
 
     public init(id: String, name: String, bundleId: String, tested: String, input: NodeSpec, send: NodeSpec,
                 write: WriteMethod, title: TitleRule, multiline: Bool, bmpOnly: Bool,
-                reply: ReplyStyle, busy: [NodeSpec], activateAfterRestore: Bool) {
+                reply: ReplyStyle, busy: [NodeSpec], activateAfterRestore: Bool, newChatTitles: [String] = []) {
         self.id = id; self.name = name; self.bundleId = bundleId; self.tested = tested; self.input = input
         self.send = send; self.write = write; self.title = title; self.multiline = multiline
         self.bmpOnly = bmpOnly; self.reply = reply; self.busy = busy
         self.activateAfterRestore = activateAfterRestore
+        self.newChatTitles = newChatTitles
     }
 
     /// 是不是在说这个 app：`id`、`name` 或 `name` 的第一个词，不分大小写，不计空格和连字符。
@@ -120,7 +123,8 @@ extension AppProfile {
                    bmpOnly: try need(value["bmpOnly"]?.boolValue),
                    reply: try need(ReplyStyle(rawValue: string(value, "reply"))),
                    busy: try need(value["busy"]?.arrayValue).map(spec),
-                   activateAfterRestore: try need(value["activateAfterRestore"]?.boolValue))
+                   activateAfterRestore: try need(value["activateAfterRestore"]?.boolValue),
+                   newChatTitles: try value["newChatTitles"].map(strings) ?? [])
     }
 
     private static func need<T>(_ value: T?) throws -> T {
@@ -130,6 +134,10 @@ extension AppProfile {
 
     private static func string(_ value: RuleValue?, _ key: String) throws -> String {
         try need(value?[key]?.stringValue)
+    }
+
+    private static func strings(_ value: RuleValue) throws -> [String] {
+        try need(value.arrayValue).map { try need($0.stringValue) }
     }
 
     private static func spec(_ value: RuleValue?) throws -> NodeSpec {

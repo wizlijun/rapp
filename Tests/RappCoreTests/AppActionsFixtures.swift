@@ -48,6 +48,8 @@ func antiWindow(title: String = "编出来的会话", turns: [FakeTurn], busy: B
             list.append(group([text("反应区")]))
         }
     }
+    // 干活时回复还没出来，我这句后面先挂着状态。
+    if busy { list += [button("Undo to this point"), heading("Agent working"), text("Working")] }
     var rest = composer(label: "Message input", input: input)
     if busy { rest.append(button("Cancel (⌃C)")) }
     return UINode("AXWindow", name: title, [group(list)] + rest)
@@ -111,7 +113,7 @@ final class FakeDriver: AppDriver {
         if noWindow { return nil }
         var window: UINode
         switch app {
-        case "antigravity-app": window = antiWindow(title: title, turns: turns, input: input)
+        case "antigravity-app": window = antiWindow(title: title, turns: turns, busy: replying, input: input)
         case "grok-bot": window = grokWindow(bot: title, turns: turns, input: input)
         default: window = claudeWindow(title: title, turns: turns, busy: replying, input: input)
         }

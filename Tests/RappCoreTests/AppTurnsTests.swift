@@ -24,6 +24,17 @@ final class AppTurnsTests: XCTestCase {
         XCTAssertEqual(turns(antiWindow(turns: asked + asked), profile: app), askedTurns + askedTurns)
     }
 
+    func testAntigravityWorkingStatusIsNotPartOfAnyTurn() throws {
+        let app = try profile("antigravity-app")
+        let window = antiWindow(turns: [(true, ["问"])], busy: true)
+        XCTAssertEqual(turns(window, profile: app), [Turn(mine: true, text: "问")])
+        XCTAssertTrue(app.isBusy(window))
+        // 状态后面接着的说话人标题照样算一轮。
+        var list = window.children[0]
+        list.children += antiWindow(turns: asked).children[0].children
+        XCTAssertEqual(turns(list, profile: app), [Turn(mine: true, text: "问")] + askedTurns)
+    }
+
     func testGrokTurnsSkipBotNameLabel() throws {
         let window = grokWindow(turns: asked)
         XCTAssertEqual(turns(window, profile: try profile("grok-bot")), askedTurns)
