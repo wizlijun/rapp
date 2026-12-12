@@ -885,13 +885,15 @@ const hostModelsStaleText = 'Host 刚改过，已刷新';
 const hostModelsNoUsesText = '还没写';
 
 /// `host_set`'s body for the model policy: `models` alone, at [m]'s revision; [rows] and [uses] when they change,
-/// [confirm] to record the rows as the owner's.
-Map<String, dynamic> hostModelsBody(HostModels m, {List<HostModelRow>? rows, String? uses, bool confirm = false}) => {
+/// [confirm] to record the rows as the owner's. The device writes no rows over lines of the table it could not read
+/// unless [dropUnreadable] (「删掉读不懂的行」).
+Map<String, dynamic> hostModelsBody(HostModels m, {List<HostModelRow>? rows, String? uses, bool confirm = false, bool dropUnreadable = false}) => {
       'models': {
         'rev': m.rev,
         if (rows != null) 'rows': [for (final r in rows) r.toJson()],
         'uses': ?uses,
         if (confirm) 'confirm': true,
+        if (dropUnreadable) 'drop_unreadable': true,
       },
     };
 

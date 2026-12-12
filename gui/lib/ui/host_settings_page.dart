@@ -1001,7 +1001,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
             if (m.errors.isNotEmpty)
               TextButton(
                 key: const Key('models-drop-bad'),
-                onPressed: _modelsEditable ? () => _sendModels(rows: m.rows, confirm: false) : null,
+                onPressed: _modelsEditable ? () => _sendModels(rows: m.rows, confirm: false, dropUnreadable: true) : null,
                 child: const Text('删掉读不懂的行'),
               ),
             const SizedBox(width: 8),
@@ -1063,11 +1063,11 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
 
   /// Writes the model policy: [rows] and [uses] where they change, confirmed with them unless [confirm] is false (lines
   /// not read are never confirmed). Stale: the page takes what the device has now and says so.
-  Future<void> _sendModels({List<HostModelRow>? rows, String? uses, bool confirm = true}) async {
+  Future<void> _sendModels({List<HostModelRow>? rows, String? uses, bool confirm = true, bool dropUnreadable = false}) async {
     final m = _models, link = _link;
     if (m == null || link == null || _modelsBusy) return;
     setState(() => _modelsBusy = true);
-    final body = hostModelsBody(m, rows: rows, uses: uses, confirm: confirm && m.errors.isEmpty);
+    final body = hostModelsBody(m, rows: rows, uses: uses, confirm: confirm && m.errors.isEmpty, dropUnreadable: dropUnreadable);
     final r = await writeHostModels((b) => link.hostSet(_id, b), body, oldWho: link.oldWho(_id));
     if (!mounted) return;
     setState(() {
@@ -1908,6 +1908,9 @@ class _ActChip extends StatelessWidget {
   }
 }
 
+/// The height of [_StatusBar].
+const _statusBarHeight = 36.0;
+
 /// The page's foot: the last and next round, 「立即上岗」 or 「重新上岗…」 (apply-now spec §4), and that the Host cannot
 /// change this page.
 class _StatusBar extends StatelessWidget {
@@ -1924,7 +1927,7 @@ class _StatusBar extends StatelessWidget {
     final t = RappTokens.of(context);
     final style = _mono(context, _base(context).fontSize ?? 15, t.muted);
     return SizedBox(
-      height: 36,
+      height: _statusBarHeight,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24),
         child: Row(children: [
@@ -2082,6 +2085,8 @@ class _ModelAddDialogState extends State<_ModelAddDialog> {
 
     return SimpleDialog(
       title: const Text('加一个模型'),
+      // Above the page's foot (「重新上岗…」), so that its last line is never under it; the list scrolls.
+      insetPadding: const EdgeInsets.fromLTRB(40, 24, 40, 24 + _statusBarHeight),
       children: [
         for (final g in widget.choices)
           if (g.first.isNotEmpty || g.more.isNotEmpty) ...[

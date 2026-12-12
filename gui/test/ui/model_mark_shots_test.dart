@@ -183,7 +183,8 @@ void main() {
       theme: themeDataFor(RappTheme.matrix),
       home: Align(alignment: Alignment.topLeft, child: RepaintBoundary(key: key, child: child)),
     ));
-    await tester.pump(const Duration(milliseconds: 600)); // the working line part way along
+    // The working line part way along, and the waiting lamp (it blinks: shown 0–0.5 s of each second) in sight.
+    await tester.pump(const Duration(milliseconds: 1200));
     expect(tester.takeException(), isNull, reason: name);
     final boundary = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     await tester.runAsync(() async {

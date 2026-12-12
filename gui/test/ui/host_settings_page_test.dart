@@ -1507,6 +1507,28 @@ void main() {
       expect(find.text('Fable 5.2 · MX'), findsOneWidget);
     });
 
+    testWidgets('加一个 stays above the page\'s foot (「重新上岗…」) and scrolls to its last line', (tester) async {
+      for (final size in const [Size(1440, 900), Size(1133, 744), Size(1194, 834)]) {
+        final link = FakeLink()
+          ..models = modelsFixture(rows: [
+            {'vendor': 'anthropic', 'model': 'claude-haiku-5-5', 'effort': 'M', 'tier': 'light'},
+          ]);
+        await open(tester, link, size: size);
+        await tester.tap(find.byKey(const Key('models-add')));
+        await tester.pumpAndSettle();
+        final dialog = tester.getRect(find.descendant(of: find.byType(SimpleDialog), matching: find.byType(Material)).first);
+        final foot = tester.getRect(find.byKey(const Key('host-rounds')));
+        expect(dialog.bottom, lessThanOrEqualTo(foot.top), reason: '$size: $dialog over $foot');
+        final options = find.byWidgetPredicate((w) => '${w.key}'.startsWith('[<\'models-add-'));
+        final last = options.last;
+        await tester.ensureVisible(last);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(last).bottom, lessThanOrEqualTo(dialog.bottom), reason: '$size');
+        await tester.tapAt(const Offset(4, 4));
+        await tester.pumpAndSettle();
+      }
+    });
+
     testWidgets('哪类活用哪一档: edited in a dialog of several lines, sent with confirm', (tester) async {
       final link = FakeLink();
       await open(tester, link);
@@ -1533,7 +1555,8 @@ void main() {
       await tester.tap(find.byKey(const Key('models-drop-bad')));
       await tester.pump();
       await tester.pump();
-      expect(sent(link), {'rev': 'm1', 'rows': modelsFixture()['rows']});
+      // Said so: the device writes no rows over lines it could not read otherwise.
+      expect(sent(link), {'rev': 'm1', 'rows': modelsFixture()['rows'], 'drop_unreadable': true});
       expect(find.text(hostModelsUnconfirmedText), findsOneWidget);
       expect(tester.widget<FilledButton>(find.byKey(const Key('models-confirm'))).onPressed, isNotNull);
     });
