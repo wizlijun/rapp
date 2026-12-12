@@ -174,6 +174,11 @@ class FakeSessionPort extends SessionPort {
       required double scale, Map<String, Object> style = const {}}) =>
       nativeCalls.add(('composer_options', {'sid': sid, 'allowed': allowed, 'compose': compose, 'scale': scale, ...style}));
   final calls = <(String, Map<String, Object?>)>[];
+
+  /// The sessions named by [clipboardActive]; kept out of [calls], which tests read in order.
+  final inUse = <Object?>[];
+  @override
+  void clipboardActive(Object? sid, {Object? carrier}) => inUse.add(sid);
   final _events = StreamController<SessionEvent>.broadcast(sync: true);
 
   /// When set, `start` throws it.

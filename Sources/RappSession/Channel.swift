@@ -52,6 +52,8 @@ public enum ChannelCommand: Equatable {
     /// opens the writing panel (type-to-compose) instead of going to A. `voice`: holding the voice
     /// hotkey on it starts voice input (macOS).
     case pictureFocus(sid: Int64?, compose: Bool, voice: Bool)
+    /// The session being used now (its window in front) and the one with its machine's clipboard; nil for none.
+    case clipboardActive(sid: Int64?, carrier: Int64?)
     /// Which key starts voice input on the stage picture (gui.json's value; macOS).
     case setVoiceHotkey(VoiceHotkey)
     /// The writing panel's shortcut, which the picture keeps from A (gui.json's value; macOS).
@@ -110,7 +112,7 @@ public func channelCommand(_ method: String, _ args: Any?) throws -> ChannelComm
                               "composer_paste", "composer_attach", "composer_send", "composer_drop_block",
                               "detach", "attach", "raise_detached", "set_detached_hidden", "fetch_clip", "copy_local", "drop_copy", "reveal",
                               "pin_save", "pin_load", "set_hidden", "close_window", "select_input", "auto_english",
-                              "unlock", "set_banner", "dismiss_cover", "drop_textures", "state_rules", "set_voice_hotkey", "set_composer_hotkey", "voice_end"]
+                              "unlock", "set_banner", "dismiss_cover", "drop_textures", "state_rules", "set_voice_hotkey", "set_composer_hotkey", "voice_end", "clipboard_active"]
     guard known.contains(method) else { throw ChannelError.unknown(method) }
     guard let map = args as? [String: Any] else { throw ChannelError.bad(method) }
     let a = Args(method: method, map: map)
@@ -120,6 +122,12 @@ public func channelCommand(_ method: String, _ args: Any?) throws -> ChannelComm
         let compose = map["compose"] is NSNull ? false : try a.optionalBool("compose")
         let voice = map["voice"] is NSNull ? false : try a.optionalBool("voice")
         return .pictureFocus(sid: raw is NSNull ? nil : try a.int("sid"), compose: compose, voice: voice)
+    }
+    if method == "clipboard_active" {
+        // Both keys are required and may be null, as `picture_focus`'s `sid`.
+        guard let sid = map["sid"], let carrier = map["carrier"] else { throw ChannelError.bad(method) }
+        return .clipboardActive(sid: sid is NSNull ? nil : try a.int("sid"),
+                                carrier: carrier is NSNull ? nil : try a.int("carrier"))
     }
     switch method {
     case "set_voice_hotkey": return .setVoiceHotkey(VoiceHotkey(json: map["hotkey"]))

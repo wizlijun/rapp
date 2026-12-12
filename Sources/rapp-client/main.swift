@@ -20,6 +20,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let transfers: TransferQueue
     private let history: ClipHistory
     private let historyMenu: ClipHistoryMenu
+    private let pasteboard = LocalPasteboard()
+    /// SF-261212-04: whose copies reach this clipboard, and what a ⌘V takes along.
+    private let clipboardGate = ClipboardGate()
+    private var pushSeq: UInt32 = 0x9000_0000
+    private var keyWindowObservers: [NSObjectProtocol] = []
     private var coordinator: WindowCoordinator!
     private var mirroredMenu: MirroredMenu!
     private var keyMonitor: Any?
@@ -45,7 +50,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         streamMenu = StreamMenu(mode: address.mode, fps: address.fps)
         meter = TrafficMeter(streamMenu: streamMenu)
         transfers = TransferQueue(address: address)
-        let pasteboard = LocalPasteboard()
         history = ClipHistory(pasteboard: pasteboard, log: { output.log($0) })
         historyMenu = ClipHistoryMenu(history: history, transfers: transfers, pasteboard: pasteboard)
         super.init()
@@ -55,7 +59,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         coordinator = WindowCoordinator(meter: meter, transfers: transfers, connectingTo: address.host)
-        coordinator.send = { [weak self] message in self?.connection.send(message) }
+        coordinator.send = { [weak self] message in
+            if case let .key(code, modifiers, true) = message { self?.clipboardGate.key(code, modifiers) }
+            self?.connection.send(message)
+        }
+        keyWindowObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                              NSApplication.didResignActiveNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.clipboardGate.setActive(NSApp.isActive && NSApp.keyWindow is RemoteWindow)
+                }
+            }
+        }
         coordinator.onStreamMayChange = { [weak self] in self?.sendStreamIfChanged() }
         coordinator.onCancelTransfer = { [transfers] in transfers.cancel() }
         transfers.onStatus = { [weak self] status in self?.coordinator.setTransferStatus(status) }
@@ -88,8 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if !composer.isEmpty { return event }
             }
             let modifiers = UInt64(event.modifierFlags.intersection([.shift, .control, .option, .command]).rawValue)
-            self.connection.send(.key(keyCode: event.keyCode, modifiers: modifiers, down: true))
-            self.connection.send(.key(keyCode: event.keyCode, modifiers: modifiers, down: false))
+            self.sendShortcut(event.keyCode, modifiers)
             return nil
         }
 
@@ -98,6 +112,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         sentStream = (address.mode, address.fps, density)
         connection.start()
         NSApp.activate()
+    }
+
+    /// One ⌘ shortcut to A. ⌘V takes this Mac's text along (`paste`), unless A's own copy is the last one.
+    private func sendShortcut(_ code: UInt16, _ modifiers: UInt64) {
+        if ClipboardGate.isPasteKey(code, modifiers), clipboardGate.readsLocal() {
+            let types = pasteboard.types
+            let concealed = isConcealedClip(types: types)
+            var text: String?
+            if !concealed {
+                switch pasteDecision(types: types, text: pasteboard.string) {
+                case let .inlineText(s), let .textChunk(s): text = s
+                default: break
+                }
+            }
+            switch clipboardGate.paste(text, concealed: concealed) {
+            case .key: break
+            case .secret: return meter.flash(ClipboardGate.pasteSecretText, for: 3)
+            case .tooLong: return meter.flash(ClipboardGate.pasteTooLongText, for: 3)
+            case .push:
+                // This client pastes inline only; longer text goes through the writing bar.
+                guard let text, !needsUpload(text) else { return meter.flash("这段太长，请用输入框发送", for: 3) }
+                pushSeq &+= 1
+                return connection.send(.paste(seq: pushSeq, .text(text)))
+            }
+        } else {
+            clipboardGate.key(code, modifiers)
+        }
+        connection.send(.key(keyCode: code, modifiers: modifiers, down: true))
+        connection.send(.key(keyCode: code, modifiers: modifiers, down: false))
     }
 
     /// The placeholder was closed or Command-Q pressed.
@@ -200,6 +243,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             mirroredMenu.update(items)
         case let .clip(id, info):
             history.add(id: id, info)
+            var text: String?, truncated = false
+            if case let .text(s, cut) = info { text = s; truncated = cut }
+            switch clipboardGate.clip(text, truncated: truncated) {
+            case .write: if let text { pasteboard.follow(text: text) }
+            case .tooLong: meter.flash(ClipboardGate.clipTooLongText, for: 3)
+            case .none: break
+            }
         case let .pasted(seq, error):
             coordinator.pasted(seq: seq, error: error)
         case let .error(reason):

@@ -716,6 +716,11 @@ abstract class SessionPort {
 
   void menuPick(Object sid, List<int> path) => _send('menu_pick', {'sid': sid, 'path': path});
 
+  /// The session being used now: its window is in front. Only then does a copy made there come to this device
+  /// (SF-261212-04). [carrier] has the machine's clipboard when [sid] is another of its screens; null [sid] for none.
+  void clipboardActive(Object? sid, {Object? carrier}) =>
+      _send('clipboard_active', {'sid': sid, 'carrier': carrier ?? sid});
+
   void clipPick(Object sid, int clip, bool insert) =>
       _send('clip_pick', {'sid': sid, 'clip': clip, 'insert': insert});
 

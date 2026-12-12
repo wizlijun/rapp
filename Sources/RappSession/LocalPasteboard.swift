@@ -96,8 +96,8 @@ public final class LocalPasteboard {
 
     public func write(text: String) { board.string = text }
 
-    /// Writes `text` unless the board already holds it.
-    public func follow(text: String) { if board.string != text { board.string = text } }
+    /// Writes without looking first: reading the board here would show iOS's paste prompt at a remote copy.
+    public func follow(text: String) { board.string = text }
 
     public func write(png: [UInt8]) { write(uti: typePNG, data: png) }
 

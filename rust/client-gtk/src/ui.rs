@@ -700,14 +700,21 @@ fn build(app: &gtk::Application, address: Option<Address>, json_mode: bool, stat
                     controls.add_clip(id, text.clone(), truncated, clip_info, events.clone());
                     info.set_visible(true);
                     notice_deadline = Some(Instant::now() + Duration::from_secs(3));
+                    // SF-261212-04: only while one of this client's windows is in use is a remote copy the
+                    // person's; a change made meanwhile elsewhere stays in the history menu alone.
+                    let in_use = gtk::Window::list_toplevels()
+                        .iter()
+                        .any(|w| w.downcast_ref::<gtk::Window>().is_some_and(|w| w.is_active()));
                     if let Some(text) = text {
-                        if !truncated {
+                        if truncated {
+                            info.set_text("已收到远端的文字摘要");
+                        } else if in_use {
                             gtk::prelude::WidgetExt::display(&window)
                                 .clipboard()
                                 .set_text(&text);
                             info.set_text("远程文字已复制到本地剪贴板");
                         } else {
-                            info.set_text("已收到远端的文字摘要");
+                            info.set_text("已收到远程剪贴板，可在“A 的剪贴板”中取用");
                         }
                     } else {
                         info.set_text("已收到远程剪贴板，可在“A 的剪贴板”中取用");
