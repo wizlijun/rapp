@@ -91,18 +91,6 @@ final class ClipboardGateTests: XCTestCase {
         XCTAssertTrue(g.readsLocal(2))
     }
 
-    func testARightClickGivesThisDevicesTextOncePerCopyMadeHere() {
-        let g = makeGate()
-        front(g)
-        XCTAssertTrue(g.wantsSync(1))
-        g.synced(1)
-        XCTAssertFalse(g.wantsSync(1))
-        XCTAssertTrue(g.wantsSync(2))
-        copied(g, nil, 2)
-        XCTAssertFalse(g.wantsSync(2))
-        XCTAssertTrue(g.wantsSync(3))
-    }
-
     func testRemoteOwnCopyIsPastedByTheRemote() {
         let g = makeGate()
         front(g)
@@ -304,37 +292,16 @@ final class ClipboardGateTests: XCTestCase {
         XCTAssertEqual(c.link.sent.last, .key(keyCode: 9, modifiers: 1 << 18, down: true))
     }
 
-    private func rightClick(_ c: Client) {
+    /// rApp never changes a clipboard by itself, and a right click is not a paste.
+    func testSessionRightClickWritesNoClipboardThere() {
+        let c = client()
+        c.put("local")
+        use(c)
         for kind in [MouseKind.down, .up] {
             c.session.send(.mouse(kind: kind, button: .right, window: 1, x: 1, y: 1, clickCount: 1))
         }
         c.settle()
-    }
-
-    private func clipSets(_ c: Client) -> [String] {
-        c.link.sent.compactMap { if case let .clipSet(_, .text(t)) = $0 { return t } else { return nil } }
-    }
-
-    func testSessionRightClickWritesThisDevicesNewerTextThereFirstAndOnce() {
-        let c = client()
-        c.put("local")
-        c.session.setClipboard(active: true, canSet: true)
-        Thread.sleep(forTimeInterval: ClipboardGate.settle + 0.05)
-        rightClick(c)
-        XCTAssertEqual(clipSets(c), ["local"])
-        guard case let .clipSet(seq, _)? = c.link.sent.first(where: { if case .clipSet = $0 { true } else { false } })
-        else { return XCTFail("no clipSet") }
-        XCTAssertEqual(c.link.sent.suffix(3).first, .clipSet(seq: seq, .text("local")))  // before the click
-        c.feed(.pasted(seq: seq, error: ""))
-        rightClick(c)
-        XCTAssertEqual(clipSets(c), ["local"])
-    }
-
-    func testSessionRightClickLeavesADeviceThatCannotTakeItAlone() {
-        let c = client()
-        c.put("local")
-        use(c)
-        rightClick(c)
-        XCTAssertEqual(clipSets(c), [])
+        XCTAssertFalse(c.link.sent.contains { if case .clipSet = $0 { true } else { false } }, "\(c.link.sent)")
+        XCTAssertEqual(c.link.sent.filter { if case .mouse = $0 { true } else { false } }.count, 2)
     }
 }

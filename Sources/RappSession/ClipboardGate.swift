@@ -43,7 +43,6 @@ public final class ClipboardGate {
     private var copyAt: TimeInterval?
     /// This device's change count when that copy key went.
     private var copyMark: Int?
-    private var syncedMark: Int?
 
     /// The copy made in the remote, the last one the person made there. `text`: nil when it is not plain text (an
     /// image, a password that was not sent). `mark`: this device's clipboard change count once that copy had been
@@ -109,7 +108,6 @@ public final class ClipboardGate {
                 human = false
             }
             copyAt = nil
-            syncedMark = nil
             guard human else {
                 remote?.gone = true
                 return .none
@@ -153,11 +151,4 @@ public final class ClipboardGate {
             return text.utf8.count > Self.textLimit ? .tooLong : .push
         }
     }
-
-    /// A right click in the remote may paste from its menu: whether to look at this device's clipboard for it. Not
-    /// again for what was already given, and not while the remote's own copy is the last one.
-    public func wantsSync(_ mark: Int) -> Bool { locked { mark != syncedMark && wants(mark) } }
-
-    /// This device's text (at change count `mark`) was written to the remote's clipboard.
-    public func synced(_ mark: Int) { locked { syncedMark = mark } }
 }

@@ -116,12 +116,7 @@ public final class EmbeddedSession {
 
     private func sendNow(_ m: Message) {
         guard !linkDown else { return }
-        guard case let .key(code, modifiers, down) = m else {
-            #if os(macOS)
-            if case .mouse(.down, .right, _, _, _, _) = m { offerClipboard() }
-            #endif
-            return deliver(m)
-        }
+        guard case let .key(code, modifiers, down) = m else { return deliver(m) }
         if pasting { return waitingKeys.append(m) }
         key(code, modifiers, down, m)
     }
@@ -173,17 +168,11 @@ public final class EmbeddedSession {
     public let clipboardGate = ClipboardGate()
 
     /// The session that has this machine's clipboard, when this one is another screen of it; nil otherwise.
-    public func setClipboard(active: Bool, via: EmbeddedSession? = nil, canSet: Bool = false, ctrlKeys: Bool = false) {
+    public func setClipboard(active: Bool, via: EmbeddedSession? = nil, ctrlKeys: Bool = false) {
         clipboardGate.takesControl = ctrlKeys
         clipboardGate.setActive(active)
-        run {
-            self.clipboardVia = via
-            self.canSetClip = canSet
-        }
+        run { self.clipboardVia = via }
     }
-
-    /// The machine takes `clipSet` (capability `clip_set`).
-    private var canSetClip = false
 
     private weak var clipboardVia: EmbeddedSession?
     private var pasting = false
@@ -248,7 +237,7 @@ public final class EmbeddedSession {
 
     /// One `paste` of `text` on this link: A writes it to its clipboard and presses its paste key. `done` gets "" when
     /// that went well.
-    private func push(_ text: String, writeOnly: Bool = false, done: @escaping (String) -> Void) {
+    private func push(_ text: String, done: @escaping (String) -> Void) {
         run { [self] in
             guard !linkDown else { return done("远端已断开") }
             pushSeq &+= 1
@@ -256,7 +245,7 @@ public final class EmbeddedSession {
             pushes[seq] = done
             queue.asyncAfter(deadline: .now() + pushTimeout) { [weak self] in self?.answered(seq, "没收到远端的确认") }
             let send: (PasteSource) -> Void = { [weak self] source in
-                self?.link.send(writeOnly ? .clipSet(seq: seq, source) : .paste(seq: seq, source))
+                self?.link.send(.paste(seq: seq, source))
             }
             if !needsUpload(text) { return send(.text(text)) }
             DispatchQueue.main.async { [self] in
@@ -273,28 +262,6 @@ public final class EmbeddedSession {
             }
         }
     }
-
-    #if os(macOS)
-    /// A right click there may paste from its own menu: when this device's copy is the later one, it goes to the
-    /// remote's clipboard first, with no key pressed. Not on iOS: reading there shows the paste prompt at every long
-    /// press after copying something.
-    private func offerClipboard() {
-        let via = clipboardVia ?? self
-        let gate = via.clipboardGate
-        guard canSetClip, gate.active else { return }
-        let mark = pasteboard.changeCount
-        guard gate.wantsSync(mark) else { return }
-        let types = pasteboard.types
-        guard !isConcealedClip(types: types) else { return }
-        let text: String
-        switch pasteDecision(types: types, text: pasteboard.string) {
-        case let .inlineText(s), let .textChunk(s): text = s
-        default: return
-        }
-        guard gate.paste(text, mark: mark) == .push else { return }
-        via.push(text, writeOnly: true) { error in if error.isEmpty { gate.synced(mark) } }
-    }
-    #endif
 
     /// False when `seq` is not one of these pastes (or was answered already).
     @discardableResult

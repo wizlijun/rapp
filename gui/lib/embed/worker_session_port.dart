@@ -470,9 +470,6 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
   /// The session being used now and the one with its machine's clipboard (another screen's main one); null for none.
   Object? _clipSid, _clipCarrier;
 
-  /// Whether that machine takes "write this to your clipboard" (`clip_set`), for a paste picked in its own menu.
-  bool _clipCanSet = false;
-
   /// That machine takes ⌃ as ⌘ (Windows).
   bool _clipCtrlKeys = false;
 
@@ -486,7 +483,6 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     carrier.gate.ctrlToo = _clipCtrlKeys;
     carrier.gate.activate();
     final used = _sessions[_clipSid];
-    carrier.canSetClip = _clipCanSet;
     if (used != null && !identical(used, carrier)) used.clipVia = carrier;
   }
 
@@ -495,7 +491,6 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     if (method == 'clipboard_active') {
       _clipSid = args['sid'];
       _clipCarrier = args['carrier'];
-      _clipCanSet = args['set'] == true;
       _clipCtrlKeys = args['ctrl'] == true;
       _applyClipboard();
       return null;
@@ -1290,13 +1285,6 @@ class _Session {
 
   void _dispatch(Map<String, Object?> args) {
     if (args['cmd'] == 'key') return _key(args);
-    final via = clipVia ?? this;
-    if (args['cmd'] == 'mouse' && args['button'] == 'right' && args['kind'] == 'down' && via.canSetClip &&
-        via.gate.active && !closed && !disconnected) {
-      _pasting = true;
-      unawaited(_sync(args));
-      return;
-    }
     _write(args);
   }
 
@@ -1308,7 +1296,7 @@ class _Session {
 
   /// The session that has this machine's clipboard, when this one is another screen of it.
   _Session? clipVia;
-  bool _pasting = false, _ownPasteKey = false, canSetClip = false;
+  bool _pasting = false, _ownPasteKey = false;
   final _waitingInput = <Map<String, Object?>>[];
 
   /// Writing the remote's copies here and noting the change mark, in order; a paste waits for it.
@@ -1396,35 +1384,8 @@ class _Session {
     }
   }
 
-  /// A right click there may paste from its own menu: when this device's copy is the later one, it is written to the
-  /// remote's clipboard first, with no key pressed.
-  Future<void> _sync(Map<String, Object?> args) async {
-    try {
-      final via = clipVia ?? this;
-      await via._clipWork;
-      final mark = await _mark();
-      if (closed || disconnected || !via.gate.wantsSync(mark)) return;
-      final copy = await host.readClipboard();
-      if (closed || disconnected || copy?.kind != 'text') return;
-      if (via.gate.paste(copy!.text, mark: mark) != PasteStep.push) return;
-      // The click follows once the text is on its way; the answer is not waited for.
-      final sent = Completer<void>();
-      unawaited(via._pasteText(copy.text!, cmd: 'clip_set', sent: sent).then((error) {
-        if (error.isEmpty) via.gate.synced(mark);
-      }).catchError((Object _) {}).whenComplete(() {
-        if (!sent.isCompleted) sent.complete();
-      }));
-      await sent.future;
-    } catch (_) {
-      // Nothing was pasted by anyone: the click goes all the same.
-    } finally {
-      _write(args);
-      _resume();
-    }
-  }
-
   /// One `paste` of [text] here: the host writes it to its clipboard and presses its paste key. '' when done.
-  Future<String> _pasteText(String text, {String cmd = 'paste', Completer<void>? sent}) async {
+  Future<String> _pasteText(String text) async {
     final seq = _nextSeq++;
     final source = <String, Object?>{};
     final bytes = utf8.encode(text);
@@ -1438,8 +1399,7 @@ class _Session {
     final reply = Completer<String>();
     _pastes[seq] = reply;
     try {
-      _write({'cmd': cmd, 'seq': seq, ...source});
-      sent?.complete();
+      _write({'cmd': 'paste', 'seq': seq, ...source});
       return await reply.future.timeout(const Duration(seconds: 5), onTimeout: () => '没收到远端的确认');
     } finally {
       _pastes.remove(seq);

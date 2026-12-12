@@ -55,7 +55,7 @@ class ClipboardGate {
 
   final DateTime Function() _now;
   DateTime? _activeAt, _leftAt, _copyAt, _touchedAt;
-  Object? _copyMark, _synced;
+  Object? _copyMark;
   _Remote? _remote;
 
   bool get active => _activeAt != null;
@@ -97,7 +97,6 @@ class ClipboardGate {
             (copy != null && left != null && !copy.isAfter(left) && left.difference(copy) <= _late &&
                 now.difference(left) <= _late);
     _copyAt = null;
-    _synced = null;
     if (!human) {
       _remote?.gone = true;
       return ClipAction.none;
@@ -137,11 +136,4 @@ class ClipboardGate {
     if (utf8.encode(text).length > clipboardTextLimit) return PasteStep.tooLong;
     return PasteStep.push;
   }
-
-  /// A right click in the remote may paste from its menu: whether to look at this device's clipboard for it. Not again
-  /// for what was already given, and not while the remote's own copy is the last one.
-  bool wantsSync(Object? mark) => !(mark != null && mark == _synced) && readsLocal(mark);
-
-  /// This device's text (at [mark]) was written to the remote's clipboard.
-  void synced(Object? mark) => _synced = mark;
 }
