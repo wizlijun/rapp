@@ -1,0 +1,476 @@
+//! 规则：状态、错误次数与等待、改密码、关锁。所有改文件的操作串行。
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use crate::pin::{check_rules, hash, matches};
+use crate::record::{load, save, Load, Owner, Params, Record};
+
+/// 同一进程内所有读-改-写串行（连按回车、两个线程同时验证）。
+static GUARD: Mutex<()> = Mutex::new(());
+
+const FREE_TRIES: u32 = 5;
+const WAIT_FIRST: u64 = 30;
+const WAIT_MAX: u64 = 300;
+const LOCK_AFTER_MINE: u64 = 300;
+const LOCK_AFTER_PUBLIC: u64 = 60;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    /// 没设过
+    None,
+    Skipped,
+    Locked,
+    Waiting,
+    Broken,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub state: State,
+    pub owner: Option<Owner>,
+    pub fails: u32,
+    pub wait_secs: u64,
+    /// 离开多久锁；没有锁时为 0。
+    pub lock_after_secs: u64,
+    pub quick: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Checked {
+    Open,
+    Wrong { left_before_wait: u32 },
+    Waiting { secs: u64 },
+    /// 公共电脑第 5 次
+    Wipe,
+    Broken,
+}
+
+pub struct Lock {
+    local: PathBuf,
+    device_id: String,
+    now: fn() -> u64,
+    params: Params,
+}
+
+fn system_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// 连错 fails 次（fails ≥ 5）后这一档要等多久：30、60、120、240、300、300…
+fn tier(fails: u32) -> u64 {
+    if fails < FREE_TRIES {
+        return 0;
+    }
+    let shift = (fails - FREE_TRIES).min(10);
+    (WAIT_FIRST << shift).min(WAIT_MAX)
+}
+
+fn lock_after(owner: Owner) -> u64 {
+    match owner {
+        Owner::Mine => LOCK_AFTER_MINE,
+        Owner::Public => LOCK_AFTER_PUBLIC,
+        Owner::Skipped => 0,
+    }
+}
+
+/// 还要等多少秒。时钟往回拨时，不超过当前这一档的时长。
+fn remaining(r: &Record, now: u64) -> u64 {
+    match r.wait_until {
+        Some(until) if until > now => (until - now).min(tier(r.fails)),
+        _ => 0,
+    }
+}
+
+impl Lock {
+    pub fn new(local: &Path, device_id: &str) -> Lock {
+        Lock { local: local.to_path_buf(), device_id: device_id.to_string(), now: system_now, params: Params::default() }
+    }
+
+    pub fn with_clock(mut self, now: fn() -> u64) -> Lock {
+        self.now = now;
+        self
+    }
+
+    /// 换 Argon2 参数（测试用小参数；正式用默认值）。
+    pub fn with_params(mut self, params: Params) -> Lock {
+        self.params = params;
+        self
+    }
+
+    fn guard(&self) -> std::sync::MutexGuard<'static, ()> {
+        GUARD.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn status(&self) -> Status {
+        let mut s = Status { state: State::None, owner: None, fails: 0, wait_secs: 0, lock_after_secs: 0, quick: false };
+        match load(&self.local) {
+            Load::Missing => s,
+            Load::Broken => {
+                s.state = State::Broken;
+                s
+            }
+            Load::Ok(r) => {
+                s.owner = Some(r.owner);
+                s.fails = r.fails;
+                s.quick = r.quick;
+                s.lock_after_secs = lock_after(r.owner);
+                if r.owner == Owner::Skipped {
+                    s.state = State::Skipped;
+                } else {
+                    s.wait_secs = remaining(&r, (self.now)());
+                    s.state = if s.wait_secs > 0 { State::Waiting } else { State::Locked };
+                }
+                s
+            }
+        }
+    }
+
+    /// 首次设置或重新设置。Skipped 时 pin 为 None。
+    pub fn setup(&self, owner: Owner, pin: Option<&str>) -> anyhow::Result<()> {
+        let _g = self.guard();
+        let rec = match (owner, pin) {
+            (Owner::Skipped, _) => Record {
+                owner,
+                salt: None,
+                hash: None,
+                params: self.params,
+                fails: 0,
+                wait_until: None,
+                quick: false,
+                device_id: None,
+            },
+            (_, Some(pin)) => {
+                check_rules(pin).map_err(|e| anyhow::anyhow!("密码不合规：{e:?}"))?;
+                self.new_record(owner, pin, false)
+            }
+            (_, None) => anyhow::bail!("需要密码"),
+        };
+        save(&self.local, &rec)
+    }
+
+    fn new_record(&self, owner: Owner, pin: &str, quick: bool) -> Record {
+        let salt: [u8; 32] = rand::random();
+        Record {
+            owner,
+            salt: Some(salt),
+            hash: Some(hash(pin, &salt, &self.device_id, &self.params)),
+            params: self.params,
+            fails: 0,
+            wait_until: None,
+            quick: quick && owner == Owner::Mine,
+            device_id: Some(self.device_id.clone()),
+        }
+    }
+
+    pub fn check(&self, pin: &str) -> Checked {
+        let _g = self.guard();
+        let mut r = match load(&self.local) {
+            Load::Broken => return Checked::Broken,
+            Load::Missing => return Checked::Open,
+            Load::Ok(r) => r,
+        };
+        if r.owner == Owner::Skipped {
+            return Checked::Open;
+        }
+        let now = (self.now)();
+        let left = remaining(&r, now);
+        if left > 0 {
+            return Checked::Waiting { secs: left };
+        }
+        if matches(pin, &r, &self.device_id) {
+            r.fails = 0;
+            r.wait_until = None;
+            return match save(&self.local, &r) {
+                Ok(()) => Checked::Open,
+                // 记不下来就不放行：否则错误次数清不掉也记不住。
+                Err(_) => Checked::Broken,
+            };
+        }
+        r.fails = r.fails.saturating_add(1);
+        if r.fails >= FREE_TRIES && r.owner == Owner::Public {
+            let _ = save(&self.local, &r);
+            return Checked::Wipe;
+        }
+        let out = if r.fails >= FREE_TRIES {
+            let secs = tier(r.fails);
+            r.wait_until = Some(now + secs);
+            Checked::Waiting { secs }
+        } else {
+            Checked::Wrong { left_before_wait: FREE_TRIES - r.fails }
+        };
+        if save(&self.local, &r).is_err() {
+            return Checked::Broken;
+        }
+        out
+    }
+
+    /// 读记录并核对密码；等待中、损坏、没设锁、密码错都返回 None，且不动文件、不记错误次数。
+    fn verified(&self, pin: &str) -> Option<Record> {
+        let Load::Ok(r) = load(&self.local) else { return None };
+        if r.owner == Owner::Skipped || remaining(&r, (self.now)()) > 0 {
+            return None;
+        }
+        matches(pin, &r, &self.device_id).then_some(r)
+    }
+
+    pub fn change(&self, old: &str, new: &str) -> anyhow::Result<bool> {
+        let _g = self.guard();
+        let Some(r) = self.verified(old) else { return Ok(false) };
+        check_rules(new).map_err(|e| anyhow::anyhow!("密码不合规：{e:?}"))?;
+        save(&self.local, &self.new_record(r.owner, new, r.quick))?;
+        Ok(true)
+    }
+
+    /// 关锁，变回 Skipped。
+    pub fn off(&self, pin: &str) -> anyhow::Result<bool> {
+        let _g = self.guard();
+        if self.verified(pin).is_none() {
+            return Ok(false);
+        }
+        let rec = Record {
+            owner: Owner::Skipped,
+            salt: None,
+            hash: None,
+            params: self.params,
+            fails: 0,
+            wait_until: None,
+            quick: false,
+            device_id: None,
+        };
+        save(&self.local, &rec)?;
+        Ok(true)
+    }
+
+    pub fn set_owner(&self, owner: Owner, pin: &str) -> anyhow::Result<bool> {
+        let _g = self.guard();
+        let Some(mut r) = self.verified(pin) else { return Ok(false) };
+        if owner == Owner::Skipped {
+            anyhow::bail!("关锁请用 off");
+        }
+        r.owner = owner;
+        if owner == Owner::Public {
+            r.quick = false;
+        }
+        save(&self.local, &r)?;
+        Ok(true)
+    }
+
+    /// 公共电脑上开不了面容指纹：返回 Ok(false)。
+    pub fn set_quick(&self, on: bool, pin: &str) -> anyhow::Result<bool> {
+        let _g = self.guard();
+        let Some(mut r) = self.verified(pin) else { return Ok(false) };
+        if on && r.owner == Owner::Public {
+            return Ok(false);
+        }
+        r.quick = on;
+        save(&self.local, &r)?;
+        Ok(true)
+    }
+
+    /// 面容指纹通过。等待中不放行；公共电脑或没开面容指纹也不放行（Wrong，不计次数）。
+    pub fn quick_passed(&self) -> Checked {
+        let _g = self.guard();
+        match load(&self.local) {
+            Load::Broken => Checked::Broken,
+            Load::Missing => Checked::Open,
+            Load::Ok(r) => {
+                if r.owner == Owner::Skipped {
+                    return Checked::Open;
+                }
+                let left = remaining(&r, (self.now)());
+                if left > 0 {
+                    Checked::Waiting { secs: left }
+                } else if r.owner == Owner::Public || !r.quick {
+                    Checked::Wrong { left_before_wait: FREE_TRIES.saturating_sub(r.fails) }
+                } else {
+                    Checked::Open
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::record::path;
+    use std::cell::Cell;
+
+    thread_local! { static NOW: Cell<u64> = const { Cell::new(1_800_000_000) }; }
+    fn now() -> u64 {
+        NOW.with(|n| n.get())
+    }
+    fn set(t: u64) {
+        NOW.with(|n| n.set(t));
+    }
+    const FAST: Params = Params { m_kib: 64, t: 1, p: 1 };
+
+    fn lock(dir: &Path) -> Lock {
+        set(1_800_000_000);
+        Lock::new(dir, "dev1").with_clock(now).with_params(FAST)
+    }
+
+    fn mine(dir: &Path) -> Lock {
+        let l = lock(dir);
+        l.setup(Owner::Mine, Some("secret1")).unwrap();
+        l
+    }
+
+    #[test]
+    fn setup_states() {
+        let t = tempfile::tempdir().unwrap();
+        let l = lock(t.path());
+        assert_eq!(l.status().state, State::None);
+        l.setup(Owner::Skipped, None).unwrap();
+        assert_eq!(l.status().state, State::Skipped);
+        l.setup(Owner::Mine, Some("1234")).unwrap();
+        let s = l.status();
+        assert_eq!((s.state, s.lock_after_secs, s.owner), (State::Locked, 300, Some(Owner::Mine)));
+        l.setup(Owner::Public, Some("1234")).unwrap();
+        assert_eq!(l.status().lock_after_secs, 60);
+        assert!(l.setup(Owner::Mine, Some("12")).is_err());
+        assert!(l.setup(Owner::Mine, None).is_err());
+    }
+
+    #[test]
+    fn setup_stores_device_id() {
+        let t = tempfile::tempdir().unwrap();
+        mine(t.path());
+        let Load::Ok(r) = load(t.path()) else { panic!() };
+        assert_eq!(r.device_id.as_deref(), Some("dev1"));
+        // 设备 ID 变了仍能开
+        let l2 = Lock::new(t.path(), "other").with_clock(now).with_params(FAST);
+        assert_eq!(l2.check("secret1"), Checked::Open);
+    }
+
+    #[test]
+    fn mine_backoff() {
+        let t = tempfile::tempdir().unwrap();
+        let l = mine(t.path());
+        for i in 1..=4u32 {
+            assert_eq!(l.check("bad"), Checked::Wrong { left_before_wait: 5 - i });
+        }
+        assert_eq!(l.check("bad"), Checked::Waiting { secs: 30 });
+        let s = l.status();
+        assert_eq!((s.state, s.wait_secs, s.fails), (State::Waiting, 30, 5));
+        // 等待期间输对也不放行，也不加次数
+        set(now() + 10);
+        assert_eq!(l.check("secret1"), Checked::Waiting { secs: 20 });
+        assert_eq!(l.status().fails, 5);
+        for want in [60, 120, 240, 300, 300] {
+            set(now() + 1000);
+            assert_eq!(l.check("bad"), Checked::Waiting { secs: want });
+        }
+        set(now() + 1000);
+        assert_eq!(l.check("secret1"), Checked::Open);
+        let s = l.status();
+        assert_eq!((s.state, s.fails), (State::Locked, 0));
+    }
+
+    #[test]
+    fn clock_back_and_forward() {
+        let t = tempfile::tempdir().unwrap();
+        let l = mine(t.path());
+        for _ in 0..5 {
+            l.check("bad");
+        }
+        set(now() - 3600);
+        let s = l.status();
+        assert_eq!(s.state, State::Waiting);
+        assert_eq!(s.wait_secs, 30);
+        assert_eq!(l.check("secret1"), Checked::Waiting { secs: 30 });
+        set(now() + 3600 + 31);
+        assert_eq!(l.check("secret1"), Checked::Open);
+    }
+
+    #[test]
+    fn public_wipes_on_fifth() {
+        let t = tempfile::tempdir().unwrap();
+        let l = lock(t.path());
+        l.setup(Owner::Public, Some("secret1")).unwrap();
+        for _ in 0..4 {
+            assert!(matches!(l.check("bad"), Checked::Wrong { .. }));
+        }
+        assert_eq!(l.check("bad"), Checked::Wipe);
+    }
+
+    #[test]
+    fn wrong_pin_changes_nothing() {
+        let t = tempfile::tempdir().unwrap();
+        let l = mine(t.path());
+        let before = std::fs::read(path(t.path())).unwrap();
+        assert!(!l.off("nope!!").unwrap());
+        assert!(!l.set_owner(Owner::Public, "nope!!").unwrap());
+        assert!(!l.change("nope!!", "newpin1").unwrap());
+        assert!(!l.set_quick(true, "nope!!").unwrap());
+        assert_eq!(std::fs::read(path(t.path())).unwrap(), before);
+        assert_eq!(l.status().fails, 0);
+    }
+
+    #[test]
+    fn right_pin_changes() {
+        let t = tempfile::tempdir().unwrap();
+        let l = mine(t.path());
+        assert!(l.change("secret1", "newpin1").unwrap());
+        assert_eq!(l.check("secret1"), Checked::Wrong { left_before_wait: 4 });
+        assert_eq!(l.check("newpin1"), Checked::Open);
+        assert!(l.set_quick(true, "newpin1").unwrap());
+        assert!(l.status().quick);
+        assert!(l.change("newpin1", "newpin2").unwrap());
+        assert!(l.status().quick, "改密码不丢面容指纹设置");
+        assert!(l.set_owner(Owner::Public, "newpin2").unwrap());
+        let s = l.status();
+        assert_eq!((s.owner, s.quick, s.lock_after_secs), (Some(Owner::Public), false, 60));
+        assert!(!l.set_quick(true, "newpin2").unwrap());
+        assert!(!l.status().quick);
+        assert!(l.off("newpin2").unwrap());
+        assert_eq!(l.status().state, State::Skipped);
+    }
+
+    #[test]
+    fn quick_passed_rules() {
+        let t = tempfile::tempdir().unwrap();
+        let l = mine(t.path());
+        assert!(matches!(l.quick_passed(), Checked::Wrong { .. }));
+        l.set_quick(true, "secret1").unwrap();
+        assert_eq!(l.quick_passed(), Checked::Open);
+        for _ in 0..5 {
+            l.check("bad");
+        }
+        assert_eq!(l.quick_passed(), Checked::Waiting { secs: 30 });
+    }
+
+    #[test]
+    fn broken_is_always_broken() {
+        let t = tempfile::tempdir().unwrap();
+        let l = lock(t.path());
+        std::fs::write(path(t.path()), "{nope").unwrap();
+        assert_eq!(l.status().state, State::Broken);
+        assert_eq!(l.check("secret1"), Checked::Broken);
+        assert_eq!(l.quick_passed(), Checked::Broken);
+        assert!(!l.off("secret1").unwrap());
+    }
+
+    #[test]
+    fn concurrent_checks_both_count() {
+        let t = tempfile::tempdir().unwrap();
+        let l = mine(t.path());
+        let dir = t.path().to_path_buf();
+        let hs: Vec<_> = (0..2)
+            .map(|_| {
+                let d = dir.clone();
+                std::thread::spawn(move || {
+                    Lock::new(&d, "dev1").with_params(FAST).check("bad");
+                })
+            })
+            .collect();
+        for h in hs {
+            h.join().unwrap();
+        }
+        assert_eq!(l.status().fails, 2);
+    }
+}

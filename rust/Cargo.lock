@@ -2043,6 +2043,7 @@ version = "0.15.205"
 dependencies = [
  "anyhow",
  "argon2",
+ "rand 0.9.5",
  "serde",
  "serde_json",
  "tempfile",

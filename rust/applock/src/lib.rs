@@ -2,6 +2,8 @@
 
 pub mod pin;
 pub mod record;
+pub mod rules;
 
 pub use pin::{check_rules, hash, matches, PinError};
+pub use rules::{Checked, Lock, State, Status};
 pub use record::{load, path, save, Load, Owner, Params, Record};
