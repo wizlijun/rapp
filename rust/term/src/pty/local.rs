@@ -155,6 +155,10 @@ pub struct Status {
     /// not read, or from a run without the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai: Option<super::ai::Ai>,
+    /// Why its shell waits for the person (the hook's `need`, model tier spec §3); none when it does not, or from a run
+    /// without the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub need: Option<String>,
 }
 
 impl Status {
@@ -740,6 +744,7 @@ mod tests {
                     first: None,
                     started: 0,
                     ai: None,
+                    need: None,
                 };
                 w.write_all(format!("{}\n", serde_json::to_string(&st).unwrap()).as_bytes()).await.unwrap();
             }

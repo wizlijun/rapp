@@ -506,6 +506,7 @@ async fn run_unix(
             _ = fg_tick.tick() => {
                 probe_fg(&shared, pair.master.process_group_leader(), child_pid.unwrap_or(0));
                 follow_ai(&shared);
+                forget_need(&shared);
                 clear_leftovers(&window, &shared, &mut leftover_probes);
                 drop_stale(&shared, &mut stale);
                 sweep_resumes(&shared, Instant::now());
@@ -852,6 +853,19 @@ fn probe_fg(shared: &Shared, pgrp: Option<i32>, child_pid: u32) {
     drop(fg);
     if changed {
         shared.fg_rev.send_modify(|v| *v += 1);
+        shared.touch();
+    }
+}
+
+/// A program in front: the shell no longer waits for the person ([`ShellState::need`](super::shell::ShellState::need)).
+/// Not from [`probe_fg`], which runs with `shell` locked at times.
+#[cfg(unix)]
+fn forget_need(shared: &Shared) {
+    let program = {
+        let fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner());
+        fg.probed && !fg.shell
+    };
+    if program && shared.shell.lock().unwrap_or_else(|e| e.into_inner()).need.take().is_some() {
         shared.touch();
     }
 }
@@ -2586,6 +2600,31 @@ mod tests {
         drop_stale(sh, &mut stale);
         *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
         stale
+    }
+
+    /// The hook says the shell waits for the person (model tier spec §3): the status carries it until the next command runs,
+    /// or a program comes to the front.
+    #[test]
+    fn a_need_lasts_until_the_next_run_or_a_program() {
+        let (sh, _rx) = super::super::reply::tests::shared();
+        // "codex 不行" and "codex -m x", as the hook reports them.
+        print(&sh, b"\x1b]7502;run;Y29kZXg=\x07\x1b]7502;need;Y29kZXgg5LiN6KGM\x07\x1b]133;A;rapp=1\x07");
+        assert_eq!(sh.status().need.as_deref(), Some("codex 不行"));
+        print(&sh, b"\x1b]7502;run;Y29kZXggLW0geA==\x07");
+        assert_eq!(sh.status().need, None);
+        // Again; then a program in front.
+        print(&sh, b"\x1b]7502;need;Y29kZXgg5LiN6KGM\x07");
+        *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
+        assert_eq!(sh.status().need.as_deref(), Some("codex 不行"));
+        *sh.fg.lock().unwrap() = fg_of("vim", "/h", false, 9);
+        assert_eq!(sh.status().need, None, "not while a program is in front");
+        assert!(sh.shell.lock().unwrap().need.is_some());
+        #[cfg(unix)]
+        {
+            forget_need(&sh);
+            *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
+            assert_eq!(sh.status().need, None, "the program in front ended it");
+        }
     }
 
     #[test]

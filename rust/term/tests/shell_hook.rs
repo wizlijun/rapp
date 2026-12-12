@@ -702,6 +702,22 @@ fn ai_stop_in(shell: &[&str], rc: &[(&str, &str)]) {
     assert!(o.contains("rc=1"), "{o}");
     assert_eq!(o.matches("ARGV(codex):").count(), 1, "{o}");
     assert!(o.contains("ARGV(codex):-m|gpt-6-luna|"), "{o}");
+    // It tells the holder that the terminal waits for the person, once; the next command runs after that.
+    let ev = sh_events_of(shell, rc);
+    let why = "这台电脑的 codex 用不了默认模型 GPT-6.2 Sol（套餐或版本不支持）。写明模型再开，比如：codex -m gpt-6-luna";
+    let at = ev.iter().position(|e| *e == Ev::R(Report::Need(why.into()))).unwrap_or_else(|| panic!("{ev:?}"));
+    assert_eq!(ev.iter().filter(|e| matches!(e, Ev::R(Report::Need(_)))).count(), 1, "{ev:?}");
+    assert!(ev[at..].contains(&Ev::R(Report::Run("codex -m gpt-6-luna".into()))), "{ev:?}");
+}
+
+/// The hook's reports when `codex` is stopped, then run with a model.
+fn sh_events_of(shell: &[&str], rc: &[(&str, &str)]) -> Vec<Ev> {
+    let (h, root) = (home(rc), tempfile::tempdir().unwrap());
+    let (_bin, env) = fake_clis(true);
+    let mut sh = Sh::start_env(shell, root.path(), h.path(), None, None, &env);
+    sh.run("codex");
+    sh.run("codex -m gpt-6-luna");
+    sh.events()
 }
 
 #[test]

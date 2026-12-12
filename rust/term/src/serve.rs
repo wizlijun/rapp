@@ -2019,6 +2019,7 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             first: s.first().map(|f| mask::outward(&plain(f.to_string()))),
             started: s.started(),
             ai: s.ai.clone(),
+            need: s.need.clone(),
         })
         .collect()
 }
@@ -2351,6 +2352,7 @@ mod tests {
             first: None,
             started: 0,
             ai: None,
+            need: None,
         }
     }
 
@@ -2394,6 +2396,16 @@ mod tests {
         // A holder of before says nothing of it.
         let old: Status = serde_json::from_value(json!({"v": 2, "name": "w", "command": "c", "cols": 80, "rows": 24, "activity": 0, "viewers": 0, "pid": 7})).unwrap();
         assert_eq!(old.ai, None);
+    }
+
+    #[test]
+    fn rows_carry_need() {
+        let on = Status { need: Some("codex 不行".into()), ..status_with(None) };
+        let u = Mutex::new(Unread::default());
+        let rows = status_rows(&u, &[on, status_with(None)], 1100);
+        let j = serde_json::to_value(&rows).unwrap();
+        assert_eq!(j[0]["need"], "codex 不行");
+        assert!(j[1].get("need").is_none(), "{j}");
     }
 
     #[test]
@@ -2540,6 +2552,7 @@ mod tests {
             first: None,
             started: 0,
             ai: None,
+            need: None,
         };
         let hosts =
             vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new(), records: None }];

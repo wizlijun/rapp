@@ -320,7 +320,8 @@ class TermRow {
       this.notes = const [],
       this.first,
       this.started = 0,
-      this.ai});
+      this.ai,
+      this.need});
   final String id, name, command;
   final String? host;
   final int panes, attached;
@@ -371,6 +372,10 @@ class TermRow {
   /// The AI CLI in front and the model it is on, as the device reads it (model-tier spec §4); null when no AI CLI is in
   /// front, or from an old device.
   final AiRun? ai;
+
+  /// Why its shell waits for the person, in words for them (model-tier spec §3: an AI CLI not started); null when it does not,
+  /// or from an old device.
+  final String? need;
 
   /// What to show for the session: the program's title (without a spinner in front), else its name.
   String get shown {
@@ -598,7 +603,7 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
             reply: r['reply'] == true, by: TermBy.parse(r['by']), files: _int(r['files']), hostAgent: r['host_agent'] == true,
             card: TermCard.parse(r['card']), notes: TermNote.parse(r['notes']),
             first: switch (r['first']) { String s when s.isNotEmpty => s, _ => null }, started: _int(r['started']),
-            ai: AiRun.fromJson(r['ai'])),
+            ai: AiRun.fromJson(r['ai']), need: switch (r['need']) { String s when s.isNotEmpty => s, _ => null }),
     ],
     hosts: [
       for (final h in (m['hosts'] as List? ?? const []).whereType<Map>())

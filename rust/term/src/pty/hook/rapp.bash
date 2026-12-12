@@ -154,6 +154,8 @@ _rapp_ai() {
   fi
   if [ -n "${!sv-}" ]; then
     printf '%s\n' "rApp：${!sv}" >&2
+    # The terminal waits for the person until the next command (OSC 7502 need), whatever the output goes to.
+    { printf '\033]7502;need;%s\007' "$(_rapp_b64 "${!sv}")" >/dev/tty; } 2>/dev/null
     return 1
   fi
   printf '%s\n' "rApp：这次用 ${!yv-}（默认）" >&2

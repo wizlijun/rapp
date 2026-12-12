@@ -2041,6 +2041,26 @@ async fn told_and_the_list_carry_the_model() {
     w.stop().await;
 }
 
+/// `rapp term ls` and the list say why a terminal's shell waits for the person, as the holder tells it (model tier spec §3).
+#[cfg(unix)]
+#[tokio::test]
+async fn told_and_the_list_carry_a_need() {
+    let w = Worker::start(None).await;
+    let why = "这台电脑的 codex 用不了默认模型 GPT-6.2 Sol（套餐或版本不支持）。写明模型再开，比如：codex -m gpt-6-luna";
+    let (task, _asked) = fake_holder(&w, json!({"fg": "zsh", "need": why}), |_| None);
+    let row = |v: &Value| v["terms"].as_array().unwrap().iter().find(|r| r["id"] == FAKE).cloned().unwrap();
+    assert_eq!(row(&one(&w, json!({"op": "told"})).await)["need"], why);
+    assert_eq!(row(&one(&w, json!({"op": "list"})).await)["need"], why);
+    task.abort();
+    let _ = task.await;
+    let (task, _asked) = fake_holder(&w, json!({"fg": "zsh"}), |_| None);
+    assert!(row(&one(&w, json!({"op": "told"})).await).get("need").is_none());
+    assert!(row(&one(&w, json!({"op": "list"})).await).get("need").is_none());
+    task.abort();
+    let _ = task.await;
+    w.stop().await;
+}
+
 /// What is sent right after an open has a state to count from: whoever waits for what comes after it can.
 #[tokio::test]
 async fn a_shell_just_opened_has_a_state() {

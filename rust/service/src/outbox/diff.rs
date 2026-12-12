@@ -6,8 +6,9 @@ const MSG_MAX: usize = 500;
 /// What one live session says now; `key` is what makes a change news.
 #[derive(Clone)]
 struct Row {
-    /// What makes a new event: the state, the question's `seq` while blocked, and whether it is the Host Agent terminal.
-    key: (String, u64, bool),
+    /// What makes a new event: the state, the question's `seq` while blocked, whether it is the Host Agent terminal, and why
+    /// its shell waits for the person (a reminder for them).
+    key: (String, u64, bool, Option<String>),
     body: Map<String, Value>,
 }
 
@@ -41,8 +42,16 @@ fn rows(list: &Value) -> Vec<(String, Row)> {
         if r["dead"].as_bool().unwrap_or(false) {
             continue;
         }
-        let (Some(id), Some(ps)) = (r["id"].as_str(), r["ps"].as_object()) else { continue };
-        let Some(state) = ps.get("state").and_then(Value::as_str) else { continue };
+        // Why its shell waits for the person: also on a row whose program says nothing.
+        let need = r["need"].as_str().filter(|n| !n.is_empty()).map(|n| n.chars().take(MSG_MAX).collect::<String>());
+        let none = Map::new();
+        let Some(id) = r["id"].as_str() else { continue };
+        let ps = match r["ps"].as_object() {
+            Some(ps) => ps,
+            None if need.is_some() => &none,
+            None => continue,
+        };
+        let Some(state) = ps.get("state").and_then(Value::as_str).or(need.is_some().then_some("idle")) else { continue };
         // The question's own: `seq` also moves while it only shows something else of the same one.
         let seq = ps.get("asked").and_then(Value::as_u64).or_else(|| ps.get("seq")?.as_u64()).unwrap_or(0);
         let since = ps.get("since").and_then(Value::as_u64).unwrap_or(0);
@@ -58,6 +67,9 @@ fn rows(list: &Value) -> Vec<(String, Row)> {
         }
         // Which model the AI CLI in front runs on: with every report of the row, but no news by itself.
         put(&mut b, "ai", r.get("ai").filter(|a| a.is_object()));
+        if let Some(n) = &need {
+            b.insert("need".into(), json!(n));
+        }
         b.insert("state".into(), json!(state));
         put(&mut b, "kind", ps.get("kind"));
         put(&mut b, "app", ps.get("app"));
@@ -66,7 +78,7 @@ fn rows(list: &Value) -> Vec<(String, Row)> {
         }
         b.insert("seq".into(), json!(seq));
         b.insert("since".into(), json!(since));
-        let key = (state.to_string(), if state == "blocked" { seq } else { 0 }, host_agent);
+        let key = (state.to_string(), if state == "blocked" { seq } else { 0 }, host_agent, need);
         out.push((id.to_string(), Row { key, body: b }));
     }
     out
@@ -171,6 +183,34 @@ mod tests {
         bad["ai"] = json!("x");
         d.feed(&list(vec![bad]), 4);
         assert!(d.snap()[0].get("ai").is_none());
+    }
+
+    /// Why a shell waits for the person is news: it comes, changes and goes with an event, also on a row with no program
+    /// status.
+    #[test]
+    fn a_need_is_news() {
+        let mut d = Diff::default();
+        let plain = json!({"id": "t1", "name": "a", "dead": false});
+        d.feed(&list(vec![plain.clone()]), 1);
+        assert!(d.snap().is_empty(), "no status and no need: not a session to tell of");
+        let mut needs = plain.clone();
+        needs["need"] = json!("codex 用不了默认模型");
+        let got = d.feed(&list(vec![needs.clone()]), 2);
+        assert_eq!((got.len(), &got[0]["need"], &got[0]["state"]), (1, &json!("codex 用不了默认模型"), &json!("idle")), "{got:?}");
+        assert!(d.feed(&list(vec![needs.clone()]), 3).is_empty(), "the same again: nothing");
+        needs["need"] = json!("别的原因");
+        assert_eq!(d.feed(&list(vec![needs.clone()]), 4)[0]["need"], "别的原因");
+        // With a status: gone is news too, and the row stays.
+        let mut r = row("idle", 0);
+        r["need"] = json!("x");
+        d.feed(&list(vec![r.clone()]), 5);
+        r.as_object_mut().unwrap().remove("need");
+        let got = d.feed(&list(vec![r]), 6);
+        assert!(got.len() == 1 && got[0].get("need").is_none(), "{got:?}");
+        // Without a status, its going is the session's.
+        let got = d.feed(&list(vec![needs]), 7);
+        assert_eq!(got[0]["need"], "别的原因");
+        assert_eq!(d.feed(&list(vec![plain]), 8), vec![json!({"t": "gone", "session": "t1"})]);
     }
 
     #[test]

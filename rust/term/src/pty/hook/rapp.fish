@@ -123,6 +123,10 @@ function _rapp_ai
     end
     if test -n "$$sv"
         echo "rApp：$$sv" >&2
+        # The terminal waits for the person until the next command (OSC 7502 need), whatever the output goes to.
+        begin
+            printf '\e]7502;need;%s\a' (_rapp_b64 "$$sv") >/dev/tty
+        end 2>/dev/null
         return 1
     end
     echo "rApp：这次用 $$yv（默认）" >&2

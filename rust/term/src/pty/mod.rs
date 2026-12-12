@@ -451,10 +451,12 @@ impl Shared {
         let s = self.emu.lock().unwrap_or_else(|e| e.into_inner()).screen();
         let held = self.ps.lock().unwrap_or_else(|e| e.into_inner());
         // Under both locks, so that `ps`, `prompt` and `st` are of one moment: the pump holds `ps` until a read is in both.
-        let (prompt, st) = {
+        let (prompt, st, need) = {
             let line = self.shell.lock().unwrap_or_else(|e| e.into_inner());
-            (self.at_empty_prompt(&line), self.st_with(&held, &line))
+            (self.at_empty_prompt(&line), self.st_with(&held, &line), line.need.clone())
         };
+        // Only while the shell is in front: a program there has taken over.
+        let need = need.filter(|_| !(fg.probed && !fg.shell));
         let ps = held.clone();
         drop(held);
         let (name, base) = self.meta.names();
@@ -491,6 +493,7 @@ impl Shared {
             first,
             started: self.meta.started,
             ai,
+            need,
         }
     }
 }

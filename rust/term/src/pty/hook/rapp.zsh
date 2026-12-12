@@ -116,6 +116,8 @@ _rapp_ai() {
   fi
   if [[ -n ${(P)sv} ]]; then
     print -ru2 -- "rApp：${(P)sv}"
+    # The terminal waits for the person until the next command (OSC 7502 need), whatever the output goes to.
+    { printf '\033]7502;need;%s\007' "$(_rapp_b64 "${(P)sv}")" >/dev/tty } 2>/dev/null
     return 1
   fi
   print -ru2 -- "rApp：这次用 ${(P)yv}（默认）"
