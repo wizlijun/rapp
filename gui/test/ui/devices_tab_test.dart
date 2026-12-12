@@ -8,6 +8,7 @@ import 'package:rapp/hub_client.dart';
 import 'package:rapp/pages/app_profile_page.dart';
 import 'package:rapp/state/service_switch.dart';
 import 'package:rapp/ui/controls.dart';
+import 'package:rapp/ui/device_apps.dart' show subGroupIndent;
 import 'package:rapp/ui/devices_tab.dart';
 import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/main_state.dart';
@@ -220,7 +221,9 @@ void main() {
     await selectMini(tester);
     expect(find.byKey(const Key('screen-share')), findsNothing);
     expect(find.text('用屏幕共享打开'), findsNothing);
-    expect(find.text('桌面'), findsOneWidget);
+    // 桌面's title and its row.
+    expect(find.text('桌面'), findsNWidgets(2));
+    expect(find.descendant(of: find.byKey(const Key('app-desktop:')), matching: find.text('桌面')), findsOneWidget);
     expect(find.byKey(const Key('fav-desktop:')), findsOneWidget);
   });
 
@@ -245,7 +248,7 @@ void main() {
     ]}];
     await pumpTab(tester);
     await selectMini(tester);
-    expect(find.text('桌面'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('app-desktop:')), matching: find.text('桌面')), findsOneWidget);
     expect(find.byKey(const Key('bundle-id')), findsNothing);
     expect(find.textContaining('屏幕录制'), findsNothing);
   });
@@ -499,6 +502,15 @@ void main() {
     expect(y('app-com.apple.TextEdit'), lessThan(y('app-com.apple.Safari')));
     for (final w in ['常用', '经常打开', '正在运行']) {
       expect(find.text(w), findsOneWidget, reason: w);
+    }
+    // All of them are parts of 桌面 (SF-261212-13): its title first, they one level in under it, the desktop not.
+    double x(Finder f) => tester.getTopLeft(f).dx;
+    final deskTitle = find.byKey(const Key('apps-group-desk'));
+    expect(y('apps-group-desk'), lessThan(y('app-desktop:')));
+    expect(x(find.byKey(const Key('app-com.apple.Notes'))), x(find.byKey(const Key('app-desktop:'))) + subGroupIndent);
+    final deskWord = find.descendant(of: deskTitle, matching: find.text('桌面'));
+    for (final w in ['常用', '经常打开', '正在运行']) {
+      expect(x(find.text(w)), x(deskWord) + subGroupIndent, reason: w);
     }
     expect(find.descendant(of: find.byKey(const Key('app-com.apple.TextEdit')), matching: find.text('没在运行')),
         findsOneWidget);
@@ -973,8 +985,10 @@ void main() {
     await emitTerms(tester, [termRow('term:pty:claude', 'claude', 'claude')],
         hosts: [{'host': null, 'launchers': ['Terminal']}]);
     double y(Finder f) => tester.getTopLeft(f).dy;
-    expect(y(find.text('终端')), lessThan(y(find.text('桌面'))));
-    expect(y(find.text('桌面')), lessThan(y(find.text('Safari'))));
+    final desk = find.byKey(const Key('app-desktop:'));
+    expect(y(find.text('终端')), lessThan(y(find.byKey(const Key('apps-group-desk')))));
+    expect(y(find.byKey(const Key('apps-group-desk'))), lessThan(y(desk)));
+    expect(y(desk), lessThan(y(find.text('Safari'))));
     expect(find.text('Terminal（GUI）'), findsOneWidget);
     expect(find.byKey(const Key('app-com.apple.Terminal')), findsNothing);
     final row = find.byKey(const Key('term-app-com.apple.Terminal'));

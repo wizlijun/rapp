@@ -371,15 +371,26 @@ class _DevicesTabState extends State<DevicesTab> {
         ),
       // 终端 first, 桌面 second (user, 2026-11-30), the rest in their order.
       ..._termsEntry(context, id, terms, apps?.apps ?? const [], graphical: applications),
+      // 桌面 under its title, and one level in under it the apps ranked as in 打开应用 (plan
+      // 2026-12-04-rapp-pick-apps): ★ 常用 → 经常打开 → 正在运行 → 最近打开过 → 其他应用. All of them open streamed.
+      if (groups.any((g) => g.title == groupDesk))
+        Padding(
+          key: const Key('apps-group-desk'),
+          padding: const EdgeInsets.fromLTRB(2, 6, 2, 4),
+          child: Text(groupDesk, style: small?.copyWith(letterSpacing: t.labelSpacing * t.textSize)),
+        ),
       if (desktop != null) _appRow(context, id, desktop),
-      // Then the apps ranked as in 打开应用 (plan 2026-12-04-rapp-pick-apps): ★ 常用 → 经常打开 → 正在运行 → 最近打开过.
       for (final g in groups)
         if (g.ranked) ...[
           Padding(
-            padding: const EdgeInsets.fromLTRB(2, 6, 2, 4),
+            padding: const EdgeInsets.fromLTRB(2 + subGroupIndent, 6, 2, 4),
             child: Text(g.title, style: small?.copyWith(letterSpacing: t.labelSpacing * t.textSize)),
           ),
-          for (final a in g.apps) _appRow(context, id, a, running: g.running(a)),
+          for (final a in g.apps)
+            Padding(
+              padding: const EdgeInsets.only(left: subGroupIndent),
+              child: _appRow(context, id, a, running: g.running(a)),
+            ),
         ],
       if (widget.shares != null) SharesSection(key: ValueKey('shares-$id'), api: widget.shares!, to: id),
       if (widget.serviceSwitch != null)

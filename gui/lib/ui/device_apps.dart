@@ -1,7 +1,8 @@
 // A device's apps in groups, for the overview's 打开应用 menu (spec 2026-11-25-rapp-overview-open-apps-design) and
-// the device page. 终端 with the terminal apps it folds in, then 屏幕, then the apps ranked (plan
+// the device page. 终端 with the terminal apps it folds in, then 桌面 with the apps ranked under it (plan
 // 2026-12-04-rapp-pick-apps): ★ 常用 → 经常打开 → 正在运行 → 最近打开过, then the other apps installed on a Mac
-// (plan 2026-12-04-rapp-installed-apps).
+// (plan 2026-12-04-rapp-installed-apps). What opens streamed goes under 桌面, as on the overview's cards
+// (SF-261212-13, card-groups spec).
 import '../hub_client.dart';
 import '../term/term_id.dart';
 import 'app_opens.dart';
@@ -10,11 +11,16 @@ import 'terms_entry.dart';
 /// How many apps 经常打开 lists; the other apps opened before follow under 最近打开过.
 const frequentMax = 8;
 
+/// The streamed side: the device's desktop, and over it the ranked groups below.
+const groupDesk = '桌面';
 const groupFavorites = '常用';
 const groupFrequent = '经常打开';
 const groupRunning = '正在运行';
 const groupRecent = '最近打开过';
 const groupOthers = '其他应用';
+
+/// How far in a ranked group (a part of 桌面) sits under 桌面's title, in the menu and on the device page.
+const subGroupIndent = 12.0;
 
 /// Said on a row whose app is not running now.
 const notRunningWord = '没在运行';
@@ -24,7 +30,7 @@ class DeviceAppGroup {
   final String title;
   final List<HubApp> apps;
 
-  /// One of the ranked groups below 终端 and 屏幕.
+  /// One of the ranked groups: a part of 桌面, one level in under its title.
   bool get ranked => const {groupFavorites, groupFrequent, groupRunning, groupRecent, groupOthers}.contains(title);
 
   /// The ids of [apps] that are not running now: a tap starts them.
@@ -33,7 +39,8 @@ class DeviceAppGroup {
   bool running(HubApp a) => !idle.contains(a.app);
 }
 
-/// [apps] null = not probed yet. A group with nothing in it is left out.
+/// [apps] null = not probed yet. A group with nothing in it is left out, but for 桌面: with ranked groups under it,
+/// its title stays though the device has no desktop.
 /// [favorites] are this device's ★ apps in their order, [opened] its apps opened before (any order); [launch]: the
 /// device starts an app that is not running when asked by its id (macOS, Windows), so those are offered too, and so
 /// are its [installed] apps (a Mac that lists them).
@@ -51,16 +58,18 @@ List<DeviceAppGroup> deviceAppGroups(AppList? apps, TermList? terms,
     if (entry) const HubApp(termsEntry, termsEntryName),
     if (entry && applications) ...terminalAppsOf(all),
   ];
+  final ranked = apps == null
+      ? const <DeviceAppGroup>[]
+      : rankedAppGroups(all,
+          entry: entry, favorites: favorites, opened: opened, installed: installed, launch: launch && applications);
   return [
     if (term.isNotEmpty) DeviceAppGroup('终端', term),
-    if (screen.isNotEmpty) DeviceAppGroup('屏幕', screen),
-    if (apps != null)
-      ...rankedAppGroups(all,
-          entry: entry, favorites: favorites, opened: opened, installed: installed, launch: launch && applications),
+    if (screen.isNotEmpty || ranked.isNotEmpty) DeviceAppGroup(groupDesk, screen),
+    ...ranked,
   ];
 }
 
-/// The apps below 终端 and 屏幕: [running] as the device listed them, ranked with [favorites] and [opened]; with
+/// The apps under 桌面, below the desktop itself: [running] as the device listed them, ranked with [favorites] and [opened]; with
 /// [launch], the [installed] apps not listed above come last under 其他应用, the most recently used first.
 List<DeviceAppGroup> rankedAppGroups(List<HubApp> running,
     {required bool entry,
@@ -126,14 +135,16 @@ List<DeviceAppGroup> rankedAppGroups(List<HubApp> running,
 }
 
 /// The rows whose name, or the title it is shown with ([shownAs], a label's), holds [query] (trimmed, any case);
-/// empty groups go, titles stay as they were.
+/// empty groups go, titles stay as they were. 桌面 stays, empty, while a ranked group under it is left.
 List<DeviceAppGroup> filterAppGroups(List<DeviceAppGroup> groups, String query, {String Function(HubApp)? shownAs}) {
   final q = query.trim().toLowerCase();
   if (q.isEmpty) return groups;
   bool hits(HubApp a) => a.name.toLowerCase().contains(q) || (shownAs?.call(a).toLowerCase().contains(q) ?? false);
-  return [
+  final kept = [
     for (final g in groups)
-      if (g.apps.where(hits).toList() case final hit when hit.isNotEmpty)
+      if (g.apps.where(hits).toList() case final hit when hit.isNotEmpty || g.title == groupDesk)
         DeviceAppGroup(g.title, hit, idle: g.idle),
   ];
+  final under = kept.any((g) => g.ranked);
+  return [for (final g in kept) if (g.title != groupDesk || g.apps.isNotEmpty || under) g];
 }
