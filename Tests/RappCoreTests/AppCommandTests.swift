@@ -101,6 +101,10 @@ final class AppCommandTests: XCTestCase {
         assertError(run("send", text: nil), "usage", 2)
         assertError(run("wait", chat: nil), "usage", 2)
         assertError(run("read", chat: " "), "usage", 2)
+        for verb in ["send", "wait", "read"] {
+            assertError(run(verb, text: " \n "), "usage", 2)
+            assertError(run(verb, text: ""), "usage", 2)
+        }
     }
 
     func testNotTrustedAndLockedAre3() {

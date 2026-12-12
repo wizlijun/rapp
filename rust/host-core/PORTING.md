@@ -28,7 +28,7 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 | Swift | What it does | host-core | Test |
 |---|---|---|---|
 | `Sources/rapp-host/AppAX.swift:1-58` | Reads a graphical app's accessibility tree for `rapp app`. | not on Windows yet: `rapp app` is macOS only in this phase | - |
-| `Sources/rapp-host/AppDevice.swift:1-264` | `rapp-host app`: the accessibility driver, the record of its own key events, the per-app lock, one request from stdin and one result line. | not on Windows yet: `rapp app` is macOS only in this phase | - |
+| `Sources/rapp-host/AppDevice.swift:1-285` | `rapp-host app`: the accessibility driver, the record of its own key events, the per-app lock, one request from stdin and one result line. | not on Windows yet: `rapp app` is macOS only in this phase | - |
 | `Sources/rapp-host/AppStateWatcher.swift:1-17` | Reads the target app's version for state-rule packs. | `session::hints` `start_app_state` (version from platform: `TargetOps::version`) | `state_rules::rule_pack`, `host_session::state_rules_report` |
 | `Sources/rapp-host/AppStateWatcher.swift:18-52` | The watcher: one engine per session, its thread and limits. | `session::hints` `AppState::new`, `run` | `host_session::state_rules_report` |
 | `Sources/rapp-host/AppStateWatcher.swift:53-88` | `setRules`: decodes a pack, refuses one too large or for another app, with Swift's texts. | `session::hints` `Session::state_rules`, `AppState::set_rules` | `host_session::oversized_rules_are_rejected_with_swift_text`, `state_rules::rule_pack` |
@@ -208,7 +208,7 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 the repository root.
 
 ```
-3599cc4b2c7c2a72d1a2ca5143e9e7b849ed0f633afc7215d891c4c0cb1a5062  Sources/RappCore/AppActions/AppCommand.swift
+415f587f3a633c161386496f25d084985fb81db35ee4397207da8adefb5ca2c2  Sources/RappCore/AppActions/AppCommand.swift
 07e3b3f013fd4aa280f1266f278545e838675086c9c4ead23d25011888be752a  Sources/RappCore/AppActions/AppProfile.swift
 2dcc4d52e9773ea03c5d40deb11a24df3ad8afb525621284496925a0fc885a0f  Sources/RappCore/AppActions/HumanIdle.swift
 968f5150f7ba18122ae35a70c4bc4e47bd6c75e384139410447cf26ad98abc45  Sources/RappCore/AppActions/ReplyWatch.swift
@@ -264,7 +264,7 @@ d2126e63ff027ae07e4fd7478d5d5995600d13d59068ef432760c6a7df6d59b0  Sources/RappCo
 855302a591d6b0c5b89869de0d249f8e48fb51fcbf875945152ddd545844fe9f  Sources/RappCore/Windows.swift
 d9d1c88378d15f3bf502bd0f59dc876f1f3611c32b98355208d31e311eb5694c  Sources/RappCore/WorkerCLI.swift
 1b651ba0779d013549806d4249ee0eb71af7d542c9fe22155a2b5aa6fec310e3  Sources/rapp-host/AppAX.swift
-382167d79f06113f2486d2d04eeef54f202ffede36c789219993d5dedf586a6f  Sources/rapp-host/AppDevice.swift
+2ccb34d2d79d0e1c8c52c2aaa62f40d0955ec733da1d239f3289529d730693c0  Sources/rapp-host/AppDevice.swift
 53899148e82cc2e79b256a1c845672aa361f579770ebfa3f9d789e15ea321a3a  Sources/rapp-host/AppStateWatcher.swift
 f787b134934aa20e734a22fd2a2d780dceec825daf6d25846c8378dc2addddd6  Sources/rapp-host/ClipboardWatcher.swift
 681721023140e886955822aef51ed979eb75d442250de2b3e5e7269e0cd0f289  Sources/rapp-host/ConsoleWatcher.swift

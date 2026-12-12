@@ -100,7 +100,7 @@ public func runAppRequest(_ request: AppRequest, profiles: [AppProfile], device:
         return .fail(.noRecipe, "还不会操作「\(query)」")
     }
     guard let text = request.text, let chat = request.chat,
-          !chat.allSatisfy(\.isWhitespace) else { return .fail(.usage, "要带上发的话和对话名") }
+          !text.allSatisfy(\.isWhitespace), !chat.allSatisfy(\.isWhitespace) else { return .fail(.usage, "要带上发的话和对话名") }
     if !device.trusted { return .fail(.permission, "这台设备还没给辅助功能权限") }
     if device.screenLocked { return .fail(.locked, "这台设备锁屏了") }
     guard device.status(profile).running, let driver = device.driver(profile) else {

@@ -122,7 +122,17 @@ private final class AXAppDriver: AppDriver {
         refreshWorkspace()
         let previous = NSWorkspace.shared.frontmostApplication
         activate(app, then: 0.6)
-        if let previous, previous.processIdentifier != app.processIdentifier { activate(previous, then: 0.3) }
+        if let previous, previous.processIdentifier != app.processIdentifier { returnTo(previous) }
+    }
+
+    /// 切回原来的前台。`open -b` 会带一个重新打开事件，Finder 这类没有窗口的 app 会多开一个窗口，
+    /// 所以先直接激活，没到前台才用它。
+    private func returnTo(_ previous: NSRunningApplication) {
+        guard !previous.isTerminated else { return }
+        previous.activate(options: [])
+        refreshWorkspace()
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == previous.processIdentifier { return }
+        activate(previous, then: 0.3)
     }
 
     /// `open -b` 会启动没在运行的 app，所以已经退出的不去碰。
@@ -150,14 +160,27 @@ private final class AXAppDriver: AppDriver {
         AXUIElementSetAttributeValue(target, kAXValueAttribute as CFString, text as CFString)
     }
 
-    private func focus(_ target: AXUIElement) {
+    /// 把焦点放到 `path` 上再投键。确认不了焦点在它身上就一个键都不投，不然会打到别处；读回核对自然过不去。
+    private func postKeys(at path: [Int], _ body: (_ post: (CGEvent?, pid_t, useconds_t) -> Void) -> Void) {
+        guard let target = elements[path], focus(target) else { return }
+        posts.batch(body)
+    }
+
+    /// 设焦点，读回确认；app 慢一点的话最多等半秒。
+    private func focus(_ target: AXUIElement) -> Bool {
         AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        for attempt in 0..<5 {
+            if attempt > 0 { pause(0.1) }
+            if axAttribute(target, kAXFocusedAttribute as String) as? Bool == true { return true }
+            if let focused = axAttribute(element, kAXFocusedUIElementAttribute as String), CFEqual(focused, target) {
+                return true
+            }
+        }
+        return false
     }
 
     func type(_ text: String, at path: [Int]) {
-        guard let target = elements[path] else { return }
-        focus(target)
-        posts.batch { post in
+        postKeys(at: path) { post in
             for character in text {
                 // 直接投换行字符会被丢掉，按 Shift+回车投。
                 let events = character.isNewline
@@ -174,9 +197,7 @@ private final class AXAppDriver: AppDriver {
     }
 
     func clear(at path: [Int]) {
-        guard let target = elements[path] else { return }
-        focus(target)
-        posts.batch { post in
+        postKeys(at: path) { post in
             for event in keyPair(Key.a, .maskCommand) + keyPair(Key.delete) {
                 post(event, app.processIdentifier, 20_000)
             }
