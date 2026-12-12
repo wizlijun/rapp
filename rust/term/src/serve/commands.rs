@@ -1229,7 +1229,7 @@ impl Worker {
 }
 
 mod gated;
-pub(crate) use gated::answers_permission;
+pub(crate) use gated::{answers_permission, AskReq};
 
 #[cfg(test)]
 mod tests {

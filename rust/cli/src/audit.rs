@@ -33,6 +33,7 @@ fn via_word(v: &str) -> &str {
         "answer" => "答确认框",
         "trust" => "放行记录",
         "host_start" => "启动 Host",
+        "app" => "操作 app",
         o => o,
     }
 }
@@ -137,6 +138,11 @@ mod tests {
         let t = table(&[l], &Default::default());
         let cells: Vec<&str> = t.trim_end().split('\t').collect();
         assert_eq!(&cells[1..], ["host", "送命令", "zsh", "永远要问：delete", "拒绝", "rm -rf /[2J"]);
+    }
+
+    #[test]
+    fn an_app_line_says_so() {
+        assert_eq!(via_word("app"), "操作 app");
     }
 
     /// A person's line says which device they answered on, by name when this device knows it; one with no device (an

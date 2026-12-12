@@ -4549,3 +4549,214 @@ async fn a_person_resume_refuses() {
     end_all(&pty).await;
     w.stop().await;
 }
+
+// ---- ask: a card on the caller's own terminal, for what a person is to let a command do elsewhere (rapp app send).
+
+const APP_KEY: &str = "app:dev2/claude-desktop";
+
+fn ask_req(who: Option<&str>, grant: bool, text: &str, hold: u64) -> Value {
+    json!({"op": "ask", "here": DEV, "caller": who.map(caller), "key": APP_KEY, "grant": grant,
+        "title": "Host 要往 Mac 的 Claude（对话「周报」）发一句话", "allow": if grant { "允许使用" } else { "允许发送" },
+        "text": text, "hold": hold})
+}
+
+/// A program that takes whatever reaches its terminal into `file`, byte by byte: nothing else may come in.
+fn sink(file: &Path) -> Vec<String> {
+    vec!["/bin/sh".into(), "-c".into(), "stty raw -echo; exec cat > \"$0\"".into(), file.to_str().unwrap().into()]
+}
+
+/// The trust file's kinds under `root`.
+fn trusted(root: &Path) -> Vec<String> {
+    let v: Value = std::fs::read(root.join("local/trust.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    v["open"].as_array().map(|a| a.iter().map(|o| o["kind"].as_str().unwrap().to_string()).collect()).unwrap_or_default()
+}
+
+/// The card waits on the caller's own terminal, whatever that terminal does meanwhile: its program's state and what is
+/// typed there void nothing.
+#[tokio::test]
+async fn an_ask_card_outlives_its_callers_state_and_input() {
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let flip = ["/bin/sh", "-c", "while :; do printf '\\033]7501;state=working\\007'; sleep 0.2; printf '\\033]7501;state=idle\\007'; sleep 0.2; done"];
+    let (mut win, me) = window(&w, "flip", &flip).await;
+    wait_st(&w, &me, "idle").await;
+    assert_eq!(one(&w, ask_req(Some(&me), false, "周报写好了吗", 1)).await["error"], "waiting");
+    let row = row_of(&w, &me).await;
+    assert_eq!((&row["ps"]["app"], &row["ps"]["ask"]["text"]), (&json!("rapp"), &json!("周报写好了吗")), "{row}");
+    let seq = row["ps"]["seq"].clone();
+    win.type_in(b"x");
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    // Run again: the same card, still waiting through a few sweeps.
+    assert_eq!(one(&w, ask_req(Some(&me), false, "周报写好了吗", 2)).await["error"], "waiting");
+    assert_eq!(row_of(&w, &me).await["ps"]["seq"], seq, "the same card");
+    assert!(audit_lines(root.path()).is_empty(), "nothing voided: {:?}", audit_lines(root.path()));
+    w.stop().await;
+}
+
+/// Allowed, the command is told yes, and nothing is typed into any terminal: not the caller's, not another.
+#[tokio::test]
+async fn an_allowed_ask_types_into_no_terminal() {
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let files = tempfile::tempdir().unwrap();
+    let (mine, other) = (files.path().join("mine"), files.path().join("other"));
+    let argv = sink(&mine);
+    let (_a, me) = window(&w, "me", &argv.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    let argv = sink(&other);
+    let (_b, _other) = window(&w, "other", &argv.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    assert_eq!(one(&w, ask_req(Some(&me), false, "hello-from-ask", 1)).await["error"], "waiting");
+    let seq = row_of(&w, &me).await["ps"]["seq"].clone();
+    assert_eq!(w.ask(person(&me, &seq, "Rapp-Allow-Once", None)).await, [json!({"ok": true})]);
+    assert_eq!(one(&w, ask_req(Some(&me), false, "hello-from-ask", 1)).await, json!({"ok": true}));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for f in [&mine, &other] {
+        assert_eq!(std::fs::read(f).unwrap_or_default(), b"", "{f:?}");
+    }
+    let l = audit_lines(root.path()).pop().unwrap();
+    assert_eq!((&l["decision"], &l["via"], &l["text"], &l["who"]), (&json!("allowed_once"), &json!("app"), &json!("hello-from-ask"), &json!("person")), "{l}");
+    w.stop().await;
+}
+
+/// Another text from the same caller is another card: what a person allowed is that text only.
+#[tokio::test]
+async fn a_changed_text_is_a_new_card() {
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let (_a, me) = window(&w, "me", CAT).await;
+    assert_eq!(one(&w, ask_req(Some(&me), false, "first words", 1)).await["error"], "waiting");
+    assert_eq!(one(&w, ask_req(Some(&me), false, "second words", 1)).await["error"], "waiting");
+    let row = row_of(&w, &me).await;
+    assert_eq!(row["ps"]["ask"]["text"], "second words", "{row}");
+    assert_eq!(audit_lines(root.path()).pop().unwrap()["decision"], "void", "the first card went");
+    assert_eq!(w.ask(person(&me, &row["ps"]["seq"], "Rapp-Allow-Once", None)).await, [json!({"ok": true})]);
+    assert_eq!(one(&w, ask_req(Some(&me), false, "second words", 1)).await, json!({"ok": true}));
+    // The first text was never allowed: a new card again.
+    assert_eq!(one(&w, ask_req(Some(&me), false, "first words", 1)).await["error"], "waiting");
+    assert_eq!(row_of(&w, &me).await["ps"]["ask"]["text"], "first words");
+    w.stop().await;
+}
+
+/// The Host with the key let through: yes at once, no card, and the audit says what let it.
+#[tokio::test]
+async fn the_host_with_the_key_open_gets_no_card() {
+    let root = gate_root(&[APP_KEY]);
+    let w = Worker::start_gated(root.path()).await;
+    let (_h, host) = window(&w, "host", CAT).await;
+    one(&w, json!({"op": "mark_host", "term": host})).await;
+    assert_eq!(one(&w, ask_req(Some(&host), true, "hi", 1)).await, json!({"ok": true}));
+    assert!(row_of(&w, &host).await["card"].is_null());
+    let l = audit_lines(root.path()).pop().unwrap();
+    assert_eq!((&l["decision"], &l["via"], &l["kind"], &l["by"], &l["host"]), (&json!("open"), &json!("app"), &json!([APP_KEY]), &json!([APP_KEY]), &json!(true)), "{l}");
+    // Asked not to use what is open (the app wants each one confirmed): a card all the same.
+    assert_eq!(one(&w, ask_req(Some(&host), false, "hi", 1)).await["error"], "waiting");
+    w.stop().await;
+}
+
+/// What is let through is the Host's only: another terminal with the same key open is asked.
+#[tokio::test]
+async fn not_the_host_is_asked_though_the_key_is_open() {
+    let root = gate_root(&[APP_KEY]);
+    let w = Worker::start_gated(root.path()).await;
+    let (_h, host) = window(&w, "host", CAT).await;
+    let (_o, other) = window(&w, "other", CAT).await;
+    one(&w, json!({"op": "mark_host", "term": host})).await;
+    assert_eq!(one(&w, ask_req(Some(&other), true, "hi", 1)).await["error"], "waiting");
+    let card = row_of(&w, &other).await["card"].clone();
+    // As if no grant was asked: its button does not say 「允许使用」, and it is always asked.
+    assert_eq!((&card["by"], &card["allow"], &card["never"]), (&json!("other"), &json!("允许这一次"), &json!("publish")), "{card}");
+    w.stop().await;
+}
+
+/// The Host's grant card, allowed, lets the key through from then on; its button says so.
+#[tokio::test]
+async fn an_allowed_grant_card_opens_the_key() {
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let (_h, host) = window(&w, "host", CAT).await;
+    one(&w, json!({"op": "mark_host", "term": host})).await;
+    assert_eq!(one(&w, ask_req(Some(&host), true, "hi", 1)).await["error"], "waiting");
+    let row = row_of(&w, &host).await;
+    assert_eq!((&row["card"]["allow"], &row["ps"]["ask"]["buttons"]), (&json!("允许使用"), &json!(["允许使用", "拒绝"])), "{row}");
+    assert_eq!(row["ps"]["msg"], "Host 要往 Mac 的 Claude（对话「周报」）发一句话", "{row}");
+    assert!(trusted(root.path()).is_empty());
+    let r = w.ask(json!({"op": "reply", "term": host, "seq": row["ps"]["seq"], "keys": ["Rapp-Allow-Once"], "by": "dev9"})).await;
+    assert_eq!(r, [json!({"ok": true})]);
+    assert_eq!(trusted(root.path()), [APP_KEY]);
+    assert_eq!(one(&w, ask_req(Some(&host), true, "hi", 1)).await, json!({"ok": true}));
+    // Another text: open now, no card.
+    assert_eq!(one(&w, ask_req(Some(&host), true, "something else", 1)).await, json!({"ok": true}));
+    let lines = audit_lines(root.path());
+    let decided: Vec<&str> = lines.iter().map(|l| l["decision"].as_str().unwrap()).collect();
+    assert!(decided.contains(&"allowed_once") && decided.contains(&"opened") && decided.last() == Some(&"open"), "{lines:?}");
+    let once = lines.iter().find(|l| l["decision"] == "allowed_once").unwrap();
+    assert_eq!((&once["kind"], &once["never"], &once["device"]), (&json!([APP_KEY]), &Value::Null, &json!("dev9")), "{once}");
+    w.stop().await;
+}
+
+/// More than 8192 bytes is refused, not cut.
+#[tokio::test]
+async fn an_ask_too_long_is_refused() {
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let (_a, me) = window(&w, "me", CAT).await;
+    assert_eq!(one(&w, ask_req(Some(&me), false, &"字".repeat(2731), 1)).await, json!({"error": "too long"}));
+    assert!(row_of(&w, &me).await["card"].is_null());
+    assert_eq!(one(&w, ask_req(Some(&me), false, &"a".repeat(8192), 1)).await["error"], "waiting");
+    w.stop().await;
+}
+
+/// With the cards off, a command is never let through: denied, not asked.
+#[tokio::test]
+async fn an_ask_with_the_cards_off_is_denied() {
+    let w = Worker::start(None).await;
+    let (_a, me) = window(&w, "me", CAT).await;
+    assert_eq!(one(&w, ask_req(Some(&me), false, "hi", 1)).await["error"], "denied");
+    assert!(row_of(&w, &me).await["card"].is_null());
+    w.stop().await;
+}
+
+/// A card that is no grant, allowed, is never counted toward proposing to open its key, and opens nothing.
+#[tokio::test]
+async fn an_allowed_ask_without_grant_is_no_proposal() {
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let (_h, host) = window(&w, "host", CAT).await;
+    one(&w, json!({"op": "mark_host", "term": host})).await;
+    assert_eq!(one(&w, ask_req(Some(&host), false, "hi", 1)).await["error"], "waiting");
+    let seq = row_of(&w, &host).await["ps"]["seq"].clone();
+    assert_eq!(w.ask(person(&host, &seq, "Rapp-Allow-Once", None)).await, [json!({"ok": true})]);
+    let l = audit_lines(root.path()).pop().unwrap();
+    assert_eq!((&l["decision"], &l["never"], &l["kind"], &l["host"]), (&json!("allowed_once"), &json!("publish"), &json!([APP_KEY]), &json!(true)), "{l}");
+    assert!(trusted(root.path()).is_empty());
+    w.stop().await;
+}
+
+/// The caller's terminal gone, its card goes, and the command waiting on it is told no.
+#[tokio::test]
+async fn an_ask_card_goes_with_its_terminal() {
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let (mut win, me) = window(&w, "me", CAT).await;
+    let req = ask_req(Some(&me), false, "hi", 20);
+    let waiting = {
+        let s = TcpStream::connect(("127.0.0.1", w.port)).await.unwrap();
+        let (r, mut wr) = s.into_split();
+        wr.write_all(format!("{req}\n{TOKEN}\n").as_bytes()).await.unwrap();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(r).lines();
+            let l = timeout(Duration::from_secs(20), lines.next_line()).await.unwrap().unwrap().unwrap();
+            drop(wr);
+            serde_json::from_str::<Value>(&l).unwrap()
+        })
+    };
+    let end = Instant::now() + Duration::from_secs(10);
+    while row_of(&w, &me).await["card"].is_null() {
+        assert!(Instant::now() < end, "no card");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    win.close();
+    let r = waiting.await.unwrap();
+    assert_eq!((&r["error"], &r["why"]), (&json!("denied"), &json!("void")), "{r}");
+    assert_eq!(audit_lines(root.path()).pop().unwrap()["decision"], "void");
+    w.stop().await;
+}

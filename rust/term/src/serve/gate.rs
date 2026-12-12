@@ -98,6 +98,9 @@ pub struct CardView {
     /// The command was not seen through: the card opens it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub unknown: bool,
+    /// What the allow button says, where not 「允许这一次」 (an [`AskOf`] card).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow: Option<String>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -111,6 +114,21 @@ pub struct Note {
     pub by: String,
     pub text: String,
 }
+
+/// What a card of `ask` is about (rapp app commands spec): a command of the terminal it hangs on wants to use something
+/// elsewhere, and a person lets it or not. Allowed, nothing is typed anywhere: the command is told yes, and does it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AskOf {
+    /// What is let through (`app:<device id>/<app id>`).
+    pub key: String,
+    /// Allowed, `key` is let through for the Host from then on: only ever true for the Host Agent terminal's card.
+    pub grant: bool,
+    /// What the allow button says.
+    pub allow: String,
+}
+
+/// The most bytes an `ask` takes: more is refused, never cut.
+pub const ASK_MAX: usize = 8192;
 
 /// A send that waits for a person.
 #[derive(Clone, Debug)]
@@ -145,6 +163,8 @@ pub struct Card {
     pub wid: u64,
     /// What it says first, worked out once ([`Card::reword`]).
     pub head: Headline,
+    /// A card of `ask`, on its caller's own terminal: none for a send or an open.
+    pub ask: Option<AskOf>,
 }
 
 impl Card {
@@ -164,7 +184,13 @@ impl Card {
             host: self.caller_host,
             plain: true,
             unknown: self.head.unknown,
+            allow: self.ask.as_ref().map(|a| a.allow.clone()),
         }
+    }
+
+    /// What the allow button says.
+    fn allow_word(&self) -> &str {
+        self.ask.as_ref().map_or(BUTTONS[0], |a| a.allow.as_str())
     }
 
     /// Works out what is asked, in a short line of plain words (`gate::words`): once, when the card is made, as it
@@ -197,7 +223,7 @@ impl Card {
         if text.contains(['\n', '\r']) {
             return deny;
         }
-        let line = format!("rApp：{head} · {} —— 按 y 允许这一次，按 n 拒绝", plain(&text));
+        let line = format!("rApp：{head} · {} —— 按 y {}，按 n 拒绝", plain(&text), plain(self.allow_word()));
         for l in [format!("{line}{WINDOW_ALSO}"), line] {
             if width(&l) <= usize::from(cols) {
                 return (l, false);
@@ -226,7 +252,7 @@ impl Card {
                 text,
                 options: vec![],
                 whole: true,
-                buttons: BUTTONS.iter().map(|b| b.to_string()).collect(),
+                buttons: vec![self.allow_word().to_string(), BUTTONS[1].to_string()],
                 of: None,
             }),
             children: vec![],
@@ -240,11 +266,15 @@ impl Card {
 
     /// The audit line of what came of it.
     pub fn line(&self, via: &str, outcome: &Outcome, device: Option<String>) -> Line {
-        let (kind, never) = match &self.verdict {
+        let (mut kind, never) = match &self.verdict {
             Verdict::Kinds(k) => (k.clone(), None),
             Verdict::Literal { key, .. } => (vec![key.clone()], None),
             Verdict::Never(n) => (vec![], Some(n.as_str().to_string())),
         };
+        if let Some(a) = &self.ask {
+            // What it was about, though it is always asked.
+            kind = vec![a.key.clone()];
+        }
         let who = match outcome {
             Outcome::Void | Outcome::Expired => audit::who::TERM,
             _ => audit::who::PERSON,
@@ -384,6 +414,7 @@ impl Gate {
             .values()
             .find(|c| {
                 c.caller.as_ref() == caller
+                    && c.ask.is_none()
                     && text.is_none_or(|t| c.text == t)
                     && c.open.as_deref() == open
                     && target.is_none_or(|t| c.target.id == t)
@@ -391,6 +422,41 @@ impl Gate {
                     && c.result.as_ref().is_none_or(|(_, at)| now.saturating_sub(*at) < KEEP)
             })
             .cloned()
+    }
+
+    /// The `ask` card a command run again means: the same terminal asked to let the same key through for the same text.
+    pub fn same_ask(&self, caller: &Caller, key: &str, text: &str) -> Option<Card> {
+        let now = now();
+        lock(&self.cards)
+            .values()
+            .find(|c| {
+                c.caller.as_ref() == Some(caller)
+                    && c.ask.as_ref().is_some_and(|a| a.key == key)
+                    && c.text == text
+                    && !c.told
+                    && c.result.as_ref().is_none_or(|(_, at)| now.saturating_sub(*at) < KEEP)
+            })
+            .cloned()
+    }
+
+    /// Lets `key` through for the Host from now on, as a person did by allowing its card at `device`: into `trust.json`,
+    /// with the audit's line of it. One that cannot be written is only a warning: the card was allowed all the same.
+    pub fn open_trust(&self, key: &str, device: &str) {
+        let Some(root) = &self.root else { return };
+        let item = rapp_net::trust::Open { kind: key.into(), since: now(), device: device.into(), text: None };
+        match rapp_net::trust::open(root, item) {
+            Ok(true) => self.audit(&Line {
+                ts: audit::now_ms(),
+                via: audit::via::TRUST.into(),
+                who: audit::who::PERSON.into(),
+                device: Some(device.into()).filter(|d: &String| !d.is_empty()),
+                kind: vec![key.into()],
+                decision: audit::decision::OPENED.into(),
+                ..Default::default()
+            }),
+            Ok(false) => {}
+            Err(_) => eprintln!("{{\"ev\":\"trust_failed\"}}"),
+        }
     }
 
     pub fn put(&self, mut card: Card) {
@@ -481,6 +547,8 @@ impl Gate {
             let target = live.iter().find(|s| id_of(s) == c.target.id);
             let changed = match target {
                 None => !partial,
+                // An ask card is about its caller's command, not about what that terminal shows or is typed.
+                Some(_) if c.ask.is_some() => false,
                 Some(s) => s.st().map(|s| s.seq) != c.st_seq || s.input != c.input,
             };
             let caller_gone = !partial && c.caller_here && c.caller.as_ref().is_some_and(|k| !live.iter().any(|s| id_of(s) == k.term));
@@ -598,7 +666,38 @@ mod tests {
             window: None,
             wid: 0,
             head: Headline::default(),
+            ask: None,
         }
+    }
+
+    fn ask_card(term: &str) -> Card {
+        let ask = AskOf { key: "app:d/claude-desktop".into(), grant: false, allow: "允许发送".into() };
+        Card { target: Term { id: term.into(), name: "t".into(), cwd: None }, caller: Some(Caller { dev: "1".into(), term: term.into() }), ask: Some(ask), ..card(term, term) }
+    }
+
+    /// An ask card hangs on its caller's own terminal: what that terminal shows or is typed voids nothing; a whole scan
+    /// without it does. It says what its button says.
+    #[test]
+    fn an_ask_card_goes_only_with_its_terminal() {
+        let g = Gate::new(None);
+        g.put(ask_card("term:pty:a"));
+        let mut changed = st("term:pty:a", false, None);
+        changed.input = 9;
+        assert!(g.sweep(std::slice::from_ref(&changed), false, |s| s.name.clone()).is_empty());
+        assert!(g.waiting("term:pty:a").is_some());
+        let c = g.card("term:pty:a").unwrap();
+        assert_eq!(c.view().allow.as_deref(), Some("允许发送"));
+        assert_eq!(c.ps().ask.unwrap().buttons, ["允许发送", "拒绝"]);
+        assert!(c.window_line(200).0.ends_with(&format!(" —— 按 y 允许发送，按 n 拒绝{WINDOW_ALSO}")), "{}", c.window_line(200).0);
+        // A send's card is not what an ask run again means, nor the other way.
+        let caller = Caller { dev: "1".into(), term: "term:pty:a".into() };
+        assert!(g.same(Some(&caller), Some("term:pty:a"), Some("ls"), None).is_none());
+        assert!(g.same_ask(&caller, "app:d/claude-desktop", "ls").is_some());
+        assert!(g.same_ask(&caller, "app:d/claude-desktop", "ls -l").is_none());
+        assert!(g.same_ask(&caller, "app:d/grok-bot", "ls").is_none());
+        let out = g.sweep(&[], false, |s| s.name.clone());
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].1, Outcome::Void);
     }
 
     /// A scan where some terminal did not answer in time does not void a card whose target or caller is missing from
