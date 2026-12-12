@@ -616,4 +616,37 @@ void main() {
     expect(st.tidyIfAny(sid), isNull);
     st.dispose();
   });
+
+  test('a tidy that ends while the app is locked sends nothing, its own path neither: the words wait', () async {
+    final (st, port) = await start();
+    var own = 0;
+    st.voiceSends[sid] = (t, v) {
+      own++;
+      return null;
+    };
+    st.tidyOf(sid).begin(long, VoicePick.send);
+    st.setAppLocked(true);
+    api.calls.single.complete(const LlmDone(tidied));
+    await pump();
+    await settle();
+    expect(own, 0);
+    expect(sends(port, sid), isEmpty);
+    expect(st.remote[sid]!.composer.draftText, contains(tidied));
+
+    // A card's own key with no session behind it: the words go into its editor.
+    const card = 'card:1';
+    final edited = <String>[];
+    st.voiceSends[card] = (t, v) {
+      own++;
+      return null;
+    };
+    st.voiceEdits[card] = (t, ai) => edited.add(t);
+    st.tidyOf(card).begin(long, VoicePick.send);
+    api.calls.last.complete(const LlmDone(tidied));
+    await pump();
+    await settle();
+    expect(own, 0);
+    expect(edited, [tidied]);
+    st.dispose();
+  });
 }

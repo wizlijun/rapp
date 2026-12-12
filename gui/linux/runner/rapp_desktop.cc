@@ -20,6 +20,7 @@ struct Desktop {
   // The app lock's `away` {why, on}: logind's LockedHint and PrepareForSleep.
   FlMethodChannel *lock;
   GDBusConnection *bus = nullptr;
+  GCancellable *cancel = nullptr;
   guint sleep_watch = 0, locked_watch = 0;
   std::unique_ptr<rapp::Visibility> visibility;
   bool visible = true;
@@ -319,31 +320,16 @@ void away(Desktop *d, const char *why, bool on) {
                                   nullptr);
 }
 // The system side of the app lock's away (spec §5): this session's screen
-// locked (logind's LockedHint) and the system about to sleep. Without logind
-// nothing is watched; the lock's own wall-clock check still sees a sleep.
-void watch_logind(Desktop *d) {
-  d->bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, nullptr, nullptr);
-  if (!d->bus)
+// locked (logind's LockedHint) and the system about to sleep. All async, so
+// startup never waits on D-Bus; without logind nothing is watched, and the
+// lock's own wall-clock check still sees a sleep. [cancel] stops a reply that
+// comes after the window is gone.
+void on_session(GObject *source, GAsyncResult *res, gpointer p) {
+  g_autoptr(GVariant) session = g_dbus_connection_call_finish(
+      G_DBUS_CONNECTION(source), res, nullptr);
+  if (!session) // logind's error, or cancelled: then [p] may be gone
     return;
-  d->sleep_watch = g_dbus_connection_signal_subscribe(
-      d->bus, "org.freedesktop.login1", "org.freedesktop.login1.Manager",
-      "PrepareForSleep", "/org/freedesktop/login1", nullptr,
-      G_DBUS_SIGNAL_FLAGS_NONE,
-      +[](GDBusConnection *, const gchar *, const gchar *, const gchar *,
-          const gchar *, GVariant *params, gpointer p) {
-        gboolean on = FALSE;
-        if (g_variant_is_of_type(params, G_VARIANT_TYPE("(b)")))
-          g_variant_get(params, "(b)", &on);
-        away(static_cast<Desktop *>(p), "sleep", on);
-      },
-      d, nullptr);
-  g_autoptr(GVariant) session = g_dbus_connection_call_sync(
-      d->bus, "org.freedesktop.login1", "/org/freedesktop/login1",
-      "org.freedesktop.login1.Manager", "GetSession",
-      g_variant_new("(s)", "auto"), G_VARIANT_TYPE("(o)"),
-      G_DBUS_CALL_FLAGS_NONE, 1000, nullptr, nullptr);
-  if (!session)
-    return;
+  auto *d = static_cast<Desktop *>(p);
   const gchar *path = nullptr;
   g_variant_get(session, "(&o)", &path);
   d->locked_watch = g_dbus_connection_signal_subscribe(
@@ -360,6 +346,34 @@ void watch_logind(Desktop *d) {
           away(static_cast<Desktop *>(p), "screen", locked);
       },
       d, nullptr);
+}
+void on_bus(GObject *, GAsyncResult *res, gpointer p) {
+  GDBusConnection *bus = g_bus_get_finish(res, nullptr);
+  if (!bus) // no system bus, or cancelled: then [p] may be gone
+    return;
+  auto *d = static_cast<Desktop *>(p);
+  d->bus = bus;
+  d->sleep_watch = g_dbus_connection_signal_subscribe(
+      bus, "org.freedesktop.login1", "org.freedesktop.login1.Manager",
+      "PrepareForSleep", "/org/freedesktop/login1", nullptr,
+      G_DBUS_SIGNAL_FLAGS_NONE,
+      +[](GDBusConnection *, const gchar *, const gchar *, const gchar *,
+          const gchar *, GVariant *params, gpointer p) {
+        gboolean on = FALSE;
+        if (g_variant_is_of_type(params, G_VARIANT_TYPE("(b)")))
+          g_variant_get(params, "(b)", &on);
+        away(static_cast<Desktop *>(p), "sleep", on);
+      },
+      d, nullptr);
+  g_dbus_connection_call(bus, "org.freedesktop.login1",
+                         "/org/freedesktop/login1",
+                         "org.freedesktop.login1.Manager", "GetSession",
+                         g_variant_new("(s)", "auto"), G_VARIANT_TYPE("(o)"),
+                         G_DBUS_CALL_FLAGS_NONE, -1, d->cancel, on_session, d);
+}
+void watch_logind(Desktop *d) {
+  d->cancel = g_cancellable_new();
+  g_bus_get(G_BUS_TYPE_SYSTEM, d->cancel, on_bus, d);
 }
 } // namespace
 void rapp_desktop_register(FlView *view, GtkWindow *window) {
@@ -456,6 +470,8 @@ void rapp_desktop_register(FlView *view, GtkWindow *window) {
       G_OBJECT(view), "rapp-desktop", d, +[](gpointer p) {
         auto *d = static_cast<Desktop *>(p);
         d->visibility.reset();
+        g_cancellable_cancel(d->cancel);
+        g_object_unref(d->cancel);
         if (d->bus) {
           if (d->sleep_watch)
             g_dbus_connection_signal_unsubscribe(d->bus, d->sleep_watch);

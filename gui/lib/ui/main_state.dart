@@ -1006,10 +1006,13 @@ class MainState extends ChangeNotifier {
         // The rules as they are now, not as they were when the tidy was made (spec D9).
         fromVocabulary: (heard, observed) => voiceRules.fromVocabulary(heard, observed),
         send: (s, text, voice) {
-          final vs = voiceSends[s];
-          if (vs != null) return vs(text, voice);
           final rs = remote[s], p = portOf(s);
-          if (rs == null || p == null) {
+          // The app locked: nothing goes, not even to a key's own destination; the words wait in the draft.
+          final vs = _appLocked ? null : voiceSends[s];
+          if (vs != null) return vs(text, voice);
+          // A card's own key with no session behind it: into its editor instead, so the words are not lost.
+          if (_appLocked && rs == null) voiceEdits[s]?.call(text, voice.ai);
+          if (rs == null || p == null || _appLocked) {
             if (rs != null) {
               unawaited(rs.composer.keep(text, said: true));
               if (voice.ai != null) {
@@ -5109,6 +5112,7 @@ class MainState extends ChangeNotifier {
     }
     _appLocked = locked;
     port?.setLocked(locked);
+    termPort?.setLocked(locked);
     // Windows the scope hid stay as they are; the others hide now and come back when it opens.
     for (final rs in remote.values) {
       if (rs.detached && !rs.scopeHidden) portOf(rs.sid)?.setDetachedHidden(rs.sid, locked);

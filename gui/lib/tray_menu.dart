@@ -4,6 +4,7 @@
 import 'package:tray_manager/tray_manager.dart';
 
 import 'ui/lamp.dart';
+import 'ui/main_state.dart';
 import 'ui/session_model.dart';
 import 'ui/workspace_store.dart';
 
@@ -17,6 +18,39 @@ String? sessionKeyOf(String? itemKey) =>
 /// The [AppRef.key] behind a menu item key, or null for other items.
 String? favKeyOf(String? itemKey) =>
     itemKey != null && itemKey.startsWith(favKeyPrefix) ? itemKey.substring(favKeyPrefix.length) : null;
+
+/// A tray or Dock item. A session item raises a detached session's own window, or shows the main window on it; a
+/// 常用 item opens that app (or switches to it). Stale keys do nothing. While the app is locked every item but 退出 only
+/// shows the window, with the lock screen: no session, window or app comes out from here.
+void menuClick(MainState state, String? key, {required void Function() show, required void Function() quit}) {
+  if (state.appLocked && key != 'quit') {
+    show();
+    return;
+  }
+  switch (key) {
+    case 'show':
+      show();
+      return;
+    case 'quit':
+      quit();
+      return;
+  }
+  final session = sessionKeyOf(key);
+  if (session != null) {
+    if (!state.entries.any((e) => e.key == session)) return;
+    if (state.raiseIfDetached(session)) return;
+    show();
+    state.select(session);
+    return;
+  }
+  final fav = favKeyOf(key);
+  if (fav != null) {
+    final f = state.favorites.where((a) => a.key == fav).firstOrNull;
+    if (f == null) return;
+    show();
+    state.openOrSwitch(f.device, f.bundle, f.name);
+  }
+}
 
 /// A favourite as the menus list it: its host's name, and whether that host is offline (greyed).
 class MenuFavorite {

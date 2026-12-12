@@ -402,38 +402,8 @@ class _Shell with WindowListener, TrayListener {
     }
   }
 
-  /// A tray or Dock item. A session item raises a detached session's own window, or shows the
-  /// main window on it; a 常用 item opens that app (or switches to it). Stale keys do nothing.
-  void _menuClick(String? key) {
-    // Locked: no session, window or app comes out from here; the window shows the lock screen.
-    if (state.appLocked && key != 'quit') {
-      _show();
-      return;
-    }
-    switch (key) {
-      case 'show':
-        _show();
-        return;
-      case 'quit':
-        _quit();
-        return;
-    }
-    final session = sessionKeyOf(key);
-    if (session != null) {
-      if (!state.entries.any((e) => e.key == session)) return;
-      if (state.raiseIfDetached(session)) return;
-      _show();
-      state.select(session);
-      return;
-    }
-    final fav = favKeyOf(key);
-    if (fav != null) {
-      final f = state.favorites.where((a) => a.key == fav).firstOrNull;
-      if (f == null) return;
-      _show();
-      state.openOrSwitch(f.device, f.bundle, f.name);
-    }
-  }
+  /// A tray or Dock item ([menuClick]).
+  void _menuClick(String? key) => menuClick(state, key, show: _show, quit: _quit);
 
   /// ⌘Q or the Dock's 退出: asks like the tray's 退出, then lets the native side terminate.
   Future<void> _dockQuit() async {

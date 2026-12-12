@@ -15,6 +15,7 @@ import 'package:rapp/embed/voice_key_gate.dart';
 import 'package:rapp/embed/worker_session_port.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
+import 'package:rapp/tray_menu.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/workspace_store.dart' show AppRef;
@@ -55,6 +56,64 @@ void main() {
   }
 
   List<String> names(FakeSessionPort port, int from) => [for (final c in port.calls.skip(from)) c.$1];
+
+  test('locked: a session\'s own voice path takes nothing; the words wait in its draft', () {
+    env((a, port, st) {
+      var own = 0;
+      st.voiceSends[1] = (t, v) {
+        own++;
+        return null;
+      };
+      st.setAppLocked(true);
+      expect(sendVoice(state: st, session: st.remote[1]!, port: port, text: '密码 1234'), voiceBlocked);
+      a.flushMicrotasks();
+      expect(own, 0);
+      expect(st.remote[1]!.composer.draftText, contains('密码 1234'));
+      st.setAppLocked(false);
+      expect(sendVoice(state: st, session: st.remote[1]!, port: port, text: '好'), isNull);
+      expect(own, 1);
+    });
+  });
+
+  test('the terminal port is locked and opened with the app port', () {
+    fakeAsync((a) {
+      final term = FakeTermSessionPort();
+      final st = MainState(hub: HubClient(FakeTransport()), data: DataDir(tmp.path), prefs: UiPrefs(),
+          port: FakeSessionPort(), termPort: term);
+      st.setAppLocked(true);
+      st.setAppLocked(false);
+      a.flushMicrotasks();
+      expect([for (final c in term.calls) if (c.$1 == 'set_locked') c.$2['locked']], [true, false]);
+      st.dispose();
+    });
+  });
+
+  test('tray and Dock: while locked every item but 退出 only shows the window', () {
+    env((a, port, st) {
+      port.emit(const DetachedEvent(2, true));
+      st.select('111/a');
+      a.flushMicrotasks();
+      var shown = 0, quits = 0;
+      void click(String key) => menuClick(st, key, show: () => shown++, quit: () => quits++);
+      st.setAppLocked(true);
+      final n = port.calls.length;
+      final opens = st.entries.length;
+      click('${sessionKeyPrefix}111/aa');
+      click('${sessionKeyPrefix}111/a');
+      click('${favKeyPrefix}111/x');
+      click('show');
+      a.flushMicrotasks();
+      expect((shown, quits), (4, 0));
+      expect(names(port, n), isNot(contains('raise_detached')));
+      expect(names(port, n), isNot(contains('set_detached_hidden')));
+      expect((st.currentKey, st.entries.length), ('111/a', opens));
+      click('quit');
+      expect(quits, 1);
+      st.setAppLocked(false);
+      click('${sessionKeyPrefix}111/aa');
+      expect(port.calls.last.$1, 'raise_detached', reason: 'open again: the tray raises it as before');
+    }, sessions: 2);
+  });
 
   group('MainState.setAppLocked', () {
     test('locked: the picture lets go first, then nothing typed, pressed or said reaches any session', () {
