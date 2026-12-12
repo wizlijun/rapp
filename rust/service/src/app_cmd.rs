@@ -33,6 +33,9 @@ use tokio::time::{timeout, timeout_at, Instant};
 /// some 35 s; a wait has its own seconds, at most [`WAIT_MAX`] a time, and this much more.
 const LS_WAIT: Duration = Duration::from_secs(20);
 const SEND_WAIT: Duration = Duration::from_secs(170);
+/// A send is not begun with less time than this left: on another device that is what remains of some 176 s once the app was
+/// found and its turn came. It has the time left, up to [`SEND_WAIT`].
+const SEND_LEAST: Duration = Duration::from_secs(60);
 const READ_WAIT: Duration = Duration::from_secs(170);
 const WAIT_MORE: Duration = Duration::from_secs(30);
 const WAIT_MAX: f64 = 20.0;
@@ -88,6 +91,8 @@ const NO_APP_GIVEN: &str = "要说是哪个 app";
 const NO_TEXT: &str = "要给出要发的话和对话名";
 const TOO_LONG: &str = "要发的话太长了";
 const BUSY_NOW: &str = "这个 app 正在办别的事，过一会儿再试";
+const LATE: &str = "这个 app 前面的事还没办完，等一会儿再发";
+const UNKNOWN_CMD: &str = "不认识的命令";
 const OLD: &str = "那台设备要先升级 rApp";
 const OFFLINE: &str = "连不上那台设备";
 const UNKNOWN_DEVICE: &str = "没有这台设备";
@@ -271,7 +276,7 @@ pub async fn handle(state: &Arc<State>, cmd: &Value, left: impl Future<Output = 
 
 /// [`handle`], done.
 async fn handled(state: &Arc<State>, cmd: &Value, at: &When) -> Value {
-    let Some(verb) = cmd["cmd"].as_str().and_then(Verb::of_ipc) else { return fail("usage", 2, NO_APP_GIVEN) };
+    let Some(verb) = cmd["cmd"].as_str().and_then(Verb::of_ipc) else { return fail("usage", 2, UNKNOWN_CMD) };
     let own = state.cfg.lock().unwrap().id.clone();
     let who = Who { caller: term_id(&cmd["caller"]).map(Into::into), from: own.clone(), approval: None };
     let mut v = match target(state, &cmd["device"]) {
@@ -363,8 +368,8 @@ async fn send(state: &State, id: &str, (text, chat): (&str, &str), who: &Who, at
         return fail("busy", 11, NOT_TAKEN);
     }
     // Not begun when it could not be seen to its end: the answer would have to be "unsure".
-    if at.left().is_some_and(|left| left < SEND_WAIT) {
-        return fail("busy", 11, BUSY_NOW);
+    if at.left().is_some_and(|left| left < SEND_LEAST) {
+        return fail("busy", 11, LATE);
     }
     let r = ran(state, Verb::Send, json!({"verb": "send", "app": id, "text": text, "chat": chat}), SEND_WAIT, at).await;
     // The name the app gives the conversation, which the wait and the read compare with.
@@ -717,6 +722,7 @@ verb=$(printf '%s' "$req" | sed -n 's/^.*"verb":"\([a-z]*\)".*$/\1/p')
 [ -f "$d/app-$verb.hang" ] && exec sleep 1000
 [ -f "$d/app-$verb.sleep" ] && sleep "$(cat "$d/app-$verb.sleep")"
 cat "$d/app-$verb.out"
+echo $? > "$d/app-$verb.cat"
 exit "$(cat "$d/app-$verb.code")"
 "#;
 
@@ -1158,6 +1164,8 @@ exit "$(cat "$d/app-$verb.code")"
     #[tokio::test]
     async fn what_is_missing_is_usage() {
         let d = mac(ID, "Mac-A").await;
+        let r = handle(&d.svc.state, &json!({"cmd": "app_nope"}), std::future::pending()).await;
+        assert_eq!(r, fail("usage", 2, UNKNOWN_CMD));
         for cmd in [
             json!({"cmd": "app_send", "text": "x", "chat": "c"}),
             json!({"cmd": "app_send", "app": "", "text": "x", "chat": "c"}),
@@ -1421,11 +1429,12 @@ exit "$(cat "$d/app-$verb.code")"
     async fn a_send_without_the_time_to_finish_is_not_begun() {
         let d = mac(ID, "Mac-A").await;
         let args = json!({"app": "claude", "text": SECRET, "chat": CHAT});
-        let at = When::by(Instant::now() + SEND_WAIT - Duration::from_secs(1));
+        let at = When::by(Instant::now() + SEND_LEAST - Duration::from_secs(1));
         let r = local(&d.svc.state, Verb::Send, &args, &Who::default(), &at).await;
-        assert_eq!((&r["error"], &r["code"]), (&json!("busy"), &json!(11)));
+        assert_eq!((&r["error"], &r["code"], &r["detail"]), (&json!("busy"), &json!(11), &json!(LATE)));
         assert_eq!(verbs(&asked(&d)), ["ls"]);
-        let at = When::by(Instant::now() + SEND_WAIT + Duration::from_secs(5));
+        // With a little more it goes, given what is left.
+        let at = When::by(Instant::now() + SEND_LEAST + Duration::from_secs(5));
         assert_eq!(local(&d.svc.state, Verb::Send, &args, &Who::default(), &at).await["ok"], true);
         assert_eq!(verbs(&asked(&d)), ["ls", "send"]);
     }
@@ -1462,6 +1471,8 @@ exit "$(cat "$d/app-$verb.code")"
         let d = mac(ID, "Mac-A").await;
         says_text(&d, "ls", &format!("{}\n{}", apps(), "x".repeat(3 << 20)), 0);
         assert_eq!(app(&d, json!({"cmd": "app_ls"})).await["ok"], true);
+        // What came after it was taken all the same: the host could write it all.
+        assert_eq!(std::fs::read_to_string(d.dir.path().join("app-ls.cat")).unwrap().trim(), "0");
         says_text(&d, "ls", &format!("{{\"ok\":true,\"apps\":[],\"x\":\"{}\"}}\n", "x".repeat(1 << 20)), 0);
         assert_eq!(app(&d, json!({"cmd": "app_ls"})).await["error"], "host");
     }

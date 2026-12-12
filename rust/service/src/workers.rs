@@ -421,7 +421,7 @@ impl std::error::Error for NotStarted {}
 const APP_LINE_MAX: u64 = 1 << 20;
 
 /// `rapp-host app` (`crate::app_cmd`) with `request` on its stdin, which is then closed: the first line it prints (at most
-/// [`APP_LINE_MAX`] bytes; nothing after it is read), as JSON, and its exit code. After `wait` it is killed. Neither the request
+/// [`APP_LINE_MAX`] bytes; what follows is read to the end and thrown away), as JSON, and its exit code. After `wait` it is killed. Neither the request
 /// nor the reply goes into any log: they have the words sent and read. The error is [`NotStarted`] when it was asked nothing.
 pub(crate) async fn run_app(state: &State, request: &Value, wait: Duration) -> Result<(Value, i32)> {
     use tokio::io::AsyncReadExt;
@@ -435,9 +435,12 @@ pub(crate) async fn run_app(state: &State, request: &Value, wait: Duration) -> R
         let _ = stdin.write_all(request.as_bytes()).await;
         let _ = stdin.shutdown().await;
     };
+    // What follows the line is taken too, and thrown away: a host that writes more is not stopped by a closed pipe.
     let take = async move {
-        let mut line = Vec::new();
-        BufReader::new(stdout.take(APP_LINE_MAX)).read_until(b'\n', &mut line).await.map(|_| line)
+        let (mut line, mut out) = (Vec::new(), BufReader::new(stdout));
+        (&mut out).take(APP_LINE_MAX).read_until(b'\n', &mut line).await?;
+        tokio::io::copy(&mut out, &mut tokio::io::sink()).await?;
+        Ok::<_, std::io::Error>(line)
     };
     let ran = async move {
         let ((), line) = tokio::join!(give, take);
