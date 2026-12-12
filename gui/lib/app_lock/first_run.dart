@@ -4,7 +4,7 @@ import '../hub_client.dart';
 import '../ui/tokens.dart';
 import 'app_lock.dart';
 import 'lock_keypad.dart';
-import 'lock_screen.dart';
+import 'pin_input.dart';
 
 /// The first time (or the first run after an update): whose computer this is, then a password typed twice. 「以后再说」
 /// sets no lock. Rules (length, the short-password reminder) are the hub's; this only asks and passes them on.

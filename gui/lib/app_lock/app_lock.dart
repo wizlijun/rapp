@@ -21,6 +21,7 @@ class AppLock extends ChangeNotifier {
   LockStatus? _status;
   bool _open = false;
   bool _firstRun = false;
+  bool _settingUp = false; // a setup from the first-run screen is out or done, waiting for [finishFirstRun]
   Future<LockChecked>? _checking;
   DateTime? _awayAt, _lastTick, _waitUntil;
   int _waitTotal = 0;
@@ -68,7 +69,11 @@ class AppLock extends ChangeNotifier {
       return;
     }
     _status = s;
-    if (s.state == 'none') _firstRun = true;
+    if (s.state == 'none') {
+      _firstRun = true;
+    } else if (!_settingUp) {
+      _firstRun = false; // set elsewhere meanwhile (`rapp lock set`): the lock screen asks for it
+    }
     if (s.state == 'broken') _open = false;
     if (s.state == 'waiting') {
       _startWait(s.waitSecs);
@@ -101,7 +106,14 @@ class AppLock extends ChangeNotifier {
   /// First setup (Task 6's `lock_setup`): [owner] is mine | public | skipped, [pin] null for skipped. The first-run
   /// screen stays up until [finishFirstRun], so it can still say something about the new password.
   Future<LockStatus> setup(String owner, String? pin) async {
-    final s = await _hub.lockSetup(owner, pin);
+    _settingUp = true;
+    final LockStatus s;
+    try {
+      s = await _hub.lockSetup(owner, pin);
+    } on HubException {
+      _settingUp = false;
+      rethrow;
+    }
     _status = s;
     notifyListeners();
     return s;
@@ -110,6 +122,7 @@ class AppLock extends ChangeNotifier {
   /// The first-run screen is done: the lock just set is open (a skipped one never closes).
   void finishFirstRun() {
     _firstRun = false;
+    _settingUp = false;
     _open = true;
     notifyListeners();
   }

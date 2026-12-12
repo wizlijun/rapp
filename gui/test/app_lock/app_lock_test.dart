@@ -132,6 +132,27 @@ void main() {
     expect(lock.blocked, true);
   });
 
+  test('a lock set elsewhere while the first-run question is up ends the question: the lock screen asks', () async {
+    final rig = LockRig(status: lockEvent('none', owner: null, after: 0));
+    final lock = rig.lock();
+    await lock.refresh();
+    expect(lock.firstRun, true);
+    rig.status = lockEvent('locked');
+    await lock.refresh();
+    expect((lock.firstRun, lock.blocked), (false, true));
+  });
+
+  test('a refresh between setup and finishFirstRun keeps the first-run screen', () async {
+    final rig = LockRig(status: lockEvent('none', owner: null, after: 0));
+    final lock = rig.lock();
+    await lock.refresh();
+    await lock.setup('mine', 'hunter22');
+    await lock.refresh();
+    expect(lock.firstRun, true);
+    lock.finishFirstRun();
+    expect(lock.blocked, false);
+  });
+
   test('first run: setup keeps the first-run screen until finishFirstRun, then opens', () async {
     final rig = LockRig(status: lockEvent('none', owner: null, after: 0));
     final lock = rig.lock();

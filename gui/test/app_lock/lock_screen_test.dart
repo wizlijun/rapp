@@ -95,6 +95,49 @@ void main() {
     });
   });
 
+  testWidgets('AltGr (Ctrl+Alt on Windows) types its character; Ctrl and ⌘ shortcuts type nothing', (tester) async {
+    final (rig, _) = await _locked(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altRight);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyQ, character: '@');
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altRight);
+    await tester.pump();
+    expect(_dots, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA, character: 'a');
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV, character: 'v');
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump();
+    expect(_dots, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(rig.checks.single['pin'], '@');
+  });
+
+  testWidgets('screen readers do not read the locked app', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final (rig, _) = await _locked(tester, disableAnimations: true);
+    expect(find.bySemanticsLabel('里面的按钮'), findsNothing);
+    await _type(tester, 'hunter22');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    rig.answer('open');
+    await _answered(tester);
+    expect(find.bySemanticsLabel('里面的按钮'), findsOneWidget);
+    semantics.dispose();
+  });
+
+  testWidgets('a lock set elsewhere while the first-run question is up: a refresh brings the lock screen', (tester) async {
+    final (rig, lock) = await _locked(tester, status: lockEvent('none', owner: null, after: 0));
+    expect(find.text('这是谁的电脑？'), findsOneWidget);
+    rig.status = lockEvent('locked');
+    await lock.refresh();
+    await tester.pump();
+    expect(find.text('这是谁的电脑？'), findsNothing);
+    expect(find.text('输入密码'), findsOneWidget);
+  });
+
   group('phone', () {
     testWidgets('number pad first with ✓ and ABC; ABC brings the system keyboard and 123; a real key folds the pad; the field brings it back', (tester) async {
       _phone(tester);
