@@ -86,20 +86,11 @@ class PhoneCardKit {
       key: ValueKey(key2),
       state: state,
       key2: key2,
-      // Words that did not go wait in the session's own writing panel.
-      keeper: () => (text) => state.keepWords('${t.device}/${t.term}', text),
       send: (text, voice) {
-        void kept(bool ok) {
-          if (!ok) state.keepWords('${t.device}/${t.term}', text);
-        }
-
         if (revise) {
-          unawaited(_revised(item, replies.revise(item.id, t, seq, keys, text).then((ok) {
-            kept(ok);
-            return ok;
-          })));
+          unawaited(_revised(item, replies.revise(item.id, t, seq, keys, text)));
         } else {
-          unawaited(replies.say(item.id, t, text, seq: saySeq).then(kept));
+          unawaited(replies.say(item.id, t, text, seq: saySeq));
         }
         return null;
       },
@@ -131,7 +122,7 @@ class PhoneCardKit {
     bool Function() mounted,
   ) async {
     final ok = await nav.replies.keys(item.id, t, seq, keys, doneWord: '已发出');
-    if (!ok) return state.keepWords('${t.device}/${t.term}', text);
+    if (!ok) return;
     final eid = item.pointsEid;
     if (eid != null) nav.replies.markEid(eid);
     if (mounted()) editIn(item, text);

@@ -109,9 +109,7 @@ class VoiceHotkey {
   String toString() => 'VoiceHotkey(${toJson()})';
 }
 
-/// [interrupt] is not the gate's: Dart sends it in place of the `cancel` a lost keyboard gives, so that the words
-/// stay (only the user's own cancel drops them).
-enum VoiceKeyPhase { start, release, cancel, edit, interrupt }
+enum VoiceKeyPhase { start, release, cancel, edit }
 
 enum VoiceGateInputKind { down, up, pointer, scroll, elapsed, resign, ended }
 

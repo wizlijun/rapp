@@ -87,8 +87,7 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     }
     if (sid != null && step.voice != null) {
       if (step.voice == VoiceKeyPhase.start) _voiceHeld = null;
-      // A lost keyboard (or link) is not the user's 取消: the words stay.
-      _emit(VoiceKeyEvent(sid, input == VoiceGateInput.resign ? VoiceKeyPhase.interrupt : step.voice!));
+      _emit(VoiceKeyEvent(sid, step.voice!));
     }
     return step;
   }
