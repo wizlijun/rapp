@@ -96,19 +96,7 @@ class ModelMark extends StatelessWidget {
       letterSpacing: 0,
       color: look.text,
     );
-    final radius = BorderRadius.circular(math.min(t.r, 3));
-    Widget box = DecoratedBox(
-      decoration: BoxDecoration(
-        color: look.fill,
-        border: look.dashed ? null : Border.all(color: look.border),
-        borderRadius: radius,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: modelMarkPad),
-        child: Center(widthFactor: 1, child: Text(info.text, maxLines: 1, softWrap: false, style: words)),
-      ),
-    );
-    if (look.dashed) box = CustomPaint(foregroundPainter: ModelDashedFrame(look.border, radius.topLeft.x), child: box);
+    final box = _modelBox(t, look, info.text, words);
     final vendor = info.vendor;
     return ExcludeSemantics(
       child: Row(
@@ -134,6 +122,39 @@ class ModelMark extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// The box itself: [text] in [words], drawn as [look] says.
+Widget _modelBox(RappTokens t, ModelBoxLook look, String text, TextStyle words) {
+  final radius = BorderRadius.circular(math.min(t.r, 3));
+  final box = DecoratedBox(
+    decoration: BoxDecoration(
+      color: look.fill,
+      border: look.dashed ? null : Border.all(color: look.border),
+      borderRadius: radius,
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: modelMarkPad),
+      child: Center(widthFactor: 1, child: Text(text, maxLines: 1, softWrap: false, style: words)),
+    ),
+  );
+  return look.dashed ? CustomPaint(foregroundPainter: ModelDashedFrame(look.border, radius.topLeft.x), child: box) : box;
+}
+
+/// A tier on its own, its word (顶级, 强, 中, 轻) in the box a card's mark has at that tier: how the Host settings'
+/// 模型 tab shows a row's tier.
+class ModelTierBox extends StatelessWidget {
+  const ModelTierBox(this.tier, {super.key});
+  final Tier tier;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final look = modelBoxLook(ModelMarkInfo(text: tierWord(tier), tier: tier, spoken: tierWord(tier)), t);
+    final base = Theme.of(context).textTheme.bodySmall ?? DefaultTextStyle.of(context).style;
+    final words = base.copyWith(fontSize: modelMarkFontSize, fontWeight: FontWeight.w500, height: 1, letterSpacing: 0, color: look.text);
+    return SizedBox(height: modelMarkHeight(context), child: _modelBox(t, look, tierWord(tier), words));
   }
 }
 

@@ -87,7 +87,7 @@ class Identified {
 }
 
 class ModelTable {
-  ModelTable._(this.date, this.models, this.tiers, this.defaults, this._detect, this.vendorNames);
+  ModelTable._(this.date, this.models, this.tiers, this.defaults, this._detect, this.vendorNames, this.efforts);
 
   /// When the table was last checked against the makers' pages.
   final String date;
@@ -101,6 +101,9 @@ class ModelTable {
   final Map<Vendor, RegExp> _detect;
   final Map<Vendor, String> vendorNames;
 
+  /// The depths each maker has (spec §1), least first; all six where the table does not say.
+  final Map<Vendor, List<Effort>> efforts;
+
   /// The table this run uses; null until it is read (a card then writes ?).
   static ModelTable? current;
 
@@ -111,6 +114,7 @@ class ModelTable {
     final defaults = <Vendor, Tier>{};
     final detect = <Vendor, RegExp>{};
     final names = <Vendor, String>{};
+    final efforts = <Vendor, List<Effort>>{};
     for (final v in (j['vendors'] as List).cast<Map<String, dynamic>>()) {
       final vendor = vendorOf(v['id'] as String);
       if (vendor == null) continue;
@@ -133,11 +137,16 @@ class ModelTable {
       });
       tiers[vendor] = t;
       defaults[vendor] = tierOf(v['default'] as String) ?? Tier.strong;
+      final e = [for (final x in (v['efforts'] as List?) ?? const []) ?effortOfAbbr('$x')];
+      efforts[vendor] = e.isEmpty ? Effort.values : (e..sort((a, b) => a.index.compareTo(b.index)));
     }
-    return ModelTable._(j['date'] as String, models, tiers, defaults, detect, names);
+    return ModelTable._(j['date'] as String, models, tiers, defaults, detect, names, efforts);
   }
 
   TableModel? model(String id) => models.where((m) => m.id == id).firstOrNull;
+
+  /// The table's model [raw] names: by its id, else as [identify] reads it.
+  TableModel? modelOf(String raw) => model(raw.trim().toLowerCase()) ?? identify(raw).model;
 
   /// Each maker's default: its 强 tier's model·depth.
   ModelPick defaultOf(Vendor v) => tiers[v]![defaults[v]!]!;
@@ -220,6 +229,23 @@ class ModelPolicy {
     }
     return model.tier;
   }
+}
+
+/// The policy of a Host's confirmed rows (its component's `detail.models`: `[{vendor, model, effort, tier}]`) over
+/// [table]; null when it has none the table knows. A row whose maker, model, depth or tier is not known is left out.
+ModelPolicy? policyOfRows(ModelTable table, Object? rows) {
+  if (rows is! List) return null;
+  final out = <ModelPick, Tier>{};
+  for (final r in rows) {
+    if (r is! Map) continue;
+    final vendor = vendorOf('${r['vendor']}');
+    final model = r['model'] is String ? table.modelOf(r['model'] as String) : null;
+    final effort = effortOfAbbr('${r['effort']}') ?? parseEffort('${r['effort']}');
+    final tier = tierOf('${r['tier']}');
+    if (vendor == null || model == null || model.vendor != vendor || effort == null || tier == null) continue;
+    out[ModelPick(vendor, model.id, effort)] = tier;
+  }
+  return out.isEmpty ? null : ModelPolicy(table, out);
 }
 
 /// What a card's mark shows (spec §4): [vendor]'s icon (none: not known), [text] (\`Op·H\`, \`?\`), the tier's look

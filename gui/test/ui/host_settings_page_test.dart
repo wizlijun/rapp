@@ -12,6 +12,7 @@ import 'package:rapp/host_soul.dart';
 import 'package:rapp/components_model.dart';
 import 'package:rapp/host_profile_model.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/model_tier.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/service_client.dart';
@@ -21,6 +22,7 @@ import 'package:rapp/ui/host_profile_page.dart';
 import 'package:rapp/ui/host_cron_dialog.dart';
 import 'package:rapp/ui/host_settings_page.dart';
 import 'package:rapp/ui/main_state.dart';
+import 'package:rapp/ui/model_mark.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/step_slider.dart';
 import 'package:rapp/ui/tokens.dart';
@@ -137,18 +139,43 @@ class FakeLink implements HostSettingsLink {
   /// host_get answers once this completes, when set.
   Completer<void>? gate;
 
+  /// MODELS.md as host_get says it; null: a device from before the model policy.
+  Map<String, dynamic>? models = modelsFixture();
+
+  /// What the Host writes into MODELS.md just before the next write from the page (which then comes back stale).
+  Map<String, dynamic>? modelsByHost;
+
   @override
   Future<Map<String, dynamic>> hostGet(String deviceId) async {
     if (gate case final g?) await g.future;
     if (getError != null) throw getError!;
     // Another directory has a rapp-host.json once it was put to work.
     final c = dir == '/Users/x/rapp/agent/dev1' ? config : (inits.isEmpty ? null : {'version': 1, 'profile': movedProfile ?? inits.last});
-    return {'ok': true, 'dir': dir, 'config': c, 'rev': c == null ? null : 'r1', 'harnesses': ['claude', 'codex'], if (!noTable) 'tools': hostToolsFixture, 'soul': ?soul, 'cron': ?cron, ...extra};
+    return {'ok': true, 'dir': dir, 'config': c, 'rev': c == null ? null : 'r1', 'harnesses': ['claude', 'codex'], if (!noTable) 'tools': hostToolsFixture, 'soul': ?soul, 'cron': ?cron, 'models': ?models, ...extra};
   }
 
   @override
   Future<Map<String, dynamic>> hostSet(String deviceId, Map body) async {
     hostSets.add(body);
+    if (body['models'] case final Map w) {
+      if (modelsByHost case final h?) {
+        models = h;
+        modelsByHost = null;
+      }
+      final m = models!;
+      if (w['rev'] != m['rev']) return {'ok': false, 'error': 'stale', 'models': m};
+      final rows = w['rows'];
+      models = {
+        ...m,
+        'rev': '${m['rev']}+',
+        'rows': ?rows,
+        'uses': ?w['uses'],
+        if (rows != null) 'errors': [],
+        'confirmed': w['confirm'] == true || (m['confirmed'] == true && rows == null),
+        'draft': false,
+      };
+      return {'ok': true, 'models': models};
+    }
     if (body['soul'] case final Map s) {
       final levels = {...(soul!['levels'] as Map), ...(s['levels'] as Map)};
       soul = {'file': 'SOUL.md', 'rev': 's2', 'levels': levels};
@@ -249,6 +276,22 @@ class FakeLink implements HostSettingsLink {
     return f();
   }
 }
+
+/// MODELS.md as host_get says it: rApp's draft, three rows, not confirmed.
+Map<String, dynamic> modelsFixture({List<Map<String, dynamic>>? rows, List<Map<String, dynamic>> errors = const [], bool confirmed = false}) => {
+      'file': 'MODELS.md',
+      'rev': 'm1',
+      'rows': rows ??
+          [
+            {'vendor': 'anthropic', 'model': 'claude-opus-5-5', 'effort': 'H', 'tier': 'strong'},
+            {'vendor': 'anthropic', 'model': 'claude-sonnet-5-5', 'effort': 'H', 'tier': 'mid'},
+            {'vendor': 'openai', 'model': 'gpt-6.2-sol', 'effort': 'H', 'tier': 'strong'},
+          ],
+      'uses': '- 写代码：强\n- 查资料：中',
+      'confirmed': confirmed,
+      'draft': !confirmed,
+      'errors': errors,
+    };
 
 /// SOUL.md's levels as host_get says them: every trait, null when not set.
 Map<String, dynamic> soulFixture(Map<String, int> set) =>
@@ -535,6 +578,10 @@ void main() {
           expectFits(tester, '档案');
           expect(x(tester, '工作量'), greaterThan(x(tester, '身份') + 300));
         }
+        await tester.tap(tab(modelsTab));
+        await tester.pump();
+        expect(tester.takeException(), isNull, reason: modelsTab);
+        expect(x(tester, '哪类活用哪一档'), greaterThan(x(tester, 'MODELS') + 300));
         await tester.tap(tab(soulTab));
         await tester.pump();
         expectFits(tester, soulTab);
@@ -1290,7 +1337,7 @@ void main() {
     expectFits(tester, '灵魂矩阵 landscape');
     await show(tester, FakeLink(), size: const Size(834, 1194));
     expect([for (final w in tester.widgetList<InkWell>(find.byWidgetPredicate((w) => w is InkWell && '${w.key}'.contains('host-tab-')))) '${w.key}'],
-        ["[<'host-tab-档案'>]", "[<'host-tab-灵魂矩阵'>]", "[<'host-tab-巡检'>]", "[<'host-tab-岗位'>]"]);
+        ["[<'host-tab-档案'>]", "[<'host-tab-灵魂矩阵'>]", "[<'host-tab-模型'>]", "[<'host-tab-巡检'>]", "[<'host-tab-岗位'>]"]);
     await tester.tap(tab('灵魂矩阵'));
     await tester.pump();
     expect(find.byType(StepSlider), findsNWidgets(12));
@@ -1353,12 +1400,179 @@ void main() {
     await show(tester, FakeLink(), size: const Size(390, 844));
     expect(tester.takeException(), isNull);
     expect(find.text('这一期工时'), findsOneWidget);
-    for (final name in ['灵魂矩阵', '巡检', '岗位', '档案']) {
+    expect(tester.state<ScrollableState>(find.descendant(of: find.byKey(const Key('host-tabs-scroll')), matching: find.byType(Scrollable))).position.maxScrollExtent, 0,
+        reason: 'all five tabs show');
+    for (final name in ['灵魂矩阵', '模型', '巡检', '岗位', '档案']) {
       await tester.tap(tab(name));
       await tester.pump();
       expect(tester.takeException(), isNull, reason: name);
     }
     expect(find.text('14 天在岗 · 平均 88%'), findsOneWidget);
+  });
+
+  group('模型 (model tier spec §5)', () {
+    final table = ModelTable.parse(File('assets/model_tiers.json').readAsStringSync());
+    final saved = ModelTable.current;
+    setUp(() => ModelTable.current = table);
+    tearDown(() => ModelTable.current = saved);
+
+    Future<void> open(WidgetTester tester, FakeLink link, {Size size = const Size(1194, 834)}) async {
+      await show(tester, link, size: size);
+      await tester.tap(tab(modelsTab));
+      await tester.pump();
+    }
+
+    Finder row(String which) => find.byKey(Key('models-row-$which'));
+    Map? sent(FakeLink link) => link.hostSets.lastOrNull?['models'] as Map?;
+
+    testWidgets('rows with the maker, the model, the depth and the tier; 确认 sends the rev and confirm', (tester) async {
+      final link = FakeLink();
+      await open(tester, link);
+      expect(tester.takeException(), isNull);
+      expect(find.text('Opus 5.5 · H'), findsOneWidget);
+      expect(find.text('GPT-6.2 Sol · H'), findsOneWidget);
+      expect(find.descendant(of: row('anthropic/claude-opus-5-5·H'), matching: find.byKey(const Key('vendor-mark-anthropic'))), findsOneWidget);
+      expect(find.descendant(of: row('anthropic/claude-sonnet-5-5·H'), matching: find.text('中')), findsOneWidget);
+      expect(find.byType(ModelTierBox), findsNWidgets(3));
+      expect(find.text('- 写代码：强\n- 查资料：中'), findsOneWidget);
+      expect(find.text(hostModelsUnconfirmedText), findsOneWidget);
+      await tester.tap(find.byKey(const Key('models-confirm')));
+      await tester.pump();
+      await tester.pump();
+      expect(link.hostSets, [
+        {'models': {'rev': 'm1', 'confirm': true}},
+      ]);
+      expect(find.text(hostModelsConfirmedText), findsOneWidget);
+      expect(find.byKey(const Key('models-confirm')), findsNothing);
+      // Not the page's 写入.
+      expect(find.byKey(const Key('host-changes')), findsNothing);
+    });
+
+    testWidgets('a row tapped: another tier sends every row with confirm; 删除 drops it', (tester) async {
+      final link = FakeLink();
+      await open(tester, link);
+      await tester.tap(row('anthropic/claude-sonnet-5-5·H'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('models-tier-top')));
+      await tester.pumpAndSettle();
+      expect(sent(link), {
+        'rev': 'm1',
+        'rows': [
+          {'vendor': 'anthropic', 'model': 'claude-opus-5-5', 'effort': 'H', 'tier': 'strong'},
+          {'vendor': 'anthropic', 'model': 'claude-sonnet-5-5', 'effort': 'H', 'tier': 'top'},
+          {'vendor': 'openai', 'model': 'gpt-6.2-sol', 'effort': 'H', 'tier': 'strong'},
+        ],
+        'confirm': true,
+      });
+      expect(find.descendant(of: row('anthropic/claude-sonnet-5-5·H'), matching: find.text('顶级')), findsOneWidget);
+      await tester.tap(row('openai/gpt-6.2-sol·H'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('models-delete')));
+      await tester.pumpAndSettle();
+      expect(sent(link)!['rev'], 'm1+');
+      expect((sent(link)!['rows'] as List).length, 2);
+      expect(row('openai/gpt-6.2-sol·H'), findsNothing);
+    });
+
+    testWidgets('加一个: 强·H and 中·H first, MX, 0 and L folded under 更多; the pick goes in at the table\'s tier', (tester) async {
+      final link = FakeLink()
+        ..models = modelsFixture(rows: [
+          {'vendor': 'anthropic', 'model': 'claude-haiku-5-5', 'effort': 'M', 'tier': 'light'},
+        ]);
+      await open(tester, link);
+      await tester.tap(find.byKey(const Key('models-add')));
+      await tester.pumpAndSettle();
+      final keys = [
+        for (final w in tester.widgetList(find.byWidgetPredicate((w) => '${w.key}'.contains('models-add-option-anthropic/'))))
+          (w.key! as ValueKey<String>).value.substring('models-add-option-'.length),
+      ];
+      expect(keys.take(2), ['anthropic/claude-opus-5-5·H', 'anthropic/claude-sonnet-5-5·H']);
+      expect(keys, isNot(contains('anthropic/claude-haiku-5-5·M')));
+      expect(keys.where((k) => k.endsWith('·MX') || k.endsWith('·0') || k.endsWith('·L')), isEmpty);
+      await tester.ensureVisible(find.byKey(const Key('models-add-more-anthropic')));
+      await tester.tap(find.byKey(const Key('models-add-more-anthropic')));
+      await tester.pumpAndSettle();
+      final fable = find.byKey(const Key('models-add-option-anthropic/claude-fable-5-2·MX'));
+      await tester.ensureVisible(fable);
+      await tester.tap(fable);
+      await tester.pumpAndSettle();
+      expect(sent(link), {
+        'rev': 'm1',
+        'rows': [
+          {'vendor': 'anthropic', 'model': 'claude-haiku-5-5', 'effort': 'M', 'tier': 'light'},
+          {'vendor': 'anthropic', 'model': 'claude-fable-5-2', 'effort': 'MX', 'tier': 'top'},
+        ],
+        'confirm': true,
+      });
+      expect(find.text('Fable 5.2 · MX'), findsOneWidget);
+    });
+
+    testWidgets('哪类活用哪一档: edited in a dialog of several lines, sent with confirm', (tester) async {
+      final link = FakeLink();
+      await open(tester, link);
+      await tester.tap(find.byKey(const Key('models-uses')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('host-ask-field')), '- 都用强\n- 批量的用轻');
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(sent(link), {'rev': 'm1', 'uses': '- 都用强\n- 批量的用轻', 'confirm': true});
+      expect(find.text('- 都用强\n- 批量的用轻'), findsOneWidget);
+    });
+
+    testWidgets('lines not read: listed, 确认 greyed; 删掉读不懂的行 writes the rows unconfirmed', (tester) async {
+      final link = FakeLink()
+        ..models = modelsFixture(errors: [
+          {'line': 9, 'text': '| Anthropic | opus |', 'why': '要有 4 格：厂家、型号、深度、档'},
+        ]);
+      await open(tester, link);
+      expect(find.text(hostModelsErrorsText), findsOneWidget);
+      expect(find.text('第 9 行：| Anthropic | opus |（要有 4 格：厂家、型号、深度、档）'), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('models-confirm'))).onPressed, isNull);
+      // Rows are not edited while lines are unread: writing them would drop those lines unseen.
+      expect(tester.widget<InkWell>(row('anthropic/claude-opus-5-5·H')).onTap, isNull);
+      await tester.tap(find.byKey(const Key('models-drop-bad')));
+      await tester.pump();
+      await tester.pump();
+      expect(sent(link), {'rev': 'm1', 'rows': modelsFixture()['rows']});
+      expect(find.text(hostModelsUnconfirmedText), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('models-confirm'))).onPressed, isNotNull);
+    });
+
+    testWidgets('stale: the page takes what the Host wrote and says so', (tester) async {
+      final link = FakeLink();
+      await open(tester, link);
+      link.modelsByHost = {
+        ...modelsFixture(rows: [
+          {'vendor': 'deepseek', 'model': 'deepseek-v4-pro', 'effort': 'H', 'tier': 'strong'},
+        ]),
+        'rev': 'm7',
+      };
+      await tester.tap(find.byKey(const Key('models-confirm')));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(hostModelsStaleText), findsOneWidget);
+      expect(find.text('DeepSeek V4 Pro · H'), findsOneWidget);
+      expect(find.text('Opus 5.5 · H'), findsNothing);
+      await tester.tap(find.byKey(const Key('models-confirm')));
+      await tester.pump();
+      await tester.pump();
+      expect(sent(link), {'rev': 'm7', 'confirm': true});
+      expect(find.text(hostModelsConfirmedText), findsOneWidget);
+    });
+
+    testWidgets('a device from before it: greyed, says to upgrade', (tester) async {
+      final link = FakeLink()..models = null;
+      await open(tester, link);
+      expect(find.text(hostOldText), findsOneWidget);
+      expect(tester.widget<TextButton>(find.byKey(const Key('models-add'))).onPressed, isNull);
+      expect(find.byKey(const Key('models-confirm')), findsNothing);
+    });
+
+    testWidgets('a phone: one column', (tester) async {
+      await open(tester, FakeLink(), size: const Size(390, 844));
+      expect(tester.takeException(), isNull);
+      expect(tester.getTopLeft(find.text('USES')).dy, greaterThan(tester.getTopLeft(find.text('MODELS')).dy));
+    });
   });
 
   group('写入即生效 (apply-now spec §3)', () {

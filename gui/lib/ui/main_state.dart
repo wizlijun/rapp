@@ -36,7 +36,7 @@ import '../host_presence.dart';
 import '../host_profile_model.dart';
 import '../host_settings_model.dart' show HostActResult, askHostAct, hostActWhy, hostBusyWord;
 import '../hub_client.dart';
-import '../model_tier.dart' show AiRun, ModelPolicy;
+import '../model_tier.dart' show AiRun, ModelPolicy, ModelTable, policyOfRows;
 import '../state/state_out.dart' show AppReport;
 import '../state/device_names.dart';
 import '../pages/sync_section.dart' show sizeOver, bytesText;
@@ -2857,8 +2857,23 @@ class MainState extends ChangeNotifier {
   }
 
   /// The tiers device [deviceId]'s Host confirmed (its 模型策略, model-tier spec §5), for the model marks of the cards
-  /// of that device; null: the table's own tiers. Not fetched yet: always null.
-  ModelPolicy? modelPolicyOf(String deviceId) => null;
+  /// of that device: the rows its Host component's list item carries (`detail.models`, only once the owner confirmed
+  /// them); null: the table's own tiers.
+  ModelPolicy? modelPolicyOf(String deviceId) {
+    final comps = deviceId == localLoadId ? monitor?.components : hub?.components[deviceId];
+    final detail = comps?.where((c) => c['id'] == 'host').firstOrNull?['detail'];
+    final rows = detail is Map ? detail['models'] : null;
+    final table = ModelTable.current;
+    final was = _policies[deviceId];
+    // A new list brings new rows: the same ones are the same policy.
+    if (was != null && identical(was.rows, rows) && identical(was.table, table)) return was.policy;
+    final p = table == null ? null : policyOfRows(table, rows);
+    _policies[deviceId] = (rows: rows, table: table, policy: p);
+    return p;
+  }
+
+  /// Each device's policy, and the rows and table it was made of.
+  final _policies = <String, ({Object? rows, ModelTable? table, ModelPolicy? policy})>{};
 
   int windowsOf(String key) {
     final r = _records[key];

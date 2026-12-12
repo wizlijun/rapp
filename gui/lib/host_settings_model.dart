@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'host_soul.dart';
+import 'model_tier.dart';
 import 'ui/components_page.dart';
 
 /// A slider's stops (Host settings spec §3.4): [values] on the file's side, [words] what each stop says.
@@ -815,6 +816,120 @@ Future<String?> writeDraft(
   }
   if (failed.isEmpty && !stale) return null;
   return [...failed, if (stale) hostStaleText].join('；');
+}
+
+// ---- 模型 (model tier spec §5) ----
+
+/// One row of MODELS.md's table, as the device says it: a maker's id, a model's id, a depth (0 L M H XH MX) and a tier
+/// (top strong mid light).
+class HostModelRow {
+  const HostModelRow(this.vendor, this.model, this.effort, this.tier);
+  final String vendor, model, effort, tier;
+
+  static HostModelRow? from(Object? v) {
+    if (v is! Map) return null;
+    final [a, b, c, d] = [for (final k in ['vendor', 'model', 'effort', 'tier']) v[k]];
+    if (a is! String || b is! String || c is! String || d is! String) return null;
+    return HostModelRow(a, b, c, d);
+  }
+
+  Map<String, String> toJson() => {'vendor': vendor, 'model': model, 'effort': effort, 'tier': tier};
+
+  /// The same maker, model and depth: what the table has once.
+  bool sameAs(HostModelRow o) => o.vendor == vendor && o.model == model && o.effort == effort;
+
+  HostModelRow withTier(String t) => HostModelRow(vendor, model, effort, t);
+}
+
+/// A line of the table the device could not read: its number, as it is written, and why.
+typedef HostModelsBad = ({int line, String text, String why});
+
+/// MODELS.md as `host_get` (or a `host_set`) said it: its revision, the rows, 「哪类活用哪一档」 (null: not there),
+/// whether the owner confirmed it and whether it is still rApp's draft, the lines not read; [problem] when it could not
+/// be read at all.
+class HostModels {
+  const HostModels({this.rev, this.rows = const [], this.uses, this.confirmed = false, this.draft = false, this.errors = const [], this.problem});
+
+  factory HostModels.from(Map m) {
+    if (m['error'] case final String e) return HostModels(problem: e);
+    return HostModels(
+      rev: m['rev'] as String?,
+      rows: [for (final r in _list(m['rows'])) ?HostModelRow.from(r)],
+      uses: m['uses'] as String?,
+      confirmed: m['confirmed'] == true,
+      draft: m['draft'] == true,
+      errors: [
+        for (final e in _list(m['errors']))
+          if (e is Map) (line: _int(e['line'], 0), text: '${e['text'] ?? ''}', why: '${e['why'] ?? ''}'),
+      ],
+    );
+  }
+
+  final String? rev;
+  final List<HostModelRow> rows;
+  final String? uses;
+  final bool confirmed, draft;
+  final List<HostModelsBad> errors;
+  final String? problem;
+
+  /// 确认 can be pressed: every line read, and at least one row.
+  bool get canConfirm => problem == null && errors.isEmpty && rows.isNotEmpty;
+}
+
+/// The 模型 tab's words.
+const hostModelsUnconfirmedText = 'Host 标的这一版还没确认，确认后才生效';
+const hostModelsConfirmedText = '已确认，卡片和派小弟按这一版';
+const hostModelsErrorsText = '表里有读不懂的行，先改好再确认';
+const hostModelsEmptyText = '表里还没有模型，加一个再确认';
+const hostModelsStaleText = 'Host 刚改过，已刷新';
+const hostModelsNoUsesText = '还没写';
+
+/// `host_set`'s body for the model policy: `models` alone, at [m]'s revision; [rows] and [uses] when they change,
+/// [confirm] to record the rows as the owner's.
+Map<String, dynamic> hostModelsBody(HostModels m, {List<HostModelRow>? rows, String? uses, bool confirm = false}) => {
+      'models': {
+        'rev': m.rev,
+        if (rows != null) 'rows': [for (final r in rows) r.toJson()],
+        'uses': ?uses,
+        if (confirm) 'confirm': true,
+      },
+    };
+
+/// Writes [body] through [hostSet]: what MODELS.md is now ([now]; null when the device did not say), and what to tell
+/// the owner ([said]; null when it went).
+Future<({HostModels? now, String? said})> writeHostModels(Future<Map<String, dynamic>> Function(Map) hostSet, Map body,
+    {String oldWho = '这台设备'}) async {
+  try {
+    final r = await hostSet(body);
+    final now = r['models'] is Map ? HostModels.from(r['models'] as Map) : null;
+    if (r['error'] == 'stale') return (now: now, said: hostModelsStaleText);
+    if (r['error'] != null || r['ok'] == false) return (now: now, said: '模型没写成：${r['error'] ?? '未知错误'}');
+    // An ok with nothing back: a service on the way dropped it, nothing was written.
+    if (now == null) return (now: null, said: '模型没写成：$oldWho的 rApp 版本太旧，升级后再改');
+    return (now: now, said: null);
+  } catch (e) {
+    return (now: null, said: '模型没写成：${_why(e)}');
+  }
+}
+
+/// 「加一个」's choices: each maker of [table], its models at each depth it has, in the tier the table puts them, but
+/// those [have] lists; in [pickerOrder] (more go under 「更多」).
+List<({Vendor vendor, List<PickOption> first, List<PickOption> more})> hostModelChoices(ModelTable table, List<HostModelRow> have) {
+  final defaults = ModelPolicy.defaults(table);
+  return [
+    for (final v in Vendor.values)
+      if (table.efforts[v] case final efforts?)
+        () {
+          final options = <PickOption>[
+            for (final m in table.models.where((m) => m.vendor == v))
+              for (final e in efforts)
+                if (!have.any((r) => r.vendor == v.name && r.model == m.id && r.effort == e.abbr))
+                  (pick: ModelPick(v, m.id, e), tier: defaults.tierOf(m, e) ?? m.tier),
+          ];
+          final o = pickerOrder(options);
+          return (vendor: v, first: o.first, more: o.more);
+        }(),
+  ];
 }
 
 /// The file the service writes [bytes] to (`edit::avatar_name`): by their first bytes.

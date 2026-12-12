@@ -54,7 +54,15 @@
           "M"
         ]
       },
-      "default": "strong"
+      "default": "strong",
+      "efforts": [
+        "0",
+        "L",
+        "M",
+        "H",
+        "XH",
+        "MX"
+      ]
     },
     {
       "id": "openai",
@@ -102,7 +110,15 @@
           "M"
         ]
       },
-      "default": "strong"
+      "default": "strong",
+      "efforts": [
+        "0",
+        "L",
+        "M",
+        "H",
+        "XH",
+        "MX"
+      ]
     },
     {
       "id": "google",
@@ -156,7 +172,13 @@
           "M"
         ]
       },
-      "default": "strong"
+      "default": "strong",
+      "efforts": [
+        "L",
+        "M",
+        "H",
+        "XH"
+      ]
     },
     {
       "id": "deepseek",
@@ -196,7 +218,13 @@
           "L"
         ]
       },
-      "default": "strong"
+      "default": "strong",
+      "efforts": [
+        "0",
+        "L",
+        "H",
+        "MX"
+      ]
     }
   ],
   "clis": [
