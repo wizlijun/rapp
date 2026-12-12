@@ -688,16 +688,13 @@ void main() {
     await g.up();
     await tester.pump(const Duration(seconds: 3));
     expect(find.byKey(const Key('voice-hint')), findsNothing);
-    rs.composer.draft = '';
-    rs.composer.open = false;
-    await tester.pump();
 
     g = await press(tester);
     voice.onError!('failed');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.descendant(of: find.byKey(const Key('voice-hint')), matching: find.text('没听清')), findsOneWidget);
-    expect(rs.composer.draft, '');
+    expect(rs.composer.draft, '你好', reason: 'nothing more was kept');
     expect(sends(), isEmpty);
     await g.up();
     await tester.pump(const Duration(seconds: 2));
