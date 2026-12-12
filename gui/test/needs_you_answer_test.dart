@@ -126,6 +126,17 @@ void main() {
         'ps': {'state': 'blocked', 'app': app, 'kind': 'permission', 'seq': 3, 'ask': ask},
       };
 
+  testWidgets('an ask card of rapp: the allow button says the card\'s word, and sends rapp\'s keys', (tester) async {
+    await setUp(tester, {
+      ...plainRapp(9),
+      'card': {'by': 'zsh-11', 'host': true, 'plain': true, 'allow': '允许使用'},
+    });
+    expect(inRow(find.text('允许使用')), findsOneWidget);
+    expect(inRow(find.text('允许这一次')), findsNothing);
+    await tap(tester, '允许使用');
+    expect(replies().single, containsPair('keys', ['Rapp-Allow-Once']));
+  });
+
   testWidgets('a card of rapp: says what it wants to run, 允许这一次 and 拒绝 send rapp\'s keys, 打开 stays', (tester) async {
     await setUp(tester, rapp(9));
     expect(inRow(find.text('zsh-11 想在 a 运行 ls · 要你允许')), findsOneWidget);

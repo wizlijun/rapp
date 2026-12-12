@@ -125,6 +125,7 @@ class ReplyActions extends StatelessWidget {
           final (allow, deny) = (reply.allow!, reply.deny!);
           children.add(_SaysNo(
             armKey: _arm,
+            allowWord: reply.allowWord ?? '允许这一次',
             risky: reply.risk != null,
             onDeny: (said) => _keys(deny, '已拒绝', text: said.trim().isEmpty ? null : said.trim()),
             onAllow: () => _keys(allow, '已允许'),
@@ -238,10 +239,13 @@ class ReplyActions extends StatelessWidget {
   }
 }
 
-/// 「拒绝」 with a sentence for the one who asked, and 「允许这一次」: a card of rapp (exec-permission spec §4.7).
+/// 「拒绝」 with a sentence for the one who asked, and 「允许这一次」 (or the card's own word): a card of rapp
+/// (exec-permission spec §4.7).
 class _SaysNo extends StatefulWidget {
-  const _SaysNo({required this.armKey, required this.risky, required this.onDeny, required this.onAllow});
+  const _SaysNo(
+      {required this.armKey, required this.allowWord, required this.risky, required this.onDeny, required this.onAllow});
   final Object armKey;
+  final String allowWord;
   final bool risky;
   final void Function(String said) onDeny;
   final VoidCallback onAllow;
@@ -274,7 +278,7 @@ class _SaysNoState extends State<_SaysNo> {
           Expanded(child: PhoneHoldButton(label: '拒绝', armKey: widget.armKey, onSend: () => widget.onDeny(_said.text))),
           const SizedBox(width: 12),
           Expanded(
-            child: PhoneHoldButton(label: '允许这一次', armKey: widget.armKey, primary: true, risky: widget.risky, onSend: widget.onAllow),
+            child: PhoneHoldButton(label: widget.allowWord, armKey: widget.armKey, primary: true, risky: widget.risky, onSend: widget.onAllow),
           ),
         ]),
       ),

@@ -89,8 +89,10 @@
 
 规格 `docs/superpowers/specs/2026-12-12-rapp-app-commands-design.md`（0.1 优先），计划 `docs/superpowers/plans/2026-12-12-rapp-app-commands-a-exec.md`，验收 `…-a-acceptance.md`。Sonnet 写的旧实现（第 1、2 段）已撤下换成这一版。
 
-- [ ] 命令层（服务、`rapp app` 命令、东家点头、两边记录）：计划另写，做完才算能用
-- [ ] 命令层的服务只在「上一句成功发出、还没取走」时才让 `wait`/`read`（执行层按原文找那句，发失败后再读会读到上一句的回复）
+- [x] 命令层（服务、`rapp app` 命令、东家点头、两边记录）：feat/app-cmd，计划 `…-b-commands.md`，验收 `…-b-acceptance.md`
+- [ ] 发版后用装好的 rApp 实测：Host 终端里 `rapp app send` 出卡、点「允许使用」后同一个 app 不再出卡；Grok Bot 每句都出卡；辅助功能授权跟着服务走
+- [ ] Grok Bot 当月额度用完了（界面 Monthly spend limit reached），恢复后整条链路再走一遍；Claude 也走一遍整条链路
+- [ ] 发版说明提一句：旧版 app 上，Host 的「允许使用」卡片按钮还显示「允许这一次」，点了会长期放行
 - [ ] 装好的 rApp 由服务拉起 `rapp-host app` 时，辅助功能授权是否跟着走（发版后真机验）
 - [ ] 没测：窗口在另一个桌面；没开始的新对话（单测有）
 

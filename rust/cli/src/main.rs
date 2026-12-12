@@ -2,6 +2,7 @@
 //! The service's `local/` directory is found the way the service finds it (`$RAPP_HOME`, the
 //! `data-root` pointer, `~/rapp`); `$RAPP_LOCAL` names it directly (for tests).
 
+mod app;
 mod args;
 mod auth;
 mod center;
@@ -103,6 +104,9 @@ async fn main() {
         Err(line) => {
             if let Some(json) = term::asked(&argv) {
                 term::bad_usage(json, &line);
+            }
+            if let Some(json) = app::asked(&argv) {
+                app::bad_usage(json, &line);
             }
             // An agent asking for JSON gets its usage error as JSON too.
             let own = argv.iter().take_while(|a| *a != "--").any(|a| a == "--json");
@@ -212,6 +216,7 @@ async fn main() {
         Cmd::Emit { .. } => emit::run(cmd).await,
         Cmd::Res { what, json } => res::run(what, json).await,
         Cmd::Term { what, json } => term::run(what, json).await,
+        Cmd::App { what, json } => app::run(what, json).await,
         Cmd::TermRestore { list, forget, picks } => term_restore(list, forget, picks).await,
         Cmd::Update { what, yes, timeout, json } => update::run(what, yes, timeout, out::Out { json }).await,
         Cmd::Owner { name } => owner_cmd(name),

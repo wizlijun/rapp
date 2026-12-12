@@ -108,6 +108,9 @@ pub enum Op {
         caller: Option<FarCaller>,
         args: Value,
     },
+    /// `rapp app` from a terminal of another device, for an app on this Mac: `verb` is `ls`, `send`, `wait` or `read`,
+    /// `args` what it takes (the app, the text, the chat). An older device answers "unknown op" and does nothing.
+    AppCmd { verb: String, args: Value },
     /// Restore saved terminals (those of `keys`; none given: all of them), opened with `app`.
     RestoreTerms {
         #[serde(default)]
@@ -450,10 +453,11 @@ pub enum Op {
 
 impl Op {
     /// Whether it may go out at most once: done twice, an `open` makes two terminals and a `send` types twice; a second
-    /// `host_act` restarts the Host again or runs another round.
+    /// `host_act` restarts the Host again or runs another round; an app's `send` says the same thing twice.
     pub fn once(&self) -> bool {
         match self {
             Op::TermCmd { cmd, .. } => matches!(cmd.as_str(), "open" | "send" | "end" | "park" | "resume"),
+            Op::AppCmd { verb, .. } => verb == "send",
             Op::ResLink { .. } => true,
             Op::HostAct { .. } => true,
             // A second `start` opens a second terminal; a second `apply` is refused, but is recorded as a failure.
@@ -900,6 +904,22 @@ mod tests {
         assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
         // What else changes something goes as it did.
         assert!(!Op::ResPut { term: "t".into(), name: "a".into(), size: 1, offset: 0, mtime: 0, again: false }.once());
+    }
+
+    #[test]
+    fn app_cmd_wire() {
+        for verb in ["ls", "send", "wait", "read"] {
+            let v = json!({"op":"app_cmd","verb":verb,"args":{"app":"claude","text":"hi","chat":"c"}});
+            let op = Op::AppCmd { verb: verb.into(), args: json!({"app":"claude","text":"hi","chat":"c"}) };
+            assert_eq!(serde_json::to_value(&op).unwrap(), v);
+            assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+            // Only a `send` types into the app: done twice, it says the same thing twice.
+            assert_eq!(op.once(), verb == "send", "{verb}");
+        }
+        let v = json!({"op":"app_cmd","verb":"ls","args":{}});
+        let op = Op::AppCmd { verb: "ls".into(), args: json!({}) };
+        assert_eq!(serde_json::to_value(&op).unwrap(), v);
+        assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
     }
 
     #[test]

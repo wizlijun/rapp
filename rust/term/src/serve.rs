@@ -269,6 +269,18 @@ enum Req {
         #[serde(flatten)]
         text: commands::Text,
     },
+    /// May the command run in `caller` use `key` for `text`: a card on that terminal for a person, or at once for the
+    /// Host what is let through ([`commands::AskReq`]). `here`: as for `say`; when not given, as last heard.
+    Ask {
+        #[serde(default)]
+        here: Option<String>,
+        #[serde(default)]
+        caller: Option<Caller>,
+        #[serde(default)]
+        far: Option<Far>,
+        #[serde(flatten)]
+        ask: commands::AskReq,
+    },
     Read {
         term: String,
         #[serde(default)]
@@ -787,6 +799,22 @@ impl Worker {
                 let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
                 let v = match cfg {
                     Ok(_) => self.say(who, &here, &term, &text, closed(&mut r)).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Ask { here, caller, far, ask } => {
+                let here = match here.filter(|h| !h.is_empty()) {
+                    Some(h) => {
+                        self.heard_here(&h);
+                        h
+                    }
+                    // Only this machine's own service asks: a caller with no `far` is one of this device's.
+                    None => lock(&self.here).clone().or_else(|| caller.as_ref().filter(|_| far.is_none()).map(|c| c.dev.clone())).unwrap_or_default(),
+                };
+                let who = commands::Asker::new(&here, caller.as_ref(), far.as_ref());
+                let v = match cfg {
+                    Ok(_) => self.ask(who, &ask, closed(&mut r)).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await

@@ -351,7 +351,7 @@ class _NeedsList extends StatelessWidget {
           style: TextStyle(color: outcome.failed ? t.warn : t.text, fontWeight: FontWeight.w600));
     } else {
       final yes = allow == null ? null : send('allow', allow, '已允许');
-      final yesWord = reply.lasting ? '允许' : '允许这一次';
+      final yesWord = reply.allowWord ?? (reply.lasting ? '允许' : '允许这一次');
       act = Wrap(spacing: 8, runSpacing: 4, children: [
         if (allow != null)
           risk != null

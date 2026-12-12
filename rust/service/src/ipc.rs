@@ -243,6 +243,21 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                         }
                         reply
                     }
+                    // `rapp app`, for this device or another.
+                    "app_ls" | "app_send" | "app_wait" | "app_read" => {
+                        let mut gone = false;
+                        let left = async {
+                            left(lines.get_mut()).await;
+                            gone = true;
+                        };
+                        let reply = crate::app_cmd::handle(state, &cmd, left).await;
+                        if gone {
+                            // Closed altogether, most likely.
+                            let _ = write_json(&mut w, &reply).await;
+                            return Ok(());
+                        }
+                        reply
+                    }
                     "term_open" => {
                         let mut req = json!({"op": "open", "app": cmd["app"].as_str().unwrap_or("")});
                         for k in ["shell", "from"] {

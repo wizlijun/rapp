@@ -858,7 +858,7 @@ impl Worker {
         }
         let key = gated::open_key(name, cwd, argv);
         if let Some(card) = self.gate.same(who.map(|w| w.caller), None, None, Some(&key)) {
-            return self.open_result(&card.target.id, hold, gone.as_mut()).await;
+            return self.open_result(&card.target.id, card.wid, hold, gone.as_mut()).await;
         }
         let (st, line) = match self.open_for(who, name, cwd, argv, no_pin, gone.as_mut()).await {
             Ok(x) => x,
@@ -1245,7 +1245,7 @@ impl Worker {
 }
 
 mod gated;
-pub(crate) use gated::answers_permission;
+pub(crate) use gated::{answers_permission, AskReq};
 
 #[cfg(test)]
 mod tests {

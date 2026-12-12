@@ -12,8 +12,24 @@ import '../ui/tokens.dart';
 
 const trustNote = '放开的种类只对这台的 Host 生效，别的终端照样要问你。追不回的删改、花钱、以你的名义对外、改安全设置本身，这 4 类永远要问，放不开。';
 
-Future<void> openTrustPage(BuildContext context, TrustSource source) =>
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => TrustPage(source: source)));
+/// [deviceNameOf]: a device's name by its id, null when it is not known (an app let through names the device it is on).
+Future<void> openTrustPage(BuildContext context, TrustSource source, {String? Function(String id)? deviceNameOf}) =>
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => TrustPage(source: source, deviceNameOf: deviceNameOf)));
+
+/// The apps `rapp app` knows, by id, as a person calls them.
+const _appNames = {'claude-desktop': 'Claude', 'antigravity-app': 'Antigravity', 'grok-bot': 'Grok Bot'};
+
+/// An app let through for the Host (`app:<device id>/<app id>`) in words; null for any other kind. An app or a device
+/// not known here is called by its id.
+String? trustAppLabel(String kind, String? Function(String id)? deviceNameOf) {
+  if (!kind.startsWith('app:')) return null;
+  final rest = kind.substring(4);
+  final slash = rest.indexOf('/');
+  if (slash <= 0 || slash == rest.length - 1) return null;
+  final device = rest.substring(0, slash), app = rest.substring(slash + 1);
+  return '让 Host 用 ${deviceNameOf?.call(device) ?? device} 上的 ${_appNames[app] ?? app}';
+}
 
 /// This machine's page; null when this app has no service of its own here.
 TrustSource? localTrustSource(MainState state) {
@@ -128,7 +144,7 @@ class TrustDevicesPage extends StatelessWidget {
             key: Key('trust-device-$name'),
             title: Text(name, style: TextStyle(color: t.text)),
             trailing: Icon(Icons.chevron_right, color: t.muted),
-            onTap: () => openTrustPage(context, s),
+            onTap: () => openTrustPage(context, s, deviceNameOf: state.knownName),
           ),
         const SizedBox(height: 16),
         Text(trustNote, style: TextStyle(color: t.muted)),
@@ -138,8 +154,11 @@ class TrustDevicesPage extends StatelessWidget {
 }
 
 class TrustPage extends StatefulWidget {
-  const TrustPage({super.key, required this.source});
+  const TrustPage({super.key, required this.source, this.deviceNameOf});
   final TrustSource source;
+
+  /// A device's name by its id; null when it is not known.
+  final String? Function(String id)? deviceNameOf;
 
   @override
   State<TrustPage> createState() => _TrustPageState();
@@ -216,7 +235,7 @@ class _TrustPageState extends State<TrustPage> {
       if (k == kind) return l;
     }
     if (kind.startsWith('lit:')) return '这一条命令：${text ?? kind}';
-    return kind;
+    return trustAppLabel(kind, widget.deviceNameOf) ?? kind;
   }
 
   @override
