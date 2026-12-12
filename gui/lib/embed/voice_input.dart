@@ -479,7 +479,9 @@ class VoiceInput extends ChangeNotifier {
           finalMs: (args['final_ms'] as num?)?.toInt(),
         );
       case 'error':
-        _finish(_text); // what was heard is not thrown away with the recogniser
+        // What was heard stays readable for the hold, which keeps it (voice-keep): the recogniser stopping loses
+        // nothing that was already on show.
+        _finish(_text);
         onError?.call('${args['code'] ?? ''}');
     }
     return null;

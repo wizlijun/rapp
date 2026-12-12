@@ -591,20 +591,21 @@ List<Widget> composerLayer(
   final both = Listenable.merge([session, session.composer, state.composerZoom, state.stageSide]);
   const rowRight = 12.0;
   final ios = touchPlatform(defaultTargetPlatform);
-  // What holds the voice button keeps its state over a reconnect's new sid: a hold and its words go on.
-  final slot = state.slotOf(session.sid);
+  // Keyed by the session's record, not its sid: a reconnect's new sid is the same session, and the hold to talk (with
+  // what is being said) goes on over it (voice-keep). The panel itself is still per sid (its dispose hands its text over).
+  final stays = ValueKey(state.stageKeyOf(session.sid));
   return [
     Positioned.fill(
-      // Keyed, as the offline bar comes and goes before it in the same Stack: it must not be remounted for that.
+      // Keyed: the terminal's offline bar comes and goes in front of it in the same Stack, which must not remount it.
       key: const ValueKey('composer-input'),
       // Files dropped on it find the session by this (FileDrops).
       child: MetaData(metaData: session, child: _InputStage(
-        key: ValueKey(slot),
+        key: stays,
         state: state,
         session: session,
         port: port,
         buttons: (hold) => InputDock(
-          key: ValueKey(slot),
+          key: stays,
           state: state,
           session: session,
           port: port,
@@ -699,7 +700,7 @@ Widget _cornerRow(BuildContext context, MainState state, RemoteSession session, 
               defaultTargetPlatform == TargetPlatform.windows) &&
           state.voice != null
       ? DesktopVoice(
-          key: ValueKey(state.slotOf(session.sid)),
+          key: ValueKey(state.stageKeyOf(session.sid)),
           state: state,
           session: session,
           port: port,
@@ -961,7 +962,7 @@ class _InputStageState extends State<_InputStage> {
             state: widget.state, session: widget.session, port: widget.port, text: text, voice: VoiceOrigin(heard: heard)),
         edit: (text, heard) {
           final c = widget.session.composer;
-          unawaited(c.keep(text));
+          unawaited(c.keep(text, said: true));
           // Words said into a password field are not learned, even once the focus has left it (D7).
           c.pendingHeard = widget.session.secureFocus ? null : heard;
           c.open = true;
@@ -973,7 +974,7 @@ class _InputStageState extends State<_InputStage> {
         log: widget.state.voiceLog,
         keeper: () => widget.state.voiceKeeper(widget.session.sid),
         backup: () => widget.state.voiceBackup(widget.session.sid),
-        offline: () => widget.state.linkLost(widget.session.sid),
+        offline: () => widget.state.linkDown(widget.session.sid),
         wouldTidy: (text) => widget.state.tidyOf(widget.session.sid).would(text),
         onPress: () => widget.state.tidyIfAny(widget.session.sid)?.interrupt(),
         prefetch: (t) => t == null
