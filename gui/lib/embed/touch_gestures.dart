@@ -20,6 +20,10 @@ const pinchSlop = 12.0;
 const twoTapTime = Duration(milliseconds: 250);
 const twoTapSlop = 8.0;
 
+/// A finger that stays put this long after its press went out is a long press: where [TouchGestures.onLongPress] is
+/// set (the picture, not the terminal, which selects there) it is a right click, as a mouse's right button is.
+const longPressAfter = Duration(milliseconds: 400);
+
 /// A second tap landing within this long of the first one's lift, and within [doubleTapSlop] of it, is a double tap
 /// (only where [TouchGestures.onDoubleTap] is set: the phone's picture, 7b).
 const doubleTapTime = Duration(milliseconds: 300);
@@ -78,6 +82,12 @@ class TouchGestures {
   /// Set: a quick second tap near the first is this, never a press on A (the phone's picture toggles 铺满 / 整张, 7b).
   /// The first tap went to A as a tap already. Null: every tap is a press.
   void Function(Offset at)? onDoubleTap;
+
+  /// Set: a finger held still [longPressAfter] after its press went out (T9). The finger is let go of: its press ends
+  /// here (the callback finishes it), and its later moves and lift are ignored. Null: a hold is just a held press.
+  void Function(Offset at)? onLongPress;
+  Timer? _holdTimer;
+  Offset _holdAt = Offset.zero;
 
   /// The last one-finger tap's lift (time and place), and the finger now down as the second of a double tap.
   Duration? _tapAt;
@@ -186,7 +196,24 @@ class TouchGestures {
   void _flush() {
     final e = _pending;
     _dropPending();
-    if (e != null && sink.press(e)) _pressed = e.pointer;
+    if (e != null && sink.press(e)) {
+      _pressed = e.pointer;
+      if (onLongPress != null) {
+        _holdAt = e.localPosition;
+        _holdTimer = Timer(longPressAfter, () {
+          _holdTimer = null;
+          if (_pressed == null) return;
+          _pressed = null;
+          _tapAt = null;
+          onLongPress?.call(_holdAt);
+        });
+      }
+    }
+  }
+
+  void _cancelHold() {
+    _holdTimer?.cancel();
+    _holdTimer = null;
   }
 
   void _dropPending() {
@@ -227,7 +254,10 @@ class TouchGestures {
       _flush();
     }
     if (e.pointer == _panning) return sink.pan(e.localPosition - before);
-    if (e.pointer == _pressed) sink.drag(e);
+    if (e.pointer == _pressed) {
+      if ((e.localPosition - _holdAt).distance > touchSlop) _cancelHold();
+      sink.drag(e);
+    }
   }
 
   /// One counted finger of a two-finger gesture moved; the centre moved by [delta]. Taken up at the batch's end.
@@ -339,9 +369,11 @@ class TouchGestures {
       return;
     }
     final p = _pending;
+    if (e.pointer == _pressed || p?.pointer == e.pointer) _cancelHold();
     if (p?.pointer == e.pointer) {
       if (e is PointerCancelEvent) return _dropPending(); // T6
       _flush();
+      _cancelHold(); // a tap lifts at once
       if (_pressed != e.pointer) return; // the sink pressed nothing: nothing to release
       _pressed = null;
       _tapAt = e.timeStamp;
@@ -412,6 +444,7 @@ class TouchGestures {
   /// Drops everything in flight and emits nothing; fingers still down are ignored until they lift.
   void reset() {
     _dropPending();
+    _cancelHold();
     _touches.clear();
     _pressed = null;
     _second = null;
