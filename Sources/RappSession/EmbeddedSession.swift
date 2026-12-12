@@ -111,16 +111,24 @@ public final class EmbeddedSession {
     }
 
     public func send(_ m: Message) {
-        run {
-            guard !self.linkDown else { return }
-            if case let .key(code, mods, true) = m, self.autoEnglish, self.remoteAscii == false,
-               !(54...63).contains(code), mods & (1 << 20) == 0 {
-                self.link.send(.selectInput(id: ""))
-                self.remoteAscii = true
-            }
-            if m.isUserInput { self.probe.input(now: self.now()) }
-            self.link.send(m)
+        run { self.sendNow(m) }
+    }
+
+    private func sendNow(_ m: Message) {
+        guard !linkDown else { return }
+        guard case let .key(code, modifiers, down) = m else { return deliver(m) }
+        if pasting { return waitingKeys.append(m) }
+        key(code, modifiers, down, m)
+    }
+
+    private func deliver(_ m: Message) {
+        if case let .key(code, mods, true) = m, autoEnglish, remoteAscii == false,
+           !(54...63).contains(code), mods & (1 << 20) == 0 {
+            link.send(.selectInput(id: ""))
+            remoteAscii = true
         }
+        if m.isUserInput { probe.input(now: now()) }
+        link.send(m)
     }
 
     public func setStream(mode: Mode, fps: UInt8, choice: DensityChoice, pinned: Bool = false, focus: Bool = false) {
@@ -154,21 +162,124 @@ public final class EmbeddedSession {
         }
     }
 
+    // MARK: The clipboard (SF-261212-04)
+
+    /// When the remote's copies come to this device and this device's text goes there.
+    public let clipboardGate = ClipboardGate()
+
+    /// The session that has this machine's clipboard, when this one is another screen of it; nil otherwise.
+    public func setClipboard(active: Bool, via: EmbeddedSession? = nil) {
+        clipboardGate.setActive(active)
+        run { self.clipboardVia = via }
+    }
+
+    private weak var clipboardVia: EmbeddedSession?
+    private var pasting = false
+    private var ownPasteKey = false
+    private var waitingKeys = [Message]()
+    /// ⌘V pastes in flight, by `paste` seq. Their numbers stay clear of the composer's.
+    private var pushes = [UInt32: (String) -> Void]()
+    private var pushSeq: UInt32 = 0x8000_0000
+    /// How long a `pasted` is waited for; tests shorten it.
+    var pushTimeout: TimeInterval = 5
+
+    /// A key on its way to A. ⌘V first puts this device's text there (R3); the keys typed meanwhile wait.
+    private func key(_ code: UInt16, _ modifiers: UInt64, _ down: Bool, _ message: Message) {
+        guard down else {
+            // The V of a paste that went as a `paste` message never went down there.
+            if code == 9, ownPasteKey { ownPasteKey = false; return }
+            return deliver(message)
+        }
+        let gate = (clipboardVia ?? self).clipboardGate
+        guard ClipboardGate.isPasteKey(code, modifiers), gate.readsLocal() else {
+            gate.key(code, modifiers)
+            return deliver(message)
+        }
+        let types = pasteboard.types
+        let concealed = isConcealedClip(types: types)
+        var text: String?
+        if !concealed {
+            switch pasteDecision(types: types, text: pasteboard.string) {
+            case let .inlineText(s), let .textChunk(s): text = s
+            default: break
+            }
+        }
+        let step = gate.paste(text, concealed: concealed)
+        if step != .key { ownPasteKey = true }
+        switch step {
+        case .key: deliver(message)
+        case .secret: hint(ClipboardGate.pasteSecretText)
+        case .tooLong: hint(ClipboardGate.pasteTooLongText)
+        case .push:
+            pasting = true
+            (clipboardVia ?? self).push(text!) { [weak self] error in
+                self?.run { self?.pushed(error, message) }
+            }
+        }
+    }
+
+    private func pushed(_ error: String, _ key: Message) {
+        pasting = false
+        if error == "no clipboard on this screen" {
+            // Another screen on its own: the key alone, as ever.
+            ownPasteKey = false
+            deliver(key)
+        } else if !error.isEmpty {
+            hint("粘贴没成功：\(error)")
+        }
+        while !pasting, !waitingKeys.isEmpty { sendNow(waitingKeys.removeFirst()) }
+    }
+
+    /// One `paste` of `text` on this link: A writes it to its clipboard and presses its paste key. `done` gets "" when
+    /// that went well.
+    private func push(_ text: String, done: @escaping (String) -> Void) {
+        run { [self] in
+            guard !linkDown else { return done("远端已断开") }
+            pushSeq &+= 1
+            let seq = pushSeq
+            pushes[seq] = done
+            queue.asyncAfter(deadline: .now() + pushTimeout) { [weak self] in self?.answered(seq, "没收到远端的确认") }
+            if !needsUpload(text) { return link.send(.paste(seq: seq, .text(text))) }
+            DispatchQueue.main.async { [self] in
+                transfers.upload(item: seq, kind: .text, uti: typeUTF8Text, name: "", data: .bytes(Array(text.utf8)),
+                                 label: "粘贴") { [weak self] result in
+                    self?.run {
+                        guard let self else { return }
+                        switch result {
+                        case .success: self.link.send(.paste(seq: seq, .item(seq)))
+                        case let .failure(failure): self.answered(seq, failure.reason)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// False when `seq` is not one of these pastes (or was answered already).
+    @discardableResult
+    private func answered(_ seq: UInt32, _ error: String) -> Bool {
+        guard let done = pushes.removeValue(forKey: seq) else { return false }
+        done(error)
+        return true
+    }
+
+    /// The strip says `text` for a while.
+    private func hint(_ text: String) {
+        showStatus(text)
+        queue.asyncAfter(deadline: .now() + staleClipHintFor) { [weak self] in
+            // Only if nothing newer (a transfer that started meanwhile) replaced it.
+            guard let self, !self.linkDown, self.shownStatus == text else { return }
+            self.showStatus(nil)
+        }
+    }
+
     /// Takes clip `id` onto B's clipboard, or (insert) hands it to `onInsert`. Text is immediate;
     /// anything fetched goes through the transfer queue, which lives on the main queue.
     public func pickClip(_ id: UInt32, insert: Bool) {
         run { [self] in
             guard !linkDown else { return }  // the session already shows it is disconnected
-            guard let info = history.info(id) else {
-                let text = "取用没成功：太旧了，远端已不保留"
-                showStatus(text)
-                queue.asyncAfter(deadline: .now() + staleClipHintFor) { [weak self] in
-                    // Only if nothing newer (a transfer that started meanwhile) replaced it.
-                    guard let self, !self.linkDown, self.shownStatus == text else { return }
-                    self.showStatus(nil)
-                }
-                return
-            }
+            guard let info = history.info(id) else { return hint("取用没成功：太旧了，远端已不保留") }
+            if !insert { clipboardGate.localWrote() }
             let hand: (ClipInfo, InsertPayload) -> Void = { [weak self] info, payload in
                 DispatchQueue.main.async { self?.onInsert?(info, payload) }
             }
@@ -303,12 +414,20 @@ public final class EmbeddedSession {
             onEvent?(.menu(items))
         case let .clip(id, info):
             history.add(id: id, info)
+            var text: String?, truncated = false
+            if case let .text(s, cut) = info { text = s; truncated = cut }
+            switch clipboardGate.clip(text, truncated: truncated) {
+            case .write: if let text { pasteboard.follow(text: text) }
+            case .tooLong: hint(ClipboardGate.clipTooLongText)
+            case .none: break
+            }
             onEvent?(.clips(history.entries.map { entry in
                 var pickable = true
                 if case .unsupported = entry.info { pickable = false }
                 return ClipRow(id: entry.id, title: historyTitle(entry.info), pickable: pickable, kind: clipKind(entry.info))
             }))
         case let .pasted(seq, error):
+            if answered(seq, error) { break }
             // The composer lives on main: hand it the values, not this queue's state.
             DispatchQueue.main.async { [weak self] in _ = self?.composer.pasted(seq: seq, error: error) }
         case let .error(reason):

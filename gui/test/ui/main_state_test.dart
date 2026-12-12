@@ -27,6 +27,7 @@ import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/lifecycle.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/pin_files.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/project_positions.dart';
 import 'package:rapp/ui/resources_state.dart';
@@ -2333,6 +2334,21 @@ void main() {
         a.flushMicrotasks();
         expect(t.sent.where((m) => m['cmd'] == 'open').last['app'], 'desktop:');
         expect(st.hostNotice, isNull);
+      });
+    });
+
+    test('the port is told which session is in use: none while the app is away or in the overview', () {
+      env((a, t, port, st, hints) {
+        final sid = st.currentRemote!.sid;
+        expect(port.inUse.last, sid);
+        st.clipboardLifecycle(AppLifecycleState.inactive);
+        expect(port.inUse.last, isNull);
+        st.clipboardLifecycle(AppLifecycleState.resumed);
+        expect(port.inUse.last, sid);
+        st.toggleOverview();
+        expect(port.inUse.last, isNull);
+        st.toggleOverview();
+        expect(port.inUse.last, sid);
       });
     });
 

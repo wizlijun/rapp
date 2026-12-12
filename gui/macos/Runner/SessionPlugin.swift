@@ -113,6 +113,9 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   private var banners = [Int64: String]()
   private var resignObserver: NSObjectProtocol?
   private var terminateObserver: NSObjectProtocol?
+  /// Dart's `clipboard_active`: the session in use on the stage and the one with its machine's clipboard.
+  private var clipboardWanted: (sid: Int64?, carrier: Int64?) = (nil, nil)
+  private var clipboardObservers: [NSObjectProtocol] = []
   #if os(macOS)
   private weak var view: NSView?
   private var scaleObserver: NSObjectProtocol?
@@ -174,6 +177,7 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     timer?.invalidate()
     if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
     if let terminateObserver { NotificationCenter.default.removeObserver(terminateObserver) }
+    clipboardObservers.forEach { NotificationCenter.default.removeObserver($0) }
     #if os(macOS)
     if let scaleObserver { NotificationCenter.default.removeObserver(scaleObserver) }
     if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
@@ -340,6 +344,10 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     case let .moveTopLeft(sid, window):
       live[sid]?.session.moveToTopLeft(window: window)
       result(nil)
+    case let .clipboardActive(sid, carrier):
+      clipboardWanted = (sid, carrier)
+      applyClipboard()
+      result(nil)
     case let .pictureFocus(sid, compose, voice):
       hold.focus(sid, compose: compose)
       if sid != focusedSid {
@@ -468,6 +476,7 @@ final class SessionPlugin: NSObject, FlutterPlugin {
       self?.channel.invokeMethod("window_visible", arguments: ["sid": sid, "visible": visible])
     }
     detached[sid] = session
+    applyClipboard()
     let payload = detachedPayload(sid: sid, detached: true, current: nil)
     channel.invokeMethod(payload.method, arguments: payload.args)
   }
@@ -480,6 +489,7 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     let current = session.lastKey
     if keysHolder == sid { releaseKeys() }
     session.close()
+    applyClipboard()
     // Focus stays within rapp: only when one of these windows had it does the main window take it.
     if wasKey { view?.window?.makeKeyAndOrderFront(nil) }
     let payload = detachedPayload(sid: sid, detached: false, current: current)
@@ -544,6 +554,13 @@ final class SessionPlugin: NSObject, FlutterPlugin {
         self.gateTimer = nil
       }
       self.releaseKeys()
+    }
+    // Which window has the keys decides whose copies reach this clipboard. Read once the change is over.
+    clipboardObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                          NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification].map { name in
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        DispatchQueue.main.async { self?.applyClipboard() }
+      }
     }
     // Quitting (⌘Q included): A gets the releases before the connections go.
     terminateObserver = NotificationCenter.default.addObserver(
@@ -852,6 +869,25 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     }
     live[sid] = Live(session: session, queue: queue)
     session.start()
+    applyClipboard()
+  }
+
+  /// SF-261212-04: the one session whose remote copies come to this clipboard. A detached window that has the keys
+  /// is it; else the one Dart names, while the main window has the keys (iOS: Dart knows by itself).
+  private func applyClipboard() {
+    var (sid, carrier) = clipboardWanted
+    #if os(macOS)
+    let key = NSApp.isActive ? NSApp.keyWindow : nil
+    if let key, let own = detached.first(where: { $0.value.owns(key) }) {
+      (sid, carrier) = (own.key, own.key)
+    } else if key == nil || key !== view?.window || sid.map({ detached[$0] != nil }) == true {
+      (sid, carrier) = (nil, nil)
+    }
+    #endif
+    let main = carrier.flatMap { live[$0]?.session }
+    for (s, entry) in live {
+      entry.session.setClipboard(active: s == carrier, via: s == sid && sid != carrier ? main : nil)
+    }
   }
 
   /// On main: keeps the session's textures in step with its windows, then tells Dart.

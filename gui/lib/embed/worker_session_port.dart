@@ -8,6 +8,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -18,6 +19,7 @@ import 'modifier_latch.dart';
 import 'composer_hotkey.dart';
 import 'voice_key_gate.dart';
 import 'linux_transfer.dart';
+import 'clipboard_gate.dart';
 import 'session_copy.dart';
 import 'session_host.dart';
 import 'session_link.dart';
@@ -167,6 +169,8 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     final s = _sessions[sid];
     if (s == null || s.closed) return null;
     args['sid'] = sid;
+    // A detached window's focus is not reported here: input on it shows someone is using it.
+    if (s.detached && (call.method == 'key' || call.method == 'mouse')) s.gate.touched();
     if (call.method == 'window_visible') {
       final visible = args['visible'];
       if (s.detached && visible is bool) {
@@ -463,9 +467,33 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     return copy;
   }
 
+  /// The session being used now and the one with its machine's clipboard (another screen's main one); null for none.
+  Object? _clipSid, _clipCarrier;
+
+  void _applyClipboard() {
+    final carrier = _sessions[_clipCarrier];
+    for (final s in _sessions.values) {
+      s.clipVia = null;
+      if (!identical(s, carrier)) s.gate.deactivate();
+    }
+    if (carrier == null) return;
+    carrier.gate.activate();
+    final used = _sessions[_clipSid];
+    if (used != null && !identical(used, carrier)) used.clipVia = carrier;
+  }
+
   @override
   Future<Object?> invoke(String method, Map<String, Object?> args) async {
+    if (method == 'clipboard_active') {
+      _clipSid = args['sid'];
+      _clipCarrier = args['carrier'];
+      _applyClipboard();
+      return null;
+    }
     if (method == 'copy_local') {
+      for (final s in _sessions.values) {
+        s.gate.localWrote();
+      }
       final copy = _copies[args['copy']];
       return copy != null && await host.writeClipboard(copy);
     }
@@ -578,6 +606,7 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
       _sessions[sid] = s;
       _watch(sid, s);
       s.send({'cmd': 'start', ...args, 'density': _density(args['density'])});
+      _applyClipboard();
       return null;
     }
     if (method == 'close' && _starting.contains(sid)) {
@@ -772,6 +801,7 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
               ),
             );
           } else {
+            s.gate.localWrote();
             await host.writeClipboard(copy);
           }
         } catch (e) {
@@ -1243,7 +1273,105 @@ class _Session {
   }
 
   void send(Map<String, Object?> args) {
+    if (args['cmd'] != 'key') return _write(args);
+    if (_pasting) {
+      _waitingKeys.add(args);
+    } else {
+      _key(args);
+    }
+  }
+
+  void _write(Map<String, Object?> args) {
     if (!closed && !disconnected) link.send(jsonEncode(args));
+  }
+
+  final gate = ClipboardGate(now: () => clock.now());
+
+  /// The session that has this machine's clipboard, when this one is another screen of it.
+  _Session? clipVia;
+  bool _pasting = false, _ownPasteKey = false;
+  final _waitingKeys = <Map<String, Object?>>[];
+
+  /// A key on its way to the remote. ⌘V first puts this device's text there (R3); the keys typed meanwhile wait.
+  void _key(Map<String, Object?> args) {
+    final code = args['keyCode'] as int?, mods = (args['modifiers'] as int?) ?? 0;
+    if (args['down'] == false) {
+      // The V of a paste that went as a `paste` message never went down there.
+      if (code != null && code == 9 && _ownPasteKey) {
+        _ownPasteKey = false;
+        return;
+      }
+      return _write(args);
+    }
+    final gate = (clipVia ?? this).gate;
+    if (code != null && isPasteKey(code, mods) && gate.readsLocal() && !closed && !disconnected) {
+      _pasting = true;
+      unawaited(_paste(args));
+      return;
+    }
+    if (code != null) gate.key(code, mods);
+    _write(args);
+  }
+
+  Future<void> _paste(Map<String, Object?> args) async {
+    // With no `down` the worker presses and releases; with it, an up of ours follows.
+    final single = args['down'] == true;
+    try {
+      SessionCopy? copy;
+      try {
+        copy = await host.readClipboard();
+      } catch (_) {}
+      if (closed || disconnected) return;
+      final via = clipVia ?? this;
+      final step = via.gate.paste(copy?.kind == 'text' ? copy!.text : null);
+      if (step != PasteStep.key && single) _ownPasteKey = true;
+      switch (step) {
+        case PasteStep.key:
+          _write(args);
+        case PasteStep.secret:
+          showStatus(pasteSecretText);
+        case PasteStep.tooLong:
+          showStatus(pasteTooLongText);
+        case PasteStep.push:
+          final error = await via._pasteText(copy!.text!);
+          if (error == 'no clipboard on this screen') {
+            // Another screen on its own: the key alone, as ever.
+            _ownPasteKey = false;
+            _write(args);
+          } else if (error.isNotEmpty) {
+            showStatus('粘贴没成功：$error');
+          }
+      }
+    } catch (e) {
+      showStatus('粘贴没成功：$e');
+    } finally {
+      _pasting = false;
+      while (!_pasting && _waitingKeys.isNotEmpty) {
+        _key(_waitingKeys.removeAt(0));
+      }
+    }
+  }
+
+  /// One `paste` of [text] here: the host writes it to its clipboard and presses its paste key. '' when done.
+  Future<String> _pasteText(String text) async {
+    final seq = _nextSeq++;
+    final source = <String, Object?>{};
+    final bytes = utf8.encode(text);
+    if (bytes.length < 60000) {
+      source['text'] = text;
+    } else {
+      final item = _nextItem++;
+      await transfers.upload(item: item, kind: 'text', uti: 'public.utf8-plain-text', name: '', bytes: bytes, file: null);
+      source['item'] = item;
+    }
+    final reply = Completer<String>();
+    _pastes[seq] = reply;
+    try {
+      _write({'cmd': 'paste', 'seq': seq, ...source});
+      return await reply.future.timeout(const Duration(seconds: 5), onTimeout: () => '没收到远端的确认');
+    } finally {
+      _pastes.remove(seq);
+    }
   }
 
   void publish() {
@@ -1285,14 +1413,16 @@ class _Session {
             );
             info['text'] = m['text'];
             info['truncated'] = m['truncated'];
-            if (info['kind'] == 'text') {
-              unawaited(
-                host
-                    .writeClipboard(
-                      SessionCopy('text', text: info['text'] as String),
-                    )
-                    .catchError((Object _) => false),
-              );
+            final text = info['kind'] == 'text' ? info['text'] as String? : null;
+            switch (gate.clip(text, truncated: info['truncated'] == true)) {
+              case ClipAction.write:
+                unawaited(
+                  host.writeClipboard(SessionCopy('text', text: text)).catchError((Object _) => false),
+                );
+              case ClipAction.tooLong:
+                showStatus(clipTooLongText);
+              case ClipAction.none:
+                break;
             }
             clips.remove(id);
             clips[id] = info;

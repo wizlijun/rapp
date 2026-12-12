@@ -9,7 +9,7 @@ import '../paths.dart';
 import '../platform_caps.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException;
-import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, StringCharacters;
+import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, StringCharacters, WidgetsBinding;
 
 import '../embed/composer_hotkey.dart';
 import '../embed/local_ime.dart';
@@ -497,6 +497,11 @@ class MainState extends ChangeNotifier {
     unawaited(recorder.sweep());
     unawaited(history.refresh()); // never throws; the panel's ↑ has what is read by then
     _bindDictation();
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      final now = WidgetsBinding.instance.lifecycleState;
+      _appInFront = now == null || now == AppLifecycleState.resumed;
+      _clipboardLife = AppLifecycleListener(onStateChange: clipboardLifecycle);
+    }
     // Tests never reach a real input method unless they pass one.
     final ime = localIme ?? (Platform.environment.containsKey('FLUTTER_TEST') ? const NoLocalIme() : localImeForPlatform());
     // No input method to switch (Windows, Android, tests): no intent, nothing queued, nothing to listen for.
@@ -2590,9 +2595,41 @@ class MainState extends ChangeNotifier {
     _syncPolicy();
     _syncDesktopTimer();
     // Every change of the current session or of detach state ends in a notify.
+    _syncClipboard();
     _applyFps();
     _syncTermFiles();
     super.notifyListeners();
+  }
+
+  // ---- clipboard (SF-261212-04) ----
+  bool _appInFront = true;
+  (Object?, Object?) _clipboardSent = (null, null);
+  AppLifecycleListener? _clipboardLife;
+
+  /// Away (another app or window has the keys), no session is in use: nothing of a remote's clipboard comes here.
+  void clipboardLifecycle(AppLifecycleState s) {
+    _appInFront = s == AppLifecycleState.resumed;
+    _syncClipboard();
+  }
+
+  /// Tells the port which session is being used: the picture on the stage, while the app is in front.
+  void _syncClipboard() {
+    final p = port;
+    if (p == null || _disposed) return;
+    final r = _appInFront ? _onStageRecord : null;
+    Object? sid, carrier;
+    if (r != null && r.phase == Phase.live && !isTermApp(r.app)) {
+      sid = carrier = r.sid;
+      // One clipboard for the machine: the main screen's session carries it.
+      if (isDesktopScreen(r.app)) {
+        for (final m in _records.values) {
+          if (m.id == r.id && m.app == 'desktop:' && m.phase == Phase.live && m.sid != null) carrier = m.sid;
+        }
+      }
+    }
+    if ((sid, carrier) == _clipboardSent) return;
+    _clipboardSent = (sid, carrier);
+    p.clipboardActive(sid, carrier: carrier);
   }
 
   // ---- phone form ----
@@ -9633,6 +9670,7 @@ class MainState extends ChangeNotifier {
     _voice?.dispose();
     dictation?.dispose();
     _imeResume?.dispose();
+    _clipboardLife?.dispose();
     imeIntent?.dispose();
     _voiceKeys.close();
     _voiceEnds.close();
