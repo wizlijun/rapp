@@ -1089,9 +1089,10 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       _copyHeld = false;
     }
     // A selection first: its copy, and Esc only clears it (C2, C3).
-    // Windows: Ctrl+C over a selection copies too. The selection goes with it, so the next Ctrl+C interrupts.
+    // Windows: Ctrl+C (and Ctrl+Insert) over a selection copies too. The selection goes with it, so the next Ctrl+C
+    // interrupts.
     if (windows &&
-        e.logicalKey == LogicalKeyboardKey.keyC &&
+        (e.logicalKey == LogicalKeyboardKey.keyC || e.logicalKey == LogicalKeyboardKey.insert) &&
         k.isControlPressed &&
         !k.isShiftPressed &&
         !k.isAltPressed &&
@@ -1240,6 +1241,13 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   /// Input went out (a key, text, a one-line paste): back to the latest (H3); an ellipsis when no screen
   /// answers within 0.3 s of the first input still unanswered (K6), however much more follows it.
   void _sentInput() {
+    // Windows: input clears a selection, as Windows Terminal does; one left over would make the next Ctrl+C a copy.
+    if (defaultTargetPlatform == TargetPlatform.windows && _sel != null && mounted) {
+      setState(() {
+        _setSel(null);
+        _ver++;
+      });
+    }
     final m = _model;
     if (m == null) return;
     if (m.offset > 0) _toBottom();

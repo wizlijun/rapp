@@ -127,10 +127,11 @@ TermInput? termInputOf(KeyEvent e, {required bool mac, required Set<LogicalKeybo
     final s = _shortcut(e);
     if (s != null) return s;
   }
-  // A Windows keyboard pastes with Ctrl+V, as Windows' own terminal does: it is not sent to the program.
+  // A Windows keyboard pastes with Ctrl+V and Shift+Insert, as Windows' own terminal does: neither goes to the program.
   if (windows && ctrl && !shift && !alt && (_logicalLetter(logical) ?? _us[phys]?.$1) == 'v') {
     return TermAction(TermShortcut.paste);
   }
+  if (windows && shift && !ctrl && !alt && logical == LogicalKeyboardKey.insert) return TermAction(TermShortcut.paste);
 
   if (logical == LogicalKeyboardKey.enter || logical == LogicalKeyboardKey.numpadEnter) {
     if (ctrl) return null;
