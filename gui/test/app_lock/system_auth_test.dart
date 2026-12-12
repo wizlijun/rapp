@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:local_auth/local_auth.dart';
 import 'package:rapp/app_lock/app_lock.dart';
 import 'package:rapp/app_lock/lock_screen.dart';
 import 'package:rapp/app_lock/system_auth.dart';
@@ -57,7 +58,31 @@ final _icon = find.byKey(const ValueKey('lock-quick'));
 Map<String, dynamic> _locked({bool quick = true, String owner = 'mine', int wait = 0}) =>
     {...lockEvent(wait > 0 ? 'waiting' : 'locked', owner: owner, wait: wait, public: owner == 'public'), 'quick': quick};
 
+class _Spy extends LocalAuthentication {
+  bool? biometricOnly;
+
+  @override
+  Future<bool> authenticate({
+    required String localizedReason,
+    Iterable<Object?> authMessages = const <Object?>[],
+    bool biometricOnly = false,
+    bool sensitiveTransaction = true,
+    bool persistAcrossBackgrounding = false,
+  }) async {
+    this.biometricOnly = biometricOnly;
+    return true;
+  }
+}
+
 void main() {
+  test('biometricOnly everywhere but Windows, where Hello throws on it', () async {
+    for (final windows in [false, true]) {
+      final spy = _Spy();
+      expect(await LocalAuthSystemAuth(auth: spy, windows: windows).confirm('x'), isTrue);
+      expect(spy.biometricOnly, !windows);
+    }
+  });
+
   test('the Linux one is never available', () async {
     const a = UnavailableSystemAuth();
     expect(await a.available(), isFalse);

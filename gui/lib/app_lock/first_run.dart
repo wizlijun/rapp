@@ -96,7 +96,9 @@ class _FirstRunState extends State<FirstRun> {
     if (_busy) return;
     _busy = true;
     try {
-      if (on) await _lock.setQuick(true, _newPin!);
+      final pin = _newPin;
+      _newPin = null; // not kept past the question
+      if (on && pin != null) await _lock.setQuick(true, pin);
     } on HubException {
       // Stays off; 设置 can turn it on later.
     } finally {

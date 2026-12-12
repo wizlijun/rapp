@@ -32,9 +32,12 @@ class UnavailableSystemAuth implements SystemAuth {
 
 /// iOS, macOS (Touch ID), Android and Windows (Hello), through `local_auth`.
 class LocalAuthSystemAuth implements SystemAuth {
-  LocalAuthSystemAuth([LocalAuthentication? auth]) : _auth = auth ?? LocalAuthentication();
+  LocalAuthSystemAuth({LocalAuthentication? auth, bool? windows})
+      : _auth = auth ?? LocalAuthentication(),
+        _windows = windows ?? Platform.isWindows;
 
   final LocalAuthentication _auth;
+  final bool _windows;
 
   Future<List<BiometricType>> _kinds() async {
     try {
@@ -55,8 +58,9 @@ class LocalAuthSystemAuth implements SystemAuth {
 
   @override
   Future<bool> confirm(String reason) async {
+    // Windows Hello refuses biometricOnly (it throws); there the system's own check, with its PIN, stands.
     try {
-      return await _auth.authenticate(localizedReason: reason, biometricOnly: true, persistAcrossBackgrounding: true);
+      return await _auth.authenticate(localizedReason: reason, biometricOnly: !_windows, persistAcrossBackgrounding: true);
     } catch (_) {
       return false; // cancelled, locked out, no hardware: back to the password
     }
