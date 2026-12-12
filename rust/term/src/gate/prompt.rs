@@ -14,9 +14,11 @@ use crate::pty::ps::MSG_CHARS;
 
 /// What Claude Code says while it asks whether to trust the directory it was started in.
 pub const TRUST_FOLDER: &str = "trust this folder";
+/// What Antigravity (`agy`) says while it asks whether to trust the directory it was started in.
+pub const AGY_TRUST_FOLDER: &str = "Trust this folder?";
 
 const RUNS: [&str; 1] = ["Bash"];
-const READS: [&str; 1] = ["Read"];
+const READS: [&str; 2] = ["Read", "ReadFile"];
 const WRITES: [&str; 4] = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 
 /// What the question is: OpenCode's box when there is one, else the program's message.
@@ -32,21 +34,36 @@ pub fn classify_prompt(msg: Option<&str>, ask: Option<&Ask>, at: &Where, fs: &dy
         };
     }
     let Some(msg) = msg else { return literal("") };
-    // Claude Code's 「信任这个目录吗」 at its start (2.1.340): about the terminal's own directory.
-    if msg == TRUST_FOLDER {
+    // Claude Code's / Antigravity's 「信任这个目录吗」 at start: about the terminal's own directory.
+    if msg == TRUST_FOLDER || msg == AGY_TRUST_FOLDER {
         return Verdict::Kinds(vec![TRUST_DIR.into()]);
     }
     // Cut, or as long as it can be: maybe not all of it.
     if msg.chars().count() >= MSG_CHARS || msg.ends_with('…') {
         return literal(msg);
     }
-    let Some((tool, what)) = msg.strip_prefix("approve ").and_then(|m| m.split_once(": ")) else { return literal(msg) };
+    let Some((tool, what)) = msg
+        .strip_prefix("approve ")
+        .or_else(|| msg.strip_prefix("Approve "))
+        .and_then(|m| m.split_once(": "))
+    else {
+        return literal(msg);
+    };
     if RUNS.contains(&tool) {
         classify_line(what, at, fs)
     } else if READS.contains(&tool) {
-        read_file(what.trim(), at, fs)
+        let path = what.strip_prefix("Read: ").unwrap_or(what).trim();
+        if path.starts_with('…') {
+            return literal(msg);
+        }
+        read_file(path, at, fs)
     } else if WRITES.contains(&tool) {
-        write_file(what.trim(), at, fs)
+        // Antigravity reports file creations and edits as `Approve Edit: Write: <path>` or `Approve Edit: Edit: <path>`.
+        let path = what.strip_prefix("Write: ").or_else(|| what.strip_prefix("Edit: ")).unwrap_or(what).trim();
+        if path.starts_with('…') {
+            return literal(msg);
+        }
+        write_file(path, at, fs)
     } else {
         literal(msg)
     }
@@ -117,6 +134,21 @@ mod tests {
         for odd in ["allow this?", "approve Bash", "approve WebFetch: https://x", "", "trust this folder?"] {
             assert!(matches!(p(odd), Verdict::Literal { .. }), "{odd}");
         }
+    }
+
+    #[test]
+    fn antigravity_prompts() {
+        assert_eq!(p("Approve Bash: ls -la"), kinds(&["ls"]));
+        assert_eq!(p("Approve Bash: rm -rf /"), Verdict::Never(Never::Delete));
+        assert_eq!(p("Approve ReadFile: Read: /tmp/elsewhere.txt"), kinds(&["read-file"]));
+        assert_eq!(p("Approve ReadFile: Read: /u/.ssh/id_rsa"), Verdict::Never(Never::Security));
+        assert_eq!(p("Approve Edit: Write: /w/p/b.txt"), kinds(&["write-in-dir"]));
+        assert_eq!(p("Approve Edit: Edit: /w/p/src/a.rs"), kinds(&["write-in-dir"]));
+        assert!(matches!(p("Approve Edit: Write: /tmp/b.txt"), Verdict::Literal { .. }));
+        assert!(matches!(p("Approve Edit: Write: …/ws/ag2/calc.py"), Verdict::Literal { .. }));
+        assert_eq!(p("Approve Edit: Write: /u/.gemini/antigravity-cli/settings.json"), Verdict::Never(Never::Security));
+        assert_eq!(p("Trust this folder?"), kinds(&["trust-dir"]));
+        assert!(matches!(p("Approve plan"), Verdict::Literal { .. }));
     }
 
     #[test]
