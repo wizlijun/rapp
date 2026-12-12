@@ -10,17 +10,18 @@ const _ease = Cubic(.2, .8, .2, 1);
 
 enum _Keys { digits, letters, none }
 
-TextInputConfiguration _imeConfig(Brightness brightness) => TextInputConfiguration(
-  inputType: TextInputType.visiblePassword,
-  obscureText: true,
-  autocorrect: false,
-  enableSuggestions: false,
-  smartQuotesType: SmartQuotesType.disabled,
-  smartDashesType: SmartDashesType.disabled,
-  textCapitalization: TextCapitalization.none,
-  inputAction: TextInputAction.done,
-  keyboardAppearance: brightness,
-);
+TextInputConfiguration _imeConfig(Brightness brightness) =>
+    TextInputConfiguration(
+      inputType: TextInputType.visiblePassword,
+      obscureText: true,
+      autocorrect: false,
+      enableSuggestions: false,
+      smartQuotesType: SmartQuotesType.disabled,
+      smartDashesType: SmartDashesType.disabled,
+      textCapitalization: TextCapitalization.none,
+      inputAction: TextInputAction.done,
+      keyboardAppearance: brightness,
+    );
 
 /// The most characters a password can have; a longer one is never typed in.
 const _maxRunes = 20;
@@ -70,7 +71,8 @@ class PinInput extends StatefulWidget {
   State<PinInput> createState() => _PinInputState();
 }
 
-class _PinInputState extends State<PinInput> with TextInputClient, TickerProviderStateMixin {
+class _PinInputState extends State<PinInput>
+    with TextInputClient, TickerProviderStateMixin {
   final _focus = FocusNode(debugLabel: 'lock');
   String _typed = '';
   bool _busy = false;
@@ -82,8 +84,14 @@ class _PinInputState extends State<PinInput> with TextInputClient, TickerProvide
   @override
   void initState() {
     super.initState();
-    _flow = AnimationController(vsync: this, duration: const Duration(milliseconds: 3200));
-    _shake = AnimationController(vsync: this, duration: const Duration(milliseconds: 400));
+    _flow = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 3200),
+    );
+    _shake = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 400),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focus.requestFocus();
     });
@@ -120,11 +128,16 @@ class _PinInputState extends State<PinInput> with TextInputClient, TickerProvide
 
   bool get _canType => widget.enabled && !_busy;
 
-  TextEditingValue get _value => TextEditingValue(text: _typed, selection: TextSelection.collapsed(offset: _typed.length));
+  TextEditingValue get _value => TextEditingValue(
+    text: _typed,
+    selection: TextSelection.collapsed(offset: _typed.length),
+  );
 
   void _setTyped(String s) {
     final runes = s.runes;
-    final next = runes.length > _maxRunes ? String.fromCharCodes(runes.take(_maxRunes)) : s;
+    final next = runes.length > _maxRunes
+        ? String.fromCharCodes(runes.take(_maxRunes))
+        : s;
     if (mounted) setState(() => _typed = next);
     _ime?.setEditingState(_value);
   }
@@ -147,7 +160,8 @@ class _PinInputState extends State<PinInput> with TextInputClient, TickerProvide
     if (!mounted) return;
     setState(() => _busy = false);
     _setTyped('');
-    if (refused && !MediaQuery.disableAnimationsOf(context)) _shake.forward(from: 0);
+    if (refused && !MediaQuery.disableAnimationsOf(context))
+      _shake.forward(from: 0);
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
@@ -155,14 +169,19 @@ class _PinInputState extends State<PinInput> with TextInputClient, TickerProvide
     final hw = HardwareKeyboard.instance;
     // The app's own shortcuts pass: ⌘ anything, Ctrl without Alt. Ctrl+Alt is AltGr on Windows (@ € { on many
     // layouts), so its characters are typed.
-    if (hw.isMetaPressed || (hw.isControlPressed && !hw.isAltPressed)) return KeyEventResult.ignored;
-    if (widget.touch && _keys == _Keys.digits) setState(() => _keys = _Keys.none); // a real keyboard: the pad steps aside
+    if (hw.isMetaPressed || (hw.isControlPressed && !hw.isAltPressed))
+      return KeyEventResult.ignored;
+    if (widget.touch && _keys == _Keys.digits)
+      setState(
+        () => _keys = _Keys.none,
+      ); // a real keyboard: the pad steps aside
     final k = e.logicalKey;
     if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
       if (e is KeyDownEvent) _submit();
     } else if (k == LogicalKeyboardKey.backspace) {
       _delete();
-    } else if (e.character case final ch? when ch.isNotEmpty && ch.runes.every((c) => c >= 0x20 && c != 0x7f)) {
+    } else if (e.character case final ch?
+        when ch.isNotEmpty && ch.runes.every((c) => c >= 0x20 && c != 0x7f)) {
       _append(ch);
     }
     return KeyEventResult.handled;
@@ -249,7 +268,10 @@ class _PinInputState extends State<PinInput> with TextInputClient, TickerProvide
         child: LayoutBuilder(
           builder: (context, box) {
             final phone = box.maxWidth < 600;
-            final w = math.max(0.0, math.min(phone ? 342.0 : 650.0, box.maxWidth - 48));
+            final w = math.max(
+              0.0,
+              math.min(phone ? 342.0 : 650.0, box.maxWidth - 48),
+            );
             final pad = widget.touch && _keys == _Keys.digits;
             final showPrompt = widget.keepPrompt && _typed.isNotEmpty;
             return Stack(
@@ -264,15 +286,28 @@ class _PinInputState extends State<PinInput> with TextInputClient, TickerProvide
                       SizedBox(
                         height: 40,
                         child: showPrompt
-                            ? Text(widget.prompt, style: t.monoOf(TextStyle(fontSize: phone ? 15 : 18, color: t.muted, shadows: t.textGlow)))
+                            ? Text(
+                                widget.prompt,
+                                style: t.monoOf(
+                                  TextStyle(
+                                    fontSize: phone ? 15 : 18,
+                                    color: t.muted,
+                                    shadows: t.textGlow,
+                                  ),
+                                ),
+                              )
                             : null,
                       ),
-                      GestureDetector(onTap: _showKeys, child: _field(t, phone, w)),
+                      GestureDetector(
+                        onTap: _showKeys,
+                        child: _field(t, phone, w),
+                      ),
                       const SizedBox(height: 14),
                       Wrap(
                         alignment: WrapAlignment.center,
                         children: [
-                          if (widget.touch && _keys == _Keys.letters) LockLink('123', onTap: _digits, underline: false),
+                          if (widget.touch && _keys == _Keys.letters)
+                            LockLink('123', onTap: _digits, underline: false),
                           ...widget.links,
                         ],
                       ),
@@ -314,12 +349,14 @@ class _PinInputState extends State<PinInput> with TextInputClient, TickerProvide
             maxLines: 1,
             overflow: TextOverflow.fade,
             softWrap: false,
-            style: t.monoOf(TextStyle(
-              fontSize: phone ? 18 : 26,
-              color: noted ? t.danger : t.muted,
-              fontStyle: noted ? FontStyle.italic : null,
-              shadows: noted ? null : t.textGlow,
-            )),
+            style: t.monoOf(
+              TextStyle(
+                fontSize: phone ? 18 : 26,
+                color: noted ? t.danger : t.muted,
+                fontStyle: noted ? FontStyle.italic : null,
+                shadows: noted ? null : t.textGlow,
+              ),
+            ),
           )
         : FittedBox(
             fit: BoxFit.scaleDown,
@@ -328,12 +365,17 @@ class _PinInputState extends State<PinInput> with TextInputClient, TickerProvide
               children: [
                 for (var i = 0; i < _typed.runes.length; i++)
                   Padding(
-                    padding: EdgeInsets.only(left: i == 0 ? 0 : (phone ? 12 : 16)),
+                    padding: EdgeInsets.only(
+                      left: i == 0 ? 0 : (phone ? 12 : 16),
+                    ),
                     child: Container(
                       key: const ValueKey('lock-dot'),
                       width: phone ? 17 : 24,
                       height: phone ? 17 : 24,
-                      decoration: BoxDecoration(shape: BoxShape.circle, color: _busy ? t.accent : t.text),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: _busy ? t.accent : t.text,
+                      ),
                     ),
                   ),
               ],
@@ -349,7 +391,9 @@ class _PinInputState extends State<PinInput> with TextInputClient, TickerProvide
         color: t.bg.withValues(alpha: .8),
         border: Border.all(color: frame, width: edge),
         borderRadius: BorderRadius.circular(t.r),
-        boxShadow: _busy ? [BoxShadow(color: t.on.withValues(alpha: .6), blurRadius: 28)] : null,
+        boxShadow: _busy
+            ? [BoxShadow(color: t.on.withValues(alpha: .6), blurRadius: 28)]
+            : null,
       ),
       child: inside,
     );
@@ -367,11 +411,25 @@ class _PinInputState extends State<PinInput> with TextInputClient, TickerProvide
           if (!noted)
             Positioned.fill(
               child: IgnorePointer(
-                child: CustomPaint(painter: _Flow(_flow, color: t.accent, r: t.r, full: _busy, still: !_flow.isAnimating)),
+                child: CustomPaint(
+                  painter: _Flow(
+                    _flow,
+                    color: t.accent,
+                    r: t.r,
+                    full: _busy,
+                    still: !_flow.isAnimating,
+                  ),
+                ),
               ),
             ),
           if (drain != null)
-            Positioned(left: 0, bottom: -14, height: 4, width: w * drain.clamp(0, 1), child: ColoredBox(color: t.danger)),
+            Positioned(
+              left: 0,
+              bottom: -14,
+              height: 4,
+              width: w * drain.clamp(0, 1),
+              child: ColoredBox(color: t.danger),
+            ),
         ],
       ),
     );
@@ -380,7 +438,13 @@ class _PinInputState extends State<PinInput> with TextInputClient, TickerProvide
 
 /// A short bright dash running round the field's frame; the whole frame while a check is out.
 class _Flow extends CustomPainter {
-  _Flow(this.run, {required this.color, required this.r, required this.full, required this.still}) : super(repaint: run);
+  _Flow(
+    this.run, {
+    required this.color,
+    required this.r,
+    required this.full,
+    required this.still,
+  }) : super(repaint: run);
 
   final Animation<double> run;
   final Color color;
@@ -390,7 +454,10 @@ class _Flow extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (still && !full) return;
-    final path = Path()..addRRect(RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(r)));
+    final path = Path()
+      ..addRRect(
+        RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(r)),
+      );
     final glow = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 4
@@ -417,5 +484,9 @@ class _Flow extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Flow old) => old.color != color || old.r != r || old.full != full || old.still != still;
+  bool shouldRepaint(_Flow old) =>
+      old.color != color ||
+      old.r != r ||
+      old.full != full ||
+      old.still != still;
 }

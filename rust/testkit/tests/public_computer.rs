@@ -24,14 +24,22 @@ fn device() -> (tempfile::TempDir, rapp_wire::Identity) {
 }
 
 async fn closed_reason(conn: &quinn::Connection) -> String {
-    match tokio::time::timeout(WAIT, conn.closed()).await.expect("closed in time") {
-        quinn::ConnectionError::ApplicationClosed(c) => String::from_utf8_lossy(&c.reason).into_owned(),
+    match tokio::time::timeout(WAIT, conn.closed())
+        .await
+        .expect("closed in time")
+    {
+        quinn::ConnectionError::ApplicationClosed(c) => {
+            String::from_utf8_lossy(&c.reason).into_owned()
+        }
         e => panic!("closed otherwise: {e}"),
     }
 }
 
 fn rejected(a_home: &Path) -> Vec<serde_json::Value> {
-    log_events(a_home).into_iter().filter(|v| v["ev"] == "rejected" && v["reason"] == "public").collect()
+    log_events(a_home)
+        .into_iter()
+        .filter(|v| v["ev"] == "rejected" && v["reason"] == "public")
+        .collect()
 }
 
 #[tokio::test]
@@ -39,7 +47,10 @@ async fn a_public_computer_lets_nobody_in_directly_and_the_marker_is_read_each_t
     let marker = tempfile::tempdir().unwrap();
     let rig = RelayRig::start().await;
     let places = places(marker.path());
-    let a = service_on_relay_with(&rig.addr, &rig.key, Some(vec!["127.0.0.1:1".into()]), |o| o.applock = Some(places)).await;
+    let a = service_on_relay_with(&rig.addr, &rig.key, Some(vec!["127.0.0.1:1".into()]), |o| {
+        o.applock = Some(places)
+    })
+    .await;
     let (_bd, b) = device();
     let ep = b_endpoint();
 
@@ -55,10 +66,23 @@ async fn a_public_computer_lets_nobody_in_directly_and_the_marker_is_read_each_t
 
     // The marker goes: the very next connections are served.
     rapp_applock::wipe::set_public(marker.path(), false).unwrap();
-    let (conn, r) = direct(&ep, a_addr(&a.svc), json!({"op":"auth","password":PASSWORD})).await;
+    let (conn, r) = direct(
+        &ep,
+        a_addr(&a.svc),
+        json!({"op":"auth","password":PASSWORD}),
+    )
+    .await;
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(req(&conn, json!({"op":"list_apps"})).await["ok"], true);
-    let r = req2(&dial2(a_addr(&a.svc), &b).await, &b, &a.id, Some(&rig.key), json!({"op":"list_apps"})).await.unwrap();
+    let r = req2(
+        &dial2(a_addr(&a.svc), &b).await,
+        &b,
+        &a.id,
+        Some(&rig.key),
+        json!({"op":"list_apps"}),
+    )
+    .await
+    .unwrap();
     assert_eq!(r["ok"], true, "{r}");
     let s = ipc_once(&a.svc, a.home.path(), json!({"cmd":"status"})).await;
     assert_eq!(s["public"], false, "{s}");
@@ -69,7 +93,10 @@ async fn a_public_computer_refuses_relayed_requests_too() {
     let marker = tempfile::tempdir().unwrap();
     let rig = RelayRig::start().await;
     let places = places(marker.path());
-    let a = service_on_relay_with(&rig.addr, &rig.key, Some(vec!["127.0.0.1:1".into()]), |o| o.applock = Some(places)).await;
+    let a = service_on_relay_with(&rig.addr, &rig.key, Some(vec!["127.0.0.1:1".into()]), |o| {
+        o.applock = Some(places)
+    })
+    .await;
     let mut ipc = Ipc::open(&a.svc, a.home.path()).await;
     wait_status(&mut ipc, |s| s["relay"] == "connected").await;
     let (_bd, b) = device();
@@ -77,19 +104,30 @@ async fn a_public_computer_refuses_relayed_requests_too() {
 
     rapp_applock::wipe::set_public(marker.path(), true).unwrap();
     let mut pipe = relayed_request(&conn, &b, &a.id, &rig.key, json!({"op":"list_apps"})).await;
-    let r = tokio::time::timeout(WAIT, rapp_net::line::read_json(&mut pipe)).await.unwrap().unwrap();
+    let r = tokio::time::timeout(WAIT, rapp_net::line::read_json(&mut pipe))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(r, json!({"ok": false, "error": "public device"}));
     assert_eq!(rejected(a.home.path()).len(), 1);
 
     // A channel is not opened on a public computer either.
     let mut pipe = relayed_request(&conn, &b, &a.id, &rig.key, json!({"op":"mux"})).await;
-    let r = tokio::time::timeout(WAIT, rapp_net::line::read_json(&mut pipe)).await.unwrap().unwrap();
+    let r = tokio::time::timeout(WAIT, rapp_net::line::read_json(&mut pipe))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(r, json!({"ok": false, "error": "public device"}));
-    assert!(log_events(a.home.path()).iter().all(|v| v["ev"] != "channel"));
+    assert!(log_events(a.home.path())
+        .iter()
+        .all(|v| v["ev"] != "channel"));
 
     rapp_applock::wipe::set_public(marker.path(), false).unwrap();
     let mut pipe = relayed_request(&conn, &b, &a.id, &rig.key, json!({"op":"list_apps"})).await;
-    let r = tokio::time::timeout(WAIT, rapp_net::line::read_json(&mut pipe)).await.unwrap().unwrap();
+    let r = tokio::time::timeout(WAIT, rapp_net::line::read_json(&mut pipe))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(r["ok"], true, "{r}");
 }
 
@@ -99,16 +137,31 @@ async fn ipc_wipe_replies_ok_and_asks_main_to_wipe_only_when_places_are_set() {
     let a = service().await;
     let r = ipc_once(&a.svc, a.home.path(), json!({"cmd":"wipe"})).await;
     assert_eq!(r["ok"], false, "{r}");
-    assert_eq!(ipc_once(&a.svc, a.home.path(), json!({"cmd":"status"})).await["public"], false);
+    assert_eq!(
+        ipc_once(&a.svc, a.home.path(), json!({"cmd":"status"})).await["public"],
+        false
+    );
 
     let marker = tempfile::tempdir().unwrap();
     let places = places(marker.path());
-    let svc = service_on_relay_with("127.0.0.1:1", &rapp_wire::Key::new_local(), Some(vec![]), |o| o.applock = Some(places.clone())).await;
+    let svc = service_on_relay_with(
+        "127.0.0.1:1",
+        &rapp_wire::Key::new_local(),
+        Some(vec![]),
+        |o| o.applock = Some(places.clone()),
+    )
+    .await;
     let wanted = svc.svc.wipe_wanted();
     tokio::pin!(wanted);
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(200), &mut wanted).await.is_err());
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(200), &mut wanted)
+            .await
+            .is_err()
+    );
     let r = ipc_once(&svc.svc, svc.home.path(), json!({"cmd":"wipe"})).await;
     assert_eq!(r, json!({"ok": true}));
-    tokio::time::timeout(WAIT, wanted).await.expect("a wipe is wanted");
+    tokio::time::timeout(WAIT, wanted)
+        .await
+        .expect("a wipe is wanted");
     assert_eq!(svc.svc.applock_places(), Some(places));
 }

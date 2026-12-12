@@ -35,7 +35,9 @@ pub fn plan(p: &Places) -> Vec<PathBuf> {
     let mut seen: Vec<PathBuf> = Vec::new();
     out.retain(|x| {
         // 日志目录配错成数据根、标记目录、旧目录或它们的上级时，宁可不删。
-        let protected = [&p.data_root, &p.marker_dir, &p.legacy_dir].iter().any(|k| k.starts_with(x))
+        let protected = [&p.data_root, &p.marker_dir, &p.legacy_dir]
+            .iter()
+            .any(|k| k.starts_with(x))
             || x.starts_with(p.data_root.join("agent"));
         let dup = seen.contains(x);
         seen.push(x.clone());
@@ -49,7 +51,8 @@ fn marker(dir: &Path) -> PathBuf {
 }
 
 fn write_marker(p: &Places) -> Result<()> {
-    std::fs::create_dir_all(&p.marker_dir).with_context(|| format!("create {}", p.marker_dir.display()))?;
+    std::fs::create_dir_all(&p.marker_dir)
+        .with_context(|| format!("create {}", p.marker_dir.display()))?;
     let tmp = p.marker_dir.join("wiping.json.tmp");
     std::fs::write(&tmp, serde_json::to_vec(p)?)?;
     std::fs::rename(&tmp, marker(&p.marker_dir))?;
@@ -98,7 +101,10 @@ pub fn resume_if_marked(marker_dir: &Path) -> Option<Vec<String>> {
         Err(e) => return Some(vec![format!("读不了清除记录 {}：{e}", path.display())]),
     };
     let Ok(p) = serde_json::from_slice::<Places>(&bytes) else {
-        return Some(vec![format!("清除记录 {} 损坏，没法接着清", path.display())]);
+        return Some(vec![format!(
+            "清除记录 {} 损坏，没法接着清",
+            path.display()
+        )]);
     };
     let mut left = delete_all(&p);
     if left.is_empty() {
@@ -119,7 +125,8 @@ pub fn is_public(marker_dir: &Path) -> bool {
 pub fn set_public(marker_dir: &Path, on: bool) -> Result<()> {
     let path = marker_dir.join(PUBLIC);
     if on {
-        std::fs::create_dir_all(marker_dir).with_context(|| format!("create {}", marker_dir.display()))?;
+        std::fs::create_dir_all(marker_dir)
+            .with_context(|| format!("create {}", marker_dir.display()))?;
         std::fs::write(&path, b"").with_context(|| format!("write {}", path.display()))?;
     } else {
         for f in [path, marker_dir.join(IN_USE)] {
@@ -136,12 +143,17 @@ pub fn set_public(marker_dir: &Path, on: bool) -> Result<()> {
 /// 本进程的记号：进程号加一个随机数。只用进程号的话，被强杀后新进程碰巧拿到同一个号，就看不出来了。
 fn this_run() -> String {
     static TOKEN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    format!("{} {:016x}", std::process::id(), TOKEN.get_or_init(rand::random))
+    format!(
+        "{} {:016x}",
+        std::process::id(),
+        TOKEN.get_or_init(rand::random)
+    )
 }
 
 /// 公共电脑上 rApp 开始用了：写下本进程的记号。退出时的清除会删掉它。
 pub fn mark_in_use(marker_dir: &Path) -> Result<()> {
-    std::fs::create_dir_all(marker_dir).with_context(|| format!("create {}", marker_dir.display()))?;
+    std::fs::create_dir_all(marker_dir)
+        .with_context(|| format!("create {}", marker_dir.display()))?;
     let path = marker_dir.join(IN_USE);
     std::fs::write(&path, this_run()).with_context(|| format!("write {}", path.display()))
 }
@@ -184,7 +196,10 @@ mod tests {
         put(&p.data_root.join("myfile.txt"), "keep");
         put(&p.log_dir.join("a.log"), "log");
         put(&p.legacy_dir.join("hosts.json"), "{}");
-        put(&p.legacy_dir.join("service.json"), r#"{"id":"123456789","secret":"s"}"#);
+        put(
+            &p.legacy_dir.join("service.json"),
+            r#"{"id":"123456789","secret":"s"}"#,
+        );
         put(&p.legacy_dir.join("other.txt"), "keep");
         set_public(&p.marker_dir, true).unwrap();
         p
@@ -224,7 +239,9 @@ mod tests {
         assert!(p.data_root.is_dir());
         assert!(p.data_root.join("agent/x/notes.md").is_file());
         assert!(p.data_root.join("myfile.txt").is_file());
-        assert!(!p.data_root.join("hosts.json").exists() && !p.data_root.join("service.json").exists());
+        assert!(
+            !p.data_root.join("hosts.json").exists() && !p.data_root.join("service.json").exists()
+        );
         assert!(!p.data_root.join("local").exists());
         assert!(!p.marker_dir.join(WIPING).exists());
     }
@@ -245,12 +262,21 @@ mod tests {
             p.log_dir = log.clone();
             let plan = plan(&p);
             assert!(!plan.contains(&log), "{}", log.display());
-            assert!(plan.iter().all(|x| !x.starts_with(p.data_root.join("agent"))));
-            assert!(!plan.contains(&p.data_root) && !plan.contains(&p.legacy_dir) && !plan.contains(&p.marker_dir));
+            assert!(plan
+                .iter()
+                .all(|x| !x.starts_with(p.data_root.join("agent"))));
+            assert!(
+                !plan.contains(&p.data_root)
+                    && !plan.contains(&p.legacy_dir)
+                    && !plan.contains(&p.marker_dir)
+            );
         }
         p.log_dir = p.data_root.join("local/logs");
         let plan = plan(&p);
-        assert_eq!(plan.len(), plan.iter().collect::<std::collections::HashSet<_>>().len());
+        assert_eq!(
+            plan.len(),
+            plan.iter().collect::<std::collections::HashSet<_>>().len()
+        );
     }
 
     #[test]
@@ -260,11 +286,17 @@ mod tests {
         // 对照：不清除时 prepare 会把旧的 service.json 拷回来
         let control = t.path().join("control");
         rapp_net::datadir::prepare(&control, &p.legacy_dir).unwrap();
-        assert!(rapp_net::config::local(&control).join("service.json").exists());
+        assert!(rapp_net::config::local(&control)
+            .join("service.json")
+            .exists());
         assert!(run(&p).is_empty());
         rapp_net::datadir::prepare(&p.data_root, &p.legacy_dir).unwrap();
-        assert!(!rapp_net::config::local(&p.data_root).join("service.json").exists());
-        assert!(!rapp_net::config::local(&p.data_root).join("hosts.json").exists());
+        assert!(!rapp_net::config::local(&p.data_root)
+            .join("service.json")
+            .exists());
+        assert!(!rapp_net::config::local(&p.data_root)
+            .join("hosts.json")
+            .exists());
     }
 
     #[test]
@@ -332,7 +364,10 @@ mod tests {
         put(&p.marker_dir.join(IN_USE), "1");
         assert!(in_use(&p.marker_dir), "别的进程留下的算");
         // 同一个进程号、别的随机数：进程号被重用也看得出是另一次运行。
-        put(&p.marker_dir.join(IN_USE), &format!("{} 0000000000000000", std::process::id()));
+        put(
+            &p.marker_dir.join(IN_USE),
+            &format!("{} 0000000000000000", std::process::id()),
+        );
         assert!(in_use(&p.marker_dir), "进程号重用也算");
         assert!(run(&p).is_empty());
         assert!(!in_use(&p.marker_dir) && !p.marker_dir.join(IN_USE).exists());
@@ -366,7 +401,10 @@ mod tests {
         assert!(!is_public(&dir));
         set_public(&dir, true).unwrap();
         assert!(is_public(&dir));
-        assert!(!dir.join(IN_USE).exists(), "设公共本身不算正在用：命令行设完就走，不能让下次启动去清");
+        assert!(
+            !dir.join(IN_USE).exists(),
+            "设公共本身不算正在用：命令行设完就走，不能让下次启动去清"
+        );
         mark_in_use(&dir).unwrap();
         assert!(mark_is_ours(&dir) && !in_use(&dir), "本进程写的");
         set_public(&dir, false).unwrap();

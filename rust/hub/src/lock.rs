@@ -66,7 +66,11 @@ pub(crate) fn public_at_start(marker_dir: &Path, log: &rapp_net::log::Log) -> bo
         return true;
     }
     if let Err(e) = wipe::mark_in_use(marker_dir) {
-        log.event(rapp_net::log::Lvl::Warn, "in_use_mark", json!({"error": format!("{e:#}")}));
+        log.event(
+            rapp_net::log::Lvl::Warn,
+            "in_use_mark",
+            json!({"error": format!("{e:#}")}),
+        );
     }
     false
 }
@@ -112,10 +116,16 @@ impl Hub {
     fn places(&self) -> Places {
         let home = self.at_home().0;
         Places {
-            data_root: home.parent().map(Path::to_path_buf).unwrap_or_else(|| home.clone()),
+            data_root: home
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| home.clone()),
             marker_dir: self.marker_dir.clone(),
             // No log dir given (tests): a place that is not there.
-            log_dir: self.log_dir.clone().unwrap_or_else(|| self.marker_dir.join("no-logs")),
+            log_dir: self
+                .log_dir
+                .clone()
+                .unwrap_or_else(|| self.marker_dir.join("no-logs")),
             // An app with no service has no older place to migrate from.
             legacy_dir: self.marker_dir.join("no-legacy"),
         }
@@ -133,11 +143,18 @@ impl Hub {
     /// This run's in-use mark, written whenever the device is seen to be public and the mark is not this run's (it
     /// was made public from the command line while the app ran, say). Not while a stale mark waits for its wipe.
     fn keep_in_use(&self) {
-        if self.wipe_needed || !wipe::is_public(&self.marker_dir) || wipe::mark_is_ours(&self.marker_dir) {
+        if self.wipe_needed
+            || !wipe::is_public(&self.marker_dir)
+            || wipe::mark_is_ours(&self.marker_dir)
+        {
             return;
         }
         if let Err(e) = wipe::mark_in_use(&self.marker_dir) {
-            self.log.event(rapp_net::log::Lvl::Warn, "in_use_mark", json!({"error": format!("{e:#}")}));
+            self.log.event(
+                rapp_net::log::Lvl::Warn,
+                "in_use_mark",
+                json!({"error": format!("{e:#}")}),
+            );
         }
     }
 
@@ -167,9 +184,16 @@ fn lock_of(hub: &Hub) -> Result<Lock> {
 async fn wipe_here(hub: &Arc<Hub>) -> Result<Vec<String>> {
     let places = hub.places();
     // Said before: the wipe may take the log with it.
-    hub.log.event(rapp_net::log::Lvl::Info, "wipe_start", json!({}));
-    let left = tokio::task::spawn_blocking(move || wipe::run(&places)).await.context("wipe")?;
-    hub.log.event(rapp_net::log::Lvl::Info, "wiped", json!({"left": left.len()}));
+    hub.log
+        .event(rapp_net::log::Lvl::Info, "wipe_start", json!({}));
+    let left = tokio::task::spawn_blocking(move || wipe::run(&places))
+        .await
+        .context("wipe")?;
+    hub.log.event(
+        rapp_net::log::Lvl::Info,
+        "wiped",
+        json!({"left": left.len()}),
+    );
     Ok(left)
 }
 
@@ -189,8 +213,16 @@ async fn checked(hub: &Arc<Hub>, c: Checked) -> Result<Value> {
 }
 
 pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Option<Value>> {
-    let s = |k: &str| v.get(k).and_then(Value::as_str).with_context(|| format!("missing {k}"));
-    let b = |k: &str| v.get(k).and_then(Value::as_bool).with_context(|| format!("missing {k}"));
+    let s = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .with_context(|| format!("missing {k}"))
+    };
+    let b = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_bool)
+            .with_context(|| format!("missing {k}"))
+    };
     let home = hub.at_home().0;
     // Every lock command looks at the public mark again (not `wipe`: it takes the in-use mark away for good).
     if cmd != "wipe" {
@@ -293,7 +325,9 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Opti
             let st = lock_of(hub)?.status();
             // The new status rides in the answer, so a request is answered by exactly one line.
             let (ok, wipe_now) = (c == Checked::Open, c == Checked::Wipe);
-            Ok(Some(json!({"event": "lock_done", "ok": ok, "wipe": wipe_now, "warn": warn, "status": lock_event(&st, hub)})))
+            Ok(Some(
+                json!({"event": "lock_done", "ok": ok, "wipe": wipe_now, "warn": warn, "status": lock_event(&st, hub)}),
+            ))
         }
         "wipe" => {
             if !hub.owns_access {

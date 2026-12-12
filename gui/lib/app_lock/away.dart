@@ -37,18 +37,26 @@ class AwayWatch {
   }
 
   /// Phones and tablets: hidden or paused is away. Inactive (the app switcher's first touch, a call banner) is not.
-  void lifecycle(AppLifecycleState s) =>
-      set('app', s == AppLifecycleState.hidden || s == AppLifecycleState.paused || s == AppLifecycleState.detached);
+  void lifecycle(AppLifecycleState s) => set(
+    'app',
+    s == AppLifecycleState.hidden ||
+        s == AppLifecycleState.paused ||
+        s == AppLifecycleState.detached,
+  );
 
   /// Computers: the runner's `away` calls, `{why, on}`.
-  void listen([MethodChannel channel = const MethodChannel('rapp/system_lock')]) =>
-      channel.setMethodCallHandler((call) async {
-        final a = call.arguments;
-        if (call.method == 'away' && a is Map && a['why'] is String && a['on'] is bool) {
-          set(a['why'] as String, a['on'] as bool);
-        }
-        return null;
-      });
+  void listen([
+    MethodChannel channel = const MethodChannel('rapp/system_lock'),
+  ]) => channel.setMethodCallHandler((call) async {
+    final a = call.arguments;
+    if (call.method == 'away' &&
+        a is Map &&
+        a['why'] is String &&
+        a['on'] is bool) {
+      set(a['why'] as String, a['on'] as bool);
+    }
+    return null;
+  });
 
   void dispose() => _timer.cancel();
 }
@@ -69,7 +77,8 @@ class AwayCover extends StatefulWidget {
 class _AwayCoverState extends State<AwayCover> with WidgetsBindingObserver {
   late bool _out = _isOut(WidgetsBinding.instance.lifecycleState);
 
-  static bool _isOut(AppLifecycleState? s) => s != null && s != AppLifecycleState.resumed;
+  static bool _isOut(AppLifecycleState? s) =>
+      s != null && s != AppLifecycleState.resumed;
 
   @override
   void initState() {
@@ -91,15 +100,18 @@ class _AwayCoverState extends State<AwayCover> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: widget.lock,
-        child: widget.child,
-        builder: (context, child) => Stack(
-          fit: StackFit.expand,
-          children: [
-            child!,
-            if (_out && widget.lock.touch && widget.lock.status?.state != 'skipped')
-              ColoredBox(key: const ValueKey('away-cover'), color: RappTokens.of(context).bg),
-          ],
-        ),
-      );
+    listenable: widget.lock,
+    child: widget.child,
+    builder: (context, child) => Stack(
+      fit: StackFit.expand,
+      children: [
+        child!,
+        if (_out && widget.lock.touch && widget.lock.status?.state != 'skipped')
+          ColoredBox(
+            key: const ValueKey('away-cover'),
+            color: RappTokens.of(context).bg,
+          ),
+      ],
+    ),
+  );
 }

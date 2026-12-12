@@ -33,8 +33,8 @@ class UnavailableSystemAuth implements SystemAuth {
 /// iOS, macOS (Touch ID), Android and Windows (Hello), through `local_auth`.
 class LocalAuthSystemAuth implements SystemAuth {
   LocalAuthSystemAuth({LocalAuthentication? auth, bool? windows})
-      : _auth = auth ?? LocalAuthentication(),
-        _windows = windows ?? Platform.isWindows;
+    : _auth = auth ?? LocalAuthentication(),
+      _windows = windows ?? Platform.isWindows;
 
   final LocalAuthentication _auth;
   final bool _windows;
@@ -60,7 +60,11 @@ class LocalAuthSystemAuth implements SystemAuth {
   Future<bool> confirm(String reason) async {
     // Windows Hello refuses biometricOnly (it throws); there the system's own check, with its PIN, stands.
     try {
-      return await _auth.authenticate(localizedReason: reason, biometricOnly: !_windows, persistAcrossBackgrounding: true);
+      return await _auth.authenticate(
+        localizedReason: reason,
+        biometricOnly: !_windows,
+        persistAcrossBackgrounding: true,
+      );
     } catch (_) {
       return false; // cancelled, locked out, no hardware: back to the password
     }
@@ -68,4 +72,5 @@ class LocalAuthSystemAuth implements SystemAuth {
 }
 
 /// What the app uses on this platform.
-SystemAuth defaultSystemAuth() => Platform.isLinux ? const UnavailableSystemAuth() : LocalAuthSystemAuth();
+SystemAuth defaultSystemAuth() =>
+    Platform.isLinux ? const UnavailableSystemAuth() : LocalAuthSystemAuth();

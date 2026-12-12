@@ -6,5 +6,5 @@ pub mod rules;
 pub mod wipe;
 
 pub use pin::{check_rules, hash, matches, PinError};
-pub use rules::{Checked, Lock, State, Status};
 pub use record::{load, path, save, Load, Owner, Params, Record};
+pub use rules::{Checked, Lock, State, Status};

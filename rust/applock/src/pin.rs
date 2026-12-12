@@ -33,7 +33,8 @@ pub fn hash(pin: &str, salt: &[u8; 32], device_id: &str, p: &Params) -> [u8; 32]
     full_salt.extend_from_slice(salt);
     full_salt.extend_from_slice(device_id.as_bytes());
     let mut out = [0u8; 32];
-    a.hash_password_into(pin.as_bytes(), &full_salt, &mut out).expect("argon2 hash");
+    a.hash_password_into(pin.as_bytes(), &full_salt, &mut out)
+        .expect("argon2 hash");
     out
 }
 
@@ -48,7 +49,10 @@ pub fn matches(pin: &str, r: &Record, current_device_id: &str) -> bool {
     };
     let id = r.device_id.as_deref().unwrap_or(current_device_id);
     let got = hash(pin, salt, id, &r.params);
-    got.iter().zip(want.iter()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0
+    got.iter()
+        .zip(want.iter())
+        .fold(0u8, |a, (x, y)| a | (x ^ y))
+        == 0
 }
 
 #[cfg(test)]
@@ -56,7 +60,11 @@ mod tests {
     use super::*;
     use crate::record::Owner;
 
-    const FAST: Params = Params { m_kib: 64, t: 1, p: 1 };
+    const FAST: Params = Params {
+        m_kib: 64,
+        t: 1,
+        p: 1,
+    };
 
     #[test]
     fn rules() {
@@ -71,7 +79,14 @@ mod tests {
 
     #[test]
     fn default_params() {
-        assert_eq!(Params::default(), Params { m_kib: 19456, t: 2, p: 1 });
+        assert_eq!(
+            Params::default(),
+            Params {
+                m_kib: 19456,
+                t: 2,
+                p: 1
+            }
+        );
     }
 
     #[test]
@@ -116,7 +131,11 @@ mod tests {
     #[test]
     fn invalid_params_never_panic() {
         let mut r = rec(Some("id1"));
-        r.params = Params { m_kib: 0, t: 0, p: 0 };
+        r.params = Params {
+            m_kib: 0,
+            t: 0,
+            p: 0,
+        };
         assert!(!matches("secret", &r, "id1"));
     }
 

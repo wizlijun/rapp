@@ -4,33 +4,36 @@ import 'package:rapp/app_lock/app_lock.dart';
 import 'lock_rig.dart';
 
 void main() {
-  test('blocked while unknown, unset, locked, waiting or broken; open after the right password; never when skipped', () async {
-    final rig = LockRig();
-    final lock = rig.lock();
-    expect((lock.status, lock.blocked), (null, true));
-    await lock.refresh();
-    expect((lock.status!.state, lock.blocked), ('locked', true));
+  test(
+    'blocked while unknown, unset, locked, waiting or broken; open after the right password; never when skipped',
+    () async {
+      final rig = LockRig();
+      final lock = rig.lock();
+      expect((lock.status, lock.blocked), (null, true));
+      await lock.refresh();
+      expect((lock.status!.state, lock.blocked), ('locked', true));
 
-    final f = lock.submit('hunter22');
-    await pumpEventQueue();
-    rig.answer('open');
-    expect((await f).open, true);
-    expect(lock.blocked, false);
+      final f = lock.submit('hunter22');
+      await pumpEventQueue();
+      rig.answer('open');
+      expect((await f).open, true);
+      expect(lock.blocked, false);
 
-    for (final s in ['none', 'waiting', 'broken']) {
-      rig.status = lockEvent(s, wait: s == 'waiting' ? 30 : 0);
-      final l = rig.lock();
-      await l.refresh();
-      expect(l.blocked, true, reason: s);
-      expect(l.firstRun, s == 'none', reason: s);
-    }
-    rig.status = lockEvent('skipped', owner: 'skipped');
-    final skipped = rig.lock();
-    await skipped.refresh();
-    expect(skipped.blocked, false);
-    skipped.lockNow();
-    expect(skipped.blocked, false);
-  });
+      for (final s in ['none', 'waiting', 'broken']) {
+        rig.status = lockEvent(s, wait: s == 'waiting' ? 30 : 0);
+        final l = rig.lock();
+        await l.refresh();
+        expect(l.blocked, true, reason: s);
+        expect(l.firstRun, s == 'none', reason: s);
+      }
+      rig.status = lockEvent('skipped', owner: 'skipped');
+      final skipped = rig.lock();
+      await skipped.refresh();
+      expect(skipped.blocked, false);
+      skipped.lockNow();
+      expect(skipped.blocked, false);
+    },
+  );
 
   test('a second submit before the answer sends no second check', () async {
     final rig = LockRig();
@@ -51,7 +54,14 @@ void main() {
   });
 
   Future<(LockRig, AppLock)> opened({int after = 300}) async {
-    final rig = LockRig(status: lockEvent('locked', owner: after == 60 ? 'public' : 'mine', after: after, public: after == 60));
+    final rig = LockRig(
+      status: lockEvent(
+        'locked',
+        owner: after == 60 ? 'public' : 'mine',
+        after: after,
+        public: after == 60,
+      ),
+    );
     final lock = rig.lock();
     await lock.refresh();
     final f = lock.submit('hunter22');
@@ -120,49 +130,68 @@ void main() {
     expect(lock.waitLeft, 0);
   });
 
-  test('the hub saying wipe is kept for the wipe flow and stays blocked', () async {
-    final rig = LockRig(status: lockEvent('locked', owner: 'public', after: 60, public: true));
-    final lock = rig.lock();
-    await lock.refresh();
-    final f = lock.submit('bad');
-    await pumpEventQueue();
-    rig.answer('wipe');
-    await f;
-    expect(lock.wipe?.result, 'wipe');
-    expect(lock.blocked, true);
-  });
+  test(
+    'the hub saying wipe is kept for the wipe flow and stays blocked',
+    () async {
+      final rig = LockRig(
+        status: lockEvent('locked', owner: 'public', after: 60, public: true),
+      );
+      final lock = rig.lock();
+      await lock.refresh();
+      final f = lock.submit('bad');
+      await pumpEventQueue();
+      rig.answer('wipe');
+      await f;
+      expect(lock.wipe?.result, 'wipe');
+      expect(lock.blocked, true);
+    },
+  );
 
-  test('a lock set elsewhere while the first-run question is up ends the question: the lock screen asks', () async {
-    final rig = LockRig(status: lockEvent('none', owner: null, after: 0));
-    final lock = rig.lock();
-    await lock.refresh();
-    expect(lock.firstRun, true);
-    rig.status = lockEvent('locked');
-    await lock.refresh();
-    expect((lock.firstRun, lock.blocked), (false, true));
-  });
+  test(
+    'a lock set elsewhere while the first-run question is up ends the question: the lock screen asks',
+    () async {
+      final rig = LockRig(status: lockEvent('none', owner: null, after: 0));
+      final lock = rig.lock();
+      await lock.refresh();
+      expect(lock.firstRun, true);
+      rig.status = lockEvent('locked');
+      await lock.refresh();
+      expect((lock.firstRun, lock.blocked), (false, true));
+    },
+  );
 
-  test('a refresh between setup and finishFirstRun keeps the first-run screen', () async {
-    final rig = LockRig(status: lockEvent('none', owner: null, after: 0));
-    final lock = rig.lock();
-    await lock.refresh();
-    await lock.setup('mine', 'hunter22');
-    await lock.refresh();
-    expect(lock.firstRun, true);
-    lock.finishFirstRun();
-    expect(lock.blocked, false);
-  });
+  test(
+    'a refresh between setup and finishFirstRun keeps the first-run screen',
+    () async {
+      final rig = LockRig(status: lockEvent('none', owner: null, after: 0));
+      final lock = rig.lock();
+      await lock.refresh();
+      await lock.setup('mine', 'hunter22');
+      await lock.refresh();
+      expect(lock.firstRun, true);
+      lock.finishFirstRun();
+      expect(lock.blocked, false);
+    },
+  );
 
-  test('first run: setup keeps the first-run screen until finishFirstRun, then opens', () async {
-    final rig = LockRig(status: lockEvent('none', owner: null, after: 0));
-    final lock = rig.lock();
-    await lock.refresh();
-    expect(lock.firstRun, true);
-    final s = await lock.setup('mine', 'hunter22');
-    expect(s.state, 'locked');
-    expect((lock.firstRun, lock.blocked), (true, true));
-    lock.finishFirstRun();
-    expect((lock.firstRun, lock.blocked), (false, false));
-    expect(rig.setups.single, {'cmd': 'lock_setup', 'owner': 'mine', 'pin': 'hunter22', 'req': anything});
-  });
+  test(
+    'first run: setup keeps the first-run screen until finishFirstRun, then opens',
+    () async {
+      final rig = LockRig(status: lockEvent('none', owner: null, after: 0));
+      final lock = rig.lock();
+      await lock.refresh();
+      expect(lock.firstRun, true);
+      final s = await lock.setup('mine', 'hunter22');
+      expect(s.state, 'locked');
+      expect((lock.firstRun, lock.blocked), (true, true));
+      lock.finishFirstRun();
+      expect((lock.firstRun, lock.blocked), (false, false));
+      expect(rig.setups.single, {
+        'cmd': 'lock_setup',
+        'owner': 'mine',
+        'pin': 'hunter22',
+        'req': anything,
+      });
+    },
+  );
 }

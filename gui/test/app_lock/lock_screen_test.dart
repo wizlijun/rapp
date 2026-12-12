@@ -9,14 +9,29 @@ import '../ui/helpers.dart';
 import 'lock_rig.dart';
 
 /// The gate where the app puts it: above the Navigator, so no Overlay.
-Widget _app(AppLock lock, {bool disableAnimations = false, VoidCallback? onForgot, VoidCallback? onWipe, VoidCallback? onInside}) => MaterialApp(
-      theme: themeDataFor(RappTheme.matrix),
-      builder: (context, nav) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(disableAnimations: disableAnimations),
-        child: LockGate(lock: lock, onForgot: onForgot, onWipe: onWipe, child: nav!),
-      ),
-      home: Scaffold(body: Center(child: ElevatedButton(onPressed: onInside, child: const Text('里面的按钮')))),
-    );
+Widget _app(
+  AppLock lock, {
+  bool disableAnimations = false,
+  VoidCallback? onForgot,
+  VoidCallback? onWipe,
+  VoidCallback? onInside,
+}) => MaterialApp(
+  theme: themeDataFor(RappTheme.matrix),
+  builder: (context, nav) => MediaQuery(
+    data: MediaQuery.of(context).copyWith(disableAnimations: disableAnimations),
+    child: LockGate(
+      lock: lock,
+      onForgot: onForgot,
+      onWipe: onWipe,
+      child: nav!,
+    ),
+  ),
+  home: Scaffold(
+    body: Center(
+      child: ElevatedButton(onPressed: onInside, child: const Text('里面的按钮')),
+    ),
+  ),
+);
 
 void _phone(WidgetTester tester) {
   tester.view.physicalSize = const Size(390 * 3, 844 * 3);
@@ -35,85 +50,120 @@ final _field = find.byKey(const ValueKey('lock-field'));
 
 Future<void> _type(WidgetTester tester, String s) async {
   for (final ch in s.split('')) {
-    final key = LogicalKeyboardKey.findKeyByKeyId(ch.codeUnitAt(0)) ?? LogicalKeyboardKey.keyA;
+    final key =
+        LogicalKeyboardKey.findKeyByKeyId(ch.codeUnitAt(0)) ??
+        LogicalKeyboardKey.keyA;
     await tester.sendKeyEvent(key, character: ch);
   }
 }
 
-Future<(LockRig, AppLock)> _locked(WidgetTester tester, {bool touch = false, Map<String, dynamic>? status, VoidCallback? onForgot, VoidCallback? onWipe, VoidCallback? onInside, bool disableAnimations = false}) async {
+Future<(LockRig, AppLock)> _locked(
+  WidgetTester tester, {
+  bool touch = false,
+  Map<String, dynamic>? status,
+  VoidCallback? onForgot,
+  VoidCallback? onWipe,
+  VoidCallback? onInside,
+  bool disableAnimations = false,
+}) async {
   final rig = LockRig(status: status);
   final lock = rig.lock(touch: touch);
   await lock.refresh();
-  await tester.pumpWidget(_app(lock, onForgot: onForgot, onWipe: onWipe, onInside: onInside, disableAnimations: disableAnimations));
+  await tester.pumpWidget(
+    _app(
+      lock,
+      onForgot: onForgot,
+      onWipe: onWipe,
+      onInside: onInside,
+      disableAnimations: disableAnimations,
+    ),
+  );
   await tester.pump();
   return (rig, lock);
 }
 
 void main() {
   group('desktop', () {
-    testWidgets('no on-screen keys; typed characters and Enter check once; Backspace removes one', (tester) async {
+    testWidgets(
+      'no on-screen keys; typed characters and Enter check once; Backspace removes one',
+      (tester) async {
+        final (rig, _) = await _locked(tester);
+        expect(find.text('输入密码'), findsOneWidget);
+        expect(find.text('✓'), findsNothing);
+        expect(find.text('ABC'), findsNothing);
+        expect(find.text('1'), findsNothing);
+        await _type(tester, 'ab1');
+        await tester.pump();
+        expect(_dots, findsNWidgets(3));
+        await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+        await tester.pump();
+        expect(_dots, findsNWidgets(2));
+        await _type(tester, 'z');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(rig.checks.map((m) => m['pin']), ['abz']);
+        rig.answer('wrong', left: 4);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('密码不对，再试一次'), findsOneWidget);
+        expect(_dots, findsNothing);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(
+          rig.checks,
+          hasLength(1),
+          reason: 'nothing typed: nothing to check',
+        );
+      },
+    );
+
+    testWidgets(
+      'the child under the lock takes no taps; after the right password it does',
+      (tester) async {
+        var taps = 0;
+        final (rig, _) = await _locked(
+          tester,
+          onInside: () => taps++,
+          disableAnimations: true,
+        );
+        await tester.tap(find.text('里面的按钮'), warnIfMissed: false);
+        expect(taps, 0);
+        await _type(tester, 'hunter22');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        rig.answer('open');
+        await _answered(tester);
+        await tester.tap(find.text('里面的按钮'));
+        expect(taps, 1);
+      },
+    );
+  });
+
+  testWidgets(
+    'AltGr (Ctrl+Alt on Windows) types its character; Ctrl and ⌘ shortcuts type nothing',
+    (tester) async {
       final (rig, _) = await _locked(tester);
-      expect(find.text('输入密码'), findsOneWidget);
-      expect(find.text('✓'), findsNothing);
-      expect(find.text('ABC'), findsNothing);
-      expect(find.text('1'), findsNothing);
-      await _type(tester, 'ab1');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altRight);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyQ, character: '@');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altRight);
       await tester.pump();
-      expect(_dots, findsNWidgets(3));
-      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      expect(_dots, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA, character: 'a');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV, character: 'v');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
       await tester.pump();
-      expect(_dots, findsNWidgets(2));
-      await _type(tester, 'z');
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump();
-      expect(rig.checks.map((m) => m['pin']), ['abz']);
-      rig.answer('wrong', left: 4);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('密码不对，再试一次'), findsOneWidget);
-      expect(_dots, findsNothing);
+      expect(_dots, findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
-      expect(rig.checks, hasLength(1), reason: 'nothing typed: nothing to check');
-    });
-
-    testWidgets('the child under the lock takes no taps; after the right password it does', (tester) async {
-      var taps = 0;
-      final (rig, _) = await _locked(tester, onInside: () => taps++, disableAnimations: true);
-      await tester.tap(find.text('里面的按钮'), warnIfMissed: false);
-      expect(taps, 0);
-      await _type(tester, 'hunter22');
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump();
-      rig.answer('open');
-      await _answered(tester);
-      await tester.tap(find.text('里面的按钮'));
-      expect(taps, 1);
-    });
-  });
-
-  testWidgets('AltGr (Ctrl+Alt on Windows) types its character; Ctrl and ⌘ shortcuts type nothing', (tester) async {
-    final (rig, _) = await _locked(tester);
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.altRight);
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyQ, character: '@');
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.altRight);
-    await tester.pump();
-    expect(_dots, findsOneWidget);
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyA, character: 'a');
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyV, character: 'v');
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
-    await tester.pump();
-    expect(_dots, findsOneWidget);
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pump();
-    expect(rig.checks.single['pin'], '@');
-  });
+      expect(rig.checks.single['pin'], '@');
+    },
+  );
 
   testWidgets('screen readers do not read the locked app', (tester) async {
     final semantics = tester.ensureSemantics();
@@ -128,87 +178,110 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('a lock set elsewhere while the first-run question is up: a refresh brings the lock screen', (tester) async {
-    final (rig, lock) = await _locked(tester, status: lockEvent('none', owner: null, after: 0));
-    expect(find.text('这是谁的电脑？'), findsOneWidget);
-    rig.status = lockEvent('locked');
-    await lock.refresh();
-    await tester.pump();
-    expect(find.text('这是谁的电脑？'), findsNothing);
-    expect(find.text('输入密码'), findsOneWidget);
-  });
+  testWidgets(
+    'a lock set elsewhere while the first-run question is up: a refresh brings the lock screen',
+    (tester) async {
+      final (rig, lock) = await _locked(
+        tester,
+        status: lockEvent('none', owner: null, after: 0),
+      );
+      expect(find.text('这是谁的电脑？'), findsOneWidget);
+      rig.status = lockEvent('locked');
+      await lock.refresh();
+      await tester.pump();
+      expect(find.text('这是谁的电脑？'), findsNothing);
+      expect(find.text('输入密码'), findsOneWidget);
+    },
+  );
 
   group('phone', () {
-    testWidgets('number pad first with ✓ and ABC; ABC brings the system keyboard and 123; a real key folds the pad; the field brings it back', (tester) async {
+    testWidgets(
+      'number pad first with ✓ and ABC; ABC brings the system keyboard and 123; a real key folds the pad; the field brings it back',
+      (tester) async {
+        _phone(tester);
+        final (rig, _) = await _locked(tester, touch: true);
+        expect(find.text('✓'), findsOneWidget);
+        expect(find.text('ABC'), findsOneWidget);
+        for (final d in ['1', '2', '3', '4']) {
+          await tester.tap(find.text(d));
+        }
+        await tester.pump();
+        expect(_dots, findsNWidgets(4));
+        await tester.tap(find.text('✓'));
+        await tester.pump();
+        expect(rig.checks.single['pin'], '1234');
+        rig.answer('wrong', left: 4);
+        await tester.pump();
+
+        await tester.tap(find.text('ABC'));
+        await tester.pump();
+        expect(find.text('123'), findsOneWidget);
+        expect(find.text('✓'), findsNothing);
+        expect(tester.testTextInput.isVisible, true);
+        tester.testTextInput.enterText('ab');
+        await tester.pump();
+        expect(_dots, findsNWidgets(2));
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pump();
+        expect(rig.checks.last['pin'], 'ab');
+        rig.answer('wrong', left: 3);
+        await tester.pump();
+
+        await tester.tap(find.text('123'));
+        await tester.pump();
+        expect(find.text('✓'), findsOneWidget);
+        expect(tester.testTextInput.isVisible, false);
+
+        await _type(tester, '7');
+        await tester.pump();
+        expect(
+          find.text('✓'),
+          findsNothing,
+          reason: 'a real keyboard: the pad steps aside',
+        );
+        expect(_dots, findsOneWidget);
+        await tester.tap(_field);
+        await tester.pump();
+        expect(find.text('✓'), findsOneWidget);
+      },
+    );
+  });
+
+  testWidgets(
+    'waiting shows the seconds left; keys and Enter do nothing; at 0 it asks the hub again',
+    (tester) async {
       _phone(tester);
-      final (rig, _) = await _locked(tester, touch: true);
-      expect(find.text('✓'), findsOneWidget);
-      expect(find.text('ABC'), findsOneWidget);
-      for (final d in ['1', '2', '3', '4']) {
-        await tester.tap(find.text(d));
-      }
+      final (rig, lock) = await _locked(
+        tester,
+        touch: true,
+        status: lockEvent('waiting', wait: 30),
+      );
+      expect(find.text('输错太多次，30 秒后再试'), findsOneWidget);
+      await tester.tap(find.text('1'), warnIfMissed: false);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
-      expect(_dots, findsNWidgets(4));
-      await tester.tap(find.text('✓'));
+      expect(_dots, findsNothing);
+      rig.now = rig.now.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('输错太多次，29 秒后再试'), findsOneWidget);
+      await _type(tester, '12');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
-      expect(rig.checks.single['pin'], '1234');
-      rig.answer('wrong', left: 4);
+      expect(rig.checks, isEmpty);
+      rig.status = lockEvent('locked');
+      rig.now = rig.now.add(const Duration(seconds: 29));
+      await tester.pump(const Duration(seconds: 1));
       await tester.pump();
-
-      await tester.tap(find.text('ABC'));
-      await tester.pump();
-      expect(find.text('123'), findsOneWidget);
-      expect(find.text('✓'), findsNothing);
-      expect(tester.testTextInput.isVisible, true);
-      tester.testTextInput.enterText('ab');
-      await tester.pump();
-      expect(_dots, findsNWidgets(2));
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await tester.pump();
-      expect(rig.checks.last['pin'], 'ab');
-      rig.answer('wrong', left: 3);
-      await tester.pump();
-
-      await tester.tap(find.text('123'));
-      await tester.pump();
-      expect(find.text('✓'), findsOneWidget);
-      expect(tester.testTextInput.isVisible, false);
-
-      await _type(tester, '7');
-      await tester.pump();
-      expect(find.text('✓'), findsNothing, reason: 'a real keyboard: the pad steps aside');
-      expect(_dots, findsOneWidget);
-      await tester.tap(_field);
-      await tester.pump();
-      expect(find.text('✓'), findsOneWidget);
-    });
-  });
-
-  testWidgets('waiting shows the seconds left; keys and Enter do nothing; at 0 it asks the hub again', (tester) async {
-    _phone(tester);
-    final (rig, lock) = await _locked(tester, touch: true, status: lockEvent('waiting', wait: 30));
-    expect(find.text('输错太多次，30 秒后再试'), findsOneWidget);
-    await tester.tap(find.text('1'), warnIfMissed: false);
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pump();
-    expect(_dots, findsNothing);
-    rig.now = rig.now.add(const Duration(seconds: 1));
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.text('输错太多次，29 秒后再试'), findsOneWidget);
-    await _type(tester, '12');
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pump();
-    expect(rig.checks, isEmpty);
-    rig.status = lockEvent('locked');
-    rig.now = rig.now.add(const Duration(seconds: 29));
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pump();
-    expect(lock.status!.state, 'locked');
-    expect(find.text('输入密码'), findsOneWidget);
-  });
+      expect(lock.status!.state, 'locked');
+      expect(find.text('输入密码'), findsOneWidget);
+    },
+  );
 
   testWidgets('a desk computer ignores keys while waiting too', (tester) async {
-    final (rig, _) = await _locked(tester, status: lockEvent('waiting', wait: 30));
+    final (rig, _) = await _locked(
+      tester,
+      status: lockEvent('waiting', wait: 30),
+    );
     await _type(tester, 'ab');
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
@@ -219,7 +292,12 @@ void main() {
   testWidgets('broken offers only 清除本机数据', (tester) async {
     _phone(tester);
     var wipes = 0;
-    await _locked(tester, touch: true, status: lockEvent('broken', owner: null), onWipe: () => wipes++);
+    await _locked(
+      tester,
+      touch: true,
+      status: lockEvent('broken', owner: null),
+      onWipe: () => wipes++,
+    );
     expect(find.text('锁的记录读不出来了'), findsOneWidget);
     expect(find.text('忘了密码'), findsNothing);
     expect(find.text('✓'), findsNothing);
@@ -238,74 +316,113 @@ void main() {
     await tester.tap(find.text('清除'));
     expect(forgot, 1);
 
-    await _locked(tester, status: lockEvent('locked', owner: 'public', after: 60, public: true), onForgot: () => forgot++, onWipe: () => wipes++);
+    await _locked(
+      tester,
+      status: lockEvent('locked', owner: 'public', after: 60, public: true),
+      onForgot: () => forgot++,
+      onWipe: () => wipes++,
+    );
     await tester.tap(find.text('清除并退出'));
     expect(wipes, 1);
   });
 
   group('first run', () {
-    testWidgets('asks whose computer; 以后再说 sets skipped and the lock never shows again', (tester) async {
-      var taps = 0;
-      final (rig, lock) = await _locked(tester, status: lockEvent('none', owner: null, after: 0), onInside: () => taps++, disableAnimations: true);
-      expect(find.text('这是谁的电脑？'), findsOneWidget);
-      expect(find.text('我自己的'), findsOneWidget);
-      expect(find.text('这不是我的电脑'), findsOneWidget);
-      await tester.tap(find.text('以后再说'));
-      await tester.pump();
-      await tester.pump();
-      expect(rig.setups.single, {'cmd': 'lock_setup', 'owner': 'skipped', 'req': anything});
-      expect(find.byType(LockScreen), findsNothing);
-      await lock.refresh();
-      await tester.pump();
-      expect(find.byType(LockScreen), findsNothing);
-      await tester.tap(find.text('里面的按钮'));
-      expect(taps, 1);
-    });
+    testWidgets(
+      'asks whose computer; 以后再说 sets skipped and the lock never shows again',
+      (tester) async {
+        var taps = 0;
+        final (rig, lock) = await _locked(
+          tester,
+          status: lockEvent('none', owner: null, after: 0),
+          onInside: () => taps++,
+          disableAnimations: true,
+        );
+        expect(find.text('这是谁的电脑？'), findsOneWidget);
+        expect(find.text('我自己的'), findsOneWidget);
+        expect(find.text('这不是我的电脑'), findsOneWidget);
+        await tester.tap(find.text('以后再说'));
+        await tester.pump();
+        await tester.pump();
+        expect(rig.setups.single, {
+          'cmd': 'lock_setup',
+          'owner': 'skipped',
+          'req': anything,
+        });
+        expect(find.byType(LockScreen), findsNothing);
+        await lock.refresh();
+        await tester.pump();
+        expect(find.byType(LockScreen), findsNothing);
+        await tester.tap(find.text('里面的按钮'));
+        expect(taps, 1);
+      },
+    );
 
     testWidgets('a touch device says 设备', (tester) async {
       _phone(tester);
-      await _locked(tester, touch: true, status: lockEvent('none', owner: null, after: 0));
+      await _locked(
+        tester,
+        touch: true,
+        status: lockEvent('none', owner: null, after: 0),
+      );
       expect(find.text('这是谁的设备？'), findsOneWidget);
       expect(find.text('这不是我的设备'), findsOneWidget);
     });
 
-    testWidgets('a password twice: too short stays, a mismatch starts over, a match sets it and shows the hub\'s reminder', (tester) async {
-      final (rig, lock) = await _locked(tester, status: lockEvent('none', owner: null, after: 0), disableAnimations: true);
-      rig.setupWarn = '这么短的密码容易被试出来';
-      await tester.tap(find.text('这不是我的电脑'));
-      await tester.pump();
-      expect(find.text('设一个密码（4 到 20 个字符）'), findsOneWidget);
-      await _type(tester, '123');
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump();
-      expect(find.text('再输一遍'), findsNothing);
-      await _type(tester, '1234');
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump();
-      expect(find.text('再输一遍'), findsOneWidget);
-      await _type(tester, '1235');
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump();
-      expect(find.text('两次不一样，重新设'), findsOneWidget);
-      for (var i = 0; i < 2; i++) {
+    testWidgets(
+      'a password twice: too short stays, a mismatch starts over, a match sets it and shows the hub\'s reminder',
+      (tester) async {
+        final (rig, lock) = await _locked(
+          tester,
+          status: lockEvent('none', owner: null, after: 0),
+          disableAnimations: true,
+        );
+        rig.setupWarn = '这么短的密码容易被试出来';
+        await tester.tap(find.text('这不是我的电脑'));
+        await tester.pump();
+        expect(find.text('设一个密码（4 到 20 个字符）'), findsOneWidget);
+        await _type(tester, '123');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(find.text('再输一遍'), findsNothing);
         await _type(tester, '1234');
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pump();
-      }
-      await tester.pump();
-      expect(rig.setups.single, {'cmd': 'lock_setup', 'owner': 'public', 'pin': '1234', 'req': anything});
-      expect(find.text('这么短的密码容易被试出来'), findsOneWidget);
-      expect(lock.blocked, true);
-      await tester.tap(find.text('好'));
-      await tester.pump();
-      expect(lock.blocked, false);
-      expect(find.byType(LockScreen), findsNothing);
-    });
+        expect(find.text('再输一遍'), findsOneWidget);
+        await _type(tester, '1235');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(find.text('两次不一样，重新设'), findsOneWidget);
+        for (var i = 0; i < 2; i++) {
+          await _type(tester, '1234');
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await tester.pump();
+        }
+        await tester.pump();
+        expect(rig.setups.single, {
+          'cmd': 'lock_setup',
+          'owner': 'public',
+          'pin': '1234',
+          'req': anything,
+        });
+        expect(find.text('这么短的密码容易被试出来'), findsOneWidget);
+        expect(lock.blocked, true);
+        await tester.tap(find.text('好'));
+        await tester.pump();
+        expect(lock.blocked, false);
+        expect(find.byType(LockScreen), findsNothing);
+      },
+    );
   });
 
   group('unlock animation', () {
-    Future<LockRig> open(WidgetTester tester, {required bool disableAnimations}) async {
-      final (rig, _) = await _locked(tester, disableAnimations: disableAnimations);
+    Future<LockRig> open(
+      WidgetTester tester, {
+      required bool disableAnimations,
+    }) async {
+      final (rig, _) = await _locked(
+        tester,
+        disableAnimations: disableAnimations,
+      );
       await _type(tester, 'hunter22');
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
@@ -322,9 +439,14 @@ void main() {
       expect(find.byType(LockScreen), findsNothing);
     });
 
-    testWidgets('no animation at all when the system asks for less motion', (tester) async {
+    testWidgets('no animation at all when the system asks for less motion', (
+      tester,
+    ) async {
       await open(tester, disableAnimations: true);
-      expect(unlockDuration(tester.element(find.byType(LockGate))), Duration.zero);
+      expect(
+        unlockDuration(tester.element(find.byType(LockGate))),
+        Duration.zero,
+      );
       expect(find.byKey(const ValueKey('lock-doors')), findsNothing);
       expect(find.byType(LockScreen), findsNothing);
     });
@@ -334,7 +456,12 @@ void main() {
     final rig = LockRig();
     final lock = rig.lock();
     await lock.refresh();
-    await tester.pumpWidget(wrap(SizedBox(width: 800, height: 600, child: LockScreen(lock: lock)), disableAnimations: true));
+    await tester.pumpWidget(
+      wrap(
+        SizedBox(width: 800, height: 600, child: LockScreen(lock: lock)),
+        disableAnimations: true,
+      ),
+    );
     expect(find.text('输入密码'), findsOneWidget);
   });
 }

@@ -39,8 +39,12 @@ pub struct Status {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Checked {
     Open,
-    Wrong { left_before_wait: u32 },
-    Waiting { secs: u64 },
+    Wrong {
+        left_before_wait: u32,
+    },
+    Waiting {
+        secs: u64,
+    },
     /// 公共电脑第 5 次
     Wipe,
     Broken,
@@ -93,7 +97,12 @@ fn remaining(r: &Record, now: u64) -> u64 {
 
 impl Lock {
     pub fn new(local: &Path, device_id: &str) -> Lock {
-        Lock { local: local.to_path_buf(), device_id: device_id.to_string(), now: system_now, params: Params::default() }
+        Lock {
+            local: local.to_path_buf(),
+            device_id: device_id.to_string(),
+            now: system_now,
+            params: Params::default(),
+        }
     }
 
     pub fn with_clock(mut self, now: fn() -> u64) -> Lock {
@@ -113,7 +122,14 @@ impl Lock {
     }
 
     pub fn status(&self) -> Status {
-        let mut s = Status { state: State::None, owner: None, fails: 0, wait_secs: 0, lock_after_secs: 0, quick: false };
+        let mut s = Status {
+            state: State::None,
+            owner: None,
+            fails: 0,
+            wait_secs: 0,
+            lock_after_secs: 0,
+            quick: false,
+        };
         match load(&self.local) {
             Load::Missing => s,
             Load::Broken => {
@@ -129,7 +145,11 @@ impl Lock {
                     s.state = State::Skipped;
                 } else {
                     s.wait_secs = remaining(&r, (self.now)());
-                    s.state = if s.wait_secs > 0 { State::Waiting } else { State::Locked };
+                    s.state = if s.wait_secs > 0 {
+                        State::Waiting
+                    } else {
+                        State::Locked
+                    };
                 }
                 s
             }
@@ -216,7 +236,9 @@ impl Lock {
             r.wait_until = Some(now + secs);
             Checked::Waiting { secs }
         } else {
-            Checked::Wrong { left_before_wait: FREE_TRIES - r.fails }
+            Checked::Wrong {
+                left_before_wait: FREE_TRIES - r.fails,
+            }
         };
         if save(&self.local, &r).is_err() {
             return Checked::Broken;
@@ -352,7 +374,11 @@ mod tests {
     fn set(t: u64) {
         NOW.with(|n| n.set(t));
     }
-    const FAST: Params = Params { m_kib: 64, t: 1, p: 1 };
+    const FAST: Params = Params {
+        m_kib: 64,
+        t: 1,
+        p: 1,
+    };
 
     fn lock(dir: &Path) -> Lock {
         set(1_800_000_000);
@@ -374,7 +400,10 @@ mod tests {
         assert_eq!(l.status().state, State::Skipped);
         l.setup(Owner::Mine, Some("1234")).unwrap();
         let s = l.status();
-        assert_eq!((s.state, s.lock_after_secs, s.owner), (State::Locked, 300, Some(Owner::Mine)));
+        assert_eq!(
+            (s.state, s.lock_after_secs, s.owner),
+            (State::Locked, 300, Some(Owner::Mine))
+        );
         l.setup(Owner::Public, Some("1234")).unwrap();
         assert_eq!(l.status().lock_after_secs, 60);
         assert!(l.setup(Owner::Mine, Some("12")).is_err());
@@ -385,10 +414,14 @@ mod tests {
     fn setup_stores_device_id() {
         let t = tempfile::tempdir().unwrap();
         mine(t.path());
-        let Load::Ok(r) = load(t.path()) else { panic!() };
+        let Load::Ok(r) = load(t.path()) else {
+            panic!()
+        };
         assert_eq!(r.device_id.as_deref(), Some("dev1"));
         // 设备 ID 变了仍能开
-        let l2 = Lock::new(t.path(), "other").with_clock(now).with_params(FAST);
+        let l2 = Lock::new(t.path(), "other")
+            .with_clock(now)
+            .with_params(FAST);
         assert_eq!(l2.check("secret1"), Checked::Open);
     }
 
@@ -397,7 +430,12 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let l = mine(t.path());
         for i in 1..=4u32 {
-            assert_eq!(l.check("bad"), Checked::Wrong { left_before_wait: 5 - i });
+            assert_eq!(
+                l.check("bad"),
+                Checked::Wrong {
+                    left_before_wait: 5 - i
+                }
+            );
         }
         assert_eq!(l.check("bad"), Checked::Waiting { secs: 30 });
         let s = l.status();
@@ -447,12 +485,35 @@ mod tests {
     fn a_wrong_pin_in_settings_changes_nothing_and_counts_like_check() {
         let t = tempfile::tempdir().unwrap();
         let l = mine(t.path());
-        assert_eq!(l.off("nope!!").unwrap(), Checked::Wrong { left_before_wait: 4 });
-        assert_eq!(l.set_owner(Owner::Public, "nope!!").unwrap(), Checked::Wrong { left_before_wait: 3 });
-        assert_eq!(l.change("nope!!", "newpin1").unwrap(), Checked::Wrong { left_before_wait: 2 });
-        assert_eq!(l.set_quick(true, "nope!!").unwrap(), Checked::Wrong { left_before_wait: 1 });
+        assert_eq!(
+            l.off("nope!!").unwrap(),
+            Checked::Wrong {
+                left_before_wait: 4
+            }
+        );
+        assert_eq!(
+            l.set_owner(Owner::Public, "nope!!").unwrap(),
+            Checked::Wrong {
+                left_before_wait: 3
+            }
+        );
+        assert_eq!(
+            l.change("nope!!", "newpin1").unwrap(),
+            Checked::Wrong {
+                left_before_wait: 2
+            }
+        );
+        assert_eq!(
+            l.set_quick(true, "nope!!").unwrap(),
+            Checked::Wrong {
+                left_before_wait: 1
+            }
+        );
         let s = l.status();
-        assert_eq!((s.state, s.owner, s.quick, s.fails), (State::Locked, Some(Owner::Mine), false, 4));
+        assert_eq!(
+            (s.state, s.owner, s.quick, s.fails),
+            (State::Locked, Some(Owner::Mine), false, 4)
+        );
         // 第 5 次起等，和锁屏一样；等待中输对也不放行、不加次数。
         assert_eq!(l.off("nope!!").unwrap(), Checked::Waiting { secs: 30 });
         assert_eq!(l.off("secret1").unwrap(), Checked::Waiting { secs: 30 });
@@ -475,7 +536,10 @@ mod tests {
             assert!(matches!(l.check("bad"), Checked::Wrong { .. }));
         }
         assert!(matches!(l.off("bad").unwrap(), Checked::Wrong { .. }));
-        assert!(matches!(l.change("bad", "newpin1").unwrap(), Checked::Wrong { .. }));
+        assert!(matches!(
+            l.change("bad", "newpin1").unwrap(),
+            Checked::Wrong { .. }
+        ));
         assert_eq!(l.set_owner(Owner::Mine, "bad").unwrap(), Checked::Wipe);
     }
 
@@ -498,7 +562,10 @@ mod tests {
         let l = lock(t.path());
         assert_eq!(l.off("x").unwrap(), Checked::NotAllowed);
         l.setup(Owner::Skipped, None).unwrap();
-        assert_eq!(l.set_owner(Owner::Public, "x").unwrap(), Checked::NotAllowed);
+        assert_eq!(
+            l.set_owner(Owner::Public, "x").unwrap(),
+            Checked::NotAllowed
+        );
         std::fs::write(path(t.path()), "{nope").unwrap();
         assert_eq!(l.change("x", "newpin1").unwrap(), Checked::Broken);
     }
@@ -508,15 +575,26 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let l = mine(t.path());
         assert_eq!(l.change("secret1", "newpin1").unwrap(), Checked::Open);
-        assert_eq!(l.check("secret1"), Checked::Wrong { left_before_wait: 4 });
+        assert_eq!(
+            l.check("secret1"),
+            Checked::Wrong {
+                left_before_wait: 4
+            }
+        );
         assert_eq!(l.check("newpin1"), Checked::Open);
         assert_eq!(l.set_quick(true, "newpin1").unwrap(), Checked::Open);
         assert!(l.status().quick);
         assert_eq!(l.change("newpin1", "newpin2").unwrap(), Checked::Open);
         assert!(l.status().quick, "改密码不丢面容指纹设置");
-        assert_eq!(l.set_owner(Owner::Public, "newpin2").unwrap(), Checked::Open);
+        assert_eq!(
+            l.set_owner(Owner::Public, "newpin2").unwrap(),
+            Checked::Open
+        );
         let s = l.status();
-        assert_eq!((s.owner, s.quick, s.lock_after_secs), (Some(Owner::Public), false, 60));
+        assert_eq!(
+            (s.owner, s.quick, s.lock_after_secs),
+            (Some(Owner::Public), false, 60)
+        );
         assert_eq!(l.set_quick(true, "newpin2").unwrap(), Checked::NotAllowed);
         assert!(!l.status().quick);
         assert_eq!(l.off("newpin2").unwrap(), Checked::Open);
@@ -551,7 +629,11 @@ mod tests {
     fn concurrent_checks_both_count() {
         use std::sync::{Arc, Barrier};
         // 慢一点的参数，让两个线程的验证真正重叠。
-        let slow = Params { m_kib: 8192, t: 2, p: 1 };
+        let slow = Params {
+            m_kib: 8192,
+            t: 2,
+            p: 1,
+        };
         let t = tempfile::tempdir().unwrap();
         let l = lock(t.path()).with_params(slow);
         l.setup(Owner::Mine, Some("secret1")).unwrap();

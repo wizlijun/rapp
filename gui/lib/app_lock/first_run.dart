@@ -20,9 +20,14 @@ class FirstRun extends StatefulWidget {
 const _setPrompt = '设一个密码（4 到 20 个字符）';
 
 class _FirstRunState extends State<FirstRun> {
-  String? _owner, _first, _note, _warn, _newPin; // _newPin: the password just set, kept for the face question
+  String? _owner,
+      _first,
+      _note,
+      _warn,
+      _newPin; // _newPin: the password just set, kept for the face question
   bool _busy = false;
-  bool _askQuick = false, _face = false; // face or fingerprint may be turned on now
+  bool _askQuick = false,
+      _face = false; // face or fingerprint may be turned on now
 
   AppLock get _lock => widget.lock;
 
@@ -110,7 +115,9 @@ class _FirstRunState extends State<FirstRun> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
-    final style = t.monoOf(TextStyle(fontSize: 22, color: t.text, shadows: t.textGlow));
+    final style = t.monoOf(
+      TextStyle(fontSize: 22, color: t.text, shadows: t.textGlow),
+    );
     if (_warn case final warn?) {
       return Center(
         child: Column(
@@ -130,7 +137,11 @@ class _FirstRunState extends State<FirstRun> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('以后用${_face ? '面容' : '指纹'}解锁？', style: style.copyWith(fontSize: 26), textAlign: TextAlign.center),
+              Text(
+                '以后用${_face ? '面容' : '指纹'}解锁？',
+                style: style.copyWith(fontSize: 26),
+                textAlign: TextAlign.center,
+              ),
               const SizedBox(height: 32),
               _Choice('好', onTap: () => _quick(true)),
               const SizedBox(height: 14),
@@ -148,11 +159,18 @@ class _FirstRunState extends State<FirstRun> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('这是谁的$pc？', style: style.copyWith(fontSize: 26), textAlign: TextAlign.center),
+              Text(
+                '这是谁的$pc？',
+                style: style.copyWith(fontSize: 26),
+                textAlign: TextAlign.center,
+              ),
               const SizedBox(height: 32),
               _Choice('我自己的', onTap: () => setState(() => _owner = 'mine')),
               const SizedBox(height: 14),
-              _Choice('这不是我的$pc', onTap: () => setState(() => _owner = 'public')),
+              _Choice(
+                '这不是我的$pc',
+                onTap: () => setState(() => _owner = 'public'),
+              ),
               const SizedBox(height: 8),
               LockLink('以后再说', onTap: _skip),
             ],
@@ -186,7 +204,11 @@ class _Choice extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Container(
-          constraints: const BoxConstraints(minWidth: 280, maxWidth: 420, minHeight: 64),
+          constraints: const BoxConstraints(
+            minWidth: 280,
+            maxWidth: 420,
+            minHeight: 64,
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
           alignment: Alignment.center,
           decoration: BoxDecoration(
@@ -194,7 +216,12 @@ class _Choice extends StatelessWidget {
             border: Border.all(color: t.text, width: 2),
             borderRadius: BorderRadius.circular(t.r),
           ),
-          child: Text(text, style: t.monoOf(TextStyle(fontSize: 20, color: t.text, shadows: t.textGlow))),
+          child: Text(
+            text,
+            style: t.monoOf(
+              TextStyle(fontSize: 20, color: t.text, shadows: t.textGlow),
+            ),
+          ),
         ),
       ),
     );

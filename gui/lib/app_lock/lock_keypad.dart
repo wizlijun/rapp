@@ -26,14 +26,14 @@ class LockKeypad extends StatelessWidget {
     final t = RappTokens.of(context);
     final (w, h, gap) = phone ? (106.0, 76.0, 12.0) : (100.0, 86.0, 10.0);
     Widget row(List<Widget> keys) => Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < keys.length; i++) ...[
-              if (i > 0) SizedBox(width: gap),
-              SizedBox(width: w, height: h, child: keys[i]),
-            ],
-          ],
-        );
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < keys.length; i++) ...[
+          if (i > 0) SizedBox(width: gap),
+          SizedBox(width: w, height: h, child: keys[i]),
+        ],
+      ],
+    );
     Widget digit(String d) => _Key(onTap: () => onDigit(d), child: Text(d));
     final rows = [
       for (final r in const [
@@ -43,9 +43,19 @@ class LockKeypad extends StatelessWidget {
       ])
         row([for (final d in r) digit(d)]),
       row([
-        _Key(fn: true, onTap: onDelete, label: '删一位', child: const Icon(Icons.backspace_outlined, size: 30)),
+        _Key(
+          fn: true,
+          onTap: onDelete,
+          label: '删一位',
+          child: const Icon(Icons.backspace_outlined, size: 30),
+        ),
         digit('0'),
-        _Key(fn: true, onTap: onDone, label: '确定', child: Text('✓', style: TextStyle(color: t.on, fontSize: 36))),
+        _Key(
+          fn: true,
+          onTap: onDone,
+          label: '确定',
+          child: Text('✓', style: TextStyle(color: t.on, fontSize: 36)),
+        ),
       ]),
     ];
     return Column(
@@ -58,7 +68,10 @@ class LockKeypad extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                for (var i = 0; i < rows.length; i++) ...[if (i > 0) SizedBox(height: gap), rows[i]],
+                for (var i = 0; i < rows.length; i++) ...[
+                  if (i > 0) SizedBox(height: gap),
+                  rows[i],
+                ],
               ],
             ),
           ),
@@ -72,7 +85,12 @@ class LockKeypad extends StatelessWidget {
 
 /// One key: a framed box that lights up while pressed; [fn] keys (⌫ ✓) have no frame.
 class _Key extends StatefulWidget {
-  const _Key({required this.onTap, required this.child, this.fn = false, this.label});
+  const _Key({
+    required this.onTap,
+    required this.child,
+    this.fn = false,
+    this.label,
+  });
 
   final VoidCallback onTap;
   final Widget child;
@@ -110,13 +128,22 @@ class _KeyState extends State<_Key> {
                   color: hit ? t.tint : t.bg.withValues(alpha: .8),
                   border: Border.all(color: hit ? t.on : t.line, width: 2),
                   borderRadius: BorderRadius.circular(t.r),
-                  boxShadow: hit ? [BoxShadow(color: t.on.withValues(alpha: .6), blurRadius: 22)] : null,
+                  boxShadow: hit
+                      ? [
+                          BoxShadow(
+                            color: t.on.withValues(alpha: .6),
+                            blurRadius: 22,
+                          ),
+                        ]
+                      : null,
                 ),
           child: Center(
             child: IconTheme.merge(
               data: IconThemeData(color: t.muted),
               child: DefaultTextStyle.merge(
-                style: t.monoOf(TextStyle(fontSize: 34, color: t.text, shadows: t.textGlow)),
+                style: t.monoOf(
+                  TextStyle(fontSize: 34, color: t.text, shadows: t.textGlow),
+                ),
                 child: widget.child,
               ),
             ),
@@ -129,7 +156,12 @@ class _KeyState extends State<_Key> {
 
 /// A text button under the field or the pad (「忘了密码」「清除并退出」「ABC」「123」).
 class LockLink extends StatelessWidget {
-  const LockLink(this.text, {super.key, required this.onTap, this.underline = true});
+  const LockLink(
+    this.text, {
+    super.key,
+    required this.onTap,
+    this.underline = true,
+  });
 
   final String text;
   final VoidCallback? onTap;
@@ -151,13 +183,15 @@ class LockLink extends StatelessWidget {
               widthFactor: 1,
               child: Text(
                 text,
-                style: t.monoOf(TextStyle(
-                  fontSize: 16,
-                  color: t.muted,
-                  shadows: t.textGlow,
-                  decoration: underline ? TextDecoration.underline : null,
-                  decorationColor: t.muted,
-                )),
+                style: t.monoOf(
+                  TextStyle(
+                    fontSize: 16,
+                    color: t.muted,
+                    shadows: t.textGlow,
+                    decoration: underline ? TextDecoration.underline : null,
+                    decorationColor: t.muted,
+                  ),
+                ),
               ),
             ),
           ),

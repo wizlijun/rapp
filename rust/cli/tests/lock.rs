@@ -22,7 +22,11 @@ fn rapp(home: &Path, args: &[&str], stdin: &str) -> (i32, String, String) {
         .unwrap();
     c.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
     let o = c.wait_with_output().unwrap();
-    (o.status.code().unwrap(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+    (
+        o.status.code().unwrap(),
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+        String::from_utf8_lossy(&o.stderr).into_owned(),
+    )
 }
 
 fn home() -> tempfile::TempDir {
@@ -46,12 +50,23 @@ fn set_then_status_then_off() {
     let (code, out, _) = rapp(h, &["lock", "--json"], "");
     assert_eq!(code, 0);
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-    assert_eq!((v["state"].as_str(), v["owner"].as_str(), v["fails"].as_u64(), v["wait_secs"].as_u64()), (Some("locked"), Some("mine"), Some(0), Some(0)));
+    assert_eq!(
+        (
+            v["state"].as_str(),
+            v["owner"].as_str(),
+            v["fails"].as_u64(),
+            v["wait_secs"].as_u64()
+        ),
+        (Some("locked"), Some("mine"), Some(0), Some(0))
+    );
     // A wrong password: 4, and it is counted.
     let (code, _, err) = rapp(h, &["lock", "off"], "nope-nope\n");
     assert_eq!(code, 4, "{err}");
     let (_, out, _) = rapp(h, &["lock", "--json"], "");
-    assert_eq!(serde_json::from_str::<serde_json::Value>(&out).unwrap()["fails"], 1);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&out).unwrap()["fails"],
+        1
+    );
     let (code, out, _) = rapp(h, &["lock", "off"], "hunter22\n");
     assert_eq!((code, out.trim()), (0, "已关掉锁。"));
     let (_, out, _) = rapp(h, &["lock"], "");
@@ -65,8 +80,14 @@ fn set_twice_asks_the_old_password_and_the_two_new_ones_must_match() {
     assert_eq!(rapp(h, &["lock", "set"], "hunter22\nhunter23\n").0, 1);
     assert_eq!(rapp(h, &["lock"], "").1.trim(), "这台没有上锁。");
     assert_eq!(rapp(h, &["lock", "set"], "hunter22\nhunter22\n").0, 0);
-    assert_eq!(rapp(h, &["lock", "set"], "wrong-old\nnewpass1\nnewpass1\n").0, 4);
-    assert_eq!(rapp(h, &["lock", "set"], "hunter22\nnewpass1\nnewpass1\n").0, 0);
+    assert_eq!(
+        rapp(h, &["lock", "set"], "wrong-old\nnewpass1\nnewpass1\n").0,
+        4
+    );
+    assert_eq!(
+        rapp(h, &["lock", "set"], "hunter22\nnewpass1\nnewpass1\n").0,
+        0
+    );
     assert_eq!(rapp(h, &["lock", "off"], "newpass1\n").0, 0);
 }
 
@@ -80,14 +101,22 @@ fn public_on_writes_the_marker_with_the_owner() {
     let (_, out, _) = rapp(h, &["lock"], "");
     assert_eq!(out.trim(), "这台有锁，是公共电脑。");
     let marker = rapp_net::config::platform_config_dir_from(
-        &|k| (k == "HOME" || k == "USERPROFILE").then(|| h.into()).or_else(|| (k == "XDG_CONFIG_HOME").then(|| h.join("xdg").into())).or_else(|| (k == "APPDATA").then(|| h.join("appdata").into())),
+        &|k| {
+            (k == "HOME" || k == "USERPROFILE")
+                .then(|| h.into())
+                .or_else(|| (k == "XDG_CONFIG_HOME").then(|| h.join("xdg").into()))
+                .or_else(|| (k == "APPDATA").then(|| h.join("appdata").into()))
+        },
         std::env::consts::OS,
     )
     .join("public");
     assert!(marker.is_file(), "{}", marker.display());
     assert_eq!(rapp(h, &["lock", "public", "off"], "hunter22\n").0, 0);
     assert!(!marker.exists());
-    assert_eq!(rapp(h, &["lock"], "").1.trim(), "这台有锁，是你自己的电脑。");
+    assert_eq!(
+        rapp(h, &["lock"], "").1.trim(),
+        "这台有锁，是你自己的电脑。"
+    );
 }
 
 #[test]
@@ -106,7 +135,12 @@ fn bad_usage_is_exit_2() {
 
 fn marker_dir(h: &Path) -> std::path::PathBuf {
     rapp_net::config::platform_config_dir_from(
-        &|k| (k == "HOME" || k == "USERPROFILE").then(|| h.into()).or_else(|| (k == "XDG_CONFIG_HOME").then(|| h.join("xdg").into())).or_else(|| (k == "APPDATA").then(|| h.join("appdata").into())),
+        &|k| {
+            (k == "HOME" || k == "USERPROFILE")
+                .then(|| h.into())
+                .or_else(|| (k == "XDG_CONFIG_HOME").then(|| h.join("xdg").into()))
+                .or_else(|| (k == "APPDATA").then(|| h.join("appdata").into()))
+        },
         std::env::consts::OS,
     )
 }
@@ -137,7 +171,10 @@ fn the_fifth_wrong_password_on_a_public_device_wipes_it() {
     assert_eq!(code, 4, "{out}{err}");
     assert_eq!(err.trim(), "密码连错 5 次，已清除本机数据");
     assert!(!h.join("rapp/local").exists());
-    assert!(marker_dir(h).join("public").is_file(), "the public marker stays");
+    assert!(
+        marker_dir(h).join("public").is_file(),
+        "the public marker stays"
+    );
     assert!(!marker_dir(h).join("wiping.json").exists());
 }
 
@@ -148,7 +185,11 @@ fn wipe_yes_with_no_service_wipes_and_says_so() {
     std::fs::create_dir_all(h.join("rapp/agent")).unwrap();
     std::fs::write(h.join("rapp/agent/keep.md"), "x").unwrap();
     let (code, out, err) = rapp(h, &["wipe", "--yes"], "");
-    assert_eq!((code, out.trim()), (0, "已清除，下次打开是一台新设备。"), "{err}");
+    assert_eq!(
+        (code, out.trim()),
+        (0, "已清除，下次打开是一台新设备。"),
+        "{err}"
+    );
     assert!(!h.join("rapp/local").exists());
     assert!(h.join("rapp/agent/keep.md").is_file());
     // Without --yes, anything but "wipe" stops.

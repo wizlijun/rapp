@@ -30,13 +30,13 @@ class FakeAuth implements SystemAuth {
 }
 
 Widget _gate(AppLock lock) => MaterialApp(
-      theme: themeDataFor(RappTheme.matrix),
-      builder: (context, nav) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(disableAnimations: true),
-        child: LockGate(lock: lock, child: nav!),
-      ),
-      home: const Scaffold(body: Text('里面')),
-    );
+  theme: themeDataFor(RappTheme.matrix),
+  builder: (context, nav) => MediaQuery(
+    data: MediaQuery.of(context).copyWith(disableAnimations: true),
+    child: LockGate(lock: lock, child: nav!),
+  ),
+  home: const Scaffold(body: Text('里面')),
+);
 
 Future<void> _pump(WidgetTester tester) async {
   for (var i = 0; i < 4; i++) {
@@ -47,7 +47,11 @@ Future<void> _pump(WidgetTester tester) async {
 /// Types [s] into the focused password field and presses Enter.
 Future<void> _enter(WidgetTester tester, String s) async {
   for (final ch in s.split('')) {
-    await tester.sendKeyEvent(LogicalKeyboardKey.findKeyByKeyId(ch.codeUnitAt(0)) ?? LogicalKeyboardKey.keyA, character: ch);
+    await tester.sendKeyEvent(
+      LogicalKeyboardKey.findKeyByKeyId(ch.codeUnitAt(0)) ??
+          LogicalKeyboardKey.keyA,
+      character: ch,
+    );
   }
   await tester.sendKeyEvent(LogicalKeyboardKey.enter);
   await _pump(tester);
@@ -55,8 +59,19 @@ Future<void> _enter(WidgetTester tester, String s) async {
 
 final _icon = find.byKey(const ValueKey('lock-quick'));
 
-Map<String, dynamic> _locked({bool quick = true, String owner = 'mine', int wait = 0}) =>
-    {...lockEvent(wait > 0 ? 'waiting' : 'locked', owner: owner, wait: wait, public: owner == 'public'), 'quick': quick};
+Map<String, dynamic> _locked({
+  bool quick = true,
+  String owner = 'mine',
+  int wait = 0,
+}) => {
+  ...lockEvent(
+    wait > 0 ? 'waiting' : 'locked',
+    owner: owner,
+    wait: wait,
+    public: owner == 'public',
+  ),
+  'quick': quick,
+};
 
 class _Spy extends LocalAuthentication {
   bool? biometricOnly;
@@ -75,13 +90,19 @@ class _Spy extends LocalAuthentication {
 }
 
 void main() {
-  test('biometricOnly everywhere but Windows, where Hello throws on it', () async {
-    for (final windows in [false, true]) {
-      final spy = _Spy();
-      expect(await LocalAuthSystemAuth(auth: spy, windows: windows).confirm('x'), isTrue);
-      expect(spy.biometricOnly, !windows);
-    }
-  });
+  test(
+    'biometricOnly everywhere but Windows, where Hello throws on it',
+    () async {
+      for (final windows in [false, true]) {
+        final spy = _Spy();
+        expect(
+          await LocalAuthSystemAuth(auth: spy, windows: windows).confirm('x'),
+          isTrue,
+        );
+        expect(spy.biometricOnly, !windows);
+      }
+    },
+  );
 
   test('the Linux one is never available', () async {
     const a = UnavailableSystemAuth();
@@ -103,41 +124,53 @@ void main() {
       expect(lock.blocked, isFalse);
     });
 
-    testWidgets('a no leaves the password field and a way to retry; no wrong try, no hub call', (tester) async {
-      final rig = LockRig(status: _locked());
-      final auth = FakeAuth(result: false);
-      final lock = rig.lock(auth: auth);
-      await lock.refresh();
-      await tester.pumpWidget(_gate(lock));
-      await _pump(tester);
-      expect(auth.asked, 1);
-      expect(rig.passes, 0);
-      expect(rig.checks, isEmpty);
-      expect(lock.blocked, isTrue);
-      expect(lock.status!.fails, 0);
-      expect(_icon, findsOneWidget);
-      auth.result = true;
-      await tester.tap(_icon);
-      await _pump(tester);
-      expect(auth.asked, 2);
-      expect(lock.blocked, isFalse);
-    });
-
-    testWidgets('not while waiting, not with it off, not on a public computer, no icon either', (tester) async {
-      for (final status in [_locked(wait: 30), _locked(quick: false), _locked(owner: 'public')]) {
-        final rig = LockRig(status: status);
-        final auth = FakeAuth();
+    testWidgets(
+      'a no leaves the password field and a way to retry; no wrong try, no hub call',
+      (tester) async {
+        final rig = LockRig(status: _locked());
+        final auth = FakeAuth(result: false);
         final lock = rig.lock(auth: auth);
         await lock.refresh();
         await tester.pumpWidget(_gate(lock));
         await _pump(tester);
-        expect(auth.asked, 0);
-        expect(_icon, findsNothing);
-        await tester.pumpWidget(const SizedBox());
-      }
-    });
+        expect(auth.asked, 1);
+        expect(rig.passes, 0);
+        expect(rig.checks, isEmpty);
+        expect(lock.blocked, isTrue);
+        expect(lock.status!.fails, 0);
+        expect(_icon, findsOneWidget);
+        auth.result = true;
+        await tester.tap(_icon);
+        await _pump(tester);
+        expect(auth.asked, 2);
+        expect(lock.blocked, isFalse);
+      },
+    );
 
-    testWidgets('a device without it shows no icon and asks nothing', (tester) async {
+    testWidgets(
+      'not while waiting, not with it off, not on a public computer, no icon either',
+      (tester) async {
+        for (final status in [
+          _locked(wait: 30),
+          _locked(quick: false),
+          _locked(owner: 'public'),
+        ]) {
+          final rig = LockRig(status: status);
+          final auth = FakeAuth();
+          final lock = rig.lock(auth: auth);
+          await lock.refresh();
+          await tester.pumpWidget(_gate(lock));
+          await _pump(tester);
+          expect(auth.asked, 0);
+          expect(_icon, findsNothing);
+          await tester.pumpWidget(const SizedBox());
+        }
+      },
+    );
+
+    testWidgets('a device without it shows no icon and asks nothing', (
+      tester,
+    ) async {
       final rig = LockRig(status: _locked());
       final auth = FakeAuth(isAvailable: false);
       final lock = rig.lock(auth: auth);
@@ -150,7 +183,11 @@ void main() {
   });
 
   group('first run', () {
-    Future<(LockRig, AppLock)> setUp(WidgetTester tester, FakeAuth auth, {String owner = '我自己的'}) async {
+    Future<(LockRig, AppLock)> setUp(
+      WidgetTester tester,
+      FakeAuth auth, {
+      String owner = '我自己的',
+    }) async {
       final rig = LockRig(status: lockEvent('none', owner: null));
       final lock = rig.lock(auth: auth);
       await lock.refresh();
@@ -178,7 +215,9 @@ void main() {
       expect(lock.firstRun, isFalse);
     });
 
-    testWidgets('says 指纹 when there is no face; 不用 sets nothing', (tester) async {
+    testWidgets('says 指纹 when there is no face; 不用 sets nothing', (
+      tester,
+    ) async {
       final (rig, lock) = await setUp(tester, FakeAuth(face: false));
       await typePin(tester);
       expect(find.text('以后用指纹解锁？'), findsOneWidget);
@@ -188,7 +227,9 @@ void main() {
       expect(lock.firstRun, isFalse);
     });
 
-    testWidgets('not asked on a public computer or where the system has none', (tester) async {
+    testWidgets('not asked on a public computer or where the system has none', (
+      tester,
+    ) async {
       final (_, lock) = await setUp(tester, FakeAuth(), owner: '这不是我的电脑');
       await typePin(tester);
       expect(find.textContaining('解锁？'), findsNothing);
@@ -204,15 +245,30 @@ void main() {
   });
 
   group('设置', () {
-    Future<(LockRig, AppLock)> section(WidgetTester tester, FakeAuth auth, {bool quick = false, String owner = 'mine'}) async {
-      final rig = LockRig(status: _locked(quick: quick, owner: owner));
+    Future<(LockRig, AppLock)> section(
+      WidgetTester tester,
+      FakeAuth auth, {
+      bool quick = false,
+      String owner = 'mine',
+    }) async {
+      final rig = LockRig(
+        status: _locked(quick: quick, owner: owner),
+      );
       final lock = rig.lock(auth: auth);
       await lock.refresh();
       lock.finishFirstRun();
-      await tester.pumpWidget(MaterialApp(
-        theme: themeDataFor(RappTheme.matrix),
-        home: Scaffold(body: AppLockScope(lock: lock, wipe: () async {}, child: const AppLockSection())),
-      ));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: themeDataFor(RappTheme.matrix),
+          home: Scaffold(
+            body: AppLockScope(
+              lock: lock,
+              wipe: () async {},
+              child: const AppLockSection(),
+            ),
+          ),
+        ),
+      );
       await _pump(tester);
       return (rig, lock);
     }
@@ -227,7 +283,9 @@ void main() {
       expect(lock.status!.quick, isTrue);
     });
 
-    testWidgets('no row without the hardware or on a public computer', (tester) async {
+    testWidgets('no row without the hardware or on a public computer', (
+      tester,
+    ) async {
       await section(tester, FakeAuth(isAvailable: false));
       expect(find.textContaining('解锁'), findsNothing);
       await section(tester, FakeAuth(), owner: 'public');

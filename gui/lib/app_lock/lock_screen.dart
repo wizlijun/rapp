@@ -13,13 +13,21 @@ import 'wipe_flow.dart';
 
 /// How long the doors take to part when the lock opens: none when the system asks for less motion.
 Duration unlockDuration(BuildContext context) =>
-    MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 800);
+    MediaQuery.disableAnimationsOf(context)
+    ? Duration.zero
+    : const Duration(milliseconds: 800);
 
 /// Puts the lock screen over [child] while [lock] is blocked: [child] then takes no taps and no focus, and screen
 /// readers do not read it. Sits above the
 /// Navigator, so nothing in it needs an Overlay.
 class LockGate extends StatelessWidget {
-  const LockGate({super.key, required this.lock, required this.child, this.onForgot, this.onWipe});
+  const LockGate({
+    super.key,
+    required this.lock,
+    required this.child,
+    this.onForgot,
+    this.onWipe,
+  });
 
   final AppLock lock;
   final Widget child;
@@ -29,27 +37,40 @@ class LockGate extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: lock,
-        child: child,
-        builder: (context, child) {
-          final blocked = lock.blocked;
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              ExcludeFocus(
-                excluding: blocked,
-                child: IgnorePointer(ignoring: blocked, child: ExcludeSemantics(excluding: blocked, child: child)),
-              ),
-              _Cover(lock: lock, blocked: blocked, onForgot: onForgot, onWipe: onWipe),
-            ],
-          );
-        },
+    listenable: lock,
+    child: child,
+    builder: (context, child) {
+      final blocked = lock.blocked;
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          ExcludeFocus(
+            excluding: blocked,
+            child: IgnorePointer(
+              ignoring: blocked,
+              child: ExcludeSemantics(excluding: blocked, child: child),
+            ),
+          ),
+          _Cover(
+            lock: lock,
+            blocked: blocked,
+            onForgot: onForgot,
+            onWipe: onWipe,
+          ),
+        ],
       );
+    },
+  );
 }
 
 /// The lock screen while blocked; the parting doors for a moment after.
 class _Cover extends StatefulWidget {
-  const _Cover({required this.lock, required this.blocked, this.onForgot, this.onWipe});
+  const _Cover({
+    required this.lock,
+    required this.blocked,
+    this.onForgot,
+    this.onWipe,
+  });
 
   final AppLock lock;
   final bool blocked;
@@ -90,7 +111,12 @@ class _CoverState extends State<_Cover> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.blocked) return LockScreen(lock: widget.lock, onForgot: widget.onForgot, onWipe: widget.onWipe);
+    if (widget.blocked)
+      return LockScreen(
+        lock: widget.lock,
+        onForgot: widget.onForgot,
+        onWipe: widget.onWipe,
+      );
     return AnimatedBuilder(
       animation: _doors,
       builder: (context, _) {
@@ -98,17 +124,24 @@ class _CoverState extends State<_Cover> with SingleTickerProviderStateMixin {
         final t = RappTokens.of(context);
         final v = const Cubic(.7, 0, .2, 1).transform(_doors.value);
         Widget door(bool top) => FractionalTranslation(
-              translation: Offset(0, top ? -1.01 * v : 1.01 * v),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: t.bg,
-                  border: top ? Border(bottom: BorderSide(color: t.on, width: 2)) : Border(top: BorderSide(color: t.on, width: 2)),
-                ),
-              ),
-            );
+          translation: Offset(0, top ? -1.01 * v : 1.01 * v),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: t.bg,
+              border: top
+                  ? Border(bottom: BorderSide(color: t.on, width: 2))
+                  : Border(top: BorderSide(color: t.on, width: 2)),
+            ),
+          ),
+        );
         return IgnorePointer(
           key: const ValueKey('lock-doors'),
-          child: Column(children: [Expanded(child: door(true)), Expanded(child: door(false))]),
+          child: Column(
+            children: [
+              Expanded(child: door(true)),
+              Expanded(child: door(false)),
+            ],
+          ),
         );
       },
     );
@@ -132,7 +165,9 @@ class _LockScreenState extends State<LockScreen> {
   Timer? _tick;
   bool _asking = false;
   bool _forgot = false; // 忘了密码's question is up
-  bool _avail = false, _face = false; // the system can ask face or fingerprint (and it is a face)
+  bool _avail = false,
+      _face =
+          false; // the system can ask face or fingerprint (and it is a face)
   bool _autoDone = false; // the system's own prompt came up by itself once
   bool _quickBusy = false;
 
@@ -247,7 +282,8 @@ class _LockScreenState extends State<LockScreen> {
     } on HubException {
       return false;
     }
-    if (mounted) setState(() => _note = r.result == 'wrong' ? '密码不对，再试一次' : null);
+    if (mounted)
+      setState(() => _note = r.result == 'wrong' ? '密码不对，再试一次' : null);
     return r.result == 'wrong' || r.result == 'waiting';
   }
 
@@ -259,7 +295,10 @@ class _LockScreenState extends State<LockScreen> {
     final failed = _lock.wipeError;
     if (failed != null || _lock.wipe != null) {
       // A wipe due or failed: no password any more, only the way out.
-      body = _WayOut(failed == null ? '正在清除…' : '没清掉：$failed', onWipe: widget.onWipe);
+      body = _WayOut(
+        failed == null ? '正在清除…' : '没清掉：$failed',
+        onWipe: widget.onWipe,
+      );
     } else if (s == null) {
       body = const SizedBox.expand();
     } else if (_lock.firstRun) {
@@ -267,7 +306,10 @@ class _LockScreenState extends State<LockScreen> {
     } else if (s.state == 'broken') {
       body = _WayOut('锁的记录读不出来了', onWipe: widget.onWipe);
     } else if (_forgot) {
-      body = WipeConfirm(onYes: widget.onForgot, onNo: () => setState(() => _forgot = false));
+      body = WipeConfirm(
+        onYes: widget.onForgot,
+        onNo: () => setState(() => _forgot = false),
+      );
     } else {
       final left = _lock.waitLeft;
       final public = s.public || s.owner == 'public';
@@ -279,7 +321,12 @@ class _LockScreenState extends State<LockScreen> {
         note: left > 0 ? '输错太多次，$left 秒后再试' : _note,
         drain: left > 0 && _lock.waitTotal > 0 ? left / _lock.waitTotal : null,
         links: [
-          LockLink('忘了密码', onTap: widget.onForgot == null ? null : () => setState(() => _forgot = true)),
+          LockLink(
+            '忘了密码',
+            onTap: widget.onForgot == null
+                ? null
+                : () => setState(() => _forgot = true),
+          ),
           if (public) LockLink('清除并退出', onTap: widget.onWipe),
           if (_quickOk) _QuickIcon(face: _face, onTap: _quick),
         ],
@@ -288,7 +335,13 @@ class _LockScreenState extends State<LockScreen> {
     }
     return Material(
       color: t.bg,
-      child: Stack(fit: StackFit.expand, children: [_Wall(tint: t.tint), body]),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          _Wall(tint: t.tint),
+          body,
+        ],
+      ),
     );
   }
 }
@@ -312,7 +365,12 @@ class _QuickIcon extends StatelessWidget {
         child: SizedBox(
           height: 48,
           width: 48,
-          child: Icon(face ? Icons.face : Icons.fingerprint, size: 22, color: t.muted, semanticLabel: face ? '用面容解锁' : '用指纹解锁'),
+          child: Icon(
+            face ? Icons.face : Icons.fingerprint,
+            size: 22,
+            color: t.muted,
+            semanticLabel: face ? '用面容解锁' : '用指纹解锁',
+          ),
         ),
       ),
     );
@@ -327,18 +385,26 @@ class _Wall extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => IgnorePointer(
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            for (final (x, y, r) in const [(-.52, -.44, .7), (.56, -.56, .7), (.16, .68, .8)])
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: RadialGradient(center: Alignment(x, y), radius: r, colors: [tint, tint.withValues(alpha: 0)]),
-                ),
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        for (final (x, y, r) in const [
+          (-.52, -.44, .7),
+          (.56, -.56, .7),
+          (.16, .68, .8),
+        ])
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: Alignment(x, y),
+                radius: r,
+                colors: [tint, tint.withValues(alpha: 0)],
               ),
-          ],
-        ),
-      );
+            ),
+          ),
+      ],
+    ),
+  );
 }
 
 /// Nothing to type, only the way out: the lock record cannot be read, or a wipe is due or did not happen ([text]).
@@ -359,10 +425,16 @@ class _WayOut extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                width: math.max(0.0, math.min(phone ? 342.0 : 650.0, box.maxWidth - 48)),
+                width: math.max(
+                  0.0,
+                  math.min(phone ? 342.0 : 650.0, box.maxWidth - 48),
+                ),
                 constraints: BoxConstraints(minHeight: phone ? 68 : 100),
                 alignment: Alignment.center,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
                 decoration: BoxDecoration(
                   color: t.bg.withValues(alpha: .8),
                   border: Border.all(color: t.danger, width: phone ? 3 : 4),
@@ -371,7 +443,13 @@ class _WayOut extends StatelessWidget {
                 child: Text(
                   text,
                   textAlign: TextAlign.center,
-                  style: t.monoOf(TextStyle(fontSize: phone ? 18 : 26, color: t.danger, fontStyle: FontStyle.italic)),
+                  style: t.monoOf(
+                    TextStyle(
+                      fontSize: phone ? 18 : 26,
+                      color: t.danger,
+                      fontStyle: FontStyle.italic,
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(height: 14),

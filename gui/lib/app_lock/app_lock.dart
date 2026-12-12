@@ -11,8 +11,12 @@ import 'system_auth.dart';
 /// away, the wait being counted down); every rule (the password, wrong tries, waits, how long away locks) is the
 /// hub's, read through [refresh] and the answers of [submit].
 class AppLock extends ChangeNotifier {
-  AppLock(this._hub, {required this.touch, Clock? clock, this.auth = const UnavailableSystemAuth()})
-      : _clock = clock ?? const Clock();
+  AppLock(
+    this._hub, {
+    required this.touch,
+    Clock? clock,
+    this.auth = const UnavailableSystemAuth(),
+  }) : _clock = clock ?? const Clock();
 
   final HubClient _hub;
   final Clock _clock;
@@ -26,7 +30,8 @@ class AppLock extends ChangeNotifier {
   LockStatus? _status;
   bool _open = false;
   bool _firstRun = false;
-  bool _settingUp = false; // a setup from the first-run screen is out or done, waiting for [finishFirstRun]
+  bool _settingUp =
+      false; // a setup from the first-run screen is out or done, waiting for [finishFirstRun]
   Future<LockChecked>? _checking;
   DateTime? _awayAt, _lastTick, _waitUntil;
   int _waitTotal = 0;
@@ -69,9 +74,9 @@ class AppLock extends ChangeNotifier {
 
   /// A lock is set (the app asks for a password): the switch in 设置.
   bool get on => switch (_status?.state) {
-        'locked' || 'waiting' => true,
-        _ => false,
-      };
+    'locked' || 'waiting' => true,
+    _ => false,
+  };
 
   /// This is a public computer: no remote passwords kept, nobody connects in, quitting wipes.
   bool get public {
@@ -104,7 +109,8 @@ class AppLock extends ChangeNotifier {
     if (s.state == 'none') {
       _firstRun = true;
     } else if (!_settingUp) {
-      _firstRun = false; // set elsewhere meanwhile (`rapp lock set`): the lock screen asks for it
+      _firstRun =
+          false; // set elsewhere meanwhile (`rapp lock set`): the lock screen asks for it
     }
     if (s.state == 'broken') _open = false;
     if (s.state == 'waiting') {
@@ -116,12 +122,15 @@ class AppLock extends ChangeNotifier {
   }
 
   /// Checks [pin] with the hub. While one check is out, another submit gets that same answer and sends nothing.
-  Future<LockChecked> submit(String pin) => _checking ??= _check(pin).whenComplete(() => _checking = null);
+  Future<LockChecked> submit(String pin) =>
+      _checking ??= _check(pin).whenComplete(() => _checking = null);
 
-  Future<LockChecked> _check(String pin) async => _apply(await _hub.lockCheck(pin));
+  Future<LockChecked> _check(String pin) async =>
+      _apply(await _hub.lockCheck(pin));
 
   /// Face or fingerprint passed: the hub opens it (or says no for a public device or with it off). Never a wrong try.
-  Future<LockChecked> quickPassed() => _checking ??= _quick().whenComplete(() => _checking = null);
+  Future<LockChecked> quickPassed() =>
+      _checking ??= _quick().whenComplete(() => _checking = null);
 
   Future<LockChecked> _quick() async => _apply(await _hub.lockQuickPassed());
 
@@ -177,14 +186,17 @@ class AppLock extends ChangeNotifier {
   }
 
   /// Turns face or fingerprint on or off; needs the password.
-  Future<LockDone> setQuick(bool on, String pin) => _changed(_hub.lockQuick(on, pin));
+  Future<LockDone> setQuick(bool on, String pin) =>
+      _changed(_hub.lockQuick(on, pin));
 
   Future<LockDone> turnOff(String pin) => _changed(_hub.lockOff(pin));
 
-  Future<LockDone> change(String oldPin, String newPin) => _changed(_hub.lockChange(oldPin, newPin));
+  Future<LockDone> change(String oldPin, String newPin) =>
+      _changed(_hub.lockChange(oldPin, newPin));
 
   /// [owner] is mine | public.
-  Future<LockDone> setOwner(String owner, String pin) => _changed(_hub.lockOwner(owner, pin));
+  Future<LockDone> setOwner(String owner, String pin) =>
+      _changed(_hub.lockOwner(owner, pin));
 
   Future<LockDone> _changed(Future<LockDone> sent) async {
     final d = await sent;
@@ -221,7 +233,8 @@ class AppLock extends ChangeNotifier {
 
   void _lockIfPast(DateTime since) {
     final secs = _status?.lockAfterSecs ?? 0;
-    if (secs <= 0 || _clock.now().difference(since) < Duration(seconds: secs)) return;
+    if (secs <= 0 || _clock.now().difference(since) < Duration(seconds: secs))
+      return;
     if (touch && public) {
       // A public phone or tablet away this long has been left: that is quitting, which wipes.
       _wipeDue();

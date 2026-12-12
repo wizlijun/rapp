@@ -35,7 +35,12 @@ fn an_unfinished_wipe_stops_the_start_before_the_data_dir_is_prepared() {
         .output()
         .unwrap();
     std::fs::set_permissions(&marker_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(out.status.code(), Some(1), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(String::from_utf8_lossy(&out.stderr).contains("清除没做完"));
     // The old identity is still there, the marker stays for the next try, and nothing was prepared.
     assert!(marker_dir.join("service.json").exists());
@@ -53,7 +58,11 @@ fn marked(home: &std::path::Path) -> (Places, std::path::PathBuf) {
     std::fs::create_dir_all(&p.marker_dir).unwrap();
     std::fs::create_dir_all(&p.legacy_dir).unwrap();
     std::fs::write(p.legacy_dir.join("service.json"), r#"{"name":"OLD"}"#).unwrap();
-    std::fs::write(p.marker_dir.join("wiping.json"), serde_json::to_vec(&p).unwrap()).unwrap();
+    std::fs::write(
+        p.marker_dir.join("wiping.json"),
+        serde_json::to_vec(&p).unwrap(),
+    )
+    .unwrap();
     let marker = p.marker_dir.join("wiping.json");
     (p, marker)
 }
@@ -68,10 +77,16 @@ fn a_cut_short_wipe_is_finished_before_the_data_dir_is_prepared() {
     // (see `without_a_marker_the_old_files_are_migrated`): they are gone from both places.
     for f in ["service.json", "hosts.json"] {
         assert!(!p.legacy_dir.join(f).exists(), "{f} left in the old dir");
-        assert!(!p.data_root.join("local").join(f).exists(), "{f} copied into the new root");
+        assert!(
+            !p.data_root.join("local").join(f).exists(),
+            "{f} copied into the new root"
+        );
     }
     assert!(!marker.exists());
-    assert!(p.data_root.is_dir(), "the data dir is prepared once the wipe is done");
+    assert!(
+        p.data_root.is_dir(),
+        "the data dir is prepared once the wipe is done"
+    );
 }
 
 #[test]
@@ -102,6 +117,11 @@ fn without_a_marker_the_old_files_are_migrated() {
 #[test]
 fn no_marker_just_prepares() {
     let home = tempfile::tempdir().unwrap();
-    startup_prelude(&home.path().join("conf"), &home.path().join("root"), &home.path().join("old")).unwrap();
+    startup_prelude(
+        &home.path().join("conf"),
+        &home.path().join("root"),
+        &home.path().join("old"),
+    )
+    .unwrap();
     assert!(home.path().join("root").is_dir());
 }

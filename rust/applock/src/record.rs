@@ -32,7 +32,11 @@ impl Params {
 
 impl Default for Params {
     fn default() -> Self {
-        Params { m_kib: 19456, t: 2, p: 1 }
+        Params {
+            m_kib: 19456,
+            t: 2,
+            p: 1,
+        }
     }
 }
 
@@ -174,7 +178,11 @@ mod tests {
             owner: Owner::Mine,
             salt: Some([7; 32]),
             hash: Some([9; 32]),
-            params: Params { m_kib: 64, t: 1, p: 1 },
+            params: Params {
+                m_kib: 64,
+                t: 1,
+                p: 1,
+            },
             fails: 3,
             wait_until: Some(1_800_000_000),
             quick: true,
@@ -190,7 +198,10 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let m = std::fs::metadata(path(t.path())).unwrap().permissions().mode();
+            let m = std::fs::metadata(path(t.path()))
+                .unwrap()
+                .permissions()
+                .mode();
             assert_eq!(m & 0o777, 0o600);
         }
     }
@@ -198,7 +209,16 @@ mod tests {
     #[test]
     fn skipped_without_hash_is_ok() {
         let t = tempfile::tempdir().unwrap();
-        let r = Record { owner: Owner::Skipped, salt: None, hash: None, fails: 0, wait_until: None, quick: false, device_id: None, ..sample() };
+        let r = Record {
+            owner: Owner::Skipped,
+            salt: None,
+            hash: None,
+            fails: 0,
+            wait_until: None,
+            quick: false,
+            device_id: None,
+            ..sample()
+        };
         save(t.path(), &r).unwrap();
         assert_eq!(load(t.path()), Load::Ok(r));
     }
@@ -250,14 +270,27 @@ mod tests {
     #[test]
     fn tampered_params_are_broken() {
         let t = tempfile::tempdir().unwrap();
-        for (m, tt, p) in [(0, 1, 1), (4, 1, 1), (64, 0, 1), (64, 1, 0), (1_048_577, 1, 1), (64, 11, 1), (64, 1, 9), (u32::MAX, 1, 1)] {
+        for (m, tt, p) in [
+            (0, 1, 1),
+            (4, 1, 1),
+            (64, 0, 1),
+            (64, 1, 0),
+            (1_048_577, 1, 1),
+            (64, 11, 1),
+            (64, 1, 9),
+            (u32::MAX, 1, 1),
+        ] {
             let mut r = sample();
             r.params = Params { m_kib: m, t: tt, p };
             save(t.path(), &r).unwrap();
             assert_eq!(load(t.path()), Load::Broken, "{m} {tt} {p}");
         }
         let mut r = sample();
-        r.params = Params { m_kib: 1_048_576, t: 10, p: 8 };
+        r.params = Params {
+            m_kib: 1_048_576,
+            t: 10,
+            p: 8,
+        };
         save(t.path(), &r).unwrap();
         assert!(matches!(load(t.path()), Load::Ok(_)));
     }
