@@ -102,6 +102,15 @@ pub async fn call(cmd: Value, wait: Duration) -> Result<Value, Gone> {
     }
 }
 
+/// [`call`] to the service whose `local/` is `local`.
+pub async fn call_at(local: &Path, cmd: Value, wait: Duration) -> Result<Value, Gone> {
+    let asked = async {
+        let (mut r, _w) = send(local, cmd).await?;
+        reply(&mut r).await.ok_or(Gone)
+    };
+    tokio::time::timeout(wait, asked).await.unwrap_or(Err(Gone))
+}
+
 /// The data root of the service that answers: the one above the `local/` its token was read from.
 pub fn data_root() -> Option<std::path::PathBuf> {
     let local = std::path::absolute(local_dir()).ok()?;

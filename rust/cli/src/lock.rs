@@ -174,11 +174,10 @@ async fn set(out: &Out, lock: &Lock, st: &Status, marker_dir: &Path) -> ! {
         _ => Some(need_pin(out, lock, st, marker_dir, "旧密码：").await),
     };
     let new = read_secret("新密码：").unwrap_or_else(|e| out.fail("failed", &e, None));
-    match rapp_applock::check_rules(&new) {
+    let warn = match rapp_applock::check_rules(&new) {
         Err(_) => out.fail("failed", "密码要 4 到 20 个字符", None),
-        Ok(Some(warn)) => out.progress(&format!("提醒：{warn}")),
-        Ok(None) => {}
-    }
+        Ok(w) => w,
+    };
     let again = read_secret("再输一遍：").unwrap_or_else(|e| out.fail("failed", &e, None));
     if again != new {
         out.fail("failed", "两次输入不一样", None);
@@ -188,7 +187,13 @@ async fn set(out: &Out, lock: &Lock, st: &Status, marker_dir: &Path) -> ! {
         None => lock.setup(Owner::Mine, Some(&new)).map(|()| Some(())),
     };
     match done {
-        Ok(Some(())) => out.ok(json!({"state": "locked"}), "密码设好了。"),
+        // The reminder rides along: in words on stderr, or as `warn` in the one JSON result.
+        Ok(Some(())) => {
+            if let Some(w) = warn {
+                out.progress(&format!("提醒：{w}"));
+            }
+            out.ok(json!({"state": "locked", "warn": warn}), "密码设好了。")
+        }
         Ok(None) => out.fail("failed", "没有成功：旧密码对不上", None),
         Err(e) => out.fail("failed", &format!("没有成功：{e}"), None),
     }
@@ -237,32 +242,47 @@ pub async fn wipe(yes: bool, json: bool) {
 }
 
 const OLD_SERVICE: &str = "后台服务版本太旧，先升级 rApp 再清除";
+const SERVICE_TIMEOUT: &str = "后台服务没在 30 秒内清完";
+
+/// How a wipe ended: what is left (empty: done), or why it was not done.
+#[derive(Debug, PartialEq)]
+enum Wiped {
+    Left(Vec<String>),
+    Refused(String),
+}
 
 /// The running service wipes itself (it must stop first: it would migrate the old data back); with none
-/// running, this does it.
-async fn do_wipe(out: &Out, marker_dir: &Path) -> ! {
-    let local = ipc::local_dir();
+/// running, this does it. Nothing is ever deleted here while a service answers.
+async fn wipe_core(local: &Path, p: &Places, wait: Duration, keychain: impl Fn() -> Vec<String>) -> Wiped {
     let token = std::fs::read_to_string(local.join("ipc.token")).ok();
-    let mut left = match ipc::call(json!({"cmd": "wipe"}), CALL).await {
+    let mut left = match ipc::call_at(local, json!({"cmd": "wipe"}), CALL).await {
         Ok(r) if r["ok"] == true => {
-            wait_service_gone(&local, token).await;
-            wipe::resume_if_marked(marker_dir).unwrap_or_default()
+            if !wait_service_gone(local, token, wait).await {
+                return Wiped::Refused(SERVICE_TIMEOUT.into());
+            }
+            wipe::resume_if_marked(&p.marker_dir).unwrap_or_default()
         }
-        Ok(r) if r["error"] == "unknown cmd" => out.fail("failed", OLD_SERVICE, None),
+        Ok(r) if r["error"] == "unknown cmd" => return Wiped::Refused(OLD_SERVICE.into()),
         Ok(r) => {
             let e = r["error"].as_str().unwrap_or("");
-            out.fail("failed", &format!("后台服务没有清除：{e}"), None)
+            return Wiped::Refused(format!("后台服务没有清除：{e}"));
         }
-        Err(Gone) => wipe_here(&places(marker_dir), forget_unlock),
+        Err(Gone) => wipe_here(p, &keychain),
     };
     if left.is_empty() {
-        // The service's wipe leaves the keychain to us, and a wipe that ran here has done it already (idempotent).
-        left = forget_unlock();
+        // The service's wipe leaves the keychain to us; a wipe that ran here has done it already (idempotent).
+        left = keychain();
     }
-    if left.is_empty() {
-        out.ok(json!({"left": []}), "已清除，下次打开是一台新设备。");
+    Wiped::Left(left)
+}
+
+async fn do_wipe(out: &Out, marker_dir: &Path) -> ! {
+    let local = ipc::local_dir();
+    match wipe_core(&local, &places(marker_dir), SERVICE_DONE, forget_unlock).await {
+        Wiped::Refused(why) => out.fail("failed", &why, None),
+        Wiped::Left(left) if left.is_empty() => out.ok(json!({"left": []}), "已清除，下次打开是一台新设备。"),
+        Wiped::Left(left) => out.fail_with("failed", &format!("没有清除干净：\n{}", left.join("\n")), json!({"left": left})),
     }
-    out.fail_with("failed", &format!("没有清除干净：\n{}", left.join("\n")), json!({"left": left}))
 }
 
 fn places(marker_dir: &Path) -> Places {
@@ -282,20 +302,30 @@ fn wipe_here(p: &Places, keychain: impl FnOnce() -> Vec<String>) -> Vec<String> 
 }
 
 /// The service stops and comes back as a new device: gone from the socket, or answering with another token.
-async fn wait_service_gone(local: &Path, token: Option<String>) {
-    let end = std::time::Instant::now() + SERVICE_DONE;
+/// False when it is still the same one after `wait`.
+async fn wait_service_gone(local: &Path, token: Option<String>, wait: Duration) -> bool {
+    let end = std::time::Instant::now() + wait;
     while std::time::Instant::now() < end {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
         let now = std::fs::read_to_string(local.join("ipc.token")).ok();
-        if now != token || ipc::call(json!({"cmd": "state"}), Duration::from_secs(2)).await.is_err() {
-            return;
+        if now != token || ipc::call_at(local, json!({"cmd": "state"}), Duration::from_secs(2)).await.is_err() {
+            return true;
         }
     }
+    false
 }
 
 /// The unlock passwords the system keeps for remote devices; what could not be forgotten, in words.
-#[cfg(target_os = "macos")]
+/// (A debug build skips them when `RAPP_TEST_NO_KEYCHAIN` is set, so tests never touch the real keychain.)
 fn forget_unlock() -> Vec<String> {
+    if cfg!(debug_assertions) && std::env::var_os("RAPP_TEST_NO_KEYCHAIN").is_some() {
+        return Vec::new();
+    }
+    forget_system_unlock()
+}
+
+#[cfg(target_os = "macos")]
+fn forget_system_unlock() -> Vec<String> {
     const SERVICE: &str = "com.rapp.rapp.system-password";
     // errSecItemNotFound: nothing more of ours.
     const NOT_FOUND: i32 = 44;
@@ -311,7 +341,7 @@ fn forget_unlock() -> Vec<String> {
 }
 
 #[cfg(windows)]
-fn forget_unlock() -> Vec<String> {
+fn forget_system_unlock() -> Vec<String> {
     let listed = match std::process::Command::new("cmdkey").arg("/list").output() {
         Ok(o) => String::from_utf8_lossy(&o.stdout).into_owned(),
         Err(e) => return vec![format!("凭据管理器里记住的远端密码没能删掉：跑不了 cmdkey（{e}）")],
@@ -328,7 +358,7 @@ fn forget_unlock() -> Vec<String> {
 
 /// Linux keeps no unlock passwords.
 #[cfg(not(any(target_os = "macos", windows)))]
-fn forget_unlock() -> Vec<String> {
+fn forget_system_unlock() -> Vec<String> {
     Vec::new()
 }
 
@@ -389,6 +419,95 @@ mod tests {
     fn unlock_targets_are_found_in_cmdkey_output() {
         let listed = "Currently stored credentials:\n\n    Target: LegacyGeneric:target=rapp/unlock/12345\n    Type: Generic\n\n    Target: Domain:target=other\n";
         assert_eq!(unlock_targets(listed), vec!["rapp/unlock/12345".to_string()]);
+    }
+
+    /// A service that answers `wipe` with `wipe_reply` and `state` with ok; with `vanish` it is gone after the wipe reply.
+    async fn fake_service(local: &Path, wipe_reply: Value, vanish: bool) -> tokio::task::JoinHandle<()> {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        std::fs::write(local.join("ipc.token"), "tok").unwrap();
+        std::fs::write(local.join("ports.json"), json!({"ipc_port": l.local_addr().unwrap().port()}).to_string()).unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((s, _)) = l.accept().await else { return };
+                let (r, mut w) = s.into_split();
+                let mut lines = BufReader::new(r).lines();
+                let _token = lines.next_line().await;
+                let Ok(Some(cmd)) = lines.next_line().await else { continue };
+                let wiping = cmd.contains("wipe");
+                let reply = if wiping { wipe_reply.clone() } else { json!({"ok": true}) };
+                let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
+                if wiping && vanish {
+                    return;
+                }
+            }
+        })
+    }
+
+    fn here(t: &Path) -> Places {
+        let p = Places {
+            data_root: t.join("root"),
+            marker_dir: t.join("cfg"),
+            log_dir: t.join("logs"),
+            legacy_dir: t.join("legacy"),
+        };
+        std::fs::create_dir_all(p.data_root.join("local")).unwrap();
+        std::fs::write(p.data_root.join("local/service.json"), "{}").unwrap();
+        p
+    }
+
+    #[tokio::test]
+    async fn a_service_that_wipes_itself_is_waited_for_and_left_alone() {
+        let t = tempfile::tempdir().unwrap();
+        let p = here(t.path());
+        let local = p.data_root.join("local");
+        let _s = fake_service(&local, json!({"ok": true}), true).await;
+        let asked = std::cell::Cell::new(0);
+        let got = wipe_core(&local, &p, Duration::from_secs(5), || {
+            asked.set(asked.get() + 1);
+            Vec::new()
+        })
+        .await;
+        assert_eq!(got, Wiped::Left(vec![]));
+        assert_eq!(asked.get(), 1, "the keychain is ours to clear");
+        assert!(local.join("service.json").exists(), "the service does its own deleting");
+    }
+
+    #[tokio::test]
+    async fn a_service_that_cannot_wipe_is_not_wiped_under() {
+        for (reply, said) in [
+            (json!({"ok": false, "error": "wipe not available"}), "后台服务没有清除：wipe not available"),
+            (json!({"ok": false, "error": "unknown cmd"}), OLD_SERVICE),
+        ] {
+            let t = tempfile::tempdir().unwrap();
+            let p = here(t.path());
+            let local = p.data_root.join("local");
+            let _s = fake_service(&local, reply, false).await;
+            let got = wipe_core(&local, &p, Duration::from_secs(5), || panic!("no keychain")).await;
+            assert_eq!(got, Wiped::Refused(said.into()));
+            assert!(local.join("service.json").exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_service_that_does_not_finish_in_time_is_a_failure() {
+        let t = tempfile::tempdir().unwrap();
+        let p = here(t.path());
+        let local = p.data_root.join("local");
+        let _s = fake_service(&local, json!({"ok": true}), false).await;
+        let got = wipe_core(&local, &p, Duration::from_millis(600), || panic!("no keychain")).await;
+        assert_eq!(got, Wiped::Refused(SERVICE_TIMEOUT.into()));
+        assert!(local.join("service.json").exists());
+    }
+
+    #[tokio::test]
+    async fn with_no_service_it_wipes_here() {
+        let t = tempfile::tempdir().unwrap();
+        let p = here(t.path());
+        let local = p.data_root.join("local");
+        let got = wipe_core(&local, &p, Duration::from_secs(1), Vec::new).await;
+        assert_eq!(got, Wiped::Left(vec![]));
+        assert!(!local.exists());
     }
 
     #[test]

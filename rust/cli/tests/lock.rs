@@ -14,6 +14,7 @@ fn rapp(home: &Path, args: &[&str], stdin: &str) -> (i32, String, String) {
         .env("RAPP_HOME", home.join("rapp"))
         .env("RAPP_LOG_DIR", home.join("logs"))
         .env_remove("RAPP_LOCAL")
+        .env("RAPP_TEST_NO_KEYCHAIN", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -101,4 +102,72 @@ fn no_device_id_is_said_plainly() {
 fn bad_usage_is_exit_2() {
     let t = home();
     assert_eq!(rapp(t.path(), &["lock", "public", "maybe"], "").0, 2);
+}
+
+fn marker_dir(h: &Path) -> std::path::PathBuf {
+    rapp_net::config::platform_config_dir_from(
+        &|k| (k == "HOME" || k == "USERPROFILE").then(|| h.into()).or_else(|| (k == "XDG_CONFIG_HOME").then(|| h.join("xdg").into())).or_else(|| (k == "APPDATA").then(|| h.join("appdata").into())),
+        std::env::consts::OS,
+    )
+}
+
+#[test]
+fn off_also_clears_the_public_marker() {
+    let t = home();
+    let h = t.path();
+    assert_eq!(rapp(h, &["lock", "set"], "hunter22\nhunter22\n").0, 0);
+    assert_eq!(rapp(h, &["lock", "public", "on"], "hunter22\n").0, 0);
+    assert!(marker_dir(h).join("public").is_file());
+    assert_eq!(rapp(h, &["lock", "off"], "hunter22\n").0, 0);
+    assert!(!marker_dir(h).join("public").exists());
+}
+
+#[test]
+fn the_fifth_wrong_password_on_a_public_device_wipes_it() {
+    let t = home();
+    let h = t.path();
+    assert_eq!(rapp(h, &["lock", "set"], "hunter22\nhunter22\n").0, 0);
+    assert_eq!(rapp(h, &["lock", "public", "on"], "hunter22\n").0, 0);
+    for _ in 0..4 {
+        let (code, _, err) = rapp(h, &["lock", "off"], "wrong-pin\n");
+        assert_eq!(code, 4, "{err}");
+    }
+    assert!(h.join("rapp/local/service.json").exists());
+    let (code, out, err) = rapp(h, &["lock", "off"], "wrong-pin\n");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.trim(), "已清除，下次打开是一台新设备。");
+    assert!(!h.join("rapp/local").exists());
+    assert!(marker_dir(h).join("public").is_file(), "the public marker stays");
+    assert!(!marker_dir(h).join("wiping.json").exists());
+}
+
+#[test]
+fn wipe_yes_with_no_service_wipes_and_says_so() {
+    let t = home();
+    let h = t.path();
+    std::fs::create_dir_all(h.join("rapp/agent")).unwrap();
+    std::fs::write(h.join("rapp/agent/keep.md"), "x").unwrap();
+    let (code, out, err) = rapp(h, &["wipe", "--yes"], "");
+    assert_eq!((code, out.trim()), (0, "已清除，下次打开是一台新设备。"), "{err}");
+    assert!(!h.join("rapp/local").exists());
+    assert!(h.join("rapp/agent/keep.md").is_file());
+    // Without --yes, anything but "wipe" stops.
+    let t = home();
+    let (code, _, _) = rapp(t.path(), &["wipe"], "no\n");
+    assert_eq!(code, 1);
+    assert!(t.path().join("rapp/local/service.json").exists());
+    let (code, _, _) = rapp(t.path(), &["wipe", "--json"], "wipe\n");
+    assert_eq!(code, 0);
+    assert!(!t.path().join("rapp/local").exists());
+}
+
+#[test]
+fn json_mode_prints_one_object_even_with_a_weak_password_reminder() {
+    let t = home();
+    let (code, out, err) = rapp(t.path(), &["lock", "set", "--json"], "1234\n1234\n");
+    assert_eq!(code, 0, "{err}");
+    let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["warn"], "这么短的密码容易被试出来");
+    assert_eq!(err, "", "nothing else on stderr with --json");
 }
