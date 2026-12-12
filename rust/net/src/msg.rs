@@ -390,6 +390,27 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parts: Option<Vec<String>>,
     },
+    /// 主机资源诊断 (resource-diag spec 2026-12-13 §8): `act` is `start` (`tool`?: open a terminal running the user's AI
+    /// tool on this device's `TASK.md`), `show` (`run`?, else the newest), `apply` (`run`, `plan` from 1, `sig` as
+    /// `show` gave it), `log`, `prompt_get` or `prompt_set` (`text`, empty: back to the default). `via` is how the person
+    /// asked (`app` or `cli`); a device that gets it from another records `remote` whatever it says. Every answer has the
+    /// `act`. macOS only for `start` (`not_supported` elsewhere). A key-trusted device only. An older device answers
+    /// "unknown op".
+    Diag {
+        act: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sig: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        via: Option<String>,
+    },
     /// What is open for the Host Agent terminal, the 4 classes there are, and the audit lines of the last 7 days
     /// (exec-permission spec §4.3, §4.9): `{"ok":true,"open":[..],"builtin":[..],"recent":[..],"why"?}`. A key-trusted
     /// device only: the lines have what was run, word for word.
@@ -427,6 +448,8 @@ impl Op {
             Op::TermCmd { cmd, .. } => matches!(cmd.as_str(), "open" | "send" | "end" | "park" | "resume"),
             Op::ResLink { .. } => true,
             Op::HostAct { .. } => true,
+            // A second `start` opens a second terminal; a second `apply` is refused, but is recorded as a failure.
+            Op::Diag { act, .. } => matches!(act.as_str(), "start" | "apply"),
             _ => false,
         }
     }
@@ -454,6 +477,33 @@ pub mod mark {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn diag_round_trips_and_goes_once_only_to_start_or_apply() {
+        let apply = Op::Diag {
+            act: "apply".into(),
+            run: Some("20261213-101500".into()),
+            plan: Some(2),
+            sig: Some("0123456789abcdef".into()),
+            tool: None,
+            text: None,
+            via: Some("app".into()),
+        };
+        let j = json!({"op":"diag","act":"apply","run":"20261213-101500","plan":2,"sig":"0123456789abcdef","via":"app"});
+        assert_eq!(serde_json::to_value(&apply).unwrap(), j);
+        assert_eq!(serde_json::from_value::<Op>(j).unwrap(), apply);
+        let bare = |act: &str| Op::Diag { act: act.into(), run: None, plan: None, sig: None, tool: None, text: None, via: None };
+        assert_eq!(serde_json::to_value(bare("show")).unwrap(), json!({"op":"diag","act":"show"}));
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"diag","act":"log"})).unwrap(), bare("log"));
+        let set = json!({"op":"diag","act":"prompt_set","text":""});
+        assert!(matches!(serde_json::from_value::<Op>(set).unwrap(), Op::Diag { text: Some(t), .. } if t.is_empty()));
+        let start = json!({"op":"diag","act":"start","tool":"codex"});
+        assert!(serde_json::from_value::<Op>(start).unwrap().once());
+        assert!(apply.once());
+        for act in ["show", "log", "prompt_get", "prompt_set"] {
+            assert!(!bare(act).once(), "{act}");
+        }
+    }
+
     #[test]
     fn res_link_round_trips_and_hides_its_key() {
         let j = json!({"op":"res_link","term":"t","path":"/a.md","base":"https://s.example","key":"K3y","days":30});

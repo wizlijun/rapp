@@ -25,6 +25,7 @@ rapp-ports.workspace = true
 rapp-update.workspace = true
 rapp-term.workspace = true
 rapp-patrol.workspace = true
+sha2.workspace = true
 rapp-client-core = { path = "../client-core" }
 rustls.workspace = true
 libc = "0.2"

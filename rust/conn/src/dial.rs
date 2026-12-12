@@ -779,6 +779,8 @@ fn reply_limit(op: &Op) -> usize {
         Op::ResDir { .. } => crate::res::dir::RES_DIR_LINE,
         Op::TermCmd { .. } => TERM_CMD_LINE,
         Op::HostProfile { .. } => rapp_net::line::PROFILE_LINE,
+        // Eight plans or a hundred records of resource diag, in Chinese.
+        Op::Diag { .. } => rapp_net::line::HISTORY_LINE,
         _ => MAX_LINE,
     }
 }
@@ -791,6 +793,8 @@ pub fn reply_wait(op: &Op) -> Duration {
         Op::ResOpen { .. } => RES_OPEN_WAIT,
         Op::HostAct { .. } => HOST_ACT_WAIT,
         Op::ResLink { .. } => RES_LINK_WAIT,
+        // Resource diag's `start` opens a terminal there.
+        Op::Diag { act, .. } if act == "start" => TERM_OPEN_WAIT,
         _ => REPLY_WAIT,
     }
 }
@@ -972,6 +976,10 @@ mod tests {
         assert_eq!(reply_wait(&Op::Ping), REPLY_WAIT);
         assert_eq!(reply_wait(&Op::ResList { term: "t".into(), dirs: false }), REPLY_WAIT);
         assert_eq!(reply_wait(&Op::HostAct { act: "restart".into(), parts: None }), Duration::from_secs(60));
+        let diag = |act: &str| Op::Diag { act: act.into(), run: None, plan: None, sig: None, tool: None, text: None, via: None };
+        assert_eq!(reply_wait(&diag("start")), Duration::from_secs(100), "it opens a terminal there");
+        assert_eq!(reply_wait(&diag("apply")), REPLY_WAIT);
+        assert_eq!(reply_limit(&diag("show")), rapp_net::line::HISTORY_LINE);
     }
 
     #[test]
