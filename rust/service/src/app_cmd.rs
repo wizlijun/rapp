@@ -7,6 +7,10 @@
 //! answer was lost on the way: asked again, it is given again. A send and a read leave one line on each device in
 //! `local/app-log/<date>.jsonl`, with the whole text sent and the whole reply; no log, the access record included, has a word of
 //! either.
+//!
+//! A send is not made until the owner said yes on the terminal it was typed in, on the device it was typed on ([`nod`]): a card
+//! with the whole text, or for the Host an app it had let through. Only the words they said yes to go; without a yes nothing
+//! goes, to this device or another.
 
 use crate::peer::log_request;
 use crate::pipe::PipeErr;
@@ -19,6 +23,7 @@ use rapp_conn::Pipe;
 use rapp_net::line::{err, MAX_LINE};
 use rapp_net::log::Lvl;
 use rapp_net::msg::Op;
+use rapp_term::by::Caller;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -98,6 +103,14 @@ const OFFLINE: &str = "连不上那台设备";
 const UNKNOWN_DEVICE: &str = "没有这台设备";
 const NOT_LOGGED_IN: &str = "要先在这台设备上登录那台设备";
 const REFUSED: &str = "那台设备没做这件事";
+const NO_CALLER: &str = "要在 rApp 的终端里运行这个命令";
+const NOT_RUNNING: &str = "这个 app 没有打开，先打开它再发";
+const DENIED: &str = "东家没同意，这句话没发";
+const CARDS_OFF: &str = "确认卡片关着，没法请东家点头，这句话没发";
+const WAITING: &str = "还在等东家点头，用同样的参数再运行一次接着等";
+const OLD_TERM: &str = "这台设备的 rApp 要先升级，才能请东家点头";
+const ASKING: &str = "这个终端上还有一张卡片在等东家回答，先处理那张";
+const NOT_ASKED: &str = "没能请东家点头，这句话没发";
 
 /// The four commands.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -170,12 +183,14 @@ impl Verb {
     }
 }
 
-/// Who asked: the terminal (`term:pty:<key>`) and the device it is on; and how the owner said yes, once that is asked (Task 5).
+/// Who asked: the terminal (`term:pty:<key>`) and the device it is on; and how the owner said yes, as the device it was typed on
+/// says. `asks`: this is that device, where the owner is asked before a send ([`nod`]).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Who {
     caller: Option<String>,
     from: Option<String>,
     approval: Option<String>,
+    asks: bool,
 }
 
 /// What the record says of one command besides who and what came of it.
@@ -187,6 +202,8 @@ struct Said {
     reply: Option<String>,
     /// `repeat`: a reply given once more.
     note: Option<&'static str>,
+    /// How the owner said yes here ([`nod`]).
+    approval: Option<&'static str>,
 }
 
 /// When a command is to be done by, and whether it has begun what cannot be called back: `rapp-host app` for anything but `ls`,
@@ -278,12 +295,15 @@ pub async fn handle(state: &Arc<State>, cmd: &Value, left: impl Future<Output = 
 async fn handled(state: &Arc<State>, cmd: &Value, at: &When) -> Value {
     let Some(verb) = cmd["cmd"].as_str().and_then(Verb::of_ipc) else { return fail("usage", 2, UNKNOWN_CMD) };
     let own = state.cfg.lock().unwrap().id.clone();
-    let who = Who { caller: term_id(&cmd["caller"]).map(Into::into), from: own.clone(), approval: None };
+    let who = Who { caller: term_id(&cmd["caller"]).map(Into::into), from: own.clone(), approval: None, asks: true };
+    // A send is asked of the owner on the terminal it was typed in: there is none.
+    let outside = verb == Verb::Send && who.caller.is_none();
     let mut v = match target(state, &cmd["device"]) {
         Err(_) => fail("unknown_device", 3, UNKNOWN_DEVICE),
+        Ok(None) if outside => fail("no_caller", 5, NO_CALLER),
         Ok(None) => local(state, verb, cmd, &who, at).await,
         Ok(Some((id, name))) => {
-            let mut v = ask(state, &id, verb, cmd, &who, at).await;
+            let mut v = if outside { fail("no_caller", 5, NO_CALLER) } else { ask(state, (&id, &name), verb, cmd, &who, at).await };
             (v["device"], v["device_name"]) = (json!(id), json!(name));
             return v;
         }
@@ -353,6 +373,13 @@ async fn done(state: &Arc<State>, verb: Verb, args: &Value, who: &Who, at: &When
     }
     let Some(id) = find(&apps, name) else { return fail("no_app", 12, NO_APP) };
     said.app = Some(id.clone());
+    if verb == Verb::Send && who.asks {
+        let here = (who.from.clone().unwrap_or_default(), state.cfg.lock().unwrap().name.clone());
+        match nod(state, (&here.0, &here.1), row(&apps, &id), args, who).await {
+            Ok(approval) => said.approval = Some(approval),
+            Err(r) => return r,
+        }
+    }
     match (verb, words) {
         (Verb::Send, Some((text, chat))) => send(state, &id, (text, chat), who, at, said).await,
         (Verb::Wait, _) => wait(state, &id, &args["seconds"], at).await,
@@ -498,6 +525,80 @@ fn shaped(verb: Verb, mut v: Value, exit: i32) -> Option<Value> {
     Some(v)
 }
 
+/// What serve has for an ask besides the time a person has (`hold`): finding the terminal and putting the card up.
+const ASK_MORE: Duration = Duration::from_secs(20);
+/// What `--hold` is when not given, and at most: as for `rapp term send`.
+const HOLD: u64 = 100;
+const HOLD_MAX: u64 = 600;
+/// How long serve has to say what the caller's terminal is called.
+const LOOK_WAIT: Duration = Duration::from_secs(20);
+/// What the card calls a caller whose name could not be had.
+const SOME_TERM: &str = "一个终端";
+
+/// The row of the app `id` in the reply `ls` of `rapp-host app`; null when it has none.
+fn row<'a>(ls: &'a Value, id: &str) -> &'a Value {
+    ls["apps"].as_array().and_then(|a| a.iter().find(|r| r["id"] == id)).unwrap_or(&Value::Null)
+}
+
+/// Whether the owner lets the send `args` (`text` to `chat`, `hold`) go to the app `app` (its row of `ls`) of the device
+/// `device` (its id, and what it is called here), asked on the caller's terminal here: how they said yes (`trusted`: the Host
+/// had it let through, and no card was put up; `approved`), or why it is not to go. An app not running is not asked about. A
+/// grant card unless the app wants each send confirmed. Nothing here is begun: an asker that goes takes the card with it.
+async fn nod(state: &Arc<State>, (device, called): (&str, &str), app: &Value, args: &Value, who: &Who) -> Result<&'static str, Value> {
+    if app["running"] == false {
+        return Err(fail("not_running", 1, NOT_RUNNING));
+    }
+    // What no card takes, as serve has it; not one byte cut off.
+    if args["text"].as_str().is_some_and(|t| t.len() > rapp_term::serve::gate::ASK_MAX) {
+        return Err(fail("too_long", 2, TOO_LONG));
+    }
+    let (Some(term), Some(here)) = (who.caller.as_deref(), who.from.as_deref()) else { return Err(fail("no_caller", 5, NO_CALLER)) };
+    let id = app["id"].as_str().unwrap_or_default();
+    let grant = app["confirmEach"] == false;
+    let (name, host) = called_here(state, term).await;
+    let title = format!(
+        "{} 要往 {called} 的 {}（对话「{}」）发一句话",
+        if host { "Host" } else { &name },
+        app["name"].as_str().unwrap_or(id),
+        args["chat"].as_str().unwrap_or_default(),
+    );
+    let hold = args["hold"].as_u64().unwrap_or(HOLD).min(HOLD_MAX);
+    let req = json!({
+        "op": "ask", "here": here, "caller": Caller { dev: here.into(), term: term.into() }, "key": format!("app:{device}/{id}"),
+        "grant": grant, "title": title, "allow": if grant { "允许使用" } else { "允许发送" }, "text": args["text"], "hold": hold,
+    });
+    // Serve's own answer: nothing but its yes is one.
+    let r = match crate::term::allowed(state) {
+        Ok(_) => crate::term::ask_for(state, &req, Duration::from_secs(hold) + ASK_MORE).await.unwrap_or_else(|_| json!({"error": "unasked"})),
+        Err(_) => json!({"error": "off"}),
+    };
+    if r.as_object().and_then(|o| o.get("ok")) == Some(&json!(true)) {
+        // A grant card says what came of the grant; only the Host's own grant goes without one.
+        return Ok(if grant && host && r.get("granted").is_none() { "trusted" } else { "approved" });
+    }
+    Err(match r["error"].as_str() {
+        Some("denied") if r["why"] == "off" => fail("denied", 6, CARDS_OFF),
+        Some("denied") => match r["said"].as_str().map(|s| s.trim()).filter(|s| plain(s, 500)) {
+            Some(said) => fail("denied", 6, &format!("{DENIED}：{said}")),
+            None => fail("denied", 6, DENIED),
+        },
+        Some("waiting") => fail("waiting", 7, WAITING),
+        Some("too long") => fail("too_long", 2, TOO_LONG),
+        Some("bad request" | "unknown op") => fail("not_asked", 3, OLD_TERM),
+        Some("asking") => fail("not_asked", 3, ASKING),
+        _ => fail("not_asked", 3, NOT_ASKED),
+    })
+}
+
+/// What the terminal `term` of this device is called, and whether it is the Host's; [`SOME_TERM`], not the Host, when that cannot
+/// be told.
+async fn called_here(state: &Arc<State>, term: &str) -> (String, bool) {
+    let r = timeout(LOOK_WAIT, crate::term::local(state, &json!({"op": "told"}), LOOK_WAIT)).await.unwrap_or_default();
+    let found = r["terms"].as_array().and_then(|all| all.iter().find(|t| t["id"] == term));
+    let name = found.and_then(|t| t["name"].as_str()).filter(|n| plain(n, 200)).unwrap_or(SOME_TERM);
+    (name.into(), found.is_some_and(|t| t["host_agent"] == true))
+}
+
 /// The id of the app `query` means among the `apps` of an `ls` reply, as `AppProfile.matches` has it: case, spaces and hyphens
 /// aside, its id, its name or the first word of its name.
 fn find(ls: &Value, query: &str) -> Option<String> {
@@ -519,7 +620,8 @@ fn record(state: &State, verb: Verb, who: &Who, to: Option<&str>, said: &Said, r
     let now = chrono::Local::now();
     let mut line = json!({
         "ts": now.timestamp_millis(), "caller": who.caller, "from": who.from, "to": to, "app": said.app, "chat": said.chat,
-        "op": verb.word(), "text": said.text, "reply": said.reply, "code": r["code"], "approval": who.approval,
+        "op": verb.word(), "text": said.text, "reply": said.reply, "code": r["code"],
+        "approval": said.approval.or(who.approval.as_deref()),
     });
     if let Some(note) = said.note {
         line["note"] = json!(note);
@@ -550,9 +652,51 @@ fn only(verb: Verb, from: &Value) -> Map<String, Value> {
     verb.fields().iter().filter(|k| !from[**k].is_null()).map(|k| (k.to_string(), from[*k].clone())).collect()
 }
 
-/// `cmd` for the device `id`, from `who` here: its answer made anew. A send goes once; one whose answer does not come is
-/// "unsure". A send and a read leave their line in the record here too.
-async fn ask(state: &Arc<State>, id: &str, verb: Verb, cmd: &Value, who: &Who, at: &When) -> Value {
+/// `cmd` for the device `id` (called `name` here), from `who` here: its answer made anew. A send goes there once the owner
+/// said yes here ([`nod`]), and only once; one whose answer does not come is "unsure". A send and a read leave their line in
+/// the record here too.
+async fn ask(state: &Arc<State>, (id, name): (&str, &str), verb: Verb, cmd: &Value, who: &Who, at: &When) -> Value {
+    let mut said = Said { app: cmd["app"].as_str().map(Into::into), ..Said::default() };
+    let mut who = who.clone();
+    let r = match verb {
+        Verb::Send => match nod_there(state, (id, name), cmd, &who, at).await {
+            Ok(approval) => {
+                (said.approval, who.approval) = (Some(approval), Some(approval.into()));
+                once(state, id, verb, cmd, &who, at).await
+            }
+            Err(r) => r,
+        },
+        _ => once(state, id, verb, cmd, &who, at).await,
+    };
+    if verb.recorded() {
+        said.reply = r["reply"].as_str().map(Into::into);
+        said.note = (r["repeat"] == true).then_some("repeat");
+        if verb == Verb::Send {
+            said.text = cmd["text"].as_str().map(Into::into);
+            said.chat = r["title"].as_str().or(cmd["chat"].as_str()).map(Into::into);
+        }
+        record(state, verb, &who, Some(id), &said, &r);
+    }
+    r
+}
+
+/// The list of the device `id` (called `name` here), then the owner asked here ([`nod`]) for the send `cmd` to the app it
+/// names there: how they said yes, or why it is not to go. A list whose answer was lost did nothing.
+async fn nod_there(state: &Arc<State>, (id, name): (&str, &str), cmd: &Value, who: &Who, at: &When) -> Result<&'static str, Value> {
+    let Some(query) = cmd["app"].as_str().filter(|a| !a.is_empty()) else { return Err(fail("usage", 2, NO_APP_GIVEN)) };
+    if !cmd["text"].is_string() || !cmd["chat"].is_string() {
+        return Err(fail("usage", 2, NO_TEXT));
+    }
+    let apps = once(state, id, Verb::Ls, &json!({}), who, at).await;
+    if apps["ok"] != true {
+        return Err(if apps["code"] == UNSURE_CODE { fail("offline", 3, OFFLINE) } else { apps });
+    }
+    let Some(app) = find(&apps, query) else { return Err(fail("no_app", 12, NO_APP)) };
+    nod(state, (id, name), row(&apps, &app), cmd, who).await
+}
+
+/// `cmd` for the device `id`, from `who` here, once: its answer made anew.
+async fn once(state: &Arc<State>, id: &str, verb: Verb, cmd: &Value, who: &Who, at: &When) -> Value {
     let mut args = only(verb, cmd);
     if let Some(caller) = &who.caller {
         args.insert("caller".into(), json!(caller));
@@ -563,25 +707,14 @@ async fn ask(state: &Arc<State>, id: &str, verb: Verb, cmd: &Value, who: &Who, a
     let op = Op::AppCmd { verb: verb.word().into(), args: Value::Object(args) };
     // While it may be there.
     let sent = AtomicBool::new(false);
-    let r = if !serde_json::to_string(&op).is_ok_and(|l| l.len() <= MAX_LINE) {
-        fail("too_long", 2, TOO_LONG)
-    } else {
-        match timeout(PING_WAIT + reply_wait(&op) + SPARE, there(state, id, &op, &sent, at)).await {
-            Ok(Ok(r)) => anew(verb, &r),
-            Ok(Err(r)) => r,
-            Err(_) => gave_up(verb, sent.load(Ordering::Relaxed)),
-        }
-    };
-    if verb.recorded() {
-        let mut said = Said { app: cmd["app"].as_str().map(Into::into), reply: r["reply"].as_str().map(Into::into), ..Said::default() };
-        said.note = (r["repeat"] == true).then_some("repeat");
-        if verb == Verb::Send {
-            said.text = cmd["text"].as_str().map(Into::into);
-            said.chat = r["title"].as_str().or(cmd["chat"].as_str()).map(Into::into);
-        }
-        record(state, verb, who, Some(id), &said, &r);
+    if !serde_json::to_string(&op).is_ok_and(|l| l.len() <= MAX_LINE) {
+        return fail("too_long", 2, TOO_LONG);
     }
-    r
+    match timeout(PING_WAIT + reply_wait(&op) + SPARE, there(state, id, &op, &sent, at)).await {
+        Ok(Ok(r)) => anew(verb, &r),
+        Ok(Err(r)) => r,
+        Err(_) => gave_up(verb, sent.load(Ordering::Relaxed)),
+    }
 }
 
 /// The answer when no reply to `verb` came in time; `sent`: the request may have got there. A send may have gone; a read may
@@ -595,7 +728,8 @@ fn gave_up(verb: Verb, sent: bool) -> Value {
 }
 
 /// The reply of the device `id` to `op`, `ok` or not; the error is the answer when there is none. Until it is here, `sent` says
-/// whether `op` may have got there. From then on it is begun (`at`).
+/// whether `op` may have got there. From then on it is begun (`at`), unless it is a list, which changes nothing: the send it
+/// may come before is not begun until the owner said yes.
 async fn there(state: &State, id: &str, op: &Op, sent: &AtomicBool, at: &When) -> Result<Value, Value> {
     if op.once() {
         // It goes out once only, so the way is found first, for what may go again.
@@ -605,7 +739,9 @@ async fn there(state: &State, id: &str, op: &Op, sent: &AtomicBool, at: &When) -
             return Ok(pong);
         }
     }
-    at.start();
+    if !matches!(op, Op::AppCmd { verb, .. } if verb == Verb::Ls.word()) {
+        at.start();
+    }
     sent.store(true, Ordering::Relaxed);
     let r = crate::pipe::request(state, id, op).await;
     sent.store(false, Ordering::Relaxed);
@@ -693,7 +829,7 @@ pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyh
     // One of a newer version.
     let Some(verb) = Verb::of_word(&verb) else { return finish(&mut s, &err("unknown op")).await };
     let approval = args["approval"].as_str().filter(|a| APPROVALS.contains(a));
-    let who = Who { caller: term_id(&args["caller"]).map(Into::into), from: peer.id.clone(), approval: approval.map(Into::into) };
+    let who = Who { caller: term_id(&args["caller"]).map(Into::into), from: peer.id.clone(), approval: approval.map(Into::into), asks: false };
     let r = local(state, verb, &Value::Object(only(verb, &args)), &who, &at).await;
     if verb.recorded() || r["ok"] != true {
         let result = if r["ok"] == true { json!({}) } else { json!({"error": outcome(&r)}) };
@@ -708,7 +844,7 @@ pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyh
 mod tests {
     use super::*;
     use crate::term_cmd::far::tests::{all, fake, knows, log_in, meet};
-    use crate::term_cmd::tests::{dev_as, reply, Dev, ID, ME, OTHER, SECRET, SOON};
+    use crate::term_cmd::tests::{dev_as, reply, Dev, CHILD, ID, ME, OTHER, SECRET, SOON};
     use std::os::unix::fs::PermissionsExt;
 
     /// Takes one request, keeps it in `app-asked`, and says what `app-<verb>.out` has, with the exit code in `app-<verb>.code`;
@@ -749,15 +885,24 @@ exit "$(cat "$d/app-$verb.code")"
     /// A Mac with this id and name, whose `rapp-host` is [`HOST`], saying by default what a working one does.
     async fn mac(id: &str, name: &str) -> Dev {
         let d = dev_as(id, name, |_| Some(json!({"ok": true}))).await;
+        as_mac(&d);
+        d
+    }
+
+    /// Makes `d` a Mac whose `rapp-host` is [`HOST`], saying by default what a working one does.
+    fn as_mac(d: &Dev) {
         let host = d.dir.path().join("rapp-host");
         std::fs::write(&host, HOST).unwrap();
         std::fs::set_permissions(&host, PermissionsExt::from_mode(0o755)).unwrap();
-        platform(&d, true);
-        says(&d, "ls", &apps(), 0);
-        says(&d, "send", &sent(), 0);
-        says(&d, "wait", &json!({"ok": true, "state": "done", "restored": false}), 0);
-        says(&d, "read", &json!({"ok": true, "state": "done", "reply": REPLY, "restored": false}), 0);
-        d
+        platform(d, true);
+        says(d, "ls", &apps(), 0);
+        says(d, "send", &sent(), 0);
+        says(d, "wait", &json!({"ok": true, "state": "done", "restored": false}), 0);
+        says(d, "read", &json!({"ok": true, "state": "done", "reply": REPLY, "restored": false}), 0);
+    }
+
+    fn says_ls(d: &Dev, ls: &Value) {
+        says(d, "ls", ls, 0);
     }
 
     /// From now on the service of `d` takes itself for a Mac, or not.
@@ -1125,11 +1270,11 @@ exit "$(cat "$d/app-$verb.code")"
         for l in &mut lines {
             assert!((now_ms() - l.as_object_mut().unwrap().remove("ts").unwrap().as_i64().unwrap()).abs() < 60_000);
         }
-        let line = |op: &str, reply: Value| {
+        let line = |op: &str, reply: Value, approval: Value| {
             json!({"caller": ME, "from": ID, "to": ID, "app": "claude-desktop", "chat": TITLE, "op": op, "text": text, "reply": reply,
-                "code": 0, "approval": null})
+                "code": 0, "approval": approval})
         };
-        assert_eq!(lines, [line("send", Value::Null), line("read", json!(REPLY))]);
+        assert_eq!(lines, [line("send", Value::Null, json!("approved")), line("read", json!(REPLY), Value::Null)]);
         assert_eq!(mode(&log_dir(&d)), 0o700);
         assert_eq!(mode(&log_dir(&d).join(day(0))), 0o600);
         // Those of more than 30 days are gone; nothing else is touched.
@@ -1167,11 +1312,11 @@ exit "$(cat "$d/app-$verb.code")"
         let r = handle(&d.svc.state, &json!({"cmd": "app_nope"}), std::future::pending()).await;
         assert_eq!(r, fail("usage", 2, UNKNOWN_CMD));
         for cmd in [
-            json!({"cmd": "app_send", "text": "x", "chat": "c"}),
-            json!({"cmd": "app_send", "app": "", "text": "x", "chat": "c"}),
-            json!({"cmd": "app_send", "app": "claude", "chat": "c"}),
-            json!({"cmd": "app_send", "app": "claude", "text": "x"}),
-            json!({"cmd": "app_send", "app": "claude", "text": 1, "chat": "c"}),
+            json!({"cmd": "app_send", "caller": ME, "text": "x", "chat": "c"}),
+            json!({"cmd": "app_send", "caller": ME, "app": "", "text": "x", "chat": "c"}),
+            json!({"cmd": "app_send", "caller": ME, "app": "claude", "chat": "c"}),
+            json!({"cmd": "app_send", "caller": ME, "app": "claude", "text": "x"}),
+            json!({"cmd": "app_send", "caller": ME, "app": "claude", "text": 1, "chat": "c"}),
             json!({"cmd": "app_wait"}),
             json!({"cmd": "app_read", "app": 7}),
         ] {
@@ -1215,8 +1360,9 @@ exit "$(cat "$d/app-$verb.code")"
         assert_eq!(r, far(json!({"ok": true, "state": "done", "reply": REPLY, "restored": false, "code": 0})));
         assert!(asked(&a).is_empty());
         let got = asked(&b);
-        assert_eq!(verbs(&got), ["ls", "ls", "send", "ls", "wait", "ls", "read"]);
-        assert_eq!(got[2], json!({"verb": "send", "app": "claude-desktop", "text": SECRET, "chat": CHAT}));
+        // The send has the list asked first, for the owner to be asked here.
+        assert_eq!(verbs(&got), ["ls", "ls", "ls", "send", "ls", "wait", "ls", "read"]);
+        assert_eq!(got[3], json!({"verb": "send", "app": "claude-desktop", "text": SECRET, "chat": CHAT}));
         // Both have a line for each, with the whole text.
         let strip = |d: &Dev| -> Vec<Value> {
             let mut lines = records(d);
@@ -1224,8 +1370,9 @@ exit "$(cat "$d/app-$verb.code")"
             lines
         };
         let line = |op: &str, text: Value, chat: Value, reply: Value| {
+            let approval = if op == "send" { json!("approved") } else { Value::Null };
             json!({"caller": ME, "from": ID, "to": OTHER, "app": "claude-desktop", "chat": chat, "op": op, "text": text, "reply": reply,
-                "code": 0, "approval": null})
+                "code": 0, "approval": approval})
         };
         let (title, none) = (json!(TITLE), Value::Null);
         assert_eq!(strip(&b), [line("send", json!(SECRET), title.clone(), none.clone()), line("read", json!(SECRET), title.clone(), json!(REPLY))]);
@@ -1282,7 +1429,8 @@ exit "$(cat "$d/app-$verb.code")"
             }
             let asked: Vec<Value> = all(&mut b.asked).into_iter().filter(|v| v != "ping").collect();
             assert_eq!(asked.len(), 4);
-            assert_eq!(asked[1], json!({"op": "app_cmd", "verb": "send", "args": {"app": "claude", "text": SECRET, "chat": CHAT, "caller": ME}}));
+            // A send has the list asked first, and goes no further.
+            assert_eq!(asked[1], json!({"op": "app_cmd", "verb": "ls", "args": {"caller": ME}}));
             assert_eq!(asked[2], json!({"op": "app_cmd", "verb": "wait", "args": {"app": "claude", "seconds": 20, "caller": ME}}));
         }
     }
@@ -1302,7 +1450,7 @@ exit "$(cat "$d/app-$verb.code")"
 
     #[tokio::test]
     async fn a_far_send_that_is_cut_off_is_unsure_and_goes_once() {
-        let mut b = fake(|_| Some(Value::Null));
+        let mut b = fake(|v| Some(if v["verb"] == "ls" { apps() } else { Value::Null }));
         let a = mac(ID, "Mac-A").await;
         knows(&a, &b.key, b.port);
         let mut cmd = send(SECRET);
@@ -1310,7 +1458,7 @@ exit "$(cat "$d/app-$verb.code")"
         let r = app(&a, cmd).await;
         assert_eq!(r, far(json!({"ok": false, "error": "unsure", "code": 4, "detail": UNSURE})));
         let got = all(&mut b.asked);
-        assert_eq!(got.iter().filter(|v| v["op"] == "app_cmd").count(), 1, "{got:?}");
+        assert_eq!(got.iter().filter(|v| v["op"] == "app_cmd" && v["verb"] == "send").count(), 1, "{got:?}");
         let lines = records(&a);
         assert_eq!((lines.len(), &lines[0]["code"], &lines[0]["text"]), (1, &json!(4), &json!(SECRET)));
     }
@@ -1475,5 +1623,278 @@ exit "$(cat "$d/app-$verb.code")"
         assert_eq!(std::fs::read_to_string(d.dir.path().join("app-ls.cat")).unwrap().trim(), "0");
         says_text(&d, "ls", &format!("{{\"ok\":true,\"apps\":[],\"x\":\"{}\"}}\n", "x".repeat(1 << 20)), 0);
         assert_eq!(app(&d, json!({"cmd": "app_ls"})).await["error"], "host");
+    }
+
+    // ---- Task 5: the owner says yes on the caller's terminal before a send.
+
+    /// What serve of a device of [`mac_with`] says: whether the caller (ME, called boss) is the Host, and its answer to an ask
+    /// (null: none, until its asker is gone).
+    struct Owner {
+        host: bool,
+        ask: Value,
+    }
+
+    type Says = Arc<Mutex<Owner>>;
+
+    /// [`mac`], whose serve says what `Says` has to `told` and `ask`, and ok to anything else.
+    async fn mac_with(id: &str, name: &str) -> (Dev, Says) {
+        let says: Says = Arc::new(Mutex::new(Owner { host: false, ask: json!({"ok": true}) }));
+        let s = says.clone();
+        let d = dev_as(id, name, move |req| {
+            let o = s.lock().unwrap();
+            Some(match req["op"].as_str() {
+                Some("told") => {
+                    let mut me = json!({"id": ME, "name": "boss", "st": {"state": "idle", "seq": 1}});
+                    if o.host {
+                        me["host_agent"] = json!(true);
+                    }
+                    json!({"ok": true, "busy": false, "terms": [{"id": CHILD, "name": "other"}, me]})
+                }
+                // None until its asker is gone.
+                Some("ask") if o.ask.is_null() => return None,
+                Some("ask") => o.ask.clone(),
+                _ => json!({"ok": true}),
+            })
+        })
+        .await;
+        as_mac(&d);
+        (d, says)
+    }
+
+    /// The asks serve had since the last time.
+    fn asks(d: &mut Dev) -> Vec<Value> {
+        all(&mut d.asked).into_iter().filter(|v| v["op"] == "ask").collect()
+    }
+
+    fn ask_of(key: &str, grant: bool, title: &str, text: &str, hold: u64) -> Value {
+        json!({"op": "ask", "here": ID, "caller": {"dev": ID, "term": ME}, "key": key, "grant": grant, "title": title,
+            "allow": if grant { "允许使用" } else { "允许发送" }, "text": text, "hold": hold})
+    }
+
+    #[tokio::test]
+    async fn a_send_from_outside_a_terminal_is_five_and_asks_nobody() {
+        let (mut a, _) = mac_with(ID, "Mac-A").await;
+        let (b, _) = mac_with(OTHER, "Mac-B").await;
+        meet(&a, &b);
+        log_in(&a, &b);
+        for caller in [Value::Null, json!("boss"), json!(7)] {
+            let mut cmd = send(SECRET);
+            cmd["caller"] = caller.clone();
+            let r = app(&a, cmd.clone()).await;
+            assert_eq!(r, json!({"ok": false, "error": "no_caller", "code": 5, "detail": NO_CALLER, "device": ID}), "{caller}");
+            let r = app(&a, there(cmd)).await;
+            assert_eq!(r, far(json!({"ok": false, "error": "no_caller", "code": 5, "detail": NO_CALLER})), "{caller}");
+        }
+        assert!(asked(&a).is_empty() && asked(&b).is_empty());
+        assert!(asks(&mut a).is_empty());
+        assert!(records(&a).is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_owner_is_asked_on_the_callers_terminal_before_the_send() {
+        let (mut d, says) = mac_with(ID, "Mac-A").await;
+        let key = format!("app:{ID}/claude-desktop");
+        let title = format!("boss 要往 Mac-A 的 Claude（对话「{CHAT}」）发一句话");
+        let r = app(&d, send(SECRET)).await;
+        assert_eq!((&r["ok"], &r["code"]), (&json!(true), &json!(0)), "{r}");
+        assert_eq!(asks(&mut d), [ask_of(&key, true, &title, SECRET, 100)]);
+        let got = asked(&d);
+        assert_eq!(verbs(&got), ["ls", "send"]);
+        assert_eq!(got[1]["text"], SECRET);
+        assert_eq!(records(&d).pop().unwrap()["approval"], "approved");
+        app(&d, read()).await;
+        asks(&mut d);
+
+        // The Host, let through: no card, and the record says so.
+        says.lock().unwrap().host = true;
+        let mut cmd = send("二");
+        cmd["hold"] = json!(30);
+        assert_eq!(app(&d, cmd).await["code"], 0);
+        let host = format!("Host 要往 Mac-A 的 Claude（对话「{CHAT}」）发一句话");
+        assert_eq!(asks(&mut d), [ask_of(&key, true, &host, "二", 30)]);
+        assert_eq!(records(&d).pop().unwrap()["approval"], "trusted");
+        app(&d, read()).await;
+
+        // The Host's card, allowed: approved.
+        says.lock().unwrap().ask = json!({"ok": true, "granted": true});
+        let mut cmd = send("三");
+        cmd["hold"] = Value::Null;
+        assert_eq!(app(&d, cmd).await["code"], 0);
+        assert_eq!(asks(&mut d)[0]["hold"], 100);
+        assert_eq!(records(&d).pop().unwrap()["approval"], "approved");
+    }
+
+    #[tokio::test]
+    async fn what_the_owner_said_is_the_code_and_nothing_goes_without_a_yes() {
+        let (mut d, says) = mac_with(ID, "Mac-A").await;
+        for (answer, error, code, detail) in [
+            (json!({"error": "denied", "why": "denied", "said": null, "term": ME}), "denied", 6, DENIED.to_string()),
+            (json!({"error": "denied", "why": "denied", "said": "先别发", "term": ME}), "denied", 6, format!("{DENIED}：先别发")),
+            (json!({"error": "denied", "why": "void", "term": ME}), "denied", 6, DENIED.to_string()),
+            (json!({"error": "denied", "why": "expired", "term": ME}), "denied", 6, DENIED.to_string()),
+            (json!({"error": "denied", "why": "off"}), "denied", 6, CARDS_OFF.to_string()),
+            (json!({"error": "waiting", "term": ME}), "waiting", 7, WAITING.to_string()),
+            (json!({"error": "too long"}), "too_long", 2, TOO_LONG.to_string()),
+            (json!({"error": "bad request"}), "not_asked", 3, OLD_TERM.to_string()),
+            (json!({"error": "unknown op"}), "not_asked", 3, OLD_TERM.to_string()),
+            (json!({"error": "asking"}), "not_asked", 3, ASKING.to_string()),
+            (json!({"error": "no caller"}), "not_asked", 3, NOT_ASKED.to_string()),
+            (json!({"error": "busy"}), "not_asked", 3, NOT_ASKED.to_string()),
+            (json!({"error": "ambiguous"}), "not_asked", 3, NOT_ASKED.to_string()),
+            (json!({"error": "the asker left"}), "not_asked", 3, NOT_ASKED.to_string()),
+            (json!({"error": "terminal sessions are off"}), "not_asked", 3, NOT_ASKED.to_string()),
+            (json!({"ok": false}), "not_asked", 3, NOT_ASKED.to_string()),
+            (json!([1]), "not_asked", 3, NOT_ASKED.to_string()),
+        ] {
+            says.lock().unwrap().ask = answer.clone();
+            let r = app(&d, send(SECRET)).await;
+            assert_eq!(r, json!({"ok": false, "error": error, "code": code, "detail": detail, "device": ID}), "{answer}");
+            assert_eq!(asks(&mut d).len(), 1, "{answer}");
+            assert_eq!(verbs(&asked(&d)), ["ls"], "{answer}");
+            assert_eq!(pending(&d), json!({}));
+            let last = records(&d).pop().unwrap();
+            assert_eq!((&last["op"], &last["code"], &last["approval"], &last["text"]), (&json!("send"), &json!(code), &Value::Null, &json!(SECRET)));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_app_that_is_not_running_is_one_and_nobody_is_asked() {
+        let (mut d, _) = mac_with(ID, "Mac-A").await;
+        let mut cmd = send(SECRET);
+        cmd["app"] = json!("grok");
+        let r = app(&d, cmd).await;
+        assert_eq!(r, json!({"ok": false, "error": "not_running", "code": 1, "detail": NOT_RUNNING, "device": ID}));
+        assert_eq!(verbs(&asked(&d)), ["ls"]);
+        assert!(asks(&mut d).is_empty());
+        // Nor for one it does not have.
+        let mut cmd = send(SECRET);
+        cmd["app"] = json!("gpt");
+        assert_eq!(app(&d, cmd).await["code"], 12);
+        assert!(asks(&mut d).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_app_that_wants_each_send_confirmed_has_a_card_even_for_the_host() {
+        let (mut d, says) = mac_with(ID, "Mac-A").await;
+        says.lock().unwrap().host = true;
+        let mut ls = apps();
+        ls["apps"][2]["running"] = json!(true);
+        says_ls(&d, &ls);
+        let mut cmd = send(SECRET);
+        cmd["app"] = json!("grok");
+        assert_eq!(app(&d, cmd).await["code"], 0);
+        let title = format!("Host 要往 Mac-A 的 Grok Bot（对话「{CHAT}」）发一句话");
+        assert_eq!(asks(&mut d), [ask_of(&format!("app:{ID}/grok-bot"), false, &title, SECRET, 100)]);
+        // What the app does not say it lets through is asked of each time.
+        ls["apps"][0]["confirmEach"] = Value::Null;
+        says_ls(&d, &ls);
+        app(&d, send(SECRET)).await;
+        assert_eq!(asks(&mut d)[0]["grant"], false);
+        // Asked, not let through: approved.
+        assert_eq!(records(&d).pop().unwrap()["approval"], "approved");
+    }
+
+    #[tokio::test]
+    async fn words_changed_after_a_yes_are_asked_of_again() {
+        let (mut d, says) = mac_with(ID, "Mac-A").await;
+        assert_eq!(app(&d, send(SECRET)).await["code"], 0);
+        app(&d, read()).await;
+        asked(&d);
+        asks(&mut d);
+        says.lock().unwrap().ask = json!({"error": "waiting", "term": ME});
+        let r = app(&d, send("改过的字")).await;
+        assert_eq!(r["code"], 7);
+        let got = asks(&mut d);
+        assert_eq!((got.len(), &got[0]["text"]), (1, &json!("改过的字")));
+        assert_eq!(verbs(&asked(&d)), ["ls"]);
+    }
+
+    #[tokio::test]
+    async fn ls_wait_and_read_ask_nobody() {
+        let (mut d, _) = mac_with(ID, "Mac-A").await;
+        app(&d, json!({"cmd": "app_ls"})).await;
+        app(&d, send(SECRET)).await;
+        app(&d, wait()).await;
+        app(&d, read()).await;
+        assert_eq!(asks(&mut d).len(), 1);
+        assert_eq!(records(&d)[1]["approval"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn a_send_to_another_mac_is_asked_of_here_and_goes_there_only_after_a_yes() {
+        let (mut a, says) = mac_with(ID, "Mac-A").await;
+        let (mut b, _) = mac_with(OTHER, "Mac-B").await;
+        meet(&a, &b);
+        log_in(&a, &b);
+        says.lock().unwrap().ask = json!({"error": "denied", "why": "denied", "term": ME});
+        let r = app(&a, there(send(SECRET))).await;
+        assert_eq!(r, far(json!({"ok": false, "error": "denied", "code": 6, "detail": DENIED})));
+        let title = format!("boss 要往 Mac-B 的 Claude（对话「{CHAT}」）发一句话");
+        let key = format!("app:{OTHER}/claude-desktop");
+        assert_eq!(asks(&mut a), [ask_of(&key, true, &title, SECRET, 100)]);
+        // There, only the list.
+        assert_eq!(verbs(&asked(&b)), ["ls"]);
+        assert!(records(&b).is_empty());
+        let last = records(&a).pop().unwrap();
+        assert_eq!((&last["code"], &last["approval"], &last["to"]), (&json!(6), &Value::Null, &json!(OTHER)));
+
+        says.lock().unwrap().ask = json!({"ok": true});
+        assert_eq!(app(&a, there(send(SECRET))).await["code"], 0);
+        let got = asked(&b);
+        assert_eq!(verbs(&got), ["ls", "ls", "send"]);
+        assert_eq!(got[2]["text"], SECRET);
+        assert_eq!(asks(&mut a).len(), 1);
+        assert!(asks(&mut b).is_empty());
+        assert_eq!(records(&a).pop().unwrap()["approval"], "approved");
+        assert_eq!(records(&b).pop().unwrap()["approval"], "approved");
+
+        // One not running there, or not there: nobody is asked.
+        let mut cmd = there(send(SECRET));
+        cmd["app"] = json!("grok");
+        assert_eq!(app(&a, cmd.clone()).await, far(json!({"ok": false, "error": "not_running", "code": 1, "detail": NOT_RUNNING})));
+        cmd["app"] = json!("gpt");
+        assert_eq!(app(&a, cmd).await, far(json!({"ok": false, "error": "no_app", "code": 12, "detail": NO_APP})));
+        assert!(asks(&mut a).is_empty());
+        assert_eq!(verbs(&asked(&b)), ["ls", "ls"]);
+    }
+
+    #[tokio::test]
+    async fn an_asker_that_goes_while_the_card_waits_sends_nothing() {
+        let (mut d, says) = mac_with(ID, "Mac-A").await;
+        says.lock().unwrap().ask = Value::Null;
+        let c = d.client(&[send(SECRET)]).await;
+        while d.next().await["op"] != "ask" {}
+        drop(c);
+        assert_eq!(d.next().await, "left");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(verbs(&asked(&d)), ["ls"]);
+        assert_eq!(pending(&d), json!({}));
+    }
+
+    #[tokio::test]
+    async fn a_send_to_another_mac_without_its_words_asks_nobody() {
+        let (mut a, b) = two().await;
+        for (k, detail) in [("app", NO_APP_GIVEN), ("text", NO_TEXT), ("chat", NO_TEXT)] {
+            let mut cmd = there(send(SECRET));
+            cmd[k] = Value::Null;
+            assert_eq!(app(&a, cmd).await, far(json!({"ok": false, "error": "usage", "code": 2, "detail": detail})), "{k}");
+        }
+        assert!(asked(&b).is_empty());
+        assert!(asks(&mut a).is_empty());
+    }
+
+    #[tokio::test]
+    async fn words_longer_than_a_card_takes_are_two_and_nobody_is_asked() {
+        let (mut d, _) = mac_with(ID, "Mac-A").await;
+        let most = "字".repeat(rapp_term::serve::gate::ASK_MAX / 3) + "ab";
+        assert_eq!(most.len(), rapp_term::serve::gate::ASK_MAX);
+        assert_eq!(app(&d, send(&most)).await["code"], 0);
+        assert_eq!(asks(&mut d).len(), 1);
+        app(&d, read()).await;
+        for text in [format!("{most}c"), "x".repeat(70_000)] {
+            let r = app(&d, send(&text)).await;
+            assert_eq!(r, json!({"ok": false, "error": "too_long", "code": 2, "detail": TOO_LONG, "device": ID}));
+            assert!(asks(&mut d).is_empty());
+        }
     }
 }
