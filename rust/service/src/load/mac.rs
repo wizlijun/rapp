@@ -51,6 +51,12 @@ pub(crate) fn avail_bytes(total: u64, internal: u64, purgeable: u64, wired: u64,
     total.saturating_sub(used)
 }
 
+/// The kernel's own share of free memory (`kern.memorystatus_level`, what `memory_pressure -Q` calls "free
+/// percentage"), in bytes: the number the pressure level is set from. None out of 0..=100.
+pub(crate) fn avail_from_level(total: u64, level: i32) -> Option<u64> {
+    (0..=100).contains(&level).then(|| (total as u128 * level as u128 / 100) as u64)
+}
+
 fn cpu_ticks(host: libc::mach_port_t) -> Option<Vec<[u32; 4]>> {
     let mut n: libc::natural_t = 0;
     let mut info: libc::processor_info_array_t = std::ptr::null_mut();
@@ -101,6 +107,10 @@ fn mem(host: libc::mach_port_t) -> Option<Mem> {
         st.compressor_page_count as u64,
         page,
     );
+    // 剩 N%, 余力 and the memory warning read the kernel's free share, as the pressure level does (SF-261212-03): with
+    // much compressed and swapped, Activity Monitor's figure stays near 10% while the kernel sees a third free and
+    // nothing is short. That figure is kept for when the kernel does not say.
+    let avail = sysctl("kern.memorystatus_level", 0i32).and_then(|l| avail_from_level(total, l)).unwrap_or(avail);
     let swap_used = sysctl("vm.swapusage", unsafe { std::mem::zeroed::<libc::xsw_usage>() }).map(|x| x.xsu_used);
     let pressure = sysctl("kern.memorystatus_vm_pressure_level", 0i32).and_then(pressure_from);
     Some(Mem { total, avail, swap_used, pressure })
@@ -193,5 +203,16 @@ mod tests {
         // Purgeable larger than anonymous, or used past total, never goes below zero.
         assert_eq!(avail_bytes(10 * page, 1, 5, 0, 0, page), 10 * page);
         assert_eq!(avail_bytes(10 * page, 20, 0, 0, 0, page), 0);
+    }
+
+    #[test]
+    fn avail_from_the_kernel_level() {
+        // The Mac of SF-261212-03: 24 GB, the kernel saying 34% free while Activity Monitor's figure was 11-14%.
+        let total = 24u64 << 30;
+        assert_eq!(avail_from_level(total, 34), Some(total * 34 / 100));
+        assert_eq!(avail_from_level(total, 0), Some(0));
+        assert_eq!(avail_from_level(total, 100), Some(total));
+        assert_eq!(avail_from_level(total, -1), None);
+        assert_eq!(avail_from_level(total, 101), None);
     }
 }
