@@ -121,8 +121,6 @@ pub fn set_public(marker_dir: &Path, on: bool) -> Result<()> {
     if on {
         std::fs::create_dir_all(marker_dir).with_context(|| format!("create {}", marker_dir.display()))?;
         std::fs::write(&path, b"").with_context(|| format!("write {}", path.display()))?;
-        // 从现在起算「正在用」：不清除就结束（包括设它的命令行进程），下次启动先清。
-        mark_in_use(marker_dir)?;
     } else {
         for f in [path, marker_dir.join(IN_USE)] {
             if let Err(e) = std::fs::remove_file(&f) {
@@ -146,6 +144,11 @@ pub fn mark_in_use(marker_dir: &Path) -> Result<()> {
     std::fs::create_dir_all(marker_dir).with_context(|| format!("create {}", marker_dir.display()))?;
     let path = marker_dir.join(IN_USE);
     std::fs::write(&path, this_run()).with_context(|| format!("write {}", path.display()))
+}
+
+/// 「正在用」标记是本进程写的。
+pub fn mark_is_ours(marker_dir: &Path) -> bool {
+    std::fs::read_to_string(marker_dir.join(IN_USE)).is_ok_and(|s| s.trim() == this_run())
 }
 
 /// 有「正在用」标记，且不是本进程写的：上次用完没清除就退出了（被强杀、崩溃、断电）。
@@ -363,8 +366,9 @@ mod tests {
         assert!(!is_public(&dir));
         set_public(&dir, true).unwrap();
         assert!(is_public(&dir));
-        assert!(dir.join(IN_USE).is_file(), "公共从现在起算正在用（命令行设的也算）");
-        assert!(!in_use(&dir), "本进程写的");
+        assert!(!dir.join(IN_USE).exists(), "设公共本身不算正在用：命令行设完就走，不能让下次启动去清");
+        mark_in_use(&dir).unwrap();
+        assert!(mark_is_ours(&dir) && !in_use(&dir), "本进程写的");
         set_public(&dir, false).unwrap();
         set_public(&dir, false).unwrap();
         assert!(!is_public(&dir));

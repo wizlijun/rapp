@@ -123,7 +123,22 @@ impl Hub {
 
     /// The public mark; on also marks this run in use (ending without a wipe is then caught at the next start).
     fn set_public(&self, on: bool) -> Result<()> {
-        wipe::set_public(&self.marker_dir, on)
+        wipe::set_public(&self.marker_dir, on)?;
+        if on {
+            self.keep_in_use();
+        }
+        Ok(())
+    }
+
+    /// This run's in-use mark, written whenever the device is seen to be public and the mark is not this run's (it
+    /// was made public from the command line while the app ran, say). Not while a stale mark waits for its wipe.
+    fn keep_in_use(&self) {
+        if self.wipe_needed || !wipe::is_public(&self.marker_dir) || wipe::mark_is_ours(&self.marker_dir) {
+            return;
+        }
+        if let Err(e) = wipe::mark_in_use(&self.marker_dir) {
+            self.log.event(rapp_net::log::Lvl::Warn, "in_use_mark", json!({"error": format!("{e:#}")}));
+        }
     }
 
     fn public(&self) -> bool {
@@ -177,6 +192,10 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Opti
     let s = |k: &str| v.get(k).and_then(Value::as_str).with_context(|| format!("missing {k}"));
     let b = |k: &str| v.get(k).and_then(Value::as_bool).with_context(|| format!("missing {k}"));
     let home = hub.at_home().0;
+    // Every lock command looks at the public mark again (not `wipe`: it takes the in-use mark away for good).
+    if cmd != "wipe" {
+        hub.keep_in_use();
+    }
     match cmd {
         "lock_status" => {
             let st = blocking(move || Lock::new(&home, "").status()).await?;

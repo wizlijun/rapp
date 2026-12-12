@@ -360,3 +360,32 @@ async fn a_public_device_with_no_mark_yet_marks_itself_at_start() {
     let mark = std::fs::read_to_string(d.cfg.join("public-in-use")).unwrap();
     assert!(mark.starts_with(&format!("{} ", std::process::id())), "{mark}");
 }
+
+#[tokio::test]
+async fn made_public_from_the_command_line_the_next_app_start_does_not_wipe() {
+    let d = dirs();
+    // `rapp lock public on` with no app running: the public mark, no in-use mark.
+    rapp_applock::wipe::set_public(&d.cfg, true).unwrap();
+    assert!(!d.cfg.join("public-in-use").exists());
+    let mut h = start(&d, false);
+    assert_eq!(h.ask(json!({"cmd":"lock_status"})).await["wipe_needed"], false);
+}
+
+#[tokio::test]
+async fn made_public_from_the_command_line_while_the_app_runs_the_hub_takes_the_mark_on_its_next_look() {
+    let d = dirs();
+    let mut h = start(&d, false);
+    h.ask(json!({"cmd":"lock_setup","owner":"mine","pin":"hunter22"})).await;
+    assert!(!d.cfg.join("public-in-use").exists());
+    // The command line makes it public meanwhile.
+    rapp_applock::wipe::set_public(&d.cfg, true).unwrap();
+    assert_eq!(h.ask(json!({"cmd":"lock_status"})).await["public"], true);
+    assert!(rapp_applock::wipe::mark_is_ours(&d.cfg), "the running hub's mark");
+    // Killed now, the next run (another process) finds that mark: in this process, a mark of another run.
+    drop(h);
+    std::fs::write(d.cfg.join("public-in-use"), format!("{} 0000000000000000", std::process::id())).unwrap();
+    let mut h = start(&d, false);
+    assert_eq!(h.ask(json!({"cmd":"lock_status"})).await["wipe_needed"], true);
+    // The stale mark stays as it is until the wipe.
+    assert!(!rapp_applock::wipe::mark_is_ours(&d.cfg));
+}
