@@ -24,6 +24,13 @@ final class AppReplyWatchTests: XCTestCase {
                        times.map { _ in .running })
     }
 
+    func testAgentWorkingAloneStillBusy() throws {
+        var w = try watch("antigravity-app")
+        var window = antiWindow(turns: asked)
+        window.children.append(UINode("AXStaticText", value: "Agent working"))
+        XCTAssertEqual(states(&w, window, at: [0, 1.5, 3, 30]), [.running, .running, .running, .running])
+    }
+
     func testDoneAfterThreeQuietReads() throws {
         var w = try watch("antigravity-app")
         XCTAssertEqual(states(&w, antiWindow(turns: asked, busy: true), at: [0, 1.5, 3]),
@@ -76,6 +83,7 @@ final class AppReplyWatchTests: XCTestCase {
                        [.running, .running, .received(answer + "\n答三"), .received(answer + "\n答三")])
     }
 
+    // 只靠弹框时忙标志还在；没有单独认确认框的代码。
     func testPermissionPromptNeverDone() throws {
         var w = try watch("claude-desktop")
         var window = claudeWindow(turns: asked, busy: true)

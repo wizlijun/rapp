@@ -113,7 +113,7 @@ func testFindMatchesNameOrValueWithRole() {
 | id | bundleId | tested | input（AXTextArea） | write | title | multiline / bmpOnly | reply | busy | activateAfterRestore |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | claude-desktop | com.anthropic.claudefordesktop | 19.9903.1 | Write your prompt to Claude | setValue | headingAfter "Claude" | true / false | turns | AXButton「Stop response」 | false |
-| antigravity-app | com.google.antigravity | 2.39.0 | Message input | type | window | false / true | headingSpans | AXButton 前缀「Cancel (」 | true |
+| antigravity-app | com.google.antigravity | 2.39.0 | Message input | type | window | false / true | headingSpans | AXButton 前缀「Cancel (」；AXStaticText「Agent working」 | true |
 | grok-bot | com.anysphere.sand | 1.11.1 | Prompt | setValue | firstHeading | true / false | stampedGroups | 空 | false |
 
 三个的 `send` 都是 AXButton「Send message」。
