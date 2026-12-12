@@ -1,21 +1,24 @@
 //! MODELS.md: the Host's model policy (model tier spec 2026-12-12 §5): the models this Host may use, each with its
 //! tier, and the Host's own rules of which work takes which tier (the section [`USES`]). Where there is none, rApp
 //! writes a draft from the default table (`gui/assets/model_tiers.json`). It counts once the owner confirms it in Host
-//! settings: that records the tag of its rows in `rapp-host.json` (`models_confirmed`), so any later change of the rows
-//! takes the confirmation back. The rules under [`USES`] are the Host's own and do not.
+//! settings: that records the tag of its rows in `.rapp-host/models-confirmed` ([`CONFIRMED`]; not in `rapp-host.json`,
+//! which an older rapp would then refuse to read), so any later change of the rows takes the confirmation back. The rules
+//! under [`USES`] are the Host's own and do not.
+//!
+//! The model table is the first Markdown table outside code blocks and outside [`USES`]; any other table is the Host's
+//! own text, read as nothing and kept as it is.
 
 use crate::config::FILE as CONFIG;
 use crate::profile::tag;
 use crate::store::{move_new, write_atomic, Store};
-use chrono::NaiveDate;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
 pub const FILE: &str = "MODELS.md";
-/// The key of `rapp-host.json` that holds the tag of the confirmed rows.
-pub const CONFIRMED: &str = "models_confirmed";
+/// In `.rapp-host/`: the tag of the rows the owner confirmed.
+pub const CONFIRMED: &str = "models-confirmed";
 /// The heading of the Host's rules.
 pub const USES: &str = "哪类活用哪一档";
 /// In `.rapp-host/`: the tag of the draft as rApp wrote it.
@@ -158,7 +161,7 @@ pub struct Policy {
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Text,
-    /// A line of a table, outside the rules and code blocks.
+    /// A line of the model table: the first table outside the rules and code blocks.
     Table,
     UsesHead,
     /// Under the rules' heading.
@@ -177,6 +180,8 @@ fn heading(line: &str) -> Option<(usize, &str)> {
 fn kinds(lines: &[&str]) -> Vec<Kind> {
     let mut out = Vec::with_capacity(lines.len());
     let (mut fence, mut uses) = (false, None);
+    // Whether the model table has begun, and whether it is over: any line not of it ends it.
+    let (mut began, mut over) = (false, false);
     for l in lines {
         let t = l.trim_start();
         let k = if t.starts_with("```") || t.starts_with("~~~") {
@@ -196,11 +201,15 @@ fn kinds(lines: &[&str]) -> Vec<Kind> {
             }
         } else if uses.is_some() {
             Kind::Uses
-        } else if t.starts_with('|') {
+        } else if t.starts_with('|') && !over {
+            began = true;
             Kind::Table
         } else {
             Kind::Text
         };
+        if began && k != Kind::Table {
+            over = true;
+        }
         out.push(k);
     }
     out
@@ -359,10 +368,9 @@ pub struct View {
     pub draft: bool,
 }
 
-/// The tag `rapp-host.json` holds as confirmed.
+/// The tag of the rows the owner confirmed.
 fn confirmed_tag(dir: &Path) -> Option<String> {
-    let v: Value = serde_json::from_slice(&std::fs::read(dir.join(CONFIG)).ok()?).ok()?;
-    v[CONFIRMED].as_str().map(String::from)
+    std::fs::read_to_string(Store::of(dir).root.join(CONFIRMED)).ok().map(|t| t.trim().to_string())
 }
 
 fn read_text(dir: &Path) -> Result<Option<String>, String> {
@@ -426,11 +434,14 @@ pub fn ensure_draft(dir: &Path) -> Result<Option<PathBuf>, String> {
 }
 
 /// What `host_set` changes: the rows, the rules, and whether the owner confirms the rows (as they are after the change).
+/// Rows are not written over lines of the table that were not read unless `drop_unreadable` says so (「删掉读不懂的行」):
+/// they would go unseen.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Change {
     pub rows: Option<Vec<Row>>,
     pub uses: Option<String>,
     pub confirm: bool,
+    pub drop_unreadable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -442,7 +453,7 @@ pub enum Write {
 }
 
 /// Changes MODELS.md of `dir`, which the caller read at `rev`; a confirmation records the tag of the rows written.
-pub fn set(dir: &Path, rev: &str, c: &Change, today: NaiveDate) -> Result<Write, String> {
+pub fn set(dir: &Path, rev: &str, c: &Change) -> Result<Write, String> {
     if c.rows.is_none() && c.uses.is_none() && !c.confirm {
         return Err("没有要改的".into());
     }
@@ -459,12 +470,16 @@ pub fn set(dir: &Path, rev: &str, c: &Change, today: NaiveDate) -> Result<Write,
             }
         }
     }
-    let (text, policy) = {
+    let text = {
         let _lock = Store::of(dir).lock_wait(LOCK_WAIT)?;
         let was = read_text(dir)?;
         let now = was.as_deref().unwrap_or("");
         if tag(now.as_bytes()) != rev {
             return Ok(Write::Stale(view(dir, was.as_deref())));
+        }
+        let unread = parse(now).errors.len();
+        if c.rows.is_some() && unread > 0 && !c.drop_unreadable {
+            return Err(format!("表里有 {unread} 行读不懂，没改。先改好那几行，或者点「删掉读不懂的行」"));
         }
         let new = match (&c.rows, &c.uses) {
             (None, None) => now.to_string(),
@@ -485,13 +500,11 @@ pub fn set(dir: &Path, rev: &str, c: &Change, today: NaiveDate) -> Result<Write,
                 let _ = std::fs::set_permissions(&target, p);
             }
         }
-        (new, p)
+        if c.confirm {
+            write_atomic(&Store::of(dir).root.join(CONFIRMED), rows_tag(&p.rows).as_bytes())?;
+        }
+        new
     };
-    if c.confirm {
-        crate::edit::set_models_confirmed(dir, &rows_tag(&policy.rows), today)?;
-        // The owner's confirmation is no new rule: it wakes nobody.
-        let _ = crate::round::refresh_rules(dir, &[dir.join(CONFIG)]);
-    }
     Ok(Write::Done(view(dir, Some(&text))))
 }
 
@@ -519,11 +532,6 @@ pub fn status(dir: &Path) -> (String, Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::NaiveDate;
-
-    fn today() -> NaiveDate {
-        NaiveDate::from_ymd_opt(2026, 12, 12).unwrap()
-    }
 
     fn row(v: &str, m: &str, e: &str, t: &str) -> Row {
         Row { vendor: v.into(), model: m.into(), effort: e.into(), tier: t.into() }
@@ -558,14 +566,14 @@ mod tests {
 
     #[test]
     fn parse_is_lenient() {
-        let text = "# 模型策略\n\n|厂家|型号|深度|档|\n| :-- | --- | --- | --- |\n|  anthropic | `Claude-Opus-5-5` | high | 强档 |\nOpenAI | gpt-6.2-sol | m | Mid\n| google | gemini-4-neon | XH | 顶级 |\n| Moonshot | kimi-k3 | 0 | light |\n";
+        let text = "# 模型策略\n\n|厂家|型号|深度|档|\n| :-- | --- | --- | --- |\n|  anthropic | `Claude-Opus-5-5` | high | 强档 |\n| google | gemini-4-neon | XH | 顶级 |\n| Moonshot | kimi-k3 | 0 | light |\nOpenAI | gpt-6.2-sol | m | Mid\n| x | y | H | 什么 |\n";
         let p = parse(text);
         assert_eq!(p.errors, vec![], "{p:?}");
         assert_eq!(
             p.rows,
             vec![row("anthropic", "claude-opus-5-5", "H", "strong"), row("google", "gemini-4-neon", "XH", "top"), row("moonshot", "kimi-k3", "0", "light")]
         );
-        // A line that does not start with a bar is not part of the table.
+        // A line that does not start with a bar ends the table: what follows is another one, not read.
         assert_eq!(p.uses, None);
     }
 
@@ -590,9 +598,12 @@ mod tests {
         let text = "# 模型策略\n\n| a | b | H | 强 |\n\n### 哪类活用哪一档：\n\n写代码：强\n\n| 活 | 档 |\n|---|---|\n| 审查 | 顶级 |\n\n#### 细则\n\n- 小改动：中\n\n## 别的\n\n| openai | gpt-6.2-sol | M | 中 |\n";
         let p = parse(text);
         assert_eq!(p.uses.as_deref(), Some("写代码：强\n\n| 活 | 档 |\n|---|---|\n| 审查 | 顶级 |\n\n#### 细则\n\n- 小改动：中"));
-        // The rules' own table is not part of the policy; a table after the section is.
-        assert_eq!(p.rows, vec![row("a", "b", "H", "strong"), row("openai", "gpt-6.2-sol", "M", "mid")]);
+        // The rules' own table is not part of the policy, nor is any table after the first.
+        assert_eq!(p.rows, vec![row("a", "b", "H", "strong")]);
         assert_eq!(p.errors, vec![]);
+        // The first may come after the rules.
+        let after = "## 哪类活用哪一档\n\n| 活 | 档 |\n|---|---|\n\n## 表\n\n| openai | gpt-6.2-sol | M | 中 |\n\n| 别的 | 表 |\n";
+        assert_eq!((parse(after).rows, parse(after).errors), (vec![row("openai", "gpt-6.2-sol", "M", "mid")], vec![]));
         // A table in a code block is an example, not a row.
         let fenced = "```\n| x | y | H | 强 |\n```\n";
         assert_eq!(parse(fenced), Policy::default());
@@ -624,6 +635,14 @@ mod tests {
         assert!(new.starts_with("# 我的\n"));
         // Nothing at all: the heading first.
         assert!(replace("", Some(&rows), None).starts_with("# 模型策略\n"));
+        // Only the first table is the model table: every other one stays as it is, bad lines and all.
+        let more = "# 模型策略\n\n| Anthropic | claude-opus-5-5 | H | 强 |\n| x | y | H | 什么 |\n\n## 费用\n\n| 型号 | 每月 |\n|---|---|\n| claude-opus-5-5 | 200 |\n\n| 厂家 | 型号 | 深度 | 档 |\n| OpenAI | gpt-6.2-sol | M | 中 |\n\n## 哪类活用哪一档\n\n| 活 | 档 |\n|---|---|\n| 审查 | 顶级 |\n";
+        let p = parse(more);
+        assert_eq!((p.rows.len(), p.errors.len()), (1, 1), "{p:?}");
+        let new = replace(more, Some(&rows), None);
+        assert_eq!(new, more.replace("| Anthropic | claude-opus-5-5 | H | 强 |\n| x | y | H | 什么 |\n", &format!("{}\n", table_text(&rows))));
+        assert_eq!(parse(&new).rows, rows);
+        assert_eq!(replace(&new, None, Some("- 都用中")), new.replace("| 活 | 档 |\n|---|---|\n| 审查 | 顶级 |\n", "- 都用中\n"));
     }
 
     #[test]
@@ -667,20 +686,22 @@ mod tests {
         ensure_draft(t.path()).unwrap();
         let rev = read(t.path()).unwrap().rev;
         // A bare confirm takes the file as it is.
-        let done = set(t.path(), &rev, &Change { confirm: true, ..Change::default() }, today()).unwrap();
+        let done = set(t.path(), &rev, &Change { confirm: true, ..Change::default() }).unwrap();
         let Write::Done(v) = done else { panic!("{done:?}") };
         assert!(v.confirmed && v.draft, "{v:?}");
         assert_eq!(confirmed_rows(t.path()), Some(draft_rows()));
-        let cfg: Value = serde_json::from_str(&std::fs::read_to_string(t.path().join(CONFIG)).unwrap()).unwrap();
-        assert_eq!(cfg[CONFIRMED], rows_tag(&draft_rows()));
+        // Beside the draft's tag, not in rapp-host.json: an older rapp refuses a field it does not know.
+        let confirmed = std::fs::read_to_string(t.path().join(".rapp-host").join(CONFIRMED)).unwrap();
+        assert_eq!(confirmed, rows_tag(&draft_rows()));
+        assert_eq!(std::fs::read_to_string(t.path().join(CONFIG)).unwrap(), "{\n  \"version\": 1\n}\n");
         crate::Config::load(t.path()).unwrap();
         // An old revision: nothing written.
         let rows = vec![row("anthropic", "claude-opus-5-5", "H", "strong")];
-        let stale = set(t.path(), "old", &Change { rows: Some(rows.clone()), confirm: true, ..Change::default() }, today()).unwrap();
+        let stale = set(t.path(), "old", &Change { rows: Some(rows.clone()), confirm: true, ..Change::default() }).unwrap();
         assert!(matches!(&stale, Write::Stale(s) if s.rev == rev), "{stale:?}");
         assert_eq!(std::fs::read_to_string(t.path().join(FILE)).unwrap(), draft());
         // The owner's change comes with its confirmation.
-        let Write::Done(v) = set(t.path(), &rev, &Change { rows: Some(rows.clone()), uses: Some("- 都用强".into()), confirm: true }, today()).unwrap() else { panic!() };
+        let Write::Done(v) = set(t.path(), &rev, &Change { rows: Some(rows.clone()), uses: Some("- 都用强".into()), confirm: true, ..Change::default() }).unwrap() else { panic!() };
         assert!(v.confirmed && !v.draft);
         assert_eq!((v.policy.rows.clone(), v.policy.uses.as_deref()), (rows.clone(), Some("- 都用强")));
         assert_eq!(confirmed_rows(t.path()), Some(rows.clone()));
@@ -691,11 +712,11 @@ mod tests {
         assert!(!v.confirmed);
         assert_eq!(confirmed_rows(t.path()), None);
         // The rules alone change nothing of the confirmation.
-        let Write::Done(v) = set(t.path(), &v.rev, &Change { uses: Some("- 难的用顶级".into()), ..Change::default() }, today()).unwrap() else { panic!() };
+        let Write::Done(v) = set(t.path(), &v.rev, &Change { uses: Some("- 难的用顶级".into()), ..Change::default() }).unwrap() else { panic!() };
         assert!(!v.confirmed);
-        let Write::Done(v) = set(t.path(), &v.rev, &Change { confirm: true, ..Change::default() }, today()).unwrap() else { panic!() };
+        let Write::Done(v) = set(t.path(), &v.rev, &Change { confirm: true, ..Change::default() }).unwrap() else { panic!() };
         assert!(v.confirmed);
-        let Write::Done(v) = set(t.path(), &v.rev, &Change { uses: Some("- 难的用强".into()), ..Change::default() }, today()).unwrap() else { panic!() };
+        let Write::Done(v) = set(t.path(), &v.rev, &Change { uses: Some("- 难的用强".into()), ..Change::default() }).unwrap() else { panic!() };
         assert!(v.confirmed, "the rules are the Host's own");
     }
 
@@ -704,17 +725,25 @@ mod tests {
         let t = host();
         std::fs::write(t.path().join(FILE), "| x | y | H | 什么 |\n| a | b | H | 强 |\n").unwrap();
         let rev = read(t.path()).unwrap().rev;
-        assert!(set(t.path(), &rev, &Change { confirm: true, ..Change::default() }, today()).unwrap_err().contains("读不懂"));
-        assert!(set(t.path(), &rev, &Change::default(), today()).is_err());
+        assert!(set(t.path(), &rev, &Change { confirm: true, ..Change::default() }).unwrap_err().contains("读不懂"));
+        assert!(set(t.path(), &rev, &Change::default()).is_err());
         let empty = Change { rows: Some(vec![]), confirm: true, ..Change::default() };
-        assert!(set(t.path(), &rev, &empty, today()).is_err());
+        assert!(set(t.path(), &rev, &empty).is_err());
         let twice = Change { rows: Some(vec![row("a", "b", "H", "strong"), row("a", "b", "H", "mid")]), ..Change::default() };
-        assert!(set(t.path(), &rev, &twice, today()).unwrap_err().contains("重"));
+        assert!(set(t.path(), &rev, &twice).unwrap_err().contains("重"));
         // Nothing of it was written.
         assert_eq!(read(t.path()).unwrap().rev, rev);
-        // Rows given replace the bad ones too.
-        let Write::Done(v) = set(t.path(), &rev, &Change { rows: Some(vec![row("a", "b", "H", "strong")]), confirm: true, ..Change::default() }, today()).unwrap() else { panic!() };
+        // Rows are not written over lines not read, unless asked to drop them (「删掉读不懂的行」).
+        let rows = Change { rows: Some(vec![row("a", "b", "H", "strong")]), ..Change::default() };
+        assert!(set(t.path(), &rev, &rows).unwrap_err().contains("读不懂"));
+        assert_eq!(read(t.path()).unwrap().rev, rev);
+        // The rules alone may be written.
+        let Write::Done(v) = set(t.path(), &rev, &Change { uses: Some("- 都用强".into()), ..Change::default() }).unwrap() else { panic!() };
+        assert_eq!(v.policy.errors.len(), 1);
+        let drop = Change { rows: Some(vec![row("a", "b", "H", "strong")]), confirm: true, drop_unreadable: true, ..Change::default() };
+        let Write::Done(v) = set(t.path(), &v.rev, &drop).unwrap() else { panic!() };
         assert!(v.confirmed && v.policy.errors.is_empty(), "{v:?}");
+        assert_eq!(v.policy.uses.as_deref(), Some("- 都用强"));
     }
 
     #[test]
@@ -736,7 +765,7 @@ mod tests {
         assert!(line.contains("草稿") && line.contains("还没确认") && line.contains("Host 设置"), "{line}");
         assert_eq!((&v["draft"], &v["confirmed"], &v["rows"]), (&serde_json::json!(true), &serde_json::json!(false), &serde_json::json!(16)));
         let rev = read(t.path()).unwrap().rev;
-        set(t.path(), &rev, &Change { confirm: true, ..Change::default() }, today()).unwrap();
+        set(t.path(), &rev, &Change { confirm: true, ..Change::default() }).unwrap();
         let (line, _) = status(t.path());
         assert!(line.contains("东家确认过") && line.contains("16"), "{line}");
         let text = std::fs::read_to_string(t.path().join(FILE)).unwrap().replace("\n\n## 哪类活用哪一档", "\n| x | y | H | 什么 |\n\n## 哪类活用哪一档");

@@ -209,7 +209,7 @@ async fn set(state: &State, op: Op, by: Value) -> Value {
     let mut fields = by;
     fields["keys"] = json!(r.keys());
     let out = match host_dir(state) {
-        Some(dir) if r.models.is_some() => reply(within(move || Ok(models_at(&dir, r, Local::now().date_naive()))).await),
+        Some(dir) if r.models.is_some() => reply(within(move || Ok(models_at(&dir, r))).await),
         Some(dir) if r.soul.is_some() => reply(within(move || Ok(soul_at(&dir, r, Local::now().naive_local()))).await),
         Some(dir) => reply(within(move || Ok(set_at(&dir, r, Local::now().date_naive()))).await),
         None => err(NO_DIR),
@@ -311,7 +311,7 @@ fn soul_at(dir: &Path, r: SetReq, now: NaiveDateTime) -> Value {
 
 /// `host_set` with `models` in `dir` (model tier spec §5): MODELS.md only, at its own revision. `rows` and `uses` rewrite
 /// their part of the file; `confirm` then records the rows in it as the owner's.
-fn models_at(dir: &Path, r: SetReq, today: NaiveDate) -> Value {
+fn models_at(dir: &Path, r: SetReq) -> Value {
     if r.set.is_some() || r.call.is_some() || r.avatar.is_some() || r.install.is_some() || r.soul.is_some() {
         return err("模型策略要单独写");
     }
@@ -330,15 +330,19 @@ fn models_at(dir: &Path, r: SetReq, today: NaiveDate) -> Value {
         Some(Value::String(s)) => Some(s.clone()),
         Some(_) => return err("uses 要是文字"),
     };
-    let confirm = match m.get("confirm") {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(_) => return err("confirm 要是 true 或 false"),
+    let flag = |k: &str| match m.get(k) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => Err(format!("{k} 要是 true 或 false")),
+    };
+    let (confirm, drop_unreadable) = match (flag("confirm"), flag("drop_unreadable")) {
+        (Ok(c), Ok(d)) => (c, d),
+        (Err(e), _) | (_, Err(e)) => return err(&e),
     };
     if !dir.is_dir() {
         return err("Host 目录还不在");
     }
-    match models::set(dir, rev, &models::Change { rows, uses, confirm }, today) {
+    match models::set(dir, rev, &models::Change { rows, uses, confirm, drop_unreadable }) {
         Ok(models::Write::Done(v)) => json!({"ok": true, "models": models::json(&v)}),
         Ok(models::Write::Stale(v)) => json!({"ok": false, "error": "stale", "models": models::json(&v)}),
         Err(e) => err(&e),
@@ -813,13 +817,14 @@ mod tests {
         let t = host(FIXTURE);
         let rev = models_rev(t.path());
         let rows = json!([{"vendor": "Anthropic", "model": "claude-opus-5-5", "effort": "high", "tier": "强"}]);
-        let out = models_at(t.path(), models_req(json!({"rev": rev, "rows": rows, "uses": "- 都用强", "confirm": true})), today());
+        let out = models_at(t.path(), models_req(json!({"rev": rev, "rows": rows, "uses": "- 都用强", "confirm": true})));
         assert_eq!((&out["ok"], &out["models"]["confirmed"], &out["models"]["rows"][0]["effort"]), (&json!(true), &json!(true), &json!("H")), "{out}");
         assert_eq!(out["models"]["uses"], "- 都用强");
-        assert!(Config::load(t.path()).unwrap().models_confirmed.is_some());
+        assert!(t.path().join(".rapp-host/models-confirmed").is_file());
+        assert_eq!(std::fs::read_to_string(t.path().join(FILE)).unwrap(), FIXTURE, "rapp-host.json is not touched");
         assert_eq!(get_at(t.path(), t.path(), &[]).unwrap()["models"], out["models"]);
         // At the old revision: stale, with MODELS.md as it is now, and nothing written.
-        let stale = models_at(t.path(), models_req(json!({"rev": rev, "rows": [], "confirm": true})), today());
+        let stale = models_at(t.path(), models_req(json!({"rev": rev, "rows": [], "confirm": true})));
         assert_eq!((&stale["ok"], &stale["error"], &stale["models"]), (&json!(false), &json!("stale"), &out["models"]), "{stale}");
         // The Host edits a row: no longer confirmed.
         let text = std::fs::read_to_string(t.path().join("MODELS.md")).unwrap().replace("| H | 强 |", "| M | 强 |");
@@ -827,8 +832,27 @@ mod tests {
         let m = get_at(t.path(), t.path(), &[]).unwrap()["models"].clone();
         assert_eq!(m["confirmed"], false, "{m}");
         // A bare confirm takes the file as it is.
-        let out = models_at(t.path(), models_req(json!({"rev": m["rev"], "confirm": true})), today());
+        let out = models_at(t.path(), models_req(json!({"rev": m["rev"], "confirm": true})));
         assert_eq!((&out["ok"], &out["models"]["confirmed"], &out["models"]["rows"][0]["effort"]), (&json!(true), &json!(true), &json!("M")), "{out}");
+    }
+
+    /// Rows are not written over lines the device could not read, unless the request says to drop them
+    /// (「删掉读不懂的行」 sends `drop_unreadable`).
+    #[test]
+    fn set_models_drops_unread_lines_only_when_asked() {
+        let t = host(FIXTURE);
+        std::fs::write(t.path().join("MODELS.md"), "| Anthropic | claude-opus-5-5 | H | 强 |\n| x | y | H | 什么 |\n\n| 别的 | 表 |\n").unwrap();
+        let rev = models_rev(t.path());
+        let rows = json!([{"vendor": "anthropic", "model": "claude-opus-5-5", "effort": "H", "tier": "strong"}]);
+        let out = models_at(t.path(), models_req(json!({"rev": rev, "rows": rows})));
+        assert!(out["ok"] == false && out["error"].as_str().unwrap().contains("读不懂"), "{out}");
+        assert_eq!(models_rev(t.path()), rev);
+        assert_eq!(models_at(t.path(), models_req(json!({"rev": rev, "rows": rows, "drop_unreadable": "yes"})))["ok"], false);
+        let out = models_at(t.path(), models_req(json!({"rev": rev, "rows": rows, "drop_unreadable": true})));
+        assert_eq!((&out["ok"], &out["models"]["errors"]), (&json!(true), &json!([])), "{out}");
+        // Only the bad line went; the other table stays.
+        let text = std::fs::read_to_string(t.path().join("MODELS.md")).unwrap();
+        assert!(!text.contains("| x | y |") && text.contains("| 别的 | 表 |"), "{text}");
     }
 
     #[test]
@@ -836,21 +860,21 @@ mod tests {
         let t = host(FIXTURE);
         let rev = models_rev(t.path());
         let ok = json!({"rev": rev, "confirm": true});
-        assert_eq!(models_at(t.path(), SetReq { call: Some("峻哥".into()), ..models_req(ok.clone()) }, today())["ok"], false);
-        assert_eq!(models_at(t.path(), SetReq { soul: Some(json!({"rev": "x", "levels": {}})), ..models_req(ok.clone()) }, today())["ok"], false);
+        assert_eq!(models_at(t.path(), SetReq { call: Some("峻哥".into()), ..models_req(ok.clone()) })["ok"], false);
+        assert_eq!(models_at(t.path(), SetReq { soul: Some(json!({"rev": "x", "levels": {}})), ..models_req(ok.clone()) })["ok"], false);
         let with_models = SetReq { models: Some(ok.clone()), ..soul_req(json!({"rev": "x", "levels": {}})) };
         assert_eq!(soul_at(t.path(), with_models, noon())["ok"], false);
         let bad_rows = [json!({"rev": rev, "rows": "x"}), json!({"rev": rev, "rows": [{"vendor": "a", "model": "b", "effort": "H"}]})];
         let bad = [json!({"confirm": true}), json!({"rev": rev, "confirm": "yes"}), json!({"rev": rev, "uses": 3}), json!({"rev": rev})];
         for b in bad_rows.iter().chain(&bad) {
-            let out = models_at(t.path(), models_req(b.clone()), today());
+            let out = models_at(t.path(), models_req(b.clone()));
             assert_eq!(out["ok"], false, "{b}: {out}");
         }
-        assert_eq!(Config::load(t.path()).unwrap().models_confirmed, None);
+        assert!(!t.path().join(".rapp-host/models-confirmed").exists());
         assert_eq!(models_rev(t.path()), rev);
         // Not into a directory that is not there.
         let gone = t.path().join("gone");
-        assert_eq!(models_at(&gone, models_req(ok), today())["ok"], false);
+        assert_eq!(models_at(&gone, models_req(ok))["ok"], false);
         assert!(!gone.exists());
         // Only which keys go to the log.
         assert_eq!(models_req(json!({"rev": rev})).keys(), vec!["models".to_string()]);

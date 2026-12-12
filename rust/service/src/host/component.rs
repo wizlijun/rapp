@@ -1605,9 +1605,8 @@ mod tests {
         rapp_patrol::models::ensure_draft(t.path()).unwrap();
         assert_eq!(rapp_patrol::models::confirmed_rows(t.path()), None);
         let rev = rapp_patrol::models::read(t.path()).unwrap().rev;
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 12).unwrap();
         let confirm = rapp_patrol::models::Change { confirm: true, ..Default::default() };
-        rapp_patrol::models::set(t.path(), &rev, &confirm, today).unwrap();
+        rapp_patrol::models::set(t.path(), &rev, &confirm).unwrap();
         let rows: Value = rapp_patrol::models::confirmed_rows(t.path()).unwrap().iter().map(rapp_patrol::models::Row::json).collect();
         let d = detail(&jobs, &rows);
         assert_eq!(d["cron_pending"], jobs);
