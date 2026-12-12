@@ -28,7 +28,9 @@ final class AppAX {
         prepare()
         var windows = elementsAttribute(app, kAXWindowsAttribute)
         if let main = elementAttribute(app, kAXMainWindowAttribute) { windows.append(main) }
-        return windows.max { area($0) < area($1) }
+        guard let window = windows.max(by: { area($0) < area($1) }) else { return nil }
+        AXUIElementSetMessagingTimeout(window, 1)
+        return window
     }
 
     /// The largest window as a tree, at most `maxDepth` deep and `maxNodes` nodes; nil: no window.

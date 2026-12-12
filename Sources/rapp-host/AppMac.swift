@@ -14,6 +14,12 @@ func spinRunLoop(_ seconds: Double) {
     }
 }
 
+/// The frontmost app, after the run loop ran briefly so NSWorkspace has heard of the latest switch.
+private func frontmostApp() -> NSRunningApplication? {
+    spinRunLoop(0.15)
+    return NSWorkspace.shared.frontmostApplication
+}
+
 /// `open -b <id>`, waited for; nothing it prints is shown.
 private func openBundle(_ id: String) {
     let p = Process()
@@ -30,11 +36,13 @@ private func openBundle(_ id: String) {
 /// Acts only on elements of the last `snapshot()`.
 final class MacAppDriver: AppDriver {
     private let bundleId: String
+    private let target: NSRunningApplication
     private let pid: pid_t
     private let ax: AppAX
 
     init(app: NSRunningApplication, bundleId: String) {
         self.bundleId = bundleId
+        target = app
         pid = app.processIdentifier
         ax = AppAX(pid: pid)
     }
@@ -46,7 +54,7 @@ final class MacAppDriver: AppDriver {
         return boolAttribute(w, kAXMinimizedAttribute) ?? false
     }
 
-    var isFrontmost: Bool { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleId }
+    var isFrontmost: Bool { frontmostApp()?.bundleIdentifier == bundleId }
 
     /// Keys posted to a process do not reset this one; a person's input does.
     func humanIdleSeconds() -> Double {
@@ -64,15 +72,17 @@ final class MacAppDriver: AppDriver {
 
     /// The target to the front with `open -b`, then the app that was in front back with `activate()`; `open -b`
     /// for it only when that did not work (it sends a reopen event: Finder opens a window). Gone meanwhile: left.
+    /// The target quit: nothing is done.
     func activateAndReturn() {
-        let previous = NSWorkspace.shared.frontmostApplication
+        guard !target.isTerminated else { return }
+        let previous = frontmostApp()
         openBundle(bundleId)
         spinRunLoop(0.6)
         guard let previous, previous.bundleIdentifier != bundleId, !previous.isTerminated else { return }
         previous.activate()
         spinRunLoop(0.4)
         guard !previous.isTerminated,
-              NSWorkspace.shared.frontmostApplication?.processIdentifier != previous.processIdentifier,
+              frontmostApp()?.processIdentifier != previous.processIdentifier,
               let id = previous.bundleIdentifier else { return }
         openBundle(id)
     }
@@ -193,9 +203,11 @@ func runApp(actions: String?) -> Never {
         FileHandle.standardOutput.write(Data((reply.line + "\n").utf8))
         exit(reply.exit)
     }
+    // NSWorkspace keeps the frontmost app current only once the app object exists (as in appprobe).
+    _ = NSApplication.shared
     let input = FileHandle.standardInput.readDataToEndOfFile()
     guard let request = try? JSONDecoder().decode(AppRequest.self, from: input) else {
-        finish(.failure(error: "usage", detail: "读不懂这条请求，要一个带 verb 的 JSON 对象", exit: 2))
+        finish(.failure(error: "usage", detail: "看不懂这条请求", exit: 2))
     }
     let file: URL
     if let actions {
