@@ -1419,13 +1419,17 @@ class ComposerModel extends ChangeNotifier {
     if (_coming.remove(r.of) && _coming.isEmpty) _noneComing();
   }
 
-  /// A short note on the hint line above the box for a few seconds.
+  /// A short note on the hint line above the box for a few seconds. Nothing once disposed: a write that
+  /// finishes after the session went (the input record's failure note) has no box to show it in.
   void note(String s) {
+    if (_disposed) return;
     _show(s, const Duration(seconds: 4));
     notifyListeners();
   }
 
+  /// Never once disposed: its timer would notify a disposed model when it ends.
   void _show(String s, Duration d) {
+    if (_disposed) return;
     _copyPending = false;
     status = s;
     _statusTimer?.cancel();
