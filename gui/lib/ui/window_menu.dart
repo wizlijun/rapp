@@ -56,8 +56,10 @@ class WindowMenu extends StatelessWidget {
     }
     final windows = windowsOf(state);
     final hidden = hiddenOf(state, term: term);
-    final app = state.current?.appName ?? '';
-    String titleOf(RemoteWindow w) => w.title.isEmpty ? app : w.title;
+    final cur = state.current;
+    final app = cur?.appName ?? '';
+    String titleOf(RemoteWindow w) =>
+        w.title.isEmpty ? app : (cur == null ? w.title : state.shownWindowTitle(cur.id, cur.app, w.title));
     final current = windows.where((w) => w.id == rs.tabs.current).firstOrNull;
     // Everything hidden: the button stands for the hidden ones, as the old chip did.
     final label = current != null ? titleOf(current) : '已隐藏 ${hidden.length} 个';

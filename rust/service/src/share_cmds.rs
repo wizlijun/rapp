@@ -103,7 +103,7 @@ pub async fn shares(state: &Arc<State>, cmd: &Value) -> Value {
     };
     let Some((id, name)) = target else {
         let id = state.cfg.lock().unwrap().id.clone();
-        let named = |fp: &Fp| shown(fp, &me, None, &state.paired.name_of(fp).unwrap_or_default());
+        let named = |fp: &Fp| shown(fp, &me, None, &pipe::paired_name(state, fp).unwrap_or_default());
         // This device's own shares are reached on their numbers, which it listens on itself.
         let shares: Vec<Value> = sharing::table(state)
             .await
@@ -222,7 +222,7 @@ fn old(items: &[Value]) -> bool {
 /// The devices of an `allow` as the user knows them: the name each one gave (made safe to show),
 /// or the first 8 hex digits of its fingerprint when it gave none.
 fn allow_names(state: &State, allow: &[Fp]) -> Vec<String> {
-    let name = |fp: &Fp| state.paired.name_of(fp).map(|n| clean_name(&n)).filter(|n| !n.is_empty());
+    let name = |fp: &Fp| pipe::paired_name(state, fp).map(|n| clean_name(&n)).filter(|n| !n.is_empty());
     allow.iter().map(|fp| name(fp).unwrap_or_else(|| fp.short())).collect()
 }
 
