@@ -94,7 +94,12 @@ fn save(root: &Path, open: &[Open], defaults: u64) -> Result<()> {
     let text = serde_json::to_vec_pretty(&json!({"version": VERSION, "defaults": defaults, "open": open}))?;
     let file = path(root);
     let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
-    crate::config::write_private_via(&file, &tmp, &text)
+    let done = crate::config::write_private_via(&file, &tmp, &text);
+    if done.is_err() {
+        // Not left behind: no other write ever takes this process's temp file up again.
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
 }
 
 /// Held for the whole of a read, change and write of the file: an advisory lock on `trust.json.lock` beside it, so that
