@@ -45,7 +45,7 @@ async fn serve_conn(state: Arc<State>, conn: Connection) {
     // A public computer lets nobody in, whatever the protocol: before the ALPN branch.
     if state.is_public() {
         state.log.event(Lvl::Warn, "rejected", peer.fields(json!({"reason": "public"})));
-        conn.close(1u32.into(), b"public device");
+        conn.close(crate::public_watch::CLOSE_PUBLIC.into(), crate::public_watch::PUBLIC_DEVICE.as_bytes());
         return;
     }
     // Registered before any check, so a password change while B is still saying hello closes it.

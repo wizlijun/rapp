@@ -34,6 +34,7 @@ mod pipe;
 pub mod ports;
 pub mod prelogin;
 mod probe;
+mod public_watch;
 mod relay_link;
 mod res;
 pub mod screen;
@@ -221,8 +222,9 @@ pub struct Opts {
     pub resident: Option<Resident>,
     /// Pre-login desktop-only instance (`--prelogin`: Windows phase F, macOS `rapp-daemon`).
     pub prelogin: bool,
-    /// Where the app lock's wipe works and where its public-computer marker is (None: no gate, no wipe; the
-    /// testkit and `--prelogin`). With the `public` marker there, nobody may connect in.
+    /// Where the app lock's wipe works and where its public-computer marker is (None: no gate, no wipe; the testkit
+    /// unless a test sets it). With the `public` marker there, nobody may connect in, and those already in are shown
+    /// out. `--prelogin` sets it for the gate only: it has no IPC, so it never wipes.
     pub applock: Option<rapp_applock::wipe::Places>,
 }
 
@@ -573,6 +575,7 @@ impl Service {
         ];
         // `rapp-host screen`, while this service follows the screen.
         tasks.extend(screen::spawn(state.clone()));
+        tasks.extend(public_watch::spawn(state.clone(), public_watch::EVERY));
         #[cfg(unix)]
         if let Some(sock) = ipc_sock {
             tasks.push(tokio::spawn(ipc::serve_sock(state.clone(), sock, ipc_token.clone())));
@@ -738,10 +741,11 @@ impl Service {
         };
         state.set_permissions(checked);
         let state = Arc::new(state);
-        let tasks = vec![
+        let mut tasks = vec![
             tokio::spawn(peer::accept_loop(state.clone(), endpoint)),
             relay_link::spawn(state.clone(), opts.advertise_lan),
         ];
+        tasks.extend(public_watch::spawn(state.clone(), public_watch::EVERY));
         Ok(Service { port, ipc_port: 0, shifted, state, tasks, stopped: Default::default() })
     }
 

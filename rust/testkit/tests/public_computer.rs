@@ -89,6 +89,34 @@ async fn a_public_computer_lets_nobody_in_directly_and_the_marker_is_read_each_t
 }
 
 #[tokio::test]
+async fn made_public_while_someone_is_in_shows_them_out() {
+    let marker = tempfile::tempdir().unwrap();
+    let rig = RelayRig::start().await;
+    let places = places(marker.path());
+    let a = service_on_relay_with(&rig.addr, &rig.key, Some(vec!["127.0.0.1:1".into()]), |o| {
+        o.applock = Some(places)
+    })
+    .await;
+    let ep = b_endpoint();
+    let (conn, r) = direct(
+        &ep,
+        a_addr(&a.svc),
+        json!({"op":"auth","password":PASSWORD}),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(req(&conn, json!({"op":"list_apps"})).await["ok"], true);
+
+    // `rapp lock public on` meanwhile: the one already in is closed within the watcher's look (5 s).
+    rapp_applock::wipe::set_public(marker.path(), true).unwrap();
+    assert_eq!(closed_reason(&conn).await, "public device");
+    let seen = log_events(a.home.path());
+    let on: Vec<_> = seen.iter().filter(|v| v["ev"] == "public_on").collect();
+    assert_eq!(on.len(), 1, "{seen:?}");
+    assert_eq!(on[0]["closed"], 1, "{}", on[0]);
+}
+
+#[tokio::test]
 async fn a_public_computer_refuses_relayed_requests_too() {
     let marker = tempfile::tempdir().unwrap();
     let rig = RelayRig::start().await;
