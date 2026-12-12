@@ -40,6 +40,9 @@ pub fn hash(pin: &str, salt: &[u8; 32], device_id: &str, p: &Params) -> [u8; 32]
 /// 常量时间比对。用记录里存的设备 ID；记录没有时才退回 `current_device_id`。
 /// 记录没有盐或 hash 时一律不匹配。
 pub fn matches(pin: &str, r: &Record, current_device_id: &str) -> bool {
+    if !r.params.is_valid() {
+        return false;
+    }
     let (Some(salt), Some(want)) = (r.salt.as_ref(), r.hash.as_ref()) else {
         return false;
     };
@@ -108,6 +111,13 @@ mod tests {
         let r = rec(None);
         assert!(matches("secret", &r, "id1"));
         assert!(!matches("secret", &r, "id2"));
+    }
+
+    #[test]
+    fn invalid_params_never_panic() {
+        let mut r = rec(Some("id1"));
+        r.params = Params { m_kib: 0, t: 0, p: 0 };
+        assert!(!matches("secret", &r, "id1"));
     }
 
     #[test]

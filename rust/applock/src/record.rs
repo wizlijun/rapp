@@ -20,6 +20,16 @@ pub struct Params {
     pub p: u32,
 }
 
+impl Params {
+    /// argon2 接受且在合理范围内（内存不超过 1 GiB，t 不超过 10，p 不超过 8）。
+    pub fn is_valid(&self) -> bool {
+        self.m_kib <= 1_048_576
+            && self.t <= 10
+            && self.p <= 8
+            && argon2::Params::new(self.m_kib, self.t, self.p, Some(32)).is_ok()
+    }
+}
+
 impl Default for Params {
     fn default() -> Self {
         Params { m_kib: 19456, t: 2, p: 1 }
@@ -93,6 +103,9 @@ pub fn load(local: &Path) -> Load {
     let Ok(d) = serde_json::from_str::<Disk>(&text) else {
         return Load::Broken;
     };
+    if !d.params.is_valid() {
+        return Load::Broken;
+    }
     let salt = match d.salt.as_deref().map(from_hex) {
         None => None,
         Some(Some(s)) => Some(s),
@@ -225,8 +238,27 @@ mod tests {
     #[test]
     fn file_has_no_plain_pin() {
         let t = tempfile::tempdir().unwrap();
-        save(t.path(), &sample()).unwrap();
+        let mut r = sample();
+        let salt = r.salt.unwrap();
+        r.hash = Some(crate::pin::hash("secret-pin", &salt, "id1", &r.params));
+        save(t.path(), &r).unwrap();
         let s = std::fs::read_to_string(path(t.path())).unwrap();
         assert!(!s.contains("secret-pin"));
+        assert_eq!(load(t.path()), Load::Ok(r));
+    }
+
+    #[test]
+    fn tampered_params_are_broken() {
+        let t = tempfile::tempdir().unwrap();
+        for (m, tt, p) in [(0, 1, 1), (4, 1, 1), (64, 0, 1), (64, 1, 0), (1_048_577, 1, 1), (64, 11, 1), (64, 1, 9), (u32::MAX, 1, 1)] {
+            let mut r = sample();
+            r.params = Params { m_kib: m, t: tt, p };
+            save(t.path(), &r).unwrap();
+            assert_eq!(load(t.path()), Load::Broken, "{m} {tt} {p}");
+        }
+        let mut r = sample();
+        r.params = Params { m_kib: 1_048_576, t: 10, p: 8 };
+        save(t.path(), &r).unwrap();
+        assert!(matches!(load(t.path()), Load::Ok(_)));
     }
 }
