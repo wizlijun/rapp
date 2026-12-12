@@ -1,7 +1,6 @@
 // SF-261212-18: a device renamed in rApp goes by that name everywhere, not by its computer's own name; one that was
 // never renamed keeps the name it had.
 import 'dart:io';
-import 'dart:ui' show Rect;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
