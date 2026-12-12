@@ -707,7 +707,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
                 !(link?.phoneForm ?? false) &&
                 screen.shortestSide >= _narrowAt;
             final full = box.maxWidth >= hostWideAt;
-            final wide = full || (pad && screen.width > screen.height && box.maxWidth >= hostPadWideAt);
+            final wide = full || (pad && screen.width > screen.height && screen.width >= hostPadWideAt);
             final short = wide && pad && screen.height < _shortAt;
             final tabs = full ? const [soulTab, '巡检', '岗位'] : const ['档案', soulTab, '巡检', '岗位'];
             // Landscape lands on 巡检, portrait on 档案 (spec §2).
