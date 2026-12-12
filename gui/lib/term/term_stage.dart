@@ -320,11 +320,14 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       if (old.session.termDrop == this) old.session.termDrop = null;
       widget.session.termDrop = this;
       _focusIfWanted();
-      // The element is reused for the new session: a hold of the hotkey was on the old one, and ends there.
-      _gateTimer?.cancel();
-      _gateHeld = null;
-      final phase = _gate.handle(VoiceGateInput.resign, ms: _gateMs, ready: false).voice;
-      if (phase != null) widget.state.voiceKey(old.session.sid, phase);
+      // The element is reused for the new session: a hold of the hotkey was on the old one, and ends there with its
+      // words kept. A reconnect's new sid is the same session: the hold goes on.
+      if (widget.state.slotOf(old.session.sid) != widget.state.slotOf(widget.session.sid)) {
+        _gateTimer?.cancel();
+        _gateHeld = null;
+        final phase = _gate.handle(VoiceGateInput.resign, ms: _gateMs, ready: false).voice;
+        if (phase != null) widget.state.voiceKey(old.session.sid, VoiceKeyPhase.interrupt);
+      }
     }
     if (!identical(old.session, widget.session) || !identical(old.port, widget.port)) {
       _sent = null;
@@ -570,7 +573,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
         _gateFeed(VoiceGateInput.elapsed, ms: at);
       });
     }
-    final phase = step.voice;
+    // A lost keyboard is not the user's 取消: the words stay.
+    final phase = i == VoiceGateInput.resign && step.voice != null ? VoiceKeyPhase.interrupt : step.voice;
     if (phase != null) {
       if (phase == VoiceKeyPhase.start) _gateHeld = null;
       widget.state.voiceKey(widget.session.sid, phase);

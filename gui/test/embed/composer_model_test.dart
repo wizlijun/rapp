@@ -1944,7 +1944,7 @@ void main() {
       addTearDown(own.dispose);
       own.draft = '别的话';
       own.adoptFrom(m);
-      expect(own.draft, '别的话');
+      expect(own.draft, '我们明天开会。\n别的话', reason: 'neither draft is dropped');
       expect(own.pendingAi, isNull);
       final took = ComposerModel();
       addTearDown(took.dispose);

@@ -19,6 +19,13 @@ class Dictation {
   void Function(Object sid) onStart = (_) {};
   void Function(Object sid, String text) onText = (_, _) {};
 
+  /// What stays the same over a reconnect's new sid.
+  Object Function(Object sid) slot = (sid) => sid;
+
+  /// The link of [sid] is down: its words go to [onLost], which keeps them.
+  bool Function(Object sid) lost = (_) => false;
+  void Function(Object sid, String text) onLost = (_, _) {};
+
   /// macOS asks before each read of the clipboard, or refuses it ([denied]).
   void Function(bool denied) onPasteAccess = (_) {};
 
@@ -55,13 +62,19 @@ class Dictation {
         final from = _from[id];
         _from.removeWhere((n, _) => n <= id);
         if (text is! String) return;
+        if (from != null && lost(from)) {
+          log('#$id kept: the link is down');
+          onLost(from, text);
+          return;
+        }
         // The user went elsewhere meanwhile: the words stay on the clipboard.
-        if (from == null || target() != from) {
+        final now = target();
+        if (from == null || now == null || slot(now) != slot(from)) {
           log('#$id not sent: the keys are elsewhere');
           return;
         }
         log('#$id text, ${text.runes.length} chars');
-        onText(from, text);
+        onText(now, text);
       case 'drop' when id != null:
         _from.removeWhere((n, _) => n <= id);
         log('#$id nothing: ${a['why']}');

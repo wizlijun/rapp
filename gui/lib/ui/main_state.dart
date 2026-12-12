@@ -915,11 +915,70 @@ class MainState extends ChangeNotifier {
 
   /// Takes [key] out of [voiceSends] and [voiceEdits] and ends its tidy. With [only], nothing happens unless that is
   /// still the send installed under [key] (a page that took the key over keeps it).
-  void removeVoiceSend(Object key, {VoiceSend? only}) {
-    if (only != null && !identical(voiceSends[key], only)) return;
+  /// The words a tidy was still waiting with come back, for the caller to keep.
+  String? removeVoiceSend(Object key, {VoiceSend? only}) {
+    if (only != null && !identical(voiceSends[key], only)) return null;
     voiceSends.remove(key);
     voiceEdits.remove(key);
-    if (!remote.containsKey(key)) _endTidy(key);
+    return remote.containsKey(key) ? null : _endTidy(key);
+  }
+
+  /// The record key each sid was opened for; a reconnect's new sid has the same one.
+  final _slots = <Object, String>{};
+
+  /// What stays the same for [sid]'s session over a reconnect.
+  Object slotOf(Object sid) => _slots[sid] ?? sid;
+
+  /// [sid]'s link is down (or was and is coming back).
+  bool linkLost(Object sid) {
+    final key = _slots[sid];
+    final r = key == null ? null : _records[key];
+    return r != null && (r.frozen || r.phase == Phase.disconnected);
+  }
+
+  /// Words that were said and could not go: into the writing panel of the session [key] (`<device>/<app>`), shown,
+  /// where they stay until sent or cleared. With the session not open they wait in its draft file. [over]: the
+  /// session is one that ended, as it was.
+  void keepWords(String key, String text, {SessionMeta? over}) {
+    final t = text.trim();
+    if (t.isEmpty || _disposed) return;
+    // Later: this is often called while a widget is being taken away.
+    scheduleMicrotask(() {
+      if (_disposed) return;
+      final r = _records[key];
+      final rs = r == null ? null : remote[r.lastSid] ?? remote[r.sid];
+      if (rs != null) {
+        unawaited(rs.composer.keep(t));
+        rs.composer.open = true;
+      } else if (r == null && over != null) {
+        unawaited(recorder.ended(over, t));
+        hint = '会话已结束，刚才说的话在输入历史里';
+        notifyListeners();
+      } else {
+        unawaited(recorder.keep(key, t));
+      }
+    });
+  }
+
+  /// Where the words of a hold on [sid] go if the hold cannot hand them on; read at the press.
+  /// Null: [sid] is no session of a record, and its own composer will do.
+  void Function(String text)? voiceKeeper(Object sid) {
+    final key = _slots[sid];
+    final r = key == null ? null : _records[key];
+    if (key == null || r == null) return null;
+    final meta = _metaOf(r, remote[sid]);
+    return (t) => keepWords(key, t, over: meta);
+  }
+
+  late final _voiceHeld = TidyHeld(() => '${data.localDir}/voice-held');
+
+  /// The words of a hold on [sid] on disk while they are said, for a quit in the middle of it.
+  void Function(String? text) voiceBackup(Object sid) {
+    final key = _slots[sid];
+    return (t) {
+      if (key == null || (t != null && (remote[sid]?.secureFocus ?? false))) return;
+      _voiceHeld.set(key, t);
+    };
   }
 
   // 长语音先让 AI 整理: one per session, keyed by sid like [remote]; a reconnect's swap moves it ([_dropOld]).
@@ -1005,7 +1064,8 @@ class MainState extends ChangeNotifier {
           if (rs == null || p == null) {
             if (rs != null) {
               unawaited(rs.composer.keep(text));
-              if (voice.ai != null) {
+              rs.composer.open = true;
+            if (voice.ai != null) {
                 rs.composer.pendingAi = voice.ai;
               } else if (voice.heard != null) {
                 // Sent from the panel later, it still learns (D8); not from a password field (D7).
@@ -4959,8 +5019,12 @@ class MainState extends ChangeNotifier {
     final rs = sid == null ? null : remote[sid];
     r.phase = Phase.disconnected;
     r.reason = r.userDisconnect ? 'user' : raw;
-    // Frozen only over something on show: a first open that failed has no picture to keep.
-    r.frozen = autoReconnects(r.reason) && rs != null;
+    // Frozen only over something on show: a first open that failed has no picture to keep. With said words not yet sent
+    // the stage stays too, whatever ended the link, so the panel does not go away with them; not where the
+    // disconnected stage's own button is what the user needs (the password).
+    final words = rs != null && !r.userDisconnect && !needsPassword(r.reason) &&
+        (rs.composer.spoken || rs.composer.failed.any((o) => o.voice != null) || _talkingTo(rs.sid));
+    r.frozen = (autoReconnects(r.reason) || words) && rs != null;
     if (r.frozen) {
       r.frozeFor = r.reason;
       rs?.policy.cancel();
@@ -4983,6 +5047,9 @@ class MainState extends ChangeNotifier {
     // A failed open that starts waiting still says why once; later automatic tries stay quiet.
     if (hint && (!auto || (failedOpen && r.retry?.$1 == 0))) this.hint = hintText ?? '${r.appName} 已断开：${disconnectWord(r.reason)}';
   }
+
+  /// A hold to talk is on, and [sid] is what it was pressed for.
+  bool _talkingTo(Object sid) => voice != null && voice!.phase != VoicePhase.idle && currentRecord?.key == _slots[sid];
 
   /// Per-record timers of the automatic reconnect (the record's `retry` says the rest).
   final Map<String, Timer> _retryTimers = {};
@@ -5353,6 +5420,7 @@ class MainState extends ChangeNotifier {
       r.path = s.path;
     }
     r.sid = s.sid;
+    _slots[s.sid] = r.key;
     if (term) termPort!.bind(s.sid, key: r.key, device: r.id, term: r.app, here: r.id == data.deviceId());
     _starts[s.sid] = _Start(s.sid);
     _releaseUnlockBusy(r);
@@ -5401,8 +5469,11 @@ class MainState extends ChangeNotifier {
     recorder.attach(rs, () => _metaOf(r, rs), restore: r.lastSid == null);
     // A tidy that was waiting when the app last went: its original comes back once.
     if (r.lastSid == null) {
-      final back = _tidyHeld.take(r.key);
-      if (back != null) rs.composer.keepNow(back);
+      for (final back in [_tidyHeld.take(r.key), _voiceHeld.take(r.key)]) {
+        if (back == null) continue;
+        rs.composer.keepNow(back);
+        rs.composer.open = true;
+      }
     }
     rs.composer.recall = () => [for (final e in recallOf(rs)) e.text];
     if (prof.name != null) _log('rapp: app 配置「${prof.name}」');
@@ -7820,6 +7891,9 @@ class MainState extends ChangeNotifier {
     if (d == null) return;
     d
       ..target = _dictationTarget
+      ..slot = slotOf
+      ..lost = linkLost
+      ..onLost = ((sid, text) => voiceKeeper(sid)?.call(text))
       ..log = (line) {
         _log('rapp: dictation $line');
         syncLog('dictation', {'line': line});

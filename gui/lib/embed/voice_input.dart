@@ -479,7 +479,7 @@ class VoiceInput extends ChangeNotifier {
           finalMs: (args['final_ms'] as num?)?.toInt(),
         );
       case 'error':
-        _finish('');
+        _finish(_text); // what was heard is not thrown away with the recogniser
         onError?.call('${args['code'] ?? ''}');
     }
     return null;

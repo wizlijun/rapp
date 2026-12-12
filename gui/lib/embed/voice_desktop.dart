@@ -108,6 +108,9 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
           widget.state.tidyOf(widget.session.sid).begin(text, pick, at: at, heard: heard.heard),
       fix: (t) => widget.state.voiceFix(widget.session.sid, t),
       log: widget.state.voiceLog,
+      keeper: () => widget.state.voiceKeeper(widget.session.sid),
+      backup: () => widget.state.voiceBackup(widget.session.sid),
+      offline: () => widget.state.linkLost(widget.session.sid),
       wouldTidy: (text) => widget.state.tidyOf(widget.session.sid).would(text),
       onPress: () => widget.state.tidyIfAny(widget.session.sid)?.interrupt(),
       prefetch: (t) => t == null
@@ -121,6 +124,13 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
     voice.level.addListener(_onLevel);
     _keys = _state.voiceKeys.listen(_onKey);
     _exit.addStatusListener(_onExit);
+  }
+
+  @override
+  void didUpdateWidget(DesktopVoice old) {
+    super.didUpdateWidget(old);
+    // A reconnect's swap under a mouse hold: the hold is the new session's now.
+    if (_mouse && _state.voiceMouseHold == old.session.sid) _state.voiceMouseHold = _sid;
   }
 
   @override
@@ -213,7 +223,8 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
   }
 
   void _onKey((Object, VoiceKeyPhase) e) {
-    if (e.$1 != _sid) return;
+    // By slot: the release of a hold that began before a reconnect still ends it.
+    if (_state.slotOf(e.$1) != _state.slotOf(_sid)) return;
     switch (e.$2) {
       case VoiceKeyPhase.start:
         if (_mouse) return; // the text area open or not, as a mouse hold (and iOS)
@@ -224,6 +235,8 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
         _hold.finish(VoicePick.cancel);
       case VoiceKeyPhase.edit:
         _hold.finish(VoicePick.edit);
+      case VoiceKeyPhase.interrupt:
+        _hold.interrupt();
     }
   }
 
