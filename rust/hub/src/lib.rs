@@ -699,10 +699,7 @@ impl Hub {
             Some(
                 c @ ("lock_status" | "lock_setup" | "lock_check" | "lock_quick_passed" | "lock_change" | "lock_off" | "lock_owner"
                 | "lock_quick" | "wipe"),
-            ) => match lock::command(self, c, v, req).await? {
-                Some(ev) => ev,
-                None => return Ok(None),
-            },
+            ) => lock::command(self, c, v).await?.context("no answer")?,
             _ => bail!("unknown cmd"),
         }))
     }

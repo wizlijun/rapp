@@ -72,8 +72,9 @@ void main() {
       test('lockSetup sends owner and pin, none for skipped, and throws the rule refusal', () async {
         var f = hub.lockSetup('mine', 'hunter22');
         expect(t.sent.last, {'cmd': 'lock_setup', 'owner': 'mine', 'pin': 'hunter22', 'req': anything});
-        t.emit({'event': 'lock', 'state': 'locked', 'owner': 'mine', 'req': t.sent.last['req']});
-        expect((await f).state, 'locked');
+        t.emit({'event': 'lock', 'state': 'locked', 'owner': 'mine', 'warn': '这么短的密码容易被试出来', 'req': t.sent.last['req']});
+        final st = await f;
+        expect((st.state, st.warn), ('locked', '这么短的密码容易被试出来'));
         f = hub.lockSetup('skipped', null);
         expect(t.sent.last, {'cmd': 'lock_setup', 'owner': 'skipped', 'req': anything});
         t.emit({'event': 'lock', 'state': 'skipped', 'owner': 'skipped', 'req': t.sent.last['req']});
@@ -108,7 +109,7 @@ void main() {
       });
 
       test('change, off, owner and quick send their fields and answer ok', () async {
-        final cases = <(Future<bool> Function(), Map<String, dynamic>)>[
+        final cases = <(Future<LockDone> Function(), Map<String, dynamic>)>[
           (() => hub.lockChange('a1b2c3', 'd4e5f6'), {'cmd': 'lock_change', 'old': 'a1b2c3', 'new': 'd4e5f6'}),
           (() => hub.lockOff('a1b2c3'), {'cmd': 'lock_off', 'pin': 'a1b2c3'}),
           (() => hub.lockOwner('public', 'a1b2c3'), {'cmd': 'lock_owner', 'owner': 'public', 'pin': 'a1b2c3'}),
@@ -118,8 +119,14 @@ void main() {
           for (final ok in [true, false]) {
             final f = call();
             expect(t.sent.last, {...sent, 'req': anything});
-            t.emit({'event': 'lock_done', 'ok': ok, 'req': t.sent.last['req']});
-            expect(await f, ok);
+            t.emit({
+              'event': 'lock_done', 'ok': ok, 'warn': ok ? '这么短的密码容易被试出来' : null, 'req': t.sent.last['req'],
+              'status': {'state': 'locked', 'owner': 'public', 'fails': 1, 'public': true, 'quick': ok},
+            });
+            final done = await f;
+            expect(done.ok, ok);
+            expect(done.warn, ok ? '这么短的密码容易被试出来' : null);
+            expect((done.status.state, done.status.owner, done.status.fails, done.status.public, done.status.quick), ('locked', 'public', 1, true, ok));
           }
         }
       });

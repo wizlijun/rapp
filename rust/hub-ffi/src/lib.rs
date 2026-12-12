@@ -189,7 +189,7 @@ fn start_hub(home: *const c_char, log_dir: *const c_char, name: *const c_char, o
     let (Some(home), Some(log_dir), Some(name)) = (text(home), text(log_dir), text(name)) else { return -2 };
     let log = Log::file(&PathBuf::from(&log_dir), "hub.log");
     // `home` is the data root's `local/`; the marks live one level above the data root.
-    let marker_dir = PathBuf::from(&home).parent().and_then(|root| root.parent()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(&home));
+    let Some(marker_dir) = PathBuf::from(&home).parent().and_then(|root| root.parent()).map(PathBuf::from) else { return -2 };
     // An interrupted wipe is finished before the hub starts: it must not come up as the old device.
     if let Some(left) = rapp_applock::wipe::resume_if_marked(&marker_dir).filter(|l| !l.is_empty()) {
         log.msg(Lvl::Error, format_args!("previous wipe unfinished: {}", left.join("; ")));

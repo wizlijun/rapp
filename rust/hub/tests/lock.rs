@@ -64,10 +64,12 @@ impl H {
         self.send(v).await;
         self.next().await
     }
-    /// A command that answers `lock_done` and then the `lock` it left.
+    /// A command that answers `lock_done`: it and the status inside it.
     async fn done(&mut self, v: Value) -> (Value, Value) {
-        self.send(v).await;
-        (self.next().await, self.next().await)
+        let ev = self.ask(v).await;
+        assert_eq!(ev["event"], "lock_done", "{ev}");
+        let status = ev["status"].clone();
+        (ev, status)
     }
 }
 
@@ -132,7 +134,7 @@ async fn the_rest_of_the_commands_and_the_public_mark() {
     // A wrong password is a not ok, then the status.
     let (done, lock) = h.done(json!({"cmd":"lock_owner","owner":"public","pin":"wrong-pin","req":3})).await;
     assert_eq!((done["event"].as_str(), done["ok"].as_bool(), done["req"].as_u64()), (Some("lock_done"), Some(false), Some(3)));
-    assert_eq!(lock["event"], "lock");
+    assert_eq!(lock["state"], "locked");
     assert!(!public(&d.cfg));
 
     let (done, lock) = h.done(json!({"cmd":"lock_owner","owner":"public","pin":"hunter22"})).await;
@@ -257,4 +259,54 @@ async fn the_password_is_never_logged_or_echoed() {
     for s in secrets {
         assert!(!log.contains(s), "{s} in the log");
     }
+}
+
+#[tokio::test]
+async fn setup_is_refused_where_a_lock_is_already_there() {
+    let d = dirs();
+    let mut h = start(&d, false);
+    h.ask(json!({"cmd":"lock_setup","owner":"mine","pin":"hunter22"})).await;
+    let rec = std::fs::read(d.root.join("local/applock.json")).ok();
+    let file = || std::fs::read_dir(d.root.join("local")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_string_lossy().contains("lock")).collect::<Vec<_>>();
+    let files = file();
+    assert!(!files.is_empty(), "the record is somewhere: {rec:?}");
+    let snap = |fs: &[std::path::PathBuf]| fs.iter().map(|f| std::fs::read(f).unwrap()).collect::<Vec<_>>();
+    let before = snap(&files);
+
+    // Locked.
+    let ev = h.ask(json!({"cmd":"lock_setup","owner":"public","pin":"other-one"})).await;
+    assert_eq!(ev["error"], "锁已经设过了");
+    assert!(!public(&d.cfg));
+    // Waiting.
+    for _ in 0..5 {
+        h.ask(json!({"cmd":"lock_check","pin":"nope1"})).await;
+    }
+    assert_eq!(h.ask(json!({"cmd":"lock_status"})).await["state"], "waiting");
+    let waiting = snap(&files);
+    let ev = h.ask(json!({"cmd":"lock_setup","owner":"mine","pin":"other-one"})).await;
+    assert_eq!(ev["error"], "锁已经设过了");
+    assert_eq!(snap(&files), waiting);
+    assert_ne!(waiting, before);
+    // Broken: only a wipe helps.
+    for f in &files {
+        std::fs::write(f, "{half").unwrap();
+    }
+    let ev = h.ask(json!({"cmd":"lock_setup","owner":"mine","pin":"other-one"})).await;
+    assert_eq!(ev["error"], "锁已经设过了");
+    assert_eq!(h.ask(json!({"cmd":"lock_status"})).await["state"], "broken");
+    for f in &files {
+        assert_eq!(std::fs::read(f).unwrap(), b"{half");
+    }
+}
+
+#[tokio::test]
+async fn setup_and_change_pass_on_the_short_password_reminder() {
+    let d = dirs();
+    let mut h = start(&d, false);
+    let ev = h.ask(json!({"cmd":"lock_setup","owner":"mine","pin":"1234"})).await;
+    assert_eq!(ev["warn"], "这么短的密码容易被试出来");
+    let (done, _) = h.done(json!({"cmd":"lock_change","old":"1234","new":"5678"})).await;
+    assert_eq!((done["ok"].as_bool(), done["warn"].as_str()), (Some(true), Some("这么短的密码容易被试出来")));
+    let (done, _) = h.done(json!({"cmd":"lock_change","old":"5678","new":"long enough pin"})).await;
+    assert_eq!(done["warn"], Value::Null);
 }

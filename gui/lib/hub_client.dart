@@ -685,6 +685,7 @@ class LockStatus {
     this.lockAfterSecs = 0,
     this.quick = false,
     this.public = false,
+    this.warn,
   });
 
   factory LockStatus.fromJson(Map<String, dynamic> m) => LockStatus(
@@ -695,6 +696,7 @@ class LockStatus {
         lockAfterSecs: m['lock_after_secs'] is int ? m['lock_after_secs'] as int : 0,
         quick: m['quick'] == true,
         public: m['public'] == true,
+        warn: m['warn'] is String ? m['warn'] as String : null,
       );
 
   final String state;
@@ -710,6 +712,24 @@ class LockStatus {
 
   /// The public-computer mark is set on this device.
   final bool public;
+
+  /// A reminder about the password just set (「这么短的密码容易被试出来」); null if none.
+  final String? warn;
+}
+
+/// The answer of a lock change (`lock_done`): [ok] false is a wrong password or a wait; [status] is the lock after it.
+class LockDone {
+  const LockDone(this.ok, this.status, {this.warn});
+
+  factory LockDone.fromJson(Map<String, dynamic> m) => LockDone(
+        m['ok'] == true,
+        LockStatus.fromJson(m['status'] is Map ? Map<String, dynamic>.from(m['status'] as Map) : const {}),
+        warn: m['warn'] is String ? m['warn'] as String : null,
+      );
+
+  final bool ok;
+  final LockStatus status;
+  final String? warn;
 }
 
 /// What a password (or a face / fingerprint) came to (`lock_checked`): [result] is open | wrong | waiting | wipe | broken |
@@ -891,12 +911,11 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// The last 4 characters of the key [setAccess] saved in this run, for 本机's 显示; never the whole key.
   String? keyTail;
 
-  /// The relay and key state as the hub reads `service.json` (iOS only; elsewhere the service owns them).
   /// The app lock as it stands. The password commands below never log or keep the password.
   Future<LockStatus> lockStatus() async => LockStatus.fromJson(await _request({'cmd': 'lock_status'}, 'lock'));
 
-  /// First setup or a new setup: [owner] is mine | public | skipped ([pin] null for skipped). Throws a [HubException]
-  /// `too short` / `too long` when the password breaks the rules.
+  /// First setup, only where no lock is set (else a [HubException] `锁已经设过了`): [owner] is mine | public | skipped ([pin] null
+  /// for skipped). Throws `too short` / `too long` when the password breaks the rules.
   Future<LockStatus> lockSetup(String owner, String? pin) async =>
       LockStatus.fromJson(await _request({'cmd': 'lock_setup', 'owner': owner, 'pin': ?pin}, 'lock'));
 
@@ -907,17 +926,17 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// Face or fingerprint passed: does not count as a try.
   Future<LockChecked> lockQuickPassed() async => LockChecked.fromJson(await _request({'cmd': 'lock_quick_passed'}, 'lock_checked'));
 
-  /// The four below answer whether it worked (false: wrong password or waiting); the new status follows as a `lock` event.
-  Future<bool> lockChange(String oldPin, String newPin) async =>
-      (await _request({'cmd': 'lock_change', 'old': oldPin, 'new': newPin}, 'lock_done'))['ok'] == true;
+  /// The four below answer a [LockDone]: `ok` false is a wrong password or a wait; the new status is in it.
+  Future<LockDone> lockChange(String oldPin, String newPin) async =>
+      LockDone.fromJson(await _request({'cmd': 'lock_change', 'old': oldPin, 'new': newPin}, 'lock_done'));
 
-  Future<bool> lockOff(String pin) async => (await _request({'cmd': 'lock_off', 'pin': pin}, 'lock_done'))['ok'] == true;
+  Future<LockDone> lockOff(String pin) async => LockDone.fromJson(await _request({'cmd': 'lock_off', 'pin': pin}, 'lock_done'));
 
-  Future<bool> lockOwner(String owner, String pin) async =>
-      (await _request({'cmd': 'lock_owner', 'owner': owner, 'pin': pin}, 'lock_done'))['ok'] == true;
+  Future<LockDone> lockOwner(String owner, String pin) async =>
+      LockDone.fromJson(await _request({'cmd': 'lock_owner', 'owner': owner, 'pin': pin}, 'lock_done'));
 
-  Future<bool> lockQuick(bool on, String pin) async =>
-      (await _request({'cmd': 'lock_quick', 'on': on, 'pin': pin}, 'lock_done'))['ok'] == true;
+  Future<LockDone> lockQuick(bool on, String pin) async =>
+      LockDone.fromJson(await _request({'cmd': 'lock_quick', 'on': on, 'pin': pin}, 'lock_done'));
 
   /// Wipes this device (the app on a phone; a PC refuses: it goes through `rapp wipe`). The list is what could not be
   /// deleted; empty is done.
@@ -926,6 +945,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     return [for (final f in (m['failed'] as List? ?? const [])) '$f'];
   }
 
+  /// The relay and key state as the hub reads `service.json` (iOS only; elsewhere the service owns them).
   Future<HubAccess> access() async => HubAccess.fromJson(await _request({'cmd': 'access'}, 'access'));
 
   /// Saves [relay] and [key] in `service.json` and dials again; the hub's refusal (`missing relay`, `bad key`) is

@@ -47,7 +47,7 @@ fn state_name(s: State) -> &'static str {
 
 fn lock_event(s: &Status, public: bool) -> Value {
     json!({
-        "event": "lock", "state": state_name(s.state), "owner": owner_name(s.owner), "fails": s.fails,
+        "event": "lock", "warn": Value::Null, "state": state_name(s.state), "owner": owner_name(s.owner), "fails": s.fails,
         "wait_secs": s.wait_secs, "lock_after_secs": s.lock_after_secs, "quick": s.quick, "public": public,
     })
 }
@@ -71,10 +71,10 @@ fn checked_event(c: Checked) -> Value {
     ev
 }
 
-/// A password that breaks the rules, in the words the GUI matches on.
-fn rules(pin: &str) -> Result<()> {
+/// A password that breaks the rules, in the words the GUI matches on; else the reminder the rules give, if any.
+fn rules(pin: &str) -> Result<Option<&'static str>> {
     match rapp_applock::check_rules(pin) {
-        Ok(_) => Ok(()),
+        Ok(w) => Ok(w),
         Err(PinError::TooShort) => bail!("too short"),
         Err(PinError::TooLong) => bail!("too long"),
     }
@@ -131,6 +131,8 @@ fn lock_of(hub: &Hub) -> Result<Lock> {
 /// The wipe a hub that owns the device does itself; what was left (empty: done).
 async fn wipe_here(hub: &Arc<Hub>) -> Result<Vec<String>> {
     let places = hub.places();
+    // Said before: the wipe may take the log with it.
+    hub.log.event(rapp_net::log::Lvl::Info, "wipe_start", json!({}));
     let left = tokio::task::spawn_blocking(move || wipe::run(&places)).await.context("wipe")?;
     hub.log.event(rapp_net::log::Lvl::Info, "wiped", json!({"left": left.len()}));
     Ok(left)
@@ -151,7 +153,7 @@ async fn checked(hub: &Arc<Hub>, c: Checked) -> Result<Value> {
     Ok(ev)
 }
 
-pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value, req: &Option<Value>) -> Result<Option<Value>> {
+pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Option<Value>> {
     let s = |k: &str| v.get(k).and_then(Value::as_str).with_context(|| format!("missing {k}"));
     let b = |k: &str| v.get(k).and_then(Value::as_bool).with_context(|| format!("missing {k}"));
     let home = hub.at_home().0;
@@ -163,15 +165,39 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value, req: &Option<V
         "lock_setup" => {
             let owner = owner_of(v)?;
             let pin = v.get("pin").and_then(Value::as_str).map(str::to_string);
-            if let Some(p) = &pin {
-                rules(p)?;
+            let warn = match &pin {
+                Some(p) => rules(p)?,
+                None => None,
+            };
+            // Only where nothing is set: a lock that is there (a broken record too) is changed with its password, or wiped.
+            let before = {
+                let home = home.clone();
+                blocking(move || Lock::new(&home, "").status()).await?
+            };
+            if !matches!(before.state, State::None | State::Skipped) {
+                bail!("锁已经设过了");
             }
             let id = device_id(&home).context(NO_ID)?;
             let lock = Lock::new(&home, &id);
-            blocking(move || lock.setup(owner, pin.as_deref())).await??;
-            hub.set_public(owner == Owner::Public)?;
+            let was_public = hub.public();
+            // Public on: the mark first, so a failure leaves the device refusing visitors, not unmarked.
+            if owner == Owner::Public {
+                hub.set_public(true)?;
+            }
+            let saved = blocking(move || lock.setup(owner, pin.as_deref())).await?;
+            if let Err(e) = saved {
+                if owner == Owner::Public && !was_public {
+                    let _ = hub.set_public(false);
+                }
+                return Err(e);
+            }
+            if owner != Owner::Public {
+                hub.set_public(false)?;
+            }
             let st = lock_of(hub)?.status();
-            Ok(Some(lock_event(&st, hub.public())))
+            let mut ev = lock_event(&st, hub.public());
+            ev["warn"] = json!(warn);
+            Ok(Some(ev))
         }
         "lock_check" | "lock_quick_passed" => {
             let lock = lock_of(hub)?;
@@ -185,16 +211,17 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value, req: &Option<V
         }
         "lock_change" | "lock_off" | "lock_owner" | "lock_quick" => {
             let lock = lock_of(hub)?;
+            let mut warn = None;
             let done = match cmd {
                 "lock_change" => {
                     let (old, new) = (s("old")?.to_string(), s("new")?.to_string());
-                    rules(&new)?;
+                    warn = rules(&new)?;
                     blocking(move || lock.change(&old, &new)).await??
                 }
                 "lock_off" => {
                     let pin = s("pin")?.to_string();
                     let ok = blocking(move || lock.off(&pin)).await??;
-                    // A device without a lock is nobody's public machine.
+                    // A device without a lock is nobody's public machine; the record is saved first.
                     if ok {
                         hub.set_public(false)?;
                     }
@@ -202,9 +229,19 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value, req: &Option<V
                 }
                 "lock_owner" => {
                     let (owner, pin) = (owner_of(v)?, s("pin")?.to_string());
-                    let ok = blocking(move || lock.set_owner(owner, &pin)).await??;
-                    if ok {
-                        hub.set_public(owner == Owner::Public)?;
+                    let was_public = hub.public();
+                    // Public on: the mark first (fail safe); put back if the record did not change. Off: the record first.
+                    if owner == Owner::Public {
+                        hub.set_public(true)?;
+                    }
+                    let saved = blocking(move || lock.set_owner(owner, &pin)).await?;
+                    let ok = matches!(saved, Ok(true));
+                    if owner == Owner::Public && !ok && !was_public {
+                        let _ = hub.set_public(false);
+                    }
+                    let ok = saved?;
+                    if ok && owner != Owner::Public {
+                        hub.set_public(false)?;
                     }
                     ok
                 }
@@ -213,10 +250,9 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value, req: &Option<V
                     blocking(move || lock.set_quick(on, &pin)).await??
                 }
             };
-            hub.emit(json!({"event": "lock_done", "ok": done}), req).await;
             let st = lock_of(hub)?.status();
-            hub.emit(lock_event(&st, hub.public()), &None).await;
-            Ok(None)
+            // The new status rides in the answer, so a request is answered by exactly one line.
+            Ok(Some(json!({"event": "lock_done", "ok": done, "warn": warn, "status": lock_event(&st, hub.public())})))
         }
         "wipe" => {
             if !hub.owns_access {
