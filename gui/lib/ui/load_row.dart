@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../load_model.dart';
+import 'controls.dart';
 import 'tokens.dart';
 
 export '../load_model.dart' show LoadNow;
@@ -23,7 +24,7 @@ Color loadColour(RappTokens t, LoadLevel l) => switch (l) {
 
 /// 「余力 ▓▓▓▓▓▓░░░░ 磁盘 剩 6%」; nothing while there is no load (offline, too old, no sample yet).
 class LoadRow extends StatefulWidget {
-  const LoadRow({super.key, required this.id, required this.load, this.loadNow});
+  const LoadRow({super.key, required this.id, required this.load, this.loadNow, this.onDiagnose});
 
   /// The device id, or `local`, for the keys.
   final String id;
@@ -31,6 +32,9 @@ class LoadRow extends StatefulWidget {
 
   /// Asks the device once; the detail's 「看占用最多的进程」 needs it.
   final LoadNow? loadNow;
+
+  /// 「找原因」 at the foot of the detail (资源诊断, SF-261211-01 §11); none: no button (only macOS devices get one).
+  final VoidCallback? onDiagnose;
 
   @override
   State<LoadRow> createState() => _LoadRowState();
@@ -68,7 +72,7 @@ class _LoadRowState extends State<LoadRow> {
   }
 
   Future<void> _open(BuildContext anchor) async {
-    await showLoadDetail(anchor, load: _live, loadNow: widget.loadNow, onRoute: (r) => _detail = r);
+    await showLoadDetail(anchor, load: _live, loadNow: widget.loadNow, onDiagnose: widget.onDiagnose, onRoute: (r) => _detail = r);
     _detail = null;
   }
 
@@ -119,10 +123,12 @@ Rect _rectOf(BuildContext anchor) {
 
 /// Opens [LoadDetail] under [anchor] (above it when there is more room there): the 余力 row's tap. It follows
 /// [load], and closes when that goes. [onRoute] is told the detail's route. Completes when the detail closes.
+/// [onDiagnose]: 「找原因」, which closes the detail first.
 Future<void> showLoadDetail(
   BuildContext anchor, {
   required ValueListenable<DeviceLoad?> load,
   LoadNow? loadNow,
+  VoidCallback? onDiagnose,
   void Function(Route<Object?>? route)? onRoute,
 }) {
   final rect = _rectOf(anchor);
@@ -144,7 +150,16 @@ Future<void> showLoadDetail(
               _closeAfterFrame(route);
               return const SizedBox.shrink();
             }
-            return LoadDetail(load: l, loadNow: loadNow);
+            return LoadDetail(
+              load: l,
+              loadNow: loadNow,
+              onDiagnose: onDiagnose == null
+                  ? null
+                  : () {
+                      _closeAfterFrame(route);
+                      onDiagnose();
+                    },
+            );
           },
         ),
       );
@@ -242,9 +257,12 @@ num? _num(Object? v) => v is num ? v : null;
 
 /// Every item, one line each with its hour; the disks and what they cover; the processes on request.
 class LoadDetail extends StatefulWidget {
-  const LoadDetail({super.key, required this.load, this.loadNow});
+  const LoadDetail({super.key, required this.load, this.loadNow, this.onDiagnose});
   final DeviceLoad load;
   final LoadNow? loadNow;
+
+  /// 「找原因」 at the foot (资源诊断, SF-261211-01 §11); none: no button.
+  final VoidCallback? onDiagnose;
 
   @override
   State<LoadDetail> createState() => _LoadDetailState();
@@ -466,6 +484,13 @@ class _LoadDetailState extends State<LoadDetail> {
                 Text('读不到', style: small?.copyWith(color: t.muted))
               else
                 for (final l in top) Text(l, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
+            if (widget.onDiagnose case final go?) ...[
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: RappButton.secondary(key: const Key('load-diagnose'), label: '找原因', onPressed: go),
+              ),
+            ],
           ]),
         ),
       ),

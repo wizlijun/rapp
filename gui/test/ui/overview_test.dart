@@ -13,6 +13,7 @@ import 'package:rapp/embed/traffic_label.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/labels.dart';
 import 'package:rapp/load_model.dart';
+import 'package:rapp/ui/device_apps.dart' show subGroupIndent;
 import 'package:rapp/ui/device_os.dart';
 import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/os_mark.dart';
@@ -28,6 +29,7 @@ import 'package:rapp/ui/overview_model.dart' show WallFilter;
 import 'package:rapp/ui/ai_usage_detail.dart' show AiUsageDetail;
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/session_block.dart' show sessionBlockHeight, sessionBlockNoteHeight;
+import 'package:rapp/ui/term_tree.dart' show termIndent;
 import 'package:rapp/ui/terms_entry.dart';
 import 'package:rapp/ui/tokens.dart';
 
@@ -216,14 +218,17 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('^a，命令行，claude，空闲')), findsOneWidget);
   });
 
-  testWidgets('favourites with no session are listed under 常用 and open on a tap', (tester) async {
+  testWidgets('favourites with no session sit in the 桌面 group, after what is open, and open on a tap', (tester) async {
     await boot(tester, apps: ['m1/a']);
     s.toggleFavorite('m1', 'a', 'a'); // open already: not listed again
     s.toggleFavorite('m1', 'com.apple.Notes', 'Notes');
     await show(tester);
-    expect(find.text('常用'), findsOneWidget);
+    // No 常用 title of their own any more (SF-261212-13): they are parts of 桌面.
+    expect(find.text('常用'), findsNothing);
     expect(find.byKey(const Key('ov-favorite-m1/a')), findsNothing);
-    expect(find.byKey(const Key('ov-favorite-m1/com.apple.Notes')), findsOneWidget);
+    expect(inside('column-m1-desk', find.byKey(const Key('ov-favorite-m1/com.apple.Notes'))), findsOneWidget);
+    double y(String k) => tester.getTopLeft(find.byKey(Key(k))).dy;
+    expect(y('block-m1/a'), lessThan(y('ov-favorite-m1/com.apple.Notes')));
     await tester.tap(find.byKey(const Key('ov-favorite-m1/com.apple.Notes')));
     await tester.runAsync(() async {
       for (var i = 0; i < 4; i++) {
@@ -1305,6 +1310,23 @@ void main() {
     expect(find.byKey(const Key('block-m2/com.x.Mail')), findsNothing);
   });
 
+  testWidgets('常用 not open go one level in under the card of how they open: 桌面, or 终端 for a terminal', (tester) async {
+    twoApps();
+    await boot(tester, apps: ['m1/com.x.Safari']);
+    s.hub!.termLists['m1'] = const TermList('m1');
+    s.toggleFavorite('m1', 'com.x.Notes', 'Notes');
+    s.toggleFavorite('m1', 'term:pty:z', 'z');
+    await show(tester);
+    double x(String k) => tester.getTopLeft(find.byKey(Key(k))).dx;
+    double y(String k) => tester.getTopLeft(find.byKey(Key(k))).dy;
+    expect(inside('column-m1-desk', find.byKey(const Key('ov-favorite-m1/com.x.Notes'))), findsOneWidget);
+    expect(x('ov-favorite-m1/com.x.Notes'), x('ov-default-m1/desktop:') + termIndent);
+    expect(y('block-m1/com.x.Safari'), lessThan(y('ov-favorite-m1/com.x.Notes')));
+    expect(inside('column-m1-term', find.byKey(const Key('ov-favorite-m1/term:pty:z'))), findsOneWidget);
+    expect(x('ov-favorite-m1/term:pty:z'), x('ov-default-m1/terms:') + termIndent);
+    expect(find.text('常用'), findsNothing);
+  });
+
   testWidgets('every device column starts with 终端, then 桌面; neither repeats under 常用', (tester) async {
     twoApps();
     await boot(tester, apps: ['m1/com.x.Safari']);
@@ -1368,7 +1390,9 @@ void main() {
     await show(tester);
     await openMenu(tester);
     expect(find.byKey(menu), findsOneWidget);
-    expect(find.text('屏幕'), findsOneWidget);
+    // 屏幕 is called 桌面 now, as the overview's card (SF-261212-13).
+    expect(find.text('屏幕'), findsNothing);
+    expect(find.byKey(const Key('open-apps-group-桌面')), findsOneWidget);
     expect(find.text('正在运行'), findsOneWidget);
     expect(find.byKey(const Key('open-apps-star-desktop:')), findsOneWidget);
     await tester.tap(find.byKey(const Key('open-apps-row-com.x.Notes')));
@@ -1486,8 +1510,18 @@ void main() {
     double y(Finder f) => tester.getTopLeft(f).dy;
     Finder title(String w) => find.descendant(of: find.byKey(menu), matching: find.text(w));
     Finder row(String app) => find.byKey(Key('open-apps-row-$app'));
-    expect(y(title('屏幕')), lessThan(y(title('常用'))));
+    final desk = find.byKey(const Key('open-apps-group-桌面'));
+    expect(y(desk), lessThan(y(row('desktop:'))));
+    expect(y(row('desktop:')), lessThan(y(title('常用'))));
     expect(y(title('常用')), lessThan(y(title('经常打开'))));
+    // The ranked groups are parts of 桌面: their titles and rows one level in; 桌面's own row is not.
+    double x(Finder f) => tester.getTopLeft(f).dx;
+    final deskWord = find.descendant(of: desk, matching: find.text('桌面'));
+    for (final w in ['常用', '经常打开', '正在运行']) {
+      expect(x(title(w)), x(deskWord) + subGroupIndent, reason: w);
+    }
+    double lamp(String app) => x(find.descendant(of: row(app), matching: find.byType(StatusLamp)));
+    expect(lamp('com.x.Safari'), lamp('desktop:') + subGroupIndent);
     expect(y(title('经常打开')), lessThan(y(title('正在运行'))));
     expect(y(row('com.x.Safari')), lessThan(y(row('com.y.Mail'))));
     expect(y(row('com.y.Mail')), lessThan(y(row('com.x.Notes'))));
@@ -1610,7 +1644,7 @@ void main() {
     await settle(tester);
     expect(find.text('正在读取…'), findsNothing);
     expect(find.byKey(const Key('open-apps-row-com.x.Notes')), findsOneWidget);
-    // 屏幕 now sits above 终端: Return still opens 终端, not 桌面.
+    // 桌面 now sits below 终端: Return still opens 终端, the row picked first.
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await settle(tester);
     expect(find.byKey(menu), findsNothing);
@@ -1624,7 +1658,7 @@ void main() {
     await show(tester);
     await openMenu(tester);
     expect(find.byKey(const Key('open-apps-row-terms:')), findsOneWidget);
-    expect(find.text('屏幕'), findsNothing);
+    expect(find.byKey(const Key('open-apps-group-桌面')), findsNothing);
     expect(find.text('这台设备支持文本终端和端口分享，暂不提供应用画面'), findsOneWidget);
   });
 
@@ -1714,7 +1748,7 @@ void main() {
     expect(find.byKey(menu), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
-  testWidgets('Linux desktop-only host: shows 屏幕 and 终端', (tester) async {
+  testWidgets('Linux desktop-only host: shows 桌面 and 终端', (tester) async {
     capsOf = {
       'm1': {'graphical': true, 'desktop': true, 'applications': false, 'terminal': true, 'ports': true},
     };
@@ -1727,7 +1761,7 @@ void main() {
     s.hub!.termLists['m1'] = const TermList('m1');
     await show(tester);
     await openMenu(tester);
-    expect(find.text('屏幕'), findsOneWidget);
+    expect(find.byKey(const Key('open-apps-group-桌面')), findsOneWidget);
     expect(find.byKey(const Key('open-apps-row-desktop:')), findsOneWidget);
     // The menu's group and row, and the column's default 终端 card.
     expect(find.text('终端'), findsNWidgets(3));
@@ -2265,7 +2299,7 @@ void main() {
     s.foldDevice('m2', false);
     s.tagDevice('m1', p.a, true);
     s.switchFreeZone();
-    await tester.pump(const Duration(seconds: 1)); // opening is 「重连」: its sessions come back one by one
+    await tester.pump();
     expect(find.byKey(const Key('column-local')), findsOneWidget);
     expect(find.byKey(const Key('column-m1')), findsNothing);
     s.setDeviceFreeZone('m1', true);
@@ -2277,6 +2311,8 @@ void main() {
     s.switchProject(p.a);
     await tester.pump();
     expect(find.byKey(const Key('column-m9')), findsNothing);
+    // Opening m2 was its 「重连」: what the fold closed reopens, one by one (SF-261212-11).
+    await tester.pump(const Duration(seconds: 1));
   });
 
   testWidgets('in a project: 终端 and 桌面 stay on top of every column; 常用 keeps only the project\'s, as member cards',
@@ -2409,7 +2445,8 @@ void main() {
     await tester.tap(strip);
     await tester.pump();
     expect(s.deviceFolded('m2'), isFalse);
-    await tester.pump(const Duration(seconds: 1)); // opening is 「重连」: its sessions come back one by one
+    // Opening it was its 「重连」: what the fold closed reopens, one by one (SF-261212-11).
+    await tester.pump(const Duration(seconds: 1));
   });
 
   testWidgets('all_projects_session_brings_its_device: a session in 所有项目 brings its column into a project the device is not tagged with',
@@ -2849,11 +2886,13 @@ void main() {
       expect(s.prefs.foldedDevices, isEmpty);
     });
 
-    testWidgets('a folded device is not read: its badge keeps the plain lamp, whatever its load says', (tester) async {
+    testWidgets('a device the user folded reads no load, so its badge keeps its plain lamp (SF-261212-11)', (tester) async {
       await boot(tester);
       await show(tester);
       await tester.tap(find.byKey(const Key('column-m1-fold')));
       await tester.pump();
+      expect(find.byKey(const Key('column-m1-alert')), findsNothing);
+      expect(inside('column-m1', find.byType(StatusLamp)), findsOneWidget);
       await tester.runAsync(() async {
         t.emit({
           'event': 'load', 'id': 'm1', 'at': 1764100000, 'headroom': 4, 'tightest': 'disk', 'term': true,
@@ -2864,9 +2903,9 @@ void main() {
         await flush();
       });
       await tester.pump();
+      expect(s.hub!.loads['m1'], isNull, reason: 'a late load line of a folded device is not kept');
       expect(find.byKey(const Key('column-m1-alert')), findsNothing);
       expect(inside('column-m1', find.byType(StatusLamp)), findsOneWidget);
-      expect(find.bySemanticsLabel('展开 mini，没连接'), findsOneWidget);
     });
 
     testWidgets('an open 本机 lines up with the other devices: same name, lamp and load rows', (tester) async {
@@ -2968,6 +3007,25 @@ void main() {
 
     final one = [const ServiceSession(1, 'm1', 'desktop:', 'relay', null)];
     final two = [...one, const ServiceSession(2, 'm1', 'term:', 'relay', null)];
+
+    testWidgets('本机 folds by itself, not by the user: it still reads its load and its badge warns (SF-261212-11)',
+        (tester) async {
+      await boot(tester);
+      final m = await showPc(tester, _Mon(localId: 'me'));
+      m.setStatus(const ServiceStatus(id: 'me'));
+      await tester.pump();
+      expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
+      m.load = DeviceLoad.fromJson({
+        'at': 1764100000, 'headroom': 4, 'tightest': 'disk', 'term': true,
+        'warnings': [
+          {'item': 'disk:/', 'level': 'danger', 'text': '磁盘快满了'},
+        ],
+      });
+      m.setStatus(const ServiceStatus(id: 'me'));
+      await tester.pump();
+      expect(find.byKey(const Key('column-local-alert')), findsOneWidget);
+      expect(s.prefs.foldedDevices, isEmpty);
+    });
 
     testWidgets('the open 本机 shows this computer\'s name; 改名… in its menu renames it, and the column follows',
         (tester) async {

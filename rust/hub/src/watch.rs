@@ -92,10 +92,14 @@ async fn watch(hub: &Arc<Hub>, id: &str) {
             continue;
         }
         let Some(host) = hub.hosts.get(id) else { return };
+        // Folded in the GUI: nobody waits for it any more (its sessions were closed with the fold).
         if hub.folded(id) {
             return;
         }
         let r = QUIET.scope(true, hub.probe(&host)).await;
+        if hub.folded(id) {
+            return; // folded while it was asked
+        }
         if online(&r) {
             hub.log.event(Lvl::Info, "presence", json!({"id":id,"online":true,"by":"watch"}));
             crate::terms::ensure_watch(hub, &host);

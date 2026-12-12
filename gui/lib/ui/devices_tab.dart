@@ -268,17 +268,24 @@ class _DevicesTabState extends State<DevicesTab> {
     final p = state.probes[id];
     final apps = p?.apps;
     final name = state.deviceName(id);
-    // A folded device is left alone, looking at its page too: 「重连」 is how it opens from here.
+    // Folded on 全景 (SF-261212-11): nothing is read of it here either; 「重连」 opens it.
     if (state.deviceFolded(id)) {
       return [
-        Text(name, style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
+        Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 10, runSpacing: 4, children: [
+          Text(name, style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
+          Text(id, style: _mono(t)),
+        ]),
         const SizedBox(height: 6),
-        Text(MainState.foldedWords, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
+        Text(MainState.foldedWords,
+            key: Key('folded-words-$id'), style: Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted)),
         const SizedBox(height: 8),
-        RappButton.secondary(
-            key: Key('folded-reconnect-$id'),
-            label: '重连',
-            onPressed: state.hubUsable ? () => state.reconnectDevice(id) : null),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: RappButton.secondary(
+              key: Key('folded-reconnect-$id'),
+              label: '重连',
+              onPressed: state.hubUsable ? () => state.reconnectDevice(id) : null),
+        ),
       ];
     }
     final graphical = apps?.capabilities?['graphical'] != false;
@@ -371,15 +378,26 @@ class _DevicesTabState extends State<DevicesTab> {
         ),
       // 终端 first, 桌面 second (user, 2026-11-30), the rest in their order.
       ..._termsEntry(context, id, terms, apps?.apps ?? const [], graphical: applications),
+      // 桌面 under its title, and one level in under it the apps ranked as in 打开应用 (plan
+      // 2026-12-04-rapp-pick-apps): ★ 常用 → 经常打开 → 正在运行 → 最近打开过 → 其他应用. All of them open streamed.
+      if (groups.any((g) => g.title == groupDesk))
+        Padding(
+          key: const Key('apps-group-desk'),
+          padding: const EdgeInsets.fromLTRB(2, 6, 2, 4),
+          child: Text(groupDesk, style: small?.copyWith(letterSpacing: t.labelSpacing * t.textSize)),
+        ),
       if (desktop != null) _appRow(context, id, desktop),
-      // Then the apps ranked as in 打开应用 (plan 2026-12-04-rapp-pick-apps): ★ 常用 → 经常打开 → 正在运行 → 最近打开过.
       for (final g in groups)
         if (g.ranked) ...[
           Padding(
-            padding: const EdgeInsets.fromLTRB(2, 6, 2, 4),
+            padding: const EdgeInsets.fromLTRB(2 + subGroupIndent, 6, 2, 4),
             child: Text(g.title, style: small?.copyWith(letterSpacing: t.labelSpacing * t.textSize)),
           ),
-          for (final a in g.apps) _appRow(context, id, a, running: g.running(a)),
+          for (final a in g.apps)
+            Padding(
+              padding: const EdgeInsets.only(left: subGroupIndent),
+              child: _appRow(context, id, a, running: g.running(a)),
+            ),
         ],
       if (widget.shares != null) SharesSection(key: ValueKey('shares-$id'), api: widget.shares!, to: id),
       if (widget.serviceSwitch != null)

@@ -37,6 +37,7 @@ import 'open_apps_menu.dart';
 import 'overview_model.dart';
 import 'other_fold.dart';
 import 'fold_more.dart';
+import 'diag_sheet.dart' show openDiag;
 import 'host_act_dialogs.dart' show onboardHostFromMenu, restartHostFromMenu;
 import 'host_avatar.dart';
 import 'host_settings_page.dart' show openHostSettings, openHostSetUp;
@@ -51,6 +52,7 @@ import 'term_apps.dart' show TermAppsPage, showsTermApps;
 import 'term_restore_dialog.dart' show showTermRestore;
 import 'term_tree.dart' show openedByHost, termIndent;
 import '../term/term_id.dart' show isTermApp;
+import 'terms_entry.dart' show termsEntry;
 import 'workspace_store.dart';
 import 'tokens.dart';
 
@@ -995,13 +997,15 @@ class _Column extends StatelessWidget {
     final hostIn = pickHost([for (final e in col.entries) if (e.key != defaults?.desk?.key) e], isHost);
     final hostOut = pickHost([for (final e in others) if (e.key != defaults?.desk?.key) e], isHost);
     final colKey = id ?? 'local';
-    // 常用: in a scope only its own, as in the side panel.
+    // 常用: in a scope only its own, as in the side panel. Each goes into the group of how it opens (SF-261212-13):
+    // the streamed ones under 桌面, the 终端 entry's ★ (when no 终端 card stands for it) under 终端.
     final favorites = id == null || filtered
         ? const <AppRef>[]
         : [
             for (final f in state.scopeFavorites.inside)
               if (f.device == id && !shown.contains(f.key)) f,
           ];
+    bool termFavorite(AppRef f) => f.bundle == termsEntry || isTermApp(f.bundle);
     // 本机's own cards: its rapp terminals and who is in. With either, the column is not empty.
     final localTerms = id == null && monitor?.localTerms != null && !filtered;
     // In a scope 本机's terminals split by it as sessions do (`<its service id>/<term id>`); not before it says its id.
@@ -1077,10 +1081,21 @@ class _Column extends StatelessWidget {
         ? null
         : noLockFor(app,
             id: id, load: load, mac: col.os == DeviceOs.macos, onSet: (on) => state.setNoLock(id, on), say: state.say);
+    Widget favoriteCard(AppRef f) => FavoriteBlock(
+          state: state,
+          favorite: f,
+          label: state.labelOf(f),
+          verb: state.favoriteVerb(f),
+          onTap: state.hubUsable && !col.offline
+              ? () => state.favoriteVerb(f) == '恢复' ? showTermRestore(context, state, f.device) : state.openFavorite(f)
+              : null,
+          middle: noLock(f.bundle),
+        );
     // One group: its card, what is under it (each in its kept place, by what a person keeps in mind, the rest under
     // its own 「还有 N 个」 at its end). [cards] builds the cards of a part, [less] levels less far in (under the fold
     // row, which is in already). Null when it has neither card nor anything. With no [name], the one flat list of the
-    // column under the counts row's filter, keyed as it was before the groups (`column-<col>`).
+    // column under the counts row's filter, keyed as it was before the groups (`column-<col>`). [tail]: the group's
+    // 常用 not open, after what is open and before 「还有 N 个」, never folded (the user picked them, a few at most).
     Widget? group<T>(
       String? name, {
       Widget? card,
@@ -1088,8 +1103,9 @@ class _Column extends StatelessWidget {
       required String Function(T) keyOf,
       required bool Function(T) matters,
       required List<Widget> Function(List<T> part, {required bool under}) cards,
+      List<Widget> tail = const [],
     }) {
-      if (card == null && items.isEmpty) return null;
+      if (card == null && items.isEmpty && tail.isEmpty) return null;
       // Which show and which fold under 「还有 N 个」: by what a person keeps in mind, each keeping its place.
       final plan = state.columnPlan(name == null ? 'column-$colKey' : 'column-$colKey-$name', items, keyOf, matters);
       final under = card != null;
@@ -1099,7 +1115,10 @@ class _Column extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
         ?card,
-        for (final (i, w) in cards(plan.shown, under: under).indexed) ...[
+        for (final (i, w) in [
+          ...cards(plan.shown, under: under),
+          for (final w in tail) under ? Padding(padding: const EdgeInsets.only(left: termIndent), child: w) : w,
+        ].indexed) ...[
           if (i > 0 || card != null) const SizedBox(height: 8),
           w,
         ],
@@ -1167,7 +1186,8 @@ class _Column extends StatelessWidget {
         items: [for (final e in rest) if (filtered || isTermApp(e.app)) e],
         keyOf: (e) => e.key,
         matters: state.entryMatters,
-        cards: blocks);
+        cards: blocks,
+        tail: [for (final f in favorites) if (termFavorite(f)) favoriteCard(f)]);
     final deskGroup = filtered
         ? null
         : group<SessionEntry>('desk',
@@ -1179,7 +1199,8 @@ class _Column extends StatelessWidget {
         items: [for (final e in rest) if (!isTermApp(e.app)) e],
         keyOf: (e) => e.key,
         matters: state.entryMatters,
-        cards: blocks);
+        cards: blocks,
+        tail: [for (final f in favorites) if (!termFavorite(f)) favoriteCard(f)]);
     final groups = [?hostGroup, ?termGroup, ?deskGroup];
     final name = Text(
       col.name,
@@ -1247,7 +1268,16 @@ class _Column extends StatelessWidget {
               ),
             // The component cards, in the registry's order (components spec §8.3); a component that is off takes no
             // room. 系统资源's is the 余力 row (gone while it is off); AI 用量's card right under it.
-            LoadRow(id: id ?? 'local', load: load, loadNow: loadNow),
+            LoadRow(
+              id: id ?? 'local',
+              load: load,
+              loadNow: loadNow,
+              // 资源诊断 (SF-261211-01 §11): macOS devices only; 本机 by its own id.
+              onDiagnose: switch (id ?? state.localLoadId) {
+                final d? when state.canDiagnose(d) => () => openDiag(context, state, d),
+                _ => null,
+              },
+            ),
             aiUsageCardOf(context, state, id),
           ]),
         ),
@@ -1307,25 +1337,6 @@ class _Column extends StatelessWidget {
                       say: state.say,
                     ),
             ),
-          if (favorites.isNotEmpty) ...[
-            Padding(
-              padding: const EdgeInsets.only(top: 14, bottom: 6),
-              child: Text('常用', style: small?.copyWith(color: t.muted, letterSpacing: t.labelSpacing * t.textSize)),
-            ),
-            for (final (i, f) in favorites.indexed) ...[
-              if (i > 0) const SizedBox(height: 8),
-              FavoriteBlock(
-                state: state,
-                favorite: f,
-                label: state.labelOf(f),
-                verb: state.favoriteVerb(f),
-                onTap: state.hubUsable && !col.offline
-                    ? () => state.favoriteVerb(f) == '恢复' ? showTermRestore(context, state, f.device) : state.openFavorite(f)
-                    : null,
-                middle: noLock(f.bundle),
-              ),
-            ],
-          ],
           // In a scope, what else is open on this device: one quiet row at the bottom, a tap unfolds it.
           if (outside.isNotEmpty)
             Padding(
@@ -1390,8 +1401,10 @@ CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
   final k = id ?? 'local';
   final m = monitor;
   final localName = id == null ? m?.status?.name ?? '' : '';
-  // A folded device is not connected: what needs it is offered once it is open.
-  final components = id != null && state.deviceFolded(id) ? null : componentsSourceOf(state, id);
+  // A device the user folded (SF-261212-11) is not connected: what needs it waits until it is open, and 「展开」 is its
+  // 「重连」 (the same action), so the menu does not offer both.
+  final leftAlone = id != null && state.deviceFolded(id);
+  final components = leftAlone ? null : componentsSourceOf(state, id);
   final termApps = id == null && showsTermApps(state.localOs, m?.localTerms?.own?.launchers ?? const []);
   final tagId = filtered || state.projects.isEmpty ? null : id ?? m?.status?.id;
   final hostId = id ?? m?.status?.id;
@@ -1411,7 +1424,7 @@ CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
         label: '重新上岗…',
         onPick: (c, _) => restartHostFromMenu(c, state, hostId!),
       ),
-    if (id != null)
+    if (id != null && !leftAlone)
       CardMenuAction(
         key: Key('column-menu-reconnect-$k'),
         label: '重连',

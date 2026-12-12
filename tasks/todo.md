@@ -70,6 +70,21 @@
 
 ## 未经实机验证（交给用户验收）
 
+### 主机资源诊断（SF-261211-01，feat/sf-261211-01-diag，合并 e4ca5a05，2026-12-13）
+
+设计 `docs/superpowers/specs/2026-12-13-rapp-resource-diag-design.md`。只支持 macOS；测试里只用假 Host 目录，没在真机上开过诊断。
+
+- [ ] 本机：点余力那一行 →「找原因」：开出终端「资源诊断 <编号>」，里面是 Host 设置选的 AI 工具（没设就是找到的第一个），读 TASK.md 开始分析；默认放开的 4 个 AI 工具不弹「允许」
+- [ ] AI 写完 plans.json：面板几秒内列出原因和方案；暂停方案写着会停哪几条定时任务，建议标「rApp 不会替你做」
+- [ ] 点「执行」→ 确认框 →「执行」：Host 设置里那几条定时任务变成东家停的，Host 自己打不开；面板写「已执行」，「执行记录」和 `rapp diag log` 都有这一条
+- [ ] 同一个方案再点一次：说已经执行过；关掉面板再点「找原因」：30 分钟内回到这次的方案，不开新终端
+- [ ] 「改提示词」改一句、保存，再分析一次：新的 TASK.md 里是改过的话；「恢复默认」能换回
+- [ ] 另一台 Mac 的余力 →「找原因」：终端开在那台上；方案、执行、记录都在那台
+- [ ] 平板（经 hub）同上走一遍；手机界面没有入口（第一版不做）
+- [ ] 「需要你」里 CPU、内存、磁盘的提醒有「找原因」；Windows、Linux 设备没有
+- [ ] 命令行：`rapp diag`、`rapp diag show`、`rapp diag apply 1`（问一次 y）、在 rApp 的终端里 `rapp diag apply` 被拒
+- [ ] opencode、agy、codex 带一句话启动的参数（`--prompt`、`--prompt-interactive`、直接跟话）在真机上确实开始分析
+
 ### rapp app 执行层（Opus 重做，feat/app-redo，2026-12-13）
 
 规格 `docs/superpowers/specs/2026-12-12-rapp-app-commands-design.md`（0.1 优先），计划 `docs/superpowers/plans/2026-12-12-rapp-app-commands-a-exec.md`，验收 `…-a-acceptance.md`。Sonnet 写的旧实现（第 1、2 段）已撤下换成这一版。
