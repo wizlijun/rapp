@@ -58,11 +58,10 @@ public func performSend(_ text: String, chat: String, profile: AppProfile, drive
 private enum Words {
     static let personInApp = "有人正在用这个应用，先不动它"
     static let personNearby = "有人刚在用这台电脑，先不动窗口"
+    static let personBeforePress = "有人正在用这个应用，没有按发送。要发的字还留在输入框里"
     static let unsentWords = "输入框里有没发出去的字"
     static let newChat = "这是还没开始的新对话，发出第一句后名字会变。先在里面发一句，再用改后的名字"
 }
-
-private func isBlank(_ s: String) -> Bool { s.allSatisfy(\.isWhitespace) }
 
 /// The one input box in a read of the window, and the send buttons beside it.
 private struct Box {
@@ -114,7 +113,7 @@ private struct SendRun {
         }
 
         // 5. The right conversation.
-        if let why = chatProblem(in: window) { return .failed(.chat, .rejected, why) }
+        if case .other(let why) = checkChat(in: window) { return .failed(.chat, .rejected, why) }
 
         // 6. The app is not busy.
         if profile.isBusy(window) { return .appBusy }
@@ -152,18 +151,23 @@ private struct SendRun {
         case .wrong: return clearAndFail(.write, "写进去的字和要发的不一样")
         }
 
-        // 10. Just before pressing: same conversation, nobody in the app, same words, one send button.
+        // 10. Just before pressing: nobody in the app (then nothing is touched, the words stay), same
+        // conversation, same words, one send button.
         guard let last = d.snapshot() else { return clearAndFail(.write, "按发送前读不到窗口") }
-        if let why = chatProblem(in: last) { return clearAndFail(.chat, "按发送前对话变了。" + why) }
-        guard let title = profile.conversationTitle(in: last) else { return clearAndFail(.chat, "按发送前读不到对话名") }
-        if humanUsingApp(d) { return clearAndFail(.write, "按发送前有人在用这个应用") }
+        if humanUsingApp(d) { return .humanBusy(Words.personBeforePress) }
+        let title: String
+        switch checkChat(in: last) {
+        case .same(let t): title = t
+        case .other(let why): return clearAndFail(.chat, "按发送前对话变了。" + why)
+        }
         guard let box = box(in: last), sameMessage(box.value, text) else {
             return clearAndFail(.write, "按发送前输入框里的字变了")
         }
         guard box.sends.count == 1 else { return clearAndFail(.write, "按发送前找不到发送按钮") }
 
-        // 11. Press once, then look for an empty box and a new turn that is this message. Never press again.
-        let before = turns(last, profile: profile)
+        // 11. Press once, then look for an empty box and one more turn of mine that is this message. Never
+        // press again; when it did not show up, clear what is still ours.
+        let minesBefore = turns(last, profile: profile).filter(\.mine).count
         _ = d.press(box.sends[0])
         var emptied: Bool?
         for _ in 0..<20 {
@@ -171,22 +175,30 @@ private struct SendRun {
             guard let w = d.snapshot(), let b = self.box(in: w) else { emptied = nil; continue }
             emptied = isBlank(b.value)
             let now = turns(w, profile: profile)
-            if emptied == true, now != before, lastMineIsThis(now) { return .sent(title: title) }
+            if emptied == true, now.filter(\.mine).count > minesBefore, lastMineIsThis(now) { return .sent(title: title) }
         }
-        if emptied == false {
-            return .failed(.send, .noEffect, "按了一次发送，字还在输入框里，没有再按")
+        let cleared = clearMine()
+        switch emptied {
+        case false?:
+            let why = "按了一次发送，字还在输入框里，没有再按"
+            return fail(.send, cleared == .empty ? why + "。已经把这段字清掉" : why, cleared, ifEmpty: .noEffect)
+        case true?:
+            return fail(.send, "按了一次发送，输入框空了，但对话里看不到这句话，没有再按", cleared, ifEmpty: .unverifiable)
+        case nil:
+            return fail(.send, "按了一次发送，之后读不到输入框，也没看到这句话，没有再按", cleared, ifEmpty: .unverifiable)
         }
-        return .failed(.send, .unverifiable, "按了一次发送，输入框空了，但对话里没看到这句话，没有再按")
     }
 
     // MARK: Steps
 
-    /// Why the conversation shown is not the one asked for; nil when it is.
-    private func chatProblem(in window: UINode) -> String? {
-        guard let title = profile.conversationTitle(in: window) else { return "读不到现在打开的是哪个对话" }
-        if profile.isNewChat(title) { return Words.newChat }
-        if !titleMatches(title, chat: chat) { return "现在打开的是「\(title)」，不是「\(chat)」" }
-        return nil
+    private enum ChatCheck { case same(String), other(String) }
+
+    /// The conversation shown: the one asked for (its name), or why not.
+    private func checkChat(in window: UINode) -> ChatCheck {
+        guard let title = profile.conversationTitle(in: window) else { return .other("读不到现在打开的是哪个对话") }
+        if profile.isNewChat(title) { return .other(Words.newChat) }
+        if !titleMatches(title, chat: chat) { return .other("现在打开的是「\(title)」，不是「\(chat)」") }
+        return .same(title)
     }
 
     private func box(in window: UINode) -> Box? {
@@ -255,10 +267,11 @@ private struct SendRun {
         fail(step, why, clearMine())
     }
 
-    /// The check word follows what the box looks like after clearing.
-    private func fail(_ step: SendStep, _ why: String, _ cleared: Cleared) -> SendOutcome {
+    /// The check word follows what the box looks like after clearing; `ifEmpty` overrides the word for an
+    /// empty box.
+    private func fail(_ step: SendStep, _ why: String, _ cleared: Cleared, ifEmpty: CheckResult? = nil) -> SendOutcome {
         switch cleared {
-        case .empty: return .failed(step, step == .write ? .noEffect : .rejected, why)
+        case .empty: return .failed(step, ifEmpty ?? (step == .write ? .noEffect : .rejected), why)
         case .left: return .failed(step, .partial, why + "。输入框里还留着字")
         case .unreadable: return .failed(step, .unverifiable, why + "。读不到输入框里还剩什么")
         }

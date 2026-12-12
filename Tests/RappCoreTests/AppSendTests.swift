@@ -120,6 +120,26 @@ final class AppSendTests: XCTestCase {
         XCTAssertEqual(d.calls, [.restore, .setValue("Pack the tent"), .press])
     }
 
+    func testInputBoxShowingLateAfterRestoreIsWaitedFor() throws {
+        let d = claude()
+        d.isMinimized = true
+        d.hideInputAfterRestore = 2
+        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r, .sent(title: "Weekend plan"))
+        XCTAssertEqual(d.calls, [.restore, .setValue("Pack the tent"), .press])
+        XCTAssertEqual(d.pauses.filter { $0 == 1 }.count, 3)
+    }
+
+    func testInputBoxNeverShowingAfterRestoreFailsAtInputAfterFiveSeconds() throws {
+        let d = claude()
+        d.isMinimized = true
+        d.hideInputAfterRestore = 100
+        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        guard case .failed(.input, .rejected, _) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [.restore])
+        XCTAssertEqual(d.pauses, [1, 1, 1, 1, 1])
+    }
+
     func testSomeoneBackBeforeActivationIsHumanBusyWithoutActivating() throws {
         let d = anti()
         d.isMinimized = true
@@ -138,6 +158,24 @@ final class AppSendTests: XCTestCase {
         guard case .failed(.input, .rejected, _) = performSend("Pack the tent", chat: "weekend", profile: p, driver: d)
         else { return XCTFail() }
         XCTAssertEqual(d.calls, [])
+    }
+
+    func testSetValueRefusedFailsAtWrite() throws {
+        let d = claude()
+        d.setValueFails = true
+        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        guard case .failed(.write, .noEffect, _) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [.setValue("Pack the tent")])
+    }
+
+    func testBoxUnreadableAfterClearingIsUnverifiable() throws {
+        let d = claude()
+        d.lossyWrites = 1
+        d.afterCall = { [unowned d] call in if call == .setValue("") { d.hasWindow = false } }
+        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        guard case .failed(.write, .unverifiable, let why) = r else { return XCTFail("\(r)") }
+        XCTAssertTrue(why.contains("读不到"), why)
+        XCTAssertEqual(d.calls, [.setValue("Pack the tent"), .setValue("")])
     }
 
     func testFocusRefusedMeansNoTyping() throws {
@@ -173,8 +211,10 @@ final class AppSendTests: XCTestCase {
         d.lossyWrites = 2
         let r = performSend("Run the probe again", chat: "rapp-probe", profile: try antiProfile(), driver: d)
         guard case .failed(.write, .noEffect, _) = r else { return XCTFail("\(r)") }
-        XCTAssertEqual(d.calls.filter { $0 == .type("Run the probe again") }.count, 2)
-        XCTAssertFalse(d.calls.contains(.press))
+        XCTAssertEqual(d.calls, [
+            .focus, .type("Run the probe again"), .focus, .backspace(18),
+            .activateAndReturn, .focus, .type("Run the probe again"), .focus, .backspace(18),
+        ])
         XCTAssertEqual(d.input, "")
     }
 
@@ -229,9 +269,30 @@ final class AppSendTests: XCTestCase {
             if call == .setValue("Pack the tent") { d.frontmost = [true]; d.idle = [2] }
         }
         let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
-        guard case .failed(.write, .partial, _) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(r, .humanBusy("有人正在用这个应用，没有按发送。要发的字还留在输入框里"))
         XCTAssertEqual(d.calls, [.setValue("Pack the tent")])
         XCTAssertEqual(d.input, "Pack the tent")
+    }
+
+    func testSomeoneSwitchingChatsBeforePressIsHumanBusyAndNothingIsCleared() throws {
+        let d = claude()
+        d.afterCall = { [unowned d] call in
+            if call == .setValue("Pack the tent") { d.title = "Budget"; d.frontmost = [true]; d.idle = [2] }
+        }
+        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r, .humanBusy("有人正在用这个应用，没有按发送。要发的字还留在输入框里"))
+        XCTAssertEqual(d.calls, [.setValue("Pack the tent")])
+        XCTAssertEqual(d.input, "Pack the tent")
+    }
+
+    func testSendButtonGoneJustBeforePressIsClearedAndNotPressed() throws {
+        let d = claude()
+        // Snapshot 1: the first look; 2: the read-back after writing; 3: the look just before pressing.
+        d.beforeSnapshot = { [unowned d] n in if n == 3 { d.showSendButton = false } }
+        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        guard case .failed(.write, .noEffect, _) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [.setValue("Pack the tent"), .setValue("")])
+        XCTAssertEqual(d.input, "")
     }
 
     func testNoMessageAfterPressIsUnverifiableAndPressedOnce() throws {
@@ -249,7 +310,18 @@ final class AppSendTests: XCTestCase {
         d.pressClearsBox = false
         let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
         guard case .failed(.send, .noEffect, _) = r else { return XCTFail("\(r)") }
-        XCTAssertEqual(d.calls, [.setValue("Pack the tent"), .press])
+        XCTAssertEqual(d.calls, [.setValue("Pack the tent"), .press, .setValue("")])
+        XCTAssertEqual(d.input, "")
+    }
+
+    func testReplyStillChangingWithoutMyNewTurnIsNotSent() throws {
+        let d = FakeDriver(.grok, title: "test", turns: history)
+        d.pressAddsTurn = false
+        d.onPause = { [unowned d] _ in d.turns[1].paragraphs[0] += " And more." }
+        let r = performSend("Where do we camp?", chat: "test", profile: try grokProfile(), driver: d)
+        guard case .failed(.send, .unverifiable, let why) = r else { return XCTFail("\(r)") }
+        XCTAssertTrue(why.contains("输入框空了"), why)
+        XCTAssertEqual(d.calls, [.setValue("Where do we camp?"), .press])
     }
 
     func testSameWordsAsLastTimeNeedANewTurn() throws {

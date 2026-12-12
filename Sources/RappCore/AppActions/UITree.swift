@@ -105,7 +105,8 @@ func paths(ofRole role: String, in root: UINode) -> [[Int]] {
     return out
 }
 
-private func isBlank(_ s: String) -> Bool { s.allSatisfy(\.isWhitespace) }
+/// Nothing but blanks (or nothing at all).
+func isBlank(_ s: String) -> Bool { s.allSatisfy(\.isWhitespace) }
 
 /// The words a reader sees in \`nodes\`, one line per block; lines with only blanks are dropped.
 public func readText(_ nodes: [UINode]) -> String {

@@ -202,6 +202,10 @@ final class FakeDriver: AppDriver {
     // What goes wrong.
     /// `setValue` says yes and changes nothing (Antigravity).
     var setValueIgnored = false
+    /// `setValue` says no and changes nothing.
+    var setValueFails = false
+    /// After `restore()`, this many snapshots still show no input box.
+    var hideInputAfterRestore = 0
     /// Typing loses everything outside the BMP (emoji, rare characters).
     var typeDropsAstral = false
     /// The next this many writes (`setValue` or `type`) lose their last character.
@@ -223,6 +227,7 @@ final class FakeDriver: AppDriver {
     private(set) var pauses: [Double] = []
     private(set) var snapshots = 0
     private var focused = false
+    private var hiddenSnapshotsLeft = 0
     /// Antigravity after a restore: typing goes nowhere until the app is activated once.
     private var restoredNotActivated = false
 
@@ -261,7 +266,10 @@ final class FakeDriver: AppDriver {
     func snapshot() -> UINode? {
         snapshots += 1
         beforeSnapshot?(snapshots)
-        return hasWindow ? window() : nil
+        guard hasWindow else { return nil }
+        guard hiddenSnapshotsLeft > 0 else { return window() }
+        hiddenSnapshotsLeft -= 1
+        return window().removingAll { $0.role == "AXTextArea" }
     }
 
     var isFrontmost: Bool { next(&frontmost) }
@@ -270,6 +278,7 @@ final class FakeDriver: AppDriver {
     func restore() {
         record(.restore); defer { afterCall?(.restore) }
         isMinimized = false
+        hiddenSnapshotsLeft = hideInputAfterRestore
         if app == .anti { restoredNotActivated = true }
     }
 
@@ -285,7 +294,7 @@ final class FakeDriver: AppDriver {
 
     func setValue(_ text: String, at path: [Int]) -> Bool {
         record(.setValue(text)); defer { afterCall?(.setValue(text)) }
-        guard isInput(path) else { return false }
+        guard isInput(path), !setValueFails else { return false }
         if !setValueIgnored { input = lossy(text) }
         return true
     }
