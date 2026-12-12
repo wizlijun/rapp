@@ -44,6 +44,8 @@ pub enum Checked {
     /// 公共电脑第 5 次
     Wipe,
     Broken,
+    /// 面容指纹在这里不能用（公共电脑，或没开）；不计错误次数。
+    NotAllowed,
 }
 
 pub struct Lock {
@@ -67,6 +69,10 @@ fn tier(fails: u32) -> u64 {
     }
     let shift = (fails - FREE_TRIES).min(10);
     (WAIT_FIRST << shift).min(WAIT_MAX)
+}
+
+fn rule_error() -> anyhow::Error {
+    anyhow::anyhow!("密码要 4 到 20 个字符")
 }
 
 fn lock_after(owner: Owner) -> u64 {
@@ -96,6 +102,7 @@ impl Lock {
     }
 
     /// 换 Argon2 参数（测试用小参数；正式用默认值）。
+    #[doc(hidden)]
     pub fn with_params(mut self, params: Params) -> Lock {
         self.params = params;
         self
@@ -144,7 +151,7 @@ impl Lock {
                 device_id: None,
             },
             (_, Some(pin)) => {
-                check_rules(pin).map_err(|e| anyhow::anyhow!("密码不合规：{e:?}"))?;
+                check_rules(pin).map_err(|_| rule_error())?;
                 self.new_record(owner, pin, false)
             }
             (_, None) => anyhow::bail!("需要密码"),
@@ -192,7 +199,11 @@ impl Lock {
         }
         r.fails = r.fails.saturating_add(1);
         if r.fails >= FREE_TRIES && r.owner == Owner::Public {
-            let _ = save(&self.local, &r);
+            // 存不下次数也照样返回 Wipe：调用方马上就清除，次数记不记都不影响结果，
+            // 不能因为写盘失败反而放过第 5 次。
+            if let Err(_e) = save(&self.local, &r) {
+                // 故意忽略，见上。
+            }
             return Checked::Wipe;
         }
         let out = if r.fails >= FREE_TRIES {
@@ -220,7 +231,7 @@ impl Lock {
     pub fn change(&self, old: &str, new: &str) -> anyhow::Result<bool> {
         let _g = self.guard();
         let Some(r) = self.verified(old) else { return Ok(false) };
-        check_rules(new).map_err(|e| anyhow::anyhow!("密码不合规：{e:?}"))?;
+        check_rules(new).map_err(|_| rule_error())?;
         save(&self.local, &self.new_record(r.owner, new, r.quick))?;
         Ok(true)
     }
@@ -271,7 +282,7 @@ impl Lock {
         Ok(true)
     }
 
-    /// 面容指纹通过。等待中不放行；公共电脑或没开面容指纹也不放行（Wrong，不计次数）。
+    /// 面容指纹通过。等待中不放行；公共电脑或没开面容指纹也不放行（NotAllowed，不计次数）。
     pub fn quick_passed(&self) -> Checked {
         let _g = self.guard();
         match load(&self.local) {
@@ -285,7 +296,7 @@ impl Lock {
                 if left > 0 {
                     Checked::Waiting { secs: left }
                 } else if r.owner == Owner::Public || !r.quick {
-                    Checked::Wrong { left_before_wait: FREE_TRIES.saturating_sub(r.fails) }
+                    Checked::NotAllowed
                 } else {
                     Checked::Open
                 }
@@ -435,7 +446,7 @@ mod tests {
     fn quick_passed_rules() {
         let t = tempfile::tempdir().unwrap();
         let l = mine(t.path());
-        assert!(matches!(l.quick_passed(), Checked::Wrong { .. }));
+        assert_eq!(l.quick_passed(), Checked::NotAllowed);
         l.set_quick(true, "secret1").unwrap();
         assert_eq!(l.quick_passed(), Checked::Open);
         for _ in 0..5 {
@@ -457,20 +468,30 @@ mod tests {
 
     #[test]
     fn concurrent_checks_both_count() {
+        use std::sync::{Arc, Barrier};
+        // 慢一点的参数，让两个线程的验证真正重叠。
+        let slow = Params { m_kib: 8192, t: 2, p: 1 };
         let t = tempfile::tempdir().unwrap();
-        let l = mine(t.path());
+        let l = lock(t.path()).with_params(slow);
+        l.setup(Owner::Mine, Some("secret1")).unwrap();
         let dir = t.path().to_path_buf();
-        let hs: Vec<_> = (0..2)
-            .map(|_| {
-                let d = dir.clone();
-                std::thread::spawn(move || {
-                    Lock::new(&d, "dev1").with_params(FAST).check("bad");
+        for _ in 0..5 {
+            let bar = Arc::new(Barrier::new(2));
+            let hs: Vec<_> = (0..2)
+                .map(|_| {
+                    let (d, b) = (dir.clone(), bar.clone());
+                    std::thread::spawn(move || {
+                        let l = Lock::new(&d, "dev1");
+                        b.wait();
+                        l.check("bad");
+                    })
                 })
-            })
-            .collect();
-        for h in hs {
-            h.join().unwrap();
+                .collect();
+            for h in hs {
+                h.join().unwrap();
+            }
+            assert_eq!(l.status().fails, 2);
+            assert_eq!(l.check("secret1"), Checked::Open); // 清零，下一轮重来
         }
-        assert_eq!(l.status().fails, 2);
     }
 }
