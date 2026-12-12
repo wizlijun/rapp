@@ -4545,3 +4545,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.209-omarchy-x86_64.tar.gz`（41,262,102 bytes，`4abe216b9c6525f6b8eb84af3b5d647dc7fde7327f1af2a99401bd4f9ac7596b`）
   - `rapp-omarchy-0.15.209-1-x86_64.pkg.tar.zst`（38,869,047 bytes，`b09c7dd650ba55e87c650ed2d491c336ae295dae381aac864d22293ce1615ed6`）
   - `rapp-0.15.209-omarchy-x86_64-SHA256SUMS`（211 bytes，`3bd95023d564d6c3496d6ab9102548bbea91b05c92be79cb8afe52e4f839545a`）
+
+## Linux 0.15.210 版本跟随对齐发布（2026-12-13）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.210`（GitHub Release ID `479767822`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-13-linux-015210-parity.md`）。
+- 验证结果：26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 核心测试全过（`rapp-host-linux` 60/60、`rapp-service` `workers::`、`rapp-term` `model_tiers::` 6/6）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`88` 文件含 `model_tiers.json`、`15` 许可证、`5` 字体、`24` 阅读器资产、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.210`（Release ID `479767822`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.210-omarchy-x86_64.tar.gz`（41,260,252 bytes，`9b7778dc57dc15d4e3848ee45fe1ee8bb9d6a697e205f197956bd551045553b6`）
+  - `rapp-omarchy-0.15.210-1-x86_64.pkg.tar.zst`（38,859,322 bytes，`073b384bea284bacd9c11738411dd050c5326b1159e3e62e5843800354e103a5`）
+  - `rapp-0.15.210-omarchy-x86_64-SHA256SUMS`（211 bytes，`c655a9c0062a1846afaf955750b09e93630260b3a4439b6bdcb3744b9de0192e`）
