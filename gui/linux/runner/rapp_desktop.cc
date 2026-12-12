@@ -17,6 +17,10 @@ struct Desktop {
   FlMethodChannel *channel;
   FlMethodChannel *system;
   FlMethodChannel *attach;
+  // The app lock's `away` {why, on}: logind's LockedHint and PrepareForSleep.
+  FlMethodChannel *lock;
+  GDBusConnection *bus = nullptr;
+  guint sleep_watch = 0, locked_watch = 0;
   std::unique_ptr<rapp::Visibility> visibility;
   bool visible = true;
   GtkWindow *main;
@@ -307,6 +311,56 @@ void method(FlMethodChannel *, FlMethodCall *call, gpointer data) {
     return;
   fl_method_call_respond_not_implemented(call, nullptr);
 }
+void away(Desktop *d, const char *why, bool on) {
+  g_autoptr(FlValue) args = fl_value_new_map();
+  put(args, "why", fl_value_new_string(why));
+  put(args, "on", fl_value_new_bool(on));
+  fl_method_channel_invoke_method(d->lock, "away", args, nullptr, nullptr,
+                                  nullptr);
+}
+// The system side of the app lock's away (spec §5): this session's screen
+// locked (logind's LockedHint) and the system about to sleep. Without logind
+// nothing is watched; the lock's own wall-clock check still sees a sleep.
+void watch_logind(Desktop *d) {
+  d->bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, nullptr, nullptr);
+  if (!d->bus)
+    return;
+  d->sleep_watch = g_dbus_connection_signal_subscribe(
+      d->bus, "org.freedesktop.login1", "org.freedesktop.login1.Manager",
+      "PrepareForSleep", "/org/freedesktop/login1", nullptr,
+      G_DBUS_SIGNAL_FLAGS_NONE,
+      +[](GDBusConnection *, const gchar *, const gchar *, const gchar *,
+          const gchar *, GVariant *params, gpointer p) {
+        gboolean on = FALSE;
+        if (g_variant_is_of_type(params, G_VARIANT_TYPE("(b)")))
+          g_variant_get(params, "(b)", &on);
+        away(static_cast<Desktop *>(p), "sleep", on);
+      },
+      d, nullptr);
+  g_autoptr(GVariant) session = g_dbus_connection_call_sync(
+      d->bus, "org.freedesktop.login1", "/org/freedesktop/login1",
+      "org.freedesktop.login1.Manager", "GetSession",
+      g_variant_new("(s)", "auto"), G_VARIANT_TYPE("(o)"),
+      G_DBUS_CALL_FLAGS_NONE, 1000, nullptr, nullptr);
+  if (!session)
+    return;
+  const gchar *path = nullptr;
+  g_variant_get(session, "(&o)", &path);
+  d->locked_watch = g_dbus_connection_signal_subscribe(
+      d->bus, "org.freedesktop.login1", "org.freedesktop.DBus.Properties",
+      "PropertiesChanged", path, "org.freedesktop.login1.Session",
+      G_DBUS_SIGNAL_FLAGS_NONE,
+      +[](GDBusConnection *, const gchar *, const gchar *, const gchar *,
+          const gchar *, GVariant *params, gpointer p) {
+        if (!g_variant_is_of_type(params, G_VARIANT_TYPE("(sa{sv}as)")))
+          return;
+        g_autoptr(GVariant) changed = g_variant_get_child_value(params, 1);
+        gboolean locked = FALSE;
+        if (g_variant_lookup(changed, "LockedHint", "b", &locked))
+          away(static_cast<Desktop *>(p), "screen", locked);
+      },
+      d, nullptr);
+}
 } // namespace
 void rapp_desktop_register(FlView *view, GtkWindow *window) {
   auto *d = new Desktop();
@@ -321,6 +375,10 @@ void rapp_desktop_register(FlView *view, GtkWindow *window) {
   d->attach = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)), "rapp/attach",
       FL_METHOD_CODEC(codec));
+  d->lock = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "rapp/system_lock", FL_METHOD_CODEC(codec));
+  watch_logind(d);
   d->visibility = std::make_unique<rapp::Visibility>(GTK_WIDGET(window), [d] {
     const bool visible = d->visibility->visible();
     if (d->visible == visible) return;
@@ -398,6 +456,14 @@ void rapp_desktop_register(FlView *view, GtkWindow *window) {
       G_OBJECT(view), "rapp-desktop", d, +[](gpointer p) {
         auto *d = static_cast<Desktop *>(p);
         d->visibility.reset();
+        if (d->bus) {
+          if (d->sleep_watch)
+            g_dbus_connection_signal_unsubscribe(d->bus, d->sleep_watch);
+          if (d->locked_watch)
+            g_dbus_connection_signal_unsubscribe(d->bus, d->locked_watch);
+          g_object_unref(d->bus);
+        }
+        g_object_unref(d->lock);
         g_object_unref(d->attach);
         g_object_unref(d->system);
         rapp_windows_free(d->windows);

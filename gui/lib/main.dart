@@ -1,4 +1,5 @@
 // rApp GUI entry: the client manager, or the connection manager with `--cm`.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -6,6 +7,9 @@ import 'package:flutter/services.dart' show MethodChannel, rootBundle;
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'app_lock/app_lock.dart';
+import 'app_lock/away.dart';
+import 'app_lock/lock_screen.dart';
 import 'cm_page.dart';
 import 'embed/dictation.dart';
 import 'embed/desktop_shell.dart';
@@ -195,13 +199,28 @@ Future<void> main(List<String> args) async {
       windowFront: WindowFront(),
       log: stderr.writeln);
   mainState = state;
+  // The app lock (app-lock spec): the hub keeps its rules; while it is locked nothing goes to a remote. Without a hub
+  // there is nothing to check a password with, and nothing to reach either.
+  final appLock = hub == null ? null : AppLock(hub, touch: false);
+  AwayWatch? away;
+  if (appLock != null) {
+    void gate() => state.setAppLocked(appLock.blocked);
+    appLock.addListener(gate);
+    gate();
+    unawaited(appLock.refresh());
+    away = AwayWatch(appLock)..listen();
+  }
   // A tapped link to another device's own address leases its port through the service, else the hub (localhost-lease spec).
   linkLeases = leaseApiFor(hub: hub, monitor: monitor);
   thisDeviceId = () => state.data.deviceId();
   // Native window visibility: macOS occlusion, Linux mapping/minimization.
   const MethodChannel('rapp/system').setMethodCallHandler((call) async {
     final visible = call.arguments;
-    if (call.method == 'visible' && visible is bool) state.mainVisible = visible;
+    if (call.method == 'visible' && visible is bool) {
+      state.mainVisible = visible;
+      // Minimized or hidden is away (Windows, Linux); the macOS runner says that itself, covered not counting.
+      if (!Platform.isMacOS) away?.set('window', !visible);
+    }
   });
   // rApp opens on the overview (全景): every device and project at a glance. Opening an app leaves it.
   state.overview = true;
@@ -248,6 +267,7 @@ Future<void> main(List<String> args) async {
     textSize: textSize,
     navigatorKey: shell.navigatorKey,
     state: state,
+    lock: appLock,
     // Off by default; RAPP_PHONE_FORM=1 puts the form switch in MaterialApp.home (R25), under the root Navigator.
     home: phoneFormWanted(env)
         ? phoneFormSwitch(state: state, nav: phoneNav!, data: state.data, pad: (_) => mainWindow)
@@ -264,10 +284,13 @@ Future<void> _showWindow(Size size, String title) => windowManager.waitUntilRead
     );
 
 class _App extends StatelessWidget {
-  const _App({required this.home, required this.textSize, this.navigatorKey, this.state});
+  const _App({required this.home, required this.textSize, this.navigatorKey, this.state, this.lock});
   final Widget home;
   final double textSize;
   final MainState? state;
+
+  /// Over everything, the root Navigator included: its pages and dialogs are behind the lock screen too.
+  final AppLock? lock;
   final GlobalKey<NavigatorState>? navigatorKey;
 
   @override
@@ -291,10 +314,14 @@ class _App extends StatelessWidget {
         theme: themeDataFor(st.prefs.theme, textSize: textSize),
         themeMode: ThemeMode.dark,
         // Above the root Navigator: the Host badges and the pages they push (设置, 档案) read them.
-        builder: (_, child) => HostProfilesScope(
-          profiles: st.hostProfiles,
-          child: HostSettingsScope(link: MainStateHostLink(st), child: child!),
-        ),
+        builder: (_, child) {
+          final app = HostProfilesScope(
+            profiles: st.hostProfiles,
+            child: HostSettingsScope(link: MainStateHostLink(st), child: child!),
+          );
+          final l = lock;
+          return l == null ? app : LockGate(lock: l, child: app);
+        },
         home: home,
       ),
     );
@@ -378,6 +405,11 @@ class _Shell with WindowListener, TrayListener {
   /// A tray or Dock item. A session item raises a detached session's own window, or shows the
   /// main window on it; a 常用 item opens that app (or switches to it). Stale keys do nothing.
   void _menuClick(String? key) {
+    // Locked: no session, window or app comes out from here; the window shows the lock screen.
+    if (state.appLocked && key != 'quit') {
+      _show();
+      return;
+    }
     switch (key) {
       case 'show':
         _show();
@@ -453,9 +485,10 @@ class _Shell with WindowListener, TrayListener {
         ok: '升级',
       ));
 
-  /// True straight away when no remote window is open; otherwise asks.
+  /// True straight away when no remote window is open; otherwise asks. Not while locked: the question would sit behind
+  /// the lock screen, where nobody can answer it, and quitting sends nothing anywhere.
   Future<bool> _confirmQuit({required String title, required String body, required String ok}) async {
-    if (openWindows == 0) return true;
+    if (openWindows == 0 || state.appLocked) return true;
     await _show();
     final ctx = navigatorKey.currentContext;
     if (ctx == null || !ctx.mounted) return false;

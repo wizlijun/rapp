@@ -172,6 +172,8 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     final sid = args['sid'] ?? _dropSid ?? _focused;
     final s = _sessions[sid];
     if (s == null || s.closed) return null;
+    // A detached window's own input while the app is locked: those windows are hidden, and nothing of theirs goes.
+    if (locked && !goesWhileLocked(call.method, args)) return null;
     args['sid'] = sid;
     if (s.detached && const {'key', 'mouse', 'scroll', 'select_window'}.contains(call.method)) _touchDetached(sid!);
     if (call.method == 'window_visible') {
@@ -306,7 +308,8 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
   @override
   bool handleKeyEvent(Object sid, KeyEvent event) {
     final s = _sessions[sid];
-    if (_focused != sid ||
+    if (locked ||
+        _focused != sid ||
         s == null ||
         s.disconnected ||
         s.closed ||
@@ -562,6 +565,14 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     }
     // The shortcut is read from [composerHotkey] here; nothing to keep.
     if (method == 'set_composer_hotkey') return null;
+    // The app locked: A gets the releases of what it holds and a voice hold ends; [handleKeyEvent] then takes nothing.
+    if (method == 'set_locked') {
+      if (args['locked'] == true) {
+        _releaseFocus();
+        _swallowed.clear();
+      }
+      return null;
+    }
     if (method == 'set_voice_hotkey') {
       final hotkey = VoiceHotkey.fromJson(args['hotkey']);
       if (hotkey != _voiceGate.hotkey) {

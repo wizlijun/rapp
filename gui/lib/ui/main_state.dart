@@ -2754,7 +2754,7 @@ class MainState extends ChangeNotifier {
   /// window's runner judges that window itself.
   void _syncClipboard() {
     if (_disposed) return;
-    final r = _appInFront ? _onStageRecord : null;
+    final r = _appInFront && !_appLocked ? _onStageRecord : null;
     final live = r != null && r.phase == Phase.live && r.sid != null && !(remote[r.sid]?.detached ?? false);
     final term = live && isTermApp(r.app) ? r.sid : null;
     if (term != _termClipboardSent) {
@@ -3043,7 +3043,7 @@ class MainState extends ChangeNotifier {
 
   /// A press on [sid]'s picture: keys go to A from now on.
   void focusPicture(Object sid) {
-    if (overview || logs || !_liveSid(sid)) return;
+    if (_appLocked || overview || logs || !_liveSid(sid)) return;
     if (termPort?.owns(sid) == true) {
       // A terminal's keys are the stage's own (its Focus), not the runner's.
       _wantTermFocus(sid);
@@ -4792,6 +4792,8 @@ class MainState extends ChangeNotifier {
       if (e.detached) _syncNotice(r);
       // A move of windows the scope hid: the new ones hide too, while the session is still outside.
       if (_hideOnDetach.remove(e.sid) && e.detached && !_sessionInScope(r.key)) _setDetachedHidden(rs, true);
+      // Windows that come out while the app is locked (a move's new ones) hide at once.
+      if (e.detached && _appLocked) portOf(e.sid)?.setDetachedHidden(e.sid, true);
       // The hub logs one line per move (R10); keys typed on the stage no longer go to it.
       if (_reachable(r)) hub!.note(e.sid, e.detached ? 'detach' : 'attach', rs.tabs.tabs.length);
       if (e.detached && pictureFocused == e.sid) _blur();
@@ -5085,7 +5087,34 @@ class MainState extends ChangeNotifier {
   /// [sid] is what a frozen record keeps on the stage: its writing panel sends nothing (offline-freeze). Nor while
   /// another macOS account has A's screen (view only, multi-account §4.3).
   bool sendBlocked(Object sid) =>
-      remote[sid]?.viewOnly == true || _records.values.any((r) => r.frozen && (r.lastSid ?? r.sid) == sid);
+      _appLocked || remote[sid]?.viewOnly == true || _records.values.any((r) => r.frozen && (r.lastSid ?? r.sid) == sid);
+
+  // ---- the app lock (app-lock spec §5): the sessions stay connected, but nothing goes to them ----
+
+  bool _appLocked = false;
+
+  /// The lock screen is up: [sendBlocked] holds for every session, no picture takes the keys, the clipboard is as with
+  /// the app out of front, detached windows hide, and the ports drop what [goesWhileLocked] refuses.
+  bool get appLocked => _appLocked;
+
+  /// Locks or opens the app. Locking first lets go of everything held: the key row's sticky modifiers, the picture's
+  /// keys (the port then releases the rest), a voice input under way, and the writing panel's caret on macOS (the
+  /// runner hands the keys back to Flutter, where the lock screen is).
+  void setAppLocked(bool locked) {
+    if (_disposed || locked == _appLocked) return;
+    if (locked) {
+      appLatch.releaseAll();
+      _blur();
+      if (_voice != null && _voice.phase != VoicePhase.idle) unawaited(_voice.cancel());
+    }
+    _appLocked = locked;
+    port?.setLocked(locked);
+    // Windows the scope hid stay as they are; the others hide now and come back when it opens.
+    for (final rs in remote.values) {
+      if (rs.detached && !rs.scopeHidden) portOf(rs.sid)?.setDetachedHidden(rs.sid, locked);
+    }
+    notifyListeners(); // the clipboard follows, and every gate reading [sendBlocked]
+  }
 
   /// What ends view only [otherUserQuiet] after the host's last `other user`, by sid.
   final _otherUserTimers = <Object, Timer>{};
@@ -7328,7 +7357,8 @@ class MainState extends ChangeNotifier {
   }
 
   void _sendUnlock(SessionRecord r, _Start start, int epoch, String password, {bool auto = false}) {
-    if (!_canUnlock(r, start, epoch)) return;
+    // Never a remembered password while this app is locked, not even to A's own lock screen.
+    if (_appLocked || !_canUnlock(r, start, epoch)) return;
     port!.unlock(start.sid, password);
     final device = r.id;
     if (auto) _autoUnconfirmed.add(device);
@@ -8142,6 +8172,7 @@ class MainState extends ChangeNotifier {
 
   /// The session on the stage with the keys, a picture or a text terminal, where the writing panel is allowed.
   Object? _dictationTarget() {
+    if (_appLocked) return null;
     final p = pictureFocused;
     final rs = p != null ? remote[p] : remote.values.where((r) => r.termFocused?.call() ?? false).firstOrNull;
     return rs == null || rs.detached || !rs.composerAllowed ? null : rs.sid;
@@ -9213,17 +9244,18 @@ class MainState extends ChangeNotifier {
     }
   }
 
+  /// The scope's wish for [rs]'s windows; while the app is locked they stay hidden whatever it is ([setAppLocked]).
   void _setDetachedHidden(RemoteSession rs, bool hidden) {
     if (rs.scopeHidden == hidden) return;
     rs.scopeHidden = hidden;
-    portOf(rs.sid)?.setDetachedHidden(rs.sid, hidden);
+    if (!_appLocked) portOf(rs.sid)?.setDetachedHidden(rs.sid, hidden);
   }
 
   /// Brings a detached session's windows to the front; one the scope hid shows first (the tray and the Dock are
-  /// not scoped). The scope stays: the next change hides it again if it is outside.
+  /// not scoped). The scope stays: the next change hides it again if it is outside. Nothing shows while locked.
   void _raiseDetached(RemoteSession rs) {
     _setDetachedHidden(rs, false);
-    portOf(rs.sid)?.raiseDetached(rs.sid);
+    if (!_appLocked) portOf(rs.sid)?.raiseDetached(rs.sid);
   }
 
   /// Moved sessions (fresh sids) whose old windows the scope hid: their new windows hide too once detached.

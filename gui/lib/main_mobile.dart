@@ -8,6 +8,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
 import 'android_update.dart';
+import 'app_lock/app_lock.dart';
+import 'app_lock/away.dart';
+import 'app_lock/lock_screen.dart';
 import 'data_dir.dart';
 import 'demo/demo_mode.dart';
 import 'embed/local_ime.dart';
@@ -162,6 +165,18 @@ Future<void> mainMobile({
       voice: voice == null ? null : await voice,
       log: log);
   state.overview = true;
+  // The app lock (app-lock spec): the hub keeps its rules; while it is locked nothing goes to a remote. Built here,
+  // outside every MaterialApp, so 看演示 swapping the app keeps it. Without a hub there is nothing to check a password
+  // with, and nothing to reach either.
+  final appLock = hubClient == null ? null : AppLock(hubClient, touch: true);
+  if (appLock != null) {
+    void gate() => state.setAppLocked(appLock.blocked);
+    appLock.addListener(gate);
+    gate();
+    unawaited(appLock.refresh());
+    final away = AwayWatch(appLock);
+    AppLifecycleListener(onStateChange: away.lifecycle);
+  }
   // A tapped link to another device's own address leases its port through the hub (localhost-lease spec).
   linkLeases = leaseApiFor(hub: hubClient);
   thisDeviceId = () => state.data.deviceId();
@@ -232,6 +247,7 @@ Future<void> mainMobile({
   final app = _MobileApp(
     key: const ValueKey('app'),
     state: state,
+    lock: appLock,
     // Built once; lives as long as the app. The switch is MaterialApp.home, under the root Navigator (R25). Both
     // phones and a narrow iPad or Android window get the phone shell (Android spec §2.2, §7).
     home: phoneFormSwitch(
@@ -241,7 +257,8 @@ Future<void> mainMobile({
   );
   runApp(ValueListenableBuilder(
     valueListenable: demo,
-    builder: (_, d, _) => d == null ? app : _MobileApp(key: ObjectKey(d.demo), state: d.demo.state, home: d.home),
+    builder: (_, d, _) =>
+        d == null ? app : _MobileApp(key: ObjectKey(d.demo), state: d.demo.state, lock: appLock, home: d.home),
   ));
 }
 
@@ -286,9 +303,12 @@ Future<void> _waitForNetwork(MobileChannel channel, void Function(String) log) a
 }
 
 class _MobileApp extends StatelessWidget {
-  const _MobileApp({super.key, required this.home, this.state});
+  const _MobileApp({super.key, required this.home, this.state, this.lock});
   final Widget home;
   final MainState? state;
+
+  /// Over everything, the root Navigator included; the app switcher sees only the cover.
+  final AppLock? lock;
 
   MaterialApp _app(RappTheme theme) => MaterialApp(
         title: 'rApp',
@@ -296,12 +316,19 @@ class _MobileApp extends StatelessWidget {
         theme: themeDataFor(theme, textSize: fallbackTextSize),
         themeMode: ThemeMode.dark,
         // Above the root Navigator: the Host badges and the pages they push (设置, 档案) read them.
-        builder: state == null
+        builder: state == null && lock == null
             ? null
-            : (_, child) => HostProfilesScope(
-                  profiles: state!.hostProfiles,
-                  child: HostSettingsScope(link: MainStateHostLink(state!), child: child!),
-                ),
+            : (_, child) {
+                var app = child!;
+                if (state case final st?) {
+                  app = HostProfilesScope(
+                    profiles: st.hostProfiles,
+                    child: HostSettingsScope(link: MainStateHostLink(st), child: app),
+                  );
+                }
+                if (lock case final l?) app = AwayCover(lock: l, child: LockGate(lock: l, child: app));
+                return app;
+              },
         home: home,
       );
 
