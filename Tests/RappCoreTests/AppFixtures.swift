@@ -7,8 +7,10 @@ import Foundation
 // A turn is `(mine, paragraphs)`. Each paragraph is one string, with a small markup:
 // - "# Words"            → an AXHeading (words in the name, level in the value, like the real apps)
 // - "- Words"            → a list item; consecutive ones share one AXList
-// - "```lang\nline\n…"   → a code block: AXGroup "<lang> code" with two buttons, the language name, one group per line
-// - anything else        → an AXGroup holding one AXStaticText
+// - "```lang\nline\n…"   → a code block (see `CodeStyle`), one group per line
+// - anything else        → an AXGroup holding the paragraph's text
+// Inside a paragraph or list item, "[[words]]" is a link: AXLink named "words" whose children split the words
+// into two AXStaticTexts (as Antigravity showed "示例链" + "接").
 //
 // Every window has its input box (value `input`, or the app's empty value) and a "Send message" button
 // only while `input` has something besides blanks.
@@ -26,8 +28,31 @@ func axHeading(_ name: String, level: Int = 2) -> UINode {
     UINode("AXHeading", name: name, value: String(level), [axText(name)])
 }
 
+/// How an app draws a code block.
+enum CodeStyle {
+    /// Claude: AXGroup "<lang> code" with "Open in Claude Code" and "Copy to clipboard", then the language name.
+    case claude
+    /// Antigravity: AXGroup holding an empty AXGroup, "At mention code block" and "Copy code".
+    case antigravity
+}
+
+/// The inline nodes of one line of text; "[[words]]" becomes a link.
+func inlineNodes(_ s: String) -> [UINode] {
+    var out: [UINode] = []
+    var rest = Substring(s)
+    while let open = rest.range(of: "[["), let close = rest[open.upperBound...].range(of: "]]") {
+        if open.lowerBound > rest.startIndex { out.append(axText(String(rest[..<open.lowerBound]))) }
+        let words = String(rest[open.upperBound..<close.lowerBound])
+        out.append(UINode("AXLink", name: words, words.count > 1
+            ? [axText(String(words.dropLast())), axText(String(words.suffix(1)))] : [axText(words)]))
+        rest = rest[close.upperBound...]
+    }
+    if !rest.isEmpty || out.isEmpty { out.append(axText(String(rest))) }
+    return out
+}
+
 /// The nodes for the paragraphs of one turn's body (see the markup above).
-func paragraphNodes(_ paragraphs: [String]) -> [UINode] {
+func paragraphNodes(_ paragraphs: [String], code: CodeStyle = .claude) -> [UINode] {
     var out: [UINode] = []
     var list: [UINode] = []
     func flushList() {
@@ -35,7 +60,7 @@ func paragraphNodes(_ paragraphs: [String]) -> [UINode] {
     }
     for p in paragraphs {
         if p.hasPrefix("- ") {
-            list.append(axGroup([UINode("AXListMarker", value: "• "), axText(String(p.dropFirst(2)))]))
+            list.append(axGroup([UINode("AXListMarker", value: "• ")] + inlineNodes(String(p.dropFirst(2)))))
             continue
         }
         flushList()
@@ -44,11 +69,17 @@ func paragraphNodes(_ paragraphs: [String]) -> [UINode] {
         } else if p.hasPrefix("```") {
             var lines = p.components(separatedBy: "\n")
             let lang = String(lines.removeFirst().dropFirst(3))
-            out.append(axGroup("\(lang) code", [
-                axButton("Open in Claude Code"), axButton("Copy to clipboard"), axText(lang),
-            ] + lines.map { axGroup([axText($0)]) }))
+            let rows = lines.map { axGroup([axText($0)]) }
+            switch code {
+            case .claude:
+                out.append(axGroup("\(lang) code", [
+                    axButton("Open in Claude Code"), axButton("Copy to clipboard"), axText(lang),
+                ] + rows))
+            case .antigravity:
+                out.append(axGroup([axGroup([]), axButton("At mention code block"), axButton("Copy code")] + rows))
+            }
         } else {
-            out.append(axGroup([axText(p)]))
+            out.append(axGroup(inlineNodes(p)))
         }
     }
     flushList()
@@ -103,7 +134,9 @@ func claudeWindow(title: String? = "Weekend plan", turns: [FakeTurn], busy: [Str
 // MARK: - Antigravity
 
 /// Antigravity: the conversation name is the window title. Turns are flat siblings: "You said" heading, body
-/// group, time, buttons; "Agent said" heading, a "Worked for 27s" button, body groups, "Response actions".
+/// group, time, buttons; "Agent said" heading, a "Worked for 27s" button, then the reply's nodes as direct
+/// siblings (headings and lists too, as seen on the real app 2026-12-12), "Response actions".
+/// The speaker headings have level 6.
 /// `working` puts "Agent working" (heading and "Working" text) right after the last turn of mine and a
 /// "Cancel (⌃C)" button at the bottom.
 func antiWindow(title: String? = "rapp-probe - sotvault - A...", turns: [FakeTurn], working: Bool = false, input: String = "") -> UINode {
@@ -112,16 +145,19 @@ func antiWindow(title: String? = "rapp-probe - sotvault - A...", turns: [FakeTur
     for (i, t) in turns.enumerated() {
         if t.mine {
             flat += [
-                axHeading("You said"), axGroup(paragraphNodes(t.paragraphs)), axText("just now"),
+                axHeading("You said", level: 6), axGroup(paragraphNodes(t.paragraphs, code: .antigravity)), axText("just now"),
                 axButton("Copy"), axButton("Undo to this point"),
             ]
         } else {
-            flat += [axHeading("Agent said"), axButton("Worked for 27s")]
-            flat += paragraphNodes(t.paragraphs).map { $0.role == "AXGroup" ? $0 : axGroup([$0]) }
-            flat.append(axGroup("Response actions", [axButton("Copy"), axButton("Good response"), axText("just now")]))
+            flat += [axHeading("Agent said", level: 6), axButton("Worked for 27s")]
+            flat += paragraphNodes(t.paragraphs, code: .antigravity)
+            flat.append(axGroup("Response actions", [
+                axButton("Copy"), axButton("Fork Conversation"), UINode("AXCheckBox", name: "Good response"),
+                UINode("AXCheckBox", name: "Bad response"), axText("1m ago"),
+            ]))
         }
         if working, i == lastMine {
-            flat += [axHeading("Agent working"), axText("Working")]
+            flat += [axHeading("Agent working", level: 6), axText("Working")]
         }
     }
     return UINode("AXWindow", name: title ?? "", [

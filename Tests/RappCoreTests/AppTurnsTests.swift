@@ -42,6 +42,12 @@ final class AppTurnsTests: XCTestCase {
         XCTAssertEqual(turns(UINode("AXWindow", [echoed]), profile: p), [theirs("Body")])
     }
 
+    func testClaudeReplyHeadingThatSaysYouSaidStaysAndDoesNotMakeItMine() throws {
+        let w = claudeWindow(turns: [(true, ["q"]), (false, ["# You said: hello", "That is what you said."])])
+        XCTAssertEqual(turns(w, profile: try claudeProfile()),
+                       [mine("q"), theirs("You said: hello\nThat is what you said.")])
+    }
+
     func testClaudeGroupWithoutASpeakerIsSkipped() throws {
         let w = UINode("AXWindow", [axGroup("Message 1 of 1", [axGroup([axText("no speaker")])])])
         XCTAssertEqual(turns(w, profile: try claudeProfile()), [])
@@ -56,6 +62,27 @@ final class AppTurnsTests: XCTestCase {
         }
     }
 
+    func testAntigravityReplyWithHeadingListCodeAndLinkReadsCompletely() throws {
+        let w = antiWindow(turns: [
+            (true, ["请写一段"]),
+            (false, ["# 开头小节", "第一段正文。", "- 甲项", "- 乙项", "```\nlet a = 1\n    return a",
+                     "看 [[示例链接]] 这里", "END-4"]),
+        ])
+        // The heading and the list hang straight off the turn's parent, like on the real app.
+        let flat = try XCTUnwrap(w.children.first)
+        XCTAssertTrue(flat.children.contains { $0.role == "AXHeading" && $0.name == "开头小节" })
+        XCTAssertTrue(flat.children.contains { $0.role == "AXList" })
+        XCTAssertEqual(turns(w, profile: try antiProfile()), [
+            mine("请写一段"),
+            theirs("开头小节\n第一段正文。\n• 甲项\n• 乙项\nlet a = 1\n    return a\n看 示例链接 这里\nEND-4"),
+        ])
+    }
+
+    func testAntigravityMyTurnLeavesOutTheTime() throws {
+        let w = antiWindow(turns: [(true, ["only my words"])])
+        XCTAssertEqual(turns(w, profile: try antiProfile()), [mine("only my words")])
+    }
+
     func testAntigravityWhileWorkingMyTurnIsExactlyWhatISent() throws {
         let w = antiWindow(turns: [(true, ["first"]), (false, ["ok"]), (true, ["second question"])], working: true)
         XCTAssertEqual(turns(w, profile: try antiProfile()), [mine("first"), theirs("ok"), mine("second question")])
@@ -68,6 +95,11 @@ final class AppTurnsTests: XCTestCase {
 
     func testGrokBotNameWithRegexCharacters() throws {
         let w = grokWindow(bot: "c++ (beta)?", turns: [(true, ["hi"]), (false, ["yo"])])
+        XCTAssertEqual(turns(w, profile: try grokProfile()), [mine("hi"), theirs("yo")])
+    }
+
+    func testGrokBotNamedYouBotIsNotMine() throws {
+        let w = grokWindow(bot: "You Bot", turns: [(true, ["hi"]), (false, ["yo"])])
         XCTAssertEqual(turns(w, profile: try grokProfile()), [mine("hi"), theirs("yo")])
     }
 
