@@ -389,38 +389,12 @@ void main() {
   List<String> did(Client c, int sid) =>
       [for (final m in c.sent(sid)) m['cmd'] == 'mouse' ? 'mouse ${m['kind']}' : m['cmd'] as String];
 
-  test('right click there: this device\'s newer text is written there first, no key, once', () => run((t, c) {
+  // rApp never changes a clipboard by itself, and a right click is not a paste.
+  test('a right click writes no clipboard there, though the device takes clip_set', () => run((t, c) {
         c.open(1);
-        c.port.clipboardActive(1, canSet: true);
+        c.port.invoke('clipboard_active', {'sid': 1, 'carrier': 1, 'set': true});
         wait(t, 2000);
         c.board.text = 'local';
-        rightClick(t, c, 1);
-        expect(did(c, 1), ['clip_set', 'mouse down', 'mouse up']);
-        expect(c.sent(1).first['text'], 'local');
-        c.pasted(1, cmd: 'clip_set');
-        wait(t);
-        c.links[1]!.sent.clear();
-        rightClick(t, c, 1);
-        expect(did(c, 1), ['mouse down', 'mouse up']);
-        expect(c.board.reads, 1);
-      }));
-
-  test('right click after a copy there: nothing is written over it', () => run((t, c) {
-        c.open(1);
-        c.board.text = 'old';
-        c.port.clipboardActive(1, canSet: true);
-        wait(t, 2000);
-        c.remoteCopy(1, null, kind: 'image');
-        wait(t);
-        rightClick(t, c, 1);
-        expect(did(c, 1), ['mouse down', 'mouse up']);
-        expect(c.board.reads, 0);
-      }));
-
-  test('right click on a device that does not take clip_set: the click alone, as before', () => run((t, c) {
-        c.open(1);
-        c.board.text = 'local';
-        use(t, c, 1);
         rightClick(t, c, 1);
         expect(did(c, 1), ['mouse down', 'mouse up']);
         expect(c.board.reads, 0);

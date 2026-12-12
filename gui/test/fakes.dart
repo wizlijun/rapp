@@ -178,7 +178,7 @@ class FakeSessionPort extends SessionPort {
   /// The sessions named by [clipboardActive]; kept out of [calls], which tests read in order.
   final inUse = <Object?>[];
   @override
-  void clipboardActive(Object? sid, {Object? carrier, bool canSet = false, bool ctrlKeys = false}) {
+  void clipboardActive(Object? sid, {Object? carrier, bool ctrlKeys = false}) {
     inUse.add(sid);
     ctrlInUse = ctrlKeys;
   }

@@ -155,18 +155,6 @@ void main() {
     expect(gate.paste('newer', mark: 2), PasteStep.push);
   });
 
-  test('a right click gives the remote this device\'s text once per copy made here', () {
-    front();
-    expect(gate.wantsSync(1), isTrue);
-    expect(gate.paste('local', mark: 1), PasteStep.push);
-    gate.synced(1);
-    expect(gate.wantsSync(1), isFalse);
-    expect(gate.wantsSync(2), isTrue);
-    // After a copy there, this device's clipboard is the older one.
-    copied(null, 2);
-    expect(gate.wantsSync(2), isFalse);
-    expect(gate.wantsSync(3), isTrue);
-  });
 
   test('after being away, paste puts back what the person copied', () {
     front();
