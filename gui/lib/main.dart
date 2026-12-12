@@ -349,7 +349,7 @@ class _Shell with WindowListener, TrayListener {
     final favorites =
         menuFavorites(state.idleFavorites, hostName: state.deviceName, offline: state.deviceOffline);
     if (_trayReady) {
-      final items = trayItems(state.entries, favorites: favorites);
+      final items = trayItems(state.entries, favorites: favorites, folded: state.prefs.foldedDevices);
       final shape = _shapeOf(items);
       if (shape != _trayShape) {
         _trayShape = shape;
@@ -362,7 +362,7 @@ class _Shell with WindowListener, TrayListener {
     }
     final dock = _dock;
     if (dock != null) {
-      final items = dockItems(state.entries, favorites: favorites);
+      final items = dockItems(state.entries, favorites: favorites, folded: state.prefs.foldedDevices);
       final shape = _shapeOf(items);
       if (shape != _dockShape) {
         _dockShape = shape;
