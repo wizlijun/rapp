@@ -1721,7 +1721,7 @@ class MainState extends ChangeNotifier {
   final Map<String, ({DateTime at, String term, String? model})> _hostModel = {};
   final Map<String, ({int ticket, String term})> _hostModelAsk = {}; // device -> the tasks ask in flight
 
-  /// The model most of terminal [termId]'s tokens went through: what was asked last for it, asked again in the
+  /// The model terminal [termId]'s Host is on ([hostModelOf]): what was asked last for it, asked again in the
   /// background at most every [hostModelEvery] or when the Host's terminal is another one. Null while the device's
   /// AI 用量 is off or not here, and before the first answer.
   String? _hostModelOf(String deviceId, String termId, {required bool local}) {

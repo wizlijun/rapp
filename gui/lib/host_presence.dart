@@ -68,8 +68,8 @@ String? shortModelName(String id) {
 
 String _capital(String w) => '${w[0].toUpperCase()}${w.substring(1)}';
 
-/// The model the Host is on now: the one most tokens went through in the latest task that ran in terminal [termId];
-/// null when there are none.
+/// The model the Host is on now: the latest task's in terminal [termId] (a switch inside a session shows at once); from
+/// a service that does not say it, the one most of that task's tokens went through. Null when there are none.
 /// (The snapshot carries no task list; callers pass the tasks they have.)
 String? hostModelOf(Iterable<AiTask> tasks, String termId) {
   AiTask? latest;
@@ -78,6 +78,8 @@ String? hostModelOf(Iterable<AiTask> tasks, String termId) {
     if (latest == null || t.last >= latest.last) latest = t;
   }
   if (latest == null) return null;
+  final now = latest.model;
+  if (now != null && now.isNotEmpty) return shortModelName(now);
   final by = <String, int>{};
   for (final u in latest.byModel) {
     by[u.model] = (by[u.model] ?? 0) + u.tokens.main + u.tokens.cacheRead;

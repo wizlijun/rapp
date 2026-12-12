@@ -374,6 +374,7 @@ class AiTask {
     this.byModel = const [],
     this.subTokens,
     this.subUsd,
+    this.model,
   });
 
   final String id, provider, title, project, cwd;
@@ -391,6 +392,9 @@ class AiTask {
   /// What its subtasks used, already inside the totals.
   final AiTokens? subTokens;
   final double? subUsd;
+
+  /// The model of its own latest usage: what it is on now. Null from a service before 2026-12-12.
+  final String? model;
 
   static AiTask? fromJson(Object? v) {
     if (v is! Map || v['id'] == null) return null;
@@ -414,6 +418,7 @@ class AiTask {
       byModel: [for (final m in v['by_model'] is List ? v['by_model'] as List : const []) ?AiModelUse.fromJson(m)],
       subTokens: sub is Map ? AiTokens.fromJson(sub['tokens']) : null,
       subUsd: sub is Map ? _dn(sub['usd']) : null,
+      model: _s(v['model']),
     );
   }
 
