@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "apps": [
+    {
+      "id": "claude-desktop",
+      "bundleId": "com.anthropic.claudefordesktop",
+      "tested": "19.9903.1",
+      "input": { "role": "AXTextArea", "text": "Write your prompt to Claude" },
+      "send": { "role": "AXButton", "text": "Send message" },
+      "write": "setValue",
+      "title": { "rule": "headingAfter", "after": "Claude" },
+      "multiline": true,
+      "bmpOnly": false,
+      "reply": "turns",
+      "busy": [{ "role": "AXButton", "text": "Stop response" }],
+      "activateAfterRestore": false
+    },
+    {
+      "id": "antigravity-app",
+      "bundleId": "com.google.antigravity",
+      "tested": "2.39.0",
+      "input": { "role": "AXTextArea", "text": "Message input" },
+      "send": { "role": "AXButton", "text": "Send message" },
+      "write": "type",
+      "title": { "rule": "window" },
+      "multiline": false,
+      "bmpOnly": true,
+      "reply": "headingSpans",
+      "busy": [{ "role": "AXButton", "text": "Cancel (", "prefix": true }],
+      "activateAfterRestore": true
+    },
+    {
+      "id": "grok-bot",
+      "bundleId": "com.anysphere.sand",
+      "tested": "1.11.1",
+      "input": { "role": "AXTextArea", "text": "Prompt" },
+      "send": { "role": "AXButton", "text": "Send message" },
+      "write": "setValue",
+      "title": { "rule": "firstHeading" },
+      "multiline": true,
+      "bmpOnly": false,
+      "reply": "stampedGroups",
+      "busy": [],
+      "activateAfterRestore": false
+    }
+  ]
+}
