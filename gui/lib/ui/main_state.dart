@@ -2676,7 +2676,13 @@ class MainState extends ChangeNotifier {
     final h = hub;
     if (h == null || n.isEmpty || n == _hubNameTold) return;
     _hubNameTold = n;
-    unawaited(h.setName(n).catchError((Object e) => debugPrint('rapp: hub set_name failed: $e')));
+    unawaited(() async {
+      try {
+        await h.setName(n);
+      } catch (e) {
+        debugPrint('rapp: hub set_name failed: $e');
+      }
+    }());
   }
 
   final Map<String, DeviceProbe> probes = {};
