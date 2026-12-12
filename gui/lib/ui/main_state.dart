@@ -1890,6 +1890,29 @@ class MainState extends ChangeNotifier {
   Future<Map<String, dynamic>> hostAct(String deviceId, Map body) =>
       _hostAsk(deviceId, (m, dev) => m.hostAct(_body(body), device: dev), (h) => h.hostAct(deviceId, _body(body)));
 
+  /// 资源诊断 (SF-261211-01 design §8) on device [deviceId]: a computer asks its service, a phone or tablet its hub.
+  /// Always an answer: a refusal, or no answer within [diagWait], comes back as `{ok: false, error}`.
+  Future<Map<String, dynamic>> diag(String deviceId, Map body) async {
+    try {
+      return await _hostAsk(deviceId, (m, dev) => m.diag(_body(body), device: dev), (h) => h.diag(deviceId, _body(body)))
+          .timeout(diagWait(body['act']));
+    } on TimeoutException {
+      return {'ok': false, 'error': '等了很久没有回音'};
+    } catch (e) {
+      return {'ok': false, 'error': e is HubException ? e.message : (e is ServiceException ? e.message : '$e')};
+    }
+  }
+
+  /// Past the service's and the hub's own waits (design A19: `start` 110 s, the rest 30 s): `start` opens a terminal there.
+  static Duration diagWait(Object? act) => Duration(seconds: act == 'start' ? 120 : 40);
+
+  /// Whether device [deviceId] (this machine when null or its own id) can be diagnosed: macOS only (design §12).
+  bool canDiagnose(String? deviceId) {
+    final local = deviceId == null || (caps.hasService && deviceId == localLoadId);
+    if (local) return caps.hasService && localLoadId != null && localOs == DeviceOs.macos;
+    return deviceOs(deviceId) == DeviceOs.macos;
+  }
+
   /// The devices whose Host is being put to work or back to work now.
   final _acting = <String>{};
 

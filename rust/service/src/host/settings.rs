@@ -62,14 +62,14 @@ fn greet_line(call: Option<&str>) -> String {
 }
 
 /// The Host component's start command as set; none when it names none.
-fn host_start(state: &State) -> Vec<String> {
+pub(crate) fn host_start(state: &State) -> Vec<String> {
     let list = state.components.list_json();
     let item = list.as_array().into_iter().flatten().find(|c| c["id"] == ID);
     item.and_then(|c| c["config"]["start"].as_array()).into_iter().flatten().filter_map(|w| w.as_str().map(String::from)).collect()
 }
 
 /// The Host's directory: the Host component's `dir`, else its default (`<data root>/agent/<device id>`).
-pub(super) fn host_dir(state: &State) -> Option<PathBuf> {
+pub(crate) fn host_dir(state: &State) -> Option<PathBuf> {
     let list = state.components.list_json();
     let set = list.as_array().into_iter().flatten().find(|c| c["id"] == ID).and_then(|c| c["config"]["dir"].as_str().map(PathBuf::from));
     set.or_else(|| {

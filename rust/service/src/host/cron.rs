@@ -114,7 +114,7 @@ pub fn approved_path(state: &State) -> Option<PathBuf> {
 /// The record and the file agree (under `cron.json`'s lock, with `f` as it is): an approval goes when its job went, was
 /// changed in any way, stopped by its owner or said no to; each command job's `approval` says what the record says (one
 /// said no to stays so), and one approved since the last look is noted as its owner's (the app wrote the record).
-fn settle(dir: &Path, approved: Option<&Path>, f: &mut CronFile, now_ms: i64) -> Result<Approved, String> {
+pub(crate) fn settle(dir: &Path, approved: Option<&Path>, f: &mut CronFile, now_ms: i64) -> Result<Approved, String> {
     let mut a = Approved::load(approved);
     if let Some(ap) = approved {
         let stale: Vec<String> = a

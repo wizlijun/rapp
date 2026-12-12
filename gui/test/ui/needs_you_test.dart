@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
+import 'package:rapp/platform_caps.dart';
 import 'package:rapp/state/state_sync.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/ui/controls.dart';
@@ -60,7 +61,8 @@ void main() {
     await tester.pump();
   }
 
-  Future<void> setUpState(WidgetTester tester) async {
+  /// [os]: what each device says it is, by id.
+  Future<void> setUpState(WidgetTester tester, {Map<String, String> os = const {}}) async {
     // A row with its buttons is tall: room for the popover below the anchor.
     tester.view.physicalSize = const Size(1000, 1400);
     tester.view.devicePixelRatio = 1;
@@ -72,9 +74,9 @@ void main() {
     t.emit({
       'event': 'hosts',
       'hosts': [
-        {'id': 'm1', 'name': 'mini'},
-        {'id': 'm2', 'name': 'box'},
-        {'id': 'm3', 'name': 'pi'},
+        {'id': 'm1', 'name': 'mini', 'os': ?os['m1']},
+        {'id': 'm2', 'name': 'box', 'os': ?os['m2']},
+        {'id': 'm3', 'name': 'pi', 'os': ?os['m3']},
       ],
     });
     await tester.runAsync(flush);
@@ -125,6 +127,44 @@ void main() {
       expect(inRow('m1\n$i', find.byKey(Key('need-ignore-m1\n$i'))), findsOneWidget);
     }
     expect(find.textContaining('box'), findsNothing);
+    await staleLoads(tester);
+  });
+
+  testWidgets('找原因 on a Mac\'s CPU, memory and disk rows only; it opens 资源诊断 through the hub (SF-261211-01)', (tester) async {
+    await setUpState(tester, os: {'m1': 'macos', 'm2': 'linux'});
+    const items = ['cpu', 'gpu', 'mem', 'heat', 'disk:/', 'inode:/', 'battery'];
+    for (final id in ['m1', 'm2', 'm3']) {
+      await emit(tester, loadEv(id, [for (final i in items) (i, 'danger', '$i 不够了')], headroom: 5, cpu: 99));
+    }
+    await openNeeds(tester);
+    for (final i in items) {
+      final yes = i == 'cpu' || i == 'mem' || i == 'disk:/';
+      expect(find.byKey(Key('need-diag-m1\n$i')), yes ? findsOneWidget : findsNothing, reason: i);
+      expect(inRow('m1\n$i', find.text('找原因')), yes ? findsOneWidget : findsNothing, reason: i);
+      // Not a Mac, or not known to be one: none.
+      expect(find.byKey(Key('need-diag-m2\n$i')), findsNothing, reason: i);
+      expect(find.byKey(Key('need-diag-m3\n$i')), findsNothing, reason: i);
+    }
+    expect(s.canDiagnose('m1'), isTrue);
+    expect(s.canDiagnose('m2'), isFalse);
+
+    await tester.ensureVisible(find.byKey(const Key('need-diag-m1\ncpu')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('need-diag-m1\ncpu')));
+    await tester.runAsync(flush);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    expect(s.corner, isNull);
+    expect(find.text('资源诊断 · mini'), findsOneWidget);
+    // A phone or tablet asks its hub (a computer its service, which this test has none of).
+    if (!caps.hasService) {
+      expect([for (final m in t.sent) if (m['cmd'] == 'diag') (m['id'], m['act'])].first, ('m1', 'show'));
+    }
+    // Refused here (no service, or the hub refuses everything): said in words.
+    expect(find.byKey(const Key('diag-error')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('diag-close')));
+    await tester.pump();
     await staleLoads(tester);
   });
 

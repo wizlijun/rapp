@@ -160,6 +160,38 @@ void main() {
     expect(asked, 0);
   });
 
+  testWidgets('找原因 at the foot of the detail only with a callback; it closes the detail first', (tester) async {
+    await tester.pumpWidget(wrap(LoadRow(id: 'm1', load: load(level: 'warn'))));
+    await tester.tap(find.byKey(const Key('load-row-m1')));
+    await tester.pumpAndSettle();
+    expect(find.byType(LoadDetail), findsOneWidget);
+    expect(find.byKey(const Key('load-diagnose')), findsNothing);
+    expect(find.text('找原因'), findsNothing);
+    await tester.tapAt(const Offset(2, 2));
+    await tester.pumpAndSettle();
+
+    var asked = 0;
+    await tester.pumpWidget(wrap(LoadRow(id: 'm2', load: load(level: 'warn'), onDiagnose: () => asked++)));
+    await tester.tap(find.byKey(const Key('load-row-m2')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('load-diagnose')));
+    await tester.pumpAndSettle();
+    expect(find.text('找原因'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('load-diagnose')));
+    await tester.pumpAndSettle();
+    expect(asked, 1);
+    expect(find.byType(LoadDetail), findsNothing);
+  });
+
+  testWidgets('LoadDetail alone: 找原因 with a callback, none without', (tester) async {
+    await tester.pumpWidget(wrap(SizedBox(width: 380, child: LoadDetail(load: load()))));
+    expect(find.byKey(const Key('load-diagnose')), findsNothing);
+    var asked = 0;
+    await tester.pumpWidget(wrap(SizedBox(width: 380, child: LoadDetail(load: load(), onDiagnose: () => asked++))));
+    await tester.tap(find.byKey(const Key('load-diagnose')));
+    expect(asked, 1);
+  });
+
   test('memory reads in binary units, as RAM is sold; 24 / 32 / 16 GB stay 24 / 32 / 16', () {
     const gib = 1024 * 1024 * 1024;
     expect(memBytes(24 * gib), '24 GB');
@@ -228,6 +260,7 @@ void main() {
     late MainState s;
     late Directory tmp;
     var offline = <String>{};
+    String? os;
     var now = DateTime(2026, 11, 26, 12);
 
     Future<void> flush() => Future<void>.delayed(Duration.zero);
@@ -235,6 +268,7 @@ void main() {
     setUp(() {
       tmp = Directory.systemTemp.createTempSync('load_row_test');
       offline = {};
+      os = null;
       now = DateTime(2026, 11, 26, 12);
     });
 
@@ -251,7 +285,7 @@ void main() {
       t = FakeTransport();
       t.onSend = (m) {
         if (m['cmd'] == 'hosts') {
-          t.emit({'event': 'hosts', 'req': m['req'], 'hosts': [{'id': 'm1', 'name': 'mini'}]});
+          t.emit({'event': 'hosts', 'req': m['req'], 'hosts': [{'id': 'm1', 'name': 'mini', 'os': ?os}]});
         } else if (m['cmd'] == 'apps') {
           t.emit(offline.contains(m['id'])
               ? {'event': 'error', 'req': m['req'], 'error': 'connect timed out'}
@@ -277,6 +311,21 @@ void main() {
       await tester.pump();
       await tester.pump();
     }
+
+    testWidgets('找原因 is offered on a Mac column only (SF-261211-01)', (tester) async {
+      for (final (o, offered) in [('macos', true), ('linux', false), (null, false)]) {
+        os = o;
+        await boot(tester);
+        await show(tester);
+        await emit(tester, {'event': 'load', 'id': 'm1', ...snapshot()});
+        final row = tester.widget<LoadRow>(find.byWidgetPredicate((w) => w is LoadRow && w.id == 'm1'));
+        expect(row.onDiagnose != null, offered, reason: '$o');
+        await tester.pumpWidget(const SizedBox());
+        s.dispose();
+      }
+      // tearDown disposes the last one again: give it a fresh one.
+      await boot(tester);
+    });
 
     testWidgets('load_row_hidden_when_gone', (tester) async {
       await boot(tester);
