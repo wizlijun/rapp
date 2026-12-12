@@ -153,7 +153,7 @@ enum NeedKind { session, device, terminal, app, resource, component, aiUsage, ho
 /// 「需要你」's row for an AI terminal of a project on a tier below the project's least (model tier spec §6): [title]
 /// the card's, [mark] what its mark says, [tier] its tier, [project] the project's name, [least] what it asks.
 String modelTierText(String title, String mark, Tier tier, String project, Tier least) =>
-    '“$title” 在用 $mark（${tierWord(tier)}档），项目「$project」要求至少${tierWord(least)}档';
+    '「$title」在用 $mark（${tierWord(tier)}档），项目「$project」要求至少${tierWord(least)}档';
 
 /// 「需要你」's row for a command job that waits for 批准 (cron spec §10, §12): [NeedItem.target] `hostcron\n<device>\n<job>`,
 /// [NeedItem.title] the job's id, [NeedItem.device] its device. What it runs is not in the component list every device
@@ -2507,8 +2507,9 @@ class MainState extends ChangeNotifier {
   }
 
   /// Terminals whose shell did not start an AI CLI and waits for the person to name a model (model tier spec §3: the
-  /// plan cannot use the default): their row's `need`, from the lists read here, else the center service's rows. One
-  /// row each; a new reason is a new one (its 忽略 does not hold it back).
+  /// plan cannot use the default): their row's `need`, from the lists read here. Not from the center service's rows: a
+  /// shell that waits is no session there, so a device whose list is not read here has none. One row each; a new reason
+  /// is a new one (its 忽略 does not hold it back).
   Iterable<NeedItem> _modelStopNeeds(Set<String> seen) sync* {
     NeedItem item(String id, String term, String title, String reason) {
       final sit = 'stop\n$id\n$term\n$reason';
@@ -2517,27 +2518,14 @@ class MainState extends ChangeNotifier {
           device: id, title: title, at: _firstSeen(sit), sit: sit);
     }
 
-    final read = <String>{};
     for (final id in {?localLoadId, ...?hub?.termLists.keys}) {
       final list = _termListOf(id);
       if (list == null || (id != localLoadId && _offlineSince.containsKey(id))) continue;
-      read.add(id);
       for (final r in list.terms) {
         final reason = r.need;
         if (r.dead || reason == null) continue;
         yield item(id, r.id, termDisplayName(r.shown, r.host), reason);
       }
-    }
-    final sync = stateSync;
-    if (sync == null || !_fromService) return;
-    final hosts = {for (final h in hub?.hosts ?? const <HubHost>[]) h.id};
-    for (final (id, r) in sync.sessionRows) {
-      final session = r['session'], reason = r['need'];
-      if (read.contains(id) || !hosts.contains(id) || r['src'] == 'app' || session is! String) continue;
-      if (reason is! String || reason.trim().isEmpty) continue;
-      final nm = _text(r['title']) ?? _text(r['name']) ?? session;
-      final host = r['host'];
-      yield item(id, session, termDisplayName(nm, host is String ? host : null), reason.trim());
     }
   }
 

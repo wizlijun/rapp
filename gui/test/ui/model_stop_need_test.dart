@@ -87,23 +87,24 @@ void main() {
     expect(rows(), hasLength(1));
   });
 
-  test('a device not read here: from the center service\'s rows', () async {
+  // A shell that waits is no session to the center service: only a device whose list is read here has the row, and the
+  // phone makes no card of any kind from the service's rows for it.
+  test('a device not read here: no row, and no card from the center service\'s rows', () async {
     final sync = FakeStateSync(Directory.systemTemp.createTempSync('model_stop_sync').path)
       ..ids['G'] = '222'
       ..status = StateStatus.connected
       ..sessionList = [
+        // As an older device's outbox made it: a state made up for a row with only `need`.
         ('222', {'session': 'term:pty:7', 'name': 'deploy', 'state': 'idle', 'need': why}),
-        ('222', {'session': 'term:pty:8', 'name': 'other', 'state': 'idle'}),
       ];
     await boot(sync: sync);
-    final n = rows().single;
-    expect((n.target, n.device, n.text), ('term:pty:7', '222', 'deploy @ box：$why'));
-    final card = phoneHomeModel(st, PhoneNav(st)).items.where((i) => i.need?.kind == NeedKind.modelStop).single;
-    expect(card.sessionKey, '222/term:pty:7');
-    // Read here once its list comes: that one counts, the service's is not doubled.
+    expect(rows(), isEmpty);
+    final items = phoneHomeModel(st, PhoneNav(st)).items;
+    expect(items.where((i) => i.sessionKey == '222/term:pty:7'), isEmpty, reason: '${items.map((i) => i.what)}');
+    // Read here once its list comes: then it has the row.
     hub.termLists['222'] = TermList('222', terms: [
       TermRow('term:pty:7', 'deploy', 'zsh', null, 1, 0, 0, false, false, need: why),
     ]);
-    expect(rows(), hasLength(1));
+    expect(rows().single.text, 'deploy @ box：$why');
   });
 }

@@ -120,7 +120,7 @@ void main() {
           ai: AiRun(prog: 'claude', model: 'claude-sonnet-5-5', effort: 'high')),
     ]);
     await openNeeds(tester);
-    expect(inRow('term:pty:1', find.text('“build” 在用 So·H（中档），项目「发版」要求至少强档')), findsOneWidget);
+    expect(inRow('term:pty:1', find.text('「build」在用 So·H（中档），项目「发版」要求至少强档')), findsOneWidget);
     expect(inRow('term:pty:1', find.byType(RappButton)), findsNothing);
     await tester.tap(find.byKey(const Key('need-ignore-term:pty:1')));
     await tester.pump();

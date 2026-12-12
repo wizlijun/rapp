@@ -64,7 +64,7 @@ void main() {
     run('claude-sonnet-5-5');
     final n = rows().single;
     expect((n.target, n.device, n.title), ('term:pty:1', '111', 'build'));
-    expect(n.text, '“build” 在用 So·H（中档），项目「发版」要求至少强档');
+    expect(n.text, '「build」在用 So·H（中档），项目「发版」要求至少强档');
     expect(st.tagsOfNeed(n), [p.id]);
     // On the phone too, a tap goes to the terminal.
     final card = phoneHomeModel(st, PhoneNav(st)).items.where((i) => i.need?.kind == NeedKind.modelTier).single;
@@ -138,7 +138,7 @@ void main() {
     q.members.add(Member(const AppRef('111', 'term:pty:1', 'build')));
     st.setProjectMinTier(q.id, Tier.top);
     run('claude-opus-5-5');
-    expect(rows().single.text, '“build” 在用 Op·H（强档），项目「日常」要求至少顶级档');
+    expect(rows().single.text, '「build」在用 Op·H（强档），项目「日常」要求至少顶级档');
   });
 
   test('a Host-confirmed tier counts over the table\'s', () {
