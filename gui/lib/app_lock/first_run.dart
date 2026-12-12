@@ -1,0 +1,154 @@
+import 'package:flutter/material.dart';
+
+import '../hub_client.dart';
+import '../ui/tokens.dart';
+import 'app_lock.dart';
+import 'lock_keypad.dart';
+import 'lock_screen.dart';
+
+/// The first time (or the first run after an update): whose computer this is, then a password typed twice. 「以后再说」
+/// sets no lock. Rules (length, the short-password reminder) are the hub's; this only asks and passes them on.
+class FirstRun extends StatefulWidget {
+  const FirstRun({super.key, required this.lock});
+
+  final AppLock lock;
+
+  @override
+  State<FirstRun> createState() => _FirstRunState();
+}
+
+const _setPrompt = '设一个密码（4 到 20 个字符）';
+
+class _FirstRunState extends State<FirstRun> {
+  String? _owner, _first, _note, _warn;
+  bool _busy = false;
+
+  AppLock get _lock => widget.lock;
+
+  Future<void> _skip() async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      await _lock.setup('skipped', null);
+      _lock.finishFirstRun();
+    } on HubException {
+      // Stays on the question; the hub said why in its log.
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<bool> _pin(String pin) async {
+    if (_first == null) {
+      if (pin.runes.length < 4) {
+        setState(() => _note = _setPrompt);
+        return true;
+      }
+      setState(() {
+        _first = pin;
+        _note = null;
+      });
+      return false;
+    }
+    if (pin != _first) {
+      setState(() {
+        _first = null;
+        _note = '两次不一样，重新设';
+      });
+      return true;
+    }
+    try {
+      final s = await _lock.setup(_owner!, pin);
+      if (s.warn != null) {
+        if (mounted) setState(() => _warn = s.warn);
+      } else {
+        _lock.finishFirstRun();
+      }
+      return false;
+    } on HubException {
+      if (mounted) {
+        setState(() {
+          _first = null;
+          _note = _setPrompt;
+        });
+      }
+      return true;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final style = t.monoOf(TextStyle(fontSize: 22, color: t.text, shadows: t.textGlow));
+    if (_warn case final warn?) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(warn, style: style, textAlign: TextAlign.center),
+            const SizedBox(height: 28),
+            _Choice('好', onTap: _lock.finishFirstRun),
+          ],
+        ),
+      );
+    }
+    if (_owner == null) {
+      final pc = _lock.touch ? '设备' : '电脑';
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('这是谁的$pc？', style: style.copyWith(fontSize: 26), textAlign: TextAlign.center),
+              const SizedBox(height: 32),
+              _Choice('我自己的', onTap: () => setState(() => _owner = 'mine')),
+              const SizedBox(height: 14),
+              _Choice('这不是我的$pc', onTap: () => setState(() => _owner = 'public')),
+              const SizedBox(height: 8),
+              LockLink('以后再说', onTap: _skip),
+            ],
+          ),
+        ),
+      );
+    }
+    return PinInput(
+      touch: _lock.touch,
+      prompt: _first == null ? _setPrompt : '再输一遍',
+      note: _note,
+      keepPrompt: true,
+      onSubmit: _pin,
+    );
+  }
+}
+
+/// One answer: a framed box like the password field's, smaller.
+class _Choice extends StatelessWidget {
+  const _Choice(this.text, {required this.onTap});
+
+  final String text;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minWidth: 280, maxWidth: 420, minHeight: 64),
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: t.bg.withValues(alpha: .8),
+            border: Border.all(color: t.text, width: 2),
+            borderRadius: BorderRadius.circular(t.r),
+          ),
+          child: Text(text, style: t.monoOf(TextStyle(fontSize: 20, color: t.text, shadows: t.textGlow))),
+        ),
+      ),
+    );
+  }
+}
