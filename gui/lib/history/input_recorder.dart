@@ -542,11 +542,8 @@ class InputRecorder {
     _log('rapp: 输入记录 写入失败：$why');
     if (rs != null && !_failSaid && _attached.containsKey(rs)) {
       _failSaid = true;
-      try {
-        rs.composer.note('输入记录没写进去：$why');
-      } catch (_) {
-        // The session went (disposed) while the write ran.
-      }
+      // A session disposed while the write ran (the app quitting) takes no note: [ComposerModel.note] skips it.
+      rs.composer.note('输入记录没写进去：$why');
     }
     return false;
   }

@@ -1,157 +1,188 @@
 import Foundation
 
-public enum WriteMethod: String, Equatable { case setValue, type }
+/// How the message gets into the input box: set the value at once, or type it key by key.
+public enum WriteMethod: String { case setValue, type }
 
-/// 当前对话的标题从哪里读。
+/// Where the current conversation's name is read.
 public enum TitleRule: Equatable {
-    case window, firstHeading
-    /// 紧跟在这个名字的 AXHeading 后面的那个 AXHeading。
+    /// The window's own title.
+    case window
+    /// The first heading in the window.
+    case firstHeading
+    /// The heading right after (next sibling of) the heading with this name.
     case headingAfter(String)
 }
 
-/// 对话在控件树里怎么分轮。
-public enum ReplyStyle: String, Equatable { case turns, headingSpans, stampedGroups }
+/// Where the words in the input box are read: its value, or the text of its children (Antigravity's value
+/// goes stale on 2.40.0 while its children follow what is really in the box; checked 2026-12-13).
+public enum BoxRead: String { case value, children }
 
-/// 一个 app 的参数。步骤写在代码里，这里只有各家不一样的地方。
+/// How the window lays out turns (cut by the turn reader).
+public enum TurnStyle: String { case messageGroups, headingSpans, stampedGroups }
+
+public enum AppProfileError: Error, Equatable {
+    case bad(String)
+}
+
+/// One app's parameters for the fixed send / wait / read steps (spec 0.1, §6.3). The steps are code;
+/// \`gui/assets/app_actions.json\` holds only these values.
 public struct AppProfile: Equatable {
-    /// `name` 是界面上给人看的名字。
     public var id, name, bundleId, tested: String
     public var input, send: NodeSpec
     public var write: WriteMethod
+    public var box: BoxRead
     public var title: TitleRule
-    public var multiline, bmpOnly: Bool
-    public var reply: ReplyStyle
+    public var turns: TurnStyle
+    public var multiline, bmpOnly, activateAfterRestore, confirmEach: Bool
     public var busy: [NodeSpec]
-    public var activateAfterRestore: Bool
-    /// 还没开始的新对话叫什么；发出第一句后名字会变，回复就跟不住了。
     public var newChatTitles: [String]
 
-    public init(id: String, name: String, bundleId: String, tested: String, input: NodeSpec, send: NodeSpec,
-                write: WriteMethod, title: TitleRule, multiline: Bool, bmpOnly: Bool,
-                reply: ReplyStyle, busy: [NodeSpec], activateAfterRestore: Bool, newChatTitles: [String] = []) {
-        self.id = id; self.name = name; self.bundleId = bundleId; self.tested = tested; self.input = input
-        self.send = send; self.write = write; self.title = title; self.multiline = multiline
-        self.bmpOnly = bmpOnly; self.reply = reply; self.busy = busy
-        self.activateAfterRestore = activateAfterRestore
-        self.newChatTitles = newChatTitles
+    /// \`{"version":1,"apps":[…]}\`. A missing field, a wrong type, an unknown value or another version throws.
+    public static func decodeAll(_ data: Data) throws -> [AppProfile] {
+        let root: RuleValue
+        do { root = try RuleValue.parse(data) } catch { throw AppProfileError.bad("not a JSON object") }
+        guard let version = root["version"]?.numberValue, version == 1 else { throw AppProfileError.bad("version must be 1") }
+        guard let apps = root["apps"]?.arrayValue else { throw AppProfileError.bad("apps must be an array") }
+        let all = try apps.enumerated().map { try decode($0.element, at: "apps[\($0.offset)]") }
+        var seen = Set<String>()
+        for p in all where !seen.insert(p.id).inserted { throw AppProfileError.bad("id \(p.id) is listed twice") }
+        return all
     }
 
-    /// 是不是在说这个 app：`id`、`name` 或 `name` 的第一个词，不分大小写，不计空格和连字符。
-    public func matches(_ query: String) -> Bool {
-        func key(_ text: some StringProtocol) -> String {
-            text.lowercased().filter { !$0.isWhitespace && $0 != "-" }
+    private static func decode(_ v: RuleValue, at place: String) throws -> AppProfile {
+        guard v.objectValue != nil else { throw AppProfileError.bad("\(place) is not an object") }
+        func fail(_ key: String, _ what: String) -> AppProfileError { .bad("\(place).\(key): \(what)") }
+        func string(_ key: String) throws -> String {
+            guard let s = v[key]?.stringValue else { throw fail(key, "must be a string") }
+            return s
         }
-        let wanted = key(query)
-        let first = name.split(separator: " ").first.map { key($0) }
-        return !wanted.isEmpty && (wanted == key(id) || wanted == key(name) || wanted == first)
+        func nonEmpty(_ key: String) throws -> String {
+            let s = try string(key)
+            guard nonBlank(s) != nil else { throw fail(key, "must not be empty") }
+            return s
+        }
+        func bool(_ key: String, default d: Bool? = nil) throws -> Bool {
+            guard let raw = v[key] else {
+                if let d { return d }
+                throw fail(key, "missing")
+            }
+            guard let b = raw.boolValue else { throw fail(key, "must be true or false") }
+            return b
+        }
+        func spec(_ raw: RuleValue?, _ key: String) throws -> NodeSpec {
+            guard let raw, raw.objectValue != nil,
+                  let role = raw["role"]?.stringValue, let text = raw["text"]?.stringValue,
+                  nonBlank(role) != nil, nonBlank(text) != nil
+            else { throw fail(key, "needs non-empty role and text strings") }
+            var prefix = false
+            if let p = raw["prefix"] {
+                guard let b = p.boolValue else { throw fail(key, "prefix must be true or false") }
+                prefix = b
+            }
+            return NodeSpec(role: role, text: text, prefix: prefix)
+        }
+        func title() throws -> TitleRule {
+            guard let o = v["title"]?.objectValue, o.count == 1, let (k, val) = o.first else {
+                throw fail("title", "must be one of {\"window\":true}, {\"firstHeading\":true}, {\"headingAfter\":\"…\"}")
+            }
+            switch k {
+            case "window" where val.boolValue == true: return .window
+            case "firstHeading" where val.boolValue == true: return .firstHeading
+            case "headingAfter":
+                if let s = val.stringValue { return .headingAfter(s) }
+            default: break
+            }
+            throw fail("title", "unknown form")
+        }
+        guard let write = WriteMethod(rawValue: try string("write")) else { throw fail("write", "unknown value") }
+        guard let turns = TurnStyle(rawValue: try string("turns")) else { throw fail("turns", "unknown value") }
+        guard let box = BoxRead(rawValue: try string("box")) else { throw fail("box", "unknown value") }
+        guard let busyRaw = v["busy"]?.arrayValue else { throw fail("busy", "must be an array") }
+        var newChatTitles: [String] = []
+        if let raw = v["newChatTitles"] {
+            guard let a = raw.arrayValue else { throw fail("newChatTitles", "must be an array") }
+            newChatTitles = try a.map {
+                guard let s = $0.stringValue else { throw fail("newChatTitles", "must hold strings") }
+                return s
+            }
+        }
+        return AppProfile(
+            id: try nonEmpty("id"), name: try string("name"), bundleId: try string("bundleId"), tested: try string("tested"),
+            input: try spec(v["input"], "input"), send: try spec(v["send"], "send"),
+            write: write, box: box, title: try title(), turns: turns,
+            multiline: try bool("multiline"), bmpOnly: try bool("bmpOnly"),
+            activateAfterRestore: try bool("activateAfterRestore"), confirmEach: try bool("confirmEach", default: false),
+            busy: try busyRaw.map { try spec($0, "busy") }, newChatTitles: newChatTitles)
     }
 
-    /// app 还在忙：任一忙标志在。按角色认，正文里写着同样的字不算。
-    public func isBusy(_ window: UINode) -> Bool {
-        busy.contains { !findAll($0, in: window).isEmpty }
+    private static func folded(_ s: String) -> String {
+        s.lowercased().filter { $0 != " " && $0 != "-" }
     }
 
-    /// 这段话发不了的原因；能发返回 nil。
+    /// The query names this app: its id, its name, or the first word of its name (spaces, hyphens and case ignored).
+    public func matches(_ query: String) -> Bool {
+        let q = Self.folded(query)
+        guard !q.isEmpty else { return false }
+        let firstWord = name.split(separator: " ").first.map(String.init) ?? ""
+        return [id, name, firstWord].contains { Self.folded($0) == q }
+    }
+
+    /// Why this text cannot be sent to this app, in plain words; nil when it can.
     public func refusal(for text: String) -> String? {
-        if text.allSatisfy(\.isWhitespace) { return "没有要发的内容" }
-        if !multiline, text.contains(where: \.isNewline) { return "这个应用只能发单行，去掉换行再发" }
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "要发的话是空的，没东西可发" }
+        if !multiline, text.unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" }) {
+            return "这个应用只能发单行，去掉换行再发"
+        }
         if bmpOnly, text.unicodeScalars.contains(where: { $0.value > 0xFFFF }) {
-            return "这个应用打不进表情和生僻字，它们会丢掉，去掉再发"
+            return "这个应用打不进表情和生僻字，会丢字，去掉再发"
         }
         return nil
     }
 
+    /// The name of the conversation now shown in \`window\`, or nil when it cannot be read.
     public func conversationTitle(in window: UINode) -> String? {
-        let found: String?
         switch title {
-        case .window: found = window.name
-        case .firstHeading: found = firstHeading(in: window) { _ in true }
-        case .headingAfter(let marker):
-            found = firstHeading(in: window) { $0?.role == "AXHeading" && $0?.name == marker }
-        }
-        return found?.isEmpty == false ? found : nil
-    }
-}
-
-/// 按文档顺序找第一个前一个兄弟合条件的 AXHeading，返回它的名字。
-private func firstHeading(in node: UINode, where previousFits: (UINode?) -> Bool) -> String? {
-    var previous: UINode?
-    for child in node.children {
-        if child.role == "AXHeading", previousFits(previous) { return child.name }
-        if let found = firstHeading(in: child, where: previousFits) { return found }
-        previous = child
-    }
-    return nil
-}
-
-/// 当前对话的标题里含指定的那段字（不分大小写）。指定的是空白就不算。
-public func titleMatches(_ current: String, chat: String) -> Bool {
-    let wanted = chat.trimmingCharacters(in: .whitespacesAndNewlines)
-    return !wanted.isEmpty && current.range(of: wanted, options: .caseInsensitive) != nil
-}
-
-/// 读回核对：按行比，每一行要一字不差；只有空行不计。
-public func sameMessage(_ a: String, _ b: String) -> Bool {
-    func lines(_ text: String) -> [String] {
-        text.split(whereSeparator: \.isNewline)
-            .filter { !$0.allSatisfy(\.isWhitespace) }
-            .map(String.init)
-    }
-    return lines(a) == lines(b)
-}
-
-// MARK: - 读 app_actions.json
-
-extension AppProfile {
-    /// 顶层是 `{"version":1,"apps":[…]}`。任何一项读不出来就整个抛错。
-    public static func decodeAll(_ data: Data) throws -> [AppProfile] {
-        let root = try RuleValue.parse(data)
-        guard let version = root["version"]?.numberValue else { throw RuleError.badJSON }
-        guard version == 1 else { throw RuleError.unsupportedFormat(String(version)) }
-        guard let apps = root["apps"]?.arrayValue else { throw RuleError.badJSON }
-        return try apps.map(decode)
-    }
-
-    private static func decode(_ value: RuleValue) throws -> AppProfile {
-        AppProfile(id: try string(value, "id"), name: try string(value, "name"),
-                   bundleId: try string(value, "bundleId"),
-                   tested: try string(value, "tested"),
-                   input: try spec(value["input"]), send: try spec(value["send"]),
-                   write: try need(WriteMethod(rawValue: string(value, "write"))),
-                   title: try titleRule(value["title"]),
-                   multiline: try need(value["multiline"]?.boolValue),
-                   bmpOnly: try need(value["bmpOnly"]?.boolValue),
-                   reply: try need(ReplyStyle(rawValue: string(value, "reply"))),
-                   busy: try need(value["busy"]?.arrayValue).map(spec),
-                   activateAfterRestore: try need(value["activateAfterRestore"]?.boolValue),
-                   newChatTitles: try value["newChatTitles"].map(strings) ?? [])
-    }
-
-    private static func need<T>(_ value: T?) throws -> T {
-        guard let value else { throw RuleError.badJSON }
-        return value
-    }
-
-    private static func string(_ value: RuleValue?, _ key: String) throws -> String {
-        try need(value?[key]?.stringValue)
-    }
-
-    private static func strings(_ value: RuleValue) throws -> [String] {
-        try need(value.arrayValue).map { try need($0.stringValue) }
-    }
-
-    private static func spec(_ value: RuleValue?) throws -> NodeSpec {
-        var prefix = false
-        if let raw = value?["prefix"] { prefix = try need(raw.boolValue) }
-        return NodeSpec(role: try string(value, "role"), text: try string(value, "text"), prefix: prefix)
-    }
-
-    private static func titleRule(_ value: RuleValue?) throws -> TitleRule {
-        switch try string(value, "rule") {
-        case "window": return .window
-        case "firstHeading": return .firstHeading
-        case "headingAfter": return .headingAfter(try string(value, "after"))
-        default: throw RuleError.badJSON
+        case .window:
+            return window.name.isEmpty ? nil : window.name
+        case .firstHeading:
+            guard let path = paths(ofRole: "AXHeading", in: window).first,
+                  let h = node(at: path, in: window) else { return nil }
+            return nonBlank(headingText(h))
+        case .headingAfter(let label):
+            for path in paths(ofRole: "AXHeading", in: window) where !path.isEmpty {
+                guard let h = node(at: path, in: window), headingText(h) == label,
+                      let next = node(at: path.dropLast() + [path.last! + 1], in: window),
+                      next.role == "AXHeading", let t = nonBlank(headingText(next))
+                else { continue }
+                return t
+            }
+            return nil
         }
     }
+
+    /// The conversation name as replies give it and as matching compares it (see `chatName(_:rule:)`).
+    public func chatName(_ shown: String) -> String { RappCore.chatName(shown, rule: title) }
+
+    /// The words in the input box `input` (the element `input` finds), read the way `box` says.
+    public func boxText(_ input: UINode) -> String {
+        switch box {
+        case .value: return input.value
+        case .children: return readText(input.children)
+        }
+    }
+
+    /// Any busy sign is in the window (role must match, so the same words in the text do not count).
+    public func isBusy(_ window: UINode) -> Bool {
+        busy.contains { !findAll($0, in: window).isEmpty }
+    }
+
+    /// The title is one of this app's names for a conversation not started yet (case ignored).
+    public func isNewChat(_ title: String) -> Bool {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return newChatTitles.contains { $0.caseInsensitiveCompare(t) == .orderedSame }
+    }
+}
+
+private func nonBlank(_ s: String) -> String? {
+    s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : s
 }

@@ -1,98 +1,156 @@
 import Foundation
 
-/// 控件树的一个节点。`name` 由调用方填：有 description 取 description，否则取 title。
+/// One accessibility element as the host read it. \`name\` is AXDescription, else AXTitle.
 public struct UINode: Equatable {
     public var role: String
     public var name: String
     public var value: String
     public var children: [UINode]
+    /// The reader stopped early (too many elements, or too deep): parts of the window are missing, so nothing
+    /// read from it may be trusted. Set on the root by the host's reader.
+    public var cut = false
 
     public init(_ role: String, name: String = "", value: String = "", _ children: [UINode] = []) {
-        self.role = role
-        self.name = name
-        self.value = value
-        self.children = children
+        self.role = role; self.name = name; self.value = value; self.children = children
     }
 }
 
-/// 找节点的条件：角色（nil 是不限），加上 `name` 或 `value` 里的文字。
+/// How to find an element: the role must be equal; the name or the value must equal \`text\`
+/// (or start with it when \`prefix\`).
 public struct NodeSpec: Equatable {
-    public var role: String?
+    public var role: String
     public var text: String
     public var prefix: Bool
 
-    public init(role: String? = nil, text: String, prefix: Bool = false) {
-        self.role = role
-        self.text = text
-        self.prefix = prefix
+    public init(role: String, text: String, prefix: Bool = false) {
+        self.role = role; self.text = text; self.prefix = prefix
     }
 
-    fileprivate func matches(_ node: UINode) -> Bool {
-        if let role, node.role != role { return false }
-        return [node.name, node.value].contains { prefix ? $0.hasPrefix(text) : $0 == text }
+    func matches(_ node: UINode) -> Bool {
+        guard node.role == role else { return false }
+        if prefix { return node.name.hasPrefix(text) || node.value.hasPrefix(text) }
+        return node.name == text || node.value == text
     }
 }
 
-/// 所有匹配节点的路径（逐层的子节点下标，根是 []），按文档顺序。
+/// Paths (child indices from \`root\`) of every element that matches, in document order; the root is \`[]\`.
 public func findAll(_ spec: NodeSpec, in root: UINode) -> [[Int]] {
-    var paths: [[Int]] = []
-    func visit(_ node: UINode, _ path: [Int]) {
-        if spec.matches(node) { paths.append(path) }
-        for (index, child) in node.children.enumerated() { visit(child, path + [index]) }
+    var out: [[Int]] = []
+    func walk(_ n: UINode, _ path: [Int]) {
+        if spec.matches(n) { out.append(path) }
+        for (i, c) in n.children.enumerated() { walk(c, path + [i]) }
     }
-    visit(root, [])
-    return paths
+    walk(root, [])
+    return out
 }
 
 public func node(at path: [Int], in root: UINode) -> UINode? {
-    var current = root
-    for index in path {
-        guard current.children.indices.contains(index) else { return nil }
-        current = current.children[index]
+    var n = root
+    for i in path {
+        guard n.children.indices.contains(i) else { return nil }
+        n = n.children[i]
     }
-    return current
+    return n
 }
 
-/// 按钮、工具栏这些不是正文，整棵跳过。
-private let chromeRoles: Set<String> = ["AXButton", "AXPopUpButton", "AXCheckBox", "AXToolbar"]
+/// Controls and the input boxes: never part of what was said, whole subtree skipped.
+private let skippedRoles: Set<String> = [
+    "AXButton", "AXPopUpButton", "AXMenuButton", "AXCheckBox", "AXRadioButton",
+    "AXToolbar", "AXImage", "AXTextArea", "AXTextField",
+]
 private let inlineRoles: Set<String> = ["AXStaticText", "AXListMarker", "AXLink"]
 
-/// 正文：行内文字直接相连，其余每块一行，空行丢掉。
-public func plainText(_ nodes: [UINode]) -> String {
-    textLines(nodes).joined(separator: "\n")
+/// The text of an inline element, kept exactly as it is (spaces and indents included).
+private func inlineText(_ n: UINode) -> String {
+    if n.role == "AXLink" {
+        let inner = lines(of: n.children).joined()
+        return inner.isEmpty ? n.name : inner
+    }
+    return n.value.isEmpty ? n.name : n.value
 }
 
-private func textLines(_ nodes: [UINode]) -> [String] {
-    var lines: [String] = []
-    var run = ""
-    func flush() {
-        if !run.allSatisfy(\.isWhitespace) { lines.append(run) }
-        run = ""
-    }
-    for node in nodes {
-        if inlineRoles.contains(node.role) {
-            run += inlineText(node)
+/// Adjacent inline elements join into one line; each other element is a block of its own.
+private func lines(of nodes: [UINode]) -> [String] {
+    var out: [String] = []
+    var run: String?
+    func flush() { if let r = run { out.append(r); run = nil } }
+    for n in nodes where !skippedRoles.contains(n.role) {
+        if inlineRoles.contains(n.role) {
+            run = (run ?? "") + inlineText(n)
         } else {
             flush()
-            if chromeRoles.contains(node.role) { continue }
-            let inner = textLines(node.children)
-            // 正文里的小节标题有时只有名字，没有子节点。
-            if node.role == "AXHeading", inner.isEmpty, !node.name.isEmpty {
-                lines.append(node.name)
-            } else {
-                lines += inner
-            }
+            out += block(n)
         }
     }
     flush()
-    return lines
+    return out
 }
 
-private func inlineText(_ node: UINode) -> String {
-    if node.role == "AXLink" {
-        let inner = textLines(node.children).joined()
-        if !inner.isEmpty { return inner }
-        return node.name.isEmpty ? node.value : node.name
+private func block(_ n: UINode) -> [String] {
+    if n.role == "AXHeading" { return [headingText(n)] }
+    return lines(of: n.children)
+}
+
+/// A heading's words: its name, else the text inside it. Never its value: every app read on 2026-12-12
+/// puts the heading level ("1"…"6") there.
+func headingText(_ h: UINode) -> String {
+    isBlank(h.name) ? lines(of: h.children).joined(separator: "\n") : h.name
+}
+
+/// Paths of every element with this role, whatever its name or value, in document order; the root is `[]`.
+func paths(ofRole role: String, in root: UINode) -> [[Int]] {
+    var out: [[Int]] = []
+    func walk(_ n: UINode, _ path: [Int]) {
+        if n.role == role { out.append(path) }
+        for (i, c) in n.children.enumerated() { walk(c, path + [i]) }
     }
-    return node.value.isEmpty ? node.name : node.value
+    walk(root, [])
+    return out
+}
+
+/// Nothing but blanks (or nothing at all).
+func isBlank(_ s: String) -> Bool { s.allSatisfy(\.isWhitespace) }
+
+/// The words a reader sees in \`nodes\`, one line per block; lines with only blanks are dropped.
+public func readText(_ nodes: [UINode]) -> String {
+    lines(of: nodes).flatMap { $0.components(separatedBy: "\n") }.filter { !isBlank($0) }.joined(separator: "\n")
+}
+
+/// Whether what is in the box is exactly what was meant to go: line by line, \`\r\n\` read as \`\n\`, lines
+/// with only blanks ignored, everything else character for character.
+public func sameMessage(_ written: String, _ wanted: String) -> Bool {
+    func kept(_ s: String) -> [String] {
+        s.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n").filter { !isBlank($0) }
+    }
+    return kept(written) == kept(wanted)
+}
+
+/// The conversation shown is the one named `chat`: whole names, case and surrounding blanks ignored. A window
+/// title (`TitleRule.window`, like `rapp-probe - sotvault - Antigravity`) is compared only up to its first
+/// " - ". A title the app cut short ("…" or "..." at the end) matches a name that starts with the part before
+/// the dots (that part must not be empty). An empty `chat` matches nothing.
+/// The conversation name as replies give it and as `titleMatches` compares it: for a window title the part before
+/// the first " - " (the whole title when there is none, a trailing "..." or "…" kept), trimmed; other rules give the
+/// name as read.
+public func chatName(_ title: String, rule: TitleRule) -> String {
+    guard rule == .window else { return title }
+    var t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let dash = t.range(of: " - ") { t = String(t[..<dash.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines) }
+    return t
+}
+
+public func titleMatches(_ title: String, chat: String, rule: TitleRule) -> Bool {
+    let c = chat.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !c.isEmpty else { return false }
+    // A window title given whole (as older callers did) also matches.
+    if rule == .window, title.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(c) == .orderedSame {
+        return true
+    }
+    let t = chatName(title, rule: rule).trimmingCharacters(in: .whitespacesAndNewlines)
+    for dots in ["...", "…"] where t.hasSuffix(dots) {
+        let start = t.dropLast(dots.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !start.isEmpty else { return false }
+        return c.lowercased().hasPrefix(start.lowercased())
+    }
+    return t.caseInsensitiveCompare(c) == .orderedSame
 }
