@@ -155,7 +155,7 @@ K2. rapp 自己的快捷键只用这两组，别的一律不截【我定的】�
 | 字大、字小 | ⌘＋、⌘－ | Ctrl+Shift+＋、Ctrl+Shift+－ |
 | 打开写作面板 / 焦点来回 | ⌃⌘I | 写作面板那份文档 §10 还没定；终端里 Ctrl+I 就是 Tab，不能用 |
 
-Windows 主控台另照 Windows 的习惯（SF-261212-12，2026-12-12）：有选区时 Ctrl+C 是复制，复制后选区消失，再按一次才中断；没有选区时 Ctrl+C 仍是中断。Ctrl+V 是粘贴，不再发给程序。Linux 主控台不变。
+Windows 主控台另照 Windows 的习惯（SF-261212-12，2026-12-12）：有选区时 Ctrl+C 是复制，复制后选区消失，再按一次才中断；没有选区时 Ctrl+C 仍是中断。Ctrl+V 是粘贴，不再发给程序。Ctrl+Insert 复制、Shift+Insert 粘贴（同 Windows Terminal）。往终端里打字、粘贴会取消选区，免得留着的选区把下一次 Ctrl+C 变成复制。Linux 主控台不变。
 
 K3. Option 键当 Meta 用（发 Alt 组合），不用来打特殊字符【我定的；协议里现在没有 Alt 组合，见 §6】。
 

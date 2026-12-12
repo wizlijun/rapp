@@ -405,6 +405,39 @@ void main() {
       await t.pump(const Duration(seconds: 4));
     }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
+    testWidgets('Windows: typing clears a selection, so the next Ctrl+C interrupts (as Windows Terminal)', (t) async {
+      final copied = writes(t);
+      model.apply(scr(['abcdef']));
+      await show(t);
+      await focusStage(t);
+      await selectAbc(t);
+      await chord(t, [], LogicalKeyboardKey.keyX);
+      expect(find.byKey(const Key('term-copy')), findsNothing);
+      await chord(t, [LogicalKeyboardKey.controlLeft], LogicalKeyboardKey.keyC);
+      expect(copied, isEmpty);
+      expect(sent(), [
+        'type:x',
+        ['Ctrl-c'],
+      ]);
+      await t.pump(const Duration(seconds: 4));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    testWidgets('Windows: Ctrl+Insert copies a selection, Shift+Insert pastes', (t) async {
+      final copied = writes(t);
+      model.apply(scr(['abcdef']));
+      await show(t);
+      await focusStage(t);
+      await selectAbc(t);
+      await chord(t, [LogicalKeyboardKey.controlLeft], LogicalKeyboardKey.insert);
+      expect(copied, ['abc']);
+      expect(find.byKey(const Key('term-copy')), findsNothing, reason: 'the selection is spent, as with Ctrl+C');
+      await chord(t, [LogicalKeyboardKey.shiftLeft], LogicalKeyboardKey.insert);
+      await t.pumpAndSettle();
+      expect([for (final c in port.calls) if (c.$1 == 'paste') c.$2['data']], ['pasted']);
+      expect(sent(), isEmpty);
+      await t.pump(const Duration(seconds: 4));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
     testWidgets('Linux: Ctrl+C with a selection and Ctrl+V are still the program\'s', (t) async {
       final copied = writes(t);
       model.apply(scr(['abcdef']));
