@@ -1,0 +1,60 @@
+import XCTest
+@testable import RappCore
+
+final class AppTurnsTests: XCTestCase {
+    private func profile(_ id: String) throws -> AppProfile {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("gui/assets/app_actions.json")
+        return try XCTUnwrap(AppProfile.decodeAll(Data(contentsOf: url)).first { $0.id == id })
+    }
+
+    private let asked: [FakeTurn] = [(true, ["问"]), (false, ["答一", "答二"])]
+    private let askedTurns = [Turn(mine: true, text: "问"), Turn(mine: false, text: "答一\n答二")]
+
+    func testClaudeTurnsDropSummaryAndChrome() throws {
+        let window = claudeWindow(turns: asked)
+        XCTAssertEqual(turns(window, profile: try profile("claude-desktop")), askedTurns)
+    }
+
+    func testAntigravityTurnsStopAtResponseActions() throws {
+        let app = try profile("antigravity-app")
+        XCTAssertEqual(turns(antiWindow(turns: asked), profile: app), askedTurns)
+        // 第二轮问答：上一轮回复在工具组处结束，下一个标题照样接得上。
+        XCTAssertEqual(turns(antiWindow(turns: asked + asked), profile: app), askedTurns + askedTurns)
+    }
+
+    func testGrokTurnsSkipBotNameLabel() throws {
+        let window = grokWindow(turns: asked)
+        XCTAssertEqual(turns(window, profile: try profile("grok-bot")), askedTurns)
+    }
+
+    func testReplyAfterJoinsSeveralAssistantTurns() throws {
+        let window = grokWindow(turns: [(true, ["问"]), (false, ["一"]), (false, ["二"])])
+        let found = turns(window, profile: try profile("grok-bot"))
+        XCTAssertEqual(replyAfter("问", in: found), .reply("一\n\n二"))
+    }
+
+    func testReplyAfterForeignMessage() {
+        let found = [Turn(mine: true, text: "问"), Turn(mine: false, text: "答"), Turn(mine: true, text: "别人插的一句")]
+        XCTAssertEqual(replyAfter("问", in: found), .foreignMessage)
+    }
+
+    func testReplyAfterIgnoresOlderReply() {
+        let found = [Turn(mine: true, text: "旧问"), Turn(mine: false, text: "旧答"), Turn(mine: true, text: "新问")]
+        XCTAssertEqual(replyAfter("新问", in: found), .noReply)
+    }
+
+    func testReplyAfterMissing() {
+        XCTAssertEqual(replyAfter("问", in: []), .messageMissing)
+        XCTAssertEqual(replyAfter("问", in: [Turn(mine: false, text: "问")]), .messageMissing)
+        XCTAssertEqual(replyAfter(" \n", in: [Turn(mine: true, text: "")]), .messageMissing)
+    }
+
+    func testReplyAfterMatchesLongMessageByPrefix() {
+        let sent = String(repeating: "长 句\n", count: 80)
+        let shown = String(repeating: "长句", count: 55) + "…展开"
+        let found = [Turn(mine: true, text: shown), Turn(mine: false, text: "收到")]
+        XCTAssertEqual(replyAfter(sent, in: found), .reply("收到"))
+    }
+}

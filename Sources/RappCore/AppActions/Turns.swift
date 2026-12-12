@@ -1,0 +1,109 @@
+import Foundation
+
+/// 对话里的一轮。
+public struct Turn: Equatable {
+    public var mine: Bool
+    public var text: String
+
+    public init(mine: Bool, text: String) {
+        self.mine = mine
+        self.text = text
+    }
+}
+
+/// 窗口里的对话，按文档顺序。怎么分轮看 `profile.reply`。
+public func turns(_ window: UINode, profile: AppProfile) -> [Turn] {
+    switch profile.reply {
+    case .turns: return messageGroups(window)
+    case .headingSpans: return headingSpans(window)
+    case .stampedGroups:
+        guard let bot = profile.conversationTitle(in: window) else { return [] }
+        return stampedGroups(window, bot: bot)
+    }
+}
+
+/// Claude：一个 `Message N of M` 组是一轮，里面的标题说是谁发的。
+private func messageGroups(_ node: UINode) -> [Turn] {
+    if node.role == "AXGroup", matches(node.name, "^Message \\d+ of \\d+$") {
+        if !findAll(NodeSpec(role: "AXHeading", text: "You said:", prefix: true), in: node).isEmpty {
+            return [Turn(mine: true, text: plainText(node.children))]
+        }
+        if !findAll(NodeSpec(role: "AXHeading", text: "Claude responded:", prefix: true), in: node).isEmpty {
+            return [Turn(mine: false, text: plainText(node.children))]
+        }
+    }
+    return node.children.flatMap(messageGroups)
+}
+
+/// Antigravity：没有一轮一组，从说话人标题起的一段兄弟节点是一轮。
+private func headingSpans(_ node: UINode) -> [Turn] {
+    var found: [Turn] = []
+    var mine: Bool?
+    var span: [UINode] = []
+    func close() {
+        guard let who = mine else { return }
+        // 我那段里，按钮前的那个文字是发送时间。
+        if who, let button = span.firstIndex(where: { $0.role == "AXButton" }),
+           button > 0, span[button - 1].role == "AXStaticText" {
+            span.remove(at: button - 1)
+        }
+        found.append(Turn(mine: who, text: plainText(span)))
+        mine = nil
+        span = []
+    }
+    for child in node.children {
+        if child.role == "AXHeading", child.name == "You said" || child.name == "Agent said" {
+            close()
+            mine = child.name == "You said"
+        } else if child.role == "AXGroup", child.name == "Response actions" {
+            close()
+        } else if mine != nil {
+            span.append(child)
+        } else {
+            found += headingSpans(child)
+        }
+    }
+    close()
+    return found
+}
+
+/// Grok Bot：`You 时间` / `<bot> 时间` 组是一轮，正文在里面同一前缀、不带时间的组里。
+private func stampedGroups(_ node: UINode, bot: String) -> [Turn] {
+    let stamp = "^(You|\(NSRegularExpression.escapedPattern(for: bot))) \\d{1,2}:\\d{2}(:\\d{2})?( [AP]M)?$"
+    if node.role == "AXGroup", matches(node.name, stamp) {
+        let mine = node.name.hasPrefix("You ")
+        let prefix = mine ? "You " : bot + " "
+        func bodies(_ node: UINode) -> [String] {
+            if node.role == "AXGroup", node.name.hasPrefix(prefix), !matches(node.name, stamp) {
+                return [plainText(Array(node.children.dropFirst()))] // 第一个子节点是名字标签
+            }
+            return node.children.flatMap(bodies)
+        }
+        return [Turn(mine: mine, text: node.children.flatMap(bodies).joined(separator: "\n"))]
+    }
+    return node.children.flatMap { stampedGroups($0, bot: bot) }
+}
+
+private func matches(_ text: String, _ pattern: String) -> Bool {
+    text.range(of: pattern, options: .regularExpression) != nil
+}
+
+public enum ReplyLookup: Equatable {
+    case messageMissing, foreignMessage, noReply
+    case reply(String)
+}
+
+/// 本次发的话后面的回复。
+public func replyAfter(_ sent: String, in turns: [Turn]) -> ReplyLookup {
+    // 长消息 app 可能截断显示，所以只比去掉空白后的前 100 字。
+    func key(_ text: String) -> String { String(text.filter { !$0.isWhitespace }.prefix(100)) }
+    let wanted = key(sent)
+    guard !wanted.isEmpty, let at = turns.lastIndex(where: { $0.mine && key($0.text) == wanted }) else {
+        return .messageMissing
+    }
+    let later = turns[(at + 1)...]
+    if later.contains(where: \.mine) { return .foreignMessage }
+    // 还没出字的回复（只有按钮、摘要）不算回复。
+    let reply = later.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
+    return reply.isEmpty ? .noReply : .reply(reply)
+}
