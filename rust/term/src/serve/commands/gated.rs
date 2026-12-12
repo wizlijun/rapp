@@ -290,7 +290,7 @@ impl Worker {
     }
 
     /// `ask` (rapp app commands spec): may the command run in the caller's terminal use `req.key` for `req.text`? Ok at
-    /// once for the Host Agent terminal when it asks a grant (`req.grant`) and the key is let through; else a card on the
+    /// once, with `trusted`, for the Host Agent terminal when it asks a grant (`req.grant`) and the key is let through; else a card on the
     /// caller's own terminal, answered as any card, that only its terminal going or its time running out voids. Allowed, it
     /// types nothing anywhere, and a grant card lets the key through from then on. Cards off: denied, never asked.
     pub(in crate::serve) async fn ask(&self, who: Option<Asker<'_>>, req: &AskReq, gone: impl Future<Output = ()>) -> Value {
@@ -343,7 +343,8 @@ impl Worker {
                 host: Some(true),
                 ..Default::default()
             });
-            return json!({ "ok": true });
+            // No card: the asker's record says it was let through, not said yes to.
+            return json!({ "ok": true, "trusted": true });
         }
         if let Some(old) = self.gate.waiting(&target) {
             // The same command with other words: what was asked before is no longer what it wants.

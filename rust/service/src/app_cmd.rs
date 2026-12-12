@@ -541,8 +541,8 @@ fn row<'a>(ls: &'a Value, id: &str) -> &'a Value {
 }
 
 /// Whether the owner lets the send `args` (`text` to `chat`, `hold`) go to the app `app` (its row of `ls`) of the device
-/// `device` (its id, and what it is called here), asked on the caller's terminal here: how they said yes (`trusted`: the Host
-/// had it let through, and no card was put up; `approved`), or why it is not to go. An app not running is not asked about. A
+/// `device` (its id, and what it is called here), asked on the caller's terminal here: how they said yes (`trusted`: serve says
+/// the Host had it let through, and no card was put up; `approved`), or why it is not to go. An app not running is not asked about. A
 /// grant card unless the app wants each send confirmed. Nothing here is begun: an asker that goes takes the card with it.
 async fn nod(state: &Arc<State>, (device, called): (&str, &str), app: &Value, args: &Value, who: &Who) -> Result<&'static str, Value> {
     if app["running"] == false {
@@ -573,8 +573,8 @@ async fn nod(state: &Arc<State>, (device, called): (&str, &str), app: &Value, ar
         Err(_) => json!({"error": "off"}),
     };
     if r.as_object().and_then(|o| o.get("ok")) == Some(&json!(true)) {
-        // A grant card says what came of the grant; only the Host's own grant goes without one.
-        return Ok(if grant && host && r.get("granted").is_none() { "trusted" } else { "approved" });
+        // Serve says so when no card was put up: the Host had the app let through.
+        return Ok(if r["trusted"] == true { "trusted" } else { "approved" });
     }
     Err(match r["error"].as_str() {
         Some("denied") if r["why"] == "off" => fail("denied", 6, CARDS_OFF),
@@ -590,8 +590,8 @@ async fn nod(state: &Arc<State>, (device, called): (&str, &str), app: &Value, ar
     })
 }
 
-/// What the terminal `term` of this device is called, and whether it is the Host's; [`SOME_TERM`], not the Host, when that cannot
-/// be told.
+/// What the terminal `term` of this device is called, and whether it is the Host's, for the card's title only; [`SOME_TERM`], not
+/// the Host, when that cannot be told.
 async fn called_here(state: &Arc<State>, term: &str) -> (String, bool) {
     let r = timeout(LOOK_WAIT, crate::term::local(state, &json!({"op": "told"}), LOOK_WAIT)).await.unwrap_or_default();
     let found = r["terms"].as_array().and_then(|all| all.iter().find(|t| t["id"] == term));
@@ -1705,8 +1705,9 @@ exit "$(cat "$d/app-$verb.code")"
         app(&d, read()).await;
         asks(&mut d);
 
-        // The Host, let through: no card, and the record says so.
+        // The Host, let through: no card, and serve says so; the record has it.
         says.lock().unwrap().host = true;
+        says.lock().unwrap().ask = json!({"ok": true, "trusted": true});
         let mut cmd = send("二");
         cmd["hold"] = json!(30);
         assert_eq!(app(&d, cmd).await["code"], 0);
@@ -1722,6 +1723,17 @@ exit "$(cat "$d/app-$verb.code")"
         assert_eq!(app(&d, cmd).await["code"], 0);
         assert_eq!(asks(&mut d)[0]["hold"], 100);
         assert_eq!(records(&d).pop().unwrap()["approval"], "approved");
+        app(&d, read()).await;
+
+        // A yes without `trusted` was a card, whoever asked: the service does not guess.
+        says.lock().unwrap().ask = json!({"ok": true});
+        assert_eq!(app(&d, send("四")).await["code"], 0);
+        assert_eq!(records(&d).pop().unwrap()["approval"], "approved");
+        app(&d, read()).await;
+        says.lock().unwrap().host = false;
+        says.lock().unwrap().ask = json!({"ok": true, "trusted": true});
+        assert_eq!(app(&d, send("五")).await["code"], 0);
+        assert_eq!(records(&d).pop().unwrap()["approval"], "trusted");
     }
 
     #[tokio::test]

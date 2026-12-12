@@ -4643,7 +4643,8 @@ async fn the_host_with_the_key_open_gets_no_card() {
     let w = Worker::start_gated(root.path()).await;
     let (_h, host) = window(&w, "host", CAT).await;
     one(&w, json!({"op": "mark_host", "term": host})).await;
-    assert_eq!(one(&w, ask_req(Some(&host), true, "hi", 1)).await, json!({"ok": true}));
+    // It says that it went without a card: the service's record has it as let through.
+    assert_eq!(one(&w, ask_req(Some(&host), true, "hi", 1)).await, json!({"ok": true, "trusted": true}));
     assert!(row_of(&w, &host).await["card"].is_null());
     let l = audit_lines(root.path()).pop().unwrap();
     assert_eq!((&l["decision"], &l["via"], &l["kind"], &l["by"], &l["host"]), (&json!("open"), &json!("app"), &json!([APP_KEY]), &json!([APP_KEY]), &json!(true)), "{l}");
@@ -4684,7 +4685,7 @@ async fn an_allowed_grant_card_opens_the_key() {
     assert_eq!(trusted(root.path()), [APP_KEY]);
     assert_eq!(one(&w, ask_req(Some(&host), true, "hi", 1)).await, json!({"ok": true, "granted": true}));
     // Another text: open now, no card.
-    assert_eq!(one(&w, ask_req(Some(&host), true, "something else", 1)).await, json!({"ok": true}));
+    assert_eq!(one(&w, ask_req(Some(&host), true, "something else", 1)).await, json!({"ok": true, "trusted": true}));
     let lines = audit_lines(root.path());
     let decided: Vec<&str> = lines.iter().map(|l| l["decision"].as_str().unwrap()).collect();
     assert!(decided.contains(&"allowed_once") && decided.contains(&"opened") && decided.last() == Some(&"open"), "{lines:?}");
