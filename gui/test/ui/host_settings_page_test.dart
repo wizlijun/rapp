@@ -271,13 +271,13 @@ Map<String, dynamic> profile() => {
     };
 
 Future<void> show(WidgetTester tester, FakeLink link,
-    {Size size = const Size(1194, 834), Widget? home, Map<String, dynamic> Function()? prof}) async {
+    {Size size = const Size(1194, 834), Widget? home, Map<String, dynamic> Function()? prof, TargetPlatform platform = TargetPlatform.iOS}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final profiles = HostProfiles((id, tag) async => (prof ?? profile)());
   await tester.pumpWidget(MaterialApp(
-    theme: themeDataFor(RappTheme.avatar, textSize: 15, platform: TargetPlatform.iOS),
+    theme: themeDataFor(RappTheme.avatar, textSize: 15, platform: platform),
     builder: (_, child) => HostProfilesScope(profiles: profiles, child: HostSettingsScope(link: link, child: child!)),
     home: home ?? const HostSettingsPage('dev1'),
   ));
@@ -498,6 +498,73 @@ void main() {
       expectFits(tester, name);
     }
     expect(find.text('盯着的文件'), findsOneWidget);
+  });
+
+  group('pad landscape (SF-261212-14/15)', () {
+    /// The page on a pad [size], with its safe area.
+    Future<void> pad(WidgetTester tester, Size size, FakeViewPadding safe) async {
+      tester.view.padding = safe;
+      await show(tester, FakeLink(), size: size);
+    }
+
+    double x(WidgetTester tester, String s) => tester.getTopLeft(find.text(s).first).dx;
+
+    for (final (what, size, safe) in const [
+      ('Duo unfolded', Size(951, 669), FakeViewPadding(bottom: 34)),
+      ('Duo unfolded, side insets', Size(951, 669), FakeViewPadding(right: 84, bottom: 34)),
+      ('iPad mini', Size(1133, 744), FakeViewPadding(top: 32, bottom: 20)),
+      ('iPad A16', Size(1180, 820), FakeViewPadding(top: 32, bottom: 20)),
+      ('iPad Pro 11', Size(1210, 834), FakeViewPadding(top: 32, bottom: 20)),
+    ]) {
+      testWidgets('$what: every tab in two columns on one screen', (tester) async {
+        await pad(tester, size, safe);
+        final profileTab = tab('档案').evaluate().isNotEmpty;
+        expect(profileTab, size.width < hostWideAt);
+        // The band is one row: the numbers beside the name, not under it.
+        expect(tester.getCenter(find.text('今天工时')).dy - tester.getCenter(find.byKey(const Key('host-name'))).dy, lessThan(40));
+        expect(find.textContaining('14 天在岗'), findsOneWidget);
+        expectFits(tester, '巡检');
+        expect(x(tester, '定时任务'), greaterThan(x(tester, '巡检回路') + 300));
+        await tester.tap(tab('岗位'));
+        await tester.pump();
+        expectFits(tester, '岗位');
+        expect(x(tester, '盯着的文件'), greaterThan(x(tester, 'Host 目录') + 300));
+        if (profileTab) {
+          await tester.tap(tab('档案'));
+          await tester.pump();
+          expectFits(tester, '档案');
+          expect(x(tester, '工作量'), greaterThan(x(tester, '身份') + 300));
+        }
+        await tester.tap(tab(soulTab));
+        await tester.pump();
+        expectFits(tester, soulTab);
+        expect(find.byType(StepSlider), findsNWidgets(12));
+        for (final s in tester.widgetList<StepSlider>(find.byType(StepSlider))) {
+          expect(tester.getSize(find.byKey(s.key!)).height, greaterThanOrEqualTo(40));
+        }
+        // Beside the sliders, or the groups two by two with the radar under them: never one long column.
+        final radar = tester.getRect(find.byKey(const Key('soul-radar')));
+        final first = tester.getRect(find.byKey(Key('soul-group-${soulGroups[0].name}')));
+        final second = tester.getRect(find.byKey(Key('soul-group-${soulGroups[1].name}')));
+        expect(radar.left >= first.right || second.left >= first.right, isTrue);
+      });
+    }
+
+    for (final (what, size) in const [('iPad', Size(834, 1194)), ('Duo', Size(669, 951))]) {
+      testWidgets('$what portrait stays one column', (tester) async {
+        await show(tester, FakeLink(), size: size);
+        expect(tab('档案'), findsOneWidget);
+        expect(x(tester, '工作量'), x(tester, '身份'));
+        await tester.tap(tab('巡检'));
+        await tester.pump();
+        expect(x(tester, '定时任务'), x(tester, '巡检回路'));
+      });
+    }
+
+    testWidgets('a narrow landscape Mac window stays one column', (tester) async {
+      await show(tester, FakeLink(), size: const Size(951, 669), platform: TargetPlatform.macOS);
+      expect(x(tester, '工作量'), x(tester, '身份'));
+    });
   });
 
   testWidgets('the band: name, version, chips and numbers', (tester) async {
