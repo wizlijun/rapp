@@ -1287,7 +1287,15 @@ fn tick_sync(shared: &Shared, tick: impl FnOnce(&mut Emu)) {
 /// may be in a slow write to it, and this runs on the main loop; the next tick tries again.
 fn resize_window<W: Write>(window: &Mutex<Window<W>>, shared: &Shared) {
     if ignores_resize(shared) {
-        let handed = shared.fit.lock().unwrap_or_else(|e| e.into_inner()).hand_to_actor();
+        let handed = {
+            let mut f = shared.fit.lock().unwrap_or_else(|e| e.into_inner());
+            // A reset asked on the host itself is made there: nobody to hand it to.
+            let size = f.hand_to_actor();
+            // Last: one size is handed at a time, and a reset asked for by hand wins.
+            let reset = f.hand_reset();
+            f.take_reset();
+            size | reset
+        };
         if handed {
             // Wakes the viewers: the actor's sends the size on to its service.
             shared.rev.send_modify(|r| *r += 1);

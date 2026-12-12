@@ -169,7 +169,7 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
         match asked {
             Some(a) => {
                 self.asked = a.seq;
-                self.put(&Out::Window { cols: a.cols, rows: a.rows }).await
+                self.put(&Out::Window { cols: a.cols, rows: a.rows, home: a.home }).await
             }
             None => Ok(()),
         }
@@ -320,7 +320,8 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
             | In::Keys { pane: p, .. }
             | In::Type { pane: p, .. }
             | In::History { pane: p, .. }
-            | In::Wheel { pane: p, .. } => Some(p),
+            | In::Wheel { pane: p, .. }
+            | In::Reset { pane: p } => Some(p),
             _ => None,
         };
         if target.is_some_and(|p| p != PANE) {
@@ -375,6 +376,10 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
                     self.ended().await?;
                     return Ok(false);
                 }
+            }
+            In::Reset { .. } => {
+                // Not input either: the window is put back by hand (SF-261211-03); the holder's tick writes it.
+                self.shared.fit.lock().unwrap_or_else(|e| e.into_inner()).reset(Some(self.conn));
             }
             In::History { before, lines, .. } => {
                 let rows = self.shared.emu.lock().unwrap_or_else(|e| e.into_inner()).history(before, lines);

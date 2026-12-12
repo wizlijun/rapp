@@ -841,6 +841,12 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     await _remoteRequest({'cmd': 'term_front', 'term': term});
   }
 
+  /// Puts this machine's text terminal [term]'s window at the top left of its screen and the standard size
+  /// (SF-261211-03). Errors as [termFront]'s.
+  Future<void> termReset(String term) async {
+    await _remoteRequest({'cmd': 'term_reset', 'term': term});
+  }
+
   /// Keeps this machine's terminal apps in the order [apps]; [localTerms] has it at once, before the watch sends it.
   Future<void> setTermApps(List<String> apps) async {
     await _remoteRequest({'cmd': 'set_term_apps', 'apps': apps});

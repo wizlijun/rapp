@@ -1421,6 +1421,17 @@ async fn front_worker() -> (Worker, std::path::PathBuf) {
     (Worker::start_with(dir, None, None, Some(&script)).await, log)
 }
 
+/// The reset asked for on the host itself: no console views the terminal.
+#[tokio::test]
+async fn reset_sends_the_window_home() {
+    let w = Worker::start(None).await;
+    let (win, id) = window(&w, "t", &["/bin/cat"]).await;
+    assert_eq!(one(&w, json!({"op": "reset", "term": id})).await, json!({"ok": true}));
+    win.wait_output("\x1b[3;0;0t\x1b[8;24;80t");
+    assert_eq!(one(&w, json!({"op": "reset", "term": "term:pty:nobody"})).await, json!({"error": "not-found"}));
+    w.stop().await;
+}
+
 #[tokio::test]
 async fn front_raises_the_holders_tty() {
     let (w, log) = front_worker().await;

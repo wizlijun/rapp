@@ -242,11 +242,11 @@ fn conn(mut s: TcpStream, token: &str, config_path: &str) {
             };
             send(&mut s, &v);
         }
-        Some("front") => {
+        Some(verb @ ("front" | "reset")) => {
             let v = match cfg {
                 Err(e) => json!({"error":e}),
                 Ok(_) => {
-                    log(&format!("front {req}"));
+                    log(&format!("{verb} {req}"));
                     if req["term"] == "term:pty:gone" { json!({"error":"not-found"}) } else { json!({"ok":true}) }
                 }
             };
