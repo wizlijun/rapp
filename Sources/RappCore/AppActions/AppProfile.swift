@@ -14,7 +14,8 @@ public enum ReplyStyle: String, Equatable { case turns, headingSpans, stampedGro
 
 /// 一个 app 的参数。步骤写在代码里，这里只有各家不一样的地方。
 public struct AppProfile: Equatable {
-    public var id, bundleId, tested: String
+    /// `name` 是界面上给人看的名字。
+    public var id, name, bundleId, tested: String
     public var input, send: NodeSpec
     public var write: WriteMethod
     public var title: TitleRule
@@ -23,13 +24,28 @@ public struct AppProfile: Equatable {
     public var busy: [NodeSpec]
     public var activateAfterRestore: Bool
 
-    public init(id: String, bundleId: String, tested: String, input: NodeSpec, send: NodeSpec,
+    public init(id: String, name: String, bundleId: String, tested: String, input: NodeSpec, send: NodeSpec,
                 write: WriteMethod, title: TitleRule, multiline: Bool, bmpOnly: Bool,
                 reply: ReplyStyle, busy: [NodeSpec], activateAfterRestore: Bool) {
-        self.id = id; self.bundleId = bundleId; self.tested = tested; self.input = input
+        self.id = id; self.name = name; self.bundleId = bundleId; self.tested = tested; self.input = input
         self.send = send; self.write = write; self.title = title; self.multiline = multiline
         self.bmpOnly = bmpOnly; self.reply = reply; self.busy = busy
         self.activateAfterRestore = activateAfterRestore
+    }
+
+    /// 是不是在说这个 app：`id`、`name` 或 `name` 的第一个词，不分大小写，不计空格和连字符。
+    public func matches(_ query: String) -> Bool {
+        func key(_ text: some StringProtocol) -> String {
+            text.lowercased().filter { !$0.isWhitespace && $0 != "-" }
+        }
+        let wanted = key(query)
+        let first = name.split(separator: " ").first.map { key($0) }
+        return !wanted.isEmpty && (wanted == key(id) || wanted == key(name) || wanted == first)
+    }
+
+    /// app 还在忙：任一忙标志在。按角色认，正文里写着同样的字不算。
+    public func isBusy(_ window: UINode) -> Bool {
+        busy.contains { !findAll($0, in: window).isEmpty }
     }
 
     /// 这段话发不了的原因；能发返回 nil。
@@ -94,7 +110,8 @@ extension AppProfile {
     }
 
     private static func decode(_ value: RuleValue) throws -> AppProfile {
-        AppProfile(id: try string(value, "id"), bundleId: try string(value, "bundleId"),
+        AppProfile(id: try string(value, "id"), name: try string(value, "name"),
+                   bundleId: try string(value, "bundleId"),
                    tested: try string(value, "tested"),
                    input: try spec(value["input"]), send: try spec(value["send"]),
                    write: try need(WriteMethod(rawValue: string(value, "write"))),

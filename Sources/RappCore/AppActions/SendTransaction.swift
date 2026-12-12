@@ -6,6 +6,7 @@ public protocol AppDriver: AnyObject {
     func window() -> UINode?
     var isMinimized: Bool { get }
     func restore()
+    func minimize()
     /// 激活目标 app，马上切回原来的前台。
     func activateAndReturn()
     /// 最近 60 秒有人在这个 app 里打过字或点过；不算自己投的事件。
@@ -29,6 +30,8 @@ public enum SendStep: String { case text, window, input, chat, empty, write, sen
 public enum SendOutcome: Equatable {
     case sent(title: String, wasMinimized: Bool)
     case humanBusy
+    /// app 自己还在忙（出字、等确认），什么都没写。
+    case appBusy
     /// `detail` 是给人看的中文。
     case failed(SendStep, CheckResult, detail: String)
 }
@@ -71,6 +74,7 @@ private struct SendTransaction {
             return .failed(.input, .rejected, detail: "没找到唯一的输入框，一个字都没写")
         }
         if let problem = chatProblem(start.window) { return .failed(.chat, .rejected, detail: problem) }
+        if profile.isBusy(start.window) { return .appBusy }
         if !start.empty { return .humanBusy }
 
         write(start)

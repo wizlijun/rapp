@@ -3,6 +3,7 @@
   "apps": [
     {
       "id": "claude-desktop",
+      "name": "Claude",
       "bundleId": "com.anthropic.claudefordesktop",
       "tested": "19.9903.1",
       "input": { "role": "AXTextArea", "text": "Write your prompt to Claude" },
@@ -17,6 +18,7 @@
     },
     {
       "id": "antigravity-app",
+      "name": "Antigravity",
       "bundleId": "com.google.antigravity",
       "tested": "2.39.0",
       "input": { "role": "AXTextArea", "text": "Message input" },
@@ -31,6 +33,7 @@
     },
     {
       "id": "grok-bot",
+      "name": "Grok Bot",
       "bundleId": "com.anysphere.sand",
       "tested": "1.11.1",
       "input": { "role": "AXTextArea", "text": "Prompt" },

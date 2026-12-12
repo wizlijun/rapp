@@ -15,23 +15,35 @@ final class AppProfileTests: XCTestCase {
     func testShippedProfilesDecode() throws {
         let send = NodeSpec(role: "AXButton", text: "Send message")
         XCTAssertEqual(try shipped(), [
-            AppProfile(id: "claude-desktop", bundleId: "com.anthropic.claudefordesktop", tested: "19.9903.1",
+            AppProfile(id: "claude-desktop", name: "Claude", bundleId: "com.anthropic.claudefordesktop", tested: "19.9903.1",
                        input: NodeSpec(role: "AXTextArea", text: "Write your prompt to Claude"), send: send,
                        write: .setValue, title: .headingAfter("Claude"), multiline: true, bmpOnly: false,
                        reply: .turns, busy: [NodeSpec(role: "AXButton", text: "Stop response"),
                               NodeSpec(role: "AXButton", text: "Allow for this session")],
                        activateAfterRestore: false),
-            AppProfile(id: "antigravity-app", bundleId: "com.google.antigravity", tested: "2.39.0",
+            AppProfile(id: "antigravity-app", name: "Antigravity", bundleId: "com.google.antigravity", tested: "2.39.0",
                        input: NodeSpec(role: "AXTextArea", text: "Message input"), send: send,
                        write: .type, title: .window, multiline: false, bmpOnly: true,
                        reply: .headingSpans, busy: [NodeSpec(role: "AXButton", text: "Cancel (", prefix: true),
                               NodeSpec(role: "AXStaticText", text: "Agent working")],
                        activateAfterRestore: true),
-            AppProfile(id: "grok-bot", bundleId: "com.anysphere.sand", tested: "1.11.1",
+            AppProfile(id: "grok-bot", name: "Grok Bot", bundleId: "com.anysphere.sand", tested: "1.11.1",
                        input: NodeSpec(role: "AXTextArea", text: "Prompt"), send: send,
                        write: .setValue, title: .firstHeading, multiline: true, bmpOnly: false,
                        reply: .stampedGroups, busy: [], activateAfterRestore: false),
         ])
+    }
+
+    func testProfileNames() throws {
+        let apps = try shipped()
+        for (query, id) in [("claude", "claude-desktop"), ("Grok Bot", "grok-bot"), ("grokbot", "grok-bot"),
+                            ("grok", "grok-bot"), ("antigravity-app", "antigravity-app"),
+                            ("antigravity", "antigravity-app")] {
+            XCTAssertEqual(apps.filter { $0.matches(query) }.map(\.id), [id], query)
+        }
+        for query in ["gpt", "bot", "", " - "] {
+            XCTAssertEqual(apps.filter { $0.matches(query) }.map(\.id), [], query)
+        }
     }
 
     func testOtherVersionsAndBrokenDataThrow() {
@@ -58,7 +70,7 @@ final class AppProfileTests: XCTestCase {
     func testPrefixOfWrongTypeThrows() throws {
         func document(_ extra: String) -> Data {
             Data("""
-            {"version":1,"apps":[{"id":"x","bundleId":"b","tested":"1",
+            {"version":1,"apps":[{"id":"x","name":"X","bundleId":"b","tested":"1",
               "input":{"role":"AXTextArea","text":"i"},"send":{"role":"AXButton","text":"s"\(extra)},
               "write":"type","title":{"rule":"window"},"multiline":true,"bmpOnly":false,
               "reply":"turns","busy":[],"activateAfterRestore":false}]}

@@ -48,8 +48,7 @@ public struct ReplyWatch {
         case .foreignMessage: return .foreignMessage
         case .messageMissing, .noReply: return restart()
         }
-        // 忙标志按角色认，正文里写着同样的字不算。
-        if profile.busy.contains(where: { !findAll($0, in: window).isEmpty }) { return restart() }
+        if profile.isBusy(window) { return restart() }
 
         if reads == 0 || reply != text {
             text = reply

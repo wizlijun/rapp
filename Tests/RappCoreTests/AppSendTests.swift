@@ -11,6 +11,8 @@ private final class FakeDriver: AppDriver {
     var noWindow = false
     var isMinimized = false
     var appBusy = false
+    /// app 自己还在出字（和 `appBusy` 的「有人在用」不是一回事）。
+    var replying = false
     var idle: Double = 600
     var calls: [String] = []
 
@@ -45,7 +47,7 @@ private final class FakeDriver: AppDriver {
         if noWindow { return nil }
         var window = app == "antigravity-app"
             ? antiWindow(title: title, turns: turns, input: input)
-            : claudeWindow(title: title, turns: turns, input: input)
+            : claudeWindow(title: title, turns: turns, busy: replying, input: input)
         if let inputLabel {
             let at = window.children.firstIndex { $0.role == "AXTextArea" }!
             window.children[at].name = inputLabel
@@ -94,6 +96,8 @@ private final class FakeDriver: AppDriver {
         if !sendSwallows { turns.append((true, input.split(separator: "\n").map(String.init))) }
         input = ""
     }
+
+    func minimize() { calls.append("minimize"); isMinimized = true }
 
     func clear(at path: [Int]) {
         calls.append("clear")
@@ -157,6 +161,16 @@ final class AppSendTests: XCTestCase {
         let driver = FakeDriver()
         assertFailed(try send(chat: "别的对话", to: driver), .chat, .rejected, detail: "随便聊聊")
         XCTAssertEqual(driver.calls, [])
+    }
+
+    func testBusyAppIsLeftAlone() throws {
+        let driver = FakeDriver()
+        driver.turns = [(true, ["早"])]
+        driver.replying = true
+        driver.input = "写了一半" // 在忙先于查草稿
+        XCTAssertEqual(try send(to: driver), .appBusy)
+        XCTAssertEqual(driver.calls, [])
+        XCTAssertEqual(driver.input, "写了一半")
     }
 
     func testHalfTypedDraftIsLeftAlone() throws {
