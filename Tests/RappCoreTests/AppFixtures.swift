@@ -172,3 +172,154 @@ func shippedProfile(_ id: String) throws -> AppProfile {
 func claudeProfile() throws -> AppProfile { try shippedProfile("claude-desktop") }
 func antiProfile() throws -> AppProfile { try shippedProfile("antigravity-app") }
 func grokProfile() throws -> AppProfile { try shippedProfile("grok-bot") }
+
+
+// MARK: - Fake driver
+
+/// What the code under test asked the fake driver to do (reads and pauses are not listed).
+enum FakeCall: Equatable {
+    case restore, minimize, activateAndReturn, focus, press
+    case setValue(String)
+    case type(String)
+    case backspace(Int)
+}
+
+/// A pretend app window for `performSend` and the request tests: the window is rebuilt from its state on every
+/// `snapshot()` with the fake windows above, and every action changes that state the way the real app would.
+final class FakeDriver: AppDriver {
+    enum App { case claude, anti, grok }
+
+    let app: App
+    // The window.
+    var title: String?
+    var turns: [FakeTurn]
+    /// Claude: "Stop response" shown; Antigravity: "Agent working"; Grok Bot has no sign.
+    var busy = false
+    var input: String
+    var hasWindow = true
+    var isMinimized = false
+    var showSendButton = true
+    // What goes wrong.
+    /// `setValue` says yes and changes nothing (Antigravity).
+    var setValueIgnored = false
+    /// Typing loses everything outside the BMP (emoji, rare characters).
+    var typeDropsAstral = false
+    /// The next this many writes (`setValue` or `type`) lose their last character.
+    var lossyWrites = 0
+    var focusFails = false
+    var backspaceIgnored = false
+    var pressClearsBox = true
+    var pressAddsTurn = true
+    /// Values handed out one per call; the last one repeats.
+    var idle: [Double] = [600]
+    var frontmost: [Bool] = [false]
+    /// Runs before snapshot number n (1-based) is built.
+    var beforeSnapshot: ((Int) -> Void)?
+    /// Runs after each action has taken effect.
+    var afterCall: ((FakeCall) -> Void)?
+    var onPause: ((Double) -> Void)?
+    // What happened.
+    private(set) var calls: [FakeCall] = []
+    private(set) var pauses: [Double] = []
+    private(set) var snapshots = 0
+    private var focused = false
+    /// Antigravity after a restore: typing goes nowhere until the app is activated once.
+    private var restoredNotActivated = false
+
+    init(_ app: App, title: String?, turns: [FakeTurn] = [], input: String = "") {
+        self.app = app; self.title = title; self.turns = turns; self.input = input
+    }
+
+    func window() -> UINode {
+        var w: UINode
+        switch app {
+        case .claude: w = claudeWindow(title: title, turns: turns, busy: busy ? ["Stop response"] : [], input: input)
+        case .anti: w = antiWindow(title: title, turns: turns, working: busy, input: input)
+        case .grok: w = grokWindow(bot: title, turns: turns, input: input)
+        }
+        if !showSendButton || isMinimized { w = w.removingAll { $0.role == "AXButton" && $0.name == "Send message" } }
+        // Minimized: the tree is not kept up to date; the input box cannot be read.
+        if isMinimized { w = w.removingAll { $0.role == "AXTextArea" } }
+        return w
+    }
+
+    private func next<T>(_ values: inout [T]) -> T { values.count > 1 ? values.removeFirst() : values[0] }
+    private func isInput(_ path: [Int]) -> Bool { node(at: path, in: window())?.role == "AXTextArea" }
+    private func isSend(_ path: [Int]) -> Bool {
+        guard let n = node(at: path, in: window()) else { return false }
+        return n.role == "AXButton" && n.name == "Send message"
+    }
+    private func lossy(_ text: String) -> String {
+        guard lossyWrites > 0 else { return text }
+        lossyWrites -= 1
+        return String(text.dropLast())
+    }
+    private func record(_ call: FakeCall) { calls.append(call) }
+
+    // MARK: AppDriver
+
+    func snapshot() -> UINode? {
+        snapshots += 1
+        beforeSnapshot?(snapshots)
+        return hasWindow ? window() : nil
+    }
+
+    var isFrontmost: Bool { next(&frontmost) }
+    func humanIdleSeconds() -> Double { next(&idle) }
+
+    func restore() {
+        record(.restore); defer { afterCall?(.restore) }
+        isMinimized = false
+        if app == .anti { restoredNotActivated = true }
+    }
+
+    func minimize() {
+        record(.minimize); defer { afterCall?(.minimize) }
+        isMinimized = true
+    }
+
+    func activateAndReturn() {
+        record(.activateAndReturn); defer { afterCall?(.activateAndReturn) }
+        restoredNotActivated = false
+    }
+
+    func setValue(_ text: String, at path: [Int]) -> Bool {
+        record(.setValue(text)); defer { afterCall?(.setValue(text)) }
+        guard isInput(path) else { return false }
+        if !setValueIgnored { input = lossy(text) }
+        return true
+    }
+
+    func focus(_ path: [Int]) -> Bool {
+        record(.focus); defer { afterCall?(.focus) }
+        focused = !focusFails && isInput(path)
+        return focused
+    }
+
+    func type(_ text: String) {
+        record(.type(text)); defer { afterCall?(.type(text)) }
+        guard focused, !restoredNotActivated else { return }
+        var typed = lossy(text)
+        if typeDropsAstral { typed = String(String.UnicodeScalarView(typed.unicodeScalars.filter { $0.value <= 0xFFFF })) }
+        input += typed
+    }
+
+    func backspace(_ count: Int) {
+        record(.backspace(count)); defer { afterCall?(.backspace(count)) }
+        guard focused, !backspaceIgnored else { return }
+        input = String(String.UnicodeScalarView(input.unicodeScalars.dropLast(count)))
+    }
+
+    func press(_ path: [Int]) -> Bool {
+        record(.press); defer { afterCall?(.press) }
+        guard isSend(path) else { return false }
+        if pressAddsTurn { turns.append((mine: true, paragraphs: input.components(separatedBy: "\n"))) }
+        if pressClearsBox { input = "" }
+        return true
+    }
+
+    func pause(_ seconds: Double) {
+        pauses.append(seconds)
+        onPause?(seconds)
+    }
+}
