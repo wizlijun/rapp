@@ -69,6 +69,7 @@ const TABLE: &[Resume] = &[
         how: How::Append("--continue", &["-c", "--continue", "-r", "--resume", "--session-id"]),
         value_options: &[
             "--model",
+            "--effort",
             "--permission-mode",
             "--add-dir",
             "--settings",
@@ -479,6 +480,14 @@ pub fn line(argv: &[String], shell: &str, utf8: &dyn Fn() -> bool) -> Option<Str
     crate::serve::commands::quote_words_for(argv, shell).filter(|l| arrives(l, shell, utf8))
 }
 
+/// The subcommands of `prog` as the table knows them: only those of a program whose other words are a directory.
+pub(crate) fn subcommands(prog: &str) -> &'static [&'static str] {
+    match TABLE.iter().find(|r| r.prog == prog).map(|r| &r.words) {
+        Some(Words::Dir { subs, .. }) => subs,
+        _ => &[],
+    }
+}
+
 /// The program in the table that a command with the first word `first` starts.
 fn known(first: &str) -> Option<&'static Resume> {
     entry(&unquote(first))
@@ -486,7 +495,7 @@ fn known(first: &str) -> Option<&'static Resume> {
 
 /// Where the program is among the words of a command line (as written, quotes kept): behind a leading `env` (by any path) and
 /// the `NAME=value` words that set variables for it. None when no program follows, or `env` is given an option.
-fn prog_at<S: AsRef<str>>(words: &[S]) -> Option<usize> {
+pub(crate) fn prog_at<S: AsRef<str>>(words: &[S]) -> Option<usize> {
     prefix(words).ok().filter(|&at| at < words.len())
 }
 
@@ -1222,7 +1231,7 @@ mod tests {
     #[test]
     fn a_command_that_only_starts_a_program_asks_nothing() {
         for c in [
-            "claude", "/usr/local/bin/claude --model opus", "claude -c", "claude --resume 0b5c1d2e-3f4a", "claude -r 'my session'",
+            "claude", "/usr/local/bin/claude --model opus", "claude --model claude-opus-5-5 --effort high", "claude -c", "claude --resume 0b5c1d2e-3f4a", "claude -r 'my session'",
             "claude ''", "claude --", "claude 2>log", "claude && make", "codex", "codex -m o3 -C ~/x", "codex resume --last", "codex resume 0b5c",
             "opencode", "opencode ~/proj", "opencode -s ses_1 ~/proj", "opencode --prompt", "opencode . && git rebase",
         ] {

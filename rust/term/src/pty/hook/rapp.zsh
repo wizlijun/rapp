@@ -69,11 +69,78 @@ _rapp_restore() {
   unset RAPP_RESTORE_CONDA RAPP_RESTORE_VENV
 }
 
+# rApp's default model (model tier spec §3): `claude`, `codex` and `agy` started for a session with no model of the
+# person's own get the default of rApp's table, said in one line first, so that a model the CLI kept from its last session
+# is not taken up unnoticed. A subcommand, --help or --version, or a model named: the command as it is. rapp-term gives
+# the defaults (RAPP_AI_<CLI>, with _SAY, _PICK, _SUBS, _SETS and _STOP beside it); without them nothing changes.
+
+# Whether the arguments after the variable's name are the person's own choice, to be run as they are.
+_rapp_ai_own() {
+  emulate -L zsh
+  local v=$1; shift
+  local pv=${v}_PICK sv=${v}_SUBS cv=${v}_SETS
+  local -a pick subs sets
+  pick=(${=${(P)pv}}) subs=(${=${(P)sv}}) sets=(${=${(P)cv}})
+  if (( $# )) && (( ${subs[(Ie)$1]} )); then return 0; fi
+  local a p s rest prev=
+  for a in "$@"; do
+    [[ $a == -- ]] && return 1
+    case $a in (-h|--help|-v|-V|--version) return 0 ;; esac
+    if (( ${pick[(Ie)$a]} || ${pick[(Ie)${a%%=*}]} )); then return 0; fi
+    # -mVALUE, for a flag of one letter.
+    for p in $pick; do
+      if (( ${#p} == 2 )) && [[ $a == ${p}?* ]]; then return 0; fi
+    done
+    rest=
+    [[ $prev == (-c|--config) ]] && rest=$a
+    [[ $a == --config=* ]] && rest=${a#--config=}
+    [[ $a == -c?* ]] && rest=${a#-c}
+    rest=${rest// /}
+    for s in $sets; do
+      if [[ -n $rest && $rest == ${s}=* ]]; then return 0; fi
+    done
+    prev=$a
+  done
+  return 1
+}
+
+# Runs the CLI $1 (its defaults in the variable $2) with the rest of the arguments. When this computer cannot use the
+# default (_STOP), it says why and does not start it.
+_rapp_ai() {
+  emulate -L zsh
+  local cli=$1 v=$2; shift 2
+  local d=${(P)v} sv=${v}_STOP yv=${v}_SAY
+  if [[ -z $d ]] || _rapp_ai_own $v "$@"; then
+    command $cli "$@"
+    return
+  fi
+  if [[ -n ${(P)sv} ]]; then
+    print -ru2 -- "rApp：${(P)sv}"
+    return 1
+  fi
+  print -ru2 -- "rApp：这次用 ${(P)yv}（默认）"
+  command $cli ${=d} "$@"
+}
+
+# The functions, at the first prompt: a function of the user's own of the same name stays.
+_rapp_ai_define() {
+  if [[ -n "${RAPP_AI_CLAUDE-}" ]] && (( ! $+functions[claude] )); then
+    function claude { _rapp_ai claude RAPP_AI_CLAUDE "$@" }
+  fi
+  if [[ -n "${RAPP_AI_CODEX-}" ]] && (( ! $+functions[codex] )); then
+    function codex { _rapp_ai codex RAPP_AI_CODEX "$@" }
+  fi
+  if [[ -n "${RAPP_AI_AGY-}" ]] && (( ! $+functions[agy] )); then
+    function agy { _rapp_ai agy RAPP_AI_AGY "$@" }
+  fi
+}
+
 # Once, at the first prompt: zsh copies the hook list before running it, so this one also reports the first prompt.
 _rapp_init() {
   local ret=$?
   { add-zsh-hook -d precmd _rapp_init } 2>/dev/null
   _rapp_restore
+  _rapp_ai_define
   {
     add-zsh-hook precmd _rapp_precmd
     add-zsh-hook preexec _rapp_preexec

@@ -151,7 +151,10 @@ fn hook_launch(opts: &RunOpts, restore: Option<&super::shell::Restore>) -> Optio
         None => None,
     };
     let dir = super::shell::install(&opts.dir).ok()?;
-    super::shell::launch(&opts.command, &dir, zdotdir, restore)
+    let l = super::shell::launch(&opts.command, &dir, zdotdir, restore)?;
+    // The AI CLIs' defaults, for the hook's functions of their names (model tier spec §3).
+    let codex = crate::ai_start::codex_dir(home_dir().as_deref());
+    Some(l.with_env(crate::ai_start::env(codex.as_deref()), &crate::ai_start::vars()))
 }
 
 /// Whether the restored command is to be pre-typed now. A hooked shell marks its prompts, so it is typed only at the

@@ -126,7 +126,8 @@ async fn with_made(cmd: &str, make: impl FnOnce(&Path, &Path)) -> Option<(tempfi
     let (bin, log) = (home.path().join("bin"), home.path().join("codex.log"));
     std::fs::create_dir(&bin).unwrap();
     make(&bin, &log);
-    std::fs::write(home.path().join(".zshrc"), format!("PS1='%# '\nPATH={}:$PATH\n", bin.display())).unwrap();
+    // Without the default model's arguments (model tier spec §3, tested in shell_hook.rs): the log shows what was typed.
+    std::fs::write(home.path().join(".zshrc"), format!("PS1='%# '\nPATH={}:$PATH\nunset RAPP_AI_CLAUDE RAPP_AI_CODEX RAPP_AI_AGY\n", bin.display())).unwrap();
     let w = zsh_window(&term, home.path(), &["--name", "t"]);
     let key = key_of(&term, "t").await;
     let mut v = viewer(&term, "%").await;

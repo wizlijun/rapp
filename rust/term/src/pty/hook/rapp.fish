@@ -62,3 +62,80 @@ if test -n "$RAPP_RESTORE_VENV"
 end
 set -q RAPP_RESTORE_CONDA; and set -e RAPP_RESTORE_CONDA
 set -q RAPP_RESTORE_VENV; and set -e RAPP_RESTORE_VENV
+
+# rApp's default model (model tier spec §3): `claude`, `codex` and `agy` started for a session with no model of the
+# person's own get the default of rApp's table, said in one line first, so that a model the CLI kept from its last session
+# is not taken up unnoticed. A subcommand, --help or --version, or a model named: the command as it is. rapp-term gives
+# the defaults (RAPP_AI_<CLI>, with _SAY, _PICK, _SUBS, _SETS and _STOP beside it); without them nothing changes.
+
+# Whether the arguments after the variable's name are the person's own choice, to be run as they are.
+function _rapp_ai_own
+    set -l v $argv[1]
+    set -l args $argv[2..-1]
+    set -l pv {$v}_PICK
+    set -l sv {$v}_SUBS
+    set -l cv {$v}_SETS
+    set -l pick (string split -n ' ' -- "$$pv")
+    set -l subs (string split -n ' ' -- "$$sv")
+    set -l sets (string split -n ' ' -- "$$cv")
+    if set -q args[1]; and contains -- $args[1] $subs
+        return 0
+    end
+    set -l prev
+    for a in $args
+        test "$a" = --; and return 1
+        contains -- $a -h --help -v -V --version; and return 0
+        contains -- $a $pick; and return 0
+        contains -- (string split -m 1 = -- $a)[1] $pick; and return 0
+        # -mVALUE, for a flag of one letter.
+        for p in $pick
+            if test (string length -- $p) -eq 2; and string match -q -- "$p?*" $a
+                return 0
+            end
+        end
+        set -l rest
+        contains -- "$prev" -c --config; and set rest $a
+        string match -q -- '--config=*' $a; and set rest (string replace -- --config= '' $a)
+        string match -q -r -- '^-c.' $a; and set rest (string sub -s 3 -- $a)
+        set rest (string replace -a ' ' '' -- "$rest")
+        for s in $sets
+            if test -n "$rest"; and string match -q -- "$s=*" $rest
+                return 0
+            end
+        end
+        set prev $a
+    end
+    return 1
+end
+
+# Runs the CLI (its defaults in the variable named second) with the rest of the arguments. When this computer cannot use
+# the default (_STOP), it says why and does not start it.
+function _rapp_ai
+    set -l cli $argv[1]
+    set -l v $argv[2]
+    set -l rest $argv[3..-1]
+    set -l d (string split -n ' ' -- "$$v")
+    set -l sv {$v}_STOP
+    set -l yv {$v}_SAY
+    if test -z "$d"; or _rapp_ai_own $v $rest
+        command $cli $rest
+        return
+    end
+    if test -n "$$sv"
+        echo "rApp：$$sv" >&2
+        return 1
+    end
+    echo "rApp：这次用 $$yv（默认）" >&2
+    command $cli $d $rest
+end
+
+# After the user's config: a function of the user's own of the same name stays.
+for _rapp_c in claude codex agy
+    set -l _rapp_v RAPP_AI_(string upper $_rapp_c)
+    if test -n "$$_rapp_v"; and not functions -q $_rapp_c
+        function $_rapp_c --inherit-variable _rapp_c --inherit-variable _rapp_v
+            _rapp_ai $_rapp_c $_rapp_v $argv
+        end
+    end
+end
+set -q _rapp_c; and set -e _rapp_c

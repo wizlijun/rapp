@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 /// The version of the hook files; bump it whenever one of them changes, so installed copies are written again.
-pub const HOOK_V: u32 = 5;
+pub const HOOK_V: u32 = 6;
 #[cfg(unix)]
 const ZSHENV: &str = include_str!("hook/zshenv");
 #[cfg(unix)]
@@ -102,6 +102,21 @@ pub struct Launch {
     pub args: Vec<String>,
     pub set: Vec<(String, String)>,
     pub unset: Vec<String>,
+}
+
+impl Launch {
+    /// The launch with `vars` set too; whichever of `names` is not among them is taken away, so a stray one from outside is
+    /// never taken for ours.
+    pub fn with_env(mut self, vars: Vec<(String, String)>, names: &[String]) -> Launch {
+        for n in names.iter().filter(|n| vars.iter().all(|(k, _)| k != *n)) {
+            if !self.unset.contains(n) {
+                self.unset.push(n.clone());
+            }
+        }
+        self.unset.retain(|u| vars.iter().all(|(k, _)| k != u));
+        self.set.extend(vars);
+        self
+    }
 }
 
 /// The variables the hook files act on; whichever is not set here is taken away, so a stray one from outside is
@@ -440,6 +455,16 @@ mod tests {
         for c in [&["sh", "-l"][..], &["nu"], &["zsh", "-c", "x"], &["claude"], &["/bin/bash", "-l", "-x"], &[]] {
             assert_eq!(launch(&v(c), Path::new("/h"), None, None), None, "{c:?}");
         }
+    }
+
+    #[test]
+    fn with_env_sets_some_and_takes_the_others_away() {
+        let l = launch(&v(&["zsh", "-l"]), Path::new("/h"), None, None).unwrap();
+        let names = v(&["A", "B"]);
+        let l = l.with_env(vec![pair("A", "1")], &names);
+        assert!(l.set.contains(&pair("A", "1")) && l.set.iter().all(|(k, _)| k != "B"), "{l:?}");
+        assert!(l.unset.contains(&"B".to_string()) && !l.unset.contains(&"A".to_string()), "{l:?}");
+        assert!(l.unset.contains(&"RAPP_RESTORE_VENV".to_string()), "{l:?}");
     }
 
     #[test]

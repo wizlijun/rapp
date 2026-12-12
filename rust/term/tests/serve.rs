@@ -3931,7 +3931,8 @@ async fn parking_worker() -> (Worker, std::path::PathBuf, std::path::PathBuf) {
     fake::fake_bin(&bin, "codex", &codex);
     for f in [".zshrc", ".bash_profile"] {
         let rc = std::fs::read_to_string(home.join(f)).unwrap();
-        std::fs::write(home.join(f), format!("{rc}PATH='{}':$PATH\n", bin.display())).unwrap();
+        // Without the default model's arguments (model tier spec §3, tested in shell_hook.rs): the logs show what was typed.
+        std::fs::write(home.join(f), format!("{rc}PATH='{}':$PATH\nunset RAPP_AI_CLAUDE RAPP_AI_CODEX RAPP_AI_AGY\n", bin.display())).unwrap();
     }
     (Worker::start_with(dir, None, None, Some(&script)).await, claude, codex)
 }
@@ -4567,5 +4568,33 @@ async fn a_person_resume_refuses() {
     let windows = std::fs::read_dir(&launched).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().parse::<u32>().is_ok());
     assert_eq!(windows.count(), 1, "one window");
     end_all(&pty).await;
+    w.stop().await;
+}
+
+
+/// The Host names the model of each 小弟 it sends off on an AI CLI (model tier spec §3); a person, another terminal, a model
+/// named or a command that starts no session are not refused. Refused before anything else: a directory that is not there
+/// tells the others apart without opening a window.
+#[tokio::test]
+async fn the_host_names_the_model_of_its_crew() {
+    let (w, log) = logging_worker(false, None).await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let (_other, other) = window(&w, "other", CAT).await;
+    assert_eq!(one(&w, json!({"op": "mark_host", "term": boss})).await, json!({"ok": true}));
+    for argv in [&["claude"][..], &["codex", "-c", "model_reasoning_effort=low"], &["/opt/bin/agy", "-i", "x"], &["env", "A=1", "claude", "-p", "x"]] {
+        assert_eq!(one(&w, open_cmd(Some(&boss), None, "/tmp", argv)).await, json!({"error": "no model"}), "{argv:?}");
+    }
+    assert_eq!(launches(&log), 0);
+    for (who, argv) in [
+        (Some(boss.as_str()), &["claude", "--model", "claude-sonnet-5-5", "--effort", "high"][..]),
+        (Some(&boss), &["codex", "-m", "gpt-6-luna"]),
+        (Some(&boss), &["claude", "mcp", "list"]),
+        (Some(&boss), &["opencode"]),
+        (Some(&boss), &["ls"]),
+        (Some(&other), &["claude"]),
+        (None, &["claude"]),
+    ] {
+        assert_eq!(one(&w, open_cmd(who, None, "/no/such/dir", argv)).await, json!({"error": "no such directory"}), "{who:?} {argv:?}");
+    }
     w.stop().await;
 }

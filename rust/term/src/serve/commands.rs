@@ -67,6 +67,8 @@ pub mod code {
     pub const UNREADABLE: &str = "unreadable";
     /// The terminal to take up again is alive: there is nothing to take up.
     pub const LIVE: &str = "live";
+    /// The Host sent a 小弟 off on an AI CLI without naming its model (model tier spec §3).
+    pub const NO_MODEL: &str = "no model";
 }
 
 /// The most terminals one caller has open at a time.
@@ -841,6 +843,11 @@ impl Worker {
         gone: impl Future<Output = ()>,
     ) -> Value {
         tokio::pin!(gone);
+        // The Host names the model of each 小弟 it sends off (model tier spec §3); a person need not.
+        let from_host = who.as_ref().is_some_and(|w| w.far.is_none() && super::lock(&self.host).as_deref() == Some(w.caller.term.as_str()));
+        if from_host && crate::ai_start::wants_default(argv).is_some() {
+            return json!({ "error": code::NO_MODEL });
+        }
         let key = gated::open_key(name, cwd, argv);
         if let Some(card) = self.gate.same(who.map(|w| w.caller), None, None, Some(&key)) {
             return self.open_result(&card.target.id, hold, gone.as_mut()).await;

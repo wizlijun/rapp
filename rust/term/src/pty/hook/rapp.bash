@@ -105,6 +105,73 @@ if [ -n "${RAPP_RESTORE_VENV-}" ]; then
 fi
 unset RAPP_RESTORE_CONDA RAPP_RESTORE_VENV
 
+# rApp's default model (model tier spec §3): `claude`, `codex` and `agy` started for a session with no model of the
+# person's own get the default of rApp's table, said in one line first, so that a model the CLI kept from its last session
+# is not taken up unnoticed. A subcommand, --help or --version, or a model named: the command as it is. rapp-term gives
+# the defaults (RAPP_AI_<CLI>, with _SAY, _PICK, _SUBS, _SETS and _STOP beside it); without them nothing changes.
+
+# Whether the arguments after the variable's name are the person's own choice, to be run as they are.
+_rapp_ai_own() {
+  local v=$1; shift
+  local pv=${v}_PICK sv=${v}_SUBS cv=${v}_SETS
+  local pick=" ${!pv-} " subs=" ${!sv-} "
+  if [ $# -gt 0 ]; then
+    case $subs in *" $1 "*) return 0 ;; esac
+  fi
+  local a p s rest prev=
+  for a in "$@"; do
+    case $a in
+      --) return 1 ;;
+      -h|--help|-v|-V|--version) return 0 ;;
+    esac
+    case $pick in *" $a "*|*" ${a%%=*} "*) [ -n "$a" ] && return 0 ;; esac
+    # -mVALUE, for a flag of one letter.
+    for p in ${!pv-}; do
+      case $p in -?) case $a in "$p"?*) return 0 ;; esac ;; esac
+    done
+    rest=
+    case $prev in -c|--config) rest=$a ;; esac
+    case $a in --config=*) rest=${a#--config=} ;; -c?*) rest=${a#-c} ;; esac
+    rest=${rest// /}
+    if [ -n "$rest" ]; then
+      for s in ${!cv-}; do
+        case $rest in "$s="*) return 0 ;; esac
+      done
+    fi
+    prev=$a
+  done
+  return 1
+}
+
+# Runs the CLI $1 (its defaults in the variable $2) with the rest of the arguments. When this computer cannot use the
+# default (_STOP), it says why and does not start it.
+_rapp_ai() {
+  local cli=$1 v=$2; shift 2
+  local d=${!v-} sv=${v}_STOP yv=${v}_SAY
+  if [ -z "$d" ] || _rapp_ai_own "$v" "$@"; then
+    command "$cli" "$@"
+    return
+  fi
+  if [ -n "${!sv-}" ]; then
+    printf '%s\n' "rApp：${!sv}" >&2
+    return 1
+  fi
+  printf '%s\n' "rApp：这次用 ${!yv-}（默认）" >&2
+  local IFS=' '
+  command "$cli" $d "$@"
+}
+
+# After the user's files: a function of the user's own of the same name stays.
+if [ -n "${RAPP_AI_CLAUDE-}" ] && ! declare -F claude >/dev/null; then
+  function claude { _rapp_ai claude RAPP_AI_CLAUDE "$@"; }
+fi
+if [ -n "${RAPP_AI_CODEX-}" ] && ! declare -F codex >/dev/null; then
+  function codex { _rapp_ai codex RAPP_AI_CODEX "$@"; }
+fi
+if [ -n "${RAPP_AI_AGY-}" ] && ! declare -F agy >/dev/null; then
+  function agy { _rapp_ai agy RAPP_AI_AGY "$@"; }
+fi
+
 # Beside the user's own prompt commands, never instead of them. bash 5.1 runs every element of an array.
 if [ "${#PROMPT_COMMAND[@]}" -gt 1 ] && { [ "${BASH_VERSINFO[0]}" -gt 5 ] || { [ "${BASH_VERSINFO[0]}" -eq 5 ] && [ "${BASH_VERSINFO[1]}" -ge 1 ]; }; }; then
   PROMPT_COMMAND=(_rapp_pre "${PROMPT_COMMAND[@]}" _rapp_prompt)

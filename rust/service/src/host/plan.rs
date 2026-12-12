@@ -135,6 +135,9 @@ impl HostCfg {
 
     /// `line` with `start` in place of the settings' own: theirs with the conversation pinned or taken up.
     pub fn line_of(&self, start: &[String]) -> String {
+        // An AI CLI that names no model starts on the table's default (model tier spec §3), also when the shell has no hook
+        // or the program is given by its path.
+        let start = rapp_term::ai_start::with_default(start).unwrap_or_else(|| start.to_vec());
         #[cfg(windows)]
         {
             let quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
@@ -1035,7 +1038,29 @@ mod tests {
         let c = cfg_of(json!({"start": ["claude", "--model", "x"]}));
         assert_eq!(c.line(), c.line_of(&c.start));
         let pinned = c.line_of(&["claude".into(), "--resume".into(), "id".into()]);
-        assert!(pinned.ends_with("'claude' '--resume' 'id'") || cfg!(windows), "{pinned}");
+        assert!(pinned.ends_with("'claude' '--model' 'claude-opus-5-5' '--effort' 'high' '--resume' 'id'") || cfg!(windows), "{pinned}");
+    }
+
+    /// The Host's AI CLI starts on the table's default when its start command names no model (model tier spec §3), also by
+    /// a path, which no function of the shell's catches; one it names, and other programs, are left as they are.
+    #[cfg(not(windows))]
+    #[test]
+    fn the_host_starts_on_the_default_model() {
+        let line = |start: Value| cfg_of(json!({"dir": "/h", "start": start})).line();
+        assert_eq!(line(json!(["claude"])), "cd '/h' && 'claude' '--model' 'claude-opus-5-5' '--effort' 'high'");
+        assert_eq!(
+            line(json!(["/usr/local/bin/codex", "--sandbox", "workspace-write"])),
+            "cd '/h' && '/usr/local/bin/codex' '-m' 'gpt-6.2-sol' '-c' 'model_reasoning_effort=high' '--sandbox' 'workspace-write'"
+        );
+        assert_eq!(line(json!(["agy"])), "cd '/h' && 'agy' '--model' 'gemini-4-neon-high'");
+        assert_eq!(line(json!(["claude", "--model", "claude-sonnet-5-5"])), "cd '/h' && 'claude' '--model' 'claude-sonnet-5-5'");
+        assert_eq!(line(json!(["codex", "-c", "model=gpt-6-luna"])), "cd '/h' && 'codex' '-c' 'model=gpt-6-luna'");
+        assert_eq!(line(json!(["opencode"])), "cd '/h' && 'opencode'");
+        // A conversation taken up keeps the default too, and its handle.
+        let c = cfg_of(json!({"dir": "/h", "start": ["claude"]}));
+        let convo = rapp_term::pty::saved::Convo { prog: "claude".into(), how: "id".into(), value: "u-1".into() };
+        let back = rapp_term::pty::resume::back_argv(&c.start, &convo).unwrap();
+        assert_eq!(c.line_of(&back), "cd '/h' && 'claude' '--model' 'claude-opus-5-5' '--effort' 'high' '--resume' 'u-1'");
     }
 
     /// A Host seen at `t0`, then woken at `t`.
@@ -1901,8 +1926,8 @@ mod tests {
     fn the_start_line_is_quoted() {
         let c = HostCfg { dir: "/a b/it's".into(), start: vec!["claude".into(), "$(x) 'y'".into(), String::new()], ..cfg() };
         #[cfg(windows)]
-        assert_eq!(c.line(), r"Set-Location -LiteralPath '/a b/it''s'; if ($?) { & 'claude' '$(x) ''y''' '' }");
+        assert_eq!(c.line(), r"Set-Location -LiteralPath '/a b/it''s'; if ($?) { & 'claude' '--model' 'claude-opus-5-5' '--effort' 'high' '$(x) ''y''' '' }");
         #[cfg(not(windows))]
-        assert_eq!(c.line(), r"cd '/a b/it'\''s' && 'claude' '$(x) '\''y'\''' ''");
+        assert_eq!(c.line(), r"cd '/a b/it'\''s' && 'claude' '--model' 'claude-opus-5-5' '--effort' 'high' '$(x) '\''y'\''' ''");
     }
 }
