@@ -138,8 +138,8 @@ pub async fn run(what: What, json: bool) {
             }
             let pin = need_pin(&out, &lock, &st, &marker_dir, "密码：").await;
             match lock.off(&pin) {
-                Ok(true) => {}
-                Ok(false) => out.fail("failed", "没有成功：密码对不上", None),
+                Ok(Checked::Open) => {}
+                Ok(c) => refused(&out, &st, c, &marker_dir).await,
                 Err(e) => out.fail("failed", &format!("没有成功：{e}"), None),
             }
             // A device without a lock is nobody's public machine: the service lets people in again.
@@ -155,8 +155,8 @@ pub async fn run(what: What, json: bool) {
             let pin = need_pin(&out, &lock, &st, &marker_dir, "密码：").await;
             let owner = if on { Owner::Public } else { Owner::Mine };
             match lock.set_owner(owner, &pin) {
-                Ok(true) => {}
-                Ok(false) => out.fail("failed", "没有成功：密码对不上", None),
+                Ok(Checked::Open) => {}
+                Ok(c) => refused(&out, &st, c, &marker_dir).await,
                 Err(e) => out.fail("failed", &format!("没有成功：{e}"), None),
             }
             if let Err(e) = wipe::set_public(&marker_dir, on) {
@@ -183,18 +183,18 @@ async fn set(out: &Out, lock: &Lock, st: &Status, marker_dir: &Path) -> ! {
         out.fail("failed", "两次输入不一样", None);
     }
     let done = match &old {
-        Some(old) => lock.change(old, &new).map(|ok| ok.then_some(())),
-        None => lock.setup(Owner::Mine, Some(&new)).map(|()| Some(())),
+        Some(old) => lock.change(old, &new),
+        None => lock.setup(Owner::Mine, Some(&new)).map(|()| Checked::Open),
     };
     match done {
         // The reminder rides along: in words on stderr, or as `warn` in the one JSON result.
-        Ok(Some(())) => {
+        Ok(Checked::Open) => {
             if let Some(w) = warn {
                 out.progress(&format!("提醒：{w}"));
             }
             out.ok(json!({"state": "locked", "warn": warn}), "密码设好了。")
         }
-        Ok(None) => out.fail("failed", "没有成功：旧密码对不上", None),
+        Ok(c) => refused(out, st, c, marker_dir).await,
         Err(e) => out.fail("failed", &format!("没有成功：{e}"), None),
     }
 }
@@ -209,6 +209,15 @@ async fn need_pin(out: &Out, lock: &Lock, st: &Status, marker_dir: &Path, prompt
     let pin = read_secret(prompt).unwrap_or_else(|e| out.fail("failed", &e, None));
     match lock.check(&pin) {
         Checked::Open => pin,
+        c => refused(out, st, c, marker_dir).await,
+    }
+}
+
+/// A password the lock did not take (a check, or a change whose own check counted it): says why and exits; the
+/// fifth wrong one on a public computer wipes it.
+async fn refused(out: &Out, st: &Status, c: Checked, marker_dir: &Path) -> ! {
+    match c {
+        Checked::Open => out.fail("failed", "没有成功", None),
         Checked::Wrong { left_before_wait } => {
             let rest = if st.owner == Some(Owner::Public) {
                 format!("再错 {left_before_wait} 次，这台会被清除。")
@@ -218,9 +227,7 @@ async fn need_pin(out: &Out, lock: &Lock, st: &Status, marker_dir: &Path, prompt
             out.fail("wrong_pin", &format!("密码不对。{rest}"), None)
         }
         Checked::Waiting { secs } => out.fail("waiting", &format!("连错太多次，还要等 {secs} 秒。"), None),
-        Checked::Wipe => {
-                        do_wipe(out, marker_dir, true).await
-        }
+        Checked::Wipe => do_wipe(out, marker_dir, true).await,
         Checked::Broken => out.fail("failed", "这台的锁记录坏了，只能清除（rapp wipe）。", None),
         Checked::NotAllowed => out.fail("failed", "没有成功：这里不能这样验证", None),
     }

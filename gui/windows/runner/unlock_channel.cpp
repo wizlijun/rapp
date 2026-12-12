@@ -313,7 +313,7 @@ void UnlockChannel::HandleMethodCall(
       if (::GetLastError() == ERROR_NOT_FOUND) {
         result->Success();
       } else {
-        result->Error("cred_delete", "Failed to list credentials");
+        result->Error("cred_enum", "Failed to list credentials");
       }
       return;
     }

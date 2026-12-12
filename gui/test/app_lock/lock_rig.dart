@@ -5,7 +5,9 @@ import 'package:rapp/hub_client.dart';
 import '../fakes.dart';
 
 /// A `lock` event as the hub writes it.
-Map<String, dynamic> lockEvent(String state, {String? owner = 'mine', int after = 300, int wait = 0, bool public = false}) => {
+Map<String, dynamic> lockEvent(String state,
+        {String? owner = 'mine', int after = 300, int wait = 0, bool public = false, bool wipeNeeded = false}) =>
+    {
       'event': 'lock',
       'state': state,
       'owner': ?owner,
@@ -14,6 +16,7 @@ Map<String, dynamic> lockEvent(String state, {String? owner = 'mine', int after 
       'lock_after_secs': after,
       'quick': false,
       'public': public,
+      'wipe_needed': wipeNeeded,
     };
 
 /// A hub that answers `lock_status`, `lock_setup`, the settings' changes (`lock_off`, `lock_change`, `lock_owner`: [pin]
@@ -38,6 +41,9 @@ class LockRig {
         case 'lock_off' || 'lock_change' || 'lock_owner':
           changes.add(m);
           final ok = (m['pin'] ?? m['old']) == pin;
+          // A wrong one counts as on the lock screen; the fifth on a public device is the wipe.
+          wrong = ok ? 0 : wrong + 1;
+          final wipe = !ok && this.status['owner'] == 'public' && wrong >= 5;
           if (ok) {
             switch (m['cmd']) {
               case 'lock_off':
@@ -49,7 +55,7 @@ class LockRig {
                 this.status = lockEvent('locked', owner: owner, after: owner == 'public' ? 60 : 300, public: owner == 'public');
             }
           }
-          t.emit({'event': 'lock_done', 'ok': ok, 'status': this.status, 'req': m['req']});
+          t.emit({'event': 'lock_done', 'ok': ok, 'wipe': wipe, 'status': this.status, 'req': m['req']});
         case 'wipe':
           wipes++;
           t.emit({'event': 'wiped', 'failed': <String>[], 'req': m['req']});
@@ -64,6 +70,7 @@ class LockRig {
   final setups = <Map<String, dynamic>>[];
   final changes = <Map<String, dynamic>>[];
   String pin = '1234';
+  var wrong = 0;
   var wipes = 0;
   String? setupWarn;
   String? setupError;

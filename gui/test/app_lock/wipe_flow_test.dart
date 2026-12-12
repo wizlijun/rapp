@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/app_lock/lock_screen.dart';
 import 'package:rapp/app_lock/wipe_flow.dart';
+import 'package:rapp/hub_client.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/ui/unlock.dart';
 
@@ -31,6 +34,7 @@ void main() {
           cli: '/app/rapp-cli',
           stop: () async => calls.add('stop'),
           start: (exe, args) async => calls.add('start $exe ${args.join(' ')}'),
+          log: (_) => calls.add('log'),
         ),
         exit: () => calls.add('exit'),
       );
@@ -71,12 +75,33 @@ void main() {
       await expectLater(
         startWipe(
           unlock: _Store(calls),
-          wipe: handOverWipe(cli: null, stop: () async => calls.add('stop'), start: (_, _) async => calls.add('start')),
+          wipe: handOverWipe(
+              cli: null, stop: () async => calls.add('stop'), start: (_, _) async => calls.add('start'), log: calls.add),
           exit: () => calls.add('exit'),
         ),
-        throwsA(isA<StateError>()),
+        throwsA(isA<WipeError>()),
       );
       expect(calls, ['forgetAll']);
+    });
+
+    test('once stopped, a command that does not start is logged and the app still ends', () async {
+      final calls = <String>[];
+      await startWipe(
+        unlock: _Store(calls),
+        wipe: handOverWipe(
+          cli: '/app/rapp-cli',
+          stop: () async => calls.add('stop'),
+          start: (_, _) async => throw const ProcessException('/app/rapp-cli', [], 'denied'),
+          log: (s) => calls.add('log'),
+        ),
+        exit: () => calls.add('exit'),
+      );
+      expect(calls, ['forgetAll', 'stop', 'log', 'exit']);
+    });
+
+    test('wipeWhy: the words of a WipeError or a hub error', () {
+      expect(wipeWhy(const WipeError('找不到')), '找不到');
+      expect(wipeWhy(HubException('hub 不在')), 'hub 不在');
     });
   });
 
@@ -94,19 +119,41 @@ void main() {
     expect(calls, ['wipe', 'hide']);
   });
 
-  test('oneWipe runs one at a time and logs a failure', () async {
+  test('oneWipe: a call while one is out gets that one; a failure is told once; then it can try again', () async {
     var runs = 0;
-    final logged = <String>[];
+    final failed = <Object>[];
     final wipe = oneWipe(() async {
       runs++;
       await Future<void>.delayed(Duration.zero);
-      throw StateError('no');
-    }, logged.add);
+      throw const WipeError('no');
+    }, failed: failed.add);
     await Future.wait([wipe(), wipe()]);
     expect(runs, 1);
-    expect(logged, hasLength(1));
+    expect(failed, hasLength(1));
     await wipe();
     expect(runs, 2);
+  });
+
+  test('a public device whose last run ended unwiped: the wipe is due at once, before anything opens', () async {
+    final rig = LockRig(status: lockEvent('locked', owner: 'public', after: 60, public: true, wipeNeeded: true));
+    final lock = rig.lock();
+    await lock.refresh();
+    expect(lock.wipe?.result, 'wipe');
+    expect(lock.blocked, isTrue);
+  });
+
+  testWidgets('a wipe that failed is said on the lock screen', (tester) async {
+    final rig = LockRig();
+    final lock = rig.lock();
+    await lock.refresh();
+    await tester.pumpWidget(MaterialApp(
+      theme: themeDataFor(RappTheme.matrix),
+      builder: (context, nav) => LockGate(lock: lock, child: nav!),
+      home: const SizedBox(),
+    ));
+    lock.wipeFailed('找不到 rapp 命令，没法清除');
+    await tester.pump();
+    expect(find.text('没清掉：找不到 rapp 命令，没法清除'), findsOneWidget);
   });
 
   group('a phone away', () {

@@ -685,6 +685,7 @@ class LockStatus {
     this.lockAfterSecs = 0,
     this.quick = false,
     this.public = false,
+    this.wipeNeeded = false,
     this.warn,
   });
 
@@ -696,6 +697,7 @@ class LockStatus {
         lockAfterSecs: m['lock_after_secs'] is int ? m['lock_after_secs'] as int : 0,
         quick: m['quick'] == true,
         public: m['public'] == true,
+        wipeNeeded: m['wipe_needed'] == true,
         warn: m['warn'] is String ? m['warn'] as String : null,
       );
 
@@ -713,21 +715,29 @@ class LockStatus {
   /// The public-computer mark is set on this device.
   final bool public;
 
+  /// A public device whose last run ended without its wipe (killed, crashed): wipe before anything else.
+  final bool wipeNeeded;
+
   /// A reminder about the password just set (「这么短的密码容易被试出来」); null if none.
   final String? warn;
 }
 
-/// The answer of a lock change (`lock_done`): [ok] false is a wrong password or a wait; [status] is the lock after it.
+/// The answer of a lock change (`lock_done`): [ok] false is a wrong password (counted, as on the lock screen) or a
+/// wait; [wipe] the fifth wrong one on a public device. [status] is the lock after it.
 class LockDone {
-  const LockDone(this.ok, this.status, {this.warn});
+  const LockDone(this.ok, this.status, {this.warn, this.wipe = false});
 
   factory LockDone.fromJson(Map<String, dynamic> m) => LockDone(
         m['ok'] == true,
         LockStatus.fromJson(m['status'] is Map ? Map<String, dynamic>.from(m['status'] as Map) : const {}),
         warn: m['warn'] is String ? m['warn'] as String : null,
+        wipe: m['wipe'] == true,
       );
 
   final bool ok;
+
+  /// The wipe is due (the wipe flow takes it from here).
+  final bool wipe;
   final LockStatus status;
   final String? warn;
 }

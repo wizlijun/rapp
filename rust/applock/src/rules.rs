@@ -197,6 +197,11 @@ impl Lock {
                 Err(_) => Checked::Broken,
             };
         }
+        self.wrong(r, now)
+    }
+
+    /// 记一次输错：第 5 次起等待（每次翻倍，最长 5 分钟），公共电脑第 5 次是 Wipe。
+    fn wrong(&self, mut r: Record, now: u64) -> Checked {
         r.fails = r.fails.saturating_add(1);
         if r.fails >= FREE_TRIES && r.owner == Owner::Public {
             // 存不下次数也照样返回 Wipe：调用方马上就清除，次数记不记都不影响结果，
@@ -219,28 +224,49 @@ impl Lock {
         out
     }
 
-    /// 读记录并核对密码；等待中、损坏、没设锁、密码错都返回 None，且不动文件、不记错误次数。
-    fn verified(&self, pin: &str) -> Option<Record> {
-        let Load::Ok(r) = load(&self.local) else { return None };
-        if r.owner == Owner::Skipped || remaining(&r, (self.now)()) > 0 {
-            return None;
+    /// 改设置前核对密码。对了给出记录（错误次数清零，由调用方存）；不对就像 [`Lock::check`] 一样记一次错，
+    /// 返回它会给的结果（Wrong、Waiting，公共电脑第 5 次 Wipe：调用方要清除）。等待中（Waiting）、损坏（Broken）、
+    /// 没设锁（NotAllowed）不放行，也不记次数。
+    fn verified(&self, pin: &str) -> Result<Record, Checked> {
+        let mut r = match load(&self.local) {
+            Load::Broken => return Err(Checked::Broken),
+            Load::Missing => return Err(Checked::NotAllowed),
+            Load::Ok(r) => r,
+        };
+        if r.owner == Owner::Skipped {
+            return Err(Checked::NotAllowed);
         }
-        matches(pin, &r, &self.device_id).then_some(r)
+        let now = (self.now)();
+        let left = remaining(&r, now);
+        if left > 0 {
+            return Err(Checked::Waiting { secs: left });
+        }
+        if !matches(pin, &r, &self.device_id) {
+            return Err(self.wrong(r, now));
+        }
+        r.fails = 0;
+        r.wait_until = None;
+        Ok(r)
     }
 
-    pub fn change(&self, old: &str, new: &str) -> anyhow::Result<bool> {
+    // 下面几个改设置的：`Ok(Checked::Open)` 是改好了；别的 `Ok` 是没改，原因同 [`Lock::check`]（输错已记一次）。
+
+    pub fn change(&self, old: &str, new: &str) -> anyhow::Result<Checked> {
         let _g = self.guard();
-        let Some(r) = self.verified(old) else { return Ok(false) };
         check_rules(new).map_err(|_| rule_error())?;
+        let r = match self.verified(old) {
+            Ok(r) => r,
+            Err(c) => return Ok(c),
+        };
         save(&self.local, &self.new_record(r.owner, new, r.quick))?;
-        Ok(true)
+        Ok(Checked::Open)
     }
 
     /// 关锁，变回 Skipped。
-    pub fn off(&self, pin: &str) -> anyhow::Result<bool> {
+    pub fn off(&self, pin: &str) -> anyhow::Result<Checked> {
         let _g = self.guard();
-        if self.verified(pin).is_none() {
-            return Ok(false);
+        if let Err(c) = self.verified(pin) {
+            return Ok(c);
         }
         let rec = Record {
             owner: Owner::Skipped,
@@ -253,33 +279,39 @@ impl Lock {
             device_id: None,
         };
         save(&self.local, &rec)?;
-        Ok(true)
+        Ok(Checked::Open)
     }
 
-    pub fn set_owner(&self, owner: Owner, pin: &str) -> anyhow::Result<bool> {
+    pub fn set_owner(&self, owner: Owner, pin: &str) -> anyhow::Result<Checked> {
         let _g = self.guard();
-        let Some(mut r) = self.verified(pin) else { return Ok(false) };
         if owner == Owner::Skipped {
             anyhow::bail!("关锁请用 off");
         }
+        let mut r = match self.verified(pin) {
+            Ok(r) => r,
+            Err(c) => return Ok(c),
+        };
         r.owner = owner;
         if owner == Owner::Public {
             r.quick = false;
         }
         save(&self.local, &r)?;
-        Ok(true)
+        Ok(Checked::Open)
     }
 
-    /// 公共电脑上开不了面容指纹：返回 Ok(false)。
-    pub fn set_quick(&self, on: bool, pin: &str) -> anyhow::Result<bool> {
+    /// 公共电脑上开不了面容指纹：密码对也返回 NotAllowed，什么都不改。
+    pub fn set_quick(&self, on: bool, pin: &str) -> anyhow::Result<Checked> {
         let _g = self.guard();
-        let Some(mut r) = self.verified(pin) else { return Ok(false) };
+        let mut r = match self.verified(pin) {
+            Ok(r) => r,
+            Err(c) => return Ok(c),
+        };
         if on && r.owner == Owner::Public {
-            return Ok(false);
+            return Ok(Checked::NotAllowed);
         }
         r.quick = on;
         save(&self.local, &r)?;
-        Ok(true)
+        Ok(Checked::Open)
     }
 
     /// 面容指纹通过。等待中不放行；公共电脑或没开面容指纹也不放行（NotAllowed，不计次数）。
@@ -410,35 +442,69 @@ mod tests {
     }
 
     #[test]
-    fn wrong_pin_changes_nothing() {
+    fn a_wrong_pin_in_settings_changes_nothing_and_counts_like_check() {
         let t = tempfile::tempdir().unwrap();
         let l = mine(t.path());
-        let before = std::fs::read(path(t.path())).unwrap();
-        assert!(!l.off("nope!!").unwrap());
-        assert!(!l.set_owner(Owner::Public, "nope!!").unwrap());
-        assert!(!l.change("nope!!", "newpin1").unwrap());
-        assert!(!l.set_quick(true, "nope!!").unwrap());
-        assert_eq!(std::fs::read(path(t.path())).unwrap(), before);
+        assert_eq!(l.off("nope!!").unwrap(), Checked::Wrong { left_before_wait: 4 });
+        assert_eq!(l.set_owner(Owner::Public, "nope!!").unwrap(), Checked::Wrong { left_before_wait: 3 });
+        assert_eq!(l.change("nope!!", "newpin1").unwrap(), Checked::Wrong { left_before_wait: 2 });
+        assert_eq!(l.set_quick(true, "nope!!").unwrap(), Checked::Wrong { left_before_wait: 1 });
+        let s = l.status();
+        assert_eq!((s.state, s.owner, s.quick, s.fails), (State::Locked, Some(Owner::Mine), false, 4));
+        // 第 5 次起等，和锁屏一样；等待中输对也不放行、不加次数。
+        assert_eq!(l.off("nope!!").unwrap(), Checked::Waiting { secs: 30 });
+        assert_eq!(l.off("secret1").unwrap(), Checked::Waiting { secs: 30 });
+        assert_eq!(l.status().fails, 5);
+        set(now() + 31);
+        // 输对清零。
+        assert_eq!(l.set_quick(true, "secret1").unwrap(), Checked::Open);
         assert_eq!(l.status().fails, 0);
+        // 新密码不合规：先拦下，不算输错。
+        assert!(l.change("nope!!", "ab").is_err());
+        assert_eq!(l.status().fails, 0);
+    }
+
+    #[test]
+    fn a_public_computer_wipes_on_the_fifth_wrong_pin_in_settings_too() {
+        let t = tempfile::tempdir().unwrap();
+        let l = lock(t.path());
+        l.setup(Owner::Public, Some("secret1")).unwrap();
+        for _ in 0..2 {
+            assert!(matches!(l.check("bad"), Checked::Wrong { .. }));
+        }
+        assert!(matches!(l.off("bad").unwrap(), Checked::Wrong { .. }));
+        assert!(matches!(l.change("bad", "newpin1").unwrap(), Checked::Wrong { .. }));
+        assert_eq!(l.set_owner(Owner::Mine, "bad").unwrap(), Checked::Wipe);
+    }
+
+    #[test]
+    fn settings_without_a_lock_are_not_allowed_and_not_counted() {
+        let t = tempfile::tempdir().unwrap();
+        let l = lock(t.path());
+        assert_eq!(l.off("x").unwrap(), Checked::NotAllowed);
+        l.setup(Owner::Skipped, None).unwrap();
+        assert_eq!(l.set_owner(Owner::Public, "x").unwrap(), Checked::NotAllowed);
+        std::fs::write(path(t.path()), "{nope").unwrap();
+        assert_eq!(l.change("x", "newpin1").unwrap(), Checked::Broken);
     }
 
     #[test]
     fn right_pin_changes() {
         let t = tempfile::tempdir().unwrap();
         let l = mine(t.path());
-        assert!(l.change("secret1", "newpin1").unwrap());
+        assert_eq!(l.change("secret1", "newpin1").unwrap(), Checked::Open);
         assert_eq!(l.check("secret1"), Checked::Wrong { left_before_wait: 4 });
         assert_eq!(l.check("newpin1"), Checked::Open);
-        assert!(l.set_quick(true, "newpin1").unwrap());
+        assert_eq!(l.set_quick(true, "newpin1").unwrap(), Checked::Open);
         assert!(l.status().quick);
-        assert!(l.change("newpin1", "newpin2").unwrap());
+        assert_eq!(l.change("newpin1", "newpin2").unwrap(), Checked::Open);
         assert!(l.status().quick, "改密码不丢面容指纹设置");
-        assert!(l.set_owner(Owner::Public, "newpin2").unwrap());
+        assert_eq!(l.set_owner(Owner::Public, "newpin2").unwrap(), Checked::Open);
         let s = l.status();
         assert_eq!((s.owner, s.quick, s.lock_after_secs), (Some(Owner::Public), false, 60));
-        assert!(!l.set_quick(true, "newpin2").unwrap());
+        assert_eq!(l.set_quick(true, "newpin2").unwrap(), Checked::NotAllowed);
         assert!(!l.status().quick);
-        assert!(l.off("newpin2").unwrap());
+        assert_eq!(l.off("newpin2").unwrap(), Checked::Open);
         assert_eq!(l.status().state, State::Skipped);
     }
 
@@ -447,7 +513,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let l = mine(t.path());
         assert_eq!(l.quick_passed(), Checked::NotAllowed);
-        l.set_quick(true, "secret1").unwrap();
+        assert_eq!(l.set_quick(true, "secret1").unwrap(), Checked::Open);
         assert_eq!(l.quick_passed(), Checked::Open);
         for _ in 0..5 {
             l.check("bad");
@@ -463,7 +529,7 @@ mod tests {
         assert_eq!(l.status().state, State::Broken);
         assert_eq!(l.check("secret1"), Checked::Broken);
         assert_eq!(l.quick_passed(), Checked::Broken);
-        assert!(!l.off("secret1").unwrap());
+        assert_eq!(l.off("secret1").unwrap(), Checked::Broken);
     }
 
     #[test]

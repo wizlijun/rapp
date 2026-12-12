@@ -45,9 +45,22 @@ class AppLock extends ChangeNotifier {
     };
   }
 
-  /// The wipe is due: the hub said `wipe` (the last wrong try on a public computer), or a public phone or tablet was
-  /// away past its time (that counts as quitting). The wipe flow takes it from here. Null otherwise.
+  /// The wipe is due: the hub said `wipe` (the last wrong try on a public computer, on the lock screen or in 设置), its
+  /// last run ended without the wipe, or a public phone or tablet was away past its time (that counts as quitting).
+  /// The wipe flow takes it from here. Null otherwise.
   LockChecked? get wipe => _wipe;
+
+  /// Why the last wipe did not happen, in words for the screen; null when none failed.
+  String? get wipeError => _wipeError;
+  String? _wipeError;
+
+  /// The wipe flow could not wipe: the lock screen and 应用锁 say [why].
+  void wipeFailed(String why) {
+    _wipeError = why;
+    notifyListeners();
+  }
+
+  void _wipeDue() => _wipe ??= const LockChecked('wipe');
 
   /// A lock is set (the app asks for a password): the switch in 设置.
   bool get on => switch (_status?.state) {
@@ -82,6 +95,7 @@ class AppLock extends ChangeNotifier {
       return;
     }
     _status = s;
+    if (s.wipeNeeded) _wipeDue();
     if (s.state == 'none') {
       _firstRun = true;
     } else if (!_settingUp) {
@@ -160,6 +174,7 @@ class AppLock extends ChangeNotifier {
 
   Future<LockDone> _changed(Future<LockDone> sent) async {
     final d = await sent;
+    if (d.wipe) _wipeDue();
     await refresh();
     return d;
   }
@@ -195,7 +210,7 @@ class AppLock extends ChangeNotifier {
     if (secs <= 0 || _clock.now().difference(since) < Duration(seconds: secs)) return;
     if (touch && public) {
       // A public phone or tablet away this long has been left: that is quitting, which wipes.
-      _wipe ??= const LockChecked('wipe');
+      _wipeDue();
       notifyListeners();
     } else {
       lockNow();

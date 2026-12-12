@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../hub_client.dart';
 import '../paths.dart';
 import '../ui/tokens.dart';
 import '../ui/unlock.dart';
@@ -14,6 +15,21 @@ import 'lock_keypad.dart';
 /// What 忘了密码 says before it wipes.
 const forgotWipeText = '会删掉这台设备上的 rApp 数据：已加的设备、接入 key、记住的密码、收发的文件。你自己的其它文件不动。'
     '删不掉已经被拷走的东西，怀疑泄露就去改被控端密码。';
+
+/// A wipe that could not start; [message] is for the screen.
+class WipeError implements Exception {
+  const WipeError(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// [e] in words for the screen: 「没清掉：…」 follows it.
+String wipeWhy(Object e) => switch (e) {
+      WipeError(:final message) || HubException(:final message) => message,
+      _ => '$e',
+    };
 
 /// Forgets the remote passwords the system keeps ([UnlockStore.forgetAll]) and, on a phone, the web pages' data, then
 /// [wipe], then [exit]. A forget that fails does not stop the wipe (on a computer `rapp wipe` forgets them too); a
@@ -46,16 +62,22 @@ Future<void> _startDetached(String exe, List<String> args) => Process.start(exe,
 
 /// A computer's [startWipe] step: [stop] ends this app's hub and sessions first (nothing of the app writes after the
 /// wipe), then `rapp wipe --yes` runs on its own and outlives the app: it has the service stop and wipe, then forgets
-/// the system's passwords. [cli] null (no command found): throws before anything stops.
+/// the system's passwords. [cli] null (no command found): throws a [WipeError] before anything stops. Once stopped
+/// there is no app left to go back to: a command that does not start is only [log]ged, and the app still ends.
 Future<void> Function() handOverWipe({
   required String? cli,
   required Future<void> Function() stop,
+  required void Function(String) log,
   StartDetached start = _startDetached,
 }) =>
     () async {
-      if (cli == null) throw StateError('找不到 rapp 命令，没法清除');
+      if (cli == null) throw const WipeError('找不到 rapp 命令，没法清除');
       await stop();
-      await start(cli, const ['wipe', '--yes']);
+      try {
+        await start(cli, const ['wipe', '--yes']);
+      } catch (e) {
+        log('清除没能开始，本机数据还在（$cli wipe --yes）：$e');
+      }
     };
 
 /// The command a computer wipes with: `rapp-cli` beside the app, else a `rapp` there that is not the app itself
@@ -76,20 +98,11 @@ void closeWindow({required bool public, required VoidCallback hide, required Fut
   }
 }
 
-/// [run] once at a time: a call while one is out does nothing. A failure is logged, and a later call may try again.
-Future<void> Function() oneWipe(Future<void> Function() run, void Function(String) log) {
-  var busy = false;
-  return () async {
-    if (busy) return;
-    busy = true;
-    try {
-      await run();
-    } catch (e) {
-      log('清除: $e');
-    } finally {
-      busy = false;
-    }
-  };
+/// [run] once at a time: a call while one is out gets that same one. A wipe that works ends the app, so a returned
+/// call is one that failed: [failed] has why, and a later call may try again.
+Future<void> Function() oneWipe(Future<void> Function() run, {required void Function(Object e) failed}) {
+  Future<void>? out;
+  return () => out ??= run().catchError(failed).whenComplete(() => out = null);
 }
 
 /// 忘了密码's question on the lock screen: [forgotWipeText], then 取消 or 清除. Holds the keyboard, so nothing typed

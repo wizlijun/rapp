@@ -229,9 +229,20 @@ class _LockScreenState extends State<LockScreen> {
         onSubmit: _submit,
       );
     }
+    final failed = _lock.wipeError;
     return Material(
       color: t.bg,
-      child: Stack(fit: StackFit.expand, children: [_Wall(tint: t.tint), body]),
+      child: Stack(fit: StackFit.expand, children: [
+        _Wall(tint: t.tint),
+        body,
+        if (failed != null)
+          Positioned(
+            left: 24,
+            right: 24,
+            bottom: 24,
+            child: Text('没清掉：$failed', textAlign: TextAlign.center, style: t.monoOf(TextStyle(fontSize: 16, color: t.danger))),
+          ),
+      ]),
     );
   }
 }

@@ -310,3 +310,52 @@ async fn setup_and_change_pass_on_the_short_password_reminder() {
     let (done, _) = h.done(json!({"cmd":"lock_change","old":"5678","new":"long enough pin"})).await;
     assert_eq!(done["warn"], Value::Null);
 }
+
+#[tokio::test]
+async fn a_wrong_password_in_settings_counts_and_the_fifth_on_a_public_device_says_wipe() {
+    let d = dirs();
+    let mut h = start(&d, false);
+    h.ask(json!({"cmd":"lock_setup","owner":"public","pin":"hunter22"})).await;
+    for i in 0..4u64 {
+        let (done, lock) = h.done(json!({"cmd":"lock_off","pin":"wrong-pin"})).await;
+        assert_eq!((done["ok"].as_bool(), done["wipe"].as_bool()), (Some(false), Some(false)));
+        assert_eq!(lock["fails"], i + 1);
+    }
+    let (done, _) = h.done(json!({"cmd":"lock_owner","owner":"mine","pin":"wrong-pin"})).await;
+    assert_eq!((done["ok"].as_bool(), done["wipe"].as_bool()), (Some(false), Some(true)));
+    // Nothing changed: still a public device with its lock.
+    assert!(public(&d.cfg));
+}
+
+#[tokio::test]
+async fn a_public_device_marks_itself_in_use_and_a_run_that_ended_without_its_wipe_is_caught() {
+    let d = dirs();
+    let mut h = start(&d, false);
+    let ev = h.ask(json!({"cmd":"lock_status"})).await;
+    assert_eq!(ev["wipe_needed"], false);
+    assert!(!d.cfg.join("public-in-use").exists(), "not public: no mark");
+    h.ask(json!({"cmd":"lock_setup","owner":"public","pin":"hunter22"})).await;
+    assert!(d.cfg.join("public-in-use").is_file(), "public from now: in use");
+    drop(h);
+
+    // Started again in this process (a phone's hub restarting): its own mark is no leftover.
+    let mut h = start(&d, false);
+    assert_eq!(h.ask(json!({"cmd":"lock_status"})).await["wipe_needed"], false);
+    drop(h);
+
+    // Another run left it (killed, crashed): the wipe is due before anything else.
+    std::fs::write(d.cfg.join("public-in-use"), "1").unwrap();
+    let mut h = start(&d, false);
+    let ev = h.ask(json!({"cmd":"lock_status"})).await;
+    assert_eq!((ev["wipe_needed"].as_bool(), ev["public"].as_bool()), (Some(true), Some(true)));
+}
+
+#[tokio::test]
+async fn a_public_device_with_no_mark_yet_marks_itself_at_start() {
+    let d = dirs();
+    std::fs::create_dir_all(&d.cfg).unwrap();
+    std::fs::write(d.cfg.join("public"), "").unwrap();
+    let mut h = start(&d, false);
+    assert_eq!(h.ask(json!({"cmd":"lock_status"})).await["wipe_needed"], false);
+    assert_eq!(std::fs::read_to_string(d.cfg.join("public-in-use")).unwrap(), std::process::id().to_string());
+}

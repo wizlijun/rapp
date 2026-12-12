@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 
 const WIPING: &str = "wiping.json";
 const PUBLIC: &str = "public";
+/// 公共电脑上 rApp 正在用（hub 启动时写下，里面是进程号）。清除最后才删它；下次启动它还在，就是上次没清除就退出了。
+const IN_USE: &str = "public-in-use";
 /// 数据根下要删的子目录。`agent/` 和其它文件不动。
 const ROOT_DIRS: [&str; 5] = ["local", "shared", "devices", "files", "clipboard"];
 /// 旧配置目录里要删的文件，免得迁移又把旧数据拷回来。
@@ -63,6 +65,7 @@ pub fn run(p: &Places) -> Vec<String> {
     }
     left.extend(delete_all(p));
     if left.is_empty() {
+        let _ = std::fs::remove_file(p.marker_dir.join(IN_USE));
         let _ = std::fs::remove_file(marker(&p.marker_dir));
     }
     left
@@ -99,6 +102,7 @@ pub fn resume_if_marked(marker_dir: &Path) -> Option<Vec<String>> {
     };
     let mut left = delete_all(&p);
     if left.is_empty() {
+        let _ = std::fs::remove_file(marker_dir.join(IN_USE));
         if let Err(e) = std::fs::remove_file(&path) {
             if e.kind() != std::io::ErrorKind::NotFound {
                 left.push(format!("{} 没能删掉：{e}", path.display()));
@@ -117,12 +121,32 @@ pub fn set_public(marker_dir: &Path, on: bool) -> Result<()> {
     if on {
         std::fs::create_dir_all(marker_dir).with_context(|| format!("create {}", marker_dir.display()))?;
         std::fs::write(&path, b"").with_context(|| format!("write {}", path.display()))?;
-    } else if let Err(e) = std::fs::remove_file(&path) {
-        if e.kind() != std::io::ErrorKind::NotFound {
-            return Err(e).with_context(|| format!("remove {}", path.display()));
+    } else {
+        for f in [path, marker_dir.join(IN_USE)] {
+            if let Err(e) = std::fs::remove_file(&f) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    return Err(e).with_context(|| format!("remove {}", f.display()));
+                }
+            }
         }
     }
     Ok(())
+}
+
+/// 公共电脑上 rApp 开始用了：写下本进程号。退出时的清除会删掉它。
+pub fn mark_in_use(marker_dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(marker_dir).with_context(|| format!("create {}", marker_dir.display()))?;
+    let path = marker_dir.join(IN_USE);
+    std::fs::write(&path, std::process::id().to_string()).with_context(|| format!("write {}", path.display()))
+}
+
+/// 有「正在用」标记，且不是本进程写的：上次用完没清除就退出了（被强杀、崩溃、断电）。
+/// 本进程写的不算（手机上同一个进程里重启 hub）。
+pub fn in_use(marker_dir: &Path) -> bool {
+    match std::fs::read_to_string(marker_dir.join(IN_USE)) {
+        Ok(s) => s.trim() != std::process::id().to_string(),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
 }
 
 #[cfg(test)]
@@ -285,6 +309,40 @@ mod tests {
         assert!(!p.data_root.join("local").exists() && !p.log_dir.exists());
         assert!(!p.legacy_dir.join("service.json").exists());
         assert!(p.marker_dir.join(WIPING).exists(), "没清完就留着标记");
+    }
+
+    #[test]
+    fn in_use_is_another_run_and_goes_with_the_wipe() {
+        let t = tempfile::tempdir().unwrap();
+        let p = setup(t.path());
+        assert!(!in_use(&p.marker_dir));
+        mark_in_use(&p.marker_dir).unwrap();
+        assert!(!in_use(&p.marker_dir), "本进程写的不算");
+        put(&p.marker_dir.join(IN_USE), "1");
+        assert!(in_use(&p.marker_dir), "别的进程留下的算");
+        assert!(run(&p).is_empty());
+        assert!(!in_use(&p.marker_dir) && !p.marker_dir.join(IN_USE).exists());
+        assert!(is_public(&p.marker_dir));
+    }
+
+    #[test]
+    fn a_resumed_wipe_drops_in_use_too() {
+        let t = tempfile::tempdir().unwrap();
+        let p = setup(t.path());
+        put(&p.marker_dir.join(IN_USE), "1");
+        write_marker(&p).unwrap();
+        assert!(in_use(&p.marker_dir));
+        assert_eq!(resume_if_marked(&p.marker_dir), Some(vec![]));
+        assert!(!p.marker_dir.join(IN_USE).exists());
+    }
+
+    #[test]
+    fn not_public_any_more_drops_in_use() {
+        let t = tempfile::tempdir().unwrap();
+        let p = setup(t.path());
+        put(&p.marker_dir.join(IN_USE), "1");
+        set_public(&p.marker_dir, false).unwrap();
+        assert!(!in_use(&p.marker_dir));
     }
 
     #[test]

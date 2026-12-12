@@ -234,10 +234,18 @@ Future<void> main(List<String> args) async {
   if (prefs.startFullscreen) await WindowManagerFullscreen().setFullScreen(true);
   await windowManager.setPreventClose(true);
   final shell = _Shell(hub, port, state, lock: appLock, cli: findWipeCli(bin, os, self: Platform.resolvedExecutable));
-  // The last wrong password on a public computer: the hub said wipe.
-  appLock?.addListener(() {
-    if (appLock.wipe != null) unawaited(shell.wipe());
-  });
+  // The wipe falls due (a public computer's last wrong password, or its last run ended without the wipe): wipe, once
+  // as it falls due. It may have before this listener was there.
+  if (appLock != null) {
+    var wipeDue = false;
+    void wipeWhenDue() {
+      final due = appLock.wipe != null;
+      if (due && !wipeDue) unawaited(shell.wipe());
+      wipeDue = due;
+    }
+    appLock.addListener(wipeWhenDue);
+    wipeWhenDue();
+  }
   windowManager.addListener(shell);
   trayManager.addListener(shell);
   await shell.setupTray();
@@ -429,7 +437,7 @@ class _Shell with WindowListener, TrayListener {
   /// ⌘Q or the Dock's 退出: asks like the tray's 退出, then lets the native side terminate.
   Future<void> _dockQuit() async {
     if (!await _askQuit()) return;
-    if (_public) return wipe();
+    if (_public) return _wipeAndQuit();
     await state.flushLayout(); // the native side ends the process: a layout edit of the last second goes first
     await _dock?.confirmQuit();
   }
@@ -437,7 +445,7 @@ class _Shell with WindowListener, TrayListener {
   bool get _public => lock?.public ?? false;
 
   @override
-  void onWindowClose() => closeWindow(public: _public, hide: _hide, wipe: wipe);
+  void onWindowClose() => closeWindow(public: _public, hide: _hide, wipe: _wipeAndQuit);
 
   void _hide() {
     if (caps.desktopChannel != null) {
@@ -464,7 +472,7 @@ class _Shell with WindowListener, TrayListener {
   int get openWindows => hub?.sessions.length ?? 0;
 
   Future<void> _quit() async {
-    if (await _askQuit()) await (_public ? wipe() : _quitNow());
+    if (await _askQuit()) await (_public ? _wipeAndQuit() : _quitNow());
   }
 
   /// The quit confirmation, shown once at a time: false for a request while one is already up.
@@ -520,9 +528,10 @@ class _Shell with WindowListener, TrayListener {
     await trayManager.destroy();
   }
 
-  /// 忘了密码, 清除并退出, a public computer closed or quit, its last wrong password: forgets the remembered
-  /// passwords, stops the hub and sessions (the layout is not saved: it is about to go), hands over to
-  /// `rapp wipe --yes` and quits. Once at a time; a failure leaves the app as it was, and says so in the log.
+  /// 忘了密码, 清除并退出, a public computer's last wrong password or a run of it that ended unwiped: forgets the
+  /// remembered passwords, stops the hub and sessions (the layout is not saved: it is about to go), hands over to
+  /// `rapp wipe --yes` and quits. Once at a time. One that cannot start (no command found) leaves the app as it was,
+  /// and the lock screen and 应用锁 say 「没清掉：…」.
   late final Future<void> Function() wipe = oneWipe(
     () => startWipe(
       unlock: state.unlockStore,
@@ -532,10 +541,23 @@ class _Shell with WindowListener, TrayListener {
           _quitting = true;
           await _stop();
         },
+        log: _loud,
       ),
       exit: () => exit(0),
-      log: (s) => stderr.writeln('rapp: $s'),
+      log: _loud,
     ),
-    (s) => stderr.writeln('rapp: $s'),
+    failed: (e) {
+      _loud('没清掉：${wipeWhy(e)}');
+      lock?.wipeFailed(wipeWhy(e));
+    },
   );
+
+  static void _loud(String s) => stderr.writeln('rapp: !!! $s');
+
+  /// A public computer closed or quit: the wipe, and when that cannot start, the app still goes (said loudly).
+  Future<void> _wipeAndQuit() async {
+    await wipe();
+    _loud('公共电脑没清除就退出了：本机 rApp 数据还在');
+    await _quitNow();
+  }
 }

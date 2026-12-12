@@ -46,7 +46,7 @@ class _AppLockSectionState extends State<AppLockSection> {
   Future<String?> _ask(String prompt, Future<String?> Function(String pin) check) =>
       askPin(context, touch: _lock.touch, prompt: prompt, check: check);
 
-  /// A wrong password, or one typed during a wait.
+  /// A wrong password (it counts, as on the lock screen), or one typed during a wait.
   String _no() {
     final left = _lock.waitLeft;
     return left > 0 ? '输错太多次，$left 秒后再试' : _wrong;
@@ -64,7 +64,7 @@ class _AppLockSectionState extends State<AppLockSection> {
 
   /// A new password, typed twice; null when cancelled.
   Future<String?> _newPin() async {
-    final first = await _ask(_newPrompt, (p) async => p.runes.length < 4 ? _newPrompt : null);
+    final first = await _ask(_newPrompt, (p) async => p.runes.length < 4 || p.runes.length > 20 ? _newPrompt : null);
     if (first == null) return null;
     return _ask('再输一遍', (p) async => p == first ? null : '两次不一样，再输一遍');
   }
@@ -133,14 +133,17 @@ class _AppLockSectionState extends State<AppLockSection> {
               RappChoice(label: '我自己的', selected: !public, onTap: public ? () => _owner('mine') : null),
               RappChoice(label: '这不是我的$pc', selected: public, onTap: public ? null : () => _owner('public')),
             ]),
-            if (public) Text(lock.touch ? '别人连不进来；离开超过 1 分钟就清除。' : '别人连不进来；关掉窗口就清除。'),
             // 面容、指纹解锁 goes here (Task 10).
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              RappButton.secondary(label: '改密码', onPressed: _change),
-              if (public) RappButton.danger(label: '清除并退出', onPressed: _wipe),
-            ]),
           ],
+          // A public mark with the lock off (set from the command line) still quits by wiping: so the button stays.
+          if (public) Text(lock.touch ? '别人连不进来；离开超过 1 分钟就清除。' : '别人连不进来；关掉窗口就清除。'),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            if (lock.on) RappButton.secondary(label: '改密码', onPressed: _change),
+            if (public) RappButton.danger(label: '清除并退出', onPressed: _wipe),
+          ]),
+          if (lock.wipeError case final why?)
+            Text('没清掉：$why', style: TextStyle(color: RappTokens.of(context).danger)),
         ]);
       },
     );

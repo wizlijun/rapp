@@ -169,6 +169,31 @@ void main() {
     expect(wipes, 1);
   });
 
+  testWidgets('a wrong password in 设置 counts: the fifth on a public computer is the wipe', (tester) async {
+    final (rig, lock) = await _section(tester, status: lockEvent('locked', owner: 'public', after: 60, public: true));
+    for (var i = 0; i < 5; i++) {
+      await tester.tap(find.byType(Switch));
+      await _settle(tester);
+      await _enter(tester, '0000');
+      if (i < 4) {
+        await tester.tap(find.text('取消'));
+        await _settle(tester);
+      }
+    }
+    expect(rig.changes, hasLength(5));
+    expect(lock.wipe?.result, 'wipe');
+  });
+
+  testWidgets('a public mark with the lock off still has 清除并退出, and a failed wipe is said', (tester) async {
+    final (_, lock) = await _section(tester, status: lockEvent('skipped', owner: 'skipped', after: 0, public: true));
+    expect(_switchOn(tester), isFalse);
+    expect(find.text('清除并退出'), findsOneWidget);
+    expect(find.text('改密码'), findsNothing);
+    lock.wipeFailed('找不到 rapp 命令，没法清除');
+    await tester.pump();
+    expect(find.text('没清掉：找不到 rapp 命令，没法清除'), findsOneWidget);
+  });
+
   group('a public computer keeps no remote passwords', () {
     const channel = MethodChannel('rapp/unlock');
     tearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));

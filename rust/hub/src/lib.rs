@@ -142,6 +142,8 @@ pub(crate) struct Hub {
     name: RwLock<String>,
     owns_access: bool,
     marker_dir: PathBuf,
+    /// A public device whose last run ended without its wipe: `lock_status` says so, and the GUI wipes first.
+    wipe_needed: bool,
     embed_only: bool,
     log_dir: Option<PathBuf>,
     dual_stack: bool,
@@ -274,6 +276,7 @@ where
     W: AsyncWrite + Unpin + Send + 'static,
 {
     let identity = Arc::new(rapp_wire::Identity::load_or_create(&opts.home, "device").context("device key")?);
+    let wipe_needed = lock::public_at_start(&opts.marker_dir, &opts.log);
     Ok(Arc::new(Hub {
         at: RwLock::new(HomeState { home: opts.home.clone(), identity }),
         ep: if opts.dual_stack {
@@ -302,6 +305,7 @@ where
         name: RwLock::new(opts.name.clone().unwrap_or_else(rapp_net::config::hostname)),
         owns_access: opts.owns_access,
         marker_dir: opts.marker_dir,
+        wipe_needed,
         embed_only: opts.embed_only,
         log_dir: opts.log_dir,
         dual_stack: opts.dual_stack,

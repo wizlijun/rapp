@@ -186,14 +186,21 @@ Future<void> mainMobile({
             exit: () => exit(0),
             log: log,
           ),
-          log,
+          failed: (e) {
+            log('没清掉：${wipeWhy(e)}');
+            appLock?.wipeFailed(wipeWhy(e));
+          },
         );
   if (appLock != null) {
     // A public device keeps no remote passwords: those remembered are forgotten the moment it is one.
+    var wipeDue = false;
     void gate() {
       state.setAppLocked(appLock.blocked);
       unawaited(state.unlockStore.setPublic(appLock.public).catchError((Object e) => log('记住的密码: $e')));
-      if (appLock.wipe != null) unawaited(wipe!());
+      // Once, as the wipe falls due.
+      final due = appLock.wipe != null;
+      if (due && !wipeDue) unawaited(wipe!());
+      wipeDue = due;
     }
     appLock.addListener(gate);
     gate();
