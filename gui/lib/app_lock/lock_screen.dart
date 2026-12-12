@@ -132,6 +132,9 @@ class _LockScreenState extends State<LockScreen> {
   Timer? _tick;
   bool _asking = false;
   bool _forgot = false; // 忘了密码's question is up
+  bool _avail = false, _face = false; // the system can ask face or fingerprint (and it is a face)
+  bool _autoDone = false; // the system's own prompt came up by itself once
+  bool _quickBusy = false;
 
   AppLock get _lock => widget.lock;
 
@@ -140,6 +143,54 @@ class _LockScreenState extends State<LockScreen> {
     super.initState();
     _lock.addListener(_changed);
     _syncTick();
+    unawaited(_probe());
+  }
+
+  Future<void> _probe() async {
+    final avail = await _lock.auth.available();
+    final face = avail && await _lock.auth.hasFace();
+    if (!mounted) return;
+    setState(() {
+      _avail = avail;
+      _face = face;
+    });
+    _maybeAuto();
+  }
+
+  /// Face or fingerprint may open it now: on, not a public device, a password is asked for (not a wait, not a wipe).
+  bool get _quickOk {
+    final s = _lock.status;
+    return _avail &&
+        s != null &&
+        s.quick &&
+        s.state == 'locked' &&
+        !(s.public || s.owner == 'public') &&
+        !_lock.firstRun &&
+        _lock.waitLeft == 0 &&
+        _lock.wipe == null &&
+        _lock.wipeError == null &&
+        !_forgot;
+  }
+
+  void _maybeAuto() {
+    if (_autoDone || !_quickOk) return;
+    _autoDone = true;
+    unawaited(_quick());
+  }
+
+  /// Asks the system. A yes goes to the hub, which opens it; no, cancel or failure leaves the password field (and is
+  /// no wrong try).
+  Future<void> _quick() async {
+    if (_quickBusy || !_quickOk) return;
+    _quickBusy = true;
+    try {
+      if (!await _lock.auth.confirm('解锁 rApp')) return;
+      if (mounted) await _lock.quickPassed();
+    } on HubException {
+      // The password field stays.
+    } finally {
+      _quickBusy = false;
+    }
   }
 
   @override
@@ -163,6 +214,7 @@ class _LockScreenState extends State<LockScreen> {
   void _changed() {
     _syncTick();
     if (mounted) setState(() {});
+    _maybeAuto();
   }
 
   void _syncTick() {
@@ -229,6 +281,7 @@ class _LockScreenState extends State<LockScreen> {
         links: [
           LockLink('忘了密码', onTap: widget.onForgot == null ? null : () => setState(() => _forgot = true)),
           if (public) LockLink('清除并退出', onTap: widget.onWipe),
+          if (_quickOk) _QuickIcon(face: _face, onTap: _quick),
         ],
         onSubmit: _submit,
       );
@@ -236,6 +289,32 @@ class _LockScreenState extends State<LockScreen> {
     return Material(
       color: t.bg,
       child: Stack(fit: StackFit.expand, children: [_Wall(tint: t.tint), body]),
+    );
+  }
+}
+
+/// The small icon beside the links that asks the system for face or fingerprint again.
+class _QuickIcon extends StatelessWidget {
+  const _QuickIcon({required this.face, required this.onTap});
+
+  final bool face;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        key: const ValueKey('lock-quick'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: SizedBox(
+          height: 48,
+          width: 48,
+          child: Icon(face ? Icons.face : Icons.fingerprint, size: 22, color: t.muted, semanticLabel: face ? '用面容解锁' : '用指纹解锁'),
+        ),
+      ),
     );
   }
 }

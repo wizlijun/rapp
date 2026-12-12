@@ -20,8 +20,9 @@ class FirstRun extends StatefulWidget {
 const _setPrompt = '设一个密码（4 到 20 个字符）';
 
 class _FirstRunState extends State<FirstRun> {
-  String? _owner, _first, _note, _warn;
+  String? _owner, _first, _note, _warn, _newPin; // _newPin: the password just set, kept for the face question
   bool _busy = false;
+  bool _askQuick = false, _face = false; // face or fingerprint may be turned on now
 
   AppLock get _lock => widget.lock;
 
@@ -59,11 +60,17 @@ class _FirstRunState extends State<FirstRun> {
     }
     try {
       final s = await _lock.setup(_owner!, pin);
-      if (s.warn != null) {
-        if (mounted) setState(() => _warn = s.warn);
-      } else {
-        _lock.finishFirstRun();
-      }
+      // Not on a public computer; and only where the system has one to ask.
+      final ask = _owner != 'public' && await _lock.auth.available();
+      final face = ask && await _lock.auth.hasFace();
+      if (!mounted) return false;
+      setState(() {
+        _askQuick = ask;
+        _face = face;
+        _newPin = pin;
+        _warn = s.warn;
+      });
+      if (s.warn == null) _afterWarn();
       return false;
     } on HubException {
       if (mounted) {
@@ -74,6 +81,28 @@ class _FirstRunState extends State<FirstRun> {
       }
       return true;
     }
+  }
+
+  /// The reminder (if any) is read: the face question, or done.
+  void _afterWarn() {
+    if (_askQuick) {
+      setState(() => _warn = null);
+    } else {
+      _lock.finishFirstRun();
+    }
+  }
+
+  Future<void> _quick(bool on) async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      if (on) await _lock.setQuick(true, _newPin!);
+    } on HubException {
+      // Stays off; 设置 can turn it on later.
+    } finally {
+      _busy = false;
+    }
+    _lock.finishFirstRun();
   }
 
   @override
@@ -87,8 +116,25 @@ class _FirstRunState extends State<FirstRun> {
           children: [
             Text(warn, style: style, textAlign: TextAlign.center),
             const SizedBox(height: 28),
-            _Choice('好', onTap: _lock.finishFirstRun),
+            _Choice('好', onTap: _afterWarn),
           ],
+        ),
+      );
+    }
+    if (_askQuick && _newPin != null && _warn == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('以后用${_face ? '面容' : '指纹'}解锁？', style: style.copyWith(fontSize: 26), textAlign: TextAlign.center),
+              const SizedBox(height: 32),
+              _Choice('好', onTap: () => _quick(true)),
+              const SizedBox(height: 14),
+              _Choice('不用', onTap: () => _quick(false)),
+            ],
+          ),
         ),
       );
     }

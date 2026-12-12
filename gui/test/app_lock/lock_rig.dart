@@ -1,5 +1,6 @@
 import 'package:clock/clock.dart';
 import 'package:rapp/app_lock/app_lock.dart';
+import 'package:rapp/app_lock/system_auth.dart';
 import 'package:rapp/hub_client.dart';
 
 import '../fakes.dart';
@@ -56,6 +57,14 @@ class LockRig {
             }
           }
           t.emit({'event': 'lock_done', 'ok': ok, 'wipe': wipe, 'status': this.status, 'req': m['req']});
+        case 'lock_quick':
+          quicks.add(m);
+          final ok = m['pin'] == pin;
+          if (ok) this.status = {...this.status, 'quick': m['on']};
+          t.emit({'event': 'lock_done', 'ok': ok, 'wipe': false, 'status': this.status, 'req': m['req']});
+        case 'lock_quick_passed':
+          passes++;
+          t.emit({'event': 'lock_checked', 'result': 'open', 'wiped': false, 'req': m['req']});
         case 'wipe':
           wipes++;
           t.emit({'event': 'wiped', 'failed': <String>[], 'req': m['req']});
@@ -69,6 +78,8 @@ class LockRig {
   final checks = <Map<String, dynamic>>[];
   final setups = <Map<String, dynamic>>[];
   final changes = <Map<String, dynamic>>[];
+  final quicks = <Map<String, dynamic>>[];
+  var passes = 0;
   String pin = '1234';
   var wrong = 0;
   var wipes = 0;
@@ -76,7 +87,8 @@ class LockRig {
   String? setupError;
   var now = DateTime(2026, 12, 13, 9);
 
-  AppLock lock({bool touch = false}) => AppLock(hub, touch: touch, clock: Clock(() => now));
+  AppLock lock({bool touch = false, SystemAuth? auth}) =>
+      AppLock(hub, touch: touch, clock: Clock(() => now), auth: auth ?? const UnavailableSystemAuth());
 
   /// Answers the last `lock_check`.
   void answer(String result, {int? left, int? wait}) => t.emit({

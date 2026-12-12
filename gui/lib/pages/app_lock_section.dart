@@ -37,6 +37,30 @@ class AppLockSection extends StatefulWidget {
 
 class _AppLockSectionState extends State<AppLockSection> {
   AppLock get _lock => AppLockScope.maybeOf(context)!.lock;
+  bool _avail = false, _face = false; // the system has a face or fingerprint to ask
+
+  @override
+  void initState() {
+    super.initState();
+    // The scope is above this section; its lock is read once the first frame has it.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _probe());
+  }
+
+  Future<void> _probe() async {
+    final scope = AppLockScope.maybeOf(context);
+    if (scope == null) return;
+    final avail = await scope.lock.auth.available();
+    final face = avail && await scope.lock.auth.hasFace();
+    if (mounted) {
+      setState(() {
+        _avail = avail;
+        _face = face;
+      });
+    }
+  }
+
+  /// Turning it on or off asks the password; face or fingerprint never stands in for it.
+  Future<void> _quick(bool on) => _ask('输入密码', (p) => _done(() => _lock.setQuick(on, p)));
 
   void _say(String text) {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -133,7 +157,12 @@ class _AppLockSectionState extends State<AppLockSection> {
               RappChoice(label: '我自己的', selected: !public, onTap: public ? () => _owner('mine') : null),
               RappChoice(label: '这不是我的$pc', selected: public, onTap: public ? null : () => _owner('public')),
             ]),
-            // 面容、指纹解锁 goes here (Task 10).
+            if (_avail && !public)
+              RappSwitchRow(
+                label: '用${_face ? '面容' : '指纹'}解锁',
+                value: lock.status?.quick ?? false,
+                onChanged: _quick,
+              ),
           ],
           // A public mark with the lock off (set from the command line) still quits by wiping: so the button stays.
           if (public) Text(lock.touch ? '别人连不进来；离开超过 1 分钟就清除。' : '别人连不进来；关掉窗口就清除。'),

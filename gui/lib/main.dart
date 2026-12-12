@@ -8,6 +8,7 @@ import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app_lock/app_lock.dart';
+import 'app_lock/system_auth.dart';
 import 'app_lock/away.dart';
 import 'app_lock/lock_screen.dart';
 import 'app_lock/wipe_flow.dart';
@@ -203,7 +204,7 @@ Future<void> main(List<String> args) async {
   mainState = state;
   // The app lock (app-lock spec): the hub keeps its rules; while it is locked nothing goes to a remote. Without a hub
   // there is nothing to check a password with, and nothing to reach either.
-  final appLock = hub == null ? null : AppLock(hub, touch: false);
+  final appLock = hub == null ? null : AppLock(hub, touch: false, auth: defaultSystemAuth());
   AwayWatch? away;
   if (appLock != null) {
     // A public computer keeps no remote passwords: those remembered are forgotten the moment it is one.

@@ -9,6 +9,7 @@ import 'package:flutter/services.dart' show rootBundle;
 
 import 'android_update.dart';
 import 'app_lock/app_lock.dart';
+import 'app_lock/system_auth.dart';
 import 'app_lock/away.dart';
 import 'app_lock/lock_screen.dart';
 import 'app_lock/wipe_flow.dart';
@@ -170,7 +171,7 @@ Future<void> mainMobile({
   // The app lock (app-lock spec): the hub keeps its rules; while it is locked nothing goes to a remote. Built here,
   // outside every MaterialApp, so 看演示 swapping the app keeps it. Without a hub there is nothing to check a password
   // with, and nothing to reach either.
-  final appLock = hubClient == null ? null : AppLock(hubClient, touch: true);
+  final appLock = hubClient == null ? null : AppLock(hubClient, touch: true, auth: defaultSystemAuth());
   // 忘了密码, 清除并退出, a public device away past its minute, its last wrong password: forget what the system keeps,
   // the hub wipes, and the app ends (the hub in this process still holds the old identity; a new start is a new device).
   final wipe = hubClient == null

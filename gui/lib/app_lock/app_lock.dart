@@ -5,15 +5,20 @@ import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
 import '../hub_client.dart';
+import 'system_auth.dart';
 
 /// Whether the app is open or held behind the lock screen. Only this run's state lives here (open or not, when it went
 /// away, the wait being counted down); every rule (the password, wrong tries, waits, how long away locks) is the
 /// hub's, read through [refresh] and the answers of [submit].
 class AppLock extends ChangeNotifier {
-  AppLock(this._hub, {required this.touch, Clock? clock}) : _clock = clock ?? const Clock();
+  AppLock(this._hub, {required this.touch, Clock? clock, this.auth = const UnavailableSystemAuth()})
+      : _clock = clock ?? const Clock();
 
   final HubClient _hub;
   final Clock _clock;
+
+  /// Face or fingerprint; the lock screen, the first-run question and 设置 ask it.
+  final SystemAuth auth;
 
   /// A phone or tablet (on-screen number pad first, 「设备」 in the words); false on a computer.
   final bool touch;
@@ -113,8 +118,14 @@ class AppLock extends ChangeNotifier {
   /// Checks [pin] with the hub. While one check is out, another submit gets that same answer and sends nothing.
   Future<LockChecked> submit(String pin) => _checking ??= _check(pin).whenComplete(() => _checking = null);
 
-  Future<LockChecked> _check(String pin) async {
-    final r = await _hub.lockCheck(pin);
+  Future<LockChecked> _check(String pin) async => _apply(await _hub.lockCheck(pin));
+
+  /// Face or fingerprint passed: the hub opens it (or says no for a public device or with it off). Never a wrong try.
+  Future<LockChecked> quickPassed() => _checking ??= _quick().whenComplete(() => _checking = null);
+
+  Future<LockChecked> _quick() async => _apply(await _hub.lockQuickPassed());
+
+  LockChecked _apply(LockChecked r) {
     switch (r.result) {
       case 'open':
         _open = true;
@@ -164,6 +175,9 @@ class AppLock extends ChangeNotifier {
     await refresh();
     return s;
   }
+
+  /// Turns face or fingerprint on or off; needs the password.
+  Future<LockDone> setQuick(bool on, String pin) => _changed(_hub.lockQuick(on, pin));
 
   Future<LockDone> turnOff(String pin) => _changed(_hub.lockOff(pin));
 
