@@ -20,13 +20,17 @@ fn dir() -> Option<PathBuf> {
 /// Two readings of a window whose reset times are this close (seconds) are of the same window.
 const SAME_RESET: i64 = 300;
 
+/// How long a window nobody reports any more is kept past its reset time (seconds).
+const KEEP_PAST_RESET: i64 = 7 * 24 * 3600;
+
 /// What is kept of the input: the quota, the model and the time (agy's whole input, whose field names vary).
 ///
 /// Every running CLI runs the status bar, each with the quota of its own last answer: one that sat idle hands over an
 /// old reading, and one that has not asked anything yet none at all. So each window keeps, out of `prev` (the record
 /// already there) and the input, the newer reading, with when it came (`rapp_read_at`): the later window, and within
-/// one window the larger share used (it only grows until the reset). A window the input leaves out stays until its
-/// reset time is past.
+/// one window the larger share used (it only grows until the reset). A window the input leaves out stays, read when it
+/// was, until a week after its reset: Claude Code drops a window once its reset time passes, and the service shows such
+/// a window as 已恢复 rather than losing its row (SF-261212-16).
 pub fn record(input: &Value, prev: &Value, agy: bool, now: u64) -> Value {
     let rate_limits = merge(&input["rate_limits"], &prev["rate_limits"], prev["at"].as_i64().unwrap_or(0), now as i64);
     let mut r = json!({"at": now, "rate_limits": rate_limits, "model": input["model"]});
@@ -81,7 +85,7 @@ fn merge(new: &Value, old: &Value, old_at: i64, now: i64) -> Value {
                 n["rapp_read_at"] = json!(now);
                 n
             }
-            (None, Some(o)) if reset_of(o).is_some_and(|r| r > now) => kept(o),
+            (None, Some(o)) if reset_of(o).is_some_and(|r| r > now - KEEP_PAST_RESET) => kept(o),
             _ => continue,
         };
         out.insert(k.clone(), w);
@@ -221,10 +225,13 @@ mod tests {
         let r = record(&json!({"model": {"id": "opus"}}), &old, false, 200);
         assert_eq!(r["rate_limits"]["five_hour"]["used_percentage"], 40.0);
         assert_eq!(r["rate_limits"]["five_hour"]["rapp_read_at"], 100);
-        // Past its reset, a window nobody reports any more is dropped.
-        let r = record(&json!({}), &old, false, 9500);
-        assert!(r["rate_limits"].get("five_hour").is_none(), "{r}");
-        assert_eq!(r["rate_limits"]["seven_day"]["used_percentage"], 20.0);
+        // Past its reset, a window nobody reports any more (Claude Code drops it then) stays, read when it was: the
+        // card shows it 已恢复 instead of losing the 5-hour row (SF-261212-16).
+        let r = record(&input(None, Some((22.0, 90000))), &old, false, 9500);
+        assert_eq!(r["rate_limits"]["five_hour"]["used_percentage"], 40.0, "{r}");
+        assert_eq!(r["rate_limits"]["five_hour"]["resets_at"], 9000);
+        assert_eq!(r["rate_limits"]["five_hour"]["rapp_read_at"], 100);
+        assert_eq!(r["rate_limits"]["seven_day"]["used_percentage"], 22.0);
         // A record from before this change (no rapp_read_at) counts as read at its own `at`.
         let legacy = json!({"at": 50, "rate_limits": {"five_hour": {"used_percentage": 40.0, "resets_at": 9000}}});
         assert_eq!(record(&json!({}), &legacy, false, 60)["rate_limits"]["five_hour"]["rapp_read_at"], 50);
