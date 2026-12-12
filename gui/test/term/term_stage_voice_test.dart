@@ -287,7 +287,7 @@ void main() {
       expect(voiceKeys, isEmpty);
     }, variant: const TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.linux}));
 
-    testWidgets('switching the stage to another session cancels a recording on the old one', (t) async {
+    testWidgets('switching the stage to another session ends a recording on the old one, words kept', (t) async {
       await show(t);
       port.seed(2, model: TermModel()..expect('%4'));
       final session2 = RemoteSession(2, 'term')..apply(WindowsEvent(2, [_win(4)]));
@@ -299,10 +299,10 @@ void main() {
         child: SizedBox(width: 800, height: 480, child: TermStage(state: state, session: session2, port: port)),
       )));
       await t.pump();
-      expect(voiceKeys, [(1, VoiceKeyPhase.start), (1, VoiceKeyPhase.cancel)]);
+      expect(voiceKeys, [(1, VoiceKeyPhase.start), (1, VoiceKeyPhase.interrupt)]);
       await up(t, LogicalKeyboardKey.altRight);
       await t.pump();
-      expect(voiceKeys, [(1, VoiceKeyPhase.start), (1, VoiceKeyPhase.cancel)]);
+      expect(voiceKeys, [(1, VoiceKeyPhase.start), (1, VoiceKeyPhase.interrupt)]);
     }, variant: const TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.linux}));
 
     testWidgets('voice_end returns the gate', (t) async {

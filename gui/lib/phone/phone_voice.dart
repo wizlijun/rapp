@@ -29,6 +29,7 @@ class PhoneVoice extends StatefulWidget {
     this.ownTidyCard = true,
     this.ownHint = true,
     this.tidy = true,
+    this.keeper,
   });
   final MainState state;
   final Object key2;
@@ -46,6 +47,9 @@ class PhoneVoice extends StatefulWidget {
 
   /// False: the key's words never go to the AI tidy.
   final bool tidy;
+
+  /// As [VoiceHold.keeper]; also takes what a tidy was still waiting with when this goes. Null: [edit].
+  final void Function(String text)? Function()? keeper;
 
   @override
   State<PhoneVoice> createState() => _PhoneVoiceState();
@@ -65,6 +69,33 @@ class _PhoneVoiceState extends State<PhoneVoice> {
     super.initState();
     final voice = _s.voice;
     if (voice == null) return;
+    _register();
+    _hold = VoiceHold(
+      voice: voice,
+      send: (text, heard) {
+        final t = text.trim();
+        return t.isEmpty ? voiceBlank : widget.send(t, VoiceOrigin(heard: heard));
+      },
+      edit: (text, heard) => widget.edit(text),
+      composer: () => _composer,
+      keeper: () => widget.keeper?.call() ?? widget.edit,
+      offline: () => !_s.hubUsable || _s.linkLost(widget.key2),
+      tidy: (text, pick, at, heard) => _s.tidyOf(widget.key2).begin(text, pick, at: at, heard: heard.heard),
+      fix: (t) => _s.voiceFix(widget.key2, t),
+      log: _s.voiceLog,
+      wouldTidy: (text) => _s.tidyOf(widget.key2).would(text),
+      onPress: () => _s.tidyIfAny(widget.key2)?.interrupt(),
+      prefetch: (t) => t == null
+          ? _s.tidyIfAny(widget.key2)?.prefetch(null)
+          : _s.tidyOf(widget.key2).prefetch(t),
+      languageHintDue: _s.touchLanguageHintDue,
+      languageHintShown: _s.voiceLanguageHintDone,
+    );
+    _portal.show();
+  }
+
+  // Where a tidy of this key sends and edits.
+  void _register() {
     final k = widget.key2;
     // The widget at call time: a rebuild may bring a new card's closures under the same key.
     final mine = _mine = (text, origin) {
@@ -78,37 +109,32 @@ class _PhoneVoiceState extends State<PhoneVoice> {
     } else {
       _s.voiceNoTidy.add(k);
     }
-    _hold = VoiceHold(
-      voice: voice,
-      send: (text, heard) {
-        final t = text.trim();
-        return t.isEmpty ? voiceBlank : widget.send(t, VoiceOrigin(heard: heard));
-      },
-      edit: (text, heard) => widget.edit(text),
-      composer: () => _composer,
-      tidy: (text, pick, at, heard) => _s.tidyOf(k).begin(text, pick, at: at, heard: heard.heard),
-      fix: (t) => _s.voiceFix(k, t),
-      log: _s.voiceLog,
-      wouldTidy: (text) => _s.tidyOf(k).would(text),
-      onPress: () => _s.tidyIfAny(k)?.interrupt(),
-      prefetch: (t) =>
-          t == null ? _s.tidyIfAny(k)?.prefetch(null) : _s.tidyOf(k).prefetch(t),
-      languageHintDue: _s.touchLanguageHintDue,
-      languageHintShown: _s.voiceLanguageHintDone,
-    );
-    _portal.show();
+  }
+
+  String? _unregister(Object k) {
+    if (identical(_s.voiceSends[k], _mine)) _s.voiceNoTidy.remove(k);
+    return _s.removeVoiceSend(k, only: _mine);
+  }
+
+  // A reconnect's new sid under the same widget: the key moves with it.
+  @override
+  void didUpdateWidget(PhoneVoice old) {
+    super.didUpdateWidget(old);
+    if (_hold == null || old.key2 == widget.key2) return;
+    _unregister(old.key2);
+    _register();
   }
 
   @override
   void dispose() {
     final h = _hold;
     if (h != null) {
-      // A hold still going ends here as 取消 (a new card took this one's place, C6): the finger's later lift finds
-      // nothing to release, and nothing is sent.
-      h.cancel();
+      // A hold still going ends here (a new card took this one's place, C6): the finger's later lift finds
+      // nothing to release, nothing is sent, and the words stay.
+      h.interrupt();
       h.dispose();
-      if (identical(_s.voiceSends[widget.key2], _mine)) _s.voiceNoTidy.remove(widget.key2);
-      _s.removeVoiceSend(widget.key2, only: _mine);
+      final waiting = _unregister(widget.key2);
+      if (waiting != null) (widget.keeper?.call() ?? widget.edit)(waiting);
     }
     _composer.dispose();
     super.dispose();

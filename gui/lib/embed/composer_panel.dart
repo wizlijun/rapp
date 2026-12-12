@@ -591,16 +591,20 @@ List<Widget> composerLayer(
   final both = Listenable.merge([session, session.composer, state.composerZoom, state.stageSide]);
   const rowRight = 12.0;
   final ios = touchPlatform(defaultTargetPlatform);
+  // What holds the voice button keeps its state over a reconnect's new sid: a hold and its words go on.
+  final slot = state.slotOf(session.sid);
   return [
     Positioned.fill(
+      // Keyed, as the offline bar comes and goes before it in the same Stack: it must not be remounted for that.
+      key: const ValueKey('composer-input'),
       // Files dropped on it find the session by this (FileDrops).
       child: MetaData(metaData: session, child: _InputStage(
-        key: ValueKey(session.sid),
+        key: ValueKey(slot),
         state: state,
         session: session,
         port: port,
         buttons: (hold) => InputDock(
-          key: ValueKey(session.sid),
+          key: ValueKey(slot),
           state: state,
           session: session,
           port: port,
@@ -629,6 +633,7 @@ List<Widget> composerLayer(
     ),
     // 长语音先让 AI 整理's card, over everything; only the card takes taps (spec §5.3).
     Positioned.fill(
+      key: const ValueKey('composer-tidy'),
       child: _TidyLayer(
           state: state,
           session: session,
@@ -694,7 +699,7 @@ Widget _cornerRow(BuildContext context, MainState state, RemoteSession session, 
               defaultTargetPlatform == TargetPlatform.windows) &&
           state.voice != null
       ? DesktopVoice(
-          key: ValueKey(session.sid),
+          key: ValueKey(state.slotOf(session.sid)),
           state: state,
           session: session,
           port: port,
@@ -966,6 +971,9 @@ class _InputStageState extends State<_InputStage> {
             widget.state.tidyOf(widget.session.sid).begin(text, pick, at: at, heard: heard.heard),
         fix: (t) => widget.state.voiceFix(widget.session.sid, t),
         log: widget.state.voiceLog,
+        keeper: () => widget.state.voiceKeeper(widget.session.sid),
+        backup: () => widget.state.voiceBackup(widget.session.sid),
+        offline: () => widget.state.linkLost(widget.session.sid),
         wouldTidy: (text) => widget.state.tidyOf(widget.session.sid).would(text),
         onPress: () => widget.state.tidyIfAny(widget.session.sid)?.interrupt(),
         prefetch: (t) => t == null

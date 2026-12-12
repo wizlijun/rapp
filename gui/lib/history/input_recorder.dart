@@ -100,6 +100,9 @@ class _Draft {
   // Emptying/submitting the draft starts a new one.
   bool privateText = false;
 
+  /// Holds words that were said (`ComposerModel.spoken`): never cleared away for being old.
+  bool spoken = false;
+
   /// What ↑ last put in from the record: left as it is, it is not new writing, so it makes no
   /// draft file and no `draft` record (it is in the record already); [live] is kept instead.
   String? recalled;
@@ -150,6 +153,7 @@ class InputRecorder {
   final _written = StreamController<Map<String, Object?>>.broadcast();
   final Map<String, _Draft> _drafts = {};
   final Map<RemoteSession, ({String key, SessionMeta Function() meta})> _attached = {};
+  final Map<String, Future<void>> _ending = {};
 
   /// What each send's record says of its session: taken when it was handed off.
   final _handed = Expando<SessionMeta>();
@@ -202,12 +206,17 @@ class InputRecorder {
       d.pieces.removeWhere(back.contains);
       d.text = t;
       c.setDraft(t);
+      if (d.spoken && t.isNotEmpty) {
+        c.spoken = true;
+        c.open = true; // said and never sent: back in sight
+      }
       _save(d, rs);
     }
     c.onDraftChanged = (t) {
       final privateBack = d.pieces.any((p) => p.private && _wentBack(p));
       d.privateText = c.draft.isNotEmpty && (d.privateText || rs.secureFocus || privateBack);
       d.text = t;
+      d.spoken = c.spoken || (d.spoken && (t.isNotEmpty || d.pieces.isNotEmpty));
       // A row put back is in the editor text now: not pending as well. (Not while the text is
       // cleared: a submit asks before the composer marks its row in flight.)
       if (c.draft.isNotEmpty) d.pieces.removeWhere(_wentBack);
@@ -240,6 +249,7 @@ class InputRecorder {
         _save(d, rs);
         return;
       }
+      if (o.voice != null && !private) d.spoken = true;
       d.pieces.add(_Piece(o.text, o, rs, private: private));
       _save(d, rs);
     };
@@ -288,8 +298,40 @@ class InputRecorder {
   /// unwritten go, what is left unsent becomes one `draft` record and the file goes; with it off,
   /// the file stays for the next open. [record]: the app's switch, else [rs]'s. [extra]: text that
   /// goes after what was typed (a voice tidy's original that was waiting).
-  Future<void> sessionEnded(RemoteSession? rs, SessionMeta meta, {bool? record, List<String> extra = const []}) =>
-      _track(_sessionEnded(rs, meta, record: record, extra: extra));
+  Future<void> sessionEnded(RemoteSession? rs, SessionMeta meta, {bool? record, List<String> extra = const []}) {
+    final f = _track(_sessionEnded(rs, meta, record: record, extra: extra));
+    final done = _ending[meta.key] = f.then<void>((_) {}, onError: (Object _) {});
+    unawaited(done.whenComplete(() {
+      if (identical(_ending[meta.key], done)) _ending.remove(meta.key);
+    }));
+    return f;
+  }
+
+  /// Said words for session [key] while nothing has its writing panel: they wait in its draft file, and the next
+  /// open puts them into the panel.
+  Future<void> keep(String key, String text) => _track(_keepWords(key, text));
+
+  Future<void> _keepWords(String key, String text) async {
+    final ending = _ending[key];
+    if (ending != null) await ending;
+    final d = _drafts[key] ??= _load(key);
+    d.text = _join([d.text], text);
+    d.spoken = true;
+    await _persist(d);
+  }
+
+  /// Said words of a session that is over: one `draft` record in the history when it records, else the draft file.
+  Future<void> ended(SessionMeta m, String text) => _track(_ended(m, text));
+
+  Future<void> _ended(SessionMeta m, String text) async {
+    final ending = _ending[m.key];
+    if (ending != null) await ending;
+    if (enabled() && (recordsApp?.call(m.appId) ?? true)) {
+      final at = _clock();
+      if (await _write(null, _draftRecord(m, text, at), at)) return;
+    }
+    await _keepWords(m.key, text);
+  }
 
   Future<void> _sessionEnded(RemoteSession? rs, SessionMeta meta, {bool? record, List<String> extra = const []}) async {
     final d = _drafts.remove(meta.key) ?? _load(meta.key);
@@ -341,7 +383,7 @@ class InputRecorder {
     final now = _clock();
     var n = 0;
     for (final (f, modified) in all) {
-      if (now.difference(modified) <= age || !_records(f.key, f.meta) || _drafts.containsKey(f.key)) continue;
+      if (f.meta['voice'] == true || now.difference(modified) <= age || !_records(f.key, f.meta) || _drafts.containsKey(f.key)) continue;
       final left = [...f.records];
       while (left.isNotEmpty && await _write(null, left.first, _atOf(left.first))) {
         left.removeAt(0);
@@ -369,6 +411,7 @@ class InputRecorder {
       d.pieces.addAll([for (final t in f.pending) _Piece(t, null, null)]);
       d.stored.addAll(f.records);
       d.meta = f.meta;
+      d.spoken = f.meta['voice'] == true;
     }
     return d;
   }
@@ -415,7 +458,11 @@ class InputRecorder {
           text: _ownText(d),
           pending: [for (final p in d.pieces) if (!p.private) p.text],
           records: [...d.stored],
-          meta: d.meta))
+          meta: {
+            for (final e in d.meta.entries)
+              if (e.key != 'voice') e.key: e.value,
+            if (d.spoken) 'voice': true,
+          }))
       .catchError((Object e) => _log('rapp: 输入记录 草稿没存上：${_reason(e)}'));
 
   Future<void> _delete(String key) =>
@@ -448,7 +495,8 @@ class InputRecorder {
     }
     // A failed row stays pending while nothing records it (the record off, or private: those only
     // in memory, so putBack can taint the new draft): a crash or the session's end keeps its text.
-    final keep = rs.composer.failed.contains(o) && (private || !recorded);
+    // A spoken one stays pending even when recorded: it is the user's until sent or cleared.
+    final keep = rs.composer.failed.contains(o) && (private || !recorded || o.voice != null);
     if (p != null && !keep && d.pieces.remove(p)) changed = true;
     if (changed) _save(d, rs);
   }

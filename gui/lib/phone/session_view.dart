@@ -452,9 +452,14 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
           ],
         );
     Widget barWidget(bool plus) {
-      if (target == null || _s.voice == null) return bar(hold, plus);
+      // The device going away takes the row (and so the target) with it: a hold in progress keeps its own.
+      final talking = _s.voice?.phase != VoicePhase.idle;
+      final to = target ?? (talking ? _barTarget : null);
+      _barTarget = to;
+      if (to == null || _s.voice == null) return bar(hold, plus);
       return PhoneVoice(
-        key: ValueKey(('reply-voice', rs.sid)),
+        key: ValueKey(('reply-voice', _s.slotOf(rs.sid))),
+        keeper: () => _s.voiceKeeper(rs.sid),
         state: _s,
         key2: rs.sid,
         // The composer layer draws this key's tidy card already.
@@ -466,7 +471,9 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
           if (port != null && voiceWaits(port, rs.composer)) {
             return sendVoice(state: _s, session: rs, port: port, text: text, voice: voice, ownSend: false);
           }
-          unawaited(replies.sayFromBar(barId, itemId, target, text));
+          unawaited(replies.sayFromBar(barId, itemId, to, text).then((ok) {
+            if (!ok) _s.keepWords('${to.device}/${to.term}', text);
+          }));
           return null;
         },
         edit: (text) => _toDraft(rs, text),
@@ -549,6 +556,9 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
       ),
     );
   }
+
+  /// Where the reply bar's words go, as last built.
+  ReplyTarget? _barTarget;
 
   /// The card waiting on this session, the same one the home page shows (S3).
   Widget _pinnedCard(RemoteSession rs, HomeItem card) {

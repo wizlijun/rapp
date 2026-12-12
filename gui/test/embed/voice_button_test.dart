@@ -668,7 +668,7 @@ void main() {
     expect(find.text('上一段还在发送，已放进输入板'), findsNothing);
   });
 
-  iosTest('a recogniser failure mid-hold shows 没听清; an interruption is silent', (tester) async {
+  iosTest('a recogniser failure mid-hold keeps the words; with none, 没听清; an interruption is silent', (tester) async {
     await tester.pumpWidget(layer());
     var g = await press(tester);
     voice.partial('你好');
@@ -677,11 +677,20 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     expect(ringFinder, findsNothing);
-    expect(find.descendant(of: find.byKey(const Key('voice-hint')), matching: find.text('没听清')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('voice-hint')), matching: find.text(voiceKept)), findsOneWidget);
+    expect(rs.composer.draft, '你好');
     expect(sends(), isEmpty);
     await g.up();
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 5));
     expect(find.byKey(const Key('voice-hint')), findsNothing);
+
+    g = await press(tester);
+    voice.onError!('failed');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.descendant(of: find.byKey(const Key('voice-hint')), matching: find.text('没听清')), findsOneWidget);
+    await g.up();
+    await tester.pump(const Duration(seconds: 2));
 
     g = await press(tester);
     voice.onError!('interrupted');
@@ -981,7 +990,7 @@ void main() {
     expect(s.composer.draft, 'x\n你好');
     expect(find.text('连接已断开或正在移动，内容尚未发送'), findsOneWidget);
     expect(sends(), isEmpty);
-    expect(s.composer.open, isFalse);
+    expect(s.composer.open, isTrue, reason: 'the words are in sight');
     es.stopReconnectCurrent();
   });
 

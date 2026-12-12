@@ -38,6 +38,8 @@ const voiceTooEarly = '等出现「正在听…」再说';
 String voiceWaiting(VoiceInput voice) => voice.ready ? '正在听…' : '准备中…';
 const voiceBlocked = '连接已断开或正在移动，内容尚未发送';
 const voiceBusy = '上一段还在发送，已放进输入板';
+const voiceKept = '录音停了，听到的话放进输入框了';
+const voiceOfflineMissed = '断线中，这段没记下';
 const voiceWithAttachments = '已放进输入框，和附件一起发';
 const voiceDenied = '需要麦克风和语音识别权限';
 const voicePreparing = '正在准备语音识别，请稍后再试';
@@ -115,7 +117,11 @@ String? sendVoice({
     return hint;
   }
 
-  if (state.isDetaching(session.sid) || state.sendBlocked(session.sid)) return keep(voiceBlocked);
+  if (state.isDetaching(session.sid)) return keep(voiceBlocked);
+  if (state.sendBlocked(session.sid)) {
+    c.open = true; // the words are where the user can see them
+    return keep(voiceBlocked);
+  }
   if (c.busy) return keep(voiceBusy);
   if (voiceWaits(port, c)) {
     c.open = true;
@@ -167,6 +173,9 @@ class VoiceHold extends ChangeNotifier {
     this.prefetch,
     this.fix,
     this.log,
+    this.keeper,
+    this.backup,
+    this.offline,
     this.pauseFor = const Duration(milliseconds: 800),
   });
 
@@ -185,6 +194,17 @@ class VoiceHold extends ChangeNotifier {
   /// when the final words are the same.
   final void Function(String? text)? prefetch;
   final Duration pauseFor;
+
+  /// Read at each press: where this press's words go when the hold cannot hand them on (the recogniser stopped,
+  /// or the session or the widget went). Null: into the draft of [composer] as it was at the press.
+  final void Function(String text)? Function()? keeper;
+
+  /// Read at each press: takes the words so far while they are being said, and null once they are handed on or
+  /// dropped. A quit in the middle of a sentence keeps them this way.
+  final void Function(String? text) Function()? backup;
+
+  /// The session's link is down: a recogniser that fails now says the words were not taken down.
+  final bool Function()? offline;
 
   /// Offered each non-blank text a release gives (send or edit pick, the fixed words) and where the bubble stood
   /// ([bubbleAt]), with what was heard; true means it took the text (the AI tidy runs and ends the send or edit
@@ -253,7 +273,8 @@ class VoiceHold extends ChangeNotifier {
   Timer? _hintTimer;
   Timer? _pauseTimer;
   String _said = ''; // the fixed words a pause last saw
-  ComposerModel? _pressedFor;
+  void Function(String text)? _keep;
+  void Function(String? text)? _backup;
   String? _fixIn;
   FixResult? _fixOut;
 
@@ -298,7 +319,9 @@ class VoiceHold extends ChangeNotifier {
     _pressed = true;
     onPress?.call();
     _open = true;
-    _pressedFor = composer();
+    final pressed = composer();
+    _keep = keeper?.call() ?? (t) => unawaited(pressed.keep(t));
+    _backup = backup?.call();
     _fixIn = _fixOut = null; // the rules may have changed since the last hold (a lesson applies at once)
     pick = VoicePick.send;
     _setHint(null);
@@ -309,6 +332,7 @@ class VoiceHold extends ChangeNotifier {
       if (r == VoiceStart.denied) {
         _setHint(voice.deniedText ?? voiceDenied, settings: VoiceSettings.privacy);
       }
+      _missed(r);
       _end(null);
       return;
     }
@@ -316,9 +340,9 @@ class VoiceHold extends ChangeNotifier {
       case VoiceStart.ok:
         holding = true;
         voice.onMaxLength = _release;
-        voice.onError = _interrupted;
+        voice.onError = interrupt;
         _said = fixedText;
-        if (prefetch != null) voice.addListener(_onWords);
+        if (prefetch != null || _backup != null) voice.addListener(_onWords);
         // The haptic says 「说吧」: it waits for the audio, not for the recogniser's start (voice-ready design §3.1).
         voice.onReady = _onReady;
         notifyListeners();
@@ -349,6 +373,13 @@ class VoiceHold extends ChangeNotifier {
         _setHint(voiceNoResponse);
         _end(null);
     }
+    _missed(r);
+  }
+
+  // The recogniser would not start and the link is down: say plainly that nothing is being taken down.
+  void _missed(VoiceStart r) {
+    final failed = r == VoiceStart.unavailable || r == VoiceStart.preparing || r == VoiceStart.noResponse;
+    if (failed && (offline?.call() ?? false)) _setHint(voiceOfflineMissed);
   }
 
   void _end(VoicePick? p) {
@@ -409,13 +440,21 @@ class VoiceHold extends ChangeNotifier {
     }
   }
 
-  // The recogniser stopped by itself: nothing to send. A call or leaving the app says nothing; a recogniser
-  // that failed lost the words, so 没听清.
-  void _interrupted(String code) {
-    if (!holding) return;
+  /// The hold ends without the user's say (the recogniser stopped, a call, the stage lost the keys): nothing is
+  /// sent, and the words heard so far stay.
+  void interrupt([String code = 'interrupted']) {
+    if (!holding) return cancel(); // still starting: nothing was said
+    final said = fixedText.trim();
+    if (said.isNotEmpty) _keep?.call(said);
     pick = VoicePick.cancel;
     unawaited(_release());
-    if (code != 'interrupted') _setHint(code == 'mic' ? voiceNoMic : voiceBlank);
+    if (said.isNotEmpty) {
+      _setHint(voiceKept);
+    } else if (offline?.call() ?? false) {
+      _setHint(voiceOfflineMissed);
+    } else if (code != 'interrupted') {
+      _setHint(code == 'mic' ? voiceNoMic : voiceBlank);
+    }
   }
 
   // Audio is coming in: 「准备中…」 turns 「正在听…」 and a touch press feels it.
@@ -431,6 +470,8 @@ class VoiceHold extends ChangeNotifier {
     final said = fixedText;
     if (said == _said) return;
     _said = said;
+    if (said.trim().isNotEmpty) _backup?.call(said);
+    if (prefetch == null) return;
     _pauseTimer?.cancel();
     _pauseTimer = Timer(pauseFor, () {
       _pauseTimer = null;
@@ -465,12 +506,12 @@ class VoiceHold extends ChangeNotifier {
     } else if (said.trim().isNotEmpty) {
       prefetch?.call(said);
     }
-    final draft = _pressedFor;
     _handedOver = false;
     _handingOver = which != VoicePick.cancel && tidy != null && (wouldTidy?.call(said) ?? false);
     notifyListeners();
     switch (which) {
       case VoicePick.cancel:
+        _backup?.call(null);
         await voice.cancel();
         if (early) {
           log?.call('voice: released before any audio, ${heldMs}ms after the press');
@@ -495,7 +536,8 @@ class VoiceHold extends ChangeNotifier {
         if (_disposed) {
           // The session switched meanwhile: keep the words in its draft rather than lose them.
           prefetch?.call(null);
-          if (draft != null) unawaited(draft.keep(text));
+          if (text.trim().isNotEmpty) _keep?.call(text);
+          _backup?.call(null);
           _logRelease(r, fixing, out);
           return;
         }
@@ -515,6 +557,7 @@ class VoiceHold extends ChangeNotifier {
         } else {
           edit(text, heard);
         }
+        _backup?.call(null);
         _logRelease(r, fixing, out);
         // R14, narrowed on macOS: an 编辑 opens the panel, which takes the stage row in the same frame, so the
         // hint could never paint there; it stays due for the next send. iOS and Android share the mobile shells, where it paints.
@@ -562,6 +605,12 @@ class VoiceHold extends ChangeNotifier {
     _stopListening();
     if (holding || _pressed) prefetch?.call(null);
     if (holding || _pressed) {
+      // Cut short by the widget going: what was said stays.
+      final said = holding ? fixedText.trim() : '';
+      if (said.isNotEmpty) _keep?.call(said);
+      _backup?.call(null);
+      holding = false; // a finger still down finds nothing to release
+      _pressed = false;
       voice.onMaxLength = null;
       voice.onError = null;
       voice.onReady = null;
