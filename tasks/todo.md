@@ -4511,3 +4511,19 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
 - [ ] 9. Linux / Windows：快捷键按住时断线，话在输入框里，提示「录音停了，听到的话放进输入框了」。
 - [ ] 10. 手机首页卡片「说一句」时断网：发不出去的话出现在那个终端的输入框里。
 - 没做：断线期间 Mac / Linux / Windows 应用画面上用快捷键开始新的录音（画面断线时失焦，快捷键起不来；按「按住说话」按钮可以）。
+
+## 模型档位标记（SF-261212-19，feat/model-tier-marks，2026-12-13 合进本机 main 1fb3c704，未发版）实机检查
+
+规格 `docs/superpowers/specs/2026-12-12-rapp-model-tier-marks-design.md`（在主目录里还没进 git），计划 `docs/superpowers/plans/2026-12-12-rapp-model-tier-marks.md`。自动测试都过了，下面的都没在真机看过。
+- [ ] 0. **Windows 门禁**：这次动了 `rust/term/tests/win_local.rs`（Status 加 `ai`、`need`）和 Host 启动行（`rust/service/src/host/plan.rs` 里 Windows 那条断言），要在 Windows 机器上跑 `scripts/check-windows.ps1`。Windows 这一轮没有 PowerShell 的默认模型包装，Windows 终端的行不带 `ai`（卡片上不出标记）。
+- [ ] 1. Mac 上新建文本终端敲 `claude`：第一行「rApp：这次用 Opus 5.5 · H（默认）」，Claude Code 右下角是 Opus 5.5，卡片第一行右边是 [Anthropic 图标] Op·H（强档浅底）。
+- [ ] 2. 在 Claude Code 里 `/model` 换成 Sonnet：卡片几秒内变成 So·H（中档只有框）；再新建一个终端敲 `claude`，回到 Opus · H，不沿用。
+- [ ] 3. 这台 Mac 的 codex 模型表（`~/.codex/models_cache.json`）里没有 GPT-6.2 Sol：rApp 终端里直接敲 `codex` 不会启动，打一行说明，「需要你」里出现「等你选模型」那一行；`codex -m gpt-6-luna` 照常启动，那一行消失。
+- [ ] 4. agy：敲 `agy` 带上 `--model gemini-4-neon-high`，卡片是 [Gemini 图标] Neon·H；套餐用不了 Neon 时看 agy 自己怎么报错。
+- [ ] 5. Host 卡：标题只有名字，右边是模型标记；Host 重新上岗后接回原来的对话（启动行前面多了默认模型参数）。
+- [ ] 6. Host 派小弟：命令里不写模型会被拒，写了模型的小弟卡上有标记。
+- [ ] 7. Host 设置 →「模型」：第一次打开有 Host 标的草稿和「确认」；确认后横幅变成「已确认」；改一行的档，卡片上的档跟着变；iPad 横屏 / Duo 上排两列。
+- [ ] 8. 项目「至少用哪一档…」设成强档，项目里的终端换成 Sonnet：「需要你」提醒一次；✕ 掉后同一个模型不再提，换成 Haiku 再提一次。
+- [ ] 9. 三套主题（Terminal、Hologram、Ink）在 Mac、iPad、手机首页上看标记：右边离边框 8、标题先截、四档分得出、「?」淡注意色框。
+- [ ] 10. 用 Bedrock、网关（`ANTHROPIC_BASE_URL`）或 codex 本地服务商的人：敲 `claude` / `codex` 不加默认模型。
+- 没做：fish 的包装函数这台没装 fish，没实跑；agy、claude 的「套餐用不了默认模型」只有 codex 做了检查；新建终端没有选模型的地方（只用默认）；会话里置顶的那张卡（`session_view.dart`）没加标记。
