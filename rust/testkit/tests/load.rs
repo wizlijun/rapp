@@ -65,6 +65,7 @@ async fn service_with_load(home: &Path, bins: &Path, load: Option<rapp_service::
         host: None,
         resident: None,
         prelogin: false,
+        applock: None,
     })
     .await
     .unwrap()

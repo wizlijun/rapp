@@ -155,6 +155,7 @@ pub async fn start_service_opts(home: &Path, bins: &Path, idle: Duration, map_po
         host: None,
         resident: None,
         prelogin: false,
+        applock: None,
     })
     .await
     .unwrap()
@@ -189,6 +190,7 @@ pub async fn start_service_with(
         host: None,
         resident: None,
         prelogin: false,
+        applock: None,
     })
     .await
     .unwrap()
@@ -225,6 +227,7 @@ pub async fn service_for_autolock() -> TestService {
         host: None,
         resident: if cfg!(windows) { Some(rapp_service::Resident::System) } else { None },
         prelogin: false,
+        applock: None,
     })
     .await
     .unwrap();
@@ -845,6 +848,7 @@ pub async fn service_on_relay_with(
         host: None,
         resident: None,
         prelogin: false,
+        applock: None,
     };
     tune(&mut opts);
     let svc = Service::start(opts).await.unwrap();

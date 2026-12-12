@@ -206,6 +206,9 @@ pub struct Opts {
     pub resident: Option<Resident>,
     /// Pre-login desktop-only instance (`--prelogin`: Windows phase F, macOS `rapp-daemon`).
     pub prelogin: bool,
+    /// Where the app lock's wipe works and where its public-computer marker is (None: no gate, no wipe; the
+    /// testkit and `--prelogin`). With the `public` marker there, nobody may connect in.
+    pub applock: Option<rapp_applock::wipe::Places>,
 }
 
 /// Where the running app is and the updater's timings (online-update plan Task 4).
@@ -474,6 +477,8 @@ impl Service {
             update: Mutex::default(),
             update_opts: opts.update,
             restart: tokio::sync::watch::channel(false).0,
+            applock: opts.applock,
+            wipe: tokio::sync::watch::channel(false).0,
             identity: identity.clone(),
             paired,
             relay: Mutex::new(("off", None)),
@@ -662,6 +667,8 @@ impl Service {
             update: Mutex::default(),
             update_opts: None,
             restart: tokio::sync::watch::channel(false).0,
+            applock: opts.applock,
+            wipe: tokio::sync::watch::channel(false).0,
             identity: identity.clone(),
             paired,
             relay: Mutex::new(("off", None)),
@@ -724,6 +731,21 @@ impl Service {
     }
 
     /// Resolves once a new version has been put in place and this service should exit.
+    /// Completes once the IPC `wipe` was asked for.
+    pub fn wipe_wanted(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let mut rx = self.state.wipe.subscribe();
+        async move {
+            if rx.wait_for(|r| *r).await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+
+    /// The places a wipe works on (`Opts::applock`).
+    pub fn applock_places(&self) -> Option<rapp_applock::wipe::Places> {
+        self.state.applock.clone()
+    }
+
     pub fn restart_wanted(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
         let mut rx = self.state.restart.subscribe();
         async move {

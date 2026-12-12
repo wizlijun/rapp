@@ -389,6 +389,14 @@ fn handle(state: &State, cmd: &Value) -> Value {
             Some(on) => update(state, |c| c.auto_lock = Some(on)),
             None => err("on required"),
         },
+        // Replies at once; `main` then stops, wipes and exits (the marker stays if something would not go).
+        "wipe" => {
+            if state.applock.is_none() {
+                return err("wipe not available");
+            }
+            state.wipe.send_replace(true);
+            ok(json!({}))
+        }
         "set_no_lock" => match cmd["on"].as_bool() {
             Some(on) => match crate::no_lock::set(state, on, json!({"by": "local"})) {
                 Ok(()) => ok(json!({})),

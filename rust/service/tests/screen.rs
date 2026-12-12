@@ -272,6 +272,7 @@ impl Rig {
             host: None,
             resident: None,
             prelogin: false,
+            applock: None,
         };
         let screen = ScreenOpts { owner_file, sock, me: ME, recheck: RECHECK, console };
         let svc = Service::start_with_screen(opts, screen).await.unwrap();

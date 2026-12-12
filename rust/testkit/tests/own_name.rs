@@ -92,6 +92,7 @@ async fn set_name_rewrites_device_json() {
         host: None,
         resident: None,
         prelogin: false,
+        applock: None,
     })
     .await
     .unwrap();
