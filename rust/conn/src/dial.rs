@@ -46,9 +46,10 @@ pub const TERM_CMD_LINE: usize = 8 << 20;
 /// answers 4 s sooner, whatever comes of it.
 const TERM_OPEN_WAIT: Duration = Duration::from_secs(100);
 const TERM_CMD_WAIT: Duration = Duration::from_secs(25);
-/// How long the reply to `app_cmd` may take: the other Mac works the app's window, and the command line asks again for
-/// a longer `wait`.
-const APP_CMD_WAIT: Duration = Duration::from_secs(40);
+/// How long the reply to `app_cmd` may take: on the other Mac a `send` may wait up to 90 s for the app's lock and then
+/// ~35 s to work its window; a shorter wait would call a send that went out unsure. The command line asks again for a
+/// longer `wait`.
+const APP_CMD_WAIT: Duration = Duration::from_secs(180);
 /// How long the reply to `res_open` may take: the device has 15 s for its check, and 25 s for the app to start.
 pub const RES_OPEN_WAIT: Duration = Duration::from_secs(45);
 /// How long the reply to `host_act` may take: the device waits up to 50 s for its Host to come back after 重新上岗, and
@@ -979,10 +980,10 @@ mod tests {
     }
 
     #[test]
-    fn an_app_cmd_waits_40_s_and_may_be_as_long_as_a_term_cmd() {
+    fn an_app_cmd_waits_180_s_and_may_be_as_long_as_a_term_cmd() {
         for verb in ["ls", "send", "wait", "read"] {
             let op = Op::AppCmd { verb: verb.into(), args: json!({}) };
-            assert_eq!(reply_wait(&op), Duration::from_secs(40), "{verb}");
+            assert_eq!(reply_wait(&op), Duration::from_secs(180), "{verb}");
             assert_eq!(reply_limit(&op), TERM_CMD_LINE, "{verb}");
         }
     }
