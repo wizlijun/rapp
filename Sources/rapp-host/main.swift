@@ -14,6 +14,7 @@ let usage = """
            rapp-host lock [--json]
            rapp-host stay-awake [--json]
            rapp-host version [--json]
+           rapp-host app [--actions <path>]    (request on stdin)
     """
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -178,6 +179,9 @@ case let .stayAwake(json):
 
 case let .screen(json):
     ScreenPoster(output: WorkerOutput(json: json)).run()
+
+case let .app(actions):
+    runApp(actions: actions)
 
 case let .serve(options):
     // A relay host's only reader is rapp-service: its exit (a missing permission among them) is always a JSON

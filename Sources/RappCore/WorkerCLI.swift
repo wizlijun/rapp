@@ -50,6 +50,8 @@ public enum HostCommand: Equatable {
     case stayAwake(json: Bool)
     /// Watches who is on the screen, and posts relayed input there (follow-the-screen spec §5).
     case screen(json: Bool)
+    /// 对这台 Mac 上的图形 app 做一件事，请求走标准输入（`rapp app`）。`actions` 是配方文件。
+    case app(actions: String?)
 }
 
 public enum ClientCommand: Equatable {
@@ -122,6 +124,10 @@ public func parseHostArguments(_ args: [String], environment: [String: String]) 
         case "screen": return .screen(json: parsed.json)
         default: return .version(json: parsed.json)
         }
+    case "app":
+        let parsed = try Arguments(Array(args.dropFirst()), valued: ["--actions"])
+        try parsed.noPositional()
+        return .app(actions: parsed.values["--actions"])
     case "open-file":
         let parsed = try Arguments(Array(args.dropFirst()), valued: [])
         guard let path = parsed.positional.first, !path.isEmpty else { throw CodecError("open-file needs a path") }

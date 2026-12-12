@@ -120,6 +120,8 @@ cp rust/target/$RUST_TARGET/release/rapp-service rust/target/$RUST_TARGET/releas
 # The system-mode launchd jobs; system-install.sh copies them to /Library (design §4). Sealed with the app.
 mkdir -p "$APP/Contents/Resources/launchd"
 cp scripts/pkg/system/*.plist "$APP/Contents/Resources/launchd/"
+# rapp-host app 的配方，它从 ../Resources 找
+cp gui/assets/app_actions.json "$APP/Contents/Resources/"
 # `sudo rapp screen install` runs this (follow-the-screen spec); sealed with the app like the plists.
 cp scripts/pkg/screen-install.sh "$APP/Contents/Resources/screen-install.sh"
 chmod 0755 "$APP/Contents/Resources/screen-install.sh"
