@@ -134,8 +134,8 @@ fn the_fifth_wrong_password_on_a_public_device_wipes_it() {
     }
     assert!(h.join("rapp/local/service.json").exists());
     let (code, out, err) = rapp(h, &["lock", "off"], "wrong-pin\n");
-    assert_eq!(code, 0, "{err}");
-    assert_eq!(out.trim(), "已清除，下次打开是一台新设备。");
+    assert_eq!(code, 4, "{out}{err}");
+    assert_eq!(err.trim(), "密码连错 5 次，已清除本机数据");
     assert!(!h.join("rapp/local").exists());
     assert!(marker_dir(h).join("public").is_file(), "the public marker stays");
     assert!(!marker_dir(h).join("wiping.json").exists());

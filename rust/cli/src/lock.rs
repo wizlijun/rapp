@@ -2,7 +2,7 @@
 //! `rapp-applock`'s; this is the command line around them. The password is read from the terminal without
 //! an echo, or one line of stdin when stdin is not a terminal (for scripts); it is never an argument.
 
-use crate::ipc::{self, Gone};
+use crate::ipc;
 use crate::out::Out;
 use rapp_applock::wipe::{self, Places};
 use rapp_applock::{Checked, Lock, Owner, State, Status};
@@ -219,8 +219,7 @@ async fn need_pin(out: &Out, lock: &Lock, st: &Status, marker_dir: &Path, prompt
         }
         Checked::Waiting { secs } => out.fail("waiting", &format!("连错太多次，还要等 {secs} 秒。"), None),
         Checked::Wipe => {
-            out.progress("连错 5 次，这台是公共电脑，现在清除。");
-            do_wipe(out, marker_dir).await
+                        do_wipe(out, marker_dir, true).await
         }
         Checked::Broken => out.fail("failed", "这台的锁记录坏了，只能清除（rapp wipe）。", None),
         Checked::NotAllowed => out.fail("failed", "没有成功：这里不能这样验证", None),
@@ -238,10 +237,12 @@ pub async fn wipe(yes: bool, json: bool) {
             out.fail("failed", "没有清除", None);
         }
     }
-    do_wipe(&out, &marker_dir).await
+    do_wipe(&out, &marker_dir, false).await
 }
 
 const OLD_SERVICE: &str = "后台服务版本太旧，先升级 rApp 再清除";
+const NOT_FINISHED: &str = "后台服务没清完，再运行一次 rapp wipe";
+const HUNG: &str = "后台服务没有回应，先退出 rApp 再试";
 const SERVICE_TIMEOUT: &str = "后台服务没在 30 秒内清完";
 
 /// How a wipe ended: what is left (empty: done), or why it was not done.
@@ -252,22 +253,32 @@ enum Wiped {
 }
 
 /// The running service wipes itself (it must stop first: it would migrate the old data back); with none
-/// running, this does it. Nothing is ever deleted here while a service answers.
-async fn wipe_core(local: &Path, p: &Places, wait: Duration, keychain: impl Fn() -> Vec<String>) -> Wiped {
+/// running, this does it. Nothing is ever deleted here while a service answers or sits there silent.
+/// `ask` is how long the service gets to take the command, `wait` how long to stop and wipe.
+async fn wipe_core(local: &Path, p: &Places, ask: Duration, wait: Duration, keychain: impl Fn() -> Vec<String>) -> Wiped {
     let token = std::fs::read_to_string(local.join("ipc.token")).ok();
-    let mut left = match ipc::call_at(local, json!({"cmd": "wipe"}), CALL).await {
+    let id = device_id(local);
+    let mut left = match ipc::call_why(local, json!({"cmd": "wipe"}), ask).await {
         Ok(r) if r["ok"] == true => {
             if !wait_service_gone(local, token, wait).await {
                 return Wiped::Refused(SERVICE_TIMEOUT.into());
             }
-            wipe::resume_if_marked(&p.marker_dir).unwrap_or_default()
+            // Its reply is no proof: it may have died before it wrote anything down.
+            if let Some(left) = wipe::resume_if_marked(&p.marker_dir).filter(|l| !l.is_empty()) {
+                return Wiped::Refused(format!("后台服务没清完：\n{}", left.join("\n")));
+            }
+            if id.is_some() && device_id(local) == id {
+                return Wiped::Refused(NOT_FINISHED.into());
+            }
+            Vec::new()
         }
         Ok(r) if r["error"] == "unknown cmd" => return Wiped::Refused(OLD_SERVICE.into()),
         Ok(r) => {
             let e = r["error"].as_str().unwrap_or("");
             return Wiped::Refused(format!("后台服务没有清除：{e}"));
         }
-        Err(Gone) => wipe_here(p, &keychain),
+        Err(ipc::Silence::Hung) => return Wiped::Refused(HUNG.into()),
+        Err(ipc::Silence::NoOne) => wipe_here(p, &keychain),
     };
     if left.is_empty() {
         // The service's wipe leaves the keychain to us; a wipe that ran here has done it already (idempotent).
@@ -276,10 +287,14 @@ async fn wipe_core(local: &Path, p: &Places, wait: Duration, keychain: impl Fn()
     Wiped::Left(left)
 }
 
-async fn do_wipe(out: &Out, marker_dir: &Path) -> ! {
+/// `wrong_pin`: the wipe is the fifth wrong password's; it is done, and the exit still says the password was wrong.
+async fn do_wipe(out: &Out, marker_dir: &Path, wrong_pin: bool) -> ! {
     let local = ipc::local_dir();
-    match wipe_core(&local, &places(marker_dir), SERVICE_DONE, forget_unlock).await {
+    match wipe_core(&local, &places(marker_dir), CALL, SERVICE_DONE, forget_unlock).await {
         Wiped::Refused(why) => out.fail("failed", &why, None),
+        Wiped::Left(left) if left.is_empty() && wrong_pin => {
+            out.fail_with("wrong_pin", "密码连错 5 次，已清除本机数据", json!({"wiped": true, "left": []}))
+        }
         Wiped::Left(left) if left.is_empty() => out.ok(json!({"left": []}), "已清除，下次打开是一台新设备。"),
         Wiped::Left(left) => out.fail_with("failed", &format!("没有清除干净：\n{}", left.join("\n")), json!({"left": left})),
     }
@@ -422,7 +437,7 @@ mod tests {
     }
 
     /// A service that answers `wipe` with `wipe_reply` and `state` with ok; with `vanish` it is gone after the wipe reply.
-    async fn fake_service(local: &Path, wipe_reply: Value, vanish: bool) -> tokio::task::JoinHandle<()> {
+    async fn fake_service(local: &Path, wipe_reply: Value, vanish: bool, removes: Option<std::path::PathBuf>) -> tokio::task::JoinHandle<()> {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         std::fs::write(local.join("ipc.token"), "tok").unwrap();
@@ -435,8 +450,17 @@ mod tests {
                 let _token = lines.next_line().await;
                 let Ok(Some(cmd)) = lines.next_line().await else { continue };
                 let wiping = cmd.contains("wipe");
+                if wiping && wipe_reply.is_null() {
+                    // Present, and says nothing.
+                    std::future::pending::<()>().await;
+                }
                 let reply = if wiping { wipe_reply.clone() } else { json!({"ok": true}) };
                 let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
+                if wiping {
+                    if let Some(f) = &removes {
+                        let _ = std::fs::remove_file(f);
+                    }
+                }
                 if wiping && vanish {
                     return;
                 }
@@ -452,7 +476,7 @@ mod tests {
             legacy_dir: t.join("legacy"),
         };
         std::fs::create_dir_all(p.data_root.join("local")).unwrap();
-        std::fs::write(p.data_root.join("local/service.json"), "{}").unwrap();
+        std::fs::write(p.data_root.join("local/service.json"), r#"{"id":"111"}"#).unwrap();
         p
     }
 
@@ -461,16 +485,16 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let p = here(t.path());
         let local = p.data_root.join("local");
-        let _s = fake_service(&local, json!({"ok": true}), true).await;
+        let _s = fake_service(&local, json!({"ok": true}), true, Some(local.join("service.json"))).await;
         let asked = std::cell::Cell::new(0);
-        let got = wipe_core(&local, &p, Duration::from_secs(5), || {
+        let got = wipe_core(&local, &p, Duration::from_secs(5), Duration::from_secs(5), || {
             asked.set(asked.get() + 1);
             Vec::new()
         })
         .await;
         assert_eq!(got, Wiped::Left(vec![]));
         assert_eq!(asked.get(), 1, "the keychain is ours to clear");
-        assert!(local.join("service.json").exists(), "the service does its own deleting");
+        assert!(!local.join("service.json").exists());
     }
 
     #[tokio::test]
@@ -482,8 +506,8 @@ mod tests {
             let t = tempfile::tempdir().unwrap();
             let p = here(t.path());
             let local = p.data_root.join("local");
-            let _s = fake_service(&local, reply, false).await;
-            let got = wipe_core(&local, &p, Duration::from_secs(5), || panic!("no keychain")).await;
+            let _s = fake_service(&local, reply, false, None).await;
+            let got = wipe_core(&local, &p, Duration::from_secs(5), Duration::from_secs(5), || panic!("no keychain")).await;
             assert_eq!(got, Wiped::Refused(said.into()));
             assert!(local.join("service.json").exists());
         }
@@ -494,8 +518,8 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let p = here(t.path());
         let local = p.data_root.join("local");
-        let _s = fake_service(&local, json!({"ok": true}), false).await;
-        let got = wipe_core(&local, &p, Duration::from_millis(600), || panic!("no keychain")).await;
+        let _s = fake_service(&local, json!({"ok": true}), false, None).await;
+        let got = wipe_core(&local, &p, Duration::from_secs(5), Duration::from_millis(600), || panic!("no keychain")).await;
         assert_eq!(got, Wiped::Refused(SERVICE_TIMEOUT.into()));
         assert!(local.join("service.json").exists());
     }
@@ -505,9 +529,60 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let p = here(t.path());
         let local = p.data_root.join("local");
-        let got = wipe_core(&local, &p, Duration::from_secs(1), Vec::new).await;
+        let got = wipe_core(&local, &p, Duration::from_secs(1), Duration::from_secs(1), Vec::new).await;
         assert_eq!(got, Wiped::Left(vec![]));
         assert!(!local.exists());
+    }
+
+    #[tokio::test]
+    async fn a_stale_token_with_nobody_listening_is_no_service() {
+        let t = tempfile::tempdir().unwrap();
+        let p = here(t.path());
+        let local = p.data_root.join("local");
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        std::fs::write(local.join("ipc.token"), "old").unwrap();
+        std::fs::write(local.join("ports.json"), json!({"ipc_port": port}).to_string()).unwrap();
+        let got = wipe_core(&local, &p, Duration::from_secs(1), Duration::from_secs(1), Vec::new).await;
+        assert_eq!(got, Wiped::Left(vec![]));
+        assert!(!local.exists());
+    }
+
+    #[tokio::test]
+    async fn a_service_that_is_there_and_silent_is_not_wiped_under() {
+        let t = tempfile::tempdir().unwrap();
+        let p = here(t.path());
+        let local = p.data_root.join("local");
+        let _s = fake_service(&local, Value::Null, false, None).await;
+        let got = wipe_core(&local, &p, Duration::from_millis(500), Duration::from_secs(1), || panic!("no keychain")).await;
+        assert_eq!(got, Wiped::Refused(HUNG.into()));
+        assert!(local.join("service.json").exists());
+    }
+
+    #[tokio::test]
+    async fn a_service_that_vanished_without_wiping_is_a_failure() {
+        let t = tempfile::tempdir().unwrap();
+        let p = here(t.path());
+        let local = p.data_root.join("local");
+        // It said ok and was gone, and service.json is as it was.
+        let _s = fake_service(&local, json!({"ok": true}), true, None).await;
+        let got = wipe_core(&local, &p, Duration::from_secs(5), Duration::from_secs(5), || panic!("no keychain")).await;
+        assert_eq!(got, Wiped::Refused(NOT_FINISHED.into()));
+        assert!(local.join("service.json").exists());
+    }
+
+    #[tokio::test]
+    async fn a_marker_it_left_unfinished_is_a_failure() {
+        let t = tempfile::tempdir().unwrap();
+        let p = here(t.path());
+        let local = p.data_root.join("local");
+        std::fs::create_dir_all(&p.marker_dir).unwrap();
+        std::fs::write(p.marker_dir.join("wiping.json"), "{half").unwrap();
+        let _s = fake_service(&local, json!({"ok": true}), true, Some(local.join("service.json"))).await;
+        let got = wipe_core(&local, &p, Duration::from_secs(5), Duration::from_secs(5), || panic!("no keychain")).await;
+        assert!(matches!(got, Wiped::Refused(ref m) if m.starts_with("后台服务没清完")), "{got:?}");
     }
 
     #[test]
