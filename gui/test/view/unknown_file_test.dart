@@ -8,7 +8,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/ios_channel.dart';
 import 'package:rapp/mobile_channel.dart';
+import 'package:rapp/state/share_link_doc.dart';
 import 'package:rapp/system_open.dart';
+import 'package:rapp/term/link_api.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/view/reader.dart';
 import 'package:rapp/view/show_copy.dart';
@@ -107,13 +109,13 @@ void main() {
       expect(calls, ['openFile']);
     });
 
-    Future<void> open(WidgetTester t, String path) async {
+    Future<void> open(WidgetTester t, String path, {ShareLinkTarget? link}) async {
       await t.pumpWidget(const SizedBox());
       await t.pumpWidget(MaterialApp(
         theme: themeDataFor(RappTheme.matrix),
         home: Builder(
           builder: (c) => TextButton(
-            onPressed: () => openView(c, ViewFile(path: path, source: path, device: '1')),
+            onPressed: () => openView(c, ViewFile(path: path, source: path, device: '1', link: link)),
             child: const Text('go'),
           ),
         ),
@@ -137,6 +139,15 @@ void main() {
       expect(find.text('这个格式打不开'), findsOneWidget);
       await t.tap(find.text('另存为文件'));
       await t.pump();
+      expect(calls, ['share']);
+    });
+
+    testWidgets('另存为文件 goes straight to the file, also when the file could be shared as a link', (t) async {
+      final doc = ShareLinkDoc(localDir: () => dir)..set(base: 'https://s.example', key: 'k', expiry: ShareExpiry.d30);
+      await open(t, put('a.xyz', binary), link: ShareLinkTarget(api: _NoLinks(), doc: doc, device: '1', path: '/w/a.xyz'));
+      await t.tap(find.text('另存为文件'));
+      await t.pump();
+      expect(find.text('分享外链'), findsNothing);
       expect(calls, ['share']);
     });
 
@@ -236,6 +247,11 @@ void main() {
       expect([edited, shown], [isEmpty, [p]]);
     });
   });
+}
+
+class _NoLinks implements LinkApi {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _FakeProcess implements Process {

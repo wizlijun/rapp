@@ -223,13 +223,13 @@ void main() {
     await t.pump(const Duration(milliseconds: 400));
     await t.sendKeyUpEvent(LogicalKeyboardKey.altRight);
     expect(phases.length, before);
-    // Focus loss during an active hold cancels it.
+    // Focus loss during an active hold interrupts it: not the user's 取消, so its words stay (voice-keep).
     await port.invoke('picture_focus', {'sid': 3, 'voice': true});
     await t.sendKeyDownEvent(LogicalKeyboardKey.altRight);
     await t.pump(const Duration(milliseconds: 301));
     await port.invoke('picture_focus', {'sid': null});
     await t.pump();
-    expect(phases.last, VoiceKeyPhase.cancel);
+    expect(phases.last, VoiceKeyPhase.interrupt);
     await t.sendKeyUpEvent(LogicalKeyboardKey.altRight);
     HardwareKeyboard.instance.removeHandler(route);
     await t.runAsync(sub.cancel);

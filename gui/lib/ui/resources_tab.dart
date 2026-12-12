@@ -99,6 +99,7 @@ class ResourcesTab extends StatelessWidget {
                     onAddPhrase: touchPlatform(defaultTargetPlatform) ? state.addPhrase : null,
                     inScope: scope.filters ? (e) => inScope(scope, tags(e.projectId, e.session), projects) : null,
                     resetToken: state.scopeEpoch,
+                    deviceName: state.knownName,
                   ),
                 ],
               ),

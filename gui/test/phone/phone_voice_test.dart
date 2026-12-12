@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/android_voice.dart';
-import 'package:rapp/history/draft_store.dart';
 import 'package:rapp/embed/voice_button.dart' show voiceBlank, voiceLanguageHint;
 import 'package:rapp/phone/home_screen.dart';
 import 'package:rapp/state/state_sync.dart';
@@ -114,6 +113,33 @@ void main() {
       {'seq': null, 'text': '再加一个测试', 'enter': true, 'keys': <String>[]}
     ]);
     await tester.pump(const Duration(seconds: 1));
+  });
+
+  // voice-keep: a card taken away under the finger (a new question, the device going) no longer drops what was said.
+  testWidgets('a card taken away mid-hold sends nothing and keeps what was said', (tester) async {
+    await boot(tester);
+    final kept = <String>[];
+    await tester.pumpWidget(host(PhoneVoice(
+      state: s,
+      key2: 'k1',
+      send: (text, v) {
+        replies.say(_id, _t, text);
+        return null;
+      },
+      edit: (_) {},
+      keeper: () => kept.add,
+      builder: (context, hold) => phoneVoiceButton(hold, '说一句'),
+    )));
+    final g = await tester.startGesture(tester.getCenter(button));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 240));
+    voice.partial('换了张卡也留着');
+    await tester.pump();
+    await tester.pumpWidget(host(const SizedBox()));
+    await g.up();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(kept, ['换了张卡也留着']);
+    expect(sent, isEmpty);
   });
 
   testWidgets('a hold with nothing heard sends nothing and says 没听清', (tester) async {
@@ -350,35 +376,6 @@ void main() {
       expect(nav.pendingDraft, isNull);
       expect(sync.handled, isEmpty);
       expect(nav.replies.outcomeOf(_id)?.failed, isTrue);
-      // The words that did not go wait for the session's writing panel.
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
-      expect(DraftStore(() => DataDir(tmp.path).draftsDir).load('m1/term:pty:a')?.text, '字');
-    });
-
-    testWidgets('the card goes (its device drops) under a hold: the hold stays and the words are kept', (tester) async {
-      await bootHome(tester);
-      final card = find.byKey(const Key('card-voice'));
-      final g = await tester.startGesture(tester.getCenter(card));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 240));
-      voice.partial('掉线也要在');
-      voice.stopResult = '掉线也要在';
-      tr.emit({'event': 'terms', 'id': 'm1', 'path': 'lan', 'hosts': [], 'terms': []});
-      sync.rows = [];
-      await flush(tester);
-      sync.push();
-      await tester.pump();
-      expect(card, findsOneWidget);
-      expect(voice.cancelled, isFalse);
-      await g.up();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
-      await tester.pump(const Duration(seconds: 3));
-      final kept = DraftStore(() => DataDir(tmp.path).draftsDir).load('m1/term:pty:a')?.text;
-      final went = homeSent.any((m) => m['text'] == '掉线也要在');
-      expect(went || kept == '掉线也要在', isTrue, reason: 'sent or kept, never gone');
-      await tester.pump(const Duration(seconds: 5));
     });
 
     testWidgets('a second action while the first is pending marks nothing and does not go in', (tester) async {

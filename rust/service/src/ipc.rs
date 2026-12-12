@@ -551,7 +551,12 @@ pub(crate) fn device_of(state: &State, name: &str) -> Device {
             return Device::Local;
         }
     }
-    match crate::pipe::known_hosts(&state.home).into_iter().find(|h| h.id.to_lowercase() == name || h.name.to_lowercase() == name) {
+    // By the name shown (the center's, when it keeps one), else by the name it was added with.
+    let hosts = crate::pipe::known_hosts(&state.home);
+    let by = |f: &dyn Fn(&crate::pipe::KnownHost) -> bool| hosts.iter().find(|h| f(h)).cloned();
+    let found = by(&|h| h.id.to_lowercase() == name || h.name.to_lowercase() == name)
+        .or_else(|| by(&|h| h.saved_name.as_ref().is_some_and(|s| s.to_lowercase() == name)));
+    match found {
         Some(h) => Device::Remote(h.id, h.name),
         None => Device::Unknown,
     }
