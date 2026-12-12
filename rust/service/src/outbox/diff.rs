@@ -56,6 +56,8 @@ fn rows(list: &Value) -> Vec<(String, Row)> {
         if host_agent {
             b.insert("host_agent".into(), json!(true));
         }
+        // Which model the AI CLI in front runs on: with every report of the row, but no news by itself.
+        put(&mut b, "ai", r.get("ai").filter(|a| a.is_object()));
         b.insert("state".into(), json!(state));
         put(&mut b, "kind", ps.get("kind"));
         put(&mut b, "app", ps.get("app"));
@@ -147,6 +149,28 @@ mod tests {
         assert_eq!((got.len(), &got[0]["host_agent"]), (1, &json!(true)), "{got:?}");
         let got = d.feed(&list(vec![row("idle", 0)]), 3);
         assert!(got.len() == 1 && got[0].get("host_agent").is_none(), "{got:?}");
+    }
+
+    #[test]
+    fn the_model_goes_with_the_row_but_is_no_news() {
+        let mut d = Diff::default();
+        let mut r = row("idle", 0);
+        r["ai"] = json!({"prog": "claude", "model": "claude-opus-5-5", "effort": "high"});
+        d.feed(&list(vec![r.clone()]), 1);
+        assert_eq!(d.snap()[0]["ai"], r["ai"]);
+        // Another model alone: no event, the snapshot has it.
+        r["ai"]["model"] = json!("claude-sonnet-5-5");
+        assert!(d.feed(&list(vec![r.clone()]), 2).is_empty());
+        assert_eq!(d.snap()[0]["ai"]["model"], "claude-sonnet-5-5");
+        // With a new state, the event carries it.
+        let mut working = r.clone();
+        working["ps"]["state"] = json!("working");
+        assert_eq!(d.feed(&list(vec![working]), 3)[0]["ai"]["model"], "claude-sonnet-5-5");
+        // None, or not an object: none.
+        let mut bad = row("idle", 0);
+        bad["ai"] = json!("x");
+        d.feed(&list(vec![bad]), 4);
+        assert!(d.snap()[0].get("ai").is_none());
     }
 
     #[test]

@@ -40,6 +40,7 @@ fn sample_status(name: &str, pid: u32) -> Status {
         filled: None,
         first: None,
         started: 0,
+        ai: None,
     }
 }
 

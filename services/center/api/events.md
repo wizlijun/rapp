@@ -12,7 +12,7 @@ The sender is `via` when present, else `fp`. Unknown fields are kept as they are
 
 | t | body |
 |---|---|
-| `state` | `session` (required), `name`, `state` (`working` `blocked` `done` `error` `idle`), `seq`, `since`; when present: `kind` (blocked), `app`, `msg`, `title`, `fg`, `host` |
+| `state` | `session` (required), `name`, `state` (`working` `blocked` `done` `error` `idle`), `seq`, `since`; when present: `kind` (blocked), `app`, `msg`, `title`, `fg`, `host`, `ai` (the AI CLI in front: `prog`, with `model` and `effort` when known) |
 | `gone` | `session` (required) |
 | `snap` | `sessions`: array of `state` bodies (same fields); optional `gap: true` |
 | `emit` | `level` (`done` `ask` `info` `clear`), `text`, optional `key`, `session` |

@@ -273,6 +273,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         (at, by) => hist::Line::Open { at, by },
     };
     let (input, input_rx) = mpsc::unbounded_channel();
+    let ai_record = home_dir().map(|h| super::ai::record_path(&h, &key));
     let shared = Arc::new(Shared {
         emu: Mutex::new(Emu::new(cols, rows)),
         rev: watch::channel(0).0,
@@ -287,6 +288,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         title: Mutex::new(None),
         fg: Mutex::default(),
         fg_rev: watch::channel(0).0,
+        ai: Mutex::new(super::ai::Watch::new(ai_record)),
         shell: Mutex::default(),
         resumes: Mutex::default(),
         input_at: AtomicU64::new(0),
@@ -500,6 +502,7 @@ async fn run_unix(
             status = &mut exited => break exit_end(status),
             _ = fg_tick.tick() => {
                 probe_fg(&shared, pair.master.process_group_leader(), child_pid.unwrap_or(0));
+                follow_ai(&shared);
                 clear_leftovers(&window, &shared, &mut leftover_probes);
                 drop_stale(&shared, &mut stale);
                 sweep_resumes(&shared, Instant::now());
@@ -848,6 +851,24 @@ fn probe_fg(shared: &Shared, pgrp: Option<i32>, child_pid: u32) {
         shared.fg_rev.send_modify(|v| *v += 1);
         shared.touch();
     }
+}
+
+/// Reads what an AI CLI that came to the front was started with (model-tier plan, segment 2). Once per program, never on
+/// the way of what is typed; what cannot be read says nothing.
+#[cfg(unix)]
+fn follow_ai(shared: &Shared) {
+    let (prog, pgrp) = {
+        let fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner());
+        (fg.prog.clone(), fg.pgrp)
+    };
+    let mut ai = shared.ai.lock().unwrap_or_else(|e| e.into_inner());
+    ai.follow(prog.as_deref(), pgrp, now(), |pid, prog| {
+        let argv = super::fg::launch_info(pid).map(|(argv, _)| argv).unwrap_or_default();
+        // The whole environment, for a few names in it; dropped here.
+        let env = super::ai::reads_env(prog).then(|| super::fg::program_env(pid)).flatten();
+        let get = |k: &str| env.as_ref()?.iter().find(|(n, _)| n.to_str() == Some(k)).map(|(_, v)| v.to_string_lossy().into_owned());
+        super::ai::at_start(prog, &argv, &get, home_dir().as_deref())
+    });
 }
 
 /// [`probe_fg`] now. Nothing before the pty is there.
@@ -2359,6 +2380,7 @@ mod tests {
             title: Mutex::new(None),
             fg: Mutex::default(),
             fg_rev: watch::channel(0).0,
+            ai: Mutex::default(),
             shell: Mutex::default(),
             resumes: Mutex::default(),
             input_at: AtomicU64::new(0),

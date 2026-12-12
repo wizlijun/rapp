@@ -5,6 +5,7 @@ pub mod id;
 pub mod key;
 pub mod keys;
 pub mod list;
+pub mod model_tiers;
 pub mod paths;
 pub mod proto;
 pub mod pty;

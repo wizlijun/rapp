@@ -393,6 +393,7 @@ impl Worker {
                     ("cwd", s.cwd.as_ref().map(|x| json!(x))),
                     ("by", s.by().map(|x| json!(x))),
                     ("host_agent", self.is_host(s).then_some(json!(true))),
+                    ("ai", s.ai.as_ref().map(|x| json!(x))),
                 ] {
                     if let Some(x) = x {
                         v[k] = x;

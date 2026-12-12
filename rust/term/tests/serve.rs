@@ -2021,6 +2021,26 @@ async fn told_has_the_ps_and_whether_it_can_resume() {
     w.stop().await;
 }
 
+/// `rapp term ls` and the list say which model the AI CLI in front runs on, as the holder tells it; a row without it has none.
+#[cfg(unix)]
+#[tokio::test]
+async fn told_and_the_list_carry_the_model() {
+    let w = Worker::start(None).await;
+    let ai = json!({"prog": "codex", "model": "gpt-6.2-sol", "effort": "high"});
+    let (task, _asked) = fake_holder(&w, json!({"fg": "codex", "ai": ai}), |_| None);
+    let row = |v: &Value| v["terms"].as_array().unwrap().iter().find(|r| r["id"] == FAKE).cloned().unwrap();
+    assert_eq!(row(&one(&w, json!({"op": "told"})).await)["ai"], ai);
+    assert_eq!(row(&one(&w, json!({"op": "list"})).await)["ai"], ai);
+    task.abort();
+    let _ = task.await;
+    let (task, _asked) = fake_holder(&w, json!({"fg": "vim"}), |_| None);
+    assert!(row(&one(&w, json!({"op": "told"})).await).get("ai").is_none());
+    assert!(row(&one(&w, json!({"op": "list"})).await).get("ai").is_none());
+    task.abort();
+    let _ = task.await;
+    w.stop().await;
+}
+
 /// What is sent right after an open has a state to count from: whoever waits for what comes after it can.
 #[tokio::test]
 async fn a_shell_just_opened_has_a_state() {
