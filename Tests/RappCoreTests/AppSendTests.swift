@@ -324,6 +324,32 @@ final class AppSendTests: XCTestCase {
         XCTAssertEqual(d.calls, [.setValue("Where do we camp?"), .press])
     }
 
+    func testLongClaudeConversationDroppingItsOldestTurnStillCountsAsSent() throws {
+        let d = FakeDriver(.claude, title: "Weekend plan", turns: history + [
+            (mine: true, paragraphs: ["And the stove?"]), (mine: false, paragraphs: ["Bring the small one."]),
+        ])
+        d.keepLastTurns = 4
+        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r, .sent(title: "Weekend plan"))
+        XCTAssertEqual(d.calls, [.setValue("Pack the tent"), .press])
+    }
+
+    func testSameWordsResentWithTheOldReplyStillShownAndNothingNewIsNotSent() throws {
+        let d = claude()
+        d.pressAddsTurn = false
+        let r = performSend("Where do we camp?", chat: "weekend", profile: try claudeProfile(), driver: d)
+        guard case .failed(.send, .unverifiable, _) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [.setValue("Where do we camp?"), .press])
+    }
+
+    func testSameWordsResentWithTheOldTurnDroppedAndItsReplyGoneIsSent() throws {
+        let d = claude()
+        d.keepLastTurns = 2
+        let r = performSend("Where do we camp?", chat: "weekend", profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r, .sent(title: "Weekend plan"))
+        XCTAssertEqual(d.calls, [.setValue("Where do we camp?"), .press])
+    }
+
     func testSameWordsAsLastTimeNeedANewTurn() throws {
         let p = try claudeProfile()
         let quiet = claude()

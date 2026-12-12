@@ -165,9 +165,9 @@ private struct SendRun {
         }
         guard box.sends.count == 1 else { return clearAndFail(.write, "按发送前找不到发送按钮") }
 
-        // 11. Press once, then look for an empty box and one more turn of mine that is this message. Never
-        // press again; when it did not show up, clear what is still ours.
-        let minesBefore = turns(last, profile: profile).filter(\.mine).count
+        // 11. Press once, then look for an empty box and this message as the last turn of mine. Never press
+        // again; when it did not show up, clear what is still ours.
+        let before = turns(last, profile: profile)
         _ = d.press(box.sends[0])
         var emptied: Bool?
         for _ in 0..<20 {
@@ -175,7 +175,7 @@ private struct SendRun {
             guard let w = d.snapshot(), let b = self.box(in: w) else { emptied = nil; continue }
             emptied = isBlank(b.value)
             let now = turns(w, profile: profile)
-            if emptied == true, now.filter(\.mine).count > minesBefore, lastMineIsThis(now) { return .sent(title: title) }
+            if emptied == true, shows(now, before: before) { return .sent(title: title) }
         }
         let cleared = clearMine()
         switch emptied {
@@ -231,6 +231,29 @@ private struct SendRun {
     private func lastMineIsThis(_ all: [Turn]) -> Bool {
         guard let mine = all.last(where: \.mine) else { return false }
         return replyAfter(text, in: [mine]) != .messageMissing
+    }
+
+    /// The turns after the last turn of mine (all of them when there is none).
+    private func afterLastMine(_ all: [Turn]) -> [Turn] {
+        guard let at = all.lastIndex(where: \.mine) else { return all }
+        return Array(all[(at + 1)...])
+    }
+
+    /// The window now shows this message as sent. Apps keep only the latest turns in the tree (Claude drops
+    /// the oldest ones), so counting turns is not enough. When the last turn of mine already read the same
+    /// before the press, a new one must show: more turns of mine, or what follows the last one changed in
+    /// another way than an earlier reply going on growing.
+    private func shows(_ now: [Turn], before: [Turn]) -> Bool {
+        guard lastMineIsThis(now) else { return false }
+        guard lastMineIsThis(before) else { return true }
+        if now.filter(\.mine).count > before.filter(\.mine).count { return true }
+        let was = afterLastMine(before), shown = afterLastMine(now)
+        return was != shown && !onlyGrew(was, shown)
+    }
+
+    /// `new` is `old` with replies grown longer or more replies added after it, and nothing else.
+    private func onlyGrew(_ old: [Turn], _ new: [Turn]) -> Bool {
+        old.count <= new.count && zip(old, new).allSatisfy { $0.mine == $1.mine && $1.text.hasPrefix($0.text) }
     }
 
     // MARK: Clearing

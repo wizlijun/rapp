@@ -199,6 +199,8 @@ final class FakeDriver: AppDriver {
     var hasWindow = true
     var isMinimized = false
     var showSendButton = true
+    /// The tree holds only the latest this many turns (Claude drops the oldest in a long conversation).
+    var keepLastTurns: Int?
     // What goes wrong.
     /// `setValue` says yes and changes nothing (Antigravity).
     var setValueIgnored = false
@@ -236,6 +238,7 @@ final class FakeDriver: AppDriver {
     }
 
     func window() -> UINode {
+        let turns = keepLastTurns.map { Array(self.turns.suffix($0)) } ?? self.turns
         var w: UINode
         switch app {
         case .claude: w = claudeWindow(title: title, turns: turns, busy: busy ? ["Stop response"] : [], input: input)
