@@ -2750,9 +2750,11 @@ void main() {
     expect(find.bySemanticsLabel(RegExp(r'^展开 客厅 mini，')), findsOneWidget);
   });
 
-  /// Past a fold's flight: the frame that starts it, the flight, and the frame after it lands.
+  /// Past a fold's flight: the frame that starts it, the flight's first tick (its clock starts there), the flight,
+  /// and the frame after it lands.
   Future<void> landed(WidgetTester tester) async {
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pump();
   }
@@ -2827,33 +2829,91 @@ void main() {
       expect(mid, greaterThan(now));
     });
 
-    for (final w in <double>[900, 1194, 1700, 2400]) {
-      testWidgets('open devices share the row and fill it at ${w.toInt()} wide', (tester) async {
-        hosts = [for (var i = 1; i <= 14; i++) {'id': 'm$i', 'name': 'dev$i'}];
-        await boot(tester);
-        tester.view.physicalSize = Size(w, 900);
-        s.toggleOverview();
-        await tester.pumpWidget(wrap(SizedBox(width: w, height: 700, child: Overview(state: s))));
-        await tester.pump();
-        final rects = [for (var i = 1; i <= 14; i++) tester.getRect(find.byKey(Key('column-m$i')))];
-        for (final r in rects) {
-          expect(r.width, greaterThanOrEqualTo(220));
-          expect(r.width, closeTo(rects.first.width, 0.001));
+    // SF-261212-17: however many devices are open, every row fills the wall from edge to edge (12 from the screen's
+    // edges, 12 between columns), on the Duo (unfolded, landscape with and without the right inset, portrait), the
+    // iPad and Mac windows; the rows are balanced and no column is under the least width where the row has room.
+    for (final (what, w) in const [
+      ('Duo landscape', 951.0),
+      ('Duo landscape, right inset', 867.0),
+      ('Duo portrait', 669.0),
+      ('iPad landscape', 1194.0),
+      ('iPad portrait', 834.0),
+      ('Mac 1280', 1280.0),
+      ('Mac 1700', 1700.0),
+      ('Mac 2400', 2400.0),
+    ]) {
+      for (final localOpen in [false, true]) {
+        for (final n in [1, 2, 3, 4, 5, 7]) {
+          testWidgets('$what, $n open${localOpen ? ', 本机 open' : ''}: every row fills the wall', (tester) async {
+            hosts = [for (var i = 1; i <= n; i++) {'id': 'm$i', 'name': 'dev$i'}];
+            await boot(tester);
+            tester.view.physicalSize = Size(w, 900);
+            if (localOpen) s.openLocalColumn(true);
+            s.toggleOverview();
+            await tester.pumpWidget(wrap(Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(width: w, height: 700, child: Overview(state: s)),
+            )));
+            await tester.pump();
+            expect(tester.takeException(), isNull);
+            Rect r(String k) => tester.getRect(find.byKey(Key(k)));
+            final wall = r('wall');
+            expect(wall.left, closeTo(12, 0.01));
+            expect(wall.right, closeTo(w - 12, 0.01));
+            final local = r('column-local');
+            expect(local.left, closeTo(wall.left, 0.01));
+            // Right of the deck (本机's open column, or its folded card): the open devices, row by row.
+            final start = local.right + 12;
+            final cols = [for (var i = 1; i <= n; i++) r('column-m$i')];
+            final rows = <List<Rect>>[];
+            for (final c in cols) {
+              if (rows.isEmpty || (c.top - rows.last.first.top).abs() > 0.01) {
+                rows.add([c]);
+              } else {
+                rows.last.add(c);
+              }
+            }
+            for (final row in rows) {
+              expect(row.first.left, closeTo(start, 0.01));
+              for (var i = 1; i < row.length; i++) {
+                expect(row[i].left - row[i - 1].right, closeTo(12, 0.01));
+                expect(row[i].width, closeTo(row.first.width, 0.01));
+              }
+              expect(row.last.right, closeTo(wall.right, 0.01), reason: 'no space left at the right');
+              expect(row.first.width, greaterThanOrEqualTo(220 - 0.01));
+            }
+            // A row holds no more than fit at 220, the rows differ by one at most, the longer ones first.
+            final fit = (((wall.right - start) + 12) / 232).floor();
+            for (var i = 0; i < rows.length; i++) {
+              expect(rows[i].length, lessThanOrEqualTo(fit));
+              if (i > 0) expect(rows[i].length, inInclusiveRange(rows[i - 1].length - 1, rows[i - 1].length));
+            }
+            // Fewer open than fit: all in one row.
+            if (n <= fit) expect(rows, hasLength(1));
+            // An open 本机 is as wide as the first row's columns.
+            if (localOpen) expect(local.width, closeTo(rows.first.first.width, 0.01));
+            if (!localOpen) expect(local.width, 60);
+          });
         }
-        // The first row: gaps of 12 between, and its right edge meets the screen's right margin.
-        final first = [for (final r in rects) if (r.top == rects.first.top) r];
-        for (var i = 1; i < first.length; i++) {
-          expect(first[i].left - first[i - 1].right, closeTo(12, 0.001));
-        }
-        final perRow = first.length;
-        if (rects.length > perRow) {
-          final left = tester.getTopLeft(find.byType(Overview)).dx;
-          expect(first.last.right, closeTo(left + w - 12, 0.01));
-          // The next row starts at the same left edge.
-          expect(rects[perRow].left, closeTo(first.first.left, 0.001));
-        }
-      });
+      }
     }
+
+    testWidgets('a folded device leaves the row to the open ones: they still fill it (SF-261212-17)', (tester) async {
+      hosts = [for (var i = 1; i <= 4; i++) {'id': 'm$i', 'name': 'dev$i'}];
+      await boot(tester);
+      tester.view.physicalSize = const Size(951, 669);
+      s.foldDevice('m2', true);
+      s.toggleOverview();
+      await tester.pumpWidget(wrap(SizedBox(width: 951, height: 669, child: Overview(state: s))));
+      await tester.pump();
+      Rect r(String k) => tester.getRect(find.byKey(Key(k)));
+      // 本机 and m2 stand in the deck; m1, m3 and m4 share one row right of it, to the wall's right edge.
+      expect(r('column-m2').left, r('column-local').left);
+      expect(r('column-m1').left, closeTo(r('column-local').right + 12, 0.01));
+      expect(r('column-m3').top, r('column-m1').top);
+      expect(r('column-m4').top, r('column-m1').top);
+      expect(r('column-m4').right, closeTo(951 - 12, 0.01));
+    });
 
     testWidgets('with 本机 open, the cards stand under its column', (tester) async {
       await boot(tester);
@@ -2863,7 +2923,8 @@ void main() {
       await tester.tap(find.byKey(const Key('column-m1-fold')));
       await landed(tester);
       Rect r(String k) => tester.getRect(find.byKey(Key(k)));
-      expect(r('column-local').width, 220);
+      // Alone open, it fills the wall (SF-261212-17).
+      expect(r('column-local').width, closeTo(r('wall').width, 0.01));
       expect(r('column-m1').left, r('column-local').left);
       expect(r('column-m1').top - r('column-local').bottom, closeTo(12, 0.01));
     });
@@ -2938,7 +2999,9 @@ void main() {
       await show(tester);
       await tester.tap(find.byKey(const Key('column-local-folded')));
       await tester.pump();
-      expect(tester.getSize(find.byKey(const Key('column-local'))).width, 220);
+      // As wide as m1's beside it (SF-261212-17).
+      expect(tester.getSize(find.byKey(const Key('column-local'))).width,
+          closeTo(tester.getSize(find.byKey(const Key('column-m1'))).width, 0.01));
       expect(find.byKey(const Key('version-local')), findsOneWidget);
       // No service here (iOS, Android): nothing to rename it with, so the name is plain 本机.
       expect(inside('column-local', find.text('本机')), findsOneWidget);
@@ -3106,7 +3169,9 @@ void main() {
       final m = await showPc(tester);
       m.set(one);
       await tester.pump();
-      expect(tester.getSize(find.byKey(const Key('column-local'))).width, 220);
+      // As wide as m1's beside it (SF-261212-17).
+      expect(tester.getSize(find.byKey(const Key('column-local'))).width,
+          closeTo(tester.getSize(find.byKey(const Key('column-m1'))).width, 0.01));
       expect(find.byKey(const Key('column-local-fold')), findsOneWidget);
       m.set(const []);
       await tester.pump();
@@ -3234,7 +3299,9 @@ void main() {
       m.set(one);
       await tester.pump();
       await tester.pump();
-      expect(tester.getSize(find.byKey(const Key('column-local'))).width, 220);
+      // As wide as m1's beside it (SF-261212-17).
+      expect(tester.getSize(find.byKey(const Key('column-local'))).width,
+          closeTo(tester.getSize(find.byKey(const Key('column-m1'))).width, 0.01));
       expect(find.byKey(const Key('local-services')), findsOneWidget);
       expect(find.text('本机 · :8102'), findsOneWidget);
       expect(find.text('LLM 网关'), findsOneWidget);

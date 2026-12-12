@@ -59,13 +59,38 @@ import 'tokens.dart';
 const _gap = 12.0;
 const _colWidth = 220.0;
 
-/// How wide each open device column is in a row of [available] pixels: [min] ([_colWidth]) is the least, and the
-/// columns are stretched so a full row (as many as fit at the least width) fills [available] exactly, with [gap]
-/// between them. Every column has this width, so fewer columns than fit still sit on the same grid.
-double wallColumnWidth(double available, {double gap = _gap, double min = _colWidth}) {
-  if (!available.isFinite) return min;
-  final n = math.max(1, ((available + gap) / (min + gap)).floor());
-  return math.max(min, (available - (n - 1) * gap) / n);
+/// How the wall shares a row of [width] pixels (SF-261212-01, SF-261212-17): [deck] is the width of the deck at the far
+/// left (本机's open column when [localOpen], else one folded card while there are [cards], else 0), and [rows] how many
+/// of the [open] device columns stand in each row right of it.
+///
+/// A row holds as many columns as fit at [min] ([_colWidth]) with [gap] between, but never more than are open, and
+/// the rows are balanced (no row has two more than another): 5 where 4 fit are 3 + 2, not 4 + 1. Every row then
+/// stretches its columns to fill the width, however few are open; an open 本机 counts as one of the first row's and
+/// is as wide as they are.
+typedef WallPlan = ({double deck, List<int> rows});
+
+WallPlan wallPlan(double width,
+    {required int open,
+    bool localOpen = false,
+    bool cards = false,
+    double gap = _gap,
+    double min = _colWidth,
+    double card = _foldedWidth}) {
+  int fit(double w) => w.isFinite ? math.max(1, ((w + gap) / (min + gap)).floor()) : open;
+  List<int> rows(int most) {
+    if (open <= 0) return const [];
+    final n = (open + most - 1) ~/ most;
+    return [for (var r = 0; r < n; r++) open ~/ n + (r < open % n ? 1 : 0)];
+  }
+
+  if (localOpen) {
+    if (!width.isFinite) return (deck: min, rows: rows(math.max(1, open)));
+    if (open <= 0) return (deck: width, rows: const []);
+    final r = rows(math.max(1, fit(width) - 1));
+    final across = r.first + 1;
+    return (deck: math.max(0.0, (width - (across - 1) * gap) / across), rows: r);
+  }
+  return (deck: cards ? card : 0.0, rows: rows(math.max(1, fit(width - (cards ? card + gap : 0)))));
 }
 
 /// The width the wall gave the open device columns; [_Column] reads it instead of the least width.
@@ -780,32 +805,42 @@ class _WallState extends State<_Wall> with SingleTickerProviderStateMixin {
     final localOpen = local != null && !local.folded;
     final cards = [for (final i in items) if (i.folded) i];
     final open = [for (final i in items) if (!i.folded && i.key != 'local') i];
-    // The deck is as wide as what heads it: 本机's open column, else one card.
-    final deckWidth = localOpen ? _colWidth : _foldedWidth;
-    final deck = localOpen || cards.isNotEmpty
-        ? SizedBox(
-            key: const Key('deck'),
-            width: deckWidth,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              if (localOpen) _place(local),
-              if (localOpen && cards.isNotEmpty) const SizedBox(height: _gap),
-              Wrap(spacing: _gap, runSpacing: _gap, children: [for (final c in cards) _place(c)]),
-            ]),
-          )
-        : null;
     return Stack(key: _stack, clipBehavior: Clip.none, children: [
-      Row(key: const Key('wall'), crossAxisAlignment: CrossAxisAlignment.start, children: [
-        ?deck,
-        if (deck != null && open.isNotEmpty) const SizedBox(width: _gap),
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, box) => _ColumnWidth(
-              width: wallColumnWidth(box.maxWidth),
-              child: Wrap(spacing: _gap, runSpacing: _gap, children: [for (final o in open) _place(o)]),
-            ),
-          ),
-        ),
-      ]),
+      LayoutBuilder(builder: (context, box) {
+        final plan = wallPlan(box.maxWidth, open: open.length, localOpen: localOpen, cards: cards.isNotEmpty);
+        // The deck is as wide as what heads it: 本机's open column (as wide as the first row's), else one card.
+        final deck = localOpen || cards.isNotEmpty
+            ? SizedBox(
+                key: const Key('deck'),
+                width: plan.deck,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (localOpen) _ColumnWidth(width: plan.deck, child: _place(local)),
+                  if (localOpen && cards.isNotEmpty) const SizedBox(height: _gap),
+                  Wrap(spacing: _gap, runSpacing: _gap, children: [for (final c in cards) _place(c)]),
+                ]),
+              )
+            : null;
+        // Right of the deck: the open columns row by row, each row's columns sharing its whole width.
+        final across = box.maxWidth - (deck != null && open.isNotEmpty ? plan.deck + _gap : 0);
+        final rows = <Widget>[];
+        var at = 0;
+        for (final n in plan.rows) {
+          final width = (across - (n - 1) * _gap) / n;
+          if (rows.isNotEmpty) rows.add(const SizedBox(height: _gap));
+          rows.add(Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            for (var j = 0; j < n; j++) ...[
+              if (j > 0) const SizedBox(width: _gap),
+              Expanded(child: _ColumnWidth(width: width, child: _place(open[at + j]))),
+            ],
+          ]));
+          at += n;
+        }
+        return Row(key: const Key('wall'), crossAxisAlignment: CrossAxisAlignment.start, children: [
+          ?deck,
+          if (deck != null && open.isNotEmpty) const SizedBox(width: _gap),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows)),
+        ]);
+      }),
       for (final f in _flights)
         AnimatedBuilder(
           key: Key('flight-${f.key}'),
@@ -1251,8 +1286,8 @@ class _Column extends StatelessWidget {
     ]);
     return SizedBox(
       key: Key('column-${id ?? 'local'}'),
-      // 本机's column heads the deck at the least width; the others take what the wall gives them.
-      width: id == null ? _colWidth : _ColumnWidth.of(context),
+      // As wide as the wall gives it: its row's share, or the deck's for 本机.
+      width: _ColumnWidth.of(context),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
