@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui' show Rect, Size;
 
 import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:rapp/embed/app_profile.dart';
@@ -3560,6 +3561,45 @@ void main() {
       expect(port.calls.last.$1, method);
       expect(port.calls.last.$2, equals(args));
     }
+
+    test('SF-261212-04: the live session on the stage, with this app in front, is the one in use', () {
+      env((a, t, port, st, hints) {
+        Map<String, Object?>? inUse() => port.clipboardCalls.lastOrNull;
+        port.emit(WindowsEvent(1, [rw(7)]));
+        a.flushMicrotasks();
+        expect(inUse(), {'sid': 1, 'carrier': 1, 'keys': 'mac', 'clip_set': false});
+        // Another app in front, the window hidden, the overview: none.
+        st.clipboardLifecycle(AppLifecycleState.inactive);
+        expect(inUse()?['sid'], isNull);
+        st.clipboardLifecycle(AppLifecycleState.resumed);
+        expect(inUse()?['sid'], 1);
+        st.mainVisible = false;
+        expect(inUse()?['sid'], isNull);
+        st.mainVisible = true;
+        expect(inUse()?['sid'], 1);
+        st.toggleOverview();
+        expect(inUse()?['sid'], isNull);
+        st.toggleOverview();
+        expect(inUse()?['sid'], 1);
+        // A detached window is judged by its runner, not as the stage.
+        port.emit(const DetachedEvent(1, true));
+        a.flushMicrotasks();
+        expect(inUse()?['sid'], isNull);
+        // Told once per change.
+        final n = port.clipboardCalls.length;
+        st.notifyListeners();
+        expect(port.clipboardCalls.length, n);
+      });
+    });
+
+    test('SF-261212-04: a disconnected session on the stage is not in use', () {
+      env((a, t, port, st, hints) {
+        port.emit(WindowsEvent(1, [rw(7)]));
+        port.emit(const DisconnectedEvent(1, 'connection closed'));
+        a.flushMicrotasks();
+        expect(port.clipboardCalls.last['sid'], isNull);
+      });
+    });
 
     test('raiseIfDetached raises a live detached session and leaves the current one alone', () {
       env((a, t, port, st, hints) {

@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../embed/session_copy.dart';
 import '../embed/session_port.dart';
@@ -128,6 +129,10 @@ class _Term {
 
   /// The pane the last send of the writing panel went into.
   String? sentTo;
+
+  /// What a program is copying (OSC 52) so far, and its UTF-8 bytes.
+  final clip = StringBuffer();
+  int clipBytes = 0;
 }
 
 class TermSessionPort extends SessionPort {
@@ -139,7 +144,8 @@ class TermSessionPort extends SessionPort {
       Duration trafficEvery = const Duration(seconds: 1),
       AttachSource? source,
       String Function()? pasted,
-      List<String> Function()? denied})
+      List<String> Function()? denied,
+      Future<void> Function(String text)? writeClipboard})
       // ignore: prefer_initializing_formals
       : _dial = dial,
         // ignore: prefer_initializing_formals
@@ -147,9 +153,16 @@ class TermSessionPort extends SessionPort {
         // ignore: prefer_initializing_formals
         _source = source,
         _pasted = pasted ?? (() => '${Directory.systemTemp.path}/rapp-pasted'),
-        _denied = denied ?? (() => const []);
+        _denied = denied ?? (() => const []),
+        _writeClipboard = writeClipboard ?? ((text) => Clipboard.setData(ClipboardData(text: text)));
 
   final Dial? _dial;
+
+  /// Puts text on this device's clipboard (tests replace it).
+  final Future<void> Function(String text) _writeClipboard;
+
+  /// The terminal in use on this device (`clipboard_active`): only what a program copies in it comes here (R2, R4).
+  Object? _clipInUse;
   final Duration _trafficEvery;
   final AttachSource? _source;
 
@@ -244,6 +257,10 @@ class TermSessionPort extends SessionPort {
   @override
   Future<Object?> invoke(String method, Map<String, Object?> args) async {
     final sid = args['sid'];
+    if (method == 'clipboard_active') {
+      _clipInUse = sid;
+      return null;
+    }
     if (sid == null) return null;
     switch (method) {
       case 'start':
@@ -362,11 +379,27 @@ class TermSessionPort extends SessionPort {
         }
       case TermHello():
         t.v = m.v;
+      case TermClip():
+        _programCopied(t, m);
       case TermPasted():
         if (t.pastes.isEmpty) return;
         t.pastes.removeFirst().done.complete(m.ok ? null : (m.error ?? pasteFailed));
         if (t.pastes.isNotEmpty) _sendPaste(t, t.pastes.first);
     }
+  }
+
+  /// OSC 52 (#11): a program's copy is the person's when its terminal is the one in use, and goes on this device's
+  /// clipboard once all of it is in; else it is dropped, never kept for later. Over [maxPaste] bytes it is dropped.
+  void _programCopied(_Term t, TermClip m) {
+    if (t.clipBytes <= maxPaste) {
+      t.clip.write(m.data);
+      t.clipBytes += utf8.encode(m.data).length;
+    }
+    if (m.more) return;
+    final text = t.clipBytes <= maxPaste ? t.clip.toString() : '';
+    t.clip.clear();
+    t.clipBytes = 0;
+    if (text.isNotEmpty && t.sid == _clipInUse) unawaited(_writeClipboard(text).catchError((Object _) {}));
   }
 
   bool _live(_Term t) => t.link != null && !t.disconnected && !t.closed;

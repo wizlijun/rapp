@@ -9,8 +9,9 @@ import '../paths.dart';
 import '../platform_caps.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException;
-import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, StringCharacters;
+import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, StringCharacters, WidgetsBinding;
 
+import '../embed/clip_sync.dart' show ClipKeys;
 import '../embed/composer_hotkey.dart';
 import '../embed/local_ime.dart';
 import '../embed/phrases.dart';
@@ -500,6 +501,12 @@ class MainState extends ChangeNotifier {
     unawaited(recorder.sweep());
     unawaited(history.refresh()); // never throws; the panel's ↑ has what is read by then
     _bindDictation();
+    // Only the window in use, with this app in front, takes a remote's copies (SF-261212-04).
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      final now = WidgetsBinding.instance.lifecycleState;
+      _appInFront = now == null || now == AppLifecycleState.resumed;
+      _clipboardLife = AppLifecycleListener(onStateChange: clipboardLifecycle);
+    }
     // Tests never reach a real input method unless they pass one.
     final ime = localIme ?? (Platform.environment.containsKey('FLUTTER_TEST') ? const NoLocalIme() : localImeForPlatform());
     // No input method to switch (Windows, Android, tests): no intent, nothing queued, nothing to listen for.
@@ -2665,7 +2672,56 @@ class MainState extends ChangeNotifier {
     // Every change of the current session or of detach state ends in a notify.
     _applyFps();
     _syncTermFiles();
+    _syncClipboard();
     super.notifyListeners();
+  }
+
+  // ---- the clipboard between this device and the session in use (SF-261212-04) ----
+
+  bool _appInFront = true;
+  AppLifecycleListener? _clipboardLife;
+  (Object?, Object?, ClipKeys, bool)? _clipboardSent;
+  Object? _termClipboardSent;
+
+  /// This app in front or not: only in front is a remote window in use.
+  void clipboardLifecycle(AppLifecycleState s) {
+    _appInFront = s == AppLifecycleState.resumed;
+    _syncClipboard();
+  }
+
+  /// Tells the ports which session is in use: the live one on the stage while this app is in front. A detached
+  /// window's runner judges that window itself.
+  void _syncClipboard() {
+    if (_disposed) return;
+    final r = _appInFront ? _onStageRecord : null;
+    final live = r != null && r.phase == Phase.live && r.sid != null && !(remote[r.sid]?.detached ?? false);
+    final term = live && isTermApp(r.app) ? r.sid : null;
+    if (term != _termClipboardSent) {
+      _termClipboardSent = term;
+      termPort?.clipboardActive(term);
+    }
+    Object? sid, carrier;
+    var keys = ClipKeys.mac;
+    var clipSet = false;
+    if (live && !isTermApp(r.app)) {
+      sid = carrier = r.sid;
+      // One clipboard for the machine: another screen's session uses the main screen's.
+      if (isDesktopScreen(r.app)) {
+        for (final m in _records.values) {
+          if (m.id == r.id && m.app == 'desktop:' && m.phase == Phase.live && m.sid != null) carrier = m.sid;
+        }
+      }
+      keys = switch (deviceOs(r.id)) {
+        DeviceOs.windows => ClipKeys.windows,
+        DeviceOs.linux || DeviceOs.omarchy => ClipKeys.linux,
+        _ => ClipKeys.mac,
+      };
+      clipSet = probes[r.id]?.apps?.capabilities?['clip_set'] == true;
+    }
+    final next = (sid, carrier, keys, clipSet);
+    if (next == _clipboardSent) return;
+    _clipboardSent = next;
+    port?.clipboardActive(sid, carrier: carrier, keys: keys, clipSet: clipSet);
   }
 
   // ---- phone form ----
@@ -3187,6 +3243,7 @@ class MainState extends ChangeNotifier {
     _mainVisible = v;
     _applyFps();
     _syncTermFiles();
+    _syncClipboard();
     if (v) _markCurrentSeen(again: true);
   }
 
@@ -9830,6 +9887,7 @@ class MainState extends ChangeNotifier {
     _voice?.dispose();
     dictation?.dispose();
     _imeResume?.dispose();
+    _clipboardLife?.dispose();
     imeIntent?.dispose();
     _voiceKeys.close();
     _voiceEnds.close();

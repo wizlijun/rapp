@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'state_rules.dart' show stateRulesLimit;
+import 'clip_sync.dart' show ClipKeys;
 import 'composer_hotkey.dart';
 import 'voice_key_gate.dart';
 
@@ -715,6 +716,12 @@ abstract class SessionPort {
   void setBanner(Object sid, String text) => _send('set_banner', {'sid': sid, 'text': text});
 
   void menuPick(Object sid, List<int> path) => _send('menu_pick', {'sid': sid, 'path': path});
+
+  /// The session in use on this device: its window in front and this app in front; null for none (SF-261212-04).
+  /// Only a copy made there comes to this device's clipboard. [carrier] has the machine's clipboard when [sid] is
+  /// another of its screens. [keys]: how that machine reads keys; [clipSet]: it takes `clip_set`.
+  void clipboardActive(Object? sid, {Object? carrier, ClipKeys keys = ClipKeys.mac, bool clipSet = false}) =>
+      _send('clipboard_active', {'sid': sid, 'carrier': carrier ?? sid, 'keys': keys.name, 'clip_set': clipSet});
 
   void clipPick(Object sid, int clip, bool insert) =>
       _send('clip_pick', {'sid': sid, 'clip': clip, 'insert': insert});

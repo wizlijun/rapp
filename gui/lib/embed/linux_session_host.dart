@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import '../paths.dart';
+import 'clip_stamp.dart';
 import 'session_copy.dart';
 import 'session_host.dart';
 
@@ -75,6 +76,18 @@ class LinuxSessionHost implements SessionHost {
           : SessionCopy('text', text: text, uti: 'public.utf8-plain-text');
     }
   }
+
+  @override
+  Future<Object?> clipboardStamp() async {
+    try {
+      return clipFingerprint(await readClipboard());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<bool> clipboardConcealed() async => false;
 
   @override
   Future<bool> writeClipboard(SessionCopy copy) async {

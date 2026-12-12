@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../paths.dart';
 import '../platform_caps.dart';
 import '../system_open.dart';
+import 'clip_stamp.dart';
 import 'session_copy.dart';
 import 'session_host.dart';
 import 'session_worker.dart';
@@ -235,6 +236,12 @@ class WindowsSessionHost implements SessionHost {
 
   @override
   Future<bool> writeClipboard(SessionCopy copy) => shell.writeClipboard(copy);
+
+  @override
+  Future<Object?> clipboardStamp() async => windowsClipboardSequence() ?? clipFingerprint(await readClipboard());
+
+  @override
+  Future<bool> clipboardConcealed() async => windowsClipboardConcealed();
 
   @override
   Future<List<String>> chooseFiles() => shell.chooseFiles();

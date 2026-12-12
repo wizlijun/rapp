@@ -18,6 +18,7 @@ import 'modifier_latch.dart';
 import 'composer_hotkey.dart';
 import 'voice_key_gate.dart';
 import 'linux_transfer.dart';
+import 'clip_sync.dart';
 import 'session_copy.dart';
 import 'session_host.dart';
 import 'session_link.dart';
@@ -40,10 +41,14 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     Future<void> Function()? framePresented,
     this.sink = const ImageFrameSink(),
     this.stopGrace = const Duration(seconds: 2),
+    this.clipClock,
   }) : _framePresented =
            framePresented ?? (() => SchedulerBinding.instance.endOfFrame);
   final Future<void> Function() _framePresented;
   final SessionLinks links;
+
+  /// Milliseconds for each session's [ClipSync]; tests replace it.
+  final int Function()? clipClock;
   final SessionHost host;
   final FrameSink sink;
   final Duration stopGrace;
@@ -168,6 +173,7 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     final s = _sessions[sid];
     if (s == null || s.closed) return null;
     args['sid'] = sid;
+    if (s.detached && const {'key', 'mouse', 'scroll', 'select_window'}.contains(call.method)) _touchDetached(sid!);
     if (call.method == 'window_visible') {
       final visible = args['visible'];
       if (s.detached && visible is bool) {
@@ -424,9 +430,11 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
   @visibleForTesting
   void seedSessionForTest(Object sid, SessionLink link, {bool reading = false}) {
     final s = _Session(sid, link, _emit, _framePresented, 0, '', host, sink);
+    if (clipClock != null) s.sync = ClipSync(nowMs: clipClock);
     _sessions[sid] = s;
     _focused = sid;
     if (reading) _watch(sid, s);
+    _applyClipboard();
   }
 
   /// Test hook: the pictures the session holds now.
@@ -464,8 +472,54 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     return copy;
   }
 
+  /// The session in use on this device and the one carrying its machine's clipboard (the main screen's, for another
+  /// screen), from [SessionPort.clipboardActive]; null for none (SF-261212-04).
+  Object? _clipSid, _clipCarrier;
+
+  /// A detached window used a moment ago: its focus is not reported, so input on it is what says it is in use.
+  Object? _clipTouched;
+  Timer? _clipTouchTimer;
+
+  /// How long input on a detached window keeps it in use.
+  static const clipTouchFor = Duration(seconds: 3);
+
+  /// Tells each session's [ClipSync] whether its machine's window is the one in use now.
+  void _applyClipboard() {
+    final carrier = _sessions[_clipCarrier];
+    final touched = _sessions[_clipTouched];
+    for (final s in _sessions.values) {
+      if (identical(s, carrier) || identical(s, touched)) continue;
+      s.sync.setActive(false);
+    }
+    carrier?.sync.setActive(true);
+    touched?.sync.setActive(true);
+    final used = _sessions[_clipSid];
+    if (used != null) used.clipVia = carrier != null && !identical(used, carrier) ? carrier : null;
+  }
+
+  void _touchDetached(Object sid) {
+    _clipTouchTimer?.cancel();
+    _clipTouched = sid;
+    _clipTouchTimer = Timer(clipTouchFor, () {
+      _clipTouched = null;
+      _applyClipboard();
+    });
+    _applyClipboard();
+  }
+
   @override
   Future<Object?> invoke(String method, Map<String, Object?> args) async {
+    if (method == 'clipboard_active') {
+      _clipSid = args['sid'];
+      _clipCarrier = args['carrier'] ?? args['sid'];
+      final carrier = _sessions[_clipCarrier];
+      if (carrier != null) {
+        carrier.clipKeys = ClipKeys.values.asNameMap()[args['keys']] ?? ClipKeys.mac;
+        carrier.clipSet = args['clip_set'] == true;
+      }
+      _applyClipboard();
+      return null;
+    }
     if (method == 'copy_local') {
       final copy = _copies[args['copy']];
       return copy != null && await host.writeClipboard(copy);
@@ -576,8 +630,10 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
         'fps': args['fps'],
         'density': args['density'],
       };
+      if (clipClock != null) s.sync = ClipSync(nowMs: clipClock);
       _sessions[sid] = s;
       _watch(sid, s);
+      _applyClipboard();
       s.send({'cmd': 'start', ...args, 'density': _density(args['density'])});
       return null;
     }
@@ -1244,7 +1300,183 @@ class _Session {
   }
 
   void send(Map<String, Object?> args) {
+    // While a paste is deciding what goes there, the input after it waits, in order.
+    if (_pasting && _inputCommands.contains(args['cmd'])) {
+      _waiting.add(args);
+      return;
+    }
+    if (args['cmd'] == 'key') return _key(args);
+    _write(args);
+  }
+
+  void _write(Map<String, Object?> args) {
     if (!closed && !disconnected) link.send(jsonEncode(args));
+  }
+
+  // ---- clipboard (SF-261212-04): see clip_sync.dart ----
+
+  static const _inputCommands = {'key', 'mouse', 'scroll', 'text', 'menu_pick', 'paste', 'select_window'};
+
+  /// Who copied last, for this machine. Another screen of it uses its main screen's ([clipVia]).
+  ClipSync sync = ClipSync();
+
+  /// The session that has this machine's clipboard, when this one is another of its screens.
+  _Session? clipVia;
+  _Session get _carrier => clipVia ?? this;
+
+  /// How that machine reads keys; whether it takes `clip_set` (an older host does not).
+  ClipKeys clipKeys = ClipKeys.mac;
+  bool clipSet = false;
+
+  bool _pasting = false;
+  final _waiting = <Map<String, Object?>>[];
+
+  /// The paste key being held: its repeats and release do what its press did ([forward]: the key went there).
+  ({int code, bool forward})? _pasteHeld;
+
+  /// Writing the remote's copies here and taking the stamp after, in order; a paste waits for it.
+  Future<void> _clipWork = Future.value();
+
+  void _clipThen(Future<void> Function() work) => _clipWork = _clipWork.then((_) => work()).catchError((Object _) {});
+
+  Future<Object?> _stamp() async {
+    try {
+      return await host.clipboardStamp();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// A change of the remote's clipboard arrived ([info] as the clip list keeps it).
+  void _remoteCopied(Map<String, dynamic> info) {
+    final text = info['kind'] == 'text' ? info['text'] as String? : null;
+    final r = sync.remoteCopy(text: text, truncated: info['truncated'] == true);
+    if (r.step == RemoteCopyStep.ignore) return;
+    if (r.step == RemoteCopyStep.tooLong) showStatus(copyTooLongWhy);
+    _clipThen(() async {
+      if (r.step == RemoteCopyStep.write) {
+        try {
+          await host.writeClipboard(SessionCopy('text', text: text, uti: 'public.utf8-plain-text'));
+        } catch (_) {}
+      }
+      sync.settled(r.ticket, await _stamp());
+    });
+  }
+
+  /// A key on its way there: a copy key is noted; a paste key waits for [_paste].
+  void _key(Map<String, Object?> args) {
+    final code = args['keyCode'];
+    final mods = (args['modifiers'] as int?) ?? 0;
+    final down = args['down'];
+    final held = _pasteHeld;
+    if (code is int && held != null && held.code == code && down != null) {
+      if (down == false) _pasteHeld = null;
+      if (held.forward) _write(args);
+      return;
+    }
+    if (code is int && down != false && !closed && !disconnected) {
+      final carrier = _carrier;
+      if (isPasteChord(code, mods, carrier.clipKeys)) {
+        _pasting = true;
+        // With no down flag the worker presses and releases: nothing of it is held.
+        if (down == true) _pasteHeld = (code: code, forward: false);
+        unawaited(_paste(args, code, mods));
+        return;
+      }
+      if (isCopyChord(code, mods, carrier.clipKeys)) carrier.sync.copyKey();
+    }
+    _write(args);
+  }
+
+  /// R3: the remote gets this device's text just before its paste key, when this device holds the later copy.
+  Future<void> _paste(Map<String, Object?> args, int code, int mods) async {
+    final carrier = _carrier;
+    var forward = false;
+    void key() {
+      forward = true;
+      _write(args);
+    }
+
+    try {
+      await carrier._clipWork;
+      final stamp = await _stamp();
+      if (closed || disconnected) return;
+      var plan = carrier.sync.plan(stamp);
+      if (plan is PasteRead) {
+        var concealed = false;
+        SessionCopy? copy;
+        try {
+          concealed = await host.clipboardConcealed();
+          if (!concealed) copy = await host.readClipboard();
+        } catch (_) {}
+        if (closed || disconnected) return;
+        plan = carrier.sync.withLocal(
+          text: copy?.kind == 'text' ? copy!.text : null,
+          other: copy != null && copy.kind != 'text',
+          concealed: concealed,
+        );
+      }
+      switch (plan) {
+        case PasteKey() || PasteRead():
+          key();
+        case PasteRefuse(:final why):
+          showStatus(why);
+        case PastePush(:final text):
+          if (carrier.clipSet) {
+            final error = await carrier._putText('clip_set', text);
+            if (closed || disconnected) return;
+            if (error.isEmpty) {
+              carrier.sync.pushed(text, stamp);
+              key();
+            } else {
+              showStatus(pasteFailedWhy(error));
+            }
+          } else if (isPlainPaste(code, mods, carrier.clipKeys)) {
+            // An older host: `paste` writes, presses its own paste key, and puts its clipboard back.
+            final error = await carrier._putText('paste', text);
+            if (error.isNotEmpty) showStatus(pasteFailedWhy(error));
+          } else {
+            key();
+          }
+      }
+    } catch (e) {
+      showStatus(pasteFailedWhy('$e'));
+    } finally {
+      final held = _pasteHeld;
+      if (held != null && held.code == code) _pasteHeld = (code: code, forward: forward);
+      _pasting = false;
+      while (!_pasting && _waiting.isNotEmpty) {
+        final next = _waiting.removeAt(0);
+        if (next['cmd'] == 'key') {
+          _key(next);
+        } else {
+          _write(next);
+        }
+      }
+    }
+  }
+
+  /// [cmd] `clip_set` or `paste` with [text] on this session's link; '' when the host says it is done.
+  Future<String> _putText(String cmd, String text) async {
+    if (closed || disconnected) return '远程已断开';
+    final seq = _nextSeq++;
+    final source = <String, Object?>{};
+    final bytes = utf8.encode(text);
+    if (bytes.length < 60000) {
+      source['text'] = text;
+    } else {
+      final item = _nextItem++;
+      await transfers.upload(item: item, kind: 'text', uti: 'public.utf8-plain-text', name: '', bytes: bytes, file: null);
+      source['item'] = item;
+    }
+    final reply = Completer<String>();
+    _pastes[seq] = reply;
+    try {
+      _write({'cmd': cmd, 'seq': seq, ...source});
+      return await reply.future.timeout(const Duration(seconds: 5), onTimeout: () => '远程没有回应');
+    } finally {
+      _pastes.remove(seq);
+    }
   }
 
   void publish() {
@@ -1286,15 +1518,10 @@ class _Session {
             );
             info['text'] = m['text'];
             info['truncated'] = m['truncated'];
-            if (info['kind'] == 'text') {
-              unawaited(
-                host
-                    .writeClipboard(
-                      SessionCopy('text', text: info['text'] as String),
-                    )
-                    .catchError((Object _) => false),
-              );
-            }
+            // Written here only when it is the person's copy (SF-261212-04).
+            _remoteCopied(info);
+            // Clip 0: something was copied there whose content the host does not send (a password); no entry.
+            if (id == 0) continue;
             clips.remove(id);
             clips[id] = info;
             while (clips.length > 100) {

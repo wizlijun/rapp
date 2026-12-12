@@ -158,6 +158,8 @@ class FakeHubSlot {
 /// In-memory stand-in for the runner's `rapp/session` channel: records every call with its
 /// channel arguments and lets a test play runner events.
 class FakeSessionPort extends SessionPort {
+  /// What `clipboard_active` said, in order.
+  final clipboardCalls = <Map<String, Object?>>[];
   bool inlineNative = false;
   final nativeCalls = <(String, Map<String, Object?>)>[];
   @override
@@ -205,6 +207,11 @@ class FakeSessionPort extends SessionPort {
 
   @override
   Future<Object?> invoke(String method, Map<String, Object?> args) async {
+    // Which session is in use goes to its own list: it follows every change of the stage (SF-261212-04).
+    if (method == 'clipboard_active') {
+      clipboardCalls.add(args);
+      return null;
+    }
     calls.add((method, args));
     if (method == 'init') return {'doubleClickMs': doubleClickMs};
     if (method == 'start' && startGate != null) await startGate!.future;
