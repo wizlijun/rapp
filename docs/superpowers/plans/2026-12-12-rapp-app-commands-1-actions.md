@@ -88,7 +88,7 @@ func testFindMatchesNameOrValueWithRole() {
 ```
 
 - [ ] **Step 2:** `nice -n 19 swift test --filter AppUITreeTests` → 编译失败（类型不存在）。
-- [ ] **Step 3: 实现。** `plainText` 整棵跳过的角色：`AXHeading AXButton AXPopUpButton AXCheckBox AXToolbar`。行内角色：`AXStaticText AXListMarker AXLink`，相邻行内直接相连；`AXGroup/AXList` 的子节点全是行内时连成一行，否则每块一行；空行丢掉。
+- [ ] **Step 3: 实现。** `plainText` 整棵跳过的角色：`AXHeading AXButton AXPopUpButton AXCheckBox AXToolbar`。行内角色：`AXStaticText AXListMarker AXLink`，相邻行内直接相连；带子节点的 `AXLink` 取子节点的文字；`AXGroup/AXList` 的子节点全是行内时连成一行，否则每块一行；空行丢掉。
 - [ ] **Step 4:** 同一条命令 → PASS。
 - [ ] **Step 5:** `git add Sources/RappCore/AppActions Tests/RappCoreTests/AppUITreeTests.swift && git commit -m "feat(app): 控件节点、查找和读正文"`
 
@@ -113,7 +113,7 @@ func testFindMatchesNameOrValueWithRole() {
 | id | bundleId | tested | input（AXTextArea） | write | title | multiline / bmpOnly | reply | busy | activateAfterRestore |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | claude-desktop | com.anthropic.claudefordesktop | 19.9903.1 | Write your prompt to Claude | setValue | headingAfter "Claude" | true / false | turns | AXButton「Stop response」 | false |
-| antigravity-app | com.google.antigravity | 2.39.0 | Message input | type | window | false / true | headingSpans | AXButton 前缀「Cancel (」；AXStaticText「Agent working」 | true |
+| antigravity-app | com.google.antigravity | 2.39.0 | Message input | type | window | false / true | headingSpans | AXButton 前缀「Cancel (」 | true |
 | grok-bot | com.anysphere.sand | 1.11.1 | Prompt | setValue | firstHeading | true / false | stampedGroups | 空 | false |
 
 三个的 `send` 都是 AXButton「Send message」。
@@ -165,7 +165,7 @@ func testTitleRules()   // window：窗口名；firstHeading：第一个 AXHeadi
 | headingSpans（Antigravity） | 同一父节点下，从 AXHeading `You said` 或 `Agent said` 起，到下一个这样的标题或名为 `Response actions` 的组为止 | `You said` | 这一段兄弟节点的 `plainText`；紧跟着的时间文字（`我的`那段里按钮前的那个 AXStaticText）不算 |
 | stampedGroups（Grok Bot） | 名字匹配 `^(You\|<bot>) \d{1,2}:\d{2}(:\d{2})?( [AP]M)?$` 的 AXGroup，`<bot>` 是 `conversationTitle` | 名字以 `You ` 开头 | 里面名字以同一前缀开头、又不匹配时间格式的组，去掉第一个子节点（名字标签）后的 `plainText` |
 
-- [ ] **Step 1: 写假控件树**：三个函数 `claudeWindow(title:turns:busy:)`、`antiWindow(title:turns:busy:)`、`grokWindow(bot:turns:)`，参数 `turns: [(mine: Bool, paragraphs: [String])]`。每轮带上表里要跳过的噪声（摘要按钮、工具栏里的时间、`Response actions`、反应区）。
+- [ ] **Step 1: 写假控件树**：三个函数 `claudeWindow(title:turns:busy:input:)`、`antiWindow(title:turns:busy:input:)`、`grokWindow(bot:turns:input:)`，带输入框（名字按 `app_actions.json`，值为 `input`）和发送按钮（`input` 去空白后非空才有）；参数 `turns: [(mine: Bool, paragraphs: [String])]`。每轮带上表里要跳过的噪声（摘要按钮、工具栏里的时间、`Response actions`、反应区）。
 - [ ] **Step 2: 写失败的测试**
 
 ```swift
@@ -262,7 +262,7 @@ public func performSend(_ text: String, chat: String, profile: AppProfile, drive
 7. 写入。读回最多 5 次、间隔 0.7 秒，要求 `sameMessage` 成立**且**发送按钮出现。
 8. 不成立：`type` 类的 app 若 `humanIdleSeconds() >= 60`，清掉、`activateAndReturn()`、再写一次。还不成立：清掉 → `failed(.write, 框空了 ? .noEffect : .partial, …)`。
 9. 按发送前再核对一次对话名（对不上：清掉，`failed(.chat, …)`）。
-10. 按发送。10 秒内要看到输入框变空**并且**对话里多出我这一句（`turns` 的最后一个 `mine` 对得上且个数增加）→ `sent`；否则 `failed(.send, .noEffect 或 .unverifiable, …)`：框没空是 `noEffect`，空了但看不到消息是 `unverifiable`。**失败后不重发。**
+10. 按发送。10 秒内要看到输入框变空**并且**对话里多出我这一句（`turns` 和按发送前不一样，且最后一个 `mine` 对得上；Claude 会丢掉很早的轮次，所以不比个数）→ `sent`；否则 `failed(.send, .noEffect 或 .unverifiable, …)`：框没空是 `noEffect`，空了但看不到消息是 `unverifiable`。**失败后不重发。**
 
 - [ ] **Step 1: 写假执行器** `FakeDriver`（在测试文件里）：拿 Task 3 的假控件树当状态，记下调用顺序，可以设定「写入无效」「写入丢掉表情」「发送后不出现消息」「清不掉」。
 - [ ] **Step 2: 写失败的测试**
