@@ -4469,16 +4469,11 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 没做：Windows / 安卓客户端识别本机的密码类内容（Linux GTK 只认 KeePassXC 一类的标记）。
 - [ ] 没做：Linux 分离窗口离开后 3 秒内仍算有人。
 
-## rapp app 第 0 段试验补测（东家约周二 2026-12-15）
+## rapp app 第 0 段试验（2026-12-12 做完）
 
-结果见 `docs/superpowers/specs/2026-12-12-rapp-app-commands-probe-results.md`。探针在分支 `probe/app-p0`（`.worktrees/app-p0`）。
+结果见 `docs/superpowers/specs/2026-12-12-rapp-app-commands-probe-results.md`。第一期只提供实测可靠的部分，范围见规格 0.1。下一步是写第 1 段计划。探针在分支 `probe/app-p0`（`.worktrees/app-p0`）。
 
-- [ ] T6：Grok Bot 贴 png、md（要东家按 ⌘V）
-- [ ] T5：Claude 重测（先建好目标目录）；Claude Code 页签
-- [ ] T3：Grok Bot 的回车改看「多出一条新回复」（按控件已复核）
-- [ ] T8：Grok 发布前的那一问（东家亲手触发，只读）
-- [ ] T2：另一个桌面（要东家建桌面 2 并搬窗口）
-- [ ] 最小化还原（§6.9）：只剩 Claude 还原后的设值和逐字（其余 2026-12-12 已测）
+以后要加回某项时再补测，现在不用做：贴文字和文件（⌘V）、让 app 写本地文件、复制按钮和文字识别、`--new` 和切换对话、认 app 自己的确认框（T8）、另一个桌面。
 
 ## 语音输入断线不丢内容（SF-261212-07，fix/voice-keep，2026-12-12）实机检查
 - [ ] 1. iPhone / 安卓：按住语音说话时关掉被控端网络，气泡不消失，接着说，松手后整句在输入框里。
