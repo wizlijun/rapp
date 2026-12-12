@@ -976,14 +976,15 @@ class _Column extends StatelessWidget {
     final small = Theme.of(context).textTheme.bodySmall;
     // 终端 first, 桌面 second on every remote device (user, 2026-11-30), in a project or 自由区 too: what is pinned
     // never comes and goes (user, 2026-12-04). They leave 常用 and the session list. The 桌面 slot holds the device's
-    // open desktop whatever project it is in, so it is read from every session, not only the scope's.
+    // desktop whatever project it is in, so it is read from every session, not only the scope's: the open one (or the
+    // labelled one) first, else one the column has from elsewhere (在 X 上开着), so it is never there twice.
     final defaults = id == null || filtered
         ? null
         : deviceDefaults(id,
-            entries: [for (final e in state.listed) if (e.id == id) e],
+            entries: [for (final e in state.listed) if (e.id == id) e, ...col.entries, ...others],
             terms: state.hub?.termLists[id],
             apps: state.probes[id]?.apps);
-    final shown = {defaults?.term?.key, defaults?.deskRef?.key};
+    final shown = {defaults?.term?.key, defaults?.deskRef?.key, defaults?.desk?.key};
     // The Host's card is first in its column, above everything (host-card spec §4.1): taken out of the lists here,
     // before they are planned, so it is never under 「还有 N 个」 or 「其他 N」. Not under the counts row's filter.
     final localId = monitor?.status?.id;
