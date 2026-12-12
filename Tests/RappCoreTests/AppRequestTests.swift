@@ -733,4 +733,40 @@ final class AppRequestTests: XCTestCase {
     func testAppLockWaitIsNinetySeconds() {
         XCTAssertEqual(appLockWaitSeconds, 90)
     }
+
+    func testAntigravityNameFromSendWorksForWaitAndRead() {
+        let turns: [FakeTurn] = [(mine: true, paragraphs: ["Run it"]), (mine: false, paragraphs: ["Ran it."])]
+        func anti(_ t: [FakeTurn]) -> (FakeDriver, FakeAppHost) {
+            let d = FakeDriver(.anti, title: antiTitle, turns: t)
+            let h = FakeAppHost()
+            h.add("antigravity-app", version: "2.40.0", d)
+            return (d, h)
+        }
+        let (_, hs) = anti([])
+        let sent = handle(AppRequest(verb: "send", app: "antigravity", text: "Run it", chat: "rapp-probe"), hs)
+        expect(sent, exit: 0)
+        let name = sent.fields["title"] as? String ?? ""
+        XCTAssertEqual(name, "rapp-probe")
+        for chat in [name, antiTitle] {
+            let (_, hw) = anti(turns)
+            expect(handle(AppRequest(verb: "wait", app: "antigravity", text: "Run it", chat: chat), hw), exit: 0)
+            let (_, hr) = anti(turns)
+            let r = handle(AppRequest(verb: "read", app: "antigravity", text: "Run it", chat: chat), hr)
+            expect(r, exit: 0)
+            XCTAssertEqual(r.fields["reply"] as? String, "Ran it.")
+        }
+        let (_, hl) = anti(turns)
+        let ls = handle(AppRequest(verb: "ls"), hl)
+        let apps = ls.fields["apps"] as? [[String: Any]] ?? []
+        XCTAssertEqual(apps.first { $0["id"] as? String == "antigravity-app" }?["chat"] as? String, "rapp-probe", ls.line)
+    }
+
+    func testSwitchedDetailShowsTheComparableName() {
+        let d = FakeDriver(.anti, title: "other - sotvault - A...", turns: [(mine: true, paragraphs: ["Run it"])])
+        let h = FakeAppHost()
+        h.add("antigravity-app", version: "2.40.0", d)
+        let r = handle(AppRequest(verb: "read", app: "antigravity", text: "Run it", chat: "rapp-probe"), h)
+        expect(r, exit: 15, error: "switched")
+        XCTAssertTrue((r.fields["detail"] as? String ?? "").contains("「other」"), r.line)
+    }
 }

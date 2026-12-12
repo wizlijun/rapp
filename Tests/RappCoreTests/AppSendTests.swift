@@ -29,7 +29,7 @@ final class AppSendTests: XCTestCase {
     func testAntigravitySendsByFocusTypePress() throws {
         let d = anti()
         let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
-        XCTAssertEqual(r, .sent(title: antiTitle))
+        XCTAssertEqual(r, .sent(title: "rapp-probe"))
         XCTAssertEqual(d.calls, [.focus, .type("Run the probe"), .press])
     }
 
@@ -49,7 +49,7 @@ final class AppSendTests: XCTestCase {
         let d = anti()
         d.staleValue = "半句话"
         let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
-        XCTAssertEqual(r, .sent(title: antiTitle))
+        XCTAssertEqual(r, .sent(title: "rapp-probe"))
         XCTAssertEqual(d.calls, [.focus, .type("Run the probe"), .press])
     }
 
@@ -79,7 +79,7 @@ final class AppSendTests: XCTestCase {
         d.staleValue = "半句话"
         d.lossyWrites = 1
         let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
-        XCTAssertEqual(r, .sent(title: antiTitle))
+        XCTAssertEqual(r, .sent(title: "rapp-probe"))
         XCTAssertEqual(d.calls, [
             .focus, .type("Run the probe"), .focus, .backspace(12),
             .activateAndReturn, .focus, .type("Run the probe"), .press,
@@ -151,7 +151,7 @@ final class AppSendTests: XCTestCase {
         let d = anti()
         d.isMinimized = true
         let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
-        XCTAssertEqual(r, .sent(title: antiTitle))
+        XCTAssertEqual(r, .sent(title: "rapp-probe"))
         XCTAssertEqual(d.calls, [.restore, .activateAndReturn, .focus, .type("Run the probe"), .press])
     }
 
@@ -242,7 +242,7 @@ final class AppSendTests: XCTestCase {
         let d = anti()
         d.lossyWrites = 1
         let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
-        XCTAssertEqual(r, .sent(title: antiTitle))
+        XCTAssertEqual(r, .sent(title: "rapp-probe"))
         XCTAssertEqual(d.calls, [
             .focus, .type("Run the probe"), .focus, .backspace(12),
             .activateAndReturn, .focus, .type("Run the probe"), .press,
@@ -420,7 +420,7 @@ final class AppSendTests: XCTestCase {
     func testAntigravityTypesInChunksOfSixteen() throws {
         let d = anti()
         let r = performSend(long, chat: "rapp-probe", profile: try antiProfile(), driver: d)
-        XCTAssertEqual(r, .sent(title: antiTitle))
+        XCTAssertEqual(r, .sent(title: "rapp-probe"))
         XCTAssertEqual(d.calls, [.focus, .type("Run the probe ag"), .type("ain and tell me "), .type("the time"), .press])
     }
 
@@ -487,5 +487,15 @@ final class AppSendTests: XCTestCase {
         guard case .failed(.chat, .rejected, _) = performSend("Run the probe", chat: "sotvault", profile: try antiProfile(), driver: other)
         else { return XCTFail() }
         XCTAssertEqual(other.calls, [])
+    }
+
+    func testAntigravitySendReturnsTheComparableName() throws {
+        let d = anti()
+        XCTAssertEqual(performSend("Run the probe", chat: antiTitle, profile: try antiProfile(), driver: d), .sent(title: "rapp-probe"))
+        let other = FakeDriver(.anti, title: "other - sotvault - A...", turns: history)
+        let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: other)
+        guard case .failed(.chat, .rejected, let why) = r else { return XCTFail("\(r)") }
+        XCTAssertTrue(why.contains("「other」"), why)
+        XCTAssertFalse(why.contains("sotvault"), why)
     }
 }

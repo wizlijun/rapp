@@ -229,7 +229,7 @@ public struct AppRequest: Codable, Equatable {
     public var verb: String                 // ls | send | wait | read
     public var app: String?; public var text: String?; public var chat: String?
     public var seconds: Double?             // wait 默认 20、上限 600；read 默认 15、上限 60
-    public var minimizeAfter: Bool?         // read：成功后把窗口最小化回去
+    public var minimizeAfter: Bool?         // read：不论结果都把窗口最小化回去（此刻有人在用就不动）
 }
 public struct AppRunning: Equatable { public var version: String }
 public protocol AppHost: AnyObject {
@@ -251,14 +251,14 @@ public func handleAppRequest(_ request: AppRequest, profiles: [AppProfile], host
 | ls | — | 每个配方一条 `{id,name,running,version,tested,chat,minimized,busy,confirmEach}`，不还原、不加锁；没在运行的只有前四项和 `tested`、`confirmEach` | `apps`、`trusted`（辅助功能） |
 | send | app、text、chat | 在 `exclusive` 里 `performSend`；调用前记下是否最小化；失败且是它还原的、此刻没人在用 → `minimize()` | `id`、`title`、`wasMinimized`、`version`、`tested` |
 | wait | app、text、chat | 需要时还原（见下，只有还原这一下在 `exclusive` 里）；`ReplyWatch` 每 1.5 秒看一次，直到 `done`/`received` 或到时 | `state`（不带正文） |
-| read | app、text、chat | 整段在 `exclusive` 里；需要时还原；`ReplyWatch` 每 1.5 秒看一次直到 `done`/`received` 或到时；成功后若 `minimizeAfter` 或本次还原过、且没人在用 → `minimize()` | `reply` |
+| read | app、text、chat | 整段在 `exclusive` 里；需要时还原；`ReplyWatch` 每 1.5 秒看一次直到 `done`/`received` 或到时；不论结果，若 `minimizeAfter` 或本次还原过、且此刻没人在用 → `minimize()` | `reply` |
 
 - 除 `ls` 外的公共前置，按这个顺序：`verb` 不认识、缺字段、text 或 chat 全空白 → 2；找不到配方 → 12；没有辅助功能权限 → 3；锁屏 → 3；没在运行 → 1；`driver` 或窗口没有 → 1。
 - 还原（wait、read）：最小化时 `humanIdleSeconds() < 60` → 10；否则 `restore()`，`activateAfterRestore` 的接着 `activateAndReturn()`（动手前再查一次空闲），再最多 5 次、每次 1 秒等对话名读得到。凡是还原过的，回话里（成功失败都）带 `restored: true`。
-- 看的过程中：`otherChat` → 15 `switched`；`foreign` → 15；窗口连续 5 次读不到 → 1；到时 → 16，原因分「还在答」（最后一次看到回复或忙标志）和「没看到这次发的话」。
+- 看的过程中：`otherChat` → 15 `switched`；`foreign` → 15；窗口连续 5 次读不到 → 1；到时 → 16，带 `answering`，原因分三种：「还在答」（最后一次完整读取看到我这句且后面有回复或忙标志，`answering: true`）、「看到了这次发的话，还没看到回复」、「没看到这次发的话」（后两种 `answering: false`）。
 - `send` 的映射：`humanBusy` → 10；`appBusy` → 11；`.text` → 2 `refused`；`.window` → 1；`.chat` → 14；其余 → 13。
 
-- [ ] **Step 1: 测试**（每条一个）：ls 不动任何窗口、版本照报、没权限时 `trusted:false`；未知 app → 12；verb 写错、缺字段、空白 text → 2；没权限、锁屏 → 3；没在运行 → 1；send 成功带对话名和 `wasMinimized`；send 失败时把自己还原的窗口最小化回去，人在用时不动，本来就没最小化的不动；send 的每种结果对上退出码；wait 等到 done（假时钟由 `pause` 推进）；wait 到时 16 且原因分两种；Grok 的 read 在回复 10 秒不变前不交正文；read 在忙时超时 16、不带正文；read 成功后按 `minimizeAfter` 最小化；最小化且人刚动过 → 10、没有 restore；还原过的失败回话带 `restored`；send、read 整段在锁里，wait 只有还原在锁里（假 host 记录每次 `pause` 时是否在锁里）。
+- [ ] **Step 1: 测试**（每条一个）：ls 不动任何窗口、版本照报、没权限时 `trusted:false`；未知 app → 12；verb 写错、缺字段、空白 text → 2；没权限、锁屏 → 3；没在运行 → 1；send 成功带对话名和 `wasMinimized`；send 失败时把自己还原的窗口最小化回去，人在用时不动，本来就没最小化的不动；send 的每种结果对上退出码；wait 等到 done（假时钟由 `pause` 推进）；wait 到时 16 且原因分三种、带 `answering`；Grok 的 read 在回复 10 秒不变前不交正文；read 在忙时超时 16、不带正文；read 按 `minimizeAfter` 最小化（成功、超时、切走、多了别人的话都收，人在用时不动）；最小化且人刚动过 → 10、没有 restore；还原过的失败回话带 `restored`；send、read 整段在锁里，wait 只有还原在锁里（假 host 记录每次 `pause` 时是否在锁里）。
 - [ ] **Step 2–5:** 跑失败（`--filter AppRequestTests`）→ 实现 → `--filter 'App.*Tests'` 全过、porting 过 → 提交 `feat(app): 一次请求的处理和退出码`。
 
 #### 回话约定（服务按这个读，2026-12-13 定）
@@ -293,13 +293,13 @@ public func handleAppRequest(_ request: AppRequest, profiles: [AppProfile], host
 - **发话某一步停下的**（`refused`、发话途中的 `no_window`、`chat`、`step`）带 `step`（`text` `window` `input` `chat` `write` `send`）、`result`（中文核对词）、`check`（同一个词的英文：`verified` `unverifiable` `noEffect` `partial` `rejected`）、`pressed`。**`pressed: true` = 已经按过发送、结果不明，绝不能重发**；只有 `step: "send"` 才可能为 true。
 - **`timeout`** 带 `answering`：true = 看到了我这句，而且后面有回复或忙标志（它还在答）；false = 没看到我这句，或看到了但还没有回复也没有忙标志。
 - **成功**：
-  - `ls`：`apps`（每个配方一条：`id` `name` `running` `version` `tested` `confirmEach`；在运行的再加 `chat` `minimized` `busy`，读不到或没权限时为 null；控件树没读全时 `busy` 为 null）、`trusted`。`version` 读不到或没在运行时为 null，不会是空字符串。
-  - `send`：`id` `title`（当时的对话名）`wasMinimized` `version`（读不到为 null）`tested` `confirmEach` `restored`。成功后窗口不最小化（接下来要 wait、read）。
+  - `ls`：`apps`（每个配方一条：`id` `name` `running` `version` `tested` `confirmEach`；在运行的再加 `chat`（可比形式的对话名）`minimized` `busy`，读不到或没权限时为 null；控件树没读全时 `busy` 为 null）、`trusted`。`version` 读不到或没在运行时为 null，不会是空字符串。
+  - `send`：`id` `title`（当时的对话名，按下面「对话名」的可比形式给，原样传回 wait、read 就能对上）`wasMinimized` `version`（读不到为 null）`tested` `confirmEach` `restored`。成功后窗口不最小化（接下来要 wait、read）。
   - `wait`：`state`（`done` 或 `received`）、`restored`；不带正文。
   - `read`：`state`、`reply`、`restored`。
 
 其他约定：
-- 对话名按整名比：都去掉首尾空白、不分大小写；窗口标题（Antigravity）只取第一个 ` - ` 前面那段；显示的名字以 `...` 或 `…` 结尾（被截断）时，`chat` 以前面那段开头就算对上。
+- 对话名按整名比：都去掉首尾空白、不分大小写；窗口标题（Antigravity）只取第一个 ` - ` 前面那段（没有就取整个标题，结尾的 `...`/`…` 留着），这就是回话里给的「可比形式」；显示的名字以 `...` 或 `…` 结尾（被截断）时，`chat` 以前面那段开头就算对上。窗口标题规则下，`chat` 写成完整窗口标题也算对上（兼容旧调用）。对不上时的原因里显示可比形式的名字。
 - 控件树太大（超过 30000 个节点或 80 层）没读全的那次读取不作数：`wait`/`read` 当作还没好接着看，`send` 在当前这一步停下，核对词「无法核实」。
 - `read`：本次还原过的窗口、或请求里 `minimizeAfter: true` 的，无论结果如何都最小化回去，除非此刻有人在用（60 秒内动过）。`wait` 只把自己还原的窗口放回去。
 - 逐字写入（Antigravity）每次打 16 个字，每段之前查一次：打字开始后有人动过电脑 → `human`、`leftOurText: true`，字留着不清；输入框没了焦点 → 清掉自己的字，`step: "write"`。

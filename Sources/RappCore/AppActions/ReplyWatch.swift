@@ -43,7 +43,7 @@ public struct ReplyWatch {
         // A read cut short may miss the busy sign or part of the reply: it never counts.
         guard !window.cut else { reset(); return .running }
         guard let title = profile.conversationTitle(in: window) else { reset(); return .running }
-        guard titleMatches(title, chat: chat, rule: profile.title) else { reset(); return .otherChat(title) }
+        guard titleMatches(title, chat: chat, rule: profile.title) else { reset(); return .otherChat(profile.chatName(title)) }
         let reply: String
         switch replyAfter(sent, in: turns(window, profile: profile)) {
         case .foreign: return .foreign

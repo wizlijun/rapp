@@ -264,10 +264,11 @@ private final class SendRun {
     private func checkChat(in window: UINode) -> ChatCheck {
         guard let title = profile.conversationTitle(in: window) else { return .other("读不到现在打开的是哪个对话") }
         if profile.isNewChat(title) { return .other(Words.newChat) }
+        let name = profile.chatName(title)
         if !titleMatches(title, chat: chat, rule: profile.title) {
-            return .other("现在打开的是「\(title)」，不是「\(chat)」。对话名要写全；名字被截断显示的，写全名或写出显示的那段都行")
+            return .other("现在打开的是「\(name)」，不是「\(chat)」。对话名要写全；名字被截断显示的，写全名或写出显示的那段都行")
         }
-        return .same(title)
+        return .same(name)
     }
 
     private func box(in window: UINode) -> Box? {

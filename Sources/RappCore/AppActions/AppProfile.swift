@@ -160,6 +160,9 @@ public struct AppProfile: Equatable {
         }
     }
 
+    /// The conversation name as replies give it and as matching compares it (see `chatName(_:rule:)`).
+    public func chatName(_ shown: String) -> String { RappCore.chatName(shown, rule: title) }
+
     /// The words in the input box `input` (the element `input` finds), read the way `box` says.
     public func boxText(_ input: UINode) -> String {
         switch box {

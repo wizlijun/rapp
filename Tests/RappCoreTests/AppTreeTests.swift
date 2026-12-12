@@ -128,4 +128,24 @@ final class AppTreeTests: XCTestCase {
         XCTAssertFalse(titleMatches("Weekly Plan", chat: "", rule: .window))
         XCTAssertFalse(titleMatches("Weekly Plan", chat: " \n\t", rule: .window))
     }
+
+    func testChatNameIsTheComparablePartOfTheTitle() {
+        let anti = "rapp-probe - sotvault - A..."
+        XCTAssertEqual(chatName(anti, rule: .window), "rapp-probe")
+        XCTAssertEqual(chatName("  Notion Style Blog Illustr... ", rule: .window), "Notion Style Blog Illustr...")
+        XCTAssertEqual(chatName("a - b", rule: .firstHeading), "a - b")
+        XCTAssertEqual(chatName("ACC-2 回复测试", rule: .headingAfter("Claude")), "ACC-2 回复测试")
+        // What send hands back matches again.
+        for t in [anti, "Notion Style Blog Illustr...", "plain"] {
+            XCTAssertTrue(titleMatches(t, chat: chatName(t, rule: .window), rule: .window), t)
+        }
+    }
+
+    func testWindowRuleAlsoTakesTheWholeWindowTitle() {
+        let anti = "rapp-probe - sotvault - A..."
+        XCTAssertTrue(titleMatches(anti, chat: anti, rule: .window))
+        XCTAssertTrue(titleMatches(anti, chat: " RAPP-PROBE - sotvault - a... ", rule: .window))
+        XCTAssertFalse(titleMatches(anti, chat: "rapp-probe - sotvault", rule: .window))
+        XCTAssertFalse(titleMatches("a - b", chat: "a", rule: .firstHeading))
+    }
 }

@@ -180,7 +180,7 @@ private func list(_ profiles: [AppProfile], _ host: AppHost) -> AppReply {
         if trusted, let d = host.driver(p) {
             e["minimized"] = d.isMinimized
             if let w = d.snapshot() {
-                e["chat"] = p.conversationTitle(in: w) ?? NSNull()
+                e["chat"] = p.conversationTitle(in: w).map(p.chatName) ?? NSNull()
                 // A read cut short may miss the busy sign.
                 e["busy"] = w.cut ? NSNull() : p.isBusy(w)
             }

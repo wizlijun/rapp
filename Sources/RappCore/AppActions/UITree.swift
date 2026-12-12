@@ -129,11 +129,24 @@ public func sameMessage(_ written: String, _ wanted: String) -> Bool {
 /// title (`TitleRule.window`, like `rapp-probe - sotvault - Antigravity`) is compared only up to its first
 /// " - ". A title the app cut short ("…" or "..." at the end) matches a name that starts with the part before
 /// the dots (that part must not be empty). An empty `chat` matches nothing.
+/// The conversation name as replies give it and as `titleMatches` compares it: for a window title the part before
+/// the first " - " (the whole title when there is none, a trailing "..." or "…" kept), trimmed; other rules give the
+/// name as read.
+public func chatName(_ title: String, rule: TitleRule) -> String {
+    guard rule == .window else { return title }
+    var t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let dash = t.range(of: " - ") { t = String(t[..<dash.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines) }
+    return t
+}
+
 public func titleMatches(_ title: String, chat: String, rule: TitleRule) -> Bool {
     let c = chat.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !c.isEmpty else { return false }
-    var t = title.trimmingCharacters(in: .whitespacesAndNewlines)
-    if rule == .window, let dash = t.range(of: " - ") { t = String(t[..<dash.lowerBound]) }
+    // A window title given whole (as older callers did) also matches.
+    if rule == .window, title.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(c) == .orderedSame {
+        return true
+    }
+    let t = chatName(title, rule: rule).trimmingCharacters(in: .whitespacesAndNewlines)
     for dots in ["...", "…"] where t.hasSuffix(dots) {
         let start = t.dropLast(dots.count).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !start.isEmpty else { return false }
