@@ -833,6 +833,59 @@ void main() {
     expect((open['id'], open['app']), ('m1', 'com.x'));
   });
 
+  testWidgets('a device shows one 桌面 card however its desktop is had: elsewhere, 常用, 其他', (tester) async {
+    twoApps();
+    final sync = FakeStateSync(tmp.path)
+      ..status = StateStatus.connected
+      ..desks = [
+        {
+          'fp': 'appB',
+          'device': 'Mac',
+          'at': 200,
+          'sessions': [
+            {'id': 'm1', 'app': 'desktop:', 'name': '桌面'},
+          ],
+        },
+      ];
+    await boot(tester, stateSync: sync);
+    s.toggleFavorite('m1', 'desktop:', '桌面');
+    await show(tester);
+    final column = find.byKey(const Key('column-m1'));
+    final desks = find.descendant(of: column, matching: find.text('桌面'));
+    void one() {
+      expect(desks, findsOneWidget);
+      expect(find.byKey(const Key('ov-default-m1/desktop:')), findsNothing);
+      expect(find.byKey(const Key('ov-favorite-m1/desktop:')), findsNothing);
+    }
+
+    // It is the card in the 桌面 place, and still says who has it open.
+    one();
+    final card = inside('column-m1', find.byKey(const Key('block-m1/desktop:')));
+    expect(find.descendant(of: card, matching: find.textContaining('在 Mac 上开着')), findsOneWidget);
+    // Before the device has said its apps.
+    final probe = s.probes['m1']!;
+    s.probes['m1'] = DeviceProbe(probe.lamp, probe.word);
+    s.notifyListeners();
+    await tester.pump();
+    one();
+    s.probes['m1'] = probe;
+    // In a project it is not in: still the pinned place, not once more under 「其他」.
+    final p = s.createProject('P')!;
+    s.addMember(p.id, const AppRef('m1', 'com.x.Notes', 'Notes'));
+    s.switchProject(p.id);
+    await tester.pump();
+    one();
+    expect(find.byKey(const Key('column-m1-other')), findsNothing);
+    await tester.tap(card);
+    await settle(tester);
+    final open = t.sent.where((m) => m['cmd'] == 'open').single;
+    expect((open['id'], open['app']), ('m1', 'desktop:'));
+    // Ends it (its desktop refresh is on a timer), and lets the position saves and the cue run out.
+    s.endSession('m1/desktop:');
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 10));
+  });
+
   testWidgets('打开应用 → 终端 does what the 终端 card does: 新建 while some run, 恢复 opens the list', (tester) async {
     await boot(tester);
     s.prefs.termOpen['m1'] = 'text';
