@@ -102,6 +102,8 @@ final class ProtocolFixtures: XCTestCase {
             .paste(seq: 1, .text("贴😀")),
             .paste(seq: 0, .text("")),
             .paste(seq: 2, .item(7)),
+            .clipSet(seq: 3, .text("贴😀")),
+            .clipSet(seq: 4, .item(8)),
             .pasted(seq: 2, error: ""),
             .pasted(seq: 3, error: "target not frontmost"),
             .fetch(token: "t", clip: 9, file: 99, offset: 1 << 40),
@@ -209,6 +211,7 @@ final class ProtocolFixtures: XCTestCase {
         case .changed: return "changed"
         case .stateRules: return "stateRules"
         case .appState: return "appState"
+        case .clipSet: return "clipSet"
         }
     }
 
@@ -219,6 +222,7 @@ final class ProtocolFixtures: XCTestCase {
         "put", "transferStart", "chunk", "inputBlocked", "frameAck", "weak", "inputSource", "selectInput",
         "ping", "pong", "saving", "screenLocked", "unlock", "focusRegion", "covered", "setView",
         "dismissCover", "appOpened", "secureFocus", "changed", "stateRules", "appState",
+        "clipSet",
     ]
 
     private static func errorText(_ error: Error) -> String {
@@ -311,7 +315,7 @@ final class ProtocolFixtures: XCTestCase {
         add("unknown type 0", [0, 0, 0, 0, 0])
         add("unknown type 10", [10, 1, 0, 0, 0, 7])
         add("unknown type 12", [12, 0, 0, 0, 0])
-        add("unknown type 45", [45, 0, 0, 0, 0])
+        add("unknown type 46", [46, 0, 0, 0, 0])
         add("unknown type 255", [255, 0xFF, 0xFF, 0xFF, 0xFF])
         add("length maxMessageLength + 1", [4] + HostFixture.u32(UInt32(maxMessageLength + 1)))
         add("length 4 GiB - 1", [25, 0xFF, 0xFF, 0xFF, 0xFF])

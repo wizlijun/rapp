@@ -448,7 +448,7 @@ final class Session {
     private func handle(_ message: Message) {
         // Every command from B passes one gate; only input can be held back (R7).
         switch message {
-        case .text, .key, .mouse, .scroll, .paste, .focus, .menuPick, .setStream, .setView, .resize, .move, .close, .selectInput, .unlock, .dismissCover:
+        case .text, .key, .mouse, .scroll, .paste, .clipSet, .focus, .menuPick, .setStream, .setView, .resize, .move, .close, .selectInput, .unlock, .dismissCover:
             guard started, !failing, admit(message) else { return }
         default:
             break
@@ -540,7 +540,9 @@ final class Session {
             }
             // Picks usually change the menus (a new window, a toggled check mark).
             scheduleMenuRead(after: 1)
-        case let .paste(seq, source):
+        case let .paste(seq, source), let .clipSet(seq, source):
+            let writeOnly: Bool
+            if case .clipSet = message { writeOnly = true } else { writeOnly = false }
             guard let paster else {
                 // A desktop session on another screen has no clipboard; B must not wait for an answer.
                 if desktop {
@@ -552,8 +554,8 @@ final class Session {
                 return
             }
             if case let .text(text) = source { inlinePastes[seq] = text.utf8.count }
-            focusSession?.input(message)
-            paster.paste(seq: seq, source)
+            if !writeOnly { focusSession?.input(message) }
+            paster.paste(seq: seq, source, writeOnly: writeOnly)
         case let .selectInput(id):
             selectInput(id)
 
@@ -704,7 +706,10 @@ final class Session {
                 send(.inputBlocked(by: by))
             }
             // B waits for every paste's answer before sending the next piece.
-            if case let .paste(seq, _) = message { send(.pasted(seq: seq, error: inputBlockedNotice(by: yieldedBy))) }
+            switch message {
+            case let .paste(seq, _), let .clipSet(seq, _): send(.pasted(seq: seq, error: inputBlockedNotice(by: yieldedBy)))
+            default: break
+            }
             return false
         }
     }

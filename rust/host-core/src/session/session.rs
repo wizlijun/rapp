@@ -433,7 +433,8 @@ impl Session {
             Message::Focus(window) => self.focus_window(window),
             Message::Close(window) => self.close_window(window),
             Message::Move { window, x, y } => self.move_window(window, x, y),
-            Message::Paste { seq, source } => self.paste(seq, source),
+            Message::Paste { seq, source } => self.paste(seq, source, false),
+            Message::ClipSet { seq, source } => self.paste(seq, source, true),
             Message::SelectInput { id } => self.select_input(&id),
             Message::FrameAck { processing_ms } => {
                 let now = self.now();
@@ -597,7 +598,7 @@ impl Session {
                     self.send(Message::InputBlocked { by });
                 }
                 // B waits for every paste's answer before sending the next piece.
-                if let Message::Paste { seq, .. } = message {
+                if let Message::Paste { seq, .. } | Message::ClipSet { seq, .. } = message {
                     let error = input_blocked_notice(&self.yielded_by);
                     self.send(Message::Pasted { seq: *seq, error });
                 }
@@ -1121,6 +1122,7 @@ fn gated(m: &Message) -> bool {
             | Message::Mouse { .. }
             | Message::Scroll { .. }
             | Message::Paste { .. }
+            | Message::ClipSet { .. }
             | Message::Focus(_)
             | Message::MenuPick(_)
             | Message::SetStream { .. }
@@ -1273,6 +1275,7 @@ mod tests {
             Message::Changed,
             Message::StateRules("{}".into()),
             Message::AppState("{}".into()),
+            Message::ClipSet { seq: 2, source: PasteSource::Text("x".into()) },
         ]
     }
 

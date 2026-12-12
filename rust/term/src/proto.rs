@@ -82,6 +82,12 @@ pub enum Out {
     Error {
         error: String,
     },
+    /// A program set the clipboard (OSC 52): the text, `more` of it in the next one.
+    Clip {
+        pane: String,
+        data: String,
+        more: bool,
+    },
     /// To the service in front of a holder whose window ignores `ESC[8;r;ct` (Ghostty): make the window this size.
     /// The service acts on it; it never reaches a console.
     Window {

@@ -19,6 +19,7 @@ pub mod local;
 pub mod mask;
 pub mod park;
 pub mod saved;
+pub mod clip;
 pub mod pr;
 pub mod ps;
 pub mod record;
@@ -110,6 +111,8 @@ pub struct Shared {
     pub shell_last: AtomicBool,
     /// Bumped whenever anything a snapshot holds changes: shell state, name, foreground program or directory.
     pub dirty: watch::Sender<u64>,
+    /// The last text a program set the clipboard to (OSC 52); a viewer is told of the ones set while it watches.
+    pub clip: watch::Sender<std::sync::Arc<str>>,
     /// The holder's own window tty (`ttyname(0)`, read once at start); none when not a tty.
     pub tty: Option<String>,
     /// The holder's `TERM_PROGRAM` (read once at start); none when unset or empty.

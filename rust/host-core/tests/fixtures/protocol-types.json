@@ -170,6 +170,10 @@
       {
         "case" : "appState",
         "type" : 44
+      },
+      {
+        "case" : "clipSet",
+        "type" : 45
       }
     ]
   }

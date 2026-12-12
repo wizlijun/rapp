@@ -350,6 +350,7 @@ pub(super) mod tests {
             ps_seq: AtomicU64::new(0),
             shell_last: AtomicBool::new(false),
             dirty: watch::channel(0).0,
+            clip: watch::channel("".into()).0,
             tty: None,
             term_program: None,
             #[cfg(unix)]

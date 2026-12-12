@@ -12,9 +12,12 @@ use std::{
 };
 
 const LIMIT: usize = 64 * 1024 * 1024;
+/// Why a password manager's clipboard is not read.
+const CONCEALED: &str = "clipboard contains concealed data";
 type Data = Vec<(String, Vec<u8>)>;
 enum Command {
-    Set(Data, mpsc::SyncSender<Result<()>>),
+    /// The flag: keep it there (`clip_set`), instead of putting the old clipboard back after the paste.
+    Set(Data, bool, mpsc::SyncSender<Result<()>>),
 }
 pub struct Clipboard {
     child: Child,
@@ -110,7 +113,15 @@ impl Clipboard {
     pub fn next(&self) -> Option<Copy> {
         self.events.try_recv().ok()
     }
+    /// Written for a paste: the old clipboard comes back shortly after.
     pub fn set(&self, copy: &Copy) -> Result<()> {
+        self.send_set(copy, 1)
+    }
+    /// Written to stay (`clip_set`).
+    pub fn set_keep(&self, copy: &Copy) -> Result<()> {
+        self.send_set(copy, 3)
+    }
+    fn send_set(&self, copy: &Copy, kind: u8) -> Result<()> {
         let data = encode(copy)?;
         let bytes = pack(&data)?;
         drop(data);
@@ -118,7 +129,7 @@ impl Clipboard {
         let result = (|| -> Result<()> {
             let input = input.as_mut().context("clipboard unavailable")?;
             let end = Instant::now() + Duration::from_secs(4);
-            let mut header = vec![1];
+            let mut header = vec![kind];
             header.extend((bytes.len() as u32).to_le_bytes());
             write_until(input, &header, end)?;
             write_until(input, &bytes, end)?;
@@ -191,12 +202,12 @@ pub fn run_child() -> Result<()> {
     let replies = output.clone();
     std::thread::spawn(move || {
         let mut input = std::io::stdin();
-        while let Ok((1, bytes)) = read_ipc(&mut input) {
+        while let Ok((kind @ (1 | 3), bytes)) = read_ipc(&mut input) {
             let Ok(data) = unpack(&bytes) else {
                 break;
             };
             let (reply, response) = mpsc::sync_channel(1);
-            if commands.send(Command::Set(data, reply)).is_err() {
+            if commands.send(Command::Set(data, kind == 3, reply)).is_err() {
                 break;
             }
             let result = response

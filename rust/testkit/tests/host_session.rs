@@ -1372,15 +1372,61 @@ fn host_copy_is_announced() {
     platform.set_frontmost(true);
     assert_eq!(c.quiet_for(host_time(1.0), |m| !is_clip(m)), Ok(()));
 
-    // A password manager's item.
+    // A password manager's item: that there was one is told, nothing of it (id 0 is no clip to fetch).
     platform.set_clipboard(ClipRead { concealed: true, ..text_clip("concealed item") });
-    assert_eq!(c.quiet_for(host_time(2.0), |m| !is_clip(m)), Ok(()));
+    let (id, text, info) = next_clip(&mut c);
+    assert_eq!((id, text), (0, None));
+    assert_eq!(info, json!({"kind": "unsupported", "label": "复制了一条内容，没有发过来"}));
 
     // The host's own paste write, and its restore, are not copies.
     send_paste(&mut c, 1, PasteSource::Text("typed on B".to_string()));
     assert_eq!(pasted(&mut c, 1), "");
     wait_log(&platform, |l| l.iter().any(|x| x == "clipboard restore"));
     assert_eq!(c.quiet_for(host_time(1.0), |m| !is_clip(m)), Ok(()));
+}
+
+fn send_clip_set(c: &mut Controller, seq: u32, text: &str) {
+    c.send(&Message::ClipSet { seq, source: PasteSource::Text(text.to_string()) }.encoded());
+}
+
+#[test]
+fn clip_set_writes_the_clipboard_and_nothing_else() {
+    let (platform, host) = serve();
+    let mut c = clip_ready(&host);
+    platform.set_clipboard(text_clip("old clipboard"));
+    next_clip(&mut c);
+    platform.clear_log();
+
+    send_clip_set(&mut c, 7, "from B");
+    assert_eq!(pasted(&mut c, 7), "");
+    // Not a copy made on A, not restored later, and no key pressed.
+    assert_eq!(c.quiet_for(host_time(3.0), |m| !is_clip(m)), Ok(()));
+    let log = platform.log();
+    assert!(!log.iter().any(|l| l == "paste_key" || l == "activate" || l == "clipboard restore"), "{log:?}");
+    assert_eq!(current_text(&platform).as_deref(), Some("from B"));
+    let e = host.wait_event_where(|e| is_transfer(e, "b_to_a", "text"));
+    assert_eq!(e["bytes"], 6);
+}
+
+#[test]
+fn a_paste_before_clip_set_does_not_restore_over_it() {
+    let (platform, host) = serve();
+    let mut c = clip_ready(&host);
+    platform.set_clipboard(text_clip("old clipboard"));
+    next_clip(&mut c);
+
+    send_paste(&mut c, 1, PasteSource::Text("pasted".to_string()));
+    assert_eq!(pasted(&mut c, 1), "");
+    send_clip_set(&mut c, 2, "given");
+    assert_eq!(pasted(&mut c, 2), "");
+    std::thread::sleep(host_time(3.0));
+    assert!(!platform.log().iter().any(|l| l == "clipboard restore"), "{:?}", platform.log());
+    assert_eq!(current_text(&platform).as_deref(), Some("given"));
+    // The next paste puts back what was given, not what came before it.
+    send_paste(&mut c, 3, PasteSource::Text("pasted again".to_string()));
+    assert_eq!(pasted(&mut c, 3), "");
+    wait_log(&platform, |l| l.iter().any(|x| x == "clipboard restore"));
+    assert_eq!(current_text(&platform).as_deref(), Some("given"));
 }
 
 #[test]

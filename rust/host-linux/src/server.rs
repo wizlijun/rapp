@@ -759,7 +759,7 @@ fn handle(l: &mut Live, desktop: &mut Desktop, input: Input) -> Result<()> {
         emit(json!({"event":"input_blocked", "by":by}));
     }
     if !decision.pass {
-        if let Input::Paste(seq, _) = input {
+        if let Input::Paste(seq, _) | Input::ClipSet(seq, _) = input {
             l.send(&wire::pasted(
                 seq,
                 "another device is controlling the desktop",
@@ -856,6 +856,26 @@ fn handle(l: &mut Live, desktop: &mut Desktop, input: Input) -> Result<()> {
                 desktop.key(9, mods, false)?;
                 desktop.release();
                 Ok(())
+            })();
+            l.send(&wire::pasted(
+                seq,
+                &result.err().map(|e| e.to_string()).unwrap_or_default(),
+            ))?;
+        }
+        Input::ClipSet(seq, source) => {
+            let result = (|| -> Result<()> {
+                ensure!(
+                    desktop.lock_state()?.or_else(locked) != Some(true),
+                    "screen locked"
+                );
+                let copy = match source {
+                    wire::Paste::Text(text) => rapp_client_core::transfer::Copy::Text(text),
+                    wire::Paste::Item(id) => l.transfers.received(id)?,
+                };
+                l.clipboard
+                    .as_ref()
+                    .context("clipboard is unavailable on this desktop")?
+                    .set_keep(&copy)
             })();
             l.send(&wire::pasted(
                 seq,

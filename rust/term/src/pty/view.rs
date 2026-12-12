@@ -17,6 +17,8 @@ use tokio::time::Instant;
 const PANE: &str = "%0";
 /// The shortest time between two screens offered, so a busy program does not flood a viewer.
 const MIN_GAP: Duration = Duration::from_millis(50);
+/// Bytes of clipboard text in one line: a control character takes six in JSON, and a line holds `proto::MAX_LINE`.
+const CLIP_CHUNK: usize = 8000;
 
 /// Counts one viewer, and its say in the window's size, for as long as it lives, on every way out.
 struct Counted {
@@ -48,6 +50,7 @@ where
     let count = Counted::new(&shared);
     let mut ended = shared.ended.subscribe();
     let mut rev = shared.rev.subscribe();
+    let mut clip = shared.clip.subscribe();
     let mut v = Viewer {
         shared: &shared,
         conn: count.conn,
@@ -99,6 +102,12 @@ where
                 }
                 dirty = v.viewing;
                 v.hand_size().await?;
+            }
+            Ok(()) = clip.changed() => {
+                let text = clip.borrow_and_update().clone();
+                if v.viewing {
+                    v.clip(&text).await?;
+                }
             }
             changed = ended.changed() => {
                 // The sender going away is the program being gone too.
@@ -164,6 +173,21 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
             }
             None => Ok(()),
         }
+    }
+
+    /// What a program set the clipboard to, in lines short enough however it is escaped.
+    async fn clip(&mut self, text: &str) -> std::io::Result<()> {
+        let mut rest = text;
+        while !rest.is_empty() {
+            let mut at = rest.len().min(CLIP_CHUNK);
+            while !rest.is_char_boundary(at) {
+                at -= 1;
+            }
+            let (data, next) = rest.split_at(at);
+            rest = next;
+            self.put(&Out::Clip { pane: PANE.into(), data: data.into(), more: !rest.is_empty() }).await?;
+        }
+        Ok(())
     }
 
     /// The program is gone: its last screen first, past the ack gate and the gap, as no ack will release it later.
@@ -400,6 +424,7 @@ mod tests {
             ps_seq: AtomicU64::new(0),
             shell_last: std::sync::atomic::AtomicBool::new(false),
             dirty: watch::channel(0).0,
+            clip: watch::channel("".into()).0,
             tty: None,
             term_program: None,
             #[cfg(unix)]
@@ -480,6 +505,27 @@ mod tests {
         let s = c.next().await;
         assert_eq!((s["t"].as_str(), s["full"].as_bool()), (Some("screen"), Some(true)));
         assert_eq!(s["lines"][0][1], "hello");
+    }
+
+    #[tokio::test]
+    async fn a_watching_viewer_is_told_what_a_program_copies_and_a_later_one_is_not() {
+        let (sh, _input) = shared(20, 5);
+        let mut c = viewer(&sh);
+        c.open().await;
+        settle().await;
+        sh.clip.send_replace("mine".into());
+        assert_eq!(c.next().await, json!({"t":"clip","pane":"%0","data":"mine","more":false}));
+        let mut late = viewer(&sh);
+        late.open().await;
+        settle().await;
+        // Long, and every byte of it six in JSON: several lines, each within the limit.
+        let text: String = "\u{1}".repeat(CLIP_CHUNK + 1);
+        sh.clip.send_replace(text.clone().into());
+        for c in [&mut c, &mut late] {
+            let (a, b) = (c.next().await, c.next().await);
+            assert_eq!((&a["more"], &b["more"]), (&json!(true), &json!(false)));
+            assert_eq!(format!("{}{}", a["data"].as_str().unwrap(), b["data"].as_str().unwrap()), text);
+        }
     }
 
     #[tokio::test]

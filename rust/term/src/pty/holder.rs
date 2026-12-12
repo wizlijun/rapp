@@ -297,6 +297,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         ps_seq: AtomicU64::new(0),
         shell_last: AtomicBool::new(false),
         dirty: watch::channel(0).0,
+        clip: watch::channel("".into()).0,
         tty: con.name(),
         term_program: term_program(),
         #[cfg(unix)]
@@ -1340,6 +1341,7 @@ pub(super) fn pump_output<W: Write>(
     let mut titles = Some(super::title::Titles::default());
     let mut shell_scan = Some(super::ps::Scanner::default());
     let mut resume_scan = Some(pr::Scanner::default());
+    let mut clips = super::clip::Clips::default();
     loop {
         let n = match pty.read(&mut b) {
             Ok(0) => break,
@@ -1458,6 +1460,9 @@ pub(super) fn pump_output<W: Write>(
             }
         }
         drop(ps);
+        clips.feed(&b[..n], |text| {
+            shared.clip.send_replace(text.into());
+        });
         feed_resumes(&mut resume_scan, shared, &b[..n], &pr::System);
         // A window that is gone is no reason to stop: viewers still see the screen.
         {
@@ -2356,6 +2361,7 @@ mod tests {
             ps_seq: AtomicU64::new(0),
             shell_last: AtomicBool::new(false),
             dirty: watch::channel(0).0,
+        clip: watch::channel("".into()).0,
             tty: None,
             term_program: None,
             #[cfg(unix)]
@@ -3571,6 +3577,18 @@ mod tests {
         // A fresh emulator, at the old size, with what came after.
         let s = sh.emu.lock().unwrap().screen();
         assert_eq!((s.cols, s.rows, s.lines[0].as_str()), (30, 4, "two"));
+    }
+
+    #[test]
+    fn what_a_program_copies_is_kept_for_the_viewers() {
+        let sh = shared(30, 4);
+        let window = Mutex::new(Window::new(Vec::new()));
+        let (tx, _drained) = oneshot::channel();
+        let pty = Chunks(VecDeque::from([&b"a\x1b]52;c;aG"[..], b"k=\x07"]));
+        pump_output(pty, &window, &sh, tx, Emu::feed, None, |_: &Shared| {});
+        assert_eq!(&**sh.clip.borrow(), "hi");
+        // The window has the sequence as well: the terminal on this machine sets its own clipboard.
+        assert_eq!(window.lock().unwrap().get_ref().as_slice(), b"a\x1b]52;c;aGk=\x07");
     }
 
     #[test]
