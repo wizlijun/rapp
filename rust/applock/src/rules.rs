@@ -9,6 +9,10 @@ use crate::record::{load, save, Load, Owner, Params, Record};
 /// 同一进程内所有读-改-写串行（连按回车、两个线程同时验证）。
 static GUARD: Mutex<()> = Mutex::new(());
 
+/// 本进程见过的等待各自的单调截止时间：(锁目录, 记录里的 wait_until, 单调时钟到哪一秒结束)。
+/// 进程还在时，把系统时钟往前拨不会提前结束等待；新进程从系统时钟算起。
+static MONO: Mutex<Vec<(PathBuf, u64, u64)>> = Mutex::new(Vec::new());
+
 const FREE_TRIES: u32 = 5;
 const WAIT_FIRST: u64 = 30;
 const WAIT_MAX: u64 = 300;
@@ -56,7 +60,18 @@ pub struct Lock {
     local: PathBuf,
     device_id: String,
     now: fn() -> u64,
+    /// 单调时钟（秒）：见 [`MONO`]。
+    mono: fn() -> u64,
     params: Params,
+}
+
+/// 本进程起算的单调秒数。
+fn mono_now() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs()
 }
 
 fn system_now() -> u64 {
@@ -87,27 +102,69 @@ fn lock_after(owner: Owner) -> u64 {
     }
 }
 
-/// 还要等多少秒。时钟往回拨时，不超过当前这一档的时长。
-fn remaining(r: &Record, now: u64) -> u64 {
-    match r.wait_until {
-        Some(until) if until > now => (until - now).min(tier(r.fails)),
-        _ => 0,
-    }
-}
-
 impl Lock {
     pub fn new(local: &Path, device_id: &str) -> Lock {
         Lock {
             local: local.to_path_buf(),
             device_id: device_id.to_string(),
             now: system_now,
+            mono: mono_now,
             params: Params::default(),
         }
     }
 
+    /// 换时钟（测试用）。单调时钟也跟着它走，要分开拨用 [`Lock::with_mono`]。
     pub fn with_clock(mut self, now: fn() -> u64) -> Lock {
         self.now = now;
+        self.mono = now;
         self
+    }
+
+    /// 换单调时钟（测试用）。
+    #[doc(hidden)]
+    pub fn with_mono(mut self, mono: fn() -> u64) -> Lock {
+        self.mono = mono;
+        self
+    }
+
+    fn monos(&self) -> std::sync::MutexGuard<'static, Vec<(PathBuf, u64, u64)>> {
+        MONO.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// 还要等多少秒：系统时钟算的和本进程单调时钟算的取大的，都不超过当前这一档的时长（时钟往回拨时也是）。
+    /// 本进程第一次见到这次等待，就按系统时钟记下它的单调截止时间。
+    fn remaining(&self, r: &Record) -> u64 {
+        let Some(until) = r.wait_until else {
+            return 0;
+        };
+        let cap = tier(r.fails);
+        let wall = until.saturating_sub((self.now)()).min(cap);
+        let mono = (self.mono)();
+        let mut list = self.monos();
+        if let Some(&(_, _, end)) = list
+            .iter()
+            .find(|(dir, u, _)| *dir == self.local && *u == until)
+        {
+            return wall.max(end.saturating_sub(mono)).min(cap);
+        }
+        list.retain(|(dir, _, _)| *dir != self.local);
+        if wall > 0 {
+            list.push((self.local.clone(), until, mono + wall));
+        }
+        wall
+    }
+
+    /// 开始一次等待：记下它在本进程的单调截止时间。
+    fn start_wait(&self, until: u64, secs: u64) {
+        let mono = (self.mono)();
+        let mut list = self.monos();
+        list.retain(|(dir, _, _)| *dir != self.local);
+        list.push((self.local.clone(), until, mono + secs));
+    }
+
+    /// 没有等待了（输对清零）。
+    fn end_wait(&self) {
+        self.monos().retain(|(dir, _, _)| *dir != self.local);
     }
 
     /// 换 Argon2 参数（测试用小参数；正式用默认值）。
@@ -144,7 +201,7 @@ impl Lock {
                 if r.owner == Owner::Skipped {
                     s.state = State::Skipped;
                 } else {
-                    s.wait_secs = remaining(&r, (self.now)());
+                    s.wait_secs = self.remaining(&r);
                     s.state = if s.wait_secs > 0 {
                         State::Waiting
                     } else {
@@ -204,13 +261,14 @@ impl Lock {
             return Checked::Open;
         }
         let now = (self.now)();
-        let left = remaining(&r, now);
+        let left = self.remaining(&r);
         if left > 0 {
             return Checked::Waiting { secs: left };
         }
         if matches(pin, &r, &self.device_id) {
             r.fails = 0;
             r.wait_until = None;
+            self.end_wait();
             return match save(&self.local, &r) {
                 Ok(()) => Checked::Open,
                 // 记不下来就不放行：否则错误次数清不掉也记不住。
@@ -234,6 +292,7 @@ impl Lock {
         let out = if r.fails >= FREE_TRIES {
             let secs = tier(r.fails);
             r.wait_until = Some(now + secs);
+            self.start_wait(now + secs, secs);
             Checked::Waiting { secs }
         } else {
             Checked::Wrong {
@@ -259,7 +318,7 @@ impl Lock {
             return Err(Checked::NotAllowed);
         }
         let now = (self.now)();
-        let left = remaining(&r, now);
+        let left = self.remaining(&r);
         if left > 0 {
             return Err(Checked::Waiting { secs: left });
         }
@@ -268,6 +327,7 @@ impl Lock {
         }
         r.fails = 0;
         r.wait_until = None;
+        self.end_wait();
         Ok(r)
     }
 
@@ -348,7 +408,7 @@ impl Lock {
                 if r.owner == Owner::Skipped {
                     return Checked::Open;
                 }
-                let left = remaining(&r, (self.now)());
+                let left = self.remaining(&r);
                 if left > 0 {
                     Checked::Waiting { secs: left }
                 } else if r.owner == Owner::Public || !r.quick {
@@ -455,7 +515,7 @@ mod tests {
     }
 
     #[test]
-    fn clock_back_and_forward() {
+    fn clock_back_keeps_the_wait_at_its_tier() {
         let t = tempfile::tempdir().unwrap();
         let l = mine(t.path());
         for _ in 0..5 {
@@ -468,6 +528,68 @@ mod tests {
         assert_eq!(l.check("secret1"), Checked::Waiting { secs: 30 });
         set(now() + 3600 + 31);
         assert_eq!(l.check("secret1"), Checked::Open);
+    }
+
+    thread_local! { static MONO_T: Cell<u64> = const { Cell::new(500) }; }
+    fn mono() -> u64 {
+        MONO_T.with(|n| n.get())
+    }
+    fn tick(secs: u64) {
+        MONO_T.with(|n| n.set(n.get() + secs));
+    }
+
+    /// 一个新进程：本进程记下的等待都不算了。
+    fn new_process(dir: &Path) {
+        MONO.lock().unwrap().retain(|(d, _, _)| d != dir);
+    }
+
+    #[test]
+    fn a_forward_jump_within_the_same_process_does_not_end_the_wait() {
+        let t = tempfile::tempdir().unwrap();
+        let l = mine(t.path()).with_mono(mono);
+        for _ in 0..5 {
+            l.check("bad");
+        }
+        // 系统时钟往前拨一小时，真正只过了 10 秒。
+        set(now() + 3600);
+        tick(10);
+        assert_eq!(l.status().state, State::Waiting);
+        assert_eq!(l.status().wait_secs, 20);
+        assert_eq!(l.check("secret1"), Checked::Waiting { secs: 20 });
+        assert_eq!(l.off("secret1").unwrap(), Checked::Waiting { secs: 20 });
+        assert_eq!(l.quick_passed(), Checked::Waiting { secs: 20 });
+        // 同一目录的另一个 Lock（hub 每次命令新建一个）也一样。
+        let other = Lock::new(t.path(), "dev1")
+            .with_clock(now)
+            .with_mono(mono)
+            .with_params(FAST);
+        assert_eq!(other.check("secret1"), Checked::Waiting { secs: 20 });
+        tick(21);
+        assert_eq!(l.check("secret1"), Checked::Open);
+        assert_eq!(l.status().fails, 0);
+    }
+
+    #[test]
+    fn a_new_process_goes_by_the_wall_clock() {
+        let t = tempfile::tempdir().unwrap();
+        let l = mine(t.path()).with_mono(mono);
+        for _ in 0..5 {
+            l.check("bad");
+        }
+        set(now() + 3600);
+        new_process(t.path());
+        assert_eq!(l.status().state, State::Locked);
+        assert_eq!(l.check("secret1"), Checked::Open);
+
+        // 新进程第一次看到一个还没完的等待：按系统时钟记下，之后再往前拨也不结束。
+        for _ in 0..5 {
+            l.check("bad");
+        }
+        new_process(t.path());
+        set(now() + 10);
+        assert_eq!(l.status().wait_secs, 20);
+        set(now() + 3600);
+        assert_eq!(l.check("secret1"), Checked::Waiting { secs: 20 });
     }
 
     #[test]
