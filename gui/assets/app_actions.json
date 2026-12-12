@@ -15,6 +15,7 @@
         "text": "Send message"
       },
       "write": "setValue",
+      "box": "value",
       "title": {
         "headingAfter": "Claude"
       },
@@ -52,6 +53,7 @@
         "text": "Send message"
       },
       "write": "type",
+      "box": "children",
       "title": {
         "window": true
       },
@@ -87,6 +89,7 @@
         "text": "Send message"
       },
       "write": "setValue",
+      "box": "value",
       "title": {
         "firstHeading": true
       },

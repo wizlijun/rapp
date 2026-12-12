@@ -13,6 +13,10 @@ public enum TitleRule: Equatable {
     case headingAfter(String)
 }
 
+/// Where the words in the input box are read: its value, or the text of its children (Antigravity's value
+/// goes stale on 2.40.0 while its children follow what is really in the box; checked 2026-12-13).
+public enum BoxRead: String { case value, children }
+
 /// How the window lays out turns (cut by the turn reader).
 public enum TurnStyle: String { case messageGroups, headingSpans, stampedGroups }
 
@@ -26,6 +30,7 @@ public struct AppProfile: Equatable {
     public var id, name, bundleId, tested: String
     public var input, send: NodeSpec
     public var write: WriteMethod
+    public var box: BoxRead
     public var title: TitleRule
     public var turns: TurnStyle
     public var multiline, bmpOnly, activateAfterRestore, confirmEach: Bool
@@ -91,6 +96,7 @@ public struct AppProfile: Equatable {
         }
         guard let write = WriteMethod(rawValue: try string("write")) else { throw fail("write", "unknown value") }
         guard let turns = TurnStyle(rawValue: try string("turns")) else { throw fail("turns", "unknown value") }
+        guard let box = BoxRead(rawValue: try string("box")) else { throw fail("box", "unknown value") }
         guard let busyRaw = v["busy"]?.arrayValue else { throw fail("busy", "must be an array") }
         var newChatTitles: [String] = []
         if let raw = v["newChatTitles"] {
@@ -103,7 +109,7 @@ public struct AppProfile: Equatable {
         return AppProfile(
             id: try nonEmpty("id"), name: try string("name"), bundleId: try string("bundleId"), tested: try string("tested"),
             input: try spec(v["input"], "input"), send: try spec(v["send"], "send"),
-            write: write, title: try title(), turns: turns,
+            write: write, box: box, title: try title(), turns: turns,
             multiline: try bool("multiline"), bmpOnly: try bool("bmpOnly"),
             activateAfterRestore: try bool("activateAfterRestore"), confirmEach: try bool("confirmEach", default: false),
             busy: try busyRaw.map { try spec($0, "busy") }, newChatTitles: newChatTitles)
@@ -151,6 +157,14 @@ public struct AppProfile: Equatable {
                 return t
             }
             return nil
+        }
+    }
+
+    /// The words in the input box `input` (the element `input` finds), read the way `box` says.
+    public func boxText(_ input: UINode) -> String {
+        switch box {
+        case .value: return input.value
+        case .children: return readText(input.children)
         }
     }
 

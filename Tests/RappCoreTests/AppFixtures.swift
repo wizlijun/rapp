@@ -13,7 +13,8 @@ import Foundation
 // into two AXStaticTexts (as Antigravity showed "示例链" + "接").
 //
 // Every window has its input box (value `input`, or the app's empty value) and a "Send message" button
-// only while `input` has something besides blanks.
+// only while `input` has something besides blanks. Antigravity's box also holds its words as children (an
+// AXGroup, with an AXStaticText while there are words), and its value can be made stale.
 
 typealias FakeTurn = (mine: Bool, paragraphs: [String])
 
@@ -86,8 +87,10 @@ func paragraphNodes(_ paragraphs: [String], code: CodeStyle = .claude) -> [UINod
     return out
 }
 
-private func composer(_ box: String, empty: String, input: String, extra: [UINode] = []) -> UINode {
-    var kids = [UINode("AXTextArea", name: box, value: input.isEmpty ? empty : input)]
+private func composer(_ box: String, empty: String, input: String, extra: [UINode] = [],
+                      textChildren: Bool = false, staleValue: String? = nil) -> UINode {
+    let words = textChildren ? [axGroup(input.isEmpty ? [] : [axText(input)])] : []
+    var kids = [UINode("AXTextArea", name: box, value: staleValue ?? (input.isEmpty ? empty : input), words)]
     if !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { kids.append(axButton("Send message")) }
     return axGroup(kids + extra)
 }
@@ -146,8 +149,10 @@ func claudeWindow(title: String? = "Weekend plan", turns: [FakeTurn], busy: [Str
 /// siblings (headings and lists too, as seen on the real app 2026-12-12), "Response actions".
 /// "You said" has level 5 and "Agent said" level 6, as on the device.
 /// `working` puts "Agent working" (heading and "Working" text) right after the last turn of mine and a
-/// "Cancel (⌃C)" button at the bottom.
-func antiWindow(title: String? = "rapp-probe - sotvault - A...", turns: [FakeTurn], working: Bool = false, input: String = "") -> UINode {
+/// "Cancel (⌃C)" button at the bottom. The input box's children follow `input`; its value is `staleValue` when
+/// given (the value went stale on the real app while the children stayed right).
+func antiWindow(title: String? = "rapp-probe - sotvault - A...", turns: [FakeTurn], working: Bool = false, input: String = "",
+                staleValue: String? = nil) -> UINode {
     let lastMine = turns.lastIndex { $0.mine }
     var flat: [UINode] = []
     for (i, t) in turns.enumerated() {
@@ -170,7 +175,8 @@ func antiWindow(title: String? = "rapp-probe - sotvault - A...", turns: [FakeTur
     }
     return UINode("AXWindow", name: title ?? "", [
         axGroup(flat),
-        composer("Message input", empty: "", input: input, extra: working ? [axButton("Cancel (⌃C)")] : []),
+        composer("Message input", empty: "", input: input, extra: working ? [axButton("Cancel (⌃C)")] : [],
+                 textChildren: true, staleValue: staleValue),
     ])
 }
 
@@ -243,6 +249,8 @@ final class FakeDriver: AppDriver {
     var hasWindow = true
     var isMinimized = false
     var showSendButton = true
+    /// Antigravity: the input box's value stays this whatever is typed (its children follow the real words).
+    var staleValue: String?
     /// The tree holds only the latest this many turns (Claude drops the oldest in a long conversation).
     var keepLastTurns: Int?
     // What goes wrong.
@@ -257,6 +265,8 @@ final class FakeDriver: AppDriver {
     /// The next this many writes (`setValue` or `type`) lose their last character.
     var lossyWrites = 0
     var focusFails = false
+    /// Typing goes nowhere.
+    var typeIgnored = false
     var backspaceIgnored = false
     var pressClearsBox = true
     var pressAddsTurn = true
@@ -286,7 +296,7 @@ final class FakeDriver: AppDriver {
         var w: UINode
         switch app {
         case .claude: w = claudeWindow(title: title, turns: turns, busy: busy ? ["Stop response"] : [], input: input)
-        case .anti: w = antiWindow(title: title, turns: turns, working: busy, input: input)
+        case .anti: w = antiWindow(title: title, turns: turns, working: busy, input: input, staleValue: staleValue)
         case .grok: w = grokWindow(bot: title, turns: turns, input: input)
         }
         if !showSendButton || isMinimized { w = w.removingAll { $0.role == "AXButton" && $0.name == "Send message" } }
@@ -354,7 +364,7 @@ final class FakeDriver: AppDriver {
 
     func type(_ text: String) {
         record(.type(text)); defer { afterCall?(.type(text)) }
-        guard focused, !restoredNotActivated else { return }
+        guard focused, !restoredNotActivated, !typeIgnored else { return }
         var typed = lossy(text)
         if typeDropsAstral { typed = String(String.UnicodeScalarView(typed.unicodeScalars.filter { $0.value <= 0xFFFF })) }
         input += typed

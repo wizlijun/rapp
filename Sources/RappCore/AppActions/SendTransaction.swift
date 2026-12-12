@@ -66,6 +66,7 @@ private enum Words {
 /// The one input box in a read of the window, and the send buttons beside it.
 private struct Box {
     var path: [Int]
+    /// The words in it, read the way the profile's `box` says.
     var value: String
     var sends: [[Int]]
 }
@@ -119,7 +120,7 @@ private struct SendRun {
         if profile.isBusy(window) { return .appBusy }
 
         // 7. The box is empty: words in it are someone's, not sent yet.
-        guard let boxNode = node(at: inputs[0], in: window), isBlank(boxNode.value) else {
+        guard let first = box(in: window), isBlank(first.value) else {
             return .humanBusy(Words.unsentWords)
         }
 
@@ -204,7 +205,7 @@ private struct SendRun {
     private func box(in window: UINode) -> Box? {
         let inputs = findAll(profile.input, in: window)
         guard inputs.count == 1, let n = node(at: inputs[0], in: window) else { return nil }
-        return Box(path: inputs[0], value: n.value, sends: findAll(profile.send, in: window))
+        return Box(path: inputs[0], value: profile.boxText(n), sends: findAll(profile.send, in: window))
     }
 
     private func readBox() -> Box? { d.snapshot().flatMap { box(in: $0) } }

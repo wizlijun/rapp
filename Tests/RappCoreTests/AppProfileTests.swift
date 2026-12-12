@@ -22,6 +22,7 @@ final class AppProfileTests: XCTestCase {
         XCTAssertEqual(p.input, spec("AXTextArea", "Write your prompt to Claude"))
         XCTAssertEqual(p.send, spec("AXButton", "Send message"))
         XCTAssertEqual(p.write, .setValue)
+        XCTAssertEqual(p.box, .value)
         XCTAssertEqual(p.title, .headingAfter("Claude"))
         XCTAssertEqual(p.turns, .messageGroups)
         XCTAssertTrue(p.multiline); XCTAssertFalse(p.bmpOnly)
@@ -39,6 +40,7 @@ final class AppProfileTests: XCTestCase {
         XCTAssertEqual(p.input, spec("AXTextArea", "Message input"))
         XCTAssertEqual(p.send, spec("AXButton", "Send message"))
         XCTAssertEqual(p.write, .type)
+        XCTAssertEqual(p.box, .children)
         XCTAssertEqual(p.title, .window)
         XCTAssertEqual(p.turns, .headingSpans)
         XCTAssertFalse(p.multiline); XCTAssertTrue(p.bmpOnly)
@@ -56,6 +58,7 @@ final class AppProfileTests: XCTestCase {
         XCTAssertEqual(p.input, spec("AXTextArea", "Prompt"))
         XCTAssertEqual(p.send, spec("AXButton", "Send message"))
         XCTAssertEqual(p.write, .setValue)
+        XCTAssertEqual(p.box, .value)
         XCTAssertEqual(p.title, .firstHeading)
         XCTAssertEqual(p.turns, .stampedGroups)
         XCTAssertTrue(p.multiline); XCTAssertFalse(p.bmpOnly)
@@ -67,7 +70,7 @@ final class AppProfileTests: XCTestCase {
 
     // MARK: decoding
 
-    private let minimalApp = #"{"id":"x","name":"X App","bundleId":"com.example.x","tested":"1.0","input":{"role":"AXTextArea","text":"In"},"send":{"role":"AXButton","text":"Send"},"write":"setValue","title":{"window":true},"turns":"messageGroups","multiline":true,"bmpOnly":false,"activateAfterRestore":false,"busy":[]}"#
+    private let minimalApp = #"{"id":"x","name":"X App","bundleId":"com.example.x","tested":"1.0","input":{"role":"AXTextArea","text":"In"},"send":{"role":"AXButton","text":"Send"},"write":"setValue","box":"value","title":{"window":true},"turns":"messageGroups","multiline":true,"bmpOnly":false,"activateAfterRestore":false,"busy":[]}"#
 
     private func decode(app: String, version: String = "1") throws -> [AppProfile] {
         try AppProfile.decodeAll(Data(#"{"version":\#(version),"apps":[\#(app)]}"#.utf8))
@@ -97,6 +100,22 @@ final class AppProfileTests: XCTestCase {
 
     func testMissingInputThrows() throws {
         XCTAssertThrowsError(try decode(app: try app("input", nil)))
+    }
+
+    func testBoxIsRequiredAndKnown() throws {
+        XCTAssertNoThrow(try decode(app: try app("box", #""children""#)))
+        XCTAssertThrowsError(try decode(app: try app("box", nil)))
+        XCTAssertThrowsError(try decode(app: try app("box", #""text""#)))
+        XCTAssertThrowsError(try decode(app: try app("box", "true")))
+    }
+
+    func testBoxTextReadsValueOrChildren() throws {
+        let s = try shipped()
+        let claude = try XCTUnwrap(s["claude-desktop"]), ag = try XCTUnwrap(s["antigravity-app"])
+        let stale = UINode("AXTextArea", name: "Message input", value: "半句话", [UINode("AXGroup", [UINode("AXStaticText", value: "Z")])])
+        XCTAssertEqual(ag.boxText(stale), "Z")
+        XCTAssertEqual(ag.boxText(UINode("AXTextArea", value: "半句话", [UINode("AXGroup")])), "")
+        XCTAssertEqual(claude.boxText(stale), "半句话")
     }
 
     func testUnknownWriteThrows() throws {

@@ -43,6 +43,49 @@ final class AppSendTests: XCTestCase {
         }
     }
 
+    // MARK: - Antigravity's box is read from its children
+
+    func testAntigravityStaleValueWithAnEmptyBoxSendsNormally() throws {
+        let d = anti()
+        d.staleValue = "半句话"
+        let r = performSend("Run the probe again", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        XCTAssertEqual(r, .sent(title: antiTitle))
+        XCTAssertEqual(d.calls, [.focus, .type("Run the probe again"), .press])
+    }
+
+    func testAntigravityDraftOnlyInTheChildrenIsSomeonesWords() throws {
+        let d = anti()
+        d.input = "半句话"
+        d.staleValue = ""
+        let r = performSend("Run the probe again", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        XCTAssertEqual(r, .humanBusy("输入框里有没发出去的字"))
+        XCTAssertEqual(d.calls, [])
+        XCTAssertEqual(d.input, "半句话")
+    }
+
+    func testAntigravityReadBackUsesTheChildrenNotAStaleValue() throws {
+        let d = anti()
+        d.staleValue = "Run the probe again"
+        d.typeIgnored = true
+        let r = performSend("Run the probe again", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        guard case .failed(.write, .noEffect, _) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [
+            .focus, .type("Run the probe again"), .activateAndReturn, .focus, .type("Run the probe again"),
+        ])
+    }
+
+    func testAntigravityClearingIsJudgedByTheChildren() throws {
+        let d = anti()
+        d.staleValue = "半句话"
+        d.lossyWrites = 1
+        let r = performSend("Run the probe again", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        XCTAssertEqual(r, .sent(title: antiTitle))
+        XCTAssertEqual(d.calls, [
+            .focus, .type("Run the probe again"), .focus, .backspace(18),
+            .activateAndReturn, .focus, .type("Run the probe again"), .press,
+        ])
+    }
+
     // MARK: - Nothing written
 
     func testWrongChatWritesNothingAndNamesTheOpenOne() throws {
