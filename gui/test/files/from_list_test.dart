@@ -258,7 +258,11 @@ void main() {
     };
     addTearDown(() => textEditor = saved);
     await real(a, 'open');
-    expect(edited, [a.path]);
+    if (Platform.isMacOS || Platform.isWindows) {
+      expect(edited, [a.path]);
+    } else {
+      expect([edited, shown, s.hint], [isEmpty, [run.path, a.path, a.path], '这个格式打不开，已在文件夹里显示，可以另存到别处']);
+    }
   });
 
   testWidgets('a tablet or phone opens it in the app and says from when it is', (tester) async {
