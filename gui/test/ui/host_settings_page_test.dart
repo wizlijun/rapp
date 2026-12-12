@@ -561,6 +561,11 @@ void main() {
       });
     }
 
+    testWidgets('a small landscape tablet (under 900) stays one column', (tester) async {
+      await show(tester, FakeLink(), size: const Size(800, 600));
+      expect(x(tester, '工作量'), x(tester, '身份'));
+    });
+
     testWidgets('a narrow landscape Mac window stays one column', (tester) async {
       await show(tester, FakeLink(), size: const Size(951, 669), platform: TargetPlatform.macOS);
       expect(x(tester, '工作量'), x(tester, '身份'));

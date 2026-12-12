@@ -45,8 +45,8 @@ const hostCronOldText = '这台设备的 rApp 版本太旧，升级后才能加�
 const hostWideAt = 1000.0;
 
 /// A tablet held landscape lays its tabs out in two columns from this width already (the unfolded Duo is 951); under
-/// [hostWideAt] it keeps the 档案 tab, two columns too.
-const hostPadWideAt = 800.0;
+/// [hostWideAt] it keeps the 档案 tab, two columns too. Narrower, the band's name and chips would be cut.
+const hostPadWideAt = 900.0;
 
 /// A landscape tablet lower than this gets the short layout: a lower bar and band, closer rows.
 const _shortAt = 800.0;
@@ -1929,18 +1929,22 @@ class _Band extends StatelessWidget {
     Widget chip(String s, {Color? color}) => Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
           decoration: BoxDecoration(borderRadius: BorderRadius.circular(t.r), border: Border.all(color: t.line)),
-          child: Text(s, maxLines: 1, style: base.copyWith(color: color ?? t.text)),
+          child: Text(s, maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: color ?? t.text)),
         );
+    // A landscape band under 1000 (or a short one) has one line for the chips: the call gives way.
+    final tight = wide && (short || MediaQuery.sizeOf(context).width < hostWideAt);
+    final onDutyChip = chip(onDuty ? '● 在岗' : '● 离岗', color: onDuty ? t.on : t.muted);
+    final callChip = chip('叫你 ${call.isEmpty ? '东家' : call}');
     final who = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
       tap(const Key('host-name-tap'), onIdentity, nameText),
       SizedBox(height: short ? 0 : 4),
       Text(v == null ? deviceName : ['第 ${v.n} 版', if (v.note?.trim() case final n? when n.isNotEmpty) n, deviceName].join(' · '),
           maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: t.muted)),
       SizedBox(height: short ? 2 : 8),
-      Wrap(spacing: 8, runSpacing: 4, children: [
-        chip(onDuty ? '● 在岗' : '● 离岗', color: onDuty ? t.on : t.muted),
-        chip('叫你 ${call.isEmpty ? '东家' : call}'),
-      ]),
+      if (tight)
+        Row(children: [onDutyChip, const SizedBox(width: 8), Flexible(child: callChip)])
+      else
+        Wrap(spacing: 8, runSpacing: 4, children: [onDutyChip, callChip]),
     ]);
     final fill = p?.today.fill;
     final vitals = [
@@ -1953,7 +1957,7 @@ class _Band extends StatelessWidget {
     final days = _Days(p?.recent ?? const []);
     if (wide) {
       // Under 1000 (and on a short tablet) the numbers and the days take less, so it stays one row.
-      final tight = short || MediaQuery.sizeOf(context).width < hostWideAt;
+      final vital = MediaQuery.sizeOf(context).width < 900 ? 80.0 : 92.0;
       return SizedBox(
         height: short ? 88 : 132,
         child: Padding(
@@ -1962,7 +1966,7 @@ class _Band extends StatelessWidget {
             tap(const Key('host-ring-tap'), onIdentity, ring),
             SizedBox(width: tight ? 12 : 16),
             Expanded(child: who),
-            tap(const Key('host-vitals'), onWork, Row(children: [for (final x in vitals) SizedBox(width: tight ? 80 : 112, child: x)])),
+            tap(const Key('host-vitals'), onWork, Row(children: [for (final x in vitals) SizedBox(width: tight ? vital : 112, child: x)])),
             SizedBox(width: tight ? 12 : 16),
             SizedBox(width: tight ? 176 : 200, child: days),
           ]),
