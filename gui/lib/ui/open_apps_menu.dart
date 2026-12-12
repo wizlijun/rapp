@@ -257,12 +257,15 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
                               ),
                             ),
                           ),
+                        // 常用 and the other ranked groups are parts of 桌面: one level in under its title.
                         for (final g in shown) ...[
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(8, 6, 8, 3),
+                            key: Key('open-apps-group-${g.title}'),
+                            padding: EdgeInsets.fromLTRB(8 + (g.ranked ? subGroupIndent : 0), 6, 8, 3),
                             child: Text(g.title, style: small?.copyWith(letterSpacing: t.labelSpacing * t.textSize)),
                           ),
-                          for (final a in g.apps) _row(context, a, i++, running: g.running(a)),
+                          for (final a in g.apps)
+                            _row(context, a, i++, running: g.running(a), indent: g.ranked ? subGroupIndent : 0),
                         ],
                       ],
                     );
@@ -319,8 +322,8 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
     );
   }
 
-  /// [running] false: an app opened before that is not running now; a tap starts it.
-  Widget _row(BuildContext context, HubApp a, int index, {bool running = true}) {
+  /// [running] false: an app opened before that is not running now; a tap starts it. [indent]: a 桌面 part's row.
+  Widget _row(BuildContext context, HubApp a, int index, {bool running = true, double indent = 0}) {
     final t = RappTokens.of(context);
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
     final session = _session(a.app);
@@ -357,7 +360,7 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
             },
             child: Ink(
               decoration: picked ? t.raiseBox(border: Colors.transparent) : null,
-              padding: const EdgeInsets.only(left: 8),
+              padding: EdgeInsets.only(left: 8 + indent),
               child: Row(
                 children: [
                   StatusLamp(session?.lamp ?? Lamp.notOpened),
