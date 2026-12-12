@@ -226,6 +226,65 @@ final class AppCommandTests: XCTestCase {
         assertError(run("wait", timeout: 6), "no_window", 1)
     }
 
+    func testWaitGivesUpAfterFiveMissingWindows() {
+        let driver = app()
+        driver.replying = true
+        driver.onPause = { [device] in
+            device.clock += $0
+            driver.noWindow = true
+        }
+        assertError(run("wait"), "no_window", 1)
+        XCTAssertEqual(device.clock, 107.5, accuracy: 0.01)
+
+        // 缺四次又回来的不算，重新数。
+        let blinking = app()
+        blinking.replying = true
+        device.clock = 100
+        var pauses = 0
+        blinking.onPause = { [device] in
+            device.clock += $0
+            pauses += 1
+            blinking.noWindow = pauses % 5 != 0
+            if pauses == 12 { blinking.replying = false; blinking.noWindow = false }
+        }
+        assertOK(run("wait"))
+    }
+
+    func testFailureAfterRestoringSaysSo() {
+        func minimized() -> FakeDriver {
+            let driver = app()
+            driver.isMinimized = true
+            return driver
+        }
+        func assertRestored(_ reply: AppReply, _ error: String, _ exit: Int32, line: UInt = #line) {
+            assertError(reply, error, exit, line: line)
+            XCTAssertEqual(reply.fields["restored"] as? Bool, true, reply.line, line: line)
+            XCTAssertEqual(reply.line, jsonLine(reply.fields), line: line)
+        }
+        for verb in ["wait", "read"] {
+            _ = minimized()
+            assertRestored(run(verb, chat: "别的"), "switched", 15)
+            minimized().turns.append((true, ["别人插的话"]))
+            assertRestored(run(verb), "foreign", 15)
+            minimized().replying = true
+            assertRestored(run(verb, timeout: 6), "timeout", 16)
+        }
+        _ = minimized()
+        assertRestored(run("read", text: "没发过"), "step", 13)
+        let gone = minimized()
+        gone.onPause = { [device] in
+            device.clock += $0
+            gone.noWindow = true
+        }
+        gone.replying = true
+        assertRestored(run("wait"), "no_window", 1)
+
+        // 没还原过的失败不带这一项。
+        _ = app()
+        XCTAssertNil(run("read", chat: "别的").fields["restored"])
+        XCTAssertNil(run("wait", chat: "别的").fields["restored"])
+    }
+
     func testReadWhileBusyGivesNoText() {
         app().replying = true
         assertError(run("read"), "timeout", 16)

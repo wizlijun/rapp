@@ -164,11 +164,17 @@ private struct Target {
     /// 只有还原窗口那一下要独占，等回复的时候别人可以用。
     func wait(timeout: Double) -> AppReply {
         guard let restored = device.exclusive(profile, restoreIfMinimized) else { return humanAtDevice() }
+        return noting(restored, watchReply(timeout: timeout, restored: restored))
+    }
+
+    private func watchReply(timeout: Double, restored: Bool) -> AppReply {
         var watch = ReplyWatch(profile: profile, sent: text, chat: chat)
         let deadline = device.now() + timeout
+        var missing = 0
         while true {
             let window = driver.window()
             if let window {
+                missing = 0
                 switch watch.observe(window, now: device.now()) {
                 case .running: break
                 case .done(let reply): return .ok(["state": "done", "reply": reply, "restored": restored])
@@ -176,6 +182,10 @@ private struct Target {
                 case .foreignMessage: return foreign()
                 case .otherChat(let title): return switched(to: title)
                 }
+            } else {
+                missing += 1
+                // 连着几次都没有窗口，是关了或退出了，不用等到超时。
+                if missing >= 5 { return noWindow(profile) }
             }
             if device.now() >= deadline {
                 return window == nil ? noWindow(profile) : .fail(.timeout, "等到超时了，还在忙")
@@ -186,6 +196,10 @@ private struct Target {
 
     func read(minimizeAfter: Bool) -> AppReply {
         guard let restored = restoreIfMinimized() else { return humanAtDevice() }
+        return noting(restored, readReply(minimize: minimizeAfter || restored))
+    }
+
+    private func readReply(minimize: Bool) -> AppReply {
         guard let window = driver.window() else { return noWindow(profile) }
         guard let title = profile.conversationTitle(in: window) else {
             return unverified("chat", "读不到当前对话的名字")
@@ -197,9 +211,15 @@ private struct Target {
         case .foreignMessage: return foreign()
         case .noReply: return .fail(.timeout, "还没有回复")
         case .reply(let reply):
-            if minimizeAfter || restored { minimizeIfUnused() }
+            if minimize { minimizeIfUnused() }
             return .ok(["reply": reply])
         }
+    }
+
+    /// 为它还原过窗口又没成的，在结果里说一声，调用方好知道要收回去。
+    private func noting(_ restored: Bool, _ reply: AppReply) -> AppReply {
+        guard restored, reply.exit != 0 else { return reply }
+        return AppReply(fields: reply.fields.merging(["restored": true]) { $1 }, exit: reply.exit)
     }
 
     /// 最小化了就还原。返回还原过没有；有人在用这台设备时不动，返回 nil。

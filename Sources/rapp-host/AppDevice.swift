@@ -41,21 +41,26 @@ private final class PostLog {
         humanIdle(systemIdle: systemIdle, record: latest(), now: ProcessInfo.processInfo.systemUptime)
     }
 
-    /// 投一批事件。`body` 拿到的 `post` 在每个事件前后都记一次；整批投完写一次盘。
+    /// 投一批事件。`body` 拿到的 `post` 在每个事件前后都记一次，记录边投边落盘。
+    /// 整批拿着全局锁，两批不会把记录写串；拿不到锁就一个键都不投。
     func batch(_ body: (_ post: (CGEvent?, pid_t, useconds_t) -> Void) -> Void) {
-        record = latest()
-        func mark() {
-            record = posting(record, systemIdle: systemIdle, now: ProcessInfo.processInfo.systemUptime)
+        try? FileLock.exclusive(at: url.deletingPathExtension().appendingPathExtension("lock")) {
+            let batch = PostBatch(record: latest(), systemIdle: { self.systemIdle },
+                                  now: { ProcessInfo.processInfo.systemUptime }, save: save)
+            body { event, pid, gap in
+                guard let event else { return }
+                batch.mark()
+                event.postToPid(pid)
+                usleep(gap)
+                batch.mark()
+            }
+            batch.finish()
         }
-        body { event, pid, gap in
-            guard let event else { return }
-            mark()
-            event.postToPid(pid)
-            usleep(gap)
-            mark()
-        }
-        guard let record, let data = try? JSONEncoder().encode(record) else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    }
+
+    private func save(_ record: PostRecord) {
+        self.record = record
+        guard let data = try? JSONEncoder().encode(record) else { return }
         try? data.write(to: url, options: .atomic)
     }
 }
