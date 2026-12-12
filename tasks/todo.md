@@ -70,6 +70,15 @@
 
 ## 未经实机验证（交给用户验收）
 
+### rapp app 执行层（Opus 重做，feat/app-redo，2026-12-13）
+
+规格 `docs/superpowers/specs/2026-12-12-rapp-app-commands-design.md`（0.1 优先），计划 `docs/superpowers/plans/2026-12-12-rapp-app-commands-a-exec.md`，验收 `…-a-acceptance.md`。Sonnet 写的旧实现（第 1、2 段）已撤下换成这一版。
+
+- [ ] 命令层（服务、`rapp app` 命令、东家点头、两边记录）：计划另写，做完才算能用
+- [ ] 命令层的服务只在「上一句成功发出、还没取走」时才让 `wait`/`read`（执行层按原文找那句，发失败后再读会读到上一句的回复）
+- [ ] 装好的 rApp 由服务拉起 `rapp-host app` 时，辅助功能授权是否跟着走（发版后真机验）
+- [ ] 没测：窗口在另一个桌面；没开始的新对话（单测有）
+
 ### 内置浏览器 · 一个浏览器（feat/web-browser，2026-12-10）
 iPhone、iPad、安卓手机、安卓平板各过一遍：
 1. 终端里点 https://example.com：应用里开，顶栏写 example.com，有「前进」「在浏览器打开」「分享」「完成」；网页里的链接在本页走。 — iPhone 通过（2026-12-11）
