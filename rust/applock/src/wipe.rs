@@ -1,0 +1,283 @@
+//! 清除本机数据：所有调用方（命令行、service、hub、界面）共用这一套。
+//!
+//! 先写「正在清除」标记（里面存完整的 `Places`），再删，全删掉才删标记。中途被杀，
+//! 下次谁先启动谁调 `resume_if_marked` 接着清，且要在任何数据迁移之前。
+//! 系统钥匙串里的解锁口令不在这里删：它是平台代码的事。
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+
+const WIPING: &str = "wiping.json";
+const PUBLIC: &str = "public";
+/// 数据根下要删的子目录。`agent/` 和其它文件不动。
+const ROOT_DIRS: [&str; 5] = ["local", "shared", "devices", "files", "clipboard"];
+/// 旧配置目录里要删的文件，免得迁移又把旧数据拷回来。
+const LEGACY_FILES: [&str; 2] = ["hosts.json", "service.json"];
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Places {
+    pub data_root: PathBuf,
+    /// 放「正在清除」和公共电脑标记的目录（数据根之外）。
+    pub marker_dir: PathBuf,
+    pub log_dir: PathBuf,
+    pub legacy_dir: PathBuf,
+}
+
+/// 要删的路径，按顺序。数据根、标记目录、旧目录本身不会出现在里面。
+pub fn plan(p: &Places) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = ROOT_DIRS.iter().map(|d| p.data_root.join(d)).collect();
+    out.push(p.log_dir.clone());
+    out.extend(LEGACY_FILES.iter().map(|f| p.legacy_dir.join(f)));
+    let mut seen: Vec<PathBuf> = Vec::new();
+    out.retain(|x| {
+        // 日志目录配错成数据根、标记目录、旧目录或它们的上级时，宁可不删。
+        let protected = [&p.data_root, &p.marker_dir, &p.legacy_dir]
+            .iter()
+            .any(|k| k.starts_with(x));
+        let dup = seen.contains(x);
+        seen.push(x.clone());
+        !protected && !dup
+    });
+    out
+}
+
+fn marker(dir: &Path) -> PathBuf {
+    dir.join(WIPING)
+}
+
+fn write_marker(p: &Places) -> Result<()> {
+    std::fs::create_dir_all(&p.marker_dir).with_context(|| format!("create {}", p.marker_dir.display()))?;
+    let tmp = p.marker_dir.join("wiping.json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec(p)?)?;
+    std::fs::rename(&tmp, marker(&p.marker_dir))?;
+    Ok(())
+}
+
+/// 写标记 → 删 → 删标记。返回没删掉的（人话）；有没删掉的就留着标记，下次接着清。
+pub fn run(p: &Places) -> Vec<String> {
+    let mut left = Vec::new();
+    if let Err(e) = write_marker(p) {
+        left.push(format!("没能写下清除记录，被中断后无法接着清：{e}"));
+    }
+    left.extend(delete_all(p));
+    if left.is_empty() {
+        let _ = std::fs::remove_file(marker(&p.marker_dir));
+    }
+    left
+}
+
+fn delete_all(p: &Places) -> Vec<String> {
+    let mut left = Vec::new();
+    for path in plan(p) {
+        let r = match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Ok(m) if m.is_dir() => std::fs::remove_dir_all(&path),
+            _ => std::fs::remove_file(&path),
+        };
+        match r {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => left.push(format!("{} 没能删掉：{e}", path.display())),
+        }
+    }
+    left
+}
+
+/// 有「正在清除」标记就按标记里的 `Places` 接着清，返回没删掉的；没有标记返回 `None`，什么都不碰。
+pub fn resume_if_marked(marker_dir: &Path) -> Option<Vec<String>> {
+    let path = marker(marker_dir);
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => return Some(vec![format!("读不了清除记录 {}：{e}", path.display())]),
+    };
+    let Ok(p) = serde_json::from_slice::<Places>(&bytes) else {
+        return Some(vec![format!("清除记录 {} 损坏，没法接着清", path.display())]);
+    };
+    let mut left = delete_all(&p);
+    if left.is_empty() {
+        if let Err(e) = std::fs::remove_file(&path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                left.push(format!("{} 没能删掉：{e}", path.display()));
+            }
+        }
+    }
+    Some(left)
+}
+
+pub fn is_public(marker_dir: &Path) -> bool {
+    marker_dir.join(PUBLIC).is_file()
+}
+
+pub fn set_public(marker_dir: &Path, on: bool) -> Result<()> {
+    let path = marker_dir.join(PUBLIC);
+    if on {
+        std::fs::create_dir_all(marker_dir).with_context(|| format!("create {}", marker_dir.display()))?;
+        std::fs::write(&path, b"").with_context(|| format!("write {}", path.display()))?;
+    } else if let Err(e) = std::fs::remove_file(&path) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(e).with_context(|| format!("remove {}", path.display()));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn put(p: &Path, s: &str) {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, s).unwrap();
+    }
+
+    /// 数据根 + 旁边的标记目录、日志目录、旧目录，各放一些东西。
+    fn setup(t: &Path) -> Places {
+        let p = Places {
+            data_root: t.join("root"),
+            marker_dir: t.join("cfg"),
+            log_dir: t.join("logs"),
+            legacy_dir: t.join("legacy"),
+        };
+        for d in ROOT_DIRS {
+            put(&p.data_root.join(d).join("x/f.txt"), "x");
+        }
+        put(&p.data_root.join("agent/x/notes.md"), "keep");
+        put(&p.data_root.join("myfile.txt"), "keep");
+        put(&p.log_dir.join("a.log"), "log");
+        put(&p.legacy_dir.join("hosts.json"), "{}");
+        put(&p.legacy_dir.join("service.json"), r#"{"id":"123456789","secret":"s"}"#);
+        put(&p.legacy_dir.join("other.txt"), "keep");
+        set_public(&p.marker_dir, true).unwrap();
+        p
+    }
+
+    fn assert_wiped(p: &Places) {
+        for d in ROOT_DIRS {
+            assert!(!p.data_root.join(d).exists(), "{d}");
+        }
+        assert!(!p.log_dir.exists());
+        assert!(!p.legacy_dir.join("hosts.json").exists());
+        assert!(!p.legacy_dir.join("service.json").exists());
+        assert!(!p.marker_dir.join(WIPING).exists());
+        assert!(p.data_root.is_dir());
+        assert!(p.data_root.join("agent/x/notes.md").is_file());
+        assert!(p.data_root.join("myfile.txt").is_file());
+        assert!(p.legacy_dir.join("other.txt").is_file());
+        assert!(is_public(&p.marker_dir));
+    }
+
+    #[test]
+    fn run_wipes_and_keeps_the_rest() {
+        let t = tempfile::tempdir().unwrap();
+        let p = setup(t.path());
+        assert!(run(&p).is_empty());
+        assert_wiped(&p);
+    }
+
+    #[test]
+    fn legacy_dir_equal_to_data_root_only_loses_children() {
+        let t = tempfile::tempdir().unwrap();
+        let mut p = setup(t.path());
+        p.legacy_dir = p.data_root.clone();
+        put(&p.data_root.join("hosts.json"), "{}");
+        put(&p.data_root.join("service.json"), "{}");
+        assert!(run(&p).is_empty());
+        assert!(p.data_root.is_dir());
+        assert!(p.data_root.join("agent/x/notes.md").is_file());
+        assert!(p.data_root.join("myfile.txt").is_file());
+        assert!(!p.data_root.join("hosts.json").exists() && !p.data_root.join("service.json").exists());
+        assert!(!p.data_root.join("local").exists());
+        assert!(!p.marker_dir.join(WIPING).exists());
+    }
+
+    #[test]
+    fn plan_never_lists_the_roots_themselves() {
+        let t = tempfile::tempdir().unwrap();
+        let mut p = setup(t.path());
+        p.log_dir = p.data_root.clone();
+        let plan = plan(&p);
+        assert!(!plan.contains(&p.data_root) && !plan.contains(&p.legacy_dir));
+        p.log_dir = p.data_root.join("local/logs");
+        assert_eq!(plan.len(), plan.iter().collect::<std::collections::HashSet<_>>().len());
+    }
+
+    #[test]
+    fn old_service_json_does_not_come_back_through_prepare() {
+        let t = tempfile::tempdir().unwrap();
+        let p = setup(t.path());
+        assert!(run(&p).is_empty());
+        rapp_net::datadir::prepare(&p.data_root, &p.legacy_dir).unwrap();
+        assert!(!rapp_net::config::local(&p.data_root).join("service.json").exists());
+        assert!(!rapp_net::config::local(&p.data_root).join("hosts.json").exists());
+    }
+
+    #[test]
+    fn resume_finishes_a_half_done_wipe() {
+        let t = tempfile::tempdir().unwrap();
+        let p = setup(t.path());
+        write_marker(&p).unwrap();
+        std::fs::remove_dir_all(p.data_root.join("local")).unwrap();
+        std::fs::remove_dir_all(&p.log_dir).unwrap();
+        assert_eq!(resume_if_marked(&p.marker_dir), Some(vec![]));
+        assert_wiped(&p);
+        assert_eq!(resume_if_marked(&p.marker_dir), None);
+    }
+
+    #[test]
+    fn resume_without_marker_touches_nothing() {
+        let t = tempfile::tempdir().unwrap();
+        let p = setup(t.path());
+        assert_eq!(resume_if_marked(&p.marker_dir), None);
+        for d in ROOT_DIRS {
+            assert!(p.data_root.join(d).is_dir());
+        }
+        assert!(p.log_dir.join("a.log").is_file());
+        assert!(p.legacy_dir.join("service.json").is_file());
+    }
+
+    #[test]
+    fn corrupt_marker_is_reported_and_kept() {
+        let t = tempfile::tempdir().unwrap();
+        let p = setup(t.path());
+        put(&p.marker_dir.join(WIPING), "{half");
+        let left = resume_if_marked(&p.marker_dir).unwrap();
+        assert_eq!(left.len(), 1);
+        assert!(p.marker_dir.join(WIPING).exists());
+        assert!(p.data_root.join("local").is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_undeletable_item_is_reported_and_the_rest_still_goes() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let p = setup(t.path());
+        let stuck = p.data_root.join("shared/x");
+        std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let left = run(&p);
+        std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o700)).unwrap();
+        if std::fs::metadata(&stuck).is_err() {
+            return; // root 删得掉，没法测
+        }
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert!(left[0].contains("shared"));
+        assert!(!p.data_root.join("local").exists() && !p.log_dir.exists());
+        assert!(!p.legacy_dir.join("service.json").exists());
+        assert!(p.marker_dir.join(WIPING).exists(), "没清完就留着标记");
+    }
+
+    #[test]
+    fn public_marker_roundtrip() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("cfg/deeper");
+        assert!(!is_public(&dir));
+        set_public(&dir, true).unwrap();
+        assert!(is_public(&dir));
+        set_public(&dir, false).unwrap();
+        set_public(&dir, false).unwrap();
+        assert!(!is_public(&dir));
+    }
+}

@@ -3,6 +3,7 @@
 pub mod pin;
 pub mod record;
 pub mod rules;
+pub mod wipe;
 
 pub use pin::{check_rules, hash, matches, PinError};
 pub use rules::{Checked, Lock, State, Status};

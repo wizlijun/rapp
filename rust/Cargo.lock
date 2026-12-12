@@ -2044,6 +2044,7 @@ dependencies = [
  "anyhow",
  "argon2",
  "rand 0.9.5",
+ "rapp-net",
  "serde",
  "serde_json",
  "tempfile",
