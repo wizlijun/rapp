@@ -82,9 +82,11 @@ class FakeHost implements SessionHost {
   @override
   Future<SessionCopy?> readClipboard() async => null;
   @override
-  Future<Object?> clipboardMark() async => null;
-  @override
   Future<bool> writeClipboard(SessionCopy copy) async => false;
+  @override
+  Future<Object?> clipboardStamp() async => null;
+  @override
+  Future<bool> clipboardConcealed() async => false;
   @override
   Future<List<String>> chooseFiles() async => const [];
   @override

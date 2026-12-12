@@ -7,10 +7,10 @@ import 'package:flutter/services.dart';
 import '../paths.dart';
 import '../platform_caps.dart';
 import '../system_open.dart';
+import 'clip_stamp.dart';
 import 'session_copy.dart';
 import 'session_host.dart';
 import 'session_worker.dart';
-import 'windows_clipboard_number.dart';
 
 /// Platform ties needed by [WorkerSessionPort] and the main window: clipboard, file picker,
 /// file drop channel, window hide/close, file reveal, graceful worker shutdown, and paths.
@@ -235,10 +235,13 @@ class WindowsSessionHost implements SessionHost {
   Future<SessionCopy?> readClipboard() => shell.readClipboard();
 
   @override
-  Future<Object?> clipboardMark() async => windowsClipboardNumber() ?? clipboardSignature(await readClipboard());
+  Future<bool> writeClipboard(SessionCopy copy) => shell.writeClipboard(copy);
 
   @override
-  Future<bool> writeClipboard(SessionCopy copy) => shell.writeClipboard(copy);
+  Future<Object?> clipboardStamp() async => windowsClipboardSequence() ?? clipFingerprint(await readClipboard());
+
+  @override
+  Future<bool> clipboardConcealed() async => windowsClipboardConcealed();
 
   @override
   Future<List<String>> chooseFiles() => shell.chooseFiles();

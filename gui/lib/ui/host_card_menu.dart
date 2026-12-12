@@ -7,7 +7,7 @@ import '../host_presence.dart' show HostKind;
 import '../hub_client.dart' show HubException, TermRow;
 import '../term/term_id.dart' show termDisplayName;
 import 'card_detail.dart' show CardDetail;
-import 'card_menu.dart' show CardMenu, CardMenuAction;
+import 'card_menu.dart' show CardMenu, CardMenuAction, termResetAction;
 import 'components_page.dart';
 import 'controls.dart';
 import 'host_act_dialogs.dart' show onboardHostFromMenu, restartHostFromMenu;
@@ -18,7 +18,9 @@ import 'session_block.dart' show LabelEdit;
 /// The Host card's menu: 「设置…」 (the Host's settings page) is the default item, then 「重新上岗…」
 /// ([restartHostFromMenu]) while it is at work, else 「立即上岗」 ([onboardHostFromMenu], apply-now spec §4), 「下岗…」
 /// ([retireHost], which asks first and says what went wrong itself) the red one, last; [detail] and [labels] as on every card.
-CardMenu hostCardMenu(MainState state, String deviceId, {required CardDetail detail, LabelEdit? labels}) => CardMenu(
+CardMenu hostCardMenu(MainState state, String deviceId,
+        {required CardDetail detail, LabelEdit? labels, VoidCallback? onReset}) =>
+    CardMenu(
       detail: detail,
       primary: CardMenuAction(
         key: const Key('host-menu-settings'),
@@ -38,6 +40,7 @@ CardMenu hostCardMenu(MainState state, String deviceId, {required CardDetail det
             label: '重新上岗…',
             onPick: (c, _) => restartHostFromMenu(c, state, deviceId),
           ),
+        if (onReset != null) termResetAction(onReset),
       ],
       labels: labels,
       destructive: [

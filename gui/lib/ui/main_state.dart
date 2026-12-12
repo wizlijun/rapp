@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, StringCharacters, WidgetsBinding;
 
+import '../embed/clip_sync.dart' show ClipKeys;
 import '../embed/composer_hotkey.dart';
 import '../embed/local_ime.dart';
 import '../embed/phrases.dart';
@@ -449,7 +450,8 @@ class MainState extends ChangeNotifier {
     hub?.fold(prefs.foldedDevices);
     hub?.addListener(_onHub);
     monitor?.addListener(_onMonitor);
-    names?.addListener(notifyListeners);
+    _tellHubName(monitor?.status?.name);
+    names?.addListener(_onNames);
     stateSync?.addListener(_onStateSync);
     _tellMe();
     hub?.askNet();
@@ -500,6 +502,7 @@ class MainState extends ChangeNotifier {
     unawaited(recorder.sweep());
     unawaited(history.refresh()); // never throws; the panel's ↑ has what is read by then
     _bindDictation();
+    // Only the window in use, with this app in front, takes a remote's copies (SF-261212-04).
     if (!Platform.environment.containsKey('FLUTTER_TEST')) {
       final now = WidgetsBinding.instance.lifecycleState;
       _appInFront = now == null || now == AppLifecycleState.resumed;
@@ -918,70 +921,12 @@ class MainState extends ChangeNotifier {
 
   /// Takes [key] out of [voiceSends] and [voiceEdits] and ends its tidy. With [only], nothing happens unless that is
   /// still the send installed under [key] (a page that took the key over keeps it).
-  /// The words a tidy was still waiting with come back, for the caller to keep.
+  /// The original a tidy of [key] was still waiting with comes back, for the caller to keep (voice-keep).
   String? removeVoiceSend(Object key, {VoiceSend? only}) {
     if (only != null && !identical(voiceSends[key], only)) return null;
     voiceSends.remove(key);
     voiceEdits.remove(key);
     return remote.containsKey(key) ? null : _endTidy(key);
-  }
-
-  /// The record key each sid was opened for; a reconnect's new sid has the same one.
-  final _slots = <Object, String>{};
-
-  /// What stays the same for [sid]'s session over a reconnect.
-  Object slotOf(Object sid) => _slots[sid] ?? sid;
-
-  /// [sid]'s link is down (or was and is coming back).
-  bool linkLost(Object sid) {
-    final key = _slots[sid];
-    final r = key == null ? null : _records[key];
-    return r != null && (r.frozen || r.phase == Phase.disconnected);
-  }
-
-  /// Words that were said and could not go: into the writing panel of the session [key] (`<device>/<app>`), shown,
-  /// where they stay until sent or cleared. With the session not open they wait in its draft file. [over]: the
-  /// session is one that ended, as it was.
-  void keepWords(String key, String text, {SessionMeta? over}) {
-    final t = text.trim();
-    if (t.isEmpty || _disposed) return;
-    // Later: this is often called while a widget is being taken away.
-    scheduleMicrotask(() {
-      if (_disposed) return;
-      final r = _records[key];
-      final rs = r == null ? null : remote[r.lastSid] ?? remote[r.sid];
-      if (rs != null) {
-        unawaited(rs.composer.keep(t));
-        rs.composer.open = true;
-      } else if (r == null && over != null) {
-        unawaited(recorder.ended(over, t));
-        hint = '会话已结束，刚才说的话在输入历史里';
-        notifyListeners();
-      } else {
-        unawaited(recorder.keep(key, t));
-      }
-    });
-  }
-
-  /// Where the words of a hold on [sid] go if the hold cannot hand them on; read at the press.
-  /// Null: [sid] is no session of a record, and its own composer will do.
-  void Function(String text)? voiceKeeper(Object sid) {
-    final key = _slots[sid];
-    final r = key == null ? null : _records[key];
-    if (key == null || r == null) return null;
-    final meta = _metaOf(r, remote[sid]);
-    return (t) => keepWords(key, t, over: meta);
-  }
-
-  late final _voiceHeld = TidyHeld(() => '${data.localDir}/voice-held');
-
-  /// The words of a hold on [sid] on disk while they are said, for a quit in the middle of it.
-  void Function(String? text) voiceBackup(Object sid) {
-    final key = _slots[sid];
-    return (t) {
-      if (key == null || (t != null && (remote[sid]?.secureFocus ?? false))) return;
-      _voiceHeld.set(key, t);
-    };
   }
 
   // 长语音先让 AI 整理: one per session, keyed by sid like [remote]; a reconnect's swap moves it ([_dropOld]).
@@ -1066,9 +1011,8 @@ class MainState extends ChangeNotifier {
           final rs = remote[s], p = portOf(s);
           if (rs == null || p == null) {
             if (rs != null) {
-              unawaited(rs.composer.keep(text));
-              rs.composer.open = true;
-            if (voice.ai != null) {
+              unawaited(rs.composer.keep(text, said: true));
+              if (voice.ai != null) {
                 rs.composer.pendingAi = voice.ai;
               } else if (voice.heard != null) {
                 // Sent from the panel later, it still learns (D8); not from a password field (D7).
@@ -1092,7 +1036,7 @@ class MainState extends ChangeNotifier {
           if (c == null) return;
           // The AI's text over the original: one ⌘Z gives the original back (§8.2) — the fixed words, as 还原
           // does, not the heard ones [VoiceAi.original] keeps for learning (spec D6).
-          unawaited(c.keep(text, undo: ai == null ? null : (tidyIfAny(s)?.original ?? ai.original)));
+          unawaited(c.keep(text, undo: ai == null ? null : (tidyIfAny(s)?.original ?? ai.original), said: true));
           if (ai != null) {
             c.pendingAi = ai;
           } else if (tidyIfAny(s) case final t?) {
@@ -1103,7 +1047,7 @@ class MainState extends ChangeNotifier {
         },
         keep: (s, text) {
           final c = remote[s]?.composer;
-          if (c != null) unawaited(c.keep(text));
+          if (c != null) unawaited(c.keep(text, said: true));
         },
         log: (l) => _log('rapp: $l'),
         held: (s, original) {
@@ -1128,7 +1072,84 @@ class MainState extends ChangeNotifier {
   // [text] (if any) into the draft of [sid], a session that stays.
   void _keepIn(Object? sid, String? text) {
     final c = sid == null ? null : remote[sid]?.composer;
-    if (text != null && c != null) unawaited(c.keep(text));
+    if (text != null && c != null) unawaited(c.keep(text, said: true));
+  }
+
+  // ---- voice-keep (SF-261212-07): what was said is never lost to the link, a reconnect, a switch or a restart ----
+
+  /// The record key each sid was opened for, kept after a reconnect's swap took the sid off its record: the release
+  /// of a hold that began on the old sid (a hotkey's, from native) still finds the hold.
+  final _sidKeys = <Object, String>{};
+
+  /// What stays the same for [sid]'s session over a reconnect's new sid: its record's key; [sid] itself when no record
+  /// had it. Widgets that hold a hold to talk are keyed by it, so a reconnect never remounts them.
+  Object stageKeyOf(Object sid) => _keyOfSid(sid) ?? _sidKeys[sid] ?? sid;
+
+  /// [a] and [b] are the same session, maybe either side of a reconnect.
+  bool sameSession(Object a, Object b) => a == b || stageKeyOf(a) == stageKeyOf(b);
+
+  /// [sid]'s link is down: its record is frozen under the offline bar, or disconnected.
+  bool linkDown(Object sid) {
+    final key = stageKeyOf(sid);
+    final r = key is String ? _records[key] : null;
+    return r != null && (r.frozen || r.phase == Phase.disconnected);
+  }
+
+  /// Words that were said and did not go, for the session [key] (`<device>/<app>`): into the writing panel of what its
+  /// stage shows, which opens; they stay there until sent or cleared. With no session of it open they wait in its
+  /// draft, and come back into the panel when it next opens. Off the stage, the hint says where they went. Later, in
+  /// a microtask: it is often called while a widget is being taken away, when nothing may rebuild.
+  void keepSaid(String key, String text) {
+    final t = text.trim();
+    if (t.isEmpty || _disposed) return;
+    scheduleMicrotask(() {
+      if (_disposed) return;
+      _voiceHeld.set(key, null); // in the draft now: not again from the backup
+      final r = _records[key];
+      final rs = r == null ? null : _stageRemote(r);
+      if (rs != null) {
+        unawaited(rs.composer.keep(t, said: true));
+        rs.composer.open = true;
+        if (identical(r, currentRecord)) return;
+        hint = '刚才说的话放进了 ${r!.appName} 的输入框';
+      } else {
+        unawaited(recorder.keepSaid(key, t));
+        hint = r == null ? '会话已经结束，刚才说的话下次打开它时在输入框里' : '刚才说的话放进了 ${r.appName} 的输入框';
+      }
+      notifyListeners();
+    });
+  }
+
+  /// Where the words of a hold on [sid] go if the hold cannot hand them on, taken at the press: the draft of its
+  /// session, whatever sid that has by the time they come ([keepSaid]). Null: no record has [sid].
+  void Function(String text)? voiceKeeper(Object sid) {
+    final key = stageKeyOf(sid);
+    if (key is! String || !_records.containsKey(key)) return null;
+    return (t) => keepSaid(key, t);
+  }
+
+  /// What is said is on disk while it is said (`local/voice-held/`): the app quit in the middle of a sentence finds it
+  /// in the panel on the session's next open. Never words said into a password field.
+  late final _voiceHeld = TidyHeld(() => '${data.localDir}/voice-held');
+
+  /// The backup of a hold on [sid], taken at the press; null: no record has [sid].
+  void Function(String? text)? voiceBackup(Object sid) {
+    final key = stageKeyOf(sid);
+    if (key is! String || !_records.containsKey(key)) return null;
+    return (t) {
+      if (_disposed) return;
+      final r = _records[key];
+      final rs = r == null ? null : _stageRemote(r);
+      if (t != null && (rs?.secureFocus ?? false)) return;
+      _voiceHeld.set(key, t);
+    };
+  }
+
+  /// [rs]'s writing panel is in use: open, holding text or rows that did not go, or a hold to talk is on for it.
+  bool _panelInUse(SessionRecord r, RemoteSession rs) {
+    final c = rs.composer;
+    if (c.open || c.draft.isNotEmpty || c.failed.isNotEmpty || c.inFlight != null) return true;
+    return voice != null && voice!.phase != VoicePhase.idle && identical(r, currentRecord);
   }
 
   /// Embedded sessions by `id/app`, in the order they were first opened. A record outlives its
@@ -1365,7 +1386,29 @@ class MainState extends ChangeNotifier {
     }
     _markPushedRows(sync);
     _checkCenterSize(sync.centerSize);
+    _renamed();
     notifyListeners();
+  }
+
+  void _onNames() {
+    _renamed(always: true);
+    notifyListeners();
+  }
+
+  /// A device's name may have changed (the center's names, or the state service's): the cards, the tray and Dock
+  /// menus and the top bar read [SessionEntry.device], so the entries that name a device otherwise than [deviceName]
+  /// now are made again (SF-261212-18). Nothing when every one still matches, unless [always] (the names changed: a
+  /// card open elsewhere names that device too).
+  void _renamed({bool always = false}) {
+    var pending = false;
+    for (final e in _pending.entries.toList()) {
+      final n = deviceName(e.value.id);
+      if (e.value.device != n) {
+        _pending[e.key] = e.value.withDevice(n);
+        pending = true;
+      }
+    }
+    if (always || pending || _entries.any((e) => e.device != deviceName(e.id))) _remap();
   }
 
   /// The size lines crossed and already told (sync spec §7.10: once per line crossed, kept across starts).
@@ -1719,7 +1762,7 @@ class MainState extends ChangeNotifier {
   final Map<String, ({DateTime at, String term, String? model})> _hostModel = {};
   final Map<String, ({int ticket, String term})> _hostModelAsk = {}; // device -> the tasks ask in flight
 
-  /// The model most of terminal [termId]'s tokens went through: what was asked last for it, asked again in the
+  /// The model terminal [termId]'s Host is on ([hostModelOf]): what was asked last for it, asked again in the
   /// background at most every [hostModelEvery] or when the Host's terminal is another one. Null while the device's
   /// AI 用量 is off or not here, and before the first answer.
   String? _hostModelOf(String deviceId, String termId, {required bool local}) {
@@ -2607,6 +2650,7 @@ class MainState extends ChangeNotifier {
   /// This machine's service changed: only a new load, id or 「记录终端历史」 is news here.
   void _onMonitor() {
     final m = monitor!;
+    _tellHubName(m.status?.name);
     _stampLoads();
     final switched = m.termHistory != _termHistorySeen;
     _termHistorySeen = m.termHistory;
@@ -2622,6 +2666,25 @@ class MainState extends ChangeNotifier {
     _trackLoads();
     notifyListeners();
   }
+  /// The name last given to the hub; null before any.
+  String? _hubNameTold;
+
+  /// This computer's name as its service keeps it ([name], 本机名): the hub of this app introduces itself to other
+  /// devices by it too, not by the computer's host name, so they see the name the user gave (SF-261212-18).
+  void _tellHubName(String? name) {
+    final n = name?.trim() ?? '';
+    final h = hub;
+    if (h == null || n.isEmpty || n == _hubNameTold) return;
+    _hubNameTold = n;
+    unawaited(() async {
+      try {
+        await h.setName(n);
+      } catch (e) {
+        debugPrint('rapp: hub set_name failed: $e');
+      }
+    }());
+  }
+
   final Map<String, DeviceProbe> probes = {};
   String? deviceTab;
 
@@ -2668,50 +2731,58 @@ class MainState extends ChangeNotifier {
     _syncPolicy();
     _syncDesktopTimer();
     // Every change of the current session or of detach state ends in a notify.
-    _syncClipboard();
     _applyFps();
     _syncTermFiles();
+    _syncClipboard();
     super.notifyListeners();
   }
 
-  // ---- clipboard (SF-261212-04) ----
-  bool _appInFront = true;
-  (Object?, Object?, bool) _clipboardSent = (null, null, false);
-  Object? _termInUse;
-  AppLifecycleListener? _clipboardLife;
+  // ---- the clipboard between this device and the session in use (SF-261212-04) ----
 
-  /// Away (another app or window has the keys), no session is in use: nothing of a remote's clipboard comes here.
+  bool _appInFront = true;
+  AppLifecycleListener? _clipboardLife;
+  (Object?, Object?, ClipKeys, bool)? _clipboardSent;
+  Object? _termClipboardSent;
+
+  /// This app in front or not: only in front is a remote window in use.
   void clipboardLifecycle(AppLifecycleState s) {
     _appInFront = s == AppLifecycleState.resumed;
     _syncClipboard();
   }
 
-  /// Tells the port which session is being used: the picture on the stage, while the app is in front.
+  /// Tells the ports which session is in use: the live one on the stage while this app is in front. A detached
+  /// window's runner judges that window itself.
   void _syncClipboard() {
     if (_disposed) return;
     final r = _appInFront ? _onStageRecord : null;
-    // A text terminal has no clipboard of its own to carry: only what its programs copy comes (OSC 52).
-    final term = r != null && isTermApp(r.app) ? r.sid : null;
-    if (term != _termInUse) {
-      _termInUse = term;
+    final live = r != null && r.phase == Phase.live && r.sid != null && !(remote[r.sid]?.detached ?? false);
+    final term = live && isTermApp(r.app) ? r.sid : null;
+    if (term != _termClipboardSent) {
+      _termClipboardSent = term;
       termPort?.clipboardActive(term);
     }
-    final p = port;
-    if (p == null) return;
     Object? sid, carrier;
-    if (r != null && r.phase == Phase.live && !isTermApp(r.app)) {
+    var keys = ClipKeys.mac;
+    var clipSet = false;
+    if (live && !isTermApp(r.app)) {
       sid = carrier = r.sid;
-      // One clipboard for the machine: the main screen's session carries it.
+      // One clipboard for the machine: another screen's session uses the main screen's.
       if (isDesktopScreen(r.app)) {
         for (final m in _records.values) {
           if (m.id == r.id && m.app == 'desktop:' && m.phase == Phase.live && m.sid != null) carrier = m.sid;
         }
       }
+      keys = switch (deviceOs(r.id)) {
+        DeviceOs.windows => ClipKeys.windows,
+        DeviceOs.linux || DeviceOs.omarchy => ClipKeys.linux,
+        _ => ClipKeys.mac,
+      };
+      clipSet = probes[r.id]?.apps?.capabilities?['clip_set'] == true;
     }
-    final ctrlKeys = sid != null && deviceOs(r!.id) == DeviceOs.windows;
-    if ((sid, carrier, ctrlKeys) == _clipboardSent) return;
-    _clipboardSent = (sid, carrier, ctrlKeys);
-    p.clipboardActive(sid, carrier: carrier, ctrlKeys: ctrlKeys);
+    final next = (sid, carrier, keys, clipSet);
+    if (next == _clipboardSent) return;
+    _clipboardSent = next;
+    port?.clipboardActive(sid, carrier: carrier, keys: keys, clipSet: clipSet);
   }
 
   // ---- phone form ----
@@ -2879,9 +2950,14 @@ class MainState extends ChangeNotifier {
     if (rs == null) return null;
     final cur = rs.tabs.current;
     final w = rs.tabs.tabs.where((w) => w.id == cur).firstOrNull ?? rs.tabs.tabs.firstOrNull;
-    final title = w?.title.trim();
+    final title = w == null ? null : shownWindowTitle(r!.id, r.app, w.title).trim();
     return title == null || title.isEmpty ? null : title;
   }
+
+  /// A window's [title] on [device]'s session of [app] as rApp shows it: a desktop's names the device by [deviceName],
+  /// not by the computer name the device put in it (SF-261212-18); any other title as the device sent it.
+  String shownWindowTitle(String device, String app, String title) =>
+      isDesktopApp(app) ? desktopWindowTitle(deviceName(device), title) : title;
 
   /// A text terminal's row on [device] (its name, its program's title, who watches); null when not listed.
   TermRow? termRowFor(String device, String app) {
@@ -3233,6 +3309,7 @@ class MainState extends ChangeNotifier {
     _mainVisible = v;
     _applyFps();
     _syncTermFiles();
+    _syncClipboard();
     if (v) _markCurrentSeen(again: true);
   }
 
@@ -5096,12 +5173,16 @@ class MainState extends ChangeNotifier {
     final rs = sid == null ? null : remote[sid];
     r.phase = Phase.disconnected;
     r.reason = r.userDisconnect ? 'user' : raw;
-    // Frozen only over something on show: a first open that failed has no picture to keep. With said words not yet sent
-    // the stage stays too, whatever ended the link, so the panel does not go away with them; not where the
-    // disconnected stage's own button is what the user needs (the password).
-    final words = rs != null && !r.userDisconnect && !needsPassword(r.reason) &&
-        (rs.composer.spoken || rs.composer.failed.any((o) => o.voice != null) || _talkingTo(rs.sid));
-    r.frozen = (autoReconnects(r.reason) || words) && rs != null;
+    // Frozen only over something on show: a first open that failed has no picture to keep. A link that went for a
+    // reason that does not retry by itself stays frozen too while its writing panel is in use: the panel and what was
+    // said in it do not go away with the picture (voice-keep). Not after the user's own disconnect, nor where the
+    // disconnected stage's own button is the way back (the password), nor when another device took the session.
+    final inUse = rs != null &&
+        !r.userDisconnect &&
+        !needsPassword(r.reason) &&
+        !takenOver(r.reason) &&
+        _panelInUse(r, rs);
+    r.frozen = (autoReconnects(r.reason) || inUse) && rs != null;
     if (r.frozen) {
       r.frozeFor = r.reason;
       rs?.policy.cancel();
@@ -5124,9 +5205,6 @@ class MainState extends ChangeNotifier {
     // A failed open that starts waiting still says why once; later automatic tries stay quiet.
     if (hint && (!auto || (failedOpen && r.retry?.$1 == 0))) this.hint = hintText ?? '${r.appName} 已断开：${disconnectWord(r.reason)}';
   }
-
-  /// A hold to talk is on, and [sid] is what it was pressed for.
-  bool _talkingTo(Object sid) => voice != null && voice!.phase != VoicePhase.idle && currentRecord?.key == _slots[sid];
 
   /// Per-record timers of the automatic reconnect (the record's `retry` says the rest).
   final Map<String, Timer> _retryTimers = {};
@@ -5351,6 +5429,7 @@ class MainState extends ChangeNotifier {
         if (sid != null) ?_starts.remove(sid),
     });
     _records.remove(r.key);
+    _sidKeys.removeWhere((_, k) => k == r.key);
     termPort?.release(r.key);
     _remap();
     if (currentKey == r.key) {
@@ -5377,7 +5456,7 @@ class MainState extends ChangeNotifier {
         // record keeps for the next open (review 2026-11-20 #1).
         final original = tidy.end();
         tidy.dispose();
-        if (original != null) gone.composer.keepNow(original);
+        if (original != null) gone.composer.keepNow(original, said: true);
       }
     }
     final moved = to?.composer.adoptFrom(gone.composer, keepBlocks: isTermApp(gone.appId));
@@ -5399,7 +5478,8 @@ class MainState extends ChangeNotifier {
     final hiddenByScope = remote[old]?.scopeHidden ?? false;
     // A frozen stage keeps its writing panel: open (and focused) before, open (and focused) after.
     final oldComposer = remote[old]?.composer;
-    final keepOpen = r.frozen && oldComposer?.open == true;
+    // A disconnected stage hid the panel: it comes back open if it held text (voice-keep).
+    final keepOpen = oldComposer?.open == true && (r.frozen || oldComposer!.draft.isNotEmpty || oldComposer.failed.isNotEmpty);
     final keepFocus = keepOpen && oldComposer?.editorFocused == true;
     portOf(old)?.close(old);
     _dropOld(old, fresh);
@@ -5513,7 +5593,7 @@ class MainState extends ChangeNotifier {
       r.path = s.path;
     }
     r.sid = s.sid;
-    _slots[s.sid] = r.key;
+    _sidKeys[s.sid] = r.key;
     if (term) termPort!.bind(s.sid, key: r.key, device: r.id, term: r.app, here: r.id == data.deviceId());
     _starts[s.sid] = _Start(s.sid);
     _releaseUnlockBusy(r);
@@ -5562,11 +5642,13 @@ class MainState extends ChangeNotifier {
     recorder.attach(rs, () => _metaOf(r, rs), restore: r.lastSid == null);
     // A tidy that was waiting when the app last went: its original comes back once.
     if (r.lastSid == null) {
-      for (final back in [_tidyHeld.take(r.key), _voiceHeld.take(r.key)]) {
-        if (back == null) continue;
-        rs.composer.keepNow(back);
-        rs.composer.open = true;
-      }
+      final back = _tidyHeld.take(r.key);
+      if (back != null) rs.composer.keepNow(back, said: true);
+      // A hold the app quit in the middle of (voice-keep).
+      final said = _voiceHeld.take(r.key);
+      if (said != null) rs.composer.keepNow(said, said: true);
+      // Said and never sent, from before (a restart, a session that ended): back in sight.
+      if (rs.composer.said && rs.composer.draft.isNotEmpty && rs.composerAllowed) rs.composer.open = true;
     }
     rs.composer.recall = () => [for (final e in recallOf(rs)) e.text];
     if (prof.name != null) _log('rapp: app 配置「${prof.name}」');
@@ -5593,7 +5675,7 @@ class MainState extends ChangeNotifier {
         return;
       }
       final original = _endTidy(s.sid);
-      if (original != null) remote[s.sid]?.composer.keepNow(original); // the record's draft keeps it
+      if (original != null) remote[s.sid]?.composer.keepNow(original, said: true); // the record's draft keeps it
       remote.remove(s.sid)?.dispose();
       _forgetAppRules(s.sid);
       _starts.remove(s.sid);
@@ -5664,7 +5746,12 @@ class MainState extends ChangeNotifier {
       appName: r.appName,
       run: r.run,
       windowId: w,
-      windowTitle: w == null ? null : rs!.windows.where((x) => x.id == w).firstOrNull?.title,
+      windowTitle: w == null
+          ? null
+          : switch (rs!.windows.where((x) => x.id == w).firstOrNull?.title) {
+              final t? => shownWindowTitle(r.id, r.app, t),
+              null => null,
+            },
       projects: [for (final p in projectsOf(r.key)) p.name],
       project: _recordProject,
     );
@@ -6574,6 +6661,31 @@ class MainState extends ChangeNotifier {
     } catch (e) {
       if (!_disposed) say(localTermWords(e));
     }
+  }
+
+  /// 「复位窗口」 of this machine's text terminal [term] (SF-261211-03); what happened is the hint.
+  Future<void> resetLocalTerm(String term) async {
+    final m = monitor;
+    if (m == null) return;
+    try {
+      await m.termReset(term);
+      if (!_disposed) say(termResetDone);
+    } catch (e) {
+      if (!_disposed) say(localTermWords(e));
+    }
+  }
+
+  /// The text terminal [key] is open and live here: its window can be put back from its view (SF-261211-03).
+  bool canResetTerm(String key) {
+    final r = _records[key], sid = r?.sid;
+    return r != null && isPtyTerm(r.app) && r.phase == Phase.live && sid != null && termPort?.owns(sid) == true;
+  }
+
+  /// 「复位窗口」 of the open text terminal [key]: through its view, so the size it ends at is the one looked at here.
+  void resetTermWindow(String key) {
+    final sid = _records[key]?.sid, tp = termPort;
+    if (sid == null || tp == null || !tp.owns(sid)) return say(linkGone);
+    say(tp.reset(sid) ?? termResetDone);
   }
 
   /// Opens a text terminal window on [id], then switches to it without waiting for the session to connect; a
@@ -8005,9 +8117,9 @@ class MainState extends ChangeNotifier {
     if (d == null) return;
     d
       ..target = _dictationTarget
-      ..slot = slotOf
-      ..lost = linkLost
-      ..onLost = ((sid, text) => voiceKeeper(sid)?.call(text))
+      ..same = sameSession
+      ..linkDown = linkDown
+      ..onKept = ((sid, text) => voiceKeeper(sid)?.call(text))
       ..log = (line) {
         _log('rapp: dictation $line');
         syncLog('dictation', {'line': line});
@@ -9891,7 +10003,7 @@ class MainState extends ChangeNotifier {
     hub?.removeListener(_onHub);
     monitor?.removeListener(_onMonitor);
     stateSync?.removeListener(_onStateSync);
-    names?.removeListener(notifyListeners);
+    names?.removeListener(_onNames);
     names?.dispose();
     quickSync?.dispose();
     for (final p in [docSync, rulesSync, pinsSync, inputsSync]) {
@@ -10008,6 +10120,9 @@ class ScreenLine {
   final VoidCallback? onAction;
   final String? command;
 }
+
+/// The hint after 复位窗口 went out.
+const termResetDone = '窗口已复位';
 
 /// The hint when a 收起 found the terminal not answering (busy, its program's state unknown).
 const parkNoAnswerWords = '终端没有回应，稍后再试';

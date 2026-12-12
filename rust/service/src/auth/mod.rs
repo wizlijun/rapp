@@ -86,7 +86,7 @@ pub async fn give(state: &Arc<State>, cmd: &Value) -> Value {
         |e| {
             let mut v = err(&e);
             if e.starts_with("unknown device: ") {
-                let names: Vec<String> = state.paired.list().iter().map(|(fp, name)| shown(name, fp)).collect();
+                let names: Vec<String> = state.paired.list().iter().map(|(fp, name)| shown(&crate::pipe::paired_name(state, fp).unwrap_or_else(|| name.clone()), fp)).collect();
                 v["known"] = json!(names);
             }
             v
@@ -224,7 +224,7 @@ fn take_from(state: &State, to: &str) -> Result<Value, String> {
         None => p.dir == to || is_own(state, to),
         Some(fp) => {
             !to.is_empty()
-                && (p.name == to || p.dir == to || state.paired.name_of(fp).as_deref() == Some(to) || start.as_ref().is_some_and(|s| fp.to_string().starts_with(s)))
+                && (p.name == to || p.dir == to || state.paired.name_of(fp).as_deref() == Some(to) || crate::pipe::paired_name(state, fp).as_deref() == Some(to) || start.as_ref().is_some_and(|s| fp.to_string().starts_with(s)))
         }
     };
     let found: Vec<&Pack> = packs.iter().filter(named).collect();
@@ -298,7 +298,7 @@ pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: Peer) -> anyhow::Resul
 fn answer(state: &State, fp: &Fp, name: &str) -> Result<Value, String> {
     let _one = state.auth.lock();
     let refuse = |why: String| {
-        note(state, "refuse", &shown(&state.paired.name_of(fp).unwrap_or_else(|| name.to_string()), fp), Some(fp));
+        note(state, "refuse", &shown(&crate::pipe::paired_name(state, fp).unwrap_or_else(|| name.to_string()), fp), Some(fp));
         Err(why)
     };
     let Some(mut pack) = expire(state).into_iter().find(|p| p.fp.as_ref() == Some(fp)) else { return refuse(NO_PASS.into()) };

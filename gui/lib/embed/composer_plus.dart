@@ -189,6 +189,7 @@ class _ComposerPlusState extends State<ComposerPlus> {
               onAddPhrase: widget.onAddPhrase,
               inScope: widget.state.historyScope(),
               resetToken: widget.state.scopeEpoch,
+              deviceName: widget.state.knownName,
             ),
           ),
         ),

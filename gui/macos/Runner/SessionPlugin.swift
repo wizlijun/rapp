@@ -113,10 +113,12 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   private var banners = [Int64: String]()
   private var resignObserver: NSObjectProtocol?
   private var terminateObserver: NSObjectProtocol?
-  /// Dart's `clipboard_active`: the session in use on the stage and the one with its machine's clipboard.
-  private var clipboardWanted: (sid: Int64?, carrier: Int64?) = (nil, nil)
-  private var clipboardCtrlKeys = false
-  private var clipboardObservers: [NSObjectProtocol] = []
+  /// The clipboard (SF-261212-04), from Dart's `clipboard_active`: the session on the stage that is in use, and for
+  /// each session Dart named, its machine's carrier session, keys and `clip_set`. Which one is active also needs
+  /// rApp in front and its window key: `applyClipboard` works it out again whenever either changes.
+  private var clipStage: Int64?
+  private var clipOf = [Int64: (carrier: Int64, keys: ClipKeys, clipSet: Bool)]()
+  private var clipObservers = [NSObjectProtocol]()
   #if os(macOS)
   private weak var view: NSView?
   private var scaleObserver: NSObjectProtocol?
@@ -178,7 +180,7 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     timer?.invalidate()
     if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
     if let terminateObserver { NotificationCenter.default.removeObserver(terminateObserver) }
-    clipboardObservers.forEach { NotificationCenter.default.removeObserver($0) }
+    clipObservers.forEach { NotificationCenter.default.removeObserver($0) }
     #if os(macOS)
     if let scaleObserver { NotificationCenter.default.removeObserver(scaleObserver) }
     if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
@@ -345,9 +347,9 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     case let .moveTopLeft(sid, window):
       live[sid]?.session.moveToTopLeft(window: window)
       result(nil)
-    case let .clipboardActive(sid, carrier, ctrlKeys):
-      clipboardWanted = (sid, carrier)
-      clipboardCtrlKeys = ctrlKeys
+    case let .clipboardActive(sid, carrier, keys, clipSet):
+      clipStage = sid
+      if let sid { clipOf[sid] = (carrier ?? sid, keys, clipSet) }
       applyClipboard()
       result(nil)
     case let .pictureFocus(sid, compose, voice):
@@ -373,8 +375,9 @@ final class SessionPlugin: NSObject, FlutterPlugin {
         gateTimer = nil
         gateHeld = nil
         let step = gate.setHotkey(hotkey)
-        if let phase = step.voice, let sid = gateSid {
-          channel.invokeMethod("voice_key", arguments: ["sid": sid, "phase": phase.rawValue])
+        // Not the user's 取消: Dart keeps what was said (`interrupt`, voice-keep).
+        if step.voice != nil, let sid = gateSid {
+          channel.invokeMethod("voice_key", arguments: ["sid": sid, "phase": "interrupt"])
         }
       }
       result(nil)
@@ -491,9 +494,9 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     let current = session.lastKey
     if keysHolder == sid { releaseKeys() }
     session.close()
-    applyClipboard()
     // Focus stays within rapp: only when one of these windows had it does the main window take it.
     if wasKey { view?.window?.makeKeyAndOrderFront(nil) }
+    applyClipboard()
     let payload = detachedPayload(sid: sid, detached: false, current: current)
     channel.invokeMethod(payload.method, arguments: payload.args)
   }
@@ -557,18 +560,18 @@ final class SessionPlugin: NSObject, FlutterPlugin {
       }
       self.releaseKeys()
     }
-    // Which window has the keys decides whose copies reach this clipboard. Read once the change is over.
-    clipboardObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
-                          NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification].map { name in
-      NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-        DispatchQueue.main.async { self?.applyClipboard() }
-      }
-    }
     // Quitting (⌘Q included): A gets the releases before the connections go.
     terminateObserver = NotificationCenter.default.addObserver(
       forName: NSApplication.willTerminateNotification, object: nil, queue: .main
     ) { [weak self] _ in
       self?.releaseKeys()
+    }
+    // Which window is key, and rApp in front, decide which machine's clipboard is in use. Read once the change is over.
+    clipObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                     NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification].map { name in
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        DispatchQueue.main.async { self?.applyClipboard() }
+      }
     }
     scaleObserver = NotificationCenter.default.addObserver(
       forName: NSWindow.didChangeBackingPropertiesNotification, object: nil, queue: .main
@@ -590,6 +593,17 @@ final class SessionPlugin: NSObject, FlutterPlugin {
       forName: UIApplication.willTerminateNotification, object: nil, queue: .main
     ) { [weak self] _ in
       self?.releaseKeys()
+    }
+    // In front or not decides whether the stage's machine's clipboard is in use. Leaving counts at once (the scene
+    // is still active while it says it will not be); coming back once it is.
+    clipObservers = [UIScene.willDeactivateNotification, UIApplication.willResignActiveNotification].map { name in
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        self?.applyClipboard(leaving: true)
+      }
+    } + [UIScene.didActivateNotification, UIApplication.didBecomeActiveNotification].map { name in
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        self?.applyClipboard()
+      }
     }
     #endif
   }
@@ -734,7 +748,11 @@ final class SessionPlugin: NSObject, FlutterPlugin {
       DispatchQueue.main.asyncAfter(deadline: .now() + VoiceKeyGate.holdDelay, execute: timer)
     }
     if let phase = step.voice, let sid = gateSid {
-      channel.invokeMethod("voice_key", arguments: ["sid": sid, "phase": phase.rawValue])
+      // Only the user's Esc (a key down) drops the words; a cancel for rApp losing the keyboard (⌘Tab), a click or
+      // the like goes to Dart as `interrupt`, which keeps them in the draft (voice-keep, `userPhase` in Dart).
+      let byKey: Bool = { if case .down = input { return true } else { return false } }()
+      let name = phase == .cancel && !byKey ? "interrupt" : phase.rawValue
+      channel.invokeMethod("voice_key", arguments: ["sid": sid, "phase": name])
     }
     return step
   }
@@ -874,22 +892,33 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     applyClipboard()
   }
 
-  /// SF-261212-04: the one session whose remote copies come to this clipboard. A detached window that has the keys
-  /// is it; else the one Dart names, while the main window has the keys (iOS: Dart knows by itself).
-  private func applyClipboard() {
-    var (sid, carrier) = clipboardWanted
+  /// On main: the session in use, whose machine's clipboard follows the person (SF-261212-04). A detached window that
+  /// is key is its session's; else the stage's session (Dart's `clipboard_active`) while the main window is key; and
+  /// only while rApp is in front. iOS: the stage's session while the app is in front.
+  private func clipboardInUse(leaving: Bool) -> Int64? {
+    if leaving { return nil }
     #if os(macOS)
-    let key = NSApp.isActive ? NSApp.keyWindow : nil
-    if let key, let own = detached.first(where: { $0.value.owns(key) }) {
-      (sid, carrier) = (own.key, own.key)
-    } else if key == nil || key !== view?.window || sid.map({ detached[$0] != nil }) == true {
-      (sid, carrier) = (nil, nil)
-    }
+    guard NSApp.isActive, let key = NSApp.keyWindow else { return nil }
+    if let own = detached.first(where: { $0.value.owns(key) }) { return live[own.key] != nil ? own.key : nil }
+    guard key === view?.window, let sid = clipStage, live[sid] != nil, detached[sid] == nil else { return nil }
+    return sid
+    #else
+    let front = UIApplication.shared.connectedScenes.contains { $0.activationState == .foregroundActive }
+    guard front, let sid = clipStage, live[sid] != nil else { return nil }
+    return sid
     #endif
-    let main = carrier.flatMap { live[$0]?.session }
-    for (s, entry) in live {
-      entry.session.setClipboard(active: s == carrier, via: s == sid && sid != carrier ? main : nil,
-                                 ctrlKeys: clipboardCtrlKeys)
+  }
+
+  /// On main: tells every session which session carries its machine's clipboard and how that machine reads keys,
+  /// and activates the in-use machine's carrier alone (one `ClipSync` per machine: the carrier's).
+  private func applyClipboard(leaving: Bool = false) {
+    let inUse = clipboardInUse(leaving: leaving)
+    let activeCarrier = inUse.map { clipOf[$0]?.carrier ?? $0 }
+    for (sid, entry) in live {
+      let info = clipOf[sid]
+      let carrier = info.flatMap { live[$0.carrier]?.session }
+      entry.session.setClipboard(carrier: carrier, keys: info?.keys ?? .mac, clipSet: info?.clipSet ?? false)
+      entry.session.clipSync.setActive(sid == activeCarrier)
     }
   }
 
@@ -953,6 +982,7 @@ final class SessionPlugin: NSObject, FlutterPlugin {
       live[sid] = nil
       hidden[sid] = nil
       banners[sid] = nil
+      clipOf[sid] = nil
       secure.remove(sid)
       #if os(macOS)
       panels.removeValue(forKey: sid)?.cancel(nil)

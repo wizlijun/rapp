@@ -3,9 +3,10 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../embed/session_copy.dart';
 import '../embed/session_port.dart';
@@ -28,6 +29,9 @@ const nothingToPaste = '剪贴板里没有能贴的东西';
 const attachFailed = '附件没能加上';
 const pickFailed = '没有加上，再试一次';
 const termOver = '那个终端已经结束';
+
+/// 复位窗口 on a device whose rApp predates it (proto 4).
+const termResetTooOld = '这台设备的 rApp 太旧，不能复位窗口：先升级它';
 const termTabOver = '那个标签已经结束，没有贴进去';
 const sendCancelled = '已取消';
 
@@ -129,9 +133,9 @@ class _Term {
   /// The pane the last send of the writing panel went into.
   String? sentTo;
 
-  /// The pieces so far of what a program is copying; [clipOver]: it grew past [maxPaste] and is not wanted.
+  /// What a program is copying (OSC 52) so far, and its UTF-8 bytes.
   final clip = StringBuffer();
-  bool clipOver = false;
+  int clipBytes = 0;
 }
 
 class TermSessionPort extends SessionPort {
@@ -147,19 +151,21 @@ class TermSessionPort extends SessionPort {
       Future<void> Function(String text)? writeClipboard})
       // ignore: prefer_initializing_formals
       : _dial = dial,
-        _writeClipboard = writeClipboard ?? ((text) => Clipboard.setData(ClipboardData(text: text))),
         // ignore: prefer_initializing_formals
         _trafficEvery = trafficEvery,
         // ignore: prefer_initializing_formals
         _source = source,
         _pasted = pasted ?? (() => '${Directory.systemTemp.path}/rapp-pasted'),
-        _denied = denied ?? (() => const []);
+        _denied = denied ?? (() => const []),
+        _writeClipboard = writeClipboard ?? ((text) => Clipboard.setData(ClipboardData(text: text)));
 
   final Dial? _dial;
+
+  /// Puts text on this device's clipboard (tests replace it).
   final Future<void> Function(String text) _writeClipboard;
 
-  /// The terminal in use (`clipboard_active`): only what its programs copy comes to this device.
-  Object? _inUse;
+  /// The terminal in use on this device (`clipboard_active`): only what a program copies in it comes here (R2, R4).
+  Object? _clipInUse;
   final Duration _trafficEvery;
   final AttachSource? _source;
 
@@ -254,7 +260,10 @@ class TermSessionPort extends SessionPort {
   @override
   Future<Object?> invoke(String method, Map<String, Object?> args) async {
     final sid = args['sid'];
-    if (method == 'clipboard_active') _inUse = sid;
+    if (method == 'clipboard_active') {
+      _clipInUse = sid;
+      return null;
+    }
     if (sid == null) return null;
     switch (method) {
       case 'start':
@@ -374,7 +383,7 @@ class TermSessionPort extends SessionPort {
       case TermHello():
         t.v = m.v;
       case TermClip():
-        _clip(t, m);
+        _programCopied(t, m);
       case TermPasted():
         if (t.pastes.isEmpty) return;
         t.pastes.removeFirst().done.complete(m.ok ? null : (m.error ?? pasteFailed));
@@ -382,18 +391,18 @@ class TermSessionPort extends SessionPort {
     }
   }
 
-  /// OSC 52: written here when it is all in and its terminal is the one in use; else dropped, never kept.
-  void _clip(_Term t, TermClip m) {
-    if (!t.clipOver) {
+  /// OSC 52 (#11): a program's copy is the person's when its terminal is the one in use, and goes on this device's
+  /// clipboard once all of it is in; else it is dropped, never kept for later. Over [maxPaste] bytes it is dropped.
+  void _programCopied(_Term t, TermClip m) {
+    if (t.clipBytes <= maxPaste) {
       t.clip.write(m.data);
-      // UTF-16 units are never more than the text's UTF-8 bytes; the worker holds it to [maxPaste] of those.
-      if (t.clip.length > maxPaste) t.clipOver = true;
+      t.clipBytes += utf8.encode(m.data).length;
     }
     if (m.more) return;
-    final text = t.clipOver ? '' : t.clip.toString();
+    final text = t.clipBytes <= maxPaste ? t.clip.toString() : '';
     t.clip.clear();
-    t.clipOver = false;
-    if (text.isNotEmpty && t.sid == _inUse) unawaited(_writeClipboard(text).catchError((Object _) {}));
+    t.clipBytes = 0;
+    if (text.isNotEmpty && t.sid == _clipInUse) unawaited(_writeClipboard(text).catchError((Object _) {}));
   }
 
   bool _live(_Term t) => t.link != null && !t.disconnected && !t.closed;
@@ -439,6 +448,18 @@ class TermSessionPort extends SessionPort {
     final pane = t == null ? null : _target(t);
     if (pane == null || lines == 0 || t!.v < 3) return;
     t.link!.sendLine(wheelMsg(pane, x, y, lines));
+  }
+
+  /// 复位窗口 (SF-261211-03): the device puts the window of the pane being viewed at the top left of its screen and the
+  /// standard size, then at the size this console views it at. Null when it went out; otherwise why not.
+  String? reset(Object sid) {
+    final t = _terms[sid];
+    if (t == null || !_live(t)) return linkGone;
+    if (t.v < 4) return termResetTooOld;
+    final pane = _target(t);
+    if (pane == null) return linkGone;
+    t.link!.sendLine(resetMsg(pane));
+    return null;
   }
 
   /// Only the keys the writing panel sends (macOS key codes); the modifiers are not used.

@@ -1,171 +1,213 @@
-// SF-261212-07: what was said is never lost to a dropped link, a reconnect (that works or not), a switch of device,
-// or a restart of the app.
+// SF-261212-07 语音输入断线重连不丢内容 (voice-keep): every path a hold to talk can take when the link goes — the drop,
+// a reconnect that works, one that fails, a switch to another session, the app quitting — loses nothing that was said.
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/embed/composer_panel.dart' show composerLayer;
 import 'package:rapp/embed/dictation.dart';
+import 'package:rapp/embed/remote_session.dart';
 import 'package:rapp/embed/flutter_editor.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/embed/voice_button.dart';
-import 'package:rapp/embed/voice_input.dart';
+import 'package:rapp/embed/voice_input.dart' show VoiceStart;
 import 'package:rapp/embed/voice_key_gate.dart';
-import 'package:rapp/history/draft_store.dart';
-import 'package:rapp/history/input_recorder.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
-import 'package:rapp/ui/lifecycle.dart';
+import 'package:rapp/ui/backdrop.dart';
+import 'package:rapp/ui/disconnected_stage.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/stage.dart';
+import 'package:rapp/ui/tokens.dart';
 
 import '../embed/voice_button_test.dart' show FakeVoice;
 import '../fakes.dart';
 import 'helpers.dart';
 
-/// One run of the app on [dir].
+RemoteWindow _rw(int id) => RemoteWindow(
+      id: id,
+      parent: 0,
+      kind: WindowKind.normal,
+      title: 'w$id',
+      rect: const Rect.fromLTWH(0, 0, 400, 328),
+      titleBar: 28,
+      resizable: true,
+      focused: true,
+      texture: 42,
+      visible: const Rect.fromLTWH(0, 0, 1, 1),
+    );
+
+/// One app (a hub, its fake transport, the session port) around a [MainState] on a data dir.
 class _App {
-  _App(this.dir) {
-    var sid = 0;
+  _App(this.dir, this.voice) {
+    t = FakeTransport();
+    hub = HubClient(t);
+    port = FakeSessionPort();
     t.onSend = (m) {
+      final f = fail;
+      if (m['cmd'] == 'close') {
+        t.emit({'event': 'closed', 'sid': m['sid']});
+        return;
+      }
       if (m['cmd'] != 'open') return;
-      if (failOpen case final why?) {
-        t.emit({'event': 'error', 'req': m['req'], 'error': why});
+      if (f != null) {
+        t.emit({'event': 'error', 'error': f, 'req': m['req']});
         return;
       }
       t.emit({
-        'event': 'opened', 'sid': ++sid, 'id': m['id'], 'app': m['app'], 'path': 'lan',
+        'event': 'opened', 'sid': nextSid++, 'id': m['id'], 'app': m['app'], 'path': 'lan',
         'port': 5001, 'token': 'tk', 'req': m['req'],
       });
     };
-    t.emit({
-      'event': 'hosts',
-      'hosts': [
-        {'id': '111', 'name': 'mini'},
-        {'id': '222', 'name': 'studio'},
-      ],
-    });
-    state = MainState(hub: HubClient(t), data: DataDir(dir.path), prefs: UiPrefs(), port: port, voice: voice);
-    // The hub read the hosts before it listened.
-    t.emit({
-      'event': 'hosts',
-      'hosts': [
-        {'id': '111', 'name': 'mini'},
-        {'id': '222', 'name': 'studio'},
-      ],
-    });
   }
 
   final Directory dir;
-  final t = FakeTransport();
-  final port = FakeSessionPort();
-  final voice = FakeVoice();
-  late final MainState state;
-  String? failOpen;
+  final FakeVoice voice;
+  late final FakeTransport t;
+  late final HubClient hub;
+  late final FakeSessionPort port;
+  late MainState s;
+  int nextSid = 1;
 
-  SessionRecord get record => state.recordFor('111/Safari')!;
+  /// The next open fails with this hub error.
+  String? fail;
 
-  Future<void> show(WidgetTester tester) async {
-    await tester.pumpWidget(wrap(SizedBox(width: 1000, height: 700, child: Stage(state: state, composerEditor: FlutterEditor.new))));
-    await _settle(tester);
+  Future<void> start() async {
+    t.emit({
+      'event': 'hosts',
+      'hosts': [
+        {'id': '111', 'name': 'mini'},
+      ],
+    });
+    await Future<void>.delayed(Duration.zero);
+    s = MainState(hub: hub, data: DataDir(dir.path), prefs: UiPrefs(), port: port, voice: voice);
   }
 
-  /// Opens Safari on [device]; its first picture comes.
-  Future<void> open(WidgetTester tester, [String device = '111']) async {
-    unawaited(state.openOrSwitch(device, 'Safari', 'Safari'));
-    await _settle(tester);
-    picture(state.recordFor('$device/Safari')!.sid!);
-    await _settle(tester);
-  }
-
-  void picture(Object sid) {
-    port.emit(ReadyEvent(sid, 'Safari'));
-    port.emit(WindowsEvent(sid, [
-      const RemoteWindow(
-        id: 7, parent: 0, kind: WindowKind.normal, title: 'w', rect: Rect.fromLTWH(0, 0, 400, 328), titleBar: 28,
-        resizable: true, focused: false, texture: 7, visible: Rect.fromLTWH(0, 0, 1, 1),
-      ),
-    ]));
-  }
-
-  Future<void> drop(WidgetTester tester, [String reason = 'connection closed']) async {
-    port.emit(DisconnectedEvent(record.sid!, reason));
-    await _settle(tester);
-  }
-
-  /// A reconnect up to the swap onto the new session.
-  Future<void> reconnect(WidgetTester tester) async {
-    unawaited(state.reconnect('111/Safari'));
-    await _settle(tester);
-    if (record.phase == Phase.live) picture(record.sid!);
-    await _settle(tester);
-  }
-
-  List<Object?> get sends => [for (final c in port.calls) if (c.$1 == 'composer_send') (c.$2['sid'], c.$2['pieces'])];
-  String get draft => state.currentRemote!.composer.draftText;
-
-  bool _gone = false;
-
-  Future<void> quit(WidgetTester tester) async {
-    if (_gone) return;
-    _gone = true;
-    await tester.pumpWidget(const SizedBox());
-    state.stopReconnectCurrent();
-    state.dispose();
-    await _settle(tester);
-  }
-}
-
-void unawaited(Future<void> f) {}
-
-Future<void> _settle(WidgetTester tester) async {
-  for (var i = 0; i < 4; i++) {
-    await tester.pump(const Duration(milliseconds: 60));
-  }
-}
-
-final _hold = find.byKey(const Key('voice-hold'));
-final _bubble = find.byKey(const Key('voice-panel'));
-
-Future<TestGesture> _press(WidgetTester tester) async {
-  final g = await tester.startGesture(tester.getCenter(_hold));
-  await tester.pump();
-  await tester.pump(const Duration(milliseconds: 240));
-  return g;
-}
-
-Future<void> _lift(WidgetTester tester, TestGesture g) async {
-  await g.up();
-  await _settle(tester);
-  await tester.pump(const Duration(milliseconds: 400));
-}
-
-void _say(FakeVoice v, String words) {
-  v.stopResult = words;
-  v.partial(words);
+  List<(Object?, Object?)> sends() => [
+        for (final c in port.calls)
+          if (c.$1 == 'composer_send') (c.$2['sid'], c.$2['pieces']),
+      ];
 }
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
   late Directory tmp;
-  setUp(() => tmp = Directory.systemTemp.createTempSync('voice_keep'));
-  tearDown(() => tmp.deleteSync(recursive: true));
+  late FakeVoice voice;
+  late _App a;
 
-  void phone(String name, Future<void> Function(WidgetTester tester, _App app) body) =>
-      testWidgets(name, (tester) async {
+  Future<void> flush() => Future<void>.delayed(Duration.zero);
+
+  /// Lets the input record's file work finish: real IO (runAsync) and the test's own clock and microtasks, in turns.
+  Future<void> settle(WidgetTester tester) async {
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  setUp(() async {
+    tmp = Directory.systemTemp.createTempSync('voice_keep_test');
+    voice = FakeVoice();
+    a = _App(tmp, voice);
+    await a.start();
+  });
+
+  tearDown(() {
+    a.s.dispose();
+    tmp.deleteSync(recursive: true);
+  });
+
+  Widget stage(MainState s) => wrap(SizedBox(
+        width: 1000,
+        height: 700,
+        child: Backdrop(theme: RappTheme.matrix, child: Stage(state: s, composerEditor: FlutterEditor.new)),
+      ));
+
+  /// Opens [app] on the stage and gives it its first picture: sid [a.nextSid] as it was.
+  Future<int> open(WidgetTester tester, {String app = 'Safari', _App? on}) async {
+    final x = on ?? a;
+    final sid = x.nextSid;
+    await tester.runAsync(() async {
+      x.s.openOrSwitch('111', app, app);
+      for (var i = 0; i < 4; i++) {
+        await flush();
+      }
+    });
+    await tester.pump();
+    x.port.emit(ReadyEvent(sid, app));
+    x.port.emit(WindowsEvent(sid, [_rw(5)]));
+    await tester.pump();
+    await tester.pump();
+    return sid;
+  }
+
+  /// 重连 by hand (the automatic retry is stopped first, so no timer is left over), and the new session's first
+  /// picture, which swaps it in. Returns the new sid.
+  Future<int> reconnect(WidgetTester tester, {bool picture = true}) async {
+    a.s.stopReconnectCurrent();
+    final sid = a.nextSid;
+    await tester.runAsync(() async {
+      a.s.reconnectCurrent();
+      for (var i = 0; i < 4; i++) {
+        await flush();
+      }
+    });
+    await tester.pump();
+    if (picture) {
+      a.port.emit(ReadyEvent(sid, a.s.currentRecord!.app));
+      a.port.emit(WindowsEvent(sid, [_rw(5)]));
+      await tester.pump();
+      await tester.pump();
+    }
+    return sid;
+  }
+
+  final hold = find.byKey(const Key('voice-hold'));
+  final bubble = find.byKey(const Key('voice-panel'));
+
+  Future<TestGesture> press(WidgetTester tester) async {
+    final g = await tester.startGesture(tester.getCenter(hold));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 240));
+    return g;
+  }
+
+  Future<void> lift(WidgetTester tester, TestGesture g) async {
+    await g.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 120));
+  }
+
+  void iosTest(String name, Future<void> Function(WidgetTester) body) => testWidgets(name, (tester) async {
         debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-        tester.view.physicalSize = const Size(1200, 900);
-        tester.view.devicePixelRatio = 1;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (c) async => null);
         try {
-          final app = _App(tmp);
-          await _settle(tester);
-          await app.show(tester);
-          await app.open(tester);
-          await body(tester, app);
-          await app.quit(tester);
-          await tester.pump(const Duration(seconds: 20));
+          tester.view.physicalSize = const Size(1200, 900);
+          tester.view.devicePixelRatio = 1;
+          await body(tester);
+          // Nothing left waiting: a frozen record's retry, a hint's timer.
+          a.s.stopReconnectCurrent();
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump(const Duration(seconds: 10));
+        } finally {
+          tester.view.reset();
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
+          debugDefaultTargetPlatformOverride = null;
+        }
+      });
+
+  void macTest(String name, Future<void> Function(WidgetTester) body) => testWidgets(name, (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+        try {
+          tester.view.physicalSize = const Size(1200, 900);
+          tester.view.devicePixelRatio = 1;
+          await body(tester);
+          a.s.stopReconnectCurrent();
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump(const Duration(seconds: 10));
         } finally {
           tester.view.reset();
           debugDefaultTargetPlatformOverride = null;
@@ -173,255 +215,431 @@ void main() {
       });
 
   group('断线', () {
-    phone('a drop in the middle of a sentence: the hold stays, what comes after is taken down too', (tester, app) async {
-      final g = await _press(tester);
-      _say(app.voice, '前半句');
+    iosTest('holding when the link drops: the bubble stays, the words go on, the release puts them in the panel',
+        (tester) async {
+      await tester.pumpWidget(stage(a.s));
+      await open(tester);
+      final g = await press(tester);
+      voice.partial('今天先');
       await tester.pump();
-      await app.drop(tester);
-      expect(app.record.frozen, isTrue);
-      expect(_bubble, findsOneWidget, reason: 'the voice window stays');
-      expect(app.voice.cancelled, isFalse);
-      _say(app.voice, '前半句，后半句');
-      await _lift(tester, g);
-      expect(app.draft, '前半句，后半句');
-      expect(app.state.currentRemote!.composer.open, isTrue);
-      expect(app.sends, isEmpty);
+      a.port.emit(const DisconnectedEvent(1, 'connection closed'));
+      await tester.pump();
+      await tester.pump();
+      expect(a.s.currentRecord!.frozen, isTrue);
+      expect(bubble, findsOneWidget, reason: 'the hold is not remounted by the drop');
+      expect(voice.cancelled, isFalse);
+      voice.partial('今天先把报告写完');
+      voice.stopResult = '今天先把报告写完';
+      await lift(tester, g);
+      final c = a.s.currentRemote!.composer;
+      expect(c.draft, '今天先把报告写完');
+      expect(c.open, isTrue);
+      expect(c.said, isTrue);
+      expect(a.sends(), isEmpty);
+      expect(find.text(voiceBlocked), findsOneWidget);
     });
 
-    phone('a reason that is not retried: the stage still stays while words wait', (tester, app) async {
-      final g = await _press(tester);
-      _say(app.voice, '别丢');
+    iosTest('a drop that does not retry by itself keeps the stage while the panel holds words; without, as before',
+        (tester) async {
+      await tester.pumpWidget(stage(a.s));
+      await open(tester);
+      a.s.currentRemote!.composer
+        ..draft = '还没发的话'
+        ..open = true;
       await tester.pump();
-      await app.drop(tester, 'something odd');
-      expect(app.record.frozen, isTrue);
-      await _lift(tester, g);
-      expect(app.draft, '别丢');
+      a.port.emit(const DisconnectedEvent(1, 'host says: app quit'));
+      await tester.pump();
+      expect(a.s.currentRecord!.frozen, isTrue);
+      expect(find.byType(DisconnectedStage), findsNothing);
+      expect(find.byKey(const Key('offline-bar')), findsOneWidget);
+      expect(a.s.currentRemote!.composer.draft, '还没发的话');
+      expect(a.s.currentRemote!.composer.open, isTrue);
+
+      // Nothing in the panel: the disconnected stage, as before.
+      await open(tester, app: 'Notes');
+      a.port.emit(const DisconnectedEvent(2, 'host says: app quit'));
+      await tester.pump();
+      expect(a.s.currentRecord!.frozen, isFalse);
+      expect(find.byType(DisconnectedStage), findsOneWidget);
     });
 
-    phone('the recogniser stops with the link down: the words stay', (tester, app) async {
-      final g = await _press(tester);
-      _say(app.voice, '听到一半');
+    iosTest('the password, the user\'s own disconnect: the disconnected stage still comes; the words stay in the draft',
+        (tester) async {
+      await tester.pumpWidget(stage(a.s));
+      await open(tester);
+      a.s.currentRemote!.composer
+        ..draft = '还没发的话'
+        ..open = true;
+      a.port.emit(const DisconnectedEvent(1, 'bad password'));
       await tester.pump();
-      await app.drop(tester);
-      app.voice.onError!('failed');
-      await _settle(tester);
-      expect(app.draft, '听到一半');
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text(voiceKept), findsOneWidget);
-      await g.up();
+      expect(a.s.currentRecord!.frozen, isFalse);
+      expect(find.byType(DisconnectedStage), findsOneWidget);
+      expect(a.s.currentRemote!.composer.draft, '还没发的话');
     });
 
-    phone('the recogniser cannot start with the link down: it says nothing was taken down', (tester, app) async {
-      await app.drop(tester);
-      app.voice.startResult = VoiceStart.unavailable;
-      final g = await _press(tester);
-      await _lift(tester, g);
+    iosTest('offline, a recogniser that will not start says 断线中，这段没记下', (tester) async {
+      await tester.pumpWidget(stage(a.s));
+      await open(tester);
+      a.port.emit(const DisconnectedEvent(1, 'connection closed'));
+      await tester.pump();
+      voice.startResult = VoiceStart.unavailable;
+      final g = await press(tester);
+      await lift(tester, g);
       expect(find.text(voiceOfflineMissed), findsOneWidget);
+    });
+
+    iosTest('offline, a recogniser that stops mid-hold: what it heard goes into the panel', (tester) async {
+      await tester.pumpWidget(stage(a.s));
+      await open(tester);
+      a.port.emit(const DisconnectedEvent(1, 'connection closed'));
+      await tester.pump();
+      final g = await press(tester);
+      voice.partial('听到的半句');
+      await tester.pump();
+      voice.onError!('failed');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(a.s.currentRemote!.composer.draft, '听到的半句');
+      expect(a.s.currentRemote!.composer.open, isTrue);
+      expect(find.text(voiceKept), findsOneWidget);
+      expect(a.sends(), isEmpty);
+      await lift(tester, g);
+
+      // Nothing heard: offline, it says so plainly.
+      final g2 = await press(tester);
+      voice.onError!('failed');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text(voiceOfflineMissed), findsOneWidget);
+      await lift(tester, g2);
     });
   });
 
   group('重连成功', () {
-    phone('the swap happens under the finger: the hold goes on and sends to the new session', (tester, app) async {
-      final g = await _press(tester);
-      _say(app.voice, '前半句');
+    iosTest('still holding when the new session takes the stage: the hold goes on, the release sends to it',
+        (tester) async {
+      await tester.pumpWidget(stage(a.s));
+      await open(tester);
+      final g = await press(tester);
+      voice.partial('接着说');
+      a.port.emit(const DisconnectedEvent(1, 'connection closed'));
       await tester.pump();
-      await app.drop(tester);
-      await app.reconnect(tester);
-      expect(app.record.sid, 2);
-      expect(app.record.frozen, isFalse);
-      expect(_bubble, findsOneWidget);
-      expect(app.voice.cancelled, isFalse);
-      _say(app.voice, '前半句后半句');
-      await _lift(tester, g);
-      final sent = app.port.calls.singleWhere((c) => c.$1 == 'composer_send').$2;
-      expect(sent['sid'], 2);
-      expect(sent['pieces'], [
-        {'text': '前半句后半句'},
+      final fresh = await reconnect(tester);
+      expect(a.s.currentRemote!.sid, fresh);
+      expect(bubble, findsOneWidget, reason: 'the new sid does not remount the hold');
+      expect(voice.cancelled, isFalse);
+      voice.stopResult = '接着说完了';
+      await lift(tester, g);
+      expect(a.sends().single.$1, fresh);
+      expect(a.sends().single.$2, [
+        {'text': '接着说完了'},
       ]);
     });
 
-    phone('words said while it was down are in the new session\'s panel, to be sent', (tester, app) async {
-      await app.drop(tester);
-      final g = await _press(tester);
-      _say(app.voice, '断线时说的');
-      await _lift(tester, g);
-      await app.reconnect(tester);
-      expect(app.record.sid, 2);
-      expect(app.draft, '断线时说的');
-      expect(app.state.currentRemote!.composer.open, isTrue);
+    iosTest('what was said while offline is in the new session\'s panel, open, and is not sent by itself',
+        (tester) async {
+      await tester.pumpWidget(stage(a.s));
+      await open(tester);
+      a.port.emit(const DisconnectedEvent(1, 'connection closed'));
+      await tester.pump();
+      final g = await press(tester);
+      voice.stopResult = '断线时说的';
+      await lift(tester, g);
+      final fresh = await reconnect(tester);
+      final c = a.s.currentRemote!.composer;
+      expect(a.s.currentRemote!.sid, fresh);
+      expect(c.draft, '断线时说的');
+      expect(c.open, isTrue);
+      expect(c.said, isTrue);
+      expect(a.sends(), isEmpty);
+    });
+
+    iosTest('after the password: the panel that held words comes back open', (tester) async {
+      await tester.pumpWidget(stage(a.s));
+      await open(tester);
+      a.s.currentRemote!.composer
+        ..draft = '还没发的话'
+        ..open = true;
+      a.port.emit(const DisconnectedEvent(1, 'password required'));
+      await tester.pump();
+      expect(find.byType(DisconnectedStage), findsOneWidget);
+      await reconnect(tester);
+      expect(a.s.currentRemote!.composer.draft, '还没发的话');
+      expect(a.s.currentRemote!.composer.open, isTrue);
     });
   });
 
   group('重连失败', () {
-    for (final why in ['timed out', 'something odd']) {
-      phone('it fails ($why): the words and the panel stay', (tester, app) async {
-        app.failOpen = why;
-        await app.drop(tester);
-        final g = await _press(tester);
-        _say(app.voice, '不能白说');
-        await _lift(tester, g);
-        await app.reconnect(tester);
-        expect(app.record.phase, Phase.disconnected);
-        expect(app.record.frozen, isTrue);
-        expect(app.draft, '不能白说');
-        expect(find.byKey(const Key('composer-open')), findsOneWidget);
-        expect(app.state.currentRemote!.composer.open, isTrue);
-      });
-    }
+    iosTest('a retry that fails for a reason that does not retry: the stage, the panel and the words stay', (tester) async {
+      await tester.pumpWidget(stage(a.s));
+      await open(tester);
+      a.port.emit(const DisconnectedEvent(1, 'connection closed'));
+      await tester.pump();
+      final g = await press(tester);
+      voice.stopResult = '没白说';
+      await lift(tester, g);
+      a.fail = 'host says: app quit';
+      await reconnect(tester, picture: false);
+      expect(a.s.currentRecord!.frozen, isTrue);
+      expect(find.byType(DisconnectedStage), findsNothing);
+      expect(a.s.currentRemote!.composer.draft, '没白说');
+      expect(a.s.currentRemote!.composer.open, isTrue);
+    });
 
-    phone('it fails in the middle of a sentence: the hold goes on', (tester, app) async {
-      final g = await _press(tester);
-      _say(app.voice, '一');
-      app.failOpen = 'timed out';
-      await app.drop(tester);
-      await app.reconnect(tester);
-      expect(_bubble, findsOneWidget);
-      _say(app.voice, '一二');
-      await _lift(tester, g);
-      expect(app.draft, '一二');
+    iosTest('a retry that fails offline: still frozen, words kept; held through it, the release keeps them too',
+        (tester) async {
+      await tester.pumpWidget(stage(a.s));
+      await open(tester);
+      final g = await press(tester);
+      voice.partial('一直按着');
+      a.port.emit(const DisconnectedEvent(1, 'connection closed'));
+      await tester.pump();
+      a.fail = 'offline';
+      await reconnect(tester, picture: false);
+      expect(a.s.currentRecord!.frozen, isTrue);
+      expect(bubble, findsOneWidget);
+      voice.stopResult = '一直按着说完';
+      await lift(tester, g);
+      expect(a.s.currentRemote!.composer.draft, '一直按着说完');
+      expect(a.sends(), isEmpty);
     });
   });
 
   group('切换设备', () {
-    phone('a switch in the middle of a sentence: the words are in the panel they were said to', (tester, app) async {
-      await app.open(tester, '222');
-      app.state.select('111/Safari');
-      await _settle(tester);
-      final g = await _press(tester);
-      _say(app.voice, '说给 mini 的');
+    iosTest('switching to another session mid-hold: the words go to the first one\'s panel, unsent', (tester) async {
+      await tester.pumpWidget(stage(a.s));
+      final notes = await open(tester, app: 'Notes');
+      await open(tester);
+      final g = await press(tester);
+      voice.partial('说到一半');
       await tester.pump();
-      app.state.select('222/Safari');
-      await _settle(tester);
-      expect(app.draft, '', reason: 'not the other device\'s');
-      app.state.select('111/Safari');
-      await _settle(tester);
-      expect(app.draft, '说给 mini 的');
-      expect(app.state.currentRemote!.composer.open, isTrue);
-      expect(app.sends, isEmpty);
-      await g.up(); // the finger's late lift finds nothing to release
-      await _settle(tester);
-      expect(app.sends, isEmpty);
+      a.s.select('111/Notes');
+      await tester.pump();
+      await tester.pump();
+      expect(a.s.currentRemote!.sid, notes);
+      final safari = a.s.remoteOfRecord(a.s.recordFor('111/Safari')!)!.composer;
+      expect(safari.draft, '说到一半');
+      expect(safari.open, isTrue);
+      expect(a.s.currentRemote!.composer.draft, '');
+      expect(a.sends(), isEmpty);
+      expect(a.s.hint, '刚才说的话放进了 Safari 的输入框');
+      await g.up();
+      await tester.pump();
+    });
+
+    iosTest('the session ends mid-hold: the words wait in its draft and are in the panel when it opens again',
+        (tester) async {
+      await tester.pumpWidget(stage(a.s));
+      await open(tester);
+      final g = await press(tester);
+      voice.partial('会话没了也留着');
+      await tester.pump();
+      a.s.endCurrent(); // 结束会话 from elsewhere while the finger is still down
+      a.port.emit(const ClosedEvent(1, 'closed'));
+      await tester.pump();
+      await tester.pump();
+      expect(a.s.recordFor('111/Safari'), isNull);
+      await settle(tester);
+      await g.up();
+      await tester.pump();
+      await open(tester);
+      expect(a.s.currentRemote!.composer.draft, '会话没了也留着');
+      expect(a.s.currentRemote!.composer.open, isTrue);
+    });
+  });
+
+  group('手机卡片', () {
+    iosTest('a reply that did not go waits in the panel of its session, open or not yet open', (tester) async {
+      await tester.pumpWidget(stage(a.s));
+      a.s.keepSaid('111/Safari', '卡片上说的'); // what a card does when its reply does not go
+      await tester.pump();
+      await settle(tester);
+      expect(a.s.hint, '会话已经结束，刚才说的话下次打开它时在输入框里');
+      await open(tester);
+      expect(a.s.currentRemote!.composer.draft, '卡片上说的');
+      expect(a.s.currentRemote!.composer.open, isTrue);
+      a.s.keepSaid('111/Safari', '又说一句');
+      await settle(tester); // the open panel's editor takes it, and its copy follows
+      expect(a.s.currentRemote!.composer.draft, '卡片上说的\n又说一句');
     });
   });
 
   group('App 重启', () {
-    Future<_App> again(WidgetTester tester) async {
-      final app = _App(tmp);
-      await _settle(tester);
-      await app.show(tester);
-      await app.open(tester);
-      return app;
-    }
-
-    phone('words that did not go are back in the panel', (tester, app) async {
-      await app.drop(tester);
-      final g = await _press(tester);
-      _say(app.voice, '重启也在');
-      await _lift(tester, g);
-      await app.quit(tester);
-      final next = await again(tester);
-      expect(next.draft, '重启也在');
-      expect(next.state.currentRemote!.composer.open, isTrue);
-      await next.quit(tester);
-    });
-
-    phone('quit in the middle of a sentence: what was heard is back', (tester, app) async {
-      await _press(tester);
-      _say(app.voice, '还没松手');
+    iosTest('words said and never sent are in the open panel after a restart', (tester) async {
+      await tester.pumpWidget(stage(a.s));
+      await open(tester);
+      a.port.emit(const DisconnectedEvent(1, 'connection closed'));
       await tester.pump();
-      // The process dies: nothing is released and nothing disposed before the next run reads the disk.
-      final next = await again(tester);
-      expect(next.draft, '还没松手');
-      await next.quit(tester);
+      final g = await press(tester);
+      voice.stopResult = '重启也在';
+      await lift(tester, g);
+      await settle(tester);
+      a.s.stopReconnectCurrent();
+      await tester.pumpWidget(const SizedBox());
+      final b = _App(tmp, FakeVoice()); // its own: a MainState disposes its voice
+      await tester.runAsync(b.start);
+      addTearDown(b.s.dispose);
+      await tester.pumpWidget(stage(b.s));
+      await open(tester, on: b);
+      final c = b.s.currentRemote!.composer;
+      expect(c.draft, '重启也在');
+      expect(c.open, isTrue);
+      expect(c.said, isTrue);
     });
 
-    phone('a voice send that failed with the link is kept, though the history recorded it', (tester, app) async {
-      final g = await _press(tester);
-      _say(app.voice, '发到一半断了');
-      await _lift(tester, g);
-      expect(app.sends, hasLength(1));
-      await app.drop(tester);
-      expect(app.state.currentRemote!.composer.failed.single.text, '发到一半断了');
-      await app.quit(tester);
-      final next = await again(tester);
-      expect(next.draft, '发到一半断了');
-      await next.quit(tester);
+    iosTest('the app quits in the middle of a sentence: the next open has what was said so far', (tester) async {
+      await tester.pumpWidget(stage(a.s));
+      await open(tester);
+      final g = await press(tester);
+      voice.partial('说到一半就退出了');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600)); // the backup takes it
+      // Another run of the app on the same data, as after a crash: this one never got to hand anything on.
+      final b = _App(tmp, FakeVoice()); // its own: a MainState disposes its voice
+      await tester.runAsync(b.start);
+      addTearDown(b.s.dispose);
+      await open(tester, on: b);
+      expect(b.s.currentRemote!.composer.draft, '说到一半就退出了');
+      expect(b.s.currentRemote!.composer.open, isTrue);
+      await g.up();
+      await tester.pump();
+    });
+
+    iosTest('a hold that ends normally leaves no backup behind', (tester) async {
+      await tester.pumpWidget(stage(a.s));
+      await open(tester);
+      final g = await press(tester);
+      voice.partial('发出去了');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      voice.stopResult = '发出去了';
+      await lift(tester, g);
+      expect(a.sends(), hasLength(1));
+      final held = Directory('${DataDir(tmp.path).localDir}/voice-held');
+      expect(held.existsSync() ? held.listSync() : const [], isEmpty);
     });
   });
 
-  for (final platform in [TargetPlatform.macOS, TargetPlatform.linux]) {
-    testWidgets('${platform.name}: a hotkey hold goes on over a reconnect, and its release (of the old sid) ends it', (tester) async {
-      debugDefaultTargetPlatformOverride = platform;
-      tester.view.physicalSize = const Size(1200, 900);
-      tester.view.devicePixelRatio = 1;
-      try {
-        final app = _App(tmp);
-        await _settle(tester);
-        await app.show(tester);
-        await app.open(tester);
-        app.port.emit(const VoiceKeyEvent(1, VoiceKeyPhase.start));
-        await _settle(tester);
-        _say(app.voice, '按着键说');
-        await app.drop(tester);
-        await app.reconnect(tester);
-        expect(app.record.sid, 2);
-        expect(app.voice.cancelled, isFalse);
-        app.port.emit(VoiceKeyEvent(app.record.sid!, VoiceKeyPhase.release));
-        await _settle(tester);
-        expect(app.voice.stops, 1);
-        expect(app.sends, hasLength(1));
-        await app.quit(tester);
-        await tester.pump(const Duration(seconds: 20));
-      } finally {
-        tester.view.reset();
-        debugDefaultTargetPlatformOverride = null;
-      }
+  group('电脑端快捷键', () {
+    macTest('a hotkey hold over a reconnect: the release (old sid or new) ends it and sends to the new session',
+        (tester) async {
+      await tester.pumpWidget(stage(a.s));
+      await open(tester);
+      a.s.voiceKey(1, VoiceKeyPhase.start);
+      await tester.pump();
+      await tester.pump();
+      expect(voice.starts, 1);
+      voice.partial('快捷键说的');
+      a.port.emit(const DisconnectedEvent(1, 'connection closed'));
+      await tester.pump();
+      final fresh = await reconnect(tester);
+      voice.stopResult = '快捷键说的';
+      a.s.voiceKey(1, VoiceKeyPhase.release); // native's hold began on the old sid
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(a.sends().single.$1, fresh);
+      expect(a.sends().single.$2, [
+        {'text': '快捷键说的'},
+      ]);
     });
-  }
 
-  phone('words for a session that is not open wait in its draft file for the next open', (tester, app) async {
-    app.state.keepWords('222/Safari', '卡片上说的');
-    await _settle(tester);
-    await app.open(tester, '222');
-    expect(app.draft, '卡片上说的');
-    expect(app.state.currentRemote!.composer.open, isTrue);
+    macTest('losing the keyboard (an interrupt, not the user\'s Esc) keeps the words in the panel', (tester) async {
+      await tester.pumpWidget(stage(a.s));
+      await open(tester);
+      a.s.voiceKey(1, VoiceKeyPhase.start);
+      await tester.pump();
+      voice.partial('切走了');
+      await tester.pump();
+      a.s.voiceKey(1, VoiceKeyPhase.interrupt);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(a.s.currentRemote!.composer.draft, '切走了');
+      expect(a.s.currentRemote!.composer.open, isTrue);
+      expect(a.sends(), isEmpty);
+
+      // Esc is the user's own 取消: nothing kept.
+      a.s.currentRemote!.composer.draft = '';
+      a.s.voiceKey(1, VoiceKeyPhase.start);
+      await tester.pump();
+      voice.partial('不要了');
+      await tester.pump();
+      a.s.voiceKey(1, VoiceKeyPhase.cancel);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(a.s.currentRemote!.composer.draft, '');
+    });
   });
 
-  test('豆包: words whose link went are kept; after a reconnect they go to the new session', () async {
-    final d = Dictation(channel: const MethodChannel('test/dictation'));
-    var target = 1 as Object?;
-    var down = false;
-    final sent = <(Object, String)>[], kept = <(Object, String)>[];
-    d
-      ..target = (() => target)
-      ..slot = ((sid) => 'a')
-      ..lost = ((sid) => down)
-      ..onText = ((sid, t) => sent.add((sid, t)))
-      ..onLost = ((sid, t) => kept.add((sid, t)));
-    await d.handle(const MethodCall('start', {'id': 1}));
-    down = true;
-    await d.handle(const MethodCall('text', {'id': 1, 'text': '断线时'}));
-    down = false;
-    await d.handle(const MethodCall('start', {'id': 2}));
-    target = 2;
-    await d.handle(const MethodCall('text', {'id': 2, 'text': '重连后'}));
-    expect(kept, [(1, '断线时')]);
-    expect(sent, [(2, '重连后')]);
+  group('文字终端', () {
+    // The terminal's stage puts its offline bar before the composer layer in one Stack: the bar coming must not
+    // remount the layer (and the hold in it) by shifting it one place along.
+    iosTest('the offline bar coming in front of the composer layer leaves a hold as it is', (tester) async {
+      final rs = RemoteSession(7, 'term');
+      addTearDown(rs.dispose);
+      Widget layer({required bool bar}) => wrap(SizedBox(
+            width: 1000,
+            height: 700,
+            child: Stack(children: [
+              const Positioned.fill(child: SizedBox()),
+              if (bar)
+                const Positioned(key: ValueKey('stage-offline'), top: 0, left: 0, right: 0, child: Text('网络断了，正在重连…')),
+              ...composerLayer(state: a.s, session: rs, port: a.port, editor: FlutterEditor.new),
+            ]),
+          ));
+      await tester.pumpWidget(layer(bar: false));
+      final g = await press(tester);
+      voice.partial('终端里说的');
+      await tester.pump();
+      await tester.pumpWidget(layer(bar: true));
+      await tester.pump();
+      expect(bubble, findsOneWidget);
+      expect(voice.cancelled, isFalse);
+      voice.stopResult = '终端里说的';
+      await lift(tester, g);
+      expect(a.sends().single.$2, [
+        {'text': '终端里说的'},
+      ]);
+    });
   });
 
-  test('a draft with said words is never cleared away for being old', () async {
-    final data = DataDir(tmp.path);
-    Directory(data.localDir).createSync(recursive: true);
-    File('${data.localDir}/service.json').writeAsStringSync('{"id":"dev1"}');
-    final store = DraftStore(() => data.draftsDir);
-    for (final (key, meta) in [('h/said', {'voice': true}), ('h/typed', <String, Object?>{})]) {
-      await store.save(DraftFile(key: key, text: 'x', meta: meta));
-      File(store.pathFor(key)).setLastModifiedSync(DateTime.now().subtract(const Duration(days: 30)));
-    }
-    final r = InputRecorder(data: () => data, enabled: () => true);
-    await r.sweep();
-    await r.idle();
-    expect(store.load('h/typed'), isNull, reason: 'typed and old: into the history, as before');
-    expect(store.load('h/said')?.text, 'x');
+  group('gate', () {
+    test('only the user\'s Esc cancels; a resign, a click or a setting change interrupts', () {
+      const esc = VoiceGateInput.down(53, 0);
+      expect(userPhase(esc, VoiceKeyPhase.cancel), VoiceKeyPhase.cancel);
+      expect(userPhase(VoiceGateInput.resign, VoiceKeyPhase.cancel), VoiceKeyPhase.interrupt);
+      expect(userPhase(VoiceGateInput.pointer, VoiceKeyPhase.cancel), VoiceKeyPhase.interrupt);
+      expect(userPhase(const VoiceGateInput.up(61), VoiceKeyPhase.release), VoiceKeyPhase.release);
+      expect(userPhase(VoiceGateInput.resign, null), isNull);
+    });
+  });
+
+  group('豆包', () {
+    test('words for a session that reconnected meanwhile go to its new sid; offline, into its draft', () async {
+      final d = Dictation(channel: const MethodChannel('test/dictation-keep'));
+      addTearDown(d.dispose);
+      Object? target = 1;
+      final sent = <(Object, String)>[], kept = <(Object, String)>[];
+      d
+        ..target = (() => target)
+        ..same = ((x, y) => {x, y}.difference({1, 2}).isEmpty) // 1 and 2: one session over a reconnect
+        ..linkDown = ((sid) => sid == 1 && target == null)
+        ..onText = ((sid, t) => sent.add((sid, t)))
+        ..onKept = ((sid, t) => kept.add((sid, t)));
+      await d.handle(const MethodCall('start', {'id': 1}));
+      target = 2;
+      await d.handle(const MethodCall('text', {'id': 1, 'text': '重连后'}));
+      expect(sent, [(2, '重连后')]);
+      target = 1;
+      await d.handle(const MethodCall('start', {'id': 2}));
+      target = null; // the picture lost the keys with the link
+      await d.handle(const MethodCall('text', {'id': 2, 'text': '断线时'}));
+      expect(kept, [(1, '断线时')]);
+      target = 1;
+      await d.handle(const MethodCall('start', {'id': 3}));
+      target = 9; // the user went to another live session: the clipboard keeps them, as before
+      await d.handle(const MethodCall('text', {'id': 3, 'text': '别处'}));
+      expect(sent, hasLength(1));
+      expect(kept, hasLength(1));
+    });
   });
 }

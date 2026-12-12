@@ -26,6 +26,7 @@ Future<void> requestUnlock(BuildContext context, MainState state, String device)
     context,
     store: state.unlockStore,
     device: device,
+    name: state.deviceName(device),
     windows: state.deviceOs(device) == DeviceOs.windows,
   );
   if (request != null) {
@@ -156,6 +157,7 @@ List<Widget> stageOverlays(
   if (term && rs != null) {
     final bar = rec != null && rec.frozen ? offlineBarFor(state, rec) : null;
     return [
+      // Keyed, as the composer layer's parts are: the bar coming or going never remounts the hold to talk (voice-keep).
       if (bar != null) Positioned(key: const ValueKey('stage-offline'), top: bannerTop, left: 0, right: 0, child: bar),
       ...composerLayer(
           state: state, session: rs, port: state.portOf(rs.sid)!, keyboard: keyboard, editor: editor, phoneStack: phoneStack, quick: quick),

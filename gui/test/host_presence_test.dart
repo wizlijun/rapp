@@ -16,10 +16,11 @@ HostPresence? decide({ComponentItem? host, bool online = true, bool? hasConfig, 
     decideHostPresence(
         host: host, online: online, hasConfig: hasConfig, oldService: old, configuredDir: dir, hostRow: r, profileName: name);
 
-AiTask task(String term, Map<String, int> models, {int last = 0}) => AiTask(
+AiTask task(String term, Map<String, int> models, {int last = 0, String? model}) => AiTask(
     id: 'a$term${models.keys.join()}',
     term: term,
     last: last,
+    model: model,
     byModel: [for (final e in models.entries) AiModelUse('x', e.key, AiTokens(input: e.value), null)]);
 
 void main() {
@@ -110,6 +111,13 @@ void main() {
       task('h', {'claude-sonnet-5-5': 10}, last: 200),
     ];
     expect(hostModelOf(ts, 'h'), 'Sonnet 5.5');
+  });
+  test('model_switched_inside_one_session', () {
+    // /model in the Host's own session: most of the task's tokens are still Opus, its latest model is Sonnet.
+    expect(hostModelOf([task('h', {'claude-opus-5-5': 9000, 'claude-sonnet-5-5': 10}, model: 'claude-sonnet-5-5')], 'h'),
+        'Sonnet 5.5');
+    expect(AiTask.fromJson({'id': 'a', 'model': 'claude-sonnet-5-5'})!.model, 'claude-sonnet-5-5');
+    expect(AiTask.fromJson({'id': 'a'})!.model, isNull);
   });
   test('named_only_when_a_name_is_known', () {
     expect(decide(host: comp(on: true, status: 'running'), r: row, name: 'Taichi Mori')!.named, isTrue);

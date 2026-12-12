@@ -253,6 +253,11 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                         let req = json!({"op": "front", "term": cmd["term"].as_str().unwrap_or("")});
                         crate::term::local(state, &req, Duration::from_secs(15)).await
                     }
+                    // 复位窗口 of one of this machine's terminals (SF-261211-03).
+                    "term_reset" => {
+                        let req = json!({"op": "reset", "term": cmd["term"].as_str().unwrap_or("")});
+                        crate::term::local(state, &req, Duration::from_secs(15)).await
+                    }
                     "term_saved" => crate::term::local(state, &json!({"op": "saved"}), Duration::from_secs(30)).await,
                     "term_restore" => {
                         let keys: Vec<String> = cmd["keys"]
@@ -546,7 +551,12 @@ pub(crate) fn device_of(state: &State, name: &str) -> Device {
             return Device::Local;
         }
     }
-    match crate::pipe::known_hosts(&state.home).into_iter().find(|h| h.id.to_lowercase() == name || h.name.to_lowercase() == name) {
+    // By the name shown (the center's, when it keeps one), else by the name it was added with.
+    let hosts = crate::pipe::known_hosts(&state.home);
+    let by = |f: &dyn Fn(&crate::pipe::KnownHost) -> bool| hosts.iter().find(|h| f(h)).cloned();
+    let found = by(&|h| h.id.to_lowercase() == name || h.name.to_lowercase() == name)
+        .or_else(|| by(&|h| h.saved_name.as_ref().is_some_and(|s| s.to_lowercase() == name)));
+    match found {
         Some(h) => Device::Remote(h.id, h.name),
         None => Device::Unknown,
     }

@@ -142,7 +142,7 @@ class _RappButtonState extends State<RappButton> {
   bool _hover = false;
 
   void _set(bool v) {
-    // A button taken away under the finger still gets the lift.
+    // A button taken away under the finger (a hold to talk on a session switched away) still gets the lift.
     if (mounted && _down != v) setState(() => _down = v);
   }
 

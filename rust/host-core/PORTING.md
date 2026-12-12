@@ -72,7 +72,7 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 | `Sources/rapp-host/main.swift:142-155` | `lock`: locks A, reports ok, already or failed. | `run::run`; `cli` `lock_json` (platform: `LockOps::lock`) | `host_session::lock_command_reports_ok_already_failed`, `cli::lock_json_lines` |
 | `Sources/rapp-host/main.swift:156-179` | `stay-awake`: holds the Mac awake (reason `rapp: 不锁屏`) until stdin closes or SIGTERM; Windows answers not supported. | `run::run` (prints not supported, exit 1) | `cli::host_arguments_match_swift` |
 | `Sources/rapp-host/main.swift:180-182` | `screen`: runs `ScreenPoster` (follow-the-screen spec §5). | not on Windows: several macOS accounts on one Mac; the screen has one owner on Windows | - |
-| `Sources/rapp-host/main.swift:183-185` | `app`: one `rapp app` request on stdin, one JSON line on stdout (plan 2026-12-12-rapp-app-commands-a-exec). | not on Windows yet: `rapp app` 第一期 runs on the Mac only | - |
+| `Sources/rapp-host/main.swift:183-185` | `app`: runs `runApp` (`rapp app`). | not on Windows yet: `rapp app` is macOS only in this phase | - |
 | `Sources/rapp-host/main.swift:186-227` | `serve` and its stdin commands (`quit`, `kick`, `peer`, `yield`, `probe`), exit on EOF; `--relay-input` sends input events to stdout instead of posting them and always writes JSON lines (its exit too). | `run::run`; `cli` `parse_worker_command`; `session::server` `Server` | `host_session::quit_exits_0`, `host_session::stdin_eof_exits_0`, `cli::worker_commands_match_swift` |
 | `Sources/rapp-host/MenuBarReader.swift:1-78` | Reads the app's menu bar for `menuBar` (17). | not on Windows: no menu mirror, `menuPick` ignored (spec §6.3, §6.8, §2.2) | `host_session::menu_pick_is_ignored` |
 | `Sources/rapp-host/Paster.swift:1-45` | The paster: one paste at a time, a queue behind it. | `session::clip` `paste`, paster `run` | `rules_clip::paste_session_matches_swift` |
@@ -146,12 +146,12 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 
 | Swift | Status | Fixture test |
 |---|---|---|
-| `AppActions/AppProfile.swift` | macOS only for now (`rapp app` 第一期 runs on the Mac only, plan 2026-12-12-rapp-app-commands-a-exec): the three apps' parameters from `gui/assets/app_actions.json`, which text an app refuses, its conversation name and busy signs | - |
+| `AppActions/AppProfile.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
+| `AppActions/ReplyWatch.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
+| `AppActions/SendTransaction.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
+| `AppActions/Turns.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
+| `AppActions/UITree.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
 | `AppActions/AppRequest.swift` | macOS only for now (`rapp app` 第一期, plan 2026-12-12-rapp-app-commands-a-exec): one `rapp-host app` request (ls / send / wait / read), its exit code and reply fields (plan §回话约定): checks before acting, restores a minimized window only when nobody is around and puts it back, watches for the reply until done or time is up | - |
-| `AppActions/ReplyWatch.swift` | macOS only for now (`rapp app` 第一期, plan 2026-12-12-rapp-app-commands-a-exec): waiting for the reply to a sent message, done after three steady reads or 10 quiet seconds for an app with no busy sign; another conversation or someone else's message stops it; a read cut short never counts | - |
-| `AppActions/SendTransaction.swift` | macOS only for now (`rapp app` 第一期, plan 2026-12-12-rapp-app-commands-a-exec): sending one message into an app's open conversation: checks before each step, writes once (a typed message once more when nobody is around; typed 16 characters at a time, stopping when a person acts or the box loses the focus), clears only its own words, never acts on a read cut short, presses send at most once and looks for the new turn | - |
-| `AppActions/Turns.swift` | macOS only for now (`rapp app` 第一期, plan 2026-12-12-rapp-app-commands-a-exec): cutting a window into turns for the three layouts, and finding the reply after the message that was sent | - |
-| `AppActions/UITree.swift` | macOS only for now (`rapp app` 第一期, plan 2026-12-12-rapp-app-commands-a-exec): the accessibility tree, finding elements, reading the words, comparing what was written, matching a conversation by its whole name | - |
 | `Clipboard.swift` | ported → `clipboard` | `rules_clip::clip_rules_match_swift` |
 | `Console.swift` | macOS only (several accounts on one Mac, multi-account spec §4; a Windows host has `SessionDisconnected`) | - |
 | `HoldGate.swift` | macOS only (input for the screen's owner, held 3 s after a possible login, and `DownTracker`: every key, button or modifier down gets its up on that screen only; follow-the-screen spec §5) | - |
@@ -159,7 +159,7 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 | `DataPaths.swift` | ported in part → `transfers` (`transfer_dir`), `lock` (`unlock_lock_file`); the data root itself comes from platform: `Platform::data_root` | `transfers::transfer_dir_prefers_rapp_downloads` |
 | `Deflate.swift` | ported → `deflate` | `deflate::script_matches_swift` |
 | `Desktop.swift` | ported → `desktop` | `rules_windows::desktop_matches_swift` |
-| `FileLock.swift` | ported → `lock` (`with_unlock_lock`); the bounded wait `exclusive(at:waitingAtMost:)` serves `rapp app` only, macOS only for now | `rules_lock::two_typists_do_not_overlap` |
+| `FileLock.swift` | ported → `lock` (`with_unlock_lock`) | `rules_lock::two_typists_do_not_overlap` |
 | `FocusPane.swift` | ported → `focus::pane` | `rules_focus::focus_pane_matches_swift` |
 | `FocusTracker.swift` | ported → `focus::tracker` | `rules_focus::focus_tracker_matches_swift` |
 | `FrameMark.swift` | controller only, not ported | - |
@@ -199,7 +199,7 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 | `UpdateGate.swift` | controller only, not ported | - |
 | `WeakTier.swift` | ported → `pacing` | `pacing::weak_tier_matches_swift` |
 | `Windows.swift` | ported → `wintable` | `rules_windows::window_table_matches_swift` |
-| `WorkerCLI.swift` | ported → `cli` (host half; no client arguments, `WorkerOutput`, `TakeoverGate`, `runsWhatItOpens` or the macOS-only `app`) | `cli::host_arguments_match_swift` |
+| `WorkerCLI.swift` | ported → `cli` (host half; no client arguments, `WorkerOutput`, `TakeoverGate` or `runsWhatItOpens`) | `cli::host_arguments_match_swift` |
 
 ## 3. Digests
 
@@ -207,12 +207,36 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 the repository root.
 
 ```
+cf4689e4656744c637e87841726b8b8579a38983ece69fb97b644411829ce2e2  Sources/rapp-host/AppAX.swift
+53899148e82cc2e79b256a1c845672aa361f579770ebfa3f9d789e15ea321a3a  Sources/rapp-host/AppStateWatcher.swift
+f787b134934aa20e734a22fd2a2d780dceec825daf6d25846c8378dc2addddd6  Sources/rapp-host/ClipboardWatcher.swift
+681721023140e886955822aef51ed979eb75d442250de2b3e5e7269e0cd0f289  Sources/rapp-host/ConsoleWatcher.swift
+d28e41f0309e501b74d6beaaf1d11c02a531f815ae3fcc6a212bde682eff7b56  Sources/rapp-host/CoverCloser.swift
+4c93ab3aa1267985bdcf1a2f033f9565c1901a809fbacb50f6600b4797112f8b  Sources/rapp-host/FocusReader.swift
+c40232b1371c423b44b1783b5d65d3aaf4d20e927b64ee1cc9c2afe95265688c  Sources/rapp-host/FocusSession.swift
+36346c167c11e70846d0aa12188d59856a435e86a587ac54fc5ad24a3de3fbad  Sources/rapp-host/InputInjector.swift
+e5162462bab7eeaec9f5597385f3906658e0d31988440adcd24b14537cbb1a95  Sources/rapp-host/InputSourceWatcher.swift
+20461b0e0af411b68a1023637ae71e164363208f4b839f20e156edd3ed2b8abf  Sources/rapp-host/main.swift
+379bde0688cbcc190732bc4ed0c81d9917421f73271b240b71ebb6e6a7f2b7b4  Sources/rapp-host/MenuBarReader.swift
+e3d5eeaec9f22b8f26a1f1beadebd7da2a6179116c797cd84b37a1f2179963ef  Sources/rapp-host/Paster.swift
+82a63a8c79efb16b949865d10079b87457e4e0e93a5cfc3dcaf4ace6e13a2077  Sources/rapp-host/PowerHold.swift
+2a41393dca093ab83533c0f5d24296d5b7633d741d2dcb6e78bb0947e036fc59  Sources/rapp-host/ScreenLocker.swift
+e5e8aad3e257d04d5afaac4c5f2a20cfa8b62fab969be99b0f36033b17f4e5c5  Sources/rapp-host/ScreenPoster.swift
+d45467588b040bea4399e3d9ce23e8981612bb18898801062e29551e3f995524  Sources/rapp-host/SecureFocusWatcher.swift
+366d364c2556a0d3bc43cc9681d90cef22e572ff751f06bfd5d4c3feab229791  Sources/rapp-host/Server.swift
+e669f56ff9a49750a9db2e17ea1f3b08f6a251488819d851d5573f0864a3a9d3  Sources/rapp-host/SideConnection.swift
+85f2f2256e62b283daddf3f896dc88fb4d4fe98f9b619b2aaa082b984fe0a375  Sources/rapp-host/UnlockTyper.swift
+101af5b204f2e65498ab6a8464dae1e7ae0fa6430545e39d5b421c03ceea48de  Sources/rapp-host/VisionText.swift
+2159533ace203c7fcc229eb8124997ecd5f157beb426e8a2c33cf888940ae8cb  Sources/rapp-host/WindowCapture.swift
+15845c35f7b76ae89f9690c1193a570e636128dd158b28b13b1b1142aa0f813a  Sources/rapp-host/WindowResizer.swift
+89ec06578c09941aca07ce1652b2784b1f4194f8a44e5c4d4bdf521cf3203f02  Sources/rapp-host/WindowTracker.swift
 18a1c2a1dc57e781b3ce26d89fdcd79a091d7012cc6484591843994e87c8667e  Sources/RappCore/AppActions/AppProfile.swift
-9bb76c661b106860774afd25c0110d8bd42efa784a865326449aa152cbc37420  Sources/RappCore/AppActions/AppRequest.swift
 f625fae8e77ad18354f0fb3f16a998a994661f227b56649bc1cdf014b63be2b7  Sources/RappCore/AppActions/ReplyWatch.swift
 50c6046e52313968449b368695ec28048458c4bcd32eb954d52588e0f0433efd  Sources/RappCore/AppActions/SendTransaction.swift
 318b3b738f8f8caf8a2e062f5d79f55412dbef19adabac47908f784558f171d4  Sources/RappCore/AppActions/Turns.swift
 fbd01c7adac491c760fece282733bc9210be760552f990df91ef367f8cfe0374  Sources/RappCore/AppActions/UITree.swift
+9bb76c661b106860774afd25c0110d8bd42efa784a865326449aa152cbc37420  Sources/RappCore/AppActions/AppRequest.swift
+37fea40590a620f55fc67487791ccae8151565ee0bcaad8670d9b668726612e3  Sources/rapp-host/AppMac.swift
 91e1f7a31ac193b868626d2a1a3a7f9ae8650951c1b3922d44043ce65dc3cf2d  Sources/RappCore/Clipboard.swift
 eace8dd21e12fed32b17e9802d4b9135b21675813948efd2ea68caf180525e77  Sources/RappCore/Console.swift
 dadb12db5264f249d58ee765d8b09a838cdfb33492e2f829c8ec1a86244ba838  Sources/RappCore/DataPaths.swift
@@ -223,8 +247,8 @@ ecc1a7139275f7845abd9b686f5d694e8498eb3b7ec416063da083dd873f4b8a  Sources/RappCo
 fcf2911285bdf8a6a7a4368172fbc1f3b0918ceef5d69c6e3a2faf3e7b34d665  Sources/RappCore/FocusTracker.swift
 fb012bc24898ce4e8014d82dd7df476d6570310a1bcdd9d6b5201db799839fb7  Sources/RappCore/FrameMark.swift
 dcdaa3aa3323ee4a666ba6a3a50adeceb9f03a7aafdeccc87496608c4adfa09c  Sources/RappCore/Geometry.swift
-812570e9f01a8fadb28e8c4b47c378a52f8e2683067644eb1aee4442b1f1638f  Sources/RappCore/HIDKeys.swift
 3dc72100a44a90425ba5ac91e835af34136b7027b24316a395b60adc7ffdfaa6  Sources/RappCore/HeldInput.swift
+812570e9f01a8fadb28e8c4b47c378a52f8e2683067644eb1aee4442b1f1638f  Sources/RappCore/HIDKeys.swift
 ad9bb2cdbaa5eda62f9ec7c14b08044e88a5f11bc345007902f18103459e6827  Sources/RappCore/HitTest.swift
 e8ecdfce57fd3d43ee77aa6869437d4d963d150508bd4d144a9eb9a7a93381c3  Sources/RappCore/HoldGate.swift
 32fba49a80abbf8007014c9d0ea68a641db9bfa351d3471e112cb1d817d1c8b4  Sources/RappCore/HostHints.swift
@@ -261,30 +285,6 @@ a47cf139680513718a6f91b8b14276abd7056d0365341143283a3da97747ae81  Sources/RappCo
 d2126e63ff027ae07e4fd7478d5d5995600d13d59068ef432760c6a7df6d59b0  Sources/RappCore/WeakTier.swift
 855302a591d6b0c5b89869de0d249f8e48fb51fcbf875945152ddd545844fe9f  Sources/RappCore/Windows.swift
 0680cba5b04660b206f3fc0b6dd9ac23c71ad120322ed6031adaca90c68de8ca  Sources/RappCore/WorkerCLI.swift
-cf4689e4656744c637e87841726b8b8579a38983ece69fb97b644411829ce2e2  Sources/rapp-host/AppAX.swift
-37fea40590a620f55fc67487791ccae8151565ee0bcaad8670d9b668726612e3  Sources/rapp-host/AppMac.swift
-53899148e82cc2e79b256a1c845672aa361f579770ebfa3f9d789e15ea321a3a  Sources/rapp-host/AppStateWatcher.swift
-f787b134934aa20e734a22fd2a2d780dceec825daf6d25846c8378dc2addddd6  Sources/rapp-host/ClipboardWatcher.swift
-681721023140e886955822aef51ed979eb75d442250de2b3e5e7269e0cd0f289  Sources/rapp-host/ConsoleWatcher.swift
-d28e41f0309e501b74d6beaaf1d11c02a531f815ae3fcc6a212bde682eff7b56  Sources/rapp-host/CoverCloser.swift
-4c93ab3aa1267985bdcf1a2f033f9565c1901a809fbacb50f6600b4797112f8b  Sources/rapp-host/FocusReader.swift
-c40232b1371c423b44b1783b5d65d3aaf4d20e927b64ee1cc9c2afe95265688c  Sources/rapp-host/FocusSession.swift
-36346c167c11e70846d0aa12188d59856a435e86a587ac54fc5ad24a3de3fbad  Sources/rapp-host/InputInjector.swift
-e5162462bab7eeaec9f5597385f3906658e0d31988440adcd24b14537cbb1a95  Sources/rapp-host/InputSourceWatcher.swift
-379bde0688cbcc190732bc4ed0c81d9917421f73271b240b71ebb6e6a7f2b7b4  Sources/rapp-host/MenuBarReader.swift
-e3d5eeaec9f22b8f26a1f1beadebd7da2a6179116c797cd84b37a1f2179963ef  Sources/rapp-host/Paster.swift
-82a63a8c79efb16b949865d10079b87457e4e0e93a5cfc3dcaf4ace6e13a2077  Sources/rapp-host/PowerHold.swift
-2a41393dca093ab83533c0f5d24296d5b7633d741d2dcb6e78bb0947e036fc59  Sources/rapp-host/ScreenLocker.swift
-e5e8aad3e257d04d5afaac4c5f2a20cfa8b62fab969be99b0f36033b17f4e5c5  Sources/rapp-host/ScreenPoster.swift
-d45467588b040bea4399e3d9ce23e8981612bb18898801062e29551e3f995524  Sources/rapp-host/SecureFocusWatcher.swift
-366d364c2556a0d3bc43cc9681d90cef22e572ff751f06bfd5d4c3feab229791  Sources/rapp-host/Server.swift
-e669f56ff9a49750a9db2e17ea1f3b08f6a251488819d851d5573f0864a3a9d3  Sources/rapp-host/SideConnection.swift
-85f2f2256e62b283daddf3f896dc88fb4d4fe98f9b619b2aaa082b984fe0a375  Sources/rapp-host/UnlockTyper.swift
-101af5b204f2e65498ab6a8464dae1e7ae0fa6430545e39d5b421c03ceea48de  Sources/rapp-host/VisionText.swift
-2159533ace203c7fcc229eb8124997ecd5f157beb426e8a2c33cf888940ae8cb  Sources/rapp-host/WindowCapture.swift
-15845c35f7b76ae89f9690c1193a570e636128dd158b28b13b1b1142aa0f813a  Sources/rapp-host/WindowResizer.swift
-89ec06578c09941aca07ce1652b2784b1f4194f8a44e5c4d4bdf521cf3203f02  Sources/rapp-host/WindowTracker.swift
-20461b0e0af411b68a1023637ae71e164363208f4b839f20e156edd3ed2b8abf  Sources/rapp-host/main.swift
 ```
 
 ## 4. Not byte-exact

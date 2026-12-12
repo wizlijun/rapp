@@ -50,6 +50,13 @@ TermScreen _scr() => TermScreen(
       wrapped: const {},
     );
 
+/// Every sid is the one session (as a reconnect's new sid is, voice-keep).
+class _OneSession extends MainState {
+  _OneSession({required super.hub, required super.data, required super.prefs, super.termPort, super.voice});
+  @override
+  bool sameSession(Object a, Object b) => true;
+}
+
 void main() {
   group('hold-to-talk hotkey on a text terminal (macOS and Linux)', () {
     late Directory tmp;
@@ -229,14 +236,15 @@ void main() {
       expect(sent(), isEmpty);
     }, variant: const TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.linux}));
 
-    testWidgets('changing the hotkey while recording cancels and leaves no key swallowed', (t) async {
+    // voice-keep: a setting change is not the user's 取消, so it interrupts (the words stay).
+    testWidgets('changing the hotkey while recording interrupts and leaves no key swallowed', (t) async {
       await show(t);
       await down(t, LogicalKeyboardKey.altRight);
       await t.pump(const Duration(milliseconds: 300));
       expect(voiceKeys, [(1, VoiceKeyPhase.start)]);
       state.setVoiceHotkey(VoiceHotkey.off); // 关 clicked in the side panel mid-hold
       await t.pump();
-      expect(voiceKeys, [(1, VoiceKeyPhase.start), (1, VoiceKeyPhase.cancel)]);
+      expect(voiceKeys, [(1, VoiceKeyPhase.start), (1, VoiceKeyPhase.interrupt)]);
       state.voiceEnd(1);
       await t.pump();
       await up(t, LogicalKeyboardKey.altRight);
@@ -287,7 +295,8 @@ void main() {
       expect(voiceKeys, isEmpty);
     }, variant: const TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.linux}));
 
-    testWidgets('switching the stage to another session ends a recording on the old one, words kept', (t) async {
+    // voice-keep: the old session's hold ends as an interruption, so its words stay in its draft.
+    testWidgets('switching the stage to another session interrupts a recording on the old one', (t) async {
       await show(t);
       port.seed(2, model: TermModel()..expect('%4'));
       final session2 = RemoteSession(2, 'term')..apply(WindowsEvent(2, [_win(4)]));
@@ -304,6 +313,36 @@ void main() {
       await t.pump();
       expect(voiceKeys, [(1, VoiceKeyPhase.start), (1, VoiceKeyPhase.interrupt)]);
     }, variant: const TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.linux}));
+
+    // voice-keep: a reconnect gives the terminal a new sid under the same stage; the hold is the same session's.
+    group('one session over a reconnect', () {
+      // Made here, outside the test's clock, as the group's own state is.
+      setUp(() async {
+        await sub.cancel();
+        state.dispose();
+        state = _OneSession(
+            hub: HubClient(FakeTransport()), data: DataDir(tmp.path), prefs: UiPrefs(), termPort: port, voice: voice = FakeVoice());
+        sub = state.voiceKeys.listen(voiceKeys.add);
+      });
+
+      testWidgets('a new sid under a recording: no interruption, and the release names the new sid', (t) async {
+        await show(t);
+        port.seed(2, model: TermModel()..expect('%4'));
+        final session2 = RemoteSession(2, 'term')..apply(WindowsEvent(2, [_win(4)]));
+        await down(t, LogicalKeyboardKey.altRight);
+        await t.pump(const Duration(milliseconds: 300));
+        expect(voiceKeys, [(1, VoiceKeyPhase.start)]);
+        await t.pumpWidget(wrap(Focus(
+          autofocus: true,
+          child: SizedBox(width: 800, height: 480, child: TermStage(state: state, session: session2, port: port)),
+        )));
+        await t.pump();
+        expect(voiceKeys, [(1, VoiceKeyPhase.start)]);
+        await up(t, LogicalKeyboardKey.altRight);
+        await t.pump();
+        expect(voiceKeys, [(1, VoiceKeyPhase.start), (2, VoiceKeyPhase.release)]);
+      }, variant: const TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.linux}));
+    });
 
     testWidgets('voice_end returns the gate', (t) async {
       await show(t);

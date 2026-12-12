@@ -205,6 +205,9 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   Timer? _edgeTimer;
   bool _copied = false;
   Timer? _copiedTimer;
+
+  /// C is still down from a Ctrl+C that copied (Windows): its repeats are part of that press, never an interrupt.
+  bool _copyHeld = false;
   TermSelection? _countedSel;
   int _count = 0;
 
@@ -320,13 +323,14 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       if (old.session.termDrop == this) old.session.termDrop = null;
       widget.session.termDrop = this;
       _focusIfWanted();
-      // The element is reused for the new session: a hold of the hotkey was on the old one, and ends there with its
-      // words kept. A reconnect's new sid is the same session: the hold goes on.
-      if (widget.state.slotOf(old.session.sid) != widget.state.slotOf(widget.session.sid)) {
+      // The element is reused for another session: a hold of the hotkey was on the old one, and ends there with its
+      // words kept. A reconnect's new session is the same terminal (one record): the hold goes on, and its release
+      // comes with the new sid, which the voice button takes as its own (voice-keep).
+      if (!widget.state.sameSession(old.session.sid, widget.session.sid)) {
         _gateTimer?.cancel();
         _gateHeld = null;
-        final phase = _gate.handle(VoiceGateInput.resign, ms: _gateMs, ready: false).voice;
-        if (phase != null) widget.state.voiceKey(old.session.sid, VoiceKeyPhase.interrupt);
+        final phase = userPhase(VoiceGateInput.resign, _gate.handle(VoiceGateInput.resign, ms: _gateMs, ready: false).voice);
+        if (phase != null) widget.state.voiceKey(old.session.sid, phase);
       }
     }
     if (!identical(old.session, widget.session) || !identical(old.port, widget.port)) {
@@ -549,8 +553,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     if (h == _gate.hotkey) return;
     _gateTimer?.cancel();
     _gateHeld = null;
-    final phase = _gate.setHotkey(h).voice;
-    if (phase != null) widget.state.voiceKey(widget.session.sid, phase);
+    // Not the user's 取消: what was said stays.
+    if (_gate.setHotkey(h).voice != null) widget.state.voiceKey(widget.session.sid, VoiceKeyPhase.interrupt);
   }
 
   /// Feeds [i] to the gate and does what it says except passing the event on: the held hotkey down goes to the
@@ -573,8 +577,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
         _gateFeed(VoiceGateInput.elapsed, ms: at);
       });
     }
-    // A lost keyboard is not the user's 取消: the words stay.
-    final phase = i == VoiceGateInput.resign && step.voice != null ? VoiceKeyPhase.interrupt : step.voice;
+    // Only the user's Esc drops the words: losing the keyboard, a click, keeps them (voice-keep).
+    final phase = userPhase(i, step.voice);
     if (phase != null) {
       if (phase == VoiceKeyPhase.start) _gateHeld = null;
       widget.state.voiceKey(widget.session.sid, phase);
@@ -1080,7 +1084,30 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     debugTermKeySeen?.call(e);
     if (e is KeyUpEvent) return KeyEventResult.ignored;
     final k = HardwareKeyboard.instance;
+    final windows = defaultTargetPlatform == TargetPlatform.windows;
+    if (e.logicalKey == LogicalKeyboardKey.keyC) {
+      if (e is KeyRepeatEvent && _copyHeld) return KeyEventResult.handled;
+      _copyHeld = false;
+    }
     // A selection first: its copy, and Esc only clears it (C2, C3).
+    // Windows: Ctrl+C (and Ctrl+Insert) over a selection copies too. The selection goes with it, so the next Ctrl+C
+    // interrupts.
+    if (windows &&
+        (e.logicalKey == LogicalKeyboardKey.keyC || e.logicalKey == LogicalKeyboardKey.insert) &&
+        k.isControlPressed &&
+        !k.isShiftPressed &&
+        !k.isAltPressed &&
+        !k.isMetaPressed &&
+        _sel != null) {
+      _copy();
+      _copyHeld = true;
+      setState(() {
+        _setSel(null);
+        _showNote('已复制');
+        _ver++;
+      });
+      return KeyEventResult.handled;
+    }
     final copyKeys = _mac
         ? k.isMetaPressed && !k.isControlPressed && !k.isAltPressed
         : k.isControlPressed && k.isShiftPressed && !k.isMetaPressed && !k.isAltPressed;
@@ -1095,7 +1122,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       });
       return KeyEventResult.handled;
     }
-    final input = termInputOf(e, mac: _mac, pressed: k.logicalKeysPressed);
+    final input = termInputOf(e, mac: _mac, windows: windows, pressed: k.logicalKeysPressed);
     if (input case TermAction(action: TermShortcut.copy)) {
       _copy();
       return KeyEventResult.handled;
@@ -1215,6 +1242,13 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   /// Input went out (a key, text, a one-line paste): back to the latest (H3); an ellipsis when no screen
   /// answers within 0.3 s of the first input still unanswered (K6), however much more follows it.
   void _sentInput() {
+    // Windows: input clears a selection, as Windows Terminal does; one left over would make the next Ctrl+C a copy.
+    if (defaultTargetPlatform == TargetPlatform.windows && _sel != null && mounted) {
+      setState(() {
+        _setSel(null);
+        _ver++;
+      });
+    }
     final m = _model;
     if (m == null) return;
     if (m.offset > 0) _toBottom();

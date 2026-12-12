@@ -1,4 +1,33 @@
 import RappCore
+
+/// This device's clipboard as a paste in a remote window sees it: `text` (nil without plain text), `other` (an
+/// image, files or other content that is not text) and `concealed` (a password manager's copy).
+public struct LocalClip: Equatable {
+    public var text: String?
+    public var other: Bool
+    public var concealed: Bool
+    public init(text: String?, other: Bool, concealed: Bool) {
+        self.text = text
+        self.other = other
+        self.concealed = concealed
+    }
+}
+
+private let imageTypes: Set<String> = [typePNG, typeTIFF, "public.jpeg", "public.heic", "public.gif", "public.image"]
+
+/// Sorts a board by its types; `text` is read only when it counts. A password is never read. Files and images win
+/// over the text that comes with them (a copied file's name, an image's address): that text is not what was copied.
+/// Rich text has its plain text, which goes.
+func localClip(types: [String], text: () -> String?) -> LocalClip {
+    if isPasswordClip(types: types) { return LocalClip(text: nil, other: false, concealed: true) }
+    if types.contains(typeFileURL) || types.contains(where: imageTypes.contains) {
+        return LocalClip(text: nil, other: true, concealed: false)
+    }
+    let t = text()
+    let hasText = t.map { !$0.isEmpty } ?? false
+    return LocalClip(text: hasText ? t : nil, other: !hasText && !types.isEmpty, concealed: false)
+}
+
 #if canImport(AppKit)
 import AppKit
 
@@ -22,22 +51,29 @@ public final class LocalPasteboard {
         Thread.isMainThread ? body() : DispatchQueue.main.sync(execute: body)
     }
 
-    public func write(text: String) {
+    /// Returns the board's stamp right after the write, taken in the same step on main.
+    @discardableResult
+    public func write(text: String) -> Int {
         onMain {
             board.clearContents()
             board.setString(text, forType: .string)
             wrote()
+            return board.changeCount
         }
     }
 
-    /// Writes `text` unless the board already holds it, in one step on main.
-    public func follow(text: String) {
+    /// The board's change count: it moves whenever anyone writes the board (`ClipSync`'s stamp). Reads no content.
+    public var stamp: Int { onMain { board.changeCount } }
+
+    /// How many times `pasteContent` read the board (tests: nothing reads it but a paste that needs it).
+    public private(set) var contentReads = 0
+
+    /// What a paste in a remote window can take from this board, read in one step on main (`ClipSync.withLocal`).
+    public func pasteContent() -> LocalClip {
         onMain {
-            if board.string(forType: .string) != text {
-                board.clearContents()
-                board.setString(text, forType: .string)
-                wrote()
-            }
+            contentReads += 1
+            let types = board.types?.map(\.rawValue) ?? []
+            return localClip(types: types) { board.string(forType: .string) }
         }
     }
 
@@ -58,9 +94,6 @@ public final class LocalPasteboard {
             wrote()
         }
     }
-
-    /// Moves whenever the board changes: who copied last is told by it (ClipboardGate).
-    public var changeCount: Int { onMain { board.changeCount } }
 
     public var types: [String] { onMain { board.types?.map(\.rawValue) ?? [] } }
 
@@ -97,19 +130,33 @@ public final class LocalPasteboard {
 
     public init(board: UIPasteboard = .general) { self.board = board }
 
-    public func write(text: String) { board.string = text }
+    /// Returns the board's stamp right after the write.
+    @discardableResult
+    public func write(text: String) -> Int {
+        board.string = text
+        return board.changeCount
+    }
 
-    /// Writes without looking first: reading the board here would show iOS's paste prompt at a remote copy.
-    public func follow(text: String) { board.string = text }
+    /// The board's change count (`ClipSync`'s stamp). Reading it shows no paste prompt; reading content does.
+    public var stamp: Int { board.changeCount }
+
+    /// How many times `pasteContent` read the board (tests: nothing reads it but a paste that needs it).
+    public private(set) var contentReads = 0
+
+    /// What a paste in a remote window can take from this board (`ClipSync.withLocal`). Reads content, so iOS may
+    /// show its paste prompt: called only when a paste needs it (`PastePlan.read`).
+    public func pasteContent() -> LocalClip {
+        contentReads += 1
+        var types = board.types
+        if board.hasImages && !types.contains(typePNG) { types.append(typePNG) }
+        return localClip(types: types) { board.string }
+    }
 
     public func write(png: [UInt8]) { write(uti: typePNG, data: png) }
 
     public func write(uti: String, data: [UInt8]) { board.setData(Data(data), forPasteboardType: uti) }
 
     public func write(files: [URL]) { board.urls = files }
-
-    /// Moves whenever the board changes: who copied last is told by it (ClipboardGate). No paste prompt.
-    public var changeCount: Int { board.changeCount }
 
     public var types: [String] { board.types }
 

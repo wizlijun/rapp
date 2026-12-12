@@ -1944,7 +1944,8 @@ void main() {
       addTearDown(own.dispose);
       own.draft = '别的话';
       own.adoptFrom(m);
-      expect(own.draft, '我们明天开会。\n别的话', reason: 'neither draft is dropped');
+      // voice-keep: neither draft is dropped; the old one first. The mark stays off a draft that is not only its own.
+      expect(own.draft, '我们明天开会。\n别的话');
       expect(own.pendingAi, isNull);
       final took = ComposerModel();
       addTearDown(took.dispose);
@@ -2072,4 +2073,15 @@ void main() {
       expect(le.value, 'ok');
     });
   });
+
+  // A write that ends after the session went (the input record's failure note, when the app quits mid-write) must
+  // not leave a timer that notifies the disposed model 4 s later (flaky voice_tidy_wiring_test, 2026-12-13).
+  test('a note after dispose shows nothing and leaves no timer', () => fakeAsync((time) {
+        final c = ComposerModel();
+        c.dispose();
+        c.note('输入记录没写进去：x');
+        expect(c.status, isNull);
+        expect(time.pendingTimers, isEmpty);
+        time.elapse(const Duration(seconds: 5));
+      }));
 }

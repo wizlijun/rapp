@@ -14,9 +14,11 @@ abstract class SessionHost {
   Future<String> landed(String path);
   Future<SessionCopy?> readClipboard();
   Future<bool> writeClipboard(SessionCopy copy);
-  /// Changes whenever this device's clipboard does: its change number where the system has one, else what it holds in
-  /// short (`clipboardSignature`). Null when neither can be had.
-  Future<Object?> clipboardMark();
+  /// Changes whenever this device's clipboard does: its change number where the system has one, else what it holds
+  /// in short ([clipFingerprint]); null when neither can be had (counts as changed). For [ClipSync].
+  Future<Object?> clipboardStamp();
+  /// The clipboard holds a password manager's copy; false where that cannot be told.
+  Future<bool> clipboardConcealed();
   Future<List<String>> chooseFiles();
   /// The port only uses this as on/off (non-null: write the stream trace to stderr); it never
   /// writes files there. A link that is not a process and wants trace files must be given the
