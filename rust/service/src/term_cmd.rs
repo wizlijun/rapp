@@ -71,6 +71,7 @@ const KNOWN: &[&str] = &[
     code::GONE,
     code::UNREADABLE,
     code::LIVE,
+    code::NO_MODEL,
     rapp_term::serve::gate::code::DENIED,
     rapp_term::serve::gate::code::WAITING,
     rapp_term::serve::gate::code::ONLY_PERSON,

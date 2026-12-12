@@ -36,6 +36,8 @@ import '../host_presence.dart';
 import '../host_profile_model.dart';
 import '../host_settings_model.dart' show HostActResult, askHostAct, hostActWhy, hostBusyWord;
 import '../hub_client.dart';
+import '../model_tier.dart' show AiRun, ModelPolicy, ModelTable, Tier, markOf, policyOfRows, tierWord;
+import '../model_tier.dart' as model_tier show tierOf;
 import '../state/state_out.dart' show AppReport;
 import '../state/device_names.dart';
 import '../pages/sync_section.dart' show sizeOver, bytesText;
@@ -146,7 +148,12 @@ class HintRecord {
   bool get goes => device != null && app != null;
 }
 
-enum NeedKind { session, device, terminal, app, resource, component, aiUsage, hostSuggest, hostCron }
+enum NeedKind { session, device, terminal, app, resource, component, aiUsage, hostSuggest, hostCron, modelTier, modelStop }
+
+/// 「需要你」's row for an AI terminal of a project on a tier below the project's least (model tier spec §6): [title]
+/// the card's, [mark] what its mark says, [tier] its tier, [project] the project's name, [least] what it asks.
+String modelTierText(String title, String mark, Tier tier, String project, Tier least) =>
+    '「$title」在用 $mark（${tierWord(tier)}档），项目「$project」要求至少${tierWord(least)}档';
 
 /// 「需要你」's row for a command job that waits for 批准 (cron spec §10, §12): [NeedItem.target] `hostcron\n<device>\n<job>`,
 /// [NeedItem.title] the job's id, [NeedItem.device] its device. What it runs is not in the component list every device
@@ -219,6 +226,8 @@ class NeedItem {
         NeedKind.component => 'components',
         NeedKind.hostSuggest => target,
         NeedKind.hostCron => target,
+        NeedKind.modelTier => 'tier\n$device\n$target',
+        NeedKind.modelStop => 'stop\n$device\n$target',
       };
 
   /// This time it happened, for 忽略这一条 (spec §3): a terminal's ask is its [key] and the program's `seq`; the rest are
@@ -1630,7 +1639,9 @@ class MainState extends ChangeNotifier {
   void goToNeed(NeedItem n) {
     if (n.greyWord != null) return;
     switch (n.kind) {
-      case NeedKind.terminal:
+      case NeedKind.terminal || NeedKind.modelTier || NeedKind.modelStop:
+        // A tier reminder looked at is told: not raised again for that model on that terminal.
+        if (n.kind == NeedKind.modelTier) _toldModelTier(n.sit);
         if (!hubUsable) return;
         corner = null;
         _enterScopeOf(tagsOfNeed(n)!, '${n.device}/${n.target}');
@@ -1721,8 +1732,6 @@ class MainState extends ChangeNotifier {
   void _forgetHostConfig(String id) {
     _hostConfig.remove(id);
     _hostConfigAsk.remove(id);
-    _hostModel.remove(id);
-    _hostModelAsk.remove(id);
   }
 
   /// How device [deviceId]'s Host is now; null while there is nothing to show (offline, no list yet, unsupported, or
@@ -1750,56 +1759,7 @@ class MainState extends ChangeNotifier {
       configuredDir: dir is String && dir.isNotEmpty ? dir : null,
       hostRow: row,
       profileName: hostProfiles.profileOf(deviceId)?.name,
-      model: online && host.on && row != null ? _hostModelOf(deviceId, row.id, local: local) : null,
     );
-  }
-
-  /// How often the Host card's model (host-card spec §4, 标题) is asked again, and how far back the tasks it is read
-  /// from go.
-  static const hostModelEvery = Duration(minutes: 5);
-  static const hostTasksSpan = Duration(days: 7);
-
-  /// The model of each device's Host terminal, as last asked: when, for which terminal, and the answer (null: none, or
-  /// the ask failed; either way kept until [hostModelEvery] has passed).
-  final Map<String, ({DateTime at, String term, String? model})> _hostModel = {};
-  final Map<String, ({int ticket, String term})> _hostModelAsk = {}; // device -> the tasks ask in flight
-
-  /// The model terminal [termId]'s Host is on ([hostModelOf]): what was asked last for it, asked again in the
-  /// background at most every [hostModelEvery] or when the Host's terminal is another one. Null while the device's
-  /// AI 用量 is off or not here, and before the first answer.
-  String? _hostModelOf(String deviceId, String termId, {required bool local}) {
-    if (aiUsageOf(local ? null : deviceId) == null) return null;
-    final known = _hostModel[deviceId];
-    final same = known != null && known.term == termId;
-    if (!same || _now().difference(known.at) >= hostModelEvery) _askHostModel(deviceId, termId, local: local);
-    return same ? known.model : null;
-  }
-
-  void _askHostModel(String deviceId, String termId, {required bool local}) {
-    if (_hostModelAsk[deviceId]?.term == termId) return;
-    final ticket = ++_seq;
-    _hostModelAsk[deviceId] = (ticket: ticket, term: termId);
-    final asked = _now();
-    final since = asked.subtract(hostTasksSpan).millisecondsSinceEpoch ~/ 1000;
-    unawaited(() async {
-      String? model;
-      try {
-        final tasks = local
-            ? await monitor!.aiUsageTasks(since: since)
-            : await hub!.aiUsageTasks(deviceId, since: since);
-        model = hostModelOf(tasks, termId);
-      } catch (_) {
-        // Says nothing (AI 用量 off, an old device, not trusted): no model, and not asked again within the window.
-      }
-      if (_hostModelAsk[deviceId]?.ticket != ticket) return; // a newer ask for another terminal took over
-      _hostModelAsk.remove(deviceId);
-      if (_disposed) return;
-      final before = _hostModel[deviceId];
-      _hostModel[deviceId] = (at: asked, term: termId, model: model);
-      // What [_hostModelOf] gave before this answer.
-      final shown = before != null && before.term == termId ? before.model : null;
-      if (shown != model) notifyListeners();
-    }());
   }
 
   void _askHostConfig(String deviceId, int rev) {
@@ -2318,7 +2278,7 @@ class MainState extends ChangeNotifier {
     return switch (p.first) {
       'sess' || 'app' => true,
       'dev' => p.length > 1 && online(p[1]),
-      'term' => p.length > 1 && online(p[1]) && ((hub?.termLists.containsKey(p[1]) ?? false) || _fromService),
+      'term' || 'tier' || 'stop' => p.length > 1 && online(p[1]) && ((hub?.termLists.containsKey(p[1]) ?? false) || _fromService),
       'load' => p.length > 1 && deviceLoads.containsKey(p[1]),
       'ai' => aiDeviceUsages.isNotEmpty,
       'components' => caps.hasService && monitor?.status != null,
@@ -2511,6 +2471,93 @@ class MainState extends ChangeNotifier {
             device: id, title: job, at: _firstSeen(key), sit: '$key\n$sig', key: key);
       }
     }
+  }
+
+  // ---- 项目最低档提醒 (model tier spec §6) ----
+
+  /// The tier reminders shown this run (their [NeedItem.sit]): once one is gone (the program ended, or runs another
+  /// model), it is told, and the same one is not raised again.
+  final _tierShown = <String>{};
+
+  /// Notes reminder [sit] (`tier\n<device>\n<terminal>\n<model·depth>`) as told, saved with the prefs.
+  void _toldModelTier(String sit) {
+    _tierShown.remove(sit);
+    if (!prefs.tellModelTier(sit.substring('tier\n'.length))) return;
+    // Often asked in the middle of a build: saved after it.
+    scheduleMicrotask(() {
+      if (!_disposed) _saveCalls();
+    });
+  }
+
+  /// One row per AI terminal of a project that runs a tier below the project's least, until it was told once. The
+  /// tier is its card mark's (the device's Host policy, else the table's); a model not read says nothing. A terminal in
+  /// several such projects answers to the strictest.
+  Iterable<NeedItem> _modelTierNeeds(Set<String> seen) {
+    final out = <NeedItem>[];
+    final now = <String>{};
+    final least = {for (final p in projects) if (model_tier.tierOf(p.minTier ?? '') case final t?) p.id: (p, t)};
+    final table = ModelTable.current;
+    if (least.isNotEmpty && table != null) {
+      for (final id in {?localLoadId, ...?hub?.termLists.keys}) {
+        if (id != localLoadId && _offlineSince.containsKey(id)) continue;
+        for (final r in _termListOf(id)?.terms ?? const <TermRow>[]) {
+          final ai = r.ai;
+          if (r.dead || ai == null) continue;
+          final asks = [for (final tag in tagsOfSession('$id/${r.id}')) ?least[tag]];
+          if (asks.isEmpty) continue;
+          final (project, min) = asks.reduce((a, b) => b.$2.index < a.$2.index ? b : a);
+          final mark = markOf(ai, table, policy: modelPolicyOf(id));
+          final tier = mark.tier;
+          if (mark.unknown || tier == null || tier.index <= min.index) continue;
+          final sit = 'tier\n$id\n${r.id}\n${mark.vendor?.name ?? ai.prog}/${mark.text}';
+          now.add(sit);
+          if (prefs.modelTierTold.contains(sit.substring('tier\n'.length))) continue;
+          _tierShown.add(sit);
+          seen.add(sit);
+          final title = termDisplayName(r.shown, r.host);
+          out.add(NeedItem(NeedKind.modelTier, r.id, modelTierText(title, mark.text, tier, project.name, min),
+              _termNeedSeq.putIfAbsent(sit, () => ++_seq),
+              device: id, title: title, at: _firstSeen(sit), sit: sit));
+        }
+      }
+    }
+    // Shown and gone: told.
+    for (final s in [..._tierShown]) {
+      if (!now.contains(s)) _toldModelTier(s);
+    }
+    return out;
+  }
+
+  /// Terminals whose shell did not start an AI CLI and waits for the person to name a model (model tier spec §3: the
+  /// plan cannot use the default): their row's `need`, from the lists read here. Not from the center service's rows: a
+  /// shell that waits is no session there, so a device whose list is not read here has none. One row each; a new reason
+  /// is a new one (its 忽略 does not hold it back).
+  Iterable<NeedItem> _modelStopNeeds(Set<String> seen) sync* {
+    NeedItem item(String id, String term, String title, String reason) {
+      final sit = 'stop\n$id\n$term\n$reason';
+      seen.add(sit);
+      return NeedItem(NeedKind.modelStop, term, '$title @ ${loadDeviceName(id)}：$reason', _termNeedSeq.putIfAbsent(sit, () => ++_seq),
+          device: id, title: title, at: _firstSeen(sit), sit: sit);
+    }
+
+    for (final id in {?localLoadId, ...?hub?.termLists.keys}) {
+      final list = _termListOf(id);
+      if (list == null || (id != localLoadId && _offlineSince.containsKey(id))) continue;
+      for (final r in list.terms) {
+        final reason = r.need;
+        if (r.dead || reason == null) continue;
+        yield item(id, r.id, termDisplayName(r.shown, r.host), reason);
+      }
+    }
+  }
+
+  /// Sets project [id]'s 至少用哪一档 (model tier spec §6); null: 不限.
+  void setProjectMinTier(String id, Tier? tier) {
+    final p = _project(id);
+    if (p == null || p.minTier == tier?.name) return;
+    p.minTier = tier?.name;
+    if (p.extra.containsKey('min_tier')) p.extra.remove('min_tier');
+    _saveWorkspace();
   }
 
   /// The sig of device [deviceId]'s pending job [job], as its component list says it now; null when it does not wait.
@@ -2999,6 +3046,32 @@ class MainState extends ChangeNotifier {
     if (!isTermApp(app)) return null;
     return hub?.termLists[device]?.terms.where((r) => r.id == app).firstOrNull;
   }
+
+  /// The AI CLI in front of text terminal [term] on [device] (this machine's too), and the model it is on, as the
+  /// device reads it (model-tier spec §4); null when none is, or the terminal is not listed.
+  AiRun? termAiOf(String device, String term) {
+    if (!isTermApp(term)) return null;
+    return _termListOf(device)?.terms.where((r) => r.id == term && !r.dead).firstOrNull?.ai;
+  }
+
+  /// The tiers device [deviceId]'s Host confirmed (its 模型策略, model-tier spec §5), for the model marks of the cards
+  /// of that device: the rows its Host component's list item carries (`detail.models`, only once the owner confirmed
+  /// them); null: the table's own tiers.
+  ModelPolicy? modelPolicyOf(String deviceId) {
+    final comps = deviceId == localLoadId ? monitor?.components : hub?.components[deviceId];
+    final detail = comps?.where((c) => c['id'] == 'host').firstOrNull?['detail'];
+    final rows = detail is Map ? detail['models'] : null;
+    final table = ModelTable.current;
+    final was = _policies[deviceId];
+    // A new list brings new rows: the same ones are the same policy.
+    if (was != null && identical(was.rows, rows) && identical(was.table, table)) return was.policy;
+    final p = table == null ? null : policyOfRows(table, rows);
+    _policies[deviceId] = (rows: rows, table: table, policy: p);
+    return p;
+  }
+
+  /// Each device's policy, and the rows and table it was made of.
+  final _policies = <String, ({Object? rows, ModelTable? table, ModelPolicy? policy})>{};
 
   int windowsOf(String key) {
     final r = _records[key];
@@ -3763,6 +3836,8 @@ class MainState extends ChangeNotifier {
     out.addAll(_aiNeeds(seen));
     out.addAll(_hostSuggestNeeds(seen));
     out.addAll(_hostCronNeeds(seen));
+    out.addAll(_modelTierNeeds(seen));
+    out.addAll(_modelStopNeeds(seen));
     if (_fromService) out.addAll(_serviceNeeds());
     for (final r in _records.values) {
       if (r.phase == Phase.disconnected) seen.add('sess\n${r.key}');
@@ -9337,7 +9412,7 @@ class MainState extends ChangeNotifier {
   List<String>? tagsOfNeed(NeedItem n) => switch (n.kind) {
         NeedKind.session || NeedKind.app => tagsOfSession(n.target),
         // A terminal row's target is the terminal's id: [goToNeed] opens it as `<device>/<id>`.
-        NeedKind.terminal => tagsOfSession('${n.device}/${n.target}'),
+        NeedKind.terminal || NeedKind.modelTier || NeedKind.modelStop => tagsOfSession('${n.device}/${n.target}'),
         NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest || NeedKind.hostCron => null,
       };
 
@@ -9384,7 +9459,7 @@ class MainState extends ChangeNotifier {
     if (ks.isEmpty) return false;
     return outsideNeeds.any((n) => switch (n.kind) {
           NeedKind.session || NeedKind.app => ks.contains(n.target),
-          NeedKind.terminal => ks.contains('${n.device}/${n.target}'),
+          NeedKind.terminal || NeedKind.modelTier || NeedKind.modelStop => ks.contains('${n.device}/${n.target}'),
           NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest || NeedKind.hostCron => false,
         });
   }

@@ -30,6 +30,7 @@ library;
 import 'dart:math' as math;
 
 import '../hub_client.dart';
+import '../model_tier.dart' show AiRun;
 import '../term/term_id.dart';
 import '../ui/crew.dart';
 import '../ui/lamp.dart';
@@ -101,6 +102,7 @@ class HomeItem {
     this.files = 0,
     this.hostAgent = false,
     this.raw,
+    this.ai,
   });
 
   final HomeKind kind;
@@ -149,6 +151,9 @@ class HomeItem {
   /// Whether it is the device's Host Agent terminal ([TermRow.hostAgent]).
   final bool hostAgent;
 
+  /// The AI CLI in front of a terminal and the model it is on ([TermRow.ai]); null for anything else.
+  final AiRun? ai;
+
   /// The device and the session of a terminal's card; null for the other things.
   ({String device, String term})? get termAt => termAtOf(id);
 
@@ -158,7 +163,7 @@ class HomeItem {
 
 class WorkRow {
   const WorkRow(this.id, this.program, this.device, this.since,
-      {this.term = '', this.progress, this.sessionKey, this.by, this.depth = 0, this.hostAgent = false});
+      {this.term = '', this.progress, this.sessionKey, this.by, this.depth = 0, this.hostAgent = false, this.ai});
   final String id, program, device, term;
   final int since;
   final double? progress;
@@ -171,11 +176,14 @@ class WorkRow {
 
   /// [HomeItem.hostAgent].
   final bool hostAgent;
+
+  /// [HomeItem.ai].
+  final AiRun? ai;
 }
 
 class DoneRow {
   const DoneRow(this.id, this.program, this.device, this.line, this.at,
-      {this.term = '', this.by, this.sessionKey, this.hostAgent = false});
+      {this.term = '', this.by, this.sessionKey, this.hostAgent = false, this.ai});
   final String id, program, device, line, term;
   final int at;
   final String? sessionKey;
@@ -185,6 +193,9 @@ class DoneRow {
 
   /// [HomeItem.hostAgent].
   final bool hostAgent;
+
+  /// [HomeItem.ai].
+  final AiRun? ai;
 }
 
 class HomeModel {
@@ -382,6 +393,7 @@ HomeModel buildHome({
             pointsEid: pts?.$3,
             files: local?.files ?? 0,
             hostAgent: local?.hostAgent ?? false,
+            ai: isTerm ? local?.ai ?? AiRun.fromJson(sr?['ai']) : null,
           ),
           0,
         );
@@ -495,6 +507,47 @@ HomeModel buildHome({
           ),
           5,
         );
+      case NeedKind.modelTier:
+        // 项目最低档提醒 (model tier spec §6): 「知道了」 ignores it; a tap on the card goes to the terminal.
+        final dev = n.device ?? '';
+        add(
+          HomeItem(
+            kind: HomeKind.resource,
+            id: n.sit,
+            lamp: Lamp.idle,
+            what: '模型',
+            program: n.title ?? '',
+            device: deviceName(dev),
+            line: n.text,
+            since: n.at,
+            sessionKey: sessionKeyOf(dev, n.target),
+            need: n,
+            button: HomeButton.gotIt,
+            seq: n.seq,
+          ),
+          5,
+        );
+      case NeedKind.modelStop:
+        // An AI CLI not started for want of a model (model tier spec §3): a tap on the card goes to the terminal, where
+        // the person names one; 「知道了」 ignores this time.
+        final dev = n.device ?? '';
+        add(
+          HomeItem(
+            kind: HomeKind.resource,
+            id: n.sit,
+            lamp: Lamp.waiting,
+            what: '等你选模型',
+            program: n.title ?? '',
+            device: deviceName(dev),
+            line: n.text,
+            since: n.at,
+            sessionKey: sessionKeyOf(dev, n.target),
+            need: n,
+            button: HomeButton.gotIt,
+            seq: n.seq,
+          ),
+          1,
+        );
       case NeedKind.component:
         // Only this machine's service reports it; the phone has none.
         break;
@@ -528,6 +581,7 @@ HomeModel buildHome({
     bool hostAgent = false,
     bool crew = false,
     bool underHost = false,
+    AiRun? ai,
   }) {
     final device = deviceName(dev);
     // A Host with its own card at the top of the page has no row here.
@@ -540,7 +594,13 @@ HomeModel buildHome({
         by: by,
         since: since,
         row: (depth, words) => WorkRow(id, program, device, since,
-            term: term, progress: progress?.toDouble(), sessionKey: key, by: words, depth: depth, hostAgent: hostAgent),
+            term: term,
+            progress: progress?.toDouble(),
+            sessionKey: key,
+            by: words,
+            depth: depth,
+            hostAgent: hostAgent,
+            ai: ai),
       ));
       return;
     }
@@ -567,6 +627,7 @@ HomeModel buildHome({
         seq: seq,
         files: files,
         hostAgent: hostAgent,
+        ai: ai,
       ),
       isErr ? 1 : 2,
     );
@@ -595,6 +656,7 @@ HomeModel buildHome({
         by: termByOf(e.key, r.id),
         files: r.files,
         hostAgent: r.hostAgent,
+        ai: r.ai,
         crew: isCrew(r, e.value.terms, e.key),
         underHost: switch (hostTerms[e.key]) {
           final h? => openedByHost(r.id, device: e.key, hostTerm: h, byOf: (t) => termByOf(e.key, t)),
@@ -625,6 +687,7 @@ HomeModel buildHome({
       seq: _int(r['seq']),
       key: isApp ? '$dev/$session' : sessionKeyOf(dev, session),
       hostAgent: r['host_agent'] == true,
+      ai: isApp ? null : AiRun.fromJson(r['ai']),
     );
   }
 
@@ -685,7 +748,7 @@ HomeModel buildHome({
     for (final i in items)
       if (i.kind == HomeKind.done)
         DoneRow(i.id, i.program, i.device, i.line, i.since,
-            term: i.term, by: i.by, sessionKey: i.sessionKey, hostAgent: i.hostAgent),
+            term: i.term, by: i.by, sessionKey: i.sessionKey, hostAgent: i.hostAgent, ai: i.ai),
   ]..sort((a, b) => b.at.compareTo(a.at));
   // Each Host's working crew, one level in under its card; one opened by the Host itself says nothing (the card does).
   crewWorking.sort((a, b) => a.since.compareTo(b.since));

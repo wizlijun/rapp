@@ -486,6 +486,9 @@ async fn status(out: Out, dir: &Path) {
         (Some(c), _) if c["on"] != true => "组件巡检：没开（Host 组件关着）".into(),
         _ => "组件巡检：没开（Host 组件的设置里没有 \"patrol\": true）".into(),
     });
+    // Whether the owner confirmed MODELS.md: which models the Host may give its crew (model tier spec §5).
+    let (models_line, models) = rapp_patrol::models::status(dir);
+    lines.push(models_line);
     let v = json!({
         "dir": dir,
         "config_ok": cfg.is_ok(),
@@ -495,6 +498,7 @@ async fn status(out: Out, dir: &Path) {
         "last": last.as_ref().map(|l| json!({"at": l.at, "epoch": l.epoch, "who": l.who, "line": l.line, "error": l.last_error})),
         "wakes": wakes,
         "component_patrol": patrol_on,
+        "models": models,
     });
     out.ok(v, &lines.join("\n"))
 }

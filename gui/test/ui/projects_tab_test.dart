@@ -138,6 +138,30 @@ void main() {
     );
   });
 
+  testWidgets('至少用哪一档…: 不限 and the four tiers, the current ticked; the pick is the project\'s', (tester) async {
+    await tester.runAsync(boot);
+    await pump(tester);
+    final id = await oneProject(tester);
+    expect(find.text('至少用哪一档…'), findsOneWidget);
+    await tester.tap(find.byKey(Key('min-tier-$id')));
+    await tester.pumpAndSettle();
+    for (final k in ['none', 'top', 'strong', 'mid', 'light']) {
+      expect(find.byKey(Key('min-tier-option-$k')), findsOneWidget);
+    }
+    expect(find.descendant(of: find.byKey(const Key('min-tier-option-none')), matching: find.byIcon(Icons.check)), findsOneWidget);
+    await tester.tap(find.byKey(const Key('min-tier-option-strong')));
+    await tester.pumpAndSettle();
+    expect(s.projects.single.minTier, 'strong');
+    expect(find.text('至少用强档…'), findsOneWidget);
+    await tester.tap(find.byKey(Key('min-tier-$id')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: find.byKey(const Key('min-tier-option-strong')), matching: find.byIcon(Icons.check)), findsOneWidget);
+    await tester.tap(find.byKey(const Key('min-tier-option-none')));
+    await tester.pumpAndSettle();
+    expect(s.projects.single.minTier, isNull);
+    expect(find.text('至少用哪一档…'), findsOneWidget);
+  });
+
   testWidgets('no projects: only the two buttons, no guidance', (tester) async {
     await tester.runAsync(boot);
     await pump(tester);

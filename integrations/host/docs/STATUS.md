@@ -6,4 +6,4 @@
 
 - 最近一次巡检：—
 - 手上的事：
-  1. 刚上岗，读 MISSION.md、CORE.md、SOUL.md，定下手上的事。
+  1. 刚上岗，读 MISSION.md、CORE.md、SOUL.md，核对 MODELS.md 里的模型，定下手上的事。

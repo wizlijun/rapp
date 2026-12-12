@@ -316,6 +316,10 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
             return (code, format!("启动命令没有运行，新终端也没能关掉：{}/{}；看一下，不用就结束它", text("device"), text("term")));
         }
         "invalid command" => "启动命令里有控制字符，没有开终端",
+        // rapp-term's `ai_start::crew_words`, which checks that it is the same.
+        "no model" => {
+            "没写模型，没有开终端；派小弟要写明模型和深度，比如：claude --model claude-opus-5-5 --effort high；codex -m gpt-6.2-sol -c model_reasoning_effort=high；agy --model gemini-4-neon-high"
+        }
         "unsupported" if matches!(verb, "park" | "resume") => "这个系统上还不能收起和接回终端",
         "unsupported" => "这个系统上还不能用命令开终端",
         "unreadable" => "这个终端的记录读不出来；看看磁盘和数据目录的权限，再试一次",

@@ -1,5 +1,5 @@
-// Host 卡片的样子 (host-card spec §4): the bar, the avatar in the lamp's place with the lamp in it, the title with the
-// model, the 「⋯」; the text lines up with every other card's.
+// Host 卡片的样子 (host-card spec §4): the bar, the avatar in the lamp's place with the lamp in it, the title (its name
+// alone: the model is the card's mark, model-tier spec §4), the 「⋯」; the text lines up with every other card's.
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -44,7 +44,7 @@ SessionCard _card({
       menu: menu,
     );
 
-const _tessa = HostLook(deviceId: 'd1', name: 'Tessa', model: 'GPT-5.2');
+const _tessa = HostLook(deviceId: 'd1', name: 'Tessa');
 
 final _menu = CardMenu(detail: CardDetail(lines: cardLines(title: 'Tessa', kind: CardKind.cli)));
 
@@ -80,40 +80,19 @@ void main() {
     p.dispose();
   });
 
-  testWidgets('title_with_model', (tester) async {
+  testWidgets('title_is_the_name_alone', (tester) async {
     await tester.pumpWidget(_app(_card(host: _tessa), width: 300));
-    expect(find.text('Tessa'), findsOneWidget);
-    expect(find.text('(GPT-5.2)'), findsOneWidget);
-    // One size smaller, muted.
-    final name = tester.widget<Text>(_name).style!;
-    final model = tester.widget<Text>(find.text('(GPT-5.2)')).style!;
-    expect(model.fontSize, name.fontSize! - 2);
-    expect(model.color, _tokens.muted);
+    expect(tester.widget<Text>(_name).data, 'Tessa');
+    expect(find.textContaining('('), findsNothing);
+    expect(find.textContaining('（'), findsNothing);
     // The plain title is not there: the Host's name is.
     expect(find.text('claude · rapp'), findsNothing);
-
-    await tester.pumpWidget(_app(_card(host: const HostLook(deviceId: 'd1', name: 'Tessa'))));
-    expect(find.text('Tessa'), findsOneWidget);
-    expect(find.textContaining('('), findsNothing);
   });
 
-  testWidgets('long_name_cut_keeps_model', (tester) async {
-    await tester.pumpWidget(
-        _app(_card(host: const HostLook(deviceId: 'd1', name: 'Alexandria Whitmore', model: 'Opus 5.5'), menu: _menu),
-            width: 320));
-    final shown = tester.widget<Text>(_name).data!;
-    expect(shown, endsWith('…'));
-    expect(shown.length, lessThan('Alexandria Whitmore…'.length));
-    expect(find.text('(Opus 5.5)'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('tiny_width_drops_model', (tester) async {
-    await tester.pumpWidget(_app(
-        _card(host: const HostLook(deviceId: 'd1', name: 'Alexandria Whitmore', model: 'Opus 5.5'), menu: _menu),
-        width: 120));
-    expect(find.textContaining('('), findsNothing);
-    expect(_name, findsOneWidget);
+  testWidgets('long_name_cut', (tester) async {
+    await tester.pumpWidget(_app(_card(host: const HostLook(deviceId: 'd1', name: 'Alexandria Whitmore'), menu: _menu), width: 120));
+    expect(tester.widget<Text>(_name).overflow, TextOverflow.ellipsis);
+    expect(tester.widget<Text>(_name).maxLines, 1);
     expect(tester.takeException(), isNull);
   });
 

@@ -1026,13 +1026,16 @@ async fn last_round(a: &Rig) -> u64 {
 
 /// A Host called `claude` (argv[0], what the component looks for): it notes its arguments in `args`, then runs as `host.sh`.
 /// With `no-resume` there, it takes up no conversation: it ends at once, as Claude Code does with an id it does not have.
+/// What the Host's start line puts ahead of a claude's own arguments: the table's default model (model-tier spec §3).
+const DEFAULT: &str = "--model claude-opus-5-5 --effort high";
+
 fn claude(root: &Path) {
     let at = root.display();
     script(
         &root.join("claude"),
         &format!(
             "#!/bin/bash\nprintf '%s\\n' \"$*\" >> '{at}/args'\n\
-             [ \"$1\" = --resume ] && [ -e '{at}/no-resume' ] && exit 1\nexec -a claude /bin/bash '{at}/host.sh'\n"
+             case \" $* \" in *' --resume '*) [ -e '{at}/no-resume' ] && exit 1;; esac\nexec -a claude /bin/bash '{at}/host.sh'\n"
         ),
     );
 }
@@ -1174,11 +1177,12 @@ async fn restart_takes_up_the_same_conversation() {
     .await;
     a.until("the Host starts", |a| a.lines("starts").len() == 1).await;
     let first = a.lines("args")[0].clone();
-    let id = first.strip_prefix("--session-id ").unwrap_or_else(|| panic!("not pinned: {first}")).to_string();
+    // The start line carries the table's default model ahead of rApp's pin (model-tier spec §3).
+    let id = first.strip_prefix(&format!("{DEFAULT} --session-id ")).unwrap_or_else(|| panic!("not pinned: {first}")).to_string();
     let old = a.rows().await.into_iter().find(|r| r["name"] == "host").unwrap()["id"].clone();
     let r = a.ipc(json!({"cmd": "host_act", "act": "restart"})).await;
     assert_eq!((&r["ok"], &r["resumed"]), (&json!(true), &json!(true)), "{r}");
-    assert_eq!(a.lines("args"), [first, format!("--resume {id}")]);
+    assert_eq!(a.lines("args"), [first, format!("{DEFAULT} --resume {id}")]);
     assert_eq!((a.lines("launches").len(), a.terminals().await), (2, vec!["host".to_string()]), "a new window");
     assert_ne!(a.rows().await.into_iter().find(|r| r["name"] == "host").unwrap()["id"], old);
 }
@@ -1198,5 +1202,6 @@ async fn restart_opens_a_new_conversation_when_the_old_one_is_gone() {
     assert_eq!(r["note"], "没能接上原来的对话，开了新的");
     let args = a.lines("args");
     assert_eq!(args.len(), 3, "{args:?}");
-    assert!(args[1].starts_with("--resume ") && args[2].starts_with("--session-id ") && args[2] != args[0], "{args:?}");
+    let after = |s: &str| s.strip_prefix(DEFAULT).map(str::trim_start).unwrap_or(s).to_string();
+    assert!(after(&args[1]).starts_with("--resume ") && after(&args[2]).starts_with("--session-id ") && args[2] != args[0], "{args:?}");
 }

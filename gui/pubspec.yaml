@@ -32,6 +32,7 @@ flutter:
     - assets/tray_icon.ico
     - assets/app_profiles.json
     - assets/state_rules.json
+    - assets/model_tiers.json
     - assets/themes/
     - assets/licenses/
     # The reader, built from gui/pages (npm run build there).

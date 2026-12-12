@@ -2,6 +2,7 @@
 // optional note, a lamp per member, and open/switch per member.
 import 'package:flutter/material.dart';
 
+import '../model_tier.dart' show Tier, tierOf, tierWord;
 import 'controls.dart';
 import 'inline_edit.dart';
 import 'lamp.dart';
@@ -162,6 +163,34 @@ class _NewProjectState extends State<_NewProject> {
   }
 }
 
+/// 至少用哪一档: 不限 or one of the four tiers, the current one ticked. An AI terminal of the project on a lower tier is
+/// reminded of once in 需要你; nothing is held back.
+Future<void> _pickMinTier(BuildContext context, MainState s, Project p) async {
+  final now = tierOf(p.minTier ?? '');
+  Widget option(BuildContext ctx, String key, String word, Tier? tier) => SimpleDialogOption(
+        key: Key('min-tier-option-$key'),
+        onPressed: () => Navigator.of(ctx).pop((tier,)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(children: [
+            Expanded(child: Text(word)),
+            if (tier == now) const Icon(Icons.check, size: 18),
+          ]),
+        ),
+      );
+  final picked = await showDialog<(Tier?,)>(
+    context: context,
+    builder: (ctx) => SimpleDialog(
+      title: const Text('至少用哪一档'),
+      children: [
+        option(ctx, 'none', '不限', null),
+        for (final t in Tier.values) option(ctx, t.name, '${tierWord(t)}档', t),
+      ],
+    ),
+  );
+  if (picked != null) s.setProjectMinTier(p.id, picked.$1);
+}
+
 class _ProjectCard extends StatefulWidget {
   const _ProjectCard({super.key, required this.state, required this.project});
   final MainState state;
@@ -249,6 +278,12 @@ class _ProjectCardState extends State<_ProjectCard> {
                 onConfirmed: p.members.any((m) => s.entryFor(m.key) != null)
                     ? () => s.endAll(p.id)
                     : null,
+              ),
+              // 至少用哪一档 (model tier spec §6): it shows the current one.
+              RappButton.secondary(
+                key: Key('min-tier-${p.id}'),
+                label: switch (tierOf(p.minTier ?? '')) { final t? => '至少用${tierWord(t)}档…', _ => '至少用哪一档…' },
+                onPressed: () => _pickMinTier(context, s, p),
               ),
               RappButton.secondary(
                 key: Key('delete-project-${p.id}'),

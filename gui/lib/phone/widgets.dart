@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 import '../ui/command_fold.dart';
 import '../ui/host_badge.dart';
 import '../ui/lamp.dart';
+import '../model_tier.dart' show ModelMarkInfo;
 import '../ui/main_state.dart' show NeedKind;
+import '../ui/model_mark.dart' show ModelMark, modelMarkOnLine, modelMarkTitleGap;
 import '../ui/tokens.dart';
 import 'home_model.dart';
 
@@ -193,7 +195,10 @@ String? _sent(HomeItem i) => i.kind == HomeKind.message && i.since > 0 ? phoneWh
 String _source(HomeItem i) =>
     [i.what, i.program, i.term, i.device, ?_sent(i)].where((s) => s.isNotEmpty).join(' · ');
 
-String _spoken(HomeItem i) => i.hostAgent ? 'Host，${_said(i)}' : _said(i);
+String _spoken(HomeItem i, [ModelMarkInfo? model]) {
+  final said = model == null ? _said(i) : '${_said(i)}，${model.spoken}';
+  return i.hostAgent ? 'Host，$said' : said;
+}
 
 String _said(HomeItem i) => i.kind == HomeKind.message
     ? [i.what, if (i.device.isNotEmpty) i.device, ?_sent(i), i.line].join('，')
@@ -208,9 +213,12 @@ String buttonLabel(HomeButton b) => switch (b) {
 
 /// A compact list row: lamp, `what · program · terminal · device`, then the line, then who opened the terminal.
 class PhoneRow extends StatelessWidget {
-  const PhoneRow({super.key, required this.item, required this.onTap});
+  const PhoneRow({super.key, required this.item, required this.onTap, this.model});
   final HomeItem item;
   final VoidCallback onTap;
+
+  /// The model mark of the terminal's AI CLI (model-tier spec §4), at the first line's right end; null: none.
+  final ModelMarkInfo? model;
 
   @override
   Widget build(BuildContext context) {
@@ -222,7 +230,7 @@ class PhoneRow extends StatelessWidget {
       child: Semantics(
         button: true,
         excludeSemantics: true,
-        label: _spoken(item),
+        label: _spoken(item, model),
         onTap: onTap,
         child: InkWell(
           onTap: onTap,
@@ -239,9 +247,14 @@ class PhoneRow extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Row(children: [
+                      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         if (item.hostAgent) ...[HostBadge(deviceId: item.termAt?.device), const SizedBox(width: 6)],
-                        Flexible(child: Text(_source(item), style: style?.copyWith(color: t.text))),
+                        if (model case final m?) ...[
+                          Expanded(child: Text(_source(item), style: style?.copyWith(color: t.text))),
+                          const SizedBox(width: modelMarkTitleGap),
+                          modelMarkOnLine(context, m, style),
+                        ] else
+                          Flexible(child: Text(_source(item), style: style?.copyWith(color: t.text))),
                       ]),
                       if (item.line.isNotEmpty) Text(item.line, style: style?.copyWith(color: t.muted)),
                       if (item.by case final words?) Text(words, style: style?.copyWith(color: t.muted)),
@@ -259,8 +272,12 @@ class PhoneRow extends StatelessWidget {
 
 /// One thing that needs a look: source line (C1), the line, who opened the terminal, at most one button (C3).
 class PhoneCard extends StatelessWidget {
-  const PhoneCard({super.key, required this.item, required this.onOpen, required this.onButton, this.actions, this.onFiles});
+  const PhoneCard(
+      {super.key, required this.item, required this.onOpen, required this.onButton, this.actions, this.onFiles, this.model});
   final HomeItem item;
+
+  /// The model mark of the terminal's AI CLI (model-tier spec §4), at the first line's right end; null: none.
+  final ModelMarkInfo? model;
   final VoidCallback? onOpen;
   final VoidCallback? onButton;
 
@@ -283,7 +300,7 @@ class PhoneCard extends StatelessWidget {
     final open = item.sessionKey == null && item.need?.kind != NeedKind.hostSuggest && item.need?.kind != NeedKind.hostCron ? null : onOpen;
     return Semantics(
       container: true,
-      label: _spoken(item),
+      label: _spoken(item, model),
       onTap: open,
       child: DecoratedBox(
         decoration: deco,
@@ -313,6 +330,7 @@ class PhoneCard extends StatelessWidget {
                                 style: style?.copyWith(color: waiting ? t.accent : t.text, fontWeight: FontWeight.w600),
                               ),
                             ),
+                            if (model case final m?) ...[const SizedBox(width: modelMarkTitleGap), ModelMark(m)],
                           ],
                         ),
                         if (item.line.isNotEmpty)

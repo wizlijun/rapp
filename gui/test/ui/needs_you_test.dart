@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/model_tier.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/state/state_sync.dart';
@@ -107,6 +108,37 @@ void main() {
   }
 
   Finder inRow(String target, Finder f) => find.descendant(of: find.byKey(Key('need-row-$target')), matching: f);
+
+  testWidgets('a tier reminder (model tier spec §6) only says so: no button; ✕ puts it aside', (tester) async {
+    final saved = ModelTable.current;
+    ModelTable.current = ModelTable.parse(File('assets/model_tiers.json').readAsStringSync());
+    addTearDown(() => ModelTable.current = saved);
+    await setUpState(tester);
+    final p = s.createProject('发版')!;
+    p.members.add(Member(const AppRef('m1', 'term:pty:1', 'build')));
+    s.setProjectMinTier(p.id, Tier.strong);
+    hub.termLists['m1'] = TermList('m1', terms: [
+      const TermRow('term:pty:1', 'build', 'claude', null, 1, 0, 0, false, false,
+          ai: AiRun(prog: 'claude', model: 'claude-sonnet-5-5', effort: 'high')),
+    ]);
+    await openNeeds(tester);
+    expect(inRow('term:pty:1', find.text('「build」在用 So·H（中档），项目「发版」要求至少强档')), findsOneWidget);
+    expect(inRow('term:pty:1', find.byType(RappButton)), findsNothing);
+    await tester.tap(find.byKey(const Key('need-ignore-term:pty:1')));
+    await tester.pump();
+    expect(s.needs.where((n) => n.kind == NeedKind.modelTier), isEmpty);
+  });
+
+  testWidgets('an AI CLI not started for want of a model: the row says why, with 打开', (tester) async {
+    await setUpState(tester);
+    hub.termLists['m1'] = TermList('m1', terms: [
+      const TermRow('term:pty:2', 'deploy', 'zsh', null, 1, 0, 0, false, false, need: '这台电脑的 codex 用不了默认模型 GPT-6.2 Sol（套餐或版本不支持）。写明模型再开，比如：codex -m gpt-6-luna'),
+    ]);
+    await openNeeds(tester);
+    expect(inRow('term:pty:2', find.textContaining('deploy @ mini：这台电脑的 codex 用不了默认模型')), findsOneWidget);
+    expect(find.byKey(const Key('need-open-term:pty:2')), findsOneWidget);
+    expect(find.byKey(const Key('need-ignore-term:pty:2')), findsOneWidget);
+  });
 
   testWidgets('a load row only says so: no button, whatever the item and however free another device is', (tester) async {
     await setUpState(tester);
