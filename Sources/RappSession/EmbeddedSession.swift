@@ -116,7 +116,12 @@ public final class EmbeddedSession {
 
     private func sendNow(_ m: Message) {
         guard !linkDown else { return }
-        guard case let .key(code, modifiers, down) = m else { return deliver(m) }
+        guard case let .key(code, modifiers, down) = m else {
+            #if os(macOS)
+            if case .mouse(.down, .right, _, _, _, _) = m { offerClipboard() }
+            #endif
+            return deliver(m)
+        }
         if pasting { return waitingKeys.append(m) }
         key(code, modifiers, down, m)
     }
@@ -168,10 +173,17 @@ public final class EmbeddedSession {
     public let clipboardGate = ClipboardGate()
 
     /// The session that has this machine's clipboard, when this one is another screen of it; nil otherwise.
-    public func setClipboard(active: Bool, via: EmbeddedSession? = nil) {
+    public func setClipboard(active: Bool, via: EmbeddedSession? = nil, canSet: Bool = false, ctrlKeys: Bool = false) {
+        clipboardGate.takesControl = ctrlKeys
         clipboardGate.setActive(active)
-        run { self.clipboardVia = via }
+        run {
+            self.clipboardVia = via
+            self.canSetClip = canSet
+        }
     }
+
+    /// The machine takes `clipSet` (capability `clip_set`).
+    private var canSetClip = false
 
     private weak var clipboardVia: EmbeddedSession?
     private var pasting = false
@@ -191,10 +203,14 @@ public final class EmbeddedSession {
             return deliver(message)
         }
         let gate = (clipboardVia ?? self).clipboardGate
-        guard ClipboardGate.isPasteKey(code, modifiers), gate.readsLocal() else {
-            gate.key(code, modifiers)
+        let ctrlToo = gate.takesControl
+        guard ClipboardGate.isPasteKey(code, modifiers, ctrlToo: ctrlToo) else {
+            gate.key(code, modifiers,
+                     mark: ClipboardGate.isCopyKey(code, modifiers, ctrlToo: ctrlToo) ? pasteboard.changeCount : nil)
             return deliver(message)
         }
+        let mark = pasteboard.changeCount
+        guard gate.readsLocal(mark) else { return deliver(message) }
         let types = pasteboard.types
         let concealed = isConcealedClip(types: types)
         var text: String?
@@ -204,7 +220,7 @@ public final class EmbeddedSession {
             default: break
             }
         }
-        let step = gate.paste(text, concealed: concealed)
+        let step = gate.paste(text, concealed: concealed, mark: mark)
         if step != .key { ownPasteKey = true }
         switch step {
         case .key: deliver(message)
@@ -232,21 +248,24 @@ public final class EmbeddedSession {
 
     /// One `paste` of `text` on this link: A writes it to its clipboard and presses its paste key. `done` gets "" when
     /// that went well.
-    private func push(_ text: String, done: @escaping (String) -> Void) {
+    private func push(_ text: String, writeOnly: Bool = false, done: @escaping (String) -> Void) {
         run { [self] in
             guard !linkDown else { return done("远端已断开") }
             pushSeq &+= 1
             let seq = pushSeq
             pushes[seq] = done
             queue.asyncAfter(deadline: .now() + pushTimeout) { [weak self] in self?.answered(seq, "没收到远端的确认") }
-            if !needsUpload(text) { return link.send(.paste(seq: seq, .text(text))) }
+            let send: (PasteSource) -> Void = { [weak self] source in
+                self?.link.send(writeOnly ? .clipSet(seq: seq, source) : .paste(seq: seq, source))
+            }
+            if !needsUpload(text) { return send(.text(text)) }
             DispatchQueue.main.async { [self] in
                 transfers.upload(item: seq, kind: .text, uti: typeUTF8Text, name: "", data: .bytes(Array(text.utf8)),
                                  label: "粘贴") { [weak self] result in
                     self?.run {
                         guard let self else { return }
                         switch result {
-                        case .success: self.link.send(.paste(seq: seq, .item(seq)))
+                        case .success: send(.item(seq))
                         case let .failure(failure): self.answered(seq, failure.reason)
                         }
                     }
@@ -254,6 +273,28 @@ public final class EmbeddedSession {
             }
         }
     }
+
+    #if os(macOS)
+    /// A right click there may paste from its own menu: when this device's copy is the later one, it goes to the
+    /// remote's clipboard first, with no key pressed. Not on iOS: reading there shows the paste prompt at every long
+    /// press after copying something.
+    private func offerClipboard() {
+        let via = clipboardVia ?? self
+        let gate = via.clipboardGate
+        guard canSetClip, gate.active else { return }
+        let mark = pasteboard.changeCount
+        guard gate.wantsSync(mark) else { return }
+        let types = pasteboard.types
+        guard !isConcealedClip(types: types) else { return }
+        let text: String
+        switch pasteDecision(types: types, text: pasteboard.string) {
+        case let .inlineText(s), let .textChunk(s): text = s
+        default: return
+        }
+        guard gate.paste(text, mark: mark) == .push else { return }
+        via.push(text, writeOnly: true) { error in if error.isEmpty { gate.synced(mark) } }
+    }
+    #endif
 
     /// False when `seq` is not one of these pastes (or was answered already).
     @discardableResult
@@ -279,7 +320,6 @@ public final class EmbeddedSession {
         run { [self] in
             guard !linkDown else { return }  // the session already shows it is disconnected
             guard let info = history.info(id) else { return hint("取用没成功：太旧了，远端已不保留") }
-            if !insert { clipboardGate.localWrote() }
             let hand: (ClipInfo, InsertPayload) -> Void = { [weak self] info, payload in
                 DispatchQueue.main.async { self?.onInsert?(info, payload) }
             }
@@ -421,6 +461,8 @@ public final class EmbeddedSession {
             case .tooLong: hint(ClipboardGate.clipTooLongText)
             case .none: break
             }
+            // Nothing when the change was not the person's.
+            clipboardGate.mark(pasteboard.changeCount)
             onEvent?(.clips(history.entries.map { entry in
                 var pickable = true
                 if case .unsupported = entry.info { pickable = false }

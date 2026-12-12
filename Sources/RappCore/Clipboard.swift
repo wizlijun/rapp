@@ -255,5 +255,12 @@ public func isConcealedClip(types: [String]) -> Bool {
     return types.contains { marks.contains($0) }
 }
 
+/// A password manager's copy: B is told there was one, and nothing of it (`clipNotSentText`). Transient and
+/// machine-made copies are not the person's, so nothing is told of those.
+public func isPasswordClip(types: [String]) -> Bool { types.contains("org.nspasteboard.ConcealedType") }
+
+/// What `clip` 0 says: something was copied on A whose content is not sent.
+public let clipNotSentText = "复制了一条内容，没有发过来"
+
 /// A restore may only overwrite the pasteboard if nothing but us wrote to it since our last write.
 public func shouldRestore(lastOwnChange: Int, current: Int) -> Bool { current <= lastOwnChange }

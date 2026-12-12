@@ -72,10 +72,16 @@ final class ClipboardWatcher {
 
     private func read(changeCount: Int) {
         let pb = NSPasteboard.general
-        guard !isConcealedClip(types: (pb.types ?? []).map(\.rawValue)),
-              let (info, payload) = capture(pb), pb.changeCount == changeCount else { return }
+        let types = (pb.types ?? []).map(\.rawValue)
+        let captured = isConcealedClip(types: types) ? nil : capture(pb)
+        // A copy whose content is not sent (a password, too much to keep) is still told of, as `clip` 0: no entry in
+        // the store, nothing to fetch. An emptied clipboard and a machine-made copy are not.
+        let keptBack = isPasswordClip(types: types)
+            || (!isConcealedClip(types: types) && [.files, .image].contains(clipKind(types: types)))
+        guard captured != nil || keptBack, pb.changeCount == changeCount else { return }
         queue.async { [self] in
             guard !stopped else { return }
+            guard let (info, payload) = captured else { return onClip(0, .unsupported(clipNotSentText)) }
             let clip = store.add(info, payload: payload)
             onClip(clip.id, info)
         }

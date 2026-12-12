@@ -77,6 +77,9 @@ class LinuxSessionHost implements SessionHost {
   }
 
   @override
+  Future<Object?> clipboardMark() async => clipboardSignature(await readClipboard());
+
+  @override
   Future<bool> writeClipboard(SessionCopy copy) async {
     if (copy.kind == 'text') {
       await Clipboard.setData(ClipboardData(text: copy.text!));

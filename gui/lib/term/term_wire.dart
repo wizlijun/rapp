@@ -87,6 +87,13 @@ class TermPasted extends TermOut {
   const TermPasted(this.ok, this.error);
 }
 
+/// A program set the clipboard (OSC 52); [more] of the text comes in the next one.
+class TermClip extends TermOut {
+  final String data;
+  final bool more;
+  const TermClip(this.data, this.more);
+}
+
 class TermError extends TermOut {
   final String error;
   const TermError(this.error);
@@ -181,6 +188,8 @@ TermOut? _parse(Map m) {
       );
     case 'pasted':
       return TermPasted(_req<bool>(m, 'ok'), _opt<String>(m, 'error'));
+    case 'clip':
+      return TermClip(_req<String>(m, 'data'), _req<bool>(m, 'more'));
     case 'error':
       return TermError(_req<String>(m, 'error'));
   }

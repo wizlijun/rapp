@@ -472,6 +472,12 @@ fn install(
         use glib::translate::IntoGlib;
         let code = geometry::keycode(k.to_lower().into_glib());
         if let Some(code) = code {
+            let plain_ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK)
+                && !mods.intersects(gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::ALT_MASK);
+            if code == 9 && plain_ctrl && super::paste_local(&s, code, flags(mods)) {
+                return glib::Propagation::Stop;
+            }
+            super::note_copy(&s, code, flags(mods));
             keys.borrow_mut().insert(hardware, code);
             s.borrow().send(p::key(code, flags(mods), true));
             glib::Propagation::Stop

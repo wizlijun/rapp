@@ -2337,6 +2337,17 @@ void main() {
       });
     });
 
+    test('the port is told a Windows device takes ⌃ as ⌘, and not a Mac', () {
+      env((a, t, port, st, hints) {
+        expect(port.ctrlInUse, isFalse);
+        t.emit({'event': 'hosts', 'me': 'appA', 'name': 'Mac', 'hosts': [{'id': '111', 'name': 'pc', 'os': 'windows'}]});
+        a.flushMicrotasks();
+        st.toggleOverview();
+        st.toggleOverview();
+        expect(port.ctrlInUse, isTrue);
+      });
+    });
+
     test('the port is told which session is in use: none while the app is away or in the overview', () {
       env((a, t, port, st, hints) {
         final sid = st.currentRemote!.sid;
@@ -6676,6 +6687,28 @@ void main() {
       await st.openOrSwitch('111', 'term:pty:t1', 'rapp');
       await pump();
     }
+
+    test('the terminal in use is told to the terminals port, and none while the app is away', () async {
+      final term = FakeTermSessionPort();
+      st = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), stateSync: sync, port: FakeSessionPort(), termPort: term);
+      addTearDown(st.dispose);
+      List<Object?> told() => [for (final c in term.calls) if (c.$1 == 'clipboard_active') c.$2['sid']];
+      t.onSend = (m) {
+        if (m['cmd'] != 'open') return;
+        t.emit({...opened(1, '111', m['app'] as String), 'port': 5001, 'token': 'tk', 'req': m['req']});
+      };
+      await st.openOrSwitch('111', 'term:pty:t1', 'rapp');
+      await pump();
+      final sid = st.currentRecord!.sid;
+      expect(sid, isNotNull);
+      expect(told().last, sid);
+      st.clipboardLifecycle(AppLifecycleState.inactive);
+      expect(told().last, isNull);
+      st.clipboardLifecycle(AppLifecycleState.resumed);
+      expect(told().last, sid);
+      st.toggleOverview();
+      expect(told().last, isNull);
+    });
 
     test('opening a terminal marks it seen with the service', () async {
       hub.termLists['111'] = TermList('111', terms: [TermRow('term:pty:t1', 'rapp', 'claude', null, 1, 0, 0, false, false)]);

@@ -53,7 +53,7 @@ public enum ChannelCommand: Equatable {
     /// hotkey on it starts voice input (macOS).
     case pictureFocus(sid: Int64?, compose: Bool, voice: Bool)
     /// The session being used now (its window in front) and the one with its machine's clipboard; nil for none.
-    case clipboardActive(sid: Int64?, carrier: Int64?)
+    case clipboardActive(sid: Int64?, carrier: Int64?, canSet: Bool, ctrlKeys: Bool)
     /// Which key starts voice input on the stage picture (gui.json's value; macOS).
     case setVoiceHotkey(VoiceHotkey)
     /// The writing panel's shortcut, which the picture keeps from A (gui.json's value; macOS).
@@ -127,7 +127,8 @@ public func channelCommand(_ method: String, _ args: Any?) throws -> ChannelComm
         // Both keys are required and may be null, as `picture_focus`'s `sid`.
         guard let sid = map["sid"], let carrier = map["carrier"] else { throw ChannelError.bad(method) }
         return .clipboardActive(sid: sid is NSNull ? nil : try a.int("sid"),
-                                carrier: carrier is NSNull ? nil : try a.int("carrier"))
+                                carrier: carrier is NSNull ? nil : try a.int("carrier"),
+                                canSet: map["set"] as? Bool == true, ctrlKeys: map["ctrl"] as? Bool == true)
     }
     switch method {
     case "set_voice_hotkey": return .setVoiceHotkey(VoiceHotkey(json: map["hotkey"]))

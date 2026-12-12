@@ -75,6 +75,8 @@ pub enum Input {
     Scroll(u32, f32, f32, f32, f32),
     Text(String),
     Paste(u32, Paste),
+    /// `paste`'s body: the clipboard is only written (no key, nothing restored).
+    ClipSet(u32, Paste),
     Stream(Settings),
     View(Option<(u32, Rect)>),
     Resize(u32, u16, u16),
@@ -125,14 +127,18 @@ pub fn input(kind: u8, p: &[u8]) -> Result<Input> {
             s.focus = flags & 2 != 0;
             Input::Stream(s)
         }
-        20 => {
+        kind @ (20 | 45) => {
             let seq = r.u32()?;
             let text = match r.u8()? {
                 0 => Paste::Text(r.string()?),
                 1 => Paste::Item(r.u32()?),
                 _ => bail!("invalid paste source"),
             };
-            Input::Paste(seq, text)
+            if kind == 20 {
+                Input::Paste(seq, text)
+            } else {
+                Input::ClipSet(seq, text)
+            }
         }
         27 => Input::Ack(r.u16()?),
         31 => Input::Ping(r.u32()?),
@@ -192,6 +198,14 @@ pub fn pasted(seq: u32, error: &str) -> Vec<u8> {
     string(&mut p, error);
     packet(21, p)
 }
+/// `clip` 0: something was copied here whose content is not sent (a password), so B knows this clipboard is the later
+/// one. The same words as `host-core`'s `CLIP_NOT_SENT`.
+pub fn clip_not_sent() -> Vec<u8> {
+    let mut p = 0u32.to_le_bytes().to_vec();
+    p.push(4);
+    string(&mut p, "复制了一条内容，没有发过来");
+    packet(19, p)
+}
 pub fn ready(name: &str, w: u16, h: u16) -> Vec<u8> {
     let mut p = vec![];
     string(&mut p, name);
@@ -234,6 +248,25 @@ mod tests {
         assert!(input(43, &[0xFF]).is_err());
         assert!(matches!(input(43, &vec![b' '; 65536]), Ok(Input::StateRules)));
         assert!(input(43, &vec![b' '; 65537]).is_err());
+    }
+    #[test]
+    fn clip_set_is_pastes_body_under_type_45() {
+        let mut p = 7u32.to_le_bytes().to_vec();
+        p.push(0);
+        string(&mut p, "a");
+        assert!(matches!(input(45, &p), Ok(Input::ClipSet(7, Paste::Text(t))) if t == "a"));
+        assert!(matches!(input(20, &p), Ok(Input::Paste(7, _))));
+    }
+    #[test]
+    fn a_copy_not_sent_is_clip_zero_without_content() {
+        let (message, _) = rapp_client_core::protocol::read_message(&mut clip_not_sent().as_slice()).unwrap();
+        match message {
+            rapp_client_core::protocol::Incoming::Clipboard { id, text, info, .. } => {
+                assert_eq!((id, text), (0, None));
+                assert_eq!(info["label"], "复制了一条内容，没有发过来");
+            }
+            _ => panic!("not a clip"),
+        }
     }
     #[test]
     fn rejects_untrusted_input_before_backend_calls() {

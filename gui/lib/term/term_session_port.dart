@@ -3,9 +3,9 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../embed/session_copy.dart';
 import '../embed/session_port.dart';
@@ -128,6 +128,10 @@ class _Term {
 
   /// The pane the last send of the writing panel went into.
   String? sentTo;
+
+  /// The pieces so far of what a program is copying; [clipOver]: it grew past [maxPaste] and is not wanted.
+  final clip = StringBuffer();
+  bool clipOver = false;
 }
 
 class TermSessionPort extends SessionPort {
@@ -139,9 +143,11 @@ class TermSessionPort extends SessionPort {
       Duration trafficEvery = const Duration(seconds: 1),
       AttachSource? source,
       String Function()? pasted,
-      List<String> Function()? denied})
+      List<String> Function()? denied,
+      Future<void> Function(String text)? writeClipboard})
       // ignore: prefer_initializing_formals
       : _dial = dial,
+        _writeClipboard = writeClipboard ?? ((text) => Clipboard.setData(ClipboardData(text: text))),
         // ignore: prefer_initializing_formals
         _trafficEvery = trafficEvery,
         // ignore: prefer_initializing_formals
@@ -150,6 +156,10 @@ class TermSessionPort extends SessionPort {
         _denied = denied ?? (() => const []);
 
   final Dial? _dial;
+  final Future<void> Function(String text) _writeClipboard;
+
+  /// The terminal in use (`clipboard_active`): only what its programs copy comes to this device.
+  Object? _inUse;
   final Duration _trafficEvery;
   final AttachSource? _source;
 
@@ -244,6 +254,7 @@ class TermSessionPort extends SessionPort {
   @override
   Future<Object?> invoke(String method, Map<String, Object?> args) async {
     final sid = args['sid'];
+    if (method == 'clipboard_active') _inUse = sid;
     if (sid == null) return null;
     switch (method) {
       case 'start':
@@ -362,11 +373,27 @@ class TermSessionPort extends SessionPort {
         }
       case TermHello():
         t.v = m.v;
+      case TermClip():
+        _clip(t, m);
       case TermPasted():
         if (t.pastes.isEmpty) return;
         t.pastes.removeFirst().done.complete(m.ok ? null : (m.error ?? pasteFailed));
         if (t.pastes.isNotEmpty) _sendPaste(t, t.pastes.first);
     }
+  }
+
+  /// OSC 52: written here when it is all in and its terminal is the one in use; else dropped, never kept.
+  void _clip(_Term t, TermClip m) {
+    if (!t.clipOver) {
+      t.clip.write(m.data);
+      // UTF-16 units are never more than the text's UTF-8 bytes; the worker holds it to [maxPaste] of those.
+      if (t.clip.length > maxPaste) t.clipOver = true;
+    }
+    if (m.more) return;
+    final text = t.clipOver ? '' : t.clip.toString();
+    t.clip.clear();
+    t.clipOver = false;
+    if (text.isNotEmpty && t.sid == _inUse) unawaited(_writeClipboard(text).catchError((Object _) {}));
   }
 
   bool _live(_Term t) => t.link != null && !t.disconnected && !t.closed;

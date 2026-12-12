@@ -14,6 +14,7 @@ use glib::translate::IntoGlib;
 use gtk::{cairo, gdk, gio, glib, prelude::*};
 use rapp_client_core::transfer::{self, Cancel, Copy, Downloads};
 use rapp_client_core::{
+    clipboard_gate::{Gate, Step},
     codec::Decoder,
     probe::PathProbe,
     geometry,
@@ -89,6 +90,10 @@ struct State {
     last_stream: Option<(u8, u8, f32, bool, bool)>,
     geometry_changed: Instant,
     last_size: (i32, i32, i32),
+    /// Who copied last (SF-261212-04), how often this device's clipboard changed, and what to tell the person.
+    gate: Gate,
+    mark: Rc<Cell<u64>>,
+    notice: Cell<Option<&'static str>>,
 }
 impl State {
     fn send(&self, bytes: Vec<u8>) {
@@ -357,6 +362,9 @@ fn build(app: &gtk::Application, address: Option<Address>, json_mode: bool, stat
         last_stream: None,
         geometry_changed: Instant::now(),
         last_size: (0, 0, 0),
+        gate: Gate::default(),
+        mark: Default::default(),
+        notice: Default::default(),
     }));
     let window = gtk::ApplicationWindow::builder()
         .application(app)
@@ -474,6 +482,7 @@ fn build(app: &gtk::Application, address: Option<Address>, json_mode: bool, stat
     root.append(&input);
     let s = state.clone();
     copy.connect_clicked(move |_| {
+        note_copy(&s, 8, 1 << 20);
         let s = s.borrow();
         if let Some(id) = s.focused {
             s.send(p::id_packet(14, id));
@@ -532,6 +541,11 @@ fn build(app: &gtk::Application, address: Option<Address>, json_mode: bool, stat
     let inf = info.clone();
     let panel = connection.clone();
     window.present();
+    if let Some(display) = gdk::Display::default() {
+        // Who copied last is told by it; the closure takes no borrow of the state, as our own writes fire it too.
+        let mark = state.borrow().mark.clone();
+        display.clipboard().connect_changed(move |_| mark.set(mark.get() + 1));
+    }
     let connection_window = window.clone();
     let state_for_connect = state.clone();
     let menu_controls = controls.clone();
@@ -603,6 +617,11 @@ fn build(app: &gtk::Application, address: Option<Address>, json_mode: bool, stat
             status.set(1);
             finish(&app, &state, json_mode, 1, "connection input queue stalled");
             return glib::ControlFlow::Break;
+        }
+        if let Some(text) = state.borrow().notice.take() {
+            info.set_text(text);
+            info.set_visible(true);
+            notice_deadline = Some(Instant::now() + Duration::from_secs(3));
         }
         for _ in 0..4 {
             let Ok(event) = rx.try_recv() else {
@@ -697,7 +716,10 @@ fn build(app: &gtk::Application, address: Option<Address>, json_mode: bool, stat
                     truncated,
                     info: clip_info,
                 }) => {
-                    controls.add_clip(id, text.clone(), truncated, clip_info, events.clone());
+                    // 0: copied there, the content not sent: nothing to list.
+                    if id != 0 {
+                        controls.add_clip(id, text.clone(), truncated, clip_info, events.clone());
+                    }
                     info.set_visible(true);
                     notice_deadline = Some(Instant::now() + Duration::from_secs(3));
                     // SF-261212-04: only while one of this client's windows is in use is a remote copy the
@@ -705,6 +727,7 @@ fn build(app: &gtk::Application, address: Option<Address>, json_mode: bool, stat
                     let in_use = gtk::Window::list_toplevels()
                         .iter()
                         .any(|w| w.downcast_ref::<gtk::Window>().is_some_and(|w| w.is_active()));
+                    state.borrow_mut().gate.clip(text.as_deref().filter(|_| !truncated), in_use);
                     if let Some(text) = text {
                         if truncated {
                             info.set_text("已收到远端的文字摘要");
@@ -716,9 +739,15 @@ fn build(app: &gtk::Application, address: Option<Address>, json_mode: bool, stat
                         } else {
                             info.set_text("已收到远程剪贴板，可在“A 的剪贴板”中取用");
                         }
+                    } else if id == 0 {
+                        info.set_text("远端复制了一条内容，没有发过来");
                     } else {
                         info.set_text("已收到远程剪贴板，可在“A 的剪贴板”中取用");
                     }
+                    // Nothing when the change was not the person's.
+                    let mut s = state.borrow_mut();
+                    let mark = s.mark.get();
+                    s.gate.mark(mark);
                 }
                 Event::Message(Incoming::InputBlocked(by)) => {
                     info.set_text(&p::input_blocked_notice(&by));
@@ -1292,6 +1321,7 @@ fn install_input(
                     } else {
                         0
                     });
+                note_copy(&s, code, flags);
                 s.borrow().send(p::key(code, flags, true));
                 s.borrow().send(p::key(code, flags, false));
                 return glib::Propagation::Stop;
@@ -1302,6 +1332,63 @@ fn install_input(
     entry.add_controller(key);
 }
 /// Password focus bypasses the local IM context and draft, even when a draft already exists.
+/// A copy or cut key going to the remote: its answer is what was copied last.
+fn note_copy(state: &Shared, code: u16, flags: u64) {
+    if (code == 8 || code == 7) && flags & (1 << 20) != 0 {
+        let mut s = state.borrow_mut();
+        let mark = s.mark.get();
+        s.gate.copy_key(mark, Instant::now());
+    }
+}
+
+/// Ctrl+V on a remote picture takes the clipboard copied to last (SF-261212-04). False: the key goes as it is.
+fn paste_local(state: &Shared, code: u16, flags: u64) -> bool {
+    let mark = {
+        let s = state.borrow();
+        let mark = s.mark.get();
+        if !s.gate.reads_local(mark, Instant::now()) {
+            return false;
+        }
+        mark
+    };
+    let Some(display) = gdk::Display::default() else { return false };
+    let cb = display.clipboard();
+    let state = state.clone();
+    glib::spawn_future_local(async move {
+        // What KeePassXC and the like put beside a password.
+        let concealed = cb.formats().contain_mime_type("x-kde-passwordManagerHint");
+        let text = if concealed { None } else { cb.read_text_future().await.ok().flatten() };
+        let step = state.borrow().gate.paste(text.as_deref(), concealed, mark);
+        match step {
+            Step::Key => {
+                let s = state.borrow();
+                s.send(p::key(code, flags, true));
+                s.send(p::key(code, flags, false));
+            }
+            Step::Secret => state.borrow().notice.set(Some("这是密码类内容，没有粘过去")),
+            Step::TooLong => state.borrow().notice.set(Some("这段太长（超过 1 MB），没有粘过去")),
+            Step::Push => {
+                let (address, seq) = {
+                    let mut s = state.borrow_mut();
+                    let Some(address) = s.address.clone() else { return };
+                    let seq = s.next_seq;
+                    let Some(next) = seq.checked_add(1).filter(|n| *n < 0x80000000) else { return };
+                    s.next_seq = next;
+                    (address, seq)
+                };
+                let text = text.map(String::from).unwrap_or_default();
+                let packet =
+                    gio::spawn_blocking(move || rapp_client_core::text::prepare_paste(&address, seq, &text)).await;
+                match packet {
+                    Ok(Ok(packet)) => state.borrow().send(packet),
+                    _ => state.borrow().notice.set(Some("发送没成功")),
+                }
+            }
+        }
+    });
+    true
+}
+
 fn secure_key(state: &Shared, key: gdk::Key, mods: gdk::ModifierType) -> bool {
     let s = state.borrow();
     if !s.remote_secure { return false; }

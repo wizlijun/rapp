@@ -89,23 +89,95 @@ void main() {
     expect(gate.readsLocal(), isFalse);
   });
 
+  /// The remote copies, and this clipboard's change mark is [mark] once the copy has been dealt with.
+  ClipAction copied(String? text, Object mark) {
+    final action = gate.clip(text);
+    gate.mark(mark);
+    return action;
+  }
+
+  void leaveAndReturn() {
+    gate.deactivate();
+    wait(2000);
+    front();
+  }
+
   test('an image copied in the remote is pasted by the remote, without reading this device', () {
     front();
+    copied(null, 1);
+    expect(gate.readsLocal(1), isFalse);
+    expect(gate.paste('old', mark: 1), PasteStep.key);
+  });
+
+  test('image or password copied there, away, back: still the remote\'s own', () {
+    front();
+    copied(null, 1);
+    leaveAndReturn();
+    expect(gate.readsLocal(1), isFalse);
+    expect(gate.paste('old', mark: 1), PasteStep.key);
+    // Even this device's secret is not looked at: it is the older one.
+    expect(gate.paste(null, concealed: true, mark: 1), PasteStep.key);
+  });
+
+  test('image copied there, then text copied here: this device\'s goes', () {
+    front();
+    copied(null, 1);
+    gate.deactivate();
+    front();
+    expect(gate.readsLocal(2), isTrue);
+    expect(gate.paste('newer', mark: 2), PasteStep.push);
+  });
+
+  test('a program\'s change does not erase that the person copied an image there', () {
+    front();
+    copied(null, 1);
+    gate.deactivate();
+    wait(2000);
+    gate.clip('program'); // nobody watching
+    front();
+    expect(gate.paste('old', mark: 1), PasteStep.key);
+  });
+
+  test('without a change mark this device\'s text goes', () {
+    front();
     gate.clip(null);
-    expect(gate.readsLocal(), isFalse);
-    gate.localWrote();
-    expect(gate.readsLocal(), isTrue);
+    expect(gate.readsLocal(null), isTrue);
+    expect(gate.paste('local'), PasteStep.push);
+  });
+
+  test('a copy key counts only while this clipboard has not changed', () {
+    front();
+    gate.key(8, cmd);
+    gate.keyMark(1);
+    wait(100);
+    expect(gate.readsLocal(1), isFalse);
+    expect(gate.readsLocal(2), isTrue);
+    expect(gate.paste('newer', mark: 2), PasteStep.push);
+  });
+
+  test('a right click gives the remote this device\'s text once per copy made here', () {
+    front();
+    expect(gate.wantsSync(1), isTrue);
+    expect(gate.paste('local', mark: 1), PasteStep.push);
+    gate.synced(1);
+    expect(gate.wantsSync(1), isFalse);
+    expect(gate.wantsSync(2), isTrue);
+    // After a copy there, this device's clipboard is the older one.
+    copied(null, 2);
+    expect(gate.wantsSync(2), isFalse);
+    expect(gate.wantsSync(3), isTrue);
   });
 
   test('after being away, paste puts back what the person copied', () {
     front();
-    gate.clip('A');
+    copied('A', 1);
     gate.deactivate();
     wait(2000);
     gate.clip('B'); // a program, nobody watching
     gate.activate();
     wait(2000);
-    expect(gate.paste('A'), PasteStep.push);
+    expect(gate.readsLocal(1), isTrue);
+    expect(gate.paste('A', mark: 1), PasteStep.push);
   });
 
   test('nothing to push: the key alone; secrets and over-long text: nothing at all', () {

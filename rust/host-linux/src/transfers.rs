@@ -87,6 +87,10 @@ impl Transfers {
     }
     pub fn remember(&self, data: Copy) -> Result<Vec<u8>> {
         self.check()?;
+        // The helper sends an empty text for a copy it must not read (a password manager's).
+        if matches!(&data, Copy::Text(text) if text.is_empty()) {
+            return Ok(crate::wire::clip_not_sent());
+        }
         let mut files = vec![];
         if let Copy::Files(paths) = &data {
             ensure!(paths.len() <= 100, "too many clipboard files");
