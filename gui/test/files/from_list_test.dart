@@ -23,6 +23,7 @@ import 'package:rapp/ui/resources_tab.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/view/doc_actions.dart';
 import 'package:rapp/view/reader.dart' show readerHere, readerView;
+import 'package:rapp/view/show_copy.dart' show textEditor;
 
 import '../fakes.dart';
 
@@ -248,8 +249,16 @@ void main() {
     await press(tester, a, 'reveal');
     expect(shown, [run.path, a.path]);
     opens = false;
+    // No app has it: text goes to the text editor.
+    final edited = <String>[];
+    final saved = textEditor;
+    textEditor = (p) async {
+      edited.add(p);
+      return true;
+    };
+    addTearDown(() => textEditor = saved);
     await real(a, 'open');
-    expect(s.hint, '没有能打开它的应用');
+    expect(edited, [a.path]);
   });
 
   testWidgets('a tablet or phone opens it in the app and says from when it is', (tester) async {

@@ -46,7 +46,7 @@ String _extOf(String name) {
 /// it. Markdown and text are the reader's where there is one (built-in browser spec §10, segment 1); pictures, and what the
 /// reader cannot show, the Flutter viewer's; a web page a copy page's (§16), or the system's where there is no reader.
 Future<void> openView(BuildContext context, ViewFile f, {MobileChannel? channel}) async {
-  final kind = viewKindOf(f.path, 0);
+  final kind = shownKindOf(f.path);
   if (kind == ViewKind.html) {
     if (!readerHere) return openBySystem(f.path, channel: channel);
     return openInBrowser(context, (_) => CopyPage(f, channel: channel ?? mobileChannel));

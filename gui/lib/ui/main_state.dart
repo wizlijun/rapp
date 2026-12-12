@@ -72,6 +72,7 @@ import '../term/term_id.dart';
 import '../term/term_session_port.dart';
 import '../term/term_wire.dart' show TermPane, noSuchTextTerminal;
 import '../view/beside.dart';
+import '../view/show_copy.dart' show ViewFile, shownByUsWhenSent;
 import 'app_opens.dart';
 import 'card_memory.dart';
 import 'crew.dart';
@@ -9693,8 +9694,13 @@ class MainState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> openTransfer(TransferRow t) =>
-      _fileAction(t, () => mobileChannel.openFile(t.path!), 'openFile');
+  /// [view] shows what the app has a page for ([shownByUsWhenSent]).
+  Future<void> openTransfer(TransferRow t, {Future<void> Function(ViewFile f)? view}) =>
+      _fileAction(t, () async {
+        final path = t.path!;
+        if (view != null && shownByUsWhenSent(path)) return view(ViewFile(path: path, source: path, device: ''));
+        await mobileChannel.openFile(path);
+      }, 'openFile');
 
   Future<void> shareTransfer(TransferRow t) =>
       _fileAction(t, () => mobileChannel.share(t.path!), 'share');
@@ -9715,6 +9721,10 @@ class MainState extends ChangeNotifier {
         notifyListeners();
       } else {
         _log('$what failed: ${e.code} ${e.message}');
+        if (what == 'openFile') {
+          hint = '没有打开';
+          notifyListeners();
+        }
       }
     }
   }
