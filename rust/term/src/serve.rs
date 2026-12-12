@@ -182,6 +182,8 @@ enum Req {
         from: Option<String>,
     },
     End { term: String },
+    /// Put `term`'s window back by hand on this host (SF-261211-03): top left of its screen, the standard size.
+    Reset { term: String },
     /// Send text and keys to `term` with no view; with `seq`, only while its status is that one; with `when` (for
     /// this machine's own service, which never forwards it from a peer), only while that holds.
     Reply {
@@ -710,6 +712,16 @@ impl Worker {
                     Ok(_) => match self.front(&term).await {
                         Ok(()) => json!({ "ok": true }),
                         Err(e) => json!({ "error": e.as_str() }),
+                    },
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Reset { term } => {
+                let v = match cfg {
+                    Ok(_) => match self.reset(&term).await {
+                        Ok(()) => json!({ "ok": true }),
+                        Err(e) => json!({ "error": e }),
                     },
                     Err(e) => json!({ "error": e }),
                 };
@@ -1365,6 +1377,37 @@ impl Worker {
             .unwrap_or(Err(launch::FrontRefused::NotFound))
     }
 
+    /// 复位 asked on this host, where no console views `term` (SF-261211-03): its window goes to the top left of its
+    /// screen and the standard size. A Ghostty window is made here; any other is asked by its holder, as a viewer
+    /// asks. `not-found` as [`Self::front`] says it.
+    async fn reset(&self, term: &str) -> Result<(), &'static str> {
+        const NOT_FOUND: &str = "not-found";
+        let id = TermId::parse(term).ok().filter(|id| id.backend == PTY && id.host.is_none()).ok_or(NOT_FOUND)?;
+        let st = self.find_pty(&id.name).await.map_err(|e| if e == TERM_BUSY { TERM_BUSY } else { NOT_FOUND })?;
+        let ghostty = st.tty.clone().filter(|t| !t.is_empty() && st.term_program.as_deref() == Some("ghostty"));
+        if let Some(tty) = ghostty {
+            let (cols, rows) = crate::pty::fit::STANDARD;
+            crate::pty::ghostty_size::fit(&tty, st.pid, cols, rows, true);
+            return Ok(());
+        }
+        let path = local::endpoint_path(&self.opts.pty_dir, st.pid).map_err(|_| NOT_FOUND)?;
+        let token = local::token(&self.opts.pty_dir).map_err(|_| TERM_BUSY)?;
+        let stream = local::connect(&path, "view", &token).await.map_err(|_| TERM_BUSY)?;
+        let (r, mut w) = stream.into_split();
+        // Its hello and panes first: the holder writes them before it reads.
+        let mut lines = Lines::new(BufReader::new(r), MAX_LINE);
+        for _ in 0..2 {
+            match tokio::time::timeout(Duration::from_secs(5), lines.next()).await {
+                Ok(Ok(Got::Line(_))) => {}
+                _ => return Err(TERM_BUSY),
+            }
+        }
+        let line = format!("{}\n", json!({"t": "reset", "pane": "%0"}));
+        w.write_all(line.as_bytes()).await.map_err(|_| TERM_BUSY)?;
+        w.flush().await.map_err(|_| TERM_BUSY)?;
+        Ok(())
+    }
+
     /// What 新建 takes after: the live terminal typed in last (moved last, when none was typed in); with none, the
     /// directory of the newest saved terminal, if it still is one; with none of those, nothing (home).
     async fn last_source(&self, shells: &[Shell]) -> Source {
@@ -1810,10 +1853,10 @@ where
             Got::TooLong => {}
             Got::Line(mut l) => {
                 if l.starts_with(br#"{"t":"window""#) {
-                    if let (Some((tty, pid)), Ok(proto::Out::Window { cols, rows })) =
+                    if let (Some((tty, pid)), Ok(proto::Out::Window { cols, rows, home })) =
                         (ghostty, serde_json::from_slice::<proto::Out>(&l))
                     {
-                        crate::pty::ghostty_size::fit(tty, pid, cols, rows);
+                        crate::pty::ghostty_size::fit(tty, pid, cols, rows, home);
                     }
                     continue;
                 }

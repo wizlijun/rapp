@@ -16,6 +16,8 @@ class _Mon extends ServiceMonitor {
   _Mon() : super(readToken: () async => null);
   final opens = <Map<String, String?>>[];
   final fronts = <String>[];
+  final resets = <String>[];
+  Object? resetError;
   Future<String> Function()? onOpen;
   String? insteadOf;
   Object? frontError;
@@ -25,6 +27,13 @@ class _Mon extends ServiceMonitor {
     opens.add({'shell': shell, 'app': app, 'from': from});
     if (insteadOf case final a?) onInstead?.call(a);
     return onOpen?.call() ?? Future.value('term:pty:n');
+  }
+
+  @override
+  Future<void> termReset(String term) async {
+    resets.add(term);
+    final e = resetError;
+    if (e != null) throw e;
   }
 
   @override
@@ -117,6 +126,15 @@ void main() {
     await s.newLocalTerm();
     expect(s.hint, 'terminal sessions are off');
     expect(s.newLocalTermBusy, isFalse);
+  });
+
+  test('resetLocalTerm asks this machine and says it is done, or why not', () async {
+    await s.resetLocalTerm('term:pty:a');
+    expect(mon.resets, ['term:pty:a']);
+    expect(s.hint, '窗口已复位');
+    mon.resetError = ServiceException(termFrontNotFound);
+    await s.resetLocalTerm('term:pty:a');
+    expect(s.hint, '没找到这个终端的窗口');
   });
 
   test('frontLocalTerm that finds no window says so', () async {

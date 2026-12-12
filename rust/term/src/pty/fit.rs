@@ -17,6 +17,8 @@ pub const MIN_COLS: u16 = 20;
 pub const MIN_ROWS: u16 = 5;
 /// How long the actor must be idle before another console may take over.
 pub const HANDOVER: Duration = Duration::from_secs(2);
+/// The standard size a reset puts the window to first (SF-261211-03): a terminal's usual 80×24.
+pub const STANDARD: (u16, u16) = (80, 24);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Want {
@@ -34,6 +36,16 @@ pub struct Fit {
     pending: Option<(u16, u16)>,
     /// The last size handed to the actor's viewer for a window that ignores `ESC[8;r;ct` ([`Fit::hand_to_actor`]).
     asked: Option<Asked>,
+    /// A reset asked for and not done yet ([`Fit::reset`]).
+    reset: Option<Reset>,
+}
+
+/// A reset of the window (SF-261211-03): to the top left of its screen, to [`STANDARD`], then to `then`, the size of the
+/// console that asked (none: a reset asked on the host itself). `by`: that console.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reset {
+    pub by: Option<Conn>,
+    pub then: Option<(u16, u16)>,
 }
 
 /// A size handed to viewer `conn` for its service to make the window ([`Fit::hand_to_actor`]); `seq` counts them.
@@ -43,6 +55,8 @@ pub struct Asked {
     pub seq: u64,
     pub cols: u16,
     pub rows: u16,
+    /// A reset: the window goes to the top left and [`STANDARD`] before it takes `cols`×`rows`.
+    pub home: bool,
 }
 
 impl Fit {
@@ -91,7 +105,29 @@ impl Fit {
         let pending = self.pending.take();
         let (Some(conn), Some((cols, rows))) = (self.actor, pending) else { return false };
         let seq = self.asked.map_or(1, |a| a.seq + 1);
-        self.asked = Some(Asked { conn, seq, cols, rows });
+        self.asked = Some(Asked { conn, seq, cols, rows, home: false });
+        true
+    }
+
+    /// A console asked for the window to be reset (`by`; none: asked on the host itself). Whatever its `fit`, the size
+    /// it views at is the one the window ends at; the console following the window is not changed.
+    pub fn reset(&mut self, by: Option<Conn>) {
+        let then = by.and_then(|c| self.wants.get(&c)).map(|w| (w.cols.max(MIN_COLS), w.rows.max(MIN_ROWS)));
+        self.reset = Some(Reset { by, then });
+    }
+
+    /// The reset due, taken.
+    pub fn take_reset(&mut self) -> Option<Reset> {
+        self.reset.take()
+    }
+
+    /// [`Fit::hand_to_actor`] for a reset: it goes to the console that asked, whole. True when one went; a reset asked
+    /// on the host itself is never handed (whoever asked there makes the window).
+    pub fn hand_reset(&mut self) -> bool {
+        let Some(Reset { by: Some(conn), then }) = self.reset.take() else { return false };
+        let (cols, rows) = then.unwrap_or(STANDARD);
+        let seq = self.asked.map_or(1, |a| a.seq + 1);
+        self.asked = Some(Asked { conn, seq, cols, rows, home: true });
         true
     }
 
@@ -391,12 +427,25 @@ impl<W: Write> Window<W> {
         if !self.tty || !self.seq.ground() {
             return Ok(false);
         }
-        let size = fit.lock().unwrap_or_else(|e| e.into_inner()).take();
-        let Some((cols, rows)) = size else {
-            return Ok(false);
+        let (reset, size) = {
+            let mut f = fit.lock().unwrap_or_else(|e| e.into_inner());
+            (f.take_reset(), f.take())
         };
-        self.out
-            .write_all(format!("\x1b[8;{rows};{cols}t").as_bytes())?;
+        let mut out = String::new();
+        if let Some(r) = reset {
+            // To the top left, the standard size, then the asker's (SF-261211-03).
+            out.push_str(&format!("\x1b[3;0;0t\x1b[8;{};{}t", STANDARD.1, STANDARD.0));
+            if let Some((cols, rows)) = r.then {
+                out.push_str(&format!("\x1b[8;{rows};{cols}t"));
+            }
+        }
+        if let Some((cols, rows)) = size {
+            out.push_str(&format!("\x1b[8;{rows};{cols}t"));
+        }
+        if out.is_empty() {
+            return Ok(false);
+        }
+        self.out.write_all(out.as_bytes())?;
         self.out.flush()?;
         Ok(true)
     }

@@ -6576,6 +6576,31 @@ class MainState extends ChangeNotifier {
     }
   }
 
+  /// 「复位窗口」 of this machine's text terminal [term] (SF-261211-03); what happened is the hint.
+  Future<void> resetLocalTerm(String term) async {
+    final m = monitor;
+    if (m == null) return;
+    try {
+      await m.termReset(term);
+      if (!_disposed) say(termResetDone);
+    } catch (e) {
+      if (!_disposed) say(localTermWords(e));
+    }
+  }
+
+  /// The text terminal [key] is open and live here: its window can be put back from its view (SF-261211-03).
+  bool canResetTerm(String key) {
+    final r = _records[key], sid = r?.sid;
+    return r != null && isPtyTerm(r.app) && r.phase == Phase.live && sid != null && termPort?.owns(sid) == true;
+  }
+
+  /// 「复位窗口」 of the open text terminal [key]: through its view, so the size it ends at is the one looked at here.
+  void resetTermWindow(String key) {
+    final sid = _records[key]?.sid, tp = termPort;
+    if (sid == null || tp == null || !tp.owns(sid)) return say(linkGone);
+    say(tp.reset(sid) ?? termResetDone);
+  }
+
   /// Opens a text terminal window on [id], then switches to it without waiting for the session to connect; a
   /// refusal is thrown with the hub's words. [from]: the terminal it opens beside (its directory, shell and window).
   /// [into]: 「重开」's cell, which it goes into while that cell is still as it was (else it is only peeked at).
@@ -10008,6 +10033,9 @@ class ScreenLine {
   final VoidCallback? onAction;
   final String? command;
 }
+
+/// The hint after 复位窗口 went out.
+const termResetDone = '窗口已复位';
 
 /// The hint when a 收起 found the terminal not answering (busy, its program's state unknown).
 const parkNoAnswerWords = '终端没有回应，稍后再试';

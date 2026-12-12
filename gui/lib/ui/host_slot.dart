@@ -39,10 +39,12 @@ HostLook hostLookOf(BuildContext context, HostPresence p, String deviceId, {Stri
 }
 
 /// How 本机's column wires its terminal rows, which its Host card's row takes too: [onFront] brings a terminal's window
-/// to the front (null where that cannot be done), [onAnswer] answers the card of rapp on one.
+/// to the front (null where that cannot be done), [onAnswer] answers the card of rapp on one, [onReset] is a row's
+/// 复位窗口 (SF-261211-03).
 typedef LocalRowWiring = ({
   void Function(String term)? onFront,
   void Function(TermRow row, List<String> keys)? onAnswer,
+  void Function(String term)? onReset,
 });
 
 /// Device [deviceId]'s Host card for the top of its column, keyed `host-slot-<deviceId>` and shown when asked
@@ -85,7 +87,10 @@ Widget? hostSlot(
       onAnswer: local != null
           ? (answer == null ? null : (keys) => answer(row, keys))
           : (keys) => state.hub?.replyTerm(deviceId, row.id, seq: row.ps?.seq, keys: keys),
-      menu: (d) => hostCardMenu(state, deviceId, detail: d, labels: hostLabels(state, deviceId, row)),
+      menu: (d) => hostCardMenu(state, deviceId,
+          detail: d,
+          labels: hostLabels(state, deviceId, row),
+          onReset: switch (local?.onReset) { final r? => () => r(row.id), _ => null }),
     );
   }
   final key = 'host-slot-$deviceId';

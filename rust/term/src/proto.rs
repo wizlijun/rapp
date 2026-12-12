@@ -3,7 +3,7 @@
 use crate::screen::{strip_escapes, Screen as Frame};
 use serde::{Deserialize, Serialize};
 
-pub const PROTO: u32 = 3;
+pub const PROTO: u32 = 4;
 pub const MAX_LINE: usize = 65536;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -93,6 +93,9 @@ pub enum Out {
     Window {
         cols: u16,
         rows: u16,
+        /// A reset (SF-261211-03): first to the top left of the screen and the standard size, then this size.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        home: bool,
     },
 }
 
@@ -130,6 +133,11 @@ pub enum In {
         pane: String,
         before: u32,
         lines: u32,
+    },
+    /// Put the window back (SF-261211-03): to the top left of its screen, to the standard size, then to this viewer's
+    /// size. Not user input. Protocol 4.
+    Reset {
+        pane: String,
     },
     /// Wheel steps (negative = towards newer output) for a full-screen program; not user input.
     Wheel {
@@ -259,8 +267,12 @@ mod tests {
     fn wire_shapes_are_exact() {
         assert_eq!(
             encode(&Out::Hello { v: PROTO, backend: "pty".into() }),
-            "{\"t\":\"hello\",\"v\":3,\"backend\":\"pty\"}\n"
+            "{\"t\":\"hello\",\"v\":4,\"backend\":\"pty\"}\n"
         );
+        // A window size goes without `home` unless it is a reset.
+        assert_eq!(encode(&Out::Window { cols: 80, rows: 24, home: false }), "{\"t\":\"window\",\"cols\":80,\"rows\":24}\n");
+        let i: In = serde_json::from_str(r#"{"t":"reset","pane":"%0"}"#).unwrap();
+        assert!(matches!(i, In::Reset { pane } if pane == "%0"));
         assert_eq!(encode(&Out::Pasted { ok: true, error: None }), "{\"t\":\"pasted\",\"ok\":true}\n");
         // Requests that only a multi-window backend could serve are no longer messages.
         assert!(serde_json::from_str::<In>(r#"{"t":"new_window","pane":"%3"}"#).is_err());

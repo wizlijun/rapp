@@ -582,6 +582,16 @@ async fn local_term_front_reaches_the_worker() {
 }
 
 #[tokio::test]
+async fn local_term_reset_reaches_the_worker() {
+    let a = service().await;
+    let r = ipc_once(&a.svc, a.home.path(), json!({"cmd":"term_reset","term":"term:pty:a"})).await;
+    assert_eq!(r, json!({"ok":true}));
+    let r = ipc_once(&a.svc, a.home.path(), json!({"cmd":"term_reset","term":"term:pty:gone"})).await;
+    assert_eq!(r, json!({"ok":false,"error":"not-found"}));
+    assert_eq!(term_requests(a.bins.path(), "reset")[0], json!({"op":"reset","term":"term:pty:a"}));
+}
+
+#[tokio::test]
 async fn local_term_watch_pushes_changes_then_ends_when_off() {
     let a = service().await;
     let mut ipc = Ipc::open(&a.svc, a.home.path()).await;
@@ -618,7 +628,11 @@ async fn local_term_watch_ends_when_the_app_hangs_up() {
 async fn local_term_commands_with_terminals_off_are_refused() {
     let a = service().await;
     std::fs::write(a.home.path().join("term.json"), r#"{"allow":false}"#).unwrap();
-    for cmd in [json!({"cmd":"term_open","app":"Terminal"}), json!({"cmd":"term_front","term":"term:pty:a"})] {
+    for cmd in [
+        json!({"cmd":"term_open","app":"Terminal"}),
+        json!({"cmd":"term_front","term":"term:pty:a"}),
+        json!({"cmd":"term_reset","term":"term:pty:a"}),
+    ] {
         assert_eq!(ipc_once(&a.svc, a.home.path(), cmd.clone()).await, json!({"ok":false,"error":OFF}), "{cmd}");
     }
     let mut ipc = Ipc::open(&a.svc, a.home.path()).await;

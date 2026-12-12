@@ -327,6 +327,100 @@ void main() {
       ]);
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+    /// Selects `abc` on the first row with the mouse.
+    Future<void> selectAbc(WidgetTester t) async {
+      final g = await t.startGesture(t.getTopLeft(find.byKey(const Key('term-grid'))) + const Offset(2, 2),
+          kind: PointerDeviceKind.mouse);
+      await g.moveBy(Offset(metrics.cellW * 3, 0));
+      await g.up();
+      await t.pump();
+    }
+
+    List<String> writes(WidgetTester t) {
+      final out = <String>[];
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') out.add((call.arguments as Map)['text'] as String);
+        if (call.method == 'Clipboard.getData') return {'text': 'pasted'};
+        return null;
+      });
+      addTearDown(() => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      return out;
+    }
+
+    testWidgets('Windows: Ctrl+C with a selection copies it and interrupts nothing; the next one interrupts', (t) async {
+      final copied = writes(t);
+      model.apply(scr(['abcdef']));
+      await show(t);
+      await focusStage(t);
+      await selectAbc(t);
+      await chord(t, [LogicalKeyboardKey.controlLeft], LogicalKeyboardKey.keyC);
+      expect(copied, ['abc']);
+      expect(sent(), isEmpty);
+      expect(find.byKey(const Key('term-copy')), findsNothing, reason: 'the selection is spent');
+      expect(find.text('已复制'), findsOneWidget);
+      await chord(t, [LogicalKeyboardKey.controlLeft], LogicalKeyboardKey.keyC);
+      expect(sent(), [
+        ['Ctrl-c'],
+      ]);
+      expect(copied, ['abc']);
+      await t.pump(const Duration(seconds: 4));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    testWidgets('Windows: a held Ctrl+C that copied never goes on to interrupt', (t) async {
+      final copied = writes(t);
+      model.apply(scr(['abcdef']));
+      await show(t);
+      await focusStage(t);
+      await selectAbc(t);
+      await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await t.sendKeyDownEvent(LogicalKeyboardKey.keyC);
+      await t.sendKeyRepeatEvent(LogicalKeyboardKey.keyC);
+      await t.sendKeyRepeatEvent(LogicalKeyboardKey.keyC);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.keyC);
+      expect(copied, ['abc']);
+      expect(sent(), isEmpty);
+      // A new press is an interrupt, and its repeats are the pane's.
+      await t.sendKeyDownEvent(LogicalKeyboardKey.keyC);
+      await t.sendKeyRepeatEvent(LogicalKeyboardKey.keyC);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.keyC);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      expect(sent(), [
+        ['Ctrl-c'],
+        ['Ctrl-c'],
+      ]);
+      await t.pump(const Duration(seconds: 4));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    testWidgets('Windows: Ctrl+V and Ctrl+Shift+V paste this computer\'s clipboard', (t) async {
+      writes(t);
+      model.apply(scr(['\$ ']));
+      await show(t);
+      await focusStage(t);
+      await chord(t, [LogicalKeyboardKey.controlLeft], LogicalKeyboardKey.keyV);
+      await t.pumpAndSettle();
+      await chord(t, [LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.shiftLeft], LogicalKeyboardKey.keyV);
+      await t.pumpAndSettle();
+      expect([for (final c in port.calls) if (c.$1 == 'paste') c.$2['data']], ['pasted', 'pasted']);
+      expect(sent(), isEmpty, reason: 'no Ctrl-v goes to the program');
+      await t.pump(const Duration(seconds: 4));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    testWidgets('Linux: Ctrl+C with a selection and Ctrl+V are still the program\'s', (t) async {
+      final copied = writes(t);
+      model.apply(scr(['abcdef']));
+      await show(t);
+      await focusStage(t);
+      await selectAbc(t);
+      await chord(t, [LogicalKeyboardKey.controlLeft], LogicalKeyboardKey.keyC);
+      await chord(t, [LogicalKeyboardKey.controlLeft], LogicalKeyboardKey.keyV);
+      expect(copied, isEmpty);
+      expect(sent(), [
+        ['Ctrl-c'],
+        ['Ctrl-v'],
+      ]);
+      await t.pump(const Duration(seconds: 4));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
     testWidgets('an exited pane gets no keys, text or pastes; the window keys work again (Review Focus 4)',
         (t) async {
       port.paneLists[1] = [tp(3, 'claude', active: true, dead: true)];
