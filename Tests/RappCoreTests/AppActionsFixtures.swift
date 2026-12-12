@@ -9,7 +9,9 @@ private func text(_ value: String) -> UINode { UINode("AXStaticText", value: val
 private func group(_ children: [UINode], name: String = "") -> UINode { UINode("AXGroup", name: name, children) }
 private func button(_ name: String, _ children: [UINode] = []) -> UINode { UINode("AXButton", name: name, children) }
 private func heading(_ name: String) -> UINode { UINode("AXHeading", name: name, [text(name)]) }
-private func paragraphs(_ lines: [String]) -> [UINode] { lines.map { group([text($0)]) } }
+private func paragraphs(_ lines: [String]) -> [UINode] {
+    lines.map { $0.hasPrefix("## ") ? heading(String($0.dropFirst(3))) : group([text($0)]) }
+}
 
 private func composer(label: String, input: String) -> [UINode] {
     var nodes = [UINode("AXTextArea", name: label, value: input)]

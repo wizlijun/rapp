@@ -29,6 +29,20 @@ final class AppTurnsTests: XCTestCase {
         XCTAssertEqual(turns(window, profile: try profile("grok-bot")), askedTurns)
     }
 
+    private let sectioned: [FakeTurn] = [(true, ["问"]), (false, ["## 第一节", "甲", "## 第二节", "乙"])]
+    private let sectionedTurns = [Turn(mine: true, text: "问"),
+                                  Turn(mine: false, text: "第一节\n甲\n第二节\n乙")]
+
+    func testClaudeReplyKeepsContentHeadings() throws {
+        let window = claudeWindow(turns: sectioned)
+        XCTAssertEqual(turns(window, profile: try profile("claude-desktop")), sectionedTurns)
+    }
+
+    func testAntigravityReplyKeepsContentHeadings() throws {
+        let window = antiWindow(turns: sectioned)
+        XCTAssertEqual(turns(window, profile: try profile("antigravity-app")), sectionedTurns)
+    }
+
     func testReplyAfterJoinsSeveralAssistantTurns() throws {
         let window = grokWindow(turns: [(true, ["问"]), (false, ["一"]), (false, ["二"])])
         let found = turns(window, profile: try profile("grok-bot"))

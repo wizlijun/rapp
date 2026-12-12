@@ -9,11 +9,18 @@ final class AppUITreeTests: XCTestCase {
     }
 
     func testPlainTextSkipsChromeButKeepsSameWordsInBody() {
-        let body = [UINode("AXHeading", name: "Claude responded: x", [UINode("AXStaticText", value: "摘要")]),
-                    UINode("AXButton", name: "Ran a command", [UINode("AXStaticText", value: "2 steps")]),
+        let body = [UINode("AXButton", name: "Ran a command", [UINode("AXStaticText", value: "2 steps")]),
                     UINode("AXGroup", [UINode("AXStaticText", value: "点 Copy 或 Stop response")]),
                     UINode("AXToolbar", name: "Message actions", [UINode("AXStaticText", value: "6:40 PM")])]
         XCTAssertEqual(plainText(body), "点 Copy 或 Stop response")
+    }
+
+    func testPlainTextKeepsHeadingsAsBlocks() {
+        let body = [UINode("AXStaticText", value: "前"),
+                    UINode("AXHeading", name: "忽略的名字", [UINode("AXStaticText", value: "小节"), UINode("AXStaticText", value: "一")]),
+                    UINode("AXHeading", name: "只有名字"),
+                    UINode("AXStaticText", value: "后")]
+        XCTAssertEqual(plainText(body), "前\n小节一\n只有名字\n后")
     }
 
     func testPlainTextTakesLinkChildrenAndDropsEmptyBlocks() {

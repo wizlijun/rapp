@@ -26,13 +26,22 @@ public func turns(_ window: UINode, profile: AppProfile) -> [Turn] {
 private func messageGroups(_ node: UINode) -> [Turn] {
     if node.role == "AXGroup", matches(node.name, "^Message \\d+ of \\d+$") {
         if !findAll(NodeSpec(role: "AXHeading", text: "You said:", prefix: true), in: node).isEmpty {
-            return [Turn(mine: true, text: plainText(node.children))]
+            return [Turn(mine: true, text: plainText(node.children.compactMap(withoutSpeakerHeadings)))]
         }
         if !findAll(NodeSpec(role: "AXHeading", text: "Claude responded:", prefix: true), in: node).isEmpty {
-            return [Turn(mine: false, text: plainText(node.children))]
+            return [Turn(mine: false, text: plainText(node.children.compactMap(withoutSpeakerHeadings)))]
         }
     }
     return node.children.flatMap(messageGroups)
+}
+
+/// 去掉说话人标题；回复里的小节标题是正文，要留着。
+private func withoutSpeakerHeadings(_ node: UINode) -> UINode? {
+    if node.role == "AXHeading",
+       node.name.hasPrefix("You said:") || node.name.hasPrefix("Claude responded:") { return nil }
+    var kept = node
+    kept.children = node.children.compactMap(withoutSpeakerHeadings)
+    return kept
 }
 
 /// Antigravity：没有一轮一组，从说话人标题起的一段兄弟节点是一轮。

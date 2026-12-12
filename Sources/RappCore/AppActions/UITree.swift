@@ -53,8 +53,8 @@ public func node(at path: [Int], in root: UINode) -> UINode? {
     return current
 }
 
-/// 标题、按钮、工具栏这些不是正文，整棵跳过。
-private let chromeRoles: Set<String> = ["AXHeading", "AXButton", "AXPopUpButton", "AXCheckBox", "AXToolbar"]
+/// 按钮、工具栏这些不是正文，整棵跳过。
+private let chromeRoles: Set<String> = ["AXButton", "AXPopUpButton", "AXCheckBox", "AXToolbar"]
 private let inlineRoles: Set<String> = ["AXStaticText", "AXListMarker", "AXLink"]
 
 /// 正文：行内文字直接相连，其余每块一行，空行丢掉。
@@ -74,7 +74,14 @@ private func textLines(_ nodes: [UINode]) -> [String] {
             run += inlineText(node)
         } else {
             flush()
-            if !chromeRoles.contains(node.role) { lines += textLines(node.children) }
+            if chromeRoles.contains(node.role) { continue }
+            let inner = textLines(node.children)
+            // 正文里的小节标题有时只有名字，没有子节点。
+            if node.role == "AXHeading", inner.isEmpty, !node.name.isEmpty {
+                lines.append(node.name)
+            } else {
+                lines += inner
+            }
         }
     }
     flush()
