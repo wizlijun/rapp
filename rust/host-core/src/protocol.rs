@@ -467,6 +467,9 @@ pub enum Message {
     Paste { seq: u32, source: PasteSource },
     /// 21, host -> client.
     Pasted { seq: u32, error: String },
+    /// 45, client -> host: `paste`'s body, but the clipboard is only written (no key, nothing restored); answered by
+    /// `pasted`. Sent only to hosts with the `clip_set` capability.
+    ClipSet { seq: u32, source: PasteSource },
     /// 22, side connection, carries the version.
     Fetch { token: String, clip: u32, file: u16, offset: u64 },
     /// 23, side connection, carries the version.
@@ -574,6 +577,7 @@ pub const DISPOSITION: &[(u8, &str, Disposition)] = {
         (42, "changed", ToClient),
         (43, "stateRules", FromClient),
         (44, "appState", ToClient),
+        (45, "clipSet", FromClient),
     ]
 };
 
@@ -584,7 +588,7 @@ pub fn disposition(type_byte: u8) -> Option<Disposition> {
 
 /// Protocol.swift `knownTypes`.
 fn is_known_type(t: u8) -> bool {
-    matches!(t, 1..=9 | 11 | 13..=44)
+    matches!(t, 1..=9 | 11 | 13..=45)
 }
 
 impl Message {
@@ -608,6 +612,7 @@ impl Message {
             Message::MenuPick(_) => 18,
             Message::Clip { .. } => 19,
             Message::Paste { .. } => 20,
+            Message::ClipSet { .. } => 45,
             Message::Pasted { .. } => 21,
             Message::Fetch { .. } => 22,
             Message::Put { .. } => 23,
@@ -651,6 +656,7 @@ impl Message {
                 | Message::Mouse { .. }
                 | Message::Scroll { .. }
                 | Message::Paste { .. }
+                | Message::ClipSet { .. }
                 | Message::MenuPick(_)
         )
     }
@@ -755,7 +761,7 @@ impl Message {
                 w.u32(*id);
                 w.clip_info(info);
             }
-            Message::Paste { seq, source } => {
+            Message::Paste { seq, source } | Message::ClipSet { seq, source } => {
                 w.u32(*seq);
                 match source {
                     PasteSource::Text(t) => {
@@ -928,18 +934,23 @@ impl Message {
                 let id = r.u32()?;
                 Message::Clip { id, info: r.clip_info()? }
             }
-            20 => {
+            kind @ (20 | 45) => {
                 let seq = r.u32()?;
-                match r.u8()? {
+                let source = match r.u8()? {
                     0 => {
                         let t = r.string()?;
                         if t.len() >= INLINE_PASTE_LIMIT {
                             return err(format!("paste text must be under {INLINE_PASTE_LIMIT} bytes"));
                         }
-                        Message::Paste { seq, source: PasteSource::Text(t) }
+                        PasteSource::Text(t)
                     }
-                    1 => Message::Paste { seq, source: PasteSource::Item(r.u32()?) },
+                    1 => PasteSource::Item(r.u32()?),
                     _ => return err("unknown paste source"),
+                };
+                if kind == 20 {
+                    Message::Paste { seq, source }
+                } else {
+                    Message::ClipSet { seq, source }
                 }
             }
             21 => Message::Pasted { seq: r.u32()?, error: r.string()? },
@@ -1448,7 +1459,7 @@ mod tests {
 
     #[test]
     fn unknown_type_is_rejected_at_the_header() {
-        for t in [0u8, 10, 12, 45, 255] {
+        for t in [0u8, 10, 12, 46, 255] {
             let e = parse_all(&[t, 0, 0, 0, 0]).unwrap_err();
             assert_eq!(e.0, format!("unknown message type {t}"));
         }

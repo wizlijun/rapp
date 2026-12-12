@@ -28,10 +28,12 @@ pub(super) fn run(
                 context.iteration(false);
             }
             match commands.try_recv() {
-                Ok(Command::Set(data, reply)) => {
+                Ok(Command::Set(data, keep, reply)) => {
                     let result = (|| -> Result<()> {
                         ensure!(scope.active(), "target not frontmost");
-                        if saved.is_none() {
+                        if keep {
+                            saved = None;
+                        } else if saved.is_none() {
                             guard.check(&context)?;
                             saved = Some((
                                 context.block_on(glib::future_with_timeout(
@@ -42,7 +44,9 @@ pub(super) fn run(
                             ));
                         }
                         write(&cb, &data)?;
-                        saved.as_mut().unwrap().1 = Instant::now();
+                        if let Some(saved) = saved.as_mut() {
+                            saved.1 = Instant::now();
+                        }
                         changed.set(false);
                         Ok(())
                     })();
@@ -55,7 +59,14 @@ pub(super) fn run(
             }
             if changed.replace(false) {
                 saved = None;
-                if scope.allow_copy() && guard.check(&context).is_ok() {
+                let allowed = scope.allow_copy();
+                let checked = guard.check(&context);
+                if allowed && checked.as_ref().is_err_and(|e| e.to_string() == CONCEALED) {
+                    // Told of, never read (`Transfers::remember`).
+                    last = None;
+                    let _ = events.try_send(Copy::Text(String::new()));
+                }
+                if allowed && checked.is_ok() {
                     if let Ok(Ok(data)) = context.block_on(glib::future_with_timeout(
                         Duration::from_secs(3),
                         snapshot(&cb),
@@ -198,7 +209,7 @@ impl Targets {
                             .into_owned(),
                     );
                 }
-                ensure!(!concealed(&names), "clipboard contains concealed data");
+                ensure!(!concealed(&names), CONCEALED);
                 return Ok(());
             }
             ensure!(Instant::now() < end, "clipboard formats timed out");
@@ -225,7 +236,7 @@ async fn snapshot(cb: &gdk::Clipboard) -> Result<Data> {
         .iter()
         .map(|t| t.to_string())
         .collect();
-    ensure!(!concealed(&types), "clipboard contains concealed data");
+    ensure!(!concealed(&types), CONCEALED);
     let mut data = vec![];
     let mut total = 0;
     for kind in types

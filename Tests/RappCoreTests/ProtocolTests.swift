@@ -120,6 +120,9 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(Message.stateRules("{}").encoded(), [43, 2, 0, 0, 0, 0x7B, 0x7D])
         XCTAssertEqual(Message.stateRules("").encoded(), [43, 0, 0, 0, 0])
         XCTAssertEqual(Message.appState("{}").encoded(), [44, 2, 0, 0, 0, 0x7B, 0x7D])
+        // `clipSet` is `paste`'s body under type 45.
+        XCTAssertEqual(Message.clipSet(seq: 7, .text("a")).encoded(), [45, 8, 0, 0, 0, 7, 0, 0, 0, 0, 1, 0, 0x61])
+        XCTAssertEqual(try decodeOne(Message.clipSet(seq: 7, .item(9)).encoded()), .clipSet(seq: 7, .item(9)))
         XCTAssertEqual(try decodeOne([43, 2, 0, 0, 0, 0x7B, 0x7D]), .stateRules("{}"))
         XCTAssertEqual(try decodeOne([44, 2, 0, 0, 0, 0x7B, 0x7D]), .appState("{}"))
         // Too large, and not UTF-8.

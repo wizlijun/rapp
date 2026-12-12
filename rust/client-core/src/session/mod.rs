@@ -148,7 +148,8 @@ fn command(v: &Value) -> Result<Vec<u8>> {
             ensure!(json.len() <= p::STATE_RULES_LIMIT, "state rules too large");
             p::state_rules(json)
         }
-        "paste" => {
+        // `clip_set`: the same, but the host only writes its clipboard (devices with the `clip_set` capability).
+        cmd @ ("paste" | "clip_set") => {
             let mut b = number(v, "seq")?.to_le_bytes().to_vec();
             if let Some(text) = v["text"].as_str() {
                 ensure!(text.len() < 60_000, "paste text must be under 60000 bytes");
@@ -158,7 +159,7 @@ fn command(v: &Value) -> Result<Vec<u8>> {
                 b.push(1);
                 b.extend(number(v, "item")?.to_le_bytes());
             }
-            p::packet(20, b)
+            p::packet(if cmd == "paste" { 20 } else { 45 }, b)
         }
         _ => bail!("unknown command"),
     })
@@ -245,7 +246,7 @@ pub fn serve(input: impl BufRead + Send + 'static, writer: impl Write + Send + '
 }
 /// Commands that are the user operating A: pings come faster for a while after them.
 fn is_input(v: &Value) -> bool {
-    matches!(v["cmd"].as_str(), Some("key" | "mouse" | "scroll" | "text" | "paste" | "menu_pick"))
+    matches!(v["cmd"].as_str(), Some("key" | "mouse" | "scroll" | "text" | "paste" | "clip_set" | "menu_pick"))
 }
 /// The whole-path probe, shared by the read loop, the 1 s tick and stdin. Pings start
 /// once A said Ready: a pong must not come before it, and starting the app takes time.
@@ -466,6 +467,15 @@ mod tests {
             command(&json!({"cmd":"close_window","window":7})).unwrap(),
             p::packet(15, 7u32.to_le_bytes().to_vec())
         );
+        // `clip_set` is `paste`'s body under type 45.
+        assert_eq!(
+            command(&json!({"cmd":"clip_set","seq":7,"text":"a"})).unwrap(),
+            p::packet(45, [7u32.to_le_bytes().to_vec(), vec![0, 1, 0, b'a']].concat())
+        );
+        assert_eq!(
+            command(&json!({"cmd":"close_window","window":7})).unwrap(),
+            p::packet(15, 7u32.to_le_bytes().to_vec())
+        );
         assert_eq!(
             command(&json!({"cmd":"select_input","id":""})).unwrap(),
             vec![30, 2, 0, 0, 0, 0, 0]
@@ -520,6 +530,7 @@ mod tests {
             json!({"cmd":"set_stream","mode":"color16","fps":256,"density":1.}),
             json!({"cmd":"mouse","kind":"invalid"}),
             json!({"cmd":"paste","seq":4294967296u64,"text":"x"}),
+            json!({"cmd":"clip_set","seq":1,"text":"x".repeat(60000)}),
             json!({"cmd":"paste","seq":1,"text":"x".repeat(60000)}),
             json!({"cmd":"close_window","window":4294967296u64}),
             json!({"cmd":"close_window"}),

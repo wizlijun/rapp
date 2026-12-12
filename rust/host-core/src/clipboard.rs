@@ -67,6 +67,10 @@ pub fn clip_text(s: &str) -> (String, bool) {
     (s[..idx].to_string(), true)
 }
 
+/// What `clip` 0 says: something was copied on A whose content is not sent (a password, or too much to keep), so B
+/// knows A's clipboard is the later one. `clipNotSentText` in Swift.
+pub const CLIP_NOT_SENT: &str = "复制了一条内容，没有发过来";
+
 /// Types that mark a copy as secret or machine-made (nspasteboard.org); never recorded
 /// (`isConcealedClip`). Which Windows clipboard formats the platform maps onto these is
 /// probe P's question (spec §6.7), not decided here.

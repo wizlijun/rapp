@@ -46,7 +46,7 @@ extension Message {
     /// The user operating A: B probes the path faster for a while after it (`PathProbe.input`).
     public var isUserInput: Bool {
         switch self {
-        case .text, .key, .mouse, .scroll, .paste, .menuPick: return true
+        case .text, .key, .mouse, .scroll, .paste, .clipSet, .menuPick: return true
         default: return false
         }
     }

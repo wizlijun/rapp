@@ -13,6 +13,10 @@ fn caps(graphical: bool) -> Value {
     if cfg!(any(unix, windows)) {
         c["reply"] = json!(true);
     }
+    // Picture sessions take `clip_set`.
+    if graphical {
+        c["clip_set"] = json!(true);
+    }
     // Sessions' handed-over files go with terminals.
     c["res"] = json!(true);
     // So does `rapp term` from another device.
