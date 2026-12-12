@@ -72,7 +72,10 @@ fn a_hooked_shell_gets_the_ai_defaults() {
     let home = tempfile::tempdir().unwrap();
     let out = d.path().join("out");
     std::fs::create_dir_all(home.path().join(".codex")).unwrap();
-    std::fs::write(home.path().join(".codex/models_cache.json"), r#"{"models":[{"slug":"gpt-6-luna","visibility":"list"}]}"#).unwrap();
+    // Fetched just now: one older than a week is not believed.
+    let now = std::process::Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]).output().unwrap().stdout;
+    let cache = format!(r#"{{"fetched_at":"{}","models":[{{"slug":"gpt-6-luna","visibility":"list"}}]}}"#, String::from_utf8(now).unwrap().trim());
+    std::fs::write(home.path().join(".codex/models_cache.json"), cache).unwrap();
     let rc = format!(
         "printf '%s\\n%s\\n%s\\n[%s]\\n' \"$RAPP_AI_CLAUDE\" \"$RAPP_AI_AGY_SAY\" \"$RAPP_AI_CODEX_STOP\" \"$RAPP_AI_CLAUDE_STOP\" > {}.tmp; mv {0}.tmp {0}\n",
         out.display()
