@@ -102,6 +102,15 @@ pub fn set_call(dir: &Path, call: &str, today: NaiveDate) -> Result<String, Stri
     commit(dir, &map, today)
 }
 
+/// Record `tag` as the rows of MODELS.md the owner confirmed (`models_confirmed`); the rest keeps its text. No revision
+/// check: what it records is held against MODELS.md whenever that is read.
+pub fn set_models_confirmed(dir: &Path, tag: &str, today: NaiveDate) -> Result<String, String> {
+    let _lock = Store::of(dir).lock_wait(LOCK_WAIT)?;
+    let mut map = parse_raw(&read(dir)?)?;
+    map.insert(crate::models::CONFIRMED.into(), raw_of(&tag)?);
+    commit(dir, &map, today)
+}
+
 /// The file name `bytes` would be saved under, or why it cannot be an avatar: nothing is written.
 pub fn avatar_name(bytes: &[u8]) -> Result<&'static str, String> {
     if bytes.len() as u64 > AVATAR_MAX {

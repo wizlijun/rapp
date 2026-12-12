@@ -246,6 +246,8 @@ impl Component<State> for HostComponent {
                 why: None,
                 settings_why: None,
                 blocked: false,
+                cron_pending: Value::Null,
+                models: Value::Null,
             };
             let (gen, mut orders) = host.state.host_ctl.open();
             // What an earlier run was still to tell the Host (new settings start a new run).
@@ -360,6 +362,25 @@ struct Host {
     settings_why: Option<Why>,
     /// Whether the last look held off opening/starting the Host (`Check::AllowAll`).
     blocked: bool,
+    /// What the item's `detail` carries: the command jobs that wait for the owner, and the MODELS.md rows the owner
+    /// confirmed (Null: none).
+    cron_pending: Value,
+    models: Value,
+}
+
+/// The component item's `detail`: `{cron_pending?, models?}`, Null when it has neither.
+fn detail(cron_pending: &Value, models: &Value) -> Value {
+    let mut d = serde_json::Map::new();
+    for (k, v) in [("cron_pending", cron_pending), ("models", models)] {
+        if !v.is_null() {
+            d.insert(k.into(), v.clone());
+        }
+    }
+    if d.is_empty() {
+        Value::Null
+    } else {
+        Value::Object(d)
+    }
 }
 
 /// What the app waits on.
@@ -713,6 +734,7 @@ impl Host {
         }
         if dir_ok {
             unless_stopped(ctx, self.cron(ctx)).await?;
+            unless_stopped(ctx, self.look_models(ctx)).await?;
         }
         let at = now();
         self.mem.see(&self.cfg, &terms, busy, dir_ok, at);
@@ -1158,7 +1180,17 @@ impl Host {
                 rapp_patrol::cron::Act::Skip { .. } => {}
             }
         }
-        ctx.detail(if l.pending.is_empty() { Value::Null } else { json!({"cron_pending": l.pending}) });
+        self.cron_pending = if l.pending.is_empty() { Value::Null } else { json!(l.pending) };
+        ctx.detail(detail(&self.cron_pending, &self.models));
+    }
+
+    /// The MODELS.md rows the owner confirmed, for every device that shows the Host's cards (model tier spec §5): in the
+    /// item's `detail.models`. A look that takes too long keeps what was there.
+    async fn look_models(&mut self, ctx: &Ctx) {
+        let dir = self.cfg.dir.clone();
+        let Some(rows) = off_thread(move || rapp_patrol::models::confirmed_rows(&dir)).await else { return };
+        self.models = rows.map_or(Value::Null, |r| r.iter().map(rapp_patrol::models::Row::json).collect());
+        ctx.detail(detail(&self.cron_pending, &self.models));
     }
 
     /// The jobs' clock at `ms`: the wall clock, faster when a minute of the settings is shorter than 60 s (in tests),
@@ -1560,6 +1592,27 @@ mod tests {
             relogin: Arc::default(),
             last_dir: Arc::default(),
         }
+    }
+
+    #[test]
+    fn detail_carries_jobs_and_confirmed_models() {
+        assert_eq!(detail(&Value::Null, &Value::Null), Value::Null);
+        let jobs = json!([{"id": "backup", "sig": "s"}]);
+        assert_eq!(detail(&jobs, &Value::Null), json!({"cron_pending": jobs}));
+        // Only rows the owner confirmed get here.
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join(rapp_patrol::config::FILE), "{\"version\": 1}\n").unwrap();
+        rapp_patrol::models::ensure_draft(t.path()).unwrap();
+        assert_eq!(rapp_patrol::models::confirmed_rows(t.path()), None);
+        let rev = rapp_patrol::models::read(t.path()).unwrap().rev;
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 12).unwrap();
+        let confirm = rapp_patrol::models::Change { confirm: true, ..Default::default() };
+        rapp_patrol::models::set(t.path(), &rev, &confirm, today).unwrap();
+        let rows: Value = rapp_patrol::models::confirmed_rows(t.path()).unwrap().iter().map(rapp_patrol::models::Row::json).collect();
+        let d = detail(&jobs, &rows);
+        assert_eq!(d["cron_pending"], jobs);
+        assert_eq!(d["models"][1], json!({"vendor": "anthropic", "model": "claude-opus-5-5", "effort": "H", "tier": "strong"}));
+        assert_eq!(detail(&Value::Null, &rows), json!({"models": rows}));
     }
 
     #[test]

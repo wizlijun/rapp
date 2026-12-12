@@ -424,7 +424,7 @@ pub fn set(dir: &Path, rev: &str, l: &Levels, now: NaiveDateTime) -> Result<Writ
 
 /// Where SOUL.md (named `name` in `dir`) is written: itself, or where it links when that is a file in the Host's
 /// directory; a link out of the directory, or to nothing, is not followed (nor replaced).
-fn target_of(dir: &Path, name: &str) -> Result<std::path::PathBuf, String> {
+pub(crate) fn target_of(dir: &Path, name: &str) -> Result<std::path::PathBuf, String> {
     let path = dir.join(name);
     match std::fs::symlink_metadata(&path) {
         Ok(m) if m.file_type().is_symlink() => {

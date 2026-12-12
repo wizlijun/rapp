@@ -321,6 +321,8 @@ pub enum Op {
     /// The Host's `rapp-host.json` (Host settings spec 2026-12-10 §6):
     /// `{"ok":true,"dir","config","rev","harnesses","tools","soul"}`, `config` and `rev` null while the directory has none;
     /// `soul`: SOUL.md's `{file, rev, levels}` (every trait, null when not set), `{error}` when it cannot be read;
+    /// `models`: MODELS.md's `{file, rev, rows: [{vendor, model, effort, tier}], uses, confirmed, draft, errors: [{line,
+    /// text, why}]}` (model tier spec §5), the draft written first where a Host has none, `{error}` when it cannot be read;
     /// `tools`: the table of AI tools (`rapp_patrol::tools`), each `{program, name, skills, found}`; `harnesses`: the
     /// programs this device has, the table's then the Host's own start program when the table does not have it.
     /// Read in the directory the Host component is set to, else its default, also while it is off. A key-trusted device
@@ -346,6 +348,12 @@ pub enum Op {
         /// nothing written. An older device ignores it: send it only to one whose `host_get` has `soul`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         soul: Option<Value>,
+        /// The model policy (model tier spec §5): `{rev, rows?: [{vendor, model, effort, tier}], uses?, confirm?}`, `rev`
+        /// that of MODELS.md as `host_get` read it. Sent alone. `rows` and `uses` rewrite their part of the file;
+        /// `confirm` then records its rows as the owner's. `{"ok":true,"models"}`, or `{"ok":false,"error":"stale","models"}`
+        /// with nothing written. An older device ignores it: send it only to one whose `host_get` has `models`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        models: Option<Value>,
     },
     /// Put a Host to work in `dir` (Host settings spec §5): the directory, `rapp-host.json` with the profile, the
     /// documents, the skills of `harness`, the Host component on. `{"ok","steps":[{"step","ok","why"?,"note"?}]}`, ending
@@ -715,7 +723,7 @@ mod tests {
 
     #[test]
     fn host_set_roundtrip() {
-        let none = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None, soul: None };
+        let none = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None, soul: None, models: None };
         assert_eq!(serde_json::to_value(&none).unwrap(), json!({"op":"host_set"}));
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_set"})).unwrap(), none);
         let op = Op::HostSet {
@@ -725,14 +733,19 @@ mod tests {
             avatar: Some("aGk=".into()),
             install: Some("codex".into()),
             soul: None,
+            models: None,
         };
         let j = json!({"op":"host_set","rev":"r1","set":{"every_minutes":30},"call":"峻哥","avatar":"aGk=","install":"codex"});
         assert_eq!(serde_json::to_value(&op).unwrap(), j);
         assert_eq!(serde_json::from_value::<Op>(j).unwrap(), op);
-        let soul = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None, soul: Some(json!({"rev": "s1", "levels": {"brevity": 4}})) };
+        let soul = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None, soul: Some(json!({"rev": "s1", "levels": {"brevity": 4}})), models: None };
         let j = json!({"op":"host_set","soul":{"rev":"s1","levels":{"brevity":4}}});
         assert_eq!(serde_json::to_value(&soul).unwrap(), j);
         assert_eq!(serde_json::from_value::<Op>(j).unwrap(), soul);
+        let models = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None, soul: None, models: Some(json!({"rev": "m1", "confirm": true})) };
+        let j = json!({"op":"host_set","models":{"rev":"m1","confirm":true}});
+        assert_eq!(serde_json::to_value(&models).unwrap(), j);
+        assert_eq!(serde_json::from_value::<Op>(j).unwrap(), models);
     }
 
     #[test]

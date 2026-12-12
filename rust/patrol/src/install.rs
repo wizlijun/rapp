@@ -12,7 +12,7 @@ pub const SKILLS: [&str; 2] = [include_str!("../../../integrations/host/rapp-hos
 /// merges and other branches included (`git log --all -m --raw`, 2026-12-11): what an older
 /// rApp wrote, before install kept a record of it, is still told from one the user changed. A skill changed: its new
 /// tag goes here too (`the_skills_are_shipped`).
-const SHIPPED: [&str; 36] = [
+const SHIPPED: [&str; 38] = [
     "681597e70d2c37d1",
     "a89df0c2efd0d562",
     "5fb5e82d238ca167",
@@ -49,6 +49,8 @@ const SHIPPED: [&str; 36] = [
     "e879a2ce74e8a76b",
     "8aacea80ed0d2e59",
     "55555716af0d5943",
+    "46acff70a9e0a097",
+    "7eebb1c13e9f7fc9",
 ];
 
 /// What install wrote, by path under the Host directory (`/`-separated), with its `digest`; in `.rapp-host/`.

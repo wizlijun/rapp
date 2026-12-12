@@ -34,6 +34,8 @@ pub struct Config {
     pub watch: Vec<String>,
     pub max_events: usize,
     pub profile: Option<Profile>,
+    /// The tag of the MODELS.md rows the owner confirmed (`models::CONFIRMED`).
+    pub models_confirmed: Option<String>,
 }
 
 impl Default for Config {
@@ -52,6 +54,7 @@ impl Default for Config {
                 .to_vec(),
             max_events: 2000,
             profile: None,
+            models_confirmed: None,
         }
     }
 }
@@ -171,6 +174,10 @@ impl Config {
                     c.max_events = v.as_u64().filter(|n| (10..=100_000).contains(n)).ok_or("max_events 要是 10 到 100000 的整数")? as usize;
                 }
                 "profile" => c.profile = Some(Profile::parse(v, today)?),
+                "models_confirmed" => {
+                    let t = v.as_str().filter(|s| (1..=64).contains(&s.len()) && s.chars().all(|c| c.is_ascii_hexdigit()));
+                    c.models_confirmed = Some(t.ok_or("models_confirmed 要是一串十六进制数字")?.into());
+                }
                 _ => return Err(format!("不认识的字段：{k}")),
             }
         }
