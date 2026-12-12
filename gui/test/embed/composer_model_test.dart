@@ -2073,4 +2073,15 @@ void main() {
       expect(le.value, 'ok');
     });
   });
+
+  // A write that ends after the session went (the input record's failure note, when the app quits mid-write) must
+  // not leave a timer that notifies the disposed model 4 s later (flaky voice_tidy_wiring_test, 2026-12-13).
+  test('a note after dispose shows nothing and leaves no timer', () => fakeAsync((time) {
+        final c = ComposerModel();
+        c.dispose();
+        c.note('输入记录没写进去：x');
+        expect(c.status, isNull);
+        expect(time.pendingTimers, isEmpty);
+        time.elapse(const Duration(seconds: 5));
+      }));
 }

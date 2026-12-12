@@ -2,140 +2,184 @@ import XCTest
 @testable import RappCore
 
 final class AppTurnsTests: XCTestCase {
-    private func profile(_ id: String) throws -> AppProfile {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("gui/assets/app_actions.json")
-        return try XCTUnwrap(AppProfile.decodeAll(Data(contentsOf: url)).first { $0.id == id })
-    }
+    private func mine(_ s: String) -> Turn { Turn(mine: true, text: s) }
+    private func theirs(_ s: String) -> Turn { Turn(mine: false, text: s) }
 
-    private let asked: [FakeTurn] = [(true, ["问"]), (false, ["答一", "答二"])]
-    private let askedTurns = [Turn(mine: true, text: "问"), Turn(mine: false, text: "答一\n答二")]
+    // MARK: - turns
 
-    func testClaudeTurnsDropSummaryAndChrome() throws {
-        let window = claudeWindow(turns: asked)
-        XCTAssertEqual(turns(window, profile: try profile("claude-desktop")), askedTurns)
-    }
-
-    func testAntigravityTurnsStopAtResponseActions() throws {
-        let app = try profile("antigravity-app")
-        XCTAssertEqual(turns(antiWindow(turns: asked), profile: app), askedTurns)
-        // 第二轮问答：上一轮回复在工具组处结束，下一个标题照样接得上。
-        XCTAssertEqual(turns(antiWindow(turns: asked + asked), profile: app), askedTurns + askedTurns)
-    }
-
-    func testAntigravityWorkingStatusIsNotPartOfAnyTurn() throws {
-        let app = try profile("antigravity-app")
-        let window = antiWindow(turns: [(true, ["问"])], busy: true)
-        XCTAssertEqual(turns(window, profile: app), [Turn(mine: true, text: "问")])
-        XCTAssertTrue(app.isBusy(window))
-        // 状态后面接着的说话人标题照样算一轮。
-        var list = window.children[0]
-        list.children += antiWindow(turns: asked).children[0].children
-        XCTAssertEqual(turns(list, profile: app), [Turn(mine: true, text: "问")] + askedTurns)
-    }
-
-    func testGrokTurnsSkipBotNameLabel() throws {
-        let window = grokWindow(turns: asked)
-        XCTAssertEqual(turns(window, profile: try profile("grok-bot")), askedTurns)
-    }
-
-    private let sectioned: [FakeTurn] = [(true, ["问"]), (false, ["## 第一节", "甲", "## 第二节", "乙"])]
-    private let sectionedTurns = [Turn(mine: true, text: "问"),
-                                  Turn(mine: false, text: "第一节\n甲\n第二节\n乙")]
-
-    func testClaudeReplyKeepsContentHeadings() throws {
-        let window = claudeWindow(turns: sectioned)
-        XCTAssertEqual(turns(window, profile: try profile("claude-desktop")), sectionedTurns)
-    }
-
-    func testAntigravityReplyKeepsContentHeadings() throws {
-        let window = antiWindow(turns: sectioned)
-        XCTAssertEqual(turns(window, profile: try profile("antigravity-app")), sectionedTurns)
-    }
-
-    func testReplyAfterJoinsSeveralAssistantTurns() throws {
-        let window = grokWindow(turns: [(true, ["问"]), (false, ["一"]), (false, ["二"])])
-        let found = turns(window, profile: try profile("grok-bot"))
-        XCTAssertEqual(replyAfter("问", in: found), .reply("一\n\n二"))
-    }
-
-    func testGrokStampAllowsNarrowSpaceBeforeMeridiem() throws {
-        func narrowed(_ node: UINode) -> UINode {
-            var node = node
-            node.name = node.name.replacingOccurrences(of: " PM", with: "\u{202F}PM")
-            node.children = node.children.map(narrowed)
-            return node
+    func testClaudeTwoTurnsKeepTheTextAndDropTheNoise() throws {
+        let w = claudeWindow(turns: [
+            (true, ["Plan my weekend"]),
+            (false, ["# Saturday", "- Hike in the morning", "- Lunch by the lake",
+                     "```python\ndef pick():\n    return \"hike\"", "Have fun."]),
+        ])
+        let got = turns(w, profile: try claudeProfile())
+        XCTAssertEqual(got, [
+            mine("Plan my weekend"),
+            theirs("Saturday\n• Hike in the morning\n• Lunch by the lake\npython\ndef pick():\n    return \"hike\"\nHave fun."),
+        ])
+        for noise in [claudeSummary, "You said", "Claude responded", "Show message actions", "Copy", "Retry", "AM"] {
+            XCTAssertFalse(got.map(\.text).joined().contains(noise), noise)
         }
-        let window = narrowed(grokWindow(turns: asked))
-        XCTAssertEqual(turns(window, profile: try profile("grok-bot")), askedTurns)
     }
 
-    func testClaudeDropsSpeakerHeadingKnownOnlyByValue() throws {
-        func turn(_ speaker: String, _ body: String, _ index: Int) -> UINode {
-            UINode("AXGroup", name: "Message \(index) of 2", [
-                UINode("AXHeading", value: speaker + body, [UINode("AXStaticText", value: body)]),
-                UINode("AXGroup", [UINode("AXStaticText", value: body)]),
-            ])
+    func testClaudeSummaryEchoGoesButTheSameWordsElsewhereStay() throws {
+        let p = try claudeProfile()
+        // The echo right after the summary button goes; the reply itself starting with the same words stays.
+        XCTAssertEqual(turns(claudeWindow(turns: [(true, ["q"]), (false, [claudeSummary, "More."])]), profile: p),
+                       [mine("q"), theirs("\(claudeSummary)\nMore.")])
+        // Not right after the button: kept.
+        let reply = axGroup("Message 1 of 1", [
+            axHeading("Claude responded: x"),
+            axGroup([axButton("Read 2 files")]), axGroup([axText("Between")]), axGroup([axText("Read 2 files")]),
+        ])
+        XCTAssertEqual(turns(UINode("AXWindow", [reply]), profile: p), [theirs("Between\nRead 2 files")])
+        // Right after it: gone.
+        let echoed = axGroup("Message 1 of 1", [
+            axHeading("Claude responded: x"),
+            axGroup([axButton("Read 2 files")]), axGroup([axText("Read 2 files")]), axGroup([axText("Body")]),
+        ])
+        XCTAssertEqual(turns(UINode("AXWindow", [echoed]), profile: p), [theirs("Body")])
+    }
+
+    func testClaudeReplyHeadingThatSaysYouSaidStaysAndDoesNotMakeItMine() throws {
+        let w = claudeWindow(turns: [(true, ["q"]), (false, ["# You said: hello", "That is what you said."])])
+        XCTAssertEqual(turns(w, profile: try claudeProfile()),
+                       [mine("q"), theirs("You said: hello\nThat is what you said.")])
+    }
+
+    func testClaudeSpeakerHeadingAsADirectChild() throws {
+        let w = UINode("AXWindow", [axGroup("Message 1 of 1", [
+            axHeading("You said: mine", level: 3), axGroup([axText("mine")]),
+        ])])
+        XCTAssertEqual(turns(w, profile: try claudeProfile()), [mine("mine")])
+    }
+
+    func testClaudeSpeakerHeadingOneLevelDown() throws {
+        let w = UINode("AXWindow", [axGroup("Message 1 of 1", [
+            axGroup([axHeading("Claude responded: reply", level: 3), axGroup([axText("reply")])]),
+            axButton("Show message actions"),
+        ])])
+        XCTAssertEqual(turns(w, profile: try claudeProfile()), [theirs("reply")])
+    }
+
+    func testClaudeWordsBeforeTheHeadingMeanNoSpeaker() throws {
+        let w = UINode("AXWindow", [axGroup("Message 1 of 1", [
+            axGroup([axText("words first")]),
+            axGroup([axHeading("You said: x", level: 3), axGroup([axText("x")])]),
+        ])])
+        XCTAssertEqual(turns(w, profile: try claudeProfile()), [])
+    }
+
+    func testClaudeGroupWithoutASpeakerIsSkipped() throws {
+        let w = UINode("AXWindow", [axGroup("Message 1 of 1", [axGroup([axText("no speaker")])])])
+        XCTAssertEqual(turns(w, profile: try claudeProfile()), [])
+    }
+
+    func testAntigravityTwoTurnsLeaveOutTimesAndWorkedFor() throws {
+        let w = antiWindow(turns: [(true, ["Rename the file"]), (false, ["Done.", "- a.txt is now b.txt"])])
+        let got = turns(w, profile: try antiProfile())
+        XCTAssertEqual(got, [mine("Rename the file"), theirs("Done.\n• a.txt is now b.txt")])
+        for noise in ["just now", "Worked for 27s", "Undo", "Copy", "Good response"] {
+            XCTAssertFalse(got.map(\.text).joined().contains(noise), noise)
         }
-        let window = UINode("AXWindow", [turn("You said: ", "问", 1), turn("Claude responded: ", "答", 2)])
-        XCTAssertEqual(turns(window, profile: try profile("claude-desktop")),
-                       [Turn(mine: true, text: "问"), Turn(mine: false, text: "答")])
     }
 
-    // 真机上的结构：思考摘要的按钮，紧跟着同一句话的文字。
-    private func claudeReply(_ children: [UINode]) throws -> [Turn] {
-        let heading = UINode("AXHeading", name: "Claude responded: 甲")
-        let message = UINode("AXGroup", name: "Message 1 of 1", [heading, UINode("AXGroup", children)])
-        return turns(UINode("AXWindow", [message]), profile: try profile("claude-desktop"))
+    func testAntigravityReplyWithHeadingListCodeAndLinkReadsCompletely() throws {
+        let w = antiWindow(turns: [
+            (true, ["请写一段"]),
+            (false, ["# 开头小节", "第一段正文。", "- 甲项", "- 乙项", "```\nlet a = 1\n    return a",
+                     "看 [[示例链接]] 这里", "END-4"]),
+        ])
+        // The heading and the list hang straight off the turn's parent, like on the real app.
+        let flat = try XCTUnwrap(w.children.first)
+        XCTAssertTrue(flat.children.contains { $0.role == "AXHeading" && $0.name == "开头小节" })
+        XCTAssertTrue(flat.children.contains { $0.role == "AXList" })
+        XCTAssertEqual(turns(w, profile: try antiProfile()), [
+            mine("请写一段"),
+            theirs("开头小节\n第一段正文。\n• 甲项\n• 乙项\nlet a = 1\n    return a\n看 示例链接 这里\nEND-4"),
+        ])
     }
 
-    private func box(_ children: UINode...) -> UINode { UINode("AXGroup", children) }
-    private func line(_ value: String) -> UINode { UINode("AXStaticText", value: value) }
-    private let summary = UINode("AXButton", name: "想雨天短文", [UINode("AXStaticText", value: "想雨天短文")])
-
-    func testClaudeReplyDropsEchoOfThoughtSummary() throws {
-        let echo = box(line("想雨天短文"))
-        let nested = box(box(box(), summary), echo)
-        XCTAssertEqual(try claudeReply([nested, box(line("甲"))]), [Turn(mine: false, text: "甲")])
-        // 层数差一层也认。
-        let shallow = box(box(summary), box(echo))
-        XCTAssertEqual(try claudeReply([shallow, box(line("甲"))]), [Turn(mine: false, text: "甲")])
-        XCTAssertEqual(try claudeReply([summary, echo, box(line("甲"))]), [Turn(mine: false, text: "甲")])
+    func testAntigravityMyTurnLeavesOutTheTime() throws {
+        let w = antiWindow(turns: [(true, ["only my words"])])
+        XCTAssertEqual(turns(w, profile: try antiProfile()), [mine("only my words")])
     }
 
-    func testClaudeReplyKeepsTextThatOnlyHappensToMatchAButton() throws {
-        // 中间隔了一段，不算回声。
-        XCTAssertEqual(try claudeReply([box(summary), box(line("甲")), box(line("想雨天短文"))]),
-                       [Turn(mine: false, text: "甲\n想雨天短文")])
-        // 前面那块还有别的字（代码块的语言名），后面的照留。
-        XCTAssertEqual(try claudeReply([box(line("swift"), summary), box(line("想雨天短文"))]),
-                       [Turn(mine: false, text: "swift\n想雨天短文")])
-        // 后面那块不只这一句。
-        XCTAssertEqual(try claudeReply([box(summary), box(box(line("想雨天短文")), box(line("甲")))]),
-                       [Turn(mine: false, text: "想雨天短文\n甲")])
+    func testAntigravityWhileWorkingMyTurnIsExactlyWhatISent() throws {
+        let w = antiWindow(turns: [(true, ["first"]), (false, ["ok"]), (true, ["second question"])], working: true)
+        XCTAssertEqual(turns(w, profile: try antiProfile()), [mine("first"), theirs("ok"), mine("second question")])
     }
 
-    func testReplyAfterForeignMessage() {
-        let found = [Turn(mine: true, text: "问"), Turn(mine: false, text: "答"), Turn(mine: true, text: "别人插的一句")]
-        XCTAssertEqual(replyAfter("问", in: found), .foreignMessage)
+    func testGrokLeavesOutTheSpeakerName() throws {
+        let w = grokWindow(turns: [(true, ["hi"]), (false, ["Hello there", "Second paragraph"])])
+        XCTAssertEqual(turns(w, profile: try grokProfile()), [mine("hi"), theirs("Hello there\nSecond paragraph")])
     }
 
-    func testReplyAfterIgnoresOlderReply() {
-        let found = [Turn(mine: true, text: "旧问"), Turn(mine: false, text: "旧答"), Turn(mine: true, text: "新问")]
-        XCTAssertEqual(replyAfter("新问", in: found), .noReply)
+    func testGrokBotNameWithRegexCharacters() throws {
+        let w = grokWindow(bot: "c++ (beta)?", turns: [(true, ["hi"]), (false, ["yo"])])
+        XCTAssertEqual(turns(w, profile: try grokProfile()), [mine("hi"), theirs("yo")])
     }
 
-    func testReplyAfterMissing() {
-        XCTAssertEqual(replyAfter("问", in: []), .messageMissing)
-        XCTAssertEqual(replyAfter("问", in: [Turn(mine: false, text: "问")]), .messageMissing)
-        XCTAssertEqual(replyAfter(" \n", in: [Turn(mine: true, text: "")]), .messageMissing)
+    func testGrokBotNamedYouBotIsNotMine() throws {
+        let w = grokWindow(bot: "You Bot", turns: [(true, ["hi"]), (false, ["yo"])])
+        XCTAssertEqual(turns(w, profile: try grokProfile()), [mine("hi"), theirs("yo")])
     }
 
-    func testReplyAfterMatchesLongMessageByPrefix() {
-        let sent = String(repeating: "长 句\n", count: 80)
-        let shown = String(repeating: "长句", count: 55) + "…展开"
-        let found = [Turn(mine: true, text: shown), Turn(mine: false, text: "收到")]
-        XCTAssertEqual(replyAfter(sent, in: found), .reply("收到"))
+    func testGrokWithoutABotNameHasNoTurns() throws {
+        XCTAssertEqual(turns(grokWindow(bot: nil, turns: [(true, ["hi"])]), profile: try grokProfile()), [])
+    }
+
+    func testGrokReadsTwelveAndTwentyFourHourTimes() throws {
+        let w = UINode("AXWindow", [
+            axHeading("test", level: 1),
+            axGroup([
+                grokTurn("You", at: "18:39", ["a"]),
+                grokTurn("test", at: "18:40:05", ["b"]),
+                grokTurn("You", at: "6:41 AM", ["c"]),
+                grokTurn("test", at: "6:41:30\u{202F}PM", ["d"]),
+                grokTurn("test", at: "yesterday", ["not a turn"]),
+                grokTurn("someone", at: "6:42 PM", ["not a turn either"]),
+            ]),
+        ])
+        XCTAssertEqual(turns(w, profile: try grokProfile()), [mine("a"), theirs("b"), mine("c"), theirs("d")])
+    }
+
+    // MARK: - replyAfter
+
+    func testReplyAfterFindsTheReply() {
+        XCTAssertEqual(replyAfter("hello", in: [mine("hello"), theirs("hi")]), .reply("hi"))
+    }
+
+    func testReplyAfterMessageMissing() {
+        XCTAssertEqual(replyAfter("hello", in: [mine("something else"), theirs("hi")]), .messageMissing)
+        XCTAssertEqual(replyAfter("   ", in: [mine(""), theirs("hi")]), .messageMissing)
+    }
+
+    func testReplyAfterForeign() {
+        XCTAssertEqual(replyAfter("hello", in: [mine("hello"), theirs("hi"), mine("who wrote this")]), .foreign)
+    }
+
+    func testReplyAfterNoReply() {
+        XCTAssertEqual(replyAfter("hello", in: [mine("hello")]), .noReply)
+        XCTAssertEqual(replyAfter("hello", in: [mine("hello"), theirs(""), theirs("  ")]), .noReply)
+    }
+
+    func testReplyAfterJoinsTwoRepliesWithABlankLine() {
+        XCTAssertEqual(replyAfter("hello", in: [mine("hello"), theirs("first"), theirs(""), theirs("second")]),
+                       .reply("first\n\nsecond"))
+    }
+
+    func testReplyAfterMatchesALongMessageShownCutShort() {
+        let sent = (1...60).map { "word\($0)" }.joined(separator: " ")
+        let shown = String(sent.prefix(150)) + "…"
+        XCTAssertEqual(replyAfter(sent, in: [mine(shown), theirs("ok")]), .reply("ok"))
+        // Spaces and line breaks do not count; the first 100 other characters must be the same.
+        XCTAssertEqual(replyAfter("a b\nc", in: [mine("abc"), theirs("ok")]), .reply("ok"))
+        XCTAssertEqual(replyAfter(sent, in: [mine("x" + shown), theirs("ok")]), .messageMissing)
+    }
+
+    func testReplyAfterOldReplyDoesNotCount() {
+        XCTAssertEqual(replyAfter("hello", in: [mine("hello"), theirs("old answer"), mine("hello")]), .noReply)
     }
 }

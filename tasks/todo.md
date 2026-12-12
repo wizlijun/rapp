@@ -70,6 +70,15 @@
 
 ## 未经实机验证（交给用户验收）
 
+### rapp app 执行层（Opus 重做，feat/app-redo，2026-12-13）
+
+规格 `docs/superpowers/specs/2026-12-12-rapp-app-commands-design.md`（0.1 优先），计划 `docs/superpowers/plans/2026-12-12-rapp-app-commands-a-exec.md`，验收 `…-a-acceptance.md`。Sonnet 写的旧实现（第 1、2 段）已撤下换成这一版。
+
+- [ ] 命令层（服务、`rapp app` 命令、东家点头、两边记录）：计划另写，做完才算能用
+- [ ] 命令层的服务只在「上一句成功发出、还没取走」时才让 `wait`/`read`（执行层按原文找那句，发失败后再读会读到上一句的回复）
+- [ ] 装好的 rApp 由服务拉起 `rapp-host app` 时，辅助功能授权是否跟着走（发版后真机验）
+- [ ] 没测：窗口在另一个桌面；没开始的新对话（单测有）
+
 ### 内置浏览器 · 一个浏览器（feat/web-browser，2026-12-10）
 iPhone、iPad、安卓手机、安卓平板各过一遍：
 1. 终端里点 https://example.com：应用里开，顶栏写 example.com，有「前进」「在浏览器打开」「分享」「完成」；网页里的链接在本页走。 — iPhone 通过（2026-12-11）
@@ -4469,13 +4478,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 
 ## rapp app 第 0 段试验（2026-12-12 做完）
 
-结果见 `docs/superpowers/specs/2026-12-12-rapp-app-commands-probe-results.md`。第一期只提供实测可靠的部分，范围见规格 0.1。第 2 段（`rapp-host app`）2026-12-12 做完并在三个真 app 上验过（见 specs 里的 `…-2-acceptance.md`）。第 3 段要接：发话到取回之间回「在忙」；记住 `wasMinimized || restored` 传给 `read`；Grok 没有忙标志靠这条兜住。
-  第 1 段（动作层纯逻辑，`Sources/RappCore/AppActions/`）2026-12-12 做完。下一步是写第 2 段计划，接着这几件：
-  - 第 2 段（真实执行器）：打包 `gui/assets/app_actions.json`；节点的 name 取 description、没有再取 title；`humanUsingApp`/`humanIdleSeconds` 不算自己投的事件；喂给 `ReplyWatch` 的时间用单调时钟。
-  - 第 2 段在真实控件树上核对：新对话第一句后标题会不会自己改（改了会报「切走」）；Claude 对话名标题、Grok 的 bot 名前面有没有别的标题；Antigravity 我方时间后面是不是总有按钮；窗口标题稳不稳；回复里有没有行内按钮（会漏字）；读回是否连缩进都一致。
-  - 第 3 段：调 `performSend` 前自己记下窗口是否最小化（失败时也要最小化回去）；把发话返回的对话名传给 `ReplyWatch`。
-  - 第 4 段：发话前查 app 是否在忙。
-  - 小问题：激活那一下对话被切走时结果不说框里的字；同一个 Grok bot 的两条对话分不出来；和上次完全一样的话、又碰上早期轮次被丢掉时可能误判已发出。探针在分支 `probe/app-p0`（`.worktrees/app-p0`）。
+结果见 `docs/superpowers/specs/2026-12-12-rapp-app-commands-probe-results.md`。第一期只提供实测可靠的部分，范围见规格 0.1。下一步是写第 1 段计划。探针在分支 `probe/app-p0`（`.worktrees/app-p0`）。
 
 以后要加回某项时再补测，现在不用做：贴文字和文件（⌘V）、让 app 写本地文件、复制按钮和文字识别、`--new` 和切换对话、认 app 自己的确认框（T8）、另一个桌面。
 
