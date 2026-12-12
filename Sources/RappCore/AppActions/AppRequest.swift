@@ -1,6 +1,6 @@
 import Foundation
 
-/// One request to \`rapp-host app\`: a JSON object on standard input.
+/// One request to `rapp-host app`: a JSON object on standard input.
 public struct AppRequest: Codable, Equatable {
     /// ls | send | wait | read
     public var verb: String
@@ -35,11 +35,12 @@ public protocol AppHost: AnyObject {
     func driver(_ profile: AppProfile) -> AppDriver?
     /// A monotonic clock, in seconds.
     func now() -> TimeInterval
-    /// Runs \`body\` while no other request acts on the same app.
-    func exclusive<T>(_ profile: AppProfile, _ body: () -> T) -> T
+    /// Runs `body` while no other request acts on the same app; nil: the lock could not be taken (`body` did
+    /// not run).
+    func exclusive<T>(_ profile: AppProfile, _ body: () -> T) -> T?
 }
 
-/// The answer: \`fields\` as one JSON line, and the exit code.
+/// The answer: `fields` as one JSON line, and the exit code.
 public struct AppReply {
     public var fields: [String: Any]
     public var exit: Int32
@@ -50,8 +51,8 @@ public struct AppReply {
     }
 }
 
-/// Answers one request (spec 0.1). Every reply has \`ok\`; a failure has \`error\` and a Chinese \`detail\`.
-/// The message and the reply text never go into \`detail\`.
+/// Answers one request (spec 0.1). Every reply has `ok`; a failure has `error` and a Chinese `detail`.
+/// The message and the reply text never go into `detail`.
 public func handleAppRequest(_ request: AppRequest, profiles: [AppProfile], host: AppHost) -> AppReply {
     switch request.verb {
     case "ls": return list(profiles, host)
@@ -93,21 +94,21 @@ public func handleAppRequest(_ request: AppRequest, profiles: [AppProfile], host
 
     let job = Job(profile: profile, d: d, host: host, text: text, chat: chat, seconds: seconds)
     switch request.verb {
-    case "send": return host.exclusive(profile) { job.send(version: running.version) }
+    case "send": return host.exclusive(profile) { job.send(version: running.version) } ?? lockRefused()
     case "wait": return job.wait()
-    default: return host.exclusive(profile) { job.read(minimizeAfter: request.minimizeAfter == true) }
+    default: return host.exclusive(profile) { job.read(minimizeAfter: request.minimizeAfter == true) } ?? lockRefused()
     }
 }
 
 private enum AppError: String {
-    case notRunning = "not_running", noWindow = "no_window", usage, refused, permission, locked, human, busy
+    case notRunning = "not_running", noWindow = "no_window", usage, refused, permission, locked, lock, human, busy
     case noApp = "no_app", step, chat, switched, foreign, timeout
 
     var exit: Int32 {
         switch self {
         case .notRunning, .noWindow: return 1
         case .usage, .refused: return 2
-        case .permission, .locked: return 3
+        case .permission, .locked, .lock: return 3
         case .human: return 10
         case .busy: return 11
         case .noApp: return 12
@@ -135,6 +136,8 @@ private func success(_ fields: [String: Any]) -> AppReply {
 private func nobodyAround(_ d: AppDriver) -> Bool { d.humanIdleSeconds() >= humanWindowSeconds }
 
 private let personNearby = "有人刚在用这台电脑，先不动窗口"
+
+private func lockRefused() -> AppReply { failure(.lock, "另一条命令正占着这个应用，没拿到锁") }
 
 // MARK: - ls
 
@@ -200,55 +203,71 @@ private struct Job {
         return reply
     }
 
-    /// Only the restore takes the lock; the watching does not.
+    /// Only the restore and the putting back take the lock; the watching does not.
     func wait() -> AppReply {
         var restored = false
+        var stopped: AppReply?
         if d.isMinimized {
-            switch host.exclusive(profile, { restoreIfMinimized() }) {
-            case .stop(let reply): return reply
-            case .ready(let r): restored = r
-            }
+            guard let r = host.exclusive(profile, { restoreIfMinimized() }) else { return lockRefused() }
+            restored = r.restored
+            stopped = r.stop
         }
         let extra: [String: Any] = restored ? ["restored": true] : [:]
-        switch watch(extra) {
-        case .stop(let reply): return reply
-        case .got(let state, _): return success(extra.merging(["state": state]) { $1 })
+        let reply: AppReply
+        if let stopped {
+            reply = stopped
+        } else {
+            switch watch(extra) {
+            case .stop(let r): reply = r
+            case .got(let state, _): reply = success(extra.merging(["state": state]) { $1 })
+            }
         }
+        // Lock taken by another command now: the window is left open.
+        if restored { _ = host.exclusive(profile) { putBack() } }
+        return reply
     }
 
     /// Called inside the lock.
     func read(minimizeAfter: Bool) -> AppReply {
-        let restored: Bool
-        switch restoreIfMinimized() {
-        case .stop(let reply): return reply
-        case .ready(let r): restored = r
+        let r = restoreIfMinimized()
+        let extra: [String: Any] = r.restored ? ["restored": true] : [:]
+        var got = false
+        let reply: AppReply
+        if let stop = r.stop {
+            reply = stop
+        } else {
+            switch watch(extra) {
+            case .stop(let s): reply = s
+            case .got(let state, let text):
+                got = true
+                reply = success(extra.merging(["state": state, "reply": text]) { $1 })
+            }
         }
-        let extra: [String: Any] = restored ? ["restored": true] : [:]
-        switch watch(extra) {
-        case .stop(let reply): return reply
-        case .got(let state, let reply):
-            if minimizeAfter || restored, !d.isMinimized, nobodyAround(d) { d.minimize() }
-            return success(extra.merging(["state": state, "reply": reply]) { $1 })
-        }
+        if r.restored || (got && minimizeAfter) { putBack() }
+        return reply
     }
 
-    private enum Ready { case ready(restored: Bool), stop(AppReply) }
+    /// Minimizes the window again when nobody is using the Mac at this moment.
+    private func putBack() {
+        if !d.isMinimized, nobodyAround(d) { d.minimize() }
+    }
 
     /// A minimized window is restored only when nobody has used the Mac for a minute (checked again right
-    /// before activating), then given up to 5 seconds for the conversation name to show.
-    private func restoreIfMinimized() -> Ready {
-        guard d.isMinimized else { return .ready(restored: false) }
-        guard nobodyAround(d) else { return .stop(failure(.human, personNearby)) }
+    /// before activating), then given up to 5 seconds for the conversation name to show. `restored`: this
+    /// call restored it (also when it stopped after that).
+    private func restoreIfMinimized() -> (restored: Bool, stop: AppReply?) {
+        guard d.isMinimized else { return (false, nil) }
+        guard nobodyAround(d) else { return (false, failure(.human, personNearby)) }
         d.restore()
         if profile.activateAfterRestore {
-            guard nobodyAround(d) else { return .stop(failure(.human, personNearby, ["restored": true])) }
+            guard nobodyAround(d) else { return (true, failure(.human, personNearby, ["restored": true])) }
             d.activateAndReturn()
         }
         for _ in 0..<5 {
             d.pause(1)
             if let w = d.snapshot(), profile.conversationTitle(in: w) != nil { break }
         }
-        return .ready(restored: true)
+        return (true, nil)
     }
 
     private enum Watched { case got(state: String, reply: String), stop(AppReply) }

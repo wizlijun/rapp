@@ -14,8 +14,12 @@ final class FakeAppHost: AppHost {
     private(set) var inLock = false
     private(set) var exclusiveCount = 0
     private(set) var pauses: [(seconds: Double, locked: Bool)] = []
+    /// Whether the lock was held at each minimize().
+    private(set) var minimizeLocks: [Bool] = []
+    /// Refuses the lock on these calls of exclusive (1-based).
+    var refuseLock: (Int) -> Bool = { _ in false }
 
-    /// The app is running with this version; \`driver\` nil: running but no driver.
+    /// The app is running with this version; `driver` nil: running but no driver.
     func add(_ id: String, version: String, _ driver: FakeDriver?) {
         versions[id] = version
         guard let driver else { return }
@@ -25,14 +29,18 @@ final class FakeAppHost: AppHost {
             pauses.append((s, inLock))
             onPause?(clock)
         }
+        driver.afterCall = { [unowned self] call in
+            if call == .minimize { minimizeLocks.append(inLock) }
+        }
     }
 
     func running(_ profile: AppProfile) -> AppRunning? { versions[profile.id].map { AppRunning(version: $0) } }
     func driver(_ profile: AppProfile) -> AppDriver? { drivers[profile.id] }
     func now() -> TimeInterval { clock }
-    func exclusive<T>(_ profile: AppProfile, _ body: () -> T) -> T {
+    func exclusive<T>(_ profile: AppProfile, _ body: () -> T) -> T? {
         XCTAssertFalse(inLock, "exclusive inside exclusive")
         exclusiveCount += 1
+        if refuseLock(exclusiveCount) { return nil }
         inLock = true
         defer { inLock = false }
         return body()
@@ -60,7 +68,7 @@ final class AppRequestTests: XCTestCase {
         FakeDriver(.claude, title: "Weekend plan", turns: turns ?? history, input: input)
     }
 
-    /// A host with Claude running on \`d\`.
+    /// A host with Claude running on `d`.
     private func host(claude d: FakeDriver?) -> FakeAppHost {
         let h = FakeAppHost()
         h.add("claude-desktop", version: "19.9903.1", d)
@@ -79,7 +87,7 @@ final class AppRequestTests: XCTestCase {
         AppRequest(verb: "read", app: "claude", text: "Pack the tent", chat: chat, minimizeAfter: minimizeAfter)
     }
 
-    /// Exit code, \`ok\`, \`error\`, a Chinese \`detail\` on failure, and \`line\` being the fields as one JSON line.
+    /// Exit code, `ok`, `error`, a Chinese `detail` on failure, and `line` being the fields as one JSON line.
     private func expect(_ r: AppReply, exit: Int32, error: String? = nil, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(r.exit, exit, "\(r.line)", file: file, line: line)
         XCTAssertEqual(r.fields["ok"] as? Bool, exit == 0, file: file, line: line)
@@ -422,6 +430,7 @@ final class AppRequestTests: XCTestCase {
         let r = handle(read(chat: "Budget"), host(claude: d))
         expect(r, exit: 15, error: "switched")
         XCTAssertEqual(r.fields["restored"] as? Bool, true)
+        XCTAssertEqual(d.calls, [.restore, .minimize])
 
         let w = claude(history + [asked, answer])
         w.isMinimized = true
@@ -429,6 +438,67 @@ final class AppRequestTests: XCTestCase {
         let r2 = handle(wait(seconds: 3), host(claude: w))
         expect(r2, exit: 16, error: "timeout")
         XCTAssertEqual(r2.fields["restored"] as? Bool, true)
+        XCTAssertEqual(w.calls, [.restore, .minimize])
+    }
+
+    func testWaitDoneMinimizesWhatItRestored() {
+        let d = claude(history + [asked, answer])
+        d.isMinimized = true
+        let h = host(claude: d)
+        let r = handle(wait(), h)
+        expect(r, exit: 0)
+        XCTAssertEqual(r.fields["state"] as? String, "done")
+        XCTAssertEqual(r.fields["restored"] as? Bool, true)
+        XCTAssertEqual(d.calls, [.restore, .minimize])
+        XCTAssertTrue(d.isMinimized)
+    }
+
+    func testReadTimeoutMinimizesWhatItRestored() {
+        let d = claude(history + [asked, answer])
+        d.isMinimized = true
+        d.busy = true
+        let r = handle(read(), host(claude: d))
+        expect(r, exit: 16, error: "timeout")
+        XCTAssertEqual(r.fields["restored"] as? Bool, true)
+        XCTAssertEqual(d.calls, [.restore, .minimize])
+        XCTAssertTrue(d.isMinimized)
+    }
+
+    func testRestoredWindowStaysOpenWhenSomeoneIsThereAtTheEnd() {
+        for req in [read(), wait(), read(chat: "Budget")] {
+            let d = claude(history + [asked, answer])
+            d.isMinimized = true
+            d.idle = [600, 5]   // idle for the restore, then someone touches the Mac
+            let r = handle(req, host(claude: d))
+            XCTAssertEqual(r.fields["restored"] as? Bool, true, r.line)
+            XCTAssertEqual(d.calls, [.restore], r.line)
+            XCTAssertFalse(d.isMinimized)
+        }
+    }
+
+    func testLockNotTakenIs3() {
+        for req in [send(), read(), wait()] {
+            let d = claude(history + [asked, answer])
+            d.isMinimized = true
+            let h = host(claude: d)
+            h.refuseLock = { _ in true }
+            let r = handle(req, h)
+            expect(r, exit: 3, error: "lock")
+            XCTAssertEqual(r.fields["detail"] as? String, "另一条命令正占着这个应用，没拿到锁")
+            XCTAssertEqual(d.calls, [])
+        }
+        // wait on an open window needs no lock.
+        let open = claude(history + [asked, answer])
+        let h = host(claude: open)
+        h.refuseLock = { _ in true }
+        expect(handle(wait(), h), exit: 0)
+        // The lock is gone by the time wait would put the window back: it is left open.
+        let late = claude(history + [asked, answer])
+        late.isMinimized = true
+        let h2 = host(claude: late)
+        h2.refuseLock = { $0 == 2 }
+        expect(handle(wait(), h2), exit: 0)
+        XCTAssertEqual(late.calls, [.restore])
     }
 
     func testSomeoneElsesMessageIs15() {
@@ -475,7 +545,9 @@ final class AppRequestTests: XCTestCase {
         XCTAssertEqual(restoring.count + watching.count, hw.pauses.count)
         XCTAssertTrue(restoring.allSatisfy(\.locked))
         XCTAssertTrue(watching.allSatisfy { !$0.locked })
-        XCTAssertEqual(hw.exclusiveCount, 1)
+        // The restore and the putting back, each in the lock.
+        XCTAssertEqual(hw.exclusiveCount, 2)
+        XCTAssertEqual(hw.minimizeLocks, [true])
 
         let open = claude(history + [asked, answer])
         let ho = host(claude: open)
