@@ -27,6 +27,8 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 
 | Swift | What it does | host-core | Test |
 |---|---|---|---|
+| `Sources/rapp-host/AppAX.swift:1-58` | Reads a graphical app's accessibility tree for `rapp app`. | not on Windows yet: `rapp app` is macOS only in this phase | - |
+| `Sources/rapp-host/AppDevice.swift:1-292` | `rapp-host app`: the accessibility driver, the record of its own key events, the per-app lock, one request from stdin and one result line. | not on Windows yet: `rapp app` is macOS only in this phase | - |
 | `Sources/rapp-host/AppStateWatcher.swift:1-17` | Reads the target app's version for state-rule packs. | `session::hints` `start_app_state` (version from platform: `TargetOps::version`) | `state_rules::rule_pack`, `host_session::state_rules_report` |
 | `Sources/rapp-host/AppStateWatcher.swift:18-52` | The watcher: one engine per session, its thread and limits. | `session::hints` `AppState::new`, `run` | `host_session::state_rules_report` |
 | `Sources/rapp-host/AppStateWatcher.swift:53-88` | `setRules`: decodes a pack, refuses one too large or for another app, with Swift's texts. | `session::hints` `Session::state_rules`, `AppState::set_rules` | `host_session::oversized_rules_are_rejected_with_swift_text`, `state_rules::rule_pack` |
@@ -57,20 +59,21 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 | `Sources/rapp-host/InputSourceWatcher.swift:1-16` | The input-source state B is told about (v8). | `platform::InputSource`; `session::session` `sent_input_source` | `host_session::input_source_is_reported_and_selected` |
 | `Sources/rapp-host/InputSourceWatcher.swift:17-68` | `InputSources.current` and `select`: the system's keyboard sources. | platform: `InputSourceOps::current`, `list`, `select`, `select_english` | phase D |
 | `Sources/rapp-host/InputSourceWatcher.swift:69-103` | The watcher: a changed source is sent to B. | `session::session` `start_input_source`, `send_input_source` | `host_session::input_source_is_reported_and_selected` |
-| `Sources/rapp-host/main.swift:1-28` | Usage text and argument parsing. | `cli` `parse_host_arguments`; `run` `USAGE_TEXT` | `cli::host_arguments_match_swift` |
-| `Sources/rapp-host/main.swift:29-43` | Permissions: screen capture and accessibility (a `--relay-input` host needs screen capture only). | platform: `Platform::permissions`; `cli` `check_json` | `cli::check_json_carries_platform_fields` |
-| `Sources/rapp-host/main.swift:44-63` | The app listing: apps with windows, desktop entries first. | `cli` `shareable_apps`, `apps_json`, `apps_text` | `cli::apps_json_starts_with_the_desktop_main_display_first`, `cli::apps_json_without_displays_has_no_desktop_entry` |
-| `Sources/rapp-host/main.swift:64-76` | The installed apps (plan 2026-12-04-rapp-installed-apps): the Mac's app folders, Finder names, Spotlight's use; rApp itself left out. | not on Windows yet: Windows lists its installed apps later, in its own change | - |
-| `Sources/rapp-host/main.swift:77-93` | Opening a file with the Mac's default app for it (session-resources spec §16), unless that app runs what it opens. | not on Windows: only a macOS device opens files for another one | - |
-| `Sources/rapp-host/main.swift:94-99` | `version`. | `run::run`; `cli` `version_json` | `cli::version_reports_crate_version_and_platform` |
-| `Sources/rapp-host/main.swift:100-111` | `list-apps`. | `run::run` (platform: `Platform::applications`) | `host_session::list_apps_check_version_lock_json` |
-| `Sources/rapp-host/main.swift:112-121` | `list-installed`: the installed apps as JSON (macOS only). | `run::run` (prints not supported, exit 1; the service offers it only on macOS) | `host_session::list_installed_is_not_supported`, `cli::host_arguments_match_swift` |
-| `Sources/rapp-host/main.swift:122-132` | `open-file`: the app the file is open in, as JSON, or why not (macOS only). | `run::run` (prints not supported, exit 1; the service offers it only on macOS) | `host_session::open_file_is_not_supported`, `cli::host_arguments_match_swift` |
-| `Sources/rapp-host/main.swift:133-140` | `check`, `--prompt` accepted and ignored. | `run::run` | `cli::check_prompt_is_accepted_and_ignored` |
-| `Sources/rapp-host/main.swift:141-154` | `lock`: locks A, reports ok, already or failed. | `run::run`; `cli` `lock_json` (platform: `LockOps::lock`) | `host_session::lock_command_reports_ok_already_failed`, `cli::lock_json_lines` |
-| `Sources/rapp-host/main.swift:155-178` | `stay-awake`: holds the Mac awake (reason `rapp: 不锁屏`) until stdin closes or SIGTERM; Windows answers not supported. | `run::run` (prints not supported, exit 1) | `cli::host_arguments_match_swift` |
-| `Sources/rapp-host/main.swift:179-181` | `screen`: runs `ScreenPoster` (follow-the-screen spec §5). | not on Windows: several macOS accounts on one Mac; the screen has one owner on Windows | - |
-| `Sources/rapp-host/main.swift:182-223` | `serve` and its stdin commands (`quit`, `kick`, `peer`, `yield`, `probe`), exit on EOF; `--relay-input` sends input events to stdout instead of posting them and always writes JSON lines (its exit too). | `run::run`; `cli` `parse_worker_command`; `session::server` `Server` | `host_session::quit_exits_0`, `host_session::stdin_eof_exits_0`, `cli::worker_commands_match_swift` |
+| `Sources/rapp-host/main.swift:1-29` | Usage text and argument parsing. | `cli` `parse_host_arguments`; `run` `USAGE_TEXT` | `cli::host_arguments_match_swift` |
+| `Sources/rapp-host/main.swift:30-44` | Permissions: screen capture and accessibility (a `--relay-input` host needs screen capture only). | platform: `Platform::permissions`; `cli` `check_json` | `cli::check_json_carries_platform_fields` |
+| `Sources/rapp-host/main.swift:45-64` | The app listing: apps with windows, desktop entries first. | `cli` `shareable_apps`, `apps_json`, `apps_text` | `cli::apps_json_starts_with_the_desktop_main_display_first`, `cli::apps_json_without_displays_has_no_desktop_entry` |
+| `Sources/rapp-host/main.swift:65-77` | The installed apps (plan 2026-12-04-rapp-installed-apps): the Mac's app folders, Finder names, Spotlight's use; rApp itself left out. | not on Windows yet: Windows lists its installed apps later, in its own change | - |
+| `Sources/rapp-host/main.swift:78-94` | Opening a file with the Mac's default app for it (session-resources spec §16), unless that app runs what it opens. | not on Windows: only a macOS device opens files for another one | - |
+| `Sources/rapp-host/main.swift:95-100` | `version`. | `run::run`; `cli` `version_json` | `cli::version_reports_crate_version_and_platform` |
+| `Sources/rapp-host/main.swift:101-112` | `list-apps`. | `run::run` (platform: `Platform::applications`) | `host_session::list_apps_check_version_lock_json` |
+| `Sources/rapp-host/main.swift:113-122` | `list-installed`: the installed apps as JSON (macOS only). | `run::run` (prints not supported, exit 1; the service offers it only on macOS) | `host_session::list_installed_is_not_supported`, `cli::host_arguments_match_swift` |
+| `Sources/rapp-host/main.swift:123-133` | `open-file`: the app the file is open in, as JSON, or why not (macOS only). | `run::run` (prints not supported, exit 1; the service offers it only on macOS) | `host_session::open_file_is_not_supported`, `cli::host_arguments_match_swift` |
+| `Sources/rapp-host/main.swift:134-141` | `check`, `--prompt` accepted and ignored. | `run::run` | `cli::check_prompt_is_accepted_and_ignored` |
+| `Sources/rapp-host/main.swift:142-155` | `lock`: locks A, reports ok, already or failed. | `run::run`; `cli` `lock_json` (platform: `LockOps::lock`) | `host_session::lock_command_reports_ok_already_failed`, `cli::lock_json_lines` |
+| `Sources/rapp-host/main.swift:156-179` | `stay-awake`: holds the Mac awake (reason `rapp: 不锁屏`) until stdin closes or SIGTERM; Windows answers not supported. | `run::run` (prints not supported, exit 1) | `cli::host_arguments_match_swift` |
+| `Sources/rapp-host/main.swift:180-182` | `screen`: runs `ScreenPoster` (follow-the-screen spec §5). | not on Windows: several macOS accounts on one Mac; the screen has one owner on Windows | - |
+| `Sources/rapp-host/main.swift:183-185` | `app`: runs `runApp` (`rapp app`). | not on Windows yet: `rapp app` is macOS only in this phase | - |
+| `Sources/rapp-host/main.swift:186-227` | `serve` and its stdin commands (`quit`, `kick`, `peer`, `yield`, `probe`), exit on EOF; `--relay-input` sends input events to stdout instead of posting them and always writes JSON lines (its exit too). | `run::run`; `cli` `parse_worker_command`; `session::server` `Server` | `host_session::quit_exits_0`, `host_session::stdin_eof_exits_0`, `cli::worker_commands_match_swift` |
 | `Sources/rapp-host/MenuBarReader.swift:1-78` | Reads the app's menu bar for `menuBar` (17). | not on Windows: no menu mirror, `menuPick` ignored (spec §6.3, §6.8, §2.2) | `host_session::menu_pick_is_ignored` |
 | `Sources/rapp-host/Paster.swift:1-45` | The paster: one paste at a time, a queue behind it. | `session::clip` `paste`, paster `run` | `rules_clip::paste_session_matches_swift` |
 | `Sources/rapp-host/Paster.swift:46-75` | `paste` and `end`: text inline, an item from the store, a missing item refused. | `session::clip` `paste`, `paste_reply` | `host_session::paste_text_inline`, `host_session::paste_item_not_uploaded` |
@@ -143,11 +146,13 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 
 | Swift | Status | Fixture test |
 |---|---|---|
-| `AppActions/AppProfile.swift` | macOS only for now (`rapp app` phase 1; spec 2026-12-12-rapp-app-commands-design §6, C8: no Windows or Linux host yet) | - |
-| `AppActions/ReplyWatch.swift` | macOS only for now (`rapp app` phase 1; spec 2026-12-12-rapp-app-commands-design §6, C8: no Windows or Linux host yet) | - |
-| `AppActions/SendTransaction.swift` | macOS only for now (`rapp app` phase 1; spec 2026-12-12-rapp-app-commands-design §6, C8: no Windows or Linux host yet) | - |
-| `AppActions/Turns.swift` | macOS only for now (`rapp app` phase 1; spec 2026-12-12-rapp-app-commands-design §6, C8: no Windows or Linux host yet) | - |
-| `AppActions/UITree.swift` | macOS only for now (`rapp app` phase 1; spec 2026-12-12-rapp-app-commands-design §6, C8: no Windows or Linux host yet) | - |
+| `AppActions/AppCommand.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
+| `AppActions/AppProfile.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
+| `AppActions/HumanIdle.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
+| `AppActions/ReplyWatch.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
+| `AppActions/SendTransaction.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
+| `AppActions/Turns.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
+| `AppActions/UITree.swift` | macOS only for now (`rapp app`, plan 2026-12-12-rapp-app-commands-2-host) | - |
 | `Clipboard.swift` | ported → `clipboard` | `rules_clip::clip_rules_match_swift` |
 | `Console.swift` | macOS only (several accounts on one Mac, multi-account spec §4; a Windows host has `SessionDisconnected`) | - |
 | `HoldGate.swift` | macOS only (input for the screen's owner, held 3 s after a possible login, and `DownTracker`: every key, button or modifier down gets its up on that screen only; follow-the-screen spec §5) | - |
@@ -203,10 +208,12 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 the repository root.
 
 ```
-3a8f67ce8135a101d71e25095f2275675d6ec84c7a05e3496fede75e7d98f18a  Sources/RappCore/AppActions/AppProfile.swift
-c5047c44d2817808a62242a2f35486539d1d54d1334c9d1d094c2b6e888502c0  Sources/RappCore/AppActions/ReplyWatch.swift
-2d57ebb3336435f4a656ac720b033cef513e7532aa931865a66b6ea79c269777  Sources/RappCore/AppActions/SendTransaction.swift
-f33f2d28c0315a2df772a0ef6ba847e621d8562d6d989f629ff51ad4b19f1fb2  Sources/RappCore/AppActions/Turns.swift
+1cb0cdbf6b7f1b8b760f7b6670bdd87029d4fdd0312548192c247de8fc03f261  Sources/RappCore/AppActions/AppCommand.swift
+41a440bf12d885563e4bae53d2d0b99f056a5c277f05b24a8b3af9af0f217386  Sources/RappCore/AppActions/AppProfile.swift
+03d62845db90cfc7e79783007896bd79ad9eed5c9665cf099c8f7ef430a7e824  Sources/RappCore/AppActions/HumanIdle.swift
+968f5150f7ba18122ae35a70c4bc4e47bd6c75e384139410447cf26ad98abc45  Sources/RappCore/AppActions/ReplyWatch.swift
+bb38a2230a68ab498ec3620bfc330188b9c827848afc64cc069015b26805c44f  Sources/RappCore/AppActions/SendTransaction.swift
+022dbb240954b7ac19a435a73247e6283b19b991e7a56f50018a48d5051575c7  Sources/RappCore/AppActions/Turns.swift
 5a6f038f0d1ed75360b08ecead4cc531fe571688a418597882ad909c00e71bec  Sources/RappCore/AppActions/UITree.swift
 91e1f7a31ac193b868626d2a1a3a7f9ae8650951c1b3922d44043ce65dc3cf2d  Sources/RappCore/Clipboard.swift
 eace8dd21e12fed32b17e9802d4b9135b21675813948efd2ea68caf180525e77  Sources/RappCore/Console.swift
@@ -255,7 +262,9 @@ fb20313e0c23472bea8a500b8ae32f99628b702b838ea1504d6b9c022f5c3c63  Sources/RappCo
 a47cf139680513718a6f91b8b14276abd7056d0365341143283a3da97747ae81  Sources/RappCore/UpdateGate.swift
 d2126e63ff027ae07e4fd7478d5d5995600d13d59068ef432760c6a7df6d59b0  Sources/RappCore/WeakTier.swift
 855302a591d6b0c5b89869de0d249f8e48fb51fcbf875945152ddd545844fe9f  Sources/RappCore/Windows.swift
-75a7c01df342090c38e39636f691cad44458165d73866d7bed5d4c778262ff49  Sources/RappCore/WorkerCLI.swift
+d9d1c88378d15f3bf502bd0f59dc876f1f3611c32b98355208d31e311eb5694c  Sources/RappCore/WorkerCLI.swift
+1b651ba0779d013549806d4249ee0eb71af7d542c9fe22155a2b5aa6fec310e3  Sources/rapp-host/AppAX.swift
+51f943846da2ef781c098baf634630223ed18d8c7991b4a578d180c69af76587  Sources/rapp-host/AppDevice.swift
 53899148e82cc2e79b256a1c845672aa361f579770ebfa3f9d789e15ea321a3a  Sources/rapp-host/AppStateWatcher.swift
 f787b134934aa20e734a22fd2a2d780dceec825daf6d25846c8378dc2addddd6  Sources/rapp-host/ClipboardWatcher.swift
 681721023140e886955822aef51ed979eb75d442250de2b3e5e7269e0cd0f289  Sources/rapp-host/ConsoleWatcher.swift
@@ -277,7 +286,7 @@ e669f56ff9a49750a9db2e17ea1f3b08f6a251488819d851d5573f0864a3a9d3  Sources/rapp-h
 2159533ace203c7fcc229eb8124997ecd5f157beb426e8a2c33cf888940ae8cb  Sources/rapp-host/WindowCapture.swift
 15845c35f7b76ae89f9690c1193a570e636128dd158b28b13b1b1142aa0f813a  Sources/rapp-host/WindowResizer.swift
 89ec06578c09941aca07ce1652b2784b1f4194f8a44e5c4d4bdf521cf3203f02  Sources/rapp-host/WindowTracker.swift
-5b20235f81157a1dbc523bbc61ffb82d164db9868770efb3af52612ca039e386  Sources/rapp-host/main.swift
+7586570d9a581f41079554ccacc259f347969e74511b98e9aecf0dfb8f939b56  Sources/rapp-host/main.swift
 ```
 
 ## 4. Not byte-exact

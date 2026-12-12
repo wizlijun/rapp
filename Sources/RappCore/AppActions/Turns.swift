@@ -29,7 +29,8 @@ private func messageGroups(_ node: UINode) -> [Turn] {
             return [Turn(mine: true, text: plainText(node.children.compactMap(withoutSpeakerHeadings)))]
         }
         if !findAll(NodeSpec(role: "AXHeading", text: "Claude responded:", prefix: true), in: node).isEmpty {
-            return [Turn(mine: false, text: plainText(node.children.compactMap(withoutSpeakerHeadings)))]
+            let body = withoutThoughtEchoes(node).children.compactMap(withoutSpeakerHeadings)
+            return [Turn(mine: false, text: plainText(body))]
         }
     }
     return node.children.flatMap(messageGroups)
@@ -44,6 +45,24 @@ private func withoutSpeakerHeadings(_ node: UINode) -> UINode? {
     }
     var kept = node
     kept.children = node.children.compactMap(withoutSpeakerHeadings)
+    return kept
+}
+
+/// 思考摘要是个按钮，Claude 紧跟着又把同一句话放成文字。
+/// 只认紧挨着的两个兄弟：前一个除了按钮没有别的字，后一个整个就是按钮的名字。
+private func withoutThoughtEchoes(_ node: UINode) -> UINode {
+    func buttonNames(_ node: UINode) -> [String] {
+        (node.role == "AXButton" ? [node.name] : []) + node.children.flatMap(buttonNames)
+    }
+    func isEcho(_ next: UINode, of previous: UINode) -> Bool {
+        let text = plainText([next])
+        return !text.isEmpty && plainText([previous]).isEmpty && buttonNames(previous).contains(text)
+    }
+    var kept = node
+    kept.children = node.children.enumerated().compactMap { index, child in
+        if index > 0, isEcho(child, of: node.children[index - 1]) { return nil }
+        return withoutThoughtEchoes(child)
+    }
     return kept
 }
 
@@ -67,7 +86,9 @@ private func headingSpans(_ node: UINode) -> [Turn] {
         if child.role == "AXHeading", child.name == "You said" || child.name == "Agent said" {
             close()
             mine = child.name == "You said"
-        } else if child.role == "AXGroup", child.name == "Response actions" {
+        } else if (child.role == "AXGroup" && child.name == "Response actions")
+                    || (child.role == "AXHeading" && child.name == "Agent working") {
+            // 干活状态后面的不是谁的话。
             close()
         } else if mine != nil {
             span.append(child)
