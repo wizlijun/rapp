@@ -27,6 +27,19 @@ enum Ahead {
 
 /// Shells: a terminal's own one in front takes a line as a command.
 const SHELLS: [&str; 8] = ["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "csh"];
+/// Known AI agent CLIs whose foreground text input is a prompt for the agent (not a raw shell command),
+/// matching the four harnesses in `rapp_net::trust::DEFAULTS`.
+const AGENTS: [&str; 4] = ["claude", "codex", "opencode", "agy"];
+
+/// Whether one of the known AI agent CLIs is in front (and not the terminal's own shell).
+fn agent_in_front(st: &Status) -> Option<&'static str> {
+    if shell_in_front(st) {
+        return None;
+    }
+    let fg = st.fg.as_deref()?;
+    let prog = crate::gate::split::prog_name(fg).to_ascii_lowercase();
+    AGENTS.iter().copied().find(|a| *a == prog)
+}
 
 /// Whether the terminal's own shell is in front: the program it started, and a shell (one started with a program of
 /// its own, `rapp-term run -- claude`, has that program there).
@@ -82,6 +95,10 @@ fn allow_keys(ps: &crate::pty::ps::Ps, verdict: &Verdict) -> Option<Vec<String>>
     match ps.app.as_deref() {
         Some("claude-code") if trust_dir => Some(vec!["Down".into(), "Enter".into()]),
         Some("claude-code") => Some(vec!["1".into()]),
+        // Antigravity (`agy`, measured 2026-11-27): Trust this folder? starts with cursor on Yes (`Enter`);
+        // command / file prompts accept `1` once.
+        Some("antigravity") if trust_dir => Some(vec!["Enter".into()]),
+        Some("antigravity") => Some(vec!["1".into()]),
         Some("opencode") => Some(vec![OPENCODE_ALLOW.into()]),
         // Only what was read off its screen (`pty::ask::codex`): its `1. Yes, proceed (y)`.
         Some("codex") if ps.ask.is_some() => Some(vec!["y".into()]),
@@ -92,6 +109,8 @@ fn allow_keys(ps: &crate::pty::ps::Ps, verdict: &Verdict) -> Option<Vec<String>>
 fn deny_keys(ps: &crate::pty::ps::Ps) -> Vec<String> {
     match ps.app.as_deref() {
         Some("opencode") => vec![OPENCODE_REJECT.into()],
+        // Antigravity disables Esc during file edits ("press 1 to accept or 2 to reject").
+        Some("antigravity") if ps.msg.as_deref().is_some_and(|m| m.starts_with("Approve Edit:")) => vec!["2".into()],
         _ => vec!["Esc".into()],
     }
 }
@@ -189,6 +208,10 @@ impl Worker {
         let cwd = st.cwd.clone().unwrap_or_default();
         let verdict = match what {
             Ahead::Command => self.gate.verdict_line(&t.text, Path::new(&cwd)),
+            Ahead::Literal if t.keys.is_empty() && t.enter && !t.text.trim().is_empty() => match agent_in_front(st) {
+                Some(agent) => Verdict::Kinds(vec![agent.into()]),
+                None => literal(&text),
+            },
             _ => literal(&text),
         };
         let trust = self.gate.trust();
@@ -716,6 +739,15 @@ mod tests {
         let cx = ps("codex", true);
         assert_eq!(person_decision(&cx, &bash, &keys(&["y"])), audit::decision::ALLOWED_ONCE);
         assert_eq!(person_decision(&cx, &bash, &keys(&["Esc"])), audit::decision::DENIED);
+        let ag = ps("antigravity", false);
+        assert_eq!(person_decision(&ag, &bash, &keys(&["1"])), audit::decision::ALLOWED_ONCE);
+        assert_eq!(person_decision(&ag, &bash, &keys(&["Esc"])), audit::decision::DENIED);
+        assert_eq!(person_decision(&ag, &dir, &keys(&["Enter"])), audit::decision::ALLOWED_ONCE);
+        assert_eq!(person_decision(&ag, &dir, &keys(&["Esc"])), audit::decision::DENIED);
+        let mut ag_edit = ps("antigravity", false);
+        ag_edit.msg = Some("Approve Edit: Write: /w/p/a.rs".into());
+        assert_eq!(person_decision(&ag_edit, &kinds(&["write-in-dir"]), &keys(&["1"])), audit::decision::ALLOWED_ONCE);
+        assert_eq!(person_decision(&ag_edit, &kinds(&["write-in-dir"]), &keys(&["2"])), audit::decision::DENIED);
     }
 
     #[test]
@@ -748,6 +780,16 @@ mod tests {
         assert_eq!(ahead(&run, &cmd), Ahead::Pass);
         run.ps = None;
         assert_eq!(ahead(&run, &cmd), Ahead::Literal);
+        assert_eq!(agent_in_front(&run), Some("claude"));
+        let mut ag = st(Some(false), None, false);
+        ag.fg = Some("/Users/u/.local/bin/agy".into());
+        assert_eq!(agent_in_front(&ag), Some("agy"));
+        let mut py = st(Some(false), None, false);
+        py.fg = Some("python3".into());
+        assert_eq!(agent_in_front(&py), None);
+        let mut sh = st(Some(true), Some(true), false);
+        sh.fg = Some("zsh".into());
+        assert_eq!(agent_in_front(&sh), None);
     }
 
     fn waiting_card(target: &str) -> Card {
