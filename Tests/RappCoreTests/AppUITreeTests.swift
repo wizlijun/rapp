@@ -32,6 +32,13 @@ final class AppUITreeTests: XCTestCase {
         XCTAssertEqual(plainText(body), "看这里或那里\n完")
     }
 
+    func testLinkWithSilentChildrenFallsBackToNameThenValue() {
+        let body = [UINode("AXStaticText", value: "看"),
+                    UINode("AXLink", name: "说明页", [UINode("AXImage")]),
+                    UINode("AXLink", value: "或那里", [UINode("AXGroup")])]
+        XCTAssertEqual(plainText(body), "看说明页或那里")
+    }
+
     func testFindMatchesNameOrValueWithRole() {
         let root = UINode("AXWindow", [UINode("AXStaticText", value: "Cancel (⌃C)"), UINode("AXButton", name: "Cancel (⌃C)")])
         XCTAssertEqual(findAll(NodeSpec(role: "AXButton", text: "Cancel (", prefix: true), in: root), [[1]])

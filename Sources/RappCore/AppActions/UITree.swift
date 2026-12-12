@@ -90,7 +90,8 @@ private func textLines(_ nodes: [UINode]) -> [String] {
 
 private func inlineText(_ node: UINode) -> String {
     if node.role == "AXLink" {
-        if !node.children.isEmpty { return textLines(node.children).joined() }
+        let inner = textLines(node.children).joined()
+        if !inner.isEmpty { return inner }
         return node.name.isEmpty ? node.value : node.name
     }
     return node.value.isEmpty ? node.name : node.value

@@ -2,12 +2,16 @@ import XCTest
 @testable import RappCore
 
 final class AppReplyWatchTests: XCTestCase {
+    /// 三个假窗口默认的对话名。
+    private let chats = ["claude-desktop": "随便聊聊", "antigravity-app": "编出来的会话", "grok-bot": "test"]
+
     private func watch(_ id: String, sent: String = "问") throws -> ReplyWatch {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("gui/assets/app_actions.json")
         let apps = try AppProfile.decodeAll(Data(contentsOf: url))
-        return ReplyWatch(profile: try XCTUnwrap(apps.first { $0.id == id }), sent: sent)
+        return ReplyWatch(profile: try XCTUnwrap(apps.first { $0.id == id }), sent: sent,
+                          chat: try XCTUnwrap(chats[id]))
     }
 
     private let asked: [FakeTurn] = [(true, ["问"]), (false, ["答一", "答二"])]
@@ -83,10 +87,35 @@ final class AppReplyWatchTests: XCTestCase {
                        [.running, .running, .received(answer + "\n答三"), .received(answer + "\n答三")])
     }
 
+    func testOtherConversationWithSameMessageIsReported() throws {
+        var w = try watch("claude-desktop")
+        let other = claudeWindow(title: "另一条", turns: [(true, ["问"]), (false, ["别处的答"])])
+        XCTAssertEqual(states(&w, other, at: [0, 1.5, 3]), Array(repeating: .otherChat("另一条"), count: 3))
+    }
+
+    func testSwitchingConversationRestartsCount() throws {
+        var w = try watch("claude-desktop")
+        let here = claudeWindow(turns: asked)
+        let other = claudeWindow(title: "另一条", turns: asked)
+        XCTAssertEqual(states(&w, here, at: [0, 1.5]), [.running, .running])
+        XCTAssertEqual(w.observe(other, now: 3), .otherChat("另一条"))
+        XCTAssertEqual(states(&w, here, at: [4.5, 6, 7.5]), [.running, .running, .done(answer)])
+    }
+
+    func testUnreadableTitleKeepsRunningAndRestartsCount() throws {
+        var w = try watch("claude-desktop")
+        let here = claudeWindow(turns: asked)
+        let untitled = claudeWindow(title: "", turns: asked)
+        XCTAssertEqual(states(&w, here, at: [0, 1.5]), [.running, .running])
+        XCTAssertEqual(states(&w, untitled, at: [3, 30]), [.running, .running])
+        XCTAssertEqual(states(&w, here, at: [31, 32.5, 34]), [.running, .running, .done(answer)])
+    }
+
     // 只靠弹框时忙标志还在；没有单独认确认框的代码。
     func testPermissionPromptNeverDone() throws {
         var w = try watch("claude-desktop")
-        var window = claudeWindow(turns: asked, busy: true)
+        // 只有确认框的按钮也要算忙。
+        var window = claudeWindow(turns: asked)
         window.children.append(UINode("AXButton", name: "Allow for this session"))
         XCTAssertEqual(states(&w, window, at: [0, 1.5, 3, 60]), [.running, .running, .running, .running])
     }

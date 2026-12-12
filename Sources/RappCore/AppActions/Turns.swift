@@ -37,8 +37,11 @@ private func messageGroups(_ node: UINode) -> [Turn] {
 
 /// 去掉说话人标题；回复里的小节标题是正文，要留着。
 private func withoutSpeakerHeadings(_ node: UINode) -> UINode? {
+    // 认说话人时名字和值都看，去掉时也一样。
     if node.role == "AXHeading",
-       node.name.hasPrefix("You said:") || node.name.hasPrefix("Claude responded:") { return nil }
+       [node.name, node.value].contains(where: { $0.hasPrefix("You said:") || $0.hasPrefix("Claude responded:") }) {
+        return nil
+    }
     var kept = node
     kept.children = node.children.compactMap(withoutSpeakerHeadings)
     return kept
@@ -78,7 +81,7 @@ private func headingSpans(_ node: UINode) -> [Turn] {
 
 /// Grok Bot：`You 时间` / `<bot> 时间` 组是一轮，正文在里面同一前缀、不带时间的组里。
 private func stampedGroups(_ node: UINode, bot: String) -> [Turn] {
-    let stamp = "^(You|\(NSRegularExpression.escapedPattern(for: bot))) \\d{1,2}:\\d{2}(:\\d{2})?( [AP]M)?$"
+    let stamp = "^(You|\(NSRegularExpression.escapedPattern(for: bot))) \\d{1,2}:\\d{2}(:\\d{2})?(\\s[AP]M)?$"
     if node.role == "AXGroup", matches(node.name, stamp) {
         let mine = node.name.hasPrefix("You ")
         let prefix = mine ? "You " : bot + " "

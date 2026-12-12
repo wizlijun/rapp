@@ -18,7 +18,8 @@ final class AppProfileTests: XCTestCase {
             AppProfile(id: "claude-desktop", bundleId: "com.anthropic.claudefordesktop", tested: "19.9903.1",
                        input: NodeSpec(role: "AXTextArea", text: "Write your prompt to Claude"), send: send,
                        write: .setValue, title: .headingAfter("Claude"), multiline: true, bmpOnly: false,
-                       reply: .turns, busy: [NodeSpec(role: "AXButton", text: "Stop response")],
+                       reply: .turns, busy: [NodeSpec(role: "AXButton", text: "Stop response"),
+                              NodeSpec(role: "AXButton", text: "Allow for this session")],
                        activateAfterRestore: false),
             AppProfile(id: "antigravity-app", bundleId: "com.google.antigravity", tested: "2.39.0",
                        input: NodeSpec(role: "AXTextArea", text: "Message input"), send: send,
@@ -54,9 +55,27 @@ final class AppProfileTests: XCTestCase {
         for app in try shipped() { XCTAssertNotNil(app.refusal(for: "  \n "), app.id) }
     }
 
+    func testPrefixOfWrongTypeThrows() throws {
+        func document(_ extra: String) -> Data {
+            Data("""
+            {"version":1,"apps":[{"id":"x","bundleId":"b","tested":"1",
+              "input":{"role":"AXTextArea","text":"i"},"send":{"role":"AXButton","text":"s"\(extra)},
+              "write":"type","title":{"rule":"window"},"multiline":true,"bmpOnly":false,
+              "reply":"turns","busy":[],"activateAfterRestore":false}]}
+            """.utf8)
+        }
+        XCTAssertEqual(try AppProfile.decodeAll(document("")).first?.send.prefix, false)
+        XCTAssertEqual(try AppProfile.decodeAll(document(#","prefix":true"#)).first?.send.prefix, true)
+        for bad in [#","prefix":"true""#, #","prefix":1"#, #","prefix":null"#] {
+            XCTAssertThrowsError(try AppProfile.decodeAll(document(bad)), bad)
+        }
+    }
+
     func testSameMessageIgnoresBlankLinesOnly() {
         XCTAssertTrue(sameMessage("一\n\n二", "一\n二"))
-        XCTAssertTrue(sameMessage("  一 \r\n \t\n二\n", "一\n二"))
+        XCTAssertTrue(sameMessage("一\r\n \t\n二\n", "一\n二"))
+        XCTAssertFalse(sameMessage("if a:\nb()", "if a:\n    b()"))
+        XCTAssertFalse(sameMessage("一 ", "一"))
         XCTAssertFalse(sameMessage("一二", "一\n二"))
         XCTAssertFalse(sameMessage("甲🙂乙", "甲乙"))
         XCTAssertFalse(sameMessage("a b", "ab"))

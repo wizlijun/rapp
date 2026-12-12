@@ -75,18 +75,22 @@ private struct SendTransaction {
 
         write(start)
         var written = readBack()
-        if !written, profile.write == .type, !driver.humanUsingApp(), driver.humanIdleSeconds() >= humanWindow {
+        // 字对了只是没有发送按钮时不重打：重打也变不出按钮。
+        if written == .mismatch, profile.write == .type, !driver.humanUsingApp(), driver.humanIdleSeconds() >= humanWindow {
             // 还原过的窗口不激活一次，逐字投不进。框确实空了才重打。
             if let left = clearOwnText() { return writeFailed(left) }
             driver.activateAndReturn()
             guard let again = read() else { return writeFailed(.unknown) }
             if let problem = chatProblem(again.window) { return .failed(.chat, .rejected, detail: problem) }
-            if !again.empty { return .humanBusy }
+            // 刚才打的字可能排着队，激活这一下才落进来，按自己的字清。
+            if !again.empty { return writeFailed(clearOwnText() ?? .gone) }
             write(again)
             written = readBack()
         }
-        if !written {
-            return writeFailed(clearOwnText() ?? .gone)
+        switch written {
+        case .matched: break
+        case .noSendButton: return abandon(.send, "字写进去了，但找不到发送按钮")
+        case .mismatch: return writeFailed(clearOwnText() ?? .gone)
         }
         return pressSend(wasMinimized: wasMinimized)
     }
@@ -95,16 +99,11 @@ private struct SendTransaction {
         if driver.humanUsingApp() {
             return .failed(.send, .partial, detail: "有人在操作这个应用，停下了，没按发送，输入框里的字没动")
         }
-        guard let screen = read() else {
-            return .failed(.send, .rejected, detail: "按发送前找不到输入框了，没按发送")
-        }
-        if let problem = chatProblem(screen.window) {
-            let left = clearOwnText() ?? .gone
-            return .failed(.chat, .rejected, detail: "\(problem)，没按发送。\(left.sentence)")
-        }
+        guard let screen = read() else { return abandon(.send, "按发送前找不到输入框了") }
+        if let problem = chatProblem(screen.window) { return abandon(.chat, problem) }
         guard let title = profile.conversationTitle(in: screen.window),
               sameMessage(screen.value, text), let button = sendButton(screen.window) else {
-            return .failed(.send, .rejected, detail: "按发送前输入框或发送按钮变了，没按发送，输入框里的字没动")
+            return abandon(.send, "按发送前输入框或发送按钮变了")
         }
         let before = mine(screen.window)
         driver.press(at: button)
@@ -170,15 +169,21 @@ private struct SendTransaction {
         }
     }
 
-    /// 读回和要发的一样，并且发送按钮出来了。最多读 5 次。
-    private func readBack() -> Bool {
+    private enum Readback { case matched, noSendButton, mismatch }
+
+    /// 等到读回和要发的一样，并且发送按钮出来了。最多读 5 次，按最后一次读到的说。
+    private func readBack() -> Readback {
+        var last = Readback.mismatch
         for _ in 0..<5 {
             driver.pause(0.7)
-            if let screen = read(), sameMessage(screen.value, text), sendButton(screen.window) != nil {
-                return true
+            guard let screen = read(), sameMessage(screen.value, text) else {
+                last = .mismatch
+                continue
             }
+            if sendButton(screen.window) != nil { return .matched }
+            last = .noSendButton
         }
-        return false
+        return last
     }
 
     /// 清完以后框里剩下什么。
@@ -211,13 +216,22 @@ private struct SendTransaction {
         return read() == nil ? .unknown : .text
     }
 
-    private func writeFailed(_ left: Leftover) -> SendOutcome {
-        let result: CheckResult
+    /// 框里可能还有字时不能说「被拒绝」；清干净了用 `whenGone`。
+    private func checkResult(_ left: Leftover, whenGone: CheckResult) -> CheckResult {
         switch left {
-        case .gone: result = .noEffect
-        case .unknown: result = .unverifiable
-        case .text, .human, .otherChat: result = .partial
+        case .gone: return whenGone
+        case .unknown: return .unverifiable
+        case .text, .human, .otherChat: return .partial
         }
-        return .failed(.write, result, detail: "写进去以后核对不过（读回的字不一样，或发送按钮没出来），没按发送。\(left.sentence)")
+    }
+
+    /// 写进去以后决定不按发送：清掉自己的字，照实说框里还剩什么。
+    private func abandon(_ step: SendStep, _ why: String) -> SendOutcome {
+        let left = clearOwnText() ?? .gone
+        return .failed(step, checkResult(left, whenGone: .rejected), detail: "\(why)，没按发送。\(left.sentence)")
+    }
+
+    private func writeFailed(_ left: Leftover) -> SendOutcome {
+        return .failed(.write, checkResult(left, whenGone: .noEffect), detail: "写进去以后核对不过（读回的字不一样，或发送按钮没出来），没按发送。\(left.sentence)")
     }
 }

@@ -27,6 +27,14 @@ private final class FakeDriver: AppDriver {
     /// 写完以后人动了这个 app，框里多了他打的字。
     var humanTypesAfterWrite: String?
     private var activated = false
+    /// 激活前打的字排着队，激活那一下才落进框里。
+    var typingQueuedUntilActivation = false
+    private var queued = ""
+    var humanArrivesOnActivation = false
+    /// 发送按钮改了名字。
+    var sendRenamed = false
+    /// 写完以后、按发送前核对之前，界面变一下。只用于 setValue 类的 app。
+    var beforePress: (() -> Void)?
 
     init(_ app: String = "claude-desktop") {
         self.app = app
@@ -42,6 +50,9 @@ private final class FakeDriver: AppDriver {
             let at = window.children.firstIndex { $0.role == "AXTextArea" }!
             window.children[at].name = inputLabel
         }
+        if sendRenamed, let at = window.children.firstIndex(where: { $0.name == "Send message" }) {
+            window.children[at].name = "换了名字的按钮"
+        }
         return window
     }
 
@@ -50,13 +61,22 @@ private final class FakeDriver: AppDriver {
     }
 
     func restore() { calls.append("restore"); isMinimized = false }
-    func activateAndReturn() { calls.append("activate"); activated = true }
-    func humanUsingApp() -> Bool { appBusy }
+    func activateAndReturn() {
+        calls.append("activate")
+        activated = true
+        if !queued.isEmpty { input = queued; queued = "" }
+        if humanArrivesOnActivation { appBusy = true }
+    }
+    func humanUsingApp() -> Bool {
+        if calls.contains("setValue"), let change = beforePress { beforePress = nil; change() }
+        return appBusy
+    }
     func humanIdleSeconds() -> Double { idle }
     func pause(_ seconds: Double) {}
 
     private func write(_ text: String, at path: [Int]) {
         XCTAssertEqual(role(at: path), "AXTextArea")
+        if typingQueuedUntilActivation, !activated { queued = text; return }
         if !writeIgnored, !typeNeedsActivation || activated {
             input = writeDropsEmoji ? String(text.unicodeScalars.filter { $0.value <= 0xFFFF }.map(Character.init)) : text
         }
@@ -252,6 +272,76 @@ final class AppSendTests: XCTestCase {
         let driver = FakeDriver()
         driver.titleAfterWrite = "另一条"
         assertFailed(try send(chat: "随便", to: driver), .chat, .rejected, detail: "另一条")
+        XCTAssertEqual(driver.calls, ["setValue", "clear"])
+    }
+
+    func testQueuedTypingLandingOnActivationIsCleared() throws {
+        let driver = FakeDriver("antigravity-app")
+        driver.typingQueuedUntilActivation = true
+        assertFailed(try send(to: driver), .write, .noEffect, detail: "输入框已经清空")
+        XCTAssertEqual(driver.calls, ["type", "activate", "clear"])
+        XCTAssertEqual(driver.input, "")
+    }
+
+    func testHumanArrivingOnActivationKeepsTheBox() throws {
+        let driver = FakeDriver("antigravity-app")
+        driver.typingQueuedUntilActivation = true
+        driver.humanArrivesOnActivation = true
+        assertFailed(try send(to: driver), .write, .partial, detail: "有人")
+        XCTAssertEqual(driver.calls, ["type", "activate"])
+        XCTAssertEqual(driver.input, "帮我看看")
+    }
+
+    func testRenamedSendButtonClearsAndNeverRetypes() throws {
+        let driver = FakeDriver("antigravity-app")
+        driver.sendRenamed = true
+        assertFailed(try send(to: driver), .send, .rejected, detail: "找不到发送按钮")
+        XCTAssertEqual(driver.calls, ["type", "clear"])
+        XCTAssertEqual(driver.input, "")
+    }
+
+    func testRenamedSendButtonWithStuckTextReportsPartial() throws {
+        let driver = FakeDriver()
+        driver.sendRenamed = true
+        driver.clearFails = true
+        assertFailed(try send(to: driver), .send, .partial, detail: "输入框里还有字")
+        XCTAssertEqual(driver.calls, ["setValue", "clear"])
+    }
+
+    func testChatSwitchedBeforePressWithStuckTextIsPartial() throws {
+        let driver = FakeDriver()
+        driver.clearFails = true
+        driver.beforePress = { driver.title = "另一条" }
+        assertFailed(try send(to: driver), .chat, .partial, detail: "输入框里还有字")
+        XCTAssertEqual(driver.calls, ["setValue", "clear"])
+    }
+
+    func testChatSwitchedToSomeoneElsesDraftLeavesIt() throws {
+        let driver = FakeDriver()
+        driver.beforePress = { driver.title = "另一条"; driver.input = "别人的草稿" }
+        assertFailed(try send(to: driver), .chat, .partial, detail: "输入框里的字没动")
+        XCTAssertEqual(driver.calls, ["setValue"])
+        XCTAssertEqual(driver.input, "别人的草稿")
+    }
+
+    func testUnreadableInputBeforePressIsUnverifiable() throws {
+        let driver = FakeDriver()
+        driver.beforePress = { driver.inputLabel = "换了名字" }
+        assertFailed(try send(to: driver), .send, .unverifiable, detail: "不知道里面还有没有字")
+        XCTAssertEqual(driver.calls, ["setValue"])
+    }
+
+    func testTextChangedBeforePressClears() throws {
+        let driver = FakeDriver()
+        driver.beforePress = { driver.input = "被改过了" }
+        assertFailed(try send(to: driver), .send, .rejected, detail: "输入框已经清空")
+        XCTAssertEqual(driver.calls, ["setValue", "clear"])
+    }
+
+    func testSendButtonGoneBeforePressClears() throws {
+        let driver = FakeDriver()
+        driver.beforePress = { driver.sendRenamed = true }
+        assertFailed(try send(to: driver), .send, .rejected, detail: "输入框已经清空")
         XCTAssertEqual(driver.calls, ["setValue", "clear"])
     }
 }

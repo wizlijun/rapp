@@ -71,12 +71,12 @@ public func titleMatches(_ current: String, chat: String) -> Bool {
     return !wanted.isEmpty && current.range(of: wanted, options: .caseInsensitive) != nil
 }
 
-/// 读回核对：按行比，空行不计，行首尾空白不计。
+/// 读回核对：按行比，每一行要一字不差；只有空行不计。
 public func sameMessage(_ a: String, _ b: String) -> Bool {
     func lines(_ text: String) -> [String] {
         text.split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
+            .filter { !$0.allSatisfy(\.isWhitespace) }
+            .map(String.init)
     }
     return lines(a) == lines(b)
 }
@@ -116,8 +116,9 @@ extension AppProfile {
     }
 
     private static func spec(_ value: RuleValue?) throws -> NodeSpec {
-        NodeSpec(role: try string(value, "role"), text: try string(value, "text"),
-                 prefix: value?["prefix"]?.boolValue ?? false)
+        var prefix = false
+        if let raw = value?["prefix"] { prefix = try need(raw.boolValue) }
+        return NodeSpec(role: try string(value, "role"), text: try string(value, "text"), prefix: prefix)
     }
 
     private static func titleRule(_ value: RuleValue?) throws -> TitleRule {

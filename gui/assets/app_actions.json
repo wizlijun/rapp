@@ -12,7 +12,7 @@
       "multiline": true,
       "bmpOnly": false,
       "reply": "turns",
-      "busy": [{ "role": "AXButton", "text": "Stop response" }],
+      "busy": [{ "role": "AXButton", "text": "Stop response" }, { "role": "AXButton", "text": "Allow for this session" }],
       "activateAfterRestore": false
     },
     {

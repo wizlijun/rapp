@@ -9,6 +9,8 @@ public enum WaitState: Equatable {
     case received(String)
     /// 本次发的话后面又有人发了话。
     case foreignMessage
+    /// 现在开着的是另一条对话，带它的名字。
+    case otherChat(String)
 }
 
 /// 一次次读控件树，判断回复说完没有。超时由调用方管。
@@ -19,18 +21,27 @@ public struct ReplyWatch {
 
     private let profile: AppProfile
     private let sent: String
+    private let chat: String
     private var text = ""
     /// 这段正文第一次读到、最后一次算数的时刻，和算数的次数。
     private var since: TimeInterval = 0
     private var counted: TimeInterval = 0
     private var reads = 0
 
-    public init(profile: AppProfile, sent: String) {
+    /// `chat` 传 `SendOutcome.sent` 带回来的对话名。
+    public init(profile: AppProfile, sent: String, chat: String) {
         self.profile = profile
         self.sent = sent
+        self.chat = chat
     }
 
     public mutating func observe(_ window: UINode, now: TimeInterval) -> WaitState {
+        // 别的对话里可能有一样的话，先认准对话。
+        guard let title = profile.conversationTitle(in: window) else { return restart() }
+        if !titleMatches(title, chat: chat) {
+            reads = 0
+            return .otherChat(title)
+        }
         let reply: String
         switch replyAfter(sent, in: turns(window, profile: profile)) {
         case .reply(let found): reply = found

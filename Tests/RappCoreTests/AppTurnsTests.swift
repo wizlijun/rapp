@@ -49,6 +49,29 @@ final class AppTurnsTests: XCTestCase {
         XCTAssertEqual(replyAfter("问", in: found), .reply("一\n\n二"))
     }
 
+    func testGrokStampAllowsNarrowSpaceBeforeMeridiem() throws {
+        func narrowed(_ node: UINode) -> UINode {
+            var node = node
+            node.name = node.name.replacingOccurrences(of: " PM", with: "\u{202F}PM")
+            node.children = node.children.map(narrowed)
+            return node
+        }
+        let window = narrowed(grokWindow(turns: asked))
+        XCTAssertEqual(turns(window, profile: try profile("grok-bot")), askedTurns)
+    }
+
+    func testClaudeDropsSpeakerHeadingKnownOnlyByValue() throws {
+        func turn(_ speaker: String, _ body: String, _ index: Int) -> UINode {
+            UINode("AXGroup", name: "Message \(index) of 2", [
+                UINode("AXHeading", value: speaker + body, [UINode("AXStaticText", value: body)]),
+                UINode("AXGroup", [UINode("AXStaticText", value: body)]),
+            ])
+        }
+        let window = UINode("AXWindow", [turn("You said: ", "问", 1), turn("Claude responded: ", "答", 2)])
+        XCTAssertEqual(turns(window, profile: try profile("claude-desktop")),
+                       [Turn(mine: true, text: "问"), Turn(mine: false, text: "答")])
+    }
+
     func testReplyAfterForeignMessage() {
         let found = [Turn(mine: true, text: "问"), Turn(mine: false, text: "答"), Turn(mine: true, text: "别人插的一句")]
         XCTAssertEqual(replyAfter("问", in: found), .foreignMessage)
