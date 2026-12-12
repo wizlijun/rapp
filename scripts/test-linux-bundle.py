@@ -131,7 +131,7 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                     time.sleep(.1)
                 assert status and status.get('ok'), 'bundled service did not become ready'
                 has_apps = status['permissions'].get('applications') is True
-                assert status['capabilities'] == {'graphical': True, 'desktop': True, 'applications': has_apps, 'installed': has_apps, 'terminal': True, 'ports': True, 'reply': True, 'res': True, 'term_cmd': True}, status['capabilities']
+                assert status['capabilities'] == {'graphical': True, 'desktop': True, 'applications': has_apps, 'installed': has_apps, 'clip_set': True, 'terminal': True, 'ports': True, 'reply': True, 'res': True, 'term_cmd': True}, status['capabilities']
                 assert status['permissions']['platform'] == 'linux', status['permissions']
                 # Exercise the real hub -> QUIC service path: device-password login & rotation (0.15.83),
                 # capability/OS advertisement, and live Linux desktop capture when screen_recording is ready.
