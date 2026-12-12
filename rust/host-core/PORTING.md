@@ -143,6 +143,11 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 
 | Swift | Status | Fixture test |
 |---|---|---|
+| `AppActions/AppProfile.swift` | macOS only for now (`rapp app` phase 1; spec 2026-12-12-rapp-app-commands-design §6, C8: no Windows or Linux host yet) | - |
+| `AppActions/ReplyWatch.swift` | macOS only for now (`rapp app` phase 1; spec 2026-12-12-rapp-app-commands-design §6, C8: no Windows or Linux host yet) | - |
+| `AppActions/SendTransaction.swift` | macOS only for now (`rapp app` phase 1; spec 2026-12-12-rapp-app-commands-design §6, C8: no Windows or Linux host yet) | - |
+| `AppActions/Turns.swift` | macOS only for now (`rapp app` phase 1; spec 2026-12-12-rapp-app-commands-design §6, C8: no Windows or Linux host yet) | - |
+| `AppActions/UITree.swift` | macOS only for now (`rapp app` phase 1; spec 2026-12-12-rapp-app-commands-design §6, C8: no Windows or Linux host yet) | - |
 | `Clipboard.swift` | ported → `clipboard` | `rules_clip::clip_rules_match_swift` |
 | `Console.swift` | macOS only (several accounts on one Mac, multi-account spec §4; a Windows host has `SessionDisconnected`) | - |
 | `HoldGate.swift` | macOS only (input for the screen's owner, held 3 s after a possible login, and `DownTracker`: every key, button or modifier down gets its up on that screen only; follow-the-screen spec §5) | - |
@@ -198,6 +203,11 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 the repository root.
 
 ```
+3a8f67ce8135a101d71e25095f2275675d6ec84c7a05e3496fede75e7d98f18a  Sources/RappCore/AppActions/AppProfile.swift
+c5047c44d2817808a62242a2f35486539d1d54d1334c9d1d094c2b6e888502c0  Sources/RappCore/AppActions/ReplyWatch.swift
+2d57ebb3336435f4a656ac720b033cef513e7532aa931865a66b6ea79c269777  Sources/RappCore/AppActions/SendTransaction.swift
+f33f2d28c0315a2df772a0ef6ba847e621d8562d6d989f629ff51ad4b19f1fb2  Sources/RappCore/AppActions/Turns.swift
+5a6f038f0d1ed75360b08ecead4cc531fe571688a418597882ad909c00e71bec  Sources/RappCore/AppActions/UITree.swift
 91e1f7a31ac193b868626d2a1a3a7f9ae8650951c1b3922d44043ce65dc3cf2d  Sources/RappCore/Clipboard.swift
 eace8dd21e12fed32b17e9802d4b9135b21675813948efd2ea68caf180525e77  Sources/RappCore/Console.swift
 dadb12db5264f249d58ee765d8b09a838cdfb33492e2f829c8ec1a86244ba838  Sources/RappCore/DataPaths.swift
