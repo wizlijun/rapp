@@ -208,9 +208,17 @@ pub(crate) fn back(term: &str, resumed: bool) -> Value {
     v
 }
 
+/// What of `why` is said: the reason, with its fix when there is one.
+pub(crate) fn say_why(why: &Why) -> String {
+    match &why.fix {
+        Some(f) => format!("{}（{}）", why.say, f),
+        None => why.say.clone(),
+    }
+}
+
 /// What of `why` is said.
 pub(crate) fn say(why: &Option<Why>, or: &str) -> String {
-    why.as_ref().map_or_else(|| or.to_string(), |w| w.say.clone())
+    why.as_ref().map_or_else(|| or.to_string(), say_why)
 }
 
 #[cfg(test)]
@@ -259,5 +267,6 @@ mod tests {
         assert_eq!(back("t", false)["note"], NEW_CONVO);
         assert_eq!(say(&None, "or"), "or");
         assert_eq!(say(&Some(Why::from("w")), "or"), "w");
+        assert_eq!(say(&Some(Why::with_fix("w", "f")), "or"), "w（f）");
     }
 }
