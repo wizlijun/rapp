@@ -191,7 +191,7 @@ class FakeService {
           s.write('${jsonEncode(replies[m['cmd']])}\n');
         case 'set_component':
           s.write('${jsonEncode(replies['set_component'] ?? {'ok': true, 'component': {'id': m['id'], 'on': m['on']}})}\n');
-        case 'term_open' || 'term_front' || 'set_term_apps':
+        case 'term_open' || 'term_front' || 'term_reset' || 'set_term_apps':
           s.write('${jsonEncode(replies[m['cmd']] ?? {'ok': true, if (m['cmd'] == 'term_open') 'id': 'term:pty:n'})}\n');
         case 'term':
           s.write('${jsonEncode(replies['term'] ?? {'ok': true, 'allow': true, 'history': ?termHistory})}\n');
@@ -953,6 +953,8 @@ void main() {
       svc.replies['term_front'] = {'ok': false, 'error': 'not-found'};
       await expectLater(
           m.termFront('term:pty:a'), throwsA(isA<ServiceException>().having((e) => e.message, 'message', 'not-found')));
+      await m.termReset('term:pty:a');
+      expect(svc.received.where((r) => r['cmd'] == 'term_reset').single, {'cmd': 'term_reset', 'term': 'term:pty:a'});
       await svc.stop();
       m.dispose();
     });

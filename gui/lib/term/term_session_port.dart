@@ -28,6 +28,9 @@ const nothingToPaste = '剪贴板里没有能贴的东西';
 const attachFailed = '附件没能加上';
 const pickFailed = '没有加上，再试一次';
 const termOver = '那个终端已经结束';
+
+/// 复位窗口 on a device whose rApp predates it (proto 4).
+const termResetTooOld = '这台设备的 rApp 太旧，不能复位窗口：先升级它';
 const termTabOver = '那个标签已经结束，没有贴进去';
 const sendCancelled = '已取消';
 
@@ -439,6 +442,18 @@ class TermSessionPort extends SessionPort {
     final pane = t == null ? null : _target(t);
     if (pane == null || lines == 0 || t!.v < 3) return;
     t.link!.sendLine(wheelMsg(pane, x, y, lines));
+  }
+
+  /// 复位窗口 (SF-261211-03): the device puts the window of the pane being viewed at the top left of its screen and the
+  /// standard size, then at the size this console views it at. Null when it went out; otherwise why not.
+  String? reset(Object sid) {
+    final t = _terms[sid];
+    if (t == null || !_live(t)) return linkGone;
+    if (t.v < 4) return termResetTooOld;
+    final pane = _target(t);
+    if (pane == null) return linkGone;
+    t.link!.sendLine(resetMsg(pane));
+    return null;
   }
 
   /// Only the keys the writing panel sends (macOS key codes); the modifiers are not used.

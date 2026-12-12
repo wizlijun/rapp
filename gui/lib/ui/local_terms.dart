@@ -11,7 +11,7 @@ import 'rapp_card.dart';
 import 'main_state.dart' show MainState;
 import 'card_detail.dart';
 import 'card_lines.dart';
-import 'card_menu.dart' show CardMenu, detailAction;
+import 'card_menu.dart' show CardMenu, detailAction, termResetAction;
 import 'session_block.dart' show HostLook, SessionCard;
 import 'term_tree.dart';
 import 'tokens.dart';
@@ -37,7 +37,11 @@ class LocalTerms extends StatelessWidget {
     this.parentLives,
     this.deviceName,
     this.onAnswer,
+    this.onReset,
   });
+
+  /// 复位窗口 of a row's window (SF-261211-03); null: the menu has no such row.
+  final void Function(String term)? onReset;
 
   /// Answers the card of rapp on a row with these keys; null: the card shows without buttons.
   final void Function(TermRow row, List<String> keys)? onAnswer;
@@ -157,12 +161,13 @@ class LocalTerms extends StatelessWidget {
 
   Widget _row(BuildContext context, TermRow r, String? by) {
     final front = onFront;
-    final answer = onAnswer;
+    final answer = onAnswer, reset = onReset;
     return termRowCard(
       context,
       r,
       by: by,
       onTap: front == null ? null : () => front(r.id),
+      onReset: reset == null ? null : () => reset(r.id),
       strain: strain,
       now: now,
       onAnswer: answer == null ? null : (keys) => answer(r, keys),
@@ -172,7 +177,8 @@ class LocalTerms extends StatelessWidget {
 
 /// A rapp terminal's card from its row (a [TermRow]), as the 本机 column shows it: keyed `local-term-<id>` unless
 /// [frameKey] says otherwise. [by]: who opened it, in words. [onAnswer]: answers the card of rapp on it; null: the
-/// card shows without buttons. [menu]: the card's menu for its detail; null: 「详情…」 alone (a 本机 row keeps no label
+/// card shows without buttons. [onReset]: 复位窗口 in the menu. [menu]: the card's menu for its detail; null: 「详情…」 and
+/// [onReset]'s row (a 本机 row keeps no label
 /// and joins projects with its session, card-menu spec §4). With [host] it is the Host's card (host-card spec §4): the
 /// overview's Host slot and the phone home show it so.
 Widget termRowCard(
@@ -186,6 +192,7 @@ Widget termRowCard(
   Key? frameKey,
   HostLook? host,
   CardMenu Function(CardDetail detail)? menu,
+  VoidCallback? onReset,
 }) {
   final t = RappTokens.of(context);
   final muted = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
@@ -211,7 +218,8 @@ Widget termRowCard(
     spoken: lines.spoken,
     onTap: onTap,
     working: workingLineFor(ps, up: !r.dead, strain: strain, now: now ?? DateTime.now()),
-    menu: menu?.call(detail) ?? CardMenu(detail: detail, primary: detailAction(detail)),
+    menu: menu?.call(detail) ??
+        CardMenu(detail: detail, primary: detailAction(detail), actions: [if (onReset != null) termResetAction(onReset)]),
     host: host,
     // The Host's card waits as the overview's cards do (边框、底色 in the warning colour); the 本机 rows keep their
     // plain frame.

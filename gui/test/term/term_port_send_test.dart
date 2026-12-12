@@ -155,6 +155,29 @@ void main() {
     expect(w.of('wheel').length, 2);
   });
 
+  test('a reset goes out on v4 for the pane viewed; an older device is not sent one and says so', () async {
+    await begin(await Worker.start(v: 4));
+    port.view(1, 3, 80, 24);
+    expect(port.reset(1), isNull);
+    await pumpUntil(() => w.of('reset').isNotEmpty);
+    expect(w.of('reset').toList(), [
+      {'t': 'reset', 'pane': '%3'},
+    ]);
+    w.sockets.single.destroy();
+    await pumpUntil(() => events.whereType<DisconnectedEvent>().isNotEmpty);
+    expect(port.reset(1), linkGone);
+  });
+
+  test('an old device (v3) gets no reset', () async {
+    await begin(await Worker.start(v: 3));
+    port.view(1, 3, 80, 24);
+    expect(port.reset(1), termResetTooOld);
+    port.sendKeys(1, ['Enter']);
+    await pumpUntil(() => w.of('keys').isNotEmpty);
+    await settle();
+    expect(w.of('reset'), isEmpty);
+  });
+
   test('an old device (v2) gets no wheel', () async {
     await begin(await Worker.start(v: 2));
     port.view(1, 3, 80, 24);
