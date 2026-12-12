@@ -4450,18 +4450,6 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
   - `rapp-omarchy-0.15.195-1-x86_64.pkg.tar.zst`（38,280,679 bytes，`ddd23288c4e368a5d41128c5d2bced517b72c9e98f89b71f074a3426401de085`）
   - `rapp-0.15.195-omarchy-x86_64-SHA256SUMS`（211 bytes，`4e8e6e630a4e01dbffef9cd66648e7c956967df8b2cba1484960b1b06b298103`）
 
-## 剪贴板：rApp 不主动改剪贴板（SF-261212-04，2026-12-12，未发版）
-
-做法：远程窗口激活期间的复制才写进本机；本机内容只在远程画面里按 ⌘V / Ctrl+V 时随 `paste` 送过去。规则在 `gui/lib/embed/clipboard_gate.dart`、`Sources/RappSession/ClipboardGate.swift`。协议和被控端没改。
-
-- [ ] 真机：Mac 客户端 ↔ Mac 被控端：复制远程→本机粘贴；本机复制→远程 ⌘V；切走再回来本机剪贴板不变；分离窗口同样。
-- [ ] 真机：iPad 接键盘按 ⌘V，只在这时弹「允许粘贴」。
-- [ ] 真机：Windows / 安卓客户端各走一遍复制、粘贴。
-- [ ] Linux：`rust/client-gtk` 在这台 Mac 上编不了，下次 Linux 构建时确认编过。
-- [ ] 没做：文本终端的 OSC 52（以前就到不了客户端，要加一条终端协议消息）。
-- [ ] 没做：远程右键菜单里的「粘贴」带本机内容（客户端看不到远程菜单点了什么，要加「只写剪贴板」的协议消息）。
-- [ ] 没做：Windows / Linux / 安卓客户端识别密码类内容；GTK 独立客户端按 ⌘V 带本机内容；Linux 分离窗口离开后 3 秒内仍算有人。
-
 ## rapp app 第 0 段试验（2026-12-12 做完）
 
 结果见 `docs/superpowers/specs/2026-12-12-rapp-app-commands-probe-results.md`。第一期只提供实测可靠的部分，范围见规格 0.1。第 2 段（`rapp-host app`）2026-12-12 做完并在三个真 app 上验过（见 specs 里的 `…-2-acceptance.md`）。第 3 段要接：发话到取回之间回「在忙」；记住 `wasMinimized || restored` 传给 `read`；Grok 没有忙标志靠这条兜住。

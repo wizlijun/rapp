@@ -30,11 +30,12 @@ public final class ClipHistory {
 
     public func add(id: UInt32, _ info: ClipInfo) {
         // The host re-sends its newest clip when the same text is copied again: no new entry, but
-        // the 复制 feedback still follows. B's clipboard is the client's business (ClipboardGate).
+        // B's clipboard and the 复制 feedback still follow.
         if entries.first?.id != id {
             entries.insert((id, info), at: 0)
             if entries.count > limit { entries.removeLast(entries.count - limit) }
         }
+        if case let .text(text, _) = info { pasteboard.follow(text: text) }
         onClip?()
     }
 

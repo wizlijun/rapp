@@ -32,13 +32,13 @@ final class ClipHistoryTests: XCTestCase {
         XCTAssertEqual(history.info(25), .text("t25", truncated: false))
     }
 
-    func testAddingTextSignalsAndLeavesTheBoardAlone() {
+    func testAddingTextPutsItOnTheBoardAndSignals() {
         var signalled = 0
         history.onClip = { signalled += 1 }
         history.add(id: 1, .text("hello", truncated: false))
         history.add(id: 1, .text("hello", truncated: false))
         XCTAssertEqual(history.entries.count, 1)
-        XCTAssertNil(board.string(forType: .string))  // SF-261212-04: the session decides (ClipboardGate)
+        XCTAssertEqual(board.string(forType: .string), "hello")
         XCTAssertEqual(signalled, 2)
     }
 
