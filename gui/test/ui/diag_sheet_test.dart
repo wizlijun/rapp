@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/diag_model.dart';
@@ -100,7 +102,7 @@ void main() {
         case 'show' when b['run'] == null:
           return {'ok': true, 'state': 'none'};
         case 'start':
-          return {'ok': true, 'run': run, 'term': 't9', 'tool': 'claude', 'dir': '/d/diag/$run'};
+          return {'ok': true, 'run': run, 'term': 't9', 'name': '资源诊断 $run', 'tool': 'claude', 'dir': '/d/diag/$run'};
         case 'show':
           return ready ? readyShow(done: applied.isEmpty ? null : doneAt) : {'ok': true, 'run': run, 'state': 'waiting'};
         case 'apply':
@@ -131,7 +133,7 @@ void main() {
     expect(f.acts, ['show', 'start', 'show']);
     expect(f.asks.last, {'act': 'show', 'run': run});
     expect(tester.widget<Text>(find.byKey(const Key('diag-waiting'))).data,
-        '已在 mini 上开了终端「资源诊断」，Claude Code 正在分析。方案写好后会出现在这里。');
+        '已在 mini 上开了终端「资源诊断 $run」，Claude Code 正在分析。方案写好后会出现在这里。');
 
     // Every 5 s while it waits.
     await tester.pump(const Duration(seconds: 5));
@@ -233,6 +235,84 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('ready with a plan not carried out, under 30 minutes: shown again; all done: a new one', (tester) async {
+    int? done;
+    final f = FakeDiag((b) => switch (b['act']) {
+          'start' => {'ok': true, 'run': '20261213-152000', 'tool': 'claude'},
+          _ => b['run'] == '20261213-152000' ? {'ok': true, 'run': '20261213-152000', 'state': 'waiting'} : readyShow(done: done),
+        });
+    now = DateTime(2026, 12, 13, 15, 20);
+    await open(tester, f);
+    expect(f.acts, ['show'], reason: 'the plans written while the panel was closed are not lost');
+    expect(find.byKey(const Key('diag-apply-1')), findsOneWidget);
+    await tester.pump(const Duration(seconds: 15));
+    await settle(tester);
+    expect(f.acts, ['show'], reason: 'ready: not looked at again');
+    await close(tester);
+
+    // Its plan carried out: a new run.
+    f.asks.clear();
+    done = secs(DateTime(2026, 12, 13, 15, 10));
+    await open(tester, f);
+    expect(f.acts, ['show', 'start', 'show']);
+    await close(tester);
+
+    // 再分析一次 starts a new one while a plan is left.
+    f.asks.clear();
+    done = null;
+    await open(tester, f);
+    expect(f.acts, ['show']);
+    await tester.tap(find.byKey(const Key('diag-again')));
+    await settle(tester);
+    expect(f.acts, ['show', 'start', 'show']);
+    await close(tester);
+  });
+
+  testWidgets('再分析一次 drops the answer of a look still out', (tester) async {
+    final looks = <Completer<Map<String, dynamic>>>[];
+    final starts = <Completer<Map<String, dynamic>>>[];
+    final acts = <Map<String, dynamic>>[];
+    Future<Map<String, dynamic>> ask(Map<String, dynamic> b) {
+      acts.add(b);
+      if (b['act'] == 'start') return (starts..add(Completer())).last.future;
+      if (b['run'] == null) return Future.value({'ok': true, 'run': run, 'state': 'waiting', 'tool': 'claude'});
+      return (looks..add(Completer())).last.future;
+    }
+
+    tester.view.physicalSize = const Size(1000, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    now = DateTime(2026, 12, 13, 15, 1);
+    await tester.pumpWidget(wrap(DiagSheet(name: 'mini', ask: ask, now: () => now)));
+    await settle(tester);
+    expect(find.byKey(const Key('diag-waiting')), findsOneWidget);
+    // A look goes out and does not come back yet.
+    await tester.pump(const Duration(seconds: 5));
+    await settle(tester);
+    expect(looks, hasLength(1));
+    await tester.tap(find.byKey(const Key('diag-again')));
+    await settle(tester);
+    expect(starts, hasLength(1));
+    expect(find.text('正在开始…'), findsOneWidget);
+    // The old look comes back now: dropped; still starting, and no looks on a timer.
+    looks.first.complete({'ok': true, 'run': run, 'state': 'waiting', 'tool': 'claude'});
+    await settle(tester);
+    expect(find.text('正在开始…'), findsOneWidget);
+    expect(find.byKey(const Key('diag-waiting')), findsNothing);
+    await tester.pump(const Duration(seconds: 15));
+    await settle(tester);
+    expect(looks, hasLength(1), reason: 'no polling restarted by the late answer');
+    // The new run: shown, and looked at at once.
+    starts.first.complete({'ok': true, 'run': '20261213-150100', 'tool': 'codex'});
+    await settle(tester);
+    expect(find.textContaining('Codex 正在分析'), findsOneWidget);
+    expect(looks, hasLength(2));
+    expect(acts.last, {'act': 'show', 'run': '20261213-150100'});
+    looks.last.complete({'ok': true, 'run': '20261213-150100', 'state': 'waiting'});
+    await settle(tester);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('再分析一次 starts a new one even while one waits', (tester) async {
     var n = 0;
     final f = FakeDiag((b) => switch (b['act']) {
@@ -266,6 +346,9 @@ void main() {
     ('not macOS', {'act': 'show', 'error': 'not_supported'}, diagNotSupportedText, false),
     ('old version', {'act': 'show', 'error': 'unknown op'}, diagOldText, false),
     ('old service', {'act': 'show', 'error': 'unknown cmd'}, diagOldText, false),
+    // `not supported` with a space: not trusted by that device (not 「only macOS」): the buttons stay.
+    ('not key-trusted', {'act': 'show', 'error': 'not supported'}, diagNotTrustedText, true),
+    ('name taken', {'act': 'start', 'error': 'name taken'}, '这台设备上已经有一个同名的终端，过一会儿再试', true),
     ('other', {'act': 'start', 'error': '终端没开起来'}, '终端没开起来', true),
   ]) {
     testWidgets('refused ($what): in words', (tester) async {

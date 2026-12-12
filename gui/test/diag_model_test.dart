@@ -28,6 +28,8 @@ void main() {
       expect(r.state, DiagState.ready);
       expect(r.at, DateTime(2026, 12, 13, 15));
       expect(r.summary, '备份每小时压缩整个目录');
+      expect(r.name, diagTermName, reason: 'no name said: the plain one');
+      expect(DiagRun.fromJson({'ok': true, 'run': '20261213-150000', 'name': '资源诊断 20261213-150000'}).name, '资源诊断 20261213-150000');
       expect(r.plans.map((p) => p.n), [1, 2]);
       final p = r.plans.first;
       expect(p.pause, isTrue);
@@ -69,13 +71,26 @@ void main() {
       expect(p.kind, 'advice');
     });
 
-    test('a start answer waits; reusable only while waiting and under 30 minutes', () {
+    test('a start answer waits; reusable while waiting or with a plan left, under 30 minutes', () {
       final r = DiagRun.fromJson({'ok': true, 'run': '20261213-150000', 'term': 't', 'tool': 'codex', 'dir': '/x'});
       expect(r.state, DiagState.waiting);
       expect(r.reusable(DateTime(2026, 12, 13, 15, 29)), isTrue);
       expect(r.reusable(DateTime(2026, 12, 13, 15, 31)), isFalse);
       final ready = DiagRun.fromJson({'ok': true, 'run': '20261213-150000', 'state': 'ready'});
       expect(ready.reusable(DateTime(2026, 12, 13, 15, 1)), isFalse);
+      // Ready with a plan rApp can carry out and has not (A35): shown again, not a new run.
+      Map<String, dynamic> plan({Object? done, bool runnable = true, String kind = 'pause_host_cron'}) =>
+          {'n': 1, 'title': '暂停备份', 'kind': kind, 'jobs': ['backup'], 'runnable': runnable, 'sig': 's', 'done': ?done};
+      DiagRun readyWith(Map<String, dynamic> p) =>
+          DiagRun.fromJson({'ok': true, 'run': '20261213-150000', 'state': 'ready', 'plans': [p]});
+      expect(readyWith(plan()).hasPending, isTrue);
+      expect(readyWith(plan()).reusable(DateTime(2026, 12, 13, 15, 29)), isTrue);
+      expect(readyWith(plan()).reusable(DateTime(2026, 12, 13, 15, 31)), isFalse);
+      expect(readyWith(plan(done: secs(DateTime(2026, 12, 13, 15, 5)))).reusable(DateTime(2026, 12, 13, 15, 10)), isFalse);
+      expect(readyWith(plan(runnable: false)).reusable(DateTime(2026, 12, 13, 15, 10)), isFalse);
+      expect(readyWith(plan(kind: 'advice')).reusable(DateTime(2026, 12, 13, 15, 10)), isFalse);
+      final bad = DiagRun.fromJson({'ok': true, 'run': '20261213-150000', 'state': 'bad'});
+      expect(bad.reusable(DateTime(2026, 12, 13, 15, 1)), isFalse);
       // An `at` the device gives wins over the run's number.
       final at = DiagRun.fromJson({'ok': true, 'run': '20261213-150000', 'state': 'waiting', 'at': '2026-12-13T14:00:00'});
       expect(at.reusable(DateTime(2026, 12, 13, 15, 1)), isFalse);
@@ -87,6 +102,10 @@ void main() {
       expect(b.why, '不是 JSON');
       expect(DiagRun.fromJson({'ok': false, 'error': 'no_tool'}).error, diagNoToolText);
       expect(DiagRun.fromJson({'ok': false, 'error': 'not_supported'}).error, diagNotSupportedText);
+      // With a space: another device that does not take this one as holding its key (forward.rs), not 「only macOS」.
+      expect(DiagRun.fromJson({'ok': false, 'error': 'not supported'}).error, diagNotTrustedText);
+      expect(diagWhy('not trusted'), diagNotTrustedText);
+      expect(diagWhy('name taken'), '这台设备上已经有一个同名的终端，过一会儿再试');
       expect(DiagRun.fromJson({'ok': false, 'error': 'unknown op'}).error, diagOldText);
       expect(DiagRun.fromJson({'ok': false, 'error': 'unknown cmd'}).error, diagOldText);
       expect(DiagRun.fromJson({'ok': false, 'error': 'old version'}).error, diagOldText);

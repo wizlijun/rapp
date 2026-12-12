@@ -741,12 +741,13 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     }
   }
 
-  /// 资源诊断 (`diag`, SF-261211-01 design §8): this machine, or with [device] (an id or a name) that one. The answer
+  /// 资源诊断 (`diag`, SF-261211-01 design §8): this machine, or with [device] (an id or a name) that one. Always
+  /// `via: app`, so the service's log says the app asked (`start`, `prompt_set` as well as `apply`). The answer
   /// comes back `ok` or not (`no_tool`, `not_supported`, a plan changed since it was seen, an older service's
   /// `unknown cmd`): the panel says each in its words. `start` and `apply` on a connection of their own: opening a
   /// terminal can take a while, and the rest (⌘T, 余力) must not queue behind it.
   Future<Map<String, dynamic>> diag(Map<String, dynamic> body, {String? device}) async {
-    final req = {...body, 'cmd': 'diag', 'device': ?device};
+    final req = {...body, 'cmd': 'diag', 'via': 'app', 'device': ?device};
     if (body['act'] != 'start' && body['act'] != 'apply') return (await _remoteConnection()).requestRaw(req);
     final c = await ownConnection();
     try {

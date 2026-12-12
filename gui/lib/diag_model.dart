@@ -8,7 +8,8 @@ enum DiagState { none, waiting, ready, bad }
 /// The one kind of plan rApp carries out itself (§5).
 const diagPauseKind = 'pause_host_cron';
 
-/// How long a run that still waits for its plans is shown again instead of opening another (§11, A8).
+/// How long the last run is shown again instead of opening another, while it still waits for its plans or has one it can
+/// carry out that was not done yet (§11, A8, A35).
 const diagReuseFor = Duration(minutes: 30);
 
 /// The words for the refusals the panel knows (§8, §3); another one as the device said it.
@@ -16,17 +17,25 @@ const diagNotSupportedText = '这台设备上还不能做资源诊断（现在�
 const diagNoToolText = '这台电脑上没找到 AI 工具（Claude Code、Codex、OpenCode、Antigravity）';
 const diagOldText = '这台设备的 rApp 版本太旧，升级后才能用资源诊断';
 
+/// `not supported` (with a space) from another device: it does not take this one as holding the same key (as AI 用量's
+/// 任务明细 says it). Not the same as `not_supported`, the service's 「only macOS」.
+const diagNotTrustedText = '资源诊断只给拿着同一把钥匙的设备用';
+
+/// The terminal's name before the service says it (an older answer).
+const diagTermName = '资源诊断';
+
 const _oldWords = {'old version', 'unknown op', 'unknown cmd'};
 
 const _words = {
   'not_supported': diagNotSupportedText,
-  'not supported': diagNotSupportedText,
+  'not supported': diagNotTrustedText,
   'no_tool': diagNoToolText,
   'offline': '这台设备不在线',
   'timed out': '这台设备不在线',
   'service not running': '这台电脑的 rApp 服务没在运行',
   'rapp-hub is not running': '没连上，等连上再试',
-  'not trusted': '这台设备不让你在它上面做资源诊断',
+  'not trusted': diagNotTrustedText,
+  'name taken': '这台设备上已经有一个同名的终端，过一会儿再试',
   'unknown name': '找不到这台设备',
   'unknown host': '找不到这台设备',
 };
@@ -188,6 +197,7 @@ class DiagRun {
     this.at,
     this.tool,
     this.term,
+    this.name = diagTermName,
     this.dir,
     this.state = DiagState.none,
     this.why,
@@ -207,6 +217,7 @@ class DiagRun {
       at: diagTime(m['at']) ?? diagRunTime(run),
       tool: _opt(m['tool']),
       term: _opt(m['term']),
+      name: _opt(m['name']) ?? diagTermName,
       dir: _opt(m['dir']),
       state: switch (m['state']) {
         'waiting' => DiagState.waiting,
@@ -232,6 +243,9 @@ class DiagRun {
   /// When it started.
   final DateTime? at;
   final String? tool, term, dir;
+
+  /// The terminal's name: `资源诊断 <run>`.
+  final String name;
   final DiagState state;
 
   /// Why the plans could not be read (`bad`).
@@ -239,19 +253,25 @@ class DiagRun {
   final String? summary;
   final List<DiagPlan> plans;
 
-  /// Still waiting, and started less than [diagReuseFor] before [now]: shown again instead of a new one (A8).
+  /// A plan rApp can carry out that was not carried out yet.
+  bool get hasPending => plans.any((p) => p.pause && p.runnable && p.done == null);
+
+  /// Started less than [diagReuseFor] before [now], and still waiting or with a plan left to carry out: shown again
+  /// instead of a new one (A8, A35).
   bool reusable(DateTime now) {
     final t = at;
-    return ok && state == DiagState.waiting && t != null && now.difference(t) < diagReuseFor;
+    if (!ok || t == null || now.difference(t) >= diagReuseFor) return false;
+    return state == DiagState.waiting || (state == DiagState.ready && hasPending);
   }
 
-  DiagRun copyWith({String? tool, List<DiagPlan>? plans}) => DiagRun(
+  DiagRun copyWith({String? tool, String? name, List<DiagPlan>? plans}) => DiagRun(
       ok: ok,
       error: error,
       run: run,
       at: at,
       tool: tool ?? this.tool,
       term: term,
+      name: name ?? this.name,
       dir: dir,
       state: state,
       why: why,

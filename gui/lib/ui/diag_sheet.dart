@@ -1,5 +1,5 @@
 // 「资源诊断 · <设备>」 (SF-261211-01 design §11): opened from 余力's detail or a load row of 「需要你」. It starts a run at
-// once (or shows the one still waiting from less than half an hour ago), looks again every few seconds while the AI
+// once (or shows the last one from less than half an hour ago that still waits or has a plan left to carry out), looks again every few seconds while the AI
 // tool writes, then lists the plans: the one kind rApp can carry out behind 「执行」 and a confirmation, the rest as
 // advice a person follows. Under them: 再分析一次, 改提示词, 执行记录.
 import 'dart:async';
@@ -71,6 +71,9 @@ class _DiagSheetState extends State<DiagSheet> {
   Timer? _poll;
   var _looking = false;
 
+  /// Counts [_begin]s: an answer asked for before the last one is late and is dropped.
+  var _gen = 0;
+
   /// The plan being carried out now (`apply` sent).
   int? _applying;
 
@@ -95,10 +98,13 @@ class _DiagSheetState extends State<DiagSheet> {
     super.dispose();
   }
 
-  /// Opening the panel ([fresh] false): the run still waiting from less than [diagReuseFor] ago, else a new one.
-  /// 「再分析一次」 ([fresh]): a new one.
+  /// Opening the panel ([fresh] false): the last run from less than [diagReuseFor] ago that still waits or has a plan
+  /// left to carry out, else a new one. 「再分析一次」 ([fresh]): a new one.
   Future<void> _begin({required bool fresh}) async {
+    final gen = ++_gen;
     _stopPoll();
+    // A look still out belongs to the run before: its answer is dropped, and the new run's first look goes at once.
+    _looking = false;
     setState(() {
       _busy = true;
       _error = null;
@@ -107,12 +113,12 @@ class _DiagSheetState extends State<DiagSheet> {
     });
     if (!fresh) {
       final last = DiagRun.fromJson(await widget.ask({'act': 'show'}));
-      if (!mounted) return;
+      if (!mounted || gen != _gen) return;
       if (!last.ok) return _fail(last.error);
       if (last.reusable(_now())) return _show(last);
     }
     final started = DiagRun.fromJson(await widget.ask({'act': 'start'}));
-    if (!mounted) return;
+    if (!mounted || gen != _gen) return;
     if (!started.ok) return _fail(started.error);
     _doneHere.clear();
     _applyError.clear();
@@ -134,8 +140,9 @@ class _DiagSheetState extends State<DiagSheet> {
         _doneHere.clear();
         _applyError.clear();
       }
-      // A look may not say the tool again: keep the one `start` said.
-      _run = r.tool == null && was?.run == r.run ? r.copyWith(tool: was?.tool) : r;
+      // A look may not say the tool or the name again: keep the ones `start` said.
+      final same = was != null && was.run == r.run;
+      _run = same ? r.copyWith(tool: r.tool ?? was.tool, name: r.name == diagTermName ? was.name : null) : r;
     });
     if (r.state == DiagState.waiting) {
       _poll ??= Timer.periodic(widget.every, (_) => _look());
@@ -152,11 +159,12 @@ class _DiagSheetState extends State<DiagSheet> {
   /// Looks at this run again (`show` with its number).
   Future<void> _look() async {
     final run = _run?.run;
+    final gen = _gen;
     if (run == null || run.isEmpty || _looking) return;
     _looking = true;
     try {
       final r = DiagRun.fromJson(await widget.ask({'act': 'show', 'run': run}));
-      if (!mounted || _run?.run != run) return;
+      if (!mounted || gen != _gen || _run?.run != run) return;
       if (!r.ok) {
         setState(() => _lookError = r.error);
       } else {
@@ -164,7 +172,7 @@ class _DiagSheetState extends State<DiagSheet> {
         _show(r);
       }
     } finally {
-      _looking = false;
+      if (gen == _gen) _looking = false;
     }
   }
 
@@ -284,7 +292,7 @@ class _DiagSheetState extends State<DiagSheet> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                '已在 ${widget.name} 上开了终端「资源诊断」，${diagToolName(run.tool)} 正在分析。方案写好后会出现在这里。',
+                '已在 ${widget.name} 上开了终端「${run.name}」，${diagToolName(run.tool)} 正在分析。方案写好后会出现在这里。',
                 key: const Key('diag-waiting'),
                 style: TextStyle(color: t.text),
               ),
