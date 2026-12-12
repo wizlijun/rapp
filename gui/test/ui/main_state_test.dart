@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui' show Rect, Size;
 
 import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:rapp/embed/app_profile.dart';
@@ -27,7 +28,6 @@ import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/lifecycle.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/pin_files.dart';
-import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/project_positions.dart';
 import 'package:rapp/ui/resources_state.dart';
@@ -2337,32 +2337,6 @@ void main() {
       });
     });
 
-    test('the port is told a Windows device takes ⌃ as ⌘, and not a Mac', () {
-      env((a, t, port, st, hints) {
-        expect(port.ctrlInUse, isFalse);
-        t.emit({'event': 'hosts', 'me': 'appA', 'name': 'Mac', 'hosts': [{'id': '111', 'name': 'pc', 'os': 'windows'}]});
-        a.flushMicrotasks();
-        st.toggleOverview();
-        st.toggleOverview();
-        expect(port.ctrlInUse, isTrue);
-      });
-    });
-
-    test('the port is told which session is in use: none while the app is away or in the overview', () {
-      env((a, t, port, st, hints) {
-        final sid = st.currentRemote!.sid;
-        expect(port.inUse.last, sid);
-        st.clipboardLifecycle(AppLifecycleState.inactive);
-        expect(port.inUse.last, isNull);
-        st.clipboardLifecycle(AppLifecycleState.resumed);
-        expect(port.inUse.last, sid);
-        st.toggleOverview();
-        expect(port.inUse.last, isNull);
-        st.toggleOverview();
-        expect(port.inUse.last, sid);
-      });
-    });
-
     test('native host actions keep their sid and reject stale or unsafe dismissals', () {
       env((a, t, port, st, hints) {
         expect(st.currentKey, '111/aa');
@@ -3587,6 +3561,45 @@ void main() {
       expect(port.calls.last.$1, method);
       expect(port.calls.last.$2, equals(args));
     }
+
+    test('SF-261212-04: the live session on the stage, with this app in front, is the one in use', () {
+      env((a, t, port, st, hints) {
+        Map<String, Object?>? inUse() => port.clipboardCalls.lastOrNull;
+        port.emit(WindowsEvent(1, [rw(7)]));
+        a.flushMicrotasks();
+        expect(inUse(), {'sid': 1, 'carrier': 1, 'keys': 'mac', 'clip_set': false});
+        // Another app in front, the window hidden, the overview: none.
+        st.clipboardLifecycle(AppLifecycleState.inactive);
+        expect(inUse()?['sid'], isNull);
+        st.clipboardLifecycle(AppLifecycleState.resumed);
+        expect(inUse()?['sid'], 1);
+        st.mainVisible = false;
+        expect(inUse()?['sid'], isNull);
+        st.mainVisible = true;
+        expect(inUse()?['sid'], 1);
+        st.toggleOverview();
+        expect(inUse()?['sid'], isNull);
+        st.toggleOverview();
+        expect(inUse()?['sid'], 1);
+        // A detached window is judged by its runner, not as the stage.
+        port.emit(const DetachedEvent(1, true));
+        a.flushMicrotasks();
+        expect(inUse()?['sid'], isNull);
+        // Told once per change.
+        final n = port.clipboardCalls.length;
+        st.notifyListeners();
+        expect(port.clipboardCalls.length, n);
+      });
+    });
+
+    test('SF-261212-04: a disconnected session on the stage is not in use', () {
+      env((a, t, port, st, hints) {
+        port.emit(WindowsEvent(1, [rw(7)]));
+        port.emit(const DisconnectedEvent(1, 'connection closed'));
+        a.flushMicrotasks();
+        expect(port.clipboardCalls.last['sid'], isNull);
+      });
+    });
 
     test('raiseIfDetached raises a live detached session and leaves the current one alone', () {
       env((a, t, port, st, hints) {
@@ -6687,28 +6700,6 @@ void main() {
       await st.openOrSwitch('111', 'term:pty:t1', 'rapp');
       await pump();
     }
-
-    test('the terminal in use is told to the terminals port, and none while the app is away', () async {
-      final term = FakeTermSessionPort();
-      st = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), stateSync: sync, port: FakeSessionPort(), termPort: term);
-      addTearDown(st.dispose);
-      List<Object?> told() => [for (final c in term.calls) if (c.$1 == 'clipboard_active') c.$2['sid']];
-      t.onSend = (m) {
-        if (m['cmd'] != 'open') return;
-        t.emit({...opened(1, '111', m['app'] as String), 'port': 5001, 'token': 'tk', 'req': m['req']});
-      };
-      await st.openOrSwitch('111', 'term:pty:t1', 'rapp');
-      await pump();
-      final sid = st.currentRecord!.sid;
-      expect(sid, isNotNull);
-      expect(told().last, sid);
-      st.clipboardLifecycle(AppLifecycleState.inactive);
-      expect(told().last, isNull);
-      st.clipboardLifecycle(AppLifecycleState.resumed);
-      expect(told().last, sid);
-      st.toggleOverview();
-      expect(told().last, isNull);
-    });
 
     test('opening a terminal marks it seen with the service', () async {
       hub.termLists['111'] = TermList('111', terms: [TermRow('term:pty:t1', 'rapp', 'claude', null, 1, 0, 0, false, false)]);
