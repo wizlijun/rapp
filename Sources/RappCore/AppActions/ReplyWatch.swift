@@ -1,73 +1,67 @@
 import Foundation
 
-/// 本次发话的回复现在到哪一步了。
-public enum WaitState: Equatable {
+/// Where waiting for a reply stands after one look at the window.
+public enum WatchState: Equatable {
+    /// Not there yet: no reply, the app is busy, the reply is still changing, the name cannot be read, or the
+    /// read of the window was cut short.
     case running
-    /// 回复完整了。
+    /// The app shows no busy sign and the reply stayed the same for three counted reads.
     case done(String)
-    /// 收到了字，但这个 app 看不出说完没有。
+    /// For an app with no busy sign: the reply has not changed for 10 seconds.
     case received(String)
-    /// 本次发的话后面又有人发了话。
-    case foreignMessage
-    /// 现在开着的是另一条对话，带它的名字。
+    /// The window shows another conversation (its name).
     case otherChat(String)
+    /// A turn of mine that was not this message came after it.
+    case foreign
 }
 
-/// 一次次读控件树，判断回复说完没有。超时由调用方管。
+/// Watches one conversation for the reply to `sent`; call `observe` with each fresh read of the window.
 public struct ReplyWatch {
-    private static let quietReads = 3
-    private static let readInterval: TimeInterval = 1.5
-    private static let receivedAfter: TimeInterval = 10
+    /// Reads at least this far apart count towards `done`.
+    static let countGap: TimeInterval = 1.5
+    /// Counted reads with the same text that make `done`.
+    static let countToDone = 3
+    /// Seconds without a change that make `received` for an app with no busy sign.
+    static let quietToReceive: TimeInterval = 10
 
     private let profile: AppProfile
     private let sent: String
     private let chat: String
-    private var text = ""
-    /// 这段正文第一次读到、最后一次算数的时刻，和算数的次数。
+    private var text: String?
+    private var count = 0
     private var since: TimeInterval = 0
-    private var counted: TimeInterval = 0
-    private var reads = 0
 
-    /// `chat` 传 `SendOutcome.sent` 带回来的对话名。
     public init(profile: AppProfile, sent: String, chat: String) {
-        self.profile = profile
-        self.sent = sent
-        self.chat = chat
+        self.profile = profile; self.sent = sent; self.chat = chat
     }
 
-    public mutating func observe(_ window: UINode, now: TimeInterval) -> WaitState {
-        // 别的对话里可能有一样的话，先认准对话。
-        guard let title = profile.conversationTitle(in: window) else { return restart() }
-        if !titleMatches(title, chat: chat) {
-            reads = 0
-            return .otherChat(title)
-        }
+    private mutating func reset() {
+        text = nil; count = 0; since = 0
+    }
+
+    public mutating func observe(_ window: UINode, at time: TimeInterval) -> WatchState {
+        // A read cut short may miss the busy sign or part of the reply: it never counts.
+        guard !window.cut else { reset(); return .running }
+        guard let title = profile.conversationTitle(in: window) else { reset(); return .running }
+        guard titleMatches(title, chat: chat, rule: profile.title) else { reset(); return .otherChat(profile.chatName(title)) }
         let reply: String
         switch replyAfter(sent, in: turns(window, profile: profile)) {
-        case .reply(let found): reply = found
-        case .foreignMessage: return .foreignMessage
-        case .messageMissing, .noReply: return restart()
+        case .foreign: return .foreign
+        case .messageMissing, .noReply: reset(); return .running
+        case .reply(let r): reply = r
         }
-        if profile.isBusy(window) { return restart() }
-
-        if reads == 0 || reply != text {
-            text = reply
-            since = now
-            counted = now
-            reads = 1
-        } else if now - counted >= Self.readInterval {
-            counted = now
-            reads += 1
-        }
-        // 没有忙标志的 app 只能说收到了，永远不说说完了。
         if profile.busy.isEmpty {
-            return now - since >= Self.receivedAfter ? .received(reply) : .running
+            // `since`: when the text last changed.
+            if reply != text { text = reply; since = time }
+            return time - since >= Self.quietToReceive ? .received(reply) : .running
         }
-        return reads >= Self.quietReads ? .done(reply) : .running
-    }
-
-    private mutating func restart() -> WaitState {
-        reads = 0
-        return .running
+        if profile.isBusy(window) { reset(); return .running }
+        // `since`: when the last read was counted.
+        if reply != text {
+            text = reply; count = 1; since = time
+        } else if time - since >= Self.countGap {
+            count += 1; since = time
+        }
+        return count >= Self.countToDone ? .done(reply) : .running
     }
 }

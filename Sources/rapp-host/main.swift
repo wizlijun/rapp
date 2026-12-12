@@ -14,7 +14,7 @@ let usage = """
            rapp-host lock [--json]
            rapp-host stay-awake [--json]
            rapp-host version [--json]
-           rapp-host app [--actions <path>]    (request on stdin)
+           rapp-host app [--actions <path>]
     """
 
 let arguments = Array(CommandLine.arguments.dropFirst())
