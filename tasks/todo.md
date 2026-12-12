@@ -4468,3 +4468,13 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 没做：iPhone / iPad 的远程右键（长按）不带本机内容（读剪贴板会弹框）。
 - [ ] 没做：Windows / 安卓客户端识别本机的密码类内容（Linux GTK 只认 KeePassXC 一类的标记）。
 - [ ] 没做：GTK 独立客户端的右键粘贴；Linux 分离窗口离开后 3 秒内仍算有人。
+
+## rapp app 第 0 段试验补测（东家约周二 2026-12-15）
+
+结果见 `docs/superpowers/specs/2026-12-12-rapp-app-commands-probe-results.md`。探针在分支 `probe/app-p0`（`.worktrees/app-p0`）。
+
+- [ ] T6：Grok Bot 贴 png、md（要东家按 ⌘V）
+- [ ] T5：Claude 的 Chat、Cowork、Code 各开一条 `rapp-probe` 对话；Grok Bot（先确认 bot 空着）
+- [ ] T3：Grok Bot 的回车、按控件改看「多出一条新回复」
+- [ ] T8：Grok 发布前的那一问（东家亲手触发，只读）
+- [ ] T2：另一个桌面（要东家建桌面 2 并搬窗口）
