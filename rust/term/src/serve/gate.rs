@@ -294,8 +294,9 @@ impl Card {
             target: Some(self.target.clone()),
             kind,
             never,
-            text: Some(self.text.clone()),
-            whole: Some(true),
+            // An ask's words are in the record of the service that asked, and nowhere else.
+            text: self.ask.is_none().then(|| self.text.clone()),
+            whole: self.ask.is_none().then_some(true),
             note: self.note.clone(),
             decision: outcome.decision().into(),
             said: match outcome {
@@ -336,8 +337,28 @@ pub struct Gate {
     /// By target id: the cards a person allowed whose text is on its way to the terminal ([`Gate::begin_send`]). The
     /// sending is itself input, so a sweep then must not take it for someone typing; nor may a second answer come in.
     sending: Mutex<HashSet<String>>,
+    /// By [`Card::wid`]: the commands waiting on that card now, their askers still there ([`Gate::watch`]).
+    waiters: Mutex<HashMap<u64, usize>>,
     root: Option<PathBuf>,
     home: PathBuf,
+}
+
+/// A command waiting on the card [`Card::wid`], while it is kept.
+pub struct Watch<'a> {
+    gate: &'a Gate,
+    wid: u64,
+}
+
+impl Drop for Watch<'_> {
+    fn drop(&mut self) {
+        let mut all = lock(&self.gate.waiters);
+        if let Some(n) = all.get_mut(&self.wid) {
+            *n -= 1;
+            if *n == 0 {
+                all.remove(&self.wid);
+            }
+        }
+    }
 }
 
 /// Now, in Unix seconds.
@@ -359,6 +380,7 @@ impl Gate {
             next_wid: AtomicU64::new(audit::now_ms()),
             lit: Default::default(),
             sending: Default::default(),
+            waiters: Default::default(),
             root,
             home,
         }
@@ -480,9 +502,23 @@ impl Gate {
         }
     }
 
-    pub fn put(&self, mut card: Card) {
+    /// Puts `card` on its target, in place of any there: the number it is known by ([`Card::wid`]).
+    pub fn put(&self, mut card: Card) -> u64 {
         card.wid = self.next_wid.fetch_add(1, Ordering::Relaxed);
+        let wid = card.wid;
         lock(&self.cards).insert(card.target.id.clone(), card);
+        wid
+    }
+
+    /// Notes that a command waits on the card `wid` until what this gives back is dropped.
+    pub fn watch(&self, wid: u64) -> Watch<'_> {
+        *lock(&self.waiters).entry(wid).or_default() += 1;
+        Watch { gate: self, wid }
+    }
+
+    /// Whether a command waits on the card `wid` now.
+    pub fn watched(&self, wid: u64) -> bool {
+        lock(&self.waiters).contains_key(&wid)
     }
 
     /// Notes the holder whose window the card on `target` was sent to.

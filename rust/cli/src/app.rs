@@ -50,6 +50,7 @@ const UNSURE: &str = "不知道发出去没有，先去 app 里看一眼，别�
 const READ_UNSURE: &str = "不知道取到没有，再取一次";
 const SILENT: &str = "rApp 服务没有回话，过一会儿再试";
 const OLD_SERVICE: &str = "本机的 rApp 服务版本旧，重开 rApp 再试";
+const REPEATED: &str = "这是上一次取过的回复";
 
 /// Whether `args` (from `app` on) are one of these commands, and then whether `--json` is among its options.
 pub fn asked(args: &[String]) -> Option<bool> {
@@ -204,6 +205,11 @@ fn printed(verb: &str, r: &Value) -> String {
     }
 }
 
+/// What goes to stderr before what the success `r` of `verb` prints: that the reply was read before.
+fn noted(verb: &str, r: &Value) -> Option<&'static str> {
+    (verb == "read" && r["repeat"] == true).then_some(REPEATED)
+}
+
 /// The seconds of the next wait when `left` is left: at most [`SEGMENT`], at least one.
 fn segment(left: Duration) -> u64 {
     (left.as_secs() + u64::from(left.subsec_nanos() > 0)).clamp(1, SEGMENT)
@@ -231,6 +237,9 @@ fn finish(json: bool, verb: &str, r: &Value) -> ! {
         }
         put(&one_line(&v));
     } else if code == 0 {
+        if let Some(note) = noted(verb, r) {
+            eprintln!("{note}");
+        }
         put(&printed(verb, r));
     } else if code == 6 || code == 7 {
         put(&format!("{}\n", said(r)));
@@ -458,6 +467,15 @@ mod tests {
         // Each line as it is, without what could move the cursor.
         assert_eq!(printed("read", &json!({"ok": true, "reply": "第一行\n\n\u{1b}[2J第三行\r\n末尾\n"})), "第一行\n\n[2J第三行\n末尾\n");
         assert_eq!(printed("read", &json!({"ok": true, "reply": "", "repeat": true})), "");
+    }
+
+    /// A reply given again says so on stderr, before the reply; nothing else does.
+    #[test]
+    fn a_reply_given_again_says_so_first() {
+        assert_eq!(noted("read", &json!({"ok": true, "reply": "x", "repeat": true})), Some("这是上一次取过的回复"));
+        assert_eq!(noted("read", &json!({"ok": true, "reply": "x"})), None);
+        assert_eq!(noted("read", &json!({"ok": true, "reply": "x", "repeat": "true"})), None);
+        assert_eq!(noted("send", &json!({"ok": true, "title": "t", "repeat": true})), None);
         assert_eq!(printed("ls", &json!({"ok": true, "apps": [{"id": "a", "name": "A", "running": true, "chat": "c"}]})), "a\tA\t在运行\tc\t-\n");
     }
 

@@ -12,6 +12,7 @@
 //! with the whole text, or for the Host an app it had let through. Only the words they said yes to go; without a yes nothing
 //! goes, to this device or another.
 
+use crate::forward::{admit, Caller as Asker};
 use crate::peer::log_request;
 use crate::pipe::PipeErr;
 use crate::state::{Peer, State};
@@ -69,7 +70,7 @@ const UNSURE_CODE: i64 = 4;
 /// The errors the access record has as they are; any other is `failed`.
 const KNOWN: &[&str] = &[
     "not_running", "no_window", "usage", "refused", "permission", "locked", "lock", "no_actions", "human", "busy", "no_app", "step",
-    "chat", "switched", "foreign", "timeout", "unsupported", "host", "unsure", "left",
+    "chat", "switched", "foreign", "timeout", "unsupported", "host", "unsure", "left", "pending_unreadable",
 ];
 
 /// How the owner said yes to a send (Task 5), as the record has it.
@@ -112,6 +113,14 @@ const OLD_TERM: &str = "这台设备的 rApp 要先升级，才能请东家点�
 const ASKING: &str = "这个终端上还有一张卡在等东家回答";
 const BAD_HOLD: &str = "--hold 要在 1 到 600 秒之间";
 const NOT_ASKED: &str = "没能请东家点头，这句话没发";
+const EXPIRED: &str = "卡片过期了，用同样的参数再运行一次会重新请东家点头";
+const VOIDED: &str = "卡片被别的请求替掉了，这句话没发";
+const NOT_KEYED: &str = "那台设备只接受你自己配好钥匙的设备发来的话";
+const PENDING_UNREADABLE: &str = "待取记录读不出来，先不发";
+const INVISIBLE: &str = "这句话里有看不见的控制字符，去掉再发";
+
+/// What a device not key-trusted is told of a send it asked for: nothing was done.
+const NOT_KEY_TRUSTED: &str = "not key-trusted";
 
 /// The four commands.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -399,13 +408,20 @@ async fn done(state: &Arc<State>, verb: Verb, args: &Value, who: &Who, at: &When
 async fn send(state: &State, id: &str, (text, chat): (&str, &str), who: &Who, at: &When, said: &mut Said) -> Value {
     let Some(_one) = one_at_a_time(state, id, at).await else { return fail("busy", 11, BUSY_NOW) };
     let now = now_ms();
-    if keep(state, |all| all.sent.get(id).is_some_and(|p| now - p.at < PENDING_FOR)) {
-        return fail("busy", 11, NOT_TAKEN);
+    // One that cannot be read may hold a send nobody has read: not taken for none.
+    match keep_strict(state, |all| all.sent.get(id).is_some_and(|p| now - p.at < PENDING_FOR)) {
+        None => return fail("pending_unreadable", 3, PENDING_UNREADABLE),
+        Some(true) => return fail("busy", 11, NOT_TAKEN),
+        Some(false) => {}
     }
     // Not begun when it could not be seen to its end: the answer would have to be "unsure".
     if at.left().is_some_and(|left| left < SEND_LEAST) {
         return fail("busy", 11, LATE);
     }
+    // The reply read before is to another send: once this one may have gone, it is not given again, whatever comes of it.
+    keep(state, |all| {
+        all.read.remove(id);
+    });
     let r = ran(state, Verb::Send, json!({"verb": "send", "app": id, "text": text, "chat": chat}), SEND_WAIT, at).await;
     // The name the app gives the conversation, which the wait and the read compare with.
     let title = r["title"].as_str().filter(|_| r["ok"] == true);
@@ -421,7 +437,6 @@ async fn send(state: &State, id: &str, (text, chat): (&str, &str), who: &Who, at
         };
         keep(state, |all| {
             all.sent.insert(id.into(), p);
-            all.read.remove(id);
         });
     }
     r
@@ -484,10 +499,24 @@ async fn one_at_a_time(state: &State, id: &str, at: &When) -> Option<tokio::sync
 /// What `change` makes of what is kept on this device, one change at a time; and what it gave back. A reply older than
 /// [`KEPT_FOR`] is gone first. A file that cannot be read keeps nothing; one that cannot be written is a warning without the path.
 fn keep<T>(state: &State, change: impl FnOnce(&mut Store) -> T) -> T {
+    kept_with(state, false, change).unwrap_or_else(|change| change(&mut Store::default()))
+}
+
+/// [`keep`], but a file there that cannot be read is none of it: nothing is changed, and none is given back.
+fn keep_strict<T>(state: &State, change: impl FnOnce(&mut Store) -> T) -> Option<T> {
+    kept_with(state, true, change).ok()
+}
+
+/// [`keep`]; `strict`: a file there that cannot be read gives `change` back, not run.
+fn kept_with<T, F: FnOnce(&mut Store) -> T>(state: &State, strict: bool, change: F) -> Result<T, F> {
     static FILE: Mutex<()> = Mutex::new(());
     let _one = FILE.lock().unwrap_or_else(|e| e.into_inner());
     let path = state.home.join(PENDING_FILE);
-    let mut all: Store = rapp_net::config::read_json(&path).ok().flatten().unwrap_or_default();
+    let mut all: Store = match rapp_net::config::read_json(&path) {
+        Ok(read) => read.unwrap_or_default(),
+        Err(_) if strict => return Err(change),
+        Err(_) => Store::default(),
+    };
     let before = all.clone();
     let now = now_ms();
     all.read.retain(|_, k| now - k.at < KEPT_FOR);
@@ -495,7 +524,7 @@ fn keep<T>(state: &State, change: impl FnOnce(&mut Store) -> T) -> T {
     if all != before && rapp_net::config::write_json(&path, &all).is_err() {
         state.log.event(Lvl::Warn, "app_pending_failed", json!({}));
     }
-    r
+    Ok(r)
 }
 
 /// The reply of `rapp-host app` to `request` for `verb`, with its exit code as `code`; given `wait`, and no later than the deadline
@@ -565,6 +594,10 @@ async fn nod(state: &Arc<State>, (device, called): (&str, &str), app: &Value, ar
     if args["text"].as_str().is_some_and(|t| t.len() > rapp_term::serve::gate::ASK_MAX) {
         return Err(fail("too_long", 2, TOO_LONG));
     }
+    // What the owner would not see on the card is not to be sent.
+    if args["text"].as_str().is_some_and(unseen) {
+        return Err(fail("refused", 2, INVISIBLE));
+    }
     let (Some(term), Some(here)) = (who.caller.as_deref(), who.from.as_deref()) else { return Err(fail("no_caller", 5, NO_CALLER)) };
     let id = app["id"].as_str().unwrap_or_default();
     let grant = app["confirmEach"] == false;
@@ -591,6 +624,9 @@ async fn nod(state: &Arc<State>, (device, called): (&str, &str), app: &Value, ar
     }
     Err(match r["error"].as_str() {
         Some("denied") if r["why"] == "off" => fail("denied", 6, CARDS_OFF),
+        // Nobody said no: its time ran out (run again, a new card), or another ask took its place.
+        Some("denied") if r["why"] == "expired" => fail("expired", 7, EXPIRED),
+        Some("denied") if r["why"] == "void" => fail("void", 3, VOIDED),
         Some("denied") => match r["said"].as_str().map(|s| s.trim()).filter(|s| plain(s, 500)) {
             Some(said) => fail("denied", 6, &format!("{DENIED}：{said}")),
             None => fail("denied", 6, DENIED),
@@ -780,6 +816,31 @@ fn snake(word: &str) -> String {
     word.replace([' ', '-'], "_")
 }
 
+/// Whether `text` has what nobody sees on a card: a control character but a new line (`\n`, `\r\n`) or a tab, or a format
+/// character (Unicode Cf: bidi controls, zero-width ones and the like) but the soft hyphen.
+fn unseen(text: &str) -> bool {
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let bad = match c {
+            '\n' | '\t' | '\u{AD}' => false,
+            '\r' => chars.peek() != Some(&'\n'),
+            c => c.is_control() || format_char(c),
+        };
+        if bad {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `c` is a format character (Unicode 16, general category Cf).
+fn format_char(c: char) -> bool {
+    matches!(u32::from(c),
+        0xAD | 0x600..=0x605 | 0x61C | 0x6DD | 0x70F | 0x890..=0x891 | 0x8E2 | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E
+        | 0x2060..=0x2064 | 0x2066..=0x206F | 0xFEFF | 0xFFF9..=0xFFFB | 0x110BD | 0x110CD | 0x13430..=0x1343F
+        | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F)
+}
+
 /// Whether `s` may go to a person as one of the words of a failure: no control character, no longer than `max` characters.
 fn plain(s: &str, max: usize) -> bool {
     !s.is_empty() && !s.contains(char::is_control) && s.chars().count() <= max
@@ -792,8 +853,15 @@ fn anew(verb: Verb, r: &Value) -> Value {
         if matches!(r["error"].as_str(), Some("unknown op" | "bad request")) {
             return fail("old", 3, OLD);
         }
+        if r["error"] == NOT_KEY_TRUSTED {
+            return fail("not_key_trusted", 3, NOT_KEYED);
+        }
         let error = r["error"].as_str().filter(|e| plain(e, 64)).map_or("failed".into(), snake);
         let code = r["code"].as_i64().filter(|c| *c != 0 && (HOST_CODES.contains(c) || *c == UNSURE_CODE));
+        // A code this does not know is the host's all the same: a send may have gone.
+        if code.is_none() && verb == Verb::Send && !r["code"].is_null() {
+            return unsure();
+        }
         let Some(code) = code else {
             let detail = if matches!(error.as_str(), "password_required" | "bad_password") { NOT_LOGGED_IN } else { REFUSED };
             return fail(&error, 3, detail);
@@ -842,6 +910,12 @@ pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyh
     let Op::AppCmd { verb, args } = op else { return finish(&mut s, &err("unknown op")).await };
     // One of a newer version.
     let Some(verb) = Verb::of_word(&verb) else { return finish(&mut s, &err("unknown op")).await };
+    // Words go to an app only from a device with a key of the owner's, as the trust record and the Host's settings.
+    if verb == Verb::Send && admit(&Asker { fp: peer.fp.as_ref(), server: false }, true).is_err() {
+        let r = err(NOT_KEY_TRUSTED);
+        log_request(state, peer, json!({"op": "app_cmd", "verb": verb.word()}), &r);
+        return finish(&mut s, &r).await;
+    }
     let approval = args["approval"].as_str().filter(|a| APPROVALS.contains(a));
     let who = Who { caller: term_id(&args["caller"]).map(Into::into), from: peer.id.clone(), approval: approval.map(Into::into), asks: false };
     let r = local(state, verb, &Value::Object(only(verb, &args)), &who, &at).await;
@@ -1756,8 +1830,11 @@ exit "$(cat "$d/app-$verb.code")"
         for (answer, error, code, detail) in [
             (json!({"error": "denied", "why": "denied", "said": null, "term": ME}), "denied", 6, DENIED.to_string()),
             (json!({"error": "denied", "why": "denied", "said": "先别发", "term": ME}), "denied", 6, format!("{DENIED}：先别发")),
-            (json!({"error": "denied", "why": "void", "term": ME}), "denied", 6, DENIED.to_string()),
-            (json!({"error": "denied", "why": "expired", "term": ME}), "denied", 6, DENIED.to_string()),
+            // Nobody said no: the card went (another ask took its place), or its time ran out.
+            (json!({"error": "denied", "why": "void", "term": ME}), "void", 3, "卡片被别的请求替掉了，这句话没发".to_string()),
+            (json!({"error": "denied", "why": "expired", "term": ME}), "expired", 7, "卡片过期了，用同样的参数再运行一次会重新请东家点头".to_string()),
+            (json!({"error": "denied", "why": "other", "term": ME}), "denied", 6, DENIED.to_string()),
+            (json!({"error": "denied", "term": ME}), "denied", 6, DENIED.to_string()),
             (json!({"error": "denied", "why": "off"}), "denied", 6, CARDS_OFF.to_string()),
             (json!({"error": "waiting", "term": ME}), "waiting", 7, WAITING.to_string()),
             (json!({"error": "too long"}), "too_long", 2, TOO_LONG.to_string()),
@@ -1948,5 +2025,127 @@ exit "$(cat "$d/app-$verb.code")"
             assert_eq!(asks(&mut a)[0]["hold"], hold);
             app(&a, read()).await;
         }
+    }
+
+    // ---- Final review fixes.
+
+    /// `op` served on `d` as from a device with the certificate `fp` (none: not key-trusted): its answer.
+    async fn served(d: &Dev, fp: Option<rapp_wire::Fp>, op: Op) -> Value {
+        use tokio::io::AsyncBufReadExt;
+        let (near, far) = tokio::io::duplex(1 << 16);
+        let peer = Peer { addr: "10.0.0.2:1".into(), name: None, id: Some(ID.into()), path: "lan", fp, guest: false };
+        let state = d.svc.state.clone();
+        let task = tokio::spawn(async move {
+            let _ = serve(&state, Box::new(near), &peer, op).await;
+        });
+        let mut line = String::new();
+        tokio::io::BufReader::new(far).read_line(&mut line).await.unwrap();
+        task.await.unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    fn app_op(verb: &str, args: Value) -> Op {
+        Op::AppCmd { verb: verb.into(), args }
+    }
+
+    /// A send is taken only from a device with a key of the owner's; a list, a wait and a read from any that logged in.
+    #[tokio::test]
+    async fn a_send_from_a_device_not_key_trusted_is_refused_there() {
+        let b = mac(OTHER, "Mac-B").await;
+        let send_op = || app_op("send", json!({"app": "claude", "text": SECRET, "chat": CHAT, "caller": ME, "approval": "approved"}));
+        assert_eq!(served(&b, None, send_op()).await, json!({"ok": false, "error": "not key-trusted"}));
+        assert!(asked(&b).is_empty());
+        assert_eq!(pending(&b), json!({}));
+        assert!(records(&b).is_empty());
+        assert_eq!(served(&b, None, app_op("ls", json!({}))).await["ok"], true);
+        assert_eq!(served(&b, None, app_op("wait", json!({"app": "claude", "seconds": 1}))).await["code"], 14);
+        assert_eq!(served(&b, None, app_op("read", json!({"app": "claude"}))).await["code"], 14);
+        assert_eq!(verbs(&asked(&b)), ["ls", "ls", "ls"]);
+        // One with a key: it goes.
+        let fp = b.svc.state.identity.fp;
+        assert_eq!(served(&b, Some(fp), send_op()).await["ok"], true);
+        assert_eq!(verbs(&asked(&b)), ["ls", "send"]);
+        // The access record says it was refused, and why.
+        let log = b.service_log();
+        let sends: Vec<Value> = log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|l| l["op"] == "app_cmd" && l["verb"] == "send").collect();
+        assert_eq!(sends.iter().map(|l| l["result"].clone()).collect::<Vec<_>>(), [json!("not key-trusted"), json!("ok")], "{log}");
+    }
+
+    /// Here, that refusal is one nothing was done for, in words a person reads.
+    #[test]
+    fn a_refusal_for_a_device_not_key_trusted_is_three() {
+        let r = anew(Verb::Send, &json!({"error": "not key-trusted"}));
+        assert_eq!(r, json!({"ok": false, "error": "not_key_trusted", "code": 3, "detail": "那台设备只接受你自己配好钥匙的设备发来的话"}));
+    }
+
+    /// A send refused there with a code this does not know may have gone all the same; anything else is three.
+    #[test]
+    fn a_send_refused_with_a_code_this_does_not_know_may_have_gone() {
+        for code in [json!(99), json!(0), json!(-1), json!(5), json!("11"), json!(1.5)] {
+            assert_eq!(anew(Verb::Send, &json!({"ok": false, "error": "new_thing", "code": code})), unsure(), "{code}");
+            let r = anew(Verb::Read, &json!({"ok": false, "error": "new_thing", "code": code}));
+            assert_eq!((&r["code"], &r["detail"]), (&json!(3), &json!(REFUSED)), "{code}");
+        }
+        // Without a code it is the service's there, which did nothing; a code it knows is that code.
+        assert_eq!(anew(Verb::Send, &json!({"error": "busy"}))["code"], 3);
+        assert_eq!(anew(Verb::Send, &json!({"ok": false, "error": "busy", "code": 11}))["code"], 11);
+    }
+
+    /// Once the host is started for a send, the reply read before is not given again, whatever comes of the send.
+    #[tokio::test]
+    async fn a_send_that_starts_the_host_drops_the_reply_kept_whatever_comes_of_it() {
+        let d = mac(ID, "Mac-A").await;
+        app(&d, send(SECRET)).await;
+        app(&d, read()).await;
+        assert_eq!(kept(&d)["claude-desktop"]["reply"], REPLY);
+        says(&d, "send", &json!({"ok": false, "error": "step", "detail": "x", "step": "paste"}), 13);
+        assert_eq!(app(&d, send("two")).await["code"], 13);
+        assert_eq!(kept(&d), json!({}));
+        assert_eq!(app(&d, read()).await["code"], 14);
+        // Nor when the host did not answer.
+        says(&d, "send", &sent(), 0);
+        app(&d, send(SECRET)).await;
+        app(&d, read()).await;
+        says_text(&d, "send", "not json\n", 0);
+        assert_eq!(app(&d, send("three")).await["code"], 4);
+        assert_eq!(kept(&d), json!({}));
+    }
+
+    /// A record of sends that cannot be read is no reason to send: one may be waiting to be read.
+    #[tokio::test]
+    async fn a_send_with_a_pending_record_that_cannot_be_read_is_not_made() {
+        let d = mac(ID, "Mac-A").await;
+        std::fs::create_dir_all(pending_path(&d).parent().unwrap()).unwrap();
+        std::fs::write(pending_path(&d), "{not json").unwrap();
+        let r = app(&d, send(SECRET)).await;
+        assert_eq!(r, json!({"ok": false, "error": "pending_unreadable", "code": 3, "detail": "待取记录读不出来，先不发", "device": ID}));
+        assert_eq!(verbs(&asked(&d)), ["ls"]);
+        assert_eq!(std::fs::read_to_string(pending_path(&d)).unwrap(), "{not json");
+    }
+
+    /// Words with what nobody sees on a card (bidi controls, zero-width characters, other format and control characters) are
+    /// refused before any card, here or for another device; new lines and tabs are words.
+    #[tokio::test]
+    async fn words_with_characters_nobody_sees_are_refused_before_any_card() {
+        const SAYS: &str = "这句话里有看不见的控制字符，去掉再发";
+        let (mut d, _) = mac_with(ID, "Mac-A").await;
+        for text in [
+            "a\u{202A}b", "a\u{202E}b", "a\u{2066}b", "a\u{2069}b", "a\u{200E}b", "a\u{200F}b", "a\u{061C}b", "a\u{200B}b", "a\u{200C}b",
+            "a\u{200D}b", "a\u{2060}b", "\u{FEFF}a", "a\u{2063}b", "a\u{0600}b", "a\u{E0041}b", "a\u{1b}[2Jb", "a\rb", "a\u{7}b", "a\u{85}b",
+        ] {
+            let r = app(&d, send(text)).await;
+            assert_eq!(r, json!({"ok": false, "error": "refused", "code": 2, "detail": SAYS, "device": ID}), "{text:?}");
+            assert!(asks(&mut d).is_empty(), "{text:?}");
+            assert_eq!(verbs(&asked(&d)), ["ls"], "{text:?}");
+        }
+        for text in ["第一行\n第二行\t缩进", "第一行\r\n第二行", "soft\u{00AD}hyphen"] {
+            assert_eq!(app(&d, send(text)).await["code"], 0, "{text:?}");
+            assert_eq!(asks(&mut d).len(), 1, "{text:?}");
+            app(&d, read()).await;
+        }
+        let (a, b) = two().await;
+        let r = app(&a, there(send("a\u{202E}b"))).await;
+        assert_eq!(r, far(json!({"ok": false, "error": "refused", "code": 2, "detail": SAYS})));
+        assert_eq!(verbs(&asked(&b)), ["ls"]);
     }
 }

@@ -4613,7 +4613,9 @@ async fn an_allowed_ask_types_into_no_terminal() {
         assert_eq!(std::fs::read(f).unwrap_or_default(), b"", "{f:?}");
     }
     let l = audit_lines(root.path()).pop().unwrap();
-    assert_eq!((&l["decision"], &l["via"], &l["text"], &l["who"]), (&json!("allowed_once"), &json!("app"), &json!("hello-from-ask"), &json!("person")), "{l}");
+    // The words are the service's record's only: the audit has what was decided, never the text.
+    assert_eq!((&l["decision"], &l["via"], &l["text"], &l["who"]), (&json!("allowed_once"), &json!("app"), &Value::Null, &json!("person")), "{l}");
+    assert!(!std::fs::read_dir(root.path().join("local/audit")).unwrap().any(|e| std::fs::read_to_string(e.unwrap().path()).unwrap().contains("hello-from-ask")));
     w.stop().await;
 }
 
@@ -4627,7 +4629,8 @@ async fn a_changed_text_is_a_new_card() {
     assert_eq!(one(&w, ask_req(Some(&me), false, "second words", 1)).await["error"], "waiting");
     let row = row_of(&w, &me).await;
     assert_eq!(row["ps"]["ask"]["text"], "second words", "{row}");
-    assert_eq!(audit_lines(root.path()).pop().unwrap()["decision"], "void", "the first card went");
+    let void = audit_lines(root.path()).pop().unwrap();
+    assert_eq!((&void["decision"], &void["text"]), (&json!("void"), &Value::Null), "the first card went, its words not written: {void}");
     assert_eq!(w.ask(person(&me, &row["ps"]["seq"], "Rapp-Allow-Once", None)).await, [json!({"ok": true})]);
     assert_eq!(one(&w, ask_req(Some(&me), false, "second words", 1)).await, json!({"ok": true}));
     // The first text was never allowed: a new card again.
@@ -4648,6 +4651,7 @@ async fn the_host_with_the_key_open_gets_no_card() {
     assert!(row_of(&w, &host).await["card"].is_null());
     let l = audit_lines(root.path()).pop().unwrap();
     assert_eq!((&l["decision"], &l["via"], &l["kind"], &l["by"], &l["host"]), (&json!("open"), &json!("app"), &json!([APP_KEY]), &json!([APP_KEY]), &json!(true)), "{l}");
+    assert_eq!((&l["text"], &l["whole"]), (&Value::Null, &Value::Null), "no words: {l}");
     // Asked not to use what is open (the app wants each one confirmed): a card all the same.
     assert_eq!(one(&w, ask_req(Some(&host), false, "hi", 1)).await["error"], "waiting");
     w.stop().await;
@@ -4819,5 +4823,44 @@ async fn the_same_ask_twice_at_once_is_one_card() {
     let (a, b) = tokio::join!(one(&w, ask_req(Some(&me), false, "hi", 2)), one(&w, ask_req(Some(&me), false, "hi", 2)));
     assert_eq!((&a["error"], &b["error"]), (&json!("waiting"), &json!("waiting")), "{a} {b}");
     assert!(audit_lines(root.path()).is_empty(), "nothing voided: {:?}", audit_lines(root.path()));
+    w.stop().await;
+}
+
+/// `req` asked on a connection of its own, kept open until its answer: the answer.
+fn held(w: &Worker, req: Value) -> JoinHandle<Value> {
+    let port = w.port;
+    tokio::spawn(async move {
+        let s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let (r, mut wr) = s.into_split();
+        wr.write_all(format!("{req}\n{TOKEN}\n").as_bytes()).await.unwrap();
+        let mut lines = BufReader::new(r).lines();
+        let l = timeout(Duration::from_secs(30), lines.next_line()).await.unwrap().unwrap().unwrap();
+        drop(wr);
+        serde_json::from_str::<Value>(&l).unwrap()
+    })
+}
+
+/// Another ask of the same terminal while the first still waits with its asker there: told a card waits, and the first card
+/// stays as it was. Allowed, it is the first that is told yes, and nothing else is: the other words have a card of their own.
+#[tokio::test]
+async fn another_ask_while_the_first_is_waited_on_is_asking() {
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let (_a, me) = window(&w, "me", CAT).await;
+    let first = held(&w, ask_req(Some(&me), false, "first words", 20));
+    let end = Instant::now() + Duration::from_secs(10);
+    while row_of(&w, &me).await["card"].is_null() {
+        assert!(Instant::now() < end, "no card");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(one(&w, ask_req(Some(&me), false, "second words", 1)).await, json!({"error": "asking"}));
+    let row = row_of(&w, &me).await;
+    assert_eq!(row["ps"]["ask"]["text"], "first words", "{row}");
+    assert!(audit_lines(root.path()).is_empty(), "nothing voided: {:?}", audit_lines(root.path()));
+    assert_eq!(w.ask(person(&me, &row["ps"]["seq"], "Rapp-Allow-Once", None)).await, [json!({"ok": true})]);
+    assert_eq!(first.await.unwrap(), json!({"ok": true}));
+    // The other words, run again: a card of their own, waiting.
+    assert_eq!(one(&w, ask_req(Some(&me), false, "second words", 1)).await["error"], "waiting");
+    assert_eq!(row_of(&w, &me).await["ps"]["ask"]["text"], "second words");
     w.stop().await;
 }
