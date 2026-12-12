@@ -4,10 +4,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../hub_client.dart';
 import '../labels.dart';
 import '../service_client.dart';
-import '../state/device_names.dart';
 import '../term/term_id.dart';
 import 'card_lines.dart';
 import 'controls.dart';
@@ -35,14 +33,13 @@ CardKind inboundKind(String app) => parseTermId(app) == null ? CardKind.gui : Ca
 CardLines inboundLines(String app, String title, {List<String> others = const []}) =>
     cardLines(title: title, kind: inboundKind(app), where: inboundTitle(app), others: others);
 
-/// Who is in: the name the center keeps for its id ([names]), a saved device's name (matched by id, as relayed
-/// sessions carry it), then the name the peer declared, then the peer as the service saw it.
-String inboundWho(ServiceSession s, List<HubHost> hosts, [DeviceNames? names]) {
-  final id = s.id;
-  final known = id == null ? null : names?.name(id);
-  if (known != null) return known;
-  for (final h in hosts) {
-    if (h.id == s.peer && h.name.isNotEmpty) return h.name;
+/// Who is in: what the app calls the device it gave as its id, or the peer (relayed sessions carry the id there), by
+/// [known] (`MainState.knownName`, the one name every place shows: the center's, else the saved one); then the name
+/// the peer declared; then the peer as the service saw it.
+String inboundWho(ServiceSession s, String? Function(String id) known) {
+  for (final id in [?s.id, s.peer]) {
+    final n = known(id);
+    if (n != null && n.isNotEmpty) return n;
   }
   final declared = s.name;
   return declared != null && declared.isNotEmpty ? declared : s.peer;
@@ -58,12 +55,12 @@ String inboundAge(Object? since, DateTime now) {
 }
 
 /// The card's second line.
-String inboundSubtitle(ServiceSession s, List<HubHost> hosts, DateTime now, [DeviceNames? names]) =>
-    inboundOthers(s, hosts, now, names).join(' · ');
+String inboundSubtitle(ServiceSession s, String? Function(String id) known, DateTime now) =>
+    inboundOthers(s, known, now).join(' · ');
 
 /// Who is in, for how long, and 传文件 when it carries files: the end of the card's second line.
-List<String> inboundOthers(ServiceSession s, List<HubHost> hosts, DateTime now, [DeviceNames? names]) =>
-    [inboundWho(s, hosts, names), inboundAge(s.since, now), if (s.side) '传文件'];
+List<String> inboundOthers(ServiceSession s, String? Function(String id) known, DateTime now) =>
+    [inboundWho(s, known), inboundAge(s.since, now), if (s.side) '传文件'];
 
 /// This machine's labels, and how to change them (over the local service): the 本机 column's cards show them and
 /// their menu changes them (spec §7.4).
@@ -89,22 +86,20 @@ class InboundGroup extends StatefulWidget {
   const InboundGroup({
     super.key,
     required this.sessions,
-    required this.hosts,
+    required this.known,
     required this.now,
     required this.onKick,
     this.labels,
-    this.names,
   });
   final List<ServiceSession> sessions;
-  final List<HubHost> hosts;
+
+  /// What the app calls a device, by id (`MainState.knownName`); null when nothing names it.
+  final String? Function(String id) known;
   final DateTime Function() now;
   final Future<void> Function(Object sid) onKick;
 
   /// Null while the service has not said (or predates labels): no label shows and there is no menu.
   final LocalLabels? labels;
-
-  /// The names the center keeps; null before there is any.
-  final DeviceNames? names;
 
   @override
   State<InboundGroup> createState() => _InboundGroupState();
@@ -185,8 +180,8 @@ class _InboundGroupState extends State<InboundGroup> {
           _InboundCard(
             session: s,
             title: inboundTitle(s.app),
-            others: inboundOthers(s, widget.hosts, now, widget.names),
-            spoken: '${inboundWho(s, widget.hosts, widget.names)}${s.side ? '，传文件' : ''}',
+            others: inboundOthers(s, widget.known, now),
+            spoken: '${inboundWho(s, widget.known)}${s.side ? '，传文件' : ''}',
             onKick: () => _kick(s.sid),
             labels: labels,
           ),

@@ -37,6 +37,27 @@ class SessionEntry {
   /// Live, and another macOS account has the device's screen: view only (multi-account §4.3).
   final bool viewOnly;
 
+  /// This entry with its device called [name] (the device was renamed).
+  SessionEntry withDevice(String name) => SessionEntry(
+        sid: sid,
+        id: id,
+        app: app,
+        appName: appName,
+        device: name,
+        path: path,
+        lamp: lamp,
+        bytesPerSecond: bytesPerSecond,
+        reason: reason,
+        takenOver: takenOver,
+        ps: ps,
+        inferred: inferred,
+        fg: fg,
+        label: label,
+        standby: standby,
+        openOn: openOn,
+        viewOnly: viewOnly,
+      );
+
   /// Where other apps have it open, `在 <设备名> 上开着`: a 别处开着 card; null for every other card.
   final String? openOn;
 
@@ -203,3 +224,15 @@ bool isDesktopApp(String app) => app.startsWith('desktop:');
 
 /// One of A's other screens (`desktop:<id>`): opened alongside `desktop:`, never listed on its own.
 bool isDesktopScreen(String app) => app.length > 8 && app.startsWith('desktop:');
+
+/// A desktop window's title as rApp shows it: the device sends `<computer> · 屏幕 N` (or just `屏幕 N`), with the
+/// computer's own name; the part before 屏幕 N becomes [device], the name the device goes by everywhere in the app
+/// (`MainState.deviceName`), so a device renamed in rApp is not called by its computer name (SF-261212-18). A title
+/// of another shape is left as it is.
+String desktopWindowTitle(String device, String title) {
+  final m = RegExp(r'(?:^|·\s*)(屏幕 \d+)\s*$').firstMatch(title.trim());
+  if (m == null) return title;
+  final screen = m.group(1)!;
+  final name = device.trim();
+  return name.isEmpty ? screen : '$name · $screen';
+}

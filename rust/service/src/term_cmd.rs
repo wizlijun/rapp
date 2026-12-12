@@ -691,6 +691,39 @@ pub(crate) mod tests {
         assert!(!line.contains("term-log") && !line.contains(ID), "{line}");
     }
 
+    /// SF-261212-18: a device renamed in the center goes by that name here too, and is still found by the
+    /// name it was added with.
+    #[tokio::test]
+    async fn another_device_goes_by_its_center_name() {
+        let mut d = dev(done).await;
+        let cache = json!({"store": "s", "names": {OTHER: {"name": "书房", "at": 1}}});
+        std::fs::write(d.dir.path().join("local/device-names.json"), cache.to_string()).unwrap();
+        for device in [json!(OTHER), json!("书房"), json!("mac-b")] {
+            let want = json!({"ok": false, "error": NO_KEY, "device": OTHER, "device_name": "书房"});
+            assert_eq!(d.ask(json!({"cmd": "term_ls", "device": device})).await, want, "{device}");
+        }
+        assert!(d.asked.try_recv().is_err(), "serve was asked");
+    }
+
+    /// SF-261212-18: a device that paired with this one goes by its center name in the share lists (and `rapp auth`),
+    /// matched by the id it gave in its hello; without one, by the name it paired with.
+    #[tokio::test]
+    async fn a_paired_device_goes_by_its_center_name() {
+        let d = dev(done).await;
+        let state = &d.svc.state;
+        let (b, pad) = (rapp_wire::Fp([7; 32]), rapp_wire::Fp([8; 32]));
+        state.paired.add_with_id(&b, "Mac-B", Some(OTHER)).unwrap();
+        state.paired.add(&pad, "iPad").unwrap();
+        assert_eq!(crate::pipe::paired_name(state, &b).as_deref(), Some("Mac-B"));
+        let cache = json!({"store": "s", "names": {OTHER: {"name": "书房", "at": 1}}});
+        std::fs::write(d.dir.path().join("local/device-names.json"), cache.to_string()).unwrap();
+        assert_eq!(crate::pipe::paired_name(state, &b).as_deref(), Some("书房"));
+        assert_eq!(crate::pipe::paired_name(state, &pad).as_deref(), Some("iPad"));
+        let r = crate::share_cmds::shares(state, &json!({"cmd": "shares"})).await;
+        let known: Vec<&str> = r["known"].as_array().expect("known").iter().filter_map(|k| k["name"].as_str()).collect();
+        assert!(known.contains(&"书房") && known.contains(&"iPad") && !known.contains(&"Mac-B"), "{r}");
+    }
+
     #[tokio::test]
     async fn another_device_is_not_asked_here() {
         let mut d = dev(done).await;

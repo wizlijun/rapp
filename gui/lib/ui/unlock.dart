@@ -91,12 +91,13 @@ Future<UnlockRequest?> showUnlockDialog(
   BuildContext context, {
   required UnlockStore store,
   required String device,
+  String? name,
   bool windows = false,
 }) => showDialog<UnlockRequest>(
   context: context,
   // Named, with its device: the phone form switch closes the old form's dialogs and asks this one again.
   routeSettings: RouteSettings(name: unlockDialogRoute, arguments: device),
-  builder: (_) => UnlockDialog(store: store, device: device, windows: windows),
+  builder: (_) => UnlockDialog(store: store, device: device, name: name, windows: windows),
 );
 
 /// The route name of [showUnlockDialog]; its arguments are the device id.
@@ -107,10 +108,14 @@ class UnlockDialog extends StatefulWidget {
     super.key,
     required this.store,
     required this.device,
+    this.name,
     this.windows = false,
   });
   final UnlockStore store;
   final String device;
+
+  /// What the device is called (`MainState.deviceName`); null: [device] itself.
+  final String? name;
   final bool windows;
 
   @override
@@ -214,7 +219,7 @@ class _UnlockDialogState extends State<UnlockDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('输入远程电脑 ${widget.device} 的系统密码'),
+          Text('输入远程电脑 ${widget.name ?? widget.device} 的系统密码'),
           const SizedBox(height: 12),
           SecureTextField(
             controller: _password,

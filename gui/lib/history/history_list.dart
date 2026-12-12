@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../ui/controls.dart';
 import '../ui/other_fold.dart';
+import '../ui/session_model.dart' show desktopWindowTitle, isDesktopApp;
 import '../ui/tab_chip.dart';
 import '../ui/tokens.dart';
 import 'input_history.dart';
@@ -25,6 +26,7 @@ class InputHistoryList extends StatefulWidget {
     this.inScope,
     this.resetToken = 0,
     this.clock = DateTime.now,
+    this.deviceName,
   });
 
   final InputHistory history;
@@ -49,6 +51,10 @@ class InputHistoryList extends StatefulWidget {
   final Object resetToken;
 
   final DateTime Function() clock;
+
+  /// What the app calls a device now, by id (`MainState.knownName`): a row names its device by it, so a device renamed
+  /// since shows its new name; null, or nothing known, keeps the name the record was written with.
+  final String? Function(String hostId)? deviceName;
 
   @override
   State<InputHistoryList> createState() => _InputHistoryListState();
@@ -314,8 +320,8 @@ class _HistoryRow extends StatelessWidget {
     final t = RappTokens.of(context);
     final e = entry, w = view.widget;
     final touch = touchPlatform(Theme.of(context).platform);
-    final title = e.windowTitle;
-    final where = [e.hostName, e.appName, if (title != null && title.isNotEmpty) title].join(' · ');
+    final (host, title) = historyPlace(e, w.deviceName);
+    final where = [host, e.appName, if (title != null && title.isNotEmpty) title].join(' · ');
     final lines = e.text.split('\n');
     final muted = TextStyle(color: t.muted);
     final small = TextStyle(color: t.muted, fontSize: t.textSize - 1);
@@ -403,4 +409,15 @@ class _HistoryRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The device and window a history row names: the device by what the app calls it now ([deviceName]), else by the name
+/// [e] was written with; a desktop's window title (`<computer> · 屏幕 N`) by that same name (SF-261212-18).
+(String, String?) historyPlace(InputEntry e, String? Function(String hostId)? deviceName) {
+  final known = e.hostId.isEmpty ? null : deviceName?.call(e.hostId);
+  final host = known == null || known.isEmpty ? e.hostName : known;
+  final slash = e.session.indexOf('/');
+  final app = slash < 0 ? '' : e.session.substring(slash + 1);
+  final title = e.windowTitle;
+  return (host, title != null && isDesktopApp(app) ? desktopWindowTitle(host, title) : title);
 }
