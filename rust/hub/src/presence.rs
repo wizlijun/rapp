@@ -70,7 +70,7 @@ impl Hub {
     }
 
     /// Stops all that is watched on host `id`.
-    async fn stop_watches(&self, id: &str) {
+    pub(crate) async fn stop_watches(&self, id: &str) {
         terms::stop_watch(self, id);
         crate::labels::stop_watch(self, id);
         crate::components::stop_watch(self, id);
@@ -86,6 +86,8 @@ pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
     let mut last: HashMap<String, bool> = HashMap::new();
     let mut wake = hub.net.wake.subscribe();
     let mut pause = hub.pause_watch();
+    // A device the user folded in an earlier run is not probed at start either.
+    hub.folded_ready().await;
     loop {
         // The network changed (`Hub::rebind`), or a quiet pause ended: a round now, and the next one
         // `every` after it. A host asked for out of the round (`Hub::presence_now`): that host now, and
@@ -119,6 +121,11 @@ pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
             if hub.quiet() {
                 break;
             }
+            // Folded in the GUI: left alone; when it is opened again its first report counts as a change.
+            if hub.folded(&host.id) {
+                last.remove(&host.id);
+                continue;
+            }
             // A host a session waits for is asked by its watch, on its own cadence.
             if hub.probe_halt.lock().unwrap().contains(&host.id) || hub.watches.has(&host.id) {
                 continue;
@@ -127,9 +134,9 @@ pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
             if hub.quiet() || r.as_ref().is_err_and(crate::pause::is_background) {
                 break;
             }
-            if hub.hosts.get(&host.id).is_none() {
+            if hub.hosts.get(&host.id).is_none() || hub.folded(&host.id) {
                 last.remove(&host.id);
-                continue; // removed while the probe was in flight
+                continue; // removed or folded while the probe was in flight: no watch starts, nothing is said
             }
             let online = online(&r);
             if online {

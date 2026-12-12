@@ -22,6 +22,7 @@ fn opts(home: &Path, log: rapp_net::log::Log) -> Opts {
         // No maps file: nothing listens, but every ask is logged.
         map_ports: Some((29790, 4)),
         quiet_paused: true,
+        wait_folded: false,
     }
 }
 

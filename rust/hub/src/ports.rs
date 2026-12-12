@@ -236,7 +236,9 @@ impl HubPorts {
 
     /// Asks every known device for its shares, at once, and puts each answer in the table; then maps the center
     /// services the relay listed on devices that are not known.
-    async fn ask_all(self: &Arc<Self>) {
+    /// A device folded in the GUI (`hub`'s list) is not asked: its maps stay as they are, as those of one that does not
+    /// answer, so a share in use (the center service's) goes on working.
+    async fn ask_all(self: &Arc<Self>, hub: &Hub) {
         let centers = self.relay.lock().unwrap().list.clone();
         if let Some(mut ids) = rapp_ports::known_ids(&self.home) {
             self.seen.lock().unwrap().retain(|id, _| ids.contains(id));
@@ -247,7 +249,7 @@ impl HubPorts {
         self.taken(self.maps.start(None, &self.serve()));
         let hosts = rapp_ports::known_hosts(&self.home);
         let mut asks = tokio::task::JoinSet::new();
-        for h in &hosts {
+        for h in hosts.iter().filter(|h| !hub.folded(&h.id)) {
             let (me, id) = (self.clone(), h.id.clone());
             asks.spawn(async move {
                 let s = rapp_conn::settings::load(&me.home);
@@ -268,6 +270,7 @@ impl HubPorts {
                 (id, listed, got.ok().and_then(Result::ok))
             });
         }
+        let asked = asks.len();
         let mut answered = 0;
         let serve = self.serve();
         while let Some(Ok((id, listed, got))) = asks.join_next().await {
@@ -300,7 +303,7 @@ impl HubPorts {
             self.kinds.lock().unwrap().insert((id.clone(), *port), "state".into());
             rapp_ports::ensure_all(&self.maps, id, &[(*port, None)], &avoid, &[], &serve).await;
         }
-        self.log.event(Lvl::Info, "ports_asked", json!({"asked": hosts.len(), "answered": answered}));
+        self.log.event(Lvl::Info, "ports_asked", json!({"asked": asked, "answered": answered}));
     }
 
     /// The `ports` event and log line, when the table is not what was told last.
@@ -350,6 +353,8 @@ pub(crate) async fn run(hub: Arc<Hub>, ports: Arc<HubPorts>) {
     let mut wake = hub.net.wake.subscribe();
     let mut pause = hub.pause_watch();
     let mut backoff = Backoff::default();
+    // A device folded in an earlier run is not asked at start either.
+    hub.folded_ready().await;
     loop {
         tokio::select! {
             _ = tick.tick() => {}
@@ -371,7 +376,7 @@ pub(crate) async fn run(hub: Arc<Hub>, ports: Arc<HubPorts>) {
         if hub.quiet() {
             continue;
         }
-        ports.ask_all().await;
+        ports.ask_all(&hub).await;
         ports.tell(&hub).await;
     }
 }
