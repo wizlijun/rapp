@@ -2676,7 +2676,7 @@ class MainState extends ChangeNotifier {
 
   // ---- clipboard (SF-261212-04) ----
   bool _appInFront = true;
-  (Object?, Object?, bool) _clipboardSent = (null, null, false);
+  (Object?, Object?, bool, bool) _clipboardSent = (null, null, false, false);
   Object? _termInUse;
   AppLifecycleListener? _clipboardLife;
 
@@ -2708,10 +2708,11 @@ class MainState extends ChangeNotifier {
         }
       }
     }
+    final canSet = sid != null && probes[r?.id]?.apps?.capabilities?['clip_set'] == true;
     final ctrlKeys = sid != null && deviceOs(r!.id) == DeviceOs.windows;
-    if ((sid, carrier, ctrlKeys) == _clipboardSent) return;
-    _clipboardSent = (sid, carrier, ctrlKeys);
-    p.clipboardActive(sid, carrier: carrier, ctrlKeys: ctrlKeys);
+    if ((sid, carrier, canSet, ctrlKeys) == _clipboardSent) return;
+    _clipboardSent = (sid, carrier, canSet, ctrlKeys);
+    p.clipboardActive(sid, carrier: carrier, canSet: canSet, ctrlKeys: ctrlKeys);
   }
 
   // ---- phone form ----
