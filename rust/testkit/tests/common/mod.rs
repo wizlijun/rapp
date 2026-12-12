@@ -560,6 +560,7 @@ impl Hub {
             map_ports,
             quiet_paused,
             await_folded: false,
+            marker_dir: home.join("config"),
         };
         let task = tokio::spawn(rapp_hub::run(opts, cmd_r, out_w));
         Hub { w: cmd_w, lines: BufReader::new(out_r).lines(), task, home: home.to_path_buf(), paths: Vec::new(), nets: Vec::new() }

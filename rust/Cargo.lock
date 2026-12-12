@@ -2185,6 +2185,7 @@ dependencies = [
  "anyhow",
  "quinn",
  "rand 0.9.5",
+ "rapp-applock",
  "rapp-conn",
  "rapp-net",
  "rapp-ports",
@@ -2201,10 +2202,12 @@ dependencies = [
 name = "rapp-hub-ffi"
 version = "0.15.205"
 dependencies = [
+ "rapp-applock",
  "rapp-hub",
  "rapp-net",
  "rapp-ports",
  "rapp-speech-xasr",
+ "serde_json",
  "tempfile",
  "tokio",
 ]

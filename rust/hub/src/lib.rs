@@ -11,6 +11,7 @@ mod host_profile;
 mod host_settings;
 mod hosts;
 mod labels;
+mod lock;
 mod link;
 mod netmon;
 mod pause;
@@ -72,6 +73,9 @@ pub struct Opts {
     /// The GUI says which devices it folded (`folded`): the first presence round and the first ask for shares wait
     /// for that, at most [`FOLDED_WAIT`], so a device folded last time is not dialed at start.
     pub await_folded: bool,
+    /// Where `wiping.json` and the `public` mark live, outside the data root: `rapp_net::config::platform_config_dir()` on a PC,
+    /// the data root's parent in an app with no service (`owns_access`).
+    pub marker_dir: PathBuf,
 }
 
 /// How long the first rounds wait for `folded` with [`Opts::await_folded`].
@@ -137,6 +141,7 @@ pub(crate) struct Hub {
     /// B's self-declared name in `auth` (spec §2): this machine's hostname.
     name: RwLock<String>,
     owns_access: bool,
+    marker_dir: PathBuf,
     embed_only: bool,
     log_dir: Option<PathBuf>,
     dual_stack: bool,
@@ -296,6 +301,7 @@ where
         log: opts.log,
         name: RwLock::new(opts.name.clone().unwrap_or_else(rapp_net::config::hostname)),
         owns_access: opts.owns_access,
+        marker_dir: opts.marker_dir,
         embed_only: opts.embed_only,
         log_dir: opts.log_dir,
         dual_stack: opts.dual_stack,
@@ -690,6 +696,13 @@ impl Hub {
                 return Ok(None);
             }
             Some("no_lock") => services::no_lock(self, v).await?,
+            Some(
+                c @ ("lock_status" | "lock_setup" | "lock_check" | "lock_quick_passed" | "lock_change" | "lock_off" | "lock_owner"
+                | "lock_quick" | "wipe"),
+            ) => match lock::command(self, c, v, req).await? {
+                Some(ev) => ev,
+                None => return Ok(None),
+            },
             _ => bail!("unknown cmd"),
         }))
     }

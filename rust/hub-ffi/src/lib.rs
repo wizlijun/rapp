@@ -187,6 +187,15 @@ fn start_hub(home: *const c_char, log_dir: *const c_char, name: *const c_char, o
         return -1;
     }
     let (Some(home), Some(log_dir), Some(name)) = (text(home), text(log_dir), text(name)) else { return -2 };
+    let log = Log::file(&PathBuf::from(&log_dir), "hub.log");
+    // `home` is the data root's `local/`; the marks live one level above the data root.
+    let marker_dir = PathBuf::from(&home).parent().and_then(|root| root.parent()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(&home));
+    // An interrupted wipe is finished before the hub starts: it must not come up as the old device.
+    if let Some(left) = rapp_applock::wipe::resume_if_marked(&marker_dir).filter(|l| !l.is_empty()) {
+        log.msg(Lvl::Error, format_args!("previous wipe unfinished: {}", left.join("; ")));
+        log.flush();
+        return -5;
+    }
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread().enable_all().thread_name("rapp-hub").build() else {
         return -3;
     };
@@ -208,7 +217,6 @@ fn start_hub(home: *const c_char, log_dir: *const c_char, name: *const c_char, o
             out.line(line);
         }
     });
-    let log = Log::file(&PathBuf::from(&log_dir), "hub.log");
     let opts = rapp_hub::Opts {
         home: PathBuf::from(home),
         bin_dir: None,
@@ -226,6 +234,7 @@ fn start_hub(home: *const c_char, log_dir: *const c_char, name: *const c_char, o
         // its connections and lets the system suspend it.
         quiet_paused: cfg!(target_os = "android"),
         await_folded: true,
+        marker_dir,
     };
     let exited = Arc::new(AtomicBool::new(false));
     let done = exited.clone();
@@ -376,6 +385,33 @@ mod tests {
         assert_eq!(send("{\"cmd\":\"hosts\"}\n"), 0);
         assert!(wait_for(hosts, Duration::from_secs(5)), "hosts answer after restart");
         rapp_hub_stop();
+    }
+
+    #[test]
+    fn an_unfinished_wipe_is_finished_before_start_and_a_leftover_stops_it() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("root");
+        std::fs::create_dir_all(root.join("local")).unwrap();
+        std::fs::create_dir_all(root.join("shared")).unwrap();
+        // Marks sit one level above the data root.
+        let marks = rapp_applock::wipe::Places {
+            data_root: root.clone(),
+            marker_dir: t.path().to_path_buf(),
+            log_dir: t.path().join("logs"),
+            legacy_dir: t.path().join("legacy"),
+        };
+        std::fs::write(t.path().join("wiping.json"), serde_json::to_vec(&marks).unwrap()).unwrap();
+        let home = root.join("local");
+        // The hub starts after the wipe is done; the old data is gone, the mark too.
+        assert_eq!(start_named(&home, &t.path().join("logs"), "test"), 0);
+        rapp_hub_stop();
+        assert!(!root.join("shared").exists());
+        assert!(!t.path().join("wiping.json").exists());
+        // A marker that cannot be followed: no start.
+        std::fs::write(t.path().join("wiping.json"), "{half").unwrap();
+        assert_eq!(start_named(&home, &t.path().join("logs"), "test"), -5);
+        assert!(HUB.lock().unwrap_or_else(|e| e.into_inner()).is_none());
     }
 
     #[test]

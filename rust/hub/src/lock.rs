@@ -1,0 +1,230 @@
+//! The app lock's commands for the GUI (app-lock spec): `lock_*` and `wipe`. The rules and the wiping are
+//! `rapp-applock`'s; this is the hub's JSON around them. The password is read from the command and used; it is
+//! never logged and never in an `error` event.
+//!
+//! A hub that owns access (the app on a phone: no service process) wipes by itself, in `lock_check`'s fifth wrong
+//! password on a public device and in `wipe`. On a PC a service runs and must not be deleted under: the GUI hands
+//! that over to `rapp wipe --yes`, and `lock_check` only says `wipe`.
+
+use crate::Hub;
+use anyhow::{bail, Context, Result};
+use rapp_applock::wipe::{self, Places};
+use rapp_applock::{Checked, Lock, Owner, PinError, State, Status};
+use serde_json::{json, Value};
+use std::path::Path;
+use std::sync::Arc;
+
+const NO_ID: &str = "这台还没有设备 ID";
+
+/// The device ID the lock is tied to: `id` in `<local>/service.json`.
+fn device_id(local: &Path) -> Option<String> {
+    let v: Value = serde_json::from_slice(&std::fs::read(local.join("service.json")).ok()?).ok()?;
+    match &v["id"] {
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn owner_name(o: Option<Owner>) -> Value {
+    match o {
+        Some(Owner::Mine) => json!("mine"),
+        Some(Owner::Public) => json!("public"),
+        Some(Owner::Skipped) => json!("skipped"),
+        None => Value::Null,
+    }
+}
+
+fn state_name(s: State) -> &'static str {
+    match s {
+        State::None => "none",
+        State::Skipped => "skipped",
+        State::Locked => "locked",
+        State::Waiting => "waiting",
+        State::Broken => "broken",
+    }
+}
+
+fn lock_event(s: &Status, public: bool) -> Value {
+    json!({
+        "event": "lock", "state": state_name(s.state), "owner": owner_name(s.owner), "fails": s.fails,
+        "wait_secs": s.wait_secs, "lock_after_secs": s.lock_after_secs, "quick": s.quick, "public": public,
+    })
+}
+
+fn checked_event(c: Checked) -> Value {
+    let mut ev = json!({"event": "lock_checked", "wiped": false});
+    match c {
+        Checked::Open => ev["result"] = json!("open"),
+        Checked::Wrong { left_before_wait } => {
+            ev["result"] = json!("wrong");
+            ev["left"] = json!(left_before_wait);
+        }
+        Checked::Waiting { secs } => {
+            ev["result"] = json!("waiting");
+            ev["wait_secs"] = json!(secs);
+        }
+        Checked::Wipe => ev["result"] = json!("wipe"),
+        Checked::Broken => ev["result"] = json!("broken"),
+        Checked::NotAllowed => ev["result"] = json!("not_allowed"),
+    }
+    ev
+}
+
+/// A password that breaks the rules, in the words the GUI matches on.
+fn rules(pin: &str) -> Result<()> {
+    match rapp_applock::check_rules(pin) {
+        Ok(_) => Ok(()),
+        Err(PinError::TooShort) => bail!("too short"),
+        Err(PinError::TooLong) => bail!("too long"),
+    }
+}
+
+fn owner_of(v: &Value) -> Result<Owner> {
+    match v.get("owner").and_then(Value::as_str) {
+        Some("mine") => Ok(Owner::Mine),
+        Some("public") => Ok(Owner::Public),
+        Some("skipped") => Ok(Owner::Skipped),
+        _ => bail!("bad owner"),
+    }
+}
+
+impl Hub {
+    fn places(&self) -> Places {
+        let home = self.at_home().0;
+        Places {
+            data_root: home.parent().map(Path::to_path_buf).unwrap_or_else(|| home.clone()),
+            marker_dir: self.marker_dir.clone(),
+            // No log dir given (tests): a place that is not there.
+            log_dir: self.log_dir.clone().unwrap_or_else(|| self.marker_dir.join("no-logs")),
+            // An app with no service has no older place to migrate from.
+            legacy_dir: self.marker_dir.join("no-legacy"),
+        }
+    }
+
+    fn set_public(&self, on: bool) -> Result<()> {
+        wipe::set_public(&self.marker_dir, on)
+    }
+
+    fn public(&self) -> bool {
+        wipe::is_public(&self.marker_dir)
+    }
+}
+
+/// The lock of this device. Without a device ID there is none to check against: that is an error, except where
+/// nothing is locked (then `Lock` never looks at it).
+fn lock_of(hub: &Hub) -> Result<Lock> {
+    let local = hub.at_home().0;
+    match device_id(&local) {
+        Some(id) => Ok(Lock::new(&local, &id)),
+        None => {
+            let none = Lock::new(&local, "");
+            if matches!(none.status().state, State::None | State::Skipped) {
+                Ok(none)
+            } else {
+                bail!(NO_ID)
+            }
+        }
+    }
+}
+
+/// The wipe a hub that owns the device does itself; what was left (empty: done).
+async fn wipe_here(hub: &Arc<Hub>) -> Result<Vec<String>> {
+    let places = hub.places();
+    let left = tokio::task::spawn_blocking(move || wipe::run(&places)).await.context("wipe")?;
+    hub.log.event(rapp_net::log::Lvl::Info, "wiped", json!({"left": left.len()}));
+    Ok(left)
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+    tokio::task::spawn_blocking(f).await.context("lock")
+}
+
+/// What a check came to: on a hub that owns the device, a `Wipe` is done here.
+async fn checked(hub: &Arc<Hub>, c: Checked) -> Result<Value> {
+    let mut ev = checked_event(c);
+    if c == Checked::Wipe && hub.owns_access {
+        let left = wipe_here(hub).await?;
+        ev["wiped"] = json!(left.is_empty());
+        ev["failed"] = json!(left);
+    }
+    Ok(ev)
+}
+
+pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value, req: &Option<Value>) -> Result<Option<Value>> {
+    let s = |k: &str| v.get(k).and_then(Value::as_str).with_context(|| format!("missing {k}"));
+    let b = |k: &str| v.get(k).and_then(Value::as_bool).with_context(|| format!("missing {k}"));
+    let home = hub.at_home().0;
+    match cmd {
+        "lock_status" => {
+            let st = blocking(move || Lock::new(&home, "").status()).await?;
+            Ok(Some(lock_event(&st, hub.public())))
+        }
+        "lock_setup" => {
+            let owner = owner_of(v)?;
+            let pin = v.get("pin").and_then(Value::as_str).map(str::to_string);
+            if let Some(p) = &pin {
+                rules(p)?;
+            }
+            let id = device_id(&home).context(NO_ID)?;
+            let lock = Lock::new(&home, &id);
+            blocking(move || lock.setup(owner, pin.as_deref())).await??;
+            hub.set_public(owner == Owner::Public)?;
+            let st = lock_of(hub)?.status();
+            Ok(Some(lock_event(&st, hub.public())))
+        }
+        "lock_check" | "lock_quick_passed" => {
+            let lock = lock_of(hub)?;
+            let c = if cmd == "lock_check" {
+                let pin = s("pin")?.to_string();
+                blocking(move || lock.check(&pin)).await?
+            } else {
+                blocking(move || lock.quick_passed()).await?
+            };
+            Ok(Some(checked(hub, c).await?))
+        }
+        "lock_change" | "lock_off" | "lock_owner" | "lock_quick" => {
+            let lock = lock_of(hub)?;
+            let done = match cmd {
+                "lock_change" => {
+                    let (old, new) = (s("old")?.to_string(), s("new")?.to_string());
+                    rules(&new)?;
+                    blocking(move || lock.change(&old, &new)).await??
+                }
+                "lock_off" => {
+                    let pin = s("pin")?.to_string();
+                    let ok = blocking(move || lock.off(&pin)).await??;
+                    // A device without a lock is nobody's public machine.
+                    if ok {
+                        hub.set_public(false)?;
+                    }
+                    ok
+                }
+                "lock_owner" => {
+                    let (owner, pin) = (owner_of(v)?, s("pin")?.to_string());
+                    let ok = blocking(move || lock.set_owner(owner, &pin)).await??;
+                    if ok {
+                        hub.set_public(owner == Owner::Public)?;
+                    }
+                    ok
+                }
+                _ => {
+                    let (on, pin) = (b("on")?, s("pin")?.to_string());
+                    blocking(move || lock.set_quick(on, &pin)).await??
+                }
+            };
+            hub.emit(json!({"event": "lock_done", "ok": done}), req).await;
+            let st = lock_of(hub)?.status();
+            hub.emit(lock_event(&st, hub.public()), &None).await;
+            Ok(None)
+        }
+        "wipe" => {
+            if !hub.owns_access {
+                bail!("wipe goes through rapp wipe");
+            }
+            let left = wipe_here(hub).await?;
+            Ok(Some(json!({"event": "wiped", "failed": left})))
+        }
+        _ => bail!("unknown cmd"),
+    }
+}

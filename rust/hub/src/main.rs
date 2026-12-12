@@ -11,6 +11,12 @@ async fn main() {
         eprintln!("usage: rapp-hub   (JSON lines on stdin/stdout; data root: $RAPP_HOME, data-root pointer or ~/rapp)");
         std::process::exit(2);
     }
+    // An interrupted wipe is finished before anything else, the data migration included: it would bring the old data back.
+    let marker_dir = rapp_net::config::platform_config_dir();
+    if let Some(left) = rapp_applock::wipe::resume_if_marked(&marker_dir).filter(|l| !l.is_empty()) {
+        eprintln!("rapp-hub: 上一次清除没做完：{}", left.join("；"));
+        std::process::exit(1);
+    }
     let root = rapp_net::config::home();
     if let Err(e) = rapp_net::datadir::prepare(&root, &rapp_net::config::legacy_dir()) {
         eprintln!("rapp-hub: 数据目录 {}: {e:#}", root.display());
@@ -32,6 +38,7 @@ async fn main() {
         map_ports: None,
         quiet_paused: false,
         await_folded: true,
+        marker_dir,
     };
     if let Err(e) = rapp_hub::run(opts, tokio::io::stdin(), tokio::io::stdout()).await {
         log.msg(Lvl::Error, format_args!("{e:#}"));

@@ -1,0 +1,260 @@
+//! The app lock's commands (`lock_*`, `wipe`) over in-memory pipes.
+
+use rapp_hub::{Opts, UpgradeTimes};
+use serde_json::{json, Value};
+use std::path::Path;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
+
+struct H {
+    w: DuplexStream,
+    lines: Lines<BufReader<DuplexStream>>,
+}
+
+/// `root/local` is the hub's home, as in the app; the marks go in `cfg`.
+struct Dirs {
+    _t: tempfile::TempDir,
+    root: std::path::PathBuf,
+    cfg: std::path::PathBuf,
+    logs: std::path::PathBuf,
+}
+
+fn dirs() -> Dirs {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("root");
+    let cfg = t.path().join("cfg");
+    let logs = t.path().join("logs");
+    std::fs::create_dir_all(root.join("local")).unwrap();
+    std::fs::write(root.join("local/service.json"), r#"{"id":"123456789"}"#).unwrap();
+    Dirs { _t: t, root, cfg, logs }
+}
+
+fn start(d: &Dirs, owns_access: bool) -> H {
+    let o = Opts {
+        home: d.root.join("local"),
+        bin_dir: None,
+        log: rapp_net::log::Log::file(&d.logs, "hub.log"),
+        presence_every: None,
+        upgrade: UpgradeTimes::default(),
+        name: Some("t".into()),
+        owns_access,
+        embed_only: false,
+        dual_stack: false,
+        log_dir: Some(d.logs.clone()),
+        map_ports: None,
+        quiet_paused: false,
+        await_folded: false,
+        marker_dir: d.cfg.clone(),
+    };
+    let (cmd_r, w) = tokio::io::duplex(1 << 16);
+    let (out_r, out_w) = tokio::io::duplex(1 << 16);
+    tokio::spawn(rapp_hub::run(o, cmd_r, out_w));
+    H { w, lines: BufReader::new(out_r).lines() }
+}
+
+impl H {
+    async fn send(&mut self, v: Value) {
+        self.w.write_all(format!("{v}\n").as_bytes()).await.unwrap();
+    }
+    async fn next(&mut self) -> Value {
+        let l = tokio::time::timeout(Duration::from_secs(60), self.lines.next_line()).await.unwrap().unwrap().unwrap();
+        serde_json::from_str(&l).unwrap()
+    }
+    async fn ask(&mut self, v: Value) -> Value {
+        self.send(v).await;
+        self.next().await
+    }
+    /// A command that answers `lock_done` and then the `lock` it left.
+    async fn done(&mut self, v: Value) -> (Value, Value) {
+        self.send(v).await;
+        (self.next().await, self.next().await)
+    }
+}
+
+fn public(cfg: &Path) -> bool {
+    cfg.join("public").is_file()
+}
+
+#[tokio::test]
+async fn status_setup_and_check() {
+    let d = dirs();
+    let mut h = start(&d, false);
+    let ev = h.ask(json!({"cmd":"lock_status","req":1})).await;
+    assert_eq!(ev["event"], "lock");
+    assert_eq!(ev["req"], 1);
+    assert_eq!(ev["state"], "none");
+    assert_eq!(ev["owner"], Value::Null);
+    for k in ["fails", "wait_secs", "lock_after_secs", "quick", "public"] {
+        assert!(ev.get(k).is_some(), "{k} in {ev}");
+    }
+
+    let ev = h.ask(json!({"cmd":"lock_setup","owner":"mine","pin":"abc"})).await;
+    assert_eq!((ev["event"].as_str(), ev["error"].as_str()), (Some("error"), Some("too short")));
+    let ev = h.ask(json!({"cmd":"lock_setup","owner":"mine","pin":"x".repeat(21)})).await;
+    assert_eq!(ev["error"], "too long");
+
+    let ev = h.ask(json!({"cmd":"lock_setup","owner":"mine","pin":"hunter22"})).await;
+    assert_eq!((ev["event"].as_str(), ev["state"].as_str(), ev["owner"].as_str()), (Some("lock"), Some("locked"), Some("mine")));
+    assert_eq!(ev["lock_after_secs"], 300);
+    assert_eq!(ev["public"], false);
+
+    // Each check counts once.
+    let a = h.ask(json!({"cmd":"lock_check","pin":"nope1","req":7})).await;
+    assert_eq!((a["event"].as_str(), a["result"].as_str(), a["left"].as_u64(), a["req"].as_u64()), (Some("lock_checked"), Some("wrong"), Some(4), Some(7)));
+    let b = h.ask(json!({"cmd":"lock_check","pin":"nope2"})).await;
+    assert_eq!(b["left"], 3);
+    let ev = h.ask(json!({"cmd":"lock_status"})).await;
+    assert_eq!(ev["fails"], 2);
+    let ok = h.ask(json!({"cmd":"lock_check","pin":"hunter22"})).await;
+    assert_eq!((ok["result"].as_str(), ok["wiped"].as_bool()), (Some("open"), Some(false)));
+    let ev = h.ask(json!({"cmd":"lock_status"})).await;
+    assert_eq!(ev["fails"], 0);
+}
+
+#[tokio::test]
+async fn two_checks_sent_together_are_two_checks() {
+    let d = dirs();
+    let mut h = start(&d, false);
+    h.ask(json!({"cmd":"lock_setup","owner":"mine","pin":"hunter22"})).await;
+    h.send(json!({"cmd":"lock_check","pin":"bad-one"})).await;
+    h.send(json!({"cmd":"lock_check","pin":"bad-two"})).await;
+    let mut lefts = [h.next().await["left"].as_u64().unwrap(), h.next().await["left"].as_u64().unwrap()];
+    lefts.sort();
+    assert_eq!(lefts, [3, 4]);
+}
+
+#[tokio::test]
+async fn the_rest_of_the_commands_and_the_public_mark() {
+    let d = dirs();
+    let mut h = start(&d, false);
+    h.ask(json!({"cmd":"lock_setup","owner":"mine","pin":"hunter22"})).await;
+
+    // A wrong password is a not ok, then the status.
+    let (done, lock) = h.done(json!({"cmd":"lock_owner","owner":"public","pin":"wrong-pin","req":3})).await;
+    assert_eq!((done["event"].as_str(), done["ok"].as_bool(), done["req"].as_u64()), (Some("lock_done"), Some(false), Some(3)));
+    assert_eq!(lock["event"], "lock");
+    assert!(!public(&d.cfg));
+
+    let (done, lock) = h.done(json!({"cmd":"lock_owner","owner":"public","pin":"hunter22"})).await;
+    assert_eq!(done["ok"], true);
+    assert_eq!((lock["owner"].as_str(), lock["public"].as_bool(), lock["lock_after_secs"].as_u64()), (Some("public"), Some(true), Some(60)));
+    assert!(public(&d.cfg));
+
+    let (done, lock) = h.done(json!({"cmd":"lock_owner","owner":"mine","pin":"hunter22"})).await;
+    assert_eq!((done["ok"].as_bool(), lock["public"].as_bool()), (Some(true), Some(false)));
+    assert!(!public(&d.cfg));
+
+    let (done, lock) = h.done(json!({"cmd":"lock_quick","on":true,"pin":"hunter22"})).await;
+    assert_eq!((done["ok"].as_bool(), lock["quick"].as_bool()), (Some(true), Some(true)));
+    let q = h.ask(json!({"cmd":"lock_quick_passed"})).await;
+    assert_eq!((q["event"].as_str(), q["result"].as_str()), (Some("lock_checked"), Some("open")));
+
+    let (done, _) = h.done(json!({"cmd":"lock_change","old":"hunter22","new":"correct horse"})).await;
+    assert_eq!(done["ok"], true);
+    let ev = h.ask(json!({"cmd":"lock_change","old":"correct horse","new":"ab"})).await;
+    assert_eq!(ev["error"], "too short");
+    assert_eq!(h.ask(json!({"cmd":"lock_check","pin":"hunter22"})).await["result"], "wrong");
+    assert_eq!(h.ask(json!({"cmd":"lock_check","pin":"correct horse"})).await["result"], "open");
+
+    // Off clears the public mark too.
+    h.done(json!({"cmd":"lock_owner","owner":"public","pin":"correct horse"})).await;
+    assert!(public(&d.cfg));
+    let (done, lock) = h.done(json!({"cmd":"lock_off","pin":"correct horse"})).await;
+    assert_eq!((done["ok"].as_bool(), lock["state"].as_str(), lock["public"].as_bool()), (Some(true), Some("skipped"), Some(false)));
+    assert!(!public(&d.cfg));
+}
+
+#[tokio::test]
+async fn waiting_and_not_allowed_are_told() {
+    let d = dirs();
+    let mut h = start(&d, false);
+    h.ask(json!({"cmd":"lock_setup","owner":"mine","pin":"hunter22"})).await;
+    // Face/fingerprint is off until asked for.
+    assert_eq!(h.ask(json!({"cmd":"lock_quick_passed"})).await["result"], "not_allowed");
+    for _ in 0..4 {
+        assert_eq!(h.ask(json!({"cmd":"lock_check","pin":"nope1"})).await["result"], "wrong");
+    }
+    let w = h.ask(json!({"cmd":"lock_check","pin":"nope1"})).await;
+    assert_eq!((w["result"].as_str(), w["wait_secs"].as_u64()), (Some("waiting"), Some(30)));
+    let ev = h.ask(json!({"cmd":"lock_status"})).await;
+    assert_eq!(ev["state"], "waiting");
+}
+
+#[tokio::test]
+async fn setup_needs_a_device_id() {
+    let d = dirs();
+    std::fs::remove_file(d.root.join("local/service.json")).unwrap();
+    let mut h = start(&d, false);
+    let ev = h.ask(json!({"cmd":"lock_setup","owner":"mine","pin":"hunter22"})).await;
+    assert_eq!(ev["error"], "这台还没有设备 ID");
+    // Nothing locked: nothing to check against, so open.
+    assert_eq!(h.ask(json!({"cmd":"lock_check","pin":"whatever"})).await["result"], "open");
+}
+
+#[tokio::test]
+async fn a_pc_hub_does_not_wipe() {
+    let d = dirs();
+    std::fs::create_dir_all(d.root.join("shared")).unwrap();
+    let mut h = start(&d, false);
+    h.ask(json!({"cmd":"lock_setup","owner":"public","pin":"hunter22"})).await;
+    assert!(public(&d.cfg));
+    for _ in 0..4 {
+        h.ask(json!({"cmd":"lock_check","pin":"nope1"})).await;
+    }
+    let w = h.ask(json!({"cmd":"lock_check","pin":"nope1"})).await;
+    assert_eq!((w["result"].as_str(), w["wiped"].as_bool()), (Some("wipe"), Some(false)));
+    assert!(d.root.join("shared").exists() && d.root.join("local").exists());
+    let ev = h.ask(json!({"cmd":"wipe"})).await;
+    assert_eq!((ev["event"].as_str(), ev["error"].as_str()), (Some("error"), Some("wipe goes through rapp wipe")));
+    assert!(d.root.join("local").exists());
+}
+
+#[tokio::test]
+async fn a_phone_hub_wipes_itself() {
+    let d = dirs();
+    std::fs::create_dir_all(d.root.join("shared")).unwrap();
+    std::fs::create_dir_all(d.root.join("agent")).unwrap();
+    let mut h = start(&d, true);
+    h.ask(json!({"cmd":"lock_setup","owner":"public","pin":"hunter22"})).await;
+    for _ in 0..4 {
+        h.ask(json!({"cmd":"lock_check","pin":"nope1"})).await;
+    }
+    let w = h.ask(json!({"cmd":"lock_check","pin":"nope1"})).await;
+    assert_eq!((w["result"].as_str(), w["wiped"].as_bool()), (Some("wipe"), Some(true)));
+    assert_eq!(w["failed"], json!([]));
+    assert!(!d.root.join("shared").exists());
+    assert!(!d.root.join("local").exists());
+    assert!(d.root.join("agent").exists(), "the data root's agent/ stays");
+    assert!(public(&d.cfg), "the public mark stays");
+
+    // The plain command, too.
+    std::fs::create_dir_all(d.root.join("files")).unwrap();
+    let ev = h.ask(json!({"cmd":"wipe","req":9})).await;
+    assert_eq!((ev["event"].as_str(), ev["failed"].clone(), ev["req"].as_u64()), (Some("wiped"), json!([]), Some(9)));
+    assert!(!d.root.join("files").exists());
+}
+
+#[tokio::test]
+async fn the_password_is_never_logged_or_echoed() {
+    let d = dirs();
+    let mut h = start(&d, false);
+    let secrets = ["zq-secret-one", "zq-secret-two", "zq-secret-new"];
+    let mut seen = Vec::new();
+    seen.push(h.ask(json!({"cmd":"lock_setup","owner":"mine","pin":secrets[0]})).await);
+    seen.push(h.ask(json!({"cmd":"lock_check","pin":secrets[1]})).await);
+    seen.push(h.ask(json!({"cmd":"lock_change","old":secrets[1],"new":"ab"})).await);
+    seen.push(h.ask(json!({"cmd":"lock_change","old":secrets[0],"new":"x".repeat(30)})).await);
+    seen.push(h.ask(json!({"cmd":"lock_owner","pin":secrets[2]})).await);
+    seen.push(h.ask(json!({"cmd":"lock_check"})).await);
+    for ev in &seen {
+        for s in secrets {
+            assert!(!ev.to_string().contains(s), "{s} in {ev}");
+        }
+    }
+    drop(h);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let log = std::fs::read_to_string(d.logs.join("hub.log")).unwrap_or_default();
+    for s in secrets {
+        assert!(!log.contains(s), "{s} in the log");
+    }
+}

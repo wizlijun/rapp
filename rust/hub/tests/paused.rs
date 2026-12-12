@@ -23,6 +23,7 @@ fn opts(home: &Path, log: rapp_net::log::Log) -> Opts {
         map_ports: Some((29790, 4)),
         quiet_paused: true,
         await_folded: false,
+        marker_dir: home.join("config"),
     }
 }
 

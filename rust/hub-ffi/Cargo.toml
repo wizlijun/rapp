@@ -10,6 +10,7 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 rapp-hub.workspace = true
+rapp-applock.workspace = true
 rapp-net.workspace = true
 rapp-ports.workspace = true
 tokio.workspace = true
@@ -23,3 +24,4 @@ speech-xasr = ["dep:rapp-speech-xasr"]
 
 [dev-dependencies]
 tempfile.workspace = true
+serde_json.workspace = true
