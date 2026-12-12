@@ -4452,12 +4452,19 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 
 ## 剪贴板：rApp 不主动改剪贴板（SF-261212-04，2026-12-12，未发版）
 
-做法：远程窗口激活期间的复制才写进本机；本机内容只在远程画面里按 ⌘V / Ctrl+V 时随 `paste` 送过去。规则在 `gui/lib/embed/clipboard_gate.dart`、`Sources/RappSession/ClipboardGate.swift`。协议和被控端没改。
+做法：远程窗口激活期间的复制才写进本机。按粘贴时看「谁最后复制」：本机剪贴板没变过，就只发按键；变过，就随 `paste` 送本机内容。切走不清这条记录。规则在 `gui/lib/embed/clipboard_gate.dart`、`Sources/RappSession/ClipboardGate.swift`、`rust/client-core/src/clipboard_gate.rs`。
+
+第 2 轮（同日）改了协议和被控端，都向后兼容：复制了密码这类内容，被控端只报一条不带内容的 `clip`（id 0）；新消息 `clipSet`（45，只写剪贴板，能力 `clip_set`）给远程右键菜单的「粘贴」用；文本终端的 OSC 52 走 `{"t":"clip"}`；Mac 连 Windows 时 ⌃V 同 ⌘V。**要先升级被控端**，这几样才生效。
 
 - [ ] 真机：Mac 客户端 ↔ Mac 被控端：复制远程→本机粘贴；本机复制→远程 ⌘V；切走再回来本机剪贴板不变；分离窗口同样。
+- [ ] 真机：远程复制图片 / 复制密码 → 切走 → 回来 ⌘V，粘的是远程刚复制的。
+- [ ] 真机：本机复制 → 远程里右键选「粘贴」，粘出本机的；密码管理器复制后右键不送。
+- [ ] 真机：文本终端里 vim / tmux / Claude Code 复制（OSC 52），本机能粘；切走时不写。Ghostty、Windows Terminal 各一次。
+- [ ] 真机：Mac 客户端 ↔ Windows 被控端按 ⌃V。
 - [ ] 真机：iPad 接键盘按 ⌘V，只在这时弹「允许粘贴」。
-- [ ] 真机：Windows / 安卓客户端各走一遍复制、粘贴。
-- [ ] Linux：`rust/client-gtk` 在这台 Mac 上编不了，下次 Linux 构建时确认编过。
-- [ ] 没做：文本终端的 OSC 52（以前就到不了客户端，要加一条终端协议消息）。
-- [ ] 没做：远程右键菜单里的「粘贴」带本机内容（客户端看不到远程菜单点了什么，要加「只写剪贴板」的协议消息）。
-- [ ] 没做：Windows / Linux / 安卓客户端识别密码类内容；GTK 独立客户端按 ⌘V 带本机内容；Linux 分离窗口离开后 3 秒内仍算有人。
+- [ ] 真机：Windows / 安卓客户端各走一遍复制、粘贴。安卓上看远程复制图片时会不会弹「已读取剪贴板」。
+- [ ] Linux：`rust/host-linux`、`rust/client-gtk` 在这台 Mac 上编不了，下次 Linux 构建时确认编过、走一遍。
+- [ ] Windows：`gui/lib/embed/windows_clipboard_number.dart`（FFI）和 `rust/host-core` 过一次 Windows 门禁。
+- [ ] 没做：iPhone / iPad 的远程右键（长按）不带本机内容（读剪贴板会弹框）。
+- [ ] 没做：Windows / 安卓客户端识别本机的密码类内容（Linux GTK 只认 KeePassXC 一类的标记）。
+- [ ] 没做：GTK 独立客户端的右键粘贴；Linux 分离窗口离开后 3 秒内仍算有人。
