@@ -26,6 +26,7 @@ Future<void> requestUnlock(BuildContext context, MainState state, String device)
     context,
     store: state.unlockStore,
     device: device,
+    name: state.deviceName(device),
     windows: state.deviceOs(device) == DeviceOs.windows,
   );
   if (request != null) {

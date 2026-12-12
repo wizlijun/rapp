@@ -1,6 +1,7 @@
 //! Changing this device's share table: the one code path for the local IPC and (Task 2) a device that may set it.
 
 use crate::forward::{admit, Caller, Deny};
+use crate::pipe::paired_name;
 use crate::shares::{sensitive, Lease, LetIn, LetOut, Patch, Proto, Share, Shared, TERM_MAX};
 use crate::state::{Peer, State};
 use anyhow::Result;
@@ -423,7 +424,7 @@ async fn answer(state: &Arc<State>, op: &Op, peer: &Peer) -> Value {
                 .await
                 .into_iter()
                 .map(|(s, listening)| {
-                    let allow: Vec<Value> = s.allow.iter().map(|fp| device(fp, &state.paired.name_of(fp).unwrap_or_default())).collect();
+                    let allow: Vec<Value> = s.allow.iter().map(|fp| device(fp, &paired_name(state, fp).unwrap_or_default())).collect();
                     let mut v = json!({
                         "port": s.port, "note": s.note, "allow": allow, "listening": listening,
                         "proto": s.protocol().as_str(), "proto_auto": s.proto_auto,
@@ -440,7 +441,7 @@ async fn answer(state: &Arc<State>, op: &Op, peer: &Peer) -> Value {
                     v
                 })
                 .collect();
-            let known: Vec<Value> = state.paired.list().iter().map(|(fp, n)| device(fp, n)).collect();
+            let known: Vec<Value> = state.paired.list().iter().map(|(fp, n)| device(fp, &paired_name(state, fp).unwrap_or_else(|| n.clone()))).collect();
             ok(json!({"shares": shares, "known": known}))
         }
         Op::Share { ports, proto, lease: Some(l), .. } => {
@@ -511,7 +512,7 @@ fn refused(state: &State, peer: &Peer, op: &str, reason: String) -> Value {
     err(&reason)
 }
 
-/// `{"fp","name"}`: a device with the name `paired.json` has for it (made safe to show), or "".
+/// `{"fp","name"}`: a device with the name to show for it (`pipe::paired_name`, made safe to show), or "".
 fn device(fp: &Fp, name: &str) -> Value {
     json!({"fp": fp.to_string(), "name": clean_name(name)})
 }
