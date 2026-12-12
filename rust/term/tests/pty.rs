@@ -1239,3 +1239,41 @@ async fn bash_hooked_never_saves_a_line_kept_out_of_history() {
     let s = saved::read(&term, &key).expect("a snapshot");
     assert_eq!((s.cmd, s.prog), (None, None));
 }
+
+/// The status of the `run` named `name` once `ok` holds for it.
+async fn status_until(dir: &std::path::Path, name: &str, ok: impl Fn(&local::Status) -> bool) -> local::Status {
+    let end = Instant::now() + WAIT;
+    loop {
+        let s = wait_status(dir, name).await;
+        if ok(&s) {
+            return s;
+        }
+        assert!(Instant::now() < end, "never came: {s:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// An AI CLI in front says which model it runs on: from its arguments and its settings file at first, from the status line's
+/// record of this terminal once there is one of this run (model-tier plan, segment 2).
+#[tokio::test]
+async fn the_ai_cli_in_front_tells_its_model() {
+    use rapp_term::pty::ai::Ai;
+    let d = short_dir();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".claude")).unwrap();
+    std::fs::write(home.path().join(".claude/settings.json"), r#"{"modelSettings": {"claude-sonnet-5-5": {"effortLevel": "low"}}}"#).unwrap();
+    // A program that goes by `claude`, with a model on its command line.
+    let script = "exec -a claude /bin/sh -c 'sleep 60; :' --model claude-sonnet-5-5";
+    let env = [("HOME", home.path().to_string_lossy().into_owned())];
+    let _w = Window::start_env(d.path(), &["--name", "t", "--", "/bin/bash", "-c", script], &env, &["ANTHROPIC_MODEL", "CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CONFIG_DIR"]);
+    let ai = |m: &str, e: &str| Some(Ai { prog: "claude".into(), model: Some(m.into()), effort: Some(e.into()) });
+    let s = status_until(d.path(), "t", |s| s.ai.is_some()).await;
+    assert_eq!((s.fg.as_deref(), s.ai.clone()), (Some("claude"), ai("claude-sonnet-5-5", "low")));
+    // What the status line wrote of this run wins.
+    let key = s.key.clone().unwrap();
+    let rec = rapp_term::pty::ai::record_path(home.path(), &key);
+    std::fs::create_dir_all(rec.parent().unwrap()).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    std::fs::write(&rec, json!({"at": now, "prog": "claude", "model": "claude-opus-5-5", "effort": "high"}).to_string()).unwrap();
+    status_until(d.path(), "t", |s| s.ai == ai("claude-opus-5-5", "high")).await;
+}

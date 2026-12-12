@@ -112,102 +112,15 @@ void main() {
     expect(st.hostPresenceOf('111')!.kind, HostKind.none);
   });
 
-  group('the Host card model', () {
-    int taskAsks() => t.sent.where((m) => m['cmd'] == 'ai_usage_tasks').length;
-    int taskReq() => t.sent.lastWhere((m) => m['cmd'] == 'ai_usage_tasks')['req'] as int;
-    Map<String, Object> task(String term, String model, int tokens) => {
-          'id': 't-$term-$model',
-          'term': term,
-          'by_model': [
-            {'provider': 'claude', 'model': model, 'tokens': {'input': tokens, 'output': 0}},
-          ],
-        };
-
-    void on({String term = 'term:pty:h'}) {
-      hub.components['111'] = [
-        {'id': 'host', 'name': 'Host', 'on': true, 'supported': true, 'status': 'on', 'rev': 1},
-      ];
-      hub.termLists['111'] = TermList('111', terms: [
-        TermRow(term, 'host', 'claude', null, 1, 0, 1, false, false, hostAgent: true),
-      ]);
-      hub.aiUsage['111'] = AiUsage.fromJson(aiSnapshot());
-    }
-
-    Future<void> answer(List<Object> tasks) async {
-      t.emit({'event': 'ai_usage_tasks', 'req': taskReq(), 'tasks': tasks});
-      await pump();
-    }
-
-    test('asks once, shows the model, and asks again only after 5 minutes', () async {
-      on();
-      expect(st.hostPresenceOf('111')!.kind, HostKind.on);
-      expect(st.hostPresenceOf('111')!.model, isNull);
-      expect(taskAsks(), 1);
-      final since = t.sent.lastWhere((m) => m['cmd'] == 'ai_usage_tasks')['since'];
-      expect(since, now.subtract(const Duration(days: 7)).millisecondsSinceEpoch ~/ 1000);
-      await answer([task('term:pty:h', 'claude-opus-5-5', 900), task('term:pty:x', 'claude-haiku-5-5', 9000)]);
-      for (var i = 0; i < 3; i++) {
-        expect(st.hostPresenceOf('111')!.model, 'Opus 5.5');
-      }
-      expect(taskAsks(), 1);
-      now = now.add(const Duration(minutes: 4, seconds: 59));
-      st.hostPresenceOf('111');
-      expect(taskAsks(), 1);
-      now = now.add(const Duration(seconds: 1));
-      expect(st.hostPresenceOf('111')!.model, 'Opus 5.5', reason: 'the last answer shows while asking again');
-      expect(taskAsks(), 2);
-      await answer([task('term:pty:h', 'claude-sonnet-5-5', 900)]);
-      expect(st.hostPresenceOf('111')!.model, 'Sonnet 5.5');
-    });
-
-    test('a failure is kept until the window ends', () async {
-      on();
-      st.hostPresenceOf('111');
-      t.emit({'event': 'error', 'req': taskReq(), 'error': 'not supported'});
-      await pump();
-      for (var i = 0; i < 3; i++) {
-        expect(st.hostPresenceOf('111')!.model, isNull);
-      }
-      expect(taskAsks(), 1);
-      now = now.add(const Duration(minutes: 5));
-      st.hostPresenceOf('111');
-      expect(taskAsks(), 2);
-    });
-
-    test('a new Host terminal asks at once', () async {
-      on();
-      st.hostPresenceOf('111');
-      await answer([task('term:pty:h', 'claude-opus-5-5', 900)]);
-      on(term: 'term:pty:h2');
-      expect(st.hostPresenceOf('111')!.model, isNull, reason: 'the old terminal\'s model is not this one\'s');
-      expect(taskAsks(), 2);
-    });
-
-    test('a device that went away forgets the model and asks again when back', () async {
-      on();
-      st.hostPresenceOf('111');
-      await answer([task('term:pty:h', 'claude-opus-5-5', 900)]);
-      expect(st.hostPresenceOf('111')!.model, 'Opus 5.5');
-      t.emit({'event': 'hosts', 'hosts': <Object>[]});
-      await pump();
-      expect(st.hostPresenceOf('111'), isNull);
-      t.emit({
-        'event': 'hosts',
-        'hosts': [
-          {'id': '111', 'name': 'mini'},
-        ],
-      });
-      await pump();
-      on();
-      expect(st.hostPresenceOf('111')!.model, isNull, reason: 'not the answer from before it went away');
-      expect(taskAsks(), 2);
-    });
-
-    test('no AI 用量 here: nothing is asked', () async {
-      on();
-      hub.aiUsage.remove('111');
-      expect(st.hostPresenceOf('111')!.model, isNull);
-      expect(taskAsks(), 0);
-    });
+  test('the Host card asks no tasks for its model: the mark comes from its terminal row (model-tier spec §4)', () {
+    hub.components['111'] = [
+      {'id': 'host', 'name': 'Host', 'on': true, 'supported': true, 'status': 'on', 'rev': 1},
+    ];
+    hub.termLists['111'] = TermList('111', terms: [
+      const TermRow('term:pty:h', 'host', 'claude', null, 1, 0, 1, false, false, hostAgent: true),
+    ]);
+    hub.aiUsage['111'] = AiUsage.fromJson(aiSnapshot());
+    expect(st.hostPresenceOf('111')!.kind, HostKind.on);
+    expect(t.sent.where((m) => m['cmd'] == 'ai_usage_tasks'), isEmpty);
   });
 }

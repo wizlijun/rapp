@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 /// The version of the hook files; bump it whenever one of them changes, so installed copies are written again.
-pub const HOOK_V: u32 = 5;
+pub const HOOK_V: u32 = 8;
 #[cfg(unix)]
 const ZSHENV: &str = include_str!("hook/zshenv");
 #[cfg(unix)]
@@ -104,6 +104,21 @@ pub struct Launch {
     pub unset: Vec<String>,
 }
 
+impl Launch {
+    /// The launch with `vars` set too; whichever of `names` is not among them is taken away, so a stray one from outside is
+    /// never taken for ours.
+    pub fn with_env(mut self, vars: Vec<(String, String)>, names: &[String]) -> Launch {
+        for n in names.iter().filter(|n| vars.iter().all(|(k, _)| k != *n)) {
+            if !self.unset.contains(n) {
+                self.unset.push(n.clone());
+            }
+        }
+        self.unset.retain(|u| vars.iter().all(|(k, _)| k != u));
+        self.set.extend(vars);
+        self
+    }
+}
+
 /// The variables the hook files act on; whichever is not set here is taken away, so a stray one from outside is
 /// never taken for ours.
 const HOOK_VARS: [&str; 4] = ["RAPP_ZDOTDIR", "RAPP_BASH_LOGIN", "RAPP_RESTORE_VENV", "RAPP_RESTORE_CONDA"];
@@ -171,7 +186,13 @@ pub enum Report {
     /// `norun`: the hook reports no runs (bash stepped back for a DEBUG trap already set).
     State { cwd: Option<String>, venv: Option<String>, conda: Option<String>, conda_name: Option<String>, norun: bool },
     Run(String),
+    /// `need`: a function of the hook did not start what was asked and waits for the person (model tier spec §3: codex
+    /// that cannot use its default model); the words say why.
+    Need(String),
 }
+
+/// The most characters of a [`Report::Need`] kept.
+pub const NEED_MAX: usize = 300;
 
 fn b64(s: &[u8]) -> Option<String> {
     String::from_utf8(STANDARD.decode(s).ok()?).ok()
@@ -185,6 +206,10 @@ pub fn parse_report(body: &[u8]) -> Option<Report> {
     };
     match kind {
         b"run" => b64(rest).map(Report::Run),
+        b"need" => {
+            let t: String = b64(rest)?.chars().filter(|c| !c.is_control()).take(NEED_MAX).collect();
+            Some(Report::Need(t.trim().to_string())).filter(|r| !matches!(r, Report::Need(t) if t.is_empty()))
+        }
         b"state" => {
             let (mut cwd, mut venv, mut conda, mut conda_name, mut norun) = (None, None, None, None, false);
             for field in rest.split(|&c| c == b';').filter(|f| !f.is_empty()) {
@@ -252,6 +277,8 @@ pub struct ShellState {
     pub ran: bool,
     /// How many runs and new lines the hook has reported: its part of [`St::seq`](super::st::St::seq).
     pub turns: u64,
+    /// Why the shell waits for the person ([`Report::Need`]), until the next command runs or a program comes to the front.
+    pub need: Option<String>,
 }
 
 impl ShellState {
@@ -259,6 +286,7 @@ impl ShellState {
         self.hooked = true;
         match r {
             Report::Run(c) => {
+                self.need = None;
                 self.running = Some(c);
                 self.pending = None;
                 self.pending_resume = None;
@@ -266,6 +294,7 @@ impl ShellState {
                 self.ran = true;
                 self.turns += 1;
             }
+            Report::Need(why) => self.need = Some(why),
             Report::State { cwd, venv, conda, conda_name, norun } => {
                 self.norun |= norun;
                 self.cwd = cwd;
@@ -443,6 +472,16 @@ mod tests {
     }
 
     #[test]
+    fn with_env_sets_some_and_takes_the_others_away() {
+        let l = launch(&v(&["zsh", "-l"]), Path::new("/h"), None, None).unwrap();
+        let names = v(&["A", "B"]);
+        let l = l.with_env(vec![pair("A", "1")], &names);
+        assert!(l.set.contains(&pair("A", "1")) && l.set.iter().all(|(k, _)| k != "B"), "{l:?}");
+        assert!(l.unset.contains(&"B".to_string()) && !l.unset.contains(&"A".to_string()), "{l:?}");
+        assert!(l.unset.contains(&"RAPP_RESTORE_VENV".to_string()), "{l:?}");
+    }
+
+    #[test]
     fn restore_goes_into_the_environment_and_stray_ones_go() {
         let r = Restore { venv: Some("/p/v".into()), conda: Some("/c/e".into()) };
         let l = launch(&v(&["zsh", "-l"]), Path::new("/h"), None, Some(&r)).unwrap();
@@ -486,6 +525,25 @@ mod tests {
         // No temporary files left behind.
         let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(names.len(), 5, "{names:?}");
+    }
+
+    #[test]
+    fn a_need_stays_until_the_next_run() {
+        let need = format!("need;{}", STANDARD.encode("codex 用不了默认模型\u{7}"));
+        assert_eq!(parse_report(need.as_bytes()), Some(Report::Need("codex 用不了默认模型".into())));
+        assert_eq!(parse_report(b"need;"), None);
+        assert_eq!(parse_report(format!("need;{}", STANDARD.encode(" ")).as_bytes()), None);
+        let long = format!("need;{}", STANDARD.encode("字".repeat(NEED_MAX + 5)));
+        assert!(matches!(parse_report(long.as_bytes()), Some(Report::Need(t)) if t.chars().count() == NEED_MAX));
+        let mut s = ShellState::default();
+        s.apply(Report::Run("codex".into()));
+        s.apply(parse_report(need.as_bytes()).unwrap());
+        s.prompt(true);
+        assert_eq!(s.need.as_deref(), Some("codex 用不了默认模型"), "a prompt keeps it");
+        s.apply(parse_report(b"state;cwd=L3Q=").unwrap());
+        assert!(s.need.is_some(), "so does a state");
+        s.apply(Report::Run("codex -m x".into()));
+        assert_eq!(s.need, None);
     }
 
     #[test]

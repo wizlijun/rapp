@@ -20,7 +20,7 @@ use rapp_patrol::profile::{tag, Profile, NAME_MAX};
 use rapp_patrol::store::{write_atomic, Store};
 use rapp_patrol::tools::{self, PROGRAM_RULE, TOOLS};
 use rapp_patrol::terms::Row;
-use rapp_patrol::{decide, round, scaffold, soul};
+use rapp_patrol::{decide, models, round, scaffold, soul};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -62,14 +62,14 @@ fn greet_line(call: Option<&str>) -> String {
 }
 
 /// The Host component's start command as set; none when it names none.
-fn host_start(state: &State) -> Vec<String> {
+pub(crate) fn host_start(state: &State) -> Vec<String> {
     let list = state.components.list_json();
     let item = list.as_array().into_iter().flatten().find(|c| c["id"] == ID);
     item.and_then(|c| c["config"]["start"].as_array()).into_iter().flatten().filter_map(|w| w.as_str().map(String::from)).collect()
 }
 
 /// The Host's directory: the Host component's `dir`, else its default (`<data root>/agent/<device id>`).
-pub(super) fn host_dir(state: &State) -> Option<PathBuf> {
+pub(crate) fn host_dir(state: &State) -> Option<PathBuf> {
     let list = state.components.list_json();
     let set = list.as_array().into_iter().flatten().find(|c| c["id"] == ID).and_then(|c| c["config"]["dir"].as_str().map(PathBuf::from));
     set.or_else(|| {
@@ -136,10 +136,24 @@ fn get_at(dir: &Path, home: &Path, start: &[String]) -> Result<Value, String> {
         Ok(s) => soul::json(&s),
         Err(e) => json!({"error": e}),
     };
+    let models = models_json(dir, !config.is_null());
     Ok(json!({
         "ok": true, "dir": dir, "config": config, "rev": rev, "harnesses": harnesses, "tools": table,
-        "round": last, "ask_file": ask_file, "ask_open": ask_open, "soul": soul,
+        "round": last, "ask_file": ask_file, "ask_open": ask_open, "soul": soul, "models": models,
     }))
+}
+
+/// MODELS.md as `host_get` gives it (model tier spec §5); a Host's directory that has none gets the draft first.
+fn models_json(dir: &Path, host: bool) -> Value {
+    if host {
+        if let Err(e) = models::ensure_draft(dir) {
+            return json!({"error": e});
+        }
+    }
+    match models::read(dir) {
+        Ok(v) => models::json(&v),
+        Err(e) => json!({"error": e}),
+    }
 }
 
 /// The ASK file in use (its old name while only that one is there) and how many of its items wait for the owner, as
@@ -164,13 +178,15 @@ struct SetReq {
     install: Option<String>,
     /// The soul matrix's `{rev, levels}`: sent alone.
     soul: Option<Value>,
+    /// The model policy's `{rev, rows?, uses?, confirm?}`: sent alone.
+    models: Option<Value>,
 }
 
 impl SetReq {
     /// The keys it changes, for the log: never what they are set to.
     fn keys(&self) -> Vec<String> {
         let mut k: Vec<String> = self.set.as_ref().and_then(Value::as_object).map(|o| o.keys().cloned().collect()).unwrap_or_default();
-        let given = [("call", self.call.is_some()), ("avatar", self.avatar.is_some()), ("install", self.install.is_some()), ("soul", self.soul.is_some())];
+        let given = [("call", self.call.is_some()), ("avatar", self.avatar.is_some()), ("install", self.install.is_some()), ("soul", self.soul.is_some()), ("models", self.models.is_some())];
         for (name, given) in given {
             if given {
                 k.push(name.into());
@@ -185,14 +201,15 @@ fn decode(avatar: Option<&str>) -> Result<Option<Vec<u8>>, String> {
 }
 
 async fn set(state: &State, op: Op, by: Value) -> Value {
-    let Op::HostSet { rev, set, call, avatar, install, soul } = op else { return err("unknown op") };
+    let Op::HostSet { rev, set, call, avatar, install, soul, models } = op else { return err("unknown op") };
     let r = match decode(avatar.as_deref()) {
-        Ok(avatar) => SetReq { rev, set, call, avatar, install, soul },
+        Ok(avatar) => SetReq { rev, set, call, avatar, install, soul, models },
         Err(e) => return err(&e),
     };
     let mut fields = by;
     fields["keys"] = json!(r.keys());
     let out = match host_dir(state) {
+        Some(dir) if r.models.is_some() => reply(within(move || Ok(models_at(&dir, r))).await),
         Some(dir) if r.soul.is_some() => reply(within(move || Ok(soul_at(&dir, r, Local::now().naive_local()))).await),
         Some(dir) => reply(within(move || Ok(set_at(&dir, r, Local::now().date_naive()))).await),
         None => err(NO_DIR),
@@ -269,7 +286,7 @@ fn set_at(dir: &Path, r: SetReq, today: NaiveDate) -> Value {
 
 /// `host_set` with `soul` in `dir` (soul matrix spec §5): SOUL.md only, at its own revision; `now` is local time.
 fn soul_at(dir: &Path, r: SetReq, now: NaiveDateTime) -> Value {
-    if r.set.is_some() || r.call.is_some() || r.avatar.is_some() || r.install.is_some() {
+    if r.set.is_some() || r.call.is_some() || r.avatar.is_some() || r.install.is_some() || r.models.is_some() {
         return err("灵魂矩阵要单独写");
     }
     let Some(s) = r.soul else { return err("unknown op") };
@@ -288,6 +305,46 @@ fn soul_at(dir: &Path, r: SetReq, now: NaiveDateTime) -> Value {
     match soul::set(dir, rev, &levels, now) {
         Ok(soul::Write::Done(s)) => json!({"ok": true, "soul": soul::json(&s)}),
         Ok(soul::Write::Stale(s)) => json!({"ok": false, "error": "stale", "soul": soul::json(&s)}),
+        Err(e) => err(&e),
+    }
+}
+
+/// `host_set` with `models` in `dir` (model tier spec §5): MODELS.md only, at its own revision. `rows` and `uses` rewrite
+/// their part of the file; `confirm` then records the rows in it as the owner's.
+fn models_at(dir: &Path, r: SetReq) -> Value {
+    if r.set.is_some() || r.call.is_some() || r.avatar.is_some() || r.install.is_some() || r.soul.is_some() {
+        return err("模型策略要单独写");
+    }
+    let Some(m) = r.models else { return err("unknown op") };
+    let Some(rev) = m["rev"].as_str() else { return err("rev required") };
+    let rows = match m.get("rows") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(a)) => match a.iter().map(models::Row::of_json).collect::<Result<Vec<_>, _>>() {
+            Ok(rows) => Some(rows),
+            Err(e) => return err(&e),
+        },
+        Some(_) => return err("rows 要是一个列表"),
+    };
+    let uses = match m.get("uses") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(_) => return err("uses 要是文字"),
+    };
+    let flag = |k: &str| match m.get(k) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => Err(format!("{k} 要是 true 或 false")),
+    };
+    let (confirm, drop_unreadable) = match (flag("confirm"), flag("drop_unreadable")) {
+        (Ok(c), Ok(d)) => (c, d),
+        (Err(e), _) | (_, Err(e)) => return err(&e),
+    };
+    if !dir.is_dir() {
+        return err("Host 目录还不在");
+    }
+    match models::set(dir, rev, &models::Change { rows, uses, confirm, drop_unreadable }) {
+        Ok(models::Write::Done(v)) => json!({"ok": true, "models": models::json(&v)}),
+        Ok(models::Write::Stale(v)) => json!({"ok": false, "error": "stale", "models": models::json(&v)}),
         Err(e) => err(&e),
     }
 }
@@ -347,7 +404,8 @@ fn file_step(step: &str, r: &InitReq, rows: &[Row], today: NaiveDate) -> Result<
         "dir" => std::fs::create_dir_all(&r.dir).map(|_| None).map_err(|e| format!("建不了目录：{e}")),
         "config" => config_step(r, rows, today),
         "docs" => {
-            let written = scaffold::scaffold(&r.dir)?;
+            let mut written = scaffold::scaffold(&r.dir)?;
+            written.extend(models::ensure_draft(&r.dir)?);
             // The patrol wakes nobody for the Host's own new rules.
             round::refresh_rules(&r.dir, &written)?;
             Ok(None)
@@ -579,7 +637,7 @@ mod tests {
     }
 
     fn req(rev: Option<&str>, set: Option<Value>) -> SetReq {
-        SetReq { rev: rev.map(String::from), set, call: None, avatar: None, install: None, soul: None }
+        SetReq { rev: rev.map(String::from), set, call: None, avatar: None, install: None, soul: None, models: None }
     }
 
     fn init_op(dir: &Path, harness: &str, call: Option<&str>) -> Op {
@@ -723,6 +781,105 @@ mod tests {
         assert_eq!((&stale["ok"], &stale["error"], &stale["soul"]), (&json!(false), &json!("stale"), &out["soul"]), "{stale}");
     }
 
+    fn models_req(models: Value) -> SetReq {
+        SetReq { models: Some(models), ..req(None, None) }
+    }
+
+    fn models_rev(dir: &Path) -> String {
+        get_at(dir, dir, &[]).unwrap()["models"]["rev"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn get_writes_the_models_draft_once() {
+        let t = host(FIXTURE);
+        let v = get_at(t.path(), t.path(), &[]).unwrap();
+        let m = &v["models"];
+        assert_eq!((&m["file"], m["rows"].as_array().unwrap().len(), &m["draft"], &m["confirmed"]), (&json!("MODELS.md"), 16, &json!(true), &json!(false)), "{v}");
+        assert_eq!(m["rows"][1], json!({"vendor": "anthropic", "model": "claude-opus-5-5", "effort": "H", "tier": "strong"}));
+        assert!(m["uses"].as_str().unwrap().contains("写代码：强"), "{m}");
+        assert_eq!(m["errors"], json!([]));
+        // rapp-host.json is not touched.
+        assert_eq!(std::fs::read_to_string(t.path().join(FILE)).unwrap(), FIXTURE);
+        // The Host's own version stays, and is no longer the draft.
+        std::fs::write(t.path().join("MODELS.md"), "| Anthropic | claude-opus-5-5 | H | 强 |\n| x | y | H | 什么 |\n").unwrap();
+        let m = get_at(t.path(), t.path(), &[]).unwrap()["models"].clone();
+        assert_eq!((m["rows"].as_array().unwrap().len(), &m["draft"], &m["uses"]), (1, &json!(false), &Value::Null), "{m}");
+        assert_eq!((&m["errors"][0]["line"], &m["errors"][0]["text"]), (&json!(2), &json!("| x | y | H | 什么 |")));
+        // Not a Host's directory yet: nothing written.
+        let bare = tempfile::tempdir().unwrap();
+        let m = get_at(bare.path(), bare.path(), &[]).unwrap()["models"].clone();
+        assert_eq!((&m["rows"], &m["draft"]), (&json!([]), &json!(false)));
+        assert!(!bare.path().join("MODELS.md").exists());
+    }
+
+    #[test]
+    fn set_models_at_rev_and_confirm() {
+        let t = host(FIXTURE);
+        let rev = models_rev(t.path());
+        let rows = json!([{"vendor": "Anthropic", "model": "claude-opus-5-5", "effort": "high", "tier": "强"}]);
+        let out = models_at(t.path(), models_req(json!({"rev": rev, "rows": rows, "uses": "- 都用强", "confirm": true})));
+        assert_eq!((&out["ok"], &out["models"]["confirmed"], &out["models"]["rows"][0]["effort"]), (&json!(true), &json!(true), &json!("H")), "{out}");
+        assert_eq!(out["models"]["uses"], "- 都用强");
+        assert!(t.path().join(".rapp-host/models-confirmed").is_file());
+        assert_eq!(std::fs::read_to_string(t.path().join(FILE)).unwrap(), FIXTURE, "rapp-host.json is not touched");
+        assert_eq!(get_at(t.path(), t.path(), &[]).unwrap()["models"], out["models"]);
+        // At the old revision: stale, with MODELS.md as it is now, and nothing written.
+        let stale = models_at(t.path(), models_req(json!({"rev": rev, "rows": [], "confirm": true})));
+        assert_eq!((&stale["ok"], &stale["error"], &stale["models"]), (&json!(false), &json!("stale"), &out["models"]), "{stale}");
+        // The Host edits a row: no longer confirmed.
+        let text = std::fs::read_to_string(t.path().join("MODELS.md")).unwrap().replace("| H | 强 |", "| M | 强 |");
+        std::fs::write(t.path().join("MODELS.md"), text).unwrap();
+        let m = get_at(t.path(), t.path(), &[]).unwrap()["models"].clone();
+        assert_eq!(m["confirmed"], false, "{m}");
+        // A bare confirm takes the file as it is.
+        let out = models_at(t.path(), models_req(json!({"rev": m["rev"], "confirm": true})));
+        assert_eq!((&out["ok"], &out["models"]["confirmed"], &out["models"]["rows"][0]["effort"]), (&json!(true), &json!(true), &json!("M")), "{out}");
+    }
+
+    /// Rows are not written over lines the device could not read, unless the request says to drop them
+    /// (「删掉读不懂的行」 sends `drop_unreadable`).
+    #[test]
+    fn set_models_drops_unread_lines_only_when_asked() {
+        let t = host(FIXTURE);
+        std::fs::write(t.path().join("MODELS.md"), "| Anthropic | claude-opus-5-5 | H | 强 |\n| x | y | H | 什么 |\n\n| 别的 | 表 |\n").unwrap();
+        let rev = models_rev(t.path());
+        let rows = json!([{"vendor": "anthropic", "model": "claude-opus-5-5", "effort": "H", "tier": "strong"}]);
+        let out = models_at(t.path(), models_req(json!({"rev": rev, "rows": rows})));
+        assert!(out["ok"] == false && out["error"].as_str().unwrap().contains("读不懂"), "{out}");
+        assert_eq!(models_rev(t.path()), rev);
+        assert_eq!(models_at(t.path(), models_req(json!({"rev": rev, "rows": rows, "drop_unreadable": "yes"})))["ok"], false);
+        let out = models_at(t.path(), models_req(json!({"rev": rev, "rows": rows, "drop_unreadable": true})));
+        assert_eq!((&out["ok"], &out["models"]["errors"]), (&json!(true), &json!([])), "{out}");
+        // Only the bad line went; the other table stays.
+        let text = std::fs::read_to_string(t.path().join("MODELS.md")).unwrap();
+        assert!(!text.contains("| x | y |") && text.contains("| 别的 | 表 |"), "{text}");
+    }
+
+    #[test]
+    fn models_alone_and_well_formed() {
+        let t = host(FIXTURE);
+        let rev = models_rev(t.path());
+        let ok = json!({"rev": rev, "confirm": true});
+        assert_eq!(models_at(t.path(), SetReq { call: Some("峻哥".into()), ..models_req(ok.clone()) })["ok"], false);
+        assert_eq!(models_at(t.path(), SetReq { soul: Some(json!({"rev": "x", "levels": {}})), ..models_req(ok.clone()) })["ok"], false);
+        let with_models = SetReq { models: Some(ok.clone()), ..soul_req(json!({"rev": "x", "levels": {}})) };
+        assert_eq!(soul_at(t.path(), with_models, noon())["ok"], false);
+        let bad_rows = [json!({"rev": rev, "rows": "x"}), json!({"rev": rev, "rows": [{"vendor": "a", "model": "b", "effort": "H"}]})];
+        let bad = [json!({"confirm": true}), json!({"rev": rev, "confirm": "yes"}), json!({"rev": rev, "uses": 3}), json!({"rev": rev})];
+        for b in bad_rows.iter().chain(&bad) {
+            let out = models_at(t.path(), models_req(b.clone()));
+            assert_eq!(out["ok"], false, "{b}: {out}");
+        }
+        assert!(!t.path().join(".rapp-host/models-confirmed").exists());
+        assert_eq!(models_rev(t.path()), rev);
+        // Not into a directory that is not there.
+        let gone = t.path().join("gone");
+        assert_eq!(models_at(&gone, models_req(ok))["ok"], false);
+        assert!(!gone.exists());
+        // Only which keys go to the log.
+        assert_eq!(models_req(json!({"rev": rev})).keys(), vec!["models".to_string()]);
+    }
+
     #[test]
     fn soul_alone_and_well_formed() {
         let t = host(FIXTURE);
@@ -843,6 +1000,8 @@ mod tests {
             assert!(dir.join(new).is_file(), "{new}");
         }
         assert!(dir.join(".claude/skills").is_dir());
+        // The model policy's draft, as the first round's: it wakes nobody either.
+        assert!(models::read(&dir).unwrap().draft);
         let greet = std::fs::read_to_string(greet_path(&dir)).unwrap();
         assert_eq!(greet, "你刚上岗。读 MISSION.md、CORE.md、SOUL.md，然后用你自己的口吻跟峻哥打个招呼，一两句就好");
         // The new documents wake nobody: the patrol takes them as they are.
@@ -924,8 +1083,9 @@ mod tests {
         assert_eq!(op_of(&json!({"cmd": "host_get", "device": "d"})), Ok(Op::HostGet));
         assert_eq!(
             op_of(&json!({"cmd": "host_set", "call": "峻哥"})),
-            Ok(Op::HostSet { rev: None, set: None, call: Some("峻哥".into()), avatar: None, install: None, soul: None })
+            Ok(Op::HostSet { rev: None, set: None, call: Some("峻哥".into()), avatar: None, install: None, soul: None, models: None })
         );
+        assert!(matches!(op_of(&json!({"cmd": "host_set", "models": {"rev": "r", "confirm": true}})), Ok(Op::HostSet { models: Some(_), .. })));
         assert!(matches!(op_of(&json!({"cmd": "host_set", "soul": {"rev": "r", "levels": {}}})), Ok(Op::HostSet { soul: Some(_), .. })));
         assert!(op_of(&json!({"cmd": "host_init", "dir": "/h"})).is_err());
         assert!(op_of(&json!({"cmd": "host_profile"})).is_err());

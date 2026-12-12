@@ -10,6 +10,7 @@ import 'components_model.dart';
 import 'labels.dart';
 import 'load_model.dart';
 import 'log_view.dart';
+import 'model_tier.dart' show AiRun;
 import 'state/service_switch.dart';
 import 'term/files_api.dart';
 import 'term/link_api.dart';
@@ -323,7 +324,9 @@ class TermRow {
       this.card,
       this.notes = const [],
       this.first,
-      this.started = 0});
+      this.started = 0,
+      this.ai,
+      this.need});
   final String id, name, command;
   final String? host;
   final int panes, attached;
@@ -370,6 +373,14 @@ class TermRow {
 
   /// Unix seconds it was opened; 0 from an old device.
   final int started;
+
+  /// The AI CLI in front and the model it is on, as the device reads it (model-tier spec §4); null when no AI CLI is in
+  /// front, or from an old device.
+  final AiRun? ai;
+
+  /// Why its shell waits for the person, in words for them (model-tier spec §3: an AI CLI not started); null when it does not,
+  /// or from an old device.
+  final String? need;
 
   /// What to show for the session: the program's title (without a spinner in front), else its name.
   String get shown {
@@ -596,7 +607,8 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
             fg: switch (r['fg']) { String s when s.isNotEmpty => s, _ => null }, shell: switch (r['shell']) { bool b => b, _ => null },
             reply: r['reply'] == true, by: TermBy.parse(r['by']), files: _int(r['files']), hostAgent: r['host_agent'] == true,
             card: TermCard.parse(r['card']), notes: TermNote.parse(r['notes']),
-            first: switch (r['first']) { String s when s.isNotEmpty => s, _ => null }, started: _int(r['started'])),
+            first: switch (r['first']) { String s when s.isNotEmpty => s, _ => null }, started: _int(r['started']),
+            ai: AiRun.fromJson(r['ai']), need: switch (r['need']) { String s when s.isNotEmpty => s, _ => null }),
     ],
     hosts: [
       for (final h in (m['hosts'] as List? ?? const []).whereType<Map>())
@@ -746,30 +758,39 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// The link to the relay as last pushed; null when no relay is set or nothing is known yet.
   NetStatus? net;
 
-  /// The devices the user folded on 全景 (SF-261212-11): the hub dials none of them, and what they say of themselves is
-  /// not kept.
-  Set<String> folded = const {};
+  /// The devices the user folded on 全景 (SF-261212-11), as the hub was last told: it dials none of them by itself, and
+  /// what is pushed about them is not kept here.
+  Set<String> get folded => _folded;
+  Set<String> _folded = const {};
 
-  /// Events a device pushes on its own, or the hub about it: dropped for a [folded] one.
-  static const _deviceEvents = {'presence', 'path', 'screen', 'terms', 'load', 'components', 'ai_usage', 'labels'};
-
-  /// Folds exactly [ids]: the hub hears it before anything asked after, and what was read of them is forgotten. A
-  /// hub started later ([restart]) is told first thing.
+  /// Folds exactly [ids]. The hub hears it before any command sent after this one; what was kept of a device just
+  /// folded goes, so nothing shows its old state. A hub started again ([restart]) is told first thing.
   void fold(Set<String> ids) {
-    folded = Set.of(ids);
-    bool gone(String id, [Object? _]) => folded.contains(id);
-    for (final m in <Map<String, Object?>>[termLists, loads, components, screens, aiUsage, labels, hostPaths]) {
-      m.removeWhere(gone);
-    }
-    componentsOld.removeAll(folded);
-    aiUsageGone.removeAll(folded);
-    aiUsageOld.removeAll(folded);
-    _paths.removeWhere((p) => folded.contains(p.id));
-    _presence.removeWhere((p) => folded.contains(p.id));
+    _folded = Set.unmodifiable(ids);
+    bool gone(String id, Object? _) => _folded.contains(id);
+    termLists.removeWhere(gone);
+    loads.removeWhere(gone);
+    components.removeWhere(gone);
+    aiUsage.removeWhere(gone);
+    labels.removeWhere(gone);
+    screens.removeWhere(gone);
+    hostPaths.removeWhere(gone);
+    componentsOld.removeAll(_folded);
+    aiUsageGone.removeAll(_folded);
+    aiUsageOld.removeAll(_folded);
+    labelsUnsupported.removeAll(_folded);
+    _labelsAfresh.removeAll(_folded);
+    _presence.removeWhere((p) => _folded.contains(p.id));
+    _paths.removeWhere((p) => _folded.contains(p.id));
     _sendFolded();
+    notifyListeners();
   }
 
-  void _sendFolded() => _send({'cmd': 'folded', 'ids': folded.toList()..sort()});
+  void _sendFolded() => _send({'cmd': 'folded', 'ids': [..._folded]..sort()});
+
+  /// What a device pushes about itself, or the hub about it: not kept for a [folded] one. An answer to a request still
+  /// answers it (below the switch in [_onLine]).
+  static const _aboutDevice = {'presence', 'path', 'screen', 'terms', 'load', 'components', 'ai_usage', 'labels'};
 
   /// Asks the hub for the `net` event as it stands (sent once the GUI is attached, §7).
   void askNet() => _send({'cmd': 'net'});
@@ -1016,6 +1037,11 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// Device [id]'s Host's scheduled jobs (`host_cron`, cron spec §7): the job is `job`, as `id` is the device's.
   Future<Map<String, dynamic>> hostCron(String id, Map<String, dynamic> body) =>
       _request({...body, 'cmd': 'host_cron', 'id': id}, 'host_cron');
+
+  /// Device [id]'s 资源诊断 (`diag`, SF-261211-01 design §8): its answer keeps `ok` and `error` (`no_tool`,
+  /// `not_supported`…); a refusal (`old version`, `unknown op`, `offline`, `not trusted`) is thrown.
+  Future<Map<String, dynamic>> diag(String id, Map<String, dynamic> body) =>
+      _request({...body, 'cmd': 'diag', 'id': id}, 'diag');
 
   /// Device [id]'s load once, as the hub answers `load` (`ok` stripped); [top] asks for the process list too. The
   /// device's refusal (`unknown op`, `no data`) is thrown.
@@ -1310,6 +1336,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     _sub = _t.lines.listen(_onLine, onDone: _onDone);
     alive = true;
     lastError = null;
+    // The new hub waits for the list before it dials anything by itself.
     _sendFolded();
     notifyListeners();
   }
@@ -1367,8 +1394,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         if (m case {'addr': final String addr, 'pct': final int pct, 'ahead': final int ahead}) _previews[addr]?.call(pct, ahead);
         return;
     }
-    // A late word of a folded device: not kept (a request's answer still completes it, below).
-    switch (_deviceEvents.contains(event) && folded.contains('${m['id']}') ? null : event) {
+    // About a folded device: not kept.
+    switch (_aboutDevice.contains(event) && _folded.contains('${m['id']}') ? null : event) {
       case 'hosts':
         hostsKnown = true;
         version = _word(m['version']);

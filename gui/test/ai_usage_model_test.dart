@@ -195,4 +195,9 @@ void main() {
       expect(aiQuotaNeeds([(id: 'a', name: 'A', usage: dev(1796122000)), (id: 'b', name: 'B', usage: dev(1796125000))], now).length, 2);
     });
   });
+
+  test('a task says the model it used last', () {
+    expect(AiTask.fromJson({'id': 'a', 'model': 'claude-sonnet-5-5'})!.model, 'claude-sonnet-5-5');
+    expect(AiTask.fromJson({'id': 'a'})!.model, isNull);
+  });
 }

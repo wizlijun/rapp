@@ -3,6 +3,10 @@
 //! AI usage component reads it, then passes stdin unchanged to the user's own status-bar command (kept beside it in
 //! `<claude|agy>.orig.json` when linking) and prints what that prints. The user's command gets 1 s; past that this
 //! status line is given up, so the CLI never waits on it. Without one, an empty line.
+//!
+//! Run in a terminal of rApp (`RAPP_TERM`), it also writes which model and effort the CLI runs on to
+//! `~/.config/rapp/statusline/term/<key>.json`, where that terminal's holder reads it for the card's mark (model-tier plan,
+//! segment 2).
 
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -93,6 +97,50 @@ fn merge(new: &Value, old: &Value, old_at: i64, now: i64) -> Value {
     Value::Object(out)
 }
 
+/// The key of the terminal `RAPP_TERM` names (`term:pty:<key>`), in either of rapp-term's formats: ten digits, `T` or `G`
+/// and two of `0-9A-Z`; or, of an older terminal, 16 lowercase hex characters. None for anything else, so no file lands
+/// outside `term/`.
+pub fn term_key(v: &str) -> Option<&str> {
+    let key = v.strip_prefix("term:pty:")?;
+    let b = key.as_bytes();
+    let new = b.len() == 13
+        && b[..10].iter().all(u8::is_ascii_digit)
+        && matches!(b[10], b'T' | b'G')
+        && b[11..].iter().all(|c| c.is_ascii_digit() || c.is_ascii_uppercase());
+    let old = b.len() == 16 && b.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
+    (new || old).then_some(key)
+}
+
+/// The first of `keys` in `v` that is a string that is not empty.
+fn first_str(v: &Value, keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|k| v.pointer(k)?.as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from))
+}
+
+/// What the terminal's own record holds: which model and effort the CLI runs on now. Claude Code hands over `model.id`
+/// and `effort.level` (no effort for a model without one); agy's field names vary, so several are tried, and a name like
+/// `Gemini 4 Neon (High)` goes as it is. None when the input names no model.
+pub fn term_record(input: &Value, agy: bool, now: u64) -> Option<Value> {
+    let (model, effort) = if agy {
+        (
+            first_str(input, &["/model/id", "/model/display_name", "/model/name", "/model", "/model_id", "/modelName"]),
+            first_str(input, &["/model/effort", "/effort/level", "/effort", "/reasoning_effort", "/thinking_level"]),
+        )
+    } else {
+        (first_str(input, &["/model/id", "/model"]), first_str(input, &["/effort/level", "/effort"]))
+    };
+    let mut r = json!({"at": now, "prog": if agy { "agy" } else { "claude" }, "model": model?});
+    if let Some(e) = effort {
+        r["effort"] = json!(e);
+    }
+    Some(r)
+}
+
+/// Writes the record of the terminal `term` (`RAPP_TERM`) under `dir`; nothing outside a terminal of rApp, or without a model.
+fn write_term(dir: &std::path::Path, term: Option<&str>, input: &Value, agy: bool, now: u64) {
+    let (Some(key), Some(r)) = (term.and_then(term_key), term_record(input, agy, now)) else { return };
+    let _ = write_atomic(&dir.join("term").join(format!("{key}.json")), r.to_string().as_bytes());
+}
+
 fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
@@ -150,6 +198,7 @@ pub fn run(agy: bool) {
             let path = d.join(format!("{name}.json"));
             let prev: Value = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             let _ = write_atomic(&path, record(&parsed, &prev, agy, now).to_string().as_bytes());
+            write_term(d, std::env::var("RAPP_TERM").ok().as_deref(), &parsed, agy, now);
         }
     }
     let orig = dir
@@ -235,6 +284,44 @@ mod tests {
         // A record from before this change (no rapp_read_at) counts as read at its own `at`.
         let legacy = json!({"at": 50, "rate_limits": {"five_hour": {"used_percentage": 40.0, "resets_at": 9000}}});
         assert_eq!(record(&json!({}), &legacy, false, 60)["rate_limits"]["five_hour"]["rapp_read_at"], 50);
+    }
+
+    #[test]
+    fn term_keys_in_either_format_only() {
+        assert_eq!(term_key("term:pty:1796734500T0A"), Some("1796734500T0A"));
+        assert_eq!(term_key("term:pty:0123456789abcdef"), Some("0123456789abcdef"));
+        for bad in ["1796734500T0A", "term:pty:0123456789ABCDEF", "term:pty:../../x", "term:pty:1796734500X0A", "term:pty:", "term:tmux:0123456789abcdef", "term:pty:0123456789abcdef0"] {
+            assert_eq!(term_key(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_terminal_record_has_the_model_and_effort() {
+        let claude = json!({"model": {"id": "claude-opus-5-5", "display_name": "Opus 5.5"}, "effort": {"level": "high"}, "rate_limits": {}});
+        assert_eq!(term_record(&claude, false, 7), Some(json!({"at": 7, "prog": "claude", "model": "claude-opus-5-5", "effort": "high"})));
+        // No effort object: no effort.
+        assert_eq!(term_record(&json!({"model": {"id": "claude-haiku-5-5"}}), false, 7), Some(json!({"at": 7, "prog": "claude", "model": "claude-haiku-5-5"})));
+        assert_eq!(term_record(&json!({"rate_limits": {}}), false, 7), None);
+        // agy, as it hands it over now, and other shapes.
+        let agy = json!({"model": {"id": "Claude Sonnet 5.5 (Medium)", "display_name": "Claude Sonnet 5.5 (Medium)", "effort": "medium"}});
+        assert_eq!(term_record(&agy, true, 9), Some(json!({"at": 9, "prog": "agy", "model": "Claude Sonnet 5.5 (Medium)", "effort": "medium"})));
+        assert_eq!(term_record(&json!({"model": {"display_name": "Gemini 4 Neon (High)"}}), true, 9).unwrap()["model"], "Gemini 4 Neon (High)");
+        assert_eq!(term_record(&json!({"model": "gemini-4-neon-high", "effort": {"level": "high"}}), true, 9).unwrap()["effort"], "high");
+        assert_eq!(term_record(&json!({"model": {"id": " "}}), true, 9), None);
+    }
+
+    #[test]
+    fn the_terminal_record_lands_under_term_only_for_a_good_key() {
+        let d = tempfile::tempdir().unwrap();
+        let input = json!({"model": {"id": "claude-opus-5-5"}, "effort": {"level": "max"}});
+        write_term(d.path(), Some("term:pty:1796734500T0A"), &input, false, 5);
+        let got: Value = serde_json::from_slice(&std::fs::read(d.path().join("term/1796734500T0A.json")).unwrap()).unwrap();
+        assert_eq!(got, json!({"at": 5, "prog": "claude", "model": "claude-opus-5-5", "effort": "max"}));
+        // Outside a terminal of rApp, or with a key that is not one: nothing.
+        let e = tempfile::tempdir().unwrap();
+        write_term(e.path(), None, &input, false, 5);
+        write_term(e.path(), Some("term:pty:../x"), &input, false, 5);
+        assert!(!e.path().join("term").exists());
     }
 
     #[cfg(unix)]

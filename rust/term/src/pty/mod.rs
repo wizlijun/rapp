@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod ask;
 #[cfg(windows)]
 pub mod conpty;
@@ -90,6 +91,9 @@ pub struct Shared {
     pub fg: Mutex<fg::Fg>,
     /// Bumped whenever `fg` changed. The title composer (a later task) subscribes with `fg_rev.subscribe()`.
     pub fg_rev: watch::Sender<u64>,
+    /// Which model the AI CLI in front runs on: what it was started with, read when it came to the front, and the status
+    /// line's record of this terminal.
+    pub ai: Mutex<ai::Watch>,
     /// What the shell hook reported; kept by the output pump.
     pub shell: Mutex<shell::ShellState>,
     /// How the programs say their sessions are taken up again (OSC 7577); none when that is off, or failed. No other
@@ -443,13 +447,16 @@ impl Shared {
         let resume = self.resume().is_some();
         let first = self.first.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let fg = self.fg.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let ai = self.ai.lock().unwrap_or_else(|e| e.into_inner()).now(fg.prog.as_deref(), fg.pgrp);
         let s = self.emu.lock().unwrap_or_else(|e| e.into_inner()).screen();
         let held = self.ps.lock().unwrap_or_else(|e| e.into_inner());
         // Under both locks, so that `ps`, `prompt` and `st` are of one moment: the pump holds `ps` until a read is in both.
-        let (prompt, st) = {
+        let (prompt, st, need) = {
             let line = self.shell.lock().unwrap_or_else(|e| e.into_inner());
-            (self.at_empty_prompt(&line), self.st_with(&held, &line))
+            (self.at_empty_prompt(&line), self.st_with(&held, &line), line.need.clone())
         };
+        // Only while the shell is in front: a program there has taken over.
+        let need = need.filter(|_| !(fg.probed && !fg.shell));
         let ps = held.clone();
         drop(held);
         let (name, base) = self.meta.names();
@@ -485,6 +492,8 @@ impl Shared {
             filled: self.filled.get().map(|f| f.to_string()),
             first,
             started: self.meta.started,
+            ai,
+            need,
         }
     }
 }

@@ -329,6 +329,17 @@ void main() {
       expect(back.everywhereDevices, ['222']);
     });
 
+    test('min_tier goes with its project, and a first join keeps it', () {
+      final w = Workspace(projects: [Project('t', 'rapp', [], false, null, null, 'top')]);
+      final d = KeyedDoc()..stamp(workspaceItems(w), 10);
+      expect((d.items['p:t']!.v as Map)['min_tier'], 'top');
+      expect(workspaceOf(d).projects.single.minTier, 'top');
+      // Here under another id, without it: folded into theirs, which has it.
+      final mine = KeyedDoc()..stamp(workspaceItems(Workspace(projects: [Project('u', 'rapp')])), 70);
+      final joined = KeyedDoc.fromJson(open().merge(mine.toJson(), d.toJson(), first: true))!;
+      expect(workspaceOf(joined).projects.single.minTier, 'top');
+    });
+
     test('malformed_items_skipped', () {
       final d = KeyedDoc()
         ..stamp([

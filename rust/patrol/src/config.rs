@@ -171,6 +171,9 @@ impl Config {
                     c.max_events = v.as_u64().filter(|n| (10..=100_000).contains(n)).ok_or("max_events 要是 10 到 100000 的整数")? as usize;
                 }
                 "profile" => c.profile = Some(Profile::parse(v, today)?),
+                // Where builds of the model tier branch kept the confirmed rows before they moved to
+                // `.rapp-host/models-confirmed` (`models::CONFIRMED`); never released: read as nothing.
+                "models_confirmed" => {}
                 _ => return Err(format!("不认识的字段：{k}")),
             }
         }
@@ -252,6 +255,8 @@ mod tests {
         ] {
             assert!(Config::parse(&bad).is_err(), "{bad}");
         }
+        // Written by development builds only: read as nothing.
+        assert_eq!(Config::parse(&json!({"models_confirmed": "ab12"})).unwrap(), d);
     }
 
     #[test]

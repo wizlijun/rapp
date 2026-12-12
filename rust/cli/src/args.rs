@@ -90,6 +90,11 @@ rapp host cron runs [<id>] [--limit N] [--json] | status   运行记录；调度
 rapp trust ls [--json]               列出放开给 Host 的种类（放开只能在「全局设置 › 放行」里做）
 rapp trust close <种类> [--json]      收回一个种类，以后这一类又要问人
 rapp audit [--days N] [--json]       本机的审计记录：终端经 rapp 做的每一件事；不能在 rApp 的终端里运行
+rapp diag [设备] [--tool 程序] [--json]         开一个终端，让你的 AI 工具找出这台电脑为什么忙、磁盘为什么满，并写出方案（macOS）
+rapp diag show [设备] [--run 编号] [--json]      看最近一次（或这一次）的方案
+rapp diag apply <方案号> [设备] [--run 编号] [--yes] [--json]   执行一个方案：先列出要做什么，问你一次；不能在 rApp 的终端里运行
+rapp diag log [设备] [--json]                   执行记录
+rapp diag prompt [--reset] [--json]              本机的提示词：在哪、写的什么；--reset 换回默认
 rapp owner                           看这台 Mac 的机主（macOS）
 sudo rapp owner <名字>               把机主换成这个用户（macOS）
 sudo rapp screen install|uninstall   装上/去掉跟着屏幕要的系统组件（macOS）
@@ -143,6 +148,8 @@ pub enum Cmd {
     Trust { what: crate::trust::What, json: bool },
     /// `rapp audit [--days N] [--json]` (§4.9).
     Audit { days: u32, json: bool },
+    /// `rapp diag …` (resource-diag spec §10).
+    Diag { what: crate::diag::What, device: Option<String>, json: bool },
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -223,6 +230,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "trust" => crate::trust::parse(rest).map(|(what, json)| Cmd::Trust { what, json }),
         "host" => crate::host::parse(rest).map(|(what, opts)| Cmd::Host { what, opts }),
         "audit" => crate::audit::parse(rest).map(|(days, json)| Cmd::Audit { days, json }),
+        "diag" => crate::diag::parse(rest).map(|(what, device, json)| Cmd::Diag { what, device, json }),
         "owner" => match rest {
             [] => Ok(Cmd::Owner { name: None }),
             [n] if n.starts_with('-') => Err(format!("不认识的选项：{n}")),

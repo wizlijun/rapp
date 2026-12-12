@@ -117,15 +117,15 @@ class _DeviceListState extends State<DeviceList> {
                   ),
                 ]),
               ),
-              // Folded on 全景 (the pad form): left alone here too, and this is how it opens from a phone.
+              // Folded on 全景 (the pad form; the phone form has no fold): left alone here too, and opened from here.
               if (state.deviceFolded(c.id!))
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    Text(MainState.foldedWords, style: style?.copyWith(color: t.muted)),
+                    Text(MainState.foldedWords, key: Key('phone-folded-${c.id}'), style: style?.copyWith(color: t.muted)),
                     const SizedBox(height: 8),
                     PhoneButton(
-                      key: Key('folded-reconnect-${c.id}'),
+                      key: Key('phone-folded-reconnect-${c.id}'),
                       label: '重连',
                       onPressed: state.hubUsable ? () => state.reconnectDevice(c.id!) : null,
                     ),

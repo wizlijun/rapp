@@ -1,6 +1,5 @@
 // Tray and Dock menus: one group per host, its open sessions (marked ●) then its idle 常用.
 // The tray adds 显示 rApp and 退出 around them; the Dock has its own (system) items for those.
-// A device the user folded on 全景 is in neither.
 import 'package:tray_manager/tray_manager.dart';
 
 import 'ui/lamp.dart';
@@ -30,6 +29,7 @@ List<MenuFavorite> menuFavorites(List<AppRef> idle,
         {required String Function(String id) hostName, required bool Function(String id) offline}) =>
     [for (final a in idle) MenuFavorite(a, host: hostName(a.device), offline: offline(a.device))];
 
+/// [folded]: the devices the user folded on 全景 (SF-261212-11); neither menu lists them or what is on them.
 List<MenuItem> trayItems(List<SessionEntry> sessions,
         {List<MenuFavorite> favorites = const [], Set<String> folded = const {}}) =>
     [
@@ -47,9 +47,9 @@ List<MenuItem> dockItems(List<SessionEntry> sessions,
 /// One group per device, ordered by host name (stable). Within it the open sessions by title, each
 /// marked ●, then the idle favourites in favourite order. A host's header says （离线） when its
 /// favourites know it is offline; those are greyed, the sessions stay clickable.
-List<MenuItem> _body(List<SessionEntry> sessions, List<MenuFavorite> favorites, Set<String> folded) {
-  sessions = [for (final e in sessions) if (!folded.contains(e.id)) e];
-  favorites = [for (final f in favorites) if (!folded.contains(f.app.device)) f];
+List<MenuItem> _body(List<SessionEntry> allSessions, List<MenuFavorite> allFavorites, Set<String> folded) {
+  final sessions = [for (final e in allSessions) if (!folded.contains(e.id)) e];
+  final favorites = [for (final f in allFavorites) if (!folded.contains(f.app.device)) f];
   if (sessions.isEmpty && favorites.isEmpty) return [MenuItem(label: '没有打开的会话', disabled: true)];
   final hosts = <String, _Host>{};
   for (final g in groupSessions(sessions, Grouping.device)) {

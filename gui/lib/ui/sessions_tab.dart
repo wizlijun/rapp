@@ -3,6 +3,7 @@
 // switch's fourth chip, 盘点, lists them by tier instead ([InventoryList]).
 import 'package:flutter/material.dart';
 
+import '../term/term_id.dart' show isTermApp;
 import 'inventory_list.dart';
 import 'main_state.dart';
 import 'other_fold.dart';
@@ -11,6 +12,7 @@ import 'session_model.dart';
 import 'session_row.dart' show SessionGroupTitle;
 import 'tab_chip.dart';
 import 'term_restore_dialog.dart' show showTermRestore;
+import 'terms_entry.dart' show termsEntry;
 import 'tokens.dart';
 import 'workspace_store.dart' show AppRef;
 
@@ -132,10 +134,22 @@ class SessionsTab extends StatelessWidget {
         ],
       ];
 
-  /// 常用, under its title; keys start with [prefix]. An [outside] one takes the scope to its session's first.
-  List<Widget> _favorites(BuildContext context, List<AppRef> favorites, String prefix, {bool outside = false}) => [
+  /// 常用, split by how it opens as the overview's groups are (SF-261212-13): 「终端 · 常用」 (the 终端 entry's ★,
+  /// text terminals), then 「桌面 · 常用」 (what opens streamed). Keys start with [prefix]. An [outside] one takes the
+  /// scope to its session's first.
+  List<Widget> _favorites(BuildContext context, List<AppRef> favorites, String prefix, {bool outside = false}) {
+    bool term(AppRef f) => f.bundle == termsEntry || isTermApp(f.bundle);
+    return [
+      ..._favoriteGroup(context, '终端 · 常用', 'term', [for (final f in favorites) if (term(f)) f], prefix, outside),
+      ..._favoriteGroup(context, '桌面 · 常用', 'desk', [for (final f in favorites) if (!term(f)) f], prefix, outside),
+    ];
+  }
+
+  List<Widget> _favoriteGroup(
+          BuildContext context, String title, String kind, List<AppRef> favorites, String prefix, bool outside) =>
+      [
         if (favorites.isNotEmpty) ...[
-          SessionGroupTitle('常用', key: Key('${prefix}group-favorites')),
+          SessionGroupTitle(title, key: Key('${prefix}group-favorites-$kind')),
           for (final f in favorites)
             Padding(
               padding: const EdgeInsets.only(bottom: 6),

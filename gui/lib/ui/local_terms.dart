@@ -3,12 +3,14 @@
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart' show TermBy, TermRow;
+import '../model_tier.dart' show ModelPolicy;
 import '../term/term_id.dart' show termDisplayName;
 import 'controls.dart' show RappButton;
 import 'fold_more.dart';
 import 'lamp.dart' show rowBackdrop, rowBorder;
 import 'rapp_card.dart';
 import 'main_state.dart' show MainState;
+import 'model_mark.dart' show modelMarkOf;
 import 'card_detail.dart';
 import 'card_lines.dart';
 import 'card_menu.dart' show CardMenu, detailAction, termResetAction;
@@ -38,7 +40,11 @@ class LocalTerms extends StatelessWidget {
     this.deviceName,
     this.onAnswer,
     this.onReset,
+    this.modelPolicy,
   });
+
+  /// The tiers of this machine's Host's 模型策略 for the rows' model marks; null: the table's own.
+  final ModelPolicy? modelPolicy;
 
   /// 复位窗口 of a row's window (SF-261211-03); null: the menu has no such row.
   final void Function(String term)? onReset;
@@ -171,6 +177,7 @@ class LocalTerms extends StatelessWidget {
       strain: strain,
       now: now,
       onAnswer: answer == null ? null : (keys) => answer(r, keys),
+      policy: modelPolicy,
     );
   }
 }
@@ -193,6 +200,7 @@ Widget termRowCard(
   HostLook? host,
   CardMenu Function(CardDetail detail)? menu,
   VoidCallback? onReset,
+  ModelPolicy? policy,
 }) {
   final t = RappTokens.of(context);
   final muted = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
@@ -207,7 +215,12 @@ Widget termRowCard(
     others: [if (r.attached > 0) '${r.attached} 个在看'],
     message: programMessage(ps),
   );
-  final detail = CardDetail(lines: lines, facts: [if (by != null) CardFact(null, by)]);
+  // The AI CLI in front and the model it is on (model-tier spec §4), in [policy]'s tiers.
+  final model = r.dead ? null : modelMarkOf(r.ai, policy: policy);
+  final detail = CardDetail(lines: lines, facts: [
+    if (model != null) CardFact('模型', model.spoken),
+    if (by != null) CardFact(null, by),
+  ]);
   final card = SessionCard(
     frameKey: frameKey ?? Key('local-term-${r.id}'),
     lamp: lamp,
@@ -221,6 +234,7 @@ Widget termRowCard(
     menu: menu?.call(detail) ??
         CardMenu(detail: detail, primary: detailAction(detail), actions: [if (onReset != null) termResetAction(onReset)]),
     host: host,
+    model: model,
     // The Host's card waits as the overview's cards do (边框、底色 in the warning colour); the 本机 rows keep their
     // plain frame.
     border: host == null ? null : rowBorder(lamp, t),

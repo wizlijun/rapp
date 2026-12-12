@@ -10,7 +10,8 @@ use std::path::Path;
 #[derive(Debug, PartialEq)]
 pub enum Check {
     Fine,
-    /// Every check off: why, for the user, in words that name the place and not what else is there.
+    /// Every check off: why, for the user, in words that name the place and not what else is there. Also codex that names
+    /// no model where this computer's codex cannot use the default (model tier spec §3): not started either.
     AllowAll(Why),
     /// Started, but one thing is worth saying (Claude Code without `Bash(osascript *)` in its deny list).
     Warn(Why),
@@ -41,6 +42,14 @@ pub fn check(start: &[String], dir: &Path, home: &Path) -> Check {
             }
         }
         "codex" => {
+            // As the start line has it: no default where the environment or codex's config picks the provider.
+            let dir = rapp_term::ai_start::codex_dir(Some(home));
+            let own = rapp_term::ai_start::own_setup("codex", |n| std::env::var(n).ok(), dir.as_deref());
+            let ai = rapp_term::ai_start::wants_default(start).filter(|_| !own).and(dir);
+            if let Some(example) = ai.as_deref().and_then(rapp_term::ai_start::codex_unusable) {
+                let (say, fix) = rapp_term::ai_start::host_stop_words(&example);
+                return Check::AllowAll(Why::with_fix(say, fix));
+            }
             let f = home.join(".codex/config.toml");
             match codex_full_access(&f) {
                 true => Check::AllowAll(Why::with_fix(ALLOW_ALL_SAY, format!("{} 里的 sandbox_mode 不要用 danger-full-access", shown(&f, home)))),
@@ -237,6 +246,38 @@ mod tests {
         std::fs::write(&toml, "[profiles.x]\nsandbox_mode = \"danger-full-access\"\n").unwrap();
         assert_eq!(c(&["codex"]), Check::Fine, "only at its top");
         std::fs::write(&toml, "sandbox_mode = \"workspace-write\"\n").unwrap();
+        assert_eq!(c(&["codex"]), Check::Fine);
+    }
+
+    /// codex that names no model is not started where this computer's codex cannot use the default (model tier spec §3).
+    #[test]
+    fn codex_that_cannot_use_its_default_is_not_started() {
+        let t = tempfile::tempdir().unwrap();
+        let (home, dir) = (t.path().join("home"), t.path().join("host"));
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let c = |a: &[&str]| check(&argv(a), &dir, &home);
+        assert_eq!(c(&["codex"]), Check::Fine, "no cache: tried");
+        let cache = |ago: chrono::Duration, models: &str| {
+            let at = (chrono::Utc::now() - ago).to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+            std::fs::write(home.join(".codex/models_cache.json"), format!(r#"{{"fetched_at":"{at}","models":{models}}}"#)).unwrap();
+        };
+        // The same rule as a terminal's: a list older than a week is not believed.
+        cache(chrono::Duration::days(8), r#"[{"slug":"gpt-6-luna","visibility":"list"}]"#);
+        assert_eq!(c(&["codex"]), Check::Fine, "an old cache: tried");
+        cache(chrono::Duration::hours(1), r#"[{"slug":"gpt-6-luna","visibility":"list"}]"#);
+        let Check::AllowAll(why) = c(&["codex"]) else { panic!("{:?}", c(&["codex"])) };
+        assert_eq!(why.say, "Host 用的 codex 用不了默认模型 GPT-6.2 Sol");
+        assert_eq!(why.fix.as_deref(), Some("到 Host 设置的启动命令里写明模型，比如：codex -m gpt-6-luna"));
+        assert!(matches!(c(&["/opt/bin/codex", "resume", "--last"]), Check::AllowAll(_)));
+        assert_eq!(c(&["codex", "-m", "gpt-6-luna"]), Check::Fine);
+        assert_eq!(c(&["codex", "-c", "model=gpt-6-luna"]), Check::Fine);
+        assert_eq!(c(&["agy"]), Check::Fine, "only codex is known");
+        // Another provider in codex's config: no default is added, so nothing to stop.
+        std::fs::write(home.join(".codex/config.toml"), "model_provider = \"azure\"\n").unwrap();
+        assert_eq!(c(&["codex"]), Check::Fine);
+        std::fs::remove_file(home.join(".codex/config.toml")).unwrap();
+        cache(chrono::Duration::hours(1), r#"[{"slug":"gpt-6.2-sol"}]"#);
         assert_eq!(c(&["codex"]), Check::Fine);
     }
 

@@ -67,6 +67,8 @@ pub mod code {
     pub const UNREADABLE: &str = "unreadable";
     /// The terminal to take up again is alive: there is nothing to take up.
     pub const LIVE: &str = "live";
+    /// The Host sent a 小弟 off on an AI CLI without naming its model (model tier spec §3).
+    pub const NO_MODEL: &str = "no model";
 }
 
 /// The most terminals one caller has open at a time.
@@ -393,6 +395,8 @@ impl Worker {
                     ("cwd", s.cwd.as_ref().map(|x| json!(x))),
                     ("by", s.by().map(|x| json!(x))),
                     ("host_agent", self.is_host(s).then_some(json!(true))),
+                    ("ai", s.ai.as_ref().map(|x| json!(x))),
+                    ("need", s.need.as_ref().map(|x| json!(x))),
                 ] {
                     if let Some(x) = x {
                         v[k] = x;
@@ -408,7 +412,14 @@ impl Worker {
     /// Which terminal `term` is, and its state.
     pub(super) async fn find(&self, term: &str) -> Value {
         match self.resolve(term).await {
-            Ok(st) => json!({ "ok": true, "term": pty_id(&st), "name": st.name, "st": st.st() }),
+            Ok(st) => {
+                let mut v = json!({ "ok": true, "term": pty_id(&st), "name": st.name, "st": st.st() });
+                // Another device's open asked by the Host is refused on this side (model tier spec §3).
+                if self.is_host(&st) {
+                    v["host_agent"] = json!(true);
+                }
+                v
+            }
             Err(e) => e,
         }
     }
@@ -840,6 +851,11 @@ impl Worker {
         gone: impl Future<Output = ()>,
     ) -> Value {
         tokio::pin!(gone);
+        // The Host names the model of each 小弟 it sends off (model tier spec §3); a person need not.
+        let from_host = who.as_ref().is_some_and(|w| w.far.is_none() && super::lock(&self.host).as_deref() == Some(w.caller.term.as_str()));
+        if from_host && crate::ai_start::crew_without_model(argv) {
+            return json!({ "error": code::NO_MODEL });
+        }
         let key = gated::open_key(name, cwd, argv);
         if let Some(card) = self.gate.same(who.map(|w| w.caller), None, None, Some(&key)) {
             return self.open_result(&card.target.id, card.wid, hold, gone.as_mut()).await;

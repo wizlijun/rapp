@@ -2046,6 +2046,8 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             notes: vec![],
             first: s.first().map(|f| mask::outward(&plain(f.to_string()))),
             started: s.started(),
+            ai: s.ai.clone(),
+            need: s.need.clone(),
         })
         .collect()
 }
@@ -2377,6 +2379,8 @@ mod tests {
             filled: None,
             first: None,
             started: 0,
+            ai: None,
+            need: None,
         }
     }
 
@@ -2402,6 +2406,34 @@ mod tests {
         assert_eq!(rows[1].first, None);
         let j = serde_json::to_value(&rows).unwrap();
         assert!(j[1].get("first").is_none() && j[1].get("started").is_none(), "{j}");
+    }
+
+    /// The AI CLI in front and its model go out as they are; a row of another program has none, and a change of model is a new row.
+    #[test]
+    fn rows_carry_ai() {
+        let ai = crate::pty::ai::Ai { prog: "claude".into(), model: Some("claude-opus-5-5".into()), effort: Some("high".into()) };
+        let on = Status { fg: Some("claude".into()), ai: Some(ai.clone()), ..status_with(None) };
+        let u = Mutex::new(Unread::default());
+        let rows = status_rows(&u, &[on.clone(), status_with(None)], 1100);
+        assert_eq!(rows[0].ai.as_ref(), Some(&ai));
+        let j = serde_json::to_value(&rows).unwrap();
+        assert_eq!(j[0]["ai"], json!({ "prog": "claude", "model": "claude-opus-5-5", "effort": "high" }));
+        assert!(j[1].get("ai").is_none(), "{j}");
+        let other = crate::pty::ai::Ai { model: Some("claude-sonnet-5-5".into()), ..ai };
+        assert_ne!(rows, status_rows(&u, &[Status { ai: Some(other), ..on }, status_with(None)], 1100));
+        // A holder of before says nothing of it.
+        let old: Status = serde_json::from_value(json!({"v": 2, "name": "w", "command": "c", "cols": 80, "rows": 24, "activity": 0, "viewers": 0, "pid": 7})).unwrap();
+        assert_eq!(old.ai, None);
+    }
+
+    #[test]
+    fn rows_carry_need() {
+        let on = Status { need: Some("codex 不行".into()), ..status_with(None) };
+        let u = Mutex::new(Unread::default());
+        let rows = status_rows(&u, &[on, status_with(None)], 1100);
+        let j = serde_json::to_value(&rows).unwrap();
+        assert_eq!(j[0]["need"], "codex 不行");
+        assert!(j[1].get("need").is_none(), "{j}");
     }
 
     #[test]
@@ -2547,6 +2579,8 @@ mod tests {
             notes: vec![],
             first: None,
             started: 0,
+            ai: None,
+            need: None,
         };
         let hosts =
             vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new(), records: None }];

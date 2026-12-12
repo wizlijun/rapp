@@ -12,6 +12,7 @@ pub mod components;
 pub mod config;
 mod conns;
 mod data;
+mod diag;
 #[cfg(target_os = "macos")]
 pub mod daemon_link;
 mod forward;

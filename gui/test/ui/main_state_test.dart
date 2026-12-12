@@ -284,7 +284,7 @@ void main() {
       st.loadInstalled('111'); // already on its way
       await pump();
       expect(asked, ['111']);
-      expect([for (final g in st.appGroupsOf('111')) g.title], ['正在运行', '其他应用']);
+      expect([for (final g in st.appGroupsOf('111')) g.title], ['桌面', '正在运行', '其他应用']);
       expect(st.titleOf('111', 'com.apple.Numbers', 'com.apple.Numbers'), 'Numbers');
       // Within a minute the list is kept; after it, read again; once read, the device page does not read again.
       st.loadInstalled('111');
