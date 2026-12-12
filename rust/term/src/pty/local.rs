@@ -151,6 +151,14 @@ pub struct Status {
     /// [`Status::started`].
     #[serde(default, skip_serializing_if = "is_zero")]
     pub started: u64,
+    /// The AI CLI in front and the model and effort it runs on, as far as known; none for any other program, where that is
+    /// not read, or from a run without the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai: Option<super::ai::Ai>,
+    /// Why its shell waits for the person (the hook's `need`, model tier spec §3); none when it does not, or from a run
+    /// without the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub need: Option<String>,
 }
 
 impl Status {
@@ -735,6 +743,8 @@ mod tests {
                     filled: None,
                     first: None,
                     started: 0,
+                    ai: None,
+                    need: None,
                 };
                 w.write_all(format!("{}\n", serde_json::to_string(&st).unwrap()).as_bytes()).await.unwrap();
             }

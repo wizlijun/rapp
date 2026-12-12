@@ -1,7 +1,8 @@
 // 「需要你」: the top bar's count of what waits for the person (dropped sessions, dropped devices,
 // terminals whose program asks) and the popover that lists all of it. A tap on a row goes there; the
-// row's one button does its one thing, and ✕ ignores it until something new happens (needs-ignore spec). A load
-// warning or an AI quota is only a reminder, with no button; ✕ on a load warning is for good (§12). The only thing
+// row's one button does its one thing, and ✕ ignores it until something new happens (needs-ignore spec). An AI quota
+// is only a reminder, with no button; a CPU, memory or disk warning on a Mac has 「找原因」 (资源诊断, SF-261211-01 §11),
+// the other load warnings none; ✕ on a load warning is for good (§12). The only thing
 // that may come looking for the person is 等你 (§0), so nothing here opens by itself. 「已忽略 N」 at the bottom holds
 // what was ignored.
 import 'dart:async';
@@ -14,11 +15,15 @@ import 'components_page.dart' show componentsRoute, componentsSourceOf;
 import 'command_fold.dart';
 import 'controls.dart';
 import 'corner_popover.dart';
+import 'diag_sheet.dart' show openDiag;
 import 'host_settings_page.dart' show openHostSettings, openHostSetUp;
 import 'lamp.dart';
 import 'main_state.dart';
 import 'other_fold.dart';
 import 'tokens.dart';
+
+/// A load item 资源诊断 looks into (SF-261211-01 §11): CPU, memory, a disk.
+bool diagnosable(String? item) => item == 'cpu' || item == 'mem' || (item?.startsWith('disk') ?? false);
 
 class NeedsYouAnchor extends StatefulWidget {
   const NeedsYouAnchor({super.key, required this.state});
@@ -208,7 +213,7 @@ class _NeedsList extends StatelessWidget {
     };
     final grey = n.greyWord;
     final text = grey != null ? '${n.text} · $grey' : n.text;
-    final button = grey != null ? null : _button(n, go);
+    final button = grey != null ? null : _button(c, n, go);
     final answers = grey != null ? null : _answers(t, n);
     return Material(
       type: MaterialType.transparency,
@@ -237,8 +242,9 @@ class _NeedsList extends StatelessWidget {
                           state.logNeedAct(n, 'go');
                           go();
                         },
+                  // Why an AI CLI did not start ends with the command to type instead: whole.
                   child: Text(text,
-                      maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: grey != null ? t.muted : t.text)),
+                      maxLines: n.kind == NeedKind.modelStop ? 6 : 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: grey != null ? t.muted : t.text)),
                 ),
                 if (n.raw case final raw?) CommandFold(key: Key('need-raw-${n.target}'), label: '看原文', command: raw, fontSize: t.textSize - 1),
                 ?answers,
@@ -253,7 +259,7 @@ class _NeedsList extends StatelessWidget {
   }
 
   /// The row's one button: what to do about it, or null when there is nothing better than going there.
-  Widget? _button(NeedItem n, VoidCallback go) {
+  Widget? _button(BuildContext c, NeedItem n, VoidCallback go) {
     VoidCallback act(String action, VoidCallback f) => () {
           state.logNeedAct(n, action);
           f();
@@ -275,7 +281,8 @@ class _NeedsList extends StatelessWidget {
         ]);
       case NeedKind.component:
         return RappButton.secondary(key: const Key('need-components'), label: '去看看', onPressed: act('components', go));
-      case NeedKind.terminal:
+      // A terminal whose AI CLI did not start (model tier spec §3): going there is where the model is named.
+      case NeedKind.terminal || NeedKind.modelStop:
         return RappButton.accent(
           key: Key('need-open-${n.target}'),
           label: '打开',
@@ -303,8 +310,15 @@ class _NeedsList extends StatelessWidget {
       case NeedKind.device:
         return RappButton.secondary(
             key: Key('need-show-${n.target}'), label: '查看', onPressed: act('show', () => state.showDevice(n.target)));
-      // Only a reminder: what to do about it, and on which device, is the person's call (needs-ignore spec §12).
-      case NeedKind.resource || NeedKind.aiUsage:
+      // CPU, memory or a disk on a Mac: 「找原因」 opens 资源诊断 (SF-261211-01 §11). The rest only remind: what to do
+      // about it, and on which device, is the person's call (needs-ignore spec §12).
+      case NeedKind.resource:
+        final device = n.device;
+        if (device == null || !diagnosable(n.title) || !state.canDiagnose(device)) return null;
+        return RappButton.secondary(
+            key: Key('need-diag-${n.target}'), label: '找原因', onPressed: act('diag', () => _diagnose(c, device)));
+      // A tier reminder (model tier spec §6) holds nothing back either: the row goes to its terminal.
+      case NeedKind.aiUsage || NeedKind.modelTier:
         return null;
     }
   }
@@ -337,7 +351,7 @@ class _NeedsList extends StatelessWidget {
           style: TextStyle(color: outcome.failed ? t.warn : t.text, fontWeight: FontWeight.w600));
     } else {
       final yes = allow == null ? null : send('allow', allow, '已允许');
-      final yesWord = reply.lasting ? '允许' : '允许这一次';
+      final yesWord = reply.allowWord ?? (reply.lasting ? '允许' : '允许这一次');
       act = Wrap(spacing: 8, runSpacing: 4, children: [
         if (allow != null)
           risk != null
@@ -423,6 +437,13 @@ class _NeedsList extends StatelessWidget {
   Future<void> _reject(NeedItem n) async {
     final why = await state.rejectHostCron(n.device!, n.title!);
     if (why != null) state.say(why);
+  }
+
+  /// 资源诊断 for [device], on the screen under the popover.
+  void _diagnose(BuildContext c, String device) {
+    final nav = Navigator.of(c);
+    state.closeCorner();
+    openDiag(nav.context, state, device);
   }
 
   /// The Host's settings, where its jobs are listed.

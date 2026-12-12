@@ -223,6 +223,32 @@ void main() {
     expect(find.text('1'), findsOneWidget);
   });
 
+  testWidgets('an app let through reads as Host using that app on that device; 收回 closes it', (tester) async {
+    final f = _Fake(const TrustView(open: [
+      TrustOpen('app:m1/claude-desktop'),
+      TrustOpen('app:m1/antigravity-app'),
+      TrustOpen('app:m1/grok-bot'),
+      TrustOpen('app:m1/some-app'),
+      TrustOpen('app:zz9/claude-desktop'),
+    ]));
+    await tester.pumpWidget(wrap(TrustPage(source: f, deviceNameOf: (id) => id == 'm1' ? 'mini' : null)));
+    await tester.pumpAndSettle();
+    expect(find.text('让 Host 用 mini 上的 Claude'), findsOneWidget);
+    expect(find.text('让 Host 用 mini 上的 Antigravity'), findsOneWidget);
+    expect(find.text('让 Host 用 mini 上的 Grok Bot'), findsOneWidget);
+    expect(find.text('让 Host 用 mini 上的 some-app'), findsOneWidget, reason: 'an app not known here: its id');
+    expect(find.text('让 Host 用 zz9 上的 Claude'), findsOneWidget, reason: 'a device not known here: its id');
+    await tester.tap(find.descendant(of: find.byKey(const Key('trust-open-app:m1/grok-bot')), matching: find.text('收回')));
+    await tester.pumpAndSettle();
+    expect(f.asked, ['app:m1/grok-bot false']);
+    expect(find.text('让 Host 用 mini 上的 Grok Bot'), findsNothing);
+    // No names at all: ids.
+    await tester.pumpWidget(wrap(TrustPage(key: const Key('second'), source: _Fake(const TrustView(open: [TrustOpen('app:m1/grok-bot')])))));
+    await tester.pumpAndSettle();
+    expect(find.text('让 Host 用 m1 上的 Grok Bot'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a line that says nothing of what was asked has no 放开', (tester) async {
     final f = _Fake(const TrustView(open: [], recent: [AuditLine(1, 'answer', 'term', 'refused', kinds: ['lit:e3b0c44298fc1c14'], caller: 'host', target: 'cx')]));
     await tester.pumpWidget(wrap(TrustPage(source: f)));

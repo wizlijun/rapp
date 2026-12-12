@@ -125,6 +125,16 @@ void main() {
         expect(r.said, ['别动这个终端', null]);
       });
 
+      testWidgets('an ask card of rapp: the allow button says the card\'s word', (tester) async {
+        const c = CardReply(ReplyKind.approve,
+            target: _target, seq: 1, allow: ['Rapp-Allow-Once'], deny: ['Rapp-Deny'], quote: '你好', denySays: true, allowWord: '允许发送');
+        await tester.pumpWidget(host(th, actions(item(), c)));
+        expect(find.text('允许发送'), findsOneWidget);
+        expect(find.text('允许这一次'), findsNothing);
+        await tester.tap(find.text('允许发送'));
+        expect(r.calls.map((c) => c.keys.join()).toList(), ['Rapp-Allow-Once']);
+      });
+
       testWidgets('a plain card of rapp: headline, folded command, new question opens an unreadable one', (tester) async {
         CardReply c(String cmd, bool open, int seq) => CardReply(ReplyKind.approve,
             target: _target,

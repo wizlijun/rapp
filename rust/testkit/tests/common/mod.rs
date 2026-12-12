@@ -559,7 +559,7 @@ impl Hub {
             log_dir,
             map_ports,
             quiet_paused,
-            await_folded: false,
+            wait_folded: false,
             marker_dir: home.join("config"),
         };
         let task = tokio::spawn(rapp_hub::run(opts, cmd_r, out_w));

@@ -204,6 +204,9 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                     "host_profile" => crate::host::serve::reply(state, cmd["avatar"].as_str()).await,
                     "host_get" | "host_set" | "host_init" | "host_cron" | "host_act" if cmd["device"].is_string() => host_settings_at(state, &cmd).await,
                     "host_get" | "host_set" | "host_init" | "host_cron" | "host_act" => crate::host::settings::ipc(state, &cmd).await,
+                    // 主机资源诊断 (resource-diag spec §8).
+                    "diag" if cmd["device"].is_string() => diag_at(state, &cmd).await,
+                    "diag" => crate::diag::ipc(state, &cmd).await,
                     "watch_ai_usage" => {
                         watching_ai = true;
                         continue;
@@ -234,6 +237,21 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                             gone = true;
                         };
                         let reply = crate::term_cmd::handle(state, &cmd, left).await;
+                        if gone {
+                            // Closed altogether, most likely.
+                            let _ = write_json(&mut w, &reply).await;
+                            return Ok(());
+                        }
+                        reply
+                    }
+                    // `rapp app`, for this device or another.
+                    "app_ls" | "app_send" | "app_wait" | "app_read" => {
+                        let mut gone = false;
+                        let left = async {
+                            left(lines.get_mut()).await;
+                            gone = true;
+                        };
+                        let reply = crate::app_cmd::handle(state, &cmd, left).await;
                         if gone {
                             // Closed altogether, most likely.
                             let _ = write_json(&mut w, &reply).await;
@@ -431,7 +449,7 @@ fn in_history(v: &Value) -> bool {
         Some("session_start" | "session_end" | "term_inputs" | "auth_fail" | "rejected" | "input_blocked" | "unlock" | "auto_lock" | "auto_lock_failed"
             | "no_lock_set" | "no_lock_refused" | "no_lock_hold_failed" | "component_set" | "component_refused" | "ai_usage_link" | "ai_usage_link_failed" | "ai_usage_clear" | "ai_usage_refused" | "host_profile_refused"
             | "host_set" | "host_init" | "host_get_refused" | "host_set_refused" | "host_init_refused" | "host_cron"
-            | "host_cron_refused") => true,
+            | "host_cron_refused" | "diag" | "diag_refused") => true,
         Some("request") => v["result"] != "ok" && !matches!(v["op"].as_str(), Some("watch_terms" | "watch_labels" | "load" | "watch_load" | "components" | "watch_components" | "ai_usage" | "watch_ai_usage" | "ai_usage_daily" | "ai_usage_refresh")),
         _ => false,
     };
@@ -705,6 +723,21 @@ async fn host_settings_at(state: &Arc<State>, cmd: &Value) -> Value {
     // `host_act` waits for the Host there (apply-now spec): up to 50 s, answered within the 60 s the request is given.
     let wait = if matches!(op, rapp_net::msg::Op::HostAct { .. }) { HOST_ACT_WAIT } else { HOSTS_WAIT };
     let Some((mut r, id, dname)) = at_device_for(state, cmd, here, op, wait).await else {
+        return err("unknown name");
+    };
+    r["device"] = json!(id);
+    r["device_name"] = json!(dname);
+    r
+}
+
+/// `diag` for the device `cmd["device"]` names: this one's own answer, or another's, given longer for a `start`.
+async fn diag_at(state: &Arc<State>, cmd: &Value) -> Value {
+    let op = match crate::diag::op_of(cmd) {
+        Ok(op) => op,
+        Err(e) => return err(&e),
+    };
+    let wait = crate::diag::wait_for(&op);
+    let Some((mut r, id, dname)) = at_device_for(state, cmd, crate::diag::ipc(state, cmd), op, wait).await else {
         return err("unknown name");
     };
     r["device"] = json!(id);

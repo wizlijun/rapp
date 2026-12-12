@@ -42,7 +42,7 @@ fn event(id: &str, mut line: Value) -> Value {
 /// Starts `host`'s watch if one is due (`due`).
 pub(crate) fn ensure_watch(hub: &Arc<Hub>, host: &Host) {
     if hub.folded(&host.id) {
-        return;
+        return; // folded in the GUI: nothing is watched there
     }
     let mut watches = hub.load.0.lock().unwrap();
     if let Some(delay) = due(watches.get(&host.id), Instant::now()) {
@@ -130,7 +130,7 @@ fn end_of(error: &str) -> Next {
 /// 系统资源 is on on `host` (its `watch_components` said so): a watch left `Off` by `component_off` starts now.
 pub(crate) fn switched_on(hub: &Arc<Hub>, host: &Host) {
     if hub.folded(&host.id) {
-        return;
+        return; // folded in the GUI: nothing is watched there
     }
     let mut watches = hub.load.0.lock().unwrap();
     if matches!(watches.get(&host.id), Some(Watch::Off { .. })) {

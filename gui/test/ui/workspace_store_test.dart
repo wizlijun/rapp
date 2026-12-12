@@ -138,6 +138,28 @@ void main() {
     expect(r.workspace.favorites, isEmpty);
   });
 
+  test('min_tier round-trips, is absent unless set, and an odd value stays as it came', () {
+    final w = Workspace(projects: [Project('p', '写周报', [], false, null, null, 'strong'), Project('q', '发版')]);
+    final json = w.toJson();
+    final projects = json['projects'] as List;
+    expect((projects[0] as Map)['min_tier'], 'strong');
+    expect((projects[1] as Map).containsKey('min_tier'), isFalse);
+    final back = Workspace.fromJson(jsonDecode(jsonEncode(json)));
+    expect(back.projects.map((p) => p.minTier), ['strong', null]);
+    expect(back.projects.first.extra, isEmpty);
+    // A later version's word, and a value that is no word: both written back as they came.
+    final odd = Workspace.fromJson({
+      'version': 1,
+      'projects': [
+        {'id': 'a', 'name': 'x', 'min_tier': 'ultra'},
+        {'id': 'b', 'name': 'y', 'min_tier': 3},
+      ],
+    });
+    expect(odd.projects.map((p) => p.minTier), ['ultra', null]);
+    final again = odd.toJson()['projects'] as List;
+    expect([for (final p in again) (p as Map)['min_tier']], ['ultra', 3]);
+  });
+
   test('pinned round-trips and defaults to false', () {
     final w = Workspace(projects: [Project('p', '写周报', [], true), Project('q', '发版')]);
     final back = Workspace.fromJson(jsonDecode(jsonEncode(w.toJson())));

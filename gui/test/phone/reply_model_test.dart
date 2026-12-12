@@ -80,6 +80,21 @@ void main() {
     expect(long.note, 'Host 说：「${'字' * 120}…」');
   });
 
+  test('an ask card: its allow word goes with the reply; a card without one has none', () {
+    expect(TermCard.parse({'by': 'x', 'allow': '允许使用'})!.allow, '允许使用');
+    expect(TermCard.parse({'by': 'x', 'allow': ''})!.allow, isNull);
+    expect(TermCard.parse({'by': 'x'})!.allow, isNull);
+    TermRow row(String? allow) => TermRow('d\nt', 'n', 'zsh', null, 1, 0, 100, false, false,
+        ps: const TermPs('blocked', app: 'rapp', kind: 'permission', msg: 'Host 要用 mini 上的 Claude', seq: 9,
+            ask: TermAsk('command', '你好', whole: true)),
+        reply: true,
+        card: TermCard('host', host: true, plain: true, allow: allow));
+    expect(replyOf(_item(HomeKind.waiting), row: row('允许发送'), deviceReply: true).allowWord, '允许发送');
+    expect(replyOf(_item(HomeKind.waiting), row: row('允许使用'), deviceReply: true).allowWord, '允许使用');
+    expect(replyOf(_item(HomeKind.waiting), row: row(null), deviceReply: true).allowWord, isNull);
+    expect(const CardReply(ReplyKind.approve, allowWord: '允许使用').withNotes(['a']).allowWord, '允许使用');
+  });
+
   test('an old card (no plain) still shows the command unfolded', () {
     final row = TermRow('d\nt', 'n', 'zsh', null, 1, 0, 100, false, false,
         ps: const TermPs('blocked', app: 'rapp', kind: 'permission', msg: 'x', seq: 9, ask: TermAsk('command', 'ls', whole: true)),

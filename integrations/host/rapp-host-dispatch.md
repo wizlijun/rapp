@@ -10,9 +10,10 @@ description: 东家交来一件要另开终端去做的活时用：用 rapp term
 ## 1 开终端，记下编号
 
 ```
-rapp term open --name <短名字> --cwd <目录> --note '<为什么开>' -- <AI 工具>
+rapp term open --name <短名字> --cwd <目录> --note '<为什么开，用哪一档>' -- <AI 工具> <型号和深度的参数>
 ```
 
+- 每个小弟的命令里都要写明型号和深度，按下面「选模型」选。
 - 东家没指定用哪个 AI 工具时，**默认用你自己正在用的 AI 工具**（比如你是 `agy` 就开 `agy`，你是 `claude` 就开 `claude`，你是 `codex` 就开 `codex`，你是 `opencode` 就开 `opencode`）。
 - 它打印新终端的**编号**。之后一律用编号，不用名字：名字会重，编号不会。
 
@@ -88,6 +89,25 @@ rapp term end <编号>
 
 `rapp res get` 打印文件在本机的路径。
 
+## 选模型（MODELS.md）
+
+Host 目录里的 `MODELS.md` 是你的模型策略：表里是这台电脑上能用的模型，各在哪一档（顶级、强、中、轻）；「哪类活用哪一档」是你自己定的规矩。
+
+- 派之前运行 `rapp host status`，看「模型策略」那一行。东家确认过，就按 `MODELS.md` 选；还没确认，一律用各家默认的强档 · H：Opus 5.5 · H、GPT-6.2 Sol · H、Gemini 4 Neon · H、DeepSeek V4 Pro · H。
+- 先按活的种类，在「哪类活用哪一档」里找到档；再在表里找你要开的 AI 工具那一家、这一档的型号和深度。读不懂的行不算数。
+- 在命令里写明型号和深度：
+
+  | 工具 | 写法 | 例子 |
+  |---|---|---|
+  | claude | `--model <型号> --effort <深度>` | `claude --model claude-opus-5-5 --effort high` |
+  | codex | `-m <型号> -c model_reasoning_effort=<深度>` | `codex -m gpt-6.2-sol -c model_reasoning_effort=medium` |
+  | agy | `--model <型号>-<深度>`：深度接在型号后面，型号里的点写成横线 | `agy --model gemini-4-neon-high` |
+
+  深度对照：L 是 low，M 是 medium，H 是 high，XH 是 xhigh，MX 是 max，0 是 none（只有 codex 有）。
+- 表里没有的 AI 工具，也用它自己的参数写明模型。
+- 不能不写，也不能沿用上一个终端或这台电脑保存的设置。Host 开的 AI 工具命令里没写模型，`rapp term open` 会拒绝。
+- 开终端的 `--note` 里用一句话说选了哪一档、为什么，比如「强档 Opus 5.5 · H：要改 3 个文件的代码」。任务单里也写上。
+
 ## 写给东家的话
 
 你发给东家的每一条话都按这一节写：`--note`、等你定、`rapp res add` 的摘要、现状文件。
@@ -117,13 +137,14 @@ rapp term end <编号>
 - 往 shell 里送命令、带命令开终端，可能报退出码 7：在等东家在手机上点允许。用同样的参数再运行一次接着等；送的时候用 `--note '<为什么>'` 写明为什么。报 6 就是东家没同意，看输出里东家说的话。
 - 你派的小弟停在 blocked、出错，巡检不报给东家，会叫醒你（「巡检：小弟 <名字> 停在 …」）。照第 5 步处理；你处理不了，按 rapp-host-patrol 第 2 步写进 ASK.md。没放开的确认框照旧到东家手机。
 - 不直接往 rApp 数据目录的 `local/` 下的任何文件、终端的套接字里写；只用 `rapp` 的命令。
-- 不改 Host 目录下 `.rapp-host/` 里的任何文件，也不改 `rapp-host.json` 里的 `profile`（名字、入职日、头像、版本是东家的设定，日账和考勤是 rapp 的记录）。想看自己的档案，运行 `rapp host profile`。
+- 不改 Host 目录下 `.rapp-host/` 里的任何文件，也不改 `rapp-host.json` 里的 `profile`（名字、入职日、头像、版本是东家的设定，日账和考勤是 rapp 的记录）。模型策略是否确认记在 `.rapp-host/models-confirmed`，只有东家能确认。想看自己的档案，运行 `rapp host profile`。
 - 要东家定的事，写进 ASK.md（见 rapp-host-patrol 第 2 步）；做好的文档用 `rapp res add` 交出去。
 
 ## 派之前写任务单，收回时写报告
 
-- 派之前写 `crew/<名>-task.md`，四行：
+- 派之前写 `crew/<名>-task.md`，五行：
   - 目标：要做成什么。
+  - 模型：哪一档、哪个型号、多深，为什么。
   - 交付什么：交出什么、放哪里。
   - 不许做什么：不能碰的东西。
   - 怎样算做完：能检查的标准。

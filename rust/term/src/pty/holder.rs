@@ -151,7 +151,10 @@ fn hook_launch(opts: &RunOpts, restore: Option<&super::shell::Restore>) -> Optio
         None => None,
     };
     let dir = super::shell::install(&opts.dir).ok()?;
-    super::shell::launch(&opts.command, &dir, zdotdir, restore)
+    let l = super::shell::launch(&opts.command, &dir, zdotdir, restore)?;
+    // The AI CLIs' defaults, for the hook's functions of their names (model tier spec §3).
+    let codex = crate::ai_start::codex_dir(home_dir().as_deref());
+    Some(l.with_env(crate::ai_start::env(codex.as_deref()), &crate::ai_start::vars()))
 }
 
 /// Whether the restored command is to be pre-typed now. A hooked shell marks its prompts, so it is typed only at the
@@ -273,6 +276,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         (at, by) => hist::Line::Open { at, by },
     };
     let (input, input_rx) = mpsc::unbounded_channel();
+    let ai_record = home_dir().map(|h| super::ai::record_path(&h, &key));
     let shared = Arc::new(Shared {
         emu: Mutex::new(Emu::new(cols, rows)),
         rev: watch::channel(0).0,
@@ -287,6 +291,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         title: Mutex::new(None),
         fg: Mutex::default(),
         fg_rev: watch::channel(0).0,
+        ai: Mutex::new(super::ai::Watch::new(ai_record)),
         shell: Mutex::default(),
         resumes: Mutex::default(),
         input_at: AtomicU64::new(0),
@@ -500,6 +505,8 @@ async fn run_unix(
             status = &mut exited => break exit_end(status),
             _ = fg_tick.tick() => {
                 probe_fg(&shared, pair.master.process_group_leader(), child_pid.unwrap_or(0));
+                follow_ai(&shared);
+                forget_need(&shared);
                 clear_leftovers(&window, &shared, &mut leftover_probes);
                 drop_stale(&shared, &mut stale);
                 sweep_resumes(&shared, Instant::now());
@@ -848,6 +855,37 @@ fn probe_fg(shared: &Shared, pgrp: Option<i32>, child_pid: u32) {
         shared.fg_rev.send_modify(|v| *v += 1);
         shared.touch();
     }
+}
+
+/// A program in front: the shell no longer waits for the person ([`ShellState::need`](super::shell::ShellState::need)).
+/// Not from [`probe_fg`], which runs with `shell` locked at times.
+#[cfg(unix)]
+fn forget_need(shared: &Shared) {
+    let program = {
+        let fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner());
+        fg.probed && !fg.shell
+    };
+    if program && shared.shell.lock().unwrap_or_else(|e| e.into_inner()).need.take().is_some() {
+        shared.touch();
+    }
+}
+
+/// Reads what an AI CLI that came to the front was started with (model-tier plan, segment 2). Once per program, never on
+/// the way of what is typed; what cannot be read says nothing.
+#[cfg(unix)]
+fn follow_ai(shared: &Shared) {
+    let (prog, pgrp) = {
+        let fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner());
+        (fg.prog.clone(), fg.pgrp)
+    };
+    let mut ai = shared.ai.lock().unwrap_or_else(|e| e.into_inner());
+    ai.follow(prog.as_deref(), pgrp, now(), |pid, prog| {
+        let argv = super::fg::launch_info(pid).map(|(argv, _)| argv).unwrap_or_default();
+        // The whole environment, for a few names in it; dropped here.
+        let env = super::ai::reads_env(prog).then(|| super::fg::program_env(pid)).flatten();
+        let get = |k: &str| env.as_ref()?.iter().find(|(n, _)| n.to_str() == Some(k)).map(|(_, v)| v.to_string_lossy().into_owned());
+        super::ai::at_start(prog, &argv, &get, home_dir().as_deref())
+    });
 }
 
 /// [`probe_fg`] now. Nothing before the pty is there.
@@ -2359,6 +2397,7 @@ mod tests {
             title: Mutex::new(None),
             fg: Mutex::default(),
             fg_rev: watch::channel(0).0,
+            ai: Mutex::default(),
             shell: Mutex::default(),
             resumes: Mutex::default(),
             input_at: AtomicU64::new(0),
@@ -2561,6 +2600,31 @@ mod tests {
         drop_stale(sh, &mut stale);
         *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
         stale
+    }
+
+    /// The hook says the shell waits for the person (model tier spec §3): the status carries it until the next command runs,
+    /// or a program comes to the front.
+    #[test]
+    fn a_need_lasts_until_the_next_run_or_a_program() {
+        let (sh, _rx) = super::super::reply::tests::shared();
+        // "codex 不行" and "codex -m x", as the hook reports them.
+        print(&sh, b"\x1b]7502;run;Y29kZXg=\x07\x1b]7502;need;Y29kZXgg5LiN6KGM\x07\x1b]133;A;rapp=1\x07");
+        assert_eq!(sh.status().need.as_deref(), Some("codex 不行"));
+        print(&sh, b"\x1b]7502;run;Y29kZXggLW0geA==\x07");
+        assert_eq!(sh.status().need, None);
+        // Again; then a program in front.
+        print(&sh, b"\x1b]7502;need;Y29kZXgg5LiN6KGM\x07");
+        *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
+        assert_eq!(sh.status().need.as_deref(), Some("codex 不行"));
+        *sh.fg.lock().unwrap() = fg_of("vim", "/h", false, 9);
+        assert_eq!(sh.status().need, None, "not while a program is in front");
+        assert!(sh.shell.lock().unwrap().need.is_some());
+        #[cfg(unix)]
+        {
+            forget_need(&sh);
+            *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
+            assert_eq!(sh.status().need, None, "the program in front ended it");
+        }
     }
 
     #[test]

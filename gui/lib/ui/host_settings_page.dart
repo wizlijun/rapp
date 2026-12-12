@@ -15,6 +15,7 @@ import '../host_presence.dart' show HostKind;
 import '../host_profile_model.dart';
 import '../host_settings_model.dart';
 import '../host_soul.dart';
+import '../model_tier.dart';
 import '../platform_caps.dart';
 import '../term/attach_source.dart';
 import 'command_fold.dart';
@@ -26,6 +27,7 @@ import 'host_cron_dialog.dart';
 import 'host_onboard.dart';
 import 'host_profile_page.dart';
 import 'main_state.dart';
+import 'model_mark.dart';
 import 'step_slider.dart';
 import 'tokens.dart';
 
@@ -37,6 +39,9 @@ const soulNoteText = '这些话 Host 会照着做，但不保证次次照做。'
 
 /// The soul matrix's tab.
 const soulTab = '灵魂矩阵';
+
+/// The model policy's tab (model tier spec §5).
+const modelsTab = '模型';
 
 /// The 定时任务 of a device whose service does not know them: its old 定时送话 shows, greyed.
 const hostCronOldText = '这台设备的 rApp 版本太旧，升级后才能加定时任务';
@@ -338,6 +343,12 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
   String? _tab;
   bool _writing = false;
 
+  /// MODELS.md as the device said it (model tier spec §5); null: the device says nothing of it (an older rApp).
+  HostModels? _models;
+
+  /// A 模型 edit is on its way: the next waits.
+  bool _modelsBusy = false;
+
   /// 它叫你 to tell every other Host on the next 写入.
   String? _callAll;
 
@@ -421,6 +432,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
     final config = got?['config'];
     setState(() {
       _got = got;
+      _models = got?['models'] is Map ? HostModels.from(got!['models'] as Map) : null;
       _fromItem = item != null;
       final cron = got?['cron'];
       _draft = HostSettingsDraft(item?.config ?? const {}, item?.rev ?? 0, config is Map ? config : null, got?['rev'] as String?,
@@ -709,7 +721,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
             final full = box.maxWidth >= hostWideAt;
             final wide = full || (pad && screen.width > screen.height && screen.width >= hostPadWideAt);
             final short = wide && pad && screen.height < _shortAt;
-            final tabs = full ? const [soulTab, '巡检', '岗位'] : const ['档案', soulTab, '巡检', '岗位'];
+            final tabs = full ? const [soulTab, modelsTab, '巡检', '岗位'] : const ['档案', soulTab, modelsTab, '巡检', '岗位'];
             // Landscape lands on 巡检, portrait on 档案 (spec §2).
             final tab = tabs.contains(_tab) ? _tab! : (wide ? '巡检' : tabs.first);
             final none = d != null && _got != null && _got!['config'] == null && !(_item?.on ?? false);
@@ -799,10 +811,12 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         ),
       );
     }
-    final line = _hostLine;
+    final models = tab == modelsTab;
+    final line = models ? _modelsLine : _hostLine;
     final (left, right) = switch (tab) {
       '档案' => (_identity(context, d, p), _workload(context, p)),
       '岗位' => (_postLeft(context, d), _watch(context, d, short)),
+      modelsTab => (_modelsLeft(context), _modelsUses(context)),
       _ => (_patrolLeft(context, d, short), _schedule(context, d)),
     };
     // 盯着的文件 needs more room on a short tablet: its chips would not fit a narrow column.
@@ -817,6 +831,7 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
               padding: const EdgeInsets.only(bottom: 4),
               child: Text(line, key: const Key('host-line'), style: _base(context).copyWith(color: t.warn)),
             ),
+          if (models && line == null) ?_modelsBanner(context),
           if (wide)
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Expanded(flex: flexLeft, child: left),
@@ -942,6 +957,181 @@ class _HostSettingsPageState extends State<HostSettingsPage> {
         body,
       ]),
     );
+  }
+
+  // 模型 (model tier spec §5): MODELS.md's rows and tiers on the left, 「哪类活用哪一档」 on the right. Each edit is
+  // written at once and confirmed with it: the page's 写入 is not for these.
+
+  /// Why the 模型 tab is greyed; null when it can be used.
+  String? get _modelsLine {
+    if (_old) return hostOldText;
+    if (_getProblem case final p?) return p;
+    final m = _models;
+    if (m == null) return hostOldText;
+    if (m.problem case final p?) return '读不到模型：$p';
+    return null;
+  }
+
+  bool get _modelsEditable => _modelsLine == null && !_modelsBusy;
+
+  /// Whether a row edit may be written: not while lines are unread (writing the rows would drop them unseen).
+  bool get _rowsEditable => _modelsEditable && (_models?.errors.isEmpty ?? false);
+
+  /// Over both columns: not confirmed yet with 「确认」, confirmed, or the lines that could not be read.
+  Widget? _modelsBanner(BuildContext context) {
+    final m = _models;
+    if (m == null) return null;
+    final t = RappTokens.of(context);
+    final base = _base(context);
+    final quiet = m.confirmed && m.errors.isEmpty;
+    final say = m.errors.isNotEmpty
+        ? hostModelsErrorsText
+        : (quiet ? hostModelsConfirmedText : (m.rows.isEmpty ? hostModelsEmptyText : hostModelsUnconfirmedText));
+    return Container(
+      key: const Key('models-banner'),
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: quiet
+          ? null
+          : BoxDecoration(color: t.warn.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(t.r), border: Border.all(color: t.warn)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(child: Text(say, key: const Key('models-state'), style: base.copyWith(color: quiet ? t.muted : t.text))),
+          if (!quiet) ...[
+            if (m.errors.isNotEmpty)
+              TextButton(
+                key: const Key('models-drop-bad'),
+                onPressed: _modelsEditable ? () => _sendModels(rows: m.rows, confirm: false, dropUnreadable: true) : null,
+                child: const Text('删掉读不懂的行'),
+              ),
+            const SizedBox(width: 8),
+            FilledButton(
+              key: const Key('models-confirm'),
+              onPressed: _modelsEditable && m.canConfirm ? () => _sendModels() : null,
+              child: const Text('确认'),
+            ),
+          ],
+        ]),
+        for (final e in m.errors)
+          Padding(
+            key: Key('models-error-${e.line}'),
+            padding: const EdgeInsets.only(top: 4),
+            child: Text('第 ${e.line} 行：${e.text}${e.why.isEmpty ? '' : '（${e.why}）'}',
+                style: _mono(context, (base.fontSize ?? 15) - 2, t.warn)),
+          ),
+      ]),
+    );
+  }
+
+  Widget _modelsLeft(BuildContext context) {
+    final m = _models;
+    final t = RappTokens.of(context);
+    final rows = m?.rows ?? const <HostModelRow>[];
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _Head(
+        '模型',
+        'MODELS',
+        trailing: TextButton(key: const Key('models-add'), onPressed: _rowsEditable ? _addModel : null, child: const Text('＋ 加一个')),
+      ),
+      if (m != null && rows.isEmpty) Text(hostModelsEmptyText, style: _base(context).copyWith(color: t.muted)),
+      for (final r in rows) _ModelRow(row: r, onTap: _rowsEditable ? () => _editModel(r) : null),
+    ]);
+  }
+
+  Widget _modelsUses(BuildContext context) {
+    final t = RappTokens.of(context);
+    final uses = _models?.uses?.trim() ?? '';
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const _Head('哪类活用哪一档', 'USES'),
+      InkWell(
+        key: const Key('models-uses'),
+        onTap: _modelsEditable ? _editUses : null,
+        borderRadius: BorderRadius.circular(t.r),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(
+              child: Text(uses.isEmpty ? hostModelsNoUsesText : uses,
+                  style: _base(context).copyWith(color: uses.isEmpty || !_modelsEditable ? t.muted : t.text)),
+            ),
+            if (_modelsEditable) Icon(Icons.chevron_right, color: t.muted, size: 20),
+          ]),
+        ),
+      ),
+    ]);
+  }
+
+  /// Writes the model policy: [rows] and [uses] where they change, confirmed with them unless [confirm] is false (lines
+  /// not read are never confirmed). Stale: the page takes what the device has now and says so.
+  Future<void> _sendModels({List<HostModelRow>? rows, String? uses, bool confirm = true, bool dropUnreadable = false}) async {
+    final m = _models, link = _link;
+    if (m == null || link == null || _modelsBusy) return;
+    setState(() => _modelsBusy = true);
+    final body = hostModelsBody(m, rows: rows, uses: uses, confirm: confirm && m.errors.isEmpty, dropUnreadable: dropUnreadable);
+    final r = await writeHostModels((b) => link.hostSet(_id, b), body, oldWho: link.oldWho(_id));
+    if (!mounted) return;
+    setState(() {
+      _modelsBusy = false;
+      if (r.now case final now?) _models = now;
+    });
+    if (r.said case final s?) _say(s);
+    // The cards take the confirmed rows from the component list.
+    if (r.said == null) _comps?.refresh().catchError((_) {});
+  }
+
+  /// A row tapped: its tier, or 删除.
+  Future<void> _editModel(HostModelRow r) async {
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(hostModelLabel(r)),
+        children: [
+          for (final tier in Tier.values)
+            SimpleDialogOption(
+              key: Key('models-tier-${tier.name}'),
+              onPressed: () => Navigator.of(ctx).pop(tier.name),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(children: [
+                  ModelTierBox(tier),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text('${tierWord(tier)}档')),
+                  if (r.tier == tier.name) const Icon(Icons.check, size: 18),
+                ]),
+              ),
+            ),
+          SimpleDialogOption(
+            key: const Key('models-delete'),
+            onPressed: () => Navigator.of(ctx).pop(''),
+            child: const Padding(padding: EdgeInsets.symmetric(vertical: 6), child: Text('删除这一行')),
+          ),
+        ],
+      ),
+    );
+    final m = _models;
+    if (picked == null || m == null || !mounted || picked == r.tier) return;
+    await _sendModels(rows: [
+      for (final x in m.rows)
+        if (!x.sameAs(r)) x else if (picked.isNotEmpty) x.withTier(picked),
+    ]);
+  }
+
+  /// 「加一个」: a model·depth of the table, in the tier the table puts it.
+  Future<void> _addModel() async {
+    final table = ModelTable.current, m = _models;
+    if (table == null || m == null) return;
+    final picked = await showDialog<PickOption>(context: context, builder: (_) => _ModelAddDialog(choices: hostModelChoices(table, m.rows)));
+    final now = _models;
+    if (picked == null || now == null || !mounted) return;
+    final row = HostModelRow(picked.pick.vendor.name, picked.pick.model, picked.pick.effort.abbr, picked.tier.name);
+    if (now.rows.any(row.sameAs)) return;
+    await _sendModels(rows: [...now.rows, row]);
+  }
+
+  Future<void> _editUses() async {
+    final v = await _askText(context, '哪类活用哪一档', _models?.uses ?? '', hint: '比如：写代码用强', lines: 6);
+    if (v == null || !mounted || v.trim() == (_models?.uses ?? '').trim()) return;
+    await _sendModels(uses: v.trim());
   }
 
   // 巡检
@@ -1383,17 +1573,20 @@ const hostNoToolText = '这台设备上没找到能用的 AI 工具，可以选�
 Future<String?> askHostProgram(BuildContext context) async =>
     (await _askText(context, 'AI 工具', '', hint: '程序名，比如 gemini、qwen、kimi'))?.trim();
 
-Future<String?> _askText(BuildContext context, String title, String initial, {String? hint, int? maxLength}) async {
-  final a = await _askForm(context, title, [_Field('host-ask-field', initial, hint: hint, maxLength: maxLength)]);
+Future<String?> _askText(BuildContext context, String title, String initial, {String? hint, int? maxLength, int lines = 1}) async {
+  final a = await _askForm(context, title, [_Field('host-ask-field', initial, hint: hint, maxLength: maxLength, lines: lines)]);
   return a?.values.first;
 }
 
 /// One text field of [_FormDialog].
 class _Field {
-  const _Field(this.key, this.initial, {this.hint, this.maxLength});
+  const _Field(this.key, this.initial, {this.hint, this.maxLength, this.lines = 1});
   final String key, initial;
   final String? hint;
   final int? maxLength;
+
+  /// More than one: a text of several lines, Enter starts a new one.
+  final int lines;
 }
 
 /// Asks for [fields] (and a box ticked or not, when [box] names one); null when cancelled.
@@ -1443,8 +1636,11 @@ class _FormDialogState extends State<_FormDialog> {
             controller: _controllers[i],
             autofocus: i == 0,
             maxLength: f.maxLength,
+            minLines: f.lines > 1 ? f.lines : null,
+            maxLines: f.lines > 1 ? f.lines * 2 : 1,
+            keyboardType: f.lines > 1 ? TextInputType.multiline : null,
             decoration: InputDecoration(hintText: f.hint),
-            onSubmitted: (_) => _done(),
+            onSubmitted: f.lines > 1 ? null : (_) => _done(),
           ),
         ],
         if (box != null)
@@ -1508,7 +1704,10 @@ class _TopBar extends StatelessWidget {
     final base = _base(context);
     final dirty = changes > 0 && !writing;
     // A phone: the tabs get a row of their own under the bar.
-    final narrow = MediaQuery.sizeOf(context).width < _narrowAt;
+    final width = MediaQuery.sizeOf(context).width;
+    final narrow = width < _narrowAt;
+    // Five tabs: closer under the full width, so a pad held upright keeps them on the bar.
+    final tabPad = narrow ? 10.0 : (width < hostWideAt ? 12.0 : 18.0);
     final tabBar = tabs.isEmpty
         ? null
         : Container(
@@ -1525,7 +1724,7 @@ class _TopBar extends StatelessWidget {
                       onTap: () => onTab(x),
                       child: Container(
                         alignment: Alignment.center,
-                        padding: EdgeInsets.symmetric(horizontal: narrow ? 12 : 18),
+                        padding: EdgeInsets.symmetric(horizontal: tabPad),
                         decoration: x == tab ? t.raiseBox(border: t.text) : null,
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
                           Text(x, style: base.copyWith(color: t.text, fontWeight: x == tab ? FontWeight.w600 : FontWeight.w400)),
@@ -1545,8 +1744,17 @@ class _TopBar extends StatelessWidget {
           const SizedBox(width: 4),
           Text('Host', style: base.copyWith(color: t.text, fontWeight: FontWeight.w600)),
           const SizedBox(width: 20),
-          if (!narrow) ?tabBar,
-          const Spacer(),
+          // Where they still do not fit (「改了 N 处」 beside them), they scroll.
+          if (!narrow && tabBar != null) ...[
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: SingleChildScrollView(key: const Key('host-tabs-scroll'), scrollDirection: Axis.horizontal, child: tabBar),
+              ),
+            ),
+            const SizedBox(width: 12),
+          ] else
+            const Spacer(),
           if (changes > 0) ...[
             Text('改了 $changes 处', key: const Key('host-changes'), style: base.copyWith(color: t.warn)),
             const SizedBox(width: 4),
@@ -1572,7 +1780,10 @@ class _TopBar extends StatelessWidget {
     if (!narrow || tabBar == null) return bar;
     return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
       bar,
-      Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 10), child: tabBar),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+        child: SingleChildScrollView(key: const Key('host-tabs-scroll'), scrollDirection: Axis.horizontal, child: tabBar),
+      ),
     ]);
   }
 }
@@ -1697,6 +1908,9 @@ class _ActChip extends StatelessWidget {
   }
 }
 
+/// The height of [_StatusBar].
+const _statusBarHeight = 36.0;
+
 /// The page's foot: the last and next round, 「立即上岗」 or 「重新上岗…」 (apply-now spec §4), and that the Host cannot
 /// change this page.
 class _StatusBar extends StatelessWidget {
@@ -1713,7 +1927,7 @@ class _StatusBar extends StatelessWidget {
     final t = RappTokens.of(context);
     final style = _mono(context, _base(context).fontSize ?? 15, t.muted);
     return SizedBox(
-      height: 36,
+      height: _statusBarHeight,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24),
         child: Row(children: [
@@ -1798,6 +2012,105 @@ class _CronRow extends StatelessWidget {
           ]),
         ),
     ]);
+  }
+}
+
+/// How a row of the 模型 tab names its model: the table's name (else its id as it is) and the depth: 「Opus 5.5 · H」.
+String hostModelLabel(HostModelRow r) {
+  final name = ModelTable.current?.model(r.model)?.name ?? r.model;
+  return '$name · ${r.effort}';
+}
+
+/// One row of the 模型 tab: the maker's icon (else its name), the model and depth, the tier in a card mark's box.
+class _ModelRow extends StatelessWidget {
+  const _ModelRow({required this.row, this.onTap});
+  final HostModelRow row;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final base = _base(context);
+    final vendor = vendorOf(row.vendor);
+    final tier = tierOf(row.tier);
+    return InkWell(
+      key: Key('models-row-${row.vendor}/${row.model}·${row.effort}'),
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(t.r),
+      child: SizedBox(
+        height: 44,
+        child: Row(children: [
+          SizedBox(width: 22, child: vendor == null ? null : Align(alignment: Alignment.centerLeft, child: VendorMark(vendor, size: 16))),
+          if (vendor == null) Text('${row.vendor} · ', style: base.copyWith(color: t.muted)),
+          Expanded(
+            child: Text(hostModelLabel(row),
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: base.copyWith(color: onTap == null ? t.muted : t.text)),
+          ),
+          if (tier != null) ModelTierBox(tier) else Text(row.tier, style: base.copyWith(color: t.muted)),
+          SizedBox(width: 24, child: onTap == null ? null : Icon(Icons.chevron_right, color: t.muted, size: 20)),
+        ]),
+      ),
+    );
+  }
+}
+
+/// 「加一个」's chooser: each maker under its icon, 强·H and 中·H first, the rare depths under 「更多」, folded.
+class _ModelAddDialog extends StatefulWidget {
+  const _ModelAddDialog({required this.choices});
+  final List<({Vendor vendor, List<PickOption> first, List<PickOption> more})> choices;
+
+  @override
+  State<_ModelAddDialog> createState() => _ModelAddDialogState();
+}
+
+class _ModelAddDialogState extends State<_ModelAddDialog> {
+  final _open = <Vendor>{};
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final table = ModelTable.current;
+    Widget option(PickOption o) {
+      final name = table?.model(o.pick.model)?.name ?? o.pick.model;
+      return SimpleDialogOption(
+        key: Key('models-add-option-${o.pick}'),
+        onPressed: () => Navigator.of(context).pop(o),
+        child: Row(children: [
+          Expanded(child: Text('$name · ${o.pick.effort.abbr}')),
+          const SizedBox(width: 12),
+          ModelTierBox(o.tier),
+        ]),
+      );
+    }
+
+    return SimpleDialog(
+      title: const Text('加一个模型'),
+      // Above the page's foot (「重新上岗…」), so that its last line is never under it; the list scrolls.
+      insetPadding: const EdgeInsets.fromLTRB(40, 24, 40, 24 + _statusBarHeight),
+      children: [
+        for (final g in widget.choices)
+          if (g.first.isNotEmpty || g.more.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 12, 24, 4),
+              child: Row(children: [
+                VendorMark(g.vendor, size: 16),
+                const SizedBox(width: 8),
+                Text(table?.vendorNames[g.vendor] ?? g.vendor.name, style: TextStyle(color: t.muted)),
+              ]),
+            ),
+            for (final o in g.first) option(o),
+            if (g.more.isNotEmpty)
+              if (_open.contains(g.vendor))
+                for (final o in g.more) option(o)
+              else
+                SimpleDialogOption(
+                  key: Key('models-add-more-${g.vendor.name}'),
+                  onPressed: () => setState(() => _open.add(g.vendor)),
+                  child: Text('更多 ▾', style: TextStyle(color: t.muted)),
+                ),
+          ],
+      ],
+    );
   }
 }
 

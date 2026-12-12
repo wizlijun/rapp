@@ -30,6 +30,13 @@ rapp term restore --list
 rapp term restore --forget            不再提示恢复这些终端，历史还留着
 rapp term restore --forget <编号>…    删掉这几个终端的历史，找不回来
 （序号是 --list 里的；几个终端同名时，写名字就是全恢复）
+rapp app ls [设备] [--json]                                      列出能操作的图形 app 和它现在的对话
+rapp app send [设备/]<app> --chat <对话名> [--hold 秒] [--json] [--] <文字>
+rapp app wait [设备/]<app> [--timeout 秒] [--json]                等上一句说完（默认 600 秒）
+rapp app read [设备/]<app> [--json]                               取回复
+（<app> 写名字或编号，比如 claude、antigravity、grok；只有 Mac 上的 app 能这样用）
+（发话前要东家在卡片上点头：退出码 6 是没同意，7 是还在等，用同样的参数再运行一次接着等）
+（上一句的回复取走以前不能再发；退出码 4 是不知道发出去没有，先去 app 里看一眼，别直接重发）
 rapp update [--yes] [--timeout 秒] [--json]      立即升级到最新版
 rapp update check [--timeout 秒] [--json]       只检查（并下载），不装
 rapp update status [--json]                     看升级状态
@@ -88,6 +95,11 @@ rapp lock set              设密码；已有就先问旧的
 rapp lock off              关掉锁（要密码）
 rapp lock public on|off    这台是不是公共电脑（要密码）
 rapp wipe                  清除本机 rApp 数据（要手打 wipe 确认；--yes 跳过，给脚本用）
+rapp diag [设备] [--tool 程序] [--json]         开一个终端，让你的 AI 工具找出这台电脑为什么忙、磁盘为什么满，并写出方案（macOS）
+rapp diag show [设备] [--run 编号] [--json]      看最近一次（或这一次）的方案
+rapp diag apply <方案号> [设备] [--run 编号] [--yes] [--json]   执行一个方案：先列出要做什么，问你一次；不能在 rApp 的终端里运行
+rapp diag log [设备] [--json]                   执行记录
+rapp diag prompt [--reset] [--json]              本机的提示词：在哪、写的什么；--reset 换回默认
 rapp owner                           看这台 Mac 的机主（macOS）
 sudo rapp owner <名字>               把机主换成这个用户（macOS）
 sudo rapp screen install|uninstall   装上/去掉跟着屏幕要的系统组件（macOS）
@@ -104,6 +116,8 @@ pub enum Cmd {
     Pipe { to: String, port: u16 },
     /// `rapp term ls|open|send|read|wait|end|park|resume|hist|show` ([`crate::term`]).
     Term { what: crate::term::What, json: bool },
+    /// `rapp app ls|send|wait|read` ([`crate::app`]).
+    App { what: crate::app::What, json: bool },
     /// `rapp term restore`: no picks = all; `list` stands alone. With `forget` the picks are keys, whose records are deleted; with
     /// none nothing is, and the terminals are only not offered any more.
     TermRestore { list: bool, forget: bool, picks: Vec<String> },
@@ -143,6 +157,8 @@ pub enum Cmd {
     Trust { what: crate::trust::What, json: bool },
     /// `rapp audit [--days N] [--json]` (§4.9).
     Audit { days: u32, json: bool },
+    /// `rapp diag …` (resource-diag spec §10).
+    Diag { what: crate::diag::What, device: Option<String>, json: bool },
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -190,6 +206,11 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             Some((c, rest)) if crate::term::VERBS.contains(&c.as_str()) => crate::term::parse(c, rest).map(|(what, json)| Cmd::Term { what, json }),
             Some((c, _)) => Err(format!("不认识的命令：term {c}")),
         },
+        "app" => match rest.split_first() {
+            None => Err("要写 ls、send、wait 或 read".into()),
+            Some((c, rest)) if crate::app::VERBS.contains(&c.as_str()) => crate::app::parse(c, rest).map(|(what, json)| Cmd::App { what, json }),
+            Some((c, _)) => Err(format!("不认识的命令：app {c}")),
+        },
         "update" => update(rest),
         name @ ("center" | "state") => match rest {
             [] => Ok(Cmd::Center { on: None }),
@@ -220,6 +241,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "lock" => crate::lock::parse(rest).map(|(what, json)| Cmd::Lock { what, json }),
         "wipe" => wipe(rest),
         "audit" => crate::audit::parse(rest).map(|(days, json)| Cmd::Audit { days, json }),
+        "diag" => crate::diag::parse(rest).map(|(what, device, json)| Cmd::Diag { what, device, json }),
         "owner" => match rest {
             [] => Ok(Cmd::Owner { name: None }),
             [n] if n.starts_with('-') => Err(format!("不认识的选项：{n}")),
@@ -528,6 +550,15 @@ mod tests {
         assert_eq!(p("term ls --json"), Ok(Cmd::Term { what: crate::term::What::Ls { device: None }, json: true }));
         assert!(crate::term::VERBS.iter().all(|v| USAGE.contains(&format!("\nrapp term {v} "))));
         assert!(USAGE.lines().any(|l| l.starts_with("rapp term open ") && l.contains("[--no-pin]")));
+    }
+
+    #[test]
+    fn app_commands() {
+        assert_eq!(p("app ls --json"), Ok(Cmd::App { what: crate::app::What::Ls { device: None }, json: true }));
+        assert!(crate::app::VERBS.iter().all(|v| USAGE.contains(&format!("\nrapp app {v} "))));
+        assert!(USAGE.contains("发话前要东家在卡片上点头") && USAGE.contains("7 是还在等，用同样的参数再运行一次接着等"));
+        assert_eq!(p("app").unwrap_err(), "要写 ls、send、wait 或 read");
+        assert_eq!(p("app frob").unwrap_err(), "不认识的命令：app frob");
     }
 
     #[test]

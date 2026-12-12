@@ -5,6 +5,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/host_presence.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/model_tier.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/phone/home_screen.dart';
 import 'package:rapp/phone/phone_nav.dart';
@@ -212,5 +213,23 @@ void main() {
   testWidgets('fits_phone', (tester) async {
     await boot(tester, state: 'blocked', kind: 'permission');
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('host_card_model_mark', (tester) async {
+    // The Host's model is its card's mark, from its terminal's row; the title is its name alone (model-tier spec §4).
+    ModelTable.current = ModelTable.parse(File('assets/model_tiers.json').readAsStringSync());
+    await boot(tester);
+    s.hub!.termLists['ma'] = TermList('ma', terms: [
+      TermRow('term:pty:hma', 'term:pty:hma', 'claude', null, 1, 0, 1, false, false,
+          hostAgent: true,
+          ps: const TermPs('idle', since: 10, seq: 1),
+          ai: const AiRun(prog: 'claude', model: 'claude-opus-5-5', effort: 'high')),
+    ]);
+    s.notifyListeners();
+    await tester.pump();
+    expect(find.descendant(of: card('ma'), matching: find.text('Op·H')), findsOneWidget);
+    expect(find.descendant(of: card('ma'), matching: find.text('小甲')), findsOneWidget);
+    expect(find.descendant(of: card('ma'), matching: find.textContaining('(')), findsNothing);
+    expect(find.descendant(of: card('mb'), matching: find.byKey(const Key('model-mark'))), findsNothing);
   });
 }

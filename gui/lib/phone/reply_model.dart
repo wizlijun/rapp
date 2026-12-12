@@ -52,7 +52,8 @@ class CardReply {
       this.note,
       this.voice = false,
       this.denySays = false,
-      this.lasting = false});
+      this.lasting = false,
+      this.allowWord});
 
   const CardReply.none() : this(ReplyKind.none);
 
@@ -87,6 +88,9 @@ class CardReply {
   /// The yes holds from now on (「信任这个目录吗」), not just this once.
   final bool lasting;
 
+  /// What 「允许」 says, where the card says it (a card of rapp's `ask`: 「允许使用」, 「允许发送」); null: the usual word.
+  final String? allowWord;
+
   /// This, with [lines] added to [note].
   CardReply withNotes(List<String> lines) => lines.isEmpty
       ? this
@@ -107,7 +111,8 @@ class CardReply {
           note: [?note, ...lines].join('\n'),
           voice: voice,
           denySays: denySays,
-          lasting: lasting);
+          lasting: lasting,
+          allowWord: allowWord);
 
   /// The keys that pick option [index] (0-based): the program numbers them from 1.
   List<String> optionKeys(int index) => ['${index + 1}'];
@@ -153,7 +158,8 @@ CardReply _rapp(ReplyTarget target, int? seq, TermRow row) {
           : null,
       risk: c?.neverLabel == null ? null : (word: '永远要问', why: c!.neverLabel!),
       note: rappCardLines(row).join('\n'),
-      denySays: true);
+      denySays: true,
+      allowWord: c?.allow);
 }
 
 CardReply _ofTool(List<String>? points, TermRow row, ReplyTarget target, int? seq) {

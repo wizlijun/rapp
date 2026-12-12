@@ -37,7 +37,7 @@ async fn main() {
         // The service on this machine listens on them, for the whole system.
         map_ports: None,
         quiet_paused: false,
-        await_folded: true,
+        wait_folded: true,
         marker_dir,
     };
     if let Err(e) = rapp_hub::run(opts, tokio::io::stdin(), tokio::io::stdout()).await {

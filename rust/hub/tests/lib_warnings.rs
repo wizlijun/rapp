@@ -22,7 +22,7 @@ async fn quinn_warnings_go_to_the_hub_log() {
         log_dir: None,
         map_ports: None,
         quiet_paused: false,
-        await_folded: false,
+        wait_folded: false,
         marker_dir: home.path().join("config"),
     };
     let (cmd_r, _w) = tokio::io::duplex(1 << 16);

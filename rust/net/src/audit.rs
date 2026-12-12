@@ -17,6 +17,8 @@ pub mod via {
     pub const ANSWER: &str = "answer";
     pub const TRUST: &str = "trust";
     pub const HOST_START: &str = "host_start";
+    /// A person asked to let a command of a terminal use an app of a computer (`rapp app`), on that terminal's own card.
+    pub const APP: &str = "app";
 }
 
 /// Where a person answered, when that is not the app or the phone.

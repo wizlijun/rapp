@@ -100,11 +100,16 @@ pub fn files(root: &Path) -> PathBuf {
 
 /// Writes `data` with mode 0600 (via a temp file + rename, so readers never see half a file).
 pub fn write_private(path: &Path, data: &[u8]) -> Result<()> {
+    write_private_via(path, &path.with_extension("tmp"), data)
+}
+
+/// [`write_private`] through the temp file `tmp`: one of the writer's own, where another process may write the same file.
+pub fn write_private_via(path: &Path, tmp: &Path, data: &[u8]) -> Result<()> {
     use std::io::Write;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     }
-    let tmp = path.with_extension("tmp");
+    let tmp = tmp.to_path_buf();
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]

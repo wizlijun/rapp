@@ -366,6 +366,8 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
             | Op::ReplyTerm { .. }),
         ) => crate::term::request(state, &mut s, &peer, op).await,
         Ok(op @ Op::TermCmd { .. }) => crate::term_cmd::far::serve(state, s, &peer, op).await,
+        // `rapp app` from another device, which has logged in here.
+        Ok(op @ Op::AppCmd { .. }) => crate::app_cmd::serve(state, s, &peer, op).await,
         Ok(op @ (Op::ResList { .. } | Op::ResDir { .. } | Op::ResGet { .. } | Op::ResPreview { .. } | Op::ResPut { .. } | Op::ResOpen { .. } | Op::ResLink { .. })) => {
             crate::res::serve::request(state, s, &peer, op).await
         }
@@ -415,6 +417,8 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
         Ok(op @ (Op::HostGet | Op::HostSet { .. } | Op::HostInit { .. } | Op::HostCron { .. } | Op::HostAct { .. })) => {
             crate::host::settings::request(state, s, &peer, op).await
         }
+        // 主机资源诊断 (resource-diag spec §8): a key-trusted device only.
+        Ok(op @ Op::Diag { .. }) => crate::diag::request(state, s, &peer, op).await,
         _ => reply_and_finish(&mut s, err("unknown op")).await,
     }
 }

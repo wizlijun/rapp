@@ -107,6 +107,11 @@ impl Windows {
         .unwrap()
     }
 
+    /// Where its programs are: `rapp-host` keeps what it was asked there, and is told there what to say.
+    pub fn bins(&self) -> &Path {
+        self.bins.path()
+    }
+
     /// The service's `local/`.
     pub fn home(&self) -> PathBuf {
         self.root.join("l")

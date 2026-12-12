@@ -22,6 +22,7 @@ import 'package:rapp/ui/projects_tab.dart';
 import 'package:rapp/ui/resources_tab.dart';
 import 'package:rapp/ui/sessions_tab.dart';
 import 'package:rapp/ui/workspace_store.dart';
+import 'package:rapp/ui/terms_entry.dart';
 import 'package:rapp/ui/tokens.dart';
 
 import '../fakes.dart';
@@ -801,7 +802,10 @@ void main() {
     s.togglePanel();
     await tester.pumpWidget(wrap(panel()));
     await open(tester, 1, 'com.apple.Safari');
-    expect(find.byKey(const Key('group-favorites')), findsOneWidget);
+    // Under 「桌面 · 常用」: it opens streamed (SF-261212-13); no 「终端 · 常用」 with no terminal ★.
+    expect(find.byKey(const Key('group-favorites-desk')), findsOneWidget);
+    expect(find.text('桌面 · 常用'), findsOneWidget);
+    expect(find.byKey(const Key('group-favorites-term')), findsNothing);
     final row = find.byKey(const Key('favorite-111/com.apple.Notes'));
     expect(row, findsOneWidget);
     expect(tester.getTopLeft(row).dy, greaterThan(tester.getTopLeft(find.byKey(const Key('session-111/com.apple.Safari'))).dy));
@@ -810,6 +814,24 @@ void main() {
     expect(tester.getSize(row).height, sessionBlockHeight);
     expect(find.descendant(of: row, matching: find.text('mini')), findsOneWidget);
     expect(find.descendant(of: row, matching: find.text('打开')), findsOneWidget);
+  });
+
+  testWidgets('the 终端 entry\'s ★ lists under 「终端 · 常用」, above 「桌面 · 常用」', (tester) async {
+    tester.view.physicalSize = const Size(800, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    s.toggleFavorite('111', 'com.apple.Notes', 'Notes');
+    s.toggleFavorite('111', termsEntry, termsEntryName);
+    s.togglePanel();
+    await tester.pumpWidget(wrap(panel()));
+    double y(String k) => tester.getTopLeft(find.byKey(Key(k))).dy;
+    expect(find.text('终端 · 常用'), findsOneWidget);
+    expect(find.text('桌面 · 常用'), findsOneWidget);
+    expect(find.text('常用'), findsNothing);
+    expect(y('group-favorites-term'), lessThan(y('favorite-111/terms:')));
+    expect(y('favorite-111/terms:'), lessThan(y('group-favorites-desk')));
+    expect(y('group-favorites-desk'), lessThan(y('favorite-111/com.apple.Notes')));
   });
 
   testWidgets('favorites show under the empty state', (tester) async {

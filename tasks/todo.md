@@ -70,6 +70,32 @@
 
 ## 未经实机验证（交给用户验收）
 
+### 主机资源诊断（SF-261211-01，feat/sf-261211-01-diag，合并 e4ca5a05，2026-12-13）
+
+设计 `docs/superpowers/specs/2026-12-13-rapp-resource-diag-design.md`。只支持 macOS；测试里只用假 Host 目录，没在真机上开过诊断。
+
+- [ ] 本机：点余力那一行 →「找原因」：开出终端「资源诊断 <编号>」，里面是 Host 设置选的 AI 工具（没设就是找到的第一个），读 TASK.md 开始分析；默认放开的 4 个 AI 工具不弹「允许」
+- [ ] AI 写完 plans.json：面板几秒内列出原因和方案；暂停方案写着会停哪几条定时任务，建议标「rApp 不会替你做」
+- [ ] 点「执行」→ 确认框 →「执行」：Host 设置里那几条定时任务变成东家停的，Host 自己打不开；面板写「已执行」，「执行记录」和 `rapp diag log` 都有这一条
+- [ ] 同一个方案再点一次：说已经执行过；关掉面板再点「找原因」：30 分钟内回到这次的方案，不开新终端
+- [ ] 「改提示词」改一句、保存，再分析一次：新的 TASK.md 里是改过的话；「恢复默认」能换回
+- [ ] 另一台 Mac 的余力 →「找原因」：终端开在那台上；方案、执行、记录都在那台
+- [ ] 平板（经 hub）同上走一遍；手机界面没有入口（第一版不做）
+- [ ] 「需要你」里 CPU、内存、磁盘的提醒有「找原因」；Windows、Linux 设备没有
+- [ ] 命令行：`rapp diag`、`rapp diag show`、`rapp diag apply 1`（问一次 y）、在 rApp 的终端里 `rapp diag apply` 被拒
+- [ ] opencode、agy、codex 带一句话启动的参数（`--prompt`、`--prompt-interactive`、直接跟话）在真机上确实开始分析
+
+### rapp app 执行层（Opus 重做，feat/app-redo，2026-12-13）
+
+规格 `docs/superpowers/specs/2026-12-12-rapp-app-commands-design.md`（0.1 优先），计划 `docs/superpowers/plans/2026-12-12-rapp-app-commands-a-exec.md`，验收 `…-a-acceptance.md`。Sonnet 写的旧实现（第 1、2 段）已撤下换成这一版。
+
+- [x] 命令层（服务、`rapp app` 命令、东家点头、两边记录）：feat/app-cmd，计划 `…-b-commands.md`，验收 `…-b-acceptance.md`
+- [ ] 发版后用装好的 rApp 实测：Host 终端里 `rapp app send` 出卡、点「允许使用」后同一个 app 不再出卡；Grok Bot 每句都出卡；辅助功能授权跟着服务走
+- [ ] Grok Bot 当月额度用完了（界面 Monthly spend limit reached），恢复后整条链路再走一遍；Claude 也走一遍整条链路
+- [ ] 发版说明提一句：旧版 app 上，Host 的「允许使用」卡片按钮还显示「允许这一次」，点了会长期放行
+- [ ] 装好的 rApp 由服务拉起 `rapp-host app` 时，辅助功能授权是否跟着走（发版后真机验）
+- [ ] 没测：窗口在另一个桌面；没开始的新对话（单测有）
+
 ### 内置浏览器 · 一个浏览器（feat/web-browser，2026-12-10）
 iPhone、iPad、安卓手机、安卓平板各过一遍：
 1. 终端里点 https://example.com：应用里开，顶栏写 example.com，有「前进」「在浏览器打开」「分享」「完成」；网页里的链接在本页走。 — iPhone 通过（2026-12-11）
@@ -4469,13 +4495,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 
 ## rapp app 第 0 段试验（2026-12-12 做完）
 
-结果见 `docs/superpowers/specs/2026-12-12-rapp-app-commands-probe-results.md`。第一期只提供实测可靠的部分，范围见规格 0.1。第 2 段（`rapp-host app`）2026-12-12 做完并在三个真 app 上验过（见 specs 里的 `…-2-acceptance.md`）。第 3 段要接：发话到取回之间回「在忙」；记住 `wasMinimized || restored` 传给 `read`；Grok 没有忙标志靠这条兜住。
-  第 1 段（动作层纯逻辑，`Sources/RappCore/AppActions/`）2026-12-12 做完。下一步是写第 2 段计划，接着这几件：
-  - 第 2 段（真实执行器）：打包 `gui/assets/app_actions.json`；节点的 name 取 description、没有再取 title；`humanUsingApp`/`humanIdleSeconds` 不算自己投的事件；喂给 `ReplyWatch` 的时间用单调时钟。
-  - 第 2 段在真实控件树上核对：新对话第一句后标题会不会自己改（改了会报「切走」）；Claude 对话名标题、Grok 的 bot 名前面有没有别的标题；Antigravity 我方时间后面是不是总有按钮；窗口标题稳不稳；回复里有没有行内按钮（会漏字）；读回是否连缩进都一致。
-  - 第 3 段：调 `performSend` 前自己记下窗口是否最小化（失败时也要最小化回去）；把发话返回的对话名传给 `ReplyWatch`。
-  - 第 4 段：发话前查 app 是否在忙。
-  - 小问题：激活那一下对话被切走时结果不说框里的字；同一个 Grok bot 的两条对话分不出来；和上次完全一样的话、又碰上早期轮次被丢掉时可能误判已发出。探针在分支 `probe/app-p0`（`.worktrees/app-p0`）。
+结果见 `docs/superpowers/specs/2026-12-12-rapp-app-commands-probe-results.md`。第一期只提供实测可靠的部分，范围见规格 0.1。下一步是写第 1 段计划。探针在分支 `probe/app-p0`（`.worktrees/app-p0`）。
 
 以后要加回某项时再补测，现在不用做：贴文字和文件（⌘V）、让 app 写本地文件、复制按钮和文字识别、`--new` 和切换对话、认 app 自己的确认框（T8）、另一个桌面。
 
@@ -4513,3 +4533,55 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
 - [ ] iOS：`scripts/build-ios.sh` 编一次。
 
 已知限制：没有 hub 就没有锁；命令行不上锁；有磁盘访问权限的人能直接读文件。
+
+## 模型档位标记（SF-261212-19，feat/model-tier-marks，2026-12-13 合进本机 main 1fb3c704，未发版）实机检查
+
+规格 `docs/superpowers/specs/2026-12-12-rapp-model-tier-marks-design.md`（在主目录里还没进 git），计划 `docs/superpowers/plans/2026-12-12-rapp-model-tier-marks.md`。自动测试都过了，下面的都没在真机看过。
+- [ ] 0. **Windows 门禁**：这次动了 `rust/term/tests/win_local.rs`（Status 加 `ai`、`need`）和 Host 启动行（`rust/service/src/host/plan.rs` 里 Windows 那条断言），要在 Windows 机器上跑 `scripts/check-windows.ps1`。Windows 这一轮没有 PowerShell 的默认模型包装，Windows 终端的行不带 `ai`（卡片上不出标记）。
+- [ ] 1. Mac 上新建文本终端敲 `claude`：第一行「rApp：这次用 Opus 5.5 · H（默认）」，Claude Code 右下角是 Opus 5.5，卡片第一行右边是 [Anthropic 图标] Op·H（强档浅底）。
+- [ ] 2. 在 Claude Code 里 `/model` 换成 Sonnet：卡片几秒内变成 So·H（中档只有框）；再新建一个终端敲 `claude`，回到 Opus · H，不沿用。
+- [ ] 3. 这台 Mac 的 codex 模型表（`~/.codex/models_cache.json`）里没有 GPT-6.2 Sol：rApp 终端里直接敲 `codex` 不会启动，打一行说明，「需要你」里出现「等你选模型」那一行；`codex -m gpt-6-luna` 照常启动，那一行消失。
+- [ ] 4. agy：敲 `agy` 带上 `--model gemini-4-neon-high`，卡片是 [Gemini 图标] Neon·H；套餐用不了 Neon 时看 agy 自己怎么报错。
+- [ ] 5. Host 卡：标题只有名字，右边是模型标记；Host 重新上岗后接回原来的对话（启动行前面多了默认模型参数）。
+- [ ] 6. Host 派小弟：命令里不写模型会被拒，写了模型的小弟卡上有标记。
+- [ ] 7. Host 设置 →「模型」：第一次打开有 Host 标的草稿和「确认」；确认后横幅变成「已确认」；改一行的档，卡片上的档跟着变；iPad 横屏 / Duo 上排两列。
+- [ ] 8. 项目「至少用哪一档…」设成强档，项目里的终端换成 Sonnet：「需要你」提醒一次；✕ 掉后同一个模型不再提，换成 Haiku 再提一次。
+- [ ] 9. 三套主题（Terminal、Hologram、Ink）在 Mac、iPad、手机首页上看标记：右边离边框 8、标题先截、四档分得出、「?」淡注意色框。
+- [ ] 10. 用 Bedrock、网关（`ANTHROPIC_BASE_URL`）或 codex 本地服务商的人：敲 `claude` / `codex` 不加默认模型。
+- 没做：fish 的包装函数这台没装 fish，没实跑；agy、claude 的「套餐用不了默认模型」只有 codex 做了检查；新建终端没有选模型的地方（只用默认）；会话里置顶的那张卡（`session_view.dart`）没加标记。
+
+## Linux 0.15.207 版本跟随对齐发布（合并覆盖 0.15.196–0.15.207，2026-12-13）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.207`（GitHub Release ID `479688741`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-13-linux-015207-parity.md`），合并覆盖 `0.15.196–0.15.207`（两轮剪贴板与 `ClipSync`/`clip_sync`/`clip_link`/`rust/client-gtk` Linux 原生编译验证通过、语音防丢话重做、未知文件 8 KB UTF-8 嗅探、长按右键、折叠设备重做、常用/系统应用归入「桌面」分组、单桌面卡片、`agy` Host 沙箱/小弟放行、终端「复位窗口」、Claude 5 小时额度保留、设备改名全局生效）。
+- 验证结果：26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 核心测试全过（`rapp-hub --test folded` 4/4、`rapp-client-core` 61/61、`rapp-client-gtk` 8/8、`rapp-host-linux` 60/60、`rapp-service` `workers::`）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误、+487/487 通过；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py`（含 `clip_set: true` 与 `installed: true`）全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`87` 文件、`15` 许可证、`5` 字体、`24` 阅读器资产、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.207`（Release ID `479688741`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.207-omarchy-x86_64.tar.gz`（40,756,052 bytes，`1989ad7004b5fc4e23db3f9e2d72aebf196c216bd83d6ee23ef06f46070c4fa4`）
+  - `rapp-omarchy-0.15.207-1-x86_64.pkg.tar.zst`（38,397,790 bytes，`e43a720c6366a46352ac9ebe33a07be509450d75d93f623e6c95a5796e93187b`）
+  - `rapp-0.15.207-omarchy-x86_64-SHA256SUMS`（211 bytes，`f402515ad089d6a90d8f1fd77a2af30404d40bc78f21fc5f4650df63a84d44f5`）
+
+## Linux 0.15.209 版本跟随对齐发布（合并覆盖 0.15.208–0.15.209，2026-12-13）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.209`（GitHub Release ID `479735587`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-13-linux-015209-parity.md`），涵盖模型档位标记（`SF-261212-19`、新增打包资产 `assets/model_tiers.json`、bash/zsh/fish 默认模型 hook、Host 设置「模型」与 `MODELS.md`、`NeedKind.modelStop`、项目最低档提醒）、主机资源诊断（`rapp diag` 补齐 Linux launcher 分发与测试 + GUI「找原因」）及总览设备列按开着台数分行撑满（`SF-261212-17`）。
+- 验证结果：26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 核心测试全过（`rapp-term` `ai_start::` 10/10 + `model_tiers::` 6/6 + `pty::ai::` 11/11 + `--test shell_hook`、`rapp-service` `diag::` + `host::`、`rapp-patrol`、`rapp-cli`）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误、+394/394 通过；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`88` 文件含 `model_tiers.json`、`15` 许可证、`5` 字体、`24` 阅读器资产、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.209`（Release ID `479735587`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.209-omarchy-x86_64.tar.gz`（41,262,102 bytes，`4abe216b9c6525f6b8eb84af3b5d647dc7fde7327f1af2a99401bd4f9ac7596b`）
+  - `rapp-omarchy-0.15.209-1-x86_64.pkg.tar.zst`（38,869,047 bytes，`b09c7dd650ba55e87c650ed2d491c336ae295dae381aac864d22293ce1615ed6`）
+  - `rapp-0.15.209-omarchy-x86_64-SHA256SUMS`（211 bytes，`3bd95023d564d6c3496d6ab9102548bbea91b05c92be79cb8afe52e4f839545a`）
+
+## Linux 0.15.210 版本跟随对齐发布（2026-12-13）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.210`（GitHub Release ID `479767822`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-13-linux-015210-parity.md`）。
+- 验证结果：26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 核心测试全过（`rapp-host-linux` 60/60、`rapp-service` `workers::`、`rapp-term` `model_tiers::` 6/6）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`88` 文件含 `model_tiers.json`、`15` 许可证、`5` 字体、`24` 阅读器资产、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.210`（Release ID `479767822`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.210-omarchy-x86_64.tar.gz`（41,260,252 bytes，`9b7778dc57dc15d4e3848ee45fe1ee8bb9d6a697e205f197956bd551045553b6`）
+  - `rapp-omarchy-0.15.210-1-x86_64.pkg.tar.zst`（38,859,322 bytes，`073b384bea284bacd9c11738411dd050c5326b1159e3e62e5843800354e103a5`）
+  - `rapp-0.15.210-omarchy-x86_64-SHA256SUMS`（211 bytes，`c655a9c0062a1846afaf955750b09e93630260b3a4439b6bdcb3744b9de0192e`）
+
+## Linux 0.15.211 版本跟随对齐发布（2026-12-13）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.211`（GitHub Release ID `479831974`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-13-linux-015211-parity.md`），补齐 Linux launcher `app` 子命令分发与测试，完整支持 `rapp app ls|send|wait|read` 跨设备命令层、调用方终端审批卡片、按 app 放行与审计记录。
+- 验证结果：26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 核心测试全过（`rapp-cli` 267/267、`rapp-service` `app_cmd::`、`rapp-term --test serve -- ask` 17/17）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误、+133/133 通过；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`88` 文件含 `model_tiers.json`、`15` 许可证、`5` 字体、`24` 阅读器资产、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.211`（Release ID `479831974`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.211-omarchy-x86_64.tar.gz`（41,554,251 bytes，`0f2c8986a0461c3958ade5c6315c3adf3c74e2364e14836bab92f2825fdd2f36`）
+  - `rapp-omarchy-0.15.211-1-x86_64.pkg.tar.zst`（39,138,326 bytes，`0662568a0613d2ec95922f84e6e8406cca50aeecdb80d7d89263d19b78953c3b`）
+  - `rapp-0.15.211-omarchy-x86_64-SHA256SUMS`（211 bytes，`63cf849335b08d830dc396d34e70ccd893fa61c04d7d678e050ff9bdf5635363`）

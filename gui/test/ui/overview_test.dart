@@ -13,6 +13,7 @@ import 'package:rapp/embed/traffic_label.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/labels.dart';
 import 'package:rapp/load_model.dart';
+import 'package:rapp/ui/device_apps.dart' show subGroupIndent;
 import 'package:rapp/ui/device_os.dart';
 import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/os_mark.dart';
@@ -28,6 +29,7 @@ import 'package:rapp/ui/overview_model.dart' show WallFilter;
 import 'package:rapp/ui/ai_usage_detail.dart' show AiUsageDetail;
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/session_block.dart' show sessionBlockHeight, sessionBlockNoteHeight;
+import 'package:rapp/ui/term_tree.dart' show termIndent;
 import 'package:rapp/ui/terms_entry.dart';
 import 'package:rapp/ui/tokens.dart';
 
@@ -216,14 +218,17 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('^a，命令行，claude，空闲')), findsOneWidget);
   });
 
-  testWidgets('favourites with no session are listed under 常用 and open on a tap', (tester) async {
+  testWidgets('favourites with no session sit in the 桌面 group, after what is open, and open on a tap', (tester) async {
     await boot(tester, apps: ['m1/a']);
     s.toggleFavorite('m1', 'a', 'a'); // open already: not listed again
     s.toggleFavorite('m1', 'com.apple.Notes', 'Notes');
     await show(tester);
-    expect(find.text('常用'), findsOneWidget);
+    // No 常用 title of their own any more (SF-261212-13): they are parts of 桌面.
+    expect(find.text('常用'), findsNothing);
     expect(find.byKey(const Key('ov-favorite-m1/a')), findsNothing);
-    expect(find.byKey(const Key('ov-favorite-m1/com.apple.Notes')), findsOneWidget);
+    expect(inside('column-m1-desk', find.byKey(const Key('ov-favorite-m1/com.apple.Notes'))), findsOneWidget);
+    double y(String k) => tester.getTopLeft(find.byKey(Key(k))).dy;
+    expect(y('block-m1/a'), lessThan(y('ov-favorite-m1/com.apple.Notes')));
     await tester.tap(find.byKey(const Key('ov-favorite-m1/com.apple.Notes')));
     await tester.runAsync(() async {
       for (var i = 0; i < 4; i++) {
@@ -1305,6 +1310,23 @@ void main() {
     expect(find.byKey(const Key('block-m2/com.x.Mail')), findsNothing);
   });
 
+  testWidgets('常用 not open go one level in under the card of how they open: 桌面, or 终端 for a terminal', (tester) async {
+    twoApps();
+    await boot(tester, apps: ['m1/com.x.Safari']);
+    s.hub!.termLists['m1'] = const TermList('m1');
+    s.toggleFavorite('m1', 'com.x.Notes', 'Notes');
+    s.toggleFavorite('m1', 'term:pty:z', 'z');
+    await show(tester);
+    double x(String k) => tester.getTopLeft(find.byKey(Key(k))).dx;
+    double y(String k) => tester.getTopLeft(find.byKey(Key(k))).dy;
+    expect(inside('column-m1-desk', find.byKey(const Key('ov-favorite-m1/com.x.Notes'))), findsOneWidget);
+    expect(x('ov-favorite-m1/com.x.Notes'), x('ov-default-m1/desktop:') + termIndent);
+    expect(y('block-m1/com.x.Safari'), lessThan(y('ov-favorite-m1/com.x.Notes')));
+    expect(inside('column-m1-term', find.byKey(const Key('ov-favorite-m1/term:pty:z'))), findsOneWidget);
+    expect(x('ov-favorite-m1/term:pty:z'), x('ov-default-m1/terms:') + termIndent);
+    expect(find.text('常用'), findsNothing);
+  });
+
   testWidgets('every device column starts with 终端, then 桌面; neither repeats under 常用', (tester) async {
     twoApps();
     await boot(tester, apps: ['m1/com.x.Safari']);
@@ -1368,7 +1390,9 @@ void main() {
     await show(tester);
     await openMenu(tester);
     expect(find.byKey(menu), findsOneWidget);
-    expect(find.text('屏幕'), findsOneWidget);
+    // 屏幕 is called 桌面 now, as the overview's card (SF-261212-13).
+    expect(find.text('屏幕'), findsNothing);
+    expect(find.byKey(const Key('open-apps-group-桌面')), findsOneWidget);
     expect(find.text('正在运行'), findsOneWidget);
     expect(find.byKey(const Key('open-apps-star-desktop:')), findsOneWidget);
     await tester.tap(find.byKey(const Key('open-apps-row-com.x.Notes')));
@@ -1486,8 +1510,18 @@ void main() {
     double y(Finder f) => tester.getTopLeft(f).dy;
     Finder title(String w) => find.descendant(of: find.byKey(menu), matching: find.text(w));
     Finder row(String app) => find.byKey(Key('open-apps-row-$app'));
-    expect(y(title('屏幕')), lessThan(y(title('常用'))));
+    final desk = find.byKey(const Key('open-apps-group-桌面'));
+    expect(y(desk), lessThan(y(row('desktop:'))));
+    expect(y(row('desktop:')), lessThan(y(title('常用'))));
     expect(y(title('常用')), lessThan(y(title('经常打开'))));
+    // The ranked groups are parts of 桌面: their titles and rows one level in; 桌面's own row is not.
+    double x(Finder f) => tester.getTopLeft(f).dx;
+    final deskWord = find.descendant(of: desk, matching: find.text('桌面'));
+    for (final w in ['常用', '经常打开', '正在运行']) {
+      expect(x(title(w)), x(deskWord) + subGroupIndent, reason: w);
+    }
+    double lamp(String app) => x(find.descendant(of: row(app), matching: find.byType(StatusLamp)));
+    expect(lamp('com.x.Safari'), lamp('desktop:') + subGroupIndent);
     expect(y(title('经常打开')), lessThan(y(title('正在运行'))));
     expect(y(row('com.x.Safari')), lessThan(y(row('com.y.Mail'))));
     expect(y(row('com.y.Mail')), lessThan(y(row('com.x.Notes'))));
@@ -1610,7 +1644,7 @@ void main() {
     await settle(tester);
     expect(find.text('正在读取…'), findsNothing);
     expect(find.byKey(const Key('open-apps-row-com.x.Notes')), findsOneWidget);
-    // 屏幕 now sits above 终端: Return still opens 终端, not 桌面.
+    // 桌面 now sits below 终端: Return still opens 终端, the row picked first.
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await settle(tester);
     expect(find.byKey(menu), findsNothing);
@@ -1624,7 +1658,7 @@ void main() {
     await show(tester);
     await openMenu(tester);
     expect(find.byKey(const Key('open-apps-row-terms:')), findsOneWidget);
-    expect(find.text('屏幕'), findsNothing);
+    expect(find.byKey(const Key('open-apps-group-桌面')), findsNothing);
     expect(find.text('这台设备支持文本终端和端口分享，暂不提供应用画面'), findsOneWidget);
   });
 
@@ -1714,7 +1748,7 @@ void main() {
     expect(find.byKey(menu), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
-  testWidgets('Linux desktop-only host: shows 屏幕 and 终端', (tester) async {
+  testWidgets('Linux desktop-only host: shows 桌面 and 终端', (tester) async {
     capsOf = {
       'm1': {'graphical': true, 'desktop': true, 'applications': false, 'terminal': true, 'ports': true},
     };
@@ -1727,7 +1761,7 @@ void main() {
     s.hub!.termLists['m1'] = const TermList('m1');
     await show(tester);
     await openMenu(tester);
-    expect(find.text('屏幕'), findsOneWidget);
+    expect(find.byKey(const Key('open-apps-group-桌面')), findsOneWidget);
     expect(find.byKey(const Key('open-apps-row-desktop:')), findsOneWidget);
     // The menu's group and row, and the column's default 终端 card.
     expect(find.text('终端'), findsNWidgets(3));
@@ -2265,7 +2299,7 @@ void main() {
     s.foldDevice('m2', false);
     s.tagDevice('m1', p.a, true);
     s.switchFreeZone();
-    await tester.pump(const Duration(seconds: 1)); // opening is 「重连」: its sessions come back one by one
+    await tester.pump();
     expect(find.byKey(const Key('column-local')), findsOneWidget);
     expect(find.byKey(const Key('column-m1')), findsNothing);
     s.setDeviceFreeZone('m1', true);
@@ -2277,6 +2311,8 @@ void main() {
     s.switchProject(p.a);
     await tester.pump();
     expect(find.byKey(const Key('column-m9')), findsNothing);
+    // Opening m2 was its 「重连」: what the fold closed reopens, one by one (SF-261212-11).
+    await tester.pump(const Duration(seconds: 1));
   });
 
   testWidgets('in a project: 终端 and 桌面 stay on top of every column; 常用 keeps only the project\'s, as member cards',
@@ -2409,7 +2445,8 @@ void main() {
     await tester.tap(strip);
     await tester.pump();
     expect(s.deviceFolded('m2'), isFalse);
-    await tester.pump(const Duration(seconds: 1)); // opening is 「重连」: its sessions come back one by one
+    // Opening it was its 「重连」: what the fold closed reopens, one by one (SF-261212-11).
+    await tester.pump(const Duration(seconds: 1));
   });
 
   testWidgets('all_projects_session_brings_its_device: a session in 所有项目 brings its column into a project the device is not tagged with',
@@ -2713,9 +2750,11 @@ void main() {
     expect(find.bySemanticsLabel(RegExp(r'^展开 客厅 mini，')), findsOneWidget);
   });
 
-  /// Past a fold's flight: the frame that starts it, the flight, and the frame after it lands.
+  /// Past a fold's flight: the frame that starts it, the flight's first tick (its clock starts there), the flight,
+  /// and the frame after it lands.
   Future<void> landed(WidgetTester tester) async {
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pump();
   }
@@ -2790,33 +2829,91 @@ void main() {
       expect(mid, greaterThan(now));
     });
 
-    for (final w in <double>[900, 1194, 1700, 2400]) {
-      testWidgets('open devices share the row and fill it at ${w.toInt()} wide', (tester) async {
-        hosts = [for (var i = 1; i <= 14; i++) {'id': 'm$i', 'name': 'dev$i'}];
-        await boot(tester);
-        tester.view.physicalSize = Size(w, 900);
-        s.toggleOverview();
-        await tester.pumpWidget(wrap(SizedBox(width: w, height: 700, child: Overview(state: s))));
-        await tester.pump();
-        final rects = [for (var i = 1; i <= 14; i++) tester.getRect(find.byKey(Key('column-m$i')))];
-        for (final r in rects) {
-          expect(r.width, greaterThanOrEqualTo(220));
-          expect(r.width, closeTo(rects.first.width, 0.001));
+    // SF-261212-17: however many devices are open, every row fills the wall from edge to edge (12 from the screen's
+    // edges, 12 between columns), on the Duo (unfolded, landscape with and without the right inset, portrait), the
+    // iPad and Mac windows; the rows are balanced and no column is under the least width where the row has room.
+    for (final (what, w) in const [
+      ('Duo landscape', 951.0),
+      ('Duo landscape, right inset', 867.0),
+      ('Duo portrait', 669.0),
+      ('iPad landscape', 1194.0),
+      ('iPad portrait', 834.0),
+      ('Mac 1280', 1280.0),
+      ('Mac 1700', 1700.0),
+      ('Mac 2400', 2400.0),
+    ]) {
+      for (final localOpen in [false, true]) {
+        for (final n in [1, 2, 3, 4, 5, 7]) {
+          testWidgets('$what, $n open${localOpen ? ', 本机 open' : ''}: every row fills the wall', (tester) async {
+            hosts = [for (var i = 1; i <= n; i++) {'id': 'm$i', 'name': 'dev$i'}];
+            await boot(tester);
+            tester.view.physicalSize = Size(w, 900);
+            if (localOpen) s.openLocalColumn(true);
+            s.toggleOverview();
+            await tester.pumpWidget(wrap(Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(width: w, height: 700, child: Overview(state: s)),
+            )));
+            await tester.pump();
+            expect(tester.takeException(), isNull);
+            Rect r(String k) => tester.getRect(find.byKey(Key(k)));
+            final wall = r('wall');
+            expect(wall.left, closeTo(12, 0.01));
+            expect(wall.right, closeTo(w - 12, 0.01));
+            final local = r('column-local');
+            expect(local.left, closeTo(wall.left, 0.01));
+            // Right of the deck (本机's open column, or its folded card): the open devices, row by row.
+            final start = local.right + 12;
+            final cols = [for (var i = 1; i <= n; i++) r('column-m$i')];
+            final rows = <List<Rect>>[];
+            for (final c in cols) {
+              if (rows.isEmpty || (c.top - rows.last.first.top).abs() > 0.01) {
+                rows.add([c]);
+              } else {
+                rows.last.add(c);
+              }
+            }
+            for (final row in rows) {
+              expect(row.first.left, closeTo(start, 0.01));
+              for (var i = 1; i < row.length; i++) {
+                expect(row[i].left - row[i - 1].right, closeTo(12, 0.01));
+                expect(row[i].width, closeTo(row.first.width, 0.01));
+              }
+              expect(row.last.right, closeTo(wall.right, 0.01), reason: 'no space left at the right');
+              expect(row.first.width, greaterThanOrEqualTo(220 - 0.01));
+            }
+            // A row holds no more than fit at 220, the rows differ by one at most, the longer ones first.
+            final fit = (((wall.right - start) + 12) / 232).floor();
+            for (var i = 0; i < rows.length; i++) {
+              expect(rows[i].length, lessThanOrEqualTo(fit));
+              if (i > 0) expect(rows[i].length, inInclusiveRange(rows[i - 1].length - 1, rows[i - 1].length));
+            }
+            // Fewer open than fit: all in one row.
+            if (n <= fit) expect(rows, hasLength(1));
+            // An open 本机 is as wide as the first row's columns.
+            if (localOpen) expect(local.width, closeTo(rows.first.first.width, 0.01));
+            if (!localOpen) expect(local.width, 60);
+          });
         }
-        // The first row: gaps of 12 between, and its right edge meets the screen's right margin.
-        final first = [for (final r in rects) if (r.top == rects.first.top) r];
-        for (var i = 1; i < first.length; i++) {
-          expect(first[i].left - first[i - 1].right, closeTo(12, 0.001));
-        }
-        final perRow = first.length;
-        if (rects.length > perRow) {
-          final left = tester.getTopLeft(find.byType(Overview)).dx;
-          expect(first.last.right, closeTo(left + w - 12, 0.01));
-          // The next row starts at the same left edge.
-          expect(rects[perRow].left, closeTo(first.first.left, 0.001));
-        }
-      });
+      }
     }
+
+    testWidgets('a folded device leaves the row to the open ones: they still fill it (SF-261212-17)', (tester) async {
+      hosts = [for (var i = 1; i <= 4; i++) {'id': 'm$i', 'name': 'dev$i'}];
+      await boot(tester);
+      tester.view.physicalSize = const Size(951, 669);
+      s.foldDevice('m2', true);
+      s.toggleOverview();
+      await tester.pumpWidget(wrap(SizedBox(width: 951, height: 669, child: Overview(state: s))));
+      await tester.pump();
+      Rect r(String k) => tester.getRect(find.byKey(Key(k)));
+      // 本机 and m2 stand in the deck; m1, m3 and m4 share one row right of it, to the wall's right edge.
+      expect(r('column-m2').left, r('column-local').left);
+      expect(r('column-m1').left, closeTo(r('column-local').right + 12, 0.01));
+      expect(r('column-m3').top, r('column-m1').top);
+      expect(r('column-m4').top, r('column-m1').top);
+      expect(r('column-m4').right, closeTo(951 - 12, 0.01));
+    });
 
     testWidgets('with 本机 open, the cards stand under its column', (tester) async {
       await boot(tester);
@@ -2826,7 +2923,8 @@ void main() {
       await tester.tap(find.byKey(const Key('column-m1-fold')));
       await landed(tester);
       Rect r(String k) => tester.getRect(find.byKey(Key(k)));
-      expect(r('column-local').width, 220);
+      // Alone open, it fills the wall (SF-261212-17).
+      expect(r('column-local').width, closeTo(r('wall').width, 0.01));
       expect(r('column-m1').left, r('column-local').left);
       expect(r('column-m1').top - r('column-local').bottom, closeTo(12, 0.01));
     });
@@ -2849,11 +2947,13 @@ void main() {
       expect(s.prefs.foldedDevices, isEmpty);
     });
 
-    testWidgets('a folded device is not read: its badge keeps the plain lamp, whatever its load says', (tester) async {
+    testWidgets('a device the user folded reads no load, so its badge keeps its plain lamp (SF-261212-11)', (tester) async {
       await boot(tester);
       await show(tester);
       await tester.tap(find.byKey(const Key('column-m1-fold')));
       await tester.pump();
+      expect(find.byKey(const Key('column-m1-alert')), findsNothing);
+      expect(inside('column-m1', find.byType(StatusLamp)), findsOneWidget);
       await tester.runAsync(() async {
         t.emit({
           'event': 'load', 'id': 'm1', 'at': 1764100000, 'headroom': 4, 'tightest': 'disk', 'term': true,
@@ -2864,9 +2964,9 @@ void main() {
         await flush();
       });
       await tester.pump();
+      expect(s.hub!.loads['m1'], isNull, reason: 'a late load line of a folded device is not kept');
       expect(find.byKey(const Key('column-m1-alert')), findsNothing);
       expect(inside('column-m1', find.byType(StatusLamp)), findsOneWidget);
-      expect(find.bySemanticsLabel('展开 mini，没连接'), findsOneWidget);
     });
 
     testWidgets('an open 本机 lines up with the other devices: same name, lamp and load rows', (tester) async {
@@ -2899,7 +2999,9 @@ void main() {
       await show(tester);
       await tester.tap(find.byKey(const Key('column-local-folded')));
       await tester.pump();
-      expect(tester.getSize(find.byKey(const Key('column-local'))).width, 220);
+      // As wide as m1's beside it (SF-261212-17).
+      expect(tester.getSize(find.byKey(const Key('column-local'))).width,
+          closeTo(tester.getSize(find.byKey(const Key('column-m1'))).width, 0.01));
       expect(find.byKey(const Key('version-local')), findsOneWidget);
       // No service here (iOS, Android): nothing to rename it with, so the name is plain 本机.
       expect(inside('column-local', find.text('本机')), findsOneWidget);
@@ -2968,6 +3070,25 @@ void main() {
 
     final one = [const ServiceSession(1, 'm1', 'desktop:', 'relay', null)];
     final two = [...one, const ServiceSession(2, 'm1', 'term:', 'relay', null)];
+
+    testWidgets('本机 folds by itself, not by the user: it still reads its load and its badge warns (SF-261212-11)',
+        (tester) async {
+      await boot(tester);
+      final m = await showPc(tester, _Mon(localId: 'me'));
+      m.setStatus(const ServiceStatus(id: 'me'));
+      await tester.pump();
+      expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
+      m.load = DeviceLoad.fromJson({
+        'at': 1764100000, 'headroom': 4, 'tightest': 'disk', 'term': true,
+        'warnings': [
+          {'item': 'disk:/', 'level': 'danger', 'text': '磁盘快满了'},
+        ],
+      });
+      m.setStatus(const ServiceStatus(id: 'me'));
+      await tester.pump();
+      expect(find.byKey(const Key('column-local-alert')), findsOneWidget);
+      expect(s.prefs.foldedDevices, isEmpty);
+    });
 
     testWidgets('the open 本机 shows this computer\'s name; 改名… in its menu renames it, and the column follows',
         (tester) async {
@@ -3048,7 +3169,9 @@ void main() {
       final m = await showPc(tester);
       m.set(one);
       await tester.pump();
-      expect(tester.getSize(find.byKey(const Key('column-local'))).width, 220);
+      // As wide as m1's beside it (SF-261212-17).
+      expect(tester.getSize(find.byKey(const Key('column-local'))).width,
+          closeTo(tester.getSize(find.byKey(const Key('column-m1'))).width, 0.01));
       expect(find.byKey(const Key('column-local-fold')), findsOneWidget);
       m.set(const []);
       await tester.pump();
@@ -3176,7 +3299,9 @@ void main() {
       m.set(one);
       await tester.pump();
       await tester.pump();
-      expect(tester.getSize(find.byKey(const Key('column-local'))).width, 220);
+      // As wide as m1's beside it (SF-261212-17).
+      expect(tester.getSize(find.byKey(const Key('column-local'))).width,
+          closeTo(tester.getSize(find.byKey(const Key('column-m1'))).width, 0.01));
       expect(find.byKey(const Key('local-services')), findsOneWidget);
       expect(find.text('本机 · :8102'), findsOneWidget);
       expect(find.text('LLM 网关'), findsOneWidget);

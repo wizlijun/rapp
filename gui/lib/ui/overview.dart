@@ -37,6 +37,7 @@ import 'open_apps_menu.dart';
 import 'overview_model.dart';
 import 'other_fold.dart';
 import 'fold_more.dart';
+import 'diag_sheet.dart' show openDiag;
 import 'host_act_dialogs.dart' show onboardHostFromMenu, restartHostFromMenu;
 import 'host_avatar.dart';
 import 'host_settings_page.dart' show openHostSettings, openHostSetUp;
@@ -51,19 +52,45 @@ import 'term_apps.dart' show TermAppsPage, showsTermApps;
 import 'term_restore_dialog.dart' show showTermRestore;
 import 'term_tree.dart' show openedByHost, termIndent;
 import '../term/term_id.dart' show isTermApp;
+import 'terms_entry.dart' show termsEntry;
 import 'workspace_store.dart';
 import 'tokens.dart';
 
 const _gap = 12.0;
 const _colWidth = 220.0;
 
-/// How wide each open device column is in a row of [available] pixels: [min] ([_colWidth]) is the least, and the
-/// columns are stretched so a full row (as many as fit at the least width) fills [available] exactly, with [gap]
-/// between them. Every column has this width, so fewer columns than fit still sit on the same grid.
-double wallColumnWidth(double available, {double gap = _gap, double min = _colWidth}) {
-  if (!available.isFinite) return min;
-  final n = math.max(1, ((available + gap) / (min + gap)).floor());
-  return math.max(min, (available - (n - 1) * gap) / n);
+/// How the wall shares a row of [width] pixels (SF-261212-01, SF-261212-17): [deck] is the width of the deck at the far
+/// left (本机's open column when [localOpen], else one folded card while there are [cards], else 0), and [rows] how many
+/// of the [open] device columns stand in each row right of it.
+///
+/// A row holds as many columns as fit at [min] ([_colWidth]) with [gap] between, but never more than are open, and
+/// the rows are balanced (no row has two more than another): 5 where 4 fit are 3 + 2, not 4 + 1. Every row then
+/// stretches its columns to fill the width, however few are open; an open 本机 counts as one of the first row's and
+/// is as wide as they are.
+typedef WallPlan = ({double deck, List<int> rows});
+
+WallPlan wallPlan(double width,
+    {required int open,
+    bool localOpen = false,
+    bool cards = false,
+    double gap = _gap,
+    double min = _colWidth,
+    double card = _foldedWidth}) {
+  int fit(double w) => w.isFinite ? math.max(1, ((w + gap) / (min + gap)).floor()) : open;
+  List<int> rows(int most) {
+    if (open <= 0) return const [];
+    final n = (open + most - 1) ~/ most;
+    return [for (var r = 0; r < n; r++) open ~/ n + (r < open % n ? 1 : 0)];
+  }
+
+  if (localOpen) {
+    if (!width.isFinite) return (deck: min, rows: rows(math.max(1, open)));
+    if (open <= 0) return (deck: width, rows: const []);
+    final r = rows(math.max(1, fit(width) - 1));
+    final across = r.first + 1;
+    return (deck: math.max(0.0, (width - (across - 1) * gap) / across), rows: r);
+  }
+  return (deck: cards ? card : 0.0, rows: rows(math.max(1, fit(width - (cards ? card + gap : 0)))));
 }
 
 /// The width the wall gave the open device columns; [_Column] reads it instead of the least width.
@@ -778,32 +805,42 @@ class _WallState extends State<_Wall> with SingleTickerProviderStateMixin {
     final localOpen = local != null && !local.folded;
     final cards = [for (final i in items) if (i.folded) i];
     final open = [for (final i in items) if (!i.folded && i.key != 'local') i];
-    // The deck is as wide as what heads it: 本机's open column, else one card.
-    final deckWidth = localOpen ? _colWidth : _foldedWidth;
-    final deck = localOpen || cards.isNotEmpty
-        ? SizedBox(
-            key: const Key('deck'),
-            width: deckWidth,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              if (localOpen) _place(local),
-              if (localOpen && cards.isNotEmpty) const SizedBox(height: _gap),
-              Wrap(spacing: _gap, runSpacing: _gap, children: [for (final c in cards) _place(c)]),
-            ]),
-          )
-        : null;
     return Stack(key: _stack, clipBehavior: Clip.none, children: [
-      Row(key: const Key('wall'), crossAxisAlignment: CrossAxisAlignment.start, children: [
-        ?deck,
-        if (deck != null && open.isNotEmpty) const SizedBox(width: _gap),
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, box) => _ColumnWidth(
-              width: wallColumnWidth(box.maxWidth),
-              child: Wrap(spacing: _gap, runSpacing: _gap, children: [for (final o in open) _place(o)]),
-            ),
-          ),
-        ),
-      ]),
+      LayoutBuilder(builder: (context, box) {
+        final plan = wallPlan(box.maxWidth, open: open.length, localOpen: localOpen, cards: cards.isNotEmpty);
+        // The deck is as wide as what heads it: 本机's open column (as wide as the first row's), else one card.
+        final deck = localOpen || cards.isNotEmpty
+            ? SizedBox(
+                key: const Key('deck'),
+                width: plan.deck,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (localOpen) _ColumnWidth(width: plan.deck, child: _place(local)),
+                  if (localOpen && cards.isNotEmpty) const SizedBox(height: _gap),
+                  Wrap(spacing: _gap, runSpacing: _gap, children: [for (final c in cards) _place(c)]),
+                ]),
+              )
+            : null;
+        // Right of the deck: the open columns row by row, each row's columns sharing its whole width.
+        final across = box.maxWidth - (deck != null && open.isNotEmpty ? plan.deck + _gap : 0);
+        final rows = <Widget>[];
+        var at = 0;
+        for (final n in plan.rows) {
+          final width = (across - (n - 1) * _gap) / n;
+          if (rows.isNotEmpty) rows.add(const SizedBox(height: _gap));
+          rows.add(Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            for (var j = 0; j < n; j++) ...[
+              if (j > 0) const SizedBox(width: _gap),
+              Expanded(child: _ColumnWidth(width: width, child: _place(open[at + j]))),
+            ],
+          ]));
+          at += n;
+        }
+        return Row(key: const Key('wall'), crossAxisAlignment: CrossAxisAlignment.start, children: [
+          ?deck,
+          if (deck != null && open.isNotEmpty) const SizedBox(width: _gap),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows)),
+        ]);
+      }),
       for (final f in _flights)
         AnimatedBuilder(
           key: Key('flight-${f.key}'),
@@ -995,13 +1032,15 @@ class _Column extends StatelessWidget {
     final hostIn = pickHost([for (final e in col.entries) if (e.key != defaults?.desk?.key) e], isHost);
     final hostOut = pickHost([for (final e in others) if (e.key != defaults?.desk?.key) e], isHost);
     final colKey = id ?? 'local';
-    // 常用: in a scope only its own, as in the side panel.
+    // 常用: in a scope only its own, as in the side panel. Each goes into the group of how it opens (SF-261212-13):
+    // the streamed ones under 桌面, the 终端 entry's ★ (when no 终端 card stands for it) under 终端.
     final favorites = id == null || filtered
         ? const <AppRef>[]
         : [
             for (final f in state.scopeFavorites.inside)
               if (f.device == id && !shown.contains(f.key)) f,
           ];
+    bool termFavorite(AppRef f) => f.bundle == termsEntry || isTermApp(f.bundle);
     // 本机's own cards: its rapp terminals and who is in. With either, the column is not empty.
     final localTerms = id == null && monitor?.localTerms != null && !filtered;
     // In a scope 本机's terminals split by it as sessions do (`<its service id>/<term id>`); not before it says its id.
@@ -1077,10 +1116,21 @@ class _Column extends StatelessWidget {
         ? null
         : noLockFor(app,
             id: id, load: load, mac: col.os == DeviceOs.macos, onSet: (on) => state.setNoLock(id, on), say: state.say);
+    Widget favoriteCard(AppRef f) => FavoriteBlock(
+          state: state,
+          favorite: f,
+          label: state.labelOf(f),
+          verb: state.favoriteVerb(f),
+          onTap: state.hubUsable && !col.offline
+              ? () => state.favoriteVerb(f) == '恢复' ? showTermRestore(context, state, f.device) : state.openFavorite(f)
+              : null,
+          middle: noLock(f.bundle),
+        );
     // One group: its card, what is under it (each in its kept place, by what a person keeps in mind, the rest under
     // its own 「还有 N 个」 at its end). [cards] builds the cards of a part, [less] levels less far in (under the fold
     // row, which is in already). Null when it has neither card nor anything. With no [name], the one flat list of the
-    // column under the counts row's filter, keyed as it was before the groups (`column-<col>`).
+    // column under the counts row's filter, keyed as it was before the groups (`column-<col>`). [tail]: the group's
+    // 常用 not open, after what is open and before 「还有 N 个」, never folded (the user picked them, a few at most).
     Widget? group<T>(
       String? name, {
       Widget? card,
@@ -1088,8 +1138,9 @@ class _Column extends StatelessWidget {
       required String Function(T) keyOf,
       required bool Function(T) matters,
       required List<Widget> Function(List<T> part, {required bool under}) cards,
+      List<Widget> tail = const [],
     }) {
-      if (card == null && items.isEmpty) return null;
+      if (card == null && items.isEmpty && tail.isEmpty) return null;
       // Which show and which fold under 「还有 N 个」: by what a person keeps in mind, each keeping its place.
       final plan = state.columnPlan(name == null ? 'column-$colKey' : 'column-$colKey-$name', items, keyOf, matters);
       final under = card != null;
@@ -1099,7 +1150,10 @@ class _Column extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
         ?card,
-        for (final (i, w) in cards(plan.shown, under: under).indexed) ...[
+        for (final (i, w) in [
+          ...cards(plan.shown, under: under),
+          for (final w in tail) under ? Padding(padding: const EdgeInsets.only(left: termIndent), child: w) : w,
+        ].indexed) ...[
           if (i > 0 || card != null) const SizedBox(height: 8),
           w,
         ],
@@ -1151,6 +1205,7 @@ class _Column extends StatelessWidget {
                         strain: localStrain!,
                         now: state.now(),
                         onAnswer: switch (localWiring?.onAnswer) { final a? => (keys) => a(r, keys), _ => null },
+                        policy: state.modelPolicyOf(localId!),
                       ),
                     ),
                 ])
@@ -1166,7 +1221,8 @@ class _Column extends StatelessWidget {
         items: [for (final e in rest) if (filtered || isTermApp(e.app)) e],
         keyOf: (e) => e.key,
         matters: state.entryMatters,
-        cards: blocks);
+        cards: blocks,
+        tail: [for (final f in favorites) if (termFavorite(f)) favoriteCard(f)]);
     final deskGroup = filtered
         ? null
         : group<SessionEntry>('desk',
@@ -1178,7 +1234,8 @@ class _Column extends StatelessWidget {
         items: [for (final e in rest) if (!isTermApp(e.app)) e],
         keyOf: (e) => e.key,
         matters: state.entryMatters,
-        cards: blocks);
+        cards: blocks,
+        tail: [for (final f in favorites) if (!termFavorite(f)) favoriteCard(f)]);
     final groups = [?hostGroup, ?termGroup, ?deskGroup];
     final name = Text(
       col.name,
@@ -1229,8 +1286,8 @@ class _Column extends StatelessWidget {
     ]);
     return SizedBox(
       key: Key('column-${id ?? 'local'}'),
-      // 本机's column heads the deck at the least width; the others take what the wall gives them.
-      width: id == null ? _colWidth : _ColumnWidth.of(context),
+      // As wide as the wall gives it: its row's share, or the deck's for 本机.
+      width: _ColumnWidth.of(context),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
@@ -1246,7 +1303,16 @@ class _Column extends StatelessWidget {
               ),
             // The component cards, in the registry's order (components spec §8.3); a component that is off takes no
             // room. 系统资源's is the 余力 row (gone while it is off); AI 用量's card right under it.
-            LoadRow(id: id ?? 'local', load: load, loadNow: loadNow),
+            LoadRow(
+              id: id ?? 'local',
+              load: load,
+              loadNow: loadNow,
+              // 资源诊断 (SF-261211-01 §11): macOS devices only; 本机 by its own id.
+              onDiagnose: switch (id ?? state.localLoadId) {
+                final d? when state.canDiagnose(d) => () => openDiag(context, state, d),
+                _ => null,
+              },
+            ),
             aiUsageCardOf(context, state, id),
           ]),
         ),
@@ -1281,6 +1347,7 @@ class _Column extends StatelessWidget {
                 onFront: localWiring!.onFront,
                 onAnswer: localWiring.onAnswer,
                 onReset: localWiring.onReset,
+                modelPolicy: localId == null ? null : state.modelPolicyOf(localId),
               ),
             ),
           // 终端's group, then 桌面's, 14 apart (8 between the cards in one).
@@ -1305,25 +1372,6 @@ class _Column extends StatelessWidget {
                       say: state.say,
                     ),
             ),
-          if (favorites.isNotEmpty) ...[
-            Padding(
-              padding: const EdgeInsets.only(top: 14, bottom: 6),
-              child: Text('常用', style: small?.copyWith(color: t.muted, letterSpacing: t.labelSpacing * t.textSize)),
-            ),
-            for (final (i, f) in favorites.indexed) ...[
-              if (i > 0) const SizedBox(height: 8),
-              FavoriteBlock(
-                state: state,
-                favorite: f,
-                label: state.labelOf(f),
-                verb: state.favoriteVerb(f),
-                onTap: state.hubUsable && !col.offline
-                    ? () => state.favoriteVerb(f) == '恢复' ? showTermRestore(context, state, f.device) : state.openFavorite(f)
-                    : null,
-                middle: noLock(f.bundle),
-              ),
-            ],
-          ],
           // In a scope, what else is open on this device: one quiet row at the bottom, a tap unfolds it.
           if (outside.isNotEmpty)
             Padding(
@@ -1388,8 +1436,10 @@ CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
   final k = id ?? 'local';
   final m = monitor;
   final localName = id == null ? m?.status?.name ?? '' : '';
-  // A folded device is not connected: what needs it is offered once it is open.
-  final components = id != null && state.deviceFolded(id) ? null : componentsSourceOf(state, id);
+  // A device the user folded (SF-261212-11) is not connected: what needs it waits until it is open, and 「展开」 is its
+  // 「重连」 (the same action), so the menu does not offer both.
+  final leftAlone = id != null && state.deviceFolded(id);
+  final components = leftAlone ? null : componentsSourceOf(state, id);
   final termApps = id == null && showsTermApps(state.localOs, m?.localTerms?.own?.launchers ?? const []);
   final tagId = filtered || state.projects.isEmpty ? null : id ?? m?.status?.id;
   final hostId = id ?? m?.status?.id;
@@ -1409,7 +1459,7 @@ CardMenu? _columnMenu(BuildContext context, MainState state, DeviceColumn col,
         label: '重新上岗…',
         onPick: (c, _) => restartHostFromMenu(c, state, hostId!),
       ),
-    if (id != null)
+    if (id != null && !leftAlone)
       CardMenuAction(
         key: Key('column-menu-reconnect-$k'),
         label: '重连',

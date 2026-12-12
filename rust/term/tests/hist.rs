@@ -728,7 +728,8 @@ fn with_claude(history: bool) -> Option<(tempfile::TempDir, PathBuf, tempfile::T
     std::fs::create_dir(&bin).unwrap();
     fake_bin(&bin, "claude", &log);
     // Behind the profile, which may put the system's directories first.
-    std::fs::write(home.path().join(".zshrc"), format!("PS1='%# '\nPATH={}:$PATH\n", bin.display())).unwrap();
+    // Without the default model's arguments (model tier spec §3, tested in shell_hook.rs): the log shows what was typed.
+    std::fs::write(home.path().join(".zshrc"), format!("PS1='%# '\nPATH={}:$PATH\nunset RAPP_AI_CLAUDE RAPP_AI_CODEX RAPP_AI_AGY\n", bin.display())).unwrap();
     let w = zsh_window(&term, home.path(), &["--name", "t"]);
     Some((d, term, home, w, log))
 }

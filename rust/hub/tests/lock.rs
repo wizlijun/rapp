@@ -48,7 +48,7 @@ fn start(d: &Dirs, owns_access: bool) -> H {
         log_dir: Some(d.logs.clone()),
         map_ports: None,
         quiet_paused: false,
-        await_folded: false,
+        wait_folded: false,
         marker_dir: d.cfg.clone(),
     };
     let (cmd_r, w) = tokio::io::duplex(1 << 16);

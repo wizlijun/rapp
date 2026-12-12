@@ -371,6 +371,11 @@ class FakeStateSync extends StateSync {
   /// Session rows by `fp\nid`.
   final Map<String, Map<String, Object?>> sessions = {};
 
+  /// What [sessionRows] gives: each session row with its device's id.
+  List<(String, Map<String, Object?>)> sessionList = [];
+  @override
+  Iterable<(String, Map<String, Object?>)> get sessionRows => sessionList;
+
   @override
   Map<String, Object?>? session(String fp, String id) => sessions['$fp\n$id'];
 

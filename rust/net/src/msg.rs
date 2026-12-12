@@ -108,6 +108,9 @@ pub enum Op {
         caller: Option<FarCaller>,
         args: Value,
     },
+    /// `rapp app` from a terminal of another device, for an app on this Mac: `verb` is `ls`, `send`, `wait` or `read`,
+    /// `args` what it takes (the app, the text, the chat). An older device answers "unknown op" and does nothing.
+    AppCmd { verb: String, args: Value },
     /// Restore saved terminals (those of `keys`; none given: all of them), opened with `app`.
     RestoreTerms {
         #[serde(default)]
@@ -321,6 +324,8 @@ pub enum Op {
     /// The Host's `rapp-host.json` (Host settings spec 2026-12-10 §6):
     /// `{"ok":true,"dir","config","rev","harnesses","tools","soul"}`, `config` and `rev` null while the directory has none;
     /// `soul`: SOUL.md's `{file, rev, levels}` (every trait, null when not set), `{error}` when it cannot be read;
+    /// `models`: MODELS.md's `{file, rev, rows: [{vendor, model, effort, tier}], uses, confirmed, draft, errors: [{line,
+    /// text, why}]}` (model tier spec §5), the draft written first where a Host has none, `{error}` when it cannot be read;
     /// `tools`: the table of AI tools (`rapp_patrol::tools`), each `{program, name, skills, found}`; `harnesses`: the
     /// programs this device has, the table's then the Host's own start program when the table does not have it.
     /// Read in the directory the Host component is set to, else its default, also while it is off. A key-trusted device
@@ -346,6 +351,12 @@ pub enum Op {
         /// nothing written. An older device ignores it: send it only to one whose `host_get` has `soul`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         soul: Option<Value>,
+        /// The model policy (model tier spec §5): `{rev, rows?: [{vendor, model, effort, tier}], uses?, confirm?}`, `rev`
+        /// that of MODELS.md as `host_get` read it. Sent alone. `rows` and `uses` rewrite their part of the file;
+        /// `confirm` then records its rows as the owner's. `{"ok":true,"models"}`, or `{"ok":false,"error":"stale","models"}`
+        /// with nothing written. An older device ignores it: send it only to one whose `host_get` has `models`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        models: Option<Value>,
     },
     /// Put a Host to work in `dir` (Host settings spec §5): the directory, `rapp-host.json` with the profile, the
     /// documents, the skills of `harness`, the Host component on. `{"ok","steps":[{"step","ok","why"?,"note"?}]}`, ending
@@ -390,6 +401,27 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parts: Option<Vec<String>>,
     },
+    /// 主机资源诊断 (resource-diag spec 2026-12-13 §8): `act` is `start` (`tool`?: open a terminal running the user's AI
+    /// tool on this device's `TASK.md`), `show` (`run`?, else the newest), `apply` (`run`, `plan` from 1, `sig` as
+    /// `show` gave it), `log`, `prompt_get` or `prompt_set` (`text`, empty: back to the default). `via` is how the person
+    /// asked (`app` or `cli`); a device that gets it from another records `remote` whatever it says. Every answer has the
+    /// `act`. macOS only for `start` (`not_supported` elsewhere). A key-trusted device only. An older device answers
+    /// "unknown op".
+    Diag {
+        act: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sig: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        via: Option<String>,
+    },
     /// What is open for the Host Agent terminal, the 4 classes there are, and the audit lines of the last 7 days
     /// (exec-permission spec §4.3, §4.9): `{"ok":true,"open":[..],"builtin":[..],"recent":[..],"why"?}`. A key-trusted
     /// device only: the lines have what was run, word for word.
@@ -421,12 +453,15 @@ pub enum Op {
 
 impl Op {
     /// Whether it may go out at most once: done twice, an `open` makes two terminals and a `send` types twice; a second
-    /// `host_act` restarts the Host again or runs another round.
+    /// `host_act` restarts the Host again or runs another round; an app's `send` says the same thing twice.
     pub fn once(&self) -> bool {
         match self {
             Op::TermCmd { cmd, .. } => matches!(cmd.as_str(), "open" | "send" | "end" | "park" | "resume"),
+            Op::AppCmd { verb, .. } => verb == "send",
             Op::ResLink { .. } => true,
             Op::HostAct { .. } => true,
+            // A second `start` opens a second terminal; a second `apply` is refused, but is recorded as a failure.
+            Op::Diag { act, .. } => matches!(act.as_str(), "start" | "apply"),
             _ => false,
         }
     }
@@ -454,6 +489,33 @@ pub mod mark {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn diag_round_trips_and_goes_once_only_to_start_or_apply() {
+        let apply = Op::Diag {
+            act: "apply".into(),
+            run: Some("20261213-101500".into()),
+            plan: Some(2),
+            sig: Some("0123456789abcdef".into()),
+            tool: None,
+            text: None,
+            via: Some("app".into()),
+        };
+        let j = json!({"op":"diag","act":"apply","run":"20261213-101500","plan":2,"sig":"0123456789abcdef","via":"app"});
+        assert_eq!(serde_json::to_value(&apply).unwrap(), j);
+        assert_eq!(serde_json::from_value::<Op>(j).unwrap(), apply);
+        let bare = |act: &str| Op::Diag { act: act.into(), run: None, plan: None, sig: None, tool: None, text: None, via: None };
+        assert_eq!(serde_json::to_value(bare("show")).unwrap(), json!({"op":"diag","act":"show"}));
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"diag","act":"log"})).unwrap(), bare("log"));
+        let set = json!({"op":"diag","act":"prompt_set","text":""});
+        assert!(matches!(serde_json::from_value::<Op>(set).unwrap(), Op::Diag { text: Some(t), .. } if t.is_empty()));
+        let start = json!({"op":"diag","act":"start","tool":"codex"});
+        assert!(serde_json::from_value::<Op>(start).unwrap().once());
+        assert!(apply.once());
+        for act in ["show", "log", "prompt_get", "prompt_set"] {
+            assert!(!bare(act).once(), "{act}");
+        }
+    }
+
     #[test]
     fn res_link_round_trips_and_hides_its_key() {
         let j = json!({"op":"res_link","term":"t","path":"/a.md","base":"https://s.example","key":"K3y","days":30});
@@ -715,7 +777,7 @@ mod tests {
 
     #[test]
     fn host_set_roundtrip() {
-        let none = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None, soul: None };
+        let none = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None, soul: None, models: None };
         assert_eq!(serde_json::to_value(&none).unwrap(), json!({"op":"host_set"}));
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"host_set"})).unwrap(), none);
         let op = Op::HostSet {
@@ -725,14 +787,19 @@ mod tests {
             avatar: Some("aGk=".into()),
             install: Some("codex".into()),
             soul: None,
+            models: None,
         };
         let j = json!({"op":"host_set","rev":"r1","set":{"every_minutes":30},"call":"峻哥","avatar":"aGk=","install":"codex"});
         assert_eq!(serde_json::to_value(&op).unwrap(), j);
         assert_eq!(serde_json::from_value::<Op>(j).unwrap(), op);
-        let soul = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None, soul: Some(json!({"rev": "s1", "levels": {"brevity": 4}})) };
+        let soul = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None, soul: Some(json!({"rev": "s1", "levels": {"brevity": 4}})), models: None };
         let j = json!({"op":"host_set","soul":{"rev":"s1","levels":{"brevity":4}}});
         assert_eq!(serde_json::to_value(&soul).unwrap(), j);
         assert_eq!(serde_json::from_value::<Op>(j).unwrap(), soul);
+        let models = Op::HostSet { rev: None, set: None, call: None, avatar: None, install: None, soul: None, models: Some(json!({"rev": "m1", "confirm": true})) };
+        let j = json!({"op":"host_set","models":{"rev":"m1","confirm":true}});
+        assert_eq!(serde_json::to_value(&models).unwrap(), j);
+        assert_eq!(serde_json::from_value::<Op>(j).unwrap(), models);
     }
 
     #[test]
@@ -837,6 +904,22 @@ mod tests {
         assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
         // What else changes something goes as it did.
         assert!(!Op::ResPut { term: "t".into(), name: "a".into(), size: 1, offset: 0, mtime: 0, again: false }.once());
+    }
+
+    #[test]
+    fn app_cmd_wire() {
+        for verb in ["ls", "send", "wait", "read"] {
+            let v = json!({"op":"app_cmd","verb":verb,"args":{"app":"claude","text":"hi","chat":"c"}});
+            let op = Op::AppCmd { verb: verb.into(), args: json!({"app":"claude","text":"hi","chat":"c"}) };
+            assert_eq!(serde_json::to_value(&op).unwrap(), v);
+            assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+            // Only a `send` types into the app: done twice, it says the same thing twice.
+            assert_eq!(op.once(), verb == "send", "{verb}");
+        }
+        let v = json!({"op":"app_cmd","verb":"ls","args":{}});
+        let op = Op::AppCmd { verb: "ls".into(), args: json!({}) };
+        assert_eq!(serde_json::to_value(&op).unwrap(), v);
+        assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
     }
 
     #[test]

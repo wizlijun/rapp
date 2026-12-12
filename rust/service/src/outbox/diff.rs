@@ -6,8 +6,9 @@ const MSG_MAX: usize = 500;
 /// What one live session says now; `key` is what makes a change news.
 #[derive(Clone)]
 struct Row {
-    /// What makes a new event: the state, the question's `seq` while blocked, and whether it is the Host Agent terminal.
-    key: (String, u64, bool),
+    /// What makes a new event: the state, the question's `seq` while blocked, whether it is the Host Agent terminal, and why
+    /// its shell waits for the person (a reminder for them).
+    key: (String, u64, bool, Option<String>),
     body: Map<String, Value>,
 }
 
@@ -41,8 +42,12 @@ fn rows(list: &Value) -> Vec<(String, Row)> {
         if r["dead"].as_bool().unwrap_or(false) {
             continue;
         }
-        let (Some(id), Some(ps)) = (r["id"].as_str(), r["ps"].as_object()) else { continue };
+        // Only what a program says makes a session: a shell that waits for the person (`need`) is none by itself.
+        let Some(id) = r["id"].as_str() else { continue };
+        let Some(ps) = r["ps"].as_object() else { continue };
         let Some(state) = ps.get("state").and_then(Value::as_str) else { continue };
+        // Why its shell waits for the person, on a row that is a session anyway.
+        let need = r["need"].as_str().filter(|n| !n.is_empty()).map(|n| n.chars().take(MSG_MAX).collect::<String>());
         // The question's own: `seq` also moves while it only shows something else of the same one.
         let seq = ps.get("asked").and_then(Value::as_u64).or_else(|| ps.get("seq")?.as_u64()).unwrap_or(0);
         let since = ps.get("since").and_then(Value::as_u64).unwrap_or(0);
@@ -56,6 +61,11 @@ fn rows(list: &Value) -> Vec<(String, Row)> {
         if host_agent {
             b.insert("host_agent".into(), json!(true));
         }
+        // Which model the AI CLI in front runs on: with every report of the row, but no news by itself.
+        put(&mut b, "ai", r.get("ai").filter(|a| a.is_object()));
+        if let Some(n) = &need {
+            b.insert("need".into(), json!(n));
+        }
         b.insert("state".into(), json!(state));
         put(&mut b, "kind", ps.get("kind"));
         put(&mut b, "app", ps.get("app"));
@@ -64,7 +74,7 @@ fn rows(list: &Value) -> Vec<(String, Row)> {
         }
         b.insert("seq".into(), json!(seq));
         b.insert("since".into(), json!(since));
-        let key = (state.to_string(), if state == "blocked" { seq } else { 0 }, host_agent);
+        let key = (state.to_string(), if state == "blocked" { seq } else { 0 }, host_agent, need);
         out.push((id.to_string(), Row { key, body: b }));
     }
     out
@@ -147,6 +157,66 @@ mod tests {
         assert_eq!((got.len(), &got[0]["host_agent"]), (1, &json!(true)), "{got:?}");
         let got = d.feed(&list(vec![row("idle", 0)]), 3);
         assert!(got.len() == 1 && got[0].get("host_agent").is_none(), "{got:?}");
+    }
+
+    #[test]
+    fn the_model_goes_with_the_row_but_is_no_news() {
+        let mut d = Diff::default();
+        let mut r = row("idle", 0);
+        r["ai"] = json!({"prog": "claude", "model": "claude-opus-5-5", "effort": "high"});
+        d.feed(&list(vec![r.clone()]), 1);
+        assert_eq!(d.snap()[0]["ai"], r["ai"]);
+        // Another model alone: no event, the snapshot has it.
+        r["ai"]["model"] = json!("claude-sonnet-5-5");
+        assert!(d.feed(&list(vec![r.clone()]), 2).is_empty());
+        assert_eq!(d.snap()[0]["ai"]["model"], "claude-sonnet-5-5");
+        // With a new state, the event carries it.
+        let mut working = r.clone();
+        working["ps"]["state"] = json!("working");
+        assert_eq!(d.feed(&list(vec![working]), 3)[0]["ai"]["model"], "claude-sonnet-5-5");
+        // None, or not an object: none.
+        let mut bad = row("idle", 0);
+        bad["ai"] = json!("x");
+        d.feed(&list(vec![bad]), 4);
+        assert!(d.snap()[0].get("ai").is_none());
+    }
+
+    /// A row with no program status is no session, `need` or not: nothing is made up for it, and nothing goes when the need
+    /// does.
+    #[test]
+    fn a_need_alone_is_no_session() {
+        let mut d = Diff::default();
+        let plain = json!({"id": "t1", "name": "a", "dead": false});
+        d.feed(&list(vec![plain.clone()]), 1);
+        let mut needs = plain.clone();
+        needs["need"] = json!("codex 用不了默认模型");
+        assert!(d.feed(&list(vec![needs.clone()]), 2).is_empty());
+        assert!(d.snap().is_empty());
+        assert!(d.feed(&list(vec![plain.clone()]), 3).is_empty(), "no gone either");
+        assert!(d.feed(&list(vec![needs]), 4).is_empty());
+        // A status with no state is none either.
+        let mut no_state = plain;
+        no_state["ps"] = json!({"seq": 1});
+        no_state["need"] = json!("x");
+        assert!(d.feed(&list(vec![no_state]), 5).is_empty());
+        assert!(d.snap().is_empty());
+    }
+
+    /// On a session, why its shell waits for the person is news: it comes, changes and goes with an event.
+    #[test]
+    fn a_need_on_a_session_is_news() {
+        let mut d = Diff::default();
+        let mut r = row("idle", 0);
+        d.feed(&list(vec![r.clone()]), 1);
+        r["need"] = json!("x");
+        let got = d.feed(&list(vec![r.clone()]), 2);
+        assert_eq!((got.len(), &got[0]["need"], &got[0]["state"]), (1, &json!("x"), &json!("idle")), "{got:?}");
+        assert!(d.feed(&list(vec![r.clone()]), 3).is_empty(), "the same again: nothing");
+        r["need"] = json!("y");
+        assert_eq!(d.feed(&list(vec![r.clone()]), 4)[0]["need"], "y");
+        r.as_object_mut().unwrap().remove("need");
+        let got = d.feed(&list(vec![r]), 5);
+        assert!(got.len() == 1 && got[0].get("need").is_none() && got[0]["t"] == "state", "{got:?}");
     }
 
     #[test]

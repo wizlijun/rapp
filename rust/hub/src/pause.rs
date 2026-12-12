@@ -206,7 +206,7 @@ mod tests {
             log_dir: None,
             map_ports: None,
             quiet_paused: true,
-            await_folded: false,
+            wait_folded: false,
             marker_dir: dir.path().join("config"),
         };
         let hub = crate::build(opts, tokio::io::sink()).unwrap();

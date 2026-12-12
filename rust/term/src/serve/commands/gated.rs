@@ -7,7 +7,7 @@ use super::*;
 use crate::gate::{decide::opened_by, kind::literal, Decision, Verdict};
 use crate::pty::reply::{ALLOW_ONCE as OPENCODE_ALLOW, REJECT as OPENCODE_REJECT};
 use crate::pty::window_card::WindowCard;
-use crate::serve::gate::{self, now, Card, Outcome};
+use crate::serve::gate::{self, now, AskOf, Card, Outcome};
 use rapp_net::audit::{self, Line, Term};
 use rapp_net::trust::Trust;
 use std::path::Path;
@@ -81,11 +81,48 @@ pub(super) fn open_key(name: Option<&str>, cwd: &str, argv: &[String]) -> String
 fn told(c: &Card, o: &Outcome) -> Value {
     let id = &c.target.id;
     match o {
-        Outcome::Allowed => json!({ "ok": true, "term": id, "seq": c.st_seq, "name": c.target.name }),
+        Outcome::Allowed => {
+            let mut v = json!({ "ok": true, "term": id, "seq": c.st_seq, "name": c.target.name });
+            if let Some(g) = c.ask.as_ref().and_then(|a| a.granted) {
+                v["granted"] = json!(g);
+            }
+            v
+        }
         Outcome::Denied(said) => json!({ "error": gate::code::DENIED, "why": "denied", "said": said, "term": id }),
         Outcome::Void => json!({ "error": gate::code::DENIED, "why": "void", "term": id }),
         Outcome::Expired => json!({ "error": gate::code::DENIED, "why": "expired", "term": id }),
     }
+}
+
+/// What `ask` tells its command of what came of its card: a bare yes (with `granted` for a grant card: whether its key is
+/// let through from now on), or [`told`]'s no or `waiting`.
+fn asked(v: Value) -> Value {
+    if v["ok"] != true {
+        return v;
+    }
+    match v.get("granted") {
+        Some(g) => json!({ "ok": true, "granted": g }),
+        None => json!({ "ok": true }),
+    }
+}
+
+/// What every key an `ask` may let through starts with.
+const APP_KEY: &str = "app:";
+
+/// What an `ask` asks (rapp app commands spec): `key` is what is let through, `allow` the allow button's words.
+#[derive(Deserialize, Debug)]
+pub(crate) struct AskReq {
+    pub key: String,
+    #[serde(default)]
+    pub grant: bool,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub allow: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub hold: Option<u64>,
 }
 
 /// The keys that allow, once, what `ps` asks (`verdict` is what it asks); none where that is not known (§11:
@@ -190,7 +227,7 @@ impl Worker {
         let caller = who.map(|w| w.caller.clone());
         // The same command again: it waits on its card, whatever the terminal is like by now.
         if let Some(card) = self.gate.same(caller.as_ref(), Some(&target), Some(&t.text), None) {
-            return Err(self.wait_card(&card.target.id, t.hold, gone).await);
+            return Err(self.wait_card(&card.target.id, card.wid, t.hold, gone).await);
         }
         let what = ahead(st, t);
         if what == Ahead::Pass {
@@ -242,13 +279,114 @@ impl Worker {
             window: None,
             wid: 0,
             head: Default::default(),
+            ask: None,
         };
         card.reword();
-        self.gate.put(card);
+        let wid = self.gate.put(card);
         drop(step);
         self.show_card(st).await;
         self.rescan.send_modify(|g| *g += 1);
-        Err(self.wait_card(&target, t.hold, gone).await)
+        Err(self.wait_card(&target, wid, t.hold, gone).await)
+    }
+
+    /// `ask` (rapp app commands spec): may the command run in the caller's terminal use `req.key` for `req.text`? Ok at
+    /// once, with `trusted`, for the Host Agent terminal when it asks a grant (`req.grant`) and the key is let through;
+    /// else a card on the caller's own terminal, answered as any card, that only its terminal going or its time running out
+    /// voids. Allowed, it types nothing anywhere, and a grant card lets the key through from then on. Cards off: denied,
+    /// never asked.
+    pub(in crate::serve) async fn ask(&self, who: Option<Asker<'_>>, req: &AskReq, gone: impl Future<Output = ()>) -> Value {
+        if req.allow != gate::ALLOW_USE && req.allow != gate::ALLOW_SEND {
+            return json!({ "error": crate::serve::BAD_REQUEST });
+        }
+        if req.text.len() > gate::ASK_MAX {
+            return json!({ "error": code::TOO_LONG });
+        }
+        if !self.opts.gates {
+            return json!({ "error": gate::code::DENIED, "why": "off" });
+        }
+        tokio::pin!(gone);
+        // Only a terminal of this device: the card hangs on it.
+        let Some(caller) = who.filter(|w| w.far.is_none()).map(|w| w.caller.clone()) else { return json!({ "error": code::NO_CALLER }) };
+        // Only the Host's grant, and only of an app's key: never a kind of command.
+        let grant_of = |host: bool| req.grant && host && req.key.starts_with(APP_KEY);
+        let grant = grant_of(self.host_id().as_deref() == Some(caller.term.as_str()));
+        if let Some(card) = self.gate.same_ask(&caller, &req.key, &req.text, grant) {
+            return asked(self.wait_card(&card.target.id, card.wid, req.hold, gone).await);
+        }
+        let st = match self.resolve(&caller.term).await {
+            Ok(st) if pty_id(&st) == caller.term => st,
+            Ok(_) => return json!({ "error": code::NO_CALLER }),
+            Err(e) if e["error"] == code::NOT_FOUND => return json!({ "error": code::NO_CALLER }),
+            Err(e) => return e,
+        };
+        let (caller, here, caller_name, host) = self.asker(who).await;
+        let grant = grant_of(host);
+        let target = pty_id(&st);
+        let step = self.gate.step.lock().await;
+        // The same ask at once from another connection: it has put its card meanwhile.
+        if let Some(card) = caller.as_ref().and_then(|c| self.gate.same_ask(c, &req.key, &req.text, grant)) {
+            drop(step);
+            return asked(self.wait_card(&card.target.id, card.wid, req.hold, gone).await);
+        }
+        if grant && self.gate.trust().has(&req.key) {
+            drop(step);
+            self.gate.audit(&Line {
+                ts: audit::now_ms(),
+                via: audit::via::APP.into(),
+                who: audit::who::TERM.into(),
+                caller: caller.as_ref().map(|c| Term { id: c.term.clone(), name: caller_name.clone(), cwd: None }),
+                target: Some(term_of(&st)),
+                kind: vec![req.key.clone()],
+                // The words are in the asking service's record only.
+                decision: audit::decision::OPEN.into(),
+                by: vec![req.key.clone()],
+                host: Some(true),
+                ..Default::default()
+            });
+            // No card: the asker's record says it was let through, not said yes to.
+            return json!({ "ok": true, "trusted": true });
+        }
+        if let Some(old) = self.gate.waiting(&target) {
+            // The same command with other words: what was asked before is no longer what it wants, unless a command still
+            // waits on it (its asker is there): then that one is asking, and this one is told so.
+            if old.ask.is_none() || old.caller != caller || self.gate.is_sending(&target) || self.gate.watched(old.wid) {
+                return json!({ "error": code::ASKING });
+            }
+            if let Some(old) = self.gate.settle(&target, Outcome::Void) {
+                self.settled(&old, &Outcome::Void, None, None).await;
+            }
+        }
+        let verdict = if grant { Verdict::Kinds(vec![req.key.clone()]) } else { Verdict::Never(crate::gate::never::Never::Publish) };
+        let title = crate::pty::window_card::plain(&req.title);
+        let card = Card {
+            seq: st.st().map_or(0, |s| s.seq) + 1,
+            target: term_of(&st),
+            caller,
+            caller_here: here,
+            head: crate::gate::Headline { text: if title.is_empty() { format!("{} 要用别处的 app", crate::pty::window_card::plain(&caller_name)) } else { title }, unknown: false },
+            caller_name,
+            caller_host: host,
+            text: req.text.clone(),
+            enter: false,
+            keys: vec![],
+            verdict,
+            note: None,
+            st_seq: st.st().map(|s| s.seq),
+            input: st.input,
+            since: now(),
+            open: None,
+            result: None,
+            told: false,
+            window: None,
+            wid: 0,
+            // The button says what it does: a grant the caller may not have only sends.
+            ask: Some(AskOf { key: req.key.clone(), grant, allow: (if grant { gate::ALLOW_USE } else { gate::ALLOW_SEND }).into(), granted: None }),
+        };
+        let wid = self.gate.put(card);
+        drop(step);
+        self.show_card(&st).await;
+        self.rescan.send_modify(|g| *g += 1);
+        asked(self.wait_card(&target, wid, req.hold, gone).await)
     }
 
     /// Something done without asking: what let it through (`by`), and whether it was the Host's.
@@ -277,13 +415,15 @@ impl Worker {
         });
     }
 
-    /// Waits for the card on `target` up to `hold` seconds: what came of it, told once, or `waiting`.
-    async fn wait_card(&self, target: &str, hold: Option<u64>, mut gone: Pin<&mut impl Future<Output = ()>>) -> Value {
+    /// Waits for the card `wid` on `target` up to `hold` seconds: what came of it, told once, or `waiting`. Another card on
+    /// `target` is not this one's: this one is void.
+    async fn wait_card(&self, target: &str, wid: u64, hold: Option<u64>, mut gone: Pin<&mut impl Future<Output = ()>>) -> Value {
         let hold = Duration::from_secs(hold.unwrap_or(gate::HOLD).min(gate::HOLD_MAX));
         let end = tokio::time::Instant::now() + hold;
+        let _watch = self.gate.watch(wid);
         loop {
             let decided = self.gate.decided.notified();
-            match self.gate.card(target) {
+            match self.gate.card(target).filter(|c| c.wid == wid) {
                 Some(c) => {
                     if let Some((o, _)) = &c.result {
                         self.gate.told(target);
@@ -294,7 +434,7 @@ impl Worker {
             }
             let (live, partial) = self.pty_scan().await;
             self.sweep_cards(&live, partial).await;
-            if self.gate.card(target).is_some_and(|c| c.result.is_some()) {
+            if self.gate.card(target).is_some_and(|c| c.wid != wid || c.result.is_some()) {
                 continue;
             }
             tokio::select! {
@@ -390,7 +530,11 @@ impl Worker {
         if let Some(pid) = card.window {
             self.unshow(&card.target.id, pid).await;
         }
-        let via = if card.open.is_some() { audit::via::OPEN } else { audit::via::SEND };
+        let via = match (&card.ask, &card.open) {
+            (Some(_), _) => audit::via::APP,
+            (None, Some(_)) => audit::via::OPEN,
+            (None, None) => audit::via::SEND,
+        };
         let mut line = card.line(via, outcome, by);
         line.at = at.map(String::from);
         // A card is the Host's when the Host sent what waits on it.
@@ -429,6 +573,18 @@ impl Worker {
             return json!({ "error": code::CHANGED });
         }
         let outcome = match keys {
+            // An ask card: yes is all there is to it, and nothing goes to any terminal.
+            [k] if k == gate::ALLOW && card.ask.is_some() => {
+                if !self.gate.begin_send(term, card.seq) {
+                    return json!({ "error": code::CHANGED });
+                }
+                if let Some(a) = card.ask.as_ref().filter(|a| a.grant) {
+                    let here = self.here.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    let ok = self.gate.open_trust(&a.key, by.as_deref().or(here.as_deref()).unwrap_or_default());
+                    self.gate.set_granted(term, ok);
+                }
+                Outcome::Allowed
+            }
             [k] if k == gate::ALLOW => {
                 // From here no sweep takes the input this sending makes for typing, and no other answer comes in.
                 if !self.gate.begin_send(term, card.seq) {
@@ -644,18 +800,19 @@ impl Worker {
             window: None,
             wid: 0,
             head: Default::default(),
+            ask: None,
         };
         card.reword();
         let id = card.target.id.clone();
-        self.gate.put(card);
+        let wid = self.gate.put(card);
         self.show_card(&at).await;
         self.rescan.send_modify(|g| *g += 1);
-        Some(self.open_result(&id, hold, gone).await)
+        Some(self.open_result(&id, wid, hold, gone).await)
     }
 
-    /// What came of the card on the terminal an `open` opened, as `open` answers it.
-    pub(super) async fn open_result(&self, target: &str, hold: Option<u64>, gone: Pin<&mut impl Future<Output = ()>>) -> Value {
-        let mut v = self.wait_card(target, hold, gone).await;
+    /// What came of the card `wid` on the terminal an `open` opened, as `open` answers it.
+    pub(super) async fn open_result(&self, target: &str, wid: u64, hold: Option<u64>, gone: Pin<&mut impl Future<Output = ()>>) -> Value {
+        let mut v = self.wait_card(target, wid, hold, gone).await;
         if v["ok"] == true {
             if let Some(o) = v.as_object_mut() {
                 o.remove("seq");
@@ -815,6 +972,7 @@ mod tests {
             window: None,
             wid: 0,
             head: Default::default(),
+            ask: None,
         }
     }
 
@@ -871,6 +1029,24 @@ mod tests {
         assert!(w.gate.waiting(t).is_some(), "the new card still waits");
         assert_eq!(w.answer_card_at(t, None, Some(new), &[gate::DENY.into()], None, None, Some(audit::at::WINDOW)).await, json!({"ok": true}));
         assert_eq!(w.gate.card(t).unwrap().result.map(|r| r.0), Some(Outcome::Denied(None)));
+    }
+
+    /// A command waits on its own card: another one put on the same terminal meanwhile is void to it, whatever comes of it.
+    #[tokio::test]
+    async fn a_waiter_is_never_told_yes_for_a_card_not_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = Worker::new("t".into(), crate::serve::ServeOpts::new(dir.path().join("term.json")), tokio::sync::mpsc::unbounded_channel().0);
+        let t = "term:pty:a";
+        let mine = w.gate.put(waiting_card(t));
+        w.gate.put(waiting_card(t));
+        assert!(w.gate.settle(t, Outcome::Allowed).is_some());
+        let v = w.wait_card(t, mine, Some(1), std::pin::pin!(std::future::pending::<()>())).await;
+        assert_eq!((&v["error"], &v["why"]), (&json!(gate::code::DENIED), &json!("void")), "{v}");
+        assert!(!w.gate.card(t).unwrap().told, "the other card's yes is still to be told to its own command");
+        // Its own card, allowed: yes.
+        let own = w.gate.put(waiting_card(t));
+        w.gate.settle(t, Outcome::Allowed);
+        assert_eq!(w.wait_card(t, own, Some(1), std::pin::pin!(std::future::pending::<()>())).await["ok"], true);
     }
 
     /// A holder of a pid no process has, at `dir`, that answers every `card` and keeps what it was sent.

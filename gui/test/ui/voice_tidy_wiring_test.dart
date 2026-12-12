@@ -160,6 +160,8 @@ void main() {
         answer();
       }
     };
+    // The records still being written go before tearDown deletes the folder under them.
+    addTearDown(st.recorder.idle);
     await st.openOrSwitch('111', 'com.a', 'A');
     await until(() => st.currentRemote != null);
     port.emit(WindowsEvent(sid, [win(3)]));

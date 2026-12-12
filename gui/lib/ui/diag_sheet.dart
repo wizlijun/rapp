@@ -1,0 +1,634 @@
+// 「资源诊断 · <设备>」 (SF-261211-01 design §11): opened from 余力's detail or a load row of 「需要你」. It starts a run at
+// once (or shows the last one from less than half an hour ago that still waits or has a plan left to carry out), looks again every few seconds while the AI
+// tool writes, then lists the plans: the one kind rApp can carry out behind 「执行」 and a confirmation, the rest as
+// advice a person follows. Under them: 再分析一次, 改提示词, 执行记录.
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../diag_model.dart';
+import 'controls.dart';
+import 'main_state.dart';
+import 'tokens.dart';
+
+/// Asks the device one `diag` act; the answer, `ok` or not (a refusal comes back as `{ok: false, error}`).
+typedef DiagAsk = Future<Map<String, dynamic>> Function(Map<String, dynamic> body);
+
+/// 资源诊断 for device [deviceId] (this machine's id for 本机), over everything.
+Future<void> openDiag(BuildContext context, MainState state, String deviceId) => showDialog<void>(
+      context: context,
+      builder: (_) => DiagSheet(
+        name: state.loadDeviceName(deviceId),
+        ask: (body) => state.diag(deviceId, body),
+      ),
+    );
+
+/// What the confirmation says a pause does (§11).
+String diagPauseText(List<DiagJob> jobs) {
+  final on = [for (final j in jobs) if (!j.off) j.word];
+  final off = [for (final j in jobs) if (j.off) j.word];
+  return [
+    if (on.isNotEmpty) '会暂停 Host 的定时任务：${on.join('、')}。',
+    if (off.isNotEmpty) '已经停着的不用动：${off.join('、')}。',
+    '以后要恢复，到 Host 设置里打开。',
+  ].join('\n');
+}
+
+class DiagSheet extends StatefulWidget {
+  const DiagSheet({
+    super.key,
+    required this.name,
+    required this.ask,
+    this.now,
+    this.every = const Duration(seconds: 5),
+  });
+
+  /// The device's name, for the title and the waiting line.
+  final String name;
+  final DiagAsk ask;
+
+  /// The clock (tests set it).
+  final DateTime Function()? now;
+
+  /// How often a waiting run is looked at again while the panel is open.
+  final Duration every;
+
+  @override
+  State<DiagSheet> createState() => _DiagSheetState();
+}
+
+class _DiagSheetState extends State<DiagSheet> {
+  DiagRun? _run;
+
+  /// Why there is no run to show (a refusal of `show` or `start`).
+  String? _error;
+
+  /// A look while waiting that did not get through: said under the waiting line, and looked at again.
+  String? _lookError;
+
+  /// Asking for a run now (`start`, or the first `show`).
+  var _busy = false;
+  Timer? _poll;
+  var _looking = false;
+
+  /// Counts [_begin]s: an answer asked for before the last one is late and is dropped.
+  var _gen = 0;
+
+  /// The plan being carried out now (`apply` sent).
+  int? _applying;
+
+  /// Per plan of this run: when it was carried out here (until the device's `done` says so too), or why it was not.
+  final _doneHere = <int, DateTime>{};
+  final _applyError = <int, String>{};
+
+  /// A line about what the person just did (the prompt saved).
+  String? _said;
+
+  DateTime _now() => (widget.now ?? DateTime.now)();
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_begin(fresh: false));
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  /// Opening the panel ([fresh] false): the last run from less than [diagReuseFor] ago that still waits or has a plan
+  /// left to carry out, else a new one. 「再分析一次」 ([fresh]): a new one.
+  Future<void> _begin({required bool fresh}) async {
+    final gen = ++_gen;
+    _stopPoll();
+    // A look still out belongs to the run before: its answer is dropped, and the new run's first look goes at once.
+    _looking = false;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _lookError = null;
+      _said = null;
+    });
+    if (!fresh) {
+      final last = DiagRun.fromJson(await widget.ask({'act': 'show'}));
+      if (!mounted || gen != _gen) return;
+      if (!last.ok) return _fail(last.error);
+      if (last.reusable(_now())) return _show(last);
+    }
+    final started = DiagRun.fromJson(await widget.ask({'act': 'start'}));
+    if (!mounted || gen != _gen) return;
+    if (!started.ok) return _fail(started.error);
+    _doneHere.clear();
+    _applyError.clear();
+    _show(started);
+    await _look();
+  }
+
+  void _fail(String? why) => setState(() {
+        _busy = false;
+        _error = why ?? '没办成';
+      });
+
+  void _show(DiagRun r) {
+    setState(() {
+      _busy = false;
+      _error = null;
+      final was = _run;
+      if (was != null && was.run != r.run) {
+        _doneHere.clear();
+        _applyError.clear();
+      }
+      // A look may not say the tool or the name again: keep the ones `start` said.
+      final same = was != null && was.run == r.run;
+      _run = same ? r.copyWith(tool: r.tool ?? was.tool, name: r.name == diagTermName ? was.name : null) : r;
+    });
+    if (r.state == DiagState.waiting) {
+      _poll ??= Timer.periodic(widget.every, (_) => _look());
+    } else {
+      _stopPoll();
+    }
+  }
+
+  void _stopPoll() {
+    _poll?.cancel();
+    _poll = null;
+  }
+
+  /// Looks at this run again (`show` with its number).
+  Future<void> _look() async {
+    final run = _run?.run;
+    final gen = _gen;
+    if (run == null || run.isEmpty || _looking) return;
+    _looking = true;
+    try {
+      final r = DiagRun.fromJson(await widget.ask({'act': 'show', 'run': run}));
+      if (!mounted || gen != _gen || _run?.run != run) return;
+      if (!r.ok) {
+        setState(() => _lookError = r.error);
+      } else {
+        _lookError = null;
+        _show(r);
+      }
+    } finally {
+      if (gen == _gen) _looking = false;
+    }
+  }
+
+  /// 「执行」: the confirmation, then `apply` with what was seen (its number, plan and sig).
+  Future<void> _apply(DiagPlan p) async {
+    final run = _run;
+    if (run == null || _applying != null) return;
+    final yes = await showDialog<bool>(context: context, builder: (_) => _ConfirmDialog(plan: p));
+    if (!mounted || yes != true) return;
+    setState(() => _applying = p.n);
+    final r = await widget.ask({'act': 'apply', 'run': run.run, 'plan': p.n, 'sig': p.sig, 'via': 'app'});
+    if (!mounted) return;
+    setState(() {
+      _applying = null;
+      if (r['ok'] == true) {
+        _applyError.remove(p.n);
+        final rec = r['record'];
+        _doneHere[p.n] = (rec is Map ? DiagRecord.fromJson(rec).at : null) ?? _now();
+      } else {
+        _applyError[p.n] = diagWhy(r['error']);
+      }
+    });
+    if (_run?.run == run.run) await _look();
+  }
+
+  Future<void> _editPrompt() async {
+    final saved = await showDialog<bool>(context: context, builder: (_) => _PromptDialog(ask: widget.ask));
+    if (saved == true && mounted) setState(() => _said = '提示词改好了，下次分析时用上');
+  }
+
+  Future<void> _showLog() => showDialog<void>(context: context, builder: (_) => _LogDialog(ask: widget.ask));
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final size = MediaQuery.sizeOf(context);
+    final fatal = _error == diagNotSupportedText || _error == diagOldText;
+    return Dialog(
+      key: const Key('diag-sheet'),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 560, maxHeight: size.height * 0.85),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 8, 4),
+            child: Row(children: [
+              Expanded(
+                child: Text('资源诊断 · ${widget.name}',
+                    key: const Key('diag-title'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+              ),
+              IconButton(
+                key: const Key('diag-close'),
+                tooltip: '关闭',
+                icon: Icon(Icons.close, size: 18, color: t.muted),
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ]),
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: _body(t)),
+            ),
+          ),
+          if (_said case final s?)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(s, key: const Key('diag-said'), style: TextStyle(color: t.muted, fontSize: t.textSize - 1)),
+            ),
+          if (!fatal) ...[
+            Divider(height: 1, thickness: 1, color: t.line),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+              child: Wrap(spacing: 8, runSpacing: 8, children: [
+                RappButton.secondary(
+                  key: const Key('diag-again'),
+                  label: '再分析一次',
+                  onPressed: _busy || _applying != null ? null : () => _begin(fresh: true),
+                ),
+                RappButton.secondary(key: const Key('diag-prompt'), label: '改提示词', onPressed: _editPrompt),
+                RappButton.secondary(key: const Key('diag-log'), label: '执行记录', onPressed: _showLog),
+              ]),
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  List<Widget> _body(RappTokens t) {
+    final muted = TextStyle(color: t.muted);
+    if (_error case final e?) {
+      return [Text(e, key: const Key('diag-error'), style: TextStyle(color: t.warn))];
+    }
+    final run = _run;
+    if (_busy || run == null) {
+      return [
+        Row(children: [
+          const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+          const SizedBox(width: 10),
+          Expanded(child: Text('正在开始…', style: muted)),
+        ]),
+      ];
+    }
+    switch (run.state) {
+      case DiagState.none:
+        return [Text('还没有分析过', style: muted)];
+      case DiagState.waiting:
+        return [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Padding(
+              padding: EdgeInsets.only(top: 3),
+              child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                '已在 ${widget.name} 上开了终端「${run.name}」，${diagToolName(run.tool)} 正在分析。方案写好后会出现在这里。',
+                key: const Key('diag-waiting'),
+                style: TextStyle(color: t.text),
+              ),
+            ),
+          ]),
+          if (_lookError case final e?)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text('这次没看到：$e', key: const Key('diag-look-error'), style: TextStyle(color: t.warn)),
+            ),
+        ];
+      case DiagState.bad:
+        return [
+          Text('AI 写的方案 rApp 读不懂：${run.why ?? '原因没写'}', key: const Key('diag-bad'), style: TextStyle(color: t.warn)),
+          const SizedBox(height: 6),
+          Text('点「再分析一次」，让它重写。', style: muted),
+        ];
+      case DiagState.ready:
+        return [
+          if (run.summary case final s?)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(s, key: const Key('diag-summary'), style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
+            ),
+          if (run.plans.isEmpty) Text('AI 没写出方案', style: muted),
+          for (final p in run.plans) Padding(padding: const EdgeInsets.only(bottom: 10), child: _plan(t, p)),
+        ];
+    }
+  }
+
+  Widget _plan(RappTokens t, DiagPlan p) {
+    final small = TextStyle(color: t.muted, fontSize: t.textSize - 1);
+    final done = p.done ?? _doneHere[p.n];
+    final busy = _applying == p.n;
+    final Widget? action = done != null
+        ? Text('已执行 · ${diagHm(done)}', key: Key('diag-done-${p.n}'), style: TextStyle(color: t.on, fontWeight: FontWeight.w600))
+        : busy
+            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+            : p.pause && p.runnable
+                ? RappButton.primary(
+                    key: Key('diag-apply-${p.n}'),
+                    label: '执行',
+                    onPressed: _applying == null ? () => _apply(p) : null,
+                  )
+                : null;
+    final advice = !p.pause;
+    return Container(
+      key: Key('diag-plan-${p.n}'),
+      decoration: t.raiseBox(border: t.line),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+          Expanded(child: Text(p.title, style: TextStyle(color: t.text, fontWeight: FontWeight.w600))),
+          if (action != null) ...[const SizedBox(width: 8), action],
+        ]),
+        if (advice)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text('建议 · rApp 不会替你做', key: Key('diag-advice-${p.n}'), style: small),
+          ),
+        if (p.why.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(p.why, style: TextStyle(color: t.text))),
+        if (p.effect.isNotEmpty)
+          Padding(padding: const EdgeInsets.only(top: 4), child: Text('做了以后：${p.effect}', style: TextStyle(color: t.muted))),
+        if (p.pause && p.jobs.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text('会暂停的定时任务：${p.jobs.map((j) => j.word).join('、')}', style: small),
+          ),
+        if (advice && p.steps.isNotEmpty)
+          Container(
+            key: Key('diag-steps-${p.n}'),
+            margin: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(border: Border.all(color: t.line), borderRadius: BorderRadius.circular(t.r)),
+            child: SelectableText(p.steps, style: t.monoOf(TextStyle(color: t.text, fontSize: t.textSize - 1))),
+          ),
+        if (p.note case final n?)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(n, key: Key('diag-note-${p.n}'), style: TextStyle(color: p.pause && !p.runnable ? t.warn : t.muted)),
+          ),
+        if (_applyError[p.n] case final e?)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text('没执行成：$e', key: Key('diag-apply-error-${p.n}'), style: TextStyle(color: t.warn)),
+          ),
+      ]),
+    );
+  }
+}
+
+/// 「执行」's question (§11): what it pauses, by name and id, and where to turn it back on. The focus starts on 取消.
+class _ConfirmDialog extends StatefulWidget {
+  const _ConfirmDialog({required this.plan});
+  final DiagPlan plan;
+
+  @override
+  State<_ConfirmDialog> createState() => _ConfirmDialogState();
+}
+
+class _ConfirmDialogState extends State<_ConfirmDialog> {
+  final _cancel = FocusNode(debugLabel: 'diag-confirm-cancel');
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _cancel.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _cancel.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    return AlertDialog(
+      key: const Key('diag-confirm'),
+      title: Text(widget.plan.title),
+      content: SizedBox(
+        width: 420,
+        child: Text(diagPauseText(widget.plan.jobs), key: const Key('diag-confirm-text'), style: TextStyle(color: t.text)),
+      ),
+      actions: [
+        RappButton.quiet(
+          key: const Key('diag-confirm-cancel'),
+          label: '取消',
+          focusNode: _cancel,
+          onPressed: () => Navigator.pop(context, false),
+        ),
+        RappButton.primary(key: const Key('diag-confirm-ok'), label: '执行', onPressed: () => Navigator.pop(context, true)),
+      ],
+    );
+  }
+}
+
+/// 「改提示词」 (§4): what the AI tool is told, which the person can change. 恢复默认 writes rApp's default back at once and
+/// shows it; 保存 writes the box (empty: the default). Pops true once something was written.
+class _PromptDialog extends StatefulWidget {
+  const _PromptDialog({required this.ask});
+  final DiagAsk ask;
+
+  @override
+  State<_PromptDialog> createState() => _PromptDialogState();
+}
+
+class _PromptDialogState extends State<_PromptDialog> {
+  final _text = TextEditingController();
+  DiagPrompt? _prompt;
+  String? _error, _said;
+  var _saving = false, _wrote = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    final p = DiagPrompt.fromJson(await widget.ask({'act': 'prompt_get'}));
+    if (!mounted) return;
+    setState(() {
+      if (p.ok) {
+        _prompt = p;
+        _text.text = p.text;
+      } else {
+        _error = p.error;
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  /// Writes [text] (empty: back to the default); true when it went through.
+  Future<bool> _write(String text) async {
+    setState(() {
+      _saving = true;
+      _error = null;
+      _said = null;
+    });
+    final r = DiagPrompt.fromJson(await widget.ask({'act': 'prompt_set', 'text': text}));
+    if (!mounted) return false;
+    setState(() {
+      _saving = false;
+      if (r.ok) {
+        _wrote = true;
+        _prompt = r;
+      } else {
+        _error = r.error;
+      }
+    });
+    return r.ok;
+  }
+
+  Future<void> _save() async {
+    if (_prompt == null || _saving) return;
+    if (await _write(_text.text.trim().isEmpty ? '' : _text.text) && mounted) Navigator.of(context).pop(true);
+  }
+
+  Future<void> _reset() async {
+    if (_prompt == null || _saving) return;
+    if (!await _write('') || !mounted) return;
+    setState(() {
+      _text.text = _prompt!.text;
+      _said = '已换回默认';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final p = _prompt;
+    return AlertDialog(
+      key: const Key('diag-prompt-dialog'),
+      title: const Text('改提示词'),
+      content: SizedBox(
+        width: 520,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('AI 工具分析时照这段话做。rApp 会在后面补上读数、定时任务和方案的写法，这部分不用写。', style: TextStyle(color: t.muted)),
+          const SizedBox(height: 10),
+          if (p == null && _error == null)
+            const Center(child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))
+          else if (p != null)
+            TextField(
+              key: const Key('diag-prompt-text'),
+              controller: _text,
+              minLines: 8,
+              maxLines: 14,
+              keyboardType: TextInputType.multiline,
+              style: TextStyle(color: t.text),
+              decoration: const InputDecoration(border: OutlineInputBorder()),
+            ),
+          if (_said case final s?)
+            Padding(padding: const EdgeInsets.only(top: 8), child: Text(s, key: const Key('diag-prompt-said'), style: TextStyle(color: t.muted))),
+          if (_error case final e?)
+            Padding(padding: const EdgeInsets.only(top: 8), child: Text(e, key: const Key('diag-prompt-error'), style: TextStyle(color: t.warn))),
+        ]),
+      ),
+      actions: [
+        RappButton.quiet(
+          key: const Key('diag-prompt-default'),
+          label: '恢复默认',
+          onPressed: p == null || p.isDefault || _saving ? null : _reset,
+        ),
+        RappButton.quiet(key: const Key('diag-prompt-cancel'), label: '取消', onPressed: () => Navigator.of(context).pop(_wrote)),
+        RappButton.primary(key: const Key('diag-prompt-save'), label: '保存', onPressed: p == null || _saving ? null : _save),
+      ],
+    );
+  }
+}
+
+/// 「执行记录」 (§9): newest first, each with when, which plan, what it stopped, how it went and who pressed it.
+class _LogDialog extends StatefulWidget {
+  const _LogDialog({required this.ask});
+  final DiagAsk ask;
+
+  @override
+  State<_LogDialog> createState() => _LogDialogState();
+}
+
+class _LogDialogState extends State<_LogDialog> {
+  List<DiagRecord>? _records;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    final r = await widget.ask({'act': 'log'});
+    if (!mounted) return;
+    setState(() {
+      if (r['ok'] == false) {
+        _error = diagWhy(r['error']);
+      } else {
+        _records = DiagRecord.listFrom(r['records']);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final small = TextStyle(color: t.muted, fontSize: t.textSize - 1);
+    final records = _records;
+    return AlertDialog(
+      key: const Key('diag-log-dialog'),
+      title: const Text('执行记录'),
+      content: SizedBox(
+        width: 520,
+        child: _error != null
+            ? Text(_error!, key: const Key('diag-log-error'), style: TextStyle(color: t.warn))
+            : records == null
+                ? const Center(child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))
+                : records.isEmpty
+                    ? Text('还没有执行过方案', key: const Key('diag-log-empty'), style: TextStyle(color: t.muted))
+                    : SingleChildScrollView(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                          for (final (i, r) in records.indexed)
+                            Container(
+                              key: Key('diag-record-$i'),
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              decoration: BoxDecoration(
+                                  border: i == 0 ? null : Border(top: BorderSide(color: t.line))),
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                  Expanded(
+                                    child: Text(
+                                      [if (r.at != null) diagMdHm(r.at!), r.title.isEmpty ? '方案 ${r.plan}' : r.title].join(' · '),
+                                      style: TextStyle(color: t.text),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(r.ok ? '成功' : '没成', style: TextStyle(color: r.ok ? t.on : t.warn, fontWeight: FontWeight.w600)),
+                                ]),
+                                if (r.what.isNotEmpty) Text(r.what, style: small),
+                                if (r.why case final w?) Text(w, style: TextStyle(color: t.warn, fontSize: t.textSize - 1)),
+                                if (r.by.word.isNotEmpty) Text(r.by.word, style: small),
+                              ]),
+                            ),
+                        ]),
+                      ),
+      ),
+      actions: [
+        RappButton.quiet(key: const Key('diag-log-close'), label: '关闭', onPressed: () => Navigator.of(context).pop()),
+      ],
+    );
+  }
+}

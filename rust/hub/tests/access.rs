@@ -25,7 +25,7 @@ fn opts(home: &Path) -> Opts {
         log_dir: None,
         map_ports: None,
         quiet_paused: false,
-        await_folded: false,
+        wait_folded: false,
         marker_dir: home.join("config"),
     }
 }

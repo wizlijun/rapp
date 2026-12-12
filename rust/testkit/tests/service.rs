@@ -1609,3 +1609,25 @@ async fn logs_needs_auth() {
     let r = req(&conn, json!({"op":"logs"})).await;
     assert_eq!(r["error"], "auth required");
 }
+
+/// `rapp app` runs `rapp-host app` with one request on its stdin (the fake keeps each in `app.log`). A send is asked of the owner
+/// on the terminal it was typed in: from outside one it is 5, and the host is never asked to send (the whole send is in the
+/// end-to-end test of the commands).
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn app_commands_run_rapp_host_app() {
+    let a = service().await;
+    let ask = |cmd: Value| ipc_once(&a.svc, a.home.path(), cmd);
+    let ls = ask(json!({"cmd": "app_ls"})).await;
+    assert_eq!((&ls["ok"], &ls["code"], ls["apps"].as_array().map(Vec::len)), (&json!(true), &json!(0), Some(3)), "{ls}");
+    let r = ask(json!({"cmd": "app_send", "app": "Claude", "text": "你好\n  第二行", "chat": "rapp-test"})).await;
+    assert_eq!((&r["ok"], &r["error"], &r["code"]), (&json!(false), &json!("no_caller"), &json!(5)), "{r}");
+    // Nothing was sent, so there is nothing to wait for or read.
+    for cmd in ["app_wait", "app_read"] {
+        let r = ask(json!({"cmd": cmd, "app": "claude"})).await;
+        assert_eq!((&r["error"], &r["code"]), (&json!("chat"), &json!(14)), "{cmd} {r}");
+    }
+    let asked: Vec<Value> = std::fs::read_to_string(a.bins.path().join("app.log")).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let verbs: Vec<&str> = asked.iter().map(|v| v["verb"].as_str().unwrap()).collect();
+    assert_eq!(verbs, ["ls", "ls", "ls"]);
+}

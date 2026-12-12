@@ -2,6 +2,7 @@
 //! The service's `local/` directory is found the way the service finds it (`$RAPP_HOME`, the
 //! `data-root` pointer, `~/rapp`); `$RAPP_LOCAL` names it directly (for tests).
 
+mod app;
 mod args;
 mod auth;
 mod center;
@@ -14,6 +15,7 @@ mod host_cron;
 mod ipc;
 mod components;
 mod ctx;
+mod diag;
 mod ctx_table;
 mod ctx_store;
 mod statusline;
@@ -104,9 +106,12 @@ async fn main() {
             if let Some(json) = term::asked(&argv) {
                 term::bad_usage(json, &line);
             }
+            if let Some(json) = app::asked(&argv) {
+                app::bad_usage(json, &line);
+            }
             // An agent asking for JSON gets its usage error as JSON too.
             let own = argv.iter().take_while(|a| *a != "--").any(|a| a == "--json");
-            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth" | "trust" | "audit" | "host" | "lock" | "wipe")) && own {
+            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth" | "trust" | "audit" | "host" | "lock" | "wipe" | "diag")) && own {
                 out::Out { json: true }.fail("usage", &line, None);
             }
             eprintln!("{line}\n{}", args::USAGE);
@@ -208,11 +213,13 @@ async fn main() {
         Cmd::Audit { days, json } => audit::run(days, json),
         Cmd::Lock { what, json } => lock::run(what, json).await,
         Cmd::Wipe { yes, json } => lock::wipe(yes, json).await,
+        Cmd::Diag { what, device, json } => diag::run(what, device, json).await,
         Cmd::Host { what, opts } => host::run(what, opts).await,
         Cmd::Statusline { agy } => statusline::run(agy),
         Cmd::Emit { .. } => emit::run(cmd).await,
         Cmd::Res { what, json } => res::run(what, json).await,
         Cmd::Term { what, json } => term::run(what, json).await,
+        Cmd::App { what, json } => app::run(what, json).await,
         Cmd::TermRestore { list, forget, picks } => term_restore(list, forget, picks).await,
         Cmd::Update { what, yes, timeout, json } => update::run(what, yes, timeout, out::Out { json }).await,
         Cmd::Owner { name } => owner_cmd(name),

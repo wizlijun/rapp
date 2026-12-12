@@ -20,6 +20,7 @@ import 'embed/rime_glue.dart';
 import 'embed/session_port.dart';
 import 'embed/voice_input.dart';
 import 'embed/state_rules.dart';
+import 'model_tier.dart';
 import 'host_profile_model.dart';
 import 'hub_client.dart';
 import 'mobile_channel.dart';
@@ -140,6 +141,9 @@ Future<void> mainMobile({
   String? builtinRules;
   try {
     builtinRules = await rootBundle.loadString('assets/state_rules.json');
+  } catch (_) {}
+  try {
+    ModelTable.current = ModelTable.parse(await rootBundle.loadString('assets/model_tiers.json'));
   } catch (_) {}
   final quickSync = QuickSync(prefs: quick, localDir: data.localDir, device: data.deviceId(), host: hubClient?.stateHost);
   final stateSync = StateSync(

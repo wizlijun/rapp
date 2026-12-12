@@ -27,7 +27,8 @@ class Member {
 }
 
 class Project {
-  Project(this.id, this.name, [List<Member>? members, this.pinned = false, List<String>? devices, Map<String, Object?>? extra])
+  Project(this.id, this.name,
+      [List<Member>? members, this.pinned = false, List<String>? devices, Map<String, Object?>? extra, this.minTier])
       : members = members ?? [],
         devices = devices ?? [],
         extra = extra ?? const {};
@@ -40,9 +41,13 @@ class Project {
   /// sessions (project-devices spec). Order means nothing.
   final List<String> devices;
 
+  /// 至少用哪一档 (`min_tier`, model tier spec §6): `top`, `strong`, `mid` or `light`; null: 不限. A word a later version
+  /// may add is kept as it came.
+  String? minTier;
+
   /// The fields this version does not know, kept as they came (projects spec §4.2).
   final Map<String, Object?> extra;
-  static const _known = {'id', 'name', 'pinned', 'devices', 'members'};
+  static const _known = {'id', 'name', 'pinned', 'devices', 'members', 'min_tier'};
 }
 
 /// Folds `\r` and `\n` into spaces and trims.
@@ -109,6 +114,7 @@ class Workspace {
               'name': p.name,
               'pinned': p.pinned,
               if (p.devices.isNotEmpty) 'devices': [...p.devices],
+              'min_tier': ?p.minTier,
               'members': [
                 for (final m in p.members)
                   {
@@ -156,7 +162,12 @@ class Workspace {
         }
       }
       final extra = {for (final e in p.entries) if (!Project._known.contains(e.key)) e.key as String: e.value as Object?};
-      if (seenIds.add(id)) projects.add(Project(id, name, members, pinned, devices, extra));
+      final minTier = p['min_tier'];
+      // Not a word: kept as it came, as a field this version does not know.
+      if (minTier != null && minTier is! String) extra['min_tier'] = minTier;
+      if (seenIds.add(id)) {
+        projects.add(Project(id, name, members, pinned, devices, extra, minTier is String && minTier.isNotEmpty ? minTier : null));
+      }
     }
     final freeZoneDevices = <String>[];
     for (final d in _list(json['freeZoneDevices'])) {

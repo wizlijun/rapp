@@ -8,11 +8,13 @@ import 'package:flutter/material.dart';
 
 import '../embed/traffic_label.dart' show LevelBars, formatRate;
 import '../labels.dart';
+import '../model_tier.dart' show ModelMarkInfo;
 import 'controls.dart' show DashedOutline, RappButton;
 import 'host_avatar.dart';
 import 'host_card_menu.dart' show hostCardMenu;
 import 'lamp.dart';
 import 'main_state.dart';
+import 'model_mark.dart';
 import 'overview_model.dart' show windowsWord;
 import 'password_prompt.dart' show enterPasswordFor;
 import 'project_tags.dart';
@@ -32,67 +34,24 @@ import 'workspace_store.dart' show AppRef;
 
 const sessionBlockHeight = 56.0;
 
-/// What makes a [SessionCard] the Host's card (host-card spec §4): whose it is, its name, the model it is on (short:
-/// Opus 5.5; null when not known), its picture (null: the maze).
+/// What makes a [SessionCard] the Host's card (host-card spec §4): whose it is, its name, its picture (null: the maze).
+/// The model it is on is the card's model mark, as on every AI terminal's card (model-tier spec §4).
 class HostLook {
-  const HostLook({required this.deviceId, required this.name, this.model, this.avatar});
+  const HostLook({required this.deviceId, required this.name, this.avatar});
   final String deviceId, name;
-  final String? model;
   final Uint8List? avatar;
 }
 
-/// The Host card's title: 「名字 (模型)」, the model one size smaller and muted. Where it does not fit the name is cut
-/// first (ending in …) and the model kept whole; where even 4 of the name's characters do not fit beside it, the
-/// brackets go. No [model]: the name alone.
+/// The Host card's title: its name alone, cut short (…) where it does not fit (model-tier spec §4: no 「名字（模型）」
+/// any more; the model is the card's mark).
 class HostTitle extends StatelessWidget {
-  const HostTitle({super.key, required this.name, this.model, this.style});
+  const HostTitle({super.key, required this.name, this.style});
   final String name;
-  final String? model;
   final TextStyle? style;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
-        final t = RappTokens.of(context);
-        final nameStyle = DefaultTextStyle.of(context).style.merge(style);
-        final modelStyle =
-            nameStyle.copyWith(fontSize: (nameStyle.fontSize ?? 14) - 2, color: t.muted, fontWeight: FontWeight.w400);
-        Text named(String s) =>
-            Text(s, key: const Key('host-title-name'), maxLines: 1, overflow: TextOverflow.ellipsis, style: nameStyle);
-        final m = model;
-        if (m == null || m.isEmpty) return named(name);
-        final scaler = MediaQuery.textScalerOf(context);
-        double width(String s, TextStyle style) {
-          final p = TextPainter(text: TextSpan(text: s, style: style), textDirection: TextDirection.ltr, textScaler: scaler, maxLines: 1)
-            ..layout();
-          final w = p.width;
-          p.dispose();
-          return w;
-        }
-
-        final bracket = '($m)';
-        final gap = width(' ', nameStyle);
-        final room = box.maxWidth - gap - width(bracket, modelStyle);
-        String? shown;
-        if (width(name, nameStyle) <= room) {
-          shown = name;
-        } else {
-          final chars = name.characters.toList();
-          for (var n = chars.length - 1; n >= 4 && shown == null; n--) {
-            final cut = '${chars.take(n).join().trimRight()}…';
-            if (width(cut, nameStyle) <= room) shown = cut;
-          }
-        }
-        if (shown == null) return named(name);
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
-          children: [
-            Flexible(child: named(shown)),
-            SizedBox(width: gap),
-            Text(bracket, maxLines: 1, style: modelStyle),
-          ],
-        );
-      });
+  Widget build(BuildContext context) =>
+      Text(name, key: const Key('host-title-name'), maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
 }
 
 /// A card with a note line (spec §4.6): each card in a list takes the height its content needs.
@@ -257,6 +216,7 @@ class SessionCard extends StatelessWidget {
     this.titleWrap = false,
     this.working,
     this.host,
+    this.model,
   });
   final Key frameKey;
   final Lamp lamp;
@@ -293,6 +253,10 @@ class SessionCard extends StatelessWidget {
   /// lamp's place, the Host's name and model for the title across the whole line. The avatar is the card's: a tap on
   /// it is the card's tap (card-menu spec §4).
   final HostLook? host;
+
+  /// The model the AI CLI in it is on (model-tier spec §4): its mark at the right end of the first line, the title cut
+  /// first where they do not both fit; null: no AI CLI in front, no mark.
+  final ModelMarkInfo? model;
 
   @override
   Widget build(BuildContext context) {
@@ -343,7 +307,20 @@ class SessionCard extends StatelessWidget {
             overflow: titleWrap ? null : TextOverflow.ellipsis,
             style: titleStyle,
           )
-        : HostTitle(name: h.name, model: h.model, style: titleStyle);
+        : HostTitle(name: h.name, style: titleStyle);
+    final mark = model;
+    // The mark's right end 8 from the border, lined up with the 「⋯」 under it (the body's 2 and 6 here); its words
+    // centred on the title's first line where the title wraps.
+    final Widget firstLine = mark == null
+        ? titleText
+        : Row(
+            crossAxisAlignment: titleWrap ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+            children: [
+              Expanded(child: titleText),
+              const SizedBox(width: modelMarkTitleGap),
+              if (titleWrap) modelMarkOnLine(context, mark, titleStyle) else ModelMark(mark),
+            ],
+          );
     // The Host's avatar takes its own width, with as much room on its left (inside the border) as between it and the
     // text ([hostAvatarGap]); the lamp itself goes into the avatar.
     final lead = h == null
@@ -390,8 +367,8 @@ class SessionCard extends StatelessWidget {
                     ExcludeSemantics(
                       child: Padding(
                         // Lined up with the second line's text, not the controls' row.
-                        padding: EdgeInsets.only(right: accessories.isEmpty ? 0 : 8),
-                        child: titleText,
+                        padding: EdgeInsets.only(right: accessories.isEmpty ? 0 : (mark == null ? 8 : 6)),
+                        child: firstLine,
                       ),
                     ),
                     secondRow,
@@ -429,7 +406,7 @@ class SessionCard extends StatelessWidget {
             ),
             child: body,
           );
-    final label = [if (h != null) 'Host，$spoken' else spoken, if (note.isNotEmpty) note, ?by].join('，');
+    final label = [if (h != null) 'Host，$spoken' else spoken, ?model?.spoken, if (note.isNotEmpty) note, ?by].join('，');
     if (m != null) {
       final card = CardGestures(
         label: label,
@@ -623,7 +600,7 @@ class SessionBlock extends StatelessWidget {
   /// The long-press detail: [lines] in full, then what the card does not say: the title a label hides (the
   /// program's or the window's own, the session's name), the device where the line does not name it, the traffic,
   /// who opened it.
-  CardDetail _detail(CardLines lines, {required bool rate}) {
+  CardDetail _detail(CardLines lines, {required bool rate, ModelMarkInfo? model}) {
     final title = lines.title;
     final own = _cli ? state.termRowFor(entry.id, entry.app)?.shown : state.windowTitleOf(entry.key);
     final ownWord = own?.trim();
@@ -635,6 +612,7 @@ class SessionBlock extends StatelessWidget {
         if (ownWord != null && ownWord.isNotEmpty && ownWord != title) CardFact(_cli ? '程序标题' : '窗口标题', ownWord),
         if (entry.defaultTitle != title && entry.defaultTitle != ownWord) CardFact('名称', entry.defaultTitle),
         if (!named) CardFact('设备', entry.device),
+        if (model != null) CardFact('模型', model.spoken),
         if (rate) CardFact('网速', formatRate(entry.bytesPerSecond ?? 0)),
         if (by case final words?) CardFact(null, words),
       ],
@@ -709,7 +687,9 @@ class SessionBlock extends StatelessWidget {
     final hostStandbyLamp = h == null || standby == null
         ? null
         : switch (state.hostRowOf(h.deviceId)) { final r? => MainState.localTermLamp(r), _ => null };
-    final detail = _detail(lines, rate: rate);
+    // The AI CLI in front of a text terminal, and the model it is on (model-tier spec §4).
+    final model = _cli ? modelMarkOf(state.termAiOf(entry.id, entry.app), policy: state.modelPolicyOf(entry.id)) : null;
+    final detail = _detail(lines, rate: rate, model: model);
     // One menu (card-menu spec §4). The Host's: 设置… first, 下岗… last, no projects part (it follows its device's
     // column). Every other card's: 改标题和备注… first where the device keeps labels, else 详情….
     // A text terminal open here: 复位窗口 (SF-261211-03).
@@ -755,6 +735,7 @@ class SessionBlock extends StatelessWidget {
         ].join('，'),
         onTap: canAct ? onTap : null,
         host: h,
+        model: model,
         titleWrap: grow,
         working: _ps == null
             ? null

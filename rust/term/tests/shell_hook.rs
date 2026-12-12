@@ -51,6 +51,11 @@ enum Ev {
 impl Sh {
     /// `command` started through the hook in `hook_root` (its `shell/` installed there), with `home` as `HOME`.
     fn start(command: &[&str], hook_root: &Path, home: &Path, zdotdir: Option<&str>, restore: Option<&Restore>) -> Sh {
+        Sh::start_env(command, hook_root, home, zdotdir, restore, &[])
+    }
+
+    /// `start` with `extra` in the environment too, over what it sets.
+    fn start_env(command: &[&str], hook_root: &Path, home: &Path, zdotdir: Option<&str>, restore: Option<&Restore>, extra: &[(&str, String)]) -> Sh {
         let hook = shell::install(hook_root).unwrap();
         let command: Vec<String> = command.iter().map(|s| s.to_string()).collect();
         let l = shell::launch(&command, &hook, zdotdir, restore).expect("a hooked shell");
@@ -75,6 +80,9 @@ impl Sh {
         }
         for k in &l.unset {
             cmd.env_remove(k);
+        }
+        for (k, v) in extra {
+            cmd.env(k, v);
         }
         cmd.cwd(home);
         let child = pair.slave.spawn_command(cmd).unwrap();
@@ -627,4 +635,240 @@ fn bash_marks_no_line_it_puts_back() {
             assert_eq!(sh.prompts(), n, "{bash}: {:?}", sh.output());
         }
     }
+}
+
+
+// ---- the AI CLIs' default model (model tier spec §3) ----
+
+/// A directory with fake `claude`, `codex` and `agy` that print their name and arguments, and the environment that
+/// puts them first on the PATH beside what the holder gives the shell (`stop`: codex cannot use its default).
+fn fake_clis(stop: bool) -> (tempfile::TempDir, Vec<(&'static str, String)>) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let d = tempfile::tempdir().unwrap();
+    for c in ["claude", "codex", "agy"] {
+        let p = d.path().join(c);
+        std::fs::write(&p, format!("#!/bin/sh\nprintf 'ARGV({c}):'; printf '%s|' \"$@\"; printf '\\n'\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let cache = tempfile::tempdir().unwrap();
+    if stop {
+        // Fetched just now: one older than a week is not believed.
+        let now = std::process::Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]).output().unwrap().stdout;
+        let now = String::from_utf8(now).unwrap();
+        let cache_text = format!(r#"{{"fetched_at":"{}","models":[{{"slug":"gpt-6-luna","visibility":"list"}}]}}"#, now.trim());
+        std::fs::write(cache.path().join("models_cache.json"), cache_text).unwrap();
+    }
+    let mut env: Vec<(&'static str, String)> = rapp_term::ai_start::env(Some(cache.path()))
+        .into_iter()
+        .map(|(k, v)| (&*Box::leak(k.into_boxed_str()), v))
+        .collect();
+    env.push(("PATH", format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", d.path().display())));
+    (d, env)
+}
+
+const SAY_CLAUDE: &str = "rApp：这次用 Opus 5.5 · H（默认）";
+
+/// Runs each line in `shell` started through the hook with the fake CLIs; what shows.
+fn ai_lines(shell: &[&str], rc: &[(&str, &str)], stop: bool, lines: &[&str]) -> String {
+    let (h, root) = (home(rc), tempfile::tempdir().unwrap());
+    let (_bin, env) = fake_clis(stop);
+    let mut sh = Sh::start_env(shell, root.path(), h.path(), None, None, &env);
+    for l in lines {
+        sh.run(l);
+    }
+    sh.visible()
+}
+
+/// The checks every shell passes: defaults with no model, none with one, subcommands and --version as they are.
+fn ai_defaults_in(shell: &[&str], rc: &[(&str, &str)]) {
+    let o = ai_lines(
+        shell,
+        rc,
+        false,
+        &["claude", "claude --model x hi", "claude mcp list", "claude --version", "codex -c model=y", "codex resume --last", "agy models", "agy"],
+    );
+    assert!(o.contains("ARGV(claude):--model|claude-opus-5-5|--effort|high|\r\n"), "{o}");
+    assert_eq!(o.matches(SAY_CLAUDE).count(), 1, "{o}");
+    assert!(o.contains("ARGV(claude):--model|x|hi|"), "{o}");
+    assert!(o.contains("ARGV(claude):mcp|list|"), "{o}");
+    assert!(o.contains("ARGV(claude):--version|"), "{o}");
+    assert!(o.contains("ARGV(codex):-c|model=y|"), "{o}");
+    assert!(o.contains("rApp：这次用 GPT-6.2 Sol · H（默认）"), "{o}");
+    assert!(o.contains("ARGV(codex):-m|gpt-6.2-sol|-c|model_reasoning_effort=high|resume|--last|"), "{o}");
+    assert!(o.contains("ARGV(agy):models|"), "{o}");
+    assert!(o.contains("ARGV(agy):--model|gemini-4-neon-high|"), "{o}");
+}
+
+/// codex that cannot use its default is not started: the line says why, and the command fails.
+fn ai_stop_in(shell: &[&str], rc: &[(&str, &str)]) {
+    let o = ai_lines(shell, rc, true, &["codex; echo rc=$?", "codex -m gpt-6-luna"]);
+    assert!(o.contains("rApp：这台电脑的 codex 用不了默认模型 GPT-6.2 Sol（套餐或版本不支持）。写明模型再开，比如：codex -m gpt-6-luna"), "{o}");
+    assert!(o.contains("rc=1"), "{o}");
+    assert_eq!(o.matches("ARGV(codex):").count(), 1, "{o}");
+    assert!(o.contains("ARGV(codex):-m|gpt-6-luna|"), "{o}");
+    // It tells the holder that the terminal waits for the person, once; the next command runs after that.
+    let ev = sh_events_of(shell, rc);
+    let why = "这台电脑的 codex 用不了默认模型 GPT-6.2 Sol（套餐或版本不支持）。写明模型再开，比如：codex -m gpt-6-luna";
+    let at = ev.iter().position(|e| *e == Ev::R(Report::Need(why.into()))).unwrap_or_else(|| panic!("{ev:?}"));
+    assert_eq!(ev.iter().filter(|e| matches!(e, Ev::R(Report::Need(_)))).count(), 1, "{ev:?}");
+    assert!(ev[at..].contains(&Ev::R(Report::Run("codex -m gpt-6-luna".into()))), "{ev:?}");
+}
+
+/// The hook's reports when `codex` is stopped, then run with a model.
+fn sh_events_of(shell: &[&str], rc: &[(&str, &str)]) -> Vec<Ev> {
+    let (h, root) = (home(rc), tempfile::tempdir().unwrap());
+    let (_bin, env) = fake_clis(true);
+    let mut sh = Sh::start_env(shell, root.path(), h.path(), None, None, &env);
+    sh.run("codex");
+    sh.run("codex -m gpt-6-luna");
+    sh.events()
+}
+
+#[test]
+fn zsh_ai_clis_get_the_default() {
+    let Some(zsh) = shell_path("zsh") else { return };
+    ai_defaults_in(&[&zsh, "-l"], &[(".zshrc", "PS1='%# '\n")]);
+}
+
+#[test]
+fn bash_ai_clis_get_the_default() {
+    let Some(bash) = shell_path("bash") else { return };
+    ai_defaults_in(&[&bash, "-l"], &[(".bash_profile", "PS1='$ '\n")]);
+}
+
+#[test]
+fn fish_ai_clis_get_the_default() {
+    let Some(fish) = shell_path("fish") else { return };
+    ai_defaults_in(&[&fish], &[]);
+}
+
+#[test]
+fn zsh_codex_without_its_default_is_not_started() {
+    let Some(zsh) = shell_path("zsh") else { return };
+    ai_stop_in(&[&zsh, "-l"], &[(".zshrc", "PS1='%# '\n")]);
+}
+
+#[test]
+fn bash_codex_without_its_default_is_not_started() {
+    let Some(bash) = shell_path("bash") else { return };
+    ai_stop_in(&[&bash, "-l"], &[(".bash_profile", "PS1='$ '\n")]);
+}
+
+#[test]
+fn fish_codex_without_its_default_is_not_started() {
+    let Some(fish) = shell_path("fish") else { return };
+    ai_stop_in(&[&fish], &[]);
+}
+
+/// A provider or model the person picks in the environment counts when the CLI is called, also when it was set after the
+/// shell started: the command runs as it is.
+fn ai_env_in(shell: &[&str], rc: &[(&str, &str)], set: fn(&str, &str) -> String, unset: fn(&str) -> String) {
+    let lines = [
+        "claude".to_string(),
+        set("ANTHROPIC_MODEL", "sonnet"),
+        "claude".into(),
+        unset("ANTHROPIC_MODEL"),
+        set("CLAUDE_CODE_USE_BEDROCK", "0"),
+        "claude".into(),
+        set("CLAUDE_CODE_USE_BEDROCK", "True"),
+        "claude".into(),
+        unset("CLAUDE_CODE_USE_BEDROCK"),
+        set("ANTHROPIC_BASE_URL", "http://gw"),
+        "claude".into(),
+        "codex".into(),
+    ];
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let o = ai_lines(shell, rc, false, &lines);
+    assert_eq!(o.matches("ARGV(claude):--model|claude-opus-5-5|--effort|high|\r\n").count(), 2, "{o}");
+    assert_eq!(o.matches("ARGV(claude):|\r\n").count(), 3, "{o}");
+    assert_eq!(o.matches(SAY_CLAUDE).count(), 2, "{o}");
+    // Claude's are claude's alone.
+    assert!(o.contains("ARGV(codex):-m|gpt-6.2-sol|"), "{o}");
+}
+
+fn sh_set(k: &str, v: &str) -> String {
+    format!("export {k}={v}")
+}
+
+fn sh_unset(k: &str) -> String {
+    format!("unset {k}")
+}
+
+#[test]
+fn zsh_ai_env_is_the_persons_choice() {
+    let Some(zsh) = shell_path("zsh") else { return };
+    ai_env_in(&[&zsh, "-l"], &[(".zshrc", "PS1='%# '\n")], sh_set, sh_unset);
+}
+
+#[test]
+fn bash_ai_env_is_the_persons_choice() {
+    let Some(bash) = shell_path("bash") else { return };
+    ai_env_in(&[&bash, "-l"], &[(".bash_profile", "PS1='$ '\n")], sh_set, sh_unset);
+}
+
+#[test]
+fn fish_ai_env_is_the_persons_choice() {
+    let Some(fish) = shell_path("fish") else { return };
+    ai_env_in(&[&fish], &[], |k, v| format!("set -gx {k} {v}"), |k| format!("set -e {k}"));
+}
+
+/// The default's words go in as they are: a model id with `*` or `[ ]` is never matched against file names.
+fn ai_no_glob_in(shell: &[&str], rc: &[(&str, &str)]) {
+    let (h, root, files) = (home(rc), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for f in ["xa", "xb", "a", "b"] {
+        std::fs::write(files.path().join(f), "").unwrap();
+    }
+    let (_bin, mut env) = fake_clis(false);
+    env.retain(|(k, _)| *k != "RAPP_AI_CLAUDE");
+    env.push(("RAPP_AI_CLAUDE", "--model x* --effort [ab]".into()));
+    let mut sh = Sh::start_env(shell, root.path(), h.path(), None, None, &env);
+    sh.run(&format!("cd {} && claude", files.path().display()));
+    let o = sh.visible();
+    assert!(o.contains("ARGV(claude):--model|x*|--effort|[ab]|\r\n"), "{o}");
+}
+
+#[test]
+fn zsh_defaults_are_never_globbed() {
+    let Some(zsh) = shell_path("zsh") else { return };
+    ai_no_glob_in(&[&zsh, "-l"], &[(".zshrc", "PS1='%# '\nsetopt globsubst\n")]);
+}
+
+#[test]
+fn bash_defaults_are_never_globbed() {
+    let Some(bash) = shell_path("bash") else { return };
+    ai_no_glob_in(&[&bash, "-l"], &[(".bash_profile", "PS1='$ '\n")]);
+}
+
+#[test]
+fn fish_defaults_are_never_globbed() {
+    let Some(fish) = shell_path("fish") else { return };
+    ai_no_glob_in(&[&fish], &[]);
+}
+
+/// A function of the user's own called `claude` stays theirs; an alias that calls `claude` goes through ours.
+#[test]
+fn a_users_own_function_stays() {
+    if let Some(zsh) = shell_path("zsh") {
+        let o = ai_lines(&[&zsh, "-l"], &[(".zshrc", "PS1='%# '\nclaude() { echo MINE-\"$@\" }\nalias codex='codex --foo'\n")], false, &["claude x", "codex"]);
+        assert!(o.contains("MINE-x") && !o.contains(SAY_CLAUDE), "{o}");
+        assert!(o.contains("ARGV(codex):-m|gpt-6.2-sol|-c|model_reasoning_effort=high|--foo|"), "{o}");
+    }
+    if let Some(bash) = shell_path("bash") {
+        let o = ai_lines(&[&bash], &[(".bashrc", "PS1='$ '\nclaude() { echo MINE-\"$@\"; }\nalias codex='codex --foo'\n")], false, &["claude x", "codex"]);
+        assert!(o.contains("MINE-x") && !o.contains(SAY_CLAUDE), "{o}");
+        assert!(o.contains("ARGV(codex):-m|gpt-6.2-sol|-c|model_reasoning_effort=high|--foo|"), "{o}");
+    }
+}
+
+/// Without the holder's defaults (an older holder, or a shell from outside) nothing changes.
+#[test]
+fn without_the_defaults_nothing_changes() {
+    let Some(zsh) = shell_path("zsh") else { return };
+    let (h, root) = (home(&[(".zshrc", "PS1='%# '\n")]), tempfile::tempdir().unwrap());
+    let (bin, _) = fake_clis(false);
+    let path = format!("{}:/usr/bin:/bin", bin.path().display());
+    let mut sh = Sh::start_env(&[&zsh, "-l"], root.path(), h.path(), None, None, &[("PATH", path)]);
+    sh.run("claude; whence -w claude");
+    let o = sh.visible();
+    assert!(o.contains("ARGV(claude):|\r\n") && o.contains("claude: command") && !o.contains("rApp："), "{o}");
 }

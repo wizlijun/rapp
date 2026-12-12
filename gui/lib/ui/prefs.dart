@@ -64,7 +64,9 @@ class UiPrefs {
     Set<String>? foldedDevices,
     Map<String, String>? owedCalls,
     Set<String>? hostDevices,
+    Set<String>? modelTierTold,
   })  : phrases = phrases ?? defaultStripItems,
+        modelTierTold = modelTierTold ?? {},
         foldedDevices = foldedDevices ?? {},
         owedCalls = owedCalls ?? {},
         hostDevices = hostDevices ?? {},
@@ -196,6 +198,23 @@ class UiPrefs {
   /// The devices whose Host component was on when last seen (`host_devices`): those told 它叫你 also while offline.
   final Set<String> hostDevices;
 
+  /// 项目最低档提醒 already given (`model_tier_told`, model tier spec §6): `<device>\n<terminal>\n<model·depth>`, the
+  /// latest [modelTierToldMax], oldest first. Non-string entries are dropped on load.
+  final Set<String> modelTierTold;
+
+  /// How many [modelTierTold] keeps.
+  static const modelTierToldMax = 300;
+
+  /// Notes [key] in [modelTierTold], the oldest going past [modelTierToldMax]; whether it was new.
+  bool tellModelTier(String key) {
+    if (modelTierTold.contains(key)) return false;
+    modelTierTold.add(key);
+    while (modelTierTold.length > modelTierToldMax) {
+      modelTierTold.remove(modelTierTold.first);
+    }
+    return true;
+  }
+
   /// The terminal apps of [device], the one to use first: as the device has them once a person put them in order there
   /// ([ordered] true); until then the one picked here leads, when [launchers] still has it.
   List<String> termAppOrder(String device, List<String> launchers, {bool? ordered}) {
@@ -248,6 +267,7 @@ class UiPrefs {
       final fd = j['folded_devices'];
       final oc = j['owed_calls'];
       final hd = j['host_devices'];
+      final mt = j['model_tier_told'];
       final ao = j['ask_over_mb'];
       return UiPrefs(
         theme: RappTheme.values.firstWhere(
@@ -310,6 +330,7 @@ class UiPrefs {
               if (e.key is String && e.value is String) e.key as String: e.value as String,
         },
         hostDevices: {if (hd is List) ...hd.whereType<String>()},
+        modelTierTold: {if (mt is List) ...mt.whereType<String>()},
       );
     } catch (_) {
       return UiPrefs();
@@ -358,6 +379,7 @@ class UiPrefs {
         'folded_devices': foldedDevices.toList()..sort(),
         'owed_calls': owedCalls,
         'host_devices': hostDevices.toList()..sort(),
+        if (modelTierTold.isNotEmpty) 'model_tier_told': modelTierTold.toList(),
       }),
     );
   }

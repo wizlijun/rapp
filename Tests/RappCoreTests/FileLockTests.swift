@@ -45,4 +45,41 @@ final class FileLockTests: XCTestCase {
         XCTAssertEqual(try FileLock.exclusive(at: url) { 1 }, 1)
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
     }
+
+    /// Another open file holds the lock (flock locks belong to the open file, so this conflicts in one process too).
+    private func hold(_ url: URL) -> Int32 {
+        let fd = open(url.path, O_CREAT | O_RDWR, 0o600)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        XCTAssertEqual(flock(fd, LOCK_EX), 0)
+        addTeardownBlock { close(fd) }
+        return fd
+    }
+
+    func testWaitingAtMostGivesUpAtTheLimitWithoutRunning() throws {
+        let url = tempDir().appendingPathComponent("x.lock")
+        _ = hold(url)
+        var clock = 0.0
+        var ran = false
+        let r = try FileLock.exclusive(at: url, waitingAtMost: 90, now: { clock }, sleep: { clock += $0 }) { () -> Int in
+            ran = true
+            return 1
+        }
+        XCTAssertNil(r)
+        XCTAssertFalse(ran)
+        XCTAssertGreaterThanOrEqual(clock, 90)
+        XCTAssertLessThan(clock, 90.5)
+    }
+
+    func testWaitingAtMostTakesTheLockOnceItIsFree() throws {
+        let url = tempDir().appendingPathComponent("x.lock")
+        let fd = hold(url)
+        var clock = 0.0
+        let r = try FileLock.exclusive(at: url, waitingAtMost: 90, now: { clock }, sleep: {
+            clock += $0
+            if clock >= 5 { flock(fd, LOCK_UN) }
+        }) { 7 }
+        XCTAssertEqual(r, 7)
+        XCTAssertGreaterThanOrEqual(clock, 5)
+        XCTAssertLessThan(clock, 6)
+    }
 }

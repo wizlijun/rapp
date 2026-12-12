@@ -1,3 +1,4 @@
+pub mod ai_start;
 pub mod by;
 pub mod config;
 pub mod gate;
@@ -5,6 +6,7 @@ pub mod id;
 pub mod key;
 pub mod keys;
 pub mod list;
+pub mod model_tiers;
 pub mod paths;
 pub mod proto;
 pub mod pty;

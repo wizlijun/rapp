@@ -18,6 +18,7 @@ import 'embed/desktop_shell.dart';
 import 'embed/session_host.dart';
 import 'embed/session_port.dart';
 import 'embed/state_rules.dart';
+import 'model_tier.dart';
 import 'embed/worker_session_port.dart';
 import 'embed/session_link.dart';
 import 'embed/linux_session_host.dart';
@@ -174,6 +175,9 @@ Future<void> main(List<String> args) async {
   String? builtinRules;
   try {
     builtinRules = await rootBundle.loadString('assets/state_rules.json');
+  } catch (_) {}
+  try {
+    ModelTable.current = ModelTable.parse(await rootBundle.loadString('assets/model_tiers.json'));
   } catch (_) {}
   final quickSync = QuickSync(prefs: quick, localDir: data.localDir, device: data.deviceId(), host: monitor.stateHost);
   // The computer's own name goes up from rapp-service; here the names are only read.
