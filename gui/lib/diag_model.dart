@@ -1,0 +1,357 @@
+// 资源诊断 (SF-261211-01, design 2026-12-13 §8): what a device answers `diag` — a run and its plans (`show`), the
+// record of what was done (`log`), the prompt (`prompt_get`/`prompt_set`) — read so that a missing or odd field
+// never throws, and a refusal in words a person reads.
+
+/// Where a run is: never diagnosed, the AI tool still writing, plans to read, or plans the service could not read.
+enum DiagState { none, waiting, ready, bad }
+
+/// The one kind of plan rApp carries out itself (§5).
+const diagPauseKind = 'pause_host_cron';
+
+/// How long a run that still waits for its plans is shown again instead of opening another (§11, A8).
+const diagReuseFor = Duration(minutes: 30);
+
+/// The words for the refusals the panel knows (§8, §3); another one as the device said it.
+const diagNotSupportedText = '这台设备上还不能做资源诊断（现在只支持 macOS）';
+const diagNoToolText = '这台电脑上没找到 AI 工具（Claude Code、Codex、OpenCode、Antigravity）';
+const diagOldText = '这台设备的 rApp 版本太旧，升级后才能用资源诊断';
+
+const _oldWords = {'old version', 'unknown op', 'unknown cmd'};
+
+const _words = {
+  'not_supported': diagNotSupportedText,
+  'not supported': diagNotSupportedText,
+  'no_tool': diagNoToolText,
+  'offline': '这台设备不在线',
+  'timed out': '这台设备不在线',
+  'service not running': '这台电脑的 rApp 服务没在运行',
+  'rapp-hub is not running': '没连上，等连上再试',
+  'not trusted': '这台设备不让你在它上面做资源诊断',
+  'unknown name': '找不到这台设备',
+  'unknown host': '找不到这台设备',
+};
+
+/// [why] (a device's `error`, or what a refusal threw) in the panel's words.
+String diagWhy(Object? why) {
+  var w = '${why ?? ''}'.trim();
+  // A thrown refusal reads 「ServiceException: …」 or 「HubException: …」 when it is printed.
+  final m = RegExp(r'^\w*Exception: (.*)$', dotAll: true).firstMatch(w);
+  if (m != null) w = m.group(1)!.trim();
+  if (w.isEmpty) return '没办成';
+  if (_oldWords.contains(w)) return diagOldText;
+  return _words[w] ?? w;
+}
+
+/// The AI tool's name as people know it: 「Claude Code」 for `claude`; one it does not know as the device said it.
+String diagToolName(String? tool) {
+  final t = (tool ?? '').trim();
+  final base = t.split('/').last;
+  return switch (base) {
+    'claude' => 'Claude Code',
+    'codex' => 'Codex',
+    'opencode' => 'OpenCode',
+    'agy' => 'Antigravity',
+    '' => 'AI 工具',
+    _ => base,
+  };
+}
+
+/// A moment as the device writes it: Unix seconds or milliseconds, or an ISO 8601 string; null when it is neither.
+DateTime? diagTime(Object? v) {
+  if (v is num) {
+    if (v <= 0) return null;
+    return DateTime.fromMillisecondsSinceEpoch((v > 1e12 ? v : v * 1000).round());
+  }
+  if (v is String && v.isNotEmpty) {
+    final n = num.tryParse(v);
+    if (n != null) return diagTime(n);
+    return DateTime.tryParse(v)?.toLocal();
+  }
+  return null;
+}
+
+/// A run's number (`YYYYMMDD-HHMMSS`, the local time it started) as that moment; null when it is not one.
+DateTime? diagRunTime(String run) {
+  final m = RegExp(r'^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$').firstMatch(run);
+  if (m == null) return null;
+  final v = [for (var i = 1; i <= 6; i++) int.parse(m.group(i)!)];
+  return DateTime(v[0], v[1], v[2], v[3], v[4], v[5]);
+}
+
+String _two(int n) => n.toString().padLeft(2, '0');
+
+/// 「15:04」.
+String diagHm(DateTime t) => '${_two(t.hour)}:${_two(t.minute)}';
+
+/// 「12-13 15:04」.
+String diagMdHm(DateTime t) => '${_two(t.month)}-${_two(t.day)} ${diagHm(t)}';
+
+String _str(Object? v) => v is String ? v.trim() : (v is num ? '$v' : '');
+String? _opt(Object? v) {
+  final s = _str(v);
+  return s.isEmpty ? null : s;
+}
+
+/// A list of job ids: each a string, or a map with `id` (the name with it, when the device says it).
+List<DiagJob> _jobs(Object? v) => [
+      if (v is List)
+        for (final j in v)
+          if (j is String && j.trim().isNotEmpty)
+            DiagJob(j.trim())
+          else if (j is Map && _opt(j['id']) != null)
+            DiagJob(_str(j['id']), name: _opt(j['name']), off: j['enabled'] == false || j['off'] == true),
+    ];
+
+/// A pause plan's `detail` (design A14): each job's id, name and whether it is on now.
+List<DiagJob> _detail(Object? v) => [
+      if (v is List)
+        for (final j in v)
+          if (j is Map && _opt(j['id']) != null) DiagJob(_str(j['id']), name: _opt(j['name']), off: j['on'] == false),
+    ];
+
+/// One of the Host's scheduled jobs a plan names: its id, and its name when known.
+class DiagJob {
+  const DiagJob(this.id, {this.name, this.off = false});
+  final String id;
+  final String? name;
+
+  /// Already stopped.
+  final bool off;
+
+  /// 「每小时备份（backup）」, or the id alone when there is no name.
+  String get word => name == null || name == id ? id : '$name（$id）';
+
+  @override
+  bool operator ==(Object other) => other is DiagJob && other.id == id && other.name == name && other.off == off;
+
+  @override
+  int get hashCode => Object.hash(id, name, off);
+}
+
+/// One plan of a run (§8): what it is, why, what doing it does, and whether rApp can do it here.
+class DiagPlan {
+  const DiagPlan({
+    required this.n,
+    required this.title,
+    this.why = '',
+    this.effect = '',
+    this.kind = 'advice',
+    this.jobs = const [],
+    this.steps = '',
+    this.runnable = false,
+    this.sig,
+    this.note,
+    this.done,
+  });
+
+  factory DiagPlan.fromJson(Map m, int index) => DiagPlan(
+        n: m['n'] is num ? (m['n'] as num).toInt() : index + 1,
+        title: _str(m['title']),
+        why: _str(m['why']),
+        effect: _str(m['effect']),
+        kind: _opt(m['kind']) ?? 'advice',
+        jobs: _detail(m['detail']).isNotEmpty ? _detail(m['detail']) : _jobs(m['jobs']),
+        steps: _str(m['steps']),
+        runnable: m['runnable'] == true && _opt(m['sig']) != null,
+        sig: _opt(m['sig']),
+        note: _opt(m['note']),
+        done: diagTime(m['done']),
+      );
+
+  /// From 1, as `apply` takes it.
+  final int n;
+  final String title, why, effect, kind, steps;
+  final List<DiagJob> jobs;
+
+  /// rApp can carry it out (a `pause_host_cron` whose jobs are all there), with [sig] as the device worked it out.
+  final bool runnable;
+  final String? sig;
+
+  /// What the device says about it (a job that is not there, a kind rApp does not do…).
+  final String? note;
+
+  /// When it was carried out; null: not yet.
+  final DateTime? done;
+
+  bool get pause => kind == diagPauseKind;
+
+  DiagPlan withDone(DateTime at) => DiagPlan(
+      n: n, title: title, why: why, effect: effect, kind: kind, jobs: jobs, steps: steps, runnable: runnable, sig: sig, note: note, done: at);
+}
+
+/// A run as `show` (or `start`) answers it (§8). [ok] false: the device refused, [error] why.
+class DiagRun {
+  const DiagRun({
+    this.ok = true,
+    this.error,
+    this.run = '',
+    this.at,
+    this.tool,
+    this.term,
+    this.dir,
+    this.state = DiagState.none,
+    this.why,
+    this.summary,
+    this.plans = const [],
+  });
+
+  factory DiagRun.fromJson(Map? m) {
+    if (m == null) return const DiagRun(ok: false, error: '没有回音');
+    final run = _str(m['run']);
+    final plans = m['plans'];
+    final ok = m['ok'] != false;
+    return DiagRun(
+      ok: ok,
+      error: ok ? null : diagWhy(m['error']),
+      run: run,
+      at: diagTime(m['at']) ?? diagRunTime(run),
+      tool: _opt(m['tool']),
+      term: _opt(m['term']),
+      dir: _opt(m['dir']),
+      state: switch (m['state']) {
+        'waiting' => DiagState.waiting,
+        'ready' => DiagState.ready,
+        'bad' => DiagState.bad,
+        // A run that has a number but says no state (an answer to `start`): it waits for its plans.
+        _ => run.isEmpty ? DiagState.none : DiagState.waiting,
+      },
+      why: _opt(m['why']),
+      summary: _opt(m['summary']),
+      plans: [
+        if (plans is List)
+          for (final (i, p) in plans.indexed)
+            if (p is Map && _str(p['title']).isNotEmpty) DiagPlan.fromJson(p, i),
+      ],
+    );
+  }
+
+  final bool ok;
+  final String? error;
+  final String run;
+
+  /// When it started.
+  final DateTime? at;
+  final String? tool, term, dir;
+  final DiagState state;
+
+  /// Why the plans could not be read (`bad`).
+  final String? why;
+  final String? summary;
+  final List<DiagPlan> plans;
+
+  /// Still waiting, and started less than [diagReuseFor] before [now]: shown again instead of a new one (A8).
+  bool reusable(DateTime now) {
+    final t = at;
+    return ok && state == DiagState.waiting && t != null && now.difference(t) < diagReuseFor;
+  }
+
+  DiagRun copyWith({String? tool, List<DiagPlan>? plans}) => DiagRun(
+      ok: ok,
+      error: error,
+      run: run,
+      at: at,
+      tool: tool ?? this.tool,
+      term: term,
+      dir: dir,
+      state: state,
+      why: why,
+      summary: summary,
+      plans: plans ?? this.plans);
+}
+
+/// Who carried a plan out (§9).
+class DiagBy {
+  const DiagBy({this.via = '', this.device, this.name});
+  factory DiagBy.fromJson(Object? v) =>
+      v is Map ? DiagBy(via: _str(v['via']), device: _opt(v['device']), name: _opt(v['name'])) : const DiagBy();
+  final String via;
+  final String? device, name;
+
+  /// 「在 rApp 里点的」「从 iPad 点的」「在命令行确认的」.
+  String get word => switch (via) {
+        'cli' => '在命令行确认的',
+        'remote' => '从 ${name ?? device ?? '别的设备'} 点的',
+        'app' => '在 rApp 里点的',
+        _ => name ?? device ?? '',
+      };
+}
+
+/// One line of the record (§9).
+class DiagRecord {
+  const DiagRecord({
+    this.at,
+    this.run = '',
+    this.plan = 0,
+    this.title = '',
+    this.kind = '',
+    this.jobs = const [],
+    this.paused = const [],
+    this.skipped = const [],
+    this.ok = false,
+    this.error,
+    this.by = const DiagBy(),
+  });
+
+  factory DiagRecord.fromJson(Map m) => DiagRecord(
+        at: diagTime(m['ts']) ?? diagTime(m['at']),
+        run: _str(m['run']),
+        plan: m['plan'] is num ? (m['plan'] as num).toInt() : 0,
+        title: _str(m['title']),
+        kind: _str(m['kind']),
+        jobs: _jobs(m['jobs']),
+        paused: _jobs(m['paused']),
+        skipped: _jobs(m['skipped']),
+        ok: m['ok'] == true,
+        error: _opt(m['error']),
+        by: DiagBy.fromJson(m['by']),
+      );
+
+  static List<DiagRecord> listFrom(Object? v) => [
+        if (v is List)
+          for (final r in v)
+            if (r is Map) DiagRecord.fromJson(r),
+      ];
+
+  final DateTime? at;
+  final String run;
+  final int plan;
+  final String title, kind;
+  final List<DiagJob> jobs, paused, skipped;
+  final bool ok;
+  final String? error;
+  final DiagBy by;
+
+  /// 「停了：backup、daily」 and 「本来就停着：…」; the jobs it named when it did neither.
+  String get what {
+    final parts = [
+      if (paused.isNotEmpty) '停了：${paused.map((j) => j.word).join('、')}',
+      if (skipped.isNotEmpty) '本来就停着：${skipped.map((j) => j.word).join('、')}',
+    ];
+    if (parts.isEmpty && jobs.isNotEmpty) parts.add('定时任务：${jobs.map((j) => j.word).join('、')}');
+    return parts.join('；');
+  }
+
+  /// Why it did not go through, in words; null when it did.
+  String? get why => ok ? null : diagWhy(error ?? '原因没写');
+}
+
+/// The prompt (`prompt_get`, `prompt_set`): what it says now, where it is, and whether that is rApp's default (A15).
+class DiagPrompt {
+  const DiagPrompt({this.ok = true, this.error, this.text = '', this.path, this.isDefault = false});
+  factory DiagPrompt.fromJson(Map? m) {
+    if (m == null) return const DiagPrompt(ok: false, error: '没有回音');
+    final ok = m['ok'] != false;
+    return DiagPrompt(
+      ok: ok,
+      error: ok ? null : diagWhy(m['error']),
+      text: m['text'] is String ? m['text'] as String : '',
+      path: _opt(m['path']),
+      isDefault: m['default'] == true,
+    );
+  }
+  final bool ok;
+  final String? error;
+  final String text;
+  final String? path;
+  final bool isDefault;
+}

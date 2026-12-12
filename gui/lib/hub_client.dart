@@ -1012,6 +1012,11 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   Future<Map<String, dynamic>> hostCron(String id, Map<String, dynamic> body) =>
       _request({...body, 'cmd': 'host_cron', 'id': id}, 'host_cron');
 
+  /// Device [id]'s 资源诊断 (`diag`, SF-261211-01 design §8): its answer keeps `ok` and `error` (`no_tool`,
+  /// `not_supported`…); a refusal (`old version`, `unknown op`, `offline`, `not trusted`) is thrown.
+  Future<Map<String, dynamic>> diag(String id, Map<String, dynamic> body) =>
+      _request({...body, 'cmd': 'diag', 'id': id}, 'diag');
+
   /// Device [id]'s load once, as the hub answers `load` (`ok` stripped); [top] asks for the process list too. The
   /// device's refusal (`unknown op`, `no data`) is thrown.
   Future<Map<String, dynamic>> loadNow(String id, {bool top = false}) =>

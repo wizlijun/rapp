@@ -37,6 +37,7 @@ import 'open_apps_menu.dart';
 import 'overview_model.dart';
 import 'other_fold.dart';
 import 'fold_more.dart';
+import 'diag_sheet.dart' show openDiag;
 import 'host_act_dialogs.dart' show onboardHostFromMenu, restartHostFromMenu;
 import 'host_avatar.dart';
 import 'host_settings_page.dart' show openHostSettings, openHostSetUp;
@@ -1246,7 +1247,16 @@ class _Column extends StatelessWidget {
               ),
             // The component cards, in the registry's order (components spec §8.3); a component that is off takes no
             // room. 系统资源's is the 余力 row (gone while it is off); AI 用量's card right under it.
-            LoadRow(id: id ?? 'local', load: load, loadNow: loadNow),
+            LoadRow(
+              id: id ?? 'local',
+              load: load,
+              loadNow: loadNow,
+              // 资源诊断 (SF-261211-01 §11): macOS devices only; 本机 by its own id.
+              onDiagnose: switch (id ?? state.localLoadId) {
+                final d? when state.canDiagnose(d) => () => openDiag(context, state, d),
+                _ => null,
+              },
+            ),
             aiUsageCardOf(context, state, id),
           ]),
         ),
