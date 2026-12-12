@@ -33,7 +33,8 @@ final class AppAX {
         return window
     }
 
-    /// The largest window as a tree, at most `maxDepth` deep and `maxNodes` nodes; nil: no window.
+    /// The largest window as a tree, at most `maxDepth` deep and `maxNodes` nodes; nil: no window. When either
+    /// limit left elements out, the root is marked `cut` and nothing read from it is trusted.
     func snapshot() -> UINode? {
         guard let window = largestWindow() else {
             elements = [:]
@@ -41,6 +42,7 @@ final class AppAX {
         }
         var table: [[Int]: AXUIElement] = [:]
         var count = 0
+        var cut = false
         func read(_ e: AXUIElement, _ path: [Int]) -> UINode {
             count += 1
             table[path] = e
@@ -48,13 +50,16 @@ final class AppAX {
             var children: [UINode] = []
             if path.count < Self.maxDepth {
                 for (i, child) in a.children.enumerated() {
-                    guard count < Self.maxNodes else { break }
+                    guard count < Self.maxNodes else { cut = true; break }
                     children.append(read(child, path + [i]))
                 }
+            } else if !a.children.isEmpty {
+                cut = true
             }
             return UINode(a.role, name: a.name, value: a.value, children)
         }
-        let root = read(window, [])
+        var root = read(window, [])
+        root.cut = cut
         elements = table
         return root
     }

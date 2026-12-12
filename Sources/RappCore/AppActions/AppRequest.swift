@@ -40,6 +40,9 @@ public protocol AppHost: AnyObject {
     func exclusive<T>(_ profile: AppProfile, _ body: () -> T) -> T?
 }
 
+/// How long a request waits for another one on the same app to finish.
+public let appLockWaitSeconds: Double = 90
+
 /// The answer: `fields` as one JSON line, and the exit code.
 public struct AppReply {
     public var fields: [String: Any]
@@ -52,8 +55,13 @@ public struct AppReply {
 
     /// A failure found before a request reaches `handleAppRequest` (it could not be read, no data file).
     public static func failure(error: String, detail: String, exit: Int32) -> AppReply {
-        AppReply(["ok": false, "error": error, "detail": detail], exit: exit)
+        var f: [String: Any] = ["ok": false, "error": error, "detail": detail]
+        if exit == 3 { f["retryable"] = retryable.contains(error) }
+        return AppReply(f, exit: exit)
     }
+
+    /// The exit-3 errors that may go away by themselves (another request holds the app, the screen is locked).
+    static let retryable: Set<String> = [AppError.lock.rawValue, AppError.locked.rawValue]
 }
 
 /// Answers one request (spec 0.1). Every reply has `ok`; a failure has `error` and a Chinese `detail`.
@@ -98,11 +106,15 @@ public func handleAppRequest(_ request: AppRequest, profiles: [AppProfile], host
     }
 
     let job = Job(profile: profile, d: d, host: host, text: text, chat: chat, seconds: seconds)
+    let reply: AppReply
     switch request.verb {
-    case "send": return host.exclusive(profile) { job.send(version: running.version) } ?? lockRefused()
-    case "wait": return job.wait()
-    default: return host.exclusive(profile) { job.read(minimizeAfter: request.minimizeAfter == true) } ?? lockRefused()
+    case "send": reply = host.exclusive(profile) { job.send(version: running.version) } ?? lockRefused()
+    case "wait": reply = job.wait()
+    default: reply = host.exclusive(profile) { job.read(minimizeAfter: request.minimizeAfter == true) } ?? lockRefused()
     }
+    // Past the common checks every reply says whether this request restored the window.
+    guard reply.fields["restored"] == nil else { return reply }
+    return AppReply(reply.fields.merging(["restored": false]) { $1 }, exit: reply.exit)
 }
 
 private enum AppError: String {
@@ -125,11 +137,17 @@ private enum AppError: String {
     }
 }
 
+/// A failure reply. `human` always says `leftOurText` (false unless given); exit 3 always says `retryable`.
 private func failure(_ error: AppError, _ detail: String, _ extra: [String: Any] = [:]) -> AppReply {
     var f = extra
     f["ok"] = false; f["error"] = error.rawValue; f["detail"] = detail
+    if error == .human, f["leftOurText"] == nil { f["leftOurText"] = false }
+    if error.exit == 3 { f["retryable"] = AppReply.retryable.contains(error.rawValue) }
     return AppReply(f, exit: error.exit)
 }
+
+/// A version that could not be read is null, never "".
+private func versionField(_ v: String) -> Any { v.isEmpty ? NSNull() : v }
 
 private func success(_ fields: [String: Any]) -> AppReply {
     var f = fields
@@ -142,7 +160,9 @@ private func nobodyAround(_ d: AppDriver) -> Bool { d.humanIdleSeconds() >= huma
 
 private let personNearby = "有人刚在用这台电脑，先不动窗口"
 
-private func lockRefused() -> AppReply { failure(.lock, "另一条命令正占着这个应用，没拿到锁") }
+private func lockRefused() -> AppReply {
+    failure(.lock, "另一条命令正占着这个应用，等了 \(Int(appLockWaitSeconds)) 秒没拿到锁")
+}
 
 // MARK: - ls
 
@@ -155,13 +175,14 @@ private func list(_ profiles: [AppProfile], _ host: AppHost) -> AppReply {
             e["running"] = false; e["version"] = NSNull()
             return e
         }
-        e["running"] = true; e["version"] = run.version
+        e["running"] = true; e["version"] = versionField(run.version)
         e["chat"] = NSNull(); e["minimized"] = NSNull(); e["busy"] = NSNull()
         if trusted, let d = host.driver(p) {
             e["minimized"] = d.isMinimized
             if let w = d.snapshot() {
                 e["chat"] = p.conversationTitle(in: w) ?? NSNull()
-                e["busy"] = p.isBusy(w)
+                // A read cut short may miss the busy sign.
+                e["busy"] = w.cut ? NSNull() : p.isBusy(w)
             }
         }
         return e
@@ -184,18 +205,20 @@ private struct Job {
         let wasMinimized = d.isMinimized
         let outcome = performSend(text, chat: chat, profile: profile, driver: d)
         let restored = wasMinimized && !d.isMinimized
-        let extra: [String: Any] = restored ? ["restored": true] : [:]
+        let extra: [String: Any] = ["restored": restored]
         let reply: AppReply
         switch outcome {
         case .sent(let title):
             return success(extra.merging([
                 "id": profile.id, "title": title, "wasMinimized": wasMinimized,
-                "version": version, "tested": profile.tested,
+                "version": versionField(version), "tested": profile.tested, "confirmEach": profile.confirmEach,
             ]) { $1 })
-        case .humanBusy(let why): reply = failure(.human, why, extra)
+        case .humanBusy(let why, let left): reply = failure(.human, why, extra.merging(["leftOurText": left]) { $1 })
         case .appBusy: reply = failure(.busy, "\(profile.name) 正在回答，等它说完再发", extra)
+        case .unconfirmed(let result, let why):
+            reply = failure(.step, why, extra.merging(stepFields(.send, result, pressed: true)) { $1 })
         case .failed(let step, let result, let why):
-            let at = extra.merging(["step": step.rawValue, "result": result.rawValue]) { $1 }
+            let at = extra.merging(stepFields(step, result, pressed: false)) { $1 }
             switch step {
             case .text: reply = failure(.refused, why, at)
             case .window: reply = failure(.noWindow, why, at)
@@ -206,6 +229,12 @@ private struct Job {
         // Put back the window this send restored, unless someone is there now.
         if restored, nobodyAround(d) { d.minimize() }
         return reply
+    }
+
+    /// Where a send stopped: the step, the check (Chinese `result`, `check` for programs), and whether Send was
+    /// pressed (then what happened is unknown: never send again).
+    private func stepFields(_ step: SendStep, _ result: CheckResult, pressed: Bool) -> [String: Any] {
+        ["step": step.rawValue, "result": result.rawValue, "check": result.key, "pressed": pressed]
     }
 
     /// Only the restore and the putting back take the lock; the watching does not.
@@ -236,7 +265,6 @@ private struct Job {
     func read(minimizeAfter: Bool) -> AppReply {
         let r = restoreIfMinimized()
         let extra: [String: Any] = r.restored ? ["restored": true] : [:]
-        var got = false
         let reply: AppReply
         if let stop = r.stop {
             reply = stop
@@ -244,11 +272,11 @@ private struct Job {
             switch watch(extra) {
             case .stop(let s): reply = s
             case .got(let state, let text):
-                got = true
                 reply = success(extra.merging(["state": state, "reply": text]) { $1 })
             }
         }
-        if r.restored || (got && minimizeAfter) { putBack() }
+        // Asked to, or restored here: put the window back whatever came of it, unless someone is there now.
+        if r.restored || minimizeAfter { putBack() }
         return reply
     }
 
@@ -283,7 +311,7 @@ private struct Job {
         let deadline = host.now() + seconds
         var w = ReplyWatch(profile: profile, sent: text, chat: chat)
         var misses = 0
-        var answering = false
+        var seen = Seen.nothing
         while true {
             if let window = d.snapshot() {
                 misses = 0
@@ -295,7 +323,7 @@ private struct Job {
                 case .foreign:
                     return .stop(failure(.foreign, "这句话后面又有人发了一句，回复可能是答那句的，没交出来", extra))
                 case .running:
-                    answering = stillAnswering(window)
+                    if !window.cut { seen = whatIsSeen(window) }
                 }
             } else {
                 misses += 1
@@ -303,15 +331,27 @@ private struct Job {
             }
             if host.now() >= deadline {
                 let waited = "等了 \(Int(seconds.rounded(.up))) 秒，"
-                return .stop(failure(.timeout, waited + (answering ? "它还在答，还没说完" : "对话里没看到这次发的话"), extra))
+                let why: String
+                switch seen {
+                case .answering: why = "它还在答，还没说完"
+                case .message: why = "看到了这次发的话，还没看到回复"
+                case .nothing: why = "对话里没看到这次发的话"
+                }
+                return .stop(failure(.timeout, waited + why, extra.merging(["answering": seen == .answering]) { $1 }))
             }
             d.pause(1.5)
         }
     }
 
-    /// The window shows a busy sign, or this message is there (with or without a reply growing after it).
-    private func stillAnswering(_ window: UINode) -> Bool {
-        if profile.isBusy(window) { return true }
-        return replyAfter(text, in: turns(window, profile: profile)) != .messageMissing
+    private enum Seen { case nothing, message, answering }
+
+    /// The last whole read: this message is not there, it is there with nothing after it yet, or it is there
+    /// with a reply or a busy sign (answering).
+    private func whatIsSeen(_ window: UINode) -> Seen {
+        switch replyAfter(text, in: turns(window, profile: profile)) {
+        case .messageMissing, .foreign: return .nothing
+        case .reply: return .answering
+        case .noReply: return profile.isBusy(window) ? .answering : .message
+        }
     }
 }

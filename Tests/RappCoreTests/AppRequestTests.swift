@@ -75,15 +75,15 @@ final class AppRequestTests: XCTestCase {
         return h
     }
 
-    private func send(_ text: String = "Pack the tent", chat: String = "weekend") -> AppRequest {
+    private func send(_ text: String = "Pack the tent", chat: String = "Weekend plan") -> AppRequest {
         AppRequest(verb: "send", app: "claude", text: text, chat: chat)
     }
 
-    private func wait(chat: String = "weekend", seconds: Double? = nil) -> AppRequest {
+    private func wait(chat: String = "Weekend plan", seconds: Double? = nil) -> AppRequest {
         AppRequest(verb: "wait", app: "claude", text: "Pack the tent", chat: chat, seconds: seconds)
     }
 
-    private func read(chat: String = "weekend", minimizeAfter: Bool? = nil) -> AppRequest {
+    private func read(chat: String = "Weekend plan", minimizeAfter: Bool? = nil) -> AppRequest {
         AppRequest(verb: "read", app: "claude", text: "Pack the tent", chat: chat, minimizeAfter: minimizeAfter)
     }
 
@@ -160,7 +160,7 @@ final class AppRequestTests: XCTestCase {
         XCTAssertEqual(r.fields["ok"] as? Bool, false)
         XCTAssertEqual(r.fields["error"] as? String, "no_actions")
         XCTAssertEqual(r.fields["detail"] as? String, "缺少数据文件")
-        XCTAssertEqual(r.line, jsonLine(["ok": false, "error": "no_actions", "detail": "缺少数据文件"]))
+        XCTAssertEqual(r.line, jsonLine(["ok": false, "error": "no_actions", "detail": "缺少数据文件", "retryable": false]))
     }
 
     func testUnknownAppIs12() {
@@ -237,7 +237,7 @@ final class AppRequestTests: XCTestCase {
         XCTAssertEqual(r1.fields["id"] as? String, "claude-desktop")
         XCTAssertEqual(r1.fields["version"] as? String, "19.9903.1")
         XCTAssertEqual(r1.fields["tested"] as? String, "19.9903.1")
-        XCTAssertNil(r1.fields["restored"])
+        XCTAssertEqual(r1.fields["restored"] as? Bool, false)
         XCTAssertEqual(open.calls, [.setValue("Pack the tent"), .press])
 
         let small = claude()
@@ -277,7 +277,7 @@ final class AppRequestTests: XCTestCase {
         let d = claude()
         let r = handle(send(chat: "Budget"), host(claude: d))
         expect(r, exit: 14, error: "chat")
-        XCTAssertNil(r.fields["restored"])
+        XCTAssertEqual(r.fields["restored"] as? Bool, false)
         XCTAssertEqual(d.calls, [])
     }
 
@@ -404,7 +404,7 @@ final class AppRequestTests: XCTestCase {
             d.idle = [5]
             let r = handle(req, host(claude: d))
             expect(r, exit: 10, error: "human")
-            XCTAssertNil(r.fields["restored"])
+            XCTAssertEqual(r.fields["restored"] as? Bool, false)
             XCTAssertEqual(d.calls, [])
             XCTAssertTrue(d.isMinimized)
         }
@@ -493,7 +493,9 @@ final class AppRequestTests: XCTestCase {
             h.refuseLock = { _ in true }
             let r = handle(req, h)
             expect(r, exit: 3, error: "lock")
-            XCTAssertEqual(r.fields["detail"] as? String, "另一条命令正占着这个应用，没拿到锁")
+            XCTAssertEqual(r.fields["detail"] as? String, "另一条命令正占着这个应用，等了 90 秒没拿到锁")
+            XCTAssertEqual(r.fields["retryable"] as? Bool, true)
+            XCTAssertEqual(r.fields["restored"] as? Bool, false)
             XCTAssertEqual(d.calls, [])
         }
         // wait on an open window needs no lock.
@@ -562,5 +564,173 @@ final class AppRequestTests: XCTestCase {
         let ho = host(claude: open)
         expect(handle(wait(), ho), exit: 0)
         XCTAssertEqual(ho.exclusiveCount, 0)
+    }
+
+    // MARK: - Final review fixes
+
+    func testReadMinimizesAfterOnEveryOutcomeWhenAsked() {
+        // Timed out while it is still answering.
+        let busy = claude(history + [asked, answer])
+        busy.busy = true
+        expect(handle(read(minimizeAfter: true), host(claude: busy)), exit: 16, error: "timeout")
+        XCTAssertEqual(busy.calls, [.minimize])
+        // Switched to another conversation.
+        let other = claude(history + [asked, answer])
+        expect(handle(read(chat: "Budget", minimizeAfter: true), host(claude: other)), exit: 15, error: "switched")
+        XCTAssertEqual(other.calls, [.minimize])
+        // Someone else's message after mine.
+        let foreign = claude(history + [asked, answer, (mine: true, paragraphs: ["And the stove?"])])
+        expect(handle(read(minimizeAfter: true), host(claude: foreign)), exit: 15, error: "foreign")
+        XCTAssertEqual(foreign.calls, [.minimize])
+        // A person is there: left alone.
+        let someone = claude(history + [asked, answer])
+        someone.busy = true
+        someone.idle = [5]
+        expect(handle(read(minimizeAfter: true), host(claude: someone)), exit: 16, error: "timeout")
+        XCTAssertEqual(someone.calls, [])
+    }
+
+    func testReadOfACutWindowNeverHandsOverText() {
+        let d = claude(history + [asked, answer])
+        d.cutSnapshot = { _ in true }
+        let r = handle(read(), host(claude: d))
+        expect(r, exit: 16, error: "timeout")
+        XCTAssertNil(r.fields["reply"])
+    }
+
+    func testEverySendWaitReadReplySaysWhetherItRestored() {
+        let busy = claude(history + [asked, answer])
+        busy.busy = true
+        let gone = claude()
+        gone.beforeSnapshot = { n in if n == 2 { gone.hasWindow = false } }
+        let cases: [(AppRequest, FakeDriver, Bool)] = [
+            (send(), claude(), false),
+            (send(chat: "Budget"), claude(), false),
+            (send(), gone, false),
+            (read(), claude(history + [asked, answer]), false),
+            (wait(seconds: 3), busy, false),
+            (read(), { let d = claude(history + [asked, answer]); d.isMinimized = true; return d }(), true),
+        ]
+        for (req, d, restored) in cases {
+            let r = handle(req, host(claude: d))
+            XCTAssertEqual(r.fields["restored"] as? Bool, restored, r.line)
+            let parsed = (try? JSONSerialization.jsonObject(with: Data(r.line.utf8))) as? [String: Any]
+            XCTAssertEqual(parsed?["restored"] as? Bool, restored, r.line)
+        }
+    }
+
+    func testStepFailuresSayWhetherSendWasPressedAndTheCheck() {
+        let stuck = claude()
+        stuck.setValueFails = true
+        let r1 = handle(send(), host(claude: stuck))
+        expect(r1, exit: 13, error: "step")
+        XCTAssertEqual(r1.fields["pressed"] as? Bool, false, r1.line)
+        XCTAssertEqual(r1.fields["check"] as? String, "noEffect", r1.line)
+        XCTAssertEqual(r1.fields["result"] as? String, "疑似没生效", r1.line)
+
+        let quiet = claude()
+        quiet.pressAddsTurn = false
+        let r2 = handle(send(), host(claude: quiet))
+        expect(r2, exit: 13, error: "step")
+        XCTAssertEqual(r2.fields["step"] as? String, "send", r2.line)
+        XCTAssertEqual(r2.fields["pressed"] as? Bool, true, r2.line)
+        XCTAssertEqual(r2.fields["check"] as? String, "unverifiable", r2.line)
+        XCTAssertEqual(r2.fields["result"] as? String, "无法核实", r2.line)
+
+        let r3 = handle(send(chat: "Budget"), host(claude: claude()))
+        expect(r3, exit: 14, error: "chat")
+        XCTAssertEqual(r3.fields["pressed"] as? Bool, false, r3.line)
+        XCTAssertEqual(r3.fields["check"] as? String, "rejected", r3.line)
+    }
+
+    func testHumanBusyRepliesSayWhetherOurTextWasLeft() {
+        // Someone's draft: nothing of ours is there.
+        let r1 = handle(send(), host(claude: claude(input: "half a sen")))
+        expect(r1, exit: 10, error: "human")
+        XCTAssertEqual(r1.fields["leftOurText"] as? Bool, false, r1.line)
+        // Someone came into the app just before Send: our words stay in the box.
+        let late = claude()
+        let lateHost = host(claude: late)
+        late.afterCall = { [unowned late] call in if call == .setValue("Pack the tent") { late.frontmost = [true]; late.idle = [2] } }
+        let r2 = handle(send(), lateHost)
+        expect(r2, exit: 10, error: "human")
+        XCTAssertEqual(r2.fields["leftOurText"] as? Bool, true, r2.line)
+        // Minimized and someone is at the Mac.
+        let small = claude(history + [asked, answer])
+        small.isMinimized = true
+        small.idle = [5]
+        let r3 = handle(read(), host(claude: small))
+        expect(r3, exit: 10, error: "human")
+        XCTAssertEqual(r3.fields["leftOurText"] as? Bool, false, r3.line)
+    }
+
+    func testTimeoutRepliesSayWhetherItIsAnswering() {
+        let answering = claude(history + [asked, answer])
+        answering.busy = true
+        let r1 = handle(wait(seconds: 3), host(claude: answering))
+        expect(r1, exit: 16, error: "timeout")
+        XCTAssertEqual(r1.fields["answering"] as? Bool, true, r1.line)
+
+        let r2 = handle(wait(seconds: 3), host(claude: claude()))
+        expect(r2, exit: 16, error: "timeout")
+        XCTAssertEqual(r2.fields["answering"] as? Bool, false, r2.line)
+        XCTAssertTrue((r2.fields["detail"] as? String ?? "").contains("没看到这次发的话"), r2.line)
+
+        // My message is there, no reply and no busy sign yet.
+        let r3 = handle(wait(seconds: 3), host(claude: claude(history + [asked])))
+        expect(r3, exit: 16, error: "timeout")
+        XCTAssertEqual(r3.fields["answering"] as? Bool, false, r3.line)
+        XCTAssertTrue((r3.fields["detail"] as? String ?? "").contains("还没看到回复"), r3.line)
+    }
+
+    func testExit3RepliesSayWhetherToRetry() {
+        let locked = host(claude: claude())
+        locked.screenLocked = true
+        let r1 = handle(read(), locked)
+        expect(r1, exit: 3, error: "locked")
+        XCTAssertEqual(r1.fields["retryable"] as? Bool, true, r1.line)
+
+        let untrusted = host(claude: claude())
+        untrusted.axTrusted = false
+        let r2 = handle(send(), untrusted)
+        expect(r2, exit: 3, error: "permission")
+        XCTAssertEqual(r2.fields["retryable"] as? Bool, false, r2.line)
+
+        let r3 = AppReply.failure(error: "no_actions", detail: "缺少数据文件", exit: 3)
+        XCTAssertEqual(r3.fields["retryable"] as? Bool, false, r3.line)
+        XCTAssertNil(AppReply.failure(error: "usage", detail: "看不懂", exit: 2).fields["retryable"])
+    }
+
+    func testSendSuccessCarriesConfirmEach() {
+        let r1 = handle(send(), host(claude: claude()))
+        expect(r1, exit: 0)
+        XCTAssertEqual(r1.fields["confirmEach"] as? Bool, false, r1.line)
+
+        let g = FakeDriver(.grok, title: "test", turns: history)
+        let h = FakeAppHost()
+        h.add("grok-bot", version: "1.11.1", g)
+        let r2 = handle(AppRequest(verb: "send", app: "grok", text: "Hi bot", chat: "test"), h)
+        expect(r2, exit: 0)
+        XCTAssertEqual(r2.fields["confirmEach"] as? Bool, true, r2.line)
+    }
+
+    func testUnreadableVersionIsNull() {
+        let h = FakeAppHost()
+        h.add("claude-desktop", version: "", claude())
+        let ls = handle(AppRequest(verb: "ls"), h)
+        let apps = ls.fields["apps"] as? [[String: Any]] ?? []
+        XCTAssertTrue(apps.first?["version"] is NSNull, ls.line)
+        XCTAssertTrue(ls.line.contains("\"version\":null"), ls.line)
+        XCTAssertFalse(ls.line.contains("\"version\":\"\""), ls.line)
+
+        let h2 = FakeAppHost()
+        h2.add("claude-desktop", version: "", claude())
+        let r = handle(send(), h2)
+        expect(r, exit: 0)
+        XCTAssertTrue(r.fields["version"] is NSNull, r.line)
+    }
+
+    func testAppLockWaitIsNinetySeconds() {
+        XCTAssertEqual(appLockWaitSeconds, 90)
     }
 }

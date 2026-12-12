@@ -107,12 +107,25 @@ final class AppTreeTests: XCTestCase {
         XCTAssertFalse(sameMessage("Hello", "hello"))
     }
 
-    func testTitleMatches() {
-        XCTAssertTrue(titleMatches("rapp-probe - sotvault - A...", chat: "RAPP-probe"))
-        XCTAssertTrue(titleMatches("Weekly Plan", chat: "weekly plan"))
-        XCTAssertTrue(titleMatches("Weekly Plan", chat: "  plan "))
-        XCTAssertFalse(titleMatches("Weekly Plan", chat: "monthly"))
-        XCTAssertFalse(titleMatches("Weekly Plan", chat: ""))
-        XCTAssertFalse(titleMatches("Weekly Plan", chat: " \n\t"))
+    func testTitleMatchesWholeNames() {
+        let anti = "rapp-probe - sotvault - A..."
+        XCTAssertFalse(titleMatches(anti, chat: "sotvault", rule: .window))
+        XCTAssertFalse(titleMatches(anti, chat: "Antigravity", rule: .window))
+        XCTAssertFalse(titleMatches(anti, chat: "rapp", rule: .window))
+        XCTAssertTrue(titleMatches(anti, chat: "rapp-probe", rule: .window))
+        XCTAssertTrue(titleMatches(anti, chat: "  RAPP-probe ", rule: .window))
+        XCTAssertTrue(titleMatches("Notion Style Blog Illustr...", chat: "Notion Style Blog Illustrations", rule: .window))
+        XCTAssertTrue(titleMatches("Notion Style Blog Illustr…", chat: "notion style blog illustrations", rule: .headingAfter("Claude")))
+        XCTAssertFalse(titleMatches("Notion Style Blog Illustr...", chat: "Notion Style", rule: .window))
+        XCTAssertFalse(titleMatches("ACC-2 回复测试", chat: "测试", rule: .headingAfter("Claude")))
+        XCTAssertTrue(titleMatches("ACC-2 回复测试", chat: "acc-2 回复测试", rule: .headingAfter("Claude")))
+        XCTAssertTrue(titleMatches("Weekly Plan", chat: "weekly plan", rule: .firstHeading))
+        XCTAssertFalse(titleMatches("Weekly Plan", chat: "plan", rule: .firstHeading))
+        // Only a window title is cut at " - ".
+        XCTAssertFalse(titleMatches("a - b", chat: "a", rule: .firstHeading))
+        XCTAssertTrue(titleMatches("a - b", chat: "a - b", rule: .firstHeading))
+        XCTAssertFalse(titleMatches("...", chat: "x", rule: .window))
+        XCTAssertFalse(titleMatches("Weekly Plan", chat: "", rule: .window))
+        XCTAssertFalse(titleMatches("Weekly Plan", chat: " \n\t", rule: .window))
     }
 }

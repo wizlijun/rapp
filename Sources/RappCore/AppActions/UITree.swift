@@ -6,6 +6,9 @@ public struct UINode: Equatable {
     public var name: String
     public var value: String
     public var children: [UINode]
+    /// The reader stopped early (too many elements, or too deep): parts of the window are missing, so nothing
+    /// read from it may be trusted. Set on the root by the host's reader.
+    public var cut = false
 
     public init(_ role: String, name: String = "", value: String = "", _ children: [UINode] = []) {
         self.role = role; self.name = name; self.value = value; self.children = children
@@ -122,9 +125,19 @@ public func sameMessage(_ written: String, _ wanted: String) -> Bool {
     return kept(written) == kept(wanted)
 }
 
-/// The conversation's title contains \`chat\` (case ignored). An empty \`chat\` matches nothing.
-public func titleMatches(_ title: String, chat: String) -> Bool {
+/// The conversation shown is the one named `chat`: whole names, case and surrounding blanks ignored. A window
+/// title (`TitleRule.window`, like `rapp-probe - sotvault - Antigravity`) is compared only up to its first
+/// " - ". A title the app cut short ("…" or "..." at the end) matches a name that starts with the part before
+/// the dots (that part must not be empty). An empty `chat` matches nothing.
+public func titleMatches(_ title: String, chat: String, rule: TitleRule) -> Bool {
     let c = chat.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !c.isEmpty else { return false }
-    return title.range(of: c, options: .caseInsensitive) != nil
+    var t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    if rule == .window, let dash = t.range(of: " - ") { t = String(t[..<dash.lowerBound]) }
+    for dots in ["...", "…"] where t.hasSuffix(dots) {
+        let start = t.dropLast(dots.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !start.isEmpty else { return false }
+        return c.lowercased().hasPrefix(start.lowercased())
+    }
+    return t.caseInsensitiveCompare(c) == .orderedSame
 }

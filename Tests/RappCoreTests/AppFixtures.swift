@@ -273,6 +273,8 @@ final class FakeDriver: AppDriver {
     /// Values handed out one per call; the last one repeats.
     var idle: [Double] = [600]
     var frontmost: [Bool] = [false]
+    /// Snapshot number n (1-based) comes back cut short (the reader hit its limits).
+    var cutSnapshot: (Int) -> Bool = { _ in false }
     /// Runs before snapshot number n (1-based) is built.
     var beforeSnapshot: ((Int) -> Void)?
     /// Runs after each action has taken effect.
@@ -282,7 +284,10 @@ final class FakeDriver: AppDriver {
     private(set) var calls: [FakeCall] = []
     private(set) var pauses: [Double] = []
     private(set) var snapshots = 0
-    private var focused = false
+    /// The input box has the keyboard focus (set by `focus`; a test may take it away).
+    var focused = false
+    /// Moved by pauses and by typing (16 ms a character, like the real key pairs 8 ms apart).
+    private(set) var clock: TimeInterval = 0
     private var hiddenSnapshotsLeft = 0
     /// Antigravity after a restore: typing goes nowhere until the app is activated once.
     private var restoredNotActivated = false
@@ -324,9 +329,13 @@ final class FakeDriver: AppDriver {
         snapshots += 1
         beforeSnapshot?(snapshots)
         guard hasWindow else { return nil }
-        guard hiddenSnapshotsLeft > 0 else { return window() }
-        hiddenSnapshotsLeft -= 1
-        return window().removingAll { $0.role == "AXTextArea" }
+        var w = window()
+        if hiddenSnapshotsLeft > 0 {
+            hiddenSnapshotsLeft -= 1
+            w = w.removingAll { $0.role == "AXTextArea" }
+        }
+        w.cut = cutSnapshot(snapshots)
+        return w
     }
 
     var isFrontmost: Bool { next(&frontmost) }
@@ -364,6 +373,7 @@ final class FakeDriver: AppDriver {
 
     func type(_ text: String) {
         record(.type(text)); defer { afterCall?(.type(text)) }
+        clock += Double(text.count) * 0.016
         guard focused, !restoredNotActivated, !typeIgnored else { return }
         var typed = lossy(text)
         if typeDropsAstral { typed = String(String.UnicodeScalarView(typed.unicodeScalars.filter { $0.value <= 0xFFFF })) }
@@ -384,7 +394,12 @@ final class FakeDriver: AppDriver {
         return true
     }
 
+    func now() -> TimeInterval { clock }
+
+    func isFocused(_ path: [Int]) -> Bool { focused && isInput(path) }
+
     func pause(_ seconds: Double) {
+        clock += seconds
         pauses.append(seconds)
         onPause?(seconds)
     }

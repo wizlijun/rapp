@@ -79,7 +79,7 @@ public func findAll(_ spec: NodeSpec, in root: UINode) -> [[Int]]     // 文档�
 public func node(at path: [Int], in root: UINode) -> UINode?
 public func readText(_ nodes: [UINode]) -> String
 public func sameMessage(_ written: String, _ wanted: String) -> Bool    // 按行比；\r\n 当 \n；只丢全是空白的行；其余一字不差
-public func titleMatches(_ title: String, chat: String) -> Bool         // 不分大小写的包含；chat 去空白后为空 → false
+public func titleMatches(_ title: String, chat: String, rule: TitleRule) -> Bool   // 整名比，见 Task 4「回话约定」；chat 去空白后为空 → false
 
 public enum WriteMethod: String { case setValue, type }
 public enum TitleRule: Equatable { case window, firstHeading, headingAfter(String) }
@@ -260,6 +260,50 @@ public func handleAppRequest(_ request: AppRequest, profiles: [AppProfile], host
 
 - [ ] **Step 1: 测试**（每条一个）：ls 不动任何窗口、版本照报、没权限时 `trusted:false`；未知 app → 12；verb 写错、缺字段、空白 text → 2；没权限、锁屏 → 3；没在运行 → 1；send 成功带对话名和 `wasMinimized`；send 失败时把自己还原的窗口最小化回去，人在用时不动，本来就没最小化的不动；send 的每种结果对上退出码；wait 等到 done（假时钟由 `pause` 推进）；wait 到时 16 且原因分两种；Grok 的 read 在回复 10 秒不变前不交正文；read 在忙时超时 16、不带正文；read 成功后按 `minimizeAfter` 最小化；最小化且人刚动过 → 10、没有 restore；还原过的失败回话带 `restored`；send、read 整段在锁里，wait 只有还原在锁里（假 host 记录每次 `pause` 时是否在锁里）。
 - [ ] **Step 2–5:** 跑失败（`--filter AppRequestTests`）→ 实现 → `--filter 'App.*Tests'` 全过、porting 过 → 提交 `feat(app): 一次请求的处理和退出码`。
+
+#### 回话约定（服务按这个读，2026-12-13 定）
+
+每个请求只回一行 JSON（标准输出），退出码见下表。所有回话都有 `ok`；失败的有 `error` 和中文 `detail`（`detail` 里不写要发的话和回复正文，只给人看，程序不要解析它）。
+
+| `error` | 退出码 | 什么时候 |
+| --- | --- | --- |
+| （成功） | 0 | |
+| `not_running` | 1 | app 没在运行 |
+| `no_window` | 1 | 没有窗口；发话途中窗口没了；等的时候连着 5 次读不到 |
+| `usage` | 2 | verb 不认识、缺字段、text 或 chat 全空白、秒数不对、标准输入解不出 |
+| `refused` | 2 | 这句话这个 app 发不了（空、多行、表情和生僻字） |
+| `permission` | 3 | 没有辅助功能权限 |
+| `locked` | 3 | 锁屏 |
+| `lock` | 3 | 等了 90 秒，另一个请求还占着这个 app |
+| `no_actions` | 3 | 数据文件缺了或坏了（`runApp` 自己回） |
+| `human` | 10 | 有人在用；框里有没发出去的字 |
+| `busy` | 11 | app 正在回答 |
+| `no_app` | 12 | 没有这个 app 的配方 |
+| `step` | 13 | 某一步核对不过 |
+| `chat` | 14 | 对话对不上（含还没开始的新对话） |
+| `switched` | 15 | 等的时候对话被切走 |
+| `foreign` | 15 | 我这句后面又多了一句别人的话 |
+| `timeout` | 16 | 到时还没说完 |
+
+字段：
+
+- **退出码 3** 都带 `retryable`：`lock`、`locked` 为 true（过一会儿可能就好），`permission`、`no_actions` 为 false。
+- **send / wait / read 过了公共前置以后**（找到配方、有权限、没锁屏、在运行、有窗口），成功失败都带 `restored`：这次请求有没有把最小化的窗口还原。
+- **`human`** 都带 `leftOurText`：true = 我们写进去的字还留在框里（按发送前有人进了 app；打字途中有人动了电脑），其余 false。
+- **发话某一步停下的**（`refused`、发话途中的 `no_window`、`chat`、`step`）带 `step`（`text` `window` `input` `chat` `write` `send`）、`result`（中文核对词）、`check`（同一个词的英文：`verified` `unverifiable` `noEffect` `partial` `rejected`）、`pressed`。**`pressed: true` = 已经按过发送、结果不明，绝不能重发**；只有 `step: "send"` 才可能为 true。
+- **`timeout`** 带 `answering`：true = 看到了我这句，而且后面有回复或忙标志（它还在答）；false = 没看到我这句，或看到了但还没有回复也没有忙标志。
+- **成功**：
+  - `ls`：`apps`（每个配方一条：`id` `name` `running` `version` `tested` `confirmEach`；在运行的再加 `chat` `minimized` `busy`，读不到或没权限时为 null；控件树没读全时 `busy` 为 null）、`trusted`。`version` 读不到或没在运行时为 null，不会是空字符串。
+  - `send`：`id` `title`（当时的对话名）`wasMinimized` `version`（读不到为 null）`tested` `confirmEach` `restored`。成功后窗口不最小化（接下来要 wait、read）。
+  - `wait`：`state`（`done` 或 `received`）、`restored`；不带正文。
+  - `read`：`state`、`reply`、`restored`。
+
+其他约定：
+- 对话名按整名比：都去掉首尾空白、不分大小写；窗口标题（Antigravity）只取第一个 ` - ` 前面那段；显示的名字以 `...` 或 `…` 结尾（被截断）时，`chat` 以前面那段开头就算对上。
+- 控件树太大（超过 30000 个节点或 80 层）没读全的那次读取不作数：`wait`/`read` 当作还没好接着看，`send` 在当前这一步停下，核对词「无法核实」。
+- `read`：本次还原过的窗口、或请求里 `minimizeAfter: true` 的，无论结果如何都最小化回去，除非此刻有人在用（60 秒内动过）。`wait` 只把自己还原的窗口放回去。
+- 逐字写入（Antigravity）每次打 16 个字，每段之前查一次：打字开始后有人动过电脑 → `human`、`leftOurText: true`，字留着不清；输入框没了焦点 → 清掉自己的字，`step: "write"`。
+- 同一个 app 的请求排队，最多等 90 秒。
 
 ### Task 5: 真实执行器和 `rapp-host app`
 

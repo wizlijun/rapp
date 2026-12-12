@@ -13,7 +13,7 @@ final class AppSendTests: XCTestCase {
 
     func testClaudeSendsWithOneSetValueAndOnePress() throws {
         let d = claude()
-        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
         XCTAssertEqual(r, .sent(title: "Weekend plan"))
         XCTAssertEqual(d.calls, [.setValue("Pack the tent"), .press])
         XCTAssertEqual(d.turns.last?.paragraphs, ["Pack the tent"])
@@ -28,9 +28,9 @@ final class AppSendTests: XCTestCase {
 
     func testAntigravitySendsByFocusTypePress() throws {
         let d = anti()
-        let r = performSend("Run the probe again", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
         XCTAssertEqual(r, .sent(title: antiTitle))
-        XCTAssertEqual(d.calls, [.focus, .type("Run the probe again"), .press])
+        XCTAssertEqual(d.calls, [.focus, .type("Run the probe"), .press])
     }
 
     func testAntigravityMultilineOrEmojiTouchesNothing() throws {
@@ -48,16 +48,16 @@ final class AppSendTests: XCTestCase {
     func testAntigravityStaleValueWithAnEmptyBoxSendsNormally() throws {
         let d = anti()
         d.staleValue = "半句话"
-        let r = performSend("Run the probe again", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
         XCTAssertEqual(r, .sent(title: antiTitle))
-        XCTAssertEqual(d.calls, [.focus, .type("Run the probe again"), .press])
+        XCTAssertEqual(d.calls, [.focus, .type("Run the probe"), .press])
     }
 
     func testAntigravityDraftOnlyInTheChildrenIsSomeonesWords() throws {
         let d = anti()
         d.input = "半句话"
         d.staleValue = ""
-        let r = performSend("Run the probe again", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
         XCTAssertEqual(r, .humanBusy("输入框里有没发出去的字"))
         XCTAssertEqual(d.calls, [])
         XCTAssertEqual(d.input, "半句话")
@@ -65,12 +65,12 @@ final class AppSendTests: XCTestCase {
 
     func testAntigravityReadBackUsesTheChildrenNotAStaleValue() throws {
         let d = anti()
-        d.staleValue = "Run the probe again"
+        d.staleValue = "Run the probe"
         d.typeIgnored = true
-        let r = performSend("Run the probe again", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
         guard case .failed(.write, .noEffect, _) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(d.calls, [
-            .focus, .type("Run the probe again"), .activateAndReturn, .focus, .type("Run the probe again"),
+            .focus, .type("Run the probe"), .activateAndReturn, .focus, .type("Run the probe"),
         ])
     }
 
@@ -78,11 +78,11 @@ final class AppSendTests: XCTestCase {
         let d = anti()
         d.staleValue = "半句话"
         d.lossyWrites = 1
-        let r = performSend("Run the probe again", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
         XCTAssertEqual(r, .sent(title: antiTitle))
         XCTAssertEqual(d.calls, [
-            .focus, .type("Run the probe again"), .focus, .backspace(18),
-            .activateAndReturn, .focus, .type("Run the probe again"), .press,
+            .focus, .type("Run the probe"), .focus, .backspace(12),
+            .activateAndReturn, .focus, .type("Run the probe"), .press,
         ])
     }
 
@@ -106,13 +106,13 @@ final class AppSendTests: XCTestCase {
     func testBusyAppWritesNothing() throws {
         let d = claude()
         d.busy = true
-        XCTAssertEqual(performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d), .appBusy)
+        XCTAssertEqual(performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d), .appBusy)
         XCTAssertEqual(d.calls, [])
     }
 
     func testHalfSentenceInBoxStaysAndNothingIsWritten() throws {
         let d = claude(input: "Also bring the")
-        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
         XCTAssertEqual(r, .humanBusy("输入框里有没发出去的字"))
         XCTAssertEqual(d.calls, [])
         XCTAssertEqual(d.input, "Also bring the")
@@ -122,7 +122,7 @@ final class AppSendTests: XCTestCase {
         let d = claude()
         d.frontmost = [true]
         d.idle = [5]
-        guard case .humanBusy = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        guard case .humanBusy = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
         else { return XCTFail() }
         XCTAssertEqual(d.calls, [])
     }
@@ -130,7 +130,7 @@ final class AppSendTests: XCTestCase {
     func testNoWindowFailsAtWindow() throws {
         let d = claude()
         d.hasWindow = false
-        guard case .failed(.window, .rejected, _) = performSend("Hi", chat: "weekend", profile: try claudeProfile(), driver: d)
+        guard case .failed(.window, .rejected, _) = performSend("Hi", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
         else { return XCTFail() }
         XCTAssertEqual(d.calls, [])
     }
@@ -141,7 +141,7 @@ final class AppSendTests: XCTestCase {
         let d = claude()
         d.isMinimized = true
         d.idle = [5]
-        guard case .humanBusy = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        guard case .humanBusy = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
         else { return XCTFail() }
         XCTAssertEqual(d.calls, [])
         XCTAssertTrue(d.isMinimized)
@@ -150,15 +150,15 @@ final class AppSendTests: XCTestCase {
     func testMinimizedAndIdleRestoresThenAntigravityActivatesBeforeTyping() throws {
         let d = anti()
         d.isMinimized = true
-        let r = performSend("Run the probe again", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
         XCTAssertEqual(r, .sent(title: antiTitle))
-        XCTAssertEqual(d.calls, [.restore, .activateAndReturn, .focus, .type("Run the probe again"), .press])
+        XCTAssertEqual(d.calls, [.restore, .activateAndReturn, .focus, .type("Run the probe"), .press])
     }
 
     func testMinimizedAndIdleRestoresClaudeWithoutActivating() throws {
         let d = claude()
         d.isMinimized = true
-        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
         XCTAssertEqual(r, .sent(title: "Weekend plan"))
         XCTAssertEqual(d.calls, [.restore, .setValue("Pack the tent"), .press])
     }
@@ -167,7 +167,7 @@ final class AppSendTests: XCTestCase {
         let d = claude()
         d.isMinimized = true
         d.hideInputAfterRestore = 2
-        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
         XCTAssertEqual(r, .sent(title: "Weekend plan"))
         XCTAssertEqual(d.calls, [.restore, .setValue("Pack the tent"), .press])
         XCTAssertEqual(d.pauses.filter { $0 == 1 }.count, 3)
@@ -177,7 +177,7 @@ final class AppSendTests: XCTestCase {
         let d = claude()
         d.isMinimized = true
         d.hideInputAfterRestore = 100
-        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
         guard case .failed(.input, .rejected, _) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(d.calls, [.restore])
         XCTAssertEqual(d.pauses, [1, 1, 1, 1, 1])
@@ -187,7 +187,7 @@ final class AppSendTests: XCTestCase {
         let d = anti()
         d.isMinimized = true
         d.idle = [600, 5]
-        guard case .humanBusy = performSend("Run the probe again", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        guard case .humanBusy = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
         else { return XCTFail() }
         XCTAssertEqual(d.calls, [.restore])
     }
@@ -198,7 +198,7 @@ final class AppSendTests: XCTestCase {
         var p = try claudeProfile()
         p.input.text = "Write your prompt"
         let d = claude()
-        guard case .failed(.input, .rejected, _) = performSend("Pack the tent", chat: "weekend", profile: p, driver: d)
+        guard case .failed(.input, .rejected, _) = performSend("Pack the tent", chat: "Weekend plan", profile: p, driver: d)
         else { return XCTFail() }
         XCTAssertEqual(d.calls, [])
     }
@@ -206,7 +206,7 @@ final class AppSendTests: XCTestCase {
     func testSetValueRefusedFailsAtWrite() throws {
         let d = claude()
         d.setValueFails = true
-        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
         guard case .failed(.write, .noEffect, _) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(d.calls, [.setValue("Pack the tent")])
     }
@@ -215,7 +215,7 @@ final class AppSendTests: XCTestCase {
         let d = claude()
         d.lossyWrites = 1
         d.afterCall = { [unowned d] call in if call == .setValue("") { d.hasWindow = false } }
-        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
         guard case .failed(.write, .unverifiable, let why) = r else { return XCTFail("\(r)") }
         XCTAssertTrue(why.contains("读不到"), why)
         XCTAssertEqual(d.calls, [.setValue("Pack the tent"), .setValue("")])
@@ -224,7 +224,7 @@ final class AppSendTests: XCTestCase {
     func testFocusRefusedMeansNoTyping() throws {
         let d = anti()
         d.focusFails = true
-        let r = performSend("Run the probe again", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
         guard case .failed(.write, .noEffect, _) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(d.calls, [.focus])
     }
@@ -232,7 +232,7 @@ final class AppSendTests: XCTestCase {
     func testLostCharactersAreClearedAndNotSent() throws {
         let d = claude()
         d.lossyWrites = 1
-        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
         guard case .failed(.write, .noEffect, _) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(d.calls, [.setValue("Pack the tent"), .setValue("")])
         XCTAssertEqual(d.input, "")
@@ -241,22 +241,22 @@ final class AppSendTests: XCTestCase {
     func testAntigravityRewritesOnceAndSends() throws {
         let d = anti()
         d.lossyWrites = 1
-        let r = performSend("Run the probe again", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
         XCTAssertEqual(r, .sent(title: antiTitle))
         XCTAssertEqual(d.calls, [
-            .focus, .type("Run the probe again"), .focus, .backspace(18),
-            .activateAndReturn, .focus, .type("Run the probe again"), .press,
+            .focus, .type("Run the probe"), .focus, .backspace(12),
+            .activateAndReturn, .focus, .type("Run the probe"), .press,
         ])
     }
 
     func testAntigravityRewriteThatFailsAgainIsClearedAndNotSent() throws {
         let d = anti()
         d.lossyWrites = 2
-        let r = performSend("Run the probe again", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
         guard case .failed(.write, .noEffect, _) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(d.calls, [
-            .focus, .type("Run the probe again"), .focus, .backspace(18),
-            .activateAndReturn, .focus, .type("Run the probe again"), .focus, .backspace(18),
+            .focus, .type("Run the probe"), .focus, .backspace(12),
+            .activateAndReturn, .focus, .type("Run the probe"), .focus, .backspace(12),
         ])
         XCTAssertEqual(d.input, "")
     }
@@ -265,10 +265,10 @@ final class AppSendTests: XCTestCase {
         let d = anti()
         d.lossyWrites = 1
         d.backspaceIgnored = true
-        let r = performSend("Run the probe again", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
         guard case .failed(.write, .partial, let why) = r else { return XCTFail("\(r)") }
         XCTAssertTrue(why.contains("输入框里还留着字"), why)
-        XCTAssertEqual(d.calls, [.focus, .type("Run the probe again"), .focus, .backspace(18)])
+        XCTAssertEqual(d.calls, [.focus, .type("Run the probe"), .focus, .backspace(12)])
     }
 
     func testSomeoneElsesWordsInTheBoxAreNotClearedAndPartial() throws {
@@ -276,7 +276,7 @@ final class AppSendTests: XCTestCase {
         d.afterCall = { [unowned d] call in
             if call == .setValue("Pack the tent") { d.input = "Wait— " + d.input }
         }
-        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
         guard case .failed(.write, .partial, _) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(d.calls, [.setValue("Pack the tent")])
         XCTAssertEqual(d.input, "Wait— Pack the tent")
@@ -285,10 +285,10 @@ final class AppSendTests: XCTestCase {
     func testNoSendButtonFailsAtSendWithoutRewriting() throws {
         let d = anti()
         d.showSendButton = false
-        let r = performSend("Run the probe again", chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        let r = performSend("Run the probe", chat: "rapp-probe", profile: try antiProfile(), driver: d)
         guard case .failed(.send, .rejected, let why) = r else { return XCTFail("\(r)") }
         XCTAssertTrue(why.contains("找不到发送按钮"), why)
-        XCTAssertEqual(d.calls, [.focus, .type("Run the probe again"), .focus, .backspace(19)])
+        XCTAssertEqual(d.calls, [.focus, .type("Run the probe"), .focus, .backspace(13)])
         XCTAssertEqual(d.input, "")
     }
 
@@ -299,7 +299,7 @@ final class AppSendTests: XCTestCase {
         d.afterCall = { [unowned d] call in
             if call == .setValue("Pack the tent") { d.title = "Budget" }
         }
-        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
         guard case .failed(.chat, .rejected, let why) = r else { return XCTFail("\(r)") }
         XCTAssertTrue(why.contains("Budget"), why)
         XCTAssertEqual(d.calls, [.setValue("Pack the tent"), .setValue("")])
@@ -311,8 +311,8 @@ final class AppSendTests: XCTestCase {
         d.afterCall = { [unowned d] call in
             if call == .setValue("Pack the tent") { d.frontmost = [true]; d.idle = [2] }
         }
-        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
-        XCTAssertEqual(r, .humanBusy("有人正在用这个应用，没有按发送。要发的字还留在输入框里"))
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r, .humanBusy("有人正在用这个应用，没有按发送。要发的字还留在输入框里", leftOurText: true))
         XCTAssertEqual(d.calls, [.setValue("Pack the tent")])
         XCTAssertEqual(d.input, "Pack the tent")
     }
@@ -322,8 +322,8 @@ final class AppSendTests: XCTestCase {
         d.afterCall = { [unowned d] call in
             if call == .setValue("Pack the tent") { d.title = "Budget"; d.frontmost = [true]; d.idle = [2] }
         }
-        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
-        XCTAssertEqual(r, .humanBusy("有人正在用这个应用，没有按发送。要发的字还留在输入框里"))
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
+        XCTAssertEqual(r, .humanBusy("有人正在用这个应用，没有按发送。要发的字还留在输入框里", leftOurText: true))
         XCTAssertEqual(d.calls, [.setValue("Pack the tent")])
         XCTAssertEqual(d.input, "Pack the tent")
     }
@@ -332,7 +332,7 @@ final class AppSendTests: XCTestCase {
         let d = claude()
         // Snapshot 1: the first look; 2: the read-back after writing; 3: the look just before pressing.
         d.beforeSnapshot = { [unowned d] n in if n == 3 { d.showSendButton = false } }
-        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
         guard case .failed(.write, .noEffect, _) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(d.calls, [.setValue("Pack the tent"), .setValue("")])
         XCTAssertEqual(d.input, "")
@@ -341,8 +341,8 @@ final class AppSendTests: XCTestCase {
     func testNoMessageAfterPressIsUnverifiableAndPressedOnce() throws {
         let d = claude()
         d.pressAddsTurn = false
-        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
-        guard case .failed(.send, .unverifiable, _) = r else { return XCTFail("\(r)") }
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
+        guard case .unconfirmed(.unverifiable, _) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(d.calls, [.setValue("Pack the tent"), .press])
         XCTAssertEqual(d.pauses.filter { $0 == 0.5 }.count, 20)
     }
@@ -351,8 +351,8 @@ final class AppSendTests: XCTestCase {
         let d = claude()
         d.pressAddsTurn = false
         d.pressClearsBox = false
-        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
-        guard case .failed(.send, .noEffect, _) = r else { return XCTFail("\(r)") }
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
+        guard case .unconfirmed(.noEffect, _) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(d.calls, [.setValue("Pack the tent"), .press, .setValue("")])
         XCTAssertEqual(d.input, "")
     }
@@ -362,7 +362,7 @@ final class AppSendTests: XCTestCase {
         d.pressAddsTurn = false
         d.onPause = { [unowned d] _ in d.turns[1].paragraphs[0] += " And more." }
         let r = performSend("Where do we camp?", chat: "test", profile: try grokProfile(), driver: d)
-        guard case .failed(.send, .unverifiable, let why) = r else { return XCTFail("\(r)") }
+        guard case .unconfirmed(.unverifiable, let why) = r else { return XCTFail("\(r)") }
         XCTAssertTrue(why.contains("输入框空了"), why)
         XCTAssertEqual(d.calls, [.setValue("Where do we camp?"), .press])
     }
@@ -372,7 +372,7 @@ final class AppSendTests: XCTestCase {
             (mine: true, paragraphs: ["And the stove?"]), (mine: false, paragraphs: ["Bring the small one."]),
         ])
         d.keepLastTurns = 4
-        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
         XCTAssertEqual(r, .sent(title: "Weekend plan"))
         XCTAssertEqual(d.calls, [.setValue("Pack the tent"), .press])
     }
@@ -380,15 +380,15 @@ final class AppSendTests: XCTestCase {
     func testSameWordsResentWithTheOldReplyStillShownAndNothingNewIsNotSent() throws {
         let d = claude()
         d.pressAddsTurn = false
-        let r = performSend("Where do we camp?", chat: "weekend", profile: try claudeProfile(), driver: d)
-        guard case .failed(.send, .unverifiable, _) = r else { return XCTFail("\(r)") }
+        let r = performSend("Where do we camp?", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
+        guard case .unconfirmed(.unverifiable, _) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(d.calls, [.setValue("Where do we camp?"), .press])
     }
 
     func testSameWordsResentWithTheOldTurnDroppedAndItsReplyGoneIsSent() throws {
         let d = claude()
         d.keepLastTurns = 2
-        let r = performSend("Where do we camp?", chat: "weekend", profile: try claudeProfile(), driver: d)
+        let r = performSend("Where do we camp?", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
         XCTAssertEqual(r, .sent(title: "Weekend plan"))
         XCTAssertEqual(d.calls, [.setValue("Where do we camp?"), .press])
     }
@@ -397,10 +397,95 @@ final class AppSendTests: XCTestCase {
         let p = try claudeProfile()
         let quiet = claude()
         quiet.pressAddsTurn = false
-        guard case .failed(.send, .unverifiable, _) = performSend("Where do we camp?", chat: "weekend", profile: p, driver: quiet)
+        guard case .unconfirmed(.unverifiable, _) = performSend("Where do we camp?", chat: "Weekend plan", profile: p, driver: quiet)
         else { return XCTFail() }
 
         let shown = claude()
-        XCTAssertEqual(performSend("Where do we camp?", chat: "weekend", profile: p, driver: shown), .sent(title: "Weekend plan"))
+        XCTAssertEqual(performSend("Where do we camp?", chat: "Weekend plan", profile: p, driver: shown), .sent(title: "Weekend plan"))
+    }
+
+    // MARK: - Final review fixes
+
+    /// 40 characters: three chunks of 16, 16 and 8.
+    private let long = "Run the probe again and tell me the time"
+
+    func testTypingChunksAreSixteenCharactersALineBreakCountsAsOne() {
+        XCTAssertEqual(typingChunks(long), ["Run the probe ag", "ain and tell me ", "the time"])
+        XCTAssertEqual(typingChunks("123456789012345\r\nabc"), ["123456789012345\r\n", "abc"])
+        XCTAssertEqual(typingChunks("123456789012345\nab"), ["123456789012345\n", "ab"])
+        XCTAssertEqual(typingChunks("一二三四五六七八九十一二三四五六七"), ["一二三四五六七八九十一二三四五六", "七"])
+        XCTAssertEqual(typingChunks("short"), ["short"])
+    }
+
+    func testAntigravityTypesInChunksOfSixteen() throws {
+        let d = anti()
+        let r = performSend(long, chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        XCTAssertEqual(r, .sent(title: antiTitle))
+        XCTAssertEqual(d.calls, [.focus, .type("Run the probe ag"), .type("ain and tell me "), .type("the time"), .press])
+    }
+
+    func testPersonActingMidTypingStopsAfterTheFirstChunkAndLeavesIt() throws {
+        let d = anti()
+        // A key or click 0.1 s ago: after typing started (16 characters take 0.256 s).
+        d.afterCall = { [unowned d] call in if case .type = call { d.idle = [0.1] } }
+        let r = performSend(long, chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        guard case .humanBusy(let why, leftOurText: true) = r else { return XCTFail("\(r)") }
+        XCTAssertTrue(why.contains("留在输入框里"), why)
+        XCTAssertEqual(d.calls, [.focus, .type("Run the probe ag")])
+        XCTAssertEqual(d.input, "Run the probe ag")
+    }
+
+    func testFocusLostMidTypingStopsAndClears() throws {
+        let d = anti()
+        d.afterCall = { [unowned d] call in if case .type = call { d.focused = false } }
+        let r = performSend(long, chat: "rapp-probe", profile: try antiProfile(), driver: d)
+        guard case .failed(.write, _, let why) = r else { return XCTFail("\(r)") }
+        XCTAssertTrue(why.contains("焦点"), why)
+        XCTAssertEqual(d.calls, [.focus, .type("Run the probe ag"), .focus, .backspace(16)])
+        XCTAssertEqual(d.input, "")
+    }
+
+    func testCutWindowAtTheFirstLookIsUnverifiableAndTouchesNothing() throws {
+        let d = claude()
+        d.cutSnapshot = { _ in true }
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
+        guard case .failed(.window, .unverifiable, _) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [])
+    }
+
+    func testCutReadBackIsUnverifiableAndNothingIsPressedOrCleared() throws {
+        let d = claude()
+        d.cutSnapshot = { $0 >= 2 }
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
+        guard case .failed(.write, .unverifiable, _) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [.setValue("Pack the tent")])
+    }
+
+    func testCutLookJustBeforePressIsUnverifiableAndNotPressed() throws {
+        let d = claude()
+        // 1: first look; 2: read-back; 3: the look just before pressing; then clearing reads a whole window.
+        d.cutSnapshot = { $0 == 3 }
+        let r = performSend("Pack the tent", chat: "Weekend plan", profile: try claudeProfile(), driver: d)
+        guard case .failed(.write, .unverifiable, _) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(d.calls, [.setValue("Pack the tent"), .setValue("")])
+        XCTAssertEqual(d.input, "")
+    }
+
+    func testPartOfTheNameIsNotTheConversation() throws {
+        let d = claude()
+        let r = performSend("Pack the tent", chat: "weekend", profile: try claudeProfile(), driver: d)
+        guard case .failed(.chat, .rejected, let why) = r else { return XCTFail("\(r)") }
+        XCTAssertTrue(why.contains("Weekend plan") && why.contains("写全"), why)
+        XCTAssertEqual(d.calls, [])
+    }
+
+    func testCutAntigravityTitleMatchesTheStartOfTheName() throws {
+        let d = FakeDriver(.anti, title: "Notion Style Blog Illustr...", turns: history)
+        let r = performSend("Run the probe", chat: "Notion Style Blog Illustrations", profile: try antiProfile(), driver: d)
+        XCTAssertEqual(r, .sent(title: "Notion Style Blog Illustr..."))
+        let other = anti()
+        guard case .failed(.chat, .rejected, _) = performSend("Run the probe", chat: "sotvault", profile: try antiProfile(), driver: other)
+        else { return XCTFail() }
+        XCTAssertEqual(other.calls, [])
     }
 }

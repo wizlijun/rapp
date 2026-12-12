@@ -2,7 +2,8 @@ import Foundation
 
 /// Where waiting for a reply stands after one look at the window.
 public enum WatchState: Equatable {
-    /// Not there yet: no reply, the app is busy, the reply is still changing, or the name cannot be read.
+    /// Not there yet: no reply, the app is busy, the reply is still changing, the name cannot be read, or the
+    /// read of the window was cut short.
     case running
     /// The app shows no busy sign and the reply stayed the same for three counted reads.
     case done(String)
@@ -39,8 +40,10 @@ public struct ReplyWatch {
     }
 
     public mutating func observe(_ window: UINode, at time: TimeInterval) -> WatchState {
+        // A read cut short may miss the busy sign or part of the reply: it never counts.
+        guard !window.cut else { reset(); return .running }
         guard let title = profile.conversationTitle(in: window) else { reset(); return .running }
-        guard titleMatches(title, chat: chat) else { reset(); return .otherChat(title) }
+        guard titleMatches(title, chat: chat, rule: profile.title) else { reset(); return .otherChat(title) }
         let reply: String
         switch replyAfter(sent, in: turns(window, profile: profile)) {
         case .foreign: return .foreign

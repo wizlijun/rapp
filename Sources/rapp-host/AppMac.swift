@@ -98,8 +98,7 @@ final class MacAppDriver: AppDriver {
         for _ in 0..<3 {
             AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
             pause(0.2)
-            if boolAttribute(e, kAXFocusedAttribute) == true { return true }
-            if let focused = elementAttribute(ax.app, kAXFocusedUIElementAttribute), CFEqual(focused, e) { return true }
+            if isFocused(path) { return true }
         }
         return false
     }
@@ -133,6 +132,16 @@ final class MacAppDriver: AppDriver {
     }
 
     func pause(_ seconds: Double) { spinRunLoop(seconds) }
+
+    func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    /// The element reads as focused, or the app's focused element is it.
+    func isFocused(_ path: [Int]) -> Bool {
+        guard let e = ax.element(at: path) else { return false }
+        if boolAttribute(e, kAXFocusedAttribute) == true { return true }
+        guard let focused = elementAttribute(ax.app, kAXFocusedUIElementAttribute) else { return false }
+        return CFEqual(focused, e)
+    }
 
     private func key(_ code: CGKeyCode, flags: CGEventFlags) {
         for down in [true, false] {
@@ -175,16 +184,12 @@ final class MacAppHost: AppHost {
 
     func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
 
-    /// Waits for the lock file; nil only when it cannot be opened or locked.
+    /// Waits up to `appLockWaitSeconds` for the lock file; nil when it stays taken or cannot be opened.
     func exclusive<T>(_ profile: AppProfile, _ body: () -> T) -> T? {
         let root = DataPaths.root(env: ProcessInfo.processInfo.environment,
                                   home: FileManager.default.homeDirectoryForCurrentUser)
         let file = root.appendingPathComponent("local/app-\(profile.id).lock")
-        do {
-            return try FileLock.exclusive(at: file) { body() }
-        } catch {
-            return nil
-        }
+        return try? FileLock.exclusive(at: file, waitingAtMost: appLockWaitSeconds) { body() }
     }
 
     /// The first copy not quitting. The run loop runs once per request first, so the list is current.
