@@ -88,9 +88,11 @@ String toolOf(List<String> start) {
   return base.toLowerCase().endsWith('.exe') && base.length > 4 ? base.substring(0, base.length - 4).toLowerCase() : base;
 }
 
-/// Antigravity's default session settings override: keeps the Host out of `always-proceed` even when the user's own
-/// `~/.gemini/antigravity-cli/settings.json` sets it.
-const agyDefaultSettings = '{"toolPermission":"proceed-in-sandbox"}';
+/// Antigravity's default session settings override for a Host: keeps the Host out of `always-proceed` even when
+/// `~/.gemini/antigravity-cli/settings.json` sets it, turns off agy's terminal sandbox so `rapp` can reach local IPC,
+/// auto-approves workspace edits (`accept-edits`) and `rapp` commands, and asks before any other shell command.
+const agyDefaultSettings =
+    '{"agentMode":"accept-edits","enableTerminalSandbox":false,"toolPermission":"request-review","permissions":{"allow":["command(rapp)"]}}';
 
 /// The default start command for AI tool [program].
 List<String> defaultStartFor(String program) =>
