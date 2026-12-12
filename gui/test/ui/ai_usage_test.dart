@@ -184,6 +184,29 @@ void main() {
       expect(textOf(tester, 'ai-window-agy-gemini'), isNot(contains('最后刷新')));
     });
 
+    testWidgets('概览 of Claude without a 5-hour reading still has the 5 小时 row (SF-261212-16)', (tester) async {
+      final m = aiSnapshot();
+      ((m['subscriptions'] as List)[0] as Map)
+        ..['plan'] = 'claude-pro'
+        ..['windows'] = [
+          {'kind': 'week', 'used_pct': 41, 'resets_at': 1796400000, 'read_at': 1796113900, 'level': 'ok'},
+        ];
+      ai.usage = AiUsage.fromJson(m);
+      await show(tester);
+      expect(find.text('Claude · Pro'), findsOneWidget);
+      expect(textOf(tester, 'ai-window-claude-5h'), '还没读到');
+      expect(textOf(tester, 'ai-window-claude-week'), startsWith('用了 41%'));
+      // Codex has no such row of its own: only Claude is known to count 5 hours.
+      ((m['subscriptions'] as List)[1] as Map)['windows'] = [
+        {'kind': 'week', 'used_pct': 18, 'resets_at': 1796400000, 'read_at': 1796113000, 'level': 'ok'},
+      ];
+      ai
+        ..usage = AiUsage.fromJson(m)
+        ..notifyListeners();
+      await tester.pump();
+      expect(find.byKey(const Key('ai-window-codex-5h')), findsNothing);
+    });
+
     testWidgets('概览 says when the numbers were last refreshed, and that they stopped coming', (tester) async {
       await show(tester);
       expect(textOf(tester, 'ai-fresh'), '最后刷新 ${aiClock(now)}');

@@ -274,6 +274,18 @@ class AiOverviewTab extends StatelessWidget {
         if (rows.length > 1 && reads.length == 1 && aiStaleWord(reads.single, now) != null) {
           header = '  最后刷新 ${aiRefreshWord(reads.single!, now)}（${aiStaleWord(reads.single, now)}）';
         }
+        // Claude counts 5 hours on every plan: a reading without that window still has its row (SF-261212-16).
+        if (s.provider == 'claude' && !s.windows.any((w) => w.kind == '5h' && w.model == null)) {
+          lines.add(Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Row(children: [
+              SizedBox(width: 92, child: Text(aiWindowName('5h'), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted)),
+              AiBar(used: 0, on: t.muted, off: t.line),
+              const SizedBox(width: 8),
+              Expanded(child: Text('还没读到', key: const Key('ai-window-claude-5h'), style: muted)),
+            ]),
+          ));
+        }
         for (final (model, ws) in rows) {
           final top = ws.reduce((a, b) => b.used > a.used ? b : a);
           final read = readOf(top);
