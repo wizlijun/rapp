@@ -1,0 +1,104 @@
+
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none}
+html,body{height:100%;overflow:hidden;background:#000}
+/* 颜色照 gui/lib/ui/tokens.dart。框的样子照 Omarchy 的 hyprlock.conf: 650x100, 描边 4, 直角, JetBrains Mono */
+.matrix{--bg:#020A04;--inner:rgba(2,10,4,.8);--raise:#07200F;--line:#176A33;--text:#7DFF9E;--muted:#3FBF68;--on:#B6FFC8;--check:#F2FFF5;--danger:#FF5C5C;--tint:rgba(125,255,158,.17);--glow:rgba(182,255,200,.6);--tg:0 0 6px rgba(125,255,158,.45);--r:0px}
+.avatar{--bg:#0C1418;--inner:rgba(12,20,24,.8);--raise:#13222A;--line:rgba(150,225,255,.45);--text:#E9FAFF;--muted:#93C9DD;--on:#6FE3FF;--check:#FF9A3D;--danger:#FF6B6B;--tint:rgba(255,154,61,.13);--glow:rgba(111,227,255,.6);--tg:none;--r:4px}
+#stage{position:absolute;left:0;top:0;width:1366px;height:1024px;overflow:hidden;background:var(--bg);color:var(--text);font-family:'JBM','SF Mono',Menlo,'PingFang SC',monospace;text-shadow:var(--tg);transform-origin:0 0}
+#stage.phone{width:390px;height:844px}
+svg{display:block;overflow:visible}
+/* 模糊的底: 主题色上几团很淡的光, 看不到 app 里的任何内容 */
+.wall{position:absolute;inset:-80px;filter:blur(60px);pointer-events:none;background:radial-gradient(34% 30% at 24% 28%,var(--tint),transparent 100%),radial-gradient(30% 34% at 78% 22%,var(--tint),transparent 100%),radial-gradient(40% 30% at 58% 84%,var(--tint),transparent 100%)}
+.ui{position:absolute;inset:0}
+
+.field{position:absolute;left:358px;top:462px;width:650px;height:100px;border:4px solid var(--text);border-radius:var(--r);background:var(--inner);display:flex;align-items:center;justify-content:center;cursor:text;transition:top .35s cubic-bezier(.2,.8,.2,1),border-color .2s}
+.ph{font-size:26px;color:var(--muted);white-space:nowrap}
+.dots{display:flex;gap:16px}
+.dot{width:24px;height:24px;border-radius:50%;background:var(--text);animation:in .18s ease-out}
+@keyframes in{from{transform:scale(0)}}
+.bio{position:absolute;right:14px;top:50%;margin-top:-30px;width:60px;height:60px;background:none;border:0;color:var(--muted);cursor:pointer;display:flex;align-items:center;justify-content:center}
+.bio svg{width:38px;height:38px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+.cap{position:absolute;left:0;right:0;top:422px;text-align:center;font-size:18px;color:var(--muted);white-space:nowrap;transition:top .35s cubic-bezier(.2,.8,.2,1)}
+.below{position:absolute;left:0;right:0;top:576px;display:flex;justify-content:center}
+.link{background:none;border:0;font:inherit;font-size:16px;color:var(--muted);text-shadow:var(--tg);height:48px;padding:0 18px;cursor:pointer;white-space:nowrap}
+.link.u{text-decoration:underline;text-underline-offset:5px}
+.bad .field,.wait .field{border-color:var(--danger)}
+.bad .ph,.wait .ph{color:var(--danger);font-style:italic;text-shadow:none}
+.checking .field{border-color:var(--check);box-shadow:0 0 28px var(--glow)}
+.checking .dot{background:var(--check)}
+.shake .field{animation:shake .4s}
+@keyframes shake{20%,60%{translate:-14px 0}40%,80%{translate:14px 0}}
+.drain{position:absolute;left:-4px;bottom:-14px;height:4px;background:var(--danger)}
+
+/* 屏上数字键盘 */
+.pad{position:absolute;display:flex;flex-direction:column;align-items:center;transition:transform .35s cubic-bezier(.2,.8,.2,1),opacity .25s}
+.pad:not(.up){opacity:0;pointer-events:none;transform:translateY(60px)}
+.keys{display:grid}
+.key{display:flex;align-items:center;justify-content:center;background:var(--inner);border:2px solid var(--line);border-radius:var(--r);color:var(--text);font:inherit;font-size:34px;text-shadow:var(--tg);cursor:pointer;touch-action:manipulation;transition:background .25s,box-shadow .25s}
+.key.hit{background:var(--tint);border-color:var(--on);box-shadow:0 0 22px var(--glow);transition:none}
+.key.fn{border-color:transparent;background:none;color:var(--muted);font-size:15px}
+.key.fn svg{width:34px;height:34px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+.wait .pad .key{opacity:.22;pointer-events:none}
+
+/* ---- A 原味: 键盘从底部中间升起, 框往上让 ---- */
+.va.kb .field{top:310px}.va.kb .cap{top:270px}.va.kb .below{top:424px}
+.va .pad{left:459px;bottom:28px;width:448px}
+.va .keys{grid-template-columns:repeat(3,140px);grid-auto-rows:92px;gap:14px}
+.va .pad .link{margin-top:8px}
+
+/* ---- B 右手: 框不动, 键盘停在右下角拇指边上; 描边流光 ---- */
+.vb .pad{right:28px;bottom:20px;width:320px}
+.vb .keys{grid-template-columns:repeat(3,100px);grid-auto-rows:86px;gap:10px}
+.vb .pad:not(.up){transform:translate(60px,40px)}
+.vb .pad .link{margin-top:2px}
+.flow{position:absolute;inset:-2px;width:calc(100% + 4px);height:calc(100% + 4px);pointer-events:none}
+.flow rect{fill:none;stroke:var(--check);stroke-width:4;stroke-linecap:square;stroke-dasharray:14 86;filter:drop-shadow(0 0 7px var(--glow));animation:flow 3.2s linear infinite}
+.matrix .flow rect{stroke:#fff}
+@keyframes flow{from{stroke-dashoffset:62}to{stroke-dashoffset:-38}}
+.checking .flow rect{animation:fill .4s ease-out forwards}
+@keyframes fill{from{stroke-dasharray:14 86}to{stroke-dasharray:100 0}}
+.bad .flow,.wait .flow{display:none}
+
+/* ---- C 抽屉: 键盘从框的下沿拉出来, 和框一样宽; 顶上有时间和设备名 ---- */
+.clock{position:absolute;left:0;right:0;top:64px;text-align:center}
+.clock b{display:block;font-size:84px;font-weight:400;line-height:96px}
+.clock span{display:block;font-size:17px;color:var(--muted);margin-top:4px}
+.vc.kb .field{top:300px}.vc.kb .cap{top:260px}.vc .below{top:576px}.vc.kb .below{display:none}
+.vc .pad{left:358px;top:396px;width:650px;border:4px solid var(--text);background:var(--inner);border-radius:var(--r);clip-path:inset(0 0 0 0);transition:clip-path .35s,opacity .25s}
+.vc .pad:not(.up){transform:none;clip-path:inset(0 0 100% 0)}
+.vc.bad .pad,.vc.wait .pad{border-color:var(--danger)}
+.vc .keys{grid-template-columns:repeat(5,1fr);grid-auto-rows:108px;width:100%}
+.vc .key{border-width:0 2px 2px 0;border-radius:0}.vc .key:nth-child(5n){border-right-width:0}
+.vc .row{display:flex;justify-content:space-between;width:100%;padding:6px 14px}
+.vc .row .link{min-width:120px;height:60px}
+
+/* ---- 手机竖屏 ---- */
+.phone .field{left:24px;width:342px;height:68px;top:388px;border-width:3px}
+.phone .ph{font-size:18px}.phone .dots{gap:12px}.phone .dot{width:17px;height:17px}
+.phone .bio{right:4px;margin-top:-24px;width:48px;height:48px}.phone .bio svg{width:28px;height:28px}
+.phone .cap{top:352px;font-size:15px}.phone .below{top:470px}
+.phone.kb .field{top:220px}.phone.kb .cap{top:184px}.phone.kb .below{top:304px}
+.phone .pad{left:24px;right:auto;bottom:26px;width:342px}
+.phone .keys{grid-template-columns:repeat(3,106px);grid-auto-rows:76px;gap:12px}
+.phone .pad .link{margin-top:6px}
+
+/* ---- 解锁过渡 ---- */
+.under{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:30px;opacity:0;pointer-events:none;z-index:1}
+.open .under{opacity:1;transition:opacity .35s .8s}
+.open .pad{opacity:0;pointer-events:none}
+/* A: 框收成一条线, 像老屏幕关掉 */
+.va.open .field{animation:crt .7s .1s cubic-bezier(.6,0,.2,1) forwards}
+.va.open .field>*,.va.open .cap,.va.open .below{opacity:0}
+@keyframes crt{45%{transform:scaleY(.02) scaleX(1.5)}100%{transform:scaleY(.02) scaleX(0);opacity:0}}
+/* B: 画面从框的中线向上下拉开 */
+.door{position:absolute;left:0;right:0;height:50%;background:var(--bg);border:0 solid var(--on);opacity:0;pointer-events:none;z-index:2}
+.door.t{top:0;border-bottom-width:2px}.door.b{bottom:0;border-top-width:2px}
+.vb.open .door{opacity:1;animation:dt .8s .25s cubic-bezier(.7,0,.2,1) forwards}
+.vb.open .door.b{animation-name:db}
+.vb.open .ui{opacity:0;transition:opacity .2s .15s}
+.vb.open .wall{display:none}
+@keyframes dt{to{transform:translateY(-101%)}}@keyframes db{to{transform:translateY(101%)}}
+/* C: 框的描边一路放大到屏幕外 */
+.vc.open .field{animation:grow .75s .1s cubic-bezier(.7,0,.3,1) forwards}
+.vc.open .field>*,.vc.open .cap,.vc.open .clock,.vc.open .below{opacity:0;transition:opacity .2s}
+@keyframes grow{to{transform:scale(2.4,12);opacity:0}}
