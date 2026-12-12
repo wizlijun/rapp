@@ -400,6 +400,45 @@ pub async fn list_installed(state: &State) -> Result<Value> {
     Ok(apps)
 }
 
+/// Whether this device has `rapp-host` at all.
+pub(crate) fn host_found(state: &State) -> bool {
+    host_bin(state).is_ok()
+}
+
+/// `rapp-host app` did not start: it was asked nothing.
+#[derive(Debug)]
+pub(crate) struct NotStarted;
+
+impl std::fmt::Display for NotStarted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("rapp-host app did not start")
+    }
+}
+
+impl std::error::Error for NotStarted {}
+
+/// `rapp-host app` (`crate::app_cmd`) with `request` on its stdin, which is then closed: the first line it prints, as JSON, and
+/// its exit code. After `wait` it is killed. Neither the request nor the reply goes into any log: they have the words sent and
+/// read. The error is [`NotStarted`] when it was asked nothing.
+pub(crate) async fn run_app(state: &State, request: &Value, wait: Duration) -> Result<(Value, i32)> {
+    let mut command = host_command(state).await.map_err(|_| anyhow::Error::new(NotStarted))?;
+    command.arg("app").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
+    let mut child = command.spawn().map_err(|_| anyhow::Error::new(NotStarted))?;
+    let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("rapp-host app has no stdin"))?;
+    let line = request.to_string();
+    // One that ends before it has read all of it says so in its reply.
+    let give = async move {
+        let _ = stdin.write_all(line.as_bytes()).await;
+        let _ = stdin.shutdown().await;
+    };
+    let ran = async move { tokio::join!(give, child.wait_with_output()).1 };
+    let out = tokio::time::timeout(wait, ran).await.map_err(|_| anyhow!("rapp-host app timed out"))??;
+    let code = out.status.code().ok_or_else(|| anyhow!("rapp-host app was stopped"))?;
+    let first = out.stdout.split(|b| *b == b'\n').next().unwrap_or_default();
+    let reply = serde_json::from_slice(first).map_err(|_| anyhow!("rapp-host app gave no reply"))?;
+    Ok((reply, code))
+}
+
 /// How long `rapp-host open-file` may take: it waits 20 s for the app itself.
 const OPEN_FILE_WAIT: Duration = Duration::from_secs(25);
 

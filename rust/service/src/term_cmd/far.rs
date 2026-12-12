@@ -321,7 +321,7 @@ pub async fn follow<S: AsyncRead + AsyncWrite + Unpin>(state: &State, id: &str, 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::{NO_KEY, OTHER_DEVICE};
     use super::*;
     use crate::term_cmd::tests::{dev, dev_as, reply, Dev, CHILD, ID, ME, OTHER, SECRET, SOON};
@@ -335,33 +335,33 @@ mod tests {
     const PARENT: &str = "term:pty:00000000000000cc";
 
     /// `a` has the key `key`, and knows the device `OTHER` as Mac-B, on `port` of this machine.
-    fn knows(a: &Dev, key: &str, port: u16) {
+    pub(crate) fn knows(a: &Dev, key: &str, port: u16) {
         a.svc.state.cfg.lock().unwrap().key = Some(key.into());
         let hosts = json!([{"id": OTHER, "name": "Mac-B", "lan": [format!("127.0.0.1:{port}")]}]);
         std::fs::write(a.dir.path().join("local/hosts.json"), hosts.to_string()).unwrap();
     }
 
     /// `a` and `b` have the same key, and `a` knows `b`; it has not logged in there.
-    fn meet(a: &Dev, b: &Dev) {
+    pub(crate) fn meet(a: &Dev, b: &Dev) {
         let key = Key::new_local().to_string();
         b.svc.state.cfg.lock().unwrap().key = Some(key.clone());
         knows(a, &key, b.svc.port);
     }
 
-    fn log_in(a: &Dev, b: &Dev) {
+    pub(crate) fn log_in(a: &Dev, b: &Dev) {
         b.svc.state.paired.add(&a.svc.state.identity.fp, "Mac-A").unwrap();
     }
 
     /// The device `OTHER`, played by this test.
-    struct Fake {
-        key: String,
-        port: u16,
-        /// Every `term_cmd` it is asked, "ping" for a ping, and "left" when a `term_cmd` without an answer is closed.
-        asked: UnboundedReceiver<Value>,
+    pub(crate) struct Fake {
+        pub(crate) key: String,
+        pub(crate) port: u16,
+        /// Every `term_cmd` and `app_cmd` it is asked, "ping" for a ping, and "left" when one without an answer is closed.
+        pub(crate) asked: UnboundedReceiver<Value>,
     }
 
-    /// `answer` is its reply to a `term_cmd`; none: it gives none.
-    fn fake(answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) -> Fake {
+    /// `answer` is its reply to a `term_cmd` or an `app_cmd`; none: it gives none; null: it hangs up at once, without one.
+    pub(crate) fn fake(answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) -> Fake {
         let (key, id) = (Arc::new(Key::new_local()), Arc::new(Identity::generate().unwrap()));
         let ep = rapp_net::quic::client_endpoint(([127, 0, 0, 1], 0).into()).unwrap();
         ep.set_server_config(Some(device_server_config(&id, &[ALPN_DEVICE]).unwrap()));
@@ -393,15 +393,19 @@ mod tests {
                                     let _ = tx.send(json!("ping"));
                                     Some(ok(json!({})))
                                 }
-                                Some("term_cmd") => {
+                                Some("term_cmd" | "app_cmd") => {
                                     let _ = tx.send(v.clone());
                                     answer(&v)
                                 }
                                 // What a service asks by itself.
                                 _ => Some(err("unknown op")),
                             };
-                            if let Some(r) = &r {
-                                let _ = write_json(&mut s, r).await;
+                            match &r {
+                                Some(Value::Null) => return,
+                                Some(r) => {
+                                    let _ = write_json(&mut s, r).await;
+                                }
+                                None => {}
                             }
                             closed(&mut s).await;
                             if r.is_none() {
@@ -416,13 +420,13 @@ mod tests {
     }
 
     impl Fake {
-        async fn next(&mut self) -> Value {
+        pub(crate) async fn next(&mut self) -> Value {
             tokio::time::timeout(SOON, self.asked.recv()).await.expect("the other device was asked").unwrap()
         }
     }
 
     /// What has come out of `asked` since.
-    fn all(asked: &mut UnboundedReceiver<Value>) -> Vec<Value> {
+    pub(crate) fn all(asked: &mut UnboundedReceiver<Value>) -> Vec<Value> {
         std::iter::from_fn(|| asked.try_recv().ok()).collect()
     }
 

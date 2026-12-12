@@ -237,7 +237,7 @@ fn is_id(s: &str) -> bool {
 }
 
 /// `v` when it is a terminal's id ([`is_id`]).
-fn term_id(v: &Value) -> Option<&str> {
+pub(crate) fn term_id(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| is_id(s))
 }
 
@@ -300,7 +300,7 @@ fn trace(state: &State, id: &str, op: &str, caller: Option<&Caller>, device: Opt
 }
 
 /// Adds `line` to `name` in `dir`, in one write; both are this user's only.
-fn append(dir: &Path, name: &str, line: &str) -> std::io::Result<()> {
+pub(crate) fn append(dir: &Path, name: &str, line: &str) -> std::io::Result<()> {
     let mut make = std::fs::DirBuilder::new();
     make.recursive(true);
     let mut open = std::fs::OpenOptions::new();
@@ -354,16 +354,23 @@ pub(crate) mod tests {
         let cfg = json!({"id": id, "name": name, "password": "p", "port": 0, "ipc_port": 0});
         std::fs::write(home.join("service.json"), cfg.to_string()).unwrap();
         std::fs::write(home.join("hosts.json"), json!([{"id": OTHER, "name": "Mac-B"}]).to_string()).unwrap();
-        let svc = Service::start(Opts {
-            home,
-            bin_dir: Some(dir.path().into()),
+        let svc = Service::start(opts(dir.path())).await.unwrap();
+        let asked = serve_as(&svc, answer).await;
+        Dev { svc, dir, id: id.into(), asked }
+    }
+
+    /// What a service on `dir` (with `local/` in it) is started with.
+    pub(crate) fn opts(dir: &Path) -> Opts {
+        Opts {
+            home: dir.join("local"),
+            bin_dir: Some(dir.into()),
             gui: None,
             worker_idle: Duration::from_secs(600),
             lock_grace: Duration::from_secs(600),
-            log_dir: dir.path().join("logs"),
+            log_dir: dir.join("logs"),
             runner: Arc::new(rapp_update::fake::FakeRunner::new()),
             update: None,
-            data_root: Some(dir.path().into()),
+            data_root: Some(dir.into()),
             advertise_lan: Some(Vec::new()),
             forward_sum_every: Duration::from_secs(600),
             forward_priority: 0,
@@ -376,9 +383,11 @@ pub(crate) mod tests {
             host: None,
             resident: None,
             prelogin: false,
-        })
-        .await
-        .unwrap();
+        }
+    }
+
+    /// Makes this test, which answers with `answer`, the rapp-term serve of `svc`: what it is asked comes out of the receiver.
+    async fn serve_as(svc: &Service, answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) -> UnboundedReceiver<Value> {
         let (tx, asked) = unbounded_channel();
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         crate::workers::stand_in(&svc.state, crate::workers::TERM, l.local_addr().unwrap().port(), "t");
@@ -407,10 +416,19 @@ pub(crate) mod tests {
                 });
             }
         });
-        Dev { svc, dir, id: id.into(), asked }
+        asked
     }
 
     impl Dev {
+        /// The same device, its service stopped and started again on the same directory; its serve now answers with `answer`.
+        pub(crate) async fn restart(self, answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) -> Dev {
+            let Dev { svc, dir, id, .. } = self;
+            drop(svc);
+            let svc = Service::start(opts(dir.path())).await.unwrap();
+            let asked = serve_as(&svc, answer).await;
+            Dev { svc, dir, id, asked }
+        }
+
         pub(crate) async fn ask(&self, cmd: Value) -> Value {
             handle(&self.svc.state, &cmd, std::future::pending()).await
         }

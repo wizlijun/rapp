@@ -10,6 +10,8 @@
 //! others (side connections, unnamed B) neither take over nor get taken over. Like the real host
 //! it then reports the old session `ended` with reason `taken over by <new name>`. Inside a session
 //! the whole line `input` emits `input` and `blocked <name>` emits `input_blocked` (both still echoed).
+//! `app` takes one request on stdin (`rapp app`, plan 2026-12-13 Task 4), adds it to `app.log` as a line, and prints one line:
+//! `app-<verb>.json` next to argv[0] when there is one, else what a working host says, exiting with `app-<verb>.code` (0).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -156,11 +158,52 @@ fn main() {
             exit(0, "ok")
         }
         Some("serve") => serve(&args[1..]),
+        Some("app") if args.len() == 1 => app(),
         _ => {
             eprintln!("fake-rapp-host: usage: check|list-apps|serve");
             std::process::exit(2)
         }
     }
+}
+
+/// `app`: see the top of the file. Nothing goes to stderr, as with the real one.
+fn app() -> ! {
+    let mut req = String::new();
+    let _ = std::io::stdin().read_to_string(&mut req);
+    let req = req.trim().to_string();
+    let dir = bin_dir();
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("app.log")) {
+        let _ = writeln!(f, "{req}");
+    }
+    let v: serde_json::Value = serde_json::from_str(&req).unwrap_or_default();
+    let verb = v["verb"].as_str().unwrap_or_default();
+    let set = |ext: &str| std::fs::read_to_string(dir.join(format!("app-{verb}.{ext}"))).ok();
+    let (out, code) = match set("json") {
+        Some(out) => (out.trim().to_string(), set("code").and_then(|c| c.trim().parse().ok()).unwrap_or(0)),
+        None => app_reply(verb, &v),
+    };
+    emit(&out);
+    std::process::exit(code)
+}
+
+/// What a working `rapp-host app` says to `req` (`verb`), and its exit code: three apps, all running; a send that went; a reply
+/// that is the text sent, after `回复：`.
+fn app_reply(verb: &str, req: &serde_json::Value) -> (String, i32) {
+    use serde_json::json;
+    let row = |id: &str, name: &str, confirm: bool| {
+        json!({"id": id, "name": name, "running": true, "version": "1.0", "tested": "1.0", "confirmEach": confirm, "chat": "rapp-test",
+            "minimized": false, "busy": false})
+    };
+    let v = match verb {
+        "ls" => json!({"ok": true, "trusted": true,
+            "apps": [row("claude-desktop", "Claude", false), row("antigravity-app", "Antigravity", false), row("grok-bot", "Grok Bot", true)]}),
+        "send" => json!({"ok": true, "id": req["app"], "title": req["chat"], "wasMinimized": false, "version": "1.0", "tested": "1.0",
+            "confirmEach": false, "restored": false}),
+        "wait" => json!({"ok": true, "state": "done", "restored": false}),
+        "read" => json!({"ok": true, "state": "done", "reply": format!("回复：{}", req["text"].as_str().unwrap_or_default()), "restored": false}),
+        _ => return (json!({"ok": false, "error": "usage", "detail": "看不懂这个请求"}).to_string(), 2),
+    };
+    (v.to_string(), 0)
 }
 
 fn serve(args: &[String]) -> ! {

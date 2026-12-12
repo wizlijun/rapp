@@ -240,6 +240,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                         }
                         reply
                     }
+                    // `rapp app`, for this device or another.
+                    "app_ls" | "app_send" | "app_wait" | "app_read" => crate::app_cmd::handle(state, &cmd).await,
                     "term_open" => {
                         let mut req = json!({"op": "open", "app": cmd["app"].as_str().unwrap_or("")});
                         for k in ["shell", "from"] {

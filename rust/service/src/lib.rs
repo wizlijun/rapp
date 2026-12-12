@@ -2,6 +2,7 @@
 
 mod activity;
 pub mod ai_usage;
+mod app_cmd;
 mod auth;
 pub mod autolock;
 mod channel;
