@@ -9,6 +9,7 @@ import 'app_lock.dart';
 import 'first_run.dart';
 import 'lock_keypad.dart';
 import 'pin_input.dart';
+import 'wipe_flow.dart';
 
 /// How long the doors take to part when the lock opens: none when the system asks for less motion.
 Duration unlockDuration(BuildContext context) =>
@@ -115,7 +116,7 @@ class _CoverState extends State<_Cover> with SingleTickerProviderStateMixin {
 }
 
 /// The lock screen: the first-run question, the password, a wait, or an unreadable lock. Everything it shows comes
-/// from [lock]; [onForgot] and [onWipe] hand over to the wipe flow.
+/// from [lock]; [onWipe] hands over to the wipe flow, and so does [onForgot] once 忘了密码's question is answered yes.
 class LockScreen extends StatefulWidget {
   const LockScreen({super.key, required this.lock, this.onForgot, this.onWipe});
 
@@ -130,6 +131,7 @@ class _LockScreenState extends State<LockScreen> {
   String? _note;
   Timer? _tick;
   bool _asking = false;
+  bool _forgot = false; // 忘了密码's question is up
 
   AppLock get _lock => widget.lock;
 
@@ -144,6 +146,7 @@ class _LockScreenState extends State<LockScreen> {
   void didUpdateWidget(LockScreen old) {
     super.didUpdateWidget(old);
     if (!identical(old.lock, _lock)) {
+      _forgot = false;
       old.lock.removeListener(_changed);
       _lock.addListener(_changed);
       _syncTick();
@@ -207,6 +210,8 @@ class _LockScreenState extends State<LockScreen> {
       body = FirstRun(lock: _lock);
     } else if (s.state == 'broken') {
       body = _Broken(onWipe: widget.onWipe);
+    } else if (_forgot) {
+      body = WipeConfirm(onYes: widget.onForgot, onNo: () => setState(() => _forgot = false));
     } else {
       final left = _lock.waitLeft;
       final public = s.public || s.owner == 'public';
@@ -218,7 +223,7 @@ class _LockScreenState extends State<LockScreen> {
         note: left > 0 ? '输错太多次，$left 秒后再试' : _note,
         drain: left > 0 && _lock.waitTotal > 0 ? left / _lock.waitTotal : null,
         links: [
-          LockLink('忘了密码', onTap: widget.onForgot),
+          LockLink('忘了密码', onTap: widget.onForgot == null ? null : () => setState(() => _forgot = true)),
           if (public) LockLink('清除并退出', onTap: widget.onWipe),
         ],
         onSubmit: _submit,

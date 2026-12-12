@@ -11,6 +11,7 @@ import 'android_update.dart';
 import 'app_lock/app_lock.dart';
 import 'app_lock/away.dart';
 import 'app_lock/lock_screen.dart';
+import 'app_lock/wipe_flow.dart';
 import 'data_dir.dart';
 import 'demo/demo_mode.dart';
 import 'embed/local_ime.dart';
@@ -22,6 +23,7 @@ import 'host_profile_model.dart';
 import 'hub_client.dart';
 import 'mobile_channel.dart';
 import 'mobile_id_change.dart';
+import 'pages/app_lock_section.dart';
 import 'paths.dart';
 import 'keyboard_attached.dart' show watchKeyboardAttached;
 import 'platform_caps.dart' show watchHardwareKeys;
@@ -169,8 +171,30 @@ Future<void> mainMobile({
   // outside every MaterialApp, so 看演示 swapping the app keeps it. Without a hub there is nothing to check a password
   // with, and nothing to reach either.
   final appLock = hubClient == null ? null : AppLock(hubClient, touch: true);
+  // 忘了密码, 清除并退出, a public device away past its minute, its last wrong password: forget what the system keeps,
+  // the hub wipes, and the app ends (the hub in this process still holds the old identity; a new start is a new device).
+  final wipe = hubClient == null
+      ? null
+      : oneWipe(
+          () => startWipe(
+            unlock: state.unlockStore,
+            clearWebData: channel.clearWebData,
+            wipe: () async {
+              final left = await hubClient!.wipe();
+              if (left.isNotEmpty) log('清除没删掉：${left.join('、')}');
+            },
+            exit: () => exit(0),
+            log: log,
+          ),
+          log,
+        );
   if (appLock != null) {
-    void gate() => state.setAppLocked(appLock.blocked);
+    // A public device keeps no remote passwords: those remembered are forgotten the moment it is one.
+    void gate() {
+      state.setAppLocked(appLock.blocked);
+      unawaited(state.unlockStore.setPublic(appLock.public).catchError((Object e) => log('记住的密码: $e')));
+      if (appLock.wipe != null) unawaited(wipe!());
+    }
     appLock.addListener(gate);
     gate();
     unawaited(appLock.refresh());
@@ -248,6 +272,8 @@ Future<void> mainMobile({
     key: const ValueKey('app'),
     state: state,
     lock: appLock,
+    wipe: wipe,
+    settings: true,
     // Built once; lives as long as the app. The switch is MaterialApp.home, under the root Navigator (R25). Both
     // phones and a narrow iPad or Android window get the phone shell (Android spec §2.2, §7).
     home: phoneFormSwitch(
@@ -258,7 +284,7 @@ Future<void> mainMobile({
   runApp(ValueListenableBuilder(
     valueListenable: demo,
     builder: (_, d, _) =>
-        d == null ? app : _MobileApp(key: ObjectKey(d.demo), state: d.demo.state, lock: appLock, home: d.home),
+        d == null ? app : _MobileApp(key: ObjectKey(d.demo), state: d.demo.state, lock: appLock, wipe: wipe, home: d.home),
   ));
 }
 
@@ -303,12 +329,18 @@ Future<void> _waitForNetwork(MobileChannel channel, void Function(String) log) a
 }
 
 class _MobileApp extends StatelessWidget {
-  const _MobileApp({super.key, required this.home, this.state, this.lock});
+  const _MobileApp({super.key, required this.home, this.state, this.lock, this.wipe, this.settings = false});
   final Widget home;
   final MainState? state;
 
   /// Over everything, the root Navigator included; the app switcher sees only the cover.
   final AppLock? lock;
+
+  /// 忘了密码, 清除并退出: wipes this device and ends the app.
+  final Future<void> Function()? wipe;
+
+  /// 设置 shows 应用锁 ([AppLockScope]); not in 看演示, whose settings must not change the real lock.
+  final bool settings;
 
   MaterialApp _app(RappTheme theme) => MaterialApp(
         title: 'rApp',
@@ -326,7 +358,10 @@ class _MobileApp extends StatelessWidget {
                     child: HostSettingsScope(link: MainStateHostLink(st), child: app),
                   );
                 }
-                if (lock case final l?) app = AwayCover(lock: l, child: LockGate(lock: l, child: app));
+                if (lock case final l?) {
+                  if (settings && wipe != null) app = AppLockScope(lock: l, wipe: wipe!, child: app);
+                  app = AwayCover(lock: l, child: LockGate(lock: l, onForgot: wipe, onWipe: wipe, child: app));
+                }
                 return app;
               },
         home: home,

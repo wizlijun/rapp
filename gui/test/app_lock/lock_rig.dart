@@ -16,7 +16,8 @@ Map<String, dynamic> lockEvent(String state, {String? owner = 'mine', int after 
       'public': public,
     };
 
-/// A hub that answers `lock_status` and `lock_setup` at once and holds every `lock_check` until [answer].
+/// A hub that answers `lock_status`, `lock_setup`, the settings' changes (`lock_off`, `lock_change`, `lock_owner`: [pin]
+/// is the password) and `wipe` at once, and holds every `lock_check` until [answer].
 class LockRig {
   LockRig({Map<String, dynamic>? status}) : status = status ?? lockEvent('locked') {
     t.onSend = (m) {
@@ -34,6 +35,24 @@ class LockRig {
           final owner = m['owner'] as String;
           this.status = lockEvent(owner == 'skipped' ? 'skipped' : 'locked', owner: owner, after: owner == 'public' ? 60 : 300);
           t.emit({...this.status, 'warn': ?setupWarn, 'req': m['req']});
+        case 'lock_off' || 'lock_change' || 'lock_owner':
+          changes.add(m);
+          final ok = (m['pin'] ?? m['old']) == pin;
+          if (ok) {
+            switch (m['cmd']) {
+              case 'lock_off':
+                this.status = lockEvent('skipped', owner: 'skipped', after: 0);
+              case 'lock_change':
+                pin = m['new'] as String;
+              case 'lock_owner':
+                final owner = m['owner'] as String;
+                this.status = lockEvent('locked', owner: owner, after: owner == 'public' ? 60 : 300, public: owner == 'public');
+            }
+          }
+          t.emit({'event': 'lock_done', 'ok': ok, 'status': this.status, 'req': m['req']});
+        case 'wipe':
+          wipes++;
+          t.emit({'event': 'wiped', 'failed': <String>[], 'req': m['req']});
       }
     };
   }
@@ -43,6 +62,9 @@ class LockRig {
   Map<String, dynamic> status;
   final checks = <Map<String, dynamic>>[];
   final setups = <Map<String, dynamic>>[];
+  final changes = <Map<String, dynamic>>[];
+  String pin = '1234';
+  var wipes = 0;
   String? setupWarn;
   String? setupError;
   var now = DateTime(2026, 12, 13, 9);

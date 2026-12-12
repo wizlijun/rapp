@@ -233,6 +233,9 @@ void main() {
     await _locked(tester, onForgot: () => forgot++, onWipe: () => wipes++);
     expect(find.text('清除并退出'), findsNothing);
     await tester.tap(find.text('忘了密码'));
+    await tester.pump();
+    expect(forgot, 0); // it asks first (wipe_flow_test)
+    await tester.tap(find.text('清除'));
     expect(forgot, 1);
 
     await _locked(tester, status: lockEvent('locked', owner: 'public', after: 60, public: true), onForgot: () => forgot++, onWipe: () => wipes++);

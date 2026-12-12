@@ -305,6 +305,34 @@ UnlockChannel::~UnlockChannel() {
 void UnlockChannel::HandleMethodCall(
     const flutter::MethodCall<flutter::EncodableValue>& call,
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+  // Every remembered password (a wipe, a public computer); no arguments.
+  if (call.method_name() == "forgetAll") {
+    DWORD count = 0;
+    PCREDENTIALW* creds = nullptr;
+    if (!::CredEnumerateW(L"rapp/unlock/*", 0, &count, &creds)) {
+      if (::GetLastError() == ERROR_NOT_FOUND) {
+        result->Success();
+      } else {
+        result->Error("cred_delete", "Failed to list credentials");
+      }
+      return;
+    }
+    bool ok = true;
+    for (DWORD i = 0; i < count; ++i) {
+      if (!::CredDeleteW(creds[i]->TargetName, creds[i]->Type, 0) &&
+          ::GetLastError() != ERROR_NOT_FOUND) {
+        ok = false;
+      }
+    }
+    ::CredFree(creds);
+    if (ok) {
+      result->Success();
+    } else {
+      result->Error("cred_delete", "Failed to delete credential");
+    }
+    return;
+  }
+
   const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
   if (args == nullptr) {
     result->Error("invalid_args", "Expected map arguments");

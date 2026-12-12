@@ -45,8 +45,21 @@ class AppLock extends ChangeNotifier {
     };
   }
 
-  /// The hub's `wipe` answer (the last wrong try on a public computer); the wipe flow takes it from here. Null otherwise.
+  /// The wipe is due: the hub said `wipe` (the last wrong try on a public computer), or a public phone or tablet was
+  /// away past its time (that counts as quitting). The wipe flow takes it from here. Null otherwise.
   LockChecked? get wipe => _wipe;
+
+  /// A lock is set (the app asks for a password): the switch in 设置.
+  bool get on => switch (_status?.state) {
+        'locked' || 'waiting' => true,
+        _ => false,
+      };
+
+  /// This is a public computer: no remote passwords kept, nobody connects in, quitting wipes.
+  bool get public {
+    final s = _status;
+    return s != null && (s.public || s.owner == 'public');
+  }
 
   /// Whole seconds left of the current wait; 0 when there is none. Never more than the hub gave, whatever the clock does.
   int get waitLeft {
@@ -127,6 +140,30 @@ class AppLock extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ---- 设置. Each takes the password; a wrong one (or one during a wait) answers `ok` false and changes nothing.
+  // Face or fingerprint never stands in for it.
+
+  /// Sets a lock where there was none (「以后再说」 before), as your own; it is open, since 设置 is.
+  Future<LockStatus> turnOn(String pin) async {
+    final s = await _hub.lockSetup('mine', pin);
+    _open = true;
+    await refresh();
+    return s;
+  }
+
+  Future<LockDone> turnOff(String pin) => _changed(_hub.lockOff(pin));
+
+  Future<LockDone> change(String oldPin, String newPin) => _changed(_hub.lockChange(oldPin, newPin));
+
+  /// [owner] is mine | public.
+  Future<LockDone> setOwner(String owner, String pin) => _changed(_hub.lockOwner(owner, pin));
+
+  Future<LockDone> _changed(Future<LockDone> sent) async {
+    final d = await sent;
+    await refresh();
+    return d;
+  }
+
   /// Locks now, if there is a lock that is open.
   void lockNow() {
     final state = _status?.state;
@@ -155,7 +192,14 @@ class AppLock extends ChangeNotifier {
 
   void _lockIfPast(DateTime since) {
     final secs = _status?.lockAfterSecs ?? 0;
-    if (secs > 0 && _clock.now().difference(since) >= Duration(seconds: secs)) lockNow();
+    if (secs <= 0 || _clock.now().difference(since) < Duration(seconds: secs)) return;
+    if (touch && public) {
+      // A public phone or tablet away this long has been left: that is quitting, which wipes.
+      _wipe ??= const LockChecked('wipe');
+      notifyListeners();
+    } else {
+      lockNow();
+    }
   }
 
   void _startWait(int secs) {

@@ -21,6 +21,15 @@ final class UnlockPlugin: NSObject, FlutterPlugin {
   }
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    if call.method == "forgetAll" {
+      queue.async { [self] in
+        let ok = (try? store.forgetAll()) != nil
+        DispatchQueue.main.async {
+          result(ok ? nil : FlutterError(code: "keychain", message: keychainError, details: nil))
+        }
+      }
+      return
+    }
     guard ["read", "save", "forget"].contains(call.method) else {
       result(FlutterMethodNotImplemented)
       return

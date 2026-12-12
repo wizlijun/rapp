@@ -1,0 +1,182 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/app_lock/lock_screen.dart';
+import 'package:rapp/app_lock/wipe_flow.dart';
+import 'package:rapp/ui/tokens.dart';
+import 'package:rapp/ui/unlock.dart';
+
+import 'lock_rig.dart';
+
+/// Records [forgetAll] in [calls]; [fail] makes it throw like a keychain that said no.
+class _Store extends UnlockStore {
+  _Store(this.calls, {this.fail = false}) : super(supported: true, memory: false);
+  final List<String> calls;
+  final bool fail;
+
+  @override
+  Future<void> forgetAll() async {
+    calls.add('forgetAll');
+    if (fail) throw StateError('keychain');
+  }
+}
+
+void main() {
+  group('startWipe', () {
+    test('a computer: forgets the passwords, stops, hands over to rapp wipe --yes, then quits', () async {
+      final calls = <String>[];
+      await startWipe(
+        unlock: _Store(calls),
+        wipe: handOverWipe(
+          cli: '/app/rapp-cli',
+          stop: () async => calls.add('stop'),
+          start: (exe, args) async => calls.add('start $exe ${args.join(' ')}'),
+        ),
+        exit: () => calls.add('exit'),
+      );
+      expect(calls, ['forgetAll', 'stop', 'start /app/rapp-cli wipe --yes', 'exit']);
+    });
+
+    test('a phone: forgets the passwords and the web data, the hub wipes, then the app ends', () async {
+      final calls = <String>[];
+      final rig = LockRig();
+      await startWipe(
+        unlock: _Store(calls),
+        clearWebData: () async => calls.add('web'),
+        wipe: () async {
+          await rig.hub.wipe();
+          calls.add('wiped');
+        },
+        exit: () => calls.add('exit'),
+      );
+      expect(calls, ['forgetAll', 'web', 'wiped', 'exit']);
+      expect(rig.wipes, 1);
+    });
+
+    test('a keychain that says no does not stop the wipe', () async {
+      final calls = <String>[];
+      final logged = <String>[];
+      await startWipe(
+        unlock: _Store(calls, fail: true),
+        wipe: () async => calls.add('wipe'),
+        exit: () => calls.add('exit'),
+        log: logged.add,
+      );
+      expect(calls, ['forgetAll', 'wipe', 'exit']);
+      expect(logged, hasLength(1));
+    });
+
+    test('no rapp command: nothing stops, nothing starts, the app stays', () async {
+      final calls = <String>[];
+      await expectLater(
+        startWipe(
+          unlock: _Store(calls),
+          wipe: handOverWipe(cli: null, stop: () async => calls.add('stop'), start: (_, _) async => calls.add('start')),
+          exit: () => calls.add('exit'),
+        ),
+        throwsA(isA<StateError>()),
+      );
+      expect(calls, ['forgetAll']);
+    });
+  });
+
+  test('findWipeCli: rapp-cli beside the app, else a rapp that is not the app itself', () {
+    expect(findWipeCli('/b', 'macos', self: '/b/rapp', exists: (p) => p == '/b/rapp-cli' || p == '/b/rapp'), '/b/rapp-cli');
+    expect(findWipeCli('/b', 'linux', self: '/b/rapp-gui', exists: (p) => p == '/b/rapp'), '/b/rapp');
+    expect(findWipeCli('/b', 'macos', self: '/b/rapp', exists: (p) => p == '/b/rapp'), isNull);
+    expect(findWipeCli(r'C:\a', 'windows', exists: (p) => p == r'C:\a\rapp-cli.exe'), r'C:\a\rapp-cli.exe');
+  });
+
+  test('closing the window: a public computer wipes, your own hides to the tray', () {
+    final calls = <String>[];
+    closeWindow(public: true, hide: () => calls.add('hide'), wipe: () async => calls.add('wipe'));
+    closeWindow(public: false, hide: () => calls.add('hide'), wipe: () async => calls.add('wipe'));
+    expect(calls, ['wipe', 'hide']);
+  });
+
+  test('oneWipe runs one at a time and logs a failure', () async {
+    var runs = 0;
+    final logged = <String>[];
+    final wipe = oneWipe(() async {
+      runs++;
+      await Future<void>.delayed(Duration.zero);
+      throw StateError('no');
+    }, logged.add);
+    await Future.wait([wipe(), wipe()]);
+    expect(runs, 1);
+    expect(logged, hasLength(1));
+    await wipe();
+    expect(runs, 2);
+  });
+
+  group('a phone away', () {
+    test('a public one away a minute or more counts as quitting: the wipe is asked for', () async {
+      final rig = LockRig(status: lockEvent('locked', owner: 'public', after: 60, public: true));
+      final lock = rig.lock(touch: true);
+      await lock.refresh();
+      lock.away();
+      rig.now = rig.now.add(const Duration(seconds: 59));
+      lock.back();
+      expect(lock.wipe, isNull);
+      lock.away();
+      rig.now = rig.now.add(const Duration(seconds: 60));
+      lock.back();
+      expect(lock.wipe?.result, 'wipe');
+      expect(lock.blocked, isTrue);
+    });
+
+    test('your own one only locks; a public computer only locks too', () async {
+      for (final (touch, owner, after) in [(true, 'mine', 300), (false, 'public', 60)]) {
+        final rig = LockRig(status: lockEvent('locked', owner: owner, after: after, public: owner == 'public'));
+        final lock = rig.lock(touch: touch);
+        await lock.refresh();
+        lock.away();
+        rig.now = rig.now.add(Duration(seconds: after));
+        lock.back();
+        expect(lock.wipe, isNull, reason: '$owner touch=$touch');
+        expect(lock.blocked, isTrue);
+      }
+    });
+  });
+
+  group('忘了密码 on the lock screen', () {
+    Future<void> pump(WidgetTester tester, VoidCallback onForgot) async {
+      final rig = LockRig();
+      final lock = rig.lock();
+      await lock.refresh();
+      await tester.pumpWidget(MaterialApp(
+        theme: themeDataFor(RappTheme.matrix),
+        builder: (context, nav) => LockGate(lock: lock, onForgot: onForgot, child: nav!),
+        home: const SizedBox(),
+      ));
+      await tester.pump();
+    }
+
+    testWidgets('asks first; 清除 wipes, 取消 goes back to the password', (tester) async {
+      var forgot = 0;
+      await pump(tester, () => forgot++);
+      await tester.tap(find.text('忘了密码'));
+      await tester.pump();
+      expect(find.text(forgotWipeText), findsOneWidget);
+      expect(forgot, 0);
+      await tester.tap(find.text('取消'));
+      await tester.pump();
+      expect(find.text(forgotWipeText), findsNothing);
+      expect(find.text('输入密码'), findsOneWidget);
+      await tester.tap(find.text('忘了密码'));
+      await tester.pump();
+      await tester.tap(find.text('清除'));
+      await tester.pump();
+      expect(forgot, 1);
+    });
+
+    testWidgets('typing on the question does not reach a password field', (tester) async {
+      await pump(tester, () {});
+      await tester.tap(find.text('忘了密码'));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA, character: 'a');
+      await tester.pump();
+      expect(find.byKey(const ValueKey('lock-dot')), findsNothing);
+    });
+  });
+}
