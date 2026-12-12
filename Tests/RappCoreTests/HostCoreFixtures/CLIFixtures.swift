@@ -40,8 +40,6 @@ final class CLIFixtures: XCTestCase {
         case let .stayAwake(json): return ["cmd": "stay_awake", "json": json]
         // macOS only (follow-the-screen spec §5): no fixture lists it, so host-core does not see it.
         case let .screen(json): return ["cmd": "screen", "json": json]
-        // macOS only too (`rapp app`).
-        case let .app(actions): return ["cmd": "app", "actions": F.opt(actions)]
         }
     }
 
