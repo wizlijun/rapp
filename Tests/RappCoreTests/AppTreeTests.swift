@@ -52,10 +52,16 @@ final class AppTreeTests: XCTestCase {
         XCTAssertEqual(readText([g([UINode("AXListMarker", value: "1. "), t("one")])]), "1. one")
     }
 
+    /// Real headings (all three apps, 2026-12-12): the words are in the name, the value is the level ("1"…"6").
     func testHeadingIsItsOwnLine() {
-        let tree = g([t("before"), UINode("AXHeading", name: "Title", [t("Title")]), t("after")])
-        XCTAssertEqual(readText([tree]), "before\nTitle\nafter")
-        XCTAssertEqual(readText([g([t("a"), UINode("AXHeading", name: "Only name"), t("b")])]), "a\nOnly name\nb")
+        let tree = g([t("before"), UINode("AXHeading", name: "Title", value: "2", [t("Title")]), t("after")])
+        XCTAssertEqual(readText([tree]), "before\nTitle\nafter", "the name once, not again from the child")
+        XCTAssertEqual(readText([g([t("a"), UINode("AXHeading", name: "Only name", value: "5"), t("b")])]), "a\nOnly name\nb")
+        XCTAssertEqual(readText([g([t("a"), UINode("AXHeading", value: "3", [t("From kids")]), t("b")])]), "a\nFrom kids\nb")
+    }
+
+    func testHeadingLevelIsNeverText() {
+        XCTAssertEqual(readText([g([t("a"), UINode("AXHeading", value: "4"), t("b")])]), "a\nb")
     }
 
     func testWhitespaceOnlyLinesAreDropped() {

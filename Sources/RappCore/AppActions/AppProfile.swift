@@ -38,7 +38,10 @@ public struct AppProfile: Equatable {
         do { root = try RuleValue.parse(data) } catch { throw AppProfileError.bad("not a JSON object") }
         guard let version = root["version"]?.numberValue, version == 1 else { throw AppProfileError.bad("version must be 1") }
         guard let apps = root["apps"]?.arrayValue else { throw AppProfileError.bad("apps must be an array") }
-        return try apps.enumerated().map { try decode($0.element, at: "apps[\($0.offset)]") }
+        let all = try apps.enumerated().map { try decode($0.element, at: "apps[\($0.offset)]") }
+        var seen = Set<String>()
+        for p in all where !seen.insert(p.id).inserted { throw AppProfileError.bad("id \(p.id) is listed twice") }
+        return all
     }
 
     private static func decode(_ v: RuleValue, at place: String) throws -> AppProfile {
@@ -46,6 +49,11 @@ public struct AppProfile: Equatable {
         func fail(_ key: String, _ what: String) -> AppProfileError { .bad("\(place).\(key): \(what)") }
         func string(_ key: String) throws -> String {
             guard let s = v[key]?.stringValue else { throw fail(key, "must be a string") }
+            return s
+        }
+        func nonEmpty(_ key: String) throws -> String {
+            let s = try string(key)
+            guard nonBlank(s) != nil else { throw fail(key, "must not be empty") }
             return s
         }
         func bool(_ key: String, default d: Bool? = nil) throws -> Bool {
@@ -58,8 +66,9 @@ public struct AppProfile: Equatable {
         }
         func spec(_ raw: RuleValue?, _ key: String) throws -> NodeSpec {
             guard let raw, raw.objectValue != nil,
-                  let role = raw["role"]?.stringValue, let text = raw["text"]?.stringValue
-            else { throw fail(key, "needs role and text strings") }
+                  let role = raw["role"]?.stringValue, let text = raw["text"]?.stringValue,
+                  nonBlank(role) != nil, nonBlank(text) != nil
+            else { throw fail(key, "needs non-empty role and text strings") }
             var prefix = false
             if let p = raw["prefix"] {
                 guard let b = p.boolValue else { throw fail(key, "prefix must be true or false") }
@@ -92,7 +101,7 @@ public struct AppProfile: Equatable {
             }
         }
         return AppProfile(
-            id: try string("id"), name: try string("name"), bundleId: try string("bundleId"), tested: try string("tested"),
+            id: try nonEmpty("id"), name: try string("name"), bundleId: try string("bundleId"), tested: try string("tested"),
             input: try spec(v["input"], "input"), send: try spec(v["send"], "send"),
             write: write, title: try title(), turns: turns,
             multiline: try bool("multiline"), bmpOnly: try bool("bmpOnly"),
@@ -130,13 +139,14 @@ public struct AppProfile: Equatable {
         case .window:
             return window.name.isEmpty ? nil : window.name
         case .firstHeading:
-            guard let path = firstHeading(in: window), let h = node(at: path, in: window) else { return nil }
-            return headingText(h)
+            guard let path = paths(ofRole: "AXHeading", in: window).first,
+                  let h = node(at: path, in: window) else { return nil }
+            return nonBlank(headingText(h))
         case .headingAfter(let label):
-            for path in findAll(NodeSpec(role: "AXHeading", text: ""), in: window) where !path.isEmpty {
+            for path in paths(ofRole: "AXHeading", in: window) where !path.isEmpty {
                 guard let h = node(at: path, in: window), headingText(h) == label,
                       let next = node(at: path.dropLast() + [path.last! + 1], in: window),
-                      next.role == "AXHeading", let t = headingText(next)
+                      next.role == "AXHeading", let t = nonBlank(headingText(next))
                 else { continue }
                 return t
             }
@@ -156,19 +166,6 @@ public struct AppProfile: Equatable {
     }
 }
 
-private func firstHeading(in root: UINode) -> [Int]? {
-    func walk(_ n: UINode, _ path: [Int]) -> [Int]? {
-        if n.role == "AXHeading" { return path }
-        for (i, c) in n.children.enumerated() { if let p = walk(c, path + [i]) { return p } }
-        return nil
-    }
-    return walk(root, [])
-}
-
-/// A heading's words: its name, else its value, else the text inside it.
-private func headingText(_ h: UINode) -> String? {
-    for s in [h.name, h.value, readText(h.children)] where !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        return s
-    }
-    return nil
+private func nonBlank(_ s: String) -> String? {
+    s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : s
 }

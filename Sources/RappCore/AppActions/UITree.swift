@@ -84,11 +84,25 @@ private func lines(of nodes: [UINode]) -> [String] {
 }
 
 private func block(_ n: UINode) -> [String] {
-    let inner = lines(of: n.children)
-    if n.role == "AXHeading", inner.allSatisfy(isBlank) {
-        return [n.name.isEmpty ? n.value : n.name]
+    if n.role == "AXHeading" { return [headingText(n)] }
+    return lines(of: n.children)
+}
+
+/// A heading's words: its name, else the text inside it. Never its value: every app read on 2026-12-12
+/// puts the heading level ("1"…"6") there.
+func headingText(_ h: UINode) -> String {
+    isBlank(h.name) ? lines(of: h.children).joined(separator: "\n") : h.name
+}
+
+/// Paths of every element with this role, whatever its name or value, in document order; the root is `[]`.
+func paths(ofRole role: String, in root: UINode) -> [[Int]] {
+    var out: [[Int]] = []
+    func walk(_ n: UINode, _ path: [Int]) {
+        if n.role == role { out.append(path) }
+        for (i, c) in n.children.enumerated() { walk(c, path + [i]) }
     }
-    return inner
+    walk(root, [])
+    return out
 }
 
 private func isBlank(_ s: String) -> Bool { s.allSatisfy(\.isWhitespace) }

@@ -200,8 +200,8 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 the repository root.
 
 ```
-8acc0840f57523923b4f6eeef13de29c965edc88160191b42de59c2a6511d5d3  Sources/RappCore/AppActions/AppProfile.swift
-64a6ed786b5ad9fc33223fcc1ebb337870b3008741ff490121cb643e1edd7d84  Sources/RappCore/AppActions/UITree.swift
+f9fbc8f5a4a292a7d537a945596e87b4aa8fe282ea5a0b15861fa10f094f2d88  Sources/RappCore/AppActions/AppProfile.swift
+add52ba4f09470fa82a8e801d1d3a49a5926dd02b209d1054aeed3de7495cabe  Sources/RappCore/AppActions/UITree.swift
 91e1f7a31ac193b868626d2a1a3a7f9ae8650951c1b3922d44043ce65dc3cf2d  Sources/RappCore/Clipboard.swift
 eace8dd21e12fed32b17e9802d4b9135b21675813948efd2ea68caf180525e77  Sources/RappCore/Console.swift
 dadb12db5264f249d58ee765d8b09a838cdfb33492e2f829c8ec1a86244ba838  Sources/RappCore/DataPaths.swift

@@ -118,6 +118,19 @@ final class AppProfileTests: XCTestCase {
         XCTAssertThrowsError(try decode(app: try app("name", "null")))
     }
 
+    func testDuplicateOrEmptyIdThrows() throws {
+        XCTAssertThrowsError(try decode(app: minimalApp + "," + minimalApp))
+        XCTAssertThrowsError(try decode(app: try app("id", #""""#)))
+        XCTAssertThrowsError(try decode(app: try app("id", #""  ""#)))
+    }
+
+    func testEmptySpecTextThrows() throws {
+        XCTAssertThrowsError(try decode(app: try app("input", #"{"role":"AXTextArea","text":""}"#)))
+        XCTAssertThrowsError(try decode(app: try app("send", #"{"role":"AXButton","text":""}"#)))
+        XCTAssertThrowsError(try decode(app: try app("busy", #"[{"role":"AXButton","text":""}]"#)))
+        XCTAssertThrowsError(try decode(app: try app("busy", #"[{"role":"AXButton","text":"","prefix":true}]"#)))
+    }
+
     func testTitleForms() throws {
         XCTAssertEqual(try decode(app: try app("title", #"{"firstHeading":true}"#)).first?.title, .firstHeading)
         XCTAssertEqual(try decode(app: try app("title", #"{"headingAfter":"Claude"}"#)).first?.title, .headingAfter("Claude"))
@@ -159,26 +172,34 @@ final class AppProfileTests: XCTestCase {
 
     func testConversationTitleHeadingAfter() throws {
         let p = try XCTUnwrap(try shipped()["claude-desktop"])
+        // Real shape: name holds the words, value the level.
         let win = UINode("AXWindow", name: "Claude", [
-            UINode("AXGroup", [UINode("AXHeading", name: "Claude"), UINode("AXHeading", name: "Trip plan")]),
+            UINode("AXHeading", name: "Recents", value: "2"),
+            UINode("AXGroup", [UINode("AXHeading", name: "Claude", value: "1", [UINode("AXStaticText", value: "Claude")]),
+                               UINode("AXHeading", name: "Trip plan", value: "2", [UINode("AXStaticText", value: "Trip plan")])]),
         ])
         XCTAssertEqual(p.conversationTitle(in: win), "Trip plan")
         let gap = UINode("AXWindow", name: "Claude", [
-            UINode("AXGroup", [UINode("AXHeading", name: "Claude"), UINode("AXStaticText", value: "x"),
-                               UINode("AXHeading", name: "Trip plan")]),
+            UINode("AXGroup", [UINode("AXHeading", name: "Claude", value: "1"), UINode("AXStaticText", value: "x"),
+                               UINode("AXHeading", name: "Trip plan", value: "2")]),
         ])
         XCTAssertNil(p.conversationTitle(in: gap), "only the sibling right after counts")
-        XCTAssertNil(p.conversationTitle(in: UINode("AXWindow", name: "Claude", [UINode("AXHeading", name: "Trip plan")])))
+        XCTAssertNil(p.conversationTitle(in: UINode("AXWindow", name: "Claude", [UINode("AXHeading", name: "Trip plan", value: "2")])))
+        let levelOnly = UINode("AXWindow", [UINode("AXGroup", [UINode("AXHeading", name: "Claude", value: "1"),
+                                                               UINode("AXHeading", value: "2")])])
+        XCTAssertNil(p.conversationTitle(in: levelOnly), "the level is not a title")
     }
 
     func testConversationTitleWindowAndFirstHeading() throws {
         let s = try shipped()
         let win = UINode("AXWindow", name: "rapp-probe - sotvault - A...", [
-            UINode("AXGroup", [UINode("AXHeading", [UINode("AXStaticText", value: "test")])]),
-            UINode("AXHeading", name: "Later"),
+            UINode("AXGroup", [UINode("AXHeading", name: "test", value: "2")]),
+            UINode("AXHeading", name: "Later", value: "1"),
         ])
         XCTAssertEqual(try XCTUnwrap(s["antigravity-app"]).conversationTitle(in: win), "rapp-probe - sotvault - A...")
         XCTAssertEqual(try XCTUnwrap(s["grok-bot"]).conversationTitle(in: win), "test")
+        XCTAssertEqual(try XCTUnwrap(s["grok-bot"]).conversationTitle(in: UINode("AXWindow", [
+            UINode("AXHeading", value: "2", [UINode("AXStaticText", value: "kid name")])])), "kid name")
         XCTAssertNil(try XCTUnwrap(s["grok-bot"]).conversationTitle(in: UINode("AXWindow", name: "w")))
         XCTAssertNil(try XCTUnwrap(s["antigravity-app"]).conversationTitle(in: UINode("AXWindow")))
     }
@@ -193,7 +214,7 @@ final class AppProfileTests: XCTestCase {
         XCTAssertTrue(claude.isBusy(UINode("AXWindow", [UINode("AXGroup", [UINode("AXButton", name: "Stop response")])])))
         XCTAssertTrue(claude.isBusy(UINode("AXWindow", [UINode("AXButton", name: "Allow for this session")])))
         XCTAssertTrue(ag.isBusy(UINode("AXWindow", [UINode("AXButton", name: "Cancel (⌃C)")])))
-        XCTAssertTrue(ag.isBusy(UINode("AXWindow", [UINode("AXHeading", name: "Agent working")])))
+        XCTAssertTrue(ag.isBusy(UINode("AXWindow", [UINode("AXHeading", name: "Agent working", value: "5")])))
         XCTAssertFalse(try XCTUnwrap(s["grok-bot"]).isBusy(quiet))
     }
 
