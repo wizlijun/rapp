@@ -1118,4 +1118,75 @@ void main() {
       expect(got, ['一', '二']);
     });
   });
+
+  // SF-261212-07 (voice-keep): what was said stays until it is sent or cleared — however old, over a restart.
+  group('voice-keep', () {
+    test('a draft of said words is never swept, however old; the next open has it back, marked said', () async {
+      final rec = recorder();
+      final rs = session(1, 'com.a');
+      rec.attach(rs, () => meta('h1', 'com.a'), restore: true);
+      await rs.composer.keep('断线时说的', said: true);
+      await settle();
+      expect(drafts().load('h1/com.a')!.meta['said'], true);
+      await rec.sessionEnded(null, meta('h1', 'com.a'), record: false); // the app quit: nothing has it open
+      File(drafts().pathFor('h1/com.a')).setLastModifiedSync(DateTime.now().subtract(const Duration(days: 30)));
+      await recorder().sweep();
+      expect(lines(), isEmpty);
+      expect(drafts().load('h1/com.a'), isNotNull);
+      final again = session(2, 'com.a');
+      recorder().attach(again, () => meta('h1', 'com.a'), restore: true);
+      expect(again.composer.draft, '断线时说的');
+      expect(again.composer.said, isTrue);
+      // A typed draft is swept as before.
+      await drafts().save(DraftFile(key: 'h1/com.b', text: '打的字', meta: {...meta('h1', 'com.b').toJson(), 'record': true}));
+      File(drafts().pathFor('h1/com.b')).setLastModifiedSync(DateTime.now().subtract(const Duration(days: 8)));
+      await recorder().sweep();
+      expect(drafts().load('h1/com.b'), isNull);
+    });
+
+    test('emptying the draft ends the mark: the file says said no more', () async {
+      final rec = recorder();
+      final rs = session(1, 'com.a');
+      rec.attach(rs, () => meta('h1', 'com.a'), restore: true);
+      await rs.composer.keep('说过的', said: true);
+      await settle();
+      expect(drafts().load('h1/com.a')!.meta['said'], true);
+      rs.composer.draft = '';
+      expect(rs.composer.said, isFalse);
+      await settle();
+      expect(drafts().load('h1/com.a')?.meta['said'], isNot(true));
+    });
+
+    test('a voice send that did not go stays pending though it is recorded: the next open has it in the draft',
+        () async {
+      final rec = recorder();
+      final rs = session(1, 'com.a');
+      rec.attach(rs, () => meta('h1', 'com.a'), restore: true);
+      final r = rs.composer.submitText('语音发的', voice: const VoiceOrigin());
+      expect(r, isA<SubmitPieces>());
+      rs.composer.done(0, '没有发出去');
+      await settle();
+      expect(lines(), isNotEmpty, reason: 'recorded as it was');
+      final again = session(2, 'com.a');
+      recorder().attach(again, () => meta('h1', 'com.a'), restore: true);
+      expect(again.composer.draft, '语音发的');
+      expect(again.composer.said, isTrue);
+    });
+
+    test('said words for a session whose end is still being written land after it, in its draft file', () async {
+      final rec = recorder();
+      final rs = session(1, 'com.a');
+      rec.attach(rs, () => meta('h1', 'com.a'), restore: true);
+      rs.composer.setDraft('打的');
+      final ending = rec.sessionEnded(rs, meta('h1', 'com.a')); // records 打的 and deletes the file
+      final kept = rec.keepSaid('h1/com.a', '结束时还在说');
+      await ending;
+      await kept;
+      await settle();
+      expect(lines().single['text'], '打的');
+      final f = drafts().load('h1/com.a')!;
+      expect(f.text, '结束时还在说');
+      expect(f.meta['said'], true);
+    });
+  });
 }

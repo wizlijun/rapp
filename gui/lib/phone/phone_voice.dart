@@ -48,7 +48,8 @@ class PhoneVoice extends StatefulWidget {
   /// False: the key's words never go to the AI tidy.
   final bool tidy;
 
-  /// As [VoiceHold.keeper]; also takes what a tidy was still waiting with when this goes. Null: [edit].
+  /// As [VoiceHold.keeper]: where words go that were said and not handed on (the hold cut short — a new card in this
+  /// one's place, the device going, a call), and what a tidy was still waiting with when this goes. Null: [edit].
   final void Function(String text)? Function()? keeper;
 
   @override
@@ -70,6 +71,7 @@ class _PhoneVoiceState extends State<PhoneVoice> {
     final voice = _s.voice;
     if (voice == null) return;
     _register();
+    // The key at call time ([_k]): a reconnect's new sid comes as a new [PhoneVoice.key2] under the same widget.
     _hold = VoiceHold(
       voice: voice,
       send: (text, heard) {
@@ -79,20 +81,21 @@ class _PhoneVoiceState extends State<PhoneVoice> {
       edit: (text, heard) => widget.edit(text),
       composer: () => _composer,
       keeper: () => widget.keeper?.call() ?? widget.edit,
-      offline: () => !_s.hubUsable || _s.linkLost(widget.key2),
-      tidy: (text, pick, at, heard) => _s.tidyOf(widget.key2).begin(text, pick, at: at, heard: heard.heard),
-      fix: (t) => _s.voiceFix(widget.key2, t),
+      offline: () => _s.linkDown(_k),
+      tidy: (text, pick, at, heard) => _s.tidyOf(_k).begin(text, pick, at: at, heard: heard.heard),
+      fix: (t) => _s.voiceFix(_k, t),
       log: _s.voiceLog,
-      wouldTidy: (text) => _s.tidyOf(widget.key2).would(text),
-      onPress: () => _s.tidyIfAny(widget.key2)?.interrupt(),
-      prefetch: (t) => t == null
-          ? _s.tidyIfAny(widget.key2)?.prefetch(null)
-          : _s.tidyOf(widget.key2).prefetch(t),
+      wouldTidy: (text) => _s.tidyOf(_k).would(text),
+      onPress: () => _s.tidyIfAny(_k)?.interrupt(),
+      prefetch: (t) =>
+          t == null ? _s.tidyIfAny(_k)?.prefetch(null) : _s.tidyOf(_k).prefetch(t),
       languageHintDue: _s.touchLanguageHintDue,
       languageHintShown: _s.voiceLanguageHintDone,
     );
     _portal.show();
   }
+
+  Object get _k => widget.key2;
 
   // Where a tidy of this key sends and edits.
   void _register() {
@@ -111,17 +114,17 @@ class _PhoneVoiceState extends State<PhoneVoice> {
     }
   }
 
-  String? _unregister(Object k) {
-    if (identical(_s.voiceSends[k], _mine)) _s.voiceNoTidy.remove(k);
-    return _s.removeVoiceSend(k, only: _mine);
-  }
-
-  // A reconnect's new sid under the same widget: the key moves with it.
+  // A reconnect's new sid under the same widget (the reply bar is keyed by the session, not the sid): the key moves.
+  // The tidy moved with the reconnect already, so nothing of the old key's is ended here.
   @override
   void didUpdateWidget(PhoneVoice old) {
     super.didUpdateWidget(old);
     if (_hold == null || old.key2 == widget.key2) return;
-    _unregister(old.key2);
+    if (identical(_s.voiceSends[old.key2], _mine)) {
+      _s.voiceSends.remove(old.key2);
+      _s.voiceEdits.remove(old.key2);
+      _s.voiceNoTidy.remove(old.key2);
+    }
     _register();
   }
 
@@ -129,11 +132,11 @@ class _PhoneVoiceState extends State<PhoneVoice> {
   void dispose() {
     final h = _hold;
     if (h != null) {
-      // A hold still going ends here (a new card took this one's place, C6): the finger's later lift finds
-      // nothing to release, nothing is sent, and the words stay.
-      h.interrupt();
+      // A hold still going ends here (a new card took this one's place, C6): the finger's later lift finds nothing to
+      // release and nothing is sent, but what was said is kept (voice-keep), as is a tidy's original still waiting.
       h.dispose();
-      final waiting = _unregister(widget.key2);
+      if (identical(_s.voiceSends[widget.key2], _mine)) _s.voiceNoTidy.remove(widget.key2);
+      final waiting = _s.removeVoiceSend(widget.key2, only: _mine);
       if (waiting != null) (widget.keeper?.call() ?? widget.edit)(waiting);
     }
     _composer.dispose();
