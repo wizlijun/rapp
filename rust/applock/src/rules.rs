@@ -307,6 +307,8 @@ impl Lock {
             Err(c) => return Ok(c),
         };
         if on && r.owner == Owner::Public {
+            // The password was right: its fails go back to 0 all the same.
+            save(&self.local, &r)?;
             return Ok(Checked::NotAllowed);
         }
         r.quick = on;
@@ -475,6 +477,19 @@ mod tests {
         assert!(matches!(l.off("bad").unwrap(), Checked::Wrong { .. }));
         assert!(matches!(l.change("bad", "newpin1").unwrap(), Checked::Wrong { .. }));
         assert_eq!(l.set_owner(Owner::Mine, "bad").unwrap(), Checked::Wipe);
+    }
+
+    #[test]
+    fn quick_on_a_public_device_is_refused_but_a_right_pin_still_clears_the_fails() {
+        let t = tempfile::tempdir().unwrap();
+        let l = lock(t.path());
+        l.setup(Owner::Public, Some("secret1")).unwrap();
+        l.check("bad");
+        l.check("bad");
+        assert_eq!(l.status().fails, 2);
+        assert_eq!(l.set_quick(true, "secret1").unwrap(), Checked::NotAllowed);
+        let s = l.status();
+        assert_eq!((s.fails, s.quick), (0, false));
     }
 
     #[test]

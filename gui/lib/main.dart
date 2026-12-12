@@ -236,16 +236,7 @@ Future<void> main(List<String> args) async {
   final shell = _Shell(hub, port, state, lock: appLock, cli: findWipeCli(bin, os, self: Platform.resolvedExecutable));
   // The wipe falls due (a public computer's last wrong password, or its last run ended without the wipe): wipe, once
   // as it falls due. It may have before this listener was there.
-  if (appLock != null) {
-    var wipeDue = false;
-    void wipeWhenDue() {
-      final due = appLock.wipe != null;
-      if (due && !wipeDue) unawaited(shell.wipe());
-      wipeDue = due;
-    }
-    appLock.addListener(wipeWhenDue);
-    wipeWhenDue();
-  }
+  if (appLock != null) wipeWhenDue(appLock, shell.wipe);
   windowManager.addListener(shell);
   trayManager.addListener(shell);
   await shell.setupTray();

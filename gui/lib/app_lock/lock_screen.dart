@@ -204,12 +204,16 @@ class _LockScreenState extends State<LockScreen> {
     final t = RappTokens.of(context);
     final s = _lock.status;
     final Widget body;
-    if (s == null) {
+    final failed = _lock.wipeError;
+    if (failed != null || _lock.wipe != null) {
+      // A wipe due or failed: no password any more, only the way out.
+      body = _WayOut(failed == null ? '正在清除…' : '没清掉：$failed', onWipe: widget.onWipe);
+    } else if (s == null) {
       body = const SizedBox.expand();
     } else if (_lock.firstRun) {
       body = FirstRun(lock: _lock);
     } else if (s.state == 'broken') {
-      body = _Broken(onWipe: widget.onWipe);
+      body = _WayOut('锁的记录读不出来了', onWipe: widget.onWipe);
     } else if (_forgot) {
       body = WipeConfirm(onYes: widget.onForgot, onNo: () => setState(() => _forgot = false));
     } else {
@@ -229,20 +233,9 @@ class _LockScreenState extends State<LockScreen> {
         onSubmit: _submit,
       );
     }
-    final failed = _lock.wipeError;
     return Material(
       color: t.bg,
-      child: Stack(fit: StackFit.expand, children: [
-        _Wall(tint: t.tint),
-        body,
-        if (failed != null)
-          Positioned(
-            left: 24,
-            right: 24,
-            bottom: 24,
-            child: Text('没清掉：$failed', textAlign: TextAlign.center, style: t.monoOf(TextStyle(fontSize: 16, color: t.danger))),
-          ),
-      ]),
+      child: Stack(fit: StackFit.expand, children: [_Wall(tint: t.tint), body]),
     );
   }
 }
@@ -269,10 +262,11 @@ class _Wall extends StatelessWidget {
       );
 }
 
-/// The lock record cannot be read: nothing to type, only the way out.
-class _Broken extends StatelessWidget {
-  const _Broken({this.onWipe});
+/// Nothing to type, only the way out: the lock record cannot be read, or a wipe is due or did not happen ([text]).
+class _WayOut extends StatelessWidget {
+  const _WayOut(this.text, {this.onWipe});
 
+  final String text;
   final VoidCallback? onWipe;
 
   @override
@@ -287,16 +281,17 @@ class _Broken extends StatelessWidget {
             children: [
               Container(
                 width: math.max(0.0, math.min(phone ? 342.0 : 650.0, box.maxWidth - 48)),
-                height: phone ? 68 : 100,
+                constraints: BoxConstraints(minHeight: phone ? 68 : 100),
                 alignment: Alignment.center,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 decoration: BoxDecoration(
                   color: t.bg.withValues(alpha: .8),
                   border: Border.all(color: t.danger, width: phone ? 3 : 4),
                   borderRadius: BorderRadius.circular(t.r),
                 ),
                 child: Text(
-                  '锁的记录读不出来了',
+                  text,
+                  textAlign: TextAlign.center,
                   style: t.monoOf(TextStyle(fontSize: phone ? 18 : 26, color: t.danger, fontStyle: FontStyle.italic)),
                 ),
               ),

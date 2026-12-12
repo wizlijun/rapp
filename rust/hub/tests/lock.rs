@@ -357,5 +357,6 @@ async fn a_public_device_with_no_mark_yet_marks_itself_at_start() {
     std::fs::write(d.cfg.join("public"), "").unwrap();
     let mut h = start(&d, false);
     assert_eq!(h.ask(json!({"cmd":"lock_status"})).await["wipe_needed"], false);
-    assert_eq!(std::fs::read_to_string(d.cfg.join("public-in-use")).unwrap(), std::process::id().to_string());
+    let mark = std::fs::read_to_string(d.cfg.join("public-in-use")).unwrap();
+    assert!(mark.starts_with(&format!("{} ", std::process::id())), "{mark}");
 }

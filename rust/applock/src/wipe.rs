@@ -121,6 +121,8 @@ pub fn set_public(marker_dir: &Path, on: bool) -> Result<()> {
     if on {
         std::fs::create_dir_all(marker_dir).with_context(|| format!("create {}", marker_dir.display()))?;
         std::fs::write(&path, b"").with_context(|| format!("write {}", path.display()))?;
+        // 从现在起算「正在用」：不清除就结束（包括设它的命令行进程），下次启动先清。
+        mark_in_use(marker_dir)?;
     } else {
         for f in [path, marker_dir.join(IN_USE)] {
             if let Err(e) = std::fs::remove_file(&f) {
@@ -133,18 +135,24 @@ pub fn set_public(marker_dir: &Path, on: bool) -> Result<()> {
     Ok(())
 }
 
-/// 公共电脑上 rApp 开始用了：写下本进程号。退出时的清除会删掉它。
+/// 本进程的记号：进程号加一个随机数。只用进程号的话，被强杀后新进程碰巧拿到同一个号，就看不出来了。
+fn this_run() -> String {
+    static TOKEN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    format!("{} {:016x}", std::process::id(), TOKEN.get_or_init(rand::random))
+}
+
+/// 公共电脑上 rApp 开始用了：写下本进程的记号。退出时的清除会删掉它。
 pub fn mark_in_use(marker_dir: &Path) -> Result<()> {
     std::fs::create_dir_all(marker_dir).with_context(|| format!("create {}", marker_dir.display()))?;
     let path = marker_dir.join(IN_USE);
-    std::fs::write(&path, std::process::id().to_string()).with_context(|| format!("write {}", path.display()))
+    std::fs::write(&path, this_run()).with_context(|| format!("write {}", path.display()))
 }
 
 /// 有「正在用」标记，且不是本进程写的：上次用完没清除就退出了（被强杀、崩溃、断电）。
 /// 本进程写的不算（手机上同一个进程里重启 hub）。
 pub fn in_use(marker_dir: &Path) -> bool {
     match std::fs::read_to_string(marker_dir.join(IN_USE)) {
-        Ok(s) => s.trim() != std::process::id().to_string(),
+        Ok(s) => s.trim() != this_run(),
         Err(e) => e.kind() != std::io::ErrorKind::NotFound,
     }
 }
@@ -320,6 +328,9 @@ mod tests {
         assert!(!in_use(&p.marker_dir), "本进程写的不算");
         put(&p.marker_dir.join(IN_USE), "1");
         assert!(in_use(&p.marker_dir), "别的进程留下的算");
+        // 同一个进程号、别的随机数：进程号被重用也看得出是另一次运行。
+        put(&p.marker_dir.join(IN_USE), &format!("{} 0000000000000000", std::process::id()));
+        assert!(in_use(&p.marker_dir), "进程号重用也算");
         assert!(run(&p).is_empty());
         assert!(!in_use(&p.marker_dir) && !p.marker_dir.join(IN_USE).exists());
         assert!(is_public(&p.marker_dir));
@@ -352,6 +363,8 @@ mod tests {
         assert!(!is_public(&dir));
         set_public(&dir, true).unwrap();
         assert!(is_public(&dir));
+        assert!(dir.join(IN_USE).is_file(), "公共从现在起算正在用（命令行设的也算）");
+        assert!(!in_use(&dir), "本进程写的");
         set_public(&dir, false).unwrap();
         set_public(&dir, false).unwrap();
         assert!(!is_public(&dir));

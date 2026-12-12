@@ -10,6 +10,7 @@ import '../hub_client.dart';
 import '../paths.dart';
 import '../ui/tokens.dart';
 import '../ui/unlock.dart';
+import 'app_lock.dart';
 import 'lock_keypad.dart';
 
 /// What 忘了密码 says before it wipes.
@@ -96,6 +97,20 @@ void closeWindow({required bool public, required VoidCallback hide, required Fut
   } else {
     hide();
   }
+}
+
+/// Runs [wipe] as [lock]'s wipe falls due ([AppLock.wipe] turns non-null), once per time it does, and at once if it
+/// already is. A failed one is not run again by itself: the lock screen offers 清除本机数据.
+void wipeWhenDue(AppLock lock, Future<void> Function() wipe) {
+  var due = false;
+  void look() {
+    final now = lock.wipe != null;
+    if (now && !due) unawaited(wipe());
+    due = now;
+  }
+
+  lock.addListener(look);
+  look();
 }
 
 /// [run] once at a time: a call while one is out gets that same one. A wipe that works ends the app, so a returned

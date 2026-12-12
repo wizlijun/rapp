@@ -142,18 +142,48 @@ void main() {
     expect(lock.blocked, isTrue);
   });
 
-  testWidgets('a wipe that failed is said on the lock screen', (tester) async {
-    final rig = LockRig();
+  testWidgets('a wipe due or failed: no password field, only 清除本机数据, and why it failed', (tester) async {
+    final rig = LockRig(status: lockEvent('locked', owner: 'public', after: 60, public: true, wipeNeeded: true));
     final lock = rig.lock();
     await lock.refresh();
+    var wipes = 0;
     await tester.pumpWidget(MaterialApp(
       theme: themeDataFor(RappTheme.matrix),
-      builder: (context, nav) => LockGate(lock: lock, child: nav!),
+      builder: (context, nav) => LockGate(lock: lock, onWipe: () => wipes++, child: nav!),
       home: const SizedBox(),
     ));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('lock-field')), findsNothing);
+    expect(find.text('正在清除…'), findsOneWidget);
     lock.wipeFailed('找不到 rapp 命令，没法清除');
     await tester.pump();
     expect(find.text('没清掉：找不到 rapp 命令，没法清除'), findsOneWidget);
+    expect(find.byKey(const ValueKey('lock-field')), findsNothing);
+    await tester.tap(find.text('清除本机数据'));
+    expect(wipes, 1);
+  });
+
+  test('wipeWhenDue: once as the wipe falls due, at once when it already is', () async {
+    final rig = LockRig(status: lockEvent('locked', owner: 'public', after: 60, public: true));
+    final lock = rig.lock();
+    await lock.refresh();
+    var wipes = 0;
+    wipeWhenDue(lock, () async => wipes++);
+    expect(wipes, 0);
+    final checked = lock.submit('0000');
+    await Future<void>.delayed(Duration.zero);
+    rig.answer('wipe');
+    await checked;
+    expect(wipes, 1);
+    await lock.refresh(); // more changes while due: no second run
+    lock.wipeFailed('no');
+    expect(wipes, 1);
+
+    final due = LockRig(status: lockEvent('locked', owner: 'public', after: 60, public: true, wipeNeeded: true)).lock();
+    await due.refresh();
+    var early = 0;
+    wipeWhenDue(due, () async => early++);
+    expect(early, 1);
   });
 
   group('a phone away', () {

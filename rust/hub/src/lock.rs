@@ -123,11 +123,7 @@ impl Hub {
 
     /// The public mark; on also marks this run in use (ending without a wipe is then caught at the next start).
     fn set_public(&self, on: bool) -> Result<()> {
-        wipe::set_public(&self.marker_dir, on)?;
-        if on {
-            wipe::mark_in_use(&self.marker_dir)?;
-        }
-        Ok(())
+        wipe::set_public(&self.marker_dir, on)
     }
 
     fn public(&self) -> bool {
