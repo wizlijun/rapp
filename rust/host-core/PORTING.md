@@ -144,6 +144,8 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 | Swift | Status | Fixture test |
 |---|---|---|
 | `AppActions/AppProfile.swift` | macOS only for now (`rapp app` 第一期 runs on the Mac only, plan 2026-12-12-rapp-app-commands-a-exec): the three apps' parameters from `gui/assets/app_actions.json`, which text an app refuses, its conversation name and busy signs | - |
+| `AppActions/ReplyWatch.swift` | macOS only for now (`rapp app` 第一期, plan 2026-12-12-rapp-app-commands-a-exec): waiting for the reply to a sent message, done after three steady reads or 10 quiet seconds for an app with no busy sign; another conversation or someone else's message stops it | - |
+| `AppActions/Turns.swift` | macOS only for now (`rapp app` 第一期, plan 2026-12-12-rapp-app-commands-a-exec): cutting a window into turns for the three layouts, and finding the reply after the message that was sent | - |
 | `AppActions/UITree.swift` | macOS only for now (`rapp app` 第一期, plan 2026-12-12-rapp-app-commands-a-exec): the accessibility tree, finding elements, reading the words, comparing what was written | - |
 | `Clipboard.swift` | ported → `clipboard` | `rules_clip::clip_rules_match_swift` |
 | `Console.swift` | macOS only (several accounts on one Mac, multi-account spec §4; a Windows host has `SessionDisconnected`) | - |
@@ -201,6 +203,8 @@ the repository root.
 
 ```
 f9fbc8f5a4a292a7d537a945596e87b4aa8fe282ea5a0b15861fa10f094f2d88  Sources/RappCore/AppActions/AppProfile.swift
+a31284c6f7e5d505b534f7dad79bf3eb15b80a79d77e286b21058fbc56575f69  Sources/RappCore/AppActions/ReplyWatch.swift
+af4275a0450b0358cee6a1a375eaab6f16fa7a746c09c2220cabde7641e69275  Sources/RappCore/AppActions/Turns.swift
 add52ba4f09470fa82a8e801d1d3a49a5926dd02b209d1054aeed3de7495cabe  Sources/RappCore/AppActions/UITree.swift
 91e1f7a31ac193b868626d2a1a3a7f9ae8650951c1b3922d44043ce65dc3cf2d  Sources/RappCore/Clipboard.swift
 eace8dd21e12fed32b17e9802d4b9135b21675813948efd2ea68caf180525e77  Sources/RappCore/Console.swift
