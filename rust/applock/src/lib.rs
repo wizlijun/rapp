@@ -1,0 +1,7 @@
+//! 应用锁：锁记录和密码。纯同步代码，无网络、无界面。
+
+pub mod pin;
+pub mod record;
+
+pub use pin::{check_rules, hash, matches, PinError};
+pub use record::{load, path, save, Load, Owner, Params, Record};
