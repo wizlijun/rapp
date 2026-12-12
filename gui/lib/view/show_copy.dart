@@ -224,7 +224,7 @@ Future<bool> _hasRunBit(String path) async => (await FileStat.stat(path)).mode &
 
 /// Opens a text that no app has; tests put their own in, so that none opens on the screen.
 @visibleForTesting
-Future<bool> Function(String path) textEditor = openInTextEditor;
+Future<bool> Function(String path) textEditor = (p) => openInTextEditor(p, os: Platform.operatingSystem);
 
 bool _readable(String path) {
   try {
@@ -257,7 +257,7 @@ Future<String?> openCopy(ViewFile f,
     }
     if (await (openLocal?.call(path) ?? openWithSystem(path, OpenKind.file))) return null;
     // No app has it (SF-261212-08): text to the text editor, anything else to its folder, to be saved.
-    final text = os == 'macos' && File(path).existsSync() && _readable(path) && isPlainText(path);
+    final text = (os == 'macos' || os == 'windows') && File(path).existsSync() && _readable(path) && isPlainText(path);
     if (text && await textEditor(path)) return null;
     return await (reveal ?? revealInFolder)(path) ? '这个格式打不开，已在文件夹里显示，可以另存到别处' : '没有能打开它的应用';
   } catch (_) {

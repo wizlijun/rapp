@@ -216,10 +216,29 @@ void main() {
       expect(ran, ['open', '-t', '/w/a.xyz']);
     });
 
+    test('Windows opens plain text with no app in Notepad', () async {
+      final p = put('notes.xyz', chinese);
+      expect(await open(p, os: 'windows'), isNull);
+      expect([edited, shown], [[p], isEmpty]);
+      final started = <String>[];
+      expect(
+          await openInTextEditor(r'C:\w\a.xyz', os: 'windows', startProcess: (exe, args, {mode = ProcessStartMode.normal}) async {
+            started.addAll([exe, ...args]);
+            return _FakeProcess();
+          }),
+          isTrue);
+      expect(started, ['notepad.exe', r'C:\w\a.xyz']);
+    });
+
     test('Linux has no text editor to name: the folder', () async {
       final p = put('notes.xyz', chinese);
       expect(await open(p, os: 'linux'), told);
       expect([edited, shown], [isEmpty, [p]]);
     });
   });
+}
+
+class _FakeProcess implements Process {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
