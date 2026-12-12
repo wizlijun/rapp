@@ -206,7 +206,7 @@ async fn reply_and_finish<W: AsyncWrite + Unpin>(s: &mut W, v: Value) -> Result<
 }
 
 /// A request that reached a public computer (relayed streams and channels come here, not through `serve_conn`).
-async fn refuse_public(state: &State, mut s: Pipe, peer: &Peer) -> Result<()> {
+pub(crate) async fn refuse_public(state: &State, mut s: Pipe, peer: &Peer) -> Result<()> {
     state.log.event(Lvl::Warn, "rejected", peer.fields(json!({"reason": "public"})));
     reply_and_finish(&mut s, err("public device")).await
 }

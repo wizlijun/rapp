@@ -63,7 +63,7 @@ use rapp_net::quic::ALPN_PEER;
 use rapp_wire::tls::{device_server_config, ALPN_DEVICE};
 use rapp_wire::Identity;
 use state::State;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::task::JoinHandle;
@@ -157,6 +157,21 @@ pub struct SvcUpdate {
 pub const WORKER_IDLE: Duration = Duration::from_secs(60);
 /// The local ports given to other devices' shares in the real service: the first one, and how many.
 pub const MAP_PORTS: (u16, u16) = (maps::FIRST, maps::COUNT);
+/// What the service exits with after the IPC `wipe` has finished. Not 0: the Linux systemd unit (`Restart=on-failure`)
+/// and the macOS system agent (`KeepAlive {SuccessfulExit: false}`) restart only on a non-zero exit; the macOS user
+/// agent (`KeepAlive true`) and the Windows user supervisor restart on any exit.
+pub const WIPED_EXIT: i32 = 75;
+
+/// The start of a service that is not prelogin: finish a wipe that was cut short, then prepare the data dir.
+/// An unfinished wipe is an error and nothing else is touched: no half-wiped device goes on with its old identity.
+pub fn startup_prelude(marker_dir: &Path, root: &Path, legacy: &Path) -> Result<()> {
+    if let Some(left) = rapp_applock::wipe::resume_if_marked(marker_dir).filter(|l| !l.is_empty()) {
+        anyhow::bail!("清除没做完：\n  {}", left.join("\n  "));
+    }
+    rapp_net::datadir::prepare(root, legacy).map_err(|e| e.context(format!("数据目录 {}", root.display())))?;
+    Ok(())
+}
+
 /// The service's log in `Opts::log_dir` (observability spec §3).
 pub const LOG_FILE: &str = "service.log";
 /// launchd's catch-all for panics and pre-log output; emptied at start once past this.

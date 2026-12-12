@@ -192,6 +192,10 @@ pub(super) async fn tick(sh: &Arc<Shared>) -> Instant {
         ));
     }
 
+    let marker_dir = inp.home.as_ref().map(|h| {
+        let h = h.as_os_str().to_owned();
+        rapp_net::config::platform_config_dir_from(&|k| (k == "HOME").then(|| h.clone()), "macos")
+    });
     match (w, inp.data_root) {
         (Want::Prelogin { occupied }, Some(data_root)) => {
             let spec = Spec {
@@ -199,6 +203,7 @@ pub(super) async fn tick(sh: &Arc<Shared>) -> Instant {
                 occupied,
                 data_root,
                 log_dir: sh.opts.log_dir.clone(),
+                marker_dir,
             };
             if sup.child.as_ref().is_some_and(|c| *c.spec() != spec) {
                 let why = format!("restarting with new settings (occupied={occupied})");

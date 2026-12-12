@@ -81,6 +81,12 @@ async fn a_public_computer_refuses_relayed_requests_too() {
     assert_eq!(r, json!({"ok": false, "error": "public device"}));
     assert_eq!(rejected(a.home.path()).len(), 1);
 
+    // A channel is not opened on a public computer either.
+    let mut pipe = relayed_request(&conn, &b, &a.id, &rig.key, json!({"op":"mux"})).await;
+    let r = tokio::time::timeout(WAIT, rapp_net::line::read_json(&mut pipe)).await.unwrap().unwrap();
+    assert_eq!(r, json!({"ok": false, "error": "public device"}));
+    assert!(log_events(a.home.path()).iter().all(|v| v["ev"] != "channel"));
+
     rapp_applock::wipe::set_public(marker.path(), false).unwrap();
     let mut pipe = relayed_request(&conn, &b, &a.id, &rig.key, json!({"op":"list_apps"})).await;
     let r = tokio::time::timeout(WAIT, rapp_net::line::read_json(&mut pipe)).await.unwrap().unwrap();

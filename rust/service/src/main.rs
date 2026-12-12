@@ -72,26 +72,21 @@ async fn main() {
         }
     };
     let root = rapp_net::config::home();
-    // A wipe that was cut short is finished before anything reads or migrates data; never carry on with half a wipe.
-    // Prelogin only reads the owner's data root: it neither wipes nor looks at the marker.
-    let applock = (!args.prelogin).then(|| rapp_applock::wipe::Places {
+    // Prelogin only reads the owner's data root: it never wipes, and only looks at the public marker (to let nobody in).
+    // The Windows prelogin has the owner's `APPDATA`; the macOS daemon names the owner's dir in `RAPP_MARKER_DIR`.
+    let marker_dir = std::env::var_os("RAPP_MARKER_DIR")
+        .filter(|v| !v.is_empty() && args.prelogin)
+        .map_or_else(rapp_net::config::platform_config_dir, Into::into);
+    let applock = rapp_applock::wipe::Places {
         data_root: root.clone(),
-        marker_dir: rapp_net::config::platform_config_dir(),
+        marker_dir,
         log_dir: rapp_net::log::log_dir(),
         legacy_dir: rapp_net::config::legacy_dir(),
-    });
-    if let Some(places) = &applock {
-        if let Some(left) = rapp_applock::wipe::resume_if_marked(&places.marker_dir).filter(|l| !l.is_empty()) {
-            eprintln!("rapp-service: 清除没做完：");
-            for l in left {
-                eprintln!("  {l}");
-            }
-            std::process::exit(1);
-        }
-    }
+    };
     if !args.prelogin {
-        if let Err(e) = rapp_net::datadir::prepare(&root, &rapp_net::config::legacy_dir()) {
-            eprintln!("rapp-service: 数据目录 {}: {e:#}", root.display());
+        // A wipe that was cut short is finished before anything reads or migrates data.
+        if let Err(e) = rapp_service::startup_prelude(&applock.marker_dir, &root, &applock.legacy_dir) {
+            eprintln!("rapp-service: {e:#}");
             std::process::exit(1);
         }
     }
@@ -119,7 +114,7 @@ async fn main() {
         host: if args.prelogin { None } else { Some(rapp_service::HostOpts::system()) },
         resident: args.resident,
         prelogin: args.prelogin,
-        applock,
+        applock: Some(applock),
         // The prelogin instance never updates itself: on macOS `rapp-daemon` does (Task 6).
         #[cfg(unix)]
         update: if args.prelogin {
@@ -182,17 +177,17 @@ async fn main() {
     }
 }
 
-/// The IPC `wipe`: let the reply leave, stop, delete, and exit 0 (launchd / systemd / the Windows service start a
-/// fresh device). Exit 1 when something would not go: the marker stays and the next start finishes it.
+/// The IPC `wipe` (its reply has been sent): stop, delete, and exit [`rapp_service::WIPED_EXIT`] so that the supervisor
+/// (launchd, systemd, the Windows service) starts a fresh device. Exit 1 when something would not go: the marker stays
+/// and the next start finishes it.
 async fn wipe_and_exit(svc: &Service) -> ! {
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     svc.stop();
     let Some(places) = svc.applock_places() else { std::process::exit(1) };
     let left = tokio::task::spawn_blocking(move || rapp_applock::wipe::run(&places)).await.unwrap_or_else(|e| vec![e.to_string()]);
     for l in &left {
         eprintln!("rapp-service: 清除没删掉 {l}");
     }
-    std::process::exit(if left.is_empty() { 0 } else { 1 });
+    std::process::exit(if left.is_empty() { rapp_service::WIPED_EXIT } else { 1 });
 }
 
 /// The owner's service on macOS follows the Mac's screen (the owner file decides whether it is the owner's).

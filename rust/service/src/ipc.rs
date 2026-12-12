@@ -142,6 +142,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                     rx.mark_unchanged();
                     feed = Some(rx);
                 }
+                let mut wipe_asked = false;
                 let reply = match cmd["cmd"].as_str().unwrap_or("") {
                     "permissions" => {
                         let perms = crate::workers::refresh_permissions(state, cmd["prompt"] == true).await;
@@ -275,6 +276,12 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                         }
                         _ => err("keys"),
                     },
+                    // `main` is told only once the reply has been written (below): it stops, wipes and exits.
+                    "wipe" if state.applock.is_some() => {
+                        wipe_asked = true;
+                        ok(json!({}))
+                    }
+                    "wipe" => err("wipe not available"),
                     "res_add" => crate::res::local::add(state, &cmd).await,
                     "res_ls" => res_ls(state, &cmd).await,
                     "res_get" => {
@@ -300,6 +307,9 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                     _ => handle(state, &cmd),
                 };
                 write_json(&mut w, &reply).await?;
+                if wipe_asked {
+                    state.wipe.send_replace(true);
+                }
             }
             changed = async { feed.as_mut().expect("guarded").changed().await }, if feed.is_some() => {
                 if changed.is_err() { return Ok(()) }
@@ -389,14 +399,6 @@ fn handle(state: &State, cmd: &Value) -> Value {
             Some(on) => update(state, |c| c.auto_lock = Some(on)),
             None => err("on required"),
         },
-        // Replies at once; `main` then stops, wipes and exits (the marker stays if something would not go).
-        "wipe" => {
-            if state.applock.is_none() {
-                return err("wipe not available");
-            }
-            state.wipe.send_replace(true);
-            ok(json!({}))
-        }
         "set_no_lock" => match cmd["on"].as_bool() {
             Some(on) => match crate::no_lock::set(state, on, json!({"by": "local"})) {
                 Ok(()) => ok(json!({})),

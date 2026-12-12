@@ -1,6 +1,9 @@
 //! 启动时先接着清（应用锁 Task 5，R5）：清除没做完，service 不往下走，也不碰数据迁移。
 #![cfg(unix)]
 
+use rapp_applock::wipe::Places;
+use rapp_service::startup_prelude;
+
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
@@ -38,4 +41,52 @@ fn an_unfinished_wipe_stops_the_start_before_the_data_dir_is_prepared() {
     assert!(marker_dir.join("service.json").exists());
     assert!(marker_dir.join("wiping.json").exists());
     assert!(!root.exists(), "datadir::prepare must not run");
+}
+
+fn marked(home: &std::path::Path) -> (Places, std::path::PathBuf) {
+    let p = Places {
+        data_root: home.join("root"),
+        marker_dir: home.join("conf"),
+        log_dir: home.join("logs"),
+        legacy_dir: home.join("old"),
+    };
+    std::fs::create_dir_all(&p.marker_dir).unwrap();
+    std::fs::create_dir_all(&p.legacy_dir).unwrap();
+    std::fs::write(p.legacy_dir.join("service.json"), r#"{"name":"OLD"}"#).unwrap();
+    std::fs::write(p.marker_dir.join("wiping.json"), serde_json::to_vec(&p).unwrap()).unwrap();
+    let marker = p.marker_dir.join("wiping.json");
+    (p, marker)
+}
+
+#[test]
+fn a_cut_short_wipe_is_finished_before_the_data_dir_is_prepared() {
+    let home = tempfile::tempdir().unwrap();
+    let (p, marker) = marked(home.path());
+    startup_prelude(&p.marker_dir, &p.data_root, &p.legacy_dir).unwrap();
+    // The old identity is gone from the old dir and was not copied into the new root; the marker is done with.
+    assert!(!p.legacy_dir.join("service.json").exists());
+    assert!(!p.data_root.join("local").join("service.json").exists());
+    assert!(!p.data_root.join("service.json").exists());
+    assert!(!marker.exists());
+    assert!(p.data_root.is_dir(), "the data dir is prepared once the wipe is done");
+}
+
+#[test]
+fn an_unfinished_wipe_is_an_error_and_prepares_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let (p, marker) = marked(home.path());
+    // A marker that cannot be read as one: the wipe cannot go on.
+    std::fs::write(&marker, b"{broken").unwrap();
+    let e = startup_prelude(&p.marker_dir, &p.data_root, &p.legacy_dir).unwrap_err();
+    assert!(format!("{e:#}").contains("清除没做完"), "{e:#}");
+    assert!(p.legacy_dir.join("service.json").exists());
+    assert!(marker.exists());
+    assert!(!p.data_root.exists());
+}
+
+#[test]
+fn no_marker_just_prepares() {
+    let home = tempfile::tempdir().unwrap();
+    startup_prelude(&home.path().join("conf"), &home.path().join("root"), &home.path().join("old")).unwrap();
+    assert!(home.path().join("root").is_dir());
 }

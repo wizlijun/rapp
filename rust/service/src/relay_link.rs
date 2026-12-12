@@ -423,6 +423,13 @@ async fn serve_relayed(state: Arc<State>, stream: Pipe, from: String, prio: Prio
             return;
         }
     };
+    // A public computer lets nobody in, a channel (`mux`) included; the pipe is at the request's reply.
+    if state.is_public() {
+        if let Err(e) = crate::peer::refuse_public(&state, pipe, &peer).await {
+            state.log.msg(Lvl::Warn, format!("{}: {e:#}", peer.addr));
+        }
+        return;
+    }
     // A session counts while its request is served; forwards, files and channels go through the pacer.
     let mut _session = None;
     let mut pipe = pipe;

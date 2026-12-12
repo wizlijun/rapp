@@ -22,8 +22,13 @@ fn starts_prelogin_at_login_window() {
         .filter(|k| !matches!(*k, "PWD" | "SHLVL" | "_" | "OLDPWD"))
         .collect();
     keys.sort();
-    assert_eq!(keys, ["HOME", "PATH", "RAPP_HOME", "RAPP_LOG_DIR"]);
+    assert_eq!(keys, ["HOME", "PATH", "RAPP_HOME", "RAPP_LOG_DIR", "RAPP_MARKER_DIR"]);
     assert!(env.contains("HOME=/var/root\n"));
+    // The owner's config dir, where the public-computer marker is: root's own `HOME` would point elsewhere.
+    assert!(env.contains(&format!(
+        "RAPP_MARKER_DIR={}\n",
+        h.home.join("Library/Application Support/rapp").display()
+    )));
     assert!(env.contains("PATH=/usr/bin:/bin:/usr/sbin:/sbin\n"));
     assert!(env.contains(&format!(
         "RAPP_LOG_DIR={}\n",
