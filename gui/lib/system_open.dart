@@ -45,9 +45,16 @@ Future<bool> openWithSystem(
   return _run(systemOpenCommand(target, kind, effectiveOs), effectiveOs, runProcess, startProcess);
 }
 
-/// Opens the file [path] in the text editor of a Mac, whatever its name. False when that could not start.
-Future<bool> openInTextEditor(String path, {RunProcess? runProcess}) =>
-    _run(ShellCommand('open', ['-t', path]), 'macos', runProcess, null);
+/// Opens the file [path] in the platform's text editor (TextEdit on macOS, Notepad on Windows), whatever its name.
+/// False when that could not start or the OS has no fixed editor.
+Future<bool> openInTextEditor(String path, {String os = 'macos', RunProcess? runProcess, StartProcess? startProcess}) {
+  final cmd = switch (os) {
+    'macos' => ShellCommand('open', ['-t', path]),
+    'windows' => ShellCommand('notepad.exe', [path]),
+    _ => null,
+  };
+  return _run(cmd, os, runProcess, startProcess);
+}
 
 /// Opens [url] in this device's browser; without one nothing happens.
 Future<void> openUrl(String url) => openWithSystem(url, OpenKind.url);
