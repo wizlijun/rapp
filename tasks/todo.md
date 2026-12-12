@@ -4536,3 +4536,12 @@ Sonnet 版 dd9b511f 已 revert，这是重做。自动测试见 `gui/test/ui/voi
   - `rapp-0.15.207-omarchy-x86_64.tar.gz`（40,756,052 bytes，`1989ad7004b5fc4e23db3f9e2d72aebf196c216bd83d6ee23ef06f46070c4fa4`）
   - `rapp-omarchy-0.15.207-1-x86_64.pkg.tar.zst`（38,397,790 bytes，`e43a720c6366a46352ac9ebe33a07be509450d75d93f623e6c95a5796e93187b`）
   - `rapp-0.15.207-omarchy-x86_64-SHA256SUMS`（211 bytes，`f402515ad089d6a90d8f1fd77a2af30404d40bc78f21fc5f4650df63a84d44f5`）
+
+## Linux 0.15.209 版本跟随对齐发布（合并覆盖 0.15.208–0.15.209，2026-12-13）
+
+- 严格跟随上游 macOS 已发布版本 `v0.15.209`（GitHub Release ID `479735587`，未抢先版本号、未新建 tag；计划：`docs/superpowers/plans/2026-12-13-linux-015209-parity.md`），涵盖模型档位标记（`SF-261212-19`、新增打包资产 `assets/model_tiers.json`、bash/zsh/fish 默认模型 hook、Host 设置「模型」与 `MODELS.md`、`NeedKind.modelStop`、项目最低档提醒）、主机资源诊断（`rapp diag` 补齐 Linux launcher 分发与测试 + GUI「找原因」）及总览设备列按开着台数分行撑满（`SF-261212-17`）。
+- 验证结果：26-crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A dead_code` 0 警告；Rust 核心测试全过（`rapp-term` `ai_start::` 10/10 + `model_tiers::` 6/6 + `pty::ai::` 11/11 + `--test shell_hook`、`rapp-service` `diag::` + `host::`、`rapp-patrol`、`rapp-cli`）；Flutter 3.50.0 `analyze --no-fatal-infos` 0 警告/错误、+394/394 通过；`test-linux-launcher.py` / `test-linux-build.py` / `test-linux-terminal-service.py` / 隔离 `unshare -r -n` `test-linux-bundle.py` 全过；`tar.gz` 与 `pkg.tar.zst` 逐字节一致（`88` 文件含 `model_tiers.json`、`15` 许可证、`5` 字体、`24` 阅读器资产、`15` ELF 全部 `ldd-clean`）。
+- 已上传至 `v0.15.209`（Release ID `479735587`，共 9 个资产全部 `uploaded`，SHA-256 校验一致）：
+  - `rapp-0.15.209-omarchy-x86_64.tar.gz`（41,262,102 bytes，`4abe216b9c6525f6b8eb84af3b5d647dc7fde7327f1af2a99401bd4f9ac7596b`）
+  - `rapp-omarchy-0.15.209-1-x86_64.pkg.tar.zst`（38,869,047 bytes，`b09c7dd650ba55e87c650ed2d491c336ae295dae381aac864d22293ce1615ed6`）
+  - `rapp-0.15.209-omarchy-x86_64-SHA256SUMS`（211 bytes，`3bd95023d564d6c3496d6ab9102548bbea91b05c92be79cb8afe52e4f839545a`）
