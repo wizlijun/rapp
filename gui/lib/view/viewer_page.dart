@@ -305,7 +305,7 @@ class _ViewerPageState extends State<ViewerPage> {
               child: failure != null
                   ? Center(child: Text(failure, style: style))
                   : _kind == ViewKind.save
-                      ? _SavePage(_share)
+                      ? _SavePage(_shareFile)
                       : _kind == ViewKind.image
                           ? _PicturePage(_file.path)
                           : blocks == null
@@ -319,7 +319,8 @@ class _ViewerPageState extends State<ViewerPage> {
   }
 }
 
-/// A file nothing here shows: it can be saved elsewhere, by way of the share sheet.
+/// A file nothing here shows: it can be saved elsewhere, by way of the share sheet. Straight to the file's: the menu
+/// with 分享外链 is the DocBar 分享's.
 class _SavePage extends StatelessWidget {
   const _SavePage(this.save);
   final VoidCallback save;
