@@ -90,7 +90,8 @@
 规格 `docs/superpowers/specs/2026-12-12-rapp-app-commands-design.md`（0.1 优先），计划 `docs/superpowers/plans/2026-12-12-rapp-app-commands-a-exec.md`，验收 `…-a-acceptance.md`。Sonnet 写的旧实现（第 1、2 段）已撤下换成这一版。
 
 - [x] 命令层（服务、`rapp app` 命令、东家点头、两边记录）：feat/app-cmd，计划 `…-b-commands.md`，验收 `…-b-acceptance.md`
-- [ ] 发版后用装好的 rApp 实测：Host 终端里 `rapp app send` 出卡、点「允许使用」后同一个 app 不再出卡；Grok Bot 每句都出卡；辅助功能授权跟着服务走
+- [x] 0.15.211 装好后实测（2026-12-13，普通终端）：`rapp app ls` 带 `trusted:true`（辅助功能授权跟着服务走）；Antigravity「rapp-probe」send 出卡、东家点允许后发出，wait done，read 取回 OK-61；全文只在 `~/rapp/local/app-log`
+- [ ] 还没测：Host 终端里点「允许使用」后同一个 app 不再出卡；Grok Bot 每句都出卡（Grok 当月额度恢复后）
 - [ ] Grok Bot 当月额度用完了（界面 Monthly spend limit reached），恢复后整条链路再走一遍；Claude 也走一遍整条链路
 - [ ] 发版说明提一句：旧版 app 上，Host 的「允许使用」卡片按钮还显示「允许这一次」，点了会长期放行
 - [ ] 装好的 rApp 由服务拉起 `rapp-host app` 时，辅助功能授权是否跟着走（发版后真机验）
