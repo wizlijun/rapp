@@ -306,10 +306,12 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                     },
                     _ => handle(state, &cmd),
                 };
-                write_json(&mut w, &reply).await?;
+                // Asked for even when the client hung up before reading the reply.
+                let written = write_json(&mut w, &reply).await;
                 if wipe_asked {
                     state.wipe.send_replace(true);
                 }
+                written?;
             }
             changed = async { feed.as_mut().expect("guarded").changed().await }, if feed.is_some() => {
                 if changed.is_err() { return Ok(()) }

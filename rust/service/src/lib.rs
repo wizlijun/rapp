@@ -159,7 +159,7 @@ pub const WORKER_IDLE: Duration = Duration::from_secs(60);
 pub const MAP_PORTS: (u16, u16) = (maps::FIRST, maps::COUNT);
 /// What the service exits with after the IPC `wipe` has finished. Not 0: the Linux systemd unit (`Restart=on-failure`)
 /// and the macOS system agent (`KeepAlive {SuccessfulExit: false}`) restart only on a non-zero exit; the macOS user
-/// agent (`KeepAlive true`) and the Windows user supervisor restart on any exit.
+/// agent (`KeepAlive true`) restart on any exit; the Windows user supervisor restarts it after its crash backoff.
 pub const WIPED_EXIT: i32 = 75;
 
 /// The start of a service that is not prelogin: finish a wipe that was cut short, then prepare the data dir.

@@ -62,11 +62,14 @@ fn marked(home: &std::path::Path) -> (Places, std::path::PathBuf) {
 fn a_cut_short_wipe_is_finished_before_the_data_dir_is_prepared() {
     let home = tempfile::tempdir().unwrap();
     let (p, marker) = marked(home.path());
+    std::fs::write(p.legacy_dir.join("hosts.json"), "[]").unwrap();
     startup_prelude(&p.marker_dir, &p.data_root, &p.legacy_dir).unwrap();
-    // The old identity is gone from the old dir and was not copied into the new root; the marker is done with.
-    assert!(!p.legacy_dir.join("service.json").exists());
-    assert!(!p.data_root.join("local").join("service.json").exists());
-    assert!(!p.data_root.join("service.json").exists());
+    // Had `prepare` run first it would have copied the old files into the new root, where no wipe deletes them
+    // (see `without_a_marker_the_old_files_are_migrated`): they are gone from both places.
+    for f in ["service.json", "hosts.json"] {
+        assert!(!p.legacy_dir.join(f).exists(), "{f} left in the old dir");
+        assert!(!p.data_root.join("local").join(f).exists(), "{f} copied into the new root");
+    }
     assert!(!marker.exists());
     assert!(p.data_root.is_dir(), "the data dir is prepared once the wipe is done");
 }
@@ -82,6 +85,18 @@ fn an_unfinished_wipe_is_an_error_and_prepares_nothing() {
     assert!(p.legacy_dir.join("service.json").exists());
     assert!(marker.exists());
     assert!(!p.data_root.exists());
+}
+
+/// What makes the ordering test above mean something: without a marker, `prepare` does copy the old files over.
+#[test]
+fn without_a_marker_the_old_files_are_migrated() {
+    let home = tempfile::tempdir().unwrap();
+    let (p, marker) = marked(home.path());
+    std::fs::write(p.legacy_dir.join("hosts.json"), "[]").unwrap();
+    std::fs::remove_file(&marker).unwrap();
+    startup_prelude(&p.marker_dir, &p.data_root, &p.legacy_dir).unwrap();
+    assert!(p.data_root.join("local").join("service.json").exists());
+    assert!(p.data_root.join("local").join("hosts.json").exists());
 }
 
 #[test]
