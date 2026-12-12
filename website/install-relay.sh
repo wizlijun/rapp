@@ -40,4 +40,4 @@ if ! docker exec "$NAME" rapp-relay key; then
   fail 'Could not issue a key. If this is an existing data volume, retrieve the original key from an enrolled device. This installer never rotates your key.'
 fi
 printf '\nUse rapp 0.6+ on both devices for end-to-end encryption.\n'
-printf 'No data stays on the middle server.\n'
+printf 'End-to-end encrypted.\n'
