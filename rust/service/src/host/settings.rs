@@ -440,12 +440,20 @@ async fn init(state: &Arc<State>, op: Op, by: Value) -> Value {
     json!({"ok": done, "steps": steps})
 }
 
-/// The default start command for `program`: Antigravity pins its session `toolPermission` to
-/// `proceed-in-sandbox` so the Host still starts even when `~/.gemini/antigravity-cli/settings.json`
-/// sets `always-proceed`.
+/// Antigravity's default session settings for a Host:
+/// - `toolPermission: "request-review"` keeps the Host out of `always-proceed` even when
+///   `~/.gemini/antigravity-cli/settings.json` sets it;
+/// - `agentMode: "accept-edits"` + `enableTerminalSandbox: false` avoids agy's OS terminal sandbox blocking
+///   `rapp` from reaching `<local>/ipc.token` and `<local>/ipc.sock` (which otherwise fails with
+///   "本机的 rApp 服务没有在运行"), while still auto-approving workspace edits;
+/// - `permissions.allow: ["command(rapp)"]` lets `rapp` CLI run without prompting while every other shell
+///   command still asks for approval.
+const AGY_DEFAULT_SETTINGS: &str = r#"{"agentMode":"accept-edits","enableTerminalSandbox":false,"toolPermission":"request-review","permissions":{"allow":["command(rapp)"]}}"#;
+
+/// The default start command for `program`.
 fn default_start(program: &str) -> Vec<String> {
     if rapp_term::pty::fg::prog_name(program).eq_ignore_ascii_case("agy") {
-        vec![program.to_string(), "--settings".into(), r#"{"toolPermission":"proceed-in-sandbox"}"#.into()]
+        vec![program.to_string(), "--settings".into(), AGY_DEFAULT_SETTINGS.into()]
     } else {
         vec![program.to_string()]
     }
@@ -928,8 +936,16 @@ mod tests {
         assert_eq!(default_start("claude"), vec!["claude"]);
         assert_eq!(default_start("codex"), vec!["codex"]);
         let start = default_start("agy");
-        assert_eq!(start, vec!["agy", "--settings", r#"{"toolPermission":"proceed-in-sandbox"}"#]);
-        assert_eq!(default_start("AGY"), vec!["AGY", "--settings", r#"{"toolPermission":"proceed-in-sandbox"}"#]);
+        assert_eq!(start, vec!["agy", "--settings", AGY_DEFAULT_SETTINGS]);
+        assert!(!AGY_DEFAULT_SETTINGS.chars().any(char::is_whitespace), "must survive whitespace split in Host settings");
+        let parsed: Value = serde_json::from_str(AGY_DEFAULT_SETTINGS).unwrap();
+        assert_eq!(parsed["enableTerminalSandbox"], false);
+        assert_eq!(parsed["agentMode"], "accept-edits");
+        assert_eq!(parsed["toolPermission"], "request-review");
+        assert_eq!(parsed["permissions"]["allow"], json!(["command(rapp)"]));
+        let dart = include_str!("../../../../gui/lib/host_settings_model.dart");
+        assert!(dart.contains(&format!("'{AGY_DEFAULT_SETTINGS}'")), "agyDefaultSettings in host_settings_model.dart must match");
+        assert_eq!(default_start("AGY"), vec!["AGY", "--settings", AGY_DEFAULT_SETTINGS]);
         let t = tempfile::tempdir().unwrap();
         let (home, dir) = (t.path().join("home"), t.path().join("host"));
         let user = home.join(".gemini/antigravity-cli/settings.json");
