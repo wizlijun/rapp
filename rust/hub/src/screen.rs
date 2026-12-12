@@ -92,6 +92,9 @@ pub(crate) fn note_apps(hub: &Arc<Hub>, host: &Host, reply: &Value) {
 
 /// Starts `host`'s watch if it is wanted and none runs.
 pub(crate) fn ensure_watch(hub: &Arc<Hub>, host: &Host) {
+    if hub.folded(&host.id) {
+        return;
+    }
     if !hub.screens.wanted(&host.id) {
         return;
     }

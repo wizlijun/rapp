@@ -87,6 +87,7 @@ class _DeviceListState extends State<DeviceList> {
         final cols = deviceColumns(
           hosts: state.hub?.hosts ?? const [],
           probes: state.probes,
+          folded: state.prefs.foldedDevices,
           entries: state.listed,
           name: state.deviceName,
           localVersion: state.hub?.version,
@@ -116,6 +117,20 @@ class _DeviceListState extends State<DeviceList> {
                   ),
                 ]),
               ),
+              // Folded on 全景 (the pad form): left alone here too, and this is how it opens from a phone.
+              if (state.deviceFolded(c.id!))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Text(MainState.foldedWords, style: style?.copyWith(color: t.muted)),
+                    const SizedBox(height: 8),
+                    PhoneButton(
+                      key: Key('folded-reconnect-${c.id}'),
+                      label: '重连',
+                      onPressed: state.hubUsable ? () => state.reconnectDevice(c.id!) : null,
+                    ),
+                  ]),
+                ),
               // AI 用量 (device-tokens §11.1): the same two lines; its detail is a page of its own.
               if (state.aiUsageOf(c.id) != null)
                 Padding(

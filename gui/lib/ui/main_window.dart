@@ -215,7 +215,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
     return LogScreen(
       key: const Key('log-screen'),
       model: _log!,
-      devices: [for (final h in hosts) (h.id, label(h.id), state.probes[h.id]?.lamp ?? Lamp.connecting)],
+      devices: [for (final h in hosts) (h.id, label(h.id), state.lampOf(h.id))],
       onBack: state.closeLogs,
       openFolder: _folderOpener(context),
       logDir: widget.monitor?.status?.logDir ?? '${state.data.root}/logs',

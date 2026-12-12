@@ -1110,7 +1110,7 @@ impl Hub {
             link.close(b"background");
             return false;
         }
-        if !cacheable(self.hosts.get(id).as_ref(), link.path()) || !fits(links.get(id)) {
+        if self.folded(id) || !cacheable(self.hosts.get(id).as_ref(), link.path()) || !fits(links.get(id)) {
             return false;
         }
         self.schedule.lock().unwrap().linked(id, link.path(), Instant::now());

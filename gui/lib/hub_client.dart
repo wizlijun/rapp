@@ -741,6 +741,31 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// The link to the relay as last pushed; null when no relay is set or nothing is known yet.
   NetStatus? net;
 
+  /// The devices the user folded on 全景 (SF-261212-11): the hub dials none of them, and what they say of themselves is
+  /// not kept.
+  Set<String> folded = const {};
+
+  /// Events a device pushes on its own, or the hub about it: dropped for a [folded] one.
+  static const _deviceEvents = {'presence', 'path', 'screen', 'terms', 'load', 'components', 'ai_usage', 'labels'};
+
+  /// Folds exactly [ids]: the hub hears it before anything asked after, and what was read of them is forgotten. A
+  /// hub started later ([restart]) is told first thing.
+  void fold(Set<String> ids) {
+    folded = Set.of(ids);
+    bool gone(String id, [Object? _]) => folded.contains(id);
+    for (final m in <Map<String, Object?>>[termLists, loads, components, screens, aiUsage, labels, hostPaths]) {
+      m.removeWhere(gone);
+    }
+    componentsOld.removeAll(folded);
+    aiUsageGone.removeAll(folded);
+    aiUsageOld.removeAll(folded);
+    _paths.removeWhere((p) => folded.contains(p.id));
+    _presence.removeWhere((p) => folded.contains(p.id));
+    _sendFolded();
+  }
+
+  void _sendFolded() => _send({'cmd': 'folded', 'ids': folded.toList()..sort()});
+
   /// Asks the hub for the `net` event as it stands (sent once the GUI is attached, §7).
   void askNet() => _send({'cmd': 'net'});
 
@@ -1280,6 +1305,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     _sub = _t.lines.listen(_onLine, onDone: _onDone);
     alive = true;
     lastError = null;
+    _sendFolded();
     notifyListeners();
   }
 
@@ -1336,7 +1362,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         if (m case {'addr': final String addr, 'pct': final int pct, 'ahead': final int ahead}) _previews[addr]?.call(pct, ahead);
         return;
     }
-    switch (event) {
+    // A late word of a folded device: not kept (a request's answer still completes it, below).
+    switch (_deviceEvents.contains(event) && folded.contains('${m['id']}') ? null : event) {
       case 'hosts':
         hostsKnown = true;
         version = _word(m['version']);

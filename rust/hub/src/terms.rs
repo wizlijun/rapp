@@ -217,11 +217,17 @@ impl Watches {
 
 /// Starts `host`'s watch if one is due (`due`).
 pub(crate) fn ensure_watch(hub: &Arc<Hub>, host: &Host) {
+    if hub.folded(&host.id) {
+        return;
+    }
     hub.terms.ensure(&host.id, |delay| tokio::spawn(watch(hub.clone(), host.clone(), delay)));
 }
 
 /// The GUI asked for `host`'s list: a watch left `Off` or `Failed` starts again now, not when due.
 fn restart(hub: &Arc<Hub>, host: &Host) {
+    if hub.folded(&host.id) {
+        return;
+    }
     let mut watches = hub.terms.0.lock().unwrap();
     let delay = match watches.get(&host.id) {
         Some(Watch::Off { .. }) => None,

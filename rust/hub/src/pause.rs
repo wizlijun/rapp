@@ -206,6 +206,7 @@ mod tests {
             log_dir: None,
             map_ports: None,
             quiet_paused: true,
+            await_folded: false,
         };
         let hub = crate::build(opts, tokio::io::sink()).unwrap();
         // What the resumed hub holds: a device's load watch.

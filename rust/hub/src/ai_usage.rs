@@ -67,6 +67,9 @@ fn event(id: &str, mut line: Value) -> Value {
 
 /// The device's component is on (its `watch_components` said so): its watch starts if none runs.
 pub(crate) fn switched_on(hub: &Arc<Hub>, host: &Host) {
+    if hub.folded(&host.id) {
+        return;
+    }
     hub.ai_usage.on.lock().unwrap().insert(host.id.clone());
     let mut watches = hub.ai_usage.watches.0.lock().unwrap();
     // A watch left `Off` by `component_off` starts again at once.
@@ -93,6 +96,9 @@ pub(crate) async fn switched_off(hub: &Hub, id: &str) {
 
 /// A presence round found `host` online: its watch starts again if it is due and the component is on.
 pub(crate) fn ensure_watch(hub: &Arc<Hub>, host: &Host) {
+    if hub.folded(&host.id) {
+        return;
+    }
     if hub.ai_usage.on.lock().unwrap().contains(&host.id) {
         switched_on(hub, host);
     }

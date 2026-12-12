@@ -34,6 +34,9 @@ fn event(op: &Op, id: &str, r: &Value) -> Value {
 
 /// Starts `host`'s labels watch if one is due.
 pub(crate) fn ensure_watch(hub: &Arc<Hub>, host: &Host) {
+    if hub.folded(&host.id) {
+        return;
+    }
     hub.labels.ensure(&host.id, |delay| tokio::spawn(watch(hub.clone(), host.clone(), delay)));
 }
 
