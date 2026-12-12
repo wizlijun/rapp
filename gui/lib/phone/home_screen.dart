@@ -10,7 +10,9 @@ import '../ui/host_slot.dart' show hostLookOf;
 import '../ui/local_terms.dart' show termRowCard;
 import '../ui/host_settings_page.dart' show openHostSettings, openHostSetUp;
 import '../ui/lan_start.dart';
+import '../model_tier.dart' show AiRun, ModelMarkInfo;
 import '../ui/main_state.dart';
+import '../ui/model_mark.dart' show modelMarkOf, modelMarkOnLine, modelMarkTitleGap;
 import '../ui/password_prompt.dart' show enterDevicePassword, enterPasswordFor;
 import '../ui/term_tree.dart' show termIndent;
 import '../ui/tokens.dart';
@@ -334,6 +336,7 @@ class _HomeScreenState extends State<HomeScreen> {
               for (final i in shown)
                 PhoneRow(
                   item: i,
+                  model: _markOf(i.ai, i.termAt?.device),
                   onTap: () => setState(() => _open = i.id),
                 ),
               if (more > 0)
@@ -444,6 +447,10 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// The model mark of a terminal's AI CLI on [device] (model-tier spec §4); null: none.
+  ModelMarkInfo? _markOf(AiRun? ai, String? device) =>
+      modelMarkOf(ai, policy: device == null ? null : _s.modelPolicyOf(device));
+
   /// The focus card: with reply buttons when it has any, else today's single button.
   Widget _focusCard(HomeItem card) {
     final reply = _replyOf(card);
@@ -462,6 +469,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
       return PhoneCard(
         item: card,
+        model: _markOf(card.ai, card.termAt?.device),
         onOpen: look,
         onButton: null,
         actions: Row(children: [
@@ -475,6 +483,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final suggest = card.need?.kind == NeedKind.hostSuggest ? card.need : null;
       return PhoneCard(
         item: card,
+        model: _markOf(card.ai, card.termAt?.device),
         // 「设置 Host ›」: a tap on the card.
         onOpen: suggest == null
             ? null
@@ -488,6 +497,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     return PhoneCard(
       item: card,
+      model: _markOf(card.ai, card.termAt?.device),
       onFiles: _filesOf(card),
       // The review points are cut short: the text opens the session for the full plan.
       onOpen: reply.kind == ReplyKind.review ? () => _goLook(card) : null,
@@ -544,6 +554,7 @@ class _HomeScreenState extends State<HomeScreen> {
             host: hostLookOf(context, p, id, deviceName: _s.deviceName(id)),
             onTap: () => _nav.enter(key),
             now: _s.now(),
+            policy: _s.modelPolicyOf(id),
             onAnswer: (keys) => _s.hub?.replyTerm(id, row.id, seq: row.ps?.seq, keys: keys),
             menu: (d) => hostCardMenu(_s, id, detail: d, labels: hostLabels(_s, id, row)),
           ),
@@ -564,7 +575,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// [by]: who opened the terminal, in words; [depth]: how many levels in it is, under the one that did.
   Widget _small(String program, String term, String device, String? key, TextStyle style, RappTokens t,
-      {String? line, String? by, int depth = 0, Widget? tail, bool hostAgent = false, String? deviceId, Key? rowKey}) {
+      {String? line,
+      String? by,
+      int depth = 0,
+      Widget? tail,
+      bool hostAgent = false,
+      String? deviceId,
+      Key? rowKey,
+      ModelMarkInfo? model}) {
     return InkWell(
       key: rowKey,
       onTap: key == null ? null : () => _nav.enter(key),
@@ -574,11 +592,17 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               if (hostAgent) ...[HostBadge(deviceId: deviceId), const SizedBox(width: 6)],
               Flexible(
+                fit: model == null ? FlexFit.loose : FlexFit.tight,
                 child: Text([program, term, device].where((x) => x.isNotEmpty).join(' · '), style: style.copyWith(color: t.text)),
               ),
+              // The model mark at the right end (model-tier spec §4); the screen reader hears it with the row.
+              if (model != null) ...[
+                const SizedBox(width: modelMarkTitleGap),
+                Semantics(label: model.spoken, child: modelMarkOnLine(context, model, style)),
+              ],
             ]),
             if (line != null && line.isNotEmpty) Text(line, style: style.copyWith(color: t.muted)),
             if (by != null) Text(by, style: style.copyWith(color: t.muted)),
@@ -604,6 +628,7 @@ class _HomeScreenState extends State<HomeScreen> {
             hostAgent: w.hostAgent,
             deviceId: termAtOf(w.id)?.device,
             rowKey: key,
+            model: _markOf(w.ai, termAtOf(w.id)?.device),
             tail: w.progress == null
                 ? null
                 : Padding(
@@ -645,7 +670,11 @@ class _HomeScreenState extends State<HomeScreen> {
           _heading('做完没看的', style, t),
           for (final d in done)
             _small(d.program, d.term, d.device, d.sessionKey, style, t,
-                line: d.line, by: d.by, hostAgent: d.hostAgent, deviceId: termAtOf(d.id)?.device),
+                line: d.line,
+                by: d.by,
+                hostAgent: d.hostAgent,
+                deviceId: termAtOf(d.id)?.device,
+                model: _markOf(d.ai, termAtOf(d.id)?.device)),
         ],
       );
 }

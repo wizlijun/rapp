@@ -1151,6 +1151,7 @@ class _Column extends StatelessWidget {
                         strain: localStrain!,
                         now: state.now(),
                         onAnswer: switch (localWiring?.onAnswer) { final a? => (keys) => a(r, keys), _ => null },
+                        policy: state.modelPolicyOf(localId!),
                       ),
                     ),
                 ])
@@ -1281,6 +1282,7 @@ class _Column extends StatelessWidget {
                 onFront: localWiring!.onFront,
                 onAnswer: localWiring.onAnswer,
                 onReset: localWiring.onReset,
+                modelPolicy: localId == null ? null : state.modelPolicyOf(localId),
               ),
             ),
           // 终端's group, then 桌面's, 14 apart (8 between the cards in one).
