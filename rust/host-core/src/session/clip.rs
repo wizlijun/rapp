@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::cli::{TransferDirection, WorkerEvent};
 use crate::clipboard::{
-    clip_text, should_restore, ClipSource, PasteSession, CLIP_NOT_SENT, FOLDER_UNSUPPORTED, MAX_CLIP_DATA, MAX_CLIP_FILES,
+    clip_text, should_restore, ClipSource, PasteSession, FOLDER_UNSUPPORTED, MAX_CLIP_DATA, MAX_CLIP_FILES,
     MAX_CLIP_IMAGE, TOO_MANY_FILES,
 };
 use crate::clock::Clock;
@@ -67,8 +67,7 @@ struct Paster {
     worker: Sender<PasteJob>,
     /// Set at the end: the worker stops what it is doing at the next step (Swift's `cancelled`).
     cancelled: Arc<AtomicBool>,
-    /// The flag: `clip_set`, the clipboard is only written.
-    pending: VecDeque<(u32, PasteSource, bool)>,
+    pending: VecDeque<(u32, PasteSource)>,
     busy: bool,
     ended: bool,
     session: PasteSession,
@@ -80,7 +79,7 @@ struct Paster {
 
 /// One job for the paste worker, in order.
 enum PasteJob {
-    Write { item: ReceivedItem, save: bool, seq: u32, set_only: bool },
+    Write { item: ReceivedItem, save: bool, seq: u32 },
     Restore { note_write: bool },
     /// The session ended: wait for the last paste key's settle time, restore, exit.
     End,
@@ -200,16 +199,8 @@ impl Session {
         }
     }
 
-    /// `clip` 0: something was copied that is not sent. No entry in the store: there is nothing to fetch.
-    fn clip_kept_back(&mut self) {
-        if self.clip.is_none() || self.ended {
-            return;
-        }
-        self.send(Message::Clip { id: 0, info: ClipInfo::Unsupported(CLIP_NOT_SENT.to_string()) });
-    }
-
     /// `paste` (20), after the yield gate (`Server.swift:506-519`).
-    pub(crate) fn paste(&mut self, seq: u32, source: PasteSource, set_only: bool) {
+    pub(crate) fn paste(&mut self, seq: u32, source: PasteSource) {
         if self.clip.is_none() {
             // A desktop session on another screen has no clipboard; B must not wait for an answer.
             if self.desktop {
@@ -220,9 +211,7 @@ impl Session {
             }
             return;
         }
-        if !set_only {
-            self.focus_input(&Message::Paste { seq, source: source.clone() });
-        }
+        self.focus_input(&Message::Paste { seq, source: source.clone() });
         let Some(clip) = self.clip.as_mut() else { return };
         let p = &mut clip.paster;
         if p.ended {
@@ -231,7 +220,7 @@ impl Session {
         if let PasteSource::Text(text) = &source {
             p.inline.insert(seq, text.len());
         }
-        p.pending.push_back((seq, source, set_only));
+        p.pending.push_back((seq, source));
         self.paste_next();
     }
 
@@ -245,7 +234,7 @@ impl Session {
             if p.busy || p.ended {
                 return;
             }
-            let Some((seq, source, set_only)) = p.pending.pop_front() else { return };
+            let Some((seq, source)) = p.pending.pop_front() else { return };
             let item = match source {
                 PasteSource::Text(text) => Some(ReceivedItem::Text(text)),
                 PasteSource::Item(id) => lock_store(&store).received(id),
@@ -255,18 +244,11 @@ impl Session {
                 continue;
             };
             p.busy = true;
-            let save = if set_only {
-                // What is written now stays: nothing from an earlier paste comes back over it.
-                p.saved = false;
-                p.session.restored();
-                false
-            } else {
-                p.session.paste_started(now)
-            };
+            let save = p.session.paste_started(now);
             if save {
                 p.saved = true;
             }
-            let _ = p.worker.send(PasteJob::Write { item, save, seq, set_only });
+            let _ = p.worker.send(PasteJob::Write { item, save, seq });
             return;
         }
     }
@@ -364,17 +346,10 @@ impl Watcher {
             return;
         }
         let Some(read) = hold(&self.clipboard).read() else { return };
-        let captured = if read.concealed { None } else { capture(&read, &|line: &str| self.out.log(line)) };
-        // A copy whose content is not sent (a password, too much to keep) is still told of; an emptied clipboard is not.
-        let kept_back = read.concealed
-            || match &read.source {
-                ClipSource::Image | ClipSource::Data { .. } => true,
-                ClipSource::Files => !read.files.is_empty(),
-                ClipSource::None | ClipSource::Text => false,
-            };
-        if captured.is_none() && !kept_back {
+        if read.concealed {
             return;
         }
+        let Some((info, payload)) = capture(&read, &|line: &str| self.out.log(line)) else { return };
         // Changed again while we read it: the next tick handles the newer copy.
         if hold(&self.clipboard).change_count() != count {
             return;
@@ -382,10 +357,7 @@ impl Watcher {
         if self.stopped() {
             return;
         }
-        Session::post(&self.tx, Box::new(move |s: &mut Session| match captured {
-            Some((info, payload)) => s.clip_captured(info, payload),
-            None => s.clip_kept_back(),
-        }));
+        Session::post(&self.tx, Box::new(move |s: &mut Session| s.clip_captured(info, payload)));
     }
 }
 
@@ -497,7 +469,7 @@ impl PasteWorker {
     fn run(mut self, jobs: Receiver<PasteJob>) {
         while let Ok(job) = jobs.recv() {
             match job {
-                PasteJob::Write { item, save, seq, set_only } => self.write(&item, save, seq, set_only),
+                PasteJob::Write { item, save, seq } => self.write(&item, save, seq),
                 PasteJob::Restore { note_write } => self.restore(note_write),
                 PasteJob::End => {
                     // The target reads the clipboard shortly after the paste key; let it, before restoring.
@@ -532,12 +504,9 @@ impl PasteWorker {
     }
 
     /// `Paster.write`: save once per burst, write, bring the target to the front, wait for it.
-    fn write(&mut self, item: &ReceivedItem, save: bool, seq: u32, set_only: bool) {
+    fn write(&mut self, item: &ReceivedItem, save: bool, seq: u32) {
         if self.cancelled() {
             return;
-        }
-        if set_only {
-            self.snapshot = None;
         }
         if save {
             self.snapshot = hold(&self.clipboard).snapshot();
@@ -563,10 +532,6 @@ impl PasteWorker {
             }
         };
         self.last_own_change = count;
-        if set_only {
-            self.finish(seq, "");
-            return;
-        }
         if let Some(t) = &self.target {
             hold(t).activate();
         }

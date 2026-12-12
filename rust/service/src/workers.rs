@@ -174,10 +174,6 @@ fn capabilities_base(graphical: bool, terminal: bool, perms: &Value, prelogin: b
         "terminal": terminal,
         "ports": true,
     });
-    // Picture sessions take `clip_set` (write this to your clipboard, no paste key).
-    if graphical {
-        caps["clip_set"] = json!(true);
-    }
     // Only where it works: a missing bit means no.
     if reply_capable(caps["terminal"] == true) {
         caps["reply"] = json!(true);
@@ -986,15 +982,6 @@ mod os_tests {
         assert_eq!(capabilities_from(false, true, &json!({}), false)["term_cmd"], true);
         assert!(capabilities_from(true, false, &json!({}), false).get("term_cmd").is_none());
         assert!(capabilities_from(true, true, &json!({}), true).get("term_cmd").is_none());
-    }
-
-    #[test]
-    fn clip_set_capability_follows_the_picture() {
-        use super::capabilities_from;
-        use serde_json::json;
-        assert_eq!(capabilities_from(true, false, &json!({}), false)["clip_set"], true);
-        assert!(capabilities_from(false, true, &json!({}), false).get("clip_set").is_none());
-        assert!(capabilities_from(true, true, &json!({}), true).get("clip_set").is_none());
     }
 
     #[test]

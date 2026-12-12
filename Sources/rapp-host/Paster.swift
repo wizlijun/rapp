@@ -16,7 +16,7 @@ final class Paster {
     private let reply: (UInt32, String) -> Void
 
     // Session queue.
-    private var pending: [(seq: UInt32, source: PasteSource, writeOnly: Bool)] = []
+    private var pending: [(seq: UInt32, source: PasteSource)] = []
     private var busy = false
     private var ended = false
     private var session = PasteSession()
@@ -42,10 +42,10 @@ final class Paster {
 
     private func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
 
-    /// Session queue. `writeOnly` (`clip_set`): the clipboard is written and stays; no key, nothing restored.
-    func paste(seq: UInt32, _ source: PasteSource, writeOnly: Bool = false) {
+    /// Session queue.
+    func paste(seq: UInt32, _ source: PasteSource) {
         guard !ended else { return }
-        pending.append((seq, source, writeOnly))
+        pending.append((seq, source))
         next()
     }
 
@@ -75,7 +75,7 @@ final class Paster {
 
     private func next() {
         guard !busy, !ended, !pending.isEmpty else { return }
-        let (seq, source, writeOnly) = pending.removeFirst()
+        let (seq, source) = pending.removeFirst()
         let item: ReceivedItem
         switch source {
         case let .text(text):
@@ -88,16 +88,9 @@ final class Paster {
             item = received
         }
         busy = true
-        var save = false
-        if writeOnly {
-            // What is written now stays: nothing from an earlier paste comes back over it.
-            saved = false
-            session.restored()
-        } else {
-            save = session.pasteStarted(now: now())
-            if save { saved = true }
-        }
-        DispatchQueue.main.async { self.write(item, save: save, writeOnly: writeOnly, seq: seq) }
+        let save = session.pasteStarted(now: now())
+        if save { saved = true }
+        DispatchQueue.main.async { self.write(item, save: save, seq: seq) }
     }
 
     private func finish(seq: UInt32, error: String) {
@@ -120,10 +113,9 @@ final class Paster {
 
     // MARK: Main queue
 
-    private func write(_ item: ReceivedItem, save: Bool, writeOnly: Bool, seq: UInt32) {
+    private func write(_ item: ReceivedItem, save: Bool, seq: UInt32) {
         guard !cancelled else { return }
         let pb = NSPasteboard.general
-        if writeOnly { snapshot = nil }
         if save { snapshot = takeSnapshot(pb) }
         pb.clearContents()
         switch item {
@@ -139,10 +131,6 @@ final class Paster {
         }
         lastOwnChange = pb.changeCount
         noteOwnWrite(pb.changeCount)
-        if writeOnly {
-            queue.async { self.finish(seq: seq, error: "") }
-            return
-        }
         app?.activate()
         waitFrontmost(tries: 10, seq: seq)
     }

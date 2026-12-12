@@ -53,18 +53,14 @@ pub(super) fn run(
     loop {
         queue.dispatch_pending(&mut state)?;
         match commands.try_recv() {
-            Ok(Command::Set(data, keep, reply)) => {
+            Ok(Command::Set(data, reply)) => {
                 let result = (|| -> Result<()> {
                     ensure!(scope.active(), "target not frontmost");
-                    if keep {
-                        saved = None;
-                    } else if saved.is_none() {
+                    if saved.is_none() {
                         saved = Some((snapshot(&conn, &state)?, Instant::now()));
                     }
                     write(&mut queue, &q, &mut state, &device, data)?;
-                    if let Some(saved) = saved.as_mut() {
-                        saved.1 = Instant::now();
-                    }
+                    saved.as_mut().unwrap().1 = Instant::now();
                     Ok(())
                 })();
                 let _ = reply.send(result);
@@ -81,10 +77,6 @@ pub(super) fn run(
                 } else {
                     Err(anyhow::anyhow!("target not frontmost"))
                 };
-                if snapshot.as_ref().is_err_and(|e| e.to_string() == CONCEALED) {
-                    // Told of, never read (`Transfers::remember`).
-                    let _ = events.try_send(Copy::Text(String::new()));
-                }
                 if let Ok(data) = snapshot {
                     let types: Vec<_> = data.iter().map(|(k, _)| k.clone()).collect();
                     if let Some(kind) = preferred(&types).filter(|_| scope.active()) {
@@ -153,7 +145,7 @@ fn snapshot(conn: &Connection, state: &State) -> Result<Data> {
         .get(&offer.id())
         .context("clipboard changed")?
         .1;
-    ensure!(!concealed(types), CONCEALED);
+    ensure!(!concealed(types), "clipboard contains concealed data");
     let end = Instant::now() + Duration::from_secs(3);
     let mut total = 0;
     let mut data = vec![];

@@ -59,9 +59,6 @@ public final class LocalPasteboard {
         }
     }
 
-    /// Moves whenever the board changes: who copied last is told by it (ClipboardGate).
-    public var changeCount: Int { onMain { board.changeCount } }
-
     public var types: [String] { onMain { board.types?.map(\.rawValue) ?? [] } }
 
     public var string: String? { onMain { board.string(forType: .string) } }
@@ -107,9 +104,6 @@ public final class LocalPasteboard {
     public func write(uti: String, data: [UInt8]) { board.setData(Data(data), forPasteboardType: uti) }
 
     public func write(files: [URL]) { board.urls = files }
-
-    /// Moves whenever the board changes: who copied last is told by it (ClipboardGate). No paste prompt.
-    public var changeCount: Int { board.changeCount }
 
     public var types: [String] { board.types }
 

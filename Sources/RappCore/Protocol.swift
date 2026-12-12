@@ -166,10 +166,6 @@ public enum Message: Equatable {
     /// The host's app-state report (UTF-8 JSON).
     case appState(String)                                                                    // 44, host -> client (v16)
 
-    /// `paste`'s body, but the clipboard is only written: no paste key, nothing restored. Answered by `pasted`.
-    /// Sent only to hosts with the `clip_set` capability (an older one drops the link on an unknown type).
-    case clipSet(seq: UInt32, PasteSource)                                                   // 45, client -> host
-
     public func encoded() -> [UInt8] {
         var w = Writer()
         let type: UInt8
@@ -238,8 +234,8 @@ public enum Message: Equatable {
         case let .clip(id, info):
             type = 19
             w.u32(id); w.clipInfo(info)
-        case let .paste(seq, source), let .clipSet(seq, source):
-            if case .paste = self { type = 20 } else { type = 45 }
+        case let .paste(seq, source):
+            type = 20
             w.u32(seq)
             switch source {
             case let .text(t):
@@ -392,20 +388,18 @@ public enum Message: Equatable {
             message = .menuPick(try (0..<n).map { _ in try r.u16() })
         case 19:
             message = .clip(id: try r.u32(), try r.clipInfo())
-        case 20, 45:
+        case 20:
             let seq = try r.u32()
-            let source: PasteSource
             switch try r.u8() {
             case 0:
                 let t = try r.string()
                 guard t.utf8.count < inlinePasteLimit else { throw CodecError("paste text must be under \(inlinePasteLimit) bytes") }
-                source = .text(t)
+                message = .paste(seq: seq, .text(t))
             case 1:
-                source = .item(try r.u32())
+                message = .paste(seq: seq, .item(try r.u32()))
             default:
                 throw CodecError("unknown paste source")
             }
-            message = type == 20 ? .paste(seq: seq, source) : .clipSet(seq: seq, source)
         case 21:
             message = .pasted(seq: try r.u32(), error: try r.string())
         case 22:
@@ -493,7 +487,7 @@ public enum Message: Equatable {
     }
 }
 
-private let knownTypes: Set<UInt8> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45]
+private let knownTypes: Set<UInt8> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44]
 
 /// Turns a byte stream into messages. Feed it whatever the socket delivers
 /// with `append`, then call `next()` until it returns nil.

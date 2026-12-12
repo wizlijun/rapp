@@ -2676,8 +2676,7 @@ class MainState extends ChangeNotifier {
 
   // ---- clipboard (SF-261212-04) ----
   bool _appInFront = true;
-  (Object?, Object?, bool, bool) _clipboardSent = (null, null, false, false);
-  Object? _termInUse;
+  (Object?, Object?) _clipboardSent = (null, null);
   AppLifecycleListener? _clipboardLife;
 
   /// Away (another app or window has the keys), no session is in use: nothing of a remote's clipboard comes here.
@@ -2688,16 +2687,9 @@ class MainState extends ChangeNotifier {
 
   /// Tells the port which session is being used: the picture on the stage, while the app is in front.
   void _syncClipboard() {
-    if (_disposed) return;
-    final r = _appInFront ? _onStageRecord : null;
-    // A text terminal has no clipboard of its own to carry: only what its programs copy comes (OSC 52).
-    final term = r != null && isTermApp(r.app) ? r.sid : null;
-    if (term != _termInUse) {
-      _termInUse = term;
-      termPort?.clipboardActive(term);
-    }
     final p = port;
-    if (p == null) return;
+    if (p == null || _disposed) return;
+    final r = _appInFront ? _onStageRecord : null;
     Object? sid, carrier;
     if (r != null && r.phase == Phase.live && !isTermApp(r.app)) {
       sid = carrier = r.sid;
@@ -2708,11 +2700,9 @@ class MainState extends ChangeNotifier {
         }
       }
     }
-    final canSet = sid != null && probes[r?.id]?.apps?.capabilities?['clip_set'] == true;
-    final ctrlKeys = sid != null && deviceOs(r!.id) == DeviceOs.windows;
-    if ((sid, carrier, canSet, ctrlKeys) == _clipboardSent) return;
-    _clipboardSent = (sid, carrier, canSet, ctrlKeys);
-    p.clipboardActive(sid, carrier: carrier, canSet: canSet, ctrlKeys: ctrlKeys);
+    if ((sid, carrier) == _clipboardSent) return;
+    _clipboardSent = (sid, carrier);
+    p.clipboardActive(sid, carrier: carrier);
   }
 
   // ---- phone form ----
