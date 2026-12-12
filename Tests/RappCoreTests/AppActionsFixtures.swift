@@ -1,4 +1,4 @@
-import Foundation
+import XCTest
 @testable import RappCore
 
 // 三个 app 的假控件树。内容全是编的，只照结构搭。
@@ -62,4 +62,115 @@ func grokWindow(bot: String = "test", turns: [FakeTurn], input: String = "") -> 
     }
     return UINode("AXWindow", name: "Grok Bot",
                   [heading(bot), group(list)] + composer(label: "Prompt", input: input))
+}
+
+/// 假执行器：拿假控件树当状态，记下对它做过什么。
+final class FakeDriver: AppDriver {
+    let app: String
+    var title = "随便聊聊"
+    var turns: [FakeTurn] = [(true, ["早"]), (false, ["早上好"])]
+    var input = ""
+    var inputLabel: String?
+    var noWindow = false
+    var isMinimized = false
+    var appBusy = false
+    /// app 自己还在出字（和 `appBusy` 的「有人在用」不是一回事）。
+    var replying = false
+    var idle: Double = 600
+    var calls: [String] = []
+
+    var writeIgnored = false
+    var writeDropsEmoji = false
+    /// 激活过才收得进字。
+    var typeNeedsActivation = false
+    var clearFails = false
+    /// 按了发送：框空了，对话里没多出消息。
+    var sendSwallows = false
+    /// 按了发送：什么都没发生。
+    var sendDead = false
+    var titleAfterWrite: String?
+    /// 写完以后人动了这个 app，框里多了他打的字。
+    var humanTypesAfterWrite: String?
+    private var activated = false
+    /// 激活前打的字排着队，激活那一下才落进框里。
+    var typingQueuedUntilActivation = false
+    private var queued = ""
+    var humanArrivesOnActivation = false
+    /// 发送按钮改了名字。
+    var sendRenamed = false
+    /// 写完以后、按发送前核对之前，界面变一下。只用于 setValue 类的 app。
+    var beforePress: (() -> Void)?
+
+    init(_ app: String = "claude-desktop") {
+        self.app = app
+        if app == "antigravity-app" { title = "编出来的会话" }
+        if app == "grok-bot" { title = "test" }
+    }
+
+    func window() -> UINode? {
+        if noWindow { return nil }
+        var window: UINode
+        switch app {
+        case "antigravity-app": window = antiWindow(title: title, turns: turns, input: input)
+        case "grok-bot": window = grokWindow(bot: title, turns: turns, input: input)
+        default: window = claudeWindow(title: title, turns: turns, busy: replying, input: input)
+        }
+        if let inputLabel {
+            let at = window.children.firstIndex { $0.role == "AXTextArea" }!
+            window.children[at].name = inputLabel
+        }
+        if sendRenamed, let at = window.children.firstIndex(where: { $0.name == "Send message" }) {
+            window.children[at].name = "换了名字的按钮"
+        }
+        return window
+    }
+
+    private func role(at path: [Int]) -> String? {
+        window().flatMap { node(at: path, in: $0) }?.role
+    }
+
+    func restore() { calls.append("restore"); isMinimized = false }
+    func activateAndReturn() {
+        calls.append("activate")
+        activated = true
+        if !queued.isEmpty { input = queued; queued = "" }
+        if humanArrivesOnActivation { appBusy = true }
+    }
+    func humanUsingApp() -> Bool {
+        if calls.contains("setValue"), let change = beforePress { beforePress = nil; change() }
+        return appBusy
+    }
+    func humanIdleSeconds() -> Double { idle }
+    /// 每次 `pause` 调一下：假时钟和「过一会儿界面变了」都挂在这里。
+    var onPause: ((Double) -> Void)?
+    func pause(_ seconds: Double) { onPause?(seconds) }
+
+    private func write(_ text: String, at path: [Int]) {
+        XCTAssertEqual(role(at: path), "AXTextArea")
+        if typingQueuedUntilActivation, !activated { queued = text; return }
+        if !writeIgnored, !typeNeedsActivation || activated {
+            input = writeDropsEmoji ? String(text.unicodeScalars.filter { $0.value <= 0xFFFF }.map(Character.init)) : text
+        }
+        if let titleAfterWrite { title = titleAfterWrite }
+        if let more = humanTypesAfterWrite { input += more; appBusy = true }
+    }
+
+    func setValue(_ text: String, at path: [Int]) { calls.append("setValue"); write(text, at: path) }
+    func type(_ text: String, at path: [Int]) { calls.append("type"); write(text, at: path) }
+
+    func press(at path: [Int]) {
+        calls.append("press")
+        XCTAssertEqual(window().flatMap { node(at: path, in: $0) }?.name, "Send message")
+        if sendDead { return }
+        if !sendSwallows { turns.append((true, input.split(separator: "\n").map(String.init))) }
+        input = ""
+    }
+
+    func minimize() { calls.append("minimize"); isMinimized = true }
+
+    func clear(at path: [Int]) {
+        calls.append("clear")
+        XCTAssertEqual(role(at: path), "AXTextArea")
+        if !clearFails { input = "" }
+    }
 }
