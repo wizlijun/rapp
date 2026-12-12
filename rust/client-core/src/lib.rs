@@ -1,4 +1,5 @@
 //! Portable v12 client protocol, image decoding, and canvas input geometry.
+pub mod clipboard_gate;
 pub mod codec;
 pub mod geometry;
 pub mod probe;
