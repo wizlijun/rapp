@@ -120,6 +120,7 @@ public struct AppProfile: Equatable {
 | activateAfterRestore | false | true | false |
 | newChatTitles | `New session`、`New chat` | — | — |
 | confirmEach | false | false | true |
+| box（怎么读输入框） | value | children（它的值会停在旧字上，真机 2026-12-13） | value |
 
 - [ ] **Step 1: 写失败的测试**（每条一个测试）：行内连成一行、块之间断行；跳过按钮和工具栏但正文里同样的字（「点 Copy 或 Stop response」）保留；代码缩进保留；带子节点的链接取子节点的字、没有字取名字；标题单独成行；`findAll` 只认指定角色、前缀匹配；`node(at:)` 越界返回 nil；`sameMessage` 忽略空行、`\r\n`，但缩进丢了、表情丢了、少一个字都不算；`titleMatches` 大小写、空 chat；读内置数据文件得到上表的每一个值（路径写法照 `RulePackTests.testShippedAssetPacksAreAllUsable`）；坏数据（版本 2、缺 input、`write` 写错、`prefix` 是字符串）抛错；`matches`：`claude`、`Grok Bot`、`grokbot`、`grok`、`antigravity-app` 各中一个，`gpt`、`bot`、``、` - ` 一个都不中；`refusal`：Antigravity 拒多行、表情、生僻字，放行单行带引号；Claude 放行多行带表情；全空白都拒；三种对话名规则（`headingAfter` 要求紧挨着的兄弟，隔一个不算）；`isBusy`：按钮名字作为正文静态文字出现时不算忙；`isNewChat` 不分大小写。
 - [ ] **Step 2:** `nice -n 19 swift test --filter 'AppTreeTests|AppProfileTests'` → 编译失败。
