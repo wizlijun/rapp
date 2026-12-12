@@ -4474,8 +4474,8 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 结果见 `docs/superpowers/specs/2026-12-12-rapp-app-commands-probe-results.md`。探针在分支 `probe/app-p0`（`.worktrees/app-p0`）。
 
 - [ ] T6：Grok Bot 贴 png、md（要东家按 ⌘V）
-- [ ] T5：Claude 的 Chat、Cowork、Code 各开一条 `rapp-probe` 对话；Grok Bot（先确认 bot 空着）
-- [ ] T3：Grok Bot 的回车、按控件改看「多出一条新回复」
+- [ ] T5：Claude 新对话的授权框（东家点了以后看文件）；Claude Code 页签
+- [ ] T3：Grok Bot 的回车改看「多出一条新回复」（按控件已复核）
 - [ ] T8：Grok 发布前的那一问（东家亲手触发，只读）
 - [ ] T2：另一个桌面（要东家建桌面 2 并搬窗口）
 - [ ] 最小化还原（§6.9）：只剩 Claude 还原后的设值和逐字（其余 2026-12-12 已测）
@@ -4488,3 +4488,4 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 5. 说话中途杀掉 App，重开同一个会话，听到的话在输入框里。
 - [ ] 6. iPhone 按住说话时来电话或切后台，回来后话在输入框里。
 - [ ] 7. Linux / Windows：快捷键按住时断线，话在输入框里，提示「录音停了」。
+
