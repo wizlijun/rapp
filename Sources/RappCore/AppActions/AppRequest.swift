@@ -49,6 +49,11 @@ public struct AppReply {
     init(_ fields: [String: Any], exit: Int32) {
         self.fields = fields; self.exit = exit; line = jsonLine(fields)
     }
+
+    /// A failure found before a request reaches `handleAppRequest` (it could not be read, no data file).
+    public static func failure(error: String, detail: String, exit: Int32) -> AppReply {
+        AppReply(["ok": false, "error": error, "detail": detail], exit: exit)
+    }
 }
 
 /// Answers one request (spec 0.1). Every reply has `ok`; a failure has `error` and a Chinese `detail`.

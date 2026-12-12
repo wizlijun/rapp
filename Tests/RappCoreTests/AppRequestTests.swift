@@ -154,6 +154,15 @@ final class AppRequestTests: XCTestCase {
 
     // MARK: - Before anything is touched
 
+    func testFailureReplyForTheRunner() {
+        let r = AppReply.failure(error: "no_actions", detail: "缺少数据文件", exit: 3)
+        XCTAssertEqual(r.exit, 3)
+        XCTAssertEqual(r.fields["ok"] as? Bool, false)
+        XCTAssertEqual(r.fields["error"] as? String, "no_actions")
+        XCTAssertEqual(r.fields["detail"] as? String, "缺少数据文件")
+        XCTAssertEqual(r.line, jsonLine(["ok": false, "error": "no_actions", "detail": "缺少数据文件"]))
+    }
+
     func testUnknownAppIs12() {
         let c = claude()
         let r = handle(AppRequest(verb: "send", app: "chatgpt", text: "hi", chat: "weekend"), host(claude: c))

@@ -1,0 +1,211 @@
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import Foundation
+import RappCore
+
+/// Runs the run loop (so NSWorkspace sees what changed) for `seconds`; sleeps when it has nothing to run.
+func spinRunLoop(_ seconds: Double) {
+    let end = Date(timeIntervalSinceNow: seconds)
+    while end.timeIntervalSinceNow > 0 {
+        if !RunLoop.current.run(mode: .default, before: end) {
+            Thread.sleep(forTimeInterval: min(0.05, max(0, end.timeIntervalSinceNow)))
+        }
+    }
+}
+
+/// `open -b <id>`, waited for; nothing it prints is shown.
+private func openBundle(_ id: String) {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    p.arguments = ["-b", id]
+    p.standardInput = FileHandle.nullDevice
+    p.standardOutput = FileHandle.nullDevice
+    p.standardError = FileHandle.nullDevice
+    guard (try? p.run()) != nil else { return }
+    p.waitUntilExit()
+}
+
+/// The steps of `rapp app` on one running app, through its accessibility tree and keys posted to its process.
+/// Acts only on elements of the last `snapshot()`.
+final class MacAppDriver: AppDriver {
+    private let bundleId: String
+    private let pid: pid_t
+    private let ax: AppAX
+    /// Keys go to the app's process only, never to the frontmost app.
+    private let source = CGEventSource(stateID: .combinedSessionState)
+
+    init(app: NSRunningApplication, bundleId: String) {
+        self.bundleId = bundleId
+        pid = app.processIdentifier
+        ax = AppAX(pid: pid)
+    }
+
+    func snapshot() -> UINode? { ax.snapshot() }
+
+    var isMinimized: Bool {
+        guard let w = ax.largestWindow() else { return false }
+        return boolAttribute(w, kAXMinimizedAttribute) ?? false
+    }
+
+    var isFrontmost: Bool { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleId }
+
+    /// Keys posted to a process do not reset this one; a person's input does.
+    func humanIdleSeconds() -> Double {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+    }
+
+    func restore() { setMinimized(false) }
+
+    func minimize() { setMinimized(true) }
+
+    private func setMinimized(_ on: Bool) {
+        guard let w = ax.largestWindow() else { return }
+        AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, (on ? kCFBooleanTrue : kCFBooleanFalse)!)
+    }
+
+    /// The target to the front with `open -b`, then the app that was in front back with `activate()`; `open -b`
+    /// for it only when that did not work (it sends a reopen event: Finder opens a window). Gone meanwhile: left.
+    func activateAndReturn() {
+        let previous = NSWorkspace.shared.frontmostApplication
+        openBundle(bundleId)
+        spinRunLoop(0.6)
+        guard let previous, previous.bundleIdentifier != bundleId, !previous.isTerminated else { return }
+        previous.activate()
+        spinRunLoop(0.4)
+        guard !previous.isTerminated,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier != previous.processIdentifier,
+              let id = previous.bundleIdentifier else { return }
+        openBundle(id)
+    }
+
+    func setValue(_ text: String, at path: [Int]) -> Bool {
+        guard let e = ax.element(at: path) else { return false }
+        return AXUIElementSetAttributeValue(e, kAXValueAttribute as CFString, text as CFString) == .success
+    }
+
+    /// Up to 3 tries, 0.2 s apart: set the focus, then read it back from the element or the app.
+    func focus(_ path: [Int]) -> Bool {
+        guard let e = ax.element(at: path) else { return false }
+        for _ in 0..<3 {
+            AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            pause(0.2)
+            if boolAttribute(e, kAXFocusedAttribute) == true { return true }
+            if let focused = elementAttribute(ax.app, kAXFocusedUIElementAttribute), CFEqual(focused, e) { return true }
+        }
+        return false
+    }
+
+    /// One key down and up per character, carrying it as text; a line break is Shift+Return. 8 ms apart.
+    func type(_ text: String) {
+        for ch in text {
+            if ch == "\n" || ch == "\r" || ch == "\r\n" {
+                key(36, flags: .maskShift)
+                continue
+            }
+            let units = Array(String(ch).utf16)
+            for down in [true, false] {
+                guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
+                event.flags = []
+                units.withUnsafeBufferPointer {
+                    event.keyboardSetUnicodeString(stringLength: $0.count, unicodeString: $0.baseAddress)
+                }
+                post(event)
+            }
+        }
+    }
+
+    func backspace(_ count: Int) {
+        for _ in 0..<max(0, count) { key(51, flags: []) }
+    }
+
+    func press(_ path: [Int]) -> Bool {
+        guard let e = ax.element(at: path) else { return false }
+        return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success
+    }
+
+    func pause(_ seconds: Double) { spinRunLoop(seconds) }
+
+    private func key(_ code: CGKeyCode, flags: CGEventFlags) {
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { continue }
+            event.flags = flags
+            post(event)
+        }
+    }
+
+    private func post(_ event: CGEvent) {
+        event.postToPid(pid)
+        usleep(8_000)
+    }
+}
+
+/// This Mac for `handleAppRequest`: which apps run, their drivers, the lock per app.
+final class MacAppHost: AppHost {
+    private var refreshed = false
+    private var drivers: [String: MacAppDriver] = [:]
+
+    var axTrusted: Bool { AXIsProcessTrusted() }
+
+    var screenLocked: Bool { RappCore.screenLocked(CGSessionCopyCurrentDictionary() as? [String: Any]) }
+
+    func running(_ profile: AppProfile) -> AppRunning? {
+        guard let app = runningApp(profile) else { return nil }
+        let info = app.bundleURL.flatMap { Bundle(url: $0) }?.infoDictionary
+        return AppRunning(version: info?["CFBundleShortVersionString"] as? String ?? "")
+    }
+
+    func driver(_ profile: AppProfile) -> AppDriver? {
+        if let d = drivers[profile.id] { return d }
+        guard let app = runningApp(profile) else { return nil }
+        let d = MacAppDriver(app: app, bundleId: profile.bundleId)
+        drivers[profile.id] = d
+        return d
+    }
+
+    func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    /// Waits for the lock file; nil only when it cannot be opened or locked.
+    func exclusive<T>(_ profile: AppProfile, _ body: () -> T) -> T? {
+        let root = DataPaths.root(env: ProcessInfo.processInfo.environment,
+                                  home: FileManager.default.homeDirectoryForCurrentUser)
+        let file = root.appendingPathComponent("local/app-\(profile.id).lock")
+        do {
+            return try FileLock.exclusive(at: file) { body() }
+        } catch {
+            return nil
+        }
+    }
+
+    /// The first copy not quitting. The run loop runs once per request first, so the list is current.
+    private func runningApp(_ profile: AppProfile) -> NSRunningApplication? {
+        if !refreshed {
+            refreshed = true
+            spinRunLoop(0.4)
+        }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: profile.bundleId).first { !$0.isTerminated }
+    }
+}
+
+/// `rapp-host app`: one request from stdin, one JSON line on stdout, the reply's exit code. Nothing on stderr.
+func runApp(actions: String?) -> Never {
+    func finish(_ reply: AppReply) -> Never {
+        FileHandle.standardOutput.write(Data((reply.line + "\n").utf8))
+        exit(reply.exit)
+    }
+    let input = FileHandle.standardInput.readDataToEndOfFile()
+    guard let request = try? JSONDecoder().decode(AppRequest.self, from: input) else {
+        finish(.failure(error: "usage", detail: "读不懂这条请求，要一个带 verb 的 JSON 对象", exit: 2))
+    }
+    let file: URL
+    if let actions {
+        file = URL(fileURLWithPath: actions)
+    } else {
+        let me = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])).resolvingSymlinksInPath()
+        file = me.deletingLastPathComponent().appendingPathComponent("../Resources/app_actions.json").standardizedFileURL
+    }
+    guard let data = try? Data(contentsOf: file), let profiles = try? AppProfile.decodeAll(data) else {
+        finish(.failure(error: "no_actions", detail: "缺少各个应用的操作数据，或者数据坏了，重装 rApp 试试", exit: 3))
+    }
+    finish(handleAppRequest(request, profiles: profiles, host: MacAppHost()))
+}

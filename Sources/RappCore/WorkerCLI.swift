@@ -50,6 +50,9 @@ public enum HostCommand: Equatable {
     case stayAwake(json: Bool)
     /// Watches who is on the screen, and posts relayed input there (follow-the-screen spec §5).
     case screen(json: Bool)
+    /// One `rapp app` request on stdin, one JSON line on stdout (plan 2026-12-12-rapp-app-commands-a-exec).
+    /// `actions`: the data file, else the one in the app bundle.
+    case app(actions: String?)
 }
 
 public enum ClientCommand: Equatable {
@@ -122,6 +125,12 @@ public func parseHostArguments(_ args: [String], environment: [String: String]) 
         case "screen": return .screen(json: parsed.json)
         default: return .version(json: parsed.json)
         }
+    case "app":
+        let parsed = try Arguments(Array(args.dropFirst()), valued: ["--actions"])
+        try parsed.noPositional()
+        // The answer is always one JSON line.
+        guard !parsed.json else { throw CodecError("unknown argument --json") }
+        return .app(actions: parsed.values["--actions"])
     case "open-file":
         let parsed = try Arguments(Array(args.dropFirst()), valued: [])
         guard let path = parsed.positional.first, !path.isEmpty else { throw CodecError("open-file needs a path") }

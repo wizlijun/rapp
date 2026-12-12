@@ -123,6 +123,8 @@ cp scripts/pkg/system/*.plist "$APP/Contents/Resources/launchd/"
 # `sudo rapp screen install` runs this (follow-the-screen spec); sealed with the app like the plists.
 cp scripts/pkg/screen-install.sh "$APP/Contents/Resources/screen-install.sh"
 chmod 0755 "$APP/Contents/Resources/screen-install.sh"
+# `rapp-host app` reads each app's parameters from here (../Resources next to it); sealed with the app.
+cp gui/assets/app_actions.json "$APP/Contents/Resources/app_actions.json"
 cp "$SWIFT_BIN/rapp-host" "$SWIFT_BIN/rapp-client" "$APP/Contents/MacOS/"
 # Verify every bundled Mach-O binary carries $ARCH before signing.
 for bin in "$APP/Contents/MacOS/rapp" \
