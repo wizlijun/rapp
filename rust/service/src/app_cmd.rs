@@ -3,7 +3,8 @@
 //! `Op::AppCmd` ([`ask`]), and its service does it as if it was typed there ([`serve`]).
 //!
 //! The Mac keeps the send nobody has read yet, by app, in `local/app-pending.json`: `wait` and `read` go by it, and another send to
-//! that app is refused until it is read, or 30 minutes have gone by. A send and a read leave one line on each device in
+//! that app is refused until it is read, or 30 minutes have gone by. The reply read is kept 10 minutes more, for a read whose
+//! answer was lost on the way: asked again, it is given again. A send and a read leave one line on each device in
 //! `local/app-log/<date>.jsonl`, with the whole text sent and the whole reply; no log, the access record included, has a word of
 //! either.
 
@@ -21,6 +22,7 @@ use rapp_net::msg::Op;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -37,6 +39,8 @@ const WAIT_MAX: f64 = 20.0;
 
 /// After this long a send nobody has read no longer holds its app, in milliseconds.
 const PENDING_FOR: i64 = 30 * 60 * 1000;
+/// How long a reply that was read is kept to be given again, in milliseconds.
+const KEPT_FOR: i64 = 10 * 60 * 1000;
 /// The days of record kept.
 const KEEP_DAYS: i64 = 30;
 
@@ -57,7 +61,7 @@ const UNSURE_CODE: i64 = 4;
 /// The errors the access record has as they are; any other is `failed`.
 const KNOWN: &[&str] = &[
     "not_running", "no_window", "usage", "refused", "permission", "locked", "lock", "no_actions", "human", "busy", "no_app", "step",
-    "chat", "switched", "foreign", "timeout", "unsupported", "host", "unsure",
+    "chat", "switched", "foreign", "timeout", "unsupported", "host", "unsure", "left",
 ];
 
 /// How the owner said yes to a send (Task 5), as the record has it.
@@ -75,6 +79,8 @@ const PRELOGIN: &str = "这台 Mac 停在登录窗口，登录以后再试";
 const NO_HOST: &str = "这台 Mac 上找不到 rApp 的组件，重装 rApp 再试";
 const HOST_FAILED: &str = "没能问到这个 app，过一会儿再试";
 const UNSURE: &str = "不知道发出去没有，先去 app 里看一眼，别直接重发";
+const READ_UNSURE: &str = "不知道取到没有，再取一次";
+const LEFT: &str = "发命令的程序已经走了，没有做";
 const NOT_TAKEN: &str = "上一句还没取走";
 const NOT_SENT: &str = "还没发过话";
 const NO_APP: &str = "没有这个 app";
@@ -139,7 +145,7 @@ impl Verb {
             Verb::Ls => &["trusted"],
             Verb::Send => &["id", "title", "wasMinimized", "version", "tested", "confirmEach", "restored"],
             Verb::Wait => &["state", "restored"],
-            Verb::Read => &["state", "reply", "restored"],
+            Verb::Read => &["state", "reply", "restored", "repeat"],
         }
     }
 
@@ -174,6 +180,35 @@ struct Said {
     chat: Option<String>,
     text: Option<String>,
     reply: Option<String>,
+    /// `repeat`: a reply given once more.
+    note: Option<&'static str>,
+}
+
+/// When a command is to be done by, and whether it has begun what cannot be called back: `rapp-host app` for anything but `ls`,
+/// or the request to another device.
+#[derive(Debug, Default)]
+pub(crate) struct When {
+    deadline: Option<Instant>,
+    started: AtomicBool,
+}
+
+impl When {
+    fn by(deadline: Instant) -> When {
+        When { deadline: Some(deadline), ..When::default() }
+    }
+
+    /// The time left; none without a deadline.
+    fn left(&self) -> Option<Duration> {
+        self.deadline.map(|at| at.saturating_duration_since(Instant::now()))
+    }
+
+    fn start(&self) {
+        self.started.store(true, Ordering::Relaxed);
+    }
+
+    fn started(&self) -> bool {
+        self.started.load(Ordering::Relaxed)
+    }
 }
 
 /// The send of an app that nobody has read yet: the text, the conversation by the name the app gave it, whether the window is
@@ -186,6 +221,23 @@ struct Pending {
     caller: Option<String>,
     origin: Option<String>,
     at: i64,
+}
+
+/// A reply that was read, kept to be given again: the reply, the conversation, and when it was read (Unix milliseconds).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Kept {
+    reply: String,
+    chat: String,
+    at: i64,
+}
+
+/// What this device keeps, by app: the sends not read yet, and the replies read in the last 10 minutes.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Store {
+    #[serde(default)]
+    sent: HashMap<String, Pending>,
+    #[serde(default)]
+    read: HashMap<String, Kept>,
 }
 
 fn fail(error: &str, code: i64, detail: &str) -> Value {
@@ -201,16 +253,32 @@ fn now_ms() -> i64 {
 }
 
 /// IPC `app_ls`, `app_send`, `app_wait` and `app_read`: on this device, or the one `device` names. Every answer has the id of the
-/// device it is about as `device`, and for another one `device_name`, what that is called here.
-pub async fn handle(state: &Arc<State>, cmd: &Value) -> Value {
-    let Some(verb) = cmd["cmd"].as_str().and_then(Verb::of_ipc) else { return err("unknown cmd") };
+/// device it is about as `device`, and for another one `device_name`, what that is called here. Once `left` completes (its asker
+/// is gone), what has not begun is not begun; what has is seen to its end.
+pub async fn handle(state: &Arc<State>, cmd: &Value, left: impl Future<Output = ()>) -> Value {
+    let at = When::default();
+    let mut work = std::pin::pin!(handled(state, cmd, &at));
+    tokio::select! {
+        biased;
+        r = &mut work => return r,
+        () = left => {}
+    }
+    match at.started() {
+        true => work.await,
+        false => fail("left", 3, LEFT),
+    }
+}
+
+/// [`handle`], done.
+async fn handled(state: &Arc<State>, cmd: &Value, at: &When) -> Value {
+    let Some(verb) = cmd["cmd"].as_str().and_then(Verb::of_ipc) else { return fail("usage", 2, NO_APP_GIVEN) };
     let own = state.cfg.lock().unwrap().id.clone();
     let who = Who { caller: term_id(&cmd["caller"]).map(Into::into), from: own.clone(), approval: None };
     let mut v = match target(state, &cmd["device"]) {
-        Err(_) => fail("unknown device", 3, UNKNOWN_DEVICE),
-        Ok(None) => local(state, verb, cmd, &who, None).await,
+        Err(_) => fail("unknown_device", 3, UNKNOWN_DEVICE),
+        Ok(None) => local(state, verb, cmd, &who, at).await,
         Ok(Some((id, name))) => {
-            let mut v = ask(state, &id, verb, cmd, &who).await;
+            let mut v = ask(state, &id, verb, cmd, &who, at).await;
             (v["device"], v["device_name"]) = (json!(id), json!(name));
             return v;
         }
@@ -242,11 +310,11 @@ fn unsupported(mac: bool, prelogin: bool, host: bool) -> Option<&'static str> {
     }
 }
 
-/// One command for an app of this Mac, with what `args` has of its fields, from `who`; done by `deadline` when there is one.
+/// One command for an app of this Mac, with what `args` has of its fields, from `who`; done by the deadline of `at` when there is one.
 /// A send and a read leave their line in the record.
-pub(crate) async fn local(state: &Arc<State>, verb: Verb, args: &Value, who: &Who, deadline: Option<Instant>) -> Value {
+pub(crate) async fn local(state: &Arc<State>, verb: Verb, args: &Value, who: &Who, at: &When) -> Value {
     let mut said = Said::default();
-    let r = done(state, verb, args, who, deadline, &mut said).await;
+    let r = done(state, verb, args, who, at, &mut said).await;
     if verb.recorded() {
         let own = state.cfg.lock().unwrap().id.clone();
         record(state, verb, who, own.as_deref(), &said, &r);
@@ -255,12 +323,12 @@ pub(crate) async fn local(state: &Arc<State>, verb: Verb, args: &Value, who: &Wh
 }
 
 /// [`local`], with what the record is to say put in `said`.
-async fn done(state: &Arc<State>, verb: Verb, args: &Value, who: &Who, deadline: Option<Instant>, said: &mut Said) -> Value {
+async fn done(state: &Arc<State>, verb: Verb, args: &Value, who: &Who, at: &When, said: &mut Said) -> Value {
     let prelogin = state.prelogin || state.prelogin_mode.is_some() || state.prelogin_spawner.is_some();
     if let Some(why) = unsupported(on_a_mac(state), prelogin, crate::workers::host_found(state)) {
         return fail("unsupported", 3, why);
     }
-    let ls = || ran(state, Verb::Ls, json!({"verb": "ls"}), LS_WAIT, deadline);
+    let ls = || ran(state, Verb::Ls, json!({"verb": "ls"}), LS_WAIT, at);
     if verb == Verb::Ls {
         return ls().await;
     }
@@ -281,20 +349,24 @@ async fn done(state: &Arc<State>, verb: Verb, args: &Value, who: &Who, deadline:
     let Some(id) = find(&apps, name) else { return fail("no_app", 12, NO_APP) };
     said.app = Some(id.clone());
     match (verb, words) {
-        (Verb::Send, Some((text, chat))) => send(state, &id, (text, chat), who, deadline, said).await,
-        (Verb::Wait, _) => wait(state, &id, &args["seconds"], deadline).await,
-        _ => read(state, &id, deadline, said).await,
+        (Verb::Send, Some((text, chat))) => send(state, &id, (text, chat), who, at, said).await,
+        (Verb::Wait, _) => wait(state, &id, &args["seconds"], at).await,
+        _ => read(state, &id, at, said).await,
     }
 }
 
 /// The send of `text` to `chat` in the app `id`, unless one is still to be read; kept to be waited for and read.
-async fn send(state: &State, id: &str, (text, chat): (&str, &str), who: &Who, deadline: Option<Instant>, said: &mut Said) -> Value {
-    let Some(_one) = one_at_a_time(state, id, deadline).await else { return fail("busy", 11, BUSY_NOW) };
+async fn send(state: &State, id: &str, (text, chat): (&str, &str), who: &Who, at: &When, said: &mut Said) -> Value {
+    let Some(_one) = one_at_a_time(state, id, at).await else { return fail("busy", 11, BUSY_NOW) };
     let now = now_ms();
-    if keep(state, |all| all.get(id).is_some_and(|p| now - p.at < PENDING_FOR)) {
+    if keep(state, |all| all.sent.get(id).is_some_and(|p| now - p.at < PENDING_FOR)) {
         return fail("busy", 11, NOT_TAKEN);
     }
-    let r = ran(state, Verb::Send, json!({"verb": "send", "app": id, "text": text, "chat": chat}), SEND_WAIT, deadline).await;
+    // Not begun when it could not be seen to its end: the answer would have to be "unsure".
+    if at.left().is_some_and(|left| left < SEND_WAIT) {
+        return fail("busy", 11, BUSY_NOW);
+    }
+    let r = ran(state, Verb::Send, json!({"verb": "send", "app": id, "text": text, "chat": chat}), SEND_WAIT, at).await;
     // The name the app gives the conversation, which the wait and the read compare with.
     let title = r["title"].as_str().filter(|_| r["ok"] == true);
     said.chat = Some(title.unwrap_or(chat).into());
@@ -307,20 +379,23 @@ async fn send(state: &State, id: &str, (text, chat): (&str, &str), who: &Who, de
             origin: who.from.clone(),
             at: now_ms(),
         };
-        keep(state, |all| all.insert(id.into(), p));
+        keep(state, |all| {
+            all.sent.insert(id.into(), p);
+            all.read.remove(id);
+        });
     }
     r
 }
 
 /// A wait of `seconds` (at most [`WAIT_MAX`]) for the reply to the send of the app `id`: how it stands, never the reply.
-async fn wait(state: &State, id: &str, seconds: &Value, deadline: Option<Instant>) -> Value {
-    let Some(p) = keep(state, |all| all.get(id).cloned()) else { return fail("chat", 14, NOT_SENT) };
+async fn wait(state: &State, id: &str, seconds: &Value, at: &When) -> Value {
+    let Some(p) = keep(state, |all| all.sent.get(id).cloned()) else { return fail("chat", 14, NOT_SENT) };
     let seconds = seconds.as_f64().filter(|s| s.is_finite() && *s > 0.0).map_or(WAIT_MAX, |s| s.min(WAIT_MAX));
     let req = json!({"verb": "wait", "app": id, "text": p.text, "chat": p.chat, "seconds": seconds});
-    let mut r = ran(state, Verb::Wait, req, Duration::from_secs_f64(seconds) + WAIT_MORE, deadline).await;
+    let mut r = ran(state, Verb::Wait, req, Duration::from_secs_f64(seconds) + WAIT_MORE, at).await;
     // It put the window up: it goes down again after the read.
     if r["restored"] == true {
-        keep(state, |all| all.get_mut(id).filter(|q| q.at == p.at).map(|q| q.minimize = true));
+        keep(state, |all| all.sent.get_mut(id).filter(|q| q.at == p.at).map(|q| q.minimize = true));
     }
     if let Some(r) = r.as_object_mut() {
         r.remove("reply");
@@ -328,39 +403,54 @@ async fn wait(state: &State, id: &str, seconds: &Value, deadline: Option<Instant
     r
 }
 
-/// The reply to the send of the app `id`; once it is had, the send is no longer kept.
-async fn read(state: &State, id: &str, deadline: Option<Instant>, said: &mut Said) -> Value {
-    let Some(_one) = one_at_a_time(state, id, deadline).await else { return fail("busy", 11, BUSY_NOW) };
-    let Some(p) = keep(state, |all| all.get(id).cloned()) else { return fail("chat", 14, NOT_SENT) };
+/// The reply to the send of the app `id`; once it is had, the send is no longer kept, and the reply is, for [`KEPT_FOR`]: a read
+/// whose answer was lost on the way to another device is asked again, and then has it again (`repeat`).
+async fn read(state: &State, id: &str, at: &When, said: &mut Said) -> Value {
+    let Some(_one) = one_at_a_time(state, id, at).await else { return fail("busy", 11, BUSY_NOW) };
+    let (p, kept) = keep(state, |all| (all.sent.get(id).cloned(), all.read.get(id).cloned()));
+    let Some(p) = p else {
+        let Some(k) = kept else { return fail("chat", 14, NOT_SENT) };
+        (said.chat, said.reply, said.note) = (Some(k.chat), Some(k.reply.clone()), Some("repeat"));
+        return json!({"ok": true, "reply": k.reply, "repeat": true, "code": 0});
+    };
     (said.chat, said.text) = (Some(p.chat.clone()), Some(p.text.clone()));
     let req = json!({"verb": "read", "app": id, "text": p.text, "chat": p.chat, "minimizeAfter": p.minimize});
-    let r = ran(state, Verb::Read, req, READ_WAIT, deadline).await;
+    let r = ran(state, Verb::Read, req, READ_WAIT, at).await;
     said.reply = r["reply"].as_str().map(Into::into);
-    if r["ok"] == true {
-        keep(state, |all| all.get(id).is_some_and(|q| q.at == p.at).then(|| all.remove(id)));
+    if let Some(reply) = r["reply"].as_str().filter(|_| r["ok"] == true) {
+        let kept = Kept { reply: reply.into(), chat: p.chat.clone(), at: now_ms() };
+        keep(state, |all| {
+            if all.sent.get(id).is_some_and(|q| q.at == p.at) {
+                all.sent.remove(id);
+                all.read.insert(id.into(), kept);
+            }
+        });
     }
     r
 }
 
-/// The turn of the app `id` on this device for a send or a read, waited for until `deadline` at most; none when that came first.
-async fn one_at_a_time(state: &State, id: &str, deadline: Option<Instant>) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+/// The turn of the app `id` on this device for a send or a read, waited for until the deadline of `at` at most; none when that
+/// came first.
+async fn one_at_a_time(state: &State, id: &str, at: &When) -> Option<tokio::sync::OwnedMutexGuard<()>> {
     type Turns = Mutex<HashMap<(PathBuf, String), Arc<tokio::sync::Mutex<()>>>>;
     static TURNS: OnceLock<Turns> = OnceLock::new();
     let turn = TURNS.get_or_init(Default::default).lock().unwrap().entry((state.home.clone(), id.into())).or_default().clone();
-    match deadline {
+    match at.deadline {
         Some(at) => timeout_at(at, turn.lock_owned()).await.ok(),
         None => Some(turn.lock_owned().await),
     }
 }
 
-/// What `change` makes of the sends kept on this device, one change at a time; and what it gave back. A file that cannot be
-/// read keeps nothing; one that cannot be written is a warning without the path.
-fn keep<T>(state: &State, change: impl FnOnce(&mut HashMap<String, Pending>) -> T) -> T {
+/// What `change` makes of what is kept on this device, one change at a time; and what it gave back. A reply older than
+/// [`KEPT_FOR`] is gone first. A file that cannot be read keeps nothing; one that cannot be written is a warning without the path.
+fn keep<T>(state: &State, change: impl FnOnce(&mut Store) -> T) -> T {
     static FILE: Mutex<()> = Mutex::new(());
     let _one = FILE.lock().unwrap_or_else(|e| e.into_inner());
     let path = state.home.join(PENDING_FILE);
-    let mut all: HashMap<String, Pending> = rapp_net::config::read_json(&path).ok().flatten().unwrap_or_default();
+    let mut all: Store = rapp_net::config::read_json(&path).ok().flatten().unwrap_or_default();
     let before = all.clone();
+    let now = now_ms();
+    all.read.retain(|_, k| now - k.at < KEPT_FOR);
     let r = change(&mut all);
     if all != before && rapp_net::config::write_json(&path, &all).is_err() {
         state.log.event(Lvl::Warn, "app_pending_failed", json!({}));
@@ -368,10 +458,14 @@ fn keep<T>(state: &State, change: impl FnOnce(&mut HashMap<String, Pending>) -> 
     r
 }
 
-/// The reply of `rapp-host app` to `request` for `verb`, with its exit code as `code`; given `wait`, and no later than `deadline`.
-/// Once it has a send, anything but a proper reply may have come after the button: that one is "unsure".
-async fn ran(state: &State, verb: Verb, request: Value, wait: Duration, deadline: Option<Instant>) -> Value {
-    let wait = deadline.map_or(wait, |at| wait.min(at.saturating_duration_since(Instant::now())));
+/// The reply of `rapp-host app` to `request` for `verb`, with its exit code as `code`; given `wait`, and no later than the deadline
+/// of `at`. Once it has a send, anything but a proper reply may have come after the button: that one is "unsure". Anything but
+/// `ls` cannot be called back once it is begun.
+async fn ran(state: &State, verb: Verb, request: Value, wait: Duration, at: &When) -> Value {
+    let wait = at.left().map_or(wait, |left| wait.min(left));
+    if verb != Verb::Ls {
+        at.start();
+    }
     let why = match run_app(state, &request, wait).await {
         Ok((v, exit)) => match shaped(verb, v, exit) {
             Some(v) => return v,
@@ -418,10 +512,13 @@ fn find(ls: &Value, query: &str) -> Option<String> {
 /// [`KEEP_DAYS`]. One that cannot be written is a warning without the path.
 fn record(state: &State, verb: Verb, who: &Who, to: Option<&str>, said: &Said, r: &Value) {
     let now = chrono::Local::now();
-    let line = json!({
+    let mut line = json!({
         "ts": now.timestamp_millis(), "caller": who.caller, "from": who.from, "to": to, "app": said.app, "chat": said.chat,
         "op": verb.word(), "text": said.text, "reply": said.reply, "code": r["code"], "approval": who.approval,
     });
+    if let Some(note) = said.note {
+        line["note"] = json!(note);
+    }
     let dir = state.home.join(LOG_DIR);
     if let Err(e) = append(&dir, &format!("{}.jsonl", now.format("%Y-%m-%d")), &format!("{line}\n")) {
         state.log.event(Lvl::Warn, "app_log_failed", json!({"err": e.kind().to_string()}));
@@ -443,10 +540,15 @@ fn prune(dir: &Path, today: chrono::NaiveDate) {
     }
 }
 
+/// The fields of `verb` that `from` has.
+fn only(verb: Verb, from: &Value) -> Map<String, Value> {
+    verb.fields().iter().filter(|k| !from[**k].is_null()).map(|k| (k.to_string(), from[*k].clone())).collect()
+}
+
 /// `cmd` for the device `id`, from `who` here: its answer made anew. A send goes once; one whose answer does not come is
 /// "unsure". A send and a read leave their line in the record here too.
-async fn ask(state: &Arc<State>, id: &str, verb: Verb, cmd: &Value, who: &Who) -> Value {
-    let mut args: Map<String, Value> = verb.fields().iter().filter(|k| !cmd[**k].is_null()).map(|k| (k.to_string(), cmd[*k].clone())).collect();
+async fn ask(state: &Arc<State>, id: &str, verb: Verb, cmd: &Value, who: &Who, at: &When) -> Value {
+    let mut args = only(verb, cmd);
     if let Some(caller) = &who.caller {
         args.insert("caller".into(), json!(caller));
     }
@@ -454,20 +556,20 @@ async fn ask(state: &Arc<State>, id: &str, verb: Verb, cmd: &Value, who: &Who) -
         args.insert("approval".into(), json!(approval));
     }
     let op = Op::AppCmd { verb: verb.word().into(), args: Value::Object(args) };
-    // While it may have gone.
+    // While it may be there.
     let sent = AtomicBool::new(false);
     let r = if !serde_json::to_string(&op).is_ok_and(|l| l.len() <= MAX_LINE) {
-        fail("too long", 2, TOO_LONG)
+        fail("too_long", 2, TOO_LONG)
     } else {
-        match timeout(PING_WAIT + reply_wait(&op) + SPARE, there(state, id, &op, &sent)).await {
+        match timeout(PING_WAIT + reply_wait(&op) + SPARE, there(state, id, &op, &sent, at)).await {
             Ok(Ok(r)) => anew(verb, &r),
             Ok(Err(r)) => r,
-            Err(_) if sent.load(Ordering::Relaxed) => unsure(),
-            Err(_) => fail("offline", 3, OFFLINE),
+            Err(_) => gave_up(verb, sent.load(Ordering::Relaxed)),
         }
     };
     if verb.recorded() {
         let mut said = Said { app: cmd["app"].as_str().map(Into::into), reply: r["reply"].as_str().map(Into::into), ..Said::default() };
+        said.note = (r["repeat"] == true).then_some("repeat");
         if verb == Verb::Send {
             said.text = cmd["text"].as_str().map(Into::into);
             said.chat = r["title"].as_str().or(cmd["chat"].as_str()).map(Into::into);
@@ -477,9 +579,19 @@ async fn ask(state: &Arc<State>, id: &str, verb: Verb, cmd: &Value, who: &Who) -
     r
 }
 
+/// The answer when no reply to `verb` came in time; `sent`: the request may have got there. A send may have gone; a read may
+/// have been done there, and then its reply is kept there for a second read.
+fn gave_up(verb: Verb, sent: bool) -> Value {
+    match (verb, sent) {
+        (Verb::Send, true) => unsure(),
+        (Verb::Read, true) => fail("unsure", UNSURE_CODE, READ_UNSURE),
+        _ => fail("offline", 3, OFFLINE),
+    }
+}
+
 /// The reply of the device `id` to `op`, `ok` or not; the error is the answer when there is none. Until it is here, `sent` says
-/// whether `op` may have done something there.
-async fn there(state: &State, id: &str, op: &Op, sent: &AtomicBool) -> Result<Value, Value> {
+/// whether `op` may have got there. From then on it is begun (`at`).
+async fn there(state: &State, id: &str, op: &Op, sent: &AtomicBool, at: &When) -> Result<Value, Value> {
     if op.once() {
         // It goes out once only, so the way is found first, for what may go again.
         let pong = timeout(PING_WAIT, crate::pipe::request(state, id, &Op::Ping)).await.map_err(|_| fail("offline", 3, OFFLINE))?;
@@ -488,7 +600,8 @@ async fn there(state: &State, id: &str, op: &Op, sent: &AtomicBool) -> Result<Va
             return Ok(pong);
         }
     }
-    sent.store(op.once(), Ordering::Relaxed);
+    at.start();
+    sent.store(true, Ordering::Relaxed);
     let r = crate::pipe::request(state, id, op).await;
     sent.store(false, Ordering::Relaxed);
     r.map_err(unasked)
@@ -499,13 +612,17 @@ fn unasked(e: PipeErr) -> Value {
     match e {
         PipeErr::Unsure => unsure(),
         PipeErr::Old => fail("old", 3, OLD),
-        PipeErr::UnknownName => fail("unknown device", 3, UNKNOWN_DEVICE),
+        PipeErr::UnknownName => fail("unknown_device", 3, UNKNOWN_DEVICE),
         e => match crate::res::fetch::unasked(e).as_str() {
-            why @ ("password required" | "bad password") => fail(why, 3, NOT_LOGGED_IN),
-            "offline" => fail("offline", 3, OFFLINE),
-            why => fail(why, 3, OFFLINE),
+            why @ ("password required" | "bad password") => fail(&snake(why), 3, NOT_LOGGED_IN),
+            why => fail(&snake(why), 3, OFFLINE),
         },
     }
+}
+
+/// `word` as the errors here are written: `password required` is `password_required`.
+fn snake(word: &str) -> String {
+    word.replace([' ', '-'], "_")
 }
 
 /// Whether `s` may go to a person as one of the words of a failure: no control character, no longer than `max` characters.
@@ -520,11 +637,11 @@ fn anew(verb: Verb, r: &Value) -> Value {
         if matches!(r["error"].as_str(), Some("unknown op" | "bad request")) {
             return fail("old", 3, OLD);
         }
-        let error = r["error"].as_str().filter(|e| plain(e, 64)).unwrap_or("failed");
+        let error = r["error"].as_str().filter(|e| plain(e, 64)).map_or("failed".into(), snake);
         let code = r["code"].as_i64().filter(|c| *c != 0 && (HOST_CODES.contains(c) || *c == UNSURE_CODE));
         let Some(code) = code else {
-            let detail = if matches!(error, "password required" | "bad password") { NOT_LOGGED_IN } else { REFUSED };
-            return fail(error, 3, detail);
+            let detail = if matches!(error.as_str(), "password_required" | "bad_password") { NOT_LOGGED_IN } else { REFUSED };
+            return fail(&error, 3, detail);
         };
         let mut v = json!({"ok": false, "error": error, "code": code});
         for k in WORDS {
@@ -540,7 +657,7 @@ fn anew(verb: Verb, r: &Value) -> Value {
         return v;
     }
     if !verb.whole(r) {
-        return if verb == Verb::Send { unsure() } else { fail("bad reply", 3, HOST_FAILED) };
+        return if verb == Verb::Send { unsure() } else { fail("bad_reply", 3, HOST_FAILED) };
     }
     let mut v = json!({"ok": true, "code": 0});
     for k in verb.told() {
@@ -566,14 +683,13 @@ fn outcome(r: &Value) -> &'static str {
 /// `app_cmd` from another device that has logged in here: done as if typed here, for the caller it names there. The access
 /// record has the command and what came of it, never the words; and of `ls` and `wait` only what failed.
 pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyhow::Result<()> {
-    let deadline = Instant::now() + reply_wait(&op).saturating_sub(SPARE);
+    let at = When::by(Instant::now() + reply_wait(&op).saturating_sub(SPARE));
     let Op::AppCmd { verb, args } = op else { return finish(&mut s, &err("unknown op")).await };
     // One of a newer version.
     let Some(verb) = Verb::of_word(&verb) else { return finish(&mut s, &err("unknown op")).await };
     let approval = args["approval"].as_str().filter(|a| APPROVALS.contains(a));
     let who = Who { caller: term_id(&args["caller"]).map(Into::into), from: peer.id.clone(), approval: approval.map(Into::into) };
-    let only: Map<String, Value> = verb.fields().iter().filter(|k| !args[**k].is_null()).map(|k| (k.to_string(), args[*k].clone())).collect();
-    let r = local(state, verb, &Value::Object(only), &who, Some(deadline)).await;
+    let r = local(state, verb, &Value::Object(only(verb, &args)), &who, &at).await;
     if verb.recorded() || r["ok"] != true {
         let result = if r["ok"] == true { json!({}) } else { json!({"error": outcome(&r)}) };
         log_request(state, peer, json!({"op": "app_cmd", "verb": verb.word()}), &result);
@@ -587,11 +703,11 @@ pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyh
 mod tests {
     use super::*;
     use crate::term_cmd::far::tests::{all, fake, knows, log_in, meet};
-    use crate::term_cmd::tests::{dev_as, reply, Dev, ID, ME, OTHER, SECRET};
+    use crate::term_cmd::tests::{dev_as, reply, Dev, ID, ME, OTHER, SECRET, SOON};
     use std::os::unix::fs::PermissionsExt;
 
     /// Takes one request, keeps it in `app-asked`, and says what `app-<verb>.out` has, with the exit code in `app-<verb>.code`;
-    /// with `app-<verb>.hang` it says nothing, ever.
+    /// with `app-<verb>.hang` it says nothing, ever; with `app-<verb>.sleep` it says it after that many seconds.
     const HOST: &str = r#"#!/bin/sh
 d="${0%/*}"
 [ "$1" = app ] && [ $# -eq 1 ] || exit 9
@@ -599,6 +715,7 @@ req=$(cat)
 printf '%s\n' "$req" >> "$d/app-asked"
 verb=$(printf '%s' "$req" | sed -n 's/^.*"verb":"\([a-z]*\)".*$/\1/p')
 [ -f "$d/app-$verb.hang" ] && exec sleep 1000
+[ -f "$d/app-$verb.sleep" ] && sleep "$(cat "$d/app-$verb.sleep")"
 cat "$d/app-$verb.out"
 exit "$(cat "$d/app-$verb.code")"
 "#;
@@ -688,8 +805,16 @@ exit "$(cat "$d/app-$verb.code")"
         d.dir.path().join("local/app-pending.json")
     }
 
+    /// What is kept on `d`: the sends not read yet.
     fn pending(d: &Dev) -> Value {
-        std::fs::read(pending_path(d)).map_or(json!({}), |b| serde_json::from_slice(&b).unwrap())
+        let all: Value = std::fs::read(pending_path(d)).map_or(json!({}), |b| serde_json::from_slice(&b).unwrap());
+        all.get("sent").cloned().unwrap_or(json!({}))
+    }
+
+    /// The same of the replies kept after a read.
+    fn kept(d: &Dev) -> Value {
+        let all: Value = std::fs::read(pending_path(d)).map_or(json!({}), |b| serde_json::from_slice(&b).unwrap());
+        all.get("read").cloned().unwrap_or(json!({}))
     }
 
     fn log_dir(d: &Dev) -> std::path::PathBuf {
@@ -758,8 +883,9 @@ exit "$(cat "$d/app-$verb.code")"
         let got = asked(&d);
         assert_eq!(got[1], json!({"verb": "read", "app": "claude-desktop", "text": SECRET, "chat": TITLE, "minimizeAfter": true}));
         assert_eq!(pending(&d), json!({}));
-        // Taken: nothing more to read.
-        assert_eq!(app(&d, read()).await["code"], 14);
+        // Taken: asked again, the same reply, and the app is not asked.
+        assert_eq!(app(&d, read()).await, json!({"ok": true, "reply": REPLY, "repeat": true, "code": 0, "device": ID}));
+        assert_eq!(verbs(&asked(&d)), ["ls"]);
     }
 
     #[test]
@@ -816,7 +942,7 @@ exit "$(cat "$d/app-$verb.code")"
         let d = mac(ID, "Mac-A").await;
         let old = |mins: i64| {
             let at = now_ms() - mins * 60_000;
-            let p = json!({"claude-desktop": {"text": "old", "chat": "c", "minimize": false, "caller": null, "origin": ID, "at": at}});
+            let p = json!({"sent": {"claude-desktop": {"text": "old", "chat": "c", "minimize": false, "caller": null, "origin": ID, "at": at}}});
             std::fs::write(pending_path(&d), p.to_string()).unwrap();
         };
         old(29);
@@ -945,14 +1071,14 @@ exit "$(cat "$d/app-$verb.code")"
         std::fs::write(d.dir.path().join("app-send.hang"), "").unwrap();
         let state = d.svc.state.clone();
         let began = tokio::time::Instant::now();
-        let asking = tokio::spawn(async move { handle(&state, &send(SECRET)).await });
+        let asking = tokio::spawn(async move { handle(&state, &send(SECRET), std::future::pending()).await });
         let path = d.dir.path().join("app-asked");
         let sent = async {
             while !std::fs::read_to_string(&path).unwrap_or_default().contains("\"send\"") {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         };
-        tokio::time::timeout(crate::term_cmd::tests::SOON, sent).await.expect("the host has the send");
+        tokio::time::timeout(SOON, sent).await.expect("the host has the send");
         // From here on the clock jumps to the next thing that waits for it.
         tokio::time::pause();
         let r = asking.await.unwrap();
@@ -1131,7 +1257,7 @@ exit "$(cat "$d/app-$verb.code")"
         let b = mac(OTHER, "Mac-B").await;
         meet(&a, &b);
         let r = app(&a, there(send(SECRET))).await;
-        assert_eq!((&r["error"], &r["code"]), (&json!("password required"), &json!(3)));
+        assert_eq!((&r["error"], &r["code"]), (&json!("password_required"), &json!(3)));
         assert!(asked(&b).is_empty());
     }
 
@@ -1163,7 +1289,7 @@ exit "$(cat "$d/app-$verb.code")"
         let r = app(&a, cmd).await;
         assert_eq!(r, json!({"ok": false, "error": "offline", "code": 3, "detail": OFFLINE, "device": "234567891", "device_name": "234567891"}));
         let r = app(&a, json!({"cmd": "app_ls", "device": "nobody"})).await;
-        assert_eq!((&r["error"], &r["code"]), (&json!("unknown device"), &json!(3)));
+        assert_eq!((&r["error"], &r["code"]), (&json!("unknown_device"), &json!(3)));
     }
 
     #[tokio::test]
@@ -1203,7 +1329,7 @@ exit "$(cat "$d/app-$verb.code")"
         for (verb, bad) in [(Verb::Ls, json!({"ok": true, "apps": {}})), (Verb::Send, json!({"ok": true, "title": 1})),
             (Verb::Wait, json!({"ok": true})), (Verb::Read, json!({"ok": true, "state": "done"}))]
         {
-            let want = if verb == Verb::Send { fail("unsure", 4, UNSURE) } else { fail("bad reply", 3, HOST_FAILED) };
+            let want = if verb == Verb::Send { fail("unsure", 4, UNSURE) } else { fail("bad_reply", 3, HOST_FAILED) };
             assert_eq!(anew(verb, &bad), want, "{verb:?}");
         }
         let failed = json!({"ok": false, "error": "step", "code": 4, "detail": "核对不过", "step": "send", "result": "无法核实", "check": "unverifiable",
@@ -1214,10 +1340,129 @@ exit "$(cat "$d/app-$verb.code")"
         // A code that is not one of the host's, or none: what the service there said, which did nothing.
         for code in [json!(5), json!(7), json!("3"), Value::Null, json!(0)] {
             let r = anew(Verb::Read, &json!({"ok": false, "error": "password required", "code": code}));
-            assert_eq!((&r["error"], &r["code"]), (&json!("password required"), &json!(3)), "{code}");
+            assert_eq!((&r["error"], &r["code"]), (&json!("password_required"), &json!(3)), "{code}");
         }
         let r = anew(Verb::Read, &json!({"ok": false, "error": "a\u{1b}[2J", "code": 14}));
         assert_eq!((&r["error"], &r["code"]), (&json!("failed"), &json!(14)));
         assert_eq!(anew(Verb::Read, &json!({"ok": false, "error": "x", "code": 14, "detail": "a\u{7}b"}))["detail"], Value::Null);
+    }
+    /// Until `rapp-host app` has had a request with `word` in it.
+    async fn until(d: &Dev, word: &str) {
+        let path = d.dir.path().join("app-asked");
+        let had = async {
+            while !std::fs::read_to_string(&path).unwrap_or_default().contains(word) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(SOON, had).await.expect("the host was asked");
+    }
+
+    #[tokio::test]
+    async fn a_reply_read_is_given_again_for_ten_minutes() {
+        let d = mac(ID, "Mac-A").await;
+        app(&d, send(SECRET)).await;
+        assert_eq!(app(&d, read()).await["reply"], REPLY);
+        asked(&d);
+        let again = app(&d, read()).await;
+        assert_eq!(again, json!({"ok": true, "reply": REPLY, "repeat": true, "code": 0, "device": ID}));
+        assert_eq!(verbs(&asked(&d)), ["ls"]);
+        // In the record it is one more read; in no log.
+        let last = records(&d).pop().unwrap();
+        let got = (&last["op"], &last["note"], &last["reply"], &last["chat"], &last["text"], &last["code"]);
+        assert_eq!(got, (&json!("read"), &json!("repeat"), &json!(REPLY), &json!(TITLE), &Value::Null, &json!(0)));
+        assert!(!d.service_log().contains("zqreply"));
+        // Ten minutes on, there is nothing to read.
+        let mut all: Value = serde_json::from_slice(&std::fs::read(pending_path(&d)).unwrap()).unwrap();
+        all["read"]["claude-desktop"]["at"] = json!(now_ms() - 11 * 60_000);
+        std::fs::write(pending_path(&d), all.to_string()).unwrap();
+        assert_eq!(app(&d, read()).await["code"], 14);
+        assert_eq!(kept(&d), json!({}));
+    }
+
+    #[tokio::test]
+    async fn a_new_send_clears_the_reply_kept() {
+        let d = mac(ID, "Mac-A").await;
+        app(&d, send(SECRET)).await;
+        app(&d, read()).await;
+        assert_eq!((&kept(&d)["claude-desktop"]["reply"], &kept(&d)["claude-desktop"]["chat"]), (&json!(REPLY), &json!(TITLE)));
+        assert_eq!(mode(&pending_path(&d)), 0o600);
+        assert_eq!(app(&d, send("two")).await["ok"], true);
+        assert_eq!(kept(&d), json!({}));
+        assert_eq!(app(&d, wait()).await["ok"], true);
+    }
+
+    /// The answer of the first read is lost on its way back; the second has the same reply.
+    #[tokio::test]
+    async fn a_far_read_whose_answer_was_lost_is_given_again() {
+        let (a, b) = two().await;
+        app(&a, there(send(SECRET))).await;
+        let (near, gone) = tokio::io::duplex(1 << 16);
+        drop(gone);
+        let peer = Peer { addr: "10.0.0.2:1".into(), name: None, id: Some(ID.into()), path: "lan", fp: None, guest: false };
+        let op = Op::AppCmd { verb: "read".into(), args: json!({"app": "claude", "caller": ME}) };
+        let _ = serve(&b.svc.state, Box::new(near), &peer, op).await;
+        assert_eq!(pending(&b), json!({}));
+        let r = app(&a, there(read())).await;
+        assert_eq!(r, far(json!({"ok": true, "reply": REPLY, "repeat": true, "code": 0})));
+        let last = records(&a).pop().unwrap();
+        assert_eq!((&last["note"], &last["reply"]), (&json!("repeat"), &json!(REPLY)));
+    }
+
+    #[test]
+    fn a_far_read_without_an_answer_may_have_been_done() {
+        assert_eq!(gave_up(Verb::Send, true), unsure());
+        assert_eq!(gave_up(Verb::Read, true), fail("unsure", 4, READ_UNSURE));
+        for (verb, sent) in [(Verb::Read, false), (Verb::Send, false), (Verb::Ls, true), (Verb::Wait, true)] {
+            assert_eq!(gave_up(verb, sent), fail("offline", 3, OFFLINE), "{verb:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_send_without_the_time_to_finish_is_not_begun() {
+        let d = mac(ID, "Mac-A").await;
+        let args = json!({"app": "claude", "text": SECRET, "chat": CHAT});
+        let at = When::by(Instant::now() + SEND_WAIT - Duration::from_secs(1));
+        let r = local(&d.svc.state, Verb::Send, &args, &Who::default(), &at).await;
+        assert_eq!((&r["error"], &r["code"]), (&json!("busy"), &json!(11)));
+        assert_eq!(verbs(&asked(&d)), ["ls"]);
+        let at = When::by(Instant::now() + SEND_WAIT + Duration::from_secs(5));
+        assert_eq!(local(&d.svc.state, Verb::Send, &args, &Who::default(), &at).await["ok"], true);
+        assert_eq!(verbs(&asked(&d)), ["ls", "send"]);
+    }
+
+    #[tokio::test]
+    async fn a_command_whose_asker_left_before_it_began_is_not_begun() {
+        let d = mac(ID, "Mac-A").await;
+        // Its asker goes while `ls` takes a second.
+        std::fs::write(d.dir.path().join("app-ls.sleep"), "1").unwrap();
+        let c = d.client(&[send(SECRET)]).await;
+        until(&d, "\"ls\"").await;
+        drop(c);
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        std::fs::remove_file(d.dir.path().join("app-ls.sleep")).unwrap();
+        assert_eq!(verbs(&asked(&d)), ["ls"]);
+        assert_eq!(pending(&d), json!({}));
+        assert!(records(&d).is_empty());
+        // One that has begun is seen to its end.
+        std::fs::write(d.dir.path().join("app-send.sleep"), "1").unwrap();
+        let c = d.client(&[send(SECRET)]).await;
+        until(&d, "\"send\"").await;
+        drop(c);
+        let sent = async {
+            while pending(&d) == json!({}) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(SOON, sent).await.expect("the send went on");
+        assert_eq!(records(&d).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn only_the_first_line_of_the_host_is_read() {
+        let d = mac(ID, "Mac-A").await;
+        says_text(&d, "ls", &format!("{}\n{}", apps(), "x".repeat(3 << 20)), 0);
+        assert_eq!(app(&d, json!({"cmd": "app_ls"})).await["ok"], true);
+        says_text(&d, "ls", &format!("{{\"ok\":true,\"apps\":[],\"x\":\"{}\"}}\n", "x".repeat(1 << 20)), 0);
+        assert_eq!(app(&d, json!({"cmd": "app_ls"})).await["error"], "host");
     }
 }

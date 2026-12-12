@@ -1624,7 +1624,9 @@ async fn app_commands_run_rapp_host_app() {
     assert_eq!((&r["state"], r.get("reply")), (&json!("done"), None), "{r}");
     let r = ask(json!({"cmd": "app_read", "app": "claude"})).await;
     assert_eq!(r["reply"], format!("回复：{text}"), "{r}");
-    assert_eq!(ask(json!({"cmd": "app_read", "app": "claude"})).await["code"], 14);
+    // Read once more: the same reply, kept for a read whose answer was lost.
+    let r = ask(json!({"cmd": "app_read", "app": "claude"})).await;
+    assert_eq!((&r["reply"], &r["repeat"]), (&json!(format!("回复：{text}")), &json!(true)), "{r}");
     let asked: Vec<Value> = std::fs::read_to_string(a.bins.path().join("app.log")).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     let verbs: Vec<&str> = asked.iter().map(|v| v["verb"].as_str().unwrap()).collect();
     assert_eq!(verbs, ["ls", "ls", "send", "ls", "wait", "ls", "read", "ls"]);

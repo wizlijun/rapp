@@ -417,25 +417,39 @@ impl std::fmt::Display for NotStarted {
 
 impl std::error::Error for NotStarted {}
 
-/// `rapp-host app` (`crate::app_cmd`) with `request` on its stdin, which is then closed: the first line it prints, as JSON, and
-/// its exit code. After `wait` it is killed. Neither the request nor the reply goes into any log: they have the words sent and
-/// read. The error is [`NotStarted`] when it was asked nothing.
+/// The longest first line taken from `rapp-host app`: a reply is far shorter.
+const APP_LINE_MAX: u64 = 1 << 20;
+
+/// `rapp-host app` (`crate::app_cmd`) with `request` on its stdin, which is then closed: the first line it prints (at most
+/// [`APP_LINE_MAX`] bytes; nothing after it is read), as JSON, and its exit code. After `wait` it is killed. Neither the request
+/// nor the reply goes into any log: they have the words sent and read. The error is [`NotStarted`] when it was asked nothing.
 pub(crate) async fn run_app(state: &State, request: &Value, wait: Duration) -> Result<(Value, i32)> {
+    use tokio::io::AsyncReadExt;
     let mut command = host_command(state).await.map_err(|_| anyhow::Error::new(NotStarted))?;
     command.arg("app").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     let mut child = command.spawn().map_err(|_| anyhow::Error::new(NotStarted))?;
-    let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("rapp-host app has no stdin"))?;
-    let line = request.to_string();
+    let (mut stdin, stdout) = child.stdin.take().zip(child.stdout.take()).ok_or_else(|| anyhow!("rapp-host app has no pipes"))?;
+    let request = request.to_string();
     // One that ends before it has read all of it says so in its reply.
     let give = async move {
-        let _ = stdin.write_all(line.as_bytes()).await;
+        let _ = stdin.write_all(request.as_bytes()).await;
         let _ = stdin.shutdown().await;
     };
-    let ran = async move { tokio::join!(give, child.wait_with_output()).1 };
-    let out = tokio::time::timeout(wait, ran).await.map_err(|_| anyhow!("rapp-host app timed out"))??;
-    let code = out.status.code().ok_or_else(|| anyhow!("rapp-host app was stopped"))?;
-    let first = out.stdout.split(|b| *b == b'\n').next().unwrap_or_default();
-    let reply = serde_json::from_slice(first).map_err(|_| anyhow!("rapp-host app gave no reply"))?;
+    let take = async move {
+        let mut line = Vec::new();
+        BufReader::new(stdout.take(APP_LINE_MAX)).read_until(b'\n', &mut line).await.map(|_| line)
+    };
+    let ran = async move {
+        let ((), line) = tokio::join!(give, take);
+        let line = line?;
+        Ok::<_, std::io::Error>((line, child.wait().await?))
+    };
+    let (line, status) = tokio::time::timeout(wait, ran).await.map_err(|_| anyhow!("rapp-host app timed out"))??;
+    let code = status.code().ok_or_else(|| anyhow!("rapp-host app was stopped"))?;
+    if line.len() as u64 >= APP_LINE_MAX && !line.ends_with(b"\n") {
+        bail!("rapp-host app said too much");
+    }
+    let reply = serde_json::from_slice(&line).map_err(|_| anyhow!("rapp-host app gave no reply"))?;
     Ok((reply, code))
 }
 
