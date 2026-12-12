@@ -32,8 +32,6 @@ final class MacAppDriver: AppDriver {
     private let bundleId: String
     private let pid: pid_t
     private let ax: AppAX
-    /// Keys go to the app's process only, never to the frontmost app.
-    private let source = CGEventSource(stateID: .combinedSessionState)
 
     init(app: NSRunningApplication, bundleId: String) {
         self.bundleId = bundleId
@@ -105,7 +103,7 @@ final class MacAppDriver: AppDriver {
             }
             let units = Array(String(ch).utf16)
             for down in [true, false] {
-                guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
+                guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { continue }
                 event.flags = []
                 units.withUnsafeBufferPointer {
                     event.keyboardSetUnicodeString(stringLength: $0.count, unicodeString: $0.baseAddress)
@@ -128,12 +126,14 @@ final class MacAppDriver: AppDriver {
 
     private func key(_ code: CGKeyCode, flags: CGEventFlags) {
         for down in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { continue }
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { continue }
             event.flags = flags
             post(event)
         }
     }
 
+    /// Keys go to the app's process only, never to the frontmost app. No event source, as the probe that
+    /// measured it: such keys do not reset `humanIdleSeconds`.
     private func post(_ event: CGEvent) {
         event.postToPid(pid)
         usleep(8_000)
