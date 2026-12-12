@@ -21,7 +21,7 @@ final class AppProfileTests: XCTestCase {
                        reply: .turns, busy: [NodeSpec(role: "AXButton", text: "Stop response"),
                               NodeSpec(role: "AXButton", text: "Allow for this session")],
                        activateAfterRestore: false, newChatTitles: ["New session", "New chat"]),
-            AppProfile(id: "antigravity-app", name: "Antigravity", bundleId: "com.google.antigravity", tested: "2.39.0",
+            AppProfile(id: "antigravity-app", name: "Antigravity", bundleId: "com.google.antigravity", tested: "2.40.0",
                        input: NodeSpec(role: "AXTextArea", text: "Message input"), send: send,
                        write: .type, title: .window, multiline: false, bmpOnly: true,
                        reply: .headingSpans, busy: [NodeSpec(role: "AXButton", text: "Cancel (", prefix: true),

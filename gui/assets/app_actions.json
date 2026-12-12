@@ -21,7 +21,7 @@
       "id": "antigravity-app",
       "name": "Antigravity",
       "bundleId": "com.google.antigravity",
-      "tested": "2.39.0",
+      "tested": "2.40.0",
       "input": { "role": "AXTextArea", "text": "Message input" },
       "send": { "role": "AXButton", "text": "Send message" },
       "write": "type",

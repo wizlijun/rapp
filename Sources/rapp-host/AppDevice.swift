@@ -197,6 +197,8 @@ private final class AXAppDriver: AppDriver {
     }
 
     func clear(at path: [Int]) {
+        // 还原过、没激活过的窗口收不到按键，先直接置空；置空不起作用的 app（Antigravity）靠后面的按键。
+        setValue("", at: path)
         postKeys(at: path) { post in
             for event in keyPair(Key.a, .maskCommand) + keyPair(Key.delete) {
                 post(event, app.processIdentifier, 20_000)
