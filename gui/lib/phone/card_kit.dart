@@ -81,16 +81,26 @@ class PhoneCardKit {
     // A done card's words are for the snapshot it shows: the holder refuses them once it moved.
     final saySeq = reply.kind == ReplyKind.done ? seq : null;
     final key2 = '${item.gotItKey}\n${use.name}';
+    // Words that did not go wait in the terminal's own writing panel (voice-keep).
+    final session = '${t.device}/${t.term}';
+    void kept(bool ok, String text) {
+      if (!ok) state.keepSaid(session, text);
+    }
+
     return PhoneVoice(
-      // A new question (a new seq in gotItKey) is a new hold: one in progress is dropped, never sent (C6).
+      // A new question (a new seq in gotItKey) is a new hold: one in progress is never sent (C6); what was said is kept.
       key: ValueKey(key2),
       state: state,
       key2: key2,
+      keeper: () => (text) => state.keepSaid(session, text),
       send: (text, voice) {
         if (revise) {
-          unawaited(_revised(item, replies.revise(item.id, t, seq, keys, text)));
+          unawaited(_revised(item, replies.revise(item.id, t, seq, keys, text).then((ok) {
+            kept(ok, text);
+            return ok;
+          })));
         } else {
-          unawaited(replies.say(item.id, t, text, seq: saySeq));
+          unawaited(replies.say(item.id, t, text, seq: saySeq).then((ok) => kept(ok, text)));
         }
         return null;
       },
@@ -122,7 +132,7 @@ class PhoneCardKit {
     bool Function() mounted,
   ) async {
     final ok = await nav.replies.keys(item.id, t, seq, keys, doneWord: '已发出');
-    if (!ok) return;
+    if (!ok) return state.keepSaid('${t.device}/${t.term}', text); // the words are not lost with the key (voice-keep)
     final eid = item.pointsEid;
     if (eid != null) nav.replies.markEid(eid);
     if (mounted()) editIn(item, text);

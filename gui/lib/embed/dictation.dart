@@ -19,6 +19,13 @@ class Dictation {
   void Function(Object sid) onStart = (_) {};
   void Function(Object sid, String text) onText = (_, _) {};
 
+  /// [a] and [b] are the same session, maybe either side of a reconnect's new sid.
+  bool Function(Object a, Object b) same = (a, b) => a == b;
+
+  /// The link of [sid] is down: its words go to [onKept], which puts them in its draft (voice-keep).
+  bool Function(Object sid) linkDown = (_) => false;
+  void Function(Object sid, String text) onKept = (_, _) {};
+
   /// macOS asks before each read of the clipboard, or refuses it ([denied]).
   void Function(bool denied) onPasteAccess = (_) {};
 
@@ -55,13 +62,20 @@ class Dictation {
         final from = _from[id];
         _from.removeWhere((n, _) => n <= id);
         if (text is! String) return;
-        // The user went elsewhere meanwhile: the words stay on the clipboard.
-        if (from == null || target() != from) {
-          log('#$id not sent: the keys are elsewhere');
+        final now = target();
+        if (from != null && now != null && same(now, from)) {
+          log('#$id text, ${text.runes.length} chars');
+          onText(now, text); // a reconnect may have given the session a new sid meanwhile
           return;
         }
-        log('#$id text, ${text.runes.length} chars');
-        onText(from, text);
+        // The link went while 豆包 listened (the picture lost the keys with it): into the session's draft.
+        if (from != null && linkDown(from)) {
+          log('#$id kept: the link is down');
+          onKept(from, text);
+          return;
+        }
+        // The user went elsewhere meanwhile: the words stay on the clipboard.
+        log('#$id not sent: the keys are elsewhere');
       case 'drop' when id != null:
         _from.removeWhere((n, _) => n <= id);
         log('#$id nothing: ${a['why']}');

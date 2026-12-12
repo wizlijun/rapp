@@ -115,6 +115,33 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
+  // voice-keep: a card taken away under the finger (a new question, the device going) no longer drops what was said.
+  testWidgets('a card taken away mid-hold sends nothing and keeps what was said', (tester) async {
+    await boot(tester);
+    final kept = <String>[];
+    await tester.pumpWidget(host(PhoneVoice(
+      state: s,
+      key2: 'k1',
+      send: (text, v) {
+        replies.say(_id, _t, text);
+        return null;
+      },
+      edit: (_) {},
+      keeper: () => kept.add,
+      builder: (context, hold) => phoneVoiceButton(hold, '说一句'),
+    )));
+    final g = await tester.startGesture(tester.getCenter(button));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 240));
+    voice.partial('换了张卡也留着');
+    await tester.pump();
+    await tester.pumpWidget(host(const SizedBox()));
+    await g.up();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(kept, ['换了张卡也留着']);
+    expect(sent, isEmpty);
+  });
+
   testWidgets('a hold with nothing heard sends nothing and says 没听清', (tester) async {
     await boot(tester);
     await tester.pumpWidget(host(voiceOf(s, send: (text, v) {

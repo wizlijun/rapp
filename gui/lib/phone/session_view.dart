@@ -452,9 +452,17 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
           ],
         );
     Widget barWidget(bool plus) {
-      if (target == null || _s.voice == null) return bar(hold, plus);
+      // The device going away takes the target with it: a hold in progress keeps the one it was pressed on, so its
+      // bubble stays up and its words are handed on when the finger lifts (voice-keep).
+      final talking = (_s.voice?.phase ?? VoicePhase.idle) != VoicePhase.idle;
+      final to = target ?? (talking ? _barTarget : null);
+      _barTarget = to;
+      if (to == null || _s.voice == null) return bar(hold, plus);
+      final key = _s.stageKeyOf(rs.sid);
       return PhoneVoice(
-        key: ValueKey(('reply-voice', rs.sid)),
+        // By the session, not the sid: a reconnect's new sid keeps the hold (voice-keep).
+        key: ValueKey(('reply-voice', key)),
+        keeper: () => _s.voiceKeeper(rs.sid),
         state: _s,
         key2: rs.sid,
         // The composer layer draws this key's tidy card already.
@@ -466,7 +474,10 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
           if (port != null && voiceWaits(port, rs.composer)) {
             return sendVoice(state: _s, session: rs, port: port, text: text, voice: voice, ownSend: false);
           }
-          unawaited(replies.sayFromBar(barId, itemId, target, text));
+          unawaited(replies.sayFromBar(barId, itemId, to, text).then((ok) {
+            // Not sent (offline, the card first): the words wait in the session's writing panel.
+            if (!ok && key is String) _s.keepSaid(key, text);
+          }));
           return null;
         },
         edit: (text) => _toDraft(rs, text),
@@ -549,6 +560,9 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
       ),
     );
   }
+
+  /// Where the reply bar's words went, as last built: kept while a hold is on (voice-keep).
+  ReplyTarget? _barTarget;
 
   /// The card waiting on this session, the same one the home page shows (S3).
   Widget _pinnedCard(RemoteSession rs, HomeItem card) {

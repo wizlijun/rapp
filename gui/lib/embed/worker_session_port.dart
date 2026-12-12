@@ -87,7 +87,8 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     }
     if (sid != null && step.voice != null) {
       if (step.voice == VoiceKeyPhase.start) _voiceHeld = null;
-      _emit(VoiceKeyEvent(sid, step.voice!));
+      // Only the user's Esc drops the words: losing the keyboard or the link keeps them (voice-keep).
+      _emit(VoiceKeyEvent(sid, userPhase(input, step.voice)!));
     }
     return step;
   }
@@ -543,7 +544,8 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
         _voiceTimer?.cancel();
         _voiceHeld = null;
         final phase = _voiceGate.setHotkey(hotkey).voice;
-        if (phase != null && _focused != null) _emit(VoiceKeyEvent(_focused!, phase));
+        // A setting change is not the user's 取消 of what was said: the words stay.
+        if (phase != null && _focused != null) _emit(VoiceKeyEvent(_focused!, VoiceKeyPhase.interrupt));
       }
       return null;
     }

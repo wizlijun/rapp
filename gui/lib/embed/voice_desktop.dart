@@ -98,7 +98,7 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
           state: widget.state, session: widget.session, port: widget.port, text: text, voice: VoiceOrigin(heard: heard)),
       edit: (text, heard) {
         final c = widget.session.composer;
-        unawaited(c.keep(text));
+        unawaited(c.keep(text, said: true));
         // Words said into a password field are not learned, even once the focus has left it (D7).
         c.pendingHeard = widget.session.secureFocus ? null : heard;
         c.open = true;
@@ -108,6 +108,9 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
           widget.state.tidyOf(widget.session.sid).begin(text, pick, at: at, heard: heard.heard),
       fix: (t) => widget.state.voiceFix(widget.session.sid, t),
       log: widget.state.voiceLog,
+      keeper: () => widget.state.voiceKeeper(widget.session.sid),
+      backup: () => widget.state.voiceBackup(widget.session.sid),
+      offline: () => widget.state.linkDown(widget.session.sid),
       wouldTidy: (text) => widget.state.tidyOf(widget.session.sid).would(text),
       onPress: () => widget.state.tidyIfAny(widget.session.sid)?.interrupt(),
       prefetch: (t) => t == null
@@ -121,6 +124,13 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
     voice.level.addListener(_onLevel);
     _keys = _state.voiceKeys.listen(_onKey);
     _exit.addStatusListener(_onExit);
+  }
+
+  @override
+  void didUpdateWidget(DesktopVoice old) {
+    super.didUpdateWidget(old);
+    // A reconnect's new sid under a mouse hold: the terminal stage that swallows the keys meanwhile goes by sid.
+    if (_mouse && _state.voiceMouseHold == old.session.sid) _state.voiceMouseHold = _sid;
   }
 
   @override
@@ -213,7 +223,8 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
   }
 
   void _onKey((Object, VoiceKeyPhase) e) {
-    if (e.$1 != _sid) return;
+    // By session, not sid: a hold that began before a reconnect ends with a phase that names the new sid, or the old.
+    if (!_state.sameSession(e.$1, _sid)) return;
     switch (e.$2) {
       case VoiceKeyPhase.start:
         if (_mouse) return; // the text area open or not, as a mouse hold (and iOS)
@@ -224,6 +235,8 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
         _hold.finish(VoicePick.cancel);
       case VoiceKeyPhase.edit:
         _hold.finish(VoicePick.edit);
+      case VoiceKeyPhase.interrupt:
+        _hold.interrupt();
     }
   }
 
@@ -268,7 +281,9 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
   void _lift(PointerEvent e) {
     if (e.pointer != _pointer) return;
     _pointer = null;
-    _hold.finish(e is PointerCancelEvent ? VoicePick.cancel : _hold.pick);
+    // The system took the pointer: not the user's 取消, so the words stay (voice-keep).
+    if (e is PointerCancelEvent) return _hold.interrupt();
+    _hold.finish(_hold.pick);
   }
 
   @override

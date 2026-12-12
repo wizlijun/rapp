@@ -1944,7 +1944,8 @@ void main() {
       addTearDown(own.dispose);
       own.draft = '别的话';
       own.adoptFrom(m);
-      expect(own.draft, '别的话');
+      // voice-keep: neither draft is dropped; the old one first. The mark stays off a draft that is not only its own.
+      expect(own.draft, '我们明天开会。\n别的话');
       expect(own.pendingAi, isNull);
       final took = ComposerModel();
       addTearDown(took.dispose);

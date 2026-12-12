@@ -373,8 +373,9 @@ final class SessionPlugin: NSObject, FlutterPlugin {
         gateTimer = nil
         gateHeld = nil
         let step = gate.setHotkey(hotkey)
-        if let phase = step.voice, let sid = gateSid {
-          channel.invokeMethod("voice_key", arguments: ["sid": sid, "phase": phase.rawValue])
+        // Not the user's 取消: Dart keeps what was said (`interrupt`, voice-keep).
+        if step.voice != nil, let sid = gateSid {
+          channel.invokeMethod("voice_key", arguments: ["sid": sid, "phase": "interrupt"])
         }
       }
       result(nil)
@@ -734,7 +735,11 @@ final class SessionPlugin: NSObject, FlutterPlugin {
       DispatchQueue.main.asyncAfter(deadline: .now() + VoiceKeyGate.holdDelay, execute: timer)
     }
     if let phase = step.voice, let sid = gateSid {
-      channel.invokeMethod("voice_key", arguments: ["sid": sid, "phase": phase.rawValue])
+      // Only the user's Esc (a key down) drops the words; a cancel for rApp losing the keyboard (⌘Tab), a click or
+      // the like goes to Dart as `interrupt`, which keeps them in the draft (voice-keep, `userPhase` in Dart).
+      let byKey: Bool = { if case .down = input { return true } else { return false } }()
+      let name = phase == .cancel && !byKey ? "interrupt" : phase.rawValue
+      channel.invokeMethod("voice_key", arguments: ["sid": sid, "phase": name])
     }
     return step
   }

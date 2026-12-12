@@ -15,6 +15,7 @@ import '../ui/password_prompt.dart' show enterDevicePassword, enterPasswordFor;
 import '../ui/term_tree.dart' show termIndent;
 import '../ui/tokens.dart';
 import '../embed/voice_button.dart' show voiceBlank;
+import '../embed/voice_input.dart' show VoicePhase;
 import 'devices_page.dart';
 import 'enter_when_open.dart';
 import 'files_sheet.dart';
@@ -370,11 +371,24 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// The bottom row's card and its reply as last built: kept while a hold is on.
+  HomeItem? _rowCard;
+  CardReply? _rowReply;
+
   /// The bottom row, where every hold to talk on this page is (voice-bottom design): the focus card's 「要改」 /
   /// 「说一句」 as a wide bar that says where the words go, and the 助理 small on its left; with no card to talk to,
   /// the 助理's wide bar alone. The panel of either stands on the whole row.
-  Widget _bottomRow(HomeItem? card) {
-    final reply = card == null ? null : _replyOf(card);
+  Widget _bottomRow(HomeItem? now) {
+    // The card under a hold going away (its device went offline) would take the hold with it: while one is on, the
+    // card it was pressed on stays until the words are handed on (voice-keep). A new question in its place is still a
+    // new hold (C6): its key changes.
+    final talking = (_s.voice?.phase ?? VoicePhase.idle) != VoicePhase.idle;
+    final card = now ?? (talking ? _rowCard : null);
+    final live = card == null ? null : _replyOf(card);
+    // Its reply too: the device going offline takes the reply's target before the card.
+    final reply = talking && live?.target == null && _rowReply?.target != null ? _rowReply : live;
+    _rowCard = card;
+    _rowReply = reply;
     final use = switch (reply?.kind) {
       ReplyKind.review => ReplyVoiceUse.revise,
       ReplyKind.done => ReplyVoiceUse.say,
@@ -390,6 +404,11 @@ class _HomeScreenState extends State<HomeScreen> {
             state: _s,
             key2: 'assistant',
             tidy: false,
+            // Cut short, what was said waits on the 助理 page.
+            keeper: () => (text) {
+              final d = _nav.assistantDraft;
+              _nav.assistantDraft = d == null || d.isEmpty ? text : '$d\n$text';
+            },
             send: (text, origin) {
               if (text.trim().isEmpty) return voiceBlank;
               _nav.assistant.add(text);

@@ -151,11 +151,19 @@ class ComposerModel extends ChangeNotifier {
   /// The text while no editor is attached; the last copy otherwise. A held block is in it as its mark.
   String get draft => _draft;
   String _draft = '';
+
+  /// The draft holds words that were said and have not gone (voice-keep): set by [keep] / [keepNow] with `said`,
+  /// cleared when the draft empties. The input record keeps them however old they get, and brings the panel back
+  /// open with them.
+  bool said = false;
   int _draftEpoch = 0;
   set draft(String v) {
     _draftEpoch++;
     _came.clear();
-    if (v.isEmpty) _clearPending();
+    if (v.isEmpty) {
+      _clearPending();
+      said = false;
+    }
     if (_draft == v) return;
     _undoTo = null;
     _draft = v;
@@ -1088,17 +1096,22 @@ class ComposerModel extends ChangeNotifier {
   /// an editor the live text is read and set back with it, so the caret does not matter.
   /// [text] after the draft copy at once, past any editor: for a session that is going, whose
   /// editor is not read again.
-  void keepNow(String text) {
+  /// [said]: the words were spoken ([ComposerModel.said]).
+  void keepNow(String text, {bool said = false}) {
     final t = text.trim();
-    if (t.isNotEmpty) draft = draft.isEmpty ? t : '$draft\n$t';
+    if (t.isEmpty) return;
+    if (said) this.said = true;
+    draft = draft.isEmpty ? t : '$draft\n$t';
   }
 
   ///
   /// [undo]: what one undo in the editor gives back in [text]'s place (a voice tidy's original, spec
   /// voice-ai-tidy §8.2): it goes in first, then [text] over it in one undoable step.
-  Future<void> keep(String text, {String? undo}) async {
+  /// [said]: as [keepNow].
+  Future<void> keep(String text, {String? undo, bool said = false}) async {
     final t = text.trim();
     if (t.isEmpty) return;
+    if (said) this.said = true;
     final u = undo?.trim();
     String join(String to, String add) => to.isEmpty ? add : '$to\n$add';
     final e = _editor;
@@ -1218,10 +1231,14 @@ class ComposerModel extends ChangeNotifier {
     _failed.insertAll(0, made.values);
     // The AI mark (or the heard words) goes with the draft it belongs to, not onto a draft of this composer's own.
     final takes = draft.isEmpty;
+    // Words kept here before the swap (said while the link came back) stay, after the old draft: nothing is dropped.
+    final own = draft;
+    String withOwn(String old) => own.isEmpty ? old : (old.isEmpty ? own : '$old\n$own');
+    if (old.said && old.draft.isNotEmpty) said = true;
     if (keepBlocks) {
       _takeDraft(old);
-    } else if (takes) {
-      draft = old.draftText;
+    } else {
+      draft = withOwn(old.draftText);
     }
     if (takes && draft.isNotEmpty && pendingAi == null && pendingHeard == null) {
       pendingAi = old.pendingAi;
@@ -1232,7 +1249,7 @@ class ComposerModel extends ChangeNotifier {
       final before = draft;
       e.read().then((t) {
         // Only while nothing here moved on (the new panel attaches a frame later).
-        if (!_disposed && _editor == null && draft == before) draft = old._plain(t);
+        if (!_disposed && _editor == null && draft == before) draft = withOwn(old._plain(t));
       }, onError: (Object _) {});
     }
     notifyListeners();

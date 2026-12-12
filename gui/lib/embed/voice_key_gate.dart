@@ -109,7 +109,14 @@ class VoiceHotkey {
   String toString() => 'VoiceHotkey(${toJson()})';
 }
 
-enum VoiceKeyPhase { start, release, cancel, edit }
+/// [interrupt] is never the gate's own: a host sends it in place of a `cancel` the user did not ask for ([userPhase]).
+enum VoiceKeyPhase { start, release, cancel, edit, interrupt }
+
+/// The phase a host passes on for the gate's [phase] after [input]: only the user's Esc (a key down) cancels a
+/// recording and drops its words. A cancel for anything else — the keyboard going elsewhere (resign), a click, the
+/// hotkey setting changing — is an [VoiceKeyPhase.interrupt]: nothing is sent and the words go to the draft (voice-keep).
+VoiceKeyPhase? userPhase(VoiceGateInput input, VoiceKeyPhase? phase) =>
+    phase == VoiceKeyPhase.cancel && input.kind != VoiceGateInputKind.down ? VoiceKeyPhase.interrupt : phase;
 
 enum VoiceGateInputKind { down, up, pointer, scroll, elapsed, resign, ended }
 

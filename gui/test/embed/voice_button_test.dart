@@ -668,7 +668,9 @@ void main() {
     expect(find.text('上一段还在发送，已放进输入板'), findsNothing);
   });
 
-  iosTest('a recogniser failure mid-hold shows 没听清; an interruption is silent', (tester) async {
+  // voice-keep: a recogniser that stops by itself loses nothing that was heard; with nothing heard it is 没听清.
+  iosTest('a recogniser failure mid-hold keeps what was heard in the draft; with nothing heard 没听清; an interruption is silent',
+      (tester) async {
     await tester.pumpWidget(layer());
     var g = await press(tester);
     voice.partial('你好');
@@ -677,7 +679,25 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     expect(ringFinder, findsNothing);
+    expect(find.descendant(of: find.byKey(const Key('voice-hint')), matching: find.text('录音停了，听到的话放进输入框了')),
+        findsOneWidget);
+    expect(rs.composer.draft, '你好');
+    expect(rs.composer.said, isTrue);
+    expect(rs.composer.open, isTrue);
+    expect(sends(), isEmpty);
+    await g.up();
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.byKey(const Key('voice-hint')), findsNothing);
+    rs.composer.draft = '';
+    rs.composer.open = false;
+    await tester.pump();
+
+    g = await press(tester);
+    voice.onError!('failed');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
     expect(find.descendant(of: find.byKey(const Key('voice-hint')), matching: find.text('没听清')), findsOneWidget);
+    expect(rs.composer.draft, '');
     expect(sends(), isEmpty);
     await g.up();
     await tester.pump(const Duration(seconds: 2));
@@ -850,7 +870,7 @@ void main() {
     voice.stopGate!.complete('好');
     await tester.pump();
     expect(rs.composer.draft, '好');
-    expect(rs.composer.open, isFalse);
+    expect(rs.composer.open, isTrue); // voice-keep: kept words are in sight when the session is back
 
     await tester.pumpWidget(layer());
     await tester.pump(const Duration(milliseconds: 400));
@@ -981,7 +1001,8 @@ void main() {
     expect(s.composer.draft, 'x\n你好');
     expect(find.text('连接已断开或正在移动，内容尚未发送'), findsOneWidget);
     expect(sends(), isEmpty);
-    expect(s.composer.open, isFalse);
+    expect(s.composer.open, isTrue); // voice-keep: the words wait where they can be seen
+    expect(s.composer.said, isTrue);
     es.stopReconnectCurrent();
   });
 
