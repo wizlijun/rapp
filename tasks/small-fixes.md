@@ -60,7 +60,7 @@
   - 待定(已定):没选中文字时 Ctrl+C 仍是中断;「Windows 上」指用 Windows 电脑当客户端。
 
 ## 已完成
-- [x] SF-261212-19 | 2026-12-12 | 卡片上的模型档位标记、新建终端不沿用模型、Host 模型策略、项目最低档提醒 | 已完成，合并提交 1fb3c704（2026-12-13，未发版；真机未验）。
+- [x] SF-261212-19 | 2026-12-12 | 卡片上的模型档位标记、新建终端不沿用模型、Host 模型策略、项目最低档提醒 | 已完成，合并提交 1fb3c704（2026-12-13），已随 0.15.210 发版；真机未验。
   - spec:`docs/superpowers/specs/2026-12-12-rapp-model-tier-marks-design.md`(确定版,按它做)。讨论过程和资料出处:sotvault issue RAPP-261212-03。
   - 效果图(本人确认第二版):sotvault `project/rapp/mocks/2026-12-12-model-on-cards/v2/`;厂家图标:`project/rapp/mocks/2026-12-12-vendor-marks/svg/`。
   - 计划：`docs/superpowers/plans/2026-12-12-rapp-model-tier-marks.md`。报告：`/Users/bruce/rapp/agent/250068177/crew/sf-261212-19-report.md`。截图：`/Users/bruce/rapp/agent/250068177/crew/sf-261212-19-shots/`。
