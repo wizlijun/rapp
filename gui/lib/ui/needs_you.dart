@@ -237,8 +237,9 @@ class _NeedsList extends StatelessWidget {
                           state.logNeedAct(n, 'go');
                           go();
                         },
+                  // Why an AI CLI did not start ends with the command to type instead: whole.
                   child: Text(text,
-                      maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: grey != null ? t.muted : t.text)),
+                      maxLines: n.kind == NeedKind.modelStop ? 6 : 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: grey != null ? t.muted : t.text)),
                 ),
                 if (n.raw case final raw?) CommandFold(key: Key('need-raw-${n.target}'), label: '看原文', command: raw, fontSize: t.textSize - 1),
                 ?answers,
@@ -275,7 +276,8 @@ class _NeedsList extends StatelessWidget {
         ]);
       case NeedKind.component:
         return RappButton.secondary(key: const Key('need-components'), label: '去看看', onPressed: act('components', go));
-      case NeedKind.terminal:
+      // A terminal whose AI CLI did not start (model tier spec §3): going there is where the model is named.
+      case NeedKind.terminal || NeedKind.modelStop:
         return RappButton.accent(
           key: Key('need-open-${n.target}'),
           label: '打开',

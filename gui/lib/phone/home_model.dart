@@ -527,6 +527,27 @@ HomeModel buildHome({
           ),
           5,
         );
+      case NeedKind.modelStop:
+        // An AI CLI not started for want of a model (model tier spec §3): a tap on the card goes to the terminal, where
+        // the person names one; 「知道了」 ignores this time.
+        final dev = n.device ?? '';
+        add(
+          HomeItem(
+            kind: HomeKind.resource,
+            id: n.sit,
+            lamp: Lamp.waiting,
+            what: '等你选模型',
+            program: n.title ?? '',
+            device: deviceName(dev),
+            line: n.text,
+            since: n.at,
+            sessionKey: sessionKeyOf(dev, n.target),
+            need: n,
+            button: HomeButton.gotIt,
+            seq: n.seq,
+          ),
+          1,
+        );
       case NeedKind.component:
         // Only this machine's service reports it; the phone has none.
         break;

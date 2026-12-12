@@ -146,7 +146,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// A need whose goToNeed starts an open: it needs the hub, and it is not a grey one.
   bool _canOpen(NeedItem n) =>
-      n.greyWord == null && ((n.kind != NeedKind.terminal && n.kind != NeedKind.modelTier) || _s.hubUsable);
+      n.greyWord == null && (!const {NeedKind.terminal, NeedKind.modelTier, NeedKind.modelStop}.contains(n.kind) || _s.hubUsable);
 
   void _gotIt(HomeItem item) {
     setState(() {

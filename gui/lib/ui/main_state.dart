@@ -148,7 +148,7 @@ class HintRecord {
   bool get goes => device != null && app != null;
 }
 
-enum NeedKind { session, device, terminal, app, resource, component, aiUsage, hostSuggest, hostCron, modelTier }
+enum NeedKind { session, device, terminal, app, resource, component, aiUsage, hostSuggest, hostCron, modelTier, modelStop }
 
 /// 「需要你」's row for an AI terminal of a project on a tier below the project's least (model tier spec §6): [title]
 /// the card's, [mark] what its mark says, [tier] its tier, [project] the project's name, [least] what it asks.
@@ -227,6 +227,7 @@ class NeedItem {
         NeedKind.hostSuggest => target,
         NeedKind.hostCron => target,
         NeedKind.modelTier => 'tier\n$device\n$target',
+        NeedKind.modelStop => 'stop\n$device\n$target',
       };
 
   /// This time it happened, for 忽略这一条 (spec §3): a terminal's ask is its [key] and the program's `seq`; the rest are
@@ -1595,7 +1596,7 @@ class MainState extends ChangeNotifier {
   void goToNeed(NeedItem n) {
     if (n.greyWord != null) return;
     switch (n.kind) {
-      case NeedKind.terminal || NeedKind.modelTier:
+      case NeedKind.terminal || NeedKind.modelTier || NeedKind.modelStop:
         // A tier reminder looked at is told: not raised again for that model on that terminal.
         if (n.kind == NeedKind.modelTier) _toldModelTier(n.sit);
         if (!hubUsable) return;
@@ -2214,7 +2215,7 @@ class MainState extends ChangeNotifier {
     return switch (p.first) {
       'sess' || 'app' => true,
       'dev' => p.length > 1 && online(p[1]),
-      'term' || 'tier' => p.length > 1 && online(p[1]) && ((hub?.termLists.containsKey(p[1]) ?? false) || _fromService),
+      'term' || 'tier' || 'stop' => p.length > 1 && online(p[1]) && ((hub?.termLists.containsKey(p[1]) ?? false) || _fromService),
       'load' => p.length > 1 && deviceLoads.containsKey(p[1]),
       'ai' => aiDeviceUsages.isNotEmpty,
       'components' => caps.hasService && monitor?.status != null,
@@ -2462,6 +2463,41 @@ class MainState extends ChangeNotifier {
       if (!now.contains(s)) _toldModelTier(s);
     }
     return out;
+  }
+
+  /// Terminals whose shell did not start an AI CLI and waits for the person to name a model (model tier spec §3: the
+  /// plan cannot use the default): their row's `need`, from the lists read here, else the center service's rows. One
+  /// row each; a new reason is a new one (its 忽略 does not hold it back).
+  Iterable<NeedItem> _modelStopNeeds(Set<String> seen) sync* {
+    NeedItem item(String id, String term, String title, String reason) {
+      final sit = 'stop\n$id\n$term\n$reason';
+      seen.add(sit);
+      return NeedItem(NeedKind.modelStop, term, '$title @ ${loadDeviceName(id)}：$reason', _termNeedSeq.putIfAbsent(sit, () => ++_seq),
+          device: id, title: title, at: _firstSeen(sit), sit: sit);
+    }
+
+    final read = <String>{};
+    for (final id in {?localLoadId, ...?hub?.termLists.keys}) {
+      final list = _termListOf(id);
+      if (list == null || (id != localLoadId && _offlineSince.containsKey(id))) continue;
+      read.add(id);
+      for (final r in list.terms) {
+        final reason = r.need;
+        if (r.dead || reason == null) continue;
+        yield item(id, r.id, termDisplayName(r.shown, r.host), reason);
+      }
+    }
+    final sync = stateSync;
+    if (sync == null || !_fromService) return;
+    final hosts = {for (final h in hub?.hosts ?? const <HubHost>[]) h.id};
+    for (final (id, r) in sync.sessionRows) {
+      final session = r['session'], reason = r['need'];
+      if (read.contains(id) || !hosts.contains(id) || r['src'] == 'app' || session is! String) continue;
+      if (reason is! String || reason.trim().isEmpty) continue;
+      final nm = _text(r['title']) ?? _text(r['name']) ?? session;
+      final host = r['host'];
+      yield item(id, session, termDisplayName(nm, host is String ? host : null), reason.trim());
+    }
   }
 
   /// Sets project [id]'s 至少用哪一档 (model tier spec §6); null: 不限.
@@ -3711,6 +3747,7 @@ class MainState extends ChangeNotifier {
     out.addAll(_hostSuggestNeeds(seen));
     out.addAll(_hostCronNeeds(seen));
     out.addAll(_modelTierNeeds(seen));
+    out.addAll(_modelStopNeeds(seen));
     if (_fromService) out.addAll(_serviceNeeds());
     for (final r in _records.values) {
       if (r.phase == Phase.disconnected) seen.add('sess\n${r.key}');
@@ -9266,7 +9303,7 @@ class MainState extends ChangeNotifier {
   List<String>? tagsOfNeed(NeedItem n) => switch (n.kind) {
         NeedKind.session || NeedKind.app => tagsOfSession(n.target),
         // A terminal row's target is the terminal's id: [goToNeed] opens it as `<device>/<id>`.
-        NeedKind.terminal || NeedKind.modelTier => tagsOfSession('${n.device}/${n.target}'),
+        NeedKind.terminal || NeedKind.modelTier || NeedKind.modelStop => tagsOfSession('${n.device}/${n.target}'),
         NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest || NeedKind.hostCron => null,
       };
 
@@ -9313,7 +9350,7 @@ class MainState extends ChangeNotifier {
     if (ks.isEmpty) return false;
     return outsideNeeds.any((n) => switch (n.kind) {
           NeedKind.session || NeedKind.app => ks.contains(n.target),
-          NeedKind.terminal || NeedKind.modelTier => ks.contains('${n.device}/${n.target}'),
+          NeedKind.terminal || NeedKind.modelTier || NeedKind.modelStop => ks.contains('${n.device}/${n.target}'),
           NeedKind.device || NeedKind.resource || NeedKind.component || NeedKind.aiUsage || NeedKind.hostSuggest || NeedKind.hostCron => false,
         });
   }

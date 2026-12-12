@@ -127,6 +127,17 @@ void main() {
     expect(s.needs.where((n) => n.kind == NeedKind.modelTier), isEmpty);
   });
 
+  testWidgets('an AI CLI not started for want of a model: the row says why, with 打开', (tester) async {
+    await setUpState(tester);
+    hub.termLists['m1'] = TermList('m1', terms: [
+      const TermRow('term:pty:2', 'deploy', 'zsh', null, 1, 0, 0, false, false, need: '这台电脑的 codex 用不了默认模型 GPT-6.2 Sol（套餐或版本不支持）。写明模型再开，比如：codex -m gpt-6-luna'),
+    ]);
+    await openNeeds(tester);
+    expect(inRow('term:pty:2', find.textContaining('deploy @ mini：这台电脑的 codex 用不了默认模型')), findsOneWidget);
+    expect(find.byKey(const Key('need-open-term:pty:2')), findsOneWidget);
+    expect(find.byKey(const Key('need-ignore-term:pty:2')), findsOneWidget);
+  });
+
   testWidgets('a load row only says so: no button, whatever the item and however free another device is', (tester) async {
     await setUpState(tester);
     await emit(tester, {
