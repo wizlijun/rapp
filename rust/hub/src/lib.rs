@@ -6,6 +6,7 @@
 mod access;
 mod ai_usage;
 mod components;
+mod diag;
 mod trust;
 mod host_profile;
 mod host_settings;
@@ -662,6 +663,7 @@ impl Hub {
             Some("peek") => peek::command(self, v).await?,
             Some("host_profile") => host_profile::command(self, v).await?,
             Some(c @ ("host_get" | "host_set" | "host_init" | "host_cron" | "host_act")) => host_settings::command(self, c, v).await?,
+            Some("diag") => diag::command(self, v).await?,
             Some("res_ls") => res::list(self, v).await?,
             // On the heap: with all they wait for, a debug build ran out of stack polling them.
             Some("res_get") => Box::pin(res::get(self, v, stop.unwrap_or_default())).await?,

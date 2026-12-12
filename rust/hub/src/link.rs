@@ -45,6 +45,9 @@ const RESUME_TERM_WAIT: Duration = Duration::from_secs(60);
 /// `host_act`'s reply: the device answers within 52 s (重新上岗: 50 s for its Host, rapp-service host/act.rs); the hub waits
 /// longer, so that the device's reason, not the hub's timeout, is what the app shows.
 const HOST_ACT_WAIT: Duration = Duration::from_secs(60);
+/// Resource diag's `start`: the device opens a terminal running the AI tool (rapp-service term_cmd.rs, 90 s and more when
+/// a person is asked); as long as a device asks another one for it (rapp-conn dial.rs `TERM_OPEN_WAIT`).
+const DIAG_START_WAIT: Duration = Duration::from_secs(100);
 /// The relay lookup of a connect: a hung relay must not hang the connect.
 const RELAY_WAIT: Duration = Duration::from_secs(5);
 /// After a relayed stream to a host ended, the host is asked at once (`Hub::recheck`) at most this
@@ -148,6 +151,7 @@ fn reply_wait(op: &Op) -> Duration {
         Op::ResOpen { .. } => RES_OPEN_WAIT,
         Op::HostAct { .. } => HOST_ACT_WAIT,
         Op::ResLink { .. } => RES_LINK_WAIT,
+        Op::Diag { act, .. } if act == "start" => DIAG_START_WAIT,
         // Each restored terminal may queue for its own open.
         Op::RestoreTerms { keys, .. } => OPEN_TERM_WAIT * u32::try_from(keys.len().max(1)).unwrap_or(u32::MAX),
         _ => REPLY_WAIT,
@@ -162,6 +166,7 @@ fn reply_limit(op: &Op) -> usize {
         Op::ResList { .. } => RES_LIST_LINE,
         Op::ResDir { .. } => RES_DIR_LINE,
         Op::HostProfile { .. } => PROFILE_LINE,
+        Op::Diag { .. } => HISTORY_LINE,
         _ => MAX_LINE,
     }
 }
@@ -188,7 +193,7 @@ fn repeatable(op: &Op) -> bool {
             | Op::ResumeTerm { .. }
             | Op::HostAct { .. }
             | Op::ResLink { .. }
-    )
+    ) && !matches!(op, Op::Diag { .. } if op.once())
 }
 
 /// Whether the app sends `op` by itself, or for a file, while the user works in a session on the same link: no failure of it
@@ -1375,6 +1380,19 @@ mod tests {
         assert!(repeatable(&Op::ResOpen { term: "term:pty:k".into(), path: "/a".into() }));
         assert!(repeatable(&Op::ListTerms));
         assert!(repeatable(&Op::Ping));
+    }
+
+    /// Resource diag: a second `start` opens a second terminal, a second `apply` records a failure; reading is harmless.
+    #[test]
+    fn diag_starts_and_applies_go_once() {
+        let diag = |act: &str| Op::Diag { act: act.into(), run: None, plan: None, sig: None, tool: None, text: None, via: None };
+        assert!(!repeatable(&diag("start")));
+        assert!(!repeatable(&diag("apply")));
+        assert!(repeatable(&diag("show")));
+        assert!(repeatable(&diag("log")));
+        assert_eq!(reply_wait(&diag("start")), super::DIAG_START_WAIT);
+        assert_eq!(reply_wait(&diag("show")), super::REPLY_WAIT);
+        assert_eq!(reply_limit(&diag("log")), HISTORY_LINE);
     }
 
     /// Each relayed request has a stream of its own: only a late reply is no reason to look for another way.
