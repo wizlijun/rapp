@@ -52,6 +52,10 @@ public enum ChannelCommand: Equatable {
     /// opens the writing panel (type-to-compose) instead of going to A. `voice`: holding the voice
     /// hotkey on it starts voice input (macOS).
     case pictureFocus(sid: Int64?, compose: Bool, voice: Bool)
+    /// The clipboard (SF-261212-04): `sid` is the session in use (its picture on the stage), `carrier` the session
+    /// of the same machine that has its clipboard (usually `sid`); nil for none. `keys`: how that machine reads the
+    /// keys; `clipSet`: its host takes `clipSet`. Whether rApp itself is in front is the runner's to know.
+    case clipboardActive(sid: Int64?, carrier: Int64?, keys: ClipKeys, clipSet: Bool)
     /// Which key starts voice input on the stage picture (gui.json's value; macOS).
     case setVoiceHotkey(VoiceHotkey)
     /// The writing panel's shortcut, which the picture keeps from A (gui.json's value; macOS).
@@ -110,7 +114,8 @@ public func channelCommand(_ method: String, _ args: Any?) throws -> ChannelComm
                               "composer_paste", "composer_attach", "composer_send", "composer_drop_block",
                               "detach", "attach", "raise_detached", "set_detached_hidden", "fetch_clip", "copy_local", "drop_copy", "reveal",
                               "pin_save", "pin_load", "set_hidden", "close_window", "select_input", "auto_english",
-                              "unlock", "set_banner", "dismiss_cover", "drop_textures", "state_rules", "set_voice_hotkey", "set_composer_hotkey", "voice_end"]
+                              "unlock", "set_banner", "dismiss_cover", "drop_textures", "state_rules", "set_voice_hotkey", "set_composer_hotkey", "voice_end",
+                              "clipboard_active"]
     guard known.contains(method) else { throw ChannelError.unknown(method) }
     guard let map = args as? [String: Any] else { throw ChannelError.bad(method) }
     let a = Args(method: method, map: map)
@@ -120,6 +125,19 @@ public func channelCommand(_ method: String, _ args: Any?) throws -> ChannelComm
         let compose = map["compose"] is NSNull ? false : try a.optionalBool("compose")
         let voice = map["voice"] is NSNull ? false : try a.optionalBool("voice")
         return .pictureFocus(sid: raw is NSNull ? nil : try a.int("sid"), compose: compose, voice: voice)
+    }
+    if method == "clipboard_active" {
+        // `sid` and `carrier` are required but may be null; `keys` and `clip_set` default to a Mac without it.
+        guard let rawSid = map["sid"], let rawCarrier = map["carrier"] else { throw ChannelError.bad(method) }
+        let sid = rawSid is NSNull ? nil : try a.int("sid")
+        let carrier = rawCarrier is NSNull ? nil : try a.int("carrier")
+        var keys = ClipKeys.mac
+        if let raw = map["keys"], !(raw is NSNull) {
+            guard let name = raw as? String, let k = ClipKeys(rawValue: name) else { throw ChannelError.bad(method) }
+            keys = k
+        }
+        let clipSet = map["clip_set"] is NSNull ? false : try a.optionalBool("clip_set")
+        return .clipboardActive(sid: sid, carrier: carrier ?? sid, keys: keys, clipSet: clipSet)
     }
     switch method {
     case "set_voice_hotkey": return .setVoiceHotkey(VoiceHotkey(json: map["hotkey"]))

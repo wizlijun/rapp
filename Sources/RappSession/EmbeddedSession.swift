@@ -111,15 +111,212 @@ public final class EmbeddedSession {
     }
 
     public func send(_ m: Message) {
-        run {
-            guard !self.linkDown else { return }
-            if case let .key(code, mods, true) = m, self.autoEnglish, self.remoteAscii == false,
-               !(54...63).contains(code), mods & (1 << 20) == 0 {
-                self.link.send(.selectInput(id: ""))
-                self.remoteAscii = true
+        run { self.input(m) }
+    }
+
+    /// On the queue: one message for A, in the order sent. A paste key there first puts this device's text on A's
+    /// clipboard when it needs it (`ClipSync`); until that is done, everything sent after it waits behind it.
+    private func input(_ m: Message) {
+        guard !linkDown else { return }
+        if pasting { return waiting.append(m) }
+        if case let .key(code, mods, down) = m {
+            if let held = pasteHeld, held.code == code {
+                // The paste key held down repeats, then comes up: as its first press went.
+                if !down { pasteHeld = nil }
+                return held.sent ? deliver(m) : ()
             }
-            if m.isUserInput { self.probe.input(now: self.now()) }
-            self.link.send(m)
+            if down {
+                if isCopyChord(code, mods, clipKeys) {
+                    (clipCarrier ?? self).clipSync.copyKey()
+                } else if isPasteChord(code, mods, clipKeys) {
+                    return startPaste(m, code: code, plain: isPlainPaste(code, mods, clipKeys))
+                }
+            }
+        }
+        deliver(m)
+    }
+
+    /// On the queue: `m` goes to A now.
+    private func deliver(_ m: Message) {
+        if case let .key(code, mods, true) = m, autoEnglish, remoteAscii == false,
+           !(54...63).contains(code), mods & (1 << 20) == 0 {
+            link.send(.selectInput(id: ""))
+            remoteAscii = true
+        }
+        if m.isUserInput { probe.input(now: now()) }
+        link.send(m)
+    }
+
+    // MARK: The clipboard (SF-261212-04)
+
+    /// This machine's side of the clipboard. The runner activates the carrier's (the session whose screen has the
+    /// machine's clipboard); another screen of the same machine uses its carrier's, so one machine has one in use.
+    /// Thread-safe. Tests may replace it before the session starts.
+    public internal(set) var clipSync = ClipSync()
+    /// How long a `clipSet` (or an older host's `paste`) waits for its `pasted`; tests shorten it.
+    var clipPutTimeout: TimeInterval = 5
+    /// How long a clipboard notice stays up.
+    var clipHintFor: TimeInterval = 4
+
+    /// The session of the same machine whose link has its clipboard, when this is another of its screens (queue).
+    private weak var clipCarrier: EmbeddedSession?
+    /// How A's machine reads the keys, and whether its host takes `clipSet` (queue).
+    private var clipKeys = ClipKeys.mac
+    private var clipSetOK = false
+    /// A paste key is being dealt with: what is sent meanwhile waits in `waiting` (queue).
+    private var pasting = false
+    private var waiting = [Message]()
+    /// The paste key down now, and whether its press went to A (its repeats and its release follow it).
+    private var pasteHeld: (code: UInt16, sent: Bool)?
+    /// `clipSet` / `paste` sent by the clipboard, by seq; the composer's count from 1, these far from them.
+    private var clipSeq: UInt32 = 0xC000_0000
+    private var clipWaits = [UInt32: (String) -> Void]()
+
+    /// The runner (any thread). `carrier`: the session of the same machine that has its clipboard; nil or this one
+    /// when it is this one. `keys`: how that machine reads the keys. `clipSet`: its host takes `clipSet`.
+    public func setClipboard(carrier: EmbeddedSession?, keys: ClipKeys, clipSet: Bool) {
+        run {
+            self.clipCarrier = carrier === self ? nil : carrier
+            self.clipKeys = keys
+            self.clipSetOK = clipSet
+        }
+    }
+
+    /// What the paste key there turned into.
+    private enum PasteOutcome {
+        /// The key goes as pressed.
+        case key
+        /// The key does not go (nothing to paste, or the host pasted by itself); the notice, if any.
+        case swallow(String?)
+    }
+
+    private func startPaste(_ key: Message, code: UInt16, plain: Bool) {
+        pasting = true
+        (clipCarrier ?? self).preparePaste(clipSet: clipSetOK, plain: plain) { [weak self] outcome in
+            self?.run { self?.pasted(outcome, key: key, code: code) }
+        }
+    }
+
+    /// On the queue: the paste is dealt with; then what waited goes, in order (a later paste waits again).
+    private func pasted(_ outcome: PasteOutcome, key: Message, code: UInt16) {
+        pasting = false
+        switch outcome {
+        case .key:
+            pasteHeld = (code, true)
+            if !linkDown { deliver(key) }
+        case let .swallow(why):
+            pasteHeld = (code, false)
+            if let why { hint(why, for: clipHintFor) }
+        }
+        let queued = waiting
+        waiting = []
+        queued.forEach(input)
+    }
+
+    /// The carrier: what a paste key needs, on its queue, so it comes after any copy from A still being written here.
+    /// `done` is called once, on this queue.
+    private func preparePaste(clipSet: Bool, plain: Bool, done: @escaping (PasteOutcome) -> Void) {
+        run { [self] in
+            guard !linkDown else { return done(.key) }
+            let stamp = pasteboard.stamp
+            var plan = clipSync.plan(stamp: stamp)
+            if plan == .read {
+                // Only now is the content read: on iOS this is what shows the paste prompt.
+                let local = pasteboard.pasteContent()
+                plan = clipSync.withLocal(text: local.text, other: local.other, concealed: local.concealed)
+            }
+            switch plan {
+            case .key, .read:
+                done(.key)
+            case let .refuse(why):
+                done(.swallow(why))
+            case let .push(text) where clipSet:
+                put(text, writeOnly: true) { [self] error in
+                    if error.isEmpty { clipSync.pushed(text, stamp: stamp) }
+                    done(Self.putOutcome(error, sent: .key))
+                }
+            case let .push(text) where plain:
+                // An older host: `paste` writes, presses its own paste key, then puts its clipboard back.
+                put(text, writeOnly: false) { error in done(Self.putOutcome(error, sent: .swallow(nil))) }
+            case .push:
+                done(.key)  // an older host and a paste it cannot do itself: the key, as before
+            }
+        }
+    }
+
+    private static func putOutcome(_ error: String, sent: PasteOutcome) -> PasteOutcome {
+        if error.isEmpty { return sent }
+        // Another screen of the machine without its clipboard: the key alone, as before.
+        if error == "no clipboard on this screen" { return .key }
+        return .swallow("粘贴没成功：\(pasteErrorMessage(error))")
+    }
+
+    /// On the queue: `text` to A's clipboard (`clipSet`, or `paste` with `writeOnly` false), inline or uploaded
+    /// first; `done` gets A's error, "" when it went, on this queue.
+    private func put(_ text: String, writeOnly: Bool, done: @escaping (String) -> Void) {
+        clipSeq &+= 1
+        let seq = clipSeq
+        clipWaits[seq] = done
+        let send: (PasteSource) -> Void = { [weak self] source in
+            guard let self, self.clipWaits[seq] != nil else { return }
+            self.link.send(writeOnly ? .clipSet(seq: seq, source) : .paste(seq: seq, source))
+            self.probe.input(now: self.now())
+            self.queue.asyncAfter(deadline: .now() + self.clipPutTimeout) { [weak self] in
+                self?.putAnswered(seq, "远程没有回应")
+            }
+        }
+        guard needsUpload(text) else { return send(.text(text)) }
+        // The transfer queue and the item numbers live on main.
+        DispatchQueue.main.async { [self] in
+            let item = counters.nextItem()
+            transfers.upload(item: item, kind: .text, uti: typeUTF8Text, name: "", data: .bytes(Array(text.utf8)),
+                             label: "粘贴") { [weak self] result in
+                self?.run {
+                    guard let self, !self.linkDown else { return }
+                    switch result {
+                    case .success: send(.item(item))
+                    case let .failure(failure): self.putAnswered(seq, failure.reason)
+                    }
+                }
+            }
+        }
+    }
+
+    /// False when `seq` is not the clipboard's (or was answered already).
+    @discardableResult
+    private func putAnswered(_ seq: UInt32, _ error: String) -> Bool {
+        guard let done = clipWaits.removeValue(forKey: seq) else { return false }
+        done(error)
+        return true
+    }
+
+    /// On the queue: A's clipboard changed. Written here only when it is the person's copy (`ClipSync`), the
+    /// stamp taken in the same step; this queue is also where a paste is decided, so it never sees half of this.
+    private func remoteCopied(id: UInt32, _ info: ClipInfo) {
+        // Before `ready` nobody can have copied anything there: a host's first report is not a copy.
+        guard heardReady else { return }
+        var text: String?, truncated = false
+        if id != 0, case let .text(s, cut) = info { (text, truncated) = (s, cut) }
+        let r = clipSync.remoteCopy(text: text, truncated: truncated)
+        switch r.step {
+        case .ignore:
+            break
+        case .write:
+            clipSync.settled(r.ticket, stamp: pasteboard.write(text: text ?? ""))
+        case .keep:
+            clipSync.settled(r.ticket, stamp: pasteboard.stamp)
+        case .tooLong:
+            clipSync.settled(r.ticket, stamp: pasteboard.stamp)
+            hint(copyTooLongWhy, for: clipHintFor)
+        }
+    }
+
+    /// On the queue: the strip says `text` for `seconds`, unless something newer replaced it meanwhile.
+    private func hint(_ text: String, for seconds: TimeInterval) {
+        showStatus(text)
+        queue.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self, !self.linkDown, self.shownStatus == text else { return }
+            self.showStatus(nil)
         }
     }
 
@@ -160,14 +357,8 @@ public final class EmbeddedSession {
         run { [self] in
             guard !linkDown else { return }  // the session already shows it is disconnected
             guard let info = history.info(id) else {
-                let text = "取用没成功：太旧了，远端已不保留"
-                showStatus(text)
-                queue.asyncAfter(deadline: .now() + staleClipHintFor) { [weak self] in
-                    // Only if nothing newer (a transfer that started meanwhile) replaced it.
-                    guard let self, !self.linkDown, self.shownStatus == text else { return }
-                    self.showStatus(nil)
-                }
-                return
+                // Only until something newer (a transfer that started meanwhile) replaces it.
+                return hint("取用没成功：太旧了，远端已不保留", for: staleClipHintFor)
             }
             let hand: (ClipInfo, InsertPayload) -> Void = { [weak self] info, payload in
                 DispatchQueue.main.async { self?.onInsert?(info, payload) }
@@ -228,6 +419,7 @@ public final class EmbeddedSession {
             self.linkDown = true
             self.link.cancel()
             DispatchQueue.main.async { [transfers = self.transfers] in transfers.cancel() }
+            self.dropClipWaits()
             self.onEvent?(.disconnected(reason: reason))
         }
     }
@@ -242,10 +434,21 @@ public final class EmbeddedSession {
                 self.link.cancel()
                 // The transfer queue lives on the main queue.
                 DispatchQueue.main.async { [transfers = self.transfers] in transfers.cancel() }
+                self.dropClipWaits()
             }
             _ = self.surfaces.keep(only: [])
             self.onEvent?(.closed(reason: reason))
         }
+    }
+
+    /// On the queue: the link is gone; a paste waiting for A ends (screens of the machine are told so).
+    private func dropClipWaits() {
+        let waits = clipWaits
+        clipWaits = [:]
+        waits.values.forEach { $0("远程已断开") }
+        // Keys that waited behind a paste go nowhere now.
+        pasting = false
+        waiting = []
     }
 
     /// On the queue: reports `status` (nil clears it), unless the link is gone.
@@ -308,7 +511,9 @@ public final class EmbeddedSession {
                 if case .unsupported = entry.info { pickable = false }
                 return ClipRow(id: entry.id, title: historyTitle(entry.info), pickable: pickable, kind: clipKind(entry.info))
             }))
+            remoteCopied(id: id, info)
         case let .pasted(seq, error):
+            if putAnswered(seq, error) { break }
             // The composer lives on main: hand it the values, not this queue's state.
             DispatchQueue.main.async { [weak self] in _ = self?.composer.pasted(seq: seq, error: error) }
         case let .error(reason):

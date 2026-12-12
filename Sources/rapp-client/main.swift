@@ -20,6 +20,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let transfers: TransferQueue
     private let history: ClipHistory
     private let historyMenu: ClipHistoryMenu
+    private let pasteboard = LocalPasteboard()
+    /// The clipboard between this Mac and A (SF-261212-04): A's copies come here only while one of this client's
+    /// windows is key and the client in front; a ⌘V takes this Mac's text along when it holds the later copy.
+    /// Main thread only, like everything here.
+    private let clipSync = ClipSync()
+    private var clipObservers = [NSObjectProtocol]()
+    /// The `paste`s a ⌘V sent (seq, also the item when uploaded), far from the windows' composer numbers.
+    private var pasteSeq: UInt32 = 0xC000_0000
+    private var pastes = Set<UInt32>()
     private var coordinator: WindowCoordinator!
     private var mirroredMenu: MirroredMenu!
     private var keyMonitor: Any?
@@ -45,7 +54,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         streamMenu = StreamMenu(mode: address.mode, fps: address.fps)
         meter = TrafficMeter(streamMenu: streamMenu)
         transfers = TransferQueue(address: address)
-        let pasteboard = LocalPasteboard()
         history = ClipHistory(pasteboard: pasteboard, log: { output.log($0) })
         historyMenu = ClipHistoryMenu(history: history, transfers: transfers, pasteboard: pasteboard)
         super.init()
@@ -55,7 +63,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         coordinator = WindowCoordinator(meter: meter, transfers: transfers, connectingTo: address.host)
-        coordinator.send = { [weak self] message in self?.connection.send(message) }
+        coordinator.send = { [weak self] message in
+            // The 复制 button sends ⌘C: a copy there, as the shortcut is.
+            if case let .key(code, modifiers, true) = message, isCopyChord(code, modifiers, .mac) { self?.clipSync.copyKey() }
+            self?.connection.send(message)
+        }
+        clipObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                         NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                // Read once the change is over.
+                DispatchQueue.main.async { self?.clipSync.setActive(NSApp.isActive && NSApp.keyWindow is RemoteWindow) }
+            }
+        }
         coordinator.onStreamMayChange = { [weak self] in self?.sendStreamIfChanged() }
         coordinator.onCancelTransfer = { [transfers] in transfers.cancel() }
         transfers.onStatus = { [weak self] status in self?.coordinator.setTransferStatus(status) }
@@ -88,8 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if !composer.isEmpty { return event }
             }
             let modifiers = UInt64(event.modifierFlags.intersection([.shift, .control, .option, .command]).rawValue)
-            self.connection.send(.key(keyCode: event.keyCode, modifiers: modifiers, down: true))
-            self.connection.send(.key(keyCode: event.keyCode, modifiers: modifiers, down: false))
+            self.sendShortcut(event.keyCode, modifiers)
             return nil
         }
 
@@ -98,6 +116,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         sentStream = (address.mode, address.fps, density)
         connection.start()
         NSApp.activate()
+    }
+
+    /// One ⌘ shortcut to A, its press and its release. A paste first puts this Mac's text on A's clipboard when this
+    /// Mac holds the later copy (`ClipSync`). This client does not learn whether the host takes `clipSet`, so it
+    /// uses `paste`, which every host takes: the host writes, presses its own ⌘V, then puts its clipboard back; a
+    /// paste it cannot do that way (⇧⌘V…) goes as the keys, as before. Unlike the GUI, keys typed while an
+    /// uploaded paste is on its way are not held back.
+    private func sendShortcut(_ code: UInt16, _ modifiers: UInt64) {
+        if isCopyChord(code, modifiers, .mac) {
+            clipSync.copyKey()
+        } else if isPasteChord(code, modifiers, .mac) {
+            var plan = clipSync.plan(stamp: pasteboard.stamp)
+            if plan == .read {
+                let local = pasteboard.pasteContent()
+                plan = clipSync.withLocal(text: local.text, other: local.other, concealed: local.concealed)
+            }
+            switch plan {
+            case .key, .read:
+                break
+            case let .refuse(why):
+                return meter.flash(why, for: 3)
+            case let .push(text):
+                guard isPlainPaste(code, modifiers, .mac) else { break }
+                return paste(text)
+            }
+        }
+        connection.send(.key(keyCode: code, modifiers: modifiers, down: true))
+        connection.send(.key(keyCode: code, modifiers: modifiers, down: false))
+    }
+
+    private func paste(_ text: String) {
+        pasteSeq &+= 1
+        let seq = pasteSeq
+        pastes.insert(seq)
+        guard needsUpload(text) else { return connection.send(.paste(seq: seq, .text(text))) }
+        transfers.upload(item: seq, kind: .text, uti: typeUTF8Text, name: "", data: .bytes(Array(text.utf8)),
+                         label: "粘贴") { [weak self] result in
+            if case .success = result { self?.connection.send(.paste(seq: seq, .item(seq))) } else { self?.pastes.remove(seq) }
+        }
+    }
+
+    /// A's clipboard changed: written here only when it is the person's copy (`ClipSync`).
+    private func remoteCopied(id: UInt32, _ info: ClipInfo) {
+        guard ready else { return }
+        var text: String?, truncated = false
+        if id != 0, case let .text(s, cut) = info { (text, truncated) = (s, cut) }
+        let r = clipSync.remoteCopy(text: text, truncated: truncated)
+        switch r.step {
+        case .ignore:
+            break
+        case .write:
+            clipSync.settled(r.ticket, stamp: pasteboard.write(text: text ?? ""))
+        case .keep:
+            clipSync.settled(r.ticket, stamp: pasteboard.stamp)
+        case .tooLong:
+            clipSync.settled(r.ticket, stamp: pasteboard.stamp)
+            meter.flash(copyTooLongWhy, for: 3)
+        }
     }
 
     /// The placeholder was closed or Command-Q pressed.
@@ -200,8 +276,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             mirroredMenu.update(items)
         case let .clip(id, info):
             history.add(id: id, info)
+            remoteCopied(id: id, info)
         case let .pasted(seq, error):
-            coordinator.pasted(seq: seq, error: error)
+            if pastes.remove(seq) != nil {
+                if !error.isEmpty { meter.flash("粘贴没成功：\(pasteErrorMessage(error))", for: 3) }
+            } else {
+                coordinator.pasted(seq: seq, error: error)
+            }
         case let .error(reason):
             if !output.json, let notice = takeoverNotice(reason) {
                 offerTakeBack(notice, reason: reason)

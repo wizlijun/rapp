@@ -28,14 +28,15 @@ public final class ClipHistory {
         self.log = log
     }
 
+    /// Never writes B's clipboard: what a copy on A does here is `ClipSync`'s business (SF-261212-04).
     public func add(id: UInt32, _ info: ClipInfo) {
-        // The host re-sends its newest clip when the same text is copied again: no new entry, but
-        // B's clipboard and the 复制 feedback still follow.
-        if entries.first?.id != id {
+        // 0: something was copied on A whose content is not sent (a password, an image too big): nothing to keep,
+        // but it was a copy, so the 复制 feedback still follows.
+        // The host re-sends its newest clip when the same text is copied again: no new entry either.
+        if id != 0, entries.first?.id != id {
             entries.insert((id, info), at: 0)
             if entries.count > limit { entries.removeLast(entries.count - limit) }
         }
-        if case let .text(text, _) = info { pasteboard.follow(text: text) }
         onClip?()
     }
 

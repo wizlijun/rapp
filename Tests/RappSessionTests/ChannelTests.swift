@@ -308,6 +308,19 @@ final class ChannelTests: XCTestCase {
         XCTAssertThrowsError(try channelCommand("compose_replay", [:]))
     }
 
+    func testClipboardActive() throws {
+        XCTAssertEqual(try channelCommand("clipboard_active", ["sid": 3, "carrier": 2, "keys": "windows", "clip_set": true]),
+                       .clipboardActive(sid: 3, carrier: 2, keys: .windows, clipSet: true))
+        XCTAssertEqual(try channelCommand("clipboard_active", ["sid": 3, "carrier": NSNull()]),
+                       .clipboardActive(sid: 3, carrier: 3, keys: .mac, clipSet: false))
+        XCTAssertEqual(try channelCommand("clipboard_active", ["sid": NSNull(), "carrier": NSNull(), "keys": "linux",
+                                                               "clip_set": NSNull()]),
+                       .clipboardActive(sid: nil, carrier: nil, keys: .linux, clipSet: false))
+        XCTAssertThrowsError(try channelCommand("clipboard_active", ["sid": 3]))
+        XCTAssertThrowsError(try channelCommand("clipboard_active", ["sid": 3, "carrier": 3, "keys": "amiga"]))
+        XCTAssertThrowsError(try channelCommand("clipboard_active", ["sid": 3, "carrier": 3, "clip_set": "yes"]))
+    }
+
     func testPictureFocusVoice() throws {
         XCTAssertEqual(try channelCommand("picture_focus", ["sid": 3, "compose": true, "voice": true]),
                        .pictureFocus(sid: 3, compose: true, voice: true))
