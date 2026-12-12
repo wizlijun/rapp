@@ -4471,7 +4471,12 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 
 ## rapp app 第 0 段试验（2026-12-12 做完）
 
-结果见 `docs/superpowers/specs/2026-12-12-rapp-app-commands-probe-results.md`。第一期只提供实测可靠的部分，范围见规格 0.1。下一步是写第 1 段计划。探针在分支 `probe/app-p0`（`.worktrees/app-p0`）。
+结果见 `docs/superpowers/specs/2026-12-12-rapp-app-commands-probe-results.md`。第一期只提供实测可靠的部分，范围见规格 0.1。第 1 段（动作层纯逻辑，`Sources/RappCore/AppActions/`）2026-12-12 做完。下一步是写第 2 段计划，接着这几件：
+  - 第 2 段（真实执行器）：打包 `gui/assets/app_actions.json`；节点的 name 取 description、没有再取 title；`humanUsingApp`/`humanIdleSeconds` 不算自己投的事件；喂给 `ReplyWatch` 的时间用单调时钟。
+  - 第 2 段在真实控件树上核对：新对话第一句后标题会不会自己改（改了会报「切走」）；Claude 对话名标题、Grok 的 bot 名前面有没有别的标题；Antigravity 我方时间后面是不是总有按钮；窗口标题稳不稳；回复里有没有行内按钮（会漏字）；读回是否连缩进都一致。
+  - 第 3 段：调 `performSend` 前自己记下窗口是否最小化（失败时也要最小化回去）；把发话返回的对话名传给 `ReplyWatch`。
+  - 第 4 段：发话前查 app 是否在忙。
+  - 小问题：激活那一下对话被切走时结果不说框里的字；同一个 Grok bot 的两条对话分不出来；和上次完全一样的话、又碰上早期轮次被丢掉时可能误判已发出。探针在分支 `probe/app-p0`（`.worktrees/app-p0`）。
 
 以后要加回某项时再补测，现在不用做：贴文字和文件（⌘V）、让 app 写本地文件、复制按钮和文字识别、`--new` 和切换对话、认 app 自己的确认框（T8）、另一个桌面。
 
