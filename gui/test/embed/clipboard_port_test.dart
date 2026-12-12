@@ -109,6 +109,24 @@ void main() {
         expect(c.cmds(1), ['paste']); // the V's release went with it
       }));
 
+  test('1: ⌃V into a Windows device takes this text along; into a Mac it is the key', () => run((t, c) {
+        c.open(1);
+        c.port.clipboardActive(1, ctrlKeys: true);
+        t.elapse(const Duration(seconds: 2));
+        c.board.text = 'local';
+        c.port.keyEvent(1, 9, 1 << 18, down: true);
+        c.port.keyEvent(1, 9, 1 << 18, down: false);
+        wait(t);
+        expect(c.cmds(1), ['paste']);
+        c.pasted(1);
+        wait(t);
+        c.port.clipboardActive(1);
+        c.board.text = 'newer';
+        c.port.keyEvent(1, 9, 1 << 18, down: true);
+        wait(t);
+        expect(c.cmds(1), ['paste', 'key']);
+      }));
+
   test('2: copied there while in use: on this clipboard', () => run((t, c) {
         c.open(1);
         use(t, c, 1);

@@ -23,13 +23,18 @@ public final class ClipboardGate {
     public static let pasteSecretText = "这是密码类内容，没有粘过去"
 
     private static let command: UInt64 = 1 << 20
+    private static let control: UInt64 = 1 << 18
     private static let modifiers: UInt64 = (1 << 17) | (1 << 18) | (1 << 19) | (1 << 20)
 
-    /// ⌘C / ⌘X as the wire carries them.
-    public static func isCopyKey(_ code: UInt16, _ flags: UInt64) -> Bool { (code == 8 || code == 7) && flags & command != 0 }
+    /// ⌘C / ⌘X as the wire carries them. `ctrlToo`: the machine takes ⌃ as ⌘ (Windows).
+    public static func isCopyKey(_ code: UInt16, _ flags: UInt64, ctrlToo: Bool = false) -> Bool {
+        (code == 8 || code == 7) && flags & (ctrlToo ? command | control : command) != 0
+    }
 
-    /// ⌘V as the wire carries it: command and nothing else.
-    public static func isPasteKey(_ code: UInt16, _ flags: UInt64) -> Bool { code == 9 && flags & modifiers == command }
+    /// ⌘V as the wire carries it: command and nothing else; ⌃V as well with `ctrlToo`.
+    public static func isPasteKey(_ code: UInt16, _ flags: UInt64, ctrlToo: Bool = false) -> Bool {
+        code == 9 && (flags & modifiers == command || ctrlToo && flags & modifiers == control)
+    }
 
     private let now: () -> TimeInterval
     private let lock = NSLock()
@@ -61,6 +66,14 @@ public final class ClipboardGate {
 
     public var active: Bool { locked { activeAt != nil } }
 
+    private var ctrlToo = false
+
+    /// The machine takes ⌃ as ⌘ (Windows): ⌃C, ⌃X and ⌃V count like the ⌘ ones.
+    public var takesControl: Bool {
+        get { locked { ctrlToo } }
+        set { locked { ctrlToo = newValue } }
+    }
+
     public func setActive(_ on: Bool) {
         locked {
             guard on != (activeAt != nil) else { return }
@@ -76,8 +89,8 @@ public final class ClipboardGate {
 
     /// A key sent to the remote: C (8) or X (7) with command is a copy. `mark`: this device's change count now.
     public func key(_ code: UInt16, _ flags: UInt64, mark: Int? = nil) {
-        guard Self.isCopyKey(code, flags) else { return }
         locked {
+            guard Self.isCopyKey(code, flags, ctrlToo: ctrlToo) else { return }
             copyAt = now()
             copyMark = mark
         }

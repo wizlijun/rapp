@@ -4,7 +4,7 @@
 import 'dart:convert';
 
 const _copyKey = 8, _cutKey = 7, _pasteKey = 9; // Mac key codes C, X, V
-const _command = 1 << 20, _modifiers = 1 << 17 | 1 << 18 | 1 << 19 | _command;
+const _command = 1 << 20, _control = 1 << 18, _modifiers = 1 << 17 | _control | 1 << 19 | _command;
 
 /// A change that arrives this soon after activation was made before it (queued), unless a copy key was pressed since.
 const _settle = Duration(milliseconds: 500);
@@ -25,13 +25,16 @@ const clipTooLongText = '复制的内容太长（超过 1 MB），没有拿过�
 const pasteTooLongText = '这段太长（超过 1 MB），没有粘过去';
 const pasteSecretText = '这是密码类内容，没有粘过去';
 
-/// ⌘V / Ctrl+V as the wire carries it: command and nothing else.
-bool isPasteKey(int code, int modifiers) => code == _pasteKey && modifiers & _modifiers == _command;
+/// ⌘V / Ctrl+V as the wire carries it: command and nothing else. [ctrlToo]: the machine takes ⌃ as ⌘ (Windows), so
+/// ⌃ alone counts too.
+bool isPasteKey(int code, int modifiers, {bool ctrlToo = false}) =>
+    code == _pasteKey && (modifiers & _modifiers == _command || ctrlToo && modifiers & _modifiers == _control);
 
 enum ClipAction { write, tooLong, none }
 
-/// ⌘C / ⌘X as the wire carries them.
-bool isCopyKey(int code, int modifiers) => (code == _copyKey || code == _cutKey) && modifiers & _command != 0;
+/// ⌘C / ⌘X as the wire carries them; ⌃ as well with [ctrlToo].
+bool isCopyKey(int code, int modifiers, {bool ctrlToo = false}) =>
+    (code == _copyKey || code == _cutKey) && modifiers & (ctrlToo ? _command | _control : _command) != 0;
 
 /// [key]: send the paste key alone. [push]: put this device's text there, then paste. The others send nothing.
 enum PasteStep { key, push, secret, tooLong }
@@ -57,6 +60,9 @@ class ClipboardGate {
 
   bool get active => _activeAt != null;
 
+  /// The machine takes ⌃ as ⌘ (Windows): ⌃C, ⌃X and ⌃V count like the ⌘ ones.
+  bool ctrlToo = false;
+
   void activate() {
     if (active) return;
     _activeAt = _now();
@@ -73,7 +79,7 @@ class ClipboardGate {
 
   /// A key sent to the remote.
   void key(int code, int modifiers) {
-    if (isCopyKey(code, modifiers)) {
+    if (isCopyKey(code, modifiers, ctrlToo: ctrlToo)) {
       _copyAt = _now();
       _copyMark = null;
     }

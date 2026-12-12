@@ -473,6 +473,9 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
   /// Whether that machine takes "write this to your clipboard" (`clip_set`), for a paste picked in its own menu.
   bool _clipCanSet = false;
 
+  /// That machine takes ⌃ as ⌘ (Windows).
+  bool _clipCtrlKeys = false;
+
   void _applyClipboard() {
     final carrier = _sessions[_clipCarrier];
     for (final s in _sessions.values) {
@@ -480,6 +483,7 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
       if (!identical(s, carrier)) s.gate.deactivate();
     }
     if (carrier == null) return;
+    carrier.gate.ctrlToo = _clipCtrlKeys;
     carrier.gate.activate();
     final used = _sessions[_clipSid];
     carrier.canSetClip = _clipCanSet;
@@ -492,6 +496,7 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
       _clipSid = args['sid'];
       _clipCarrier = args['carrier'];
       _clipCanSet = args['set'] == true;
+      _clipCtrlKeys = args['ctrl'] == true;
       _applyClipboard();
       return null;
     }
@@ -1332,14 +1337,14 @@ class _Session {
       return _write(args);
     }
     final gate = (clipVia ?? this).gate;
-    if (code != null && isPasteKey(code, mods) && !closed && !disconnected) {
+    if (code != null && isPasteKey(code, mods, ctrlToo: gate.ctrlToo) && !closed && !disconnected) {
       _pasting = true;
       unawaited(_paste(args));
       return;
     }
     if (code != null) {
       gate.key(code, mods);
-      if (isCopyKey(code, mods)) _clipThen(() async => gate.keyMark(await _mark()));
+      if (isCopyKey(code, mods, ctrlToo: gate.ctrlToo)) _clipThen(() async => gate.keyMark(await _mark()));
     }
     _write(args);
   }

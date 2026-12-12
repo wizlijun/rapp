@@ -95,6 +95,56 @@ void main() {
     expect(port.pane(1, 3)!.command, 'claude');
   });
 
+  group('what a program in the terminal copies (OSC 52)', () {
+    late List<String> written;
+
+    Future<void> watch({Object? inUse = 1}) async {
+      await begin(await Worker.start());
+      port.dispose();
+      written = [];
+      port = TermSessionPort(writeClipboard: (s) async => written.add(s));
+      events = [];
+      port.events.listen(events.add);
+      await port.start(StartArgs(1, w.srv.port, 'tk', 'x', 0, 'x'));
+      port.clipboardActive(inUse);
+      await pumpUntil(() => w.sockets.length == 2);
+    }
+
+    /// A screen behind the lines: its ack says they were all read.
+    Future<void> say(List<Map<String, Object?>> lines) async {
+      w.sockets.last.write([...lines, screenJson('%0', rev: 9)].map(line).join());
+      await pumpUntil(() => w.got.any((l) => l.contains('"ack"')));
+    }
+
+    Map<String, Object?> clip(String data, {bool more = false}) =>
+        {'t': 'clip', 'pane': '%0', 'data': data, 'more': more};
+
+    test('comes here while that terminal is in use, put together from its pieces', () async {
+      await watch();
+      await say([clip('one ', more: true), clip('two'), clip('three')]);
+      expect(written, ['one two', 'three']);
+    });
+
+    test('is dropped while it is not', () async {
+      await watch(inUse: null);
+      await say([clip('secret')]);
+      expect(written, isEmpty);
+    });
+
+    test('is dropped while another one is in use', () async {
+      await watch(inUse: 2);
+      await say([clip('other')]);
+      expect(written, isEmpty);
+    });
+
+    test('over the limit is not written, and the next one is', () async {
+      await watch();
+      final big = 'a' * 8000;
+      await say([for (var i = 0; i < 132; i++) clip(big, more: true), clip('end'), clip('next')]);
+      expect(written, ['next']);
+    });
+  });
+
   test('view is not resent on one connection, but is on the new session of a reconnect', () async {
     await begin(await Worker.start());
     port.view(1, 3, 80, 24);

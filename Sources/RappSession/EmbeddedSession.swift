@@ -173,7 +173,8 @@ public final class EmbeddedSession {
     public let clipboardGate = ClipboardGate()
 
     /// The session that has this machine's clipboard, when this one is another screen of it; nil otherwise.
-    public func setClipboard(active: Bool, via: EmbeddedSession? = nil, canSet: Bool = false) {
+    public func setClipboard(active: Bool, via: EmbeddedSession? = nil, canSet: Bool = false, ctrlKeys: Bool = false) {
+        clipboardGate.takesControl = ctrlKeys
         clipboardGate.setActive(active)
         run {
             self.clipboardVia = via
@@ -202,9 +203,10 @@ public final class EmbeddedSession {
             return deliver(message)
         }
         let gate = (clipboardVia ?? self).clipboardGate
-        guard ClipboardGate.isPasteKey(code, modifiers) else {
+        let ctrlToo = gate.takesControl
+        guard ClipboardGate.isPasteKey(code, modifiers, ctrlToo: ctrlToo) else {
             gate.key(code, modifiers,
-                     mark: ClipboardGate.isCopyKey(code, modifiers) ? pasteboard.changeCount : nil)
+                     mark: ClipboardGate.isCopyKey(code, modifiers, ctrlToo: ctrlToo) ? pasteboard.changeCount : nil)
             return deliver(message)
         }
         let mark = pasteboard.changeCount

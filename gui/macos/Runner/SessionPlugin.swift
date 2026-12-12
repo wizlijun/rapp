@@ -116,6 +116,7 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   /// Dart's `clipboard_active`: the session in use on the stage and the one with its machine's clipboard.
   private var clipboardWanted: (sid: Int64?, carrier: Int64?) = (nil, nil)
   private var clipboardCanSet = false
+  private var clipboardCtrlKeys = false
   private var clipboardObservers: [NSObjectProtocol] = []
   #if os(macOS)
   private weak var view: NSView?
@@ -345,9 +346,10 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     case let .moveTopLeft(sid, window):
       live[sid]?.session.moveToTopLeft(window: window)
       result(nil)
-    case let .clipboardActive(sid, carrier, canSet):
+    case let .clipboardActive(sid, carrier, canSet, ctrlKeys):
       clipboardWanted = (sid, carrier)
       clipboardCanSet = canSet
+      clipboardCtrlKeys = ctrlKeys
       applyClipboard()
       result(nil)
     case let .pictureFocus(sid, compose, voice):
@@ -889,7 +891,7 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     let main = carrier.flatMap { live[$0]?.session }
     for (s, entry) in live {
       entry.session.setClipboard(active: s == carrier, via: s == sid && sid != carrier ? main : nil,
-                                 canSet: clipboardCanSet)
+                                 canSet: clipboardCanSet, ctrlKeys: clipboardCtrlKeys)
     }
   }
 

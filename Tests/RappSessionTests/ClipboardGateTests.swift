@@ -124,6 +124,16 @@ final class ClipboardGateTests: XCTestCase {
         XCTAssertFalse(ClipboardGate.isPasteKey(8, cmd))
     }
 
+    func testControlIsCommandOnAMachineThatTakesItSo() {
+        let ctrl: UInt64 = 1 << 18
+        XCTAssertFalse(ClipboardGate.isPasteKey(9, ctrl))
+        XCTAssertTrue(ClipboardGate.isPasteKey(9, ctrl, ctrlToo: true))
+        XCTAssertTrue(ClipboardGate.isPasteKey(9, cmd, ctrlToo: true))
+        XCTAssertFalse(ClipboardGate.isPasteKey(9, ctrl | (1 << 17), ctrlToo: true))
+        XCTAssertTrue(ClipboardGate.isCopyKey(8, ctrl, ctrlToo: true))
+        XCTAssertFalse(ClipboardGate.isCopyKey(8, ctrl))
+    }
+
     // MARK: A session
 
     private var boards: [NSPasteboard] = []
@@ -271,6 +281,27 @@ final class ClipboardGateTests: XCTestCase {
         use(c)
         c.feed(.clip(id: 0, .unsupported(clipNotSentText)))
         XCTAssertEqual(rows.last?.count ?? 0, 0)
+    }
+
+    func testSessionControlVToAWindowsDeviceTakesThisDevicesTextAlong() {
+        let c = client()
+        c.put("local")
+        c.session.setClipboard(active: true, ctrlKeys: true)
+        Thread.sleep(forTimeInterval: ClipboardGate.settle + 0.05)
+        c.session.send(.key(keyCode: 9, modifiers: 1 << 18, down: true))
+        c.session.send(.key(keyCode: 9, modifiers: 1 << 18, down: false))
+        c.settle()
+        XCTAssertEqual(pastes(c), ["local"])
+    }
+
+    func testSessionControlVToAMacIsItsOwn() {
+        let c = client()
+        c.put("local")
+        use(c)
+        c.session.send(.key(keyCode: 9, modifiers: 1 << 18, down: true))
+        c.settle()
+        XCTAssertEqual(pastes(c), [])
+        XCTAssertEqual(c.link.sent.last, .key(keyCode: 9, modifiers: 1 << 18, down: true))
     }
 
     private func rightClick(_ c: Client) {
