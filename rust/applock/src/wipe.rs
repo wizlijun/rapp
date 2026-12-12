@@ -25,7 +25,7 @@ pub struct Places {
     pub legacy_dir: PathBuf,
 }
 
-/// 要删的路径，按顺序。数据根、标记目录、旧目录本身不会出现在里面。
+/// 要删的路径，按顺序。数据根、标记目录、旧目录本身和它们的上级、`agent/` 里的东西，不会出现在里面。
 pub fn plan(p: &Places) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = ROOT_DIRS.iter().map(|d| p.data_root.join(d)).collect();
     out.push(p.log_dir.clone());
@@ -33,9 +33,8 @@ pub fn plan(p: &Places) -> Vec<PathBuf> {
     let mut seen: Vec<PathBuf> = Vec::new();
     out.retain(|x| {
         // 日志目录配错成数据根、标记目录、旧目录或它们的上级时，宁可不删。
-        let protected = [&p.data_root, &p.marker_dir, &p.legacy_dir]
-            .iter()
-            .any(|k| k.starts_with(x));
+        let protected = [&p.data_root, &p.marker_dir, &p.legacy_dir].iter().any(|k| k.starts_with(x))
+            || x.starts_with(p.data_root.join("agent"));
         let dup = seen.contains(x);
         seen.push(x.clone());
         !protected && !dup
@@ -56,6 +55,7 @@ fn write_marker(p: &Places) -> Result<()> {
 }
 
 /// 写标记 → 删 → 删标记。返回没删掉的（人话）；有没删掉的就留着标记，下次接着清。
+/// 返回值非空表示清除没做完：调用方不能带着旧身份往下走。
 pub fn run(p: &Places) -> Vec<String> {
     let mut left = Vec::new();
     if let Err(e) = write_marker(p) {
@@ -86,6 +86,7 @@ fn delete_all(p: &Places) -> Vec<String> {
 }
 
 /// 有「正在清除」标记就按标记里的 `Places` 接着清，返回没删掉的；没有标记返回 `None`，什么都不碰。
+/// `Some(非空)` 表示清除没做完：调用方不能带着旧身份（旧的 service.json、设备 ID）往下走。
 pub fn resume_if_marked(marker_dir: &Path) -> Option<Vec<String>> {
     let path = marker(marker_dir);
     let bytes = match std::fs::read(&path) {
@@ -197,10 +198,23 @@ mod tests {
     fn plan_never_lists_the_roots_themselves() {
         let t = tempfile::tempdir().unwrap();
         let mut p = setup(t.path());
-        p.log_dir = p.data_root.clone();
-        let plan = plan(&p);
-        assert!(!plan.contains(&p.data_root) && !plan.contains(&p.legacy_dir));
+        let bad = [
+            p.data_root.clone(),
+            p.legacy_dir.clone(),
+            p.marker_dir.clone(),
+            p.data_root.parent().unwrap().to_path_buf(),
+            p.data_root.join("agent"),
+            p.data_root.join("agent/x"),
+        ];
+        for log in bad {
+            p.log_dir = log.clone();
+            let plan = plan(&p);
+            assert!(!plan.contains(&log), "{}", log.display());
+            assert!(plan.iter().all(|x| !x.starts_with(p.data_root.join("agent"))));
+            assert!(!plan.contains(&p.data_root) && !plan.contains(&p.legacy_dir) && !plan.contains(&p.marker_dir));
+        }
         p.log_dir = p.data_root.join("local/logs");
+        let plan = plan(&p);
         assert_eq!(plan.len(), plan.iter().collect::<std::collections::HashSet<_>>().len());
     }
 
@@ -208,6 +222,10 @@ mod tests {
     fn old_service_json_does_not_come_back_through_prepare() {
         let t = tempfile::tempdir().unwrap();
         let p = setup(t.path());
+        // 对照：不清除时 prepare 会把旧的 service.json 拷回来
+        let control = t.path().join("control");
+        rapp_net::datadir::prepare(&control, &p.legacy_dir).unwrap();
+        assert!(rapp_net::config::local(&control).join("service.json").exists());
         assert!(run(&p).is_empty());
         rapp_net::datadir::prepare(&p.data_root, &p.legacy_dir).unwrap();
         assert!(!rapp_net::config::local(&p.data_root).join("service.json").exists());
