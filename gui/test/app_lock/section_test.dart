@@ -177,6 +177,21 @@ void main() {
     },
   );
 
+  testWidgets(
+    'turning it on where the public mark is sets it up as public, not as your own',
+    (tester) async {
+      final (rig, _) = await _section(
+        tester,
+        status: lockEvent('skipped', owner: 'skipped', after: 0, public: true),
+      );
+      await tester.tap(find.byType(Switch));
+      await _settle(tester);
+      await _enter(tester, '5678');
+      await _enter(tester, '5678');
+      expect(rig.setups.single, containsPair('owner', 'public'));
+    },
+  );
+
   testWidgets('改密码: the old one, then the new one twice', (tester) async {
     final (rig, _) = await _section(tester);
     await tester.tap(find.text('改密码'));

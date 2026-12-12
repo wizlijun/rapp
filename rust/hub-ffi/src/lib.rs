@@ -415,6 +415,22 @@ mod tests {
     }
 
     #[test]
+    fn the_hub_holds_its_lock_file_from_start_to_stop() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(start(home.path()), 0);
+        assert_eq!(send(r#"{"cmd":"hosts"}"#), 0);
+        assert!(wait_for(|l| l.contains(r#""event":"hosts""#), Duration::from_secs(5)));
+        assert!(rapp_applock::hublock::held(home.path()), "held while it runs");
+        rapp_hub_stop();
+        let end = Instant::now() + Duration::from_secs(5);
+        while rapp_applock::hublock::held(home.path()) {
+            assert!(Instant::now() < end, "let go after the stop");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
     fn start_that_panics_answers_minus_4() {
         let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();

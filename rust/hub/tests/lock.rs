@@ -155,6 +155,66 @@ async fn status_setup_and_check() {
 }
 
 #[tokio::test]
+async fn a_wiped_public_device_stays_public_until_the_password_says_otherwise() {
+    let d = dirs();
+    // What a wipe leaves: no lock record, the public mark.
+    rapp_applock::wipe::set_public(&d.cfg, true).unwrap();
+    let mut h = start(&d, false);
+    let ev = h.ask(json!({"cmd":"lock_status"})).await;
+    assert_eq!(
+        (ev["state"].as_str(), ev["public"].as_bool()),
+        (Some("none"), Some(true))
+    );
+    for (owner, pin) in [("mine", json!("hunter22")), ("skipped", Value::Null)] {
+        let ev = h
+            .ask(json!({"cmd":"lock_setup","owner":owner,"pin":pin}))
+            .await;
+        assert_eq!(
+            ev["error"], "这台是公共电脑，先设密码，再在设置里改",
+            "{owner}"
+        );
+        assert!(public(&d.cfg), "{owner}: the mark stays");
+    }
+    assert_eq!(h.ask(json!({"cmd":"lock_status"})).await["state"], "none");
+    let ev = h
+        .ask(json!({"cmd":"lock_setup","owner":"public","pin":"hunter22"}))
+        .await;
+    assert_eq!(
+        (ev["owner"].as_str(), ev["public"].as_bool()),
+        (Some("public"), Some(true))
+    );
+    // Only the password takes it away.
+    let (done, _) = h
+        .done(json!({"cmd":"lock_owner","owner":"mine","pin":"wrong-pin"}))
+        .await;
+    assert_eq!(done["ok"], false);
+    assert!(public(&d.cfg));
+    let (done, lock) = h
+        .done(json!({"cmd":"lock_owner","owner":"mine","pin":"hunter22"}))
+        .await;
+    assert_eq!(
+        (done["ok"].as_bool(), lock["public"].as_bool()),
+        (Some(true), Some(false))
+    );
+    assert!(!public(&d.cfg));
+}
+
+#[tokio::test]
+async fn the_hub_holds_its_lock_file_while_it_runs() {
+    let d = dirs();
+    let local = d.root.join("local");
+    let mut h = start(&d, false);
+    h.ask(json!({"cmd":"lock_status"})).await;
+    assert!(rapp_applock::hublock::held(&local));
+    drop(h);
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while rapp_applock::hublock::held(&local) {
+        assert!(std::time::Instant::now() < end, "let go once the hub ends");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
 async fn two_checks_sent_together_are_two_checks() {
     let d = dirs();
     let mut h = start(&d, false);
@@ -415,7 +475,10 @@ async fn setup_is_refused_where_a_lock_is_already_there() {
         std::fs::read_dir(d.root.join("local"))
             .unwrap()
             .map(|e| e.unwrap().path())
-            .filter(|p| p.file_name().unwrap().to_string_lossy().contains("lock"))
+            .filter(|p| {
+                let n = p.file_name().unwrap().to_string_lossy().into_owned();
+                n.contains("lock") && n != rapp_applock::hublock::FILE
+            })
             .collect::<Vec<_>>()
     };
     let files = file();

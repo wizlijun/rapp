@@ -326,7 +326,95 @@ void main() {
     expect(wipes, 1);
   });
 
+  group('a hub that does not answer', () {
+    testWidgets('no status for 5 s: only 退出, and an answer brings it back', (
+      tester,
+    ) async {
+      var quits = 0;
+      final rig = LockRig();
+      final lock = rig.lock();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: themeDataFor(RappTheme.matrix),
+          builder: (context, nav) =>
+              LockGate(lock: lock, onQuit: () => quits++, child: nav!),
+          home: const Scaffold(body: Text('里面')),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 4));
+      expect(find.text(hubStuckText), findsNothing);
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text(hubStuckText), findsOneWidget);
+      expect(find.text('输入密码'), findsNothing);
+      await tester.tap(find.text('退出'));
+      expect(quits, 1);
+      expect(lock.blocked, true, reason: 'nothing opens');
+      await lock.refresh();
+      await tester.pump();
+      expect(find.text(hubStuckText), findsNothing);
+      expect(find.text('输入密码'), findsOneWidget);
+    });
+
+    testWidgets('a check out for 10 s: only 退出, until the hub answers', (
+      tester,
+    ) async {
+      final (rig, lock) = await _locked(tester);
+      await _type(tester, '9999');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(seconds: 9));
+      expect(find.text(hubStuckText), findsNothing);
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text(hubStuckText), findsOneWidget);
+      expect(find.text('退出'), findsOneWidget);
+      expect(lock.blocked, true);
+      rig.answer('wrong', left: 4);
+      await _answered(tester);
+      expect(find.text(hubStuckText), findsNothing);
+      expect(find.byKey(const ValueKey('pin')), findsOneWidget);
+      expect(find.text('密码不对，再试一次'), findsOneWidget);
+    });
+  });
+
   group('first run', () {
+    testWidgets(
+      'a public device (its mark outlives the wipe) asks no question and sets up as public',
+      (tester) async {
+        final (rig, _) = await _locked(
+          tester,
+          status: lockEvent('none', owner: null, after: 0, public: true),
+          disableAnimations: true,
+        );
+        expect(find.text('这是谁的电脑？'), findsNothing);
+        expect(find.text('以后再说'), findsNothing);
+        expect(find.text('设一个密码（4 到 20 个字符）'), findsOneWidget);
+        for (var i = 0; i < 2; i++) {
+          await _type(tester, '5678');
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await tester.pump();
+        }
+        await tester.pump();
+        expect(rig.setups.single, containsPair('owner', 'public'));
+      },
+    );
+
+    testWidgets('no device ID yet: says to wait a few seconds', (tester) async {
+      final (rig, _) = await _locked(
+        tester,
+        status: lockEvent('none', owner: null, after: 0),
+      );
+      rig.setupError = '这台还没有设备 ID';
+      await tester.tap(find.text('我自己的'));
+      await tester.pump();
+      for (var i = 0; i < 2; i++) {
+        await _type(tester, '5678');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+      }
+      await _answered(tester);
+      expect(find.text('这台还在准备，稍等几秒再试'), findsOneWidget);
+      expect(find.text('这台还没有设备 ID'), findsNothing);
+    });
+
     testWidgets(
       'asks whose computer; 以后再说 sets skipped and the lock never shows again',
       (tester) async {

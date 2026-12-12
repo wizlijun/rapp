@@ -190,6 +190,8 @@ where
     opts.log.event(Lvl::Info, "hub_start", json!({"version": env!("CARGO_PKG_VERSION")}));
     rapp_net::log::forward_lib_warnings(opts.log.clone());
     let (map_ports, presence_every) = (opts.map_ports, opts.presence_every);
+    // Held as long as this hub runs: `rapp wipe` sees the app is open and deletes nothing under it (app-lock R13).
+    let _running = lock::hold_running(&opts.home, &opts.log);
     let hub = build(opts, output)?;
     let maps = map_ports.map(|range| {
         let p = ports::start(&hub, range);

@@ -121,6 +121,9 @@ class AppLock extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// A password check (or a face or fingerprint pass) is out with the hub, not answered yet.
+  bool get checking => _checking != null;
+
   /// Checks [pin] with the hub. While one check is out, another submit gets that same answer and sends nothing.
   Future<LockChecked> submit(String pin) =>
       _checking ??= _check(pin).whenComplete(() => _checking = null);
@@ -177,9 +180,10 @@ class AppLock extends ChangeNotifier {
   // ---- 设置. Each takes the password; a wrong one (or one during a wait) answers `ok` false and changes nothing.
   // Face or fingerprint never stands in for it.
 
-  /// Sets a lock where there was none (「以后再说」 before), as your own; it is open, since 设置 is.
+  /// Sets a lock where there was none (「以后再说」 before), as your own, or as a public one where the public mark is (it
+  /// only goes with the password); it is open, since 设置 is.
   Future<LockStatus> turnOn(String pin) async {
-    final s = await _hub.lockSetup('mine', pin);
+    final s = await _hub.lockSetup(public ? 'public' : 'mine', pin);
     _open = true;
     await refresh();
     return s;

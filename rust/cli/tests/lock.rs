@@ -202,6 +202,47 @@ fn wipe_yes_with_no_service_wipes_and_says_so() {
     assert!(!t.path().join("rapp/local").exists());
 }
 
+fn wipe_result(h: &Path) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(marker_dir(h).join("wipe-result.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn a_wipe_writes_down_how_it_ended() {
+    let t = home();
+    let h = t.path();
+    assert_eq!(rapp(h, &["wipe", "--yes"], "").0, 0);
+    assert_eq!(
+        wipe_result(h),
+        serde_json::json!({"ok": true, "failures": []})
+    );
+}
+
+#[test]
+fn a_wipe_while_the_app_is_open_deletes_nothing() {
+    let t = home();
+    let h = t.path();
+    let _app = rapp_applock::hublock::hold(&h.join("rapp/local")).unwrap();
+    let (code, _, err) = rapp(h, &["wipe", "--yes"], "");
+    assert_eq!(code, 1, "{err}");
+    assert_eq!(err.trim(), "先退出 rApp 再清除");
+    assert!(h.join("rapp/local/service.json").exists());
+    assert_eq!(
+        wipe_result(h),
+        serde_json::json!({"ok": false, "failures": ["先退出 rApp 再清除"]})
+    );
+}
+
+#[test]
+fn set_on_a_public_device_sets_it_up_as_public() {
+    let t = home();
+    let h = t.path();
+    // What a wipe leaves: the public mark, no lock.
+    rapp_applock::wipe::set_public(&marker_dir(h), true).unwrap();
+    assert_eq!(rapp(h, &["lock", "set"], "hunter22\nhunter22\n").0, 0);
+    assert_eq!(rapp(h, &["lock"], "").1.trim(), "这台有锁，是公共电脑。");
+    assert!(marker_dir(h).join("public").is_file());
+}
+
 #[test]
 fn json_mode_prints_one_object_even_with_a_weak_password_reminder() {
     let t = home();

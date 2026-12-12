@@ -2,6 +2,7 @@
 // phone or tablet away too long, the last wrong password on a public computer. The wiping itself is Rust's: a computer
 // hands over to `rapp wipe --yes`, a phone's in-app hub does it. Here: what the system keeps, the order, the way out.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -57,6 +58,30 @@ Future<void> startWipe({
   await wipe();
   exit();
 }
+
+/// How the last `rapp wipe` ended: the command runs on after the app quit and writes `wipe-result.json` into
+/// [markerDir]. What it could not do, or null when it finished or there is nothing (an unreadable one too). The file
+/// goes once read, so it is said once.
+List<String>? takeWipeResult(String markerDir) {
+  final f = File('$markerDir${Platform.pathSeparator}wipe-result.json');
+  if (!f.existsSync()) return null;
+  Object? v;
+  try {
+    v = jsonDecode(f.readAsStringSync());
+  } catch (_) {
+    v = null;
+  }
+  try {
+    f.deleteSync();
+  } catch (_) {}
+  if (v is! Map || v['ok'] != false) return null;
+  final failures = v['failures'];
+  final left = failures is List ? [for (final x in failures) '$x'] : <String>[];
+  return left.isEmpty ? ['原因没有记下'] : left;
+}
+
+/// What the app says at its start when the last wipe did not finish.
+String lastWipeText(List<String> left) => '上次没清完：${left.join('；')}';
 
 typedef StartDetached = Future<void> Function(String exe, List<String> args);
 

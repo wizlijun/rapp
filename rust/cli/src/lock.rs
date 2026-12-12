@@ -112,8 +112,12 @@ fn read_line() -> Result<String, String> {
     }
 }
 
-/// An interrupted wipe is finished before anything else: it is not done while it leaves things behind.
+/// An interrupted wipe is finished before anything else: it is not done while it leaves things behind. Not under a
+/// running app: it says to quit it first.
 fn finish_interrupted(out: &Out, marker_dir: &Path) {
+    if wipe::marked(marker_dir) && rapp_applock::hublock::held(&ipc::local_dir()) {
+        out.fail("failed", QUIT_APP, None);
+    }
     if let Some(left) = wipe::resume_if_marked(marker_dir) {
         if !left.is_empty() {
             out.fail_with(
@@ -190,6 +194,15 @@ pub async fn run(what: What, json: bool) {
     }
 }
 
+/// Whose a device set up from nothing is: public where the public mark is, else yours.
+fn first_owner(marker_dir: &Path) -> Owner {
+    if wipe::is_public(marker_dir) {
+        Owner::Public
+    } else {
+        Owner::Mine
+    }
+}
+
 async fn set(out: &Out, lock: &Lock, st: &Status, marker_dir: &Path) -> ! {
     let old = match st.state {
         State::None | State::Skipped => None,
@@ -206,7 +219,10 @@ async fn set(out: &Out, lock: &Lock, st: &Status, marker_dir: &Path) -> ! {
     }
     let done = match &old {
         Some(old) => lock.change(old, &new),
-        None => lock.setup(Owner::Mine, Some(&new)).map(|()| Checked::Open),
+        // A public computer (its mark outlives a wipe) is set up as one again; `rapp lock public off` changes that.
+        None => lock
+            .setup(first_owner(marker_dir), Some(&new))
+            .map(|()| Checked::Open),
     };
     match done {
         // The reminder rides along: in words on stderr, or as `warn` in the one JSON result.
@@ -276,6 +292,9 @@ pub async fn wipe(yes: bool, json: bool) {
 }
 
 const OLD_SERVICE: &str = "后台服务版本太旧，先升级 rApp 再清除";
+const QUIT_APP: &str = "先退出 rApp 再清除";
+/// How long the app's hub gets to let go of its lock: the app stops it just before it starts `rapp wipe`.
+const APP_GONE: Duration = Duration::from_secs(8);
 const NOT_FINISHED: &str = "后台服务没清完，再运行一次 rapp wipe";
 const HUNG: &str = "后台服务没有回应，先退出 rApp 再试";
 const SERVICE_TIMEOUT: &str = "后台服务没在 30 秒内清完";
@@ -287,16 +306,33 @@ enum Wiped {
     Refused(String),
 }
 
+/// The app's hub still holds its lock after `wait` (tried every 100 ms): the app is open.
+async fn app_open(local: &Path, wait: Duration) -> bool {
+    let end = std::time::Instant::now() + wait;
+    loop {
+        if !rapp_applock::hublock::held(local) {
+            return false;
+        }
+        if std::time::Instant::now() >= end {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 /// The running service wipes itself (it must stop first: it would migrate the old data back); with none
-/// running, this does it. Nothing is ever deleted here while a service answers or sits there silent.
+/// running, this does it. Nothing is ever deleted here while a service answers or sits there silent, or while the
+/// app is open (its hub holds `hub.lock`; `app_wait` is how long it gets to let go).
 /// `ask` is how long the service gets to take the command, `wait` how long to stop and wipe.
 async fn wipe_core(
     local: &Path,
     p: &Places,
-    ask: Duration,
-    wait: Duration,
+    (app_wait, ask, wait): (Duration, Duration, Duration),
     keychain: impl Fn() -> Vec<String>,
 ) -> Wiped {
+    if app_open(local, app_wait).await {
+        return Wiped::Refused(QUIT_APP.into());
+    }
     let token = std::fs::read_to_string(local.join("ipc.token")).ok();
     let id = device_id(local);
     let mut left = match ipc::call_why(local, json!({"cmd": "wipe"}), ask).await {
@@ -329,17 +365,24 @@ async fn wipe_core(
 }
 
 /// `wrong_pin`: the wipe is the fifth wrong password's; it is done, and the exit still says the password was wrong.
+/// How it ended is also written down for the app's next start (the app starts this and quits, so nobody reads it).
 async fn do_wipe(out: &Out, marker_dir: &Path, wrong_pin: bool) -> ! {
     let local = ipc::local_dir();
-    match wipe_core(
+    let got = wipe_core(
         &local,
         &places(marker_dir),
-        CALL,
-        SERVICE_DONE,
+        (APP_GONE, CALL, SERVICE_DONE),
         forget_unlock,
     )
-    .await
-    {
+    .await;
+    let failures = match &got {
+        Wiped::Refused(why) => vec![why.clone()],
+        Wiped::Left(left) => left.clone(),
+    };
+    if let Err(e) = wipe::write_result(marker_dir, &failures) {
+        out.progress(&format!("没能记下清除结果：{e:#}"));
+    }
+    match got {
         Wiped::Refused(why) => out.fail("failed", &why, None),
         Wiped::Left(left) if left.is_empty() && wrong_pin => out.fail_with(
             "wrong_pin",
@@ -617,8 +660,11 @@ mod tests {
         let got = wipe_core(
             &local,
             &p,
-            Duration::from_secs(5),
-            Duration::from_secs(5),
+            (
+                Duration::ZERO,
+                Duration::from_secs(5),
+                Duration::from_secs(5),
+            ),
             || {
                 asked.set(asked.get() + 1);
                 Vec::new()
@@ -646,8 +692,11 @@ mod tests {
             let got = wipe_core(
                 &local,
                 &p,
-                Duration::from_secs(5),
-                Duration::from_secs(5),
+                (
+                    Duration::ZERO,
+                    Duration::from_secs(5),
+                    Duration::from_secs(5),
+                ),
                 || panic!("no keychain"),
             )
             .await;
@@ -665,8 +714,11 @@ mod tests {
         let got = wipe_core(
             &local,
             &p,
-            Duration::from_secs(5),
-            Duration::from_millis(600),
+            (
+                Duration::ZERO,
+                Duration::from_secs(5),
+                Duration::from_millis(600),
+            ),
             || panic!("no keychain"),
         )
         .await;
@@ -682,8 +734,11 @@ mod tests {
         let got = wipe_core(
             &local,
             &p,
-            Duration::from_secs(1),
-            Duration::from_secs(1),
+            (
+                Duration::ZERO,
+                Duration::from_secs(1),
+                Duration::from_secs(1),
+            ),
             Vec::new,
         )
         .await;
@@ -709,8 +764,11 @@ mod tests {
         let got = wipe_core(
             &local,
             &p,
-            Duration::from_secs(1),
-            Duration::from_secs(1),
+            (
+                Duration::ZERO,
+                Duration::from_secs(1),
+                Duration::from_secs(1),
+            ),
             Vec::new,
         )
         .await;
@@ -727,8 +785,11 @@ mod tests {
         let got = wipe_core(
             &local,
             &p,
-            Duration::from_millis(500),
-            Duration::from_secs(1),
+            (
+                Duration::ZERO,
+                Duration::from_millis(500),
+                Duration::from_secs(1),
+            ),
             || panic!("no keychain"),
         )
         .await;
@@ -746,8 +807,11 @@ mod tests {
         let got = wipe_core(
             &local,
             &p,
-            Duration::from_secs(5),
-            Duration::from_secs(5),
+            (
+                Duration::ZERO,
+                Duration::from_secs(5),
+                Duration::from_secs(5),
+            ),
             || panic!("no keychain"),
         )
         .await;
@@ -772,8 +836,11 @@ mod tests {
         let got = wipe_core(
             &local,
             &p,
-            Duration::from_secs(5),
-            Duration::from_secs(5),
+            (
+                Duration::ZERO,
+                Duration::from_secs(5),
+                Duration::from_secs(5),
+            ),
             || panic!("no keychain"),
         )
         .await;
@@ -781,6 +848,71 @@ mod tests {
             matches!(got, Wiped::Refused(ref m) if m.starts_with("后台服务没清完")),
             "{got:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn an_open_app_is_never_wiped_under() {
+        let t = tempfile::tempdir().unwrap();
+        let p = here(t.path());
+        let local = p.data_root.join("local");
+        let _app = rapp_applock::hublock::hold(&local).unwrap();
+        let got = wipe_core(
+            &local,
+            &p,
+            (
+                Duration::from_millis(300),
+                Duration::from_secs(1),
+                Duration::from_secs(1),
+            ),
+            || panic!("no keychain"),
+        )
+        .await;
+        assert_eq!(got, Wiped::Refused(QUIT_APP.into()));
+        assert!(local.join("service.json").exists());
+    }
+
+    #[tokio::test]
+    async fn an_app_that_just_stopped_is_waited_for() {
+        let t = tempfile::tempdir().unwrap();
+        let p = here(t.path());
+        let local = p.data_root.join("local");
+        let app = rapp_applock::hublock::hold(&local).unwrap();
+        // The app stops its hub right before it starts `rapp wipe`: the hub lets go a moment later.
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(app);
+        });
+        let got = wipe_core(
+            &local,
+            &p,
+            (
+                Duration::from_secs(5),
+                Duration::from_secs(1),
+                Duration::from_secs(1),
+            ),
+            Vec::new,
+        )
+        .await;
+        assert_eq!(got, Wiped::Left(vec![]));
+        assert!(!local.exists());
+    }
+
+    #[test]
+    fn a_device_set_up_from_nothing_is_public_where_the_mark_is() {
+        let t = tempfile::tempdir().unwrap();
+        let cfg = t.path().join("cfg");
+        assert_eq!(first_owner(&cfg), Owner::Mine);
+        wipe::set_public(&cfg, true).unwrap();
+        assert_eq!(first_owner(&cfg), Owner::Public);
+        // What `rapp lock set` then saves.
+        let local = t.path().join("local");
+        let lock = Lock::new(&local, "111").with_params(rapp_applock::Params {
+            m_kib: 64,
+            t: 1,
+            p: 1,
+        });
+        lock.setup(first_owner(&cfg), Some("hunter22")).unwrap();
+        assert_eq!(lock.status().owner, Some(Owner::Public));
     }
 
     #[test]

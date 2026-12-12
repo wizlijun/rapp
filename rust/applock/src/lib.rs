@@ -1,5 +1,6 @@
 //! 应用锁：锁记录和密码。纯同步代码，无网络、无界面。
 
+pub mod hublock;
 pub mod pin;
 pub mod record;
 pub mod rules;

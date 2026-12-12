@@ -202,6 +202,8 @@ Future<void> main(List<String> args) async {
       windowFront: WindowFront(),
       log: stderr.writeln);
   mainState = state;
+  // `rapp wipe` runs on after the app quit (清除并退出, a public computer closed): what it could not do is said now.
+  if (takeWipeResult(platformConfigDir(env, os)) case final left?) state.say(lastWipeText(left));
   // The app lock (app-lock spec): the hub keeps its rules; while it is locked nothing goes to a remote. Without a hub
   // there is nothing to check a password with, and nothing to reach either.
   final appLock = hub == null ? null : AppLock(hub, touch: false, auth: defaultSystemAuth());

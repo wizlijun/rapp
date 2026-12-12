@@ -15,6 +15,26 @@ use std::path::Path;
 use std::sync::Arc;
 
 const NO_ID: &str = "这台还没有设备 ID";
+/// A device with the public mark (a wiped public computer) is set up as public again; only the password changes that.
+const STAYS_PUBLIC: &str = "这台是公共电脑，先设密码，再在设置里改";
+
+/// This hub's hold on `<home>/hub.lock` for its whole run. One it cannot take (another hub holds it) is only logged.
+pub(crate) fn hold_running(
+    home: &Path,
+    log: &rapp_net::log::Log,
+) -> Option<rapp_applock::hublock::Held> {
+    match rapp_applock::hublock::hold(home) {
+        Ok(h) => Some(h),
+        Err(e) => {
+            log.event(
+                rapp_net::log::Lvl::Warn,
+                "hub_lock",
+                json!({"error": e.to_string()}),
+            );
+            None
+        }
+    }
+}
 
 /// The device ID the lock is tied to: `id` in `<local>/service.json`.
 fn device_id(local: &Path) -> Option<String> {
@@ -248,9 +268,13 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Opti
             if !matches!(before.state, State::None | State::Skipped) {
                 bail!("锁已经设过了");
             }
+            let was_public = hub.public();
+            // The public mark is the one truth (it outlives a wipe): leaving it takes the password, in `lock_owner`.
+            if was_public && owner != Owner::Public {
+                bail!(STAYS_PUBLIC);
+            }
             let id = device_id(&home).context(NO_ID)?;
             let lock = Lock::new(&home, &id);
-            let was_public = hub.public();
             // Public on: the mark first, so a failure leaves the device refusing visitors, not unmarked.
             if owner == Owner::Public {
                 hub.set_public(true)?;
@@ -261,9 +285,6 @@ pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Opti
                     let _ = hub.set_public(false);
                 }
                 return Err(e);
-            }
-            if owner != Owner::Public {
-                hub.set_public(false)?;
             }
             let st = lock_of(hub)?.status();
             let mut ev = lock_event(&st, hub);

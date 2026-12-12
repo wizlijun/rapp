@@ -50,13 +50,49 @@ fn marker(dir: &Path) -> PathBuf {
     dir.join(WIPING)
 }
 
+/// The marker is on disk before anything is deleted: the file and the rename are synced, so a power cut in the
+/// middle of the wipe still finds it.
 fn write_marker(p: &Places) -> Result<()> {
     std::fs::create_dir_all(&p.marker_dir)
         .with_context(|| format!("create {}", p.marker_dir.display()))?;
     let tmp = p.marker_dir.join("wiping.json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec(p)?)?;
+    write_synced(&tmp, &serde_json::to_vec(p)?)?;
     std::fs::rename(&tmp, marker(&p.marker_dir))?;
+    sync_dir(&p.marker_dir)?;
     Ok(())
+}
+
+fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::File::create(path)?;
+    f.write_all(bytes)?;
+    f.sync_all()
+}
+
+/// A rename is durable once its directory is synced (Unix; Windows has no handle on a directory for this).
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    std::fs::File::open(dir)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
+
+/// A wipe was started and has not finished (its marker is there).
+pub fn marked(marker_dir: &Path) -> bool {
+    marker(marker_dir).exists()
+}
+
+const RESULT: &str = "wipe-result.json";
+
+/// How the last `rapp wipe` ended, for the app to say at its next start (the command runs on after the app quit,
+/// so nobody sees its output). `failures` empty: done.
+pub fn write_result(marker_dir: &Path, failures: &[String]) -> Result<()> {
+    std::fs::create_dir_all(marker_dir)
+        .with_context(|| format!("create {}", marker_dir.display()))?;
+    let body = serde_json::json!({"ok": failures.is_empty(), "failures": failures});
+    let path = marker_dir.join(RESULT);
+    std::fs::write(&path, body.to_string()).with_context(|| format!("write {}", path.display()))
 }
 
 /// 写标记 → 删 → 删标记。返回没删掉的（人话）；有没删掉的就留着标记，下次接着清。
@@ -392,6 +428,35 @@ mod tests {
         put(&p.marker_dir.join(IN_USE), "1");
         set_public(&p.marker_dir, false).unwrap();
         assert!(!in_use(&p.marker_dir));
+    }
+
+    #[test]
+    fn marked_while_a_wipe_is_unfinished() {
+        let t = tempfile::tempdir().unwrap();
+        let p = setup(t.path());
+        assert!(!marked(&p.marker_dir));
+        write_marker(&p).unwrap();
+        assert!(marked(&p.marker_dir));
+        assert!(!p.marker_dir.join("wiping.json.tmp").exists());
+        assert!(run(&p).is_empty());
+        assert!(!marked(&p.marker_dir));
+    }
+
+    #[test]
+    fn the_result_says_ok_or_what_was_left() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("cfg");
+        write_result(&dir, &[]).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join(RESULT)).unwrap()).unwrap();
+        assert_eq!(v, serde_json::json!({"ok": true, "failures": []}));
+        write_result(&dir, &["a 没能删掉".to_string()]).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join(RESULT)).unwrap()).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"ok": false, "failures": ["a 没能删掉"]})
+        );
     }
 
     #[test]

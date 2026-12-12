@@ -26,6 +26,38 @@ class _Store extends UnlockStore {
 }
 
 void main() {
+  group('takeWipeResult', () {
+    late Directory dir;
+    setUp(() => dir = Directory.systemTemp.createTempSync('wipe-result'));
+    tearDown(() => dir.deleteSync(recursive: true));
+    File result() =>
+        File('${dir.path}${Platform.pathSeparator}wipe-result.json');
+
+    test('none, or a finished one: nothing to say', () {
+      expect(takeWipeResult(dir.path), isNull);
+      result().writeAsStringSync('{"ok":true,"failures":[]}');
+      expect(takeWipeResult(dir.path), isNull);
+      expect(result().existsSync(), isFalse, reason: 'read once');
+    });
+
+    test('one that did not finish: what was left, said once', () {
+      result().writeAsStringSync(
+        '{"ok":false,"failures":["先退出 rApp 再清除","钥匙串没删掉"]}',
+      );
+      final left = takeWipeResult(dir.path);
+      expect(left, ['先退出 rApp 再清除', '钥匙串没删掉']);
+      expect(lastWipeText(left!), '上次没清完：先退出 rApp 再清除；钥匙串没删掉');
+      expect(result().existsSync(), isFalse);
+      expect(takeWipeResult(dir.path), isNull);
+    });
+
+    test('an unreadable one goes and says nothing', () {
+      result().writeAsStringSync('{half');
+      expect(takeWipeResult(dir.path), isNull);
+      expect(result().existsSync(), isFalse);
+    });
+  });
+
   group('startWipe', () {
     test(
       'a computer: forgets the passwords, stops, hands over to rapp wipe --yes, then quits',

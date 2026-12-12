@@ -19,6 +19,10 @@ class FirstRun extends StatefulWidget {
 
 const _setPrompt = '设一个密码（4 到 20 个字符）';
 
+/// The hub's words when the device has no ID yet (its service is still starting), and what this screen says then.
+const _noId = '这台还没有设备 ID';
+const preparingText = '这台还在准备，稍等几秒再试';
+
 class _FirstRunState extends State<FirstRun> {
   String? _owner,
       _first,
@@ -30,6 +34,10 @@ class _FirstRunState extends State<FirstRun> {
       _face = false; // face or fingerprint may be turned on now
 
   AppLock get _lock => widget.lock;
+
+  /// Whose device: asked, except on a public one (its mark outlives a wipe), which is set up as public again without
+  /// the question; only the password changes that later, in 设置.
+  String? get _whose => _owner ?? (_lock.public ? 'public' : null);
 
   Future<void> _skip() async {
     if (_busy) return;
@@ -64,9 +72,10 @@ class _FirstRunState extends State<FirstRun> {
       return true;
     }
     try {
-      final s = await _lock.setup(_owner!, pin);
+      final owner = _whose!;
+      final s = await _lock.setup(owner, pin);
       // Not on a public computer; and only where the system has one to ask.
-      final ask = _owner != 'public' && await _lock.auth.available();
+      final ask = owner != 'public' && await _lock.auth.available();
       final face = ask && await _lock.auth.hasFace();
       if (!mounted) return false;
       setState(() {
@@ -77,11 +86,11 @@ class _FirstRunState extends State<FirstRun> {
       });
       if (s.warn == null) _afterWarn();
       return false;
-    } on HubException {
+    } on HubException catch (e) {
       if (mounted) {
         setState(() {
           _first = null;
-          _note = _setPrompt;
+          _note = e.message == _noId ? preparingText : _setPrompt;
         });
       }
       return true;
@@ -151,7 +160,7 @@ class _FirstRunState extends State<FirstRun> {
         ),
       );
     }
-    if (_owner == null) {
+    if (_whose == null) {
       final pc = _lock.touch ? '设备' : '电脑';
       return Center(
         child: Padding(

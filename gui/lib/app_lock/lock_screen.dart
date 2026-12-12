@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -10,6 +11,12 @@ import 'first_run.dart';
 import 'lock_keypad.dart';
 import 'pin_input.dart';
 import 'wipe_flow.dart';
+
+/// What the lock screen says when the hub never answers: no status after [noStatusAfter], or a check out longer than
+/// [slowCheckAfter]. Nothing opens then; only 退出.
+const hubStuckText = '连不上 rApp 的后台，退出再开试试';
+const noStatusAfter = Duration(seconds: 5);
+const slowCheckAfter = Duration(seconds: 10);
 
 /// How long the doors take to part when the lock opens: none when the system asks for less motion.
 Duration unlockDuration(BuildContext context) =>
@@ -27,6 +34,7 @@ class LockGate extends StatelessWidget {
     required this.child,
     this.onForgot,
     this.onWipe,
+    this.onQuit,
   });
 
   final AppLock lock;
@@ -34,6 +42,9 @@ class LockGate extends StatelessWidget {
 
   /// 「忘了密码」 and 「清除并退出」 / 「清除本机数据」: the wipe flow is not here.
   final VoidCallback? onForgot, onWipe;
+
+  /// 「退出」 when the hub does not answer; null: the process exits.
+  final VoidCallback? onQuit;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -56,6 +67,7 @@ class LockGate extends StatelessWidget {
             blocked: blocked,
             onForgot: onForgot,
             onWipe: onWipe,
+            onQuit: onQuit,
           ),
         ],
       );
@@ -70,11 +82,12 @@ class _Cover extends StatefulWidget {
     required this.blocked,
     this.onForgot,
     this.onWipe,
+    this.onQuit,
   });
 
   final AppLock lock;
   final bool blocked;
-  final VoidCallback? onForgot, onWipe;
+  final VoidCallback? onForgot, onWipe, onQuit;
 
   @override
   State<_Cover> createState() => _CoverState();
@@ -116,6 +129,7 @@ class _CoverState extends State<_Cover> with SingleTickerProviderStateMixin {
         lock: widget.lock,
         onForgot: widget.onForgot,
         onWipe: widget.onWipe,
+        onQuit: widget.onQuit,
       );
     }
     return AnimatedBuilder(
@@ -152,10 +166,19 @@ class _CoverState extends State<_Cover> with SingleTickerProviderStateMixin {
 /// The lock screen: the first-run question, the password, a wait, or an unreadable lock. Everything it shows comes
 /// from [lock]; [onWipe] hands over to the wipe flow, and so does [onForgot] once 忘了密码's question is answered yes.
 class LockScreen extends StatefulWidget {
-  const LockScreen({super.key, required this.lock, this.onForgot, this.onWipe});
+  const LockScreen({
+    super.key,
+    required this.lock,
+    this.onForgot,
+    this.onWipe,
+    this.onQuit,
+  });
 
   final AppLock lock;
   final VoidCallback? onForgot, onWipe;
+
+  /// 「退出」 when the hub does not answer ([hubStuckText]); null: the process exits.
+  final VoidCallback? onQuit;
 
   @override
   State<LockScreen> createState() => _LockScreenState();
@@ -171,15 +194,40 @@ class _LockScreenState extends State<LockScreen> {
           false; // the system can ask face or fingerprint (and it is a face)
   bool _autoDone = false; // the system's own prompt came up by itself once
   bool _quickBusy = false;
+  // The hub has not answered for a while: no status since the screen came up, or a check out too long.
+  bool _noStatusLong = false, _checkLong = false;
+  Timer? _noStatus, _slowCheck;
 
   AppLock get _lock => widget.lock;
+
+  /// The hub is not answering: nothing can open the lock, only 退出 helps.
+  bool get _stuck =>
+      (_noStatusLong && _lock.status == null) || (_checkLong && _lock.checking);
 
   @override
   void initState() {
     super.initState();
     _lock.addListener(_changed);
     _syncTick();
+    _noStatus = Timer(noStatusAfter, () {
+      if (mounted) setState(() => _noStatusLong = true);
+    });
     unawaited(_probe());
+  }
+
+  void _checkDone() {
+    _slowCheck?.cancel();
+    _slowCheck = null;
+    if (_checkLong && mounted) setState(() => _checkLong = false);
+  }
+
+  /// A check went out: after [slowCheckAfter] still out, the hub is not answering.
+  void _watchCheck() {
+    _slowCheck?.cancel();
+    _checkLong = false;
+    _slowCheck = Timer(slowCheckAfter, () {
+      if (mounted) setState(() => _checkLong = true);
+    });
   }
 
   Future<void> _probe() async {
@@ -221,7 +269,14 @@ class _LockScreenState extends State<LockScreen> {
     _quickBusy = true;
     try {
       if (!await _lock.auth.confirm('解锁 rApp')) return;
-      if (mounted) await _lock.quickPassed();
+      if (mounted) {
+        _watchCheck();
+        try {
+          await _lock.quickPassed();
+        } finally {
+          _checkDone();
+        }
+      }
     } on HubException {
       // The password field stays.
     } finally {
@@ -243,6 +298,8 @@ class _LockScreenState extends State<LockScreen> {
   @override
   void dispose() {
     _tick?.cancel();
+    _noStatus?.cancel();
+    _slowCheck?.cancel();
     _lock.removeListener(_changed);
     super.dispose();
   }
@@ -278,10 +335,13 @@ class _LockScreenState extends State<LockScreen> {
 
   Future<bool> _submit(String pin) async {
     final LockChecked r;
+    _watchCheck();
     try {
       r = await _lock.submit(pin);
     } on HubException {
       return false;
+    } finally {
+      _checkDone();
     }
     if (mounted) {
       setState(() => _note = r.result == 'wrong' ? '密码不对，再试一次' : null);
@@ -299,14 +359,21 @@ class _LockScreenState extends State<LockScreen> {
       // A wipe due or failed: no password any more, only the way out.
       body = _WayOut(
         failed == null ? '正在清除…' : '没清掉：$failed',
-        onWipe: widget.onWipe,
+        action: '清除本机数据',
+        onTap: widget.onWipe,
+      );
+    } else if (_stuck) {
+      body = _WayOut(
+        hubStuckText,
+        action: '退出',
+        onTap: widget.onQuit ?? () => exit(0),
       );
     } else if (s == null) {
       body = const SizedBox.expand();
     } else if (_lock.firstRun) {
       body = FirstRun(lock: _lock);
     } else if (s.state == 'broken') {
-      body = _WayOut('锁的记录读不出来了', onWipe: widget.onWipe);
+      body = _WayOut('锁的记录读不出来了', action: '清除本机数据', onTap: widget.onWipe);
     } else if (_forgot) {
       body = WipeConfirm(
         onYes: widget.onForgot,
@@ -409,12 +476,13 @@ class _Wall extends StatelessWidget {
   );
 }
 
-/// Nothing to type, only the way out: the lock record cannot be read, or a wipe is due or did not happen ([text]).
+/// Nothing to type, only the way out ([action]): the lock record cannot be read, a wipe is due or did not happen, or
+/// the hub does not answer ([text]).
 class _WayOut extends StatelessWidget {
-  const _WayOut(this.text, {this.onWipe});
+  const _WayOut(this.text, {required this.action, this.onTap});
 
-  final String text;
-  final VoidCallback? onWipe;
+  final String text, action;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -455,7 +523,7 @@ class _WayOut extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 14),
-              LockLink('清除本机数据', onTap: onWipe),
+              LockLink(action, onTap: onTap),
             ],
           ),
         );
