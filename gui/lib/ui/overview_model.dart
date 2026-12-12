@@ -122,6 +122,8 @@ List<DeviceColumn> deviceColumns({
   String? localVersion,
   DeviceOs localOs = DeviceOs.unknown,
   String? localName,
+  /// The devices folded on the wall: left alone, so there is nothing to say of their link.
+  Set<String> folded = const {},
 }) {
   String pathOf(List<SessionEntry> es) {
     for (final e in es) {
@@ -156,8 +158,8 @@ List<DeviceColumn> deviceColumns({
       id: h.id,
       // The center service's name first (it follows a rename at once), as everywhere else.
       name: name(h.id),
-      lamp: p?.lamp ?? Lamp.connecting,
-      word: p?.word ?? '连接中',
+      lamp: folded.contains(h.id) ? Lamp.notOpened : p?.lamp ?? Lamp.connecting,
+      word: folded.contains(h.id) ? '没连接' : p?.word ?? '连接中',
       path: pathOf(es),
       entries: es,
       version: p?.apps?.version,

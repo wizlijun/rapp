@@ -69,7 +69,13 @@ pub struct Opts {
     /// dials none (Android spec §2.3): every loop waits, the cached links, the relay and the share
     /// connections are closed, and the host watches stop. Off: only the presence probe skips its ticks.
     pub quiet_paused: bool,
+    /// The GUI says which devices it folded (`folded`): the first presence round and the first ask for shares wait
+    /// for that, at most [`FOLDED_WAIT`], so a device folded last time is not dialed at start.
+    pub await_folded: bool,
 }
+
+/// How long the first rounds wait for `folded` with [`Opts::await_folded`].
+const FOLDED_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// One open session. `tx` is the writer of the client's stdin (None once closed).
 pub(crate) struct HubSession {
@@ -157,6 +163,10 @@ pub(crate) struct Hub {
     net: netmon::NetState,
     /// Offline hosts a session waits for (`watch`).
     watches: watch::Watches,
+    /// The devices the user folded (`folded`): nothing the hub does by itself dials them.
+    folded: Mutex<std::collections::HashSet<String>>,
+    /// The list has come once (from the start without [`Opts::await_folded`]).
+    folded_known: tokio::sync::watch::Sender<bool>,
     /// The local ports of other devices' shares, when this hub has them (`Opts.map_ports`).
     ports: std::sync::OnceLock<Arc<ports::HubPorts>>,
     /// Ids the relay said another device holds, in this run: not registered again (`register`).
@@ -193,6 +203,11 @@ where
             // it (the app reopens its sessions right after `presence false`). It never waits on anything.
             if let Some(paused) = presence_paused(&line) {
                 hub.set_paused(paused);
+                continue;
+            }
+            // The same: what is asked after it sees the list as it is now.
+            if let Some(ids) = folded_ids(&line) {
+                hub.set_folded(ids);
                 continue;
             }
             let (hub, stop) = (hub.clone(), hub.runs.read(&line));
@@ -236,6 +251,16 @@ fn presence_paused(line: &str) -> Option<bool> {
         return None;
     }
     v.get("paused")?.as_bool()
+}
+
+/// `{"cmd":"folded","ids":[..]}`'s ids; None for any other line (a malformed one too, which `dispatch` then
+/// answers with its error).
+fn folded_ids(line: &str) -> Option<std::collections::HashSet<String>> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    if v.get("cmd")?.as_str()? != "folded" {
+        return None;
+    }
+    v.get("ids")?.as_array()?.iter().map(|id| id.as_str().map(str::to_string)).collect()
 }
 
 /// The hub's state, before any of its loops runs.
@@ -286,6 +311,8 @@ where
         ai_usage: Default::default(),
         net: Default::default(),
         watches: Default::default(),
+        folded: Default::default(),
+        folded_known: tokio::sync::watch::channel(!opts.await_folded).0,
         ports: Default::default(),
         taken: Default::default(),
         runs: Default::default(),
@@ -293,6 +320,41 @@ where
 }
 
 impl Hub {
+    /// Whether the user folded `id`: it is then left alone.
+    pub(crate) fn folded(&self, id: &str) -> bool {
+        self.folded.lock().unwrap().contains(id)
+    }
+
+    /// Returns once `folded` has said the list, or after [`FOLDED_WAIT`].
+    pub(crate) async fn folded_said(&self) {
+        let mut rx = self.folded_known.subscribe();
+        let _ = tokio::time::timeout(FOLDED_WAIT, rx.wait_for(|known| *known)).await;
+    }
+
+    /// `{"cmd":"folded"}`: exactly these are folded now. One newly folded is let go of: its watches, its cached
+    /// link, its LAN tries.
+    fn set_folded(self: &Arc<Self>, ids: std::collections::HashSet<String>) {
+        let new: Vec<String> = {
+            let mut folded = self.folded.lock().unwrap();
+            let new = ids.difference(&folded).cloned().collect();
+            *folded = ids;
+            new
+        };
+        self.folded_known.send_replace(true);
+        for id in new {
+            self.log.event(Lvl::Info, "folded", json!({"id": id}));
+            watch::set(self, &id, false);
+            self.uncache(&id);
+            self.schedule.lock().unwrap().remove(&id);
+            let hub = self.clone();
+            tokio::spawn(async move {
+                if hub.folded(&id) {
+                    hub.stop_watches(&id).await;
+                }
+            });
+        }
+    }
+
     /// Writes one event line, echoing `req` when given.
     async fn emit(&self, mut v: Value, req: &Option<Value>) {
         if let Some(r) = req {

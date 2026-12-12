@@ -445,6 +445,8 @@ class MainState extends ChangeNotifier {
     }
     composerHotkey = prefs.composerHotkey;
     if (defaultTargetPlatform == TargetPlatform.macOS) port?.setComposerHotkey(prefs.composerHotkey);
+    // Before anything else is asked of the hub: a device folded last time is not dialed at all.
+    hub?.fold(prefs.foldedDevices);
     hub?.addListener(_onHub);
     monitor?.addListener(_onMonitor);
     names?.addListener(notifyListeners);
@@ -1460,9 +1462,10 @@ class MainState extends ChangeNotifier {
   /// lines plus the service's program rows. The app's inferred rows whose state it reported come back from the
   /// service, so they step aside too; one that was not reported (an unsure block, no fingerprint) stays.
   List<HintRecord> get queueRows {
-    if (!_fromService) return hintHistory;
+    bool shown(HintRecord r) => r.device == null || !deviceFolded(r.device!);
+    if (!_fromService) return hintHistory.where(shown).toList();
     final all = [
-      ...hintHistory.where((r) => !r.term && _reportedRow[r] != true),
+      ...hintHistory.where((r) => shown(r) && !r.term && _reportedRow[r] != true),
       ...stateSync!.rows.map(_serviceRow).whereType<HintRecord>(),
     ]..sort((a, b) => b.at.compareTo(a.at));
     return all.take(hintHistoryMax).toList();
@@ -1473,6 +1476,7 @@ class MainState extends ChangeNotifier {
     final fp = row['fp'];
     final rawId = row['id'];
     final id = rawId is String ? rawId : (fp is String ? sync.idOf(fp) : null);
+    if (id != null && deviceFolded(id)) return null;
     final reported = '${row['device'] ?? ''}';
     // The center's name, then a saved device's, then the one the outbox reported, then the id.
     final name = id == null ? reported : _deviceNameOr(id, reported);
@@ -1803,6 +1807,7 @@ class MainState extends ChangeNotifier {
   /// [hostWakeWait] for its terminal and jumps to its card; else says why not. A second tap meanwhile does nothing.
   Future<void> wakeHost(String deviceId) async {
     if (!_waking.add(deviceId)) return;
+    final folds = _folds[deviceId] ?? 0;
     try {
       final name = hostPresenceOf(deviceId)?.name ?? 'Host';
       final src = hostComponentsOf(deviceId);
@@ -1824,7 +1829,7 @@ class MainState extends ChangeNotifier {
       }
       say('$name正在起来');
       if (await _hostUp(deviceId)) {
-        revealCard('host-slot-$deviceId', device: deviceId);
+        revealCard('host-slot-$deviceId', device: deviceId, since: folds);
         return;
       }
       if (_disposed) return;
@@ -1848,6 +1853,7 @@ class MainState extends ChangeNotifier {
   /// device is waited for as after 唤醒. Null: one is already under way for this device (or the app went away).
   Future<HostActResult?> onboardHost(String deviceId, {bool reveal = true}) async {
     if (_waking.contains(deviceId) || !_acting.add(deviceId)) return null;
+    final folds = _folds[deviceId] ?? 0;
     try {
       final p = hostPresenceOf(deviceId);
       final name = p?.name ?? 'Host';
@@ -1876,7 +1882,7 @@ class MainState extends ChangeNotifier {
         await _hostUp(deviceId);
         if (_disposed) return null;
       }
-      if (r.ok && reveal) revealCard('host-slot-$deviceId', device: deviceId);
+      if (r.ok && reveal) revealCard('host-slot-$deviceId', device: deviceId, since: folds);
       return r;
     } finally {
       _acting.remove(deviceId);
@@ -1888,11 +1894,12 @@ class MainState extends ChangeNotifier {
   /// way for this device (or the app went away).
   Future<HostActResult?> restartHost(String deviceId, {bool reveal = true}) async {
     if (_waking.contains(deviceId) || !_acting.add(deviceId)) return null;
+    final folds = _folds[deviceId] ?? 0;
     try {
       say('${hostPresenceOf(deviceId)?.name ?? 'Host'}正在重新上岗');
       final r = await askHostAct('restart', () => hostAct(deviceId, {'act': 'restart'}));
       if (_disposed) return null;
-      if (r.ok && reveal) revealCard('host-slot-$deviceId', device: deviceId);
+      if (r.ok && reveal) revealCard('host-slot-$deviceId', device: deviceId, since: folds);
       return r;
     } finally {
       _acting.remove(deviceId);
@@ -1943,7 +1950,9 @@ class MainState extends ChangeNotifier {
   /// row's filter goes, the 「还有 N 个」 [column] opens when the card is under it; then the card scrolls into view.
   /// [column] is the fold's key as [columnMoreOpen] takes it: `<col>-host` / `<col>-term` / `<col>-desk` for a group
   /// of a column (`<col>` a device id, `local` for 本机), `<col>` alone for the column under the counts row's filter.
-  void revealCard(String cardKey, {required String device, String? column}) {
+  /// [since]: the fold count of [device] when what led here was asked; folded since, it stays as the user left it.
+  void revealCard(String cardKey, {required String device, String? column, int? since}) {
+    if (since != null && since != (_folds[device] ?? 0)) return;
     if (_isLocalDevice(device)) {
       if (localColumnPick == false) openLocalColumn(true);
     } else if (deviceFolded(device)) {
@@ -2040,6 +2049,7 @@ class MainState extends ChangeNotifier {
       owedCalls[id] = call;
       _saveCalls();
     }
+    if (deviceFolded(id)) return; // still owed: told when the device is opened and comes on line
     if (!_callsOut.add(id)) return; // one out already: the newest goes after it
     void told() {
       if (owedCalls[id] != call) return;
@@ -2237,6 +2247,8 @@ class MainState extends ChangeNotifier {
   /// whose load or terminal list has not come yet, says nothing about it).
   bool _sitTrusted(String sit) {
     final p = sit.split('\n');
+    // A folded device says nothing: what was 忽略'd there stays so.
+    if (p.length > 1 && deviceFolded(p[1].split('/').first)) return false;
     bool online(String id) => _seenOnline.contains(id) && !_offlineSince.containsKey(id);
     return switch (p.first) {
       'sess' || 'app' => true,
@@ -2753,10 +2765,61 @@ class MainState extends ChangeNotifier {
   /// 全景: remote device [id] is folded to a strip (kept in gui.json across runs).
   bool deviceFolded(String id) => prefs.foldedDevices.contains(id);
 
-  /// Folds remote device [id]'s column on 全景 to a strip, or opens it again; saved at once.
+  /// What a page about folded device [id] says in place of what would need it.
+  static const foldedWords = '在总览里折叠了，没连接';
+
+  /// The lamp of device [id]'s link, for the lists of devices: a folded one has none to tell of.
+  Lamp lampOf(String id) => deviceFolded(id) ? Lamp.notOpened : probes[id]?.lamp ?? Lamp.connecting;
+
+  /// Folds remote device [id]'s column on 全景 to a strip, or opens it again; saved at once. A folded device is left
+  /// alone: not connected, nothing read of it, no 需要你. Opening it is 「重连」 ([reconnectDevice]).
   void foldDevice(String id, bool fold) {
-    final changed = fold ? prefs.foldedDevices.add(id) : prefs.foldedDevices.remove(id);
-    if (changed) _save();
+    if (!fold) {
+      if (deviceFolded(id)) unawaited(reconnectDevice(id));
+      return;
+    }
+    if (!prefs.foldedDevices.add(id)) return;
+    _folds[id] = (_folds[id] ?? 0) + 1;
+    hub?.fold(prefs.foldedDevices);
+    _leaveDevice(id);
+    _save();
+  }
+
+  /// How often each device was folded this run: an open asked before the last one is not wanted when it answers.
+  final _folds = <String, int>{};
+
+  /// Takes [id] off the folded ones: the hub hears it before anything asked of the device after.
+  void _unfold(String id) {
+    if (!prefs.foldedDevices.remove(id)) return;
+    hub?.fold(prefs.foldedDevices);
+    _save();
+  }
+
+  /// Lets go of everything held for device [id], which was just folded: its sessions close (their last frames stay,
+  /// and 「重连」 brings them back), and what was known of it is forgotten.
+  void _leaveDevice(String id) {
+    probes.remove(id);
+    _seenOnline.remove(id);
+    _offlineSince.remove(id);
+    _forgetHostConfig(id);
+    _moveTo.remove(id);
+    _psDevices.remove(id);
+    _psSeen.removeWhere((k, _) => k.startsWith('$id\n'));
+    _peeked.removeWhere((k, _) => k.startsWith('$id/'));
+    for (final r in _records.values.toList()) {
+      if (r.id != id || _records[r.key] != r || r.ending) continue;
+      if (_reroutes.containsKey(r)) _rerouteFailed(r);
+      _stopRetry(r);
+      if (r.phase == Phase.disconnected) continue;
+      final sids = {?r.sid, ?r.lastSid};
+      _disconnect(r, deviceFoldedReason, retry: false);
+      for (final sid in sids) {
+        if (!_hubHas(sid)) continue;
+        _quiet.add(sid);
+        hub!.close(sid, reason: 'background');
+      }
+    }
+    _remap();
   }
 
   void openLocalColumn(bool open) {
@@ -3379,7 +3442,7 @@ class MainState extends ChangeNotifier {
     final due = <String, List<String>>{};
     for (final e in [...standbyEntries, ...elsewhereEntries]) {
       if (e.standby != Standby.open || isTermApp(e.app) || isDesktopApp(e.app)) continue;
-      if (deviceOffline(e.id) || _peekUnsupported.contains(e.id) || _peekingOn.contains(e.id)) continue;
+      if (deviceFolded(e.id) || deviceOffline(e.id) || _peekUnsupported.contains(e.id) || _peekingOn.contains(e.id)) continue;
       final last = _peeked[e.key];
       if (last != null && now.difference(last.at) < peekGap) continue;
       final apps = due.putIfAbsent(e.id, () => []);
@@ -3395,7 +3458,7 @@ class MainState extends ChangeNotifier {
     try {
       for (final app in apps) {
         final h = hub;
-        if (h == null || !hubUsable || deviceOffline(id) || _disposed) return;
+        if (h == null || !hubUsable || deviceFolded(id) || deviceOffline(id) || _disposed) return;
         final rules = stateRules.choose(app, profiles.resolve(app).stateRules)?.json ?? '';
         Map<String, dynamic> r;
         try {
@@ -3596,11 +3659,22 @@ class MainState extends ChangeNotifier {
     }
     _termNeedSeq.removeWhere((k, _) => !seen.contains(k));
     _needAt.removeWhere((k, _) => !seen.contains(k));
+    out.removeWhere(_ofFolded);
     out.sort((a, b) => b.at != a.at ? b.at.compareTo(a.at) : b.seq.compareTo(a.seq));
     return out;
   }
 
   int get needCount => needs.length;
+
+  /// Whether [n] is about a folded device: not shown until it is opened again.
+  bool _ofFolded(NeedItem n) {
+    final id = switch (n.kind) {
+      NeedKind.device => n.target,
+      NeedKind.session || NeedKind.app => _records[n.target]?.id ?? n.device,
+      _ => n.device,
+    };
+    return id != null && deviceFolded(id);
+  }
 
   /// Offline because it wants its password (需要密码 / 密码不对 / 对方改了密码).
   bool _wantsPassword(String id) => needsPassword(probes[id]?.error);
@@ -4054,8 +4128,10 @@ class MainState extends ChangeNotifier {
     final project = _projectFor(e.key, tagCurrentProject);
     try {
       final launcher = _launcherOf(e.id);
+      final folds = _folds[e.id];
       final term = await _waitTerm(e.id, into == null ? '正在新建终端…' : '正在重开终端…',
           () => hub!.openTerm(e.id, app: launcher, labelFrom: e.app));
+      if (_disposed || folds != _folds[e.id]) return; // folded meanwhile: it waits on the device
       try {
         await hub?.terms(e.id);
       } catch (_) {}
@@ -5169,6 +5245,14 @@ class MainState extends ChangeNotifier {
     ]);
   }
 
+  /// [_retryEach], also for those with no retry due.
+  void _retryNow(List<SessionRecord> rs) {
+    for (final r in rs) {
+      r.retry ??= (0, DateTime.now());
+    }
+    _retryEach(rs);
+  }
+
   /// Reconnects [rs] automatically, the first at once, each next one 200 ms later, so they do not
   /// all ask the relay in the same instant.
   void _retryEach(List<SessionRecord> rs) {
@@ -5360,6 +5444,7 @@ class MainState extends ChangeNotifier {
       return;
     }
     final epoch = _backgroundEpoch;
+    final folds = _folds[r.id];
     final HubSession s;
     try {
       r.screenKey = _following(r) ? _followKey(r.id) : null;
@@ -5368,6 +5453,7 @@ class MainState extends ChangeNotifier {
       s = await hub!.open(r.id, r.app, embed: true, reconnect: reconnect, follow: r.askedFollow);
     } catch (e) {
       if (!reroute && epoch != _backgroundEpoch) return; // the background already settled the record
+      if (folds != _folds[r.id]) return; // folding it did
       if (reroute) {
         if (_reroutes[r] == x) _rerouteFailed(r);
         notifyListeners();
@@ -5393,6 +5479,12 @@ class MainState extends ChangeNotifier {
     if (!reroute && epoch != _backgroundEpoch) {
       // Opened from before the app went to the background (spec §9): the background disconnected the
       // record meanwhile, and coming back opens anew. This session is not wanted, and it never starts.
+      _quiet.add(s.sid);
+      hub!.close(s.sid, reason: 'background');
+      return;
+    }
+    if (folds != _folds[r.id]) {
+      // Folded while it was opening: the record is disconnected already, and this session is not wanted.
       _quiet.add(s.sid);
       hub!.close(s.sid, reason: 'background');
       return;
@@ -5604,6 +5696,10 @@ class MainState extends ChangeNotifier {
   Future<void> reconnect(String key, {bool auto = false}) async {
     final r = _records[key];
     if (r == null || r.phase != Phase.disconnected || !hubUsable || backgrounded) return;
+    if (deviceFolded(r.id)) {
+      if (auto) return;
+      foldDevice(r.id, false); // the user's own 「重连」 opens the device
+    }
     if (!auto) _stopRetry(r);
     r.stopped = false;
     r.lastSid = r.sid;
@@ -5937,7 +6033,7 @@ class MainState extends ChangeNotifier {
   /// is over [installedKept] old (打开应用 opening); without it, only a device never read yet (the device page).
   /// A failed read keeps what was there.
   void loadInstalled(String id, {bool again = true}) {
-    if (!hubUsable || !listsInstalled(id) || _installedLoading.contains(id)) return;
+    if (!hubUsable || deviceFolded(id) || !listsInstalled(id) || _installedLoading.contains(id)) return;
     final at = _installedAt[id];
     if (at != null && (!again || _now().difference(at) < installedKept)) return;
     _installedAt[id] = _now();
@@ -6031,8 +6127,10 @@ class MainState extends ChangeNotifier {
   Future<void> restoreSaved(String device, List<String> keys) async {
     if (!hubUsable || keys.isEmpty) return;
     final project = currentProject;
+    final folds = _folds[device];
     // The terminals that came up are opened, the first one selected; also when the restore stopped part way.
     void stage(List<String> ids) {
+      if (folds != _folds[device]) return; // folded meanwhile: they wait on the device
       for (final (i, id) in ids.indexed) {
         final row = hub?.termLists[device]?.terms.where((r) => r.id == id).firstOrNull;
         final shown = row == null ? '已结束' : termDisplayName(row.shown, row.host);
@@ -6133,10 +6231,11 @@ class MainState extends ChangeNotifier {
     if (!_inventoryActing.add(acting)) return;
     notifyListeners();
     final project = currentProject;
+    final folds = _folds[device];
     try {
       final r = await _waitTerm(device, '正在接回终端…', () => h.resumeTerm(device, term, app: _launcherOf(device)),
           words: _resumeWords);
-      if (_disposed) return;
+      if (_disposed || folds != _folds[device]) return;
       final row = h.termLists[device]?.terms.where((x) => x.id == r.term).firstOrNull;
       final shown = row == null ? parseTermId(r.term)?.name ?? r.term : termDisplayName(row.shown, row.host);
       if (project != null) addMember(project, AppRef(device, r.term, shown));
@@ -6320,11 +6419,13 @@ class MainState extends ChangeNotifier {
   /// [f] on the wait card as [what] on [device] (with [detail] after the device's name), in the words a failed
   /// terminal open is said in.
   Future<T> _waitTerm<T>(String device, String what, Future<T> Function() f,
-          {String? detail, String Function(Object e) words = newTermWords}) =>
-      waits.run(what, f,
-          detail: detail == null ? deviceName(device) : '${deviceName(device)} · $detail',
-          words: words,
-          asks: consentError);
+      {String? detail, String Function(Object e) words = newTermWords}) {
+    foldDevice(device, false); // a terminal asked for by hand opens the device
+    return waits.run(what, f,
+        detail: detail == null ? deviceName(device) : '${deviceName(device)} · $detail',
+        words: words,
+        asks: consentError);
+  }
 
   /// After a terminal open on [id] failed with [e]: when macOS is asking on that device, its desktop comes up so the
   /// prompt can be answered there — not for this machine (the prompt is on this screen) nor a device without one.
@@ -6484,10 +6585,12 @@ class MainState extends ChangeNotifier {
     final project = tagCurrentProject ? currentProject : null;
     final app = _launcherOf(id);
     String? refused;
+    final folds = _folds[id];
     final term = await hub!.openTerm(id, shell: shell, app: app, from: from, onInstead: (a) => refused = a);
     try {
       await hub?.terms(id);
     } catch (_) {}
+    if (_disposed || folds != _folds[id]) return; // folded meanwhile: it waits on the device
     final row = hub?.termLists[id]?.terms.where((r) => r.id == term).firstOrNull;
     final shown = row == null ? '已结束' : termDisplayName(row.shown, row.host);
     if (project != null) addMember(project, AppRef(id, term, shown));
@@ -6667,6 +6770,7 @@ class MainState extends ChangeNotifier {
   Future<void> _open(String id, String app, String appName,
       {bool select = true, bool quiet = false, bool tagCurrentProject = true}) async {
     if (!hubUsable) return;
+    foldDevice(id, false); // opened by hand: the device opens with it
     final key = '$id/$app';
     _batchEnded.remove(key);
     if (embeds) {
@@ -7498,7 +7602,7 @@ class MainState extends ChangeNotifier {
   /// [refresh]: a device that is back asks again even when it said before: the hub learns `follows_screen` only from
   /// an apps reply, and the device may have been updated while it was away.
   void _readMissingApps(String id, {bool refresh = false}) {
-    if ((probes[id]?.apps != null && !refresh) || !hubUsable || !_appsAsked.add(id)) return;
+    if (deviceFolded(id) || (probes[id]?.apps != null && !refresh) || !hubUsable || !_appsAsked.add(id)) return;
     hub!.apps(id).then((apps) {
       final p = probes[id];
       if (_disposed || p == null) return;
@@ -7519,12 +7623,14 @@ class MainState extends ChangeNotifier {
 
   /// Reads device [id]; [fresh]: over a new connection ([reconnectDevice]).
   Future<void> probe(String id, {bool fresh = false}) async {
-    if (!hubUsable) return;
+    if (!hubUsable || deviceFolded(id)) return;
     probes[id] = DeviceProbe(Lamp.connecting, lampWord(Lamp.connecting),
         apps: probes[id]?.apps);
     notifyListeners();
+    final folds = _folds[id];
     try {
       final apps = await hub!.apps(id, fresh: fresh);
+      if (folds != _folds[id]) return; // folded while it was asked: this answer is of before
       for (final a in apps.apps) {
         _appNames['$id/${a.app}'] = a.name;
       }
@@ -7532,6 +7638,7 @@ class MainState extends ChangeNotifier {
       unawaited(hub!.terms(id).then((_) {}, onError: (_) {}));
       if (apps.followsScreen && hub != null) _trackScreens(); // it may follow its screen now: a desktop opened before moves
     } catch (e) {
+      if (folds != _folds[id]) return;
       _setOnline(id, false, error: '$e');
     }
     _remap();
@@ -7541,15 +7648,22 @@ class MainState extends ChangeNotifier {
 
   /// 「重连」 in a device column's 「⋯」: connects to [id] anew and reads all it says of itself again. Its live sessions go
   /// on as they are; those the network took down open again (not one the user closed or another device took over).
-  /// The hint says how it went. One at a time per device.
+  /// The hint says how it went. One at a time per device. A folded device opens first ([foldDevice]).
   Future<void> reconnectDevice(String id) async {
+    _unfold(id);
     if (!hubUsable || probes[id]?.lamp == Lamp.connecting) return;
     final name = deviceName(id);
     hint = '正在重连 $name…';
+    final folds = _folds[id];
     await probe(id, fresh: true);
-    if (_disposed) return;
+    if (_disposed || folds != _folds[id]) return;
     final p = probes[id];
     if (p?.lamp != Lamp.active) {
+      // What folding closed tries once by itself, so it then waits for the device like any dropped session.
+      _retryNow([
+        for (final r in _records.values)
+          if (r.id == id && r.phase == Phase.disconnected && r.reason == deviceFoldedReason) r,
+      ]);
       hint = '没连上 $name：${disconnectWord(p?.error)}';
       notifyListeners();
       return;
@@ -7562,10 +7676,7 @@ class MainState extends ChangeNotifier {
       for (final r in _records.values)
         if (r.id == id && r.phase == Phase.disconnected && !r.userDisconnect && autoReconnects(r.reason)) r,
     ];
-    for (final r in down) {
-      r.retry ??= (0, DateTime.now());
-    }
-    _retryEach(down);
+    _retryNow(down);
     final path = pathLabels[p?.apps?.path];
     hint = path == null ? '已重连 $name' : '已重连 $name · $path';
     notifyListeners();
@@ -7576,6 +7687,7 @@ class MainState extends ChangeNotifier {
   /// dialog to show.
   Future<void> loginDevice(String id, String password) async {
     if (!hubUsable) throw HubException(hubProblem ?? 'rapp-hub exited');
+    _unfold(id);
     await hub!.loginHost(id, password);
     for (final r in _records.values.toList()) {
       if (r.id == id && r.phase == Phase.disconnected && needsPassword(r.reason)) unawaited(reconnect(r.key));
@@ -7612,6 +7724,7 @@ class MainState extends ChangeNotifier {
     if (!hubUsable) return;
     try {
       await hub!.removeHost(id);
+      _unfold(id); // added again, it starts open
       probes.remove(id);
       _seenOnline.remove(id);
       _offlineSince.remove(id);

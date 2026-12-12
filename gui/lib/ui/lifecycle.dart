@@ -105,6 +105,9 @@ String takenOverWhere(String raw) {
 bool needsPassword(String? raw) =>
     raw != null && (raw.contains('password required') || raw.contains('bad password') || raw.contains('password changed'));
 
+/// Why the sessions of a device went when the user folded it on 全景.
+const deviceFoldedReason = 'device folded';
+
 /// Plain words for why a session ended (R8); matched in order.
 String disconnectWord(String? raw) {
   if (raw == null || raw.isEmpty) return hubWord('');
@@ -112,6 +115,7 @@ String disconnectWord(String? raw) {
   if (raw == 'user') return '你断开了';
   // The iPad app went to the background (iPad spec §9.1): the picture stays frozen, coming back reconnects.
   if (raw == 'background') return '切到后台';
+  if (raw == deviceFoldedReason) return '设备折叠了';
   if (raw.startsWith('host says: ') && raw.endsWith('quit')) return '远端关闭了 app';
   // Before 「密码不对」 and the network words: a link closed for a new password is not a wrong one.
   if (raw.contains('password changed')) return '对方改了密码，请重新输入';
@@ -191,7 +195,7 @@ String offlineWords(SessionRecord r, {String? waiting}) {
 /// The link dropped for a reason the network explains: worth trying again by itself.
 bool autoReconnects(String? raw) {
   final w = disconnectWord(raw);
-  return w == '网络断了' || w == '连接超时' || w == '中继连不上' || w == '对方离线' || w == '切到后台';
+  return w == '网络断了' || w == '连接超时' || w == '中继连不上' || w == '对方离线' || w == '切到后台' || w == '设备折叠了';
 }
 
 /// What an automatic retry of [r] waits for, in place of the reason and 「正在重连…」 on the

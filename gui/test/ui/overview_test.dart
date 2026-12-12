@@ -2265,7 +2265,7 @@ void main() {
     s.foldDevice('m2', false);
     s.tagDevice('m1', p.a, true);
     s.switchFreeZone();
-    await tester.pump();
+    await tester.pump(const Duration(seconds: 1)); // opening is 「重连」: its sessions come back one by one
     expect(find.byKey(const Key('column-local')), findsOneWidget);
     expect(find.byKey(const Key('column-m1')), findsNothing);
     s.setDeviceFreeZone('m1', true);
@@ -2409,6 +2409,7 @@ void main() {
     await tester.tap(strip);
     await tester.pump();
     expect(s.deviceFolded('m2'), isFalse);
+    await tester.pump(const Duration(seconds: 1)); // opening is 「重连」: its sessions come back one by one
   });
 
   testWidgets('all_projects_session_brings_its_device: a session in 所有项目 brings its column into a project the device is not tagged with',
@@ -2848,13 +2849,11 @@ void main() {
       expect(s.prefs.foldedDevices, isEmpty);
     });
 
-    testWidgets('a folded badge shows a warning sign instead of its lamp while the load is tight', (tester) async {
+    testWidgets('a folded device is not read: its badge keeps the plain lamp, whatever its load says', (tester) async {
       await boot(tester);
       await show(tester);
       await tester.tap(find.byKey(const Key('column-m1-fold')));
       await tester.pump();
-      expect(find.byKey(const Key('column-m1-alert')), findsNothing);
-      expect(inside('column-m1', find.byType(StatusLamp)), findsOneWidget);
       await tester.runAsync(() async {
         t.emit({
           'event': 'load', 'id': 'm1', 'at': 1764100000, 'headroom': 4, 'tightest': 'disk', 'term': true,
@@ -2865,12 +2864,9 @@ void main() {
         await flush();
       });
       await tester.pump();
-      expect(find.byKey(const Key('column-m1-alert')), findsOneWidget);
-      expect(tester.widget<Icon>(find.byKey(const Key('column-m1-alert'))).color, tokens(tester).danger);
-      expect(inside('column-m1', find.byType(StatusLamp)), findsNothing);
-      expect(find.bySemanticsLabel('展开 mini，磁盘快满了'), findsOneWidget);
-      t.emit({'event': 'load', 'id': 'm1', 'gone': true});
-      await tester.pump();
+      expect(find.byKey(const Key('column-m1-alert')), findsNothing);
+      expect(inside('column-m1', find.byType(StatusLamp)), findsOneWidget);
+      expect(find.bySemanticsLabel('展开 mini，没连接'), findsOneWidget);
     });
 
     testWidgets('an open 本机 lines up with the other devices: same name, lamp and load rows', (tester) async {

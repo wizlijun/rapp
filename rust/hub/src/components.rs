@@ -55,6 +55,9 @@ fn is_on(r: &Value, cid: &str) -> bool {
 }
 
 pub(crate) fn ensure_watch(hub: &Arc<Hub>, host: &Host) {
+    if hub.folded(&host.id) {
+        return;
+    }
     hub.components.ensure(&host.id, |delay| tokio::spawn(watch(hub.clone(), host.clone(), delay)));
 }
 
