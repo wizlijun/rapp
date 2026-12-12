@@ -10,6 +10,7 @@ import 'components_model.dart';
 import 'labels.dart';
 import 'load_model.dart';
 import 'log_view.dart';
+import 'model_tier.dart' show AiRun;
 import 'state/service_switch.dart';
 import 'term/files_api.dart';
 import 'term/link_api.dart';
@@ -318,7 +319,8 @@ class TermRow {
       this.card,
       this.notes = const [],
       this.first,
-      this.started = 0});
+      this.started = 0,
+      this.ai});
   final String id, name, command;
   final String? host;
   final int panes, attached;
@@ -365,6 +367,10 @@ class TermRow {
 
   /// Unix seconds it was opened; 0 from an old device.
   final int started;
+
+  /// The AI CLI in front and the model it is on, as the device reads it (model-tier spec §4); null when no AI CLI is in
+  /// front, or from an old device.
+  final AiRun? ai;
 
   /// What to show for the session: the program's title (without a spinner in front), else its name.
   String get shown {
@@ -591,7 +597,8 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
             fg: switch (r['fg']) { String s when s.isNotEmpty => s, _ => null }, shell: switch (r['shell']) { bool b => b, _ => null },
             reply: r['reply'] == true, by: TermBy.parse(r['by']), files: _int(r['files']), hostAgent: r['host_agent'] == true,
             card: TermCard.parse(r['card']), notes: TermNote.parse(r['notes']),
-            first: switch (r['first']) { String s when s.isNotEmpty => s, _ => null }, started: _int(r['started'])),
+            first: switch (r['first']) { String s when s.isNotEmpty => s, _ => null }, started: _int(r['started']),
+            ai: AiRun.fromJson(r['ai'])),
     ],
     hosts: [
       for (final h in (m['hosts'] as List? ?? const []).whereType<Map>())

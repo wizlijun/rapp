@@ -1,0 +1,264 @@
+{
+  "_about": "模型档位对照表（SF-261212-19，spec docs/superpowers/specs/2026-12-12-rapp-model-tier-marks-design.md 第二节）。各家换代时改这张表，并更新 date。GUI 和 rapp-term 读的都是这一份。",
+  "date": "2026-12-12",
+  "vendors": [
+    {
+      "id": "anthropic",
+      "name": "Anthropic",
+      "detect": "^(claude|opus|sonnet|haiku|fable)",
+      "models": [
+        {
+          "id": "claude-fable-5-2",
+          "name": "Fable 5.2",
+          "short": "Fa",
+          "tier": "top",
+          "match": "^(claude-)?fable"
+        },
+        {
+          "id": "claude-opus-5-5",
+          "name": "Opus 5.5",
+          "short": "Op",
+          "tier": "strong",
+          "match": "^(claude-)?opus"
+        },
+        {
+          "id": "claude-sonnet-5-5",
+          "name": "Sonnet 5.5",
+          "short": "So",
+          "tier": "mid",
+          "match": "^(claude-)?sonnet"
+        },
+        {
+          "id": "claude-haiku-5-5",
+          "name": "Haiku 5.5",
+          "short": "Ha",
+          "tier": "light",
+          "match": "^(claude-)?haiku"
+        }
+      ],
+      "tiers": {
+        "top": [
+          "claude-fable-5-2",
+          "H"
+        ],
+        "strong": [
+          "claude-opus-5-5",
+          "H"
+        ],
+        "mid": [
+          "claude-sonnet-5-5",
+          "H"
+        ],
+        "light": [
+          "claude-haiku-5-5",
+          "M"
+        ]
+      },
+      "default": "strong"
+    },
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "detect": "^(gpt|chatgpt|codex|o[0-9])",
+      "models": [
+        {
+          "id": "gpt-6.2-astra",
+          "name": "GPT-6.2 Astra",
+          "short": "As",
+          "tier": "top",
+          "match": "(^|-)astra($|-)"
+        },
+        {
+          "id": "gpt-6.2-sol",
+          "name": "GPT-6.2 Sol",
+          "short": "Sol",
+          "tier": "strong",
+          "match": "(^|-)sol($|-)"
+        },
+        {
+          "id": "gpt-luna",
+          "name": "GPT Luna",
+          "short": "Lu",
+          "tier": "light",
+          "match": "(^|-)luna($|-)",
+          "_note": "Luna 的版本号没核对，id 只认名字"
+        }
+      ],
+      "tiers": {
+        "top": [
+          "gpt-6.2-astra",
+          "H"
+        ],
+        "strong": [
+          "gpt-6.2-sol",
+          "H"
+        ],
+        "mid": [
+          "gpt-6.2-sol",
+          "M"
+        ],
+        "light": [
+          "gpt-luna",
+          "M"
+        ]
+      },
+      "default": "strong"
+    },
+    {
+      "id": "google",
+      "name": "Google",
+      "detect": "^gemini",
+      "models": [
+        {
+          "id": "gemini-4-carbon",
+          "name": "Gemini 4 Carbon",
+          "short": "Carbon",
+          "tier": "top",
+          "match": "^gemini-.*carbon"
+        },
+        {
+          "id": "gemini-4-neon",
+          "name": "Gemini 4 Neon",
+          "short": "Neon",
+          "tier": "strong",
+          "match": "^gemini-.*neon"
+        },
+        {
+          "id": "gemini-4-hydrogen",
+          "name": "Gemini 4 Hydrogen",
+          "short": "Hyd",
+          "tier": "mid",
+          "match": "^gemini-.*hydrogen"
+        },
+        {
+          "id": "gemini-3.5-flash-lite",
+          "name": "Gemini 3.5 Flash-Lite",
+          "short": "FL",
+          "tier": "light",
+          "match": "^gemini-.*flash-lite"
+        }
+      ],
+      "tiers": {
+        "top": [
+          "gemini-4-carbon",
+          "H"
+        ],
+        "strong": [
+          "gemini-4-neon",
+          "H"
+        ],
+        "mid": [
+          "gemini-4-hydrogen",
+          "H"
+        ],
+        "light": [
+          "gemini-3.5-flash-lite",
+          "M"
+        ]
+      },
+      "default": "strong"
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "detect": "^deepseek",
+      "models": [
+        {
+          "id": "deepseek-v4-pro",
+          "name": "DeepSeek V4 Pro",
+          "short": "V4P",
+          "tier": "strong",
+          "match": "^deepseek-v4-pro"
+        },
+        {
+          "id": "deepseek-v4.1-flash",
+          "name": "DeepSeek V4.1 Flash",
+          "short": "V4F",
+          "tier": "mid",
+          "match": "^deepseek-v4(-[0-9]+)?-flash"
+        }
+      ],
+      "tiers": {
+        "top": [
+          "deepseek-v4-pro",
+          "MX"
+        ],
+        "strong": [
+          "deepseek-v4-pro",
+          "H"
+        ],
+        "mid": [
+          "deepseek-v4.1-flash",
+          "H"
+        ],
+        "light": [
+          "deepseek-v4.1-flash",
+          "L"
+        ]
+      },
+      "default": "strong"
+    }
+  ],
+  "clis": [
+    {
+      "prog": "claude",
+      "vendor": "anthropic",
+      "args": [
+        "--model",
+        "{model}",
+        "--effort",
+        "{effort}"
+      ],
+      "model_flags": [
+        "--model"
+      ],
+      "efforts": {
+        "L": "low",
+        "M": "medium",
+        "H": "high",
+        "XH": "xhigh",
+        "MX": "max"
+      }
+    },
+    {
+      "prog": "codex",
+      "vendor": "openai",
+      "args": [
+        "-m",
+        "{model}",
+        "-c",
+        "model_reasoning_effort={effort}"
+      ],
+      "model_flags": [
+        "-m",
+        "--model"
+      ],
+      "efforts": {
+        "0": "none",
+        "L": "low",
+        "M": "medium",
+        "H": "high",
+        "XH": "xhigh",
+        "MX": "max"
+      },
+      "available": "codex_models_cache"
+    },
+    {
+      "prog": "agy",
+      "vendor": "google",
+      "args": [
+        "--model",
+        "{model_dashed}-{effort}"
+      ],
+      "model_flags": [
+        "--model"
+      ],
+      "efforts": {
+        "L": "low",
+        "M": "medium",
+        "H": "high",
+        "XH": "xhigh"
+      }
+    }
+  ]
+}
