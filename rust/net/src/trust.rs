@@ -89,10 +89,35 @@ impl Trust {
     }
 }
 
+/// Written only under [`Lock`], through a temp file of this process's own: rapp-service and rapp-term both write it.
 fn save(root: &Path, open: &[Open], defaults: u64) -> Result<()> {
     let text = serde_json::to_vec_pretty(&json!({"version": VERSION, "defaults": defaults, "open": open}))?;
-    crate::config::write_private(&path(root), &text)
+    let file = path(root);
+    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
+    crate::config::write_private_via(&file, &tmp, &text)
 }
+
+/// Held for the whole of a read, change and write of the file: an advisory lock on `trust.json.lock` beside it, so that
+/// two writers (rapp-service's 「放行」 page, rapp-term's grant card; two threads alike) never lose each other's change.
+/// Let go when dropped.
+struct Lock(#[allow(dead_code)] std::fs::File);
+
+impl Lock {
+    fn take(root: &Path) -> Result<Lock> {
+        let dir = crate::config::local(root);
+        std::fs::create_dir_all(&dir)?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        let f = opts.open(dir.join(LOCK_NAME))?;
+        f.lock()?;
+        Ok(Lock(f))
+    }
+}
+
+/// The lock file's name, beside the file.
+pub const LOCK_NAME: &str = "trust.json.lock";
 
 /// The defaults the file has had added, kept by every write; 0 for a file that cannot be used.
 fn defaults_of(root: &Path) -> u64 {
@@ -103,6 +128,7 @@ fn defaults_of(root: &Path) -> u64 {
 /// it is, and one a person closed is not added again. A file that cannot be used is left alone: nothing is open then.
 /// What was added.
 pub fn add_defaults(root: &Path, now: u64) -> Result<Vec<String>> {
+    let _one = Lock::take(root)?;
     let Ok(doc) = read_doc(root) else { return Ok(vec![]) };
     let (mut open, had) = doc.map_or((vec![], 0), |d| (d.open, d.defaults));
     if had >= DEFAULTS_VERSION {
@@ -120,8 +146,10 @@ pub fn add_defaults(root: &Path, now: u64) -> Result<Vec<String>> {
 }
 
 /// Opens `item.kind`; false when it was open already. A file that cannot be used is replaced: the person opened it on
-/// purpose. Only for the page a person opens kinds on.
+/// purpose. Only for what a person does: a kind opened on the 「放行」 page, or an app's key let through by allowing the
+/// Host's grant card (rapp-term's `ask`).
 pub fn open(root: &Path, item: Open) -> Result<bool> {
+    let _one = Lock::take(root)?;
     let (mut t, _) = Trust::load(root);
     if t.has(&item.kind) {
         return Ok(false);
@@ -133,6 +161,7 @@ pub fn open(root: &Path, item: Open) -> Result<bool> {
 
 /// Closes `kind`; false when it was not open, and then nothing is written.
 pub fn close(root: &Path, kind: &str) -> Result<bool> {
+    let _one = Lock::take(root)?;
     let (mut t, _) = Trust::load(root);
     let n = t.open.len();
     t.open.retain(|o| o.kind != kind);
@@ -166,6 +195,37 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(path(d.path())).unwrap().permissions().mode() & 0o777, 0o600);
         }
+    }
+
+    /// Two writers at once (rapp-service's page and rapp-term's grant card) never lose each other's kinds, nor leave a
+    /// file that cannot be read.
+    #[test]
+    fn writers_at_once_lose_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().to_path_buf();
+        let n = 60;
+        let threads: Vec<_> = ["a", "b"]
+            .into_iter()
+            .map(|p| {
+                let root = root.clone();
+                std::thread::spawn(move || {
+                    for i in 0..n {
+                        open(&root, item(&format!("{p}{i}"))).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        let (t, why) = Trust::load(&root);
+        assert_eq!(why, None);
+        for p in ["a", "b"] {
+            for i in 0..n {
+                assert!(t.has(&format!("{p}{i}")), "{p}{i} lost");
+            }
+        }
+        assert_eq!(t.open.len(), 2 * n);
     }
 
     #[test]

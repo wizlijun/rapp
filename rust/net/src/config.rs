@@ -100,25 +100,29 @@ pub fn files(root: &Path) -> PathBuf {
 
 /// Writes `data` with mode 0600 (via a temp file + rename, so readers never see half a file).
 pub fn write_private(path: &Path, data: &[u8]) -> Result<()> {
+    write_private_via(path, &path.with_extension("tmp"), data)
+}
+
+/// [`write_private`] through the temp file `tmp`: one of the writer's own, where another process may write the same file.
+pub fn write_private_via(path: &Path, tmp: &Path, data: &[u8]) -> Result<()> {
     use std::io::Write;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     }
-    let tmp = path.with_extension("tmp");
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    let mut f = opts.open(&tmp).with_context(|| format!("write {}", tmp.display()))?;
+    let mut f = opts.open(tmp).with_context(|| format!("write {}", tmp.display()))?;
     // Made private while still empty, so no secret is ever in a broader file (Review Focus 3).
     #[cfg(windows)]
-    crate::private::file(&tmp).with_context(|| format!("make private {}", tmp.display()))?;
+    crate::private::file(tmp).with_context(|| format!("make private {}", tmp.display()))?;
     f.write_all(data)?;
     f.sync_all()?;
     #[cfg(not(windows))]
-    std::fs::rename(&tmp, path).with_context(|| format!("rename to {}", path.display()))?;
+    std::fs::rename(tmp, path).with_context(|| format!("rename to {}", path.display()))?;
     #[cfg(windows)]
-    rename_retrying(&tmp, path).with_context(|| format!("rename to {}", path.display()))?;
+    rename_retrying(tmp, path).with_context(|| format!("rename to {}", path.display()))?;
     Ok(())
 }
 

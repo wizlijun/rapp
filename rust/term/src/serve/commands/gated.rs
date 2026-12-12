@@ -81,33 +81,33 @@ pub(super) fn open_key(name: Option<&str>, cwd: &str, argv: &[String]) -> String
 fn told(c: &Card, o: &Outcome) -> Value {
     let id = &c.target.id;
     match o {
-        Outcome::Allowed => json!({ "ok": true, "term": id, "seq": c.st_seq, "name": c.target.name }),
+        Outcome::Allowed => {
+            let mut v = json!({ "ok": true, "term": id, "seq": c.st_seq, "name": c.target.name });
+            if let Some(g) = c.ask.as_ref().and_then(|a| a.granted) {
+                v["granted"] = json!(g);
+            }
+            v
+        }
         Outcome::Denied(said) => json!({ "error": gate::code::DENIED, "why": "denied", "said": said, "term": id }),
         Outcome::Void => json!({ "error": gate::code::DENIED, "why": "void", "term": id }),
         Outcome::Expired => json!({ "error": gate::code::DENIED, "why": "expired", "term": id }),
     }
 }
 
-/// What `ask` tells its command of what came of its card: a bare yes, or [`told`]'s no or `waiting`.
+/// What `ask` tells its command of what came of its card: a bare yes (with `granted` for a grant card: whether its key is
+/// let through from now on), or [`told`]'s no or `waiting`.
 fn asked(v: Value) -> Value {
-    if v["ok"] == true {
-        json!({ "ok": true })
-    } else {
-        v
+    if v["ok"] != true {
+        return v;
     }
-}
-
-/// The words of an ask card's allow button: as asked, on one line and short; 「允许这一次」 when none.
-fn allow_word(asked: &str) -> String {
-    let w: String = crate::pty::window_card::plain(asked).chars().take(ALLOW_CHARS).collect();
-    if w.trim().is_empty() { gate::BUTTONS[0].to_string() } else { w.trim_end().to_string() }
+    match v.get("granted") {
+        Some(g) => json!({ "ok": true, "granted": g }),
+        None => json!({ "ok": true }),
+    }
 }
 
 /// What every key an `ask` may let through starts with.
 const APP_KEY: &str = "app:";
-
-/// The most characters of an allow button.
-const ALLOW_CHARS: usize = 12;
 
 /// What an `ask` asks (rapp app commands spec): `key` is what is let through, `allow` the allow button's words.
 #[derive(Deserialize, Debug)]
@@ -294,6 +294,9 @@ impl Worker {
     /// caller's own terminal, answered as any card, that only its terminal going or its time running out voids. Allowed, it
     /// types nothing anywhere, and a grant card lets the key through from then on. Cards off: denied, never asked.
     pub(in crate::serve) async fn ask(&self, who: Option<Asker<'_>>, req: &AskReq, gone: impl Future<Output = ()>) -> Value {
+        if req.allow != gate::ALLOW_USE && req.allow != gate::ALLOW_SEND {
+            return json!({ "error": crate::serve::BAD_REQUEST });
+        }
         if req.text.len() > gate::ASK_MAX {
             return json!({ "error": code::TOO_LONG });
         }
@@ -303,7 +306,10 @@ impl Worker {
         tokio::pin!(gone);
         // Only a terminal of this device: the card hangs on it.
         let Some(caller) = who.filter(|w| w.far.is_none()).map(|w| w.caller.clone()) else { return json!({ "error": code::NO_CALLER }) };
-        if let Some(card) = self.gate.same_ask(&caller, &req.key, &req.text) {
+        // Only the Host's grant, and only of an app's key: never a kind of command.
+        let grant_of = |host: bool| req.grant && host && req.key.starts_with(APP_KEY);
+        let grant = grant_of(self.host_id().as_deref() == Some(caller.term.as_str()));
+        if let Some(card) = self.gate.same_ask(&caller, &req.key, &req.text, grant) {
             return asked(self.wait_card(&card.target.id, req.hold, gone).await);
         }
         let st = match self.resolve(&caller.term).await {
@@ -313,10 +319,14 @@ impl Worker {
             Err(e) => return e,
         };
         let (caller, here, caller_name, host) = self.asker(who).await;
-        // Only an app's key is ever let through this way: never a kind of command.
-        let grant = req.grant && host && req.key.starts_with(APP_KEY);
+        let grant = grant_of(host);
         let target = pty_id(&st);
         let step = self.gate.step.lock().await;
+        // The same ask at once from another connection: it has put its card meanwhile.
+        if let Some(card) = caller.as_ref().and_then(|c| self.gate.same_ask(c, &req.key, &req.text, grant)) {
+            drop(step);
+            return asked(self.wait_card(&card.target.id, req.hold, gone).await);
+        }
         if grant && self.gate.trust().has(&req.key) {
             drop(step);
             self.gate.audit(&Line {
@@ -367,8 +377,8 @@ impl Worker {
             told: false,
             window: None,
             wid: 0,
-            // A grant the caller may not have: its words for "from now on" would say what the button does not do.
-            ask: Some(AskOf { key: req.key.clone(), grant, allow: if req.grant && !grant { gate::BUTTONS[0].into() } else { allow_word(&req.allow) } }),
+            // The button says what it does: a grant the caller may not have only sends.
+            ask: Some(AskOf { key: req.key.clone(), grant, allow: (if grant { gate::ALLOW_USE } else { gate::ALLOW_SEND }).into(), granted: None }),
         };
         self.gate.put(card);
         drop(step);
@@ -566,7 +576,8 @@ impl Worker {
                 }
                 if let Some(a) = card.ask.as_ref().filter(|a| a.grant) {
                     let here = self.here.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                    self.gate.open_trust(&a.key, by.as_deref().or(here.as_deref()).unwrap_or_default());
+                    let ok = self.gate.open_trust(&a.key, by.as_deref().or(here.as_deref()).unwrap_or_default());
+                    self.gate.set_granted(term, ok);
                 }
                 Outcome::Allowed
             }

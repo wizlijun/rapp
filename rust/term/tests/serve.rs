@@ -4662,8 +4662,8 @@ async fn not_the_host_is_asked_though_the_key_is_open() {
     one(&w, json!({"op": "mark_host", "term": host})).await;
     assert_eq!(one(&w, ask_req(Some(&other), true, "hi", 1)).await["error"], "waiting");
     let card = row_of(&w, &other).await["card"].clone();
-    // As if no grant was asked: its button does not say 「允许使用」, and it is always asked.
-    assert_eq!((&card["by"], &card["allow"], &card["never"]), (&json!("other"), &json!("允许这一次"), &json!("publish")), "{card}");
+    // As if no grant was asked: its button says 「允许发送」, and it is always asked.
+    assert_eq!((&card["by"], &card["allow"], &card["never"]), (&json!("other"), &json!("允许发送"), &json!("publish")), "{card}");
     w.stop().await;
 }
 
@@ -4682,7 +4682,7 @@ async fn an_allowed_grant_card_opens_the_key() {
     let r = w.ask(json!({"op": "reply", "term": host, "seq": row["ps"]["seq"], "keys": ["Rapp-Allow-Once"], "by": "dev9"})).await;
     assert_eq!(r, [json!({"ok": true})]);
     assert_eq!(trusted(root.path()), [APP_KEY]);
-    assert_eq!(one(&w, ask_req(Some(&host), true, "hi", 1)).await, json!({"ok": true}));
+    assert_eq!(one(&w, ask_req(Some(&host), true, "hi", 1)).await, json!({"ok": true, "granted": true}));
     // Another text: open now, no card.
     assert_eq!(one(&w, ask_req(Some(&host), true, "something else", 1)).await, json!({"ok": true}));
     let lines = audit_lines(root.path());
@@ -4757,6 +4757,66 @@ async fn an_ask_card_goes_with_its_terminal() {
     win.close();
     let r = waiting.await.unwrap();
     assert_eq!((&r["error"], &r["why"]), (&json!("denied"), &json!("void")), "{r}");
-    assert_eq!(audit_lines(root.path()).pop().unwrap()["decision"], "void");
+    // Its audit line is written once the waiting command has been told: it may come a moment later.
+    let end = Instant::now() + Duration::from_secs(10);
+    while audit_lines(root.path()).last().map(|l| l["decision"].clone()) != Some(json!("void")) {
+        assert!(Instant::now() < end, "no void line: {:?}", audit_lines(root.path()));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    w.stop().await;
+}
+
+/// Only the two buttons the commands use are taken; a grant the caller may not have, or of a key that is no app's, is a
+/// card that only sends, and says so.
+#[tokio::test]
+async fn an_ask_takes_only_its_two_buttons_and_a_demoted_grant_sends_only() {
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let (_h, host) = window(&w, "host", CAT).await;
+    one(&w, json!({"op": "mark_host", "term": host})).await;
+    for allow in [json!("允许这一次"), json!(""), Value::Null] {
+        let mut req = ask_req(Some(&host), true, "hi", 1);
+        req["allow"] = allow.clone();
+        assert_eq!(one(&w, req).await, json!({"error": "bad request"}), "{allow}");
+    }
+    assert!(row_of(&w, &host).await["card"].is_null());
+    let mut req = ask_req(Some(&host), true, "hi", 1);
+    req["key"] = json!("rm");
+    assert_eq!(one(&w, req).await["error"], "waiting");
+    let card = row_of(&w, &host).await["card"].clone();
+    assert_eq!((&card["allow"], &card["never"]), (&json!("允许发送"), &json!("publish")), "{card}");
+    w.stop().await;
+}
+
+/// Allowed, a grant card whose key cannot be written still lets this one through, and says it was not let through for
+/// good.
+#[tokio::test]
+async fn a_grant_that_cannot_be_written_is_allowed_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let (_h, host) = window(&w, "host", CAT).await;
+    one(&w, json!({"op": "mark_host", "term": host})).await;
+    assert_eq!(one(&w, ask_req(Some(&host), true, "hi", 1)).await["error"], "waiting");
+    let seq = row_of(&w, &host).await["ps"]["seq"].clone();
+    let local = root.path().join("local");
+    std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let r = w.ask(person(&host, &seq, "Rapp-Allow-Once", None)).await;
+    std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(r, [json!({"ok": true})]);
+    assert_eq!(one(&w, ask_req(Some(&host), true, "hi", 1)).await, json!({"ok": true, "granted": false}));
+    assert!(trusted(root.path()).is_empty());
+    w.stop().await;
+}
+
+/// The same ask twice at once is one card, both told what came of it.
+#[tokio::test]
+async fn the_same_ask_twice_at_once_is_one_card() {
+    let root = gate_root(&[]);
+    let w = Worker::start_gated(root.path()).await;
+    let (_a, me) = window(&w, "me", CAT).await;
+    let (a, b) = tokio::join!(one(&w, ask_req(Some(&me), false, "hi", 2)), one(&w, ask_req(Some(&me), false, "hi", 2)));
+    assert_eq!((&a["error"], &b["error"]), (&json!("waiting"), &json!("waiting")), "{a} {b}");
+    assert!(audit_lines(root.path()).is_empty(), "nothing voided: {:?}", audit_lines(root.path()));
     w.stop().await;
 }

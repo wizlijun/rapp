@@ -123,9 +123,15 @@ pub struct AskOf {
     pub key: String,
     /// Allowed, `key` is let through for the Host from then on: only ever true for the Host Agent terminal's card.
     pub grant: bool,
-    /// What the allow button says.
+    /// What the allow button says: [`ALLOW_USE`] for a grant, else [`ALLOW_SEND`].
     pub allow: String,
+    /// A grant card allowed: whether its key was written down as let through (none before, or for no grant).
+    pub granted: Option<bool>,
 }
+
+/// The allow buttons of an ask card: a grant's, and one that only sends.
+pub const ALLOW_USE: &str = "允许使用";
+pub const ALLOW_SEND: &str = "允许发送";
 
 /// The most bytes an `ask` takes: more is refused, never cut.
 pub const ASK_MAX: usize = 8192;
@@ -425,13 +431,13 @@ impl Gate {
     }
 
     /// The `ask` card a command run again means: the same terminal asked to let the same key through for the same text.
-    pub fn same_ask(&self, caller: &Caller, key: &str, text: &str) -> Option<Card> {
+    pub fn same_ask(&self, caller: &Caller, key: &str, text: &str, grant: bool) -> Option<Card> {
         let now = now();
         lock(&self.cards)
             .values()
             .find(|c| {
                 c.caller.as_ref() == Some(caller)
-                    && c.ask.as_ref().is_some_and(|a| a.key == key)
+                    && c.ask.as_ref().is_some_and(|a| a.key == key && a.grant == grant)
                     && c.text == text
                     && !c.told
                     && c.result.as_ref().is_none_or(|(_, at)| now.saturating_sub(*at) < KEEP)
@@ -441,21 +447,36 @@ impl Gate {
 
     /// Lets `key` through for the Host from now on, as a person did by allowing its card at `device`: into `trust.json`,
     /// with the audit's line of it. One that cannot be written is only a warning: the card was allowed all the same.
-    pub fn open_trust(&self, key: &str, device: &str) {
-        let Some(root) = &self.root else { return };
+    /// Whether it is let through now.
+    pub fn open_trust(&self, key: &str, device: &str) -> bool {
+        let Some(root) = &self.root else { return false };
         let item = rapp_net::trust::Open { kind: key.into(), since: now(), device: device.into(), text: None };
         match rapp_net::trust::open(root, item) {
-            Ok(true) => self.audit(&Line {
-                ts: audit::now_ms(),
-                via: audit::via::TRUST.into(),
-                who: audit::who::PERSON.into(),
-                device: Some(device.into()).filter(|d: &String| !d.is_empty()),
-                kind: vec![key.into()],
-                decision: audit::decision::OPENED.into(),
-                ..Default::default()
-            }),
-            Ok(false) => {}
-            Err(_) => eprintln!("{{\"ev\":\"trust_failed\"}}"),
+            Ok(true) => {
+                self.audit(&Line {
+                    ts: audit::now_ms(),
+                    via: audit::via::TRUST.into(),
+                    who: audit::who::PERSON.into(),
+                    device: Some(device.into()).filter(|d: &String| !d.is_empty()),
+                    kind: vec![key.into()],
+                    decision: audit::decision::OPENED.into(),
+                    ..Default::default()
+                });
+                true
+            }
+            Ok(false) => true,
+            Err(e) => {
+                let kind = e.root_cause().downcast_ref::<std::io::Error>().map_or_else(|| "other".to_string(), |e| format!("{:?}", e.kind()));
+                eprintln!("{{\"ev\":\"trust_failed\",\"err\":\"{kind}\"}}");
+                false
+            }
+        }
+    }
+
+    /// Notes on the card on `target` whether its grant was written down ([`AskOf::granted`]).
+    pub fn set_granted(&self, target: &str, granted: bool) {
+        if let Some(a) = lock(&self.cards).get_mut(target).and_then(|c| c.ask.as_mut()) {
+            a.granted = Some(granted);
         }
     }
 
@@ -671,7 +692,7 @@ mod tests {
     }
 
     fn ask_card(term: &str) -> Card {
-        let ask = AskOf { key: "app:d/claude-desktop".into(), grant: false, allow: "允许发送".into() };
+        let ask = AskOf { key: "app:d/claude-desktop".into(), grant: false, allow: "允许发送".into(), granted: None };
         Card { target: Term { id: term.into(), name: "t".into(), cwd: None }, caller: Some(Caller { dev: "1".into(), term: term.into() }), ask: Some(ask), ..card(term, term) }
     }
 
@@ -692,9 +713,10 @@ mod tests {
         // A send's card is not what an ask run again means, nor the other way.
         let caller = Caller { dev: "1".into(), term: "term:pty:a".into() };
         assert!(g.same(Some(&caller), Some("term:pty:a"), Some("ls"), None).is_none());
-        assert!(g.same_ask(&caller, "app:d/claude-desktop", "ls").is_some());
-        assert!(g.same_ask(&caller, "app:d/claude-desktop", "ls -l").is_none());
-        assert!(g.same_ask(&caller, "app:d/grok-bot", "ls").is_none());
+        assert!(g.same_ask(&caller, "app:d/claude-desktop", "ls", false).is_some());
+        assert!(g.same_ask(&caller, "app:d/claude-desktop", "ls", true).is_none(), "a grant is another ask");
+        assert!(g.same_ask(&caller, "app:d/claude-desktop", "ls -l", false).is_none());
+        assert!(g.same_ask(&caller, "app:d/grok-bot", "ls", false).is_none());
         let out = g.sweep(&[], false, |s| s.name.clone());
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].1, Outcome::Void);
