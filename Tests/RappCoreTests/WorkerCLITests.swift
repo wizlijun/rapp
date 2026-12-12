@@ -22,12 +22,13 @@ final class WorkerCLITests: XCTestCase {
                        .serve(HostServeOptions(app: "desktop:", token: "t", port: 47800, bind: nil, json: false)))
     }
 
-    func testAppSubcommand() throws {
+    func testParseApp() throws {
         XCTAssertEqual(try host("app"), .app(actions: nil))
         XCTAssertEqual(try host("app", "--actions", "/x"), .app(actions: "/x"))
-        for bad in [["app", "extra"], ["app", "--actions"], ["app", "--port", "1"]] {
-            XCTAssertThrowsError(try parseHostArguments(bad, environment: env), "\(bad)")
-        }
+        XCTAssertThrowsError(try host("app", "extra"))
+        XCTAssertThrowsError(try host("app", "--actions"))
+        XCTAssertThrowsError(try host("app", "--what"))
+        XCTAssertThrowsError(try host("app", "--json"))
     }
 
     func testParseScreen() throws {

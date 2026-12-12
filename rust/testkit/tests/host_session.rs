@@ -468,6 +468,18 @@ fn showing(host: &Host, mode: u8) -> (Controller, usize, usize) {
     (c, w, h)
 }
 
+/// Like `showing`, with automatic saving off (`pinned`) from before the first frame. The host clock runs at
+/// `SPEED`, so a test process held up by load looks like a slow link to it: unpinned, the saving ladder may switch
+/// the mode or rate under a test that checks an exact mode or frame (`Saving(2)` → duogray mid-test).
+fn showing_pinned(host: &Host, mode: u8) -> (Controller, usize, usize) {
+    let mut c = ready(host, mode);
+    c.send(&client::stream(mode, 15, 1.0, true, false));
+    c.wait_for(is_frame);
+    let (w, h, _) = c.canvas();
+    assert!(wait_canvas(&mut c, &expected_canvas(w, h, 0, MODES[mode as usize])), "{:?}", c.seen);
+    (c, w, h)
+}
+
 /// Takes everything that arrives within `wait`.
 fn drain(c: &mut Controller, wait: Duration) -> Vec<Incoming> {
     let deadline = Instant::now() + wait;
@@ -520,8 +532,9 @@ fn window_added_and_removed() {
 }
 
 /// Pauses, scrolls for 2 s of host time, renames the window, and returns what arrived.
-fn paused_while_scrolling(platform: &FakePlatform, c: &mut Controller, mode: u8) -> Vec<Incoming> {
-    c.send(&client::stream(mode, 0, 1.0, false, false));
+/// [pinned]: automatic saving stays off (a stream message without it turns it back on).
+fn paused_while_scrolling(platform: &FakePlatform, c: &mut Controller, mode: u8, pinned: bool) -> Vec<Incoming> {
+    c.send(&client::stream(mode, 0, 1.0, pinned, false));
     // Slices already on the way still arrive.
     let _ = drain(c, host_time(0.3));
     let frames = c.frames;
@@ -542,8 +555,8 @@ fn paused_while_scrolling(platform: &FakePlatform, c: &mut Controller, mode: u8)
 #[test]
 fn pause_and_resume() {
     let (platform, host) = serve();
-    let (mut c, w, h) = showing(&host, 0);
-    let got = paused_while_scrolling(&platform, &mut c, 0);
+    let (mut c, w, h) = showing_pinned(&host, 0);
+    let got = paused_while_scrolling(&platform, &mut c, 0, true);
     let changed = got.iter().filter(|m| matches!(m, Incoming::Changed)).count();
     // About once a second (the capture runs at 1 fps while paused).
     assert!((1..=4).contains(&changed), "{changed} changed messages: {:?}", c.seen);
@@ -557,7 +570,7 @@ fn pause_and_resume() {
         assert!(start.elapsed() < host_time(5.5), "windows not delivered while paused: {:?}", c.seen);
         assert_eq!(c.frames, frames, "frames while paused: {:?}", c.seen);
     }
-    c.send(&client::stream(0, 15, 1.0, false, false));
+    c.send(&client::stream(0, 15, 1.0, true, false));
     let first = c.wait_for(is_frame);
     // A diff against the last frame sent before the pause (Server.swift:1203), not a full frame.
     assert_eq!(frame_flags(&first) & rapp_client_core::codec::FULL, 0, "{:?}", c.seen);
@@ -567,12 +580,12 @@ fn pause_and_resume() {
 #[test]
 fn pause_mode_change_resumes_full() {
     let (platform, host) = serve();
-    let (mut c, w, h) = showing(&host, 0);
-    let _ = paused_while_scrolling(&platform, &mut c, 0);
+    let (mut c, w, h) = showing_pinned(&host, 0);
+    let _ = paused_while_scrolling(&platform, &mut c, 0, true);
     // A mode switch while paused: still nothing sent.
-    c.send(&client::stream(1, 0, 1.0, false, false));
+    c.send(&client::stream(1, 0, 1.0, true, false));
     let _ = drain(&mut c, host_time(0.5));
-    c.send(&client::stream(1, 15, 1.0, false, false));
+    c.send(&client::stream(1, 15, 1.0, true, false));
     let first = c.wait_for(is_frame);
     assert_ne!(frame_flags(&first) & rapp_client_core::codec::FULL, 0, "{:?}", c.seen);
     assert!(matches!(first, Incoming::Frame { mode: 1, .. }));
@@ -627,9 +640,9 @@ fn set_view_narrows_the_picture() {
 #[test]
 fn set_stream_changes_mode() {
     let (platform, host) = serve();
-    let (mut c, w, h) = showing(&host, 0);
+    let (mut c, w, h) = showing_pinned(&host, 0);
     for (i, mode) in MODES.iter().enumerate().skip(1).chain(MODES.iter().enumerate().take(1)) {
-        c.send(&client::stream(i as u8, 15, 1.0, false, false));
+        c.send(&client::stream(i as u8, 15, 1.0, true, false));
         let first = c.wait_for(|m| matches!(m, Incoming::Frame { mode: got, .. } if *got as usize == i));
         assert_ne!(frame_flags(&first) & rapp_client_core::codec::FULL, 0, "mode {i}: {:?}", c.seen);
         // Two-tone modes settle to the exact picture 300 ms after the last change.
@@ -760,7 +773,7 @@ fn all_windows_closed_keeps_the_session() {
 #[test]
 fn empty_region_sends_no_frame() {
     let (platform, host) = serve();
-    let (mut c, _, _) = showing(&host, 0);
+    let (mut c, _, _) = showing_pinned(&host, 0);
     platform.set_frame_size(Some((0, 0)));
     let quiet = c.quiet_for(host_time(1.5), |m| !is_frame(m));
     assert!(quiet.is_ok(), "{quiet:?}");
