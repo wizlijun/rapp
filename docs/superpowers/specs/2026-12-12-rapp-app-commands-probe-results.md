@@ -148,7 +148,7 @@ Claude 和 Grok Bot 那两次，发出去的是不是正好「回复 ok」，只
 
 | app / 模式 | 回了路径吗 | 文件在吗 | 用没用云端文档 | 结论 |
 | --- | --- | --- | --- | --- |
-| Claude（「Claude」页签新开一条对话） | 回复里提到了目录 | 目录是空的 | 控件树里没见到 | 停在授权框「Allow for this session」，要东家点，执行者没点 |
+| Claude（「Claude」页签新开一条对话） | 回了 `/tmp/rapp-probe-t5/claude/numbers-1-30.md`，同时说明文件在它的云端工作区，没写进这台电脑 | 这台 Mac 上没有 | 写在云端工作区 | 不通过（有一个干扰：东家点授权之前，执行者已经把目标目录删了，要重测） |
 | Claude Code 页签 | — | — | — | 没测 |
 | Antigravity | 回了 `/tmp/rapp-probe-t5/anti/numbers.md` | 在，30 行 | 控件树里没见到 | 通过 |
 | Grok Bot | 回了 `/tmp/rapp-probe-t5/grok/numbers.md`，说写好了 30 行 | 这台 Mac 上没有这个文件 | 控件树里没见到 | 不通过：像是写在它自己那边的环境里 |
@@ -252,7 +252,7 @@ Claude 和 Grok Bot 那两次，发出去的是不是正好「回复 ok」，只
 ### 三句话
 
 - **T2**：最小化时控件树不更新（Antigravity、Grok Bot）或读不到（Claude）。东家定（2026-12-12）：没人用时先还原再做，做完最小化回去；有人用时回「有人在用」（规格 §6.9）。被挡住没有问题。
-- **T5**：Antigravity 能按约定写本地文件。Grok Bot 回了路径，但文件不在这台 Mac 上。Claude 新对话要东家先点授权框。Claude Code 页签没测。
+- **T5**：Antigravity 能按约定写本地文件。Grok Bot 回了路径，但文件不在这台 Mac 上。Claude 新对话点了授权仍写在云端（目录当时已被删，要重测）。Claude Code 页签没测。
 - **T7**：底层动作建议自己写，照 agent-desktop 的约定（等东家定）。
 
 ### 和规格里已定的事有没有冲突
